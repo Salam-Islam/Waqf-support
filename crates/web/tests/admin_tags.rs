@@ -155,7 +155,7 @@ async fn ac_p1_t11_admin_tags_hidden_from_non_admin() -> R<()> {
     // Non connecté : redirection vers la connexion, comme les autres pages.
     let res = app.clone().oneshot(Request::get("/admin/tags").body(Body::empty())?).await?;
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
-    assert_eq!(res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()), Some("/login"));
+    assert_eq!(res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()), Some("/login?next=%2Fadmin%2Ftags"));
     Ok(())
 }
 

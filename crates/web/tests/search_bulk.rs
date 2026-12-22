@@ -162,12 +162,12 @@ async fn ac_p1_t21_bulk_refuses_bad_requests() -> R<()> {
     let search = "q=&by=tag&period=recent";
     let good = format!("{search}&do=tag&tag={affichage}&{}", pick(n, 0));
 
-    // Sans cookie : refusé par la protection CSRF ; session close entre-temps : vers la connexion.
+    // Sans cookie : refusé par la protection CSRF ; session close entre-temps : 401.
     assert_eq!(bulk(&app, None, &good, false).await?.0, StatusCode::FORBIDDEN);
     let closed = signed_in(&app, &pool, "bilal@example.org", "agent").await?;
     sqlx::query("DELETE FROM sessions WHERE agent_id = $1::uuid").bind(&closed.id).execute(&pool).await?;
     let (status, to, _) = bulk(&app, Some(&closed), &good, true).await?;
-    assert_eq!((status, to.as_deref()), (StatusCode::SEE_OTHER, Some("/login")));
+    assert_eq!((status, to.as_deref()), (StatusCode::UNAUTHORIZED, None));
     assert_eq!(bulk(&app, Some(&agent), &good, false).await?.0, StatusCode::FORBIDDEN);
     assert_eq!(bulk(&app, Some(&viewer), &good, true).await?.0, StatusCode::FORBIDDEN);
 

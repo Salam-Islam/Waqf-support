@@ -83,7 +83,7 @@ async fn ac_p1_t8a_requires_session() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let res = app(&pool)?.oneshot(Request::get("/inbox").body(Body::empty())?).await?;
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
-    assert_eq!(res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()), Some("/login"));
+    assert_eq!(res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()), Some("/login?next=%2Finbox"));
     Ok(())
 }
 

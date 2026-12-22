@@ -4,7 +4,7 @@
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, HeaderName, StatusCode};
+use axum::http::{HeaderName, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::can_reply;
 use domain::reply::{ReplyBody, ReplyBodyError};
@@ -14,7 +14,7 @@ use store::drafts::{self, Saved};
 use store::reply::find;
 
 use crate::reply::version;
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, no_store};
 
 /// Instant (µs) du brouillon enregistré, que l'onglet renvoie dans `seen` ; absent quand il n'y a plus de brouillon.
@@ -46,20 +46,12 @@ fn fields(form: &[u8]) -> Option<(Version, String, Option<Timestamp>)> {
 /// changé, l'agent choisit. `422` pour un texte trop long, qui n'est pas gardé.
 pub(crate) async fn save(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Signed { principal, .. }: Signed,
     Path(number): Path<String>,
     form: Bytes,
 ) -> Response {
     let prefix = &state.settings.conversation_prefix;
     let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
-    let principal = match signed_in(&state, &headers).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(error) => {
-            tracing::error!(%error, "brouillon : session illisible");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
     let Ok(cap) = can_reply(&principal) else { return StatusCode::FORBIDDEN.into_response() };
     let Some((base, body, seen)) = fields(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     let body = match ReplyBody::parse(&body) {

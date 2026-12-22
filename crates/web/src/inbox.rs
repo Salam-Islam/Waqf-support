@@ -4,7 +4,6 @@
 
 use askama::Template;
 use axum::extract::State;
-use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::conversation::Priority;
@@ -17,11 +16,10 @@ use domain::{ConversationNumber, ConversationPrefix};
 use store::agents::Assignable;
 use store::conversation::RepoError;
 use store::inbox::{self, InboxRow, ListFilter, SlaMark};
-use store::sessions::Activity;
 use store::tags::{CatalogueTag, TagState};
 
 use crate::conversation_page::{LANGUAGES, known_language, priority_key, tag_label};
-use crate::session::signed_in_for;
+use crate::session::{Reread, Signed};
 use crate::{AppState, assets, i18n, render, with_csrf};
 
 pub(crate) struct Row {
@@ -662,7 +660,12 @@ pub(crate) fn conversation_refresh(headers: &HeaderMap, number: &str) -> Option<
     HeaderValue::from_str(&value.to_string()).ok()
 }
 
-pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Reread(Signed { principal, .. }, _): Reread,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
     let prefix = &state.settings.conversation_prefix;
     let (mut view, mut after) = (Some(InboxView::Unassigned), Some(None));
     for (key, value) in url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()) {
@@ -674,17 +677,6 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         }
     }
     let read = FiltersRead::of(uri.query().unwrap_or_default());
-    // File relue par le temps réel (P1-T8c, `waqf-htmx.js`), sans geste de l'agent : pas une activité, la fin de session
-    // pour inactivité n'est pas repoussée. L'en-tête ne vaut que pour cette lecture et ne peut que retirer l'activité.
-    let activity = if headers.contains_key("x-waqf-background") { Activity::Background } else { Activity::Agent };
-    let principal = match signed_in_for(&state, &headers, activity).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
-        Err(error) => {
-            tracing::error!(%error, "inbox : session illisible");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
     let (Some(view), Some(after), Some(tag)) = (view, after, read.tag) else {
         return StatusCode::NOT_FOUND.into_response();
     };

@@ -39,7 +39,7 @@ pub struct InboxRow {
     pub reply_ready: bool,
     /// Une note de cette demande nomme l'agent qui lit la liste, et il ne l'a pas encore ouverte depuis (P1-T10c).
     pub mention_unseen: bool,
-    /// Échéance SLA (F-SLA-1, P2-T4c) d'une demande ouverte, lue par `conversation_sla` (migration 0069).
+    /// Échéance SLA (F-SLA-1, P2-T4c) d'une demande ouverte, lue par `conversation_sla` (migration 0090).
     #[sqlx(try_from = "Option<String>")]
     pub sla: SlaMark,
 }
@@ -69,7 +69,7 @@ impl TryFrom<Option<String>> for SlaMark {
 }
 
 /// Lecture des échéances SLA (F-SLA-1, P2-T4c) : les objectifs de chaque priorité et l'instant de la lecture. La règle
-/// est écrite une seule fois, dans la fonction SQL `conversation_sla` (migration 0069) ; les colonnes `*_due_at`
+/// est écrite une seule fois, dans la fonction SQL `conversation_sla` (migration 0090) ; les colonnes `*_due_at`
 /// restent vides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SlaClock {

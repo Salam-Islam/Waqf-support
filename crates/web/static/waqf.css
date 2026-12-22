@@ -666,6 +666,11 @@ main > .warnings { margin-block: 0.75rem; }
 .passage-form textarea { inline-size: 100%; }
 @media (max-width: 40rem) { .passage { grid-template-columns: 1fr; } }
 .response-text { white-space: pre-wrap; max-inline-size: 75ch; margin-block: 0.5rem; padding: 0.5rem 0.75rem; border-inline-start: 3px solid var(--hairline); }
+/* Refus ou panne d'une requête (P2-T21) : au-dessus de la page, vide et absent sinon. */
+.panne { position: fixed; inset-block-start: var(--u2); inset-inline: var(--u4); z-index: var(--z-flotte); display: flex; align-items: start; gap: var(--u4); max-inline-size: 40rem; margin-inline: auto; padding: var(--u3) var(--u4); border: var(--trait-l) solid var(--alerte); background: var(--papier); color: var(--alerte); box-shadow: var(--ombre); }
+.panne:has(p:empty) { display: none; }
+.panne p { flex: 1; margin: 0; }
+.panne button { flex: none; }
 .form-error { padding: 0.5rem 0.75rem; border: 1px solid var(--danger-line); background: var(--danger-bg); color: var(--danger-text); }
 .hint { margin-block: 0.25rem 0; color: var(--muted); font-size: 0.875rem; }
 

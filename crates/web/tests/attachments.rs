@@ -306,7 +306,10 @@ async fn ac_p1_t7_copy_refused_otherwise() -> R<()> {
     let blobs = Blobs::with(&[(1, PNG), (4, b"<script>alert(1)</script>")]);
     let served = app(&pool, Some(blobs.clone()))?;
     let anonymous = get(&served, &format!("/c/WS-{number}/a/{ok}"), None).await?;
-    assert_eq!((anonymous.status, anonymous.header("location")), (StatusCode::SEE_OTHER, "/login"));
+    assert_eq!(
+        (anonymous.status, anonymous.header("location")),
+        (StatusCode::SEE_OTHER, format!("/login?next=%2Fc%2FWS-{number}%2Fa%2F{ok}").as_str())
+    );
     for uri in [
         format!("/c/WS-{other}/a/{ok}"),
         format!("/c/WS-{number}/a/{pending}"),

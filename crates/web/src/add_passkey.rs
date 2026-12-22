@@ -6,18 +6,19 @@
 
 use askama::Template;
 use axum::Json;
-use axum::extract::State;
-use axum::http::header::{LOCATION, SET_COOKIE};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::extract::{FromRequestParts, State};
+use axum::http::header::SET_COOKIE;
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::limits;
 use serde_json::{Value, json};
 use store::passkeys::{self, PasskeyCap};
-use store::sessions::{self, ReauthPurpose, SessionError, SessionKind};
+use store::sessions::{self, Activity, ReauthPurpose, SessionError, SessionHash, SessionKind};
 use webauthn_rs::prelude::{CredentialID, Passkey, RegisterPublicKeyCredential};
 
 use crate::reauth::presented;
-use crate::session::{new_session_token, session_cookie, session_hash, signed_in};
+use crate::session::{Signed, new_session_token, session_cookie, session_hash, unauthenticated};
 use crate::{AppState, assets, i18n, no_store, render, with_csrf};
 
 #[derive(Template)]
@@ -33,10 +34,46 @@ struct AddPasskeyPage<'a> {
 
 /// Droit d'ajout de la session du cookie, vérifié par `authn` à chaque requête : une session complète ne l'a que
 /// derrière une ré-authentification récente, sinon une session volée suffirait à ajouter la passkey d'un attaquant.
-async fn allowed(state: &AppState, headers: &HeaderMap) -> Result<Option<authn::CanAddPasskey>, SessionError> {
+/// Rendu avec l'empreinte de cette session.
+async fn allowed(state: &AppState, headers: &HeaderMap) -> Result<Option<Adding>, SessionError> {
     let Some(hash) = session_hash(headers) else { return Ok(None) };
     let mut conn = state.pool.acquire().await?;
-    authn::can_add_passkey(&mut conn, &hash, state.clock.now()).await
+    let can = authn::can_add_passkey(&mut conn, &hash, state.clock.now()).await?;
+    Ok(can.map(|can| Adding { can, session: hash }))
+}
+
+/// Ce droit, exigé par les deux temps de l'ajout ; sans lui, même refus que sans session.
+pub(crate) struct Adding {
+    can: authn::CanAddPasskey,
+    session: SessionHash,
+}
+
+impl FromRequestParts<AppState> for Adding {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        match allowed(state, &parts.headers).await {
+            Ok(can) => can.ok_or_else(|| unauthenticated(parts, Activity::Agent)),
+            Err(error) => Err(failure(&error)),
+        }
+    }
+}
+
+/// Qui ouvre la page : une session « recovery », ou une session complète, qui se ré-authentifiera d'abord.
+pub(crate) struct Opening {
+    reauth: bool,
+}
+
+impl FromRequestParts<AppState> for Opening {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        match allowed(state, &parts.headers).await {
+            Ok(Some(Adding { can, .. })) if can.kind() == SessionKind::Recovery => Ok(Self { reauth: false }),
+            Ok(_) => Signed::from_request_parts(parts, state).await.map(|_| Self { reauth: true }),
+            Err(error) => Err(failure(&error)),
+        }
+    }
 }
 
 fn failure(error: &SessionError) -> Response {
@@ -44,30 +81,18 @@ fn failure(error: &SessionError) -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(crate) async fn page(State(state): State<AppState>, Opening { reauth }: Opening, headers: HeaderMap) -> Response {
     // Session complète : toujours la confirmation d'abord, le jeton qu'elle donne ne vit que dans la page (H1).
-    let reauth = match allowed(&state, &headers).await {
-        Ok(Some(can)) if can.kind() == SessionKind::Recovery => false,
-        Ok(_) => match signed_in(&state, &headers).await {
-            Ok(Some(_)) => true,
-            Ok(None) => {
-                return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response();
-            }
-            Err(error) => return failure(&error),
-        },
-        Err(error) => return failure(&error),
-    };
     with_csrf(&state, &headers, |tr, csrf_token| {
         render(&AddPasskeyPage { tr, csrf_token, reauth, purpose: "add_passkey" })
     })
 }
 
-pub(crate) async fn options(State(state): State<AppState>, headers: HeaderMap, Json(_): Json<Value>) -> Response {
-    let can = match allowed(&state, &headers).await {
-        Ok(Some(can)) => can,
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(error) => return failure(&error),
-    };
+pub(crate) async fn options(
+    State(state): State<AppState>,
+    Adding { can, .. }: Adding,
+    Json(_): Json<Value>,
+) -> Response {
     let registrant = async { passkeys::registrant(&mut *state.pool.acquire().await?, can.agent()).await };
     let who = match registrant.await {
         Ok(Some(who)) => who,
@@ -112,19 +137,12 @@ async fn recovery_account_full(
 
 pub(crate) async fn passkey(
     State(state): State<AppState>,
+    Adding { can, session: old }: Adding,
     headers: HeaderMap,
     uri: Uri,
     Json(credential): Json<RegisterPublicKeyCredential>,
 ) -> Response {
     let now = state.clock.now();
-    let (can, Some(old)) = (allowed(&state, &headers).await, session_hash(&headers)) else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    let can = match can {
-        Ok(Some(can)) => can,
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(error) => return failure(&error),
-    };
     let Some(registration) = state.adding.take(&can.agent(), now) else {
         return StatusCode::BAD_REQUEST.into_response();
     };

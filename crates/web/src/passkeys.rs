@@ -5,8 +5,7 @@
 use askama::Template;
 use axum::Json;
 use axum::extract::State;
-use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use data_encoding::BASE64URL_NOPAD;
 use serde::Deserialize;
@@ -16,7 +15,7 @@ use store::sessions::{self, ReauthPurpose, SessionError};
 
 use crate::login::{failure, refused};
 use crate::reauth::presented;
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_csrf};
 
 /// Ligne de la liste : identifiant en base64url (attribut), libellé et dates déjà formatés.
@@ -36,14 +35,14 @@ struct PasskeysPage<'a> {
     items: Vec<Item>,
 }
 
-pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let found = async {
-        let Some((_, principal)) = signed_in(&state, &headers).await? else { return Ok(None) };
-        Ok::<_, SessionError>(Some(passkeys::list(&mut *state.pool.acquire().await?, principal.agent()).await?))
-    };
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+) -> Response {
+    let found = async { passkeys::list(&mut *state.pool.acquire().await?, principal.agent()).await };
     let listed = match found.await {
-        Ok(Some(listed)) => listed,
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
+        Ok(listed) => listed,
         Err(error) => return failure(&error),
     };
     let items = listed
@@ -67,6 +66,7 @@ pub(crate) struct RemoveRequest {
 
 pub(crate) async fn remove(
     State(state): State<AppState>,
+    Signed { session: hash, principal }: Signed,
     headers: HeaderMap,
     Json(req): Json<RemoveRequest>,
 ) -> Response {
@@ -75,7 +75,6 @@ pub(crate) async fn remove(
     };
     let now = state.clock.now();
     let done = async {
-        let Some((hash, principal)) = signed_in(&state, &headers).await? else { return Ok(None) };
         let Some(token) = presented(&headers, ReauthPurpose::RemovePasskey) else { return Ok(None) };
         let mut tx = state.pool.begin().await?;
         if !sessions::consume_reauth(&mut tx, &hash, principal.agent(), &token, now).await? {

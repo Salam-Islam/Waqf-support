@@ -103,3 +103,14 @@ async fn ac_p0_t8b_csrf_previous_key_must_differ() -> R<()> {
     assert!(app("2a", Some("2b")).is_ok());
     Ok(())
 }
+
+#[tokio::test]
+async fn ac_p2_t21_csrf_refusal_is_named() -> R<()> {
+    // Un 403 de jeton périmé (nouvelle connexion dans un autre onglet) se distingue d'un droit refusé : la page dit de recharger.
+    let app = app("11", None)?;
+    let req = Request::post("/ping").header("hx-csrf", "perime").body(Body::empty())?;
+    let res = app.oneshot(req).await?;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(res.headers().get("x-waqf-refused").and_then(|v| v.to_str().ok()), Some("csrf"));
+    Ok(())
+}

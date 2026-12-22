@@ -891,7 +891,7 @@ flowchart LR
 L'application ne peut ni modifier le schéma, ni écrire directement dans le journal d'audit, ni le réécrire. D'une boîte mail, elle n'écrit que
 les curseurs de relève et le mode d'envoi (`send_mode`, P2-T10a, changé par la seule commande du serveur `mailbox-send-mode`). Avec son rôle d'écriture
 elle ne peut pas non plus le lire : la tâche `empreinte_audit` ouvre pour cela une seconde connexion, en `app_ro`.
-Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit_append` (0003), `agent_invitation_acceptable` (0006), `session_usable` (0007), `search_normalize` (0062) et `conversation_sla` (0069, échéances SLA de l'inbox, P2-T4c1).
+Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit_append` (0003), `agent_invitation_acceptable` (0006), `session_usable` (0007), `search_normalize` (0062) et `conversation_sla` (0090, échéances SLA de l'inbox, P2-T4c1).
 
 ## 11. De la PR au serveur
 

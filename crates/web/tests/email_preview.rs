@@ -239,7 +239,10 @@ async fn ac_p1_t19c_preview_needs_the_right_to_reply() -> R<()> {
     let nobody = Agent { cookies: String::new(), token: agent.token.clone() };
     assert_eq!(ask(&app, n, &nobody, "Bonjour").await?.status, StatusCode::FORBIDDEN, "CSRF : pas de cookie");
     let anonymous = frame(&app, n, &nobody).await?;
-    assert_eq!((anonymous.status, header_of(&anonymous, "location")), (StatusCode::SEE_OTHER, "/login"));
+    assert_eq!(
+        (anonymous.status, header_of(&anonymous, "location")),
+        (StatusCode::SEE_OTHER, format!("/login?next=%2Fc%2FWS-{n}%2Fpreview").as_str())
+    );
     let no_token = Agent { cookies: agent.cookies.clone(), token: String::new() };
     assert_eq!(ask(&app, n, &no_token, "Bonjour").await?.status, StatusCode::FORBIDDEN);
     assert_eq!(ask(&app, n + 1000, &agent, "Bonjour").await?.status, StatusCode::NOT_FOUND);
