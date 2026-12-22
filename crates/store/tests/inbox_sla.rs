@@ -1,6 +1,7 @@
 //! P2-T4c (F-SLA-1, F-INBOX-1) : échéances de première réponse et de résolution par priorité, vues « En retard » et
 //! « Bientôt en retard ». Résoudre, rouvrir, classer en spam et répondre passent par `decide` et le dépôt, comme dans
-//! l'application ; seul le message reçu est écrit à la main, daté par l'horloge de l'application. Données inventées.
+//! l'application. Écrits à la main : le message reçu (daté par l'horloge de l'application), l'annulation d'une réponse, les
+//! statuts « en attente » et « fermée », et l'événement d'ouverture ou la date de création des tests de repli. Données inventées.
 
 use domain::authz::{CanAssign, can_assign, can_reply};
 use domain::conversation::Priority;
@@ -264,5 +265,88 @@ async fn ac_p2_t4_sla_counts_match_lists() -> TestResult {
     assert_eq!((counts.late, counts.soon), (4, 4));
     assert_eq!(counts.late, i64::try_from(listed(&pool, InboxView::Late, sla).await?.len())?);
     assert_eq!(counts.soon, i64::try_from(listed(&pool, InboxView::Soon, sla).await?.len())?);
+    Ok(())
+}
+
+/// Résolue sans réponse puis rouverte : l'échéance de première réponse repart elle aussi de la réouverture, au lieu de
+/// marquer la demande en retard dès qu'elle est rouverte (relecture de la PR 291).
+#[tokio::test]
+async fn ac_p2_t4_reopened_without_reply_restarts_first_response_deadline() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool, "live").await?;
+    let (id, number) = request(&pool, "normal", 200 * HOUR_S).await?;
+    act(&pool, id, Command::Resolve { cap: assign_cap()? }, -190 * HOUR_S).await?;
+    act(&pool, id, Command::Reopen { cap: assign_cap()? }, -HOUR_S).await?;
+    let sla = clock(SlaPolicy::default())?;
+    assert_eq!(listed(&pool, InboxView::Open, sla).await?, [(number, SlaMark::OnTime)], "rouverte il y a 1 h");
+    let later = SlaClock { now: at(23 * HOUR_S)?, ..sla };
+    assert_eq!(listed(&pool, InboxView::Open, later).await?, [(number, SlaMark::Late)], "24 h après la réouverture");
+    Ok(())
+}
+
+/// Une demande ouverte sans message reçu, créée `created_s` secondes avant l'instant de lecture, avec un événement
+/// d'ouverture daté `opened_s` secondes avant s'il est donné.
+async fn without_message(pool: &PgPool, created_s: i64, opened_s: Option<i64>) -> TestResult<i64> {
+    let (id, number): (String, i64) = sqlx::query_as(
+        "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, mailbox_id, channel, status, status_since, created_at)
+         SELECT c.id, (SELECT id FROM mailboxes), 'email', 'open', now(), to_timestamp($1::bigint) FROM c
+         RETURNING id::text, number",
+    )
+    .bind(NOW_S - created_s)
+    .fetch_one(pool)
+    .await?;
+    if let Some(opened_s) = opened_s {
+        sqlx::query(
+            "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+             VALUES ($1::uuid, 'ConversationOpened', '{}', 'system', to_timestamp($2::bigint))",
+        )
+        .bind(id)
+        .bind(NOW_S - opened_s)
+        .execute(pool)
+        .await?;
+    }
+    Ok(number)
+}
+
+/// Sans message reçu, le départ est l'événement d'ouverture ; sans lui, la création de la ligne.
+#[tokio::test]
+async fn ac_p2_t4_deadline_start_falls_back_to_opening_then_creation() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool, "live").await?;
+    let opened_long_ago = without_message(&pool, HOUR_S, Some(25 * HOUR_S)).await?;
+    let opened_just_now = without_message(&pool, 25 * HOUR_S, Some(HOUR_S)).await?;
+    let created_long_ago = without_message(&pool, 25 * HOUR_S, None).await?;
+    let created_just_now = without_message(&pool, HOUR_S, None).await?;
+    let marks = listed(&pool, InboxView::Open, clock(SlaPolicy::default())?).await?;
+    let expected = [
+        (opened_long_ago, SlaMark::Late),
+        (opened_just_now, SlaMark::OnTime),
+        (created_long_ago, SlaMark::Late),
+        (created_just_now, SlaMark::OnTime),
+    ];
+    assert_eq!(marks, expected, "l'événement d'ouverture passe avant la création de la ligne");
+    Ok(())
+}
+
+/// La règle SLA est écrite une seule fois, dans une fonction SQL lue par la liste et par les compteurs : STABLE,
+/// `search_path` figé, exécutable par le seul `app_rw` (en plus de son propriétaire).
+#[tokio::test]
+async fn ac_p2_t4_sla_rule_in_one_sql_function() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (volatility, config, grants): (String, Vec<String>, Vec<String>) = sqlx::query_as(
+        "SELECT p.provolatile::text, coalesce(p.proconfig, '{}'),
+                ARRAY(SELECT CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(g.grantee) END || ' ' || g.privilege_type
+                      FROM aclexplode(p.proacl) g WHERE g.grantee <> p.proowner ORDER BY 1)
+         FROM pg_proc p WHERE p.proname = 'conversation_sla'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(volatility, "s");
+    assert_eq!(config, ["search_path=pg_catalog, pg_temp"]);
+    assert_eq!(grants, ["app_rw EXECUTE"]);
+    let source = include_str!("../src/inbox.rs");
+    assert!(!source.contains("'public_reply' AND m.delivery IN ('queued', 'sent', 'held')"), "règle recopiée hors SQL");
+    assert_eq!(source.matches("FROM conversation_sla(").count(), 2, "la liste et les compteurs lisent la règle");
     Ok(())
 }

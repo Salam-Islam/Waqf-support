@@ -3,8 +3,8 @@
 --
 -- Seule une demande ouverte a une échéance. Départ : le premier message reçu (daté par l'horloge de l'application), à
 -- défaut l'événement d'ouverture, à défaut la création de la ligne. Première réponse : départ + objectif, tant qu'aucune
--- réponse publique n'est partie (en file, envoyée ou retenue en marche parallèle). Résolution : départ + objectif ;
--- après une résolution, elle repart de la réouverture (premier passage à « ouverte » après la dernière résolution). La
+-- réponse publique n'est partie (en file, envoyée ou retenue en marche parallèle). Résolution : départ + objectif.
+-- Après une résolution, les deux repartent de la réouverture (premier passage à « ouverte » après la dernière résolution). La
 -- plus proche des deux : `late` dès qu'elle est atteinte (`now_us`), `soon` jusqu'à `soon_us` ; les autres demandes
 -- ne sont pas rendues. `priorities`, `first_us`, `resolve_us` : objectifs de chaque priorité (µs), dans le même ordre.
 -- Une seule exécution par requête, pour toutes les demandes ouvertes (mesuré : un appel par ligne coûtait 100 ms).
@@ -19,7 +19,7 @@ AS $$
     SELECT c.id, LEAST(
              CASE WHEN NOT EXISTS (SELECT 1 FROM public.messages m WHERE m.conversation_id = c.id
                                    AND m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent', 'held'))
-                  THEN o.at + t.first_us * interval '1 microsecond' END,
+                  THEN coalesce(ro.at, o.at) + t.first_us * interval '1 microsecond' END,
              coalesce(ro.at, r.at, o.at) + t.resolve_us * interval '1 microsecond') AS due
     FROM public.conversations c
     JOIN unnest(priorities, first_us, resolve_us) AS t(priority, first_us, resolve_us) ON t.priority = c.priority::text
