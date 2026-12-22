@@ -106,7 +106,7 @@ domain ──► (rien d'externe sauf std, thiserror, serde, uuid, time)
   Le schéma des dépendances ci-dessus reste la cible ; en particulier `web` ne dépend pas encore de `kb`, `ai` ni `jobs`.
 - Ports (traits) définis dans `domain::ports` et implémentés ailleurs. **Seuls `Clock`, `Rng`, `SecretRng`, `InboundMailSource`, `BlobStore` et deux ports d'envoi
   (`OutboundMail`, `SentLookup`, absents de la cible ci-dessous) existent comme traits.** `MailSender`, `VirusScanner`, `LlmClient`, `Retriever` et `Repo`
-  n'existent pas : le code utilise directement `store::conversation::PgRepo` (pas de trait `Repo`, donc pas de `MemoryRepo`) et `mail::smtp::SmtpSender` via `OutboundMail`.
+  n'existent pas : le code utilise directement `store::conversation::PgRepo` et `mail::smtp::SmtpSender` via `OutboundMail`. Exception : le trait `sim::repo::Repo`, connu de la seule crate `sim` (P2-T1a), implémenté par `PgRepo` et `MemoryRepo`.
 
 | Port | Rôle | Adaptateurs prod | Adaptateurs test | État |
 |---|---|---|---|---|
@@ -119,10 +119,12 @@ domain ──► (rien d'externe sauf std, thiserror, serde, uuid, time)
 | `VirusScanner` | Analyse | `ClamdScanner` | `FakeScanner` | **Prévu** (P1-T7) : ni trait ni adaptateur |
 | `LlmClient` | Appels LLM | `AnthropicClient`, `BedrockClient`, `MistralClient` | `ScriptedLlm` (réponses enregistrées) | **Prévu** (P6-T1) |
 | `Retriever` | Sélection des sources | `ScopedFtsRetriever` (v1), `HybridRetriever` (v2) | idem sur données de test | **Prévu** (P6-T2) |
-| `Repo` | Persistance | `PgRepo` | `PgRepo` sur base de test (on teste le vrai SQL) ; **exception** : `MemoryRepo` pour la seule simulation (voir ci-dessous) | Pas de trait. **Existe** : `store::conversation::PgRepo` (struct concrète, testée sur un vrai PostgreSQL) ; `MemoryRepo` **Prévu** (P2-T1) |
+| `Repo` | Persistance | `PgRepo` | `PgRepo` sur base de test (on teste le vrai SQL) ; **exception** : `MemoryRepo` pour la seule simulation (voir ci-dessous) | Pas de trait hors de `sim`. **Existe** : `store::conversation::PgRepo` (struct concrète, testée sur un vrai PostgreSQL) ; `sim::memory::MemoryRepo` et le trait `sim::repo::Repo` (P2-T1a) |
 
-**Prévu (P2-T1)** — **Exception pour la simulation** : la crate `sim` PEUT utiliser un `MemoryRepo`, à condition qu'il passe **exactement la même batterie de tests de contrat**
-que `PgRepo` (un seul jeu de tests, exécuté sur les deux implémentations). Chaque nuit, un sous-ensemble de graines tourne aussi sur un vrai PostgreSQL.
+**Existe (P2-T1a)** — **Exception pour la simulation** : la crate `sim` utilise un `MemoryRepo`, qui passe **exactement la même batterie de tests de contrat**
+que `PgRepo` (`crates/sim/tests/contract.rs` : un seul jeu de tests, exécuté sur les deux implémentations, une base neuve par test côté PostgreSQL).
+`MemoryRepo` écrit sur une copie de ses tables et ne la garde que si tout a réussi (tout ou rien, comme la transaction) ; il reprend les refus de la base par leur SQLSTATE (clé d'outbox en double ou mal formée, destinataire mal formé, lien de message, auteur de statut inconnu) et relit les tags triés comme `load`. Ses limites (aucun message, donc tout lien refusé ; audit non écrit) sont écrites en tête de `sim/src/memory.rs` ; il refuse d'écrire au-delà de `MEMORY_MAX_ROWS` lignes.
+**Prévu (P2-T1b)** : chaque nuit, un sous-ensemble de graines tourne aussi sur un vrai PostgreSQL.
 Partout ailleurs (tests d'intégration, `app`), seul `PgRepo` est utilisé.
 
 ## 4. Autorisation par capacités typées
