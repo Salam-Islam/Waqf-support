@@ -25,6 +25,7 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::EMAIL_LOCAL_PART_MAX_BYTES, 64);
     assert_eq!(limits::EMAIL_DOMAIN_MAX_BYTES, 253);
     assert_eq!(limits::EMAIL_LABEL_MAX_BYTES, 63);
+    assert_eq!(limits::EMAIL_HTML_MAX_COPIED_KIB, 65_536); // 64 Mio, EMAIL.md §6
     assert_eq!(limits::MAX_TAGS_PER_CONVERSATION, 20); // SPEC F-COLLAB-3
     assert_eq!(limits::MAX_EVENTS_PER_COMMAND, 2); // VERIFICATION §2 (K3)
     assert_eq!(limits::CONVERSATION_NUMBER_MAX, 9_223_372_036_854_775_807); // bigint
@@ -145,6 +146,14 @@ fn ac_p2_t10_reconcile_limits() {
     assert_eq!(limits::RECONCILE_MAX_GAPS, 200);
     assert_eq!(limits::RECONCILE_UNPROCESSED_GRACE, std::time::Duration::from_hours(1));
     assert_eq!(limits::RECONCILE_KEEP, std::time::Duration::from_hours(90 * 24));
+    assert_eq!(limits::RECONCILE_OVERLAP, std::time::Duration::from_hours(2));
+    assert_eq!(limits::RECONCILE_MAX_SPAN, std::time::Duration::from_hours(72));
+    assert_eq!(limits::RECONCILE_FETCH_BATCH, 200);
+    assert_eq!(limits::RECONCILE_PASS_BUDGET, std::time::Duration::from_mins(20));
+    assert_eq!(limits::RECONCILE_OVERDUE, std::time::Duration::from_hours(26));
+    assert!(limits::RECONCILE_OVERDUE > limits::RECONCILE_PERIOD, "le retard laisse passer une période");
+    assert!(limits::RECONCILE_OVERLAP > limits::RECONCILE_UNPROCESSED_GRACE, "la marge couvre la grâce");
+    assert!(limits::RECONCILE_PASS_BUDGET < limits::TASK_STALL_GRACE, "un passage tient dans le battement");
 }
 
 /// P2-T4 (F-CONV-4) : délais de l'auto-résolution et de l'auto-clôture, en durées écoulées.

@@ -5,7 +5,7 @@
 //! CSRF et l'origine sont vérifiés par la couche commune ; la session est vérifiée avant de lire le corps.
 
 use askama::Template;
-use axum::body::{Body, to_bytes};
+use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -15,6 +15,7 @@ use domain::authz::{CanReply, can_reply};
 use domain::inbox::neutralize_bidi;
 use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::{ConversationId, ConversationNumber, limits};
+use futures_util::StreamExt;
 use store::conversation::RepoError;
 use store::reply::find;
 use store::reply_files::{self, Added, NewFile, Removed};
@@ -156,8 +157,24 @@ async fn delete(blobs: Blobs, sha: RawSha256) -> Result<(), FileError> {
     Ok(tokio::task::spawn_blocking(move || blobs.delete(sha)).await.unwrap_or(Err(BlobError::Unavailable))?)
 }
 
+/// Le corps du fichier, borné en temps (408) : `REPLY_FILE_STALL_MAX` entre deux morceaux et `REPLY_FILE_UPLOAD_MAX` en
+/// tout, pour qu'une connexion figée rende sa place. La taille est bornée par la couche de la route
+/// (`REPLY_FILE_MAX_BYTES`), qui coupe la lecture à l'octet de trop : 413. L'autre erreur de lecture, une connexion
+/// perdue, n'a plus personne à qui répondre.
+async fn received(body: Body) -> Result<Vec<u8>, StatusCode> {
+    let end = tokio::time::Instant::now() + limits::REPLY_FILE_UPLOAD_MAX;
+    let mut parts = body.into_data_stream();
+    let mut content = Vec::new();
+    loop {
+        let next = tokio::time::timeout(limits::REPLY_FILE_STALL_MAX, parts.next());
+        let Ok(Ok(part)) = tokio::time::timeout_at(end, next).await else { return Err(StatusCode::REQUEST_TIMEOUT) };
+        let Some(part) = part else { return Ok(content) };
+        content.extend_from_slice(&part.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?);
+    }
+}
+
 /// `204` quand le fichier est joint : le script relit alors la liste. Refus : `400` (vide, nom illisible), `409` (trop
-/// de fichiers ou trop lourd en tout), `413` (fichier trop lourd), `415` (format hors liste), `429` (trop d'envois en
+/// de fichiers ou trop lourd en tout), `408` (envoi figé ou sans fin), `413` (fichier trop lourd), `415` (format hors liste), `429` (trop d'envois en
 /// même temps sur le serveur), `503` (sans stockage).
 pub(crate) async fn upload(
     State(state): State<AppState>,
@@ -173,8 +190,9 @@ pub(crate) async fn upload(
     let Ok(name) = announced_name(&headers) else { return StatusCode::BAD_REQUEST.into_response() };
     // Gardé jusqu'à la fin de l'envoi : au plus `REPLY_FILE_UPLOADS_MAX` corps en mémoire et connexions prises.
     let Ok(_slot) = state.uploads.try_acquire() else { return StatusCode::TOO_MANY_REQUESTS.into_response() };
-    let Ok(content) = to_bytes(body, limits::REPLY_FILE_MAX_BYTES).await else {
-        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    let content = match received(body).await {
+        Ok(content) => content,
+        Err(refused) => return refused.into_response(),
     };
     let kind = match outgoing_kind(&content) {
         Ok(kind) => kind,
@@ -186,7 +204,6 @@ pub(crate) async fn upload(
     let sha = store::blobs::sha256(&content);
     let size = u64::try_from(content.len()).unwrap_or(u64::MAX);
     let file = NewFile { sha, name: &name, kind, size };
-    let content = Vec::from(content);
     match reply_files::add(&state.pool, &cap, id, file, state.clock.now(), async || put(blobs, content, sha).await)
         .await
     {

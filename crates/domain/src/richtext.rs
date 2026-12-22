@@ -140,12 +140,15 @@ const UNSAFE: [char; 25] = [
 /// Ponctuation lue au plus après une adresse de la longueur maximale, en caractères.
 const TRAILING_MARGIN: usize = 64;
 
-/// L'adresse sans la ponctuation qui la suit ; une parenthèse fermante n'est gardée que si elle en ferme une.
+/// L'adresse sans la ponctuation qui la suit ; une parenthèse fermante n'est gardée que si elle en ferme une. Les
+/// parenthèses sont comptées une seule fois : seules des fermantes sont ensuite retirées (`TRAILING` n'en a aucune).
 fn without_trailing(token: &str) -> &str {
     let mut token = token.trim_end_matches(TRAILING);
-    while token.matches(')').count() > token.matches('(').count() {
+    let mut unpaired = token.matches(')').count().saturating_sub(token.matches('(').count());
+    while unpaired > 0 {
         let Some(shorter) = token.strip_suffix(')') else { break };
         token = shorter.trim_end_matches(TRAILING);
+        unpaired -= 1;
     }
     token
 }
@@ -471,6 +474,39 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(blocks(&line), vec![Block::Paragraph(vec![vec![t(&line)]])]);
         assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+    }
+
+    /// Audit du 22 déc. 2026 (T1) : des adresses refusées puis des centaines de parenthèses fermantes. Le compte des
+    /// parenthèses était refait à chaque parenthèse retirée, à chaque essai de lien : 25 s de calcul par affichage pour
+    /// la recette entière (96 répétitions, 198 144 caractères). Un douzième suffit à le voir.
+    #[test]
+    fn ac_p1_t19_closing_parentheses_stay_fast() {
+        for refused in ["https://@", "https://a<"] {
+            let line = format!("{}{}|", refused.repeat(76), ")".repeat(1_379)).replace('|', " ").repeat(8);
+            let started = std::time::Instant::now();
+            assert_eq!(blocks(&line).len(), 1);
+            assert!(started.elapsed().as_secs() < 5, "{refused} : {:?}", started.elapsed());
+        }
+    }
+
+    #[test]
+    fn ac_p1_t19_trailing_parentheses_kept_in_pairs() {
+        for (written, link, rest) in [
+            ("https://example.org/a)", "https://example.org/a", ")"),
+            ("https://example.org/a_(b)", "https://example.org/a_(b)", ""),
+            ("https://example.org/a_(b))", "https://example.org/a_(b)", ")"),
+            ("https://example.org/a_(b).).", "https://example.org/a_(b)", ".)."),
+            ("https://example.org/a_((b)", "https://example.org/a_((b)", ""),
+            ("https://example.org/a)b)", "https://example.org/a)b", ")"),
+            ("https://example.org/)a(", "https://example.org/)a(", ""),
+            ("https://example.org/a)))...", "https://example.org/a", ")))..."),
+        ] {
+            let mut line = vec![l(link)];
+            if !rest.is_empty() {
+                line.push(t(rest));
+            }
+            assert_eq!(blocks(written), vec![Block::Paragraph(vec![line])], "{written}");
+        }
     }
 
     fn b(s: &str) -> Inline {

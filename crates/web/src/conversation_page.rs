@@ -72,14 +72,23 @@ struct Message {
     files: Vec<FileChip>,
 }
 
-/// Une pièce jointe sous son message : nom (neutralisé), taille, et soit un lien vers la copie, soit la raison.
+/// Une pièce jointe sous son message : nom (neutralisé), taille, et ce qui l'accompagne.
 struct FileChip {
     id: String,
     name: String,
     size: u64,
     unit: &'static str,
-    /// `None` : copie visible (lien et aperçu) ; sinon la clé du texte qui dit pourquoi elle ne s'ouvre pas.
-    reason: Option<&'static str>,
+    opens: Opens,
+}
+
+/// Ce qui accompagne le nom et la taille d'une pastille.
+enum Opens {
+    /// Copie visible : lien et aperçu.
+    Copy,
+    /// Clé du texte qui dit pourquoi elle ne s'ouvre pas.
+    Not(&'static str),
+    /// Fichier que nous avons envoyé (P1-T7d3) : rien de plus, ni lien ni mention.
+    Nothing,
 }
 
 impl FileChip {
@@ -95,11 +104,12 @@ impl FileChip {
                 SizeUnit::Kib => "size-kib",
                 SizeUnit::Mib => "size-mib",
             },
-            reason: match file.shown {
-                Shown::Visible if plugged => None,
-                Shown::Visible | Shown::Waiting => Some("attachment-waiting"),
-                Shown::Unreadable => Some("attachment-unreadable"),
-                Shown::Expired => Some("attachment-expired"),
+            opens: match file.shown {
+                Shown::Visible if plugged => Opens::Copy,
+                Shown::Visible | Shown::Waiting => Opens::Not("attachment-waiting"),
+                Shown::Unreadable => Opens::Not("attachment-unreadable"),
+                Shown::Expired => Opens::Not("attachment-expired"),
+                Shown::Sent => Opens::Nothing,
             },
         }
     }
@@ -202,8 +212,8 @@ struct ConversationPage<'a> {
     refresh_secs: u64,
     /// Agent qui répond : le brouillon gardé dans l'onglet lui est propre (P1-T20).
     reply_owner: String,
-    /// Brouillon enregistré de cet agent (P1-T12f2), vide s'il n'en a pas.
-    draft: String,
+    /// Brouillon enregistré de cet agent (P1-T12f2), avec son instant et la version de la demande qu'il connaissait.
+    draft: Option<store::drafts::Draft>,
     /// Fichiers joints à sa réponse (P1-T7d1), dans l'ordre d'ajout.
     reply_files: Vec<crate::reply_files::ReplyFileChip>,
     /// Le brouillon a plus de `REPLY_FILES_MAX` fichiers : la liste dit d'en retirer (P1-T7d2).
@@ -374,9 +384,11 @@ pub(crate) async fn page(
         let mut conn = state.pool.acquire().await?;
         let page = inbox::conversation(&mut conn, number).await?;
         // Ouvrir la demande marque lues les mentions qui me nomment dans les notes affichées (P1-T10c), avant de compter
-        // celles qui restent. Un échec n'empêche pas de lire la demande : la mention reste non lue.
-        if let Some((id, page)) =
-            page.as_ref().and_then(|page| Some((domain::ConversationId::parse(&page.head.id).ok()?, page)))
+        // celles qui restent. Un échec n'empêche pas de lire la demande : la mention reste non lue. Une relecture de fond
+        // (temps réel, pastille d'envoi) ne prouve pas que l'agent l'a vue : elle ne marque rien.
+        if activity == Activity::Agent
+            && let Some((id, page)) =
+                page.as_ref().and_then(|page| Some((domain::ConversationId::parse(&page.head.id).ok()?, page)))
         {
             let shown: Vec<String> = page.messages.iter().map(|m| m.id.clone()).collect();
             let now = state.clock.now();
@@ -410,8 +422,7 @@ pub(crate) async fn page(
                     None
                 }),
                 Err(_) => None,
-            }
-            .map(|draft| draft.body),
+            },
             _ => None,
         };
         // Fichiers joints à sa réponse (P1-T7d1) : privés à l'agent qui écrit.
@@ -647,7 +658,7 @@ pub(crate) async fn page(
             note_members,
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),
-            draft: draft.unwrap_or_default(),
+            draft,
             reply_files,
             reply_files_more,
             snoozed_until: head

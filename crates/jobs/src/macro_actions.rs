@@ -2,7 +2,8 @@
 //! d'envoi a noté la réponse « envoyée » (donc après le délai d'annulation), au nom de son auteur et avec les droits de son compte
 //! à cet instant. Étiquettes, puis assignation, puis statut (une demande résolue garde ses étiquettes). Chaque action
 //! passe par la même commande qu'à l'écran et s'inscrit au journal de la demande ; une action devenue impossible
-//! (compte désactivé, étiquette archivée, agent indisponible, demande déjà résolue) est sautée sans bloquer l'email.
+//! (compte désactivé, étiquette archivée, agent indisponible, demande déjà résolue) est sautée sans bloquer l'email. Le
+//! statut est sauté aussi quand le client a écrit depuis la mise en file : la demande reste devant l'équipe.
 //! La ligne est prise avant les commandes : une panne au milieu perd au pire les actions restantes, jamais ne les double.
 
 use std::time::Duration;
@@ -10,7 +11,7 @@ use std::time::Duration;
 use domain::conversation::DomainError;
 use domain::decide::{Command, State, decide};
 use domain::response_actions::{MacroAssign, MacroStatus};
-use domain::{ConversationId, Timestamp};
+use domain::{ConversationId, MessageId, Timestamp};
 use sqlx::PgPool;
 use store::conversation::{Change, PgRepo, RepoError};
 use store::reply::take_actions;
@@ -18,6 +19,7 @@ use store::reply::take_actions;
 /// Exécute une fois les actions jointes à la réponse `message`, s'il y en a.
 pub async fn apply(pool: &PgPool, message: &str, now: Timestamp) -> Result<(), RepoError> {
     let Some(taken) = take_actions(pool, message, now).await? else { return Ok(()) };
+    let reply = MessageId::parse(message).map_err(|_| RepoError::Corrupt)?;
     let principal = {
         let mut conn = pool.acquire().await?;
         authn::for_queued_actions(&mut conn, taken.author).await?
@@ -59,7 +61,7 @@ pub async fn apply(pool: &PgPool, message: &str, now: Timestamp) -> Result<(), R
                     Err(_) => break,
                 },
             };
-            match run(&repo, taken.conversation, command, now).await? {
+            match run(&repo, taken.conversation, &reply, command, now).await? {
                 Ran::Stale => {}
                 Ran::Done => break,
             }
@@ -84,7 +86,14 @@ enum Kind {
 
 /// Une commande sur la version courante ; refusée sans effet (déjà fait, transition impossible, étiquette ou agent
 /// indisponible) : sautée et notée, sans contenu.
-async fn run(repo: &PgRepo, id: ConversationId, command: Command, now: Timestamp) -> Result<Ran, RepoError> {
+async fn run(
+    repo: &PgRepo,
+    id: ConversationId,
+    reply: &MessageId,
+    command: Command,
+    now: Timestamp,
+) -> Result<Ran, RepoError> {
+    let changes_status = matches!(command, Command::Resolve { .. } | Command::Snooze { .. });
     let Some(conversation) = repo.load(id).await? else { return Ok(Ran::Done) };
     let decided = match decide(&State::Opened(Box::new(conversation)), command, now) {
         Ok(decided) => decided,
@@ -94,8 +103,15 @@ async fn run(repo: &PgRepo, id: ConversationId, command: Command, now: Timestamp
         }
         Err(error) => return Err(RepoError::Domain(error)),
     };
-    match repo.commit(Change { decided: &decided, now, outbox: &[], audit: None }).await {
-        Ok(_) => Ok(Ran::Done),
+    let change = Change { decided: &decided, now, outbox: &[], audit: None };
+    let written =
+        if changes_status { repo.commit_after_reply(change, reply).await } else { repo.commit(change).await.map(Some) };
+    match written {
+        Ok(Some(_)) => Ok(Ran::Done),
+        Ok(None) => {
+            tracing::info!("statut de macro sauté : la demande attend l'équipe");
+            Ok(Ran::Done)
+        }
         Err(RepoError::StaleVersion) => Ok(Ran::Stale),
         Err(RepoError::TagUnavailable | RepoError::AssigneeUnavailable) => {
             tracing::info!("action de macro devenue impossible, sautée");

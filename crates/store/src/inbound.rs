@@ -36,6 +36,9 @@ pub enum Outcome {
     Stored(RawSha256),
     /// Rejeté avant stockage : rien n'est écrit dans les blobs.
     Rejected(RejectReason),
+    /// Présent dans la boîte mais jamais rendu par le serveur : aucune ligne (rien n'a été reçu), mais le curseur le
+    /// dépasse. Le rapprochement quotidien le compte alors parmi les emails absents du registre (EMAIL §4.7).
+    Unreadable,
 }
 
 /// Un email du lot : son UID, sa taille (réelle, ou annoncée par le serveur pour un trop gros) et son sort.
@@ -57,6 +60,13 @@ const SET_JUNK: &str = "UPDATE mailboxes SET junk_uid_validity = $2, junk_last_u
 const INSERT: &str =
     "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, reject_reason, raw_sha256, size_bytes)
      VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING";
+
+const COPY: &str = "INSERT INTO inbound_copies (mailbox_id, folder, uid_validity, uid, inbound_id)
+     SELECT $1::uuid, $2, $3, $4, i.id FROM inbound_emails i
+      WHERE i.raw_sha256 = $5 AND i.mailbox_id = $1::uuid
+        AND NOT EXISTS (SELECT 1 FROM inbound_emails k WHERE k.mailbox_id = $1::uuid AND k.folder = $2
+                          AND k.uid_validity = $3 AND k.uid = $4)
+     ON CONFLICT DO NOTHING";
 
 fn folder_name(folder: MailFolder) -> &'static str {
     match folder {
@@ -115,19 +125,33 @@ pub async fn record_batch(
             Outcome::Stored(sha) => ("stored", None, Some(sha.as_bytes().to_vec())),
             Outcome::Rejected(RejectReason::TooLarge) => ("rejected", Some("too_large"), None),
             Outcome::Rejected(RejectReason::HeadersTooLarge) => ("rejected", Some("headers_too_large"), None),
+            Outcome::Unreadable => continue,
         };
-        inserted += sqlx::query(INSERT)
+        let added = sqlx::query(INSERT)
             .bind(id.to_string())
             .bind(folder_name(folder))
             .bind(i64::from(uid_validity.get()))
             .bind(i64::from(record.uid.get()))
             .bind(status)
             .bind(reason)
-            .bind(sha)
+            .bind(&sha)
             .bind(i64::try_from(record.size).unwrap_or(i64::MAX))
             .execute(&mut **tx)
             .await?
             .rows_affected();
+        inserted += added;
+        // Brut déjà connu sous un autre UID (dossier renuméroté, copie dans l'autre dossier) : ignoré, mais inscrit comme
+        // copie pour le rapprochement (P2-T10b), qui sinon le prendrait pour un email perdu.
+        if let (0, Some(sha)) = (added, &sha) {
+            sqlx::query(COPY)
+                .bind(id.to_string())
+                .bind(folder_name(folder))
+                .bind(i64::from(uid_validity.get()))
+                .bind(i64::from(record.uid.get()))
+                .bind(sha)
+                .execute(&mut **tx)
+                .await?;
+        }
     }
     let Some(last_uid) = records.iter().map(|r| r.uid.get()).max() else { return Ok(inserted) };
     let advances = current.is_none_or(|c| c.uid_validity != uid_validity || last_uid > c.last_uid);
