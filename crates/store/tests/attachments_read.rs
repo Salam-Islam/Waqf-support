@@ -212,8 +212,9 @@ async fn sent_file(pool: &PgPool, message: &str, name: &str, order: i64, sent: b
 
 /// P1-T7d3 : sous une réponse envoyée, les fichiers qui sont partis avec elle, dans l'ordre d'ajout, nom et taille
 /// seulement (`Sent` : ni aperçu ni lien) ; ni ceux d'un brouillon, ni ceux d'une autre réponse.
-#[sqlx::test]
-async fn ac_p1_t7_page_lists_sent_reply_files(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_page_lists_sent_reply_files() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (number, m) = message(&pool).await?;
     let received = file(&pool, &m, "photo.png", "clean", Some(1), 30, false).await?;
     let answer = reply(&pool, &m).await?;
@@ -245,8 +246,9 @@ async fn ac_p1_t7_page_lists_sent_reply_files(pool: PgPool) -> TestResult {
 }
 
 /// Fichiers reçus et envoyés comptent ensemble dans la borne `ATTACHMENTS_SHOWN_MAX` : les plus récents sont gardés.
-#[sqlx::test]
-async fn ac_p1_t7_sent_files_share_the_page_bound(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_sent_files_share_the_page_bound() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (_, m) = message(&pool).await?;
     file(&pool, &m, "ancienne.png", "pending", None, 30, false).await?;
     let answer = reply(&pool, &m).await?;
@@ -266,8 +268,9 @@ async fn ac_p1_t7_sent_files_share_the_page_bound(pool: PgPool) -> TestResult {
 
 /// P1-T7d3 : la page lit les fichiers envoyés par message (`message_id = ANY(...)`) à chaque ouverture d'une demande ;
 /// un index le sert, sans parcourir tous les fichiers jamais envoyés (migration 0068).
-#[sqlx::test]
-async fn ac_p1_t7_sent_files_indexed_by_message(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_sent_files_indexed_by_message() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let indexed: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename = 'reply_files' AND indexdef LIKE '%(message_id)%')",
     )

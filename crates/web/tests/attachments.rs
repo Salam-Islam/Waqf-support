@@ -381,8 +381,9 @@ async fn sent_reply(pool: &PgPool, of: &str, name: &str) -> R<(String, String)> 
 /// P1-T7d3 : sous la réponse envoyée, chaque fichier parti avec elle en pastille (nom neutralisé dans un `<bdi>`,
 /// taille), sans aperçu ni lien ni mention d'état : nos propres fichiers ne se téléchargent pas (pas d'antivirus,
 /// F-MAIL-IN-8). En arabe aussi.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_sent_files_shown_under_reply(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t7_sent_files_shown_under_reply() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
     let (number, m) = request(&pool).await?;
     let (answer, sent) = sent_reply(&pool, &m, "plan-\u{202e}fdp.pdf").await?;
@@ -412,8 +413,9 @@ async fn ac_p1_t7_sent_files_shown_under_reply(pool: PgPool) -> R<()> {
 }
 
 /// P1-T7d3, règle de T7c1 (D1) : l'observateur ne voit pas non plus les fichiers envoyés, ni noms ni pastilles.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_viewer_page_has_no_sent_files(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t7_viewer_page_has_no_sent_files() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let cookie = signed_in(&pool, "obs@example.org", "viewer").await?;
     let (number, m) = request(&pool).await?;
     let (answer, sent) = sent_reply(&pool, &m, "plan.pdf").await?;
