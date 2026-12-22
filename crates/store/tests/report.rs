@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use domain::authz::CanIngest;
 use domain::decide::{Command, State, decide};
-use domain::{ConversationId, Timestamp};
 use domain::report::{Period, Targets, WeekFigures};
+use domain::{ConversationId, Timestamp};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::conversation::{Change, PgRepo};
