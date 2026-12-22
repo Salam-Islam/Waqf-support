@@ -1,12 +1,14 @@
 //! P5-T1e2 : règles « prêt » et conseils du graphe du bot (ADR 0019, BOT §16). Un constat ne porte que des codes et
 //! des identifiants. Textes inventés.
 
+use domain::bot::graph::walk::{Origin, Screen};
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger,
+    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger, compile,
 };
 use domain::bot::graph_ready::{GraphCode, GraphPlace, Served, check_graph, ready_graph};
 use domain::bot::{Label, Level, Message, ResponseUse, Texts};
 use domain::{Locale, ResponseId, TagId, limits};
+use proptest::prelude::*;
 
 type Seen = (Level, GraphCode, GraphPlace, Option<Locale>);
 
@@ -325,6 +327,105 @@ fn ac_p5_t1_graph_ready_sub_flows() {
             (Level::Advice, GraphCode::SubUnused, GraphPlace::Flow(f(9)), None),
         ]
     );
+}
+
+/// Parcours par défaut : Début 10 → Aller à 11 (sous-parcours 9) → (Équipe 12 | Réponse 13). Sous-parcours 9 à deux
+/// sorties : Début 90 → Boutons 91 → deux fins, qui rendent les sorties `ends`.
+#[cfg(test)]
+fn two_exits(ends: [usize; 2]) -> Vec<Flow> {
+    let exits = ["Fini", "Abandon"].map(|n| Label::parse(n).unwrap()).to_vec();
+    let [left, right] = ends;
+    vec![
+        flow(
+            2,
+            FlowKind::Default,
+            vec![
+                start(10, Some(11)),
+                block(11, BlockKind::GoTo { flow: f(9), exits: vec![Some(b(12)), Some(b(13))] }),
+                block(12, BlockKind::Team),
+                block(13, BlockKind::Answer(rid(1))),
+            ],
+        ),
+        flow(
+            9,
+            FlowKind::Sub { exits },
+            vec![
+                start(90, Some(91)),
+                buttons(91, &[Some(92), Some(93)]),
+                block(92, BlockKind::SubEnd { exit: left }),
+                block(93, BlockKind::SubEnd { exit: right }),
+            ],
+        ),
+    ]
+}
+
+#[test]
+fn ac_p5_t1_graph_ready_exit_never_returned() {
+    let once = (Level::Advice, GraphCode::SubCalledOnce, GraphPlace::Flow(f(9)), None);
+    let unused = (Level::Advice, GraphCode::SubExitUnused, GraphPlace::Flow(f(9)), None);
+    let graph = Graph::new(two_exits([0, 1])).unwrap();
+    assert_eq!(seen(&graph, &served()), [once]);
+    // Aucune fin ne rend « Abandon » : le bloc branché dessus n'est jamais montré.
+    let graph = Graph::new(two_exits([0, 0])).unwrap();
+    let lost = |n: u32| (Level::Error, GraphCode::Unreached, GraphPlace::Block(b(n)), None);
+    assert_eq!(seen(&graph, &served()), [lost(13), once, unused]);
+    let graph = Graph::new(two_exits([1, 1])).unwrap();
+    assert_eq!(seen(&graph, &served()), [lost(12), once, unused]);
+    // Une fin que personne n'atteint ne rend rien.
+    let mut flows = two_exits([0, 1]);
+    if let Some(Block { kind: BlockKind::Buttons { buttons, .. }, .. }) =
+        flows.get_mut(1).and_then(|s| s.blocks.get_mut(1))
+    {
+        buttons.iter_mut().for_each(|b| b.next = to(92));
+    }
+    let graph = Graph::new(flows).unwrap();
+    assert_eq!(seen(&graph, &served()), [lost(13), once, unused, lost(93)]);
+    // La même suite branchée aussi sur la sortie rendue : bloc atteint, seul le conseil reste.
+    let mut flows = two_exits([0, 0]);
+    if let Some(caller) = flows.first_mut() {
+        caller.blocks.pop();
+        if let Some(Block { kind: BlockKind::GoTo { exits, .. }, .. }) = caller.blocks.get_mut(1) {
+            *exits = vec![to(12), to(12)];
+        }
+    }
+    let graph = Graph::new(flows).unwrap();
+    assert_eq!(seen(&graph, &served()), [once, unused]);
+    assert!(ready_graph(&graph, &served()).is_ok(), "un conseil seul ne bloque pas");
+    // Un sous-parcours sans suite connue (absent) : ses suites comptent comme atteintes, seule l'absence est signalée.
+    let mut flows = two_exits([0, 0]);
+    flows.pop();
+    let graph = Graph::new(flows).unwrap();
+    assert_eq!(seen(&graph, &served()), one(Level::Error, GraphCode::MissingSub, GraphPlace::Block(b(11))));
+}
+
+#[cfg(test)]
+fn to(n: u32) -> Option<BlockId> {
+    Some(b(n))
+}
+
+proptest! {
+    /// « Prêt » et la table d'écrans disent la même chose : un bloc à écran est atteint si et seulement si la table le
+    /// montre, quelles que soient les fins du sous-parcours.
+    #[test]
+    fn ac_p5_t1_graph_ready_reach_matches_table(left in 0usize..2, right in 0usize..2, swap in any::<bool>()) {
+        let mut flows = two_exits([left, right]);
+        if swap && let Some(Block { kind: BlockKind::GoTo { exits, .. }, .. }) =
+            flows.first_mut().and_then(|c| c.blocks.get_mut(1))
+        {
+            exits.reverse();
+        }
+        let graph = Graph::new(flows).unwrap();
+        let entry = compile(&graph).unwrap().remove(0);
+        let shown = |n: u32| entry.rows.iter().any(|r| match r.screen {
+            Screen::Block(at) | Screen::Team(Origin::Block(at)) => at.block == b(n),
+            _ => false,
+        });
+        for n in [12, 13] {
+            let lost = seen(&graph, &served())
+                .contains(&(Level::Error, GraphCode::Unreached, GraphPlace::Block(b(n)), None));
+            prop_assert_eq!(lost, !shown(n), "bloc {}", n);
+        }
+    }
 }
 
 /// Début → Boutons (7) → 7 Boutons (7) → 49 fins, dont les premières passent par un Message : `total` blocs (58 à 107),

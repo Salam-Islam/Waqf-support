@@ -389,9 +389,9 @@ décrivent le cas d'un seul parcours ; ils seront réécrits sur le graphe avec 
 | Profondeur (blocs du Début à une fin) | 12 au plus | | Au-delà de 6 écrans |
 | Blocs | 150 par parcours, 600 dans le bot | | Au-delà de 80 par parcours |
 | Parcours et sous-parcours | 20 au plus | Un parcours par défaut | Parcours masqué par un plus prioritaire |
-| Liens | Un par sortie au plus, même parcours | Chaque sortie reliée ; chaque bloc atteint | |
+| Liens | Un par sortie au plus, même parcours | Chaque sortie reliée ; chaque bloc atteint (par une sortie que le sous-parcours rend vraiment) | |
 | Fin | | Toute marche en avant finit sur Réponse, Équipe ou fin de sous-parcours | |
-| Sous-parcours | Un niveau d'appel | Existant et prêt | Appelé une seule fois |
+| Sous-parcours | Un niveau d'appel | Existant et prêt | Appelé une seule fois ; sortie qu'aucune fin atteinte ne rend |
 
 Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 
