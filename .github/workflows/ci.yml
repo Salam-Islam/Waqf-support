@@ -146,7 +146,8 @@ jobs:
     needs: scope
     if: needs.scope.outputs.kani == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # 30 min (P2-T22i) : à 20, un runner lent coupait une part normale (PR 291 et 304, 22 déc. 2026).
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -177,14 +178,15 @@ jobs:
           done < <(grep -rl '#\[kani::proof' crates/domain/src | sort)
           total="$(grep -rho '#\[kani::proof' crates | wc -l)"
           [ "${#names[@]}" -eq "$total" ] || { echo "kani : $total preuves, ${#names[@]} noms lus" >&2; exit 1; }
-          # Durées en secondes (CI du 19 déc. 2026, PR 233) ; à mettre à jour quand une preuve change beaucoup.
+          # Durées en secondes (CI de main du 22 déc. 2026, 4b125e1) ; toute preuve doit y figurer (test ac_p2_t22i_kani_proofs_all_costed).
           declare -A cost=(
-            [proofs::kani_bot_graph_step_stays_human]=326 [proofs::kani_pending_only_after_send]=279
-            [proofs::kani_bot_graph_human_exit]=139 [proofs::kani_version_monotonic_status]=137
-            [proofs::kani_version_monotonic_tag]=136 [proofs::kani_version_monotonic_note_assign]=116
-            [proofs::kani_version_monotonic_untag]=61 [proofs::kani_bot_outline_human_exit]=46
-            [proofs::kani_thread_priority]=46 [proofs::kani_single_reply_per_version]=45
-            [proofs::kani_reply_token]=7 [proofs::kani_reply_token_rejects_others]=6 [proofs::kani_transition_total_and_sound]=2
+            [proofs::kani_bot_graph_step_stays_human]=356 [proofs::kani_auto_status_never_early]=291
+            [proofs::kani_pending_only_after_send]=286 [proofs::kani_version_monotonic_note_assign]=152
+            [proofs::kani_version_monotonic_tag]=138 [proofs::kani_bot_graph_human_exit]=129
+            [proofs::kani_version_monotonic_status]=119 [proofs::kani_version_monotonic_untag]=75
+            [proofs::kani_bot_outline_human_exit]=56 [proofs::kani_single_reply_per_version]=36
+            [proofs::kani_thread_priority]=34 [proofs::kani_reply_token]=7 [proofs::kani_reply_token_rejects_others]=5
+            [proofs::kani_note_never_emailed]=4 [proofs::kani_transition_total_and_sound]=1 [proofs::kani_sla_no_overflow]=1
           )
           loads=(); for ((i = 0; i < ${{ strategy.job-total }}; i++)); do loads+=(0); done
           args=(); mine=0

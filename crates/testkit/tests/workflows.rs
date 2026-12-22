@@ -637,3 +637,39 @@ fn ac_p2_t22h_unneeded_runners_not_reserved() -> TestResult {
     }
     Ok(())
 }
+
+/// P2-T22i : chaque preuve Kani a sa durée dans le tableau de répartition (une preuve absente pèse 400 s par défaut et
+/// déséquilibre les parts), et une part a 30 min avant d'être coupée.
+#[test]
+fn ac_p2_t22i_kani_proofs_all_costed() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    let kani = job(&ci, "kani").ok_or("job kani absent")?;
+    assert!(kani.contains("\n    timeout-minutes: 30\n"), "kani : 30 min par part");
+    let proofs = fs::read_to_string(root.join("crates/domain/src/proofs.rs"))?;
+    let lines: Vec<&str> = proofs.lines().collect();
+    let mut names = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if line.trim() == "#[kani::proof]" {
+            let name = lines
+                .iter()
+                .skip(i + 1)
+                .take(4)
+                .find_map(|l| l.split("fn kani_").nth(1))
+                .and_then(|rest| rest.split('(').next())
+                .ok_or("preuve sans nom")?;
+            names.push(format!("kani_{name}"));
+        }
+    }
+    let total = fs::read_dir(root.join("crates/domain/src"))?
+        .filter_map(Result::ok)
+        .filter_map(|e| fs::read_to_string(e.path()).ok())
+        .map(|s| s.matches("#[kani::proof").count())
+        .sum::<usize>();
+    assert_eq!(names.len(), total, "toutes les preuves sont dans proofs.rs");
+    assert!(names.len() >= 16);
+    for name in &names {
+        assert!(kani.contains(&format!("[proofs::{name}]=")), "{name} absente du tableau des durées");
+    }
+    Ok(())
+}
