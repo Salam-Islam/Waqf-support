@@ -15,7 +15,7 @@ Le propriétaire n'est pas développeur (expert en sécurité) : chaque tâche f
 ## Stack (figée par ADR)
 Rust stable, édition 2024, workspace ; axum, tokio, sqlx (PostgreSQL 18), askama, htmx 4 (SSE prévu, P1-T8c).
 Widget : TypeScript strict, web component sans framework, esbuild, zéro dépendance runtime.
-Crates : `domain` (pur, sans I/O) · `mail` · `store` · `authn` (connexion, sessions) · `web` · `jobs` (tâches de fond) · `render` (copie sûre des images, processus isolé) · `ai` (port du modèle et masquage, pas encore branché) · `app` (binaire) · `testkit` · `kb` (fichier d'échange du bot ; base de connaissances prévue) · `sim` (vide).
+Crates : `domain` (pur, sans I/O) · `mail` · `store` · `authn` (connexion, sessions) · `web` · `jobs` (tâches de fond) · `render` (copie sûre des images, processus isolé) · `ai` (port du modèle et masquage, pas encore branché) · `app` (binaire) · `testkit` · `kb` (fichier d'échange du bot ; base de connaissances prévue) · `sim` (`MemoryRepo` de la simulation ; simulateur prévu, P2-T1b).
 
 ## Commandes (`just`)
 - `just check` : fmt + clippy `-D warnings` + nextest sur un vrai PostgreSQL (chaque requête SQL est exécutée par un test ; pas de `query!` : les requêtes SQL ne sont pas vérifiées à la compilation) + cargo-deny. **Vert avant de déclarer fini.**

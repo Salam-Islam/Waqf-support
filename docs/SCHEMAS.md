@@ -167,7 +167,8 @@ flowchart TD
   ai --> domain
   kb --> domain
   store --> kb
-  sim
+  sim --> store
+  sim --> domain
 ```
 
 | Crate | Rôle | Effets externes |
@@ -183,7 +184,7 @@ flowchart TD
 | `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
 | `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; base de connaissances prévue (P4) | aucun |
-| `sim` | Réservée (vide aujourd'hui) | aucun |
+| `sim` | Simulation (P2-T1, de développement seulement, jamais dans `app`) : trait `Repo` (le seul du dépôt) et `MemoryRepo`, qui passe la même batterie de contrat que `PgRepo` (`sim/tests/contract.rs`) ; le simulateur arrive avec P2-T1b | aucun |
 
 `domain` ne dépend d'aucune crate du dépôt : c'est le cœur fonctionnel, tout le reste est l'enveloppe.
 
@@ -901,7 +902,7 @@ flowchart TB
 ## 12. Écart avec la cible, et tenue à jour
 
 Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb` n'a que le fichier d'échange du bot), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage et le budget),
-simulation (`sim`), antivirus (`clamd`), stockage objet,
+simulateur et invariants de la simulation (P2-T1b ; `MemoryRepo` existe, P2-T1a), antivirus (`clamd`), stockage objet,
 échéances de première réponse et de résolution et vue « en retard » (F-SLA-1, P2-T4c), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 
 Présent en partie seulement :
