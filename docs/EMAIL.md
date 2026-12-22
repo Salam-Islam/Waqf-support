@@ -213,10 +213,11 @@ Heuristiques combinées, testées sur le corpus :
   doit contenir un chiffre (la date) et tenir en 300 caractères ; sur deux lignes, seulement si la coupure tombe autour de l'adresse (Gmail coupe juste après l'adresse, ou juste avant quand le nom est long) et que la 2e ligne n'est pas à elle seule un en-tête ; un en-tête coupé en trois lignes n'est pas reconnu. Le texte nouveau est calculé à la réception : un email déjà reçu garde son découpage.
   Les blocs `>` intercalés avec des réponses sont gardés.
 - **Email en HTML seul** (audit du 22 déc. 2026, E10 et T5) : sans partie texte, ou si elle est blanche, le corps est le texte tiré du HTML
-  **nettoyé** (§6, donc après ses bornes de taille, de balises et de recopies ; jamais du HTML reçu), 200 000 caractères au plus
+  **nettoyé** (§6, donc après ses bornes de taille, de balises et de recopies ), 200 000 caractères au plus
   (`mail::html_text`). Un `<blockquote>` y devient des lignes `> `, que les règles ci-dessus reconnaissent. La recherche, l'extrait, l'écran et la
   citation lisent ce corps comme un autre. Un lien n'y garde que son texte : sa destination se voit dans la version HTML. Un HTML refusé par les bornes
-  ne donne aucun texte. **Non rattrapé** : un email en HTML seul reçu avant cette version reste sans texte (ni recherche, ni extrait, ni
+  donne son texte brut, sans balise ni citation reconnue (`text_of_refused`), jamais un message vide. Un texte caché par le style du HTML (amorce
+  d'infolettre) apparaît dans ce corps. **Non rattrapé** : un email en HTML seul reçu avant cette version reste sans texte (ni recherche, ni extrait, ni
   citation) ; sa version HTML reste lisible. Le relire depuis son brut demanderait une tâche à part.
 - Corpus : `fixtures/mail/quotes/` (`*.in.txt` et `*.out.txt`).
 

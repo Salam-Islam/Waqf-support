@@ -616,13 +616,16 @@ async fn ac_p1_t6_html_only_email_keeps_its_text() -> TestResult {
     Ok(())
 }
 
-/// Un HTML refusé par les bornes du nettoyage n'est jamais lu pour en tirer du texte ; une partie texte blanche est
+/// Un HTML refusé par les bornes du nettoyage garde son texte, sans balise ni script ; une partie texte blanche est
 /// remplacée, une partie texte écrite ne l'est pas.
 #[tokio::test]
-async fn ac_p1_t6_html_text_only_from_clean_html_and_blank_text() -> TestResult {
+async fn ac_p1_t6_html_text_of_refused_html_and_blank_text() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "html-bornes").await?;
-    let hostile = format!("secret {}", "<b>x".repeat(domain::limits::EMAIL_HTML_MAX_TAGS + 1));
+    let hostile = format!(
+        "<script>alert(1)</script><p>Salam, l'écran est noir</p>{}",
+        "<br>".repeat(domain::limits::EMAIL_HTML_MAX_TAGS + 1)
+    );
     let parts = |id: &str, text: &str| {
         format!(
             "From: Nadia <nadia@example.net>\r\nTo: support@example.org\r\nSubject: S\r\nMessage-ID: <{id}@example.net>\r\n\
@@ -635,7 +638,10 @@ async fn ac_p1_t6_html_text_only_from_clean_html_and_blank_text() -> TestResult 
     }
     let bodies: Vec<(String,)> =
         sqlx::query_as("SELECT trim(body_text, E' \\r\\n') FROM messages ORDER BY id").fetch_all(&f.pool).await?;
-    assert_eq!(bodies.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["", "du HTML", "du texte"]);
+    assert_eq!(
+        bodies.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(),
+        ["Salam, l'écran est noir", "du HTML", "du texte"]
+    );
     Ok(())
 }
 

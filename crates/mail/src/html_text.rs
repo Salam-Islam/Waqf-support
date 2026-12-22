@@ -1,5 +1,6 @@
 //! Texte d'un email en HTML seul (audit du 22 déc. 2026, E10 et T5), pour la recherche, l'extrait et la citation. Il est
-//! tiré du HTML **nettoyé** : ni script, ni style, et les bornes du nettoyage sont déjà passées. Calcul linéaire.
+//! tiré du HTML **nettoyé** : ni script, ni style, et les bornes du nettoyage sont déjà passées. Calcul linéaire. Si le
+//! nettoyage a refusé le HTML, `text_of_refused`.
 
 use domain::limits;
 use mail_parser::decoders::html::html_to_text;
@@ -31,6 +32,13 @@ pub fn text(html: &CleanHtml) -> String {
     // Le HTML nettoyé ferme tous ses éléments : la fin n'est jamais dans une citation.
     push(&mut out, html.get(start..).unwrap_or_default(), false);
     bounded(out.trim(), limits::PARSED_MAX_BODY_CHARS)
+}
+
+/// Le texte d'un HTML que le nettoyage a refusé : sans lui, un email en HTML seul n'aurait aucun corps. Simple suppression
+/// des balises, sans arbre ni citation reconnue ; le résultat est du texte, toujours échappé à l'affichage.
+#[must_use]
+pub fn text_of_refused(received: &str) -> String {
+    bounded(html_to_text(received).trim(), limits::PARSED_MAX_BODY_CHARS)
 }
 
 fn push(out: &mut String, html: &str, quoted: bool) {

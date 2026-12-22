@@ -3,7 +3,7 @@
 use domain::limits;
 use domain::quote::{NewText, new_text};
 use mail::html::{Sanitized, sanitize};
-use mail::html_text::text;
+use mail::html_text::{text, text_of_refused};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -53,4 +53,13 @@ fn ac_p1_t6_html_text_is_bounded_and_fast() -> TestResult {
     assert_eq!(text(&html).lines().count(), limits::EMAIL_HTML_MAX_TAGS / 2 - 1);
     assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
     Ok(())
+}
+
+/// Un HTML que le nettoyage refuse donne quand même son texte : sans balise, sans script ni style, borné.
+#[test]
+fn ac_p1_t6_html_text_of_refused_html() {
+    let html = "<style>a{}</style><script>alert(1)</script><p>Salam &amp; merci\0</p><p>L'écran est noir";
+    assert_eq!(text_of_refused(html), "Salam & merci\nL'écran est noir");
+    let long = "a".repeat(limits::PARSED_MAX_BODY_CHARS + 1);
+    assert_eq!(text_of_refused(&long).chars().count(), limits::PARSED_MAX_BODY_CHARS);
 }

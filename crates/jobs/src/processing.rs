@@ -251,7 +251,7 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
         None => None,
         Some(received) => match mail::html::sanitize_apart(received).await {
             Ok(Sanitized::Clean { html, .. }) => {
-                // Sans partie texte écrite, le corps est tiré du HTML nettoyé, jamais du HTML reçu : la recherche,
+                // Sans partie texte écrite, le corps est tiré du HTML nettoyé : la recherche,
                 // l'extrait et la citation le lisent comme tout autre texte.
                 if email.text.as_deref().is_none_or(|text| text.trim().is_empty()) {
                     email.text = Some(mail::html_text::text(&html));
@@ -265,6 +265,13 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
             }
         },
     };
+    // HTML refusé et aucune partie texte écrite : son texte brut, plutôt qu'un message vide que personne ne lirait.
+    if html.is_none()
+        && let Some(refused) = email.html.as_deref()
+        && email.text.as_deref().is_none_or(|text| text.trim().is_empty())
+    {
+        email.text = Some(mail::html_text::text_of_refused(refused));
+    }
     // Pièces jointes : empreintes inscrites dans la transaction, contenus rangés APRÈS le COMMIT (donc jamais pour un
     // doublon ni après un échec). La purge tient le verrou de chaque contenu : voir `store::attachments`.
     let files = mail::parse::attachment_files(&raw);
