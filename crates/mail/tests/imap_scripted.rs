@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use domain::limits;
-use domain::mailbox::{Fetched, ImapUid, MailCursor, MailFolder, SecretName, SourceError, UidValidity};
-use domain::ports::{InboundMailSource, MailboxListing};
+use domain::mailbox::{Fetched, ImapUid, MailCursor, MailFolder, SecretName, SentMessageId, SourceError, UidValidity};
+use domain::ports::{InboundMailSource, MailboxListing, SentLookup};
 use mail::imap::tls_with_roots;
 use mail::{ImapIdleSource, ImapSettings, SecretRef};
 use rustls::pki_types::pem::PemObject;
@@ -30,6 +30,8 @@ struct Mailbox {
     no_body: BTreeSet<u32>,
     /// `SEARCH` ne trouve rien, même ce que `FETCH` décrit.
     broken_search: bool,
+    /// `SEARCH` finit par `NO` ou `BAD`, après une ligne vide.
+    refused_search: Option<&'static str>,
     /// Emails dont le serveur annonce une petite taille, puis envoie bien plus que le maximum admis.
     lying: BTreeSet<u32>,
     /// Email supprimé juste après avoir été décrit.
@@ -44,6 +46,11 @@ type Shared = Arc<Mutex<Mailbox>>;
 
 fn raw(uid: u32) -> String {
     format!("Message-ID: <{uid}@example.net>\r\n\r\nSalam {uid}")
+}
+
+/// Le `Message-ID` que l'application aurait écrit pour l'email `uid` d'« Envoyés ».
+fn sent_id(uid: u32) -> String {
+    format!("<0190a8f0-0000-7000-8000-{uid:012}@example.net>")
 }
 
 /// `12`, `1:200`, `13:*` (qui désigne toujours au moins le dernier email) ou une liste (`11:12,14`).
@@ -62,6 +69,11 @@ fn selected(mailbox: &Mailbox, set: &str) -> Vec<u32> {
 fn answer(mailbox: &Mailbox, command: &str) -> (String, bool) {
     let mut words = command.split(' ').skip(2);
     let (verb, what) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+    if verb == "SEARCH" && what == "HEADER" {
+        let id = command.rsplit('"').nth(1).unwrap_or_default();
+        let found = mailbox.uids.iter().filter(|uid| id == sent_id(**uid)).map(|uid| format!(" {uid}"));
+        return (format!("* SEARCH{}\r\n", found.collect::<String>()), mailbox.refused_search.is_none());
+    }
     if verb == "SEARCH" {
         let set = if what == "UID" { words.next().unwrap_or_default() } else { "1:*" };
         let found: String = selected(mailbox, set).iter().map(|uid| format!(" {uid}")).collect();
@@ -122,7 +134,14 @@ async fn converse(tcp: TcpStream, acceptor: TlsAcceptor, mailbox: Shared) {
                 .unwrap_or_default(),
             _ => (String::new(), true),
         };
-        let done = if complete { "OK fait" } else { "NO [SERVERBUG] certains messages n'ont pas pu etre lus" };
+        let refused = mailbox.lock().ok().and_then(|m| m.refused_search).filter(|_| !complete);
+        let done = if let Some(refused) = refused {
+            refused
+        } else if complete {
+            "OK fait"
+        } else {
+            "NO [SERVERBUG] certains messages n'ont pas pu etre lus"
+        };
         let _ = stream.get_mut().write_all(format!("{data}{tag} {done}\r\n").as_bytes()).await;
     }
 }
@@ -160,7 +179,7 @@ async fn serve(test: &str, mailbox: Mailbox) -> R<(ImapIdleSource, Shared)> {
         port: listener.local_addr()?.port(),
         user: "test".into(),
         junk_folder: Some("Junk".into()),
-        sent_folder: None,
+        sent_folder: Some("Sent".into()),
     };
     let shared = Arc::new(Mutex::new(mailbox));
     let (acceptor, seen) = (TlsAcceptor::from(Arc::new(server)), Arc::clone(&shared));
@@ -369,5 +388,22 @@ async fn ac_p2_t10_undescribed_email_stays_in_the_listing() -> R<()> {
     let listing = source.list_since(MailFolder::Inbox, since).await?;
     let found: Vec<_> = listing.emails.iter().map(|(uid, id, _)| (uid.get(), id.as_deref())).collect();
     assert_eq!(found, [(11, Some("11@example.net")), (12, None), (13, Some("13@example.net"))]);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (E8) : une recherche que le serveur refuse n'est jamais « absent d'Envoyés » : le contrôle est
+/// impossible, il n'est pas compté. Une recherche menée au bout dit trouvé ou absent, sur la même connexion.
+#[tokio::test]
+async fn ac_p1_t9c_refused_search_is_never_absent() -> R<()> {
+    let id = |uid: u32| SentMessageId::parse(&sent_id(uid));
+    let (mut source, server) = serve("sent-search", mailbox([11, 12], &[], &[])).await?;
+    assert_eq!(source.has_message_id(&id(12)?).await, Ok(true));
+    assert_eq!(source.has_message_id(&id(99)?).await, Ok(false));
+    for refused in ["NO [UNAVAILABLE] trop occupe", "BAD recherche impossible"] {
+        server.lock().map_err(|_| "verrou")?.refused_search = Some(refused);
+        assert_eq!(source.has_message_id(&id(99)?).await, Err(SourceError::Unavailable), "{refused}");
+    }
+    server.lock().map_err(|_| "verrou")?.refused_search = None;
+    assert_eq!(source.has_message_id(&id(99)?).await, Ok(false));
     Ok(())
 }

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_imap::error::Error as ImapError;
+use async_imap::imap_proto::{MailboxDatum, Response, Status};
 use async_imap::{Client, Session};
 use domain::limits;
 use domain::mailbox::{FetchBatch, Fetched, ImapUid, MailCursor, MailFolder, SentMessageId, SourceError, UidValidity};
@@ -282,10 +283,30 @@ impl ImapIdleSource {
         let mut session = self.session().await?;
         session.get_mut().reset();
         bounded(session.examine(&folder)).await?;
-        session.get_mut().reset();
-        let found = bounded(session.uid_search(format!("HEADER Message-ID \"{}\"", id.as_str()))).await?;
+        let found = Self::found(&mut session, &format!("HEADER Message-ID \"{}\"", id.as_str())).await?;
         self.session = Some(session);
-        Ok(!found.is_empty())
+        Ok(found)
+    }
+
+    /// Cette recherche trouve-t-elle un email ? `uid_search` d'async-imap lit un `NO` ou un `BAD` final comme une liste
+    /// vide (audit du 22 déc. 2026, E8) : la réponse finale est donc lue ici, et seul un `OK` permet de dire « absent ».
+    async fn found(session: &mut ImapSession, query: &str) -> Result<bool, SourceError> {
+        session.get_mut().reset();
+        let search = async {
+            let sent = session.run_command(format!("UID SEARCH {query}")).await?;
+            let mut found = false;
+            while let Some(response) = session.read_response().await? {
+                match response.parsed() {
+                    Response::MailboxData(MailboxDatum::Search(uids)) => found |= !uids.is_empty(),
+                    Response::Done { tag, status, .. } if *tag == sent => {
+                        return Ok((*status == Status::Ok).then_some(found));
+                    }
+                    _ => {}
+                }
+            }
+            Err(ImapError::ConnectionLost)
+        };
+        bounded(search).await?.ok_or(SourceError::Unavailable)
     }
 
     /// Rapprochement (P2-T10b) : `EXAMINE` (lecture seule), UID des emails arrivés depuis la veille du jour de `since`,
