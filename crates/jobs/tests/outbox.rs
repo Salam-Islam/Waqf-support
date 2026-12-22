@@ -9,7 +9,7 @@ mod inbound;
 use std::sync::Mutex;
 
 use domain::ConversationPrefix;
-use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
+use domain::ports::{OutboundMail, OutgoingMail, SendFailure, TaskHealth};
 use domain::reply_token::reply_conversation;
 use domain::timestamp::Timestamp;
 use inbound::{client_writes, email_enters};
@@ -343,7 +343,7 @@ async fn ac_p1_t9c_unknown_result_never_retried() -> TestResult {
     assert_eq!(state(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned()));
     let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
     let mut conn = pool.acquire().await?;
-    let page = store::inbox::conversation(&mut conn, domain::ConversationNumber::new(number.try_into()?)?)
+    let page = store::inbox::conversation(&mut conn, domain::ConversationNumber::new(number.try_into()?)?, None)
         .await?
         .ok_or("conversation absente")?;
     let delivery: Vec<&str> = page.messages.iter().map(|m| m.delivery.as_str()).collect();
@@ -378,7 +378,7 @@ async fn ac_p1_t9c_reply_waits_for_a_broken_mailbox() -> TestResult {
     let app = app_pool(&pool).await?;
     let refused = SendFailure::Auth { code: Some(535) };
     let fake = Fake::new([vec![Err(refused); 7], vec![Err(SendFailure::Tls); 2]].concat());
-    let verdict = jobs::outbox::Verdict::default();
+    let health = jobs::health::Health::default();
     let mut at = T0;
     for (done, wait) in [60, 300, 900, 3_600, 3_600, 3_600, 3_600, 3_600, 3_600].into_iter().enumerate() {
         let (capture, guard) = capture::Capture::install();
@@ -388,8 +388,9 @@ async fn ac_p1_t9c_reply_waits_for_a_broken_mailbox() -> TestResult {
         assert_eq!(refused.len(), usize::from(done < 7), "essai {done}");
         assert!(refused.iter().all(|line| line.get("level").is_some_and(|level| level == "ERROR")));
         // Un refus isolé n'alerte pas ; dès le deuxième, la surveillance le dit.
-        verdict.refresh(&app).await?;
-        assert_eq!(verdict.blocked(), done >= 1, "essai {done}");
+        health.sending.refresh(&app).await?;
+        let named = health.stalled(Timestamp::from_unix_micros(at)?);
+        assert_eq!(named, if done >= 1 { vec!["envoi_bloque"] } else { vec![] }, "essai {done}");
         assert_eq!(batch(&app, &fake, at + (wait - 1) * SECOND).await?, 0, "essai avant l'échéance de {wait} s");
         assert_eq!(state(&pool).await?.1, "queued");
         at += wait * SECOND;
@@ -398,8 +399,8 @@ async fn ac_p1_t9c_reply_waits_for_a_broken_mailbox() -> TestResult {
     assert_eq!(run(&app, &fake, at + 86_400 * SECOND).await?, Outcome::Idle);
     assert_eq!(fake.calls().len(), 10, "neuf refus, puis un seul envoi accepté");
     assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
-    verdict.refresh(&app).await?;
-    assert!(!verdict.blocked(), "la file est débloquée");
+    health.sending.refresh(&app).await?;
+    assert!(health.stalled(Timestamp::from_unix_micros(at)?).is_empty(), "la file est débloquée");
     // La trace de remise garde une ligne par essai.
     assert_eq!(handovers(&pool).await?.iter().map(|r| r.3).collect::<Vec<_>>(), (1..=10).collect::<Vec<_>>());
     Ok(())

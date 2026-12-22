@@ -5,7 +5,7 @@
 
 use domain::conversation::Priority;
 use domain::inbox::{AssigneeFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
-use domain::{AgentId, ConversationNumber, TagId, Timestamp, limits};
+use domain::{AgentId, ConversationNumber, MessageId, TagId, Timestamp, limits};
 use sqlx::PgConnection;
 
 use crate::conversation::RepoError;
@@ -282,12 +282,15 @@ pub struct ConversationPage {
     pub older: i64,
 }
 
-/// `None` : numéro inconnu.
+/// Les derniers messages d'une demande, ou ceux qui précèdent le message `before`. `None` : numéro inconnu, ou rien avant
+/// `before` (inconnu, d'une autre demande, ou premier message).
 pub async fn conversation(
     conn: &mut PgConnection,
     number: ConversationNumber,
+    before: Option<&MessageId>,
 ) -> Result<Option<ConversationPage>, RepoError> {
     let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
+    let before = before.map(ToString::to_string);
     let head: Option<ConversationHead> = sqlx::query_as(
         "SELECT c.id::text AS id, c.subject, c.status::text AS status, ct.display_name AS contact_name,
                 NULL::text AS contact_email, false AS contact_email_verified, c.version,
@@ -327,18 +330,26 @@ pub async fn conversation(
          LEFT JOIN contacts ct ON ct.id = m.author_contact_id
          LEFT JOIN email_meta e ON e.message_id_pk = m.id
          WHERE m.conversation_id = $1::uuid
+           AND ($3::uuid IS NULL OR (m.created_at, m.id) < (SELECT b.created_at, b.id FROM messages b
+                                                            WHERE b.id = $3::uuid AND b.conversation_id = $1::uuid))
          ORDER BY m.created_at DESC, m.id DESC LIMIT $2",
     )
     .bind(&head.id)
     .bind(i64::from(limits::CONVERSATION_PAGE_MAX_MESSAGES))
+    .bind(&before)
     .fetch_all(&mut *conn)
     .await?;
+    if before.is_some() && messages.is_empty() {
+        return Ok(None);
+    }
     messages.reverse();
-    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM messages WHERE conversation_id = $1::uuid")
-        .bind(&head.id)
-        .fetch_one(&mut *conn)
-        .await?;
-    let older = total - i64::try_from(messages.len()).map_err(|_| RepoError::Corrupt)?;
+    let older: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM messages m JOIN messages f ON f.conversation_id = m.conversation_id
+         WHERE f.id = $1::uuid AND (m.created_at, m.id) < (f.created_at, f.id)",
+    )
+    .bind(messages.first().map(|m| m.id.as_str()))
+    .fetch_one(&mut *conn)
+    .await?;
     Ok(Some(ConversationPage { head, messages, older }))
 }
 

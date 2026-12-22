@@ -609,7 +609,7 @@ async fn ac_p1_t6_html_only_email_keeps_its_text() -> TestResult {
     assert_eq!(previews, [Some("L'écran de la salle reste noir.\nMerci & salam")]);
     let number = domain::ConversationNumber::new(u64::try_from(found.rows[0].number)?)?;
     let mut conn = f.pool.acquire().await?;
-    let page = store::inbox::conversation(&mut conn, number).await?.ok_or("demande absente")?;
+    let page = store::inbox::conversation(&mut conn, number, None).await?.ok_or("demande absente")?;
     let id = domain::ConversationId::parse(&page.head.id)?;
     let preview = store::send::preview_context(&mut conn, &id).await?.ok_or("demande absente")?;
     assert_eq!(preview.quoted.as_deref(), Some("L'écran de la salle reste noir.\nMerci & salam"));

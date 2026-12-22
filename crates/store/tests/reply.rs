@@ -299,7 +299,7 @@ async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send() -> TestResult {
     assert_eq!((sent.email.as_str(), sent.verified), ("b-bonne@example.net", true));
     let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
     let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
-    let page = inbox::conversation(&mut conn, number).await?.ok_or("absente")?;
+    let page = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
     assert_eq!(page.head.contact_email.as_deref(), Some("b-bonne@example.net"));
     assert!(page.head.contact_email_verified);
     let list =
@@ -311,7 +311,7 @@ async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send() -> TestResult {
         .await?;
     let sent = recipient::primary(&mut conn, &id.to_string()).await?.ok_or("sans destinataire")?;
     assert_eq!((sent.email.as_str(), sent.verified), ("c-autre@example.net", false));
-    let page = inbox::conversation(&mut conn, number).await?.ok_or("absente")?;
+    let page = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
     assert_eq!(
         (page.head.contact_email.as_deref(), page.head.contact_email_verified),
         (Some("c-autre@example.net"), false)

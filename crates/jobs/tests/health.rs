@@ -66,20 +66,3 @@ fn ac_p2_t10_health_names_reconcile_alarms() -> TestResult {
     assert_eq!(health.stalled(now()?), ["rapprochement_en_panne"]);
     Ok(())
 }
-
-/// Audit du 22 déc. 2026 (E4) : la sonde interne nomme l'envoi bloqué par une boîte inutilisable.
-#[tokio::test]
-async fn ac_p1_t9c_health_names_a_blocked_mailbox() -> TestResult {
-    let (pool, _db) = testkit::db::fresh().await?;
-    sqlx::query(
-        "INSERT INTO outbox (kind, idempotency_key, payload, attempts, send_error)
-         VALUES ('send_email', 'send_email:b1', '{}', 2, 'smtp_transient:535')",
-    )
-    .execute(&pool)
-    .await?;
-    let health = Health::default();
-    assert!(health.stalled(now()?).is_empty());
-    health.sending.refresh(&pool).await?;
-    assert_eq!(health.stalled(now()?), ["envoi_bloque"]);
-    Ok(())
-}
