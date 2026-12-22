@@ -932,10 +932,9 @@ async fn main() -> Result<ExitCode> {
     // Réglages des échéances lus avant de lancer la moindre tâche : un réglage refusé arrête `app` tout de suite, au
     // lieu de faire relancer en boucle une tâche par le superviseur (relecture de la PR 291).
     let delays = auto_delays(&config)?;
-    let hours = |d: std::time::Duration| d.as_secs() / 3600;
     tracing::info!(
-        auto_resolve_hours = hours(delays.resolve_after()),
-        auto_close_hours = hours(delays.close_after()),
+        auto_resolve_secs = delays.resolve_after().as_secs(),
+        auto_close_secs = delays.close_after().as_secs(),
         auto_close = config.auto_close,
         "délais d'auto-résolution et d'auto-clôture"
     );
