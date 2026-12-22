@@ -2,7 +2,7 @@
 //! bloc les balises de mise en forme (`<b>`, `<a>`, `<font>`…) restées ouvertes : `n` balises puis `n` paragraphes
 //! donnent `n²` éléments, donc quelques Kio de HTML peuvent épuiser la mémoire. Ce module lit le HTML une fois, sans
 //! construire d'arbre, et rend un nombre d'octets jamais inférieur à la mémoire prise par ces copies. Il majore aussi
-//! ce qui coûte un temps au carré : les attributs d'une balise.
+//! ce qui coûte un temps au carré : attributs d'une balise, éléments ouverts les uns dans les autres.
 //!
 //! Compter « ouvertes moins fermées » ne suffit pas : un `</b>` dans un commentaire, un attribut, un script ou une
 //! cellule de tableau, ou après 8 blocs, ne ferme rien. La règle est inversée : une balise de mise en forme est supposée
@@ -15,6 +15,10 @@
 
 use std::collections::HashMap;
 
+use domain::limits;
+
+use crate::html_nest::{IDENTICAL_KEPT, Nest};
+
 /// Mémoire d'un élément recopié (nœud de l'arbre, place chez son parent, balises écrites), arrondie au-dessus.
 const ELEMENT_BYTES: usize = 384;
 /// Mémoire d'un attribut recopié : son nom et sa valeur dans l'arbre, plus ses guillemets écrits.
@@ -23,9 +27,6 @@ const ATTRIBUTE_BYTES: usize = 64;
 const ESCAPED_BYTES: usize = 5;
 /// Une fermeture mal placée (« adoption agency ») recommence au plus 8 fois, et recopie chaque fois une balise au plus.
 const ADOPTION_ROUNDS: usize = 8;
-
-/// De balises identiques, la norme n'en rouvre que les trois dernières.
-const IDENTICAL_KEPT: usize = 3;
 
 const FORMATTING: [&str; 14] =
     ["a", "nobr", "b", "big", "code", "em", "font", "i", "s", "small", "strike", "strong", "tt", "u"];
@@ -186,6 +187,8 @@ struct Copies<'a> {
     doubts: u32,
     opaque: bool,
     total: usize,
+    nest: Nest<'a>,
+    depth: usize,
     /// Le plus grand nombre d'attributs d'une balise.
     attributes: usize,
 }
@@ -234,6 +237,7 @@ impl<'a> Copies<'a> {
         let formatting = FORMATTING.iter().position(|name| name.eq_ignore_ascii_case(tag.name));
         if let Some(kind) = formatting {
             self.start_formatting(kind);
+            self.nest.formatting(tag.whole, !self.opaque);
             let identical = self.identical.entry(tag.whole).or_default();
             *identical += 1;
             if *identical <= IDENTICAL_KEPT {
@@ -243,6 +247,18 @@ impl<'a> Copies<'a> {
                 *held = held.saturating_add(1);
             }
         }
+        if self.opaque {
+            self.nest.start_opaque(tag.name);
+        } else if is(&["hr"]) {
+            self.nest.close_paragraph();
+        } else if is(&["col"]) {
+            self.nest.doubt();
+        } else if is(&VOID) {
+            self.nest.text();
+        } else if !is(&IGNORED) {
+            self.nest.start(tag.name);
+        }
+        self.depth = self.depth.max(self.nest.depth());
         if self.opaque || is(&VOID) || is(&IGNORED) {
             return;
         }
@@ -273,10 +289,14 @@ impl<'a> Copies<'a> {
         let is = |names: &[&str]| names.iter().any(|name| name.eq_ignore_ascii_case(tag.name));
         if is(&["br"]) {
             // `</br>` se lit `<br>`.
+            self.nest.text();
             return self.charge(1);
         }
         if is(&VOID) || is(&IGNORED) {
             return;
+        }
+        if !self.opaque {
+            self.nest.end(tag.name);
         }
         let formatting = is(&FORMATTING);
         let Some(closed) = self.open.pop_if(|open| open.name.eq_ignore_ascii_case(tag.name)) else {
@@ -288,6 +308,8 @@ impl<'a> Copies<'a> {
         let Some((kind, cost)) = closed.formatting else { return };
         if closed.doubts != self.doubts {
             self.charge(ADOPTION_ROUNDS);
+        } else {
+            self.nest.formatting_closed(closed.whole);
         }
         if let Some(identical) = self.identical.get_mut(closed.whole) {
             if *identical <= IDENTICAL_KEPT {
@@ -321,6 +343,7 @@ impl<'a> Copies<'a> {
             .saturating_add(attributes.saturating_mul(ATTRIBUTE_BYTES))
             .saturating_add(rest.len().saturating_mul(1 + ESCAPED_BYTES));
         self.charge(tags.saturating_mul(ADOPTION_ROUNDS + 3).saturating_add(1));
+        self.depth = self.depth.max(self.nest.depth().saturating_add(tags));
         if attributes > UNSURE_ATTRIBUTES {
             self.attributes = self.attributes.max(attributes);
         }
@@ -332,6 +355,11 @@ impl<'a> Copies<'a> {
             let (text, markup) = rest.split_at_checked(at).unwrap_or((rest, ""));
             if !text.is_empty() {
                 self.charge(1);
+                self.nest.text();
+            }
+            // Refusé de toute façon : la suite ne coûte plus rien.
+            if self.total > limits::EMAIL_HTML_MAX_COPIED_KIB * 1024 || self.depth > limits::EMAIL_HTML_MAX_DEPTH {
+                return;
             }
             let mut next = markup.bytes().skip(1);
             let (first, second) = (next.next().unwrap_or(0), next.next().unwrap_or(0));
@@ -343,6 +371,9 @@ impl<'a> Copies<'a> {
                 }
                 let skipped = if matches!(first, b'!' | b'?' | b'/') { skip_markup(markup) } else { markup.get(1..) };
                 let Some(after) = skipped else { return };
+                if !matches!(first, b'!' | b'?' | b'/') {
+                    self.nest.text();
+                }
                 rest = after;
                 self.charge(1);
                 continue;
@@ -353,6 +384,10 @@ impl<'a> Copies<'a> {
                 self.end(&tag);
             } else if RAW.iter().any(|name| name.eq_ignore_ascii_case(tag.name)) {
                 self.charge(1);
+                if tag.name.eq_ignore_ascii_case("xmp") {
+                    self.nest.close_paragraph();
+                    self.nest.text();
+                }
                 // Dans `svg`, un `<title>` est une balise comme une autre.
                 if self.opaque {
                     return self.give_up(rest);
@@ -370,15 +405,19 @@ impl<'a> Copies<'a> {
         }
         if !rest.is_empty() {
             self.charge(1);
+            self.nest.text();
+            self.depth = self.depth.max(self.nest.depth());
         }
     }
 }
 
-/// Ce que l'analyse de `html` coûtera au plus.
+/// Ce que l'analyse de `html` coûtera au plus. La lecture s'arrête dès qu'une limite de `domain::limits` est dépassée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cost {
     /// Mémoire, en octets, prise par les balises de mise en forme recopiées.
     pub copied_bytes: usize,
+    /// Éléments ouverts les uns dans les autres, parties de tableau ajoutées par l'analyse comprises (`html_nest`).
+    pub depth: usize,
     /// Attributs d'une même balise.
     pub attributes: usize,
 }
@@ -388,5 +427,5 @@ pub struct Cost {
 pub fn cost(html: &str) -> Cost {
     let mut copies = Copies::default();
     copies.read_all(html);
-    Cost { copied_bytes: copies.total, attributes: copies.attributes }
+    Cost { copied_bytes: copies.total, depth: copies.depth.max(copies.nest.depth()), attributes: copies.attributes }
 }
