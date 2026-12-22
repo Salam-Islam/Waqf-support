@@ -1152,9 +1152,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     match (config.send_replies, credentials_dir()) {
         (false, _) => {}
         (true, Some(dir)) => {
-            let boxes =
-                store::mailboxes::enabled(&pool).await.context("send_replies : lecture des boîtes impossible")?;
-            let keys = Arc::new(reply_keys(&boxes, Some(&dir))?.context("send_replies : secret « reply_key » exigé")?);
+            // Sans lire les boîtes : la clé est exigée de toute façon, et une base absente ne doit pas empêcher de démarrer.
+            let keys = Arc::new(reply_keys(&[], Some(&dir))?.context("send_replies : secret « reply_key » exigé")?);
             let prefix = settings.conversation_prefix.clone();
             let (pool, settle_dir) = (jobs_pool.clone(), dir.clone());
             let start = move |pause| settle_unknown(pool.clone(), settle_dir.clone(), pause);
