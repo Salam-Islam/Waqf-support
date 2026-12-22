@@ -6,8 +6,13 @@
 //! vidange sans panne vérifie qu'aucune demande n'est perdue et qu'aucun email n'est parti deux fois.
 //!
 //! Hors du champ (dit dans la PR) : les réponses publiques et leur envoi (ils ne passent pas par `commit`), donc
-//! « en attente » et l'auto-résolution ; les jetons (INV-9 : aucun jeton n'existe en mémoire) ; le vrai code de
-//! `store::ingest` et de `jobs` (modélisés ici, pas appelés).
+//! « en attente » et l'auto-résolution ; les jetons (INV-9 : aucun jeton n'existe en mémoire) ; la gestion des comptes
+//! (aucun pas ne désactive ni ne rétrograde un agent). La panne brutale éprouve le modèle de `MemoryRepo` : le vrai
+//! code de `store::ingest` et de `jobs::notices` n'est pas appelé (P2-T1c : un sous-ensemble sur `PgRepo`).
+//!
+//! INV-4 (aucune réponse en file hors du chemin des réponses) et INV-8 (un administrateur actif) sont contrôlés à
+//! chaque pas mais **sans objet** tant que les réponses publiques et la gestion des comptes ne sont pas simulées : rien
+//! ici ne peut les violer. Ils ne comptent pas comme vérifiés par la simulation (P2-T1c).
 //!
 //! `testkit` reste une dépendance de test seulement (`ac_p0_t5c_testkit_only_dev_dependency`) : le jeton des agents
 //! simulés vient de l'appelant (`Grant`, `testkit::active_principal` dans les tests et `just sim`).
@@ -31,6 +36,35 @@ use crate::repo::Repo;
 
 /// Début de chaque scénario (2 déc. 2026, 10 h UTC).
 const SIM_START_MICROS: i64 = 1_796_205_600_000_000;
+
+/// Tirage d'une action sur 100 : bornes (exclues) de chaque tranche, dans l'ordre de `World::act` ; le reste
+/// (98 et 99) est un arrêt brutal.
+const ACT_OUT_OF: usize = 100;
+const ACT_MAIL_END: usize = 15;
+const ACT_INGEST_END: usize = 32;
+const ACT_GESTURE_END: usize = 60;
+const ACT_TIMERS_END: usize = 68;
+const ACT_SEND_END: usize = 85;
+const ACT_WAIT_END: usize = 98;
+/// Une attente sur `WAIT_LONG_ONE_IN` dure quatre jours (au-delà des échéances de clôture) ; les autres, de 1 à
+/// `WAIT_MAX_MINUTES` minutes.
+const WAIT_LONG_ONE_IN: usize = 20;
+const WAIT_LONG_SECS: u64 = 4 * 24 * 3600;
+const WAIT_MAX_MINUTES: usize = 360;
+/// Un report dure de 1 à `SNOOZE_MAX_HOURS` heures.
+const SNOOZE_MAX_HOURS: usize = 72;
+/// Issue d'un envoi sur 20 : envoyé sous `SEND_OK_END`, échec passager sous `SEND_TRANSIENT_END`, sinon définitif.
+const SEND_OUT_OF: usize = 20;
+const SEND_OK_END: usize = 17;
+const SEND_TRANSIENT_END: usize = 19;
+/// INV-11 : un code fait au plus 32 caractères ; un UUID écrit en a 36.
+const CODE_MAX_CHARS: usize = 32;
+const UUID_CHARS: usize = 36;
+
+/// La graine de `just sim` : `42` ou `SEED=42` (just passe l'argument tel qu'écrit).
+pub fn parse_seed(arg: &str) -> Option<u64> {
+    arg.strip_prefix("SEED=").unwrap_or(arg).parse().ok()
+}
 
 /// Pas d'un scénario en test normal.
 pub const SIM_STEPS: u32 = 300;
@@ -289,14 +323,15 @@ impl World {
     }
 
     fn act(&mut self) -> Result<(), Violation> {
-        match self.pick(100) {
-            0..15 => self.mail_arrives(),
-            15..32 => self.ingest_step(),
-            32..60 => self.agent_gesture(),
-            60..68 => self.timers(),
-            68..85 => self.send_step(),
-            85..98 => {
-                let seconds = if self.pick(20) == 0 { 4 * 24 * 3600 } else { 60 * self.one_to(360) };
+        match self.pick(ACT_OUT_OF) {
+            0..ACT_MAIL_END => self.mail_arrives(),
+            ACT_MAIL_END..ACT_INGEST_END => self.ingest_step(),
+            ACT_INGEST_END..ACT_GESTURE_END => self.agent_gesture(),
+            ACT_GESTURE_END..ACT_TIMERS_END => self.timers(),
+            ACT_TIMERS_END..ACT_SEND_END => self.send_step(),
+            ACT_SEND_END..ACT_WAIT_END => {
+                let seconds =
+                    if self.pick(WAIT_LONG_ONE_IN) == 0 { WAIT_LONG_SECS } else { 60 * self.one_to(WAIT_MAX_MINUTES) };
                 self.advance(seconds)
             }
             _ if self.config.crashes == Crashes::Random => {
@@ -389,7 +424,7 @@ impl World {
                 Locale::parse(code).ok().map(|language| Command::SetLanguage { cap, language })
             }
             5 => {
-                let until = now.checked_add(Duration::from_secs(3600 * self.one_to(72))).ok();
+                let until = now.checked_add(Duration::from_secs(3600 * self.one_to(SNOOZE_MAX_HOURS))).ok();
                 until.map(|until| Command::Snooze { cap, until })
             }
             6 => Some(Command::Unsnooze { cap }),
@@ -489,9 +524,9 @@ impl World {
                 }
             }
             Send::Claimed(claim) => {
-                let attempt = match self.pick(20) {
-                    0..17 => Attempt::Sent,
-                    17..19 => Attempt::Transient,
+                let attempt = match self.pick(SEND_OUT_OF) {
+                    0..SEND_OK_END => Attempt::Sent,
+                    SEND_OK_END..SEND_TRANSIENT_END => Attempt::Transient,
                     _ => Attempt::Permanent,
                 };
                 if attempt == Attempt::Sent {
@@ -514,6 +549,7 @@ impl World {
             self.replay(id)?;
         }
         let outbox = self.repo.outbox();
+        // INV-4 et INV-8 : sans objet tant que réponses publiques et comptes ne sont pas simulés (voir l'en-tête).
         if let Some(reply) = outbox.iter().find(|o| o.kind == OutboxKind::SendEmail) {
             return Err(self.fail("INV-4", format!("réponse en file hors du chemin des réponses : {}", reply.key)));
         }
@@ -526,6 +562,11 @@ impl World {
         }
         if emails.values().collect::<BTreeSet<_>>().len() < self.born.len() {
             return Err(self.fail("INV-6", "une demande sans email, ou un email qui en a ouvert deux"));
+        }
+        // Chaque email reçu a ouvert une demande ou ajouté un seul message à une demande : un email redonné vers une
+        // demande existante n'ajoute rien.
+        if self.repo.inbound_count().saturating_add(self.born.len()) != emails.len() {
+            return Err(self.fail("INV-6", "messages entrants différents des emails reçus"));
         }
         if !self.repo.has_active_admin() {
             return Err(self.fail("INV-8", "plus aucun administrateur actif"));
@@ -646,8 +687,9 @@ impl World {
 
 /// Valeurs d'un événement tel que la base l'écrit : codes, identifiants, nombres, rien d'autre (INV-11).
 fn codes_only(payload: &serde_json::Value) -> bool {
-    let code = |s: &str| !s.is_empty() && s.len() <= 32 && s.chars().all(|c| c.is_ascii_lowercase() || c == '_');
-    let uuid = |s: &str| s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    let code =
+        |s: &str| !s.is_empty() && s.len() <= CODE_MAX_CHARS && s.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+    let uuid = |s: &str| s.len() == UUID_CHARS && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
     payload.as_object().is_some_and(|fields| {
         fields.iter().all(|(key, value)| {
             code(key)
@@ -804,6 +846,25 @@ mod tests {
         world.born.insert(ghost, (copy, 0));
         assert_eq!(world.check().map_err(|v| v.rule), Err("INV-6"));
         Ok(())
+    }
+
+    /// INV-6 compte les messages : un email redonné qui ajouterait un second message à une demande est vu.
+    #[test]
+    fn ac_p2_t1_sim_check_catches_duplicate_message() -> TestResult {
+        let mut world = played(3, SIM_STEPS)?;
+        let id = *world.born.keys().next().ok_or("aucune demande")?;
+        world.repo.add_inbound(id, world.now, crate::memory::Inbound::Contact)?;
+        assert_eq!(world.check().map_err(|v| v.rule), Err("INV-6"));
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t1_sim_seed_argument() {
+        assert_eq!(parse_seed("42"), Some(42));
+        assert_eq!(parse_seed("SEED=42"), Some(42));
+        assert_eq!(parse_seed("SEED="), None);
+        assert_eq!(parse_seed("seed=42"), None);
+        assert_eq!(parse_seed("quarante-deux"), None);
     }
 
     #[test]

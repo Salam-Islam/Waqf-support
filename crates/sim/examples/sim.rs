@@ -3,8 +3,8 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let Some(seed) = std::env::args().nth(1).and_then(|s| s.parse::<u64>().ok()) else {
-        eprintln!("usage : sim <graine>");
+    let Some(seed) = std::env::args().nth(1).and_then(|s| sim::world::parse_seed(&s)) else {
+        eprintln!("usage : sim <graine> ou sim SEED=<graine>");
         return ExitCode::FAILURE;
     };
     match sim::world::run(seed, sim::world::Config::default(), testkit::active_principal) {

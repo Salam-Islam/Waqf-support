@@ -143,6 +143,8 @@ const CHECK_VIOLATION: &str = "23514";
 const FOREIGN_KEY_VIOLATION: &str = "23503";
 const INVALID_TEXT: &str = "22P02";
 const UNTRANSLATABLE: &str = "22021";
+/// Délai de relance si `OUTBOX_BACKOFF_SECS` était vide (il ne l'est pas : son premier palier).
+const BACKOFF_FALLBACK_SECS: u64 = 60;
 const UNSUPPORTED_ESCAPE: &str = "22P05";
 
 /// Bornes de la contrainte `outbox_idempotency_key_format` (migration 0016), sans constante dans `domain::limits` :
@@ -478,7 +480,8 @@ impl MemoryRepo {
                     tables.inbound.push((id, now, Inbound::Contact));
                     Ingested::Added(id)
                 }
-                Some(_) => return Err(RepoError::NotFound),
+                // Clé étrangère vers la demande, comme `add_inbound`.
+                Some(_) => return Err(database(FOREIGN_KEY_VIOLATION)),
                 None if tables.conversations.contains_key(&new_id) => return Err(database(UNIQUE_VIOLATION)),
                 None => {
                     tables.conversations.insert(new_id, Row { conversation: fresh, since: now });
@@ -521,7 +524,7 @@ impl MemoryRepo {
     pub fn finish(&self, claim: &Claim, attempt: Attempt, now: Timestamp) -> Result<bool, RepoError> {
         let backoff = limits::OUTBOX_BACKOFF_SECS;
         let index = usize::try_from(claim.attempts.saturating_sub(1)).unwrap_or(usize::MAX);
-        let delay = backoff.get(index).or(backoff.last()).copied().unwrap_or(60);
+        let delay = backoff.get(index).or(backoff.last()).copied().unwrap_or(BACKOFF_FALLBACK_SECS);
         let not_before = now.checked_add(std::time::Duration::from_secs(delay)).map_err(|_| RepoError::Corrupt)?;
         self.transaction(|tables| {
             let held = tables.outbox.iter_mut().find(|o| {
@@ -559,6 +562,11 @@ impl MemoryRepo {
     /// Événements écrits pour la demande `id`, dans l'ordre.
     pub fn events_of(&self, id: ConversationId) -> Vec<Event> {
         self.lock().events.iter().filter(|(c, _)| *c == id).map(|(_, e)| e.clone()).collect()
+    }
+
+    /// Messages entrants écrits, toutes demandes confondues.
+    pub fn inbound_count(&self) -> usize {
+        self.lock().inbound.len()
     }
 
     /// Au moins un administrateur ou propriétaire actif (INV-8).

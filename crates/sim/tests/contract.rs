@@ -932,7 +932,7 @@ mod memory {
         let id = |n: u8| ConversationId::parse(&format!("0190a8f0-0000-7000-8000-0000000000{n:02x}"));
         assert_eq!(repo.ingest(EmailKey(1), None, id(1)?, now(0)?)?, Ingested::Opened(id(1)?));
         assert_eq!(repo.ingest(EmailKey(1), None, id(2)?, now(1)?)?, Ingested::Duplicate);
-        assert!(matches!(repo.ingest(EmailKey(2), Some(id(9)?), id(2)?, now(1)?), Err(RepoError::NotFound)));
+        assert_eq!(sqlstate(&repo.ingest(EmailKey(2), Some(id(9)?), id(2)?, now(1)?)), Some("23503"));
         assert_eq!(sqlstate(&repo.ingest(EmailKey(3), None, id(1)?, now(1)?)), Some("23505"));
         assert_eq!(repo.ingest(EmailKey(4), Some(id(1)?), id(3)?, now(2)?)?, Ingested::Added(id(1)?));
         assert_eq!(repo.emails().into_iter().collect::<Vec<_>>(), [(EmailKey(1), id(1)?), (EmailKey(4), id(1)?)]);
