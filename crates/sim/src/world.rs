@@ -273,6 +273,11 @@ impl World {
         usize::try_from(value).unwrap_or(0)
     }
 
+    /// Un tirage dans `1..=n` (n > 0).
+    fn one_to(&mut self, n: usize) -> u64 {
+        u64::try_from(self.pick(n)).unwrap_or(0).saturating_add(1)
+    }
+
     fn one<T: Copy>(&mut self, items: &[T]) -> Option<T> {
         let n = self.pick(items.len());
         items.get(n).copied()
@@ -291,7 +296,7 @@ impl World {
             60..68 => self.timers(),
             68..85 => self.send_step(),
             85..98 => {
-                let seconds = if self.pick(20) == 0 { 4 * 24 * 3600 } else { 60 * (1 + self.pick(360) as u64) };
+                let seconds = if self.pick(20) == 0 { 4 * 24 * 3600 } else { 60 * self.one_to(360) };
                 self.advance(seconds)
             }
             _ if self.config.crashes == Crashes::Random => {
@@ -384,7 +389,7 @@ impl World {
                 Locale::parse(code).ok().map(|language| Command::SetLanguage { cap, language })
             }
             5 => {
-                let until = now.checked_add(Duration::from_secs(3600 * (1 + self.pick(72) as u64))).ok();
+                let until = now.checked_add(Duration::from_secs(3600 * self.one_to(72))).ok();
                 until.map(|until| Command::Snooze { cap, until })
             }
             6 => Some(Command::Unsnooze { cap }),
