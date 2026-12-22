@@ -70,8 +70,8 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 | Coordonnées dans un texte | Aucune adresse web, adresse email, suite de 7 chiffres ou plus, ni numéro de compte hors liste officielle | Revérifiées | |
 | Réponse liée | | Existante, publique, non archivée, sans variable d'email | |
 | Sujet « demande délicate » | | Mène à l'équipe ou à une réponse marquée « procédure officielle » (F-SENSITIVE-3 ; plan indenté seulement : le graphe n'a pas de marque délicate, choix du 17 déc. 2026) | |
-| Table d'écrans d'une langue | | 256 Kio au plus | |
-| Traduction en retard sur le français | | | Signalée avec son âge (V3) ; un texte **manquant** est une erreur |
+| Table d'écrans d'une langue | | 256 Kio au plus (aujourd'hui, le poids de ses textes seuls ; la table entière avec P5-T4a) | |
+| Traduction en retard sur le français | | | Signalée avec son âge (V3 ; réponses seulement, les textes courts du plan n'ont pas de date par langue) ; un texte **manquant** est une erreur |
 
 - Ces limites sont des constantes de `domain::limits` (préfixe `BOT_`), créées par P5-T1a. Elles ne sont pas réglables : une limite réglable ne
   serait plus couverte par la preuve K10.

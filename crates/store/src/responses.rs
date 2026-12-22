@@ -429,6 +429,65 @@ async fn latest(tx: &mut PgConnection, ids: &[String]) -> Result<Vec<(String, Re
     Ok(revisions)
 }
 
+/// Traduction d'un texte commun en retard sur l'original (BOT §4, V3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LateTranslation {
+    pub response: ResponseId,
+    pub locale: Locale,
+    /// Depuis quand l'original a changé ; `None` si la traduction ne cite pas de révision antérieure de l'original.
+    pub since: Option<Timestamp>,
+}
+
+/// Traductions des réponses `ids`, dans les langues `served`, dont le texte commun ne traduit plus l'original en
+/// vigueur (règle de `late_against`, sans le texte d'email, que le bot ne montre pas), triées par réponse et langue.
+pub(crate) async fn late_common(
+    tx: &mut PgConnection,
+    ids: &[String],
+    served: &[Locale],
+) -> Result<Vec<LateTranslation>, ResponsesError> {
+    let origins: Vec<(String, String)> =
+        sqlx::query_as("SELECT id::text, source_lang FROM responses WHERE id = ANY($1::uuid[])")
+            .bind(ids)
+            .fetch_all(&mut *tx)
+            .await?;
+    let revisions = latest(tx, ids).await?;
+    let (mut of, mut langs, mut sources, mut cited) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (id, origin) in &origins {
+        let origin = Locale::parse(origin).map_err(|_| ResponsesError::Corrupt)?;
+        let own = || revisions.iter().filter(|(r, _)| r == id).map(|(_, r)| r);
+        let wanted = own().find(|r| r.lang == origin).map(|r| split_both(&r.translation).0);
+        for revision in own().filter(|r| r.lang != origin && served.contains(&r.lang)) {
+            if sources_of(revision).map(|(common, _)| common).zip(wanted.clone()).is_none_or(|(s, w)| s != w) {
+                of.push(id.clone());
+                langs.push(revision.lang.as_str().to_owned());
+                sources.push(origin.as_str().to_owned());
+                cited.push(revision.source.filter(|(lang, _)| *lang == origin).map(|(_, n)| i64::from(n)));
+            }
+        }
+    }
+    let rows: Vec<(String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT t.id::text, t.lang, (extract(epoch FROM min(r.created_at)) * 1000000)::bigint
+         FROM unnest($1::uuid[], $2::text[], $3::text[], $4::bigint[]) AS t(id, lang, origin, cited)
+         LEFT JOIN response_revisions r ON r.response_id = t.id AND r.lang = t.origin AND r.revision > t.cited
+         GROUP BY t.id, t.lang ORDER BY t.id, t.lang",
+    )
+    .bind(&of)
+    .bind(&langs)
+    .bind(&sources)
+    .bind(&cited)
+    .fetch_all(tx)
+    .await?;
+    rows.into_iter()
+        .map(|(id, lang, since)| {
+            Ok(LateTranslation {
+                response: ResponseId::parse(&id)?,
+                locale: Locale::parse(&lang).map_err(|_| ResponsesError::Corrupt)?,
+                since: since.map(Timestamp::from_unix_micros).transpose().map_err(|_| ResponsesError::Corrupt)?,
+            })
+        })
+        .collect()
+}
+
 /// Titre relu tel quel : une forme que `ResponseTitle::parse` corrigerait (espaces de bord) est une ligne abîmée.
 fn stored_title(title: &str) -> Result<ResponseTitle, ResponsesError> {
     ResponseTitle::parse(title).ok().filter(|t| t.as_str() == title).ok_or(ResponsesError::Corrupt)

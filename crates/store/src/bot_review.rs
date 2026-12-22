@@ -18,6 +18,7 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use crate::audit;
 use crate::bot::{self, BotStoreError};
 use crate::bot_rollback;
+use crate::responses::{self, LateTranslation, ResponsesError};
 
 /// Empreinte du contenu d'une future version : langues servies, plan et textes des réponses citées dans ces langues.
 /// Elle se répète pour un même contenu (retour arrière, BOT §5).
@@ -49,6 +50,9 @@ pub struct Review {
     pub findings: Vec<Finding>,
     /// `None` tant qu'une erreur bloque la mise en ligne.
     pub digest: Option<ContentDigest>,
+    /// Réponses dont la traduction est en retard (V3) : un conseil, jamais un blocage ; `None` si l'âge n'a pas pu être
+    /// lu (texte stocké abîmé hors de ce que montre le bot). Les textes courts du plan n'ont pas de date par langue.
+    pub late: Option<Vec<LateTranslation>>,
 }
 
 /// Relit les changements en attente avec l'état du jour de la bibliothèque, sans rien écrire.
@@ -65,6 +69,12 @@ pub async fn review(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
     let draft = bot::draft(&mut tx).await?.ok_or(BotStoreError::NoDraft)?;
     let (uses, cited) = library(&mut tx, draft.outline(), served, allowed).await?;
+    let shown: Vec<String> = cited.iter().filter(|c| !c.texts.is_empty()).map(|c| c.id.as_uuid().to_string()).collect();
+    let late = match responses::late_common(&mut tx, &shown, served).await {
+        Ok(late) => Some(late),
+        Err(ResponsesError::Database { code }) => return Err(BotStoreError::Database { code }),
+        Err(_) => None,
+    };
     tx.commit().await?;
     let findings = check(draft.outline(), served, &uses);
     let digest = match ready(draft.outline(), served, &uses) {
@@ -74,14 +84,19 @@ pub async fn review(
         )?),
         Err(_) => None,
     };
-    Ok(Review { revision: draft.revision(), findings, digest })
+    Ok(Review { revision: draft.revision(), findings, digest, late })
 }
 
 /// Étiquette de l'encodage de l'empreinte : le fichier d'échange canonique du format 1. Changer de format ou de mise en
 /// page change l'étiquette, et l'ancien encodage reste disponible pour recalculer l'empreinte des versions existantes.
 const ENCODING: &[u8] = b"waqf-bot-content/format-1\n";
 
+/// Empreinte du contenu ; une langue dont les textes seuls dépassent déjà `BOT_TABLE_MAX_BYTES` est refusée ici, à la
+/// relecture comme à la mise en ligne. La taille exacte de la table se vérifie avec son format (P5-T4a).
 fn digest(served: &[Locale], exchange: &Exchange) -> Result<ContentDigest, BotStoreError> {
+    if served.iter().any(|l| exchange.text_bytes(l) > limits::BOT_TABLE_MAX_BYTES) {
+        return Err(BotStoreError::TooLarge);
+    }
     let codes: Vec<&str> = served.iter().map(Locale::as_str).collect();
     Ok(content_of(&codes, &file(exchange)?))
 }
