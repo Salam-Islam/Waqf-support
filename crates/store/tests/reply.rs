@@ -338,8 +338,11 @@ async fn queued_reply(pool: &PgPool) -> TestResult<(ConversationId, MessageId)> 
     Ok((id, message))
 }
 
+/// Comme le travailleur d'envoi : la retenue des boîtes en marche parallèle (transaction à part), puis la réservation.
 async fn claim_at(app: &PgPool, at: i64) -> TestResult<Option<send::Claimed>> {
-    Ok(send::claim(app, &testkit::send_worker_capability(), Timestamp::from_unix_micros(at)?).await?)
+    let (cap, now) = (testkit::send_worker_capability(), Timestamp::from_unix_micros(at)?);
+    send::hold(app, &cap, now).await?;
+    Ok(send::claim(app, &cap, now).await?)
 }
 
 async fn outcome(pool: &PgPool) -> TestResult<(Option<String>, String, bool, bool)> {
