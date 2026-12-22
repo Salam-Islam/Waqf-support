@@ -426,3 +426,22 @@ async fn ac_p1_t7_endless_upload_is_cut() -> R<()> {
     assert_eq!(ended.map_err(|_| "envoi sans fin toujours en cours")??, StatusCode::REQUEST_TIMEOUT);
     Ok(())
 }
+
+/// Borne de taille : un fichier de `REPLY_FILE_MAX_BYTES` exactement est joint ; au-delà, le refus (413) vient dès
+/// l'octet de trop, sans attendre la fin du corps.
+#[tokio::test]
+async fn ac_p1_t7_upload_size_bound_is_exact_and_early() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, Some(Arc::new(Blobs::default())))?;
+    let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let mut full = PNG.to_vec();
+    full.resize(limits::REPLY_FILE_MAX_BYTES, 0);
+    assert_eq!(upload(&app, n, &aisha, None, full.clone()).await?, StatusCode::NO_CONTENT);
+    let (parts, running) = slow_upload(&app, n, &aisha).await?;
+    parts.send(full).await?;
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), running).await;
+    assert_eq!(ended.map_err(|_| "le serveur attend la fin d'un corps trop gros")??, StatusCode::PAYLOAD_TOO_LARGE);
+    drop(parts);
+    Ok(())
+}

@@ -35,10 +35,7 @@ fn fields(form: &[u8]) -> Option<(Version, String, Option<Timestamp>)> {
         }
     }
     let seen = match seen.filter(|text| !text.is_empty()) {
-        Some(text) if text.bytes().all(|b| b.is_ascii_digit()) => {
-            Some(Timestamp::from_unix_micros(text.parse().ok()?).ok()?)
-        }
-        Some(_) => return None,
+        Some(text) => Some(Timestamp::from_unix_micros(text.parse().ok()?).ok()?),
         None => None,
     };
     Some((version(&base?)?, body?, seen))
