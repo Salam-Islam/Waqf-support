@@ -1122,9 +1122,9 @@ async fn run() -> Result<ExitCode> {
 mod tests {
     use super::{
         Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup, audit_check_report,
-        auto_close, check_found, check_mailboxes, finish_tasks, log_filter, log_panics_without_payload, parse_args,
-        parse_config, reply_cancel, run_then_quit, secret_from, serve_logs, serve_until_stopped, shutdown_grace,
-        spawn_supervised,
+        auto_close, check_found, check_mailboxes, finish_tasks, images_retry, log_filter, log_panics_without_payload,
+        parse_args, parse_config, reply_cancel, run, run_then_quit, secret_from, serve_logs, serve_until_stopped,
+        shutdown_grace, spawn_supervised,
     };
     use tracing::Level;
 
@@ -1556,6 +1556,23 @@ mod tests {
         assert_eq!(args(&["images-retry", "/etc/x.toml"])?, (Command::ImagesRetry, "/etc/x.toml".into()));
         assert!(args(&["images-retry", "--force"]).is_err());
         Ok(())
+    }
+
+    /// Audit du 22 déc. 2026 (R1) : base injoignable, la commande échoue ; elle n'annonce jamais « 0 image » à tort.
+    #[tokio::test]
+    async fn ac_p1_t7_images_retry_reports_an_unreachable_database() -> anyhow::Result<()> {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+        let (mut config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        config.database_url = format!("postgres://app_rw@{closed}/waqf?sslmode=disable");
+        assert!(images_retry(&config).await.is_err());
+        Ok(())
+    }
+
+    /// Le corps du programme rend ses erreurs : lancé avec les arguments du banc de test, qui ne sont pas les siens, il
+    /// refuse au lieu de finir en succès.
+    #[tokio::test]
+    async fn ac_p1_t18_program_reports_unusable_arguments() {
+        assert!(run().await.is_err());
     }
 
     /// L'heure réelle dans `delay` (le battement du binaire lit l'horloge du système).
