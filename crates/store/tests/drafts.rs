@@ -84,7 +84,7 @@ async fn ac_p1_t12_draft_saved_per_agent_and_conversation() -> R {
     let read = drafts::read(&mut *app.acquire().await?, &aisha, first).await?.ok_or("brouillon d'Aïsha")?;
     assert_eq!(
         (read.body.as_str(), read.base_version, read.updated_at),
-        ("Salam,\nje regarde.", Version::new(3)?, None, at(0)?)
+        ("Salam,\nje regarde.", Version::new(3)?, at(0)?)
     );
     drafts::save(&app, &aisha, first, &body("Salam,\nc'est réglé.")?, Version::new(4)?, Some(at(0)?), at(5)?).await?;
     // Un enregistrement parti plus tôt et arrivé plus tard (deux onglets) ne remplace pas le plus récent.
@@ -93,7 +93,7 @@ async fn ac_p1_t12_draft_saved_per_agent_and_conversation() -> R {
     let read = drafts::read(&mut *app.acquire().await?, &aisha, first).await?.ok_or("brouillon remplacé")?;
     assert_eq!(
         (read.body.as_str(), read.base_version, read.updated_at),
-        ("Salam,\nc'est réglé.", Version::new(4)?, Some(at(0)?), at(5)?)
+        ("Salam,\nc'est réglé.", Version::new(4)?, at(5)?)
     );
     assert_eq!(
         drafts::read(&mut *app.acquire().await?, &bilal, first).await?.map(|d| d.body),

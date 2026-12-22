@@ -34,18 +34,22 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     lock_mailboxes(&mut tx).await?;
     // Bail échu sans issue inscrite : le courriel est peut-être parti. Fin, résultat inconnu, jamais de renvoi
     // automatique (EMAIL §4.4), dès la première tentative.
-    sqlx::query(
+    let gone: Vec<String> = sqlx::query_scalar(
         "WITH gone AS (UPDATE outbox SET dead_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), send_error = 'unknown_result'
                        WHERE kind = 'send_email' AND sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL
                          AND (lease_until <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
                               OR (lease_until IS NULL AND attempts >= $2 AND next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')))
                        RETURNING message_id)
-         UPDATE messages SET delivery = 'failed' FROM gone WHERE messages.id = gone.message_id AND messages.delivery = 'queued'"
+         UPDATE messages SET delivery = 'failed' FROM gone WHERE messages.id = gone.message_id AND messages.delivery = 'queued'
+         RETURNING messages.conversation_id::text"
     )
     .bind(micros)
     .bind(max)
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
+    for conversation in &gone {
+        signal(&mut tx, conversation).await?;
+    }
     let row: Option<(String, String, i32)> = sqlx::query_as(
         "WITH next AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = o.message_id
                        JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
@@ -65,6 +69,13 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
         Ok(Claimed { outbox_id, message_id, attempts: u32::try_from(attempts).map_err(|_| RepoError::Corrupt)? })
     })
     .transpose()
+}
+
+/// Dit aux pages ouvertes (temps réel) que l'état d'envoi d'une réponse a changé sans que la demande change ; émis au
+/// COMMIT. Un envoi réussi le dit déjà par `write_change`.
+async fn signal(tx: &mut PgConnection, conversation: &str) -> Result<(), RepoError> {
+    sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(conversation).execute(&mut *tx).await?;
+    Ok(())
 }
 
 /// Verrou partagé de chaque boîte, pris en premier : un changement de mode en cours (`store::send_mode`, qui prend la
@@ -238,14 +249,20 @@ pub async fn finish_failed(
     .execute(&mut *tx)
     .await?;
     if delay.is_none() {
-        let failed = sqlx::query("UPDATE messages SET delivery = 'failed' WHERE id = $1::uuid AND delivery = 'queued'")
-            .bind(&claimed.message_id)
-            .execute(&mut *tx)
-            .await?;
+        let failed: Option<String> = sqlx::query_scalar(
+            "UPDATE messages SET delivery = 'failed' WHERE id = $1::uuid AND delivery = 'queued'
+             RETURNING conversation_id::text",
+        )
+        .bind(&claimed.message_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(conversation) = &failed {
+            signal(&mut tx, conversation).await?;
+        }
         // Échec définitif (P1-T7d2) : les fichiers joints reviennent au brouillon de l'auteur. Pas après un résultat
         // inconnu (un renvoi humain refait le même message, avec eux), ni un fichier absent ou altéré (il repartirait
         // cassé : les fichiers restent avec la réponse en échec, l'agent les joint de nouveau).
-        if failed.rows_affected() > 0 && code != "unknown_result" && code != "attachment_missing" {
+        if failed.is_some() && code != "unknown_result" && code != "attachment_missing" {
             crate::reply_files::release(&mut tx, &claimed.message_id, now).await?;
         }
     }

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="screen{% block screen_class %}{% endblock %}">
-<section class="zone volet" id="volet" aria-labelledby="list-title">
+<section class="zone volet" id="volet" data-list="/inbox?view={{ screen.view }}{{ screen.filter_query }}" aria-labelledby="list-title">
 <div class="volet-tete">
 <p class="compte"><b>{{ screen.mine_count }}</b> {{ tr.msg("volet-count") }}</p>
 {%- if screen.mine_priority.is_some() || screen.mine_ready.is_some() %}
@@ -136,10 +136,10 @@
 <p id="profile-language">{{ tr.msg("profile-language") }}</p>
 <div role="group" aria-labelledby="profile-language">
 {%- for (code, name) in [("fr", "Français"), ("ar", "العربية"), ("en", "English")] %}
-<form hx-post="/preferences/language"><input type="hidden" name="value" value="{{ code }}"><button class="button-link" lang="{{ code }}" aria-pressed="{% if *code == tr.lang() %}true{% else %}false{% endif %}">{{ name }}</button></form>
+<form hx-post="/preferences/language" hx-sync="this:drop"><input type="hidden" name="value" value="{{ code }}"><button class="button-link" lang="{{ code }}" aria-pressed="{% if *code == tr.lang() %}true{% else %}false{% endif %}">{{ name }}</button></form>
 {%- endfor %}
 </div>
-<form hx-post="/logout"><button class="button-link">{{ tr.msg("profile-logout") }}</button></form>
+<form hx-post="/logout" hx-sync="this:drop"><button class="button-link">{{ tr.msg("profile-logout") }}</button></form>
 </div>
 </details>
 {% include "shortcuts_help.html" %}

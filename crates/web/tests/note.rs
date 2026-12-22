@@ -338,7 +338,8 @@ async fn ac_p1_t10_background_read_keeps_mention_unread() -> R<()> {
     let (_, list) = get(&app, "/inbox", &named).await?;
     assert!(!list.contains(count), "lue en ouvrant la demande : {list}");
     let page = include_str!("../templates/conversation.html");
-    let badge = page.split(r##"hx-select="#delivery-"##).nth(1).and_then(|s| s.split('>').next()).ok_or("pas de pastille")?;
+    let badge =
+        page.split(r##"hx-select="#delivery-"##).nth(1).and_then(|s| s.split('>').next()).ok_or("pas de pastille")?;
     assert!(badge.contains(r#"hx-headers='{"X-Waqf-Background":"1"}'"#), "{badge}");
     Ok(())
 }

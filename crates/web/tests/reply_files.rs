@@ -343,9 +343,10 @@ async fn slow_upload(app: &Router, n: i64, who: &Agent) -> R<(Parts, tokio::task
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .body(Body::from_stream(body))?;
     let app = app.clone();
-    let running = tokio::spawn(async move {
-        app.oneshot(req).await.map_or(StatusCode::INTERNAL_SERVER_ERROR, |res| res.status())
-    });
+    let running =
+        tokio::spawn(
+            async move { app.oneshot(req).await.map_or(StatusCode::INTERNAL_SERVER_ERROR, |res| res.status()) },
+        );
     // Deux morceaux acceptés : le premier est lu, la place est donc prise et le serveur attend la suite.
     parts.send(PNG.to_vec()).await?;
     parts.send(vec![0]).await?;

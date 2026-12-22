@@ -18,21 +18,26 @@ pub struct Draft {
 }
 
 /// Issue d'un enregistrement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Saved {
+    /// Enregistré, ou effacé par `clear`.
     Written,
-    /// Ignoré : un enregistrement plus récent est déjà là, ou la réponse est partie depuis la version vue par l'agent.
+    /// Ignoré : la réponse est partie depuis la version vue par l'agent.
     Superseded,
+    /// Refusé : ce brouillon, que l'onglet ne connaît pas, a été écrit ailleurs depuis.
+    Newer(Draft),
 }
 
-/// Enregistre (ou remplace) le brouillon de l'agent. `NotFound` si la demande n'existe pas : rien n'est écrit. Les
-/// enregistrements qui arrivent dans le désordre (deux onglets, requêtes croisées) ne remplacent pas un plus récent.
+/// Enregistre (ou remplace) le brouillon de l'agent. `NotFound` si la demande n'existe pas : rien n'est écrit. `seen` est
+/// l'instant du dernier brouillon que l'onglet connaît (`Draft::updated_at`) : un vieil onglet, ou un enregistrement
+/// arrivé dans le désordre, ne remplace pas un texte écrit ailleurs depuis. Le même texte est accepté sans condition.
 pub async fn save(
     pool: &PgPool,
     cap: &CanReply,
     conversation: ConversationId,
     body: &ReplyBody,
     base: Version,
+    seen: Option<Timestamp>,
     now: Timestamp,
 ) -> Result<Saved, RepoError> {
     let base = i64::try_from(base.get()).map_err(|_| RepoError::Corrupt)?;
@@ -50,17 +55,25 @@ pub async fn save(
          ON CONFLICT (conversation_id, agent_id)
          DO UPDATE SET body = EXCLUDED.body, base_version = EXCLUDED.base_version, updated_at = EXCLUDED.updated_at
          WHERE drafts.updated_at <= EXCLUDED.updated_at
-           AND (drafts.body IS NOT NULL OR drafts.base_version <= EXCLUDED.base_version)",
+           AND CASE WHEN drafts.body IS NULL THEN drafts.base_version <= EXCLUDED.base_version
+                    ELSE drafts.body = EXCLUDED.body
+                      OR drafts.updated_at IS NOT DISTINCT FROM 'epoch'::timestamptz + $6 * interval '1 microsecond' END",
     )
     .bind(conversation.to_string())
     .bind(cap.agent().to_string())
     .bind(body.as_str())
     .bind(base)
     .bind(now.as_unix_micros())
+    .bind(seen.map(|at| at.as_unix_micros()))
     .execute(&mut *tx)
     .await?;
+    let kept = if written.rows_affected() == 0 { Some(read(&mut tx, cap, conversation).await?) } else { None };
     tx.commit().await?;
-    Ok(if written.rows_affected() == 0 { Saved::Superseded } else { Saved::Written })
+    Ok(match kept {
+        None => Saved::Written,
+        Some(None) => Saved::Superseded,
+        Some(Some(newer)) => Saved::Newer(newer),
+    })
 }
 
 /// Le brouillon de l'agent sur cette demande, s'il en a un.
@@ -83,14 +96,27 @@ pub async fn read(
     Ok(Some(Draft { body, base_version: base, updated_at }))
 }
 
-/// Efface le brouillon de l'agent (texte vidé). Sans brouillon, rien ne change.
-pub async fn clear(pool: &PgPool, cap: &CanReply, conversation: ConversationId) -> Result<(), RepoError> {
-    sqlx::query("DELETE FROM drafts WHERE conversation_id = $1::uuid AND agent_id = $2::uuid AND body IS NOT NULL")
-        .bind(conversation.to_string())
-        .bind(cap.agent().to_string())
-        .execute(pool)
-        .await?;
-    Ok(())
+/// Efface le brouillon de l'agent (texte vidé), seulement s'il est celui que l'onglet connaît (`seen`, comme `save`).
+/// Sans brouillon, rien ne change.
+pub async fn clear(
+    pool: &PgPool,
+    cap: &CanReply,
+    conversation: ConversationId,
+    seen: Option<Timestamp>,
+) -> Result<Saved, RepoError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "DELETE FROM drafts WHERE conversation_id = $1::uuid AND agent_id = $2::uuid AND body IS NOT NULL
+           AND updated_at = 'epoch'::timestamptz + $3 * interval '1 microsecond'",
+    )
+    .bind(conversation.to_string())
+    .bind(cap.agent().to_string())
+    .bind(seen.map(|at| at.as_unix_micros()))
+    .execute(&mut *tx)
+    .await?;
+    let left = read(&mut tx, cap, conversation).await?;
+    tx.commit().await?;
+    Ok(left.map_or(Saved::Written, Saved::Newer))
 }
 
 /// Réponse mise en file (dans sa transaction) : le texte de l'auteur est effacé, la ligne garde la version écrite.
