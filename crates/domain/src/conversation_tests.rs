@@ -16,7 +16,7 @@ use crate::locale::Locale;
 use crate::reference::{Cell, Kind, TABLE, cell, execute, expected, trigger_of};
 use crate::reply::{ReplyBody, ReplyBodyError};
 use crate::role::Role;
-use crate::sla::AutoDelays;
+use crate::sla::{AutoDelays, auto_due};
 use crate::timestamp::Timestamp;
 use crate::version::Version;
 
@@ -785,5 +785,31 @@ proptest! {
                 state = apply(&state, &events).map_err(|e| TestCaseError::fail(e.to_string()))?;
             }
         }
+    }
+}
+
+proptest! {
+    /// P2-T4c1 : pour tout réglage accepté des délais, tout début de statut et tout instant, `decide` accepte
+    /// l'auto-résolution ou l'auto-clôture exactement quand `auto_due` le dit (prouvée par `kani_auto_due_never_early`),
+    /// et seulement dans le bon statut.
+    #[test]
+    fn prop_auto_status_follows_auto_due(
+        resolve_h in limits::AUTO_RESOLVE_MIN_HOURS..=limits::AUTO_DELAY_MAX_HOURS,
+        close_h in limits::AUTO_CLOSE_MIN_HOURS..=limits::AUTO_DELAY_MAX_HOURS,
+        start in 0_i64..1_000_000 * HOUR,
+        offset in 0_i64..9_000 * HOUR,
+        pending in any::<bool>(),
+        resolve in any::<bool>(),
+    ) {
+        let Ok(delays) = AutoDelays::from_hours(resolve_h, close_h) else { panic!("délais dans leurs bornes") };
+        let status = if pending {
+            ConversationStatus::Pending { since: t(start) }
+        } else {
+            ConversationStatus::Resolved { at: t(start), by: Actor::System }
+        };
+        let now = t(start + offset);
+        let command = if resolve { Command::AutoResolve { delays } } else { Command::AutoClose { delays } };
+        let accepted = decide(&with_status(status.clone()), command, now).is_ok();
+        prop_assert_eq!(accepted, pending == resolve && auto_due(&status, now, delays));
     }
 }
