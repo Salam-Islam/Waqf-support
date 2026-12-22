@@ -4,11 +4,15 @@
 use std::error::Error;
 use std::path::Path;
 
+use domain::attachment::{FileKind, FileName};
 use domain::reply::ReplyBody;
 use domain::reply_token::{ReplySigner, reply_conversation};
 use domain::{ConversationId, EmailAddress, Locale, MessageId, Timestamp, limits};
-use mail::compose::{ComposedEmail, EmailPreview, OutgoingReply, ReplyAddress, compose, preview_html};
+use mail::compose::{
+    ComposeError, ComposedEmail, EmailPreview, OutgoingReply, ReplyAddress, ReplyAttachment, compose, preview_html,
+};
 use mail_parser::MessageParser;
+use proptest::prelude::*;
 
 type R<T> = Result<T, Box<dyn Error>>;
 
@@ -69,6 +73,7 @@ fn build<'a>(f: &'a Fixture, edit: impl FnOnce(&mut OutgoingReply<'a>)) -> R<Com
         quoted: Some("Bonjour,\nl'écran reste noir."),
         reply_address: ReplyAddress::Signed,
         now: Timestamp::from_unix_micros(NOW)?,
+        files: &[],
     };
     edit(&mut reply);
     Ok(compose(&reply, &FixedSigner)?)
@@ -422,5 +427,144 @@ fn ac_p2_t18_anchor_email_carries_the_line_number_and_its_hash() -> Result<(), B
     assert_eq!(text.matches(&"ab".repeat(32)).count(), 1, "{text}");
     assert!(text.contains("Ligne : 4217\r\n"), "{text}");
     assert!(text.contains("Auto-Submitted: auto-generated\r\n"), "aucun répondeur ne doit y répondre : {text}");
+    Ok(())
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR-synthetic";
+const PDF: &[u8] = b"%PDF-1.4\n% synthetic test file\n";
+
+/// P1-T7d2 : sans fichier joint, l'email reste octet pour octet celui d'avant (instantané `fr.eml`).
+#[test]
+fn ac_p1_t7_reply_without_files_unchanged() -> R<()> {
+    let email = build(&fixture("fr", "Bonjour Nadia,\nvotre écran est corrigé.")?, |r| r.files = &[])?;
+    assert_eq!(text(&email)?.replace("\r\n", "\n"), snapshot("fr.eml")?.replace("\r\n", "\n"));
+    Ok(())
+}
+
+/// P1-T7d2 : avec des fichiers, `multipart/mixed` : d'abord le corps (texte et HTML) tel qu'avant, puis une partie par
+/// fichier, dans l'ordre, au type reconnu, en pièce jointe nommée, encodée en base64 par lignes de 76 caractères.
+#[test]
+fn ac_p1_t7_reply_files_sent_as_mixed_parts() -> R<()> {
+    let f = fixture("fr", "Voici la capture.")?;
+    let png = FileName::clean(Some("écran du téléphone.png"), FileKind::Png);
+    let pdf = FileName::clean(Some("reçu.pdf"), FileKind::Pdf);
+    let big = PDF.repeat(40);
+    let files = [
+        ReplyAttachment { name: &png, kind: FileKind::Png, content: PNG },
+        ReplyAttachment { name: &pdf, kind: FileKind::Pdf, content: &big },
+    ];
+    let email = build(&f, |r| r.files = &files)?;
+    let content_type = header(&email, "Content-Type")?.ok_or("pas de Content-Type")?;
+    assert!(content_type.starts_with("multipart/mixed"), "{content_type}");
+    let parsed = MessageParser::default().parse(&email.raw).ok_or("illisible")?;
+    assert!(parsed.body_text(0).is_some_and(|t| t.contains("Voici la capture.")), "le texte reste la 1re partie");
+    assert!(parsed.body_html(0).is_some_and(|h| h.contains("Voici la capture.")), "le HTML aussi");
+    let found: Vec<(Option<&str>, Option<String>, Vec<u8>)> = parsed
+        .attachments()
+        .map(|a| {
+            let mime = a.content_type().map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or_default()));
+            (a.attachment_name(), mime, a.decoded().into_owned())
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (Some(png.as_str()), Some("image/png".to_owned()), PNG.to_vec()),
+            (Some(pdf.as_str()), Some("application/pdf".to_owned()), big.clone())
+        ]
+    );
+    let raw = text(&email)?;
+    assert_eq!(raw.matches("Content-Disposition: attachment").count(), 2, "{raw}");
+    assert_eq!(raw.matches("Content-Transfer-Encoding: base64").count(), 2, "{raw}");
+    let encoded = base64_lines(&raw);
+    assert!(encoded.iter().all(|l| l.len() <= 76) && encoded.iter().any(|l| l.len() == 76), "{encoded:?}");
+    Ok(())
+}
+
+/// Lignes de base64 des pièces jointes : celles qui suivent un en-tête `Content-Transfer-Encoding: base64`.
+fn base64_lines(raw: &str) -> Vec<&str> {
+    raw.split("Content-Transfer-Encoding: base64\r\n")
+        .skip(1)
+        .flat_map(|part| part.split("\r\n").skip_while(|l| !l.is_empty()).skip(1).take_while(|l| !l.starts_with("--")))
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// P1-T7d2 : un message qui dépasserait `MAX_RAW_EMAIL_BYTES` une fois encodé n'est pas composé (les bornes des
+/// fichiers l'empêchent ; cette garde ne laisse jamais partir un brut que la réception refuserait).
+#[test]
+fn ac_p1_t7_reply_over_raw_limit_refused() -> R<()> {
+    let f = fixture("fr", "Voici.")?;
+    let name = FileName::clean(Some("gros.pdf"), FileKind::Pdf);
+    let content = [PDF, &vec![b'x'; limits::MAX_RAW_EMAIL_BYTES / 2][..]].concat();
+    let files = [
+        ReplyAttachment { name: &name, kind: FileKind::Pdf, content: &content },
+        ReplyAttachment { name: &name, kind: FileKind::Pdf, content: &content },
+    ];
+    let refused = build(&f, |r| r.files = &files);
+    assert!(
+        refused
+            .as_ref()
+            .err()
+            .and_then(|e| e.downcast_ref::<ComposeError>())
+            .is_some_and(|e| matches!(e, ComposeError::TooLarge)),
+        "{:?}",
+        refused.map(|e| e.raw.len())
+    );
+    let one = [ReplyAttachment { name: &name, kind: FileKind::Pdf, content: &content[..limits::REPLY_FILE_MAX_BYTES] }];
+    assert!(build(&f, |r| r.files = &one).is_ok(), "un fichier à la borne passe");
+    Ok(())
+}
+
+fn any_file() -> impl Strategy<Value = (String, FileKind, Vec<u8>)> {
+    let kinds = prop_oneof![
+        Just((FileKind::Png, PNG)),
+        Just((FileKind::Pdf, PDF)),
+        Just((FileKind::Jpeg, &b"\xFF\xD8\xFF\xE0"[..])),
+        Just((FileKind::Gif, &b"GIF89a"[..])),
+    ];
+    ("\\PC{0,120}", kinds, prop::collection::vec(any::<u8>(), 0..3000))
+        .prop_map(|(name, (kind, head), tail)| (name, kind, [head, &tail[..]].concat()))
+}
+
+proptest! {
+    /// P1-T7d2 : quel que soit le nom saisi (toutes écritures, ponctuation, long) et le contenu, l'email composé se
+    /// relit par `mail-parser` avec, dans l'ordre, les mêmes noms nettoyés et les mêmes octets.
+    #[test]
+    fn ac_p1_t7_reply_files_read_back_by_parser(files in prop::collection::vec(any_file(), 1..=5)) {
+        let f = fixture("ar", "مرحبا").map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let names: Vec<FileName> = files.iter().map(|(name, kind, _)| FileName::clean(Some(name), *kind)).collect();
+        let attached: Vec<ReplyAttachment<'_>> = names
+            .iter()
+            .zip(&files)
+            .map(|(name, (_, kind, content))| ReplyAttachment { name, kind: *kind, content })
+            .collect();
+        let email = build(&f, |r| r.files = &attached).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let parsed = MessageParser::default().parse(&email.raw).ok_or_else(|| TestCaseError::fail("illisible"))?;
+        let found: Vec<(Option<&str>, Vec<u8>)> =
+            parsed.attachments().map(|a| (a.attachment_name(), a.decoded().into_owned())).collect();
+        let expected: Vec<(Option<&str>, Vec<u8>)> =
+            names.iter().zip(&files).map(|(name, (_, _, content))| (Some(name.as_str()), content.clone())).collect();
+        prop_assert_eq!(found, expected);
+    }
+}
+
+/// P1-T7d2 : pour les logiciels qui ne lisent pas `filename*` (RFC 2231), `Content-Type` porte aussi un `name` ASCII :
+/// le nom lui-même s'il est tout en ASCII, sinon `piece-jointe.<extension du type>`. Les deux se relisent.
+#[test]
+fn ac_p1_t7_reply_file_has_ascii_fallback_name() -> R<()> {
+    let f = fixture("fr", "Voici.")?;
+    let accented = FileName::clean(Some("écran du téléphone.png"), FileKind::Png);
+    let ascii = FileName::clean(Some("plan-salle (2).pdf"), FileKind::Pdf);
+    let files = [
+        ReplyAttachment { name: &accented, kind: FileKind::Png, content: PNG },
+        ReplyAttachment { name: &ascii, kind: FileKind::Pdf, content: PDF },
+    ];
+    let raw = text(&build(&f, |r| r.files = &files)?)?.replace("\r\n ", " ");
+    assert!(raw.contains("Content-Type: image/png; name=\"piece-jointe.png\""), "{raw}");
+    assert!(raw.contains("Content-Type: application/pdf; name=\"plan-salle (2).pdf\""), "{raw}");
+    let parsed = MessageParser::default().parse(raw.as_bytes()).ok_or("illisible")?;
+    let names: Vec<Option<&str>> = parsed.attachments().map(|a| a.attachment_name()).collect();
+    assert_eq!(names, [Some(accented.as_str()), Some(ascii.as_str())], "filename* reste le nom lu");
     Ok(())
 }

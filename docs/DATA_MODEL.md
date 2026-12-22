@@ -7,7 +7,7 @@
 > Tables **Prévues** (10) : `drafts`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`,
 > `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
-> L'extension `pg_trgm` est **Prévue** (P2-T5b) et `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents) : seule `citext` est créée aujourd'hui. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task` et `ai_verdict`
+> L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task` et `ai_verdict`
 > sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
 
 Règles :
@@ -31,7 +31,7 @@ Règles :
 
 ```sql
 -- ===== Extensions =====
--- État : `citext` Existe (0001) ; `pg_trgm` Prévu (P2-T5b) ; `unaccent` remplacé par search_normalize (0062, Existe).
+-- État : `citext` Existe (0001) ; `pg_trgm` Existe (0065) ; `unaccent` remplacé par search_normalize (0062, Existe).
 CREATE EXTENSION IF NOT EXISTS citext;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
@@ -46,6 +46,13 @@ CREATE FUNCTION search_normalize(input text) RETURNS text LANGUAGE plpgsql IMMUT
 --   contacts.name_search          text GENERATED ALWAYS AS (search_normalize(display_name)) STORED
 --   contact_emails.email_search   text GENERATED ALWAYS AS (search_normalize(email::text)) STORED
 --   messages.body_search          text GENERATED ALWAYS AS (search_normalize(body_text)) STORED
+
+-- Index de recherche (P2-T5b, SPEC F-SEARCH-1, ADR 0023). État : Existe (migration 0065). Servent `LIKE '%…%'`.
+CREATE INDEX conversations_subject_trgm_idx ON conversations USING gin (subject_search gin_trgm_ops);
+CREATE INDEX contacts_name_trgm_idx ON contacts USING gin (name_search gin_trgm_ops);
+CREATE INDEX contact_emails_email_trgm_idx ON contact_emails USING gin (email_search gin_trgm_ops);
+CREATE INDEX messages_body_trgm_idx ON messages USING gin (body_search gin_trgm_ops);
+-- Réglage de la base (0065) : ALTER DATABASE <base> SET jit = off.
 
 -- ===== Agents et authentification =====
 CREATE TYPE agent_role AS ENUM ('admin','agent','kb_editor','viewer','owner');   -- 'owner' : migration 0048
@@ -513,7 +520,10 @@ CREATE TABLE drafts (
 -- État : Existe (migration 0060, P1-T7d1). Fichiers qu'un agent joint à sa réponse, privés à lui jusqu'à l'envoi
 -- (`message_id` NULL) ; contenu dans le stockage des blobs, supprimé seulement si plus rien ne l'utilise (verrou de
 -- l'empreinte, comme `attachments`). Au plus REPLY_FILES_MAX (5) par agent et par demande, 15 Mio en tout, vérifiés sous
--- verrou. Rattachement au message envoyé et purge des fichiers jamais envoyés : P1-T7d2.
+-- verrou. Rattachés au message à la mise en file de la réponse, dans sa transaction (migration 0061, P1-T7d2) ; rendus
+-- au brouillon (message_id NULL, created_at remis à l'instant) par l'annulation ou un échec définitif, pas par un
+-- résultat inconnu, `attachment_missing` ni une réponse retenue (held) ; un
+-- fichier jamais envoyé est effacé après REPLY_FILE_DRAFT_RETENTION (7 jours).
 CREATE TABLE reply_files (
   id              uuid PRIMARY KEY DEFAULT uuidv7(),
   conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -525,7 +535,21 @@ CREATE TABLE reply_files (
   size_bytes      bigint NOT NULL,                -- 1 à REPLY_FILE_MAX_BYTES (10 Mio)
   created_at      timestamptz NOT NULL
 );
--- [DB] app_rw : SELECT, DELETE ; INSERT de toutes les colonnes sauf id et message_id. app_ro : aucun droit.
+-- [DB] app_rw : SELECT, DELETE ; INSERT de toutes les colonnes sauf id et message_id ; UPDATE de message_id et created_at (0061 ; created_at remis à l'instant d'une restitution).
+-- app_ro : aucun droit. Toute ligne effacée (retrait, purge, cascade) écrit son contenu dans reply_file_cleanups
+-- (déclencheur `reply_files_deleted`).
+
+-- État : Existe (migration 0061, P1-T7d2). Contenus de fichiers joints à vérifier par la purge (`jobs::attachments`) :
+-- supprimés du stockage s'ils ne servent plus à rien (sous le verrou de l'empreinte), puis la ligne est effacée. Un
+-- ajout écrit la sienne avant de ranger le contenu, à now + REPLY_FILE_ORPHAN_GRACE (1 h), et l'efface avec sa ligne
+-- de reply_files : un contenu rangé dont la ligne n'a jamais été écrite est ainsi retrouvé. Un effacement l'écrit à
+-- `-infinity` (tout de suite).
+CREATE TABLE reply_file_cleanups (
+  id          uuid PRIMARY KEY DEFAULT uuidv7(),
+  blob_sha256 bytea NOT NULL,                     -- 32 octets
+  not_before  timestamptz NOT NULL
+);
+-- [DB] app_rw : SELECT, INSERT, DELETE. app_ro : aucun droit.
 
 -- État : Existe (migration 0042, P1-T12e2). Actions de la macro insérée, écrites avec la réponse en file (même
 -- transaction) ; exécutées à la fin du délai d'annulation, jamais pour une réponse annulée (P1-T12e3).

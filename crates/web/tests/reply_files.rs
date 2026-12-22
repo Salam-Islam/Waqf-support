@@ -227,3 +227,99 @@ async fn ac_p1_t7_reply_file_refused(pool: PgPool) -> R<()> {
     assert_eq!(upload(&plain, n, &aisha, ok, PNG.to_vec()).await?, StatusCode::SERVICE_UNAVAILABLE);
     Ok(())
 }
+
+/// Envoi de la réponse comme le formulaire : version, texte, puis un champ `file` par fichier listé sous le champ.
+async fn send(app: &Router, n: i64, who: &Agent, files: &[String]) -> R<(StatusCode, String)> {
+    let mut form = "version=0&body=Voici+la+capture".to_owned();
+    for file in files {
+        form.push_str(&format!("&file={file}"));
+    }
+    let req = Request::post(format!("/c/WS-{n}/reply"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header("HX-CSRF", &who.token)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+        .body(Body::from(form))?;
+    let res = app.clone().oneshot(req).await?;
+    let status = res.status();
+    Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+/// P1-T7d2 : chaque fichier listé sous le champ porte un champ caché `file` du formulaire ; la réponse part avec les
+/// fichiers que l'agent a vus. Une liste qui a changé depuis (fichier ajouté ailleurs, retiré, purgé) : 409, « relisez
+/// la liste », rien n'est mis en file ; trop de champs `file` : 400.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_reply_sends_the_files_it_listed(pool: PgPool) -> R<()> {
+    let blobs = Arc::new(Blobs::default());
+    let app = app(&pool, Some(blobs.clone()))?;
+    let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    assert_eq!(upload(&app, n, &aisha, Some(&named("a.png")), PNG.to_vec()).await?, StatusCode::NO_CONTENT);
+    let (_, list) = get(&app, &format!("/c/WS-{n}/files"), &aisha).await?;
+    let seen = ids(&list);
+    assert!(list.contains(&format!(r#"<input type="hidden" name="file" value="{}">"#, seen[0])), "{list}");
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &aisha).await?;
+    let form = page.split(&format!(r#"hx-post="/c/WS-{n}/reply""#)).nth(1).ok_or("pas de formulaire")?;
+    let form = form.split("</form>").next().ok_or("formulaire non fermé")?;
+    assert!(form.contains(&format!(r#"name="file" value="{}""#, seen[0])), "dans le formulaire : {form}");
+    // Un deuxième fichier joint dans un autre onglet : la page ouverte ne le montre pas.
+    let pdf = b"%PDF-1.4\n% synthetic\n".to_vec();
+    assert_eq!(upload(&app, n, &aisha, Some(&named("b.pdf")), pdf).await?, StatusCode::NO_CONTENT);
+    let (status, body) = send(&app, n, &aisha, &seen).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body.contains("Les fichiers joints ont changé"), "{body}");
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM messages WHERE kind = 'public_reply'").fetch_one(&pool).await?;
+    assert_eq!(queued, 0);
+    let too_many: Vec<String> = std::iter::repeat_n(seen[0].clone(), domain::limits::REPLY_FILES_MAX + 1).collect();
+    assert_eq!(send(&app, n, &aisha, &too_many).await?.0, StatusCode::BAD_REQUEST);
+    let (_, list) = get(&app, &format!("/c/WS-{n}/files"), &aisha).await?;
+    let both = ids(&list);
+    assert_eq!(both.len(), 2);
+    assert_eq!(send(&app, n, &aisha, &both).await?.0, StatusCode::OK);
+    let sent: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM reply_files WHERE message_id IS NOT NULL").fetch_one(&pool).await?;
+    assert_eq!(sent, 2);
+    let (_, list) = get(&app, &format!("/c/WS-{n}/files"), &aisha).await?;
+    assert!(ids(&list).is_empty(), "partis avec la réponse");
+    Ok(())
+}
+
+/// P1-T7d2 : un brouillon de plus de `REPLY_FILES_MAX` fichiers (fichiers rendus par une annulation pendant que l'agent
+/// en joignait d'autres) : la liste en montre `REPLY_FILES_MAX` et dit d'en retirer ; l'envoi de ceux-là est refusé
+/// pour la borne (« retirez-en »), pas en boucle « fichiers changés » ; un retrait, puis l'envoi passe.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_reply_with_too_many_draft_files_asks_to_remove(pool: PgPool) -> R<()> {
+    let blobs = Arc::new(Blobs::default());
+    let app = app(&pool, Some(blobs.clone()))?;
+    let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    assert_eq!(upload(&app, n, &aisha, Some(&named("a.png")), PNG.to_vec()).await?, StatusCode::NO_CONTENT);
+    // Le brouillon dépasse la borne (comme après une restitution) : copies de la ligne en base.
+    for k in 0..domain::limits::REPLY_FILES_MAX {
+        sqlx::query(
+            "INSERT INTO reply_files (conversation_id, agent_id, blob_sha256, filename, sniffed_mime, size_bytes, created_at)
+             SELECT conversation_id, agent_id, blob_sha256, $1, sniffed_mime, size_bytes, created_at + interval '1 second' * $2
+               FROM reply_files ORDER BY created_at LIMIT 1",
+        )
+        .bind(format!("copie-{k}.png"))
+        .bind(f64::from(u32::try_from(k)? + 1))
+        .execute(&pool)
+        .await?;
+    }
+    let (_, list) = get(&app, &format!("/c/WS-{n}/files"), &aisha).await?;
+    let shown = ids(&list);
+    assert_eq!(shown.len(), domain::limits::REPLY_FILES_MAX, "{list}");
+    assert!(list.contains("Plus de 5 fichiers joints"), "{list}");
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &aisha).await?;
+    assert!(page.contains("Plus de 5 fichiers joints"), "la page le dit aussi");
+    let (status, body) = send(&app, n, &aisha, &shown).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body.contains("retirez-en"), "{body}");
+    let first = shown.first().ok_or("aucun fichier")?;
+    assert_eq!(remove(&app, n, &aisha, first).await?.0, StatusCode::OK);
+    let (_, list) = get(&app, &format!("/c/WS-{n}/files"), &aisha).await?;
+    assert!(!list.contains("Plus de 5 fichiers joints"), "{list}");
+    assert_eq!(send(&app, n, &aisha, &ids(&list)).await?.0, StatusCode::OK);
+    Ok(())
+}

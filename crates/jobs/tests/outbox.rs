@@ -12,6 +12,7 @@ use mail::reply::{ReplyKey, ReplyKeys};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use store::blobs::FsBlobStore;
 
 type Error = Box<dyn std::error::Error>;
 type TestResult = Result<(), Error>;
@@ -120,7 +121,15 @@ async fn run(app: &PgPool, fake: &Fake, at: i64) -> Result<Outcome, Error> {
     let keys = keys()?;
     let prefix = ConversationPrefix::parse("WS")?;
     let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(fake));
-    Ok(run_once(app, keys.signer(), &prefix, open, Timestamp::from_unix_micros(at)?).await?)
+    Ok(run_once(app, keys.signer(), &prefix, None::<&FsBlobStore>, open, Timestamp::from_unix_micros(at)?).await?)
+}
+
+/// Comme `run`, avec le stockage des fichiers joints.
+async fn run_with(app: &PgPool, fake: &Fake, blobs: &FsBlobStore) -> Result<Outcome, Error> {
+    let keys = keys()?;
+    let prefix = ConversationPrefix::parse("WS")?;
+    let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(fake));
+    Ok(run_once(app, keys.signer(), &prefix, Some(blobs), open, Timestamp::from_unix_micros(T0)?).await?)
 }
 
 async fn state(pool: &PgPool) -> Result<(Option<String>, String), Error> {
@@ -168,13 +177,16 @@ async fn ac_p2_t19_send_batch_counts_what_it_handled(pool: PgPool) -> TestResult
     let (keys, prefix) = (keys()?, ConversationPrefix::parse("WS")?);
     let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?);
     let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(&fake));
-    let (handled, end) = jobs::outbox::run_batch(&app, keys.signer(), &prefix, open, &clock).await;
+    let (handled, end) =
+        jobs::outbox::run_batch(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock).await;
     assert_eq!((handled, end.is_ok()), (1, true));
-    let (handled, end) = jobs::outbox::run_batch(&app, keys.signer(), &prefix, open, &clock).await;
+    let (handled, end) =
+        jobs::outbox::run_batch(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock).await;
     assert_eq!((handled, end.is_ok()), (0, true));
     assert_eq!(fake.calls().len(), 1);
     app.close().await;
-    let (handled, end) = jobs::outbox::run_batch(&app, keys.signer(), &prefix, open, &clock).await;
+    let (handled, end) =
+        jobs::outbox::run_batch(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock).await;
     assert_eq!((handled, end.is_err()), (0, true), "base fermée : le passage rend son erreur");
     Ok(())
 }
@@ -578,7 +590,8 @@ async fn ac_p1_t9b_sent_recorded_despite_brief_lock(pool: PgPool) -> TestResult 
     let keys = keys()?;
     let prefix = ConversationPrefix::parse("WS")?;
     let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(SentWhileLocked(pool.clone()));
-    let outcome = run_once(&jobs, keys.signer(), &prefix, open, Timestamp::from_unix_micros(T0)?).await?;
+    let outcome =
+        run_once(&jobs, keys.signer(), &prefix, None::<&FsBlobStore>, open, Timestamp::from_unix_micros(T0)?).await?;
     assert_eq!(outcome, Outcome::Sent);
     assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
     Ok(())
@@ -695,6 +708,168 @@ async fn ac_p1_t12_macro_actions_run_after_reply_sent(pool: PgPool) -> TestResul
         status_and_assignee(&pool).await?,
         ("resolved".to_owned(), Some("0190a8f0-0000-7000-8000-00000000000a".to_owned()))
     );
+    Ok(())
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR-synthetic";
+const PDF: &[u8] = b"%PDF-1.4\n% synthetic test file\n";
+
+/// Un stockage des blobs vide, propre au test.
+fn blob_store(test: &str) -> Result<FsBlobStore, Error> {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("outbox-files").join(test);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(FsBlobStore::open(&dir)?)
+}
+
+/// Joint `content` (rangé ou non dans `blobs`) à la réponse en file, sous `name`.
+async fn attach(pool: &PgPool, blobs: Option<&FsBlobStore>, name: &str, mime: &str, content: &[u8]) -> TestResult {
+    use domain::ports::BlobStore;
+    let sha: [u8; 32] = Sha256::digest(content).into();
+    if let Some(blobs) = blobs {
+        blobs.put(content)?;
+    }
+    sqlx::query(
+        "INSERT INTO reply_files (conversation_id, agent_id, message_id, blob_sha256, filename, sniffed_mime, size_bytes,
+                                  created_at)
+         VALUES ($1::uuid, '0190a8f0-0000-7000-8000-00000000000a', $2::uuid, $3, $4, $5, $6, clock_timestamp())",
+    )
+    .bind(CONVERSATION)
+    .bind(MESSAGE)
+    .bind(&sha[..])
+    .bind(name)
+    .bind(mime)
+    .bind(i64::try_from(content.len())?)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// P1-T7d2 : les fichiers joints partent avec la réponse, relus du stockage au moment de l'envoi : mêmes octets, mêmes
+/// noms, dans l'ordre d'ajout.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_worker_sends_reply_files(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let blobs = blob_store("sends")?;
+    attach(&pool, Some(&blobs), "écran.png", "image/png", PNG).await?;
+    attach(&pool, Some(&blobs), "reçu.pdf", "application/pdf", PDF).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run_with(&app, &fake, &blobs).await?, Outcome::Sent);
+    let [mail] = fake.calls().try_into().map_err(|_| "un seul envoi attendu")?;
+    let files: Vec<(String, Vec<u8>)> =
+        mail::parse::attachment_files(&mail.raw).into_iter().map(|f| (f.name.as_str().to_owned(), f.content)).collect();
+    assert_eq!(files, [("écran.png".to_owned(), PNG.to_vec()), ("reçu.pdf".to_owned(), PDF.to_vec())]);
+    assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
+    Ok(())
+}
+
+/// P1-T7d2 : un fichier dont le contenu manque au stockage : rien ne part (jamais une réponse sans sa pièce), échec
+/// définitif `attachment_missing`. Sans stockage configuré, même issue.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_worker_refuses_missing_file(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let blobs = blob_store("missing")?;
+    attach(&pool, Some(&blobs), "écran.png", "image/png", PNG).await?;
+    attach(&pool, None, "reçu.pdf", "application/pdf", PDF).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run_with(&app, &fake, &blobs).await?, Outcome::Failed);
+    assert!(fake.calls().is_empty());
+    assert_eq!(state(&pool).await?, (Some("attachment_missing".to_owned()), "failed".to_owned()));
+    Ok(())
+}
+
+/// P1-T7d2 : sans stockage des blobs, une réponse avec fichier ne part pas (`attachment_missing`).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_worker_without_store_refuses_files(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    attach(&pool, None, "reçu.pdf", "application/pdf", PDF).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Failed);
+    assert!(fake.calls().is_empty());
+    assert_eq!(state(&pool).await?, (Some("attachment_missing".to_owned()), "failed".to_owned()));
+    Ok(())
+}
+
+/// P1-T7d2 : un contenu modifié sur le disque (empreinte différente) ou dont le type ne correspond plus n'est jamais
+/// envoyé : échec définitif `attachment_missing`.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_worker_refuses_altered_file(pool: PgPool) -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let blobs = blob_store("altered")?;
+    attach(&pool, Some(&blobs), "écran.png", "image/png", PNG).await?;
+    let hex: String = Sha256::digest(PNG).iter().map(|b| format!("{b:02x}")).collect();
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("outbox-files/altered/sha256");
+    let path = dir.join(&hex[..2]).join(&hex[2..4]).join(&hex);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    std::fs::write(&path, PDF)?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run_with(&app, &fake, &blobs).await?, Outcome::Failed);
+    assert!(fake.calls().is_empty());
+    assert_eq!(state(&pool).await?, (Some("attachment_missing".to_owned()), "failed".to_owned()));
+    Ok(())
+}
+
+/// P1-T7d2 : un type enregistré qui ne correspond pas au contenu relu : rien ne part.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_worker_refuses_file_of_other_type(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let blobs = blob_store("other-type")?;
+    attach(&pool, Some(&blobs), "écran.png", "image/gif", PNG).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run_with(&app, &fake, &blobs).await?, Outcome::Failed);
+    assert!(fake.calls().is_empty());
+    assert_eq!(state(&pool).await?, (Some("attachment_missing".to_owned()), "failed".to_owned()));
+    Ok(())
+}
+
+/// Stockage en panne : toute lecture rend `Unavailable`.
+#[derive(Clone)]
+struct DownBlobs;
+
+impl domain::ports::BlobStore for DownBlobs {
+    fn put(&self, _: &[u8]) -> Result<domain::ports::RawSha256, domain::ports::BlobError> {
+        Err(domain::ports::BlobError::Unavailable)
+    }
+    fn get(&self, _: domain::ports::RawSha256) -> Result<Option<Vec<u8>>, domain::ports::BlobError> {
+        Err(domain::ports::BlobError::Unavailable)
+    }
+    fn delete(&self, _: domain::ports::RawSha256) -> Result<(), domain::ports::BlobError> {
+        Err(domain::ports::BlobError::Unavailable)
+    }
+}
+
+/// P1-T7d2 : stockage des fichiers momentanément illisible : rien ne part, la ligne est reprise au barème du réseau
+/// (`attachment_unavailable`), le message reste en file ; au dernier essai, échec définitif sans aucun envoi.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_worker_retries_when_store_unavailable(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    attach(&pool, None, "reçu.pdf", "application/pdf", PDF).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    let (keys, prefix) = (keys()?, ConversationPrefix::parse("WS")?);
+    let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(&fake));
+    let mut at = T0;
+    let mut outcomes = Vec::new();
+    for _ in 0..domain::limits::OUTBOX_MAX_ATTEMPTS {
+        let now = Timestamp::from_unix_micros(at)?;
+        outcomes.push(run_once(&app, keys.signer(), &prefix, Some(&DownBlobs), open, now).await?);
+        if outcomes.len() == 1 {
+            assert_eq!(state(&pool).await?, (Some("attachment_unavailable".to_owned()), "queued".to_owned()));
+        }
+        at += 3_601_000_000;
+    }
+    let last = outcomes.pop();
+    assert!(outcomes.iter().all(|o| *o == Outcome::Retry), "{outcomes:?}");
+    assert_eq!(last, Some(Outcome::Failed));
+    assert!(fake.calls().is_empty(), "jamais d'envoi sans la pièce");
+    assert_eq!(state(&pool).await?, (Some("attachment_unavailable".to_owned()), "failed".to_owned()));
     Ok(())
 }
 

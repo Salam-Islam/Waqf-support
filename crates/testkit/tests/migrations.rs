@@ -25,6 +25,8 @@ const APPROVED: &[(&str, &str)] = &[
          loop if not exists ( select 1 from pg_roles where rolname = r.name ) then begin execute format ( '' , r.name , r.login )",
     ),
     ("0003_audit_log.sql", "begin execute format ( '' , current_database ( ) )"),
+    // JIT coupé pour la base (P2-T5b) : `ALTER DATABASE <base courante> SET jit = off`, relu, sans perte de données.
+    ("0065_search_trigrams.sql", "begin execute format ( '' , current_database ( ) )"),
     // Reprise du lien outbox -> message depuis le JSON (M10) : la colonne `message_id` est neuve (toute valeur écrite est
     // gagnée), le JSON n'est pas modifié ; l'ancien code, qui lit encore le JSON, continue de fonctionner.
     (

@@ -7,7 +7,8 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::KIB, 1024);
     assert_eq!(limits::MIB, 1_048_576);
     assert_eq!(limits::MAX_RAW_EMAIL_BYTES, 26_214_400); // 25 Mio, DATA_MODEL.md
-    assert_eq!(limits::REPLY_FORM_MAX_FIELDS, 10); // version, body, confirm, 5 étiquettes, assignation, statut (P1-T12e2)
+    // version, body, confirm, 5 étiquettes, assignation, statut (P1-T12e2), 5 fichiers joints (P1-T7d2)
+    assert_eq!(limits::REPLY_FORM_MAX_FIELDS, 15);
     assert_eq!(limits::MAX_MIME_DEPTH, 20);
     assert_eq!(limits::MAX_MIME_PARTS, 200);
     assert_eq!(limits::MAX_HEADERS_BYTES, limits::MIB);
@@ -101,6 +102,30 @@ fn ac_p1_t7_reply_files_fit_in_one_email() {
     // en HTML (4 octets par caractère), en-têtes.
     let text = 4 * limits::REPLY_FORM_MAX_BYTES + 2 * 4 * limits::MESSAGE_BODY_MAX_CHARS + limits::MAX_HEADERS_BYTES;
     assert!(encoded + text <= limits::MAX_RAW_EMAIL_BYTES, "{encoded} + {text}");
+}
+
+/// P1-T7d2 : un fichier joint jamais envoyé est effacé après 7 jours ; un contenu rangé sans ligne (échec entre le
+/// rangement et l'écriture) est vérifié une heure après, quand aucun ajout ne peut plus être en cours.
+#[test]
+fn ac_p1_t7_reply_file_purge_delays() {
+    assert_eq!(limits::REPLY_FILE_DRAFT_RETENTION, std::time::Duration::from_hours(7 * 24));
+    assert_eq!(limits::REPLY_FILE_ORPHAN_GRACE, std::time::Duration::from_hours(1));
+}
+
+/// P1-T7d2 : la session SMTP a 120 s, plus une seconde par `SMTP_MIN_BYTES_PER_SEC` octets du message (un débit de
+/// 256 Kio/s au moins), jusqu'à `SMTP_SESSION_MAX_SECS` ; ce plafond laisse une minute de bail pour noter l'issue.
+#[test]
+fn ac_p1_t7_smtp_session_grows_with_message_size() {
+    assert_eq!(limits::SMTP_SESSION_TIMEOUT_SECS, 120);
+    assert_eq!(limits::SMTP_MIN_BYTES_PER_SEC, 256 * limits::KIB);
+    assert_eq!(limits::SMTP_SESSION_MAX_SECS, 240);
+    assert_eq!(limits::smtp_session_secs(0), 120);
+    assert_eq!(limits::smtp_session_secs(limits::SMTP_MIN_BYTES_PER_SEC - 1), 120);
+    assert_eq!(limits::smtp_session_secs(limits::SMTP_MIN_BYTES_PER_SEC), 121);
+    assert_eq!(limits::smtp_session_secs(20 * limits::MIB), 200);
+    assert_eq!(limits::smtp_session_secs(limits::MAX_RAW_EMAIL_BYTES), 220);
+    assert_eq!(limits::smtp_session_secs(usize::MAX), limits::SMTP_SESSION_MAX_SECS);
+    const { assert!(limits::SMTP_SESSION_MAX_SECS + 60 <= limits::OUTBOX_LEASE_SECS) };
 }
 
 /// P2-T10a : la retenue des réponses (marche parallèle) est bornée : par passage du travailleur d'envoi, et pour un

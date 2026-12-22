@@ -346,7 +346,7 @@ sequenceDiagram
     W-->>A: 409, confirmation demandée ; « Envoyer quand même » renvoie avec confirm=1
   end
   D-->>W: PublicReplyQueued
-  W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant la fin du délai réglé, 10 s par défaut), destinataire figé
+  W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant la fin du délai réglé, 10 s par défaut), destinataire figé,<br/>fichiers joints de l'auteur rattachés au message
   W-->>A: page relue sans rechargement (HX-Location, fusion de #main), annulation possible
   opt pendant le délai d'annulation, par son auteur
     A->>W: POST …/cancel
@@ -358,6 +358,7 @@ sequenceDiagram
     O->>P: retenir (held, 50 au plus, audit reply.held) les réponses des boîtes en marche parallèle<br/>arrivées à leur heure : arrêtées sans envoi, jamais reprises
     O->>P: réserver une ligne d'une boîte en envoi (FOR UPDATE SKIP LOCKED, bail de 5 min)
     O->>P: lire le destinataire figé à la mise en file :<br/>un email du contact, jamais le From reçu
+    O->>P: fichiers joints : contenus relus du stockage, empreinte et type vérifiés<br/>(absent ou différent : rien ne part, attachment_missing)
     O->>P: trace de la remise (outbound_emails) : empreinte, taille, tentative
     O->>M: SMTP chiffré, Message-ID fixé avant l'envoi, adresse de réponse signée
     alt accepté par le serveur
@@ -384,8 +385,14 @@ qu'une fois la réponse notée « envoyée », donc après le délai d'annulatio
 droits à cet instant, par les mêmes commandes qu'à l'écran (`decide`). Une action devenue impossible est sautée sans bloquer
 l'email. Pendant l'écriture, le brouillon est enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
 L'agent peut aussi joindre des fichiers (P1-T7d1, `web::reply_files`, table `reply_files`) : le script envoie chaque fichier
-en corps brut (`POST /c/{numéro}/files/new`), le contenu est rangé sous son empreinte et la liste se relit sous le champ ;
-ils ne partent pas encore avec l'email (P1-T7d2).
+en corps brut (`POST /c/{numéro}/files/new`), le contenu est rangé sous son empreinte et la liste se relit sous le champ.
+À la mise en file, ces fichiers sont rattachés au message dans la même transaction (P1-T7d2), si le lot est celui que le
+formulaire a montré (sinon 409 et la liste se relit) ; « Annuler l'envoi » et un échec définitif (sauf résultat inconnu et fichier manquant) les rendent au
+brouillon ; au-delà de 5 fichiers, la liste en montre 5 et demande d'en retirer ; `jobs::outbox` relit chaque
+contenu au moment de l'envoi (empreinte et type vérifiés) et compose un `multipart/mixed`. Un contenu absent ou différent :
+rien ne part, échec `attachment_missing` ; stockage illisible : nouvel essai (`attachment_unavailable`). Les fichiers jamais
+envoyés sont effacés après 7 jours, et un contenu sans ligne (retrait, cascade, rangement sans ligne) est supprimé par la purge
+des pièces jointes (table `reply_file_cleanups`) s'il ne sert plus.
 
 ## 7. Machine à états d'une conversation
 
@@ -693,6 +700,7 @@ erDiagram
   agents ||--o{ reply_files : "joint"
   conversations ||--o{ reply_files : "fichiers de la réponse"
   messages |o--o{ reply_files : "envoyés avec"
+  reply_files ||..o{ reply_file_cleanups : "contenu à vérifier"
   team_settings ||..o{ responses : "langue d'origine proposée"
 
   responses {
@@ -735,6 +743,11 @@ erDiagram
     bytea blob_sha256
     text sniffed_mime
     bigint size_bytes
+  }
+  reply_file_cleanups {
+    uuid id PK
+    bytea blob_sha256
+    timestamptz not_before
   }
 ```
 
@@ -867,11 +880,11 @@ simulation (`sim`), antivirus (`clamd`), stockage objet,
 Présent en partie seulement :
 
 - **Notes internes** : écrites depuis la page d'une demande (`web::note`, `store::note`, P1-T10a), jamais envoyées (aucune ligne d'outbox ; la base refuse `delivery` autre que `none`) ; les mentions `@` (P1-T10b) et la vue « Mentions » avec ses mentions non lues (P1-T10c1, `store::note::mark_seen` à l'ouverture de la demande) existent ; l'annonce par email d'une mention ou d'une assignation (`notify_agent`, P1-T10c2) aussi.
-- **Recherche** : la page « Demandes » (`store::search`, P1-T21e1) cherche des mots normalisés (arabe sans tashkil ni tatweel, formes d'alif, de ya et de ta marbuta réunies, latin sans accents : `domain::search::normalize` et la fonction SQL `search_normalize`, P2-T5a) comme une suite (`strpos`) dans la forme stockée à l'écriture (colonnes générées `*_search`), avec les filtres `tag:`, `lang:` et `from:`, sans index ni plein texte, bornée par la période et 200 résultats ; la liste se filtre par vue, étiquette, priorité, agent, ancienneté, réponse attendue et langue. L'index plein texte et trigrammes reste à P2-T5b. Ses gestes en lot (`/search/bulk`, P1-T21e2) passent par le même chemin que le tri d'une demande (`decide`, `PgRepo::commit`), une demande à la fois.
+- **Recherche** : la page « Demandes » (`store::search`, P1-T21e1) cherche des mots normalisés (arabe sans tashkil ni tatweel, formes d'alif, de ya et de ta marbuta réunies, latin sans accents : `domain::search::normalize` et la fonction SQL `search_normalize`, P2-T5a) comme une suite dans la forme stockée à l'écriture (colonnes générées `*_search`), avec les filtres `tag:`, `lang:` et `from:`, bornée par la période et 200 résultats ; la liste se filtre par vue, étiquette, priorité, agent, ancienneté, réponse attendue et langue. Depuis P2-T5b, la suite est cherchée par `LIKE '%…%'` (motif échappé, même sens) que servent les index GIN de `pg_trgm` (migration 0065, ADR 0023) ; il n'y a ni lemmatisation par langue ni tolérance aux fautes de frappe. Ses gestes en lot (`/search/bulk`, P1-T21e2) passent par le même chemin que le tri d'une demande (`decide`, `PgRepo::commit`), une demande à la fois.
 - **Effacement d'un contact (RGPD)** : la colonne `contacts.erased_at`, la table `inbound_purges` et l'exception du déclencheur de l'outbox existent (migration `0027`), aucun code ne les utilise.
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
-- **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1), mais ils ne partent pas encore avec l'email (P1-T7d2).
+- **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée ne les montre pas encore (P1-T7d3).
 - **Marche parallèle** (P2-T10) : l'envoi coupé par boîte existe (P2-T10a : `mailboxes.send_mode`, réponses retenues, commande `app mailbox-send-mode`) ; le rapport quotidien de comparaison (P2-T10b) et le tableau d'écarts (P2-T10c) non.
 - **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile de staging existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
 

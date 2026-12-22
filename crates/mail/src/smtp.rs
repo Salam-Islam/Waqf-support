@@ -39,7 +39,8 @@ enum Route {
 pub struct SmtpSender {
     route: Route,
     hello: ClientId,
-    session_timeout: Duration,
+    /// `None` : délai selon la taille du message (`limits::smtp_session_secs`).
+    session_timeout: Option<Duration>,
 }
 
 impl SmtpSender {
@@ -59,7 +60,7 @@ impl SmtpSender {
             tls,
             credentials,
         };
-        Ok(Self { route, hello: ClientId::Domain(settings.hello_name.clone()), session_timeout: session_timeout() })
+        Ok(Self { route, hello: ClientId::Domain(settings.hello_name.clone()), session_timeout: None })
     }
 
     /// Sans chiffrement ni identifiant, vers la boucle locale seulement (serveur scripté des tests) : toute autre
@@ -71,20 +72,21 @@ impl SmtpSender {
         Ok(Self {
             route: Route::Loopback(addr),
             hello: ClientId::Domain("localhost".to_owned()),
-            session_timeout: session_timeout(),
+            session_timeout: None,
         })
     }
 
     /// Délai de toute la session (tests : court).
     #[must_use]
     pub fn with_session_timeout(mut self, timeout: Duration) -> Self {
-        self.session_timeout = timeout;
+        self.session_timeout = Some(timeout);
         self
     }
 }
 
-fn session_timeout() -> Duration {
-    Duration::from_secs(limits::SMTP_SESSION_TIMEOUT_SECS)
+/// Délai de la session : fixé (tests) ou proportionnel à la taille du message, borné sous le bail de l'outbox.
+fn session_timeout(fixed: Option<Duration>, raw_len: usize) -> Duration {
+    fixed.unwrap_or_else(|| Duration::from_secs(limits::smtp_session_secs(raw_len)))
 }
 
 /// Un échec survenu avant que le contenu parte : sûr, rien n'est parti.
@@ -193,10 +195,28 @@ impl SmtpSender {
 impl OutboundMail for SmtpSender {
     async fn send(&self, mail: &OutgoingMail) -> Result<(), SendFailure> {
         let content_started = AtomicBool::new(false);
-        match tokio::time::timeout(self.session_timeout, self.session(mail, &content_started)).await {
+        match tokio::time::timeout(
+            session_timeout(self.session_timeout, mail.raw.len()),
+            self.session(mail, &content_started),
+        )
+        .await
+        {
             Ok(result) => result,
             Err(_) if content_started.load(Ordering::SeqCst) => Err(SendFailure::Unknown),
             Err(_) => Err(SendFailure::Network),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ac_p1_t7_smtp_timeout_follows_message_size() {
+        let mib = 1024 * 1024;
+        assert_eq!(session_timeout(None, 0), Duration::from_secs(120));
+        assert_eq!(session_timeout(None, 20 * mib), Duration::from_secs(200));
+        assert_eq!(session_timeout(Some(Duration::from_millis(50)), 20 * mib), Duration::from_millis(50));
     }
 }

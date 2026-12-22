@@ -3100,8 +3100,31 @@ test("ac_p1_t7_reply_files_e2e", async ({ browser }, info) => {
     await expect(listed).toHaveCount(0);
     expect(sql(`SELECT count(*) FROM reply_files f JOIN conversations c ON c.id = f.conversation_id WHERE c.number = ${number}`)).toBe("0");
     await expect(tab.locator("#reply-body")).toHaveValue(`Texte en cours ${language}`);
-    // Seul le refus voulu (415) est noté par le navigateur.
-    expect(errors.filter((text) => !text.includes("415 (Unsupported Media Type)"))).toEqual([]);
+    // P1-T7d2 : un fichier ajouté ailleurs (autre onglet, simulé en base) après l'affichage : l'envoi est refusé (409),
+    // la liste se relit et montre les deux fichiers ; le second envoi part avec eux.
+    await tab.locator("#reply-attach-input").setInputFiles({ name: "plan.png", mimeType: "image/png", buffer: png });
+    await expect(listed).toHaveCount(1);
+    const files = `reply_files f JOIN conversations c ON c.id = f.conversation_id WHERE c.number = ${number}`;
+    sql(`INSERT INTO reply_files (conversation_id, agent_id, blob_sha256, filename, sniffed_mime, size_bytes, created_at)
+         SELECT f.conversation_id, f.agent_id, f.blob_sha256, 'autre-onglet.png', f.sniffed_mime, f.size_bytes, now() FROM ${files}`);
+    const posts: number[] = [];
+    tab.on("response", (r) => r.url().endsWith("/reply") && posts.push(r.status()));
+    await tab.locator("form.reply .gestes button").click();
+    await expect(listed).toHaveCount(2);
+    await expect(listed).toContainText(["plan.png", "autre-onglet.png"]);
+    await expect(tab.locator("#reply-body")).toHaveValue(`Texte en cours ${language}`);
+    await tab.locator("form.reply .gestes button").click();
+    await expect(tab.locator("form[data-hide-after-ms]")).toHaveCount(1);
+    expect(posts).toEqual([409, 200]);
+    expect(sql(`SELECT count(*) FROM ${files} AND f.message_id IS NOT NULL`)).toBe("2");
+    await expect(listed).toHaveCount(0);
+    // « Annuler l'envoi » : le texte et les deux fichiers reviennent au brouillon.
+    await tab.locator("form[data-hide-after-ms]").getByRole("button").click();
+    await expect(tab.locator("form[data-hide-after-ms]")).toHaveCount(0);
+    await expect(listed).toHaveCount(2);
+    expect(sql(`SELECT count(*) FROM ${files} AND f.message_id IS NULL`)).toBe("2");
+    // Seuls les refus voulus (415, 409) sont notés par le navigateur.
+    expect(errors.filter((text) => !text.includes("415 (Unsupported Media Type)") && !text.includes("409 (Conflict)"))).toEqual([]);
     await context.close();
   }
 });

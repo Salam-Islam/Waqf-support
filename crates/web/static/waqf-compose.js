@@ -173,6 +173,14 @@
       refreshing = "cancelled";
     }
   });
+  // Envoi refusé (409) : la liste des fichiers joints se relit, l'agent voit ce qui partirait (P1-T7d2).
+  document.addEventListener("htmx:after:request", (event) => {
+    const ctx = event.detail?.ctx;
+    const source = ctx?.sourceElement;
+    if (!(source instanceof Element) || !source.closest("form.reply") || ctx?.response?.status !== 409) return;
+    const list = document.getElementById("reply-files");
+    if (list) htmx.trigger(list, "filesChanged");
+  });
   // Au chargement : le dernier texte envoyé est rattaché au dernier bouton « Annuler l'envoi » ; un texte rattaché à un
   // bouton disparu est oublié. Le brouillon revient dans le champ s'il est vide. Ici, le focus ne va dans le champ qu'après
   // une collision (avec le message « Relisez… ») ou une annulation (après un envoi : waqf-htmx.js).
