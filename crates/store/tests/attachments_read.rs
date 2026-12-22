@@ -174,3 +174,109 @@ async fn ac_p1_t7_rendered_copy_only_when_visible() -> TestResult {
     assert!(rendered_copy(&mut conn, &cap, elsewhere, &ok, now()?).await?.is_none());
     Ok(())
 }
+
+/// Une réponse de l'agent sur la demande du message `of` ; renvoie l'identifiant de la réponse.
+async fn reply(pool: &PgPool, of: &str) -> TestResult<String> {
+    let id: String = sqlx::query_scalar(
+        "WITH a AS (INSERT INTO agents (email, display_name, role)
+                    VALUES ('agent-' || gen_random_uuid() || '@example.org', 'Aïcha', 'agent') RETURNING id)
+         INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+         SELECT m.conversation_id, 'public_reply', a.id, 'Voici le plan', 'sent' FROM messages m, a
+          WHERE m.id = $1::uuid RETURNING id::text",
+    )
+    .bind(of)
+    .fetch_one(pool)
+    .await?;
+    Ok(id)
+}
+
+/// Un fichier joint par l'auteur de la réponse `message` (ou de son brouillon si `sent` est faux) ; renvoie son
+/// identifiant. `order` fixe l'ordre d'ajout.
+async fn sent_file(pool: &PgPool, message: &str, name: &str, order: i64, sent: bool) -> TestResult<String> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO reply_files (conversation_id, agent_id, message_id, blob_sha256, filename, sniffed_mime, size_bytes,
+                                  created_at)
+         SELECT conversation_id, author_agent_id, CASE WHEN $4 THEN id END, decode(repeat('08', 32), 'hex'), $2,
+                'application/pdf', 4096, 'epoch'::timestamptz + $3 * interval '1 microsecond'
+           FROM messages WHERE id = $1::uuid
+         RETURNING id::text",
+    )
+    .bind(message)
+    .bind(name)
+    .bind(NOW + order)
+    .bind(sent)
+    .fetch_one(pool)
+    .await?;
+    Ok(id)
+}
+
+/// P1-T7d3 : sous une réponse envoyée, les fichiers qui sont partis avec elle, dans l'ordre d'ajout, nom et taille
+/// seulement (`Sent` : ni aperçu ni lien) ; ni ceux d'un brouillon, ni ceux d'une autre réponse.
+#[tokio::test]
+async fn ac_p1_t7_page_lists_sent_reply_files() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (number, m) = message(&pool).await?;
+    let received = file(&pool, &m, "photo.png", "clean", Some(1), 30, false).await?;
+    let answer = reply(&pool, &m).await?;
+    // Rangé en premier, ajouté en second (`created_at`, comme la liste sous le champ et l'email) : l'ordre d'ajout gagne.
+    let second = sent_file(&pool, &answer, "affiche.pdf", 2, true).await?;
+    let first = sent_file(&pool, &answer, "plan.pdf", 1, true).await?;
+    sent_file(&pool, &answer, "brouillon.pdf", 3, false).await?;
+    let (_, other) = message(&pool).await?;
+    let elsewhere = reply(&pool, &other).await?;
+    sent_file(&pool, &elsewhere, "ailleurs.pdf", 4, true).await?;
+    let app = app_pool(&pool).await?;
+    let mut conn = app.acquire().await?;
+    let page = for_messages(&mut conn, &cap()?, &[m.clone(), answer.clone()], now()?).await?;
+    assert!(!page.truncated);
+    let got: Vec<(&str, &str, &str, u64, Shown)> =
+        page.files.iter().map(|f| (f.id.as_str(), f.message_id.as_str(), f.name.as_str(), f.size, f.shown)).collect();
+    assert_eq!(
+        got,
+        vec![
+            (received.as_str(), m.as_str(), "photo.png", 2048, Shown::Visible),
+            (first.as_str(), answer.as_str(), "plan.pdf", 4096, Shown::Sent),
+            (second.as_str(), answer.as_str(), "affiche.pdf", 4096, Shown::Sent),
+        ]
+    );
+    // Aucune copie ne se sert pour un fichier envoyé (pas d'antivirus, F-MAIL-IN-8).
+    let n = ConversationNumber::new(u64::try_from(number)?)?;
+    assert!(rendered_copy(&mut conn, &cap()?, n, &first, now()?).await?.is_none());
+    Ok(())
+}
+
+/// Fichiers reçus et envoyés comptent ensemble dans la borne `ATTACHMENTS_SHOWN_MAX` : les plus récents sont gardés.
+#[tokio::test]
+async fn ac_p1_t7_sent_files_share_the_page_bound() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, m) = message(&pool).await?;
+    file(&pool, &m, "ancienne.png", "pending", None, 30, false).await?;
+    let answer = reply(&pool, &m).await?;
+    let max = i64::try_from(limits::ATTACHMENTS_SHOWN_MAX)?;
+    for order in 1..=max {
+        sent_file(&pool, &answer, &format!("f{order}.pdf"), order, true).await?;
+    }
+    let app = app_pool(&pool).await?;
+    let mut conn = app.acquire().await?;
+    let page = for_messages(&mut conn, &cap()?, &[m.clone(), answer.clone()], now()?).await?;
+    assert!(page.truncated);
+    assert_eq!(page.files.len(), limits::ATTACHMENTS_SHOWN_MAX);
+    assert!(page.files.iter().all(|f| f.message_id == answer), "les plus récents sont gardés");
+    assert_eq!(page.files.first().map(|f| f.name.as_str()), Some("f1.pdf"), "dans l'ordre d'ajout");
+    Ok(())
+}
+
+/// P1-T7d3 : la page lit les fichiers envoyés par message (`message_id = ANY(...)`) à chaque ouverture d'une demande ;
+/// un index le sert, sans parcourir tous les fichiers jamais envoyés (migration 0068).
+#[tokio::test]
+async fn ac_p1_t7_sent_files_indexed_by_message() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let def: Option<String> = sqlx::query_scalar(
+        "SELECT indexdef FROM pg_indexes WHERE tablename = 'reply_files' AND indexname = 'reply_files_message'",
+    )
+    .fetch_optional(&pool)
+    .await?;
+    let def = def.ok_or("index reply_files_message absent")?;
+    assert!(def.contains("(message_id) WHERE (message_id IS NOT NULL)"), "index partiel sur message_id : {def}");
+    Ok(())
+}

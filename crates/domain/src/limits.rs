@@ -265,6 +265,9 @@ pub const RECOVERY_CODE_INPUT_MAX_BYTES: usize = 64;
 pub const RECOVERY_MAX_ATTEMPTS_PER_IP_AND_ACCOUNT: u32 = 5;
 pub const RECOVERY_ATTEMPT_WINDOW: Duration = Duration::from_hours(1);
 pub const RECOVERY_SESSION_VALIDITY: Duration = Duration::from_mins(15);
+/// Lien de remise à zéro d'un accès (`app agent-reset`), à compter de la commande : le temps de le transmettre de vive
+/// voix ou par un canal déjà sûr, pas plus.
+pub const ACCESS_RESET_VALIDITY: Duration = Duration::from_hours(1);
 
 /// Ré-authentification (P0-T8b4c) : une signature de passkey faite pour la session courante ouvre une seule action
 /// sensible (ajout de passkey, nouveaux codes de récupération) pendant au plus `REAUTH_VALIDITY`.
