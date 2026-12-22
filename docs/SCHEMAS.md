@@ -878,8 +878,8 @@ flowchart TB
   publish --> push["GHCR, par digest"]
   push --> sign["cosign sans clé<br/>SBOM CycloneDX et provenance attestés"]
   sign --> deploy["deploy.sh sha256:…"]
-  deploy --> verify["signature et SBOM vérifiés<br/>filtre de sortie actif"]
-  verify --> backup["sauvegarde de la base<br/>(refus de livrer si elle échoue)"]
+  deploy --> verify["une livraison à la fois (verrou)<br/>signature et SBOM vérifiés<br/>filtre de sortie actif"]
+  verify --> backup["sauvegarde de la base en service<br/>(jamais recréée avant ; refus de livrer si elle échoue)"]
   backup --> mig["migrate"]
   mig --> up["app, caddy, render"]
   up --> smoke{"/readyz et /healthz"}

@@ -1,5 +1,5 @@
 # Image de production de Waqf Support (P0-T9a1) : les binaires `app` et `render`, utilisateur non-root, ni shell ni gestionnaire
-# de paquets. Images de base épinglées par digest, publiées depuis au moins 7 jours (Renovate propose les mises à jour).
+# de paquets. Images de base épinglées par digest, publiées depuis au moins 3 jours (Renovate propose les mises à jour).
 # Construire : `just image` (construit puis lance les tests de l'image).
 
 # Étape 1 : compilation, sur la même Debian (13, trixie) que l'image finale, pour la même glibc.

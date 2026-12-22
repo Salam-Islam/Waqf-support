@@ -229,3 +229,38 @@ async fn ac_p5_t3_bootstrap_refuses_tampered_ledger(pool: PgPool) -> TestResult 
     setup::bootstrap(&mut conn).await?;
     Ok(())
 }
+
+/// Revenir à une version antérieure (P2-T22d, audit du 22 déc. L1) : `deploy.sh <ancien digest>` relance `migrate` avec
+/// l'ancien binaire, qui ne connaît pas les migrations ajoutées depuis. Elles sont acceptées (« base en avance ») : les
+/// migrations ne font qu'ajouter, l'ancienne version les supporte. Une migration connue reste vérifiée (somme de contrôle).
+#[sqlx::test(migrations = false)]
+async fn ac_p2_t22d_migrate_accepts_newer_schema(pool: PgPool) -> TestResult {
+    let mut conn = pool.acquire().await?;
+    give_database_to_migrator(&mut conn).await?;
+    setup::bootstrap(&mut conn).await?;
+    set_role(&mut conn, "migrator").await?;
+    setup::migrate(&mut conn).await?;
+    // Une migration plus récente que toutes celles du binaire, jouée par une version future.
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES (99999, 'version future', true, '\\x00'::bytea, 0)",
+    )
+    .execute(&mut *conn)
+    .await?;
+    // Avant P2-T22d : « VersionMissing(99999) », et l'ancienne version ne pouvait plus être livrée.
+    setup::migrate(&mut conn).await?;
+    setup::migrate(&mut conn).await?;
+    Ok(())
+}
+
+/// Une migration appliquée inconnue du binaire mais plus ancienne que sa dernière (trou, base d'une autre branche) reste
+/// refusée : ce n'est pas un retour en arrière (P2-T22d).
+#[test]
+fn ac_p2_t22d_unknown_migration_in_the_middle_refused() {
+    let known = [1, 2, 3, 5];
+    assert!(matches!(setup::ahead_of_binary(&[1, 2, 3, 5], &known), Ok(None)));
+    assert!(matches!(setup::ahead_of_binary(&[1, 2], &known), Ok(None)), "migrations en attente : rien d'inconnu");
+    assert!(matches!(setup::ahead_of_binary(&[1, 2, 3, 5, 6, 9], &known), Ok(Some(9))));
+    assert!(matches!(setup::ahead_of_binary(&[1, 2, 3, 4, 5], &known), Err(SetupError::UnknownMigration(4))));
+    assert!(matches!(setup::ahead_of_binary(&[0, 1, 2, 3, 5, 6], &known), Err(SetupError::UnknownMigration(0))));
+}

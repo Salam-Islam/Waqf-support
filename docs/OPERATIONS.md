@@ -23,7 +23,7 @@ Procédure (automatisée par la CI, approuvée à la main pour la production) :
 ```
 1. CI, job `publish` sur main : tests → build en archive locale → Trivy et SBOM (sans identifiant) → push GHCR privé (étiquette = SHA) → signature cosign par digest
    Après le premier push : vérifier dans les réglages du paquet GHCR qu'il est bien privé.
-2. Sur le serveur (via WireGuard/Tailscale + SSH, utilisateur deploy) : `deploy/staging/deploy.sh sha256:<digest>` (P0-T9b3), qui enchaîne
+2. Sur le serveur (via WireGuard/Tailscale + SSH, utilisateur deploy) : `deploy/staging/deploy.sh sha256:<digest>` (P0-T9b3 ; une seule livraison à la fois, verrou `$WAQF_STATE/deploy.lock`), qui enchaîne
    cosign verify ghcr.io/salam-islam/waqf-support@sha256:<digest> \
      --certificate-identity https://github.com/Salam-Islam/Waqf-support/.github/workflows/ci.yml@refs/heads/main \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com   (refus si la signature est invalide)
@@ -43,6 +43,7 @@ Le retour arrière remet l'ancienne image, jamais l'ancien schéma : c'est pourq
 inchangée. Ces sauvegardes s'appellent `avant-migration-*.dump` et ont leur propre rotation (les 5 dernières) : elles n'effacent jamais les nocturnes. Cette copie est sur le même disque que la base (§3). Le test
 `ac_p0_t5b_migrations_never_destroy_data` refuse en plus toute migration destructive (`DROP` hors index, contrainte, déclencheur ; changement de type ou de nom ; `DELETE`, `UPDATE`, `TRUNCATE` ; SQL dynamique) qui ne figure pas
 dans sa liste approuvée, ajoutée par une PR qui montre que la version précédente n'utilise plus la colonne.
+Revenir à une version antérieure à la main (`deploy.sh <ancien digest>`, P2-T22d) : l'ancienne image accepte une base qui a des migrations plus récentes que les siennes (elles ne font qu'ajouter) et ne joue rien de plus ; une migration inconnue plus ancienne que sa dernière (trou, base d'une autre branche) reste refusée. Si une migration de la liste approuvée (destructive) est entre les deux versions, l'ancienne version ne fonctionne plus sur ce schéma : restaurer alors la sauvegarde `avant-migration-*` de la livraison concernée.
 
 Base (P0-T9b) :
 - Délais (audit du 9 déc. 2026) : chaque connexion de l'application annule une requête de plus de 30 s, abandonne une attente de verrou après 5 s et ferme une transaction restée ouverte sans rien faire pendant 1 min (`domain::limits::DB_*`). Le web et les tâches de fond ont chacun 10 connexions au plus ; s'y ajoute une connexion par boîte relevée (verrou de relève, hors de ces groupes), plus le migrateur et la sauvegarde : le réglage par défaut de PostgreSQL (`max_connections` = 100) suffit, ne pas le baisser sous 20 + nombre de boîtes + 5. Ces délais sont posés par l'application sur ses propres connexions : le migrateur, `bootstrap-admin` et une session `psql` d'exploitation n'en ont pas (une transaction oubliée dans `psql` gêne donc l'application : les éléments touchés attendent, sans échec définitif).
@@ -165,7 +166,8 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
 
 Mise en place du serveur (une fois) :
 - **Script** (P0-T9c2) : `deploy/staging/setup-server.sh`, lancé une fois en root sur Debian 13 (`sudo bash setup-server.sh`, depuis le dossier qui contient aussi
-  `waqf-backup.service` et `waqf-backup.timer`), fait ce qui suit sauf le jeton GHCR, WireGuard et le premier déploiement ; il est relançable sans danger et n'affiche aucun secret.
+  `waqf-backup.service` et `waqf-backup.timer`), fait ce qui suit sauf le jeton GHCR, l'installation de WireGuard et le premier déploiement ; il est relançable sans danger et n'affiche aucun secret.
+  Pare-feu (`waqf-firewall.sh`, P2-T22a) : si `/etc/wireguard/wg0.conf` existe, son `ListenPort` (UDP) est ouvert et SSH n'est joignable que par `wg0` ; sinon 22/tcp est ouvert. Une relance garde donc WireGuard ; un `wg0.conf` sans port lisible arrête le script avant toute règle.
   Il corrige aussi le 403 de Sigstore en IPv6 (journal ci-dessous) quand il le constate.
   Ensuite, copier le contenu de `deploy/staging/` dans `/srv/waqf/staging` (propriétaire `deploy`), puis, en `deploy` : `docker login ghcr.io` (jeton `read:packages`), et
   `WAQF_DOMAIN=<sous-domaine> ./first-deploy.sh sha256:<digest>` (vérifie la signature, écrit `staging.env` et `config.local.toml`, amorce PostgreSQL, passe la main à `deploy.sh`).

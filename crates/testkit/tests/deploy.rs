@@ -80,6 +80,24 @@ impl Sandbox {
         Ok(out)
     }
 
+    /// Comme `run`, mais pendant qu'une autre livraison tient le verrou du dossier d'état (`flock`, P2-T22a).
+    fn run_while_locked(&self, arg: &str, env: &[(&str, &str)]) -> Result<Output, Box<dyn Error>> {
+        let path = format!("{}:/usr/bin:/bin", self.0.join("bin").display());
+        let out = Command::new("flock")
+            .arg(self.0.join("state/deploy.lock"))
+            .arg("bash")
+            .arg(self.0.join("scripts/deploy.sh"))
+            .arg(arg)
+            .env_clear()
+            .env("PATH", path)
+            .env("WAQF_STATE", self.0.join("state"))
+            .env("WAQF_DOMAIN", "staging.example.org")
+            .env("WAQF_BLOBS", self.0.join("blobs"))
+            .envs(env.iter().copied())
+            .output()?;
+        Ok(out)
+    }
+
     fn calls(&self) -> Vec<String> {
         fs::read_to_string(self.0.join("calls.log")).unwrap_or_default().lines().map(str::to_owned).collect()
     }
@@ -233,7 +251,7 @@ fn ac_p0_t9b_deploy_backs_up_before_migrate() -> TestResult {
     let position = |step: &str| calls.iter().position(|c| c.contains(step));
     let order = [
         position("pull"),
-        position("up --detach --wait postgres"),
+        position("up --detach --wait --no-recreate postgres"),
         position("backup --before-migration backups=/tmp/sauvegardes-test"),
         position("run --rm migrate"),
     ];
@@ -331,5 +349,38 @@ fn ac_p2_t18_deploy_adds_the_audit_overlay_only_when_asked() -> TestResult {
     let out = unreadable.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_CONFIG", &missing)])?;
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("configuration illisible"));
     assert!(!unreadable.calls().iter().any(|c| c.starts_with("docker ")), "refusé avant toute commande Docker");
+    Ok(())
+}
+
+/// Deux livraisons en même temps (P2-T22a) entrelaceraient sauvegarde, migration, démarrage et digest noté : la
+/// seconde s'arrête avant tout outil, sans toucher au digest en service.
+#[test]
+fn ac_p2_t22a_deploy_refuses_concurrent_run() -> TestResult {
+    let sandbox = Sandbox::new("concurrent")?;
+    let (previous, new) = (digest('7'), digest('8'));
+    fs::write(sandbox.0.join("state/current-digest"), format!("{previous}\n"))?;
+    let out = sandbox.run_while_locked(&new, &[("FAKE_HEALTHY", &new), ("FAKE_POSTGRES", "1")])?;
+    assert!(!out.status.success(), "seconde livraison acceptée pendant la première");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("une autre livraison est en cours"), "message attendu");
+    assert!(sandbox.calls().is_empty(), "aucun outil appelé : {:?}", sandbox.calls());
+    assert_eq!(sandbox.current(), Some(previous), "digest en service inchangé");
+    // Le verrou est libéré à la fin d'une livraison : la suivante passe.
+    assert!(sandbox.run(&new, &[("FAKE_HEALTHY", &new), ("FAKE_POSTGRES", "1")])?.status.success());
+    assert_eq!(sandbox.current(), Some(new));
+    Ok(())
+}
+
+/// La sauvegarde avant migration (G10) porte sur la base EN SERVICE (P2-T22a) : si `compose.yaml` a changé l'image de
+/// PostgreSQL, la démarrer pour la sauvegarde ne doit pas d'abord la recréer sur la nouvelle image.
+#[test]
+fn ac_p2_t22a_deploy_backs_up_running_base_without_recreating() -> TestResult {
+    let sandbox = Sandbox::new("no-recreate")?;
+    let new = digest('9');
+    assert!(sandbox.run(&new, &[("FAKE_HEALTHY", &new), ("FAKE_POSTGRES", "1")])?.status.success());
+    let calls = sandbox.calls();
+    let backup = calls.iter().position(|c| c.starts_with("backup ")).ok_or("sauvegarde absente")?;
+    let before: Vec<&String> = calls.iter().take(backup).filter(|c| c.contains(" up ")).collect();
+    assert!(!before.is_empty(), "base démarrée avant la sauvegarde : {calls:?}");
+    assert!(before.iter().all(|c| c.contains(" up --detach --wait --no-recreate postgres")), "{before:?}");
     Ok(())
 }
