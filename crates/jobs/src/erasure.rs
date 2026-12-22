@@ -62,24 +62,19 @@ impl ErasureList {
     }
 
     /// Ajoute ces identifiants en fin de fichier (créé en 0600, dans le dossier des bruts déjà vérifié au démarrage :
-    /// rien pour les « autres »), puis synchronise : au retour, ils sont sur le disque. À la création, le dossier l'est
-    /// aussi (comme `FsBlobStore::delete`) : le nom du fichier survit à une coupure.
+    /// rien pour les « autres »), puis synchronise le fichier et son dossier (comme `FsBlobStore::delete`) : au retour,
+    /// ils sont sur le disque, et le nom du fichier créé survit à une coupure. Rare (un effacement), donc toujours fait.
     pub fn append(&self, ids: &[ContactId]) -> Result<(), ListError> {
         let text: String = ids.iter().map(|id| format!("{id}\n")).collect();
-        let (mut file, created) = match OpenOptions::new().append(true).open(&self.path) {
-            Ok(file) => (file, false),
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                let file = OpenOptions::new().append(true).create_new(true).mode(0o600).open(&self.path);
-                (file.map_err(|_| ListError::Io)?, true)
-            }
-            Err(_) => return Err(ListError::Io),
-        };
-        file.write_all(text.as_bytes()).and_then(|()| file.sync_all()).map_err(|_| ListError::Io)?;
-        if created {
-            let dir = self.path.parent().ok_or(ListError::Io)?;
-            File::open(dir).and_then(|dir| dir.sync_all()).map_err(|_| ListError::Io)?;
-        }
-        Ok(())
+        let dir = self.path.parent().ok_or(ListError::Io)?;
+        OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .open(&self.path)
+            .and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()))
+            .and_then(|()| File::open(dir).and_then(|dir| dir.sync_all()))
+            .map_err(|_| ListError::Io)
     }
 
     /// Les identifiants de la liste (vide si elle n'existe pas encore) et le nombre de lignes illisibles, ignorées.
