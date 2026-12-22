@@ -6,13 +6,15 @@
 # Ce que le script fait :
 #   1. mises à jour de sécurité automatiques (unattended-upgrades) ;
 #   2. SSH : clé seulement, root refusé, seuls `debian` et `deploy` admis ;
-#   3. pare-feu : tout refusé en entrée sauf 22/tcp (provisoire), 80/tcp, 443/tcp ;
+#   3. pare-feu (waqf-firewall.sh, à côté de ce script) : tout refusé en entrée sauf 80/tcp, 443/tcp et SSH ; si WireGuard
+#      est configuré (/etc/wireguard/wg0.conf), son port UDP est ouvert et SSH n'est joignable que par wg0, sinon 22/tcp ;
 #   4. Docker Engine + plugin compose depuis le dépôt officiel Docker (empreinte de la clé vérifiée) ;
 #   5. cosign, à la version de la CI (`COSIGN_VERSION` plus bas, test `ac_p0_t9c_server_cosign_matches_ci`), somme de contrôle SHA-256 épinglée dans ce script ;
 #   6. utilisateur `deploy` (groupe docker, pas de sudo ; le groupe docker équivaut à root : clé SSH protégée comme celle de root) ;
 #   7. dossiers /srv/waqf/{state,secrets,backups,blobs}, les 7 secrets aléatoires (créés seulement s'ils manquent), le fichier vide du mot de passe de la boîte, le filtre de sortie du courrier (waqf-egress*), et la sauvegarde
 #      nocturne de la base (waqf-backup*.service et .timer, fournis à côté de ce script, T9c1).
-# Ce qu'il ne fait PAS : WireGuard (SSH reste ouvert sur 22 en attendant), jeton GHCR, premier déploiement (first-deploy.sh).
+# Ce qu'il ne fait PAS : installer WireGuard (OPERATIONS §2 ; une fois en place, une relance le garde), jeton GHCR,
+# premier déploiement (first-deploy.sh).
 set -euo pipefail
 
 [[ $EUID -eq 0 ]] || { echo "Lancer avec sudo : sudo bash $0" >&2; exit 1; }
@@ -27,6 +29,9 @@ readonly COSIGN_SHA256_AMD64=ad32dc7a46ca449109a07180d2d0f44b1b462dce82b09337f62
 readonly COSIGN_SHA256_ARM64=3fb7e85a5b1576bbb4daf2c30634893c45883e564e130da36e8b363034cee12a
 readonly DOCKER_KEY_FPR=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 export DEBIAN_FRONTEND=noninteractive
+# Dossier de ce script : les fichiers posés sur le serveur (pare-feu, filtre de sortie, unités) viennent d'à côté.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+[[ -f $here/waqf-firewall.sh ]] || { echo "waqf-firewall.sh absent à côté du script" >&2; exit 1; }
 
 echo "== 1/7 Paquets de base et mises à jour automatiques"
 apt-get update -qq
@@ -53,14 +58,8 @@ EOF
 sshd -t
 systemctl reload ssh
 
-echo "== 4/7 Pare-feu (22 provisoire, 80, 443)"
-ufw --force reset >/dev/null
-ufw default deny incoming >/dev/null
-ufw default allow outgoing >/dev/null
-ufw allow 22/tcp >/dev/null
-ufw allow 80/tcp >/dev/null
-ufw allow 443/tcp >/dev/null
-ufw --force enable >/dev/null
+echo "== 4/7 Pare-feu (80, 443, SSH : par WireGuard s'il est configuré)"
+bash "$here/waqf-firewall.sh"
 
 echo "== 5/7 Docker Engine + compose (dépôt officiel Docker)"
 if ! command -v docker >/dev/null; then
@@ -139,7 +138,6 @@ install -d -m 700 -o deploy -g deploy /srv/waqf/backups
 # Brut des emails reçus : à l'utilisateur 65532 de l'image, rien pour le groupe ni les autres (sinon l'application refuse le dossier).
 install -d -m 700 -o 65532 -g 65532 /srv/waqf/blobs
 install -d -m 755 -o deploy -g deploy /srv/waqf/staging
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Filtre de sortie du réseau « courrier » (ports 465, 587, 993 et DNS) : script à root hors du dossier de la pile, unité
 # exigée par Docker. Sans les deux fichiers à côté de ce script, arrêt : deploy.sh refuserait de livrer.
 [[ -f $here/waqf-egress.sh && -f $here/waqf-egress.service ]] || { echo "waqf-egress.sh ou waqf-egress.service absent à côté du script" >&2; exit 1; }

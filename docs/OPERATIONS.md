@@ -23,7 +23,7 @@ Procédure (automatisée par la CI, approuvée à la main pour la production) :
 ```
 1. CI, job `publish` sur main : tests → build en archive locale → Trivy et SBOM (sans identifiant) → push GHCR privé (étiquette = SHA) → signature cosign par digest
    Après le premier push : vérifier dans les réglages du paquet GHCR qu'il est bien privé.
-2. Sur le serveur (via WireGuard/Tailscale + SSH, utilisateur deploy) : `deploy/staging/deploy.sh sha256:<digest>` (P0-T9b3), qui enchaîne
+2. Sur le serveur (via WireGuard/Tailscale + SSH, utilisateur deploy) : `deploy/staging/deploy.sh sha256:<digest>` (P0-T9b3 ; une seule livraison à la fois, verrou `$WAQF_STATE/deploy.lock`), qui enchaîne
    cosign verify ghcr.io/salam-islam/waqf-support@sha256:<digest> \
      --certificate-identity https://github.com/Salam-Islam/Waqf-support/.github/workflows/ci.yml@refs/heads/main \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com   (refus si la signature est invalide)
@@ -165,7 +165,8 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
 
 Mise en place du serveur (une fois) :
 - **Script** (P0-T9c2) : `deploy/staging/setup-server.sh`, lancé une fois en root sur Debian 13 (`sudo bash setup-server.sh`, depuis le dossier qui contient aussi
-  `waqf-backup.service` et `waqf-backup.timer`), fait ce qui suit sauf le jeton GHCR, WireGuard et le premier déploiement ; il est relançable sans danger et n'affiche aucun secret.
+  `waqf-backup.service` et `waqf-backup.timer`), fait ce qui suit sauf le jeton GHCR, l'installation de WireGuard et le premier déploiement ; il est relançable sans danger et n'affiche aucun secret.
+  Pare-feu (`waqf-firewall.sh`, P2-T22a) : si `/etc/wireguard/wg0.conf` existe, son `ListenPort` (UDP) est ouvert et SSH n'est joignable que par `wg0` ; sinon 22/tcp est ouvert. Une relance garde donc WireGuard ; un `wg0.conf` sans port lisible arrête le script avant toute règle.
   Il corrige aussi le 403 de Sigstore en IPv6 (journal ci-dessous) quand il le constate.
   Ensuite, copier le contenu de `deploy/staging/` dans `/srv/waqf/staging` (propriétaire `deploy`), puis, en `deploy` : `docker login ghcr.io` (jeton `read:packages`), et
   `WAQF_DOMAIN=<sous-domaine> ./first-deploy.sh sha256:<digest>` (vérifie la signature, écrit `staging.env` et `config.local.toml`, amorce PostgreSQL, passe la main à `deploy.sh`).
