@@ -63,6 +63,7 @@ fn app(pool: &PgPool, blobs: Option<Arc<Blobs>>) -> R<Router> {
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     let blobs = blobs.map(|b| -> Arc<dyn BlobStore + Send + Sync> { b });

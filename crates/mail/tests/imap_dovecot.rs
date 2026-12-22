@@ -286,6 +286,8 @@ async fn ac_p2_t10_imap_lists_recent_message_ids() -> TestResult {
     assert_eq!(ids, [(with_id, Some("Abc@example.net".to_owned())), (without, None)]);
     // La date d'arrivée (`INTERNALDATE`) est lue : ce dépôt date de moins d'une période.
     assert!(inbox.emails.iter().all(|(_, _, arrived)| arrived.is_some_and(|at| at > since)), "{:?}", inbox.emails);
+    // Le plus grand UID du dossier (UIDNEXT − 1) est lu, même pour un email hors de la période.
+    assert_eq!(inbox.last_uid, Some(without));
     let junk_list = boxes.source.list_since(MailFolder::Junk, since).await?;
     let ids: Vec<_> = junk_list.emails.iter().map(|(uid, id, _)| (*uid, id.clone())).collect();
     assert_eq!(ids, [(junk, Some("j@example.net".to_owned()))]);

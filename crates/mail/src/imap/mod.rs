@@ -302,6 +302,8 @@ impl ImapIdleSource {
         session.get_mut().reset();
         let mailbox = bounded(session.examine(&name)).await?;
         let uid_validity = mailbox.uid_validity.and_then(UidValidity::new).ok_or(SourceError::Protocol)?;
+        // Plus grand UID du dossier (UIDNEXT − 1) : rien pour un dossier vide ou un serveur muet.
+        let last_uid = mailbox.uid_next.and_then(|next| next.checked_sub(1)).and_then(ImapUid::new);
         session.get_mut().reset();
         let mut uids: Vec<u32> = bounded(session.uid_search(format!("SINCE {date}"))).await?.into_iter().collect();
         if let Err(error) = domain::reconcile::check_listed(uids.len()) {
@@ -332,7 +334,7 @@ impl ImapIdleSource {
         self.session = Some(session);
         emails.sort_by_key(|(uid, _, _)| *uid);
         emails.dedup_by_key(|(uid, _, _)| *uid);
-        Ok(domain::reconcile::Listing { uid_validity, emails })
+        Ok(domain::reconcile::Listing { uid_validity, last_uid, emails })
     }
 
     async fn mark_seen_now(
