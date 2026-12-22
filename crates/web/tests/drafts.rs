@@ -19,14 +19,19 @@ use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
 type R<T> = Result<T, Box<dyn Error>>;
 
 const ORIGIN: &str = "https://support.example.org";
-const NOW: i64 = 1_796_000_000_000_000;
+/// Instant non rond : l'instant rendu doit revenir à la microseconde près.
+const NOW: i64 = 1_796_000_000_123_457;
+
+fn app_at(pool: &PgPool, now: i64) -> R<Router> {
+    Ok(timed_app(pool, now)?.0)
+}
 
 fn app(pool: &PgPool) -> R<Router> {
-    Ok(timed_app(pool)?.0)
+    app_at(pool, NOW)
 }
 
 /// L'application et son horloge, pour des enregistrements à des instants différents.
-fn timed_app(pool: &PgPool) -> R<(Router, Arc<FakeClock>)> {
+fn timed_app(pool: &PgPool, now: i64) -> R<(Router, Arc<FakeClock>)> {
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -37,7 +42,7 @@ fn timed_app(pool: &PgPool) -> R<(Router, Arc<FakeClock>)> {
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
     };
-    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(now)?));
     Ok((web::router(settings, pool.clone(), clock.clone())?, clock))
 }
 
@@ -185,7 +190,7 @@ fn attribute(html: &str, name: &str) -> Option<String> {
 #[tokio::test]
 async fn ac_p1_t12_old_tab_save_refused_with_the_newer_draft() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
-    let (app, clock) = timed_app(&pool)?;
+    let (app, clock) = timed_app(&pool, NOW)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
     let version = form_version(&app, n, &agent).await?;
@@ -211,5 +216,34 @@ async fn ac_p1_t12_old_tab_save_refused_with_the_newer_draft() -> R<()> {
         let bad = format!("{}&seen={seen}", form(&version, "x"));
         assert_eq!(post(&app, n, "draft", &agent, bad, true).await?.0, StatusCode::BAD_REQUEST, "{seen}");
     }
+    Ok(())
+}
+
+/// L'en-tête `X-Waqf-Draft-At` donne l'instant exact du brouillon enregistré (204) ou du plus récent (409), même si
+/// l'horloge du serveur recule entre deux enregistrements.
+#[tokio::test]
+async fn ac_p1_t12_draft_time_returned_to_the_tab() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (first, late) = (app_at(&pool, NOW)?, app_at(&pool, NOW - 60_000_000)?);
+    let agent = signed_in(&first, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let version = form_version(&first, n, &agent).await?;
+    let sent = async |app: &Router, text: &str, seen: &str| -> R<(StatusCode, Option<String>)> {
+        let req = Request::post(format!("/c/WS-{n}/draft"))
+            .header(header::COOKIE, &agent.cookies)
+            .header(header::ORIGIN, ORIGIN)
+            .header("HX-CSRF", &agent.token)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+            .body(Body::from(format!("{}&seen={seen}", form(&version, text))))?;
+        let res = app.clone().oneshot(req).await?;
+        let at = res.headers().get("x-waqf-draft-at").and_then(|v| v.to_str().ok()).map(str::to_owned);
+        Ok((res.status(), at))
+    };
+    let now = NOW.to_string();
+    let next = (NOW + 1).to_string();
+    assert_eq!(sent(&first, "un", "").await?, (StatusCode::NO_CONTENT, Some(now.clone())));
+    assert_eq!(sent(&late, "un, suite", &now).await?, (StatusCode::NO_CONTENT, Some(next.clone())));
+    assert_eq!(sent(&first, "vieux", &now).await?, (StatusCode::CONFLICT, Some(next.clone())));
+    assert_eq!(sent(&first, "", &next).await?, (StatusCode::NO_CONTENT, None));
     Ok(())
 }

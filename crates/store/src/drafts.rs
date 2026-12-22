@@ -20,8 +20,10 @@ pub struct Draft {
 /// Issue d'un enregistrement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Saved {
-    /// Enregistré, ou effacé par `clear`.
-    Written,
+    /// Enregistré, à cet instant (`Draft::updated_at`).
+    Written(Timestamp),
+    /// Effacé, ou rien à effacer (`clear`).
+    Cleared,
     /// Ignoré : la réponse est partie depuis la version vue par l'agent.
     Superseded,
     /// Refusé : ce brouillon, que l'onglet ne connaît pas, a été écrit ailleurs depuis.
@@ -31,6 +33,7 @@ pub enum Saved {
 /// Enregistre (ou remplace) le brouillon de l'agent. `NotFound` si la demande n'existe pas : rien n'est écrit. `seen` est
 /// l'instant du dernier brouillon que l'onglet connaît (`Draft::updated_at`) : un vieil onglet, ou un enregistrement
 /// arrivé dans le désordre, ne remplace pas un texte écrit ailleurs depuis. Le même texte est accepté sans condition.
+/// L'instant enregistré avance toujours, même si l'horloge recule : il désigne un seul texte.
 pub async fn save(
     pool: &PgPool,
     cap: &CanReply,
@@ -49,15 +52,16 @@ pub async fn save(
     if exists.is_none() {
         return Err(RepoError::NotFound);
     }
-    let written = sqlx::query(
+    let written: Option<(i64,)> = sqlx::query_as(
         "INSERT INTO drafts (conversation_id, agent_id, body, base_version, updated_at)
          VALUES ($1::uuid, $2::uuid, $3, $4, 'epoch'::timestamptz + $5 * interval '1 microsecond')
          ON CONFLICT (conversation_id, agent_id)
-         DO UPDATE SET body = EXCLUDED.body, base_version = EXCLUDED.base_version, updated_at = EXCLUDED.updated_at
-         WHERE drafts.updated_at <= EXCLUDED.updated_at
-           AND CASE WHEN drafts.body IS NULL THEN drafts.base_version <= EXCLUDED.base_version
+         DO UPDATE SET body = EXCLUDED.body, base_version = EXCLUDED.base_version,
+                       updated_at = greatest(EXCLUDED.updated_at, drafts.updated_at + interval '1 microsecond')
+         WHERE CASE WHEN drafts.body IS NULL THEN drafts.base_version <= EXCLUDED.base_version
                     ELSE drafts.body = EXCLUDED.body
-                      OR drafts.updated_at IS NOT DISTINCT FROM 'epoch'::timestamptz + $6 * interval '1 microsecond' END",
+                      OR drafts.updated_at IS NOT DISTINCT FROM 'epoch'::timestamptz + $6 * interval '1 microsecond' END
+         RETURNING (extract(epoch FROM updated_at) * 1000000)::bigint",
     )
     .bind(conversation.to_string())
     .bind(cap.agent().to_string())
@@ -65,15 +69,14 @@ pub async fn save(
     .bind(base)
     .bind(now.as_unix_micros())
     .bind(seen.map(|at| at.as_unix_micros()))
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    let kept = if written.rows_affected() == 0 { Some(read(&mut tx, cap, conversation).await?) } else { None };
+    let saved = match written {
+        Some((at,)) => Saved::Written(Timestamp::from_unix_micros(at).map_err(|_| RepoError::Corrupt)?),
+        None => read(&mut tx, cap, conversation).await?.map_or(Saved::Superseded, Saved::Newer),
+    };
     tx.commit().await?;
-    Ok(match kept {
-        None => Saved::Written,
-        Some(None) => Saved::Superseded,
-        Some(Some(newer)) => Saved::Newer(newer),
-    })
+    Ok(saved)
 }
 
 /// Le brouillon de l'agent sur cette demande, s'il en a un.
@@ -116,7 +119,7 @@ pub async fn clear(
     .await?;
     let left = read(&mut tx, cap, conversation).await?;
     tx.commit().await?;
-    Ok(left.map_or(Saved::Written, Saved::Newer))
+    Ok(left.map_or(Saved::Cleared, Saved::Newer))
 }
 
 /// Réponse mise en file (dans sa transaction) : le texte de l'auteur est effacé, la ligne garde la version écrite.

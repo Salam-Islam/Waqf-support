@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="screen{% block screen_class %}{% endblock %}">
-<section class="zone volet" id="volet" data-list="/inbox?view={{ screen.view }}{{ screen.filter_query }}" aria-labelledby="list-title">
+<section class="zone volet" id="volet" data-list="/inbox?view={{ screen.view }}{{ screen.filter_query }}" data-not-reread="{{ tr.msg("saved-not-reread") }}" aria-labelledby="list-title">
 <div class="volet-tete">
 <p class="compte"><b>{{ screen.mine_count }}</b> {{ tr.msg("volet-count") }}</p>
 {%- if screen.mine_priority.is_some() || screen.mine_ready.is_some() %}

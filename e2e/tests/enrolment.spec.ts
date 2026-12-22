@@ -1731,8 +1731,8 @@ test("ac_p1_t7_reply_waits_for_the_upload_e2e", async ({ browser }, info) => {
   // visible), puis elle part seule avec le fichier. Texte repris entre-temps : elle ne part pas seule. Fichier refusé :
   // elle ne part pas, et la raison se lit. Français et arabe, au clavier.
   const texts = [
-    ["fr", "Envoi du fichier…", "La réponse partira dès que les fichiers seront joints.", "elle ne partira pas seule", "La réponse n'est pas partie"],
-    ["ar", "جارٍ رفع الملف…", "سيُرسل الرد فور إرفاق الملفات.", "لن يُرسل الرد تلقائيًا", "لم يُرسل الرد"],
+    ["fr", "Envoi du fichier…", "La réponse partira dès que les fichiers seront joints. Pour y renoncer, modifiez le texte ou annulez le fichier.", "la réponse ne partira pas seule", "La réponse n'est pas partie"],
+    ["ar", "جارٍ رفع الملف…", "سيُرسل الرد فور إرفاق الملفات. للتراجع، عدّل النص أو ألغِ الملف.", "لن يُرسل الرد تلقائيًا", "لم يُرسل الرد"],
   ] as const;
   for (const [language, sending, waiting, resumed, notSent] of texts) {
     const number = replyableConversation(`Fichier lent ${language}`);
@@ -1876,6 +1876,7 @@ test("ac_p1_t12_old_tab_keeps_the_newer_draft_e2e", async ({ browser }, info) =>
     ["fr", "ce texte n'est plus enregistré", "écrit ailleurs, est dans le champ", "Afficher l'autre texte"],
     ["ar", "لم يعد هذا النص يُحفظ", "كُتبت في مكان آخر", "عرض النص الآخر"],
   ] as const) {
+    const [swapped, kept] = language === "fr" ? ["L'autre texte est dans le champ", "Un autre texte écrit ici est gardé"] : ["النص الآخر في الحقل", "نص آخر كُتب هنا محفوظ"];
     const number = replyableConversation(`Deux postes ${language}`);
     const a = await signedInTab(browser, info, { language });
     const b = await signedInTab(browser, info, { language });
@@ -1902,21 +1903,37 @@ test("ac_p1_t12_old_tab_keeps_the_newer_draft_e2e", async ({ browser }, info) =>
     await readable(status);
     await expect(field).toHaveValue("vieux, retouché");
     expect(draftBody(number)).toBe("la version complète");
+    // Les refus suivants ne répètent pas l'annonce : le message et son bouton restent en place.
+    await status.getByRole("button", { name: swap }).evaluate((b) => b.setAttribute("data-same", ""));
+    const again = a.tab.waitForResponse((r) => r.url().endsWith("/draft") && r.status() === 409, saves);
+    await field.fill("vieux, retouché !");
+    await again;
+    await a.tab.waitForTimeout(300);
+    await expect(status.locator("[data-same]")).toHaveCount(1);
+    await expect(status).toContainText(elsewhere);
     // Rechargé alors : le plus récent dans le champ, l'autre à portée d'un bouton (au clavier).
     await a.tab.reload();
     await expect(field).toHaveValue("la version complète");
     await expect(status).toContainText(newer);
     await a.tab.waitForTimeout(6_000);
     expect(draftBody(number)).toBe("la version complète");
+    // Le texte de l'onglet n'est nulle part ailleurs : une frappe puis un rechargement ne le perdent pas.
+    await field.fill("la version complète.");
+    await expect.poll(() => draftBody(number), saves).toBe("la version complète.");
+    await a.tab.reload();
+    await expect(field).toHaveValue("la version complète.");
+    await expect(status).toContainText(kept);
     const button = status.getByRole("button", { name: swap });
     await button.focus();
     await a.tab.keyboard.press("Enter");
-    await expect(field).toHaveValue("vieux, retouché");
+    await expect(field).toHaveValue("vieux, retouché !");
+    await expect(status).toContainText(swapped);
+    await expect(button).toBeFocused();
     await a.tab.keyboard.press("Enter");
-    await expect(field).toHaveValue("la version complète");
+    await expect(field).toHaveValue("la version complète.");
     // Reprendre l'ancien texte est un choix de l'agent : il est alors enregistré.
     await a.tab.keyboard.press("Enter");
-    await expect.poll(() => draftBody(number), saves).toBe("vieux, retouché");
+    await expect.poll(() => draftBody(number), saves).toBe("vieux, retouché !");
     expect(errors.filter((text) => !text.includes("409 (Conflict)"))).toEqual([]);
     await a.context.close();
     await b.context.close();
@@ -2001,6 +2018,165 @@ test("ac_p1_t10_double_click_writes_once_e2e", async ({ browser }, info) => {
   await tab.waitForTimeout(800);
   expect(notes(number)).toBe("1");
   expect(errors).toEqual([]);
+  await context.close();
+});
+
+test("ac_p1_t7_stuck_upload_can_be_given_up_e2e", async ({ browser }, info) => {
+  // Relecture du 22 déc. 2026 : un envoi de fichier figé ne retient jamais « Envoyer » sans issue. « Annuler » sur la
+  // ligne du fichier (au clavier), un délai côté navigateur et une coupure du réseau rendent la main.
+  for (const [language, cancel, cancelled, failed, notSent] of [
+    ["fr", "Annuler le fichier", "Envoi du fichier annulé.", "Le fichier n'a pas pu être joint", "La réponse n'est pas partie"],
+    ["ar", "إلغاء الملف", "أُلغي رفع الملف.", "تعذّر إرفاق الملف", "لم يُرسل الرد"],
+  ] as const) {
+    const number = replyableConversation(`Envoi figé ${language}`);
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors = consoleErrors(tab);
+    let cut = false;
+    await tab.route("**/files/new", async (route) => {
+      if (cut) await route.abort("internetdisconnected");
+    });
+    await tab.goto(`/c/WS-${number}`);
+    const field = tab.locator("#reply-body");
+    const files = tab.locator("#reply-attach-status");
+    const status = tab.locator("#reply-status");
+    const send = tab.locator("form.reply .gestes button");
+    const replies = () => sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                               WHERE c.number = ${number} AND m.kind = 'public_reply'`);
+    const choose = (name: string) => tab.locator("#reply-attach-input").setInputFiles({ name, mimeType: "image/png", buffer: onePixel });
+    await field.fill("Avec un fichier");
+    await choose("figé.png");
+    await send.click();
+    const button = files.getByRole("button", { name: `${cancel} figé.png` });
+    await readable(button);
+    const axe = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(axe.violations.map((v) => `${language} : ${v.id}`)).toEqual([]);
+    await button.focus();
+    await tab.keyboard.press("Enter");
+    await expect(files).toContainText(cancelled);
+    await expect(files).toContainText("figé.png");
+    await expect(status).toContainText(notSent);
+    await expect(field).toBeFocused();
+    expect(replies()).toBe("0");
+    // Délai du navigateur, raccourci ici : même issue, dite comme un échec.
+    const max = await tab.locator("#reply-attach").getAttribute("data-max-ms");
+    expect(max).toBe("900000");
+    await tab.locator("#reply-attach").evaluate((b) => b.setAttribute("data-max-ms", "700"));
+    await choose("lent.png");
+    await send.click();
+    await expect(files).toContainText(failed);
+    await expect(status).toContainText(notSent);
+    // Réseau coupé.
+    cut = true;
+    await choose("coupé.png");
+    await expect(files).toContainText("coupé.png");
+    await expect(files).toContainText(failed);
+    await expect(files.getByRole("button")).toHaveCount(0);
+    expect(replies()).toBe("0");
+    // Plus rien ne retient la réponse.
+    await send.click();
+    await expect(tab.locator("form[data-hide-after-ms]")).toHaveCount(1);
+    expect(replies()).toBe("1");
+    expect(errors.filter((text) => !text.includes("ERR_INTERNET_DISCONNECTED"))).toEqual([]);
+    await context.close();
+  }
+});
+
+test("ac_p1_t7_held_reply_never_leaves_with_another_text_e2e", async ({ browser }, info) => {
+  // Relecture du 22 déc. 2026 : « Annuler l'envoi » de la réponse précédente remet son texte dans le champ pendant qu'une
+  // autre attend son fichier. Ce texte n'a pas été validé : rien ne part seul.
+  const number = replyableConversation("Retenue et annulation");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  const field = tab.locator("#reply-body");
+  const status = tab.locator("#reply-status");
+  const send = tab.locator("form.reply .gestes button");
+  let open = () => {};
+  await tab.route("**/files/new", async (route) => {
+    await new Promise<void>((resolve) => (open = resolve));
+    await route.continue();
+  });
+  await tab.goto(`/c/WS-${number}`);
+  await field.fill("Première.");
+  await send.click();
+  await expect(tab.locator("form[data-hide-after-ms]")).toHaveCount(1);
+  await field.fill("Seconde.");
+  await tab.locator("#reply-attach-input").setInputFiles({ name: "un.png", mimeType: "image/png", buffer: onePixel });
+  await send.click();
+  await expect(status).toContainText("La réponse partira");
+  await tab.locator("form[data-hide-after-ms]").getByRole("button").click();
+  await expect(tab.locator("form[data-hide-after-ms]")).toHaveCount(0);
+  await expect(field).toHaveValue("Première.\n\nSeconde.");
+  let posted = 0;
+  tab.on("request", (r) => (posted += r.url().endsWith("/reply") ? 1 : 0));
+  open();
+  await expect(tab.locator("#reply-files li")).toHaveCount(1);
+  await expect(status).toContainText("la réponse ne partira pas seule");
+  await tab.waitForTimeout(500);
+  expect(posted).toBe(0);
+  await expect(field).toHaveValue("Première.\n\nSeconde.");
+  await context.close();
+});
+
+test("ac_p1_t20_accepted_but_not_reread_says_so_e2e", async ({ browser }, info) => {
+  // Relecture du 22 déc. 2026 : la réponse ou la note est acceptée, puis la page ne peut pas être relue (réseau coupé,
+  // panne). La page reste en place et le dit, au lieu d'un champ vidé sans un mot.
+  for (const [language, said] of [["fr", "la page n'a pas pu être relue"], ["ar", "تعذّرت إعادة قراءة الصفحة"]] as const) {
+    for (const failure of ["coupure", "panne"]) {
+      const number = replyableConversation(`Relecture ${failure} ${language}`);
+      const { context, tab } = await signedInTab(browser, info, { language });
+      await tab.goto(`/c/WS-${number}`);
+      await tab.route(`**/c/WS-${number}`, async (route) => {
+        if (route.request().headers()["x-waqf-background"]) return route.continue();
+        if (failure === "coupure") return route.abort();
+        return route.fulfill({ status: 503, body: "" });
+      });
+      await tab.locator("#reply-body").fill("Salam.");
+      await tab.locator("form.reply .gestes button").click();
+      await expect(tab.locator("#reply-status")).toContainText(said);
+      await readable(tab.locator("#reply-status"));
+      await expect(tab.locator("#reply-body")).toHaveValue("");
+      await tab.locator("#note-body").fill("Une note.");
+      await tab.locator(".note-form .note-bas button").click();
+      await expect(tab.locator("#note-status")).toContainText(said);
+      await tab.unroute(`**/c/WS-${number}`);
+      await tab.reload();
+      await expect(tab.getByText("Une note.", { exact: true })).toHaveCount(1);
+      await context.close();
+    }
+  }
+});
+
+test("ac_p1_t10_quick_clicks_on_other_buttons_all_count_e2e", async ({ browser }, info) => {
+  // Relecture du 22 déc. 2026 : seuls les clics répétés sur le même bouton tombent ; retirer vite trois fichiers les
+  // retire tous. Une seconde Entrée pendant qu'une fiche créée s'ouvre n'en crée pas une autre.
+  const number = replyableConversation("Trois retraits");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  await tab.locator("#reply-attach-input").setInputFiles(
+    ["1", "2", "3"].map((n) => ({ name: `${n}.png`, mimeType: "image/png", buffer: Buffer.concat([onePixel, Buffer.from(n)]) })),
+  );
+  const items = tab.locator("#reply-files li");
+  await expect(items).toHaveCount(3);
+  for (const clickCount of [1, 2, 3]) {
+    const box = (await items.last().getByRole("button").boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+    await tab.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await tab.mouse.down({ clickCount });
+    await tab.mouse.up({ clickCount });
+    await expect(items).toHaveCount(3 - clickCount);
+  }
+  await tab.goto("/responses");
+  await tab.route("**/responses", async (route) => {
+    if (route.request().isNavigationRequest()) await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await tab.getByLabel("Texte de l'original").fill("Une seule fiche.");
+  await tab.getByLabel("Titre").fill("Entrée maintenue, une fiche");
+  const created = tab.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/responses"));
+  await tab.getByLabel("Titre").press("Enter");
+  await created;
+  await tab.waitForTimeout(200);
+  await tab.keyboard.press("Enter");
+  await expect(tab.getByRole("cell", { name: "Entrée maintenue, une fiche" }).first()).toBeVisible();
+  expect(sql("SELECT count(*) FROM responses WHERE title = 'Entrée maintenue, une fiche'")).toBe("1");
   await context.close();
 });
 

@@ -152,7 +152,7 @@ async fn ac_p1_t12_draft_cleared_when_reply_queued() -> R {
     assert_eq!(stale, Saved::Superseded);
     assert!(drafts::read(&mut *app.acquire().await?, &aisha, id).await?.is_none(), "le texte envoyé ne revient pas");
     let fresh = drafts::save(&app, &aisha, id, &body("Autre chose")?, Version::new(1)?, None, at(12)?).await?;
-    assert_eq!(fresh, Saved::Written);
+    assert_eq!(fresh, Saved::Written(at(12)?));
     assert_eq!(
         drafts::read(&mut *app.acquire().await?, &aisha, id).await?.map(|d| d.body),
         Some("Autre chose".to_owned())
@@ -187,8 +187,11 @@ async fn ac_p1_t12_newer_draft_never_overwritten() -> R {
     let id = conversation(&pool).await?;
     let app = app_pool(&pool).await?;
     let v = Version::new(0)?;
-    assert_eq!(drafts::save(&app, &aisha, id, &body("vieux")?, v, None, at(0)?).await?, Saved::Written);
-    assert_eq!(drafts::save(&app, &aisha, id, &body("complet")?, v, Some(at(0)?), at(1)?).await?, Saved::Written);
+    assert_eq!(drafts::save(&app, &aisha, id, &body("vieux")?, v, None, at(0)?).await?, Saved::Written(at(0)?));
+    assert_eq!(
+        drafts::save(&app, &aisha, id, &body("complet")?, v, Some(at(0)?), at(1)?).await?,
+        Saved::Written(at(1)?)
+    );
     let newer = Saved::Newer(drafts::Draft { body: "complet".to_owned(), base_version: v, updated_at: at(1)? });
     for seen in [None, Some(at(0)?)] {
         assert_eq!(drafts::save(&app, &aisha, id, &body("vieux, suite")?, v, seen, at(2)?).await?, newer);
@@ -196,8 +199,11 @@ async fn ac_p1_t12_newer_draft_never_overwritten() -> R {
     }
     let kept = drafts::read(&mut *app.acquire().await?, &aisha, id).await?;
     assert_eq!(kept.map(|d| d.body).as_deref(), Some("complet"));
-    assert_eq!(drafts::save(&app, &aisha, id, &body("choisi")?, v, Some(at(1)?), at(3)?).await?, Saved::Written);
-    assert_eq!(drafts::clear(&app, &aisha, id, Some(at(3)?)).await?, Saved::Written);
+    assert_eq!(
+        drafts::save(&app, &aisha, id, &body("choisi")?, v, Some(at(1)?), at(3)?).await?,
+        Saved::Written(at(3)?)
+    );
+    assert_eq!(drafts::clear(&app, &aisha, id, Some(at(3)?)).await?, Saved::Cleared);
     assert!(drafts::read(&mut *app.acquire().await?, &aisha, id).await?.is_none());
     Ok(())
 }

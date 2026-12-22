@@ -99,21 +99,44 @@
   const writes = (button) =>
     button.hasAttribute("hx-post") ||
     (button.type === "submit" && !!button.form && !["get", "dialog"].includes(button.form.getAttribute("method") ?? ""));
+  // Le même bouton, avec le même libellé : la fusion peut le réemployer pour l'élément suivant (étiquettes, fichiers).
+  let clicked = [];
   const dropSecondClick = (event) => {
     const button = event.target instanceof Element ? event.target.closest("button") : null;
-    if (event.detail > 1 && button && writes(button)) drop(event);
+    const again = event.detail > 1 && clicked[0] === button && clicked[1] === button?.textContent;
+    clicked = [button, button?.textContent];
+    if (again && button && writes(button)) drop(event);
   };
   document.addEventListener("click", dropSecondClick, true);
   document.addEventListener("submit", (event) => accepted?.form === event.target && drop(event), true);
-  document.addEventListener("htmx:finally:request", (event) => {
-    if (event.detail?.ctx?.target?.id === "main" && !event.detail.ctx.live) accepted = null;
+  // Changement accepté mais page impossible à relire (réseau coupé, panne) : la page reste en place et le dit.
+  const rereads = (ctx) => accepted?.reread && ctx?.target?.id === "main" && !ctx.live && !ctx.sourceElement?.closest?.("form");
+  document.addEventListener("htmx:before:swap", (event) => {
+    const ctx = event.detail?.ctx;
+    if (rereads(ctx) && !((ctx.response?.status ?? 0) < 300 && String(ctx.text ?? "").includes('id="main"'))) event.preventDefault();
   });
+  document.addEventListener("htmx:finally:request", (event) => {
+    if (!rereads(event.detail?.ctx)) return;
+    const zone = accepted.form.getAttribute("hx-target");
+    const status = zone?.startsWith("#") ? document.querySelector(zone) : null;
+    if (status && status.id !== "main") status.textContent = document.getElementById("volet")?.dataset.notReread ?? "";
+    accepted = null;
+  });
+  // Autre page demandée (`HX-Redirect`, `HX-Refresh`) : le formulaire est levé au retour sur la page, ou après un délai si
+  // l'agent refuse de la quitter.
+  const LEAVING_MS = 10000;
+  window.addEventListener("pageshow", () => (accepted = null));
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     const source = ctx?.sourceElement;
     if (!(source instanceof Element) || !ctx.response || ctx.response.status >= 300) return;
     const form = source.closest("form");
-    if (form && ctx.response.headers?.get("HX-Location")) accepted = { form, inFiche: form.closest("#fiche") !== null };
+    const says = (name) => ctx.response.headers?.get(name);
+    const reread = Boolean(says("HX-Location"));
+    if (!form || !(reread || says("HX-Redirect") || says("HX-Refresh"))) return;
+    const mine = { form, reread, inFiche: form.closest("#fiche") !== null };
+    accepted = mine;
+    if (!reread) window.setTimeout(() => accepted === mine && (accepted = null), LEAVING_MS);
   });
   document.addEventListener("htmx:after:swap", (event) => {
     // La relecture part de `body` (htmx.ajax) : c'est sa cible, `#main`, qui dit qu'il s'agit d'elle.

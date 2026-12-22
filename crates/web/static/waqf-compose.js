@@ -140,14 +140,21 @@
   };
   const formVersion = () => field()?.form?.querySelector('input[name="version"]')?.value ?? "";
   const same = (one, two) => (one ?? "").trim() === (two ?? "").trim();
-  // Message d'état du champ ; `second` : un autre brouillon, que le bouton met dans le champ à la place du premier.
-  let other = null;
-  const tell = (text, second = null) => {
+  // Les autres textes de l'agent, que le bouton met dans le champ tour à tour : celui du serveur (avec `at`) et ceux de
+  // cet onglet, qui n'existent nulle part ailleurs. Ces derniers sont gardés avec le brouillon, jusqu'à l'envoi.
+  const OTHERS_MAX = 5;
+  let others = [];
+  const setOthers = (list) => {
+    others = list.filter((item, i) => item.text.trim() && list.findIndex((o) => same(o.text, item.text)) === i).slice(-OTHERS_MAX);
+    const local = others.filter((item) => item.at === undefined).map((item) => item.text);
+    store.set(keyOf("others"), local.length > 0 ? JSON.stringify(local) : "");
+  };
+  // Message d'état du champ, suivi du bouton « Afficher l'autre texte » s'il y en a un.
+  const tell = (text) => {
     const status = document.getElementById("reply-status");
     if (!status) return;
-    other = second;
     status.textContent = text ?? "";
-    if (!second) return;
+    if (others.length === 0) return;
     const button = document.createElement("button");
     Object.assign(button, { type: "button", className: "button-link", textContent: field()?.form?.dataset.draftSwap ?? "" });
     button.dataset.swapDraft = "";
@@ -156,15 +163,19 @@
   document.addEventListener("click", (event) => {
     const button = event.target instanceof Element ? event.target.closest("#reply-status [data-swap-draft]") : null;
     const area = field();
-    if (!button || !area || !other) return;
-    const { text, at } = other;
+    if (!button || !area || others.length === 0) return;
+    const [{ text, at }, ...rest] = others;
     // L'agent a vu les deux textes : celui qu'il laisse dans le champ s'enregistre désormais.
     if (at !== undefined) setBase({ at });
-    other = { text: area.value };
+    setOthers([...rest, { text: area.value }]);
     area.value = text;
     refused = null;
-    for (const node of [...button.parentNode.childNodes]) if (node !== button) node.remove();
+    conflict = false;
+    const waited = held !== null;
     area.dispatchEvent(new Event("input", { bubbles: true }));
+    const resumed = waited ? document.getElementById("reply-attach")?.dataset.resumed : "";
+    tell(`${area.form?.dataset.draftSwapped ?? ""} ${resumed ?? ""}`.trim());
+    document.querySelector("#reply-status [data-swap-draft]")?.focus();
   });
   document.addEventListener("input", (event) => {
     if (event.target !== field()) return;
@@ -196,6 +207,7 @@
       store.set(keyOf("draft"), "");
       base = {};
       store.set(keyOf("base"), "");
+      setOthers([]);
       tellFiles([]);
       area.value = "";
       refreshing = "sent";
@@ -246,6 +258,7 @@
     store.set(keyOf("focus"), "");
     try {
       base = JSON.parse(store.get(keyOf("base")) || "{}");
+      setOthers(JSON.parse(store.get(keyOf("others")) || "[]").map((text) => ({ text: String(text) })));
     } catch {
       base = {};
     }
@@ -262,13 +275,15 @@
     lastSaved = same(text, saved) ? text : saved;
     lastVersion = formVersion();
     base.at = savedAt;
+    setOthers([...others, ...(lost ? [{ text: tab }] : [])].filter((item) => !same(item.text, text)));
     const said = [];
     if (stale) said.push(words.restored);
     if (lost) said.push(words.draftNewer);
     // Brouillon venu du serveur (autre onglet ou autre poste) : annoncé, sans prendre le focus.
     else if (saved && !mine && !stale) said.push(words.draftRestored);
     if (text && !stale && written && written !== lastVersion) said.push(words.draftChanged);
-    if (said.length > 0) tell(said.join(" "), lost ? { text: tab } : null);
+    if (others.length > 0 && !lost) said.push(words.draftKept);
+    if (said.length > 0) tell(said.join(" "));
     if (stale || focus) {
       area.focus();
       area.setSelectionRange(area.value.length, area.value.length);
@@ -283,6 +298,8 @@
   let lastSaved = "";
   let lastVersion = "";
   let refused = null;
+  // Conflit déjà annoncé : les refus suivants ne répètent pas l'annonce, jusqu'à un enregistrement ou un échange.
+  let conflict = false;
   let sending = false;
   let saving = false;
   let again = false;
@@ -318,6 +335,7 @@
         if (res.status === 204) {
           lastSaved = value;
           lastVersion = version;
+          conflict = false;
           setBase({ at, saved: true });
         }
         // Un autre onglet ou un autre poste a enregistré depuis : rien n'est écrasé, l'agent choisit. Sauf si c'est notre
@@ -327,7 +345,9 @@
           if (before && same(newer, before)) setBase({ at });
           else {
             refused = value;
-            tell(field()?.form?.dataset.draftElsewhere, { text: newer, at });
+            setOthers([{ text: newer, at }, ...others.filter((item) => item.at === undefined)]);
+            if (!conflict || !document.querySelector("#reply-status [data-swap-draft]")) tell(field()?.form?.dataset.draftElsewhere);
+            conflict = true;
           }
         }
         // Texte refusé (trop long) : pas de nouvel essai tant qu'il ne change pas. Session ou jeton refusés : arrêt.
@@ -403,20 +423,40 @@
   let attaching = false;
   let queue = [];
   let refusals = [];
-  let held = false;
-  const tellFiles = (lines) => {
-    const line = ([name, text]) => {
+  // Texte validé par « Envoyer » pendant un envoi de fichier ; `null` : aucune réponse retenue.
+  let held = null;
+  // Arrête l'envoi en cours ; la raison est la clé du message.
+  let stop = null;
+  // `cancel` : libellé du bouton « Annuler », sur la ligne du fichier en route.
+  const tellFiles = (lines, cancel) => {
+    const zone = document.getElementById("reply-attach-status");
+    if (!zone) return;
+    const focused = zone.contains(document.activeElement);
+    const line = ([name, text], i) => {
       const p = document.createElement("p");
       if (name) p.append(Object.assign(document.createElement("bdi"), { textContent: name }), " · ");
       p.append(text ?? "");
+      if (cancel && i === 0) {
+        const button = Object.assign(document.createElement("button"), { type: "button", className: "button-link", textContent: cancel });
+        button.setAttribute("aria-label", `${cancel} ${name}`);
+        p.append(" ", button);
+      }
       return p;
     };
-    document.getElementById("reply-attach-status")?.replaceChildren(...lines.map(line));
+    zone.replaceChildren(...lines.map(line));
+    if (focused) (zone.querySelector("button") ?? field())?.focus();
   };
+  document.addEventListener("click", (event) => {
+    if (event.target instanceof Element && event.target.closest("#reply-attach-status button")) stop?.abort("cancelled");
+  });
   const REFUSALS = { 409: "tooMany", 413: "tooBig", 415: "refused" };
   // `said` : `done`, ou la clé du message de refus ; `last` : inutile d'essayer les fichiers suivants.
-  const upload = async (file, { upload: url, maxBytes }) => {
+  // Une connexion figée côté navigateur est coupée après le même délai que sur le serveur (`maxMs`).
+  const upload = async (file, { upload: url, maxBytes, maxMs }) => {
     if (file.size > Number(maxBytes)) return { said: "tooBig" };
+    const control = new AbortController();
+    const late = window.setTimeout(() => control.abort("failed"), Number(maxMs));
+    stop = control;
     try {
       const res = await fetch(url, {
         method: "POST",
@@ -428,11 +468,15 @@
         body: file,
         credentials: "same-origin",
         redirect: "error",
+        signal: control.signal,
       });
       if (res.status === 204) return { said: "done" };
       return { said: REFUSALS[res.status] ?? "failed", last: [401, 403, 409].includes(res.status) };
     } catch {
-      return { said: "failed" };
+      return { said: control.signal.aborted ? control.signal.reason : "failed" };
+    } finally {
+      window.clearTimeout(late);
+      stop = null;
     }
   };
   // Relit la liste sous le champ : la réponse retenue part avec les fichiers que l'agent y voit.
@@ -459,20 +503,26 @@
     if (attaching) return;
     attaching = true;
     let joined = false;
-    while (queue.length > 0) {
-      const file = queue.shift();
-      tellFiles([[file.name, words.sending], ...refusals]);
-      const { said, last } = await upload(file, words);
-      if (said === "done") joined = true;
-      else refusals.push([file.name, words[said]]);
-      if (last) refusals.push(...queue.splice(0).map((left) => [left.name, words[said]]));
-      if (queue.length === 0) await relist();
+    try {
+      while (queue.length > 0) {
+        const file = queue.shift();
+        tellFiles([[file.name, words.sending], ...refusals], words.cancel);
+        const { said, last } = await upload(file, words);
+        if (said === "done") joined = true;
+        else refusals.push([file.name, words[said]]);
+        if (last) refusals.push(...queue.splice(0).map((left) => [left.name, words[said]]));
+        if (queue.length === 0) await relist();
+      }
+    } finally {
+      attaching = false;
     }
-    attaching = false;
     tellFiles(refusals.length === 0 && joined ? [["", words.done]] : refusals);
-    if (!held) return;
-    held = false;
+    if (held === null) return;
+    const text = held;
+    held = null;
     if (refusals.length > 0) tell(words.notSent);
+    // Texte remplacé sans frappe (« Annuler l'envoi » de la réponse précédente) : l'agent ne l'a pas validé.
+    else if (field()?.value !== text) tell(words.resumed);
     else field()?.form?.requestSubmit();
   };
   // « Envoyer » pendant l'envoi d'un fichier (audit du 22 déc. 2026) : la réponse attend et part seule une fois tous les
@@ -481,13 +531,13 @@
     if (!attaching || !(event.target instanceof Element) || !event.target.matches("form.reply")) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    held = true;
+    held = field()?.value ?? "";
     tell(document.getElementById("reply-attach")?.dataset.waiting);
   };
   document.addEventListener("submit", hold, true);
   document.addEventListener("input", (event) => {
-    if (!held || event.target !== field()) return;
-    held = false;
+    if (held === null || event.target !== field()) return;
+    held = null;
     tell(document.getElementById("reply-attach")?.dataset.resumed);
   });
   // Page quittée avec un fichier en route : le navigateur demande confirmation, rien n'est perdu en silence.

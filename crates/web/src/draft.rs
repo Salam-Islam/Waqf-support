@@ -71,16 +71,16 @@ pub(crate) async fn save(
     let saved = async {
         let id = find(&state.pool, number).await?.ok_or(RepoError::NotFound)?;
         match body {
-            Some(body) => Ok((drafts::save(&state.pool, &cap, id, &body, base, seen, now).await?, Some(now))),
-            None => Ok((drafts::clear(&state.pool, &cap, id, seen).await?, None)),
+            Some(body) => drafts::save(&state.pool, &cap, id, &body, base, seen, now).await,
+            None => drafts::clear(&state.pool, &cap, id, seen).await,
         }
     };
     match saved.await {
-        Ok((Saved::Written, Some(at))) => {
+        Ok(Saved::Written(at)) => {
             no_store((StatusCode::NO_CONTENT, [(DRAFT_AT, at.as_unix_micros().to_string())]).into_response())
         }
-        Ok((Saved::Written | Saved::Superseded, _)) => no_store(StatusCode::NO_CONTENT.into_response()),
-        Ok((Saved::Newer(newer), _)) => {
+        Ok(Saved::Cleared | Saved::Superseded) => no_store(StatusCode::NO_CONTENT.into_response()),
+        Ok(Saved::Newer(newer)) => {
             let at = newer.updated_at.as_unix_micros().to_string();
             no_store((StatusCode::CONFLICT, [(DRAFT_AT, at)], newer.body).into_response())
         }
