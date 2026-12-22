@@ -3,6 +3,7 @@
 pub mod compose;
 pub mod html;
 pub mod html_copies;
+mod html_nest;
 pub mod imap;
 pub mod memory;
 pub mod notice;

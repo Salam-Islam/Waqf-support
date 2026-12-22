@@ -101,7 +101,7 @@ domain ──► (rien d'externe sauf std, thiserror, serde, uuid, time)
 ```
 
 - `domain` ne dépend **d'aucune** crate d'I/O (pas de tokio, sqlx, reqwest). Une règle `cargo-deny`/`xtask` le vérifie en CI.
-- **Existe** — Crates : `domain`, `mail`, `store`, `authn`, `jobs`, `web`, `app`, `testkit`, `render`. **Prévu** — base de connaissances de `kb` (P4-T1 ; le fichier d'échange du bot y est), `ai` (P6-T1), `sim` (P2-T1, vide).
+- **Existe** — Crates : `domain`, `mail`, `store`, `authn`, `jobs`, `web`, `app`, `testkit`, `render`, `sim` (simulation déterministe, P2-T1). **Prévu** — base de connaissances de `kb` (P4-T1 ; le fichier d'échange du bot y est), `ai` (P6-T1).
 - **Existe** — `store` appelle `domain::decide` lui-même (`store/src/ingest.rs`, `store/src/send.rs`) ; `web` passe par `store::conversation::PgRepo`.
   Le schéma des dépendances ci-dessus reste la cible ; en particulier `web` ne dépend pas encore de `kb`, `ai` ni `jobs`.
 - Ports (traits) définis dans `domain::ports` et implémentés ailleurs. **Seuls `Clock`, `Rng`, `SecretRng`, `InboundMailSource`, `BlobStore` et deux ports d'envoi
@@ -124,7 +124,7 @@ domain ──► (rien d'externe sauf std, thiserror, serde, uuid, time)
 **Existe (P2-T1a)** — **Exception pour la simulation** : la crate `sim` utilise un `MemoryRepo`, qui passe **exactement la même batterie de tests de contrat**
 que `PgRepo` (`crates/sim/tests/contract.rs` : un seul jeu de tests, exécuté sur les deux implémentations, une base neuve par test côté PostgreSQL).
 `MemoryRepo` écrit sur une copie de ses tables et ne la garde que si tout a réussi (tout ou rien, comme la transaction) ; il reprend les refus de la base par leur SQLSTATE (clé d'outbox en double ou mal formée, destinataire mal formé, lien de message, auteur de statut inconnu) et relit les tags triés comme `load`. Ses limites (aucun message, donc tout lien refusé ; audit non écrit) sont écrites en tête de `sim/src/memory.rs` ; il refuse d'écrire au-delà de `MEMORY_MAX_ROWS` lignes.
-**Prévu (P2-T1b)** : chaque nuit, un sous-ensemble de graines tourne aussi sur un vrai PostgreSQL.
+**Existe (P2-T1b)** : le simulateur `sim::world` joue dessus 200 graines à chaque `just check`. **Prévu** : chaque nuit, un sous-ensemble de graines sur un vrai PostgreSQL (CI à décider).
 Partout ailleurs (tests d'intégration, `app`), seul `PgRepo` est utilisé.
 
 ## 4. Autorisation par capacités typées

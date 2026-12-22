@@ -128,6 +128,7 @@ fn admissible(html: &str) -> bool {
     let cost = html_copies::cost(html);
     cost.copied_bytes <= limits::EMAIL_HTML_MAX_COPIED_KIB * 1024
         && cost.attributes <= limits::EMAIL_HTML_MAX_ATTRIBUTES
+        && cost.depth <= limits::EMAIL_HTML_MAX_DEPTH
 }
 
 /// Coûte du calcul (jusqu'à une seconde environ pour un email hostile) : dans du code asynchrone, [`sanitize_apart`].

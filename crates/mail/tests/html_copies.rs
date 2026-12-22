@@ -37,6 +37,66 @@ fn real_copies(html: &str) -> usize {
     count(&out, " class=\"k").iter().map(|(k, n)| n.saturating_sub(written.get(k).copied().unwrap_or(0))).sum()
 }
 
+/// Profondeur de l'arbre réellement construit, balises que l'application retire comprises.
+fn real_depth(html: &str) -> usize {
+    let elements = [
+        "a",
+        "address",
+        "b",
+        "big",
+        "blockquote",
+        "button",
+        "caption",
+        "center",
+        "code",
+        "dd",
+        "div",
+        "em",
+        "font",
+        "form",
+        "h1",
+        "h2",
+        "i",
+        "li",
+        "marquee",
+        "math",
+        "mi",
+        "nobr",
+        "o:p",
+        "object",
+        "option",
+        "rb",
+        "rp",
+        "rtc",
+        "dialog",
+        "p",
+        "pre",
+        "rt",
+        "ruby",
+        "s",
+        "small",
+        "span",
+        "strike",
+        "strong",
+        "svg",
+        "table",
+        "tbody",
+        "td",
+        "th",
+        "tr",
+        "tt",
+        "u",
+        "ul",
+    ];
+    let out = Builder::empty().tags(HashSet::from(elements)).link_rel(None).clean(html).to_string();
+    let (mut depth, mut deepest) = (0_usize, 0);
+    for tag in out.split('<').skip(1) {
+        depth = if tag.starts_with('/') { depth.saturating_sub(1) } else { depth + 1 };
+        deepest = deepest.max(depth);
+    }
+    deepest
+}
+
 /// Le majorant couvre les éléments réellement recopiés, à 384 octets au moins chacun.
 fn covered(html: &str) -> Result<(), String> {
     let (real, bound) = (real_copies(html), copied_bytes(html));
@@ -123,15 +183,40 @@ fn ac_p1_t6_exact_cost_of_small_documents() {
         // Un second `<a>` ferme de force le premier : neuf tours, et la fermeture du premier n'est plus certaine.
         ("<i><a></a>x", 1 + 1),
         ("<a><a>", 1 + 9),
-        ("<a><a></a></a>x", 1 + 9 + 8 + 1),
-        // Le premier `<a>` est déjà déplacé : le second ne déséquilibre pas le `<b>` qui l'entoure, seulement douteux.
-        ("<a><i></a><b><a></a></b>x", 1 + 8 * 2 + 2 + 3 + 9 * 3 + 8 * 3 + 2),
+        ("<a><a></a></a>x", 1 + 9),
+        // Le premier `<a>`, déplacé, est fermé quand même : seul le `<i>` reste.
+        ("<a><i></a><b><a></a></b>x", 1 + 8 * 2 + 1 + 2 + 1),
+        // Lu d'un coup : ce qui était ouvert n'entre que dans une liste de choix, ce qui s'ouvre dedans n'en sort pas.
+        ("<b><object>x</object>", 1),
+        ("<b><object>x</object>y", 2),
+        ("<object><i>x</object>y", 1),
+        ("<b><select><option>x</select>", 6),
+        ("<b><svg><g><g>x</g></g></svg>", 1),
+        ("<b><svg/>x", 2),
+        ("<b><object><!--x--></object>", 1),
+        ("<b><i><object></b></object>", 3),
+        ("<svg><title>x</title></svg><b>x", 1),
+        ("<b><object></i><i>x</object>", 2),
+        ("<b><object><table></table></object>", 2),
+        ("<b><svg><p></p></svg>", 2),
+        ("<b><svg><span></span></svg>", 2),
+        // Le `<b>` fermé entre deux `<a>` n'empêche pas de fermer le premier.
+        ("<a><b></b><a>x", 1 + 1 + 9 + 1),
+        // Sinon tout reste compté : la balise, puis chaque morceau.
+        ("<b><svg><desc>x</desc></svg>", 3),
         // Contenu brut : une balise à l'intérieur n'en est pas une.
         ("<b><style><style></style>x", 1 + 1),
         ("<b><script><i></script>x", 1 + 1),
     ] {
         assert_eq!(copied_bytes(html), copies * one, "{html}");
     }
+    // `<nobr>` ferme aussi le précédent, mais sans certitude : il reste compté, et ce qui l'entoure n'est plus équilibré.
+    assert_eq!(copied_bytes("<nobr><nobr></nobr></nobr>x"), (1 + 9 + 8 + 1) * (one + 3));
+    let displaced = 1 + 8 * 2 + 2 + 3 + 9 * 3 + 8 * 3 + 2;
+    assert_eq!(
+        copied_bytes("<nobr><i></nobr><b><nobr></nobr></b>x"),
+        displaced * one + 3 * (1 + 8 + 1 + 1 + 9 + 8 + 1)
+    );
 }
 
 /// Attributs comptés comme l'analyse les lit, et leur coût dans une copie.
@@ -147,7 +232,7 @@ fn ac_p1_t6_exact_attributes() {
         ("<b a='&<'>", 1, 3),
     ] {
         let copied_bytes = 384 + 64 * attributes + html.len() - 1 + 5 * escaped;
-        assert_eq!(cost(&format!("{html}x")), Cost { copied_bytes, attributes }, "{html}");
+        assert_eq!(cost(&format!("{html}x")), Cost { copied_bytes, depth: 3, attributes }, "{html}");
     }
 }
 
@@ -160,6 +245,126 @@ fn ac_p1_t6_exact_cost_when_giving_up() {
     for (spaces, attributes) in [(1, 0), (8_192, 0), (8_193, 8_193)] {
         assert_eq!(cost(&format!("<svg><![{}", " ".repeat(spaces))).attributes, attributes, "{spaces}");
     }
+}
+
+/// Profondeur exacte de petits documents : les éléments ouverts, trois de plus par tableau, un par balise de mise en forme
+/// qui peut être rouverte, et un pour le `<p>` d'un `</p>` seul.
+#[test]
+fn ac_p1_t6_exact_depth_of_small_documents() {
+    for (html, depth) in [
+        ("x", 1),
+        ("<div></div><div>", 2),
+        ("<div><div>", 3),
+        ("<div><span></div><div>", 3),
+        ("<p><span><p>", 3),
+        ("<p><div>", 2),
+        ("<p><button><p>", 4),
+        ("<p><table><td><p>", 7),
+        ("<p><hr><p>", 2),
+        ("<li><div><li>", 3),
+        ("<li><ul><li>", 4),
+        ("<li><dd><li>", 4),
+        ("<ul><li></ul><li>", 3),
+        ("<li><ul></li><li>", 4),
+        ("<dl><dt><dl></dt>", 4),
+        ("<h1><h2>", 2),
+        ("<h1><b>x<h2>", 5),
+        ("<h1><div></h2><h1>", 3),
+        ("<h1><span><h2></h2></h1><h1>", 4),
+        ("<button><span><button>", 3),
+        ("<table><td><button><table><td><button>", 13),
+        ("<form><form>", 2),
+        ("<form></form><form>", 2),
+        ("<form><p></form><form>", 3),
+        ("<form><div></form></div><div>", 4),
+        ("<div><form></div><form></form><form>", 3),
+        ("<table><form><td>", 6),
+        ("<form><table><td></form></td></table><form>", 7),
+        ("<b><form>x</form><div>", 5),
+        ("<table>", 5),
+        ("<table><tr><td></table><div>", 6),
+        ("<table><td><td>", 6),
+        ("<table><tr><td><div><tr>", 7),
+        ("<table><tr><div></tr>", 7),
+        ("<table><div></tr><div>", 7),
+        ("<table><tbody></tbody><tr>", 6),
+        ("<table><td></td></table><table>", 6),
+        ("<table><table>", 9),
+        ("<table><td><table>", 10),
+        ("<td>", 1),
+        ("<table><td><div></td><td>", 7),
+        ("<table><caption><div></caption><td>", 7),
+        ("</tr><div>", 2),
+        ("<table><td></tbody></table><div></div><div>", 7),
+        ("<ruby><rt>a<rp>b<rt>", 3),
+        ("<rt><rt>", 3),
+        ("<ruby><p><rt></p><rt>", 5),
+        ("<ruby><rt></rt></ruby><ruby><rt>", 3),
+        ("<ruby><span></span><rt><rt>", 3),
+        ("<a><ruby><a></a><rt><rt><rt>", 6),
+        ("<rtc><div></div><div></div>", 3),
+        ("<dialog><p><p>", 3),
+        ("<p><dialog><p><dialog><p>", 6),
+        ("<table><col><div></div><div></div>", 6),
+        ("<b></b><b>", 3),
+        ("<p><b>x<p><b>x", 5),
+        ("<p><b><p><b><p><b><p><b><p><b>", 7),
+        ("<table><td><b><b><td><b>", 10),
+        ("<b><b><b><b><b>", 11),
+        ("<svg><td><td>", 4),
+        ("<object><b><b><b><b><b>", 12),
+        ("<applet><table><td>", 7),
+        ("<svg></svg>", 4),
+        ("<div><svg><g/></svg>", 6),
+        ("<object><div></object><div>", 4),
+        ("<select><option></select>", 4),
+        ("<svg><![x", 3),
+        ("<p><xmp></xmp><p>", 2),
+        ("<p><b><xmp></xmp>", 4),
+        ("</p>", 1),
+        ("<a><span></b></span><ruby><rt><rt>", 6),
+        ("<span><ruby></span><rt><rt>", 5),
+        ("<form><div></div></form><div><div>", 3),
+        ("<form><div></form><div><div>", 5),
+        ("<p><b></p><h1>x<h2><h3>", 5),
+        ("<h1><col><h2><h3>", 4),
+        ("<table><td><form></form><form>", 7),
+        ("<table><form><table><td><form><form>", 13),
+        ("<li><div></li><div><div>", 3),
+    ] {
+        assert_eq!(cost(html).depth, depth, "{html}");
+    }
+    // Répétés vingt fois : ce qui se ferme ne s'accumule pas, ce qui suit une balise d'effet incertain peut rester.
+    for (before, piece, depth) in [
+        ("", "<table><td><table></table></table>", 10),
+        ("", "<table></tr></table>", 5),
+        ("<table><form>", "<div></div>", 7),
+        ("<table>", "<td><b></td>", 8),
+        ("<table><tr><td></tr></table>", "<div>", 21),
+        ("<table><td><div></td>", "<div>", 25),
+        ("<dialog>", "<div><li></li></div>", 23),
+    ] {
+        let html = format!("{before}{}", piece.repeat(20));
+        assert_eq!(cost(&html).depth, depth, "{before}{piece}");
+    }
+    // Le `</font>` a pu fermer le premier titre à travers `<a>` : il ne sert plus de repère.
+    let crossed = "<h1><font><p><b></p><a></font><h1></h1>x</h1>";
+    assert_eq!(cost(&crossed.repeat(20)).depth, 122);
+    // Une mise en forme oubliée ne reste ouverte que si un texte l'a rouverte hors du paragraphe ; un commentaire, non.
+    for (piece, depth) in [("<p><b></p><!--x-->", 7), ("<p><b></p></>", 7), ("<p><b></p>< ", 23), ("<p><b></p>x", 23)] {
+        assert_eq!(cost(&piece.repeat(20)).depth, depth, "{piece}");
+    }
+}
+
+/// La lecture s'arrête dès qu'une limite est dépassée, pas avant.
+#[test]
+fn ac_p1_t6_cost_stops_past_the_limits() {
+    assert_eq!(cost(&"<div>".repeat(10_000)).depth, limits::EMAIL_HTML_MAX_DEPTH + 1);
+    // Une copie de cette balise coûte 1 024 octets : la limite est atteinte juste, puis dépassée par le `<br>` suivant.
+    let tag = format!("<b {}>", "c".repeat(568));
+    assert_eq!(copied_bytes(&format!("{tag}x")), 1024);
+    let limit = limits::EMAIL_HTML_MAX_COPIED_KIB * 1024;
+    assert_eq!(copied_bytes(&format!("{tag}{}", "<br>".repeat(limit / 1024 + 50))), limit + 1024);
 }
 
 /// Le majorant lit le HTML une seule fois : ni commentaires, ni balises mal fermées, ni contenus bruts ne le ralentissent.
@@ -211,7 +416,30 @@ fn ac_p1_t6_real_layouts_stay_accepted() {
     }
     // Balises oubliées dans un bloc qui se ferme, ou fermées d'office par la suivante : rien ne s'imbrique vraiment.
     let row = "<tr><td><div><font face=a>texte</div></td></tr>";
+    let mut refused = Vec::new();
+    let numbered =
+        |piece: &str, times: usize| -> String { (0..times).map(|i| piece.replace('#', &i.to_string())).collect() };
+    let opaque = |before: &str| format!("{before}{}", numbered("<p><b>Titre #</b> texte</p>", 2_000));
     for (name, html) in [
+        ("après svg", opaque("<svg width=10><path d=\"M0 0\"/><g><title>x</title></g></svg>")),
+        ("après math", opaque("<math><mi>x</mi><mo>=</mo></math>")),
+        ("après svg vide", opaque("<svg/>")),
+        ("après object", opaque("<object><param><p><b>x</object>")),
+        ("après applet", opaque("<applet>x</applet>")),
+        ("après marquee", opaque("<marquee><font color=red><b>x</b></font></marquee>")),
+        ("après template", opaque("<template><div>x</div></template>")),
+        ("après select", opaque("<select><option>a<option>b</option></select>")),
+        ("objets", format!("{}{}", "<div><object><p>x</object></div>".repeat(40), "<p>t</p>".repeat(3_000))),
+        ("dessins", "<p><b>a</b><svg><path/><g></g></svg></p>".repeat(1_500)),
+        (
+            "liens croisés",
+            numbered("<p><a href=\"https://example.org/page/#\"><font color=\"blue\">lien #</a></font></p>", 1_000),
+        ),
+        ("liens jamais fermés", numbered("<li><a href=\"https://example.org/page/#\">lien #", 1_000)),
+        (
+            "liens après svg",
+            format!("<svg></svg>{}", numbered("<p><a href=\"https://example.org/page/#\">lien #</a></p>", 1_000)),
+        ),
         ("span dans un bloc", "<div><span>x</div>".repeat(3_100)),
         ("définitions", format!("<dl>{}", "<dt>a<dd>b".repeat(1_600))),
         ("paragraphes", "<p><span>Salam<br>".repeat(3_100)),
@@ -219,9 +447,24 @@ fn ac_p1_t6_real_layouts_stay_accepted() {
         ("lignes de tableau", format!("<table>{}</table>", row.repeat(1_600))),
         ("lignes sans fermeture", format!("<table>{}", "<tr><td><div>a<th><span>b".repeat(1_600))),
         ("titres", "<h2><span>Titre</h2><ul><li><span>x</ul>".repeat(1_600)),
+        // Mille fois : au-delà, les trois copies permises par la norme dépassent `EMAIL_HTML_MAX_TAGS` à la sortie.
+        ("police oubliée", "<p><font face=Arial>Salam<br>".repeat(1_000)),
+        ("gras oublié", "<p><b>a</p>".repeat(1_000)),
+        ("gras oublié dans un bloc", "<div><b>Nom :</div>".repeat(1_000)),
+        ("gras oublié dans une liste", format!("<ul>{}", "<li><b>item".repeat(1_000))),
+        ("fermetures croisées", "<p><a href=x>l<b>g</a>h</b>".repeat(500)),
+        ("boutons", "<div><button>ok</button></div>".repeat(3_100)),
+        ("formulaires", "<div><form><input></form></div>".repeat(3_100)),
+        ("formulaires jamais fermés", "<div><form><p>x</div>".repeat(3_100)),
+        ("titres jamais fermés", "<h2>Titre<p>texte".repeat(3_100)),
+        ("ruby", "<ruby>漢<rt>kan</rt></ruby>".repeat(3_100)),
+        ("ruby sans fermeture", "<p><ruby>漢<rp>(<rt>kan<rp>)</ruby>".repeat(3_100)),
     ] {
-        assert!(matches!(sanitize(&html), Sanitized::Clean { .. }), "{name}");
+        if cost(&html).depth >= 50 || !matches!(sanitize(&html), Sanitized::Clean { .. }) {
+            refused.push(format!("{name} : {:?}", cost(&html)));
+        }
     }
+    assert!(refused.is_empty(), "{refused:#?}");
 }
 
 /// Un morceau de HTML hostile ; `K` y est remplacé par un numéro unique.
@@ -238,6 +481,10 @@ fn piece() -> impl Strategy<Value = String> {
         "o:p",
         "form",
         "button",
+        "rb",
+        "rp",
+        "rtc",
+        "dialog",
         "option",
         "ruby",
         "rt",
@@ -305,6 +552,30 @@ fn piece() -> impl Strategy<Value = String> {
         "<svg>",
         "</svg>",
         "<svg><title>",
+        "<svg/>",
+        "<svg><path/><g>x</g></svg>",
+        "<svg><title>x</title></svg>",
+        "<svg></p></svg>",
+        "<svg></br></svg>",
+        "<svg><p></svg>",
+        "<svg><g></svg>",
+        "<svg a=b/>x</svg>",
+        "<math><mi>x</mi></math>",
+        "<object><p>x</object>",
+        "<object><b class=kK>x</object>",
+        "<object></b></object>",
+        "<object></form><p></object>",
+        "<object><tr></object>",
+        "<template><p>x</template>",
+        "<template><i class=kK></template>",
+        "<select><option>x<option>y</select>",
+        "<select><b class=kK></select>",
+        "<a class=kK><font class=kK>x</a></font>",
+        "<a class=kK><b class=kK><p>x</a>x</b></p>",
+        "<a class=kK><div><div><div><div><div><div><div>x</a>",
+        "<a class=kK><div><div><div><div><div><div><div><div>x</a>",
+        "<li><a class=kK>x",
+        "<td><a class=kK>x",
         "<math><mi>",
         "</math>",
         "<![CDATA[",
@@ -335,7 +606,8 @@ fn piece() -> impl Strategy<Value = String> {
 fn tree() -> impl Strategy<Value = String> {
     let names = vec![
         "a", "b", "b", "i", "font", "nobr", "p", "div", "li", "span", "table", "table", "tbody", "tr", "tr", "td",
-        "td", "caption", "colgroup", "form", "button", "h1", "dd", "option",
+        "td", "caption", "colgroup", "object", "svg", "template", "select", "marquee", "math", "path", "mi", "a",
+        "form", "button", "h1", "dd", "option", "ruby", "rt", "rp",
     ];
     let leaf = prop_oneof![4 => Just("x".to_owned()), 3 => piece(), 1 => Just("<br>".to_owned())];
     leaf.prop_recursive(6, 40, 5, move |inner| {
@@ -345,9 +617,59 @@ fn tree() -> impl Strategy<Value = String> {
     })
 }
 
+/// Liens croisés et éléments à contenu simple, sans rien qui rende toute la suite incertaine.
+fn links() -> impl Strategy<Value = String> {
+    let pieces = [
+        "<a class=kK>",
+        "<a class=kK>",
+        "<a class=k0>",
+        "</a>",
+        "</a>",
+        "<b class=kK>",
+        "<b class=k0>",
+        "</b>",
+        "<font class=kK>",
+        "</font>",
+        "<nobr class=kK>",
+        "</nobr>",
+        "<p>",
+        "</p>",
+        "<div>",
+        "<div><div><div>",
+        "</div>",
+        "<li>",
+        "<h1>",
+        "</h1>",
+        "<form>",
+        "</form>",
+        "<button>",
+        "<table>",
+        "<tr>",
+        "<td>",
+        "</td>",
+        "</tr>",
+        "</table>",
+        "x",
+        "x",
+        "x",
+        "<object><p>x<b class=kK><li>y</object>",
+        "<object><a class=kK>x</b></p></object>",
+        "<marquee><font class=kK>x</marquee>",
+        "<template></b><p>x</template>",
+        "<select><option>x<optgroup><option>y</select>",
+        "<select><option>x<option>y</option>z</select>",
+        "<svg><path/><g><a>x</a></g></svg>",
+        "<svg><title>x</title></svg>",
+        "<math><mi>x</mi><mrow></mrow></math>",
+        "<svg/>",
+    ];
+    prop::collection::vec(prop::sample::select(pieces.to_vec()), 1..16).prop_map(|pieces| pieces.concat())
+}
+
 /// Des morceaux au hasard, avec un numéro unique par balise.
 fn document() -> impl Strategy<Value = String> {
-    let parts = prop::collection::vec(prop_oneof![2 => piece(), 3 => tree()], 0..14);
+    let any_parts = prop::collection::vec(prop_oneof![2 => piece(), 3 => tree()], 0..14);
+    let parts = prop_oneof![2 => any_parts, 1 => links().prop_map(|part| vec![part])];
     (parts, 0_usize..12, any::<bool>()).prop_map(|(parts, paragraphs, first)| {
         let mut html = String::from(if first { "<p>" } else { "" });
         for (n, part) in parts.concat().split("kK").enumerate() {
@@ -372,6 +694,15 @@ proptest! {
         let still_open = real_copies(&after).saturating_sub(real_copies(&before));
         let counted = copied_bytes(&after).saturating_sub(copied_bytes(&before));
         prop_assert!(still_open * 384 * 2 <= counted, "{} ouvertes, {} comptés : {}", still_open, counted, html);
+    }
+
+    /// La profondeur annoncée ne manque aucun élément, même répétée vingt fois (un oubli par répétition se verrait).
+    /// Sans tolérance : les `<tbody>`, `<tr>` et `<td>` que l'analyse ajoute sont comptés d'avance, trois par tableau.
+    #[test]
+    fn prop_p1_t6_depth_never_underestimated(html in document()) {
+        let html = html.repeat(20);
+        let (real, counted) = (real_depth(&html), cost(&html).depth);
+        prop_assert!(real <= counted, "{} imbriqués, {} comptés : {}", real, counted, html);
     }
 
     /// Ce que `sanitize` accepte, il l'accepte encore à l'affichage, sans rien y changer.

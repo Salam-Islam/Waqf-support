@@ -572,6 +572,61 @@ async fn ac_p1_t21_tokens_match_design_reference() -> R<()> {
     Ok(())
 }
 
+/// Contrastes de la direction (P1-T22a, DIRECTION §3) : chaque couple texte et fond utilisé atteint 4,5:1 (WCAG 2.2 AA), et
+/// le trait d'un champ 3:1, en clair comme en sombre. Une couleur trop pâle échoue ici, avant le navigateur.
+#[test]
+fn ac_p1_t22_token_contrasts_pass_aa() -> R<()> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/jetons.json");
+    let reference: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    let text = [
+        ("encre", ["papier", "lettre", "cote", "action-fond", "prudence-fond"].as_slice()),
+        ("encre-2", ["papier", "lettre", "cote", "action-fond"].as_slice()),
+        ("encre-3", ["papier", "lettre", "cote"].as_slice()),
+        ("action", ["papier", "lettre", "cote", "action-fond"].as_slice()),
+        ("sur-action", ["action", "action-fort"].as_slice()),
+        ("alerte", ["papier", "lettre", "cote", "alerte-fond"].as_slice()),
+        ("prudence", ["papier", "prudence-fond"].as_slice()),
+        ("ia", ["papier", "ia-fond"].as_slice()),
+        ("fait", ["papier", "lettre", "fait-fond"].as_slice()),
+        ("sur-nuit", ["nuit", "nuit-2"].as_slice()),
+        ("sur-nuit-2", ["nuit", "nuit-2"].as_slice()),
+        ("sur-nuit-3", ["nuit"].as_slice()),
+        ("alerte-nuit", ["nuit"].as_slice()),
+    ];
+    for theme in ["clair", "sombre"] {
+        let tokens = reference.get(theme).ok_or("thème absent")?;
+        let light = |name: &str| -> R<f64> {
+            let hex = tokens.get(name).and_then(|v| v.as_str()).ok_or(format!("{theme} : {name} absent"))?;
+            luminance(hex.trim_start_matches('#'))
+        };
+        let ratio = |a: &str, b: &str| -> R<f64> {
+            let (a, b) = (light(a)?, light(b)?);
+            Ok((a.max(b) + 0.05) / (a.min(b) + 0.05))
+        };
+        for (ink, grounds) in text {
+            for ground in grounds {
+                let r = ratio(ink, ground)?;
+                assert!(r >= 4.5, "{theme} : {ink} sur {ground} = {r:.2}");
+            }
+        }
+        for line in ["trait", "action"] {
+            let r = ratio(line, "papier")?;
+            assert!(r >= 3.0, "{theme} : {line} sur papier = {r:.2}");
+        }
+    }
+    Ok(())
+}
+
+/// Luminance relative d'une couleur `RRGGBB` (WCAG 2.2).
+fn luminance(hex: &str) -> R<f64> {
+    let channel = |at: usize| -> R<f64> {
+        let value = u8::from_str_radix(hex.get(at..at + 2).ok_or("couleur courte")?, 16)?;
+        let c = f64::from(value) / 255.0;
+        Ok(if c <= 0.040_45 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) })
+    };
+    Ok(0.2126 * channel(0)? + 0.7152 * channel(2)? + 0.0722 * channel(4)?)
+}
+
 /// Feuille sans ses commentaires (un commentaire peut contenir « : » ou « ; »).
 fn without_comments(css: &str) -> String {
     let mut out = String::new();
