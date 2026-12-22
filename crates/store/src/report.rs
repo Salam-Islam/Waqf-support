@@ -57,8 +57,9 @@ fn duration_micros(d: std::time::Duration) -> Result<i64, ReportError> {
 
 /// Faits et stock de `period`, au plus `cap` demandes lues. La première résolution par un agent n'est lue (avec ses
 /// retours) que si elle tombe dans la période : hors période, elle ne compte nulle part. Un retour du client est un
-/// passage à « ouverte » qui n'est pas d'un agent et qui n'est pas le réveil d'une demande reportée (passage depuis
-/// « reportée » à son échéance ou après) : le journal ne dit pas l'auteur d'une réception, écrite par le système.
+/// passage à « ouverte » qui n'est pas d'un agent, qui n'est pas le réveil d'une demande reportée (passage depuis
+/// « reportée » à son échéance ou après) et qui n'accompagne pas un échec d'envoi (`PublicReplyFailed` au même
+/// instant) : le journal ne dit pas l'auteur d'une réception, écrite par le système.
 pub async fn read_capped(ro: &PgPool, period: &Period, cap: usize) -> Result<Dataset, ReportError> {
     let limit = i64::try_from(cap).map_err(|_| ReportError::TooMany)?.saturating_add(1);
     let facts = sqlx::query(
@@ -103,6 +104,8 @@ pub async fn read_capped(ro: &PgPool, period: &Period, cap: usize) -> Result<Dat
                                    lag(e.payload->>'until_us') OVER (ORDER BY e.at, e.id) AS before_until
                             FROM conversation_events e WHERE e.conversation_id = c.id AND e.type = 'StatusChanged') AS o
                           WHERE o.status = 'open' AND o.at > ev.team_at AND o.actor_kind <> 'agent'
+                            AND NOT EXISTS (SELECT 1 FROM conversation_events f
+                                            WHERE f.conversation_id = c.id AND f.type = 'PublicReplyFailed' AND f.at = o.at)
                             AND (o.before IS DISTINCT FROM 'snoozed'
                                  OR (extract(epoch FROM o.at) * 1000000)::bigint < (o.before_until)::bigint)) AS reopened
                   WHERE ev.team_at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'

@@ -288,6 +288,27 @@ async fn ac_p2_t6a_wake_of_snoozed_not_counted() -> R {
     Ok(())
 }
 
+/// Une réponse définitivement en échec rouvre la demande (PR 304, `PublicReplyFailed` et passage à « ouverte » au même
+/// instant, par le système) : ce n'est pas un retour du client.
+#[tokio::test]
+async fn ac_p2_t6a_send_failure_reopen_not_counted() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = conv(&pool, M, "email", false, None).await?;
+    resolve_by_agent(&pool, &id, M + HOUR).await?;
+    sqlx::query(
+        "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+         VALUES ($1::uuid, 'PublicReplyFailed', '{}'::jsonb, 'system', 'epoch'::timestamptz + $2 * interval '1 microsecond')",
+    )
+    .bind(&id)
+    .bind(M + DAY)
+    .execute(&pool)
+    .await?;
+    moved(&pool, &id, M + DAY, "open", "system", None).await?;
+    let [week]: [WeekFigures; 1] = figures(&pool, 1).await?.try_into().map_err(|_| "une semaine")?;
+    assert_eq!((week.resolution.count, week.reopened), (1, 0));
+    Ok(())
+}
+
 /// Au-delà de la borne de lecture, le calcul est refusé plutôt que faux ; à la borne, il passe.
 #[tokio::test]
 async fn ac_p2_t6a_too_many_conversations_refused() -> R {
