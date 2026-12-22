@@ -647,6 +647,29 @@ async fn ac_p1_t9c_cancel_button_only_inside_window(pool: PgPool) -> R<()> {
     Ok(())
 }
 
+/// Relecture de la PR 277 : boîte en marche parallèle, le texte annoncé à la fin du délai d'annulation ne dit pas que la
+/// réponse est partie en file d'envoi ; il dit qu'elle ne partira pas. Boîte ordinaire : le texte d'avant.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t10_cancel_expiry_text_in_a_parallel_mailbox(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    queued_reply(&app, &agent, n, &pool).await?;
+    let url = format!("/c/WS-{n}");
+    let live = get(&app, &url, &agent).await?.1;
+    assert!(
+        live.contains("data-expired-text='Délai d&#39;annulation écoulé : la réponse est partie en file d&#39;envoi'"),
+        "{live}"
+    );
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
+    let parallel = get(&app, &url, &agent).await?.1;
+    assert!(
+        parallel.contains("data-expired-text='Délai d&#39;annulation écoulé : réponse enregistrée, elle ne partira pas (marche parallèle)'"),
+        "{parallel}"
+    );
+    Ok(())
+}
+
 /// P1-T8d : la réponse envoyée depuis `/c/WS-n?view=pending` revient sur la même vue ; la valeur reçue n'est jamais recopiée.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8d_reply_keeps_view(pool: PgPool) -> R<()> {

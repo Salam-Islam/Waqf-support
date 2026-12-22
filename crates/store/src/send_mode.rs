@@ -30,8 +30,14 @@ pub enum SendModeError {
         "{0} réponse(s) en attente seraient retenues pour toujours : vider la file d'abord, ou confirmer (--force)"
     )]
     Waiting(u64),
-    /// Plus de réponses en attente que `SEND_MODE_HOLD_MAX` : refus sans rien écrire.
-    #[error("trop de réponses en attente pour un seul changement de mode")]
+    /// Plus de réponses en attente que `SEND_MODE_HOLD_MAX` : refus sans rien écrire. Le message dit comment en sortir.
+    #[error(
+        "plus de {max} réponses en attente pour cette boîte : rien n'a changé. Le travailleur d'envoi (send_replies = true) \
+         les envoie si la boîte est en service, ou les retient par {batch} à chaque passage si elle est en marche parallèle ; \
+         relancer la commande quand il en reste {max} au plus. Avec send_replies = false, rien ne bouge : voir OPERATIONS §2",
+        max = limits::SEND_MODE_HOLD_MAX,
+        batch = limits::HOLD_BATCH_MAX
+    )]
     TooMany,
     #[error("base de données ({code:?})")]
     Database { code: Option<String> },
@@ -108,7 +114,7 @@ pub async fn set(
         .bind(mode.as_str())
         .execute(&mut *tx)
         .await?;
-    let held = sqlx::query(
+    let held: Vec<String> = sqlx::query_scalar(
         "WITH due AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = o.message_id JOIN conversations c ON c.id = m.conversation_id
                       WHERE c.mailbox_id = $1::uuid AND m.delivery = 'queued' AND o.kind = 'send_email'
                         AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
@@ -116,14 +122,15 @@ pub async fn set(
               held AS (UPDATE outbox o SET cancelled_at = ('epoch'::timestamptz + $3::bigint * interval '1 microsecond'),
                                            held_at = ('epoch'::timestamptz + $3::bigint * interval '1 microsecond')
                        FROM due WHERE o.id = due.id RETURNING o.message_id)
-         UPDATE messages SET delivery = 'held' FROM held WHERE messages.id = held.message_id",
+         UPDATE messages SET delivery = 'held' FROM held WHERE messages.id = held.message_id RETURNING messages.id::text",
     )
     .bind(&id)
     .bind(max)
     .bind(now.as_unix_micros())
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
+    .fetch_all(&mut *tx)
+    .await?;
+    crate::send::audit_held(&mut tx, &held).await.map_err(|_| SendModeError::Corrupt)?;
+    let held = u64::try_from(held.len()).map_err(|_| SendModeError::Corrupt)?;
     let corrupt = |_| SendModeError::Corrupt;
     let mut details = AuditDetails::new();
     let code = |text: &'static str| AuditCode::from_static(text).map_err(corrupt);

@@ -151,6 +151,14 @@ pub async fn resend_unknown(
         .fetch_optional(&mut *tx)
         .await?;
     locked.ok_or(RepoError::NotFound)?;
+    // Marche parallèle (P2-T10a) : verrou partagé de la boîte, comme la mise en file ; un changement de mode en cours se
+    // termine avant, et le mode lu ensuite est le sien.
+    sqlx::query(
+        "SELECT 1 FROM mailboxes WHERE id = (SELECT mailbox_id FROM conversations WHERE id = $1::uuid) FOR KEY SHARE",
+    )
+    .bind(&conversation)
+    .execute(&mut *tx)
+    .await?;
     let last: Option<(serde_json::Value, Option<String>, i64)> = sqlx::query_as(
         "SELECT o.payload, o.recipient, (SELECT count(*) FROM outbox r WHERE r.kind = 'send_email' AND r.message_id = m.id)
          FROM messages m

@@ -1664,6 +1664,13 @@ test("ac_p2_t10_held_reply_shown_in_french_and_arabic", async ({ browser }, info
   expect((await posted).status()).toBe(200);
   await expect(fr.tab.locator("#reply-status")).toHaveText("Réponse enregistrée. Marche parallèle : elle ne partira pas.");
   await fr.tab.screenshot({ path: info.outputPath("p2-t10-before-fr.png") });
+  // Fin du délai d'annulation (P2-T10b, relecture de la PR 277) : le script annonce que la réponse ne partira pas.
+  await expect(fr.tab.locator("form[data-hide-after-ms]")).toHaveCount(1);
+  await expect(fr.tab.locator("#cancel-expired")).toHaveText(
+    "Délai d'annulation écoulé : réponse enregistrée, elle ne partira pas (marche parallèle)",
+    { timeout: 20_000 },
+  );
+  await expect(fr.tab.locator("form[data-hide-after-ms]")).toHaveCount(0);
   expect(sendMode(address, "live")).toContain("1 réponse(s) retenue(s)");
   await fr.tab.reload();
   await expect(fr.tab.getByText("retenue, non envoyée (marche parallèle)", { exact: true })).toBeVisible();

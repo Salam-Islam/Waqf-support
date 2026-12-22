@@ -335,7 +335,7 @@
 </form>
 {%- for m in messages %}
 {%- if let Some(ms) = m.cancel %}
-<form class="inline-form" id="cancel-{{ m.id }}" data-hide-after-ms="{{ ms }}" data-expired-text='{{ tr.msg("cancel-expired") }}' hx-post="/c/{{ number }}/cancel" hx-target="#cancel-status-{{ m.id }}">
+<form class="inline-form" id="cancel-{{ m.id }}" data-hide-after-ms="{{ ms }}" data-expired-text='{% if parallel %}{{ tr.msg("cancel-expired-parallel") }}{% else %}{{ tr.msg("cancel-expired") }}{% endif %}' hx-post="/c/{{ number }}/cancel" hx-target="#cancel-status-{{ m.id }}">
 <input type="hidden" name="message" value="{{ m.id }}">
 <button aria-describedby="cancel-hint-{{ m.id }}">{{ tr.msg("cancel-send") }} <span aria-hidden="true">(<span data-countdown aria-hidden="true">{{ ms.div_ceil(1000) }}</span> {{ tr.msg("unit-seconds") }})</span></button>
 <span id="cancel-hint-{{ m.id }}" hidden>{{ tr.msg("cancel-hint") }}</span>

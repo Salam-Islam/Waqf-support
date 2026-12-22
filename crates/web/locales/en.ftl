@@ -233,6 +233,7 @@ shortcut-priority = Choose the priority
 shortcut-palette = Search for an action
 cancel-hint = possible for a few seconds after sending
 cancel-expired = Cancellation window over: the reply has gone to the sending queue
+cancel-expired-parallel = Cancellation window over: reply saved, it will not be sent (parallel run)
 unit-seconds = s
 admin-tags-title = Tags
 admin-tags-caption = Tag catalogue. A tag is never deleted: it is archived.
