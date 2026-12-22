@@ -22,8 +22,8 @@ use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
 pub enum ErasureError {
     #[error("contact inconnu")]
     NotFound,
-    /// Une réponse au contact est encore en file, ou un email reçu attend son traitement : rien n'a changé, réessayer
-    /// une fois la réponse partie ou annulée.
+    /// Une réponse au contact est encore en file, un email reçu attend son traitement, ou un conflit de verrou passager
+    /// (interblocage, sérialisation, attente trop longue) : rien n'a changé, réessayer plus tard.
     #[error("réponse en file ou email pas encore traité")]
     Busy,
     /// D3 « clé » : la ré-authentification pour ce geste manque, a servi, a expiré ou ne correspond pas. Rien n'a changé.
@@ -41,7 +41,7 @@ impl From<sqlx::Error> for ErasureError {
     fn from(error: sqlx::Error) -> Self {
         match error.as_database_error().and_then(|e| e.code()).as_deref() {
             Some("P0002") => Self::NotFound,
-            Some("55006") => Self::Busy,
+            Some(code) if code == "55006" || code == "55P03" || code.starts_with("40") => Self::Busy,
             _ => Self::Store(error.into()),
         }
     }
