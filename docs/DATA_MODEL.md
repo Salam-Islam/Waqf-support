@@ -759,7 +759,7 @@ CREATE INDEX ON outbound_emails (message_id);
 --   * versions numérotées par article, au lieu d'un uuid : même façon de faire que bot_versions et response_revisions ;
 --   * live_version remplace current_version_id : absente quand l'article n'est pas visible, elle dit ce que voit le public ;
 --   * title et body_md aussi sur articles : la copie de travail ne crée pas de version, seule une publication en crée ;
---   * body_html absent : figer un HTML nettoyé figerait aussi un défaut du nettoyage ; le rendu décidera (P4-T1d) ;
+--   * body_html absent : figer un HTML nettoyé figerait aussi un défaut du nettoyage ; le rendu se refait à la lecture (`kb::article_html`, P4-T1d) ;
 --   * search_text et tsv absents : la recherche est en P4-T2 (l'ADR 0023 a écarté tsvector).
 
 -- État : Existe (migration 0099, P4-T1c, `store::article_shelf`), sur articles ET article_versions (figées à la publication) :

@@ -899,3 +899,11 @@ pub const ARTICLE_VERSIONS_MAX: i32 = 1_000;
 /// Produits, ou plateformes, d'un article (P4-T1c) ; recopiée dans le CHECK de la migration 0099.
 pub const ARTICLE_CODES_MAX: usize = 10;
 pub const ARTICLE_CODE_MAX_BYTES: usize = 40;
+/// Rendu d'un article (P4-T1d) : éléments ouverts les uns dans les autres (listes, citations, gras), au plus.
+pub const ARTICLE_HTML_MAX_DEPTH: usize = 32;
+/// HTML rendu, au plus : quatre fois le plus long texte ; un article ordinaire ne double pas.
+pub const ARTICLE_HTML_MAX_BYTES: usize = 4 * ARTICLE_BODY_MAX_BYTES;
+/// Ancre d'un titre, en caractères, sans son préfixe ni son numéro.
+pub const ARTICLE_ANCHOR_MAX_CHARS: usize = 80;
+/// Minutage d'une vidéo, en secondes : 24 h ; au-delà, le lien mène au début.
+pub const ARTICLE_VIDEO_START_MAX_SECONDS: u32 = 86_400;
