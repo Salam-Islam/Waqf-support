@@ -10,7 +10,7 @@ use crate::conversation::RepoError;
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Recipient {
     pub email: String,
-    /// `contact_emails.status = 'verified'` (aucun code ne la pose encore : l'écran avertit).
+    /// `contact_emails.status = 'verified'` (aucun code ne la pose encore ; voir aussi `proven`).
     pub verified: bool,
 }
 
@@ -24,5 +24,23 @@ pub async fn primary(conn: &mut PgConnection, conversation_id: &str) -> Result<O
     )
     .bind(conversation_id)
     .fetch_optional(&mut *conn)
+    .await?)
+}
+
+/// `email` est prouvée dans cette demande (P1-T22i) : elle y a écrit, et tous ses emails y portent un DMARC `pass` du
+/// serveur de confiance pour son domaine exact (même règle que `domain::auth::dmarc_aligned`), avec un seul expéditeur.
+/// Un seul email sans preuve suffit au doute : il peut venir d'un autre. DMARC prouve le domaine, pas la boîte. Sans `authserv_id` réglé, rien n'est prouvé.
+pub async fn proven(conn: &mut PgConnection, conversation_id: &str, email: &str) -> Result<bool, RepoError> {
+    Ok(sqlx::query_scalar(
+        "SELECT coalesce(bool_and(coalesce(
+                    e.auth_results->>'dmarc' = 'pass'
+                    AND lower(e.auth_results->>'dmarc_from') = split_part(lower($2), '@', 2)
+                    AND 'ambiguous_from' <> ALL (e.suspicion), false)), false)
+         FROM messages m JOIN email_meta e ON e.message_id_pk = m.id
+         WHERE m.conversation_id = $1::uuid AND e.from_address = $2::citext",
+    )
+    .bind(conversation_id)
+    .bind(email)
+    .fetch_one(&mut *conn)
     .await?)
 }

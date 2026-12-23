@@ -296,16 +296,23 @@ fn responder(dir: &Path, answer: fn(&str, &Path), requests: usize) -> std::threa
 
 type Answerer = fn(&str, &Path);
 
+/// Dépose une réponse comme le vrai service (`render::exchange::answer`) : écrite sous un nom ignoré, puis renommée.
+/// Écrite sous son nom définitif, elle serait parfois lue vide par `app`, donc refusée pour de bon.
+fn deposit(dir: &Path, name: &str, content: &[u8]) {
+    let temporary = dir.join(format!("{name}.tmp"));
+    let _ = std::fs::write(&temporary, content).and_then(|()| std::fs::rename(&temporary, dir.join(name)));
+}
+
 fn answer_copy(id: &str, dir: &Path) {
-    let _ = std::fs::write(dir.join(format!("{id}.png")), COPY);
+    deposit(dir, &format!("{id}.png"), COPY);
 }
 
 fn answer_corrupt(id: &str, dir: &Path) {
-    let _ = std::fs::write(dir.join(format!("{id}.err")), "corrupt");
+    deposit(dir, &format!("{id}.err"), b"corrupt");
 }
 
 fn answer_not_a_png(id: &str, dir: &Path) {
-    let _ = std::fs::write(dir.join(format!("{id}.png")), b"<html>pas une image</html>");
+    deposit(dir, &format!("{id}.png"), b"<html>pas une image</html>");
 }
 
 fn answer_fifo(id: &str, dir: &Path) {
@@ -343,7 +350,10 @@ async fn ac_p1_t7_render_job_stores_copy_and_marks_clean() -> TestResult {
     f.receive(with_files("r1@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     let dir = exchange_dir("ok")?;
     let service = responder(&dir, answer_copy, 1);
-    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut None, || false).await?, 1);
+    assert_eq!(
+        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut Vec::new(), || false).await?,
+        1
+    );
     service.join().map_err(|_| "responder")?;
     let (scan, copy) = scan_and_copy(&f.pool, "ecran.png").await?;
     assert_eq!(scan, "clean");
@@ -352,7 +362,7 @@ async fn ac_p1_t7_render_job_stores_copy_and_marks_clean() -> TestResult {
     let left: Vec<_> = std::fs::read_dir(&dir)?.flatten().map(|e| e.file_name()).collect();
     assert!(left.is_empty(), "réponse et requête supprimées : {left:?}");
     assert_eq!(
-        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(1), &mut None, || false).await?,
+        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(1), &mut Vec::new(), || false).await?,
         0,
         "rien à refaire"
     );
@@ -410,7 +420,10 @@ async fn ac_p1_t7_render_job_unreadable_image_marked_error() -> TestResult {
     f.receive(with_files("r2@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     let dir = exchange_dir("corrupt")?;
     let service = responder(&dir, answer_corrupt, 1);
-    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut None, || false).await?, 1);
+    assert_eq!(
+        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut Vec::new(), || false).await?,
+        1
+    );
     service.join().map_err(|_| "responder")?;
     assert_eq!(scan_and_copy(&f.pool, "ecran.png").await?, ("error".into(), None));
     Ok(())
@@ -427,7 +440,8 @@ async fn ac_p1_t7_render_job_silent_service_retried_then_fails_closed() -> TestR
     for attempt in 1..=3 {
         let service = responder(&dir, |_, _| {}, 1);
         assert_eq!(
-            render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(500), &mut None, || false).await?,
+            render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(500), &mut Vec::new(), || false)
+                .await?,
             1
         );
         service.join().map_err(|_| "responder")?;
@@ -436,7 +450,7 @@ async fn ac_p1_t7_render_job_silent_service_retried_then_fails_closed() -> TestR
         assert_eq!(scan_and_copy(&f.pool, "ecran.png").await?, (expected.into(), None), "essai {attempt}");
     }
     assert_eq!(
-        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100), &mut None, || false).await?,
+        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100), &mut Vec::new(), || false).await?,
         0
     );
     Ok(())
@@ -462,13 +476,16 @@ async fn ac_p1_t7_render_service_down_condemns_no_image() -> TestResult {
     let dir = exchange_dir("down")?;
     for pass in 1..=4 {
         let outcome =
-            render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100), &mut None, || false).await;
+            render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100), &mut Vec::new(), || false).await;
         assert_eq!(attempts(&f.pool).await?, [pending(0), pending(0)], "passage {pass}");
         assert!(matches!(outcome, Err(jobs::render::RenderJobError::ServiceDown)), "{outcome:?}");
         assert_eq!(std::fs::read_dir(&dir)?.count(), 0, "requête retirée : le service ne la traitera pas plus tard");
     }
     let service = responder(&dir, answer_copy, 2);
-    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut None, || false).await?, 2);
+    assert_eq!(
+        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut Vec::new(), || false).await?,
+        2
+    );
     service.join().map_err(|_| "responder")?;
     assert_eq!(attempts(&f.pool).await?, [("clean".to_owned(), 0), ("clean".to_owned(), 0)]);
     Ok(())
@@ -531,7 +548,8 @@ async fn ac_p1_t7_render_storage_outage_condemns_no_image() -> TestResult {
     let full = Faulty { inner: f.blobs.clone(), get: None, put: Some(BlobError::Unavailable) };
     for pass in 1..=4 {
         let service = responder(&dir, answer_copy, 2);
-        let outcome = render_batch(&f.pool, &full, &dir, now()?, Duration::from_secs(5), &mut None, || false).await;
+        let outcome =
+            render_batch(&f.pool, &full, &dir, now()?, Duration::from_secs(5), &mut Vec::new(), || false).await;
         assert_eq!(attempts(&f.pool).await?, [pending(0), pending(0)], "disque plein, passage {pass}");
         assert!(outcome.is_err(), "le passage est en erreur");
         service.join().map_err(|_| "responder")?;
@@ -539,12 +557,17 @@ async fn ac_p1_t7_render_storage_outage_condemns_no_image() -> TestResult {
     let unreadable = Faulty { inner: f.blobs.clone(), get: Some((sha, BlobError::Unavailable)), put: None };
     let service = responder(&dir, answer_copy, 1);
     assert!(
-        render_batch(&f.pool, &unreadable, &dir, now()?, Duration::from_secs(5), &mut None, || false).await.is_err()
+        render_batch(&f.pool, &unreadable, &dir, now()?, Duration::from_secs(5), &mut Vec::new(), || false)
+            .await
+            .is_err()
     );
     service.join().map_err(|_| "responder")?;
     assert_eq!(attempts(&f.pool).await?, [pending(0), ("clean".to_owned(), 0)], "la suivante est copiée");
     let corrupted = Faulty { inner: f.blobs.clone(), get: Some((sha, BlobError::Corrupted)), put: None };
-    assert_eq!(render_batch(&f.pool, &corrupted, &dir, now()?, Duration::from_secs(5), &mut None, || false).await?, 0);
+    assert_eq!(
+        render_batch(&f.pool, &corrupted, &dir, now()?, Duration::from_secs(5), &mut Vec::new(), || false).await?,
+        0
+    );
     assert_eq!(attempts(&f.pool).await?.first(), Some(&pending(1)));
     Ok(())
 }
@@ -581,8 +604,8 @@ impl BlobStore for Healing {
     }
 }
 
-/// Relecture de la PR 300 : un lot entier d'images anciennes au contenu illisible ne bloque pas la file. Le passage
-/// suivant reprend après elles (la plus récente est copiée), puis revient au début : elles passent dès que le disque répond.
+/// Relecture de la PR 300 : un lot entier d'images anciennes au contenu illisible ne bloque pas la file. La plus récente
+/// est copiée dès le premier passage (à tour de rôle), le deuxième finit la file, puis elles passent dès que le disque répond.
 #[tokio::test]
 async fn ac_p1_t7_render_unreadable_images_do_not_block_the_queue() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -602,8 +625,108 @@ async fn ac_p1_t7_render_unreadable_images_do_not_block_the_queue() -> TestResul
     jobs::render::run(&f.pool, &blobs, &dir, &clock, &mut HealAfterTwo { down, passes: 0 }).await;
     let failed = support::pass_line("WARN", "failed", 0, "copie_images");
     let ok = |items| support::pass_line("INFO", "ok", items, "copie_images");
-    assert_eq!(capture.passes(), [failed, ok(1), ok(20)]);
+    assert_eq!(capture.passes(), [failed.clone(), failed, ok(20)]);
     assert_eq!(attempts(&f.pool).await?, vec![("clean".to_owned(), 0); 21]);
+    Ok(())
+}
+
+/// Un service lent.
+fn answer_slowly(id: &str, dir: &Path) {
+    std::thread::sleep(Duration::from_millis(300));
+    answer_copy(id, dir);
+}
+
+async fn copied(pool: &PgPool) -> Result<Vec<String>, Error> {
+    let sql = "SELECT filename FROM attachments WHERE scan = 'clean' ORDER BY filename";
+    Ok(sqlx::query_scalar(sql).fetch_all(pool).await?)
+}
+
+/// `count` fichiers `a00.png`, `a01.png`… d'un même email.
+fn many(count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("a{n:02}.png")).collect()
+}
+
+/// Audit du 22 déc. 2026 (R2) : un email chargé d'images lentes ne retarde pas les aperçus des autres. Le passage
+/// s'arrête à l'échéance sans finir son lot, et une image arrivée entre-temps passe dès le suivant.
+#[tokio::test]
+async fn ac_p1_t7_render_one_email_does_not_hold_the_queue() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "render-equite").await?;
+    let names = many(19);
+    let files: Vec<_> = names.iter().map(|name| (name.as_str(), "image/png", PNG_B64)).collect();
+    f.receive(with_files("e1@example.net", &files)).await?;
+    let dir = exchange_dir("equite")?;
+    let _service = responder(&dir, answer_slowly, 20);
+    let deadline = Duration::from_secs(2);
+    let mut tried = Vec::new();
+    let first = render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut tried, || false).await?;
+    assert!((1..19).contains(&first), "lot écourté : {first}");
+    assert_eq!(tried.len(), first, "la file n'est pas finie");
+    f.receive(with_files("e2@example.net", &[("z.png", "image/png", PNG_B64)])).await?;
+    render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut tried, || false).await?;
+    assert!(copied(&f.pool).await?.contains(&"z.png".to_owned()));
+    // Une image encore en attente mais déjà essayée dans ce tour n'est pas reprise ; la file finie, le tour recommence.
+    let waiting: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM attachments WHERE scan = 'pending'").fetch_all(&f.pool).await?;
+    assert!(!waiting.is_empty());
+    tried.extend(waiting);
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut tried, || false).await?, 0);
+    assert!(tried.is_empty());
+    Ok(())
+}
+
+/// Prend la requête et ne répond jamais.
+fn answer_nothing(_: &str, _: &Path) {}
+
+/// Relecture de la PR 332 (C1) : des images sans réponse, qui prennent chacune tout le passage, ne retiennent pas
+/// l'image d'un autre email : elle est essayée dès le deuxième passage.
+#[tokio::test]
+async fn ac_p1_t7_render_silent_images_do_not_hold_the_queue() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "render-muet").await?;
+    let names = many(5);
+    let files: Vec<_> = names.iter().map(|name| (name.as_str(), "image/png", PNG_B64)).collect();
+    f.receive(with_files("e4@example.net", &files)).await?;
+    f.receive(with_files("e5@example.net", &[("z.png", "image/png", PNG_B64)])).await?;
+    let dir = exchange_dir("muet")?;
+    let _service = responder(&dir, answer_nothing, 2);
+    let deadline = Duration::from_millis(500);
+    let mut tried = Vec::new();
+    for _ in 0..2 {
+        assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut tried, || false).await?, 1);
+    }
+    let asked: Vec<String> =
+        sqlx::query_scalar("SELECT filename FROM attachments WHERE render_attempts > 0 ORDER BY filename")
+            .fetch_all(&f.pool)
+            .await?;
+    assert_eq!(asked, ["a00.png", "z.png"]);
+    Ok(())
+}
+
+/// Note les pauses demandées et arrête la boucle à la deuxième.
+struct StopAtSecond(Vec<Duration>);
+
+impl jobs::reception::Pause for StopAtSecond {
+    fn pause(&mut self, delay: Duration) -> impl std::future::Future<Output = bool> + Send {
+        self.0.push(delay);
+        std::future::ready(self.0.len() < 2)
+    }
+}
+
+/// Audit du 22 déc. 2026 (R2) : pas de pause tant que la file n'est pas finie, puis la pause normale.
+#[tokio::test]
+async fn ac_p1_t7_render_pauses_only_when_the_queue_is_done() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "render-tour").await?;
+    let names = many(usize::from(domain::limits::RENDER_BATCH_MAX) + 1);
+    let files: Vec<_> = names.iter().map(|name| (name.as_str(), "image/png", PNG_B64)).collect();
+    f.receive(with_files("e3@example.net", &files)).await?;
+    let dir = exchange_dir("tour")?;
+    let _service = responder(&dir, answer_copy, names.len());
+    let mut pause = StopAtSecond(Vec::new());
+    jobs::render::run(&f.pool, &f.blobs, &dir, &testkit::FakeClock::new(now()?), &mut pause).await;
+    assert_eq!(pause.0, [Duration::ZERO, domain::limits::RENDER_JOB_INTERVAL]);
+    assert_eq!(copied(&f.pool).await?, names);
     Ok(())
 }
 
@@ -647,14 +770,14 @@ async fn ac_p1_t7_render_waits_for_content_not_stored_yet() -> TestResult {
     }
     let dir = exchange_dir("attente")?;
     let deadline = Duration::from_secs(5);
-    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut None, || false).await?, 0);
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut Vec::new(), || false).await?, 0);
     assert_eq!(attempts(&f.pool).await?, [pending(1), pending(1)]);
     f.blobs.put(PNG)?;
     let service = responder(&dir, answer_copy, 1);
-    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut None, || false).await?, 1);
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut Vec::new(), || false).await?, 1);
     service.join().map_err(|_| "responder")?;
     assert_eq!(attempts(&f.pool).await?, [("clean".to_owned(), 1), pending(2)]);
-    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut None, || false).await?, 0);
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut Vec::new(), || false).await?, 0);
     assert_eq!(attempts(&f.pool).await?.last(), Some(&("error".to_owned(), 3)));
     Ok(())
 }
@@ -722,7 +845,7 @@ async fn ac_p1_t7_render_job_hostile_answers_refused() -> TestResult {
         let service = responder(&dir, answer, 1);
         let started = std::time::Instant::now();
         assert_eq!(
-            render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut None, || false).await?,
+            render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut Vec::new(), || false).await?,
             1
         );
         service.join().map_err(|_| "responder")?;
@@ -744,7 +867,7 @@ async fn ac_p1_t7_render_job_sends_images_only() -> TestResult {
     .await?;
     let dir = exchange_dir("kinds")?;
     assert_eq!(
-        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(200), &mut None, || false).await?,
+        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(200), &mut Vec::new(), || false).await?,
         0
     );
     assert_eq!(std::fs::read_dir(&dir)?.count(), 0, "aucune requête pour un PDF ou un format refusé");
@@ -762,7 +885,7 @@ async fn ac_p1_t7_purge_removes_rendered_copy_with_original() -> TestResult {
     f.receive(with_files("q2@example.net", &[("b.png", "image/png", PNG_B64)])).await?;
     let dir = exchange_dir("purge")?;
     let service = responder(&dir, answer_copy, 2);
-    render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut None, || false).await?;
+    render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut Vec::new(), || false).await?;
     service.join().map_err(|_| "responder")?;
     assert_eq!(scan_and_copy(&f.pool, "a.png").await?.0, "clean");
     assert_eq!(scan_and_copy(&f.pool, "b.png").await?.0, "clean");
@@ -791,7 +914,7 @@ async fn ac_p1_t7_render_job_skips_expired_and_scan_transitions_are_closed() -> 
         .await?;
     let dir = exchange_dir("expired")?;
     assert_eq!(
-        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100), &mut None, || false).await?,
+        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100), &mut Vec::new(), || false).await?,
         0
     );
     assert_eq!(std::fs::read_dir(&dir)?.count(), 0);

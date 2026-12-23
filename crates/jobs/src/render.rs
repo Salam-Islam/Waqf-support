@@ -174,8 +174,10 @@ async fn render_one<B: BlobStore + Clone + Send + 'static>(
 /// Traite au plus `RENDER_BATCH_MAX` images en attente, une à la fois, et renvoie leur nombre. Service arrêté : le passage
 /// s'arrête là. Stockage en panne : l'image reste en attente sans essai compté, la suivante est tentée, et le passage
 /// finit en erreur.
-/// `after` : dernière image vue par le passage précédent. Le passage prend les suivantes, puis revient au début une fois la
-/// fin de la file atteinte : des images que le stockage ne sait pas lire, jamais comptées, ne retiennent pas les autres.
+/// `tried` : images déjà essayées dans ce tour de la file, pas reprises avant sa fin : des images que le stockage ne sait
+/// pas lire, jamais comptées, ne retiennent pas les autres. Vidé quand la file est finie.
+/// Des images lentes n'occupent pas tout un lot : après `deadline`, le passage s'arrête et la file est relue, pour qu'une
+/// image arrivée entre-temps passe à son tour.
 /// `stop`, lu avant chaque image : l'arrêt demandé laisse finir la copie en cours et n'en demande pas d'autre.
 pub async fn render_batch<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
@@ -183,17 +185,20 @@ pub async fn render_batch<B: BlobStore + Clone + Send + 'static>(
     dir: &Path,
     now: Timestamp,
     deadline: Duration,
-    after: &mut Option<String>,
+    tried: &mut Vec<String>,
     stop: impl Fn() -> bool,
 ) -> Result<usize, RenderJobError> {
     // Avant tout : rien n'est en cours, les réponses arrivées trop tard (ou laissées par un plantage) sont retirées.
     let swept = dir.to_path_buf();
     blocking(move || sweep(&swept)).await;
-    let images = attachments::pending_images(pool, now, after.as_deref(), limits::RENDER_BATCH_MAX).await?;
+    let images = attachments::pending_images(pool, now, tried, limits::RENDER_BATCH_MAX).await?;
     let mut handled = 0;
     let mut outage = None;
+    let start = Instant::now();
+    let mut cut = false;
     for image in &images {
-        if stop() {
+        cut = start.elapsed() >= deadline;
+        if cut || stop() {
             break;
         }
         match render_one(pool, blobs, dir, image, now, deadline).await {
@@ -212,29 +217,32 @@ pub async fn render_batch<B: BlobStore + Clone + Send + 'static>(
                 attachments::note_attempt(pool, &image.id).await?;
             }
         }
+        tried.push(image.id.clone());
     }
-    // Lot plein : il en reste peut-être après. Sinon, la file est finie : retour au début.
-    let full = images.len() >= usize::from(limits::RENDER_BATCH_MAX);
-    *after = images.last().filter(|_| full).map(|image| image.id.clone());
+    // Lot plein ou écourté : il en reste peut-être. Sinon, la file est finie : le tour suivant reprend tout.
+    let finished = !cut && images.len() < usize::from(limits::RENDER_BATCH_MAX);
+    if finished || tried.len() >= limits::RENDER_CYCLE_MAX {
+        tried.clear();
+    }
     outage.map_or(Ok(handled), Err)
 }
 
-/// Un passage par `RENDER_JOB_INTERVAL` (sans pause tant que le lot est plein), jusqu'à l'arrêt.
+/// Un passage par `RENDER_JOB_INTERVAL` (sans pause tant que la file n'est pas finie), jusqu'à l'arrêt.
 pub async fn run<B, C, P>(pool: &sqlx::PgPool, blobs: &B, dir: &Path, clock: &C, pause: &mut P)
 where
     B: BlobStore + Clone + Send + 'static,
     C: Clock,
     P: Pause,
 {
-    let mut after = None;
+    let mut tried = Vec::new();
     loop {
         let (now, deadline) = (clock.now(), limits::RENDER_REQUEST_DEADLINE);
-        let batch = render_batch(pool, blobs, dir, now, deadline, &mut after, || pause.stopping());
+        let batch = render_batch(pool, blobs, dir, now, deadline, &mut tried, || pause.stopping());
         let (timed, handled) = pass_log::watch(Task::ImageCopy, batch).await;
-        let full = match handled {
+        let more = match handled {
             Ok(count) => {
                 timed.done(pass_log::count(count));
-                count >= usize::from(limits::RENDER_BATCH_MAX)
+                !tried.is_empty()
             }
             Err(error) => {
                 tracing::warn!(%error, "copie des images interrompue, nouvel essai");
@@ -242,7 +250,7 @@ where
                 false
             }
         };
-        let delay = if full { Duration::ZERO } else { limits::RENDER_JOB_INTERVAL };
+        let delay = if more { Duration::ZERO } else { limits::RENDER_JOB_INTERVAL };
         if !pause.pause(delay).await {
             return;
         }

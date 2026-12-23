@@ -8,3 +8,6 @@ cc 11735baa7630d57b8af74927404c31c78d14ff26e09488b70808f52e2282cf46 # shrinks to
 cc d6d20a813fec572dc9fe89c7af67798b0e9c6022fcfffdd1668fc645b77f720d # shrinks to text = "@"
 cc ec479aec79725c6a6b758a29a05968fce7dc9ab39ac3539cfba5e0b627ad9776 # shrinks to (text, secrets) = ("ali@example.org [EMAIL_1] ", ["ali@example.org", "[EMAIL_1]"])
 cc fe7f96d6bedf6e0af80493d78286ef362cb68f6b5b40b77ba0398694c2cb46c2 # shrinks to (text, secrets) = ("06 12 34 56 78 (192.168.1.20 ", ["06 12 34 56 78", "192.168.1.20"])
+cc 42727f4ca5348d9daeb25709c4b3afabaa0e5fd54c4a7976922ba433af2b4a2f # shrinks to (text, secrets) = ("gb82west12345698765432 ", ["gb82west12345698765432"])
+cc 96927ea479d7696407e5c84b8514ea732fee2e9df3129bb9feb1ab44d2d286e0 # shrinks to text = "002125 00.00.00.00"
+cc 5180fd66efa48916d012e092680a529d5e98f6c51f4439e03d0fbc75e5631bc7 # shrinks to text = "05:0000:0000"
