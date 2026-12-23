@@ -105,6 +105,8 @@ pub const ERASURE_SHADOWS_PER_TX: usize = 100;
 pub const ERASURE_ROUNDS_MAX: u32 = 10;
 /// Relève et traitement attendent le premier passage de la tâche `effacement` ; ils le vérifient à ce rythme.
 pub const ERASURE_GATE_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Passages refusés par la base (pas une coupure) avant qu'ils démarrent quand même, avec l'alarme : cinq minutes.
+pub const ERASURE_GATE_MAX_FAILURES: u32 = 5;
 /// Empreinte de l'audit hors serveur (P2-T18) : un envoi par jour.
 pub const AUDIT_ANCHOR_PERIOD: Duration = Duration::from_hours(24);
 /// Empreinte de l'audit : pause entre deux passages de la tâche (un envoi raté est retenté au passage suivant).

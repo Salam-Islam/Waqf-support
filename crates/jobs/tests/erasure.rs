@@ -370,7 +370,7 @@ async fn ac_p2_t8b_erasure_list_failure_keeps_cleaning() -> TestResult {
     let (pool, _db, blobs) = seeded(&dir).await?;
     erase_by_admin(&pool).await?;
     let failed = pass(&pool, &blobs, &ErasureList::in_dir(&dir, None), now()?).await;
-    assert!(matches!(failed, Err(jobs::erasure::PassError::List(jobs::erasure::ListError::NoKey))));
+    assert!(matches!(failed, Err(jobs::erasure::PassError::List { error: jobs::erasure::ListError::NoKey, .. })));
     assert!(!present(&dir, "01") && !present(&dir, "a1"), "fichiers supprimés malgré la liste");
     let listed: i64 = sqlx::query_scalar("SELECT count(*) FROM contact_erasures WHERE listed_at IS NOT NULL")
         .fetch_one(&pool)
@@ -420,7 +420,7 @@ async fn ac_p2_t8b_erasure_bad_list_still_cleans() -> TestResult {
     erase_by_admin(&pool).await?;
     std::fs::write(dir.join(LIST_FILE), "x".repeat(limits::ERASURE_LIST_MAX_BYTES + 1))?;
     let failed = pass(&pool, &blobs, &signed(&dir)?, now()?).await;
-    assert!(matches!(failed, Err(jobs::erasure::PassError::List(jobs::erasure::ListError::TooLarge))));
+    assert!(matches!(failed, Err(jobs::erasure::PassError::List { error: jobs::erasure::ListError::TooLarge, .. })));
     let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM erasure_blobs").fetch_one(&pool).await?;
     assert_eq!(queued, 0);
     for sha in ["01", "02", "a1", "a2", "f1"] {
@@ -562,7 +562,7 @@ async fn ac_p2_t8b_reception_waits_for_first_pass() -> TestResult {
     assert_eq!(pause.0, [limits::ERASURE_GATE_POLL_INTERVAL]);
     verdict.set(&Err(PassError::Store(RepoError::Corrupt)));
     assert!(verdict.broken() && !verdict.wait(&mut StopAtFirst(Vec::new())).await, "base en échec");
-    verdict.set(&Err(PassError::List(ListError::NoKey)));
+    verdict.set(&Err(PassError::from(ListError::NoKey)));
     assert!(verdict.broken() && verdict.wait(&mut StopAtFirst(Vec::new())).await, "liste inutilisable");
     let healthy = Verdict::default();
     healthy.set(&Ok(Pass { busy: 1, revived: 2, ..Pass::default() }));
@@ -578,5 +578,54 @@ async fn ac_p2_t8b_reception_waits_for_first_pass() -> TestResult {
         healthy.set(&Ok(unsound));
         assert!(healthy.broken(), "{unsound:?}");
     }
+    Ok(())
+}
+
+/// Une base joignable qui refuse chaque passage (ligne corrompue, requête trop longue) n'arrête pas le support pour
+/// toujours : au bout de `ERASURE_GATE_MAX_FAILURES` échecs, relève et traitement démarrent, alarme gardée. Une coupure ne
+/// compte pas : rien ne se relève sans base, et le rejeu passera avant au retour.
+#[tokio::test]
+async fn ac_p2_t8b_lasting_database_error_opens_reception() -> TestResult {
+    use jobs::erasure::PassError;
+    use store::conversation::RepoError;
+    let failure = |code: Option<&str>| Err(PassError::Store(RepoError::Database { sqlstate: code.map(str::to_owned) }));
+    let verdict = Verdict::default();
+    for outage in [None, Some("08006"), Some("57P01"), Some("57P02"), Some("57P03"), Some("53300")] {
+        for _ in 0..limits::ERASURE_GATE_MAX_FAILURES {
+            verdict.set(&failure(outage));
+        }
+        assert!(!verdict.wait(&mut StopAtFirst(Vec::new())).await, "coupure {outage:?}");
+    }
+    for _ in 1..limits::ERASURE_GATE_MAX_FAILURES {
+        verdict.set(&failure(Some("57014")));
+    }
+    assert!(!verdict.wait(&mut StopAtFirst(Vec::new())).await, "pas encore");
+    verdict.set(&Err(PassError::Store(RepoError::Corrupt)));
+    assert!(verdict.wait(&mut StopAtFirst(Vec::new())).await);
+    assert!(verdict.broken(), "alarme gardée");
+    Ok(())
+}
+
+/// Liste en panne : les empreintes de la base suffisent à purger un brut arrivé avant la sienne et à compter un message
+/// revenu ; un compte partiel ne fait pas taire l'alarme d'un revenu déjà vu.
+#[tokio::test]
+async fn ac_p2_t8b_broken_list_still_sweeps_and_counts() -> TestResult {
+    let dir = dir("broken_sweep")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    sqlx::query("INSERT INTO erased_raws VALUES (decode(repeat('01', 32), 'hex')), (decode(repeat('02', 32), 'hex'))")
+        .execute(&pool)
+        .await?;
+    let verdict = Verdict::default();
+    let broken = ErasureList::in_dir(&dir, None);
+    let clock = testkit::FakeClock::new(now()?);
+    jobs::erasure::run(&pool, &blobs, &broken, &clock, &verdict, &mut StopAtFirst(Vec::new())).await;
+    let purged: Vec<String> =
+        sqlx::query_scalar("SELECT right(inbound_id::text, 3) FROM inbound_purges ORDER BY 1").fetch_all(&pool).await?;
+    assert_eq!(purged, ["101", "102"]);
+    assert!(!present(&dir, "02"), "fichier supprimé au même passage");
+    assert_eq!((verdict.revived(), verdict.broken()), (1, true));
+    verdict.set(&Ok(Pass { revived: 2, ..Pass::default() }));
+    jobs::erasure::run(&pool, &blobs, &broken, &clock, &verdict, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(verdict.revived(), 2, "compte sans la liste : partiel");
     Ok(())
 }

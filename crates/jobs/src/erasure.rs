@@ -15,7 +15,8 @@
 //!
 //! La relève et le traitement attendent le premier passage (`Verdict::wait`) : sinon une base restaurée relirait et
 //! traiterait des emails effacés. Une liste inutilisable ne les retient pas (l'association n'aurait plus de support,
-//! alors qu'elle ne sert qu'après une restauration) : `/tasksz` le dit jusqu'à la réparation (relecture de la PR 321).
+//! alors qu'elle ne sert qu'après une restauration), ni une base qui refuse le passage plusieurs fois de suite sans être
+//! coupée : `/tasksz` le dit jusqu'à la réparation (relecture de la PR 321).
 //!
 //! Les journaux ne citent que des nombres, jamais un identifiant ni une empreinte.
 
@@ -47,19 +48,31 @@ pub const REVIVED: &str = "efface_revenu";
 #[derive(Debug, Default)]
 pub struct Verdict {
     settled: AtomicBool,
+    failures: AtomicU32,
     broken: AtomicBool,
     revived: AtomicU32,
 }
 
 impl Verdict {
     /// Publie l'issue d'un passage. Il ouvre la relève et le traitement s'il est allé au bout, ou si seule la liste est
-    /// inutilisable ; la base en échec, non (nouvel essai au passage suivant). Le dernier compte connu des revenus reste.
+    /// inutilisable. La base le refuse : au `ERASURE_GATE_MAX_FAILURES`e échec seulement (une ligne corrompue ne doit pas
+    /// arrêter le support pour toujours) ; une coupure ne compte pas. Sans la liste, le compte des revenus est partiel :
+    /// il ne baisse pas ; sans la base, le dernier connu reste.
     pub fn set(&self, outcome: &Result<Pass, PassError>) {
-        if let Ok(done) = outcome {
-            self.revived.store(done.revived, Ordering::Relaxed);
+        match outcome {
+            Ok(done) => self.revived.store(done.revived, Ordering::Relaxed),
+            Err(PassError::List { revived, .. }) => {
+                self.revived.fetch_max(*revived, Ordering::Relaxed);
+            }
+            Err(PassError::Store(error)) if outage(error) => {}
+            Err(PassError::Store(_) | PassError::Blob(_)) => {
+                self.failures.fetch_add(1, Ordering::Relaxed);
+            }
         }
         self.broken.store(!outcome.as_ref().is_ok_and(Pass::sound), Ordering::Relaxed);
-        if matches!(outcome, Ok(_) | Err(PassError::List(_))) {
+        if matches!(outcome, Ok(_) | Err(PassError::List { .. }))
+            || self.failures.load(Ordering::Relaxed) >= limits::ERASURE_GATE_MAX_FAILURES
+        {
             self.settled.store(true, Ordering::Relaxed);
         }
     }
@@ -83,6 +96,17 @@ impl Verdict {
     }
 }
 
+/// Base injoignable ou qui s'arrête (sans code, connexion perdue, arrêt, plus de place) : elle reviendra.
+fn outage(error: &RepoError) -> bool {
+    match error {
+        RepoError::Database { sqlstate: None } => true,
+        RepoError::Database { sqlstate: Some(code) } => {
+            code.starts_with("08") || matches!(code.as_str(), "57P01" | "57P02" | "57P03" | "53300")
+        }
+        _ => false,
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ListError {
     #[error("liste des effacements illisible ou non écrite")]
@@ -97,12 +121,19 @@ pub enum ListError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum PassError {
-    #[error(transparent)]
-    List(#[from] ListError),
+    /// `revived` : messages revenus comptés sans la liste (empreintes de la base seulement).
+    #[error("{error}")]
+    List { error: ListError, revived: u32 },
     #[error(transparent)]
     Store(#[from] RepoError),
     #[error(transparent)]
     Blob(#[from] BlobError),
+}
+
+impl From<ListError> for PassError {
+    fn from(error: ListError) -> Self {
+        Self::List { error, revived: 0 }
+    }
 }
 
 impl From<std::io::Error> for ListError {
@@ -208,7 +239,8 @@ impl Pass {
 }
 
 /// Un passage : liste et rejeu, puis stockage. Un échec de la liste (illisible, trop grande, sans clé, base) n'arrête
-/// pas la suppression des fichiers : il est rendu à la fin (passage en échec, refait au suivant). Un contact retardé ou
+/// pas la suppression des fichiers, ni, si la base répond, la purge des bruts et le compte des revenus d'après ses propres
+/// empreintes : il est rendu à la fin (passage en échec, refait au suivant). Un contact retardé ou
 /// en échec durable, ou un fichier qui résiste, est journalisé et les suivants sont traités.
 pub async fn pass<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
@@ -217,7 +249,14 @@ pub async fn pass<B: BlobStore + Clone + Send + 'static>(
     now: Timestamp,
 ) -> Result<Pass, PassError> {
     let mut done = Pass::default();
-    let listing = replay(pool, list, now, &mut done).await;
+    let listing = match replay(pool, list, now, &mut done).await {
+        Ok(shas) => sweep(pool, &shas, now).await.map(|revived| done.revived = revived),
+        Err(PassError::List { error, .. }) => match sweep(pool, &[], now).await {
+            Ok(revived) => Err(PassError::List { error, revived }),
+            Err(base) => Err(base),
+        },
+        Err(error) => Err(error),
+    };
     for sha in erasure::due_blobs(pool).await? {
         match erasure::clean_blob(pool, sha, async |sha| remove(blobs, sha).await.map_err(PassError::from)).await {
             Ok(()) => done.cleaned += 1,
@@ -232,8 +271,13 @@ pub async fn pass<B: BlobStore + Clone + Send + 'static>(
 }
 
 /// Copie dans la liste ce qui n'y est pas, puis la rejoue : contacts d'abord, dans l'ordre de la liste (l'empreinte du
-/// message d'un contact pas encore effacé est refusée), puis empreintes et bruts qui les portent.
-async fn replay(pool: &sqlx::PgPool, list: &ErasureList, now: Timestamp, done: &mut Pass) -> Result<(), PassError> {
+/// message d'un contact pas encore effacé est refusée), puis empreintes. Rend les empreintes de la liste.
+async fn replay(
+    pool: &sqlx::PgPool,
+    list: &ErasureList,
+    now: Timestamp,
+    done: &mut Pass,
+) -> Result<Vec<RawSha256>, PassError> {
     let contacts = erasure::unlisted(pool).await?;
     let raws = erasure::unlisted_raws(pool).await?;
     let entries: Vec<ListEntry> =
@@ -287,12 +331,17 @@ async fn replay(pool: &sqlx::PgPool, list: &ErasureList, now: Timestamp, done: &
     // Celles qu'un effacement rejoué vient d'inscrire sont déjà dans la liste : ne pas les y recopier.
     erasure::mark_raws_listed(pool, &shas, now).await?;
     done.replayed += erasure::restore_raws(pool, &shas, now).await?;
+    Ok(shas)
+}
+
+/// Purge les bruts dont l'empreinte est effacée et rend le nombre de messages revenus (`shas` : empreintes de la liste).
+async fn sweep(pool: &sqlx::PgPool, shas: &[RawSha256], now: Timestamp) -> Result<u32, PassError> {
     erasure::sweep_raws(pool, now).await?;
-    done.revived = erasure::revived(pool, &shas).await?;
-    if done.revived > 0 {
-        tracing::error!(messages = done.revived, "email d'une personne effacée revenu dans une demande : à effacer");
+    let revived = erasure::revived(pool, shas).await?;
+    if revived > 0 {
+        tracing::error!(messages = revived, "email d'une personne effacée revenu dans une demande : à effacer");
     }
-    Ok(())
+    Ok(revived)
 }
 
 async fn remove<B: BlobStore + Clone + Send + 'static>(blobs: &B, sha: RawSha256) -> Result<(), BlobError> {
