@@ -26,6 +26,7 @@
 <symbol id="khatim" viewBox="0 0 16 16"><path d="M3 3h10v10H3z M8 .93L15.07 8 8 15.07.93 8z"/></symbol>
 <symbol id="view-mentions" viewBox="0 0 16 16"><path d="M10.5 8a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z M10.5 8v1.2a1.8 1.8 0 003.5 0V8a6 6 0 10-2.4 4.8"/></symbol>
 <symbol id="team" viewBox="0 0 16 16"><path d="M6 7.5a2.3 2.3 0 100-4.600 2.300 2.300 0 000 4.600z M1.500 13c.5-2.200 2.300-3.200 4.500-3.200s4 1 4.500 3.200 M10.500 3.200a2.300 2.300 0 010 4.200 M12 10c1.300.4 2.200 1.400 2.500 3"/></symbol>
+<symbol id="chart" viewBox="0 0 16 16"><path d="M2 13.500h12 M4.500 11V8 M8 11V3 M11.500 11V6"/></symbol>
 <symbol id="settings" viewBox="0 0 16 16"><path d="M2 4.500h7M12.500 4.500H14M2 11.500h1.500M7 11.500h7 M10.700 6.200a1.700 1.700 0 100-3.400 1.700 1.700 0 000 3.400z M5.300 13.200a1.700 1.700 0 100-3.400 1.700 1.700 0 000 3.400z"/></symbol>
 <symbol id="filter" viewBox="0 0 16 16"><path d="M2 4h12M4.500 8h7M6.500 12h3"/></symbol>
 <symbol id="command" viewBox="0 0 16 16"><path d="M2 3h12v10H2z M4.500 6l2 2-2 2 M8 10.500h3.500"/></symbol>
