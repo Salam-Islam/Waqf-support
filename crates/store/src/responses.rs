@@ -1,6 +1,7 @@
 //! Bibliothèque de réponses (P1-T12b, BOT §5, contrat de PLAN P1-T12) : une réponse a un identifiant stable et des
 //! révisions immuables par langue ; une traduction note la révision du français qu'elle traduit. Une réponse publique
-//! ne se crée et ne se modifie qu'avec `CanEditSharedResponses` ; une réponse réservée aux agents, aussi par son responsable.
+//! ne se crée et ne se modifie qu'avec `CanEditSharedResponses` ; une réponse réservée aux agents (non officielle), par son
+//! responsable ou un administrateur seulement.
 //! Chaque écriture est auditée dans la même transaction. Avant P5, la dernière révision sert tout de suite. Une
 //! réponse archivée ne change plus, sauf pour être restaurée.
 
@@ -8,7 +9,8 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError,
 use domain::authz::{CanEditSharedResponses, CanReply};
 use domain::response::{LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::response_actions::{MacroActions, MacroAssign};
-use domain::response_passage::{self, PassageRow};
+use domain::response_passage::{self, PassageRow, Rewritten};
+use domain::source::{Source, SourceId};
 use domain::{AgentId, ConversationNumber, IdError, Locale, ResponseId, Timestamp, limits};
 use sqlx::{Connection, PgConnection};
 
@@ -29,11 +31,11 @@ impl Editor<'_> {
             Self::Agent(cap) => cap.agent(),
         }
     }
-    /// Une réponse publique ou une procédure officielle demande un rédacteur ; une réponse réservée aux agents, un
-    /// rédacteur ou son responsable.
+    /// Une réponse publique ou une procédure officielle demande un rédacteur ; une réponse réservée aux agents, son
+    /// responsable ou un administrateur : D5 et D10 ne suffisent pas pour celle d'un collègue.
     pub fn may_edit(self, scope: ResponseScope, official: bool, owner: AgentId) -> bool {
         match self {
-            Self::Kb(_) => true,
+            Self::Kb(cap) => cap.administers() || official || scope == ResponseScope::Public || cap.agent() == owner,
             Self::Agent(cap) => scope == ResponseScope::Agents && !official && cap.agent() == owner,
         }
     }
@@ -217,6 +219,23 @@ impl Response {
             (0..passages.len()).map(|i| sources.get(i).cloned().unwrap_or_default()).collect()
         };
         PassageSources { common: align(&common, &sources), email: align(&email, &sources_email) }
+    }
+
+    /// Sources à enregistrer quand la traduction `lang` est réécrite d'un bloc (ADR 0022 point 5) : tant qu'elle est à
+    /// revoir et qu'un passage reste tel quel, ce passage garde la sienne et reste à revoir. `None` : le texte entier
+    /// traduit l'original en vigueur (langue nouvelle, déjà à jour ou réécrite en entier ; original).
+    pub fn carried_sources(&self, lang: Locale, written: &Translation) -> Option<PassageSources> {
+        let current = self.revisions.iter().find(|r| r.lang == lang).filter(|r| self.late(r))?;
+        let (original, original_email) = self.original().map(|r| split_both(&r.translation))?;
+        let (old, old_email) = split_both(&current.translation);
+        let sources = self.passage_sources(current);
+        let (new, new_email) = split_both(written);
+        let carry = |original: &[String], passages, sources, new: &[String]| {
+            response_passage::carried(original, &Rewritten { passages, sources }, new)
+        };
+        let (common, kept) = carry(&original, old, sources.common, &new);
+        let (email, kept_email) = carry(&original_email, old_email, sources.email, &new_email);
+        (kept || kept_email).then_some(PassageSources { common, email })
     }
 
     /// Passages d'une traduction face à l'original en vigueur, texte commun puis texte d'email ; `None` pour
@@ -443,6 +462,13 @@ pub struct LateTranslation {
     pub since: Option<Timestamp>,
 }
 
+/// Texte commun d'une traduction en retard sur `wanted`, les passages du texte commun de l'original en vigueur (règle de
+/// `late_against`, sans le texte d'email).
+fn common_late(wanted: Option<&[String]>, revision: &Revision) -> bool {
+    let passages = split_both(&revision.translation).0.len();
+    sources_of(revision).zip(wanted).is_none_or(|((common, _), wanted)| common != wanted || passages != wanted.len())
+}
+
 /// Traductions des réponses `ids`, dans les langues `served`, dont le texte commun ne traduit plus l'original en
 /// vigueur (règle de `late_against`, sans le texte d'email, que le bot ne montre pas), triées par réponse et langue.
 pub(crate) async fn late_common(
@@ -462,9 +488,7 @@ pub(crate) async fn late_common(
         let own = || revisions.iter().filter(|(r, _)| r == id).map(|(_, r)| r);
         let wanted = own().find(|r| r.lang == origin).map(|r| split_both(&r.translation).0);
         for revision in own().filter(|r| r.lang != origin && served.contains(&r.lang)) {
-            let passages = split_both(&revision.translation).0.len();
-            let sources_common = sources_of(revision).map(|(common, _)| common);
-            if sources_common.zip(wanted.as_ref()).is_none_or(|(s, w)| s != *w || passages != w.len()) {
+            if common_late(wanted.as_deref(), revision) {
                 of.push(id.clone());
                 langs.push(revision.lang.as_str().to_owned());
                 sources.push(origin.as_str().to_owned());
@@ -493,6 +517,40 @@ pub(crate) async fn late_common(
             })
         })
         .collect()
+}
+
+/// Texte commun à donner comme source de l'IA pour chaque réponse de `ids`, dans leur ordre : dans la langue `lang`,
+/// sinon en anglais, sinon l'original (F-MACRO-3) ; jamais une traduction en retard sur l'original. Sans titre dans
+/// cette langue, celui de la réponse.
+pub(crate) async fn current_common(
+    tx: &mut PgConnection,
+    ids: &[String],
+    lang: Locale,
+) -> Result<Vec<Source>, ResponsesError> {
+    let metas: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT id::text, title, source_lang FROM responses WHERE id = ANY($1::uuid[])")
+            .bind(ids)
+            .fetch_all(&mut *tx)
+            .await?;
+    let revisions = latest(tx, ids).await?;
+    let english = Locale::parse("en").map_err(|_| ResponsesError::Corrupt)?;
+    let mut sources = Vec::new();
+    for id in ids {
+        let (_, title, origin) = metas.iter().find(|(of, ..)| of == id).ok_or(ResponsesError::Corrupt)?;
+        let origin = Locale::parse(origin).map_err(|_| ResponsesError::Corrupt)?;
+        let own = |lang: Locale| revisions.iter().find(|(of, r)| of == id && r.lang == lang).map(|(_, r)| r);
+        let original = own(origin).ok_or(ResponsesError::Corrupt)?;
+        let wanted = split_both(&original.translation).0;
+        let up_to_date = |r: &&Revision| r.lang == origin || !common_late(Some(&wanted), r);
+        let chosen = [lang, english].into_iter().find_map(|l| own(l).filter(up_to_date)).unwrap_or(original);
+        sources.push(Source {
+            id: SourceId::Response(ResponseId::parse(id)?),
+            lang: chosen.lang,
+            title: chosen.title.clone().map_or_else(|| stored_title(title), Ok)?,
+            text: chosen.translation.common().clone(),
+        });
+    }
+    Ok(sources)
 }
 
 /// Titre relu tel quel : une forme que `ResponseTitle::parse` corrigerait (espaces de bord) est une ligne abîmée.

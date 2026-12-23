@@ -270,7 +270,7 @@ async fn ac_p5_t14_notice_reader_rechecked() -> R {
     .await?;
     // Une annonce rendue (boîte injoignable) ne compte pas de tentative et attend le délai donné.
     let first = notices::claim(&pool, &cap(), at(NOW + 1)?).await?.ok_or("rien")?;
-    assert!(notices::release(&pool, &cap(), &first, "network", Duration::from_secs(60), at(NOW + 1)?).await?);
+    assert!(notices::release(&pool, &cap(), &first, "network", Duration::from_secs(60), None, at(NOW + 1)?).await?);
     let claimed = drain(&pool, NOW + 2).await?;
     assert_eq!(claimed.len(), 1);
     let again = notices::claim(&pool, &cap(), at(NOW + 61_000_001)?).await?.ok_or("rien")?;

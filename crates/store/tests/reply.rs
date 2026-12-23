@@ -408,8 +408,8 @@ async fn queued_reply(pool: &PgPool) -> TestResult<(ConversationId, MessageId)> 
     Ok((id, message))
 }
 
-/// P1-T22f : une demande a une réponse dès qu'une réponse publique existe, même en échec ; annulée, elle ne compte pas ; une
-/// note interne non plus.
+/// P1-T22f : une demande a une réponse si une réponse publique est partie, en file, ou au résultat inconnu (peut-être
+/// arrivée). Un échec définitif, une réponse retenue (marche parallèle) ou annulée, une note interne ne comptent pas.
 #[tokio::test]
 async fn ac_p1_t22_answered_means_a_public_reply() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -423,7 +423,8 @@ async fn ac_p1_t22_answered_means_a_public_reply() -> TestResult {
     assert!(!store::reply::answered(&pool, ConversationId::parse(&other)?).await?, "la réponse d'une autre demande");
     for (kind, delivery, expected) in [
         ("public_reply", "queued", true),
-        ("public_reply", "failed", true),
+        ("public_reply", "sent", true),
+        ("public_reply", "failed", false),
         ("public_reply", "cancelled", false),
         ("internal_note", "none", false),
     ] {
@@ -438,6 +439,17 @@ async fn ac_p1_t22_answered_means_a_public_reply() -> TestResult {
         .await?;
         assert_eq!(store::reply::answered(&pool, id).await?, expected, "{kind} {delivery}");
     }
+    // Échec au résultat inconnu : le courriel est peut-être arrivé (EMAIL §4.4), la réponse compte.
+    sqlx::query("UPDATE messages SET kind = 'public_reply', delivery = 'failed' WHERE author_agent_id IS NOT NULL")
+        .execute(&pool)
+        .await?;
+    sqlx::query("UPDATE outbox SET dead_at = 'epoch', send_error = 'unknown_result' WHERE kind = 'send_email'")
+        .execute(&pool)
+        .await?;
+    assert!(store::reply::answered(&pool, id).await?, "public_reply failed, résultat inconnu");
+    // En dernier : la base interdit à une réponse retenue de changer d'état.
+    sqlx::query("UPDATE messages SET delivery = 'held' WHERE author_agent_id IS NOT NULL").execute(&pool).await?;
+    assert!(!store::reply::answered(&pool, id).await?, "public_reply held");
     Ok(())
 }
 
@@ -1662,6 +1674,12 @@ async fn ac_p1_t9c_replies_wait_while_a_refused_password_is_retried() -> TestRes
     let hour = Some(std::time::Duration::from_hours(1));
     send::finish_failed(&app, testkit::send_worker_capability(), &refused, "smtp_transient:535", hour, at_us(T0)?)
         .await?;
+    // Ce refus vaut pour sa boîte seulement ; la ligne qui vient d'essayer ne se compte pas elle-même.
+    let (ours, soon) = ("support@example.org", at_us(T0 + SECOND)?);
+    let held = send::Refusal { address: ours.to_owned(), tries: 1, waiting: true };
+    assert_eq!(send::refusal(&app, ours, None, soon).await?, Some(held));
+    assert_eq!(send::refusal(&app, "autre@example.org", None, soon).await?, None);
+    assert_eq!(send::refusal(&app, ours, Some(&refused.outbox_id), soon).await?, None);
     sqlx::raw_sql(
         "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
            SELECT conversation_id, 'public_reply', author_agent_id, 'Suite', 'queued' FROM messages

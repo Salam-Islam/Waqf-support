@@ -13,11 +13,12 @@ use domain::ports::BlobStore;
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::{AgentId, ContactId, ConversationPrefix, Role, Timestamp, limits};
 use jobs::erasure::ErasureList;
-use jobs::processing::process_batch;
+use jobs::processing::{Settings, process_batch};
 use jobs::reception::ingest_once;
 use mail::MemorySource;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use store::ack::AutoAcks;
 use store::blobs::{FsBlobStore, sha256};
 use store::erasure::{ErasureReauth, ListKey};
 use store::mailboxes::MailboxConfig;
@@ -101,7 +102,9 @@ impl Fixture {
         source.deliver(MailFolder::Inbox, RAW.as_bytes().to_vec())?;
         ingest_once(&mut source, &self.blobs, &self.app, self.config.id, MailFolder::Inbox).await?;
         let (mailboxes, prefix) = (std::slice::from_ref(&self.config), ConversationPrefix::parse("WS")?);
-        process_batch(&self.app, &self.blobs, mailboxes, &prefix, None, now()?, || false).await?;
+        let flood = jobs::ack::FloodAlert::default();
+        let settings = Settings { prefix: &prefix, keys: None, acks: AutoAcks::Off, flood: &flood };
+        process_batch(&self.app, &self.blobs, mailboxes, settings, now()?, || false).await?;
         Ok(())
     }
 

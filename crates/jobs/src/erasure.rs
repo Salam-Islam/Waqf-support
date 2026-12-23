@@ -10,7 +10,10 @@
 //!    file, email pas encore traité) est sauté et repris au passage suivant ; refusé `ERASURE_BUSY_ALERT_PASSES` passages
 //!    de suite, il lève une alerte. Un échec durable sur un contact est sauté avec une alerte, sans arrêter le reste.
 //!    Puis les empreintes de bruts : remises en base, et tout brut enregistré qui en porte une est purgé.
-//! 3. **Stockage** : les contenus mis de côté par l'effacement (bruts purgés, pièces jointes et copies) sont supprimés
+//! 3. **Fiches liées** : les fiches « ombres » notées par un effacement (`store::erasure::followups`) sont effacées à la suite,
+//!    au plus `ERASURE_FOLLOWUPS_MAX` par passage, avec la ligne d'audit `contact.erasure.followup` ; une fiche refusée ou en
+//!    échec passe derrière les autres. La liste hors base n'y sert pas : inutilisable, elle ne les retient pas.
+//! 4. **Stockage** : les contenus mis de côté par l'effacement (bruts purgés, pièces jointes et copies) sont supprimés
 //!    s'ils ne servent plus à rien.
 //!
 //! La relève et le traitement attendent le premier passage (`Verdict::wait`) : sinon une base restaurée relirait et
@@ -85,14 +88,18 @@ impl Verdict {
         self.revived.load(Ordering::Relaxed)
     }
 
-    /// Attend le premier passage ; `false` si l'arrêt est demandé avant.
+    /// Attend le premier passage ; `false` si l'arrêt est demandé avant. Écrit sans négation : une pause qui rend la main
+    /// tout de suite (arrêt demandé) termine toujours l'attente, elle ne la relance jamais.
     pub async fn wait<P: Pause>(&self, pause: &mut P) -> bool {
-        while !self.settled.load(Ordering::Relaxed) {
-            if !pause.pause(limits::ERASURE_GATE_POLL_INTERVAL).await {
-                return false;
+        loop {
+            if self.settled.load(Ordering::Relaxed) {
+                return true;
             }
+            if pause.pause(limits::ERASURE_GATE_POLL_INTERVAL).await {
+                continue;
+            }
+            return false;
         }
-        true
     }
 }
 
@@ -215,14 +222,15 @@ impl ErasureList {
     }
 }
 
-/// Ce qu'un passage a fait : lignes copiées dans la liste, contacts effacés de nouveau et empreintes remises en base,
-/// contacts à rejouer refusés pour l'instant (réponse en file, email en cours, autre fiche liée, conflit de verrou) ou
+/// Ce qu'un passage a fait : lignes copiées dans la liste, contacts effacés de nouveau et empreintes remises en base, fiches
+/// liées effacées à la suite, contacts refusés pour l'instant (réponse en file, email en cours, autre fiche liée, conflit de verrou) ou
 /// en échec durable, contenus vérifiés ; et ce qui demande quelqu'un : lignes de la liste ignorées, entrées refusées par
 /// une liste pleine, messages en service venus d'un brut effacé.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Pass {
     pub listed: usize,
     pub replayed: usize,
+    pub followed: usize,
     pub busy: usize,
     pub failed: usize,
     pub cleaned: usize,
@@ -257,6 +265,7 @@ pub async fn pass<B: BlobStore + Clone + Send + 'static>(
         },
         Err(error) => Err(error),
     };
+    follow(pool, now, &mut done).await?;
     for sha in erasure::due_blobs(pool).await? {
         match erasure::clean_blob(pool, sha, async |sha| remove(blobs, sha).await.map_err(PassError::from)).await {
             Ok(()) => done.cleaned += 1,
@@ -320,7 +329,7 @@ async fn replay(
                 done.replayed += 1;
             }
             // Sauté : les suivants passent (pas de famine), repris au passage suivant.
-            Err(ErasureError::Busy | ErasureError::Linked(_) | ErasureError::Unfinished) => done.busy += 1,
+            Err(ErasureError::Busy | ErasureError::Linked(_)) => done.busy += 1,
             // Échec durable (base, audit) : ce contact est sauté avec une alerte, les suivants et le nettoyage passent.
             Err(error) => {
                 done.failed += 1;
@@ -332,6 +341,31 @@ async fn replay(
     erasure::mark_raws_listed(pool, &shas, now).await?;
     done.replayed += erasure::restore_raws(pool, &shas, now).await?;
     Ok(shas)
+}
+
+/// Efface à la suite les fiches notées par un effacement (`followups`). Une base qui s'arrête arrête le passage ; toute autre
+/// erreur fait passer la fiche derrière les autres, avec une seule alerte pour toutes.
+async fn follow(pool: &sqlx::PgPool, now: Timestamp, done: &mut Pass) -> Result<(), PassError> {
+    let mut failed = 0_usize;
+    for contact in erasure::followups(pool).await? {
+        let mut conn = pool.acquire().await.map_err(RepoError::from)?;
+        match erasure::erase_followup(&mut conn, &CanErasePerson::for_erasure_replay(), contact, now).await {
+            Ok(_) => {
+                done.followed += 1;
+                continue;
+            }
+            Err(ErasureError::Store(error)) if outage(&error) => return Err(error.into()),
+            Err(ErasureError::Busy) => done.busy += 1,
+            Err(_) => failed += 1,
+        }
+        drop(conn);
+        erasure::postpone(pool, contact, now).await?;
+    }
+    if failed > 0 {
+        done.failed += failed;
+        tracing::error!(contacts = failed, "fiches liées à un effacé en échec, nouvel essai au prochain passage");
+    }
+    Ok(())
 }
 
 /// Purge les bruts dont l'empreinte est effacée et rend le nombre de messages revenus (`shas` : empreintes de la liste).
@@ -376,7 +410,7 @@ pub async fn run<B, C, P>(
                         "effacement à rejouer bloqué : réponse en file, email en cours, autre fiche liée ou conflit de verrou"
                     );
                 }
-                let items = pass_log::count(done.listed.saturating_add(done.replayed).saturating_add(done.cleaned));
+                let items = pass_log::count(done.listed + done.replayed + done.followed + done.cleaned);
                 // Un contact en échec durable, une ligne ignorée ou une liste pleine se voient aussi sur la ligne « passage ».
                 if done.sound() { timed.done(items) } else { timed.failed(items) }
             }

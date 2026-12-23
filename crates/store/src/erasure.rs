@@ -7,7 +7,7 @@
 //! base (`unlisted`, `mark_listed`), rejoue cette liste après une restauration (`not_erased`, puis `erase` avec la
 //! capacité de rejeu) et supprime du stockage les contenus qui ne servent plus (`due_blobs`, `clean_blob`).
 
-use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::{CanErasePerson, Eraser};
 use domain::ports::RawSha256;
 use domain::{ContactId, Timestamp, limits};
@@ -31,14 +31,10 @@ pub enum ErasureError {
     /// D3 « clé » : la ré-authentification pour ce geste manque, a servi, a expiré ou ne correspond pas. Rien n'a changé.
     #[error("ré-authentification requise")]
     Reauth,
-    /// Une autre fiche porte une adresse de ce contact, sans qu'on sache si c'est la même personne (adresse vérifiée, ou
-    /// messages sous d'autres adresses) : ce contact n'est pas effacé. L'administrateur l'efface à part si c'est la même.
+    /// Une autre fiche annonce une adresse de ce contact, sans qu'on sache si c'est la même personne (elle a aussi une
+    /// adresse vérifiée, ou des messages sous d'autres adresses) : ce contact n'est pas effacé. L'administrateur l'efface à part si c'est la même.
     #[error("autres fiches liées à ce contact")]
     Linked(Vec<ContactId>),
-    /// Trop de fiches « ombres » pour un seul appel (`ERASURE_ROUNDS_MAX`) : une partie est effacée, pas ce contact ;
-    /// recommencer.
-    #[error("effacement à poursuivre : trop de fiches liées")]
-    Unfinished,
     #[error(transparent)]
     Store(#[from] RepoError),
     #[error(transparent)]
@@ -60,8 +56,17 @@ impl From<sqlx::Error> for ErasureError {
 /// Issue d'un effacement : fait maintenant, ou déjà fait avant (rien n'a changé, aucune ligne d'audit).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Erased {
-    Now,
+    Now(Links),
     Already,
+}
+
+/// Les autres fiches que l'effacement a trouvées : des nombres seulement, pour l'écran et l'audit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Links {
+    /// Fiches « ombres » notées, que la tâche `effacement` efface à la suite.
+    pub following: usize,
+    /// Fiches laissées intactes : elles portent une adresse que ce contact annonçait sans l'avoir prouvée.
+    pub kept: usize,
 }
 
 /// Preuve de la ré-authentification récente d'un agent (session complète et jeton pour `ReauthPurpose::ErasePerson`),
@@ -72,10 +77,10 @@ pub struct ErasureReauth<'a> {
     pub token: &'a ReauthTokenHash,
 }
 
-/// Efface le contact et ses fiches « ombres » (`linked_contacts`, 0094) : ré-authentification consommée (agent), toute la
-/// liste, le registre et une ligne d'audit par fiche, dans une transaction, ou rien. Au-delà de
-/// `ERASURE_SHADOWS_PER_TX` ombres, des transactions de plus effacent d'abord les premières ; le contact, qui porte les
-/// liens, part dans la dernière. Le rejeu de la liste (`Eraser::Replay`) n'a pas de session : `reauth` n'y sert pas.
+/// Efface le contact : ré-authentification consommée (agent), toute la liste, le registre et la ligne d'audit, dans une
+/// transaction, ou rien. Ses fiches « ombres » (`linked_contacts`, 0094) sont notées dans la même transaction et effacées à
+/// la suite par la tâche `effacement`, sans autre ré-authentification : leur nombre dépend de qui envoie. Le rejeu de la
+/// liste (`Eraser::Replay`) n'a pas de session : `reauth` n'y sert pas.
 pub async fn erase(
     conn: &mut PgConnection,
     cap: &CanErasePerson,
@@ -83,45 +88,93 @@ pub async fn erase(
     contact: ContactId,
     now: Timestamp,
 ) -> Result<Erased, ErasureError> {
-    for round in 0..limits::ERASURE_ROUNDS_MAX {
-        let mut tx = conn.begin().await?;
-        if let (Eraser::Agent(agent), 0) = (cap.by(), round) {
+    let mut tx = conn.begin().await?;
+    let by = match cap.by() {
+        Eraser::Agent(agent) => {
             let Some(reauth) = reauth else { return Err(ErasureError::Reauth) };
-            if !sessions::consume_reauth(&mut tx, reauth.session, agent, reauth.token, now).await? {
+            if !sessions::consume_reauth_only(&mut tx, reauth.session, agent, reauth.token, now).await? {
                 return Err(ErasureError::Reauth);
             }
+            (AuditActor::Agent(agent), "contact.erased")
         }
-        let mut batch: Vec<ContactId> = linked(&mut tx, contact).await?.into_iter().map(|(id, _)| id).collect();
-        batch.truncate(limits::ERASURE_SHADOWS_PER_TX);
-        batch.push(contact);
-        lock_contacts(&mut tx, &batch).await?;
-        // Relus sous verrou : une fiche a pu recevoir une adresse vérifiée, une ombre de plus arriver.
-        let links = linked(&mut tx, contact).await?;
-        let others: Vec<ContactId> = links.iter().filter(|(_, shadow)| !shadow).map(|(id, _)| *id).collect();
-        if !others.is_empty() {
-            return Err(ErasureError::Linked(others));
-        }
-        if round == 0 && matches!(cap.by(), Eraser::Agent(_)) && mail_waiting(&mut tx).await? {
-            return Err(ErasureError::Busy);
-        }
-        let last = links.iter().all(|(id, _)| batch.contains(id));
-        batch.retain(|id| if *id == contact { last } else { links.iter().any(|(linked, _)| linked == id) });
-        batch.sort();
-        let mut erased = Erased::Already;
-        for id in batch {
-            if erase_one(&mut tx, cap, id, now).await? && id == contact {
-                erased = Erased::Now;
-            }
-        }
-        if last && erased == Erased::Already {
-            return Ok(Erased::Already);
-        }
-        tx.commit().await?;
-        if last {
-            return Ok(erased);
-        }
+        Eraser::Replay => (AuditActor::System, "contact.erasure.replayed"),
+    };
+    lock_contact(&mut tx, contact).await?;
+    // La file avant les liens : un email validé entre les deux lectures a déjà sa fiche, lue juste après.
+    if matches!(cap.by(), Eraser::Agent(_)) && mail_waiting(&mut tx).await? {
+        return Err(ErasureError::Busy);
     }
-    Err(ErasureError::Unfinished)
+    let linked = linked(&mut tx, contact).await?;
+    let others: Vec<ContactId> = linked.iter().filter(|(_, shadow)| !shadow).map(|(id, _)| *id).collect();
+    if !others.is_empty() {
+        return Err(ErasureError::Linked(others));
+    }
+    let shadows: Vec<ContactId> = linked.into_iter().map(|(id, _)| id).collect();
+    let links = Links { following: shadows.len(), kept: kept(&mut tx, contact).await? };
+    sqlx::query(
+        "INSERT INTO erasure_followups (contact_id, queued_at)
+         SELECT s, 'epoch'::timestamptz + $2 * interval '1 microsecond' FROM unnest($1::uuid[]) AS s
+         ON CONFLICT (contact_id) DO NOTHING",
+    )
+    .bind(texts(&shadows))
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
+    if !erase_one(&mut tx, by, contact, links, now).await? {
+        return Ok(Erased::Already);
+    }
+    tx.commit().await?;
+    Ok(Erased::Now(links))
+}
+
+/// Fiches « ombres » à effacer à la suite, la plus ancienne d'abord, au plus `ERASURE_FOLLOWUPS_MAX`.
+pub async fn followups(pool: &PgPool) -> Result<Vec<ContactId>, RepoError> {
+    let ids: Vec<String> =
+        sqlx::query_scalar("SELECT contact_id::text FROM erasure_followups ORDER BY queued_at, contact_id LIMIT $1")
+            .bind(i64::from(limits::ERASURE_FOLLOWUPS_MAX))
+            .fetch_all(pool)
+            .await?;
+    contact_ids(ids)
+}
+
+/// Efface une fiche de `followups`, avec la capacité de la tâche `effacement` seulement (un agent passe par `erase`). Relue
+/// sous verrou : déjà effacée, ou une adresse vérifiée à elle depuis, elle ne change pas (`Already`) et n'attend plus.
+pub async fn erase_followup(
+    conn: &mut PgConnection,
+    cap: &CanErasePerson,
+    contact: ContactId,
+    now: Timestamp,
+) -> Result<Erased, ErasureError> {
+    if cap.by() != Eraser::Replay {
+        return Err(ErasureError::Reauth);
+    }
+    let mut tx = conn.begin().await?;
+    lock_contact(&mut tx, contact).await?;
+    let proven: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM contact_emails WHERE contact_id = $1::uuid)")
+        .bind(contact.to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+    let by = (AuditActor::System, "contact.erasure.followup");
+    let erased = !proven && erase_one(&mut tx, by, contact, Links::default(), now).await?;
+    sqlx::query("DELETE FROM erasure_followups WHERE contact_id = $1::uuid")
+        .bind(contact.to_string())
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(if erased { Erased::Now(Links::default()) } else { Erased::Already })
+}
+
+/// Une fiche qui résiste passe derrière les autres.
+pub async fn postpone(pool: &PgPool, contact: ContactId, now: Timestamp) -> Result<(), RepoError> {
+    sqlx::query(
+        "UPDATE erasure_followups SET queued_at = 'epoch'::timestamptz + $2 * interval '1 microsecond'
+         WHERE contact_id = $1::uuid",
+    )
+    .bind(contact.to_string())
+    .bind(now.as_unix_micros())
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Un email attend son traitement dans une boîte activée, quelle qu'elle soit : il est peut-être de la personne, et
@@ -144,13 +197,28 @@ async fn linked(tx: &mut PgConnection, contact: ContactId) -> Result<Vec<(Contac
     rows.into_iter().map(parse).collect()
 }
 
-/// Verrouille ces fiches dans l'ordre de `erase_contact` : leurs demandes, puis elles.
-async fn lock_contacts(tx: &mut PgConnection, ids: &[ContactId]) -> Result<(), ErasureError> {
+/// Combien d'autres fiches portent une adresse que ce contact annonce sans l'avoir prouvée (écartées par `linked_contacts`).
+async fn kept(tx: &mut PgConnection, contact: ContactId) -> Result<usize, ErasureError> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT o.contact_id) FROM contact_emails o JOIN (
+           SELECT unverified_email AS address FROM contacts WHERE id = $1::uuid
+           UNION SELECT e.from_address FROM messages m JOIN email_meta e ON e.message_id_pk = m.id
+                  WHERE m.author_contact_id = $1::uuid) AS a ON a.address = o.email
+          WHERE o.contact_id <> $1::uuid",
+    )
+    .bind(contact.to_string())
+    .fetch_one(tx)
+    .await?;
+    Ok(usize::try_from(count).map_err(|_| RepoError::Corrupt)?)
+}
+
+/// Verrouille une fiche dans l'ordre de `erase_contact` : ses demandes, puis elle.
+async fn lock_contact(tx: &mut PgConnection, contact: ContactId) -> Result<(), ErasureError> {
     for lock in [
-        "SELECT 1 FROM conversations WHERE contact_id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
-        "SELECT 1 FROM contacts WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+        "SELECT 1 FROM conversations WHERE contact_id = $1::uuid ORDER BY id FOR UPDATE",
+        "SELECT 1 FROM contacts WHERE id = $1::uuid FOR UPDATE",
     ] {
-        sqlx::query(lock).bind(texts(ids)).execute(&mut *tx).await?;
+        sqlx::query(lock).bind(contact.to_string()).execute(&mut *tx).await?;
     }
     Ok(())
 }
@@ -158,19 +226,30 @@ async fn lock_contacts(tx: &mut PgConnection, ids: &[ContactId]) -> Result<(), E
 /// Une fiche et sa ligne d'audit ; faux si elle était déjà effacée.
 async fn erase_one(
     tx: &mut PgConnection,
-    cap: &CanErasePerson,
+    (actor, action): (AuditActor, &'static str),
     id: ContactId,
+    links: Links,
     now: Timestamp,
 ) -> Result<bool, ErasureError> {
     // L'adresse annoncée d'une fiche qui n'en a aucune vaut adresse non vérifiée : `erase_contact` purge alors aussi les
-    // bruts refusés ou en double de cette adresse (aucune fiche vérifiée ne la porte : `linked_contacts` l'aurait nommée,
-    // ou c'est le contact effacé dans la même transaction).
+    // bruts refusés ou en double de cette adresse, sauf si elle est à une autre fiche (`ON CONFLICT` de `erase_contact`).
     sqlx::query(
         "UPDATE contacts c SET unverified_email = e.from_address FROM messages m JOIN email_meta e ON e.message_id_pk = m.id
          WHERE c.id = $1::uuid AND c.erased_at IS NULL AND c.unverified_email IS NULL AND m.author_contact_id = c.id
            AND e.from_address::text LIKE '%@%' AND NOT EXISTS (SELECT 1 FROM contact_emails o WHERE o.contact_id = c.id)",
     )
     .bind(id.to_string())
+    .execute(&mut *tx)
+    .await?;
+    // Un accusé de réception encore en file (P1-T16a) est annulé : il ne doit pas faire attendre l'effacement.
+    sqlx::query(
+        "UPDATE outbox o SET cancelled_at = 'epoch'::timestamptz + $2::bigint * interval '1 microsecond'
+         FROM messages m JOIN conversations c ON c.id = m.conversation_id
+         WHERE m.id = o.message_id AND (c.contact_id = $1::uuid OR m.author_contact_id = $1::uuid) AND o.kind = 'ack_email'
+           AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL",
+    )
+    .bind(id.to_string())
+    .bind(now.as_unix_micros())
     .execute(&mut *tx)
     .await?;
     let done: bool =
@@ -182,16 +261,20 @@ async fn erase_one(
     if !done {
         return Ok(false);
     }
-    let (actor, action) = match cap.by() {
-        Eraser::Agent(agent) => (AuditActor::Agent(agent), "contact.erased"),
-        Eraser::Replay => (AuditActor::System, "contact.erasure.replayed"),
-    };
+    let mut details = AuditDetails::new();
+    for (key, count) in [("linked", links.following), ("kept", links.kept)] {
+        if count > 0 {
+            let key = AuditCode::from_static(key).map_err(|_| RepoError::Corrupt)?;
+            let count = i64::try_from(count).map_err(|_| RepoError::Corrupt)?;
+            details.insert(key, AuditValue::Int(count)).map_err(|_| RepoError::Corrupt)?;
+        }
+    }
     let entry = AuditEntry {
         actor,
         action: AuditCode::from_static(action).map_err(|_| RepoError::Corrupt)?,
         target: Some(AuditTarget::new("contact", id.as_uuid()).map_err(|_| RepoError::Corrupt)?),
         ip_hash: None,
-        details: AuditDetails::new(),
+        details,
     };
     audit::append(tx, &entry).await?;
     Ok(true)

@@ -1,0 +1,49 @@
+# Fuzzing de nuit (P2-T3, TESTING, chapitre 7) : 10 min par cible, sur main. Jamais lancé par une PR ni par une poussée : la file des
+# runners est le goulot de la CI, et le corpus versionné est déjà rejoué à chaque PR par un test ordinaire.
+# Un seul runner, une cible après l'autre. Lecture seule, aucun secret, aucun cache écrit.
+# Dépôt public : ni artefact ni cache, car n'importe qui pourrait y lire une entrée qui révèle une faille pas encore corrigée.
+# Le journal ne donne que la cible, la graine et l'empreinte ; le cas se retrouve en local.
+name: fuzz
+
+on:
+  schedule:
+    - cron: "43 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INSTALL_ROOT: /home/runner/.tools
+
+jobs:
+  fuzz:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # `just` vient du cache du job check, relu sans être réécrit ; s'il manque, on le compile.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.tools
+          key: tools-v2-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - name: Installer Rust (version datée de fuzz/rust-toolchain.toml), just et cargo-fuzz (versions de tools.toml)
+        run: |
+          rustup toolchain install
+          (cd fuzz && rustup toolchain install)
+          echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
+          PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
+          for tool in just cargo-fuzz; do
+            command -v "$tool" > /dev/null || cargo install --locked "$tool@$(sed -n "s/^$tool = \"\(.*\)\"$/\1/p" tools.toml)"
+          done
+      - name: 10 min par cible (une cible en échec n'arrête pas les suivantes)
+        run: |
+          failed=0
+          for target in email html search reply_token; do
+            just fuzz "$target" 600 || failed=1
+          done
+          exit "$failed"

@@ -13,7 +13,7 @@ use domain::inbox::{
     relative_time,
 };
 use domain::tag::TagSlug;
-use domain::{AgentId, ConversationNumber, ConversationPrefix};
+use domain::{AgentId, ConversationNumber, ConversationPrefix, Version};
 use store::agents::Assignable;
 use store::conversation::RepoError;
 use store::inbox::{self, InboxRow, ListFilter, SlaMark, ViewCounts};
@@ -308,6 +308,8 @@ pub(crate) struct Nav {
     /// « Réglages ». La page liée refait le contrôle.
     pub(crate) tools: Vec<ToolLink>,
     pub(crate) settings: Vec<ToolLink>,
+    /// Identifiant de l'agent : `waqf-compose.js` efface de l'onglet les textes d'un autre compte.
+    pub(crate) agent_id: String,
     pub(crate) agent: String,
     pub(crate) agent_initial: String,
 }
@@ -338,7 +340,8 @@ impl Nav {
         let (tools, settings) = tool_links(principal);
         let agent = neutralize_bidi(agent.unwrap_or_default());
         let agent_initial = agent.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-        Self { rail, views, actions: Vec::new(), here: "", tools, settings, agent, agent_initial }
+        let agent_id = principal.agent().to_string();
+        Self { rail, views, actions: Vec::new(), here: "", tools, settings, agent_id, agent, agent_initial }
     }
 
     /// La page ouverte est dans le menu « Réglages ».
@@ -725,6 +728,12 @@ pub(crate) fn conversation_location(headers: &HeaderMap, number: &str) -> Option
 /// réponse, défilement, panneau ouvert, écouteurs des scripts) ; l'adresse est remplacée, l'historique n'empile rien.
 pub(crate) fn conversation_refresh(headers: &HeaderMap, number: &str) -> Option<HeaderValue> {
     reread(conversation_location(headers, number)?.to_str().ok()?)
+}
+
+/// Accompagne `HX-Location` : les versions autour du geste, trouvée puis laissée. `waqf-htmx.js` ne donne la nouvelle au
+/// brouillon en cours que s'il a été écrit sur la première, et que rien d'autre n'a changé la demande depuis (E17).
+pub(crate) fn around(before: Version, after: Version) -> (&'static str, String) {
+    ("X-Waqf-Version", format!("{} {}", before.get(), after.get()))
 }
 
 /// La même relecture, qui montre le bandeau du geste `done` et mène à la demande `next` (P1-T22f, module `done`).

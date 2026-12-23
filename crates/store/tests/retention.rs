@@ -12,7 +12,7 @@ use domain::{AgentId, ContactId, Role, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::conversation::RepoError;
-use store::erasure::{self, Erased, ErasureError, ErasureReauth};
+use store::erasure::{self, Erased, ErasureError, ErasureReauth, Links};
 use store::retention::{Due, RawCursor, due_raws, due_sent_files, purge_raws, purge_sent_files};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, NADIA, reauthenticate_admin, seed};
@@ -295,7 +295,7 @@ async fn ac_p2_t8b_contact_erased_after_retention() -> TestResult {
     let app = app_pool(&pool).await?;
     purge_raws(&app, ago(90)?, ago(0)?, &mut RawCursor::default()).await?;
     purge_sent_files(&app, ago(365)?, ago(0)?).await?;
-    assert_eq!(erase_nadia(&pool, &app).await??, Erased::Now);
+    assert_eq!(erase_nadia(&pool, &app).await??, Erased::Now(Links::default()));
     let nadia = texts(
         &pool,
         "SELECT concat_ws('|', p.reason, left(encode(i.raw_sha256, 'hex'), 2)) FROM inbound_purges p
@@ -361,7 +361,7 @@ async fn ac_p2_t8b_erasure_and_retention_mark_the_same_raw() -> TestResult {
         TestResult::Ok(())
     });
     freed?;
-    assert_eq!(erased??, Erased::Now);
+    assert_eq!(erased??, Erased::Now(Links::default()));
     assert_eq!(texts(&pool, PURGED).await?, ["101|retention", "102|erasure"]);
     assert_eq!(texts(&pool, ERASED).await?, ["01", "02"]);
 

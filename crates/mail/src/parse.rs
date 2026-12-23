@@ -13,15 +13,18 @@ use domain::parsed::{
 use mail_parser::{AddressList, Message, MessageParser, PartFlags, PartRole, TextList};
 
 /// En-têtes lus pour la classification (P1-T4).
-const CLASSIFICATION_HEADERS: [&str; 8] = [
+const CLASSIFICATION_HEADERS: [&str; 10] = [
     "auto-submitted",
     "precedence",
     "x-autoreply",
     "x-autorespond",
     "list-id",
+    "x-waqf-loop",
+    // Lus seulement pour l'accusé de réception (`domain::ack`).
     "x-spam-flag",
     "x-spam-status",
-    "x-waqf-loop",
+    "return-path",
+    "x-auto-response-suppress",
 ];
 
 /// Type annoncé par l'expéditeur : gardé pour information, jamais utilisé pour décider (P1-T7).

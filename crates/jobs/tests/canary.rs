@@ -145,7 +145,13 @@ async fn ac_p2_t17_probe_sent_then_received_keeps_the_canary_healthy() -> TestRe
     let boxes = store::mailboxes::enabled(&pool).await?;
     let prefix = ConversationPrefix::parse("WS")?;
     let minute = std::time::Duration::from_secs(60);
-    let done = jobs::processing::process_batch(&pool, &blobs, &boxes, &prefix, None, at(minute)?, || false).await?;
+    let settings = jobs::processing::Settings {
+        prefix: &prefix,
+        keys: None,
+        acks: store::ack::AutoAcks::Off,
+        flood: &jobs::ack::FloodAlert::default(),
+    };
+    let done = jobs::processing::process_batch(&pool, &blobs, &boxes, settings, at(minute)?, || false).await?;
     assert_eq!(done.probes, 1, "{done:?}");
     let conversations: i64 = sqlx::query_scalar("SELECT count(*) FROM conversations").fetch_one(&pool).await?;
     assert_eq!(conversations, 0);
@@ -362,5 +368,37 @@ async fn ac_p2_t10_canary_still_probes_a_parallel_mailbox() -> TestResult {
     let open = |_: &MailboxSmtp| Ok(Shared(&fake));
     let sent = pass(&app, open, &mut counting(), &fixed(std::time::Duration::ZERO)?).await?.sent;
     assert_eq!((sent, fake.calls().len()), (1, 1));
+    Ok(())
+}
+
+/// Boîte au mot de passe refusé par une annonce : son prochain essai est dans une heure (`minutes` après `T0`).
+async fn refused_until(pool: &PgPool, minutes: i64) -> TestResult {
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, attempts, send_error, next_attempt_at)
+         VALUES ('notify_agent', 'n:1', '{}', 1, 'smtp_transient:535',
+                 'epoch'::timestamptz + $1 * interval '1 microsecond')",
+    )
+    .bind(T0 + minutes * 60_000_000)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Mot de passe refusé à une réponse ou à une annonce de la même boîte : la sonde n'ajoute pas son essai. Inscrite et pas
+/// partie, elle compte comme perdue : le canari alerte quand même.
+#[tokio::test]
+async fn ac_p2_t17_probe_waits_for_a_refused_password() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let app = app_pool(&pool).await?;
+    refused_until(&pool, 60).await?;
+    let fake = Fake::new(Vec::new());
+    let open = |_: &MailboxSmtp| Ok(Shared(&fake));
+    let mut tokens = counting();
+    let first = pass(&app, open, &mut tokens, &fixed(std::time::Duration::ZERO)?).await?;
+    assert_eq!(first, Pass { send_failed: 1, ..Pass::default() });
+    assert!(fake.calls().is_empty());
+    assert_eq!(pass(&app, open, &mut tokens, &fixed(CANARY_MAX_DELAY)?).await?.lost, 1);
+    assert_eq!(pass(&app, open, &mut tokens, &fixed(CANARY_PERIOD)?).await?.sent, 1);
     Ok(())
 }

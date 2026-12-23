@@ -2,7 +2,10 @@
 
 pub mod access_purge;
 pub mod access_reset;
+pub mod ack;
 pub mod agents;
+pub mod article_shelf;
+pub mod articles;
 pub mod attachments;
 pub mod audit;
 pub mod audit_anchor;
@@ -42,6 +45,7 @@ pub mod send;
 pub mod send_mode;
 pub mod sessions;
 pub mod setup;
+pub mod sources;
 pub mod tags;
 pub mod tally;
 pub mod team;

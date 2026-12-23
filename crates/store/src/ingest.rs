@@ -2,6 +2,7 @@
 //! (purs, `domain`), puis `commit_inbound` écrit **en une transaction** : contact, conversation (ouverte ou changée
 //! seulement par `decide`), message, `email_meta` et l'issue dans `inbound_outcomes`. Une erreur annule tout. Rôle `app_rw`.
 
+use domain::ack::ack_to;
 use domain::auth::{AuthResults, AuthVerdict};
 use domain::authz::CanIngest;
 use domain::classify::{AutoReplySignal, Category, StatusEffect, effects};
@@ -22,6 +23,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
 
+use crate::ack::{self, Acked, AutoAcks};
 use crate::attachments::{self, StoredFile};
 use crate::bounce;
 use crate::conversation::{Change, RepoError, insert_events, notify, read, write_change};
@@ -263,6 +265,8 @@ pub struct Received<'a> {
     pub html_clean: Option<&'a str>,
     /// Pièces jointes déjà rangées dans le stockage (P1-T7a), dans l'ordre du message.
     pub files: &'a [StoredFile],
+    /// Accuser réception d'une nouvelle demande (P1-T16a), si l'email le mérite (`domain::ack`).
+    pub acks: AutoAcks,
 }
 
 /// Capacités du job de réception : une pour ouvrir la conversation, une pour son statut (spam système ou réouverture).
@@ -278,6 +282,7 @@ pub struct ReceptionCaps {
 pub enum Ingested {
     Message {
         conversation: ConversationId,
+        ack: Acked,
     },
     /// Même clé d'idempotence qu'un email déjà ingéré : gardé dans le registre, sans nouveau message (AC-MAIL-IN-2).
     Duplicate,
@@ -397,7 +402,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     .bind(&r.pending.raw.as_bytes()[..])
     .bind(r.email.in_reply_to.first())
     .bind(&r.email.references)
-    .bind(from.chars().take(998).collect::<String>())
+    .bind(from.get(..from.floor_char_boundary(limits::FROM_MAX_BYTES)).unwrap_or_default())
     .bind(&r.email.recipients)
     .bind(auth_json(&r.email.auth).to_string())
     .bind(r.email.suspicion.iter().map(|s| suspicion_name(*s)).collect::<Vec<_>>())
@@ -419,9 +424,11 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     if purged(&mut tx, r.pending).await? {
         return Ok(Ingested::AlreadyDone);
     }
+    let to = ack_to(r.email, r.category, &r.thread, r.now);
+    let ack = ack::enqueue(&mut tx, r.acks, to.as_ref(), &message, r.pending.mailbox, r.now).await?;
     notify(&mut tx, &id).await?;
     tx.commit().await?;
-    Ok(Ingested::Message { conversation })
+    Ok(Ingested::Message { conversation, ack })
 }
 
 /// Le brut a été purgé depuis que le traitement a lu la file : tout est à annuler. À appeler **après** avoir inscrit

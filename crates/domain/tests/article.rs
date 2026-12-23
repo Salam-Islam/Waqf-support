@@ -2,9 +2,10 @@
 
 use domain::article::{
     ArticleBody, ArticleError, ArticleSlug, ArticleState, ArticleText, ArticleTitle, ArticleVersion, EditStep,
-    PublishStep, may_cite,
+    PublishStep, displayable, may_cite,
 };
 use domain::authz::{self, AccountState, Principal};
+use domain::richtext::is_web_address;
 use domain::rights::{Extra, Extras};
 use domain::{AgentId, ArticleId, CollectionId, IdError, Role, limits};
 
@@ -226,4 +227,45 @@ fn ac_p4_t1a_limits_exact() {
         (150, 65_536, 80)
     );
     assert_eq!((limits::ARTICLE_LANGUAGES_MAX, limits::KB_COLLECTIONS_MAX), (30, 50));
+    assert_eq!((limits::ARTICLE_HTML_MAX_DEPTH, limits::ARTICLE_HTML_MAX_BYTES), (32, 262_144));
+    assert_eq!((limits::ARTICLE_ANCHOR_MAX_CHARS, limits::ARTICLE_VIDEO_START_MAX_SECONDS), (80, 24 * 3_600));
+    assert_eq!((limits::ARTICLES_MAX, limits::ARTICLE_VERSIONS_MAX), (2_000, 1_000));
+}
+
+/// Ce que le rendu laisse afficher (P4-T1d) : les mêmes caractères que ceux admis à l'écriture.
+#[test]
+fn ac_p4_t1d_displayable_matches_what_can_be_written() {
+    for c in ['a', 'ش', 'é', '\n', '\t', '۝', '\u{200C}', '\u{200F}', '\u{FE0F}', '😀'] {
+        assert!(displayable(c), "{c:?}");
+        assert!(ArticleBody::parse(&format!("❤{c}a")).is_ok(), "{c:?}");
+    }
+    for c in ['\u{202E}', '\u{2066}', '\u{200B}', '\0', '\r', '\u{AD}', '\u{FEFF}', '\u{E000}'] {
+        assert!(!displayable(c), "{c:?}");
+        assert!(ArticleBody::parse(&format!("❤{c}a")).is_err(), "{c:?}");
+    }
+}
+
+#[test]
+fn ac_p4_t1d_web_address_is_whole() {
+    for url in [
+        "https://exemple.org",
+        "https://exemple.org/a?b=c#d",
+        "https://exemple.org/fin.",
+        "https://exemple.org/a)!",
+        "http://exemple.org",
+    ] {
+        assert!(is_web_address(url), "{url}");
+    }
+    for url in [
+        "",
+        "exemple.org",
+        "https://exemple.org b",
+        "https://exemple.org/\u{202E}",
+        "https://exemple.org/\u{A0}",
+        "https://exemple.org/\"",
+        "https://a@b.org",
+        " https://b.org",
+    ] {
+        assert!(!is_web_address(url), "{url}");
+    }
 }

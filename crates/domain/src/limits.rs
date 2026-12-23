@@ -8,6 +8,10 @@ pub const MIB: usize = 1024 * KIB;
 
 // Email entrant (`EMAIL.md` §2, étape 1).
 pub const MAX_RAW_EMAIL_BYTES: usize = 25 * MIB;
+/// Âge d'un fichier temporaire de contenu au-delà duquel son écriture est morte (elle dure quelques secondes).
+pub const BLOB_TEMP_MAX_AGE: Duration = Duration::from_hours(1);
+/// Expéditeur gardé tel que reçu, en octets : sous la taille d'une entrée d'index de PostgreSQL (environ 2 700).
+pub const FROM_MAX_BYTES: usize = 998;
 pub const MAX_MIME_DEPTH: usize = 20;
 pub const MAX_MIME_PARTS: usize = 200;
 pub const MAX_HEADERS_BYTES: usize = MIB;
@@ -119,10 +123,9 @@ pub const CONTACT_EXPORT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Passages de suite où un contact à effacer de nouveau est refusé (réponse en file, email en cours) avant une alerte
 /// (P2-T8b, relecture de la PR 299) : une heure au rythme de `ERASURE_POLL_INTERVAL`, puis toutes les heures.
 pub const ERASURE_BUSY_ALERT_PASSES: u32 = 60;
-/// Fiches « ombres » effacées avec une personne : au plus `ERASURE_SHADOWS_PER_TX` par transaction et
-/// `ERASURE_ROUNDS_MAX` transactions par appel. N'importe qui en crée une par email : leur nombre n'est pas à nous.
-pub const ERASURE_SHADOWS_PER_TX: usize = 100;
-pub const ERASURE_ROUNDS_MAX: u32 = 10;
+/// Fiches « ombres » d'une personne effacée, effacées à la suite par la tâche `effacement` : au plus tant par passage.
+/// N'importe qui en crée une par email usurpé : leur nombre n'est pas à nous.
+pub const ERASURE_FOLLOWUPS_MAX: u16 = 500;
 /// Relève et traitement attendent le premier passage de la tâche `effacement` ; ils le vérifient à ce rythme.
 pub const ERASURE_GATE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Passages refusés par la base (pas une coupure) avant qu'ils démarrent quand même, avec l'alarme : cinq minutes.
@@ -317,6 +320,9 @@ pub const LOCALE_SUBTAG_MAX_BYTES: usize = 8;
 
 /// Corps d'une requête HTTP (formulaires de l'interface). Au-delà : 413, avant toute lecture.
 pub const HTTP_BODY_MAX_BYTES: usize = MIB;
+/// Corps d'une route de connexion, d'invitation ou de passkey : la réponse d'un authentificateur, certificats compris,
+/// tient en quelques Kio, et la plupart de ces routes sont ouvertes à tous.
+pub const AUTH_BODY_MAX_BYTES: usize = 64 * KIB;
 
 /// Durée de validité d'une invitation d'agent (SPEC F-AUTH-2).
 pub const INVITATION_VALIDITY: Duration = Duration::from_hours(48);
@@ -393,6 +399,8 @@ pub const DB_STATEMENT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Attente maximale d'un verrou (SQLSTATE 55P03 au-delà) : une ligne tenue ailleurs ne fige pas une requête web.
 pub const DB_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+/// La même, pour une migration : pendant qu'elle attend, les requêtes suivantes sur la table attendent derrière elle.
+pub const DB_MIGRATE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Transaction ouverte et inactive : PostgreSQL ferme la session au-delà, et ses verrous tombent.
 pub const DB_IDLE_IN_TRANSACTION_TIMEOUT: Duration = Duration::from_mins(1);
@@ -713,6 +721,43 @@ pub const AI_CONTEXT_TOKENS: u32 = 8_000;
 /// IA : octets de texte comptés pour un jeton, estimation prudente (3 lettres latines, une lettre arabe et demie) ; à
 /// mesurer sur le modèle choisi (P6-T2).
 pub const AI_BYTES_PER_TOKEN: usize = 3;
+/// IA : poids d'un jeton dans l'estimation prudente de `ai::context` (une lettre latine pèse 1, une lettre arabe 2, un
+/// chiffre ou un signe 3, et jamais moins que ses octets). Une requête qui pèse `AI_REQUEST_MAX_CHARS` au plus tient donc
+/// aussi dans cette borne en caractères.
+pub const AI_TOKEN_WEIGHT: usize = 3;
+// Requête et réponse au plus, et 1 000 jetons de marge (gabarit de discussion du serveur, écart de l'estimation) ; et une
+// requête assemblée, dont le poids majore les octets, passe toujours la vérification de `ai::llm::ChatRequest::new`.
+const _: () = assert!(
+    AI_REQUEST_MAX_CHARS / AI_TOKEN_WEIGHT + AI_OUTPUT_TOKENS_MAX as usize + 1_000 <= AI_CONTEXT_TOKENS as usize
+);
+const _: () = assert!(AI_REQUEST_MAX_CHARS <= (AI_CONTEXT_TOKENS - AI_OUTPUT_TOKENS_MAX) as usize * AI_BYTES_PER_TOKEN);
+/// IA : question du contact, masquée, en octets UTF-8 au plus ; la suite est coupée et signalée. Un découpeur en jetons
+/// rend au plus un jeton par octet : c'est un vrai majorant, même pour un texte hostile (2 000 jetons).
+pub const AI_QUESTION_MAX_BYTES: usize = 2_000;
+const _: () = assert!(AI_QUESTION_MAX_BYTES <= AI_REDACT_MAX_CHARS);
+/// IA : fin de texte jetée quand la question dépasse `AI_REDACT_MAX_CHARS`, en caractères : une donnée coupée là n'est
+/// plus reconnue par le masquage. La plus longue est un IBAN : 34 signes et, entre deux, trois signes et une fin de ligne
+/// (`AI_REDACT_REACH` par signe, 170). Une adresse anglaise coupée avant « Street » ou une ville avant son code postal
+/// (trois mots) est plus courte. Une valeur connue du contact plus longue élargit cette marge d'autant.
+pub const AI_QUESTION_UNSURE_TAIL_CHARS: usize = 200;
+/// IA : étendue dans un texte d'un signe d'une donnée à masquer, au plus : lui, trois signes et une fin de ligne.
+pub const AI_REDACT_REACH: usize = 5;
+const _: () = assert!(34 * AI_REDACT_REACH <= AI_QUESTION_UNSURE_TAIL_CHARS);
+/// IA (AI §3) : sources données au modèle, au plus (Hit@5).
+pub const AI_SOURCES_MAX: usize = 5;
+/// IA : réponses de la bibliothèque comparées à une question, au plus, les plus récemment vérifiées d'abord.
+pub const AI_SOURCES_SCANNED_MAX: usize = 500;
+/// IA : part de la question (en rareté des mots) qu'une réponse doit contenir pour être une source, en pour cent ; en
+/// dessous, l'IA s'abstient.
+pub const AI_SOURCE_MIN_SHARE_PERCENT: u32 = 30;
+/// IA : mots distincts en commun à partir desquels une part plus petite suffit (question longue).
+pub const AI_SOURCE_WORDS_ENOUGH: u32 = 3;
+/// IA : cette part plus petite, en pour cent : trois mots banals dans une longue question ne font pas une source.
+pub const AI_SOURCE_WORDS_MIN_SHARE_PERCENT: u32 = 15;
+/// IA : mots utiles d'une question cherchés dans les sources, au plus, dans leur ordre d'arrivée.
+pub const AI_QUESTION_WORDS_MAX: usize = 24;
+/// IA : longueur minimale d'un mot cherché, en caractères (plus court, il est dans presque tous les textes).
+pub const AI_QUESTION_WORD_MIN_CHARS: usize = 3;
 // Bot à boutons (P5-T1a, BOT §4) : règles « bien formé », refusées à l'enregistrement quel que soit le chemin. Elles
 // ne sont pas réglables : la preuve K10 les suppose.
 /// Thèmes de l'accueil, au plus (boutons fixes non comptés).
@@ -845,6 +890,16 @@ pub const REPORT_RETURN_WINDOW: Duration = Duration::from_hours(168);
 /// 13 × 3 × 3 pour l'autre ; leur travail suit le nombre de demandes de la période (index de la migration 0071).
 pub const REPORT_CONVERSATIONS_MAX: usize = 250_000;
 
+// Accusé de réception automatique (P1-T16a, EMAIL §4.2).
+/// Accusés écrits au plus par heure glissante, toutes boîtes et adresses confondues : quelqu'un qui usurpe mille adresses
+/// ne nous fait pas écrire à mille inconnus. Au-delà, rien n'est envoyé et une alerte est journalisée.
+pub const ACK_MAX_PER_HOUR: u32 = 60;
+/// Un email daté de plus longtemps (ancienne boîte relevée pour la première fois) ne reçoit pas d'accusé, et un accusé
+/// pas encore parti après ce délai est abandonné : il tromperait, arrivé trop tard.
+pub const ACK_MAX_AGE: Duration = Duration::from_hours(24);
+/// Avance admise de l'horloge de l'expéditeur : daté de plus loin dans le futur, l'âge d'un email est inconnu.
+pub const ACK_CLOCK_SKEW: Duration = Duration::from_hours(1);
+
 // Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
 /// Texte Markdown d'un article ; un article arabe de 64 Kio fait environ 30 000 caractères.
@@ -853,3 +908,18 @@ pub const ARTICLE_SLUG_MAX_BYTES: usize = 80;
 /// Langues d'un article, au plus : autant que pour une réponse de la bibliothèque.
 pub const ARTICLE_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
 pub const KB_COLLECTIONS_MAX: usize = 50;
+/// Articles, une page par langue, archivés compris : environ 60 sujets repris d'Intercom, avec une large marge.
+pub const ARTICLES_MAX: usize = 2_000;
+/// Versions publiées d'un article : une par semaine pendant près de 20 ans.
+pub const ARTICLE_VERSIONS_MAX: i32 = 1_000;
+/// Produits, ou plateformes, d'un article (P4-T1c) ; recopiée dans le CHECK de la migration 0099.
+pub const ARTICLE_CODES_MAX: usize = 10;
+pub const ARTICLE_CODE_MAX_BYTES: usize = 40;
+/// Rendu d'un article (P4-T1d) : éléments ouverts les uns dans les autres (listes, citations, gras), au plus.
+pub const ARTICLE_HTML_MAX_DEPTH: usize = 32;
+/// HTML rendu, au plus : quatre fois le plus long texte ; un article ordinaire ne double pas.
+pub const ARTICLE_HTML_MAX_BYTES: usize = 4 * ARTICLE_BODY_MAX_BYTES;
+/// Ancre d'un titre, en caractères, sans son préfixe ni son numéro.
+pub const ARTICLE_ANCHOR_MAX_CHARS: usize = 80;
+/// Minutage d'une vidéo, en secondes : 24 h ; au-delà, le lien mène au début.
+pub const ARTICLE_VIDEO_START_MAX_SECONDS: u32 = 86_400;

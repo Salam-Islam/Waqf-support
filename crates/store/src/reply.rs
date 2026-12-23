@@ -8,7 +8,7 @@ use domain::authz::CanReply;
 use domain::decide::{Decided, Event};
 use domain::reply::{CancelWindow, ReplyBody};
 use domain::response_actions::MacroActions;
-use domain::{AgentId, ConversationId, ConversationNumber, EmailAddress, MessageId, TagId, Timestamp, limits};
+use domain::{AgentId, ConversationId, ConversationNumber, EmailAddress, MessageId, TagId, Timestamp, Version, limits};
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 
@@ -24,11 +24,16 @@ pub async fn find(pool: &PgPool, number: ConversationNumber) -> Result<Option<Co
     id.map(|id| ConversationId::parse(&id).map_err(|_| RepoError::Corrupt)).transpose()
 }
 
-/// Une réponse publique existe pour cette demande (envoyée, en file ou en échec ; une réponse annulée ne compte pas).
+/// Une réponse publique est partie, en file, ou au résultat inconnu (en échec, mais peut-être arrivée : une ligne
+/// d'outbox `unknown_result`, EMAIL §4.4). Un échec définitif, une réponse retenue (marche parallèle) ou annulée ne
+/// comptent pas : le contact n'a rien reçu de l'application.
 pub async fn answered(pool: &PgPool, id: ConversationId) -> Result<bool, RepoError> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM messages
-          WHERE conversation_id = $1::uuid AND kind = 'public_reply' AND delivery <> 'cancelled')",
+        "SELECT EXISTS (SELECT 1 FROM messages m
+          WHERE m.conversation_id = $1::uuid AND m.kind = 'public_reply'
+            AND (m.delivery IN ('queued', 'sent')
+              OR m.delivery = 'failed' AND EXISTS (SELECT 1 FROM outbox o
+                   WHERE o.kind = 'send_email' AND o.message_id = m.id AND o.send_error = 'unknown_result')))",
     )
     .bind(id.to_string())
     .fetch_one(pool)
@@ -142,6 +147,15 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
     Ok(committed)
 }
 
+/// Version de la demande, que renvoi et annulation ne changent pas : la page saura si un collègue l'a changée.
+async fn version(tx: &mut sqlx::PgConnection, conversation: &str) -> Result<Version, RepoError> {
+    let version: i64 = sqlx::query_scalar("SELECT version FROM conversations WHERE id = $1::uuid")
+        .bind(conversation)
+        .fetch_one(tx)
+        .await?;
+    u64::try_from(version).ok().and_then(|v| Version::new(v).ok()).ok_or(RepoError::Corrupt)
+}
+
 /// Renvoi humain d'une réponse dont le résultat d'envoi est inconnu (P1-T9c2, EMAIL §4.4). Réservé à ce seul cas : le
 /// message est en échec, sa dernière ligne d'outbox est terminée en `unknown_result`, la limite de renvois n'est pas
 /// atteinte, et la boîte envoie (refus en marche parallèle, P2-T10a). Une nouvelle ligne d'outbox reprend la charge utile, donc le même `Message-ID` (le client ne verra qu'un
@@ -153,7 +167,7 @@ pub async fn resend_unknown(
     conversation: &ConversationId,
     message: &MessageId,
     now: Timestamp,
-) -> Result<(), RepoError> {
+) -> Result<Version, RepoError> {
     let target = AuditTarget::new("message", message.as_uuid()).map_err(|_| RepoError::Corrupt)?;
     let (conversation, message) = (conversation.to_string(), message.to_string());
     let mut tx = pool.begin().await?;
@@ -228,8 +242,9 @@ pub async fn resend_unknown(
     };
     notify(&mut tx, &conversation).await?;
     crate::audit::append(&mut tx, &entry).await?;
+    let version = version(&mut tx, &conversation).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(version)
 }
 
 /// Annulation d'une réponse mise en file (P1-T9c3, F-MAIL-OUT-4) : seulement par son auteur, avant la fin du délai de 10 s et avant
@@ -242,7 +257,7 @@ pub async fn cancel_queued(
     conversation: &ConversationId,
     message: &MessageId,
     now: Timestamp,
-) -> Result<(), RepoError> {
+) -> Result<Version, RepoError> {
     let target = AuditTarget::new("message", message.as_uuid()).map_err(|_| RepoError::Corrupt)?;
     let mut tx = pool.begin().await?;
     let done: Option<String> = sqlx::query_scalar(
@@ -276,8 +291,9 @@ pub async fn cancel_queued(
     };
     notify(&mut tx, &conversation.to_string()).await?;
     crate::audit::append(&mut tx, &entry).await?;
+    let version = version(&mut tx, &conversation.to_string()).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(version)
 }
 
 /// Actions de macro d'une réponse, prises pour être exécutées (P1-T12e3).

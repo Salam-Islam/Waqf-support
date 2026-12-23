@@ -2,6 +2,7 @@
 //! Amorçage en superutilisateur pour les seules migrations qui créent des rôles, tout le reste en `migrator` ;
 //! base propriété de `migrator` avec la collation intégrée ; application jamais superutilisateur ni propriétaire.
 
+use domain::limits;
 use sqlx::{Connection, PgConnection, PgPool, Row};
 use store::setup::{self, SetupError};
 
@@ -326,6 +327,9 @@ async fn ac_p0_t9b_late_migration_applied_and_named(pool: PgPool) -> TestResult 
     sqlx::raw_sql(forget).execute(&mut *conn).await?;
     assert!(last > 68);
     assert_eq!(setup::migrate(&mut conn).await?, [68], "jouée après {last}, et nommée");
+    // Attente d'un verrou bornée (04-B15) : une transaction oubliée ne bloque pas l'application derrière la migration.
+    let bound: String = sqlx::query_scalar("SHOW lock_timeout").fetch_one(&mut *conn).await?;
+    assert_eq!(bound, format!("{}s", limits::DB_MIGRATE_LOCK_TIMEOUT.as_secs()));
     let played = applied(&mut conn).await?;
     assert!(played.contains(&68), "appliquée malgré l'avertissement : {played:?}");
     assert_eq!(setup::late(&[1, 2, 3], &[1, 2, 3, 5, 6]), Vec::<i64>::new(), "en attente, dans l'ordre");

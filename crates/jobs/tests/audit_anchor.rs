@@ -273,3 +273,35 @@ async fn ac_p2_t10_audit_anchor_still_sent_from_a_parallel_mailbox() -> TestResu
     assert_eq!((fake.calls().len(), anchors(&pool).await?), (1, vec![first]));
     Ok(())
 }
+
+/// Boîte au mot de passe refusé par une annonce : son prochain essai est dans une heure (`minutes` après `T0`).
+async fn refused_until(pool: &PgPool, minutes: i64) -> TestResult {
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, attempts, send_error, next_attempt_at)
+         VALUES ('notify_agent', 'n:1', '{}', 1, 'smtp_transient:535',
+                 'epoch'::timestamptz + $1 * interval '1 microsecond')",
+    )
+    .bind(T0 + minutes * 60_000_000)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Mot de passe refusé à une réponse ou à une annonce de la même boîte : l'empreinte n'ajoute pas son essai, elle est
+/// signalée en échec et part au passage qui suit la fin de l'attente.
+#[tokio::test]
+async fn ac_p2_t18_anchor_waits_for_a_refused_password() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
+    let to = EmailAddress::parse("garde@example.net")?;
+    append(&rw).await?;
+    mailbox(&pool).await?;
+    refused_until(&pool, 60).await?;
+    let fake = Fake::new(Vec::new());
+    let open = |_: &MailboxSmtp| Ok(Shared(&fake));
+    let failed = Pass { send_failed: true, ..Pass::default() };
+    assert_eq!(pass(&rw, &ro, open, &to, &fixed(Duration::from_mins(59))?).await?, failed);
+    assert!(fake.calls().is_empty());
+    assert!(pass(&rw, &ro, open, &to, &fixed(Duration::from_mins(60))?).await?.sent);
+    Ok(())
+}

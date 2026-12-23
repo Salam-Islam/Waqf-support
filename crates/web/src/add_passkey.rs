@@ -16,7 +16,7 @@ use domain::limits;
 use serde_json::{Value, json};
 use store::passkeys::{self, PasskeyCap};
 use store::sessions::{self, ReauthPurpose, SessionError, SessionHash, SessionKind};
-use webauthn_rs::prelude::{CredentialID, Passkey, RegisterPublicKeyCredential};
+use webauthn_rs::prelude::{CredentialID, RegisterPublicKeyCredential};
 
 use crate::inbox::Nav;
 use crate::login::refused;
@@ -130,12 +130,8 @@ pub(crate) async fn options(
     if can.kind() == SessionKind::Full && who.passkeys.len() >= limits::PASSKEYS_PER_AGENT_MAX {
         return StatusCode::CONFLICT.into_response();
     }
-    let existing: Vec<CredentialID> = who
-        .passkeys
-        .iter()
-        .filter_map(|json| serde_json::from_str::<Passkey>(json).ok())
-        .map(|p| p.cred_id().clone())
-        .collect();
+    let existing: Vec<CredentialID> =
+        crate::login::readable(&who.passkeys).iter().map(|p| p.cred_id().clone()).collect();
     let uuid = can.agent().as_uuid();
     let started = state.webauthn.start_passkey_registration(uuid, &who.email, &who.display_name, Some(existing));
     let Ok((challenge, registration)) = started else {
@@ -199,15 +195,16 @@ pub(crate) async fn passkey(
         if !rotate && !consumed {
             return Ok(false);
         }
+        // Les sessions avant le journal d'audit (`passkeys::add`), comme une déconnexion : pas d'interblocage.
+        if rotate && !sessions::upgrade_recovery(&mut tx, &old, &new, can.agent(), now).await? {
+            return Ok(false);
+        }
         let cap = if remove_others { PasskeyCap::ReplacingOthers } else { PasskeyCap::Enforced };
         if !passkeys::add(&mut tx, can.agent(), passkey.cred_id(), &json, now, cap).await? {
             return Ok(false);
         }
         if remove_others {
             passkeys::remove_others(&mut tx, can.agent(), passkey.cred_id(), now).await?;
-        }
-        if rotate && !sessions::upgrade_recovery(&mut tx, &old, &new, can.agent(), now).await? {
-            return Ok(false);
         }
         tx.commit().await?;
         Ok::<_, SessionError>(true)

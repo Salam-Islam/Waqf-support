@@ -75,6 +75,10 @@ async fn ac_p5_t14_owner_only_by_server_command() -> R<()> {
         .fetch_one(&pool)
         .await?;
     assert_eq!(lines, 1);
+    // Une adresse enregistrée avec une majuscule est trouvée aussi (06-X1).
+    sqlx::query("UPDATE agents SET email = 'Admin@Example.org' WHERE id = $1::uuid").bind(ADMIN).execute(&pool).await?;
+    assert_eq!(owners::name(&mut conn, &email("admin")?, now()?).await?, AgentId::parse(ADMIN)?);
+    assert_eq!(owners::remove(&mut conn, &email("admin")?, now()?).await?, AgentId::parse(ADMIN)?);
     Ok(())
 }
 
@@ -140,5 +144,37 @@ async fn ac_p5_t14_owner_database_error_keeps_code() -> R<()> {
     let refused = owners::name(&mut conn, &email("agent")?, now()?).await;
     assert!(matches!(&refused, Err(OwnerError::Database { code: Some(code) }) if code == "25006"), "{refused:?}");
     assert_eq!(role(&pool, AGENT).await?, "agent");
+    Ok(())
+}
+
+/// Relecture de l'audit du 22 déc. 2026 : le retrait prend tous ses comptes dans l'ordre des identifiants, celui de
+/// l'adresse compris (désactivé, il n'est pas parmi les propriétaires actifs), comme les gestes de l'écran Équipe.
+#[tokio::test]
+async fn ac_p5_t14_owner_removal_locks_accounts_in_order() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'owner', disabled_at = now() WHERE id = $1::uuid")
+        .bind(AGENT)
+        .execute(&pool)
+        .await?;
+    let mut gesture = pool.begin().await?;
+    let lock = "SELECT 1 FROM agents WHERE id = $1::uuid FOR UPDATE";
+    sqlx::query(lock).bind(AGENT).execute(&mut *gesture).await?;
+    let (agent, at) = (email("agent")?, now()?);
+    let mut conn = pool.acquire().await?;
+    let then = async {
+        let waiting = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        while sqlx::query(waiting).fetch_optional(&pool).await?.is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        sqlx::query("SET LOCAL lock_timeout = '3s'").execute(&mut *gesture).await?;
+        sqlx::query(lock).bind(OWNER).execute(&mut *gesture).await?;
+        gesture.commit().await
+    };
+    let limit = std::time::Duration::from_secs(20);
+    let (removed, then) = tokio::join!(owners::remove(&mut conn, &agent, at), tokio::time::timeout(limit, then));
+    then??;
+    assert_eq!(removed?, AgentId::parse(AGENT)?);
+    assert_eq!(role(&pool, AGENT).await?, "admin");
     Ok(())
 }

@@ -9,7 +9,7 @@ use domain::audit::AuditActor;
 use domain::authz::CanNote;
 use domain::decide::{Command, State, decide};
 use domain::note::NoteBody;
-use domain::{AgentId, ConversationId, Timestamp, limits};
+use domain::{AgentId, ConversationId, Timestamp, Version, limits};
 use sqlx::{PgConnection, PgPool};
 
 use crate::conversation::{Change, Committed, RepoError, read, write_change};
@@ -17,6 +17,8 @@ use crate::conversation::{Change, Committed, RepoError, read, write_change};
 /// Une note écrite : la décision enregistrée et les collègues qu'elle nomme, dans l'ordre du texte.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Added {
+    /// Version de la demande juste avant la note.
+    pub before: Version,
     pub committed: Committed,
     pub mentioned: Vec<AgentId>,
 }
@@ -87,7 +89,7 @@ pub async fn add(
     tx.commit().await?;
     // L'ordre du texte, pas celui que rend la base.
     let mentioned = named.iter().filter(|a| kept.contains(a)).filter_map(|a| AgentId::parse(a).ok()).collect();
-    Ok(Added { committed, mentioned })
+    Ok(Added { before: expected, committed, mentioned })
 }
 
 /// L'agent `me` a ouvert la demande : ses mentions non lues y deviennent lues (P1-T10c), seulement celles des notes

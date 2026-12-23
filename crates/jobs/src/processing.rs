@@ -19,11 +19,14 @@ use domain::threading::{claimed_sender, resolve_thread, subject_number};
 use domain::timestamp::Timestamp;
 use mail::html::Sanitized;
 use mail::reply::ReplyKeys;
+use store::ack::{Acked, AutoAcks};
 use store::attachments::StoredFile;
 use store::conversation::RepoError;
 use store::ingest::{self, Ingested, NotIngested, Pending, Received, ReceptionCaps};
 use store::mailboxes::{self, MailboxConfig};
 
+use crate::ack::FloodAlert;
+use crate::outbox::send_capability;
 use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 use crate::supervise::unless_panic;
@@ -103,16 +106,28 @@ enum Done {
     Email(Option<Ingested>),
 }
 
-/// Ce qui vaut pour tout le lot : nos adresses (boucles), leurs domaines (protégés, P1-T3 D2), le préfixe des numéros.
+/// Réglages du traitement, fixés au démarrage.
+#[derive(Clone, Copy)]
+pub struct Settings<'a> {
+    /// Préfixe des numéros de demande.
+    pub prefix: &'a ConversationPrefix,
+    /// Clés du jeton de réponse (P1-T5c2) ; `None` : aucun jeton n'est lu.
+    pub keys: Option<&'a ReplyKeys>,
+    /// Accusés de réception (P1-T16a).
+    pub acks: AutoAcks,
+    /// Dernière alerte de leur borne horaire.
+    pub flood: &'a FloodAlert,
+}
+
+/// Ce qui vaut pour tout le lot : nos adresses (boucles), leurs domaines (protégés, P1-T3 D2).
 struct Batch {
     own: Vec<String>,
     protected: Vec<String>,
-    prefix: ConversationPrefix,
     now: Timestamp,
 }
 
 /// Traite au plus `PROCESS_BATCH_MAX` emails en attente des boîtes `mailboxes` (les autres attendent leur boîte).
-/// Jeton de réponse lu seulement pour une boîte à `plus_addressing`, avec les clés `keys` (P1-T5c2).
+/// Jeton de réponse lu seulement pour une boîte à `plus_addressing`, avec les clés de `settings` (P1-T5c2).
 /// Un email qui échoue `PROCESS_MAX_ATTEMPTS` fois passe à `failed`, avec une alerte ; une panne de la base ou du disque
 /// arrête le lot sans rien marquer. Un email dont le traitement a commencé `PROCESS_MAX_STARTS` fois sans jamais revenir
 /// (processus mort en chemin) passe à `failed` sans être relu. `stop`, lu avant chaque email : l'arrêt demandé laisse
@@ -121,8 +136,7 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
     blobs: &B,
     mailboxes: &[MailboxConfig],
-    prefix: &ConversationPrefix,
-    keys: Option<&ReplyKeys>,
+    settings: Settings<'_>,
     now: Timestamp,
     stop: impl Fn() -> bool,
 ) -> Result<Processed, ProcessError> {
@@ -130,7 +144,7 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
     let pending = ingest::pending(&mut *pool.acquire().await?, &ids, limits::PROCESS_BATCH_MAX).await?;
     let own: Vec<String> = mailboxes.iter().map(|m| m.login.to_ascii_lowercase()).collect();
     let protected = own.iter().filter_map(|o| o.rsplit_once('@')).map(|(_, d)| d.to_owned()).collect();
-    let batch = Batch { own, protected, prefix: prefix.clone(), now };
+    let batch = Batch { own, protected, now };
     let mut done = Processed::default();
     for email in &pending {
         if stop() {
@@ -151,7 +165,7 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
         let mut attempt = 0;
         let result = loop {
             attempt += 1;
-            let one = unless_panic(process_one(pool, blobs, mailbox, keys, &batch, email)).await;
+            let one = unless_panic(process_one(pool, blobs, mailbox, settings, &batch, email)).await;
             match one.unwrap_or(Err(ProcessError::Crashed)) {
                 Err(error) if error.outage() => {
                     returned(pool, email).await;
@@ -203,7 +217,7 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
     blobs: &B,
     mailbox: &MailboxConfig,
-    keys: Option<&ReplyKeys>,
+    settings: Settings<'_>,
     batch: &Batch,
     pending: &Pending,
 ) -> Result<(Done, RecipientToken), ProcessError> {
@@ -230,8 +244,8 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     let category = classify(&email, pending.folder, &batch.own, recent);
     // `In-Reply-To`, puis `References` du plus récent (le dernier) au plus ancien (EMAIL §3).
     let headers: Vec<String> = email.in_reply_to.iter().chain(email.references.iter().rev()).cloned().collect();
-    let subject = subject_number(&email.subject, &batch.prefix);
-    let token = match keys.filter(|_| mailbox.plus_addressing) {
+    let subject = subject_number(&email.subject, settings.prefix);
+    let token = match settings.keys.filter(|_| mailbox.plus_addressing) {
         Some(keys) => recipients_token(&email.recipients, &mailbox.reply_domain, &keys.verifiers()),
         None => RecipientToken::Absent,
     };
@@ -306,9 +320,16 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
         now: batch.now,
         html_clean: html.as_deref(),
         files: &stored,
+        acks: settings.acks,
     };
     let ingested = ingest::commit_inbound(pool, received, caps).await?;
-    if matches!(ingested, Ingested::Message { .. }) {
+    if let Ingested::Message { ack, .. } = ingested {
+        if ack == Acked::Capped && settings.flood.due(batch.now) {
+            tracing::error!(
+                max = limits::ACK_MAX_PER_HOUR,
+                "trop d'accusés de réception en une heure : les suivants ne partent pas, un abus est possible"
+            );
+        }
         let contents: Vec<Vec<u8>> = files.into_iter().map(|f| f.content).collect();
         // Le message est déjà enregistré et son brut gardé : un échec ici est journalisé. La pièce
         // reste alors sans contenu (rien ne la refait encore du brut), et une image finit en `error` après ses essais.
@@ -321,25 +342,26 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
 
 /// Traite les emails stockés jusqu'à l'arrêt : un lot, puis une pause de `PROCESS_POLL_INTERVAL`, sauf après un lot
 /// plein. Une panne (base, disque) est journalisée et le lot suivant attend la pause ; rien n'est perdu (registre).
-pub async fn run<B, C, P>(
-    pool: &sqlx::PgPool,
-    blobs: &B,
-    prefix: &ConversationPrefix,
-    keys: Option<&ReplyKeys>,
-    clock: &C,
-    pause: &mut P,
-) where
+pub async fn run<B, C, P>(pool: &sqlx::PgPool, blobs: &B, settings: Settings<'_>, clock: &C, pause: &mut P)
+where
     B: BlobStore + Clone + Send + 'static,
     C: Clock,
     P: Pause,
 {
     loop {
+        // Accusés éteints : ce qui attendait encore ne part pas, ni maintenant ni au rallumage.
+        if settings.acks == AutoAcks::Off
+            && let Err(error) =
+                store::ack::sweep(pool, &send_capability(), std::time::Duration::ZERO, clock.now()).await
+        {
+            tracing::warn!(%error, "accusés de réception en file non arrêtés, nouvel essai");
+        }
         // Chaque panne écrit sa cause ici ; la ligne du passage dit seulement qu'il a été interrompu.
         let (timed, done) = pass_log::watch(Task::Processing, async {
             let list = mailboxes::enabled(pool)
                 .await
                 .map_err(|error| tracing::warn!(%error, "boîtes mail illisibles, traitement reporté"))?;
-            process_batch(pool, blobs, &list, prefix, keys, clock.now(), || pause.stopping())
+            process_batch(pool, blobs, &list, settings, clock.now(), || pause.stopping())
                 .await
                 .map_err(|error| tracing::warn!(%error, "traitement des emails stockés interrompu, nouvel essai"))
         })
