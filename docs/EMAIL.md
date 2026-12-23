@@ -62,7 +62,7 @@ Reprise après panne : si le processus s'arrête entre 9 et 10, l'email est relu
 d'unicité de `message_id_hash` le rend sans effet. **Aucune perte, aucun doublon.**
 
 **Email que le serveur IMAP ne rend pas** (audit du 22 déc. 2026, E3). Un `FETCH` qui finit par `NO` est lu comme un succès par async-imap :
-l'email manque dans la réponse, sans erreur. La relève compare donc chaque fenêtre à une recherche (`UID SEARCH`), qui dit quels emails existent.
+l'email manque dans la réponse, sans erreur. La relève compare donc chaque fenêtre à une recherche (`UID SEARCH`), qui dit quels emails existent. Une recherche que le serveur refuse (`NO`, `BAD`) est une erreur, jamais « aucun email », ici comme au rapprochement (§4.7).
 Un email trouvé mais non rendu, ni avec sa taille ni avec son contenu, suit cette règle :
 1. le lot s'arrête **avant** lui ; premier du lot, il arrête la relève de ce dossier (jamais « rien de neuf », un avertissement au journal) ; l'autre dossier est relevé quand même. Nouvel essai à chaque cycle, toutes les minutes environ ;
 2. après `IMAP_UNREADABLE_PATIENCE` (30 min), et **seulement si un email plus récent de la même fenêtre (200 UID) est rendu**, il est dépassé, pour ne pas bloquer la boîte ; de même un lot entier d'emails non rendus. Un email trop gros pour la garde de taille compte comme rendu : le serveur l'envoyait. Si aucun autre n'est rendu, c'est le serveur qui est en panne : la relève continue d'attendre, et une ligne `ERROR` « relève bloquée » le dit, puis le redit une fois par jour ;

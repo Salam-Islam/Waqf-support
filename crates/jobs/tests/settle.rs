@@ -465,3 +465,68 @@ async fn ac_p1_t9c_settle_checks_only_the_latest_unknown_row() -> TestResult {
     assert_eq!(folder.searched().len(), 1);
     Ok(())
 }
+
+/// Renvoi humain refusé par le serveur après un résultat inconnu : la première tentative est peut-être arrivée. « Envoyés »
+/// est encore consulté, et une copie trouvée le dit ; sinon l'agent récrit et le fidèle reçoit deux réponses.
+#[tokio::test]
+async fn ac_p1_t9c_settle_continues_after_a_refused_resend() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool).await?;
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, attempts, send_error, dead_at, created_at)
+         SELECT kind, 'send_email:0:9', payload, message_id, 1, 'smtp_permanent:550', dead_at + interval '30 seconds',
+                created_at + interval '1 minute' FROM outbox",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let folder = Folder::new(vec![Ok(false), Ok(true)]);
+    assert_eq!(settle(&app, &folder, T0 + 61 * SECOND).await?, Settled { found: 0, absent: 1, deferred: 0 });
+    assert_eq!(settle(&app, &folder, T0 + 301 * SECOND).await?, Settled { found: 1, absent: 0, deferred: 0 });
+    assert_eq!(pending_facts(&pool).await?, ("pending".to_owned(), 1));
+    assert_eq!(audit_actions(&pool).await?, [("reply.settled_sent".to_owned(), "system".to_owned())]);
+    Ok(())
+}
+
+/// Le compte de l'auteur ne se lit pas (gêne passagère) : les actions ne sont pas perdues, le passage suivant les fait.
+#[tokio::test]
+async fn ac_p1_t12_macro_actions_kept_when_the_account_is_unreadable() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool).await?;
+    with_actions(&pool).await?;
+    let app = app_pool(&pool).await?;
+    sqlx::query("REVOKE SELECT ON agents FROM app_rw").execute(&pool).await?;
+    let found = settle(&app, &Folder::new(vec![Ok(true)]), T0 + 61 * SECOND).await?;
+    assert_eq!(found, Settled { found: 1, absent: 0, deferred: 0 });
+    assert_eq!(triage(&pool).await?, ("pending".to_owned(), None));
+    sqlx::query("GRANT SELECT ON agents TO app_rw").execute(&pool).await?;
+    settle(&app, &Folder::new(vec![]), T0 + 121 * SECOND).await?;
+    assert_eq!(triage(&pool).await?, ("resolved".to_owned(), Some(AGENT.to_owned())));
+    Ok(())
+}
+
+/// Un collègue a retiré une étiquette pendant que l'envoi était inconnu : la macro ne la repose pas, mais pose l'autre,
+/// ainsi que celle qui a été retirée avant la réponse.
+#[tokio::test]
+async fn ac_p1_t12_macro_tag_removed_since_stays_removed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool).await?;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO tags (slug, label, color) SELECT s, '{{\"fr\":\"É\",\"ar\":\"ش\",\"en\":\"S\"}}', '#336699'
+           FROM unnest(ARRAY['retiree', 'autre', 'avant']) s;
+         INSERT INTO reply_actions (message_id, agent_id, tags) SELECT '{MESSAGE}', '{AGENT}', array_agg(id) FROM tags;
+         INSERT INTO conversation_events (id, conversation_id, type, payload, actor_kind, actor_id)
+           SELECT CASE slug WHEN 'avant' THEN '0190a8f0-0000-7000-8000-000000000001'::uuid ELSE uuidv7() END, c.id, 'Untagged',
+                  jsonb_build_object('tag_id', t.id), 'agent', '{AGENT}' FROM conversations c, tags t WHERE slug <> 'autre'"
+    )))
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    settle(&app, &Folder::new(vec![Ok(true)]), T0 + 61 * SECOND).await?;
+    let tags: Vec<String> =
+        sqlx::query_scalar("SELECT t.slug FROM conversation_tags ct JOIN tags t ON t.id = ct.tag_id ORDER BY t.slug")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(tags, ["autre", "avant"]);
+    Ok(())
+}

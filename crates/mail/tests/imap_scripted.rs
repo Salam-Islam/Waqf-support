@@ -32,6 +32,8 @@ struct Mailbox {
     broken_search: bool,
     /// `SEARCH` finit par `NO` ou `BAD`, après une ligne vide.
     refused_search: Option<&'static str>,
+    /// Seules les recherches dont l'intervalle finit ainsi sont refusées ; vide : toutes.
+    refused_range: &'static str,
     /// Emails dont le serveur annonce une petite taille, puis envoie bien plus que le maximum admis.
     lying: BTreeSet<u32>,
     /// Email supprimé juste après avoir été décrit.
@@ -79,7 +81,8 @@ fn answer(mailbox: &Mailbox, command: &str) -> (String, bool) {
     if verb == "SEARCH" {
         let set = if what == "UID" { words.next().unwrap_or_default() } else { "1:*" };
         let found: String = selected(mailbox, set).iter().map(|uid| format!(" {uid}")).collect();
-        return (format!("* SEARCH{}\r\n", if mailbox.broken_search { "" } else { &found }), true);
+        let refused = mailbox.refused_search.is_some() && set.ends_with(mailbox.refused_range);
+        return (format!("* SEARCH{}\r\n", if mailbox.broken_search || refused { "" } else { &found }), !refused);
     }
     let (mut lines, mut complete) = (String::new(), true);
     for (n, uid) in selected(mailbox, what).into_iter().enumerate() {
@@ -407,5 +410,41 @@ async fn ac_p1_t9c_refused_search_is_never_absent() -> R<()> {
     }
     server.lock().map_err(|_| "verrou")?.refused_search = None;
     assert_eq!(source.has_message_id(&id(99)?).await, Ok(false));
+    Ok(())
+}
+
+/// Même cause (audit du 22 déc. 2026, E8) : une recherche refusée n'est pas « rien de neuf ». La relève échoue et
+/// l'email suivant est relevé au passage d'après, que ce soit la recherche de la fenêtre ou celle du prochain email.
+#[tokio::test]
+async fn ac_p1_t1_refused_search_is_not_an_empty_folder() -> R<()> {
+    for range in ["", ":*"] {
+        for refused in ["NO [UNAVAILABLE] trop occupe", "BAD recherche impossible"] {
+            // Loin après 11, le prochain email est hors de la première fenêtre : il faut les deux recherches pour le voir.
+            let far = Mailbox { refused_search: Some(refused), refused_range: range, ..mailbox([11, 5_000], &[], &[]) };
+            let (mut source, server) = serve("refused-fetch", far).await?;
+            let got = source.fetch(MailFolder::Inbox, after(11)?).await;
+            assert_eq!(got.err(), Some(SourceError::Unavailable), "« {range} » {refused}");
+            server.lock().map_err(|_| "verrou")?.refused_search = None;
+            assert_eq!(source.fetch(MailFolder::Inbox, after(11)?).await?.items(), [message(5_000)?]);
+        }
+    }
+    Ok(())
+}
+
+/// Le rapprochement quotidien non plus : une recherche refusée n'est pas une période sans email.
+#[tokio::test]
+async fn ac_p2_t10_refused_search_is_not_an_empty_listing() -> R<()> {
+    let since = domain::Timestamp::from_unix_micros(1_796_205_600_000_000)?;
+    for refused in ["NO [UNAVAILABLE] trop occupe", "BAD recherche impossible"] {
+        let stuck = Mailbox { refused_search: Some(refused), ..mailbox([11], &[], &[]) };
+        let (mut source, server) = serve("refused-listing", stuck).await?;
+        assert_eq!(
+            source.list_since(MailFolder::Inbox, since).await.err(),
+            Some(SourceError::Unavailable),
+            "{refused}"
+        );
+        server.lock().map_err(|_| "verrou")?.refused_search = None;
+        assert_eq!(source.list_since(MailFolder::Inbox, since).await?.emails.len(), 1);
+    }
     Ok(())
 }

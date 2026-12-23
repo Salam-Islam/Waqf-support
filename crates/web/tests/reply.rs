@@ -479,10 +479,10 @@ async fn ac_p1_t9c_resend_only_for_unknown_result() -> R<()> {
     Ok(())
 }
 
-/// Audit du 22 déc. 2026 (B6) : résultat inconnu, renvoi, puis refus du serveur. La page dit « échec », comme la dernière
-/// tentative, et n'offre plus un bouton que le serveur refuserait toujours.
+/// Audit du 22 déc. 2026 (B6) : résultat inconnu, renvoi, puis refus du serveur. La première tentative est peut-être
+/// arrivée : la page demande toujours de vérifier « Envoyés », sans un bouton que le serveur refuserait toujours.
 #[tokio::test]
-async fn ac_p1_t9c_failed_resend_is_a_failure_without_button() -> R<()> {
+async fn ac_p1_t9c_refused_resend_keeps_the_unknown_result() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
@@ -497,8 +497,7 @@ async fn ac_p1_t9c_failed_resend_is_a_failure_without_button() -> R<()> {
     .execute(&pool)
     .await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    assert!(html.contains("échec de l&#39;envoi") || html.contains("échec de l'envoi"), "{html}");
-    assert!(!html.contains("vérifiez le dossier") && !html.contains("/resend"), "{html}");
+    assert!(html.contains("vérifiez le dossier") && !html.contains("/resend"), "{html}");
     assert_eq!(resend(&app, n, &agent, &message, true).await?.0, StatusCode::CONFLICT);
     Ok(())
 }

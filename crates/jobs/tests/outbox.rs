@@ -91,11 +91,11 @@ async fn fixture(pool: &PgPool, emails: &[(&str, &str)]) -> Result<(), Error> {
            VALUES ('0190a8f0-0000-7000-8000-0000000000c1', '0190a8f0-0000-7000-8000-0000000000d1',
                    '0190a8f0-0000-7000-8000-0000000000b1', 'email', 'Écran noir', 'open', now());
          INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text, body_new_text)
-           VALUES ('0190a8f0-0000-7000-8000-0000000000f1', '0190a8f0-0000-7000-8000-0000000000c1', 'inbound',
+           VALUES ('0190a8f0-0000-7000-8000-0000000000e0', '0190a8f0-0000-7000-8000-0000000000c1', 'inbound',
                    '0190a8f0-0000-7000-8000-0000000000d1', 'Bonjour,\nl''écran reste noir.', NULL);
          INSERT INTO email_meta (message_id_pk, rfc_message_id, message_id_hash, raw_sha256, in_reply_to, references_ids,
                                  from_address, auth_results, category)
-           VALUES ('0190a8f0-0000-7000-8000-0000000000f1', 'client-1@example.net', decode(repeat('01', 32), 'hex'),
+           VALUES ('0190a8f0-0000-7000-8000-0000000000e0', 'client-1@example.net', decode(repeat('01', 32), 'hex'),
                    decode(repeat('02', 32), 'hex'), 'client-0@example.net', ARRAY['client-0@example.net'],
                    'nadia@example.net', '{}', 'human');
          INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)

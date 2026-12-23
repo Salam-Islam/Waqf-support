@@ -157,7 +157,7 @@ impl Message {
             blocks,
             id: row.id,
             // Confirmé plus bas selon l'agent et la boîte.
-            resend: row.delivery == "unknown" && row.resends_left,
+            resend: row.resendable,
             cancel: None,
             cancel_until_us: row.cancel_until_us,
             datetime: crate::inbox::iso_minute(&row.at),
