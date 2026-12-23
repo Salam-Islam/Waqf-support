@@ -22,6 +22,13 @@ impl TrackingToken {
         &self.0
     }
 
+    /// Relit le jeton d'un lien : 32 chiffres hexadécimaux minuscules, comme `link` les écrit, et rien d'autre.
+    pub fn parse(text: &str) -> Option<Self> {
+        let plain = text.len() == TRACKING_TOKEN_BYTES * 2 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        let bits = plain.then(|| u128::from_str_radix(text, 16).ok()).flatten()?;
+        Some(Self(bits.to_be_bytes()))
+    }
+
     /// Le lien de suivi, sur l'origine publique de l'outil (sans `/` final) : jeton en hexadécimal minuscule.
     pub fn link(&self, origin: &str) -> String {
         format!("{origin}/w/v1/track/{:032x}", u128::from_be_bytes(self.0))
@@ -39,5 +46,20 @@ mod tests {
         assert_eq!(token.as_bytes(), &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0xab, 0xcd, 0xef, 0xfe, 0xff]);
         let link = token.link("https://support.example.org");
         assert_eq!(link, "https://support.example.org/w/v1/track/000102030405060708090aabcdeffeff");
+        assert_eq!(TrackingToken::parse("000102030405060708090aabcdeffeff"), Some(token));
+    }
+
+    #[test]
+    fn ac_p3_t3_link_token_read_strictly() {
+        for refused in [
+            "",
+            "000102030405060708090aabcdeffef",
+            "000102030405060708090aabcdeffeff0",
+            "000102030405060708090AABCDEFFEFF",
+            "+00102030405060708090aabcdeffeff",
+            "g00102030405060708090aabcdeffeff",
+        ] {
+            assert_eq!(TrackingToken::parse(refused), None, "{refused}");
+        }
     }
 }

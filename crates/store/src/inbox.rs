@@ -140,7 +140,7 @@ pub async fn list(
         "WITH cursor AS (SELECT priority, updated_at, id FROM conversations WHERE number = $3),
          sla AS MATERIALIZED (SELECT * FROM conversation_sla($15, $16, $17, $18, $19)),
          page AS (
-           SELECT c.id, c.channel, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority
+           SELECT c.id, c.channel, c.confirmed_email, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority
            FROM conversations c
            WHERE CASE $1
                    WHEN 'unassigned' THEN c.status = 'open' AND c.assignee_id IS NULL
@@ -181,7 +181,7 @@ pub async fn list(
            LIMIT $4)
          SELECT c.number, c.subject, ct.display_name AS contact_name,
                 coalesce((SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
-                          ORDER BY ce.created_at, ce.email LIMIT 1),
+                          ORDER BY ce.email = c.confirmed_email DESC NULLS LAST, ce.created_at, ce.email LIMIT 1),
                          CASE WHEN c.channel = 'widget' THEN ct.unverified_email::text END) AS contact_email,
                 c.status::text AS status, a.display_name AS assignee,
                 to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS updated,

@@ -1,5 +1,5 @@
 //! Purge des traces d'accès (audit du 22 déc. 2026, C1) : sessions finies, invitations expirées et liens de suivi
-//! échus ou révoqués (P3-T1d2), oubliés après `ACCESS_TRACE_KEEP`. Rien ici ne ferme un accès : ils ne servent déjà plus.
+//! échus (P3-T3 : `TRACKING_TOKEN_VALIDITY` après la dernière activité) ou révoqués (P3-T1d2), oubliés après `ACCESS_TRACE_KEEP`. Rien ici ne ferme un accès : ils ne servent déjà plus.
 
 use domain::{Timestamp, limits};
 use sqlx::PgPool;
@@ -35,11 +35,17 @@ pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
     .await?;
     let links = sqlx::query(
         "DELETE FROM tracking_tokens WHERE token_hash IN (
-           SELECT token_hash FROM tracking_tokens
-            WHERE least(expires_at, revoked_at) < 'epoch'::timestamptz + $1 * interval '1 microsecond' LIMIT $2)",
+           SELECT t.token_hash FROM tracking_tokens t, (SELECT 'epoch'::timestamptz + $1 * interval '1 microsecond' AS at) cut
+            WHERE t.revoked_at < cut.at
+               OR (t.expires_at < cut.at
+                   AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = t.conversation_id
+                                     AND m.kind IN ('inbound', 'public_reply')
+                                     AND m.created_at >= cut.at - $3::bigint * interval '1 second'))
+            LIMIT $2)",
     )
     .bind(cutoff)
     .bind(limits::ACCESS_PURGE_BATCH_MAX)
+    .bind(crate::tracking::validity()?)
     .execute(pool)
     .await?;
     Ok(sessions.rows_affected() + invitations.rows_affected() + links.rows_affected())

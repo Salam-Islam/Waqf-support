@@ -72,7 +72,7 @@ pub async fn find(conn: &mut PgConnection, query: &Query, since: Option<Timestam
            LIMIT $3)
          SELECT c.number, c.subject, ct.display_name AS contact_name,
                 coalesce((SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
-                          ORDER BY ce.created_at, ce.email LIMIT 1),
+                          ORDER BY ce.email = c.confirmed_email DESC NULLS LAST, ce.created_at, ce.email LIMIT 1),
                          CASE WHEN c.channel = 'widget' THEN ct.unverified_email::text END) AS contact_email,
                 c.status::text AS status, c.assignee_id::text AS assignee_id, a.display_name AS assignee, c.language,
                 (extract(epoch FROM c.updated_at) * 1000000)::bigint AS updated_us,

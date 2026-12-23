@@ -949,9 +949,11 @@ pub const WIDGET_ACK_DOMAIN_MAX_PER_HOUR: u32 = 15;
 /// Heures pleines suivantes où un accusé au-delà de ces bornes peut attendre son tour (P3-T1d2) ; toutes prises, il est
 /// abandonné. Le dernier départ possible laisse au moins une heure d'essais avant `ACK_MAX_AGE`.
 pub const WIDGET_ACK_DEFER_MAX_HOURS: u32 = 23;
-/// Jeton de suivi d'une demande du formulaire (SPEC F-WIDGET-4) : 128 bits, valable 90 jours.
+/// Jeton de suivi d'une demande du formulaire (SPEC F-WIDGET-4) : 128 bits, valable 90 jours après la dernière activité.
 pub const TRACKING_TOKEN_BYTES: usize = 16;
 pub const TRACKING_TOKEN_VALIDITY: Duration = Duration::from_hours(90 * 24);
+/// Échanges montrés par la page de suivi, les plus récents (P3-T3).
+pub const TRACKING_MESSAGES_MAX: u32 = 100;
 
 // Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
