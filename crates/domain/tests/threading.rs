@@ -179,7 +179,9 @@ proptest! {
             let target = match &decision {
                 ThreadDecision::Attach { conversation, via, .. } => { prop_assert_eq!(*via, ThreadVia::Token); *conversation }
                 ThreadDecision::NewLinked { previous, .. } => *previous,
-                ThreadDecision::New => return Err(TestCaseError::fail("jeton valide ignoré")),
+                ThreadDecision::New | ThreadDecision::Bounce { .. } => {
+                    return Err(TestCaseError::fail("jeton valide ignoré"));
+                }
             };
             prop_assert_eq!(target, c);
         }
@@ -287,6 +289,11 @@ fn ac_p1_t5_unverified_attach_flagged() -> TestResult {
         ..Verified::default()
     });
     let none = AuthResults::Trusted(Verified { dmarc: Some(AuthVerdict::None), ..Verified::default() });
+    let bounce = ThreadDecision::Bounce {
+        conversation: a,
+        message: domain::MessageId::parse("0190a8f0-0000-7000-8000-0000000000e1")?,
+        outcome: domain::bounce::BounceOutcome::Failed,
+    };
     let from = Some("example.net");
     // (décision, authentification, attendu)
     let cases = [
@@ -297,6 +304,8 @@ fn ac_p1_t5_unverified_attach_flagged() -> TestResult {
         (via(ThreadVia::Headers), &aligned, false),
         (via(ThreadVia::Subject), &aligned, false),
         (via(ThreadVia::Token), &AuthResults::Unknown, false),
+        (bounce, &AuthResults::Unknown, true),
+        (bounce, &aligned, false),
         (ThreadDecision::New, &AuthResults::Unknown, false),
         (ThreadDecision::NewLinked { previous: a, sender: SenderCheck::Mismatch }, &AuthResults::Unknown, false),
     ];

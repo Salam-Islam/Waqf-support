@@ -349,6 +349,39 @@ async fn queued_reply(pool: &PgPool) -> TestResult<(ConversationId, MessageId)> 
     Ok((id, message))
 }
 
+/// P1-T22f : une demande a une réponse dès qu'une réponse publique existe, même en échec ; annulée, elle ne compte pas ; une
+/// note interne non plus.
+#[tokio::test]
+async fn ac_p1_t22_answered_means_a_public_reply() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, _) = queued_reply(&pool).await?;
+    let other: String = sqlx::query_scalar(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT contact_id, mailbox_id, channel, 'Autre', 'open', now() FROM conversations RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(!store::reply::answered(&pool, ConversationId::parse(&other)?).await?, "la réponse d'une autre demande");
+    for (kind, delivery, expected) in [
+        ("public_reply", "queued", true),
+        ("public_reply", "failed", true),
+        ("public_reply", "cancelled", false),
+        ("internal_note", "none", false),
+    ] {
+        sqlx::query(
+            "UPDATE messages SET kind = $2::text::message_kind, delivery = $3::text::message_delivery
+              WHERE conversation_id = $1::uuid AND author_agent_id IS NOT NULL",
+        )
+        .bind(id.to_string())
+        .bind(kind)
+        .bind(delivery)
+        .execute(&pool)
+        .await?;
+        assert_eq!(store::reply::answered(&pool, id).await?, expected, "{kind} {delivery}");
+    }
+    Ok(())
+}
+
 /// Comme le travailleur d'envoi : la retenue des boîtes en marche parallèle (transaction à part), les baux échus, puis la
 /// réservation.
 async fn claim_at(app: &PgPool, at: i64) -> TestResult<Option<send::Claimed>> {
@@ -571,6 +604,36 @@ async fn ac_p1_t9_settled_reply_reported_once() -> TestResult {
     assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'sent'").await?, 1);
     assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'reply.settled_sent'").await?, 1);
     assert_eq!(count(&pool, "SELECT count(*) FROM conversation_events WHERE type = 'PublicReplySent'").await?, 1);
+    Ok(())
+}
+
+/// Retrouvé dans « Envoyés », mais entre la lecture et l'écriture un avis de non-remise a donné l'issue de la ligne, ou
+/// une ligne plus récente existe : rien ne change (P2-T4c2 ; l'avis lui-même : `testkit/tests/bounce.rs`).
+#[tokio::test]
+async fn ac_p2_t4_bounce_settle_needs_the_last_line_still_unknown() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, message) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let cap = testkit::send_worker_capability;
+    send::finish_failed(&app, cap(), &claimed, "unknown_result", None, at_us(T0)?).await?;
+    let mailbox_id: String = sqlx::query_scalar("SELECT id::text FROM mailboxes").fetch_one(&pool).await?;
+    let item = send::Unsettled { outbox_id: claimed.outbox_id, message_id: message.to_string(), mailbox_id };
+    for (change, undo) in [
+        ("UPDATE outbox SET send_error = 'smtp_permanent'", "UPDATE outbox SET send_error = 'unknown_result'"),
+        (
+            "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, dead_at, send_error, created_at)
+             SELECT kind, 'send_email:0:2', payload, message_id, recipient, now(), 'unknown_result', created_at + interval '1 minute' FROM outbox",
+            "DELETE FROM outbox WHERE idempotency_key = 'send_email:0:2'",
+        ),
+    ] {
+        sqlx::query(change).execute(&pool).await?;
+        assert!(!send::settle_sent(&app, cap(), &item, at_us(T0 + SECOND)?).await?, "{change}");
+        assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'sent'").await?, 0);
+        assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'reply.settled_sent'").await?, 0);
+        sqlx::query(undo).execute(&pool).await?;
+    }
+    assert!(send::settle_sent(&app, cap(), &item, at_us(T0 + SECOND)?).await?, "la ligne est de nouveau inconnue");
     Ok(())
 }
 

@@ -6,7 +6,7 @@ mod support;
 use std::time::Duration;
 
 use domain::{Timestamp, limits};
-use jobs::queue_check::{TASK, run};
+use jobs::queue_check::run;
 use sqlx::PgPool;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -104,7 +104,8 @@ async fn ac_p1_t5_queue_check_is_bounded_and_retried() -> TestResult {
     assert_eq!(pause.0, [limits::QUEUE_CHECK_GRACE, limits::QUEUE_CHECK_INTERVAL]);
     assert_eq!(i64::try_from(queued(&pool).await?.len())?, max + 1);
     let max = u64::from(limits::QUEUE_CHECK_BATCH_MAX);
-    let passes = [support::pass_line("INFO", "ok", max, TASK), support::pass_line("INFO", "ok", 1, TASK)];
+    let passes =
+        [support::pass_line("INFO", "ok", max, "controle_file"), support::pass_line("INFO", "ok", 1, "controle_file")];
     assert_eq!(capture.passes(), passes);
     sqlx::query("ALTER TABLE inbound_queue RENAME TO absente").execute(&pool).await?;
     let mut pause = StopAtSecond::default();

@@ -58,6 +58,9 @@ fn recorded_since(since: SinceQueued) -> Command {
 fn failed() -> Command {
     Command::RecordPublicReplyFailed { cap: CanRecordSend::for_send_worker(), message: sent_message() }
 }
+fn bounced() -> Command {
+    Command::RecordPublicReplyBounced { cap: CanIngest::for_reception_job(), message: sent_message() }
+}
 fn tag(n: u128) -> TagId {
     TagId::from_uuid(Uuid::from_u128(n)).unwrap()
 }
@@ -471,6 +474,7 @@ enum Spec {
     Sent,
     SentCrossed,
     Failed,
+    Bounced,
     Priority(usize),
     Language(usize),
     LanguageFromEmail(usize),
@@ -503,6 +507,7 @@ impl Spec {
             Spec::Sent => recorded(),
             Spec::SentCrossed => recorded_since(SinceQueued::NeedsTeam),
             Spec::Failed => failed(),
+            Spec::Bounced => bounced(),
         }
     }
 }
@@ -533,6 +538,7 @@ fn any_command() -> impl Strategy<Value = Spec> {
         Just(Spec::Sent),
         Just(Spec::SentCrossed),
         Just(Spec::Failed),
+        Just(Spec::Bounced),
         (0_usize..4).prop_map(Spec::Priority),
     ]
 }
@@ -707,6 +713,17 @@ fn ac_p1_t9_failed_reply_reopens_request() {
             want.push(Event::StatusChanged { to: ConversationStatus::Open });
         }
         assert_eq!(decided.events(), want, "{status:?}");
+    }
+}
+
+/// P2-T4c2 : un avis de non-remise, noté par la réception, a exactement l'effet d'un échec d'envoi, dans tout statut.
+#[test]
+fn ac_p2_t4_bounce_has_the_effect_of_a_failed_send() {
+    for status in statuses() {
+        let state = with_status(status);
+        let bounced = decide(&state, bounced(), t(40)).unwrap();
+        assert_eq!(bounced, decide(&state, failed(), t(40)).unwrap(), "{status:?}");
+        assert_eq!(bounced.actor(), Actor::System);
     }
 }
 

@@ -172,16 +172,16 @@ async fn ac_p1_t11_assign_stale_version_conflict() -> R<()> {
     );
     let version = form_version(&app, n, &agent).await?;
     let (code, redirect, _) = post(&app, n, "assign", &agent, form(&version, &first), true).await?;
-    assert_eq!((code, redirect.as_deref()), (StatusCode::OK, Some(format!("/c/WS-{n}").as_str())));
+    assert_eq!((code, redirect), (StatusCode::OK, Some(format!("/c/WS-{n}?fait=assign&vers={first}"))));
     let after = row(&pool, n).await?;
     assert_eq!((after.2.as_deref(), after.3), (Some(first.as_str()), 1));
     let (code, redirect, body) = post(&app, n, "assign", &agent, form(&version, &second), true).await?;
     assert_eq!((code, redirect), (StatusCode::CONFLICT, None));
     assert!(body.contains("a changé depuis l'ouverture"), "{body}");
     assert_eq!(row(&pool, n).await?, after, "rien n'est écrit sur une page périmée");
-    // Le formulaire rechargé porte la nouvelle version et l'assigné courant.
+    // La page rechargée dit l'assigné courant, et ses formulaires portent la nouvelle version.
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    assert!(html.contains(&format!(r#"<option value="{first}" selected>Bilal</option>"#)), "{html}");
+    assert!(html.contains(" · <bdi>Bilal</bdi></span>"), "{html}");
     let fresh = form_version(&app, n, &agent).await?;
     assert_eq!(post(&app, n, "assign", &agent, form(&fresh, &second), true).await?.0, StatusCode::OK);
     assert_eq!(row(&pool, n).await?.2.as_deref(), Some(second.as_str()));
@@ -226,7 +226,7 @@ async fn ac_p1_t11_unassign_from_the_page() -> R<()> {
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
     let n = conversation(&pool).await?;
-    let choice = r#"<option value="none">Non assignée</option>"#;
+    let choice = "<button>Remettre dans Libres</button>";
     assert!(!get(&app, &format!("/c/WS-{n}"), &agent).await?.1.contains(choice), "rien à retirer");
     let version = form_version(&app, n, &agent).await?;
     assert_eq!(post(&app, n, "assign", &agent, form(&version, "none"), true).await?.0, StatusCode::CONFLICT);
@@ -241,7 +241,8 @@ async fn ac_p1_t11_unassign_from_the_page() -> R<()> {
     Ok(())
 }
 
-/// L'assigné parti (demande déjà résolue, qui garde son nom) reste affiché : le choix ne dit pas « Non assignée ».
+/// L'assigné parti (demande déjà résolue, qui garde son nom) reste écrit dans l'en-tête, et la demande peut
+/// être remise à l'équipe ; il n'est pas proposé dans « Passer à ».
 #[tokio::test]
 async fn ac_p1_t11_gone_assignee_stays_shown() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -254,12 +255,12 @@ async fn ac_p1_t11_gone_assignee_stays_shown() -> R<()> {
         .bind(n)
         .execute(&pool)
         .await?;
-    let gone = r#"<option value="" disabled selected>Bilal</option>"#;
-    let page = get(&app, &format!("/c/WS-{n}"), &agent).await?.1;
-    assert!(!page.contains(gone) && page.contains(r#" selected>Bilal</option>"#), "encore dans la liste");
     sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(&other).execute(&pool).await?;
     let page = get(&app, &format!("/c/WS-{n}"), &agent).await?.1;
-    assert!(page.contains(gone) && page.contains(r#"<option value="none">Non assignée</option>"#));
+    let statut = page.split_once("<span class=\"statut\">").ok_or("état")?.1.split_once("</p>").ok_or("fin")?.0;
+    assert!(statut.contains("<bdi>Bilal</bdi>"), "{statut}");
+    assert!(page.contains("<button>Remettre dans Libres</button>"));
+    assert!(!page.contains(&format!("id=\"pass-{other}\"")), "un compte parti ne reçoit plus de demande");
     Ok(())
 }
 
@@ -278,7 +279,7 @@ async fn ac_p1_t11_status_actions_follow_domain_table() -> R<()> {
             Ok::<_, Box<dyn Error>>((code, body, row(&pool, n).await?.0))
         }
     };
-    assert_eq!(act("resolve").await?.2, "resolved");
+    assert_eq!(act("resolve&confirm=1").await?.2, "resolved");
     assert_eq!(act("reopen").await?.2, "open");
     let until: i64 = {
         assert_eq!(act("snooze").await?.2, "snoozed");
@@ -398,8 +399,13 @@ async fn ac_p1_t8d_action_keeps_view() -> R<()> {
     let n = conversation(&pool).await?;
     let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
     let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
-    let expected = format!("/c/WS-{n}?view=pending");
-    for (route, value) in [("priority", "high".to_owned()), ("assign", other), ("status", "snooze".to_owned())] {
+    let passed = format!("&fait=assign&vers={other}");
+    for (route, value, done) in [
+        ("priority", "high".to_owned(), ""),
+        ("assign", other.clone(), passed.as_str()),
+        ("status", "snooze".to_owned(), "&fait=snooze"),
+    ] {
+        let expected = format!("/c/WS-{n}?view=pending{done}");
         let version = form_version(&app, n, &agent).await?;
         let (code, redirect, _) = post_from(&app, n, route, &agent, form(&version, &value), &from).await?;
         assert_eq!((code, redirect.as_deref()), (StatusCode::OK, Some(expected.as_str())), "{route}");
@@ -547,8 +553,8 @@ async fn ac_p1_t20_snooze_for_a_chosen_duration() -> R<()> {
 }
 
 /// Essai du 15 déc. : après « Résoudre », l'agent restait sur la demande fermée et devait revenir à la liste. Comme dans
-/// Intercom, résoudre, reporter ou classer en spam ouvre la demande suivante de la même vue (filtres gardés) ; sans
-/// suivante, on reste sur la demande. Le numéro suivant vient de la liste affichée et passe par le même contrôle que
+/// Intercom, résoudre, mettre en pause ou classer en spam mène à la demande suivante de la même vue (filtres gardés) :
+/// depuis P1-T22f, la page le dit et la propose (`suite`) au lieu d'y sauter, pour laisser annuler. Le numéro suivant vient de la liste affichée et passe par le même contrôle que
 /// l'adresse de la page (`ConversationNumber`).
 #[tokio::test]
 async fn ac_p1_t20_resolve_opens_the_next_request() -> R<()> {
@@ -575,10 +581,10 @@ async fn ac_p1_t20_resolve_opens_the_next_request() -> R<()> {
         let body = format!("{}&next={bad}", form(&version, "resolve"));
         assert_eq!(post_from(&app, n, "status", &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "{bad}");
     }
-    // Reporter ouvre aussi la suivante ; réveiller (la demande reste dans la vue) ne le peut pas.
+    // Mettre en pause propose aussi la suivante ; reprendre (la demande reste dans la vue) ne le peut pas.
     let body = format!("{}&next=WS-{m}", form(&version, "snooze-1h"));
     let (code, redirect, _) = post_from(&app, n, "status", &agent, body, &from).await?;
-    assert_eq!((code, redirect), (StatusCode::OK, Some(format!("/c/WS-{m}?view=open"))));
+    assert_eq!((code, redirect), (StatusCode::OK, Some(format!("/c/WS-{n}?view=open&fait=snooze&suite=WS-{m}"))));
     let version = form_version(&app, n, &agent).await?;
     let body = format!("{}&next=WS-{m}", form(&version, "unsnooze"));
     assert_eq!(post_from(&app, n, "status", &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "réveiller");
@@ -587,30 +593,62 @@ async fn ac_p1_t20_resolve_opens_the_next_request() -> R<()> {
         let body = format!("{}&next=WS-{m}", form(&bad, "resolve"));
         assert_eq!(post_from(&app, n, "status", &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "{bad}");
     }
-    // Une autre route que le statut ne prend pas de suivante.
-    let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
-    let body = format!("{}&next=WS-{m}", form(&version, &other));
-    assert_eq!(post_from(&app, n, "assign", &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "assigner");
+    // Un changement du panneau, ou se l'assigner, laisse travailler sur la demande : pas de suivante.
+    let me: String =
+        sqlx::query_scalar("SELECT id::text FROM agents WHERE email = 'a@example.org'").fetch_one(&pool).await?;
+    for (route, value) in [("priority", "high"), ("assign", me.as_str())] {
+        let body = format!("{}&next=WS-{m}", form(&version, value));
+        assert_eq!(post_from(&app, n, route, &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "{route}");
+    }
     assert_eq!(post(&app, n, "status", &agent, form(&version, "unsnooze"), true).await?.0, StatusCode::OK);
     assert_eq!(row(&pool, n).await?.0, "open");
     // Dernière ligne de la liste (réveillée, elle passe après m) : la suivante est celle d'avant.
     let (_, page) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
     assert!(page.contains(&format!("<input type=\"hidden\" name=\"next\" value=\"WS-{m}\">")), "{page}");
     let version = form_version(&app, n, &agent).await?;
-    let body = format!("{}&next=WS-{m}", form(&version, "resolve"));
+    let body = format!("{}&next=WS-{m}", form(&version, "resolve&confirm=1"));
     let (code, redirect, _) = post_from(&app, n, "status", &agent, body, &from).await?;
-    let expected = format!("/c/WS-{m}?view=open");
+    let expected = format!("/c/WS-{n}?view=open&fait=resolve&suite=WS-{m}");
     assert_eq!((code, redirect.as_deref()), (StatusCode::OK, Some(expected.as_str())));
     assert_eq!(row(&pool, n).await?.0, "resolved");
     // Plus aucune autre demande dans la vue : pas de suivante, on reste sur la demande.
     let (_, page) = get(&app, &format!("/c/WS-{m}?view=open"), &agent).await?;
     assert!(!page.contains("name=\"next\""), "{page}");
-    // Classer en spam ouvre aussi la demande donnée.
+    // Classer en spam propose aussi la demande donnée.
     let version = form_version(&app, m, &agent).await?;
     let body = format!("{}&next=WS-{n}", form(&version, "spam"));
     let (code, redirect, _) =
         post_from(&app, m, "status", &agent, body, &format!("{ORIGIN}/c/WS-{m}?view=open")).await?;
-    assert_eq!((code, redirect), (StatusCode::OK, Some(format!("/c/WS-{n}?view=open"))));
+    assert_eq!((code, redirect), (StatusCode::OK, Some(format!("/c/WS-{m}?view=open&fait=spam&suite=WS-{n}"))));
+    Ok(())
+}
+
+/// P1-T22f : une demande hors de la page chargée de la liste (file longue), ou dernière d'une page qui a une suite,
+/// propose la tête de la liste : le bandeau n'est jamais sans suivante tant qu'il reste une demande.
+#[tokio::test]
+async fn ac_p1_t22_next_is_the_head_when_the_queue_is_long() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let first = conversation(&pool).await?;
+    let page = i64::from(domain::limits::INBOX_PAGE_MAX);
+    sqlx::query(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT contact_id, mailbox_id, channel, 'Suite ' || i, 'open', now() + i * interval '1 minute'
+         FROM conversations, generate_series(1, $2) AS i WHERE number = $1",
+    )
+    .bind(first)
+    .bind(page)
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE conversations SET updated_at = 'epoch'::timestamptz + number * interval '1 minute'")
+        .execute(&pool)
+        .await?;
+    let next = |n: i64| format!("<input type=\"hidden\" name=\"next\" value=\"WS-{n}\">");
+    for (open, expected) in [(first, first + 1), (first + page - 1, first), (first + page, first)] {
+        let (_, html) = get(&app, &format!("/c/WS-{open}?view=open"), &agent).await?;
+        assert!(html.contains(&next(expected)), "WS-{open} : {html}");
+    }
     Ok(())
 }
 
@@ -652,41 +690,260 @@ async fn ac_p1_t20_panel_change_saved_without_reload() -> R<()> {
     let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
     let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
     let path = format!("/c/WS-{n}?view=pending");
-    let expected = serde_json::json!({
-        "path": path, "target": "#main", "select": "#main", "swap": "outerMorph", "replace": path,
-    });
-    for (route, value) in [
-        ("priority", "high".to_owned()),
-        ("assign", other),
-        ("language", "ar".to_owned()),
-        ("status", "resolve".to_owned()),
+    let passed = format!("&fait=assign&vers={other}");
+    // Un geste qui clôt ou transmet ajoute son bandeau (P1-T22f).
+    for (route, value, done) in [
+        ("priority", "high".to_owned(), ""),
+        ("assign", other.clone(), passed.as_str()),
+        ("language", "ar".to_owned(), ""),
+        ("status", "resolve&confirm=1".to_owned(), "&fait=resolve"),
     ] {
+        let path = format!("{path}{done}");
+        let expected = serde_json::json!({
+            "path": path, "target": "#main", "select": "#main", "swap": "outerMorph", "replace": path,
+        });
         let version = form_version(&app, n, &agent).await?;
         let (code, redirect, location) = post_raw(&app, n, route, &agent, form(&version, &value), &from).await?;
-        assert_eq!((code, redirect, location), (StatusCode::OK, None, Some(expected.clone())), "{route}");
+        assert_eq!((code, redirect, location), (StatusCode::OK, None, Some(expected)), "{route}");
     }
     assert_eq!(row(&pool, n).await?.0, "resolved");
     Ok(())
 }
 
-/// P1-T20c : une action qui ouvre la demande suivante (`next`) change de page : elle garde `HX-Redirect`.
+/// Bandeau d'après un geste (P1-T22f) : le morceau de page entre `id="fait"` et le champ, s'il est là.
+fn banner(html: &str) -> Option<&str> {
+    let (_, rest) = html.split_once("<div class=\"fait\" id=\"fait\"")?;
+    Some(rest.split_once("<div class=\"composer\"")?.0)
+}
+
+/// P1-T22f (DIRECTION §2) : résoudre, mettre en pause, classer en spam ou passer à un collègue garde la page de la
+/// demande ; à la place du champ, elle dit ce qui est fait, offre le geste inverse s'il est permis, puis « Continuer
+/// ici » et « Demande suivante ». La vue est gardée, et les gestes qui laissent travailler n'affichent rien.
 #[tokio::test]
-async fn ac_p1_t20_next_request_still_changes_page() -> R<()> {
+async fn ac_p1_t22_gesture_says_done_and_leads_to_next() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let admin = signed_in(&app, &pool, "chef@example.org", "admin").await?;
+    let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
+    let n = conversation(&pool).await?;
+    let from = format!("{ORIGIN}/c/WS-{n}?view=open");
+    let me: String =
+        sqlx::query_scalar("SELECT id::text FROM agents WHERE email = 'a@example.org'").fetch_one(&pool).await?;
+    let passed = format!("assign&vers={other}");
+    // (geste, valeur, mot de l'adresse, texte, valeur du geste qui revient en arrière)
+    let cases = [
+        ("status", "snooze-1h", "snooze", "Demande en pause.", Some("unsnooze")),
+        ("status", "resolve&confirm=1", "resolve", "Demande résolue.", Some("reopen")),
+        ("assign", other.as_str(), passed.as_str(), "Demande passée à <bdi>Bilal</bdi>", Some(me.as_str())),
+        ("assign", "none", "free", "Demande remise dans Libres.", Some(me.as_str())),
+        ("status", "spam", "spam", "Demande classée en spam.", None),
+    ];
+    for (route, value, word, text, undo) in cases {
+        let version = form_version(&app, n, &agent).await?;
+        let body = format!("{}&next=WS-900", form(&version, value));
+        let (code, redirect, location) = post_raw(&app, n, route, &agent, body, &from).await?;
+        let path = format!("/c/WS-{n}?view=open&fait={word}&suite=WS-900");
+        assert_eq!((code, redirect), (StatusCode::OK, None), "{word}");
+        assert_eq!(location.ok_or("HX-Location")?["path"], path, "{word}");
+        let (_, html) = get(&app, &path, &agent).await?;
+        let fait = banner(&html).ok_or_else(|| format!("bandeau absent : {word}"))?;
+        assert!(fait.contains(text), "{word} : {fait}");
+        assert!(fait.contains(&format!("id=\"fait-rester\" class=\"btn-2\" href=\"/c/WS-{n}?view=open\"")), "{fait}");
+        assert!(fait.contains("id=\"fait-suivante\" class=\"btn\" href=\"/c/WS-900?view=open\""), "{fait}");
+        assert!(html.contains("<div class=\"composer\" hidden>"), "le champ laisse sa place : {word}");
+        // Le bandeau dit déjà que c'est enregistré.
+        assert!(html.contains("<div id=\"triage-status\" role=\"status\" data-saved=\"\">"), "{html}");
+        match undo {
+            Some(value) => {
+                assert!(fait.contains(&format!("name=\"value\" value=\"{value}\"")), "{fait}");
+                assert!(fait.contains("<button id=\"fait-annuler\""), "{fait}");
+                // La même action de l'en-tête est cachée tant que le bandeau est là : une action, une place.
+                let hidden = html.matches("<form class=\"hors-fait\"").count();
+                assert_eq!(hidden, usize::from(word != passed), "{word} : {html}");
+            }
+            None => assert!(!fait.contains("<form"), "un agent ne sort pas une demande du spam : {fait}"),
+        }
+        // La même page sans le geste dans l'adresse : le champ, pas de bandeau.
+        let (_, plain) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
+        assert!(banner(&plain).is_none() && plain.contains("<div class=\"composer\">"), "{plain}");
+        if route == "status" && undo.is_some() {
+            let version = form_version(&app, n, &agent).await?;
+            let back = if word == "snooze" { "unsnooze" } else { "reopen" };
+            let (_, _, location) = post_raw(&app, n, "status", &agent, form(&version, back), &from).await?;
+            assert_eq!(location.ok_or("HX-Location")?["path"], format!("/c/WS-{n}?view=open"), "{back}");
+        }
+    }
+    // En spam, l'admin peut revenir en arrière depuis le bandeau.
+    let (_, html) = get(&app, &format!("/c/WS-{n}?view=open&fait=spam"), &admin).await?;
+    let fait = banner(&html).ok_or("bandeau de l'admin")?;
+    assert!(fait.contains("name=\"value\" value=\"not-spam\"") && !fait.contains("fait-suivante"), "{fait}");
+    Ok(())
+}
+
+/// P1-T22f : l'adresse ne fait pas dire n'importe quoi à la page. Un mot inconnu, un état qui ne correspond pas (la demande a
+/// été rouverte), une suivante mal formée ou égale à la demande : rien n'est affiché de faux. Un observateur ne voit rien.
+#[tokio::test]
+async fn ac_p1_t22_banner_only_tells_the_truth() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let n = conversation(&pool).await?;
+    let me: String =
+        sqlx::query_scalar("SELECT id::text FROM agents WHERE email = 'a@example.org'").fetch_one(&pool).await?;
+    let mine = "UPDATE conversations SET assignee_id = $2::uuid WHERE number = $1";
+    sqlx::query(mine).bind(n).bind(&me).execute(&pool).await?;
+    for word in ["resolve", "snooze", "spam", "assign", "reopen", "", "%3Cb%3E"] {
+        let (code, html) = get(&app, &format!("/c/WS-{n}?fait={word}&suite=WS-2"), &agent).await?;
+        assert_eq!(code, StatusCode::OK, "{word}");
+        assert!(banner(&html).is_none() && html.contains("<div class=\"composer\">"), "{word} : {html}");
+    }
+    sqlx::query("UPDATE conversations SET assignee_id = NULL").execute(&pool).await?;
+    // Se l'assigner, c'est continuer dessus : pas de bandeau, même demandé.
+    let version = form_version(&app, n, &agent).await?;
+    let (_, _, location) =
+        post_raw(&app, n, "assign", &agent, form(&version, &me), &format!("{ORIGIN}/c/WS-{n}")).await?;
+    assert_eq!(location.ok_or("HX-Location")?["path"], format!("/c/WS-{n}"));
+    let (_, html) = get(&app, &format!("/c/WS-{n}?fait=assign"), &agent).await?;
+    assert!(banner(&html).is_none(), "{html}");
+    // Passée à Bilal, puis libérée ou prise par une autre : la page ne dit plus « passée à » ni « remise dans Libres » à tort.
+    let bilal = other_agent(&pool, "b@example.org", "Bilal \u{202e}lil", "agent", false).await?;
+    let hind = other_agent(&pool, "h@example.org", "Hind", "agent", false).await?;
+    for (assignee, said, shown) in [
+        (Some(&bilal), format!("assign&vers={bilal}"), true),
+        (Some(&hind), format!("assign&vers={bilal}"), false),
+        (Some(&bilal), "assign".to_owned(), false),
+        (Some(&bilal), "free".to_owned(), false),
+        (None, format!("assign&vers={bilal}"), false),
+        (None, "free".to_owned(), true),
+    ] {
+        sqlx::query(mine).bind(n).bind(assignee).execute(&pool).await?;
+        let (_, html) = get(&app, &format!("/c/WS-{n}?fait={said}"), &agent).await?;
+        assert_eq!(banner(&html).is_some(), shown, "{assignee:?} {said}");
+        assert!(!html.contains('\u{202e}'), "nom affiché sans contrôle bidirectionnel");
+    }
+    sqlx::query("UPDATE conversations SET status = 'resolved', status_by_kind = 'system' WHERE number = $1")
+        .bind(n)
+        .execute(&pool)
+        .await?;
+    for suite in
+        [format!("WS-{n}"), "WS-0".to_owned(), "javascript:alert(1)".to_owned(), "%2F%2Fevil.example".to_owned()]
+    {
+        let (_, html) = get(&app, &format!("/c/WS-{n}?fait=resolve&suite={suite}"), &agent).await?;
+        let fait = banner(&html).ok_or("bandeau")?;
+        assert!(!fait.contains("fait-suivante"), "{suite} : {fait}");
+    }
+    let (_, html) = get(&app, &format!("/c/WS-{n}?fait=resolve&suite=WS-2"), &viewer).await?;
+    assert!(!html.contains("id=\"fait\""), "{html}");
+    Ok(())
+}
+
+/// P1-T22f (relecture) : le menu « Passer à » tel que la page l'écrit. Quand la demande est à un collègue, y choisir mon
+/// nom la reprend (pas de suivante : je continue) ; un autre collègue ou « Remettre dans Libres » propose la suivante.
+#[tokio::test]
+async fn ac_p1_t22_pass_to_menu_posts_what_it_shows() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let me: String =
+        sqlx::query_scalar("SELECT id::text FROM agents WHERE email = 'a@example.org'").fetch_one(&pool).await?;
+    let bilal = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
+    let hind = other_agent(&pool, "h@example.org", "Hind", "agent", false).await?;
+    let n = conversation(&pool).await?;
+    sqlx::query(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT contact_id, mailbox_id, channel, 'Deuxième', 'open', now() FROM conversations WHERE number = $1",
+    )
+    .bind(n)
+    .execute(&pool)
+    .await?;
+    let from = format!("{ORIGIN}/c/WS-{n}?view=open");
+    for (id, value, onward) in [(&me, &me, false), (&hind, &hind, true), (&"none".to_owned(), &"none".to_owned(), true)]
+    {
+        sqlx::query("UPDATE conversations SET assignee_id = $2::uuid WHERE number = $1")
+            .bind(n)
+            .bind(&bilal)
+            .execute(&pool)
+            .await?;
+        let (_, page) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
+        let form = page.split(&format!("<form id=\"pass-{id}\"")).nth(1).ok_or("ligne du menu")?;
+        let form = form.split("</form>").next().ok_or("formulaire")?;
+        // Tous les champs du formulaire, comme le navigateur les envoie.
+        let fields: Vec<String> = form
+            .split("name=\"")
+            .skip(1)
+            .filter_map(|f| {
+                let name = f.split('"').next()?;
+                Some(format!("{name}={}", f.split("value=\"").nth(1)?.split('"').next()?))
+            })
+            .collect();
+        assert_eq!(fields.iter().any(|f| f.starts_with("next=")), onward, "{value} : {form}");
+        let (code, _, location) = post_raw(&app, n, "assign", &agent, fields.join("&"), &from).await?;
+        assert_eq!(code, StatusCode::OK, "{value} : {fields:?}");
+        let path = location.ok_or("HX-Location")?["path"].to_string();
+        assert_eq!((path.contains("fait="), path.contains("suite=")), (onward, onward), "{path}");
+        assert_eq!(row(&pool, n).await?.2.as_deref(), Some(value.as_str()).filter(|v| *v != "none"));
+    }
+    Ok(())
+}
+
+/// P1-T22f : résoudre une demande à laquelle personne n'a répondu demande une confirmation (409, rien d'écrit) ; confirmée,
+/// ou après une réponse publique, elle se résout. Une note interne ou une réponse annulée ne sont pas une réponse.
+#[tokio::test]
+async fn ac_p1_t22_resolve_without_reply_asks_first() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
-    let m: i64 = sqlx::query_scalar(
-        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
-         SELECT contact_id, mailbox_id, channel, 'Deuxième', 'open', now() FROM conversations WHERE number = $1
-         RETURNING number",
-    )
-    .bind(n)
-    .fetch_one(&pool)
-    .await?;
+    let insert = "INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                  SELECT id, $2::text::message_kind, $3::uuid, 'Texte.', $4::text::message_delivery FROM conversations WHERE number = $1";
+    let me: String =
+        sqlx::query_scalar("SELECT id::text FROM agents WHERE email = 'a@example.org'").fetch_one(&pool).await?;
+    for (kind, delivery) in [("internal_note", "none"), ("public_reply", "cancelled")] {
+        sqlx::query(insert).bind(n).bind(kind).bind(&me).bind(delivery).execute(&pool).await?;
+    }
     let version = form_version(&app, n, &agent).await?;
-    let body = format!("{}&next=WS-{m}", form(&version, "resolve"));
-    let (code, redirect, location) = post_raw(&app, n, "status", &agent, body, &format!("{ORIGIN}/c/WS-{n}")).await?;
-    assert_eq!((code, redirect, location), (StatusCode::OK, Some(format!("/c/WS-{m}")), None));
+    let body = format!("{}&next=WS-900", form(&version, "resolve"));
+    let (code, redirect, asked) = post(&app, n, "status", &agent, body, true).await?;
+    assert_eq!((code, redirect), (StatusCode::CONFLICT, None));
+    assert_eq!(row(&pool, n).await?.0, "open", "rien n'est écrit avant la confirmation");
+    assert!(
+        asked.contains("Personne n'a encore répondu") || asked.contains("Personne n&#39;a encore répondu"),
+        "{asked}"
+    );
+    for field in [format!("name=\"version\" value=\"{version}\""), "name=\"next\" value=\"WS-900\"".to_owned()] {
+        assert!(asked.contains(&field), "{field} : {asked}");
+    }
+    assert!(
+        asked.contains("name=\"confirm\" value=\"1\"") && asked.contains(">Résoudre sans répondre</button>"),
+        "{asked}"
+    );
+    // `confirm` ne vaut que « 1 », et pour résoudre seulement.
+    for (route, value) in
+        [("status", "resolve&confirm=0"), ("status", "spam&confirm=1"), ("priority", "high&confirm=1")]
+    {
+        assert_eq!(
+            post(&app, n, route, &agent, form(&version, value), true).await?.0,
+            StatusCode::BAD_REQUEST,
+            "{value}"
+        );
+    }
+    let confirmed = form(&version, "resolve&confirm=1");
+    assert_eq!(post(&app, n, "status", &agent, confirmed, true).await?.0, StatusCode::OK);
+    assert_eq!(row(&pool, n).await?.0, "resolved");
+    // Une réponse partie, même en échec d'envoi : plus de question.
+    for delivery in ["sent", "failed", "queued"] {
+        sqlx::query("DELETE FROM contact_emails").execute(&pool).await?; // l'adresse de la demande précédente
+        let n = conversation(&pool).await?;
+        sqlx::query(insert).bind(n).bind("public_reply").bind(&me).bind(delivery).execute(&pool).await?;
+        let version = form_version(&app, n, &agent).await?;
+        assert_eq!(
+            post(&app, n, "status", &agent, form(&version, "resolve"), true).await?.0,
+            StatusCode::OK,
+            "{delivery}"
+        );
+        assert_eq!(row(&pool, n).await?.0, "resolved", "{delivery}");
+    }
     Ok(())
 }

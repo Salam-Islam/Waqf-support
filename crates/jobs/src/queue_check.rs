@@ -9,15 +9,13 @@ use sqlx::PgPool;
 use crate::pass_log;
 use crate::reception::Pause;
 
-/// Nom de la tâche dans la ligne « passage », le même que son battement (`app`).
-pub const TASK: &str = "controle_file";
-
 /// Un contrôle par `QUEUE_CHECK_INTERVAL`, jusqu'à l'arrêt ; après un échec ou un lot plein, nouvel essai plus tôt.
 pub async fn run<C: Clock, P: Pause>(pool: &PgPool, clock: &C, pause: &mut P) {
     loop {
-        let timed = pass_log::start(TASK);
         let before = clock.now().checked_sub(limits::QUEUE_CHECK_GRACE).unwrap_or(domain::Timestamp::EPOCH);
-        let done = match store::ingest::requeue_lost(pool, before, limits::QUEUE_CHECK_BATCH_MAX).await {
+        let pass = store::ingest::requeue_lost(pool, before, limits::QUEUE_CHECK_BATCH_MAX);
+        let (timed, checked) = pass_log::watch(pass_log::Task::QueueCheck, pass).await;
+        let done = match checked {
             Ok(lost) => {
                 if lost > 0 {
                     tracing::error!(lost, "emails stockés absents de la file de traitement : remis en file");

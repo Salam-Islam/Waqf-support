@@ -173,7 +173,7 @@ ni `Display`, ni `Serialize`. Limite connue : il n'est pas effacé de la mémoir
 - **Existe** (P2-T4b) — `AutoResolve` et `AutoClose` : la tâche de fond `echeances` (`jobs::timers`, lancée avec `reveil`) cherche chaque minute les demandes en attente du client depuis 168 h
   (`AUTO_RESOLVE_AFTER`, depuis la dernière réponse envoyée) et les demandes résolues depuis 720 h (`AUTO_CLOSE_AFTER`, depuis la résolution), et leur applique les commandes `AutoResolve`
   et `AutoClose` (acteur système, sans capacité, refusées par `decide` avant l'échéance : `domain::sla`). Un message du client arrivé entre-temps l'emporte (version) ; un message du contact
-  entré sans rouvrir depuis le début du statut (indésirable, rebond de notre réponse ; pas une auto-réponse reconnue à ses en-têtes) l'empêche aussi, contrôlé sous le verrou de la ligne (`PgRepo::commit_aged`).
+  entré sans rouvrir depuis le début du statut (indésirable, avis de retard ; pas une auto-réponse reconnue à ses en-têtes) l'empêche aussi, contrôlé sous le verrou de la ligne (`PgRepo::commit_aged`).
   L'auto-clôture ne tourne que si `auto_close = true` (configuration, éteinte par défaut). Rien n'est envoyé. Les délais se règlent (`auto_resolve_hours`, `auto_close_hours` : `domain::sla::AutoDelays`, bornés, portés par les commandes ; P2-T4c1).
 - **Existe** — les autres colonnes passent par une route (`/c/{number}/status`, `/reply`) ou par la réception (`MessageReceived`).
 
@@ -211,6 +211,7 @@ pub enum ConversationStatus {
   `PublicReplyQueued` et `PublicReplyCancelled` ne changent pas le statut.
 - `PublicReplyFailed` (audit du 22 déc. 2026) : réponse définitivement refusée, ou au résultat inconnu (coupure, travailleur disparu). Commande `RecordPublicReplyFailed`, même capacité, dans la
   même transaction que `delivery = 'failed'`. Une demande en attente, reportée ou résolue revient à Ouverte ; elle n'est donc plus résolue toute seule. Un échec temporaire, repris plus tard, n'écrit rien.
+  Même événement quand un avis de non-remise dit que la réponse, partie, n'est pas arrivée (P2-T4c2, EMAIL §4.4) : commande `RecordPublicReplyBounced`, capacité `CanIngest` de la réception.
 - `MessageReceived` s'écrit pour **chaque** message du client qui rouvre (`classify::effects`), même sur une demande déjà ouverte : la version avance, et une page ouverte avant lui est
   refusée à l'envoi comme au changement de statut (F-COLLAB-4). La réception prend le verrou de la demande avant de la lire. En spam : rien ne s'écrit.
 - `Reopen` (agent) ne vaut que depuis `Resolved`. `Closed` est définitif : un nouveau message crée une conversation liée (F-MAIL-IN-9).
@@ -235,7 +236,7 @@ Tous les événements sont écrits dans `conversation_events` (en ajout seulemen
 `ResponseInserted`, `AiDraftGenerated`, `AiDraftUsed`, `AiAnswerShown`, `AiAbstained`, `HandedOffToHuman`, `LinkedToBulletin`, `ContactErased`.
 
 Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 13 ci-dessus. Le premier message d'une demande n'écrit que
-`ConversationOpened` ; un message qui ne rouvre pas (indésirable, rebond, auto-réponse reconnue à ses en-têtes) n'écrit aucun événement.
+`ConversationOpened` ; un message qui ne rouvre pas (indésirable, rebond, auto-réponse reconnue à ses en-têtes) n'écrit aucun événement, sauf un avis d'échec de notre réponse (`PublicReplyFailed`).
 
 Un email rejeté avant d'être lu (trop gros, en-têtes trop gros) n'appartient à aucune conversation : il devient une ligne `rejected` du registre
 `inbound_emails` (P1-T2), pas un événement.
@@ -353,7 +354,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | POST | `/c/{number}/draft` | agent | Brouillon de la réponse (version vue, texte ; vide : effacé), `204` | **Existe** (P1-T12f2) |
 | POST | `/c/{number}/reply/{id}/cancel` | agent | Annuler pendant le délai réglé | **Existe** sous `/c/{number}/cancel` (et `/resend`, non décrit ici) ; les deux renvoient `HX-Location` (P1-T20) |
 | POST | `/c/{number}/note` | agent (`can_note`) | Note interne, puis `HX-Location` : la page est relue sans rechargement (P1-T20c) | **Existe** (P1-T10a) |
-| POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | Succès : `HX-Location` (même page relue sans rechargement, fusion de `#main`, P1-T20c), ou `HX-Redirect` vers la demande suivante (`next`) | **Existe** : `assign`, `status`, `priority`, `language`, et `tag` / `untag` (pas `/tags`) |
+| POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | Succès : `HX-Location` (même page relue sans rechargement, fusion de `#main`, P1-T20c), avec `fait`, `vers` et `suite` dans l'adresse après un geste qui clôt ou transmet (bandeau, P1-T22f) ; 409 et confirmation pour résoudre sans réponse (`confirm=1`) | **Existe** : `assign`, `status`, `priority`, `language`, et `tag` / `untag` (pas `/tags`) |
 | POST | `/c/{number}/presence` | viewer | Battement (`kind=viewing`, ou `composing` réservé à qui peut répondre) ; renvoie les collègues présents | **Existe** (P1-T11c) |
 | GET | `/events` | viewer | SSE : `conv` (identifiant d'une demande changée) ou `resync` ; tout rôle (toute l'équipe voit toutes les demandes) ; 8 flux par agent, 200 en tout, 5 min puis réouverture | **Existe** (P1-T8c) |
 | GET/POST | `/responses` | agent (réservée aux agents) ; publique avec D5 ou D10 (`CanEditSharedResponses`, P5-T14c2a) | Bibliothèque de réponses : liste, création, lecture, modification, traduction, archivage, vérification, responsable, portée | **Existe** (P1-T12c1, T12c2, T12c3) |

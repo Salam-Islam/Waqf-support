@@ -24,7 +24,7 @@ use store::conversation::RepoError;
 use store::ingest::{self, Ingested, NotIngested, Pending, Received, ReceptionCaps};
 use store::mailboxes::{self, MailboxConfig};
 
-use crate::pass_log;
+use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 use crate::supervise::unless_panic;
 
@@ -238,9 +238,22 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     if token == RecipientToken::Conflict {
         tracing::warn!(inbound = pending.id(), "jetons de réponse valides pour deux conversations : ignorés");
     }
-    let lookup = ingest::thread_index(&mut conn, token.check(), &headers, subject, claimed_sender(&email)).await?;
+    // Avis de non-remise d'une de nos réponses (P2-T4c2) : il va dans sa demande, quelle que soit sa catégorie. Une rafale
+    // d'avis du même serveur est classée « boucle » et le fournisseur en range aux indésirables : l'échec resterait caché.
+    // Les trois correspondances de `cited` suffisent contre un faux.
+    let bounced = match &email.dsn {
+        Some(dsn) => store::bounce::cited(&mut conn, pending.mailbox, dsn).await?,
+        None => None,
+    };
+    let thread = match bounced {
+        Some(thread) => thread,
+        None => {
+            let sender = claimed_sender(&email);
+            let lookup = ingest::thread_index(&mut conn, token.check(), &headers, subject, sender).await?;
+            resolve_thread(&lookup.input, &lookup.known)
+        }
+    };
     drop(conn);
-    let thread = resolve_thread(&lookup.input, &lookup.known);
     let caps = ReceptionCaps {
         open: CanIngest::for_reception_job(),
         status: CanIngest::for_reception_job(),
@@ -321,27 +334,25 @@ pub async fn run<B, C, P>(
     P: Pause,
 {
     loop {
-        let timed = pass_log::start("traitement");
-        let full = match mailboxes::enabled(pool).await {
-            Ok(list) => match process_batch(pool, blobs, &list, prefix, keys, clock.now(), || pause.stopping()).await {
-                Ok(done) => {
-                    if done.stuck() {
-                        tracing::error!(
-                            deferred = done.deferred,
-                            "aucun email traité : verrous ou délais répétés en base"
-                        );
-                    }
-                    timed.done(pass_log::count(done.settled()));
-                    done.full()
+        // Chaque panne écrit sa cause ici ; la ligne du passage dit seulement qu'il a été interrompu.
+        let (timed, done) = pass_log::watch(Task::Processing, async {
+            let list = mailboxes::enabled(pool)
+                .await
+                .map_err(|error| tracing::warn!(%error, "boîtes mail illisibles, traitement reporté"))?;
+            process_batch(pool, blobs, &list, prefix, keys, clock.now(), || pause.stopping())
+                .await
+                .map_err(|error| tracing::warn!(%error, "traitement des emails stockés interrompu, nouvel essai"))
+        })
+        .await;
+        let full = match done {
+            Ok(done) => {
+                if done.stuck() {
+                    tracing::error!(deferred = done.deferred, "aucun email traité : verrous ou délais répétés en base");
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "traitement des emails stockés interrompu, nouvel essai");
-                    timed.failed(0);
-                    false
-                }
-            },
-            Err(error) => {
-                tracing::warn!(%error, "boîtes mail illisibles, traitement reporté");
+                timed.done(pass_log::count(done.settled()));
+                done.full()
+            }
+            Err(()) => {
                 timed.failed(0);
                 false
             }

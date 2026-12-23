@@ -2,7 +2,6 @@
 //! journal de chaque requête sans contenu ni donnée personnelle, CSRF, langue de l'interface (Fluent), htmx servi localement.
 
 mod access_log;
-pub use access_log::note_query;
 mod add_passkey;
 mod admin_emails;
 mod admin_tags;
@@ -15,6 +14,7 @@ pub mod client_ip;
 mod clock;
 mod conversation_page;
 mod csrf;
+mod done;
 mod draft;
 mod email_preview;
 mod enrolment;
