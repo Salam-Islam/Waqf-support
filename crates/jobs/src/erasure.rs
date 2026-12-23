@@ -8,7 +8,7 @@
 //!    file, email pas encore traité) est sauté et repris au passage suivant ; refusé `ERASURE_BUSY_ALERT_PASSES` passages
 //!    de suite, il lève une alerte. Un échec durable sur un contact est sauté avec une alerte, sans arrêter le reste.
 //! 3. **Suite d'un effacement** : les contacts sans adresse qu'il a notés (`erasure::followups`) sont effacés un à un, au
-//!    plus `ERASURE_FOLLOWUPS_MAX` par passage, avec la même ligne d'audit que le rejeu.
+//!    plus `ERASURE_FOLLOWUPS_MAX` par passage, avec la ligne d'audit `contact.erasure.followup`, même si la liste est illisible.
 //! 4. **Stockage** : les contenus mis de côté par l'effacement (bruts purgés, pièces jointes et copies) sont supprimés
 //!    s'ils ne servent plus à rien.
 //!
@@ -24,7 +24,7 @@ use domain::limits;
 use domain::ports::{BlobError, BlobStore, Clock, RawSha256};
 use domain::{ContactId, Timestamp};
 use store::conversation::RepoError;
-use store::erasure::{self, ErasureError};
+use store::erasure::{self, Erased, ErasureError};
 
 use crate::pass_log::{self, Task};
 use crate::reception::Pause;
@@ -114,8 +114,8 @@ pub struct Pass {
     pub cleaned: usize,
 }
 
-/// Un passage : liste et rejeu, puis stockage. Un échec de la liste (illisible, trop grande, base) n'arrête pas la
-/// suppression des fichiers : il est rendu à la fin (passage en échec, refait au suivant). Un contact retardé (réponse
+/// Un passage : liste et rejeu, suite des effacements, puis stockage. Un échec de la liste (illisible, trop grande, base)
+/// n'arrête ni la suite ni la suppression des fichiers : il est rendu à la fin (passage en échec, refait au suivant). Un contact retardé (réponse
 /// en file) ou en échec durable, ou un fichier qui résiste, est journalisé et les suivants sont traités.
 pub async fn pass<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
@@ -125,6 +125,7 @@ pub async fn pass<B: BlobStore + Clone + Send + 'static>(
 ) -> Result<Pass, PassError> {
     let mut done = Pass::default();
     let listing = replay(pool, list, now, &mut done).await;
+    let followed = follow_up(pool, now, &mut done).await;
     for sha in erasure::due_blobs(pool).await? {
         match erasure::clean_blob(pool, sha, async |sha| remove(blobs, sha).await.map_err(PassError::from)).await {
             Ok(()) => done.cleaned += 1,
@@ -135,7 +136,7 @@ pub async fn pass<B: BlobStore + Clone + Send + 'static>(
             Err(error) => return Err(error),
         }
     }
-    listing.map(|()| done)
+    listing.and(followed).map(|()| done)
 }
 
 /// Copie dans la liste les effacés qui n'y sont pas, puis la rejoue, dans l'ordre de la liste.
@@ -167,23 +168,31 @@ async fn replay(pool: &sqlx::PgPool, list: &ErasureList, now: Timestamp, done: &
             }
         }
     }
-    follow_up(pool, now, done).await
+    Ok(())
 }
 
-/// Efface les contacts sans adresse qu'un effacement a notés, un par transaction. Refusé ou en échec, l'un d'eux passe
-/// derrière les autres. Chacun rejoint la liste hors base au passage suivant.
+/// Efface les contacts sans adresse qu'un effacement a notés, un par transaction, que la liste hors base soit lisible ou non.
+/// Refusé ou en échec, l'un d'eux passe derrière les autres ; les échecs durables font une seule alerte, avec leur nombre et
+/// la dernière cause. Chaque effacé rejoint la liste au passage suivant.
 async fn follow_up(pool: &sqlx::PgPool, now: Timestamp, done: &mut Pass) -> Result<(), PassError> {
+    let cap = CanErasePerson::for_erasure_replay();
+    let mut failed = (0_usize, None);
     for contact in erasure::followups(pool).await? {
         let mut conn = pool.acquire().await.map_err(RepoError::from)?;
-        match erasure::erase(&mut conn, &CanErasePerson::for_erasure_replay(), None, contact, now).await {
-            Ok(_) => {
-                done.replayed += 1;
-                continue;
+        match erasure::erase_followup(&mut conn, &cap, contact, now).await {
+            Ok(Erased::Now) => done.replayed += 1,
+            Ok(Erased::Already) => {}
+            Err(error) => {
+                match error {
+                    ErasureError::Busy => done.busy += 1,
+                    error => failed = (failed.0 + 1, Some(error)),
+                }
+                erasure::postpone(pool, contact, now).await?;
             }
-            Err(ErasureError::Busy) => done.busy += 1,
-            Err(error) => tracing::error!(%error, "effacement à la suite en échec, nouvel essai au prochain passage"),
         }
-        erasure::postpone(pool, contact, now).await?;
+    }
+    if let (contacts, Some(error)) = failed {
+        tracing::error!(contacts, %error, "effacements à la suite en échec, nouvel essai au prochain passage");
     }
     Ok(())
 }
