@@ -291,8 +291,7 @@ const LINT_EXCEPTIONS: [(&str, &[(&str, &str)]); 3] = [
 /// Écarts entre les règles de lint d'une crate et celles du workspace, exceptions ci-dessus comprises.
 fn lint_problem(name: &str, manifest: &str, workspace: &BTreeMap<String, String>) -> Option<String> {
     let exceptions = LINT_EXCEPTIONS.iter().find(|(n, _)| *n == name).map(|(_, rules)| *rules);
-    let inherits =
-        manifest.lines().any(|l| l.trim() == "[lints]") && manifest.lines().any(|l| l.trim() == "workspace = true");
+    let inherits = manifest.contains("\n[lints]\nworkspace = true\n");
     let Some(exceptions) = exceptions else {
         return (!inherits).then(|| format!("{name} : `[lints] workspace = true` absent"));
     };
