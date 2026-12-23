@@ -183,7 +183,7 @@ flowchart TD
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `bot-first-version`, `audit-check`, `images-retry` | tout |
 | `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, assemblage du contexte (sources entre marqueurs, P6-T2a), faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
-| `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; base de connaissances prévue (P4) | aucun |
+| `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; rendu d'un article en HTML sûr (`article_html`) ; reste de la base de connaissances prévu (P4) | aucun |
 | `sim` | Simulation (P2-T1, de développement seulement, jamais dans `app`) : trait `Repo` (le seul du dépôt) et `MemoryRepo`, qui passe la même batterie de contrat que `PgRepo` (`sim/tests/contract.rs`) ; simulateur à graine `sim::world` (P2-T1b, `just sim SEED=…`) | aucun |
 
 `domain` ne dépend d'aucune crate du dépôt : c'est le cœur fonctionnel, tout le reste est l'enveloppe.
@@ -1019,7 +1019,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb` n'a que le fichier d'échange du bot ; les articles ont leurs règles, `domain::article`, et leurs tables, `store::articles`, sans écran, image ni page publique), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, et leur rendu, `kb::article_html`, sans écran, image ni page publique), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
 antivirus (`clamd`), stockage objet,
 rebond de notre réponse relié à sa demande (P2-T4c2), annonce « SLA proche » (P2-T12), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 

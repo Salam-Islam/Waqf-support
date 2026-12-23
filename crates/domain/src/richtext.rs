@@ -181,6 +181,12 @@ fn link_len(rest: &str) -> Option<NonZeroUsize> {
     NonZeroUsize::new(token.len()).filter(|_| ok)
 }
 
+/// `url` tout entier est une adresse web dont l'hôte se lit sans piège : mêmes règles que les liens reconnus dans un texte.
+#[must_use]
+pub fn is_web_address(url: &str) -> bool {
+    link_len(url).is_some_and(|len| len.get() == url.len())
+}
+
 /// `**texte**` au début de `rest` : le gras et ce qui le suit. Le texte tient sur la ligne, sans étoile, sans blanc
 /// au bord, et ne dépasse pas `RICH_BOLD_MAX_CHARS`.
 fn bold(rest: &str) -> Option<(Inline, &str)> {
@@ -228,7 +234,7 @@ fn named_url(after: &str) -> Option<(&str, &str)> {
             '(' => depth += 1,
             ')' if depth == 0 => {
                 let (url, tail) = after.split_at_checked(at)?;
-                let whole = link_len(url).is_some_and(|len| len.get() == url.len());
+                let whole = is_web_address(url);
                 return tail.strip_prefix(')').filter(|_| whole).map(|tail| (url, tail));
             }
             ')' => depth -= 1,
