@@ -349,6 +349,7 @@ async fn ac_p4_t1f_create_article() -> R {
     let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?.as_uuid().to_string();
     let html = writer.get("/kb/new").await?.1;
     assert!(html.contains(r#"<option lang="ar" dir="rtl" value="ar">العربية</option>"#), "{html}");
+    assert!(html.contains(r#"<option lang="fr" dir="ltr" value="fr">Français</option>"#), "{html}");
     let good =
         [("collection", shelf.as_str()), ("lang", "ar"), ("slug", "heure"), ("title", "الساعة"), ("body", "# نص\n\nx")];
     let with = |name: &str, value: &'static str| good.map(|(n, v)| if n == name { (n, value) } else { (n, v) });
@@ -411,7 +412,9 @@ async fn ac_p4_t1f_longest_text_fits() -> R {
         let fields = fields(body);
         writer.post("/kb/new", &fields.each_ref().map(|(n, v)| (*n, v.as_str()))).await
     };
-    assert_eq!(send(format!("{lines}xy")).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let (code, _, html) = send(format!("{lines}xy")).await?;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("trop long (64 Kio au plus"), "{}", html.len());
     assert_eq!(send("%".repeat(limits::ARTICLE_FORM_MAX_BYTES / 3)).await?.0, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(send(format!("{lines}x")).await?.0, StatusCode::OK);
     Ok(())
