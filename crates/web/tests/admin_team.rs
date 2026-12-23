@@ -144,7 +144,11 @@ async fn ac_p5_t14_who_can_what_page() -> R<()> {
     }
     assert_eq!(get(&app, "/admin/team", None).await?.0, StatusCode::SEE_OTHER);
     assert!(get(&app, "/inbox", Some(&admin)).await?.1.contains(r#"href="/admin/team""#));
-    // Base illisible : 500, jamais une page vide.
+    // Un compte illisible (rôle inconnu de cette version) : 500, jamais une page vide ou sans lui.
+    sqlx::query("ALTER TYPE agent_role ADD VALUE 'inconnu'").execute(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'inconnu' WHERE display_name = 'Hana Borne'").execute(&pool).await?;
+    assert_eq!(get(&app, "/admin/team", Some(&admin)).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    // Base illisible : de même.
     sqlx::query("ALTER TABLE agent_grants RENAME TO agent_grants_hors_service").execute(&pool).await?;
     assert_eq!(get(&app, "/admin/team", Some(&admin)).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())

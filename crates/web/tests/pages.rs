@@ -120,6 +120,18 @@ async fn ac_p1_t22_other_pages_share_the_navigation() -> R<()> {
     let (_, html) = get(&app, "/admin/tags", Some(&admin)).await?;
     let settings = between(&html, r#"<details class="reglages""#, "</summary>").ok_or("pas de réglages")?;
     assert!(settings.contains(r#"aria-current="true""#), "« Réglages » dit qu'on y est : {settings}");
+    let (_, html) = get(&app, "/admin/team", Some(&admin)).await?;
+    let settings = between(&html, r#"<details class="reglages""#, "</summary>").ok_or("pas de réglages")?;
+    assert!(!settings.contains("aria-current"), "« Équipe » n'est pas dans les réglages : {settings}");
+    // Sur les demandes, une vue à onglets marque sa place (« true ») ; une vue sans onglets est la page même (« page »).
+    for (view, current) in [("mine", "true"), ("mentions", "page")] {
+        let (_, html) = get(&app, &format!("/inbox?view={view}"), Some(&admin)).await?;
+        let link = between(&html, &format!(r#"id="view-{view}""#), ">").ok_or("pas d'entrée")?;
+        assert!(link.contains(&format!(r#"aria-current="{current}""#)), "{view} : {link}");
+    }
+    // L'aide de la recherche garde « cocher » pour qui peut agir sur plusieurs demandes.
+    let (_, html) = get(&app, "/search", Some(&admin)).await?;
+    assert!(["j", "x"].iter().all(|key| html.contains(&format!(r#"<kbd dir="ltr">{key}</kbd>"#))), "{html}");
     Ok(())
 }
 
@@ -181,6 +193,7 @@ async fn ac_p1_t22_home_goes_to_requests_and_account_page_gathers() -> R<()> {
             assert!(!page.contains(closed), "{closed} : {page}");
         }
     }
+    assert!(search.contains(r#"<kbd dir="ltr">j</kbd>"#), "{search}");
     // Sans seconde passkey, rien à retirer : la page ne demande pas de confirmation pour rien.
     assert!(!html.contains(r#"id="reauth""#) && html.contains("Ajoutez une deuxième passkey"), "{html}");
     Ok(())
