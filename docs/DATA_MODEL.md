@@ -714,7 +714,7 @@ CREATE TABLE outbound_emails (
   recipient   text NOT NULL,                      -- adresse réellement utilisée (donnée personnelle, jamais journalisée)
   raw_sha256  bytea NOT NULL CHECK (octet_length(raw_sha256) = 32),   -- empreinte du brut composé remis au serveur
   size_bytes  bigint NOT NULL CHECK (size_bytes >= 0),
-  attempt     int NOT NULL CHECK (attempt >= 1),  -- = outbox.attempts de la réservation
+  attempt     int NOT NULL CHECK (attempt >= 1),  -- rang de la remise ; = outbox.attempts, puis la suite quand une boîte inutilisable prolonge l'attente (EMAIL §4.4)
   handed_at   timestamptz NOT NULL,
   UNIQUE (outbox_id, attempt)
 );
