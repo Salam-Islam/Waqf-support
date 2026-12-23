@@ -396,7 +396,9 @@ entières, jamais le jour en cours.
   agents et voient les leurs). Les agents sont listés par ordre alphabétique, jamais
   classés, sans note ni palmarès : la justesse prime sur la vitesse.
 - **F-REPORT-5** : **vie privée** : aucune adresse, aucun nom de contact, aucun texte de message ni de note dans un chiffre ou un export ;
-  lecture par le rôle `app_ro` seulement ; « moins de 5 » sous 5 et aucun pourcentage sous 20 demandes, export compris (mêmes règles que
+  lecture par le rôle `app_ro` seulement ; « moins de 5 » sous 5 et aucun pourcentage sous 20 demandes, export compris, sans qu'une
+  soustraction (total moins parts, autre période) ne rende un nombre masqué : une part voisine peut alors être masquée aussi, et un pourcentage
+  n'être qu'une borne (mêmes règles que
   BOT §11) ; rien n'est envoyé à un service extérieur, tout est calculé par l'application. Un contact effacé (F-CONTACT-4) reste compté.
   - **AC-REPORT-1** : sur un jeu de données construit, les chiffres de F-REPORT-1 (volume, tendance, stock par âge, délais médian et p90,
     part dans l'objectif) sont exactement ceux attendus, semaine par semaine.

@@ -775,6 +775,8 @@ CREATE INDEX ON outbound_emails (message_id);
 --                    publié seul), created_at. app_rw : SELECT, INSERT seulement (ajout seul) [DB].
 -- Une traduction est « à mettre à jour » quand la version qu'elle cite n'a plus le texte de la dernière version publiée de
 -- l'original, et signalée aussi quand l'original n'est plus visible : déduit à la lecture (`store::articles::Freshness`), jamais écrit.
+-- Historique (P4-T1g1, `store::articles::versions`) : par la clé (article_id, number), sans le texte, 50 par page ; les
+-- différences entre deux versions se calculent à la lecture (`domain::text_diff`), rien n'est stocké.
 -- [DOM] Au plus 50 collections, 2 000 articles, 30 langues par article, 1 000 versions par article (`domain::limits`).
 -- Écarts avec le schéma prévu, et raisons :
 --   * versions numérotées par article, au lieu d'un uuid : même façon de faire que bot_versions et response_revisions ;

@@ -744,8 +744,8 @@ async fn reconcile(
     Exit::Stopped
 }
 
-/// Rôle de lecture seule : le seul qui lit le journal d'audit. Même hôte et même base que `database_url`, mot de passe
-/// dans son propre secret (`db_ro_password`), deux connexions au plus.
+/// Rôle de lecture seule : le seul qui lit le journal d'audit, et celui des chiffres de l'équipe. Même hôte et même base que `database_url`, mot de passe
+/// dans son propre secret (`db_ro_password`), deux connexions au plus par groupe (un pour chacun des deux usages).
 fn read_only_pool(config: &Config) -> Result<sqlx::PgPool> {
     let options = database_options(config, "db_ro_password")?.username("app_ro");
     Ok(store::setup::read_only_pool_options().connect_lazy_with(options))
@@ -1441,7 +1441,13 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             None
         }
     });
-    let app = web::router_with_tasks(settings, pool, Arc::new(web::SystemClock), Arc::new(health), changes, blobs)?;
+    // Chiffres de l'équipe (P2-T6b) : lus au rôle `app_ro` seulement, donc pas servis sans son secret.
+    let reports = optional_secret("db_ro_password")?.map(|_| read_only_pool(&config)).transpose()?;
+    if reports.is_none() {
+        tracing::warn!("chiffres de l'équipe non servis : secret db_ro_password absent");
+    }
+    let clock = Arc::new(web::SystemClock);
+    let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), changes, blobs, reports)?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
     tracing::info!(%listen, "serveur démarré");

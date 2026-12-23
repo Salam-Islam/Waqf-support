@@ -3,8 +3,10 @@
 
 use std::time::{Duration, Instant};
 
-use domain::Timestamp;
-use domain::report::{Period, Targets, WeekFigures};
+use domain::authz::{CanSeeAgentFigures, can_see_agent_figures, can_see_reports};
+use domain::report::{Period, WeekFigures};
+use domain::sla::SlaPolicy;
+use domain::{AgentId, Role, Timestamp};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::report::{self, ReportError};
@@ -19,10 +21,6 @@ const M: i64 = 1_796_601_600_000_000;
 async fn ro(pool: &PgPool) -> R<PgPool> {
     let options = pool.connect_options().as_ref().clone().options([("role", "app_ro")]);
     Ok(PgPoolOptions::new().max_connections(2).connect_with(options).await?)
-}
-
-fn targets() -> Targets {
-    Targets { first_response: Duration::from_hours(24), resolution: Duration::from_hours(72) }
 }
 
 /// Les `weeks` semaines entières qui finissent au lundi `M + 7 jours` (exclu).
@@ -133,7 +131,24 @@ async fn moved(pool: &PgPool, id: &str, at: i64, status: &str, actor: &str, unti
 
 async fn figures(pool: &PgPool, weeks: u8) -> R<Vec<WeekFigures>> {
     let ro = ro(pool).await?;
-    Ok(report::weekly(&ro, &period(weeks)?, &targets()).await?)
+    Ok(report::weekly(&ro, &period(weeks)?, &SlaPolicy::default()).await?)
+}
+
+/// Ce que l'écran et l'export lisent : les mêmes semaines, masquées.
+#[tokio::test]
+async fn ac_p2_t6b_shown_weeks_are_the_masked_ones() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    for hour in 0..6 {
+        conv(&pool, M + hour * HOUR, "email", false, None).await?;
+    }
+    conv(&pool, M - DAY, "email", false, None).await?;
+    let cap = can_see_reports(&testkit::active_principal(
+        AgentId::parse("0190a8f0-0000-7000-8000-0000000000aa")?,
+        Role::Viewer,
+    )?)?;
+    let weeks = report::shown(&ro(&pool).await?, &cap, &period(2)?, &SlaPolicy::default()).await?;
+    assert_eq!(weeks.iter().map(|w| w.received).collect::<Vec<_>>(), [None, Some(6)]);
+    Ok(())
 }
 
 /// AC-REPORT-1 : volume, tendance, stock par âge, délais médian et p90, part dans l'objectif, semaine par semaine.
@@ -392,10 +407,19 @@ async fn ac_p2_t6a_thirteen_weeks_under_2s() -> R {
     .execute(&pool)
     .await?;
     sqlx::query(
-        "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
-         SELECT id, 'PublicReplySent', '{}'::jsonb, 'system', created_at + interval '3 hours' FROM conversations
+        "WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('a@example.org', 'A', 'agent') RETURNING id)
+         INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+         SELECT c.id, 'Assigned', jsonb_build_object('agent_id', a.id), 'agent', created_at + interval '1 hour'
+         FROM conversations c, a
          UNION ALL
-         SELECT id, 'StatusChanged', jsonb_build_object('status', 'resolved', 'by_kind',
+         SELECT c.id, 'PublicReplyQueued', jsonb_build_object('author_id', a.id, 'message_id', c.id), 'agent',
+                created_at + interval '3 hours'
+         FROM conversations c, a
+         UNION ALL
+         SELECT id, 'PublicReplySent', jsonb_build_object('message_id', id), 'system', created_at + interval '3 hours'
+         FROM conversations
+         UNION ALL
+         SELECT id, 'StatusChanged', jsonb_build_object('status', 'resolved', 'by_id', (SELECT id FROM a), 'by_kind',
                 CASE WHEN number % 4 = 0 THEN 'system' ELSE 'agent' END), 'system', created_at + interval '30 hours'
          FROM conversations WHERE status = 'resolved'
          UNION ALL
@@ -415,21 +439,127 @@ async fn ac_p2_t6a_thirteen_weeks_under_2s() -> R {
     .await?;
     sqlx::query("ANALYZE").execute(&pool).await?;
     let ro = ro(&pool).await?;
-    let mut times = Vec::new();
+    let (mut times, mut by_agent) = (Vec::new(), Vec::new());
     let mut received = 0;
     for _ in 0..5 {
         let began = Instant::now();
-        let weeks = report::weekly(&ro, &period(13)?, &targets()).await?;
+        let weeks = report::weekly(&ro, &period(13)?, &SlaPolicy::default()).await?;
         times.push(began.elapsed());
+        let began = Instant::now();
+        let team = report::agents(&ro, &cap(Role::Admin, None)?, &period(13)?).await?;
+        by_agent.push(began.elapsed());
+        assert!(team.iter().flat_map(|a| &a.weeks).all(|w| w.resolved.is_some() && w.replies.is_some()));
         received = weeks.iter().map(|w| w.received.total).sum::<u64>();
     }
     times.sort();
-    eprintln!("13 semaines : {times:?}");
+    by_agent.sort();
+    eprintln!("13 semaines : {times:?} ; par agent : {by_agent:?}");
     assert!(received == 25_000, "un huitième des demandes tombe dans les 13 semaines : {received}");
     let median = times.get(2).copied().unwrap_or_default();
     assert!(
         median < Duration::from_secs(2),
         "13 semaines : médiane {median:?} pour une borne de 2 s (5 essais triés : {times:?})"
     );
+    let median = by_agent.get(2).copied().unwrap_or_default();
+    assert!(median < Duration::from_secs(2), "par agent : médiane {median:?} pour une borne de 2 s ({by_agent:?})");
+    Ok(())
+}
+
+fn cap(role: Role, asked: Option<AgentId>) -> R<CanSeeAgentFigures> {
+    let me = AgentId::parse("0190a8f0-0000-7000-8000-0000000000aa")?;
+    Ok(can_see_agent_figures(&testkit::active_principal(me, role)?, asked)?)
+}
+
+async fn account(pool: &PgPool, name: &str, role: &str, disabled: bool) -> R<String> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role, disabled_at)
+         VALUES (gen_random_uuid()::text || '@example.org', $1, $2::agent_role, CASE WHEN $3 THEN now() END) RETURNING id::text",
+    )
+    .bind(name)
+    .bind(role)
+    .bind(disabled)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Un fait du journal de la demande `id`, de ce type et avec cette charge.
+async fn fact(pool: &PgPool, id: &str, at: i64, kind: &str, payload: serde_json::Value) -> R {
+    sqlx::query(
+        "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+         VALUES ($1::uuid, $2, $3::jsonb, 'system', 'epoch'::timestamptz + $4 * interval '1 microsecond')",
+    )
+    .bind(id)
+    .bind(kind)
+    .bind(payload.to_string())
+    .bind(at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// AC-REPORT-4, F-REPORT-4 : chaque agent par ordre alphabétique ; résolutions de celui qui résout, réponses de celui
+/// qui les écrit, délais de celui à qui la demande était assignée **à ce moment**, pas de celui qui l'a aujourd'hui.
+#[tokio::test]
+async fn ac_p2_t6b_agent_figures_match_dataset() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let zoe = account(&pool, "Zoé", "agent", false).await?;
+    let emile = account(&pool, "Émile", "admin", false).await?;
+    let gone = account(&pool, "Farid", "agent", true).await?;
+    account(&pool, "Parti sans rien", "agent", true).await?;
+    account(&pool, "Observatrice", "viewer", false).await?;
+    for n in 0..6 {
+        let id = conv(&pool, M, "email", false, None).await?;
+        let message = format!("0190a8f0-0000-7000-8000-00000000000{n}");
+        // Assignée à Émile, puis à personne, puis à Zoé à l'instant même où la réponse part.
+        fact(&pool, &id, M + HOUR, "Assigned", serde_json::json!({ "agent_id": emile })).await?;
+        fact(&pool, &id, M + 2 * HOUR, "Unassigned", serde_json::json!({})).await?;
+        fact(&pool, &id, M + 3 * HOUR, "Assigned", serde_json::json!({ "agent_id": zoe })).await?;
+        let queued = serde_json::json!({ "author_id": emile, "message_id": message });
+        fact(&pool, &id, M + 2 * HOUR, "PublicReplyQueued", queued).await?;
+        // Une réponse sans auteur connu ne compte pour personne, et n'empêche pas de lire les autres.
+        let unsigned = format!("0190a8f0-0000-7000-8000-0000000000a{n}");
+        let sent = serde_json::json!({ "message_id": unsigned });
+        fact(&pool, &id, M + 3 * HOUR, "PublicReplyQueued", sent.clone()).await?;
+        fact(&pool, &id, M + 4 * HOUR, "PublicReplySent", sent).await?;
+        // Une réponse mise en file et jamais partie ne compte pas.
+        let lost = serde_json::json!({ "author_id": zoe, "message_id": "0190a8f0-0000-7000-8000-0000000000ff" });
+        fact(&pool, &id, M + 2 * HOUR, "PublicReplyQueued", lost).await?;
+        fact(&pool, &id, M + 3 * HOUR, "PublicReplySent", serde_json::json!({ "message_id": message })).await?;
+        let resolved = serde_json::json!({ "status": "resolved", "by_kind": "agent", "by_id": gone });
+        fact(&pool, &id, M + 10 * HOUR, "StatusChanged", resolved).await?;
+        fact(&pool, &id, M + 11 * HOUR, "Assigned", serde_json::json!({ "agent_id": emile })).await?;
+    }
+    let ro = ro(&pool).await?;
+    let read = async |role, asked| -> R<Vec<report::AgentFigures>> {
+        Ok(report::agents(&ro, &cap(role, asked)?, &period(1)?).await?)
+    };
+    let team = read(Role::Admin, None).await?;
+    let names: Vec<&str> = team.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["Émile", "Farid", "Zoé"]);
+    let weeks: Vec<_> = team.iter().filter_map(|a| a.weeks.first()).collect();
+    let hours = |h| Some(Duration::from_hours(h));
+    let seen: Vec<_> = weeks.iter().map(|w| (w.resolved, w.replies, w.first_response, w.resolution)).collect();
+    assert_eq!(seen, [(None, Some(6), None, None), (Some(6), None, None, None), (None, None, hours(3), hours(10))]);
+    let one = read(Role::Owner, Some(AgentId::parse(&zoe)?)).await?;
+    assert_eq!(one.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Zoé"]);
+    assert!(read(Role::Agent, None).await?.is_empty(), "un agent sans ligne ne voit personne d'autre");
+    // Au plus 500 comptes : 501, refus plutôt qu'une liste coupée en silence.
+    let more = "INSERT INTO agents (email, display_name, role)
+                SELECT 'n' || i || '@example.org', 'N', 'agent' FROM generate_series(1, $1) AS i";
+    sqlx::query(more).bind(497).execute(&pool).await?;
+    // Une réponse de chacun, chaque semaine : autant de lignes que la borne de lecture des réponses en admet.
+    let id = conv(&pool, M, "email", false, None).await?;
+    let each = "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+                SELECT $1::uuid, t.type, jsonb_build_object('author_id', a.id, 'message_id', a.id), 'system',
+                       'epoch'::timestamptz + $2 * interval '1 microsecond'
+                FROM agents a, (VALUES ('PublicReplyQueued'), ('PublicReplySent')) AS t(type)
+                WHERE a.role <> 'viewer' AND a.display_name <> 'Parti sans rien'";
+    for at in [M + 5 * HOUR, M - DAY] {
+        sqlx::query(each).bind(&id).bind(at).execute(&pool).await?;
+    }
+    assert_eq!(report::agents(&ro, &cap(Role::Admin, None)?, &period(2)?).await?.len(), 500);
+    account(&pool, "De trop", "agent", false).await?;
+    let refused = report::agents(&ro, &cap(Role::Admin, None)?, &period(1)?).await;
+    assert!(matches!(refused, Err(ReportError::TooMany)), "{refused:?}");
     Ok(())
 }
