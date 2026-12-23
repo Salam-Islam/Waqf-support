@@ -24,6 +24,7 @@ L'adaptateur IMAP DOIT supporter `LOGIN`/`PLAIN` sur TLS **et** `XOAUTH2` (pour 
 ```
 IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossier des indésirables ──► récupérer le brut (FETCH BODY.PEEK[])
   ·  Email présent dans la boîte (la recherche IMAP le trouve) mais que le serveur ne rend pas : le lot s'arrête avant lui, voir plus bas
+  ·  Dossier des indésirables introuvable (renommé) ou refusé : ligne `ERROR` avec son nom et `indesirables_introuvables` sur `/tasksz`, la réception continue à son rythme habituel
   1. Bornes (domain::limits) : taille ≤ 25 Mio, en-têtes ≤ 1 Mio  → sinon ligne `rejected` du registre `inbound_emails`
   2. Stocker le brut (BlobStore, clé SHA-256) ; si le SHA-256 existe déjà → fin (idempotent)
   ·  Avant l'étape 3, le traitement (tâche séparée de la relève) inscrit un début en base (`inbound_starts`, P1-T18c) : un email
@@ -141,7 +142,7 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 ### 4.4 Échecs et doublons
 - Erreur SMTP permanente (5xx **sur le message** : `MAIL FROM`, `RCPT TO`, `DATA`, contenu), relances épuisées ou résultat inconnu → événement `PublicReplyFailed`, pas de relance. La demande revient à « ouverte » si elle ne l'était plus
   (en attente, reportée, résolue), donc dans la file de l'équipe, et les pages ouvertes se relisent (`conv_changed`). Aucune annonce n'est envoyée à l'auteur.
-- Erreur temporaire (4xx, réseau) → relance avec backoff (1, 5, 15 puis 60 minutes, 5 essais).
+- Erreur temporaire (4xx, réseau) → relance avec backoff (1, 5, 15 puis 60 minutes, 5 essais). Une boîte injoignable (réseau, chiffrement, identifiants, coupure en plein envoi) est écartée jusqu'à la fin du passage : ses autres réponses attendent sans tentative comptée, celles des autres boîtes partent. Limite : les annonces, envoyées juste avant, n'en disent rien aux réponses ; une boîte muette coûte donc deux attentes par passage, pas une.
 - **Boîte inutilisable** (audit du 22 déc. 2026, E4) : identifiants refusés à `AUTH` (535, ou aucun mécanisme commun), secret illisible ou
   chiffrement refusé. Le refus vise la boîte, pas le message : la réponse reste en file, avec le même barème puis un essai par heure,
   jusqu'à 24 heures après son départ prévu (`limits::OUTBOX_HOLD_MAX`) ; après, échec définitif et la demande revient à l'équipe.
@@ -295,7 +296,7 @@ demandes ouvertes avant cette version gardent une langue vide. Limites connues :
 - Liens : `http`, `https` et `mailto` seulement, `target="_blank"` et `rel="noopener noreferrer"` ; le `title` d'un lien est retiré
   (il pourrait afficher une autre adresse), le navigateur montre la vraie au survol. URL relatives refusées.
 - Nettoyage (P1-T6b, `mail::html::sanitize`) à la réception (`body_html_clean`) puis de nouveau à l'affichage ; au-delà de 512 Kio ou
-  20 000 balises, à l'entrée comme à la sortie, seul le texte s'affiche. Contrôles bidirectionnels retirés. Images `cid:` retirées jusqu'à P1-T7 (analyse antivirus).
+  20 000 balises, à l'entrée comme à la sortie, seul le texte s'affiche. Sous cette taille le HTML n'est jamais coupé ; au-delà, un email sans texte écrit garde celui tiré de son HTML. Contrôles bidirectionnels retirés. Images `cid:` retirées jusqu'à P1-T7 (analyse antivirus).
 
 - **Recopies bornées** (audit du 22 déc. 2026, E2) : l'analyse HTML5 recopie dans chaque nouveau paragraphe les balises de mise en forme restées ouvertes ; `n` balises puis `n` paragraphes donnent `n²` éléments, et 30 Kio pouvaient épuiser la mémoire de l'application. Avant l'analyse, `mail::html_copies` majore cette mémoire ; au-delà de `EMAIL_HTML_MAX_COPIED_KIB` (64 Mio), seul le texte s'affiche. Une balise y est comptée ouverte jusqu'à la fin, sauf si tout ce qui la sépare de sa fermeture est exactement équilibré : compter « ouvertes moins fermées » se contourne (fermeture dans un commentaire, un script, une cellule, après 8 blocs). Deux exceptions vérifiées contre l'analyse réelle : un `<a>` mal fermé ne compte plus dès le lien suivant (moins de 8 balises entre les deux, ni tableau ni cellule), et un `svg`, `object`, `select` ou `template` au contenu simple est lu d'un coup, sans effet sur la suite. Une grande infolettre ou un long fil cité restent sous 20 % de la borne (`ac_p1_t6_real_layouts_stay_accepted`).
 - **Temps borné** : au plus 256 attributs par balise et 3 000 éléments ouverts les uns dans les autres, sinon texte seul. `mail::html_nest` majore cette profondeur en suivant les fermetures certaines : une balise oubliée dans un bloc qui se ferme ne compte plus. Après une construction qu'il ne sait pas suivre (fermetures croisées dans un tableau, élément `svg`, `object` ou `select` au contenu compliqué…), ce qui était ouvert reste compté : au pire, un email très long et très mal formé s'affiche en texte seul. Le nettoyage se fait hors de la boucle asynchrone, trois à la fois au plus.

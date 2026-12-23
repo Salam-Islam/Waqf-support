@@ -1,5 +1,8 @@
 //! P1-T2 : job de réception (relever → bornes → blob → COMMIT → `\Seen`), sur `MemorySource` et une base jetable.
 
+#[path = "support/capture.rs"]
+mod capture;
+
 use std::collections::BTreeSet;
 use std::future::{Future, ready};
 use std::path::{Path, PathBuf};
@@ -10,7 +13,7 @@ use domain::ids::MailboxId;
 use domain::limits;
 use domain::mailbox::{FetchBatch, Fetched, ImapUid, MailCursor, MailFolder, SourceError, UidValidity};
 use domain::ports::{InboundMailSource, Rng};
-use jobs::reception::{Pause, ingest_all, ingest_once, run};
+use jobs::reception::{Pause, Verdict, ingest_all, ingest_once, run};
 use mail::MemorySource;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -236,7 +239,7 @@ async fn ac_p1_t2_poll_interval_respected() -> TestResult {
     let junk = source.inner.deliver(MailFolder::Junk, b"Subject: spam\r\n\r\nx".to_vec())?;
     let config = config(id, Some("Junk"))?;
     let mut pause = FakePause { delays: Vec::new(), stop_after: 3 };
-    run(&mut source, &blobs, &pool, &config, &mut pause).await;
+    run(&mut source, &blobs, &pool, &config, &Verdict::default(), &mut pause).await;
     assert_eq!(pause.delays, [limits::INGEST_MIN_POLL_INTERVAL; 3]);
     // Par cycle : réception vide (1 relève), indésirables (1 lot au premier cycle, puis 1 relève vide).
     assert_eq!(source.fetches, 3 * 2 + 1);
@@ -256,11 +259,11 @@ async fn ac_p1_t2_single_ingest_per_mailbox() -> TestResult {
     let other = store::inbound::try_lock_ingest(&pool, id).await?.ok_or("verrou non pris")?;
     assert!(store::inbound::try_lock_ingest(&pool, id).await?.is_none());
     let mut pause = FakePause { delays: Vec::new(), stop_after: 2 };
-    run(&mut source, &blobs, &pool, &config, &mut pause).await;
+    run(&mut source, &blobs, &pool, &config, &Verdict::default(), &mut pause).await;
     assert_eq!((source.fetches, pause.delays.len()), (0, 2));
     other.release().await?;
     let mut pause = FakePause { delays: Vec::new(), stop_after: 1 };
-    run(&mut source, &blobs, &pool, &config, &mut pause).await;
+    run(&mut source, &blobs, &pool, &config, &Verdict::default(), &mut pause).await;
     assert_eq!(stored(&pool).await?.len(), 1);
     Ok(())
 }
@@ -305,7 +308,7 @@ async fn ac_p1_t1_lost_lock_retaken() -> TestResult {
     let (_, blobs) = blob_dir("lost-lock")?;
     let mut source = probe(7)?;
     let mut pause = KillLock { pool: pool.clone(), id, free: Vec::new() };
-    run(&mut source, &blobs, &pool, &config(id, None)?, &mut pause).await;
+    run(&mut source, &blobs, &pool, &config(id, None)?, &Verdict::default(), &mut pause).await;
     assert_eq!((pause.free, source.fetches), (vec![false, false], 2));
     Ok(())
 }
@@ -357,7 +360,7 @@ async fn ac_p1_t2_unreadable_email_never_silent() -> TestResult {
     source.inner.deliver(MailFolder::Junk, b"Subject: spam\r\n\r\nx".to_vec())?;
     let config = config(id, Some("Junk"))?;
     let mut pause = FakePause { delays: Vec::new(), stop_after: 3 };
-    run(&mut source, &blobs, &pool, &config, &mut pause).await;
+    run(&mut source, &blobs, &pool, &config, &Verdict::default(), &mut pause).await;
     assert_eq!(stored(&pool).await?.len(), 1, "indésirables relevés");
     // Le serveur répond : la relève attend du nouveau (IDLE), sans l'attente croissante d'une panne.
     assert_eq!((pause.delays, source.waits), (vec![Duration::from_secs(5); 3], 3));
@@ -375,6 +378,91 @@ async fn ac_p1_t2_unreadable_email_never_silent() -> TestResult {
     Ok(())
 }
 
+/// Une boîte dont le dossier `missing` n'existe plus chez le fournisseur ; l'autre vient de `inner`.
+struct NoFolder {
+    inner: MemorySource,
+    missing: Option<MailFolder>,
+    waits: usize,
+}
+
+impl InboundMailSource for NoFolder {
+    async fn fetch(&mut self, folder: MailFolder, after: Option<MailCursor>) -> Result<FetchBatch, SourceError> {
+        if Some(folder) == self.missing {
+            return Err(SourceError::FolderMissing);
+        }
+        self.inner.fetch(folder, after).await
+    }
+    async fn mark_seen(&mut self, folder: MailFolder, v: UidValidity, uid: ImapUid) -> Result<(), SourceError> {
+        self.inner.mark_seen(folder, v, uid).await
+    }
+    async fn wait_for_new(&mut self, _: MailFolder) -> Result<(), SourceError> {
+        self.waits += 1;
+        Ok(())
+    }
+}
+
+/// Audit du 22 déc. 2026 (07, E7) : le dossier des indésirables renommé ne ralentit pas la réception. Elle attend
+/// toujours le nouveau (IDLE), sans l'attente croissante d'une panne.
+#[tokio::test]
+async fn ac_p1_t2_missing_junk_never_slows_the_inbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = mailbox(&pool).await?;
+    let (_, blobs) = blob_dir("no-junk")?;
+    let inner = MemorySource::new(UidValidity::new(7).ok_or("nulle")?);
+    let mut source = NoFolder { inner, missing: Some(MailFolder::Junk), waits: 0 };
+    source.inner.deliver(MailFolder::Inbox, b"Subject: a\r\n\r\nx".to_vec())?;
+    let mut pause = FakePause { delays: Vec::new(), stop_after: 3 };
+    let (capture, _guard) = capture::Capture::install();
+    let health = jobs::health::Health::default();
+    let missing = std::sync::Arc::clone(&health.reception);
+    run(&mut source, &blobs, &pool, &config(id, Some("Junk"))?, &missing, &mut pause).await;
+    assert_eq!(stored(&pool).await?.len(), 1);
+    // L'alerte sort : une seule ligne `ERROR` pour trois cycles, et la sonde interne la nomme.
+    let lines = capture.messages("dossier non relevé : vérifier son nom chez l'hébergeur");
+    let levels: Vec<_> = lines.iter().filter_map(|line| line.get("level")).collect();
+    assert_eq!(levels, ["ERROR"]);
+    let now = domain::Timestamp::EPOCH;
+    assert_eq!(domain::ports::TaskHealth::stalled(&health, now), ["indesirables_introuvables"]);
+    assert_eq!((pause.delays, source.waits), (vec![Duration::from_secs(5); 3], 3));
+    // La réception refusée, elle, reste une panne : attente croissante.
+    source.missing = Some(MailFolder::Inbox);
+    let mut pause = FakePause { delays: Vec::new(), stop_after: 3 };
+    run(&mut source, &blobs, &pool, &config(id, Some("Junk"))?, &Verdict::default(), &mut pause).await;
+    assert_eq!((pause.delays, source.waits), ([5, 10, 20].map(Duration::from_secs).to_vec(), 3));
+    Ok(())
+}
+
+/// Le témoin nomme la situation tant qu'une boîte au moins la vit : la relève d'une autre boîte ne l'efface pas, et il
+/// cesse seul au retour du dossier.
+#[tokio::test]
+async fn ac_p1_t2_missing_junk_alarm_ends_with_the_folder() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = mailbox(&pool).await?;
+    let (_, blobs) = blob_dir("junk-back")?;
+    let inner = MemorySource::new(UidValidity::new(7).ok_or("nulle")?);
+    let mut source = NoFolder { inner, missing: Some(MailFolder::Junk), waits: 0 };
+    let (config, missing) = (config(id, Some("Junk"))?, Verdict::default());
+    let other = MailboxId::parse("0190a8f0-0000-7000-8000-0000000000b2")?;
+    let pause = || FakePause { delays: Vec::new(), stop_after: 1 };
+    missing.set(other, true);
+    run(&mut source, &blobs, &pool, &config, &missing, &mut pause()).await;
+    missing.set(other, false);
+    assert!(missing.raised(), "la boîte relevée n'a toujours pas son dossier");
+    missing.set(other, true);
+    source.missing = None;
+    run(&mut source, &blobs, &pool, &config, &missing, &mut pause()).await;
+    assert!(missing.raised(), "l'autre boîte attend toujours le sien");
+    missing.set(other, false);
+    assert!(!missing.raised());
+    // Une autre instance relève la boîte : ce qu'elle voit ne se sait pas d'ici, l'alerte ancienne ne reste pas.
+    missing.set(id, true);
+    let held = store::inbound::try_lock_ingest(&pool, id).await?.ok_or("verrou libre attendu")?;
+    run(&mut source, &blobs, &pool, &config, &missing, &mut pause()).await;
+    assert!(!missing.raised());
+    held.release().await?;
+    Ok(())
+}
+
 /// En panne, l'attente double à partir du délai minimal, sans dépasser `INGEST_MAX_BACKOFF`.
 #[tokio::test]
 async fn ac_p1_t2_backoff_bounded() -> TestResult {
@@ -385,7 +473,7 @@ async fn ac_p1_t2_backoff_bounded() -> TestResult {
     source.inner.set_unavailable(true);
     let config = config(id, None)?;
     let mut pause = FakePause { delays: Vec::new(), stop_after: 9 };
-    run(&mut source, &blobs, &pool, &config, &mut pause).await;
+    run(&mut source, &blobs, &pool, &config, &Verdict::default(), &mut pause).await;
     let seconds: Vec<u64> = pause.delays.iter().map(Duration::as_secs).collect();
     assert_eq!(seconds, [5, 10, 20, 40, 80, 160, 300, 300, 300]);
     Ok(())
@@ -478,7 +566,7 @@ async fn ac_p1_t1_ingests_only_checked_mailboxes() -> TestResult {
         Ok(source)
     };
     let pause = FakePause { delays: Vec::new(), stop_after: 1 };
-    let exit = ingest_all(&pool, Some(blobs), Some(&credentials), connect, pause).await;
+    let exit = ingest_all(&pool, Some(blobs), Some(&credentials), connect, &Default::default(), pause).await;
     assert_eq!(exit, jobs::supervise::Exit::Stopped);
     let ingested: Vec<String> =
         sqlx::query_scalar("SELECT DISTINCT mailbox_id::text FROM inbound_emails").fetch_all(&pool).await?;
@@ -494,7 +582,8 @@ async fn ac_p1_t1_ingest_waits_for_database() -> TestResult {
         .connect_lazy("postgres://nobody@127.0.0.1:1/absent")?;
     let delays = Arc::new(Mutex::new(Vec::new()));
     let connect = |_: &MailboxConfig, _| Err::<MemorySource, _>(SourceError::Unavailable);
-    let exit = ingest_all(&pool, None::<FsBlobStore>, None, connect, SharedPause(delays.clone())).await;
+    let exit =
+        ingest_all(&pool, None::<FsBlobStore>, None, connect, &Default::default(), SharedPause(delays.clone())).await;
     assert_eq!(exit, jobs::supervise::Exit::Stopped);
     let seconds: Vec<u64> = delays.lock().map_err(|_| "verrou")?.iter().map(Duration::as_secs).collect();
     assert_eq!(seconds, [5, 10, 20]);
