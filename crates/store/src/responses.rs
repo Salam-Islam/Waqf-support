@@ -175,9 +175,7 @@ fn late_against(origin: Locale, original: Option<&Revision>, revision: &Revision
     let (common, email) = split_both(&revision.translation);
     revision.lang != origin
         && sources_of(revision).zip(wanted).is_none_or(|(sources, wanted)| {
-            sources != wanted
-                || common.len() != wanted.0.len()
-                || (!email.is_empty() && !wanted.1.is_empty() && email.len() != wanted.1.len())
+            sources != wanted || common.len() != wanted.0.len() || (!email.is_empty() && email.len() != wanted.1.len())
         })
 }
 

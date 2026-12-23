@@ -205,6 +205,17 @@ fn ac_p1_t4_display_name_impersonation_two_part_suffix() {
     };
     assert!(imitates("Support Mosquee", "mosquee.co.uk"));
     assert!(imitates("Support Mosquee", "aide.mosquee.com.tr"));
+    for protected in [
+        "mosquee.gouv.fr",
+        "mosquee.go.jp",
+        "mosquee.ne.jp",
+        "mosquee.ltd.uk",
+        "mosquee.me.uk",
+        "mosquee.nom.fr",
+        "mosquee.sch.uk",
+    ] {
+        assert!(imitates("Support Mosquee", protected), "{protected}");
+    }
     assert!(imitates("Support Mosquee", "mosquee.org"));
     assert!(!imitates("Support", "aide.mosquee.org"));
     // Nom propre court, sous-domaine long : seul le nom propre compte, sinon « Support » serait une imitation.

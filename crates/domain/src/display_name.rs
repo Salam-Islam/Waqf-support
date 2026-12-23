@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::limits;
+use crate::{limits, response};
 
 /// Pourquoi un nom est refusé. Ne contient jamais le nom reçu (donnée personnelle).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -22,25 +22,43 @@ pub enum DisplayNameError {
 #[derive(Clone, PartialEq, Eq)]
 pub struct DisplayName(String);
 
-/// Contrôles, séparateurs de ligne, marques de direction, et invisibles qui peuvent faire passer un nom pour un autre (par
-/// exemple U+202E, qui inverse l'affichage de la suite) ou le laisser vide à l'écran (U+3164).
+/// Contrôles et caractères invisibles (la liste des réponses, `response`) : ils peuvent faire passer un nom pour un autre (par
+/// exemple U+202E, qui inverse l'affichage de la suite) ou le laisser vide à l'écran (U+3164). Les liants ont leur règle.
 fn forbidden(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
-            | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fffc}' | '\u{e0000}'..='\u{e0fff}')
+    c.is_control() || (response::forbidden(c) && !joiner(c))
 }
 
-/// Un liant (U+200C, U+200D) qui n'est pas entre deux caractères d'une écriture non latine : il ne change rien à l'écran.
+fn joiner(c: char) -> bool {
+    matches!(c, '\u{200c}' | '\u{200d}')
+}
+
+/// Lettre d'une écriture dont les lettres se lient (arabe, syriaque, N'Ko, mongol, écritures indiennes), ou le signe indien
+/// qui supprime la voyelle, après lequel un liant choisit la forme.
+fn joins(c: char) -> bool {
+    let script = matches!(c, '\u{600}'..='\u{77f}' | '\u{7c0}'..='\u{7ff}' | '\u{860}'..='\u{dff}' | '\u{1800}'..='\u{18af}'
+        | '\u{fb50}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}');
+    let virama = matches!(
+        c,
+        '\u{94d}'
+            | '\u{9cd}'
+            | '\u{a4d}'
+            | '\u{acd}'
+            | '\u{b4d}'
+            | '\u{bcd}'
+            | '\u{c4d}'
+            | '\u{ccd}'
+            | '\u{d4d}'
+            | '\u{dca}'
+    );
+    script && (c.is_alphabetic() || virama)
+}
+
+/// Un liant (U+200C, U+200D) qui n'est pas entre deux telles lettres : il ne change rien à l'écran.
 fn loose_joiner(name: &str) -> bool {
-    let joins = |c: char| !matches!(c, '\u{200c}' | '\u{200d}') && u32::from(c) >= 0x590 && !c.is_whitespace();
     let mut chars = name.chars().peekable();
     let mut before = None;
     while let Some(c) = chars.next() {
-        if matches!(c, '\u{200c}' | '\u{200d}')
-            && !(before.is_some_and(joins) && chars.peek().is_some_and(|after| joins(*after)))
-        {
+        if joiner(c) && !(before.is_some_and(joins) && chars.peek().is_some_and(|after| joins(*after))) {
             return true;
         }
         before = Some(c);

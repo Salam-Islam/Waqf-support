@@ -63,6 +63,11 @@ fn ac_p0_t8a_display_name_refuses_lookalike_invisibles() {
         '\u{ffa0}',
         '\u{fffc}',
         '\u{e0041}',
+        '\u{1d173}',
+        '\u{1bca0}',
+        '\u{13430}',
+        '\u{600}',
+        '\u{e000}',
     ];
     for mark in hidden {
         for name in [format!("Amina{mark}"), format!("محمد{mark}علي"), mark.to_string()] {
@@ -83,7 +88,30 @@ fn ac_p0_t8a_display_name_refuses_lookalike_invisibles() {
         ] {
             assert_eq!(DisplayName::parse(&name), Err(DisplayNameError::Forbidden), "{name:?}");
         }
-        assert!(DisplayName::parse(&format!("क्{joiner}ष")).is_ok());
+        // Écritures dont les lettres ne se lient pas, ponctuation, chiffres et symboles : le liant ne s'y voit pas.
+        for (before, after) in [
+            ("ש", "ל"),
+            ("山", "田"),
+            ("ア", "イ"),
+            ("ა", "ბ"),
+            ("م،", "م"),
+            ("م", "؟"),
+            ("٣", "م"),
+            ("م", "٣"),
+            ("’", "م"),
+            ("🙂", "🙂"),
+            ("क।", "ष"),
+        ] {
+            let name = format!("{before}{joiner}{after}");
+            assert_eq!(DisplayName::parse(&name), Err(DisplayNameError::Forbidden), "{name:?}");
+        }
+        // Arabe (voyelles et formes de présentation comprises), syriaque, N'Ko, mongol, devanagari, bengali, singhalais.
+        for (before, after) in
+            [("مَ", "م"), ("ﻡ", "ﻡ"), ("ܒ", "ܒ"), ("ߊ", "ߋ"), ("ᠠ", "ᠡ"), ("क्", "ष"), ("ক্", "ষ"), ("ක්", "ය")]
+        {
+            let name = format!("{before}{joiner}{after}");
+            assert!(DisplayName::parse(&name).is_ok(), "{name:?}");
+        }
     }
 }
 

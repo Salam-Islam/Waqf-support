@@ -109,6 +109,16 @@ fn ac_p1_t7_filename_cleaned() {
     assert_eq!(long.rsplit_once('.').map(|(_, e)| e), Some("pdf"));
 }
 
+/// La place gardée dans un nom pour l'extension ajoutée en suppose quatre lettres au plus : une plus longue ferait dépasser
+/// la borne de la base.
+#[test]
+fn ac_p1_t7_added_extension_fits_its_room() {
+    use FileKind::{Gif, Heic, Jpeg, Mov, Mp4, Other, Pdf, Png, Webm, Webp};
+    for kind in [Pdf, Jpeg, Png, Gif, Webp, Heic, Mp4, Mov, Webm, Other] {
+        assert!(kind.extensions().iter().all(|e| (1..=4).contains(&e.len())), "{kind:?}");
+    }
+}
+
 /// Débuts de contenu de chaque type accepté, pour que la propriété exerce aussi l'extension imposée.
 fn heads() -> Vec<Vec<u8>> {
     vec![

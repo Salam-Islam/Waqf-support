@@ -1229,5 +1229,22 @@ async fn ac_p1_t21_translation_missing_a_passage_is_late() -> R {
         let listed = responses::list(&mut conn).await?.rows.into_iter().find(|r| r.id == id).map(|r| r.late);
         assert_eq!(listed, Some(if late { vec![locale("ar")?] } else { vec![] }), "{expected:?}");
     }
+    // Un texte d'email que l'original n'a pas : un passage en reste, donc à revoir.
+    let new = NewResponse { original: translation("Bonjour.", None)?, ..new };
+    let id = responses::create(&mut conn, Editor::Kb(&kb), &new, now()?).await?;
+    for (expected, email, late) in [(None, None, false), (Some(1), Some("مرحبا."), true)] {
+        let change = Revise {
+            lang: locale("ar")?,
+            expected,
+            translation: translation("مرحبا.", email)?,
+            source_revision: Some(1),
+            passage_sources: None,
+            title: None,
+        };
+        responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
+        let response = responses::get(&mut conn, id).await?;
+        let ar = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
+        assert_eq!(response.late(ar), late, "{email:?}");
+    }
     Ok(())
 }

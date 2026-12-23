@@ -113,7 +113,10 @@ fn is_protected(from: &str, protected: &[String]) -> bool {
 }
 
 /// Parties génériques placées juste sous un pays (`co.uk`, `com.tr`, `asso.fr`) : elles ne nomment personne.
-const GENERIC_SECOND_LEVELS: [&str; 10] = ["ac", "asso", "co", "com", "edu", "gen", "gov", "net", "or", "org"];
+const GENERIC_SECOND_LEVELS: [&str; 22] = [
+    "ac", "asso", "co", "com", "edu", "gen", "go", "gob", "gouv", "gov", "ltd", "me", "mil", "ne", "net", "nic", "nom",
+    "or", "org", "plc", "sch", "web",
+];
 
 /// La partie d'un domaine protégé qui le nomme : `exemple` pour `exemple.org`, `aide.exemple.org` et `exemple.co.uk`.
 fn own_name(domain: &str) -> &str {

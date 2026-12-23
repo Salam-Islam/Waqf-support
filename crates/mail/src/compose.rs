@@ -10,9 +10,8 @@ use domain::inbox::neutralize_bidi;
 use domain::reply::ReplyBody;
 use domain::reply_token::{ReplySigner, format_reply_tag};
 use domain::richtext::{Block, Inline, Line, authored_blocks, authored_plain};
-use domain::{
-    ConversationId, ConversationNumber, ConversationPrefix, EmailAddress, Locale, MessageId, Timestamp, limits,
-};
+use domain::threading::without_numbers;
+use domain::{ConversationId, ConversationPrefix, EmailAddress, Locale, MessageId, Timestamp, limits};
 use lettre::Message;
 use lettre::message::header::{ContentTransferEncoding, ContentType, Header, HeaderName, HeaderValue};
 use lettre::message::{Attachment, Body, Mailbox, MultiPart, SinglePart};
@@ -183,27 +182,16 @@ fn references_of(chain: &[String], in_reply_to: Option<&str>) -> Vec<String> {
     ids.into_iter().map(str::to_owned).collect()
 }
 
+/// Le seul numéro de cette instance dans le sujet est `number` : la réponse du contact est rattachée au premier qu'elle
+/// porte, et celui d'une demande d'avant (close, à laquelle celle-ci fait suite) la détournerait.
 fn subject_of(subject: &str, number: &str) -> String {
-    let mut text = one_line(subject, limits::REPLY_SUBJECT_MAX_CHARS * 2);
+    let line = one_line(subject, limits::REPLY_SUBJECT_MAX_CHARS * 2);
     let prefix = number.rsplit_once('-').and_then(|(prefix, _)| ConversationPrefix::parse(prefix).ok());
-    // Un numéro de cette instance à la fin du sujet, le nôtre ou celui de la demande d'avant (close, à laquelle celle-ci
-    // fait suite) : deux numéros rattacheraient la réponse au premier, donc à la demande close.
-    let without_number = |text: &str| -> Option<usize> {
-        let (before, inside) = text.strip_suffix(']')?.rsplit_once('[')?;
-        let ours = prefix.as_ref().is_some_and(|prefix| ConversationNumber::parse(inside, prefix).is_ok());
-        (ours || inside == number).then_some(before.len())
-    };
-    loop {
-        let trimmed = text.trim();
-        let stripped = trimmed
-            .get(..3)
-            .filter(|p| p.eq_ignore_ascii_case("re:"))
-            .and_then(|_| trimmed.get(3..))
-            .or_else(|| trimmed.get(..without_number(trimmed)?));
-        match stripped {
-            Some(rest) => text = rest.trim().to_owned(),
-            None => break,
-        }
+    let line = prefix.map_or(line.clone(), |prefix| without_numbers(&line, &prefix));
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut text = line.as_str();
+    while let Some(rest) = text.get(..3).filter(|p| p.eq_ignore_ascii_case("re:")).and_then(|_| text.get(3..)) {
+        text = rest.trim_start();
     }
     let text: String = text.chars().take(limits::REPLY_SUBJECT_MAX_CHARS).collect();
     format!("Re: {text} [{number}]")

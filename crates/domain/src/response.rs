@@ -135,7 +135,7 @@ impl AllowedLinks {
 
 /// Caractères de contrôle (sauf retour à la ligne et tabulation), de direction, invisibles, de remplissage, à usage
 /// privé, sélecteurs de variante, étiquettes et non-caractères.
-fn forbidden(c: char) -> bool {
+pub(crate) fn forbidden(c: char) -> bool {
     (c.is_control() && c != '\n' && c != '\t')
         || matches!(c,
             '\u{AD}' | '\u{34F}' | '\u{600}'..='\u{605}' | '\u{61C}' | '\u{6DD}' | '\u{70F}' | '\u{8E2}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
@@ -580,10 +580,16 @@ fn sound(text: &ResponseText, out: &str, checked: &str) -> bool {
 /// `Malformed`.
 pub fn render(text: &ResponseText, values: &Values) -> Result<Rendered, ResponseError> {
     let agent = values.agent_first_name.as_str();
+    let hides_details = |contact: &str| -> Result<bool, ResponseError> {
+        let (shown, _) = fill(text, [contact, agent, values.number_prefix.as_str()])?;
+        Ok(check_glued(&shown).is_err())
+    };
+    // Un texte enregistré avant la règle peut déjà cacher une adresse sous du gras : le prénom n'y est pour rien.
+    let already = hides_details("")?;
     for contact in [values.contact_first_name.as_str(), ""] {
         let (out, empty) = fill(text, [contact, agent, values.conversation_number.as_str()])?;
         let (checked, _) = fill(text, [contact, agent, values.number_prefix.as_str()])?;
-        if sound(text, &out, &checked) && (contact.is_empty() || check_glued(&checked).is_ok()) {
+        if sound(text, &out, &checked) && (already || !hides_details(contact)?) {
             return Ok(Rendered { text: out, empty });
         }
     }
