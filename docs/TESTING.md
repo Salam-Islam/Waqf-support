@@ -90,7 +90,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | `prop_reply_token_roundtrip` | `parse(format(id)) == Some(id)` et toute altération d'un caractère du MAC → `None` |
 | `prop_arabic_normalize_idempotent` | `n(n(s)) == n(s)` et `n` ne change pas un texte ASCII |
 | `prop_macro_render_no_placeholders` | Le rendu d'une macro valide ne contient jamais `{{` |
-| `prop_ack_never_echoes_input` | L'accusé de réception ne contient aucune sous-chaîne de ≥ 8 caractères du message entrant |
+| `prop_ack_never_echoes_input` | L'accusé de réception, d'un email ou du formulaire, ne contient aucune sous-chaîne de ≥ 8 caractères du message entrant |
 | `prop_bot_tree_human_exit` | Pour tout plan « prêt », « Écrire à l'équipe » mène au formulaire en un clic depuis tout écran, et toute marche en avant atteint une réponse ou le formulaire en 3 clics au plus (K10) |
 | `prop_verify_rejects_fake_quotes` | Toute citation qui n'est pas une sous-chaîne de la source fait échouer V3 |
 | `prop_time_guard` | Toute sortie contenant une heure absente des citations est bloquée (V5) |

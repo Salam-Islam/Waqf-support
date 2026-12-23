@@ -5,14 +5,18 @@ mod support;
 
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use domain::auth::AuthservId;
+use domain::contact_form::{DisposableDomains, IdempotencyKey, Submission};
 use domain::ids::MailboxId;
 use domain::mailbox::{MailFolder, SecretName, UidValidity};
 use domain::parsed::{ParseOutcome, ParsedEmail};
-use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
-use domain::{ConversationPrefix, Timestamp, limits};
-use jobs::ack::FloodAlert;
+use domain::ports::{OutboundMail, OutgoingMail, SecretRngError, SendFailure};
+use domain::proof_of_work::{ChallengeCrypto, Difficulty, issue};
+use domain::tracking::TrackingToken;
+use domain::{ConversationPrefix, EmailAddress, Timestamp, limits};
+use jobs::ack::{FloodAlert, TrackingLinks};
 use jobs::outbox::Outcome;
 use jobs::processing::{Processed, Settings, process_batch};
 use jobs::reception::ingest_once;
@@ -28,6 +32,14 @@ type R<T> = Result<T, Box<dyn std::error::Error>>;
 /// L'instant de l'en-tête `Date` des emails de test : ven. 4 déc. 2026, 10 h UTC.
 const T0: i64 = 1_796_378_400_000_000;
 const MINUTE: i64 = 60_000_000;
+const ORIGIN: &str = "https://support.example.org";
+
+/// Aucun jeton : un accusé d'email n'en demande pas.
+fn no_token() -> Result<TrackingToken, SecretRngError> {
+    Err(SecretRngError::Unavailable)
+}
+
+const NO_LINK: TrackingLinks<'_> = TrackingLinks { origin: ORIGIN, tokens: &no_token };
 
 /// Faux serveur : répond selon la liste `script` (puis succès) et garde chaque message présenté.
 #[derive(Default)]
@@ -64,6 +76,8 @@ struct Fixture {
     keys: ReplyKeys,
     prefix: ConversationPrefix,
     flood: FloodAlert,
+    /// Octet répété du prochain jeton de suivi : jamais deux fois le même.
+    drawn: AtomicU8,
 }
 
 impl Fixture {
@@ -100,6 +114,7 @@ impl Fixture {
             keys: ReplyKeys::new(ReplyKey::from_hex("33".repeat(32).as_bytes(), "reply-key")?, None),
             prefix: ConversationPrefix::parse("WS")?,
             flood: FloodAlert::default(),
+            drawn: AtomicU8::new(0x5a),
         })
     }
 
@@ -122,7 +137,9 @@ impl Fixture {
     async fn send(&self, fake: &Fake, at: i64) -> R<()> {
         let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(fake));
         let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(at)?);
-        jobs::ack::run_batch(&self.pool, self.keys.signer(), &self.prefix, open, &clock, || false).await?;
+        let tokens = || Ok(TrackingToken::from_bytes([self.drawn.fetch_add(1, Ordering::Relaxed); 16]));
+        let links = TrackingLinks { origin: ORIGIN, tokens: &tokens };
+        jobs::ack::run_batch(&self.pool, self.keys.signer(), &self.prefix, &links, open, &clock, || false).await?;
         Ok(())
     }
 
@@ -534,15 +551,160 @@ async fn ac_p1_t16_ack_pass_stops_and_survives_a_closed_mailbox() -> R<()> {
     let fake = Fake::default();
     let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(&fake));
     let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?);
-    jobs::ack::run_batch(&f.pool, f.keys.signer(), &f.prefix, open, &clock, || true).await?;
+    jobs::ack::run_batch(&f.pool, f.keys.signer(), &f.prefix, &NO_LINK, open, &clock, || true).await?;
     assert_eq!(fake.calls().len(), 0);
     let closed = |_: &store::send::MailboxSmtp| Err::<Shared<'_>, _>(SendFailure::Tls);
     let once = |at| Timestamp::from_unix_micros(at).map(testkit::FakeClock::new);
-    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, closed, &once(T0)?).await?;
+    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, &NO_LINK, closed, &once(T0)?).await?;
     assert_eq!(outcome, Outcome::Retry);
-    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, open, &once(T0 + MINUTE)?).await?;
+    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, &NO_LINK, open, &once(T0 + MINUTE)?).await?;
     assert_eq!(outcome, Outcome::Sent);
-    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, open, &once(T0 + MINUTE)?).await?;
+    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, &NO_LINK, open, &once(T0 + MINUTE)?).await?;
     assert_eq!(outcome, Outcome::Idle);
+    Ok(())
+}
+
+struct Easy;
+
+impl ChallengeCrypto for Easy {
+    fn mac(&self, _: &[u8]) -> [u8; 32] {
+        [1; 32]
+    }
+    fn sha256(&self, _: &[u8]) -> [u8; 32] {
+        [0; 32]
+    }
+}
+
+impl Fixture {
+    /// Une demande du formulaire, `n` la distingue des autres, accusés allumés depuis la boîte du support.
+    async fn submit(&self, n: u8, address: &str, message: &str) -> R<()> {
+        let now = Timestamp::from_unix_micros(T0)?;
+        let submission = Submission {
+            email: address.to_owned(),
+            message: message.to_owned(),
+            locale: Some("fr".to_owned()),
+            trap: String::new(),
+            challenge: issue([n; 16], Difficulty::default(), now, &Easy)?,
+            solution: "0".to_owned(),
+        };
+        let request = submission.admit(&DisposableDomains::default(), &Easy)?;
+        let key = IdempotencyKey::parse(&format!("cle-de-test-inventee-{n:03}"))?;
+        let from = EmailAddress::parse("support@example.org")?;
+        let _ = store::contact_form::create(&self.pool, &request, &key, Some(&from), now).await?;
+        Ok(())
+    }
+}
+
+/// F-WIDGET-4 : l'accusé du formulaire porte le lien de suivi, seul endroit où le jeton existe en clair : ni la base ni le
+/// journal ne l'ont. La demande ne change pas. Répondre à l'accusé entre dans la demande, sans relier la fiche provisoire.
+#[tokio::test]
+async fn ac_p3_t1c_form_ack_carries_the_only_copy_of_the_token() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "formulaire").await?;
+    f.submit(1, "nadia@example.net", "Bonjour, l'horaire affiché est faux depuis hier").await?;
+    let before = f.request().await?;
+    let fake = Fake::default();
+    let (capture, guard) = support::Capture::install();
+    f.send(&fake, T0).await?;
+    f.send(&fake, T0 + MINUTE).await?;
+    assert_eq!(f.request().await?, before);
+    let [mail] = <[_; 1]>::try_from(fake.calls()).map_err(|_| "un seul accusé attendu")?;
+    assert_eq!((mail.from.as_str(), mail.to.as_str()), ("support@example.org", "nadia@example.net"));
+    let token = "5a".repeat(16);
+    let ack = parsed(&mail)?;
+    let text = ack.text.clone().unwrap_or_default();
+    assert!(text.contains(&format!("\r\n{ORIGIN}/w/v1/track/{token}\r\n")), "{text}");
+    assert!(ack.in_reply_to.is_empty() && ack.references.is_empty());
+
+    drop(guard);
+    let logged = format!("{:?}", capture.all());
+    assert!(!logged.contains(&token) && !logged.contains("nadia"), "{logged}");
+    let everything: String = sqlx::query_scalar(
+        "SELECT string_agg(query_to_xml(format('SELECT * FROM %I.%I', schemaname, tablename), true, false, '')::text, '')
+         FROM pg_tables WHERE schemaname IN ('public', 'audit')",
+    )
+    .fetch_one(&f.pool)
+    .await?;
+    let bytes = "Wlpa".repeat(5); // les mêmes octets en base 64, forme XML d'un `bytea`
+    assert!(everything.contains("nadia@example.net"), "témoin : la base est bien lue");
+    assert!(!everything.contains(&token) && !everything.contains(&bytes), "le jeton est en base");
+    assert_eq!(f.count("SELECT count(*) FROM tracking_tokens WHERE revoked_at IS NULL").await?, 1);
+
+    let raw = String::from_utf8(mail.raw)?;
+    let to = raw.lines().find_map(|l| l.strip_prefix("Reply-To: ")).ok_or("Reply-To absent")?;
+    let reply =
+        email("nadia@example.net", "b@example.net", "Re", "").replace("To: support@example.org", &format!("To: {to}"));
+    f.receive(MailFolder::Inbox, reply, AutoAcks::On).await?;
+    assert_eq!(f.count("SELECT count(DISTINCT conversation_id) FROM messages").await?, 1);
+    let linked = "SELECT count(*) FROM conversations c JOIN contact_emails e ON e.contact_id = c.contact_id";
+    assert_eq!(f.count(linked).await?, 0, "la fiche provisoire reste sans adresse confirmée");
+    Ok(())
+}
+
+/// Un échec passager tire un autre jeton au nouvel essai ; sans aléa, rien ne part et la ligne est close.
+#[tokio::test]
+async fn ac_p3_t1c_form_ack_retry_draws_another_token() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let f = Fixture::new(pool, "relance").await?;
+    f.submit(1, "nadia@example.net", "Question").await?;
+    let fake = Fake::failing(SendFailure::Network);
+    let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(&fake));
+    for (byte, at, outcome) in [(1, T0, Outcome::Retry), (2, T0 + MINUTE, Outcome::Sent)] {
+        let tokens = move || Ok(TrackingToken::from_bytes([byte; 16]));
+        let links = TrackingLinks { origin: ORIGIN, tokens: &tokens };
+        let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(at)?);
+        assert_eq!(jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, &links, open, &clock).await?, outcome);
+    }
+    let last = fake.calls().pop().ok_or("aucun envoi")?;
+    assert!(parsed(&last)?.text.unwrap_or_default().contains(&"02".repeat(16)));
+    let live = "SELECT count(*) FROM tracking_tokens WHERE revoked_at IS NULL
+                AND token_hash = sha256(decode(repeat('02', 16), 'hex'))";
+    assert_eq!(f.count(live).await?, 1);
+    assert_eq!(f.count("SELECT count(*) FROM tracking_tokens").await?, 2);
+
+    f.submit(2, "omar@example.net", "Question").await?;
+    let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?);
+    let done = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, &NO_LINK, open, &clock).await?;
+    assert_eq!((done, fake.calls().len()), (Outcome::Failed, 2));
+    assert_eq!(f.count("SELECT count(*) FROM outbox WHERE dead_at IS NOT NULL").await?, 1);
+    Ok(())
+}
+
+/// AC-WIDGET-4 : quoi que le visiteur écrive, aucune suite de 8 caractères de son message n'est dans l'accusé, qui ne
+/// dépend que de la langue, du numéro et du jeton. Son adresse n'est que dans `To`.
+#[tokio::test]
+async fn ac_p3_t1c_form_ack_never_echoes_input() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let f = Fixture::new(pool, "echo").await?;
+    let fake = Fake::default();
+    let hostile = [
+        "Gagnez un lot sur https://piege.example/gain maintenant",
+        "Objet : x\r\nBcc: victime@example.com\r\n\r\nCorps piégé",
+        "<a href=\"https://piege.example\">Cliquez ici vite</a>",
+        "=?utf-8?B?cGllZ2UtcGllZ2U=?= {n} {l} {n}{n}{n}{n}",
+        "مرحبا، اربحوا جائزة كبيرة من هنا الآن",
+        "WS-9999 texte inventé \u{202e}egeip\u{202c}",
+        "🎁🎁🎁🎁🎁🎁🎁🎁🎁🎁",
+    ];
+    for (n, message) in (1..).zip(hostile) {
+        f.submit(n, &format!("piegelocal{n}@d{n}.example.com"), message).await?;
+        f.send(&fake, T0).await?;
+        assert_eq!(fake.calls().len(), usize::from(n));
+        let mail = fake.calls().pop().ok_or("aucun accusé")?;
+        let ack = parsed(&mail)?;
+        // Notre propre lien, seul texte variable avec le numéro, est retiré : il partage « https:// » avec ceux du visiteur.
+        let link = TrackingToken::from_bytes([0x5a + n - 1; 16]).link(ORIGIN);
+        let text = ack.text.unwrap_or_default();
+        assert_eq!(text.matches(&link).count(), 1, "{text}");
+        let shown = format!("{}{}", ack.subject, text.replace(&link, ""));
+        let raw = String::from_utf8(mail.raw)?;
+        assert!(!shown.contains("piege") && !raw.contains("Bcc:"), "{raw}");
+        assert_eq!(raw.matches("piegelocal").count(), 1, "l'adresse n'est que dans `To` : {raw}");
+        let written: Vec<char> = message.chars().collect();
+        for window in written.windows(8) {
+            let window: String = window.iter().collect();
+            assert!(!shown.contains(&window), "{window:?} dans {shown}");
+        }
+    }
     Ok(())
 }
