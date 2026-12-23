@@ -20,8 +20,8 @@ type R<T> = Result<T, Box<dyn Error>>;
 const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
-fn app(pool: &PgPool) -> R<Router> {
-    let settings = Settings {
+fn settings() -> R<Settings> {
+    Ok(Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
         ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
@@ -31,9 +31,12 @@ fn app(pool: &PgPool) -> R<Router> {
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
         sla: domain::sla::SlaPolicy::default(),
-    };
+    })
+}
+
+fn app(pool: &PgPool) -> R<Router> {
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    Ok(web::router(settings, pool.clone(), clock)?)
+    Ok(web::router(settings()?, pool.clone(), clock)?)
 }
 
 /// Session d'un agent : cookies de session et de CSRF.
@@ -926,6 +929,16 @@ async fn ac_p3_t3_filter_by_channel() -> R<()> {
     }
     let (_, off) = get(&app, &open("channel="), &me, "fr").await?;
     assert!(!off.contains("channel-filter"), "formulaire éteint : un seul canal, rien à choisir : {off}");
+    let form_on = web::ContactForm::new(
+        Vec::new(),
+        domain::contact_form::DisposableDomains::default(),
+        domain::proof_of_work::Difficulty::default(),
+        domain::EmailAddress::parse("support@example.org")?,
+    );
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    let lit = web::router_with_contact_form(settings()?, pool.clone(), clock, form_on)?;
+    let (_, on) = get(&lit, &open("channel="), &me, "fr").await?;
+    assert!(on.contains("channel-filter") && on.contains("Filtrer par canal"), "formulaire allumé, sans filtre : {on}");
     let (_, fr) = get(&app, &open("channel=widget"), &me, "fr").await?;
     assert!(fr.contains(r#"<label for="channel-filter">Canal</label>"#), "{fr}");
     assert!(fr.contains(r#"<option value="widget" selected>Formulaire du site</option>"#), "{fr}");
