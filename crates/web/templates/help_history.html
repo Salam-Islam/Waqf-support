@@ -1,0 +1,41 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("kb-history") }} · {{ a.title }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/kb/{{ a.id }}">{{ tr.msg("kb-history-back") }}</a></p>
+<h1>{{ tr.msg("kb-history") }}</h1>
+<p lang="{{ a.lang }}" dir="{{ a.dir }}"><bdi>{{ a.title }}</bdi></p>
+</div>
+</header>
+{%- if unreadable > 0 %}
+<p role="alert" class="form-error">{{ tr.with("kb-history-unreadable", unreadable) }}</p>
+{%- else if lines.is_empty() %}
+<p>{{ tr.msg("kb-history-empty") }}</p>
+{%- endif %}
+<ul class="cles" role="list">
+{%- for l in lines %}
+<li>
+<div>
+<a href="/kb/{{ a.id }}/history/{{ l.number }}">{{ tr.msg("kb-history-version") }} {{ l.number }}</a>
+{%- if l.live %} <span class="mark mark-status">{{ tr.msg("kb-state-live") }}</span>{% endif %}
+<p lang="{{ a.lang }}" dir="{{ a.dir }}"><bdi>{{ l.title }}</bdi></p>
+<p class="hint"><time datetime="{{ l.date }}">{{ tr.day(l.date) }}</time> · {{ tr.msg("kb-history-author") }} <bdi>{{ l.author }}</bdi>
+{%- if let Some(reviewer) = l.reviewer %} · {{ tr.msg("kb-history-reviewer") }} <bdi>{{ reviewer }}</bdi>{% endif %}
+{%- if let Some(source) = l.source %} · {{ tr.msg("kb-history-source") }} {{ source }}{% endif %}</p>
+</div>
+</li>
+{%- endfor %}
+</ul>
+{%- if older || next.is_some() %}
+<nav aria-label="{{ tr.msg("kb-history-pages") }}"><p class="list-more">
+{%- if older %}
+<a class="button" href="/kb/{{ a.id }}/history">{{ tr.msg("history-newest") }}</a>
+{%- endif %}
+{%- if let Some(next) = next %}
+<a class="button" href="/kb/{{ a.id }}/history?before={{ next }}">{{ tr.msg("history-older") }}</a>
+{%- endif %}
+</p></nav>
+{%- endif %}
+{% endblock %}

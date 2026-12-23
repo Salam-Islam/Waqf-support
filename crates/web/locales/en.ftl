@@ -714,6 +714,47 @@ kb-error-conflict = Not saved: someone saved another version in the meantime. Yo
 kb-error-archived = Not saved: this article was archived in the meantime.
 kb-error-busy = Not saved: someone else is saving right now. Try again in a moment.
 kb-error-full = Not saved: the maximum number of articles or collections is reached.
+kb-history = History
+kb-history-back = Back to the article
+kb-history-empty = No published version yet.
+kb-history-version = Version
+kb-history-author = Written by
+kb-history-reviewer = Reviewed by
+kb-history-source = Translates version
+kb-history-pages = History pages
+kb-history-unreadable = { $v ->
+    [one] One version cannot be read: it is missing from this list.
+   *[other] { $v } versions cannot be read: they are missing from this list.
+  }
+kb-history-broken = One of these two versions cannot be read: they cannot be compared.
+kb-history-first = Version 1, the first published: everything is added
+kb-history-between = Changes from version %1 to version %2
+kb-history-to-draft = Changes from version %1 to the working copy
+kb-history-with = Compare this version with
+kb-history-with-previous = The previous version
+kb-history-with-draft = The working copy
+kb-history-compare = Compare
+kb-history-same = No difference.
+kb-history-same-text = The text is identical.
+kb-history-added = Added:
+kb-history-removed = Removed:
+kb-history-hidden = { $v ->
+    [one] One identical line hidden
+   *[other] { $v } identical lines hidden
+  }
+kb-history-details = Settings
+kb-history-authority = Authority
+kb-history-products = Products
+kb-history-platforms = Platforms
+kb-history-app-versions = App versions
+kb-history-period = Validity period
+kb-history-none = None
+kb-history-all-versions = All versions
+kb-history-always = No limit
+kb-history-from = from
+kb-history-until = until (excluded)
+kb-authority-official = Product publisher
+kb-authority-team = Support team
 kb-in-field = { $v }:
 kb-error-denied-write = Not saved: you no longer have the right to edit the help centre.
 kb-error-denied-publish = Not saved: you no longer have the right to publish the help centre.
