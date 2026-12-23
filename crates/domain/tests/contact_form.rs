@@ -128,6 +128,18 @@ fn ac_p3_t1_pow_short_lived() {
     assert!(!solved.is_fresh(now().checked_sub(tick).unwrap()));
 }
 
+/// Une relance reste possible pendant `IDEMPOTENCY_KEEP` après l'échéance, pas un instant de plus, ni avant l'émission.
+#[test]
+fn ac_p3_t1_pow_replay_window_bounded() {
+    let challenge = challenge();
+    let solved = verify(&challenge, &solve(&challenge), &KEY).unwrap();
+    let tick = Duration::from_micros(1);
+    let closed = solved.expires_at().checked_add(limits::IDEMPOTENCY_KEEP).unwrap();
+    assert!(solved.may_be_replayed(now()) && solved.may_be_replayed(solved.expires_at()));
+    assert!(solved.may_be_replayed(closed.checked_sub(tick).unwrap()));
+    assert!(!solved.may_be_replayed(closed) && !solved.may_be_replayed(now().checked_sub(tick).unwrap()));
+}
+
 /// Compte les HMAC demandés.
 struct CountedMac {
     calls: Cell<u32>,
