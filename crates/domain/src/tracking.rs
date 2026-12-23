@@ -24,7 +24,8 @@ impl TrackingToken {
 
     /// Relit le jeton d'un lien : 32 chiffres hexadécimaux minuscules, comme `link` les écrit, et rien d'autre.
     pub fn parse(text: &str) -> Option<Self> {
-        let plain = text.len() == TRACKING_TOKEN_BYTES * 2 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        let plain =
+            text.len() == TRACKING_TOKEN_BYTES * 2 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
         let bits = plain.then(|| u128::from_str_radix(text, 16).ok()).flatten()?;
         Some(Self(bits.to_be_bytes()))
     }

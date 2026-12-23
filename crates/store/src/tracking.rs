@@ -132,13 +132,11 @@ pub async fn confirm(pool: &PgPool, token: &TrackingToken, now: Timestamp) -> Re
     .bind(&typed)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
-        "UPDATE contacts SET unverified_email = NULL, merged_into = nullif($2::uuid, id) WHERE id = $1::uuid",
-    )
-    .bind(&found.contact)
-    .bind(&card)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("UPDATE contacts SET unverified_email = NULL, merged_into = nullif($2::uuid, id) WHERE id = $1::uuid")
+        .bind(&found.contact)
+        .bind(&card)
+        .execute(&mut *tx)
+        .await?;
     let conversation = ConversationId::parse(&found.id).map_err(|_| RepoError::Corrupt)?;
     let entry = AuditEntry {
         actor: AuditActor::System,

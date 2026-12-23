@@ -360,8 +360,14 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ),
         ("app_ro", "conversations", "SELECT", reportable.to_string()),
         ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at {mutable}")),
-        ("app_rw", "conversations", "UPDATE", mutable.to_string()),
-        ("app_rw", "messages", "UPDATE", "delivery body_text body_new_text body_html_clean language".to_string()),
+        // `confirmed_email`, `author_contact_id` : la demande confirmée rejoint la fiche de l'adresse (P3-T3a, 0112).
+        ("app_rw", "conversations", "UPDATE", format!("{mutable} confirmed_email")),
+        (
+            "app_rw",
+            "messages",
+            "UPDATE",
+            "delivery body_text body_new_text body_html_clean language author_contact_id".to_string(),
+        ),
         ("app_rw", "agent_invitations", "UPDATE", "used_at".to_string()),
         // Effacement d'un contact (P2-T8b, 0091) : chacun limité par `erasure_guard` aux lignes d'un contact effacé.
         (

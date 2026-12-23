@@ -30,7 +30,7 @@ pub enum ConversationState {
     Spam,
 }
 
-/// L'adresse de l'expéditeur est-elle l'un des emails du contact de cette conversation ?
+/// L'adresse de l'expéditeur est-elle l'un des emails du contact de cette conversation, ou celle tapée dans le formulaire ?
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SenderCheck {
     Contact,
