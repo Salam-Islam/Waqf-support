@@ -215,3 +215,11 @@ fn ac_p1_t9b_send_shutdown_grace_covers_the_longest_session() {
     assert_eq!(limits::SEND_SHUTDOWN_GRACE.as_secs(), limits::SMTP_SESSION_MAX_SECS + 10);
     assert!(limits::SEND_SHUTDOWN_GRACE.as_secs() < limits::OUTBOX_LEASE_SECS);
 }
+
+/// P1-T16a (EMAIL §4.2) : accusés de réception, borne globale et âge.
+#[test]
+fn ac_p1_t16_ack_limits_match_spec() {
+    assert_eq!(limits::ACK_MAX_PER_HOUR, 60);
+    assert_eq!(limits::ACK_MAX_AGE, std::time::Duration::from_hours(24));
+    assert_eq!(limits::ACK_CLOCK_SKEW, std::time::Duration::from_hours(1));
+}
