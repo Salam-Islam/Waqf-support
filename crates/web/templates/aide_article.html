@@ -17,8 +17,8 @@
 {% block main %}
 <nav aria-label="{{ tr.msg("help-breadcrumb") }}">
 <ol class="fil" role="list">
-<li lang="{{ tr.lang() }}">{{ tr.msg("help-name") }}</li>
-<li lang="{{ collection.0 }}"><bdi>{{ collection.1 }}</bdi></li>
+<li lang="{{ tr.lang() }}"><a href="/{{ lang }}">{{ tr.msg("help-name") }}</a></li>
+<li lang="{{ collection.0 }}"><a href="{{ shelf }}"><bdi>{{ collection.1 }}</bdi></a></li>
 </ol>
 </nav>
 <h1>{{ title }}</h1>

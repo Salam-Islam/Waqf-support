@@ -23,6 +23,7 @@ mod events;
 mod frame;
 mod help_media;
 mod help_public;
+mod help_shelf;
 mod history;
 mod i18n;
 mod inbox;
@@ -413,6 +414,8 @@ fn build(
         .route("/static/{file}", get(assets::serve))
         // Centre d'aide public (P4-T2a). Une adresse écrite en toutes lettres ci-dessus passe toujours avant `{lang}`.
         .route("/media/{id}", get(help_media::image))
+        .route("/{lang}", get(help_shelf::home))
+        .route("/{lang}/{collection}", get(help_shelf::collection))
         .route("/{lang}/{collection}/{slug}", get(help_public::article))
         .route("/healthz", get(|| async { "ok" }))
         // Prêt à servir : la base répond avec le bon rôle. IMAP et le disque s'ajouteront avec ces composants (P1-T1).

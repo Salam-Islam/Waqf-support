@@ -733,3 +733,4 @@ help-missing-title = Page not found
 help-missing = This page does not exist or is no longer online. Check the address.
 help-busy-title = Page unavailable for now
 help-busy = Reload the page in one minute.
+help-home = All answers

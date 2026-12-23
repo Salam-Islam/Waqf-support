@@ -229,3 +229,50 @@ async fn ac_p4_t2_collection_title_falls_back() -> R {
     }
     Ok(())
 }
+
+/// Listes : collections dans l'ordre de l'outil, sans celles qui n'ont rien en ligne dans la langue ; langues trouvées.
+#[tokio::test]
+async fn ac_p4_t2_lists_follow_shelf_order() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let titles = [(Locale::parse("fr")?, ArticleTitle::parse("Compte")?)];
+    let second =
+        articles::create_collection(&mut desk.conn, &desk.publisher, &slug("compte")?, &titles, at(0)?).await?;
+    let first = desk.shelf;
+    let ids = [
+        desk.write(Place::Original(second), "fr", "c").await?,
+        desk.write(Place::Original(first), "fr", "a").await?,
+        desk.write(Place::Original(first), "fr", "b").await?,
+        desk.write(Place::Original(second), "ar", "d").await?,
+    ];
+    desk.write(Place::Original(first), "de", "brouillon").await?;
+    let soon = ArticleInfo { validity: Validity::new(Some(at(10)?), Some(at(20)?))?, ..ArticleInfo::default() };
+    desk.describe(ids[2], &soon).await?;
+    for (id, title) in ids.into_iter().zip(["C", "A", "B", "D"]) {
+        desk.publish(id, &text(title, "x")?, None).await?;
+    }
+    // Copie de travail corrigée : le titre en ligne reste.
+    let from = desk.revision(ids[1]).await?;
+    articles::revise(&mut desk.conn, &desk.editor, from, &text("Secret", "secret")?, None, at(0)?).await?;
+    for (lang, only, micros, expected, languages) in [
+        ("fr", None, 0, "ecran:A compte:C", "ar fr"),
+        ("fr", None, 10, "ecran:AB compte:C", "ar fr"),
+        ("fr", None, 20, "ecran:A compte:C", "ar fr"),
+        ("ar", None, 0, "compte:D", "ar fr"),
+        ("de", None, 0, "", "ar fr"),
+        ("fr", Some("ecran"), 0, "ecran:A", "fr"),
+        ("ar", Some("ecran"), 0, "", "fr"),
+        ("fr", Some("autre"), 0, "", ""),
+    ] {
+        let only = only.map(slug).transpose()?;
+        let found = help_public::list(&mut desk.conn, Locale::parse(lang)?, only.as_ref(), at(micros)?).await?;
+        let shelf = |shelf: &help_public::Shelf| {
+            let titles: String = shelf.articles.iter().map(|(_, title)| title.as_str()).collect();
+            format!("{}:{titles}", shelf.slug.as_str())
+        };
+        assert_eq!(found.shelves.iter().map(shelf).collect::<Vec<_>>().join(" "), expected, "{lang} {micros}");
+        let codes: Vec<String> = found.languages.iter().map(Locale::to_string).collect();
+        assert_eq!(codes.join(" "), languages, "{lang}");
+    }
+    Ok(())
+}

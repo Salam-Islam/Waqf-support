@@ -22,7 +22,7 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 /// Routes servies sans session, et rien d'autre. En ajouter une se décide (SECURITY §3), une par une.
-const PUBLIC: [&str; 17] = [
+const PUBLIC: [&str; 19] = [
     "GET /",
     "GET /healthz",
     "GET /invitation/{token}",
@@ -32,6 +32,8 @@ const PUBLIC: [&str; 17] = [
     "GET /readyz",
     "GET /static/{file}",
     "GET /tasksz",
+    "GET /{lang}",
+    "GET /{lang}/{collection}",
     "GET /{lang}/{collection}/{slug}",
     "POST /invitation/{token}/options",
     "POST /invitation/{token}/passkey",

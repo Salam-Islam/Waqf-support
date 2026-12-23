@@ -84,7 +84,7 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
 /// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
 pub(crate) const HELP_STYLESHEET: Asset = Asset {
     name: "waqf-aide.css",
-    integrity: "sha384-8cGuPt5Le0Br3VwNhk4wMcmVi2o5aRGq4Gzr3xZ4aMbtYU3tKF0gG1Cd9u9lG5bw",
+    integrity: "sha384-AK1CBkgAbTBxCBMWDPzCffg8AMYjcvBppF7KfyhsqEAW7aBeRvBMPoRZVntoP/yQ",
     body: include_bytes!("../static/waqf-aide.css"),
 };
 

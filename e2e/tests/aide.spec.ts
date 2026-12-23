@@ -105,6 +105,24 @@ test("ac_p4_t2_public_article_fr", ({ page, context }, info) =>
 test("ac_p4_t2_public_article_ar", ({ page, context }, info) =>
   reads({ page, context }, info, "ar", "rtl", "/ar/ecran/sukun", "التلفاز ينطفئ وحده"));
 
+test("ac_p4_t2_public_lists", async ({ page }, info) => {
+  for (const [lang, title] of [["fr", "La télévision s'éteint toute seule"], ["ar", "التلفاز ينطفئ وحده"]]) {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const [name, address] of [["accueil", `/${lang}`], ["collection", `/${lang}/ecran`]]) {
+        expect((await page.goto(address))?.status()).toBe(200);
+        const axe = await new AxeBuilder({ page }).analyze();
+        expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow, `${address}, ${width} px : rien ne déborde`).toBeLessThanOrEqual(0);
+        await page.screenshot({ path: info.outputPath(`${name}-${lang}-${width}.png`), fullPage: true });
+      }
+      await page.getByRole("link", { name: title }).click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+    }
+  }
+});
+
 test("ac_p4_t2_public_languages_by_keyboard", async ({ browser, baseURL }) => {
   const page = await browser.newPage({ baseURL, javaScriptEnabled: false });
   await page.goto("/fr/ecran/veille");

@@ -279,7 +279,7 @@ async fn ac_p4_t2_language_without_interface() -> R {
         r#"<ul class="infos" role="list" lang="en" dir="ltr">"#,
         "Updated 23 December 2026",
         r#"dir="rtl" aria-current="page">fa</a>"#,
-        r#"<li lang="fr"><bdi>L’écran</bdi></li>"#,
+        r#"<li lang="fr"><a href="/fa/ecran"><bdi>L’écran</bdi></a></li>"#,
     ] {
         assert!(html.contains(expected), "{expected} : {html}");
     }
@@ -369,6 +369,71 @@ async fn ac_p4_t2_tool_routes_keep_priority() -> R {
     }
     // Une langue tient en 2 ou 3 lettres : aucun article ne peut se ranger sous `/c/…`.
     assert!(domain::Locale::parse("c").is_err());
+    Ok(())
+}
+
+/// Accueil et collection : les articles en ligne dans cette langue, et rien d'autre ; vide, la page n'existe pas.
+#[tokio::test]
+async fn ac_p4_t2_lists_only_live_articles() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let on = app(&pool, HelpCenter::Public)?;
+    let home = get(&on, "/fr", &[]).await?;
+    let html = home.html()?;
+    for expected in [
+        r#"<html lang="fr" dir="ltr">"#,
+        "<title>Toutes les réponses | Centre d&#39;aide</title>",
+        r#"<link rel="canonical" href="https://support.example.org/fr">"#,
+        r#"<h1 lang="fr">Centre d&#39;aide</h1>"#,
+        r#"<h2 lang="fr"><a href="/fr/ecran"><bdi>L’écran</bdi></a></h2>"#,
+        r#"<li><a href="/fr/ecran/veille">L&#39;écran &#60;s&#39;éteint&#62;</a></li>"#,
+    ] {
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
+    assert!(!html.contains("Langues de cette page") && !html.contains("<script"), "{html}");
+    assert_eq!((home.header("set-cookie"), home.header("cache-control")), (None, Some("public, max-age=300")));
+    let tag = home.header("etag").ok_or("etag")?;
+    assert_eq!(get(&on, "/fr", &[("if-none-match", tag)]).await?.status, StatusCode::NOT_MODIFIED);
+
+    publish(&pool, ARABIC, ("ar", "sukun"), ("سكون", "نص"), 1, Some(1)).await?;
+    let shelf = get(&on, "/ar/ecran", &[]).await?;
+    let html = shelf.html()?;
+    for expected in [
+        r#"<html lang="ar" dir="rtl">"#,
+        "<title>الشاشة | مركز المساعدة</title>",
+        r#"<h1 lang="ar"><bdi>الشاشة</bdi></h1>"#,
+        r#"<li lang="ar"><a href="/ar">مركز المساعدة</a></li>"#,
+        r#"<link rel="canonical" href="https://support.example.org/ar/ecran">"#,
+        r#"<link rel="alternate" hreflang="fr" href="https://support.example.org/fr/ecran">"#,
+        r#"<a href="/fr/ecran" lang="fr" hreflang="fr" dir="ltr">Français</a>"#,
+        r#"<li><a href="/ar/ecran/sukun">سكون</a></li>"#,
+    ] {
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
+    assert!(!html.contains("éteint"), "le titre d'une autre langue : {html}");
+    assert_eq!(html.matches("<h1").count(), 1);
+    // Le fil d'Ariane d'un article y mène.
+    let article = get(&on, "/ar/ecran/sukun", &[]).await?;
+    for link in [r#"<a href="/ar">"#, r#"<a href="/ar/ecran">"#] {
+        assert!(article.html()?.contains(link), "{link}");
+    }
+
+    let unknown = get(&on, "/fr/ecran/inconnu", &[]).await?.body;
+    sql(&pool, "UPDATE articles SET live_version = NULL, status = 'draft', title = 'SECRET' WHERE locale = 'fr'")
+        .await?;
+    for uri in ["/fr", "/fr/ecran", "/fr/autre", "/fr/ECRAN"] {
+        let reply = get(&on, uri, &[]).await?;
+        assert_eq!((reply.status, &reply.body), (StatusCode::NOT_FOUND, &unknown), "{uri}");
+    }
+    for uri in ["/FR", "/toolong", "/%FF", "/de/%FF", "/favicon.ico"] {
+        assert_eq!(get(&on, uri, &[]).await?.status, StatusCode::NOT_FOUND, "{uri}");
+    }
+    let preview = get(&app(&pool, HelpCenter::Preview)?, "/ar", &[]).await?;
+    assert!(preview.html()?.contains(r#"content="noindex, nofollow""#) && preview.header("x-robots-tag").is_some());
+    for uri in ["/ar", "/ar/ecran"] {
+        let off = get(&app(&pool, HelpCenter::Off)?, uri, &[]).await?;
+        assert_eq!((off.status, off.body.len()), (StatusCode::NOT_FOUND, 0), "{uri}");
+    }
     Ok(())
 }
 

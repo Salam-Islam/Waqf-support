@@ -125,15 +125,15 @@ impl fmt::Display for JsonLd {
 impl HtmlSafe for JsonLd {}
 
 /// Un lien vers la même page dans une langue.
-struct Other {
-    code: String,
-    name: String,
-    dir: &'static str,
-    path: String,
+pub(crate) struct Other {
+    pub(crate) code: String,
+    pub(crate) name: String,
+    pub(crate) dir: &'static str,
+    pub(crate) path: String,
 }
 
 impl Other {
-    fn new(locale: Locale, path: String) -> Self {
+    pub(crate) fn new(locale: Locale, path: String) -> Self {
         let known = known_language(locale.as_str());
         let name = known.map_or_else(|| locale.to_string(), |(_, name)| name.to_owned());
         Self { code: locale.to_string(), name, dir: dir(locale), path }
@@ -151,6 +151,7 @@ struct ArticlePage<'a> {
     path: String,
     title: String,
     collection: (Locale, String),
+    shelf: String,
     languages: Vec<Other>,
     /// L'original, s'il est en ligne.
     original: Option<String>,
@@ -174,7 +175,7 @@ struct MissingPage<'a> {
     missing: bool,
 }
 
-fn dir(locale: Locale) -> &'static str {
+pub(crate) fn dir(locale: Locale) -> &'static str {
     if locale.is_rtl() { "rtl" } else { "ltr" }
 }
 
@@ -200,7 +201,7 @@ pub(crate) async fn article(
 }
 
 /// Une page publique : 404 vide si le centre d'aide est éteint, limite par IP, `ETag`, refus lisible.
-async fn answer(
+pub(crate) async fn answer(
     state: &AppState,
     headers: &HeaderMap,
     peer: Peer,
@@ -222,11 +223,11 @@ async fn answer(
 }
 
 /// La langue d'une adresse. Une seule écriture : `FR` ou `fr-FR` n'est pas `fr`.
-fn language(lang: &str) -> Result<Locale, StatusCode> {
+pub(crate) fn language(lang: &str) -> Result<Locale, StatusCode> {
     Locale::parse(lang).ok().filter(|locale| locale.as_str() == lang).ok_or(StatusCode::NOT_FOUND)
 }
 
-fn segment(slug: &str) -> Result<ArticleSlug, StatusCode> {
+pub(crate) fn segment(slug: &str) -> Result<ArticleSlug, StatusCode> {
     ArticleSlug::parse(slug).map_err(|_| StatusCode::NOT_FOUND)
 }
 
@@ -271,6 +272,7 @@ fn article_page<'a>(
         path: here,
         title,
         collection: (article.collection.0, article.collection.1.as_str().to_owned()),
+        shelf: format!("/{locale}/{}", collection.as_str()),
         languages: languages.collect(),
         original,
         updated,

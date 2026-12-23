@@ -2,11 +2,11 @@
 //! sa période de validité. Un brouillon, un article dépublié, archivé, hors période ou inconnu donnent le même `None`.
 //! Aucune colonne ne nomme un agent. La visibilité est relue à chaque appel, jamais gardée.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use domain::article::{ArticleSlug, ArticleText, ArticleTitle, ArticleVersion};
 use domain::article_info::ArticleInfo;
-use domain::{ArticleId, Locale, Timestamp};
+use domain::{ArticleId, Locale, Timestamp, limits};
 use sqlx::{PgConnection, Row};
 
 use crate::articles::{ArticlesError, info, instant, number, text};
@@ -95,6 +95,65 @@ pub async fn article(
         collection: title_in(row.try_get("titles")?, locale).ok_or(ArticlesError::Corrupt)?,
         languages: languages.ok_or(ArticlesError::Corrupt)?,
     }))
+}
+
+/// Une collection et ses articles en ligne dans une langue, dans l'ordre de l'outil.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shelf {
+    pub slug: ArticleSlug,
+    pub title: (Locale, ArticleTitle),
+    pub articles: Vec<(ArticleSlug, ArticleTitle)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shelves {
+    /// Seulement les collections qui ont un article en ligne dans la langue demandée.
+    pub shelves: Vec<Shelf>,
+    /// Les langues qui ont au moins un article en ligne ici, par code.
+    pub languages: BTreeSet<Locale>,
+}
+
+/// Langue, adresse et titres de la collection, adresse de l'article, son titre s'il est dans la langue demandée.
+type ShelfRow = (String, String, String, String, Option<String>);
+
+/// Les articles en ligne en `locale`, par collection ; une seule si `collection` est donnée.
+pub async fn list(
+    conn: &mut PgConnection,
+    locale: Locale,
+    collection: Option<&ArticleSlug>,
+    now: Timestamp,
+) -> Result<Shelves, ArticlesError> {
+    let rows: Vec<ShelfRow> = sqlx::query_as(
+        "SELECT a.locale, c.slug, c.titles::text, a.slug, CASE WHEN a.locale = $1 THEN v.title END
+         FROM articles a JOIN article_versions v ON v.article_id = a.id AND v.number = a.live_version
+         JOIN kb_collections c ON c.id = a.collection_id
+         WHERE ($2::text IS NULL OR c.slug = $2)
+           AND (v.valid_from IS NULL OR v.valid_from <= 'epoch'::timestamptz + $3 * interval '1 microsecond')
+           AND (v.valid_until IS NULL OR v.valid_until > 'epoch'::timestamptz + $3 * interval '1 microsecond')
+         ORDER BY c.position, c.id, a.translation_group, a.locale LIMIT $4",
+    )
+    .bind(locale.as_str())
+    .bind(collection.map(ArticleSlug::as_str))
+    .bind(now.as_unix_micros())
+    .bind(i64::try_from(limits::ARTICLES_MAX).unwrap_or(i64::MAX))
+    .fetch_all(conn)
+    .await?;
+    let mut found = Shelves { shelves: Vec::new(), languages: BTreeSet::new() };
+    for (lang, shelf, titles, slug, title) in &rows {
+        found.languages.insert(Locale::parse(lang).map_err(|_| ArticlesError::Corrupt)?);
+        let Some(title) = title else { continue };
+        let parsed = |slug: &str| ArticleSlug::parse(slug).map_err(|_| ArticlesError::Corrupt);
+        let line = (parsed(slug)?, ArticleTitle::parse(title).map_err(|_| ArticlesError::Corrupt)?);
+        match found.shelves.last_mut().filter(|last| last.slug.as_str() == shelf) {
+            Some(last) => last.articles.push(line),
+            None => found.shelves.push(Shelf {
+                slug: parsed(shelf)?,
+                title: title_in(titles, locale).ok_or(ArticlesError::Corrupt)?,
+                articles: vec![line],
+            }),
+        }
+    }
+    Ok(found)
 }
 
 /// Le titre d'une collection dans cette langue ; à défaut en anglais, en français, puis dans la première langue écrite.

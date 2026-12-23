@@ -733,3 +733,4 @@ help-missing-title = Page introuvable
 help-missing = Cette page n'existe pas ou n'est plus en ligne. Vérifiez l'adresse.
 help-busy-title = Page indisponible pour le moment
 help-busy = Rechargez la page dans une minute.
+help-home = Toutes les réponses
