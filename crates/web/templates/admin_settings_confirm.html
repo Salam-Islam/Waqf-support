@@ -1,0 +1,37 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("settings-confirm-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/admin/settings">{{ tr.msg("settings-back") }}</a></p>
+<h1>{{ tr.msg("settings-confirm-title") }}</h1>
+<p>{{ tr.msg("settings-confirm-intro") }}</p>
+</div>
+</header>
+<div class="tableau" role="region" aria-label='{{ tr.msg("settings-confirm-title") }}' tabindex="0">
+<table class="tags">
+<thead><tr><th scope="col">{{ tr.msg("settings-column") }}</th><th scope="col">{{ tr.msg("settings-before") }}</th><th scope="col">{{ tr.msg("settings-after") }}</th><th scope="col">{{ tr.msg("settings-now") }}</th></tr></thead>
+<tbody>
+{%- for e in effects %}
+<tr><th scope="row">{{ tr.msg(e.label) }}</th><td>{{ e.before }}</td><td>{{ e.after }}</td><td>{{ e.now }}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+<p>{{ tr.msg("settings-warn-close") }}</p>
+<p>{{ tr.msg("settings-warn-raw") }}</p>
+<p>{{ tr.msg("settings-warn-sent") }}</p>
+{%- if never_closed %}
+<p class="form-error">{{ tr.msg("settings-warn-never-closed") }}</p>
+{%- endif %}
+<p>{{ tr.msg("settings-pace") }}</p>
+{% include "reauth_form.html" %}
+<form id="settings-lasting" data-after-reauth hidden data-error='{{ tr.msg("settings-error") }}' data-conflict='{{ tr.msg("settings-conflict") }}'>
+<input type="hidden" name="version" value="{{ version }}">
+{%- for (name, value) in values %}
+<input type="hidden" name="{{ name }}" value="{{ value }}">
+{%- endfor %}
+<button>{{ tr.msg("settings-confirm") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+{% endblock %}

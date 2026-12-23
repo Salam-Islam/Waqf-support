@@ -406,6 +406,9 @@
   document.addEventListener("htmx:before:swap", (event) => {
     const ctx = event.detail?.ctx;
     if (!ctx || ctx.live || ctx.target?.id !== "main") return;
+    // Comptée dès son début : la fusion n'est pas instantanée, et une relecture de fond arrivée avant sa fin remettrait
+    // la zone d'état encore vide à la place de « Enregistré ».
+    if (!event.defaultPrevented) mainSwaps += 1;
     const [first, last] = around;
     const next = replyVersion(event.detail.tasks?.find((task) => task.type === "main")?.fragment);
     const kept = replyVersion(document);
@@ -461,7 +464,6 @@
     if (ctx?.target?.id !== "main") return;
     forgetDone();
     if (!ctx.live) {
-      mainSwaps += 1;
       // Brouillon écrit sur une version plus ancienne : la fusion d'un autre geste ne la remplace pas.
       const version = replyVersion(document);
       if (draftBase !== null && version && replyField()?.value.trim()) version.setAttribute("value", draftBase);
