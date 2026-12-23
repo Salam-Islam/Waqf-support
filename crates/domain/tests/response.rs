@@ -368,3 +368,15 @@ fn ac_p6_t1_fold_colon_and_slash_lookalikes() {
     use domain::response::fold;
     assert_eq!(['\u{2236}', '\u{2044}', '\u{2215}'].map(fold), [':', '/', '/']);
 }
+
+/// Audit du 22 déc. 2026 (A3) : une extension internationale (`xn--…`) est une adresse web, sans `https://` devant.
+#[test]
+fn ac_p6_t1_international_domain_is_a_web_address() {
+    use domain::response::web_like;
+    for address in ["exemple.xn--p1ai", "exemple.xn--p1ai/reset?token=abc", "EXEMPLE.XN--80AO21A"] {
+        assert!(web_like(address), "{address}");
+    }
+    for word in ["xn--p1ai", "exemple.xn--", "6.12"] {
+        assert!(!web_like(word), "{word}");
+    }
+}
