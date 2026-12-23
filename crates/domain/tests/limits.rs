@@ -227,3 +227,11 @@ fn ac_p6_t2_context_limits_match_doc() {
     assert_eq!((limits::AI_SOURCE_MIN_SHARE_PERCENT, limits::AI_SOURCE_WORDS_ENOUGH), (30, 3));
     assert_eq!(limits::AI_SOURCE_WORDS_MIN_SHARE_PERCENT, 15);
 }
+
+/// P1-T16a (EMAIL §4.2) : accusés de réception, borne globale et âge.
+#[test]
+fn ac_p1_t16_ack_limits_match_spec() {
+    assert_eq!(limits::ACK_MAX_PER_HOUR, 60);
+    assert_eq!(limits::ACK_MAX_AGE, std::time::Duration::from_hours(24));
+    assert_eq!(limits::ACK_CLOCK_SKEW, std::time::Duration::from_hours(1));
+}

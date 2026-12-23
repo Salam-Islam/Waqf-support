@@ -688,7 +688,9 @@ CREATE TABLE presence (
 
 -- ===== Outbox =====
 CREATE TYPE outbox_kind AS ENUM ('send_email','ack_email','notify_agent','ai_task','webhook');
--- État : Existe (migration 0002, modifiée par 0016, 0017, 0018, 0024 à 0026, 0064).
+-- État : Existe (migration 0002, modifiée par 0016, 0017, 0018, 0024 à 0026, 0064, 0101).
+-- ack_email (accusé de réception, EMAIL §4.2, P1-T16a) : message_id = l'email reçu, recipient figé, payload = '{}'. [DB] déclencheur
+-- outbox_one_ack_per_day (0101) : un second accusé vers la même adresse à moins de 24 h n'est pas inséré, même en concurrence.
 CREATE TABLE outbox (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
   kind             outbox_kind NOT NULL,
@@ -716,6 +718,7 @@ CREATE INDEX ON outbox (next_attempt_at) WHERE sent_at IS NULL AND cancelled_at 
 -- notify_agent (annonces, EMAIL §4.5) : payload = {template, agent_id (qui lit), about (compte concerné, absent pour le bot), at_us (instant du
 -- changement, absent hors équipe), conversation (numéro de la demande, mention et assignation, P1-T10c)}, jamais d'adresse, de nom ni de texte ; l'adresse et la langue sont relues dans agents à l'envoi (store::notices).
 CREATE INDEX ON outbox (message_id);                -- 0025
+CREATE INDEX outbox_acks ON outbox (created_at) WHERE kind = 'ack_email';   -- 0101
 
 -- 0026 (G4) : ce qui a été présenté au serveur de courrier, une ligne par tentative, écrite AVANT l'envoi (jamais d'envoi sans trace) ; l'issue se lit dans outbox.
 -- Ajout seul pour app_rw (SELECT, INSERT) ; app_ro lit tout sauf `recipient`.
@@ -999,7 +1002,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `attachments` | lignes supprimées ; contenu et copie supprimés par la tâche `effacement` si plus aucune référence |
 | `drafts` | lignes des conversations du contact supprimées |
 | `reply_files` (ajout P2-T8b) | lignes des conversations du contact supprimées (nom de fichier) ; contenu supprimé s'il ne sert plus |
-| `outbox`, `outbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application)** : refus tant qu'une réponse au contact est en file ; puis `recipient` remplacé par `erased@invalid` (jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) et `payload` de l'outbox vidé, pour les messages des conversations du contact et ceux qu'il a écrits ailleurs. Seul `migrator` peut écrire cette valeur dans une adresse figée |
+| `outbox`, `outbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application)** : refus tant qu'une réponse au contact est en file (un accusé de réception en file est annulé d'abord, P1-T16a) ; puis `recipient` remplacé par `erased@invalid` (jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) et `payload` de l'outbox vidé, pour les messages des conversations du contact et ceux qu'il a écrits ailleurs. Seul `migrator` peut écrire cette valeur dans une adresse figée |
 | `tracking_tokens` | révoqués |
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |

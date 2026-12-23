@@ -14,6 +14,7 @@ use domain::parsed::{IdempotenceKey, ParsedEmail, Sender};
 use domain::threading::ThreadDecision;
 use domain::{ConversationId, Timestamp};
 use sqlx::PgPool;
+use store::ack::{Acked, AutoAcks};
 use store::conversation::RepoError;
 use store::ingest::{Ingested, Received, ReceptionCaps, commit_inbound, pending};
 use store::send;
@@ -65,6 +66,7 @@ async fn enters(
         now: Timestamp::from_unix_micros(NOW)?,
         html_clean: None,
         files: &[],
+        acks: AutoAcks::Off,
     };
     let cap = CanIngest::for_reception_job;
     Ok(commit_inbound(app, received, ReceptionCaps { open: cap(), status: cap(), language: cap() }).await)
@@ -108,7 +110,7 @@ async fn ac_p2_t4_bounce_failure_recorded_once() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = fixture(&pool).await?;
     let entered = enters(&pool, &app, 1, linked(BounceOutcome::Failed)?).await??;
-    assert_eq!(entered, Ingested::Message { conversation: ConversationId::parse(CONVERSATION)? });
+    assert_eq!(entered, Ingested::Message { conversation: ConversationId::parse(CONVERSATION)?, ack: Acked::Not });
     assert_eq!(state(&pool).await?, want("open", "failed", Some("smtp_permanent")));
     assert_eq!(events(&pool).await?, ["PublicReplyFailed", "StatusChanged"]);
     let kept: bool =
