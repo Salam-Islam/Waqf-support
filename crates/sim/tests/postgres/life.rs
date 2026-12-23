@@ -14,12 +14,15 @@ use domain::response_actions::MacroActions;
 use domain::role::Role;
 use domain::sla::AutoDelays;
 use domain::{AgentId, ConversationId, ConversationPrefix, Locale, MailboxId, MessageId, TagId, Timestamp, limits};
+use jobs::ack::FloodAlert;
+use jobs::processing::Settings;
 use jobs::timers::{self, AutoClose};
 use mail::MemorySource;
 use mail::reply::{ReplyKey, ReplyKeys};
 use sim::memory::{AgentState, Delivery, EmailKey, ReplyState, TagState};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use store::ack::AutoAcks;
 use store::conversation::{Change, PgRepo, RepoError};
 use store::mailboxes::MailboxConfig;
 use store::reply::{self, QueuedReply};
@@ -913,8 +916,10 @@ impl Hands<'_> {
                 jobs::reception::ingest_once(source, self.disk, pool, mailbox, MailFolder::Inbox).await?;
             }
             Op::Process => {
-                jobs::processing::process_batch(pool, self.disk, self.mailboxes, self.prefix, None, now, || false)
-                    .await?;
+                // Accusés de réception éteints, comme par défaut en production : le modèle ne les connaît pas.
+                let flood = FloodAlert::default();
+                let settings = Settings { prefix: self.prefix, keys: None, acks: AutoAcks::Off, flood: &flood };
+                jobs::processing::process_batch(pool, self.disk, self.mailboxes, settings, now, || false).await?;
             }
             Op::Gesture(decided) => refused(self.commit(decided).await)?,
             Op::Queue(decided, cancel) => {
