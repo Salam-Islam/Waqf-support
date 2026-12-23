@@ -1,5 +1,5 @@
 //! P1-T7b2a : protocole du dossier d'échange entre `app` et le service `render` (sans réseau). Une requête est un
-//! fichier `<id>.req`, la réponse est `<id>.png` (copie) ou `<id>.err` (`unsupported`, `too_large` ou `corrupt`).
+//! fichier `<id>.req`, la réponse est `<id>.thumb` (vignette) puis `<id>.png` (copie), ou `<id>.err` (`unsupported`, `too_large` ou `corrupt`).
 //! Un processus mort en plein travail laisse `<id>.processing` : au redémarrage, la réponse est `corrupt`.
 
 use std::fs;
@@ -35,6 +35,8 @@ fn ac_p1_t7_render_exchange_answers_with_png() -> TestResult {
     assert_eq!(exchange::serve_pending(&dir)?, 1);
     let copy = fs::read(dir.join("aa11.png"))?;
     assert_eq!(copy.get(..4), Some(&[0x89, b'P', b'N', b'G'][..]));
+    let thumbnail = fs::read(dir.join("aa11.thumb"))?;
+    assert_eq!(thumbnail.get(..3), Some(&[0xFF, 0xD8, 0xFF][..]), "la vignette, un JPEG");
     assert!(!dir.join("aa11.req").exists() && !dir.join("aa11.processing").exists(), "requête consommée");
     Ok(())
 }

@@ -8,7 +8,8 @@ use std::io::Cursor;
 
 use domain::attachment::FileKind;
 use domain::limits;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
+use image::codecs::jpeg::JpegEncoder;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, Rgb, RgbImage, RgbaImage};
 
 /// Pourquoi aucune copie n'a été produite. Le détail du décodeur n'est pas gardé : il peut citer du contenu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -24,10 +25,11 @@ pub enum RenderError {
     Corrupt,
 }
 
-/// La copie : un PNG sans métadonnées et ses dimensions.
+/// La copie : un PNG sans métadonnées et ses dimensions, avec sa vignette JPEG pour l'aperçu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rendered {
     pub png: Vec<u8>,
+    pub thumbnail: Vec<u8>,
     pub width: u32,
     pub height: u32,
 }
@@ -74,10 +76,34 @@ pub fn render_image(content: &[u8], kind: FileKind) -> Result<Rendered, RenderEr
     }
     picture.apply_orientation(orientation);
     // Pixels seuls : le réencodage RGBA n'emporte ni profil de couleur, ni EXIF, ni commentaire de l'original.
-    let picture = DynamicImage::ImageRgba8(picture.to_rgba8());
+    let pixels = picture.to_rgba8();
+    let thumbnail = thumbnail(&pixels)?;
+    let picture = DynamicImage::ImageRgba8(pixels);
     let mut png = Cursor::new(Vec::new());
     picture.write_to(&mut png, ImageFormat::Png).map_err(|_| RenderError::Corrupt)?;
-    Ok(Rendered { png: png.into_inner(), width: picture.width(), height: picture.height() })
+    Ok(Rendered { png: png.into_inner(), thumbnail, width: picture.width(), height: picture.height() })
+}
+
+const THUMBNAIL_QUALITY: u8 = 80;
+
+/// Vignette JPEG tirée des pixels de la copie, jamais agrandie. Le JPEG n'a pas de transparence : fond blanc.
+fn thumbnail(pixels: &RgbaImage) -> Result<Vec<u8>, RenderError> {
+    let (width, height) = (limits::RENDER_THUMBNAIL_WIDTH, limits::RENDER_THUMBNAIL_HEIGHT);
+    let mut opaque = RgbImage::new(pixels.width(), pixels.height());
+    for (to, from) in opaque.pixels_mut().zip(pixels.pixels()) {
+        let [red, green, blue, alpha] = from.0;
+        let on_white = |c: u8| 255 - (u16::from(255 - c) * u16::from(alpha) / 255) as u8;
+        *to = Rgb([on_white(red), on_white(green), on_white(blue)]);
+    }
+    let mut picture = DynamicImage::ImageRgb8(opaque);
+    if picture.width() > width || picture.height() > height {
+        picture = picture.thumbnail(width, height);
+    }
+    let mut jpeg = Vec::new();
+    picture
+        .write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, THUMBNAIL_QUALITY))
+        .map_err(|_| RenderError::Corrupt)?;
+    Ok(jpeg)
 }
 
 fn classify(error: &image::ImageError) -> RenderError {

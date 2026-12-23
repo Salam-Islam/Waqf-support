@@ -122,11 +122,18 @@ pub async fn pending_images(
     rows.into_iter().map(|(id, sha)| Ok(PendingImage { id, sha: sha_of(sha)? })).collect()
 }
 
-/// Marque la pièce `clean` avec sa copie. Ordre des verrous (le même que `purge_rendered_one`) : la ligne, puis
+/// Marque la pièce `clean` avec sa copie et sa vignette, s'il y en a une. Ordre des verrous (le même que `purge_rendered_one`) : la ligne, puis
 /// l'empreinte de la copie ; `put` range le contenu pendant que ce verrou est tenu, donc une purge de la même copie
 /// (autre message) ne peut pas la supprimer entre le rangement et la ligne. Rien n'est rangé (faux) si la pièce n'est
 /// plus `pending` ou a expiré : aucune copie orpheline.
-pub async fn set_rendered<F, E>(pool: &PgPool, id: &str, copy: RawSha256, now: Timestamp, put: F) -> Result<bool, E>
+pub async fn set_rendered<F, E>(
+    pool: &PgPool,
+    id: &str,
+    copy: RawSha256,
+    thumbnail: Option<&[u8]>,
+    now: Timestamp,
+    put: F,
+) -> Result<bool, E>
 where
     F: AsyncFnOnce() -> Result<(), E>,
     E: From<RepoError>,
@@ -146,9 +153,10 @@ where
     }
     lock(&mut tx, copy.as_bytes()).await?;
     put().await?;
-    sqlx::query("UPDATE attachments SET scan = 'clean', rendered_sha256 = $2 WHERE id = $1::uuid")
+    sqlx::query("UPDATE attachments SET scan = 'clean', rendered_sha256 = $2, thumbnail = $3 WHERE id = $1::uuid")
         .bind(id)
         .bind(&copy.as_bytes()[..])
+        .bind(thumbnail)
         .execute(&mut *tx)
         .await
         .map_err(RepoError::from)?;
@@ -197,7 +205,8 @@ pub async fn retry_unanswered(conn: &mut PgConnection, now: Timestamp) -> Result
     Ok(done.rows_affected())
 }
 
-/// Supprime la copie reconstruite d'une pièce expirée, sous le verrou de son contenu, puis la détache de la ligne. Le
+/// Supprime la copie reconstruite d'une pièce expirée, sous le verrou de son contenu, puis la détache de la ligne, avec
+/// la vignette. Le
 /// contenu reste tant qu'une autre ligne non purgée le référence comme copie. Appelée avant `purge_one`.
 pub async fn purge_rendered_one<F, E>(pool: &PgPool, file: &Expired, remove: F) -> Result<(), E>
 where
@@ -230,7 +239,7 @@ where
     if !needed {
         remove().await?;
     }
-    sqlx::query("UPDATE attachments SET rendered_sha256 = NULL WHERE id = $1::uuid")
+    sqlx::query("UPDATE attachments SET rendered_sha256 = NULL, thumbnail = NULL WHERE id = $1::uuid")
         .bind(&file.id)
         .execute(&mut *tx)
         .await
@@ -392,4 +401,28 @@ pub async fn rendered_copy(
     .fetch_optional(conn)
     .await?;
     copy.map(sha_of).transpose()
+}
+
+/// Vignette de la pièce `id` de la demande `number`, aux mêmes conditions que `rendered_copy`. `None` aussi pour une image
+/// copiée sans vignette (avant la migration 0105) : l'appelant montre alors la copie.
+pub async fn thumbnail(
+    conn: &mut PgConnection,
+    _cap: &CanOpenAttachment,
+    number: ConversationNumber,
+    id: &str,
+    now: Timestamp,
+) -> Result<Option<Vec<u8>>, RepoError> {
+    let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
+    let found: Option<Option<Vec<u8>>> = sqlx::query_scalar(
+        "SELECT a.thumbnail FROM attachments a
+           JOIN messages m ON m.id = a.message_id JOIN conversations c ON c.id = m.conversation_id
+         WHERE a.id = $1::uuid AND c.number = $2 AND a.scan = 'clean' AND a.rendered_sha256 IS NOT NULL
+           AND a.purged_at IS NULL AND a.expires_at > 'epoch'::timestamptz + $3 * interval '1 microsecond'",
+    )
+    .bind(id)
+    .bind(number)
+    .bind(now.as_unix_micros())
+    .fetch_optional(conn)
+    .await?;
+    Ok(found.flatten())
 }

@@ -179,7 +179,7 @@ flowchart TD
 | `authn` | Seule à créer un `Principal`, depuis une session utilisable, avec les droits en plus actifs ; exception : l'auteur d'une réponse en file, pour ses actions de macro (P1-T12e3) | via `store` |
 | `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, recherche, équipe et droits, barre de parole, présence | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
-| `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |
+| `render` | Décoder puis réencoder une image en PNG, avec sa vignette JPEG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `bot-first-version`, `audit-check`, `images-retry` | tout |
 | `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, assemblage du contexte (sources entre marqueurs, P6-T2a), faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
@@ -333,10 +333,10 @@ sequenceDiagram
   J->>P: pièces jointes image en scan = pending
   J->>X: déposer id.req (octets de l'image)
   S->>X: prendre la requête (id.processing)
-  S->>S: décoder, réencoder en PNG, sans métadonnées
-  S->>X: écrire id.png, ou id.err (un code, jamais du contenu)
-  J->>X: lire la réponse : fichier ordinaire, taille bornée, signature PNG
-  J->>P: copie rangée dans les blobs, scan = clean (sinon error, sans relance)
+  S->>S: décoder, réencoder en PNG, sans métadonnées, et en tirer une vignette JPEG
+  S->>X: écrire id.thumb puis id.png, ou id.err (un code, jamais du contenu)
+  J->>X: lire la réponse : fichier ordinaire, taille bornée, signature PNG (JPEG pour la vignette)
+  J->>P: copie rangée dans les blobs, vignette dans la ligne, scan = clean (sinon error, sans relance)
 ```
 
 Une requête jamais prise (service arrêté), un dossier d'échange plein ou un stockage en panne ne comptent aucun essai : le passage est en
@@ -344,7 +344,7 @@ erreur et l'image attend. Une requête prise sans réponse, ou un contenu absent
 `app images-retry` (rôle `migrator`) remet en attente.
 
 La file est servie **à tour de rôle entre les messages** (une image de chaque message, puis la deuxième de chacun), et relue au plus tard après 45 s de copie : un email chargé d'images ne retarde pas les aperçus des autres.
-L'écran ne montre jamais l'image d'origine. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
+L'écran ne montre jamais l'image d'origine : l'aperçu sous le message est la vignette (320 × 240 au plus, `GET …/a/{id}/thumb`, ou la copie s'il n'y en a pas), le lien ouvre la copie. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
 
 ## 6. Réponse d'un agent
 

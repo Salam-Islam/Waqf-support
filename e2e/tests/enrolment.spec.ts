@@ -4462,10 +4462,11 @@ test("ac_p1_t20_panel_saved_without_reload", async ({ browser }, info) => {
 });
 
 test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
-  // P1-T7c1 : sous le message, la copie reconstruite d'une image s'affiche sous la CSP de la page et s'ouvre dans un
+  // P1-T7c1 : sous le message, la vignette d'une image (JPEG de 120 × 80 ici) s'affiche sous la CSP de la page et sa copie s'ouvre dans un
   // onglet ; les autres pièces disent pourquoi elles ne s'ouvrent pas ; axe sans violation, FR clair et AR sombre.
   // Copie PNG synthétique, rangée comme le ferait le job `render` (stockage par empreinte de e2e/config.toml).
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAPAAAACgCAIAAAC9uXYyAAABk0lEQVR42u3ZoQ0AIRREQYrAXRv0Xw/BXIAGsCdOIuBnkqlg89ym8VYII5kAQYOgQdAgaAQNggZBg6BB0AgaBA2CBkGDoBE0CBoEDYIGQSNoEDQIGgQNgkbQIGgQNAgaBI2gf+WnwF6CRtCCRtCCRtAgaAQtaAQtaAQtaAQNgkbQgkbQgkbQgkbQIGgELWgELWgEDYIGQSNoQSNoQSNoEDQIGkELGkELGkGDoCFA0LM3ohI0ghY0ghY0ghY0gha0oAWNoAWNoAWNoD2FeApB0Aha0Aha0Aha0AgaBI2gBY2gBY2gBY2gQdAIWtAIWtAIGgQNgkbQgkbQgkbQIGgQNIIWNIIWNIIGQYOgEbSgEbSgETQIGgSNoAWNoAWNoEHQCFrQCFrQCFrQCBoEjaAFjaAFjaAFjaBB0Aha0Aha0Aha0AgaBI2gBY2gBY2gQdAgaAQtaAQtaAQNtwcNRxE0ggZBg6BB0AgaBA2CBkGDoBE0CBoEDYIGQSNoEDQIGgQNgkbQIGgQNAgaBI2gQdAgaBA0fCwzEsTq3mYl3gAAAABJRU5ErkJggg==", "base64");
+  const thumbnail = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCABQAHgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDCooor0zzgooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9k=", "base64").toString("hex");
   const hex = createHash("sha256").update(png).digest("hex");
   const folder = path.join("/tmp/waqf-e2e-blobs/sha256", hex.slice(0, 2), hex.slice(2, 4));
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -4475,9 +4476,9 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
                    SELECT id, 'email', 'Photo de l''écran de la salle', 'open', now() FROM c RETURNING id, contact_id),
              m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
                    SELECT id, 'inbound', contact_id, 'Voici la photo de l''écran, l''heure du Asr ne change pas.' FROM v RETURNING id)
-        INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, scan, rendered_sha256, expires_at, purged_at)
+        INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, scan, rendered_sha256, thumbnail, expires_at, purged_at)
         SELECT m.id, sha256('original'), f.name, f.mime, f.size, f.scan::scan_status,
-               CASE WHEN f.copy THEN decode('${hex}', 'hex') END, now() + f.keep, CASE WHEN f.keep < interval '0' THEN now() END
+               CASE WHEN f.copy THEN decode('${hex}', 'hex') END, CASE WHEN f.copy THEN decode('${thumbnail}', 'hex') END, now() + f.keep, CASE WHEN f.keep < interval '0' THEN now() END
         FROM m, (VALUES ('ecran-salle.jpg', 'image/jpeg', 1843200, 'clean', true, interval '90 days'),
                         ('horaires-ramadan.pdf', 'application/pdf', 245760, 'pending', false, interval '90 days'),
                         ('installer.bin', 'application/octet-stream', 52000, 'rejected', false, interval '90 days'),
@@ -4492,7 +4493,7 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
     await expect(list.locator("li")).toHaveCount(4);
     const image = list.locator("img");
     await expect(image).toHaveCount(1);
-    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(240);
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(120);
     await expect(list.locator("a")).toHaveCount(1);
     await expect(list).toContainText(language === "fr" ? "Pièce jointe expirée" : "انتهت صلاحية المرفق");
     const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
@@ -4506,6 +4507,7 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
     const copy = await opened;
     await copy.waitForLoadState();
     expect(await copy.evaluate(() => document.contentType)).toBe("image/png");
+    expect(await copy.evaluate(() => document.images[0].naturalWidth), "la copie entière, pas la vignette").toBe(240);
     expect(errors).toEqual([]);
     await context.close();
   }

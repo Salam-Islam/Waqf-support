@@ -7,7 +7,7 @@ use domain::role::Role;
 use domain::{AgentId, ConversationNumber, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::attachments::{for_messages, pending_images, rendered_copy, retry_unanswered};
+use store::attachments::{for_messages, pending_images, rendered_copy, retry_unanswered, thumbnail};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -328,5 +328,60 @@ async fn ac_p1_t7_sent_files_indexed_by_message() -> TestResult {
     .await?;
     let def = def.ok_or("index reply_files_message absent")?;
     assert!(def.contains("(message_id) WHERE (message_id IS NOT NULL)"), "index partiel sur message_id : {def}");
+    Ok(())
+}
+
+/// La vignette (audit du 22 déc. 2026, R3) suit les règles de la copie : cette demande, saine, ni purgée ni expirée.
+#[tokio::test]
+async fn ac_p1_t7_thumbnail_only_when_visible() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (number, m) = message(&pool).await?;
+    let (other_number, _) = message(&pool).await?;
+    let ok = file(&pool, &m, "ok.png", "clean", Some(1), 30, false).await?;
+    let none = file(&pool, &m, "sans-vignette.png", "clean", Some(2), 30, false).await?;
+    let error = file(&pool, &m, "illisible.png", "error", Some(5), 30, false).await?;
+    let expired = file(&pool, &m, "expiree.png", "clean", Some(3), 0, false).await?;
+    sqlx::query("UPDATE attachments SET thumbnail = 'vignette' WHERE filename <> 'sans-vignette.png'")
+        .execute(&pool)
+        .await?;
+    let app = app_pool(&pool).await?;
+    let mut conn = app.acquire().await?;
+    let cap = cap()?;
+    let n = ConversationNumber::new(u64::try_from(number)?)?;
+    assert_eq!(thumbnail(&mut conn, &cap, n, &ok, now()?).await?.as_deref(), Some(&b"vignette"[..]));
+    for id in [&none, &error, &expired] {
+        assert!(thumbnail(&mut conn, &cap, n, id, now()?).await?.is_none(), "{id}");
+    }
+    let elsewhere = ConversationNumber::new(u64::try_from(other_number)?)?;
+    assert!(thumbnail(&mut conn, &cap, elsewhere, &ok, now()?).await?.is_none());
+    Ok(())
+}
+
+/// La base elle-même refuse une vignette sans copie, sur une pièce purgée, vide ou trop lourde : une purge qui
+/// l'oublierait échoue au lieu de garder l'image.
+#[tokio::test]
+async fn ac_p1_t7_thumbnail_never_outlives_the_copy() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, m) = message(&pool).await?;
+    file(&pool, &m, "photo.png", "clean", Some(1), 30, false).await?;
+    file(&pool, &m, "sans-copie.png", "clean", None, 30, false).await?;
+    let app = app_pool(&pool).await?;
+    let max = i32::try_from(limits::RENDER_THUMBNAIL_MAX_BYTES)?;
+    let set = "UPDATE attachments SET thumbnail = decode(repeat('ab', $2), 'hex') WHERE filename = $1";
+    for (name, size, accepted) in
+        [("photo.png", 0, false), ("photo.png", max + 1, false), ("sans-copie.png", 8, false), ("photo.png", max, true)]
+    {
+        let done = sqlx::query(set).bind(name).bind(size).execute(&app).await;
+        assert_eq!(done.is_ok(), accepted, "{name} {size}");
+    }
+    for forgetful in [
+        "UPDATE attachments SET rendered_sha256 = NULL WHERE filename = 'photo.png'",
+        "UPDATE attachments SET purged_at = now() WHERE filename = 'photo.png'",
+    ] {
+        assert!(sqlx::query(forgetful).execute(&app).await.is_err(), "{forgetful}");
+    }
+    sqlx::query("UPDATE attachments SET thumbnail = NULL, rendered_sha256 = NULL, purged_at = now()")
+        .execute(&app)
+        .await?;
     Ok(())
 }
