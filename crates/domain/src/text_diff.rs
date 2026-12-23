@@ -75,8 +75,9 @@ fn middle(old: &[&str], new: &[&str]) -> Vec<DiffLine> {
                 out.push(DiffLine::Same((*a).to_owned()));
                 (i, j) = (i - 1, j - 1);
             }
-            // À égalité l'ajout est pris d'abord : une fois remis à l'endroit, le retrait le précède.
-            (a, Some(b)) if a.is_none() || length(i, j - 1) >= length(i - 1, j) => {
+            // Sans cette ligne ajoutée, la partie commune est aussi longue. Pris d'abord : une fois remis à l'endroit, le
+            // retrait précède l'ajout.
+            (_, Some(b)) if length(i, j - 1) == length(i, j) => {
                 out.push(DiffLine::Added((*b).to_owned()));
                 j -= 1;
             }
