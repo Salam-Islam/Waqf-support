@@ -387,7 +387,7 @@ async fn ac_p1_t9b_erasure_cancels_a_waiting_copy() -> TestResult {
     lease(1).await?;
     assert!(matches!(erase(&pool, NADIA).await?, Err(ErasureError::Busy)), "dépôt en cours");
     lease(0).await?;
-    assert_eq!(erase(&pool, NADIA).await??, Erased::Now);
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
     let lines = "SELECT concat_ws('|', idempotency_key, cancelled_at IS NOT NULL, sent_at IS NOT NULL) FROM outbox
                  WHERE kind = 'sent_copy' ORDER BY 1";
     assert_eq!(texts(&pool, lines).await?, ["sent_copy:f1|t|f", "sent_copy:f4|f|f"]);
