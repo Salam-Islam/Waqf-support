@@ -11,6 +11,7 @@ error-refused = The action was not accepted. Reload the page, then try again.
 error-failed = The server had a problem. Your text is still here. Check that the action is not already done before trying again.
 error-network = No answer from the server: check your connection. Your text is still here. Check that the action is not already done before trying again.
 error-read = The page could not be refreshed. Reload it: what you just did may already be saved.
+error-live = Automatic updates have stopped: reload the page to see what is new. They will resume on their own as soon as possible.
 invitation-title = Invitation
 invitation-for = Create your agent access for
 invitation-name = Your display name

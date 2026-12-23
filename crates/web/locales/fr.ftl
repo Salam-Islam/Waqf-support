@@ -11,6 +11,7 @@ error-refused = L'action n'a pas été acceptée. Rechargez la page, puis réess
 error-failed = Le serveur a eu un problème. Votre texte est toujours là. Vérifiez que l'action n'est pas déjà faite avant de recommencer.
 error-network = Pas de réponse du serveur : vérifiez votre connexion. Votre texte est toujours là. Vérifiez que l'action n'est pas déjà faite avant de recommencer.
 error-read = La page n'a pas pu être relue. Rechargez-la : ce que vous venez de faire est peut-être déjà enregistré.
+error-live = Mise à jour automatique interrompue : rechargez la page pour voir les nouveautés. Elle reprendra seule dès que possible.
 invitation-title = Invitation
 invitation-for = Créer votre accès agent pour
 invitation-name = Votre nom affiché

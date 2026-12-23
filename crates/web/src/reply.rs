@@ -28,10 +28,10 @@ use crate::inbox::conversation_refresh;
 use crate::session::Signed;
 use crate::{AppState, i18n, no_store, render};
 
-/// Champs `version` et `body`, chacun présent une seule fois, et `confirm=1` au plus une fois (envoi confirmé malgré
-/// un collègue qui écrit ou une autre demande en cours) ; les champs `macro_*` sont lus par `macro_fields` ; au plus
+/// Champs `version` et `body`, chacun présent une seule fois, et `confirm` au plus une fois (envoi confirmé malgré
+/// un collègue qui écrit ou une autre demande en cours : ce que la question a montré, `asked`) ; les champs `macro_*` sont lus par `macro_fields` ; au plus
 /// `REPLY_FORM_MAX_FIELDS` champs en tout.
-pub(crate) fn fields(form: &[u8]) -> Option<(String, String, bool)> {
+pub(crate) fn fields(form: &[u8]) -> Option<(String, String, Option<String>)> {
     let all: Vec<_> = url::form_urlencoded::parse(form).take(limits::REPLY_FORM_MAX_FIELDS + 1).collect();
     if all.len() > limits::REPLY_FORM_MAX_FIELDS {
         return None;
@@ -46,8 +46,8 @@ pub(crate) fn fields(form: &[u8]) -> Option<(String, String, bool)> {
         }
     };
     let confirmed = match pairs.len() {
-        2 => false,
-        3 => (one("confirm")? == "1").then_some(true)?,
+        2 => None,
+        3 => Some(one("confirm")?),
         _ => return None,
     };
     Some((one("version")?, one("body")?, confirmed))
@@ -126,7 +126,7 @@ struct Other {
     assignee: Option<String>,
 }
 
-/// Confirmation demandée avant l'envoi : le bouton, dans le formulaire, le renvoie avec `confirm=1`.
+/// Confirmation demandée avant l'envoi : le bouton, dans le formulaire, le renvoie avec `confirm`, ce qu'elle a montré.
 #[derive(Template)]
 #[template(path = "reply_confirm.html")]
 struct Confirm<'a> {
@@ -134,6 +134,14 @@ struct Confirm<'a> {
     /// Collègues qui écrivent une réponse à cette demande-ci (P1-T11c), noms neutralisés.
     writers: Vec<String>,
     others: Vec<Other>,
+    /// Une ligne par raison montrée (`asked`).
+    shown: String,
+}
+
+/// Les raisons de demander confirmation, une par ligne : « Envoyer quand même » ne vaut que pour celles qu'il renvoie.
+fn asked(writers: &[String], others: &[Other]) -> Vec<String> {
+    let writers = writers.iter().map(|name| format!("writer {name}"));
+    writers.chain(others.iter().map(|other| format!("{} {}", other.reason, other.number))).collect()
 }
 
 /// Les autres demandes en cours de la même personne qui font confirmer l'envoi de `me` (adresse confirmée seulement :
@@ -215,17 +223,16 @@ pub(crate) async fn post(
             Err(error) => return Err(RepoError::Domain(error)),
         };
         // Après `decide` : une demande fermée ou une page périmée est refusée avant toute question (P1-T15c).
-        if !confirmed {
-            let writers: Vec<String> = present(&state.pool, id, me, now)
-                .await?
-                .into_iter()
-                .filter(|p| p.kind == PresenceKind::Composing)
-                .map(|p| neutralize_bidi(&p.name))
-                .collect();
-            let others = others_to_confirm(&state, &id.to_string(), me).await?;
-            if !writers.is_empty() || !others.is_empty() {
-                return Ok(Outcome::Confirm(writers, others));
-            }
+        let writers: Vec<String> = present(&state.pool, id, me, now)
+            .await?
+            .into_iter()
+            .filter(|p| p.kind == PresenceKind::Composing)
+            .map(|p| neutralize_bidi(&p.name))
+            .collect();
+        let others = others_to_confirm(&state, &id.to_string(), me).await?;
+        let confirmed = confirmed.unwrap_or_default();
+        if asked(&writers, &others).iter().any(|reason| !confirmed.lines().any(|line| line == reason)) {
+            return Ok(Outcome::Confirm(writers, others));
         }
         queue_public_reply(
             &state.pool,
@@ -252,7 +259,8 @@ pub(crate) async fn post(
         Ok(Outcome::Refused(code, id)) => refused(code, id),
         Ok(Outcome::Stale) | Err(RepoError::StaleVersion) => stale(&state, &headers),
         Ok(Outcome::Confirm(writers, others)) => {
-            let mut res = render(&Confirm { tr: state.i18n.negotiate(&headers), writers, others });
+            let shown = asked(&writers, &others).join("\n");
+            let mut res = render(&Confirm { tr: state.i18n.negotiate(&headers), writers, others, shown });
             if res.status() == StatusCode::OK {
                 *res.status_mut() = StatusCode::CONFLICT;
             }

@@ -254,7 +254,16 @@
   // Un seul minuteur par élément, toujours borné par l'échéance.
   // Relancé après une relecture sans rechargement (P1-T20c) pour un élément que la fusion aurait remis : un seul
   // minuteur par élément (gardé hors du DOM, que la fusion réécrit).
+  // Annulation demandée et pas encore répondue : l'échéance attend la réponse. Un refus reste lisible sous le champ ; une
+  // annulation acceptée a retiré l'élément, et rien n'annonce plus que la réponse est partie.
   const timed = new WeakSet();
+  const asking = new WeakSet();
+  const ASKING_MS = 250;
+  document.addEventListener("htmx:before:request", (event) => {
+    const form = event.detail?.ctx?.sourceElement;
+    if (form instanceof Element && form.matches("[data-hide-after-ms]")) asking.add(form);
+  });
+  document.addEventListener("htmx:finally:request", (event) => asking.delete(event.detail?.ctx?.sourceElement));
   const timeOut = () => {
     for (const element of document.querySelectorAll("[data-hide-after-ms]")) {
       if (timed.has(element)) continue;
@@ -264,9 +273,14 @@
       const counter = element.querySelector("[data-countdown]");
       const tick = () => {
         const left = deadline - Date.now();
+        if (!element.isConnected) return;
         if (left <= 0) {
-          const announce = document.getElementById("cancel-expired");
-          if (announce && element.dataset.expiredText) announce.textContent = element.dataset.expiredText;
+          if (asking.has(element)) return void setTimeout(tick, ASKING_MS);
+          const refusal = element.querySelector('[role="status"]')?.textContent.trim();
+          const status = document.getElementById("reply-status");
+          const announce = refusal && status?.checkVisibility() ? status : document.getElementById("cancel-expired");
+          const text = refusal || element.dataset.expiredText;
+          if (announce && text) announce.textContent = text;
           const held = element.contains(document.activeElement);
           element.remove();
           if (held) document.querySelector(".composer:not([hidden]) textarea")?.focus();
@@ -310,12 +324,16 @@
   };
   document.addEventListener("DOMContentLoaded", forgetDone);
   const LIVE_BACKOFF_MAX = 6;
+  // Refus de suite (environ 30 s) après lesquels la page dit qu'elle n'est plus à jour, une fois par panne.
+  const LIVE_TOLD_AFTER = 5;
   const LIVE_BOTTOM_PX = 80;
   let liveTimer = 0;
   let liveLate = false;
   let liveRequest = false;
   let mainSwaps = 0;
   let draftBase = null;
+  // Vrai entre une réponse envoyée, annulée ou renvoyée et la relecture qui suit : le texte du champ repart d'elle.
+  let renewed = false;
   const LIVE_KEPT_ZONES = ["reply-status", "triage-status", "note-status", "delivery-news", "cancel-expired"];
   const replyField = () => document.querySelector("form.reply textarea");
   const replyVersion = (root) => root?.querySelector('form.reply input[name="version"]');
@@ -354,7 +372,9 @@
     const ctx = event.detail?.ctx;
     const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest("form") : null;
     const reply = form?.matches('form.reply, form[id^="cancel-"]') || ctx?.request?.action?.endsWith("/resend");
-    if (reply && (ctx.response?.status ?? 500) < 300) draftBase = null;
+    if (!reply || (ctx.response?.status ?? 500) >= 300) return;
+    draftBase = null;
+    renewed = true;
   });
   document.addEventListener("input", (event) => {
     if (event.target === replyField() && !replyField()?.value.trim()) draftBase = null;
@@ -365,6 +385,15 @@
     if (here && (event?.type !== "conv" || event.data === here.dataset.conversation)) liveRequest = true;
     liveSoon();
   };
+  // Relecture après un geste de l'agent : ce geste fait avancer la version d'un pas au plus. Au-delà, un collègue a changé
+  // la demande entre-temps : le brouillon garde sa version, son envoi sera refusé comme périmé (audit, E17).
+  document.addEventListener("htmx:before:swap", (event) => {
+    const ctx = event.detail?.ctx;
+    if (!ctx || ctx.live || ctx.target?.id !== "main" || renewed || draftBase !== null) return;
+    const next = replyVersion(event.detail.tasks?.find((task) => task.type === "main")?.fragment);
+    const kept = replyVersion(document);
+    if (replyField()?.value.trim() && kept && next && Number(next.value) > Number(kept.value) + 1) draftBase = kept.value;
+  });
   document.addEventListener("htmx:before:swap", (event) => {
     const ctx = event.detail?.ctx;
     if (!ctx?.live || ctx.target?.id !== "main") return;
@@ -391,7 +420,7 @@
     // Une confirmation en attente (résoudre sans réponse, envoi à côté d'un collègue) reste telle quelle, focus compris ;
     // faite sur une version dépassée, elle part : ce qu'elle dit n'est peut-être plus vrai.
     const version = (root) => root?.querySelector('.conv-actions input[name="version"]')?.value;
-    const held = document.activeElement?.closest("#fait, #triage-status") ?? null;
+    const held = document.activeElement?.closest("#fait, #triage-status, form.reply") ?? null;
     ctx.live.focus = held !== null;
     ctx.live.zones = [];
     for (const id of LIVE_KEPT_ZONES) {
@@ -412,6 +441,7 @@
     forgetDone();
     if (!ctx.live) {
       mainSwaps += 1;
+      renewed = false;
       // Brouillon écrit sur une version plus ancienne : la fusion d'un autre geste ne la remplace pas.
       const version = replyVersion(document);
       if (draftBase !== null && version && replyField()?.value.trim()) version.setAttribute("value", draftBase);
@@ -420,8 +450,10 @@
     for (const [id, nodes] of ctx.live.zones ?? []) document.getElementById(id)?.replaceChildren(...nodes);
     for (const id of LIVE_KEPT_ZONES) document.getElementById(id)?.removeAttribute("hx-morph-skip");
     syncAll();
-    // Le bandeau ou la confirmation qui avait le focus n'est plus là : il va aux gestes de l'en-tête, qui disent l'état.
-    if (ctx.live.focus && !document.activeElement?.closest("#main")) document.querySelector(HEAD_ACTIONS)?.focus();
+    // Le bandeau, la confirmation ou le champ qui avait le focus n'est plus là : il va aux gestes de l'en-tête, qui disent
+    // l'état.
+    const focused = document.activeElement;
+    if (ctx.live.focus && (!focused?.closest("#main") || focused.closest("form.reply[hidden]"))) document.querySelector(HEAD_ACTIONS)?.focus();
     if (document.querySelectorAll("#main article.message-inbound").length <= ctx.live.count) return;
     const news = document.getElementById("live-news");
     if (news?.dataset.new) news.textContent = news.dataset.new;
@@ -447,25 +479,36 @@
     if (!document.getElementById("volet") || typeof EventSource !== "function") return;
     let opened = false;
     let retries = 0;
+    let waiting = 0;
+    const said = document.querySelector("#request-error p");
     const listen = () => {
+      waiting = 0;
       const source = new EventSource("/events");
       source.addEventListener("open", () => {
         if (opened) liveChanged(null);
         opened = true;
         retries = 0;
+        if (said && said.textContent === said.dataset.live) tell("none");
       });
       source.addEventListener("conv", liveChanged);
       source.addEventListener("resync", () => liveChanged(null));
       source.addEventListener("error", () => {
         // Coupure simple : le navigateur rouvre seul. Refus (statut autre que 200) : le flux est fermé, on le rouvre.
         if (source.readyState !== EventSource.CLOSED) return;
-        retries = Math.min(retries + 1, LIVE_BACKOFF_MAX);
-        window.setTimeout(listen, 1000 * 2 ** retries);
+        retries += 1;
+        if (retries === LIVE_TOLD_AFTER && said?.textContent === "") tell("live");
+        waiting = window.setTimeout(listen, 1000 * 2 ** Math.min(retries, LIVE_BACKOFF_MAX));
       });
     };
     listen();
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState !== "visible" || !liveLate) return;
+      if (document.visibilityState !== "visible") return;
+      // De retour devant un flux refusé : nouvel essai tout de suite.
+      if (waiting) {
+        window.clearTimeout(waiting);
+        listen();
+      }
+      if (!liveLate) return;
       liveLate = false;
       liveSoon();
     });

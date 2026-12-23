@@ -859,7 +859,8 @@ async fn ac_p1_t9a_no_reply_field_on_spam_or_closed() -> R<()> {
     let n = conversation(&pool).await?;
     let url = format!("/c/WS-{n}");
     let why = "Cette conversation est fermée ou classée en spam : rouvrez-la avant de répondre.";
-    for (status, offered) in [("open", true), ("pending", true), ("resolved", true), ("spam", false), ("closed", false)] {
+    for (status, offered) in [("open", true), ("pending", true), ("resolved", true), ("spam", false), ("closed", false)]
+    {
         sqlx::query(
             "UPDATE conversations SET status = $2::conv_status,
                     status_by_kind = CASE WHEN $2 IN ('resolved', 'spam') THEN 'system' END WHERE number = $1",
@@ -909,9 +910,12 @@ async fn ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_e
     assert!(body.contains(&format!("{link} · Assignée à <bdi>Karim</bdi>")), "{body}");
     let shown = shown(&body)?;
     assert_eq!(queued(&pool).await?, (0, 0));
-    for (bad, refused) in
-        [("0", StatusCode::CONFLICT), ("", StatusCode::CONFLICT), ("1", StatusCode::CONFLICT), ("1&confirm=1", StatusCode::BAD_REQUEST)]
-    {
+    for (bad, refused) in [
+        ("0", StatusCode::CONFLICT),
+        ("", StatusCode::CONFLICT),
+        ("1", StatusCode::CONFLICT),
+        ("1&confirm=1", StatusCode::BAD_REQUEST),
+    ] {
         let (status, _, _) = post(&app, n, &me, format!("{}&confirm={bad}", form(&version, "Salam")), true).await?;
         assert_eq!(status, refused, "confirm={bad}");
     }
@@ -1130,7 +1134,8 @@ async fn ac_p1_t11_send_requires_confirmation_when_colleague_composing() -> R<()
     assert_eq!((status, redirect), (StatusCode::CONFLICT, None));
     assert!(body.contains("<bdi>Bilal</bdi> écrit une réponse à cette demande"), "{body}");
     assert_eq!(queued(&pool).await?, (0, 0), "rien n'est écrit avant la confirmation");
-    let (status, redirect, _) = post(&app, n, &me, format!("{}&{}", form(&version, "Salam"), shown(&body)?), true).await?;
+    let (status, redirect, _) =
+        post(&app, n, &me, format!("{}&{}", form(&version, "Salam"), shown(&body)?), true).await?;
     assert_eq!((status, redirect.is_some()), (StatusCode::OK, true));
 
     // Page périmée et collègue qui écrit : la collision l'emporte (rien à confirmer sur une page à recharger).

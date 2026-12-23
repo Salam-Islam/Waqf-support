@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="screen{% block screen_class %}{% endblock %}">
-<section class="zone volet" id="volet" data-list="/inbox?view={{ screen.view }}{{ screen.filter_query }}" data-not-reread="{{ tr.msg("saved-not-reread") }}" aria-labelledby="list-title">
+<section class="zone volet" id="volet" data-list="/inbox?view={{ screen.view }}{{ screen.filter_query }}" data-agent="{{ screen.agent_id }}" data-not-reread="{{ tr.msg("saved-not-reread") }}" aria-labelledby="list-title">
 {#- Navigation (P1-T22c, DIRECTION §2) : une icône et un mot par entrée ; le pied porte les réglages et le profil. #}
 <div class="rail">
 <svg class="lattice" aria-hidden="true"><defs><pattern id="lattice-tile" width="44" height="44" patternUnits="userSpaceOnUse"><rect class="lattice-line" x="6.44" y="6.44" width="31.12" height="31.12"/><rect class="lattice-line" x="6.44" y="6.44" width="31.12" height="31.12" transform="rotate(45 22 22)"/></pattern><linearGradient id="lattice-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0.5"/></linearGradient><mask id="lattice-mask"><rect width="100%" height="100%" fill="url(#lattice-fade)"/></mask></defs><rect width="100%" height="100%" fill="url(#lattice-tile)" mask="url(#lattice-mask)"/></svg>

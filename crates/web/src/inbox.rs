@@ -306,6 +306,8 @@ pub(crate) struct Screen {
     pub(crate) others: Vec<NavView>,
     /// Toutes les vues, pour la palette : (nom, clé de traduction).
     pub(crate) views: Vec<(&'static str, String)>,
+    /// Identifiant de l'agent : `waqf-compose.js` efface de l'onglet les textes d'un autre compte.
+    pub(crate) agent_id: String,
     pub(crate) agent: String,
     pub(crate) agent_initial: String,
     pub(crate) rows: Vec<Row>,
@@ -498,6 +500,7 @@ pub(crate) async fn load_screen(
         late,
         others: others.into_iter().map(link).collect(),
         views,
+        agent_id: principal.agent().to_string(),
         agent,
         agent_initial,
         rows,
