@@ -1151,6 +1151,39 @@ async fn ac_p2_t8b_followup_rechecked_under_lock() -> TestResult {
     Ok(())
 }
 
+/// La rétention passe entre l'effacement et sa suite (P2-T8b4) : la fiche notée reste notée et entière, seul son vieux
+/// brut est purgé ; puis elle est effacée et l'empreinte de ce brut est connue de l'effacement, comme les autres.
+#[tokio::test]
+async fn ac_p2_t8b_retention_before_a_followup_loses_nothing() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let shadow = ContactId::parse(&forged(&pool, 0x11, "nadia-perso@example.net").await?)?;
+    sqlx::raw_sql(
+        "INSERT INTO inbound_emails (id, mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+           VALUES ('0190a8f0-0000-7000-8000-000000000111', '0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 3, 1, 'stored',
+                   decode(repeat('11', 32), 'hex'), 1);
+         INSERT INTO inbound_outcomes (inbound_id, outcome, message_id)
+           VALUES ('0190a8f0-0000-7000-8000-000000000111', 'ingested', '0190a8f0-0000-7000-8000-00000000ee11');",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(erase(&pool, NADIA).await??, followed_by(1));
+    let contact = "SELECT to_jsonb(c)::text FROM contacts c WHERE display_name = 'nadia-ombre'";
+    let before = texts(&pool, contact).await?;
+    let far = Timestamp::from_unix_micros((NOW + 3_650 * 86_400) * 1_000_000)?;
+    store::retention::purge_raws(&pool, far, at()?, &mut store::retention::RawCursor::default()).await?;
+    store::retention::purge_sent_files(&pool, far, at()?).await?;
+    let raw = "SELECT reason::text FROM inbound_purges WHERE inbound_id = '0190a8f0-0000-7000-8000-000000000111'";
+    assert_eq!(texts(&pool, raw).await?, ["retention"]);
+    assert_eq!((texts(&pool, contact).await?.len(), texts(&pool, contact).await?), (1, before), "fiche entière");
+    assert_eq!(erasure::followups(&pool).await?, [shadow]);
+    assert_eq!(erase_followup(&pool, shadow).await?, ALONE);
+    let known =
+        "SELECT left(encode(raw_sha256, 'hex'), 2) FROM erased_raws WHERE raw_sha256 = decode(repeat('11', 32), 'hex')";
+    assert_eq!(texts(&pool, known).await?, ["11"]);
+    Ok(())
+}
+
 /// L'application n'inscrit pas l'empreinte du message d'un contact en service (elle purgerait son brut) : refusé par la
 /// base, et sautée par la remise de la liste. Une empreinte sans message passe.
 #[tokio::test]

@@ -218,9 +218,7 @@ where
         "SELECT EXISTS (SELECT 1 FROM attachments WHERE rendered_sha256 = $1 AND id <> $2::uuid AND purged_at IS NULL
                         AND rendered_sha256 IS NOT NULL)
              OR EXISTS (SELECT 1 FROM attachments WHERE blob_sha256 = $1 AND purged_at IS NULL)
-             OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1)
-             OR EXISTS (SELECT 1 FROM messages WHERE raw_blob_sha256 = $1)
-             OR EXISTS (SELECT 1 FROM inbound_emails WHERE raw_sha256 = $1)",
+             OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1 AND purged_at IS NULL) OR raw_in_use($1)",
     )
     .bind(&copy.as_bytes()[..])
     .bind(&file.id)
@@ -250,7 +248,7 @@ pub(crate) async fn lock(conn: &mut PgConnection, sha: &[u8; 32]) -> Result<(), 
 /// Purge une pièce dans une transaction qui tient le verrou de son contenu : si `needed` est faux, `remove` supprime le
 /// contenu, puis la ligne est marquée. `remove` échoue ⇒ rien n'est marqué (la transaction est annulée).
 /// Un contenu est nécessaire tant qu'une autre pièce non expirée ou un fichier joint à une réponse (P1-T7d) le
-/// référence, ou si c'est la copie brute d'un email.
+/// référence, ou si c'est la copie brute, pas purgée, d'un email.
 pub async fn purge_one<F, E>(pool: &PgPool, file: &Expired, now: Timestamp, remove: F) -> Result<(), E>
 where
     F: AsyncFnOnce() -> Result<(), E>,
@@ -273,9 +271,7 @@ where
         "SELECT EXISTS (SELECT 1 FROM attachments WHERE blob_sha256 = $1 AND id <> $2::uuid AND purged_at IS NULL
                         AND expires_at > 'epoch'::timestamptz + $3 * interval '1 microsecond')
              OR EXISTS (SELECT 1 FROM attachments WHERE rendered_sha256 = $1 AND purged_at IS NULL)
-             OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1)
-             OR EXISTS (SELECT 1 FROM messages WHERE raw_blob_sha256 = $1)
-             OR EXISTS (SELECT 1 FROM inbound_emails WHERE raw_sha256 = $1)",
+             OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1 AND purged_at IS NULL) OR raw_in_use($1)",
     )
     .bind(&file.sha.as_bytes()[..])
     .bind(&file.id)
@@ -341,7 +337,7 @@ pub async fn for_messages(
                   '-infinity'::timestamptz AS added, id AS tie
              FROM attachments WHERE message_id = ANY($1::uuid[])
            UNION ALL
-           SELECT id::text, message_id, filename, size_bytes, NULL, false, false, created_at, id
+           SELECT id::text, message_id, filename, size_bytes, NULL, false, purged_at IS NOT NULL, created_at, id
              FROM reply_files WHERE message_id = ANY($1::uuid[])
          ) f
          ORDER BY array_position($1::uuid[], message_id) DESC, added DESC, tie DESC LIMIT $3 + 1",
@@ -359,7 +355,8 @@ pub async fn for_messages(
         .map(|(id, message_id, name, size, scan, copy, ended)| {
             let size = u64::try_from(size).map_err(|_| RepoError::Corrupt)?;
             let Some(scan) = scan else {
-                return Ok(ShownFile { id, message_id, name, size, shown: Shown::Sent });
+                let shown = if ended { Shown::Expired } else { Shown::Sent };
+                return Ok(ShownFile { id, message_id, name, size, shown });
             };
             let scan = Scan::parse(&scan).ok_or(RepoError::Corrupt)?;
             let copy = if copy { Rendered::Yes } else { Rendered::No };

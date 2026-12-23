@@ -19,5 +19,6 @@ pub mod queue_check;
 pub mod reception;
 pub mod reconcile;
 pub mod render;
+pub mod retention;
 pub mod supervise;
 pub mod timers;

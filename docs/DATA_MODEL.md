@@ -243,7 +243,9 @@ CREATE TABLE inbound_emails (
 -- app_rw : SELECT, INSERT sans id ni date ; ni UPDATE ni DELETE. app_ro : SELECT sans l'empreinte ni l'UID.
 -- Effacement (G7, 0027) : le blob est supprimé, la ligne gardée et marquée dans `inbound_purges` ; elle empêche qu'une
 -- relecture complète de la boîte (reprise après sinistre) ressuscite un email effacé. Durée de conservation du brut :
--- sans limite pour l'instant (décision du propriétaire du 8 déc. 2026), réglage à offrir.
+-- sans limite par défaut (décision du propriétaire du 8 déc. 2026) ; réglable depuis P2-T8b4 (`[retention] raw_days`, 45 jours au
+-- moins depuis `received_at`). Un email relu dont le brut est purgé (même empreinte) ne crée rien, et le fichier réécrit par
+-- la relève repart (`erasure_blobs`).
 
 -- Issue du traitement d'un email stocké (P1-T5b, 0015) : une seule par email, ajoutée sans modifier le registre.
 -- État : Existe (migration 0015, modifiée par 0027 et 0030).
@@ -369,7 +371,8 @@ CREATE TABLE inbound_purges (
   purged_at   timestamptz NOT NULL DEFAULT now()
 );
 -- app_ro : SELECT. app_rw : SELECT, et INSERT (P2-T8b, 0091) d'une raison `erasure` pour un brut d'un contact effacé
--- seulement (déclencheur `erasure_guard`) ; `erase_mail_traces(contact)` (0027, sous `migrator`) reste pour l'exploitation.
+-- seulement (déclencheur `erasure_guard`), ou `retention` (P2-T8b4, 0095) pour un email traité (`ingested`, `duplicate`, `canary`), sorti de `inbound_queue`,
+-- reçu depuis 44 jours (déclencheur `retention_purge_guard`) ; `erase_mail_traces(contact)` (0027, sous `migrator`) reste pour l'exploitation.
 
 -- Effacement d'un contact (P2-T8b). État : Existe (migration 0091).
 -- Registre des contacts effacés, identifiants seulement ; `listed_at` : copié dans la liste hors base `<blob_dir>/erasures.list`
@@ -379,7 +382,7 @@ CREATE TABLE contact_erasures (
   erased_at   timestamptz NOT NULL,
   listed_at   timestamptz
 );
--- Contenus mis de côté par un effacement (bruts purgés, pièces jointes, copies, fichiers joints), supprimés du stockage par la
+-- Contenus mis de côté par un effacement ou par la rétention (bruts purgés, pièces jointes, copies, fichiers joints), supprimés du stockage par la
 -- tâche `effacement` s'ils ne servent plus (même verrou d'empreinte que les pièces jointes). app_rw : SELECT, INSERT, DELETE.
 CREATE TABLE erasure_blobs (
   blob_sha256 bytea PRIMARY KEY CHECK (octet_length(blob_sha256) = 32),
@@ -389,6 +392,9 @@ CREATE TABLE erasure_blobs (
 -- hors base. Un brut de même empreinte enregistré ensuite (boîte IMAP relue après une restauration) est purgé dès son
 -- enregistrement ; un brut arrivé avant son empreinte est purgé au passage suivant de la tâche `effacement`. app_rw : SELECT,
 -- INSERT (refusé si un message d'un contact en service vient de ce brut : `erased_raw_guard`), UPDATE (listed_at).
+-- Un brut purgé pour rétention (0095) y entre quand son contact est effacé ensuite : `erase_contact` l'inscrit elle-même, sa
+-- ligne d'`inbound_purges` garde la raison `retention`. Contacts effacés avant 0095 : reprise par les messages seulement (le
+-- lien par l'expéditeur, `sender_sha256`, avait déjà été vidé).
 CREATE TABLE erased_raws (
   raw_sha256 bytea PRIMARY KEY CHECK (octet_length(raw_sha256) = 32),
   listed_at  timestamptz
@@ -633,10 +639,13 @@ CREATE TABLE reply_files (
   filename        text NOT NULL,                  -- nettoyé, 1 à 200 octets
   sniffed_mime    text NOT NULL,                  -- image/jpeg, image/png, image/gif, image/webp, application/pdf
   size_bytes      bigint NOT NULL,                -- 1 à REPLY_FILE_MAX_BYTES (10 Mio)
-  created_at      timestamptz NOT NULL
+  created_at      timestamptz NOT NULL,
+  purged_at       timestamptz                     -- contenu purgé par la rétention (0095, P2-T8b4) ; jamais sur un brouillon ; nom et taille restent
 );
 -- [DB] app_rw : SELECT, DELETE ; INSERT de toutes les colonnes sauf id et message_id ; UPDATE de message_id et created_at (0061 ; created_at remis à l'instant d'une restitution).
 -- Index : reply_files_draft (conversation_id, agent_id) WHERE message_id IS NULL ; reply_files_blob (blob_sha256) ;
+-- reply_files_kept (conversation_id) WHERE message_id IS NOT NULL AND purged_at IS NULL (0095) ;
+-- [DB] UPDATE de purged_at (0095) : une seule fois, demande fermée depuis 89 jours, réponse partie (ligne `send_email`) (`reply_file_purge_guard`).
 -- reply_files_message (message_id) WHERE message_id IS NOT NULL (0068, P1-T7d3 : fichiers envoyés lus sous leur réponse).
 -- app_ro : aucun droit. Toute ligne effacée (retrait, purge, cascade) écrit son contenu dans reply_file_cleanups
 -- (déclencheur `reply_files_deleted`).
@@ -993,7 +1002,7 @@ Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`),
 L'effacement d'un contact traite **exactement** les éléments suivants, dans une transaction, puis les blobs par un job. Toute nouvelle table ou tout nouveau blob
 qui peut contenir une donnée personnelle DOIT être ajouté ici, avec son test (`ac_p2_t8b_erasure_*`).
 
-**Existe (P2-T8b, lot 1, migration 0091)** : `store::erasure::erase` (capacité `CanErasePerson`, D3) appelle la fonction SQL `erase_contact`, qui traite
+**Existe (P2-T8b, lot 1, migration 0091 ; `erase_contact` redéfinie par 0095)** : `store::erasure::erase` (capacité `CanErasePerson`, D3) appelle la fonction SQL `erase_contact`, qui traite
 toutes les lignes ci-dessous dans la transaction de l'appel, sous le rôle de l'application, et écrit l'identifiant dans `contact_erasures` ; l'audit
 `contact.erased` (auteur, identifiant du contact, nombres de fiches liées et laissées) est dans la même transaction. Refus sans rien changer tant qu'une réponse au contact
 est en file ou qu'un email stocké attend son traitement dans une boîte de ses demandes ; ré-authentification « clé » de l'agent consommée dans la

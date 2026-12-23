@@ -100,6 +100,20 @@ pub const ACCESS_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 pub const ERASURE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 pub const ERASURE_BATCH_MAX: u16 = 100;
 pub const ERASURE_LIST_MAX_BYTES: usize = 4 * MIB;
+/// Durées de conservation réglables (P2-T8b4, `[retention]`), en jours. Planchers : le brut survit aux 35 jours de
+/// sauvegardes, avec une marge (toute sauvegarde contient alors la ligne du registre d'un brut purgé, donc une boîte relue après
+/// une restauration ne le ressuscite pas) ; un fichier envoyé est gardé après la clôture au moins aussi longtemps qu'une
+/// pièce reçue. La base refuse aussi, à un jour près (migration 0095).
+pub const RAW_RETENTION_MIN_DAYS: u32 = 45;
+pub const SENT_FILE_RETENTION_MIN_DAYS: u32 = 90;
+pub const RETENTION_MAX_DAYS: u32 = 3_650;
+/// Rétention : bruts, et autant de fichiers envoyés, marqués par passage. Deux fois ce nombre reste sous `ERASURE_BATCH_MAX`,
+/// au même rythme : la file des contenus à supprimer se vide à chaque passage, et le fichier d'un contact effacé, qui
+/// prend son tour, attend au plus un passage de plus (sauf fichiers qui résistent, repris à chaque passage).
+pub const RETENTION_BATCH_MAX: u16 = 40;
+/// Rétention : pause après un lot plein ou un échec, et pause quand il ne reste rien à faire (ou à l'essai).
+pub const RETENTION_BATCH_PAUSE: Duration = Duration::from_secs(60);
+pub const RETENTION_PERIOD: Duration = Duration::from_hours(24);
 /// Export des données d'un contact (P2-T8b3) : au-delà d'une borne, l'export est refusé en entier, jamais tronqué. Messages
 /// (et demandes), texte des messages gardé en mémoire, fichiers copiés, et taille totale du dossier.
 pub const CONTACT_EXPORT_MESSAGES_MAX: usize = 20_000;

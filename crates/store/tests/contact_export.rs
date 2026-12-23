@@ -421,6 +421,17 @@ async fn ac_p2_t8b_export_names_missing_contents() -> TestResult {
     run(&pool, &BLOBS, &nadia, &room.out(), Bounds::default()).await??;
     let raw = &read(&room.out())?["conversations"][0]["messages"][0]["raw_email"];
     assert_eq!(raw, &json!({"state": "expired", "file": null}));
+    // De même pour un fichier envoyé purgé par la rétention (P2-T8b4) : expiré, pas perdu.
+    sqlx::raw_sql(
+        "ALTER TABLE reply_files DISABLE TRIGGER reply_files_purge;
+         UPDATE reply_files SET purged_at = now() WHERE message_id IS NOT NULL;",
+    )
+    .execute(&pool)
+    .await?;
+    let room = Room::new()?;
+    run(&pool, &Blobs { absent: Some(0xf1), broken: false }, &nadia, &room.out(), Bounds::default()).await??;
+    let counts = &read(&room.out())?["counts"];
+    assert_eq!((&counts["contents_expired"], &counts["contents_absent"]), (&json!(3), &json!(0)));
     Ok(())
 }
 
