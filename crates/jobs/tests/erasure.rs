@@ -203,6 +203,26 @@ impl jobs::reception::Pause for Passes {
     }
 }
 
+/// Après une restauration, le traitement attend le premier passage : le rejeu ne peut donc pas attendre, lui, qu'une
+/// autre boîte ait vidé sa file, sinon la personne reviendrait.
+#[tokio::test]
+async fn ac_p2_t8b_replay_ignores_other_mailbox_queue() -> TestResult {
+    let dir = dir("other_mailbox")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    std::fs::write(dir.join(LIST_FILE), sealed(&[ListEntry::Contact(ContactId::parse(NADIA)?)])?)?;
+    sqlx::raw_sql(
+        "INSERT INTO mailboxes (id, address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000b2', 'autre@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-autre');
+         INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000b2', 'inbox', 1, 1, 'stored', decode(repeat('0a', 32), 'hex'), 1)",
+    )
+    .execute(&pool)
+    .await?;
+    let done = pass(&pool, &blobs, &signed(&dir)?, now()?).await?;
+    assert_eq!((done.replayed, done.busy), (1, 0));
+    Ok(())
+}
+
 /// Un contact à rejouer refusé (réponse en file) est sauté ; refusé `ERASURE_BUSY_ALERT_PASSES` passages de suite, il
 /// lève une alerte, une seule fois par série. Sans refus, jamais d'alerte.
 #[tokio::test]

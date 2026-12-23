@@ -101,6 +101,9 @@ pub async fn erase(
         if !others.is_empty() {
             return Err(ErasureError::Linked(others));
         }
+        if round == 0 && matches!(cap.by(), Eraser::Agent(_)) && mail_waiting(&mut tx).await? {
+            return Err(ErasureError::Busy);
+        }
         let last = links.iter().all(|(id, _)| batch.contains(id));
         batch.retain(|id| if *id == contact { last } else { links.iter().any(|(linked, _)| linked == id) });
         batch.sort();
@@ -119,6 +122,16 @@ pub async fn erase(
         }
     }
     Err(ErasureError::Unfinished)
+}
+
+/// Un email attend son traitement dans une boîte activée, quelle qu'elle soit : il est peut-être de la personne, et
+/// traité après l'effacement il la ferait revenir. Une boîte désactivée n'est pas traitée et un email en échec définitif
+/// a son issue : ni l'un ni l'autre ne bloque pour toujours. Le rejeu de la liste ne pose pas la question : le
+/// traitement l'attend. `erase_contact` refuse en plus, pour tous, sur les boîtes des demandes du contact.
+async fn mail_waiting(tx: &mut PgConnection) -> Result<bool, ErasureError> {
+    let waiting = "SELECT EXISTS (SELECT 1 FROM inbound_queue q JOIN mailboxes b ON b.id = q.mailbox_id WHERE b.enabled
+                     AND NOT EXISTS (SELECT 1 FROM inbound_outcomes o WHERE o.inbound_id = q.inbound_id))";
+    Ok(sqlx::query_scalar(waiting).fetch_one(tx).await?)
 }
 
 /// Fiches liées au contact ; vrai pour une « ombre », effacée avec lui.
