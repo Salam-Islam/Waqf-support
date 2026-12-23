@@ -283,7 +283,9 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
      puis taper l'adresse et Entrée (ou `--contact <identifiant>`). `--email <adresse>` marche aussi, mais l'adresse reste alors visible dans `ps` et
      dans l'historique du shell. Le dossier `<numéro>` ne doit pas exister ; ne pas y mettre de nom de personne. La commande répond par des nombres :
      messages, fichiers, contenus expirés ou absents, **notes internes laissées de côté**,
-     et réponses de ses demandes dont rien ne prouve qu'elles sont parties chez lui seul. `export.json` porte les mêmes nombres et l'état de chaque contenu.
+     et réponses de ses demandes dont rien ne prouve qu'elles sont parties chez lui seul, et réponses
+     **revenues ou refusées** (tentées vers son adresse, en échec). Celles en file, retenues ou annulées ne sont pas parties : elles ne sont pas
+     comptées. `export.json` porte les mêmes nombres et l'état de chaque contenu.
   4. Remettre le dossier à la personne par un moyen sûr, puis le **supprimer** du serveur : il n'est ni chiffré ni effacé tout seul, et un effacement
      du contact ne le touche pas. Les pièces jointes sont celles reçues, non vérifiées : ne pas les ouvrir sur le serveur ni sur un poste de travail.
   - **À décider par le propriétaire** : les notes internes sur la personne sont des données qui la concernent, et le droit d'accès du RGPD peut les

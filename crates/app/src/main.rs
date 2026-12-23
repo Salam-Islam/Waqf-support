@@ -799,8 +799,8 @@ async fn contact_export(config: &Config, who: &Who, prefix: &ConversationPrefix,
     tracing::info!(messages = done.messages, files = done.files, missing = done.missing, "contact exporté");
     Ok(format!(
         "contact {} exporté : {} message(s), {} fichier(s), {} contenu(s) expiré(s) ou absent(s) ; laissé de côté : {} \
-         note(s) interne(s), {} réponse(s) parties ailleurs",
-        done.contact, done.messages, done.files, done.missing, done.notes, done.replies
+         note(s) interne(s), {} réponse(s) parties ailleurs, {} revenue(s) ou refusée(s)",
+        done.contact, done.messages, done.files, done.missing, done.notes, done.replies, done.returned
     ))
 }
 

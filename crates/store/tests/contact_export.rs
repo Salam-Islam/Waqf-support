@@ -160,8 +160,15 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
     let numbers: Vec<i64> =
         sqlx::query_scalar("SELECT number FROM conversations ORDER BY contact_id").fetch_all(&pool).await?;
     let done = run(&pool, &BLOBS, &contact(NADIA)?, &room.out(), Bounds::default()).await??;
-    let expected =
-        Exported { contact: ContactId::parse(NADIA)?, messages: 3, files: 5, missing: 0, notes: 2, replies: 1 };
+    let expected = Exported {
+        contact: ContactId::parse(NADIA)?,
+        messages: 3,
+        files: 5,
+        missing: 0,
+        notes: 2,
+        replies: 1,
+        returned: 0,
+    };
     assert_eq!(done, expected);
     let export = read(&room.out())?;
     assert_eq!(
@@ -170,7 +177,7 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
             "format": "contact-export-v1",
             "exported_at_unix_seconds": 1_796_205_600,
             "counts": {"messages": 3, "files_present": 5, "contents_expired": 0, "contents_absent": 0},
-            "left_out": {"internal_notes": 2, "replies_not_sent_to_this_contact": 1},
+            "left_out": {"internal_notes": 2, "replies_not_sent_to_this_contact": 1, "replies_returned": 0},
             "contacts": [{
                 "id": NADIA, "name": "nadia-nom", "locale": null, "mosque_ref": "nadia-mosquee",
                 "unverified_email": "nadia-pro@example.org", "created_at": "date",
@@ -271,9 +278,35 @@ async fn ac_p2_t8b_export_refuses_an_unsafe_folder() -> TestResult {
         assert!(matches!(refused, Err(ExportError::Parent)), "{parent} : {refused:?}");
         assert!(!room.0.join(parent).join("x.partiel").exists(), "{parent} : reste");
     }
+    // Un parent ouvert est refusé avant toute création : un `.partiel` déjà là n'est même pas regardé, ni vidé.
+    let planted = room.0.join("ouvert").join("x.partiel");
+    fs::create_dir(&planted)?;
+    fs::write(planted.join("autre"), "x")?;
+    let refused = run(&pool, &BLOBS, &nadia, &room.0.join("ouvert").join("x"), Bounds::default()).await?;
+    assert!(matches!(refused, Err(ExportError::Parent)), "{refused:?}");
+    assert!(planted.join("autre").exists(), "dossier d'un autre vidé");
     // Un nom sans chemin dépendrait du dossier courant.
     let refused = run(&pool, &BLOBS, &nadia, Path::new("sortie-relative"), Bounds::default()).await?;
     assert!(matches!(refused, Err(ExportError::Parent)), "{refused:?}");
+    Ok(())
+}
+
+/// Une réponse tentée vers son adresse puis revenue (`failed`) n'est pas exportée, mais comptée à part. Celle d'un autre,
+/// ou qui n'a jamais été tentée (sans ligne au registre), ne l'est pas ; en file, retenue ou annulée non plus.
+#[tokio::test]
+async fn ac_p2_t8b_export_counts_returned_replies() -> TestResult {
+    let (pool, _db) = base().await?;
+    let nadia = contact(NADIA)?;
+    let set = "UPDATE messages SET delivery = $1::message_delivery WHERE kind = 'public_reply' AND body_text <> 'jamais-partie'";
+    for (delivery, returned) in [("failed", 1), ("queued", 0), ("cancelled", 0), ("held", 0)] {
+        sqlx::query(set).bind(delivery).execute(&pool).await?;
+        let room = Room::new()?;
+        let done = run(&pool, &BLOBS, &nadia, &room.out(), Bounds::default()).await??;
+        assert_eq!((done.replies, done.returned), (0, returned), "{delivery}");
+        let export = read(&room.out())?;
+        assert_eq!(export["left_out"]["replies_returned"], json!(returned), "{delivery}");
+        assert!(!export.to_string().contains("nadia-reponse"), "{delivery} : réponse exportée");
+    }
     Ok(())
 }
 

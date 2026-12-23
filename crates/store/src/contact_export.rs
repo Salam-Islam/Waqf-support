@@ -91,7 +91,8 @@ impl Default for Bounds {
 }
 
 /// Ce qui a été exporté, en nombres. `missing` : contenus expirés ou absents du stockage ; `notes` : notes internes, et
-/// `replies` : réponses parties ailleurs qu'à une adresse de sa fiche, laissées de côté. Le JSON porte les mêmes nombres.
+/// `replies` : réponses parties ailleurs qu'à une adresse de sa fiche, et `returned` : réponses tentées vers son adresse
+/// mais revenues ou refusées, laissées de côté. Le JSON porte les mêmes nombres.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exported {
     pub contact: ContactId,
@@ -100,6 +101,7 @@ pub struct Exported {
     pub missing: usize,
     pub notes: i64,
     pub replies: i64,
+    pub returned: i64,
 }
 
 /// Où écrire, et avec quelles bornes.
@@ -141,6 +143,7 @@ struct Snapshot {
     raws: Vec<(Value, RawSha256)>,
     notes: i64,
     replies: i64,
+    returned: i64,
 }
 
 struct Message {
@@ -212,12 +215,16 @@ async fn read(
     if files.len().saturating_add(raws.len()) > bounds.files {
         return Err(ExportError::TooLarge);
     }
-    let (notes, sent): (i64, i64) = sqlx::query_as(
+    let (notes, sent, returned): (i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM messages m JOIN conversations v ON v.id = m.conversation_id
                   WHERE v.contact_id = ANY ($1::uuid[]) AND m.kind = 'internal_note')
               + (SELECT count(*) FROM contacts WHERE id = ANY ($1::uuid[]) AND notes IS NOT NULL),
                 (SELECT count(*) FROM messages m JOIN conversations v ON v.id = m.conversation_id
-                  WHERE v.contact_id = ANY ($1::uuid[]) AND m.kind = 'public_reply' AND m.delivery = 'sent')",
+                  WHERE v.contact_id = ANY ($1::uuid[]) AND m.kind = 'public_reply' AND m.delivery = 'sent'),
+                (SELECT count(*) FROM messages m JOIN conversations v ON v.id = m.conversation_id
+                  WHERE v.contact_id = ANY ($1::uuid[]) AND m.kind = 'public_reply' AND m.delivery = 'failed'
+                    AND EXISTS (SELECT 1 FROM outbound_emails o JOIN contact_emails x ON x.email = o.recipient::citext
+                                 WHERE o.message_id = m.id AND x.contact_id = ANY ($1::uuid[])))",
     )
     .bind(&ids)
     .fetch_one(&mut *tx)
@@ -225,7 +232,7 @@ async fn read(
     tx.commit().await?;
     let kept = messages.iter().filter(|message| message.json.get("from").is_some_and(|from| from == "support")).count();
     let replies = sent.saturating_sub(i64::try_from(kept).unwrap_or(i64::MAX));
-    Ok(Snapshot { contact, ids, contacts, conversations, messages, files, raws, notes, replies })
+    Ok(Snapshot { contact, ids, contacts, conversations, messages, files, raws, notes, replies, returned })
 }
 
 /// Le contact demandé, et les identifiants à lire : lui et ceux qui ont été fusionnés en lui (une seule personne).
@@ -370,9 +377,19 @@ fn with(mut object: Value, key: &str, value: Value) -> Result<Value, RepoError> 
     Ok(object)
 }
 
-/// Un dossier que son propriétaire, celui qui lance la commande, est seul à pouvoir ouvrir.
-fn private(mode: u32, owner: u32, me: u32) -> bool {
-    mode & 0o077 == 0 && owner == me
+/// Un dossier que son propriétaire est seul à pouvoir ouvrir.
+fn closed(mode: u32) -> bool {
+    mode & 0o077 == 0
+}
+
+/// Le dossier qui vient d'être créé appartient au compte de la commande : il dit lequel, sans appel système de plus. Si le
+/// parent (`owner`) est à un autre, seul ce dossier est retiré, et vide : `remove_dir` n'efface aucun contenu.
+fn same_owner(temp: &Path, owner: u32) -> Result<(), ExportError> {
+    if fs::symlink_metadata(temp)?.uid() != owner {
+        fs::remove_dir(temp)?;
+        return Err(ExportError::Parent);
+    }
+    Ok(())
 }
 
 /// Dossier de travail `<nom>.partiel`, à côté du dossier demandé ; supprimé s'il n'est pas publié.
@@ -399,7 +416,9 @@ impl Folder {
     fn create(target: Target<'_>) -> Result<Self, ExportError> {
         let above = target.dir.parent().ok_or(ExportError::Parent)?;
         let above = fs::symlink_metadata(above).map_err(|_| ExportError::Parent)?;
-        if !above.is_dir() {
+        // Avant toute création : dans un parent ouvert, un autre compte pourrait glisser un dossier à la place du nôtre, que
+        // le ménage d'un échec viderait.
+        if !above.is_dir() || !closed(above.permissions().mode()) {
             return Err(ExportError::Parent);
         }
         // `symlink_metadata` : un lien, même cassé, compte comme existant.
@@ -414,14 +433,9 @@ impl Folder {
             ErrorKind::AlreadyExists => ExportError::Exists,
             kind => ExportError::Files(kind),
         })?;
+        same_owner(&temp, above.uid())?;
         let (written, bounds) = (HashMap::new(), target.bounds);
-        let folder = Self { temp, bounds, published: false, bytes: 0, written, expired: 0, absent: 0 };
-        // Le dossier qui vient d'être créé appartient au compte de la commande : il dit lequel, sans appel système de plus.
-        let me = fs::symlink_metadata(&folder.temp)?.uid();
-        if !private(above.permissions().mode(), above.uid(), me) {
-            return Err(ExportError::Parent);
-        }
-        Ok(folder)
+        Ok(Self { temp, bounds, published: false, bytes: 0, written, expired: 0, absent: 0 })
     }
 
     /// Un fichier neuf en 0600. `create_new` (`O_EXCL`) ne suit jamais un lien : `O_NOFOLLOW` n'ajouterait rien.
@@ -510,7 +524,8 @@ impl Folder {
             "exported_at_unix_seconds": now.as_unix_micros() / 1_000_000,
             "counts": {"messages": count, "files_present": self.written.len(), "contents_expired": self.expired,
                        "contents_absent": self.absent},
-            "left_out": {"internal_notes": data.notes, "replies_not_sent_to_this_contact": data.replies},
+            "left_out": {"internal_notes": data.notes, "replies_not_sent_to_this_contact": data.replies,
+                         "replies_returned": data.returned},
             "contacts": data.contacts,
             "conversations": conversations,
             "messages_in_other_conversations": elsewhere,
@@ -519,8 +534,8 @@ impl Folder {
         let text = serde_json::to_vec_pretty(&export).map_err(|_| RepoError::Corrupt)?;
         self.write("export.json", &text)?;
         let (files, missing) = (self.written.len(), self.expired.saturating_add(self.absent));
-        let (notes, replies) = (data.notes, data.replies);
-        Ok(Exported { contact: data.contact, messages: count, files, missing, notes, replies })
+        let (notes, replies, returned) = (data.notes, data.replies, data.returned);
+        Ok(Exported { contact: data.contact, messages: count, files, missing, notes, replies, returned })
     }
 
     /// Donne au dossier complet son nom définitif.
@@ -561,15 +576,28 @@ async fn record(conn: &mut PgConnection, done: &Exported, ids: &[String]) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::private;
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
 
-    /// Ni le groupe ni les autres, et le compte de la commande seulement.
+    use super::{ExportError, closed, same_owner};
+
+    /// Ni le groupe ni les autres, et le compte de la commande seulement ; le refus ne vide jamais un dossier.
     #[test]
-    fn ac_p2_t8b_export_parent_is_private_to_its_owner() {
-        assert!(private(0o40700, 65_532, 65_532));
+    fn ac_p2_t8b_export_parent_is_private_to_its_owner() -> Result<(), ExportError> {
+        assert!(closed(0o40700));
         for mode in [0o40710, 0o40720, 0o40740, 0o40701, 0o40702, 0o40704, 0o41777] {
-            assert!(!private(mode, 65_532, 65_532), "{mode:o}");
+            assert!(!closed(mode), "{mode:o}");
         }
-        assert!(!private(0o40700, 1000, 65_532), "dossier d'un autre compte");
+        let temp = std::env::temp_dir().join(format!("waqf-export-owner-{}", std::process::id()));
+        fs::create_dir(&temp)?;
+        let me = fs::metadata(&temp)?.uid();
+        same_owner(&temp, me)?;
+        fs::write(temp.join("fichier"), "x")?;
+        assert!(same_owner(&temp, me + 1).is_err());
+        assert!(temp.join("fichier").exists(), "contenu effacé");
+        fs::remove_file(temp.join("fichier"))?;
+        assert!(matches!(same_owner(&temp, me + 1), Err(ExportError::Parent)), "parent d'un autre compte");
+        assert!(!temp.exists(), "le dossier créé reste");
+        Ok(())
     }
 }
