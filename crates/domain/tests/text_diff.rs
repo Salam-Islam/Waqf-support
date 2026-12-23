@@ -80,11 +80,9 @@ fn ac_p4_t1g_diff_cost_bounded() {
             assert!(last_removed < first_added);
         }
     }
-}
 
-/// Les pires textes d'un article (65 536 lignes vides) se comparent sans excès.
-#[test]
-fn ac_p4_t1g_diff_largest_article() {
+    // Les pires textes d'un article (65 536 lignes vides) se comparent sans excès. Dans le même test, après la borne :
+    // sans elle, ce cas prendrait plusieurs Gio.
     let blank = "\n".repeat(limits::ARTICLE_BODY_MAX_BYTES);
     let other = "x\n".repeat(limits::ARTICLE_BODY_MAX_BYTES / 2);
     for (old, new) in [(&blank, &other), (&other, &blank), (&blank, &blank)] {
