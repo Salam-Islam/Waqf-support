@@ -171,7 +171,7 @@ impl ArticleTitle {
     }
 }
 
-/// Texte Markdown tel qu'écrit (`\r\n` devient `\n`). Il n'est pas sûr à afficher : le rendu le nettoie (P4-T1c).
+/// Texte Markdown tel qu'écrit (`\r\n` devient `\n`). Il n'est pas sûr à afficher : le rendu le nettoiera (P4-T1d).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArticleBody(String);
 

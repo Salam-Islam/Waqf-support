@@ -766,7 +766,7 @@ pub const REPORT_RETURN_WINDOW: Duration = Duration::from_hours(168);
 /// 13 × 3 × 3 pour l'autre ; leur travail suit le nombre de demandes de la période (index de la migration 0071).
 pub const REPORT_CONVERSATIONS_MAX: usize = 250_000;
 
-// Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 : ne les baisser qu'avec une migration.
+// Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
 /// Texte Markdown d'un article ; un article arabe de 64 Kio fait environ 30 000 caractères.
 pub const ARTICLE_BODY_MAX_BYTES: usize = 64 * KIB;
