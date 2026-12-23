@@ -151,7 +151,8 @@
     window.addEventListener("keydown", (event) => event.stopImmediatePropagation(), true);
     document.title = out.dataset.title ?? "";
     const main = document.createElement("main");
-    main.append(out.content.cloneNode(true));
+    const heading = Object.assign(document.createElement("h1"), { textContent: out.dataset.said ?? "" });
+    main.append(heading, out.content.cloneNode(true));
     document.body.replaceChildren(main);
     const link = main.querySelector("a");
     // La même page : sans session, le serveur mène à la connexion, qui y ramène.
