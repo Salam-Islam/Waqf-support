@@ -36,8 +36,16 @@ pub enum Subject {
 /// alerte (annonce) ou devant l'équipe (réponse).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
-    Queued { attempts: u32, not_before: Timestamp },
-    Claimed { attempts: u32, lease_until: Timestamp },
+    Queued {
+        attempts: u32,
+        not_before: Timestamp,
+    },
+    /// `not_before` : l'heure où elle était prête, qui garde sa place dans la file.
+    Claimed {
+        attempts: u32,
+        not_before: Timestamp,
+        lease_until: Timestamp,
+    },
     Sent,
     Cancelled,
     Dead(DeadReason),
@@ -196,9 +204,9 @@ impl MemoryRepo {
             });
             let Some((_, index)) = ready.min() else { return Ok(None) };
             let Some(item) = tables.outbox.get_mut(index) else { return Err(RepoError::Corrupt) };
-            let Delivery::Queued { attempts, .. } = item.delivery else { return Err(RepoError::Corrupt) };
+            let Delivery::Queued { attempts, not_before } = item.delivery else { return Err(RepoError::Corrupt) };
             let attempts = attempts.saturating_add(1);
-            item.delivery = Delivery::Claimed { attempts, lease_until };
+            item.delivery = Delivery::Claimed { attempts, not_before, lease_until };
             Ok(Some(Claim { key: item.key.clone(), attempts }))
         })
     }
@@ -254,14 +262,24 @@ impl MemoryRepo {
         })
     }
 
-    /// Réponses dont le bail a expiré, la plus ancienne d'abord : leur clé.
+    /// Réponses dont le bail a expiré, celle prête depuis le plus longtemps d'abord : leur clé.
     pub fn lost_replies(&self, now: Timestamp) -> Vec<String> {
         let tables = self.lock();
-        let lost = tables.outbox.iter().filter(|o| {
-            o.kind == OutboxKind::SendEmail
-                && matches!(o.delivery, Delivery::Claimed { lease_until, .. } if lease_until <= now)
-        });
-        lost.map(|o| o.key.clone()).collect()
+        let mut lost: Vec<(Timestamp, &str)> = tables
+            .outbox
+            .iter()
+            .filter_map(|o| match o.delivery {
+                Delivery::Claimed { not_before, lease_until, .. }
+                    if o.kind == OutboxKind::SendEmail && lease_until <= now =>
+                {
+                    Some((not_before, o.key.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        // Tri stable : à égalité, l'ordre de mise en file.
+        lost.sort_by_key(|(not_before, _)| *not_before);
+        lost.into_iter().map(|(_, key)| key.to_owned()).collect()
     }
 
     /// Clôt une réponse rendue par `lost_replies` : résultat inconnu, la demande revient devant l'équipe.

@@ -56,7 +56,13 @@ impl Snapshot {
         };
         registry()
             .or_else(|| maps("demande", &self.conversations, &real.conversations))
-            .or_else(|| maps("journal", &self.events, &real.events))
+            .or_else(|| {
+                // Seulement à partir du premier événement différent : un journal entier ne se lit pas.
+                let (id, model) = self.events.iter().find(|(id, events)| real.events.get(id) != Some(events))?;
+                let real = real.events.get(id).cloned().unwrap_or_default();
+                let same = model.iter().zip(&real).take_while(|(a, b)| a == b).count();
+                Some(format!("journal {id}\n  modèle : {:?}\n  réel   : {:?}", &model[same..], &real[same..]))
+            })
             .or_else(|| maps("messages reçus", &self.inbound, &real.inbound))
             .or_else(|| maps("réponse", &self.replies, &real.replies))
             .or_else(|| maps("outbox", &self.outbox, &real.outbox))
@@ -92,11 +98,15 @@ pub fn model(repo: &MemoryRepo, registry: &[Registered]) -> Snapshot {
     }
 }
 
+/// Demandes déjà relues, avec la marque de leur ligne (`xmin`, qui change à **toute** écriture) et leurs tags : seules
+/// celles qui ont changé sont relues.
+pub type Known = BTreeMap<ConversationId, (String, Conversation)>;
+
 type OutboxRow = (String, i32, i64, Option<i64>, bool, bool, bool, Option<String>);
 
 /// L'état de la base, par la connexion d'administration (hors du relais). Chaque demande doit commencer par
 /// `ConversationOpened`, que le modèle n'écrit pas.
-pub async fn real(admin: &PgPool) -> Result<Snapshot, Error> {
+pub async fn real(admin: &PgPool, known: &mut Known) -> Result<Snapshot, Error> {
     let registered: Vec<(Vec<u8>, i16, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT i.raw_sha256, coalesce(s.starts, 0::smallint), o.outcome, m.conversation_id::text
          FROM inbound_emails i LEFT JOIN inbound_starts s ON s.inbound_id = i.id
@@ -117,15 +127,23 @@ pub async fn real(admin: &PgPool) -> Result<Snapshot, Error> {
         registry.push(Registered { sha, starts, outcome });
     }
     let repo = PgRepo::new(admin.clone());
-    let since: Vec<(String, i64)> =
-        sqlx::query_as("SELECT id::text, (extract(epoch FROM status_since) * 1000000)::bigint FROM conversations")
-            .fetch_all(admin)
-            .await?;
+    let rows: Vec<(String, i64, String)> = sqlx::query_as(
+        "SELECT c.id::text, (extract(epoch FROM c.status_since) * 1000000)::bigint,
+                c.xmin::text || ' ' || coalesce((SELECT string_agg(t.tag_id::text, ' ' ORDER BY t.tag_id)
+                                                 FROM conversation_tags t WHERE t.conversation_id = c.id), '')
+         FROM conversations c",
+    )
+    .fetch_all(admin)
+    .await?;
     let mut conversations = BTreeMap::new();
     let mut events: BTreeMap<ConversationId, Vec<(String, Value)>> = BTreeMap::new();
-    for (id, since) in since {
+    for (id, since, mark) in rows {
         let id = ConversationId::parse(&id)?;
-        let conversation = repo.load(id).await?.ok_or("demande disparue")?;
+        let conversation = match known.get(&id) {
+            Some((same, conversation)) if *same == mark => conversation.clone(),
+            _ => repo.load(id).await?.ok_or("demande disparue")?,
+        };
+        known.insert(id, (mark, conversation.clone()));
         conversations.insert(id, (conversation, Timestamp::from_unix_micros(since)?));
         events.insert(id, Vec::new());
     }
@@ -173,7 +191,8 @@ pub async fn real(admin: &PgPool) -> Result<Snapshot, Error> {
                 _ => DeadReason::Exhausted,
             }),
             (false, false, false, Some(at)) => {
-                Delivery::Claimed { attempts, lease_until: Timestamp::from_unix_micros(at)? }
+                let (not_before, lease_until) = (Timestamp::from_unix_micros(next)?, Timestamp::from_unix_micros(at)?);
+                Delivery::Claimed { attempts, not_before, lease_until }
             }
             (false, false, false, None) => {
                 Delivery::Queued { attempts, not_before: Timestamp::from_unix_micros(next)? }

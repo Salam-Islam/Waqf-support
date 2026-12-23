@@ -1,5 +1,5 @@
 //! Panne brutale au milieu du vrai code : un relais TCP entre le « processus » simulé et PostgreSQL, qui compte les
-//! ordres SQL (un `Sync` ou une requête simple du protocole de PostgreSQL). Au n-ième, le relais ne répond plus et le dit : l'appelant
+//! ordres SQL exécutés (préparer un ordre ne compte pas : rien ne change en base). Au n-ième, le relais ne répond plus et le dit : l'appelant
 //! abandonne le futur en cours (le processus est mort) puis coupe les connexions. L'ordre fatal est perdu avant
 //! d'arriver (`Lost`), ou exécuté sans que sa réponse revienne (`Unanswered`, le cas délicat d'un COMMIT).
 
@@ -118,16 +118,18 @@ async fn relay(mut client: TcpStream, server: (&str, u16), shared: &Shared) -> R
     client.read_exact(&mut startup[4..]).await?;
     server.write_all(&startup).await?;
     answer(&mut server, &mut client, true).await?;
-    let mut batch = Vec::new();
+    let (mut batch, mut executes) = (Vec::new(), false);
     loop {
         let (kind, content) = message(&mut client).await?;
         batch.extend(content);
         // Rien ne part avant la fin du lot : un ordre perdu l'est en entier.
+        executes |= matches!(kind, b'E' | b'Q');
         let ends = matches!(kind, b'S' | b'Q');
         if !ends && kind != b'X' {
             continue;
         }
-        let fate = if ends { shared.count() } else { None };
+        let fate = if ends && executes { shared.count() } else { None };
+        executes = false;
         if fate == Some(Fate::Lost) {
             return stay_silent(shared).await;
         }

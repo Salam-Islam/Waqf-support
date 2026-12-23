@@ -12,7 +12,7 @@ mod gate;
 mod life;
 mod snapshot;
 
-use life::{Fault, Life, Outcome};
+use life::{Fault, Life, Outcome, Scene};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -55,6 +55,30 @@ async fn ac_p2_t1_pg_same_seed_same_run() -> TestResult {
     let first = live(7, 60, Fault::None).await?;
     assert_eq!(live(7, 60, Fault::None).await?, first);
     Ok(())
+}
+
+/// Chaque ordre SQL de chaque scène est une mort possible : aucune ne laisse un état à moitié écrit.
+async fn killed(scenes: &[Scene]) -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let lengths = Life::start(1, admin, Fault::None).await?.kill_everywhere(scenes).await?;
+    println!("{lengths:?}");
+    assert!(lengths.iter().all(|(_, statements)| *statements > 3), "{lengths:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t1_pg_reception_survives_kill_at_every_statement() -> TestResult {
+    killed(&[Scene::Fetch, Scene::Process]).await
+}
+
+#[tokio::test]
+async fn ac_p2_t1_pg_gestures_survive_kill_at_every_statement() -> TestResult {
+    killed(&[Scene::Assign, Scene::Timers, Scene::Notices, Scene::Queue]).await
+}
+
+#[tokio::test]
+async fn ac_p2_t1_pg_replies_survive_kill_at_every_statement() -> TestResult {
+    killed(&[Scene::Cancel, Scene::Replies, Scene::Lost, Scene::Resend]).await
 }
 
 /// La comparaison a des dents : un défaut écrit dans la base est vu, avec la graine et le pas.

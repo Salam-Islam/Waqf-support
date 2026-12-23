@@ -38,6 +38,8 @@ const MAILBOX: &str = "0190a8f0-0000-7000-8000-0000000000b1";
 const DRAIN_MAX: u32 = 400;
 /// Au-delà, un email neuf est presque toujours une réponse dans une demande déjà ouverte.
 const CONVERSATIONS_WANTED: usize = 5;
+/// Ordres SQL au plus d'une opération tuée partout (une boucle sans fin échouerait ici).
+const SCENE_MAX_STATEMENTS: u32 = 120;
 /// Attente au plus (en millisecondes) que PostgreSQL ait fermé les sessions d'un processus mort.
 const FUNERAL_MAX_MS: u32 = 10_000;
 
@@ -50,6 +52,21 @@ pub enum Fault {
     RequeueAfterCrash,
     /// Un message reçu change la demande sans faire avancer sa version.
     SilentWrite,
+}
+
+/// Une opération à tuer à chacun de ses ordres SQL. `Lost` : le passage qui classe une réponse au bail échu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scene {
+    Fetch,
+    Process,
+    Assign,
+    Timers,
+    Notices,
+    Queue,
+    Cancel,
+    Replies,
+    Lost,
+    Resend,
 }
 
 /// Bilan d'une vie. `trace` résume les choix, les ordres SQL et les arrêts : même graine, même trace.
@@ -178,6 +195,8 @@ pub struct Life {
     team: BTreeMap<AgentId, (Role, AgentState)>,
     tags: Vec<TagId>,
     next: u64,
+    claim_statement: u32,
+    known: snapshot::Known,
     outcome: Outcome,
 }
 
@@ -276,6 +295,8 @@ impl Life {
             team: BTreeMap::new(),
             tags,
             next: 0,
+            claim_statement: 1,
+            known: snapshot::Known::new(),
             outcome: Outcome::default(),
         };
         for (id, (role, state)) in team {
@@ -291,6 +312,168 @@ impl Life {
         }
         self.drain().await.map_err(|e| format!("vidange : {e}"))?;
         Ok(self.outcome)
+    }
+
+    /// Une même opération, tuée tour à tour à **chacun** de ses ordres SQL, perdu ou sans réponse, jusqu'à ce qu'elle
+    /// finisse vivante. Après chaque mort, un processus neuf reprend et tout doit finir.
+    pub async fn kill_everywhere(mut self, scenes: &[Scene]) -> Result<Vec<(Scene, u32)>, Error> {
+        let mut lengths = Vec::new();
+        self.next += 1;
+        self.letter(self.next, None, None)?;
+        self.settle().await?;
+        for scene in scenes {
+            let mut length = 0;
+            // `Unanswered` au n-ième ordre laisse la base comme `Lost` au suivant : un seul des deux suffit ici.
+            for statement in 1..=SCENE_MAX_STATEMENTS {
+                let at = |e: Error| format!("{scene:?}, ordre {statement} : {e}");
+                let op = self.set(*scene).await.map_err(at)?;
+                let kill = Kill { statement, fate: Fate::Lost };
+                let died = self.run_killed(&op, Some(kill)).await.map_err(at)?;
+                self.settle().await.map_err(at)?;
+                if !died {
+                    break;
+                }
+                length = statement;
+            }
+            lengths.push((*scene, length));
+        }
+        self.drain().await?;
+        Ok(lengths)
+    }
+
+    /// Prépare la scène et rend l'opération à tuer. L'agent 1 agit ; l'agent 2 reçoit les annonces.
+    async fn set(&mut self, scene: Scene) -> Result<Op, Error> {
+        let id = *self.contacts.keys().next().ok_or("aucune demande")?;
+        let (me, principal) = (agent(1)?, active_principal(agent(1)?, Role::Agent)?);
+        let cap = || can_assign(&principal);
+        self.account(agent(2)?, Role::Agent, AgentState::Active).await?;
+        match scene {
+            Scene::Fetch | Scene::Process => {
+                // Une réponse du client dans sa demande, puis un inconnu.
+                let (from, first) = self.contacts.get(&id).cloned().ok_or("contact inconnu")?;
+                self.next += 2;
+                self.letter(from, Some(id), Some(first))?;
+                self.letter(self.next, None, None)?;
+                if scene == Scene::Fetch {
+                    return Ok(Op::Fetch);
+                }
+                self.run_killed(&Op::Fetch, None).await?;
+                Ok(Op::Process)
+            }
+            Scene::Assign => {
+                self.clear(id).await?;
+                self.decided(id, Command::Assign { cap: cap()?, agent: agent(2)? }).map(Op::Gesture)
+            }
+            Scene::Notices => {
+                self.clear(id).await?;
+                let assign = self.decided(id, Command::Assign { cap: cap()?, agent: agent(2)? })?;
+                self.run_killed(&Op::Gesture(assign), None).await?;
+                Ok(Op::Notices)
+            }
+            Scene::Timers => {
+                self.clear(id).await?;
+                self.reopen(id).await?;
+                let assign = self.decided(id, Command::Assign { cap: cap()?, agent: agent(2)? })?;
+                self.run_killed(&Op::Gesture(assign), None).await?;
+                let until = self.now.checked_add(Duration::from_secs(60))?;
+                let snooze = self.decided(id, Command::Snooze { cap: cap()?, until })?;
+                self.run_killed(&Op::Gesture(snooze), None).await?;
+                self.account(agent(2)?, Role::Viewer, AgentState::Active).await?;
+                self.advance(60).await?;
+                Ok(Op::Timers)
+            }
+            Scene::Queue | Scene::Cancel | Scene::Replies | Scene::Lost | Scene::Resend => {
+                self.reopen(id).await?;
+                let message = reply::new_message_id(&self.admin).await?;
+                let expected = self.current(id)?.version();
+                let cap = can_reply(&principal)?;
+                let decided = self.decided(id, Command::SendPublicReply { cap, expected, message })?;
+                let queue = Op::Queue(decided, CancelWindow::default());
+                if scene == Scene::Queue {
+                    return Ok(queue);
+                }
+                self.run_killed(&queue, None).await?;
+                if scene == Scene::Cancel {
+                    return Ok(Op::Cancel { conversation: id, author: me, message });
+                }
+                self.advance(CancelWindow::default().secs()).await?;
+                if scene == Scene::Replies {
+                    return Ok(Op::Replies);
+                }
+                self.die_holding_a_reply().await?;
+                self.advance(limits::OUTBOX_LEASE_SECS).await?;
+                if scene == Scene::Lost {
+                    return Ok(Op::Replies);
+                }
+                self.run_killed(&Op::Replies, None).await?;
+                Ok(Op::Resend { conversation: id, author: me, message })
+            }
+        }
+    }
+
+    /// Mort juste après une réservation, avant l'envoi : l'issue restera inconnue. L'ordre qui réserve est cherché une
+    /// fois, puis retenu (un processus neuf fait toujours les mêmes ordres).
+    async fn die_holding_a_reply(&mut self) -> Result<(), Error> {
+        for statement in self.claim_statement..=SCENE_MAX_STATEMENTS {
+            self.restart().await?;
+            self.run_killed(&Op::Replies, Some(Kill { statement, fate: Fate::Unanswered })).await?;
+            if matches!(self.model.repo.outbox().last().map(|o| o.delivery), Some(Delivery::Claimed { .. })) {
+                self.claim_statement = statement;
+                return Ok(());
+            }
+        }
+        Err("aucun ordre ne réserve la réponse".into())
+    }
+
+    /// Une décision prise sur l'état du moment.
+    fn decided(&self, id: ConversationId, command: Command) -> Result<Decided, Error> {
+        Ok(decide(&State::Opened(Box::new(self.current(id)?)), command, self.now)?)
+    }
+
+    fn current(&self, id: ConversationId) -> Result<Conversation, Error> {
+        let found = self.model.repo.conversations().into_iter().find(|(other, ..)| *other == id);
+        Ok(found.ok_or("demande absente")?.1)
+    }
+
+    /// Retire l'assigné, s'il y en a un, et rouvre.
+    async fn clear(&mut self, id: ConversationId) -> Result<(), Error> {
+        let cap = can_assign(&active_principal(agent(1)?, Role::Agent)?)?;
+        if let Ok(unassign) = self.decided(id, Command::Unassign { cap }) {
+            self.run_killed(&Op::Gesture(unassign), None).await?;
+        }
+        Ok(())
+    }
+
+    async fn reopen(&mut self, id: ConversationId) -> Result<(), Error> {
+        let principal = active_principal(agent(1)?, Role::Agent)?;
+        for command in
+            [Command::Reopen { cap: can_assign(&principal)? }, Command::Unsnooze { cap: can_assign(&principal)? }]
+        {
+            if let Ok(decided) = self.decided(id, command) {
+                self.run_killed(&Op::Gesture(decided), None).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Le processus neuf reprend le travail laissé : relève, traitement, échéances, envois, bail échu compris.
+    async fn settle(&mut self) -> Result<(), Error> {
+        if self.model.mail_left() {
+            self.run_killed(&Op::Fetch, None).await?;
+            self.run_killed(&Op::Process, None).await?;
+        }
+        if self.waiting() > 0 {
+            self.run_killed(&Op::Notices, None).await?;
+            self.run_killed(&Op::Replies, None).await?;
+        }
+        self.run_killed(&Op::Timers, None).await?;
+        self.advance(limits::OUTBOX_LEASE_SECS).await
+    }
+
+    /// Lignes d'outbox sans issue.
+    fn waiting(&self) -> usize {
+        let waits = |d: Delivery| matches!(d, Delivery::Queued { .. } | Delivery::Claimed { .. });
+        self.model.repo.outbox().iter().filter(|o| waits(o.delivery)).count()
     }
 
     fn note(&mut self, value: u64) {
@@ -356,7 +539,6 @@ impl Life {
             return self.deliver(copy, sender, letter);
         }
         self.next += 1;
-        let id = message_id(&format!("m{}", self.next));
         let known: Vec<ConversationId> = self.contacts.keys().copied().collect();
         // Peu de demandes, beaucoup d'emails dans chacune : c'est là que les règles se croisent.
         let answers = if known.len() < CONVERSATIONS_WANTED { 1..=4 } else { 1..=8 };
@@ -376,6 +558,23 @@ impl Life {
         } else {
             "12:45"
         };
+        self.letter_with(from, to, reference, french, body)
+    }
+
+    fn letter(&mut self, from: u64, to: Option<ConversationId>, reference: Option<String>) -> Result<(), Error> {
+        self.next += 1;
+        self.letter_with(from, to, reference, false, "12:45")
+    }
+
+    fn letter_with(
+        &mut self,
+        from: u64,
+        to: Option<ConversationId>,
+        reference: Option<String>,
+        french: bool,
+        body: &str,
+    ) -> Result<(), Error> {
+        let id = message_id(&format!("m{}", self.next));
         let cited = reference.map(|r| format!("In-Reply-To: <{r}>\r\n")).unwrap_or_default();
         let raw = format!(
             "From: c{from}@example.net\r\nTo: support@example.org\r\nSubject: Horaires\r\nMessage-ID: <{id}>\r\n\
@@ -423,11 +622,11 @@ impl Life {
         let (actor, role) = self.actor()?;
         let principal = active_principal(actor, role)?;
         let cap = can_assign(&principal)?;
-        let command = match self.pick(14) {
-            0..=3 => {
+        let command = match self.pick(20) {
+            14..=19 | 0..=3 => {
                 let mut everyone: Vec<AgentId> = self.team.keys().copied().collect();
                 everyone.push(agent(9)?);
-                everyone.extend([agent(1)?; 3]);
+                everyone.extend([agent(1)?, agent(2)?, agent(3)?, agent(2)?, agent(3)?]);
                 Command::Assign { cap, agent: self.one(&everyone).ok_or("équipe vide")? }
             }
             4 => Command::Tag { cap, tag: self.one(&self.tags.clone()).ok_or("aucun tag")? },
@@ -485,8 +684,8 @@ impl Life {
     /// Un compte change de rôle, est désactivé ou réactivé. L'administrateur (le premier) reste.
     async fn team_changes(&mut self) -> Result<(), Error> {
         let id = agent(2 + u64::try_from(self.pick(4))?)?;
-        let role = if self.pick(3) == 0 { Role::Viewer } else { Role::Agent };
-        let state = if self.pick(3) == 0 { AgentState::Disabled } else { AgentState::Active };
+        let role = if self.pick(4) == 0 { Role::Viewer } else { Role::Agent };
+        let state = if self.pick(4) == 0 { AgentState::Disabled } else { AgentState::Active };
         self.account(id, role, state).await
     }
 
@@ -509,17 +708,29 @@ impl Life {
         Ok(())
     }
 
-    /// Joue `op` par le vrai code, le tue parfois en chemin, puis fait suivre le modèle et vérifie.
+    /// Joue `op` par le vrai code, le tue parfois en chemin, puis fait suivre le modèle et vérifie. L'ordre fatal est
+    /// tiré dans la longueur probable de l'opération, pour tomber souvent au milieu du travail.
     async fn run(&mut self, op: Op, crashes: bool) -> Result<(), Error> {
-        let reach = match op {
-            Op::Fetch => 12,
-            Op::Process | Op::Notices | Op::Replies => 45,
-            _ => 16,
+        let work = match op {
+            Op::Fetch => 0,
+            Op::Process => self.model.registry.iter().filter(|r| r.outcome.is_none()).count(),
+            _ => self.waiting(),
         };
-        let kill = (crashes && self.pick(4) == 0).then(|| Kill {
+        let (one_in, reach) = match op {
+            Op::Process | Op::Replies | Op::Notices if work == 0 => (4, 8),
+            Op::Process => (2, 4 + 20 * work.min(3)),
+            Op::Replies | Op::Notices => (2, 6 + 12 * work.min(3)),
+            _ => (4, 16),
+        };
+        let kill = (crashes && self.pick(one_in) == 0).then(|| Kill {
             statement: 1 + u32::try_from(self.pick(reach)).unwrap_or(0),
             fate: if self.pick(2) == 0 { Fate::Lost } else { Fate::Unanswered },
         });
+        self.run_killed(&op, kill).await.map(|_| ())
+    }
+
+    /// `true` : le processus est mort avant la fin.
+    async fn run_killed(&mut self, op: &Op, kill: Option<Kill>) -> Result<bool, Error> {
         self.process.gate.arm(kill);
         if let Ok(mut post) = self.post.lock() {
             post.answers.clear();
@@ -530,7 +741,7 @@ impl Life {
             tokio::select! {
                 biased;
                 () = process.gate.dead() => None,
-                done = hands.perform(&op, source) => Some(done),
+                done = hands.perform(op, source) => Some(done),
             }
         };
         let statements = self.process.gate.statements();
@@ -542,22 +753,28 @@ impl Life {
             None => self.bury().await?,
         }
         self.inject(Fault::SilentWrite).await?;
-        let real = snapshot::real(&self.admin).await?;
+        let real = snapshot::real(&self.admin, &mut self.known).await?;
         let answers = self.post.lock().map(|p| p.answers.clone()).unwrap_or_default();
         let before = self.model.snapshot();
         let seen = Observed { real: &real, crashed, answers: &answers };
         let detail = |e: Error| format!("{op:?} (arrêt : {crashed}, {statements} ordres) : {e}");
-        self.model.follow(&op, self.now, &seen).await.map_err(detail)?;
-        self.learn(&op, before == real)?;
-        self.check(&real)
+        self.model.follow(op, self.now, &seen).await.map_err(detail)?;
+        self.learn(op, before == real)?;
+        self.check(&real)?;
+        Ok(crashed)
     }
 
     /// Le processus est mort : connexions coupées, puis PostgreSQL les a toutes fermées, puis un processus neuf.
     async fn bury(&mut self) -> Result<(), Error> {
         self.outcome.crashes += 1;
+        self.stale = None;
+        self.restart().await?;
+        self.inject(Fault::RequeueAfterCrash).await
+    }
+
+    async fn restart(&mut self) -> Result<(), Error> {
         let next = Process::start(&self.admin).await?;
         drop(std::mem::replace(&mut self.process, next));
-        self.stale = None;
         for _ in 0..FUNERAL_MAX_MS {
             let left: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = 'sim'",
@@ -565,7 +782,7 @@ impl Life {
             .fetch_one(&self.admin)
             .await?;
             if left == 0 {
-                return self.inject(Fault::RequeueAfterCrash).await;
+                return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
@@ -625,9 +842,7 @@ impl Life {
     /// Sans panne : tout email a son issue, tout envoi finit.
     async fn drain(&mut self) -> Result<(), Error> {
         for _ in 0..DRAIN_MAX {
-            let waiting = |d: Delivery| matches!(d, Delivery::Queued { .. } | Delivery::Claimed { .. });
-            let left = self.model.repo.outbox().iter().any(|o| waiting(o.delivery));
-            if !left && !self.model.mail_left() {
+            if self.waiting() == 0 && !self.model.mail_left() {
                 return self.close().await;
             }
             for op in [Op::Fetch, Op::Process, Op::Timers, Op::Notices, Op::Replies] {
@@ -640,7 +855,7 @@ impl Life {
 
     async fn close(&mut self) -> Result<(), Error> {
         use crate::snapshot::Settled;
-        let real = snapshot::real(&self.admin).await?;
+        let real = snapshot::real(&self.admin, &mut self.known).await?;
         self.check(&real)?;
         let post = self.post.lock().map_err(|_| "serveur de courrier perdu")?;
         let mut answered = BTreeSet::new();

@@ -794,15 +794,15 @@ mod tests {
         };
         let forty_two = Report {
             steps: 300,
-            crashes: 4,
+            crashes: 5,
             conversations: 44,
-            emails: 57,
-            sent: 6,
+            emails: 56,
+            sent: 4,
             unknown: 1,
             alerts: 1,
-            decisions: 35,
-            elapsed_secs: 1_187_340,
-            trace: 12_479_613_423_949_307_175,
+            decisions: 34,
+            elapsed_secs: 1_189_260,
+            trace: 6_297_438_420_104_884_789,
         };
         assert_eq!(report(1)?, one);
         assert_eq!(report(42)?, forty_two);
