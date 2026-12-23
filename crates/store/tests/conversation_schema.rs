@@ -227,7 +227,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Registre des contacts effacés et contenus à supprimer (P2-T8b, 0091) ; rien pour `app_ro`.
         ("app_rw", "contact_erasures", "INSERT SELECT"),
         ("app_rw", "erasure_blobs", "DELETE INSERT SELECT"),
-        // Empreintes des bruts effacés (P2-T8b1-suite, 0092) : boîte IMAP relue après une restauration.
+        // Empreintes des bruts effacés (P2-T8b1-suite, 0094) : boîte IMAP relue après une restauration.
         ("app_rw", "erased_raws", "INSERT SELECT"),
         ("app_ro", "inbound_purges", "SELECT"),
         ("app_rw", "conversation_events", "INSERT SELECT"),

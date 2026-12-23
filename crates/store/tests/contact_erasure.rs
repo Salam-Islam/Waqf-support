@@ -1107,7 +1107,7 @@ async fn ac_p2_t8b_live_fingerprint_refused_for_app_rw() -> TestResult {
     Ok(())
 }
 
-/// Purges d'effacement d'avant 0092 : leurs empreintes sont reprises par la migration (son `INSERT … SELECT`, rejoué
+/// Purges d'effacement d'avant 0094 : leurs empreintes sont reprises par la migration (son `INSERT … SELECT`, rejoué
 /// ici) ; une purge de rétention ne l'est pas.
 #[tokio::test]
 async fn ac_p2_t8b_past_purges_backfilled() -> TestResult {
@@ -1120,7 +1120,7 @@ async fn ac_p2_t8b_past_purges_backfilled() -> TestResult {
     )
     .execute(&pool)
     .await?;
-    let migration = include_str!("../migrations/0092_erasure_followup.sql");
+    let migration = include_str!("../migrations/0094_erasure_followup.sql");
     let start = migration.find("INSERT INTO public.erased_raws (raw_sha256)\n  SELECT i.").ok_or("reprise absente")?;
     let backfill: &'static str = migration[start..].split_inclusive(';').next().ok_or("reprise")?;
     sqlx::raw_sql(backfill).execute(&pool).await?;

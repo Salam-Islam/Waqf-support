@@ -324,7 +324,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   **Changer `ip_hash_key` rend toute la liste illisible** (`effacement_en_panne`) : à la rotation, application arrêtée, mettre l'ancienne
   liste de côté (la retirer de `blob_dir`), remettre `listed_at` à NULL dans `contact_erasures` et `erased_raws` (sous `migrator`), puis
   redémarrer : la tâche réécrit la liste, 100 contacts et 100 empreintes par minute. Même geste pour `contact_erasures` si une
-  version d'avant la signature (0092) a déjà écrit des lignes. Copier `erasures.list` **hors du serveur,
+  version d'avant la signature (0094) a déjà écrit des lignes. Copier `erasures.list` **hors du serveur,
   à part de `blob_dir`** (après chaque effacement, ou au moins avec chaque sauvegarde) : un serveur perdu avec son disque la perdrait.
   **Après une restauration** : avant de démarrer, remettre `erasures.list` dans `blob_dir` (absente, elle passe pour vide : rien ne serait
   rejoué, sans alerte) et vérifier que `ip_hash_key` est le même. La relève et le traitement attendent d'eux-mêmes le premier passage de la
