@@ -16,10 +16,6 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::CONTACT_EXPORT_TEXT_MAX_BYTES, 67_108_864);
     assert_eq!(limits::CONTACT_EXPORT_MAX_BYTES, 2_147_483_648);
     assert_eq!(limits::ERASURE_BUSY_ALERT_PASSES, 60);
-    assert_eq!(limits::ERASURE_SHADOWS_PER_TX, 100);
-    assert_eq!(limits::ERASURE_ROUNDS_MAX, 10);
-    assert_eq!(limits::ERASURE_GATE_POLL_INTERVAL.as_secs(), 1);
-    assert_eq!(limits::ERASURE_GATE_MAX_FAILURES, 5);
     // version, body, confirm, 5 étiquettes, assignation, statut (P1-T12e2), 5 fichiers joints (P1-T7d2)
     assert_eq!(limits::REPLY_FORM_MAX_FIELDS, 15);
     assert_eq!(limits::MAX_MIME_DEPTH, 20);
@@ -30,6 +26,12 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::WIDGET_MAX_ATTACHMENTS, 3);
     assert_eq!(limits::WIDGET_MAX_ATTACHMENTS_BYTES, 10 * limits::MIB);
     assert_eq!(limits::WIDGET_MAX_MESSAGE_CHARS, 5000);
+    // P3-T1a : preuve de travail et défis utilisés
+    assert_eq!((limits::WIDGET_POW_MIN_BITS, limits::WIDGET_POW_BITS, limits::WIDGET_POW_MAX_BITS), (8, 16, 24));
+    assert_eq!(limits::WIDGET_POW_VALIDITY, Duration::from_secs(600));
+    assert_eq!(limits::IDEMPOTENCY_KEEP, Duration::from_hours(24)); // PLAN P3-T1
+    assert_eq!(limits::WIDGET_SPENT_GRACE, limits::DB_STATEMENT_TIMEOUT * 120); // aucune requête ne dure autant
+    const { assert!(limits::WIDGET_MESSAGE_RAW_MAX_BYTES > limits::WIDGET_MAX_MESSAGE_CHARS * 4) };
     assert_eq!(limits::ATTACHMENT_NAME_MAX_BYTES, 200); // P1-T7
     assert_eq!(limits::ATTACHMENT_SNIFF_BYTES, 64);
     assert_eq!(limits::ATTACHMENTS_SHOWN_MAX, 400); // P1-T7c1 : pièces jointes lues pour une page
@@ -212,4 +214,13 @@ fn ac_p2_t6a_report_limits_match_spec() {
 fn ac_p1_t9b_send_shutdown_grace_covers_the_longest_session() {
     assert_eq!(limits::SEND_SHUTDOWN_GRACE.as_secs(), limits::SMTP_SESSION_MAX_SECS + 10);
     assert!(limits::SEND_SHUTDOWN_GRACE.as_secs() < limits::OUTBOX_LEASE_SECS);
+}
+
+/// P2-T8b1-suite : fiches « ombres » par transaction et par appel, attente du premier passage de la tâche `effacement`.
+#[test]
+fn ac_p2_t8b_erasure_follow_up_limits() {
+    assert_eq!(limits::ERASURE_SHADOWS_PER_TX, 100);
+    assert_eq!(limits::ERASURE_ROUNDS_MAX, 10);
+    assert_eq!(limits::ERASURE_GATE_POLL_INTERVAL.as_secs(), 1);
+    assert_eq!(limits::ERASURE_GATE_MAX_FAILURES, 5);
 }

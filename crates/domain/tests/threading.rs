@@ -3,7 +3,7 @@
 use domain::ConversationId;
 use domain::auth::{AuthResults, AuthVerdict, Verified};
 use domain::limits;
-use domain::reply_token::{RecipientToken, ReplySigner, format_reply_tag, recipients_token, reply_conversation};
+use domain::reply_token::{RecipientToken, ReplySigner, format_reply_tag, recipients_token};
 use domain::threading::{
     ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadInput, ThreadVia, TokenCheck,
     attached_unverified, resolve_thread,
@@ -29,6 +29,11 @@ impl ReplySigner for TestSigner {
     }
 }
 
+/// Lecture d'une seule adresse par la fonction de la réception (`recipients_token`).
+fn read_token(address: &str, reply_domain: &str, signers: &[&dyn ReplySigner]) -> RecipientToken {
+    recipients_token(&[address.to_owned()], reply_domain, signers)
+}
+
 fn conv(n: u128) -> Result<ConversationId, Box<dyn std::error::Error>> {
     Ok(ConversationId::from_uuid(Uuid::from_u128(n))?)
 }
@@ -48,18 +53,22 @@ fn ac_p1_t5_forged_mac_falls_through() -> TestResult {
     let tag = format_reply_tag(&c, &key);
     assert_eq!(tag.len(), 39);
     let address = format!("support+{tag}@reply.example.org");
-    assert_eq!(reply_conversation(&address, "reply.example.org", &[&key]), Some(c));
-    assert_eq!(reply_conversation(&address.to_uppercase(), "REPLY.example.org", &[&key]), Some(c), "casse ignorée");
+    assert_eq!(read_token(&address, "reply.example.org", &[&key]), RecipientToken::Valid(c));
+    assert_eq!(
+        read_token(&address.to_uppercase(), "REPLY.example.org", &[&key]),
+        RecipientToken::Valid(c),
+        "casse ignorée"
+    );
     // Autre clé, MAC modifié, autre domaine, autre conversation sous le même MAC : jamais reconnu.
-    assert_eq!(reply_conversation(&address, "reply.example.org", &[&TestSigner(8)]), None);
+    assert_eq!(read_token(&address, "reply.example.org", &[&TestSigner(8)]), RecipientToken::Invalid);
     let forged = format!("{}{}", &address[..address.len() - 19], "aaaaaaaaaa@reply.example.org");
-    assert_eq!(reply_conversation(&forged, "reply.example.org", &[&key]), None);
-    assert_eq!(reply_conversation(&address, "example.org", &[&key]), None);
+    assert_eq!(read_token(&forged, "reply.example.org", &[&key]), RecipientToken::Invalid);
+    assert_eq!(read_token(&address, "example.org", &[&key]), RecipientToken::Absent);
     let other = format_reply_tag(&conv(2)?, &key);
     let swapped = format!("support+r.{}.{}@reply.example.org", &other[2..28], &tag[29..]);
-    assert_eq!(reply_conversation(&swapped, "reply.example.org", &[&key]), None);
+    assert_eq!(read_token(&swapped, "reply.example.org", &[&key]), RecipientToken::Invalid);
     // Rotation : l'ancienne clé est encore acceptée en lecture.
-    assert_eq!(reply_conversation(&address, "reply.example.org", &[&TestSigner(9), &key]), Some(c));
+    assert_eq!(read_token(&address, "reply.example.org", &[&TestSigner(9), &key]), RecipientToken::Valid(c));
     // Un MAC invalide ne décide rien : l'étape suivante (en-têtes) s'applique.
     let a = conv(10)?;
     let index = [known(a, ConversationState::Active, SenderCheck::Contact)];
@@ -148,11 +157,11 @@ proptest! {
     fn prop_reply_token_roundtrip(n in 1..=u128::MAX, key in any::<u8>(), other in any::<u8>(), junk in "[a-z2-7.+]{0,64}") {
         let c = ConversationId::from_uuid(Uuid::from_u128(n)).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let address = format!("support+{}@reply.example.org", format_reply_tag(&c, &TestSigner(key)));
-        prop_assert_eq!(reply_conversation(&address, "reply.example.org", &[&TestSigner(key)]), Some(c));
+        prop_assert_eq!(read_token(&address, "reply.example.org", &[&TestSigner(key)]), RecipientToken::Valid(c));
         if other != key {
-            prop_assert_eq!(reply_conversation(&address, "reply.example.org", &[&TestSigner(other)]), None);
+            prop_assert_eq!(read_token(&address, "reply.example.org", &[&TestSigner(other)]), RecipientToken::Invalid);
         }
-        let _ = reply_conversation(&format!("support+{junk}@reply.example.org"), "reply.example.org", &[&TestSigner(key)]);
+        let _ = read_token(&format!("support+{junk}@reply.example.org"), "reply.example.org", &[&TestSigner(key)]);
     }
 
     /// Même entrée, même décision ; et l'ordre de priorité : jeton valide connu > en-têtes > sujet > nouveau.
