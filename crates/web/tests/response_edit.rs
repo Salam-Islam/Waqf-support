@@ -472,8 +472,9 @@ async fn ac_p1_t21_whole_form_keeps_untouched_passages_to_review() -> R<()> {
         assert_eq!(post(&app, &target, &agent, &sent, true).await?.0, StatusCode::OK);
     }
     let count = |html: &str| (html.matches("passage-review").count(), html.matches("passage-ok").count());
-    let ar = section_of(&get(&app, &page, &agent).await?.1, "ar")?;
-    assert!(ar.contains("badge-warn"), "{ar}");
+    let html = get(&app, &page, &agent).await?.1;
+    let ar = section_of(&html, "ar")?;
+    assert_eq!(tab_state(&html, "ar")?, "à revoir");
     assert_eq!(count(&ar), (1, 1), "{ar}");
     // Même texte, titre seul : rien n'est relu.
     let titled = format!("{}&title=%D8%A7", revise("ar", "2", "3", "مرحبا.\n\nافتحوا الشاشة."));
@@ -482,8 +483,10 @@ async fn ac_p1_t21_whole_form_keeps_untouched_passages_to_review() -> R<()> {
     assert_eq!(count(&ar), (1, 1), "{ar}");
     let all = revise("ar", "3", "3", "أهلا.\n\nافتحوا شاشتكم.");
     assert_eq!(post(&app, &target, &agent, &all, true).await?.0, StatusCode::OK);
-    let ar = section_of(&get(&app, &page, &agent).await?.1, "ar")?;
-    assert!(!ar.contains("badge-warn") && !ar.contains("passage-review"), "{ar}");
+    let html = get(&app, &page, &agent).await?.1;
+    let ar = section_of(&html, "ar")?;
+    assert_eq!(tab_state(&html, "ar")?, "à jour");
+    assert!(!ar.contains("passage-review"), "{ar}");
     Ok(())
 }
 
