@@ -3256,6 +3256,8 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
       await context.close();
     }
   }
+  // Une autre demande : sur une machine lente, le brouillon des écrans ci-dessus est enregistré et reviendrait ici.
+  const fresh = replyableConversation("Actions sous le champ, suite");
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
   await tab.setViewportSize(laptop);
   const problems: string[] = [];
@@ -3263,7 +3265,7 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
   tab.on("console", (msg) => {
     if (msg.type() === "error") problems.push(msg.text());
   });
-  await tab.goto(`/c/WS-${number}`);
+  await tab.goto(`/c/WS-${fresh}`);
   const field = tab.locator("#reply-body");
   for (let i = 0; i < 2; i++) {
     await insert(tab);
@@ -3297,7 +3299,7 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
   await expect(queued(tab)).toBeHidden();
   const row = sql(`SELECT cardinality(r.tags) || ' ' || r.assign || ' ' || coalesce(r.status, '-') FROM reply_actions r
                    JOIN messages m ON m.id = r.message_id JOIN conversations c ON c.id = m.conversation_id
-                   WHERE c.number = ${number}`);
+                   WHERE c.number = ${fresh}`);
   expect(row).toBe("1 me -");
   expect(problems).toEqual([]);
   await context.close();
@@ -4328,6 +4330,57 @@ test("ac_p1_t8c_open_request_live", async ({ browser }, info) => {
     expect(await kept()).toBe("même page");
     const conflict = "Failed to load resource: the server responded with a status of 409 (Conflict)";
     expect(errors).toEqual([conflict, conflict]);
+    await context.close();
+  }
+});
+
+test("ac_p1_t8c_saved_said_despite_live_read_e2e", async ({ browser }, info) => {
+  // La demande est relue en fond pendant que la page d'un geste accepté se met en place : « Enregistré. » reste dit, et la
+  // page montre le geste. L'ordre est forcé : la relecture de fond n'est remise à htmx qu'au début de cette fusion.
+  for (const [language, saved] of [["fr", "Enregistré."], ["ar", "تم الحفظ."]]) {
+    const number = replyableConversation(`Relecture croisée ${language}`);
+    const { context, tab } = await signedInTab(browser, info, { language });
+    await tab.setViewportSize(wideLaptop);
+    const stream = tab.waitForResponse((r) => r.url().endsWith("/events"));
+    await tab.goto(`/c/WS-${number}`);
+    expect((await stream).status()).toBe(200);
+    await tab.evaluate(() => {
+      const order: string[] = [];
+      Object.assign(window, { waqfOrdre: order });
+      let open = () => {};
+      const merging = new Promise<void>((resolve) => (open = resolve));
+      const real = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const answer = await real(input, init);
+        const background = new Headers(init?.headers).has("X-Waqf-Background");
+        if (!background || !String(input).startsWith("/c/") || order.length > 0) return answer;
+        const text = await answer.text();
+        order.push("relecture retenue");
+        answer.text = () => merging.then(() => text);
+        return answer;
+      };
+      for (const name of ["before:swap", "finally:request"]) {
+        document.addEventListener(`htmx:${name}`, (event) => {
+          const ctx = (event as CustomEvent).detail?.ctx;
+          if (ctx?.target?.id !== "main") return;
+          order.push(`${ctx.live ? "fond" : "geste"} ${name}`);
+          if (!ctx.live) open();
+        });
+      }
+    });
+    const order = () => tab.evaluate(() => (window as unknown as { waqfOrdre: string[] }).waqfOrdre);
+    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+    await expect.poll(order).toEqual(["relecture retenue"]);
+    await tab.locator("#triage-priority").selectOption("urgent");
+    await tab.locator("form", { has: tab.locator("#triage-priority") }).locator("button[data-save]").click();
+    await expect.poll(async () => (await order()).includes("fond finally:request")).toBe(true);
+    // Le croisement voulu a bien eu lieu : la relecture de fond est arrivée avant la fin de la fusion du geste.
+    expect((await order()).slice(0, 3)).toEqual(["relecture retenue", "geste before:swap", "fond before:swap"]);
+    await expect(tab.locator("#triage-status")).toHaveText(saved);
+    await expect(tab.locator("#triage-priority")).toHaveValue("urgent");
+    // La relecture écartée est refaite, et ne l'efface pas non plus.
+    await expect.poll(async () => (await order()).filter((step) => step === "fond finally:request").length).toBeGreaterThan(1);
+    await expect(tab.locator("#triage-status")).toHaveText(saved);
     await context.close();
   }
 });
@@ -5718,4 +5771,70 @@ test("ac_p2_t6b_team_figures_e2e", async ({ browser }, info) => {
     await tab.screenshot({ path: info.outputPath(`p2-t6b-${language}-${colorScheme}-${width}.png`), fullPage: true });
     await context.close();
   }
+});
+
+test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
+  // P2-T8a2 (AC-ADMIN-1-1) : la page des réglages s'ouvre depuis la navigation et s'enregistre au clavier ; ce qui ferme
+  // ou supprime passe par une page qui dit l'effet, puis par la clé. Français et arabe, clair et sombre, large et
+  // téléphone, axe sans violation.
+  sql("UPDATE agents SET role = 'owner' WHERE email = 'admin@example.org'");
+  const words = {
+    fr: { title: "Délais et conservation", saved: "Réglages enregistrés.", confirm: "Confirmer la fermeture et la suppression", hours: "720 heures" },
+    ar: { title: "المُهل ومدد الحفظ", saved: "حُفظت الإعدادات.", confirm: "تأكيد الإغلاق والحذف", hours: "720 ساعة" },
+  } as const;
+  let secs = 11;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p2-t8a-${language}-${colorScheme}-${width}`;
+    const sound = async (screen: string) => {
+      await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/inbox?view=mine");
+    await tab.locator("details.reglages > summary").click();
+    await tab.locator('.rail-menu a[href="/admin/settings"]').click();
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    await sound("page");
+    const cancel = tab.locator('input[name="reply_cancel_secs"]');
+    await cancel.focus();
+    await tab.keyboard.press("ControlOrMeta+a");
+    await tab.keyboard.type(String(++secs));
+    await tab.keyboard.press("Enter");
+    await expect(tab.getByRole("status").filter({ hasText: w.saved })).toBeVisible();
+    await expect(cancel).toHaveValue(String(secs));
+    await tab.locator('input[name="auto_close_hours"]').fill("720");
+    await tab.locator('form[action="/admin/settings/lasting"] button').click();
+    await expect(tab.getByRole("heading", { level: 1, name: w.confirm })).toBeVisible();
+    await expect(tab.locator(".tags tbody tr").first().locator("td").nth(1)).toHaveText(w.hours);
+    await expect(tab.locator("#settings-lasting button")).toBeHidden();
+    await sound("confirmer");
+    await context.close();
+  }
+  expect(sql("SELECT reply_cancel_secs, lasting_version FROM service_settings")).toBe(`${secs}|0`);
+
+  // Avec la clé : confirmation, enregistrement, retour à la page.
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto("/admin/settings/lasting?auto_close_hours=8760&raw_days=3650&sent_file_days=");
+  const save = page.locator("#settings-lasting button");
+  await page.locator("#reauth button").click();
+  await expect(save).toBeVisible();
+  // Un collègue enregistre entre-temps : c'est dit, et rien n'est changé.
+  sql("UPDATE service_settings SET lasting_version = 1, auto_close_hours = 0, raw_days = 0, sent_file_days = 0");
+  await save.click();
+  await expect(page.locator("#enrol-status")).toContainText("Un collègue a changé ces réglages");
+  await page.goto("/admin/settings/lasting?auto_close_hours=8760&raw_days=3650&sent_file_days=");
+  await page.locator("#reauth button").click();
+  await save.click();
+  await expect(page.getByRole("status").filter({ hasText: "Réglages enregistrés." })).toBeVisible();
+  await expect(page.locator('input[name="raw_days"]')).toHaveValue("3650");
+  await expect(page.locator('input[name="sent_file_days"]')).toHaveValue("");
+  expect(sql("SELECT auto_close_hours, raw_days, sent_file_days, lasting_version FROM service_settings")).toBe("8760|3650|0|2");
+  expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
 });

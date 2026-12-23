@@ -893,6 +893,8 @@ pub const GRANT_MIN_DAYS: u16 = 1;
 pub const GRANT_MAX_DAYS: u16 = 90;
 /// Écran Équipe (P5-T14d2b) : corps JSON d'un geste sur un compte (rôle, accès, au plus huit droits en plus).
 pub const TEAM_FORM_MAX_BYTES: usize = KIB;
+/// Formulaire de la page des réglages (P2-T8a) : onze nombres au plus.
+pub const SETTINGS_FORM_MAX_BYTES: usize = KIB;
 /// Page d'invitation (P5-T14d2b4) : liens vivants montrés au plus.
 pub const OPEN_INVITATIONS_MAX: u16 = 100;
 /// Annonces d'équipe par email (P5-T14e1) : une annonce pas encore partie après ce délai est abandonnée (elle
