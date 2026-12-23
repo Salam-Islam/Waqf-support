@@ -33,6 +33,7 @@ fn claimed((outbox_id, message_id, attempts, due_us): ClaimedRow) -> Result<Clai
     Ok(Claimed { outbox_id, message_id, attempts, due_us })
 }
 
+/// Réserve la réponse due la plus ancienne, de n'importe quelle boîte ; `None` s'il n'y en a pas.
 pub async fn claim(pool: &PgPool, cap: &CanRecordSend, now: Timestamp) -> Result<Option<Claimed>, RepoError> {
     claim_except(pool, cap, now, &[]).await
 }

@@ -132,6 +132,21 @@ pub async fn pending(conn: &mut PgConnection, mailboxes: &[MailboxId], limit: u1
     rows.iter().map(pending).collect()
 }
 
+/// Remet en file au plus `limit` emails stockés avant `before`, sans issue ni purge, que la file a perdus ; rend leur
+/// nombre. Lit tout l'historique : jamais dans la boucle de traitement.
+pub async fn requeue_lost(pool: &PgPool, before: Timestamp, limit: u16) -> Result<u64, RepoError> {
+    let lost = sqlx::query(
+        "INSERT INTO inbound_queue (inbound_id, mailbox_id, received_at)
+         SELECT i.id, i.mailbox_id, i.received_at FROM inbound_emails i
+          WHERE i.status = 'stored' AND i.received_at < 'epoch'::timestamptz + $1 * interval '1 microsecond'
+            AND NOT EXISTS (SELECT 1 FROM inbound_queue q WHERE q.inbound_id = i.id)
+            AND NOT EXISTS (SELECT 1 FROM inbound_outcomes o WHERE o.inbound_id = i.id)
+            AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)
+          ORDER BY i.received_at, i.id LIMIT $2 ON CONFLICT DO NOTHING",
+    );
+    Ok(lost.bind(before.as_unix_micros()).bind(i64::from(limit)).execute(pool).await?.rows_affected())
+}
+
 /// Ce que la base sait des fils candidats, pour `domain::threading::resolve_thread`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadLookup {

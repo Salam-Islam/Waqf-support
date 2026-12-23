@@ -180,7 +180,9 @@ async fn ac_p1_t18_mailbox_panic_fails_the_ingestion() -> TestResult {
     enable_mailbox(&pool).await?;
     let (blobs, credentials) = dirs("panic")?;
     let connect = |_: &MailboxConfig, _| Ok(PanickingSource);
-    let exit = ingest_all(&pool, Some(blobs), Some(&credentials), connect, CountedPause::new(usize::MAX)).await;
+    let exit =
+        ingest_all(&pool, Some(blobs), Some(&credentials), connect, &Default::default(), CountedPause::new(usize::MAX))
+            .await;
     assert_eq!(exit, Exit::Failed, "la surveillance relancera la relève de toutes les boîtes");
     Ok(())
 }
@@ -190,7 +192,9 @@ async fn ac_p1_t18_ingestion_without_mailbox_is_disabled() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     let (blobs, credentials) = dirs("disabled")?;
     let connect = |_: &MailboxConfig, _| Ok(PanickingSource);
-    let exit = ingest_all(&pool, Some(blobs), Some(&credentials), connect, CountedPause::new(usize::MAX)).await;
+    let exit =
+        ingest_all(&pool, Some(blobs), Some(&credentials), connect, &Default::default(), CountedPause::new(usize::MAX))
+            .await;
     assert_eq!(exit, Exit::Disabled);
     Ok(())
 }
@@ -204,7 +208,9 @@ async fn ac_p1_t18_ingestion_with_every_secret_refused_fails() -> TestResult {
     let (blobs, credentials) = dirs("refused")?;
     std::fs::remove_file(credentials.join("mailbox-support"))?;
     let connect = |_: &MailboxConfig, _| Ok(PanickingSource);
-    let exit = ingest_all(&pool, Some(blobs), Some(&credentials), connect, CountedPause::new(usize::MAX)).await;
+    let exit =
+        ingest_all(&pool, Some(blobs), Some(&credentials), connect, &Default::default(), CountedPause::new(usize::MAX))
+            .await;
     assert_eq!(exit, Exit::Failed);
     Ok(())
 }
@@ -217,7 +223,15 @@ async fn ac_p1_t18_ingestion_without_blob_dir_fails() -> TestResult {
     enable_mailbox(&pool).await?;
     let (_, credentials) = dirs("noblobs")?;
     let connect = |_: &MailboxConfig, _| Ok(PanickingSource);
-    let exit = ingest_all(&pool, None::<FsBlobStore>, Some(&credentials), connect, CountedPause::new(usize::MAX)).await;
+    let exit = ingest_all(
+        &pool,
+        None::<FsBlobStore>,
+        Some(&credentials),
+        connect,
+        &Default::default(),
+        CountedPause::new(usize::MAX),
+    )
+    .await;
     assert_eq!(exit, Exit::Failed);
     Ok(())
 }

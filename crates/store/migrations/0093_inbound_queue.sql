@@ -6,6 +6,10 @@
 -- Des déclencheurs la tiennent, pas le code : la version précédente de l'application (retour arrière de `deploy.sh`) et
 -- les gestes à la main (rejeu d'OPERATIONS §3) la gardent juste sans la connaître. Ils tournent avec les droits de
 -- l'appelant (pas de `SECURITY DEFINER`). Aucune donnée personnelle : un identifiant, une boîte, une date.
+-- La pose des déclencheurs verrouille trois tables de la réception : tenue ailleurs plus de 2 s, la migration échoue sans
+-- rien changer et se rejoue, au lieu de bloquer derrière elle la relève et le traitement.
+SET LOCAL lock_timeout = '2s';
+
 CREATE TABLE public.inbound_queue (
   inbound_id   uuid PRIMARY KEY REFERENCES public.inbound_emails(id) ON DELETE CASCADE,
   -- Copies du registre, qui ne change jamais : la file se lit sans lui, dans l'ordre d'arrivée.
@@ -26,7 +30,9 @@ BEGIN
   DELETE FROM public.inbound_queue WHERE inbound_id = NEW.inbound_id;
   RETURN NULL;
 END $$;
--- Rejeu : l'issue supprimée par `migrator` remet l'email en file, sauf si son brut est purgé.
+-- Rejeu : l'issue supprimée par `migrator` remet l'email en file, sauf si son brut est purgé. Une purge en cours ne se voit
+-- pas d'ici : le geste (OPERATIONS §3) verrouille d'abord la ligne du registre, que toute purge tient par sa clé étrangère.
+-- Pas de verrou ici : il viendrait après celui de l'issue, à l'inverse de l'effacement d'un contact (registre puis issue).
 CREATE FUNCTION public.inbound_queue_return() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   INSERT INTO public.inbound_queue (inbound_id, mailbox_id, received_at)

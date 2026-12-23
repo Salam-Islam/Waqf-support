@@ -24,7 +24,7 @@ L'adaptateur IMAP DOIT supporter `LOGIN`/`PLAIN` sur TLS **et** `XOAUTH2` (pour 
 ```
 IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossier des indésirables ──► récupérer le brut (FETCH BODY.PEEK[])
   ·  Email présent dans la boîte (la recherche IMAP le trouve) mais que le serveur ne rend pas : le lot s'arrête avant lui, voir plus bas
-  ·  Dossier des indésirables introuvable (renommé) ou refusé : journalisé avec son nom, la réception continue à son rythme habituel
+  ·  Dossier des indésirables introuvable (renommé) ou refusé : ligne `ERROR` avec son nom et `indesirables_introuvables` sur `/tasksz`, la réception continue à son rythme habituel
   1. Bornes (domain::limits) : taille ≤ 25 Mio, en-têtes ≤ 1 Mio  → sinon ligne `rejected` du registre `inbound_emails`
   2. Stocker le brut (BlobStore, clé SHA-256) ; si le SHA-256 existe déjà → fin (idempotent)
   ·  Avant l'étape 3, le traitement (tâche séparée de la relève) inscrit un début en base (`inbound_starts`, P1-T18c) : un email
@@ -141,7 +141,7 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 ### 4.4 Échecs et doublons
 - Erreur SMTP permanente (5xx **sur le message** : `MAIL FROM`, `RCPT TO`, `DATA`, contenu), relances épuisées ou résultat inconnu → événement `PublicReplyFailed`, pas de relance. La demande revient à « ouverte » si elle ne l'était plus
   (en attente, reportée, résolue), donc dans la file de l'équipe, et les pages ouvertes se relisent (`conv_changed`). Aucune annonce n'est envoyée à l'auteur.
-- Erreur temporaire (4xx, réseau) → relance avec backoff (1, 5, 15 puis 60 minutes, 5 essais). Une boîte injoignable (réseau, chiffrement, identifiants, coupure en plein envoi) est écartée jusqu'à la fin du passage : ses autres réponses attendent sans tentative comptée, celles des autres boîtes partent.
+- Erreur temporaire (4xx, réseau) → relance avec backoff (1, 5, 15 puis 60 minutes, 5 essais). Une boîte injoignable (réseau, chiffrement, identifiants, coupure en plein envoi) est écartée jusqu'à la fin du passage : ses autres réponses attendent sans tentative comptée, celles des autres boîtes partent. Limite : les annonces, envoyées juste avant, n'en disent rien aux réponses ; une boîte muette coûte donc deux attentes par passage, pas une.
 - **Boîte inutilisable** (audit du 22 déc. 2026, E4) : identifiants refusés à `AUTH` (535, ou aucun mécanisme commun), secret illisible ou
   chiffrement refusé. Le refus vise la boîte, pas le message : la réponse reste en file, avec le même barème puis un essai par heure,
   jusqu'à 24 heures après son départ prévu (`limits::OUTBOX_HOLD_MAX`) ; après, échec définitif et la demande revient à l'équipe.

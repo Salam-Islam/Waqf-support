@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use domain::ConversationId;
-use store::realtime::{Change, Changes, relay};
+use store::realtime::{Change, Changes, Link, relay};
 
 type R<T> = Result<T, Box<dyn Error>>;
 
@@ -20,7 +20,7 @@ async fn ac_p1_t8c_relay_forwards_changed_conversations() -> R<()> {
     let mut seen = changes.subscribe();
     let running = tokio::spawn({
         let (pool, changes) = (pool.clone(), changes.clone());
-        async move { relay(&pool, &changes, Duration::from_secs(25), || ()).await }
+        async move { relay(&pool, &changes, Duration::from_secs(25), |_| ()).await }
     });
     let first = tokio::time::timeout(Duration::from_secs(5), seen.recv()).await??;
     assert_eq!(first, Change::Resync, "au démarrage, tout relire : des changements ont pu manquer");
@@ -68,11 +68,16 @@ async fn ac_p1_t8c_half_dead_listener_is_replaced() -> R<()> {
     let changes = Changes::default();
     let mut seen = changes.subscribe();
     let (beats, silence) = (Arc::new(AtomicUsize::new(0)), Duration::from_millis(300));
+    let replaced = Arc::new(AtomicUsize::new(0));
     let running = tokio::spawn({
-        let (changes, beats) = (changes.clone(), Arc::clone(&beats));
+        let (changes, beats, replaced) = (changes.clone(), Arc::clone(&beats), Arc::clone(&replaced));
         async move {
-            relay(&through, &changes, silence, || {
-                beats.fetch_add(1, Ordering::Relaxed);
+            relay(&through, &changes, silence, |link| {
+                match link {
+                    Link::Alive => &beats,
+                    Link::Replaced => &replaced,
+                }
+                .fetch_add(1, Ordering::Relaxed);
             })
             .await
         }
@@ -84,8 +89,10 @@ async fn ac_p1_t8c_half_dead_listener_is_replaced() -> R<()> {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(seen.try_recv().is_err(), "connexion saine gardée");
+    assert_eq!(replaced.load(Ordering::Relaxed), 0);
     freeze.send(true)?;
     assert_eq!(tokio::time::timeout(long, seen.recv()).await??, Change::Resync, "connexion morte remplacée");
+    assert_eq!(replaced.load(Ordering::Relaxed), 1, "le remplacement est dit, une fois");
     sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(ID).execute(&pool).await?;
     let next = tokio::time::timeout(long, seen.recv()).await??;
     assert_eq!(next, Change::Conversation(ConversationId::parse(ID)?));
@@ -108,8 +115,8 @@ async fn ac_p1_t8c_silent_database_stops_the_beat() -> R<()> {
     let (beats, silence) = (Arc::new(AtomicUsize::new(0)), Duration::from_millis(200));
     let running = tokio::spawn({
         let beats = Arc::clone(&beats);
-        let count = move || {
-            beats.fetch_add(1, Ordering::Relaxed);
+        let count = move |link| {
+            beats.fetch_add(usize::from(link == Link::Alive), Ordering::Relaxed);
         };
         async move { relay(&through, &Changes::default(), silence, count).await }
     });

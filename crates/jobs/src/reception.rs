@@ -6,6 +6,7 @@
 
 use std::future::Future;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use domain::ids::MailboxId;
@@ -34,6 +35,25 @@ pub enum IngestError {
 impl From<sqlx::Error> for IngestError {
     fn from(error: sqlx::Error) -> Self {
         Self::Store(InboundError::from(error))
+    }
+}
+
+/// Nom rendu par la sonde interne `/tasksz` quand le dossier des indésirables d'une boîte est introuvable (EMAIL §2).
+pub const JUNK_MISSING: &str = "indesirables_introuvables";
+
+/// Les boîtes dont le dossier des indésirables manque, publiées par leur relève, en mémoire seulement.
+#[derive(Debug, Default)]
+pub struct Verdict(Mutex<Vec<MailboxId>>);
+
+impl Verdict {
+    pub fn set(&self, mailbox: MailboxId, missing: bool) {
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        known.retain(|other| *other != mailbox);
+        known.extend(missing.then_some(mailbox));
+    }
+
+    pub fn raised(&self) -> bool {
+        !self.0.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
     }
 }
 
@@ -148,6 +168,7 @@ async fn cycle<S, B>(
     blobs: &B,
     pool: &PgPool,
     mailbox: &MailboxConfig,
+    missing: &Verdict,
     stuck: &mut Vec<Stuck>,
 ) -> Result<(), IngestError>
 where
@@ -173,12 +194,15 @@ where
                 Err(error) => return Err(error),
             }
         }
+        if folder == MailFolder::Junk {
+            missing.set(mailbox.id, now == Some(SourceError::FolderMissing));
+        }
         match news(stuck, folder, now, Instant::now()) {
             Some(error @ SourceError::Blocked) => {
                 tracing::error!(%error, mailbox = %mailbox.id, ?folder, "relève bloquée : à lire dans la messagerie, et prévenir l'hébergeur");
             }
             Some(error @ SourceError::FolderMissing) => {
-                tracing::warn!(%error, mailbox = %mailbox.id, ?folder, "dossier non relevé : vérifier son nom chez l'hébergeur");
+                tracing::error!(%error, mailbox = %mailbox.id, ?folder, "dossier non relevé : vérifier son nom chez l'hébergeur");
             }
             Some(error) => tracing::warn!(%error, mailbox = %mailbox.id, ?folder, "relève en attente d'un email"),
             None => {}
@@ -189,9 +213,16 @@ where
 
 /// Relève une boîte jusqu'à l'arrêt, seulement en tenant son verrou de relève (une autre instance qui le tient relève
 /// à sa place). Toujours au moins `INGEST_MIN_POLL_INTERVAL` entre deux cycles, même si la source rend la main tout de
-/// suite ; en panne, attente croissante bornée. Les erreurs sont journalisées sans donnée.
-pub async fn run<S, B, P>(source: &mut S, blobs: &B, pool: &PgPool, mailbox: &MailboxConfig, pause: &mut P)
-where
+/// suite ; en panne, attente croissante bornée. Les erreurs sont journalisées sans donnée. `missing` : le témoin du
+/// dossier des indésirables, tenu tant que cette boîte est relevée d'ici.
+pub async fn run<S, B, P>(
+    source: &mut S,
+    blobs: &B,
+    pool: &PgPool,
+    mailbox: &MailboxConfig,
+    missing: &Verdict,
+    pause: &mut P,
+) where
     S: InboundMailSource,
     B: BlobStore + Clone + Send + 'static,
     P: Pause,
@@ -214,8 +245,11 @@ where
             });
         }
         let result = match lock {
-            Some(_) => cycle(source, blobs, pool, mailbox, &mut stuck).await,
-            None => Ok(()),
+            Some(_) => cycle(source, blobs, pool, mailbox, missing, &mut stuck).await,
+            None => {
+                missing.set(mailbox.id, false);
+                Ok(())
+            }
         };
         if let Err(error) = &result {
             tracing::warn!(%error, mailbox = %mailbox.id, "relève en échec");
@@ -242,6 +276,7 @@ pub async fn ingest_all<S, B, P>(
     blobs: Option<B>,
     credentials: Option<&Path>,
     connect: impl Fn(&MailboxConfig, SecretRef) -> Result<S, SourceError>,
+    missing: &Arc<Verdict>,
     mut pause: P,
 ) -> Exit
 where
@@ -285,8 +320,8 @@ where
         if mailbox.authserv_id.is_none() {
             tracing::warn!(mailbox = %mailbox.id, "authserv_id absent : authentification des emails inconnue");
         }
-        let (blobs, pool, mut pause) = (blobs.clone(), pool.clone(), pause.clone());
-        tasks.spawn(async move { run(&mut source, &blobs, &pool, &mailbox, &mut pause).await });
+        let (blobs, pool, missing, mut pause) = (blobs.clone(), pool.clone(), Arc::clone(missing), pause.clone());
+        tasks.spawn(async move { run(&mut source, &blobs, &pool, &mailbox, &missing, &mut pause).await });
     }
     if tasks.is_empty() {
         // Toutes les boîtes ont été refusées (déjà journalisé) : ce n'est pas un arrêt, la surveillance réessaiera.

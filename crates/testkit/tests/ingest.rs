@@ -206,6 +206,53 @@ async fn ac_p1_t5_queue_follows_the_register() -> TestResult {
     Ok(())
 }
 
+/// Rejeu pendant une purge du même email : le geste d'OPERATIONS §3 verrouille d'abord la ligne du registre, que toute purge
+/// tient aussi. Il attend donc la purge, et l'email purgé ne revient pas en file.
+#[tokio::test]
+async fn ac_p1_t5_queue_replay_waits_for_the_purge() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let all = stored(&pool, "inbox", 1).await?;
+    let id = all.first().ok_or("un email attendu")?.id().to_owned();
+    sqlx::query("INSERT INTO inbound_outcomes (inbound_id, outcome) VALUES ($1::uuid, 'failed')")
+        .bind(&id)
+        .execute(&pool)
+        .await?;
+    let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/OPERATIONS.md"))?;
+    let find =
+        guide.split("`BEGIN; ").nth(1).and_then(|rest| rest.split(";`").next()).ok_or("geste du rejeu absent")?;
+    let find = find.replace("<8 caractères>", id.get(28..).ok_or("identifiant court")?);
+    let mut purge = pool.begin().await?;
+    sqlx::query("INSERT INTO inbound_purges (inbound_id, reason) VALUES ($1::uuid, 'erasure')")
+        .bind(&id)
+        .execute(&mut *purge)
+        .await?;
+    let mut replay = pool.begin().await?;
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *replay).await?;
+    let replaying = tokio::spawn(async move {
+        let found = sqlx::query(sqlx::AssertSqlSafe(find)).fetch_all(&mut *replay).await?.len();
+        let deleted = sqlx::query("DELETE FROM inbound_outcomes WHERE inbound_id = $1::uuid AND outcome = 'failed'")
+            .bind(&id)
+            .execute(&mut *replay)
+            .await?
+            .rows_affected();
+        replay.commit().await?;
+        Ok::<_, sqlx::Error>((found, deleted))
+    });
+    // La purge n'est validée qu'une fois le rejeu en attente d'elle (ou fini trop tôt, ce que le compte final verra).
+    while !replaying.is_finished()
+        && !sqlx::query_scalar::<_, bool>("SELECT cardinality(pg_blocking_pids($1)) > 0")
+            .bind(pid)
+            .fetch_one(&pool)
+            .await?
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    purge.commit().await?;
+    assert_eq!(replaying.await??, (1, 1));
+    assert_eq!(count(&pool, "SELECT count(*) FROM inbound_queue").await?, 0);
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p1_t5_commit_is_atomic() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;

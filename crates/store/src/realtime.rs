@@ -59,13 +59,22 @@ impl Changes {
     }
 }
 
+/// Ce que le relais dit de sa connexion d'écoute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    /// La base vient d'y répondre.
+    Alive,
+    /// Coupée ou muette : le relais en ouvre une neuve, ce qui a été annoncé entre-temps est couvert par « tout relire ».
+    Replaced,
+}
+
 /// Écoute `conv_changed` et diffuse chaque changement, jusqu'à une erreur de la base (rendue ; la tâche est relancée
 /// par son superviseur). Un « tout relire » part dès l'écoute établie, puis après chaque reconnexion.
 ///
-/// `alive` n'est appelé que si la base a répondu **sur la connexion d'écoute** : à l'écoute établie, à chaque annonce
+/// `link` reçoit `Alive` seulement si la base a répondu **sur la connexion d'écoute** : à l'écoute établie, à chaque annonce
 /// et, sans annonce depuis `silence`, par une question courte. Une connexion à moitié morte ne dit rien d'elle-même ;
 /// sans réponse à cette question en `silence`, elle est abandonnée pour une neuve.
-pub async fn relay(pool: &PgPool, changes: &Changes, silence: Duration, mut alive: impl FnMut()) -> sqlx::Error {
+pub async fn relay(pool: &PgPool, changes: &Changes, silence: Duration, mut link: impl FnMut(Link)) -> sqlx::Error {
     loop {
         let mut listener = match PgListener::connect_with(pool).await {
             Ok(listener) => listener,
@@ -78,7 +87,7 @@ pub async fn relay(pool: &PgPool, changes: &Changes, silence: Duration, mut aliv
             return error;
         }
         changes.publish(Change::Resync);
-        alive();
+        link(Link::Alive);
         loop {
             match timeout(silence, listener.try_recv()).await {
                 Ok(Ok(Some(notification))) => {
@@ -95,7 +104,8 @@ pub async fn relay(pool: &PgPool, changes: &Changes, silence: Duration, mut aliv
                     Ok(Err(_)) | Err(_) => break,
                 },
             }
-            alive();
+            link(Link::Alive);
         }
+        link(Link::Replaced);
     }
 }
