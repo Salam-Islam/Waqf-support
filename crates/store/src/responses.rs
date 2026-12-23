@@ -1,6 +1,7 @@
 //! Bibliothèque de réponses (P1-T12b, BOT §5, contrat de PLAN P1-T12) : une réponse a un identifiant stable et des
 //! révisions immuables par langue ; une traduction note la révision du français qu'elle traduit. Une réponse publique
-//! ne se crée et ne se modifie qu'avec `CanEditSharedResponses` ; une réponse réservée aux agents, aussi par son responsable.
+//! ne se crée et ne se modifie qu'avec `CanEditSharedResponses` ; une réponse réservée aux agents (non officielle), par son
+//! responsable ou un administrateur seulement.
 //! Chaque écriture est auditée dans la même transaction. Avant P5, la dernière révision sert tout de suite. Une
 //! réponse archivée ne change plus, sauf pour être restaurée.
 
@@ -30,11 +31,11 @@ impl Editor<'_> {
             Self::Agent(cap) => cap.agent(),
         }
     }
-    /// Une réponse publique ou une procédure officielle demande un rédacteur ; une réponse réservée aux agents, un
-    /// rédacteur ou son responsable.
+    /// Une réponse publique ou une procédure officielle demande un rédacteur ; une réponse réservée aux agents, son
+    /// responsable ou un administrateur : D5 et D10 ne suffisent pas pour celle d'un collègue.
     pub fn may_edit(self, scope: ResponseScope, official: bool, owner: AgentId) -> bool {
         match self {
-            Self::Kb(_) => true,
+            Self::Kb(cap) => cap.administers() || official || scope == ResponseScope::Public || cap.agent() == owner,
             Self::Agent(cap) => scope == ResponseScope::Agents && !official && cap.agent() == owner,
         }
     }
