@@ -7,6 +7,7 @@ mod guard;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
+use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -54,6 +55,8 @@ pub struct ImapIdleSource {
     waiting: Vec<Waiting>,
     patience: Duration,
     idle_wait: Duration,
+    /// Le serveur sait-il attendre (`IDLE`) ? `None` : pas encore demandé.
+    idle: Option<bool>,
 }
 
 struct Waiting {
@@ -112,6 +115,7 @@ impl ImapIdleSource {
             waiting: Vec::new(),
             patience: limits::IMAP_UNREADABLE_PATIENCE,
             idle_wait: limits::IMAP_IDLE_TIMEOUT,
+            idle: None,
         }
     }
 
@@ -319,7 +323,7 @@ impl ImapIdleSource {
             }
             Err(ImapError::ConnectionLost)
         };
-        bounded(search).await?.ok_or(SourceError::Unavailable)
+        bounded(search).await?.ok_or(SourceError::Protocol)
     }
 
     /// Rapprochement (P2-T10b) : `EXAMINE` (lecture seule), UID des emails arrivés depuis la veille du jour de `since`,
@@ -388,17 +392,38 @@ impl ImapIdleSource {
         Ok(())
     }
 
-    /// IDLE sur le dossier jusqu'à du nouveau ou `idle_wait`. IDLE refusé : la même attente sans lui, puis une connexion
-    /// neuve (repli en scrutation).
+    /// IDLE sur le dossier jusqu'à du nouveau ou `idle_wait`. Serveur sans IDLE : la même attente sans
+    /// lui (repli en scrutation). Toute autre erreur est une panne : l'appelant espace ses essais.
     async fn wait_now(&mut self, folder: MailFolder) -> Result<(), SourceError> {
         let mut session = self.session().await?;
         self.select(&mut session, folder).await?;
         session.get_mut().reset();
-        let mut idle = session.idle();
-        if bounded(idle.init()).await.is_err() {
-            drop(idle);
+        if self.idle.is_none() {
+            let known = bounded(session.capabilities()).await?;
+            // async-imap rend une liste vide quand la connexion est coupée : une panne, pas un serveur sans `IDLE`.
+            if known.is_empty() {
+                return Err(SourceError::Unavailable);
+            }
+            self.idle = Some(known.has_str("IDLE"));
+        }
+        if self.idle == Some(false) {
+            // La session reste ouverte : une relève périodique, sans nouvelle identification à chaque tour.
+            self.session = Some(session);
             tokio::time::sleep(self.idle_wait).await;
             return Ok(());
+        }
+        let mut idle = session.idle();
+        match timeout(limits::IMAP_COMMAND_TIMEOUT, idle.init()).await {
+            Ok(Ok(())) => {}
+            // Annoncé puis refusé (`BAD`) : async-imap en fait un `ConnectionRefused` portant le texte du serveur ; sans
+            // texte, c'est une coupure. Cette connexion est perdue, les suivantes ne demanderont plus.
+            Ok(Err(ImapError::Io(e))) if e.kind() == ErrorKind::ConnectionRefused && !e.to_string().is_empty() => {
+                self.idle = Some(false);
+                drop(idle);
+                tokio::time::sleep(self.idle_wait).await;
+                return Ok(());
+            }
+            other => bounded(std::future::ready(other.unwrap_or(Err(ImapError::ConnectionLost)))).await?,
         }
         let (wait, _stop) = idle.wait_with_timeout(self.idle_wait);
         // async-imap repart de zéro à chaque « je suis là » du serveur : une seconde borne, pour de bon. Rien de neuf alors.

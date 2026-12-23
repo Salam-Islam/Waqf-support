@@ -951,8 +951,10 @@ async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote() -> TestRe
     assert_eq!(quoted().await?, (None, None), "aucun message reçu");
 
     sqlx::query(
-        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
-                    SELECT id, 'inbound', contact_id, 'Texte complet' FROM conversations RETURNING id)
+        // Écrit avant la réponse (identifiant plus petit) : l'envoi ne cite rien de ce qui est entré après elle.
+        "WITH m AS (INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text)
+                    SELECT '0190a8f0-0000-7000-8000-0000000000e0', id, 'inbound', contact_id, 'Texte complet'
+                      FROM conversations RETURNING id)
          INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category,
                                  rfc_message_id)
          SELECT id, sha256('a'), sha256('b'), 'nadia@example.net', '{}', 'human', 'c1@example.net' FROM m",

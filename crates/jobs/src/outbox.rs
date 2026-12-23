@@ -237,6 +237,13 @@ where
     }
     tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une réponse échoué");
     record_failure(pool, &claimed, &failure.error_code(), retry, now).await?;
+    if matches!(failure, SendFailure::Auth { .. }) {
+        // Les réponses qui attendaient leur tour n'attendent pas plus longtemps que celle qui essaie pour elles.
+        let cap = CanRecordSend::for_send_worker();
+        for overdue in send::claim_overdue(pool, &cap, &context.mailbox.address, now).await? {
+            record_failure(pool, &overdue, &failure.error_code(), None, now).await?;
+        }
+    }
     Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
 }
 

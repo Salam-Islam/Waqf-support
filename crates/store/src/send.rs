@@ -39,7 +39,9 @@ pub async fn claim(pool: &PgPool, cap: &CanRecordSend, now: Timestamp) -> Result
 }
 
 /// Comme `claim`, sans prendre de réponse des boîtes `aside` (leurs adresses) : celles que ce passage a trouvées
-/// injoignables. Leurs réponses restent en file, sans tentative comptée.
+/// injoignables. Leurs réponses restent en file, sans tentative comptée. Une réponse au mot de passe refusé essaie pour
+/// toute sa boîte : les autres attendent son prochain essai, et elle passe devant elles (trente réponses en file ne
+/// font pas trente identifications refusées par heure).
 pub async fn claim_except(
     pool: &PgPool,
     _cap: &CanRecordSend,
@@ -59,7 +61,12 @@ pub async fn claim_except(
                        WHERE b.send_mode = 'live' AND o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
                          AND o.lease_until IS NULL AND o.attempts < $2 AND o.not_before <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND o.next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND m.delivery = 'queued'
                          AND b.address::text <> ALL($4::text[])
-                       ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
+                         AND NOT EXISTS (SELECT 1 FROM outbox r JOIN messages rm ON rm.id = r.message_id
+                                         JOIN conversations rc ON rc.id = rm.conversation_id
+                                         WHERE rc.mailbox_id = b.id AND r.id <> o.id AND r.kind = 'send_email' AND r.sent_at IS NULL
+                                           AND r.cancelled_at IS NULL AND r.dead_at IS NULL AND r.send_error ~ $5
+                                           AND r.next_attempt_at > ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'))
+                       ORDER BY coalesce(o.send_error ~ $5, false) DESC, o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $3::bigint * interval '1 second'
          FROM next WHERE o.id = next.id RETURNING o.id::text, o.message_id::text, o.attempts,
                    (extract(epoch FROM o.not_before) * 1000000)::bigint"
@@ -68,10 +75,43 @@ pub async fn claim_except(
     .bind(max)
     .bind(lease)
     .bind(aside)
+    .bind(AUTH_REFUSED)
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
     row.map(claimed).transpose()
+}
+
+/// Mot de passe d'envoi refusé, dans `outbox.send_error` (`SendFailure::Auth`).
+const AUTH_REFUSED: &str = "^smtp_transient(:5[0-9]{2})?$";
+
+/// Réserve les réponses de la boîte `address` qui attendent depuis `OUTBOX_HOLD_MAX`, au plus `OUTBOX_BATCH_MAX` : le mot
+/// de passe vient d'être refusé pour l'une d'elles, l'appelant met fin aux autres sans se connecter.
+pub async fn claim_overdue(
+    pool: &PgPool,
+    _cap: &CanRecordSend,
+    address: &str,
+    now: Timestamp,
+) -> Result<Vec<Claimed>, RepoError> {
+    let rows: Vec<ClaimedRow> = sqlx::query_as(
+        "WITH due AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = o.message_id
+                      JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
+                      WHERE b.address::text = $2 AND b.send_mode = 'live' AND o.kind = 'send_email' AND o.sent_at IS NULL
+                        AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL AND m.delivery = 'queued'
+                        AND o.not_before <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - $3::bigint * interval '1 second'
+                      ORDER BY o.not_before, o.id LIMIT $4 FOR UPDATE OF o SKIP LOCKED)
+         UPDATE outbox o SET lease_until = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' + $5::bigint * interval '1 second'
+         FROM due WHERE o.id = due.id RETURNING o.id::text, o.message_id::text, o.attempts,
+                  (extract(epoch FROM o.not_before) * 1000000)::bigint",
+    )
+    .bind(now.as_unix_micros())
+    .bind(address)
+    .bind(i64::try_from(limits::OUTBOX_HOLD_MAX.as_secs()).map_err(|_| RepoError::Corrupt)?)
+    .bind(i64::from(limits::OUTBOX_BATCH_MAX))
+    .bind(i64::try_from(limits::OUTBOX_LEASE_SECS).map_err(|_| RepoError::Corrupt)?)
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter().map(claimed).collect()
 }
 
 /// Les lignes sans issue inscrite dont le bail est échu (travailleur disparu : le courriel est peut-être parti) ou aux
@@ -426,8 +466,13 @@ type LastInbound = (Option<String>, Vec<String>, Option<String>, String, bool, O
 type ContextRow =
     (String, i64, String, Option<String>, String, String, String, String, String, i32, String, bool, Option<String>);
 
-/// Le dernier message du client dans la conversation, s'il y en a un.
-async fn last_inbound(conn: &mut PgConnection, conversation_id: &str) -> Result<Option<LastInbound>, sqlx::Error> {
+/// Le dernier message du client dans la conversation, s'il y en a un. `reply` : la réponse en file ; ce qui est entré après
+/// elle (ordre des écritures, comme `since_queued`) ne compte pas, son auteur ne l'a pas lu.
+async fn last_inbound(
+    conn: &mut PgConnection,
+    conversation_id: &str,
+    reply: Option<&str>,
+) -> Result<Option<LastInbound>, sqlx::Error> {
     sqlx::query_as(
         // Le fil suit le dernier email du client (EMAIL §4), jamais celui d'un tiers rattaché par jeton : ce tiers est
         // un autre contact. `sender_mismatch` ne suffit pas à l'écarter, il marque aussi le premier email d'une
@@ -437,13 +482,15 @@ async fn last_inbound(conn: &mut PgConnection, conversation_id: &str) -> Result<
         "SELECT e.rfc_message_id, e.references_ids, m.body_new_text, m.body_text,
                 e.category = 'human' AND NOT e.attached_unverified AND NOT EXISTS (
                     SELECT 1 FROM messages n WHERE n.conversation_id = m.conversation_id AND n.kind = 'inbound'
-                      AND (n.created_at, n.id) > (m.created_at, m.id)),
+                      AND (n.created_at, n.id) > (m.created_at, m.id) AND ($2::uuid IS NULL OR n.id < $2::uuid)),
                 e.raw_sha256
          FROM messages m JOIN email_meta e ON e.message_id_pk = m.id JOIN conversations c ON c.id = m.conversation_id
          WHERE m.conversation_id = $1::uuid AND m.kind = 'inbound' AND m.author_contact_id = c.contact_id
+           AND ($2::uuid IS NULL OR m.id < $2::uuid)
          ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
     )
     .bind(conversation_id)
+    .bind(reply)
     .fetch_optional(conn)
     .await
 }
@@ -471,7 +518,7 @@ pub async fn preview_context(
         .fetch_optional(&mut *conn)
         .await?;
     let Some(language) = language else { return Ok(None) };
-    let (rfc_id, _, new_text, body_text, citable, _) = last_inbound(conn, &id).await?.unwrap_or_default();
+    let (rfc_id, _, new_text, body_text, citable, _) = last_inbound(conn, &id, None).await?.unwrap_or_default();
     Ok(Some(PreviewContext { language, quoted: quoted(citable && rfc_id.is_some(), new_text, body_text) }))
 }
 
@@ -507,7 +554,7 @@ pub async fn context(conn: &mut PgConnection, claimed: &Claimed) -> Result<Optio
     else {
         return Ok(None);
     };
-    let last = last_inbound(conn, &conversation_id).await?;
+    let last = last_inbound(conn, &conversation_id, Some(&claimed.message_id)).await?;
     let (rfc_id, references, new_text, body_text, citable, raw) = last.unwrap_or_default();
     let angle = |id: &str| format!("<{id}>");
     let recipient = match frozen {

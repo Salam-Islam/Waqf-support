@@ -287,3 +287,22 @@ fn ac_p1_t6_table_background_colour_kept() {
         assert!(!clean.as_str().contains("example.net"), "{}", clean.as_str());
     }
 }
+
+/// Relecture : `bgcolor` n'est gardé que pour une couleur `#hex` ou un nom en lettres.
+#[test]
+fn ac_p1_t6_background_colour_value_checked() {
+    let cell = |value: &str| {
+        let html = format!("<table><tbody><tr><td bgcolor=\"{value}\">a</td></tr></tbody></table>");
+        let Sanitized::Clean { html, .. } = sanitize(&html) else { panic!("trop grand") };
+        html.as_str().contains("bgcolor")
+    };
+    for kept in ["#fff", "#003366", "navy", "LightGoldenrodYellow", " #ABC "] {
+        assert!(cell(kept), "{kept}");
+    }
+    for refused in
+        ["", "#", "#ggg", "#0033667788", "url(https://example.net/x)", "red;color:red", "003366", "expression(1)", "é"]
+    {
+        assert!(!cell(refused), "{refused}");
+    }
+    assert!(!cell(&"a".repeat(21)));
+}

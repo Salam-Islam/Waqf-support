@@ -226,6 +226,7 @@ fn pass(html: &str) -> Option<(String, u32, u32)> {
                     .then_some(Cow::Borrowed(value)),
                 // Un titre de lien peut afficher une autre adresse que la vraie.
                 ("a", "title") => None,
+                (_, "bgcolor") => is_colour(&lower).then_some(Cow::Borrowed(value)),
                 (_, "style") if lower.contains("url(") || lower.contains("expression(") => None,
                 _ => Some(Cow::Borrowed(value)),
             }
@@ -233,4 +234,12 @@ fn pass(html: &str) -> Option<(String, u32, u32)> {
         .clean(html)
         .to_string();
     Some((clean, remote.load(Ordering::Relaxed), inline.load(Ordering::Relaxed)))
+}
+
+/// Une couleur `#rgb` ou `#rrggbb`, ou un nom : des lettres seulement, au plus 20 (le plus long nom CSS).
+fn is_colour(value: &str) -> bool {
+    match value.strip_prefix('#') {
+        Some(hex) => matches!(hex.len(), 3 | 6) && hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => (1..=20).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphabetic()),
+    }
 }
