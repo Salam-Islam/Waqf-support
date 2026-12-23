@@ -314,7 +314,7 @@ bdi { overflow-wrap: anywhere; }
 .mark:is(.mark-priority, .mark-late) { background: var(--alerte-fond); color: var(--alerte); }
 .mark:is(.mark-soon, .mark-warn) { background: var(--prudence-fond); color: var(--prudence); }
 .mark-mention { background: var(--action-fond); color: var(--action-fort); }
-.mark-ready { padding-inline: 0; background: none; }
+:is(.mark-ready, .mark-plain) { padding-inline: 0; background: none; }
 .plie .liste { display: none; }
 @media (max-height: 40rem) {
   .rail { gap: 2px; padding-block: var(--u1); }
@@ -327,7 +327,7 @@ bdi { overflow-wrap: anywhere; }
   .rail-clavier { display: none; }
 }
 /* Sans demande ouverte, la liste est l'écran : rien ne la replie ; la place est gardée, la navigation ne saute pas. */
-.screen:not(.demande) #volet-fold { visibility: hidden; }
+.screen:not(.demande, .ouverte) #volet-fold { visibility: hidden; }
 /* Au téléphone, une zone à la fois : la navigation en haut, puis la liste ou la demande. */
 @media (max-width: 47.9375rem) {
   .volet { flex-direction: column; inline-size: auto; }
@@ -336,12 +336,12 @@ bdi { overflow-wrap: anywhere; }
   .rail :is(.rail-vues, .rail-pages, .rail-pied) { flex: 1; flex-direction: row; align-items: center; justify-content: space-around; margin: 0; padding: 0; border: 0; }
   .rail .rail-vues { flex-basis: calc(100% - 3rem); }
   .rail-lien { min-block-size: 48px; min-inline-size: 60px; padding-inline: var(--u1); }
-  .rail > .lattice, .screen:not(.demande) #volet-fold, .sans-volet { display: none; }
+  .rail > .lattice, .screen:not(.demande, .ouverte) #volet-fold, .sans-volet { display: none; }
   .rail-clavier { display: flex; }
   .rail-menu, .rail .profile-choices { inset-block: calc(100% + var(--u1)) auto; inset-inline: auto 0; }
   .plie .rail :is(.rail-pages, .rail-pied) { display: none; }
   .liste { flex: 1; inline-size: auto; border: 0; }
-  .screen:not(.demande, .seule) .volet { min-block-size: 100dvh; }
+  .screen:not(.demande, .ouverte, .seule) .volet { min-block-size: 100dvh; }
   .volet-js:not(.plie) .volet { position: fixed; inset: 0; z-index: var(--z-flotte); overflow-y: auto; }
 }
 /* Aucune demande choisie : une étoile et la phrase, au milieu. */
@@ -698,10 +698,10 @@ kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 
 
 [hidden] { display: none; }
 
-/* Pages /admin/tags et /responses : tableau du catalogue, pastille de couleur (SVG en ligne), formulaire de création. */
-.tags, .responses { border-collapse: collapse; inline-size: 100%; }
-.tags caption, .responses caption { text-align: start; color: var(--muted); padding-block: 0.5rem; }
-.tags th, .tags td, .responses th, .responses td { padding: 0.5rem; border-block-end: 1px solid var(--hairline); text-align: start; vertical-align: middle; }
+/* Page /admin/tags : tableau du catalogue, pastille de couleur (SVG en ligne), formulaire de création. */
+.tags { border-collapse: collapse; inline-size: 100%; }
+.tags caption { text-align: start; color: var(--muted); padding-block: 0.5rem; }
+.tags th, .tags td { padding: 0.5rem; border-block-end: 1px solid var(--hairline); text-align: start; vertical-align: middle; }
 .tags form { margin: 0; }
 .tags time { white-space: nowrap; }
 main > .warnings { margin-block: 0.75rem; }
@@ -709,6 +709,7 @@ main > .warnings { margin-block: 0.75rem; }
 .tag-form input[type="color"] { padding-inline: 0.25rem; inline-size: 4rem; }
 .response-form fieldset { border: 0; padding: 0; margin-block: 0.75rem; }
 .response-form fieldset label { display: inline-flex; align-items: center; gap: 0.375rem; margin-inline-end: 1.5rem; }
+.response-form label > select { display: block; margin-block-start: 0.25rem; }
 /* Écran Équipe, droits en plus (P5-T14d2b2) : une case par ligne, la durée sur la même ligne. */
 #team-extras fieldset { border: 0; padding: 0; margin-block: 0.75rem; }
 #team-extras legend { font-weight: 600; padding: 0; }
@@ -720,7 +721,7 @@ main > .warnings { margin-block: 0.75rem; }
 .response-lang, .response-manage { margin-block: 1.5rem; padding-block-start: 0.5rem; border-block-start: 1px solid var(--hairline); }
 .response-actions { display: inline-block; margin-inline-end: 0.75rem; }
 .response-manage .response-form { margin-block: 1rem; }
-.response-manage select, .response-form label > select { margin-inline-start: 0.5rem; }
+.response-manage select { margin-inline-start: 0.5rem; }
 /* Palette : code de la langue d'un titre qui n'est pas celle de l'interface (P1-T21f5). */
 .palette-title-lang { flex: none; font-size: 0.75rem; color: var(--muted); margin-inline-start: 0.375rem; }
 /* Fiche d'une réponse (P1-T21f4, écran 10) : chaque passage traduit face à celui de l'original ; à revoir, à traduire
@@ -740,6 +741,24 @@ main > .warnings { margin-block: 0.75rem; }
 .passage-form textarea { inline-size: 100%; }
 @media (max-width: 40rem) { .passage { grid-template-columns: 1fr; } }
 .response-text { white-space: pre-wrap; max-inline-size: 75ch; margin-block: 0.5rem; padding: 0.5rem 0.75rem; border-inline-start: 3px solid var(--hairline); }
+/* Réponses types (P1-T22d) : la liste, et la création à côté. Au téléphone, une zone à la fois. */
+.reponses .conv-name { white-space: normal; overflow-wrap: anywhere; }
+.retour { display: none; margin: 0; font-size: var(--t-13); }
+.retour a { display: inline-block; min-block-size: 24px; }
+.corps { flex: 1; min-block-size: 0; overflow-y: auto; padding: var(--u4) var(--marge) var(--u8); }
+.corps:focus-visible { outline-offset: -2px; }
+.corps > * { box-sizing: border-box; max-inline-size: 60rem; }
+.corps > .response-form { max-inline-size: 44rem; }
+.corps .response-form { font-size: var(--t-14); }
+.corps .btn { font-size: var(--t-13); }
+.repli { margin-block-start: var(--u3); border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); }
+.repli > summary { padding-inline: var(--u3); font-size: var(--t-13); font-weight: var(--gras-nom); }
+.repli > :not(summary) { margin: 0 var(--u4) var(--u4); }
+@media (max-width: 47.9375rem) {
+  .reponses:not(.ouverte) .empty-hint { display: none; }
+  .retour { display: block; }
+  .corps { overflow: visible; padding-block-start: var(--u1); padding-inline: var(--u4); }
+}
 /* Refus ou panne d'une requête (P2-T21) : au-dessus de la page, vide et absent sinon. */
 .panne { position: fixed; inset-block-start: var(--u2); inset-inline: var(--u4); z-index: var(--z-flotte); display: flex; align-items: start; gap: var(--u4); max-inline-size: 40rem; margin-inline: auto; padding: var(--u3) var(--u4); border: 1px solid var(--alerte); border-radius: var(--angle-ligne); background: var(--papier); color: var(--alerte); box-shadow: var(--ombre); }
 .panne:has(p:empty) { display: none; }
