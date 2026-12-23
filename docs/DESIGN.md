@@ -159,8 +159,8 @@ dans `waqf.css` (test `ac_p1_t21_tokens_match_design_reference`, en clair et en 
 **turquoise** réservé à l'IA et à la voix. Le thème sombre suit le système de l'agent (`prefers-color-scheme`). Boutons de 34 px à angles de 6 px,
 44 px au téléphone pour l'envoi ; plus de pan coupé ni de pilule ; barres de défilement fines.
 
-Le temps de la refonte, les anciens noms de `waqf.css` (`--bg`, `--accent`, `--gold`…) restent, mais chacun lit un jeton et
-n'a pas de valeur à lui ; les deux teintes de sélection sont le lapis dilué dans le papier (`color-mix`). Chaque lot de P1-T21
+Le temps de la refonte, les anciens noms de `waqf.css` (`--bg`, `--accent`, `--warn-bg`…) restent, mais chacun lit un jeton et
+n'a pas de valeur à lui. Chaque lot de P1-T21
 remplace ces noms dans les écrans qu'il refait. Le tableau ci-dessous reste la règle des écrans pas encore refaits.
 
 | Rôle | Règle |
