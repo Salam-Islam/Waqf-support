@@ -45,6 +45,7 @@ enum Purpose {
     RenewCodes,
     RemovePasskey,
     ManageTeam,
+    SensitiveSettings,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +71,7 @@ pub(crate) async fn options(
         Purpose::RenewCodes => ReauthPurpose::RenewCodes,
         Purpose::RemovePasskey => ReauthPurpose::RemovePasskey,
         Purpose::ManageTeam => ReauthPurpose::ManageTeam,
+        Purpose::SensitiveSettings => ReauthPurpose::SensitiveSettings,
     };
     let found = async {
         let registrant = store::passkeys::registrant(&mut *state.pool.acquire().await?, principal.agent()).await?;

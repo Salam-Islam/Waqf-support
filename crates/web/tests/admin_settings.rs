@@ -1,0 +1,288 @@
+//! P2-T8a : page `/admin/settings` (délais, objectifs, clôture automatique, durées de conservation). Le quotidien
+//! s'enregistre d'un geste (D17) ; ce qui ferme ou supprime passe par une confirmation et la clé du propriétaire (D20).
+//! Données inventées, domaines example.*.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use data_encoding::BASE64URL_NOPAD;
+use domain::Timestamp;
+use sqlx::PgPool;
+use store::sessions::{ReauthPurpose, ReauthTokenHash};
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+const NOW: i64 = 1_796_000_000_000_000;
+const TOKEN: [u8; 32] = [7; 32];
+const FORM: &str = "application/x-www-form-urlencoded";
+const PAGE: &str = "/admin/settings";
+const LASTING: &str = "/admin/settings/lasting";
+
+fn app(pool: &PgPool) -> R<Router> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router(settings, pool.clone(), clock)?)
+}
+
+/// Compte `email` de rôle `role` ; avec `session`, une session complète ouverte à NOW (jeton `[seed; 32]`).
+async fn account(pool: &PgPool, email: &str, role: &str, session: Option<u8>) -> R<(String, String)> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role, created_at) VALUES ($1, $1, $2::agent_role, '2026-01-01')
+         RETURNING id::text",
+    )
+    .bind(email)
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let Some(seed) = session else { return Ok((id, String::new())) };
+    sqlx::query(
+        "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at, kind)
+         VALUES (sha256($1), $2::uuid, to_timestamp($3 / 1000000), to_timestamp($3 / 1000000),
+                 to_timestamp($3 / 1000000) + interval '15 minutes', 'full')",
+    )
+    .bind([seed; 32].as_slice())
+    .bind(&id)
+    .bind(NOW)
+    .execute(pool)
+    .await?;
+    Ok((id, format!("__Host-sid={}", BASE64URL_NOPAD.encode(&[seed; 32]))))
+}
+
+/// État laissé par une ré-authentification réussie à NOW de la session de `email`, pour `purpose`.
+async fn reauthenticated(pool: &PgPool, email: &str, purpose: ReauthPurpose) -> R<()> {
+    sqlx::query(
+        "UPDATE sessions SET reauth_at = to_timestamp($1::bigint / 1000000), reauth_token_hash = $2
+         WHERE agent_id = (SELECT id FROM agents WHERE email = $3)",
+    )
+    .bind(NOW)
+    .bind(ReauthTokenHash::of(&TOKEN, purpose).as_bytes().as_slice())
+    .bind(email)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn send(app: &Router, req: Request<Body>) -> R<(StatusCode, String)> {
+    let res = app.clone().oneshot(req).await?;
+    let status = res.status();
+    Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+async fn get(app: &Router, path: &str, session: &str) -> R<(StatusCode, String)> {
+    send(app, Request::get(path).header(header::COOKIE, session).body(Body::empty())?).await
+}
+
+/// Envoi avec CSRF (JSON si le corps en est) et, si `token`, le jeton de ré-authentification.
+async fn post(app: &Router, path: &str, session: &str, body: &str, token: bool) -> R<(StatusCode, String)> {
+    let res = app.clone().oneshot(Request::get("/login").header(header::COOKIE, session).body(Body::empty())?).await?;
+    let cookie = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let cookie = cookie.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+    let csrf = after.split('"').next().ok_or("jeton mal formé")?;
+    let mut req = Request::post(path)
+        .header(header::COOKIE, format!("{cookie}; {session}"))
+        .header("HX-CSRF", csrf)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, if body.starts_with('{') { "application/json" } else { FORM });
+    if token {
+        req = req.header("X-Waqf-Reauth", BASE64URL_NOPAD.encode(&TOKEN));
+    }
+    send(app, req.body(Body::from(body.to_owned()))?).await
+}
+
+/// Formulaire du quotidien : résolution automatique, annulation, puis les mêmes objectifs pour chaque priorité.
+fn everyday(version: i64, resolve: &str, cancel: &str, first: u32, resolution: u32) -> String {
+    let mut form = format!("version={version}&auto_resolve_hours={resolve}&reply_cancel_secs={cancel}");
+    for priority in ["low", "normal", "high", "urgent"] {
+        form += &format!("&sla_{priority}_first_hours={first}&sla_{priority}_resolution_hours={resolution}");
+    }
+    form
+}
+
+async fn versions(pool: &PgPool) -> R<(i64, i64)> {
+    Ok(sqlx::query_as("SELECT everyday_version, lasting_version FROM service_settings").fetch_one(pool).await?)
+}
+
+/// D17 et D20 : un agent ne voit ni la page ni son lien ; un administrateur règle le quotidien et lit le reste ; le
+/// propriétaire règle tout. Chaque champ porte ses bornes et la valeur conseillée, dans les trois langues.
+#[tokio::test]
+async fn ac_p2_t8a_settings_page_by_role() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let lasting = format!("{LASTING}?auto_close_hours=720&raw_days=90&sent_file_days=365");
+    let body = r#"{"version":0,"auto_close_hours":720,"raw_days":90,"sent_file_days":365}"#;
+    for (seed, role) in [(1, "agent"), (2, "viewer")] {
+        let (_, who) = account(&pool, &format!("{role}@example.org"), role, Some(seed)).await?;
+        for path in [PAGE, lasting.as_str()] {
+            assert_eq!(get(&app, path, &who).await?.0, StatusCode::NOT_FOUND, "{role} {path}");
+        }
+        assert_eq!(post(&app, PAGE, &who, &everyday(0, "48", "5", 1, 2), false).await?.0, StatusCode::NOT_FOUND);
+        assert_eq!(post(&app, LASTING, &who, body, true).await?.0, StatusCode::NOT_FOUND);
+        assert!(!get(&app, "/inbox?view=open", &who).await?.1.contains(r#"href="/admin/settings""#));
+    }
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(3)).await?;
+    let (status, html) = get(&app, PAGE, &admin).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r#"href="/admin/settings""#), "lien dans la navigation");
+    let field = r#"name="auto_resolve_hours" value="168" min="24" max="8760""#;
+    assert!(html.contains(field) && html.contains("Conseillé : 720."), "{html}");
+    assert!(html.contains("Seul un propriétaire") && !html.contains(r#"class="button-neutral">Voir"#), "{html}");
+    assert_eq!(html.matches(" disabled placeholder=").count(), 3);
+    assert_eq!(get(&app, &lasting, &admin).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(post(&app, LASTING, &admin, body, true).await?.0, StatusCode::NOT_FOUND);
+    let (_, owner) = account(&pool, "o@example.org", "owner", Some(4)).await?;
+    for (language, title) in
+        [("fr", "Délais et conservation"), ("en", "Delays and retention"), ("ar", "المُهل ومدد الحفظ")]
+    {
+        let html = get(&app, PAGE, &format!("{owner}; __Host-waqf-lang={language}")).await?.1;
+        assert!(html.contains(&format!("<h1>{title}</h1>")), "{language} : {html}");
+        assert!(!html.contains("setting-") && !html.contains(">settings-"), "clé non traduite, {language}");
+        assert_eq!(html.matches("disabled placeholder").count(), 0);
+    }
+    assert_eq!(versions(&pool).await?, (0, 0));
+    Ok(())
+}
+
+/// Le quotidien : enregistré et dit ; une valeur refusée nomme son réglage et garde la saisie ; une page périmée est
+/// refusée et montre les valeurs en vigueur. Les écrans suivent sans redémarrer.
+#[tokio::test]
+async fn ac_p2_t8a_everyday_saved_or_explained() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    sqlx::query(
+        "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, created_at, status_since)
+         SELECT id, 'email', 'open', t, t FROM c, (SELECT to_timestamp($1 / 1000000) - interval '10 hours' AS t) AS at",
+    )
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    let late = async || {
+        Ok::<_, Box<dyn Error>>(get(&app, "/inbox?view=unassigned", &admin).await?.1.contains("mark mark-late"))
+    };
+    assert!(!late().await?, "objectif de 24 heures");
+
+    let (status, html) = post(&app, PAGE, &admin, &everyday(0, "48", "5", 2, 8), false).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r#"role="status" class="fait">Réglages enregistrés."#), "{html}");
+    assert!(html.contains(r#"value="48" min="24""#), "{html}");
+    assert!(html.contains(r#"name="version" value="1""#), "{html}");
+    assert!(late().await?, "les écrans suivent l'objectif enregistré");
+    let (status, html) = post(&app, PAGE, &admin, &everyday(1, "48", "5", 2, 8), false).await?;
+    assert_eq!((status, html.contains("Aucun changement")), (StatusCode::OK, true));
+
+    for (form, message, kept) in [
+        (everyday(1, "3", "7", 2, 8), "Valeur hors des limites : Résoudre une demande", r#"value="3""#),
+        (everyday(1, "48", "", 2, 8), "Valeur hors des limites : Délai pour annuler", r#"value="48""#),
+        (everyday(1, "48", "%3Cb", 2, 8), "Valeur hors des limites : Délai pour annuler", r#"value="48""#),
+        (everyday(1, "48", "7", 9, 8), "La première réponse ne peut pas venir après la résolution", r#"value="9""#),
+    ] {
+        let (status, html) = post(&app, PAGE, &admin, &form, false).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{form}");
+        assert!(html.contains(message) && html.contains(kept), "{form} : {html}");
+        assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "le champ à corriger");
+        assert!(!html.contains(r#"value="<b""#), "échappé");
+    }
+    for stale in [everyday(0, "72", "5", 2, 8), everyday(1, "72", "5", 2, 8).replace("version=1&", "")] {
+        let (status, html) = post(&app, PAGE, &admin, &stale, false).await?;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(html.contains(r#"tabindex="-1" autofocus>Un collègue a changé"#), "{html}");
+        assert!(html.contains(r#"value="48" min="24""#), "{html}");
+    }
+    // Un collègue enregistre pendant qu'une saisie est refusée : la page corrigée reste périmée.
+    post(&app, PAGE, &admin, &everyday(1, "96", "5", 2, 8), false).await?;
+    let html = post(&app, PAGE, &admin, &everyday(1, "3", "5", 2, 8), false).await?.1;
+    assert!(html.contains(r#"name="version" value="1""#), "{html}");
+    assert_eq!(post(&app, PAGE, &admin, &everyday(1, "72", "5", 2, 8), false).await?.0, StatusCode::CONFLICT);
+    assert_eq!(versions(&pool).await?, (2, 0));
+    sqlx::raw_sql("ALTER TABLE service_settings RENAME TO absente").execute(&pool).await?;
+    assert_eq!(get(&app, PAGE, &admin).await?.0, StatusCode::INTERNAL_SERVER_ERROR, "jamais une page vide");
+    Ok(())
+}
+
+/// Ce qui ferme ou supprime : la confirmation montre avant, après et le nombre touché, sans rien enregistrer ; il faut
+/// la clé, une fois par geste ; une page périmée ou une valeur hors bornes est refusée ; vide veut dire « jamais ».
+#[tokio::test]
+async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    let app = app(&pool)?;
+    let (_, owner) = account(&pool, "o@example.org", "owner", Some(1)).await?;
+    sqlx::query(
+        "WITH raw AS (UPDATE inbound_emails SET received_at = to_timestamp($1 / 1000000) - interval '91 days'),
+              file AS (UPDATE conversations SET status = 'closed', status_by_kind = NULL,
+                              status_since = to_timestamp($1 / 1000000) - interval '366 days'
+                       WHERE subject = 'nadia-sujet'),
+              c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, status_since, status_by_kind)
+         SELECT id, 'email', 'resolved', to_timestamp($1 / 1000000) - days * interval '1 day', 'system'
+         FROM c, unnest(ARRAY[29, 31, 32, 33]) AS days",
+    )
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    let (status, html) =
+        get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365"), &owner).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("<td>jamais</td><td>720 heures</td><td>3</td>"), "{html}");
+    assert!(html.contains("<td>jamais</td><td>jamais</td><td>0</td>"), "{html}");
+    assert!(html.contains("<td>jamais</td><td>365 jours</td><td>1</td>"), "{html}");
+    assert!(html.contains(r#"data-purpose="sensitive_settings""#) && !html.contains("ne se ferment pas"), "{html}");
+    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=90&sent_file_days=365"), &owner).await?.1;
+    assert!(html.contains("<td>jamais</td><td>90 jours</td><td>2</td>"), "{html}");
+    assert!(html.contains("les demandes ne se ferment pas"), "{html}");
+    // Un jour de plus que l'âge du plus vieux : rien n'est touché.
+    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=92&sent_file_days=367"), &owner).await?.1;
+    assert!(html.contains("<td>92 jours</td><td>0</td>") && html.contains("<td>367 jours</td><td>0</td>"), "{html}");
+    // « Jamais » partout, jamais enregistré : à confirmer aussi, et rien à signaler sur la clôture.
+    let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=&sent_file_days="), &owner).await?.1;
+    assert!(html.contains(r#"data-purpose="sensitive_settings""#) && !html.contains("ne se ferment pas"), "{html}");
+    let (status, html) =
+        get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=5&sent_file_days="), &owner).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        html.contains("Valeur hors des limites : Supprimer la copie brute") && html.contains(r#"value="5""#),
+        "{html}"
+    );
+    assert_eq!(versions(&pool).await?, (0, 0), "rien n'est enregistré avant la confirmation");
+
+    let body = |version: i64, raw: u32| {
+        format!(r#"{{"version":{version},"auto_close_hours":720,"raw_days":{raw},"sent_file_days":365}}"#)
+    };
+    let save = async |body: String, token| Ok::<_, Box<dyn Error>>(post(&app, LASTING, &owner, &body, token).await?.0);
+    let confirmed = || reauthenticated(&pool, "o@example.org", ReauthPurpose::SensitiveSettings);
+    assert_eq!(save(body(0, 0), false).await?, StatusCode::UNAUTHORIZED);
+    reauthenticated(&pool, "o@example.org", ReauthPurpose::ManageTeam).await?;
+    assert_eq!(save(body(0, 0), true).await?, StatusCode::UNAUTHORIZED, "autre geste");
+    confirmed().await?;
+    assert_eq!(save(body(0, 5), true).await?, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(save(body(7, 0), true).await?, StatusCode::CONFLICT);
+    assert_eq!(save(body(0, 0), true).await?, StatusCode::NO_CONTENT);
+    assert_eq!(save(body(1, 0), true).await?, StatusCode::UNAUTHORIZED, "usage unique");
+    assert_eq!(versions(&pool).await?, (0, 1));
+    let html = get(&app, "/admin/settings?saved=1", &owner).await?.1;
+    assert!(html.contains("Réglages enregistrés.") && html.contains(r#"value="720""#), "{html}");
+    let html = get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365"), &owner).await?.1;
+    assert!(html.contains("Aucun changement"), "{html}");
+    Ok(())
+}

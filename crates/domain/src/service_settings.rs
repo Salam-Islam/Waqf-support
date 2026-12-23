@@ -18,15 +18,17 @@ pub struct Field {
     pub min: u32,
     pub max: u32,
     pub never: bool,
+    /// Valeur conseillée, montrée à côté du champ.
+    pub proposed: u32,
 }
 
 impl Field {
-    const fn new(name: &'static str, min: u32, max: u32) -> Self {
-        Self { name, min, max, never: false }
+    const fn new(name: &'static str, min: u32, max: u32, proposed: u32) -> Self {
+        Self { name, min, max, never: false, proposed }
     }
 
-    const fn or_never(name: &'static str, min: u32, max: u32) -> Self {
-        Self { name, min, max, never: true }
+    const fn or_never(name: &'static str, min: u32, max: u32, proposed: u32) -> Self {
+        Self { name, min, max, never: true, proposed }
     }
 
     fn check(&self, value: u32) -> Result<(), SettingError> {
@@ -58,16 +60,16 @@ pub struct Everyday([u32; 10]);
 impl Everyday {
     /// Dans l'ordre des valeurs. La borne de l'annulation est `limits::REPLY_CANCEL_WINDOW_MAX_SECS`.
     pub const FIELDS: [Field; 10] = [
-        Field::new("auto_resolve_hours", limits::AUTO_RESOLVE_MIN_HOURS, limits::AUTO_DELAY_MAX_HOURS),
-        Field::new("reply_cancel_secs", 0, 30),
-        Field::new("sla_low_first_hours", 1, TARGET_MAX),
-        Field::new("sla_low_resolution_hours", 1, TARGET_MAX),
-        Field::new("sla_normal_first_hours", 1, TARGET_MAX),
-        Field::new("sla_normal_resolution_hours", 1, TARGET_MAX),
-        Field::new("sla_high_first_hours", 1, TARGET_MAX),
-        Field::new("sla_high_resolution_hours", 1, TARGET_MAX),
-        Field::new("sla_urgent_first_hours", 1, TARGET_MAX),
-        Field::new("sla_urgent_resolution_hours", 1, TARGET_MAX),
+        Field::new("auto_resolve_hours", limits::AUTO_RESOLVE_MIN_HOURS, limits::AUTO_DELAY_MAX_HOURS, 168),
+        Field::new("reply_cancel_secs", 0, 30, 10),
+        Field::new("sla_low_first_hours", 1, TARGET_MAX, 24),
+        Field::new("sla_low_resolution_hours", 1, TARGET_MAX, 72),
+        Field::new("sla_normal_first_hours", 1, TARGET_MAX, 24),
+        Field::new("sla_normal_resolution_hours", 1, TARGET_MAX, 72),
+        Field::new("sla_high_first_hours", 1, TARGET_MAX, 24),
+        Field::new("sla_high_resolution_hours", 1, TARGET_MAX, 72),
+        Field::new("sla_urgent_first_hours", 1, TARGET_MAX, 24),
+        Field::new("sla_urgent_resolution_hours", 1, TARGET_MAX, 72),
     ];
 
     pub fn from_values(values: [u32; 10]) -> Result<Self, SettingError> {
@@ -90,15 +92,15 @@ impl Everyday {
 }
 
 /// Ce qui ne revient pas : clôture automatique (heures après la résolution), copie brute des emails (jours après la
-/// réception), fichiers envoyés (jours après la clôture). 0 : jamais.
+/// réception), fichiers envoyés (jours après la clôture). 0 : jamais. Durées conseillées : SECURITY §7.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lasting([u32; 3]);
 
 impl Lasting {
     pub const FIELDS: [Field; 3] = [
-        Field::or_never("auto_close_hours", limits::AUTO_CLOSE_MIN_HOURS, limits::AUTO_DELAY_MAX_HOURS),
-        Field::or_never("raw_days", limits::RAW_RETENTION_MIN_DAYS, limits::RETENTION_MAX_DAYS),
-        Field::or_never("sent_file_days", limits::SENT_FILE_RETENTION_MIN_DAYS, limits::RETENTION_MAX_DAYS),
+        Field::or_never("auto_close_hours", limits::AUTO_CLOSE_MIN_HOURS, limits::AUTO_DELAY_MAX_HOURS, 720),
+        Field::or_never("raw_days", limits::RAW_RETENTION_MIN_DAYS, limits::RETENTION_MAX_DAYS, 90),
+        Field::or_never("sent_file_days", limits::SENT_FILE_RETENTION_MIN_DAYS, limits::RETENTION_MAX_DAYS, 365),
     ];
 
     pub fn from_values(values: [u32; 3]) -> Result<Self, SettingError> {
