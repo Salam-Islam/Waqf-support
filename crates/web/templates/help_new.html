@@ -46,7 +46,7 @@
 <input name="slug" data-kept data-field="kb-field-slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help" value="{{ draft.slug }}"></label>
 <p class="hint" id="slug-help">{{ tr.msg("kb-slug-help") }}</p>
 {% include "help_fields.html" %}
-{% include "help_buttons.html" %}
+{% let full = true %}{% include "help_buttons.html" %}
 </form>
 {% include "help_zone.html" %}
 </div>

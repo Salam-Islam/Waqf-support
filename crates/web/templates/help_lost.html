@@ -1,0 +1,5 @@
+<ul class="reply-others">
+{%- for l in lost %}
+<li>{{ tr.msg(l.why) }} <bdi>{{ l.label }}</bdi></li>
+{%- endfor %}
+</ul>

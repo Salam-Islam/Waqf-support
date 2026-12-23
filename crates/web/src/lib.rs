@@ -24,6 +24,7 @@ mod frame;
 mod help_article;
 mod help_center;
 mod help_preview;
+mod help_steps;
 mod history;
 mod i18n;
 mod inbox;
@@ -387,6 +388,10 @@ fn build(
             get(help_article::page)
                 .post(help_article::revise)
                 .layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/{id}/step/{step}",
+            post(help_steps::step).layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
         )
         .route(
             "/admin/tags",

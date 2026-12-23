@@ -6,10 +6,19 @@
 <header class="page-tete">
 {% include "help_head.html" %}
 </header>
+{%- if let Some(key) = said %}
+<p role="status" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
 {%- if a.archived %}
 <p>{{ tr.msg("kb-archived-note") }}</p>
 <div class="response-text" lang="{{ draft.lang }}" dir="{{ dir }}">{{ draft.body }}</div>
+<form class="response-form">
+{% include "help_revision.html" %}
+<div id="kb-message" role="status"></div>
+{% include "help_steps.html" %}
+</form>
 {%- else %}
+{%- let full = false %}
 <div class="face">
 <form class="response-form" method="post" action="/kb/{{ a.id }}" hx-post="/kb/{{ a.id }}" hx-sync="this:drop" hx-target="#kb-message" hx-swap="innerHTML">
 <input type="hidden" name="lang" value="{{ draft.lang }}">
@@ -18,6 +27,7 @@
 {#- Près du bouton, et toujours là : le lecteur d'écran l'annonce sans que le focus quitte sa place. #}
 <div id="kb-message" role="status"></div>
 {% include "help_buttons.html" %}
+{% include "help_steps.html" %}
 </form>
 <div>
 <div id="kb-other"></div>

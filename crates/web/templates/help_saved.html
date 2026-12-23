@@ -6,6 +6,7 @@
 {%- let oob = true %}
 {% include "help_head.html" %}
 {% include "help_revision.html" %}
+{% include "help_steps.html" %}
 {#- Un refus d'une autre nature laisse à l'écran le texte en vigueur d'un conflit pas encore tranché. #}
 {%- if error.is_none() || current.is_some() %}
 <div id="kb-other" hx-swap-oob="true">

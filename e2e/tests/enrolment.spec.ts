@@ -5519,7 +5519,7 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     await keyboard.press("Enter");
     const message = tab.locator("#kb-message");
     await expect(message).toHaveText(saved);
-    await expect(tab.locator('form .btn')).toBeFocused();
+    await expect(tab.locator('main form button:not([type])')).toBeFocused();
     await accessible("enregistré");
     expect(errors, language).toEqual([]);
 
@@ -5530,7 +5530,7 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     await other.keyboard.press("Tab");
     await other.keyboard.press("Enter");
     await expect(other.locator("#kb-message")).toContainText(conflict);
-    await expect(other.locator('form .btn')).toBeFocused();
+    await expect(other.locator('main form button:not([type])')).toBeFocused();
     await expect(other.locator('textarea[name="body"]')).toHaveValue(`${typed} (2)`);
     await expect(other.locator(".response-text")).toHaveText(`${typed} (1)`);
     await other.keyboard.press("Shift+Tab");
@@ -5539,11 +5539,11 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     await other.reload();
     const theirs = other.locator('textarea[name="body"]');
     await expect(theirs).toHaveValue(/\(3\)/);
-    await other.locator('form .btn').press("Enter");
+    await other.locator('main form button:not([type])').press("Enter");
     await expect(other.locator("#kb-message")).toContainText(conflict);
     // Un champ vide n'efface pas de l'écran le texte de l'autre, et le refus marque le champ.
     await theirs.fill(" ");
-    await other.locator('form .btn').press("Enter");
+    await other.locator('main form button:not([type])').press("Enter");
     await expect(theirs).toHaveAttribute("aria-invalid", "true");
     await expect(other.locator(".response-text")).toHaveText(`${typed} (1)`);
     await tab.reload();
@@ -5562,9 +5562,9 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     const before = await place();
     expect(before[0]).toBe(middle + 2);
     expect(before[1]).toBeGreaterThan(0);
-    await tab.locator('form .btn').click();
+    await tab.locator('main form button:not([type])').click();
     await expect(message).toHaveText(saved);
-    await expect(tab.locator('form .btn')).toBeFocused();
+    await expect(tab.locator('main form button:not([type])')).toBeFocused();
     expect(await place()).toEqual(before);
     await expect(preview.locator("h2")).toHaveCount(200);
     // Entrée dans le titre enregistre aussi : le focus et le curseur y restent.
@@ -5582,7 +5582,7 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     // Ce retour en arrière n'est pas enregistré : il est gardé dans l'onglet.
     await tab.reload();
     await expect(body).not.toHaveValue(/zz/);
-    await tab.locator('form .btn').press("Enter");
+    await tab.locator('main form button:not([type])').press("Enter");
     await expect(message).toHaveText(saved);
 
     await tab.setViewportSize({ width: 390, height: 800 });
@@ -5594,4 +5594,79 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     await context.close();
   }
   sql("DELETE FROM articles; DELETE FROM kb_collections");
+});
+
+test("ac_p4_t1f_review_and_publish_with_keyboard_e2e", async ({ browser }, info) => {
+  // P4-T1f2 : proposer, publier malgré un lien écarté, dépublier après confirmation, tout au clavier, en français puis en arabe.
+  sql(`INSERT INTO kb_collections (slug, titles, position) VALUES ('debuter', '{"fr": "Débuter", "ar": "البداية"}', 1)`);
+  for (const { language, title, draft, submitted, asks, published, unsaved, publicAsk, withdrawn } of [
+    { language: "fr", title: "Régler l’heure", draft: "Brouillon", submitted: "Proposé à la relecture", asks: "Lien refusé", published: "Publié", unsaved: "Enregistrez-le d'abord", publicAsk: "Le public ne verra plus", withdrawn: "Dépublié" },
+    { language: "ar", title: "ضبط الساعة", draft: "مسودة", submitted: "أُرسل للمراجعة", asks: "رابط مرفوض", published: "نُشر", unsaved: "احفظه أولًا", publicAsk: "لن يرى الجمهور", withdrawn: "أُلغي النشر" },
+  ]) {
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const accessible = async (step: string) => {
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${step} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    };
+    sql(`WITH n AS (SELECT uuidv7() AS id) INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+         SELECT n.id, c.id, n.id, '${language}', 'heure', '${title}', '[x](http://example.org)', (SELECT id FROM agents ORDER BY created_at LIMIT 1), now() FROM n, kb_collections c`);
+    await tab.goto("/kb");
+    await tab.getByRole("link", { name: title }).press("Enter");
+    await tab.waitForURL(/\/kb\/[0-9a-f-]{36}$/);
+    const state = tab.locator("#kb-head .mark-status");
+    const steps = tab.locator("#kb-steps");
+    const said = tab.locator('main > p[role="status"]');
+    const message = tab.locator("#kb-message");
+    await expect(state).toHaveText(draft);
+    await accessible("brouillon");
+
+    // Texte pas enregistré : refusé, la saisie et le focus restent.
+    const body = tab.locator('textarea[name="body"]');
+    await body.focus();
+    await tab.keyboard.press("Control+End");
+    await tab.keyboard.type(" z");
+    await steps.locator(".btn").press("Enter");
+    await expect(message).toContainText(unsaved);
+    await expect(body).toHaveValue("[x](http://example.org) z");
+    await expect(steps.locator(".btn")).toBeFocused();
+    expect(errors.splice(0), language).toEqual([expect.stringContaining("409")]);
+    await tab.locator("main form button:not([type])").press("Enter");
+    await expect(message).not.toContainText(unsaved);
+    await steps.locator(".btn").press("Enter");
+    await expect(said).toContainText(submitted);
+    await expect(said).toBeFocused();
+    await expect(tab.locator("main .btn")).toHaveCount(1);
+    await accessible("en relecture");
+
+    // Un lien écarté : la liste reçoit le focus, le bouton suit.
+    await steps.locator(".btn").press("Enter");
+    await expect(message).toContainText(asks);
+    await expect(message.locator("[role=group]")).toBeFocused();
+    await accessible("confirmation");
+    await tab.keyboard.press("Tab");
+    await tab.keyboard.press("Enter");
+    await expect(said).toContainText(published);
+    await expect(said).toBeFocused();
+
+    await steps.locator("summary").press("Enter");
+    await accessible("menu");
+    for (const width of [1440, 390]) {
+      await tab.setViewportSize({ width, height: 800 });
+      const box = await steps.locator(".menu-choix").boundingBox();
+      expect(box && box.x >= 0 && box.x + box.width <= width, `${language} ${width}`).toBe(true);
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language} ${width}`).toBe(true);
+    }
+    await steps.locator('button[hx-post$="/unpublish"]').press("Enter");
+    await expect(message).toContainText(publicAsk);
+    await tab.keyboard.press("Tab");
+    await tab.keyboard.press("Enter");
+    await expect(said).toContainText(withdrawn);
+    await expect(state).toHaveText(draft);
+    expect(errors, language).toEqual([]);
+    await context.close();
+  }
+  sql("SET session_replication_role = replica; DELETE FROM article_versions; DELETE FROM articles; DELETE FROM kb_collections");
 });

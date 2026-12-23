@@ -17,6 +17,7 @@ use store::articles::{self, Article, ArticlesError, Link, NewArticle, Place};
 use crate::admin_tags::field;
 use crate::conversation_page::{LANGUAGES, known_language};
 use crate::help_center::{Editor, Titled, collection_title, internal, note_key, state_key};
+use crate::help_steps::{Steps, offered};
 use crate::inbox::Nav;
 use crate::response_list::language_name;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
@@ -62,6 +63,8 @@ struct ArticlePage<'a> {
     nav: Nav,
     csrf_token: String,
     writer: String,
+    /// Le geste qui vient d'être fait, en clé de traduction.
+    said: Option<&'static str>,
     a: Opened,
     draft: Saved,
     dir: &'static str,
@@ -93,6 +96,7 @@ struct Opened {
     expected: u64,
     /// Enregistrer ramène l'article au brouillon.
     leaves_state: bool,
+    steps: Steps,
 }
 
 /// Titre et texte d'un article, et sa langue.
@@ -125,7 +129,7 @@ pub(crate) fn body_error(error: ArticleError) -> Refusal {
     invalid("kb-field-body", key)
 }
 
-fn text(title: &str, body: &str) -> Result<ArticleText, Refusal> {
+pub(crate) fn text(title: &str, body: &str) -> Result<ArticleText, Refusal> {
     let title = ArticleTitle::parse(title).map_err(|_| invalid("kb-field-title", "kb-error-title"))?;
     let body = ArticleBody::parse(body).map_err(body_error)?;
     Ok(ArticleText { title, body })
@@ -164,7 +168,7 @@ fn redirect(to: &str) -> Response {
 }
 
 /// La page rendue, avec le statut du refus s'il y en a un.
-fn with_status(mut res: Response, error: Option<Refusal>) -> Response {
+pub(crate) fn with_status(mut res: Response, error: Option<Refusal>) -> Response {
     if let Some((status, ..)) = error.filter(|_| res.status().is_success()) {
         *res.status_mut() = status;
     }
@@ -290,7 +294,7 @@ async fn open(state: &AppState, id: ArticleId) -> Result<(Article, Vec<article_s
     Ok((article, article_shelf::readable_collections(&mut conn).await?))
 }
 
-fn failed(error: &ArticlesError) -> Response {
+pub(crate) fn failed(error: &ArticlesError) -> Response {
     match error {
         ArticlesError::UnknownArticle => StatusCode::NOT_FOUND.into_response(),
         error => internal(error),
@@ -299,6 +303,7 @@ fn failed(error: &ArticlesError) -> Response {
 
 fn opened(
     tr: &i18n::Tr<'_>,
+    editor: &Editor,
     id: ArticleId,
     article: &Article,
     collections: &[article_shelf::Collection],
@@ -318,6 +323,7 @@ fn opened(
         archived: article.state == ArticleState::Archived,
         expected: expected.get(),
         leaves_state: !matches!(article.state, ArticleState::Draft { .. }),
+        steps: offered(article.state, editor.publish.is_some()),
     }
 }
 
@@ -336,15 +342,25 @@ pub(crate) async fn page(
     Path(id): Path<String>,
 ) -> Response {
     let Ok(id) = ArticleId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
-    let (article, collections) = match open(&state, id).await {
+    show(&state, &headers, &editor, id, None).await
+}
+
+pub(crate) async fn show(
+    state: &AppState,
+    headers: &HeaderMap,
+    editor: &Editor,
+    id: ArticleId,
+    said: Option<&'static str>,
+) -> Response {
+    let (article, collections) = match open(state, id).await {
         Ok(read) => read,
         Err(error) => return failed(&error),
     };
-    with_nav(&state, &headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
-        let a = opened(&tr, id, &article, &collections, article.revision);
+    with_nav(state, headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
+        let a = opened(&tr, editor, id, &article, &collections, article.revision);
         let draft = stored(&article);
         let dir = direction(&draft.lang);
-        render(&ArticlePage { nav, csrf_token, writer: editor.edit.agent().to_string(), a, draft, dir, tr })
+        render(&ArticlePage { nav, csrf_token, writer: editor.edit.agent().to_string(), said, a, draft, dir, tr })
     })
     .await
 }
@@ -353,6 +369,7 @@ pub(crate) async fn page(
 async fn answer(
     state: &AppState,
     headers: &HeaderMap,
+    editor: &Editor,
     id: ArticleId,
     expected: Version,
     error: Option<Refusal>,
@@ -365,10 +382,15 @@ async fn answer(
     // Conflit : le texte en vigueur est montré, un second enregistrement le remplace en connaissance de cause.
     let expected = if conflict || error.is_none() { article.revision } else { expected };
     let tr = state.i18n.negotiate(headers);
-    let a = opened(&tr, id, &article, &collections, expected);
+    let a = opened(&tr, editor, id, &article, &collections, expected);
     let current = conflict.then(|| stored(&article));
     let dir = direction(&a.lang);
     with_status(no_store(render(&SavedFragment { a, dir, error, current, tr })), error)
+}
+
+/// La révision lue, que porte chaque geste.
+pub(crate) fn expected_in(form: &[u8]) -> Option<Version> {
+    Version::new(field(form, "expected").parse().ok()?).ok()
 }
 
 pub(crate) async fn revise(
@@ -379,12 +401,10 @@ pub(crate) async fn revise(
     form: Bytes,
 ) -> Response {
     let Ok(id) = ArticleId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
-    let Some(expected) = field(&form, "expected").parse().ok().and_then(|n| Version::new(n).ok()) else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
+    let Some(expected) = expected_in(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     let text = match text(&field(&form, "title"), &field(&form, "body")) {
         Ok(text) => text,
-        Err(why) => return answer(&state, &headers, id, expected, Some(why)).await,
+        Err(why) => return answer(&state, &headers, &editor, id, expected, Some(why)).await,
     };
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ArticlesError::from)?;
@@ -397,9 +417,9 @@ pub(crate) async fn revise(
         articles::revise(&mut conn, &editor.edit, (id, expected), &text, source, state.clock.now()).await
     };
     match done.await {
-        Ok(_) => answer(&state, &headers, id, expected, None).await,
+        Ok(_) => answer(&state, &headers, &editor, id, expected, None).await,
         Err(error) => match refusal(Gesture::Write, &error) {
-            Some(why) => answer(&state, &headers, id, expected, Some(why)).await,
+            Some(why) => answer(&state, &headers, &editor, id, expected, Some(why)).await,
             None => failed(&error),
         },
     }

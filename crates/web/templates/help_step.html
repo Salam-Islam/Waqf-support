@@ -1,0 +1,14 @@
+{#- Dans `#kb-message` : un refus, ou la confirmation d'un geste. Pas d'`aria-describedby` sur ce bouton : `waqf-compose.js` lit celui du premier bouton du formulaire. #}
+{%- match outcome %}
+{%- when Err(why) %}
+<p class="form-error">{% include "help_refused.html" %}{% if why.2 == "kb-step-conflict" %} <a href="/kb/{{ id }}">{{ tr.msg("kb-step-reopen") }}</a>{% endif %}</p>
+{%- when Ok(ask) %}
+<div role="group" aria-labelledby="kb-ask" tabindex="-1" autofocus>
+<p id="kb-ask">{{ tr.msg(ask.warning) }}</p>
+{%- let lost = &ask.lost %}
+{%- if !lost.is_empty() %}
+{% include "help_lost.html" %}
+{%- endif %}
+<p><button type="button" class="btn-2" hx-post="/kb/{{ id }}/step/{{ ask.path }}" hx-vals='{"confirmed":"1"}' hx-target="#kb-message" hx-swap="innerHTML" hx-sync="closest form:drop">{{ tr.msg(ask.go) }}</button></p>
+</div>
+{%- endmatch %}

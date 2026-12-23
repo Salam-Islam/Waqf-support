@@ -691,10 +691,11 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 - **P4-T1e — Images** (sans écran), en deux lots :
   - **[x] P4-T1e1 — Base et rendu** (`domain::article_image`, `store::article_images`, migration 0107) : adresse unique `/media/{uuid}`, envoi en base borné, publication refusée si une image citée n'est pas prête, copie servie au public seulement si une version en ligne la cite, `<img>` avec texte de remplacement obligatoire, liens et images écartés signalés à l'auteur. Tests : `ac_p4_t1e_*`.
   - **[x] P4-T1e2 — Copie et purge** (`jobs::article_images`) : copie PNG par le service isolé `render` (ni EXIF ni contenu caché, redimensionnée), dans la tâche `copie_images` ; image que rien ne cite effacée 30 jours après son envoi, par `purge_pieces_jointes`. Tests : `ac_p4_t1e_*`.
-- **[~] P4-T1f — Éditeur** (écrans, FR et arabe, clavier), en quatre lots :
+- **[~] P4-T1f — Éditeur** (écrans, FR et arabe, clavier), en cinq lots :
   - **[x] P4-T1f1 — Liste et nouvel article** (`/kb`, `/kb/new`) : articles par collection avec l'état de chaque langue, nouvel article (et la première collection, D14). D13 et D14 ne sont plus « à venir ». Tests : `ac_p4_t1f_*`.
   - **[x] P4-T1f1b — Modifier et voir l'aperçu** (`/kb/{id}`, `/kb/preview`) : enregistrement depuis la révision lue (conflit dit, saisie gardée), aperçu du texte saisi ; un rendu refusé (`RenderError`) se dit.
-  - **[ ] P4-T1f2 — Relecture et publication** : proposer, renvoyer, publier, dépublier, archiver, restaurer ; métadonnées ; adresse ; gérer les collections (D14) ; dire les liens écartés du rendu.
+  - **[x] P4-T1f2 — Relecture et publication** (`/kb/{id}/step/{geste}`, `web::help_steps`) : proposer, renvoyer, publier, dépublier, archiver, restaurer, « toujours juste » ; chaque geste exige la révision lue et le texte affiché ; contrôle du rendu avant de publier, le même dans l'aperçu (liens et images écartés, image pas prête). Tests : `ac_p4_t1f_*`.
+  - **[ ] P4-T1f2b — Métadonnées et collections** : panneau des métadonnées, adresse et collection avant la première publication, page `/kb/collections` (D14).
   - **[ ] P4-T1f3 — Traduction face à l'original, et images**.
 - **[x] P4-T1g1 — Historique, cœur et lecture** (F-KB-2, sans écran) : différences par lignes (`domain::text_diff`, coût borné, zones identiques repliables) ; versions publiées d'un article, de la plus récente à la plus ancienne, 50 par page (`store::articles::versions`). Tests : `ac_p4_t1g_*`.
 - **[ ] P4-T1g2 — Historique, écran** : liste des versions et différences entre deux d'entre elles (FR et arabe, clavier) ; dit les lignes abîmées (`History::unreadable`).

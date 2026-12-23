@@ -1,6 +1,14 @@
 {#- Le rendu va dans `#kb-preview` ; ce qu'il faut en dire, dans `#kb-preview-status`, annoncé sans prendre le focus. #}
 {%- match preview %}
-{%- when Ok(html) %}{{ html }}
-<div id="kb-preview-status" hx-swap-oob="innerHTML"><p class="hint">{{ tr.msg("kb-preview-note") }}</p></div>
+{%- when Ok(checked) %}{{ checked.html }}
+<div id="kb-preview-status" hx-swap-oob="innerHTML"><p class="hint">{{ tr.msg("kb-preview-note") }}</p>
+{%- if checked.blocked %}
+<p class="form-error">{{ tr.msg("kb-step-image") }}</p>
+{%- endif %}
+{%- let lost = &checked.lost %}
+{%- if !lost.is_empty() %}
+<p>{{ tr.msg("kb-lost") }}</p>
+{% include "help_lost.html" %}
+{%- endif %}</div>
 {%- when Err(why) %}<div id="kb-preview-status" hx-swap-oob="innerHTML"><p class="form-error">{% include "help_refused.html" %}</p></div>
 {%- endmatch %}

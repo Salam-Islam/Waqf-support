@@ -96,7 +96,8 @@ pub(crate) fn state_key(state: ArticleState) -> &'static str {
     match state {
         ArticleState::Draft { live: None } => "kb-state-draft",
         ArticleState::Draft { live: Some(_) } => "kb-state-live-draft",
-        ArticleState::Review { .. } => "kb-state-review",
+        ArticleState::Review { live: None } => "kb-state-review",
+        ArticleState::Review { live: Some(_) } => "kb-state-live-review",
         ArticleState::Published { .. } => "kb-state-live",
         ArticleState::Archived => "kb-state-archived",
     }
