@@ -196,7 +196,8 @@ async fn ac_p1_t2_missing_junk_alert_forgets_disabled_mailbox() -> TestResult {
     missing.set(domain::MailboxId::parse("00000000-0000-7000-8000-000000000001")?, true);
     let connect = |_: &MailboxConfig, _| Ok(PanickingSource);
     let pause = CountedPause::new(usize::MAX);
-    ingest_all(&pool, Some(blobs), Some(&credentials), connect, &missing, pause).await;
+    let exit = ingest_all(&pool, Some(blobs), Some(&credentials), connect, &missing, pause).await;
+    assert_eq!(exit, Exit::Disabled);
     assert!(!missing.raised());
     Ok(())
 }
