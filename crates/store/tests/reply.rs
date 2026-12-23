@@ -7,7 +7,7 @@ use domain::inbox::InboxView;
 use domain::ports::SendFailure;
 use domain::reply::ReplyBody;
 use domain::role::Role;
-use domain::{AgentId, ConversationId, MessageId, Timestamp, Version};
+use domain::{AgentId, ConversationId, MessageId, Timestamp, Version, limits};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -1622,6 +1622,27 @@ async fn ac_p1_t9c_replies_wait_while_a_refused_password_is_retried() -> TestRes
         .execute(&pool)
         .await?;
     assert!(send::claim(&app, &cap, later).await?.is_some(), "mot de passe accepté");
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T6) : mot de passe refusé, les réponses de cette boîte qui attendent depuis 24 h sont réservées
+/// pour finir en échec ; ni plus tôt, ni celles d'une autre boîte, ni deux fois.
+#[tokio::test]
+async fn ac_p1_t9c_overdue_replies_claimed_once_for_their_mailbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, message) = queued_reply(&pool).await?;
+    let (app, cap) = (app_pool(&pool).await?, testkit::send_worker_capability());
+    let day = i64::try_from(limits::OUTBOX_HOLD_MAX.as_micros())?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+        .bind(T0)
+        .execute(&pool)
+        .await?;
+    let ours = "support@example.org";
+    assert!(send::claim_overdue(&app, &cap, ours, at_us(T0 + day - SECOND)?).await?.is_empty(), "avant 24 h");
+    assert!(send::claim_overdue(&app, &cap, "autre@example.org", at_us(T0 + day)?).await?.is_empty(), "autre boîte");
+    let claimed = send::claim_overdue(&app, &cap, ours, at_us(T0 + day)?).await?;
+    assert_eq!(claimed.iter().map(|c| c.message_id.clone()).collect::<Vec<_>>(), [message.to_string()]);
+    assert!(send::claim_overdue(&app, &cap, ours, at_us(T0 + day)?).await?.is_empty(), "déjà réservée");
     Ok(())
 }
 
