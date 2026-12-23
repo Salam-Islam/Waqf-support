@@ -889,3 +889,6 @@ pub const KB_COLLECTIONS_MAX: usize = 50;
 pub const ARTICLES_MAX: usize = 2_000;
 /// Versions publiées d'un article : une par semaine pendant près de 20 ans.
 pub const ARTICLE_VERSIONS_MAX: i32 = 1_000;
+/// Produits, ou plateformes, d'un article (P4-T1c) ; recopiée dans le CHECK de la migration 0099.
+pub const ARTICLE_CODES_MAX: usize = 10;
+pub const ARTICLE_CODE_MAX_BYTES: usize = 40;

@@ -2,6 +2,7 @@
 
 pub mod ack;
 pub mod article;
+pub mod article_info;
 pub mod attachment;
 pub mod audit;
 pub mod auth;
