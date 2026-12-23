@@ -139,6 +139,13 @@ async fn ac_p4_t1e_outage_condemns_no_image() -> R {
     assert_eq!(copy_batch(&pool, &dir, now()?, short, || false).await?, (1, true));
     service.join().map_err(|_| "service")?;
     assert_eq!(states(&pool).await?, [state("pending", None, 1), state("pending", None, 0)]);
+    // Base perdue en cours de lot : le passage s'arrête aussi.
+    let close = || {
+        drop(pool.close());
+        false
+    };
+    let lost = copy_batch(&pool, &dir, now()?, short, close).await;
+    assert!(matches!(&lost, Err(RenderJobError::Store(error)) if error.is_outage()), "{lost:?}");
     Ok(())
 }
 
