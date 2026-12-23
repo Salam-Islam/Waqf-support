@@ -852,6 +852,7 @@ reports-at-least = { $v }% على الأقل
 reports-at-most = { $v }% على الأكثر
 reports-unavailable = الأرقام غير متاحة: لم يُضبط الوصول إلى قاعدة البيانات للقراءة على هذا الخادم.
 reports-too-many = عدد الطلبات كبير جدًا لحساب هذه الفترة. اختر 4 أسابيع.
+reports-export-limited = عمليات تصدير كثيرة: حاول مرة أخرى خلال ساعة على الأكثر.
 help-name = مركز المساعدة
 help-languages = لغات هذه الصفحة
 help-breadcrumb = أنت هنا

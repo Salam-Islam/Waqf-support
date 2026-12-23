@@ -129,6 +129,8 @@ struct AppState {
     kb_previews: Arc<tokio::sync::Semaphore>,
     /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b) ; sans elle, ils disent qu'ils ne sont pas servis.
     reports: Option<PgPool>,
+    /// Exports CSV de ces chiffres, comptés par compte.
+    exports: Arc<rate_limit::RateLimiter<domain::AgentId>>,
     /// Centre d'aide public (P4-T2a) : réglage, limites par IP, rendus gardés.
     help: Arc<help_media::Help>,
 }
@@ -262,6 +264,7 @@ fn build(
         reports: options.reports,
         help: Arc::new(help_media::Help::new(options.help)),
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
+        exports: Arc::new(rate_limit::RateLimiter::report_export()),
     };
     Ok(Router::new()
         .route("/", get(index))
