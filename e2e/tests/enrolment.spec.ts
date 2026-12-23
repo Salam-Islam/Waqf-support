@@ -5062,7 +5062,7 @@ test("ac_p1_t8c_stopped_live_updates_are_said_e2e", async ({ browser }, info) =>
     let tries = 0;
     let down = true;
     await tab.route("**/events", (route) => {
-      tries += 1;
+      if (route.request().method() === "GET") tries += 1; // `HEAD` : la session est-elle finie ?
       return down ? route.fulfill({ status: 500, body: "" }) : route.continue();
     });
     await tab.goto(`/c/WS-${number}`);
@@ -5251,6 +5251,132 @@ test("ac_p1_t8c_lost_network_is_said_e2e", async ({ browser }, info) => {
   await tab.clock.runFor(60_000);
   await expect(message).toHaveText("");
   await context.close();
+});
+
+test("ac_p1_t11_gestures_in_a_row_keep_the_draft_e2e", async ({ browser }, info) => {
+  // Seconde relecture d'E17, AC-COLLAB-1 : un battement de présence entre la réponse d'une note et la relecture, ou deux
+  // gestes coup sur coup (relus ensemble, ou l'un après l'autre), ne font pas refuser l'envoi. Un changement de collègue
+  // glissé entre les deux gestes le fait toujours refuser.
+  test.setTimeout(90_000);
+  for (const [name, second, changed] of [
+    ["battement", "", false],
+    ["note puis annulation", "annulation", false],
+    ["note, collègue, annulation", "annulation", true],
+    ["deux notes", "note", false],
+    ["note, collègue, note", "note", true],
+  ] as const) {
+    const number = replyableConversation(`Gestes ${name}`);
+    const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+    await tab.route("**/events", (route) => route.abort());
+    await tab.goto(`/c/WS-${number}`);
+    const cancel = tab.locator("form[data-hide-after-ms] button");
+    if (second === "annulation") {
+      await tab.locator("#reply-body").fill("Première réponse");
+      await tab.locator("form.reply .gestes button").click();
+      await expect(cancel).toBeVisible();
+    }
+    await tab.locator("#reply-body").fill("Réponse préparée avant");
+    await tab.locator("#onglet-note").click();
+    // Un formulaire de note attend sa relecture avant d'en accepter une autre : deux notes sont relues l'une après
+    // l'autre. Dans les autres cas, les relectures attendent que tout soit fait.
+    let release = () => {};
+    const held = second === "note" ? Promise.resolve() : new Promise<void>((resolve) => (release = resolve));
+    const reread = (r: { method(): string; url(): string }) => r.method() === "GET" && new URL(r.url()).pathname === `/c/WS-${number}`;
+    await tab.route(`**/c/WS-${number}*`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const note = async (text: string) => {
+      const asked = tab.waitForRequest(reread);
+      await tab.locator("#note-body").fill(text);
+      await tab.locator(".note-form .note-bas button").click();
+      await asked;
+    };
+    const shown = (text: string) => expect(tab.locator("#main article", { hasText: text })).toHaveCount(1);
+    await note("Première note");
+    if (second === "note") await shown("Première note");
+    if (changed) sql(`UPDATE conversations SET version = version + 1 WHERE number = ${number}`);
+    if (second === "note") await note("Seconde note");
+    if (second === "annulation") {
+      const done = tab.waitForResponse((r) => r.url().endsWith("/cancel"));
+      await cancel.click();
+      expect((await done).status()).toBe(200);
+    }
+    if (second === "") {
+      const beat = tab.waitForResponse((r) => r.url().endsWith("/presence"));
+      await tab.locator("#presence").dispatchEvent("presencechange");
+      await beat;
+    }
+    await tab.waitForTimeout(150);
+    release();
+    await shown(second === "note" ? "Seconde note" : "Première note");
+    if (second === "annulation") await expect(cancel).toHaveCount(0);
+    await tab.waitForTimeout(150);
+    await tab.locator("#onglet-reponse").click();
+    const answer = tab.waitForResponse((r) => r.url().endsWith("/reply"));
+    await tab.locator("form.reply .gestes button").click();
+    expect((await answer).status(), name).toBe(changed ? 409 : 200);
+    await context.close();
+  }
+});
+
+test("ac_p1_t8c_wake_up_and_ended_session_are_not_an_outage_e2e", async ({ browser }, info) => {
+  // Seconde relecture d'E6 : au réveil d'une mise en veille, le flux a le temps de se rouvrir avant que la page parle.
+  // Session finie : la page le dit, sans promettre une reprise qui ne viendra pas.
+  for (const ended of [false, true]) {
+    const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+    await tab.clock.install();
+    let tries = 0;
+    await tab.route("**/events", (route) => {
+      tries += 1;
+      return route.fulfill({ status: ended ? 401 : 500, body: "" });
+    });
+    await tab.goto("/inbox");
+    await expect.poll(() => tries).toBe(1);
+    await tab.waitForTimeout(150);
+    const message = tab.locator("#request-error p");
+    if (!ended) {
+      await tab.clock.fastForward(3_600_000);
+      await tab.waitForTimeout(300);
+      await tab.clock.runFor(20_000);
+      await expect(message).toHaveText("");
+    }
+    await tab.clock.runFor(31_000);
+    await expect(message).toContainText(ended ? "Votre session est terminée" : "Mise à jour automatique interrompue");
+    await context.close();
+  }
+});
+
+test("ac_p1_t20_covered_page_closes_its_stream_e2e", async ({ browser }, info) => {
+  // Seconde relecture de W10 : la page cachée après une déconnexion n'écoute plus le serveur, que son flux soit ouvert
+  // ou en attente d'un nouvel essai.
+  for (const refused of [false, true]) {
+    const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+    await tab.clock.install();
+    await tab.addInitScript(() => {
+      const Native = window.EventSource;
+      const all: EventSource[] = [];
+      Object.assign(window, { streams: all });
+      window.EventSource = class extends Native {
+        constructor(url: string | URL) {
+          super(url);
+          all.push(this);
+        }
+      };
+    });
+    if (refused) await tab.route("**/events", (route) => route.fulfill({ status: 500, body: "" }));
+    const states = () => tab.evaluate(() => (window as unknown as { streams: EventSource[] }).streams.map((s) => s.readyState));
+    await tab.goto("/inbox");
+    await expect.poll(states).toEqual([refused ? 2 : 1]);
+    const second = await context.newPage();
+    await second.goto("/healthz");
+    await second.evaluate(() => new BroadcastChannel("waqf").postMessage("logout"));
+    await expect(tab.locator("h1")).toHaveText("Vous êtes déconnecté");
+    await tab.clock.runFor(60_000);
+    await tab.waitForTimeout(300);
+    expect(await states()).toEqual([2]);
+    await context.close();
+  }
 });
 
 test("ac_p1_t9c_cancel_without_answer_never_says_gone_e2e", async ({ browser }, info) => {

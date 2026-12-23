@@ -333,14 +333,17 @@
   // fois par panne, et jamais à la place d'un autre message (nouvel essai toutes les `LIVE_TOLD_AGAIN_MS`).
   const LIVE_TOLD_MS = 30000;
   const LIVE_TOLD_AGAIN_MS = 1000;
+  // Minuterie en retard de plus que cela : l'ordinateur était en veille, le flux a droit à un nouveau délai.
+  const LIVE_SLEPT_MS = 5000;
   const LIVE_BOTTOM_PX = 80;
   let liveTimer = 0;
   let liveLate = false;
   let liveRequest = false;
   let mainSwaps = 0;
   let draftBase = null;
-  // Versions autour du dernier geste accepté, dites par le serveur (`X-Waqf-Version`) : trouvée, puis laissée.
-  let around = [];
+  // Versions autour des derniers gestes acceptés, dites par le serveur (`X-Waqf-Version`) : trouvée, puis laissée. Un geste
+  // qui trouve la version laissée par le précédent prolonge la suite : tout ce qu'elle couvre vient de cet onglet.
+  let around = [NaN, NaN];
   const LIVE_KEPT_ZONES = ["reply-status", "triage-status", "note-status", "delivery-news", "cancel-expired"];
   const replyField = () => document.querySelector("form.reply textarea");
   const replyVersion = (root) => root?.querySelector('form.reply input[name="version"]');
@@ -380,7 +383,12 @@
     const ctx = event.detail?.ctx;
     const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest("form") : null;
     if (!form || (ctx.response?.status ?? 500) >= 300) return;
-    around = (ctx.response.headers?.get("X-Waqf-Version") ?? "").split(" ");
+    // Sans l'en-tête (battement de présence, autre formulaire) : rien n'est dit de la version.
+    const versions = ctx.response.headers?.get("X-Waqf-Version");
+    if (versions) {
+      const [found, left] = versions.split(" ").map(Number);
+      around = [found === around[1] ? around[0] : found, left];
+    }
     if (form.matches("form.reply")) draftBase = null;
   });
   document.addEventListener("input", (event) => {
@@ -392,18 +400,18 @@
     if (here && (event?.type !== "conv" || event.data === here.dataset.conversation)) liveRequest = true;
     liveSoon();
   };
-  // Relecture après un geste de l'agent : le brouillon ne prend la version relue que si le geste a trouvé la sienne et
-  // laissé celle-là. Sinon, un collègue a changé la demande entre-temps : le brouillon garde sa version, son envoi sera
+  // Relecture après un geste de l'agent : le brouillon ne prend la version relue que si ses gestes couvrent tout, de la
+  // sienne à celle-là. Sinon, un collègue a changé la demande entre-temps : le brouillon garde sa version, son envoi sera
   // refusé comme périmé (audit du 22 déc. 2026, E17).
   document.addEventListener("htmx:before:swap", (event) => {
     const ctx = event.detail?.ctx;
     if (!ctx || ctx.live || ctx.target?.id !== "main") return;
-    const [before, after] = around;
-    around = [];
+    const [first, last] = around;
     const next = replyVersion(event.detail.tasks?.find((task) => task.type === "main")?.fragment);
     const kept = replyVersion(document);
     if (!replyField()?.value.trim() || !kept || !next) return;
-    const own = kept.value === before && next.value === after;
+    const [from, to] = [Number(kept.value), Number(next.value)];
+    const own = first <= from && from <= to && to <= last;
     draftBase = own || next.value === kept.value ? null : kept.value;
   });
   document.addEventListener("htmx:before:swap", (event) => {
@@ -498,14 +506,24 @@
     let waiting = 0;
     const said = document.querySelector("#request-error p");
     let lost = 0;
-    const say = () => {
-      if (said?.textContent) lost = window.setTimeout(say, LIVE_TOLD_AGAIN_MS);
-      else tell("live");
+    let due = 0;
+    let source = null;
+    const sayIn = (ms) => {
+      due = Date.now() + ms;
+      lost = window.setTimeout(say, ms);
+    };
+    const say = async () => {
+      if (Date.now() - due > LIVE_SLEPT_MS) return sayIn(LIVE_TOLD_MS);
+      if (said?.textContent) return sayIn(LIVE_TOLD_AGAIN_MS);
+      // `EventSource` ne dit pas pourquoi il est refusé : session finie, il ne reprendra pas seul.
+      const outage = lost;
+      const ended = await fetch("/events", { method: "HEAD" }).then((r) => r.status === 401, () => false);
+      if (lost === outage && !said?.textContent) tell(ended ? "session" : "live");
     };
     const listen = () => {
       waiting = 0;
-      lost ||= window.setTimeout(say, LIVE_TOLD_MS);
-      const source = new EventSource("/events");
+      if (!lost) sayIn(LIVE_TOLD_MS);
+      source = new EventSource("/events");
       source.addEventListener("open", () => {
         if (opened) liveChanged(null);
         opened = true;
@@ -517,7 +535,7 @@
       source.addEventListener("conv", liveChanged);
       source.addEventListener("resync", () => liveChanged(null));
       source.addEventListener("error", () => {
-        lost ||= window.setTimeout(say, LIVE_TOLD_MS);
+        if (!lost) sayIn(LIVE_TOLD_MS);
         // Coupure simple : le navigateur rouvre seul. Refus (statut autre que 200) : le flux est fermé, on le rouvre.
         if (source.readyState !== EventSource.CLOSED) return;
         retries = Math.min(retries + 1, LIVE_BACKOFF_MAX);
@@ -525,6 +543,13 @@
       });
     };
     listen();
+    // Page cachée après une déconnexion (`waqf-compose.js`) : plus rien n'est écouté.
+    document.addEventListener("waqf:covered", () => {
+      source?.close();
+      window.clearTimeout(waiting);
+      window.clearTimeout(lost);
+      waiting = 0;
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState !== "visible") return;
       // De retour devant un flux refusé : nouvel essai tout de suite.

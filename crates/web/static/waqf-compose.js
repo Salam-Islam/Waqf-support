@@ -147,6 +147,7 @@
     store.set(keyOf("note"), document.getElementById("note-body")?.value ?? "");
     closed = true;
     stop?.abort("cancelled");
+    document.dispatchEvent(new Event("waqf:covered"));
     // Les raccourcis de la page n'ont plus rien à montrer.
     window.addEventListener("keydown", (event) => event.stopImmediatePropagation(), true);
     document.title = out.dataset.title ?? "";
