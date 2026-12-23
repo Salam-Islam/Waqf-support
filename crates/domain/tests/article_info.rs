@@ -9,7 +9,7 @@ type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 fn ac_p4_t1c_codes_sorted_without_double() -> R {
     let max = "a".repeat(limits::ARTICLE_CODE_MAX_BYTES);
     assert_eq!(Codes::parse(&["web", "app-mobile", "web", &max])?.as_slice(), [max.as_str(), "app-mobile", "web"]);
-    assert!(Codes::parse(&[])?.as_slice().is_empty());
+    assert_eq!(Codes::parse(&[])?, Codes::default());
     for wrong in ["", "Web", "a b", "é", &format!("{max}a")] {
         assert_eq!(Codes::parse(&["web", wrong]), Err(InfoError::Code), "{wrong:?}");
     }
