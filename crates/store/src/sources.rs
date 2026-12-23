@@ -4,8 +4,9 @@
 //!
 //! Chaque mot de la question est cherché n'importe où dans le titre et le texte de la dernière révision de chaque langue,
 //! dans la forme de `search_normalize`. Un mot compte trois fois plus dans le titre, et d'autant plus que peu de réponses
-//! le portent. Une réponse n'est une source que si elle porte `AI_SOURCE_WORDS_ENOUGH` mots de la question, ou
-//! `AI_SOURCE_MIN_SHARE_PERCENT` % d'elle en rareté (un mot inconnu compte comme le plus rare) : sinon, l'IA s'abstient.
+//! le portent. Une réponse n'est une source que si elle porte `AI_SOURCE_MIN_SHARE_PERCENT` % de la question
+//! en rareté (un mot inconnu compte comme le plus rare), ou `AI_SOURCE_WORDS_MIN_SHARE_PERCENT` % avec au moins
+//! `AI_SOURCE_WORDS_ENOUGH` mots en commun : sinon, l'IA s'abstient.
 //! Sans index ni colonne en plus : la bibliothèque est petite et `AI_SOURCES_SCANNED_MAX` borne la lecture.
 
 use domain::source::{QuestionWords, Source};
@@ -42,7 +43,7 @@ pub async fn find(conn: &mut PgConnection, words: &QuestionWords, lang: Locale) 
            FROM unnest($1::text[]) AS w(word) LEFT JOIN hit USING (word) GROUP BY w.word)
          SELECT live.id::text FROM hit JOIN rarity USING (word) JOIN live ON live.id = hit.id
          GROUP BY live.id, live.official, live.verified_at
-         HAVING count(*) >= $4 OR sum(rarity.value) >= $5 * (SELECT sum(value) FROM rarity)
+         HAVING sum(rarity.value) >= CASE WHEN count(*) >= $4 THEN $6 ELSE $5 END * (SELECT sum(value) FROM rarity)
          ORDER BY sum(hit.weight * rarity.value) DESC, live.official DESC, live.verified_at DESC, live.id
          LIMIT $3",
     )
@@ -51,6 +52,7 @@ pub async fn find(conn: &mut PgConnection, words: &QuestionWords, lang: Locale) 
     .bind(i64::try_from(limits::AI_SOURCES_MAX).unwrap_or(i64::MAX))
     .bind(i64::from(limits::AI_SOURCE_WORDS_ENOUGH))
     .bind(f64::from(limits::AI_SOURCE_MIN_SHARE_PERCENT) / 100.0)
+    .bind(f64::from(limits::AI_SOURCE_WORDS_MIN_SHARE_PERCENT) / 100.0)
     .fetch_all(&mut *tx)
     .await?;
     let sources = responses::current_common(&mut tx, &ids, lang).await?;

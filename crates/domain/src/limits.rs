@@ -678,8 +678,10 @@ pub const AI_SOURCES_SCANNED_MAX: usize = 500;
 /// IA : part de la question (en rareté des mots) qu'une réponse doit contenir pour être une source, en pour cent ; en
 /// dessous, l'IA s'abstient.
 pub const AI_SOURCE_MIN_SHARE_PERCENT: u32 = 30;
-/// IA : nombre de mots distincts en commun qui suffit quelle que soit cette part (question longue).
+/// IA : mots distincts en commun à partir desquels une part plus petite suffit (question longue).
 pub const AI_SOURCE_WORDS_ENOUGH: u32 = 3;
+/// IA : cette part plus petite, en pour cent : trois mots banals dans une longue question ne font pas une source.
+pub const AI_SOURCE_WORDS_MIN_SHARE_PERCENT: u32 = 15;
 /// IA : mots utiles d'une question cherchés dans les sources, au plus, dans leur ordre d'arrivée.
 pub const AI_QUESTION_WORDS_MAX: usize = 24;
 /// IA : longueur minimale d'un mot cherché, en caractères (plus court, il est dans presque tous les textes).

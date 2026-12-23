@@ -218,4 +218,5 @@ fn ac_p6_t2_context_limits_match_doc() {
     assert_eq!((limits::AI_QUESTION_WORDS_MAX, limits::AI_QUESTION_WORD_MIN_CHARS), (24, 3));
     assert_eq!((limits::AI_QUESTION_MAX_BYTES, limits::AI_QUESTION_UNSURE_TAIL_CHARS), (2_000, 200));
     assert_eq!((limits::AI_SOURCE_MIN_SHARE_PERCENT, limits::AI_SOURCE_WORDS_ENOUGH), (30, 3));
+    assert_eq!(limits::AI_SOURCE_WORDS_MIN_SHARE_PERCENT, 15);
 }

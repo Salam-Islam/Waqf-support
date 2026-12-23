@@ -246,7 +246,7 @@ async fn ac_p6_t2_sources_plan_on_full_library() -> R {
     Ok(())
 }
 
-/// Seuil de pertinence : 30 % de la question en rareté des mots, ou trois mots en commun.
+/// Seuil de pertinence : 30 % de la question en rareté des mots, ou 15 % avec trois mots en commun.
 #[tokio::test]
 async fn ac_p6_t2_weak_match_is_no_source() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -261,6 +261,9 @@ async fn ac_p6_t2_weak_match_is_no_source() -> R {
         [id],
         "trois mots"
     );
+    let others = "alpha bravo delta golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra";
+    assert_eq!(library.ids(&format!("rouge vert bleu {others}")).await?, [id], "trois mots sur dix-neuf");
+    assert!(library.ids(&format!("rouge vert bleu {others} tango uniform")).await?.is_empty(), "trois sur vingt et un");
     Ok(())
 }
 
@@ -413,7 +416,7 @@ const GOLDEN: [(&str, &str, usize); 30] = [
 ];
 
 /// Questions sans réponse dans `LIBRARY` : hors sujet, horaire de prière, avis religieux.
-const OFF_TOPIC: [(&str, &str); 12] = [
+const OFF_TOPIC: [(&str, &str); 15] = [
     ("Quelle est la recette du couscous ?", "fr"),
     ("Quel temps fera-t-il demain à Marseille ?", "fr"),
     ("Where can I buy cheap car tyres?", "en"),
@@ -426,6 +429,23 @@ const OFF_TOPIC: [(&str, &str); 12] = [
     ("Puis-je prier assis si je suis malade ?", "fr"),
     ("Is it permissible to combine two prayers when travelling?", "en"),
     ("هل يجوز الجمع بين الصلاتين في السفر؟", "ar"),
+    // Longues, avec des mots banals de la bibliothèque : trois mots en commun ne suffisent pas.
+    (
+        "Bonjour, notre mosquée utilise votre application depuis deux ans et tout le monde est content. Un frère nous \
+         demande si écouter de la musique est haram, et si jouer du piano à la maison casse les ablutions. Merci de \
+         votre réponse détaillée avec les preuves.",
+        "fr",
+    ),
+    (
+        "Bonjour, je serai de passage à Lyon ce vendredi avec deux amis. Nous cherchons où faire la prière, quel imam \
+         prêche, où garer la voiture, un espace pour les femmes, un ascenseur, et un restaurant ouvert après minuit.",
+        "fr",
+    ),
+    (
+        "Hello, our mosque uses the app and the screen every day. My uncle wants to know whether selling life insurance \
+         is permissible, what scholars say about mortgages, interest, stocks and crypto trading.",
+        "en",
+    ),
 ];
 
 /// Mini jeu doré (PLAN P6-T2) : la bonne réponse est dans les cinq premières pour au moins 27 des 30 questions (Hit@5
