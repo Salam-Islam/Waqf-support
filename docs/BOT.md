@@ -381,19 +381,20 @@ décrivent le cas d'un seul parcours ; ils seront réécrits sur le graphe avec 
 - **Déclencheur** : conjonction de critères en liste fermée : canal (bouton du site, application), préfixes de chemin pris dans la liste des
   sites autorisés (10 au plus), langues. De la page visitée, seul le début lisible compte (« /ar/ » pour un titre arabe encodé) ; elle est
   déclarée par le visiteur : elle choisit un parcours, jamais un contrôle d'accès. Ni cookie, ni identifiant, ni historique du visiteur. Le serveur choisit le parcours (fonction pure
-  unique, aussi utilisée par l'outil « Qui voit quoi ? ») ; un parcours arrêté ou absent donne la même réponse publique : le formulaire.
+  unique, aussi utilisée par l'outil « Qui voit quoi ? ») ; un parcours arrêté est passé : le suivant qui
+  correspond prend sa place, puis le parcours par défaut, puis le formulaire (AC-BOT-11).
 
 ### Règles du graphe (s'ajoutent à la §4)
 
 | Règle | Bien formé | Prêt | Conseil |
 |---|---|---|---|
 | Boucles | Aucune, sous-parcours dépliés | | |
-| Profondeur (blocs du Début à une fin) | 12 au plus | | Au-delà de 6 écrans |
+| Profondeur (blocs du Début à une fin) | 12 au plus | | Au-delà de 6 blocs |
 | Blocs | 150 par parcours, 600 dans le bot | | Au-delà de 80 par parcours |
 | Parcours et sous-parcours | 20 au plus | Un parcours par défaut | Parcours masqué par un plus prioritaire |
 | Liens | Un par sortie au plus, même parcours | Chaque sortie reliée ; chaque bloc atteint (par une sortie que le sous-parcours rend vraiment) | |
 | Fin | | Toute marche en avant finit sur Réponse, Équipe ou fin de sous-parcours | |
-| Sous-parcours | Un niveau d'appel | Existant et prêt | Appelé une seule fois ; sortie qu'aucune fin atteinte ne rend |
+| Sous-parcours | Un niveau d'appel | Existant et prêt | Appelé par un seul parcours ; sortie qu'aucune fin atteinte ne rend |
 
 Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 

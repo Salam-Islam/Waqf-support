@@ -168,8 +168,8 @@ pub fn step(graph: &Graph, root: FlowId, screen: Screen, tap: Tap) -> Option<Arr
     }
 }
 
-/// Suit les blocs traversés depuis `from` (atteint par une sortie de `at`) jusqu'à un écran. Borné : sans boucle, un
-/// parcours et un sous-parcours ne se traversent qu'une fois chacun.
+/// Suit les blocs traversés depuis `from` (atteint par une sortie de `at`) jusqu'à un écran. Borné : sans
+/// boucle, la profondeur dépliée est limitée, même si deux « Aller à » traversent le même sous-parcours l'un après l'autre.
 fn walk(graph: &Graph, at: At, from: Option<BlockId>) -> Arrival {
     let mut here = at;
     let mut next = from;
