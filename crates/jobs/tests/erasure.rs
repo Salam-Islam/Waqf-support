@@ -752,6 +752,7 @@ async fn ac_p2_t8b_failed_followups_alert_once() -> TestResult {
     sqlx::raw_sql("DROP TRIGGER test_refuse ON contacts").execute(&pool).await?;
     let done = pass(&pool, &blobs, &signed(&dir)?, now()?).await?;
     assert_eq!((done.followed, done.failed), (2, 0));
-    assert_eq!(capture.messages("fiches liées à un effacé en échec, nouvel essai au prochain passage").len(), 1);
+    let again = capture.messages("fiches liées à un effacé en échec, nouvel essai au prochain passage");
+    assert!(again.is_empty(), "alerte sans échec : {again:?}");
     Ok(())
 }
