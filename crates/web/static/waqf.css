@@ -329,7 +329,10 @@ bdi { overflow-wrap: anywhere; }
   .rail-lien { min-block-size: 48px; min-inline-size: 60px; padding-inline: var(--u1); }
   .rail > .lattice, .screen:not(.demande, .ouverte) #volet-fold, .sans-volet { display: none; }
   .rail-clavier { display: flex; }
-  .rail-menu, .rail .profile-choices { inset-block: calc(100% + var(--u1)) auto; inset-inline: auto 0; }
+  /* Les menus s'ouvrent sous toute la navigation : elle peut tenir sur trois lignes, leur bouton être n'importe où. Des lignes de 44 px, pour le doigt. */
+  :is(.rail > *, .rail .reglages, .rail .profile-menu) { position: static; }
+  .rail-menu, .rail .profile-choices { inset-block: calc(100% + var(--u1)) auto; inset-inline: var(--u2); }
+  .rail-menu a { min-block-size: 44px; }
   .plie .rail :is(.rail-pages, .rail-pied) { display: none; }
   .liste { flex: 1; inline-size: auto; border: 0; }
   .screen:not(.demande, .ouverte, .seule) .volet { min-block-size: 100dvh; }
