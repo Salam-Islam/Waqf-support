@@ -11,8 +11,8 @@
 -- 1. Fiches liées, de la plus petite à la plus grande : `shadow` vrai si la fiche n'a que des adresses de la personne, et
 --    aucune vérifiée. Adresses de la personne : vérifiées, non vérifiée, et celles qu'annoncent ses messages (un
 --    expéditeur illisible, sans « @ », ne relie personne). Une adresse qu'elle n'a pas prouvée et qui est celle d'une
---    autre fiche (`contact_emails`) ne relie personne non plus : effacer l'une ne touche ni ne bloque l'autre. `search_path` sans `public` : l'égalité `citext` est nommée,
---    sinon elle distinguerait la casse et n'aurait pas d'index.
+--    autre fiche (`contact_emails`) ne relie personne non plus : effacer l'une ne touche ni ne bloque l'autre.
+--    `search_path` sans `public` : l'égalité `citext` est nommée, sinon elle distinguerait la casse et n'aurait pas d'index.
 CREATE INDEX messages_author_contact_idx ON public.messages (author_contact_id) WHERE author_contact_id IS NOT NULL;
 CREATE FUNCTION public.linked_contacts(p_contact uuid) RETURNS TABLE (id uuid, shadow boolean) LANGUAGE sql STABLE
   SET search_path = pg_catalog, pg_temp AS $$
