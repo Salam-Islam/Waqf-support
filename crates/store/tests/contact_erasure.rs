@@ -328,6 +328,34 @@ async fn ac_p2_t8b_erasure_refused_while_busy() -> TestResult {
     Ok(())
 }
 
+/// P1-T9b3 : une copie en attente de dépôt dans « Envoyés » ne retient pas l'effacement et ne partira plus, même si son
+/// travailleur a disparu ; un dépôt en cours fait attendre l'effacement. La copie d'un autre contact reste.
+#[tokio::test]
+async fn ac_p1_t9b3_erasure_cancels_a_waiting_copy() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::raw_sql(
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id) VALUES
+           ('sent_copy', 'sent_copy:f1', '{}', '0190a8f0-0000-7000-8000-0000000002f1'),
+           ('sent_copy', 'sent_copy:f4', '{}', '0190a8f0-0000-7000-8000-0000000002f4')",
+    )
+    .execute(&pool)
+    .await?;
+    let lease = |offset: i64| {
+        sqlx::query("UPDATE outbox SET attempts = 1, lease_until = 'epoch'::timestamptz + $1 * interval '1 second' WHERE kind = 'sent_copy'")
+            .bind(NOW + offset)
+            .execute(&pool)
+    };
+    lease(1).await?;
+    assert!(matches!(erase(&pool, NADIA).await?, Err(ErasureError::Busy)), "dépôt en cours");
+    lease(0).await?;
+    assert_eq!(erase(&pool, NADIA).await??, Erased::Now);
+    let lines = "SELECT concat_ws('|', idempotency_key, cancelled_at IS NOT NULL, sent_at IS NOT NULL) FROM outbox
+                 WHERE kind = 'sent_copy' ORDER BY 1";
+    assert_eq!(texts(&pool, lines).await?, ["sent_copy:f1|t|f", "sent_copy:f4|f|f"]);
+    Ok(())
+}
+
 /// Les droits ouverts à l'application ne valent que pour un contact effacé : Karim ne se vide pas.
 #[tokio::test]
 async fn ac_p2_t8b_app_rw_cannot_blank_a_contact_in_service() -> TestResult {

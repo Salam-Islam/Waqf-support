@@ -236,3 +236,14 @@ fn ac_p1_t16_ack_limits_match_spec() {
     assert_eq!(limits::ACK_MAX_AGE, std::time::Duration::from_hours(24));
     assert_eq!(limits::ACK_CLOCK_SKEW, std::time::Duration::from_hours(1));
 }
+
+/// P1-T9b3 (EMAIL §4.4) : copie dans « Envoyés ». Un dépôt finit avant la fin de son bail, et un passage entier reste loin
+/// des 60 min de silence qui font passer la tâche pour bloquée.
+#[test]
+fn ac_p1_t9b3_sent_copy_limits_match_doc() {
+    assert_eq!(limits::SENT_COPY_DELAY, std::time::Duration::from_secs(60));
+    assert_eq!(limits::SENT_COPY_MAX_AGE, std::time::Duration::from_hours(72));
+    assert_eq!(limits::SENT_COPY_BATCH_MAX, 10);
+    assert!(limits::SENT_COPY_SESSION_MAX.as_secs() + 60 <= limits::OUTBOX_LEASE_SECS);
+    assert!(limits::SENT_COPY_SESSION_MAX * limits::SENT_COPY_BATCH_MAX < std::time::Duration::from_mins(60));
+}

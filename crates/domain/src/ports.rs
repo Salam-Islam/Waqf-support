@@ -203,6 +203,25 @@ pub trait SentLookup {
     fn has_message_id(&mut self, id: &SentMessageId) -> impl Future<Output = Result<bool, SourceError>> + Send;
 }
 
+/// Ce qu'a donné un dépôt dans « Envoyés ».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deposited {
+    Added,
+    /// La copie y était déjà (le serveur la dépose lui-même, ou un essai précédent dont l'accord s'est perdu) : rien d'ajouté.
+    AlreadyThere,
+}
+
+/// Dépôt de la copie d'une réponse envoyée dans « Envoyés » (F-MAIL-OUT-6, EMAIL §4.4), marquée lue. Le `Message-ID` est
+/// cherché d'abord : refaire un dépôt ne fait jamais de doublon. `FolderMissing` : ni dossier réglé ou connu du serveur,
+/// ni dossier annoncé `\Sent`.
+pub trait SentDeposit {
+    fn deposit_sent(
+        &mut self,
+        id: &SentMessageId,
+        raw: &[u8],
+    ) -> impl Future<Output = Result<Deposited, SourceError>> + Send;
+}
+
 /// Liste d'un dossier de la boîte pour le rapprochement (P2-T10b, EMAIL §4.7) : les emails arrivés depuis le jour UTC de
 /// `since` (recherche `SINCE`), avec leur `Message-ID`. Lecture seule (`EXAMINE`) : rien n'est marqué ni déplacé. Plus de
 /// `RECONCILE_MAX_UIDS` emails : `SourceError::TooMany`, rien n'est rendu.

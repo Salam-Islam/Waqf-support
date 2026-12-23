@@ -13,10 +13,11 @@ use std::time::{Duration, Instant};
 
 use async_imap::error::Error as ImapError;
 use async_imap::imap_proto::{MailboxDatum, Response, Status};
+use async_imap::types::NameAttribute;
 use async_imap::{Client, Session};
 use domain::limits;
 use domain::mailbox::{FetchBatch, Fetched, ImapUid, MailCursor, MailFolder, SentMessageId, SourceError, UidValidity};
-use domain::ports::{InboundMailSource, MailboxListing, SentLookup};
+use domain::ports::{Deposited, InboundMailSource, MailboxListing, SentDeposit, SentLookup};
 use domain::timestamp::Timestamp;
 use futures_util::TryStreamExt;
 use rustls::ClientConfig;
@@ -41,7 +42,8 @@ pub struct ImapSettings {
     pub user: String,
     /// Dossier des indésirables ; `None` : le dossier `Junk` est introuvable.
     pub junk_folder: Option<String>,
-    /// Dossier « Envoyés » ; `None` : le contrôle du résultat inconnu est impossible (EMAIL §4.4).
+    /// Dossier « Envoyés » ; `None` : le contrôle du résultat inconnu est impossible, et la copie d'une réponse va dans le
+    /// dossier que le serveur annonce `\Sent` (EMAIL §4.4).
     pub sent_folder: Option<String>,
 }
 
@@ -305,6 +307,48 @@ impl ImapIdleSource {
         Ok(found)
     }
 
+    /// Dépôt dans « Envoyés », seulement si le `Message-ID` n'y est pas. Les drapeaux sont `\Seen` seul. Un refus du dépôt
+    /// lui-même (boîte pleine, email trop gros pour ce serveur) est `Protocol` : le dossier, lui, vient de s'ouvrir.
+    async fn deposit_sent_now(&mut self, id: &SentMessageId, raw: &[u8]) -> Result<Deposited, SourceError> {
+        if raw.len() > limits::MAX_RAW_EMAIL_BYTES {
+            return Err(SourceError::Protocol);
+        }
+        let mut session = self.session().await?;
+        let folder = match &self.settings.sent_folder {
+            Some(folder) => folder.clone(),
+            None => Self::special_sent(&mut session).await?,
+        };
+        session.get_mut().reset();
+        bounded(session.examine(&folder)).await?;
+        let query = format!("HEADER Message-ID \"{}\"", id.as_str());
+        if !Self::search(&mut session, &query).await?.is_empty() {
+            self.session = Some(session);
+            return Ok(Deposited::AlreadyThere);
+        }
+        session.get_mut().reset();
+        let limit = Duration::from_secs(limits::smtp_session_secs(raw.len()));
+        match timeout(limit, session.append(&folder, Some("(\\Seen)"), None, raw)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(ImapError::Io(_) | ImapError::ConnectionLost)) | Err(_) => return Err(SourceError::Unavailable),
+            Ok(Err(_)) => return Err(SourceError::Protocol),
+        }
+        self.session = Some(session);
+        Ok(Deposited::Added)
+    }
+
+    /// Le dossier que le serveur annonce `\Sent` (SPECIAL-USE, RFC 6154), quel que soit son nom ou sa langue.
+    async fn special_sent(session: &mut ImapSession) -> Result<String, SourceError> {
+        session.get_mut().reset();
+        let names = bounded(session.list(Some(""), Some("*"))).await?;
+        let names = bounded(names.try_collect::<Vec<_>>()).await?;
+        // async-imap rend une liste vide quand la connexion est coupée ; une boîte a toujours au moins `INBOX`.
+        if names.is_empty() {
+            return Err(SourceError::Unavailable);
+        }
+        let sent = names.iter().find(|name| name.attributes().contains(&NameAttribute::Sent));
+        sent.map(|name| name.name().to_owned()).ok_or(SourceError::FolderMissing)
+    }
+
     /// Les UID que trouve cette recherche. `uid_search` d'async-imap lit un `NO` ou un `BAD` final comme une liste vide
     /// (audit du 22 déc. 2026, E8) : la réponse finale est donc lue ici, et seul un `OK` permet de dire « rien ».
     async fn search(session: &mut ImapSession, query: &str) -> Result<BTreeSet<u32>, SourceError> {
@@ -469,5 +513,15 @@ impl MailboxListing for ImapIdleSource {
 impl SentLookup for ImapIdleSource {
     fn has_message_id(&mut self, id: &SentMessageId) -> impl Future<Output = Result<bool, SourceError>> + Send {
         self.has_message_id_now(id)
+    }
+}
+
+impl SentDeposit for ImapIdleSource {
+    fn deposit_sent(
+        &mut self,
+        id: &SentMessageId,
+        raw: &[u8],
+    ) -> impl Future<Output = Result<Deposited, SourceError>> + Send {
+        self.deposit_sent_now(id, raw)
     }
 }
