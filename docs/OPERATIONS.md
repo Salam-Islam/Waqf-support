@@ -137,7 +137,11 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
 
 - **Allumer l'auto-clôture** (`auto_close = true`, P2-T4b) : éteinte par défaut, car une demande fermée ne se rouvre jamais (un nouveau message ouvre une autre demande, liée). L'auto-résolution à 168 h tourne toujours, elle (réversible : un message du contact rouvre). Au premier passage après l'allumage, **toutes** les demandes résolues depuis plus de 720 h sont fermées d'un coup. Avant d'allumer, les compter sur le serveur (en lecture seule) :
   `SELECT count(*) FROM conversations WHERE status = 'resolved' AND status_since <= now() - interval '720 hours';`
-  puis allumer, relancer `app`, et lire la ligne « passage » de `echeances` (`items` = demandes résolues ou fermées). Éteindre : `auto_close = false` et relancer (les demandes déjà fermées le restent).
+  puis allumer, relancer `app`, et lire la ligne « passage » de `echeances` (`items` = demandes résolues ou fermées). Éteindre : `auto_close = false` et relancer, **sauf si le propriétaire a enregistré ces durées dans l'application** : elles l'emportent, les y remettre à « jamais » (les demandes déjà fermées le restent).
+- **Arrêter en urgence clôtures et suppressions** réglées dans l'application (propriétaire injoignable ou sans clé, durées illisibles) : `psql`, rôle `migrator` (`./waqf-compose exec postgres psql -h /run/waqf-pg -U migrator -d waqf`), puis
+  `UPDATE service_settings SET auto_close_hours = 0, raw_days = 0, sent_file_days = 0, lasting_version = lasting_version + 1;`
+  Pris en compte à la page ou au lot suivant, sans redémarrer ; les fichiers déjà marqués finissent d'être supprimés (pour tout figer, arrêter `app` d'abord).
+  Ne pas remettre ces colonnes à NULL. Si c'est le quotidien qui est illisible, y écrire de même dix valeurs valides et `everyday_version + 1`. Ce changement ne passe pas par le journal d'audit : le noter.
 - **Allumer l'accusé de réception automatique** (`auto_ack = true`, P1-T16a) : éteint par défaut, car il écrit à de vraies personnes. Vérifier d'abord :
   `send_replies = true` (sinon `app` refuse de démarrer) et, pour chaque boîte, `authserv_id` réglé (sinon elle n'envoie aucun accusé : l'expéditeur ne
   peut pas être vérifié). Mettre `auto_ack = true` dans `config.local.toml`, recréer `app`, puis écrire à la boîte depuis une adresse extérieure à
@@ -163,7 +167,9 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   `resolution_hours` (de 1 à 8 760, la première au plus égale à la seconde ; une priorité absente garde 24 h et 72 h). Une valeur hors bornes,
   une clé inconnue ou une table incomplète empêche `app` de démarrer (message qui nomme le réglage). Raccourcir `auto_resolve_hours` ou
   `auto_close_hours` agit au passage suivant sur **toutes** les demandes déjà au-delà du nouveau délai : les compter d'abord comme ci-dessus. Un
-  objectif SLA changé vaut tout de suite pour toutes les demandes ouvertes (calcul à la lecture). Ces clés sont refusées par une image plus
+  objectif SLA changé vaut tout de suite pour toutes les demandes ouvertes (calcul à la lecture). **Un groupe enregistré depuis l'application
+  l'emporte sur ces clés** (table `service_settings`, P2-T8a) : elles ne sont plus que des valeurs de départ. Deux groupes : le quotidien (résolution
+  automatique, délai d'annulation, objectifs SLA) et le durable (clôture automatique, durées de conservation). Relu par les tâches à chaque passage, sans redémarrer. Ces clés sont refusées par une image plus
   ancienne : les ajouter après la livraison réussie, jamais avant (retour arrière).
 - **Activer l'email canari** (`canary = true`, P2-T17) : une fois l'envoi d'une boîte vérifié (étapes ci-dessous). Chaque boîte activée s'envoie alors un email par heure, de la boîte à la boîte, avec les mêmes réglages `smtp_host`/`smtp_port` et le même secret `mailbox-…` que les réponses.
   1. Passer `canary = true`, relancer. Dans l'heure, le journal ne doit porter aucune ligne « sonde du canari non envoyée ».
@@ -307,22 +313,24 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   « autres » (sinon démarrage refusé). Il contient des données personnelles. Durée de conservation : **sans limite par défaut** (décision du
   propriétaire du 8 déc. 2026, réglage : « Durées de conservation », ci-dessous ; SECURITY §7 prévoit 90 jours). Un brut purgé garde sa ligne dans `inbound_emails`, marquée dans
   `inbound_purges`, pour qu'une relecture de la boîte ne le ressuscite jamais. Côté boîte IMAP, les emails relevés y restent : leur rétention est P2-T16.
-- **Durées de conservation** (P2-T8b4, migration 0095) : éteintes tant que la table `[retention]` n'est pas dans `config.local.toml`. **Une suppression ne se défait
+- **Durées de conservation** (P2-T8b4, migration 0095) : éteintes tant que la table `[retention]` n'est pas dans `config.local.toml` et qu'aucune durée n'est enregistrée
+  dans l'application (`service_settings`, P2-T8a, qui l'emporte alors sur cette table). **Une suppression ne se défait
   pas** : toujours passer par l'essai. Deux durées, chacune absente = jamais supprimé : `raw_days` (copie brute des emails, jours depuis la réception,
   de 45 à 3 650) et `sent_file_days` (contenu des fichiers envoyés avec nos réponses, jours depuis la **clôture** de la demande, de 90 à 3 650).
   Une durée hors bornes, une table vide, une faute de frappe ou la table sans `blob_dir` empêche `app` de démarrer.
   1. **Essai** : ajouter à la fin du fichier `[retention]`, `mode = "count"`, `raw_days = 90`, `sent_file_days = 365`, puis recréer `app`. Dans la minute, puis
-     chaque jour, le journal dit « rétention à l'essai » avec `raws`, `raw_bytes`, `sent_files`, `sent_bytes` : ce qui serait supprimé. Rien ne l'est.
+     chaque heure, le journal dit « rétention à l'essai » avec `raws`, `raw_bytes`, `sent_files`, `sent_bytes` : ce qui serait supprimé. Rien ne l'est.
      **Avant `delete`, savoir ce qu'on perd** : le brut est la **seule copie** des pièces jointes refusées (type interdit), hors limites (taille, nombre)
      ou dont l'enregistrement a échoué. Elles ne sont nulle part ailleurs, et leur email compte comme traité : passé `raw_days`, elles sont perdues.
   2. **Allumer** : vérifier que ces nombres sont attendus et que la sauvegarde du jour est faite, puis `mode = "delete"` et recréer `app`. Les éléments partent par
-     lots de 40 de chaque sorte par minute (57 600 par jour), puis un passage par jour. Ligne « passage » de `retention` : `items` = éléments marqués ; les fichiers
+     lots de 40 de chaque sorte par minute (57 600 par jour), puis un passage par heure. Ligne « passage » de `retention` : `items` = éléments marqués ; les fichiers
      sont supprimés dans les minutes qui suivent par la tâche `effacement`.
-  3. **Arrêter** : retirer la table (ou remettre `mode = "count"`) et recréer `app`. Ce qui est déjà marqué finit d'être supprimé ; le reste est gardé.
+  3. **Arrêter** : retirer la table (ou remettre `mode = "count"`) et recréer `app` ; si les durées viennent de l'application, les y remettre à « jamais ». Ce qui est déjà marqué finit d'être supprimé ; le reste est gardé.
   Restent toujours : le brut d'un email refusé, en échec, pas encore traité ou remis en file (il se rejoue depuis lui), les fichiers d'une demande pas fermée ou d'une réponse au
   résultat d'envoi inconnu, et tout contenu qui sert encore ailleurs. **Sans auto-clôture (`auto_close`), une demande résolue n'est jamais fermée : ses fichiers
   restent.** Les pièces jointes **reçues** ont leur propre règle, inchangée et toujours active : 90 jours après la réception. Une image plus ancienne refuse cette
-  table : l'ajouter après une livraison réussie, et la retirer avant un retour arrière. Rejouer l'essai après tout raccourcissement d'une durée.
+  table : l'ajouter après une livraison réussie, et la retirer avant un retour arrière. Une image d'avant la migration 0110 ignore les durées de l'application et reprend celles du fichier :
+  avant ce retour arrière, retirer aussi `auto_close` et `[retention]` du fichier si le propriétaire a enregistré les siennes. Rejouer l'essai après tout raccourcissement d'une durée.
 - **Exporter les données d'un contact** (droit d'accès, P2-T8b3) : pas encore d'écran, une commande sur le serveur.
   1. **Vérifier d'abord que la demande vient bien de la personne** (réponse depuis son adresse connue) : l'export contient toute sa correspondance.
   2. Préparer un dossier fermé à tous les autres (0700 exigé), à l'utilisateur de l'image : `install -d -m 700 -o 65532 -g 65532 /srv/waqf/exports`.

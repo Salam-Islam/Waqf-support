@@ -21,6 +21,10 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 fn app(pool: &PgPool) -> R<Router> {
+    app_with(pool, domain::sla::SlaPolicy::default())
+}
+
+fn app_with(pool: &PgPool, sla: domain::sla::SlaPolicy) -> R<Router> {
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -30,7 +34,7 @@ fn app(pool: &PgPool) -> R<Router> {
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
-        sla: domain::sla::SlaPolicy::default(),
+        sla,
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     Ok(web::router(settings, pool.clone(), clock)?)
@@ -363,6 +367,22 @@ async fn ac_p2_t4_sla_views_list_count_and_mark() -> R<()> {
     assert_eq!(open.matches("class=\"mark mark-late\"").count(), 1, "une seule ligne en retard");
     assert_eq!(open.matches("class=\"mark mark-soon\"").count(), 1, "une seule ligne bientôt en retard");
     assert!(open.contains("</svg>En retard</span>") && open.contains("</svg>Bientôt en retard</span>"), "{open}");
+    Ok(())
+}
+
+/// P2-T8a : tant que personne n'a enregistré de réglage, les objectifs de `waqf.toml` valent sur les écrans.
+#[tokio::test]
+async fn ac_p2_t8a_configured_targets_until_first_save() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let long = domain::sla::SlaTargets::from_hours(100, 200)?;
+    let app = app_with(&pool, domain::sla::SlaPolicy::default().with(domain::conversation::Priority::Normal, long))?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    opened_hours_ago(&pool, "sujet-trente-heures", 30).await?;
+    let (_, late) = get(&app, "/inbox?view=late", &cookie).await?;
+    assert_eq!(shown_count(&late, "late")?, None, "objectif de 100 h : {late}");
+    opened_hours_ago(&pool, "sujet-cent-dix-heures", 110).await?;
+    let (_, late) = get(&app, "/inbox?view=late", &cookie).await?;
+    assert_eq!(shown_count(&late, "late")?.as_deref(), Some("1"));
     Ok(())
 }
 

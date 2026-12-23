@@ -172,7 +172,7 @@ impl Fixture {
     /// Une semaine après l'envoi et l'avis, le passage des échéances ; rend le statut de la demande.
     async fn status_a_week_later(&self) -> TestResult<String> {
         let repo = store::conversation::PgRepo::new(self.app.clone());
-        let (close, delays) = (jobs::timers::AutoClose::On, domain::sla::AutoDelays::default());
+        let (close, delays) = (domain::sla::AutoClose::On, domain::sla::AutoDelays::default());
         jobs::timers::auto_status_pass(&repo, at(170 * HOUR)?, 100, close, delays).await?;
         Ok(self.request().await?.0)
     }
