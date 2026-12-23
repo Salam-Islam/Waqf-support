@@ -913,7 +913,7 @@ erDiagram
 ```
 
 **Centre d'aide** (P4-T1b) : une page par langue avec sa copie de travail ; versions publiées en ajout seul ; une traduction pointe son
-original et la version de l'original qu'elle traduit. Aucun écran encore.
+original et la version de l'original qu'elle traduit. Une version garde le lien vers ses images (P4-T1e). Aucun écran encore.
 
 ```mermaid
 erDiagram
@@ -923,6 +923,9 @@ erDiagram
   article_versions |o--o{ articles : "visible, ou traduite"
   agents ||--o{ articles : "dernier auteur"
   agents ||--o{ article_versions : "auteur, relecteur"
+  agents ||--o{ article_images : "envoie"
+  article_versions ||--o{ article_version_images : "cite"
+  article_images ||--o{ article_version_images : "citée par"
 
   kb_collections {
     uuid id PK
@@ -950,6 +953,18 @@ erDiagram
     integer source_version
     uuid author_id FK
     uuid reviewed_by FK
+  }
+  article_images {
+    uuid id PK
+    article_image_state state
+    bytea source
+    bytea png
+    uuid author_id FK
+  }
+  article_version_images {
+    uuid article_id PK
+    integer number PK
+    uuid image_id PK
   }
 ```
 
@@ -1031,7 +1046,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, et leur rendu, `kb::article_html`, sans écran, image ni page publique), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leurs images, `store::article_images`, et leur rendu, `kb::article_html`, sans écran ni page publique ; les images attendent encore leur copie, P4-T1e2), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
 antivirus (`clamd`), stockage objet,
 rebond de notre réponse relié à sa demande (P2-T4c2), annonce « SLA proche » (P2-T12), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 

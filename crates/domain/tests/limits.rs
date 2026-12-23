@@ -239,14 +239,6 @@ fn ac_p6_t2_context_limits_match_doc() {
     assert_eq!(limits::AI_SOURCE_WORDS_MIN_SHARE_PERCENT, 15);
 }
 
-/// P1-T16a (EMAIL §4.2) : accusés de réception, borne globale et âge.
-#[test]
-fn ac_p1_t16_ack_limits_match_spec() {
-    assert_eq!(limits::ACK_MAX_PER_HOUR, 60);
-    assert_eq!(limits::ACK_MAX_AGE, std::time::Duration::from_hours(24));
-    assert_eq!(limits::ACK_CLOCK_SKEW, std::time::Duration::from_hours(1));
-}
-
 /// P1-T9b3 (EMAIL §4.4) : copie dans « Envoyés ». Un dépôt finit avant la fin de son bail, et un passage entier reste loin
 /// des 60 min de silence qui font passer la tâche pour bloquée.
 #[test]
@@ -256,6 +248,24 @@ fn ac_p1_t9b_sent_copy_limits_match_doc() {
     assert_eq!(limits::SENT_COPY_BATCH_MAX, 10);
     assert!(limits::SENT_COPY_SESSION_MAX.as_secs() + 60 <= limits::OUTBOX_LEASE_SECS);
     assert!(limits::SENT_COPY_SESSION_MAX * limits::SENT_COPY_BATCH_MAX < std::time::Duration::from_mins(60));
+}
+
+/// P1-T16a (EMAIL §4.2) : accusés de réception, borne globale et âge.
+#[test]
+fn ac_p1_t16_ack_limits_match_spec() {
+    assert_eq!(limits::ACK_MAX_PER_HOUR, 60);
+    assert_eq!(limits::ACK_MAX_AGE, std::time::Duration::from_hours(24));
+    assert_eq!(limits::ACK_CLOCK_SKEW, std::time::Duration::from_hours(1));
+}
+
+/// P4-T1e : images du centre d'aide.
+#[test]
+fn ac_p4_t1e_image_limits_match_brief() {
+    const MIB: usize = 1024 * 1024;
+    assert_eq!((limits::ARTICLE_IMAGE_MAX_BYTES, limits::ARTICLE_IMAGE_COPY_MAX_BYTES), (10 * MIB, 8 * MIB));
+    assert_eq!((limits::ARTICLE_IMAGES_MAX, limits::ARTICLE_IMAGES_STORED_MAX), (20, 1_000));
+    assert_eq!(limits::ARTICLE_IMAGES_STORED_MAX_BYTES, 2_147_483_648);
+    assert_eq!(limits::ARTICLE_DROPPED_MAX, 50);
 }
 
 /// P4-T1g : historique d'un article.

@@ -83,6 +83,20 @@ impl ArticleId {
     }
 }
 
+/// Image du centre d'aide (table `article_images`, P4-T1e) ; son adresse : `domain::article_image`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ArticleImageId(u128);
+
+impl ArticleImageId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+
 /// Collection du centre d'aide (table `kb_collections`, P4-T1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CollectionId(u128);
