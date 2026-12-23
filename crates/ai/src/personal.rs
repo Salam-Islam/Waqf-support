@@ -139,16 +139,16 @@ impl Reader<'_> {
 
     /// Dernier mot de `phrase` si elle commence au mot `at`, avec au plus quatre signes et une fin de ligne entre deux.
     fn phrase<'p>(&self, at: usize, phrase: impl Iterator<Item = &'p str>) -> Option<usize> {
-        let mut next = at;
+        let mut last = None;
         for part in phrase {
-            let gap = if next == at { &[] } else { self.between(next - 1) };
+            let (next, gap) = last.map_or((at, &[][..]), |word| (word + 1, self.between(word)));
             let same = self.words.get(next).is_some_and(|w| w.norm == part);
             if !same || gap.len() > 4 || gap.iter().filter(|c| **c == '\n').count() > 1 {
                 return None;
             }
-            next += 1;
+            last = Some(next);
         }
-        next.checked_sub(1).filter(|_| next > at)
+        last
     }
 
     fn cue(&self, at: usize, cues: &[&str]) -> Option<usize> {
@@ -263,9 +263,11 @@ impl Reader<'_> {
         const SECRET_REACH: usize = 40;
         let cue = self.words.get(self.cue(at, SECRET_CUES)?)?.end;
         let stop = |c: char| matches!(c, '\n' | '\0' | '.' | '!' | '?' | ',' | ';');
+        // `17:30` est une heure, pas une annonce.
+        let digit = |i: usize| sign(self.text, i).is_numeric();
         let mark = (cue..cue + SECRET_REACH)
             .take_while(|&i| !stop(sign(self.text, i)))
-            .find(|&i| matches!(sign(self.text, i), ':' | '=') && !sign(self.text, i - 1).is_numeric());
+            .find(|&i| matches!(sign(self.text, i), ':' | '=') && !(digit(i - 1) && digit(i + 1)));
         let mut start = self.value_start(mark.map_or(cue, |i| i + 1))?;
         let link = self.words.iter().find(|w| w.start == start && w.is(SECRET_LINKS));
         if let Some(link) = link.filter(|_| mark.is_none()) {
@@ -337,6 +339,10 @@ mod tests {
             ("HELENE EL\nAMRANI", "[NOM_1]"),
             ("ici helene, pour l'écran d'Amrani", "ici [NOM_1], pour l'écran d'[NOM_2]"),
             ("Hélènette et el", "Hélènette et el"),
+            // Quatre signes au plus entre deux mots d'un même nom.
+            ("Hélène    El Amrani", "[NOM_1]"),
+            ("Hélène     El Amrani", "[NOM_1]     El [NOM_2]"),
+            ("Hélène\n\nEl Amrani", "[NOM_1]\n\nEl [NOM_2]"),
             ("أنا احمد وأحمد وعلي", "أنا [NOM_1] [NOM_2] [NOM_3]"),
             ("au 12, rue des lilas - Lyon ou à Lyon", "au [ADR_1] ou à Lyon"),
         ];
@@ -364,6 +370,7 @@ mod tests {
             ("Nom : Benali\nPrénom : Ahmed", "Nom : [NOM_1]\nPrénom : [NOM_2]"),
             ("السلام عليكم اسمي أحمد العلوي وعندي مشكلة", "السلام عليكم اسمي [NOM_1] وعندي مشكلة"),
             ("اسمي أحمد بن علي", "اسمي [NOM_1]"),
+            ("اسمي أحمد ok merci", "اسمي [NOM_1] ok merci"),
             ("Je m'appelle A B C D E", "Je m'appelle [NOM_1] E"),
             // Sans nom annoncé, rien n'est touché.
             ("le nom de la mosquée est faux", "le nom de la mosquée est faux"),
@@ -383,6 +390,19 @@ mod tests {
             ("4 rue de l'église.", "[ADR_1]."),
             ("I live at 221 Baker Street, London", "I live at [ADR_1], London"),
             ("العنوان 12 شارع الحرية الجديد", "العنوان 12 [ADR_1]"),
+            ("شارع الحرية الجديد القديم", "[ADR_1] القديم"),
+            ("12 bd, Bonjour", "[ADR_1], Bonjour"),
+            ("12 rue Hugo. Bonjour", "[ADR_1]. Bonjour"),
+            ("3 rue de la de la paix bleue", "[ADR_1] paix bleue"),
+            ("12 rue A B C D E F", "[ADR_1] F"),
+            // Le code postal et la ville, seulement tout près et ensemble.
+            ("12 rue Hugo\n\n69007 Lyon", "[ADR_1]\n\n69007 Lyon"),
+            ("12 rue Hugo ---- 69007 Lyon", "[ADR_1] ---- 69007 Lyon"),
+            ("12 rue Hugo, 75 Paris", "[ADR_1], 75 Paris"),
+            ("12 rue Hugo, 75011, Paris", "[ADR_1], 75011, Paris"),
+            ("12 rue Hugo, 75011 bonjour", "[ADR_1], 75011 bonjour"),
+            ("I live at 221 Big Old Red Baker Street", "I live at 221 Big Old Red Baker Street"),
+            ("I live at 221 Baker, Street", "I live at 221 Baker, Street"),
             // Un nombre et un mot courants ne font pas une adresse.
             ("3 écrans dans la rue", "3 écrans dans la rue"),
             ("version 12, rue calme", "version 12, rue calme"),
@@ -400,6 +420,8 @@ mod tests {
             ("Mot de passe : soleil", "Mot de passe : [SECRET_1]"),
             ("Mot de passe du compte :\n« soleil »", "Mot de passe du compte :\n« [SECRET_1] »"),
             ("password=abc", "password=[SECRET_1]"),
+            ("mdp 2: soleil", "mdp 2: [SECRET_1]"),
+            ("mdp:4821", "mdp:[SECRET_1]"),
             ("code PIN 4821, merci", "code PIN [SECRET_1], merci"),
             ("كلمة السر هي 4821", "كلمة السر هي [SECRET_1]"),
             ("mot de passe (ab#cd)", "mot de passe ([SECRET_1])"),
@@ -410,6 +432,10 @@ mod tests {
             ("mot de passe oublié. Écran : noir", "mot de passe oublié. Écran : noir"),
             ("mot de passe :\n\nBonjour", "mot de passe :\n\nBonjour"),
             ("code erreur 4821", "code erreur 4821"),
+            (
+                "mot de passe que je tape depuis ce matin sur mon écran : noir",
+                "mot de passe que je tape depuis ce matin sur mon écran : noir",
+            ),
         ];
         check(&[], &cases)
     }

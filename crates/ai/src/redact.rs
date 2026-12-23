@@ -172,7 +172,7 @@ pub(crate) fn sign(text: &[char], i: usize) -> char {
 }
 
 /// Fin du petit trou qui commence en `i`, et s'il passe à la ligne (une fois au plus : un email replié coupe un numéro,
-/// une ligne vide le termine). `None` : pas de trou, ou trop long.
+/// une ligne vide le termine). `None` : trop long.
 fn gap_end(text: &[char], i: usize) -> Option<(usize, bool)> {
     let (mut j, mut signs, mut wrapped) = (i, 0, false);
     while number_gap(sign(text, j)) {
@@ -187,7 +187,7 @@ fn gap_end(text: &[char], i: usize) -> Option<(usize, bool)> {
         }
         j += 1;
     }
-    (j > i).then_some((j, wrapped))
+    Some((j, wrapped))
 }
 
 /// Chiffres du numéro qui commence en `i`, sans passer à la ligne.
@@ -280,12 +280,11 @@ fn take(spans: &mut Vec<Span>, taken: &mut [bool], s: usize, e: usize, kind: Kin
 /// Prend ce qui reste libre de la zone `s..e`, morceau par morceau : rien n'échappe quand deux zones se recouvrent.
 fn take_free(spans: &mut Vec<Span>, taken: &mut [bool], text: &[char], (s, e, kind): Span) {
     let mut at = s;
-    while at < e {
-        let free = (at..e).take_while(|&i| taken.get(i) == Some(&false)).count();
-        if (at..at + free).any(|i| !sign(text, i).is_whitespace()) {
-            take(spans, taken, at, at + free, kind);
+    while let Some(from) = (at..e).find(|&i| taken.get(i) == Some(&false)) {
+        at = (from..e).find(|&i| taken.get(i) != Some(&false)).unwrap_or(e);
+        if (from..at).any(|i| !sign(text, i).is_whitespace()) {
+            take(spans, taken, from, at, kind);
         }
-        at += free + 1;
     }
 }
 
@@ -528,21 +527,33 @@ mod tests {
             // Deux numéros sur deux lignes restent deux numéros ; une liste numérotée n'est pas avalée.
             ("0612345678\n0712345678", "[TEL_1]\n[TEL_2]"),
             ("0612345678\n2. écran noir", "[TEL_1]\n2. écran noir"),
+            ("06 12 34 56\n78 90", "[TEL_1]"),
+            ("123\r\r\r\r4567", "123\r\r\r\r4567"),
             // Une ligne vide sépare toujours.
             ("12345\n\n67890", "12345\n\n67890"),
             ("06:12:34:56:78", "[TEL_1]"),
             ("+33 6:12:34:56:78", "[TEL_1]"),
+            ("12:34:56:78", "[TEL_1]"),
             ("de 17:30:00 à 18:45, 1:20:30", "de 17:30:00 à 18:45, 1:20:30"),
             ("IBAN gb82 west 1234 5698 7654 32 merci", "IBAN [NUM_1] merci"),
             ("gb82west12345698765432", "[NUM_1]"),
             // Un modèle d'écran suivi de mots n'est pas un IBAN : les mots restent lisibles.
             ("TV55 NE MARCHE PAS 0612345678", "TV55 NE MARCHE PAS [TEL_1]"),
             ("tv55 ne marche pas 0612345678", "tv55 ne marche pas [TEL_1]"),
+            ("GB82 WEST ABCD 1234567", "GB82 WEST ABCD [TEL_1]"),
+            ("tv55 abcé 1234567", "tv55 abcé [TEL_1]"),
             ("voir exemple.xn--p1ai/reset?token=abc", "voir [URL_1]"),
             // La suite d'une adresse web coupée par la fin de ligne, jamais le mot ordinaire ou l'heure qui suit.
             (&format!("{long}\nabcd4567efgh\nMerci"), "[URL_1]\n[URL_2]\nMerci"),
             (&format!("> {long}\r\n> abc&lang=fr"), "> [URL_1]\r\n> [URL_2]"),
             (&format!("{long}\nMerci beaucoup"), "[URL_1]\nMerci beaucoup"),
+            // Ni après un autre mot, ni après une adresse finie par un point.
+            ("bonjour\nabcd4567efgh", "bonjour\nabcd4567efgh"),
+            (&format!("{long}.\nabcd4567efgh"), "[URL_1].\nabcd4567efgh"),
+            (&format!("{long}\nCordialement"), "[URL_1]\nCordialement"),
+            (&format!("{long}\nabcdefghijklmnopqrst"), "[URL_1]\n[URL_2]"),
+            (&format!("{long}\nabcdefghijklmnopqrs"), "[URL_1]\nabcdefghijklmnopqrs"),
+            (&format!("{long}\nintergouvernementalités"), "[URL_1]\nintergouvernementalités"),
             (&format!("{long}\n17h30 pour isha"), "[URL_1]\n17h30 pour isha"),
             (&format!("{long} abcd4567efgh"), "[URL_1] abcd4567efgh"),
             (&format!("{long}\n\nabcd4567efgh"), "[URL_1]\n\nabcd4567efgh"),
