@@ -209,6 +209,9 @@ fn ac_p4_t1d_depth_and_size_bounded() -> TestResult {
     for mark in ["* ", "- ", "+ ", "> ", ">", "1. ", "12) ", "-\t", "> - 3. "] {
         assert_eq!(html(&format!("a\n\n  {}", mark.repeat(33)), "fr")?, Err(RenderError::TooDeep), "{mark}");
     }
+    // Seul le comptage refuse ici : dans un bloc de code, le lecteur n'ouvre rien.
+    assert!(html(&format!("```\n{}\n```", "1. ".repeat(32)), "fr")?.is_ok());
+    assert_eq!(html(&format!("```\n{}\n```", "1. ".repeat(33)), "fr")?, Err(RenderError::TooDeep));
     for text in ["-".repeat(99), "*".repeat(99), "1.".repeat(99), "1 ".repeat(99), format!("a {}", "> ".repeat(99))] {
         assert!(fr(&text).is_ok(), "{text}");
     }
