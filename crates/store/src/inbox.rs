@@ -407,7 +407,7 @@ pub async fn conversation(
     let mut messages: Vec<MessageRow> = sqlx::query_as(
         "SELECT m.id::text AS id, to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at,
                 (extract(epoch FROM m.created_at) * 1000000)::bigint AS at_us, m.kind::text AS kind,
-                m.body_text AS body, coalesce(a.display_name, ct.display_name) AS author_name, m.author_agent_id::text AS author_agent_id,
+                m.body_text AS body, coalesce(a.display_name, ct.display_name, card.display_name) AS author_name, m.author_agent_id::text AS author_agent_id,
                 e.from_address::text AS from_address, coalesce(e.sender_mismatch, false) AS sender_mismatch,
                 coalesce(e.attached_unverified, false) AS attached_unverified, coalesce(e.suspicion, '{}') AS suspicion, coalesce(e.from_junk, false) AS from_junk,
                 m.body_new_text AS new_text, m.body_html_clean IS NOT NULL AS has_html,
@@ -426,6 +426,7 @@ pub async fn conversation(
          FROM messages m
          LEFT JOIN agents a ON a.id = m.author_agent_id
          LEFT JOIN contacts ct ON ct.id = m.author_contact_id
+         LEFT JOIN contacts card ON card.id = ct.merged_into
          LEFT JOIN email_meta e ON e.message_id_pk = m.id
          WHERE m.conversation_id = $1::uuid
            AND ($3::uuid IS NULL OR (m.created_at, m.id) < (SELECT b.created_at, b.id FROM messages b

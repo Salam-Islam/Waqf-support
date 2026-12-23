@@ -79,7 +79,9 @@ pub async fn find(conn: &mut PgConnection, query: &Query, since: Option<Timestam
                 (SELECT count(*) FROM messages m WHERE m.conversation_id = c.id
                    AND (m.kind = 'inbound' OR (m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent')))) AS messages,
                 (SELECT left(CASE WHEN m.body_new_text ~ '[^[:space:]]' THEN m.body_new_text ELSE m.body_text END, $4)
-                 FROM messages m WHERE m.conversation_id = c.id AND m.kind = 'inbound' AND m.author_contact_id = c.contact_id
+                 FROM messages m WHERE m.conversation_id = c.id AND m.kind = 'inbound'
+                   AND EXISTS (SELECT 1 FROM contacts k WHERE k.id = m.author_contact_id
+                                 AND (k.id = c.contact_id OR k.merged_into = c.contact_id))
                  ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview,
                 array(SELECT t.tag_id::text FROM conversation_tags t WHERE t.conversation_id = c.id
                       ORDER BY t.tag_id LIMIT $5) AS tags, c.version

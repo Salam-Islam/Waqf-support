@@ -110,17 +110,29 @@ async fn ac_p3_t3_open_link_changes_nothing() -> TestResult {
                             (2, 'public_reply', 'agent', 'Réponse en file', NULL, 'queued'),
                             (3, 'public_reply', 'agent', 'Réponse annulée', NULL, 'cancelled'),
                             (4, 'internal_note', 'agent', 'Note', NULL, 'none'),
-                            (5, 'inbound', 'autre', 'Email d''un collègue', NULL, 'none')) x (n, kind, who, body, new, delivery)",
+                            (5, 'inbound', 'autre', 'Email d''un collègue', NULL, 'none'),
+                            (6, 'inbound', 'autre', 'Ma réponse par email', 'Ma réponse', 'none'),
+                            (7, 'inbound', 'autre', 'Usurpé', NULL, 'none')) x (n, kind, who, body, new, delivery)",
     )
     .bind(&id)
     .bind(NOW)
+    .execute(&admin)
+    .await?;
+    sqlx::query(
+        "INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, category, auth_results, attached_unverified)
+         SELECT id, sha256(id::text::bytea), sha256(('r' || id::text)::bytea), CASE WHEN body_text LIKE 'Email%' THEN 'karim@example.net' ELSE 'nadia@example.net' END,
+                'human', '{}', body_text = 'Usurpé' FROM messages WHERE body_text IN ('Email d''un collègue', 'Ma réponse par email', 'Usurpé')",
+    )
     .execute(&admin)
     .await?;
     let before = text(&admin, STATE).await?;
     for _ in 0..2 {
         let tracked = read(&pool, &token(1), now()?).await?;
         assert_eq!(tracked.as_ref().map(|t| t.confirmed), Some(false));
-        assert_eq!(shown(tracked)?, [(false, "Bonjour 1".to_owned()), (true, "Réponse partie".to_owned())]);
+        assert_eq!(
+            shown(tracked)?,
+            [(false, "Bonjour 1".to_owned()), (true, "Réponse partie".to_owned()), (false, "Ma réponse".to_owned())]
+        );
     }
     assert_eq!(text(&admin, STATE).await?, before);
     Ok(())
@@ -207,6 +219,9 @@ async fn ac_p3_t3_confirm_links_provisional_contact() -> TestResult {
         .ok_or("absente")?
         .head;
     assert_eq!((head.contact_email.as_deref(), head.contact_email_confirmed), (Some(TYPED), true));
+    let shown = inbox::conversation(&mut conn, ConversationNumber::new(u64::try_from(number)?)?, None).await?;
+    let author = shown.and_then(|c| c.messages.into_iter().next()).and_then(|m| m.author_name);
+    assert_eq!(author.as_deref(), Some("Nadia"), "le nom de la fiche rejointe");
     let sla = inbox::SlaClock { policy: SlaPolicy::default(), now: now()? };
     let me = AgentId::parse("0190a8f0-0000-7000-8000-000000000001")?;
     let list = inbox::list(&mut conn, InboxView::Open, me, None, inbox::ListFilter::default(), sla).await?;
@@ -215,6 +230,7 @@ async fn ac_p3_t3_confirm_links_provisional_contact() -> TestResult {
     let query = domain::search::SearchText::parse("from:ancienne@example.net")?.ok_or("vide")?;
     let found = store::search::find(&mut conn, &domain::search::Query::parse(&query)?, None).await?;
     assert_eq!(found.rows.iter().map(|r| r.contact_email.as_deref()).collect::<Vec<_>>(), [Some(TYPED)]);
+    assert_eq!(found.rows.first().and_then(|r| r.preview.as_deref()), Some("Bonjour 1"));
     let traced = "SELECT string_agg(concat_ws(' ', actor_kind, action, split_part(target, ':', 1), details), ',') FROM audit.audit_log";
     let once = text(&admin, STATE).await?;
     assert!(confirm(&pool, &token(1), now()?).await?);
@@ -254,5 +270,36 @@ async fn ac_p3_t3_confirm_without_card_becomes_the_card() -> TestResult {
     // L'adresse retirée de la fiche s'oublie aussi dans la demande.
     sqlx::query("DELETE FROM contact_emails").execute(&admin).await?;
     assert_eq!(text(&admin, "SELECT string_agg(confirmed_email::text, '') FROM conversations").await?, None);
+    Ok(())
+}
+
+/// La confirmation attend un email de la même adresse en cours de rangement (même verrou, casse comprise) : sa fiche sert.
+#[tokio::test]
+async fn ac_p3_t3_confirm_waits_for_an_email_of_the_address() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let id = request(&admin, 1).await?;
+    let mut email = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('nadia@example.net', 0))").execute(&mut *email).await?;
+    let link = token(1);
+    let mut confirming = Box::pin(confirm(&pool, &link, now()?));
+    assert!(tokio::time::timeout(Duration::from_millis(300), &mut confirming).await.is_err(), "elle attend");
+    let card: String = sqlx::query_scalar(
+        "WITH k AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id)
+         INSERT INTO contact_emails (email, contact_id, status) SELECT 'nadia@example.net', id, 'bouncing' FROM k RETURNING contact_id::text",
+    )
+    .fetch_one(&mut *email)
+    .await?;
+    email.commit().await?;
+    assert!(confirming.await?);
+    let linked: (String, Option<String>) = sqlx::query_as(
+        "SELECT c.contact_id::text, (SELECT string_agg(status::text, ',') FROM contact_emails) FROM conversations c WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&admin)
+    .await?;
+    assert_eq!(linked, (card, Some("unverified".to_owned())), "le lien reçu, l'adresse ne rebondit plus");
+    let mut conn = pool.acquire().await?;
+    assert_eq!(store::recipient::primary(&mut conn, &id).await?.map(|r| r.email).as_deref(), Some(TYPED));
     Ok(())
 }
