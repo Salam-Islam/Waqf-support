@@ -247,6 +247,14 @@ fn ac_p1_t16_ack_limits_match_spec() {
     assert_eq!(limits::ACK_CLOCK_SKEW, std::time::Duration::from_hours(1));
 }
 
+/// P3-T1c (SPEC F-WIDGET-4) : accusés du formulaire et jeton de suivi.
+#[test]
+fn ac_p3_t1c_tracking_limits_match_spec() {
+    assert_eq!((limits::WIDGET_ACK_MAX_PER_HOUR, limits::WIDGET_ACK_DOMAIN_MAX_PER_HOUR), (30, 15));
+    assert_eq!(limits::TRACKING_TOKEN_BYTES, 16);
+    assert_eq!(limits::TRACKING_TOKEN_VALIDITY, std::time::Duration::from_hours(2160));
+}
+
 /// P4-T1g : historique d'un article.
 #[test]
 fn ac_p4_t1g_history_limits_exact() {

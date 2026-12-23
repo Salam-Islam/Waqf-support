@@ -36,6 +36,7 @@ mod tests {
     fn ac_p3_t1c_tracking_token_masked_and_linked() {
         let token = TrackingToken::from_bytes([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0xab, 0xcd, 0xef, 0xfe, 0xff]);
         assert_eq!(format!("{token:?}"), "TrackingToken(…)");
+        assert_eq!(token.as_bytes(), &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0xab, 0xcd, 0xef, 0xfe, 0xff]);
         let link = token.link("https://support.example.org");
         assert_eq!(link, "https://support.example.org/w/v1/track/000102030405060708090aabcdeffeff");
     }
