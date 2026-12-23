@@ -43,7 +43,9 @@ fn ac_p2_t8b_retention_limits_are_coherent() {
     assert_eq!(limits::RETENTION_BATCH_MAX, 40);
     assert_eq!(limits::RETENTION_BATCH_PAUSE, Duration::from_secs(60));
     assert_eq!(limits::RETENTION_PERIOD, Duration::from_hours(24));
-    assert!(2 * limits::RETENTION_BATCH_MAX < limits::ERASURE_BATCH_MAX);
+    let (queued, cleaned) = (2 * limits::RETENTION_BATCH_MAX, limits::ERASURE_BATCH_MAX);
+    assert!(queued < cleaned, "la file des contenus à supprimer ne grossit pas");
     assert!(limits::RETENTION_BATCH_PAUSE >= limits::ERASURE_POLL_INTERVAL);
-    assert!(limits::RECONCILE_MAX_SPAN < Duration::from_hours(u64::from(limits::RAW_RETENTION_MIN_DAYS) * DAY));
+    let floor = Duration::from_hours(u64::from(limits::RAW_RETENTION_MIN_DAYS) * DAY);
+    assert!(limits::RECONCILE_MAX_SPAN < floor, "le rapprochement ne regarde jamais un brut purgé");
 }
