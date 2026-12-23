@@ -15,3 +15,8 @@ admis	tr	Hesabım çalışmıyor	turc
 admis	ur	میرا اکاؤنٹ	ourdou
 admis	fr	Bonjour !	espace fine insécable avant le point d'exclamation
 admis	fr	Android™ ⏰ 🇫🇷 № 5	marque, réveil, drapeau, numéro
+admis	fr	Merci ❤️	émoji suivi de son sélecteur de présentation (tapé au clavier)
+admis	fr	Le Prophète ﷺ a dit	formule de bénédiction en un seul caractère, dans toute langue
+admis	en	﷽	basmala en un seul caractère
+admis	tr	Allah ﷻ	« que Sa gloire soit exaltée » en un seul caractère
+refus	fr	Compte ﷲ	autre ligature arabe : un mot, pas une formule d'usage

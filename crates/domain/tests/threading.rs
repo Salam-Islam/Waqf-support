@@ -315,3 +315,21 @@ fn ac_p1_t5_unverified_attach_flagged() -> TestResult {
     assert!(attached_unverified(&via(ThreadVia::Headers), &aligned, None), "domaine inconnu : jamais prouvé");
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (T9) : tous les numéros de l'instance sont retirés, et le retrait n'en forme pas de nouveau.
+#[test]
+fn ac_p1_t9b_numbers_removed_from_a_subject() -> Result<(), Box<dyn std::error::Error>> {
+    let prefix = domain::ConversationPrefix::parse("WS")?;
+    for (subject, left) in [
+        ("Horaires [WS-12] urgent [WS-3]", "Horaires   urgent  "),
+        ("[WS-12]] fin", " ] fin"),
+        ("[WS-[WS-1]2]", "[WS- 2]"),
+        ("[AB-1] [WS-01] [salle] [", "[AB-1] [WS-01] [salle] ["),
+        ("", ""),
+    ] {
+        let got = domain::threading::without_numbers(subject, &prefix);
+        assert_eq!(got, left, "{subject}");
+        assert_eq!(domain::threading::subject_number(&got, &prefix), None, "{subject}");
+    }
+    Ok(())
+}

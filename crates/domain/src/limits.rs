@@ -137,8 +137,8 @@ pub const BLOCKING_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub const TASK_RESTART_DELAY: Duration = Duration::from_secs(30);
 /// Battement (P1-T18b) : temps laissé à une boucle pour finir un tour, en plus de l'attente qu'elle a annoncée.
 /// Au-delà, la sonde interne la dit muette. Large exprès, car une fausse alerte use la confiance dans la sonde : un tour
-/// normal mais long tient dedans (20 envois à 120 s chacun = 40 min ; 20 images à 45 s = 15 min ; première relève
-/// d'une boîte chargée, 2 000 emails, environ 20 min). Un serveur de messagerie qui répond chaque fois juste sous son
+/// normal mais long tient dedans (première relève d'une boîte chargée, 2 000 emails, environ 20 min). Les lots d'envoi, de
+/// traitement et de copie d'images battent aussi avant chaque élément : 20 envois de 240 s ne la dépassent pas. Un serveur de messagerie qui répond chaque fois juste sous son
 /// délai peut encore la dépasser : c'est alors une lenteur qui mérite d'être vue.
 pub const TASK_STALL_GRACE: Duration = Duration::from_mins(60);
 /// Réveil des demandes reportées (P2-T4a) : un passage par `WAKE_POLL_INTERVAL`, qui lit les échéances passées par
@@ -789,3 +789,12 @@ pub const REPORT_RETURN_WINDOW: Duration = Duration::from_hours(168);
 /// tendance et le stock ne sont pas bornés par elle : la base les compte et rend au plus 13 lignes pour l'une,
 /// 13 × 3 × 3 pour l'autre ; leur travail suit le nombre de demandes de la période (index de la migration 0071).
 pub const REPORT_CONVERSATIONS_MAX: usize = 250_000;
+
+// Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
+pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
+/// Texte Markdown d'un article ; un article arabe de 64 Kio fait environ 30 000 caractères.
+pub const ARTICLE_BODY_MAX_BYTES: usize = 64 * KIB;
+pub const ARTICLE_SLUG_MAX_BYTES: usize = 80;
+/// Langues d'un article, au plus : autant que pour une réponse de la bibliothèque.
+pub const ARTICLE_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
+pub const KB_COLLECTIONS_MAX: usize = 50;

@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::mpsc;
 use std::thread;
@@ -128,13 +128,20 @@ pub fn recover(dir: &Path) -> Result<(), ExchangeError> {
     Ok(())
 }
 
+/// `O_NONBLOCK` (Linux, x86_64 et aarch64) : l'ouverture d'un tube nommé n'attend pas un écrivain.
+const O_NONBLOCK: i32 = 0o4000;
+
 /// Lit la requête déjà marquée en cours : un fichier ordinaire de `MAX_RAW_EMAIL_BYTES` au plus, qui est bien celui
-/// que `symlink_metadata` voit (même inode) : un lien déposé là n'est jamais suivi, même s'il apparaît entre-temps.
+/// que `symlink_metadata` voit (même inode). Le type est contrôlé avant l'ouverture, puis l'inode ouvert est comparé :
+/// un lien ou un tube nommé n'est jamais lu, même s'il apparaît entre-temps, et l'ouvrir ne bloque pas.
 fn read_request(work: &Path) -> Result<Result<Vec<u8>, RenderError>, ExchangeError> {
-    let mut file = fs::File::open(work)?;
     let on_disk = fs::symlink_metadata(work)?;
+    if !on_disk.is_file() {
+        return Ok(Err(RenderError::Corrupt));
+    }
+    let mut file = fs::OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(work)?;
     let opened = file.metadata()?;
-    if !on_disk.is_file() || !opened.is_file() || on_disk.ino() != opened.ino() || on_disk.dev() != opened.dev() {
+    if !opened.is_file() || on_disk.ino() != opened.ino() || on_disk.dev() != opened.dev() {
         return Ok(Err(RenderError::Corrupt));
     }
     let limit = limits::MAX_RAW_EMAIL_BYTES as u64;
