@@ -231,7 +231,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Registre des contacts effacés et contenus à supprimer (P2-T8b, 0091) ; rien pour `app_ro`.
         ("app_rw", "contact_erasures", "INSERT SELECT"),
         ("app_rw", "erasure_blobs", "DELETE INSERT SELECT"),
-        // Contacts sans adresse à effacer à la suite d'un autre (relecture de l'audit du 22 déc. 2026, 0098).
+        // Contacts sans adresse à effacer à la suite d'un autre (relecture de l'audit du 22 déc. 2026, 0102).
         ("app_rw", "erasure_followups", "DELETE INSERT SELECT"),
         ("app_ro", "inbound_purges", "SELECT"),
         ("app_rw", "conversation_events", "INSERT SELECT"),

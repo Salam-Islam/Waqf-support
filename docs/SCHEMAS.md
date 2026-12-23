@@ -929,7 +929,7 @@ erDiagram
 recopie un numéro et une empreinte de `audit_log`, sans clé étrangère. `inbound_purges` est écrite par l'effacement d'un contact
 (P2-T8b) ; la raison `retention` attend la durée de conservation du brut (§12). `erasure_blobs` (empreintes de contenus effacés à supprimer
 du stockage) n'a pas de clé étrangère : un contenu est partagé par empreinte. `erasure_followups` (contacts sans adresse à effacer à la
-suite d'un autre, 0098) non plus : noter n'attend aucun contact.
+suite d'un autre, 0102) non plus : noter n'attend aucun contact.
 
 ## 10. Rôles SQL : qui peut écrire quoi
 

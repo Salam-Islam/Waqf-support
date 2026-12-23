@@ -385,7 +385,7 @@ CREATE TABLE erasure_blobs (
   blob_sha256 bytea PRIMARY KEY CHECK (octet_length(blob_sha256) = 32),
   queued_at   timestamptz NOT NULL
 );
--- Contacts sans adresse à effacer à la suite d'un autre (migration 0098) : un email disait, sans le prouver, venir d'une de ses
+-- Contacts sans adresse à effacer à la suite d'un autre (migration 0102) : un email disait, sans le prouver, venir d'une de ses
 -- adresses. Identifiants seulement, notés dans la transaction de l'effacement, puis effacés un à un par la tâche `effacement`
 -- (au plus `ERASURE_FOLLOWUPS_MAX` par passage). Sans clé étrangère : noter n'attend aucun contact.
 -- app_rw : SELECT, INSERT, DELETE, UPDATE (queued_at) (un refusé passe derrière les autres).
