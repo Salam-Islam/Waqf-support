@@ -37,7 +37,10 @@ fn message(n: u8) -> Result<MessageId, Error> {
 
 /// Une demande ouverte, deux agents actifs.
 fn repo() -> Result<MemoryRepo, Error> {
-    let repo = MemoryRepo::new();
+    filled(MemoryRepo::new())
+}
+
+fn filled(repo: MemoryRepo) -> Result<MemoryRepo, Error> {
     repo.add_agent(agent(1)?, Role::Agent, AgentState::Active)?;
     repo.add_agent(agent(2)?, Role::Agent, AgentState::Active)?;
     repo.ingest(EmailKey(1), None, demand()?, None, at(0)?)?;
@@ -164,6 +167,32 @@ async fn ac_p2_t1_memory_reply_resent_only_after_unknown_result() -> TestResult 
     )?;
     assert_eq!(last(&repo)?, Delivery::Dead(DeadReason::Permanent));
     assert!(refused(repo.resend_reply(message(2)?, at(secs + 12)?)));
+    Ok(())
+}
+
+/// L'échec d'une autre réponse, renvoyée et partie avant celle-ci, ne retient plus la demande.
+#[tokio::test]
+async fn ac_p2_t1_memory_reply_sent_after_other_recovered_waits() -> TestResult {
+    let repo = repo()?;
+    reply(&repo, 1, 0).await?;
+    let first = claim(&repo, OutboxKind::SendEmail, 10)?;
+    reply(&repo, 2, 10).await?;
+    repo.finish(&first, Err(SendFailure::Unknown), at(11)?)?;
+    repo.resend_reply(message(1)?, at(12)?)?;
+    repo.finish(&claim(&repo, OutboxKind::SendEmail, 12)?, Ok(()), at(13)?)?;
+    repo.finish(&claim(&repo, OutboxKind::SendEmail, 20)?, Ok(()), at(21)?)?;
+    assert_eq!((state_of(&repo, 1)?, state_of(&repo, 2)?), (ReplyState::Sent, ReplyState::Sent));
+    assert!(matches!(status(&repo).await?, ConversationStatus::Pending { .. }), "{:?}", status(&repo).await?);
+    Ok(())
+}
+
+/// Une réponse occupe une ligne comme le reste : demande, deux agents, message reçu, email, outbox, événement, réponse.
+#[tokio::test]
+async fn ac_p2_t1_memory_reply_counts_as_row() -> TestResult {
+    let repo = filled(MemoryRepo::with_max_rows(8))?;
+    reply(&repo, 1, 0).await?;
+    let full = repo.add_agent(agent(3)?, Role::Agent, AgentState::Active);
+    assert!(matches!(&full, Err(e) if e.is_outage()), "{full:?}");
     Ok(())
 }
 

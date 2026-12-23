@@ -242,6 +242,7 @@ bdi { overflow-wrap: anywhere; }
 .rail > .lattice { position: absolute; inset-block-end: 0; inset-inline: 0; inline-size: 100%; block-size: 15rem; color: var(--sur-nuit); opacity: 0.14; }
 .rail :is(a, summary, button):focus-visible { outline: 2px solid var(--sur-nuit); outline-offset: -2px; }
 .lattice-line { fill: none; stroke: currentColor; stroke-width: 0.8; }
+.sans-volet { flex: none; block-size: var(--bouton); margin-block-end: var(--u1); }
 #volet-fold { align-self: center; display: grid; place-items: center; inline-size: var(--bouton); block-size: 28px; margin-block-end: var(--u1); padding: 0; border: 0; border-radius: var(--angle); background: none; color: inherit; }
 #volet-fold:hover { background: var(--nuit-2); color: var(--sur-nuit); }
 [dir="rtl"] .icon.sens, .plie #volet-fold .icon { transform: scaleX(-1); }
@@ -257,12 +258,16 @@ bdi { overflow-wrap: anywhere; }
 .rail-pied { display: flex; flex-direction: column; gap: var(--u1); margin-block-start: auto; }
 .rail-clavier { display: flex; justify-content: center; gap: var(--u1); }
 .rail-clavier > .icon-button { inline-size: 32px; block-size: 28px; color: inherit; }
-.rail-clavier > .icon-button:hover, .rail .profile-menu > summary:hover, .rail .profile-menu[open] > summary { background: var(--nuit-2); color: var(--sur-nuit); }
+.rail-clavier > .icon-button:hover, .rail .profile-menu > summary:hover, .rail .profile-menu:is([open], :has(> [aria-current])) > summary { background: var(--nuit-2); color: var(--sur-nuit); }
 .reglages { position: relative; }
 .rail-menu { position: absolute; z-index: var(--z-flotte); inset-block-end: 0; inset-inline-start: calc(100% + var(--u2)); min-inline-size: 12rem; padding: var(--u1); border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); box-shadow: var(--ombre); color: var(--encre); font-size: var(--t-13); }
 .rail-menu a { display: flex; align-items: center; gap: var(--u2); min-block-size: 32px; padding: 0 var(--u2); border-radius: var(--angle); }
 .rail-menu a:hover { background: var(--lettre); }
-.rail .rail-menu a:focus-visible, .rail .profile-choices button:focus-visible { outline-color: var(--action); }
+.rail-menu a[aria-current], .profile-lien a[aria-current] { font-weight: var(--gras-titre); }
+.rail .rail-menu a:focus-visible, .rail .profile-choices :is(a, button):focus-visible { outline-color: var(--action); }
+.profile-choices .profile-lien { margin-block: var(--u1) 0; padding: var(--u1) 0 0; border-block-start: 1px solid var(--trait-doux); font-size: inherit; }
+.profile-lien a { display: flex; align-items: center; min-block-size: 2rem; padding-inline: var(--u2); border-radius: var(--angle); color: var(--encre); }
+.profile-lien a:hover { background: var(--lettre); }
 .rail .profile-menu { flex: none; }
 .rail .profile-menu > summary { justify-content: center; }
 .rail .profile-choices { inset-block-end: 0; inset-inline: calc(100% + var(--u2)) auto; min-inline-size: 13rem; color: var(--encre); font-size: var(--t-13); }
@@ -331,12 +336,12 @@ bdi { overflow-wrap: anywhere; }
   .rail :is(.rail-vues, .rail-pages, .rail-pied) { flex: 1; flex-direction: row; align-items: center; justify-content: space-around; margin: 0; padding: 0; border: 0; }
   .rail .rail-vues { flex-basis: calc(100% - 3rem); }
   .rail-lien { min-block-size: 48px; min-inline-size: 60px; padding-inline: var(--u1); }
-  .rail > .lattice, .screen:not(.demande) #volet-fold { display: none; }
+  .rail > .lattice, .screen:not(.demande) #volet-fold, .sans-volet { display: none; }
   .rail-clavier { display: flex; }
   .rail-menu, .rail .profile-choices { inset-block: calc(100% + var(--u1)) auto; inset-inline: auto 0; }
   .plie .rail :is(.rail-pages, .rail-pied) { display: none; }
   .liste { flex: 1; inline-size: auto; border: 0; }
-  .screen:not(.demande) .volet { min-block-size: 100dvh; }
+  .screen:not(.demande, .seule) .volet { min-block-size: 100dvh; }
   .volet-js:not(.plie) .volet { position: fixed; inset: 0; z-index: var(--z-flotte); overflow-y: auto; }
 }
 /* Aucune demande choisie : une étoile et la phrase, au milieu. */
@@ -759,13 +764,28 @@ main > .warnings { margin-block: 0.75rem; }
 .tag-list form { flex-direction: row; inline-size: auto; }
 .facts .tag-add button { align-self: flex-start; }
 
+/* Pages hors des demandes (P1-T22e) : la navigation à gauche, une colonne qui défile à droite ; en tête le titre, une
+   phrase, et l'action principale de l'autre côté. */
+.seule > main { display: block; padding: var(--u9) var(--u12); overflow-y: auto; }
+.seule > main > * { max-inline-size: 64rem; }
+.seule > main.recherche > * { max-inline-size: 90rem; }
+.page-tete { display: flex; flex-wrap: wrap; gap: var(--u4); align-items: flex-start; justify-content: space-between; margin-block-end: var(--u6); }
+.page-tete > div { flex: 1 1 18rem; }
+.page-tete h1 { margin: 0; font-size: var(--t-20); font-weight: var(--gras-titre); }
+.page-tete p { margin: var(--u1) 0 0; max-inline-size: 70ch; color: var(--encre-2); font-size: var(--t-13); }
+.page-tete .back { margin: 0 0 var(--u1); }
+/* `relative` : un texte caché dans une cellule défile avec le tableau, il n'élargit pas la page. */
+.tableau { position: relative; overflow-x: auto; }
+.tableau bdi { overflow-wrap: break-word; }
+@media (max-width: 47.9375rem) { .tableau :is(th, td) { padding-inline: var(--u1); font-size: var(--t-13); } .tableau time { white-space: normal; } }
+:where(.seule) h2 { font-size: var(--t-15); }
+.seule > main > section + section { margin-block-start: var(--u9); }
+.cles { margin: 0 0 var(--u4); padding: 0; list-style: none; }
+.cles li { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); align-items: center; justify-content: space-between; padding-block: var(--u3); border-block-end: 1px solid var(--hairline); }
+#shortcuts-help dd::first-letter { text-transform: uppercase; }
+
 /* Page « Demandes » (P1-T21e1, CIBLE écran 09) : champ, regroupement unique, résultats à gauche, aperçu à droite. */
-main.recherche { max-inline-size: 90rem; padding: var(--u9) var(--u12); }
-.recherche .entete { display: flex; flex-wrap: wrap; gap: var(--u4); align-items: baseline; }
-.recherche h1 { margin: 0; font-size: var(--t-20); font-weight: var(--gras-titre); }
-.recherche .entete .g { margin: 0; color: var(--encre-2); font-size: var(--t-13); }
-.recherche .retour { margin-inline-start: auto; display: inline-flex; gap: var(--u2); align-items: center; font-size: var(--t-12); color: var(--encre-3); }
-.recherche .champ { display: flex; gap: 10px; align-items: center; margin-block-start: var(--u4); border: var(--trait-l) solid var(--trait); border-radius: var(--angle); padding-block: 6px; padding-inline: 14px 6px; }
+.recherche .champ { display: flex; gap: 10px; align-items: center; border: var(--trait-l) solid var(--trait); border-radius: var(--angle); padding-block: 6px; padding-inline: 14px 6px; }
 .recherche .champ:focus-within { outline: 2px solid var(--action); outline-offset: 2px; }
 .recherche .champ input[type="search"] { flex: 1; min-inline-size: 0; border: 0; background: none; color: var(--encre); font: inherit; font-size: 16px; outline: none; }
 .recherche .alerte { margin-block: var(--u2) 0; color: var(--alerte); font-size: var(--t-13); }
@@ -787,7 +807,7 @@ main.recherche { max-inline-size: 90rem; padding: var(--u9) var(--u12); }
 .res b { inline-size: 170px; flex: none; font-weight: var(--gras-nom); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .res .o { flex: 1; min-inline-size: 0; color: var(--encre-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .res .q { inline-size: 90px; flex: none; color: var(--encre-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.res .t { inline-size: 70px; flex: none; text-align: end; color: var(--encre-3); font-variant-numeric: tabular-nums; }
+.res .t { inline-size: 120px; flex: none; text-align: end; color: var(--encre-3); font-variant-numeric: tabular-nums; }
 .res-autres summary { padding-block: 8px; font-size: var(--t-13); color: var(--encre-3); cursor: pointer; }
 .res-autres summary:hover { color: var(--encre); }
 .apercu { position: sticky; inset-block-start: var(--u4); }
@@ -809,7 +829,7 @@ main.recherche { max-inline-size: 90rem; padding: var(--u9) var(--u12); }
 .lot-touche { margin-block: var(--u3) 0; font-size: var(--t-12); color: var(--encre-3); }
 #bulk-result { margin-block: var(--u3) 0; font-size: var(--t-13); color: var(--encre-2); }
 @media (max-width: 47.9375rem) {
-  main.recherche { padding: var(--u4); }
+  .seule > main { padding: var(--u4); overflow: visible; }
   .recherche .colonnes { flex-direction: column; }
   .recherche .apercu { position: static; inline-size: 100%; }
   .res { flex-wrap: wrap; gap: 2px 10px; }

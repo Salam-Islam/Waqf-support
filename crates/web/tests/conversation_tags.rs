@@ -384,8 +384,10 @@ async fn ac_p1_t11_home_links_to_inbox() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let (_, html) = get(&app, "/", &agent).await?;
-    assert!(html.contains(r#"<p><a href="/inbox">"#), "{html}");
+    // P1-T22e : plus d'escale, l'accueil mène droit aux demandes.
+    let home = Request::get("/").header(header::COOKIE, &agent.cookies).body(Body::empty())?;
+    let res = app.clone().oneshot(home).await?;
+    assert_eq!((res.status(), &res.headers()[header::LOCATION]), (StatusCode::SEE_OTHER, &"/inbox".parse()?));
     let res = app.clone().oneshot(Request::get("/").body(Body::empty())?).await?;
     let anonymous = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
     assert!(!anonymous.contains(r#"href="/inbox""#), "{anonymous}");

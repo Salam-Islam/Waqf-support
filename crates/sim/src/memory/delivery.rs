@@ -153,14 +153,14 @@ impl Tables {
     }
 
     /// Quelque chose attend l'équipe depuis la mise en file de `reply` : un message du client, ou l'échec d'une autre
-    /// réponse qui n'est toujours pas partie.
-    fn needs_team_since(&self, message: MessageId, reply: Reply) -> bool {
+    /// réponse qui n'est toujours pas partie. `reply` est encore en file : son propre échec passé ne compte donc pas.
+    fn needs_team_since(&self, reply: Reply) -> bool {
         self.events.iter().skip(reply.queued_event.saturating_add(1)).any(|(id, event)| {
             *id == reply.conversation
                 && match event {
                     Event::MessageReceived => true,
                     Event::PublicReplyFailed { message: other } => {
-                        *other != message && self.replies.get(other).is_some_and(|r| r.state == ReplyState::Failed)
+                        self.replies.get(other).is_some_and(|r| r.state == ReplyState::Failed)
                     }
                     _ => false,
                 }
@@ -175,7 +175,7 @@ impl Tables {
         }
         let id = reply.conversation;
         match state {
-            ReplyState::Sent if self.needs_team_since(message, reply) => {
+            ReplyState::Sent if self.needs_team_since(reply) => {
                 self.system_events(id, vec![Event::PublicReplySent { message }], now)?;
             }
             ReplyState::Sent => self.fact(id, Event::PublicReplySent { message }, Trigger::PublicReplySent, now)?,

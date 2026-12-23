@@ -809,6 +809,23 @@ mod tests {
         Ok(())
     }
 
+    /// Les échéances agissent : une demande reportée dont l'heure est passée est rouverte.
+    #[test]
+    fn ac_p2_t1_sim_timers_wake_snoozed() -> TestResult {
+        for seed in 1..=200 {
+            let mut world = played(seed, SIM_STEPS)?;
+            world.now = world.now.checked_add(Duration::from_secs(3600 * u64::try_from(SNOOZE_MAX_HOURS)?))?;
+            let due = |w: &World| ready(w.repo.due_snoozed(w.now, None, limits::WAKE_BATCH_MAX));
+            if due(&world)?.is_empty() {
+                continue;
+            }
+            world.timers().map_err(|v| v.to_string())?;
+            assert!(due(&world)?.is_empty(), "graine {seed} : {:?}", due(&world)?);
+            return Ok(());
+        }
+        Err("aucune graine ne laisse de demande reportée".into())
+    }
+
     #[test]
     fn ac_p2_t1_sim_legal_follows_table() -> TestResult {
         let now = Timestamp::from_unix_micros(1_796_205_600_000_000)?;

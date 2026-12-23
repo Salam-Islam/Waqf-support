@@ -1,0 +1,3 @@
+Hallo,
+die App zeigt nichts an.
+Von meinem Handy aus geht es nicht.
