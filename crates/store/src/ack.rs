@@ -119,7 +119,7 @@ async fn write(
                              && ARRAY[o.address, (split_part(o.address::text, '@', 1) || '@' || o.reply_domain)::citext])
            AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.email = ANY(ARRAY[$2, $3]::citext[]))
            AND NOT ($6 AND EXISTS (SELECT 1 FROM outbox p WHERE p.kind = 'ack_email'
-                                     AND p.created_at > t.at - interval '24 hours'
+                                     AND p.not_before > t.at - interval '24 hours'
                                      AND lower(regexp_replace(p.recipient, '[+][^@]*@', '@')) = lower($3)))",
     )
     .bind(message)

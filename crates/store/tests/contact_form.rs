@@ -197,7 +197,7 @@ async fn create(
 
 fn created(done: Creation) -> TestResult<ConversationId> {
     match done {
-        Creation::Created { conversation } => Ok(conversation),
+        Creation::Created { conversation, ack_dropped: false } => Ok(conversation),
         other => Err(format!("création attendue : {other:?}").into()),
     }
 }
@@ -423,6 +423,12 @@ async fn mailbox(admin: &PgPool) -> TestResult<MailboxId> {
 
 /// Demande `n`, accusés allumés : le sien est-il en file ? La création ne le dit pas, seule la base le sait.
 async fn acked(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResult<bool> {
+    let (acked, dropped) = submitted(pool, n, email, at).await?;
+    if dropped { Err("accusé abandonné".into()) } else { Ok(acked) }
+}
+
+/// Un accusé est en file ; il a été abandonné.
+async fn submitted(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResult<(bool, bool)> {
     let submission = Submission {
         email: email.to_owned(),
         message: MESSAGE.to_owned(),
@@ -434,13 +440,16 @@ async fn acked(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResult<b
     let request = submission.admit(&DisposableDomains::default(), &Easy)?;
     let from = EmailAddress::parse(FROM)?;
     match store::contact_form::create(pool, &request, &key(n)?, Some(&from), at).await? {
-        Creation::Created { conversation } => Ok(sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM outbox o JOIN messages m ON m.id = o.message_id
+        Creation::Created { conversation, ack_dropped } => Ok((
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM outbox o JOIN messages m ON m.id = o.message_id
                             WHERE o.kind = 'ack_email' AND m.conversation_id = $1::uuid)",
-        )
-        .bind(conversation.to_string())
-        .fetch_one(pool)
-        .await?),
+            )
+            .bind(conversation.to_string())
+            .fetch_one(pool)
+            .await?,
+            ack_dropped,
+        )),
         other => Err(format!("création attendue : {other:?}").into()),
     }
 }
@@ -504,10 +513,14 @@ async fn ac_p3_t1c_form_ack_one_per_address_and_day() -> TestResult {
     for (n, email) in [(2, "nadia+un@example.net"), (3, "Nadia+deux@example.net"), (4, "nadia@example.net")] {
         assert!(!acked(&pool, n, email, after(DAY - Duration::from_micros(1))?).await?, "{email}");
     }
-    assert!(acked(&pool, 5, "nadia@example.net", after(DAY)?).await?);
+    // Vingt-quatre heures depuis son départ, plus tard que son écriture s'il a été différé.
+    let later = "UPDATE outbox SET not_before = not_before + interval '1 hour'";
+    sqlx::query(later).execute(&admin).await?;
+    assert!(!acked(&pool, 7, "nadia@example.net", after(DAY)?).await?);
+    assert!(acked(&pool, 5, "nadia@example.net", after(DAY + HOUR)?).await?);
     // Un accusé d'email du même jour compte aussi.
     sqlx::query("UPDATE conversations SET channel = 'email'").execute(&admin).await?;
-    assert!(!acked(&pool, 6, "nadia@example.net", after(DAY + HOUR)?).await?);
+    assert!(!acked(&pool, 6, "nadia@example.net", after(DAY + HOUR + HOUR)?).await?);
     assert_eq!(count(&admin, ACKS).await?, 2);
     Ok(())
 }
@@ -584,7 +597,8 @@ async fn ac_p3_t1d_ack_dropped_when_every_hour_is_taken() -> TestResult {
         .bind(from.to_string())
         .execute(&admin)
         .await?;
-    assert!(!acked(&pool, 1, "nadia@example.net", now()?).await?, "toutes les heures de ce domaine sont prises");
+    let taken = submitted(&pool, 1, "nadia@example.net", now()?).await?;
+    assert_eq!(taken, (false, true), "toutes les heures de ce domaine sont prises");
     assert_eq!(count(&admin, "SELECT count(*) FROM conversations").await?, 2);
     assert!(acked(&pool, 2, "nadia@example.com", now()?).await?, "un autre domaine part tout de suite");
     // La dernière heure se libère : elle sert.

@@ -640,6 +640,11 @@ async fn ac_p3_t1c_form_ack_carries_the_only_copy_of_the_token() -> R<()> {
     assert_eq!(f.count(linked).await?, 0, "la fiche provisoire reste sans adresse confirmée");
     let doubted = "SELECT count(*) FROM email_meta WHERE sender_mismatch";
     assert_eq!(f.count(doubted).await?, 0, "l'adresse tapée est bien celle de la demande (P3-T1d3)");
+    // Écrit au nom d'une autre fiche que la provisoire, cet email est quand même celui auquel l'agent répond.
+    let id: String = sqlx::query_scalar("SELECT id::text FROM conversations").fetch_one(&f.pool).await?;
+    let seen =
+        store::send::preview_context(&mut *f.pool.acquire().await?, &domain::ConversationId::parse(&id)?).await?;
+    assert!(seen.is_some_and(|seen| seen.quoted.is_some()), "rien à citer");
     Ok(())
 }
 

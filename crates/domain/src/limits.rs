@@ -948,7 +948,7 @@ pub const WIDGET_ACK_MAX_PER_HOUR: u32 = 30;
 pub const WIDGET_ACK_DOMAIN_MAX_PER_HOUR: u32 = 15;
 /// Heures pleines suivantes où un accusé au-delà de ces bornes peut attendre son tour (P3-T1d2) ; toutes prises, il est
 /// abandonné. Le dernier départ possible laisse au moins une heure d'essais avant `ACK_MAX_AGE`.
-pub const WIDGET_ACK_DEFER_MAX_HOURS: u32 = 23;
+pub const WIDGET_ACK_DEFER_MAX_HOURS: u32 = 3;
 /// Jeton de suivi d'une demande du formulaire (SPEC F-WIDGET-4) : 128 bits, valable 90 jours.
 pub const TRACKING_TOKEN_BYTES: usize = 16;
 pub const TRACKING_TOKEN_VALIDITY: Duration = Duration::from_hours(90 * 24);

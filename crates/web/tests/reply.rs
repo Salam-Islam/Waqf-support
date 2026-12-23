@@ -350,17 +350,21 @@ async fn ac_p3_t1d_reply_goes_to_the_typed_address_with_a_reminder() -> R<()> {
     assert!(sent.is_success() || sent.is_redirection(), "{sent}");
     let to: Vec<Option<String>> = sqlx::query_scalar("SELECT recipient FROM outbox").fetch_all(&pool).await?;
     assert_eq!(to, [Some("nadia@example.net".to_owned()), Some("nadia@example.net".to_owned())]);
-    // La personne a répondu depuis cette adresse, avec un DMARC valable : plus d'alerte ni de rappel.
-    sqlx::query(
+    // Un DMARC valable sur une réponse automatique ne confirme rien ; sur la réponse d'une personne, plus d'alerte ni de rappel.
+    for (category, confirmed) in [("auto_reply_header", false), ("human", true)] {
+        sqlx::query(
         "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
                     SELECT id, 'inbound', contact_id, 'Je confirme' FROM conversations RETURNING id)
          INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category, from_junk)
-         SELECT id, sha256('m'), sha256('r'), 'nadia@example.net', '{\"dmarc\":\"pass\",\"dmarc_from\":\"example.net\"}', 'human', false FROM m",
+         SELECT id, sha256(convert_to($1, 'UTF8')), sha256(convert_to('r' || $1, 'UTF8')), 'nadia@example.net', '{\"dmarc\":\"pass\",\"dmarc_from\":\"example.net\"}', $1, false FROM m",
     )
+    .bind(category)
     .execute(&pool)
     .await?;
-    let (_, html) = get(&app, &page, &agent).await?;
-    assert!(!html.contains("typed-address") && !html.contains("adresse non confirmée"), "{html}");
+        let (_, html) = get(&app, &page, &agent).await?;
+        let warned = (html.contains("typed-address"), html.contains("adresse non confirmée"));
+        assert_eq!(warned, (!confirmed, !confirmed), "{category} : {html}");
+    }
     Ok(())
 }
 
