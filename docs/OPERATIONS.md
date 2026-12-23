@@ -354,7 +354,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
     (identifiant et nombres). Coupée net (panne, arrêt du serveur), la commande laisse `<numéro>.partiel` : il peut contenir
     **toutes** les données, même s'il n'a pas paru. Le supprimer et recommencer.
 - **Effacer un contact** (P2-T8b1, migration 0091) : l'effacement complet (fiche, adresses, textes, métadonnées, pièces jointes, outbox, bruts)
-  existe dans le code (`store::erasure::erase`, droit D3) mais **aucun écran ne l'appelle encore** (P2-T8b2). La tâche `effacement` (lancée avec
+  se lance depuis la demande de la personne : « Effacer cette personne » (page `/c/{numéro}/erase`, P2-T8b2, droit D3 et clé ; `store::erasure::erase`). La tâche `effacement` (lancée avec
   `traitement`, donc seulement avec `blob_dir`) copie chaque contact effacé dans `<blob_dir>/erasures.list` (identifiants seuls, 0600),
   supprime les fichiers effacés qui ne servent plus, et **rejoue la liste à chaque passage** : après une restauration de la base, tout contact
   de la liste revenu non effacé est effacé de nouveau (audit `contact.erasure.replayed`). Ce fichier n'est pas dans l'export de la base :
@@ -364,8 +364,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   pleine »), ce qui y est déjà se rejoue toujours, et les effacements suivants ne survivraient pas à une restauration : faire relever
   `ERASURE_LIST_MAX_BYTES`. Ces cas se lisent dans `/tasksz` : `effacement_en_panne` (§4).
   Un contact à rejouer refusé une heure de suite (réponse en file, email en cours dans sa boîte) lève l'erreur « effacement à rejouer
-  bloqué » : laisser partir ou annuler la réponse ; si une autre fiche liée ne peut pas être effacée d'office (adresse vérifiée, ou messages sous d'autres adresses),
-  regarder s'il s'agit de la même personne (un conflit de verrou, lui, passe tout seul). Un contact en échec durable est sauté avec l'erreur
+  bloqué » : laisser partir ou annuler la réponse (un conflit de verrou, lui, passe tout seul). Un contact en échec durable est sauté avec l'erreur
   « effacement à rejouer en échec », et la ligne « passage » de la tâche est en `failed` tant que cela dure : lire la cause juste avant.
   Les autres fiches de la personne partent à la suite, au plus 500 par minute (table `erasure_followups`, vide quand c'est fini) ; en
   échec, elles lèvent « fiches liées à un effacé en échec » et passent derrière les autres.
@@ -389,7 +388,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   (sous `migrator`, `UPDATE mailboxes SET enabled = false`, en notant lesquelles l'étaient) et les réactiver quand `/tasksz` rend `ok`.
   **Boîte IMAP** : l'application ne supprime rien dans la boîte ; à chaque effacement, supprimer
   à la main les emails de la personne dans la boîte : réception, indésirables et « Envoyés » (copies de nos réponses, P1-T9b3), puis la corbeille du fournisseur.
-  En attendant l'écran, la procédure ci-dessous reste celle de l'exploitation pour les traces email.
+  La procédure ci-dessous, d'avant l'écran, ne sert plus que si l'application est arrêtée ou ne peut pas effacer.
 - **Effacer les traces email d'un contact** (demande d'effacement ; procédure de l'exploitation d'avant P2-T8b1) :
   1. Annuler ou laisser partir toute réponse en file pour ce contact, laisser l'application traiter les emails reçus, puis **arrêter
      l'application** (un email reçu ou une réponse mise en file pendant l'appel lui échapperait). La procédure refuse, sans rien changer,

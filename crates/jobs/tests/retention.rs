@@ -199,7 +199,7 @@ async fn ac_p2_t8b_erased_after_retention_never_resurrected() -> TestResult {
     let cap = can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
     let (session, token) =
         (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
-    let reauth = Some(ErasureReauth { session: &session, token: &token });
+    let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[] });
     store::erasure::erase(&mut *f.app.acquire().await?, &cap, reauth, ContactId::parse(&nadia)?, at).await?;
     f.clean().await?;
     f.read_mailbox(8).await?;
