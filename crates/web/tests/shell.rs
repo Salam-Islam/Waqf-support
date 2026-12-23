@@ -107,59 +107,69 @@ fn row<'a>(html: &'a str, subject: &str) -> Result<&'a str, String> {
     found.and_then(|f| f.split("</li>").next()).ok_or_else(|| format!("ligne introuvable pour {subject}"))
 }
 
-/// Le volet porte le compte de ma file en grand, puis les trois onglets À moi, Libres, Toutes, dans cet ordre ; les
-/// autres vues sont derrière « + » ; la liste est dans le volet ; un bouton le replie (touche `[`).
+/// P1-T22c (DIRECTION §2) : une icône et un mot par entrée de la navigation, dans l'ordre ; la liste porte trois
+/// onglets pour « À moi » et « Toutes » et aucun ailleurs ; une vue n'a qu'une place dans la page.
 #[tokio::test]
-async fn ac_p1_t21_volet_count_and_three_tabs() -> R<()> {
+async fn ac_p1_t22_navigation_and_tabs() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (me, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
-    for subject in ["un", "deux", "trois"] {
-        let n = conversation(&pool, "Nadia", subject, "open", "normal").await?;
+    for (subject, status) in [("un", "open"), ("deux", "open"), ("trois", "pending")] {
+        let n = conversation(&pool, "Nadia", subject, status, "normal").await?;
         assign(&pool, n, me).await?;
     }
     conversation(&pool, "Omar", "libre", "open", "normal").await?;
-    let (_, html) = get(&app, "/inbox?view=open", &cookie).await?;
-    let volet = html.split("<section class=\"zone volet\"").nth(1).ok_or("volet absent")?;
-    let volet = volet.split("</section>").next().unwrap_or_default();
-    assert!(volet.contains("<p class=\"compte\"><b>3</b> dans ma file</p>"), "compte de ma file : {volet}");
-    let at = |needle: &str| volet.find(needle).ok_or_else(|| format!("{needle} absent : {volet}"));
-    let order = [
-        "id=\"view-mine\"",
-        "À moi",
-        "id=\"view-unassigned\"",
-        "Libres",
-        "id=\"view-open\"",
-        "Toutes",
-        "<summary",
-        "view=pending\"",
-        "view=snoozed\"",
-        "view=resolved\"",
-        "view=spam\"",
-        "<li class=\"conversation\"",
-    ];
-    let positions = order.iter().map(|needle| at(needle)).collect::<Result<Vec<_>, _>>()?;
-    assert!(positions.windows(2).all(|w| w[0] < w[1]), "ordre : {positions:?}");
-    assert!(volet.contains("<button type=\"button\" id=\"volet-fold\" aria-expanded=\"true\" aria-controls=\"volet\""));
-    assert!(volet.contains("<kbd dir=\"ltr\">[</kbd>"), "la touche du volet est montrée : {volet}");
-    // Trois zones : le volet, la demande, puis les détails ; plus de colonne des vues à part.
-    assert!(!html.contains("zone-views") && !html.contains("zone-list"), "{html}");
-    // Une vue secondaire en cours se lit sur le « + » qui la cache.
-    let (_, html) = get(&app, "/inbox?view=resolved", &cookie).await?;
-    assert!(html.contains("<summary class=\"ici\"><span aria-hidden=\"true\">+</span> Résolues<span"), "{html}");
+    let (_, html) = get(&app, "/inbox?view=mine-pending", &cookie).await?;
+    let link = |html: &str, id: &str| -> Result<String, String> {
+        let rest = html.split(&format!("<a id=\"{id}\"")).nth(1).ok_or_else(|| format!("{id} absent : {html}"))?;
+        Ok(rest.split("</a>").next().unwrap_or_default().to_owned())
+    };
+    // La navigation compte ce qui est à traiter ; « Toutes » n'a pas de nombre, elle ne demande rien.
+    for (id, count) in
+        [("view-mine", Some(2)), ("view-unassigned", Some(1)), ("view-mentions", None), ("view-open", None)]
+    {
+        let entry = link(&html, id)?;
+        assert!(entry.contains(&format!("waqf-icons.svg#{id}\"")), "une icône : {entry}");
+        let shown = count.map(|n| format!("<span class=\"count\">{n}</span>"));
+        assert_eq!(entry.contains("class=\"count\""), shown.is_some(), "{entry}");
+        assert!(shown.is_none_or(|shown| entry.contains(&shown)), "{entry}");
+    }
+    // L'onglet ouvert est la page courante ; l'entrée qui le contient est marquée sans prendre sa place.
+    assert!(
+        link(&html, "tab-mine-pending")?.contains("aria-current=\"page\">En attente <span class=\"count\">1</span>")
+    );
+    assert!(link(&html, "view-mine")?.contains("aria-current=\"true\""));
+    assert!(!link(&html, "tab-mine")?.contains("aria-current"), "{html}");
+    assert!(!link(&html, "view-open")?.contains("aria-current"), "{html}");
+    assert!(html.contains("<h2 id=\"list-title\">À moi</h2>"), "{html}");
+    assert!(html.contains("<bdi>trois</bdi>") && !html.contains("<bdi>un</bdi>"), "{html}");
+    let (_, all) = get(&app, "/inbox?view=open", &cookie).await?;
+    for id in ["tab-open", "tab-pending", "tab-snoozed"] {
+        link(&all, id)?;
+    }
+    assert!(!all.contains("id=\"tab-mine\""), "les onglets d'une seule entrée : {all}");
+    // L'entrée de la navigation et son premier onglet mènent à la même vue ; les autres onglets n'ont qu'un lien.
+    for (view, links) in [("open", 2), ("pending", 1), ("snoozed", 1), ("mine", 1)] {
+        assert_eq!(all.matches(&format!(" href=\"/inbox?view={view}\"")).count(), links, "{view}");
+    }
+    for view in ["unassigned", "mentions", "resolved", "spam", "late"] {
+        let (_, html) = get(&app, &format!("/inbox?view={view}"), &cookie).await?;
+        assert!(!html.contains("class=\"liste-onglets\""), "{view} : {html}");
+        assert_eq!(html.matches("aria-current=\"page\"").count(), 1, "{view}");
+        assert_eq!(html.matches(&format!(" href=\"/inbox?view={view}\"")).count(), 1, "{view} : une seule place");
+    }
+    // Le bouton replie la liste, jamais la navigation.
+    assert!(html.contains("id=\"volet-fold\" aria-expanded=\"true\" aria-controls=\"liste\""), "{html}");
     Ok(())
 }
 
-/// Deux signes seulement dans la file : prioritaire (carré tourné plein) et réponse prête (carré en pointillé), chacun
-/// avec son texte pour les lecteurs d'écran ; le volet compte les miens de chaque sorte, et rien quand il n'y en a pas.
+/// La ligne dit en toutes lettres ce qui est prioritaire et là où mon brouillon attend (P1-T22c) ; rien sur les autres.
 #[tokio::test]
 async fn ac_p1_t21_row_signs_priority_and_ready() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (me, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let (other, _) = signed_in(&pool, "b@example.org", "agent").await?;
-    let (_, html) = get(&app, "/inbox?view=open", &cookie).await?;
-    assert!(!html.contains("class=\"marques\""), "aucune marque sans demande : {html}");
     let urgent = conversation(&pool, "Omar", "sujet-urgent", "open", "urgent").await?;
     let ready = conversation(&pool, "Nadia", "sujet-pret", "open", "normal").await?;
     let theirs = conversation(&pool, "Samia", "sujet-autre", "open", "high").await?;
@@ -185,21 +195,17 @@ async fn ac_p1_t21_row_signs_priority_and_ready() -> R<()> {
     let done = conversation(&pool, "Yanis", "sujet-resolu", "resolved", "urgent").await?;
     assign(&pool, done, me).await?;
     let (_, html) = get(&app, "/inbox?view=open", &cookie).await?;
-    let pri = "<i class=\"s-pri\"></i><span class=\"visually-hidden\">";
-    let pret = "<i class=\"s-pret\"></i><span class=\"visually-hidden\">Réponse prête</span>";
+    let pri = "<span class=\"mark mark-priority\">";
+    let pret = "<span class=\"mark mark-ready\">Mon brouillon</span>";
     let line = row(&html, "sujet-urgent")?;
     assert!(line.contains(&format!("{pri}Priorité urgente</span>")) && !line.contains(pret), "{line}");
     let line = row(&html, "sujet-pret")?;
-    assert!(line.contains(pret) && !line.contains("s-pri"), "{line}");
+    assert!(line.contains(pret) && !line.contains("mark-priority"), "{line}");
     // Le brouillon d'un collègue n'est pas une réponse prête pour moi.
     for subject in ["sujet-collegue", "sujet-envoye"] {
-        assert!(!row(&html, subject)?.contains("s-pret"), "{subject}");
+        assert!(!row(&html, subject)?.contains("mark-ready"), "{subject}");
     }
     let line = row(&html, "sujet-autre")?;
-    assert!(line.contains(&format!("{pri}Priorité haute</span>")) && !line.contains("s-pret"), "{line}");
-    assert!(
-        html.contains("<p class=\"marques\"><span><i class=\"s-pri\"></i>Prioritaires 1</span><span><i class=\"s-pret\"></i>Réponses prêtes 1</span></p>"),
-        "{html}"
-    );
+    assert!(line.contains(&format!("{pri}Priorité haute</span>")) && !line.contains("mark-ready"), "{line}");
     Ok(())
 }
