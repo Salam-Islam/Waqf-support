@@ -486,7 +486,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 46 tables sont dessinées en six groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 49 tables sont dessinées en sept groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -876,6 +876,45 @@ erDiagram
   }
 ```
 
+**Centre d'aide** (P4-T1b) : une page par langue avec sa copie de travail ; versions publiées en ajout seul ; une traduction pointe son
+original et la version de l'original qu'elle traduit. Aucun écran encore.
+
+```mermaid
+erDiagram
+  kb_collections ||--o{ articles : "range"
+  articles ||--o{ articles : "traduit"
+  articles ||--o{ article_versions : "publications"
+  article_versions |o--o{ articles : "visible, ou traduite"
+  agents ||--o{ articles : "dernier auteur"
+  agents ||--o{ article_versions : "auteur, relecteur"
+
+  kb_collections {
+    uuid id PK
+    text slug UK
+    jsonb titles
+  }
+  articles {
+    uuid id PK
+    uuid collection_id FK
+    uuid translation_group FK
+    text locale
+    text slug
+    kb_status status
+    integer live_version FK
+    integer source_version FK
+    bigint revision
+  }
+  article_versions {
+    uuid article_id PK
+    integer number PK
+    text title
+    text body_md
+    integer source_version
+    uuid author_id FK
+    uuid reviewed_by FK
+  }
+```
+
 **Audit** : tables sans clé étrangère.
 
 ```mermaid
@@ -952,7 +991,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb` n'a que le fichier d'échange du bot ; `domain::article` n'a que les règles d'un article, sans base ni écran), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage et le budget),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb` n'a que le fichier d'échange du bot ; les articles ont leurs règles, `domain::article`, et leurs tables, `store::articles`, sans écran, image ni page publique), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage et le budget),
 antivirus (`clamd`), stockage objet,
 rebond de notre réponse relié à sa demande (P2-T4c2), annonce « SLA proche » (P2-T12), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 

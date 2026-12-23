@@ -146,7 +146,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-BOT-10 | P5-T8 |
 | F-BOT-5 | P7-T1 à P7-T3 |
 | F-HC-1 à F-HC-4, F-KB-1, F-KB-3 | P4-T1 à P4-T5 |
-| F-KB-2, F-KB-4 | P4-T1a (`ac_p4_t1a_state_machine_exhaustive`, `ac_p4_t1a_live_version_by_state`, `ac_p4_t1a_version_numbers_only_grow`, `ac_p4_t1a_translation_source_rule`, `ac_p4_t1a_edit_and_publish_are_separate_rights`), P4-T1b, P4-T1g (différences) |
+| F-KB-2, F-KB-4 | P4-T1a (`ac_p4_t1a_state_machine_exhaustive`, `ac_p4_t1a_live_version_by_state`, `ac_p4_t1a_version_numbers_only_grow`, `ac_p4_t1a_translation_source_rule`, `ac_p4_t1a_edit_and_publish_are_separate_rights`), P4-T1b (`ac_p4_t1b_article_life_cycle_audited`, `ac_p4_t1b_stale_revision_rejected_without_loss`, `ac_p4_t1b_concurrent_writes_keep_one`, `ac_p4_t1b_translations_flagged_when_original_changes`, `ac_p4_t1b_published_versions_immutable_for_app`, `ac_p4_t1b_impossible_states_refused_by_database`), P4-T1g (différences) |
 | F-BULLETIN-1 à F-BULLETIN-3 | P4-T4, P5-T14 (droit D24 de la réponse groupée) |
 | F-AI-ASSIST | P6-T1 à P6-T5 |
 | F-AI-ANSWER, F-AI-EVAL | P6-T6, P7-T1 à P7-T3 |

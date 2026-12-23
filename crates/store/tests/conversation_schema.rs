@@ -161,7 +161,11 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 48] = [
+    let more_objects: [(&str, &str, &str); 51] = [
+        // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
+        ("app_rw", "kb_collections", "INSERT SELECT"),
+        ("app_rw", "articles", "INSERT SELECT"),
+        ("app_rw", "article_versions", "INSERT SELECT"),
         // Droits en plus d'un agent (P5-T14b, 0049) : donnés et retirés, jamais modifiés.
         ("app_rw", "agent_grants", "DELETE INSERT SELECT"),
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
@@ -248,7 +252,14 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 39] = [
+    let columns: [(&str, &str, &str, String); 40] = [
+        // Copie de travail d'un article (P4-T1b, 0096) : ni l'adresse, ni la langue, ni le groupe, ni la collection.
+        (
+            "app_rw",
+            "articles",
+            "UPDATE",
+            "title body_md source_version author_id status live_version revision updated_at".to_string(),
+        ),
         // Ouvrir la demande marque ses mentions lues (P1-T10c, 0059) : seule `seen_at` change.
         ("app_rw", "note_mentions", "UPDATE", "seen_at".to_string()),
         // Un battement ne change que le type et l'échéance de la présence.

@@ -4,10 +4,10 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (10) : `drafts`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`,
+> Tables **Prévues** (7) : `drafts`, `redirects`, `bulletins`,
 > `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
-> L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task` et `ai_verdict`
+> L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Les types `kb_authority`, `bulletin_status`, `ai_task` et `ai_verdict`
 > sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
 
 Règles :
@@ -725,48 +725,37 @@ CREATE INDEX ON outbound_emails (message_id);
 -- recherche d'un message par l'empreinte de son brut (`messages (raw_blob_sha256) WHERE raw_blob_sha256 IS NOT NULL`).
 
 -- ===== Base de connaissances =====
--- État : Prévu (P4-T1). Aucune migration ne la crée.
-CREATE TABLE kb_collections (id uuid PRIMARY KEY DEFAULT uuidv7(), slug text UNIQUE NOT NULL,
-                             titles jsonb NOT NULL, position int NOT NULL DEFAULT 0);
+-- État : Existe (migration 0096, P4-T1b, `store::articles`). Colonnes exactes dans la migration ; résumé :
+-- kb_status        : 'draft','review','published','archived'.
+-- kb_collections   : id, slug UNIQUE, titles jsonb (langue → titre), position. app_rw : SELECT, INSERT.
+-- articles         : une page par langue et sa copie de travail : collection_id, translation_group (l'original du groupe : lui-même
+--                    pour un original), original_id (générée, remplie pour un original seulement : une traduction ne se traduit pas
+--                    [DB]), locale, slug, title, body_md (≤ 64 Kio), source_version (version de l'original que traduit la copie),
+--                    author_id (dernier auteur du texte), status, live_version (version que voit le public), revision (+1 par geste),
+--                    updated_at. UNIQUE (locale, slug) et (translation_group, locale). [DB] publié ⇒ live_version ; archivé ⇒ aucune.
+--                    app_rw : SELECT, INSERT, UPDATE sauf adresse, langue, groupe et collection ; pas de DELETE.
+-- article_versions : (article_id, number) PK, title, body_md, source_version, author_id, reviewed_by (≠ auteur ; absent : l'auteur a
+--                    publié seul), created_at. app_rw : SELECT, INSERT seulement (ajout seul) [DB].
+-- Une traduction est « à mettre à jour » quand la version qu'elle cite n'a plus le texte de la dernière version publiée de
+-- l'original : déduit à la lecture (`Link::Translation::late`), jamais écrit.
+-- Écarts avec le schéma prévu, et raisons :
+--   * versions numérotées par article, au lieu d'un uuid : même façon de faire que bot_versions et response_revisions ;
+--   * live_version remplace current_version_id : absente quand l'article n'est pas visible, elle dit ce que voit le public ;
+--   * title et body_md aussi sur articles : la copie de travail ne crée pas de version, seule une publication en crée ;
+--   * body_html absent : figer un HTML nettoyé figerait aussi un défaut du nettoyage ; le rendu décidera (P4-T1d) ;
+--   * search_text et tsv absents : la recherche est en P4-T2 (l'ADR 0023 a écarté tsvector).
 
-CREATE TYPE kb_status    AS ENUM ('draft','review','published','archived');
+-- État : Prévu (P4-T1c, F-KB-3). Aucune migration ne les crée. Figés aussi avec chaque version.
 CREATE TYPE kb_authority AS ENUM ('official','team');
-
--- État : Prévu (P4-T1). Aucune migration ne la crée.
-CREATE TABLE articles (
-  id                 uuid PRIMARY KEY DEFAULT uuidv7(),
-  collection_id      uuid NOT NULL REFERENCES kb_collections(id),
-  translation_group  uuid NOT NULL,               -- relie les traductions
-  locale             text NOT NULL,
-  slug               text NOT NULL,
-  current_version_id uuid,                        -- dernière version publiée
-  status             kb_status NOT NULL DEFAULT 'draft',
-  products           text[] NOT NULL DEFAULT '{}',
-  platforms          text[] NOT NULL DEFAULT '{}',
-  app_version_range  text,                        -- ex. ">=6.2,<7"
-  authority          kb_authority NOT NULL DEFAULT 'team',
-  valid_from         timestamptz, valid_until timestamptz,
-  last_reviewed_at   timestamptz,
-  intercom_id        text UNIQUE,                 -- pour les redirections 301
-  UNIQUE (locale, slug),
-  UNIQUE (translation_group, locale)
-);
-
--- État : Prévu (P4-T1). Aucune migration ne la crée.
-CREATE TABLE article_versions (
-  id           uuid PRIMARY KEY DEFAULT uuidv7(),
-  article_id   uuid NOT NULL REFERENCES articles(id),
-  title        text NOT NULL,
-  body_md      text NOT NULL,
-  body_html    text NOT NULL,                     -- rendu + nettoyé
-  search_text  text NOT NULL,                     -- normalisé (arabe, accents)
-  tsv          tsvector NOT NULL,
-  author_id    uuid NOT NULL REFERENCES agents(id),
-  reviewed_by  uuid REFERENCES agents(id),
-  created_at   timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX ON article_versions USING gin (tsv);
-CREATE INDEX ON article_versions USING gin (search_text gin_trgm_ops);
+ALTER TABLE articles
+  ADD products           text[] NOT NULL DEFAULT '{}',
+  ADD platforms          text[] NOT NULL DEFAULT '{}',
+  ADD app_version_range  text,                    -- ex. ">=6.2,<7"
+  ADD authority          kb_authority NOT NULL DEFAULT 'team',
+  ADD valid_from         timestamptz, ADD valid_until timestamptz,
+  ADD last_reviewed_at   timestamptz;
+-- État : Prévu (P4-T3). Aucune migration ne la crée.
+ALTER TABLE articles ADD intercom_id text UNIQUE;  -- pour les redirections 301
 
 -- État : Prévu (P4-T3). Aucune migration ne la crée.
 CREATE TABLE redirects (from_path text PRIMARY KEY, to_path text NOT NULL);
@@ -959,6 +948,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `tracking_tokens` | révoqués |
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
+| `articles`, `article_versions` | non concernés : textes de l'équipe, sans donnée d'un contact (règle d'écriture, aucun contrôle automatique) |
 | `inbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application ; `inbound_outcomes.sender_sha256` de ses adresses remis à NULL)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement. Limites : un brut dont le `From` ou le fichier était illisible au traitement, un brut mis en échec sans être relu (P1-T18c), ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |
 | Blobs `.eml` bruts | **Fait (P2-T8b)** : supprimés par la tâche `effacement` (`erasure_blobs`) s'ils ne servent plus ; la procédure `erase_mail_traces` (0027) laisse encore la suppression à la main. **Cible** : supprimés, **y compris toutes leurs versions** (versioning du stockage objet) et la copie chez le second fournisseur |
 | Sauvegardes | effacement au fil de la rotation (35 jours), mentionné dans la politique de confidentialité ; une base restaurée d'avant l'effacement est effacée de nouveau par la liste hors base `<blob_dir>/erasures.list` (tâche `effacement`, `ac_p2_t8b_erasure_replayed_after_restore`). Limite : un serveur perdu avec son disque perd aussi la liste ; un email du contact relu dans la boîte après une restauration ouvre un nouveau contact |

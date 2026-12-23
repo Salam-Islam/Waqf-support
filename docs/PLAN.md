@@ -654,7 +654,7 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 
 **[ ] P4-T1 — Modèle et éditeur KB** (collections, articles, versions, traductions, statuts, images nettoyées ; F-KB-1 à F-KB-4). Lots (découpage du 23 déc. 2026), les trois premiers sans écran :
 - **[x] P4-T1a — Cœur pur** (`domain::article`) : textes validés (titre, Markdown, adresse), états brouillon, relecture, publié, archivé, avec la version que voit le public, numéros de version, règle de la version traduite, capacités `CanEditHelpCenter` (D13) et `CanPublishHelpCenter` (D14). Tests : `ac_p4_t1a_*`.
-- **[ ] P4-T1b — Base** (`store::articles`, migration) : collections, articles, versions publiées en ajout seul (droits de `app_rw`), conflit de version, traductions liées et signalées, audit. Tests : `ac_p4_t1b_*`.
+- **[x] P4-T1b — Base** (`store::articles`, migration 0096) : collections, articles, versions publiées en ajout seul (droits de `app_rw`), conflit de version, traductions liées et signalées, audit. Tests : `ac_p4_t1b_*`.
 - **[ ] P4-T1c — Métadonnées et rangement** (F-KB-3) : produits, plateformes, plage de versions, autorité, validité, date de relecture, figés avec la version ; changer l'adresse d'un article jamais publié ; renommer, ordonner une collection, déplacer un article ; liste des articles.
 - **[ ] P4-T1d — Rendu sûr** : Markdown rendu puis nettoyé (`ammonia`), liens et vidéos YouTube avec horodatage (F-KB-1). Demande l'accord du propriétaire pour un lecteur Markdown (dépendance nouvelle) ou un sous-ensemble maison.
 - **[ ] P4-T1e — Images** : téléversées, reconstruites par le service isolé `render` (ni EXIF ni contenu caché), redimensionnées.
