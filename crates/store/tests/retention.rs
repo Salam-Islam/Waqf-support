@@ -172,6 +172,13 @@ async fn ac_p2_t8b_sent_files_kept_until_long_after_closing() -> TestResult {
     assert_eq!(purge_sent_files(&app, ago(365)?, ago(0)?).await?, 0, "envoi pas confirmé");
     sqlx::raw_sql("UPDATE outbox SET sent_at = now(), dead_at = NULL").execute(&pool).await?;
 
+    // Une autre ligne sur la même réponse, jamais partie, ne retient pas le fichier : seul l'envoi au contact compte.
+    sqlx::raw_sql(
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, dead_at)
+           SELECT 'webhook', 'webhook:f1', '{}', message_id, now() FROM outbox WHERE idempotency_key = 'send_email:f1'",
+    )
+    .execute(&pool)
+    .await?;
     assert_eq!(due_sent_files(&app, ago(365)?).await?, Due { items: 1, bytes: 10 });
     assert_eq!(purge_sent_files(&app, ago(365)?, ago(0)?).await?, 1);
     assert_eq!(texts(&pool, QUEUED).await?, ["f1"]);

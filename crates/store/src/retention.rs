@@ -79,7 +79,8 @@ pub async fn purge_sent_files(pool: &PgPool, cutoff: Timestamp, now: Timestamp) 
            SELECT f.id FROM reply_files f JOIN conversations c ON c.id = f.conversation_id
             WHERE f.message_id IS NOT NULL AND f.purged_at IS NULL AND c.status = 'closed'
               AND c.status_since < 'epoch'::timestamptz + $1 * interval '1 microsecond'
-              AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = f.message_id AND o.sent_at IS NULL)
+              AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = f.message_id AND o.kind = 'send_email'
+                                AND o.sent_at IS NULL)
             LIMIT $2 FOR UPDATE OF f SKIP LOCKED
          ), purged AS (
            UPDATE reply_files SET purged_at = 'epoch'::timestamptz + $3 * interval '1 microsecond'
@@ -122,7 +123,8 @@ pub async fn due_sent_files(pool: &PgPool, cutoff: Timestamp) -> Result<Due, Rep
            FROM reply_files f JOIN conversations c ON c.id = f.conversation_id
           WHERE f.message_id IS NOT NULL AND f.purged_at IS NULL AND c.status = 'closed'
             AND c.status_since < 'epoch'::timestamptz + $1 * interval '1 microsecond'
-            AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = f.message_id AND o.sent_at IS NULL)",
+            AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = f.message_id AND o.kind = 'send_email'
+                                AND o.sent_at IS NULL)",
         cutoff,
     )
     .await

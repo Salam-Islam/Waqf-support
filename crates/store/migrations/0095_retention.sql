@@ -57,7 +57,8 @@ BEGIN
   IF OLD.purged_at IS NOT NULL OR NEW.purged_at IS NULL
      OR NOT EXISTS (SELECT 1 FROM public.conversations c WHERE c.id = OLD.conversation_id AND c.status = 'closed'
                      AND c.status_since < now() - interval '2136 hours')
-     OR EXISTS (SELECT 1 FROM public.outbox o WHERE o.message_id = OLD.message_id AND o.sent_at IS NULL) THEN
+     OR EXISTS (SELECT 1 FROM public.outbox o WHERE o.message_id = OLD.message_id AND o.kind = 'send_email'
+                 AND o.sent_at IS NULL) THEN
     RAISE EXCEPTION 'fichier envoyé : contenu encore à garder' USING ERRCODE = 'insufficient_privilege';
   END IF;
   RETURN NEW;
