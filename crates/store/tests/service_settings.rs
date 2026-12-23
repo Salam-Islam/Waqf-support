@@ -1,0 +1,296 @@
+//! P2-T8a (F-ADMIN-1) : réglages gardés en base (migration 0110), changés par qui en a le droit, au journal.
+
+mod common;
+
+use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role, sqlstate};
+use domain::authz::{
+    CanChangeSensitiveSettings, CanChangeSettings, can_change_sensitive_settings, can_change_settings,
+};
+use domain::retention::{RetentionMode, RetentionPolicy};
+use domain::service_settings::{Everyday, Lasting, ServiceSettings};
+use domain::{AgentId, Role, Timestamp};
+use sqlx::PgPool;
+use store::service_settings::{self, Live, SaveError, Saved, SettingsReauth};
+use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+
+type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const OWNER: &str = "00000000-0000-0000-0000-0000000000a1";
+const SESSION: [u8; 32] = [7; 32];
+const TOKEN: [u8; 32] = [8; 32];
+const DAY: [u32; 10] = [48, 5, 20, 80, 10, 40, 5, 30, 2, 8];
+
+fn now() -> R<Timestamp> {
+    Ok(Timestamp::from_unix_micros(1_800_000_000_000_000)?)
+}
+
+fn everyday_cap() -> R<CanChangeSettings> {
+    Ok(can_change_settings(&testkit::active_principal(AgentId::parse(OWNER)?, Role::Admin)?)?)
+}
+
+fn lasting_cap() -> R<CanChangeSensitiveSettings> {
+    Ok(can_change_sensitive_settings(&testkit::active_principal(AgentId::parse(OWNER)?, Role::Owner)?)?)
+}
+
+async fn owner(pool: &PgPool) -> R {
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'o@example.org', 'O', 'owner')")
+        .bind(OWNER)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// La propriétaire vient de se ré-authentifier pour ce geste.
+async fn reauthenticated(pool: &PgPool) -> R {
+    sqlx::query(
+        "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at, kind, reauth_at, reauth_token_hash)
+         SELECT sha256($1), $2::uuid, t, t, t + interval '1 day', 'full', t, sha256('waqf:reauth:sensitive_settings:'::bytea || $3)
+         FROM (SELECT 'epoch'::timestamptz + $4 * interval '1 microsecond' AS t) AS now
+         ON CONFLICT (id_hash) DO UPDATE SET reauth_at = EXCLUDED.reauth_at, reauth_token_hash = EXCLUDED.reauth_token_hash",
+    )
+    .bind(SESSION.as_slice())
+    .bind(OWNER)
+    .bind(TOKEN.as_slice())
+    .bind(now()?.as_unix_micros())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Lignes du journal : réglage, ancienne valeur, nouvelle, auteur.
+async fn logged(pool: &PgPool) -> R<Vec<(String, i64, i64, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT details->>'setting', (details->>'from')::bigint, (details->>'to')::bigint, actor_id::text
+         FROM audit.audit_log WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Jamais enregistrés : les réglages du serveur. Enregistrés : ceux de la base, chaque changement au journal avec son
+/// ancienne valeur ; les mêmes valeurs n'écrivent rien.
+#[tokio::test]
+async fn ac_p2_t8a_saved_settings_win_and_are_audited() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let live = Live::new(ServiceSettings::default());
+    assert_eq!(live.reload(&pool).await?.settings, ServiceSettings::default());
+    let mut conn = pool.acquire().await?;
+    let same = live.get().everyday();
+    // Première fois, mêmes valeurs : écrites et au journal, le groupe ne suit plus la configuration du serveur.
+    assert_eq!(service_settings::save_everyday(&mut conn, &everyday_cap()?, &live, same, 0).await?, Saved::Changed);
+    let fixed: Vec<_> = logged(&pool).await?.into_iter().map(|(name, from, to, _)| (name, from == to)).collect();
+    assert_eq!(fixed, Everyday::FIELDS.map(|field| (field.name.to_owned(), true)));
+    assert_eq!(service_settings::save_everyday(&mut conn, &everyday_cap()?, &live, same, 1).await?, Saved::Unchanged);
+    assert_eq!(logged(&pool).await?.len(), Everyday::FIELDS.len());
+
+    let mut values = same.values();
+    (values[0], values[9]) = (48, 36);
+    let new = Everyday::from_values(values)?;
+    assert_eq!(service_settings::save_everyday(&mut conn, &everyday_cap()?, &live, new, 1).await?, Saved::Changed);
+    assert_eq!(live.get().everyday(), new, "servi tout de suite, sans redémarrer");
+    let line = |name: &str, from, to| (name.to_owned(), from, to, OWNER.to_owned());
+    assert_eq!(
+        logged(&pool).await?.split_off(Everyday::FIELDS.len()),
+        [line("auto_resolve_hours", 168, 48), line("sla_urgent_resolution_hours", 72, 36)]
+    );
+    let restarted = Live::new(ServiceSettings::default());
+    let read = restarted.reload(&pool).await?;
+    assert_eq!((read.settings.everyday(), read.versions), (new, (2, 0)));
+    assert_eq!(restarted.get(), live.get());
+    Ok(())
+}
+
+/// Page restée ouverte pendant qu'un collègue enregistrait : refus, rien d'écrit.
+#[tokio::test]
+async fn ac_p2_t8a_stale_settings_page_refused() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    reauthenticated(&pool).await?;
+    let live = Live::new(ServiceSettings::default());
+    let mut conn = pool.acquire().await?;
+    let (first, second) = (Everyday::from_values(DAY)?, ServiceSettings::default().everyday());
+    service_settings::save_everyday(&mut conn, &everyday_cap()?, &live, first, 0).await?;
+    let stale = service_settings::save_everyday(&mut conn, &everyday_cap()?, &live, second, 0).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    let (session, token) =
+        (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
+    let reauth = SettingsReauth { session: &session, token: &token };
+    let lasting = Lasting::from_values([336, 90, 365])?;
+    let stale = service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 1, now()?).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    // L'autre groupe a sa propre version ; un refus ne consomme pas la ré-authentification.
+    assert_eq!(
+        service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await?,
+        Saved::Changed
+    );
+    assert_eq!(
+        (live.get().everyday(), live.get().lasting(), live.reload(&pool).await?.versions),
+        (first, lasting, (1, 1))
+    );
+    Ok(())
+}
+
+/// Ce qui ferme ou supprime pour toujours exige une ré-authentification récente pour ce geste, consommée par lui.
+#[tokio::test]
+async fn ac_p2_t8a_sensitive_settings_require_reauth() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    reauthenticated(&pool).await?;
+    let live = Live::new(ServiceSettings::default());
+    let mut conn = pool.acquire().await?;
+    // Avec les seuls droits de l'application.
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let session = SessionHash::of_token(&SESSION);
+    let lasting = Lasting::from_values([336, 90, 365])?;
+    let other = ReauthTokenHash::of(&TOKEN, ReauthPurpose::ManageTeam);
+    let reauth = SettingsReauth { session: &session, token: &other };
+    let refused = service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await;
+    assert!(matches!(refused, Err(SaveError::Reauth)), "{refused:?}");
+    assert_eq!(live.reload(&pool).await?.settings, ServiceSettings::default());
+    let token = ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings);
+    let reauth = SettingsReauth { session: &session, token: &token };
+    service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await?;
+    let logged = logged(&pool).await?;
+    let names: Vec<(&str, i64, i64)> = logged.iter().map(|(n, from, to, _)| (n.as_str(), *from, *to)).collect();
+    assert_eq!(names, [("auto_close_hours", 0, 336), ("raw_days", 0, 90), ("sent_file_days", 0, 365)]);
+    let again = service_settings::save_lasting(
+        &mut conn,
+        &lasting_cap()?,
+        reauth,
+        &live,
+        Lasting::from_values([0; 3])?,
+        1,
+        now()?,
+    )
+    .await;
+    assert!(matches!(again, Err(SaveError::Reauth)), "une ré-authentification ne sert qu'une fois : {again:?}");
+    Ok(())
+}
+
+/// « Jamais » choisi quand le serveur est à l'essai (montré comme 0) : enregistré quand même, il tient si le serveur passe
+/// ensuite à la suppression. Sans changement, la ré-authentification est consommée aussi ; un propriétaire retiré
+/// n'enregistre plus rien.
+#[tokio::test]
+async fn ac_p2_t8a_never_is_kept_even_when_already_shown() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let server = |mode| -> R<ServiceSettings> {
+        let retention = Some(RetentionPolicy::from_days(mode, Some(90), Some(365))?);
+        Ok(ServiceSettings { retention, ..ServiceSettings::default() })
+    };
+    let live = Live::new(server(RetentionMode::Count)?);
+    let never = Lasting::from_values([0; 3])?;
+    assert_eq!(live.get().lasting(), never);
+    let (session, token) =
+        (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
+    let reauth = SettingsReauth { session: &session, token: &token };
+    let cap = lasting_cap()?;
+    let at = now()?;
+    // Une connexion par enregistrement : un refus rend ses verrous avec elle.
+    let save = async |new, seen| {
+        let mut conn = pool.acquire().await?;
+        service_settings::save_lasting(&mut conn, &cap, reauth, &live, new, seen, at).await
+    };
+    for (seen, expected) in [(0, Saved::Changed), (1, Saved::Unchanged)] {
+        reauthenticated(&pool).await?;
+        let saved = save(never, seen).await?;
+        assert_eq!(saved, expected);
+        let again = save(never, 1).await;
+        assert!(matches!(again, Err(SaveError::Reauth)), "{again:?}");
+    }
+    assert_eq!(logged(&pool).await?.len(), 3);
+    let later = Live::new(server(RetentionMode::Delete)?).reload(&pool).await?.settings;
+    assert_eq!((later.retention, later.lasting()), (None, never));
+
+    reauthenticated(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
+    let delete = Lasting::from_values([168, 45, 90])?;
+    let removed = save(delete, 1).await;
+    assert!(matches!(removed, Err(SaveError::Reauth)), "{removed:?}");
+    Ok(())
+}
+
+/// Une lecture commencée avant un enregistrement et finie après ne remet pas les anciennes valeurs en service.
+#[tokio::test]
+async fn ac_p2_t8a_late_reading_never_undoes_a_change() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let live = Live::new(ServiceSettings::default());
+    let mut conn = pool.acquire().await?;
+    let old = service_settings::load(&pool, &ServiceSettings::default()).await?;
+    let new = Everyday::from_values(DAY)?;
+    service_settings::save_everyday(&mut conn, &everyday_cap()?, &live, new, 0).await?;
+    live.publish(old);
+    assert_eq!(live.get().everyday(), new);
+    Ok(())
+}
+
+/// La base tient les mêmes bornes que le domaine, et l'application ne peut ni ajouter ni effacer la ligne.
+#[tokio::test]
+async fn ac_p2_t8a_database_keeps_the_limits() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut conn = pool.acquire().await?;
+    for sql in ["INSERT INTO service_settings DEFAULT VALUES", "DELETE FROM service_settings"] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?.as_deref(), Some(INSUFFICIENT_PRIVILEGE), "{sql}");
+    }
+    let write = |day: Option<Vec<i32>>, lasting: Option<Vec<i32>>| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(
+                "UPDATE service_settings SET (auto_resolve_hours, reply_cancel_secs, sla_low_first_hours,
+                   sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
+                   sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours)
+                   = (($1::int[])[1], ($1::int[])[2], ($1::int[])[3], ($1::int[])[4], ($1::int[])[5], ($1::int[])[6],
+                      ($1::int[])[7], ($1::int[])[8], ($1::int[])[9], ($1::int[])[10]),
+                   (auto_close_hours, raw_days, sent_file_days) = (($2::int[])[1], ($2::int[])[2], ($2::int[])[3])",
+            )
+            .bind(day)
+            .bind(lasting)
+            .execute(&pool)
+            .await
+        }
+    };
+    let write = async |day, lasting| -> R<bool> {
+        let state = sqlstate(write(day, lasting).await)?;
+        assert!(state.is_none() || state.as_deref() == Some(CHECK_VIOLATION), "{state:?}");
+        Ok(state.is_none())
+    };
+    let ints = |values: &[u32]| values.iter().map(|v| i32::try_from(*v)).collect::<Result<Vec<_>, _>>();
+    assert!(write(None, None).await?);
+    for (i, field) in Everyday::FIELDS.iter().enumerate() {
+        // Les autres valeurs laissent toute la place à celle-ci (première réponse à 1 h, résolution au plus haut).
+        let mut values = [24, 0, 1, 8_760, 1, 8_760, 1, 8_760, 1, 8_760];
+        for (value, ok) in [(field.min, true), (field.max, true), (field.max + 1, false)] {
+            values[i] = value;
+            assert_eq!(Everyday::from_values(values).is_ok(), ok, "{} {value}", field.name);
+            assert_eq!(write(Some(ints(&values)?), None).await?, ok, "{} {value}", field.name);
+        }
+        let mut below = ints(&values.map(|v| v.min(8_760)))?;
+        below[i] = i32::try_from(field.min)? - 1;
+        assert!(!write(Some(below), None).await?, "{} sous son minimum", field.name);
+    }
+    for i in [2, 4, 6, 8] {
+        let mut values = DAY;
+        values[i] = values[i + 1] + 1;
+        assert!(!write(Some(ints(&values)?), None).await?, "première réponse après la résolution");
+    }
+    for (i, field) in Lasting::FIELDS.iter().enumerate() {
+        for (value, ok) in [
+            (0, true),
+            (field.min, true),
+            (field.max, true),
+            (1, false),
+            (field.min - 1, false),
+            (field.max + 1, false),
+        ] {
+            let mut values = [0; 3];
+            values[i] = value;
+            assert_eq!(write(None, Some(ints(&values)?)).await?, ok, "{} {value}", field.name);
+        }
+    }
+    // Un groupe est entier ou absent.
+    assert!(sqlx::query("UPDATE service_settings SET raw_days = NULL").execute(&pool).await.is_err());
+    assert!(sqlx::query("UPDATE service_settings SET auto_resolve_hours = 48").execute(&pool).await.is_err());
+    Ok(())
+}
