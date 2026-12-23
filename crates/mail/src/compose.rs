@@ -10,7 +10,9 @@ use domain::inbox::neutralize_bidi;
 use domain::reply::ReplyBody;
 use domain::reply_token::{ReplySigner, format_reply_tag};
 use domain::richtext::{Block, Inline, Line, authored_blocks, authored_plain};
-use domain::{ConversationId, EmailAddress, Locale, MessageId, Timestamp, limits};
+use domain::{
+    ConversationId, ConversationNumber, ConversationPrefix, EmailAddress, Locale, MessageId, Timestamp, limits,
+};
 use lettre::Message;
 use lettre::message::header::{ContentTransferEncoding, ContentType, Header, HeaderName, HeaderValue};
 use lettre::message::{Attachment, Body, Mailbox, MultiPart, SinglePart};
@@ -183,14 +185,21 @@ fn references_of(chain: &[String], in_reply_to: Option<&str>) -> Vec<String> {
 
 fn subject_of(subject: &str, number: &str) -> String {
     let mut text = one_line(subject, limits::REPLY_SUBJECT_MAX_CHARS * 2);
-    let tag = format!("[{number}]");
+    let prefix = number.rsplit_once('-').and_then(|(prefix, _)| ConversationPrefix::parse(prefix).ok());
+    // Un numéro de cette instance à la fin du sujet, le nôtre ou celui de la demande d'avant (close, à laquelle celle-ci
+    // fait suite) : deux numéros rattacheraient la réponse au premier, donc à la demande close.
+    let without_number = |text: &str| -> Option<usize> {
+        let (before, inside) = text.strip_suffix(']')?.rsplit_once('[')?;
+        let ours = prefix.as_ref().is_some_and(|prefix| ConversationNumber::parse(inside, prefix).is_ok());
+        (ours || inside == number).then_some(before.len())
+    };
     loop {
         let trimmed = text.trim();
         let stripped = trimmed
             .get(..3)
             .filter(|p| p.eq_ignore_ascii_case("re:"))
             .and_then(|_| trimmed.get(3..))
-            .or_else(|| trimmed.strip_suffix(tag.as_str()));
+            .or_else(|| trimmed.get(..without_number(trimmed)?));
         match stripped {
             Some(rest) => text = rest.trim().to_owned(),
             None => break,

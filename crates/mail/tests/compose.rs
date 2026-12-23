@@ -155,6 +155,26 @@ fn ac_p1_t9b_no_header_injection_from_subject() -> R<()> {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (T9) : une demande ouverte à la suite d'une autre garde l'ancien sujet ; un seul numéro part, le sien.
+#[test]
+fn ac_p1_t9b_subject_carries_only_its_own_number() -> R<()> {
+    let f = fixture("en", "Hello")?;
+    for (subject, expected) in [
+        ("Re: Écran noir [WS-5]", "Re: Écran noir [WS-1234]"),
+        ("Écran noir [WS-5] [WS-77]", "Re: Écran noir [WS-1234]"),
+        ("Re: Écran noir [WS-5] Re: [WS-1234]", "Re: Écran noir [WS-5] Re: [WS-1234]"),
+        ("Écran noir [AB-5]", "Re: Écran noir [AB-5] [WS-1234]"),
+        ("Écran noir [WS-05]", "Re: Écran noir [WS-05] [WS-1234]"),
+        ("Écran [WS-5] noir", "Re: Écran [WS-5] noir [WS-1234]"),
+        ("Écran noir [salle]", "Re: Écran noir [salle] [WS-1234]"),
+    ] {
+        let email = build(&f, |r| r.subject = subject)?;
+        let parsed = MessageParser::default().parse(&email.raw).ok_or("illisible")?;
+        assert_eq!(parsed.subject(), Some(expected), "{subject}");
+    }
+    Ok(())
+}
+
 fn html_of(email: &ComposedEmail) -> R<String> {
     let parsed = MessageParser::default().parse(&email.raw).ok_or("illisible")?;
     Ok(parsed.body_html(0).ok_or("pas de HTML")?.replace("\r\n", "\n"))
