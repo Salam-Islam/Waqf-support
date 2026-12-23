@@ -212,6 +212,11 @@ mutants-diff BASE="origin/main" *ARGS="":
 sim SEED="1":
     cargo run -q -p sim --example sim -- {{SEED}}
 
+# Rejoue des graines sur le vrai code et un vrai PostgreSQL, comparées au modèle (P2-T1c1) : `just sim-pg 1-1000`, environ
+# 3 à 5 s par graine. Sert aussi à rejouer une seule graine : `just sim-pg 12`.
+sim-pg SEEDS="1-60":
+    SIM_PG_SEEDS={{SEEDS}} cargo test -q -p sim --test postgres -- --nocapture ac_p2_t1_pg_seeds_match_model
+
 # Remet `fuzz/Cargo.lock` aux versions exactes de la production (`Cargo.lock`) ; seules les crates propres au fuzzing
 # (libfuzzer-sys et ce qu'elle tire) gardent la leur. Lancé par `just fuzz` : on ne teste jamais d'autres versions que
 # celles qui tournent, même juste après une mise à jour de Renovate. `--locked` ensuite : rien ne bouge à la compilation.
