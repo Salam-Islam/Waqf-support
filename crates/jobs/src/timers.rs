@@ -166,9 +166,21 @@ pub async fn auto_status_pass(
     close: AutoClose,
     delays: AutoDelays,
 ) -> Result<Aged, RepoError> {
+    status_pass(repo, now, page, (close, delays), None).await
+}
+
+/// Comme `auto_status_pass` ; avec `live`, un « jamais » enregistré pendant le passage arrête la clôture à la page
+/// suivante (`paged`) : une demande fermée ne se rouvre pas.
+async fn status_pass(
+    repo: &PgRepo,
+    now: Timestamp,
+    page: u16,
+    (close, delays): (AutoClose, AutoDelays),
+    live: Option<(&Live, &PgPool)>,
+) -> Result<Aged, RepoError> {
     let resolved = deadline_pass(repo, now, page, Deadline::AutoResolve(delays)).await?;
     let closed = match close {
-        AutoClose::On => deadline_pass(repo, now, page, Deadline::AutoClose(delays)).await?,
+        AutoClose::On => paged(repo, now, page, Deadline::AutoClose(delays), live).await?,
         AutoClose::Off => Woken::default(),
     };
     Ok(Aged { resolved: resolved.woken, closed: closed.woken, failed: resolved.failed + closed.failed })
@@ -207,16 +219,13 @@ pub async fn run<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, pause: &mut P) {
 pub async fn run_auto_status<C: Clock, P: Pause>(repo: &PgRepo, pool: &PgPool, live: &Live, clock: &C, pause: &mut P) {
     every(pause, limits::WAKE_POLL_INTERVAL, || async {
         let pass = async {
+            let set = live.reload(pool).await?.settings;
             let (now, page) = (clock.now(), limits::WAKE_BATCH_MAX);
-            let delays = live.reload(pool).await?.settings.delays;
-            let resolved = deadline_pass(repo, now, page, Deadline::AutoResolve(delays)).await?;
-            // Une demande fermée ne se rouvre jamais : « jamais » enregistré pendant le passage arrête à la page suivante.
-            let closed = paged(repo, now, page, Deadline::AutoClose(delays), Some((live, pool))).await?;
-            Ok::<_, RepoError>(resolved.woken + closed.woken)
+            status_pass(repo, now, page, (set.close, set.delays), Some((live, pool))).await
         };
         let (timed, done) = pass_log::watch(Task::Deadlines, pass).await;
         match done {
-            Ok(done) => timed.done(pass_log::count(done)),
+            Ok(done) => timed.done(pass_log::count(done.resolved + done.closed)),
             Err(error) => {
                 tracing::warn!(%error, "auto-résolution et auto-clôture interrompues, nouvel essai au prochain passage");
                 timed.failed(0);
