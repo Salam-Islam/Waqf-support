@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use domain::authz::can_reply;
 use domain::ports::{OutboundMail, OutgoingMail, SendFailure, TaskHealth};
-use domain::reply_token::reply_conversation;
+use domain::reply_token::{RecipientToken, recipients_token};
 use domain::role::Role;
 use domain::timestamp::Timestamp;
 use domain::{AgentId, ConversationId, ConversationPrefix, MessageId};
@@ -172,8 +172,8 @@ async fn ac_p1_t9b_worker_sends_composed_reply() -> TestResult {
     assert_eq!(header("references").as_deref(), Some("<client-0@example.net> <client-1@example.net>"));
     assert!(header("subject").is_some_and(|s| s.contains("[WS-")), "{raw}");
     let reply_to = header("reply-to").ok_or("pas de Reply-To")?;
-    let conversation = reply_conversation(&reply_to, "reply.example.org", &[keys()?.signer()]);
-    assert_eq!(conversation.map(|c| c.to_string()).as_deref(), Some(CONVERSATION));
+    let token = recipients_token(&[reply_to], "reply.example.org", &[keys()?.signer()]);
+    assert_eq!(token, RecipientToken::Valid(ConversationId::parse(CONVERSATION)?));
     assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
     Ok(())
 }
