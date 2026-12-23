@@ -163,7 +163,7 @@ async fn stop_reason(tx: &mut Transaction<'_, Postgres>) -> Result<Option<StopRe
 }
 
 /// Le pointeur, verrouillé : deux gestes passent l'un après l'autre.
-async fn locked(tx: &mut Transaction<'_, Postgres>) -> Result<Live, BotStoreError> {
+pub(crate) async fn locked(tx: &mut Transaction<'_, Postgres>) -> Result<Live, BotStoreError> {
     sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut **tx).await?;
     live(tx).await
 }
@@ -204,7 +204,7 @@ async fn alert(tx: &mut Transaction<'_, Postgres>, template: &str, event: i64) -
     Ok(())
 }
 
-async fn record(
+pub(crate) async fn record(
     tx: &mut Transaction<'_, Postgres>,
     actor: AuditActor,
     action: &'static str,

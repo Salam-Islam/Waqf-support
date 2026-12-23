@@ -13,7 +13,7 @@
 //! variable `WAQF_<NOM>`.
 
 use std::future::{Future, IntoFuture};
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -23,13 +23,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use domain::mailbox::SendMode;
-use domain::{ConversationPrefix, EmailAddress, Locale, Timestamp, limits};
+use domain::{ContactId, ConversationPrefix, EmailAddress, Locale, Timestamp, limits};
 use jobs::heartbeat::{Beat, Heartbeats};
 use jobs::pass_log::Task;
 use jobs::supervise::Exit;
 use serde::Deserialize;
 use sqlx::Connection;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
+use store::contact_export::{Bounds, Target, Who};
 use store::mailboxes::{MailboxConfig, MailboxError};
 use store::send_mode::Waiting;
 use store::setup::SetupError;
@@ -770,6 +771,39 @@ async fn agent_reset(config: &Config, email: &str) -> Result<()> {
     Ok(())
 }
 
+/// L'adresse d'une ligne de l'entrée standard (`--email -`) : elle ne paraît ni dans `ps` ni dans l'historique du shell.
+fn email_from(input: impl BufRead) -> Result<Who> {
+    let mut line = String::new();
+    // Un octet de trop : une adresse trop longue est refusée, pas coupée en une autre.
+    input
+        .take(u64::try_from(limits::EMAIL_MAX_BYTES)?.saturating_add(1))
+        .read_line(&mut line)
+        .context("adresse illisible")?;
+    Ok(Who::Email(EmailAddress::parse(line.trim_end()).context("adresse email invalide")?))
+}
+
+/// Export des données d'un contact (P2-T8b3) dans un dossier neuf. La ligne rendue ne porte que des nombres.
+async fn contact_export(config: &Config, who: &Who, prefix: &ConversationPrefix, dir: &Path) -> Result<String> {
+    let blob_dir = config.blob_dir.as_deref().context("blob_dir absent de la configuration : fichiers introuvables")?;
+    let blobs = store::blobs::FsBlobStore::open(blob_dir).context("stockage des fichiers illisible")?;
+    let micros = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?;
+    let now = Timestamp::from_unix_micros(micros)?;
+    let mut conn = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion à la base impossible")?;
+    let cap = domain::authz::CanExportPerson::for_server_command();
+    let target = Target { dir, bounds: Bounds::default() };
+    let done = store::contact_export::export(&mut conn, &blobs, &cap, who, prefix, target, now)
+        .await
+        .context("export refusé")?;
+    tracing::info!(messages = done.messages, files = done.files, missing = done.missing, "contact exporté");
+    Ok(format!(
+        "contact {} exporté : {} message(s), {} fichier(s), {} contenu(s) expiré(s) ou absent(s) ; laissé de côté : {} \
+         note(s) interne(s), {} réponse(s) parties ailleurs, {} revenue(s) ou refusée(s)",
+        done.contact, done.messages, done.files, done.missing, done.notes, done.replies, done.returned
+    ))
+}
+
 /// Marche parallèle (P2-T10a) : coupe (`parallel`) ou rallume (`live`) l'envoi des réponses d'une boîte, avec l'audit,
 /// et retient ce qui attendait encore. Une réponse retenue ne part jamais plus tard. Couper l'envoi quand des réponses
 /// attendent est refusé (leur nombre est dit) sauf avec `--force` (`Waiting::Hold`).
@@ -807,6 +841,7 @@ const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <ad
                      | app agent-reset --email <adresse> [config.toml] \
                      | app mailbox-send-mode --address <adresse> parallel [--force]|live [config.toml] \
                      | app migrate [--bootstrap <superutilisateur>] [config.toml] \
+                     | app contact-export --contact <identifiant>|--email <adresse ou -> --out <dossier> [config.toml] \
                      | app images-retry [config.toml] \
                      | app audit-check <ligne> <empreinte> [config.toml] \
                      | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
@@ -819,6 +854,8 @@ enum Command {
     OwnerRemove(String),
     AgentReset(String),
     MailboxSendMode(String, SendMode, Waiting),
+    /// Sans contact : l'adresse se lit sur l'entrée standard.
+    ContactExport(Option<Who>, PathBuf),
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
@@ -854,6 +891,20 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
                 Command::MailboxSendMode(address.clone(), SendMode::parse(mode).context(USAGE)?, Waiting::Refuse),
                 rest,
             ),
+            _ => anyhow::bail!(USAGE),
+        },
+        [command, rest @ ..] if command == "contact-export" => match rest {
+            [flag, who, out, dir, rest @ ..] if out == "--out" && !dir.starts_with('-') => {
+                let who = match flag.as_str() {
+                    "--contact" => {
+                        Some(Who::Contact(ContactId::parse(who).context("identifiant de contact mal formé")?))
+                    }
+                    "--email" if who == "-" => None,
+                    "--email" => Some(Who::Email(EmailAddress::parse(who).context("adresse email invalide")?)),
+                    _ => anyhow::bail!(USAGE),
+                };
+                (Command::ContactExport(who, PathBuf::from(dir)), rest)
+            }
             _ => anyhow::bail!(USAGE),
         },
         [command, flag, role, rest @ ..] if command == "migrate" && flag == "--bootstrap" && !role.starts_with('-') => {
@@ -1041,6 +1092,13 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         Command::MailboxSendMode(ref address, mode, waiting) => {
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
             let line = send_mode_change(&config, address, mode, waiting).await?;
+            writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::ContactExport(who, ref dir) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            let who = who.map_or_else(|| email_from(std::io::stdin().lock()), Ok)?;
+            let line = contact_export(&config, &who, &conversation_prefix, dir).await?;
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::SUCCESS);
         }
@@ -1988,6 +2046,68 @@ mod tests {
         ] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t8b_export_command_line() -> anyhow::Result<()> {
+        use store::contact_export::Who;
+        let id = "0190a8f0-0000-7000-8000-0000000000c1";
+        let by_id = Command::ContactExport(Some(Who::Contact(domain::ContactId::parse(id)?)), "/export/c1".into());
+        let parsed = parse_args(&args(&["contact-export", "--contact", id, "--out", "/export/c1", "c.toml"]))?;
+        assert_eq!(parsed, (by_id, "c.toml".into()));
+        let email = domain::EmailAddress::parse("nadia@example.net")?;
+        let parsed = parse_args(&args(&["contact-export", "--email", "nadia@example.net", "--out", "d"]))?;
+        assert_eq!(parsed, (Command::ContactExport(Some(Who::Email(email)), "d".into()), "config.toml".into()));
+        let parsed = parse_args(&args(&["contact-export", "--email", "-", "--out", "d"]))?;
+        assert_eq!(parsed, (Command::ContactExport(None, "d".into()), "config.toml".into()));
+        for bad in [
+            &["contact-export"][..],
+            &["contact-export", "--contact", id],
+            &["contact-export", "--contact", "c1", "--out", "d"],
+            &["contact-export", "--contact", "-", "--out", "d"],
+            &["contact-export", "--email", "pas-une-adresse", "--out", "d"],
+            &["contact-export", "--nom", id, "--out", "d"],
+            &["contact-export", "--contact", id, "--vers", "d"],
+            &["contact-export", "--contact", id, "--out", "--force"],
+        ] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    /// `--email -` : une ligne de l'entrée standard, bornée à la longueur d'une adresse.
+    #[test]
+    fn ac_p2_t8b_export_email_from_stdin() -> anyhow::Result<()> {
+        use super::email_from;
+        use store::contact_export::Who;
+        let nadia = Who::Email(domain::EmailAddress::parse("nadia@example.net")?);
+        for input in ["nadia@example.net", "nadia@example.net\n", "nadia@example.net\r\nsuite"] {
+            assert_eq!(email_from(input.as_bytes())?, nadia, "{input:?}");
+        }
+        let label = "d".repeat(61);
+        let longest = format!("{}@{label}.{label}.{label}.net", "n".repeat(63));
+        assert_eq!(longest.len(), domain::limits::EMAIL_MAX_BYTES - 1);
+        let expected = Who::Email(domain::EmailAddress::parse(&longest)?);
+        assert_eq!(email_from(format!("{longest}\r\n").as_bytes())?, expected, "la plus longue passe entière");
+        assert!(email_from(format!("{longest}xyz\n").as_bytes()).is_err(), "trop longue : refusée, jamais coupée");
+        for bad in ["", "\n", "pas-une-adresse\n"] {
+            assert!(email_from(bad.as_bytes()).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    /// Sans `blob_dir`, l'export serait incomplet sans le dire : refus avant toute connexion, rien n'est écrit.
+    #[tokio::test]
+    async fn ac_p2_t8b_export_command_requires_blob_dir() -> anyhow::Result<()> {
+        let (mut config, _, prefix, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        config.blob_dir = None;
+        let who = store::contact_export::Who::Email(domain::EmailAddress::parse("nadia@example.net")?);
+        let dir = std::env::temp_dir().join(format!("export-sans-blobs-{}", std::process::id()));
+        let refused = super::contact_export(&config, &who, &prefix, &dir).await;
+        let error = refused.err().map(|error| error.to_string()).unwrap_or_default();
+        assert!(error.contains("blob_dir"), "{error}");
+        assert!(!dir.exists());
         Ok(())
     }
 
