@@ -22,6 +22,7 @@ mod enrolment;
 mod events;
 mod frame;
 mod help_media;
+mod help_public;
 mod history;
 mod i18n;
 mod inbox;
@@ -121,7 +122,7 @@ struct AppState {
     uploads: Arc<tokio::sync::Semaphore>,
     /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b) ; sans elle, ils disent qu'ils ne sont pas servis.
     reports: Option<PgPool>,
-    /// Centre d'aide public (P4-T2a) : réglage et limites par IP.
+    /// Centre d'aide public (P4-T2a) : réglage, limites par IP, rendus gardés.
     help: Arc<help_media::Help>,
 }
 
@@ -410,8 +411,9 @@ fn build(
         .route("/passkeys/remove", post(passkeys::remove))
         .route("/recovery-codes", get(renew_codes::page).post(renew_codes::renew))
         .route("/static/{file}", get(assets::serve))
-        // Centre d'aide public (P4-T2a).
+        // Centre d'aide public (P4-T2a). Une adresse écrite en toutes lettres ci-dessus passe toujours avant `{lang}`.
         .route("/media/{id}", get(help_media::image))
+        .route("/{lang}/{collection}/{slug}", get(help_public::article))
         .route("/healthz", get(|| async { "ok" }))
         // Prêt à servir : la base répond avec le bon rôle. IMAP et le disque s'ajouteront avec ces composants (P1-T1).
         .route("/readyz", get(readyz))

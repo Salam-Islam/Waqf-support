@@ -269,6 +269,9 @@ fn ac_p4_t1g_history_limits_exact() {
 /// P4-T2a : centre d'aide public.
 #[test]
 fn ac_p4_t2_public_limits_match_brief() {
-    assert_eq!(limits::HELP_IMAGES_MAX_PER_IP, 600);
+    assert_eq!((limits::HELP_PAGES_MAX_PER_IP, limits::HELP_IMAGES_MAX_PER_IP), (120, 600));
     assert_eq!(limits::HELP_WINDOW, std::time::Duration::from_secs(60));
+    assert_eq!((limits::HELP_CACHE_MAX_PAGES, limits::HELP_CACHE_MAX_BYTES), (200, 16_777_216));
+    assert_eq!((limits::HELP_RENDERS_MAX, limits::HELP_RENDER_WAIT), (2, std::time::Duration::from_secs(2)));
+    assert_eq!(limits::HELP_DESCRIPTION_MAX_CHARS, 160);
 }

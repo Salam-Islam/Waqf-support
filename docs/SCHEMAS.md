@@ -151,6 +151,7 @@ flowchart TD
   app --> store
   app --> domain
   web --> authn
+  web --> kb
   web --> mail
   web --> store
   web --> domain
@@ -177,7 +178,7 @@ flowchart TD
 | `store` | PostgreSQL (`PgRepo`, sessions, registre des emails, outbox, audit) et blobs sur disque | base, disque |
 | `mail` | IMAP, SMTP, analyse MIME, nettoyage HTML, composition, lecture des secrets des boîtes | réseau |
 | `authn` | Seule à créer un `Principal`, depuis une session utilisable, avec les droits en plus actifs ; exception : l'auteur d'une réponse en file, pour ses actions de macro (P1-T12e3) | via `store` |
-| `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, recherche, équipe et droits, barre de parole, présence | HTTP |
+| `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, recherche, équipe et droits, barre de parole, présence ; article public du centre d'aide, éteint par défaut (P4-T2a2) | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `bot-first-version`, `audit-check`, `images-retry` | tout |
@@ -1053,7 +1054,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leurs images, `store::article_images`, leur rendu, `kb::article_html`, et ce que le public en lit, `store::help_public` ; les images sont servies par `web::help_media`, éteint par défaut, sans écran ni page publique), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget, accueil et recherche du centre d'aide, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leurs images, `store::article_images`, leur rendu, `kb::article_html`, et leurs pages publiques, `web::help_public`, éteintes par défaut ; aucun écran d'écriture), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
 antivirus (`clamd`), stockage objet,
 rebond de notre réponse relié à sa demande (P2-T4c2), annonce « SLA proche » (P2-T12), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 

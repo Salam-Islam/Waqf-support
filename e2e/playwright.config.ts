@@ -6,22 +6,23 @@ import { defineConfig, devices } from "@playwright/test";
 const TEST_CSRF_KEY = "ab".repeat(32);
 const TEST_IP_HASH_KEY = "ef".repeat(32);
 
+const desktop = {
+  ...devices["Desktop Chrome"],
+  // Assez large pour la liste et le panneau ouverts ensemble (P1-T22c : panneau ouvert d'office dès 1360 px).
+  viewport: { width: 1440, height: 900 },
+  // Permet d'utiliser un Chromium déjà installé (variable facultative).
+  launchOptions: process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {},
+};
+
 export default defineConfig({
   testDir: "tests",
   forbidOnly: !!process.env.CI,
   reporter: "list",
   use: { baseURL: "http://localhost:8080", locale: "fr-FR", trace: "off" },
   projects: [
-    {
-      name: "chromium",
-      use: {
-        ...devices["Desktop Chrome"],
-        // Assez large pour la liste et le panneau ouverts ensemble (P1-T22c : panneau ouvert d'office dès 1360 px).
-        viewport: { width: 1440, height: 900 },
-        // Permet d'utiliser un Chromium déjà installé (variable facultative).
-        launchOptions: process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {},
-      },
-    },
+    { name: "chromium", testIgnore: "aide.spec.ts", use: desktop },
+    // Après les autres : ses articles ont besoin d'un compte, et l'invitation du premier admin exige une base sans compte.
+    { name: "aide", testMatch: "aide.spec.ts", dependencies: ["chromium"], use: desktop },
   ],
   webServer: {
     command: "bash e2e/prepare-db.sh && cargo run --locked -q -p app -- e2e/config.toml",

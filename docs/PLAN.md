@@ -698,7 +698,7 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 **[~] P4-T2 — Centre d'aide public** (F-HC-1 à F-HC-3), en lots (découpage du 23 déc. 2026). Éteint par défaut : seul le propriétaire met `help_center = "public"`.
 - **[~] P4-T2a — Pages**, en trois PR empilées :
   - **[x] P4-T2a1 — Réglage, lecture et images** (`store::help_public`, `web::help_media`) : réglage `help_center` (`off`, `preview`, `public`), lecture de la version en ligne et en période seulement, signal « peut être en retard » jugé sur la version en ligne de la traduction, `/media/{id}`, limites par IP. Tests : `ac_p4_t2_*`.
-  - **[ ] P4-T2a2 — Page d'un article** (`web::help_public`, `kb::summary`) : `/{lang}/{collection}/{slug}`, `hreflang`, `canonical`, données structurées, rendu gardé en mémoire, feuille `waqf-aide.css`. Tests : `ac_p4_t2_*`.
+  - **[x] P4-T2a2 — Page d'un article** (`web::help_public`, `kb::summary`) : `/{lang}/{collection}/{slug}`, `hreflang`, `canonical`, données structurées, rendu gardé en mémoire, feuille `waqf-aide.css`. Tests : `ac_p4_t2_*`.
   - **[ ] P4-T2a3 — Accueil et collections** (`web::help_shelf`) : `/{lang}` et `/{lang}/{collection}`, liens du fil d'Ariane. Tests : `ac_p4_t2_*`.
 - **[ ] P4-T2b — Recherche, `sitemap.xml`, `robots.txt`** (F-HC-2).
 - **[ ] P4-T2c — « Cet article vous a-t-il aidé ? »** (F-HC-3).

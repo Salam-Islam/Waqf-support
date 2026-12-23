@@ -952,7 +952,15 @@ pub const ARTICLE_DIFF_MAX_CELLS: usize = 4_000_000;
 /// Lignes identiques gardées autour de chaque changement.
 pub const ARTICLE_DIFF_CONTEXT_LINES: usize = 3;
 
-/// Images du centre d'aide public (P4-T2a), par minute et par IP : large, car une mosquée partage une seule IP, et une
-/// page montre jusqu'à `ARTICLE_IMAGES_MAX` images.
+/// Centre d'aide public (P4-T2a). Pages, puis images, par minute et par IP : large, car une mosquée partage une seule IP,
+/// et une page montre jusqu'à `ARTICLE_IMAGES_MAX` images.
 pub const HELP_WINDOW: Duration = Duration::from_secs(60);
+pub const HELP_PAGES_MAX_PER_IP: u32 = 120;
 pub const HELP_IMAGES_MAX_PER_IP: u32 = 600;
+/// Rendus gardés en mémoire, en nombre et en octets de HTML.
+pub const HELP_CACHE_MAX_PAGES: usize = 200;
+pub const HELP_CACHE_MAX_BYTES: usize = 16 * MIB;
+/// Rendus calculés en même temps ; une page attend une place ce temps au plus, puis répond 503.
+pub const HELP_RENDERS_MAX: usize = 2;
+pub const HELP_RENDER_WAIT: Duration = Duration::from_secs(2);
+pub const HELP_DESCRIPTION_MAX_CHARS: usize = 160;

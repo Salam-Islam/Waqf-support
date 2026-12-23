@@ -1,0 +1,26 @@
+{#- Pages publiques du centre d'aide (P4-T2a) : ni script, ni jeton, ni lien vers l'outil de l'équipe. Les mots de la page portent leur langue, qui n'est pas celle de l'article quand l'outil n'est pas traduit dans celle-ci. -#}
+<!doctype html>
+<html lang="{{ lang }}" dir="{{ dir }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{%- if noindex %}
+<meta name="robots" content="noindex, nofollow">
+{%- endif %}
+<link rel="icon" href="data:,">
+<title>{% block title %}{% endblock %} | {{ tr.msg("help-name") }}</title>
+{%- block head %}{% endblock %}
+<link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}">
+<link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}">
+</head>
+<body>
+<a class="saut" href="#main" lang="{{ tr.lang() }}">{{ tr.msg("skip-to-content") }}</a>
+<header>
+<p class="marque" lang="{{ tr.lang() }}">{{ tr.msg("app-name") }}</p>
+{%- block languages %}{% endblock %}
+</header>
+<main id="main">
+{%- block main %}{% endblock %}
+</main>
+</body>
+</html>

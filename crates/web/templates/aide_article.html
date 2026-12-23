@@ -1,0 +1,44 @@
+{% extends "aide_base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block head %}
+<meta name="description" content="{{ page.0.summary }}">
+<link rel="canonical" href="{{ origin }}{{ path }}">
+{%- for l in languages %}
+<link rel="alternate" hreflang="{{ l.code }}" href="{{ origin }}{{ l.path }}">
+{%- endfor %}
+{%- if let Some(original) = original %}
+<link rel="alternate" hreflang="x-default" href="{{ origin }}{{ original }}">
+{%- endif %}
+<script type="application/ld+json">{{ json_ld }}</script>
+{% endblock %}
+{% block languages %}
+{% include "aide_langues.html" %}
+{% endblock %}
+{% block main %}
+<nav aria-label="{{ tr.msg("help-breadcrumb") }}">
+<ol class="fil" role="list">
+<li lang="{{ tr.lang() }}">{{ tr.msg("help-name") }}</li>
+<li lang="{{ collection.0 }}"><bdi>{{ collection.1 }}</bdi></li>
+</ol>
+</nav>
+<h1>{{ title }}</h1>
+<ul class="infos" role="list" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
+<li><time datetime="{{ updated }}">{{ tr.with("help-updated", tr.day(updated)) }}</time></li>
+<li>{% if official %}{{ tr.msg("help-official") }}{% else %}{{ tr.msg("help-team") }}{% endif %}</li>
+{%- if !concerns.is_empty() %}
+<li>{{ tr.msg("help-concerns") }} <bdi>{{ concerns }}</bdi></li>
+{%- endif %}
+{%- if let Some(version) = since %}
+<li>{{ tr.with("help-since", version.as_str()) }}</li>
+{%- endif %}
+{%- if let Some(version) = before %}
+<li>{{ tr.with("help-before", version.as_str()) }}</li>
+{%- endif %}
+</ul>
+{%- if late %}
+<p class="retard" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">{{ tr.msg("help-late") }}</p>
+{%- endif %}
+<article>
+{{ page }}
+</article>
+{% endblock %}

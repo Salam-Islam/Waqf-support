@@ -36,7 +36,13 @@ impl RateLimiter<IpHash> {
         Self::new(limits::LOGIN_ATTEMPT_WINDOW, limits::LOGIN_MAX_ATTEMPTS_PER_PREFIX)
     }
 
-    /// Images du centre d'aide public : `HELP_IMAGES_MAX_PER_IP` par `HELP_WINDOW`.
+    /// Pages du centre d'aide public : `HELP_PAGES_MAX_PER_IP` par `HELP_WINDOW`.
+    #[must_use]
+    pub fn help_pages() -> Self {
+        Self::new(limits::HELP_WINDOW, limits::HELP_PAGES_MAX_PER_IP)
+    }
+
+    /// Ses images : `HELP_IMAGES_MAX_PER_IP` par `HELP_WINDOW`.
     #[must_use]
     pub fn help_images() -> Self {
         Self::new(limits::HELP_WINDOW, limits::HELP_IMAGES_MAX_PER_IP)

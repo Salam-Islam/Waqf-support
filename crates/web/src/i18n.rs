@@ -55,6 +55,12 @@ impl I18n {
         let chosen = tags.filter_map(|locale| self.0.iter().find(|c| c.locale == locale)).next();
         Tr(chosen.or_else(|| self.0.first()))
     }
+
+    /// La langue d'une adresse publique (P4-T2a), sans rien lire du navigateur ; l'anglais si elle n'est pas livrée.
+    pub(crate) fn of_address(&self, code: &str) -> Tr<'_> {
+        let find = |code: &str| self.0.iter().find(|c| c.locale.as_str() == code);
+        Tr(find(code).or_else(|| find("en")))
+    }
 }
 
 /// Cookie du choix de langue (P1-T20d) : une des langues livrées, rien d'autre.

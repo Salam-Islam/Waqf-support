@@ -1,0 +1,84 @@
+/* Centre d'aide public (P4-T2a) : une colonne de lecture, rien d'autre. Propriétés logiques seulement ; jetons recopiés
+   de docs/design/jetons.json (test ac_p4_t2_stylesheet_small_and_on_tokens). Imprimée, la page garde les couleurs claires. */
+:root {
+  color-scheme: light dark;
+  --papier: #FFFFFF;
+  --lettre: #F5F2EA;
+  --encre: #1A1D27;
+  --encre-2: #4C5160;
+  --action: #2743B8;
+  --prudence: #744700;
+  --prudence-fond: #FCF0D2;
+  --prudence-trait: #B0740C;
+  --trait: #858272;
+  --trait-doux: #E3DED1;
+  --outil: "Readex Pro","Segoe UI",system-ui,sans-serif;
+  --touche: "Plex Mono",ui-monospace,monospace;
+  --gras-texte: 400;
+  --gras-titre: 600;
+  --u1: 4px;
+  --u2: 8px;
+  --u3: 12px;
+  --u4: 16px;
+  --u6: 24px;
+  --u8: 32px;
+  --texte: 740px;
+  --angle-signe: 4px;
+  --angle: 6px;
+  --trait-l: 1px;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --papier: #1C2130;
+    --lettre: #161A27;
+    --encre: #ECEAE3;
+    --encre-2: #C0C4D0;
+    --action: #A9B8FF;
+    --prudence: #F0C877;
+    --prudence-fond: #3A2F18;
+    --prudence-trait: #C4861A;
+    --trait: #7E869C;
+    --trait-doux: #333A4D;
+  }
+}
+body { margin: 0; background: var(--papier); color: var(--encre); font-family: var(--outil); font-size: 1rem; font-weight: var(--gras-texte); line-height: 1.65; text-align: start; }
+body:dir(rtl) { line-height: 1.9; }
+header, main { inline-size: calc(100% - 2 * var(--u4)); max-inline-size: var(--texte); margin-inline: auto; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u6); justify-content: space-between; padding-block: var(--u4); border-block-end: var(--trait-l) solid var(--trait-doux); }
+main { padding-block: var(--u6) var(--u8); overflow-wrap: anywhere; }
+a { color: var(--action); text-underline-offset: .2em; }
+:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+h1, h2, h3, h4, h5, h6 { font-weight: var(--gras-titre); line-height: 1.35; margin-block: var(--u8) var(--u2); }
+:is(h1, h2, h3, h4, h5, h6):dir(rtl) { line-height: 1.6; }
+h1 { font-size: 1.75rem; margin-block-start: var(--u3); }
+h2 { font-size: 1.375rem; }
+h3 { font-size: 1.125rem; }
+h4, h5, h6 { font-size: 1rem; }
+.marque { margin: 0; font-weight: var(--gras-titre); }
+.langues, .fil, .infos { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u4); margin: 0; padding: 0; list-style: none; }
+.langues a { display: inline-block; min-block-size: 24px; }
+.langues [aria-current] { color: var(--encre); font-weight: var(--gras-titre); text-decoration: none; }
+.fil, .infos { color: var(--encre-2); }
+.fil { gap: var(--u2); }
+.fil li + li::before { content: "/" / ""; margin-inline-end: var(--u2); }
+.retard { margin-block: var(--u4) 0; padding: var(--u2) var(--u3); border-inline-start: 3px solid var(--prudence-trait); background: var(--prudence-fond); color: var(--prudence); }
+article { margin-block-start: var(--u6); }
+article img { max-inline-size: 100%; block-size: auto; border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle); }
+article li { margin-block: var(--u1); }
+article hr { border: 0; border-block-start: var(--trait-l) solid var(--trait-doux); margin-block: var(--u6); }
+blockquote { margin: var(--u4) 0; padding-inline-start: var(--u4); border-inline-start: 3px solid var(--trait); color: var(--encre-2); }
+code { font-family: var(--touche); background: var(--lettre); border-radius: var(--angle-signe); padding-inline: var(--u1); }
+pre { background: var(--lettre); border-radius: var(--angle); padding: var(--u3); white-space: pre-wrap; }
+pre code { padding: 0; }
+em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-underline-offset: .35em; }
+.saut { position: absolute; inset-inline-start: var(--u2); inset-block-start: -5rem; padding: var(--u2) var(--u4); background: var(--papier); }
+.saut:focus { inset-block-start: var(--u2); }
+@media (max-width: 48rem) {
+  h1 { font-size: 1.5rem; }
+  .langues a { min-block-size: 44px; line-height: 44px; }
+}
+@media print {
+  header nav, .saut { display: none; }
+  h2, h3, h4 { break-after: avoid; }
+  img, pre, blockquote { break-inside: avoid; }
+}

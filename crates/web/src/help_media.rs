@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
@@ -12,39 +13,55 @@ use axum::http::header::{
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::ArticleImageId;
 use domain::article_image::parse_address;
 use domain::attachment::FileKind;
 use domain::audit::IpHash;
 use domain::authz::can_edit_help_center;
+use domain::{ArticleImageId, limits};
 use store::article_images;
 use store::sessions::Activity;
+use tokio::sync::Semaphore;
 
 use crate::attachment::COPY_CSP;
 use crate::client_ip::{client_ip, ip_hash};
 use crate::frame::OwnPolicy;
+use crate::help_public::Cache;
 use crate::rate_limit::{RateLimiter, Verdict};
 use crate::{AppState, HelpCenter, no_store, session};
 
-type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
+pub(crate) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
 /// Gardé peu de temps : une page dépubliée doit disparaître vite, ses images aussi.
 const CACHE: &str = "public, max-age=300";
 
 /// L'état du centre d'aide public, commun à toutes les requêtes.
 pub(crate) struct Help {
-    mode: HelpCenter,
-    images: RateLimiter<IpHash>,
+    pub(crate) mode: HelpCenter,
+    pub(crate) pages: RateLimiter<IpHash>,
+    pub(crate) images: RateLimiter<IpHash>,
+    pub(crate) cache: Cache,
+    pub(crate) renders: Arc<Semaphore>,
 }
 
 impl Help {
     pub(crate) fn new(mode: HelpCenter) -> Self {
-        Self { mode, images: RateLimiter::help_images() }
+        Self {
+            mode,
+            pages: RateLimiter::help_pages(),
+            images: RateLimiter::help_images(),
+            cache: Cache::new(limits::HELP_CACHE_MAX_PAGES, limits::HELP_CACHE_MAX_BYTES),
+            renders: Arc::new(Semaphore::new(limits::HELP_RENDERS_MAX)),
+        }
     }
 }
 
 /// Une requête de plus pour l'IP du client : 400 sans IP sûre, 429 au-delà de la limite.
-fn gate(state: &AppState, limiter: &RateLimiter<IpHash>, headers: &HeaderMap, peer: Peer) -> Result<(), StatusCode> {
+pub(crate) fn gate(
+    state: &AppState,
+    limiter: &RateLimiter<IpHash>,
+    headers: &HeaderMap,
+    peer: Peer,
+) -> Result<(), StatusCode> {
     let peer = peer.map(|Extension(ConnectInfo(addr))| addr);
     let ip = client_ip(&state.settings.client_ip, headers, peer).ok_or(StatusCode::BAD_REQUEST)?;
     let hash = ip_hash(&state.settings.ip_hash_key, ip).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -54,13 +71,13 @@ fn gate(state: &AppState, limiter: &RateLimiter<IpHash>, headers: &HeaderMap, pe
     }
 }
 
-fn failed(error: &dyn fmt::Display) -> StatusCode {
+pub(crate) fn failed(error: &dyn fmt::Display) -> StatusCode {
     tracing::error!(%error, "centre d'aide : page impossible");
     StatusCode::INTERNAL_SERVER_ERROR
 }
 
 /// Hors du mode `public`, aucun moteur de recherche.
-fn robots(mode: HelpCenter, mut res: Response) -> Response {
+pub(crate) fn robots(mode: HelpCenter, mut res: Response) -> Response {
     if mode != HelpCenter::Public {
         res.headers_mut().insert("x-robots-tag", HeaderValue::from_static("noindex, nofollow"));
     }
@@ -68,7 +85,7 @@ fn robots(mode: HelpCenter, mut res: Response) -> Response {
 }
 
 /// La réponse avec son `ETag`, ou 304 si le navigateur a déjà ce contenu.
-fn cached(headers: &HeaderMap, tag: &str, body: impl IntoResponse) -> Response {
+pub(crate) fn cached(headers: &HeaderMap, tag: &str, body: impl IntoResponse) -> Response {
     let known = headers.get_all(IF_NONE_MATCH).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(','));
     let same = known.map(str::trim).any(|known| known == "*" || known.strip_prefix("W/").unwrap_or(known) == tag);
     let head = [(CACHE_CONTROL, CACHE), (ETAG, tag)];
