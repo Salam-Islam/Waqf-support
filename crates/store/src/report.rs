@@ -158,7 +158,7 @@ async fn agent_facts(ro: &PgPool, period: &Period, cap: usize) -> Result<Vec<Age
 /// Réponses publiques parties pendant chaque semaine de la période, par auteur (celui qui l'a mise en file). Une réponse
 /// sans auteur connu ne compte pour personne. Une ligne par agent et par semaine : au-delà de la borne, refus.
 async fn replies(ro: &PgPool, period: &Period) -> Result<Vec<AgentReplies>, ReportError> {
-    let max = usize::from(limits::TEAM_PAGE_MAX) * usize::from(period.weeks());
+    let max = replies_max(period);
     let rows = sqlx::query(
         "SELECT q.author,
                 (extract(epoch FROM date_bin('168 hours', s.at, 'epoch'::timestamptz + $1 * interval '1 microsecond'))
@@ -191,6 +191,11 @@ async fn replies(ro: &PgPool, period: &Period) -> Result<Vec<AgentReplies>, Repo
         });
     }
     Ok(found)
+}
+
+/// Une ligne par agent et par semaine.
+fn replies_max(period: &Period) -> usize {
+    usize::from(limits::TEAM_PAGE_MAX) * usize::from(period.weeks())
 }
 
 /// Borne d'une lecture : une ligne de plus que `max`, pour voir qu'il y en a trop (`bounded`).
@@ -397,4 +402,16 @@ async fn stock(ro: &PgPool, period: &Period) -> Result<Vec<StockCount>, ReportEr
         stock.push(StockCount { week: Week::containing(start), status, age, count });
     }
     Ok(stock)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ac_p2_t6b_replies_bound_is_agents_times_weeks() -> Result<(), Box<dyn std::error::Error>> {
+        let now = Timestamp::from_unix_micros(1_797_984_000_000_000)?;
+        assert_eq!(replies_max(&Period::ending_before(now, 13)?), 6_500);
+        Ok(())
+    }
 }
