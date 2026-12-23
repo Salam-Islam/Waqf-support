@@ -58,7 +58,16 @@ where
     let Some(head) = store::audit_anchor::head(ro).await? else { return Ok(done) };
     // L'empreinte part par la première boîte activée.
     let sender = store::canary::watched(rw, now).await?.into_iter().next().map(|watched| watched.smtp);
-    match send(&open, sender.as_ref(), to, &head, now).await {
+    let held = match &sender {
+        Some(smtp) => crate::outbox::password_held(rw, &smtp.address, now).await?,
+        None => false,
+    };
+    let result = if held {
+        Err(crate::outbox::PASSWORD_HELD.to_owned())
+    } else {
+        send(&open, sender.as_ref(), to, &head, now).await
+    };
+    match result {
         Ok(()) => {
             if let Err(error) = store::audit_anchor::record(rw, &head, now).await {
                 tracing::error!(%error, "empreinte d'audit partie mais non inscrite : elle repartira au passage suivant");

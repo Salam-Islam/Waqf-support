@@ -30,11 +30,32 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
   `webauthn-rs` 0.6.2 : connexion par adresse email d'abord, comme le recommande la bibliothèque (décision du propriétaire, 3 déc. 2026, plan de P0-T8b).
 - Codes de récupération : 10, chacun de 128 bits d'aléa (`OsRng`), stockés hachés en SHA-256, usage unique, régénération qui invalide les anciens.
   Un hachage lent (Argon2id) est inutile pour un secret aléatoire et ferait de la vérification (jusqu'à 10 hachés testés) un levier de déni de service.
-  Tentatives limitées en débit par compte et par IP.
+  Tentatives limitées en débit par IP, par réseau (/24 en IPv4, /48 en IPv6) et par couple (IP, adresse) ; jamais par compte seul, ce qui
+  permettrait de bloquer la récupération d'un agent dont on connaît l'adresse (décision du propriétaire du 9 déc. 2026, `docs/DECISIONS.md`, audit M5).
 - Identifiant de session : 256 bits aléatoires (`OsRng`), stocké haché (SHA-256), cookie `__Host-sid; Secure; HttpOnly; SameSite=Strict; Path=/`
   (`Strict` plutôt que `Lax`, décision du propriétaire du 3 déc. 2026 : un lien ouvert depuis un email arrive sans session ; après la connexion,
   retour à la page demandée, par un chemin relatif seulement). Rotation à la connexion et à toute élévation ; 12 h d'inactivité ; 7 jours au maximum
-  (fonction SQL `session_usable` et contrainte de la migration 0007) ; désactiver un compte révoque ses sessions.
+  (fonction SQL `session_usable` et contrainte de la migration 0007) ; désactiver un compte révoque ses sessions, le réactiver aussi
+  (aucune session ouverte entre-temps ne revient).
+- **Une seule garde de session** (`web::session::Signed`, P2-T21) : toute route refuse une requête sans session complète, sauf la liste
+  publique ci-dessous. Le test `ac_p2_t21_public_routes_declared` lit toutes les routes du code et les compare à cette liste. En ajouter une
+  se décide, une par une :
+  - pages et fichiers : `GET /`, `GET /login`, `GET /invitation/{token}`, `GET /static/{file}` ;
+  - connexion et invitation : `POST /login/options`, `POST /login/finish`, `POST /login/recovery`, `POST /invitation/{token}/options`,
+    `POST /invitation/{token}/passkey` ;
+  - gestes sans donnée : `POST /logout`, `POST /preferences/language`, `POST /ping` (essai du squelette) ;
+  - sondes : `GET /healthz`, `GET /readyz`, `GET /tasksz`. Caddy répond 404 au public pour les deux dernières (réseau interne seulement).
+  Une session ouverte par un code de récupération n'ouvre en plus que l'ajout d'une passkey (`/passkeys/new` et ses deux `POST`).
+  Les routes publiques en `POST` passent aussi le contrôle CSRF (§5).
+- **Corps borné à 64 Kio** (`AUTH_BODY_MAX_BYTES`) sur les `POST` de connexion, d'invitation, d'ajout de passkey et de ré-authentification,
+  en plus de la limite générale de 1 Mio : la plupart sont ouverts à tous.
+- **Fermer les sessions d'un compte** (P2-T21b) : geste de l'écran Équipe (`POST /admin/team/{id}/sessions`), droit D16, ré-authentification,
+  règles G8 et G10. Le rôle et les droits en plus ne changent pas. Toujours écrit au journal d'audit ; annoncé par email si une session
+  encore utilisable a été fermée. Chacun ferme ses propres autres sessions par `POST /sessions/others`.
+- **Le compte est verrouillé d'abord** : connexion, ré-authentification, code de récupération et changement de passkey prennent le compte
+  avant toute session, passkey ou code (`sessions::lock_account`), comme la désactivation et la remise à zéro. Un accès lancé au même moment
+  attend, puis voit le résultat : aucune session ne survit à une désactivation. Un code de récupération faux ne prend aucun verrou : une
+  attente ne trahit donc pas l'existence d'un compte.
 - Ré-authentification (passkey) exigée pour : changer un rôle, exporter des données, effacer un contact, gérer les clés, désactiver l'IA ou une boîte mail.
   Et, depuis le modèle du 17 déc. 2026 (ADR 0020, **Prévu** P5-T14), pour chaque droit marqué « clé » dans SPEC §0 : D3, D11, D12, D16, D19 à D22.
   Et pour les gestes du bot listés au §4bis, avec un jeton lié au geste et à l'empreinte du contenu visé.
@@ -56,12 +77,12 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 | G1 | Refus par défaut : ce qui n'est pas dans le tableau de SPEC §0 est interdit | Existe |
 | G2 | Le serveur vérifie chaque geste ; cacher un bouton ne suffit jamais | Existe |
 | G3 | Clé d'accès redemandée pour les gestes marqués « clé » (§3) | Existe en partie |
-| G4 | Compte désactivé : tous les droits et toutes les sessions tombent tout de suite | Existe |
+| G4 | Compte désactivé : tous les droits et toutes les sessions tombent tout de suite | Existe : la requête suivante est refusée. Seul reste : un flux temps réel déjà ouvert (`/events`) relit sa session avant une annonce, toutes les 30 s au plus (`EVENTS_SESSION_RECHECK`). Il peut donc encore dire pendant 30 s environ quelle demande a changé (un identifiant, jamais un contenu), puis se ferme à l'annonce suivante, ou au bout de 5 min s'il est muet |
 | G5 | Chaque changement de rôle ou de droit est écrit au journal d'audit et annoncé par email à la personne, à tous les administrateurs et à tous les propriétaires | Existe (`store::team`, `store::notices`, `jobs::notices`, P5-T14d1 et e1 : audit et annonce dans la même transaction, email dans la langue de chaque lecteur quand `send_replies` est actif ; une annonce qui ne partira pas (24 heures passées, tentatives épuisées, résultat inconnu, lecteur qui n'a plus à la recevoir) est close et signalée au journal) |
 | G6 | Aucun geste à clé d'accès pendant 24 heures après la création du compte, un changement de rôle, un droit en plus coché, l'ajout d'une clé d'accès ou l'usage d'un code de secours | À étendre aux droits cochés pour le bot (aujourd'hui : gestes du bot, §4bis). Ne s'applique pas aux gestes de l'équipe (D16), décision du propriétaire du 19 déc. 2026 : ré-authentification par passkey et emails G5 à la place |
 | G7 | Les tâches automatiques (réception, envoi des emails) ont leurs propres droits et ne passent par aucun rôle | Existe |
 | G8 | Personne ne change son propre rôle ni ses propres droits | Existe (`rights::may_change` appelé par `store::team`, P5-T14d1 ; base : `agent_grants_not_self`) ; appelé par les gestes de l'écran Équipe (P5-T14d2b) |
-| G9 | Un propriétaire n'est nommé ou retiré que par une commande lancée sur le serveur, écrite au journal et annoncée par email aux autres propriétaires ; la commande refuse de retirer le dernier | Existe en partie (`app owner-add`, `owner-remove`, P5-T14b2 : audit et annonce écrite dans l'outbox ; l'email part au lot e, aucun travailleur ne lit encore `notify_agent` ; tient au code : `app_rw` peut modifier `agents`) |
+| G9 | Un propriétaire n'est nommé ou retiré que par une commande lancée sur le serveur, écrite au journal et annoncée par email aux autres propriétaires ; la commande refuse de retirer le dernier | Existe en partie (`app owner-add`, `owner-remove`, P5-T14b2 : audit et annonce écrite dans l'outbox, envoyée par `jobs::notices` quand `send_replies` est actif ; tient au code : `app_rw` peut modifier `agents`) |
 | G10 | Un administrateur ne peut ni nommer, ni modifier, ni désactiver un administrateur ou un propriétaire | Existe (`store::team` pour modifier et désactiver, rôles de l'auteur et de la cible relus sous verrou, P5-T14d1 ; invitation par `store::team::invite` avec la même règle, écran Équipe, P5-T14d2b3) |
 | G11 | Après un arrêt du bot pour « compte à risque », seul un administrateur ou un propriétaire relance ; D12 donné à un agent ne suffit pas | Existe (`store::bot_live::resume`, P5-T14c2b) |
 | G12 | Une page « Qui peut quoi » montre chaque personne, son rôle, ses droits en plus avec leur date de fin et sa dernière connexion, pour la revue trimestrielle des accès (§15) | Existe (`/admin/team`, P5-T14d2a) |
@@ -72,6 +93,12 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 - Pourquoi le serveur pour les propriétaires : si un propriétaire pouvait en nommer un autre depuis l'application, le voleur d'un seul compte
   de propriétaire pourrait écarter tous les autres. L'accès au serveur est une deuxième barrière, gardée par une clé distincte ; c'est aussi la
   porte qui crée le premier compte et rétablit un propriétaire qui a perdu ses clés d'accès et ses codes de secours.
+- **Accès perdu ou compte volé** : `app agent-reset --email <adresse>`, lancée sur le serveur seulement, jamais par un écran
+  (`store::access_reset`, SPEC F-AUTH-7). Elle vaut pour tout rôle. En une transaction, elle supprime les passkeys, les codes de récupération
+  et les invitations en cours envoyées par ce compte, et ferme toutes ses sessions. Elle affiche une seule fois, jamais dans les journaux, un
+  lien à usage unique valable 1 heure. Ce lien suit les règles d'un code de récupération : session de 15 min qui ne sert qu'à ajouter une
+  passkey, mêmes limites, même alerte. Elle est écrite à l'audit (`agent.access.reset`) et annoncée à la personne, aux administrateurs et aux
+  propriétaires. Un compte désactivé est refusé et le reste ; désactiver un compte annule son lien. Marche à suivre : `OPERATIONS.md`.
 - Les jetons de suivi du widget ne donnent accès qu'aux messages **publics** d'une seule conversation, révocables, expirant 90 jours après la dernière activité.
 
 ## 4bis. Bot et éditeur du bot (ajouté le 15 déc. 2026, ADR 0016, détails dans BOT.md)
@@ -81,7 +108,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 
 - **Gestes à clé d'accès** : mettre en ligne, mettre en ligne une correction, retirer un sujet, revenir à une version, donner son accord
   (rédacteur ou administrateur) ; relancer le bot, importer, exporter, caviarder une version (administrateur seul). Le jeton de
-  ré-authentification existant (`ReauthPurpose`, trois gestes du compte) est **étendu** : une valeur par geste du bot, et l'empreinte du contenu
+  ré-authentification existant (`ReauthPurpose` : gestes du compte, gestes de l'équipe, effacement d'une personne) est **étendu** : une valeur par geste du bot, et l'empreinte du contenu
   visé dans ce qu'il couvre. Un jeton émis pour un geste ou une empreinte est refusé pour un autre. L'empreinte est recalculée dans la
   transaction de mise en ligne : un texte de la bibliothèque changé entre la relecture et la signature fait échouer la mise en ligne.
   Depuis le 17 déc. 2026 (ADR 0020) : rédacteur = agent avec D10 et D11 ; la relance peut être confiée à un agent par le droit en plus D12
@@ -134,6 +161,19 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   - **Original** (P1-T7c2) : seulement si l'antivirus l'a dit sain, toujours `Content-Type: application/octet-stream` et `Content-Disposition: attachment` (jamais affiché dans le navigateur), geste journalisé.
 - Images téléversées dans la KB : réencodées (suppression EXIF et polyglottes), taille bornée.
 - ClamAV : signatures mises à jour toutes les heures ; si `clamd` est indisponible, `scan=pending` et le fichier n'est **pas** téléchargeable (on échoue en mode fermé).
+- **Mot de passe d'envoi refusé par le serveur SMTP** : un seul essai pour toute la boîte, réponses, accusés de réception et annonces à l'équipe ensemble
+  (`store::send::refusal`) ; le reste attend son issue sans se connecter. Relances après 1, 5, 15 et 60 min, puis une fois par heure et par
+  boîte, même quand une autre ligne prend le relais : un mot de passe faux ne martèle pas le serveur. Limite : le contrôle se fait juste avant
+  l'envoi, sans verrou, donc au plus deux connexions si une réponse et une annonce arrivent à échéance au même instant (l'empreinte et la sonde, ci-dessous, peuvent
+  de même tomber sur cet instant). Une réponse attend 24 heures environ (`OUTBOX_HOLD_MAX`), puis passe en échec et la
+  demande revient à l'équipe ; une annonce attend 24 heures (`NOTICE_MAX_AGE`), puis est annulée avec une alerte ; un accusé de réception est abandonné après 24 heures (`ACK_MAX_AGE`). Limite
+  acceptée : si l'équipe répond avant qu'un accusé refusé soit relancé, `envoi_bloque` peut rester allumé jusqu'à cet abandon, même le mot de
+  passe corrigé.
+  L'empreinte d'audit et la sonde du canari n'essaient pas non plus pendant cette attente. Sans réponse ni annonce en file, elles essaient chacune
+  une fois par heure au plus.
+  L'exploitant est alerté par le journal d'erreurs (jamais le mot de passe) et par `envoi_bloque` dans `/tasksz`. `envoi_bloque` ne dit rien quand
+  seules la sonde du canari ou l'empreinte sont refusées : leur propre alerte reste (`canari_perdu`, `empreinte_en_panne`). Une sonde retenue
+  compte comme perdue : `canari_perdu` sonne alors comme une panne de réception, alors que c'est l'envoi qui attend.
 
 ## 7. Données personnelles (RGPD)
 
@@ -144,6 +184,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 | Pièces jointes | 12 mois après la clôture | Suppression |
 | `ai_runs` (sorties masquées) | 12 mois | Suppression |
 | Journaux techniques | 30 jours | Rotation |
+| Traces d'accès en base : sessions finies, invitations expirées (utilisées ou non) | 30 jours après leur fin (`ACCESS_TRACE_KEEP`) | Suppression, un passage par heure (`jobs::access_purge`) ; la session vue le plus récemment de chaque compte reste, pour la revue des accès (G12) |
 | Audit | 5 ans | Archive immuable |
 | Sauvegardes | 35 jours | Rotation (l'effacement RGPD s'y applique au fil de la rotation, mentionné dans la politique) |
 
@@ -151,10 +192,15 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 - Sous-traitants avec DPA : hébergeur (OVHcloud ou autre), stockage objet, fournisseur LLM (AWS Bedrock EU ou Anthropic), fournisseur email.
 - AIPD légère (IA + volume) à faire **avant P6** (premiers envois de messages d'utilisateurs à un fournisseur LLM). Registre des traitements tenu par l'association.
 - Droits : accès/export (F-CONTACT-5), effacement (F-CONTACT-4), rectification (fiche contact).
+- **Copies coupées** : au démarrage, les restes d'écriture de plus d'une heure sont supprimés du stockage (`FsBlobStore::sweep`), pour
+  qu'aucune copie d'email n'échappe à la purge ni à l'effacement.
 
 ## 8. Secrets et cryptographie
 - Secrets hors du dépôt : fichiers d'identifiants systemd (`LoadCredential`) ou `sops` + `age`. `gitleaks` en pre-commit et en CI.
 - Clés distinctes par environnement ; rotation semestrielle.
+- **Clés exigées au démarrage** : sans `csrf_key` ou `ip_hash_key` valide (au moins 32 octets), `app` refuse de démarrer. De même sans `reply_key`
+  quand l'envoi est actif ou qu'une boîte utilise les adresses de réponse signées, et sans le secret de chaque boîte activée. L'erreur nomme
+  le secret, jamais sa valeur. Base injoignable au démarrage : les boîtes sont contrôlées par la relève, avant de commencer.
 - Clé HMAC de réponse, deux cas :
   - **rotation normale** : l'ancienne clé reste valable **en vérification seule pendant 6 mois** (les clients qui répondent à d'anciens emails restent rattachés) ;
   - **compromission** : l'ancienne clé est **révoquée immédiatement**. Les réponses signées avec elle tombent alors en `sender_mismatch` (si un en-tête les rattache) ou en nouvelle conversation, ce qui est sûr (EMAIL §3).
@@ -178,6 +224,9 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 - PostgreSQL (décision du propriétaire, 2 déc. 2026) : **aucune connexion en clair sur un réseau**. Même machine : socket Unix uniquement, aucun port TCP
   (`listen_addresses` vide), dossier du socket monté seulement dans les conteneurs `app` et `postgres` (droits 0770). Base sur une autre machine : TLS
   `verify-full` obligatoire. Toujours `scram-sha-256`, jamais `trust` en staging ni en production. L'application refuse une `database_url` qui ne respecte pas cette règle.
+- **Rôle SQL de l'application** (`app_rw`) : ni superutilisateur, ni propriétaire d'un objet, ni membre d'un autre rôle, ni porteur de
+  `CREATEROLE`, `CREATEDB`, `REPLICATION` ou `BYPASSRLS`. Sinon `app` refuse de démarrer (`store::setup::check_app_role`). Le contrôle est
+  refait à chaque nouvelle connexion et par `/readyz` : une base absente au démarrage ne le contourne pas. Même contrôle pour `app_ro`.
 - Conteneurs : `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, limites mémoire et CPU, profil AppArmor par défaut.
 - `auditd` sur les fichiers sensibles ; surveillance d'intégrité légère (AIDE) facultative.
 

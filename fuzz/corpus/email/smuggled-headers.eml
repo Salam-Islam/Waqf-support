@@ -1,0 +1,8 @@
+From: a@example.org
+From: b@example.net
+To: <support@example.org>, "x\"y" <c@example.net>
+Message-ID: < a b @EXAMPLE.org >
+Subject: =?windows-1256?Q?=C7=E1=D3=E1=C7=E3?= =?utf-8?B?2YU=?=
+Authentication-Results: mx.example.org; dmarc=pass header.from=example.net
+
+texte

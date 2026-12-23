@@ -675,3 +675,69 @@ fn ac_p2_t22i_kani_proofs_all_costed() -> TestResult {
     }
     Ok(())
 }
+
+/// P2-T3 : fuzzing de nuit, hors de la file des PR, en lecture seule. Dépôt public : l'entrée qui fait échouer une cible
+/// n'est ni publiée en artefact, ni mise en cache, ni écrite au journal.
+#[test]
+fn ac_p2_t3_night_fuzz_read_only_and_discreet() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let night = fs::read_to_string(root.join(".github/workflows/fuzz.yml"))?;
+    let triggers =
+        "on:\n  schedule:\n    - cron: \"43 1 * * *\"\n  workflow_dispatch:\n\npermissions:\n  contents: read\n";
+    assert!(night.contains(triggers), "déclencheurs : la nuit et à la main, rien d'autre");
+    assert_eq!(night.matches("permissions:").count(), 1, "aucun droit en plus de la lecture");
+    for word in ["pull_request", "push:", "write", "secrets.", "upload-artifact", "cache/save", "actions/cache@"] {
+        assert!(!night.contains(word), "interdit dans le fuzzing de nuit : {word}");
+    }
+    for word in ["continue-on-error", "|| true"] {
+        assert!(!night.contains(word), "échec avalé : {word}");
+    }
+    let fuzz = job(&night, "fuzz").ok_or("job fuzz absent")?;
+    assert!(fuzz.contains("    timeout-minutes: 90\n"), "durée bornée");
+
+    // Chaque cible déclarée est lancée la nuit, admise par la recette et dotée d'un corpus versionné.
+    let manifest = fs::read_to_string(root.join("fuzz/Cargo.toml"))?;
+    let names: Vec<&str> = manifest
+        .split("[[bin]]\n")
+        .skip(1)
+        .filter_map(|b| b.lines().next()?.strip_prefix("name = \"")?.strip_suffix('"'))
+        .collect();
+    assert_eq!(names, ["email", "html", "search", "reply_token"]);
+    assert!(fuzz.contains(&format!(
+        "for target in {}; do\n            just fuzz \"$target\" 600 || failed=1",
+        names.join(" ")
+    )));
+    assert!(fuzz.contains("exit \"$failed\""), "une cible en échec rend le workflow rouge");
+    let justfile = fs::read_to_string(root.join("justfile"))?;
+    assert!(justfile.contains(&format!("in {}) ;;", names.join(" | "))), "cibles admises par `just fuzz`");
+    for name in &names {
+        assert!(fs::read_dir(root.join("fuzz/corpus").join(name))?.count() >= 4, "corpus de {name}");
+    }
+
+    // Sur GitHub, la sortie de la cible (message, entrée en base64) va dans un fichier que rien n'affiche en entier.
+    let recipe = justfile.split("\nfuzz TARGET").nth(1).ok_or("recette fuzz absente")?;
+    let ci = recipe.split("if [ -z \"${GITHUB_ACTIONS:-}\" ]").nth(1).ok_or("pas de mode discret")?;
+    assert!(ci.contains("\"${run[@]}\" > target/fuzz.log 2>&1 || code=$?"), "sortie de la cible non détournée");
+    assert!(ci.contains("erreur d'outil, aucun cas trouvé (code de sortie $code"), "échec sans cas trouvé : le dire");
+    assert!(
+        justfile.contains("\n[positional-arguments]\nfuzz TARGET") && !recipe.contains("{{"),
+        "rien collé dans le script"
+    );
+    assert_eq!(ci.matches("target/fuzz.log").count(), 2, "journal relu une fois, pour deux compteurs");
+    assert!(ci.contains("grep -E '^stat::(number_of_executed_units|peak_rss_mb)' target/fuzz.log"));
+
+    // Paquet à part, une seule dépendance propre, versions fixes.
+    assert!(manifest.contains("\n[workspace]\n"), "hors du workspace de production");
+    let own: Vec<&str> = manifest
+        .split("[dependencies]\n")
+        .nth(1)
+        .and_then(|d| d.split("\n\n").next())
+        .ok_or("[dependencies] absent")?
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.contains("path = \"../crates/"))
+        .collect();
+    assert_eq!(own, ["libfuzzer-sys = \"=0.4.13\""], "seule dépendance accordée (23 déc. 2026)");
+    let toolchain = fs::read_to_string(root.join("fuzz/rust-toolchain.toml"))?;
+    assert!(toolchain.contains("\nchannel = \"nightly-20"), "nightly daté");
+    Ok(())
+}

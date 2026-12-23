@@ -262,13 +262,17 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 42] = [
-        // Copie de travail d'un article (P4-T1b, 0096) : ni l'adresse, ni la langue, ni le groupe, ni la collection.
+    let columns: [(&str, &str, &str, String); 43] = [
+        // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.
+        ("app_rw", "kb_collections", "UPDATE", "titles position revision".to_string()),
+        // Copie de travail d'un article (P4-T1b, 0096 ; métadonnées et adresse, 0099) : ni la langue ni le groupe.
         (
             "app_rw",
             "articles",
             "UPDATE",
-            "title body_md source_version author_id status live_version revision updated_at".to_string(),
+            "title body_md source_version author_id status live_version revision updated_at products platforms \
+                app_version_range authority valid_from valid_until last_reviewed_at slug collection_id"
+                .to_string(),
         ),
         // Ouvrir la demande marque ses mentions lues (P1-T10c, 0059) : seule `seen_at` change.
         ("app_rw", "note_mentions", "UPDATE", "seen_at".to_string()),

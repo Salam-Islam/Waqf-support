@@ -217,7 +217,9 @@ async fn ac_p5_t14_team_notice_failures() -> TestResult {
             sqlx::query_as("SELECT attempts, send_error FROM outbox WHERE sent_at IS NULL AND dead_at IS NULL")
                 .fetch_one(&pool)
                 .await?;
-        assert_eq!((attempts, error.as_deref()), (1, Some(code)));
+        // Un mot de passe refusé compte, pour espacer les essais, mais n'épuise jamais l'annonce.
+        let counted = if matches!(failure, SendFailure::Auth { .. }) { 2 } else { 1 };
+        assert_eq!((attempts, error.as_deref()), (counted, Some(code)));
     }
     // Un jour plus tard, la reprise n'est jamais partie : le passage l'abandonne au lieu de l'envoyer en retard.
     let fake = Fake::new(Vec::new());

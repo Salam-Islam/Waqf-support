@@ -11,6 +11,7 @@ use crate::conversation::RepoError;
 /// Un autre agent présent sur la demande (nom affiché tel qu'en base : à neutraliser avant affichage).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Present {
+    pub agent: AgentId,
     pub name: String,
     pub kind: PresenceKind,
 }
@@ -58,8 +59,8 @@ pub async fn others(
     me: AgentId,
     now: Timestamp,
 ) -> Result<Vec<Present>, RepoError> {
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT a.display_name, p.kind::text FROM presence p JOIN agents a ON a.id = p.agent_id
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT a.id::text, a.display_name, p.kind::text FROM presence p JOIN agents a ON a.id = p.agent_id
          WHERE p.conversation_id = $1::uuid AND p.agent_id <> $2::uuid AND a.disabled_at IS NULL
            AND p.expires_at > 'epoch'::timestamptz + $3::bigint * interval '1 microsecond'
          ORDER BY p.kind = 'composing' DESC, a.display_name, a.id LIMIT $4",
@@ -71,6 +72,9 @@ pub async fn others(
     .fetch_all(pool)
     .await?;
     rows.into_iter()
-        .map(|(name, kind)| Ok(Present { name, kind: PresenceKind::parse(&kind).ok_or(RepoError::Corrupt)? }))
+        .map(|(agent, name, kind)| {
+            let agent = AgentId::parse(&agent).map_err(|_| RepoError::Corrupt)?;
+            Ok(Present { agent, name, kind: PresenceKind::parse(&kind).ok_or(RepoError::Corrupt)? })
+        })
         .collect()
 }

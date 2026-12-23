@@ -57,8 +57,8 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
   `jobs` (envoi par l'outbox, réception, traitement, purge des pièces jointes), PostgreSQL, la boîte mail IMAP/SMTP, les agents par passkey.
   Existe aussi, absent du schéma : la crate `render` (processus isolé qui reconstruit une image reçue, P1-T7b).
 - **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`, `store/src/send.rs` pour un envoi en échec ou au résultat inconnu) ; la tâche `temps_reel` l'écoute (`store::realtime::relay`) et le diffuse aux flux SSE `GET /events` (P1-T8c, identifiant seul) ; la file (volet) se relit à chaque changement, et la demande ouverte quand le flux la nomme (`data-conversation` de la page, P1-T8c2) ; la pastille d'une réponse en file se relit seule, 2 minutes au plus (P1-T20h).
-- **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2 ; lecteur du format 2, le graphe, `read_graph`). **Existe** aussi : les règles d'un article (`domain::article`, P4-T1a) et leur stockage (`store::articles`, P4-T1b), qu'aucun écran n'appelle encore. **Prévu** — le reste de `KB` (P4-T1c à P4-T1g) et le centre d'aide public (P4-T2).
-- **Existe, pas branché** — la crate `ai` (P6-T1) : port `ai::llm::LlmClient`, adaptateur compatible OpenAI (`ai::openai`), budget journalier (`ai::budget`), masquage (`ai::redact`) et modèle à réponses enregistrées (`ai::scripted`). Aucune autre crate n'en dépend : le service n'appelle aucun modèle. **Prévu** — contexte, vérifications, évaluation (P6-T2 et suivantes).
+- **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2 ; lecteur du format 2, le graphe, `read_graph`). **Existe** aussi : les règles d'un article (`domain::article`, P4-T1a) et leur stockage (`store::articles`, P4-T1b ; métadonnées et rangement, `store::article_shelf`, P4-T1c), qu'aucun écran n'appelle encore. **Prévu** — le reste de `KB` (P4-T1d à P4-T1g) et le centre d'aide public (P4-T2).
+- **Existe, pas branché** — la crate `ai` (P6-T1, P6-T2a) : port `ai::llm::LlmClient`, adaptateur compatible OpenAI (`ai::openai`), budget journalier (`ai::budget`), masquage (`ai::redact`), assemblage du contexte (`ai::context`, sources lues par `store::sources`) et modèle à réponses enregistrées (`ai::scripted`). Aucune autre crate n'en dépend : le service n'appelle aucun modèle. **Prévu** — vérifications, brouillons, évaluation (P6-T5 et suivantes).
 - **Prévu** — le widget et son API publique (P3-T1 à P3-T4). Existent seulement, sans route (P3-T1a et b) : l'admission d'une demande (`domain::contact_form::Submission::admit`), la preuve de travail (`domain::proof_of_work`), l'usage unique d'un défi (`store::contact_form::spend`) et la création de la demande (`store::contact_form::create`).
 - **Prévu** — `clamd` (analyse antivirus ; P1-T7, partie restante) : aucun code ne l'appelle.
 - **Prévu** — le stockage objet S3 (les bruts sont sur disque local, `FsBlobStore` ; S3 en P2) et l'export d'audit en Object Lock (P2-T14).
@@ -290,7 +290,7 @@ hachage, lit le dernier `hash`, calcule le suivant et insère la ligne. L'audit 
 le droit d'écrire directement dans la table.
 
 **Présence (Existe, P1-T11c) :** table `presence` (TTL de 30 s), mise à jour par un battement htmx toutes les 10 s (`viewing`, ou `composing`
-quand le champ de réponse n'est pas vide) ; chaque battement efface au plus 100 lignes expirées, sans tâche de fond. Un collègue qui écrit
+quand le champ de réponse n'est pas vide ; rien depuis un onglet caché) ; chaque battement efface au plus 100 lignes expirées, sans tâche de fond. Un collègue qui écrit
 (`composing`) fait confirmer l'envoi d'une réponse à la même demande. Purement informative ;
 la sécurité contre les doubles réponses vient du **verrou optimiste** (`version`).
 
@@ -316,6 +316,9 @@ présent partout) en dev.
 Écarté (ADR 0023) : `tsvector` par langue (la lemmatisation et le découpage en mots changeraient le sens « suite de
 caractères » : « مسجد » ne trouverait plus « المسجد »). **Prévu, sans tâche** : tolérance aux fautes de frappe (opérateurs
 de similarité de `pg_trgm`) et classement par pertinence, si l'usage le demande.
+
+**Existe** (P6-T2a, sans appelant) : les sources de l'IA (`store::sources`) se cherchent autrement, mot par mot avec un classement, dans
+la seule bibliothèque de réponses, normalisée à la lecture (AI §3).
 
 - **Plus tard** (si besoin, ADR) : `pgvector` pour une recherche sémantique.
 
@@ -357,7 +360,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | POST | `/c/{number}/draft` | agent | Brouillon de la réponse (version vue, texte ; vide : effacé), `204` | **Existe** (P1-T12f2) |
 | POST | `/c/{number}/reply/{id}/cancel` | agent | Annuler pendant le délai réglé | **Existe** sous `/c/{number}/cancel` (et `/resend`, non décrit ici) ; les deux renvoient `HX-Location` (P1-T20) |
 | POST | `/c/{number}/note` | agent (`can_note`) | Note interne, puis `HX-Location` : la page est relue sans rechargement (P1-T20c) | **Existe** (P1-T10a) |
-| POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | Succès : `HX-Location` (même page relue sans rechargement, fusion de `#main`, P1-T20c), avec `fait`, `vers` et `suite` dans l'adresse après un geste qui clôt ou transmet (bandeau, P1-T22f) ; 409 et confirmation pour résoudre sans réponse (`confirm=1`) | **Existe** : `assign`, `status`, `priority`, `language`, et `tag` / `untag` (pas `/tags`) |
+| POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | Succès : `HX-Location` (même page relue sans rechargement, fusion de `#main`, P1-T20c) et `X-Waqf-Version` (versions trouvée et laissée, aussi pour réponse, note, annulation et renvoi), avec `fait`, `vers` et `suite` dans l'adresse après un geste qui clôt ou transmet (bandeau, P1-T22f) ; 409 et confirmation pour résoudre sans réponse (`confirm=1`) | **Existe** : `assign`, `status`, `priority`, `language`, et `tag` / `untag` (pas `/tags`) |
 | POST | `/c/{number}/presence` | viewer | Battement (`kind=viewing`, ou `composing` réservé à qui peut répondre) ; renvoie les collègues présents | **Existe** (P1-T11c) |
 | GET | `/events` | viewer | SSE : `conv` (identifiant d'une demande changée) ou `resync` ; tout rôle (toute l'équipe voit toutes les demandes) ; 8 flux par agent, 200 en tout, 5 min puis réouverture | **Existe** (P1-T8c) |
 | GET/POST | `/responses` (+ `/new`, `/{id}`) | agent (réservée aux agents) ; publique avec D5 ou D10 (`CanEditSharedResponses`, P5-T14c2a) | Bibliothèque de réponses : liste, création, lecture, modification, traduction, archivage, vérification, responsable, portée | **Existe** (P1-T12c1, T12c2, T12c3, T22d) |

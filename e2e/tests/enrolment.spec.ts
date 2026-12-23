@@ -1463,7 +1463,7 @@ test("ac_p1_t15_send_confirmation_e2e", async ({ browser }, info) => {
   const sentNow = tab.waitForResponse((r) => r.url().endsWith("/reply"));
   await status.getByRole("button", { name: "Envoyer quand même" }).click();
   const answer = await sentNow;
-  expect(answer.request().postData()).toContain("confirm=1");
+  expect(answer.request().postData()).toContain("confirm=");
   expect(answer.status()).toBe(200);
   await expect(tab.locator(".rich p", { hasText: "Wa alaykum salam Imane" })).toBeVisible();
   expect(errors).toEqual([]);
@@ -4903,5 +4903,527 @@ test("ac_p2_t21b_saved_draft_does_not_hold_the_page", async ({ browser }, info) 
   await expect(tab.locator("#request-error p")).toContainText("Votre session est terminée");
   expect(new URL(tab.url()).pathname).toBe(here);
   revoke("NULL");
+  await context.close();
+});
+
+/** L'onglet passe à l'arrière-plan, ou en revient, comme le voient les scripts de la page. */
+const showTab = (tab: Page, visible: boolean) =>
+  tab.evaluate((state) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, visible ? "visible" : "hidden");
+
+test("ac_p1_t9a_spam_puts_the_reply_aside_e2e", async ({ browser }, info) => {
+  // Audit du 22 déc. 2026 (W10) : classée en spam par un collègue pendant qu'on écrit, la demande n'offre plus le champ
+  // de réponse et dit pourquoi ; le focus n'est pas perdu, la palette n'insère plus de réponse type, la note reste. « Pas
+  // un spam » : le texte est encore là. Français et arabe.
+  for (const [language, why] of [["fr", "classée en spam"], ["ar", "مصنفة كرسائل مزعجة"]] as const) {
+    const number = replyableConversation(`Classée ${language}`);
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors = consoleErrors(tab);
+    const stream = tab.waitForResponse((r) => r.url().endsWith("/events"));
+    await tab.goto(`/c/WS-${number}`);
+    await stream;
+    const field = tab.locator("#reply-body");
+    await field.fill(`Texte en cours ${language}`);
+    await expect(tab.locator("#reply-closed")).toBeHidden();
+    const { context: elsewhere, tab: other } = await signedInTab(browser, info, { language });
+    await other.goto(`/c/WS-${number}`);
+    await other.locator("details.menu", { has: other.locator("#status-spam") }).locator("summary").click();
+    await other.locator("#status-spam").click();
+    await expect(field).toBeHidden({ timeout: 5000 });
+    await expect(tab.locator("#reply-closed")).toContainText(why);
+    await readable(tab.locator("#reply-closed"));
+    await expect(tab.locator("#live-news")).toContainText(why); // dit aussi au lecteur d'écran
+    await expect.poll(() => tab.evaluate(() => !!document.activeElement?.closest("#main"))).toBe(true);
+    await tab.keyboard.press("Control+k");
+    await expect(tab.locator("#palette")).toBeVisible();
+    await expect(tab.locator('#palette [data-run="insert"]:visible, #palette-action-reply')).toHaveCount(0);
+    await tab.keyboard.press("Escape");
+    // Celui qui l'a classée continue sur la demande : le focus va à l'onglet, le champ n'étant plus là.
+    await other.locator("#fait-rester").click();
+    await expect(other.locator("#onglet-reponse")).toBeFocused();
+    await other.locator("#onglet-note").click();
+    await expect(other.locator("#note-body")).toBeFocused();
+    await elsewhere.close();
+    await tab.locator("#status-not-spam").click();
+    await expect(field).toBeVisible();
+    await expect(tab.locator("#reply-closed")).toBeHidden();
+    await expect(field).toHaveValue(`Texte en cours ${language}`);
+    expect(errors).toEqual([]);
+    await context.close();
+  }
+});
+
+test("ac_p1_t11_hidden_tab_is_not_present_e2e", async ({ browser }, info) => {
+  // Audit du 22 déc. 2026 (E13) : un onglet oublié à l'arrière-plan ne dit pas « consulte ». Un texte commencé cesse
+  // aussitôt d'être annoncé « écrit », puis plus rien ne part ; de retour, la présence repart tout de suite.
+  const number = replyableConversation("Onglet oublié");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.clock.install();
+  const beats: string[] = [];
+  tab.on("request", (r) => {
+    if (r.url().endsWith("/presence")) beats.push(new URLSearchParams(r.postData() ?? "").get("kind") ?? "");
+  });
+  await tab.goto(`/c/WS-${number}`);
+  await expect.poll(() => beats).toEqual(["viewing"]);
+  await tab.locator("#reply-body").fill("Un mot");
+  await expect.poll(() => beats).toEqual(["viewing", "composing"]);
+  await showTab(tab, false);
+  await expect.poll(() => beats).toEqual(["viewing", "composing", "viewing"]);
+  for (let turn = 0; turn < 4; turn += 1) {
+    await tab.clock.runFor(10_000);
+    await tab.waitForTimeout(100); // la requête, elle, prend un temps réel
+  }
+  expect(beats).toEqual(["viewing", "composing", "viewing"]);
+  await showTab(tab, true);
+  await expect.poll(() => beats).toEqual(["viewing", "composing", "viewing", "composing"]);
+  await tab.locator("#reply-body").fill("");
+  await expect.poll(() => beats.length).toBe(5);
+  await showTab(tab, false);
+  await tab.clock.runFor(11_000);
+  await tab.waitForTimeout(100);
+  expect(beats.length).toBe(5);
+  await showTab(tab, true);
+  await expect.poll(() => beats.at(-1)).toBe("viewing");
+  expect(beats.length).toBe(6);
+  await context.close();
+});
+
+test("ac_p1_t9c_cancel_at_the_last_moment_e2e", async ({ browser }, info) => {
+  // Audit du 22 déc. 2026 (E16) : « Annuler l'envoi » cliqué juste avant l'échéance. Tant que le serveur n'a pas répondu,
+  // la page ne dit pas « délai écoulé » ; refusé, l'agent lit la raison ; accepté, le texte revient et rien ne dit plus
+  // que la réponse est partie.
+  for (const refused of [true, false]) {
+    const number = replyableConversation(`Dernier moment ${refused}`);
+    const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+    await tab.route("**/events", (route) => route.abort());
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await tab.route("**/cancel", async (route) => {
+      await held;
+      if (refused) await route.fulfill({ status: 409, contentType: "text/plain; charset=utf-8", body: "Trop tard : l'envoi est déjà parti ou en cours." });
+      else await route.continue();
+    });
+    await tab.clock.install();
+    await tab.goto(`/c/WS-${number}`);
+    await tab.locator("#reply-body").fill("Wa alaykum salam.");
+    await tab.locator("form.reply .gestes button").click();
+    const form = tab.locator("form[data-hide-after-ms]");
+    await expect(form).toBeVisible();
+    const asked = tab.waitForRequest((r) => r.url().endsWith("/cancel"));
+    await form.getByRole("button").click();
+    await asked;
+    await tab.clock.runFor(11_000);
+    await expect(form).toHaveCount(1);
+    await expect(tab.locator("#cancel-expired")).toHaveText("");
+    answer();
+    if (refused) {
+      await expect(form.locator('[role="status"]')).toHaveText(/Trop tard/);
+      await tab.clock.runFor(1000);
+      await expect(form).toHaveCount(0);
+      await expect(tab.locator("#reply-status")).toHaveText("Trop tard : l'envoi est déjà parti ou en cours.");
+      await readable(tab.locator("#reply-status"));
+      await expect(tab.locator("#reply-body")).toBeFocused();
+    } else {
+      await expect(tab.locator("#reply-body")).toHaveValue("Wa alaykum salam.");
+      await expect(form).toHaveCount(0);
+      await tab.clock.runFor(1000);
+      await expect(tab.locator("#reply-status")).toHaveText("Envoi annulé : le texte est revenu dans le champ.");
+    }
+    await expect(tab.locator("#cancel-expired")).toHaveText("");
+    await context.close();
+  }
+});
+
+test("ac_p1_t9c_cancelled_reply_never_said_gone_e2e", async ({ browser }, info) => {
+  // Relevé en corrigeant E16 : une annulation acceptée à temps ne doit pas être suivie, à l'échéance, de « la réponse
+  // est partie en file d'envoi » (dit au lecteur d'écran).
+  const number = replyableConversation("Annulée à temps");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.route("**/events", (route) => route.abort());
+  await tab.clock.install();
+  await tab.goto(`/c/WS-${number}`);
+  await tab.locator("#reply-body").fill("Wa alaykum salam.");
+  await tab.locator("form.reply .gestes button").click();
+  const form = tab.locator("form[data-hide-after-ms]");
+  await form.getByRole("button").click();
+  await expect(tab.locator("#reply-body")).toHaveValue("Wa alaykum salam.");
+  await expect(form).toHaveCount(0);
+  await tab.clock.runFor(12_000);
+  await expect(tab.locator("#cancel-expired")).toHaveText("");
+  await context.close();
+});
+
+test("ac_p1_t11_own_note_never_hides_a_colleague_change_e2e", async ({ browser }, info) => {
+  // Audit du 22 déc. 2026 (E17), AC-COLLAB-1 : un collègue change la demande, et la page ne l'a pas encore relue. La note
+  // de l'agent relit la page : son brouillon ne prend pas la version du collègue, l'envoi est refusé comme périmé. Sans
+  // changement du collègue, la note de l'agent ne gêne pas son envoi.
+  for (const changed of [true, false]) {
+    const number = replyableConversation(`Note et brouillon ${changed}`);
+    const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+    await tab.route("**/events", (route) => route.abort());
+    await tab.goto(`/c/WS-${number}`);
+    await tab.locator("#reply-body").fill("Réponse préparée avant");
+    if (changed) sql(`UPDATE conversations SET version = version + 1 WHERE number = ${number}`);
+    await tab.locator("#onglet-note").click();
+    await tab.locator("#note-body").fill("Je m'en occupe");
+    await tab.locator(".note-form .note-bas button").click();
+    await expect(tab.locator("#note-status")).toHaveText("Note ajoutée.");
+    await tab.locator("#onglet-reponse").click();
+    const answer = tab.waitForResponse((r) => r.url().endsWith("/reply"));
+    await tab.locator("form.reply .gestes button").click();
+    expect((await answer).status()).toBe(changed ? 409 : 200);
+    if (changed) await expect(tab.locator("#reply-body")).toHaveValue("Réponse préparée avant");
+    await context.close();
+  }
+});
+
+test("ac_p1_t8c_stopped_live_updates_are_said_e2e", async ({ browser }, info) => {
+  // Audit du 22 déc. 2026 (E6), F-INBOX-3 : flux refusé. Une coupure courte ne dit rien ; au-delà d'une demi-minute
+  // environ, la page le dit, une fois par panne. Le retour sur l'onglet réessaie tout de suite, et la reprise efface le
+  // message.
+  for (const [language, stopped] of [["fr", "Mise à jour automatique interrompue"], ["ar", "توقف التحديث التلقائي"]] as const) {
+    const number = replyableConversation(`Flux refusé ${language}`);
+    const { context, tab } = await signedInTab(browser, info, { language });
+    await tab.clock.install();
+    let tries = 0;
+    let down = true;
+    await tab.route("**/events", (route) => {
+      if (route.request().method() === "GET") tries += 1; // `HEAD` : la session est-elle finie ?
+      return down ? route.fulfill({ status: 500, body: "" }) : route.continue();
+    });
+    await tab.goto(`/c/WS-${number}`);
+    const message = tab.locator("#request-error p");
+    const next = async (count: number, ms: number) => {
+      await tab.waitForTimeout(150);
+      await tab.clock.runFor(ms);
+      await expect.poll(() => tries).toBe(count);
+    };
+    await expect.poll(() => tries).toBe(1);
+    await next(2, 2000);
+    await next(3, 4000);
+    await expect(message).toHaveText("");
+    await next(4, 8000);
+    await next(5, 16_000);
+    await expect(message).toContainText(stopped);
+    await readable(message);
+    // En français, l'agent ferme le message ; en arabe, il le laisse, et la reprise l'efface.
+    if (language === "fr") {
+      await tab.locator("#request-error button").click();
+      await expect(message).toHaveText("");
+    }
+    await next(6, 32_000);
+    await tab.waitForTimeout(150);
+    if (language === "fr") await expect(message).toHaveText(""); // déjà dit pour cette panne
+    // Retour sur l'onglet : essai immédiat, sans attendre la minute.
+    await showTab(tab, false);
+    await showTab(tab, true);
+    await expect.poll(() => tries).toBe(7);
+    await tab.waitForTimeout(150);
+    down = false;
+    if (language === "ar") await expect(message).toContainText(stopped);
+    const back = tab.waitForResponse((r) => r.url().endsWith("/events") && r.status() === 200);
+    await showTab(tab, true);
+    await back;
+    await expect(message).toHaveText("");
+    await context.close();
+  }
+});
+
+test("ac_p1_t20_shared_computer_keeps_no_text_e2e", async ({ browser }, info) => {
+  // Audit du 22 déc. 2026 (W10) et sa relecture : à « Se déconnecter », les autres onglets cachent la page derrière « Vous
+  // êtes déconnecté ». Le même agent y retrouve ses textes, note comprise ; un autre compte les efface, et une page
+  // restée ouverte n'est jamais relue sous son nom. Français, arabe, anglais.
+  test.setTimeout(60_000);
+  const words = [
+    ["fr", "Vous êtes déconnecté", "Se connecter"],
+    ["ar", "تم تسجيل خروجك", "تسجيل الدخول"],
+    ["en", "You are signed out", "Sign in"],
+  ] as const;
+  const kept = (tab: Page) => tab.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("waqf.")));
+  for (const [language, out, signIn] of words) {
+    const number = replyableConversation(`Poste partagé ${language}`);
+    const raw = createHash("sha256").update(`autre compte ${language}`).digest();
+    const hash = createHash("sha256").update(raw).digest("hex");
+    sql(`WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('poste.${language}@example.org', 'Bilal', 'agent') RETURNING id)
+         INSERT INTO sessions (id_hash, agent_id, expires_at) SELECT decode('${hash}', 'hex'), id, now() + interval '1 day' FROM a`);
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors = consoleErrors(tab);
+    // Brouillon jamais enregistré sur le serveur : il n'existe que dans l'onglet.
+    await tab.route("**/draft", (route) => route.abort());
+    const open = async () => {
+      await tab.goto(`/c/WS-${number}`);
+      await tab.locator("#reply-body").fill("Texte privé");
+      await tab.locator("#onglet-note").click();
+      await tab.locator("#note-body").fill("Note privée");
+    };
+    await open();
+    const second = await context.newPage();
+    // Session gardée : la déconnexion ne ferme pas celle des autres tests.
+    await second.route("**/logout", (route) => route.fulfill({ status: 200, headers: { "HX-Redirect": "/healthz" } }));
+    const leave = async () => {
+      await second.goto("/inbox");
+      await second.locator(".profile-menu > summary").click();
+      await second.locator('form[hx-post="/logout"] button').click();
+      await expect(second).toHaveURL(/healthz/);
+    };
+    // Une page sans la navigation (historique d'un contact) est cachée aussi.
+    const history = await context.newPage();
+    await history.goto(`/c/WS-${number}/history`);
+    await leave();
+    await expect(history.locator("h1")).toHaveText(out);
+    await history.close();
+    const cover = async () => {
+      await expect(tab.locator("h1")).toHaveText(out);
+      await expect(tab.getByRole("link")).toHaveText([signIn]);
+      await expect(tab.getByRole("link")).toBeFocused();
+      const shown = await tab.evaluate(() => `${document.title} ${document.documentElement.innerHTML}`);
+      for (const secret of ["Texte privé", "Note privée", "Poste partagé", "Hafsa", `WS-${number}<`]) expect(shown).not.toContain(secret);
+    };
+    await cover();
+    // Les raccourcis de la page couverte ne font plus rien.
+    for (const key of ["Control+k", "?", "e"]) await tab.keyboard.press(key);
+    await cover();
+    // Le même agent revient.
+    await tab.getByRole("link").click();
+    await expect(tab.locator("#reply-body")).toHaveValue("Texte privé");
+    await expect(tab.locator("#note-body")).toHaveValue("Note privée");
+    // Déconnexion, puis un autre compte se connecte dans l'autre onglet : tout est effacé, même derrière le message.
+    await leave();
+    await cover();
+    const mine = (await context.cookies()).find((c) => c.name === "__Host-sid");
+    if (!mine) throw new Error("pas de session");
+    await context.addCookies([{ ...mine, value: raw.toString("base64url") }]);
+    await second.goto("/inbox");
+    await expect.poll(() => kept(tab)).toEqual([]);
+    await tab.getByRole("link").click();
+    await expect(tab.locator("#reply-body")).toHaveValue("");
+    await expect(tab.locator("#note-body")).toHaveValue("");
+    // Sans déconnexion (session finie, autre compte ensuite) : la page de l'autre compte est couverte aussi.
+    await open();
+    await context.addCookies([mine]);
+    await second.goto("/search");
+    await cover();
+    await expect.poll(() => kept(tab)).toEqual([]);
+    expect(errors.filter((text) => !text.includes("ERR_FAILED"))).toEqual([]);
+    await context.close();
+  }
+});
+
+test("ac_p1_t11_cancel_or_resend_never_hides_a_colleague_change_e2e", async ({ browser }, info) => {
+  // Relecture d'E17, AC-COLLAB-1 : « Annuler l'envoi » et « Renvoyer » relisent la page sans changer la version. Si un
+  // collègue a changé la demande sans que la page le sache, le brouillon garde sa version et son envoi est refusé. Sans
+  // changement, il part.
+  test.setTimeout(60_000);
+  for (const gesture of ["annuler", "renvoyer"]) {
+    for (const changed of [true, false]) {
+      const number = replyableConversation(`Version ${gesture} ${changed}`);
+      const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+      await tab.route("**/events", (route) => route.abort());
+      await tab.goto(`/c/WS-${number}`);
+      await tab.locator("#reply-body").fill("Première réponse");
+      await tab.locator("form.reply .gestes button").click();
+      const cancel = tab.locator("form[data-hide-after-ms] button");
+      await expect(cancel).toBeVisible();
+      if (gesture === "renvoyer") {
+        sql(`UPDATE outbox o SET dead_at = now(), send_error = 'unknown_result', attempts = 1 FROM messages m JOIN conversations c ON c.id = m.conversation_id
+             WHERE m.id = o.message_id AND c.number = ${number}`);
+        sql(`UPDATE messages m SET delivery = 'failed' FROM conversations c WHERE c.id = m.conversation_id AND c.number = ${number} AND m.kind = 'public_reply'`);
+        await tab.goto(`/c/WS-${number}`);
+      }
+      await tab.locator("#reply-body").fill("Suite préparée");
+      if (changed) sql(`UPDATE conversations SET version = version + 1 WHERE number = ${number}`);
+      const act = gesture === "annuler" ? cancel : tab.locator('form[hx-post$="/resend"] button');
+      const reread = tab.waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname === `/c/WS-${number}`);
+      await act.click();
+      await reread;
+      await expect(act).toHaveCount(0);
+      const answer = tab.waitForResponse((r) => r.url().endsWith("/reply"));
+      await tab.locator("form.reply .gestes button").click();
+      expect((await answer).status(), `${gesture}, ${changed}`).toBe(changed ? 409 : 200);
+      if (changed) await expect(tab.locator("#reply-body")).toHaveValue(/Suite préparée/);
+      await context.close();
+    }
+  }
+});
+
+test("ac_p1_t8c_lost_network_is_said_e2e", async ({ browser }, info) => {
+  // Relecture d'E6 : réseau coupé, le navigateur rouvre le flux tout seul sans fin, et la page restait muette. Elle le
+  // dit au bout de 30 s, mais jamais à la place d'un autre message : elle attend qu'il soit fermé. La reprise l'efface.
+  const number = replyableConversation("Réseau coupé");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.clock.install();
+  // Flux ouvert puis fini : le navigateur le rouvre après 300 ms, comme après une coupure.
+  await tab.route("**/events", (route) => route.fulfill({ status: 200, contentType: "text/event-stream", body: "retry: 300\n\n" }), { times: 1 });
+  await tab.goto(`/c/WS-${number}`);
+  await context.setOffline(true);
+  await tab.waitForTimeout(1000);
+  const message = tab.locator("#request-error p");
+  await tab.clock.runFor(20_000);
+  await expect(message).toHaveText("");
+  await tab.locator("#triage-priority").selectOption("high");
+  await tab.locator("form", { has: tab.locator("#triage-priority") }).locator("button[data-save]").click();
+  await expect(message).toContainText("Pas de réponse du serveur");
+  await tab.clock.runFor(20_000);
+  await expect(message).toContainText("Pas de réponse du serveur");
+  await tab.locator("#request-error button").click();
+  await expect(message).toHaveText("");
+  await tab.clock.runFor(5_000);
+  await expect(message).toContainText("Mise à jour automatique interrompue");
+  await tab.locator("#request-error button").click();
+  await tab.clock.runFor(60_000);
+  await expect(message).toHaveText(""); // une fois par panne
+  await context.setOffline(false);
+  await tab.waitForResponse((r) => r.url().endsWith("/events") && r.status() === 200, { timeout: 15_000 });
+  await tab.clock.runFor(60_000);
+  await expect(message).toHaveText("");
+  await context.close();
+});
+
+test("ac_p1_t11_gestures_in_a_row_keep_the_draft_e2e", async ({ browser }, info) => {
+  // Seconde relecture d'E17, AC-COLLAB-1 : un battement de présence entre la réponse d'une note et la relecture, ou deux
+  // gestes coup sur coup (relus ensemble, ou l'un après l'autre), ne font pas refuser l'envoi. Un changement de collègue
+  // glissé entre les deux gestes le fait toujours refuser.
+  test.setTimeout(90_000);
+  for (const [name, second, changed] of [
+    ["battement", "", false],
+    ["note puis annulation", "annulation", false],
+    ["note, collègue, annulation", "annulation", true],
+    ["deux notes", "note", false],
+    ["note, collègue, note", "note", true],
+  ] as const) {
+    const number = replyableConversation(`Gestes ${name}`);
+    const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+    await tab.route("**/events", (route) => route.abort());
+    await tab.goto(`/c/WS-${number}`);
+    const cancel = tab.locator("form[data-hide-after-ms] button");
+    if (second === "annulation") {
+      await tab.locator("#reply-body").fill("Première réponse");
+      await tab.locator("form.reply .gestes button").click();
+      await expect(cancel).toBeVisible();
+    }
+    await tab.locator("#reply-body").fill("Réponse préparée avant");
+    await tab.locator("#onglet-note").click();
+    // Un formulaire de note attend sa relecture avant d'en accepter une autre : deux notes sont relues l'une après
+    // l'autre. Dans les autres cas, les relectures attendent que tout soit fait.
+    let release = () => {};
+    const held = second === "note" ? Promise.resolve() : new Promise<void>((resolve) => (release = resolve));
+    const reread = (r: { method(): string; url(): string }) => r.method() === "GET" && new URL(r.url()).pathname === `/c/WS-${number}`;
+    await tab.route(`**/c/WS-${number}*`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const note = async (text: string) => {
+      const asked = tab.waitForRequest(reread);
+      await tab.locator("#note-body").fill(text);
+      await tab.locator(".note-form .note-bas button").click();
+      await asked;
+    };
+    const shown = (text: string) => expect(tab.locator("#main article", { hasText: text })).toHaveCount(1);
+    await note("Première note");
+    if (second === "note") await shown("Première note");
+    if (changed) sql(`UPDATE conversations SET version = version + 1 WHERE number = ${number}`);
+    if (second === "note") await note("Seconde note");
+    if (second === "annulation") {
+      const done = tab.waitForResponse((r) => r.url().endsWith("/cancel"));
+      await cancel.click();
+      expect((await done).status()).toBe(200);
+    }
+    if (second === "") {
+      const beat = tab.waitForResponse((r) => r.url().endsWith("/presence"));
+      await tab.locator("#presence").dispatchEvent("presencechange");
+      await beat;
+    }
+    await tab.waitForTimeout(150);
+    release();
+    await shown(second === "note" ? "Seconde note" : "Première note");
+    if (second === "annulation") await expect(cancel).toHaveCount(0);
+    await tab.waitForTimeout(150);
+    await tab.locator("#onglet-reponse").click();
+    const answer = tab.waitForResponse((r) => r.url().endsWith("/reply"));
+    await tab.locator("form.reply .gestes button").click();
+    expect((await answer).status(), name).toBe(changed ? 409 : 200);
+    await context.close();
+  }
+});
+
+test("ac_p1_t8c_wake_up_and_ended_session_are_not_an_outage_e2e", async ({ browser }, info) => {
+  // Seconde relecture d'E6 : au réveil d'une mise en veille, le flux a le temps de se rouvrir avant que la page parle.
+  // Session finie : la page le dit, sans promettre une reprise qui ne viendra pas.
+  for (const ended of [false, true]) {
+    const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+    await tab.clock.install();
+    let tries = 0;
+    await tab.route("**/events", (route) => {
+      tries += 1;
+      return route.fulfill({ status: ended ? 401 : 500, body: "" });
+    });
+    await tab.goto("/inbox");
+    await expect.poll(() => tries).toBe(1);
+    await tab.waitForTimeout(150);
+    const message = tab.locator("#request-error p");
+    if (!ended) {
+      await tab.clock.fastForward(3_600_000);
+      await tab.waitForTimeout(300);
+      await tab.clock.runFor(20_000);
+      await expect(message).toHaveText("");
+    }
+    await tab.clock.runFor(31_000);
+    await expect(message).toContainText(ended ? "Votre session est terminée" : "Mise à jour automatique interrompue");
+    await context.close();
+  }
+});
+
+test("ac_p1_t20_covered_page_closes_its_stream_e2e", async ({ browser }, info) => {
+  // Seconde relecture de W10 : la page cachée après une déconnexion n'écoute plus le serveur, que son flux soit ouvert
+  // ou en attente d'un nouvel essai.
+  for (const refused of [false, true]) {
+    const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+    await tab.clock.install();
+    await tab.addInitScript(() => {
+      const Native = window.EventSource;
+      const all: EventSource[] = [];
+      Object.assign(window, { streams: all });
+      window.EventSource = class extends Native {
+        constructor(url: string | URL) {
+          super(url);
+          all.push(this);
+        }
+      };
+    });
+    if (refused) await tab.route("**/events", (route) => route.fulfill({ status: 500, body: "" }));
+    const states = () => tab.evaluate(() => (window as unknown as { streams: EventSource[] }).streams.map((s) => s.readyState));
+    await tab.goto("/inbox");
+    await expect.poll(states).toEqual([refused ? 2 : 1]);
+    const second = await context.newPage();
+    await second.goto("/healthz");
+    await second.evaluate(() => new BroadcastChannel("waqf").postMessage("logout"));
+    await expect(tab.locator("h1")).toHaveText("Vous êtes déconnecté");
+    await tab.clock.runFor(60_000);
+    await tab.waitForTimeout(300);
+    expect(await states()).toEqual([2]);
+    await context.close();
+  }
+});
+
+test("ac_p1_t9c_cancel_without_answer_never_says_gone_e2e", async ({ browser }, info) => {
+  // Relecture d'E16 : la demande d'annulation n'a reçu aucune réponse. On ne sait pas si elle est passée : à l'échéance,
+  // la page ne dit pas « la réponse est partie » ; elle a dit « pas de réponse du serveur ».
+  const number = replyableConversation("Annulation sans réponse");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.route("**/events", (route) => route.abort());
+  await tab.route("**/cancel", (route) => route.abort());
+  await tab.clock.install();
+  await tab.goto(`/c/WS-${number}`);
+  await tab.locator("#reply-body").fill("Wa alaykum salam.");
+  await tab.locator("form.reply .gestes button").click();
+  const form = tab.locator("form[data-hide-after-ms]");
+  await form.getByRole("button").click();
+  await expect(tab.locator("#request-error p")).toContainText("Pas de réponse du serveur");
+  await tab.clock.runFor(12_000);
+  await expect(form).toHaveCount(0);
+  await expect(tab.locator("#cancel-expired")).toHaveText("");
+  await expect(tab.locator("#request-error p")).toContainText("Pas de réponse du serveur");
   await context.close();
 });

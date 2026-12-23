@@ -23,23 +23,23 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-htmx.js",
-        integrity: "sha384-bdtL21XKKuHpxoJpT5Mps/DXy0CHia89tD6jeJy+qTLmqEtAGHThHh/jp3a6psbZ",
+        integrity: "sha384-r3nsKEltiwrCdEgQLpL35EiZuu19VdawkrZ7ztlBhVuniws8O1M5akiVO3BCqNRT",
         body: include_bytes!("../static/waqf-htmx.js"),
     },
     Asset {
         name: "waqf-keys.js",
-        integrity: "sha384-8PYHwgYDSL/jXGpe4qHQUsjjJl2npdAt35zU/TjtwtGHwvpaPNZThH9lvfTnbGfI",
+        integrity: "sha384-zA8CUWjH5D/Z7OL+uEc+iccg97059T0lgBUykjZuO6tUvLcS6mA/wgnf/CEkmwZ2",
         body: include_bytes!("../static/waqf-keys.js"),
     },
     // Avant `waqf-compose.js`, qui lui rend les actions de macro au chargement (événement `restore`).
     Asset {
         name: "waqf-palette.js",
-        integrity: "sha384-kStOa4XX4/9KGfQ4XWwOzlTJqAUoc9eBWODwJnTS6o7z2HpZAOwJTPlKhu0NUVzB",
+        integrity: "sha384-p4odIapw3vlMT1K8KCRsP6MBFSe6ifK2UzO3c6jw7VPtCFB77WipjfK2bmw2uFvK",
         body: include_bytes!("../static/waqf-palette.js"),
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-6bXz8JtXjp1Ce6gepF3zWiu+gvfHHYVcFbLe10MT9jv8hp2QHFzlhX2JjJxOH6WM",
+        integrity: "sha384-PzgT65anEzFD5kXqCPAFf8jklWeZFyrHATO6JQZo3swsKCSD3Uuhib/pWJvj3iFn",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {

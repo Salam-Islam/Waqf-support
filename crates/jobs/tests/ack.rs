@@ -441,6 +441,35 @@ async fn ac_p1_t16_acks_wait_for_a_mailbox_that_is_down() -> R<()> {
     Ok(())
 }
 
+/// Mot de passe refusé : les accusés d'une boîte suivent ensemble le barème des réponses, un essai par heure à la fin, même
+/// quand un autre prend le relais, et l'alerte sonne. Le mot de passe corrigé, tous partent.
+#[tokio::test]
+async fn ac_p1_t16_acks_share_the_pace_of_a_refused_password() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "rythme").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    f.receive(MailFolder::Inbox, email("omar@example.net", "b@example.net", "Écran", ""), AutoAcks::On).await?;
+    let refused = SendFailure::Auth { code: Some(535) };
+    let fake = Fake { script: Mutex::new(vec![refused; 100]), ..Fake::default() };
+    let mut tries = Vec::new();
+    for minute in 0..=330 {
+        if minute == 100 {
+            // Une réponse de l'équipe rend l'un des deux inutile : l'autre garde le rythme.
+            sqlx::query("UPDATE outbox SET cancelled_at = now() WHERE recipient = 'nadia@example.net'")
+                .execute(&f.pool)
+                .await?;
+        }
+        let before = fake.calls().len();
+        f.send(&fake, T0 + minute * MINUTE).await?;
+        tries.extend(std::iter::repeat_n(minute, fake.calls().len() - before));
+        assert_eq!(store::send::blocked_by_mailbox(&f.pool).await?, minute >= 1);
+    }
+    assert_eq!(tries, [0, 1, 6, 21, 81, 141, 201, 261, 321]);
+    f.send(&Fake::default(), T0 + 381 * MINUTE).await?;
+    assert_eq!(f.count("SELECT count(*) FROM outbox WHERE sent_at IS NOT NULL").await?, 1);
+    Ok(())
+}
+
 /// Trace impossible à écrire : rien ne part, et l'accusé est repris plus tard au lieu de finir « résultat inconnu ».
 #[tokio::test]
 async fn ac_p1_t16_ack_without_trace_is_not_sent_but_retried() -> R<()> {

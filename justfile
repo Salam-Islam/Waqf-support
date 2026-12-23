@@ -211,3 +211,54 @@ mutants-diff BASE="origin/main" *ARGS="":
 # Rejoue exactement le scénario de simulation d'une graine (P2-T1b, VERIFICATION §4) ; échoue si un invariant est violé.
 sim SEED="1":
     cargo run -q -p sim --example sim -- {{SEED}}
+
+# Remet `fuzz/Cargo.lock` aux versions exactes de la production (`Cargo.lock`) ; seules les crates propres au fuzzing
+# (libfuzzer-sys et ce qu'elle tire) gardent la leur. Lancé par `just fuzz` : on ne teste jamais d'autres versions que
+# celles qui tournent, même juste après une mise à jour de Renovate. `--locked` ensuite : rien ne bouge à la compilation.
+fuzz-lock:
+    mkdir -p target
+    { cat Cargo.lock; awk 'BEGIN { RS = ""; ORS = "\n\n" } FNR == 1 { file++ } { match($0, /name = "[^"]*"/); name = substr($0, RSTART, RLENGTH) } file == 1 { known[name] = 1; next } /^\[\[package\]\]/ && !(name in known)' Cargo.lock fuzz/Cargo.lock; } > target/fuzz.lock
+    cp target/fuzz.lock fuzz/Cargo.lock
+    cd fuzz && cargo metadata --format-version 1 > /dev/null && cargo metadata --locked --format-version 1 > /dev/null
+
+# Fuzzing d'une cible (P2-T3, TESTING §7) : email, html, search ou reply_token, 60 s par défaut. Outil : `cargo install
+# --locked cargo-fuzz@<version de tools.toml>`. Départ : corpus versionné et fixtures, jamais modifiés ; les entrées
+# trouvées vont dans `fuzz/target/corpus`, un échec dans `fuzz/artifacts/<cible>` (non versionnés).
+# Sur GitHub (dépôt public), l'entrée fautive et le message d'échec ne sont PAS montrés : ils livreraient une faille prête à
+# l'emploi. Le journal donne la cible, la graine et l'empreinte ; on retrouve le cas en local avec `FUZZ_SEED=<graine>`.
+[positional-arguments]
+fuzz TARGET SECONDS="60": fuzz-lock
+    #!/usr/bin/env bash
+    # Cible et durée arrivent en arguments (`$1`, `$2`), jamais collées dans le script.
+    set -euo pipefail
+    target="$1" seconds="$2"
+    case "$target" in email | html | search | reply_token) ;; *) echo "cible inconnue" >&2; exit 2 ;; esac
+    [[ "$seconds" =~ ^[1-9][0-9]*$ ]] || { echo "durée attendue : un nombre de secondes" >&2; exit 2; }
+    seed="${FUZZ_SEED:-$((RANDOM * 32768 + RANDOM + 1))}"
+    seeds=("corpus/$target")
+    case "$target" in email) seeds+=(../fixtures/mail) ;; html) seeds+=(../fixtures/mail/html) ;; esac
+    cd fuzz
+    mkdir -p "target/corpus/$target" "artifacts/$target"
+    cargo fuzz build "$target"
+    before="$(ls -A "artifacts/$target")"
+    run=(cargo fuzz run "$target" "target/corpus/$target" "${seeds[@]}" -- -max_total_time="$seconds" -seed="$seed" -max_len=16384 -timeout=25 -rss_limit_mb=2048 -print_final_stats=1)
+    echo "fuzz $target : $seconds s, graine $seed"
+    if [ -z "${GITHUB_ACTIONS:-}" ]; then "${run[@]}"; exit; fi
+    code=0
+    "${run[@]}" > target/fuzz.log 2>&1 || code=$?
+    if [ "$code" -eq 0 ]; then
+        grep -E '^stat::(number_of_executed_units|peak_rss_mb)' target/fuzz.log
+        echo "fuzz $target : rien trouvé"; exit 0
+    fi
+    found=0
+    for file in "artifacts/$target"/*; do
+        if [ -f "$file" ] && ! grep -qxF "$(basename "$file")" <<<"$before"; then
+            found=1; echo "empreinte SHA-256 : $(sha256sum < "$file" | cut -d' ' -f1)"
+        fi
+    done
+    if [ "$found" -eq 1 ]; then
+        echo "::error::fuzz $target : cas trouvé (graine $seed). Contenu non publié : reproduire en local, TESTING §7."
+    else
+        echo "::error::fuzz $target : erreur d'outil, aucun cas trouvé (code de sortie $code, graine $seed). Relancer en local pour lire le message."
+    fi
+    exit 1

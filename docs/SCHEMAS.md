@@ -181,7 +181,7 @@ flowchart TD
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `bot-first-version`, `audit-check`, `images-retry` | tout |
-| `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
+| `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, assemblage du contexte (sources entre marqueurs, P6-T2a), faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
 | `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; base de connaissances prévue (P4) | aucun |
 | `sim` | Simulation (P2-T1, de développement seulement, jamais dans `app`) : trait `Repo` (le seul du dépôt) et `MemoryRepo`, qui passe la même batterie de contrat que `PgRepo` (`sim/tests/contract.rs`) ; simulateur à graine `sim::world` (P2-T1b, `just sim SEED=…`) | aucun |
@@ -368,7 +368,7 @@ sequenceDiagram
     W-->>A: 409, rien n'est écrit ; la réponse reste dans le champ<br/>et revient après « Recharger en gardant ma réponse »
   end
   opt une autre demande en cours de la même personne est assignée à un autre agent ou a une réponse en file
-    W-->>A: 409, confirmation demandée ; « Envoyer quand même » renvoie avec confirm=1
+    W-->>A: 409, confirmation demandée ; « Envoyer quand même » renvoie avec confirm, les raisons montrées
   end
   D-->>W: PublicReplyQueued
   W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant la fin du délai réglé, 10 s par défaut), destinataire figé,<br/>fichiers joints de l'auteur rattachés au message
@@ -938,6 +938,8 @@ erDiagram
     integer live_version FK
     integer source_version FK
     bigint revision
+    kb_authority authority
+    timestamptz last_reviewed_at
   }
   article_versions {
     uuid article_id PK
@@ -1028,7 +1030,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb` n'a que le fichier d'échange du bot ; les articles ont leurs règles, `domain::article`, et leurs tables, `store::articles`, sans écran, image ni page publique), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage et le budget),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb` n'a que le fichier d'échange du bot ; les articles ont leurs règles, `domain::article`, et leurs tables, `store::articles`, sans écran, image ni page publique), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
 antivirus (`clamd`), stockage objet,
 rebond de notre réponse relié à sa demande (P2-T4c2), annonce « SLA proche » (P2-T12), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 

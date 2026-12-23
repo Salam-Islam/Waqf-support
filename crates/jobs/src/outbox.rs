@@ -155,7 +155,7 @@ where
     if let Err(error) = send::hold(pool, &cap, now).await {
         tracing::warn!(%error, "retenue de la marche parallèle remise au passage suivant");
     }
-    let Some(claimed) = send::claim_except(pool, &cap, now, aside).await? else { return Ok(Outcome::Idle) };
+    let Some(mut claimed) = send::claim_except(pool, &cap, now, aside).await? else { return Ok(Outcome::Idle) };
     let context = {
         let mut conn = pool.acquire().await?;
         send::context(&mut conn, &claimed).await?
@@ -229,23 +229,50 @@ where
     if failure.mailbox_down() || failure == SendFailure::Unknown {
         aside.push(context.mailbox.address.clone());
     }
+    if matches!(failure, SendFailure::Auth { .. }) {
+        // Même calcul que les annonces : le rythme est celui de la boîte, pas de cette réponse.
+        let others = send::refusal(pool, &context.mailbox.address, Some(&claimed.outbox_id), now).await?;
+        claimed.attempts = claimed.attempts.max(others.map_or(1, |others| others.tries + 1));
+    }
     let due = Timestamp::from_unix_micros(claimed.due_us).map_err(|_| RepoError::Corrupt)?;
     let retry = failure.reply_retry_after(claimed.attempts, now.duration_since(due).unwrap_or_default());
-    if matches!(failure, SendFailure::Auth { .. }) {
-        // Toutes les réponses de la boîte attendent : c'est à l'exploitant d'agir.
-        tracing::error!(code = %failure.error_code(), "mot de passe d'envoi refusé : corriger le secret de la boîte");
-    }
     tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une réponse échoué");
     record_failure(pool, &claimed, &failure.error_code(), retry, now).await?;
     if matches!(failure, SendFailure::Auth { .. }) {
-        // Les réponses qui attendaient leur tour n'attendent pas plus longtemps que celle qui essaie pour elles.
-        let cap = CanRecordSend::for_send_worker();
-        for overdue in send::claim_overdue(pool, &cap, &context.mailbox.address, now).await? {
-            record_failure(pool, &overdue, &failure.error_code(), None, now).await?;
-        }
+        password_refused(pool, &context.mailbox.address, failure, now).await?;
     }
     Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
 }
+
+/// Mot de passe de la boîte `address` refusé à une réponse ou à une annonce : tout ce qui part de cette boîte attend, c'est
+/// à l'exploitant d'agir. Les réponses qui attendaient leur tour n'attendent pas plus de `OUTBOX_HOLD_MAX`.
+pub(crate) async fn password_refused(
+    pool: &PgPool,
+    address: &str,
+    failure: SendFailure,
+    now: Timestamp,
+) -> Result<(), RepoError> {
+    tracing::error!(code = %failure.error_code(), "mot de passe d'envoi refusé : corriger le secret de la boîte");
+    for _ in 0..limits::OUTBOX_BATCH_MAX {
+        let overdue = send::claim_overdue(pool, &CanRecordSend::for_send_worker(), address, now).await?;
+        if overdue.is_empty() {
+            break;
+        }
+        for reply in overdue {
+            record_failure(pool, &reply, &failure.error_code(), None, now).await?;
+        }
+    }
+    Ok(())
+}
+
+/// La boîte attend-elle le prochain essai de son mot de passe (`send::refusal`) ? L'empreinte d'audit et la sonde du canari
+/// n'ajoutent pas le leur.
+pub(crate) async fn password_held(pool: &PgPool, address: &str, now: Timestamp) -> Result<bool, RepoError> {
+    Ok(send::refusal(pool, address, None, now).await?.is_some_and(|refusal| refusal.waiting))
+}
+
+/// Code journalisé quand rien n'a été envoyé pour cette raison.
+pub(crate) const PASSWORD_HELD: &str = "password_refused";
 
 /// Ouvre l'expéditeur SMTP d'une boîte, en relisant son secret à chaque envoi (rotation sans redémarrage). Seuls les
 /// secrets `mailbox-…` sont acceptés (`SecretName`) : une boîte ne peut pas désigner `db_password` ou `csrf_key`. Un

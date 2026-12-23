@@ -707,6 +707,43 @@ pub const AI_CONTEXT_TOKENS: u32 = 8_000;
 /// IA : octets de texte comptés pour un jeton, estimation prudente (3 lettres latines, une lettre arabe et demie) ; à
 /// mesurer sur le modèle choisi (P6-T2).
 pub const AI_BYTES_PER_TOKEN: usize = 3;
+/// IA : poids d'un jeton dans l'estimation prudente de `ai::context` (une lettre latine pèse 1, une lettre arabe 2, un
+/// chiffre ou un signe 3, et jamais moins que ses octets). Une requête qui pèse `AI_REQUEST_MAX_CHARS` au plus tient donc
+/// aussi dans cette borne en caractères.
+pub const AI_TOKEN_WEIGHT: usize = 3;
+// Requête et réponse au plus, et 1 000 jetons de marge (gabarit de discussion du serveur, écart de l'estimation) ; et une
+// requête assemblée, dont le poids majore les octets, passe toujours la vérification de `ai::llm::ChatRequest::new`.
+const _: () = assert!(
+    AI_REQUEST_MAX_CHARS / AI_TOKEN_WEIGHT + AI_OUTPUT_TOKENS_MAX as usize + 1_000 <= AI_CONTEXT_TOKENS as usize
+);
+const _: () = assert!(AI_REQUEST_MAX_CHARS <= (AI_CONTEXT_TOKENS - AI_OUTPUT_TOKENS_MAX) as usize * AI_BYTES_PER_TOKEN);
+/// IA : question du contact, masquée, en octets UTF-8 au plus ; la suite est coupée et signalée. Un découpeur en jetons
+/// rend au plus un jeton par octet : c'est un vrai majorant, même pour un texte hostile (2 000 jetons).
+pub const AI_QUESTION_MAX_BYTES: usize = 2_000;
+const _: () = assert!(AI_QUESTION_MAX_BYTES <= AI_REDACT_MAX_CHARS);
+/// IA : fin de texte jetée quand la question dépasse `AI_REDACT_MAX_CHARS`, en caractères : une donnée coupée là n'est
+/// plus reconnue par le masquage. La plus longue est un IBAN : 34 signes et, entre deux, trois signes et une fin de ligne
+/// (`AI_REDACT_REACH` par signe, 170). Une adresse anglaise coupée avant « Street » ou une ville avant son code postal
+/// (trois mots) est plus courte. Une valeur connue du contact plus longue élargit cette marge d'autant.
+pub const AI_QUESTION_UNSURE_TAIL_CHARS: usize = 200;
+/// IA : étendue dans un texte d'un signe d'une donnée à masquer, au plus : lui, trois signes et une fin de ligne.
+pub const AI_REDACT_REACH: usize = 5;
+const _: () = assert!(34 * AI_REDACT_REACH <= AI_QUESTION_UNSURE_TAIL_CHARS);
+/// IA (AI §3) : sources données au modèle, au plus (Hit@5).
+pub const AI_SOURCES_MAX: usize = 5;
+/// IA : réponses de la bibliothèque comparées à une question, au plus, les plus récemment vérifiées d'abord.
+pub const AI_SOURCES_SCANNED_MAX: usize = 500;
+/// IA : part de la question (en rareté des mots) qu'une réponse doit contenir pour être une source, en pour cent ; en
+/// dessous, l'IA s'abstient.
+pub const AI_SOURCE_MIN_SHARE_PERCENT: u32 = 30;
+/// IA : mots distincts en commun à partir desquels une part plus petite suffit (question longue).
+pub const AI_SOURCE_WORDS_ENOUGH: u32 = 3;
+/// IA : cette part plus petite, en pour cent : trois mots banals dans une longue question ne font pas une source.
+pub const AI_SOURCE_WORDS_MIN_SHARE_PERCENT: u32 = 15;
+/// IA : mots utiles d'une question cherchés dans les sources, au plus, dans leur ordre d'arrivée.
+pub const AI_QUESTION_WORDS_MAX: usize = 24;
+/// IA : longueur minimale d'un mot cherché, en caractères (plus court, il est dans presque tous les textes).
+pub const AI_QUESTION_WORD_MIN_CHARS: usize = 3;
 // Bot à boutons (P5-T1a, BOT §4) : règles « bien formé », refusées à l'enregistrement quel que soit le chemin. Elles
 // ne sont pas réglables : la preuve K10 les suppose.
 /// Thèmes de l'accueil, au plus (boutons fixes non comptés).
@@ -861,3 +898,6 @@ pub const KB_COLLECTIONS_MAX: usize = 50;
 pub const ARTICLES_MAX: usize = 2_000;
 /// Versions publiées d'un article : une par semaine pendant près de 20 ans.
 pub const ARTICLE_VERSIONS_MAX: i32 = 1_000;
+/// Produits, ou plateformes, d'un article (P4-T1c) ; recopiée dans le CHECK de la migration 0099.
+pub const ARTICLE_CODES_MAX: usize = 10;
+pub const ARTICLE_CODE_MAX_BYTES: usize = 40;

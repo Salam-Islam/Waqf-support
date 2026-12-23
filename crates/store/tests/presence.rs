@@ -53,8 +53,12 @@ async fn app_pool(pool: &PgPool) -> TestResult<PgPool> {
         .await?)
 }
 
-fn present(name: &str, kind: PresenceKind) -> Present {
-    Present { name: name.to_owned(), kind }
+fn present(name: &str, kind: PresenceKind) -> (String, PresenceKind) {
+    (name.to_owned(), kind)
+}
+
+fn seen(list: Vec<Present>) -> Vec<(String, PresenceKind)> {
+    list.into_iter().map(|p| (p.name, p.kind)).collect()
 }
 
 /// Visible 30 s après le dernier battement, plus à 30 s pile ; un nouveau battement prolonge et change le type ;
@@ -68,15 +72,15 @@ async fn ac_p1_t11_presence_expires_after_30s() -> TestResult {
 
     beat(&app, conv, amina, PresenceKind::Viewing, at(0)?).await?;
     beat(&app, conv, me, PresenceKind::Composing, at(0)?).await?;
-    assert_eq!(others(&app, conv, me, at(29)?).await?, vec![present("Amina", PresenceKind::Viewing)]);
+    assert_eq!(seen(others(&app, conv, me, at(29)?).await?), vec![present("Amina", PresenceKind::Viewing)]);
     assert_eq!(others(&app, conv, me, at(30)?).await?, vec![], "expirée à 30 s");
     assert_eq!(others(&app, elsewhere, me, at(1)?).await?, vec![]);
-    assert_eq!(others(&app, conv, amina, at(1)?).await?, vec![present("Moi", PresenceKind::Composing)]);
+    assert_eq!(seen(others(&app, conv, amina, at(1)?).await?), vec![present("Moi", PresenceKind::Composing)]);
 
     beat(&app, conv, amina, PresenceKind::Composing, at(20)?).await?;
-    assert_eq!(others(&app, conv, me, at(49)?).await?, vec![present("Amina", PresenceKind::Composing)]);
+    assert_eq!(seen(others(&app, conv, me, at(49)?).await?), vec![present("Amina", PresenceKind::Composing)]);
     beat(&app, conv, amina, PresenceKind::Viewing, at(40)?).await?;
-    assert_eq!(others(&app, conv, me, at(41)?).await?, vec![present("Amina", PresenceKind::Viewing)]);
+    assert_eq!(seen(others(&app, conv, me, at(41)?).await?), vec![present("Amina", PresenceKind::Viewing)]);
 
     sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid")
         .bind(amina.as_uuid().to_string())
@@ -99,10 +103,10 @@ async fn ac_p1_t11_presence_ordered_bounded_and_purged() -> TestResult {
         let kind = if n == 7 { PresenceKind::Composing } else { PresenceKind::Viewing };
         beat(&app, conv, agent(&pool, n, &format!("Agent {n:02}"), true).await?, kind, at(0)?).await?;
     }
-    let list = others(&app, conv, me, at(1)?).await?;
-    assert_eq!(list.len(), shown);
-    assert_eq!(list.first(), Some(&present("Agent 07", PresenceKind::Composing)));
-    assert_eq!(list.get(1), Some(&present("Agent 01", PresenceKind::Viewing)));
+    let names = seen(others(&app, conv, me, at(1)?).await?);
+    assert_eq!(names.len(), shown);
+    assert_eq!(names.first(), Some(&present("Agent 07", PresenceKind::Composing)));
+    assert_eq!(names.get(1), Some(&present("Agent 01", PresenceKind::Viewing)));
 
     let count = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM presence").fetch_one(&pool);
     assert_eq!(count().await?, i64::try_from(shown + 2)?);

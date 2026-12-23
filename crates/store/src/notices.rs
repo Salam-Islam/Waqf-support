@@ -231,18 +231,20 @@ pub async fn finish_failed(
 
 /// Rend une annonce réservée sans la compter : rien n'a été tenté vers son destinataire (serveur de la boîte
 /// injoignable, secret illisible). Une panne de la boîte n'épuise donc pas les tentatives ; seul `NOTICE_MAX_AGE`
-/// borne l'attente. `false` : la ligne était déjà close.
+/// borne l'attente. `refusals` : mot de passe refusé, nombre d'essais refusés de la boîte ; il est gardé sur la ligne pour
+/// espacer les suivants, sans approcher de la fin : une fois le mot de passe corrigé, il reste à l'annonce deux tentatives. `false` : la ligne était déjà close.
 pub async fn release(
     pool: &PgPool,
     _cap: &CanRecordSend,
     claimed: &ClaimedNotice,
     code: &str,
     delay: std::time::Duration,
+    refusals: Option<u32>,
     now: Timestamp,
 ) -> Result<bool, RepoError> {
     let delay = i64::try_from(delay.as_secs()).map_err(|_| RepoError::Corrupt)?;
     let done = sqlx::query(
-        "UPDATE outbox SET attempts = greatest(attempts - 1, 0), send_error = $3, lease_until = NULL,
+        "UPDATE outbox SET attempts = CASE WHEN $5::int IS NULL THEN greatest(attempts - 1, 0) ELSE least($5::int, $6 - 2) END, send_error = $3, lease_until = NULL,
                            next_attempt_at = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' + $4::bigint * interval '1 second'
          WHERE id = $2::uuid AND kind = 'notify_agent' AND sent_at IS NULL AND dead_at IS NULL AND cancelled_at IS NULL",
     )
@@ -250,6 +252,8 @@ pub async fn release(
     .bind(&claimed.outbox_id)
     .bind(code)
     .bind(delay)
+    .bind(refusals.map(i32::try_from).transpose().map_err(|_| RepoError::Corrupt)?)
+    .bind(i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?)
     .execute(pool)
     .await?
     .rows_affected();

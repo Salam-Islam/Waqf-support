@@ -1,0 +1,17 @@
+From: mailer-daemon@example.net
+Content-Type: multipart/report; report-type=delivery-status; boundary=b
+
+--b
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mx
+
+Final-Recipient: rfc822; a@example.net
+Action: failed
+
+--b
+Content-Type: text/rfc822-headers
+
+Message-ID: <orig@example.org>
+
+--b--
