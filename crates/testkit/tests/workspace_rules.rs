@@ -256,3 +256,79 @@ fn ac_p1_t1b_no_ring_in_binary() -> TestResult {
     assert!(!names.contains("ring"), "ring est revenu dans le binaire");
     Ok(())
 }
+
+/// Réglages de lint d'un `Cargo.toml`, `outil/règle` → valeur : les tables `[<table>.rust]` et `[<table>.clippy]`.
+fn lints(toml: &str, table: &str) -> BTreeMap<String, String> {
+    let mut tool = None;
+    let mut found = BTreeMap::new();
+    for line in toml.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        if let Some(header) = line.strip_prefix('[') {
+            tool = header.trim_end_matches(']').strip_prefix(table).and_then(|rest| rest.strip_prefix('.'));
+        } else if let (Some(tool), Some((rule, level))) = (tool, line.split_once('=')) {
+            found.insert(format!("{tool}/{}", rule.trim()), level.trim().to_owned());
+        }
+    }
+    found
+}
+
+/// Ce que chaque crate ajoute aux règles du workspace, décidé une fois ici (les raisons sont dans son `Cargo.toml`).
+const LINT_EXCEPTIONS: [(&str, &[(&str, &str)]); 3] = [
+    ("authn", &[("clippy/disallowed_methods", "\"allow\"")]),
+    (
+        "domain",
+        &[
+            ("clippy/disallowed_methods", "\"allow\""),
+            ("clippy/missing_errors_doc", "\"allow\""),
+            ("clippy/module_name_repetitions", "\"allow\""),
+            ("clippy/must_use_candidate", "\"allow\""),
+            ("clippy/pedantic", "{ level = \"deny\", priority = -1 }"),
+            ("rust/unexpected_cfgs", "{ level = \"warn\", check-cfg = [\"cfg(kani)\"] }"),
+        ],
+    ),
+    ("testkit", &[("clippy/disallowed_methods", "\"allow\"")]),
+];
+
+/// Écarts entre les règles de lint d'une crate et celles du workspace, exceptions ci-dessus comprises.
+fn lint_problem(name: &str, manifest: &str, workspace: &BTreeMap<String, String>) -> Option<String> {
+    let exceptions = LINT_EXCEPTIONS.iter().find(|(n, _)| *n == name).map(|(_, rules)| *rules);
+    let inherits =
+        manifest.lines().any(|l| l.trim() == "[lints]") && manifest.lines().any(|l| l.trim() == "workspace = true");
+    let Some(exceptions) = exceptions else {
+        return (!inherits).then(|| format!("{name} : `[lints] workspace = true` absent"));
+    };
+    let mut expected = workspace.clone();
+    expected.extend(exceptions.iter().map(|(rule, level)| ((*rule).to_owned(), (*level).to_owned())));
+    let actual = lints(manifest, "lints");
+    (actual != expected).then(|| format!("{name} : règles {actual:?}, attendues {expected:?}"))
+}
+
+/// Audit du 22 déc. 2026 (A1) : `domain`, `authn` et `testkit` recopient les règles du workspace (Cargo ne sait pas les
+/// étendre). Une règle ajoutée au workspace doit l'être dans ces copies, et toute autre crate en hérite.
+#[test]
+fn ac_p0_t1_lints_same_in_every_crate() -> TestResult {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let workspace = lints(&std::fs::read_to_string(root.join("Cargo.toml"))?, "workspace.lints");
+    assert!(workspace.len() >= 5, "règles du workspace illisibles : {workspace:?}");
+    let mut problems = Vec::new();
+    let meta = metadata()?;
+    let members = packages(&meta)?.into_iter().filter(|(_, p)| p.is_member).map(|(id, p)| (id, p.name));
+    let members: BTreeMap<String, String> = members.collect();
+    assert!(members.len() > 10, "crates illisibles");
+    for pkg in array(&meta, "packages")? {
+        let Some(name) = members.get(text(pkg, "id")?) else { continue };
+        problems.extend(lint_problem(name, &std::fs::read_to_string(text(pkg, "manifest_path")?)?, &workspace));
+    }
+    assert!(problems.is_empty(), "règles de lint différentes du workspace :\n{}", problems.join("\n"));
+
+    // La comparaison voit une règle oubliée, affaiblie ou levée en plus, et une crate sans règles.
+    let mut stricter = workspace.clone();
+    stricter.insert("clippy/todo".into(), "\"deny\"".into());
+    let authn = std::fs::read_to_string(root.join("crates/authn/Cargo.toml"))?;
+    assert!(lint_problem("authn", &authn, &stricter).is_some(), "règle nouvelle du workspace oubliée");
+    let weaker = authn.replace("panic = \"deny\"", "panic = \"warn\"");
+    assert!(lint_problem("authn", &weaker, &workspace).is_some(), "règle affaiblie");
+    let extra = authn.replace("panic = \"deny\"", "panic = \"deny\"\ntodo = \"allow\"");
+    assert!(lint_problem("authn", &extra, &workspace).is_some(), "exception de plus");
+    assert!(lint_problem("store", "[package]\nname = \"store\"\n", &workspace).is_some(), "aucune règle");
+    Ok(())
+}
