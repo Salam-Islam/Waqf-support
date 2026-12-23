@@ -6,7 +6,8 @@
 //! Limites connues :
 //! - il n'y a aucune table `messages` : tout lien de l'outbox vers un message (`message_id`, ou celui que le déclencheur
 //!   `outbox_fill_message_id` recopie de la charge utile d'un `send_email`) est refusé comme une clé étrangère
-//!   manquante (23503) ;
+//!   manquante (23503) ; les réponses publiques suivies par `memory::delivery` passent par `queue_reply`, jamais
+//!   par `commit` ;
 //! - la valeur recopie suit la grammaire du type `uuid` (casse, tirets après un groupe de quatre, accolades) ; une valeur
 //!   JSON non textuelle est lue par son texte JSON, comme `->>` ;
 //! - les aides de préparation (`insert`, `add_agent`, `add_tag`) ne connaissent pas les contacts ni les boîtes mail :
@@ -19,11 +20,15 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use domain::audit::AuditActor;
-use domain::conversation::{Actor, ConversationStatus, Priority};
+use domain::conversation::{Actor, ConversationStatus, Outcome, Priority, Trigger, transition};
 use domain::decide::{Conversation, Decided, Event, State, apply};
 use domain::role::Role;
-use domain::{AgentId, ConversationId, TagId, Timestamp, Version, limits};
+use domain::{AgentId, ConversationId, Locale, MessageId, TagId, Timestamp, Version, limits};
 use store::conversation::{Aging, Change, Committed, Due, OutboxKind, RepoError};
+
+mod delivery;
+
+pub use delivery::{Claim, DeadReason, Delivery, Outboxed, Reply, ReplyState, Subject, Swept};
 
 use crate::repo::Repo;
 
@@ -49,47 +54,6 @@ pub enum Inbound {
     AutoReply,
 }
 
-/// Une ligne d'outbox écrite : son genre, sa clé d'idempotence et où en est sa livraison (P2-T1b).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Outboxed {
-    pub kind: OutboxKind,
-    pub key: String,
-    pub delivery: Delivery,
-}
-
-/// Livraison d'une ligne d'outbox, comme le travailleur des annonces la tient (`jobs::notices`) : réservée avec un bail,
-/// envoyée, rendue pour plus tard, ou close. Une ligne réservée dont le bail expire n'est jamais renvoyée : elle finit
-/// « résultat inconnu » au balayage, avec une alerte.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Delivery {
-    Queued { attempts: u32, not_before: Timestamp },
-    Claimed { attempts: u32, lease_until: Timestamp },
-    Sent,
-    Dead(DeadReason),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeadReason {
-    Permanent,
-    Exhausted,
-    Unknown,
-}
-
-/// Issue d'une tentative d'envoi, rapportée par le travailleur.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Attempt {
-    Sent,
-    Transient,
-    Permanent,
-}
-
-/// Une ligne réservée : sa clé et le numéro de la tentative (pour ne clore que sa propre réservation).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Claim {
-    pub key: String,
-    pub attempts: u32,
-}
-
 /// Empreinte d'un email reçu (le `message_id_hash` d'`email_meta`) : un même email n'est stocké qu'une fois (INV-6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EmailKey(pub u64);
@@ -109,6 +73,25 @@ struct Row {
     since: Timestamp,
 }
 
+impl Row {
+    /// La ligne après ces événements, relue comme `PgRepo::load` (tags triés par identifiant, sans emplacement vide) ;
+    /// `status_since` ne bouge que si le statut change.
+    fn after(&self, id: ConversationId, events: &[Event], now: Timestamp) -> Result<Self, RepoError> {
+        let before = self.conversation.status();
+        let State::Opened(next) = apply(&State::Opened(Box::new(self.conversation.clone())), events)? else {
+            return Err(RepoError::Corrupt);
+        };
+        let since = if next.status() == before { self.since } else { status_since(next.status(), now) };
+        let mut tags: Vec<TagId> = next.tags().collect();
+        tags.sort();
+        let (language, version) = (next.language().cloned(), next.version());
+        let (status, assignee, priority) = (next.status(), next.assignee(), next.priority());
+        let conversation = Conversation::restore(id, status, assignee, priority, &tags, language, version)
+            .map_err(|_| RepoError::Corrupt)?;
+        Ok(Self { conversation, since })
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Tables {
     /// Borne de lignes, toutes tables (`MEMORY_MAX_ROWS` par défaut).
@@ -119,7 +102,8 @@ struct Tables {
     inbound: Vec<(ConversationId, Timestamp, Inbound)>,
     emails: BTreeMap<EmailKey, ConversationId>,
     outbox: Vec<Outboxed>,
-    events: Vec<(ConversationId, Event)>,
+    events: Vec<(ConversationId, Event, Actor)>,
+    replies: BTreeMap<MessageId, Reply>,
 }
 
 #[derive(Debug)]
@@ -143,8 +127,6 @@ const CHECK_VIOLATION: &str = "23514";
 const FOREIGN_KEY_VIOLATION: &str = "23503";
 const INVALID_TEXT: &str = "22P02";
 const UNTRANSLATABLE: &str = "22021";
-/// Délai de relance si `OUTBOX_BACKOFF_SECS` était vide (il ne l'est pas : son premier palier).
-const BACKOFF_FALLBACK_SECS: u64 = 60;
 const UNSUPPORTED_ESCAPE: &str = "22P05";
 
 /// Bornes de la contrainte `outbox_idempotency_key_format` (migration 0016), sans constante dans `domain::limits` :
@@ -152,6 +134,10 @@ const UNSUPPORTED_ESCAPE: &str = "22P05";
 const KEY_PREFIX_MAX_CHARS: usize = 41;
 const KEY_SEGMENT_MAX_CHARS: usize = 80;
 const KEY_SEGMENTS_MAX: usize = 3;
+/// Lignes qu'une réception ajoute au plus : empreinte et demande (et sa langue), ou empreinte et message (et deux
+/// événements).
+const OPENED_MAX_ROWS: usize = 3;
+const ADDED_MAX_ROWS: usize = 4;
 const DISK_FULL: &str = "53100";
 
 fn database(code: &str) -> RepoError {
@@ -247,6 +233,7 @@ impl Tables {
             + self.emails.len()
             + self.outbox.len()
             + self.events.len()
+            + self.replies.len()
     }
 
     /// Un message du contact est entré dans la demande depuis le début de son statut.
@@ -271,6 +258,7 @@ impl Tables {
         &self,
         pending: &[Outboxed],
         kind: OutboxKind,
+        subject: Subject,
         key: &str,
         now: Timestamp,
     ) -> Result<Outboxed, RepoError> {
@@ -280,7 +268,8 @@ impl Tables {
         if self.outbox.iter().chain(pending).any(|o| o.key == key) {
             return Err(database(UNIQUE_VIOLATION));
         }
-        Ok(Outboxed { kind, key: key.to_owned(), delivery: Delivery::Queued { attempts: 0, not_before: now } })
+        let delivery = Delivery::Queued { attempts: 0, not_before: now };
+        Ok(Outboxed { kind, key: key.to_owned(), subject, queued_at: now, delivery, refused: None })
     }
 
     /// Le corps de `write_change` : tout est vérifié d'abord, puis tout est écrit d'un coup (tout ou rien, sans copie).
@@ -292,7 +281,6 @@ impl Tables {
             return Err(RepoError::StaleVersion);
         }
         let before = row.conversation.status();
-        let since = row.since;
         let State::Opened(next) = apply(&State::Opened(Box::new(row.conversation.clone())), decided.events())? else {
             return Err(RepoError::Corrupt);
         };
@@ -310,7 +298,8 @@ impl Tables {
                 }
                 if audit_actor(decided) != AuditActor::Agent(*agent) {
                     let key = format!("conversation_assigned:{id}:{}", next.version().get());
-                    let row = self.outbox_row(&added, OutboxKind::NotifyAgent, &key, change.now)?;
+                    let subject = Subject::Assigned { agent: *agent, conversation: id };
+                    let row = self.outbox_row(&added, OutboxKind::NotifyAgent, subject, &key, change.now)?;
                     added.push(row);
                 }
             }
@@ -357,7 +346,7 @@ impl Tables {
             if item.recipient.as_deref().is_some_and(|r| !recipient_ok(r)) {
                 return Err(database(CHECK_VIOLATION));
             }
-            let row = self.outbox_row(&added, item.kind, &item.idempotency_key, change.now)?;
+            let row = self.outbox_row(&added, item.kind, Subject::Other, &item.idempotency_key, change.now)?;
             added.push(row);
             linked |= copied || item.message_id.is_some();
         }
@@ -365,26 +354,36 @@ impl Tables {
         if linked {
             return Err(database(FOREIGN_KEY_VIOLATION));
         }
-        let since = if next.status() == before { since } else { status_since(next.status(), change.now) };
-        // Relue comme `PgRepo::load` : tags triés par identifiant, sans emplacement vide.
-        let mut tags: Vec<TagId> = next.tags().collect();
-        tags.sort();
-        let version = next.version();
-        let conversation = Conversation::restore(
-            id,
-            next.status(),
-            next.assignee(),
-            next.priority(),
-            &tags,
-            next.language().cloned(),
-            version,
-        )
-        .map_err(|_| RepoError::Corrupt)?;
+        let row = row.after(id, decided.events(), change.now)?;
         self.fits(decided.events().len().saturating_add(added.len()))?;
-        self.events.extend(decided.events().iter().map(|e| (id, e.clone())));
+        self.events.extend(decided.events().iter().map(|e| (id, e.clone(), decided.actor())));
         self.outbox.extend(added);
-        self.conversations.insert(id, Row { conversation, since });
+        let version = row.conversation.version();
+        self.conversations.insert(id, row);
         Ok(Committed { version, events: decided.events().to_vec() })
+    }
+
+    /// Un fait arrivé (message reçu, réponse partie ou en échec), écrit au nom du système comme `store` le fait par
+    /// `decide` : le fait, puis le statut si la table le permet. Écrit ici sans `decide` : c'est une seconde version de
+    /// la règle, que la comparaison avec PostgreSQL confronte à la première.
+    fn fact(&mut self, id: ConversationId, fact: Event, trigger: Trigger, now: Timestamp) -> Result<(), RepoError> {
+        let row = self.conversations.get(&id).ok_or(RepoError::NotFound)?;
+        let mut events = vec![fact];
+        if let Ok(Outcome::Status(to)) = transition(&row.conversation.status(), &trigger, now)
+            && to != row.conversation.status()
+        {
+            events.push(Event::StatusChanged { to });
+        }
+        self.system_events(id, events, now)
+    }
+
+    fn system_events(&mut self, id: ConversationId, events: Vec<Event>, now: Timestamp) -> Result<(), RepoError> {
+        let row = self.conversations.get(&id).ok_or(RepoError::NotFound)?;
+        let row = row.after(id, &events, now)?;
+        self.fits(events.len())?;
+        self.events.extend(events.into_iter().map(|e| (id, e, Actor::System)));
+        self.conversations.insert(id, row);
+        Ok(())
     }
 }
 
@@ -460,17 +459,21 @@ impl MemoryRepo {
             emails: BTreeMap::new(),
             outbox: Vec::new(),
             events: Vec::new(),
+            replies: BTreeMap::new(),
         };
         Self { tables: Mutex::new(tables) }
     }
 
     /// Réception d'un email (P2-T1b, modèle de `store::ingest`) : un email déjà reçu ne fait rien ; sinon, en une
-    /// écriture, l'empreinte et une demande neuve (`to` vide) ou un message du contact dans la demande `to`.
+    /// écriture, l'empreinte et une demande neuve, ou un message du contact dans la demande `to` (qui rouvre la demande,
+    /// sauf en indésirable, où il entre sans bruit). Une demande `to` fermée en ouvre une neuve. `language` : celle lue
+    /// dans l'email ; seule l'ouverture la donne à la demande (sans DMARC, un rattachement ne prouve pas son auteur).
     pub fn ingest(
         &self,
         key: EmailKey,
         to: Option<ConversationId>,
         new_id: ConversationId,
+        language: Option<Locale>,
         now: Timestamp,
     ) -> Result<Ingested, RepoError> {
         let version = Version::new(0).map_err(|_| RepoError::Corrupt)?;
@@ -480,24 +483,33 @@ impl MemoryRepo {
             if tables.emails.contains_key(&key) {
                 return Ok(Ingested::Duplicate);
             }
-            tables.fits(2)?;
-            let ingested = match to {
-                Some(id) if tables.conversations.contains_key(&id) => {
+            let status = match to {
+                Some(id) => {
+                    let row = tables.conversations.get(&id).ok_or_else(|| database(FOREIGN_KEY_VIOLATION))?;
+                    Some((id, row.conversation.status()))
+                }
+                None => None,
+            };
+            let ingested = match status {
+                Some((id, status)) if !matches!(status, ConversationStatus::Closed { .. }) => {
+                    tables.fits(ADDED_MAX_ROWS)?;
+                    if !matches!(status, ConversationStatus::Spam { .. }) {
+                        tables.fact(id, Event::MessageReceived, Trigger::MessageReceived, now)?;
+                    }
                     tables.inbound.push((id, now, Inbound::Contact));
                     Ingested::Added(id)
                 }
-                // Clé étrangère vers la demande, comme `add_inbound`.
-                Some(_) => return Err(database(FOREIGN_KEY_VIOLATION)),
-                None if tables.conversations.contains_key(&new_id) => return Err(database(UNIQUE_VIOLATION)),
-                None => {
+                _ if tables.conversations.contains_key(&new_id) => return Err(database(UNIQUE_VIOLATION)),
+                _ => {
+                    tables.fits(OPENED_MAX_ROWS)?;
                     tables.conversations.insert(new_id, Row { conversation: fresh, since: now });
+                    if let Some(to) = language {
+                        tables.system_events(new_id, vec![Event::LanguageChanged { to }], now)?;
+                    }
                     Ingested::Opened(new_id)
                 }
             };
-            let id = match ingested {
-                Ingested::Opened(id) | Ingested::Added(id) => id,
-                Ingested::Duplicate => return Ok(ingested),
-            };
+            let (Ingested::Opened(id) | Ingested::Added(id)) = ingested else { return Ok(ingested) };
             tables.emails.insert(key, id);
             Ok(ingested)
         })
@@ -508,66 +520,25 @@ impl MemoryRepo {
         self.lock().emails.clone()
     }
 
-    /// Réserve la plus ancienne ligne prête de l'outbox pour `OUTBOX_LEASE_SECS`.
-    pub fn claim(&self, now: Timestamp) -> Result<Option<Claim>, RepoError> {
-        let lease = std::time::Duration::from_secs(limits::OUTBOX_LEASE_SECS);
-        let lease_until = now.checked_add(lease).map_err(|_| RepoError::Corrupt)?;
-        self.transaction(|tables| {
-            let ready = tables
-                .outbox
-                .iter_mut()
-                .find(|o| matches!(o.delivery, Delivery::Queued { not_before, .. } if not_before <= now));
-            let Some(item) = ready else { return Ok(None) };
-            let Delivery::Queued { attempts, .. } = item.delivery else { return Err(RepoError::Corrupt) };
-            let attempts = attempts.saturating_add(1);
-            item.delivery = Delivery::Claimed { attempts, lease_until };
-            Ok(Some(Claim { key: item.key.clone(), attempts }))
-        })
+    /// Événements écrits pour la demande `id`, dans l'ordre, et leur auteur.
+    pub fn events_of(&self, id: ConversationId) -> Vec<(Event, Actor)> {
+        self.lock().events.iter().filter(|(c, ..)| *c == id).map(|(_, e, by)| (e.clone(), *by)).collect()
     }
 
-    /// Note l'issue d'une réservation encore tenue ; `false` si elle a été balayée entre-temps (rien ne change).
-    /// Échec passager : rendue après le délai de `OUTBOX_BACKOFF_SECS`, close après `OUTBOX_MAX_ATTEMPTS` essais.
-    pub fn finish(&self, claim: &Claim, attempt: Attempt, now: Timestamp) -> Result<bool, RepoError> {
-        let backoff = limits::OUTBOX_BACKOFF_SECS;
-        let index = usize::try_from(claim.attempts.saturating_sub(1)).unwrap_or(usize::MAX);
-        let delay = backoff.get(index).or(backoff.last()).copied().unwrap_or(BACKOFF_FALLBACK_SECS);
-        let not_before = now.checked_add(std::time::Duration::from_secs(delay)).map_err(|_| RepoError::Corrupt)?;
-        self.transaction(|tables| {
-            let held = tables.outbox.iter_mut().find(|o| {
-                o.key == claim.key
-                    && matches!(o.delivery, Delivery::Claimed { attempts, .. } if attempts == claim.attempts)
-            });
-            let Some(item) = held else { return Ok(false) };
-            item.delivery = match attempt {
-                Attempt::Sent => Delivery::Sent,
-                Attempt::Permanent => Delivery::Dead(DeadReason::Permanent),
-                Attempt::Transient if claim.attempts >= limits::OUTBOX_MAX_ATTEMPTS => {
-                    Delivery::Dead(DeadReason::Exhausted)
-                }
-                Attempt::Transient => Delivery::Queued { attempts: claim.attempts, not_before },
-            };
-            Ok(true)
-        })
+    /// Demandes et début de leur statut (`status_since`), par identifiant.
+    pub fn conversations(&self) -> Vec<(ConversationId, Conversation, Timestamp)> {
+        self.lock().conversations.iter().map(|(id, row)| (*id, row.conversation.clone(), row.since)).collect()
     }
 
-    /// Balayage : une réservation dont le bail a expiré finit « résultat inconnu », jamais renvoyée. Rend leur nombre
-    /// (une alerte s'il n'est pas nul).
-    pub fn sweep(&self, now: Timestamp) -> Result<u32, RepoError> {
-        self.transaction(|tables| {
-            let mut swept = 0_u32;
-            for item in &mut tables.outbox {
-                if matches!(item.delivery, Delivery::Claimed { lease_until, .. } if lease_until <= now) {
-                    item.delivery = Delivery::Dead(DeadReason::Unknown);
-                    swept = swept.saturating_add(1);
-                }
-            }
-            Ok(swept)
-        })
-    }
-
-    /// Événements écrits pour la demande `id`, dans l'ordre.
-    pub fn events_of(&self, id: ConversationId) -> Vec<Event> {
-        self.lock().events.iter().filter(|(c, _)| *c == id).map(|(_, e)| e.clone()).collect()
+    /// Demandes encore à traiter dont l'assigné ne peut plus les traiter, par identifiant (`PgRepo::orphaned`).
+    pub fn orphaned(&self) -> Vec<ConversationId> {
+        let tables = self.lock();
+        let orphaned = tables.conversations.iter().filter(|(_, row)| {
+            use ConversationStatus::{Open, Pending, Snoozed};
+            matches!(row.conversation.status(), Open | Pending { .. } | Snoozed { .. })
+                && row.conversation.assignee().is_some_and(|agent| !tables.assignable(agent))
+        });
+        orphaned.map(|(id, _)| *id).collect()
     }
 
     /// Messages entrants écrits, toutes demandes confondues.
@@ -588,7 +559,7 @@ impl MemoryRepo {
     }
 
     pub fn event_count(&self, id: ConversationId) -> usize {
-        self.lock().events.iter().filter(|(c, _)| *c == id).count()
+        self.lock().events.iter().filter(|(c, ..)| *c == id).count()
     }
 }
 
