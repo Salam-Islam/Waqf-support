@@ -152,11 +152,13 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   **Avant d'allumer** : chaque accusé porte un lien de suivi. La copie des envois (`sent_copy`, dossier « Envoyés ») le garderait en clair : choisir une
   boîte sans copie des envois, ou dont l'accès est réservé aux personnes qui peuvent déjà lire toutes les demandes.
 - **Formulaire de contact public** (P3-T1d) : éteint par défaut, **à ne pas allumer avant la fin de P3-T1d et sa relecture de sécurité**. Réglages, dans
-  `config.local.toml` : `widget_enabled = true` (exige `form_ack_from`), `widget_origins = ["https://<site>"]` (20 au plus ; notre adresse est toujours
+  `config.local.toml` : `widget_enabled = true` (exige `form_ack_from` et une boîte en service : en marche parallèle, `app` refuse de démarrer), `widget_origins = ["https://<site>"]` (20 au plus ; notre adresse est toujours
   admise), `widget_disposable_domains = ["<domaine>"]` (sous-domaines compris) et `widget_pow_bits` (de 8 à 24 ; absent : 16). Éteindre : retirer
   `widget_enabled` et recréer `app` ; ses adresses répondent 404. Avant de revenir à une image plus ancienne, retirer toutes les lignes `widget_*`.
   Ligne `WARN` « limite globale atteinte » : plus de 120 demandes admises en une heure, sans doute un afflux anormal ; les visiteurs lisent « réessayez
-  plus tard » et l'adresse où écrire. Les compteurs sont en mémoire : un redémarrage les remet à zéro.
+  plus tard » et l'adresse où écrire. La boîte n'est contrôlée qu'au
+  démarrage, si la base répond : éteindre le formulaire avant de la couper ou de la passer en marche parallèle, sinon des demandes entrent sans accusé.
+  Les compteurs sont en mémoire : un redémarrage les remet à zéro.
 - **Régler les délais et les objectifs SLA** (P2-T4c1), dans `config.local.toml`, puis recréer `app` :
   `auto_resolve_hours` (de 24 à 8 760 ; absent : 168) et `auto_close_hours` (de 168 à 8 760 ; absent : 720, et seulement si `auto_close = true`) ;
   objectifs par priorité dans des tables `[sla.low]`, `[sla.normal]`, `[sla.high]`, `[sla.urgent]`, chacune avec `first_response_hours` et

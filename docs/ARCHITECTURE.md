@@ -377,8 +377,6 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | GET | `/w/v1/search?q&lang` | public | Widget | **Prévu** (P3-T1) |
 | GET | `/w/v1/bot?lang` | public | Table d'écrans de la version en ligne (BOT §9) ; aucun paramètre de version, aucune session | **Prévu** (P5-T4) |
 | POST | `/w/v1/bot/step` | public | Pas suivant calculé par le serveur, pour l'IA seulement (le bot à boutons suit la table) | **Prévu** (P7-T1) |
-| GET | `/w/v1/challenge` | public | Défi de preuve de travail signé | **Prévu** (P3-T1d) |
-| POST | `/w/v1/conversations` | public | Création (preuve de travail + limites) | **Prévu** (P3-T1d) |
 | GET/POST | `/w/v1/track/{token}` | public (jeton) | Suivi | **Prévu** (P3-T3) |
 
 Existent en plus de ce tableau : `/parole`, `/c/{number}/files…`, `/c/{number}/preview`, `/invitation/…`, `/login/recovery`, `/passkeys…`, `/reauth…`, `/recovery-codes`, `/sessions/others`, `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}`, `/static/…`, `/healthz`, `/readyz`, `/tasksz`.

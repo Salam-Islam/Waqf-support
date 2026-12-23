@@ -595,7 +595,7 @@ impl Fixture {
             &request,
             &key,
             Some(&from),
-            store::contact_form::Effect::Open,
+            || store::contact_form::Effect::Open,
             now,
         )
         .await?;

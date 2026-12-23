@@ -75,7 +75,12 @@ impl Desk {
         let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
         let disposable = DisposableDomains::parse(&["jetable.example".to_owned()])?;
         let easiest = Difficulty::parse(limits::WIDGET_POW_MIN_BITS).ok_or("difficulté")?;
-        let form = ContactForm::new(&[SITE.to_owned()], disposable, easiest, EmailAddress::parse(MAILBOX)?)?;
+        let form = ContactForm::new(
+            ContactForm::origins(&[SITE.to_owned()])?,
+            disposable,
+            easiest,
+            EmailAddress::parse(MAILBOX)?,
+        );
         let app = web::router_with_contact_form(settings()?, pool, Arc::clone(&clock) as _, form)?;
         Ok(Self { app, clock })
     }
@@ -146,6 +151,18 @@ fn with(sending: &Sending, field: &str, value: impl Into<Value>) -> Sending {
 
 async fn requests(pool: &PgPool) -> R<i64> {
     Ok(sqlx::query_scalar("SELECT count(*) FROM conversations").fetch_one(pool).await?)
+}
+
+/// La boîte qui accuse réception, en service.
+async fn mailbox(pool: &PgPool) -> R<()> {
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, plus_addressing)
+         VALUES ($1, 'reply.example.org', 'imap.example.org', 993, 'smtp.example.org', 587, 'mailbox-a', true)",
+    )
+    .bind(MAILBOX)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Sans base : une route qui l'ouvrirait répondrait 503.
@@ -224,6 +241,14 @@ async fn ac_p3_t1d_only_allowed_sites_can_send() -> R<()> {
     assert_eq!((got.status, got.headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN)), (StatusCode::OK, None));
     assert_eq!(got.body.get("bits"), Some(&json!(limits::WIDGET_POW_MIN_BITS)));
     assert_eq!(desk.challenge("192.0.2.9", Some("https://pirate.example")).await?.status, StatusCode::FORBIDDEN);
+    // Un site qui tait son origine (image, lien) est trahi par `Sec-Fetch-Site` ; il n'use pas les défis de la personne.
+    for (from, status) in [("cross-site", 403), ("same-site", 403), ("none", 403), ("same-origin", 200)] {
+        for _ in 0..=limits::WIDGET_RATE_CHALLENGES_PER_IP * u32::from(status == 403) {
+            let req = Request::get("/w/v1/challenge").header("x-waqf-client-ip", "192.0.2.8");
+            let got = desk.send(req.header("sec-fetch-site", from).body(Body::empty())?).await?;
+            assert_eq!(got.status, status, "{from}");
+        }
+    }
     // Question préalable du navigateur.
     for (origin, status) in [(SITE, StatusCode::NO_CONTENT), ("https://pirate.example", StatusCode::FORBIDDEN)] {
         let req = Request::builder().method("OPTIONS").uri("/w/v1/conversations").header(header::ORIGIN, origin);
@@ -291,6 +316,7 @@ async fn ac_p3_t1d_rate_limited_by_network_and_for_challenges() -> R<()> {
 #[tokio::test]
 async fn ac_p3_t1d_address_limit_is_silent() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
     let desk = Desk::open(pool.clone())?;
     let max = limits::WIDGET_RATE_PER_ADDRESS;
     let mut open = None;
@@ -312,7 +338,7 @@ async fn ac_p3_t1d_address_limit_is_silent() -> R<()> {
     assert_eq!(desk.submit(&spent).await?.code(), Some("challenge"));
     assert_eq!(requests(&pool).await?, i64::from(max));
     let acks: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
-    assert_eq!(acks, 0, "aucune boîte à cette adresse ici : aucun accusé");
+    assert_eq!(acks, 1, "un accusé par personne et par jour, aucun de plus au-delà de la limite");
     // Une heure plus tard, l'adresse repasse.
     desk.clock.advance(limits::WIDGET_RATE_ADMITTED_WINDOW)?;
     assert_eq!(desk.submit(&desk.ready(901, "192.0.2.1", EMAIL).await?).await?.status, StatusCode::ACCEPTED);
@@ -334,6 +360,7 @@ async fn ac_p3_t1d_same_answer_for_known_or_unknown_address() -> R<()> {
     )
     .execute(&pool)
     .await?;
+    mailbox(&pool).await?;
     let desk = Desk::open(pool.clone())?;
     let mut answers = BTreeSet::new();
     for (n, email) in (0_u32..).zip([EMAIL, "agent@example.org", MAILBOX, "noreply@example.net", "neuve@example.net"]) {
@@ -341,6 +368,8 @@ async fn ac_p3_t1d_same_answer_for_known_or_unknown_address() -> R<()> {
         answers.insert(format!("{} {:?} {}", got.status, got.headers, got.body));
     }
     assert_eq!(answers.len(), 1, "{answers:?}");
+    let acks: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(acks, 2, "un accusé pour la fiche connue et pour l'adresse neuve seulement");
     Ok(())
 }
 
@@ -377,21 +406,58 @@ async fn ac_p3_t1d_refusals_are_explained_without_echo() -> R<()> {
     Ok(())
 }
 
-/// La limite globale protège l'équipe et la base ; seules les demandes admises (preuve faite) la consomment.
+/// Une preuve ne compte qu'une fois : rejouée 200 fois sous d'autres clés, elle ne ferme le formulaire ni à une adresse, ni à
+/// tous. La limite globale protège l'équipe et la base, et aucun réseau ne peut l'épuiser seul.
 #[tokio::test]
 async fn ac_p3_t1d_global_limit_counts_only_admitted_requests() -> R<()> {
-    let desk = Desk::open(no_database()?)?;
-    let first = desk.ready(0, "192.0.2.1", EMAIL).await?;
-    for n in 0..limits::WIDGET_RATE_GLOBAL {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let desk = Desk::open(pool.clone())?;
+    let first = desk.ready(0, "10.60.0.1", EMAIL).await?;
+    assert_eq!(desk.submit(&first).await?.status, StatusCode::ACCEPTED);
+    for n in 1..=200 {
         let unsolved = Sending { ip: format!("10.{n}.0.1"), ..with(&first, "solution", "x") };
         assert_eq!(desk.submit(&unsolved).await?.code(), Some("challenge"));
+        let replayed = Sending { ip: format!("10.{n}.1.1"), key: Some(key(1000 + n)), ..first.clone() };
+        assert_eq!(desk.submit(&replayed).await?.code(), Some("challenge"));
     }
-    for n in 0..limits::WIDGET_RATE_GLOBAL {
-        let admitted = Sending { ip: format!("10.{n}.1.1"), ..first.clone() };
-        assert_eq!(desk.submit(&admitted).await?.code(), Some("unavailable"), "admise {n}, base injoignable");
+    let mut opened = 1;
+    // La même adresse passe encore, jusqu'à sa limite ; puis un seul réseau, jusqu'à la sienne.
+    for n in 1..limits::WIDGET_RATE_PER_ADDRESS {
+        assert_eq!(desk.submit(&desk.ready(n, "10.60.1.1", EMAIL).await?).await?.status, StatusCode::ACCEPTED);
+        opened += 1;
     }
-    let over = Sending { ip: "10.250.1.1".to_owned(), ..first };
-    assert_eq!(desk.submit(&over).await?.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(requests(&pool).await?, i64::from(opened));
+    for n in 0..=limits::WIDGET_RATE_ADMITTED_PER_NETWORK {
+        let ip = format!("10.60.2.{}", n / limits::WIDGET_RATE_PER_IP);
+        let got = desk.submit(&desk.ready(100 + n, &ip, &format!("r{n}@example.net")).await?).await?;
+        let over = n == limits::WIDGET_RATE_ADMITTED_PER_NETWORK;
+        assert_eq!(got.status, if over { StatusCode::TOO_MANY_REQUESTS } else { StatusCode::ACCEPTED }, "réseau, {n}");
+    }
+    opened += limits::WIDGET_RATE_ADMITTED_PER_NETWORK;
+    for n in opened..=limits::WIDGET_RATE_GLOBAL {
+        let got =
+            desk.submit(&desk.ready(200 + n, &format!("10.70.{n}.1"), &format!("g{n}@example.net")).await?).await?;
+        let over = n == limits::WIDGET_RATE_GLOBAL;
+        assert_eq!(got.status, if over { StatusCode::TOO_MANY_REQUESTS } else { StatusCode::ACCEPTED }, "en tout, {n}");
+    }
+    assert_eq!(requests(&pool).await?, i64::from(limits::WIDGET_RATE_GLOBAL));
+    Ok(())
+}
+
+/// Le texte suit `Accept-Language`, jamais le cookie de langue d'un agent : ces adresses ne lisent aucun cookie.
+#[tokio::test]
+async fn ac_p3_t1d_no_cookie_is_read() -> R<()> {
+    let desk = Desk::open(no_database()?)?;
+    let ask = |cookie: Option<&'static str>| {
+        let mut req = Request::post("/w/v1/conversations").header("x-waqf-client-ip", "192.0.2.1");
+        req = req.header(header::ORIGIN, SITE).header(header::ACCEPT_LANGUAGE, "ar");
+        if let Some(cookie) = cookie {
+            req = req.header(header::COOKIE, cookie);
+        }
+        req.body(Body::from("{}"))
+    };
+    let plain = desk.send(ask(None)?).await?;
+    assert_eq!(desk.send(ask(Some("__Host-waqf-lang=en"))?).await?.body, plain.body);
     Ok(())
 }
 
@@ -413,19 +479,15 @@ async fn ac_p3_t1d_slow_request_is_dropped() -> R<()> {
 /// Réglages : origines entières seulement, en nombre borné.
 #[test]
 fn ac_p3_t1d_bad_origin_refused_at_startup() -> R<()> {
-    let new = |origins: Vec<String>| {
-        ContactForm::new(&origins, DisposableDomains::default(), Difficulty::default(), EmailAddress::parse(MAILBOX)?)
-            .map(|_| ())
-            .map_err(Box::<dyn Error>::from)
-    };
+    let new = |origins: Vec<String>| ContactForm::origins(&origins);
     assert!(new(vec![]).is_ok());
     for bad in ["*", "www.example.org", "http://www.example.org", "https://www.example.org/page"] {
         let refused = new(vec![SITE.to_owned(), bad.to_owned()]).err().ok_or("admise")?;
-        assert_eq!(refused.downcast_ref(), Some(&ContactFormError::Origin(2)), "{bad}");
+        assert_eq!(refused, ContactFormError::Origin(2), "{bad}");
     }
     assert!(new(vec![SITE.to_owned(); limits::WIDGET_ORIGINS_MAX]).is_ok());
     let refused = new(vec![SITE.to_owned(); limits::WIDGET_ORIGINS_MAX + 1]).err().ok_or("admise")?;
-    assert_eq!(refused.downcast_ref(), Some(&ContactFormError::TooManyOrigins));
+    assert_eq!(refused, ContactFormError::TooManyOrigins);
     Ok(())
 }
 
@@ -442,7 +504,7 @@ impl tracing::field::Visit for Text<'_> {
 
 impl tracing::Subscriber for Journal {
     fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool {
-        *meta.level() <= tracing::Level::INFO
+        meta.target() == "sqlx::query" || *meta.level() <= tracing::Level::INFO
     }
     fn new_span(&self, span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
         if let Ok(mut text) = self.0.lock() {
@@ -453,18 +515,26 @@ impl tracing::Subscriber for Journal {
     fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
     fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
     fn event(&self, event: &tracing::Event<'_>) {
+        // Comme le journal de production : chaque requête SQL finie est comptée dans la ligne de la requête web.
+        if event.metadata().target() == "sqlx::query" {
+            store::tally::note_query(Duration::ZERO);
+            return;
+        }
         if let Ok(mut text) = self.0.lock() {
             event.record(&mut Text(&mut text));
+            text.push('\n');
         }
     }
     fn enter(&self, _: &tracing::span::Id) {}
     fn exit(&self, _: &tracing::span::Id) {}
 }
 
-/// Rien d'une demande au journal, acceptée, sans effet ou en panne ; et la limite d'une adresse n'y laisse aucune trace.
+/// Rien d'une demande au journal, acceptée, sans effet ou en panne ; et la limite d'une adresse n'y laisse aucune trace, pas
+/// même le nombre de requêtes SQL.
 #[tokio::test]
 async fn ac_p3_t1d_nothing_of_the_request_is_logged() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
     let desk = Desk::open(pool)?;
     let journal = Journal::default();
     let _guard = tracing::subscriber::set_default(journal.clone());
@@ -478,9 +548,16 @@ async fn ac_p3_t1d_nothing_of_the_request_is_logged() -> R<()> {
             assert!(!text.contains(secret), "{secret} dans : {text}");
         }
         assert!(text.contains("/w/v1/conversations"), "la ligne de la requête, par sa route");
-        lines.push(text.matches("message=").count());
+        let line = text.lines().find(|line| line.contains("requete")).ok_or("ligne de la requête")?;
+        let kept = line.split(' ').filter(|field| !field.starts_with("duration_ms=") && !field.starts_with("db_ms="));
+        let line = kept.collect::<Vec<_>>().join(" ");
+        assert!(line.contains("queries=") && !line.contains("queries=0"), "{line}");
+        lines.push((text.lines().count(), line));
     }
-    assert_eq!(lines.first(), lines.last(), "une demande sans effet se journalise comme les autres");
+    // La première demande envoie un accusé ; de la deuxième à la dernière, sans effet, plus rien ne change.
+    lines.remove(0);
+    lines.dedup();
+    assert_eq!(lines.len(), 1, "une demande sans effet se journalise comme les autres : {lines:?}");
     let down = Desk::open(no_database()?)?;
     let sending = down.ready(0, "192.0.2.1", EMAIL).await?;
     assert_eq!(down.submit(&sending).await?.status, StatusCode::SERVICE_UNAVAILABLE);

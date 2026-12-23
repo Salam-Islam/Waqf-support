@@ -9,7 +9,7 @@ use domain::contact_form::{AdmittedRequest, IdempotencyKey};
 use domain::proof_of_work::SolvedChallenge;
 use domain::{ConversationId, EmailAddress, Locale, MailboxId, Timestamp, limits};
 use sha2::{Digest, Sha256};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{Connection, PgConnection, PgPool};
 
 use crate::ack;
 use crate::conversation::{Change, RepoError, insert_events, notify, write_change};
@@ -30,6 +30,8 @@ pub enum Effect {
     /// Trop de demandes pour cette adresse : rien ne s'ouvre et aucun accusé ne part, mais la clé et le défi se comportent
     /// comme d'habitude. La réponse ne dit donc jamais que quelqu'un vient d'écrire avec cette adresse.
     Silent,
+    /// Trop de demandes en tout ou depuis ce réseau, quelle que soit l'adresse : rien n'est écrit, le défi reste utilisable.
+    Refuse,
 }
 
 /// Issue d'une création. Aucune ne dit si l'adresse était connue, ni si un accusé part (il dépend de l'adresse tapée). Hors `Created` et `Silenced`, rien n'est écrit.
@@ -50,18 +52,22 @@ pub enum Creation {
     /// Le navigateur doit demander un nouveau défi.
     ProofSpent,
     ProofExpired,
+    /// `Effect::Refuse` : à dire au visiteur.
+    Refused,
 }
 
 /// Crée la demande, ou retrouve celle déjà créée sous la même clé. La clé se cherche avant l'échéance et l'usage du défi :
 /// une relance honnête réussit même si son défi a servi ou expiré. Un défi trop vieux pour toute relance est refusé avant la
-/// première requête. L'appelant a déjà appliqué les limites de débit.
+/// première requête.
+/// `decide` compte la demande et rend son effet. Appelée **une fois au plus**, quand la clé est neuve et le défi consommé :
+/// une preuve rejouée ne compte donc jamais, ni contre une adresse, ni contre tous.
 /// `ack_from` : la boîte qui accuse réception (réglage `form_ack_from`) ; `None`, le réglage par défaut : aucun accusé.
 pub async fn create(
     pool: &PgPool,
     request: &AdmittedRequest,
     key: &IdempotencyKey,
     ack_from: Option<&EmailAddress>,
-    effect: Effect,
+    decide: impl FnOnce() -> Effect,
     now: Timestamp,
 ) -> Result<Creation, RepoError> {
     if !request.proof().may_be_replayed(now) {
@@ -82,9 +88,20 @@ pub async fn create(
         Spend::AlreadySpent => return Ok(Creation::ProofSpent),
         Spend::Expired => return Ok(Creation::ProofExpired),
     }
-    let conversation = match effect {
-        Effect::Open => Some(open(&mut tx, request, ack_from, now).await?),
-        Effect::Silent => None,
+    let effect = decide();
+    if effect == Effect::Refuse {
+        return Ok(Creation::Refused);
+    }
+    // Sans effet, la demande s'écrit puis s'annule : même travail et mêmes requêtes, donc ni la durée de la réponse ni le
+    // journal ne trahissent la limite d'une adresse.
+    let mut writing = tx.begin().await?;
+    let opened = open(&mut writing, request, ack_from, now).await?;
+    let conversation = if effect == Effect::Open {
+        writing.commit().await?;
+        Some(opened)
+    } else {
+        writing.rollback().await?;
+        None
     };
     let expires = now.checked_add(limits::IDEMPOTENCY_KEEP).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(

@@ -192,7 +192,7 @@ async fn create(
     key: &IdempotencyKey,
     now: Timestamp,
 ) -> Result<Creation, RepoError> {
-    store::contact_form::create(pool, request, key, None, Effect::Open, now).await
+    store::contact_form::create(pool, request, key, None, || Effect::Open, now).await
 }
 
 fn created(done: Creation) -> TestResult<ConversationId> {
@@ -304,7 +304,7 @@ async fn ac_p3_t1d_silent_request_behaves_like_an_open_one() -> TestResult {
     mailbox(&admin).await?;
     let from = EmailAddress::parse(FROM)?;
     let first = request(1, EMAIL, MESSAGE)?;
-    let silent = store::contact_form::create(&pool, &first, &key(1)?, Some(&from), Effect::Silent, now()?).await?;
+    let silent = store::contact_form::create(&pool, &first, &key(1)?, Some(&from), || Effect::Silent, now()?).await?;
     assert_eq!(silent, Creation::Silenced);
     let kept = rows(&admin).await?;
     assert_eq!(kept, [0, 0, 0, 0, 0, 0, 1, 1], "la clé et le défi seulement");
@@ -312,6 +312,54 @@ async fn ac_p3_t1d_silent_request_behaves_like_an_open_one() -> TestResult {
     assert_eq!(create(&pool, &request(2, EMAIL, "Autre")?, &key(1)?, now()?).await?, Creation::KeyReused);
     assert_eq!(create(&pool, &first, &key(2)?, now()?).await?, Creation::ProofSpent);
     assert_eq!(rows(&admin).await?, kept);
+    Ok(())
+}
+
+/// P3-T1d, M1 de la relecture : l'appelant ne compte une demande que si sa clé est neuve et sa preuve jamais servie, une fois ;
+/// refusée, elle n'écrit rien et sa preuve reste utilisable.
+#[tokio::test]
+async fn ac_p3_t1d_only_a_fresh_proof_is_counted() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let counted = std::sync::atomic::AtomicU32::new(0);
+    let count = |effect| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        effect
+    };
+    let (first, now) = (request(1, EMAIL, MESSAGE)?, now()?);
+    let send = |key, effect| store::contact_form::create(&pool, &first, key, None, move || count(effect), now);
+    let (one, two) = (key(1)?, key(2)?);
+    let empty = rows(&admin).await?;
+    assert_eq!(send(&one, Effect::Refuse).await?, Creation::Refused);
+    assert_eq!(rows(&admin).await?, empty);
+    created(send(&one, Effect::Open).await?)?;
+    assert_eq!(counted.load(std::sync::atomic::Ordering::Relaxed), 2);
+    assert!(matches!(send(&one, Effect::Open).await?, Creation::Replayed { .. }));
+    assert_eq!(send(&two, Effect::Open).await?, Creation::ProofSpent);
+    let reused = request(3, EMAIL, "Autre")?;
+    let reused = store::contact_form::create(&pool, &reused, &one, None, || count(Effect::Open), now).await?;
+    assert_eq!(reused, Creation::KeyReused);
+    assert_eq!(
+        counted.load(std::sync::atomic::Ordering::Relaxed),
+        2,
+        "ni relance, ni preuve servie, ni clé réutilisée"
+    );
+    Ok(())
+}
+
+/// Le formulaire ne s'allume que si sa boîte envoie vraiment : activée et en service.
+#[tokio::test]
+async fn ac_p3_t1d_mailbox_must_be_live() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let from = EmailAddress::parse("Support@example.org")?;
+    assert!(!store::mailboxes::is_live(&pool, &from).await?, "boîte inconnue");
+    mailbox(&admin).await?;
+    assert!(store::mailboxes::is_live(&pool, &from).await?);
+    for change in ["send_mode = 'parallel'", "send_mode = 'live', enabled = false"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE mailboxes SET {change}"))).execute(&admin).await?;
+        assert!(!store::mailboxes::is_live(&pool, &from).await?, "{change}");
+    }
     Ok(())
 }
 
@@ -436,7 +484,7 @@ async fn acked(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResult<b
     };
     let request = submission.admit(&DisposableDomains::default(), &Easy)?;
     let from = EmailAddress::parse(FROM)?;
-    match store::contact_form::create(pool, &request, &key(n)?, Some(&from), Effect::Open, at).await? {
+    match store::contact_form::create(pool, &request, &key(n)?, Some(&from), || Effect::Open, at).await? {
         Creation::Created { conversation } => Ok(sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM outbox o JOIN messages m ON m.id = o.message_id
                             WHERE o.kind = 'ack_email' AND m.conversation_id = $1::uuid)",

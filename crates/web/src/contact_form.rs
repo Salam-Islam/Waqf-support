@@ -1,8 +1,8 @@
 //! Formulaire de contact public (P3-T1d, SPEC F-WIDGET-4, 4b et 6), appelé par le widget depuis les sites admis : un défi de
 //! preuve de travail (`GET /w/v1/challenge`), puis la demande (`POST /w/v1/conversations`). Éteint sans réglage : 404.
 //!
-//! Ni cookie ni session. Ordre : origine, débit de l'IP et du réseau, corps, champ piège et preuve, débit de l'adresse et
-//! débit global, puis la seule transaction. **Aucune réponse ne dépend de ce que nous savons d'une adresse** : au-delà de sa
+//! Ni cookie ni session. Ordre : origine, débit de l'IP et du réseau, corps, champ piège et preuve, puis la seule transaction ;
+//! elle consomme la preuve **avant** que la demande compte pour son réseau, pour tous et pour son adresse (`Desk::admit`). **Aucune réponse ne dépend de ce que nous savons d'une adresse** : au-delà de sa
 //! limite, la demande est acceptée sans effet. Ni l'adresse, ni son empreinte, ni un motif lié à elle ne va au journal.
 
 use std::net::SocketAddr;
@@ -21,7 +21,7 @@ use domain::audit::IpHash;
 use domain::contact_form::{ContactMessageError, DisposableDomains, IdempotencyKey, Refusal, Submission};
 use domain::ports::SecretRng;
 use domain::proof_of_work::{Difficulty, issue};
-use domain::{EmailAddress, limits};
+use domain::{EmailAddress, Timestamp, limits};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
 use serde_json::json;
@@ -60,19 +60,23 @@ pub struct ContactForm {
 
 impl ContactForm {
     pub fn new(
-        origins: &[String],
+        origins: Vec<PublicOrigin>,
         disposable: DisposableDomains,
         difficulty: Difficulty,
         ack_from: EmailAddress,
-    ) -> Result<Self, ContactFormError> {
+    ) -> Self {
+        Self { origins, disposable, difficulty, ack_from }
+    }
+
+    /// Lit la liste `widget_origins`.
+    pub fn origins(origins: &[String]) -> Result<Vec<PublicOrigin>, ContactFormError> {
         if origins.len() > limits::WIDGET_ORIGINS_MAX {
             return Err(ContactFormError::TooManyOrigins);
         }
         let parse = |(i, origin): (usize, &String)| {
             PublicOrigin::parse(origin).map_err(|_| ContactFormError::Origin(i.saturating_add(1)))
         };
-        let origins = origins.iter().enumerate().map(parse).collect::<Result<_, _>>()?;
-        Ok(Self { origins, disposable, difficulty, ack_from })
+        origins.iter().enumerate().map(parse).collect()
     }
 }
 
@@ -82,6 +86,7 @@ pub(crate) struct Desk {
     key: ChallengeKey,
     challenges: Gate,
     submissions: Gate,
+    admitted: RateLimiter<IpHash>,
     addresses: RateLimiter<[u8; 32]>,
     global: RateLimiter<()>,
 }
@@ -93,9 +98,26 @@ impl Desk {
             key: ChallengeKey::derive(&settings.ip_hash_key)?,
             challenges: Gate::new(limits::WIDGET_RATE_CHALLENGES_PER_IP, limits::WIDGET_RATE_CHALLENGES_PER_NETWORK),
             submissions: Gate::new(limits::WIDGET_RATE_PER_IP, limits::WIDGET_RATE_PER_NETWORK),
+            admitted: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_ADMITTED_PER_NETWORK),
             addresses: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_PER_ADDRESS),
             global: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_GLOBAL),
         })
+    }
+
+    /// Compte une demande à la preuve neuve, et rend son effet. L'adresse vient en dernier : ce qui est refusé ne compte pas
+    /// contre elle.
+    fn admit(&self, network: IpHash, address: [u8; 32], now: Timestamp) -> Effect {
+        if self.admitted.hit(network, now) == Verdict::Limited {
+            return Effect::Refuse;
+        }
+        if self.global.hit((), now) == Verdict::Limited {
+            tracing::warn!("formulaire de contact : limite globale atteinte, demandes refusées");
+            return Effect::Refuse;
+        }
+        match self.addresses.hit(address, now) {
+            Verdict::Allowed => Effect::Open,
+            Verdict::Limited => Effect::Silent,
+        }
     }
 }
 
@@ -111,13 +133,14 @@ impl Gate {
         Self { ips: RateLimiter::new(window, per_ip), networks: RateLimiter::new(window, per_network) }
     }
 
-    fn pass(&self, state: &AppState, headers: &HeaderMap, peer: Peer) -> Result<(), No> {
+    /// Rend l'empreinte du réseau.
+    fn pass(&self, state: &AppState, headers: &HeaderMap, peer: Peer) -> Result<IpHash, No> {
         let peer = peer.map(|Extension(ConnectInfo(addr))| addr);
         let (key, now) = (&state.settings.ip_hash_key, state.clock.now());
         let ip = client_ip(&state.settings.client_ip, headers, peer).ok_or(No::Refused)?;
         let (ip, network) = ip_hash(key, ip).zip(ip_prefix_hash(key, ip)).ok_or(No::Unavailable)?;
         let allowed = self.ips.hit(ip, now) == Verdict::Allowed && self.networks.hit(network, now) == Verdict::Allowed;
-        if allowed { Ok(()) } else { Err(No::TooMany) }
+        if allowed { Ok(network) } else { Err(No::TooMany) }
     }
 }
 
@@ -211,7 +234,7 @@ fn answer(site: &Site<'_>, response: impl IntoResponse) -> Response {
 
 /// Le texte, dans la langue demandée par le widget (`Accept-Language`), et l'adresse où écrire en cas de souci.
 fn text(state: &AppState, desk: &Desk, headers: &HeaderMap, id: &str) -> String {
-    state.i18n.negotiate(headers).with(id, desk.form.ack_from.as_str().to_owned())
+    state.i18n.negotiate_browser(headers).with(id, desk.form.ack_from.as_str().to_owned())
 }
 
 fn finish(state: &AppState, desk: &Desk, headers: &HeaderMap, site: &Site<'_>, done: Result<Response, No>) -> Response {
@@ -239,14 +262,16 @@ pub(crate) async fn preflight(State(state): State<AppState>, headers: HeaderMap)
     answer(&site, (StatusCode::NO_CONTENT, allowed))
 }
 
-/// Nouveau défi. Notre propre page l'appelle sans en-tête `Origin` : admise, un autre site n'en lirait pas la réponse.
+/// Nouveau défi. Notre propre page l'appelle sans en-tête `Origin` : admise. Un autre site peut aussi le taire
+/// (image, lien) : son navigateur le dit alors par `Sec-Fetch-Site`, et la visite ne compte pas contre la personne.
 pub(crate) async fn challenge(State(state): State<AppState>, peer: Peer, headers: HeaderMap) -> Response {
     let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
     let site = site(&state, desk, &headers);
-    if matches!(site, Site::Foreign) {
+    let elsewhere = headers.get("sec-fetch-site").is_some_and(|from| from != "same-origin");
+    if matches!(site, Site::Foreign) || (matches!(site, Site::Unstated) && elsewhere) {
         return answer(&site, StatusCode::FORBIDDEN);
     }
-    let done = desk.challenges.pass(&state, &headers, peer).and_then(|()| {
+    let done = desk.challenges.pass(&state, &headers, peer).and_then(|_| {
         let mut nonce = [0; 16];
         OsSecretRng.fill_secret(&mut nonce).map_err(|_| No::Unavailable)?;
         let difficulty = desk.form.difficulty;
@@ -279,9 +304,11 @@ pub(crate) async fn submit(State(state): State<AppState>, peer: Peer, headers: H
         return answer(&site, StatusCode::FORBIDDEN);
     }
     let done = match desk.submissions.pass(&state, &headers, peer) {
-        Ok(()) => tokio::time::timeout(limits::WIDGET_REQUEST_TIMEOUT, receive(&state, desk, &headers, body))
-            .await
-            .unwrap_or(Err(No::Unavailable)),
+        Ok(network) => {
+            tokio::time::timeout(limits::WIDGET_REQUEST_TIMEOUT, receive(&state, desk, &headers, network, body))
+                .await
+                .unwrap_or(Err(No::Unavailable))
+        }
         Err(no) => Err(no),
     };
     let done = done.map(|()| {
@@ -291,7 +318,7 @@ pub(crate) async fn submit(State(state): State<AppState>, peer: Peer, headers: H
     finish(&state, desk, &headers, &site, done)
 }
 
-async fn receive(state: &AppState, desk: &Desk, headers: &HeaderMap, body: Body) -> Result<(), No> {
+async fn receive(state: &AppState, desk: &Desk, headers: &HeaderMap, network: IpHash, body: Body) -> Result<(), No> {
     let body = to_bytes(body, limits::WIDGET_BODY_MAX_BYTES).await.map_err(|_| No::MessageTooLong)?;
     let sent: Sent = serde_json::from_slice(&body).map_err(|_| No::Refused)?;
     let key = headers.get(IDEMPOTENCY_KEY).and_then(|v| v.to_str().ok()).ok_or(No::Refused)?;
@@ -302,16 +329,9 @@ async fn receive(state: &AppState, desk: &Desk, headers: &HeaderMap, body: Body)
 
     let now = state.clock.now();
     let address = address_hash(&state.settings.ip_hash_key, request.email()).ok_or(No::Unavailable)?;
-    if desk.global.hit((), now) == Verdict::Limited {
-        tracing::warn!("formulaire de contact : limite globale atteinte, demandes refusées");
-        return Err(No::TooMany);
-    }
-    let effect = match desk.addresses.hit(address, now) {
-        Verdict::Allowed => Effect::Open,
-        Verdict::Limited => Effect::Silent,
-    };
+    let decide = || desk.admit(network, address, now);
     let created =
-        store::contact_form::create(&state.pool, &request, &key, Some(&desk.form.ack_from), effect, now).await;
+        store::contact_form::create(&state.pool, &request, &key, Some(&desk.form.ack_from), decide, now).await;
     let created = created.map_err(|error| {
         tracing::error!(%error, "formulaire de contact : demande non enregistrée");
         No::Unavailable
@@ -324,6 +344,7 @@ async fn receive(state: &AppState, desk: &Desk, headers: &HeaderMap, body: Body)
             Ok(())
         }
         Creation::Replayed { .. } => Ok(()),
+        Creation::Refused => Err(No::TooMany),
         Creation::KeyReused => Err(No::KeyReused),
         Creation::ProofSpent | Creation::ProofExpired => Err(No::Challenge),
     }

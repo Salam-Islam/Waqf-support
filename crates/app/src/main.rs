@@ -171,11 +171,12 @@ fn contact_form(config: &Config) -> Result<Option<web::ContactForm>> {
         .context("widget_disposable_domains")?;
     let difficulty = config.widget_pow_bits.map_or(Some(Difficulty::default()), Difficulty::parse);
     let difficulty = difficulty.context("widget_pow_bits : de 8 à 24")?;
+    let origins = web::ContactForm::origins(&config.widget_origins)?;
     let Some(from) = form_ack_from(config)? else {
         anyhow::ensure!(!config.widget_enabled, "widget_enabled exige form_ack_from");
         return Ok(None);
     };
-    let form = web::ContactForm::new(&config.widget_origins, disposable, difficulty, from)?;
+    let form = web::ContactForm::new(origins, disposable, difficulty, from);
     Ok(config.widget_enabled.then_some(form))
 }
 
@@ -442,6 +443,11 @@ async fn check_mailboxes_at_startup(pool: &sqlx::PgPool, config: &Config) -> Res
     let (from, found) = (form_ack_from(config)?, store::mailboxes::enabled(pool).await);
     if let Ok(mailboxes) = &found {
         check_form_ack_from(from.as_ref(), mailboxes).context("démarrage refusé")?;
+        if let Some(from) = from.as_ref().filter(|_| config.widget_enabled) {
+            // En marche parallèle, aucun accusé ne partirait : le visiteur n'aurait ni preuve ni lien de suivi.
+            let live = store::mailboxes::is_live(pool, from).await.context("démarrage refusé")?;
+            anyhow::ensure!(live, "widget_enabled : la boîte de form_ack_from est en marche parallèle");
+        }
     }
     check_found(found, credentials_dir().as_deref(), config.blob_dir.as_deref()).context("démarrage refusé")
 }
@@ -1889,6 +1895,7 @@ mod tests {
             ["widget_origins = [\"*\"]", "widget_pow_bits = 7", "widget_disposable_domains = [\"pas un domaine\"]"]
         {
             assert!(with(&format!("{on}\n{bad}")).is_err(), "{bad}");
+            assert!(with(bad).is_err(), "formulaire éteint compris : {bad}");
         }
         Ok(())
     }

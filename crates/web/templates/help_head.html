@@ -1,0 +1,6 @@
+{#- Titre et état d'un article, dans la page et dans la réponse d'un enregistrement (`oob`). #}
+<div id="kb-head"{% if oob %} hx-swap-oob="true"{% endif %}>
+<p class="back"><a href="/kb">{{ tr.msg("rail-kb") }}</a></p>
+<h1{% if a.lang != tr.lang() %} lang="{{ a.lang }}"{% endif %}><bdi>{{ a.heading }}</bdi></h1>
+<p>{{ a.language }}{% if let Some(c) = a.collection %} · <bdi{% if c.lang != tr.lang() %} lang="{{ c.lang }}"{% endif %}>{{ c.title }}</bdi>{% endif %} · <bdi dir="ltr">{{ a.slug }}</bdi> <span class="mark mark-status">{{ tr.msg(a.state) }}</span>{% if let Some(note) = a.note %} <span class="mark mark-warn">{{ tr.msg(note) }}</span>{% endif %}</p>
+</div>

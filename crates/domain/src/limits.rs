@@ -290,10 +290,12 @@ pub const WIDGET_RATE_PER_IP: u32 = 10;
 pub const WIDGET_RATE_PER_NETWORK: u32 = 60;
 pub const WIDGET_RATE_CHALLENGES_PER_IP: u32 = 30;
 pub const WIDGET_RATE_CHALLENGES_PER_NETWORK: u32 = 180;
-/// Demandes admises (preuve de travail vérifiée) par heure : pour une même adresse, étiquette `+…` retirée, puis en tout
+/// Demandes admises (preuve de travail vérifiée, jamais servie) par heure : pour une même adresse, étiquette `+…` retirée, puis en tout
 /// (environ 100 demandes par **jour** attendues, tous canaux).
 pub const WIDGET_RATE_ADMITTED_WINDOW: Duration = Duration::from_hours(1);
 pub const WIDGET_RATE_PER_ADDRESS: u32 = 5;
+/// Par réseau : un seul ne peut pas épuiser la limite globale.
+pub const WIDGET_RATE_ADMITTED_PER_NETWORK: u32 = 30;
 pub const WIDGET_RATE_GLOBAL: u32 = 120;
 /// Corps d'une demande en JSON : le message le plus lourd (`WIDGET_MESSAGE_RAW_MAX_BYTES`), échappements et champs compris.
 pub const WIDGET_BODY_MAX_BYTES: usize = 64 * KIB;
@@ -953,6 +955,8 @@ pub const ARTICLE_BODY_MAX_BYTES: usize = 64 * KIB;
 /// Formulaire d'un article (P4-T1f) : texte, titre et champs courts encodés. Un octet du texte en prend trois (`%XX`), et
 /// un saut de ligne six (`%0D%0A`) : le plus long texte admis passe toujours.
 pub const ARTICLE_FORM_MAX_BYTES: usize = 6 * ARTICLE_BODY_MAX_BYTES + 4 * KIB;
+/// Aperçus d'articles calculés en même temps ; au-delà, l'éditeur demande de recommencer.
+pub const ARTICLE_PREVIEWS_MAX: usize = 4;
 /// Création d'une collection : un titre et une adresse encodés.
 pub const COLLECTION_FORM_MAX_BYTES: usize = 4 * KIB;
 pub const ARTICLE_SLUG_MAX_BYTES: usize = 80;

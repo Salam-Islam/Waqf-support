@@ -1,0 +1,28 @@
+{% extends "page.html" %}
+{% block title %}{{ a.heading }} · {{ tr.msg("rail-kb") }} · {% endblock %}
+{% block main_attrs %} class="corps" data-writer="{{ writer }}"{% endblock %}
+{% block main %}
+{%- let oob = false %}
+<header class="page-tete">
+{% include "help_head.html" %}
+</header>
+{%- if a.archived %}
+<p>{{ tr.msg("kb-archived-note") }}</p>
+<div class="response-text" lang="{{ draft.lang }}" dir="{{ dir }}">{{ draft.body }}</div>
+{%- else %}
+<div class="face">
+<form class="response-form" method="post" action="/kb/{{ a.id }}" hx-post="/kb/{{ a.id }}" hx-sync="this:drop" hx-target="#kb-message" hx-swap="innerHTML">
+<input type="hidden" name="lang" value="{{ draft.lang }}">
+{% include "help_fields.html" %}
+{% include "help_revision.html" %}
+{#- Près du bouton, et toujours là : le lecteur d'écran l'annonce sans que le focus quitte sa place. #}
+<div id="kb-message" role="status"></div>
+{% include "help_buttons.html" %}
+</form>
+<div>
+<div id="kb-other"></div>
+{% include "help_zone.html" %}
+</div>
+</div>
+{%- endif %}
+{% endblock %}
