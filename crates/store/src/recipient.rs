@@ -29,7 +29,7 @@ pub async fn primary(conn: &mut PgConnection, conversation_id: &str) -> Result<O
 
 /// `email` est prouvée dans cette demande (P1-T22i) : elle y a écrit, et tous ses emails y portent un DMARC `pass` du
 /// serveur de confiance pour son domaine exact (même règle que `domain::auth::dmarc_aligned`), avec un seul expéditeur.
-/// Un seul email sans preuve suffit au doute : il peut venir d'un autre. Sans `authserv_id` réglé, rien n'est prouvé.
+/// Un seul email sans preuve suffit au doute : il peut venir d'un autre. DMARC prouve le domaine, pas la boîte. Sans `authserv_id` réglé, rien n'est prouvé.
 pub async fn proven(conn: &mut PgConnection, conversation_id: &str, email: &str) -> Result<bool, RepoError> {
     Ok(sqlx::query_scalar(
         "SELECT coalesce(bool_and(coalesce(

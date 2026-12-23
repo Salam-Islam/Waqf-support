@@ -104,7 +104,7 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   Mise en service d'une boîte : régler `authserv_id` (l'identifiant en tête de l'`Authentication-Results` écrit par le fournisseur), puis envoyer un email
   qui contient un `Authentication-Results` forgé portant cet identifiant et `dmarc=pass` : le fournisseur doit le supprimer, ou le laisser sous le sien.
   Sinon, ne pas régler `authserv_id` (tout reste « inconnu »). Attention : sans `authserv_id`, toute réponse rattachée par ses en-têtes ou son sujet affiche le bandeau
-  « expéditeur non authentifié » (EMAIL §3), et toute demande « adresse non confirmée » ; le régler dès que le contrôle ci-dessus passe, sinon les agents s'habituent au bandeau et ne le lisent plus. Noter le résultat ici, avec la date (P1-T3, décision D3).
+  « expéditeur non authentifié » (EMAIL §3), et toute demande « adresse non confirmée » (les demandes déjà commencées la gardent après le réglage : leurs anciens emails restent sans preuve) ; le régler dès que le contrôle ci-dessus passe, sinon les agents s'habituent au bandeau et ne le lisent plus. Noter le résultat ici, avec la date (P1-T3, décision D3).
 - **Sortie vers le courrier** (P0-T9c4) : l'application n'a aucune sortie vers Internet, sauf par le réseau `mail` de `compose.yaml` (pont `waqf-mail`, IPv4, rejoint par `app` seul),
   filtré sur l'hôte par `waqf-egress.sh` : ports 465 et 587 (SMTP chiffré), 993 (IMAP chiffré) et 53 (DNS), tout le reste est jeté (ni web, ni port 25), y compris ce qui vise l'hôte lui-même (SSH, passerelle du pont : chaîne `INPUT`) et tout IPv6 venu de ce pont.
   Le script est installé par `setup-server.sh` dans `/usr/local/sbin` (à root, hors du dossier de la pile) avec `waqf-egress.service`, lancé avant Docker et exigé par lui :
