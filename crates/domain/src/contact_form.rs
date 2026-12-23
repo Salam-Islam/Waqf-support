@@ -193,15 +193,15 @@ impl AdmittedRequest {
         detect("", self.message.as_str(), self.locale.as_ref().map(Locale::as_str))
     }
 
-    /// Ouvre la demande `id`, puis fixe sa langue si elle est connue, au nom du système. La capacité de la réception se
-    /// crée ici : une demande admise est la preuve que le formulaire peut ouvrir, et rien d'autre n'en sort.
+    /// Ouvre la demande `id`, puis fixe sa langue si elle est connue, au nom du système. Une demande admise
+    /// est la preuve que le formulaire peut ouvrir (`authz`) ; seules des décisions sortent d'ici, jamais la capacité.
     pub fn open(&self, id: ConversationId, now: Timestamp) -> Result<Opening, DomainError> {
-        let opened = decide(&State::NotOpened, Command::Open { cap: CanIngest::for_reception_job(), id }, now)?;
+        let opened = decide(&State::NotOpened, Command::Open { cap: CanIngest::for_admitted_request(self), id }, now)?;
         let state = apply(&State::NotOpened, opened.events())?;
         let State::Opened(conversation) = state else { return Err(DomainError::NotOpened) };
         let version = conversation.version();
         let language = match self.language() {
-            Some(spoken) => language_from_email(*conversation, CanIngest::for_reception_job(), spoken, now)?,
+            Some(spoken) => language_from_email(*conversation, CanIngest::for_admitted_request(self), spoken, now)?,
             None => None,
         };
         Ok(Opening { opened, version, language })
