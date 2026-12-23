@@ -78,6 +78,17 @@ pub async fn erase(
             return Err(ErasureError::Reauth);
         }
     }
+    // Un accusé de réception encore en file (P1-T16a) est annulé : il ne doit pas faire attendre l'effacement.
+    sqlx::query(
+        "UPDATE outbox o SET cancelled_at = 'epoch'::timestamptz + $2::bigint * interval '1 microsecond'
+         FROM messages m JOIN conversations c ON c.id = m.conversation_id
+         WHERE m.id = o.message_id AND (c.contact_id = $1::uuid OR m.author_contact_id = $1::uuid) AND o.kind = 'ack_email'
+           AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL",
+    )
+    .bind(contact.to_string())
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
     let done: bool =
         sqlx::query_scalar("SELECT erase_contact($1::uuid, 'epoch'::timestamptz + $2 * interval '1 microsecond')")
             .bind(contact.to_string())

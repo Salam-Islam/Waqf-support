@@ -13,6 +13,7 @@ use domain::threading::{ConversationState, SenderCheck, ThreadDecision, ThreadVi
 use domain::{ConversationId, EmailAddress, Timestamp};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use store::ack::AutoAcks;
 use store::conversation::RepoError;
 use store::ingest::{
     Ingested, Pending, Received, ReceptionCaps, commit_inbound, pending, recent_from_sender, thread_index,
@@ -107,13 +108,17 @@ async fn ingest(
     thread: ThreadDecision,
 ) -> Result<Ingested, RepoError> {
     let now = Timestamp::from_unix_micros(NOW).map_err(|_| RepoError::Corrupt)?;
-    commit_inbound(app, Received { pending: p, email, category, thread, now, html_clean: None, files: &[] }, caps())
-        .await
+    commit_inbound(
+        app,
+        Received { pending: p, email, category, thread, now, html_clean: None, files: &[], acks: AutoAcks::Off },
+        caps(),
+    )
+    .await
 }
 
 fn opened(result: Ingested) -> TestResult<ConversationId> {
     match result {
-        Ingested::Message { conversation } => Ok(conversation),
+        Ingested::Message { conversation, .. } => Ok(conversation),
         other => Err(format!("message attendu, obtenu {other:?}").into()),
     }
 }

@@ -9,16 +9,21 @@ use domain::ConversationPrefix;
 use domain::ids::MailboxId;
 use domain::mailbox::{MailFolder, UidValidity};
 use domain::timestamp::Timestamp;
-use jobs::processing::{Processed, process_batch};
+use jobs::processing::{Processed, Settings, process_batch};
 use jobs::reception::ingest_once;
 use mail::MemorySource;
 use mail::reply::{ReplyKey, ReplyKeys};
 use sqlx::PgPool;
+use store::ack::AutoAcks;
 use store::blobs::FsBlobStore;
 use store::mailboxes::MailboxConfig;
 
 type Error = Box<dyn std::error::Error>;
 type TestResult = Result<(), Error>;
+
+fn settings(prefix: &ConversationPrefix) -> Settings<'_> {
+    Settings { prefix, keys: None, acks: AutoAcks::Off, flood: Box::leak(Box::default()) }
+}
 
 /// Heure du système, comme `now()` en base : les messages comptés « dans l'heure » le sont vraiment.
 fn now() -> Result<Timestamp, Error> {
@@ -90,8 +95,12 @@ impl Fixture {
             &self.pool,
             &self.blobs,
             std::slice::from_ref(&self.config),
-            &prefix,
-            self.keys.as_ref(),
+            Settings {
+                prefix: &prefix,
+                keys: self.keys.as_ref(),
+                acks: AutoAcks::Off,
+                flood: &jobs::ack::FloodAlert::default(),
+            },
             now()?,
             || false,
         )
@@ -294,7 +303,7 @@ async fn ac_p1_t18_poison_email_fails_without_blocking_the_next() -> TestResult 
     };
     let prefix = ConversationPrefix::parse("WS")?;
     let done =
-        process_batch(&f.pool, &poisoned, std::slice::from_ref(&f.config), &prefix, None, now()?, || false).await?;
+        process_batch(&f.pool, &poisoned, std::slice::from_ref(&f.config), settings(&prefix), now()?, || false).await?;
     assert_eq!(done, Processed { failed: 1, ingested: 1, ..Processed::default() });
     let outcomes: Vec<String> =
         sqlx::query_scalar("SELECT outcome FROM inbound_outcomes ORDER BY outcome").fetch_all(&f.pool).await?;
@@ -369,7 +378,7 @@ async fn two_stored(pool: PgPool, test: &str) -> Result<Fixture, Error> {
 async fn process_with(f: &Fixture, blobs: &WatchedBlobs) -> Result<Processed, jobs::processing::ProcessError> {
     let prefix = ConversationPrefix::parse("WS").map_err(|_| jobs::processing::ProcessError::BlobMissing)?;
     let now = now().map_err(|_| jobs::processing::ProcessError::BlobMissing)?;
-    process_batch(&f.pool, blobs, std::slice::from_ref(&f.config), &prefix, None, now, || false).await
+    process_batch(&f.pool, blobs, std::slice::from_ref(&f.config), settings(&prefix), now, || false).await
 }
 
 /// P1-T18c : le début du traitement d'un email est inscrit en base AVANT que son brut soit lu. Si le processus est tué
@@ -500,7 +509,7 @@ async fn ac_p1_t18_stop_ends_the_processing_batch_between_two_emails() -> TestRe
     let blobs = WatchedBlobs::new(&f, false);
     let (clock, prefix) = (testkit::FakeClock::new(now()?), ConversationPrefix::parse("WS")?);
     let mut pause = StopOnceRead(blobs.clone());
-    jobs::processing::run(&f.pool, &blobs, &prefix, None, &clock, &mut pause).await;
+    jobs::processing::run(&f.pool, &blobs, settings(&prefix), &clock, &mut pause).await;
     assert_eq!(blobs.seen()?.len(), 1, "le second email n'a pas été commencé");
     assert_eq!(f.threads().await?.len(), 1);
     assert_eq!(process_with(&f, &blobs).await?, Processed { ingested: 1, ..Processed::default() });
@@ -538,7 +547,7 @@ async fn ac_p1_t5_worker_runs_until_stop() -> TestResult {
     ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
     let mut pause = StopAtFirst(Vec::new());
     let clock = testkit::FakeClock::new(now()?);
-    jobs::processing::run(&f.pool, &f.blobs, &ConversationPrefix::parse("WS")?, None, &clock, &mut pause).await;
+    jobs::processing::run(&f.pool, &f.blobs, settings(&ConversationPrefix::parse("WS")?), &clock, &mut pause).await;
     assert_eq!(pause.0, [domain::limits::PROCESS_POLL_INTERVAL]);
     assert_eq!(f.threads().await?, [(1000, "open".to_owned())]);
     Ok(())
@@ -554,7 +563,7 @@ async fn ac_p2_t19_processing_pass_writes_its_line() -> TestResult {
     let clock = testkit::FakeClock::new(now()?);
     let (capture, _guard) = support::Capture::install();
     let mut pause = StopAtFirst(Vec::new());
-    jobs::processing::run(&f.pool, &f.blobs, &ConversationPrefix::parse("WS")?, None, &clock, &mut pause).await;
+    jobs::processing::run(&f.pool, &f.blobs, settings(&ConversationPrefix::parse("WS")?), &clock, &mut pause).await;
     assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "traitement")]);
     Ok(())
 }

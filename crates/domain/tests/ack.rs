@@ -1,0 +1,192 @@
+//! P1-T16a : qui peut recevoir un accusé de réception automatique (EMAIL §4.2). Données inventées, domaines `example.*`.
+
+use domain::ack::ack_to;
+use domain::auth::{AuthResults, AuthVerdict, Verified};
+use domain::classify::{AutoReplySignal, Category};
+use domain::parsed::{IdempotenceKey, ParsedEmail, Sender, SuspicionReason};
+use domain::threading::{SenderCheck, ThreadDecision, ThreadVia};
+use domain::{ConversationId, EmailAddress, Timestamp};
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+const NOW: i64 = 1_796_205_600;
+
+fn now() -> Result<Timestamp, Box<dyn std::error::Error>> {
+    Ok(Timestamp::from_unix_micros(NOW * 1_000_000)?)
+}
+
+fn dmarc(verdict: AuthVerdict, domain: &str) -> AuthResults {
+    AuthResults::Trusted(Verified { dmarc: Some(verdict), dmarc_from: Some(domain.into()), ..Verified::default() })
+}
+
+/// L'email d'une personne, authentifié par le serveur de la boîte, reçu à l'instant.
+fn email(from: &str) -> ParsedEmail {
+    let domain = from.rsplit_once('@').map_or("", |(_, d)| d);
+    ParsedEmail {
+        message_id: None,
+        key: IdempotenceKey::Raw,
+        in_reply_to: vec![],
+        references: vec![],
+        from: Sender { raw: Some(from.into()), display_name: None, address: EmailAddress::parse(from).ok() },
+        recipients: vec![],
+        subject: "Écran noir".into(),
+        date: Some(NOW),
+        classification_headers: vec![],
+        report: None,
+        text: None,
+        html: None,
+        attachments: vec![],
+        auth: dmarc(AuthVerdict::Pass, domain),
+        suspicion: vec![],
+        dsn: None,
+        language: None,
+    }
+}
+
+fn ack(email: &ParsedEmail) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let to = ack_to(email, Category::Human, &ThreadDecision::New, now()?);
+    Ok(to.map(|to| to.as_str().to_owned()))
+}
+
+#[test]
+fn ac_p1_t16_new_request_from_a_person_gets_an_ack() -> TestResult {
+    assert_eq!(ack(&email("nadia@example.net"))?.as_deref(), Some("nadia@example.net"));
+    // Un mot d'une adresse de machine dans un vrai nom ne suffit pas.
+    for person in ["bounceur@example.net", "root.martin@example.net", "reply@example.net", "owner@example.net"] {
+        assert_eq!(ack(&email(person))?.as_deref(), Some(person));
+    }
+    Ok(())
+}
+
+/// Seul un email classé « humain » : ni auto-réponse (en-tête ou sujet seul), ni avis de non-remise, liste, accusé de
+/// lecture, boucle ou indésirable.
+#[test]
+fn ac_p1_t16_no_ack_outside_the_human_category() -> TestResult {
+    let mail = email("nadia@example.net");
+    for category in [
+        Category::Loop,
+        Category::Bounce,
+        Category::ReadReceipt,
+        Category::AutoReply(AutoReplySignal::Header),
+        Category::AutoReply(AutoReplySignal::Subject),
+        Category::Bulk,
+        Category::Spam,
+    ] {
+        assert_eq!(ack_to(&mail, category, &ThreadDecision::New, now()?), None, "{category:?}");
+    }
+    Ok(())
+}
+
+/// Une nouvelle demande seulement : un message rattaché n'en reçoit pas. La suite d'une demande fermée en est une, sauf si
+/// l'expéditeur n'est pas son contact.
+#[test]
+fn ac_p1_t16_no_ack_unless_the_request_is_new() -> TestResult {
+    let mail = email("nadia@example.net");
+    let id = ConversationId::from_uuid(Uuid::from_u128(7))?;
+    let attached = |sender| ThreadDecision::Attach { conversation: id, via: ThreadVia::Token, sender };
+    let linked = |sender| ThreadDecision::NewLinked { previous: id, sender };
+    for thread in [attached(SenderCheck::Contact), attached(SenderCheck::Mismatch), linked(SenderCheck::Mismatch)] {
+        assert_eq!(ack_to(&mail, Category::Human, &thread, now()?), None, "{thread:?}");
+    }
+    assert!(ack_to(&mail, Category::Human, &linked(SenderCheck::Contact), now()?).is_some());
+    Ok(())
+}
+
+/// Sans preuve que l'adresse a bien écrit (DMARC `pass` du serveur de confiance pour ce domaine), rien ne part.
+#[test]
+fn ac_p1_t16_no_ack_without_dmarc_pass() -> TestResult {
+    let spf_only = Verified { spf: Some(AuthVerdict::Pass), ..Verified::default() };
+    for auth in [
+        AuthResults::Unknown,
+        AuthResults::Trusted(Verified::default()),
+        AuthResults::Trusted(spf_only),
+        dmarc(AuthVerdict::Fail, "example.net"),
+        dmarc(AuthVerdict::None, "example.net"),
+        dmarc(AuthVerdict::Pass, "example.com"),
+    ] {
+        assert_eq!(ack(&ParsedEmail { auth: auth.clone(), ..email("nadia@example.net") })?, None, "{auth:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t16_no_ack_to_a_suspicious_sender() -> TestResult {
+    for reason in [SuspicionReason::DisplayNameImpersonation, SuspicionReason::AmbiguousFrom] {
+        assert_eq!(ack(&ParsedEmail { suspicion: vec![reason], ..email("nadia@example.net") })?, None);
+    }
+    let mut unreadable = email("nadia@example.net");
+    unreadable.from.address = None;
+    assert_eq!(ack(&unreadable)?, None);
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t16_no_ack_to_an_unattended_address() -> TestResult {
+    for local in [
+        "noreply",
+        "no-reply",
+        "no_reply",
+        "No.Reply",
+        "noreply-123",
+        "billing-noreply",
+        "noreply+abc",
+        "donotreply",
+        "do-not-reply",
+        "dont-reply",
+        "ne-pas-repondre",
+        "nepasrepondre",
+        "non-rispondere",
+        "no-responder",
+        "mailer-daemon",
+        "postmaster",
+        "bounce",
+        "bounces+nadia=example.org",
+        "root",
+        "listserv",
+        "majordomo",
+        "owner-mosquees",
+        "mosquees-request",
+        "notifications",
+        "newsletter",
+    ] {
+        assert_eq!(ack(&email(&format!("{local}@example.net")))?, None, "{local}");
+    }
+    Ok(())
+}
+
+/// Ce que l'enveloppe ou les en-têtes de l'email demandent : pas de réponse automatique (RFC 3834, Exchange).
+#[test]
+fn ac_p1_t16_no_ack_when_the_email_refuses_one() -> TestResult {
+    let with = |name: &str, value: &str| ParsedEmail {
+        classification_headers: vec![(name.into(), value.into())],
+        ..email("nadia@example.net")
+    };
+    assert_eq!(ack(&with("return-path", " <> "))?, None);
+    assert!(ack(&with("return-path", "<nadia@example.net>"))?.is_some());
+    assert_eq!(ack(&with("x-auto-response-suppress", "OOF, AutoReply"))?, None);
+    Ok(())
+}
+
+/// Un ancien email (boîte relevée pour la première fois, longue panne) ou sans date ne reçoit rien.
+#[test]
+fn ac_p1_t16_no_ack_to_an_old_email() -> TestResult {
+    let dated = |date| ParsedEmail { date, ..email("nadia@example.net") };
+    assert_eq!(ack(&dated(None))?, None);
+    assert_eq!(ack(&dated(Some(NOW - 24 * 3600 - 1)))?, None);
+    assert!(ack(&dated(Some(NOW - 24 * 3600)))?.is_some());
+    assert!(ack(&dated(Some(NOW + 3600)))?.is_some(), "horloge en avance");
+    assert_eq!(ack(&dated(Some(NOW + 3601)))?, None, "date future : on ne sait pas son âge");
+    assert_eq!(ack(&dated(Some(i64::MAX)))?, None);
+    assert_eq!(ack(&dated(Some(i64::MIN)))?, None);
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t16_reply_tag_is_ignored_to_know_our_own_address() -> TestResult {
+    let to = ack_to(&email("Support+r.abc@example.org"), Category::Human, &ThreadDecision::New, now()?);
+    assert_eq!(to.map(|to| to.untagged()).as_deref(), Some("support@example.org"));
+    let plain = ack_to(&email("nadia@example.net"), Category::Human, &ThreadDecision::New, now()?);
+    assert_eq!(plain.map(|to| to.untagged()).as_deref(), Some("nadia@example.net"));
+    Ok(())
+}

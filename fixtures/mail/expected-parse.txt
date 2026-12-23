@@ -10,7 +10,7 @@
 10-auth-forged.eml : id=a10@example.net de=support@example.org à=support@example.org sujet="Mise à jour urgente" réf=0 texte=14 html=0 pj=0 dmarc=fail suspect=true
 11-html-only.eml : id=a11@example.net de=nadia@example.net à=support@example.org sujet="Question" réf=0 texte=0 html=52 pj=0 inconnu suspect=false
 12-latin1.eml : id=a12@example.net de=nadia@example.net à=support@example.org sujet="Problème d'écran" réf=0 texte=29 html=0 pj=0 inconnu suspect=false
-13-auto-reply-en.eml : id=a13@example.net de=nadia@example.net à=support@example.org sujet="Automatic reply: Question" réf=0 texte=38 html=0 pj=0 inconnu suspect=false auto-submitted=auto-replied
+13-auto-reply-en.eml : id=a13@example.net de=nadia@example.net à=support@example.org sujet="Automatic reply: Question" réf=0 texte=38 html=0 pj=0 inconnu suspect=false auto-submitted=auto-replied x-auto-response-suppress=All
 14-auto-reply-ar.eml : id=a14@example.net de=nadia@example.net à=support@example.org sujet="رد تلقائي: سؤال" réf=0 texte=33 html=0 pj=0 inconnu suspect=false x-autorespond=yes
 15-auto-reply-subject-only.eml : id=a15@example.net de=nadia@example.net à=support@example.org sujet="Automatische Antwort: Frage" réf=0 texte=38 html=0 pj=0 inconnu suspect=false
 16-dsn-failure.eml : id=a16@mx.example.net de=mailer-daemon@mx.example.net à=support@example.org sujet="Undelivered Mail Returned to Sender" réf=0 texte=58 html=0 pj=2 inconnu suspect=false auto-submitted=auto-replied

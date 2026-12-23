@@ -12,7 +12,7 @@ use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::timestamp::Timestamp;
 use domain::{ConversationPrefix, limits};
 use jobs::attachments::{purge_batch, purge_reply_files};
-use jobs::processing::process_batch;
+use jobs::processing::{Settings, process_batch};
 use jobs::reception::ingest_once;
 use jobs::render::render_batch;
 use mail::MemorySource;
@@ -78,8 +78,13 @@ impl Fixture {
         self.source.deliver(MailFolder::Inbox, raw.into_bytes())?;
         ingest_once(&mut self.source, &self.blobs, &self.pool, self.id, MailFolder::Inbox).await?;
         let prefix = ConversationPrefix::parse("WS")?;
-        process_batch(&self.pool, &self.blobs, std::slice::from_ref(&self.config), &prefix, None, now()?, || false)
-            .await?;
+        let settings = Settings {
+            prefix: &prefix,
+            keys: None,
+            acks: store::ack::AutoAcks::Off,
+            flood: &jobs::ack::FloodAlert::default(),
+        };
+        process_batch(&self.pool, &self.blobs, std::slice::from_ref(&self.config), settings, now()?, || false).await?;
         Ok(())
     }
 

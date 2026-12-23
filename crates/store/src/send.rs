@@ -11,16 +11,17 @@ use domain::limits;
 use domain::ports::RawSha256;
 use domain::timestamp::Timestamp;
 use domain::{ConversationId, MessageId};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 
 use crate::conversation::{Change, RepoError, read, since_queued, write_change};
 use crate::recipient;
 
 /// Une ligne réservée : son identifiant, le message à envoyer, et le numéro de cette tentative (1 à 5).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Claimed {
     pub outbox_id: String,
     pub message_id: String,
+    #[sqlx(try_from = "i32")]
     pub attempts: u32,
     /// Départ prévu (`outbox.not_before`), en microsecondes UTC : depuis quand la réponse attend.
     pub due_us: i64,
@@ -231,7 +232,7 @@ async fn lock_conversation(tx: &mut PgConnection, message_id: &str) -> Result<St
 /// relève (`FOR NO KEY UPDATE` sur ses curseurs). Toujours dans le même ordre : pas d'interblocage entre travailleurs.
 /// Toutes les boîtes sont verrouillées, pas seulement celles qui ont une réponse due : borne acceptée, il y en a au plus
 /// `MAX_MAILBOXES`, et un verrou partagé ne bloque qu'un changement de mode, geste rare lancé à la main.
-async fn lock_mailboxes(tx: &mut PgConnection) -> Result<(), RepoError> {
+pub(crate) async fn lock_mailboxes(tx: &mut PgConnection) -> Result<(), RepoError> {
     sqlx::query("SELECT count(*) FROM (SELECT 1 FROM mailboxes ORDER BY id FOR KEY SHARE) AS locked")
         .execute(&mut *tx)
         .await?;
@@ -383,7 +384,7 @@ async fn record(tx: &mut PgConnection, conversation: &str, command: Command, now
 /// rien ne part. Une ligne par tentative (`outbound_emails`, ajout seul), numérotée à la suite : au-delà du barème
 /// (`finish_failed`), le compteur de la ligne d'outbox n'avance plus. Le destinataire n'est jamais journalisé.
 pub async fn record_handover(
-    pool: &PgPool,
+    conn: impl PgExecutor<'_>,
     _cap: &CanRecordSend,
     claimed: &Claimed,
     recipient: &str,
@@ -403,7 +404,7 @@ pub async fn record_handover(
     .bind(i64::try_from(size_bytes).map_err(|_| RepoError::Corrupt)?)
     .bind(i32::try_from(claimed.attempts).map_err(|_| RepoError::Corrupt)?)
     .bind(now.as_unix_micros())
-    .execute(pool)
+    .execute(conn)
     .await?;
     Ok(())
 }
@@ -479,11 +480,12 @@ pub async fn blocked_by_mailbox(pool: &PgPool) -> Result<bool, RepoError> {
 }
 
 /// Réglages SMTP de la boîte d'une conversation (sans le secret).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MailboxSmtp {
     pub address: String,
     pub reply_domain: String,
     pub host: String,
+    #[sqlx(try_from = "i32")]
     pub port: u16,
     pub secret_ref: String,
     /// La boîte accepte les adresses « + » : seule condition d'un `Reply-To` signé (EMAIL §3).
