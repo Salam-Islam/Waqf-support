@@ -14,7 +14,7 @@ use domain::{AgentId, ContactId, Role, Timestamp};
 use domain::{ConversationId, ConversationNumber};
 use sqlx::{Connection, PgPool};
 use store::conversation::RepoError;
-use store::erasure::{self, Erased, ErasureError, ErasureReauth, Links, ListEntry, ListKey};
+use store::erasure::{self, Erased, ErasureError, ErasureReauth, Links, ListEntry, ListKey, Preview};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 use testkit::erasure::{
     ADMIN, ADMIN_SESSION, ERASE_TOKEN, KARIM, KARIM_CONV, NADIA, NADIA_CONV, personal_data_left, reauthenticate_admin,
@@ -67,7 +67,7 @@ async fn erase_with(
 async fn erase(pool: &PgPool, contact: &str) -> TestResult<Result<Erased, ErasureError>> {
     reauthenticate_admin(pool, NOW * 1_000_000).await?;
     let (session, token) = (admin_session(), erase_token());
-    erase_with(pool, &admin_cap()?, Some(ErasureReauth { session: &session, token: &token }), contact).await
+    erase_with(pool, &admin_cap()?, Some(ErasureReauth { session: &session, token: &token, apart: &[] }), contact).await
 }
 
 /// Une fiche notée, effacée à la suite comme par la tâche `effacement`, sous le rôle `app_rw`.
@@ -612,10 +612,10 @@ async fn ac_p2_t8b_erasure_requires_reauth() -> TestResult {
     assert!(matches!(erase_with(&pool, &cap, None, NADIA).await?, Err(ErasureError::Reauth)));
     reauthenticate_admin(&pool, NOW * 1_000_000).await?;
     let other = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ManageTeam);
-    let wrong = Some(ErasureReauth { session: &session, token: &other });
+    let wrong = Some(ErasureReauth { session: &session, token: &other, apart: &[] });
     assert!(matches!(erase_with(&pool, &cap, wrong, NADIA).await?, Err(ErasureError::Reauth)));
     let token = erase_token();
-    let good = || Some(ErasureReauth { session: &session, token: &token });
+    let good = || Some(ErasureReauth { session: &session, token: &token, apart: &[] });
     assert_eq!(erase_with(&pool, &cap, good(), NADIA).await??, ALONE);
     assert!(matches!(erase_with(&pool, &cap, good(), KARIM).await?, Err(ErasureError::Reauth)), "déjà servie");
     let erased: Vec<String> =
@@ -728,6 +728,122 @@ async fn ac_p2_t8b_erasure_refused_with_linked_verified_contact() -> TestResult 
     let erased: i64 =
         sqlx::query_scalar("SELECT count(*) FROM contacts WHERE erased_at IS NOT NULL").fetch_one(&pool).await?;
     assert_eq!(erased, 0);
+    Ok(())
+}
+
+/// L'écran (P2-T8b2) dit qui et combien, sans rien changer ; une fiche liée montrée à l'agent n'empêche plus d'effacer :
+/// elle reste entière, et le nombre de fiches laissées est à l'audit. Une fiche liée pas encore vue fait refuser.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_spares_the_linked_contacts_shown() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations WHERE id = $1::uuid")
+        .bind(NADIA_CONV)
+        .fetch_one(&pool)
+        .await?;
+    let number = ConversationNumber::new(u64::try_from(number)?)?;
+    let preview = async || -> TestResult<Preview> {
+        let mut conn = pool.acquire().await?;
+        sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+        let seen = erasure::preview(&mut conn, &admin_cap()?, number).await?;
+        sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+        Ok(seen.ok_or("demande inconnue")?)
+    };
+    let alone = Preview {
+        contact: ContactId::parse(NADIA)?,
+        erased: false,
+        name: Some("nadia-nom".into()),
+        addresses: vec![("nadia-perso@example.net".into(), false), ("nadia-pro@example.org".into(), false)],
+        conversations: 1,
+        messages: 4,
+        by_others: 0,
+        elsewhere: 1,
+        files: 3,
+        following: 0,
+        apart: Vec::new(),
+    };
+    assert_eq!(preview().await?, alone);
+    sqlx::raw_sql(
+        "INSERT INTO contacts (id, unverified_email) VALUES ('0190a8f0-0000-7000-8000-0000000000c5', 'nadia-pro@example.org'),
+           ('0190a8f0-0000-7000-8000-0000000000c6', 'nadia-pro@example.org');
+         INSERT INTO contact_emails (email, contact_id) VALUES ('v@example.org', '0190a8f0-0000-7000-8000-0000000000c5')",
+    )
+    .execute(&pool)
+    .await?;
+    let other = ContactId::parse("0190a8f0-0000-7000-8000-0000000000c5")?;
+    let seen = preview().await?;
+    assert_eq!(seen, Preview { following: 1, apart: vec![(other, None)], ..alone });
+
+    let (session, token) = (admin_session(), erase_token());
+    let shadow = ContactId::parse("0190a8f0-0000-7000-8000-0000000000c6")?;
+    for (apart, expected) in [
+        (vec![ContactId::parse(KARIM)?], None),
+        (vec![other, shadow], None),
+        (vec![other], Some(Links { following: 1, kept: 1 })),
+    ] {
+        reauthenticate_admin(&pool, NOW * 1_000_000).await?;
+        let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &apart });
+        let done = erase_with(&pool, &admin_cap()?, reauth, NADIA).await?;
+        assert_eq!(done.ok(), expected.map(Erased::Now));
+    }
+    let left = texts(&pool, "SELECT right(id::text, 2) FROM contacts WHERE erased_at IS NULL ORDER BY id").await?;
+    assert_eq!(left, ["c2", "c5", "c6"], "c6 suit, par la tâche `effacement`");
+    let after = preview().await?;
+    assert_eq!((after.erased, after.name, after.addresses.len(), after.files), (true, None, 0, 0));
+    Ok(())
+}
+
+/// L'écran montre d'où vient l'adresse : celle d'un email dont DMARC échoue n'est qu'annoncée, et la fiche qui la possède
+/// est montrée, puis reste. Une adresse n'est prouvée que si tous ses emails le sont, ou si elle est vérifiée.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_preview_tells_announced_from_proven() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let spoofed = forged(&pool, 0x11, "Karim-Perso@example.net").await?;
+    let preview = async |contact: &str| -> TestResult<Preview> {
+        let mut conn = pool.acquire().await?;
+        let number: i64 = sqlx::query_scalar("SELECT number FROM conversations WHERE contact_id = $1::uuid")
+            .bind(contact)
+            .fetch_one(&mut *conn)
+            .await?;
+        let number = ConversationNumber::new(u64::try_from(number)?)?;
+        Ok(erasure::preview(&mut conn, &admin_cap()?, number).await?.ok_or("demande inconnue")?)
+    };
+    let seen = preview(&spoofed).await?;
+    assert_eq!(seen.addresses, [("Karim-Perso@example.net".to_owned(), false)]);
+    let karim: i64 = sqlx::query_scalar("SELECT number FROM conversations WHERE contact_id = $1::uuid")
+        .bind(KARIM)
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(seen.apart, [(ContactId::parse(KARIM)?, Some(karim))]);
+    assert_eq!(preview(KARIM).await?.by_others, 1, "nadia a écrit chez karim");
+
+    let address = "karim-perso@example.net".to_owned();
+    let pass = r#"{"dmarc": "pass", "dmarc_from": "example.net"}"#;
+    for (auth, suspicion, status, proven) in [
+        (pass, "{}", "unverified", true),
+        (r#"{"dmarc": "none", "dmarc_from": "example.net"}"#, "{}", "unverified", false),
+        (r#"{"dmarc": "pass", "dmarc_from": "example.org"}"#, "{}", "unverified", false),
+        (pass, "{ambiguous_from}", "unverified", false),
+        ("{}", "{}", "verified", true),
+    ] {
+        sqlx::query(
+            "WITH e AS (UPDATE contact_emails SET status = $3::text::email_status WHERE email = 'karim-perso@example.net')
+             UPDATE email_meta SET auth_results = $1::jsonb, suspicion = $2::text[]
+              WHERE message_id_pk = '0190a8f0-0000-7000-8000-0000000002e4'",
+        )
+        .bind(auth)
+        .bind(suspicion.trim_matches(['{', '}']).split(',').filter(|s| !s.is_empty()).collect::<Vec<_>>())
+        .bind(status)
+        .execute(&pool)
+        .await?;
+        assert_eq!(preview(KARIM).await?.addresses, [(address.clone(), proven)], "{auth} {suspicion} {status}");
+    }
+    sqlx::query("UPDATE contact_emails SET status = 'unverified'").execute(&pool).await?;
+    sqlx::query("UPDATE email_meta SET auth_results = $1::jsonb, suspicion = '{}'").bind(pass).execute(&pool).await?;
+    let conversation = "0190a8f0-0000-7000-8000-0000000000d2";
+    announced(&pool, 0x12, "0190a8f0-0000-7000-8000-0000000ee012", conversation, KARIM, &address).await?;
+    assert_eq!(preview(KARIM).await?.addresses, [(address, false)], "un seul email sans preuve suffit au doute");
     Ok(())
 }
 
@@ -925,7 +1041,7 @@ async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
     sqlx::query(hold).execute(&mut *held).await?;
     let mut conn = pool.acquire().await?;
     sqlx::query("SET lock_timeout = '50ms'").execute(&mut *conn).await?;
-    let reauth = Some(ErasureReauth { session: &session, token: &token });
+    let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[] });
     let busy = erasure::erase(&mut conn, &admin_cap()?, reauth, ContactId::parse(NADIA)?, at()?).await;
     assert!(matches!(busy, Err(ErasureError::Busy)), "{busy:?}");
     held.rollback().await?;
@@ -939,7 +1055,7 @@ async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
         .await?;
     let cap = admin_cap()?;
     let waiting = async {
-        let reauth = Some(ErasureReauth { session: &session, token: &token });
+        let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[] });
         erasure::erase(&mut conn, &cap, reauth, ContactId::parse(NADIA)?, at()?).await.map_err(Into::into)
     };
     let release = async {

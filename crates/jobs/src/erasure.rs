@@ -223,7 +223,7 @@ impl ErasureList {
 }
 
 /// Ce qu'un passage a fait : lignes copiées dans la liste, contacts effacés de nouveau et empreintes remises en base, fiches
-/// liées effacées à la suite, contacts refusés pour l'instant (réponse en file, email en cours, autre fiche liée, conflit de verrou) ou
+/// liées effacées à la suite, contacts refusés pour l'instant (réponse en file, email en cours, conflit de verrou) ou
 /// en échec durable, contenus vérifiés ; et ce qui demande quelqu'un : lignes de la liste ignorées, entrées refusées par
 /// une liste pleine, messages en service venus d'un brut effacé.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -334,7 +334,7 @@ async fn replay(
                 done.replayed += 1;
             }
             // Sauté : les suivants passent (pas de famine), repris au passage suivant.
-            Err(ErasureError::Busy | ErasureError::Linked(_)) => done.busy += 1,
+            Err(ErasureError::Busy) => done.busy += 1,
             // Échec durable (base, audit) : ce contact est sauté avec une alerte, les suivants et le nettoyage passent.
             Err(error) => {
                 done.failed += 1;
@@ -412,7 +412,7 @@ pub async fn run<B, C, P>(
                     tracing::error!(
                         passes = busy_passes,
                         contacts = done.busy,
-                        "effacement à rejouer bloqué : réponse en file, email en cours, autre fiche liée ou conflit de verrou"
+                        "effacement à rejouer bloqué : réponse en file, email en cours ou conflit de verrou"
                     );
                 }
                 let items = pass_log::count(done.items());

@@ -733,7 +733,7 @@ async fn ac_p3_t1c_erasure_ends_form_ack_and_revokes_token() -> TestResult {
     let session = SessionHash::of_token(&ADMIN_SESSION);
     let reauth = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson);
     let erase = domain::authz::can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
-    let reauth = Some(ErasureReauth { session: &session, token: &reauth });
+    let reauth = Some(ErasureReauth { session: &session, token: &reauth, apart: &[] });
     let mut conn = pool.acquire().await?;
     let role: String = sqlx::query_scalar("SELECT current_user::text").fetch_one(&mut *conn).await?;
     assert_eq!(role, "app_rw", "l'effacement tourne avec les droits de l'application");
