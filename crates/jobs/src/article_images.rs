@@ -31,9 +31,13 @@ pub async fn copy_batch(
         }
         match copy_one(pool, dir, *image, now, deadline).await {
             Ok(()) => handled += 1,
-            // Verrou, délai ou refus de la base : cette image attend sans essai compté, les suivantes sont tentées.
+            Err(RenderJobError::Store(error)) if error.is_contention() => {
+                tracing::warn!(%error, "copie d'une image du centre d'aide gênée par un verrou ou un délai, nouvel essai au prochain passage");
+            }
             Err(RenderJobError::Store(error)) if !error.is_outage() => {
+                // Refus de la base : compté, pour qu'une image qui échoue toujours ne bloque pas la file.
                 tracing::warn!(%error, "copie d'une image du centre d'aide non gardée, nouvel essai au prochain passage");
+                store_images::note_attempt(pool, *image, now).await?;
             }
             Err(error) => return Err(error),
         }

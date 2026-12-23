@@ -103,7 +103,11 @@ where
             let count = purge_batch(pool, blobs, now).await?;
             let files = purge_reply_files(pool, blobs, now).await?;
             // Images du centre d'aide que rien ne cite (P4-T1e) : un lot par passage, sans fichier sur le disque.
-            let images = article_images::purge_unused(pool, now).await?;
+            // Un échec se dit à part : il ne cache ni le compte des pièces purgées, ni un lot plein à poursuivre.
+            let images = article_images::purge_unused(pool, now).await.unwrap_or_else(|error| {
+                tracing::warn!(%error, "purge des images du centre d'aide interrompue, nouvel essai au prochain passage");
+                0
+            });
             Ok::<_, PurgeError>((count, pass_log::count(files).saturating_add(images)))
         })
         .await;

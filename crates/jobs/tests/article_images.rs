@@ -163,23 +163,68 @@ async fn ac_p4_t1e_batch_bounded_and_stops_on_request() -> R {
     Ok(())
 }
 
-/// La base refuse de garder une copie : l'image attend, sans essai compté, et la suivante est copiée.
-#[tokio::test]
-async fn ac_p4_t1e_refused_write_does_not_block_the_next() -> R {
-    let (pool, _db) = testkit::db::fresh().await?;
-    images(&pool, 2).await?;
-    sqlx::query("ALTER TABLE article_images ADD CHECK (width <> 3)").execute(&pool).await?;
-    let dir = dir("refused-write")?;
-    let service = service(&dir, 2, |content| {
+/// Un déclencheur refuse avec ce code SQLSTATE la copie large de 3 pixels, celle de la première image ; le service répond
+/// à `requests` requêtes.
+async fn refusing(pool: &PgPool, name: &str, code: &str, requests: usize) -> R<(PathBuf, std::thread::JoinHandle<()>)> {
+    images(pool, 2).await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_copy() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'refus' USING ERRCODE = (SELECT display_name FROM agents); END $$;
+         CREATE TRIGGER refuse_copy BEFORE UPDATE ON article_images FOR EACH ROW WHEN (NEW.width = 3)
+         EXECUTE FUNCTION refuse_copy()",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("UPDATE agents SET display_name = $1").bind(code).execute(pool).await?;
+    let dir = dir(name)?;
+    let service = service(&dir, requests, |content| {
         let mut png = PNG.to_vec();
-        if content == b"2" {
-            png[19] = 4;
+        if let (b"2", Some(width)) = (content, png.get_mut(19)) {
+            *width = 4;
         }
         Some(("png", png))
     });
+    Ok((dir, service))
+}
+
+/// Même tri des erreurs que les pièces jointes. La base refuse toujours cette copie : l'essai est compté, la suivante
+/// est copiée ; au deuxième passage, une image neuve passe devant ; au troisième, l'image est refusée.
+#[tokio::test]
+async fn ac_p4_t1e_refused_write_leaves_the_head_of_the_queue() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (dir, service) = refusing(&pool, "refused-write", "23514", 5).await?;
+    assert_eq!(copy_batch(&pool, &dir, now()?, WAIT, || false).await?, (1, false));
+    assert_eq!(states(&pool).await?, [state("pending", None, 1), state("ready", None, 0)]);
+    sqlx::query("INSERT INTO article_images (source, author_id, created_at) SELECT '2', id, now() FROM agents")
+        .execute(&pool)
+        .await?;
+    let queue = store::article_images::pending(&pool).await?;
+    let first: String = sqlx::query_scalar("SELECT min(id::text) FROM article_images").fetch_one(&pool).await?;
+    assert_eq!(queue.iter().map(|id| id.as_uuid().to_string() == first).collect::<Vec<_>>(), [false, true]);
+    for (attempt, left) in [(2, state("pending", None, 2)), (3, state("refused", Some("unreadable"), 3))] {
+        let later = now()?.checked_add(Duration::from_secs(attempt))?;
+        copy_batch(&pool, &dir, later, WAIT, || false).await?;
+        assert_eq!(states(&pool).await?, [left, state("ready", None, 0), state("ready", None, 0)]);
+    }
+    service.join().map_err(|_| "service")?;
+    Ok(())
+}
+
+/// Un verrou ne compte aucun essai et n'arrête pas le lot ; une panne de la base l'arrête.
+#[tokio::test]
+async fn ac_p4_t1e_lock_or_outage_counts_no_attempt() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (dir, service) = refusing(&pool, "lock", "55P03", 2).await?;
     assert_eq!(copy_batch(&pool, &dir, now()?, WAIT, || false).await?, (1, false));
     service.join().map_err(|_| "service")?;
     assert_eq!(states(&pool).await?, [state("pending", None, 0), state("ready", None, 0)]);
+
+    let (pool, _other) = testkit::db::fresh().await?;
+    let (dir, service) = refusing(&pool, "disk-full", "53100", 1).await?;
+    let full = copy_batch(&pool, &dir, now()?, WAIT, || false).await;
+    assert!(matches!(&full, Err(RenderJobError::Store(error)) if error.is_outage()), "{full:?}");
+    service.join().map_err(|_| "service")?;
+    assert_eq!(states(&pool).await?, [state("pending", None, 0), state("pending", None, 0)]);
     Ok(())
 }
 
