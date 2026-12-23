@@ -6,15 +6,17 @@
 -- Les bornes ci-dessous sont celles de `domain::limits`, moins un jour (écart d'horloge entre `app` et la base).
 
 -- 1. L'application peut marquer un brut purgé pour `retention`, seulement si l'email est traité (message, doublon,
---    sonde du canari) et reçu depuis 44 jours. `received_at` est posé par la base et ne s'écrit pas : une application
---    compromise ne peut pas vieillir un email. La raison `erasure` garde sa propre garde (0091).
+--    sonde du canari), sorti de la file `inbound_queue` (0093) et reçu depuis 44 jours. `received_at` est posé par la
+--    base et ne s'écrit pas : une application compromise ne peut pas vieillir un email. La raison `erasure` garde sa
+--    propre garde (0091).
 CREATE FUNCTION public.retention_purge_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF current_user <> 'migrator'
      AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND rolsuper)
      AND NOT EXISTS (SELECT 1 FROM public.inbound_emails i JOIN public.inbound_outcomes o ON o.inbound_id = i.id
                       WHERE i.id = NEW.inbound_id AND o.outcome IN ('ingested', 'duplicate', 'canary')
-                        AND i.received_at < now() - interval '1056 hours') THEN
+                        AND i.received_at < now() - interval '1056 hours'
+                        AND NOT EXISTS (SELECT 1 FROM public.inbound_queue q WHERE q.inbound_id = i.id)) THEN
     RAISE EXCEPTION 'brut trop récent ou pas traité : gardé' USING ERRCODE = 'insufficient_privilege';
   END IF;
   RETURN NEW;
@@ -24,7 +26,9 @@ REVOKE ALL ON FUNCTION public.retention_purge_guard() FROM PUBLIC;
 DROP TRIGGER inbound_purges_erasure ON public.inbound_purges;
 CREATE TRIGGER inbound_purges_erasure BEFORE INSERT ON public.inbound_purges
   FOR EACH ROW WHEN (NEW.reason IS DISTINCT FROM 'retention') EXECUTE FUNCTION public.erasure_guard();
-CREATE TRIGGER inbound_purges_retention BEFORE INSERT ON public.inbound_purges
+-- Après l'insertion, et le nom compte (ordre alphabétique) : après la clé étrangère (`RI_…`), qui attend un rejeu en cours
+-- (0093, OPERATIONS §3) avant que la garde relise l'issue et la file ; avant `inbound_purges_queue`, qui vide la file.
+CREATE TRIGGER inbound_purges_kept AFTER INSERT ON public.inbound_purges
   FOR EACH ROW WHEN (NEW.reason = 'retention') EXECUTE FUNCTION public.retention_purge_guard();
 
 -- Le brut sert-il encore : email reçu pas purgé, ou message dont l'email n'est pas au registre. Lu par la purge des
@@ -63,10 +67,10 @@ REVOKE ALL ON FUNCTION public.reply_file_purge_guard() FROM PUBLIC;
 CREATE TRIGGER reply_files_purge BEFORE UPDATE OF purged_at ON public.reply_files
   FOR EACH ROW EXECUTE FUNCTION public.reply_file_purge_guard();
 
--- 3. Un brut purgé pour rétention, puis son contact effacé : l'empreinte entre dans `erased_raws` (0092), donc dans la
+-- 3. Un brut purgé pour rétention, puis son contact effacé : l'empreinte entre dans `erased_raws` (0094), donc dans la
 --    liste hors base, comme celle d'un brut purgé par l'effacement. `erase_contact` (0091) est redéfinie pour cela
 --    seulement (étape « traces email ») ; le reste, le propriétaire et les droits sont inchangés. La garde
---    `erased_raw_guard` (0092) vaut toujours : l'application n'inscrit pas l'empreinte d'un contact en service.
+--    `erased_raw_guard` (0094) vaut toujours : l'application n'inscrit pas l'empreinte d'un contact en service.
 CREATE OR REPLACE FUNCTION public.erase_contact(p_contact uuid, p_at timestamptz) RETURNS boolean
   LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE

@@ -28,6 +28,7 @@ async fn ac_p2_t19_pass_line_has_fixed_fields_only() {
         (Task::Reconcile, "rapprochement"),
         (Task::Erasure, "effacement"),
         (Task::Retention, "retention"),
+        (Task::QueueCheck, "controle_file"),
     ];
     for (task, name) in names {
         pass_log::watch(task, async {}).await.0.done(3);

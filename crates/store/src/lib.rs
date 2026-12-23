@@ -13,6 +13,7 @@ pub mod bot_review;
 pub mod bot_rollback;
 pub mod bounce;
 pub mod canary;
+pub mod contact_export;
 pub mod conversation;
 pub mod drafts;
 pub mod erasure;

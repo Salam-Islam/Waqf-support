@@ -6,6 +6,7 @@
 
 use std::future::Future;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use domain::ids::MailboxId;
@@ -34,6 +35,30 @@ pub enum IngestError {
 impl From<sqlx::Error> for IngestError {
     fn from(error: sqlx::Error) -> Self {
         Self::Store(InboundError::from(error))
+    }
+}
+
+/// Nom rendu par la sonde interne `/tasksz` quand le dossier des indésirables d'une boîte est introuvable (EMAIL §2).
+pub const JUNK_MISSING: &str = "indesirables_introuvables";
+
+/// Les boîtes dont le dossier des indésirables manque, publiées par leur relève, en mémoire seulement.
+#[derive(Debug, Default)]
+pub struct Verdict(Mutex<Vec<MailboxId>>);
+
+impl Verdict {
+    pub fn set(&self, mailbox: MailboxId, missing: bool) {
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        known.retain(|other| *other != mailbox);
+        known.extend(missing.then_some(mailbox));
+    }
+
+    /// Une relance relit les boîtes activées : celle qui ne l'est plus ne doit pas garder l'alerte levée.
+    fn clear(&self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
+    pub fn raised(&self) -> bool {
+        !self.0.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
     }
 }
 
@@ -140,14 +165,15 @@ fn news(stuck: &mut Vec<Stuck>, folder: MailFolder, error: Option<SourceError>, 
 }
 
 /// Un cycle : chaque dossier relevé jusqu'à un lot vide (au plus `INGEST_MAX_BATCHES_PER_CYCLE` lots), puis attente
-/// du nouveau dans la réception. Un email que le serveur ne rend pas n'arrête que son dossier : l'autre est relevé, et
-/// ce dossier est réessayé au cycle suivant. `stuck` garde les dossiers arrêtés : une ligne au journal quand cela
+/// du nouveau dans la réception. Un email que le serveur ne rend pas n'arrête que son dossier, un dossier
+/// des indésirables introuvable aussi : l'autre est relevé, et ce dossier est réessayé au cycle suivant. `stuck` garde les dossiers arrêtés : une ligne au journal quand cela
 /// change, puis une fois par jour, pas à chaque cycle.
 async fn cycle<S, B>(
     source: &mut S,
     blobs: &B,
     pool: &PgPool,
     mailbox: &MailboxConfig,
+    missing: &Verdict,
     stuck: &mut Vec<Stuck>,
 ) -> Result<(), IngestError>
 where
@@ -165,12 +191,23 @@ where
                     now = Some(error);
                     break;
                 }
+                // Renommé, ou refusé un instant (tout refus du serveur a ce nom) : la réception garde son attente IDLE.
+                Err(IngestError::Source(error @ SourceError::FolderMissing)) if folder == MailFolder::Junk => {
+                    now = Some(error);
+                    break;
+                }
                 Err(error) => return Err(error),
             }
+        }
+        if folder == MailFolder::Junk {
+            missing.set(mailbox.id, now == Some(SourceError::FolderMissing));
         }
         match news(stuck, folder, now, Instant::now()) {
             Some(error @ SourceError::Blocked) => {
                 tracing::error!(%error, mailbox = %mailbox.id, ?folder, "relève bloquée : à lire dans la messagerie, et prévenir l'hébergeur");
+            }
+            Some(error @ SourceError::FolderMissing) => {
+                tracing::error!(%error, mailbox = %mailbox.id, ?folder, "dossier non relevé : vérifier son nom chez l'hébergeur");
             }
             Some(error) => tracing::warn!(%error, mailbox = %mailbox.id, ?folder, "relève en attente d'un email"),
             None => {}
@@ -181,9 +218,16 @@ where
 
 /// Relève une boîte jusqu'à l'arrêt, seulement en tenant son verrou de relève (une autre instance qui le tient relève
 /// à sa place). Toujours au moins `INGEST_MIN_POLL_INTERVAL` entre deux cycles, même si la source rend la main tout de
-/// suite ; en panne, attente croissante bornée. Les erreurs sont journalisées sans donnée.
-pub async fn run<S, B, P>(source: &mut S, blobs: &B, pool: &PgPool, mailbox: &MailboxConfig, pause: &mut P)
-where
+/// suite ; en panne, attente croissante bornée. Les erreurs sont journalisées sans donnée. `missing` : le témoin du
+/// dossier des indésirables, tenu tant que cette boîte est relevée d'ici.
+pub async fn run<S, B, P>(
+    source: &mut S,
+    blobs: &B,
+    pool: &PgPool,
+    mailbox: &MailboxConfig,
+    missing: &Verdict,
+    pause: &mut P,
+) where
     S: InboundMailSource,
     B: BlobStore + Clone + Send + 'static,
     P: Pause,
@@ -206,8 +250,11 @@ where
             });
         }
         let result = match lock {
-            Some(_) => cycle(source, blobs, pool, mailbox, &mut stuck).await,
-            None => Ok(()),
+            Some(_) => cycle(source, blobs, pool, mailbox, missing, &mut stuck).await,
+            None => {
+                missing.set(mailbox.id, false);
+                Ok(())
+            }
         };
         if let Err(error) = &result {
             tracing::warn!(%error, mailbox = %mailbox.id, "relève en échec");
@@ -225,8 +272,8 @@ where
 
 /// Relève toutes les boîtes activées jusqu'à l'arrêt (P1-T1d), une tâche par boîte. Base injoignable : nouvel essai
 /// après une attente bornée. Chaque secret est revérifié juste avant le lancement : un secret refusé est journalisé par
-/// son seul nom et sa boîte n'est pas relevée, jusqu'au redémarrage d'`app` (ou jusqu'à la relance suivante si aucune
-/// boîte n'a pu être relevée : `Exit::Failed`). Boîtes incohérentes, trop nombreuses ou
+/// son seul nom et sa boîte est réessayée toutes les `INGEST_MAX_BACKOFF`, sans gêner les autres (si aucune boîte n'a pu
+/// être relevée : `Exit::Failed`, la surveillance relance tout). Boîtes incohérentes, trop nombreuses ou
 /// en XOAUTH2, ou dossier des blobs absent : aucune relève, une erreur au journal, et `Exit::Failed` (la surveillance
 /// réessaiera). Aucune boîte activée : `Exit::Disabled`.
 pub async fn ingest_all<S, B, P>(
@@ -234,6 +281,7 @@ pub async fn ingest_all<S, B, P>(
     blobs: Option<B>,
     credentials: Option<&Path>,
     connect: impl Fn(&MailboxConfig, SecretRef) -> Result<S, SourceError>,
+    missing: &Arc<Verdict>,
     mut pause: P,
 ) -> Exit
 where
@@ -241,6 +289,7 @@ where
     B: BlobStore + Clone + Send + Sync + 'static,
     P: Pause + Clone + Send + 'static,
 {
+    missing.clear();
     let mut backoff = Backoff { next_failure: limits::INGEST_MIN_POLL_INTERVAL };
     let list = loop {
         match mailboxes::enabled(pool).await {
@@ -264,35 +313,60 @@ where
         tracing::error!("blob_dir absent ou refusé : aucune relève");
         return Exit::Failed;
     };
+    let open = |mailbox: &MailboxConfig| {
+        let dir = credentials.ok_or(SourceError::SecretUnavailable)?;
+        let secret = SecretRef::check(mailbox.secret_ref.clone(), dir).map_err(|_| SourceError::SecretUnavailable)?;
+        connect(mailbox, secret)
+    };
     let mut tasks = JoinSet::new();
-    for mailbox in list {
-        let secret = credentials.ok_or(SourceError::SecretUnavailable).and_then(|dir| {
-            SecretRef::check(mailbox.secret_ref.clone(), dir).map_err(|_| SourceError::SecretUnavailable)
-        });
-        let Ok(mut source) = secret.and_then(|secret| connect(&mailbox, secret)) else {
-            let name = mailbox.secret_ref.as_str();
-            tracing::error!(mailbox = %mailbox.id, secret = name, "secret ou source refusés : boîte non relevée");
-            continue;
-        };
-        if mailbox.authserv_id.is_none() {
-            tracing::warn!(mailbox = %mailbox.id, "authserv_id absent : authentification des emails inconnue");
+    // Boîtes pas encore relevées : toutes, puis celles au secret refusé, réessayées à intervalle fixe.
+    let (mut waiting, mut retrying) = (list, false);
+    loop {
+        let mut refused = Vec::new();
+        for mailbox in waiting {
+            let Ok(mut source) = open(&mailbox) else {
+                if !retrying {
+                    let name = mailbox.secret_ref.as_str();
+                    tracing::error!(mailbox = %mailbox.id, secret = name, "secret ou source refusés : boîte non relevée, réessayée");
+                }
+                refused.push(mailbox);
+                continue;
+            };
+            if retrying {
+                tracing::info!(mailbox = %mailbox.id, "secret corrigé : boîte relevée");
+            }
+            if mailbox.authserv_id.is_none() {
+                tracing::warn!(mailbox = %mailbox.id, "authserv_id absent : authentification des emails inconnue");
+            }
+            let (blobs, pool, missing, mut pause) = (blobs.clone(), pool.clone(), Arc::clone(missing), pause.clone());
+            tasks.spawn(async move { run(&mut source, &blobs, &pool, &mailbox, &missing, &mut pause).await });
         }
-        let (blobs, pool, mut pause) = (blobs.clone(), pool.clone(), pause.clone());
-        tasks.spawn(async move { run(&mut source, &blobs, &pool, &mailbox, &mut pause).await });
-    }
-    if tasks.is_empty() {
-        // Toutes les boîtes ont été refusées (déjà journalisé) : ce n'est pas un arrêt, la surveillance réessaiera.
-        return Exit::Failed;
-    }
-    // Une relève ne rend la main qu'à l'arrêt. Si l'une meurt (panique), on rend `Failed` : en quittant, le `JoinSet`
-    // interrompt les autres, et la surveillance relance la relève de toutes les boîtes.
-    while let Some(ended) = tasks.join_next().await {
-        if ended.is_err() {
-            tracing::error!("relève d'une boîte interrompue (panique)");
+        if tasks.is_empty() {
+            // Toutes les boîtes ont été refusées (déjà journalisé) : ce n'est pas un arrêt, la surveillance réessaiera.
             return Exit::Failed;
         }
+        (waiting, retrying) = (refused, true);
+        // Une relève ne rend la main qu'à l'arrêt : les autres finissent alors leur cycle. Si l'une meurt (panique), on rend
+        // `Failed` : en quittant, le `JoinSet` interrompt les autres, et la surveillance relance la relève de toutes les boîtes.
+        loop {
+            tokio::select! {
+                ended = tasks.join_next() => match ended {
+                    Some(Ok(())) => waiting.clear(),
+                    Some(Err(_)) => {
+                        tracing::error!("relève d'une boîte interrompue (panique)");
+                        return Exit::Failed;
+                    }
+                    None => return Exit::Stopped,
+                },
+                again = pause.pause(limits::INGEST_MAX_BACKOFF), if !waiting.is_empty() => {
+                    if again {
+                        break;
+                    }
+                    waiting.clear();
+                }
+            }
+        }
     }
-    Exit::Stopped
 }
 
 #[cfg(test)]

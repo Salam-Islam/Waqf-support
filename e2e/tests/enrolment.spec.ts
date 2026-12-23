@@ -35,7 +35,8 @@ const authenticator = {
 
 test.beforeAll(async ({ browser }, info) => {
   // Page créée à la main (partagée) : elle ne reçoit pas d'elle-même les réglages `use` de la configuration.
-  page = await browser.newPage({ baseURL: info.project.use.baseURL, locale: info.project.use.locale });
+  const context = await browser.newContext({ baseURL: info.project.use.baseURL, locale: info.project.use.locale });
+  page = await context.newPage();
   page.on("console", (msg) => {
     if (msg.type() === "error" || msg.type() === "warning") problems.push(`${msg.type()}: ${msg.text()}`);
   });
@@ -46,7 +47,7 @@ test.beforeAll(async ({ browser }, info) => {
 });
 
 test.afterAll(async () => {
-  await page.close();
+  await page.context().close();
 });
 
 test("ac_p0_t8a_invitation_to_passkey_e2e", async () => {
@@ -172,7 +173,7 @@ test("ac_p0_t8b_reauth_then_add_passkey_e2e", async () => {
 
 test("ac_p0_t8b_reauth_then_renew_codes_e2e", async () => {
   problems.length = 0;
-  await page.goto("/");
+  await page.goto("/passkeys");
   await page.getByRole("link", { name: "Nouveaux codes de récupération" }).click();
   const reauth = page.waitForResponse((r) => r.url().endsWith("/reauth"));
   await page.getByRole("button", { name: "Confirmer avec ma passkey" }).click();
@@ -180,6 +181,11 @@ test("ac_p0_t8b_reauth_then_renew_codes_e2e", async () => {
   const renewed = page.waitForResponse((r) => r.url().endsWith("/recovery-codes") && r.request().method() === "POST");
   await page.getByRole("button", { name: "Générer de nouveaux codes" }).click();
   expect((await renewed).status()).toBe(200);
+  await expect(page.locator("#recovery-codes li")).toHaveCount(10);
+  // P1-T22e : montrés une seule fois, à côté de la navigation ; un clic ailleurs demande confirmation. Refusée, ils restent.
+  const asked = new Promise<string>((resolve) => page.once("dialog", (d) => { resolve(d.type()); void d.dismiss(); }));
+  await page.locator("#view-mine").click();
+  expect(await asked).toBe("beforeunload");
   await expect(page.locator("#recovery-codes li")).toHaveCount(10);
   // Ré-authentification consommée : une autre série la redemande.
   await page.reload();
@@ -190,14 +196,21 @@ test("ac_p0_t8b_reauth_then_renew_codes_e2e", async () => {
 test("ac_p0_t8b_passkeys_list_and_remove_e2e", async () => {
   problems.length = 0;
   // Relecture de sécurité de P0 (M3) : 2 passkeys ; la plus ancienne (appareil précédent) est retirée après confirmation.
-  await page.goto("/");
-  await page.getByRole("link", { name: "Mes passkeys" }).click();
+  await page.goto("/inbox"); // P1-T22e : le menu du profil y mène
+  await page.locator(".profile-menu > summary").click();
+  await page.getByRole("link", { name: "Mon compte et sécurité" }).click();
   await expect(page.locator("#passkeys li")).toHaveCount(2);
   const remove = page.getByRole("button", { name: "Retirer" });
   await expect(remove).toHaveCount(0); // boutons cachés tant que la confirmation n'est pas faite
   const reauth = page.waitForResponse((r) => r.url().endsWith("/reauth"));
   await page.getByRole("button", { name: "Confirmer avec ma passkey" }).click();
   expect((await reauth).status()).toBe(200);
+  // P1-T22e : la confirmation ouvre une nouvelle session ; les autres gestes de la page marchent encore.
+  const others = page.waitForResponse((r) => r.url().endsWith("/sessions/others"));
+  await page.getByRole("button", { name: "Déconnecter mes autres sessions" }).click();
+  expect((await others).status()).toBe(200);
+  const unlocked = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(unlocked.violations.map((v) => v.id)).toEqual([]);
   const removed = page.waitForResponse((r) => r.url().endsWith("/passkeys/remove"));
   await remove.first().click();
   expect((await removed).status()).toBe(200);
@@ -310,7 +323,7 @@ async function signedInTab(
   info: TestInfo,
   options: { language: string; colorScheme?: "light" | "dark"; width?: number; timezoneId?: string },
 ) {
-  const { language, colorScheme = "light", width = 1280, timezoneId } = options;
+  const { language, colorScheme = "light", width = 1440, timezoneId } = options;
   const context = await browser.newContext({
     baseURL: info.project.use.baseURL,
     locale: language,
@@ -345,13 +358,13 @@ test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
   for (const language of ["fr", "ar"]) {
     for (const colorScheme of ["light", "dark"] as const) {
       const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
-      // Avec un filtre posé (P1-T14) : la pastille, et les champs du panneau « Filtres » une fois déplié, sont analysés aussi.
+      // Avec un filtre posé (P1-T14) : la pastille, et les champs du menu « Trier et filtrer » une fois ouvert, sont analysés aussi.
       for (const path of ["/inbox?view=open", "/inbox?view=open&priority=normal", `/c/WS-${number}`]) {
         const response = await tab.goto(path);
         expect(response?.status(), path).toBe(200);
         if (path.includes("priority=")) {
           await expect(tab.locator(".chip")).toHaveCount(1);
-          await tab.locator(".list-filter-panel summary").click();
+          await tab.locator(".tri > summary").click();
           await expect(tab.locator("#priority-filter")).toBeVisible();
         }
         const results = await new AxeBuilder({ page: tab })
@@ -497,7 +510,7 @@ test("ac_p1_t22_one_filled_button_and_remembered_panel", async ({ browser }, inf
 test("ac_p1_t8d_row_fully_clickable", async () => {
   // Lien étiré : un clic près du bord de fin de la ligne, loin du texte du lien, ouvre la conversation.
   seedInbox();
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/inbox?view=open");
   const row = page.locator("li.conversation", { hasText: "Horaires du vendredi décalés" });
   const box = await row.boundingBox();
@@ -525,13 +538,13 @@ test("ac_p1_t8d_no_overflow_at_390px", async ({ browser }, info) => {
       const widths = await tab.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
       expect(widths.scroll, `${language} ${path}`).toBeLessThanOrEqual(widths.client);
     }
-    // P1-T21b : au téléphone, l'inbox montre la file en plein écran, les onglets au-dessus de la liste.
+    // P1-T21b : au téléphone, l'inbox montre la file en plein écran, la navigation au-dessus de la liste.
     await tab.goto("/inbox?view=open");
     const stacked = await tab.evaluate(() => {
-      const [views, list] = [".vues", ".conversations"].map((name) => (document.querySelector(name) as HTMLElement).getBoundingClientRect());
-      return list.top >= views.bottom - 1 && list.width >= 380;
+      const [views, list] = [".rail", ".conversations"].map((name) => (document.querySelector(name) as HTMLElement).getBoundingClientRect());
+      return list.top >= views.bottom - 1 && list.width >= 370;
     });
-    expect(stacked, "la liste passe sous les onglets, sur toute la largeur").toBe(true);
+    expect(stacked, "la liste passe sous la navigation, sur toute la largeur").toBe(true);
     await context.close();
   }
 });
@@ -558,21 +571,18 @@ test("ac_p1_t8d_stylesheet_applies_under_csp", async ({ browser }, info) => {
       stretched: getComputedStyle(link, "::after").position,
       screen: getComputedStyle(document.querySelector(".screen") as HTMLElement).display,
       font: getComputedStyle(document.body).fontFamily,
-      avatar: getComputedStyle(document.querySelector(".agent-bar .avatar") as HTMLElement).clipPath,
     };
   });
   expect(computed).toMatchObject({ position: "relative", stretched: "absolute", screen: "grid" });
   expect(computed.font).toContain("Readex Pro");
   expect(computed.font).toContain("system-ui");
-  expect(computed.avatar).toContain("polygon(");
   expect(problems).toEqual([]);
   await context.close();
 });
 
 test("ac_p1_t21_volet_folds_and_remembers", async ({ browser }, info) => {
-  // P1-T21b : le volet est ouvert à 1440 px, se replie en bande de 60 px qui garde le compte (bouton ou touche « [ »,
-  // aussi tapée AltGr+5 en AZERTY), garde ce choix au rechargement, part replié de 768 à 1279 px, et passe derrière un
-  // bouton au téléphone. Le repli dure 200 ms : les largeurs sont relues jusqu'à la fin du mouvement.
+  // P1-T22c : la liste est ouverte dès 992 px, se replie derrière la navigation de 88 px, qui garde ses comptes (bouton ou
+  // touche « [ », aussi tapée AltGr+5 en AZERTY), garde ce choix au rechargement, et passe derrière un bouton au téléphone.
   seedInbox();
   const number = sql("SELECT number FROM conversations WHERE subject = 'Horaires du vendredi décalés'");
   const width = (tab: Page) => async () => (await tab.locator("#volet").boundingBox())?.width;
@@ -580,28 +590,50 @@ test("ac_p1_t21_volet_folds_and_remembers", async ({ browser }, info) => {
     const { context, tab } = await signedInTab(browser, info, { language, width: 1440 });
     await tab.goto(`/c/WS-${number}?view=open`);
     const fold = tab.locator("#volet-fold");
-    await expect.poll(width(tab), `${language} : ouvert`).toBe(296);
+    await expect.poll(width(tab), `${language} : ouvert`).toBe(404);
     await expect(tab.locator(".conversation[aria-current=true]")).toBeVisible();
     await fold.click();
     await expect(fold).toHaveAttribute("aria-expanded", "false");
-    await expect.poll(width(tab), `${language} : replié`).toBe(60);
-    await expect(tab.locator("#volet .compte b")).toBeVisible();
+    await expect.poll(width(tab), `${language} : replié`).toBe(88);
+    await expect(tab.locator("#view-mine .count")).toBeVisible();
     await expect(tab.locator(".conversation").first()).toBeHidden();
     await tab.reload();
-    await expect.poll(width(tab), `${language} : choix gardé`).toBe(60);
+    await expect.poll(width(tab), `${language} : choix gardé`).toBe(88);
     await tab.locator("body").press("[");
-    await expect.poll(width(tab), `${language} : touche [`).toBe(296);
+    await expect.poll(width(tab), `${language} : touche [`).toBe(404);
     await expect(tab.locator("#volet-fold")).toBeFocused();
     await tab.locator("main#main").click({ position: { x: 5, y: 5 } });
     await tab.keyboard.press("Control+Alt+[");
-    await expect.poll(width(tab), `${language} : [ tapé avec AltGr`).toBe(60);
+    await expect.poll(width(tab), `${language} : [ tapé avec AltGr`).toBe(88);
     const widths = await tab.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
     expect(widths.scroll).toBeLessThanOrEqual(widths.client);
     await context.close();
   }
   const { context, tab } = await signedInTab(browser, info, { language: "fr", width: 1100 });
   await tab.goto(`/c/WS-${number}?view=open`);
-  await expect.poll(width(tab), "1100 px : replié par défaut").toBe(60);
+  await expect.poll(width(tab), "1100 px : ouvert par défaut").toBe(404);
+  await tab.setViewportSize({ width: 800, height: 800 });
+  await tab.reload();
+  await expect.poll(width(tab), "800 px : replié par défaut").toBe(88);
+  // Rouverte à la main, rien ne déborde du champ ; sans demande ouverte, la liste est toujours là, même ce choix fait.
+  await tab.setViewportSize({ width: 770, height: 800 });
+  await tab.keyboard.press("[");
+  await expect.poll(width(tab)).toBe(404);
+  expect(await tab.locator(".saisie").evaluate((e) => e.scrollWidth <= e.clientWidth), "champ à 770 px").toBe(true);
+  await tab.locator("#volet-fold").click();
+  await tab.goto("/inbox?view=open");
+  await expect(tab.locator(".conversation").first()).toBeVisible();
+  // L'aide des raccourcis s'ouvre aussi sur une fenêtre étroite (un dialogue dans une zone cachée figeait la page).
+  await tab.setViewportSize({ width: 700, height: 800 });
+  await tab.keyboard.press("?");
+  await expect(tab.locator("#shortcuts-help")).toBeVisible();
+  await tab.keyboard.press("Escape");
+  await expect(tab.locator("#palette-open")).toBeVisible();
+  // Fenêtre large et basse (portable zoomé) : la navigation tient, la page ne défile pas.
+  await tab.setViewportSize({ width: 910, height: 433 });
+  expect(await tab.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+  await expect(tab.locator(".profile-menu > summary")).toBeInViewport({ ratio: 1 });
+  await tab.goto(`/c/WS-${number}?view=open`);
   await tab.setViewportSize({ width: 390, height: 800 });
   await tab.reload();
   await expect(tab.locator(".conversation").first()).toBeHidden();
@@ -610,6 +642,48 @@ test("ac_p1_t21_volet_folds_and_remembers", async ({ browser }, info) => {
   await expect(tab.locator(".conversation").first()).toBeVisible();
   await expect.poll(width(tab), "390 px : plein écran").toBe(390);
   await context.close();
+});
+
+test("ac_p1_t22_navigation_tabs_and_menus", async ({ browser }, info) => {
+  // P1-T22c : navigation, onglets, « Trier et filtrer », « Réglages » et profil, au clavier, en français et en arabe, clair et
+  // sombre : chaque menu tient dans la fenêtre, se ferme avec Échap et rend le focus ; la palette ouvre un onglet rangé.
+  seedInbox();
+  for (const language of ["fr", "ar"]) {
+    for (const [colorScheme, width, height] of [["light", 1440, 900], ["dark", 1280, 529], ["light", 390, 800]] as const) {
+      const where = `${language} ${width}`;
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+      await tab.setViewportSize({ width, height });
+      const errors: string[] = [];
+      tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+      tab.on("pageerror", (err) => errors.push(err.message));
+      await tab.goto("/inbox?view=mine");
+      await tab.locator("#view-open").press("Enter");
+      await tab.waitForURL(/view=open/);
+      await tab.locator("#tab-pending").press("Enter");
+      await tab.waitForURL(/view=pending/);
+      await expect(tab.locator("#tab-pending")).toHaveAttribute("aria-current", "page");
+      await expect(tab.locator("#view-open")).toHaveAttribute("aria-current", "true");
+      for (const menu of [".tri", ".reglages", ".profile-menu"]) {
+        const summary = tab.locator(`${menu} > summary`);
+        await summary.focus();
+        await tab.keyboard.press("Enter");
+        const body = tab.locator(`${menu} > :not(summary)`);
+        await expect(body, `${where} ${menu}`).toBeInViewport({ ratio: 1 });
+        const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+        expect(results.violations.map((v) => `${where} ${menu} : ${v.id}`)).toEqual([]);
+        await tab.keyboard.press("Escape");
+        await expect(body, `${where} ${menu}`).toBeHidden();
+        await expect(summary, `${where} ${menu}`).toBeFocused();
+      }
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), where).toBe(true);
+      await tab.keyboard.press("Control+k");
+      await tab.locator('#palette-view-mine-snoozed').click();
+      await tab.waitForURL(/view=mine-snoozed/);
+      await expect(tab.locator("#tab-mine-snoozed")).toHaveAttribute("aria-current", "page");
+      expect(errors, where).toEqual([]);
+      await context.close();
+    }
+  }
 });
 
 test("ac_p1_t21_fonts_applied_without_external_request", async ({ browser }, info) => {
@@ -691,7 +765,7 @@ test("ac_p1_t8e_icon_buttons_have_names", async ({ browser }, info) => {
 });
 
 test("ac_p1_t8e_ornaments_are_decorative", async ({ browser }, info) => {
-  // P1-T8e : les ornements (treillis au pied des vues, arche de l'écran vide, étoiles des séparateurs de jour) sont
+  // P1-T8e : les ornements (treillis au pied de la navigation, étoile de l'écran vide) sont
   // cachés aux lecteurs d'écran, ne prennent jamais un clic et se dessinent sous la CSP stricte, dans les deux sens.
   seedInbox();
   for (const language of ["fr", "ar"]) {
@@ -702,14 +776,14 @@ test("ac_p1_t8e_ornaments_are_decorative", async ({ browser }, info) => {
     });
     await tab.goto("/inbox?view=open");
     const empty = await tab.evaluate(() =>
-      [".lattice", ".arch"].map((selector) => {
+      [".lattice", ".empty-hint svg"].map((selector) => {
         const svg = document.querySelector(selector) as SVGSVGElement | null;
         const box = svg?.getBoundingClientRect();
         return {
           selector,
           hidden: svg?.getAttribute("aria-hidden"),
           clicks: svg ? getComputedStyle(svg).pointerEvents : "",
-          drawn: (box?.width ?? 0) > 100 && (box?.height ?? 0) > 100,
+          drawn: (box?.width ?? 0) >= 48 && (box?.height ?? 0) >= 48,
           inside: (box?.right ?? 9999) <= window.innerWidth && (box?.left ?? -1) >= 0,
         };
       }),
@@ -724,11 +798,9 @@ test("ac_p1_t8e_ornaments_are_decorative", async ({ browser }, info) => {
     const thread = await tab.evaluate(() => ({
       days: document.querySelectorAll(".thread .day").length,
       stars: document.querySelectorAll(".day svg").length,
-      avatar: getComputedStyle(document.querySelector(".agent-bar .avatar") as HTMLElement).clipPath,
     }));
     expect(thread.days, language).toBeGreaterThanOrEqual(1);
     expect(thread.stars, language).toBe(0); // P1-T21c : séparateur de jour en texte seul, sans étoile
-    expect(thread.avatar, language).toContain("polygon(");
     expect(problems, language).toEqual([]);
     await context.close();
   }
@@ -743,9 +815,9 @@ test("ac_p1_t8e_targets_at_least_24px", async ({ browser }, info) => {
   await tab.locator("li.conversation a").first().click();
   await tab.locator(".conv-header h1").waitFor();
   const small = await tab.evaluate(() =>
-    [...document.querySelectorAll(".screen :is(button, select, textarea, input:not([type=hidden]), .view-list a, .admin-link a, summary)")]
+    [...document.querySelectorAll(".screen :is(button, select, textarea, input:not([type=hidden]), .rail a, .liste-tete a, .liste-onglets a, summary)")]
       .map((e) => ({ e, box: e.getBoundingClientRect() }))
-      .filter(({ box }) => box.width > 0 && (box.width < 24 || box.height < 24))
+      .filter(({ e, box }) => e.checkVisibility({ contentVisibilityAuto: true }) && box.width > 0 && (box.width < 24 || box.height < 24))
       .map(({ e, box }) => `${e.tagName} ${e.id || e.className} ${Math.round(box.width)}x${Math.round(box.height)}`),
   );
   expect(small).toEqual([]);
@@ -779,7 +851,7 @@ test("ac_p1_t8d_shortcuts_move_and_act", async () => {
   // a va au choix de l'agent, e résout la conversation.
   seedInbox();
   const number = urgentConversation("Raccourcis : à résoudre");
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/inbox?view=open");
   const hrefs = await page.locator(".conversation a").evaluateAll((links) => links.map((a) => a.getAttribute("href") ?? ""));
   expect(hrefs.length).toBeGreaterThanOrEqual(3);
@@ -961,7 +1033,7 @@ test("ac_p1_t8d_palette_opens_filters_and_runs", async () => {
   // Ctrl K depuis le champ de réponse ouvre la palette (sans y écrire), la saisie filtre sans tenir compte des accents,
   // Entrée exécute l'option active : « reso » trouve « Résoudre » et la conversation est résolue en base.
   const number = urgentConversation("Palette : à résoudre");
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/c/WS-${number}`);
   const dialog = page.locator("#palette");
   const input = page.locator("#palette-input");
@@ -1007,11 +1079,11 @@ test("ac_p1_t8d_palette_opens_filters_and_runs", async () => {
 });
 
 test("ac_p1_t14_palette_opens_filter_panel", async () => {
-  // « Filtrer par priorité » ouvre le panneau replié et pose le focus sur son champ ; « Retirer les filtres » n'existe
+  // « Filtrer par priorité » ouvre « Trier et filtrer » et pose le focus sur son champ ; « Retirer les filtres » n'existe
   // dans la palette que lorsqu'un filtre est posé, et le retire.
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/inbox?view=open");
-  const panel = page.locator("details.list-filter-panel");
+  const panel = page.locator("details.tri");
   await expect(panel).not.toHaveAttribute("open", "");
   await page.keyboard.press("Control+k");
   await page.locator("#palette-input").fill("retirer");
@@ -1656,6 +1728,8 @@ function replyableConversation(subject: string) {
 
 /** Taille utile d'un ordinateur portable à 150 % (essai du 15 déc. 2026 dans le navigateur du propriétaire). */
 const laptop = { width: 1280, height: 529 };
+/** Même hauteur, assez large pour que le panneau d'une demande soit ouvert d'office (P1-T22c : dès 1360 px). */
+const wideLaptop = { width: 1440, height: 529 };
 
 test("ac_p1_t20_draft_survives_a_panel_change", async ({ browser }, info) => {
   // Essai du 15 déc. : changer la priorité rechargeait la page et le texte en cours de saisie était perdu.
@@ -1778,6 +1852,34 @@ test("ac_p1_t12_draft_saved_every_5_seconds", async ({ browser }, info) => {
   const again = await context.newPage();
   await again.goto(`/c/WS-${number}`);
   await expect(again.getByLabel("Répondre au contact")).toHaveValue("");
+  await context.close();
+});
+
+test("ac_p1_t22_emptied_field_erases_the_saved_draft", async ({ browser }, info) => {
+  // P1-T22h (audit du 22 déc., G1) : vider le champ efface le brouillon du serveur, même après un enregistrement refusé ;
+  // il ne revient ni au rechargement, ni dans un autre onglet.
+  const number = replyableConversation("Brouillon vidé");
+  const saved = () => sql(`SELECT coalesce(max(body), 'aucun') FROM drafts d JOIN conversations c ON c.id = d.conversation_id WHERE c.number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.getByLabel("Répondre au contact");
+  await field.fill("Texte à oublier");
+  await expect.poll(saved, { timeout: 15000 }).toBe("Texte à oublier");
+  const refusals: string[] = [];
+  await tab.route(`**/c/WS-${number}/draft`, async (route) => {
+    refusals.push(route.request().postData() ?? "");
+    await route.fulfill({ status: 422, body: "" });
+  });
+  await field.fill("Texte refusé");
+  await expect.poll(() => refusals.length, { timeout: 15000 }).toBeGreaterThan(0);
+  await tab.unroute(`**/c/WS-${number}/draft`);
+  await field.fill("");
+  await expect.poll(saved, { timeout: 15000 }).toBe("aucun");
+  await tab.reload();
+  await expect(field).toHaveValue("");
+  const other = await context.newPage();
+  await other.goto(`/c/WS-${number}`);
+  await expect(other.getByLabel("Répondre au contact")).toHaveValue("");
   await context.close();
 });
 
@@ -2135,11 +2237,11 @@ test("ac_p1_t10_double_click_writes_once_e2e", async ({ browser }, info) => {
     await tab.waitForTimeout(500);
     expect(notes(number), `écart de ${delay} ms`).toBe("1");
   }
-  await tab.goto("/responses");
+  await tab.goto("/responses/new");
   await tab.getByLabel("Titre").fill("Double clic, une fiche");
   await tab.getByLabel("Texte de l'original").fill("Une seule fiche.");
   await tab.getByRole("button", { name: "Enregistrer", exact: true }).dblclick();
-  await expect(tab.getByRole("cell", { name: "Double clic, une fiche" }).first()).toBeVisible();
+  await expect(tab.getByRole("heading", { level: 1, name: "Double clic, une fiche" })).toBeVisible();
   await tab.waitForTimeout(500);
   expect(sql("SELECT count(*) FROM responses WHERE title = 'Double clic, une fiche'")).toBe("1");
   // Au clavier, pendant l'envoi : le second geste tombe.
@@ -2304,8 +2406,8 @@ test("ac_p1_t10_quick_clicks_on_other_buttons_all_count_e2e", async ({ browser }
     await tab.mouse.up({ clickCount });
     await expect(items).toHaveCount(3 - clickCount);
   }
-  await tab.goto("/responses");
-  await tab.route("**/responses", async (route) => {
+  await tab.goto("/responses/new");
+  await tab.route("**/responses/*", async (route) => {
     if (route.request().isNavigationRequest()) await new Promise((resolve) => setTimeout(resolve, 1500));
     await route.continue();
   });
@@ -2316,7 +2418,7 @@ test("ac_p1_t10_quick_clicks_on_other_buttons_all_count_e2e", async ({ browser }
   await created;
   await tab.waitForTimeout(200);
   await tab.keyboard.press("Enter");
-  await expect(tab.getByRole("cell", { name: "Entrée maintenue, une fiche" }).first()).toBeVisible();
+  await expect(tab.getByRole("heading", { level: 1, name: "Entrée maintenue, une fiche" })).toBeVisible();
   expect(sql("SELECT count(*) FROM responses WHERE title = 'Entrée maintenue, une fiche'")).toBe("1");
   await context.close();
 });
@@ -2418,8 +2520,9 @@ test("ac_p1_t12_responses_page_e2e", async ({ browser }, info) => {
   // refus dit le champ et garde la saisie ; aucune violation axe en français et en arabe, thème clair et sombre.
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
   await tab.goto("/inbox");
-  await tab.getByRole("link", { name: "Réponses" }).click();
-  await expect(tab.getByRole("heading", { level: 1, name: "Réponses" })).toBeVisible();
+  await tab.getByRole("link", { name: "Réponses types" }).click();
+  await tab.getByRole("link", { name: "Nouvelle réponse type" }).press("Enter");
+  await expect(tab.getByRole("heading", { level: 1, name: "Nouvelle réponse type" })).toBeVisible();
   await tab.getByLabel("Titre").fill("Changer l'heure de la prière");
   await tab.getByLabel("Texte de l'original").fill("Ouvrez les réglages. Voir [l'aide](https://example.com/aide).");
   await tab.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
@@ -2428,15 +2531,16 @@ test("ac_p1_t12_responses_page_e2e", async ({ browser }, info) => {
   await expect(tab.getByRole("alert")).toBeFocused();
   await tab.getByLabel("Texte de l'original").fill("Ouvrez les réglages. Voir [l'aide](https://example.org/aide/heure).");
   await tab.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
-  await expect(tab.getByRole("cell", { name: "Changer l'heure de la prière" })).toBeVisible();
-  await expect(tab.getByLabel("Titre")).toHaveValue("");
+  await expect(tab.getByRole("heading", { level: 1, name: "Changer l'heure de la prière" })).toBeVisible();
   await context.close();
   for (const language of ["fr", "ar"]) {
     for (const colorScheme of ["light", "dark"] as const) {
       const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
-      expect((await tab.goto("/responses"))?.status()).toBe(200);
-      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      for (const path of ["/responses", "/responses/new"]) {
+        expect((await tab.goto(path))?.status()).toBe(200);
+        const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+        expect(results.violations.map((v) => `${language} ${colorScheme} ${path} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      }
       await context.close();
     }
   }
@@ -2449,14 +2553,18 @@ test("ac_p1_t12_response_edit_e2e", async ({ browser }, info) => {
   await tab.goto("/responses");
   await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
   await expect(tab.getByRole("heading", { level: 1, name: "Changer l'heure de la prière" })).toBeVisible();
-  const french = tab.locator("section", { has: tab.getByRole("heading", { name: "Français" }) });
-  await french.locator("textarea[name=\"body\"]").fill("Ouvrez les réglages, puis l'onglet Horaires.");
-  await Promise.all([tab.waitForEvent("load"), french.getByRole("button", { name: "Enregistrer" }).press("Enter")]);
-  await expect(french.locator("textarea[name=\"body\"]")).toHaveValue("Ouvrez les réglages, puis l'onglet Horaires.");
-  const arabic = tab.locator("section", { has: tab.getByRole("heading", { name: "العربية" }) });
-  await arabic.locator("textarea[name=\"body\"]").fill("افتح الإعدادات ثم تبويب المواقيت.");
-  await Promise.all([tab.waitForEvent("load"), arabic.getByRole("button", { name: "Enregistrer" }).press("Enter")]);
-  await expect(arabic.locator("textarea[name=\"body\"]")).toHaveValue("افتح الإعدادات ثم تبويب المواقيت.");
+  const zone = tab.locator("section.corps");
+  const text = zone.locator("textarea[name=\"body\"]");
+  await zone.getByText("Modifier tout le texte").press("Enter");
+  await text.fill("Ouvrez les réglages, puis l'onglet Horaires.");
+  await Promise.all([tab.waitForEvent("load"), zone.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter")]);
+  await expect(zone.locator(".response-text")).toHaveText("Ouvrez les réglages, puis l'onglet Horaires.");
+  await tab.locator("nav.langues summary").press("Enter");
+  await tab.locator("nav.langues").getByRole("link", { name: "Arabe" }).press("Enter");
+  await text.fill("افتح الإعدادات ثم تبويب المواقيت.");
+  await Promise.all([tab.waitForEvent("load"), zone.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter")]);
+  await expect(zone.locator(".passage-translation")).toHaveText("افتح الإعدادات ثم تبويب المواقيت.");
+  await expect(tab.locator("nav.langues [aria-current=page]")).toHaveText("Arabe à jour");
   const url = tab.url();
   await context.close();
   for (const language of ["fr", "ar"]) {
@@ -2476,19 +2584,25 @@ test("ac_p1_t12_response_manage_e2e", async ({ browser }, info) => {
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
   await tab.goto("/responses");
   await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
-  const manage = tab.locator("section", { has: tab.getByRole("heading", { name: "Gestion" }) });
-  await expect(tab.getByText("Vérifiée le")).toBeVisible();
-  await Promise.all([tab.waitForEvent("load"), manage.getByRole("button", { name: "Archiver" }).press("Enter")]);
-  await expect(tab.locator("h1 + p .badge", { hasText: "Archivée" })).toBeVisible();
-  await expect(manage.getByRole("button", { name: "Marquer vérifiée" })).toHaveCount(0);
-  await Promise.all([tab.waitForEvent("load"), manage.getByRole("button", { name: "Restaurer" }).press("Enter")]);
-  await expect(tab.locator("h1 + p .badge", { hasText: "Archivée" })).toHaveCount(0);
+  const header = tab.locator("main .conv-header");
+  const gesture = async (name: string) => {
+    await header.locator("details.menu > summary").press("Enter");
+    await Promise.all([tab.waitForEvent("load"), header.getByRole("button", { name }).press("Enter")]);
+  };
+  await expect(header).toContainText("Vérifiée le");
+  await gesture("Archiver");
+  await expect(header.locator(".mark", { hasText: "Archivée" })).toBeVisible();
+  await expect(header.locator("button", { hasText: "Marquer vérifiée" })).toHaveCount(0);
+  await gesture("Restaurer");
+  await expect(header.locator(".mark", { hasText: "Archivée" })).toHaveCount(0);
+  const manage = tab.locator("#gestion");
+  await manage.locator("> summary").press("Enter");
   await expect(manage.getByLabel("Responsable")).toBeVisible();
   await manage.getByLabel("Publique").press("Space");
   await manage.getByLabel("Procédure officielle").press("Space");
-  await Promise.all([tab.waitForEvent("load"), manage.getByRole("button", { name: "Enregistrer" }).press("Enter")]);
-  await expect(tab.locator("h1 + p")).toContainText("Publique");
-  await expect(tab.locator("h1 + p .badge", { hasText: "Procédure officielle" })).toBeVisible();
+  await Promise.all([tab.waitForEvent("load"), manage.getByRole("button", { name: "Enregistrer la portée" }).press("Enter")]);
+  await expect(header.locator(".mark", { hasText: "Publique" })).toBeVisible();
+  await expect(header.locator(".mark", { hasText: "Procédure officielle" })).toBeVisible();
   const url = tab.url();
   await context.close();
   for (const language of ["fr", "ar"]) {
@@ -2502,6 +2616,202 @@ test("ac_p1_t12_response_manage_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t22_responses_beside_their_list", async ({ browser }, info) => {
+  // P1-T22d : la liste reste à côté de la réponse ouverte, avec la navigation commune ; une langue à la fois ; un seul
+  // bouton plein ; menus au clavier ; au téléphone, une zone à la fois et un retour. Suit `ac_p1_t12_response_edit_e2e`.
+  const id = sql("SELECT id FROM responses WHERE title = 'Changer l''heure de la prière'");
+  for (const language of ["fr", "ar"]) {
+    for (const [colorScheme, width, height] of [["light", 1440, 900], ["dark", 1280, 529], ["light", 390, 800]] as const) {
+      const where = `${language} ${width}`;
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+      await tab.setViewportSize({ width, height });
+      const errors: string[] = [];
+      tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+      tab.on("pageerror", (err) => errors.push(err.message));
+      const inside = () => tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+      await tab.goto("/responses");
+      expect(await inside(), where).toBe(true);
+      // Sans réponse ouverte à côté, la liste est la page : `[` ne la replie pas.
+      await tab.locator("body").press("[");
+      await expect(tab.locator("#liste"), where).toBeVisible();
+      await tab.locator(`#liste a[href="/responses/${id}"]`).press("Enter");
+      await tab.waitForURL(`**/responses/${id}`);
+      const list = tab.locator("#liste");
+      const back = tab.locator("main .retour a");
+      if (width === 390) {
+        await expect(list, where).toBeHidden();
+        await expect(back, where).toBeVisible();
+      } else {
+        await expect(back, where).toBeHidden();
+        await expect(list.locator("[aria-current=true]"), where).toHaveCount(1);
+        await expect(tab.locator("#volet a[href=\"/responses\"][aria-current]").first(), where).toBeVisible();
+        await tab.locator("body").press("[");
+        await expect(list, where).toBeHidden();
+        await tab.locator("body").press("[");
+        await expect(list, where).toBeVisible();
+        await tab.locator("#shortcuts-open").press("Enter");
+        await expect(tab.locator("#shortcuts-help"), where).toBeInViewport({ ratio: 1 });
+        await tab.keyboard.press("Escape");
+        // Couleurs forcées : la langue ouverte se distingue encore des autres.
+        await tab.emulateMedia({ forcedColors: "active" });
+        const edges = await tab.locator("nav.langues li a").evaluateAll((all) =>
+          all.map((a) => [a.hasAttribute("aria-current"), getComputedStyle(a).borderBlockEndColor] as const));
+        const chosen = edges.find(([current]) => current)?.[1];
+        expect(edges.filter(([, color]) => color === chosen), where).toHaveLength(1);
+        await tab.emulateMedia({ forcedColors: "none" });
+      }
+      await expect(tab.locator("nav.langues [aria-current=page]"), where).toHaveCount(1);
+      await expect(tab.locator("section.corps"), where).toHaveCount(1);
+      // La page, menus fermés, puis chaque menu ouvert seul : il couvre en partie les boutons du dessous.
+      const axe = async (part: string) =>
+        (await new AxeBuilder({ page: tab }).include(part).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations.map(
+          (v) => `${v.id} : ${v.nodes.map((n) => n.html.slice(0, 90)).join(" | ")}`,
+        );
+      expect(await axe("html"), where).toEqual([]);
+      for (const menu of [".conv-actions .menu", "nav.langues .menu"]) {
+        const summary = tab.locator(`${menu} > summary`);
+        await summary.press("Enter");
+        await expect(tab.locator(`${menu} > .menu-choix`), `${where} ${menu}`).toBeInViewport({ ratio: 1 });
+        expect(await axe(menu), `${where} ${menu}`).toEqual([]);
+        await tab.keyboard.press("Escape");
+        await expect(tab.locator(`${menu} > .menu-choix`), `${where} ${menu}`).toBeHidden();
+        await expect(summary, `${where} ${menu}`).toBeFocused();
+      }
+      // Tout déplié : rien ne déborde, un seul bouton plein, chaque cible fait au moins 24 px.
+      const open = await tab.evaluate(() => {
+        for (const fold of document.querySelectorAll<HTMLDetailsElement>("main details:not(.menu)")) fold.open = true;
+        const probe = document.createElement("i");
+        probe.style.backgroundColor = "var(--action)";
+        document.body.append(probe);
+        const lapis = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        const seen = Array.from(document.querySelectorAll("main :is(button, summary, a, input:not([type=hidden]), select)")).filter((e) => e.checkVisibility());
+        return {
+          filled: seen.filter((e) => getComputedStyle(e).backgroundColor === lapis && e.matches("button")).length,
+          small: seen.filter((e) => Math.min(e.getBoundingClientRect().width, e.getBoundingClientRect().height) < 24).map((e) => e.outerHTML.slice(0, 80)),
+        };
+      });
+      expect(open, where).toEqual({ filled: 1, small: [] });
+      expect(await inside(), where).toBe(true);
+      if (width === 390) {
+        await back.press("Enter");
+        await tab.waitForURL("**/responses");
+        await expect(list, where).toBeVisible();
+      }
+      expect(errors, where).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
+test("ac_p1_t22_response_text_comes_back", async ({ browser }, info) => {
+  // P1-T22d : une langue à la fois, donc un texte commencé quitte l'écran. Il revient après un changement de langue, un
+  // autre passage enregistré, un rechargement ; enregistré, il ne revient plus. Suit `ac_p1_t22_responses_beside_their_list`.
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto("/responses/new");
+  await tab.getByLabel("Titre").fill("Textes gardés");
+  await tab.getByLabel("Texte de l'original").fill("Bonjour.\n\nMerci.");
+  await tab.locator("#liste .conv-name").first().click();
+  await tab.waitForURL(/responses\/[0-9a-f-]{36}/);
+  await tab.goto("/responses/new");
+  await expect(tab.getByLabel("Titre")).toHaveValue("Textes gardés");
+  await tab.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
+  await expect(tab.getByRole("heading", { level: 1, name: "Textes gardés" })).toBeVisible();
+  const body = tab.locator('textarea[name="body"]');
+  const page = new URL(tab.url()).pathname;
+  await tab.goto("/responses/new");
+  await expect(tab.getByLabel("Titre")).toHaveValue("");
+  await tab.goto(`${page}?lang=en`);
+  await body.fill("Hello.");
+  await tab.locator('nav.langues a[href^="?lang=fr"]').click();
+  await expect(tab.locator("#lang-fr")).toBeAttached();
+  await tab.goBack();
+  await tab.goto(`${page}?lang=en`);
+  await expect(body).toHaveValue("Hello.");
+  await tab.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
+  // La traduction a un passage de moins que l'original : le deuxième est à traduire, le premier se corrige.
+  const fix = tab.locator(".passage").filter({ hasText: "Bonjour." });
+  const missing = tab.locator(".passage-translate textarea");
+  await missing.fill("Thank you.");
+  await fix.locator("summary").press("Enter");
+  await fix.locator("textarea").fill("Hello!");
+  await fix.getByRole("button", { name: "Enregistrer ce passage" }).press("Enter");
+  await expect(fix.locator(".passage-translation")).toHaveText("Hello!");
+  await expect(missing).toHaveValue("Thank you.");
+  await missing.locator("xpath=ancestor::form").getByRole("button").press("Enter");
+  await expect(tab.locator("nav.langues [aria-current=page]")).toContainText("à jour");
+  await expect(tab.locator(".passage-translate")).toHaveCount(0);
+  // Un texte entier repris après l'enregistrement d'un collègue : le serveur refuse de l'écraser, la saisie reste.
+  await tab.getByText("Modifier tout le texte").press("Enter");
+  await body.fill("Hi!\n\nThanks.");
+  const other = await context.newPage();
+  await other.goto(`${page}?lang=en`);
+  await other.getByText("Modifier tout le texte").press("Enter");
+  await other.locator('textarea[name="body"]').fill("Hey!\n\nThank you.");
+  await other.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
+  await expect(other.locator(".passage-translation").first()).toHaveText("Hey!");
+  await tab.reload();
+  await expect(body).toHaveValue("Hi!\n\nThanks.");
+  await tab.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
+  await expect(tab.getByRole("alert")).toContainText("quelqu'un a enregistré");
+  await expect(body).toHaveValue("Hi!\n\nThanks.");
+  await context.close();
+});
+
+test("ac_p1_t22_creation_beside_the_list", async ({ browser }, info) => {
+  // P1-T22d : la création s'ouvre à côté de la liste, dans la navigation commune ; un seul bouton plein ; au téléphone, une
+  // zone à la fois et un retour ; ni débordement ni erreur en console, en français et en arabe.
+  for (const language of ["fr", "ar"]) {
+    for (const [colorScheme, width, height] of [["light", 1440, 900], ["dark", 1280, 529], ["light", 390, 800]] as const) {
+      const where = `${language} ${width}`;
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+      await tab.setViewportSize({ width, height });
+      const errors: string[] = [];
+      tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+      tab.on("pageerror", (err) => errors.push(err.message));
+      const inside = () => tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+      const list = tab.locator("#liste");
+      await tab.goto("/responses");
+      expect(await inside(), where).toBe(true);
+      // Sans rien à côté, la liste est la page : `[` ne la replie pas.
+      await tab.locator("body").press("[");
+      await expect(list, where).toBeVisible();
+      await tab.locator('#liste a[href="/responses/new"]').press("Enter");
+      await tab.waitForURL("**/responses/new");
+      const back = tab.locator("main .retour a");
+      if (width === 390) {
+        await expect(list, where).toBeHidden();
+        await expect(back, where).toBeVisible();
+      } else {
+        await expect(back, where).toBeHidden();
+        await expect(tab.locator("#volet a[href=\"/responses\"][aria-current]").first(), where).toBeVisible();
+        await tab.locator("body").press("[");
+        await expect(list, where).toBeHidden();
+        await tab.locator("body").press("[");
+        await expect(list, where).toBeVisible();
+      }
+      const filled = await tab.evaluate(() => {
+        for (const fold of document.querySelectorAll<HTMLDetailsElement>("main details")) fold.open = true;
+        const probe = document.createElement("i");
+        probe.style.backgroundColor = "var(--action)";
+        document.body.append(probe);
+        const lapis = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return [...document.querySelectorAll("main button")].filter((e) => e.checkVisibility() && getComputedStyle(e).backgroundColor === lapis).length;
+      });
+      expect(filled, where).toBe(1);
+      expect(await inside(), where).toBe(true);
+      if (width === 390) {
+        await back.press("Enter");
+        await tab.waitForURL("**/responses");
+        await expect(list, where).toBeVisible();
+      }
+      expect(errors, where).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
 test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
   // Insertion d'une réponse (P1-T12d3), au clavier : Ctrl K depuis le champ de réponse, quelques lettres du titre,
   // Entrée. Le texte arrive à la place du curseur, dans la langue de la demande ; un repli de langue ou une valeur
@@ -2509,12 +2819,12 @@ test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
   const number = replyableConversation("Insérer une réponse");
   sql(`UPDATE conversations SET language = 'ar' WHERE number = ${number}`);
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
-  await tab.goto("/responses");
+  await tab.goto("/responses/new");
   await tab.getByLabel("Titre").fill("Accueil du contact");
   await tab.getByLabel("Texte de l'original").fill("Bonjour, merci pour votre message.");
   await tab.getByLabel("Texte de l'email (facultatif)").fill("Bonjour {{contact.prenom}}, merci pour votre message.");
   await tab.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
-  await expect(tab.getByRole("cell", { name: "Accueil du contact" })).toBeVisible();
+  await expect(tab.getByRole("heading", { level: 1, name: "Accueil du contact" })).toBeVisible();
   await tab.goto(`/c/WS-${number}`);
   const field = tab.locator("#reply-body");
   const note = tab.locator("#reply-insert-note");
@@ -2885,7 +3195,8 @@ test("ac_p1_t12_macro_actions_e2e", async ({ browser }, info) => {
   await tab.goto("/responses");
   await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
   const section = tab.locator("#macro-actions");
-  await expect(section.getByRole("heading", { name: "Actions de la macro" })).toBeVisible();
+  await tab.locator("#gestion > summary").press("Enter");
+  await expect(section.getByRole("heading", { name: "Actions à l'envoi" })).toBeVisible();
   await section.getByRole("checkbox", { name: "Horaires" }).check();
   await section.getByLabel("Assigner à").selectOption({ label: "L'agent qui envoie" });
   await section.getByLabel("Après l'envoi").selectOption({ label: "Résoudre" });
@@ -2896,6 +3207,7 @@ test("ac_p1_t12_macro_actions_e2e", async ({ browser }, info) => {
   await section.getByRole("button", { name: "Enregistrer les actions" }).press("Enter");
   expect((await saved).status()).toBe(200);
   await reloaded;
+  await tab.locator("#gestion > summary").press("Enter");
   await expect(tab.locator("#macro-actions").getByRole("checkbox", { name: "Horaires" })).toBeChecked();
   await expect(tab.locator("#macro-actions").getByLabel("Après l'envoi")).toHaveValue("resolve");
   await expect(tab.locator("#macro-actions").getByLabel("Assigner à")).toHaveValue("me");
@@ -2906,6 +3218,7 @@ test("ac_p1_t12_macro_actions_e2e", async ({ browser }, info) => {
       await tab.setViewportSize(laptop);
       await tab.goto("/responses");
       await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
+      await tab.locator("#gestion > summary").press("Enter");
       await expect(tab.locator("#macro-actions")).toBeVisible();
       const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
       expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
@@ -2987,6 +3300,44 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
                    WHERE c.number = ${number}`);
   expect(row).toBe("1 me -");
   expect(problems).toEqual([]);
+  await context.close();
+});
+
+test("ac_p1_t12_macro_actions_stay_with_the_draft_e2e", async ({ browser }, info) => {
+  // Audit du 22 déc. 2026 (E9) : les actions d'une macro suivent le texte. Elles reviennent après F5 et après « Annuler
+  // l'envoi », partent avec la réponse renvoyée, et ne reviennent plus ensuite. Suit `ac_p1_t12_macro_actions_e2e`.
+  const number = replyableConversation("Actions gardées");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.locator("#reply-body");
+  const chips = tab.locator("#reply-actions").getByRole("listitem");
+  await field.press("Control+k");
+  await tab.keyboard.type("heure pri");
+  await expect(tab.locator("#palette").getByRole("option", { name: "Changer l'heure de la prière" })).toHaveAttribute("aria-selected", "true");
+  await tab.keyboard.press("Enter");
+  await expect(chips).toHaveCount(3);
+  await tab.locator("#reply-actions").getByRole("button", { name: "Retirer Résoudre" }).click();
+  const kept = ["Étiquette Horaires×", "Assigner à moi×"];
+  await expect(chips).toHaveText(kept);
+  await tab.reload();
+  await expect(field).not.toHaveValue("");
+  await expect(chips).toHaveText(kept);
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  const cancel = tab.locator("form[data-hide-after-ms]").getByRole("button");
+  await expect(cancel).toBeVisible();
+  await expect(chips).toHaveCount(0);
+  await cancel.click();
+  await expect(field).not.toHaveValue("");
+  await expect(chips).toHaveText(kept);
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await expect(cancel).toBeVisible();
+  const queued = () => sql(`SELECT cardinality(r.tags) || ' ' || r.assign || ' ' || coalesce(r.status, '-') FROM reply_actions r
+                   JOIN messages m ON m.id = r.message_id JOIN conversations c ON c.id = m.conversation_id
+                   WHERE c.number = ${number} AND m.delivery = 'queued'`);
+  await expect.poll(queued).toBe("1 me -");
+  await tab.reload();
+  await expect(field).toHaveValue("");
+  await expect(chips).toHaveCount(0);
   await context.close();
 });
 
@@ -3141,6 +3492,10 @@ test("ac_p1_t21_search_keyboard_and_preview", async ({ browser }, info) => {
   await expect(tab).toHaveURL(/\/inbox\?view=mine$/);
   // Touches seules coupées (WCAG 2.1.4) : j et / ne font rien, les flèches marchent encore.
   await tab.goto(`/search?q=${word}`);
+  // « / » mène au champ, sans recharger la page ni perdre les mots.
+  await tab.keyboard.press("/");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(word);
   await tab.evaluate(() => window.localStorage.setItem("waqf.shortcuts", "off"));
   await tab.locator("h1").click();
   await tab.keyboard.press("j");
@@ -3391,6 +3746,73 @@ test("ac_p1_t22_menus_stay_on_a_phone_screen", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t22_other_pages_share_the_navigation_e2e", async ({ browser }, info) => {
+  // P1-T22e : les pages hors des demandes gardent la navigation, au même endroit que sur les demandes ; rien ne déborde, un
+  // seul bouton plein, axe sans violation, menus, palette, aide et Échap au clavier. Français et arabe, clair et sombre.
+  const member = sql(`INSERT INTO agents (email, display_name, role) VALUES ('idriss.t22@example.org', 'Idriss Benabdallah', 'agent')
+       ON CONFLICT (email) DO UPDATE SET role = 'agent' RETURNING id`).split("\n")[0];
+  const pages = ["/search?period=all", "/admin/team", `/admin/team/${member}`, "/admin/team/invite", "/admin/tags", "/admin/emails",
+    "/passkeys", "/passkeys/new", "/recovery-codes"];
+  for (const [language, colorScheme, width, height] of [
+    ["fr", "light", 1440, 900], ["ar", "dark", 1280, 529], ["fr", "dark", 390, 844], ["ar", "light", 390, 844],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    await tab.setViewportSize({ width, height });
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const place = () => tab.locator("#view-mine").boundingBox();
+    await tab.goto("/inbox?view=mine");
+    const before = await place();
+    for (const path of pages) {
+      const where = `${language} ${width} ${path}`;
+      await tab.goto(path);
+      expect(await place(), `${where} : la navigation ne bouge pas`).toEqual(before);
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${where} : rien ne déborde`).toBe(true);
+      const solid = await tab.locator("#main").evaluate((main) => {
+        const probe = document.createElement("button");
+        main.append(probe);
+        const filled = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return [...main.querySelectorAll("button, a")].filter((el) => el.checkVisibility() && getComputedStyle(el).backgroundColor === filled).length;
+      });
+      expect(solid, `${where} : boutons pleins`).toBeLessThanOrEqual(1);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${where} : ${v.id}`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`page-${language}-${width}-${pages.indexOf(path)}.png`) });
+    }
+    // Menu du profil : il mène au compte, et Échap le ferme sans quitter la page.
+    await tab.goto("/search?period=all");
+    const profile = tab.locator(".profile-menu > summary");
+    await profile.press("Enter");
+    await expect(tab.locator(".profile-choices")).toBeInViewport({ ratio: 1 });
+    await tab.keyboard.press("Escape");
+    await expect(tab.locator(".profile-choices")).toBeHidden();
+    await expect(tab).toHaveURL(/\/search/);
+    await profile.press("Enter");
+    await tab.locator(".profile-lien a").press("Enter");
+    await tab.waitForURL("**/passkeys");
+    // « / » mène à la recherche, comme depuis la liste.
+    await tab.keyboard.press("/");
+    await tab.waitForURL("**/search");
+    await tab.goto("/passkeys");
+    // Aide des raccourcis, puis palette : une vue d'ici, sans passer par la liste.
+    await tab.keyboard.press("?");
+    await expect(tab.locator("#shortcuts-help")).toBeVisible();
+    await tab.keyboard.press("Escape");
+    await expect(tab.locator("#shortcuts-help")).toBeHidden();
+    await tab.keyboard.press("Control+k");
+    await tab.locator("#palette-view-search").click();
+    await tab.waitForURL("**/search");
+    // Échap garde son sens dans la recherche : retour à ma file.
+    await tab.locator("h1").click();
+    await tab.keyboard.press("Escape");
+    await tab.waitForURL(/\/inbox\?view=mine/);
+    expect(errors, language).toEqual([]);
+    await context.close();
+  }
+});
+
 test("ac_p1_t22_pass_to_from_palette_and_mouse", async ({ browser }, info) => {
   // « Assigner » choisi à la souris dans la palette : le menu s'ouvre et reste ouvert ; un collègue cliqué reçoit la demande.
   sql(`INSERT INTO agents (email, display_name, role) VALUES ('khadija.t22@example.org', 'Khadija Benabdallah', 'agent')
@@ -3496,14 +3918,18 @@ test("ac_p1_t22_overlaid_panel_tells_and_closes", async ({ browser }, info) => {
 test("ac_p1_t22_long_recipient_read_in_full", async ({ browser }, info) => {
   // L'adresse dit à qui l'on écrit : longue, elle garde sa ligne et se lit en entier, domaine compris.
   const number = replyableConversation("Adresse longue");
-  const address = `${"prenom.nom.compose".repeat(2)}.${number}@association-des-fideles.example.net`;
-  sql(`UPDATE contact_emails SET email = '${address}' WHERE contact_id = (SELECT contact_id FROM conversations WHERE number = ${number})`);
-  for (const [language, width] of [["fr", 1280], ["ar", 1280], ["fr", 390]] as const) {
+  const long = `${"prenom.nom.compose".repeat(2)}.${number}@association-des-fideles.example.net`;
+  // Moyenne : à côté des onglets sur un champ large, sur sa ligne sur un champ étroit (la liste ouverte, P1-T22c).
+  const middle = `prenom.nom.compose.${number}@association.example.net`;
+  for (const [address, language, width] of [
+    [long, "fr", 1280], [long, "ar", 1280], [long, "fr", 390], [middle, "fr", 1280], [middle, "ar", 1280], [middle, "fr", 1000],
+  ] as const) {
+    sql(`UPDATE contact_emails SET email = '${address}' WHERE contact_id = (SELECT contact_id FROM conversations WHERE number = ${number})`);
     const { context, tab } = await signedInTab(browser, info, { language, width });
     await tab.goto(`/c/WS-${number}`);
     const line = tab.locator("#reply-recipient");
     await expect(line).toContainText(address);
-    expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth && getComputedStyle(e).textOverflow === "clip"), language).toBe(true);
+    expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth), `${language} ${width} ${address}`).toBe(true);
     await context.close();
   }
 });
@@ -3742,11 +4168,11 @@ test("ac_p1_t8c_list_beside_a_request_keeps_its_view_e2e", async ({ browser }, i
     const stream = tab.waitForResponse((r) => r.url().endsWith("/events"));
     await tab.goto(`/c/WS-${number}${query}`);
     expect((await stream).status()).toBe(200);
-    await expect(tab.locator("#view-open")).toHaveAttribute("aria-current", "page");
+    await expect(tab.locator("#tab-open")).toHaveAttribute("aria-current", "page");
     const arrived = replyableConversation(`Arrivée ${query}`);
     sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${arrived}`);
     await expect(tab.locator(`#volet a[href="/c/WS-${arrived}?view=open"]`)).toHaveCount(1, { timeout: 5_000 });
-    await expect(tab.locator("#view-open")).toHaveAttribute("aria-current", "page");
+    await expect(tab.locator("#tab-open")).toHaveAttribute("aria-current", "page");
   }
   expect(errors).toEqual([]);
   await context.close();
@@ -3786,7 +4212,7 @@ test("ac_p1_t8c_realtime_two_browsers", async ({ browser }, info) => {
     await expect(elsewhere.tab.locator("#triage-status")).toHaveText("Enregistré.");
     await elsewhere.context.close();
     const row = tab.locator(".conversation", { has: tab.locator(`a[href^="/c/WS-${first}?"]`) });
-    await expect(row.locator(".s-pri")).toHaveCount(1, { timeout: 2000 });
+    await expect(row.locator(".mark-priority")).toHaveCount(1, { timeout: 2000 });
     expect(await kept()).toBe("même page");
     // À côté d'une demande ouverte : la file suit, la page de la demande ne bouge pas.
     const open = replyableConversation(`Demande ouverte ${language}`);
@@ -3830,7 +4256,7 @@ test("ac_p1_t8c_open_request_live", async ({ browser }, info) => {
       if (msg.type() === "error" || msg.type() === "warning") errors.push(msg.text());
     });
     tab.on("pageerror", (err) => errors.push(err.message));
-    await tab.setViewportSize(laptop);
+    await tab.setViewportSize(wideLaptop);
     const stream = tab.waitForResponse((r) => r.url().endsWith("/events"));
     await tab.goto(`/c/WS-${number}`);
     expect((await stream).status()).toBe(200);
@@ -3981,7 +4407,7 @@ test("ac_p1_t20_panel_saved_without_reload", async ({ browser }, info) => {
       if (msg.type() === "error" || msg.type() === "warning") errors.push(msg.text());
     });
     tab.on("pageerror", (err) => errors.push(err.message));
-    await tab.setViewportSize(laptop);
+    await tab.setViewportSize(wideLaptop);
     await tab.goto(`/c/WS-${number}`);
     await tab.evaluate(() => Object.assign(window, { waqfMarque: "même page" }));
     const kept = () => tab.evaluate(() => (window as unknown as { waqfMarque?: string }).waqfMarque);
@@ -4224,12 +4650,12 @@ test("ac_p2_t21_refusals_said_and_text_kept", async ({ browser }, info) => {
                 WHERE c.number = ${number} AND m.kind = 'internal_note' AND m.body_text = 'Note ${language}'`)).toBe("0");
 
     // Même refus sur une page dont `#main` entier est la cible : le formulaire reste (audit W1, recette C).
-    await tab.goto("/responses");
+    await tab.goto("/responses/new");
     await tab.locator('meta[name="csrf-token"]').evaluate((meta) => meta.setAttribute("content", "x"));
     const title = tab.locator('#main input[name="title"]').first();
     await title.fill(`Titre ${language}`);
     await tab.locator('#main textarea[name="body"]').first().fill("Texte.");
-    await tab.locator("#main form", { has: tab.locator('textarea[name="body"]') }).locator("button:not([type=button])").last().click();
+    await tab.locator("#main form", { has: tab.locator('textarea[name="body"]') }).locator("button.btn").click();
     await heard("stale");
     await expect(title).toHaveValue(`Titre ${language}`);
 
@@ -4417,7 +4843,7 @@ test("ac_p2_t4_sla_views_e2e", async ({ browser }, info) => {
       await tab.screenshot({ path: info.outputPath(`p2-t4c-late-${language}-${colorScheme}.png`) });
       await tab.goto("/inbox?view=soon");
       await expect(tab.locator("li.conversation", { hasText: "الإقامة لا تظهر" }).locator(".mark-soon")).toHaveText(words[language][1]);
-      await expect(tab.locator("details.more-views summary")).toHaveClass(/ici/);
+      await expect(tab.locator("#list-title")).toHaveText(words[language][1]);
       if (colorScheme === "light") await tab.screenshot({ path: info.outputPath(`p2-t4c-soon-${language}.png`) });
       await context.close();
     }

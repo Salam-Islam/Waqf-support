@@ -79,3 +79,19 @@ error: cannot construct `CanEditSharedResponses` with struct literal syntax due 
    |             ^^^^^^^^^^^^^^^^^^^^^^   ----- private field
    |
    = note: ...and other private field `_p` that was not provided
+
+error: cannot construct `CanEditHelpCenter` with struct literal syntax due to private fields
+  --> tests/ui/capability_outside_authz.rs:19:13
+   |
+19 |     let _ = CanEditHelpCenter { agent };
+   |             ^^^^^^^^^^^^^^^^^   ----- private field
+   |
+   = note: ...and other private field `_p` that was not provided
+
+error: cannot construct `CanPublishHelpCenter` with struct literal syntax due to private fields
+  --> tests/ui/capability_outside_authz.rs:20:13
+   |
+20 |     let _ = CanPublishHelpCenter { agent };
+   |             ^^^^^^^^^^^^^^^^^^^^   ----- private field
+   |
+   = note: ...and other private field `_p` that was not provided

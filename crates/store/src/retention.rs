@@ -30,7 +30,7 @@ pub struct Due {
 }
 
 /// Marque au plus `RETENTION_BATCH_MAX` bruts reçus avant `cutoff`, après `after`, les plus anciens d'abord. Jamais un
-/// email sans issue, refusé ou en échec : il se rejoue depuis son brut. Rend leur nombre et avance `after`.
+/// email sans issue, refusé, en échec ou encore dans la file de traitement : il se lit ou se rejoue depuis son brut. Rend leur nombre et avance `after`.
 pub async fn purge_raws(
     pool: &PgPool,
     cutoff: Timestamp,
@@ -44,6 +44,7 @@ pub async fn purge_raws(
               AND (i.received_at, i.id) > ('epoch'::timestamptz + $2 * interval '1 microsecond', $3::uuid)
               AND o.outcome IN ('ingested', 'duplicate', 'canary')
               AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)
+              AND NOT EXISTS (SELECT 1 FROM inbound_queue q WHERE q.inbound_id = i.id)
             ORDER BY i.received_at, i.id LIMIT $4
          ), purged AS (
            INSERT INTO inbound_purges (inbound_id, reason, purged_at)
@@ -106,7 +107,8 @@ pub async fn due_raws(pool: &PgPool, cutoff: Timestamp) -> Result<Due, RepoError
            FROM inbound_emails i JOIN inbound_outcomes o ON o.inbound_id = i.id
           WHERE i.status = 'stored' AND i.received_at < 'epoch'::timestamptz + $1 * interval '1 microsecond'
             AND o.outcome IN ('ingested', 'duplicate', 'canary')
-            AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)",
+            AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)
+            AND NOT EXISTS (SELECT 1 FROM inbound_queue q WHERE q.inbound_id = i.id)",
         cutoff,
     )
     .await

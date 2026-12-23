@@ -112,6 +112,24 @@ fn is_protected(from: &str, protected: &[String]) -> bool {
     })
 }
 
+/// Parties génériques placées juste sous un pays (`co.uk`, `com.tr`, `asso.fr`) : elles ne nomment personne.
+const GENERIC_SECOND_LEVELS: [&str; 22] = [
+    "ac", "asso", "co", "com", "edu", "gen", "go", "gob", "gouv", "gov", "ltd", "me", "mil", "ne", "net", "nic", "nom",
+    "or", "org", "plc", "sch", "web",
+];
+
+/// La partie d'un domaine protégé qui le nomme : `exemple` pour `exemple.org`, `aide.exemple.org` et `exemple.co.uk`.
+fn own_name(domain: &str) -> &str {
+    let mut parts = domain.rsplit('.');
+    let (top, second, third) = (parts.next().unwrap_or(domain), parts.next(), parts.next());
+    let generic = |label: &str| top.len() == 2 && GENERIC_SECOND_LEVELS.iter().any(|g| label.eq_ignore_ascii_case(g));
+    match (second, third) {
+        (Some(second), Some(third)) if generic(second) => third,
+        (Some(second), _) => second,
+        (None, _) => top,
+    }
+}
+
 /// Nom affiché qui imite un domaine protégé depuis un domaine extérieur (décision D6 de P1-T4) : le nom, ramené en
 /// minuscules ASCII (homoglyphes courants compris, espaces et ponctuation retirés), contient le nom d'un domaine
 /// protégé (`example` pour `example.org`, 4 caractères au moins). Sans normalisation Unicode complète, d'autres
@@ -123,7 +141,7 @@ pub fn impersonates(display_name: Option<&str>, from_domain: Option<&str>, prote
     }
     let name = skeleton(name);
     protected.iter().any(|p| {
-        let label = skeleton(p.rsplit('.').nth(1).unwrap_or(p));
+        let label = skeleton(own_name(p));
         label.len() >= 4 && name.contains(&label)
     })
 }

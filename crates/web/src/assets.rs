@@ -14,7 +14,7 @@ pub(crate) struct Asset {
 
 /// htmx 4.0.2 (paquet npm `htmx.org`, `dist/htmx.min.js`) puis l'extension maison qui l'adapte à la CSP. L'ordre compte.
 /// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil), `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme, brouillon gardé dans l'onglet et enregistré toutes les 5 s, texte rendu après « Annuler l'envoi », présence « écrit »).
-/// `waqf-keys.js` n'agit que sur les pages qui portent l'aide des raccourcis (inbox, conversation), `waqf-palette.js` que sur celles qui portent la palette `#palette` (les mêmes). `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion, `waqf-search.js` que sur la page « Demandes » (`main.recherche`).
+/// `waqf-keys.js` n'agit que sur les pages qui portent l'aide des raccourcis, `waqf-palette.js` que sur celles qui portent la palette `#palette` (les mêmes : tout l'outil sauf avant la connexion). `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion, `waqf-search.js` que sur la page « Demandes » (`main.recherche`).
 pub(crate) const SCRIPTS: [Asset; 9] = [
     Asset {
         name: "htmx-4.0.2.min.js",
@@ -28,17 +28,18 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-keys.js",
-        integrity: "sha384-AdkZo4Css4uquqZ0IFH0jEBQE7nsbAlWUFldVbBAJMqAMs1Yw5EQU3rVZuovHsyE",
+        integrity: "sha384-8PYHwgYDSL/jXGpe4qHQUsjjJl2npdAt35zU/TjtwtGHwvpaPNZThH9lvfTnbGfI",
         body: include_bytes!("../static/waqf-keys.js"),
     },
+    // Avant `waqf-compose.js`, qui lui rend les actions de macro au chargement (événement `restore`).
     Asset {
         name: "waqf-palette.js",
-        integrity: "sha384-/Ozm71k/KYssC8qACljYdl0y2nMuZDMUZT29uAtR7Ih02ti3jLyXAegIOD11YtCY",
+        integrity: "sha384-kStOa4XX4/9KGfQ4XWwOzlTJqAUoc9eBWODwJnTS6o7z2HpZAOwJTPlKhu0NUVzB",
         body: include_bytes!("../static/waqf-palette.js"),
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-AhJg8Ph5K+7/Cla3RDqjnbnpWzG9t+o0SgcqOoirMHCpYPLUxrNU7KFGB3gX/r94",
+        integrity: "sha384-6bXz8JtXjp1Ce6gepF3zWiu+gvfHHYVcFbLe10MT9jv8hp2QHFzlhX2JjJxOH6WM",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {
@@ -48,7 +49,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-passkey.js",
-        integrity: "sha384-liVGh/sMChTrVPBorAcIapMV30EPmHXaFrhXYI5e9esq/KziXCfb6zRkzvI946QD",
+        integrity: "sha384-emxWAEUkVHu8vGpoTW2df/mgHuhQRPoGjR764Jh+TnDWPcNXbIxL3ptc/Rr3z8Af",
         body: include_bytes!("../static/waqf-passkey.js"),
     },
     Asset {
@@ -67,7 +68,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-FulAqh7m7PkQk9rKmOINvw7cbjtJCJpN8lPdzr9dGAIqsJJIH2GYrJka43TmAFY3",
+    integrity: "sha384-dTvJH0TlwSWePjj8kXZUxUpL4jyCKB7kHkuwrpd7pKPvFas3Gix6TIcaL7hAzrNY",
     body: include_bytes!("../static/waqf.css"),
 };
 

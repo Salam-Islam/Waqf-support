@@ -396,8 +396,8 @@ async fn denied_after(pool: &PgPool, setup: &'static str, sql: &'static str) -> 
     }
 }
 
-/// Bornes des gardes de la base, à la microseconde : 44 jours depuis la réception, 89 depuis la clôture ; et la
-/// réponse partie (`sent_at`), que l'envoi soit en file, annulé ou au résultat inconnu.
+/// Bornes des gardes de la base, à la microseconde, en heures écoulées comme elles : 44 jours depuis la réception, 89
+/// depuis la clôture ; et la réponse partie (`sent_at`), que l'envoi soit en file, annulé ou au résultat inconnu.
 #[tokio::test]
 async fn ac_p2_t8b_database_guards_hold_at_their_exact_bounds() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -406,11 +406,11 @@ async fn ac_p2_t8b_database_guards_hold_at_their_exact_bounds() -> TestResult {
         "INSERT INTO inbound_purges (inbound_id, reason) VALUES ('0190a8f0-0000-7000-8000-000000000101', 'retention')";
     let file = "UPDATE reply_files SET purged_at = now()";
     for (setup, sql, denied) in [
-        ("UPDATE inbound_emails SET received_at = now() - interval '44 days'", raw, true),
-        ("UPDATE inbound_emails SET received_at = now() - interval '44 days 1 microsecond'", raw, false),
-        ("UPDATE conversations SET status = 'closed', status_since = now() - interval '89 days'", file, true),
+        ("UPDATE inbound_emails SET received_at = now() - interval '1056 hours'", raw, true),
+        ("UPDATE inbound_emails SET received_at = now() - interval '1056 hours 1 microsecond'", raw, false),
+        ("UPDATE conversations SET status = 'closed', status_since = now() - interval '2136 hours'", file, true),
         (
-            "UPDATE conversations SET status = 'closed', status_since = now() - interval '89 days 1 microsecond'",
+            "UPDATE conversations SET status = 'closed', status_since = now() - interval '2136 hours 1 microsecond'",
             file,
             false,
         ),
@@ -435,5 +435,53 @@ async fn ac_p2_t8b_database_guards_hold_at_their_exact_bounds() -> TestResult {
     ] {
         assert_eq!(denied_after(&pool, setup, sql).await?, denied, "{setup}");
     }
+    Ok(())
+}
+
+/// La file de traitement (0093) et la rétention. Un email encore en file n'est ni compté, ni marqué, ni marquable, même
+/// s'il a une issue ; un rejeu pas encore validé gagne contre une purge partie avant lui ; et le contrôle quotidien ne
+/// remet jamais en file un brut purgé, même si son issue a disparu.
+#[tokio::test]
+async fn ac_p2_t8b_retention_spares_the_processing_queue() -> TestResult {
+    const QUEUE: &str = "SELECT right(inbound_id::text, 3) FROM inbound_queue ORDER BY 1";
+    let (pool, _db) = testkit::db::fresh().await?;
+    aged(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let before = texts(&pool, QUEUE).await?;
+    assert!(before.contains(&"106".to_owned()), "{before:?}");
+    // Le doublon 107 est resté en file (décalage) : il attend, le lot passe quand même.
+    let stuck = "INSERT INTO inbound_queue SELECT id, mailbox_id, received_at FROM inbound_emails WHERE uid = 7";
+    sqlx::query(stuck).execute(&pool).await?;
+    let due = due_raws(&app, ago(90)?).await?.items;
+    let mark = "INSERT INTO inbound_purges (inbound_id, reason) VALUES ($1::uuid, 'retention')";
+    let denied = sqlx::query(mark).bind("0190a8f0-0000-7000-8000-000000000107").execute(&app).await;
+    assert_eq!(common::sqlstate(denied)?.as_deref(), Some(INSUFFICIENT_PRIVILEGE));
+
+    // Rejeu à la main de la sonde 108, ligne du registre verrouillée d'abord (OPERATIONS §3) : la purge attend, puis cède.
+    let mut replay = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM inbound_emails WHERE uid = 8 FOR UPDATE").execute(&mut *replay).await?;
+    let probe = "0190a8f0-0000-7000-8000-000000000108";
+    sqlx::query("DELETE FROM inbound_outcomes WHERE inbound_id = $1::uuid").bind(probe).execute(&mut *replay).await?;
+    let racing = tokio::spawn({
+        let app = app.clone();
+        async move { sqlx::query(mark).bind(probe).execute(&app).await }
+    });
+    wait_for_a_waiter(&pool).await?;
+    replay.commit().await?;
+    assert_eq!(common::sqlstate(racing.await?)?.as_deref(), Some(INSUFFICIENT_PRIVILEGE));
+    assert!(texts(&pool, QUEUE).await?.contains(&"108".to_owned()), "le rejeu demandé n'est pas perdu");
+
+    let purged = purge_raws(&app, ago(90)?, ago(0)?, &mut RawCursor::default()).await?;
+    assert_eq!(i64::try_from(purged)?, due - 1, "l'essai comptait 108, remis en file depuis");
+    let marked = texts(&pool, PURGED).await?;
+    assert!(!marked.iter().any(|m| ["106", "107", "108"].iter().any(|id| m.starts_with(id))), "{marked:?}");
+
+    // Issue d'un brut purgé supprimée : ni le rejeu ni le contrôle quotidien ne le remettent en file.
+    let queue = texts(&pool, QUEUE).await?;
+    sqlx::query("DELETE FROM inbound_outcomes WHERE inbound_id IN (SELECT inbound_id FROM inbound_purges)")
+        .execute(&pool)
+        .await?;
+    assert_eq!(store::ingest::requeue_lost(&app, ago(0)?, 100).await?, 0, "aucune alerte");
+    assert_eq!(texts(&pool, QUEUE).await?, queue);
     Ok(())
 }

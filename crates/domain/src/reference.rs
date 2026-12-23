@@ -121,7 +121,7 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         Command::RecordPublicReplyFailed { .. } | Command::RecordPublicReplyBounced { .. } => {
             Some(Trigger::PublicReplyFailed)
         }
-        Command::RecordPublicReplySent { since: SinceQueued::NeedsTeam, .. }
+        Command::RecordPublicReplySent { since: SinceQueued::Superseded, .. }
         | Command::Open { .. }
         | Command::AddNote { .. }
         | Command::Assign { .. }

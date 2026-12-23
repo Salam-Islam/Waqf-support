@@ -156,9 +156,12 @@ async fn ac_p1_t8d_skip_link_targets_main() -> R<()> {
         ("/".to_owned(), "fr"),
         ("/passkeys/new".to_owned(), "fr"),
         ("/invitation/inconnu".to_owned(), "fr"),
+        ("/passkeys".to_owned(), "ar"),
         ("/".to_owned(), "ar"),
     ] {
-        let req = Request::get(&uri).header(header::COOKIE, &cookie).header(header::ACCEPT_LANGUAGE, lang);
+        // L'accueil est celui du visiteur : un agent connecté est mené à ses demandes (P1-T22e).
+        let who = if uri == "/" { "" } else { cookie.as_str() };
+        let req = Request::get(&uri).header(header::COOKIE, who).header(header::ACCEPT_LANGUAGE, lang);
         let res = app.clone().oneshot(req.body(Body::empty())?).await?;
         let html = String::from_utf8_lossy(&to_bytes(res.into_body(), 1 << 22).await?).into_owned();
         let body = html.split("<body>").nth(1).ok_or("pas de body")?;
@@ -214,8 +217,8 @@ async fn ac_p1_t8e_row_states_have_text() -> R<()> {
     let icon = |name: &str| {
         format!(r#"<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{name}"/></svg>"#)
     };
-    // P1-T21b : la priorité est un signe (carré tourné) suivi de son texte pour les lecteurs d'écran.
-    assert!(line.contains(r#"<i class="s-pri"></i><span class="visually-hidden">Priorité urgente</span>"#), "{line}");
+    // P1-T22c : la priorité se lit en toutes lettres.
+    assert!(line.contains(r#"<span class="mark mark-priority">Priorité urgente</span>"#), "{line}");
     for (class, name, text) in [
         ("mark mark-warn", "mark-warn", "Expéditeur non vérifié"),
         ("mark mark-warn", "mark-warn", "Courrier indésirable"),
@@ -261,7 +264,7 @@ async fn ac_p1_t8d_marks_are_separate_badges() -> R<()> {
         .ok_or("encadré")?;
     // Expéditeur différent, DMARC, imitation, indésirables : quatre lignes.
     assert_eq!(group.matches("<p>").count(), 4, "{group}");
-    assert!(page.contains("<span class=\"badge-alerte\" id=\"address-alert\">adresse inconnue</span>"), "{page}");
+    assert!(page.contains("<span class=\"badge-alerte\" id=\"address-alert\">adresse non confirmée</span>"), "{page}");
     assert!(page.contains("class=\"message message-inbound"), "{page}");
     Ok(())
 }
@@ -298,8 +301,8 @@ async fn ac_p1_t8d_inbox_shows_preview_priority_awaiting() -> R<()> {
     assert!(lc.contains("texte-reçu-c") && !html.contains("note-secrète-interne"), "{lc}");
     assert!(ld.contains(&"x".repeat(140)) && !ld.contains(&"x".repeat(141)), "{ld}");
     // Priorité : une marque seulement si elle est haute ou urgente.
-    assert!(la.contains("<i class=\"s-pri\"></i><span class=\"visually-hidden\">Priorité haute</span>"), "{la}");
-    assert!(lc.contains("<i class=\"s-pri\"></i><span class=\"visually-hidden\">Priorité urgente</span>"), "{lc}");
+    assert!(la.contains("<span class=\"mark mark-priority\">Priorité haute</span>"), "{la}");
+    assert!(lc.contains("<span class=\"mark mark-priority\">Priorité urgente</span>"), "{lc}");
     assert!(!lb.contains("Priorité") && !ld.contains("Priorité"));
     // Réponse attendue : ouverte et dernier message du contact.
     let awaiting = "is-awaiting";

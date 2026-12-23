@@ -72,7 +72,7 @@ pub struct ErasureReauth<'a> {
     pub token: &'a ReauthTokenHash,
 }
 
-/// Efface le contact et ses fiches « ombres » (`linked_contacts`, 0092) : ré-authentification consommée (agent), toute la
+/// Efface le contact et ses fiches « ombres » (`linked_contacts`, 0094) : ré-authentification consommée (agent), toute la
 /// liste, le registre et une ligne d'audit par fiche, dans une transaction, ou rien. Au-delà de
 /// `ERASURE_SHADOWS_PER_TX` ombres, des transactions de plus effacent d'abord les premières ; le contact, qui porte les
 /// liens, part dans la dernière. Le rejeu de la liste (`Eraser::Replay`) n'a pas de session : `reauth` n'y sert pas.

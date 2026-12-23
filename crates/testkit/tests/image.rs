@@ -155,13 +155,10 @@ fn free_port() -> Result<u16, Box<dyn Error>> {
     Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
 }
 
-/// `deploy/staging/compose.yaml` en entier (Caddy, application, PostgreSQL), comme au premier déploiement :
-/// amorçage, migrations, démarrage, puis `/readyz` répond sur le réseau interne et `/healthz` à travers Caddy (TLS 1.3
-/// interne pour `localhost`), qui ne sert jamais `/readyz`.
-/// Sur la pile en marche, les conditions du propriétaire (SECURITY §10) : PostgreSQL n'écoute sur aucun port TCP,
-/// dossier du socket en 0770, connexion sans mot de passe refusée, socket absent du conteneur Caddy.
-#[test]
-fn ac_p0_t9b_readyz_after_boot() -> TestResult {
+/// La pile de `deploy/staging/compose.yaml` avec l'image testée, des secrets jetables et des ports libres ; rend aussi
+/// son dossier de travail et son port HTTPS. Le dossier vient en premier, donc est supprimé en dernier : l'arrêt de la pile lit
+/// encore ses fichiers.
+fn staging_stack() -> Result<(DirGuard, Stack, u16), Box<dyn Error>> {
     let dir = std::env::temp_dir().join(format!("waqf-staging-{}", std::process::id()));
     let secrets = dir.join("secrets");
     std::fs::create_dir_all(&secrets)?;
@@ -198,6 +195,78 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
             ("WAQF_HTTPS_PORT".into(), https.to_string()),
         ],
     };
+    Ok((DirGuard(dir), stack, https))
+}
+
+/// Les vrais `backup.sh` et `restore-check.sh`, sur le vrai PostgreSQL de staging (audit du 22 déc. 2026, T10) : leurs
+/// tests rapides (`backup.rs`, `restore_check.rs`) remplacent `docker` par un faux, donc n'exécutent aucune requête.
+/// Seule différence avec le serveur : le `docker` du PATH vise la pile du test au lieu de `waqf-staging`.
+#[test]
+fn ac_p0_t9c_backup_restored_on_real_postgres() -> TestResult {
+    let (dir, stack, _) = staging_stack()?;
+    let (bin, backups) = (dir.0.join("bin"), dir.0.join("backups"));
+    std::fs::create_dir_all(&bin)?;
+    let docker_path = Command::new("sh").args(["-c", "command -v docker"]).output()?.stdout;
+    let label = "label=com.docker.compose.project=";
+    let wrapper = format!(
+        "#!/bin/bash\nexec {} \"${{@/#{label}waqf-staging/{label}{}}}\"\n",
+        String::from_utf8(docker_path)?.trim(),
+        stack.project
+    );
+    std::fs::write(bin.join("docker"), wrapper)?;
+    std::fs::set_permissions(bin.join("docker"), std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
+    let script = |name: &str| -> Result<(bool, String), Box<dyn Error>> {
+        let file = format!("{}/../../deploy/staging/{name}", env!("CARGO_MANIFEST_DIR"));
+        let out = Command::new("bash").arg(file).env("PATH", &path).env("WAQF_BACKUPS", &backups).output()?;
+        Ok((out.status.success(), String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()))
+    };
+    let sql = |statement: &str| {
+        let psql = "PGPASSWORD=$(cat /run/secrets/superuser_password) exec psql -h /run/waqf-pg -U postgres -d waqf -XqAt -v ON_ERROR_STOP=1 -c \"$1\"";
+        stack.ok(&["exec", "-T", "postgres", "sh", "-c", psql, "sh", statement])
+    };
+    let last = || std::fs::read_to_string(backups.join("restore-check.last"));
+
+    stack.ok(&["up", "--detach", "--wait", "postgres"])?;
+    stack.ok(&["run", "--rm", "bootstrap"])?;
+    stack.ok(&["run", "--rm", "migrate"])?;
+    // Un message en arabe : la restauration recalcule les colonnes de recherche. Puis deux lignes d'audit.
+    sql("WITH c AS (INSERT INTO contacts (display_name) VALUES ('Bilal') RETURNING id),
+              v AS (INSERT INTO conversations (contact_id, channel, status, status_since, subject)
+                    SELECT id, 'email', 'open', now(), 'Écran' FROM c RETURNING id, contact_id)
+         INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+         SELECT id, 'inbound', contact_id, 'شاشة المسجد سوداء' FROM v")?;
+    for _ in 0..2 {
+        sql("SELECT audit.audit_append('system', NULL, 'test.restore', NULL, NULL, '{}'::jsonb)")?;
+    }
+
+    let (ok, output) = script("backup.sh")?;
+    assert!(ok, "backup.sh : {output}");
+    let (ok, output) = script("restore-check.sh")?;
+    assert!(ok, "restore-check.sh : {output}");
+    let migrations = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../store/migrations"))?.count();
+    let result = last()?;
+    assert!(result.starts_with("OK ") && result.contains(&format!(" migrations={migrations} ")), "{result}");
+    let left = sql("SELECT count(*) FROM pg_database WHERE datname = 'waqf_restore_check'")?;
+    assert_eq!(left, "0", "base jetable supprimée");
+
+    // Le journal en service perd sa dernière ligne après la sauvegarde : le contrôle le voit, avec les vraies requêtes.
+    sql("ALTER TABLE audit.audit_log DISABLE TRIGGER ALL;
+         DELETE FROM audit.audit_log WHERE seq = (SELECT max(seq) FROM audit.audit_log)")?;
+    let (ok, output) = script("restore-check.sh")?;
+    assert!(!ok && output.contains("n'existent plus à l'identique en service"), "journal tronqué : {output}");
+    assert!(last()?.starts_with("ECHEC "), "l'échec remplace l'ancien résultat");
+    Ok(())
+}
+
+/// `deploy/staging/compose.yaml` en entier (Caddy, application, PostgreSQL), comme au premier déploiement :
+/// amorçage, migrations, démarrage, puis `/readyz` répond sur le réseau interne et `/healthz` à travers Caddy (TLS 1.3
+/// interne pour `localhost`), qui ne sert jamais `/readyz`.
+/// Sur la pile en marche, les conditions du propriétaire (SECURITY §10) : PostgreSQL n'écoute sur aucun port TCP,
+/// dossier du socket en 0770, connexion sans mot de passe refusée, socket absent du conteneur Caddy.
+#[test]
+fn ac_p0_t9b_readyz_after_boot() -> TestResult {
+    let (dir, stack, https) = staging_stack()?;
 
     stack.ok(&["up", "--detach", "--wait", "postgres"])?;
     stack.ok(&["run", "--rm", "bootstrap"])?;
@@ -223,17 +292,16 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
         let out = Command::new("curl").args(base).args(extra).arg(&url).output()?;
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     };
-    // Au premier démarrage, Caddy écoute avant d'avoir son certificat (quelques dizaines de ms) : une connexion refusée
-    // (code 000) est refaite, toute autre réponse compte telle quelle.
-    let mut health = curl(&[], "/healthz")?;
+    // Caddy écoute avant d'avoir son certificat interne : la connexion TLS est refusée pendant ce court moment.
+    let mut healthy = String::new();
     for _ in 0..HEALTH_ATTEMPTS {
-        if health != " 000" {
+        healthy = curl(&[], "/healthz")?;
+        if healthy != " 000" {
             break;
         }
         sleep(Duration::from_millis(200));
-        health = curl(&[], "/healthz")?;
     }
-    assert_eq!(health, "ok 200", "/healthz à travers Caddy ; journaux :\n{}", logs());
+    assert_eq!(healthy, "ok 200", "/healthz à travers Caddy ; journaux :\n{}", logs());
     assert!(curl(&[], "/readyz")?.ends_with(" 404"), "/readyz public");
     assert_eq!(curl(&["--tls-max", "1.2"], "/healthz")?, " 000", "TLS 1.2 accepté");
 
@@ -252,7 +320,7 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
     // Contrôle fait en dernier : la tâche de traitement, qui ouvre ce dossier, a démarré depuis plusieurs secondes.
     assert!(!logs().contains("stockage des bruts illisible"), "blob_dir refusé ; journaux :\n{}", logs());
     drop(stack);
-    std::fs::remove_dir_all(dir)?;
+    drop(dir);
     Ok(())
 }
 

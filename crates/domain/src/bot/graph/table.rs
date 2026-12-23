@@ -25,8 +25,8 @@ pub struct Entry {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum TableError {
-    /// Plus de `BOT_TABLE_ROWS_MAX` lignes (sous-parcours appelés depuis beaucoup de blocs) : garde-fou du calcul, la
-    /// taille en octets de la table de chaque langue (256 Kio, BOT §5) reste vérifiée à la mise en ligne (P5-T3b).
+    /// Plus de `BOT_TABLE_ROWS_MAX` lignes (sous-parcours appelés depuis beaucoup de blocs) : garde-fou du calcul. La
+    /// taille en octets de la table de chaque langue (`BOT_TABLE_MAX_BYTES`) n'est pas vérifiée ici.
     #[error("table d'écrans trop grande")]
     TooLarge,
 }

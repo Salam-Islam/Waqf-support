@@ -70,8 +70,8 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 | Coordonnées dans un texte | Aucune adresse web, adresse email, suite de 7 chiffres ou plus, ni numéro de compte hors liste officielle | Revérifiées | |
 | Réponse liée | | Existante, publique, non archivée, sans variable d'email | |
 | Sujet « demande délicate » | | Mène à l'équipe ou à une réponse marquée « procédure officielle » (F-SENSITIVE-3 ; plan indenté seulement : le graphe n'a pas de marque délicate, choix du 17 déc. 2026) | |
-| Table d'écrans d'une langue | | 256 Kio au plus | |
-| Traduction en retard sur le français | | | Signalée avec son âge (V3) ; un texte **manquant** est une erreur |
+| Table d'écrans d'une langue | | 256 Kio au plus (aujourd'hui, le poids de ses textes seuls ; la table entière avec P5-T4a) ; un retour arrière ne le revérifie pas, son contenu a déjà été servi | |
+| Traduction en retard sur le français | | | Signalée avec son âge (V3 ; réponses seulement, les textes courts du plan n'ont pas de date par langue) ; un texte **manquant** est une erreur |
 
 - Ces limites sont des constantes de `domain::limits` (préfixe `BOT_`), créées par P5-T1a. Elles ne sont pas réglables : une limite réglable ne
   serait plus couverte par la preuve K10.
@@ -89,7 +89,8 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
   (le navigateur doit donner les mêmes nombres ; la bibliothèque suit Unicode 18). Les réponses de la bibliothèque gardent leurs
   comptes sur le texte saisi : les changer rendrait illisibles des réponses déjà enregistrées et dépasserait la limite de la base.
 - Écritures admises (`domain::script`) : alphabet latin pour les langues latines ; alphabet arabe et latin pour les langues à écriture
-  arabe ; chiffres, ponctuation, symboles et émojis partout. Une langue absente des deux listes n'est pas servie (on l'y ajoute au
+  arabe ; chiffres, ponctuation, symboles et émojis partout. Un émoji tapé au clavier (❤️) garde son sélecteur U+FE0F, refusé ailleurs ;
+  les émojis assemblés (U+200D) restent refusés. Les formules ﷺ, ﷻ et ﷽ sont admises dans toute langue. Une langue absente des deux listes n'est pas servie (on l'y ajoute au
   besoin). Exemples : `fixtures/bot/scripts.txt`. Les réponses de la bibliothèque ne sont pas encore contrôlées par langue (elles le
   seront quand le stockage passera la langue au contrôle).
 
@@ -162,7 +163,8 @@ opaque propre à la version, jamais son numéro.
 4. **Mettre en ligne sans un sujet incomplet.** La version est construite sans les sujets ajoutés que la personne écarte ; ils restent en attente.
 5. **Revenir à une version.** Copie du contenu d'une ancienne version sous un nouveau numéro, après revérification des liens et des coordonnées
    avec les listes du jour. Les écarts entre la version quittée et la version remise restent en attente, marqués « écartés par le retour
-   arrière » ; la mise en ligne suivante les refuse tant qu'ils ne sont pas confirmés ou annulés un par un. Les macros reviennent aussi.
+   arrière » ; la mise en ligne suivante les refuse tant qu'ils ne sont pas confirmés ou annulés un par un (annulé :
+   l'élément a repris exactement la valeur en ligne ; tout autre texte, même corrigé, se confirme). Les macros reviennent aussi.
    Le retour ne compte pas dans le quota des mises en ligne ; il a le sien, 10 par compte sur 24 heures écoulées.
 6. **Arrêter, relancer.** L'indicateur d'arrêt est posé puis levé ; la version désignée ne change pas. Pendant un arrêt, les rédacteurs peuvent
    mettre en place une version corrigée, servie seulement à la relance. L'écran de relance montre la différence entre la dernière version
@@ -377,20 +379,22 @@ décrivent le cas d'un seul parcours ; ils seront réécrits sur le graphe avec 
   Condition (langue, page, canal, heures d'ouverture, « Sinon » obligatoire, 6 branches). Refusés : question libre, appel d'un service, IA.
 - Chaque **sortie** porte un lien au plus, vers un bloc du même parcours. Les boutons fixes restent ajoutés par le moteur (§3).
 - **Déclencheur** : conjonction de critères en liste fermée : canal (bouton du site, application), préfixes de chemin pris dans la liste des
-  sites autorisés (10 au plus), langues. Ni cookie, ni identifiant, ni historique du visiteur. Le serveur choisit le parcours (fonction pure
-  unique, aussi utilisée par l'outil « Qui voit quoi ? ») ; un parcours arrêté ou absent donne la même réponse publique : le formulaire.
+  sites autorisés (10 au plus), langues. De la page visitée, seul le début lisible compte (« /ar/ » pour un titre arabe encodé) ; elle est
+  déclarée par le visiteur : elle choisit un parcours, jamais un contrôle d'accès. Ni cookie, ni identifiant, ni historique du visiteur. Le serveur choisit le parcours (fonction pure
+  unique, aussi utilisée par l'outil « Qui voit quoi ? ») ; un parcours arrêté est passé : le suivant qui
+  correspond prend sa place, puis le parcours par défaut, puis le formulaire (AC-BOT-11).
 
 ### Règles du graphe (s'ajoutent à la §4)
 
 | Règle | Bien formé | Prêt | Conseil |
 |---|---|---|---|
 | Boucles | Aucune, sous-parcours dépliés | | |
-| Profondeur (blocs du Début à une fin) | 12 au plus | | Au-delà de 6 écrans |
+| Profondeur (blocs du Début à une fin) | 12 au plus | | Au-delà de 6 blocs |
 | Blocs | 150 par parcours, 600 dans le bot | | Au-delà de 80 par parcours |
 | Parcours et sous-parcours | 20 au plus | Un parcours par défaut | Parcours masqué par un plus prioritaire |
-| Liens | Un par sortie au plus, même parcours | Chaque sortie reliée ; chaque bloc atteint | |
+| Liens | Un par sortie au plus, même parcours | Chaque sortie reliée ; chaque bloc atteint (par une sortie que le sous-parcours rend vraiment) | |
 | Fin | | Toute marche en avant finit sur Réponse, Équipe ou fin de sous-parcours | |
-| Sous-parcours | Un niveau d'appel | Existant et prêt | Appelé une seule fois |
+| Sous-parcours | Un niveau d'appel | Existant et prêt | Appelé par un seul parcours ; sortie qu'aucune fin atteinte ne rend |
 
 Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 

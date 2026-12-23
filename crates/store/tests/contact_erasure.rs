@@ -1107,7 +1107,7 @@ async fn ac_p2_t8b_live_fingerprint_refused_for_app_rw() -> TestResult {
     Ok(())
 }
 
-/// Purges d'effacement d'avant 0092 : leurs empreintes sont reprises par la migration (son `INSERT … SELECT`, rejoué
+/// Purges d'effacement d'avant 0094 : leurs empreintes sont reprises par la migration (son `INSERT … SELECT`, rejoué
 /// ici) ; une purge de rétention ne l'est pas.
 #[tokio::test]
 async fn ac_p2_t8b_past_purges_backfilled() -> TestResult {
@@ -1120,7 +1120,7 @@ async fn ac_p2_t8b_past_purges_backfilled() -> TestResult {
     )
     .execute(&pool)
     .await?;
-    let migration = include_str!("../migrations/0092_erasure_followup.sql");
+    let migration = include_str!("../migrations/0094_erasure_followup.sql");
     let start = migration.find("INSERT INTO public.erased_raws (raw_sha256)\n  SELECT i.").ok_or("reprise absente")?;
     let backfill: &'static str = migration[start..].split_inclusive(';').next().ok_or("reprise")?;
     sqlx::raw_sql(backfill).execute(&pool).await?;
@@ -1147,5 +1147,46 @@ async fn ac_p2_t8b_erasure_many_shadows_in_batches() -> TestResult {
     assert!(!erased_ids(&pool).await?.contains(&NADIA.to_owned()));
     assert_eq!(erase(&pool, NADIA).await??, Erased::Now);
     assert_eq!(texts(&pool, per_transaction).await?, [vec!["2"], vec!["100"; 10]].concat());
+    Ok(())
+}
+
+/// File des emails à traiter (0093) : un brut effacé dès son enregistrement, balayé après coup ou purgé par l'effacement
+/// d'un contact n'y est plus, le contrôle quotidien ne l'y remet pas, et le traitement ne le voit pas ; un autre attend
+/// toujours.
+#[tokio::test]
+async fn ac_p2_t8b_erased_raw_leaves_the_queue() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let queued = "SELECT encode(substr(i.raw_sha256, 1, 1), 'hex') FROM inbound_queue q
+                  JOIN inbound_emails i ON i.id = q.inbound_id ORDER BY 1";
+    // Effacé dès son enregistrement (0b), balayé après coup (0c), étranger à tout effacement (0d).
+    erasure::restore_raws(&pool, &[sha(0x0b)], at()?).await?;
+    let arrive = "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+                  SELECT '0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 2, n, 'stored', decode(repeat(s, 32), 'hex'), 1
+                    FROM (VALUES (1, '0b'), (2, '0c'), (3, '0d')) AS v (n, s)";
+    assert_eq!(in_tx(&pool, &[arrive]).await?, None);
+    assert_eq!(texts(&pool, queued).await?, ["0c", "0d"], "0b n'attend pas");
+    erasure::restore_raws(&pool, &[sha(0x0c)], at()?).await?;
+    erasure::sweep_raws(&pool, at()?).await?;
+    assert_eq!(texts(&pool, queued).await?, ["0d"]);
+    let later = Timestamp::from_unix_micros(4_000_000_000_000_000)?;
+    assert_eq!(store::ingest::requeue_lost(&pool, later, 100).await?, 0, "rien de perdu");
+    // Brut purgé par l'effacement d'un contact (02, refusé de Nadia, encore dans la file) : il en sort, et n'y revient pas
+    // si son issue disparaît.
+    sqlx::query("INSERT INTO inbound_outcomes (inbound_id, outcome) SELECT inbound_id, 'failed' FROM inbound_queue")
+        .execute(&pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO inbound_queue SELECT id, mailbox_id, received_at FROM inbound_emails
+         WHERE raw_sha256 = decode(repeat('02', 32), 'hex')",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(erase(&pool, NADIA).await??, Erased::Now);
+    assert!(texts(&pool, queued).await?.is_empty(), "02 n'attend plus");
+    sqlx::query("DELETE FROM inbound_outcomes WHERE outcome = 'refused'").execute(&pool).await?;
+    assert_eq!(store::ingest::requeue_lost(&pool, later, 100).await?, 0);
+    let mailbox = domain::ids::MailboxId::parse("0190a8f0-0000-7000-8000-0000000000b1")?;
+    assert!(store::ingest::pending(&mut *pool.acquire().await?, &[mailbox], 10).await?.is_empty());
     Ok(())
 }

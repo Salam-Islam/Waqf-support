@@ -7,10 +7,12 @@ mod guard;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
+use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_imap::error::Error as ImapError;
+use async_imap::imap_proto::{MailboxDatum, Response, Status};
 use async_imap::{Client, Session};
 use domain::limits;
 use domain::mailbox::{FetchBatch, Fetched, ImapUid, MailCursor, MailFolder, SentMessageId, SourceError, UidValidity};
@@ -52,6 +54,9 @@ pub struct ImapIdleSource {
     /// redémarrage recommence l'attente.
     waiting: Vec<Waiting>,
     patience: Duration,
+    idle_wait: Duration,
+    /// Le serveur sait-il attendre (`IDLE`) ? `None` : pas encore demandé.
+    idle: Option<bool>,
 }
 
 struct Waiting {
@@ -102,13 +107,28 @@ async fn bounded<T>(future: impl Future<Output = Result<T, ImapError>>) -> Resul
 
 impl ImapIdleSource {
     pub fn new(settings: ImapSettings, secret: SecretRef, tls: Arc<ClientConfig>) -> Self {
-        Self { settings, secret, tls, session: None, waiting: Vec::new(), patience: limits::IMAP_UNREADABLE_PATIENCE }
+        Self {
+            settings,
+            secret,
+            tls,
+            session: None,
+            waiting: Vec::new(),
+            patience: limits::IMAP_UNREADABLE_PATIENCE,
+            idle_wait: limits::IMAP_IDLE_TIMEOUT,
+            idle: None,
+        }
     }
 
     /// Autre attente que `IMAP_UNREADABLE_PATIENCE` avant de dépasser un email que le serveur ne rend pas (tests).
     #[must_use]
     pub fn with_patience(self, patience: Duration) -> Self {
         Self { patience, ..self }
+    }
+
+    /// Autre attente du nouveau que `IMAP_IDLE_TIMEOUT` (tests).
+    #[must_use]
+    pub fn with_idle_wait(self, idle_wait: Duration) -> Self {
+        Self { idle_wait, ..self }
     }
 
     fn folder_name(&self, folder: MailFolder) -> Result<&str, SourceError> {
@@ -157,8 +177,7 @@ impl ImapIdleSource {
         if !found.is_empty() {
             return Ok(found);
         }
-        session.get_mut().reset();
-        let later = bounded(session.uid_search(format!("UID {first}:*"))).await?;
+        let later = Self::search(session, &format!("UID {first}:*")).await?;
         // `n:*` désigne toujours le dernier email, même d'UID inférieur à n.
         match later.into_iter().filter(|uid| *uid >= first).min() {
             Some(next) => Self::window(session, next).await,
@@ -181,8 +200,7 @@ impl ImapIdleSource {
                 .filter_map(|f| Some((f.uid?, u64::from(f.size?))))
                 .filter(|(uid, _)| (first..=last).contains(uid))
                 .collect();
-            session.get_mut().reset();
-            let present = bounded(session.uid_search(format!("UID {first}:{last}"))).await?;
+            let present = Self::search(session, &format!("UID {first}:{last}")).await?;
             if sizes.keys().all(|uid| present.contains(uid)) {
                 let present: BTreeSet<u32> = present.into_iter().filter(|uid| (first..=last).contains(uid)).collect();
                 let sized = present.into_iter().filter_map(|uid| Some((ImapUid::new(uid)?, sizes.get(&uid).copied())));
@@ -282,10 +300,30 @@ impl ImapIdleSource {
         let mut session = self.session().await?;
         session.get_mut().reset();
         bounded(session.examine(&folder)).await?;
-        session.get_mut().reset();
-        let found = bounded(session.uid_search(format!("HEADER Message-ID \"{}\"", id.as_str()))).await?;
+        let found = !Self::search(&mut session, &format!("HEADER Message-ID \"{}\"", id.as_str())).await?.is_empty();
         self.session = Some(session);
-        Ok(!found.is_empty())
+        Ok(found)
+    }
+
+    /// Les UID que trouve cette recherche. `uid_search` d'async-imap lit un `NO` ou un `BAD` final comme une liste vide
+    /// (audit du 22 déc. 2026, E8) : la réponse finale est donc lue ici, et seul un `OK` permet de dire « rien ».
+    async fn search(session: &mut ImapSession, query: &str) -> Result<BTreeSet<u32>, SourceError> {
+        session.get_mut().reset();
+        let search = async {
+            let sent = session.run_command(format!("UID SEARCH {query}")).await?;
+            let mut found = BTreeSet::new();
+            while let Some(response) = session.read_response().await? {
+                match response.parsed() {
+                    Response::MailboxData(MailboxDatum::Search(uids)) => found.extend(uids),
+                    Response::Done { tag, status, .. } if *tag == sent => {
+                        return Ok((*status == Status::Ok).then_some(found));
+                    }
+                    _ => {}
+                }
+            }
+            Err(ImapError::ConnectionLost)
+        };
+        bounded(search).await?.ok_or(SourceError::Protocol)
     }
 
     /// Rapprochement (P2-T10b) : `EXAMINE` (lecture seule), UID des emails arrivés depuis la veille du jour de `since`,
@@ -304,8 +342,7 @@ impl ImapIdleSource {
         let uid_validity = mailbox.uid_validity.and_then(UidValidity::new).ok_or(SourceError::Protocol)?;
         // Plus grand UID du dossier (UIDNEXT − 1) : rien pour un dossier vide ou un serveur muet.
         let last_uid = mailbox.uid_next.and_then(|next| next.checked_sub(1)).and_then(ImapUid::new);
-        session.get_mut().reset();
-        let mut uids: Vec<u32> = bounded(session.uid_search(format!("SINCE {date}"))).await?.into_iter().collect();
+        let mut uids: Vec<u32> = Self::search(&mut session, &format!("SINCE {date}")).await?.into_iter().collect();
         if let Err(error) = domain::reconcile::check_listed(uids.len()) {
             self.session = Some(session);
             return Err(error);
@@ -355,15 +392,44 @@ impl ImapIdleSource {
         Ok(())
     }
 
-    /// IDLE sur le dossier jusqu'à du nouveau ou `IMAP_IDLE_TIMEOUT` (repli en scrutation).
+    /// IDLE sur le dossier jusqu'à du nouveau ou `idle_wait`. Serveur sans IDLE : la même attente sans
+    /// lui (repli en scrutation). Toute autre erreur est une panne : l'appelant espace ses essais.
     async fn wait_now(&mut self, folder: MailFolder) -> Result<(), SourceError> {
         let mut session = self.session().await?;
         self.select(&mut session, folder).await?;
         session.get_mut().reset();
+        if self.idle.is_none() {
+            let known = bounded(session.capabilities()).await?;
+            // async-imap rend une liste vide quand la connexion est coupée : une panne, pas un serveur sans `IDLE`.
+            if known.is_empty() {
+                return Err(SourceError::Unavailable);
+            }
+            self.idle = Some(known.has_str("IDLE"));
+        }
+        if self.idle == Some(false) {
+            // La session reste ouverte : une relève périodique, sans nouvelle identification à chaque tour.
+            self.session = Some(session);
+            tokio::time::sleep(self.idle_wait).await;
+            return Ok(());
+        }
         let mut idle = session.idle();
-        bounded(idle.init()).await?;
-        let (wait, _stop) = idle.wait_with_timeout(limits::IMAP_IDLE_TIMEOUT);
-        bounded(wait).await?;
+        match timeout(limits::IMAP_COMMAND_TIMEOUT, idle.init()).await {
+            Ok(Ok(())) => {}
+            // Annoncé puis refusé (`BAD`) : async-imap en fait un `ConnectionRefused` portant le texte du serveur ; sans
+            // texte, c'est une coupure. Cette connexion est perdue, les suivantes ne demanderont plus.
+            Ok(Err(ImapError::Io(e))) if e.kind() == ErrorKind::ConnectionRefused && !e.to_string().is_empty() => {
+                self.idle = Some(false);
+                drop(idle);
+                tokio::time::sleep(self.idle_wait).await;
+                return Ok(());
+            }
+            other => bounded(std::future::ready(other.unwrap_or(Err(ImapError::ConnectionLost)))).await?,
+        }
+        let (wait, _stop) = idle.wait_with_timeout(self.idle_wait);
+        // async-imap repart de zéro à chaque « je suis là » du serveur : une seconde borne, pour de bon. Rien de neuf alors.
+        if let Ok(waited) = timeout(self.idle_wait + self.idle_wait / 2, wait).await {
+            bounded(std::future::ready(waited)).await?;
+        }
         self.session = Some(bounded(idle.done()).await?);
         Ok(())
     }

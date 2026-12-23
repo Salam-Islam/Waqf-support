@@ -350,3 +350,9 @@ fn ac_p5_t3_stop_reason_closed_list() {
     assert_eq!(StopReason::parse("un motif libre"), None);
     assert_eq!(StopReason::parse(""), None);
 }
+
+/// Valeurs de BOT §4 et §16 : table d'écrans d'une langue, adresse de la page visitée.
+#[test]
+fn ac_p5_t3_table_and_page_limits_match_docs() {
+    assert_eq!((limits::BOT_TABLE_MAX_BYTES, limits::BOT_VISIT_PAGE_MAX_BYTES), (262_144, 8_192));
+}

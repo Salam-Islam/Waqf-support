@@ -158,7 +158,7 @@ CREATE TABLE sessions (
 -- app_rw seul (migration 0007) : ni révoquée, ni expirée, moins de 12 h d'inactivité. app_rw ne met à jour que
 -- last_seen_at, revoked_at, reauth_at (0010) et reauth_token_hash (0011). Index des sessions ouvertes par agent. Déclencheur : désactiver un agent révoque ses sessions.
 -- Conservation (`ACCESS_TRACE_KEEP`, tâche `purge_acces`) : une session expirée ou révoquée est supprimée 30 jours après sa fin, sauf la
--- dernière vue de chaque compte (dernière activité, page « Qui peut quoi ») ; une invitation, utilisée ou non, 30 jours après son expiration.
+-- dernière vue de chaque compte (dernière activité, page « Équipe ») ; une invitation, utilisée ou non, 30 jours après son expiration.
 -- Une session 'recovery' (code de récupération, 15 min) ne sert qu'à ajouter une passkey : `authn` la refuse ailleurs.
 
 -- État : Existe (migration 0001) mais AUCUN code ne la lit ni ne l'écrit (seuls des tests l'utilisent).
@@ -263,6 +263,17 @@ CREATE TABLE inbound_outcomes (
 );
 -- app_rw : SELECT, INSERT ; ni UPDATE ni DELETE. app_ro : inbound_id, outcome, refuse_reason, decided_at (pas l'empreinte d'adresse).
 
+-- File des emails stockés à traiter (audit du 22 déc. 2026, 0093). Tenue par déclencheurs, dans la transaction de l'appelant : une
+-- ligne entre avec celle du registre, sort avec l'issue ou la purge, revient si `migrator` supprime l'issue (rejeu,
+-- OPERATIONS §3). Contrôlée face au registre une fois par jour (`jobs::queue_check`). Le registre reste la vérité ; la file évite de le relire en entier toutes les 5 s. Aucune donnée personnelle.
+-- État : Existe (migration 0093).
+CREATE TABLE inbound_queue (
+  inbound_id   uuid PRIMARY KEY REFERENCES inbound_emails(id) ON DELETE CASCADE,
+  mailbox_id   uuid NOT NULL REFERENCES mailboxes(id),
+  received_at  timestamptz NOT NULL            -- copies du registre, immuable
+);
+-- app_rw : SELECT, INSERT, DELETE. app_ro : rien.
+
 -- Débuts de traitement d'un email stocké (P1-T18c, 0029). Inscrit AVANT la lecture du brut, effacé du compte dès que le
 -- traitement revient (issue, verrou, panne) : ce qui reste compte les traitements jamais revenus (processus mort en chemin).
 -- Au-delà de PROCESS_MAX_STARTS, l'email passe en `failed` sans être relu. Aucune donnée personnelle.
@@ -360,7 +371,7 @@ CREATE TABLE inbound_purges (
   purged_at   timestamptz NOT NULL DEFAULT now()
 );
 -- app_ro : SELECT. app_rw : SELECT, et INSERT (P2-T8b, 0091) d'une raison `erasure` pour un brut d'un contact effacé
--- seulement (déclencheur `erasure_guard`), ou `retention` (P2-T8b4, 0095) pour un email traité (`ingested`, `duplicate`, `canary`)
+-- seulement (déclencheur `erasure_guard`), ou `retention` (P2-T8b4, 0095) pour un email traité (`ingested`, `duplicate`, `canary`), sorti de `inbound_queue`,
 -- reçu depuis 44 jours (déclencheur `retention_purge_guard`) ; `erase_mail_traces(contact)` (0027, sous `migrator`) reste pour l'exploitation.
 
 -- Effacement d'un contact (P2-T8b). État : Existe (migration 0091).
@@ -377,7 +388,7 @@ CREATE TABLE erasure_blobs (
   blob_sha256 bytea PRIMARY KEY CHECK (octet_length(blob_sha256) = 32),
   queued_at   timestamptz NOT NULL
 );
--- Empreintes des bruts purgés par un effacement (P2-T8b1-suite, migration 0092, purges d'avant reprises), copiées dans la liste
+-- Empreintes des bruts purgés par un effacement (P2-T8b1-suite, migration 0094, purges d'avant reprises), copiées dans la liste
 -- hors base. Un brut de même empreinte enregistré ensuite (boîte IMAP relue après une restauration) est purgé dès son
 -- enregistrement ; un brut arrivé avant son empreinte est purgé au passage suivant de la tâche `effacement`. app_rw : SELECT,
 -- INSERT (refusé si un message d'un contact en service vient de ce brut : `erased_raw_guard`), UPDATE (listed_at).
@@ -936,6 +947,30 @@ CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qu
 | INV-10 | Le public ne reçoit que la version désignée et non arrêtée du bot, qui a passé la vérification « prêt » (formulaire à un clic de tout écran, BOT §6) |
 | INV-11 | Aucun `conversation_events.payload` ni `audit_log.details` ne contient de donnée personnelle |
 
+## Export d'un contact (SPEC F-CONTACT-5)
+
+**Existe (P2-T8b3)** : `store::contact_export::export` (capacité `CanExportPerson`), appelé par la commande `app contact-export`. Tout est lu dans une
+transaction `REPEATABLE READ` en lecture seule, puis écrit dans un dossier neuf (0700, fichiers 0600) : `export.json` et des fichiers `000001.bin`,
+`000002.eml`… dont le nom n'est qu'un numéro. Une table ajoutée à la liste d'effacement ci-dessous se décide aussi ici. Format `contact-export-v1`
+(un champ ajouté garde la version, un champ retiré ou changé de sens la change ; dates en UTC, `AAAA-MM-JJTHH:MM:SSZ`) :
+
+- `format`, `exported_at_unix_seconds` ;
+- `counts` : `messages`, `files_present`, `contents_expired`, `contents_absent` ; `left_out` : `internal_notes`, `replies_not_sent_to_this_contact`, `replies_returned` (nombres seulement) ;
+- un **contenu** est toujours `state` + `file` : `present` (nom du fichier), `expired` (purgé, durée de garde passée, `file` à `null`) ou `absent` (il devrait être dans le stockage et n'y est pas, `file` à `null`) ;
+- `contacts` : la fiche (`id`, `name`, `locale`, `mosque_ref`, `unverified_email`, `created_at`, `emails` avec `email`, `status`, `created_at`), et celles des contacts fusionnés en lui ;
+- `conversations` : `number` (`WS-12`), `subject`, `channel`, `status`, `language`, `attributes`, `tags`, `created_at`, et `messages` : `from` (`contact`, `support` ou `bot`, jamais le nom d'un agent), `address` (expéditeur déclaré), `at`, `language`, `text`, `raw_email` (un contenu, ou `null` si le message n'est pas un email reçu), `files` (`name`, `mime`, `size_bytes`, `scan`, et un contenu) ;
+- `messages_in_other_conversations` : ce qu'il a écrit dans la demande de quelqu'un d'autre (son message et le numéro de la demande, rien d'autre) ;
+- `emails_without_message` : ses emails refusés, en double ou en échec, dont le brut est encore là (`outcome`, `received_at`, `raw_email`).
+
+Une réponse n'est exportée que si le registre `outbound_emails` prouve qu'elle est partie vers une adresse de sa fiche, et vers aucune autre ; destinataire
+effacé ou inconnu, ou envoi sans registre : laissée de côté et comptée. `replies_returned` compte
+les réponses en échec (`failed`) dont le registre porte une adresse de sa fiche : revenues, ou refusées par un serveur de courrier. Les réponses en file
+(`queued`), retenues (`held`) ou annulées (`cancelled`) ne sont pas parties : ni exportées ni comptées. Non signalés : les réponses reçues dans la demande de quelqu'un d'autre, et les
+emails encore sans issue dans `inbound_outcomes`.
+
+Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`), brouillons, réponses jamais parties, messages d'un autre contact, noms des agents, priorité, suivi et échéances. Refus : contact inconnu, effacé, ou fusionné dans un autre
+(l'erreur dit lequel exporter). Au-delà d'une borne `CONTACT_EXPORT_*`, rien n'est écrit.
+
 ## Liste d'effacement RGPD (SPEC F-CONTACT-4)
 
 L'effacement d'un contact traite **exactement** les éléments suivants, dans une transaction, puis les blobs par un job. Toute nouvelle table ou tout nouveau blob
@@ -965,7 +1000,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 
 | Élément | Traitement |
 |---|---|
-| `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures`. **Fiches liées (P2-T8b1-suite, 0092, `linked_contacts`)** : le lien part des adresses de la fiche effacée (vérifiées, non vérifiée, et `email_meta.from_address` de ses messages, seule trace d'un email dont DMARC échoue). Les fiches « ombres » (aucune adresse vérifiée, et rien que des adresses de la personne) sont effacées avec elle, chacune avec sa ligne d'audit. Une adresse annoncée ne prouve rien : une fiche liée qui a une adresse vérifiée (tiers dont l'adresse a pu être usurpée), ou qui a aussi écrit sous une autre adresse, n'est **jamais** effacée d'office ; l'effacement est refusé en la nommant (`ErasureError::Linked`), à effacer à part si c'est la même personne. Deux fiches sans adresse vérifiée qui annoncent la même adresse, que personne n'a vérifiée, partent ensemble : c'est l'adresse que l'on efface. Les liens sont relus sous verrou ; au plus 100 ombres par transaction et 1 000 par appel (`Unfinished` : recommencer, la personne part en dernier). Limites : la fiche d'un usurpateur ne s'efface qu'avec celle du tiers dont elle porte l'adresse ; un `From` illisible qui contient l'adresse parmi d'autres mots n'est pas relié |
+| `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures`. **Fiches liées (P2-T8b1-suite, 0094, `linked_contacts`)** : le lien part des adresses de la fiche effacée (vérifiées, non vérifiée, et `email_meta.from_address` de ses messages, seule trace d'un email dont DMARC échoue). Les fiches « ombres » (aucune adresse vérifiée, et rien que des adresses de la personne) sont effacées avec elle, chacune avec sa ligne d'audit. Une adresse annoncée ne prouve rien : une fiche liée qui a une adresse vérifiée (tiers dont l'adresse a pu être usurpée), ou qui a aussi écrit sous une autre adresse, n'est **jamais** effacée d'office ; l'effacement est refusé en la nommant (`ErasureError::Linked`), à effacer à part si c'est la même personne. Deux fiches sans adresse vérifiée qui annoncent la même adresse, que personne n'a vérifiée, partent ensemble : c'est l'adresse que l'on efface. Les liens sont relus sous verrou ; au plus 100 ombres par transaction et 1 000 par appel (`Unfinished` : recommencer, la personne part en dernier). Limites : la fiche d'un usurpateur ne s'efface qu'avec celle du tiers dont elle porte l'adresse ; un `From` illisible qui contient l'adresse parmi d'autres mots n'est pas relié |
 | `contact_emails` | lignes supprimées (l'adresse non vérifiée y est d'abord ajoutée le temps de la transaction, pour retrouver ses bruts) |
 | `messages` (toutes celles de ses conversations, notes comprises, et celles qu'il a écrites ailleurs) | `body_text` remplacé par un texte fixe « [effacé] », `body_new_text` et `body_html_clean` à NULL |
 | `conversations` | `subject` vidé, `attributes` vidés (`{}` : aucune clé n'est sûre d'être non personnelle) |
@@ -978,7 +1013,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
 | `inbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application ; `inbound_outcomes.sender_sha256` de ses adresses remis à NULL)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement. Limites : un brut dont le `From` ou le fichier était illisible au traitement, un brut mis en échec sans être relu (P1-T18c), ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |
-| Boîte IMAP (P2-T8b1-suite) | **Fait en partie (0092)** : l'empreinte de chaque brut purgé est gardée (`erased_raws`) et copiée dans la liste hors base ; un email de même empreinte relu dans la boîte est purgé dès son enregistrement et jamais traité (`ac_p2_t8b_erasure_imap_mailbox`), ou au passage suivant si l'empreinte arrive après lui (`ac_p2_t8b_fingerprint_after_email_swept`). La relève et le traitement attendent le premier passage de la tâche `effacement`. Email déjà traité : son message n'est pas effacé d'office, `/tasksz` rend `efface_revenu`. Les emails restent **dans la boîte** : les supprimer à la main (OPERATIONS §3) |
+| Boîte IMAP (P2-T8b1-suite) | **Fait en partie (0094)** : l'empreinte de chaque brut purgé est gardée (`erased_raws`) et copiée dans la liste hors base ; un email de même empreinte relu dans la boîte est purgé dès son enregistrement, sorti de la file `inbound_queue` et jamais traité (`ac_p2_t8b_erasure_imap_mailbox`, `ac_p2_t8b_erased_raw_leaves_the_queue`), ou au passage suivant si l'empreinte arrive après lui (`ac_p2_t8b_fingerprint_after_email_swept`). La relève et le traitement attendent le premier passage de la tâche `effacement`. Email déjà traité : son message n'est pas effacé d'office, `/tasksz` rend `efface_revenu`. Les emails restent **dans la boîte** : les supprimer à la main (OPERATIONS §3) |
 | Empreintes gardées (`erased_raws`, `inbound_emails.raw_sha256`, `email_meta.raw_sha256`, liste hors base) | **Gardées après l'effacement, et pourquoi** : SHA-256 de l'email entier. On ne retrouve ni la personne ni le texte à partir d'elle, mais **qui détient déjà l'email exact peut prouver qu'il a été reçu ici, puis effacé** : c'est une donnée pseudonyme, pas anonyme (`app_ro` ne la lit pas, les journaux ne la citent jamais). Sans elle, un email effacé reviendrait à la première relecture de la boîte. **Durée** : au moins celle des sauvegardes (35 jours), et plus longtemps tant que l'email peut rester dans la boîte IMAP, que l'application ne vide pas (P2-T16) : une boîte renumérotée ou une base restaurée la relit en entier. Donc sans limite aujourd'hui ; quand la rétention de la boîte existera, P2-T8b4 fixera la fin (la plus longue des deux durées) |
 | Blobs `.eml` bruts | **Fait (P2-T8b)** : supprimés par la tâche `effacement` (`erasure_blobs`) s'ils ne servent plus ; la procédure `erase_mail_traces` (0027) laisse encore la suppression à la main. **Cible** : supprimés, **y compris toutes leurs versions** (versioning du stockage objet) et la copie chez le second fournisseur |
 | Sauvegardes | effacement au fil de la rotation (35 jours), mentionné dans la politique de confidentialité ; une base restaurée d'avant l'effacement est effacée de nouveau par la liste hors base `<blob_dir>/erasures.list` (tâche `effacement`, `ac_p2_t8b_erasure_replayed_after_restore`). Chaque ligne de la liste est signée (HMAC-SHA-256, sous-clé de `ip_hash_key`, hors du dossier de la liste) : une ligne modifiée ou ajoutée à la main est ignorée, avec une alerte et le passage en échec (`/tasksz` : `effacement_en_panne`). Limite : un serveur perdu avec son disque perd aussi la liste, d'où sa copie hors serveur (OPERATIONS §3) |

@@ -6,10 +6,11 @@ use domain::conversation::DomainError;
 use domain::decide::{Command, Decided, State, decide};
 use domain::role::Role;
 use domain::tag::{TagColor, TagLabels, TagSlug};
-use domain::{AgentId, ConversationId, TagId, Timestamp, limits};
+use domain::{AgentId, ConversationId, MessageId, TagId, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::conversation::{Change, PgRepo, RepoError};
+use store::reply::untagged_since;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -175,6 +176,17 @@ async fn ac_p1_t11_untag_removes_row_and_logs_event() -> TestResult {
             .fetch_all(&pool)
             .await?;
     assert_eq!(kinds, ["Tagged", "Untagged"]);
+    // Vu de la réponse mise en file avant le retrait, l'étiquette a été retirée ; ni après le retrait, ni une autre.
+    let events: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM conversation_events WHERE type IN ('Tagged', 'Untagged') ORDER BY id")
+            .fetch_all(&pool)
+            .await?;
+    let [before, after] = [events.first(), events.last()].map(|e| e.and_then(|e| MessageId::parse(e).ok()));
+    let (before, after) = (before.ok_or("avant")?, after.ok_or("après")?);
+    assert!(untagged_since(&app, id, &before, tag).await?);
+    assert!(!untagged_since(&app, id, &after, tag).await?);
+    let other = new_tag(&pool, "autre").await?;
+    assert!(!untagged_since(&app, id, &before, other).await?);
     let again = decided(&repo, id, Command::Untag { cap: handler(agent)?, tag }, at(3)?).await;
     assert_eq!(again.err().map(|e| e.to_string()), Some(DomainError::NoChange.to_string()));
     Ok(())
