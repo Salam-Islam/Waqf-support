@@ -320,11 +320,18 @@ async fn marked(pool: &PgPool) -> R<Vec<i64>> {
     Ok(bot_rollback::discarded(&mut conn).await?.into_iter().map(|d| d.id).collect())
 }
 
-/// Confirme un écart avec les droits SQL de l'application.
+/// Confirme un écart, changements en attente lus à l'instant.
 async fn confirm(pool: &PgPool, id: i64) -> Result<(), BotStoreError> {
     let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
+    let seen = bot::draft(&mut conn).await?.ok_or(BotStoreError::NoDraft)?.revision();
+    confirm_seen(pool, id, seen).await
+}
+
+/// Confirme un écart vu à la révision `seen`, avec les droits SQL de l'application.
+async fn confirm_seen(pool: &PgPool, id: i64, seen: u64) -> Result<(), BotStoreError> {
+    let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await.map_err(BotStoreError::from)?;
-    let done = bot_rollback::confirm(&mut conn, &publisher().map_err(|_| BotStoreError::Corrupt)?, id).await;
+    let done = bot_rollback::confirm(&mut conn, &publisher().map_err(|_| BotStoreError::Corrupt)?, id, seen).await;
     sqlx::query("RESET ROLE").execute(&mut *conn).await.map_err(BotStoreError::from)?;
     done
 }
@@ -381,8 +388,12 @@ async fn ac_p5_t3_discarded_changes_confirmed_one_by_one() -> R {
     )
     .fetch_all(&pool)
     .await?;
-    let line = |id: i64| (Some(KB.to_owned()), serde_json::json!({ "version": 3, "mark": id }));
-    assert_eq!(audit, [line(first), line(second)]);
+    // Quel écart, en codes et identifiants, jamais de texte.
+    let line = |details: serde_json::Value| (Some(KB.to_owned()), details);
+    let label = serde_json::json!({ "version": 3, "mark": first, "change": "text", "topic": 2, "place": "label", "lang": "fr" });
+    let answer =
+        serde_json::json!({ "version": 3, "mark": second, "change": "response", "response": R1, "lang": "fr" });
+    assert_eq!(audit, [line(label), line(answer)]);
     // Le contenu quitté revient en ligne, confirmé : c'est celui de la version 2.
     assert_eq!(publish(&pool, 6).await, Ok(4));
     assert_eq!(digest_of(&pool, 4).await?, digest_of(&pool, 2).await?);
@@ -390,6 +401,25 @@ async fn ac_p5_t3_discarded_changes_confirmed_one_by_one() -> R {
     assert_eq!(rollback(&pool, 7, 3).await?, 5);
     assert_eq!(confirm(&pool, first).await, Err(BotStoreError::Conflict));
     assert_eq!(publish(&pool, 8).await, Err(BotStoreError::Discarded));
+    Ok(())
+}
+
+/// Une confirmation ne vaut que pour les changements en attente vus : un geste fait entre-temps la refuse, sans effet.
+#[tokio::test]
+async fn ac_p5_t3_discarded_confirm_refused_on_stale_draft() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(rollback(&pool, 4, 1).await?, 3);
+    let mut conn = pool.acquire().await?;
+    let seen = bot::draft(&mut conn).await?.ok_or("aucun changement")?.revision();
+    let ids = marked(&pool).await?;
+    let first = *ids.first().ok_or("aucun écart")?;
+    rename(&pool, 5, 2, "Tout autre texte").await?;
+    assert_eq!(confirm_seen(&pool, first, seen).await, Err(BotStoreError::Conflict));
+    assert_eq!(confirm_seen(&pool, first, seen + 2).await, Err(BotStoreError::Conflict));
+    assert_eq!(marked(&pool).await?, ids);
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.discarded.confirmed'").await?, 0);
+    assert_eq!(confirm_seen(&pool, first, seen + 1).await, Ok(()));
     Ok(())
 }
 

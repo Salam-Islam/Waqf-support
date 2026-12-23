@@ -70,7 +70,7 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 | Coordonnées dans un texte | Aucune adresse web, adresse email, suite de 7 chiffres ou plus, ni numéro de compte hors liste officielle | Revérifiées | |
 | Réponse liée | | Existante, publique, non archivée, sans variable d'email | |
 | Sujet « demande délicate » | | Mène à l'équipe ou à une réponse marquée « procédure officielle » (F-SENSITIVE-3 ; plan indenté seulement : le graphe n'a pas de marque délicate, choix du 17 déc. 2026) | |
-| Table d'écrans d'une langue | | 256 Kio au plus (aujourd'hui, le poids de ses textes seuls ; la table entière avec P5-T4a) | |
+| Table d'écrans d'une langue | | 256 Kio au plus (aujourd'hui, le poids de ses textes seuls ; la table entière avec P5-T4a) ; un retour arrière ne le revérifie pas, son contenu a déjà été servi | |
 | Traduction en retard sur le français | | | Signalée avec son âge (V3 ; réponses seulement, les textes courts du plan n'ont pas de date par langue) ; un texte **manquant** est une erreur |
 
 - Ces limites sont des constantes de `domain::limits` (préfixe `BOT_`), créées par P5-T1a. Elles ne sont pas réglables : une limite réglable ne
@@ -378,7 +378,8 @@ décrivent le cas d'un seul parcours ; ils seront réécrits sur le graphe avec 
   Condition (langue, page, canal, heures d'ouverture, « Sinon » obligatoire, 6 branches). Refusés : question libre, appel d'un service, IA.
 - Chaque **sortie** porte un lien au plus, vers un bloc du même parcours. Les boutons fixes restent ajoutés par le moteur (§3).
 - **Déclencheur** : conjonction de critères en liste fermée : canal (bouton du site, application), préfixes de chemin pris dans la liste des
-  sites autorisés (10 au plus), langues. De la page visitée, seul le début lisible compte (« /ar/ » pour un titre arabe encodé). Ni cookie, ni identifiant, ni historique du visiteur. Le serveur choisit le parcours (fonction pure
+  sites autorisés (10 au plus), langues. De la page visitée, seul le début lisible compte (« /ar/ » pour un titre arabe encodé) ; elle est
+  déclarée par le visiteur : elle choisit un parcours, jamais un contrôle d'accès. Ni cookie, ni identifiant, ni historique du visiteur. Le serveur choisit le parcours (fonction pure
   unique, aussi utilisée par l'outil « Qui voit quoi ? ») ; un parcours arrêté ou absent donne la même réponse publique : le formulaire.
 
 ### Règles du graphe (s'ajoutent à la §4)

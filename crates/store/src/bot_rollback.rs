@@ -8,15 +8,15 @@
 //! (`BOT_ROLLBACK_PER_DAY_MAX`). Seule la version précédente se remet ainsi : une autre attend l'accord d'une
 //! deuxième personne (V1, P5-T3c). Exige `CanPublishBot` (D11), comme la mise en ligne.
 
-use domain::audit::{AuditActor, AuditValue};
+use domain::audit::{AuditActor, AuditCode, AuditValue};
 use domain::authz::CanPublishBot;
 use domain::bot::{Change, Message, TextAt, diff};
 use domain::response::{AllowedLinks, ResponseError};
-use domain::{BotOpId, Timestamp, limits};
+use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
 use kb::bot_format::{self, FormatError};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
-use crate::bot::BotStoreError;
+use crate::bot::{BotStoreError, draft_locked};
 use crate::bot_live::{audited, locked, record};
 use crate::bot_review::{
     ContentDigest, NewVersion, Stored, content_of, has_version, number_u64, quota, record_digest, replayed,
@@ -159,6 +159,8 @@ async fn once(
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Discarded {
     pub id: i64,
+    /// La version créée par le retour.
+    pub version: i64,
     pub change: String,
     pub topic: Option<i64>,
     pub place: Option<String>,
@@ -166,29 +168,66 @@ pub struct Discarded {
     pub lang: Option<String>,
 }
 
+/// Sortes d'écart et places d'un texte : les listes des CHECK de la migration 0046.
+const CHANGES: [&str; 7] = ["added", "removed", "moved", "text", "kind", "mark", "response"];
+const PLACES: [&str; 3] = ["welcome", "label", "message"];
+
+impl Discarded {
+    /// Ce que l'audit garde de l'écart : codes et identifiants.
+    fn details(&self) -> Result<Vec<(&'static str, AuditValue)>, BotStoreError> {
+        let code = |list: &[&'static str], text: &str| {
+            let known = list.iter().find(|c| **c == text).ok_or(BotStoreError::Corrupt)?;
+            AuditCode::from_static(known).map(AuditValue::Code).map_err(|_| BotStoreError::Corrupt)
+        };
+        let mut out = vec![
+            ("version", AuditValue::Int(self.version)),
+            ("mark", AuditValue::Int(self.id)),
+            ("change", code(&CHANGES, &self.change)?),
+        ];
+        out.extend(self.topic.map(|topic| ("topic", AuditValue::Int(topic))));
+        if let Some(place) = &self.place {
+            out.push(("place", code(&PLACES, place)?));
+        }
+        if let Some(response) = &self.response {
+            let id = ResponseId::parse(response).map_err(|_| BotStoreError::Corrupt)?;
+            out.push(("response", AuditValue::Id(id.as_uuid())));
+        }
+        if let Some(lang) = &self.lang {
+            out.push(("lang", AuditValue::Lang(Locale::parse(lang).map_err(|_| BotStoreError::Corrupt)?)));
+        }
+        Ok(out)
+    }
+}
+
 /// Les écarts marqués par le dernier retour et pas encore confirmés, dans leur ordre ; un écart déjà annulé y reste
 /// jusqu'à la mise en ligne, qui ne le compte pas.
 pub async fn discarded(conn: &mut PgConnection) -> Result<Vec<Discarded>, BotStoreError> {
     Ok(sqlx::query_as(
-        "SELECT id, change, topic, place, response_id::text AS response, lang FROM bot_discarded ORDER BY id",
+        "SELECT id, version, change, topic, place, response_id::text AS response, lang FROM bot_discarded ORDER BY id",
     )
     .fetch_all(conn)
     .await?)
 }
 
-/// Confirme un écart : il pourra repartir en ligne malgré le retour. Un par un, avec une ligne d'audit. `Conflict` s'il
-/// n'est plus marqué (déjà confirmé, ou remplacé par un autre retour, qui donne d'autres numéros).
-pub async fn confirm(conn: &mut PgConnection, editor: &CanPublishBot, id: i64) -> Result<(), BotStoreError> {
+/// Confirme un écart vu avec les changements en attente à la révision `seen` : il pourra repartir en ligne malgré le
+/// retour. Un par un, avec une ligne d'audit qui le nomme. `Conflict` si un geste a eu lieu depuis, ou si l'écart n'est
+/// plus marqué (déjà confirmé, ou remplacé par un autre retour, qui donne d'autres numéros).
+pub async fn confirm(conn: &mut PgConnection, editor: &CanPublishBot, id: i64, seen: u64) -> Result<(), BotStoreError> {
     let mut tx = conn.begin().await?;
-    // Même verrou que la mise en ligne et le retour : l'un ne passe pas pendant l'autre.
+    // Mêmes verrous que la mise en ligne, dans le même ordre : ni elle, ni un retour, ni un geste ne passe pendant.
     locked(&mut tx).await?;
-    let version: i64 = sqlx::query_scalar("DELETE FROM bot_discarded WHERE id = $1 RETURNING version")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(BotStoreError::Conflict)?;
-    let details = vec![("version", AuditValue::Int(version)), ("mark", AuditValue::Int(id))];
-    record(&mut tx, AuditActor::Agent(editor.agent()), "bot.discarded.confirmed", details).await?;
+    if draft_locked(&mut tx).await?.revision() != seen {
+        return Err(BotStoreError::Conflict);
+    }
+    let gone: Discarded = sqlx::query_as(
+        "DELETE FROM bot_discarded WHERE id = $1
+         RETURNING id, version, change, topic, place, response_id::text AS response, lang",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(BotStoreError::Conflict)?;
+    record(&mut tx, AuditActor::Agent(editor.agent()), "bot.discarded.confirmed", gone.details()?).await?;
     tx.commit().await?;
     Ok(())
 }
