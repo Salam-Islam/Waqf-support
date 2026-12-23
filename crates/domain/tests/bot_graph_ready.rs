@@ -376,7 +376,9 @@ fn ac_p5_t1_graph_ready_exit_never_returned() {
     if let Some(Block { kind: BlockKind::Buttons { buttons, .. }, .. }) =
         flows.get_mut(1).and_then(|s| s.blocks.get_mut(1))
     {
-        buttons.iter_mut().for_each(|b| b.next = to(92));
+        for button in buttons.iter_mut() {
+            button.next = Some(b(92));
+        }
     }
     let graph = Graph::new(flows).unwrap();
     assert_eq!(seen(&graph, &served()), [lost(13), once, unused, lost(93)]);
@@ -385,7 +387,7 @@ fn ac_p5_t1_graph_ready_exit_never_returned() {
     if let Some(caller) = flows.first_mut() {
         caller.blocks.pop();
         if let Some(Block { kind: BlockKind::GoTo { exits, .. }, .. }) = caller.blocks.get_mut(1) {
-            *exits = vec![to(12), to(12)];
+            *exits = vec![Some(b(12)), Some(b(12))];
         }
     }
     let graph = Graph::new(flows).unwrap();
@@ -396,11 +398,6 @@ fn ac_p5_t1_graph_ready_exit_never_returned() {
     flows.pop();
     let graph = Graph::new(flows).unwrap();
     assert_eq!(seen(&graph, &served()), one(Level::Error, GraphCode::MissingSub, GraphPlace::Block(b(11))));
-}
-
-#[cfg(test)]
-fn to(n: u32) -> Option<BlockId> {
-    Some(b(n))
 }
 
 proptest! {
