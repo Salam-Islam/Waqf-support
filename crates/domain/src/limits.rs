@@ -657,6 +657,9 @@ const _: () =
 /// rend au plus un jeton par octet : c'est un vrai majorant, même pour un texte hostile (2 000 jetons).
 pub const AI_QUESTION_MAX_BYTES: usize = 2_000;
 const _: () = assert!(AI_QUESTION_MAX_BYTES <= AI_REDACT_MAX_CHARS);
+/// IA : fin de texte jetée quand la question dépasse `AI_REDACT_MAX_CHARS`, en caractères : un numéro ou un IBAN (34
+/// signes, séparés par trois au plus) coupé là n'est plus reconnu par le masquage.
+pub const AI_QUESTION_UNSURE_TAIL_CHARS: usize = 200;
 /// IA (AI §3) : sources données au modèle, au plus (Hit@5).
 pub const AI_SOURCES_MAX: usize = 5;
 /// IA : réponses de la bibliothèque comparées à une question, au plus, les plus récemment vérifiées d'abord.

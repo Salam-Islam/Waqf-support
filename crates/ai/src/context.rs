@@ -55,7 +55,7 @@ impl Question {
         let masked = redact(&text).map_err(|_| ContextError::TooLarge)?;
         let whole = masked.text().len();
         let sure = if overflow {
-            masked.text().char_indices().nth_back(UNSURE_TAIL_CHARS - 1).map_or(0, |(at, _)| at)
+            masked.text().char_indices().nth_back(limits::AI_QUESTION_UNSURE_TAIL_CHARS - 1).map_or(0, |(at, _)| at)
         } else {
             whole
         };
@@ -144,10 +144,6 @@ fn clean(raw: &str) -> (String, bool) {
     }
     (text, false)
 }
-
-/// Fin de texte jetée quand la question dépasse `AI_REDACT_MAX_CHARS`, en caractères : un numéro ou un IBAN (34 signes et
-/// leurs trous) coupé là n'est plus reconnu par le masquage.
-const UNSURE_TAIL_CHARS: usize = 200;
 
 /// Les 8 octets du nonce en 16 lettres de `a` à `p` : aucun chiffre que le masquage pourrait prendre pour un numéro.
 fn letters(nonce: &Nonce) -> String {
