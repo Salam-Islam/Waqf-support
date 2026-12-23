@@ -343,6 +343,8 @@ async fn ac_p5_t3_discarded_change_undone_unblocks_publish() -> R {
     assert_eq!(publish(&pool, 7).await, Err(BotStoreError::Discarded));
     assert_eq!(marked(&pool).await?.len(), 2);
     revise(&pool, 4, "Voir [l'aide](lien:1).").await?;
+    // Un changement sans rapport avec les écarts part en ligne avec le reste.
+    rename(&pool, 11, 3, "Divers").await?;
     assert_eq!(publish(&pool, 8).await, Ok(4));
     assert_eq!(marked(&pool).await?, Vec::<i64>::new());
     rename(&pool, 9, 2, "Mot de passe").await?;

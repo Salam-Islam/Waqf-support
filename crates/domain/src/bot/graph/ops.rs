@@ -3,6 +3,7 @@
 //! identifiant de bloc ou de parcours est attribué ici et n'est jamais rendu : une restauration ne reprend qu'un
 //! identifiant déjà attribué. La disposition (positions, notes) n'est pas un geste logique (`bot_layout`).
 
+use std::cmp::Ordering;
 use std::mem::replace;
 
 use super::{Block, BlockId, BlockKind, Flow, FlowId, FlowKind, Graph, GraphError};
@@ -329,20 +330,19 @@ fn remove_exit(flows: &mut [Flow], sub: FlowId, exit: usize) -> Result<GraphOp, 
     }
     let name = names.remove(exit);
     for end in sub_ends(flows, sub)? {
-        if *end == exit {
-            return Err(GraphOpError::ExitUsed);
-        }
-        if *end > exit {
-            *end -= 1;
+        match (*end).cmp(&exit) {
+            Ordering::Less => {}
+            Ordering::Equal => return Err(GraphOpError::ExitUsed),
+            Ordering::Greater => *end -= 1,
         }
     }
     let mut relink = Vec::new();
     for (call, exits) in calls(flows, sub) {
-        if exit < exits.len()
-            && let Some(to) = exits.remove(exit)
-        {
+        let mut rest = exits.split_off(exit.min(exits.len())).into_iter();
+        if let Some(Some(to)) = rest.next() {
             relink.push((call, to));
         }
+        exits.extend(rest);
     }
     Ok(GraphOp::RestoreExit { flow: sub, at: exit, name, relink })
 }

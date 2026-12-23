@@ -285,5 +285,19 @@ async fn ac_p5_t3_review_dates_late_translations() -> R {
         .execute(&pool)
         .await?;
     assert_eq!(late(&["fr", "en"]).await?, since(None));
+    // Un texte d'email abîmé, que le bot ne montre pas, ne bloque pas : l'âge est dit non lu, jamais « à jour ».
+    sqlx::query("UPDATE response_revisions SET email_body = '[x](lien:9)', email_links = '[]' WHERE response_id = $1::uuid AND lang = 'fr' AND revision = 3")
+        .bind(R2)
+        .execute(&pool)
+        .await?;
+    let seen = review(&pool, &["fr", "en"], &allowed()?).await?;
+    assert_eq!((seen.digest.is_some(), seen.late), (true, None));
+    // Une erreur de la base, elle, n'est jamais tue.
+    sqlx::query("ALTER TABLE responses RENAME COLUMN source_lang TO autre").execute(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    assert_eq!(
+        bot_review::review(&mut conn, &[loc("fr")?], &allowed()?).await.err(),
+        Some(BotStoreError::Database { code: Some("42703".to_owned()) })
+    );
     Ok(())
 }
