@@ -48,6 +48,10 @@ fn class(c: char) -> Class {
         | '\u{2460}'..='\u{24FF}'
         | '\u{25A0}'..='\u{27BF}'
         | '\u{2B00}'..='\u{2BFF}'
+        // Sélecteur de présentation d'un émoji (❤️) : `response::check_chars` ne l'admet que derrière un symbole.
+        | '\u{FE0F}'
+        // Formules en un seul caractère (ﷺ, ﷻ, ﷽), écrites telles quelles dans toute langue.
+        | '\u{FDFA}' | '\u{FDFB}' | '\u{FDFD}'
         | '\u{1F000}'..='\u{1FAFF}' => Class::Common,
         '\u{600}'..='\u{6FF}'
         | '\u{750}'..='\u{77F}'

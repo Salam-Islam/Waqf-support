@@ -77,8 +77,9 @@ pub enum State {
 pub enum SinceQueued {
     /// Rien : la réponse est le dernier mot, c'est au client.
     Nothing,
-    /// Un message du client, ou l'échec d'une autre réponse : c'est encore à l'équipe.
-    NeedsTeam,
+    /// Un message du client ou l'échec d'une autre réponse (c'est encore à l'équipe), ou un statut choisi par un agent
+    /// après sa réponse (son dernier geste gagne) : le statut reste.
+    Superseded,
 }
 
 /// Commandes. Chacune exige la capacité de `authz` qui l'autorise (SPEC §0), sauf `WakeSnoozed`, `ReleaseAssignee`, `AutoResolve` et `AutoClose` (voir leur note). L'ouverture et `MarkSpamBySystem` (email
@@ -344,7 +345,7 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::SendPublicReply { cap, expected, message } => {
             return reply_event(conversation, &cap, expected, message);
         }
-        Command::RecordPublicReplySent { message, since: SinceQueued::NeedsTeam, .. } => {
+        Command::RecordPublicReplySent { message, since: SinceQueued::Superseded, .. } => {
             return Ok(vec![Event::PublicReplySent { message }]);
         }
         Command::RecordPublicReplySent { message, since: SinceQueued::Nothing, .. } => {
