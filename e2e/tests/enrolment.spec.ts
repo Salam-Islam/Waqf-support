@@ -5659,6 +5659,62 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
   sql("DELETE FROM articles; DELETE FROM kb_collections");
 });
 
+test("ac_p4_t1g_history_with_keyboard_e2e", async ({ browser }, info) => {
+  // P4-T1g2 : de l'article à son historique puis à la comparaison, au clavier, en français et en arabe, au téléphone.
+  const author = sql("SELECT id::text FROM agents WHERE email = 'admin@example.org'");
+  const collection = sql("INSERT INTO kb_collections (slug, titles, position) VALUES ('h', '{\"fr\": \"Démarrer\"}', 9) RETURNING id::text");
+  const long = "x".repeat(400);
+  for (const { language, dir, title, before, after, added, removed, compare } of [
+    { language: "fr", dir: "ltr", title: "Régler l'heure", before: "Ouvrez le menu.", after: "Ouvrez les réglages.", added: "Ajouté :", removed: "Retiré :", compare: "Comparer" },
+    { language: "ar", dir: "rtl", title: "ضبط الساعة", before: "افتح القائمة.", after: "افتح الإعدادات.", added: "مضاف:", removed: "محذوف:", compare: "قارن" },
+  ]) {
+    const id = sql("SELECT uuidv7()::text");
+    const [t, a, b] = [title, before, after].map((s) => s.replaceAll("'", "''"));
+    const text = (middle: string) => `un\ndeux\ntrois\nquatre\ncinq\n${middle}\n${long}`;
+    sql(`INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+         VALUES ('${id}', '${collection}', '${id}', '${language}', 'historique', '${t}', '${text(b)}', '${author}', now())`);
+    for (const [number, body] of [[1, a], [2, b]] as const) {
+      sql(`INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
+           VALUES ('${id}', ${number}, '${t}', '${text(body)}', '${author}', now())`);
+    }
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const checked = async (step: string) => {
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${step} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      for (const width of [390, 1440]) {
+        await tab.setViewportSize({ width, height: 900 });
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector("main")!.scrollWidth <= document.querySelector("main")!.clientWidth), `${language} ${step} ${width}`).toBe(true);
+        if (process.env.WAQF_SHOTS) await tab.screenshot({ path: `${process.env.WAQF_SHOTS}/${step}-${language}-${width}.png`, fullPage: true });
+      }
+    };
+    await tab.goto(`/kb/${id}`);
+    await tab.locator(`main a[href="/kb/${id}/history"]`).press("Enter");
+    await tab.waitForURL("**/history");
+    await checked("liste");
+    await tab.locator(`main a[href="/kb/${id}/history/2"]`).press("Enter");
+    await tab.waitForURL("**/history/2");
+    await expect(tab.locator("main ins")).toContainText(`${added} ${after}`);
+    await expect(tab.locator("main del")).toContainText(`${removed} ${before}`);
+    await expect(tab.locator("main .response-text")).toHaveCSS("direction", dir);
+    await checked("comparaison");
+    // Choisir « la copie de travail » puis comparer, au clavier, sans JavaScript à soi.
+    await tab.locator('select[name="with"]').focus();
+    await tab.keyboard.press("ArrowDown");
+    await tab.keyboard.press("Tab");
+    await expect(tab.getByRole("button", { name: compare })).toBeFocused();
+    await tab.keyboard.press("Enter");
+    await tab.waitForURL("**/history/2?with=draft");
+    await expect(tab.locator('select[name="with"]')).toHaveValue("draft");
+    await checked("copie-de-travail");
+    expect(errors, language).toEqual([]);
+    await context.close();
+  }
+  sql("DELETE FROM article_versions; DELETE FROM articles; DELETE FROM kb_collections");
+});
+
 test("ac_p2_t6b_team_figures_e2e", async ({ browser }, info) => {
   // P2-T6b2 (F-REPORT-2 à 5) : la page « Chiffres » s'ouvre depuis la navigation ; 4 ou 13 semaines, petits nombres
   // masqués, tableau de chaque agent pour un administrateur, export du tableau affiché. Français et arabe (RTL), clair et
