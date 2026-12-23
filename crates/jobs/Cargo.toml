@@ -20,8 +20,9 @@ store = { path = "../store", version = "0.0.0" }
 # Requêtes avec paramètres liés, via `store` ; transaction de la relève. Sans TLS (base locale, P0-T9b).
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
 thiserror = "2.0.21"
-# `spawn_blocking` : le stockage des blobs écrit sur le disque sans bloquer la boucle asynchrone.
-tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
+# `spawn_blocking` : le stockage des blobs écrit sur le disque sans bloquer la boucle asynchrone. `timeout` : durée d'un
+# dépôt dans « Envoyés » (P1-T9b3).
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "time"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [dev-dependencies]

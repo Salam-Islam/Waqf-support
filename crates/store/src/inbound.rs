@@ -68,6 +68,12 @@ const COPY: &str = "INSERT INTO inbound_copies (mailbox_id, folder, uid_validity
                           AND k.uid_validity = $3 AND k.uid = $4)
      ON CONFLICT DO NOTHING";
 
+// Un brut purgé (effacement, rétention) que la relève vient de réécrire sur le disque en relisant la boîte : la tâche
+// `effacement` le supprime de nouveau. Rien si l'email est encore gardé.
+const PURGED_AGAIN: &str = "INSERT INTO erasure_blobs (blob_sha256, queued_at)
+     SELECT i.raw_sha256, now() FROM inbound_emails i JOIN inbound_purges p ON p.inbound_id = i.id WHERE i.raw_sha256 = $1
+     ON CONFLICT DO NOTHING";
+
 fn folder_name(folder: MailFolder) -> &'static str {
     match folder {
         MailFolder::Inbox => "inbox",
@@ -151,6 +157,7 @@ pub async fn record_batch(
                 .bind(sha)
                 .execute(&mut **tx)
                 .await?;
+            sqlx::query(PURGED_AGAIN).bind(sha).execute(&mut **tx).await?;
         }
     }
     let Some(last_uid) = records.iter().map(|r| r.uid.get()).max() else { return Ok(inserted) };

@@ -20,6 +20,7 @@ pub enum Task {
     Sending,
     Notices,
     SentCheck,
+    SentCopy,
     Wake,
     Deadlines,
     AttachmentPurge,
@@ -30,10 +31,12 @@ pub enum Task {
     AuditAnchor,
     Reconcile,
     Erasure,
+    Retention,
 }
 
 impl Task {
-    /// Le nom écrit au journal, le même que dans `/tasksz` (sauf `annonces`, qui bat avec `envoi`).
+    /// Le nom écrit au journal, le même que dans `/tasksz` (sauf `annonces`, qui bat avec `envoi`, et `copie_envoyes`, avec
+    /// `controle_envoyes`).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Processing => "traitement",
@@ -41,6 +44,7 @@ impl Task {
             Self::Sending => "envoi",
             Self::Notices => "annonces",
             Self::SentCheck => "controle_envoyes",
+            Self::SentCopy => "copie_envoyes",
             Self::Wake => "reveil",
             Self::Deadlines => "echeances",
             Self::AttachmentPurge => "purge_pieces_jointes",
@@ -51,6 +55,7 @@ impl Task {
             Self::AuditAnchor => "empreinte_audit",
             Self::Reconcile => "rapprochement",
             Self::Erasure => "effacement",
+            Self::Retention => "retention",
         }
     }
 }

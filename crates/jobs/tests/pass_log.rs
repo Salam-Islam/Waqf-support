@@ -17,6 +17,7 @@ async fn ac_p2_t19_pass_line_has_fixed_fields_only() {
         (Task::Sending, "envoi"),
         (Task::Notices, "annonces"),
         (Task::SentCheck, "controle_envoyes"),
+        (Task::SentCopy, "copie_envoyes"),
         (Task::Wake, "reveil"),
         (Task::Deadlines, "echeances"),
         (Task::AttachmentPurge, "purge_pieces_jointes"),
@@ -27,6 +28,7 @@ async fn ac_p2_t19_pass_line_has_fixed_fields_only() {
         (Task::AuditAnchor, "empreinte_audit"),
         (Task::Reconcile, "rapprochement"),
         (Task::Erasure, "effacement"),
+        (Task::Retention, "retention"),
         (Task::QueueCheck, "controle_file"),
     ];
     for (task, name) in names {

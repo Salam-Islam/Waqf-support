@@ -241,12 +241,15 @@ async fn erase_one(
     .bind(id.to_string())
     .execute(&mut *tx)
     .await?;
-    // Un accusé de réception encore en file (P1-T16a) est annulé : il ne doit pas faire attendre l'effacement.
+    // Un accusé de réception encore en file (P1-T16a) est annulé : il ne doit pas faire attendre l'effacement. La copie
+    // d'une réponse pas encore déposée dans « Envoyés » (P1-T9b3) aussi, même au bail échu : elle n'ira plus dans la boîte.
     sqlx::query(
         "UPDATE outbox o SET cancelled_at = 'epoch'::timestamptz + $2::bigint * interval '1 microsecond'
          FROM messages m JOIN conversations c ON c.id = m.conversation_id
-         WHERE m.id = o.message_id AND (c.contact_id = $1::uuid OR m.author_contact_id = $1::uuid) AND o.kind = 'ack_email'
-           AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL",
+         WHERE m.id = o.message_id AND (c.contact_id = $1::uuid OR m.author_contact_id = $1::uuid) AND o.kind IN ('ack_email', 'sent_copy')
+           AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
+           AND (o.lease_until IS NULL
+                OR (o.kind = 'sent_copy' AND o.lease_until <= 'epoch'::timestamptz + $2::bigint * interval '1 microsecond'))",
     )
     .bind(id.to_string())
     .bind(now.as_unix_micros())
@@ -348,7 +351,7 @@ where
     lock(&mut tx, sha.as_bytes()).await?;
     let needed: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM attachments WHERE (blob_sha256 = $1 OR rendered_sha256 = $1) AND purged_at IS NULL)
-             OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1)
+             OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1 AND purged_at IS NULL)
              OR EXISTS (SELECT 1 FROM inbound_emails i WHERE i.raw_sha256 = $1
                          AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id))",
     )
@@ -415,7 +418,8 @@ pub async fn restore_raws(pool: &PgPool, shas: &[RawSha256], now: Timestamp) -> 
 }
 
 /// Purge chaque brut enregistré dont l'empreinte est effacée et qui ne l'est pas encore : empreinte arrivée après lui
-/// (liste rejouée), ou en même temps. Son fichier est mis de côté pour `due_blobs`.
+/// (liste rejouée), ou en même temps. Marqué au même instant par la rétention : attendu, puis laissé tel quel. Son fichier
+/// est mis de côté pour `due_blobs` dans tous les cas.
 pub async fn sweep_raws(pool: &PgPool, now: Timestamp) -> Result<(), RepoError> {
     sqlx::query(
         "WITH late AS (
@@ -423,6 +427,7 @@ pub async fn sweep_raws(pool: &PgPool, now: Timestamp) -> Result<(), RepoError> 
             WHERE NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)
          ), purged AS (
            INSERT INTO inbound_purges (inbound_id, reason) SELECT id, 'erasure' FROM late
+           ON CONFLICT (inbound_id) DO NOTHING
          )
          INSERT INTO erasure_blobs (blob_sha256, queued_at)
            SELECT raw_sha256, 'epoch'::timestamptz + $1 * interval '1 microsecond' FROM late

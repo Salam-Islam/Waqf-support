@@ -43,6 +43,7 @@ pub mod report_mask;
 pub mod response;
 pub mod response_actions;
 pub mod response_passage;
+pub mod retention;
 pub mod richtext;
 pub mod rights;
 pub mod role;

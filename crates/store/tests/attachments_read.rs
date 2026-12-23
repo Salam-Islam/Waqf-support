@@ -3,11 +3,13 @@
 
 use domain::attachment::Shown;
 use domain::authz::{CanOpenAttachment, can_open_attachment};
+use domain::ports::RawSha256;
 use domain::role::Role;
 use domain::{AgentId, ConversationNumber, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::attachments::{for_messages, pending_images, rendered_copy, retry_unanswered};
+use store::attachments::{for_messages, pending_images, rendered_copy, retry_unanswered, set_rendered, thumbnail};
+use store::conversation::RepoError;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -328,5 +330,91 @@ async fn ac_p1_t7_sent_files_indexed_by_message() -> TestResult {
     .await?;
     let def = def.ok_or("index reply_files_message absent")?;
     assert!(def.contains("(message_id) WHERE (message_id IS NOT NULL)"), "index partiel sur message_id : {def}");
+    Ok(())
+}
+
+/// La vignette (audit du 22 déc. 2026, R3) suit les règles de la copie : cette demande, saine, ni purgée ni expirée.
+#[tokio::test]
+async fn ac_p1_t7_thumbnail_only_when_visible() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (number, m) = message(&pool).await?;
+    let (other_number, _) = message(&pool).await?;
+    let ok = file(&pool, &m, "ok.png", "clean", Some(1), 30, false).await?;
+    let none = file(&pool, &m, "sans-vignette.png", "clean", Some(2), 30, false).await?;
+    let error = file(&pool, &m, "illisible.png", "error", Some(5), 30, false).await?;
+    let expired = file(&pool, &m, "expiree.png", "clean", Some(3), 0, false).await?;
+    sqlx::query("UPDATE attachments SET thumbnail = 'vignette' WHERE filename <> 'sans-vignette.png'")
+        .execute(&pool)
+        .await?;
+    let app = app_pool(&pool).await?;
+    let mut conn = app.acquire().await?;
+    let cap = cap()?;
+    let n = ConversationNumber::new(u64::try_from(number)?)?;
+    assert_eq!(thumbnail(&mut conn, &cap, n, &ok, now()?).await?.as_deref(), Some(&b"vignette"[..]));
+    for id in [&none, &error, &expired] {
+        assert!(thumbnail(&mut conn, &cap, n, id, now()?).await?.is_none(), "{id}");
+    }
+    let elsewhere = ConversationNumber::new(u64::try_from(other_number)?)?;
+    assert!(thumbnail(&mut conn, &cap, elsewhere, &ok, now()?).await?.is_none());
+    Ok(())
+}
+
+/// La base elle-même refuse une vignette sans copie, vide ou trop lourde, et la retire dès que la copie part ou que la
+/// pièce est purgée, même par une version de l'application qui ne la connaît pas (retour arrière).
+#[tokio::test]
+async fn ac_p1_t7_thumbnail_never_outlives_the_copy() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, m) = message(&pool).await?;
+    file(&pool, &m, "photo.png", "clean", Some(1), 30, false).await?;
+    file(&pool, &m, "autre.png", "clean", Some(2), 30, false).await?;
+    file(&pool, &m, "sans-copie.png", "clean", None, 30, false).await?;
+    let app = app_pool(&pool).await?;
+    let max = i32::try_from(limits::RENDER_THUMBNAIL_MAX_BYTES)?;
+    let set = "UPDATE attachments SET thumbnail = decode(repeat('ab', $2), 'hex') WHERE filename = $1";
+    for (name, size, accepted) in [
+        ("photo.png", 0, false),
+        ("photo.png", max + 1, false),
+        ("sans-copie.png", 8, false),
+        ("photo.png", max, true),
+        ("autre.png", 1, true),
+    ] {
+        let done = sqlx::query(set).bind(name).bind(size).execute(&app).await;
+        let refused = done.err().and_then(|e| e.as_database_error().and_then(|d| d.code().map(|c| c.into_owned())));
+        assert_eq!(refused.as_deref(), (!accepted).then_some("23514"), "{name} {size}");
+    }
+    let kept = "SELECT count(*) FROM attachments WHERE thumbnail IS NOT NULL";
+    for (purge, left) in [
+        ("UPDATE attachments SET rendered_sha256 = NULL WHERE filename = 'photo.png'", 1_i64),
+        ("UPDATE attachments SET purged_at = now() WHERE filename = 'autre.png'", 0),
+    ] {
+        sqlx::query(purge).execute(&app).await?;
+        assert_eq!(sqlx::query_scalar::<_, i64>(kept).fetch_one(&app).await?, left, "{purge}");
+    }
+    Ok(())
+}
+
+/// La copie et sa vignette se rangent ensemble, une seule fois : rien n'est rangé pour une pièce déjà traitée ou expirée.
+#[tokio::test]
+async fn ac_p1_t7_copy_and_thumbnail_set_once() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (number, m) = message(&pool).await?;
+    let id = file(&pool, &m, "photo.png", "pending", None, 30, false).await?;
+    let expired = file(&pool, &m, "expiree.png", "pending", None, 0, false).await?;
+    let app = app_pool(&pool).await?;
+    let mut puts = 0;
+    for (id, byte, done) in [(&id, 1_u8, true), (&id, 2, false), (&expired, 3, false)] {
+        let put = async || {
+            puts += 1;
+            Ok::<(), RepoError>(())
+        };
+        let copy = RawSha256::from_bytes([byte; 32]);
+        assert_eq!(set_rendered(&app, id, copy, Some(b"vignette".as_slice()), now()?, put).await?, done, "{byte}");
+    }
+    assert_eq!(puts, 1, "contenu rangé une seule fois");
+    let mut conn = app.acquire().await?;
+    let (cap, n) = (cap()?, ConversationNumber::new(u64::try_from(number)?)?);
+    let copy = rendered_copy(&mut conn, &cap, n, &id, now()?).await?;
+    assert_eq!(copy.map(|sha| *sha.as_bytes()), Some([1; 32]));
+    assert_eq!(thumbnail(&mut conn, &cap, n, &id, now()?).await?.as_deref(), Some(&b"vignette"[..]));
     Ok(())
 }

@@ -100,6 +100,20 @@ pub const ACCESS_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 pub const ERASURE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 pub const ERASURE_BATCH_MAX: u16 = 100;
 pub const ERASURE_LIST_MAX_BYTES: usize = 4 * MIB;
+/// Durées de conservation réglables (P2-T8b4, `[retention]`), en jours. Planchers : le brut survit aux 35 jours de
+/// sauvegardes, avec une marge (toute sauvegarde contient alors la ligne du registre d'un brut purgé, donc une boîte relue après
+/// une restauration ne le ressuscite pas) ; un fichier envoyé est gardé après la clôture au moins aussi longtemps qu'une
+/// pièce reçue. La base refuse aussi, à un jour près (migration 0095).
+pub const RAW_RETENTION_MIN_DAYS: u32 = 45;
+pub const SENT_FILE_RETENTION_MIN_DAYS: u32 = 90;
+pub const RETENTION_MAX_DAYS: u32 = 3_650;
+/// Rétention : bruts, et autant de fichiers envoyés, marqués par passage. Deux fois ce nombre reste sous `ERASURE_BATCH_MAX`,
+/// au même rythme : la file des contenus à supprimer se vide à chaque passage, et le fichier d'un contact effacé, qui
+/// prend son tour, attend au plus un passage de plus (sauf fichiers qui résistent, repris à chaque passage).
+pub const RETENTION_BATCH_MAX: u16 = 40;
+/// Rétention : pause après un lot plein ou un échec, et pause quand il ne reste rien à faire (ou à l'essai).
+pub const RETENTION_BATCH_PAUSE: Duration = Duration::from_secs(60);
+pub const RETENTION_PERIOD: Duration = Duration::from_hours(24);
 /// Export des données d'un contact (P2-T8b3) : au-delà d'une borne, l'export est refusé en entier, jamais tronqué. Messages
 /// (et demandes), texte des messages gardé en mémoire, fichiers copiés, et taille totale du dossier.
 pub const CONTACT_EXPORT_MESSAGES_MAX: usize = 20_000;
@@ -238,6 +252,11 @@ pub const RENDER_RETRY_MAX: u16 = 1_000;
 pub const RENDER_JOB_INTERVAL: Duration = Duration::from_secs(15);
 pub const RENDER_REQUEST_DEADLINE: Duration = Duration::from_secs(45);
 pub const RENDER_ANSWER_MAX_BYTES: usize = 24 * MIB;
+/// Vignette de l'aperçu (audit du 22 déc. 2026, R3) : deux fois le cadre de l'écran (160 × 120, `waqf.css`), pour les
+/// écrans à double densité, et poids maximal admis par `app` et par la base (migration 0105).
+pub const RENDER_THUMBNAIL_WIDTH: u32 = 320;
+pub const RENDER_THUMBNAIL_HEIGHT: u32 = 240;
+pub const RENDER_THUMBNAIL_MAX_BYTES: usize = 256 * KIB;
 pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
 pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
 pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;
@@ -595,6 +614,16 @@ pub const SETTLE_GIVE_UP_SECS: u64 = 86_400;
 pub const SETTLE_BATCH_MAX: u32 = 20;
 /// Résultat d'envoi inconnu : pause entre deux passages.
 pub const SETTLE_POLL_INTERVAL: Duration = Duration::from_secs(60);
+/// Copie dans « Envoyés » (EMAIL §4.4) : attente après l'envoi, pour trouver la copie d'un serveur qui la dépose lui-même.
+pub const SENT_COPY_DELAY: Duration = Duration::from_secs(60);
+/// Copie dans « Envoyés » : un dépôt qui échoue est repris au barème `OUTBOX_BACKOFF_SECS`, puis à son dernier délai, et
+/// abandonné ce temps après l'envoi : une panne de serveur d'un week-end ne perd aucune copie.
+pub const SENT_COPY_MAX_AGE: Duration = Duration::from_hours(72);
+/// Copie dans « Envoyés » : dépôts au plus par passage (`SETTLE_POLL_INTERVAL`), un seul email en mémoire à la fois.
+pub const SENT_COPY_BATCH_MAX: u32 = 10;
+/// Copie dans « Envoyés » : durée maximale d'un dépôt entier (email recomposé, connexion, recherche, envoi) ; une minute sous
+/// `OUTBOX_LEASE_SECS`, pour noter l'issue avant qu'un autre travailleur puisse reprendre la ligne.
+pub const SENT_COPY_SESSION_MAX: Duration = Duration::from_secs(SMTP_SESSION_MAX_SECS);
 /// Catalogue de tags (P1-T11b) : longueur d'un slug et d'un libellé (en caractères).
 pub const TAG_SLUG_MAX_CHARS: usize = 40;
 pub const TAG_LABEL_MAX_CHARS: usize = 60;

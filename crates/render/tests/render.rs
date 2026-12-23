@@ -3,6 +3,7 @@
 use std::io::Cursor;
 
 use domain::attachment::FileKind;
+use domain::limits;
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use render::{RenderError, render_image};
 
@@ -88,7 +89,8 @@ fn ac_p1_t7_render_strips_metadata() -> TestResult {
     with_text.extend(png_chunk(b"tEXt", &[b"Comment\0", MARK].concat()));
     with_text.extend_from_slice(tail);
     assert!(contains(&with_text, MARK));
-    assert!(!contains(&render_image(&with_text, FileKind::Png)?.png, MARK));
+    let rendered = render_image(&with_text, FileKind::Png)?;
+    assert!(!contains(&rendered.png, MARK) && !contains(&rendered.thumbnail, MARK));
 
     let jpeg = sample(16, 16, ImageFormat::Jpeg)?;
     let (soi, rest) = jpeg.split_at(2);
@@ -98,7 +100,8 @@ fn ac_p1_t7_render_strips_metadata() -> TestResult {
     with_comment.extend_from_slice(MARK);
     with_comment.extend_from_slice(rest);
     assert!(contains(&with_comment, MARK));
-    assert!(!contains(&render_image(&with_comment, FileKind::Jpeg)?.png, MARK));
+    let rendered = render_image(&with_comment, FileKind::Jpeg)?;
+    assert!(!contains(&rendered.png, MARK) && !contains(&rendered.thumbnail, MARK));
     Ok(())
 }
 
@@ -128,6 +131,7 @@ fn ac_p1_t7_render_applies_exif_orientation() -> TestResult {
     tagged.extend_from_slice(rest);
     let rendered = render_image(&tagged, FileKind::Jpeg)?;
     assert_eq!((rendered.width, rendered.height), (10, 20));
+    assert_eq!(thumbnail_size(&rendered.thumbnail)?, (10, 20), "la vignette aussi");
     Ok(())
 }
 
@@ -241,5 +245,68 @@ fn ac_p1_t7_render_jpeg_and_gif_bombs_refused() -> TestResult {
         gif.splice(6..10, dims);
         assert_eq!(render_image(&gif, FileKind::Gif), Err(RenderError::TooLarge), "gif {side}");
     }
+    Ok(())
+}
+
+fn thumbnail_size(content: &[u8]) -> Result<(u32, u32), Box<dyn std::error::Error>> {
+    let picture = image::load_from_memory_with_format(content, ImageFormat::Jpeg)?;
+    Ok((picture.width(), picture.height()))
+}
+
+/// Audit du 22 déc. 2026 (R3) : avec la copie, une vignette JPEG qui tient dans le cadre de l'écran en double densité,
+/// proportions gardées ; une image plus petite n'est jamais agrandie.
+#[test]
+fn ac_p1_t7_render_thumbnail_fits_the_preview() -> TestResult {
+    for ((width, height), expected) in [
+        ((640, 480), (320, 240)),
+        ((640, 320), (320, 160)),
+        ((480, 640), (180, 240)),
+        ((321, 10), (320, 10)),
+        ((10, 241), (10, 240)),
+        ((40, 30), (40, 30)),
+    ] {
+        let rendered = render_image(&sample(width, height, ImageFormat::Png)?, FileKind::Png)?;
+        assert_eq!(FileKind::sniff(&rendered.thumbnail), FileKind::Jpeg);
+        assert_eq!(thumbnail_size(&rendered.thumbnail)?, expected, "{width}x{height}");
+    }
+    Ok(())
+}
+
+/// PNG de bruit pur : sans aucune redondance, comme le grain d'une photo.
+fn noise(width: u32, height: u32) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut state = 1_u32;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state.to_le_bytes()[1]
+    };
+    let pixels = RgbaImage::from_fn(width, height, |_, _| image::Rgba([next(), next(), next(), 255]));
+    let mut out = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(pixels).write_to(&mut out, ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
+/// Le pire contenu tient sous le poids que `app` et la base admettent ; pour une photo plus grande que le cadre, la
+/// vignette pèse au moins dix fois moins que la copie.
+#[test]
+fn ac_p1_t7_render_thumbnail_is_light() -> TestResult {
+    let worst = render_image(&noise(320, 240)?, FileKind::Png)?.thumbnail.len();
+    assert!((50_000..=limits::RENDER_THUMBNAIL_MAX_BYTES).contains(&worst), "{worst}");
+    let photo = render_image(&noise(960, 720)?, FileKind::Png)?;
+    assert!(photo.thumbnail.len() * 10 < photo.png.len(), "{} contre {}", photo.thumbnail.len(), photo.png.len());
+    Ok(())
+}
+
+/// Le JPEG n'a pas de transparence : le fond devient blanc, jamais noir (un logo sombre resterait invisible).
+#[test]
+fn ac_p1_t7_render_thumbnail_transparency_becomes_white() -> TestResult {
+    let pixels = RgbaImage::from_fn(64, 32, |x, _| image::Rgba([0, 0, 0, if x < 32 { 0 } else { 255 }]));
+    let mut content = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(pixels).write_to(&mut content, ImageFormat::Png)?;
+    let rendered = render_image(&content.into_inner(), FileKind::Png)?;
+    let thumbnail = image::load_from_memory_with_format(&rendered.thumbnail, ImageFormat::Jpeg)?.to_rgb8();
+    assert!(thumbnail.get_pixel(8, 16).0.iter().all(|c| *c > 240), "transparent : blanc");
+    assert!(thumbnail.get_pixel(56, 16).0.iter().all(|c| *c < 15), "opaque : inchangé");
     Ok(())
 }

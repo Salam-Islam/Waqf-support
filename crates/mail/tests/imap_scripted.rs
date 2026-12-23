@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use domain::limits;
 use domain::mailbox::{Fetched, ImapUid, MailCursor, MailFolder, SecretName, SentMessageId, SourceError, UidValidity};
-use domain::ports::{InboundMailSource, MailboxListing, SentLookup};
+use domain::ports::{InboundMailSource, MailboxListing, SentDeposit, SentLookup};
 use mail::imap::tls_with_roots;
 use mail::{ImapIdleSource, ImapSettings, SecretRef};
 use rustls::pki_types::pem::PemObject;
@@ -44,6 +44,15 @@ struct Mailbox {
     cut: Option<u32>,
     idle: Idle,
     logins: usize,
+    /// Dossier « Envoyés » non réglé dans la source.
+    unset: bool,
+    /// Lignes de la réponse à `LIST` ; vide : la connexion est coupée.
+    list: &'static str,
+    /// Réponse à `APPEND`, sans attendre le contenu ; vide : la commande n'est pas attendue.
+    append: &'static str,
+    appends: usize,
+    /// `EXAMINE` et `SELECT` sont refusés par `NO`.
+    refused_folder: bool,
 }
 
 /// Ce que fait le serveur d'une commande `IDLE`.
@@ -169,6 +178,20 @@ async fn converse(tcp: TcpStream, acceptor: TlsAcceptor, mailbox: Shared) {
                 }
                 (String::new(), true)
             }
+            Some("LIST") => match mailbox.lock().map(|m| m.list).unwrap_or_default() {
+                "" => return,
+                list => (list.to_owned(), true),
+            },
+            Some("APPEND") => {
+                let answer = mailbox.lock().map(|mut m| {
+                    m.appends += 1;
+                    m.append
+                });
+                let _ =
+                    stream.get_mut().write_all(format!("{tag} {}\r\n", answer.unwrap_or_default()).as_bytes()).await;
+                continue;
+            }
+            Some("SELECT" | "EXAMINE") if mailbox.lock().is_ok_and(|m| m.refused_folder) => (String::new(), false),
             Some("SELECT" | "EXAMINE") => ("* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n".to_owned(), true),
             Some("UID") => mailbox
                 .lock()
@@ -227,7 +250,7 @@ async fn serve(test: &str, mailbox: Mailbox) -> R<(ImapIdleSource, Shared)> {
         port: listener.local_addr()?.port(),
         user: "test".into(),
         junk_folder: Some("Junk".into()),
-        sent_folder: Some("Sent".into()),
+        sent_folder: (!mailbox.unset).then(|| "Sent".into()),
     };
     let shared = Arc::new(Mutex::new(mailbox));
     let (acceptor, seen) = (TlsAcceptor::from(Arc::new(server)), Arc::clone(&shared));
@@ -519,5 +542,67 @@ async fn ac_p1_t1_connection_cut_at_idle_is_a_failure() -> R<()> {
     let (source, _server) = serve("idle-cut", Mailbox { idle: Idle::Cut, ..mailbox([11], &[], &[]) }).await?;
     let mut source = source.with_idle_wait(Duration::from_secs(1));
     assert_eq!(source.wait_for_new(MailFolder::Inbox).await, Err(SourceError::Unavailable));
+    Ok(())
+}
+
+/// P1-T9b3 : un dépôt que le serveur refuse (boîte pleine) n'accuse pas le dossier ; une recherche en panne ne fait pas
+/// déposer une copie de plus.
+#[tokio::test]
+async fn ac_p1_t9b_refused_deposit_or_search_adds_nothing() -> R<()> {
+    let id = SentMessageId::parse(&sent_id(12))?;
+    let full = Mailbox { append: "NO [OVERQUOTA] boite pleine", ..mailbox([11], &[], &[]) };
+    let (mut source, server) = serve("append-full", full).await?;
+    assert_eq!(source.deposit_sent(&id, b"Salam").await, Err(SourceError::Protocol));
+    assert_eq!(server.lock().map_err(|_| "verrou")?.appends, 1);
+    for (test, refused) in [("append-no", "NO [SERVERBUG] panne"), ("append-bad", "BAD commande inconnue")] {
+        let broken = Mailbox { refused_search: Some(refused), ..mailbox([11], &[], &[]) };
+        let (mut source, server) = serve(test, broken).await?;
+        assert!(source.deposit_sent(&id, b"Salam").await.is_err(), "{refused}");
+        assert_eq!(server.lock().map_err(|_| "verrou")?.appends, 0, "{refused}");
+    }
+    let (mut source, server) = serve("append-big", mailbox([11], &[], &[])).await?;
+    let big = vec![b'x'; limits::MAX_RAW_EMAIL_BYTES + 1];
+    assert_eq!(source.deposit_sent(&id, &big).await, Err(SourceError::TooLarge));
+    assert_eq!(server.lock().map_err(|_| "verrou")?.logins, 0, "refusé avant toute connexion");
+    let largest = vec![b'x'; limits::MAX_RAW_EMAIL_BYTES];
+    let full = Mailbox { append: "NO [OVERQUOTA] boite pleine", ..mailbox([11], &[], &[]) };
+    let (mut source, server) = serve("append-largest", full).await?;
+    assert_eq!(source.deposit_sent(&id, &largest).await, Err(SourceError::Protocol));
+    assert_eq!(server.lock().map_err(|_| "verrou")?.appends, 1, "la taille maximale est encore déposée");
+    Ok(())
+}
+
+/// P1-T9b3 : dossier non réglé. Aucun dossier `\Sent` annoncé : `FolderMissing`, rien n'est deviné d'après un nom ;
+/// connexion coupée pendant la liste : une panne, pas un dossier introuvable.
+#[tokio::test]
+async fn ac_p1_t9b_unset_folder_is_never_guessed() -> R<()> {
+    let id = SentMessageId::parse(&sent_id(12))?;
+    let plain = "* LIST () \"/\" INBOX\r\n* LIST (\\Drafts) \"/\" Brouillons\r\n* LIST () \"/\" Sent\r\n";
+    for (test, list, error) in
+        [("list-none", plain, SourceError::FolderMissing), ("list-cut", "", SourceError::Unavailable)]
+    {
+        let (mut source, server) = serve(test, Mailbox { unset: true, list, ..mailbox([11], &[], &[]) }).await?;
+        assert_eq!(source.deposit_sent(&id, b"Salam").await, Err(error), "{test}");
+        assert_eq!(server.lock().map_err(|_| "verrou")?.appends, 0, "{test}");
+    }
+    Ok(())
+}
+
+/// P1-T9b3 : dossier réglé que le serveur refuse d'ouvrir. Il le liste : refus passager, pas un dossier introuvable. Il ne
+/// le liste pas, ou comme un simple nœud : introuvable.
+#[tokio::test]
+async fn ac_p1_t9b_refused_folder_is_missing_only_if_unlisted() -> R<()> {
+    let id = SentMessageId::parse(&sent_id(12))?;
+    for (test, list, error) in [
+        ("no-listed", "* LIST () \"/\" INBOX\r\n* LIST () \"/\" Sent\r\n", SourceError::Protocol),
+        ("no-unlisted", "* LIST () \"/\" INBOX\r\n", SourceError::FolderMissing),
+        ("no-select", "* LIST () \"/\" INBOX\r\n* LIST (\\Noselect) \"/\" Sent\r\n", SourceError::FolderMissing),
+        ("no-cut", "", SourceError::Unavailable),
+    ] {
+        let refused = Mailbox { refused_folder: true, list, ..mailbox([11], &[], &[]) };
+        let (mut source, server) = serve(test, refused).await?;
+        assert_eq!(source.deposit_sent(&id, b"Salam").await, Err(error), "{test}");
+        assert_eq!(server.lock().map_err(|_| "verrou")?.appends, 0, "{test}");
+    }
     Ok(())
 }
