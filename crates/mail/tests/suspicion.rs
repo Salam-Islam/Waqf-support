@@ -132,6 +132,20 @@ fn ac_p2_t4_encoded_or_international_dsn_read() -> TestResult {
     Ok(())
 }
 
+/// Seule la partie des en-têtes d'origine nomme notre envoi : le texte de l'avis peut citer n'importe quel `Message-ID`.
+#[test]
+fn ac_p2_t4_dsn_text_never_names_our_message() -> TestResult {
+    let raw = "From: mailer-daemon@mx.example.net\r\nSubject: Echec\r\nMIME-Version: 1.0\r\n\
+               Content-Type: multipart/report; report-type=delivery-status; boundary=\"b\"\r\n\r\n\
+               --b\r\nContent-Type: text/plain\r\n\r\nMessage-ID: <autre@reply.example.org>\r\n\
+               --b\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.example.net\r\n\r\n\
+               Final-Recipient: rfc822; nadia@example.net\r\nAction: failed\r\n--b--\r\n";
+    let report = parsed(raw)?.dsn.ok_or("DSN attendu")?;
+    assert_eq!(report.failed, ["nadia@example.net"]);
+    assert_eq!(report.original_message_id, None);
+    Ok(())
+}
+
 #[test]
 fn ac_p1_t4_dsn_bounded() -> TestResult {
     let report = parsed(&dsn(limits::PARSED_MAX_RECIPIENTS + 50))?.dsn.ok_or("DSN attendu")?;

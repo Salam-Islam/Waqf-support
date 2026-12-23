@@ -1,19 +1,40 @@
-{% extends "base.html" %}
-{% block title %}{{ tr.msg("passkeys-title") }} · {% endblock %}
-{% block content %}
-<main id="main">
-<h1>{{ tr.msg("passkeys-title") }}</h1>
-{% include "reauth_form.html" %}
-<ul id="passkeys" data-error='{{ tr.msg("passkeys-remove-error") }}'>
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("account-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("account-title") }}</h1>
+<p>{{ tr.msg("account-intro") }}</p>
+</div>
+</header>
+<section aria-labelledby="account-passkeys">
+<h2 id="account-passkeys">{{ tr.msg("passkeys-title") }}</h2>
+<ul id="passkeys" class="cles" data-error='{{ tr.msg("passkeys-remove-error") }}'>
 {%- for item in items %}
-<li>{{ item.label }} · {{ tr.msg("passkeys-created") }} {{ item.created }} · {{ tr.msg("passkeys-last-used") }} {{ item.last_used }}
+<li><span>{{ item.label }} · {{ tr.msg("passkeys-created") }} <time datetime="{{ item.created }}">{{ tr.day(item.created) }}</time> · {{ tr.msg("passkeys-last-used") }} {% if let Some(day) = item.last_used %}<time datetime="{{ day }}">{{ tr.day(day) }}</time>{% else %}{{ tr.msg("passkeys-never-used") }}{% endif %}</span>
 {%- if items.len() > 1 %}
-<button type="button" data-after-reauth hidden data-remove="{{ item.id }}">{{ tr.msg("passkeys-remove") }}</button>
+<button type="button" class="button-neutral" data-after-reauth hidden data-remove="{{ item.id }}">{{ tr.msg("passkeys-remove") }}</button>
 {%- endif %}
 </li>
 {%- endfor %}
 </ul>
+<p><a class="button button-neutral" href="/passkeys/new">{{ tr.msg("add-passkey-title") }}</a></p>
+{%- if items.len() > 1 %}
+{% include "reauth_form.html" %}
+{%- else %}
+<p class="hint">{{ tr.msg("passkeys-only-one") }}</p>
+{%- endif %}
 <p id="enrol-status" aria-live="polite"></p>
-<p><a href="/passkeys/new">{{ tr.msg("add-passkey-title") }}</a></p>
-</main>
+</section>
+<section aria-labelledby="account-codes">
+<h2 id="account-codes">{{ tr.msg("account-codes") }}</h2>
+<p>{{ tr.msg("account-codes-help") }}</p>
+<p><a class="button button-neutral" href="/recovery-codes">{{ tr.msg("codes-renew-title") }}</a></p>
+</section>
+<section aria-labelledby="account-sessions">
+<h2 id="account-sessions">{{ tr.msg("account-sessions") }}</h2>
+<p>{{ tr.msg("account-sessions-help") }}</p>
+<p><button type="button" class="button-neutral" hx-post="/sessions/others" hx-sync="this:drop" hx-target="#sessions-status">{{ tr.msg("sessions-others-button") }}</button></p>
+<p id="sessions-status" aria-live="polite"></p>
+</section>
 {% endblock %}

@@ -20,10 +20,11 @@ use store::sessions::{self, ReauthPurpose, SessionError};
 use store::team::{self, TeamError};
 
 use crate::admin_team::{day, extra_key, role_key};
+use crate::inbox::Nav;
 use crate::login::refused;
 use crate::reauth::presented;
 use crate::session::Signed;
-use crate::{AppState, assets, i18n, no_store, render, with_csrf};
+use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
 /// Rôle proposé dans la liste : valeur envoyée et clé de traduction.
 pub(crate) struct RoleChoice {
@@ -47,6 +48,7 @@ struct ExtraChoice {
 #[template(path = "admin_team_member.html")]
 struct MemberPage<'a> {
     tr: i18n::Tr<'a>,
+    nav: Nav,
     csrf_token: String,
     purpose: &'static str,
     id: String,
@@ -109,8 +111,9 @@ pub(crate) async fn page(
         Vec::new()
     };
     let held_any = extras.iter().any(|e| e.held);
-    with_csrf(&state, &headers, |tr, csrf_token| {
+    with_nav(&state, &headers, &principal, "/admin/team", |tr, csrf_token, nav| {
         render(&MemberPage {
+            nav,
             tr,
             csrf_token,
             purpose: "manage_team",
@@ -124,6 +127,7 @@ pub(crate) async fn page(
             disabled,
         })
     })
+    .await
 }
 
 /// Les huit droits en plus, cochés s'ils sont actifs maintenant.

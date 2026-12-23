@@ -626,7 +626,7 @@ async fn notify(
     Ok(())
 }
 
-/// Un compte actif, tel que le montre la page « Qui peut quoi » (G12).
+/// Un compte actif, tel que le montre la page « Équipe » (G12).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
     pub agent: AgentId,

@@ -447,7 +447,7 @@ Limites connues : la veille scanne l'image du dernier commit de main, pas celle 
 
 **R1 — Compte agent compromis** : fermer le compte (ci-dessous, selon son état), lire l'audit des 30 derniers jours (envois, exports, changements de rôle, articles publiés), annuler les modifications, prévenir les contacts touchés si des réponses frauduleuses sont parties. Post-mortem.
 
-L'agent qui garde l'accès retire lui-même une passkey perdue ou volée depuis « Mes passkeys » (`/passkeys`, après confirmation par une autre passkey), ou les retire toutes sauf la nouvelle après un code de récupération. Aucun écran ne retire les passkeys ni les codes d'une autre personne.
+L'agent qui garde l'accès retire lui-même une passkey perdue ou volée depuis « Mon compte et sécurité » (`/passkeys`, après confirmation par une autre passkey), ou les retire toutes sauf la nouvelle après un code de récupération. Aucun écran ne retire les passkeys ni les codes d'une autre personne.
 
 **Compte volé encore actif, quel que soit son rôle : `agent-reset` seul** (« Accès perdu », plus bas). La commande ferme tout d'un coup, avec trace au journal et annonce par email. Ne transmettre le lien à personne tant que l'identité n'est pas vérifiée : il meurt au bout d'une heure, et personne n'entre plus. Une fois l'identité vérifiée, relancer la commande pour un lien neuf. Un écran déjà ouvert garde au plus 300 secondes son flux d'annonces en direct, qui ne porte que des identifiants de demandes ; toute autre requête est refusée aussitôt.
 

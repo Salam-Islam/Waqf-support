@@ -1,4 +1,4 @@
-//! Mes passkeys (relecture de sécurité de P0, M3 ; SPEC F-AUTH-6) : liste avec la date du dernier usage, et retrait
+//! « Mon compte et sécurité » : passkeys, codes de récupération, autres sessions (P1-T22e). Mes passkeys (relecture de sécurité de P0, M3 ; SPEC F-AUTH-6) : liste avec la date du dernier usage, et retrait
 //! d'une passkey perdue ou volée derrière une ré-authentification pour cette action (jeton `X-Waqf-Reauth`). Jamais
 //! la dernière ; les autres sessions de l'agent tombent avec elle.
 
@@ -13,23 +13,25 @@ use serde_json::json;
 use store::passkeys::{self, Removal};
 use store::sessions::{self, ReauthPurpose, SessionError};
 
+use crate::inbox::Nav;
 use crate::login::{failure, refused};
 use crate::reauth::presented;
 use crate::session::Signed;
-use crate::{AppState, assets, i18n, no_store, render, with_csrf};
+use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
 /// Ligne de la liste : identifiant en base64url (attribut), libellé et dates déjà formatés.
 struct Item {
     id: String,
     label: String,
     created: String,
-    last_used: String,
+    last_used: Option<String>,
 }
 
 #[derive(Template)]
 #[template(path = "passkeys.html")]
 struct PasskeysPage<'a> {
     tr: i18n::Tr<'a>,
+    nav: Nav,
     csrf_token: String,
     purpose: &'static str,
     items: Vec<Item>,
@@ -51,12 +53,13 @@ pub(crate) async fn page(
             id: BASE64URL_NOPAD.encode(&p.credential_id),
             label: p.label,
             created: p.created,
-            last_used: p.last_used.unwrap_or_else(|| "—".to_owned()),
+            last_used: p.last_used,
         })
         .collect();
-    with_csrf(&state, &headers, |tr, csrf_token| {
-        render(&PasskeysPage { tr, csrf_token, purpose: "remove_passkey", items })
+    with_nav(&state, &headers, &principal, "/passkeys", |tr, csrf_token, nav| {
+        render(&PasskeysPage { nav, tr, csrf_token, purpose: "remove_passkey", items })
     })
+    .await
 }
 
 #[derive(Deserialize)]
