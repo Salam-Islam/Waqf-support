@@ -4,7 +4,7 @@
 //! Limite acceptée : une conversation qui change entre deux pages peut y sauter ou s'y répéter.
 
 use domain::conversation::Priority;
-use domain::inbox::{AssigneeFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
+use domain::inbox::{AssigneeFilter, ChannelFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
 use domain::sla::SlaPolicy;
 use domain::{AgentId, ConversationNumber, MessageId, TagId, Timestamp, limits};
 use sqlx::PgConnection;
@@ -119,6 +119,7 @@ pub struct ListFilter {
     pub created_before: Option<Timestamp>,
     pub reply: Option<ReplyFilter>,
     pub language: Option<LanguageFilter>,
+    pub channel: Option<ChannelFilter>,
     /// `None` : le tri par défaut, par priorité puis par ancienneté de la dernière activité.
     pub sort: Option<InboxSort>,
 }
@@ -170,6 +171,7 @@ pub async fn list(
                     ORDER BY m.created_at DESC, m.id DESC LIMIT 1)))
              AND ($13::text IS NULL OR c.language = $13::text)
              AND (NOT $14 OR c.language IS NULL)
+             AND ($20::text IS NULL OR c.channel = $20::conv_channel)
              AND ($3::bigint IS NULL OR CASE WHEN $12
                   THEN (c.updated_at, c.id) < ((SELECT k.updated_at FROM cursor k), (SELECT k.id FROM cursor k))
                   ELSE EXISTS (SELECT 1 FROM cursor k WHERE c.priority < k.priority
@@ -235,6 +237,7 @@ pub async fn list(
     .bind(&sla.resolve)
     .bind(sla.now)
     .bind(sla.soon)
+    .bind(filter.channel.map(ChannelFilter::as_str))
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);

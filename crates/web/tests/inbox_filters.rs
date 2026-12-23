@@ -907,3 +907,36 @@ async fn ac_p1_t14_filter_by_language() -> R<()> {
     assert!(palette.contains(r#"<span class="palette-label">Filtrer par langue</span>"#), "{palette}");
     Ok(())
 }
+
+/// Filtre par canal (`?channel=`, P3-T3) : offert quand le formulaire du site est allumé, ou déjà posé dans l'adresse.
+#[tokio::test]
+async fn ac_p3_t3_filter_by_channel() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
+    let (email, form) = (conv(&pool, "email").await?, conv(&pool, "formulaire").await?);
+    sqlx::query("UPDATE conversations SET channel = 'widget' WHERE number = $1").bind(form).execute(&pool).await?;
+    let open = |filter: &str| format!("/inbox?view=open&{filter}");
+    assert_eq!(shown(&app, &open("channel=widget"), &me).await?, (StatusCode::OK, vec![ws(form)]));
+    assert_eq!(shown(&app, &open("channel=email"), &me).await?, (StatusCode::OK, vec![ws(email)]));
+    assert_eq!(shown(&app, &open("channel="), &me).await?, (StatusCode::OK, sorted(vec![ws(email), ws(form)])));
+    for bad in ["channel=bot", "channel=Email", "channel=email&channel=x"] {
+        let (status, html) = get(&app, &open(bad), &me, "fr").await?;
+        assert_eq!((status, listed(&html).len()), (StatusCode::BAD_REQUEST, 0), "{bad}");
+    }
+    let (_, off) = get(&app, &open("channel="), &me, "fr").await?;
+    assert!(!off.contains("channel-filter"), "formulaire éteint : un seul canal, rien à choisir : {off}");
+    let (_, fr) = get(&app, &open("channel=widget"), &me, "fr").await?;
+    assert!(fr.contains(r#"<label for="channel-filter">Canal</label>"#), "{fr}");
+    assert!(fr.contains(r#"<option value="widget" selected>Formulaire du site</option>"#), "{fr}");
+    assert!(fr.contains(r#"<option value="email">Email</option>"#), "{fr}");
+    assert!(fr.contains("Filtrer par canal"), "commande de la palette : {fr}");
+    assert_eq!(chips(&fr), vec![("Canal Formulaire du site".to_owned(), "/inbox?view=open".to_owned())]);
+    let (_, both) = get(&app, &open("channel=widget&priority=normal"), &me, "fr").await?;
+    assert!(chips(&both).iter().any(|(_, href)| href == "/inbox?view=open&channel=widget"), "{both}");
+    let (_, beside) = get(&app, &format!("/c/{}?view=open&channel=widget", ws(form)), &me, "fr").await?;
+    assert!(!beside.contains("channel-filter"), "{beside}");
+    let (_, ar) = get(&app, &open("channel=widget"), &me, "ar").await?;
+    assert_eq!(chips(&ar), vec![("القناة نموذج الموقع".to_owned(), "/inbox?view=open".to_owned())]);
+    Ok(())
+}
