@@ -737,7 +737,6 @@ kb-lost = Ces éléments ne s'afficheront pas :
 kb-lost-link = Lien refusé, seul son texte reste :
 kb-lost-image = Image qui ne vient pas de l'outil, seul son texte reste :
 kb-lost-image-text = Image sans texte de remplacement :
-kb-preview-images = trop d'images : 20 au plus.
 kb-error-collection = choisissez une collection de la liste.
 kb-error-lang = choisissez une langue de la liste.
 kb-error-slug = minuscules sans accent, chiffres et tirets seulement, 80 caractères au plus.
