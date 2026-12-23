@@ -210,7 +210,7 @@ async fn ac_p3_t3_confirm_links_provisional_contact() -> TestResult {
     let sla = inbox::SlaClock { policy: SlaPolicy::default(), now: now()? };
     let me = AgentId::parse("0190a8f0-0000-7000-8000-000000000001")?;
     let list = inbox::list(&mut conn, InboxView::Open, me, None, inbox::ListFilter::default(), sla).await?;
-    let row = list.rows.iter().find(|r| i64::try_from(r.number).is_ok_and(|n| n == number)).ok_or("hors liste")?;
+    let row = list.rows.iter().find(|r| r.number == number).ok_or("hors liste")?;
     assert_eq!(row.contact_email.as_deref(), Some(TYPED));
     let query = domain::search::SearchText::parse("from:ancienne@example.net")?.ok_or("vide")?;
     let found = store::search::find(&mut conn, &domain::search::Query::parse(&query)?, None).await?;
