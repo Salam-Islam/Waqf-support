@@ -347,7 +347,7 @@ La file est servie **à tour de rôle entre les messages** (une image de chaque 
 L'écran ne montre jamais l'image d'origine. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
 
 Les **images du centre d'aide** (P4-T1e, `jobs::article_images`) suivent chaque lot dans la même tâche et le même dossier d'échange, même si ce lot
-a échoué. L'original vient de la base et la copie y retourne (`article_images`) : `ready`, ou `refused` (illisible, copie de plus de 4 Mio, trois
+a échoué. L'original vient de la base et la copie y retourne (`article_images`) : `ready`, ou `refused` (illisible, copie de plus de 8 Mio, trois
 requêtes prises sans réponse). L'original est alors effacé ; une image refusée se renvoie, `images-retry` ne la concerne pas.
 
 ## 6. Réponse d'un agent

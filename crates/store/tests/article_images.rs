@@ -216,11 +216,14 @@ async fn ac_p4_t1e_stored_images_bounded() -> R {
     let mut desk = desk(&pool).await?;
     let fill = "INSERT INTO article_images (source, author_id, created_at)
                 SELECT 'x', $1::uuid, now() FROM generate_series(1, $2)";
-    // Chaque image en attente réserve la place de sa plus grande copie : 4 Mio, 512 fois dans 2 Gio.
-    sqlx::query(fill).bind(PUBLISHER).bind(510).execute(&pool).await?;
+    // Chaque image en attente réserve la place de sa plus grande copie : 8 Mio, 256 fois dans 2 Gio.
+    sqlx::query(fill).bind(PUBLISHER).bind(255).execute(&pool).await?;
     let max = limits::ARTICLE_IMAGE_MAX_BYTES;
     assert_eq!(desk.add(max).await?, Err(ArticlesError::TooMany), "10 Mio ne tiennent pas dans les 8 restants");
-    assert_eq!(desk.add(2 * limits::ARTICLE_IMAGE_COPY_MAX_BYTES + 1).await?, Err(ArticlesError::TooMany));
+    assert_eq!(desk.add(limits::ARTICLE_IMAGE_COPY_MAX_BYTES + 1).await?, Err(ArticlesError::TooMany));
+    sqlx::query("DELETE FROM article_images WHERE id = (SELECT min(id::text)::uuid FROM article_images)")
+        .execute(&pool)
+        .await?;
     assert!(desk.ready().await.is_ok() && desk.ready().await.is_ok());
     assert!(desk.add(6).await?.is_ok(), "une image prête ne compte que sa copie");
     assert_eq!(desk.add(6).await?, Err(ArticlesError::TooMany));

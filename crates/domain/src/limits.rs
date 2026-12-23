@@ -904,9 +904,10 @@ pub const ARTICLE_VIDEO_START_MAX_SECONDS: u32 = 86_400;
 pub const ARTICLE_IMAGES_MAX: usize = 20;
 /// Une image envoyée : une photo de téléphone entière. Recopiée dans les CHECK de la migration 0107, comme la suivante.
 pub const ARTICLE_IMAGE_MAX_BYTES: usize = 10 * MIB;
-/// Sa copie PNG, la seule servie : au-delà, l'image est refusée comme trop lourde.
-pub const ARTICLE_IMAGE_COPY_MAX_BYTES: usize = 4 * MIB;
-/// Images gardées en base, et leur poids total : la sauvegarde de la base les emporte.
+/// Sa copie PNG, la seule servie : une photo de 1600 × 1600 à gros grain y tient ; au-delà, refusée comme trop lourde.
+pub const ARTICLE_IMAGE_COPY_MAX_BYTES: usize = 8 * MIB;
+/// Images gardées en base, et leur poids total : la sauvegarde de la base les emporte. Celles de toute version publiée un
+/// jour y restent (OPERATIONS §3).
 pub const ARTICLE_IMAGES_STORED_MAX: usize = 1_000;
 pub const ARTICLE_IMAGES_STORED_MAX_BYTES: i64 = 2 * 1024 * 1024 * 1024;
 /// Une image que rien ne cite est effacée ce temps après son envoi, par lots, à chaque passage de la purge.
