@@ -932,18 +932,16 @@ async fn ac_p1_t22_resolve_without_reply_asks_first() -> R<()> {
     let confirmed = form(&version, "resolve&confirm=1");
     assert_eq!(post(&app, n, "status", &agent, confirmed, true).await?.0, StatusCode::OK);
     assert_eq!(row(&pool, n).await?.0, "resolved");
-    // Une réponse partie, même en échec d'envoi : plus de question.
-    for delivery in ["sent", "failed", "queued"] {
+    // Une réponse partie ou en file : plus de question. En échec définitif, le contact n'a rien reçu : question.
+    for (delivery, expected) in [("sent", StatusCode::OK), ("queued", StatusCode::OK), ("failed", StatusCode::CONFLICT)]
+    {
         sqlx::query("DELETE FROM contact_emails").execute(&pool).await?; // l'adresse de la demande précédente
         let n = conversation(&pool).await?;
         sqlx::query(insert).bind(n).bind("public_reply").bind(&me).bind(delivery).execute(&pool).await?;
         let version = form_version(&app, n, &agent).await?;
-        assert_eq!(
-            post(&app, n, "status", &agent, form(&version, "resolve"), true).await?.0,
-            StatusCode::OK,
-            "{delivery}"
-        );
-        assert_eq!(row(&pool, n).await?.0, "resolved", "{delivery}");
+        assert_eq!(post(&app, n, "status", &agent, form(&version, "resolve"), true).await?.0, expected, "{delivery}");
+        let status = if expected == StatusCode::OK { "resolved" } else { "open" };
+        assert_eq!(row(&pool, n).await?.0, status, "{delivery}");
     }
     Ok(())
 }

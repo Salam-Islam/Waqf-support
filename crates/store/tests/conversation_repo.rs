@@ -4,10 +4,11 @@
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry};
 use domain::authz::{CanAssign, CanNote, can_assign, can_note};
+use domain::conversation::Priority;
 use domain::conversation::{Actor, ConversationStatus, DomainError};
 use domain::decide::{Command, Decided, Event, State, decide};
 use domain::role::Role;
-use domain::{AgentId, ConversationId, TagId, Timestamp};
+use domain::{AgentId, ConversationId, Locale, TagId, Timestamp};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgListener, PgPoolOptions};
@@ -291,6 +292,43 @@ fn ac_p0_t5c_events_have_no_personal_data() -> TestResult {
         }
         assert!(payload.to_string().len() <= domain::limits::EVENT_PAYLOAD_MAX_BYTES);
     }
+    Ok(())
+}
+
+/// F-INBOX-2 : la file trie par priorité puis `updated_at`, la plus ancienne d'abord. Ranger une demande (assigner,
+/// désassigner, priorité, langue, étiquettes, note) n'est pas une activité pour le contact : elle garde sa place.
+#[tokio::test]
+async fn ac_p1_t14_filing_keeps_queue_place() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, agent) = fixture(&pool).await?;
+    let repo = app_repo(&pool).await?;
+    let tag: String = sqlx::query_scalar(
+        r#"INSERT INTO tags (slug, label, color) VALUES ('panne', '{"fr":"Panne","ar":"عطل","en":"Outage"}', '#aa0000')
+           RETURNING id::text"#,
+    )
+    .fetch_one(&pool)
+    .await?;
+    let tag = TagId::parse(&tag)?;
+    sqlx::query("UPDATE conversations SET updated_at = 'epoch'").execute(&pool).await?;
+    let place = "SELECT (extract(epoch FROM updated_at) * 1000000)::bigint FROM conversations";
+    let filing = [
+        ("assigner", Command::Assign { cap: handler(agent)?, agent }),
+        ("désassigner", Command::Unassign { cap: handler(agent)? }),
+        ("étiqueter", Command::Tag { cap: handler(agent)?, tag }),
+        ("retirer l'étiquette", Command::Untag { cap: handler(agent)?, tag }),
+        ("priorité", Command::SetPriority { cap: handler(agent)?, priority: Priority::High }),
+        ("langue", Command::SetLanguage { cap: handler(agent)?, language: Locale::parse("ar")? }),
+        ("note", Command::AddNote { cap: noter(agent)? }),
+    ];
+    for (label, command) in filing {
+        let decision = decided(&repo, id, command, now(1)?).await?;
+        repo.commit(change(&decision, now(1)?)).await?;
+        assert_eq!(count(&pool, place).await?, 0, "après « {label} », la demande garde sa place");
+    }
+    // Un changement de statut reste une activité.
+    let resolve = decided(&repo, id, Command::Resolve { cap: handler(agent)? }, now(2)?).await?;
+    repo.commit(change(&resolve, now(2)?)).await?;
+    assert!(count(&pool, place).await? > 0, "résoudre est une activité");
     Ok(())
 }
 
