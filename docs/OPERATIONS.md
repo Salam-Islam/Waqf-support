@@ -273,9 +273,23 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   (restic, ci-dessus), à mettre en place **avant la première vraie boîte de production** : stockage payant, décision du propriétaire.
 - Stockage objet des blobs : versioning activé, réplication quotidienne vers le second fournisseur.
 - **Brut des emails en staging** (P1-T2) : dossier local `blob_dir` (`<blob_dir>/sha256/ab/cd/<empreinte>`), dossiers en 0700 et fichiers en 0600, rien pour les
-  « autres » (sinon démarrage refusé). Il contient des données personnelles. Durée de conservation : **sans limite pour l'instant** (décision du
-  propriétaire du 8 déc. 2026, réglage à offrir ; SECURITY §7 prévoit 90 jours). Un brut purgé garde sa ligne dans `inbound_emails`, marquée dans
+  « autres » (sinon démarrage refusé). Il contient des données personnelles. Durée de conservation : **sans limite par défaut** (décision du
+  propriétaire du 8 déc. 2026 ; réglage : « Durées de conservation », ci-dessous ; SECURITY §7 prévoit 90 jours). Un brut purgé garde sa ligne dans `inbound_emails`, marquée dans
   `inbound_purges`, pour qu'une relecture de la boîte ne le ressuscite jamais. Côté boîte IMAP, les emails relevés y restent : leur rétention est P2-T16.
+- **Durées de conservation** (P2-T8b4, migration 0095) : éteintes tant que la table `[retention]` n'est pas dans `config.local.toml`. **Une suppression ne se défait
+  pas** : toujours passer par l'essai. Deux durées, chacune absente = jamais supprimé : `raw_days` (copie brute des emails, jours depuis la réception,
+  de 45 à 3 650) et `sent_file_days` (contenu des fichiers envoyés avec nos réponses, jours depuis la **clôture** de la demande, de 90 à 3 650).
+  Une durée hors bornes, une table vide ou une faute de frappe empêche `app` de démarrer.
+  1. **Essai** : ajouter à la fin du fichier `[retention]`, `mode = "count"`, `raw_days = 90`, `sent_file_days = 365`, puis recréer `app`. Dans la minute, puis
+     chaque jour, le journal dit « rétention à l'essai » avec `raws`, `raw_bytes`, `sent_files`, `sent_bytes` : ce qui serait supprimé. Rien ne l'est.
+  2. **Allumer** : vérifier que ces nombres sont attendus et que la sauvegarde du jour est faite, puis `mode = "delete"` et recréer `app`. Les éléments partent par
+     lots de 40 de chaque sorte par minute (57 600 par jour), puis un passage par jour. Ligne « passage » de `retention` : `items` = éléments marqués ; les fichiers
+     sont supprimés dans les minutes qui suivent par la tâche `effacement`.
+  3. **Arrêter** : retirer la table (ou remettre `mode = "count"`) et recréer `app`. Ce qui est déjà marqué finit d'être supprimé ; le reste est gardé.
+  Restent toujours : le brut d'un email refusé, en échec ou pas encore traité (il se rejoue depuis lui), les fichiers d'une demande pas fermée ou d'une réponse au
+  résultat d'envoi inconnu, et tout contenu qui sert encore ailleurs. **Sans auto-clôture (`auto_close`), une demande résolue n'est jamais fermée : ses fichiers
+  restent.** Les pièces jointes **reçues** ont leur propre règle, inchangée et toujours active : 90 jours après la réception. Une image plus ancienne refuse cette
+  table : l'ajouter après une livraison réussie, et la retirer avant un retour arrière. Rejouer l'essai après tout raccourcissement d'une durée.
 - **Effacer un contact** (P2-T8b1, migration 0091) : l'effacement complet (fiche, adresses, textes, métadonnées, pièces jointes, outbox, bruts)
   existe dans le code (`store::erasure::erase`, droit D3) mais **aucun écran ne l'appelle encore** (P2-T8b2). La tâche `effacement` (lancée avec
   `traitement`, donc seulement avec `blob_dir`) copie chaque contact effacé dans `<blob_dir>/erasures.list` (identifiants seuls, 0600),
