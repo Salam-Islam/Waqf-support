@@ -1055,6 +1055,7 @@ async fn ac_p1_t22_pass_to_names_colleagues() -> R<()> {
     let offers = |menu: &str, id: &str| menu.contains(&format!("name=\"value\" value=\"{id}\""));
     let (_, html) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
     let free = menu(&html)?;
+    assert!(!offers(&free, "none"), "déjà libre : {free}");
     assert!(offers(&free, &other) && free.contains("<bdi>Bilal</bdi>") && !offers(&free, &me.to_string()), "{free}");
     assert!(html.contains("id=\"assign-me\""), "{html}");
     let assign = "UPDATE conversations SET assignee_id = $2::uuid WHERE number = $1";
@@ -1071,6 +1072,7 @@ async fn ac_p1_t22_pass_to_names_colleagues() -> R<()> {
     sqlx::query(assign).bind(number).bind(me.to_string()).execute(&pool).await?;
     let (_, html) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
     let alone = menu(&html)?;
-    assert!(alone.contains("Aucun autre collègue") && !alone.contains("<form"), "{alone}");
+    assert!(alone.contains("Aucun autre collègue") && !offers(&alone, &other), "{alone}");
+    assert!(offers(&alone, "none"), "toujours possible de la remettre à l'équipe : {alone}");
     Ok(())
 }

@@ -31,6 +31,13 @@
 <button><bdi>{{ name }}</bdi></button>
 </form>
 {%- endfor %}
+{%- if t.assignee.is_some() %}
+<form id="pass-none" class="menu-fin" hx-post="/c/{{ number }}/assign" hx-sync="this:drop" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<input type="hidden" name="value" value="none">
+<button>{{ tr.msg("pass-to-team") }}</button>
+</form>
+{%- endif %}
 </div>
 </details>
 {%- for (value, key) in t.head %}

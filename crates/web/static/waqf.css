@@ -401,6 +401,7 @@ bdi { overflow-wrap: anywhere; }
 .menu-choix { position: absolute; z-index: var(--z-flotte); inset-block-start: calc(100% + var(--u1)); inset-inline-end: 0; display: flex; flex-direction: column; min-inline-size: 11rem; max-block-size: 60vh; padding: 5px; overflow-y: auto; border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); box-shadow: var(--ombre); }
 .menu-choix p { margin: 0; padding: var(--u1) 10px; color: var(--encre-3); font-size: var(--t-12); }
 .menu-choix button { inline-size: 100%; padding: 0 10px; border: 0; border-radius: var(--angle); background: none; color: var(--encre); font-size: var(--t-13); font-weight: var(--gras-texte); text-align: start; }
+.menu-choix .menu-fin { margin-block-start: var(--u1); }
 .menu-choix button:hover { background: var(--lettre); }
 .warnings.history { margin-block-start: var(--u3); }
 .thread { display: flex; flex-direction: column; gap: var(--u4); }

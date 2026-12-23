@@ -39,7 +39,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
   « Passer à », « Mettre en pause », « … » (Autres actions), « Résoudre » à trait. Aucun geste n'est caché dans le panneau.
 - Menus (`details[data-menu]`) : « Passer à », « Mettre en pause » et « … » s'ouvrent sous leur bouton ; un choix par ligne, qui
   agit tout de suite. Échap ou un clic à côté ferme ; Échap et un choix refusé rendent le focus au bouton. Un seul menu
-  ouvert à la fois. Sous 48 rem, un menu prend la largeur de l'écran.
+  ouvert à la fois. « Passer à » finit par « Remettre dans Libres » quand la demande est à quelqu'un. Sous 48 rem, un menu prend la largeur de l'écran.
 - Conversation (P1-T22b) : tous les messages du même côté, initiales du contact ou du collègue en tête d'une suite (décor, le
   nom est écrit à côté) ; contact sur ivoire, équipe sur lapis clair, note interne sur safran avec un cadenas et le mot « Note
   interne ». C'est la seule partie qui défile ; elle s'ouvre sur le dernier message.

@@ -31,6 +31,7 @@ trait Target {
     type R: Repo;
     fn repo(&self) -> &Self::R;
     async fn agent(&self, id: &str, role: Role, state: AgentState) -> TestResult<AgentId>;
+    async fn disable(&self, id: AgentId) -> TestResult;
     async fn tag(&self, slug: &str, state: TagState) -> TestResult<TagId>;
     /// Une demande neuve (version 0, priorité normale) : ouverte, en attente depuis `since` ou résolue par le système.
     async fn conversation(&self, status: ConversationStatus, since: Timestamp) -> TestResult<ConversationId>;
@@ -77,6 +78,13 @@ impl Target for Pg {
         .execute(&self.pool)
         .await?;
         Ok(AgentId::parse(id)?)
+    }
+    async fn disable(&self, id: AgentId) -> TestResult {
+        sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid")
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
     async fn tag(&self, slug: &str, state: TagState) -> TestResult<TagId> {
         let id: String = sqlx::query_scalar(
@@ -165,6 +173,10 @@ impl Target for Memory {
         let id = AgentId::parse(id)?;
         self.repo.add_agent(id, role, state)?;
         Ok(id)
+    }
+    async fn disable(&self, id: AgentId) -> TestResult {
+        self.repo.add_agent(id, Role::Agent, AgentState::Disabled)?;
+        Ok(())
     }
     async fn tag(&self, _slug: &str, state: TagState) -> TestResult<TagId> {
         let id = TagId::parse(&self.fresh_uuid())?;
@@ -449,6 +461,31 @@ async fn assignee_checked<T: Target>(t: &T) -> TestResult {
     t.repo().commit(change(&to_other, now(3)?)).await?;
     let key = format!("conversation_assigned:{id}:2");
     assert_eq!(t.outbox().await?, [("notify_agent".to_owned(), key)]);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (D-4, S1) : le système ne retire une demande qu'à quelqu'un qui ne peut plus la traiter, vérifié
+/// dans la transaction d'écriture (compte réactivé entre-temps : version périmée, rien n'est écrit) ; un agent la rend
+/// quand il veut. Ni l'un ni l'autre n'envoie d'annonce.
+async fn assignee_released<T: Target>(t: &T) -> TestResult {
+    let (id, agent) = open(t).await?;
+    let assign = decided(t, id, Command::Assign { cap: handler(agent)?, agent }, now(1)?).await?;
+    t.repo().commit(change(&assign, now(1)?)).await?;
+    let early = decided(t, id, Command::ReleaseAssignee, now(2)?).await?;
+    let result = t.repo().commit(change(&early, now(2)?)).await;
+    assert!(matches!(result, Err(RepoError::StaleVersion)), "encore assignable : {result:?}");
+    assert_eq!((version(t, id).await?, t.events(id).await?), (1, 1));
+    let given_back = decided(t, id, Command::Unassign { cap: handler(agent)? }, now(3)?).await?;
+    let done = t.repo().commit(change(&given_back, now(3)?)).await?;
+    assert_eq!((done.version.get(), done.events), (2, vec![Event::Unassigned { agent }]));
+    let again = decided(t, id, Command::Assign { cap: handler(agent)?, agent }, now(4)?).await?;
+    t.repo().commit(change(&again, now(4)?)).await?;
+    t.disable(agent).await?;
+    let release = decided(t, id, Command::ReleaseAssignee, now(5)?).await?;
+    let done = t.repo().commit(change(&release, now(5)?)).await?;
+    assert_eq!((done.version.get(), done.events), (4, vec![Event::Unassigned { agent }]));
+    assert_eq!(t.repo().load(id).await?.and_then(|c| c.assignee()), None);
+    assert_eq!(t.outbox().await?, []);
     Ok(())
 }
 
@@ -752,6 +789,12 @@ mod pg {
     }
 
     #[tokio::test]
+    async fn ac_p2_t1_contract_assignee_released() -> TestResult {
+        let (t, _db) = target().await?;
+        assignee_released(&t).await
+    }
+
+    #[tokio::test]
     async fn ac_p2_t1_contract_outbox_all_or_nothing() -> TestResult {
         let (t, _db) = target().await?;
         outbox_all_or_nothing(&t).await
@@ -821,6 +864,11 @@ mod memory {
     #[tokio::test]
     async fn ac_p2_t1_contract_assignee_checked() -> TestResult {
         assignee_checked(&memory()).await
+    }
+
+    #[tokio::test]
+    async fn ac_p2_t1_contract_assignee_released() -> TestResult {
+        assignee_released(&memory()).await
     }
 
     #[tokio::test]
