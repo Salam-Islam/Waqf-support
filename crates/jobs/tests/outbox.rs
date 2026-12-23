@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use domain::authz::can_reply;
 use domain::ports::{OutboundMail, OutgoingMail, SendFailure, TaskHealth};
-use domain::reply_token::reply_conversation;
+use domain::reply_token::{RecipientToken, recipients_token};
 use domain::role::Role;
 use domain::timestamp::Timestamp;
 use domain::{AgentId, ConversationId, ConversationPrefix, MessageId};
@@ -172,8 +172,8 @@ async fn ac_p1_t9b_worker_sends_composed_reply() -> TestResult {
     assert_eq!(header("references").as_deref(), Some("<client-0@example.net> <client-1@example.net>"));
     assert!(header("subject").is_some_and(|s| s.contains("[WS-")), "{raw}");
     let reply_to = header("reply-to").ok_or("pas de Reply-To")?;
-    let conversation = reply_conversation(&reply_to, "reply.example.org", &[keys()?.signer()]);
-    assert_eq!(conversation.map(|c| c.to_string()).as_deref(), Some(CONVERSATION));
+    let token = recipients_token(&[reply_to], "reply.example.org", &[keys()?.signer()]);
+    assert_eq!(token, RecipientToken::Valid(ConversationId::parse(CONVERSATION)?));
     assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
     Ok(())
 }
@@ -606,8 +606,13 @@ async fn ac_p1_t9c_notices_and_replies_share_one_try_per_hour() -> TestResult {
 #[tokio::test]
 async fn ac_p1_t9c_next_reply_keeps_the_hourly_pace() -> TestResult {
     const MINUTE: i64 = 60_000_000;
-    for (cancelled, end, expected) in [(true, 330, [141, 201, 261, 321]), (false, 1_710, [1_521, 1_581, 1_641, 1_701])]
-    {
+    // Minute de l'annulation, départ prévu de la seconde, durée suivie, derniers essais. Annulée dès son premier essai : la
+    // seconde compte ce refus avec le sien (5, 15 puis 60 minutes).
+    for (cancelled, due, end, expected) in [
+        (Some(100), 90, 330, [141, 201, 261, 321]),
+        (None, 600, 1_710, [1_521, 1_581, 1_641, 1_701]),
+        (Some(1), 1, 90, [1, 6, 21, 81]),
+    ] {
         let (pool, _db) = testkit::db::fresh().await?;
         fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
         sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
@@ -623,14 +628,14 @@ async fn ac_p1_t9c_next_reply_keeps_the_hourly_pace() -> TestResult {
         )
         .bind(CONVERSATION)
         .bind(AGENT)
-        .bind(T0 + if cancelled { 90 } else { 600 } * MINUTE)
+        .bind(T0 + due * MINUTE)
         .execute(&pool)
         .await?;
         let app = app_pool(&pool).await?;
         let fake = Fake::new(vec![Err(SendFailure::Auth { code: Some(535) }); 1_000]);
         let mut tries = Vec::new();
         for minute in 0..=end {
-            if cancelled && minute == 100 {
+            if cancelled == Some(minute) {
                 sqlx::query("UPDATE outbox SET cancelled_at = now() WHERE message_id = $1::uuid")
                     .bind(MESSAGE)
                     .execute(&pool)

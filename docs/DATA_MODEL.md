@@ -385,14 +385,6 @@ CREATE TABLE erasure_blobs (
   blob_sha256 bytea PRIMARY KEY CHECK (octet_length(blob_sha256) = 32),
   queued_at   timestamptz NOT NULL
 );
--- Contacts sans adresse à effacer à la suite d'un autre (migration 0098) : un email disait, sans le prouver, venir d'une de ses
--- adresses. Identifiants seulement, notés dans la transaction de l'effacement, puis effacés un à un par la tâche `effacement`
--- (au plus `ERASURE_FOLLOWUPS_MAX` par passage). Sans clé étrangère : noter n'attend aucun contact.
--- app_rw : SELECT, INSERT, DELETE, UPDATE (queued_at) (un refusé passe derrière les autres).
-CREATE TABLE erasure_followups (
-  contact_id uuid PRIMARY KEY,
-  queued_at  timestamptz NOT NULL
-);
 
 -- ===== Conversations et messages =====
 CREATE TYPE conv_status   AS ENUM ('open','pending','snoozed','resolved','closed','spam');
@@ -847,12 +839,22 @@ CREATE TABLE kb_feedback (
 
 -- ===== Widget =====
 -- État : Existe (migration 0097, P3-T1a). Défis de preuve de travail déjà utilisés : la clé primaire garantit l'usage
--- unique. Écrite dans la transaction qui crée la demande (P3-T1b) ; oubliée une heure après l'échéance du défi
+-- unique. Écrite dans la transaction qui crée la demande (`store::contact_form::create`) ; oubliée une heure après l'échéance du défi
 -- (`limits::WIDGET_SPENT_GRACE`), 100 lignes au plus par passage. app_rw : SELECT, INSERT, DELETE ; rien pour app_ro.
 -- Aucune donnée personnelle, aucun lien avec la demande.
 CREATE TABLE contact_form_challenges (
   nonce      bytea PRIMARY KEY CHECK (octet_length(nonce) = 16),
   expires_at timestamptz NOT NULL                      -- index contact_form_challenges_expires_at_idx
+);
+
+-- État : Existe (migration 0100, P3-T1b). Réponses déjà données du formulaire (`Idempotency-Key`), gardées 24 heures
+-- (`limits::IDEMPOTENCY_KEEP`) puis oubliées. L'empreinte de la demande est salée par la clé, que la base ne garde pas :
+-- aucune donnée personnelle, rien à effacer. app_rw : SELECT, INSERT, DELETE ; rien pour app_ro.
+CREATE TABLE contact_form_replies (
+  key_sha256      bytea PRIMARY KEY CHECK (octet_length(key_sha256) = 32),
+  request_sha256  bytea NOT NULL CHECK (octet_length(request_sha256) = 32),
+  conversation_id uuid NOT NULL REFERENCES conversations(id),
+  expires_at      timestamptz NOT NULL                 -- index contact_form_replies_expires_at_idx
 );
 
 -- État : Prévu (P3-T1c). Aucune migration ne la crée.
@@ -1001,7 +1003,6 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | Élément | Traitement |
 |---|---|
 | `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures` |
-| Contacts sans adresse dont un email venait, sans le prouver (DMARC en échec), d'une de ses adresses | notés dans la même transaction (`erasure_followups`), puis effacés de la même façon par la tâche `effacement`, en une minute environ (plus en cas d'inondation), chacun avec sa ligne de `contact_erasures` et d'audit (`contact.erasure.followup`). Une adresse non vérifiée qu'un autre contact a prouvée ne compte pas ; un contact noté qui reçoit une adresse à lui reste (relu sous verrou ; sa note est supprimée) (`ac_p2_t8b_erasure_reaches_unauthenticated_mail`, `ac_p2_t8b_erasure_spares_another_contacts_address`) |
 | `contact_emails` | lignes supprimées (l'adresse non vérifiée y est d'abord ajoutée le temps de la transaction, pour retrouver ses bruts) |
 | `messages` (toutes celles de ses conversations, notes comprises, et celles qu'il a écrites ailleurs) | `body_text` remplacé par un texte fixe « [effacé] », `body_new_text` et `body_html_clean` à NULL |
 | `conversations` | `subject` vidé, `attributes` vidés (`{}` : aucune clé n'est sûre d'être non personnelle) |

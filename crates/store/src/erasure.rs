@@ -78,85 +78,6 @@ pub async fn erase(
             return Err(ErasureError::Reauth);
         }
     }
-    let (actor, action) = match cap.by() {
-        Eraser::Agent(agent) => (AuditActor::Agent(agent), "contact.erased"),
-        Eraser::Replay => (AuditActor::System, "contact.erasure.replayed"),
-    };
-    let done = erase_in(&mut tx, contact, (actor, action), now).await?;
-    if done == Erased::Now {
-        tx.commit().await?;
-    }
-    Ok(done)
-}
-
-/// Efface un contact de `followups`, avec la capacité de la tâche `effacement` seulement (un agent passe par `erase`). Ce qui
-/// l'a fait noter est relu sous le verrou de ses demandes et de sa fiche : déjà effacé, ou une adresse à lui depuis, il ne
-/// change pas (`Already`) et sa ligne, sans objet, disparaît.
-pub async fn erase_followup(
-    conn: &mut PgConnection,
-    cap: &CanErasePerson,
-    contact: ContactId,
-    now: Timestamp,
-) -> Result<Erased, ErasureError> {
-    if cap.by() != Eraser::Replay {
-        return Err(ErasureError::Reauth);
-    }
-    let mut tx = conn.begin().await?;
-    for lock in [
-        "SELECT 1 FROM conversations WHERE contact_id = $1::uuid ORDER BY id FOR UPDATE",
-        "SELECT 1 FROM contacts WHERE id = $1::uuid FOR UPDATE",
-    ] {
-        sqlx::query(lock).bind(contact.to_string()).execute(&mut *tx).await?;
-    }
-    let unproven: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM contacts c WHERE c.id = $1::uuid AND c.erased_at IS NULL AND c.unverified_email IS NULL
-                          AND NOT EXISTS (SELECT 1 FROM contact_emails o WHERE o.contact_id = c.id))",
-    )
-    .bind(contact.to_string())
-    .fetch_one(&mut *tx)
-    .await?;
-    let done = if unproven {
-        erase_in(&mut tx, contact, (AuditActor::System, "contact.erasure.followup"), now).await?
-    } else {
-        forget_followup(&mut tx, contact).await?;
-        Erased::Already
-    };
-    tx.commit().await?;
-    Ok(done)
-}
-
-async fn forget_followup(tx: &mut PgConnection, contact: ContactId) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM erasure_followups WHERE contact_id = $1::uuid")
-        .bind(contact.to_string())
-        .execute(tx)
-        .await?;
-    Ok(())
-}
-
-/// Toute la liste d'effacement et la ligne d'audit, dans la transaction de l'appelant ; `Already` : rien n'a changé.
-async fn erase_in(
-    tx: &mut PgConnection,
-    contact: ContactId,
-    (actor, action): (AuditActor, &'static str),
-    now: Timestamp,
-) -> Result<Erased, ErasureError> {
-    // Les demandes de la personne d'abord, comme `erase_contact` : plus aucun message n'y entre. Puis ses adresses, qu'il
-    // supprime, sauf une adresse non vérifiée qu'un autre contact a prouvée : ces emails-là sont peut-être les siens.
-    sqlx::query("SELECT 1 FROM conversations WHERE contact_id = $1::uuid ORDER BY id FOR UPDATE")
-        .bind(contact.to_string())
-        .execute(&mut *tx)
-        .await?;
-    let addresses: Vec<String> = sqlx::query_scalar(
-        "SELECT email::text FROM contact_emails WHERE contact_id = $1::uuid
-         UNION SELECT unverified_email::text FROM contacts c WHERE id = $1::uuid AND unverified_email IS NOT NULL
-                  AND NOT EXISTS (SELECT 1 FROM contact_emails o WHERE o.email = c.unverified_email AND o.contact_id <> c.id)",
-    )
-    .bind(contact.to_string())
-    .fetch_all(&mut *tx)
-    .await?;
-    // Avant : `erase_contact` vide l'expéditeur des messages de ses demandes. Après, encore : un email traité pendant
-    // qu'il attendait ses verrous.
-    queue_unproven(&mut *tx, &addresses, now).await?;
     let done: bool =
         sqlx::query_scalar("SELECT erase_contact($1::uuid, 'epoch'::timestamptz + $2 * interval '1 microsecond')")
             .bind(contact.to_string())
@@ -166,8 +87,10 @@ async fn erase_in(
     if !done {
         return Ok(Erased::Already);
     }
-    queue_unproven(&mut *tx, &addresses, now).await?;
-    forget_followup(&mut *tx, contact).await?;
+    let (actor, action) = match cap.by() {
+        Eraser::Agent(agent) => (AuditActor::Agent(agent), "contact.erased"),
+        Eraser::Replay => (AuditActor::System, "contact.erasure.replayed"),
+    };
     let entry = AuditEntry {
         actor,
         action: AuditCode::from_static(action).map_err(|_| RepoError::Corrupt)?,
@@ -175,51 +98,9 @@ async fn erase_in(
         ip_hash: None,
         details: AuditDetails::new(),
     };
-    audit::append(tx, &entry).await?;
+    audit::append(&mut tx, &entry).await?;
+    tx.commit().await?;
     Ok(Erased::Now)
-}
-
-/// Note, pour les effacer ensuite (tâche `effacement`), les contacts sans adresse à qui la réception a donné un email
-/// venu, dit-il, de l'une de ces adresses, sans le prouver (DMARC en échec, `threading::claimed_sender`) : c'est peut-être
-/// la personne, et l'adresse est la sienne. Seulement notés : leur nombre dépend de qui envoie.
-async fn queue_unproven(tx: &mut PgConnection, addresses: &[String], now: Timestamp) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO erasure_followups (contact_id, queued_at)
-         SELECT DISTINCT c.id, 'epoch'::timestamptz + $2 * interval '1 microsecond'
-           FROM email_meta e JOIN messages m ON m.id = e.message_id_pk JOIN contacts c ON c.id = m.author_contact_id
-          WHERE e.from_address = ANY($1::text[]::citext[]) AND c.erased_at IS NULL AND c.unverified_email IS NULL
-            AND NOT EXISTS (SELECT 1 FROM contact_emails o WHERE o.contact_id = c.id)
-         ON CONFLICT (contact_id) DO NOTHING",
-    )
-    .bind(addresses)
-    .bind(now.as_unix_micros())
-    .execute(tx)
-    .await?;
-    Ok(())
-}
-
-/// Contacts notés par un effacement, les plus anciens d'abord, au plus `ERASURE_FOLLOWUPS_MAX` : à donner chacun à
-/// `erase_followup`, qui revérifie.
-pub async fn followups(pool: &PgPool) -> Result<Vec<ContactId>, RepoError> {
-    let ids: Vec<String> =
-        sqlx::query_scalar("SELECT contact_id::text FROM erasure_followups ORDER BY queued_at, contact_id LIMIT $1")
-            .bind(i64::from(limits::ERASURE_FOLLOWUPS_MAX))
-            .fetch_all(pool)
-            .await?;
-    contact_ids(ids)
-}
-
-/// Fait passer derrière les autres un contact de `followups` qui n'a pas pu être effacé.
-pub async fn postpone(pool: &PgPool, contact: ContactId, now: Timestamp) -> Result<(), RepoError> {
-    sqlx::query(
-        "UPDATE erasure_followups SET queued_at = 'epoch'::timestamptz + $2 * interval '1 microsecond'
-         WHERE contact_id = $1::uuid",
-    )
-    .bind(contact.to_string())
-    .bind(now.as_unix_micros())
-    .execute(pool)
-    .await?;
-    Ok(())
 }
 
 fn contact_ids(ids: Vec<String>) -> Result<Vec<ContactId>, RepoError> {

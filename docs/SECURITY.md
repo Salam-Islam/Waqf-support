@@ -190,11 +190,6 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 - Sous-traitants avec DPA : hébergeur (OVHcloud ou autre), stockage objet, fournisseur LLM (AWS Bedrock EU ou Anthropic), fournisseur email.
 - AIPD légère (IA + volume) à faire **avant P6** (premiers envois de messages d'utilisateurs à un fournisseur LLM). Registre des traitements tenu par l'association.
 - Droits : accès/export (F-CONTACT-5), effacement (F-CONTACT-4), rectification (fiche contact).
-- **Effacement étendu aux emails non authentifiés** : un email qui disait venir d'une adresse de la personne sans le prouver (DMARC en
-  échec, par exemple après un transfert automatique) ouvre un contact sans adresse. L'effacement note ces contacts dans sa propre transaction
-  (table `erasure_followups`, identifiants seulement), puis la tâche `effacement` les efface un à un, par lots, avec une ligne d'audit
-  chacun (`contact.erasure.followup`). Une inondation d'emails usurpés ne bloque donc pas l'effacement demandé. Contrepartie : l'email d'un
-  usurpateur part aussi. Une adresse non vérifiée qu'un autre contact a prouvée n'entraîne rien.
 - **Copies coupées** : au démarrage, les restes d'écriture de plus d'une heure sont supprimés du stockage (`FsBlobStore::sweep`), pour
   qu'aucune copie d'email n'échappe à la purge ni à l'effacement.
 

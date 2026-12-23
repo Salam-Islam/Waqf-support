@@ -7,10 +7,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
 use domain::contact_form::{
-    ContactMessage, ContactMessageError, DisposableDomains, DomainListError, Refusal, Submission,
+    ContactMessage, ContactMessageError, DisposableDomains, DomainListError, IdempotencyKey, Refusal, Submission,
 };
+use domain::conversation::Actor;
+use domain::decide::Event;
 use domain::proof_of_work::{ChallengeCrypto, Difficulty, ProofError, issue, verify};
-use domain::{EmailError, Timestamp, limits};
+use domain::{ConversationId, EmailError, Locale, Timestamp, limits};
 use proptest::prelude::*;
 
 const NONCE: [u8; 16] = [7; 16];
@@ -66,7 +68,7 @@ fn later(delta: Duration) -> Timestamp {
 
 /// Première solution, cherchée comme le fera le navigateur.
 fn solve(challenge: &str) -> String {
-    let good = |n: &u64| verify(challenge, &n.to_string(), now(), &KEY).is_ok();
+    let good = |n: &u64| verify(challenge, &n.to_string(), &KEY).is_ok();
     (0_u64..100_000).find(good).map_or_else(String::new, |n| n.to_string())
 }
 
@@ -78,7 +80,7 @@ fn challenge() -> String {
 #[test]
 fn ac_p3_t1_pow_solved_challenge_accepted() {
     let challenge = challenge();
-    let solved = verify(&challenge, &solve(&challenge), later(Duration::from_secs(1)), &KEY).unwrap();
+    let solved = verify(&challenge, &solve(&challenge), &KEY).unwrap();
     assert_eq!(solved.nonce(), &NONCE);
     assert_eq!(solved.expires_at(), later(limits::WIDGET_POW_VALIDITY));
     assert!(challenge.len() <= limits::WIDGET_POW_CHALLENGE_MAX_BYTES);
@@ -101,7 +103,7 @@ fn ac_p3_t1_pow_wrong_work_refused() {
     // `solve` rend la première solution : aucun nombre plus petit n'en est une.
     assert!(good > 0, "la graine du test doit demander du travail");
     for n in 0..good {
-        assert_eq!(verify(&challenge, &n.to_string(), later(Duration::from_secs(1)), &KEY), Err(ProofError::Unsolved));
+        assert_eq!(verify(&challenge, &n.to_string(), &KEY), Err(ProofError::Unsolved));
     }
 }
 
@@ -110,11 +112,7 @@ fn ac_p3_t1_pow_solution_is_bounded_digits() {
     let challenge = challenge();
     let too_long = "1".repeat(limits::WIDGET_POW_SOLUTION_MAX_BYTES + 1);
     for solution in ["", "-1", "+1", " 1", "1.5", "1a", "١", &too_long] {
-        assert_eq!(
-            verify(&challenge, solution, later(Duration::from_secs(1)), &KEY),
-            Err(ProofError::Invalid),
-            "{solution}"
-        );
+        assert_eq!(verify(&challenge, solution, &KEY), Err(ProofError::Invalid), "{solution}");
     }
 }
 
@@ -122,14 +120,24 @@ fn ac_p3_t1_pow_solution_is_bounded_digits() {
 #[test]
 fn ac_p3_t1_pow_short_lived() {
     let challenge = challenge();
-    let solution = solve(&challenge);
+    let solved = verify(&challenge, &solve(&challenge), &KEY).unwrap();
     let end = later(limits::WIDGET_POW_VALIDITY);
-    let before = end.checked_sub(Duration::from_micros(1)).unwrap();
-    assert!(verify(&challenge, &solution, before, &KEY).is_ok());
-    assert!(verify(&challenge, &solution, now(), &KEY).is_ok());
-    assert_eq!(verify(&challenge, &solution, end, &KEY), Err(ProofError::Expired));
-    let earlier = now().checked_sub(Duration::from_micros(1)).unwrap();
-    assert_eq!(verify(&challenge, &solution, earlier, &KEY), Err(ProofError::Expired));
+    let tick = Duration::from_micros(1);
+    assert!(solved.is_fresh(now()) && solved.is_fresh(end.checked_sub(tick).unwrap()));
+    assert!(!solved.is_fresh(end) && !solved.is_fresh(end.checked_add(tick).unwrap()));
+    assert!(!solved.is_fresh(now().checked_sub(tick).unwrap()));
+}
+
+/// Une relance reste possible pendant `IDEMPOTENCY_KEEP` après l'échéance, pas un instant de plus, ni avant l'émission.
+#[test]
+fn ac_p3_t1_pow_replay_window_bounded() {
+    let challenge = challenge();
+    let solved = verify(&challenge, &solve(&challenge), &KEY).unwrap();
+    let tick = Duration::from_micros(1);
+    let closed = solved.expires_at().checked_add(limits::IDEMPOTENCY_KEEP).unwrap();
+    assert!(solved.may_be_replayed(now()) && solved.may_be_replayed(solved.expires_at()));
+    assert!(solved.may_be_replayed(closed.checked_sub(tick).unwrap()));
+    assert!(!solved.may_be_replayed(closed) && !solved.may_be_replayed(now().checked_sub(tick).unwrap()));
 }
 
 /// Compte les HMAC demandés.
@@ -154,7 +162,7 @@ fn ac_p3_t1_pow_oversized_challenge_costs_nothing() {
         let crypto = CountedMac { calls: Cell::new(0) };
         let challenge = format!("{}.{}", "a".repeat(bytes - 33), "0".repeat(32));
         assert_eq!(challenge.len(), bytes);
-        assert_eq!(verify(&challenge, "0", now(), &crypto), Err(ProofError::Invalid));
+        assert_eq!(verify(&challenge, "0", &crypto), Err(ProofError::Invalid));
         assert_eq!(crypto.calls.get(), calls, "{bytes} octets");
     }
 }
@@ -163,10 +171,7 @@ fn ac_p3_t1_pow_oversized_challenge_costs_nothing() {
 fn ac_p3_t1_pow_other_key_refused() {
     let challenge = challenge();
     let solution = solve(&challenge);
-    assert_eq!(
-        verify(&challenge, &solution, later(Duration::from_secs(1)), &FakeCrypto { key: 2 }),
-        Err(ProofError::Invalid)
-    );
+    assert_eq!(verify(&challenge, &solution, &FakeCrypto { key: 2 }), Err(ProofError::Invalid));
 }
 
 /// Une difficulté nulle ou démesurée ne se règle pas.
@@ -189,13 +194,13 @@ proptest! {
         prop_assume!(bytes[place] != byte);
         bytes[place] = byte;
         let altered = String::from_utf8(bytes).unwrap();
-        prop_assert_eq!(verify(&altered, &solution, later(Duration::from_secs(1)), &KEY), Err(ProofError::Invalid));
+        prop_assert_eq!(verify(&altered, &solution, &KEY), Err(ProofError::Invalid));
     }
 
     /// Texte quelconque : jamais de panique, jamais accepté.
     #[test]
     fn prop_p3_t1_pow_any_text_refused(challenge in "\\PC{0,200}", solution in "[0-9]{1,20}") {
-        prop_assert_eq!(verify(&challenge, &solution, later(Duration::from_secs(1)), &KEY), Err(ProofError::Invalid));
+        prop_assert_eq!(verify(&challenge, &solution, &KEY), Err(ProofError::Invalid));
     }
 
     /// Accepté si et seulement si le hachage commence par assez de bits nuls, pour toute difficulté permise.
@@ -205,7 +210,7 @@ proptest! {
     ) {
         let crypto = FixedHash { zeros };
         let challenge = issue(NONCE, Difficulty::parse(bits).unwrap(), now(), &crypto).unwrap();
-        prop_assert_eq!(verify(&challenge, "0", later(Duration::from_secs(1)), &crypto).is_ok(), zeros >= bits);
+        prop_assert_eq!(verify(&challenge, "0", &crypto).is_ok(), zeros >= bits);
     }
 }
 
@@ -230,7 +235,7 @@ fn admit(change: impl Fn(&mut Submission)) -> Result<domain::contact_form::Admit
     let solution = solve(&challenge);
     let mut submission = Submission { solution, ..proven(&challenge) };
     change(&mut submission);
-    submission.admit(&policy(), now(), &KEY)
+    submission.admit(&policy(), &KEY)
 }
 
 #[test]
@@ -248,7 +253,7 @@ fn ac_p3_t1_pow_required() {
     let refused = |challenge: &str, solution: &str| {
         let submission =
             Submission { solution: solution.to_owned(), email: "pas une adresse".to_owned(), ..proven(challenge) };
-        submission.admit(&policy(), now(), &KEY).unwrap_err()
+        submission.admit(&policy(), &KEY).unwrap_err()
     };
     assert_eq!(refused("", ""), Refusal::Proof(ProofError::Invalid));
     assert_eq!(refused(&challenge(), ""), Refusal::Proof(ProofError::Invalid));
@@ -324,6 +329,39 @@ fn ac_p3_t1_message_needs_visible_text() {
         assert_eq!(ContactMessage::parse(hidden), Err(ContactMessageError::Empty), "{hidden:?}");
     }
     assert_eq!(ContactMessage::parse("می\u{200C}خواهم").unwrap().as_str(), "می\u{200C}خواهم");
+}
+
+/// Une demande admise ouvre au nom du système ; sa langue se lit dans le message, sinon dans la page, et passe par `decide`.
+#[test]
+fn ac_p3_t1_admitted_request_opens_as_system() {
+    let id = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000d1").unwrap();
+    let arabic = "السلام عليكم، أوقات الصلاة في مسجدنا غير صحيحة منذ أسبوع";
+    for (message, page, language) in
+        [(arabic, Some("fr"), Some("ar")), ("ok", Some("fr"), Some("fr")), ("ok", None, None)]
+    {
+        let request = admit(|s| (s.message, s.locale) = (message.to_owned(), page.map(str::to_owned))).unwrap();
+        let language = language.map(|l| Locale::parse(l).unwrap());
+        assert_eq!(request.language(), language);
+        let opening = request.open(id, now()).unwrap();
+        assert_eq!((opening.opened.actor(), opening.opened.expected_version()), (Actor::System, None));
+        assert_eq!(opening.opened.events(), [Event::ConversationOpened { id }]);
+        let set = opening.language.as_ref();
+        assert_eq!(set.map(|d| d.events().to_vec()), language.map(|to| vec![Event::LanguageChanged { to }]));
+        assert!(set.is_none_or(|d| d.expected_version() == Some(opening.version)));
+    }
+}
+
+#[test]
+fn ac_p3_t1_idempotency_key_validated() {
+    let (min, max) = (limits::IDEMPOTENCY_KEY_MIN_BYTES, limits::IDEMPOTENCY_KEY_MAX_BYTES);
+    for good in ["0190a8f0-0000-7000-8000-0000000000d1", &"a".repeat(min), &"_".repeat(max)] {
+        assert_eq!(IdempotencyKey::parse(good).unwrap().as_str(), good);
+    }
+    let spaced = format!("{} ", "a".repeat(min));
+    for bad in ["", &"a".repeat(min - 1), &"a".repeat(max + 1), &spaced, &"é".repeat(min)] {
+        assert!(IdempotencyKey::parse(bad).is_err(), "{bad}");
+    }
+    assert_eq!(format!("{:?}", IdempotencyKey::parse(&"a".repeat(min)).unwrap()), "IdempotencyKey(<masquée>)");
 }
 
 /// Ni l'adresse ni le message n'apparaissent dans un journal qui écrirait la demande.

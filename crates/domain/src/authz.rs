@@ -3,6 +3,7 @@
 //! être fabriquée sans passer par ces fonctions. Rien ici n'est `Clone` ni `Copy` (relecture de sécurité, M1) :
 //! une capacité vaut pour une commande et ne se garde pas dans un état durable.
 
+use crate::contact_form::AdmittedRequest;
 use crate::ids::AgentId;
 use crate::rights::{Access, Extras, Right};
 use crate::role::Role;
@@ -180,7 +181,7 @@ pub struct CanErasePerson {
 impl CanErasePerson {
     /// Réservé au rejeu de la liste des effacements (`jobs::erasure`). Interdit ailleurs par `disallowed-methods`
     /// (`clippy.toml`) et par la garde textuelle `ac_p2_t8b_replay_capability_only_in_erasure_job`. Il ne fait que
-    /// refaire ou finir (`erase_followup`) un effacement déjà décidé par un agent qui avait D3.
+    /// refaire un effacement déjà décidé par un agent qui avait D3 : la liste ne contient que ces identifiants.
     #[must_use]
     pub fn for_erasure_replay() -> Self {
         Self { by: Eraser::Replay, _p: Private }
@@ -219,6 +220,12 @@ impl CanIngest {
     /// Réservé au job de réception. Interdit ailleurs par `disallowed-methods` (`clippy.toml`), comme la création d'un `Principal`.
     #[must_use]
     pub fn for_reception_job() -> Self {
+        Self { _p: Private }
+    }
+
+    /// Ouverture d'une demande par le formulaire de contact (P3-T1b) : exige une demande admise, donc une preuve de travail
+    /// vérifiée. Invisible hors de `domain` : seul `AdmittedRequest::open` s'en sert, et n'en rend que des décisions.
+    pub(crate) fn for_admitted_request(_admitted: &AdmittedRequest) -> Self {
         Self { _p: Private }
     }
 }

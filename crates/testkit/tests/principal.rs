@@ -283,13 +283,10 @@ fn ac_p1_t9c_record_send_capability_only_in_send_worker() -> TestResult {
 }
 
 fn erasure_replay_allowed(relative: &Path) -> bool {
-    ["crates/domain/src/authz.rs", "crates/jobs/src/erasure.rs", "crates/testkit/src/erasure.rs"]
-        .iter()
-        .any(|allowed| relative == Path::new(allowed))
+    ["crates/domain/src/authz.rs", "crates/jobs/src/erasure.rs"].iter().any(|allowed| relative == Path::new(allowed))
 }
 
-/// P2-T8b : la capacité de rejeu de la liste des effacements n'est créée que par la tâche `effacement` (et par `testkit`,
-/// dépendance de test seulement, pour les tests de `store`).
+/// P2-T8b : la capacité de rejeu de la liste des effacements n'est créée que par la tâche `effacement`.
 #[test]
 fn ac_p2_t8b_replay_capability_only_in_erasure_job() -> TestResult {
     let root = root();

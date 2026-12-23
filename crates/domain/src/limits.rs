@@ -97,8 +97,6 @@ pub const ACCESS_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 /// identifiants) : au-delà, le rejeu est refusé avec une alerte, jamais tronqué en silence.
 pub const ERASURE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 pub const ERASURE_BATCH_MAX: u16 = 100;
-/// Contacts sans adresse effacés à la suite d'un autre, par passage, au plus (la suite au passage suivant).
-pub const ERASURE_FOLLOWUPS_MAX: u16 = 500;
 pub const ERASURE_LIST_MAX_BYTES: usize = 4 * MIB;
 /// Export des données d'un contact (P2-T8b3) : au-delà d'une borne, l'export est refusé en entier, jamais tronqué. Messages
 /// (et demandes), texte des messages gardé en mémoire, fichiers copiés, et taille totale du dossier.
@@ -249,8 +247,12 @@ pub const WIDGET_POW_SOLUTION_MAX_BYTES: usize = 20;
 /// Un défi utilisé reste inscrit ce temps après son échéance, bien plus long que `DB_STATEMENT_TIMEOUT` : une requête
 /// lente, vérifiée juste avant l'échéance, ne peut pas le réutiliser après son oubli.
 pub const WIDGET_SPENT_GRACE: Duration = Duration::from_hours(1);
-/// Défis oubliés par passage de purge, au plus.
+/// Défis utilisés, et réponses gardées pour une relance, oubliés par passage de purge, au plus de chaque.
 pub const WIDGET_SPENT_PURGE_MAX: u16 = 100;
+/// `Idempotency-Key` du formulaire (P3-T1b) : 128 bits en base 64 au moins ; même réponse pendant `IDEMPOTENCY_KEEP`.
+pub const IDEMPOTENCY_KEY_MIN_BYTES: usize = 22;
+pub const IDEMPOTENCY_KEY_MAX_BYTES: usize = 64;
+pub const IDEMPOTENCY_KEEP: Duration = Duration::from_hours(24);
 /// Domaines jetables de la liste configurée.
 pub const WIDGET_DISPOSABLE_DOMAINS_MAX: usize = 10_000;
 

@@ -240,7 +240,7 @@ struct ConversationPage<'a> {
     done: Option<crate::done::Done>,
     /// Action de statut offerte par le bandeau : cachée dans l'en-tête tant qu'il est là (une action, une place).
     undone: String,
-    /// L'adresse du contact est vérifiée ; sinon « adresse non confirmée » à côté de son nom (P1-T21c).
+    /// L'adresse du contact est vérifiée ou prouvée par ses emails (P1-T22i) ; sinon « adresse non confirmée » à côté de son nom (P1-T21c).
     email_verified: bool,
     /// Ligne d'état de l'en-tête (P1-T21c) : la demande m'est assignée ; sa priorité est haute ou urgente.
     mine: bool,
@@ -482,7 +482,7 @@ pub(crate) async fn page(
         tracing::error!("conversation : statut incohérent en base");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    let email_verified = head.contact_email_verified;
+    let email_verified = head.contact_email_confirmed;
     // Collègues qu'une note peut nommer (P1-T10b) : la liste des assignables, déjà lue pour qui traite les demandes.
     let note_members: Vec<String> = if can_note(&principal).is_ok() {
         // Jamais soi-même : une note ne nomme pas son auteur.
