@@ -898,3 +898,5 @@ pub const ARTICLE_HTML_MAX_DEPTH: usize = 32;
 pub const ARTICLE_HTML_MAX_BYTES: usize = 4 * ARTICLE_BODY_MAX_BYTES;
 /// Ancre d'un titre, en caractères, sans son préfixe ni son numéro.
 pub const ARTICLE_ANCHOR_MAX_CHARS: usize = 80;
+/// Minutage d'une vidéo, en secondes : 24 h ; au-delà, le lien mène au début.
+pub const ARTICLE_VIDEO_START_MAX_SECONDS: u32 = 86_400;

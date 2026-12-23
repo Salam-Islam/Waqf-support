@@ -69,6 +69,8 @@ fn ac_p4_t1d_only_safe_links() -> TestResult {
     let longest_path = format!("/{}", "a".repeat(limits::RICH_LINK_MAX_CHARS - 1));
     for url in [
         "https://exemple.org/aide?a=1",
+        "https://exemple.org/fin.",
+        "https://exemple.org/quoi?",
         "mailto:aide@exemple.org",
         "/fr/aide/horaires",
         "/",
@@ -135,6 +137,7 @@ fn ac_p4_t1d_youtube_is_a_plain_link_with_start_time() -> TestResult {
         ("https://m.youtube.com/watch?v=dQw4w9_Wg-Q&t=1h2m3s", 3_723, "1:02:03"),
         ("https://youtu.be/dQw4w9_Wg-Q?si=suivi&t=3600", 3_600, "1:00:00"),
         ("https://youtu.be/dQw4w9_Wg-Q?t=2m", 120, "2:00"),
+        ("https://youtu.be/dQw4w9_Wg-Q?t=24h", 86_400, "24:00:00"),
     ] {
         let want = format!(
             "<p>{} <span class=\"video-start\" dir=\"ltr\">({shown})</span></p>",
@@ -146,6 +149,7 @@ fn ac_p4_t1d_youtube_is_a_plain_link_with_start_time() -> TestResult {
         "https://youtu.be/dQw4w9_Wg-Q",
         "https://youtu.be/dQw4w9_Wg-Q?t=0",
         "https://youtu.be/dQw4w9_Wg-Q?t=vite",
+        "https://youtu.be/dQw4w9_Wg-Q?t=86401",
         "https://youtu.be/dQw4w9_Wg-Q?t=99999999h",
         "https://youtu.be/dQw4w9_Wg-Q?t=4294967295m",
         "https://youtu.be/dQw4w9_Wg-Q?t=71582788m99s",
@@ -167,6 +171,7 @@ fn ac_p4_t1d_youtube_is_a_plain_link_with_start_time() -> TestResult {
 #[test]
 fn ac_p4_t1d_no_image_loaded() -> TestResult {
     assert_eq!(fr("![Écran [*réglages*](https://x.org)](https://ailleurs.org/suivi.png)")?, "<p>Écran réglages</p>");
+    assert_eq!(fr("![a](/i.png) *b*")?, "<p>a <em>b</em></p>", "la mise en forme revient après l'image");
     assert_eq!(fr("[![a *b* `c`\nd](/i.png)](/fr/aide)")?, format!("<p><a href=\"/fr/aide\" {REL}>a b c\nd</a></p>"));
     Ok(())
 }
@@ -214,7 +219,11 @@ fn ac_p4_t1d_depth_and_size_bounded() -> TestResult {
     let link = size(1, 0)??.as_str().len() - frame;
     let (links, letters) =
         ((limits::ARTICLE_HTML_MAX_BYTES - frame) / link, (limits::ARTICLE_HTML_MAX_BYTES - frame) % link);
-    assert_eq!(size(links, letters)??.as_str().len(), limits::ARTICLE_HTML_MAX_BYTES);
+    let full = size(links, letters)??;
+    assert_eq!(full.as_str().len(), limits::ARTICLE_HTML_MAX_BYTES);
+    assert_eq!(clean(full.as_str()).as_deref(), Ok(full.as_str()));
+    let hidden = format!("<script>{}</script>", "a".repeat(limits::ARTICLE_HTML_MAX_BYTES));
+    assert_eq!(clean(&hidden), Err(RenderError::TooLarge), "refusé avant d'être lu, même s'il n'en resterait rien");
     assert_eq!(size(links, letters + 1)?, Err(RenderError::TooLarge));
     let page = html("secret", "fr")??;
     assert_eq!(format!("{page:?}"), format!("ArticleHtml({} octets)", page.as_str().len()));
@@ -305,7 +314,7 @@ fn ac_p4_t1d_second_barrier_stands_alone() {
         ("<h2 id=main>a</h2><h2 id=s-a>a</h2>", "<h2>a</h2><h2 id=\"s-a\">a</h2>"),
         ("<h1>a</h1><form action=/x><input name=a><button>b</button></form><!-- c -->", "ab"),
     ] {
-        assert_eq!(clean(attack), want, "{attack}");
+        assert_eq!(clean(attack).as_deref(), Ok(want), "{attack}");
     }
 }
 
@@ -368,7 +377,7 @@ fn check(markdown: &str, locale: &str) -> Result<(), TestCaseError> {
     let locale = Locale::parse(locale).map_err(|e| TestCaseError::fail(e.to_string()))?;
     let Ok(page) = render(&body, locale) else { return Ok(()) };
     check_tags(page.as_str()).map_err(|e| TestCaseError::fail(format!("{e}\n{}", page.as_str())))?;
-    prop_assert_eq!(clean(page.as_str()), page.as_str(), "nettoyé de nouveau, il ne change pas");
+    prop_assert_eq!(clean(page.as_str()), Ok(page.as_str().to_owned()), "nettoyé de nouveau, il ne change pas");
     let hidden = |c: char| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200B}' | '\0'..='\u{8}');
     prop_assert!(!page.as_str().contains(hidden));
     Ok(())

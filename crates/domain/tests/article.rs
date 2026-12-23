@@ -227,6 +227,8 @@ fn ac_p4_t1a_limits_exact() {
         (150, 65_536, 80)
     );
     assert_eq!((limits::ARTICLE_LANGUAGES_MAX, limits::KB_COLLECTIONS_MAX), (30, 50));
+    assert_eq!((limits::ARTICLE_HTML_MAX_DEPTH, limits::ARTICLE_HTML_MAX_BYTES), (32, 262_144));
+    assert_eq!((limits::ARTICLE_ANCHOR_MAX_CHARS, limits::ARTICLE_VIDEO_START_MAX_SECONDS), (80, 24 * 3_600));
     assert_eq!((limits::ARTICLES_MAX, limits::ARTICLE_VERSIONS_MAX), (2_000, 1_000));
 }
 
@@ -245,11 +247,25 @@ fn ac_p4_t1d_displayable_matches_what_can_be_written() {
 
 #[test]
 fn ac_p4_t1d_web_address_is_whole() {
-    for url in ["https://exemple.org", "https://exemple.org/a?b=c#d", "http://exemple.org"] {
+    for url in [
+        "https://exemple.org",
+        "https://exemple.org/a?b=c#d",
+        "https://exemple.org/fin.",
+        "https://exemple.org/a)!",
+        "http://exemple.org",
+    ] {
         assert!(is_web_address(url), "{url}");
     }
-    for url in ["", "exemple.org", "https://exemple.org b", "https://exemple.org.", "https://a@b.org", " https://b.org"]
-    {
+    for url in [
+        "",
+        "exemple.org",
+        "https://exemple.org b",
+        "https://exemple.org/\u{202E}",
+        "https://exemple.org/\u{A0}",
+        "https://exemple.org/\"",
+        "https://a@b.org",
+        " https://b.org",
+    ] {
         assert!(!is_web_address(url), "{url}");
     }
 }

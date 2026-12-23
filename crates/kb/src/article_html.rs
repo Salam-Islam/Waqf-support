@@ -82,15 +82,12 @@ pub fn render(body: &ArticleBody, locale: Locale) -> Result<ArticleHtml, RenderE
         page.event(event)?;
     }
     let dir = if locale.is_rtl() { "rtl" } else { "ltr" };
-    let html = clean(&format!("<div lang=\"{locale}\" dir=\"{dir}\">{}</div>", page.out));
-    if html.len() > limits::ARTICLE_HTML_MAX_BYTES {
-        return Err(RenderError::TooLarge);
-    }
-    Ok(ArticleHtml(html))
+    clean(&format!("<div lang=\"{locale}\" dir=\"{dir}\">{}</div>", page.out)).map(ArticleHtml)
 }
 
 /// Marques de citation et de liste au début d'une ligne : `> - 1. a` en a trois. Comptées avant la lecture : des
-/// milliers de blocs ouverts sur une ligne, relus à chaque ligne suivante, coûteraient un temps au carré.
+/// milliers de blocs ouverts sur une ligne sont relus à chaque ligne suivante, un temps au carré que cette borne réduit.
+/// Un bloc de code est compté aussi, sans être lu.
 fn containers(line: &str) -> usize {
     let mut count = 0;
     let mut rest = line.trim_start();
@@ -104,9 +101,12 @@ fn containers(line: &str) -> usize {
     }
 }
 
-/// La seconde barrière, seule : elle ne suppose rien de ce qui a écrit `html`. Nettoyer deux fois ne change rien.
-#[must_use]
-pub fn clean(html: &str) -> String {
+/// La seconde barrière, seule : elle ne suppose rien de ce qui a écrit `html`, sauf sa taille, refusée au-delà de
+/// `ARTICLE_HTML_MAX_BYTES` à l'entrée comme à la sortie. Nettoyer deux fois ne change rien.
+pub fn clean(html: &str) -> Result<String, RenderError> {
+    let bounded =
+        |html: &str| if html.len() > limits::ARTICLE_HTML_MAX_BYTES { Err(RenderError::TooLarge) } else { Ok(()) };
+    bounded(html)?;
     let headings = ["h2", "h3", "h4", "h5", "h6"].map(|h| (h, HashSet::from(["id"])));
     let attributes = HashMap::from([
         ("a", HashSet::from(["href", "dir"])),
@@ -116,7 +116,7 @@ pub fn clean(html: &str) -> String {
         ("pre", HashSet::from(["dir"])),
         ("span", HashSet::from(["dir"])),
     ]);
-    Builder::empty()
+    let clean = Builder::empty()
         .tags(TAGS.into_iter().collect())
         .clean_content_tags(HashSet::from([
             "script", "style", "svg", "math", "iframe", "template", "noscript", "title",
@@ -136,7 +136,9 @@ pub fn clean(html: &str) -> String {
             kept.then_some(Cow::Borrowed(value))
         })
         .clean(html)
-        .to_string()
+        .to_string();
+    bounded(&clean)?;
+    Ok(clean)
 }
 
 /// Où mène un lien, une fois admis.
@@ -178,7 +180,10 @@ fn video(url: &str) -> Option<Destination> {
     if id.len() != 11 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
         return None;
     }
-    let start = parameter("t").or_else(|| parameter("start")).and_then(|(_, time)| seconds(time)).filter(|s| *s > 0);
+    let start = parameter("t")
+        .or_else(|| parameter("start"))
+        .and_then(|(_, time)| seconds(time))
+        .filter(|s| (1..=limits::ARTICLE_VIDEO_START_MAX_SECONDS).contains(s));
     let at = start.map(|s| format!("&t={s}s")).unwrap_or_default();
     Some(Destination::Video { url: format!("https://www.youtube.com/watch?v={id}{at}"), start })
 }
@@ -326,14 +331,15 @@ impl Page {
         let words: Vec<&str> = title.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
         let base: String = words.join("-").chars().take(limits::ARTICLE_ANCHOR_MAX_CHARS).collect();
         let base = if base.is_empty() { "section".to_owned() } else { base };
-        let number = self.numbers.entry(base.clone()).or_insert(0);
-        loop {
-            *number += 1;
-            let anchor = if *number == 1 { base.clone() } else { format!("{base}-{number}") };
+        let last = self.numbers.get(&base).copied().unwrap_or(1);
+        for number in last..=usize::MAX {
+            let anchor = if number == 1 { base.clone() } else { format!("{base}-{number}") };
             if self.anchors.insert(anchor.clone()) {
+                self.numbers.insert(base, number);
                 return anchor;
             }
         }
+        base
     }
 }
 

@@ -165,7 +165,9 @@ fn host_ok(host: &str) -> bool {
 
 /// Longueur, en octets, de l'adresse web qui commence `rest`, ou rien. Jamais zéro : `inline` avance toujours.
 fn link_len(rest: &str) -> Option<NonZeroUsize> {
-    let scheme = ["https://", "http://"].iter().find(|s| rest.starts_with(**s))?;
+    if !["https://", "http://"].iter().any(|scheme| rest.starts_with(scheme)) {
+        return None;
+    }
     // Seul le début est lu (la longueur maximale et un peu de ponctuation) : un jeton qui le remplit sans blanc n'est
     // pas un lien, et une longue ligne sans espace ne coûte pas un parcours entier à chaque essai.
     let bound = limits::RICH_LINK_MAX_CHARS + TRAILING_MARGIN;
@@ -173,18 +175,23 @@ fn link_len(rest: &str) -> Option<NonZeroUsize> {
     let head = rest.get(..end)?;
     let token = head.split(char::is_whitespace).next().filter(|token| end == rest.len() || token.len() < head.len())?;
     let token = without_trailing(token);
-    let host = token.get(scheme.len()..)?.split(['/', '?', '#']).next()?;
-    let ok = host_ok(host)
-        && !token.contains(UNSAFE)
-        && !token.contains(char::is_control)
-        && token.chars().count() <= limits::RICH_LINK_MAX_CHARS;
-    NonZeroUsize::new(token.len()).filter(|_| ok)
+    NonZeroUsize::new(token.len()).filter(|_| readable(token))
 }
 
-/// `url` tout entier est une adresse web dont l'hôte se lit sans piège : mêmes règles que les liens reconnus dans un texte.
+/// Une adresse sans blanc dont l'hôte se lit sans piège.
+fn readable(token: &str) -> bool {
+    let after = token.strip_prefix("https://").or_else(|| token.strip_prefix("http://"));
+    after.and_then(|after| after.split(['/', '?', '#']).next()).is_some_and(host_ok)
+        && !token.contains(UNSAFE)
+        && !token.contains(char::is_control)
+        && token.chars().count() <= limits::RICH_LINK_MAX_CHARS
+}
+
+/// `url` tout entier est une adresse web, mêmes règles que les liens d'un texte. La ponctuation finale en fait partie :
+/// seul un lien deviné dans un texte (`link_len`) la laisse à la phrase.
 #[must_use]
 pub fn is_web_address(url: &str) -> bool {
-    link_len(url).is_some_and(|len| len.get() == url.len())
+    readable(url) && !url.contains(char::is_whitespace)
 }
 
 /// `**texte**` au début de `rest` : le gras et ce qui le suit. Le texte tient sur la ligne, sans étoile, sans blanc
@@ -234,7 +241,7 @@ fn named_url(after: &str) -> Option<(&str, &str)> {
             '(' => depth += 1,
             ')' if depth == 0 => {
                 let (url, tail) = after.split_at_checked(at)?;
-                let whole = is_web_address(url);
+                let whole = link_len(url).is_some_and(|len| len.get() == url.len());
                 return tail.strip_prefix(')').filter(|_| whole).map(|tail| (url, tail));
             }
             ')' => depth -= 1,
