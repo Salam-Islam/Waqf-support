@@ -103,7 +103,7 @@ domain ──► (rien d'externe sauf std, thiserror, unicode-normalization, uui
 
 - `domain` ne dépend **d'aucune** crate d'I/O (pas de tokio, sqlx, reqwest). Le test `ac_p0_t1_domain_has_no_io_deps` le vérifie (`just check`).
 - **Existe** — Crates : `domain`, `mail`, `store`, `authn`, `jobs`, `web`, `app`, `testkit`, `render`, `sim` (simulation déterministe, P2-T1), `kb` (fichier d'échange du bot), `ai` (pas branchée). **Prévu** — base de connaissances de `kb` (P4-T1).
-- **Existe** — `store` appelle `domain::decide` lui-même quand la décision se prend sous le verrou de la demande (`store/src/ingest.rs`, `send.rs`, `note.rs`) ; `web` et `jobs` décident puis enregistrent par `store::conversation::PgRepo` (ou `store::reply` pour une réponse).
+- **Existe** — `store` appelle `domain::decide` lui-même quand la décision se prend sous le verrou de la demande (`store/src/ingest.rs`, `send.rs`, `note.rs`, `bounce.rs`) ; `web` et `jobs` décident puis enregistrent par `store::conversation::PgRepo` (ou `store::reply` pour une réponse).
   Le schéma des dépendances ci-dessus reste la cible ; en particulier `web` ne dépend pas encore de `kb`, `ai` ni `jobs`.
 - Ports (traits) définis dans `domain::ports` et implémentés ailleurs. **Seuls `Clock`, `Rng`, `SecretRng`, `InboundMailSource`, `BlobStore`, et quatre ports absents de la cible
   ci-dessous (`OutboundMail`, `SentLookup`, `MailboxListing`, `TaskHealth`), y existent comme traits.** `LlmClient` existe, mais dans `ai::llm`. `MailSender`, `VirusScanner`, `Retriever` et `Repo`

@@ -254,7 +254,7 @@ fn kani_single_reply_per_version() {
 
 /// F-MAIL-OUT-5 : « en attente » n'est atteint que par `RecordPublicReplySent`. Aucune des commandes essayées ici (réponse
 /// mise en file, note interne, statut, assignation, priorité, spam, message reçu, échec d'envoi) ne fait passer une
-/// conversation qui n'était pas en attente à « en attente ». L'ouverture, les étiquettes, la langue, l'auto-résolution
+/// conversation qui n'était pas en attente à « en attente ». L'avis de non-remise, l'ouverture, les étiquettes, la langue, l'auto-résolution
 /// et l'auto-clôture n'y sont pas : la propriété `prop_pending_only_after_send` tire toutes les commandes.
 #[kani::proof]
 #[kani::unwind(21)]

@@ -591,6 +591,7 @@ fn rank(command: &Command) -> usize {
         Command::ReleaseAssignee => 21,
         Command::AutoResolve { .. } => 22,
         Command::AutoClose { .. } => 23,
+        Command::RecordPublicReplyBounced { .. } => 24,
     }
 }
 
@@ -601,7 +602,7 @@ fn ac_p0_t3_any_command_covers_every_command() {
     let state = opened();
     let seen: std::collections::BTreeSet<usize> =
         (0..2_000).map(|_| rank(&any_command().new_tree(&mut runner).unwrap().current().build(&state))).collect();
-    assert_eq!(seen, (0..24).collect());
+    assert_eq!(seen, (0..25).collect());
 }
 
 proptest! {
@@ -647,7 +648,7 @@ proptest! {
 proptest! {
     /// K11 pour toute commande (audit du 22 déc. 2026, D-6 : la preuve n'essaie ni l'ouverture, ni les étiquettes, ni la
     /// langue, ni l'auto-résolution et l'auto-clôture) : seule une réponse partie sans rien reçu depuis fait passer à
-    /// « en attente » une conversation qui n'y était pas. Et une réponse partie ou en échec est toujours notée, jamais
+    /// « en attente » une conversation qui n'y était pas. Et une réponse partie, en échec ou non remise est toujours notée, jamais
     /// refusée, depuis tout état d'une conversation ouverte.
     #[test]
     fn prop_pending_only_after_send((mut state, run) in any_run()) {
@@ -657,7 +658,7 @@ proptest! {
         };
         for (spec, now) in run {
             let sent = matches!(spec, Spec::Sent);
-            let outcome = sent || matches!(spec, Spec::SentCrossed | Spec::Failed);
+            let outcome = sent || matches!(spec, Spec::SentCrossed | Spec::Failed | Spec::Bounced);
             match execute(&state, spec.build(&state), now) {
                 Ok((next, _)) => {
                     prop_assert!(sent || pending(&state) || !pending(&next), "{:?} mène à « en attente »", spec);
