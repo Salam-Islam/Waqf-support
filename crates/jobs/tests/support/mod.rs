@@ -1,59 +1,10 @@
-//! Abonné de test minimal pour le journal : garde, pour chaque ligne écrite, son niveau, puis le nom et la valeur de
-//! chacun de ses champs. Écrit à la main pour ne dépendre d'aucune bibliothèque en plus.
+//! Outils partagés des essais : lignes « passage » du journal, lues par l'abonné de `capture`.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+pub mod capture;
 
-use tracing::field::{Field, Visit};
-use tracing::span::{Attributes, Id, Record};
-use tracing::subscriber::DefaultGuard;
-use tracing::{Event, Metadata, Subscriber};
-
-pub type Line = BTreeMap<String, String>;
-
-#[derive(Clone, Default)]
-pub struct Capture(Arc<Mutex<Vec<Line>>>);
-
-struct Fields<'a>(&'a mut Line);
-
-impl Visit for Fields<'_> {
-    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        self.0.insert(field.name().to_owned(), format!("{value:?}"));
-    }
-}
-
-impl Subscriber for Capture {
-    fn enabled(&self, _: &Metadata<'_>) -> bool {
-        true
-    }
-    fn new_span(&self, _: &Attributes<'_>) -> Id {
-        Id::from_u64(1)
-    }
-    fn record(&self, _: &Id, _: &Record<'_>) {}
-    fn record_follows_from(&self, _: &Id, _: &Id) {}
-    fn event(&self, event: &Event<'_>) {
-        let mut line = Line::from([("level".to_owned(), event.metadata().level().to_string())]);
-        event.record(&mut Fields(&mut line));
-        // Comme le journal de production : chaque requête SQL finie est signalée au passage en cours.
-        if event.metadata().target() == "sqlx::query" {
-            store::tally::note_query(std::time::Duration::ZERO);
-        }
-        if let Ok(mut lines) = self.0.lock() {
-            lines.push(line);
-        }
-    }
-    fn enter(&self, _: &Id) {}
-    fn exit(&self, _: &Id) {}
-}
+pub use capture::Capture;
 
 impl Capture {
-    /// Installe l'abonné pour le fil courant, jusqu'à la fin de vie de la garde rendue.
-    pub fn install() -> (Self, DefaultGuard) {
-        let capture = Self::default();
-        let guard = tracing::subscriber::set_default(capture.clone());
-        (capture, guard)
-    }
-
     /// Les lignes « passage » écrites depuis le dernier appel : chaque ligne est la liste de ses champs, dans l'ordre
     /// alphabétique. Les durées dépendent de la machine : un nombre entier de millisecondes y est remplacé par `ms`, et un
     /// nombre entier de requêtes SQL par `n` (leur compte exact a ses propres tests).
@@ -74,13 +25,6 @@ impl Capture {
                     .collect()
             })
             .collect()
-    }
-
-    /// Toutes les lignes écrites depuis le dernier appel ; celles de message `message` sont rendues, les autres oubliées.
-    pub fn messages(&self, message: &str) -> Vec<Line> {
-        let Ok(mut lines) = self.0.lock() else { return Vec::new() };
-        let taken = std::mem::take(&mut *lines);
-        taken.into_iter().filter(|line| line.get("message").is_some_and(|m| m == message)).collect()
     }
 }
 

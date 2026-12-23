@@ -173,7 +173,8 @@ pub async fn run_auto_status<C: Clock, P: Pause>(
     pause: &mut P,
 ) {
     every(pause, limits::WAKE_POLL_INTERVAL, || async {
-        let (timed, done) = pass_log::watch(Task::Deadlines, auto_status_pass(repo, clock.now(), limits::WAKE_BATCH_MAX, close, delays)).await;
+        let pass = auto_status_pass(repo, clock.now(), limits::WAKE_BATCH_MAX, close, delays);
+        let (timed, done) = pass_log::watch(Task::Deadlines, pass).await;
         match done {
             Ok(done) => timed.done(pass_log::count(done.resolved + done.closed)),
             Err(error) => {

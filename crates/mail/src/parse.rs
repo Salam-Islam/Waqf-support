@@ -324,6 +324,6 @@ fn raw_text(value: &[u8]) -> String {
 
 /// Au plus `max` caractères, sans octet NUL : PostgreSQL le refuse dans un `text`, et l'email d'un fidèle ne doit pas
 /// disparaître pour cela (audit du 7 déc., S4). Tout texte venu du dehors passe ici.
-fn bounded(text: &str, max: usize) -> String {
+pub(crate) fn bounded(text: &str, max: usize) -> String {
     text.chars().filter(|c| *c != '\0').take(max).collect()
 }

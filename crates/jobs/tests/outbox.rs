@@ -1,15 +1,19 @@
 //! P1-T9b2b : travailleur d'envoi des réponses (outbox → composition → envoi). Faux expéditeur en mémoire, base jetable.
 //! Données inventées, domaines `example.*`.
 
+#[path = "support/capture.rs"]
+mod capture;
 #[path = "support/inbound.rs"]
 mod inbound;
 
 use std::sync::Mutex;
 
-use domain::ConversationPrefix;
-use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
+use domain::authz::can_reply;
+use domain::ports::{OutboundMail, OutgoingMail, SendFailure, TaskHealth};
 use domain::reply_token::reply_conversation;
+use domain::role::Role;
 use domain::timestamp::Timestamp;
+use domain::{AgentId, ConversationId, ConversationPrefix, MessageId};
 use inbound::{client_writes, email_enters};
 use jobs::outbox::{Outcome, run_once};
 use mail::reply::{ReplyKey, ReplyKeys};
@@ -22,6 +26,7 @@ type Error = Box<dyn std::error::Error>;
 type TestResult = Result<(), Error>;
 
 const CONVERSATION: &str = "0190a8f0-0000-7000-8000-0000000000c1";
+const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000a";
 const MESSAGE: &str = "0190a8f0-0000-7000-8000-0000000000e1";
 const T0: i64 = 1_796_205_600_000_000;
 
@@ -341,7 +346,7 @@ async fn ac_p1_t9c_unknown_result_never_retried() -> TestResult {
     assert_eq!(state(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned()));
     let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
     let mut conn = pool.acquire().await?;
-    let page = store::inbox::conversation(&mut conn, domain::ConversationNumber::new(number.try_into()?)?)
+    let page = store::inbox::conversation(&mut conn, domain::ConversationNumber::new(number.try_into()?)?, None)
         .await?
         .ok_or("conversation absente")?;
     let delivery: Vec<&str> = page.messages.iter().map(|m| m.delivery.as_str()).collect();
@@ -359,6 +364,79 @@ async fn ac_p1_t9c_unreachable_server_is_retried() -> TestResult {
     assert_eq!(run(&app, &fake, T0).await?, Outcome::Retry);
     assert_eq!(state(&pool).await?, (Some("network".to_owned()), "queued".to_owned()));
     assert_eq!(run(&app, &fake, T0 + 61_000_000).await?, Outcome::Sent);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (E4) : une boîte inutilisable (chiffrement ou identifiants refusés) garde la réponse en file, un
+/// essai par heure après le barème, jusqu'à `OUTBOX_HOLD_MAX`. Une fois la boîte réparée, elle part une seule fois.
+#[tokio::test]
+async fn ac_p1_t9c_reply_waits_for_a_broken_mailbox() -> TestResult {
+    const SECOND: i64 = 1_000_000;
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+        .bind(T0)
+        .execute(&pool)
+        .await?;
+    let app = app_pool(&pool).await?;
+    let refused = SendFailure::Auth { code: Some(535) };
+    let fake = Fake::new([vec![Err(refused); 7], vec![Err(SendFailure::Tls); 2]].concat());
+    let health = jobs::health::Health::default();
+    let mut at = T0;
+    for (done, wait) in [60, 300, 900, 3_600, 3_600, 3_600, 3_600, 3_600, 3_600].into_iter().enumerate() {
+        let (capture, guard) = capture::Capture::install();
+        assert_eq!(run(&app, &fake, at).await?, Outcome::Retry);
+        drop(guard);
+        let refused = capture.messages("mot de passe d'envoi refusé : corriger le secret de la boîte");
+        assert_eq!(refused.len(), usize::from(done < 7), "essai {done}");
+        assert!(refused.iter().all(|line| line.get("level").is_some_and(|level| level == "ERROR")));
+        // Un refus isolé n'alerte pas ; dès le deuxième, la surveillance le dit.
+        health.sending.refresh(&app).await?;
+        let named = health.stalled(Timestamp::from_unix_micros(at)?);
+        assert_eq!(named, if done >= 1 { vec!["envoi_bloque"] } else { vec![] }, "essai {done}");
+        assert_eq!(batch(&app, &fake, at + (wait - 1) * SECOND).await?, 0, "essai avant l'échéance de {wait} s");
+        assert_eq!(state(&pool).await?.1, "queued");
+        at += wait * SECOND;
+    }
+    assert_eq!(run(&app, &fake, at).await?, Outcome::Sent);
+    assert_eq!(run(&app, &fake, at + 86_400 * SECOND).await?, Outcome::Idle);
+    assert_eq!(fake.calls().len(), 10, "neuf refus, puis un seul envoi accepté");
+    assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
+    health.sending.refresh(&app).await?;
+    assert!(health.stalled(Timestamp::from_unix_micros(at)?).is_empty(), "la file est débloquée");
+    // La trace de remise garde une ligne par essai.
+    assert_eq!(handovers(&pool).await?.iter().map(|r| r.3).collect::<Vec<_>>(), (1..=10).collect::<Vec<_>>());
+    Ok(())
+}
+
+/// L'attente est bornée : un jour après le départ prévu, la réponse passe en échec, la demande revient à l'équipe et la
+/// surveillance se tait. Un échec passager ordinaire n'est pas dit « boîte bloquée ».
+#[tokio::test]
+async fn ac_p1_t9c_wait_for_a_broken_mailbox_is_bounded() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    set_status(&pool, "resolved").await?;
+    sqlx::query(
+        "UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond', attempts = 4,
+                           send_error = 'smtp_transient:451'",
+    )
+    .bind(T0)
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let verdict = jobs::outbox::Verdict::default();
+    verdict.refresh(&app).await?;
+    assert!(!verdict.blocked(), "451 : échec ordinaire");
+    let fake = Fake::new(vec![Err(SendFailure::Auth { code: None }); 2]);
+    let day = 86_400_000_000;
+    assert_eq!(run(&app, &fake, T0 + day - 3_600_000_000).await?, Outcome::Retry);
+    verdict.refresh(&app).await?;
+    assert!(verdict.blocked());
+    assert_eq!(run(&app, &fake, T0 + day).await?, Outcome::Failed);
+    assert_eq!(state(&pool).await?, (Some("smtp_transient".to_owned()), "failed".to_owned()));
+    assert_eq!(conversation(&pool).await?.0, "open");
+    verdict.refresh(&app).await?;
+    assert!(!verdict.blocked());
     Ok(())
 }
 
@@ -766,21 +844,28 @@ async fn ac_p1_t9c_unknown_then_human_resend_sets_pending() -> TestResult {
     assert_eq!(state(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned()));
     let failed = ("open".to_owned(), before.1 + 1, vec!["PublicReplyFailed".to_owned()]);
     assert_eq!(conversation(&pool).await?, failed);
-    // Ce que fait `store::reply::resend_unknown` : une nouvelle ligne avec la même charge utile, le message en file.
+    // Le geste de l'agent, par la vraie fonction (audit du 22 déc. 2026, T5) : ce qu'elle écrit doit convenir au travailleur.
     let later = T0 + 3_600_000_000;
-    sqlx::query(
-        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
-         SELECT kind, idempotency_key || ':1', payload, message_id, 'epoch'::timestamptz + $1 * interval '1 microsecond',
-                'epoch'::timestamptz + $1 * interval '1 microsecond' FROM outbox",
-    )
-    .bind(later)
-    .execute(&pool)
-    .await?;
-    sqlx::query("UPDATE messages SET delivery = 'queued' WHERE kind = 'public_reply'").execute(&pool).await?;
+    let agent = testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent).map_err(|_| "agent refusé")?;
+    let cap = can_reply(&agent).map_err(|_| "réponse refusée")?;
+    let (id, message) = (ConversationId::parse(CONVERSATION)?, MessageId::parse(MESSAGE)?);
+    store::reply::resend_unknown(&app, &cap, &id, &message, Timestamp::from_unix_micros(later)?).await?;
+    // Pas avant le geste, puis une seule fois.
+    assert_eq!(run(&app, &fake, later - 1).await?, Outcome::Idle);
     assert_eq!(run(&app, &fake, later).await?, Outcome::Sent);
+    assert_eq!(run(&app, &fake, later + 3_600_000_000).await?, Outcome::Idle);
     let (status, version, events) = conversation(&pool).await?;
     assert_eq!((status.as_str(), version), ("pending", before.1 + 2));
     assert_eq!(events, ["PublicReplyFailed", "PublicReplySent", "StatusChanged"]);
+    // Le client reçoit le même message : même destinataire, même `Message-ID` à chaque présentation.
+    let calls = fake.calls();
+    let id_line = |mail: &OutgoingMail| {
+        let raw = String::from_utf8_lossy(&mail.raw).into_owned();
+        raw.lines().find(|l| l.to_ascii_lowercase().starts_with("message-id:")).map(str::to_owned)
+    };
+    let expected = Some(format!("Message-ID: <{MESSAGE}@reply.example.org>"));
+    assert_eq!(calls.iter().map(id_line).collect::<Vec<_>>(), vec![expected; 3]);
+    assert!(calls.iter().all(|mail| mail.to.as_str() == "nadia@example.net"), "destinataire figé");
     Ok(())
 }
 

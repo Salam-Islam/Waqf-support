@@ -66,7 +66,7 @@ async fn ac_p2_t19_pass_line_counts_its_own_database_work() {
     assert_eq!((two, four), (2, 4), "le résultat du passage est rendu tel quel");
     sending.done(1);
     erasure.failed(0);
-    let read = |name: &'static str| move |line: &support::Line| line.get(name).cloned().unwrap_or_default();
+    let read = |name: &'static str| move |line: &support::capture::Line| line.get(name).cloned().unwrap_or_default();
     let lines = capture.messages("passage");
     assert_eq!(lines.iter().map(read("queries")).collect::<Vec<_>>(), ["2", "4"]);
     assert_eq!(lines.iter().map(read("db_ms")).collect::<Vec<_>>(), ["20", "40"]);

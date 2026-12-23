@@ -345,7 +345,7 @@ AC-INBOX-2 : `@axe-core/playwright` 4.14.1
 (accord de Bello du 4 déc.), WCAG 2.1 A et AA, inbox et conversation en FR et en AR ; chaque nouvel écran principal s'ajoute à
 `ac_p1_t8b_axe_main_screens`. Tests : `ac_p1_t8a_*`.
 P1-T8b : `GET /c/WS-n`, en lecture seule et en texte brut (`<pre dir="auto">`, aucun HTML d'email avant P1-T6), 200 derniers messages
-(`limits::CONVERSATION_PAGE_MAX_MESSAGES`, le nombre de messages plus anciens est indiqué). Bandeaux : expéditeur différent du contact (avec
+(`limits::CONVERSATION_PAGE_MAX_MESSAGES`, le nombre de messages plus anciens est indiqué et mène à la tranche précédente, `?before=`). Bandeaux : expéditeur différent du contact (avec
 l'adresse réelle), raisons de suspicion, venu des indésirables. Tests : `ac_p1_t8b_*`.
 Démonstration (D6) : `just demo-seed` remplit la base de dev `waqf` (migrée, sans conversation) de 10 conversations inventées en FR, AR et EN,
 domaines `example.*`. Il exige le réglage de session explicite `waqf.demo_seed=on` (posé par la recette via `PGOPTIONS`),
