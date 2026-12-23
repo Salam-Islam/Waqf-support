@@ -313,6 +313,8 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   bloqué » : laisser partir ou annuler la réponse ; si une autre fiche liée ne peut pas être effacée d'office (adresse vérifiée, ou messages sous d'autres adresses),
   regarder s'il s'agit de la même personne (un conflit de verrou, lui, passe tout seul). Un contact en échec durable est sauté avec l'erreur
   « effacement à rejouer en échec », et la ligne « passage » de la tâche est en `failed` tant que cela dure : lire la cause juste avant.
+  Les autres fiches de la personne partent à la suite, au plus 500 par minute (table `erasure_followups`, vide quand c'est fini) ; en
+  échec, elles lèvent « fiches liées à un effacé en échec » et passent derrière les autres.
   **Avant d'effacer une fiche sans adresse vérifiée, confirmer l'identité** : cela emporte toutes les autres fiches sans adresse vérifiée qui
   annoncent la même adresse, et n'importe qui peut annoncer l'adresse d'un autre. Obtenir d'abord une réponse depuis cette adresse, ou une
   autre preuve qu'elle est bien à la personne qui demande.

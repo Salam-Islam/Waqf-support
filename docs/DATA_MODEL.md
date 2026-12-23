@@ -393,6 +393,11 @@ CREATE TABLE erased_raws (
   raw_sha256 bytea PRIMARY KEY CHECK (octet_length(raw_sha256) = 32),
   listed_at  timestamptz
 );
+-- Fiches liées à effacer à la suite d'un effacement (P2-T8b1-suite, 0094). app_rw : SELECT, INSERT, DELETE, UPDATE (queued_at).
+CREATE TABLE erasure_followups (
+  contact_id uuid PRIMARY KEY REFERENCES contacts(id) ON DELETE CASCADE,
+  queued_at  timestamptz NOT NULL
+);
 
 -- ===== Conversations et messages =====
 CREATE TYPE conv_status   AS ENUM ('open','pending','snoozed','resolved','closed','spam');
@@ -988,7 +993,7 @@ qui peut contenir une donnée personnelle DOIT être ajouté ici, avec son test 
 
 **Existe (P2-T8b, lot 1, migration 0091)** : `store::erasure::erase` (capacité `CanErasePerson`, D3) appelle la fonction SQL `erase_contact`, qui traite
 toutes les lignes ci-dessous dans la transaction de l'appel, sous le rôle de l'application, et écrit l'identifiant dans `contact_erasures` ; l'audit
-`contact.erased` (auteur, identifiant du contact, aucun détail) est dans la même transaction. Refus sans rien changer tant qu'une réponse au contact
+`contact.erased` (auteur, identifiant du contact, nombres de fiches liées et laissées) est dans la même transaction. Refus sans rien changer tant qu'une réponse au contact
 est en file ou qu'un email stocké attend son traitement dans une boîte de ses demandes ; ré-authentification « clé » de l'agent consommée dans la
 même transaction (`ReauthPurpose::ErasePerson`). Un effacement ne se défait pas et ne se pose qu'avec sa ligne de `contact_erasures` (vérifié à la
 validation). Après l'effacement, la base refuse toute nouvelle adresse, conversation ou message du contact effacé, tout message de quelque genre dans
@@ -1010,7 +1015,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 
 | Élément | Traitement |
 |---|---|
-| `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures`. **Fiches liées (P2-T8b1-suite, 0094, `linked_contacts`)** : le lien part des adresses de la fiche effacée (vérifiées, non vérifiée, et `email_meta.from_address` de ses messages, seule trace d'un email dont DMARC échoue). Les fiches « ombres » (aucune adresse vérifiée, et rien que des adresses de la personne) sont effacées avec elle, chacune avec sa ligne d'audit. Une adresse annoncée ne prouve rien : une fiche liée qui a une adresse vérifiée (tiers dont l'adresse a pu être usurpée), ou qui a aussi écrit sous une autre adresse, n'est **jamais** effacée d'office ; l'effacement est refusé en la nommant (`ErasureError::Linked`), à effacer à part si c'est la même personne. Deux fiches sans adresse vérifiée qui annoncent la même adresse, que personne n'a vérifiée, partent ensemble : c'est l'adresse que l'on efface. Les liens sont relus sous verrou ; au plus 100 ombres par transaction et 1 000 par appel (`Unfinished` : recommencer, la personne part en dernier). Limites : la fiche d'un usurpateur ne s'efface qu'avec celle du tiers dont elle porte l'adresse ; un `From` illisible qui contient l'adresse parmi d'autres mots n'est pas relié |
+| `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures`. **Fiches liées (P2-T8b1-suite, 0094, `linked_contacts`)** : le lien part des adresses de la fiche effacée (vérifiées, non vérifiée, et `email_meta.from_address` de ses messages, seule trace d'un email dont DMARC échoue). Les fiches « ombres » (aucune adresse vérifiée, et rien que des adresses de la personne) sont effacées à sa suite, chacune avec sa ligne d'audit. Une adresse que la personne n'a pas prouvée et qui est celle d'une autre fiche ne relie personne : l'effacement aboutit, l'autre fiche reste entière, et l'audit garde le nombre de fiches laissées (`kept`), sans adresse. Une fiche liée qui a aussi une adresse à elle, ou qui a écrit sous une autre adresse, n'est **jamais** effacée d'office ; l'effacement est refusé en la nommant (`ErasureError::Linked`), à effacer à part si c'est la même personne. Deux fiches sans adresse vérifiée qui annoncent la même adresse, que personne n'a vérifiée, partent ensemble : c'est l'adresse que l'on efface. Les ombres sont notées dans la transaction de l'effacement (`erasure_followups`, nombre `linked` à l'audit), puis effacées à la suite par la tâche `effacement`, au plus 500 par passage (audit `contact.erasure.followup`), relues sous verrou ; une fiche refusée passe derrière les autres : une inondation d'emails usurpés ne retarde pas l'effacement. Limites : un `From` illisible qui contient l'adresse parmi d'autres mots n'est pas relié |
 | `contact_emails` | lignes supprimées (l'adresse non vérifiée y est d'abord ajoutée le temps de la transaction, pour retrouver ses bruts) |
 | `messages` (toutes celles de ses conversations, notes comprises, et celles qu'il a écrites ailleurs) | `body_text` remplacé par un texte fixe « [effacé] », `body_new_text` et `body_html_clean` à NULL |
 | `conversations` | `subject` vidé, `attributes` vidés (`{}` : aucune clé n'est sûre d'être non personnelle) |

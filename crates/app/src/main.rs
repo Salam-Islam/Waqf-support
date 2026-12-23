@@ -419,10 +419,15 @@ async fn ingest(
     let blobs = blob_dir.and_then(|dir| store::blobs::FsBlobStore::open(&dir).ok());
     // Après une restauration, les effacements se rejouent avant de relire la boîte (P2-T8b1-suite). Sans stockage, la
     // tâche `effacement` ne tourne pas, et rien n'est relevé.
-    if blobs.is_some() && !erasure.wait(&mut pause).await {
-        return Exit::Stopped;
+    let open = match &blobs {
+        Some(_) => erasure.wait(&mut pause).await,
+        None => true,
+    };
+    if open {
+        jobs::reception::ingest_all(&pool, blobs, credentials_dir().as_deref(), imap_source, &missing, pause).await
+    } else {
+        Exit::Stopped
     }
-    jobs::reception::ingest_all(&pool, blobs, credentials_dir().as_deref(), imap_source, &missing, pause).await
 }
 
 /// Source IMAP d'une boîte (relève et contrôle d'« Envoyés ») : TLS implicite, autorités du système.

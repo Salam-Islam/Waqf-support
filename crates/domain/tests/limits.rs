@@ -216,11 +216,10 @@ fn ac_p1_t9b_send_shutdown_grace_covers_the_longest_session() {
     assert!(limits::SEND_SHUTDOWN_GRACE.as_secs() < limits::OUTBOX_LEASE_SECS);
 }
 
-/// P2-T8b1-suite : fiches « ombres » par transaction et par appel, attente du premier passage de la tâche `effacement`.
+/// P2-T8b1-suite : fiches « ombres » effacées par passage, attente du premier passage de la tâche `effacement`.
 #[test]
 fn ac_p2_t8b_erasure_follow_up_limits() {
-    assert_eq!(limits::ERASURE_SHADOWS_PER_TX, 100);
-    assert_eq!(limits::ERASURE_ROUNDS_MAX, 10);
+    assert_eq!(limits::ERASURE_FOLLOWUPS_MAX, 500);
     assert_eq!(limits::ERASURE_GATE_POLL_INTERVAL.as_secs(), 1);
     assert_eq!(limits::ERASURE_GATE_MAX_FAILURES, 5);
 }

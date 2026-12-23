@@ -283,6 +283,7 @@ struct StopAtFirst(Vec<Duration>);
 impl jobs::reception::Pause for StopAtFirst {
     fn pause(&mut self, delay: Duration) -> impl std::future::Future<Output = bool> + Send {
         self.0.push(delay);
+        assert!(self.0.len() < 10, "l'attente ne s'arrête pas quand la pause le demande");
         std::future::ready(false)
     }
 }
@@ -486,10 +487,13 @@ async fn ac_p2_t8b_replay_skips_linked_contact() -> TestResult {
     let dir = dir("linked")?;
     let (pool, _db, blobs) = seeded(&dir).await?;
     let shadow = "0190a8f0-0000-7000-8000-0000000000c3";
-    sqlx::query("INSERT INTO contacts (id, unverified_email) VALUES ($1::uuid, 'karim-perso@example.net')")
-        .bind(shadow)
-        .execute(&pool)
-        .await?;
+    sqlx::raw_sql(
+        "INSERT INTO contacts (id, unverified_email) VALUES ('0190a8f0-0000-7000-8000-0000000000c3', 'x@example.net'),
+           ('0190a8f0-0000-7000-8000-0000000000c4', 'x@example.net');
+         INSERT INTO contact_emails (email, contact_id) VALUES ('v@example.org', '0190a8f0-0000-7000-8000-0000000000c4')",
+    )
+    .execute(&pool)
+    .await?;
     let list = signed(&dir)?;
     list.append(&[ListEntry::Contact(ContactId::parse(shadow)?), ListEntry::Contact(ContactId::parse(NADIA)?)])?;
     let done = pass(&pool, &blobs, &list, now()?).await?;
@@ -647,5 +651,90 @@ async fn ac_p2_t8b_broken_list_still_sweeps_and_counts() -> TestResult {
     verdict.set(&Ok(Pass { revived: 2, ..Pass::default() }));
     jobs::erasure::run(&pool, &blobs, &broken, &clock, &verdict, &mut StopAtFirst(Vec::new())).await;
     assert_eq!(verdict.revived(), 2, "compte sans la liste : partiel");
+    Ok(())
+}
+
+/// Une inondation d'emails qui usurpent l'adresse de Nadia (DMARC en échec : une fiche, une demande et un brut par email) ne
+/// retarde pas son effacement, fait d'une seule transaction et d'une seule ré-authentification. Les fiches suivent par lots,
+/// d'un passage à l'autre, même quand la liste est inutilisable ; celle qu'une réponse en file retient passe derrière les
+/// autres.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_survives_a_flood_of_spoofed_mail() -> TestResult {
+    let dir = dir("flood")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    let max = usize::from(limits::ERASURE_FOLLOWUPS_MAX);
+    sqlx::raw_sql(
+        "CREATE TEMP TABLE flood AS SELECT n, uuidv7() AS contact, uuidv7() AS conversation, uuidv7() AS message,
+                uuidv7() AS inbound, sha256(('flot' || n)::bytea) AS raw FROM generate_series(1, 505) n;
+         INSERT INTO contacts (id, display_name) SELECT contact, 'nadia-flot' FROM flood;
+         INSERT INTO conversations (id, contact_id, mailbox_id, channel, status, status_since, subject)
+           SELECT conversation, contact, '0190a8f0-0000-7000-8000-0000000000b1', 'email', 'open', now(), 'usurpé' FROM flood;
+         INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text, raw_blob_sha256)
+           SELECT message, conversation, 'inbound', contact, 'usurpé', raw FROM flood;
+         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category)
+           SELECT message, raw, raw, 'nadia-perso@example.net', '{\"dmarc\": \"fail\"}', 'human' FROM flood;
+         INSERT INTO inbound_emails (id, mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+           SELECT inbound, '0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 9, n, 'stored', raw, 1 FROM flood;
+         INSERT INTO inbound_outcomes (inbound_id, outcome, message_id) SELECT inbound, 'ingested', message FROM flood;",
+    )
+    .execute(&mut *pool.acquire().await?)
+    .await?;
+    // Une réponse encore en file pour la première.
+    sqlx::raw_sql(
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id)
+           SELECT 'send_email', 'send_email:f7', '{}', m.id FROM messages m JOIN contacts c ON c.id = m.author_contact_id
+            WHERE c.display_name = 'nadia-flot' ORDER BY c.id LIMIT 1",
+    )
+    .execute(&pool)
+    .await?;
+    erase_by_admin(&pool).await?;
+    let left = async || {
+        let left = "SELECT count(*) FROM contacts WHERE display_name = 'nadia-flot'";
+        sqlx::query_scalar::<_, i64>(left).fetch_one(&pool).await
+    };
+    let erased: bool = sqlx::query_scalar("SELECT erased_at IS NOT NULL FROM contacts WHERE id = $1::uuid")
+        .bind(NADIA)
+        .fetch_one(&pool)
+        .await?;
+    assert!(erased, "elle d'abord");
+    assert_eq!(left().await?, 505);
+    let first = pass(&pool, &blobs, &signed(&dir)?, now()?).await?;
+    assert_eq!((first.followed, first.busy, first.failed), (max - 1, 1, 0));
+    let later = Timestamp::from_unix_micros(NOW + 60_000_000)?;
+    assert!(pass(&pool, &blobs, &ErasureList::in_dir(&dir, None), later).await.is_err(), "liste sans clé");
+    assert_eq!(left().await?, 1);
+    sqlx::query("UPDATE outbox SET cancelled_at = now() WHERE idempotency_key = 'send_email:f7'")
+        .execute(&pool)
+        .await?;
+    assert_eq!(pass(&pool, &blobs, &signed(&dir)?, now()?).await?.followed, 1);
+    assert_eq!(left().await?, 0);
+    let unpurged = "SELECT count(*) FROM inbound_emails i WHERE i.uid_validity = 9
+                      AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)";
+    assert_eq!(sqlx::query_scalar::<_, i64>(unpurged).fetch_one(&pool).await?, 0, "chaque brut est purgé");
+    Ok(())
+}
+
+/// Des fiches à la suite en échec durable ne font qu'une alerte, avec leur nombre, et n'arrêtent pas les autres.
+#[tokio::test]
+async fn ac_p2_t8b_failed_followups_alert_once() -> TestResult {
+    let dir = dir("followups")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    sqlx::raw_sql(
+        "INSERT INTO contacts (id, display_name) SELECT ('0190a8f0-0000-7000-8000-0000000000e' || n)::uuid, 'noté-' || n
+           FROM generate_series(1, 3) n;
+         INSERT INTO erasure_followups SELECT id, now() FROM contacts WHERE display_name LIKE 'noté-%';
+         CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN RAISE EXCEPTION 'refus de test' USING ERRCODE = 'XX000'; END $$;
+         CREATE TRIGGER test_refuse BEFORE UPDATE ON contacts FOR EACH ROW
+           WHEN (OLD.display_name IN ('noté-1', 'noté-2')) EXECUTE FUNCTION test_refuse();",
+    )
+    .execute(&pool)
+    .await?;
+    let (capture, _guard) = support::Capture::install();
+    let done = pass(&pool, &blobs, &signed(&dir)?, now()?).await?;
+    assert_eq!((done.followed, done.failed), (1, 2));
+    let alerts = capture.messages("fiches liées à un effacé en échec, nouvel essai au prochain passage");
+    let counts: Vec<_> = alerts.iter().map(|line| line.get("contacts").map(String::as_str)).collect();
+    assert_eq!(counts, [Some("2")]);
     Ok(())
 }

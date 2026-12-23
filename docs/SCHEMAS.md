@@ -495,7 +495,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 53 tables sont dessinées en six groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 54 tables sont dessinées en six groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -534,6 +534,10 @@ erDiagram
   erased_raws {
     bytea raw_sha256 PK
     timestamptz listed_at
+  }
+  erasure_followups {
+    uuid contact_id PK
+    timestamptz queued_at
   }
   contact_emails {
     citext email PK
@@ -930,7 +934,8 @@ erDiagram
 recopie un numéro et une empreinte de `audit_log`, sans clé étrangère. `inbound_purges` est écrite par l'effacement d'un contact
 (P2-T8b) ; la raison `retention` attend la durée de conservation du brut (§12). `erasure_blobs` (empreintes de contenus effacés à supprimer
 du stockage) et `erased_raws` (empreintes des bruts effacés, copiées dans la liste hors base ; un email de même empreinte est purgé dès
-son enregistrement, 0094) n'ont pas de clé étrangère : un contenu est partagé par empreinte.
+son enregistrement, 0094) n'ont pas de clé étrangère : un contenu est partagé par empreinte. `erasure_followups` (0094) : fiches
+liées à une personne effacée, notées dans sa transaction et effacées à la suite par la tâche `effacement`.
 
 ## 10. Rôles SQL : qui peut écrire quoi
 

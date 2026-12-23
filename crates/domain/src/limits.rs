@@ -105,10 +105,9 @@ pub const CONTACT_EXPORT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Passages de suite où un contact à effacer de nouveau est refusé (réponse en file, email en cours) avant une alerte
 /// (P2-T8b, relecture de la PR 299) : une heure au rythme de `ERASURE_POLL_INTERVAL`, puis toutes les heures.
 pub const ERASURE_BUSY_ALERT_PASSES: u32 = 60;
-/// Fiches « ombres » effacées avec une personne : au plus `ERASURE_SHADOWS_PER_TX` par transaction et
-/// `ERASURE_ROUNDS_MAX` transactions par appel. N'importe qui en crée une par email : leur nombre n'est pas à nous.
-pub const ERASURE_SHADOWS_PER_TX: usize = 100;
-pub const ERASURE_ROUNDS_MAX: u32 = 10;
+/// Fiches « ombres » d'une personne effacée, effacées à la suite par la tâche `effacement` : au plus tant par passage.
+/// N'importe qui en crée une par email usurpé : leur nombre n'est pas à nous.
+pub const ERASURE_FOLLOWUPS_MAX: u16 = 500;
 /// Relève et traitement attendent le premier passage de la tâche `effacement` ; ils le vérifient à ce rythme.
 pub const ERASURE_GATE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Passages refusés par la base (pas une coupure) avant qu'ils démarrent quand même, avec l'alarme : cinq minutes.
