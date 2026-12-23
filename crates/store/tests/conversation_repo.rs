@@ -433,6 +433,37 @@ async fn ac_p2_t4_due_aged_pages_oldest_first() -> TestResult {
     Ok(())
 }
 
+/// P2-T8a : la page des réglages annonce le nombre exact de demandes que la tâche prendrait, toutes pages comprises ;
+/// une demande où le contact a écrit depuis n'en est pas, une réponse automatique n'y change rien.
+#[tokio::test]
+async fn ac_p2_t8a_count_matches_what_is_due() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let repo = app_repo(&pool).await?;
+    aged(&pool, "pending", 10).await?;
+    let mut ids = Vec::new();
+    for since in [10, 20, 30, 900] {
+        ids.push(aged(&pool, "resolved", since).await?);
+    }
+    for (id, category) in ids.iter().zip(["human", "auto_reply_header"]) {
+        sqlx::query(
+            "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+                        SELECT id, 'inbound', contact_id, 'x', status_since + interval '1 second' FROM conversations
+                        WHERE id = $1::uuid RETURNING id)
+             INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category)
+             SELECT id, sha256(convert_to($2, 'UTF8')), sha256(convert_to($2, 'UTF8')), 'x@example.org', '{}', $2 FROM m",
+        )
+        .bind(id.to_string())
+        .bind(category)
+        .execute(&pool)
+        .await?;
+    }
+    let due = repo.due_aged(Aging::Resolved, now(300)?, None, 10).await?;
+    assert_eq!(due.iter().map(|due| due.id).collect::<Vec<_>>(), ids.get(1..3).ok_or("trop court")?);
+    assert_eq!(repo.count_aged(Aging::Resolved, now(300)?).await?, 2);
+    assert_eq!(repo.count_aged(Aging::Pending, now(300)?).await?, 1);
+    Ok(())
+}
+
 /// Revue de la PR 275 : la décision d'échéance a été prise, puis un message du contact entre sans rouvrir (rangé en
 /// indésirable) avant l'écriture : `commit_aged` n'écrit rien. Sans message, elle écrit.
 #[tokio::test]

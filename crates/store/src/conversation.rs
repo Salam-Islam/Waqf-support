@@ -390,6 +390,27 @@ impl PgRepo {
         rows.iter().map(due).collect()
     }
 
+    /// Nombre de demandes que `due_aged` rendrait, toutes pages comprises (page des réglages, P2-T8a). Lecture seule.
+    pub async fn count_aged(&self, status: Aging, cutoff: Timestamp) -> Result<i64, RepoError> {
+        let status = match status {
+            Aging::Pending => "pending",
+            Aging::Resolved => "resolved",
+        };
+        Ok(sqlx::query_scalar(
+            "SELECT count(*) FROM conversations
+             WHERE status = $1::conv_status AND status_since <= 'epoch'::timestamptz + $2 * interval '1 microsecond'
+               AND NOT EXISTS (SELECT 1 FROM messages m LEFT JOIN email_meta e ON e.message_id_pk = m.id
+                               WHERE m.conversation_id = conversations.id AND m.kind = 'inbound'
+                                 AND m.created_at > conversations.status_since
+                                 AND e.category IS DISTINCT FROM 'auto_reply_header'
+                                 AND e.category IS DISTINCT FROM 'read_receipt' AND e.category IS DISTINCT FROM 'loop')",
+        )
+        .bind(status)
+        .bind(cutoff.as_unix_micros())
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// Écrit une décision. Tout est écrit ou rien : une erreur, même après l'état, annule la transaction.
     pub async fn commit(&self, change: Change<'_>) -> Result<Committed, RepoError> {
         let (actor, expected) = writable(&change)?;
