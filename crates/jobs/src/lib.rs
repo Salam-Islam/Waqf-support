@@ -2,6 +2,7 @@
 
 pub mod access_purge;
 pub mod ack;
+pub mod article_images;
 pub mod attachments;
 pub mod audit_anchor;
 pub mod canary;
