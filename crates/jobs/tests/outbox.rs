@@ -91,11 +91,11 @@ async fn fixture(pool: &PgPool, emails: &[(&str, &str)]) -> Result<(), Error> {
            VALUES ('0190a8f0-0000-7000-8000-0000000000c1', '0190a8f0-0000-7000-8000-0000000000d1',
                    '0190a8f0-0000-7000-8000-0000000000b1', 'email', 'Écran noir', 'open', now());
          INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text, body_new_text)
-           VALUES ('0190a8f0-0000-7000-8000-0000000000f1', '0190a8f0-0000-7000-8000-0000000000c1', 'inbound',
+           VALUES ('0190a8f0-0000-7000-8000-0000000000e0', '0190a8f0-0000-7000-8000-0000000000c1', 'inbound',
                    '0190a8f0-0000-7000-8000-0000000000d1', 'Bonjour,\nl''écran reste noir.', NULL);
          INSERT INTO email_meta (message_id_pk, rfc_message_id, message_id_hash, raw_sha256, in_reply_to, references_ids,
                                  from_address, auth_results, category)
-           VALUES ('0190a8f0-0000-7000-8000-0000000000f1', 'client-1@example.net', decode(repeat('01', 32), 'hex'),
+           VALUES ('0190a8f0-0000-7000-8000-0000000000e0', 'client-1@example.net', decode(repeat('01', 32), 'hex'),
                    decode(repeat('02', 32), 'hex'), 'client-0@example.net', ARRAY['client-0@example.net'],
                    'nadia@example.net', '{}', 'human');
          INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
@@ -830,6 +830,86 @@ async fn ac_p1_t9_lost_send_brings_request_back() -> TestResult {
     Ok(())
 }
 
+type Gesture = fn(domain::authz::CanAssign) -> domain::decide::Command;
+
+/// Un geste de statut de l'agent sur la demande, par le même chemin que l'écran.
+async fn gesture(app: &PgPool, command: Gesture) -> Result<(), Error> {
+    use domain::decide::{State, decide};
+    let repo = store::conversation::PgRepo::new(app.clone());
+    let conversation = repo.load(domain::ConversationId::parse(CONVERSATION)?).await?.ok_or("absente")?;
+    let agent = domain::AgentId::parse("0190a8f0-0000-7000-8000-00000000000a")?;
+    let cap = domain::authz::can_assign(&testkit::active_principal(agent, domain::role::Role::Agent)?)?;
+    let now = Timestamp::from_unix_micros(T0)?;
+    let decided = decide(&State::Opened(Box::new(conversation)), command(cap), now)?;
+    repo.commit(store::conversation::Change { decided: &decided, now, outbox: &[], audit: None }).await?;
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (B8) : l'agent envoie, puis résout, reporte ou rouvre avant le départ. Son dernier geste gagne :
+/// l'envoi s'écrit au journal et le statut reste, échéance du report comprise. Un échec ramène toujours la demande.
+#[tokio::test]
+async fn ac_p1_t9_status_chosen_after_the_reply_is_kept() -> TestResult {
+    use domain::decide::Command;
+    let resolve: Gesture = |cap| Command::Resolve { cap };
+    let reopen: Gesture = |cap| Command::Reopen { cap };
+    let snooze: Gesture =
+        |cap| Command::Snooze { cap, until: Timestamp::from_unix_micros(T0 + 86_400_000_000).unwrap() };
+    for (gestures, kept) in [(vec![resolve], "resolved"), (vec![snooze], "snoozed"), (vec![resolve, reopen], "open")] {
+        for refused in [false, true] {
+            let (pool, _db) = testkit::db::fresh().await?;
+            fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+            let app = app_pool(&pool).await?;
+            for command in &gestures {
+                gesture(&app, *command).await?;
+            }
+            let state = "SELECT row(status, status_since, snoozed_until, status_by_agent)::text FROM conversations";
+            let before: String = sqlx::query_scalar(state).fetch_one(&pool).await?;
+            let script = if refused { vec![Err(SendFailure::Permanent { code: Some(550) })] } else { vec![] };
+            run(&app, &Fake::new(script), T0 + 15_000_000).await?;
+            let (status, _, events) = conversation(&pool).await?;
+            if refused {
+                assert_eq!(status, "open", "{kept} : un échec revient devant l'équipe");
+                continue;
+            }
+            assert_eq!(status, kept);
+            assert_eq!(sqlx::query_scalar::<_, String>(state).fetch_one(&pool).await?, before, "{kept}");
+            assert_eq!(events.last().map(String::as_str), Some("PublicReplySent"), "{kept}");
+        }
+    }
+    Ok(())
+}
+
+/// Le geste compte seulement s'il est encore le dernier mot : fait avant la réponse, avant un renvoi, ou déjà remplacé
+/// par le système (échec qui a rouvert la demande), il ne retient pas « en attente ».
+#[tokio::test]
+async fn ac_p1_t9_status_chosen_before_the_send_does_not_hold_pending() -> TestResult {
+    use domain::decide::Command;
+    let resolve: Gesture = |cap| Command::Resolve { cap };
+    // Résolue, puis réponse (la ligne d'envoi est écrite après le geste).
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    gesture(&app, resolve).await?;
+    sqlx::query("UPDATE outbox SET id = uuidv7()").execute(&pool).await?;
+    assert_eq!(run(&app, &Fake::new(vec![]), T0 + 15_000_000).await?, Outcome::Sent);
+    assert_eq!(conversation(&pool).await?.0, "pending");
+    // Réponse, résolue, résultat inconnu (la demande revient), puis copie retrouvée.
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    gesture(&app, resolve).await?;
+    let unknown = Fake::new(vec![Err(SendFailure::Unknown)]);
+    assert_eq!(run(&app, &unknown, T0 + 15_000_000).await?, Outcome::Failed);
+    assert_eq!(conversation(&pool).await?.0, "open");
+    let (outbox_id, mailbox_id): (String, String) =
+        sqlx::query_as("SELECT o.id::text, b.id::text FROM outbox o, mailboxes b").fetch_one(&pool).await?;
+    let item = store::send::Unsettled { outbox_id, message_id: MESSAGE.to_owned(), mailbox_id };
+    let now = Timestamp::from_unix_micros(T0 + 90_000_000)?;
+    assert!(store::send::settle_sent(&app, testkit::send_worker_capability(), &item, now).await?);
+    assert_eq!(conversation(&pool).await?.0, "pending");
+    Ok(())
+}
+
 /// Deux réponses en file : la seconde échoue, puis la première, relancée, part. L'échec reste devant l'équipe.
 #[tokio::test]
 async fn ac_p1_t9_older_reply_sent_does_not_hide_a_failed_one() -> TestResult {
@@ -1265,7 +1345,11 @@ async fn ac_p1_t7_worker_refuses_altered_file() -> TestResult {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("outbox-files/altered/sha256");
     let path = dir.join(&hex[..2]).join(&hex[2..4]).join(&hex);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    std::fs::write(&path, PDF)?;
+    // Un octet change, la signature du fichier reste celle d'un PNG et sa taille est la même : seule l'empreinte peut
+    // le refuser (audit du 22 déc. 2026, T9). Le type est vérifié par `ac_p1_t7_worker_refuses_file_of_other_type`.
+    let mut altered = PNG.to_vec();
+    *altered.last_mut().ok_or("fichier vide")? ^= 1;
+    std::fs::write(&path, &altered)?;
     let app = app_pool(&pool).await?;
     let fake = Fake::new(vec![]);
     assert_eq!(run_with(&app, &fake, &blobs).await?, Outcome::Failed);

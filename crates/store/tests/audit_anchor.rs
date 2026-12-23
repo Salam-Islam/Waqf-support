@@ -1,11 +1,15 @@
 //! P2-T18 : l'empreinte de tête du journal d'audit, relevée pour partir hors du serveur, et le contrôle des empreintes
 //! déjà parties. Le journal ne se lit qu'en `app_ro` ; le relevé des envois s'écrit en `app_rw`, sans retouche possible.
 
+mod common;
+
+use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry};
 use domain::timestamp::Timestamp;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::audit_anchor::{self, Head, Verification};
+use store::conversation::RepoError;
 
 type R<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -104,7 +108,8 @@ async fn ac_p2_t18_anchor_dated_in_the_future_is_refused() -> R<()> {
     let day = 86_400_000_000_i64;
     let head = Head { seq: 1, hash: [1; 32] };
     audit_anchor::record(&rw, &head, Timestamp::from_unix_micros(now_us + day / 2)?).await?;
-    assert!(audit_anchor::record(&rw, &head, Timestamp::from_unix_micros(now_us + 2 * day)?).await.is_err());
+    let refused = audit_anchor::record(&rw, &head, Timestamp::from_unix_micros(now_us + 2 * day)?).await;
+    assert!(matches!(&refused, Err(RepoError::Database { sqlstate: Some(c) }) if c == CHECK_VIOLATION), "{refused:?}");
     Ok(())
 }
 
@@ -121,30 +126,20 @@ async fn ac_p2_t18_app_cannot_rewrite_sent_anchors() -> R<()> {
         "DELETE FROM audit_anchors",
         "TRUNCATE audit_anchors",
     ] {
-        assert!(sqlx::query(statement).execute(&rw).await.is_err(), "{statement}");
+        let refused = as_role(&mut *pool.acquire().await?, "app_rw", statement).await?;
+        assert_eq!(refused.as_deref(), Some(INSUFFICIENT_PRIVILEGE), "{statement}");
     }
-    assert!(
-        sqlx::query("INSERT INTO audit_anchors (seq, hash, sent_at) VALUES (1, '\\x00', now())")
-            .execute(&rw)
-            .await
-            .is_err()
-    );
-    assert!(
-        sqlx::query(
-            "INSERT INTO audit_anchors (seq, hash, sent_at) VALUES (0, decode(repeat('02', 32), 'hex'), now())"
-        )
-        .execute(&rw)
-        .await
-        .is_err()
-    );
-    assert!(
-        sqlx::query(
-            "INSERT INTO audit_anchors (seq, hash, sent_at) VALUES (1, decode(repeat('02', 32), 'hex'), now())"
-        )
-        .execute(&ro)
-        .await
-        .is_err()
-    );
+    for (role, insert, code) in [
+        ("app_rw", "INSERT INTO audit_anchors (seq, hash, sent_at) VALUES (1, '\\x00', now())", CHECK_VIOLATION),
+        ("app_rw", "INSERT INTO audit_anchors (seq, hash, sent_at) VALUES (0, sha256('a'), now())", CHECK_VIOLATION),
+        (
+            "app_ro",
+            "INSERT INTO audit_anchors (seq, hash, sent_at) VALUES (1, sha256('a'), now())",
+            INSUFFICIENT_PRIVILEGE,
+        ),
+    ] {
+        assert_eq!(as_role(&mut *pool.acquire().await?, role, insert).await?.as_deref(), Some(code), "{role} {insert}");
+    }
     let read: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_anchors").fetch_one(&ro).await?;
     assert_eq!(read, 1);
     Ok(())

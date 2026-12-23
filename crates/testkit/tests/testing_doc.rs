@@ -76,3 +76,52 @@ fn ac_p2_t2a_testing_doc_matches_reality() -> TestResult {
     }
     Ok(())
 }
+
+/// Fichiers `.rs` et `.ts` sous `dir`, hors dossiers produits.
+fn test_sources(dir: &Path, out: &mut Vec<(PathBuf, String)>) -> TestResult {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            if !path.ends_with("node_modules") && !path.ends_with("target") {
+                test_sources(&path, out)?;
+            }
+        } else if path.extension().is_some_and(|e| e == "rs" || e == "ts") {
+            out.push((path.clone(), fs::read_to_string(&path)?));
+        }
+    }
+    Ok(())
+}
+
+/// Vrai si la ligne saute un test : attribut `ignore` (seul ou sous condition), ou marque de Playwright. Un commentaire
+/// ne compte pas.
+fn skips_a_test(line: &str) -> bool {
+    let line = line.trim_start();
+    let ignored = line.starts_with("#[")
+        && line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|word| word == "ignore");
+    let marks = ["test.skip(", "test.fixme(", "test.only(", "test.describe.skip(", "test.describe.only("];
+    ignored || marks.iter().any(|mark| line.starts_with(mark))
+}
+
+/// TESTING §2 : « 100 % verts » ne vaut que si aucun test n'est sauté (audit du 22 déc. 2026, D2 : rien ne le vérifiait).
+#[test]
+fn ac_p2_t2a_no_test_is_skipped() -> TestResult {
+    for line in ["#[ignore]", "    #[ignore = \"lent\"]", "#[cfg_attr(ci, ignore)]", "  test.skip(\"x\", async () => {"]
+    {
+        assert!(skips_a_test(line), "{line}");
+    }
+    for line in
+        ["// #[ignore]", "#[test]", "let ignore = 1;", "test(\"x\", async () => {", "#[cfg(feature = \"ignored\")]"]
+    {
+        assert!(!skips_a_test(line), "{line}");
+    }
+    let mut files = Vec::new();
+    for dir in ["crates", "e2e/tests"] {
+        test_sources(&root().join(dir), &mut files)?;
+    }
+    assert!(files.len() > 200, "sources introuvables");
+    for (path, text) in &files {
+        let skipped = text.lines().position(skips_a_test);
+        assert_eq!(skipped, None, "test sauté dans {}", path.display());
+    }
+    Ok(())
+}
