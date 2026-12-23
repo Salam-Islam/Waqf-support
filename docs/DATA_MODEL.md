@@ -925,13 +925,18 @@ transaction `REPEATABLE READ` en lecture seule, puis écrit dans un dossier neuf
 (un champ ajouté garde la version, un champ retiré ou changé de sens la change ; dates en UTC, `AAAA-MM-JJTHH:MM:SSZ`) :
 
 - `format`, `exported_at_unix_seconds` ;
+- `counts` : `messages`, `files_present`, `contents_expired`, `contents_absent` ; `left_out` : `internal_notes`, `replies_not_sent_to_this_contact` (nombres seulement) ;
+- un **contenu** est toujours `state` + `file` : `present` (nom du fichier), `expired` (purgé, durée de garde passée, `file` à `null`) ou `absent` (il devrait être dans le stockage et n'y est pas, `file` à `null`) ;
 - `contacts` : la fiche (`id`, `name`, `locale`, `mosque_ref`, `unverified_email`, `created_at`, `emails` avec `email`, `status`, `created_at`), et celles des contacts fusionnés en lui ;
-- `conversations` : `number` (`WS-12`), `subject`, `channel`, `status`, `language`, `attributes`, `tags`, `created_at`, et `messages` : `from` (`contact`, `support` ou `bot`, jamais le nom d'un agent), `address` (expéditeur déclaré), `at`, `language`, `text`, `raw_email` (fichier `.eml` ou `null`), `files` (`name`, `mime`, `size_bytes`, `scan`, `file` ou `null` si le contenu a expiré ou manque) ;
+- `conversations` : `number` (`WS-12`), `subject`, `channel`, `status`, `language`, `attributes`, `tags`, `created_at`, et `messages` : `from` (`contact`, `support` ou `bot`, jamais le nom d'un agent), `address` (expéditeur déclaré), `at`, `language`, `text`, `raw_email` (un contenu, ou `null` si le message n'est pas un email reçu), `files` (`name`, `mime`, `size_bytes`, `scan`, et un contenu) ;
 - `messages_in_other_conversations` : ce qu'il a écrit dans la demande de quelqu'un d'autre (son message et le numéro de la demande, rien d'autre) ;
 - `emails_without_message` : ses emails refusés, en double ou en échec, dont le brut est encore là (`outcome`, `received_at`, `raw_email`).
 
-Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`), brouillons, réponses jamais parties, messages d'un autre contact, réponses
-parties vers l'adresse d'un autre contact, noms des agents, priorité, suivi et échéances. Refus : contact inconnu, effacé, ou fusionné dans un autre
+Une réponse n'est exportée que si le registre `outbound_emails` prouve qu'elle est partie vers une adresse de sa fiche, et vers aucune autre ; destinataire
+effacé ou inconnu, ou envoi sans registre : laissée de côté et comptée. Non signalés : les réponses reçues dans la demande de quelqu'un d'autre, et les
+emails encore sans issue dans `inbound_outcomes`.
+
+Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`), brouillons, réponses jamais parties, messages d'un autre contact, noms des agents, priorité, suivi et échéances. Refus : contact inconnu, effacé, ou fusionné dans un autre
 (l'erreur dit lequel exporter). Au-delà d'une borne `CONTACT_EXPORT_*`, rien n'est écrit.
 
 ## Liste d'effacement RGPD (SPEC F-CONTACT-4)

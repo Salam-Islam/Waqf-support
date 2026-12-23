@@ -277,17 +277,24 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   `inbound_purges`, pour qu'une relecture de la boîte ne le ressuscite jamais. Côté boîte IMAP, les emails relevés y restent : leur rétention est P2-T16.
 - **Exporter les données d'un contact** (droit d'accès, P2-T8b3) : pas encore d'écran, une commande sur le serveur.
   1. **Vérifier d'abord que la demande vient bien de la personne** (réponse depuis son adresse connue) : l'export contient toute sa correspondance.
-  2. Préparer un dossier fermé, à l'utilisateur de l'image : `install -d -m 700 -o 65532 -g 65532 /srv/waqf/exports`.
-  3. `./waqf-compose run --rm -v /srv/waqf/exports:/exports app contact-export --email <adresse> --out /exports/<numéro> /etc/waqf/config.toml`
-     (ou `--contact <identifiant>`). Le dossier `<numéro>` ne doit pas exister ; ne pas y mettre de nom de personne. La commande répond par des nombres :
-     messages, fichiers, contenus expirés ou absents, et **notes internes laissées de côté**.
+  2. Préparer un dossier fermé à tous les autres (0700 exigé), à l'utilisateur de l'image : `install -d -m 700 -o 65532 -g 65532 /srv/waqf/exports`.
+  3. `./waqf-compose run --rm -v /srv/waqf/exports:/exports app contact-export --email - --out /exports/<numéro> /etc/waqf/config.toml`,
+     puis taper l'adresse et Entrée (ou `--contact <identifiant>`). `--email <adresse>` marche aussi, mais l'adresse reste alors visible dans `ps` et
+     dans l'historique du shell. Le dossier `<numéro>` ne doit pas exister ; ne pas y mettre de nom de personne. La commande répond par des nombres :
+     messages, fichiers, contenus expirés ou absents, **notes internes laissées de côté**,
+     et réponses de ses demandes dont rien ne prouve qu'elles sont parties chez lui seul. `export.json` porte les mêmes nombres et l'état de chaque contenu.
   4. Remettre le dossier à la personne par un moyen sûr, puis le **supprimer** du serveur : il n'est ni chiffré ni effacé tout seul, et un effacement
      du contact ne le touche pas. Les pièces jointes sont celles reçues, non vérifiées : ne pas les ouvrir sur le serveur ni sur un poste de travail.
   - **À décider par le propriétaire** : les notes internes sur la personne sont des données qui la concernent, et le droit d'accès du RGPD peut les
     couvrir. L'export les exclut (elles citent aussi des agents et des tiers) et en donne le nombre ; si la personne les demande, les relire et les
     remettre à la main, ou prendre un avis juridique.
+  - Les `.eml` sont les emails bruts : ils portent les en-têtes ajoutés par notre fournisseur (serveurs traversés, verdicts anti-spam). Les relire
+    si cela gêne.
+  - Pas dans l'export, et la commande ne le dit pas : les réponses qu'il a reçues dans la demande de quelqu'un d'autre, et ses emails pas encore
+    traités. Si la personne les demande, les chercher à la main.
   - Refus : contact effacé (plus rien à exporter), contact fusionné (la commande dit lequel exporter), contact inconnu. Trace : audit `contact.exported`
-    (identifiant et nombres). Coupée net (panne, arrêt du serveur), la commande laisse `<numéro>.partiel`, incomplet : le supprimer et recommencer.
+    (identifiant et nombres). Coupée net (panne, arrêt du serveur), la commande laisse `<numéro>.partiel` : il peut contenir
+    **toutes** les données, même s'il n'a pas paru. Le supprimer et recommencer.
 - **Effacer un contact** (P2-T8b1, migration 0091) : l'effacement complet (fiche, adresses, textes, métadonnées, pièces jointes, outbox, bruts)
   existe dans le code (`store::erasure::erase`, droit D3) mais **aucun écran ne l'appelle encore** (P2-T8b2). La tâche `effacement` (lancée avec
   `traitement`, donc seulement avec `blob_dir`) copie chaque contact effacé dans `<blob_dir>/erasures.list` (identifiants seuls, 0600),

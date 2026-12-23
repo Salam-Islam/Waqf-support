@@ -160,7 +160,8 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
     let numbers: Vec<i64> =
         sqlx::query_scalar("SELECT number FROM conversations ORDER BY contact_id").fetch_all(&pool).await?;
     let done = run(&pool, &BLOBS, &contact(NADIA)?, &room.out(), Bounds::default()).await??;
-    let expected = Exported { contact: ContactId::parse(NADIA)?, messages: 3, files: 5, missing: 0, notes: 2 };
+    let expected =
+        Exported { contact: ContactId::parse(NADIA)?, messages: 3, files: 5, missing: 0, notes: 2, replies: 1 };
     assert_eq!(done, expected);
     let export = read(&room.out())?;
     assert_eq!(
@@ -168,6 +169,8 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
         json!({
             "format": "contact-export-v1",
             "exported_at_unix_seconds": 1_796_205_600,
+            "counts": {"messages": 3, "files_present": 5, "contents_expired": 0, "contents_absent": 0},
+            "left_out": {"internal_notes": 2, "replies_not_sent_to_this_contact": 1},
             "contacts": [{
                 "id": NADIA, "name": "nadia-nom", "locale": null, "mosque_ref": "nadia-mosquee",
                 "unverified_email": "nadia-pro@example.org", "created_at": "date",
@@ -178,19 +181,19 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
                 "language": null, "attributes": {"ville": "nadia-ville"}, "tags": ["horaires"], "created_at": "date",
                 "messages": [
                     {"from": "contact", "address": "nadia-perso@example.net", "at": "date", "language": null,
-                     "text": "nadia-texte", "raw_email": "000004.eml", "files": [
-                        {"name": "nadia-photo.png", "mime": "image/png", "size_bytes": 10, "scan": "clean", "file": "000001.bin"},
-                        {"name": "nadia-commun.pdf", "mime": "application/pdf", "size_bytes": 10, "scan": "clean", "file": "000002.bin"}]},
+                     "text": "nadia-texte", "raw_email": {"state": "present", "file": "000004.eml"}, "files": [
+                        {"name": "nadia-photo.png", "mime": "image/png", "size_bytes": 10, "scan": "clean", "state": "present", "file": "000001.bin"},
+                        {"name": "nadia-commun.pdf", "mime": "application/pdf", "size_bytes": 10, "scan": "clean", "state": "present", "file": "000002.bin"}]},
                     {"from": "support", "address": null, "at": "date", "language": null, "text": "nadia-reponse",
                      "raw_email": null, "files": [
-                        {"name": "nadia-facture.pdf", "mime": "application/pdf", "size_bytes": 10, "scan": null, "file": "000003.bin"}]},
+                        {"name": "nadia-facture.pdf", "mime": "application/pdf", "size_bytes": 10, "scan": null, "state": "present", "file": "000003.bin"}]},
                 ],
             }],
             "messages_in_other_conversations": [
                 {"conversation": format!("WS-{}", numbers[1]), "from": "contact", "address": null, "at": "date",
                  "language": null, "text": "nadia-chez-karim", "raw_email": null, "files": []},
             ],
-            "emails_without_message": [{"outcome": "refused", "received_at": "date", "raw_email": "000005.eml"}],
+            "emails_without_message": [{"outcome": "refused", "received_at": "date", "raw_email": {"state": "present", "file": "000005.eml"}}],
         })
     );
     for (name, first) in [("000001.bin", 0xa1), ("000003.bin", 0xf1), ("000004.eml", 0x01), ("000005.eml", 0x03)] {
@@ -261,10 +264,16 @@ async fn ac_p2_t8b_export_refuses_an_unsafe_folder() -> TestResult {
     symlink(&room.0, room.0.join("detour"))?;
     fs::create_dir(room.0.join("ouvert"))?;
     fs::set_permissions(room.0.join("ouvert"), fs::Permissions::from_mode(0o701))?;
-    for parent in ["absent", "detour", "ouvert"] {
+    fs::create_dir(room.0.join("groupe"))?;
+    fs::set_permissions(room.0.join("groupe"), fs::Permissions::from_mode(0o710))?;
+    for parent in ["absent", "detour", "ouvert", "groupe"] {
         let refused = run(&pool, &BLOBS, &nadia, &room.0.join(parent).join("x"), Bounds::default()).await?;
         assert!(matches!(refused, Err(ExportError::Parent)), "{parent} : {refused:?}");
+        assert!(!room.0.join(parent).join("x.partiel").exists(), "{parent} : reste");
     }
+    // Un nom sans chemin dépendrait du dossier courant.
+    let refused = run(&pool, &BLOBS, &nadia, Path::new("sortie-relative"), Bounds::default()).await?;
+    assert!(matches!(refused, Err(ExportError::Parent)), "{refused:?}");
     Ok(())
 }
 
@@ -305,27 +314,105 @@ async fn ac_p2_t8b_export_is_whole_or_absent() -> TestResult {
         let refused = run(&pool, &BLOBS, &nadia, &room.out(), bounds).await?;
         assert!(matches!(refused, Err(ExportError::TooLarge)), "{what} : {refused:?}");
     }
+    // Des demandes sans message exportable : comptées aussi, une liste coupée ne passe pas pour complète.
+    let empty = "INSERT INTO conversations (contact_id, channel, status, status_since) VALUES ($1::uuid, 'email', 'open', now())";
+    for demandes in 2..=5 {
+        sqlx::query(empty).bind(NADIA).execute(&pool).await?;
+        let other = Room::new()?;
+        let done = run(&pool, &BLOBS, &nadia, &other.out(), Bounds { messages: 3, ..Bounds::default() }).await?;
+        assert_eq!(matches!(done, Err(ExportError::TooLarge)), demandes > 3, "{demandes} demandes : {done:?}");
+    }
     assert_eq!(room.entries()?, Vec::<String>::new());
-    assert_eq!(exports_audited(&pool).await?.len(), 2, "seuls les deux exports faits");
+    assert_eq!(exports_audited(&pool).await?.len(), 4, "seuls les exports faits");
     Ok(())
 }
 
-/// Un contenu expiré ou absent du stockage est nommé dans le JSON, sans fichier, et compté.
+/// Stockage vidé : aucun fichier ne sera copié.
+struct Empty;
+
+impl BlobStore for Empty {
+    fn put(&self, _: &[u8]) -> Result<RawSha256, BlobError> {
+        Err(BlobError::Unavailable)
+    }
+    fn get(&self, _: RawSha256) -> Result<Option<Vec<u8>>, BlobError> {
+        Ok(None)
+    }
+    fn delete(&self, _: RawSha256) -> Result<(), BlobError> {
+        Err(BlobError::Unavailable)
+    }
+}
+
+/// La borne des fichiers compte aussi les contenus absents : la liste lue en base (trois pièces, un email refusé) n'est
+/// jamais coupée en silence, que la borne soit dépassée d'une unité ou de plusieurs.
+#[tokio::test]
+async fn ac_p2_t8b_export_never_cuts_the_file_list() -> TestResult {
+    let (pool, _db) = base().await?;
+    let nadia = contact(NADIA)?;
+    let room = Room::new()?;
+    for files in 0..4 {
+        let refused = run(&pool, &Empty, &nadia, &room.out(), Bounds { files, ..Bounds::default() }).await?;
+        assert!(matches!(refused, Err(ExportError::TooLarge)), "borne {files} : {refused:?}");
+    }
+    let done = run(&pool, &Empty, &nadia, &room.out(), Bounds { files: 4, ..Bounds::default() }).await??;
+    assert_eq!((done.files, done.missing), (0, 5), "trois pièces, le brut du message, l'email refusé");
+    Ok(())
+}
+
+/// Un contenu expiré (purgé) ou absent (il devrait être là) est nommé dans le JSON avec son état, sans fichier, et compté.
 #[tokio::test]
 async fn ac_p2_t8b_export_names_missing_contents() -> TestResult {
     let (pool, _db) = base().await?;
     sqlx::query("UPDATE attachments SET purged_at = now(), rendered_sha256 = NULL WHERE filename = 'nadia-photo.png'")
         .execute(&pool)
         .await?;
-    let room = Room::new()?;
+    let nadia = contact(NADIA)?;
     let blobs = Blobs { absent: Some(0x01), broken: false };
-    let done = run(&pool, &blobs, &contact(NADIA)?, &room.out(), Bounds::default()).await??;
+    let room = Room::new()?;
+    let done = run(&pool, &blobs, &nadia, &room.out(), Bounds::default()).await??;
     assert_eq!((done.files, done.missing), (3, 2));
     let export = read(&room.out())?;
     let message = &export["conversations"][0]["messages"][0];
-    assert_eq!(message["raw_email"], Value::Null);
-    assert_eq!((&message["files"][0]["name"], &message["files"][0]["file"]), (&json!("nadia-photo.png"), &Value::Null));
-    assert_eq!(message["files"][1]["file"], json!("000001.bin"));
+    assert_eq!(message["raw_email"], json!({"state": "absent", "file": null}));
+    let state = |file: &Value| json!([file["name"], file["state"], file["file"]]);
+    assert_eq!(state(&message["files"][0]), json!(["nadia-photo.png", "expired", null]));
+    assert_eq!(state(&message["files"][1]), json!(["nadia-commun.pdf", "present", "000001.bin"]));
+    let counts = json!({"messages": 3, "files_present": 3, "contents_expired": 1, "contents_absent": 1});
+    assert_eq!(export["counts"], counts);
+    // Le brut purgé à la fin de sa durée de garde : expiré, même si le fichier traîne encore.
+    sqlx::query(
+        "INSERT INTO inbound_purges (inbound_id, reason) VALUES ('0190a8f0-0000-7000-8000-000000000101', 'retention')",
+    )
+    .execute(&pool)
+    .await?;
+    let room = Room::new()?;
+    run(&pool, &BLOBS, &nadia, &room.out(), Bounds::default()).await??;
+    let raw = &read(&room.out())?["conversations"][0]["messages"][0]["raw_email"];
+    assert_eq!(raw, &json!({"state": "expired", "file": null}));
+    Ok(())
+}
+
+/// Une réponse n'est exportée que si le registre prouve qu'elle est partie à une adresse de sa fiche, et à aucune
+/// autre : destinataire effacé, inconnu, en partie à lui seulement, ou envoi sans registre, elle est laissée de côté et comptée.
+#[tokio::test]
+async fn ac_p2_t8b_export_keeps_only_replies_sent_to_the_contact() -> TestResult {
+    let (pool, _db) = base().await?;
+    sqlx::query("SELECT erase_contact($1::uuid, now())").bind(KARIM).execute(&pool).await?;
+    let nadia = contact(NADIA)?;
+    let replies = async |what: &str| -> TestResult<(usize, i64)> {
+        let room = Room::new()?;
+        let done = run(&pool, &BLOBS, &nadia, &room.out(), Bounds::default()).await??;
+        let text = fs::read_to_string(room.out().join("export.json"))?;
+        assert!(!text.contains("reponse-pour-karim"), "{what} : réponse d'un autre");
+        Ok((text.matches("nadia-reponse").count(), done.replies))
+    };
+    assert_eq!(replies("tiers effacé").await?, (1, 1));
+    let second = "INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_bytes, attempt, handed_at)
+                  VALUES ('0190a8f0-0000-7000-8000-0000000003a1', '0190a8f0-0000-7000-8000-0000000002f1', 'inconnu@example.net',
+                          decode(repeat('ee', 32), 'hex'), 10, 2, now())";
+    sqlx::query(second).execute(&pool).await?;
+    assert_eq!(replies("partie aussi ailleurs").await?, (0, 2));
+    sqlx::query("DELETE FROM outbound_emails").execute(&pool).await?;
+    assert_eq!(replies("sans registre").await?, (0, 2));
     Ok(())
 }
 
@@ -383,8 +470,8 @@ async fn ac_p2_t8b_export_is_audited_without_personal_data() -> TestResult {
     Ok(())
 }
 
-/// Stockage pendant la lecture duquel le contact est effacé, sur une autre connexion.
-struct ErasedMeanwhile(sqlx::postgres::PgConnectOptions);
+/// Stockage pendant la lecture duquel ce contact est effacé, sur une autre connexion.
+struct ErasedMeanwhile(sqlx::postgres::PgConnectOptions, &'static str);
 
 impl BlobStore for ErasedMeanwhile {
     fn put(&self, _: &[u8]) -> Result<RawSha256, BlobError> {
@@ -393,7 +480,7 @@ impl BlobStore for ErasedMeanwhile {
     fn get(&self, key: RawSha256) -> Result<Option<Vec<u8>>, BlobError> {
         let erase = async {
             let mut conn = PgConnection::connect_with(&self.0).await?;
-            sqlx::query("SELECT erase_contact($1::uuid, now())").bind(NADIA).execute(&mut conn).await
+            sqlx::query("SELECT erase_contact($1::uuid, now())").bind(self.1).execute(&mut conn).await
         };
         let done = std::thread::scope(|scope| {
             let work = scope.spawn(|| {
@@ -409,15 +496,22 @@ impl BlobStore for ErasedMeanwhile {
     }
 }
 
-/// Un contact effacé pendant la copie des fichiers : l'export ne paraît pas.
+/// Le contact, ou une fiche fusionnée en lui, effacé pendant la copie des fichiers : l'export ne paraît pas.
 #[tokio::test]
 async fn ac_p2_t8b_export_dropped_if_erased_meanwhile() -> TestResult {
-    let (pool, _db) = base().await?;
-    let room = Room::new()?;
-    let blobs = ErasedMeanwhile(pool.connect_options().as_ref().clone());
-    let refused = run(&pool, &blobs, &contact(NADIA)?, &room.out(), Bounds::default()).await?;
-    assert!(matches!(refused, Err(ExportError::Erased)), "{refused:?}");
-    assert_eq!(room.entries()?, Vec::<String>::new());
-    assert_eq!(exports_audited(&pool).await?, Vec::<String>::new());
+    for erased in [NADIA, KARIM] {
+        let (pool, _db) = base().await?;
+        sqlx::query("UPDATE contacts SET merged_into = $1::uuid WHERE id = $2::uuid")
+            .bind(NADIA)
+            .bind(KARIM)
+            .execute(&pool)
+            .await?;
+        let room = Room::new()?;
+        let blobs = ErasedMeanwhile(pool.connect_options().as_ref().clone(), erased);
+        let refused = run(&pool, &blobs, &contact(NADIA)?, &room.out(), Bounds::default()).await?;
+        assert!(matches!(refused, Err(ExportError::Erased)), "{erased} : {refused:?}");
+        assert_eq!(room.entries()?, Vec::<String>::new());
+        assert_eq!(exports_audited(&pool).await?, Vec::<String>::new());
+    }
     Ok(())
 }

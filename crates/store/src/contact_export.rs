@@ -4,7 +4,7 @@
 //!
 //! Suit la liste d'effacement de DATA_MODEL, sauf ce qui n'est pas la correspondance du contact : ni note interne (celles
 //! d'une demande et celle de la fiche), ni brouillon, ni réponse jamais partie, ni message ou adresse d'un autre contact,
-//! ni nom d'agent. L'export dit combien de notes il a laissées de côté : c'est au propriétaire d'en décider.
+//! ni nom d'agent. L'export dit combien de notes et de réponses il a laissées de côté : au propriétaire d'en décider.
 //!
 //! Le dossier paraît entier sous son nom, ou pas du tout : écriture dans `<nom>.partiel`, ligne d'audit validée
 //! (`contact.exported`), puis `rename`. Un export sans ligne d'audit est donc impossible.
@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
@@ -39,7 +39,7 @@ pub enum ExportError {
     TooLarge,
     #[error("le dossier de sortie (ou son dossier de travail « .partiel ») existe déjà")]
     Exists,
-    #[error("le dossier parent doit exister, ne pas être un lien et être fermé aux autres comptes")]
+    #[error("le dossier parent doit exister (chemin complet), être à ce compte et fermé à tous les autres (0700)")]
     Parent,
     #[error("écriture ou lecture d'un fichier impossible ({0})")]
     Files(ErrorKind),
@@ -90,8 +90,8 @@ impl Default for Bounds {
     }
 }
 
-/// Ce qui a été exporté, en nombres. `missing` : contenus expirés ou absents du stockage, nommés dans le JSON ; `notes` :
-/// notes internes laissées de côté.
+/// Ce qui a été exporté, en nombres. `missing` : contenus expirés ou absents du stockage ; `notes` : notes internes, et
+/// `replies` : réponses parties ailleurs qu'à une adresse de sa fiche, laissées de côté. Le JSON porte les mêmes nombres.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exported {
     pub contact: ContactId,
@@ -99,6 +99,7 @@ pub struct Exported {
     pub files: usize,
     pub missing: usize,
     pub notes: i64,
+    pub replies: i64,
 }
 
 /// Où écrire, et avec quelles bornes.
@@ -121,8 +122,9 @@ pub async fn export<B: BlobStore>(
 ) -> Result<Exported, ExportError> {
     let mut folder = Folder::create(target)?;
     let data = read(conn, who, prefix, target.bounds).await?;
+    let ids = data.ids.clone();
     let done = folder.fill(blobs, data, now)?;
-    record(conn, &done).await?;
+    record(conn, &done, &ids).await?;
     folder.publish(target.dir)?;
     Ok(done)
 }
@@ -130,12 +132,15 @@ pub async fn export<B: BlobStore>(
 /// L'instantané lu en base : les parties du JSON, et les contenus que chacune cite.
 struct Snapshot {
     contact: ContactId,
+    /// Lui et les contacts fusionnés en lui : revérifiés avant que l'export paraisse.
+    ids: Vec<String>,
     contacts: Vec<Value>,
     conversations: Vec<(String, Value)>,
     messages: Vec<Message>,
     files: Vec<Attached>,
     raws: Vec<(Value, RawSha256)>,
     notes: i64,
+    replies: i64,
 }
 
 struct Message {
@@ -144,6 +149,7 @@ struct Message {
     conversation: Option<String>,
     json: Value,
     raw: Option<RawSha256>,
+    raw_purged: bool,
 }
 
 struct Attached {
@@ -201,16 +207,25 @@ async fn read(
     let messages = messages(&mut tx, &ids, prefix, bounds).await?;
     let files = attached(&mut tx, &messages, bounds).await?;
     let raws = unlinked(&mut tx, &ids, bounds).await?;
-    let notes: i64 = sqlx::query_scalar(
+    // Les deux lectures s'arrêtent une ligne après la borne : vérifié ici, contenus expirés ou absents compris, sinon une
+    // liste coupée passerait pour complète.
+    if files.len().saturating_add(raws.len()) > bounds.files {
+        return Err(ExportError::TooLarge);
+    }
+    let (notes, sent): (i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM messages m JOIN conversations v ON v.id = m.conversation_id
                   WHERE v.contact_id = ANY ($1::uuid[]) AND m.kind = 'internal_note')
-              + (SELECT count(*) FROM contacts WHERE id = ANY ($1::uuid[]) AND notes IS NOT NULL)",
+              + (SELECT count(*) FROM contacts WHERE id = ANY ($1::uuid[]) AND notes IS NOT NULL),
+                (SELECT count(*) FROM messages m JOIN conversations v ON v.id = m.conversation_id
+                  WHERE v.contact_id = ANY ($1::uuid[]) AND m.kind = 'public_reply' AND m.delivery = 'sent')",
     )
     .bind(&ids)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Snapshot { contact, contacts, conversations, messages, files, raws, notes })
+    let kept = messages.iter().filter(|message| message.json.get("from").is_some_and(|from| from == "support")).count();
+    let replies = sent.saturating_sub(i64::try_from(kept).unwrap_or(i64::MAX));
+    Ok(Snapshot { contact, ids, contacts, conversations, messages, files, raws, notes, replies })
 }
 
 /// Le contact demandé, et les identifiants à lire : lui et ceux qui ont été fusionnés en lui (une seule personne).
@@ -246,8 +261,9 @@ async fn find(tx: &mut PgConnection, who: &Who) -> Result<(ContactId, Vec<String
     Ok((contact(&id)?, ids))
 }
 
-/// Les messages du contact et les réponses qu'il a reçues. Une réponse partie vers l'adresse d'un autre contact (demande
-/// passée d'une personne à une autre) n'en est pas une. Comptés et pesés avant d'être lus.
+/// Les messages du contact et les réponses qu'il a reçues : parties vers une adresse de sa fiche, et vers aucune autre
+/// (le registre d'envoi fait foi). Une demande peut avoir changé de personne ; un destinataire effacé ou inconnu, ou un
+/// envoi sans registre, ne prouve pas que la réponse était pour lui. Comptés et pesés avant d'être lus.
 async fn messages(
     tx: &mut PgConnection,
     ids: &[String],
@@ -262,15 +278,17 @@ async fn messages(
                 CASE WHEN $3 THEN jsonb_build_object('from', CASE m.kind WHEN 'inbound' THEN 'contact' WHEN 'bot' THEN 'bot' ELSE 'support' END,
                      'address', nullif(e.from_address, ''), 'at', to_char(m.created_at AT TIME ZONE 'UTC', $2),
                      'language', m.language, 'text', m.body_text)::text END,
-                m.raw_blob_sha256
+                m.raw_blob_sha256, EXISTS (SELECT 1 FROM inbound_emails i JOIN inbound_purges p ON p.inbound_id = i.id
+                                            WHERE i.raw_sha256 = m.raw_blob_sha256)
          FROM messages m JOIN conversations v ON v.id = m.conversation_id
          LEFT JOIN email_meta e ON e.message_id_pk = m.id AND m.kind = 'inbound'
          WHERE (m.kind = 'inbound' AND m.author_contact_id = ANY ($1::uuid[]))
             OR (v.contact_id = ANY ($1::uuid[]) AND (m.kind = 'bot' OR (m.kind = 'public_reply' AND m.delivery = 'sent'
-                AND NOT EXISTS (SELECT 1 FROM outbound_emails o JOIN contact_emails x ON x.email = o.recipient::citext
-                                 WHERE o.message_id = m.id AND x.contact_id <> ALL ($1::uuid[])))))
+                AND (SELECT bool_and(EXISTS (SELECT 1 FROM contact_emails x
+                                              WHERE x.email = o.recipient::citext AND x.contact_id = ANY ($1::uuid[])))
+                     FROM outbound_emails o WHERE o.message_id = m.id))))
          ORDER BY v.number, m.created_at, m.id LIMIT $4";
-    type Row = (String, Option<String>, i64, i64, Option<String>, Option<Vec<u8>>);
+    type Row = (String, Option<String>, i64, i64, Option<String>, Option<Vec<u8>>, bool);
     let sizes: Vec<Row> = sqlx::query_as(query).bind(ids).bind(DATE).bind(false).bind(max).fetch_all(&mut *tx).await?;
     let text: u64 = sizes.iter().map(|row| u64::try_from(row.3).unwrap_or(0)).sum();
     if sizes.len() > bounds.messages || text > bounds.text_bytes {
@@ -278,12 +296,12 @@ async fn messages(
     }
     let rows: Vec<Row> = sqlx::query_as(query).bind(ids).bind(DATE).bind(true).bind(max).fetch_all(&mut *tx).await?;
     let mut messages = Vec::with_capacity(rows.len());
-    for (id, conversation, number, _, row, raw) in rows {
+    for (id, conversation, number, _, row, raw, raw_purged) in rows {
         let mut json = parse(&row.ok_or(RepoError::Corrupt)?)?;
         if conversation.is_none() {
             json = with(json, "conversation", number_text(number, prefix)?)?;
         }
-        messages.push(Message { id, conversation, json, raw: raw.map(sha_of).transpose()? });
+        messages.push(Message { id, conversation, json, raw: raw.map(sha_of).transpose()?, raw_purged });
     }
     Ok(messages)
 }
@@ -303,9 +321,6 @@ async fn attached(tx: &mut PgConnection, messages: &[Message], bounds: Bounds) -
     .bind(file_limit(bounds))
     .fetch_all(&mut *tx)
     .await?;
-    if rows.len() > bounds.files {
-        return Err(ExportError::TooLarge);
-    }
     rows.into_iter()
         .map(|(message, row, sha, purged)| Ok(Attached { message, json: parse(&row)?, sha: sha_of(sha)?, purged }))
         .collect()
@@ -355,6 +370,11 @@ fn with(mut object: Value, key: &str, value: Value) -> Result<Value, RepoError> 
     Ok(object)
 }
 
+/// Un dossier que son propriétaire, celui qui lance la commande, est seul à pouvoir ouvrir.
+fn private(mode: u32, owner: u32, me: u32) -> bool {
+    mode & 0o077 == 0 && owner == me
+}
+
 /// Dossier de travail `<nom>.partiel`, à côté du dossier demandé ; supprimé s'il n'est pas publié.
 struct Folder {
     temp: PathBuf,
@@ -363,7 +383,8 @@ struct Folder {
     bytes: u64,
     /// Contenus déjà écrits : un même contenu cité deux fois n'a qu'un fichier.
     written: HashMap<(RawSha256, &'static str), String>,
-    missing: usize,
+    expired: usize,
+    absent: usize,
 }
 
 impl Drop for Folder {
@@ -374,18 +395,11 @@ impl Drop for Folder {
     }
 }
 
-fn parent(dir: &Path) -> Result<&Path, ExportError> {
-    match dir.parent() {
-        Some(parent) if parent.as_os_str().is_empty() => Ok(Path::new(".")),
-        Some(parent) => Ok(parent),
-        None => Err(ExportError::Exists),
-    }
-}
-
 impl Folder {
     fn create(target: Target<'_>) -> Result<Self, ExportError> {
-        let meta = fs::symlink_metadata(parent(target.dir)?).map_err(|_| ExportError::Parent)?;
-        if !meta.is_dir() || meta.permissions().mode() & 0o007 != 0 {
+        let above = target.dir.parent().ok_or(ExportError::Parent)?;
+        let above = fs::symlink_metadata(above).map_err(|_| ExportError::Parent)?;
+        if !above.is_dir() {
             return Err(ExportError::Parent);
         }
         // `symlink_metadata` : un lien, même cassé, compte comme existant.
@@ -401,7 +415,13 @@ impl Folder {
             kind => ExportError::Files(kind),
         })?;
         let (written, bounds) = (HashMap::new(), target.bounds);
-        Ok(Self { temp, bounds, published: false, bytes: 0, written, missing: 0 })
+        let folder = Self { temp, bounds, published: false, bytes: 0, written, expired: 0, absent: 0 };
+        // Le dossier qui vient d'être créé appartient au compte de la commande : il dit lequel, sans appel système de plus.
+        let me = fs::symlink_metadata(&folder.temp)?.uid();
+        if !private(above.permissions().mode(), above.uid(), me) {
+            return Err(ExportError::Parent);
+        }
+        Ok(folder)
     }
 
     /// Un fichier neuf en 0600. `create_new` (`O_EXCL`) ne suit jamais un lien : `O_NOFOLLOW` n'ajouterait rien.
@@ -415,41 +435,61 @@ impl Folder {
         Ok(file.sync_all()?)
     }
 
-    /// Copie un contenu rangé sous le numéro suivant ; `None` : il n'est plus dans le stockage.
-    fn copy<B: BlobStore>(&mut self, blobs: &B, sha: RawSha256, kind: &'static str) -> Result<Value, ExportError> {
-        if let Some(name) = self.written.get(&(sha, kind)) {
-            return Ok(name.as_str().into());
-        }
-        let Some(content) = blobs.get(sha).map_err(|_| ExportError::Blob)? else {
-            self.missing = self.missing.saturating_add(1);
-            return Ok(Value::Null);
+    /// Copie un contenu rangé sous le numéro suivant, et ajoute à `json` son état et le nom du fichier : `present`,
+    /// `expired` (purgé, durée de garde passée) ou `absent` (il devrait être dans le stockage et n'y est pas).
+    fn copy<B: BlobStore>(
+        &mut self,
+        blobs: &B,
+        json: Value,
+        content: (RawSha256, &'static str),
+        purged: bool,
+    ) -> Result<Value, ExportError> {
+        let (state, file) = if purged {
+            self.expired = self.expired.saturating_add(1);
+            ("expired", Value::Null)
+        } else if let Some(name) = self.stored(blobs, content)? {
+            ("present", name.into())
+        } else {
+            self.absent = self.absent.saturating_add(1);
+            ("absent", Value::Null)
         };
+        Ok(with(with(json, "state", state.into())?, "file", file)?)
+    }
+
+    fn stored<B: BlobStore>(
+        &mut self,
+        blobs: &B,
+        (sha, kind): (RawSha256, &'static str),
+    ) -> Result<Option<String>, ExportError> {
+        if let Some(name) = self.written.get(&(sha, kind)) {
+            return Ok(Some(name.clone()));
+        }
+        let Some(content) = blobs.get(sha).map_err(|_| ExportError::Blob)? else { return Ok(None) };
         if self.written.len() >= self.bounds.files {
             return Err(ExportError::TooLarge);
         }
         let name = format!("{:06}.{kind}", self.written.len().saturating_add(1));
         self.write(&name, &content)?;
         self.written.insert((sha, kind), name.clone());
-        Ok(name.into())
+        Ok(Some(name))
     }
 
     /// Écrit les fichiers, puis `export.json` qui les cite.
     fn fill<B: BlobStore>(&mut self, blobs: &B, data: Snapshot, now: Timestamp) -> Result<Exported, ExportError> {
         let mut files: HashMap<String, Vec<Value>> = HashMap::new();
         for file in data.files {
-            let name = if file.purged {
-                self.missing = self.missing.saturating_add(1);
-                Value::Null
-            } else {
-                self.copy(blobs, file.sha, "bin")?
-            };
-            files.entry(file.message).or_default().push(with(file.json, "file", name)?);
+            let json = self.copy(blobs, file.json, (file.sha, "bin"), file.purged)?;
+            files.entry(file.message).or_default().push(json);
         }
         let count = data.messages.len();
         let mut inside: HashMap<String, Vec<Value>> = HashMap::new();
         let mut elsewhere = Vec::new();
         for message in data.messages {
-            let raw = message.raw.map_or(Ok(Value::Null), |sha| self.copy(blobs, sha, "eml"))?;
+            // `null` : ce message n'est pas un email reçu.
+            let raw = match message.raw {
+                Some(sha) => self.copy(blobs, json!({}), (sha, "eml"), message.raw_purged)?,
+                None => Value::Null,
+            };
             let json = with(message.json, "raw_email", raw)?;
             let json = with(json, "files", files.remove(&message.id).unwrap_or_default().into())?;
             match message.conversation {
@@ -463,11 +503,14 @@ impl Folder {
         }
         let mut raws = Vec::with_capacity(data.raws.len());
         for (json, sha) in data.raws {
-            raws.push(with(json, "raw_email", self.copy(blobs, sha, "eml")?)?);
+            raws.push(with(json, "raw_email", self.copy(blobs, json!({}), (sha, "eml"), false)?)?);
         }
         let export = json!({
             "format": "contact-export-v1",
             "exported_at_unix_seconds": now.as_unix_micros() / 1_000_000,
+            "counts": {"messages": count, "files_present": self.written.len(), "contents_expired": self.expired,
+                       "contents_absent": self.absent},
+            "left_out": {"internal_notes": data.notes, "replies_not_sent_to_this_contact": data.replies},
             "contacts": data.contacts,
             "conversations": conversations,
             "messages_in_other_conversations": elsewhere,
@@ -475,8 +518,9 @@ impl Folder {
         });
         let text = serde_json::to_vec_pretty(&export).map_err(|_| RepoError::Corrupt)?;
         self.write("export.json", &text)?;
-        let (files, missing) = (self.written.len(), self.missing);
-        Ok(Exported { contact: data.contact, messages: count, files, missing, notes: data.notes })
+        let (files, missing) = (self.written.len(), self.expired.saturating_add(self.absent));
+        let (notes, replies) = (data.notes, data.replies);
+        Ok(Exported { contact: data.contact, messages: count, files, missing, notes, replies })
     }
 
     /// Donne au dossier complet son nom définitif.
@@ -484,19 +528,17 @@ impl Folder {
         File::open(&self.temp)?.sync_all()?;
         fs::rename(&self.temp, dir)?;
         self.published = true;
-        Ok(File::open(parent(dir)?)?.sync_all()?)
+        Ok(File::open(dir.parent().ok_or(ExportError::Parent)?)?.sync_all()?)
     }
 }
 
-/// La ligne d'audit, validée avant que l'export paraisse : l'identifiant et des nombres. Un contact effacé pendant la
-/// copie des fichiers fait échouer l'export.
-async fn record(conn: &mut PgConnection, done: &Exported) -> Result<(), ExportError> {
+/// La ligne d'audit, validée avant que l'export paraisse : l'identifiant et des nombres. Une des fiches lues effacée
+/// pendant la copie des fichiers fait échouer l'export.
+async fn record(conn: &mut PgConnection, done: &Exported, ids: &[String]) -> Result<(), ExportError> {
     let mut tx = conn.begin().await?;
-    let erased: bool = sqlx::query_scalar("SELECT erased_at IS NOT NULL FROM contacts WHERE id = $1::uuid FOR SHARE")
-        .bind(done.contact.to_string())
-        .fetch_one(&mut *tx)
-        .await?;
-    if erased {
+    let lock = "SELECT erased_at IS NOT NULL FROM contacts WHERE id = ANY ($1::uuid[]) ORDER BY id FOR SHARE";
+    let erased: Vec<bool> = sqlx::query_scalar(lock).bind(ids).fetch_all(&mut *tx).await?;
+    if erased.contains(&true) {
         return Err(ExportError::Erased);
     }
     let corrupt = |_| RepoError::Corrupt;
@@ -515,4 +557,19 @@ async fn record(conn: &mut PgConnection, done: &Exported) -> Result<(), ExportEr
     };
     audit::append(&mut tx, &entry).await?;
     Ok(tx.commit().await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::private;
+
+    /// Ni le groupe ni les autres, et le compte de la commande seulement.
+    #[test]
+    fn ac_p2_t8b_export_parent_is_private_to_its_owner() {
+        assert!(private(0o40700, 65_532, 65_532));
+        for mode in [0o40710, 0o40720, 0o40740, 0o40701, 0o40702, 0o40704, 0o41777] {
+            assert!(!private(mode, 65_532, 65_532), "{mode:o}");
+        }
+        assert!(!private(0o40700, 1000, 65_532), "dossier d'un autre compte");
+    }
 }
