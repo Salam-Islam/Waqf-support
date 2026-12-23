@@ -717,7 +717,12 @@ fn ac_p2_t3_night_fuzz_read_only_and_discreet() -> TestResult {
     // Sur GitHub, la sortie de la cible (message, entrée en base64) va dans un fichier que rien n'affiche en entier.
     let recipe = justfile.split("\nfuzz TARGET").nth(1).ok_or("recette fuzz absente")?;
     let ci = recipe.split("if [ -z \"${GITHUB_ACTIONS:-}\" ]").nth(1).ok_or("pas de mode discret")?;
-    assert!(ci.contains("if \"${run[@]}\" > target/fuzz.log 2>&1; then"), "sortie de la cible non détournée");
+    assert!(ci.contains("\"${run[@]}\" > target/fuzz.log 2>&1 || code=$?"), "sortie de la cible non détournée");
+    assert!(ci.contains("erreur d'outil, aucun cas trouvé (code de sortie $code"), "échec sans cas trouvé : le dire");
+    assert!(
+        justfile.contains("\n[positional-arguments]\nfuzz TARGET") && !recipe.contains("{{"),
+        "rien collé dans le script"
+    );
     assert_eq!(ci.matches("target/fuzz.log").count(), 2, "journal relu une fois, pour deux compteurs");
     assert!(ci.contains("grep -E '^stat::(number_of_executed_units|peak_rss_mb)' target/fuzz.log"));
 

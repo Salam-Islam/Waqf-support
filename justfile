@@ -226,27 +226,39 @@ fuzz-lock:
 # trouvées vont dans `fuzz/target/corpus`, un échec dans `fuzz/artifacts/<cible>` (non versionnés).
 # Sur GitHub (dépôt public), l'entrée fautive et le message d'échec ne sont PAS montrés : ils livreraient une faille prête à
 # l'emploi. Le journal donne la cible, la graine et l'empreinte ; on retrouve le cas en local avec `FUZZ_SEED=<graine>`.
+[positional-arguments]
 fuzz TARGET SECONDS="60": fuzz-lock
     #!/usr/bin/env bash
+    # Cible et durée arrivent en arguments (`$1`, `$2`), jamais collées dans le script.
     set -euo pipefail
-    case "{{TARGET}}" in email | html | search | reply_token) ;; *) echo "cible inconnue : {{TARGET}}" >&2; exit 2 ;; esac
-    [[ "{{SECONDS}}" =~ ^[1-9][0-9]*$ ]] || { echo "durée en secondes attendue : {{SECONDS}}" >&2; exit 2; }
+    target="$1" seconds="$2"
+    case "$target" in email | html | search | reply_token) ;; *) echo "cible inconnue" >&2; exit 2 ;; esac
+    [[ "$seconds" =~ ^[1-9][0-9]*$ ]] || { echo "durée attendue : un nombre de secondes" >&2; exit 2; }
     seed="${FUZZ_SEED:-$((RANDOM * 32768 + RANDOM + 1))}"
-    seeds=("corpus/{{TARGET}}")
-    case "{{TARGET}}" in email) seeds+=(../fixtures/mail) ;; html) seeds+=(../fixtures/mail/html) ;; esac
+    seeds=("corpus/$target")
+    case "$target" in email) seeds+=(../fixtures/mail) ;; html) seeds+=(../fixtures/mail/html) ;; esac
     cd fuzz
-    mkdir -p "target/corpus/{{TARGET}}" "artifacts/{{TARGET}}"
-    cargo fuzz build "{{TARGET}}"
-    before="$(ls -A "artifacts/{{TARGET}}")"
-    run=(cargo fuzz run "{{TARGET}}" "target/corpus/{{TARGET}}" "${seeds[@]}" -- -max_total_time="{{SECONDS}}" -seed="$seed" -max_len=16384 -timeout=25 -rss_limit_mb=2048 -print_final_stats=1)
-    echo "fuzz {{TARGET}} : {{SECONDS}} s, graine $seed"
+    mkdir -p "target/corpus/$target" "artifacts/$target"
+    cargo fuzz build "$target"
+    before="$(ls -A "artifacts/$target")"
+    run=(cargo fuzz run "$target" "target/corpus/$target" "${seeds[@]}" -- -max_total_time="$seconds" -seed="$seed" -max_len=16384 -timeout=25 -rss_limit_mb=2048 -print_final_stats=1)
+    echo "fuzz $target : $seconds s, graine $seed"
     if [ -z "${GITHUB_ACTIONS:-}" ]; then "${run[@]}"; exit; fi
-    if "${run[@]}" > target/fuzz.log 2>&1; then
+    code=0
+    "${run[@]}" > target/fuzz.log 2>&1 || code=$?
+    if [ "$code" -eq 0 ]; then
         grep -E '^stat::(number_of_executed_units|peak_rss_mb)' target/fuzz.log
-        echo "fuzz {{TARGET}} : rien trouvé"; exit 0
+        echo "fuzz $target : rien trouvé"; exit 0
     fi
-    echo "::error::fuzz {{TARGET}} : échec (graine $seed). Contenu non publié : reproduire en local, TESTING §7."
-    for file in artifacts/{{TARGET}}/*; do
-        if [ -f "$file" ] && ! grep -qxF "$(basename "$file")" <<<"$before"; then echo "empreinte SHA-256 : $(sha256sum < "$file" | cut -d' ' -f1)"; fi
+    found=0
+    for file in "artifacts/$target"/*; do
+        if [ -f "$file" ] && ! grep -qxF "$(basename "$file")" <<<"$before"; then
+            found=1; echo "empreinte SHA-256 : $(sha256sum < "$file" | cut -d' ' -f1)"
+        fi
     done
+    if [ "$found" -eq 1 ]; then
+        echo "::error::fuzz $target : cas trouvé (graine $seed). Contenu non publié : reproduire en local, TESTING §7."
+    else
+        echo "::error::fuzz $target : erreur d'outil, aucun cas trouvé (code de sortie $code, graine $seed). Relancer en local pour lire le message."
+    fi
     exit 1

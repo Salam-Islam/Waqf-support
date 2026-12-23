@@ -153,7 +153,7 @@ modifie encore. Chaque cible vérifie des **propriétés**, écrites une fois da
 - **Un échec** : corriger d'abord en privé si c'est une faille. Réduire l'entrée (`cd fuzz && cargo fuzz tmin <cible> <fichier>`),
   la ranger dans `fuzz/corpus/<cible>/` avec un nom qui dit le cas, dans la même PR que le correctif : elle est rejouée à chaque PR, à vie.
 - **Échec de nuit** : le dépôt est public, donc ses journaux, artefacts et caches aussi. Le workflow ne publie ni l'entrée ni le
-  message : seulement la cible, la graine et l'empreinte SHA-256. En local, au même commit : `FUZZ_SEED=<graine> just fuzz <cible> 600`,
+  message : seulement la cible, la graine et l'empreinte SHA-256 (ou « erreur d'outil » et le code de sortie s'il n'y a aucun cas). En local, au même commit : `FUZZ_SEED=<graine> just fuzz <cible> 600`,
   après avoir vidé `fuzz/target/corpus/<cible>`. La graine aide sans garantir le même chemin (les tables de hachage de Rust sont
   tirées au hasard) : si rien ne sort, prolonger. Chaque nuit repart du corpus versionné, sans mémoire de la veille.
 - **Hors champ** : la fonction SQL `search_normalize` (comparée à la version Rust par `testkit/tests/search_normalize.rs`).

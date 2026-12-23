@@ -11,7 +11,6 @@ use domain::limits;
 use domain::parsed::{IdempotenceKey, KeyAuth, ParseOutcome, ParsedEmail, SuspicionReason};
 use domain::reply_token::{
     REPLY_TAG_CHARS, RecipientToken, ReplySigner, format_reply_tag, parse_reply_tag, recipients_token,
-    reply_conversation,
 };
 use domain::search::{Query, SearchText, normalize};
 use mail::html::{Sanitized, sanitize};
@@ -122,7 +121,7 @@ fn trust(raw: &[u8], email: &ParsedEmail) {
 
 const TAGS: &str = " a abbr b blockquote br caption center cite code col colgroup dd del div dl dt em font h1 h2 h3 h4 h5 \
                     h6 hr i img ins kbd li ol p pre q s small span strong sub sup table tbody td tfoot th thead tr u ul ";
-const ATTRIBUTES: &str = " align alt border cellpadding cellspacing color colspan dir face height href lang rel rowspan \
+const ATTRIBUTES: &str = " align alt bgcolor border cellpadding cellspacing color colspan dir face height href lang rel rowspan \
                           size style target title valign width ";
 const STYLES: &str = " background-color border border-left color direction font-family font-size font-style font-weight \
                       line-height margin max-width padding text-align text-decoration width ";
@@ -150,7 +149,7 @@ pub fn html(data: &[u8]) {
 
 /// Lit la sortie balise par balise. Une seule écriture est admise, `<nom attribut="valeur">` ou `</nom>` : un navigateur
 /// ne peut donc pas la comprendre autrement que ce lecteur.
-fn inert(out: &str) {
+pub fn inert(out: &str) {
     let mut rest = out;
     while let Some((_, tag)) = rest.split_once('<') {
         let (closing, tag) = tag.strip_prefix('/').map_or((false, tag), |t| (true, t));
@@ -190,11 +189,20 @@ fn attribute_allowed(tag: &str, key: &str, value: &str, out: &str) {
             assert!(tag == "a" && allowed, "adresse « {value} » dans {out:?}");
         }
         "title" => assert_ne!(tag, "a", "titre de lien, qui peut montrer une autre adresse : {out:?}"),
+        "bgcolor" => {
+            let colour = value.trim();
+            let hex = |h: &str| matches!(h.len(), 3 | 6) && h.chars().all(|c| c.is_ascii_hexdigit());
+            let named = !colour.is_empty() && colour.chars().all(|c| c.is_ascii_alphabetic());
+            let allowed = colour.strip_prefix('#').map_or(named, hex);
+            assert!(matches!(tag, "table" | "tr" | "td" | "th") && allowed, "couleur « {value} » dans {out:?}");
+        }
         "style" => {
-            let lower = value.to_ascii_lowercase();
-            assert!(!lower.contains("url(") && !lower.contains("expression("), "style « {value} » dans {out:?}");
+            for read in [value.to_ascii_lowercase(), unescaped(value).to_ascii_lowercase()] {
+                assert!(!read.contains("url(") && !read.contains("expression("), "style « {value} » dans {out:?}");
+            }
             for declaration in declarations(value) {
-                let property = declaration.split(':').next().unwrap_or_default().trim().to_ascii_lowercase();
+                let property = unescaped(declaration.split(':').next().unwrap_or_default());
+                let property = property.trim().to_ascii_lowercase();
                 assert!(property.is_empty() || listed(STYLES, &property), "style « {property} » dans {out:?}");
             }
         }
@@ -202,8 +210,38 @@ fn attribute_allowed(tag: &str, key: &str, value: &str, out: &str) {
     }
 }
 
+/// Lit les échappements CSS comme un navigateur (`\\72 ` ou `\\r` pour `r`). Une ponctuation échappée devient `\u{FFFD}` : elle
+/// fait partie d'un nom, elle n'ouvre pas une fonction.
+fn unescaped(css: &str) -> String {
+    let mut out = String::new();
+    let mut chars = css.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let mut hex = String::new();
+        while hex.len() < 6
+            && let Some(digit) = chars.next_if(char::is_ascii_hexdigit)
+        {
+            hex.push(digit);
+        }
+        let read = if hex.is_empty() {
+            chars.next()
+        } else {
+            chars.next_if(|c| c.is_ascii_whitespace());
+            u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
+        };
+        out.push(read.filter(|c| c.is_alphanumeric() || *c == '-').unwrap_or('\u{FFFD}'));
+    }
+    out
+}
+
 /// Coupe un attribut `style` à ses `;`, sauf entre guillemets, entre parenthèses ou après une barre oblique inverse.
+/// Comme dans un navigateur, une fin de ligne ferme une chaîne : ce qui la suit compte. Un commentaire hors d'une chaîne,
+/// que le nettoyeur n'écrit jamais, est refusé.
 fn declarations(style: &str) -> Vec<String> {
+    let style = style.replace("\r\n", "\n").replace(['\r', '\u{C}'], "\n");
     let (mut all, mut one) = (Vec::new(), String::new());
     let (mut quote, mut depth, mut escaped) = (None, 0_usize, false);
     for c in style.chars() {
@@ -212,12 +250,13 @@ fn declarations(style: &str) -> Vec<String> {
             all.push(std::mem::take(&mut one));
             continue;
         }
+        assert!(!(quote.is_none() && c == '*' && one.ends_with('/')), "commentaire dans le style {style:?}");
         one.push(c);
         if escaped {
             escaped = false;
         } else if c == '\\' {
             escaped = true;
-        } else if quote == Some(c) {
+        } else if quote == Some(c) || (quote.is_some() && c == '\n') {
             quote = None;
         } else if quote.is_none() {
             match c {
@@ -305,6 +344,13 @@ pub fn reply_token(data: &[u8]) {
         assert_eq!(parse_reply_tag(&altered, &ours), None, "altéré en {altered:?}, accepté");
     }
 
+    let address = |tag: &str| [format!("support+{tag}@{REPLY_DOMAIN}")];
+    assert_eq!(
+        recipients_token(&address(&tag), REPLY_DOMAIN, &ours),
+        RecipientToken::Valid(one),
+        "notre adresse refusée"
+    );
+
     let (old, other, bad) =
         (format_reply_tag(&one, &previous), format_reply_tag(&two, &current), format_reply_tag(&one, &foreign));
     let text = String::from_utf8_lossy(lines);
@@ -323,22 +369,25 @@ fn recipients(addresses: &[String], ours: &[&dyn ReplySigner], signed: [(Convers
             signed.iter().filter(|(one, _)| *one == id).flat_map(|(_, tags)| tags).any(|t| a.contains(t.as_str()))
         })
     };
-    for address in read {
-        if let Some(id) = reply_conversation(address, REPLY_DOMAIN, ours) {
-            assert!(named(id), "jeton jamais signé accepté dans {address:?}");
-            let alone = recipients_token(std::slice::from_ref(address), REPLY_DOMAIN, ours);
-            assert_eq!(alone, RecipientToken::Valid(id), "deux lectures différentes de {address:?}");
+    // Chaque adresse lue seule, puis toutes ensemble : la seconde lecture se déduit de la première.
+    let alone: Vec<RecipientToken> =
+        read.iter().map(|a| recipients_token(std::slice::from_ref(a), REPLY_DOMAIN, ours)).collect();
+    let mut valid = Vec::new();
+    for (address, token) in read.iter().zip(&alone) {
+        if let RecipientToken::Valid(id) = token {
+            assert!(named(*id), "jeton jamais signé accepté dans {address:?}");
+            if !valid.contains(id) {
+                valid.push(*id);
+            }
         }
     }
-    let [(one, _), (two, _)] = signed;
-    match recipients_token(addresses, REPLY_DOMAIN, ours) {
-        RecipientToken::Valid(id) => assert!(named(id), "jeton jamais signé accepté"),
-        RecipientToken::Conflict => assert!(named(one) && named(two), "conflit sans deux conversations nommées"),
-        RecipientToken::Invalid | RecipientToken::Absent => {
-            let found = read.iter().find(|a| reply_conversation(a, REPLY_DOMAIN, ours).is_some());
-            assert_eq!(found, None, "jeton valide non vu parmi les destinataires");
-        }
-    }
+    let expected = match valid.as_slice() {
+        [] if alone.contains(&RecipientToken::Invalid) => RecipientToken::Invalid,
+        [] => RecipientToken::Absent,
+        [id] => RecipientToken::Valid(*id),
+        _ => RecipientToken::Conflict,
+    };
+    assert_eq!(recipients_token(addresses, REPLY_DOMAIN, ours), expected, "destinataires : {addresses:?}");
 }
 
 fn signer(key: &[u8; 32]) -> Option<ReplyKey> {
