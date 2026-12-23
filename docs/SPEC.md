@@ -94,7 +94,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   la personne, à tous les administrateurs et à tous les propriétaires (G5). Aucun geste à clé d'accès pendant 24 heures après la création du
   compte, un changement de rôle, un droit en plus coché, l'ajout d'une clé d'accès ou l'usage d'un code de secours (G6) ; ce délai vaut pour les gestes du bot, pas pour les
   gestes de l'équipe, protégés par la ré-authentification et les emails de G5 (décision du propriétaire du 19 déc. 2026, comme Intercom). Après un arrêt du bot
-  pour « compte à risque », seul un administrateur relance (G11). Une page « Qui peut quoi » montre chaque personne, son rôle, ses droits en
+  pour « compte à risque », seul un administrateur relance (G11). Une page « Équipe » montre chaque personne, son rôle, ses droits en
   plus avec leur date de fin et sa dernière connexion, pour la revue trimestrielle des accès (G12). S'il ne reste qu'un propriétaire actif, un
   avertissement s'affiche aux propriétaires et aux administrateurs (G13).
   - **AC-RBAC-5-1** : chaque changement de rôle ou de droit écrit, dans la même transaction, une ligne d'audit sans donnée personnelle et un
@@ -102,7 +102,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   - **AC-RBAC-5-2** : pendant les 24 heures qui suivent chacun des cinq événements de G6, tout geste du bot marqué « clé » est refusé (AC-BOT-7 ;
     les gestes de l'équipe, D16, n'attendent pas), et accepté à 24 heures écoulées.
   - **AC-RBAC-5-3** : après un arrêt pour « compte à risque », un agent qui a D12 ne peut pas relancer ; un administrateur le peut.
-  - **AC-RBAC-5-4** : la page « Qui peut quoi » liste chaque compte actif avec son rôle, ses droits en plus et leur date de fin ; avec un seul
+  - **AC-RBAC-5-4** : la page « Équipe » liste chaque compte actif avec son rôle, ses droits en plus et leur date de fin ; avec un seul
     propriétaire actif, l'avertissement de G13 s'affiche aux administrateurs et aux propriétaires.
 - Bot : tout `agent` PEUT arrêter le bot en urgence (D9) ; la relance (D12), l'import, l'export et le caviardage (D22) suivent le tableau. La
   table complète des gestes est dans BOT §10.
@@ -184,6 +184,10 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 - **AC-INBOX-7** : `POST /parole` (session et jeton CSRF exigés, un seul champ `texte`, corps borné) rend `show`, `act`, `prepare`, `refused` ou `unknown` ; chaque cible rendue existe dans la page d'une demande ; dans un navigateur, « réponse type <titre> » insère la réponse en pointillé sur sa propre ligne, « envoie » ne change rien, « résoudre » attend Valider (Annuler et Échap ne font rien), Valider fait le geste, une vue s'ouvre tout de suite ; axe vert en français et en arabe.
 - **AC-INBOX-12** (P1-T22a) : chaque couple de couleurs texte et fond de la direction atteint 4,5:1, et le trait d'un champ 3:1, en clair et en sombre.
 - **AC-INBOX-3** : les jetons de `waqf.css` sont exactement ceux de `docs/design/jetons.json` (clair et sombre) ; chaque fichier de police servi a une empreinte figée, la licence nomme chaque famille, et l'écran, en français comme en arabe, s'affiche en Readex Pro sans aucune requête vers un autre site.
+- **F-NAV-1** (P1-T22e) : les pages hors des demandes (recherche, équipe, étiquettes, emails non traités, compte) gardent la navigation, la palette et l'aide du clavier ; seule la colonne de droite change : un titre, une phrase, l'action principale, le contenu. Elles ne relisent rien en arrière-plan. Les pages d'avant la connexion et l'ajout d'une passkey par un code de récupération n'ont pas de navigation.
+  - **AC-NAV-1** : chacune porte la navigation, au même endroit que sur les demandes, avec au plus une entrée marquée (la page ouverte est aussi marquée dans « Réglages »), un seul titre et au plus un bouton plein ; rien ne déborde à 390 px ; axe sans violation en français et en arabe, clair et sombre ; Échap dans la recherche ramène à ma file.
+  - **AC-NAV-2** : la page des comptes s'appelle « Équipe » partout, inviter est un bouton, et une date se lit en toutes lettres dans la langue de l'agent (« 23 décembre 2026 »).
+  - **AC-NAV-3** : `/` mène un agent connecté à ses demandes et un visiteur à une page d'accueil qui offre de se connecter ; « Mon compte et sécurité » (`/passkeys`, depuis le menu du profil) réunit les passkeys, les codes de récupération et la déconnexion des autres sessions, avec les mêmes confirmations qu'avant ; après une confirmation, les autres gestes de la page marchent encore (déconnexion, langue, autres sessions) ; des codes ou un lien d'invitation montrés une seule fois ne se perdent pas d'un clic : quitter la page demande confirmation tant qu'ils ne sont pas copiés.
 
 ## 5. Conversation (F-CONV)
 

@@ -185,7 +185,10 @@ async fn ac_p1_t8d_palette_lists_views_and_actions() -> R<()> {
         assert!(ids.insert(attr(attrs, "id").ok_or("option sans id")?.to_owned()), "id en double : {label}");
         // Une vue s'ouvre par son adresse (P1-T22c) : son lien peut être rangé derrière un onglet ou un menu.
         if attr(attrs, "data-run") == Some("go") {
-            assert!(attr(attrs, "data-href").is_some_and(|href| href.starts_with("/inbox?view=")), "{label} : {attrs}");
+            assert!(
+                attr(attrs, "data-href").is_some_and(|href| href.starts_with("/inbox?view=") || href == "/search"),
+                "{label} : {attrs}"
+            );
             continue;
         }
         assert!(matches!(attr(attrs, "data-run"), Some("click" | "focus")), "{label} : {attrs}");
@@ -275,14 +278,14 @@ async fn ac_p1_t8d_palette_on_inbox_has_navigation_and_filters() -> R<()> {
     let all = options(p);
     let target = |attrs: &str| attr(attrs, "data-target").map(str::to_owned).unwrap_or_default();
     // P1-T21e1 : « Chercher des demandes » mène à la page « Demandes », touche `/`.
-    let search: Vec<_> = all.iter().filter(|(_, attrs, _)| target(attrs) == "#go-search").collect();
+    let search: Vec<_> = all.iter().filter(|(_, attrs, _)| attr(attrs, "data-href") == Some("/search")).collect();
     assert!(
-        matches!(search.as_slice(), [(_, attrs, Some(key))] if attr(attrs, "data-run") == Some("click") && key == "/"),
+        matches!(search.as_slice(), [(_, attrs, Some(key))] if attr(attrs, "data-run") == Some("go") && key == "/"),
         "{p}"
     );
     let (views, filters): (Vec<_>, Vec<_>) = all
         .iter()
-        .filter(|(_, attrs, _)| target(attrs) != "#go-search")
+        .filter(|(_, attrs, _)| attr(attrs, "data-href") != Some("/search"))
         .partition(|(_, attrs, _)| attr(attrs, "data-run") == Some("go"));
     assert_eq!((views.len(), filters.len()), (12, 6), "{p}");
     assert!(views.iter().all(|(_, _, key)| key.is_none()), "{p}");

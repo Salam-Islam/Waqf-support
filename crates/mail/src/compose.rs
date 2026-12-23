@@ -185,7 +185,7 @@ fn references_of(chain: &[String], in_reply_to: Option<&str>) -> Vec<String> {
 /// Le seul numéro de cette instance dans le sujet est `number` : la réponse du contact est rattachée au premier qu'elle
 /// porte, et celui d'une demande d'avant (close, à laquelle celle-ci fait suite) la détournerait.
 fn subject_of(subject: &str, number: &str) -> String {
-    let line = one_line(subject, limits::REPLY_SUBJECT_MAX_CHARS * 2);
+    let line = one_line(subject, limits::PARSED_MAX_SUBJECT_CHARS);
     let prefix = number.rsplit_once('-').and_then(|(prefix, _)| ConversationPrefix::parse(prefix).ok());
     let line = prefix.map_or(line.clone(), |prefix| without_numbers(&line, &prefix));
     let line = line.split_whitespace().collect::<Vec<_>>().join(" ");

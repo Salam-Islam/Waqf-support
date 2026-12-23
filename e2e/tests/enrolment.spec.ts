@@ -35,7 +35,8 @@ const authenticator = {
 
 test.beforeAll(async ({ browser }, info) => {
   // Page créée à la main (partagée) : elle ne reçoit pas d'elle-même les réglages `use` de la configuration.
-  page = await browser.newPage({ baseURL: info.project.use.baseURL, locale: info.project.use.locale });
+  const context = await browser.newContext({ baseURL: info.project.use.baseURL, locale: info.project.use.locale });
+  page = await context.newPage();
   page.on("console", (msg) => {
     if (msg.type() === "error" || msg.type() === "warning") problems.push(`${msg.type()}: ${msg.text()}`);
   });
@@ -46,7 +47,7 @@ test.beforeAll(async ({ browser }, info) => {
 });
 
 test.afterAll(async () => {
-  await page.close();
+  await page.context().close();
 });
 
 test("ac_p0_t8a_invitation_to_passkey_e2e", async () => {
@@ -172,7 +173,7 @@ test("ac_p0_t8b_reauth_then_add_passkey_e2e", async () => {
 
 test("ac_p0_t8b_reauth_then_renew_codes_e2e", async () => {
   problems.length = 0;
-  await page.goto("/");
+  await page.goto("/passkeys");
   await page.getByRole("link", { name: "Nouveaux codes de récupération" }).click();
   const reauth = page.waitForResponse((r) => r.url().endsWith("/reauth"));
   await page.getByRole("button", { name: "Confirmer avec ma passkey" }).click();
@@ -180,6 +181,11 @@ test("ac_p0_t8b_reauth_then_renew_codes_e2e", async () => {
   const renewed = page.waitForResponse((r) => r.url().endsWith("/recovery-codes") && r.request().method() === "POST");
   await page.getByRole("button", { name: "Générer de nouveaux codes" }).click();
   expect((await renewed).status()).toBe(200);
+  await expect(page.locator("#recovery-codes li")).toHaveCount(10);
+  // P1-T22e : montrés une seule fois, à côté de la navigation ; un clic ailleurs demande confirmation. Refusée, ils restent.
+  const asked = new Promise<string>((resolve) => page.once("dialog", (d) => { resolve(d.type()); void d.dismiss(); }));
+  await page.locator("#view-mine").click();
+  expect(await asked).toBe("beforeunload");
   await expect(page.locator("#recovery-codes li")).toHaveCount(10);
   // Ré-authentification consommée : une autre série la redemande.
   await page.reload();
@@ -190,14 +196,21 @@ test("ac_p0_t8b_reauth_then_renew_codes_e2e", async () => {
 test("ac_p0_t8b_passkeys_list_and_remove_e2e", async () => {
   problems.length = 0;
   // Relecture de sécurité de P0 (M3) : 2 passkeys ; la plus ancienne (appareil précédent) est retirée après confirmation.
-  await page.goto("/");
-  await page.getByRole("link", { name: "Mes passkeys" }).click();
+  await page.goto("/inbox"); // P1-T22e : le menu du profil y mène
+  await page.locator(".profile-menu > summary").click();
+  await page.getByRole("link", { name: "Mon compte et sécurité" }).click();
   await expect(page.locator("#passkeys li")).toHaveCount(2);
   const remove = page.getByRole("button", { name: "Retirer" });
   await expect(remove).toHaveCount(0); // boutons cachés tant que la confirmation n'est pas faite
   const reauth = page.waitForResponse((r) => r.url().endsWith("/reauth"));
   await page.getByRole("button", { name: "Confirmer avec ma passkey" }).click();
   expect((await reauth).status()).toBe(200);
+  // P1-T22e : la confirmation ouvre une nouvelle session ; les autres gestes de la page marchent encore.
+  const others = page.waitForResponse((r) => r.url().endsWith("/sessions/others"));
+  await page.getByRole("button", { name: "Déconnecter mes autres sessions" }).click();
+  expect((await others).status()).toBe(200);
+  const unlocked = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(unlocked.violations.map((v) => v.id)).toEqual([]);
   const removed = page.waitForResponse((r) => r.url().endsWith("/passkeys/remove"));
   await remove.first().click();
   expect((await removed).status()).toBe(200);
@@ -3240,6 +3253,10 @@ test("ac_p1_t21_search_keyboard_and_preview", async ({ browser }, info) => {
   await expect(tab).toHaveURL(/\/inbox\?view=mine$/);
   // Touches seules coupées (WCAG 2.1.4) : j et / ne font rien, les flèches marchent encore.
   await tab.goto(`/search?q=${word}`);
+  // « / » mène au champ, sans recharger la page ni perdre les mots.
+  await tab.keyboard.press("/");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(word);
   await tab.evaluate(() => window.localStorage.setItem("waqf.shortcuts", "off"));
   await tab.locator("h1").click();
   await tab.keyboard.press("j");
@@ -3487,6 +3504,73 @@ test("ac_p1_t22_menus_stay_on_a_phone_screen", async ({ browser }, info) => {
       }
       await context.close();
     }
+  }
+});
+
+test("ac_p1_t22_other_pages_share_the_navigation_e2e", async ({ browser }, info) => {
+  // P1-T22e : les pages hors des demandes gardent la navigation, au même endroit que sur les demandes ; rien ne déborde, un
+  // seul bouton plein, axe sans violation, menus, palette, aide et Échap au clavier. Français et arabe, clair et sombre.
+  const member = sql(`INSERT INTO agents (email, display_name, role) VALUES ('idriss.t22@example.org', 'Idriss Benabdallah', 'agent')
+       ON CONFLICT (email) DO UPDATE SET role = 'agent' RETURNING id`).split("\n")[0];
+  const pages = ["/search?period=all", "/admin/team", `/admin/team/${member}`, "/admin/team/invite", "/admin/tags", "/admin/emails",
+    "/passkeys", "/passkeys/new", "/recovery-codes"];
+  for (const [language, colorScheme, width, height] of [
+    ["fr", "light", 1440, 900], ["ar", "dark", 1280, 529], ["fr", "dark", 390, 844], ["ar", "light", 390, 844],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    await tab.setViewportSize({ width, height });
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const place = () => tab.locator("#view-mine").boundingBox();
+    await tab.goto("/inbox?view=mine");
+    const before = await place();
+    for (const path of pages) {
+      const where = `${language} ${width} ${path}`;
+      await tab.goto(path);
+      expect(await place(), `${where} : la navigation ne bouge pas`).toEqual(before);
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${where} : rien ne déborde`).toBe(true);
+      const solid = await tab.locator("#main").evaluate((main) => {
+        const probe = document.createElement("button");
+        main.append(probe);
+        const filled = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return [...main.querySelectorAll("button, a")].filter((el) => el.checkVisibility() && getComputedStyle(el).backgroundColor === filled).length;
+      });
+      expect(solid, `${where} : boutons pleins`).toBeLessThanOrEqual(1);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${where} : ${v.id}`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`page-${language}-${width}-${pages.indexOf(path)}.png`) });
+    }
+    // Menu du profil : il mène au compte, et Échap le ferme sans quitter la page.
+    await tab.goto("/search?period=all");
+    const profile = tab.locator(".profile-menu > summary");
+    await profile.press("Enter");
+    await expect(tab.locator(".profile-choices")).toBeInViewport({ ratio: 1 });
+    await tab.keyboard.press("Escape");
+    await expect(tab.locator(".profile-choices")).toBeHidden();
+    await expect(tab).toHaveURL(/\/search/);
+    await profile.press("Enter");
+    await tab.locator(".profile-lien a").press("Enter");
+    await tab.waitForURL("**/passkeys");
+    // « / » mène à la recherche, comme depuis la liste.
+    await tab.keyboard.press("/");
+    await tab.waitForURL("**/search");
+    await tab.goto("/passkeys");
+    // Aide des raccourcis, puis palette : une vue d'ici, sans passer par la liste.
+    await tab.keyboard.press("?");
+    await expect(tab.locator("#shortcuts-help")).toBeVisible();
+    await tab.keyboard.press("Escape");
+    await expect(tab.locator("#shortcuts-help")).toBeHidden();
+    await tab.keyboard.press("Control+k");
+    await tab.locator("#palette-view-search").click();
+    await tab.waitForURL("**/search");
+    // Échap garde son sens dans la recherche : retour à ma file.
+    await tab.locator("h1").click();
+    await tab.keyboard.press("Escape");
+    await tab.waitForURL(/\/inbox\?view=mine/);
+    expect(errors, language).toEqual([]);
+    await context.close();
   }
 });
 

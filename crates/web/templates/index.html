@@ -4,15 +4,8 @@
 <main id="main">
 <h1>{{ tr.msg("app-name") }}</h1>
 <p>{{ tr.msg("home-intro") }}</p>
-{%- if signed_in %}
-<p><a href="/inbox">{{ tr.msg("inbox-title") }}</a></p>
-{%- endif %}
-<button type="button" hx-post="/ping" hx-sync="this:drop" hx-target="#pong">{{ tr.msg("ping-button") }}</button>
+<p><a class="button" href="/login">{{ tr.msg("login-title") }}</a></p>
+<button type="button" class="button-neutral" hx-post="/ping" hx-sync="this:drop" hx-target="#pong">{{ tr.msg("ping-button") }}</button>
 <p id="pong" aria-live="polite"></p>
-{%- if signed_in %}
-<button type="button" hx-post="/sessions/others" hx-sync="this:drop" hx-target="#sessions-status">{{ tr.msg("sessions-others-button") }}</button>
-<p id="sessions-status" aria-live="polite"></p>
-<p><a href="/passkeys">{{ tr.msg("passkeys-title") }}</a> · <a href="/passkeys/new">{{ tr.msg("add-passkey-title") }}</a> · <a href="/recovery-codes">{{ tr.msg("codes-renew-title") }}</a></p>
-{%- endif %}
 </main>
 {% endblock %}

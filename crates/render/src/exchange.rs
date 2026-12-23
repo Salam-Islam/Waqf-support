@@ -141,7 +141,7 @@ fn read_request(work: &Path) -> Result<Result<Vec<u8>, RenderError>, ExchangeErr
     }
     let mut file = fs::OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(work)?;
     let opened = file.metadata()?;
-    if !opened.is_file() || on_disk.ino() != opened.ino() || on_disk.dev() != opened.dev() {
+    if (opened.is_file(), opened.ino(), opened.dev()) != (true, on_disk.ino(), on_disk.dev()) {
         return Ok(Err(RenderError::Corrupt));
     }
     let limit = limits::MAX_RAW_EMAIL_BYTES as u64;
