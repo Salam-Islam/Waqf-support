@@ -66,11 +66,12 @@ fn declines(email: &ParsedEmail) -> bool {
         .any(|(name, value)| name == "x-auto-response-suppress" || (name == "return-path" && value.trim() == "<>"))
 }
 
-/// Daté de `ACK_MAX_AGE` au plus. Une date absente ou illisible vaut « ancien ».
+/// Daté de `ACK_MAX_AGE` au plus, et pas du futur (à `ACK_CLOCK_SKEW` près). Une date absente ou illisible vaut « ancien ».
 fn recent(email: &ParsedEmail, now: Timestamp) -> bool {
-    let max_age = i64::try_from(limits::ACK_MAX_AGE.as_secs()).unwrap_or(0);
-    let oldest = now.as_unix_micros().div_euclid(1_000_000).saturating_sub(max_age);
-    email.date.is_some_and(|date| date >= oldest)
+    let secs = |limit: std::time::Duration| i64::try_from(limit.as_secs()).unwrap_or(0);
+    let now = now.as_unix_micros().div_euclid(1_000_000);
+    let admitted = now.saturating_sub(secs(limits::ACK_MAX_AGE))..=now.saturating_add(secs(limits::ACK_CLOCK_SKEW));
+    email.date.is_some_and(|date| admitted.contains(&date))
 }
 
 /// L'adresse à laquelle accuser réception de cet email, ou `None`. Il faut tout à la fois : une nouvelle demande (ou la

@@ -78,7 +78,12 @@ impl Fixture {
         self.source.deliver(MailFolder::Inbox, raw.into_bytes())?;
         ingest_once(&mut self.source, &self.blobs, &self.pool, self.id, MailFolder::Inbox).await?;
         let prefix = ConversationPrefix::parse("WS")?;
-        let settings = Settings { prefix: &prefix, keys: None, acks: store::ack::AutoAcks::Off };
+        let settings = Settings {
+            prefix: &prefix,
+            keys: None,
+            acks: store::ack::AutoAcks::Off,
+            flood: &jobs::ack::FloodAlert::default(),
+        };
         process_batch(&self.pool, &self.blobs, std::slice::from_ref(&self.config), settings, now()?, || false).await?;
         Ok(())
     }

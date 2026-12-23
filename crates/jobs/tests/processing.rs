@@ -22,7 +22,7 @@ type Error = Box<dyn std::error::Error>;
 type TestResult = Result<(), Error>;
 
 fn settings(prefix: &ConversationPrefix) -> Settings<'_> {
-    Settings { prefix, keys: None, acks: AutoAcks::Off }
+    Settings { prefix, keys: None, acks: AutoAcks::Off, flood: Box::leak(Box::default()) }
 }
 
 /// Heure du système, comme `now()` en base : les messages comptés « dans l'heure » le sont vraiment.
@@ -95,7 +95,12 @@ impl Fixture {
             &self.pool,
             &self.blobs,
             std::slice::from_ref(&self.config),
-            Settings { prefix: &prefix, keys: self.keys.as_ref(), acks: AutoAcks::Off },
+            Settings {
+                prefix: &prefix,
+                keys: self.keys.as_ref(),
+                acks: AutoAcks::Off,
+                flood: &jobs::ack::FloodAlert::default(),
+            },
             now()?,
             || false,
         )

@@ -176,6 +176,8 @@ fn ac_p1_t16_no_ack_to_an_old_email() -> TestResult {
     assert_eq!(ack(&dated(Some(NOW - 24 * 3600 - 1)))?, None);
     assert!(ack(&dated(Some(NOW - 24 * 3600)))?.is_some());
     assert!(ack(&dated(Some(NOW + 3600)))?.is_some(), "horloge en avance");
+    assert_eq!(ack(&dated(Some(NOW + 3601)))?, None, "date future : on ne sait pas son âge");
+    assert_eq!(ack(&dated(Some(i64::MAX)))?, None);
     assert_eq!(ack(&dated(Some(i64::MIN)))?, None);
     Ok(())
 }

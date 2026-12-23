@@ -390,10 +390,8 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     .bind(&message)
     .execute(&mut *tx)
     .await?;
-    let ack = match (r.acks, ack_to(r.email, r.category, &r.thread, r.now)) {
-        (AutoAcks::On, Some(to)) => ack::enqueue(&mut tx, &to, &message, r.pending.mailbox, r.now).await?,
-        _ => Acked::Not,
-    };
+    let to = ack_to(r.email, r.category, &r.thread, r.now);
+    let ack = ack::enqueue(&mut tx, r.acks, to.as_ref(), &message, r.pending.mailbox, r.now).await?;
     notify(&mut tx, &id).await?;
     tx.commit().await?;
     Ok(Ingested::Message { conversation, ack })

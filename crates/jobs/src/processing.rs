@@ -25,6 +25,7 @@ use store::conversation::RepoError;
 use store::ingest::{self, Ingested, NotIngested, Pending, Received, ReceptionCaps};
 use store::mailboxes::{self, MailboxConfig};
 
+use crate::ack::FloodAlert;
 use crate::outbox::send_capability;
 use crate::pass_log;
 use crate::reception::Pause;
@@ -114,6 +115,8 @@ pub struct Settings<'a> {
     pub keys: Option<&'a ReplyKeys>,
     /// Accusés de réception (P1-T16a).
     pub acks: AutoAcks,
+    /// Dernière alerte de leur borne horaire.
+    pub flood: &'a FloodAlert,
 }
 
 /// Ce qui vaut pour tout le lot : nos adresses (boucles), leurs domaines (protégés, P1-T3 D2).
@@ -308,11 +311,10 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     };
     let ingested = ingest::commit_inbound(pool, received, caps).await?;
     if let Ingested::Message { ack, .. } = ingested {
-        if ack == Acked::Capped {
+        if ack == Acked::Capped && settings.flood.due(batch.now) {
             tracing::error!(
-                inbound = pending.id(),
                 max = limits::ACK_MAX_PER_HOUR,
-                "trop d'accusés de réception en une heure : aucun pour cet email, un abus est possible"
+                "trop d'accusés de réception en une heure : les suivants ne partent pas, un abus est possible"
             );
         }
         let contents: Vec<Vec<u8>> = files.into_iter().map(|f| f.content).collect();

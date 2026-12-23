@@ -12,6 +12,7 @@ use domain::mailbox::{MailFolder, SecretName, UidValidity};
 use domain::parsed::{ParseOutcome, ParsedEmail};
 use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
 use domain::{ConversationPrefix, Timestamp, limits};
+use jobs::ack::FloodAlert;
 use jobs::outbox::Outcome;
 use jobs::processing::{Processed, Settings, process_batch};
 use jobs::reception::ingest_once;
@@ -62,6 +63,7 @@ struct Fixture {
     blobs: FsBlobStore,
     keys: ReplyKeys,
     prefix: ConversationPrefix,
+    flood: FloodAlert,
 }
 
 impl Fixture {
@@ -97,11 +99,12 @@ impl Fixture {
             blobs: FsBlobStore::open(&dir)?,
             keys: ReplyKeys::new(ReplyKey::from_hex("33".repeat(32).as_bytes(), "reply-key")?, None),
             prefix: ConversationPrefix::parse("WS")?,
+            flood: FloodAlert::default(),
         })
     }
 
     fn settings(&self, acks: AutoAcks) -> Settings<'_> {
-        Settings { prefix: &self.prefix, keys: Some(&self.keys), acks }
+        Settings { prefix: &self.prefix, keys: Some(&self.keys), acks, flood: &self.flood }
     }
 
     /// Relève et traite cet email à T0 ; il devient un message.
@@ -366,14 +369,47 @@ async fn ac_p1_t16_flood_is_capped_and_logged() -> R<()> {
     .await?;
     let (capture, _guard) = support::Capture::install();
     f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
-    let alerts =
-        capture.messages("trop d'accusés de réception en une heure : aucun pour cet email, un abus est possible");
+    f.receive(MailFolder::Inbox, email("omar@example.net", "b@example.net", "Écran", ""), AutoAcks::On).await?;
+    let alerts = capture
+        .messages("trop d'accusés de réception en une heure : les suivants ne partent pas, un abus est possible");
     let [alert] = <[_; 1]>::try_from(alerts).map_err(|_| "une alerte attendue")?;
     let names: Vec<&str> = alert.keys().map(String::as_str).collect();
-    assert_eq!(names, ["inbound", "level", "max", "message"]);
+    assert_eq!(names, ["level", "max", "message"]);
     assert_eq!(alert.get("level").map(String::as_str), Some("ERROR"));
     assert_eq!(f.count(ACKS).await?, i64::from(limits::ACK_MAX_PER_HOUR));
-    assert_eq!(f.count("SELECT count(*) FROM conversations").await?, 1);
+    assert_eq!(f.count("SELECT count(*) FROM conversations").await?, 2);
+    Ok(())
+}
+
+/// Une alerte par heure, pas une par email.
+#[test]
+fn ac_p1_t16_flood_alert_once_per_hour() -> R<()> {
+    let alert = FloodAlert::default();
+    let hour = 60 * MINUTE;
+    let due = |at| Timestamp::from_unix_micros(at).map(|at| alert.due(at));
+    assert_eq!(
+        [due(T0)?, due(T0)?, due(T0 + hour - 1)?, due(T0 + hour)?, due(T0 + hour + 1)?],
+        [true, false, false, true, false]
+    );
+    Ok(())
+}
+
+/// Un accusé abandonné est signalé au journal, une fois ; un passage sans abandon ne dit rien.
+#[tokio::test]
+async fn ac_p1_t16_abandoned_acks_are_logged() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "abandon").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    let fake = Fake::default();
+    let (capture, _guard) = support::Capture::install();
+    let logged = || capture.messages("accusés de réception qui ne partiront pas").len();
+    f.send(&fake, T0 - 1).await?;
+    assert_eq!(logged(), 0);
+    f.send(&fake, T0 + 24 * 60 * MINUTE).await?;
+    assert_eq!(logged(), 1);
+    f.send(&fake, T0 + 24 * 60 * MINUTE).await?;
+    assert_eq!(logged(), 1);
+    assert_eq!(fake.calls().len(), 0);
     Ok(())
 }
 

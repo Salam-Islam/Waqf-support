@@ -13,7 +13,7 @@ use domain::threading::ThreadDecision;
 use domain::{EmailAddress, MailboxId, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::ack::{self, Acked};
+use store::ack::{self, Acked, AutoAcks};
 use store::send_mode::{self, Waiting};
 use testkit::send_worker_capability as cap;
 
@@ -116,7 +116,8 @@ fn to(address: &str) -> R<AckTo> {
 
 async fn enqueue(app: &PgPool, address: &str, message: &str, micros: i64) -> R<Acked> {
     let mut tx = app.begin().await?;
-    let done = ack::enqueue(&mut tx, &to(address)?, message, MailboxId::parse(BOX)?, at(micros)?).await?;
+    let to = to(address)?;
+    let done = ack::enqueue(&mut tx, AutoAcks::On, Some(&to), message, MailboxId::parse(BOX)?, at(micros)?).await?;
     tx.commit().await?;
     Ok(done)
 }
@@ -272,7 +273,63 @@ async fn ac_p1_t16_no_ack_to_our_own_addresses() -> R<()> {
     ] {
         assert_eq!(enqueue(&app, own, &message, T0).await?, Acked::Not, "{own}");
     }
+    // Une boîte et un compte dont l'adresse porte elle-même une étiquette.
+    sqlx::raw_sql(
+        "UPDATE mailboxes SET address = 'aide+fr@example.org' WHERE address = 'ancien@example.org';
+         UPDATE agents SET email = 'aicha+waqf@example.com';",
+    )
+    .execute(&pool)
+    .await?;
+    for own in ["aide+fr@example.org", "aicha+waqf@example.com"] {
+        assert_eq!(enqueue(&app, own, &message, T0).await?, Acked::Not, "{own}");
+    }
     assert_eq!(enqueue(&app, "support@example.net", &message, T0).await?, Acked::Written, "un autre domaine");
+    Ok(())
+}
+
+/// Accusés éteints, ou email qui n'en mérite pas : rien n'est écrit.
+#[tokio::test]
+async fn ac_p1_t16_nothing_written_when_off_or_refused() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = seed(&pool).await?;
+    let message = request(&pool, 1).await?;
+    let to = to("nadia@example.net")?;
+    for (acks, to) in [(AutoAcks::Off, Some(&to)), (AutoAcks::On, None)] {
+        let mut tx = app.begin().await?;
+        let done = ack::enqueue(&mut tx, acks, to, &message, MailboxId::parse(BOX)?, at(T0)?).await?;
+        assert_eq!(done, Acked::Not, "{acks:?}");
+        tx.commit().await?;
+    }
+    let lines: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(lines, 0);
+    Ok(())
+}
+
+/// Une réponse de l'équipe existe déjà (demande rouverte ensuite, par exemple) : l'accusé, même en relance, ne part plus.
+/// Une réponse annulée ne compte pas.
+#[tokio::test]
+async fn ac_p1_t16_no_ack_once_a_reply_exists() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = seed(&pool).await?;
+    queued(&pool, &app).await?;
+    let first = ack::claim(&app, &cap(), at(T0)?).await?.ok_or("première")?;
+    let retry = Some(("smtp_transient:451", Some(Duration::from_secs(60))));
+    assert!(ack::finish(&app, &cap(), &first, retry, at(T0)?).await?);
+    sqlx::query(
+        "INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+         SELECT id, 'public_reply', '0190a8f0-0000-7000-8000-00000000000a', 'Bonjour', 'queued' FROM conversations",
+    )
+    .execute(&pool)
+    .await?;
+    for delivery in ["queued", "sent", "failed"] {
+        sqlx::query("UPDATE messages SET delivery = $1::message_delivery WHERE kind = 'public_reply'")
+            .bind(delivery)
+            .execute(&pool)
+            .await?;
+        assert_eq!(ack::claim(&app, &cap(), at(T0 + 60_000_000)?).await?, None, "{delivery}");
+    }
+    sqlx::query("UPDATE messages SET delivery = 'cancelled' WHERE kind = 'public_reply'").execute(&pool).await?;
+    assert!(ack::claim(&app, &cap(), at(T0 + 60_000_000)?).await?.is_some());
     Ok(())
 }
 

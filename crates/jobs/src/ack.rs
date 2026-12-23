@@ -3,6 +3,8 @@
 //! accusés sont allumés (`auto_ack`). Une issue, quelle qu'elle soit, ne change rien à la demande. Ni l'adresse ni le
 //! contenu ne sont journalisés.
 
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use domain::limits;
 use domain::ports::{Clock, OutboundMail, OutgoingMail, SendFailure};
 use domain::reply_token::ReplySigner;
@@ -16,6 +18,23 @@ use store::conversation::RepoError;
 use store::send::MailboxSmtp;
 
 use crate::outbox::{Outcome, send_capability};
+
+/// Quand la borne horaire des accusés a été signalée (microsecondes UTC, 0 : jamais), en mémoire seulement : un afflux
+/// n'écrit pas une alerte par email.
+#[derive(Debug, Default)]
+pub struct FloodAlert(AtomicI64);
+
+impl FloodAlert {
+    /// Faut-il le signaler ? Une fois par heure au plus.
+    pub fn due(&self, now: Timestamp) -> bool {
+        let (now, last) = (now.as_unix_micros(), self.0.load(Ordering::Relaxed));
+        let due = last == 0 || now.saturating_sub(last) >= 3_600_000_000;
+        if due {
+            self.0.store(now, Ordering::Relaxed);
+        }
+        due
+    }
+}
 
 /// Un passage : arrête ce qui ne partira plus (bail échu, trop vieux), puis un accusé à la fois, au plus
 /// `OUTBOX_BATCH_MAX`. Un échec temporaire arrête le passage : le serveur est sans doute gêné, et un accusé n'a rien

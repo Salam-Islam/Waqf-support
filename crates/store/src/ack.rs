@@ -53,15 +53,18 @@ pub struct ClaimedAck {
 
 /// Écrit l'accusé de l'email reçu `message`, dans la transaction `tx` qui ouvre sa demande dans la boîte `mailbox`, dont la
 /// ligne est donc déjà tenue en partage : un changement de mode en cours est vu. Boîte en marche parallèle : la ligne est
-/// retenue dès l'écriture (EMAIL §4.6). Jamais à une de nos boîtes, même coupée, ni à un compte de l'équipe. La borne
+/// retenue dès l'écriture (EMAIL §4.6). Jamais à une de nos boîtes, même coupée, ni à un compte de l'équipe,
+/// que leur adresse porte une étiquette ou non. La borne
 /// globale est comptée sous un verrou ; « un par adresse et par 24 h » est tenu par la base (migration 0094).
 pub async fn enqueue(
     tx: &mut PgConnection,
-    to: &AckTo,
+    acks: AutoAcks,
+    to: Option<&AckTo>,
     message: &str,
     mailbox: MailboxId,
     now: Timestamp,
 ) -> Result<Acked, RepoError> {
+    let (AutoAcks::On, Some(to)) = (acks, to) else { return Ok(Acked::Not) };
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('ack_email', 0))").execute(&mut *tx).await?;
     let recent: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM outbox WHERE kind = 'ack_email'
@@ -80,9 +83,9 @@ pub async fn enqueue(
          FROM mailboxes b CROSS JOIN (SELECT 'epoch'::timestamptz + $5::bigint * interval '1 microsecond' AS at) t
               CROSS JOIN LATERAL (SELECT CASE WHEN b.send_mode = 'live' THEN NULL ELSE t.at END AS at) h
          WHERE b.id = $4::uuid
-           AND NOT EXISTS (SELECT 1 FROM mailboxes o WHERE $3::citext
-                             IN (o.address, (split_part(o.address::text, '@', 1) || '@' || o.reply_domain)::citext))
-           AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.email = $3::citext)",
+           AND NOT EXISTS (SELECT 1 FROM mailboxes o WHERE ARRAY[$2, $3]::citext[]
+                             && ARRAY[o.address, (split_part(o.address::text, '@', 1) || '@' || o.reply_domain)::citext])
+           AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.email = ANY(ARRAY[$2, $3]::citext[]))",
     )
     .bind(message)
     .bind(to.as_str())
@@ -115,7 +118,7 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, max_age: Duration, now: 
 }
 
 /// Réserve le prochain accusé, avec un bail, comme une réponse (`send::claim`) : boîte activée et en service, demande
-/// encore ouverte (ni répondue, ni résolue, ni passée en spam entre-temps), en file depuis moins de `ACK_MAX_AGE`.
+/// encore ouverte (ni résolue, ni passée en spam entre-temps) et sans réponse de l'équipe, en file depuis moins de `ACK_MAX_AGE`.
 pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Option<ClaimedAck>, RepoError> {
     let mut tx = pool.begin().await?;
     send::lock_mailboxes(&mut tx).await?;
@@ -127,6 +130,8 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
                        FROM t, outbox o JOIN messages m ON m.id = o.message_id JOIN email_meta e ON e.message_id_pk = m.id
                        JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
                        WHERE o.kind = 'ack_email' AND b.enabled AND b.send_mode = 'live' AND c.status = 'open'
+                         AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.conversation_id = c.id
+                                           AND r.kind = 'public_reply' AND r.delivery <> 'cancelled')
                          AND o.recipient IS NOT NULL AND o.sent_at IS NULL AND o.cancelled_at IS NULL
                          AND o.dead_at IS NULL AND o.lease_until IS NULL AND o.attempts < $2
                          AND o.next_attempt_at <= t.now AND o.created_at > t.now - $3::bigint * interval '1 second'

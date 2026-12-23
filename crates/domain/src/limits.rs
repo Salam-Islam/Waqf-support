@@ -773,3 +773,5 @@ pub const ACK_MAX_PER_HOUR: u32 = 60;
 /// Un email daté de plus longtemps (ancienne boîte relevée pour la première fois) ne reçoit pas d'accusé, et un accusé
 /// pas encore parti après ce délai est abandonné : il tromperait, arrivé trop tard.
 pub const ACK_MAX_AGE: Duration = Duration::from_hours(24);
+/// Avance admise de l'horloge de l'expéditeur : daté de plus loin dans le futur, l'âge d'un email est inconnu.
+pub const ACK_CLOCK_SKEW: Duration = Duration::from_hours(1);

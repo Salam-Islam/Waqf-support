@@ -138,7 +138,7 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   `send_replies = true` (sinon `app` refuse de démarrer) et, pour chaque boîte, `authserv_id` réglé (sinon elle n'envoie aucun accusé : l'expéditeur ne
   peut pas être vérifié). Mettre `auto_ack = true` dans `config.local.toml`, recréer `app`, puis écrire à la boîte depuis une adresse extérieure à
   l'équipe : une seule réponse avec le numéro WS. Les demandes déjà là ne reçoivent rien. Une boîte en marche parallèle n'envoie rien (accusés retenus).
-  Ligne `ERROR` « trop d'accusés de réception en une heure » : plus de 60 nouvelles demandes en une heure, sans doute un afflux
+  Ligne `ERROR` « trop d'accusés de réception en une heure » (une par heure au plus) : plus de 60 nouvelles demandes en une heure, sans doute un afflux
   anormal ; les demandes sont là, seuls les accusés manquent. Compter les accusés (lecture seule) :
   `SELECT count(*) FILTER (WHERE sent_at IS NOT NULL) AS partis, count(*) FILTER (WHERE held_at IS NOT NULL) AS retenus, count(*) FILTER (WHERE dead_at IS NOT NULL) AS en_echec FROM outbox WHERE kind = 'ack_email';`
   **Éteindre** : `auto_ack = false`, recréer `app` ; ce qui attendait est annulé au premier passage de `traitement`. Avant de revenir à une image plus

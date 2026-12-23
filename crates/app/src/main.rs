@@ -124,6 +124,11 @@ fn auto_acks(config: &Config) -> Result<AutoAcks> {
     Ok(if config.auto_ack { AutoAcks::On } else { AutoAcks::Off })
 }
 
+/// La tâche `accuses` est-elle lancée ? Seulement si les accusés sont allumés.
+fn sends_acks(acks: AutoAcks) -> bool {
+    acks == AutoAcks::On
+}
+
 /// Le réglage `auto_close` de la configuration.
 fn auto_close(config: &Config) -> jobs::timers::AutoClose {
     if config.auto_close { jobs::timers::AutoClose::On } else { jobs::timers::AutoClose::Off }
@@ -571,7 +576,8 @@ async fn process(
             jobs::render::run(&pool, &blobs, dir, &web::SystemClock, render_pause).await;
         }
     };
-    let settings = jobs::processing::Settings { prefix: &prefix, keys: keys.as_ref(), acks };
+    let flood = jobs::ack::FloodAlert::default();
+    let settings = jobs::processing::Settings { prefix: &prefix, keys: keys.as_ref(), acks, flood: &flood };
     tokio::join!(
         jobs::processing::run(&pool, &blobs, settings, &web::SystemClock, &mut pause),
         jobs::attachments::run(&pool, &blobs, &web::SystemClock, &mut purge_pause),
@@ -1200,7 +1206,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             let (pool, settle_dir) = (jobs_pool.clone(), dir.clone());
             let start = move |pause| settle_unknown(pool.clone(), settle_dir.clone(), pause);
             tasks.push(("controle_envoyes", spawn_supervised("controle_envoyes", start, pause.clone())));
-            if acks == AutoAcks::On {
+            if sends_acks(acks) {
                 let (pool, dir, keys, prefix) = (jobs_pool.clone(), dir.clone(), keys.clone(), prefix.clone());
                 let start = move |pause| send_acks(pool.clone(), dir.clone(), keys.clone(), prefix.clone(), pause);
                 tasks.push(("accuses", spawn_supervised("accuses", start, pause.clone())));
@@ -1297,7 +1303,8 @@ mod tests {
         AutoAcks, Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup,
         audit_check_report, auto_acks, auto_close, auto_delays, check_found, check_mailboxes, finish_tasks,
         images_retry, log_filter, log_panics_without_payload, parse_args, parse_config, reply_cancel, run,
-        run_then_quit, secret_from, serve_logs, serve_until_stopped, shutdown_grace, sla_policy, spawn_supervised,
+        run_then_quit, secret_from, sends_acks, serve_logs, serve_until_stopped, shutdown_grace, sla_policy,
+        spawn_supervised,
     };
     use tracing::Level;
 
@@ -1516,9 +1523,11 @@ mod tests {
         let staging = include_str!("../../../deploy/staging/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
         assert_eq!(auto_acks(&config)?, AutoAcks::Off, "le staging n'allume pas les accusés");
+        assert!(!sends_acks(auto_acks(&config)?), "la tâche n'est pas lancée");
         let (mut config, _, _, _) = parse_config(&format!("{staging}\nauto_ack = true\n"))?;
         config.send_replies = true;
         assert_eq!(auto_acks(&config)?, AutoAcks::On);
+        assert!(sends_acks(AutoAcks::On));
         config.send_replies = false;
         assert!(auto_acks(&config).is_err(), "sans envoi, les accusés s'entasseraient");
         config.auto_ack = false;

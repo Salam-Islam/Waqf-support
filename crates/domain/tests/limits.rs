@@ -211,4 +211,5 @@ fn ac_p1_t9b_send_shutdown_grace_covers_the_longest_session() {
 fn ac_p1_t16_ack_limits_match_spec() {
     assert_eq!(limits::ACK_MAX_PER_HOUR, 60);
     assert_eq!(limits::ACK_MAX_AGE, std::time::Duration::from_hours(24));
+    assert_eq!(limits::ACK_CLOCK_SKEW, std::time::Duration::from_hours(1));
 }
