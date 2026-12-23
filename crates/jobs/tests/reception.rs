@@ -622,6 +622,7 @@ async fn ac_p1_t18_refused_mailbox_ingested_once_its_secret_is_fixed() -> TestRe
     };
     let pause = RepairPause { secret: credentials.join("mailbox-late"), after: Arc::default() };
     let missing = Default::default();
+    let (capture, _guard) = capture::Capture::install();
     let ingestion = ingest_all(&pool, Some(blobs), Some(&credentials), connect, &missing, pause);
     let exit = tokio::time::timeout(Duration::from_secs(30), ingestion).await?;
     assert_eq!(exit, jobs::supervise::Exit::Stopped);
@@ -631,6 +632,8 @@ async fn ac_p1_t18_refused_mailbox_ingested_once_its_secret_is_fixed() -> TestRe
     let mut opened = opened.into_inner()?;
     opened.sort();
     assert_eq!(opened, ["other@example.org", "support@example.org"], "chaque boîte ouverte une seule fois");
+    assert_eq!(capture.messages("secret ou source refusés : boîte non relevée, réessayée").len(), 1);
+    assert_eq!(capture.messages("secret corrigé : boîte relevée").len(), 1);
     Ok(())
 }
 

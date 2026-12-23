@@ -63,13 +63,13 @@ fn ac_p1_t9c_mailbox_trouble_holds_the_reply() {
     let hold = domain::limits::OUTBOX_HOLD_MAX;
     let secs =
         |failure: SendFailure, attempts, waited| failure.reply_retry_after(attempts, waited).map(|d| d.as_secs());
-    let held = [
+    let troubles = [
         SendFailure::Auth { code: Some(535) },
         SendFailure::Tls,
         SendFailure::Network,
         SendFailure::Transient { code: Some(421) },
     ];
-    for failure in held {
+    for failure in troubles {
         assert_eq!(secs(failure, 1, Duration::ZERO), Some(60), "{failure:?}");
         assert_eq!(secs(failure, 1, hold), Some(60), "le barème reste dû : {failure:?}");
         assert_eq!(secs(failure, max, hold.saturating_sub(Duration::from_secs(1))), Some(3_600), "{failure:?}");

@@ -478,7 +478,7 @@ async fn ac_p2_t10_refused_search_is_not_an_empty_listing() -> R<()> {
 /// relève en échec (elle attendrait jusqu'à 5 minutes) : l'attente dure ce qui était prévu, puis la relève continue.
 #[tokio::test]
 async fn ac_p1_t1_idle_falls_back_to_polling() -> R<()> {
-    let wait = Duration::from_millis(300);
+    let wait = Duration::from_secs(1);
     for (test, idle) in [("idle-unknown", Idle::Unknown), ("idle-chatty", Idle::Chatty)] {
         let (source, _server) = serve(test, Mailbox { idle, ..mailbox([11], &[], &[]) }).await?;
         let mut source = source.with_idle_wait(wait);
@@ -486,6 +486,7 @@ async fn ac_p1_t1_idle_falls_back_to_polling() -> R<()> {
         let waited = tokio::time::timeout(Duration::from_secs(20), source.wait_for_new(MailFolder::Inbox)).await;
         assert_eq!(waited.map_err(|_| test)?, Ok(()), "{test}");
         assert!(started.elapsed() >= wait, "{test} : pas de relève en boucle serrée");
+        assert!(started.elapsed() < wait * 5 / 2, "{test} : une fois et demie l'attente au plus");
         assert_eq!(source.fetch(MailFolder::Inbox, after(10)?).await?.items(), [message(11)?], "{test}");
     }
     Ok(())
