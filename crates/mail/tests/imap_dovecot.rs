@@ -12,7 +12,7 @@ use async_imap::Session;
 use contract::{Error, TestMailbox, TestResult, uids};
 use domain::limits;
 use domain::mailbox::{Fetched, ImapUid, MailCursor, MailFolder, SecretName, SentMessageId, SourceError, UidValidity};
-use domain::ports::{InboundMailSource, SentLookup};
+use domain::ports::{Deposited, InboundMailSource, SentDeposit, SentLookup};
 use futures_util::TryStreamExt;
 use mail::imap::{system_tls, tls_with_roots};
 use mail::{ImapIdleSource, ImapSettings, SecretRef};
@@ -261,6 +261,108 @@ async fn ac_p1_t9c_sent_lookup_missing_folder_is_an_error() -> TestResult {
     let unset = ImapSettings { sent_folder: None, ..settings(&boxes.user) };
     let mut source = ImapIdleSource::new(unset, secret("sent-unset", PASSWORD)?, test_tls()?);
     assert_eq!(source.has_message_id(&sent_id(0xe1)?).await, Err(SourceError::FolderMissing));
+    Ok(())
+}
+
+// ---- P1-T9b3 : dépôt de la copie d'une réponse dans « Envoyés » (EMAIL §4.4, `sent_copy = append`) ----
+
+/// Une réponse, avec un corps d'au moins `len` octets.
+fn reply_raw(n: u8, len: usize) -> Vec<u8> {
+    let head =
+        format!("Message-ID: <0190a8f0-0000-7000-8000-0000000000{n:02x}@reply.example.org>\r\nSubject: Re: test\r\n");
+    let line = "Salam, c'est corrigé. {12}\r\n";
+    format!("{head}Content-Type: text/plain; charset=utf-8\r\n\r\n{}", line.repeat(len / line.len() + 1)).into_bytes()
+}
+
+/// Les emails de « Sent » : leur contenu, et sont-ils marqués lus.
+async fn sent_copies(boxes: &mut Dovecot) -> Result<Vec<(Vec<u8>, bool)>, Error> {
+    boxes.admin.examine("Sent").await?;
+    let found: Vec<_> = boxes.admin.fetch("1:*", "(FLAGS BODY.PEEK[])").await?.try_collect().await?;
+    let seen = |f: &async_imap::types::Fetch| f.flags().any(|flag| flag == async_imap::types::Flag::Seen);
+    Ok(found.iter().map(|f| (f.body().unwrap_or_default().to_vec(), seen(f))).collect())
+}
+
+/// Dossier réglé, ou trouvé par son attribut `\Sent` : la copie y est, à l'octet près et marquée lue ; la redéposer, par la
+/// même connexion ou une autre, ne fait pas de doublon, et une autre réponse s'ajoute.
+#[tokio::test]
+async fn ac_p1_t9b_deposit_is_exact_seen_and_single() -> TestResult {
+    for (test, folder) in [("copy-set", Some("Sent")), ("copy-special", None)] {
+        let mut boxes = Dovecot::open(test).await?;
+        boxes.source = ImapIdleSource::new(
+            ImapSettings { sent_folder: folder.map(str::to_owned), ..settings(&boxes.user) },
+            secret(test, PASSWORD)?,
+            test_tls()?,
+        );
+        let (first, second) = (reply_raw(0xe1, 10), reply_raw(0xe2, 10));
+        assert_eq!(boxes.source.deposit_sent(&sent_id(0xe1)?, &first).await?, Deposited::Added, "{test}");
+        assert_eq!(boxes.source.deposit_sent(&sent_id(0xe1)?, &first).await?, Deposited::AlreadyThere, "{test}");
+        assert_eq!(boxes.source.deposit_sent(&sent_id(0xe2)?, &second).await?, Deposited::Added, "{test}");
+        let mut other = ImapIdleSource::new(settings(&boxes.user), secret(test, PASSWORD)?, test_tls()?);
+        assert_eq!(other.deposit_sent(&sent_id(0xe2)?, &second).await?, Deposited::AlreadyThere, "{test}");
+        assert_eq!(sent_copies(&mut boxes).await?, [(first, true), (second, true)], "{test}");
+    }
+    Ok(())
+}
+
+/// Le serveur a déjà rangé sa propre copie : rien n'est ajouté ni changé.
+#[tokio::test]
+async fn ac_p1_t9b_copy_made_by_the_server_is_kept_alone() -> TestResult {
+    let mut boxes = Dovecot::open("copy-server").await?;
+    boxes.admin.create("Sent").await?;
+    let own = reply_raw(0xe1, 10);
+    boxes.admin.append("Sent", None, None, &own).await?;
+    assert_eq!(boxes.source.deposit_sent(&sent_id(0xe1)?, &reply_raw(0xe1, 50)).await?, Deposited::AlreadyThere);
+    assert_eq!(sent_copies(&mut boxes).await?, [(own, false)]);
+    Ok(())
+}
+
+/// Dossier réglé que le serveur ne connaît pas : `FolderMissing`, rien n'est créé.
+#[tokio::test]
+async fn ac_p1_t9b_unknown_folder_is_not_created() -> TestResult {
+    let mut boxes = Dovecot::open("copy-unknown").await?;
+    let unknown = ImapSettings { sent_folder: Some("Dossier-inconnu".into()), ..settings(&boxes.user) };
+    let mut source = ImapIdleSource::new(unknown, secret("copy-unknown", PASSWORD)?, test_tls()?);
+    let raw = reply_raw(0xe1, 10);
+    assert_eq!(source.deposit_sent(&sent_id(0xe1)?, &raw).await, Err(SourceError::FolderMissing));
+    let names: Vec<_> = boxes.admin.list(Some(""), Some("*")).await?.try_collect().await?;
+    assert!(names.iter().all(|name| name.name() != "Dossier-inconnu"));
+    Ok(())
+}
+
+/// L'accord du serveur se perd : un relais laisse passer le contenu, puis coupe la connexion à la première réponse qui
+/// suit. La reprise trouve la copie : une seule.
+#[tokio::test]
+async fn ac_p1_t9b_answer_lost_after_the_content_gives_one_copy() -> TestResult {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    const CONTENT: usize = 300_000;
+    let mut boxes = Dovecot::open("copy-lost").await?;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+    let port = listener.local_addr()?.port();
+    let relay = tokio::spawn(async move {
+        let (mut client, _) = listener.accept().await?;
+        let mut server = TcpStream::connect(("127.0.0.1", PORT)).await?;
+        let (mut up, mut down, mut sent) = (vec![0; 16_384], vec![0; 16_384], 0);
+        loop {
+            tokio::select! {
+                read = client.read(&mut up) => match read? {
+                    0 => return Ok(false),
+                    n => { sent += n; server.write_all(&up[..n]).await?; }
+                },
+                read = server.read(&mut down) => match read? {
+                    0 => return Ok(false),
+                    _ if sent > CONTENT => return Ok::<_, std::io::Error>(true),
+                    n => client.write_all(&down[..n]).await?,
+                },
+            }
+        }
+    });
+    let through = ImapSettings { port, ..settings(&boxes.user) };
+    let mut source = ImapIdleSource::new(through, secret("copy-lost", PASSWORD)?, test_tls()?);
+    let raw = reply_raw(0xe1, CONTENT);
+    assert_eq!(source.deposit_sent(&sent_id(0xe1)?, &raw).await, Err(SourceError::Unavailable));
+    assert!(relay.await??, "le serveur a répondu après le contenu");
+    assert_eq!(boxes.source.deposit_sent(&sent_id(0xe1)?, &raw).await?, Deposited::AlreadyThere);
+    assert_eq!(sent_copies(&mut boxes).await?, [(raw, true)]);
     Ok(())
 }
 

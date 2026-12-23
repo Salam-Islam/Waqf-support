@@ -186,6 +186,9 @@ pub enum SourceError {
     /// Rapprochement (P2-T10b) : plus d'emails sur la période que `RECONCILE_MAX_UIDS`.
     #[error("trop d'emails dans le dossier pour un rapprochement")]
     TooMany,
+    /// Copie d'une réponse plus grosse que `MAX_RAW_EMAIL_BYTES` (P1-T9b3) : jamais déposée, rien ne sert de réessayer.
+    #[error("email trop gros pour être déposé")]
+    TooLarge,
 }
 
 impl SourceError {
@@ -195,7 +198,9 @@ impl SourceError {
             Self::Unavailable => "unavailable",
             Self::AuthFailed => "auth_failed",
             Self::FolderMissing => "folder_missing",
-            Self::Protocol | Self::Unreadable | Self::Blocked | Self::UidValidityMismatch => "protocol",
+            Self::Protocol | Self::Unreadable | Self::Blocked | Self::UidValidityMismatch | Self::TooLarge => {
+                "protocol"
+            }
             Self::SecretUnavailable => "secret_unavailable",
             Self::TooMany => "too_many",
         }
