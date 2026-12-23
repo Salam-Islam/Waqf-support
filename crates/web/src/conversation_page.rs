@@ -234,6 +234,10 @@ struct ConversationPage<'a> {
     /// Demande ouverte après « Résoudre », « Reporter » ou « Spam » (P1-T20) : la suivante de la liste affichée, sinon la
     /// précédente ; aucune si la demande est seule.
     next: Option<String>,
+    /// Bandeau d'après un geste (P1-T22f), à la place du champ.
+    done: Option<crate::done::Done>,
+    /// Action de statut offerte par le bandeau : cachée dans l'en-tête tant qu'il est là (une action, une place).
+    undone: String,
     /// L'adresse du contact est vérifiée ; sinon « adresse inconnue » à côté de son nom (P1-T21c).
     email_verified: bool,
     /// Ligne d'état de l'en-tête (P1-T21c) : la demande m'est assignée ; sa priorité est haute ou urgente.
@@ -603,15 +607,22 @@ pub(crate) async fn page(
         Err(code) => return code.into_response(),
     };
     screen.actions = actions;
-    let next = screen
-        .rows
-        .iter()
-        .position(|row| row.current)
-        // Dernière ligne d'une page qui a une suite : la vraie suivante n'est pas chargée, on ne recule pas.
-        .and_then(|at| {
-            screen.rows.get(at + 1).or_else(|| screen.rows.get(at.checked_sub(1)?).filter(|_| screen.next.is_none()))
-        })
-        .map(|row| row.number.clone());
+    // La suivante de la liste, sinon celle d'avant ; hors de la page chargée (longue file, demande ouverte par la
+    // recherche) ou dernière ligne d'une page qui a une suite : la tête de la liste, la plus pressée.
+    let next = match screen.rows.iter().position(|row| row.current) {
+        Some(at) => screen
+            .rows
+            .get(at + 1)
+            .or_else(|| at.checked_sub(1).filter(|_| screen.next.is_none()).and_then(|before| screen.rows.get(before))),
+        None => None,
+    };
+    let next = next.or_else(|| screen.rows.iter().find(|row| !row.current)).map(|row| row.number.clone());
+    let done = triage.as_ref().and_then(|t| {
+        let name = neutralize_bidi(head.assignee_name.as_deref().unwrap_or_default());
+        let assignee = head.assignee_id.as_deref().map(|id| (id, name.as_str()));
+        let query = uri.query().unwrap_or_default();
+        crate::done::read(query, prefix, &number, &head.status, assignee, &t.me, &t.head)
+    });
     let (recent, others_open_total, others_hidden) = match recent {
         Some(AddressRequests::Listed { created_us, in_progress, requests, .. }) => {
             let this = (Timestamp::from_unix_micros(created_us).ok(), head.subject.as_str());
@@ -674,6 +685,8 @@ pub(crate) async fn page(
                 .filter(|_| head.status == "snoozed")
                 .and_then(|at| Some((crate::inbox::iso_minute(at)?, at.to_owned()))),
             next,
+            undone: done.as_ref().and_then(|d| d.undo.as_ref()).map(|(_, value, _)| value.clone()).unwrap_or_default(),
+            done,
             email_verified,
             mine: head.assignee_id.as_deref() == Some(principal.agent().to_string().as_str()),
             urgent: matches!(head.priority.as_str(), "high" | "urgent"),

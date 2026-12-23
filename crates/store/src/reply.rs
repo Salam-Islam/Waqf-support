@@ -24,6 +24,17 @@ pub async fn find(pool: &PgPool, number: ConversationNumber) -> Result<Option<Co
     id.map(|id| ConversationId::parse(&id).map_err(|_| RepoError::Corrupt)).transpose()
 }
 
+/// Une réponse publique existe pour cette demande (envoyée, en file ou en échec ; une réponse annulée ne compte pas).
+pub async fn answered(pool: &PgPool, id: ConversationId) -> Result<bool, RepoError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM messages
+          WHERE conversation_id = $1::uuid AND kind = 'public_reply' AND delivery <> 'cancelled')",
+    )
+    .bind(id.to_string())
+    .fetch_one(pool)
+    .await?)
+}
+
 /// Identifiant du futur message, tiré par la base (`uuidv7()`) avant la décision, qui le porte.
 pub async fn new_message_id(pool: &PgPool) -> Result<MessageId, RepoError> {
     let id: String = sqlx::query_scalar("SELECT uuidv7()::text").fetch_one(pool).await?;

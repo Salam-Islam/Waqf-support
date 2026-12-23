@@ -75,8 +75,10 @@
       activate(left[next]);
     }
 
-    // Un élément caché se montre d'abord : l'autre onglet du champ, un panneau replié, l'ordre écrit.
+    // Un élément caché se montre d'abord : le champ sous le bandeau d'après un geste (« Continuer ici »), l'autre onglet du
+    // champ, un panneau replié, l'ordre écrit.
     function reveal(element) {
+      if (element.closest(".composer[hidden]")) document.getElementById("fait-rester")?.click();
       const panel = element.closest('[role="tabpanel"][hidden]');
       if (panel) document.getElementById(panel.getAttribute("aria-labelledby"))?.click();
       const folded = element.closest("details");
@@ -84,6 +86,19 @@
       const hidden = element.closest("form[hidden]");
       if (hidden) hidden.hidden = false;
     }
+
+    // Page relue sans rechargement (P1-T20c) : la palette est hors de `#main` ; ses actions sont relues avec elle, sinon
+    // elle offrirait encore « Résoudre » une fois la demande résolue.
+    document.addEventListener("htmx:before:request", (event) => {
+      const ctx = event.detail?.ctx;
+      if (ctx?.target?.id === "main") ctx.selectOOB = "#palette-actions";
+    });
+    document.addEventListener("htmx:after:swap", (event) => {
+      if (event.detail?.ctx?.target?.id !== "main") return;
+      options = Array.from(dialog.querySelectorAll('[role="option"]'));
+      groups = Array.from(dialog.querySelectorAll('[role="group"]'));
+      if (dialog.open) filter(true);
+    });
 
     // La palette se ferme d'abord (le focus revient où il était), puis l'élément désigné agit.
     function run(option) {
@@ -346,6 +361,7 @@
     function insert(id, lang) {
       if (inserting) return;
       inserting = true;
+      if (field.closest(".composer[hidden]")) reveal(field);
       const origin = fromField ? before : null;
       const at = fromField ? caret : [field.value.length, field.value.length];
       note.textContent = "";
@@ -534,7 +550,9 @@
       document.getElementById("parole-valider")?.addEventListener("click", () => {
         const option = awaiting;
         if (!option) return;
-        settle(`${bar.dataset.done} ${label(option)}`);
+        // Le geste a pu disparaître entre-temps ; et c'est la page qui dit s'il est fait (il peut demander une confirmation).
+        const there = option.isConnected && document.querySelector(option.dataset.target ?? "");
+        settle(there ? `${bar.dataset.asked} ${label(option)}` : (bar.dataset.absent ?? ""));
         said.focus(); // Valider disparaît : le focus revient à la barre avant que le geste agisse
         run(option);
       });
