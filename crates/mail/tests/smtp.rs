@@ -230,6 +230,30 @@ async fn ac_p1_t9c_drop_or_stall_after_content_is_unknown() -> R<()> {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (E5) : le serveur a répondu au contenu, puis se tait ou coupe à `QUIT`. Sa réponse compte :
+/// accepté reste accepté, refusé reste refusé, jamais « inconnu », même si la fermeture dépasse la fin de la session.
+#[tokio::test]
+async fn ac_p1_t9c_silence_at_quit_keeps_the_answer() -> R<()> {
+    let stall = Script { stall_on: Some("QUIT"), ..Script::default() };
+    let drop = Script { drop_on: Some("QUIT"), ..Script::default() };
+    for (script, want) in [
+        (stall.clone(), Ok(())),
+        (drop, Ok(())),
+        (
+            Script { after_data: Some("550 5.7.1 refused"), ..stall.clone() },
+            Err(SendFailure::Permanent { code: Some(550) }),
+        ),
+        (Script { after_data: Some("451 4.3.0 later"), ..stall }, Err(SendFailure::Transient { code: Some(451) })),
+    ] {
+        let (sender, seen, _) = plain(script).await?;
+        let started = std::time::Instant::now();
+        assert_eq!(sender.with_session_timeout(Duration::from_millis(400)).send(&mail()?).await, want);
+        assert!(started.elapsed() < Duration::from_secs(10), "la fermeture est bornée");
+        assert!(commands(&seen).iter().any(|(c, _)| c == "QUIT"));
+    }
+    Ok(())
+}
+
 /// Coupure ou silence avant le contenu (connexion, `MAIL FROM`, `RCPT TO`, `DATA`) : rien n'est parti, relance normale.
 #[tokio::test]
 async fn ac_p1_t9c_drop_or_stall_before_content_is_retryable() -> R<()> {

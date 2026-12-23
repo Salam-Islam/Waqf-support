@@ -569,6 +569,9 @@ pub const SMTP_MIN_BYTES_PER_SEC: usize = 256 * KIB;
 /// noter l'issue avant qu'un autre travailleur puisse reprendre la ligne.
 pub const SMTP_SESSION_MAX_SECS: u64 = 240;
 
+/// Envoi SMTP : attente la plus longue de la réponse à `QUIT`, après la session, une fois l'issue du message connue.
+pub const SMTP_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Durée maximale de la session SMTP pour un message de `raw_len` octets, en secondes (P1-T7d2).
 /// Base `SMTP_SESSION_TIMEOUT_SECS`, plus une seconde par `SMTP_MIN_BYTES_PER_SEC` octets, bornée à `SMTP_SESSION_MAX_SECS`.
 pub fn smtp_session_secs(raw_len: usize) -> u64 {

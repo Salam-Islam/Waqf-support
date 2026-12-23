@@ -31,14 +31,15 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
         integrity: "sha384-AdkZo4Css4uquqZ0IFH0jEBQE7nsbAlWUFldVbBAJMqAMs1Yw5EQU3rVZuovHsyE",
         body: include_bytes!("../static/waqf-keys.js"),
     },
+    // Avant `waqf-compose.js`, qui lui rend les actions de macro au chargement (événement `restore`).
     Asset {
         name: "waqf-palette.js",
-        integrity: "sha384-/Ozm71k/KYssC8qACljYdl0y2nMuZDMUZT29uAtR7Ih02ti3jLyXAegIOD11YtCY",
+        integrity: "sha384-77gTNYZaaqj9SmXhx95bBnyuK1MGlnYaQw2IN44UvVli0oboxjjDdCu/ajYlKpbv",
         body: include_bytes!("../static/waqf-palette.js"),
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-AhJg8Ph5K+7/Cla3RDqjnbnpWzG9t+o0SgcqOoirMHCpYPLUxrNU7KFGB3gX/r94",
+        integrity: "sha384-aLKY650FMgC7X0gShwe6uUQ3i4rgZ0HWIepfbl8Q26crWZowGjOxC516wLkUEZ1X",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {

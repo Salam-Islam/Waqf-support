@@ -350,8 +350,11 @@ pub struct MessageRow {
     pub new_text: Option<String>,
     /// Un HTML nettoyé existe (affiché par `message_html`, dans une iframe isolée).
     pub has_html: bool,
-    /// `message_delivery`, avec `unknown` pour un envoi dont le résultat est inconnu (P1-T9c).
+    /// `message_delivery`, avec `unknown` pour un message en échec dont une tentative a un résultat inconnu (P1-T9c) : il est
+    /// peut-être arrivé, même si un renvoi a été refusé depuis.
     pub delivery: String,
+    /// Un renvoi humain est permis : la règle de `reply::resend_unknown` (dernière tentative inconnue, `REPLY_RESEND_MAX`).
+    pub resendable: bool,
     /// Fin du délai d'annulation (µs depuis l'epoch) tant que la ligne d'envoi n'est pas réservée ; `None` sinon.
     pub cancel_until_us: Option<i64>,
     /// Note interne : les collègues qu'elle nomme (P1-T10b), par nom.
@@ -402,8 +405,11 @@ pub async fn conversation(
                 coalesce(e.attached_unverified, false) AS attached_unverified, coalesce(e.suspicion, '{}') AS suspicion, coalesce(e.from_junk, false) AS from_junk,
                 m.body_new_text AS new_text, m.body_html_clean IS NOT NULL AS has_html,
                 CASE WHEN m.delivery = 'failed' AND EXISTS (SELECT 1 FROM outbox o
-                         WHERE o.message_id = m.id AND o.send_error = 'unknown_result')
+                         WHERE o.kind = 'send_email' AND o.message_id = m.id AND o.send_error = 'unknown_result')
                      THEN 'unknown' ELSE m.delivery::text END AS delivery,
+                m.delivery = 'failed' AND coalesce((SELECT o.send_error = 'unknown_result' AND count(*) OVER () <= $4 FROM outbox o
+                         WHERE o.kind = 'send_email' AND o.message_id = m.id
+                         ORDER BY o.created_at DESC, o.id DESC LIMIT 1), false) AS resendable,
                 (SELECT (extract(epoch FROM o.not_before) * 1000000)::bigint FROM outbox o
                  WHERE o.kind = 'send_email' AND o.message_id = m.id AND m.delivery = 'queued'
                    AND o.attempts = 0 AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
@@ -422,6 +428,7 @@ pub async fn conversation(
     .bind(&head.id)
     .bind(i64::from(limits::CONVERSATION_PAGE_MAX_MESSAGES))
     .bind(&before)
+    .bind(i64::from(limits::REPLY_RESEND_MAX))
     .fetch_all(&mut *conn)
     .await?;
     if before.is_some() && messages.is_empty() {
