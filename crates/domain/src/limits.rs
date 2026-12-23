@@ -400,10 +400,14 @@ pub const CONVERSATION_PAGE_MAX_MESSAGES: u16 = 200;
 pub const QUOTE_HEADER_MAX_CHARS: usize = 300;
 /// Bloc d'en-têtes d'Outlook : lignes lues après `De :` pour trouver `Envoyé :`.
 pub const QUOTE_OUTLOOK_LOOKAHEAD_LINES: usize = 4;
+/// Bloc d'en-têtes d'Outlook : lignes au plus, pour trouver la première ligne du message cité.
+pub const QUOTE_OUTLOOK_BLOCK_MAX_LINES: usize = 10;
 /// Signature après `-- ` : lignes au plus ; au-delà, la ligne `-- ` est un séparateur et rien n'est coupé.
 pub const SIGNATURE_MAX_LINES: usize = 10;
 /// Signature mobile (« Envoyé de mon iPhone ») : longueur au plus de la ligne.
 pub const MOBILE_SIGNATURE_MAX_CHARS: usize = 80;
+/// Modèle d'appareil avec un chiffre (« S23 ») dans une signature mobile : longueur au plus, pour ne jamais prendre un numéro de téléphone.
+pub const DEVICE_MODEL_MAX_CHARS: usize = 5;
 /// HTML d'un email (P1-T6b) : taille au plus avant nettoyage ; au-delà, seul le texte s'affiche.
 pub const EMAIL_HTML_MAX_KIB: usize = 512;
 /// HTML d'un email : nombre de `<` au plus (compte bon marché avant l'analyse, qui borne aussi la profondeur).
