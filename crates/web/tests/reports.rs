@@ -1,5 +1,5 @@
-//! P2-T6b1 : export CSV des chiffres de l'équipe (`/reports/csv`, SPEC F-REPORT-2, 4 et 5, AC-REPORT-3 à 5), lu au rôle
-//! `app_ro`. Données inventées, domaines example.*.
+//! P2-T6b : écran (`/reports`) et export CSV (`/reports/csv`) des chiffres de l'équipe (SPEC F-REPORT-2, 4 et 5,
+//! AC-REPORT-3 à 5), lus au rôle `app_ro`. Données inventées, domaines example.*.
 
 use std::error::Error;
 use std::sync::Arc;
@@ -67,10 +67,12 @@ async fn signed_in(pool: &PgPool, name: &str, role: &str) -> R<(String, String)>
 }
 
 async fn get(app: &Router, query: &str, cookie: &str, lang: &str) -> R<(StatusCode, HeaderMap, String)> {
-    let req = Request::get(format!("/reports/csv{query}"))
-        .header(header::COOKIE, cookie)
-        .header(header::ACCEPT_LANGUAGE, lang)
-        .body(Body::empty())?;
+    open(app, &format!("/reports/csv{query}"), cookie, lang).await
+}
+
+async fn open(app: &Router, path: &str, cookie: &str, lang: &str) -> R<(StatusCode, HeaderMap, String)> {
+    let req =
+        Request::get(path).header(header::COOKIE, cookie).header(header::ACCEPT_LANGUAGE, lang).body(Body::empty())?;
     let (parts, body) = app.clone().oneshot(req).await?.into_parts();
     Ok((parts.status, parts.headers, String::from_utf8(to_bytes(body, 1 << 22).await?.to_vec())?))
 }
@@ -85,6 +87,29 @@ async fn rows(app: &Router, query: &str, cookie: &str) -> R<Vec<Vec<String>>> {
     assert_eq!(status, StatusCode::OK, "{query} : {body}");
     let body = body.strip_prefix('\u{feff}').ok_or("marque UTF-8")?;
     Ok(body.lines().map(|line| line.split(';').map(|cell| cell.trim_matches('"').to_owned()).collect()).collect())
+}
+
+/// Les lignes d'un tableau de l'écran, en cases sans balise ni isolant ; la première est l'en-tête.
+fn screen(page: &str, table: &str) -> R<Vec<Vec<String>>> {
+    let (_, section) = page.split_once(&format!("<section aria-labelledby=\"{table}\">")).ok_or("tableau absent")?;
+    let (section, _) = section.split_once("</table>").ok_or("fin du tableau")?;
+    let text = |cell: &str| -> String {
+        let inside: String = cell
+            .split('<')
+            .enumerate()
+            .filter_map(|(n, part)| if n == 0 { Some(part) } else { part.split_once('>').map(|p| p.1) })
+            .collect();
+        inside.replace("&#39;", "'").replace(['\u{2066}', '\u{2069}'], "")
+    };
+    let cells = |row: &str| {
+        let row = row.replace("<td", "<th").replace("</td>", "</th>");
+        row.split("</th>")
+            .filter_map(|c| c.split_once("<th"))
+            .filter_map(|(_, c)| c.split_once('>'))
+            .map(|(_, c)| text(c))
+            .collect()
+    };
+    Ok(section.split("<tr>").skip(1).map(cells).collect())
 }
 
 /// `n` demandes ouvertes à `at` par ce canal dans cette langue, au nom et au sujet reconnaissables ; résolues 5 h après par `by`.
@@ -306,5 +331,83 @@ async fn ac_p2_t6b_export_tells_namesakes_apart_and_is_audited() -> R {
     let one = serde_json::json!({ "table": "agents", "weeks": 13, "end": end, "agent": first });
     let all = serde_json::json!({ "table": "agents", "weeks": 4, "end": end });
     assert_eq!(audited, [(admin.clone(), all), (admin, one)]);
+    Ok(())
+}
+
+/// AC-REPORT-3 : l'écran montre les mêmes cases que l'export, donc les mêmes masques ; les délais s'y lisent en heures.
+#[tokio::test]
+async fn ac_p2_t6b_small_counts_masked_screen_and_csv() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (agent, cookie) = signed_in(&pool, "Aïcha", "agent").await?;
+    requests(&pool, 12, M, "email", Some("fr"), Some(&agent)).await?;
+    requests(&pool, 3, M + HOUR, "widget", Some("ar"), None).await?;
+    requests(&pool, 30, M, "email", Some("ar"), None).await?;
+    for weeks in ["4", "13"] {
+        let (status, headers, page) = open(&app, &format!("/reports?weeks={weeks}"), &cookie, "fr").await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers.get(header::CACHE_CONTROL).ok_or("cache")?, "no-store");
+        for table in ["channels", "languages", "products", "topics"] {
+            let sheet = rows(&app, &format!("?table={table}&weeks={weeks}"), &cookie).await?;
+            // Mêmes lignes, la dernière semaine d'abord.
+            let mut lines = screen(&page, table)?;
+            lines.iter_mut().filter_map(|line| line.get_mut(1..)).for_each(<[_]>::reverse);
+            assert_eq!(lines.get(1..), sheet.get(1..), "{table} {weeks}");
+            assert!(page.contains(&format!("href=\"/reports/csv?table={table}&amp;weeks={weeks}\"")), "{table}");
+        }
+        assert_eq!(screen(&page, "channels")?.get(1).and_then(|r| r.get(1)).map(String::as_str), Some(MASKED));
+        // Les semaines sont en colonnes : chaque indicateur de l'export est une ligne, dans le même ordre.
+        let sheet = rows(&app, &format!("?table=weeks&weeks={weeks}"), &cookie).await?;
+        let shown = screen(&page, "weeks")?;
+        assert_eq!(shown.len(), 18);
+        for (at, line) in shown.iter().enumerate().skip(1) {
+            let (head, weeks) = sheet.split_first().ok_or("en-tête")?;
+            let column: Vec<_> =
+                std::iter::once(head).chain(weeks.iter().rev()).filter_map(|row| row.get(at)).collect();
+            let expected: Vec<_> = column
+                .iter()
+                .map(|c| if **c == "300" { "5\u{a0}h" } else { c.trim_end_matches(" (minutes)") })
+                .collect();
+            assert_eq!(line.iter().map(String::as_str).collect::<Vec<_>>(), expected);
+        }
+        assert!(page.contains("Les demandes revenues peuvent encore augmenter jusqu&#39;au 20 décembre 2026."));
+        for private in ["Nadia", "example", "privé", "reports-"] {
+            assert!(!page.contains(private), "{private}");
+        }
+    }
+    let (_, _, page) = open(&app, "/reports", &cookie, "ar").await?;
+    assert!(page.contains("dir=\"rtl\"") && page.contains("5 ساعات") && !page.contains("reports-"), "{page}");
+    Ok(())
+}
+
+/// F-REPORT-4 à l'écran : les siens pour un agent, chacun pour un administrateur, aucun pour un observateur ; la page est
+/// dans la navigation de tous. Sans la base `app_ro`, elle le dit.
+#[tokio::test]
+async fn ac_p2_t6b_screen_follows_role() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let served = app(&pool, true).await?;
+    let (_, mine) = signed_in(&pool, "Aïcha", "agent").await?;
+    let (_, admin) = signed_in(&pool, "Zoé", "admin").await?;
+    let (_, viewer) = signed_in(&pool, "Chadi", "viewer").await?;
+    for (cookie, title, names) in
+        [(&mine, "Mes chiffres", ["Aïcha"].as_slice()), (&admin, "Par agent", &["Aïcha", "Zoé"])]
+    {
+        let (status, _, page) = open(&served, "/reports", cookie, "fr").await?;
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains(&format!("<h2 id=\"agents\">{title}</h2>")));
+        let lines = screen(&page, "agents")?;
+        // Le nom n'est écrit que sur la première semaine de l'agent.
+        let named: Vec<_> = lines.iter().skip(1).filter(|r| r.len() == 6).filter_map(|r| r.first()).collect();
+        assert_eq!(named, names);
+        assert_eq!(lines.len(), 1 + 4 * names.len());
+    }
+    let (status, _, page) = open(&served, "/reports", &viewer, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!page.contains("id=\"agents\"") && !page.contains("Aïcha"));
+    assert!(page.contains("class=\"rail-lien\" href=\"/reports\" aria-current=\"true\""));
+    assert_eq!(open(&served, "/reports?weeks=5", &mine, "fr").await?.0, StatusCode::BAD_REQUEST);
+    let (status, _, page) = open(&app(&pool, false).await?, "/reports", &mine, "fr").await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(page.contains("ne sont pas disponibles") && !page.contains("<table"));
     Ok(())
 }

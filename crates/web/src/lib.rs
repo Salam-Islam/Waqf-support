@@ -307,6 +307,7 @@ fn build(
                 .post(email_preview::post)
                 .layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)),
         )
+        .route("/reports", get(reports::page))
         .route("/reports/csv", get(reports::export))
         .route("/admin/emails", get(admin_emails::page))
         .route("/admin/team", get(admin_team::page))

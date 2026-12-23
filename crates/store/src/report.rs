@@ -219,7 +219,7 @@ fn duration_micros(d: std::time::Duration) -> Result<i64, ReportError> {
 /// du client (`MessageReceived`) après elle, quel que soit le statut à ce moment ; la réception ne l'écrit ni pour un
 /// rebond, ni pour un indésirable, ni pour une auto-réponse reconnue à ses en-têtes (`domain::classify`).
 pub async fn read_capped(ro: &PgPool, period: &Period, cap: usize) -> Result<Dataset, ReportError> {
-    let facts = sqlx::query(
+    let query = sqlx::query(
         "WITH c AS (
            SELECT id, created_at, channel::text AS channel, priority::text AS priority, language, product, topic, cardinality(bot_path) > 0 AS via_bot
            FROM conversations
@@ -262,8 +262,8 @@ pub async fn read_capped(ro: &PgPool, period: &Period, cap: usize) -> Result<Dat
     )
     .bind(period.start_micros())
     .bind(period.end_micros())
-    .bind(one_more(cap)?)
-    .fetch_all(ro);
+    .bind(one_more(cap)?);
+    let facts = async { query.fetch_all(&mut *plain(ro).await?).await };
     let counts = async { Ok::<_, ReportError>((opened_before(ro, period).await?, stock(ro, period).await?)) };
     let (rows, counts) = join(facts, counts).await;
     let (rows, (opened_before, stock)) = (rows?, counts?);

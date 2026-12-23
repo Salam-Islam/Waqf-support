@@ -1,0 +1,43 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("reports-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("reports-title") }}</h1>
+<p>{{ tr.msg("reports-intro") }}</p>
+</div>
+<nav class="segments" aria-label='{{ tr.msg("reports-period") }}'>
+{%- for n in domain::limits::REPORT_PERIODS %}
+<a href="/reports?weeks={{ n }}"{% if n == weeks %} class="ici" aria-current="true"{% endif %}>{{ tr.with("reports-weeks", *n) }}</a>
+{%- endfor %}
+</nav>
+</header>
+{%- if let Some(reason) = refused %}
+<div class="warnings"><p>{{ tr.msg(reason) }}</p></div>
+{%- endif %}
+{%- for v in views %}
+<section aria-labelledby="{{ v.name }}">
+<h2 id="{{ v.name }}">{{ v.title }}</h2>
+<div class="tableau{% if v.name != "agents" %} semaines{% endif %}" role="region" aria-labelledby="{{ v.name }}" tabindex="0">
+<table class="tags">
+<thead>
+<tr>{% for h in v.head %}<th scope="col">{% if loop.first && v.name != "agents" %}<span class="visually-hidden">{{ h }}</span>{% else %}{{ h }}{% endif %}</th>{% endfor %}</tr>
+</thead>
+<tbody>
+{%- for l in v.lines %}
+{%- if l.agent.is_some() && !loop.first %}
+</tbody>
+<tbody>
+{%- endif %}
+<tr>{% if let Some((agent, weeks)) = l.agent %}<th scope="rowgroup" rowspan="{{ weeks }}"><bdi>{{ agent }}</bdi></th>{% endif %}<th scope="row">{{ l.label }}</th>{% for c in l.cells %}<td>{% if c.hidden %}<span class="hint">{{ c.text }}</span>{% else %}{{ c.text }}{% endif %}</td>{% endfor %}</tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- if v.name == "weeks" %}
+<p class="hint">{{ moving }}</p>
+{%- endif %}
+<p class="hint"><a href="/reports/csv?table={{ v.name }}&amp;weeks={{ weeks }}">{{ tr.msg("reports-export") }}<span class="visually-hidden"> : {{ v.title }}</span></a></p>
+</section>
+{%- endfor %}
+{% endblock %}
