@@ -102,6 +102,12 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Une ligne : initiales (décor), nom, âge, objet, début du dernier message, puis en mots ce qui sort de l'ordinaire :
   « Priorité urgente » ou « haute », en retard, expéditeur non vérifié, « Mon brouillon ». Le statut n'y est pas répété : la
   vue le dit déjà (sauf dans Mentions, qui mélange les statuts).
+- Réponses types (P1-T22d) : la même navigation et la même liste repliable. La page d'une réponse n'est pas encore refaite.
+  - La liste se replie à côté d'une création ; seule, elle reste.
+  - Liste : « Toutes » et « À revoir », avec leur nombre ; « Nouvelle » pour en créer une. Une ligne dit l'état en mots (« Arabe à revoir »,
+    « 3 langues à jour »), puis officielle, archivée, publique ; « réservée aux agents », le cas courant, ne s'écrit que sur la page.
+  - Créer : `/responses/new`, dans la même page ; le réglage de la langue d'origine de l'équipe n'est que là, plié.
+  - Sous 48 rem : la liste ou la création, jamais les deux, avec un lien de retour.
 - Aucune demande choisie : une étoile à huit branches et une phrase. L'autre place du motif est le pied de la navigation,
   jamais sous un texte de la liste.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.

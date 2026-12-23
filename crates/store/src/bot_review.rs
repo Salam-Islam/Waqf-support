@@ -221,9 +221,9 @@ pub async fn publish(
     let (op, seen) = (ask.op, ask.seen.digest);
     for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
         match publish_once(conn, editor, ask.clone(), allowed, now).await {
-            // Chaîne d'audit allongée par une autre transaction depuis l'instantané : tout est rejoué.
+            // Chaîne d'audit, pointeur ou brouillon changés par une autre transaction depuis l'instantané : tout est rejoué.
             Err(BotStoreError::Busy) => {}
-            // Même opération envoyée deux fois en même temps : la seconde a attendu le verrou puis vu la ligne changée.
+            // Même opération envoyée deux fois en même temps : la seconde a attendu le verrou, puis trouvé la version écrite.
             // Si la première a créé la version, c'est un rejeu : on rend son numéro.
             Err(BotStoreError::Conflict) => {
                 return match (seen, replayed(conn, editor, op).await?) {
@@ -266,7 +266,7 @@ async fn publish_once(
     let op = ask.op.as_uuid().to_string();
     let mut tx = conn.begin().await?;
     // Un seul instantané pour toute la mise en ligne : changements en attente et bibliothèque lus dans le même état. Une
-    // ligne verrouillée ci-dessous et changée par une autre transaction depuis cet instantané rend `Conflict`.
+    // ligne verrouillée ci-dessous et changée par une autre transaction depuis cet instantané rend `Busy` : tout est rejoué.
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").execute(&mut *tx).await?;
     // Le pointeur sert de verrou : deux mises en ligne passent l'une après l'autre.
     sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut *tx).await?;
