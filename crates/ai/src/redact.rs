@@ -41,6 +41,15 @@ impl Redacted {
 
     /// Remet les valeurs d'origine dans un texte (le brouillon du modèle) ; un repère inconnu reste tel quel.
     pub fn restore(&self, text: &str) -> String {
+        self.replace_tags(text, |original| original)
+    }
+
+    /// Le texte masqué sans ses repères : ce qui peut servir à une recherche.
+    pub(crate) fn without_tags(&self) -> String {
+        self.replace_tags(&self.text, |_| " ")
+    }
+
+    fn replace_tags<'a>(&'a self, text: &str, with: impl Fn(&'a str) -> &'a str) -> String {
         let chars: Vec<char> = text.chars().collect();
         let mut out = String::with_capacity(text.len());
         let mut next = 0;
@@ -53,13 +62,23 @@ impl Redacted {
                 self.originals.get(&tag).map(|original| (end, original))
             });
             if let Some((end, original)) = found {
-                out.push_str(original);
+                out.push_str(with(original));
                 next = end;
             } else {
                 out.push(c);
             }
         }
         out
+    }
+
+    /// Début du texte masqué, d'au plus `max_bytes` octets, coupé après un mot entier (dans le mot s'il n'y en a qu'un).
+    /// Coupé après le masquage : un morceau d'adresse ou de numéro ne reste jamais.
+    pub(crate) fn head(mut self, max_bytes: usize) -> Self {
+        if self.text.len() > max_bytes {
+            let head = self.text.get(..self.text.floor_char_boundary(max_bytes)).unwrap_or_default();
+            self.text = head.rsplit_once(char::is_whitespace).map_or(head, |(words, _)| words).to_owned();
+        }
+        self
     }
 }
 
@@ -126,7 +145,25 @@ fn placeholder_end(chars: &[char], start: usize) -> Option<usize> {
 fn edge(c: char) -> bool {
     matches!(
         c,
-        '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | '«' | '»' | ',' | ';' | '.' | '!' | '?' | ':'
+        '(' | ')'
+            | '['
+            | ']'
+            | '{'
+            | '}'
+            | '<'
+            | '>'
+            | '"'
+            | '\''
+            | '«'
+            | '»'
+            | '‹'
+            | '›'
+            | ','
+            | ';'
+            | '.'
+            | '!'
+            | '?'
+            | ':'
     )
 }
 
@@ -222,11 +259,20 @@ fn digits_on_line(text: &[char], i: usize) -> usize {
     digits
 }
 
-/// Groupe d'un IBAN qui commence en `i` : il porte un chiffre, ou ce sont les quatre lettres de la banque, juste après
-/// le début (`GB82 WEST …`). Les mots qui suivent un IBAN ou un sigle (`TV55 ne marche pas`) n'en sont pas.
-fn iban_group(text: &[char], i: usize, bank: bool) -> bool {
-    let group: Vec<char> = text.iter().skip(i).copied().take_while(|c| c.is_alphanumeric()).collect();
-    group.iter().any(|c| c.is_numeric()) || (bank && group.len() == 4 && group.iter().all(char::is_ascii_alphabetic))
+/// Groupe d'un IBAN qui commence en `i` : il porte un chiffre ; ou ce sont les quatre lettres de la banque, juste après
+/// le début (`GB82 WEST …`), ou quatre lettres de même casse que le début, entre un groupe plein (`full` : quatre signes,
+/// dont un chiffre) et un groupe qui porte un chiffre (`… 2345 MTLC AST0 …`). Les mots qui suivent un IBAN ou un sigle
+/// (`TV55 ne marche pas`) n'en sont pas.
+fn iban_group(text: &[char], start: usize, i: usize, bank: bool, full: bool) -> bool {
+    let group = |i: usize| text.get(i..run_end(text, i, |j| sign(text, j).is_alphanumeric())).unwrap_or_default();
+    let numbered = |i: usize| group(i).iter().any(|c| c.is_numeric());
+    let upper = sign(text, start).is_ascii_uppercase();
+    let letters = group(i).len() == 4 && group(i).iter().all(char::is_ascii_alphabetic);
+    let inside = || {
+        full && group(i).iter().all(|c| c.is_ascii_uppercase() == upper)
+            && gap_end(text, i + 4).is_some_and(|(next, _)| numbered(next))
+    };
+    numbered(i) || (letters && (bank || inside()))
 }
 
 /// Numéro qui commence en `start` (chiffre, `+` suivi d'un chiffre, ou début d'IBAN `AA00`, majuscules ou minuscules) :
@@ -249,7 +295,7 @@ fn number_at(text: &[char], start: usize) -> Option<(usize, Kind)> {
         end = run_end(text, i, |j| body(at(j)));
         digits += (i..end).filter(|&j| at(j).is_numeric()).count();
         let Some((next, wrapped)) = gap_end(text, end).filter(|&(next, _)| body(at(next))) else { break };
-        if iban && !iban_group(text, next, bank) {
+        if iban && !iban_group(text, start, next, bank, end - i == 4 && (i..end).any(|j| at(j).is_numeric())) {
             break;
         }
         // Deux numéros sur deux lignes restent deux numéros ; un chiffre seul en début de ligne est une liste.
@@ -401,7 +447,7 @@ pub fn redact(input: &str, known: &[Known<'_>]) -> Result<Redacted, LlmError> {
         if let Some((s, e, kind)) = found {
             take(&mut spans, &mut taken, s, e, kind);
         }
-        let closed = matches!(slice.last(), Some('.' | ',' | ';' | '!' | ')' | '>' | '»' | '"'));
+        let closed = matches!(slice.last(), Some('.' | ',' | ';' | '!' | ')' | '>' | '›' | '»' | '"'));
         url_end = (matches!(found, Some((_, _, Kind::Url))) && !closed).then_some(end);
     }
     // 2. Données annoncées ou connues : nom, adresse, secret.
@@ -658,6 +704,13 @@ mod tests {
             ("IBAN gb82 west 1234 5698 7654 32 merci", "IBAN [NUM_1] merci"),
             ("gb82west12345698765432", "[NUM_1]"),
             // Un modèle d'écran suivi de mots n'est pas un IBAN : les mots restent lisibles.
+            ("MT84 MALT 0110 0001 2345 MTLC AST0 01S suite", "[NUM_1] suite"),
+            ("mt84 malt 0110 0001 2345 mtlc ast0 01s", "[NUM_1]"),
+            ("BE68 5390 0754 7034 avec 2 photos", "[NUM_1] avec 2 photos"),
+            ("GB82 WEST 1234 5698 7654 32 AVEC 2 PHOTOS", "[NUM_1] AVEC 2 PHOTOS"),
+            ("BE68 5390 0754 7034 MERCI 2", "[NUM_1] MERCI 2"),
+            ("BE68 5390 0754 7034 AVEC MERCI", "[NUM_1] AVEC MERCI"),
+            ("TV55 MARCHE 0612345678", "TV55 MARCHE [TEL_1]"),
             ("TV55 NE MARCHE PAS 0612345678", "TV55 NE MARCHE PAS [TEL_1]"),
             ("tv55 ne marche pas 0612345678", "tv55 ne marche pas [TEL_1]"),
             ("GB82 WEST ABCD 1234567", "GB82 WEST ABCD [TEL_1]"),
