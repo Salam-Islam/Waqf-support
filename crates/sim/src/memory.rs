@@ -102,7 +102,7 @@ struct Tables {
     inbound: Vec<(ConversationId, Timestamp, Inbound)>,
     emails: BTreeMap<EmailKey, ConversationId>,
     outbox: Vec<Outboxed>,
-    events: Vec<(ConversationId, Event)>,
+    events: Vec<(ConversationId, Event, Actor)>,
     replies: BTreeMap<MessageId, Reply>,
 }
 
@@ -356,7 +356,7 @@ impl Tables {
         }
         let row = row.after(id, decided.events(), change.now)?;
         self.fits(decided.events().len().saturating_add(added.len()))?;
-        self.events.extend(decided.events().iter().map(|e| (id, e.clone())));
+        self.events.extend(decided.events().iter().map(|e| (id, e.clone(), decided.actor())));
         self.outbox.extend(added);
         let version = row.conversation.version();
         self.conversations.insert(id, row);
@@ -381,7 +381,7 @@ impl Tables {
         let row = self.conversations.get(&id).ok_or(RepoError::NotFound)?;
         let row = row.after(id, &events, now)?;
         self.fits(events.len())?;
-        self.events.extend(events.into_iter().map(|e| (id, e)));
+        self.events.extend(events.into_iter().map(|e| (id, e, Actor::System)));
         self.conversations.insert(id, row);
         Ok(())
     }
@@ -522,7 +522,7 @@ impl MemoryRepo {
 
     /// Événements écrits pour la demande `id`, dans l'ordre.
     pub fn events_of(&self, id: ConversationId) -> Vec<Event> {
-        self.lock().events.iter().filter(|(c, _)| *c == id).map(|(_, e)| e.clone()).collect()
+        self.lock().events.iter().filter(|(c, ..)| *c == id).map(|(_, e, _)| e.clone()).collect()
     }
 
     /// Demandes et début de leur statut (`status_since`), par identifiant.
@@ -559,7 +559,7 @@ impl MemoryRepo {
     }
 
     pub fn event_count(&self, id: ConversationId) -> usize {
-        self.lock().events.iter().filter(|(c, _)| *c == id).count()
+        self.lock().events.iter().filter(|(c, ..)| *c == id).count()
     }
 }
 

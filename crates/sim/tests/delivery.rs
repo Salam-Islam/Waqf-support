@@ -188,6 +188,48 @@ async fn ac_p2_t1_memory_reply_sent_after_other_recovered_waits() -> TestResult 
     Ok(())
 }
 
+async fn act(repo: &MemoryRepo, secs: i64, command: Command) -> TestResult {
+    let decided = decide(&state(repo).await?, command, at(secs)?)?;
+    repo.commit(Change { decided: &decided, now: at(secs)?, outbox: &[], audit: None }).await?;
+    Ok(())
+}
+
+/// Un statut choisi par un agent après sa réponse reste quand elle part ; défait par le système, il ne compte plus.
+#[tokio::test]
+async fn ac_p2_t1_memory_reply_sent_keeps_status_chosen_since() -> TestResult {
+    let cap = || -> Result<_, Error> { Ok(can_assign(&active_principal(agent(1)?, Role::Agent)?)?) };
+    for woken in [false, true] {
+        let repo = repo()?;
+        reply(&repo, 1, 0).await?;
+        act(&repo, 1, Command::Snooze { cap: cap()?, until: at(5)? }).await?;
+        if woken {
+            act(&repo, 5, Command::WakeSnoozed).await?;
+        }
+        repo.finish(&claim(&repo, OutboxKind::SendEmail, 10)?, Ok(()), at(11)?)?;
+        let expected = if woken {
+            ConversationStatus::Pending { since: at(11)? }
+        } else {
+            ConversationStatus::Snoozed { until: at(5)? }
+        };
+        assert_eq!(status(&repo).await?, expected, "réveillée : {woken}");
+    }
+    Ok(())
+}
+
+/// Seule la dernière mise en file compte : un renvoi demandé après le choix du statut l'emporte.
+#[tokio::test]
+async fn ac_p2_t1_memory_reply_resent_after_status_waits() -> TestResult {
+    let repo = repo()?;
+    reply(&repo, 1, 0).await?;
+    repo.finish(&claim(&repo, OutboxKind::SendEmail, 10)?, Err(SendFailure::Unknown), at(11)?)?;
+    let cap = can_assign(&active_principal(agent(1)?, Role::Agent)?)?;
+    act(&repo, 12, Command::Snooze { cap, until: at(500)? }).await?;
+    repo.resend_reply(message(1)?, at(20)?)?;
+    repo.finish(&claim(&repo, OutboxKind::SendEmail, 20)?, Ok(()), at(21)?)?;
+    assert_eq!(status(&repo).await?, ConversationStatus::Pending { since: at(21)? });
+    Ok(())
+}
+
 /// Une réponse occupe une ligne comme le reste : demande, deux agents, message reçu, email, outbox, événement, réponse.
 #[tokio::test]
 async fn ac_p2_t1_memory_reply_counts_as_row() -> TestResult {

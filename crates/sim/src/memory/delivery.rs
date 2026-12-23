@@ -2,7 +2,7 @@
 //! (`store::reply`, `store::send`, `jobs::outbox`). Règles réécrites ici à partir d'EMAIL §4.4 et §4.5, sans appeler le
 //! vrai code : `tests/postgres.rs` compare les deux ligne à ligne sur un vrai PostgreSQL.
 
-use domain::conversation::Trigger;
+use domain::conversation::{Actor, Trigger};
 use domain::decide::{Decided, Event};
 use domain::ports::SendFailure;
 use domain::reply::CancelWindow;
@@ -82,6 +82,8 @@ pub struct Reply {
     pub state: ReplyState,
     /// Place de sa mise en file dans le journal : ce qui la suit est entré depuis.
     queued_event: usize,
+    /// Place de sa dernière mise en file, renvoi compris.
+    last_queued: usize,
     /// Fin du délai d'annulation.
     due: Timestamp,
 }
@@ -155,7 +157,7 @@ impl Tables {
     /// Quelque chose attend l'équipe depuis la mise en file de `reply` : un message du client, ou l'échec d'une autre
     /// réponse qui n'est toujours pas partie. `reply` est encore en file : son propre échec passé ne compte donc pas.
     fn needs_team_since(&self, reply: Reply) -> bool {
-        self.events.iter().skip(reply.queued_event.saturating_add(1)).any(|(id, event)| {
+        self.events.iter().skip(reply.queued_event.saturating_add(1)).any(|(id, event, _)| {
             *id == reply.conversation
                 && match event {
                     Event::MessageReceived => true,
@@ -167,6 +169,13 @@ impl Tables {
         })
     }
 
+    /// Un agent a choisi un statut après la dernière mise en file de `reply`, et rien ne l'a changé ensuite.
+    fn status_chosen_since(&self, reply: Reply) -> bool {
+        let mut since = self.events.iter().skip(reply.last_queued);
+        let last = since.rfind(|(id, e, _)| *id == reply.conversation && matches!(e, Event::StatusChanged { .. }));
+        last.is_some_and(|(_, _, by)| matches!(by, Actor::Agent(_)))
+    }
+
     /// La réponse `message`, en file, change d'état ; le fait s'écrit dans la demande.
     fn reply_ends(&mut self, message: MessageId, state: ReplyState, now: Timestamp) -> Result<(), RepoError> {
         let reply = *self.replies.get(&message).ok_or(RepoError::NotFound)?;
@@ -175,7 +184,7 @@ impl Tables {
         }
         let id = reply.conversation;
         match state {
-            ReplyState::Sent if self.needs_team_since(reply) => {
+            ReplyState::Sent if self.needs_team_since(reply) || self.status_chosen_since(reply) => {
                 self.system_events(id, vec![Event::PublicReplySent { message }], now)?;
             }
             ReplyState::Sent => self.fact(id, Event::PublicReplySent { message }, Trigger::PublicReplySent, now)?,
@@ -319,7 +328,8 @@ impl MemoryRepo {
             let committed = tables.write(&Change { decided, now, outbox: &[], audit: None }, expected)?;
             tables.outbox.push(item);
             let (conversation, author) = (decided.conversation(), *author);
-            let reply = Reply { conversation, author, state: ReplyState::Queued, queued_event, due };
+            let last_queued = tables.events.len();
+            let reply = Reply { conversation, author, state: ReplyState::Queued, queued_event, last_queued, due };
             tables.replies.insert(*message, reply);
             Ok(committed)
         })
@@ -340,7 +350,8 @@ impl MemoryRepo {
             let item = tables.outbox_row(&[], OutboxKind::SendEmail, Subject::Reply(message), &key, now)?;
             tables.fits(1)?;
             tables.outbox.push(item);
-            tables.replies.insert(message, Reply { state: ReplyState::Queued, ..reply });
+            let last_queued = tables.events.len();
+            tables.replies.insert(message, Reply { state: ReplyState::Queued, last_queued, ..reply });
             Ok(())
         })
     }
