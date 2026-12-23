@@ -277,7 +277,7 @@ async fn ac_p1_t8d_shortcut_help_present() -> R<()> {
     let (_, open) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
     assert_eq!(open.matches("data-shortcut=\"e\"").count(), 1);
     let button = open.split("data-shortcut=\"e\">").nth(1).and_then(|rest| rest.split("</button>").next());
-    assert_eq!(button, Some("Résoudre"));
+    assert!(button.is_some_and(|label| label.ends_with("Résoudre")), "{button:?}");
     let (_, closed) = get(&app, &format!("/c/WS-{resolved}"), &agent).await?;
     assert!(!closed.contains("data-shortcut"), "rien à résoudre sur une conversation résolue");
     let (_, read_only) = get(&app, &format!("/c/WS-{number}"), &viewer).await?;

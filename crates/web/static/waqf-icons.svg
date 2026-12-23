@@ -21,5 +21,11 @@
 <symbol id="more" viewBox="0 0 16 16"><path d="M3.5 8.5a.5.5 0 100-1 .5.5 0 000 1z M8 8.5a.5.5 0 100-1 .5.5 0 000 1z M12.5 8.5a.5.5 0 100-1 .5.5 0 000 1z"/></symbol>
 <symbol id="list" viewBox="0 0 16 16"><path d="M6 4h8M6 8h8M6 12h8 M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></symbol>
 <symbol id="link" viewBox="0 0 16 16"><path d="M6.8 9.2a2.6 2.6 0 003.7 0l2-2a2.6 2.6 0 00-3.7-3.7l-.7.7 M9.2 6.8a2.6 2.6 0 00-3.7 0l-2 2a2.6 2.6 0 003.7 3.7l.7-.7"/></symbol>
+<symbol id="pass" viewBox="0 0 16 16"><path d="M9.5 3.5L14 8l-4.500 4.500 M14 8H6.500a4 4 0 00-4 4"/></symbol>
+<symbol id="check" viewBox="0 0 16 16"><path d="M3 8.500l3.300 3.300L13 5"/></symbol>
+<symbol id="lock" viewBox="0 0 16 16"><path d="M3.500 7.500h9V14h-9z M5.500 7.500V5a2.500 2.500 0 015 0v2.500"/></symbol>
+<symbol id="clip" viewBox="0 0 16 16"><path d="M13.500 7.500l-5.300 5.300a3.200 3.200 0 01-4.500-4.500l5.800-5.800a2.100 2.100 0 013 3L6.800 11.200a1 1 0 01-1.400-1.400L10.500 4.700"/></symbol>
+<symbol id="book" viewBox="0 0 16 16"><path d="M2.500 3h4A1.500 1.500 0 018 4.500V14a2 2 0 00-1.500-1h-4z M13.500 3h-4A1.500 1.500 0 008 4.500V14a2 2 0 011.500-1h4z"/></symbol>
+<symbol id="panel" viewBox="0 0 16 16"><path d="M2 3h12v10H2z M10 3v10"/></symbol>
 <symbol id="khatim" viewBox="0 0 16 16"><path d="M3 3h10v10H3z M8 .93L15.07 8 8 15.07.93 8z"/></symbol>
 </svg>

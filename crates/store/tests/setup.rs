@@ -109,6 +109,8 @@ async fn ac_p0_t9b_app_refuses_superuser_or_owner() -> TestResult {
     setup::check_app_role(&mut conn).await?;
     let role = sqlx::query("SELECT current_user::text AS r").fetch_one(&mut *conn).await?;
     assert_eq!(role.get::<String, _>("r"), "app_rw");
+    set_role(&mut conn, "app_ro").await?;
+    setup::check_app_role(&mut conn).await?;
     Ok(())
 }
 
@@ -267,4 +269,67 @@ fn ac_p2_t22d_unknown_migration_in_the_middle_refused() {
     assert!(matches!(setup::ahead_of_binary(&[1, 2, 3, 5, 6, 9], &known), Ok(Some(9))));
     assert!(matches!(setup::ahead_of_binary(&[1, 2, 3, 4, 5], &known), Err(SetupError::UnknownMigration(4))));
     assert!(matches!(setup::ahead_of_binary(&[0, 1, 2, 3, 5, 6], &known), Err(SetupError::UnknownMigration(0))));
+}
+
+/// Audit du 22 déc. 2026 (B7) : un rôle membre d'un autre (`GRANT migrator TO app_rw` oublié après un dépannage), un rôle
+/// qui porte un attribut de trop, ou qui possède autre chose qu'une table (fonction, type, schéma), est refusé. Rôle
+/// d'essai créé dans une transaction annulée : les rôles sont communs à toutes les bases du serveur.
+#[tokio::test]
+async fn ac_p0_t9b_app_refuses_member_or_privileged_role() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    for (setup_sql, owner) in [
+        ("GRANT migrator TO ws_probe", false),
+        ("GRANT pg_write_all_data TO ws_probe", false),
+        ("ALTER ROLE ws_probe BYPASSRLS", false),
+        ("ALTER ROLE ws_probe CREATEROLE", false),
+        ("ALTER ROLE ws_probe CREATEDB", false),
+        ("ALTER ROLE ws_probe REPLICATION", false),
+        ("CREATE SCHEMA ws_probe_schema AUTHORIZATION ws_probe", true),
+        ("ALTER TYPE conv_status OWNER TO ws_probe", true),
+        ("ALTER FUNCTION session_usable(sessions, timestamptz) OWNER TO ws_probe", true),
+        ("ALTER TABLE tags OWNER TO ws_probe", true),
+    ] {
+        let mut tx = pool.begin().await?;
+        sqlx::raw_sql("CREATE ROLE ws_probe").execute(&mut *tx).await?;
+        sqlx::raw_sql("SET LOCAL ROLE ws_probe").execute(&mut *tx).await?;
+        setup::check_app_role(&mut tx).await?;
+        sqlx::raw_sql("RESET ROLE").execute(&mut *tx).await?;
+        sqlx::raw_sql(setup_sql).execute(&mut *tx).await?;
+        sqlx::raw_sql("SET LOCAL ROLE ws_probe").execute(&mut *tx).await?;
+        let checked = setup::check_app_role(&mut tx).await;
+        tx.rollback().await?;
+        let refused = if owner {
+            matches!(checked, Err(SetupError::AppIsOwner))
+        } else {
+            matches!(checked, Err(SetupError::AppIsPrivileged))
+        };
+        assert!(refused, "{setup_sql} : {checked:?}");
+    }
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (B1) : une migration plus ancienne que la dernière jouée est appliquée (une base en service ne
+/// reste jamais bloquée) mais nommée, pour qu'on vérifie qu'elle ne défait pas une plus récente. Une base neuve ou à
+/// jour, ou des migrations qui suivent la dernière, n'annoncent rien.
+#[sqlx::test(migrations = false)]
+async fn ac_p0_t9b_late_migration_applied_and_named(pool: PgPool) -> TestResult {
+    let mut conn = pool.acquire().await?;
+    give_database_to_migrator(&mut conn).await?;
+    setup::bootstrap(&mut conn).await?;
+    set_role(&mut conn, "migrator").await?;
+    let last = setup::MIGRATOR.iter().map(|m| m.version).max().unwrap_or_default();
+    assert_eq!(setup::migrate(&mut conn).await?, Vec::<i64>::new(), "base neuve");
+    assert_eq!(setup::migrate(&mut conn).await?, Vec::<i64>::new(), "base à jour");
+    // Comme si 0068 (un index) et la dernière n'avaient pas encore été livrées, puis comme si seule 0068 manquait.
+    let forget = "DELETE FROM _sqlx_migrations WHERE version = 68";
+    sqlx::raw_sql("DROP INDEX reply_files_message").execute(&mut *conn).await?;
+    sqlx::raw_sql(forget).execute(&mut *conn).await?;
+    assert!(last > 68);
+    assert_eq!(setup::migrate(&mut conn).await?, [68], "jouée après {last}, et nommée");
+    let played = applied(&mut conn).await?;
+    assert!(played.contains(&68), "appliquée malgré l'avertissement : {played:?}");
+    assert_eq!(setup::late(&[1, 2, 3], &[1, 2, 3, 5, 6]), Vec::<i64>::new(), "en attente, dans l'ordre");
+    assert_eq!(setup::late(&[], &[0, 1, 2]), Vec::<i64>::new(), "base vide : rien n'est en retard");
+    assert_eq!(setup::late(&[1, 3, 6], &[1, 2, 3, 5, 6, 7]), [2, 5]);
+    Ok(())
 }

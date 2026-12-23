@@ -21,6 +21,7 @@ async fn ac_p2_t19_pass_line_has_fixed_fields_only() {
         (Task::Deadlines, "echeances"),
         (Task::AttachmentPurge, "purge_pieces_jointes"),
         (Task::DraftPurge, "purge_brouillons"),
+        (Task::AccessPurge, "purge_acces"),
         (Task::ImageCopy, "copie_images"),
         (Task::Canary, "canari"),
         (Task::AuditAnchor, "empreinte_audit"),

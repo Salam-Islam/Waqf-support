@@ -96,7 +96,7 @@ async fn new_contact(pool: &PgPool, name: &str, address: &str, verified: bool) -
 async fn msg(pool: &PgPool, number: i64, kind: &str, body: &str, age_secs: i64, delivery: &str, warned: bool) -> R<()> {
     let id: String = sqlx::query_scalar(
         "INSERT INTO messages (conversation_id, kind, author_contact_id, author_agent_id, body_text, delivery, created_at)
-         SELECT c.id, $2::message_kind, CASE WHEN $2 = 'inbound' THEN c.contact_id END,
+         SELECT c.id, $2::message_kind, CASE WHEN $2::text = 'inbound' THEN c.contact_id END,
                 CASE WHEN $2 <> 'inbound' THEN (SELECT id FROM agents ORDER BY created_at LIMIT 1) END, $3, $4::message_delivery,
                 to_timestamp($5::float8)
          FROM conversations c WHERE c.number = $1 RETURNING id::text",
@@ -278,16 +278,11 @@ async fn ac_p1_t8d_details_panel() -> R<()> {
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &agent).await?;
     let (_, aside) = html.split_once("<details class=\"fiche\"").ok_or("panneau de détails absent")?;
     // Le statut est dans l'en-tête, plus dans le panneau (P1-T20 : chaque fait une fois).
-    for term in ["Assignée à", "Priorité"] {
-        assert!(
-            aside.contains(&format!(">{term}<")) || aside.contains(&format!(">{term}</label>")),
-            "{term} : {aside}"
-        );
-    }
+    assert!(aside.contains(">Priorité</label>"), "{aside}");
     assert!(aside.contains("<dl"), "liste de définitions : {aside}");
-    // Assignation et priorité : mêmes routes, envoyées seulement à l'envoi du formulaire (bouton « Enregistrer » à la
+    // Priorité et langue : envoyées seulement à l'envoi du formulaire (bouton « Enregistrer » à la
     // suite de la liste) : aucun envoi au changement de valeur (WCAG 3.2.2).
-    for route in ["assign", "priority"] {
+    for route in ["priority", "language"] {
         let form =
             aside.split(&format!("hx-post=\"/c/WS-{free}/{route}\"")).nth(1).ok_or(format!("formulaire {route}"))?;
         let form = form.split("</form>").next().ok_or("fin")?;
@@ -302,10 +297,9 @@ async fn ac_p1_t8d_details_panel() -> R<()> {
         assert!(after_select.contains("<button") && after_select.contains(">Enregistrer</button>"), "{route} : {form}");
     }
     assert!(!html.contains("hx-trigger=\"change") && !html.contains("delay:"), "aucun envoi au changement");
-    assert!(aside.contains("role=\"status\""), "zone d'annonce du résultat");
     // « Me l'assigner » : sans assigné, avec sa propre identité ; absent si quelqu'un est assigné.
-    assert!(aside.contains("Me l&#39;assigner") || aside.contains("Me l'assigner"), "{aside}");
-    let own = aside.split("Me l").next().ok_or("bouton")?;
+    let header = between(&html, "<header class=\"conv-header\">", "</header>")?;
+    let own = header.split("Me l").next().ok_or("bouton")?;
     assert!(
         own.rsplit("<form").next().is_some_and(|f| f.contains(&format!("value=\"{me}\"")) && f.contains("/assign")),
         "{own}"
@@ -317,24 +311,22 @@ async fn ac_p1_t8d_details_panel() -> R<()> {
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &agent).await?;
     assert!(!html.contains("Adresse vérifiée") && !html.contains("adresse inconnue"));
     assert!(html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>"));
-    // Actions : « Reporter » (menu de délais sous un bouton-icône nommé ; 1 jour porte le raccourci z, P1-T20b) et
-    // « Résoudre » (pastille sombre, raccourci e) en en-tête ; le reste dans « Autres actions ».
-    let snooze =
-        r#"<summary class="icon-button" aria-label="Reporter" aria-keyshortcuts="z" title="Reporter (Z : 1 jour)">"#;
-    let one_day = r#"<button id="status-snooze" data-shortcut="z" class="button-link">1 jour</button>"#;
-    assert!(html.contains(snooze) && html.contains(one_day), "{html}");
-    assert!(html.contains("data-shortcut=\"e\">Résoudre</button>"), "{html}");
+    // P1-T22b : tous les gestes sur la demande sont dans l'en-tête, nommés en toutes lettres ; 1 jour porte le raccourci z,
+    // « Résoudre » le raccourci e ; le panneau de droite n'en a aucun.
     let page = without_palette(&html);
-    let (head, side) = page.split_once("<details class=\"fiche\"").ok_or("détails")?;
-    assert!(head.contains("Reporter") && head.contains("Résoudre") && !head.contains("Classer en spam"), "en-tête");
-    assert!(side.contains("Autres actions") && side.contains("Classer en spam"), "{side}");
-    assert!(head.matches("/status\"").count() == 6, "Résoudre et les cinq délais de Reporter en en-tête");
+    let (head, side) = page.split_once("<details class=\"fiche\"").ok_or("panneau")?;
+    for gesture in ["Passer à", "Mettre en pause", "Autres actions", "Classer en spam", "Résoudre"] {
+        assert!(head.contains(gesture) && !side.contains(gesture), "{gesture} : {page}");
+    }
+    let one_day = r#"<button id="status-snooze" data-shortcut="z">1 jour</button>"#;
+    assert!(head.contains(one_day) && head.contains("data-shortcut=\"e\""), "{head}");
+    assert_eq!(head.matches("/status\"").count(), 7, "Résoudre, spam et les cinq délais de pause");
     let (_, html) = get(&app, &format!("/c/WS-{done}?view=open"), &agent).await?;
     assert!(html.contains(">Rouvrir</button>") && !html.contains("Autres actions"), "{html}");
     // Un viewer : rien à modifier.
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &viewer).await?;
     // Le menu du profil (langue, déconnexion : P1-T20d) concerne l'agent, pas la conversation : hors du contrôle.
-    let html = match html.split_once("<details class=\"profile-menu\">") {
+    let html = match html.split_once("<details class=\"profile-menu\" data-menu>") {
         Some((before, rest)) => {
             let (menu, after) = rest.split_once("</details>").ok_or("fin du menu du profil")?;
             let posts = menu.matches("hx-post=").count();
@@ -354,7 +346,7 @@ async fn ac_p1_t8d_details_panel() -> R<()> {
     for forbidden in ["hx-post", "Me l&#39;assigner", "Autres actions", "<select"] {
         assert!(!html.contains(forbidden), "{forbidden} : {html}");
     }
-    assert!(html.contains("Assignée à") && html.contains("nadia@example.net"), "le viewer lit les détails");
+    assert!(html.contains(">Priorité<") && html.contains("nadia@example.net"), "le viewer lit les détails");
     Ok(())
 }
 
@@ -423,7 +415,7 @@ async fn ac_p1_t8d_no_fake_controls() -> R<()> {
         "{html}"
     );
     assert!(html.contains("placeholder=\"Votre réponse…\""), "{html}");
-    assert!(html.contains("<button class=\"btn\">Envoyer à <bdi>"), "{html}");
+    assert!(html.contains("<button class=\"btn\">Envoyer</button>"), "{html}");
     Ok(())
 }
 
@@ -503,11 +495,12 @@ async fn ac_p1_t19_header_and_grouped_messages() -> R<()> {
     let [day_before, first, second, reply, flagged, after] = all.as_slice() else {
         return Err(format!("six messages attendus : {}", all.len()).into());
     };
-    // Plus de carreau d'initiale depuis P1-T21c : le nom seul.
-    for a in [day_before, first, flagged] {
+    // Initiales de l'auteur (P1-T22b), décoratives, au premier message d'une suite ; le nom reste écrit.
+    for a in [day_before, first, flagged, after] {
         assert!(a.starts_with("class=\"message message-inbound\">"), "{a}");
-        assert!(!a.contains("avatar") && a.contains("<bdi>imam Youssef</bdi>"), "{a}");
+        assert!(a.contains("aria-hidden=\"true\">IY</span>") && a.contains("<bdi>imam Youssef</bdi>"), "{a}");
     }
+    assert!(!second.contains(">IY<"), "{second}");
     // L'en-tête précède la bulle ; un message reçu dit son canal.
     let (head, _) = first.split_once("<div class=\"bubble\">").ok_or("bulle")?;
     assert!(
@@ -518,10 +511,7 @@ async fn ac_p1_t19_header_and_grouped_messages() -> R<()> {
     assert!(second.starts_with("class=\"message message-inbound message-grouped\">"), "{second}");
     assert!(second.contains("<bdi>imam Youssef</bdi>"), "le nom reste écrit, le style le masque : {second}");
     assert!(second.contains("<time dir=\"ltr\" datetime=\"20"), "l'heure reste : {second}");
-    // Après un message venu d'une autre adresse (le message signalé), l'auteur est de nouveau montré.
-    assert!(after.starts_with("class=\"message message-inbound dernier\">"), "{after}");
     assert!(reply.starts_with("class=\"message message-outbound\">"), "{reply}");
-    assert!(!reply.contains("avatar"), "{reply}");
     assert!(!reply.contains("#mail"), "{reply}");
     Ok(())
 }
@@ -844,9 +834,9 @@ async fn ac_p1_t20_conversation_shows_each_fact_once() -> R<()> {
     let (_, html) = get(&app, &format!("/c/WS-{paused}"), &agent).await?;
     let (_, aside) = html.split_once("<details class=\"fiche\"").ok_or("panneau de détails absent")?;
     assert!(!aside.contains(">Statut<") && !aside.contains("En pause"), "{aside}");
-    // P1-T21c : la reprise se lit sur la ligne d'état de notre moitié, plus dans les détails.
+    // P1-T21c : la reprise se lit sur la ligne d'état de l'en-tête, plus dans les détails.
     assert!(!aside.contains("snoozed-until"), "{aside}");
-    assert!(html.contains("<p class=\"statut\">En pause · reprise <span class=\"snoozed-until\">"), "{html}");
+    assert!(html.contains("<span class=\"statut\">En pause · reprise <span class=\"snoozed-until\">"), "{html}");
     let form = html.split(&format!("hx-post=\"/c/WS-{paused}/reply\"")).nth(1).ok_or("formulaire")?;
     let form = form.split("</form>").next().ok_or("fin du formulaire")?;
     let recipient = form.split("<p class=\"reply-recipient\"").nth(1).ok_or("ligne du destinataire")?;
@@ -898,20 +888,16 @@ async fn ac_p1_t20_conversation_screen_stays_compact() -> R<()> {
     let (summary, list) = banner.split_once("</summary>").ok_or("résumé")?;
     assert!(summary.contains("<span class=\"count\">1</span>") && summary.contains("Doublon possible"), "{summary}");
     assert!(list.contains(&format!("href=\"/c/WS-{twin}?view=open\"")), "{list}");
-    // En-tête : le nom, puis numéro et alerte sur la même ligne ; le sujet sur la suivante (le statut est dans notre
-    // moitié depuis P1-T21c).
-    let (_, header) = html.split_once("<header class=\"conv-header\">").ok_or("en-tête")?;
-    let (header, _) = header.split_once("</header>").ok_or("fin de l'en-tête")?;
+    // En-tête (P1-T22b) : l'objet en titre, puis le nom et l'alerte ; le numéro est au classement.
+    let header = between(&html, "<header class=\"conv-header\">", "</header>")?;
     let (title, rest) = header.split_once("</h1>").ok_or("titre")?;
-    assert!(title.contains("<bdi>Nadia</bdi>"), "{title}");
-    let (line, subject) = rest.split_once("<p class=\"conv-sub\">").ok_or("ligne du sujet")?;
-    assert!(line.contains(&format!(">WS-{current}<")) && line.contains("badge-alerte"), "{line}");
-    let (subject, _) = subject.split_once("</p>").ok_or("fin du sujet")?;
-    assert_eq!(subject, "<bdi>Horaires faux depuis lundi</bdi>", "{subject}");
+    assert!(title.ends_with("<h1><bdi>Horaires faux depuis lundi</bdi>"), "{title}");
+    assert!(rest.contains(">Nadia</bdi>") && rest.contains("id=\"address-alert\""), "{rest}");
     // Une seule mise en garde sur l'adresse, à côté du nom (P1-T21c).
     assert_eq!(without_palette(&html).matches("adresse inconnue").count(), 1, "{html}");
     let (_, aside) = html.split_once("<details class=\"fiche\"").ok_or("panneau")?;
     assert!(!aside.contains("inconnue") && aside.contains("nadia@example.net"), "{aside}");
+    assert!(aside.contains(&format!(">WS-{current}<")), "{aside}");
     assert!(html.contains("<p id=\"cancel-expired\" class=\"visually-hidden\" role=\"status\"></p>"), "{html}");
     // Sans champ de réponse, la mise en garde reste à côté du nom.
     let (_, html) = get(&app, &format!("/c/WS-{current}"), &viewer).await?;
@@ -968,46 +954,14 @@ fn between<'a>(html: &'a str, start: &str, end: &str) -> R<&'a str> {
     Ok(rest.split_once(end).ok_or_else(|| format!("{end} absent après {start}"))?.0)
 }
 
-/// P1-T21c (CIBLE §2 et §6) : la moitié du contact porte son nom, l'objet et le fil ; l'exception sur l'adresse est dite
-/// en mots, une seule fois, et seulement si l'adresse n'est pas vérifiée ; le dernier message du contact, s'il est court
-/// et le dernier du fil, est marqué pour la voix du contact en grand.
+/// P1-T22b (DIRECTION §2) : un seul flux. L'en-tête, puis la conversation, puis un seul champ à deux onglets, dans la même
+/// colonne ; le panneau vient après. L'état se lit une fois, et un seul bouton est plein : « Envoyer ».
 #[tokio::test]
-async fn ac_p1_t21_contact_half_names_exception_in_words() -> R<()> {
-    let (pool, _db) = testkit::db::fresh().await?;
-    let app = app(&pool)?;
-    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
-    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
-    let number = conv(&pool, &nadia, "Changement de responsable", "open", 60).await?;
-    msg(&pool, number, "inbound", "Bonjour, avez-vous pu faire le changement ?", 60, "none", false).await?;
-    let (_, html) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
-    let html = without_palette(&html);
-    let lettre = between(&html, "<section class=\"lettre\"", "</section>")?;
-    let header = between(lettre, "<header class=\"conv-header\">", "</header>")?;
-    assert!(header.contains("<h1><bdi>Nadia</bdi></h1>"), "{header}");
-    assert!(header.contains("<span class=\"badge-alerte\" id=\"address-alert\">adresse inconnue</span>"), "{header}");
-    assert!(header.contains("<bdi>Changement de responsable</bdi>"), "{header}");
-    assert_eq!(html.matches("adresse inconnue").count(), 1, "une seule mise en garde : {html}");
-    assert!(!html.contains("pas vérifiée") && !html.contains("non vérifiée"), "{html}");
-    let last = between(lettre, "<article class=\"message message-inbound dernier\"", "</article>")?;
-    assert!(last.contains("avez-vous pu faire le changement"), "{last}");
-    // Adresse vérifiée : aucune exception ; un message suivi de notre réponse n'est plus « dernier ».
-    let karim = new_contact(&pool, "Karim", "karim@example.net", true).await?;
-    let other = conv(&pool, &karim, "Écran", "open", 60).await?;
-    msg(&pool, other, "inbound", "Salam", 60, "none", false).await?;
-    msg(&pool, other, "public_reply", "Wa alaykum salam", 30, "sent", false).await?;
-    let (_, html) = get(&app, &format!("/c/WS-{other}"), &agent).await?;
-    assert!(!without_palette(&html).contains("adresse inconnue") && !html.contains(" dernier\""), "{html}");
-    Ok(())
-}
-
-/// P1-T21c (CIBLE §7) : notre moitié dit l'état de la demande sur une ligne, garde les détails derrière « + Détails »,
-/// et n'a qu'un bouton plein, « Envoyer à <nom> » ; plus de bouton plein sombre ni de colonne de détails.
-#[tokio::test]
-async fn ac_p1_t21_us_half_one_filled_button_details_behind_plus() -> R<()> {
+async fn ac_p1_t22_request_reads_as_one_flow() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (me, agent) = signed_in(&pool, "a@example.org", "agent").await?;
-    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
+    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
     let number = conv(&pool, &nadia, "Horaires", "open", 60).await?;
     msg(&pool, number, "inbound", "Salam", 60, "none", false).await?;
     sqlx::query("UPDATE conversations SET priority = 'urgent', assignee_id = $2::uuid WHERE number = $1")
@@ -1017,23 +971,108 @@ async fn ac_p1_t21_us_half_one_filled_button_details_behind_plus() -> R<()> {
         .await?;
     let (_, html) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
     let html = without_palette(&html);
-    assert!(!html.contains("<aside") && !html.contains("button-dark") && !html.contains("button-accent"), "{html}");
-    let (before, nous) = html.split_once("<section class=\"nous\"").ok_or("moitié « nous » absente")?;
-    assert!(before.contains("<section class=\"lettre\""), "le contact vient avant nous");
-    let statut = between(nous, "<p class=\"statut\">", "</p>")?;
+    let at = |needle: &str| html.find(needle).ok_or_else(|| format!("{needle} absent : {html}"));
+    let order = ["<h1>", "id=\"triage-status\"", "id=\"fil\"", "id=\"msg-", "role=\"tablist\"", "id=\"reply-body\""];
+    let order: Vec<usize> = order.iter().map(|needle| at(needle)).collect::<Result<_, _>>()?;
+    assert!(order.is_sorted(), "en-tête, conversation, champ : {order:?}");
+    assert!(order.iter().all(|&place| at("id=\"fiche\"").is_ok_and(|panel| place < panel)), "le panneau vient après");
+    let statut = between(&html, "<span class=\"statut\">", "</p>")?;
     assert!(statut.contains("Ouverte") && statut.contains("urgente") && statut.contains("à moi"), "{statut}");
-    let fiche = between(nous, "<details class=\"fiche\" id=\"fiche\">", "</details>\n<form id=\"presence\"")?;
-    assert!(fiche.contains("<summary>") && fiche.contains("Détails"), "{fiche}");
-    for id in ["triage-assignee", "triage-priority", "triage-language", "status-spam"] {
-        assert!(fiche.contains(&format!("id=\"{id}\"")), "{id} dans les détails : {fiche}");
+    // Deux onglets nommés, chacun relié à son panneau ; « Répondre » d'office, la note cachée tant qu'on ne l'ouvre pas.
+    for (tab, panel, chosen) in
+        [("onglet-reponse", "panneau-reponse", "true"), ("onglet-note", "panneau-note", "false")]
+    {
+        let button = between(&html, &format!("id=\"{tab}\""), ">")?;
+        assert!(button.contains(&format!("aria-controls=\"{panel}\" aria-selected=\"{chosen}\"")), "{button}");
+        let opened = between(&html, &format!("<div id=\"{panel}\""), ">")?;
+        assert!(opened.contains(&format!("role=\"tabpanel\" aria-labelledby=\"{tab}\"")), "{opened}");
+        assert_eq!(opened.ends_with(" hidden"), tab == "onglet-note", "{opened}");
     }
-    assert!(fiche.contains("nadia@example.net"), "l'adresse reste dans les détails : {fiche}");
-    // Un refus (version périmée…) des boutons d'état ou de la fiche s'écrit hors du panneau replié, où il reste visible.
-    assert!(!fiche.contains(r#"id="triage-status""#), "{fiche}");
-    let ligne = between(nous, "<div class=\"statut-ligne\">", "<details class=\"fiche\"")?;
-    assert!(ligne.contains("<p id=\"triage-status\" role=\"status\" data-saved=\"Enregistré.\"></p>"), "{ligne}");
     assert_eq!(html.matches("class=\"btn\"").count(), 1, "un seul bouton plein : {html}");
-    let send = between(nous, "<button class=\"btn\">", "</button>")?;
-    assert_eq!(send, "Envoyer à <bdi>Nadia</bdi>", "{send}");
+    assert_eq!(between(&html, "<button class=\"btn\">", "</button>")?, "Envoyer");
+    // L'exception sur l'adresse : en mots, une fois, à côté du nom ; rien quand l'adresse est vérifiée.
+    let header = between(&html, "<header class=\"conv-header\">", "</header>")?;
+    assert!(header.contains("id=\"address-alert\">adresse inconnue<"), "{header}");
+    assert_eq!(html.matches("adresse inconnue").count(), 1, "{html}");
+    let karim = new_contact(&pool, "Karim", "karim@example.net", true).await?;
+    let other = conv(&pool, &karim, "Écran", "open", 60).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{other}"), &agent).await?;
+    assert!(!without_palette(&html).contains("adresse inconnue"), "{html}");
+    Ok(())
+}
+
+/// P1-T22b (F-INBOX-9) : « Résoudre » est le dernier geste de la ligne, en pause aussi ; l'aide des touches ne le cite que
+/// s'il est offert. Les initiales : deux lettres en alphabet latin (jusqu'à U+024F), une seule au-delà.
+#[tokio::test]
+async fn ac_p1_t22_resolve_comes_last() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    for (at, (name, initials, status, last)) in [
+        ("Ɏara Benali", "ɎB", "open", "status-resolve"),
+        ("ɐlma Karim", "Ɐ", "snoozed", "status-resolve"),
+        ("Nadia", "N", "resolved", "status-reopen"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let contact = new_contact(&pool, name, &format!("c{at}@example.net"), true).await?;
+        let number = conv(&pool, &contact, "Horaires", "open", 60).await?;
+        msg(&pool, number, "inbound", "Salam", 60, "none", false).await?;
+        let change = "UPDATE conversations SET status = $2::text::conv_status,
+                      snoozed_until = CASE WHEN $2::text = 'snoozed' THEN now() + interval '1 day' END,
+                      status_by_kind = CASE WHEN $2::text = 'resolved' THEN 'system' END WHERE number = $1";
+        sqlx::query(change).bind(number).bind(status).execute(&pool).await?;
+        let (_, html) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
+        let gestures = between(&html, "<div class=\"conv-actions\">", "</header>")?;
+        let button = gestures.rsplit_once("<button id=\"").ok_or("aucun geste")?.1;
+        assert!(button.starts_with(&format!("{last}\"")), "{status} : {button}");
+        assert_eq!(gestures.contains("id=\"status-unsnooze\""), status == "snoozed", "{gestures}");
+        assert_eq!(html.contains("Résoudre la conversation"), status != "resolved", "{status}");
+        assert!(html.contains(&format!("<span class=\"avatar\" aria-hidden=\"true\">{initials}</span>")), "{name}");
+    }
+    Ok(())
+}
+
+/// P1-T22b : « Passer à » nomme chaque collègue qui peut recevoir la demande, jamais la personne qui l'a déjà. Une demande
+/// libre se prend d'un clic (« Me l'assigner »), sans se nommer aussi dans le menu.
+#[tokio::test]
+async fn ac_p1_t22_pass_to_names_colleagues() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (me, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let other: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('b@example.org', 'Bilal', 'agent') RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
+    let number = conv(&pool, &nadia, "Horaires", "open", 60).await?;
+    let menu = |html: &str| -> R<String> {
+        let (_, rest) = html.split_once("id=\"triage-assignee\"").ok_or("« Passer à » absent")?;
+        Ok(rest.split_once("</details>").ok_or("fin du menu")?.0.to_owned())
+    };
+    let offers = |menu: &str, id: &str| menu.contains(&format!("name=\"value\" value=\"{id}\""));
+    let (_, html) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
+    let free = menu(&html)?;
+    assert!(!offers(&free, "none"), "déjà libre : {free}");
+    assert!(offers(&free, &other) && free.contains("<bdi>Bilal</bdi>") && !offers(&free, &me.to_string()), "{free}");
+    assert!(html.contains("id=\"assign-me\""), "{html}");
+    let assign = "UPDATE conversations SET assignee_id = $2::uuid WHERE number = $1";
+    sqlx::query(assign).bind(number).bind(&other).execute(&pool).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
+    let taken = menu(&html)?;
+    assert!(offers(&taken, &me.to_string()) && !offers(&taken, &other), "{taken}");
+    assert!(!html.contains("id=\"assign-me\""), "{html}");
+    // Personne d'autre dans l'équipe : le menu le dit au lieu de s'ouvrir vide.
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id <> $1::uuid")
+        .bind(me.to_string())
+        .execute(&pool)
+        .await?;
+    sqlx::query(assign).bind(number).bind(me.to_string()).execute(&pool).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
+    let alone = menu(&html)?;
+    assert!(alone.contains("Aucun autre collègue") && !offers(&alone, &other), "{alone}");
+    assert!(offers(&alone, "none"), "toujours possible de la remettre à l'équipe : {alone}");
     Ok(())
 }

@@ -157,6 +157,8 @@ CREATE TABLE sessions (
 -- Règle d'usage écrite une seule fois : fonction session_usable(session, instant), STABLE, search_path figé, EXECUTE pour
 -- app_rw seul (migration 0007) : ni révoquée, ni expirée, moins de 12 h d'inactivité. app_rw ne met à jour que
 -- last_seen_at, revoked_at, reauth_at (0010) et reauth_token_hash (0011). Index des sessions ouvertes par agent. Déclencheur : désactiver un agent révoque ses sessions.
+-- Conservation (`ACCESS_TRACE_KEEP`, tâche `purge_acces`) : une session expirée ou révoquée est supprimée 30 jours après sa fin, sauf la
+-- dernière vue de chaque compte (dernière activité, page « Qui peut quoi ») ; une invitation, utilisée ou non, 30 jours après son expiration.
 -- Une session 'recovery' (code de récupération, 15 min) ne sert qu'à ajouter une passkey : `authn` la refuse ailleurs.
 
 -- État : Existe (migration 0001) mais AUCUN code ne la lit ni ne l'écrit (seuls des tests l'utilisent).

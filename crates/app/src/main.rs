@@ -262,7 +262,12 @@ async fn migrate(config: &Config, bootstrap_role: Option<&str>) -> Result<()> {
     let mut conn = PgConnection::connect_with(&options).await.context("connexion à la base impossible")?;
     match bootstrap_role {
         Some(_) => store::setup::bootstrap(&mut conn).await?,
-        None => store::setup::migrate(&mut conn).await?,
+        None => {
+            let late = store::setup::migrate(&mut conn).await?;
+            if !late.is_empty() {
+                tracing::warn!(migrations = ?late, "migrations jouées après de plus récentes : vérifier qu'elles ne les défont pas");
+            }
+        }
     }
     tracing::info!(amorcage = bootstrap_role.is_some(), "migrations jouées");
     Ok(())
@@ -288,7 +293,9 @@ async fn check_role_at_startup(options: PgConnectOptions) -> Result<()> {
         return Ok(());
     };
     match store::setup::check_app_role(&mut conn).await {
-        Err(e @ (SetupError::AppIsSuperuser | SetupError::AppIsOwner)) => Err(e).context("démarrage refusé"),
+        Err(e @ (SetupError::AppIsSuperuser | SetupError::AppIsOwner | SetupError::AppIsPrivileged)) => {
+            Err(e).context("démarrage refusé")
+        }
         Err(e) => {
             tracing::warn!(%e, "rôle non vérifié au démarrage");
             Ok(())
@@ -549,14 +556,16 @@ async fn wake_snoozed(
     delays: domain::sla::AutoDelays,
     mut pause: StopPause,
 ) -> Exit {
-    // Purge des brouillons oubliés (P1-T12f) et auto-résolution, auto-clôture (P2-T4), même tâche (elle tourne
+    // Purge des brouillons oubliés (P1-T12f), des traces d'accès (audit du 22 déc. 2026) et auto-résolution, auto-clôture (P2-T4), même tâche (elle tourne
     // toujours) : chacune son propre battement.
     let mut drafts_pause = pause.named("purge_brouillons");
+    let mut access_pause = pause.named("purge_acces");
     let mut aging_pause = pause.named("echeances");
     let repo = store::conversation::PgRepo::new(pool.clone());
     tokio::join!(
         jobs::timers::run(&repo, &web::SystemClock, &mut pause),
         jobs::drafts::run(&pool, &web::SystemClock, &mut drafts_pause),
+        jobs::access_purge::run(&pool, &web::SystemClock, &mut access_pause),
         jobs::timers::run_auto_status(&repo, &web::SystemClock, close, delays, &mut aging_pause),
     );
     Exit::Stopped
