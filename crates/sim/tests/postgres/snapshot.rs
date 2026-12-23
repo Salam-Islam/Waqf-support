@@ -1,13 +1,13 @@
 //! L'état complet que le modèle et PostgreSQL doivent partager, lu d'un côté dans `MemoryRepo`, de l'autre par des
 //! requêtes directes (jamais par le code testé, sauf la relecture d'une demande, `PgRepo::load`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use domain::conversation::Actor;
 use domain::decide::{Conversation, Event};
 use domain::{ConversationId, Timestamp};
 use serde_json::Value;
-use sim::memory::{DeadReason, Delivery, MemoryRepo, ReplyState};
+use sim::memory::{DeadReason, Delivery, MemoryRepo, ReplyState, Subject};
 use sqlx::PgPool;
 use store::conversation::{OutboxKind, PgRepo, event_record};
 
@@ -40,6 +40,9 @@ pub struct Snapshot {
     pub replies: BTreeMap<String, (ConversationId, String)>,
     /// Genre et livraison de chaque ligne, par clé.
     pub outbox: BTreeMap<String, (String, Delivery)>,
+    /// Réponses dont la copie attend d'être déposée dans « Envoyés » (P1-T9b3) : celles dont l'envoi est inscrit, aucune
+    /// autre. Le dépôt n'est pas simulé : ces lignes ne bougent plus.
+    pub copies: BTreeSet<String>,
 }
 
 impl Snapshot {
@@ -71,6 +74,10 @@ impl Snapshot {
             .or_else(|| maps("messages reçus", &self.inbound, &real.inbound))
             .or_else(|| maps("réponse", &self.replies, &real.replies))
             .or_else(|| maps("outbox", &self.outbox, &real.outbox))
+            .or_else(|| {
+                let id = self.copies.symmetric_difference(&real.copies).next()?;
+                Some(format!("copie de {id} : modèle {}, réel {}", self.copies.contains(id), real.copies.contains(id)))
+            })
     }
 }
 
@@ -116,6 +123,14 @@ pub fn model(repo: &MemoryRepo, registry: &[Registered]) -> Snapshot {
             .replies()
             .into_iter()
             .map(|(id, r)| (id.to_string(), (r.conversation, state(r.state).to_owned())))
+            .collect(),
+        copies: repo
+            .outbox()
+            .into_iter()
+            .filter_map(|o| match (o.subject, o.delivery) {
+                (Subject::Reply(message), Delivery::Sent) => Some(message.to_string()),
+                _ => None,
+            })
             .collect(),
         outbox: repo.outbox().into_iter().map(|o| (o.key, (kind_name(o.kind).to_owned(), o.delivery))).collect(),
     }
@@ -201,7 +216,7 @@ pub async fn real(admin: &PgPool, known: &mut Known) -> Result<Snapshot, Error> 
     let rows: Vec<OutboxRow> = sqlx::query_as(
         "SELECT idempotency_key, kind::text, attempts, (extract(epoch FROM next_attempt_at) * 1000000)::bigint,
                 (extract(epoch FROM lease_until) * 1000000)::bigint, sent_at IS NOT NULL, cancelled_at IS NOT NULL,
-                dead_at IS NOT NULL, send_error FROM outbox",
+                dead_at IS NOT NULL, send_error FROM outbox WHERE kind <> 'sent_copy'",
     )
     .fetch_all(admin)
     .await?;
@@ -227,7 +242,14 @@ pub async fn real(admin: &PgPool, known: &mut Known) -> Result<Snapshot, Error> 
         };
         outbox.insert(key, (kind, delivery));
     }
+    let copies: Vec<(String,)> = sqlx::query_as(
+        "SELECT message_id::text FROM outbox WHERE kind = 'sent_copy' AND idempotency_key = 'sent_copy:' || message_id
+           AND attempts = 0 AND sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL AND lease_until IS NULL",
+    )
+    .fetch_all(admin)
+    .await?;
+    let copies = copies.into_iter().map(|(id,)| id).collect();
     let inbound = inbound.collect::<Result<_, Error>>()?;
     let replies = replies.collect::<Result<_, Error>>()?;
-    Ok(Snapshot { registry, conversations, events, inbound, replies, outbox })
+    Ok(Snapshot { registry, conversations, events, inbound, replies, outbox, copies })
 }

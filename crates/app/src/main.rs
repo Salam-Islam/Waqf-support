@@ -23,6 +23,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use domain::mailbox::SendMode;
+use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::{ContactId, ConversationPrefix, EmailAddress, Locale, Timestamp, limits};
 use jobs::heartbeat::{Beat, Heartbeats};
 use jobs::pass_log::Task;
@@ -104,6 +105,20 @@ struct Config {
     /// priorité absente garde 24 h pour la première réponse et 72 h pour la résolution.
     #[serde(default)]
     sla: SlaConfig,
+    /// Durées de conservation (P2-T8b4). Absente : rien n'est jamais supprimé (OPERATIONS : essai, allumage, arrêt).
+    #[serde(default)]
+    retention: Option<RetentionConfig>,
+}
+
+/// La table `[retention]` : `mode` obligatoire (`count` : compter sans supprimer, `delete`), et au moins une durée.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetentionConfig {
+    mode: String,
+    /// Brut des emails : jours depuis la réception, de 45 à 3 650. Absent : gardé sans limite.
+    raw_days: Option<u32>,
+    /// Fichiers envoyés avec nos réponses : jours depuis la clôture de la demande, de 90 à 3 650. Absent : gardés.
+    sent_file_days: Option<u32>,
 }
 
 /// Les tables `[sla.<priorité>]` de la configuration.
@@ -218,6 +233,16 @@ fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::c
     let origin = web::PublicOrigin::parse(&config.public_origin)?;
     let client_ip = web::client_ip::ClientIpSource::parse(&config.client_ip, &origin)?;
     Ok((config, level, prefix, client_ip))
+}
+
+/// La table `[retention]`, si elle existe.
+fn retention(config: &Config) -> Result<Option<RetentionPolicy>> {
+    let Some(set) = &config.retention else { return Ok(None) };
+    anyhow::ensure!(config.blob_dir.is_some(), "[retention] exige blob_dir : sans lui, la tâche ne tournerait jamais");
+    let mode = RetentionMode::parse(&set.mode).context("[retention] mode : count (essai) ou delete")?;
+    RetentionPolicy::from_days(mode, set.raw_days, set.sent_file_days)
+        .map(Some)
+        .context("[retention] au moins une durée ; raw_days : de 45 à 3 650 ; sent_file_days : de 90 à 3 650")
 }
 
 fn reply_cancel(config: &Config) -> Result<domain::reply::CancelWindow> {
@@ -483,9 +508,22 @@ fn imap_source(
 }
 
 /// Résultats d'envoi inconnus (P1-T9c4b) : contrôle d'« Envoyés » à chaque passage, jusqu'à l'arrêt. Le secret de la boîte
-/// est relu à chaque passage ; seul un « trouvé » change l'état d'un message (jamais de renvoi automatique).
-async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause: StopPause) -> Exit {
+/// est relu à chaque passage ; seul un « trouvé » change l'état d'un message (jamais de renvoi automatique). Puis les copies
+/// des réponses envoyées y sont déposées (P1-T9b3), pour les boîtes `sent_copy = append`. L'arrêt peut couper un dépôt :
+/// repris au démarrage suivant, sans doublon.
+async fn settle_unknown(
+    pool: sqlx::PgPool,
+    (credentials_dir, blob_dir): (PathBuf, Option<PathBuf>),
+    keys: Arc<mail::reply::ReplyKeys>,
+    prefix: ConversationPrefix,
+    mut pause: StopPause,
+) -> Exit {
     use domain::ports::Clock;
+    let blobs = blob_dir.map(|dir| store::blobs::FsBlobStore::open(&dir)).transpose();
+    if blobs.is_err() {
+        tracing::error!("stockage des fichiers joints illisible : copies des réponses non déposées dans Envoyés");
+    }
+    let alerts = jobs::sent_copy::Alerts::default();
     let connect = |mailbox: &MailboxConfig| {
         let secret = mail::SecretRef::check(mailbox.secret_ref.clone(), &credentials_dir)
             .map_err(|_| domain::mailbox::SourceError::SecretUnavailable)?;
@@ -508,6 +546,24 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
             }
             Err(error) => {
                 tracing::error!(%error, "contrôle d'Envoyés : base illisible");
+                timed.failed(0);
+            }
+        }
+        let Ok(blobs) = &blobs else { return };
+        let copies = jobs::sent_copy::run_batch(
+            &pool,
+            keys.signer(),
+            &prefix,
+            blobs.as_ref(),
+            connect,
+            &alerts,
+            &web::SystemClock,
+        );
+        let (timed, copied) = jobs::pass_log::watch(Task::SentCopy, copies).await;
+        match copied {
+            Ok(copied) => timed.done(copied.handled()),
+            Err(error) => {
+                tracing::error!(%error, "copies dans Envoyés : base illisible");
                 timed.failed(0);
             }
         }
@@ -595,18 +651,26 @@ async fn send_acks(
     Exit::Stopped
 }
 
+/// Dossiers du traitement : contenus (`blob_dir`) et échange avec `render` (`render_dir`).
+#[derive(Clone)]
+struct Folders {
+    blobs: Option<PathBuf>,
+    render: Option<PathBuf>,
+}
+
 /// Traitement des emails stockés (P1-T5c) : analyse, classement, rattachement et enregistrement, jusqu'à l'arrêt.
 /// Sans `blob_dir`, il n'y a rien à traiter (aucune relève non plus). Les trois boucles vivent dans la même tâche : si
 /// l'une meurt, la surveillance les relance ensemble.
 async fn process(
     pool: sqlx::PgPool,
-    blob_dir: Option<PathBuf>,
-    render_dir: Option<PathBuf>,
+    folders: Folders,
     prefix: ConversationPrefix,
+    retention: Option<RetentionPolicy>,
     erasure: Arc<jobs::erasure::Verdict>,
     acks: AutoAcks,
     mut pause: StopPause,
 ) -> Exit {
+    let Folders { blobs: blob_dir, render: render_dir } = folders;
     let Some(dir) = blob_dir else { return Exit::Disabled };
     let Ok(blobs) = store::blobs::FsBlobStore::open(&dir) else {
         // Sans le chemin : il ne doit pas fuiter dans les journaux.
@@ -637,6 +701,13 @@ async fn process(
             jobs::render::run(&pool, &blobs, dir, &web::SystemClock, render_pause).await;
         }
     };
+    // Durées de conservation (P2-T8b4) : ici, car la tâche `effacement` supprime les fichiers qu'elle met en file.
+    let mut retention_pause = retention.map(|_| pause.named("retention"));
+    let retaining = async {
+        if let (Some(policy), Some(pause)) = (retention, &mut retention_pause) {
+            jobs::retention::run(&pool, policy, &web::SystemClock, pause).await;
+        }
+    };
     let flood = jobs::ack::FloodAlert::default();
     let settings = jobs::processing::Settings { prefix: &prefix, keys: keys.as_ref(), acks, flood: &flood };
     // Un email effacé, stocké dans une base restaurée, n'est pas traité avant le rejeu des effacements.
@@ -651,6 +722,7 @@ async fn process(
         jobs::erasure::run(&pool, &blobs, &erasures, &web::SystemClock, &erasure, &mut erasure_pause),
         jobs::queue_check::run(&pool, &web::SystemClock, &mut check_pause),
         rendering,
+        retaining,
     );
     Exit::Stopped
 }
@@ -1262,6 +1334,16 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         auto_close = config.auto_close,
         "délais d'auto-résolution et d'auto-clôture"
     );
+    let retention = retention(&config)?;
+    match retention {
+        Some(set) => tracing::info!(
+            mode = ?set.mode(),
+            raw_secs = set.raw().map(|keep| keep.as_secs()),
+            sent_file_secs = set.sent_files().map(|keep| keep.as_secs()),
+            "durées de conservation"
+        ),
+        None => tracing::info!("aucune durée de conservation réglée : rien n'est supprimé"),
+    }
     let acks = auto_acks(&config)?;
     let settings = web::Settings {
         public_origin: web::PublicOrigin::parse(&config.public_origin)?,
@@ -1330,8 +1412,10 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             // Sans lire les boîtes : la clé est exigée de toute façon, et une base absente ne doit pas empêcher de démarrer.
             let keys = Arc::new(reply_keys(&[], Some(&dir))?.context("send_replies : secret « reply_key » exigé")?);
             let prefix = settings.conversation_prefix.clone();
-            let (pool, settle_dir) = (jobs_pool.clone(), dir.clone());
-            let start = move |pause| settle_unknown(pool.clone(), settle_dir.clone(), pause);
+            let (pool, dirs) = (jobs_pool.clone(), (dir.clone(), config.blob_dir.clone()));
+            let (copy_keys, copy_prefix) = (keys.clone(), prefix.clone());
+            let start =
+                move |pause| settle_unknown(pool.clone(), dirs.clone(), copy_keys.clone(), copy_prefix.clone(), pause);
             tasks.push(("controle_envoyes", spawn_supervised("controle_envoyes", start, pause.clone())));
             if sends_acks(acks) {
                 let (pool, dir, keys, prefix) = (jobs_pool.clone(), dir.clone(), keys.clone(), prefix.clone());
@@ -1382,11 +1466,11 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         tasks.push(("temps_reel", spawn_supervised("temps_reel", start, pause.clone())));
     }
     {
-        let (blobs, render, prefix) =
-            (config.blob_dir.clone(), config.render_dir.clone(), settings.conversation_prefix.clone());
+        let folders = Folders { blobs: config.blob_dir.clone(), render: config.render_dir.clone() };
+        let prefix = settings.conversation_prefix.clone();
         let erasure = erasure.clone();
         let start = move |pause| {
-            process(jobs_pool.clone(), blobs.clone(), render.clone(), prefix.clone(), erasure.clone(), acks, pause)
+            process(jobs_pool.clone(), folders.clone(), prefix.clone(), retention, erasure.clone(), acks, pause)
         };
         tasks.push(("traitement", spawn_supervised("traitement", start, pause)));
     }
@@ -1452,9 +1536,10 @@ mod tests {
         AutoAcks, Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup,
         audit_check_report, auto_acks, auto_close, auto_delays, check_form_ack_from, check_found, check_mailboxes,
         check_mailboxes_at_startup, finish_tasks, form_ack_from, images_retry, log_filter, log_panics_without_payload,
-        parse_args, parse_config, reply_cancel, run, run_then_quit, secret_from, sends_acks, serve_logs,
+        parse_args, parse_config, reply_cancel, retention, run, run_then_quit, secret_from, sends_acks, serve_logs,
         serve_until_stopped, shutdown_grace, sla_policy, spawn_supervised,
     };
+    use domain::retention::{RetentionMode, RetentionPolicy};
     use tracing::Level;
 
     /// Journal d'essai : tout ce que `tracing` écrit va dans un tampon partagé.
@@ -1806,6 +1891,38 @@ mod tests {
             parse_config(&format!("{staging}\n[sla.high]\nfirst_response_hours = 1\n")).is_err(),
             "objectif incomplet"
         );
+        Ok(())
+    }
+
+    /// P2-T8b4 : sans `[retention]`, rien n'est jamais supprimé (décision du propriétaire du 8 déc. 2026). Le mode est
+    /// toujours écrit ; une durée trop courte, une table vide ou une faute de frappe arrête `app`.
+    #[test]
+    fn ac_p2_t8b_retention_off_by_default() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let read = |table: &str| parse_config(&format!("{staging}\n{table}")).and_then(|(c, ..)| retention(&c));
+        assert_eq!(read("")?, None, "le staging ne supprime rien");
+        assert_eq!(
+            read("[retention]\nmode = \"count\"\nraw_days = 90\nsent_file_days = 365\n")?,
+            Some(RetentionPolicy::from_days(RetentionMode::Count, Some(90), Some(365))?)
+        );
+        assert_eq!(
+            read("[retention]\nmode = \"delete\"\nraw_days = 45\n")?,
+            Some(RetentionPolicy::from_days(RetentionMode::Delete, Some(45), None)?)
+        );
+        for refused in [
+            "raw_days = 90",
+            "mode = \"delete\"",
+            "mode = \"on\"\nraw_days = 90",
+            "mode = \"delete\"\nraw_days = 44",
+            "mode = \"delete\"\nsent_file_days = 89",
+            "mode = \"delete\"\nraw_day = 90",
+        ] {
+            assert!(read(&format!("[retention]\n{refused}\n")).is_err(), "{refused}");
+        }
+        let homeless: String =
+            staging.lines().filter(|l| !l.starts_with("blob_dir")).map(|l| format!("{l}\n")).collect();
+        let (config, ..) = parse_config(&format!("{homeless}[retention]\nmode = \"count\"\nraw_days = 90\n"))?;
+        assert!(retention(&config).is_err(), "sans blob_dir, la tâche ne tournerait jamais");
         Ok(())
     }
 

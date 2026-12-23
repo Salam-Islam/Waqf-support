@@ -206,7 +206,7 @@ CREATE TABLE mailboxes (
   secret_ref    text NOT NULL CHECK (secret_ref ~ '^mailbox-[a-z0-9_-][a-z0-9_.-]{0,55}$'),  -- [DB] nom du secret, jamais le secret ; toujours « mailbox-… » (jamais csrf_key, db_password…), jamais « .. » (0012, = SecretName)
   enabled       boolean NOT NULL DEFAULT true,
   junk_folder   text CHECK (char_length(junk_folder) BETWEEN 1 AND 255 AND junk_folder !~ '[[:cntrl:]]'),  -- dossier des indésirables relevé aussi (découvert par \Junk ou configuré)
-  sent_folder   text CHECK (char_length(sent_folder) BETWEEN 1 AND 255 AND sent_folder !~ '[[:cntrl:]]'),  -- dossier « Envoyés » (0018) ; NULL : contrôle du résultat inconnu impossible (EMAIL §4.4)
+  sent_folder   text CHECK (char_length(sent_folder) BETWEEN 1 AND 255 AND sent_folder !~ '[[:cntrl:]]'),  -- dossier « Envoyés » (0018) ; NULL : contrôle du résultat inconnu impossible ; en 'append', dossier que le serveur marque \Sent (EMAIL §4.4)
   sent_copy     text NOT NULL DEFAULT 'append' CHECK (sent_copy IN ('server','append')),  -- qui dépose la copie dans « Envoyés »
   plus_addressing boolean NOT NULL DEFAULT false, -- la boîte accepte support+r.…@ (sinon : threading par en-têtes et sujet)
   imap_auth     text NOT NULL DEFAULT 'password' CHECK (imap_auth IN ('password','xoauth2')),  -- méthode d'authentification (EMAIL §1)
@@ -243,7 +243,9 @@ CREATE TABLE inbound_emails (
 -- app_rw : SELECT, INSERT sans id ni date ; ni UPDATE ni DELETE. app_ro : SELECT sans l'empreinte ni l'UID.
 -- Effacement (G7, 0027) : le blob est supprimé, la ligne gardée et marquée dans `inbound_purges` ; elle empêche qu'une
 -- relecture complète de la boîte (reprise après sinistre) ressuscite un email effacé. Durée de conservation du brut :
--- sans limite pour l'instant (décision du propriétaire du 8 déc. 2026), réglage à offrir.
+-- sans limite par défaut (décision du propriétaire du 8 déc. 2026) ; réglable depuis P2-T8b4 (`[retention] raw_days`, 45 jours au
+-- moins depuis `received_at`). Un email relu dont le brut est purgé (même empreinte) ne crée rien, et le fichier réécrit par
+-- la relève repart (`erasure_blobs`).
 
 -- Issue du traitement d'un email stocké (P1-T5b, 0015) : une seule par email, ajoutée sans modifier le registre.
 -- État : Existe (migration 0015, modifiée par 0027 et 0030).
@@ -369,7 +371,8 @@ CREATE TABLE inbound_purges (
   purged_at   timestamptz NOT NULL DEFAULT now()
 );
 -- app_ro : SELECT. app_rw : SELECT, et INSERT (P2-T8b, 0091) d'une raison `erasure` pour un brut d'un contact effacé
--- seulement (déclencheur `erasure_guard`) ; `erase_mail_traces(contact)` (0027, sous `migrator`) reste pour l'exploitation.
+-- seulement (déclencheur `erasure_guard`), ou `retention` (P2-T8b4, 0095) pour un email traité (`ingested`, `duplicate`, `canary`), sorti de `inbound_queue`,
+-- reçu depuis 44 jours (déclencheur `retention_purge_guard`) ; `erase_mail_traces(contact)` (0027, sous `migrator`) reste pour l'exploitation.
 
 -- Effacement d'un contact (P2-T8b). État : Existe (migration 0091).
 -- Registre des contacts effacés, identifiants seulement ; `listed_at` : copié dans la liste hors base `<blob_dir>/erasures.list`
@@ -379,7 +382,7 @@ CREATE TABLE contact_erasures (
   erased_at   timestamptz NOT NULL,
   listed_at   timestamptz
 );
--- Contenus mis de côté par un effacement (bruts purgés, pièces jointes, copies, fichiers joints), supprimés du stockage par la
+-- Contenus mis de côté par un effacement ou par la rétention (bruts purgés, pièces jointes, copies, fichiers joints), supprimés du stockage par la
 -- tâche `effacement` s'ils ne servent plus (même verrou d'empreinte que les pièces jointes). app_rw : SELECT, INSERT, DELETE.
 CREATE TABLE erasure_blobs (
   blob_sha256 bytea PRIMARY KEY CHECK (octet_length(blob_sha256) = 32),
@@ -389,6 +392,9 @@ CREATE TABLE erasure_blobs (
 -- hors base. Un brut de même empreinte enregistré ensuite (boîte IMAP relue après une restauration) est purgé dès son
 -- enregistrement ; un brut arrivé avant son empreinte est purgé au passage suivant de la tâche `effacement`. app_rw : SELECT,
 -- INSERT (refusé si un message d'un contact en service vient de ce brut : `erased_raw_guard`), UPDATE (listed_at).
+-- Un brut purgé pour rétention (0095) y entre quand son contact est effacé ensuite : `erase_contact` l'inscrit elle-même, sa
+-- ligne d'`inbound_purges` garde la raison `retention`. Contacts effacés avant 0095 : reprise par les messages seulement (le
+-- lien par l'expéditeur, `sender_sha256`, avait déjà été vidé).
 CREATE TABLE erased_raws (
   raw_sha256 bytea PRIMARY KEY CHECK (octet_length(raw_sha256) = 32),
   listed_at  timestamptz
@@ -633,10 +639,13 @@ CREATE TABLE reply_files (
   filename        text NOT NULL,                  -- nettoyé, 1 à 200 octets
   sniffed_mime    text NOT NULL,                  -- image/jpeg, image/png, image/gif, image/webp, application/pdf
   size_bytes      bigint NOT NULL,                -- 1 à REPLY_FILE_MAX_BYTES (10 Mio)
-  created_at      timestamptz NOT NULL
+  created_at      timestamptz NOT NULL,
+  purged_at       timestamptz                     -- contenu purgé par la rétention (0095, P2-T8b4) ; jamais sur un brouillon ; nom et taille restent
 );
 -- [DB] app_rw : SELECT, DELETE ; INSERT de toutes les colonnes sauf id et message_id ; UPDATE de message_id et created_at (0061 ; created_at remis à l'instant d'une restitution).
 -- Index : reply_files_draft (conversation_id, agent_id) WHERE message_id IS NULL ; reply_files_blob (blob_sha256) ;
+-- reply_files_kept (conversation_id) WHERE message_id IS NOT NULL AND purged_at IS NULL (0095) ;
+-- [DB] UPDATE de purged_at (0095) : une seule fois, demande fermée depuis 89 jours, réponse partie (ligne `send_email`) (`reply_file_purge_guard`).
 -- reply_files_message (message_id) WHERE message_id IS NOT NULL (0068, P1-T7d3 : fichiers envoyés lus sous leur réponse).
 -- app_ro : aucun droit. Toute ligne effacée (retrait, purge, cascade) écrit son contenu dans reply_file_cleanups
 -- (déclencheur `reply_files_deleted`).
@@ -701,8 +710,11 @@ CREATE TABLE presence (
 );
 
 -- ===== Outbox =====
-CREATE TYPE outbox_kind AS ENUM ('send_email','ack_email','notify_agent','ai_task','webhook');
--- État : Existe (migration 0002, modifiée par 0016, 0017, 0018, 0024 à 0026, 0064, 0101).
+CREATE TYPE outbox_kind AS ENUM ('send_email','ack_email','notify_agent','ai_task','webhook','sent_copy');
+-- État : Existe (migration 0002, modifiée par 0016, 0017, 0018, 0024 à 0026, 0061, 0064, 0101, 0106).
+-- sent_copy (0106, P1-T9b3, EMAIL §4.4) : copie d'une réponse envoyée à déposer dans « Envoyés » ; message_id = la réponse, recipient NULL,
+-- payload = '{}', not_before = l'instant de l'envoi, clé `sent_copy:<message>` ; écrite avec « envoyé ». sent_at = déposée ou déjà là ;
+-- lease_until échu = reprise (le dépôt cherche d'abord la copie), jamais unknown_result.
 -- ack_email (accusé de réception, EMAIL §4.2, P1-T16a) : message_id = l'email reçu, recipient figé, payload = '{}'. [DB] déclencheur
 -- outbox_one_ack_per_day (0101) : un second accusé vers la même adresse à moins de 24 h n'est pas inséré, même en concurrence.
 -- Demande du formulaire (P3-T1c) : message_id = son message, recipient = `contacts.unverified_email`, mêmes règles.
@@ -717,7 +729,7 @@ CREATE TABLE outbox (
   not_before       timestamptz NOT NULL DEFAULT now(),   -- annulation d'envoi (délai réglé, 10 s par défaut)
   attempts         int NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),  -- limits::OUTBOX_MAX_ATTEMPTS
   next_attempt_at  timestamptz NOT NULL DEFAULT now(),
-  send_error       text CHECK (send_error ~ '^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient|compose_failed)(:[245][0-9]{2})?$'),
+  send_error       text CHECK (send_error ~ '^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient|compose_failed|attachment_missing|attachment_unavailable|imap_auth|folder_missing|copy_failed)(:[245][0-9]{2})?$'),
                    -- P1-T9a (0016, remplace last_error) : code catégorisé et code SMTP seulement ; une réponse SMTP brute peut citer l'adresse du destinataire
   sent_at          timestamptz,
   cancelled_at     timestamptz,                   -- notify_agent (P5-T14e1a) : annonce abandonnée, pas partie 24 h après le changement (NOTICE_MAX_AGE)
@@ -997,7 +1009,7 @@ Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`),
 L'effacement d'un contact traite **exactement** les éléments suivants, dans une transaction, puis les blobs par un job. Toute nouvelle table ou tout nouveau blob
 qui peut contenir une donnée personnelle DOIT être ajouté ici, avec son test (`ac_p2_t8b_erasure_*`).
 
-**Existe (P2-T8b, lot 1, migration 0091)** : `store::erasure::erase` (capacité `CanErasePerson`, D3) appelle la fonction SQL `erase_contact`, qui traite
+**Existe (P2-T8b, lot 1, migration 0091 ; `erase_contact` redéfinie par 0095)** : `store::erasure::erase` (capacité `CanErasePerson`, D3) appelle la fonction SQL `erase_contact`, qui traite
 toutes les lignes ci-dessous dans la transaction de l'appel, sous le rôle de l'application, et écrit l'identifiant dans `contact_erasures` ; l'audit
 `contact.erased` (auteur, identifiant du contact, nombres de fiches liées et laissées) est dans la même transaction. Refus sans rien changer tant qu'une réponse au contact
 est en file ou qu'un email stocké attend son traitement dans une boîte de ses demandes ; ré-authentification « clé » de l'agent consommée dans la
@@ -1029,7 +1041,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `attachments` | lignes supprimées ; contenu et copie supprimés par la tâche `effacement` si plus aucune référence |
 | `drafts` | lignes des conversations du contact supprimées |
 | `reply_files` (ajout P2-T8b) | lignes des conversations du contact supprimées (nom de fichier) ; contenu supprimé s'il ne sert plus |
-| `outbox`, `outbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application)** : refus tant qu'une réponse au contact est en file (un accusé de réception en file est annulé d'abord, P1-T16a) ; puis `recipient` remplacé par `erased@invalid` (jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) et `payload` de l'outbox vidé, pour les messages des conversations du contact et ceux qu'il a écrits ailleurs. Seul `migrator` peut écrire cette valeur dans une adresse figée |
+| `outbox`, `outbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application)** : refus tant qu'une réponse au contact est en file (un accusé de réception en file est annulé d'abord, P1-T16a ; de même une copie à déposer dans « Envoyés », P1-T9b3, et l'effacement attend la fin d'un dépôt en cours ; la copie déjà déposée est dans la boîte IMAP, que l'application ne vide pas : OPERATIONS §3) ; puis `recipient` remplacé par `erased@invalid` (jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) et `payload` de l'outbox vidé, pour les messages des conversations du contact et ceux qu'il a écrits ailleurs. Seul `migrator` peut écrire cette valeur dans une adresse figée |
 | `tracking_tokens` | **Fait (0104)** : révoqués, dans la transaction qui marque le contact effacé (empreinte seule en base, aucune donnée personnelle) |
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |

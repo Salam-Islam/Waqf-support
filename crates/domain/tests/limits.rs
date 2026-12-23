@@ -239,6 +239,17 @@ fn ac_p6_t2_context_limits_match_doc() {
     assert_eq!(limits::AI_SOURCE_WORDS_MIN_SHARE_PERCENT, 15);
 }
 
+/// P1-T9b3 (EMAIL §4.4) : copie dans « Envoyés ». Un dépôt finit avant la fin de son bail, et un passage entier reste loin
+/// des 60 min de silence qui font passer la tâche pour bloquée.
+#[test]
+fn ac_p1_t9b_sent_copy_limits_match_doc() {
+    assert_eq!(limits::SENT_COPY_DELAY, std::time::Duration::from_secs(60));
+    assert_eq!(limits::SENT_COPY_MAX_AGE, std::time::Duration::from_hours(72));
+    assert_eq!(limits::SENT_COPY_BATCH_MAX, 10);
+    assert!(limits::SENT_COPY_SESSION_MAX.as_secs() + 60 <= limits::OUTBOX_LEASE_SECS);
+    assert!(limits::SENT_COPY_SESSION_MAX * limits::SENT_COPY_BATCH_MAX < std::time::Duration::from_mins(60));
+}
+
 /// P1-T16a (EMAIL §4.2) : accusés de réception, borne globale et âge.
 #[test]
 fn ac_p1_t16_ack_limits_match_spec() {

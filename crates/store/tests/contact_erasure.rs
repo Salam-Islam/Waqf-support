@@ -400,6 +400,34 @@ async fn ac_p2_t8b_erasure_refused_while_busy() -> TestResult {
     Ok(())
 }
 
+/// P1-T9b3 : une copie en attente de dépôt dans « Envoyés » ne retient pas l'effacement et ne partira plus, même si son
+/// travailleur a disparu ; un dépôt en cours fait attendre l'effacement. La copie d'un autre contact reste.
+#[tokio::test]
+async fn ac_p1_t9b_erasure_cancels_a_waiting_copy() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::raw_sql(
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id) VALUES
+           ('sent_copy', 'sent_copy:f1', '{}', '0190a8f0-0000-7000-8000-0000000002f1'),
+           ('sent_copy', 'sent_copy:f4', '{}', '0190a8f0-0000-7000-8000-0000000002f4')",
+    )
+    .execute(&pool)
+    .await?;
+    let lease = |offset: i64| {
+        sqlx::query("UPDATE outbox SET attempts = 1, lease_until = 'epoch'::timestamptz + $1 * interval '1 second' WHERE kind = 'sent_copy'")
+            .bind(NOW + offset)
+            .execute(&pool)
+    };
+    lease(1).await?;
+    assert!(matches!(erase(&pool, NADIA).await?, Err(ErasureError::Busy)), "dépôt en cours");
+    lease(0).await?;
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
+    let lines = "SELECT concat_ws('|', idempotency_key, cancelled_at IS NOT NULL, sent_at IS NOT NULL) FROM outbox
+                 WHERE kind = 'sent_copy' ORDER BY 1";
+    assert_eq!(texts(&pool, lines).await?, ["sent_copy:f1|t|f", "sent_copy:f4|f|f"]);
+    Ok(())
+}
+
 /// Les droits ouverts à l'application ne valent que pour un contact effacé : Karim ne se vide pas.
 #[tokio::test]
 async fn ac_p2_t8b_app_rw_cannot_blank_a_contact_in_service() -> TestResult {
@@ -1182,6 +1210,39 @@ async fn ac_p2_t8b_followup_rechecked_under_lock() -> TestResult {
         .await?;
     assert_eq!(erase_followup(&pool, second).await?, Erased::Already, "déjà effacée");
     assert!(erasure::followups(&pool).await?.is_empty());
+    Ok(())
+}
+
+/// La rétention passe entre l'effacement et sa suite (P2-T8b4) : la fiche notée reste notée et entière, seul son vieux
+/// brut est purgé ; puis elle est effacée et l'empreinte de ce brut est connue de l'effacement, comme les autres.
+#[tokio::test]
+async fn ac_p2_t8b_retention_before_a_followup_loses_nothing() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let shadow = ContactId::parse(&forged(&pool, 0x11, "nadia-perso@example.net").await?)?;
+    sqlx::raw_sql(
+        "INSERT INTO inbound_emails (id, mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+           VALUES ('0190a8f0-0000-7000-8000-000000000111', '0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 3, 1, 'stored',
+                   decode(repeat('11', 32), 'hex'), 1);
+         INSERT INTO inbound_outcomes (inbound_id, outcome, message_id)
+           VALUES ('0190a8f0-0000-7000-8000-000000000111', 'ingested', '0190a8f0-0000-7000-8000-00000000ee11');",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(erase(&pool, NADIA).await??, followed_by(1));
+    let contact = "SELECT to_jsonb(c)::text FROM contacts c WHERE display_name = 'nadia-ombre'";
+    let before = texts(&pool, contact).await?;
+    let far = Timestamp::from_unix_micros((NOW + 3_650 * 86_400) * 1_000_000)?;
+    store::retention::purge_raws(&pool, far, at()?, &mut store::retention::RawCursor::default()).await?;
+    store::retention::purge_sent_files(&pool, far, at()?).await?;
+    let raw = "SELECT reason::text FROM inbound_purges WHERE inbound_id = '0190a8f0-0000-7000-8000-000000000111'";
+    assert_eq!(texts(&pool, raw).await?, ["retention"]);
+    assert_eq!((texts(&pool, contact).await?.len(), texts(&pool, contact).await?), (1, before), "fiche entière");
+    assert_eq!(erasure::followups(&pool).await?, [shadow]);
+    assert_eq!(erase_followup(&pool, shadow).await?, ALONE);
+    let known =
+        "SELECT left(encode(raw_sha256, 'hex'), 2) FROM erased_raws WHERE raw_sha256 = decode(repeat('11', 32), 'hex')";
+    assert_eq!(texts(&pool, known).await?, ["11"]);
     Ok(())
 }
 
