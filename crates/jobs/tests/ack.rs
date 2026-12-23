@@ -189,7 +189,8 @@ async fn ac_p1_t16_new_request_acknowledged_without_touching_it() -> R<()> {
     assert!(ack.text.clone().unwrap_or_default().contains("le numéro WS-1000."));
     assert_eq!(ack.in_reply_to, ["a@example.net"]);
     let sent = format!("{}{:?}{:?}", String::from_utf8_lossy(&mail.raw), ack.subject, ack.text).to_lowercase();
-    assert!(!sent.contains("piege") && !sent.contains("bcc"), "{sent}");
+    // « bcc: » avec ses deux-points : le jeton aléatoire du `Reply-To` peut contenir ces trois lettres.
+    assert!(!sent.contains("piege") && !sent.contains("bcc:"), "{sent}");
     assert_eq!(f.request().await?, before);
     let done = "SELECT count(*) FROM outbox o JOIN outbound_emails e ON e.outbox_id = o.id
                 WHERE o.kind = 'ack_email' AND o.sent_at IS NOT NULL AND o.lease_until IS NULL";
@@ -222,6 +223,7 @@ async fn ac_p1_t16_no_ack_to_autoreply_or_noreply() -> R<()> {
         (MailFolder::Inbox, email(nadia, "5@example.net", "Lettre", "List-Id: <annonces.example.net>\r\n")),
         (MailFolder::Junk, email(nadia, "6@example.net", "Question", "")),
         (MailFolder::Inbox, email(nadia, "7@example.net", "Question", "X-Spam-Flag: YES\r\n")),
+        (MailFolder::Inbox, email(nadia, "7b@example.net", "Question", "X-Spam-Status: Yes, score=9.1\r\n")),
         (MailFolder::Inbox, email(nadia, "8@example.net", "Question", "Return-Path: <>\r\n")),
         (MailFolder::Inbox, email(nadia, "9@example.net", "Question", "").replace("dmarc=pass", "dmarc=none")),
         (MailFolder::Inbox, email(nadia, "10@example.net", "Question", "").replace("Nadia Piege", "Example Support")),
@@ -235,7 +237,12 @@ async fn ac_p1_t16_no_ack_to_autoreply_or_noreply() -> R<()> {
         assert_eq!(f.count(ACKS).await?, 0, "{shown}");
     }
     assert_eq!(f.count("SELECT count(*) FROM conversations").await?, total);
-    f.receive(MailFolder::Inbox, email(nadia, "13@example.net", "Question", ""), AutoAcks::On).await?;
+    f.receive(
+        MailFolder::Inbox,
+        email(nadia, "13@example.net", "Question", "X-Spam-Flag: NO\r\nX-Spam-Status: No\r\n"),
+        AutoAcks::On,
+    )
+    .await?;
     assert_eq!(f.count(ACKS).await?, 1, "témoin : une personne en reçoit un");
     Ok(())
 }
