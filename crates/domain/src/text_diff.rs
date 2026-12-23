@@ -66,7 +66,8 @@ fn middle(old: &[&str], new: &[&str]) -> Vec<DiffLine> {
 
     let (mut i, mut j) = (old.len(), new.len());
     let mut out = Vec::new();
-    loop {
+    // Chaque tour prend une ligne au moins d'un des deux textes : une boucle bornée, quoi qu'il arrive.
+    for _ in 0..old.len() + new.len() {
         let a = i.checked_sub(1).and_then(|at| old.get(at));
         let b = j.checked_sub(1).and_then(|at| new.get(at));
         match (a, b) {
