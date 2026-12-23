@@ -22,8 +22,8 @@ pub struct Source {
     pub text: ResponseText,
 }
 
-/// Mots utiles d'une question : normalisés comme le texte cherché (`search::normalize`), distincts, sans mot vide de
-/// sens, au moins `AI_QUESTION_WORD_MIN_CHARS` caractères chacun, au plus `AI_QUESTION_WORDS_MAX`. Pas de `Debug` : ce
+/// Mots utiles d'une question déjà masquée, sans ses repères (`ai::context::Question::words`) : normalisés comme le texte cherché (`search::normalize`), distincts, sans mot vide de
+/// sens ni chiffre, au moins `AI_QUESTION_WORD_MIN_CHARS` caractères chacun, au plus `AI_QUESTION_WORDS_MAX`. Pas de `Debug` : ce
 /// sont des mots du contact.
 #[derive(Clone, PartialEq, Eq)]
 pub struct QuestionWords(Vec<String>);
@@ -32,9 +32,10 @@ pub struct QuestionWords(Vec<String>);
 const EMPTY_WORDS: &str = "les des une est pas pour dans sur avec vous nous que qui quoi mon mes notre votre vos nos son ses cette ces mais plus \
      bonjour bonsoir salam merci svp cordialement comment quand pourquoi faire fait suis sont etre avoir avez avons \
      tout tous tres bien aussi car par ont ete depuis elle ils peut peux puis \
+     quel quelle quels quelles autre autres voudrais veux voulons aimerais \
      the and for you your our not with this that are was how can have has please hello thanks thank what when why \
-     from does did but its \
-     السلام سلام عليكم ورحمه رحمه الله وبركاته بركاته شكرا هذا هذه التي الذي على الى كيف متى لماذا كان عند لكن نحن انا";
+     from does did but its where which there would could want \
+     السلام سلام عليكم ورحمه رحمه الله وبركاته بركاته شكرا هذا هذه التي الذي على الى كيف متى لماذا كان عند لكن نحن انا هل اريد هناك يمكن بين";
 
 /// Particules collées au début d'un mot arabe (et, avec, pour, comme, article), de la plus longue à la plus courte.
 const ARABIC_PREFIXES: [&str; 8] = ["وبال", "وال", "بال", "فال", "كال", "ولل", "لل", "ال"];
@@ -59,7 +60,7 @@ impl QuestionWords {
         for word in normalize(&start).split(|c: char| !c.is_alphanumeric()) {
             let short = word.chars().count() < limits::AI_QUESTION_WORD_MIN_CHARS;
             let stem = stem(word);
-            if short || empty(word) || words.iter().any(|w| w == stem) {
+            if short || word.chars().any(char::is_numeric) || empty(word) || words.iter().any(|w| w == stem) {
                 continue;
             }
             words.push(stem.to_owned());
