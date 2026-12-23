@@ -45,7 +45,9 @@ pub async fn save(
 ) -> Result<Saved, RepoError> {
     let base = i64::try_from(base.get()).map_err(|_| RepoError::Corrupt)?;
     let mut tx = pool.begin().await?;
-    let exists: Option<(i32,)> = sqlx::query_as("SELECT 1 FROM conversations WHERE id = $1::uuid")
+    // La demande avant le brouillon, comme l'envoi (`sent`) : la clé étrangère la verrouillerait de toute façon, mais
+    // après la ligne, et un envoi du même agent au même moment finirait en interblocage.
+    let exists: Option<(i32,)> = sqlx::query_as("SELECT 1 FROM conversations WHERE id = $1::uuid FOR KEY SHARE")
         .bind(conversation.to_string())
         .fetch_optional(&mut *tx)
         .await?;
