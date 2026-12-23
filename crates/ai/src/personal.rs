@@ -174,15 +174,11 @@ impl Reader<'_> {
             return None;
         }
         let particle = |w: usize| self.words.get(w).is_some_and(|w| w.is(NAME_PARTICLES));
-        let mut last = first;
-        while last - first < 3 && self.joined(last) {
-            let (next, initial) = (last + 1, self.initial(last + 1));
-            let caseless = initial.is_alphabetic() && !initial.is_lowercase() && last == first;
-            if !(self.capital(next) || caseless || particle(next) || particle(last)) {
-                break;
-            }
-            last = next;
-        }
+        let last = self.extend(first, 3, |w| {
+            let initial = self.initial(w + 1);
+            let caseless = initial.is_alphabetic() && !initial.is_lowercase() && w == first;
+            self.capital(w + 1) || caseless || particle(w + 1) || particle(w)
+        });
         self.span(first, last, Kind::Name)
     }
 
@@ -191,7 +187,7 @@ impl Reader<'_> {
     fn address(&self, at: usize) -> Option<Span> {
         let is = |w: usize, list: &[&str]| self.words.get(w).is_some_and(|w| w.is(list));
         let mut last = if is(at, STREETS_ARABIC) {
-            (at..at + 2).take_while(|&w| self.joined(w)).last().map_or(at, |w| w + 1)
+            self.extend(at, 2, |_| true)
         } else {
             self.words.get(at).filter(|w| w.is_number(1, 4))?;
             let street = if self.joined(at) && is(at + 1, &["bis", "ter", "quater"]) { at + 2 } else { at + 1 };
@@ -203,14 +199,8 @@ impl Reader<'_> {
                 return None;
             }
             if is(street, STREETS_BEFORE) {
-                let mut last = street;
-                while last - street < 3 && self.joined(last) && is(last + 1, STREET_LEADS) {
-                    last += 1;
-                }
-                if self.joined(last) {
-                    last += 1;
-                }
-                self.capitals(last)
+                let lead = self.extend(street, 3, |w| is(w + 1, STREET_LEADS));
+                self.capitals(self.extend(lead, 1, |_| true))
             } else {
                 (street..street + 3)
                     .take_while(|&w| self.capital(w) && self.joined(w))
@@ -233,9 +223,14 @@ impl Reader<'_> {
         self.span(at, last, Kind::Address)
     }
 
+    /// Dernier mot de l'expression qui commence au mot `from` et avance, de `max` mots au plus, tant que `keep` l'admet.
+    fn extend(&self, from: usize, max: usize, keep: impl Fn(usize) -> bool) -> usize {
+        (from..from + max).take_while(|&w| self.joined(w) && keep(w)).last().map_or(from, |w| w + 1)
+    }
+
     /// Dernier des mots à majuscule qui suivent `last`, quatre au plus.
     fn capitals(&self, last: usize) -> usize {
-        (last..last + 4).take_while(|&w| self.joined(w) && self.capital(w + 1)).last().map_or(last, |w| w + 1)
+        self.extend(last, 4, |w| self.capital(w + 1))
     }
 
     /// Mot de passe ou code secret annoncé. Après `:` ou `=` (dans les `SECRET_REACH` signes), le mot qui suit est pris
@@ -377,6 +372,7 @@ mod tests {
     fn ac_p6_t1_redact_announced_names() -> Result<(), LlmError> {
         let cases = [
             ("Je m'appelle Ahmed Ben Salah et mon écran est noir", "Je m'appelle [NOM_1] et mon écran est noir"),
+            ("Je m'appelle Ahmed ben Salah et", "Je m'appelle [NOM_1] et"),
             ("je m’appelle ahmed, bonjour", "je m’appelle [NOM_1], bonjour"),
             ("My name is John Smith.", "My name is [NOM_1]."),
             ("Nom : Benali\nPrénom : Ahmed", "Nom : [NOM_1]\nPrénom : [NOM_2]"),
@@ -412,6 +408,7 @@ mod tests {
             ("12 rue Hugo\n\n69007 Lyon", "[ADR_1]\n\n69007 Lyon"),
             ("12 rue Hugo ---- 69007 Lyon", "[ADR_1] ---- 69007 Lyon"),
             ("12 rue Hugo, 75 Paris", "[ADR_1], 75 Paris"),
+            ("12 rue 75011, 69007 Lyon", "[ADR_1]"),
             ("12 rue Hugo, 75011, Paris", "[ADR_1], Paris"),
             ("12 rue Hugo 75011 bonjour", "[ADR_1] bonjour"),
             ("12 rue Hugo, 1000, Bruxelles", "[ADR_1], 1000, Bruxelles"),

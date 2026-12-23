@@ -43,18 +43,20 @@ impl Redacted {
     pub fn restore(&self, text: &str) -> String {
         let chars: Vec<char> = text.chars().collect();
         let mut out = String::with_capacity(text.len());
-        let mut i = 0;
-        while let Some(&c) = chars.get(i) {
+        let mut next = 0;
+        for (i, &c) in chars.iter().enumerate() {
+            if i < next {
+                continue;
+            }
             let found = placeholder_end(&chars, i).and_then(|end| {
                 let tag: String = chars.get(i..end).unwrap_or_default().iter().collect();
                 self.originals.get(&tag).map(|original| (end, original))
             });
             if let Some((end, original)) = found {
                 out.push_str(original);
-                i = end;
+                next = end;
             } else {
                 out.push(c);
-                i += 1;
             }
         }
         out
@@ -181,9 +183,10 @@ pub(crate) fn sign(text: &[char], i: usize) -> char {
 /// Fin du petit trou qui commence en `i`, et s'il passe à la ligne (une fois au plus : un email replié coupe un numéro,
 /// une ligne vide le termine). `None` : trop long.
 fn gap_end(text: &[char], i: usize) -> Option<(usize, bool)> {
-    let (mut j, mut signs, mut wrapped) = (i, 0, false);
-    while number_gap(sign(text, j)) {
+    let (mut signs, mut wrapped) = (0, false);
+    for j in i..=text.len() {
         match sign(text, j) {
+            c if !number_gap(c) => return Some((j, wrapped)),
             '\n' if wrapped => return None,
             '\n' => wrapped = true,
             '\r' if sign(text, j + 1) == '\n' => {}
@@ -192,19 +195,28 @@ fn gap_end(text: &[char], i: usize) -> Option<(usize, bool)> {
         if signs > NUMBER_GAP_MAX {
             return None;
         }
-        j += 1;
     }
-    Some((j, wrapped))
+    None
+}
+
+/// Premier signe à partir de `i` que `inside` n'admet pas, ou la fin du texte.
+fn run_end(text: &[char], i: usize, inside: impl Fn(usize) -> bool) -> usize {
+    (i..text.len()).find(|&j| !inside(j)).unwrap_or(text.len())
 }
 
 /// Chiffres du numéro qui commence en `i`, sans passer à la ligne.
-fn digits_on_line(text: &[char], mut i: usize) -> usize {
-    let mut digits = 0;
-    while sign(text, i).is_numeric() {
+fn digits_on_line(text: &[char], i: usize) -> usize {
+    let (mut digits, mut next) = (0, i);
+    for j in i..text.len() {
+        if j < next {
+            continue;
+        }
+        if !sign(text, j).is_numeric() {
+            break;
+        }
         digits += 1;
-        i += 1;
-        if let Some((next, false)) = gap_end(text, i) {
-            i = next;
+        if let Some((end, false)) = gap_end(text, j + 1) {
+            next = end;
         }
     }
     digits
@@ -213,7 +225,7 @@ fn digits_on_line(text: &[char], mut i: usize) -> usize {
 /// Groupe d'un IBAN qui commence en `i` : il porte un chiffre, ou ce sont les quatre lettres de la banque, juste après
 /// le début (`GB82 WEST …`). Les mots qui suivent un IBAN ou un sigle (`TV55 ne marche pas`) n'en sont pas.
 fn iban_group(text: &[char], i: usize, bank: bool) -> bool {
-    let group: Vec<char> = (i..).map(|j| sign(text, j)).take_while(|c| c.is_alphanumeric()).collect();
+    let group: Vec<char> = text.iter().skip(i).copied().take_while(|c| c.is_alphanumeric()).collect();
     group.iter().any(|c| c.is_numeric()) || (bank && group.len() == 4 && group.iter().all(char::is_ascii_alphabetic))
 }
 
@@ -231,22 +243,22 @@ fn number_at(text: &[char], start: usize) -> Option<(usize, Kind)> {
     }
     let body = |c: char| c.is_numeric() || (iban && c.is_ascii_alphabetic());
     let (mut digits, mut i, mut bank) = (0, start + usize::from(at(start) == '+'), true);
-    let end = loop {
-        while body(at(i)) {
-            digits += usize::from(at(i).is_numeric());
-            i += 1;
-        }
-        let Some((next, wrapped)) = gap_end(text, i).filter(|&(next, _)| body(at(next))) else { break i };
+    let mut end = start;
+    // Un groupe par tour.
+    for _ in start..text.len() {
+        end = run_end(text, i, |j| body(at(j)));
+        digits += (i..end).filter(|&j| at(j).is_numeric()).count();
+        let Some((next, wrapped)) = gap_end(text, end).filter(|&(next, _)| body(at(next))) else { break };
         if iban && !iban_group(text, next, bank) {
-            break i;
+            break;
         }
         // Deux numéros sur deux lignes restent deux numéros ; un chiffre seul en début de ligne est une liste.
         let below = if wrapped { digits_on_line(text, next) } else { 0 };
         if digits >= limits::AI_REDACT_MIN_DIGITS && (below == 1 || below >= limits::AI_REDACT_MIN_DIGITS) {
-            break i;
+            break;
         }
         (i, bank) = (next, false);
-    };
+    }
     if digits < limits::AI_REDACT_MIN_DIGITS {
         return None;
     }
@@ -287,31 +299,32 @@ fn is_date(token: &[char]) -> bool {
 /// Une suite de groupes proches faite seulement d'heures et de dates (horaires de prière) : les heures n'y sont pas des
 /// morceaux de numéro. Un seul autre groupe (`06:12 34 56 78`), et tout est un numéro, `:` lu comme une espace.
 fn separate_times(text: &mut [char]) {
-    let mut i = 0;
-    while i < text.len() {
-        let mut tokens = Vec::new();
-        while sign(text, i).is_numeric() {
-            let start = i;
-            while sign(text, i).is_numeric()
-                || (matches!(sign(text, i), ':' | '.' | '/') && sign(text, i + 1).is_numeric())
-            {
-                i += 1;
-            }
-            tokens.push((start, i));
-            if let Some((next, _)) = gap_end(text, i).filter(|&(next, _)| sign(text, next).is_numeric()) {
-                i = next;
-            }
+    let (mut tokens, mut next) = (Vec::new(), 0);
+    for i in 0..text.len() {
+        if i < next || !sign(text, i).is_numeric() {
+            continue;
         }
-        let times = tokens.iter().all(|&(s, e)| text.get(s..e).is_some_and(|t| is_time(t) || is_date(t)));
-        for (s, e) in tokens {
-            let Some(token) = text.get_mut(s..e) else { continue };
-            if !times {
-                token.iter_mut().filter(|c| **c == ':').for_each(|c| *c = ' ');
-            } else if is_time(token) {
-                token.fill(STOP);
-            }
+        let digit = |j: usize| sign(text, j).is_numeric();
+        let end = run_end(text, i, |j| digit(j) || (matches!(sign(text, j), ':' | '.' | '/') && digit(j + 1)));
+        let follows = gap_end(text, end).map(|(next, _)| next).filter(|&next| digit(next));
+        tokens.push((i, end));
+        next = follows.unwrap_or(end);
+        if follows.is_none() {
+            settle_times(text, &tokens);
+            tokens.clear();
         }
-        i += 1;
+    }
+}
+
+fn settle_times(text: &mut [char], tokens: &[(usize, usize)]) {
+    let times = tokens.iter().all(|&(s, e)| text.get(s..e).is_some_and(|t| is_time(t) || is_date(t)));
+    for &(s, e) in tokens {
+        let Some(token) = text.get_mut(s..e) else { continue };
+        if !times {
+            token.iter_mut().filter(|c| **c == ':').for_each(|c| *c = ' ');
+        } else if is_time(token) {
+            token.fill(STOP);
+        }
     }
 }
 
@@ -337,11 +350,13 @@ fn take(spans: &mut Vec<Span>, taken: &mut [bool], s: usize, e: usize, kind: Kin
 
 /// Prend ce qui reste libre de la zone `s..e`, morceau par morceau : rien n'échappe quand deux zones se recouvrent.
 fn take_free(spans: &mut Vec<Span>, taken: &mut [bool], text: &[char], (s, e, kind): Span) {
-    let mut at = s;
-    while let Some(from) = (at..e).find(|&i| taken.get(i) == Some(&false)) {
-        at = (from..e).find(|&i| taken.get(i) != Some(&false)).unwrap_or(e);
-        if (from..at).any(|i| !sign(text, i).is_whitespace()) {
-            take(spans, taken, from, at, kind);
+    for from in s..e {
+        if taken.get(from) != Some(&false) {
+            continue;
+        }
+        let to = (from..e).find(|&i| taken.get(i) != Some(&false)).unwrap_or(e);
+        if (from..to).any(|i| !sign(text, i).is_whitespace()) {
+            take(spans, taken, from, to, kind);
         }
     }
 }
@@ -587,6 +602,7 @@ mod tests {
             ("06 12 34 \r\n> 56 78 90", "[TEL_1]"),
             // Deux numéros sur deux lignes restent deux numéros ; une liste numérotée n'est pas avalée.
             ("0612345678\n0712345678", "[TEL_1]\n[TEL_2]"),
+            ("0612345678\n07 12 34 56 78", "[TEL_1]\n[TEL_2]"),
             ("0612345678\n2. écran noir", "[TEL_1]\n2. écran noir"),
             ("06 12 34 56\n78 90", "[TEL_1]"),
             ("123\r\r\r\r4567", "123\r\r\r\r4567"),
@@ -624,6 +640,13 @@ mod tests {
             ("12.30 45 67 89", "[TEL_1]"),
             ("le 16/12, 17:30 et 18:45", "le 16/12, 17:30 et 18:45"),
             ("05:0000:0000", "[TEL_1]"),
+            ("17:30. 18:45. 19:50.", "17:30. 18:45. 19:50."),
+            ("24:00:00 12:45", "[TEL_1]"),
+            ("12:60:00 12:45", "[TEL_1]"),
+            ("12:00:60 12:45", "[TEL_1]"),
+            ("32/12/2026 17:30", "[TEL_1]"),
+            ("12/13/2026 17:30", "[TEL_1]"),
+            ("12/12/999 17:30", "[TEL_1]"),
             ("17:30 32/12", "[TEL_1]"),
             ("17:30 12/13", "[TEL_1]"),
             ("17:30 12/12/26", "[TEL_1]"),
