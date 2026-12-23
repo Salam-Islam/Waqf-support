@@ -97,6 +97,12 @@ fn ac_p1_t7_filename_cleaned() {
     assert_eq!(clean(Some("com1.txt"), FileKind::Other), "_com1.txt");
     assert_eq!(clean(Some("contrat.pdf"), FileKind::Pdf), "contrat.pdf");
     assert_eq!(clean(Some("mon_fichier (2).pdf"), FileKind::Pdf), "mon_fichier (2).pdf");
+    // Nom réservé long : le `_` ajouté devant compte aussi dans la borne (la base refuse plus de 200 octets).
+    let reserved = format!("con.{}", "a".repeat(300));
+    for kind in [FileKind::Webp, FileKind::Heic, FileKind::Webm, FileKind::Pdf, FileKind::Other] {
+        assert!(clean(Some(&reserved), kind).len() <= limits::ATTACHMENT_NAME_MAX_BYTES, "{kind:?}");
+    }
+    assert_eq!(clean(Some(&reserved), FileKind::Webp).len(), limits::ATTACHMENT_NAME_MAX_BYTES);
     // Borne en octets : 97 « é » (194 octets) puis « .pdf ».
     let long = clean(Some(&"é".repeat(500)), FileKind::Pdf);
     assert_eq!((long.len(), long.chars().count()), (198, 101));
