@@ -290,3 +290,9 @@ fn ac_p4_t1g_history_limits_exact() {
     assert_eq!(limits::ARTICLE_DIFF_CONTEXT_LINES, 3);
     assert_eq!(limits::ARTICLE_DIFF_ROWS_MAX, 2_000);
 }
+
+/// P2-T8a : formulaire des réglages.
+#[test]
+fn ac_p2_t8a_settings_form_limit() {
+    assert_eq!(limits::SETTINGS_FORM_MAX_BYTES, 1_024);
+}

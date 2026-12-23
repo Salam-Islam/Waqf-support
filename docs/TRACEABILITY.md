@@ -120,6 +120,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-NOTIF-3 | P1-T10 | `ac_p1_t10_mentions_listed_then_seen`, `ac_p1_t10_mention_notified_in_tool` |
 | AC-NOTIF-4 | P1-T10 | `ac_p1_t10_mention_and_assignment_notices_queued`, `ac_p1_t10_mention_and_assignment_emailed` |
 | AC-ADMIN-1-1 | P2-T8a | `ac_p2_t8a_settings_keep_the_server_limits`, `ac_p2_t8a_out_of_range_setting_is_named`, `ac_p2_t8a_first_response_never_after_resolution`, `ac_p2_t8a_saved_group_replaces_only_itself`, `ac_p2_t8a_defaults_delete_nothing`, `ac_p2_t8a_configured_targets_until_first_save`, `ac_p2_t8a_who_changes_settings`, `ac_p2_t8a_saved_settings_win_and_are_audited`, `ac_p2_t8a_stale_settings_page_refused`, `ac_p2_t8a_sensitive_settings_require_reauth`, `ac_p2_t8a_late_reading_never_undoes_a_change`, `ac_p2_t8a_never_is_kept_even_when_already_shown`, `ac_p2_t8a_closing_stops_within_a_pass_and_on_unreadable_settings`, `ac_p2_t8a_database_keeps_the_limits`, `ac_p2_t8a_deadlines_follow_the_saved_settings`, `ac_p2_t8a_retention_follows_the_saved_settings` |
+| AC-ADMIN-1-2 | P2-T8a | `ac_p2_t8a_settings_page_by_role`, `ac_p2_t8a_everyday_saved_or_explained`, `ac_p2_t8a_lasting_confirmed_with_the_key`, `ac_p2_t8a_count_matches_what_is_due`, `ac_p2_t8a_settings_page_e2e`, `ac_p2_t8a_settings_form_limit` (navigateur, FR et AR, clavier, axe) |
 
 ## 2. Exigences sans critère chiffré (tâche de réalisation)
 

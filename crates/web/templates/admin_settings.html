@@ -1,0 +1,53 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("settings-title") }} · {% endblock %}
+{% macro number(f, described) %}<input type="number" name="{{ f.field.name }}" value="{{ f.value }}" min="{{ f.field.min }}" max="{{ f.field.max }}" inputmode="numeric"{% if !f.field.never %} required{% endif %}{% if f.wrong %} aria-invalid="true"{% endif %} aria-describedby="{{ described }}{% if f.wrong %} reglage-erreur{% endif %}"{% endmacro %}
+{% macro hint(f) %}<p class="hint" id="aide-{{ f.field.name }}">{{ tr.with("settings-min", f.field.min) }} {{ tr.with("settings-max", f.field.max) }} {{ tr.with("settings-proposed", f.field.proposed) }}</p>{% endmacro %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("settings-title") }}</h1>
+<p>{{ tr.msg("settings-intro") }}</p>
+</div>
+</header>
+{%- if let Some(n) = notice %}
+{%- if n.is_error() %}
+<p role="alert" id="reglage-erreur" class="form-error" tabindex="-1" autofocus>{{ n.text(tr) }}</p>
+{%- else %}
+<p role="status" class="fait">{{ n.text(tr) }}</p>
+{%- endif %}
+{%- endif %}
+<h2>{{ tr.msg("settings-everyday") }}</h2>
+<form class="reglages-form" hx-post="/admin/settings" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="version" value="{{ version }}">
+{%- for f in everyday %}
+<label>{{ tr.msg(f.label) }}
+{% call number(f, "aide-" ~ f.field.name) %}{% endcall %}></label>
+{% call hint(f) %}{% endcall %}
+{%- endfor %}
+<h2>{{ tr.msg("settings-targets") }}</h2>
+<p class="hint" id="aide-objectifs">{{ tr.msg("settings-targets-help") }}</p>
+<table class="tags">
+<thead><tr><th scope="col">{{ tr.msg("triage-priority") }}</th><th scope="col">{{ tr.msg("settings-first") }}</th><th scope="col">{{ tr.msg("settings-resolution") }}</th></tr></thead>
+<tbody>
+{%- for (priority, first, resolution) in targets %}
+<tr><th scope="row">{{ tr.msg(priority) }}</th>
+<td>{% call number(first, "aide-objectifs") %}{% endcall %} aria-label="{{ tr.msg(first.label) }}"></td>
+<td>{% call number(resolution, "aide-objectifs") %}{% endcall %} aria-label="{{ tr.msg(resolution.label) }}"></td></tr>
+{%- endfor %}
+</tbody>
+</table>
+<p><button>{{ tr.msg("settings-save") }}</button></p>
+</form>
+<h2 id="durable">{{ tr.msg("settings-lasting") }}</h2>
+<p>{{ tr.msg("settings-lasting-help") }}{% if !owner %} {{ tr.msg("settings-owner-only") }}{% endif %}</p>
+<form class="reglages-form" action="/admin/settings/lasting" method="get">
+{%- for f in lasting %}
+<label>{{ tr.msg(f.label) }}
+{% call number(f, "aide-" ~ f.field.name) %}{% endcall %}{% if !owner %} disabled placeholder="{{ tr.msg("settings-never") }}"{% endif %}></label>
+{% call hint(f) %}{% endcall %}
+{%- endfor %}
+{%- if owner %}
+<p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
+{%- endif %}
+</form>
+{% endblock %}
