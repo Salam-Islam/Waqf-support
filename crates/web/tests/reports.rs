@@ -91,7 +91,7 @@ async fn rows(app: &Router, query: &str, cookie: &str) -> R<Vec<Vec<String>>> {
 
 /// Les lignes d'un tableau de l'écran, en cases sans balise ni isolant ; la première est l'en-tête.
 fn screen(page: &str, table: &str) -> R<Vec<Vec<String>>> {
-    let (_, section) = page.split_once(&format!("<section aria-labelledby=\"{table}\">")).ok_or("tableau absent")?;
+    let (_, section) = page.split_once(&format!("<h2 id=\"{table}\">")).ok_or("tableau absent")?;
     let (section, _) = section.split_once("</table>").ok_or("fin du tableau")?;
     let text = |cell: &str| -> String {
         let inside: String = cell

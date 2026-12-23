@@ -16,7 +16,7 @@
 <div class="warnings"><p>{{ tr.msg(reason) }}</p></div>
 {%- endif %}
 {%- for v in views %}
-<section aria-labelledby="{{ v.name }}">
+<section>
 <h2 id="{{ v.name }}">{{ v.title }}</h2>
 <div class="tableau{% if v.name != "agents" %} semaines{% endif %}" role="region" aria-labelledby="{{ v.name }}" tabindex="0">
 <table class="tags">
