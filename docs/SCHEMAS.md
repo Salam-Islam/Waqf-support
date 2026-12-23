@@ -243,7 +243,7 @@ flowchart TB
 | `traitement` | si `blob_dir` est configuré | transforme chaque email du registre en message d'une demande (§5) |
 | `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes par `render` (§5) |
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste |
-| `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) |
+| `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, purge les bruts dont l'empreinte est effacée, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) ; `releve` et `traitement` attendent son premier passage |
 | `controle_file` | avec `traitement` | au démarrage puis une fois par jour, compare la file `inbound_queue` au registre et remet en file un email stocké depuis plus d'une heure qu'elle aurait perdu (ligne `ERROR`) |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
 | `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours |
@@ -268,6 +268,7 @@ Surveillance, en trois étages :
 - **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `rapprochement_ecart`, `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
 - **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé, serveur en panne depuis une vingtaine de minutes) : `/tasksz` rend `envoi_bloque`.
 - **Dossier des indésirables introuvable** : `/tasksz` rend `indesirables_introuvables`.
+- **Effacement** : `/tasksz` rend `effacement_en_panne` (dernier passage en échec) ou `efface_revenu` (message d'un contact en service venu d'un email effacé).
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
 lit à la main sur le serveur. L'empreinte d'audit est une option de la pile de staging (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
@@ -496,7 +497,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 55 tables sont dessinées en huit groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 57 tables sont dessinées en huit groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -530,6 +531,14 @@ erDiagram
   }
   erasure_blobs {
     bytea blob_sha256 PK
+    timestamptz queued_at
+  }
+  erased_raws {
+    bytea raw_sha256 PK
+    timestamptz listed_at
+  }
+  erasure_followups {
+    uuid contact_id PK
     timestamptz queued_at
   }
   contact_emails {
@@ -967,7 +976,9 @@ erDiagram
 `audit_log` et `chain_lock` vivent dans le schéma `audit`. `audit_anchors` est le relevé des empreintes d'audit parties par email : il
 recopie un numéro et une empreinte de `audit_log`, sans clé étrangère. `inbound_purges` est écrite par l'effacement d'un contact
 (P2-T8b) ; la raison `retention` attend la durée de conservation du brut (§12). `erasure_blobs` (empreintes de contenus effacés à supprimer
-du stockage) n'a pas de clé étrangère : un contenu est partagé par empreinte.
+du stockage) et `erased_raws` (empreintes des bruts effacés, copiées dans la liste hors base ; un email de même empreinte est purgé dès
+son enregistrement, 0094) n'ont pas de clé étrangère : un contenu est partagé par empreinte. `erasure_followups` (0094) : fiches
+liées à une personne effacée, notées dans sa transaction et effacées à la suite par la tâche `effacement`.
 
 ## 10. Rôles SQL : qui peut écrire quoi
 
