@@ -207,3 +207,52 @@ async fn ac_p1_t12_newer_draft_never_overwritten() -> R {
     assert!(drafts::read(&mut *app.acquire().await?, &aisha, id).await?.is_none());
     Ok(())
 }
+
+/// Attend que `count` connexions de la base soient arrêtées sur un verrou.
+async fn blocked(pool: &PgPool, count: i64) -> R {
+    for _ in 0..300 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await?;
+        if waiting == count {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    Err(format!("{count} attentes de verrou jamais vues").into())
+}
+
+/// Audit du 22 déc. 2026 (B10) : le premier enregistrement d'un brouillon pendant l'envoi du même agent. L'envoi prend la
+/// demande puis le brouillon ; l'enregistrement suit le même ordre : les deux aboutissent, sans interblocage.
+#[tokio::test]
+async fn ac_p1_t12_first_draft_during_a_send_never_deadlocks() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let aisha = agent(&pool, AISHA).await?;
+    let id = conversation(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let state = State::Opened(Box::new(PgRepo::new(app.clone()).load(id).await?.ok_or("absente")?));
+    let State::Opened(c) = &state else { return Err("absente".into()) };
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AISHA)?, Role::Agent)?)?;
+    let command = Command::SendPublicReply { cap, expected: c.version(), message: new_message_id(&app).await? };
+    let decided = decide(&state, command, at(10)?)?;
+    // La boîte tenue ailleurs arrête l'envoi quand il a déjà pris la demande.
+    let mut mailbox = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM mailboxes FOR UPDATE").execute(&mut *mailbox).await?;
+    let (sender, text, now) = (app.clone(), body("Salam")?, at(10)?);
+    let sending = tokio::spawn(async move {
+        let actions = MacroActions::none();
+        let cancel = domain::reply::CancelWindow::default();
+        let reply = QueuedReply { decided: &decided, body: &text, now, cancel, actions: &actions, files: &[] };
+        queue_public_reply(&sender, reply).await
+    });
+    blocked(&pool, 1).await?;
+    let (saver, text, seen, now) = (app.clone(), body("Salam")?, Version::new(0)?, at(10)?);
+    let saving = tokio::spawn(async move { drafts::save(&saver, &aisha, id, &text, seen, None, now).await });
+    blocked(&pool, 2).await?;
+    mailbox.rollback().await?;
+    sending.await??;
+    assert_eq!(saving.await??, Saved::Superseded, "l'envoi est passé d'abord");
+    Ok(())
+}

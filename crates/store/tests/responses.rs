@@ -779,6 +779,15 @@ async fn ac_p1_t21_late_follows_original_text() -> R {
     assert_eq!(common.iter().map(|r| r.state).collect::<Vec<_>>(), [UpToDate, ToReview]);
     assert_eq!(common.get(1).and_then(|r| r.source.clone()).as_deref(), Some("Ouvrez les réglages."));
     assert!(email.is_empty());
+    // Réécriture d'un bloc : le passage laissé tel quel reste à revoir ; tout réécrit, ou l'original : rien à garder.
+    let carried =
+        |body: &str| Ok::<_, Box<dyn std::error::Error>>(response.carried_sources(locale("ar")?, &text(body)?));
+    let sources = carried("أهلا.\n\nافتحوا الإعدادات.")?.ok_or("sources")?;
+    assert_eq!(sources.common, ["Bonjour.", "Ouvrez les réglages."]);
+    assert!(sources.email.is_empty());
+    assert_eq!(carried("أهلا.\n\nافتحوا الشاشة.")?, None);
+    assert_eq!(response.carried_sources(locale("fr")?, &text("Bonjour.")?), None);
+    assert_eq!(response.carried_sources(locale("en")?, &text("Hello.")?), None);
     // L'original n'a pas de passages à revoir ; retour au premier texte : la traduction redevient à jour.
     let fr = response.revisions.iter().find(|r| r.lang.as_str() == "fr").ok_or("fr")?;
     assert!(!response.late(fr) && response.passages(fr).is_none());
@@ -795,6 +804,7 @@ async fn ac_p1_t21_late_follows_original_text() -> R {
     let response = responses::get(&mut conn, id).await?;
     let ar = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
     assert!(!response.late(ar));
+    assert_eq!(response.carried_sources(locale("ar")?, &text("مرحبا.")?), None, "déjà à jour");
     // Seul le texte d'email, puis seul un lien, changent : la traduction est à revoir chaque fois.
     for (expected, common, email) in [
         (3, "Bonjour.\n\nOuvrez les réglages.", Some("Bonjour {{contact.prenom}},")),

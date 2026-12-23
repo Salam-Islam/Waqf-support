@@ -62,6 +62,28 @@ impl FsBlobStore {
         Ok(Self { root })
     }
 
+    /// Efface les fichiers temporaires qu'une écriture coupée a laissés (plus vieux que `BLOB_TEMP_MAX_AGE`) et en rend
+    /// le nombre : une copie d'email que ni la purge ni l'effacement d'une personne ne verraient. Un fichier ou un
+    /// sous-dossier illisible est passé.
+    pub fn sweep(&self) -> Result<usize, BlobError> {
+        let inside = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path());
+        let mut swept = 0;
+        for first in fs::read_dir(&self.root).map_err(unavailable)?.flatten() {
+            for file in inside(&first.path()).flat_map(|second| inside(&second).collect::<Vec<_>>()) {
+                let temp = file.file_name().is_some_and(|name| name.as_encoded_bytes().starts_with(b".tmp-"));
+                // `None` tant que l'âge n'atteint pas la borne, ou s'il est illisible.
+                let expired = || {
+                    let age = fs::symlink_metadata(&file).ok()?.modified().ok()?.elapsed().ok()?;
+                    age.checked_sub(limits::BLOB_TEMP_MAX_AGE)
+                };
+                if temp && expired().is_some() && fs::remove_file(&file).is_ok() {
+                    swept += 1;
+                }
+            }
+        }
+        Ok(swept)
+    }
+
     /// Dossier et chemin d'un contenu.
     fn locate(&self, key: RawSha256) -> (PathBuf, PathBuf) {
         let hex = key.to_hex();

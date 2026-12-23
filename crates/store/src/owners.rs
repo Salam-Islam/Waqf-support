@@ -61,20 +61,21 @@ pub async fn name(conn: &mut PgConnection, email: &EmailAddress, now: Timestamp)
 /// Retire le rôle propriétaire (le compte redevient administrateur), sauf au dernier propriétaire actif.
 pub async fn remove(conn: &mut PgConnection, email: &EmailAddress, now: Timestamp) -> Result<AgentId, OwnerError> {
     let mut tx = conn.begin().await?;
-    // Verrou de tous les propriétaires actifs, toujours dans le même ordre : deux retraits simultanés se suivent.
-    let owners: Vec<String> = sqlx::query_scalar(
-        "SELECT id::text FROM agents WHERE role = 'owner' AND disabled_at IS NULL ORDER BY id FOR UPDATE",
+    // Verrou de tous les propriétaires actifs et du compte visé, dans l'ordre des identifiants, comme l'écran Équipe
+    // (`team::hold`) : deux gestes simultanés se suivent.
+    let owners: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT id::text, role = 'owner' AND disabled_at IS NULL FROM agents
+         WHERE (role = 'owner' AND disabled_at IS NULL) OR email = $1::citext ORDER BY id FOR UPDATE",
     )
+    .bind(email.as_str())
     .fetch_all(&mut *tx)
     .await?;
-    let owners =
-        owners.iter().map(|id| AgentId::parse(id)).collect::<Result<Vec<_>, _>>().map_err(|_| OwnerError::Corrupt)?;
     // Un compte désactivé peut être retiré : il ne compte pas parmi les propriétaires actifs.
     let (agent, role, _) = locked_account(&mut tx, email).await?;
     if role != "owner" {
         return Err(OwnerError::NotOwner);
     }
-    if !owners.iter().any(|id| *id != agent) {
+    if !owners.iter().any(|(id, active)| *active && *id != agent.to_string()) {
         return Err(OwnerError::LastOwner);
     }
     set_role(&mut tx, agent, "admin").await?;
@@ -88,11 +89,12 @@ pub(crate) async fn locked_account(
     tx: &mut Transaction<'_, Postgres>,
     email: &EmailAddress,
 ) -> Result<(AgentId, String, bool), OwnerError> {
-    let row: Option<(String, String, bool)> =
-        sqlx::query_as("SELECT id::text, role::text, disabled_at IS NOT NULL FROM agents WHERE email = $1 FOR UPDATE")
-            .bind(email.as_str())
-            .fetch_optional(&mut **tx)
-            .await?;
+    let row: Option<(String, String, bool)> = sqlx::query_as(
+        "SELECT id::text, role::text, disabled_at IS NOT NULL FROM agents WHERE email = $1::citext FOR UPDATE",
+    )
+    .bind(email.as_str())
+    .fetch_optional(&mut **tx)
+    .await?;
     let (id, role, disabled) = row.ok_or(OwnerError::NoAccount)?;
     Ok((AgentId::parse(&id).map_err(|_| OwnerError::Corrupt)?, role, disabled))
 }

@@ -263,3 +263,79 @@ async fn ac_p0_t8b_login_errors_translated() -> R<()> {
     );
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (10-W10) : les routes de connexion, ouvertes à tous, ne lisent pas un corps de plusieurs Mio.
+#[tokio::test]
+async fn ac_p0_t8b_login_bodies_are_small() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let csrf = login_page(&app, "/login").await?;
+    let body = |size: usize| format!(r#"{{"email":"a@example.org","x":"{}"}}"#, "a".repeat(size));
+    let max = limits::AUTH_BODY_MAX_BYTES;
+    let sent = send(&app, post("/login/options", &csrf, "203.0.113.7", &body(max / 2))?).await?;
+    assert_eq!(sent.0, StatusCode::OK);
+    let (large, login) = (StatusCode::PAYLOAD_TOO_LARGE, StatusCode::UNAUTHORIZED);
+    for (path, want) in [
+        ("/login/options", large),
+        ("/login/finish", large),
+        ("/login/recovery", large),
+        ("/invitation/x/options", large),
+        ("/invitation/x/passkey", large),
+        // Sans session, le corps n'est pas lu du tout.
+        ("/reauth/options", login),
+        ("/reauth", login),
+        ("/passkeys/new/options", login),
+        ("/passkeys/new/passkey", login),
+    ] {
+        assert_eq!(send(&app, post(path, &csrf, "203.0.113.7", &body(max))?).await?.0, want, "{path}");
+    }
+    Ok(())
+}
+
+/// Messages d'avertissement du journal, sans leurs champs.
+#[derive(Clone, Default)]
+struct Warnings(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl tracing::field::Visit for Warnings {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if let Ok(mut lines) = self.0.lock() {
+            lines.push(format!("{}={value:?}", field.name()));
+        }
+    }
+}
+
+impl tracing::Subscriber for Warnings {
+    fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool {
+        *meta.level() == tracing::Level::WARN
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::Id {
+        tracing::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::Id, _: &tracing::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        event.record(&mut self.clone());
+    }
+    fn enter(&self, _: &tracing::Id) {}
+    fn exit(&self, _: &tracing::Id) {}
+}
+
+/// Audit du 22 déc. 2026 (06-K2) : une passkey enregistrée que cette version ne sait plus lire laisse un avertissement,
+/// qui dit combien et jamais de qui.
+#[tokio::test]
+async fn ac_p0_t8b_unreadable_passkey_leaves_a_warning() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    agent_with_passkey(&pool, "aicha@example.org").await?;
+    let app = app(&pool)?;
+    let csrf = login_page(&app, "/login").await?;
+    let warnings = Warnings::default();
+    let _guard = tracing::subscriber::set_default(warnings.clone());
+    let ask = || post("/login/options", &csrf, "203.0.113.7", r#"{"email":"aicha@example.org"}"#);
+    let seen = || warnings.0.lock().map(|lines| lines.join(" ")).unwrap_or_default();
+    assert_eq!(send(&app, ask()?).await?.0, StatusCode::OK);
+    assert!(!seen().contains("illisible"), "{}", seen());
+    sqlx::query("UPDATE agent_passkeys SET passkey_json = '{}'").execute(&pool).await?;
+    assert_eq!(send(&app, ask()?).await?.0, StatusCode::OK, "même réponse que pour une adresse inconnue");
+    assert!(seen().contains("illisible") && seen().contains("nombre=1") && !seen().contains('@'), "{}", seen());
+    Ok(())
+}

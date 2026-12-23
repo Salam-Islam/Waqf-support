@@ -1347,7 +1347,16 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     let closing = changes.clone();
     // Copies reconstruites des pièces jointes (P1-T7c1) : sans dossier lisible, la page liste les pièces sans aperçu.
     let blobs = config.blob_dir.as_deref().and_then(|dir| match store::blobs::FsBlobStore::open(dir) {
-        Ok(blobs) => Some(Arc::new(blobs) as Arc<dyn domain::ports::BlobStore + Send + Sync>),
+        Ok(blobs) => {
+            // Restes d'écritures coupées par l'arrêt précédent ; hors du chemin du démarrage.
+            let left = blobs.clone();
+            tokio::task::spawn_blocking(move || match left.sweep() {
+                Ok(0) => {}
+                Ok(count) => tracing::info!(count, "contenus : fichiers temporaires abandonnés effacés"),
+                Err(error) => tracing::error!(%error, "contenus : fichiers temporaires non vérifiés"),
+            });
+            Some(Arc::new(blobs) as Arc<dyn domain::ports::BlobStore + Send + Sync>)
+        }
         Err(error) => {
             tracing::error!(%error, "pièces jointes : blob_dir illisible, aucune copie servie");
             None

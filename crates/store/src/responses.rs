@@ -8,7 +8,7 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError,
 use domain::authz::{CanEditSharedResponses, CanReply};
 use domain::response::{LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::response_actions::{MacroActions, MacroAssign};
-use domain::response_passage::{self, PassageRow};
+use domain::response_passage::{self, PassageRow, Rewritten};
 use domain::{AgentId, ConversationNumber, IdError, Locale, ResponseId, Timestamp, limits};
 use sqlx::{Connection, PgConnection};
 
@@ -217,6 +217,23 @@ impl Response {
             (0..passages.len()).map(|i| sources.get(i).cloned().unwrap_or_default()).collect()
         };
         PassageSources { common: align(&common, &sources), email: align(&email, &sources_email) }
+    }
+
+    /// Sources à enregistrer quand la traduction `lang` est réécrite d'un bloc (ADR 0022 point 5) : tant qu'elle est à
+    /// revoir et qu'un passage reste tel quel, ce passage garde la sienne et reste à revoir. `None` : le texte entier
+    /// traduit l'original en vigueur (langue nouvelle, déjà à jour ou réécrite en entier ; original).
+    pub fn carried_sources(&self, lang: Locale, written: &Translation) -> Option<PassageSources> {
+        let current = self.revisions.iter().find(|r| r.lang == lang).filter(|r| self.late(r))?;
+        let (original, original_email) = self.original().map(|r| split_both(&r.translation))?;
+        let (old, old_email) = split_both(&current.translation);
+        let sources = self.passage_sources(current);
+        let (new, new_email) = split_both(written);
+        let carry = |original: &[String], passages, sources, new: &[String]| {
+            response_passage::carried(original, &Rewritten { passages, sources }, new)
+        };
+        let (common, kept) = carry(&original, old, sources.common, &new);
+        let (email, kept_email) = carry(&original_email, old_email, sources.email, &new_email);
+        (kept || kept_email).then_some(PassageSources { common, email })
     }
 
     /// Passages d'une traduction face à l'original en vigueur, texte commun puis texte d'email ; `None` pour

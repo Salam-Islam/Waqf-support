@@ -214,12 +214,21 @@ fn build(
         .route("/events", get(events::stream))
         .route("/ping", post(ping))
         .route("/invitation/{token}", get(enrolment::page))
-        .route("/invitation/{token}/options", post(enrolment::options))
-        .route("/invitation/{token}/passkey", post(enrolment::passkey))
+        .route(
+            "/invitation/{token}/options",
+            post(enrolment::options).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)),
+        )
+        .route(
+            "/invitation/{token}/passkey",
+            post(enrolment::passkey).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)),
+        )
         .route("/login", get(login::page))
-        .route("/login/options", post(login::options))
-        .route("/login/finish", post(login::finish))
-        .route("/login/recovery", post(login_recovery::recover))
+        .route("/login/options", post(login::options).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)))
+        .route("/login/finish", post(login::finish).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)))
+        .route(
+            "/login/recovery",
+            post(login_recovery::recover).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)),
+        )
         .route("/logout", post(session::logout))
         .route("/sessions/others", post(session::logout_others))
         .route(
@@ -227,10 +236,16 @@ fn build(
             post(preferences::language).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
         .route("/passkeys/new", get(add_passkey::page))
-        .route("/passkeys/new/options", post(add_passkey::options))
-        .route("/passkeys/new/passkey", post(add_passkey::passkey))
-        .route("/reauth/options", post(reauth::options))
-        .route("/reauth", post(reauth::finish))
+        .route(
+            "/passkeys/new/options",
+            post(add_passkey::options).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)),
+        )
+        .route(
+            "/passkeys/new/passkey",
+            post(add_passkey::passkey).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)),
+        )
+        .route("/reauth/options", post(reauth::options).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)))
+        .route("/reauth", post(reauth::finish).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)))
         .route("/inbox", get(inbox::page))
         .route("/search", get(search::page))
         .route("/search/bulk", post(search_bulk::post).layer(DefaultBodyLimit::max(limits::BULK_FORM_MAX_BYTES)))

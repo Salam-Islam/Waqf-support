@@ -64,6 +64,11 @@ async fn ac_p0_t8b_login_passkeys_of_active_agent_only() -> R<()> {
         assert!(passkeys::for_login(&mut conn, &email(absent)?).await?.is_none(), "{absent}");
     }
 
+    // Adresse enregistrée à la main avec une majuscule : le compte se connecte quand même (06-X1).
+    let capital = agent(&pool, "Majuscule@example.org", &[4]).await?;
+    let account = passkeys::for_login(&mut conn, &email("majuscule@example.org")?).await?.ok_or("majuscule")?;
+    assert_eq!(account.agent, capital);
+
     // Jamais plus de `PASSKEYS_PER_AGENT_MAX` passkeys lues.
     let many: Vec<u8> = (10..).take(limits::PASSKEYS_PER_AGENT_MAX + 1).collect();
     agent(&pool, "beaucoup@example.org", &many).await?;

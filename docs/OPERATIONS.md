@@ -38,6 +38,8 @@ Procédure (automatisée par la CI, approuvée à la main pour la production) :
 3. En cas d'échec des tests de fumée : retour automatique au digest noté ; le script sort en erreur dans tous les cas.
 ```
 Une migration qui n'obtient pas ses verrous en 2 s (0093, traitement en cours) échoue sans rien changer : relancer `deploy.sh`.
+Toute autre migration abandonne de même après 10 s d'attente d'un verrou (`DB_MIGRATE_LOCK_TIMEOUT`) : chercher une session `psql` ou une sauvegarde en
+cours, puis relancer `deploy.sh`. Les migrations d'avant le verrou refusé restent appliquées ; relancer reprend à celle qui a échoué.
 Migrations « contract » (suppression de colonnes) : **une version plus tard**, jamais dans la même livraison.
 Le retour arrière remet l'ancienne image, jamais l'ancien schéma : c'est pourquoi `deploy.sh` fait une sauvegarde (`backup.sh`, dossier `WAQF_BACKUPS`,
 `/srv/waqf/backups` par défaut) juste avant toute migration dès qu'une base existe (décidé sur le conteneur PostgreSQL, pas sur le digest noté). Une livraison sans sauvegarde réussie est refusée, version en service
@@ -47,7 +49,7 @@ dans sa liste approuvée, ajoutée par une PR qui montre que la version précéd
 Revenir à une version antérieure à la main (`deploy.sh <ancien digest>`, P2-T22d) : l'ancienne image accepte une base qui a des migrations plus récentes que les siennes (elles ne font qu'ajouter) et ne joue rien de plus ; une migration inconnue plus ancienne que sa dernière (trou, base d'une autre branche) reste refusée. Si une migration de la liste approuvée (destructive) est entre les deux versions, l'ancienne version ne fonctionne plus sur ce schéma : restaurer alors la sauvegarde `avant-migration-*` de la livraison concernée.
 
 Base (P0-T9b) :
-- Délais (audit du 9 déc. 2026) : chaque connexion de l'application annule une requête de plus de 30 s, abandonne une attente de verrou après 5 s et ferme une transaction restée ouverte sans rien faire pendant 1 min (`domain::limits::DB_*`). Le web et les tâches de fond ont chacun 10 connexions au plus ; s'y ajoute une connexion par boîte relevée (verrou de relève, hors de ces groupes), plus le migrateur et la sauvegarde : le réglage par défaut de PostgreSQL (`max_connections` = 100) suffit, ne pas le baisser sous 20 + nombre de boîtes + 5. Ces délais sont posés par l'application sur ses propres connexions : le migrateur, `bootstrap-admin` et une session `psql` d'exploitation n'en ont pas (une transaction oubliée dans `psql` gêne donc l'application : les éléments touchés attendent, sans échec définitif).
+- Délais (audit du 9 déc. 2026) : chaque connexion de l'application annule une requête de plus de 30 s, abandonne une attente de verrou après 5 s et ferme une transaction restée ouverte sans rien faire pendant 1 min (`domain::limits::DB_*`). Le web et les tâches de fond ont chacun 10 connexions au plus ; s'y ajoute une connexion par boîte relevée (verrou de relève, hors de ces groupes), plus le migrateur et la sauvegarde : le réglage par défaut de PostgreSQL (`max_connections` = 100) suffit, ne pas le baisser sous 20 + nombre de boîtes + 5. Ces délais sont posés par l'application sur ses propres connexions : le migrateur n'a que l'attente de verrou (10 s), `bootstrap-admin` et une session `psql` d'exploitation n'ont rien (une transaction oubliée dans `psql` gêne donc l'application : les éléments touchés attendent, sans échec définitif).
 - Créée une fois `OWNER migrator`, en collation intégrée `PG_UNICODE_FAST` (ADR 0013) ; `app migrate` refuse toute autre base.
 - Premier déploiement seulement : `app migrate --bootstrap <superutilisateur>` (mot de passe dans le secret `superuser_password`) joue les migrations
   qui créent des rôles (0001, 0003) et donne la table de suivi à `migrator`. Ensuite, toujours `app migrate` (secret `migrator_password`).
@@ -282,7 +284,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   et la boîte mail garde les originaux (voir « Reprise des emails après sinistre » : curseur remis à zéro, tout est relu). La vraie protection est la copie hors serveur chiffrée
   (restic, ci-dessus), à mettre en place **avant la première vraie boîte de production** : stockage payant, décision du propriétaire.
 - Stockage objet des blobs : versioning activé, réplication quotidienne vers le second fournisseur.
-- **Brut des emails en staging** (P1-T2) : dossier local `blob_dir` (`<blob_dir>/sha256/ab/cd/<empreinte>`), dossiers en 0700 et fichiers en 0600, rien pour les
+- **Brut des emails en staging** (P1-T2) : dossier local `blob_dir` (`<blob_dir>/sha256/ab/cd/<empreinte>` ; à chaque démarrage, l'application y efface les restes `.tmp-*` de plus d'une heure, laissés par une écriture coupée), dossiers en 0700 et fichiers en 0600, rien pour les
   « autres » (sinon démarrage refusé). Il contient des données personnelles. Durée de conservation : **sans limite pour l'instant** (décision du
   propriétaire du 8 déc. 2026, réglage à offrir ; SECURITY §7 prévoit 90 jours). Un brut purgé garde sa ligne dans `inbound_emails`, marquée dans
   `inbound_purges`, pour qu'une relecture de la boîte ne le ressuscite jamais. Côté boîte IMAP, les emails relevés y restent : leur rétention est P2-T16.

@@ -17,8 +17,8 @@ use crate::recovery::{self, RecoveryCodeHash};
 /// adresse) et annonce à la personne et à l'administration. Rien d'écrit en cas de refus.
 ///
 /// Le verrou `FOR UPDATE` du compte attend toute écriture en cours qui le cite (session, passkey, codes, invitation),
-/// puis la voit : rien d'ouvert juste avant n'y échappe. Une écriture commencée mais bloquée par ce verrou tient déjà
-/// une ligne effacée ici : PostgreSQL arrête l'une des deux (interblocage), et la commande peut être relancée.
+/// puis la voit : rien d'ouvert juste avant n'y échappe. Un accès lancé pendant la remise à zéro attend ce verrou sans
+/// rien tenir (`sessions::lock_account`), puis ne trouve plus ce qui l'ouvrait.
 pub async fn reset(
     conn: &mut PgConnection,
     email: &EmailAddress,
