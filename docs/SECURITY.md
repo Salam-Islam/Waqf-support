@@ -166,7 +166,9 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   boîte, même quand une autre ligne prend le relais : un mot de passe faux ne martèle pas le serveur. Limite : le contrôle se fait juste avant
   l'envoi, sans verrou, donc au plus deux connexions si une réponse et une annonce arrivent à échéance au même instant (l'empreinte et la sonde, ci-dessous, peuvent
   de même tomber sur cet instant). Une réponse attend 24 heures environ (`OUTBOX_HOLD_MAX`), puis passe en échec et la
-  demande revient à l'équipe ; une annonce attend 24 heures (`NOTICE_MAX_AGE`), puis est annulée avec une alerte ; un accusé de réception est abandonné après 24 heures (`ACK_MAX_AGE`).
+  demande revient à l'équipe ; une annonce attend 24 heures (`NOTICE_MAX_AGE`), puis est annulée avec une alerte ; un accusé de réception est abandonné après 24 heures (`ACK_MAX_AGE`). Limite
+  acceptée : si l'équipe répond avant qu'un accusé refusé soit relancé, `envoi_bloque` peut rester allumé jusqu'à cet abandon, même le mot de
+  passe corrigé.
   L'empreinte d'audit et la sonde du canari n'essaient pas non plus pendant cette attente. Sans réponse ni annonce en file, elles essaient chacune
   une fois par heure au plus.
   L'exploitant est alerté par le journal d'erreurs (jamais le mot de passe) et par `envoi_bloque` dans `/tasksz`. `envoi_bloque` ne dit rien quand
