@@ -133,6 +133,7 @@ pub struct RegistryGaps {
     pub refused: (u32, Vec<String>),
 }
 
+/// Un email au brut purgé (personne effacée, relu ou non de la boîte) n'est jamais un écart : plus rien n'est à traiter.
 pub async fn registry_gaps(
     pool: &PgPool,
     mailbox: MailboxId,
@@ -150,6 +151,7 @@ pub async fn registry_gaps(
                              THEN 'unprocessed' END AS kind
                  FROM inbound_emails i LEFT JOIN inbound_outcomes o ON o.inbound_id = i.id
                  WHERE i.mailbox_id = $1::uuid
+                   AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)
                    AND i.received_at > 'epoch'::timestamptz + $3 * interval '1 microsecond'
                    AND i.received_at <= 'epoch'::timestamptz + $2 * interval '1 microsecond') AS e
            WHERE kind IS NOT NULL) AS g

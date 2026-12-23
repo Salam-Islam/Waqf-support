@@ -313,7 +313,7 @@ async fn ac_p2_t8b_erasure_refused_while_busy() -> TestResult {
     let erased: i64 =
         sqlx::query_scalar("SELECT count(*) FROM contacts WHERE erased_at IS NOT NULL").fetch_one(&pool).await?;
     assert_eq!(erased, 0);
-    // Un email en attente dans une autre boîte ne la concerne pas : l'effacement passe.
+    // Un email en attente dans une autre boîte est peut-être d'elle : refus aussi.
     sqlx::raw_sql(
         "INSERT INTO inbound_outcomes (inbound_id, outcome, refuse_reason)
            SELECT id, 'refused', 'too_many_parts' FROM inbound_emails WHERE uid = 9;
@@ -324,7 +324,18 @@ async fn ac_p2_t8b_erasure_refused_while_busy() -> TestResult {
     )
     .execute(&pool)
     .await?;
+    assert!(matches!(erase(&pool, NADIA).await?, Err(ErasureError::Busy)));
+    // Personne ne traite une boîte désactivée : son email ne bloque pas l'effacement pour toujours.
+    sqlx::query("UPDATE mailboxes SET enabled = false WHERE address = 'autre@example.org'").execute(&pool).await?;
     assert_eq!(erase(&pool, NADIA).await??, Erased::Now);
+    // Un email en échec définitif non plus : il a son issue, il est sorti de la file.
+    sqlx::raw_sql(
+        "UPDATE mailboxes SET enabled = true WHERE address = 'autre@example.org';
+         INSERT INTO inbound_outcomes (inbound_id, outcome) SELECT inbound_id, 'failed' FROM inbound_queue",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(erase(&pool, KARIM).await??, Erased::Now);
     Ok(())
 }
 

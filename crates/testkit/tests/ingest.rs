@@ -776,3 +776,50 @@ async fn ac_p1_t13c_reception_records_the_language_event() -> TestResult {
     assert_eq!(languages(&pool, id).await?.0, Some("fr".into()));
     Ok(())
 }
+
+/// Le brut est purgé (effacement d'un contact) pendant que le traitement a déjà l'email en main : ni message, ni contact,
+/// ni issue, que la purge soit validée avant l'écriture ou pendant (l'écriture l'attend). Un doublon non plus.
+#[tokio::test]
+async fn ac_p2_t8b_raw_purged_in_hand_creates_nothing() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let emails = stored(&pool, "inbox", 4).await?;
+    let [before, during, first, twin] = emails.as_slice() else { return Err("quatre emails attendus".into()) };
+    let app = app_pool(&pool).await?;
+    let purge = "INSERT INTO inbound_purges (inbound_id, reason) VALUES ($1::uuid, 'erasure')";
+    opened(ingest(&app, first, &email("un@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+
+    for (purged, id) in [(before, "deux@example.net"), (twin, "un@example.net")] {
+        sqlx::query(purge).bind(purged.id()).execute(&pool).await?;
+        let got = ingest(&app, purged, &email(id, FROM), Category::Human, ThreadDecision::New).await?;
+        assert_eq!(got, Ingested::AlreadyDone, "{id}");
+    }
+
+    let mut open = pool.begin().await?;
+    sqlx::query(purge).bind(during.id()).execute(&mut *open).await?;
+    let (writer, in_hand) = (app.clone(), during.clone());
+    let late = tokio::spawn(async move {
+        let email = email("trois@example.net", "autre@example.net");
+        ingest(&writer, &in_hand, &email, Category::Human, ThreadDecision::New).await
+    });
+    let waiting =
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    for _ in 0..500 {
+        if late.is_finished() || count(&pool, waiting).await? > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(!late.is_finished(), "l'écriture attend la purge en cours");
+    open.commit().await?;
+    assert_eq!(late.await??, Ingested::AlreadyDone);
+
+    for (table, expected) in [
+        ("SELECT count(*) FROM messages", 1),
+        ("SELECT count(*) FROM contacts", 1),
+        ("SELECT count(*) FROM inbound_outcomes", 1),
+        ("SELECT count(*) FROM inbound_queue", 0),
+    ] {
+        assert_eq!(count(&pool, table).await?, expected, "{table}");
+    }
+    Ok(())
+}
