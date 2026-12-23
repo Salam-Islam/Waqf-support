@@ -5,12 +5,18 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use crate::authz::CanIngest;
+use crate::conversation::DomainError;
+use crate::decide::{Command, Decided, State, apply, decide, language_from_email};
 use crate::email::{EmailAddress, EmailError};
+use crate::ids::ConversationId;
+use crate::language::detect;
 use crate::limits;
 use crate::locale::Locale;
 use crate::proof_of_work::{ChallengeCrypto, ProofError, SolvedChallenge, verify};
 use crate::response::forbidden;
 use crate::timestamp::Timestamp;
+use crate::version::Version;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ContactMessageError {
@@ -137,13 +143,12 @@ impl Submission {
     pub fn admit(
         &self,
         disposable: &DisposableDomains,
-        now: Timestamp,
         crypto: &dyn ChallengeCrypto,
     ) -> Result<AdmittedRequest, Refusal> {
         if !self.trap.is_empty() {
             return Err(Refusal::Trap);
         }
-        let proof = verify(&self.challenge, &self.solution, now, crypto)?;
+        let proof = verify(&self.challenge, &self.solution, crypto)?;
         let email = EmailAddress::parse(self.email.trim())?;
         if disposable.contains(&email) {
             return Err(Refusal::DisposableDomain);
@@ -180,5 +185,62 @@ impl AdmittedRequest {
 
     pub fn proof(&self) -> &SolvedChallenge {
         &self.proof
+    }
+
+    /// Langue du message, lue dans son texte ; la langue de la page seulement s'il ne suffit pas (comme
+    /// `Content-Language` pour un email).
+    pub fn language(&self) -> Option<Locale> {
+        detect("", self.message.as_str(), self.locale.as_ref().map(Locale::as_str))
+    }
+
+    /// Ouvre la demande `id`, puis fixe sa langue si elle est connue, au nom du système. La capacité de la réception se
+    /// crée ici : une demande admise est la preuve que le formulaire peut ouvrir, et rien d'autre n'en sort.
+    pub fn open(&self, id: ConversationId, now: Timestamp) -> Result<Opening, DomainError> {
+        let opened = decide(&State::NotOpened, Command::Open { cap: CanIngest::for_reception_job(), id }, now)?;
+        let state = apply(&State::NotOpened, opened.events())?;
+        let State::Opened(conversation) = state else { return Err(DomainError::NotOpened) };
+        let version = conversation.version();
+        let language = match self.language() {
+            Some(spoken) => language_from_email(*conversation, CanIngest::for_reception_job(), spoken, now)?,
+            None => None,
+        };
+        Ok(Opening { opened, version, language })
+    }
+}
+
+/// Décisions d'ouverture d'une demande du formulaire, dans l'ordre où les écrire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opening {
+    pub opened: Decided,
+    /// Version de la demande après `opened`, avant `language`.
+    pub version: Version,
+    pub language: Option<Decided>,
+}
+
+/// Refus d'une clé d'idempotence mal écrite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("clé d'idempotence invalide")]
+pub struct IdempotencyKeyError;
+
+/// En-tête `Idempotency-Key` : tirée au hasard par le navigateur pour une demande, renvoyée à chaque relance. Lettres,
+/// chiffres, `-` et `_`, de `IDEMPOTENCY_KEY_MIN_BYTES` (128 bits en base 64) à `IDEMPOTENCY_KEY_MAX_BYTES`. `Debug` la masque.
+#[derive(Clone, PartialEq, Eq)]
+pub struct IdempotencyKey(String);
+
+impl IdempotencyKey {
+    pub fn parse(input: &str) -> Result<Self, IdempotencyKeyError> {
+        let sized = (limits::IDEMPOTENCY_KEY_MIN_BYTES..=limits::IDEMPOTENCY_KEY_MAX_BYTES).contains(&input.len());
+        let plain = input.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+        if sized && plain { Ok(Self(input.to_owned())) } else { Err(IdempotencyKeyError) }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for IdempotencyKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("IdempotencyKey(<masquée>)")
     }
 }
