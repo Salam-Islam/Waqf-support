@@ -409,6 +409,40 @@ async fn ac_p1_t9c_reply_waits_for_a_broken_mailbox() -> TestResult {
     Ok(())
 }
 
+/// Un serveur qui ne rend sa réponse qu'au bout de deux minutes.
+struct Slow<'a>(&'a testkit::FakeClock, Result<(), SendFailure>);
+
+impl OutboundMail for Slow<'_> {
+    async fn send(&self, _: &OutgoingMail) -> Result<(), SendFailure> {
+        self.0.advance(std::time::Duration::from_mins(2)).map_err(|_| SendFailure::Unknown)?;
+        self.1
+    }
+}
+
+/// Audit du 22 déc. 2026 (08, T12) : l'heure d'un envoi et celle de la reprise partent de la fin de l'envoi, pas de son
+/// début : après deux minutes d'attente, la reprise « dans une minute » était déjà échue.
+#[tokio::test]
+async fn ac_p1_t9b_outcome_dated_after_the_send() -> TestResult {
+    for (result, column) in [
+        (Err(SendFailure::Network), "SELECT (extract(epoch FROM next_attempt_at) * 1000000)::bigint FROM outbox"),
+        (Ok(()), "SELECT (extract(epoch FROM sent_at) * 1000000)::bigint FROM outbox"),
+    ] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        let (app, keys) = (app_pool(&pool).await?, keys()?);
+        let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?);
+        let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Slow(&clock, result));
+        let prefix = ConversationPrefix::parse("WS")?;
+        let (handled, done) =
+            jobs::outbox::run_batch(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock, || false).await;
+        done?;
+        assert_eq!(handled, 1);
+        let at: i64 = sqlx::query_scalar(column).fetch_one(&pool).await?;
+        assert_eq!((at - T0) / 1_000_000, if result.is_ok() { 120 } else { 180 }, "{column}");
+    }
+    Ok(())
+}
+
 /// Audit du 22 déc. 2026 (T6) : une panne du serveur de courrier de plus de 81 minutes ne perd plus la réponse. Elle attend
 /// en file, un essai par heure, puis part une seule fois avec le même `Message-ID` ; un jour après son départ prévu, elle
 /// passe en échec et la demande revient à l'équipe.
@@ -417,10 +451,12 @@ async fn ac_p1_t9c_reply_survives_a_long_server_outage() -> TestResult {
     const HOUR: i64 = 3_600_000_000;
     let start = |pool: PgPool| async move {
         fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
-        sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond', attempts = 4")
-            .bind(T0)
-            .execute(&pool)
-            .await?;
+        sqlx::query(
+            "UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond', attempts = 4",
+        )
+        .bind(T0)
+        .execute(&pool)
+        .await?;
         app_pool(&pool).await
     };
     let (pool, _db) = testkit::db::fresh().await?;
@@ -497,11 +533,9 @@ async fn ac_p1_t9b_reply_cites_ids_as_sent() -> TestResult {
     let as_sent = ("Client-1@EXAMPLE.net", "client-0@Example.NET");
     let kept = ("Client-1@example.net", "client-0@example.net");
     use domain::ports::BlobStore;
-    for (sent, cited) in [
-        (as_sent, as_sent),
-        (("Autre@EXAMPLE.net", as_sent.1), kept),
-        ((as_sent.0, "autre@example.net"), kept),
-    ] {
+    for (sent, cited) in
+        [(as_sent, as_sent), (("Autre@EXAMPLE.net", as_sent.1), kept), ((as_sent.0, "autre@example.net"), kept)]
+    {
         let (pool, _db) = testkit::db::fresh().await?;
         fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
         let raw = format!("Message-ID: <{}>\r\nReferences: <{}>\r\n\r\nBonjour", sent.0, sent.1);

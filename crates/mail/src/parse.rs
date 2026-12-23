@@ -254,9 +254,11 @@ fn dsn_report(message: &Message<'_>) -> Option<DsnReport> {
     }
     let mut report = DsnReport::default();
     for part in message.root_part().children() {
-        let body = part.raw_body();
-        let body = String::from_utf8_lossy(body.get(..limits::DSN_MAX_BYTES).unwrap_or(body));
-        if part.is_content_type("message", "delivery-status") {
+        let body = part.decoded();
+        let body = String::from_utf8_lossy(body.get(..limits::DSN_MAX_BYTES).unwrap_or(&body));
+        // Les formes `global` : adresses internationales (RFC 6533).
+        let is = |main, sub| part.is_content_type(main, sub);
+        if is("message", "delivery-status") || is("message", "global-delivery-status") {
             // Groupes séparés par une ligne vide : `Final-Recipient: rfc822; adresse` et `Action: failed | delayed`.
             for group in body.replace("\r\n", "\n").split("\n\n") {
                 let field = |name: &str| {
@@ -281,10 +283,9 @@ fn dsn_report(message: &Message<'_>) -> Option<DsnReport> {
         } else if report.original_message_id.is_none() {
             report.original_message_id = match part.nested() {
                 Some(nested) => nested.message_id().and_then(normalize_message_id),
-                None if part.is_content_type("text", "rfc822-headers") => body.lines().find_map(|l| {
-                    let (key, value) = l.split_once(':')?;
-                    key.trim().eq_ignore_ascii_case("message-id").then(|| normalize_message_id(value)).flatten()
-                }),
+                None if is("text", "rfc822-headers") || is("message", "global-headers") => {
+                    message_id_of_headers(body.as_bytes())
+                }
                 None => None,
             };
         }

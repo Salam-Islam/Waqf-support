@@ -574,6 +574,66 @@ async fn ac_p1_t1_ingests_only_checked_mailboxes() -> TestResult {
     Ok(())
 }
 
+/// Pause qui pose le secret manquant dès que la relève attend une boîte refusée, puis laisse quelques cycles se faire.
+#[derive(Clone)]
+struct RepairPause {
+    secret: PathBuf,
+    after: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Pause for RepairPause {
+    async fn pause(&mut self, delay: Duration) -> bool {
+        use std::sync::atomic::Ordering;
+        if delay == limits::INGEST_MAX_BACKOFF && !self.secret.exists() {
+            let _ = std::fs::write(&self.secret, "aaaa");
+            let _ = std::fs::set_permissions(&self.secret, std::os::unix::fs::PermissionsExt::from_mode(0o400));
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        !self.secret.exists() || self.after.fetch_add(1, Ordering::Relaxed) < 50
+    }
+}
+
+/// Audit du 22 déc. 2026 (08, T16) : parmi plusieurs boîtes, celle dont le secret est refusé est réessayée ; corrigé, ses
+/// emails sont relevés sans redémarrer, et les autres boîtes n'ont pas été arrêtées.
+#[tokio::test]
+async fn ac_p1_t18_refused_mailbox_ingested_once_its_secret_is_fixed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('other@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-late')",
+    )
+    .execute(&pool)
+    .await?;
+    let (dir, blobs) = blob_dir("late")?;
+    let credentials = dir.with_extension("credentials");
+    let _ = std::fs::remove_dir_all(&credentials);
+    std::fs::create_dir_all(&credentials)?;
+    std::fs::write(credentials.join("mailbox-support"), "aaaa")?;
+    std::fs::set_permissions(credentials.join("mailbox-support"), std::os::unix::fs::PermissionsExt::from_mode(0o400))?;
+    let opened = Mutex::new(Vec::new());
+    let connect = |mailbox: &MailboxConfig, _| {
+        opened.lock().map_err(|_| SourceError::Protocol)?.push(mailbox.login.clone());
+        let mut source = MemorySource::new(UidValidity::new(7).ok_or(SourceError::Protocol)?);
+        let raw = format!("Subject: a\r\n\r\n{}", mailbox.login).into_bytes();
+        source.deliver(MailFolder::Inbox, raw).map_err(|_| SourceError::Protocol)?;
+        Ok(source)
+    };
+    let pause = RepairPause { secret: credentials.join("mailbox-late"), after: Arc::default() };
+    let missing = Default::default();
+    let ingestion = ingest_all(&pool, Some(blobs), Some(&credentials), connect, &missing, pause);
+    let exit = tokio::time::timeout(Duration::from_secs(30), ingestion).await?;
+    assert_eq!(exit, jobs::supervise::Exit::Stopped);
+    let ingested: i64 =
+        sqlx::query_scalar("SELECT count(DISTINCT mailbox_id) FROM inbound_emails").fetch_one(&pool).await?;
+    assert_eq!(ingested, 2);
+    let mut opened = opened.into_inner()?;
+    opened.sort();
+    assert_eq!(opened, ["other@example.org", "support@example.org"], "chaque boîte ouverte une seule fois");
+    Ok(())
+}
+
 /// Base injoignable au démarrage : la relève attend (délai croissant borné) au lieu de partir sans vérifier les boîtes.
 #[tokio::test]
 async fn ac_p1_t1_ingest_waits_for_database() -> TestResult {

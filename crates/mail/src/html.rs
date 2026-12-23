@@ -179,13 +179,24 @@ fn pass(html: &str) -> Option<(String, u32, u32)> {
     let remote = Arc::new(AtomicU32::new(0));
     let inline = Arc::new(AtomicU32::new(0));
     let (remote_seen, inline_seen) = (Arc::clone(&remote), Arc::clone(&inline));
-    let table =
-        HashSet::from(["align", "valign", "colspan", "rowspan", "width", "border", "cellpadding", "cellspacing"]);
+    // `bgcolor` : une couleur seulement ; sans lui, un texte blanc prévu sur une cellule foncée devient illisible.
+    let table = HashSet::from([
+        "align",
+        "valign",
+        "colspan",
+        "rowspan",
+        "width",
+        "border",
+        "cellpadding",
+        "cellspacing",
+        "bgcolor",
+    ]);
     let tag_attributes = HashMap::from([
         ("a", HashSet::from(["href"])),
         ("img", HashSet::from(["src", "alt", "width", "height"])),
         ("font", HashSet::from(["color", "face", "size"])),
         ("table", table.clone()),
+        ("tr", HashSet::from(["bgcolor"])),
         ("td", table.clone()),
         ("th", table),
     ]);

@@ -42,6 +42,17 @@ struct Mailbox {
     announced: BTreeMap<u32, usize>,
     /// Email dont la lecture coupe la connexion.
     cut: Option<u32>,
+    idle: Idle,
+}
+
+/// Ce que fait le serveur d'une commande `IDLE`.
+#[derive(Default, Clone, Copy)]
+enum Idle {
+    /// `BAD` : il ne la connaît pas.
+    #[default]
+    Unknown,
+    /// Acceptée, puis « je suis là » sans arrêt, sans rien de neuf.
+    Chatty,
 }
 
 type Shared = Arc<Mutex<Mailbox>>;
@@ -124,7 +135,21 @@ async fn converse(tcp: TcpStream, acceptor: TlsAcceptor, mailbox: Shared) {
         if mailbox.lock().is_ok_and(|m| m.cut.is_some_and(|uid| command.contains(&format!("{uid} BODY.PEEK[]")))) {
             return;
         }
-        let tag = command.split(' ').next().unwrap_or_default();
+        let tag = command.split(' ').next().unwrap_or_default().to_owned();
+        if command.ends_with(" IDLE") {
+            let chatty = mailbox.lock().is_ok_and(|m| matches!(m.idle, Idle::Chatty));
+            if !chatty {
+                let _ = stream.get_mut().write_all(format!("{tag} BAD commande inconnue\r\n").as_bytes()).await;
+                continue;
+            }
+            let _ = stream.get_mut().write_all(b"+ attente\r\n").await;
+            let mut done = String::new();
+            while tokio::time::timeout(Duration::from_millis(20), stream.read_line(&mut done)).await.is_err() {
+                let _ = stream.get_mut().write_all(b"* OK Still here\r\n").await;
+            }
+            let _ = stream.get_mut().write_all(format!("{tag} OK fini\r\n").as_bytes()).await;
+            continue;
+        }
         let (data, complete) = match command.split(' ').nth(1) {
             Some("SELECT" | "EXAMINE") => ("* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n".to_owned(), true),
             Some("UID") => mailbox
@@ -445,6 +470,23 @@ async fn ac_p2_t10_refused_search_is_not_an_empty_listing() -> R<()> {
         );
         server.lock().map_err(|_| "verrou")?.refused_search = None;
         assert_eq!(source.list_since(MailFolder::Inbox, since).await?.emails.len(), 1);
+    }
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (07, E12, E14) : un serveur sans IDLE, ou qui parle sans arrêt sans rien de neuf, n'est pas une
+/// relève en échec (elle attendrait jusqu'à 5 minutes) : l'attente dure ce qui était prévu, puis la relève continue.
+#[tokio::test]
+async fn ac_p1_t1_idle_falls_back_to_polling() -> R<()> {
+    let wait = Duration::from_millis(300);
+    for (test, idle) in [("idle-unknown", Idle::Unknown), ("idle-chatty", Idle::Chatty)] {
+        let (source, _server) = serve(test, Mailbox { idle, ..mailbox([11], &[], &[]) }).await?;
+        let mut source = source.with_idle_wait(wait);
+        let started = std::time::Instant::now();
+        let waited = tokio::time::timeout(Duration::from_secs(20), source.wait_for_new(MailFolder::Inbox)).await;
+        assert_eq!(waited.map_err(|_| test)?, Ok(()), "{test}");
+        assert!(started.elapsed() >= wait, "{test} : pas de relève en boucle serrée");
+        assert_eq!(source.fetch(MailFolder::Inbox, after(10)?).await?.items(), [message(11)?], "{test}");
     }
     Ok(())
 }

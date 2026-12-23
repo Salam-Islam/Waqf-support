@@ -382,6 +382,8 @@ fn ac_p2_t17_probe_email_carries_the_token_in_its_subject() -> Result<(), Box<dy
     assert_eq!(email.date, Some(1_796_205_600));
     let text = String::from_utf8(raw)?;
     assert_eq!(text.matches(&"5a".repeat(domain::limits::CANARY_TOKEN_BYTES)).count(), 1, "{text}");
+    // Audit du 22 déc. 2026 (07, E18) : une réponse d'absence réglée sur la boîte ne répond pas à la sonde.
+    assert!(text.lines().any(|line| line == "Auto-Submitted: auto-generated"), "{text}");
     Ok(())
 }
 

@@ -97,6 +97,41 @@ fn dsn(recipients: usize) -> String {
     )
 }
 
+/// Audit du 22 déc. 2026 (07, E16) : un avis encodé en base64, ou dans la forme internationale (RFC 6533), est lu comme
+/// les autres, `Message-ID` replié sur la ligne suivante compris.
+#[test]
+fn ac_p2_t4_encoded_or_international_dsn_read() -> TestResult {
+    // Une fois décodés : « Final-Recipient: rfc822; nadia@example.net » (puis « utf-8; … »), « Action: failed », et les
+    // en-têtes de la réponse d'origine.
+    const RFC822: &str = "UmVwb3J0aW5nLU1UQTogZG5zOyBteC5leGFtcGxlLm5ldA0KDQpGaW5hbC1SZWNpcGllbnQ6IHJmYzgyMjsgbmFkaWFAZXhhbXBsZS5uZXQNCkFjdGlvbjogZmFpbGVkDQo=";
+    const UTF8: &str = "UmVwb3J0aW5nLU1UQTogZG5zOyBteC5leGFtcGxlLm5ldA0KDQpGaW5hbC1SZWNpcGllbnQ6IHV0Zi04OyBuYWRpYUBleGFtcGxlLm5ldA0KQWN0aW9uOiBmYWlsZWQNCg==";
+    const HEADERS: &str = "U3ViamVjdDogUmUNCk1lc3NhZ2UtSUQ6DQogPDAxOTBhOGYwQHJlcGx5LmV4YW1wbGUub3JnPg0K";
+    let encoded = "\r\nContent-Transfer-Encoding: base64\r\n\r\n";
+    let headers = "Subject: Re\r\nMessage-ID:\r\n <0190a8f0@reply.example.org>\r\n";
+    for (test, status, original) in [
+        (
+            "base64",
+            format!("message/delivery-status{encoded}{RFC822}"),
+            format!("text/rfc822-headers{encoded}{HEADERS}"),
+        ),
+        (
+            "rfc 6533",
+            format!("message/global-delivery-status{encoded}{UTF8}"),
+            format!("message/global-headers\r\n\r\n{headers}"),
+        ),
+    ] {
+        let raw = format!(
+            "From: mailer-daemon@mx.example.net\r\nTo: support@example.org\r\nSubject: Echec\r\nMIME-Version: 1.0\r\n\
+             Content-Type: multipart/report; report-type=delivery-status; boundary=\"b\"\r\n\r\n\
+             --b\r\nContent-Type: {status}\r\n--b\r\nContent-Type: {original}\r\n--b--\r\n"
+        );
+        let report = parsed(&raw)?.dsn.ok_or("DSN attendu")?;
+        assert_eq!(report.failed, ["nadia@example.net"], "{test}");
+        assert_eq!(report.original_message_id.as_deref(), Some("0190a8f0@reply.example.org"), "{test}");
+    }
+    Ok(())
+}
+
 #[test]
 fn ac_p1_t4_dsn_bounded() -> TestResult {
     let report = parsed(&dsn(limits::PARSED_MAX_RECIPIENTS + 50))?.dsn.ok_or("DSN attendu")?;

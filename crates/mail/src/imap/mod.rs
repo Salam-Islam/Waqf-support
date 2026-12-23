@@ -53,6 +53,7 @@ pub struct ImapIdleSource {
     /// redémarrage recommence l'attente.
     waiting: Vec<Waiting>,
     patience: Duration,
+    idle_wait: Duration,
 }
 
 struct Waiting {
@@ -103,13 +104,27 @@ async fn bounded<T>(future: impl Future<Output = Result<T, ImapError>>) -> Resul
 
 impl ImapIdleSource {
     pub fn new(settings: ImapSettings, secret: SecretRef, tls: Arc<ClientConfig>) -> Self {
-        Self { settings, secret, tls, session: None, waiting: Vec::new(), patience: limits::IMAP_UNREADABLE_PATIENCE }
+        Self {
+            settings,
+            secret,
+            tls,
+            session: None,
+            waiting: Vec::new(),
+            patience: limits::IMAP_UNREADABLE_PATIENCE,
+            idle_wait: limits::IMAP_IDLE_TIMEOUT,
+        }
     }
 
     /// Autre attente que `IMAP_UNREADABLE_PATIENCE` avant de dépasser un email que le serveur ne rend pas (tests).
     #[must_use]
     pub fn with_patience(self, patience: Duration) -> Self {
         Self { patience, ..self }
+    }
+
+    /// Autre attente du nouveau que `IMAP_IDLE_TIMEOUT` (tests).
+    #[must_use]
+    pub fn with_idle_wait(self, idle_wait: Duration) -> Self {
+        Self { idle_wait, ..self }
     }
 
     fn folder_name(&self, folder: MailFolder) -> Result<&str, SourceError> {
@@ -373,15 +388,23 @@ impl ImapIdleSource {
         Ok(())
     }
 
-    /// IDLE sur le dossier jusqu'à du nouveau ou `IMAP_IDLE_TIMEOUT` (repli en scrutation).
+    /// IDLE sur le dossier jusqu'à du nouveau ou `idle_wait`. IDLE refusé : la même attente sans lui, puis une connexion
+    /// neuve (repli en scrutation).
     async fn wait_now(&mut self, folder: MailFolder) -> Result<(), SourceError> {
         let mut session = self.session().await?;
         self.select(&mut session, folder).await?;
         session.get_mut().reset();
         let mut idle = session.idle();
-        bounded(idle.init()).await?;
-        let (wait, _stop) = idle.wait_with_timeout(limits::IMAP_IDLE_TIMEOUT);
-        bounded(wait).await?;
+        if bounded(idle.init()).await.is_err() {
+            drop(idle);
+            tokio::time::sleep(self.idle_wait).await;
+            return Ok(());
+        }
+        let (wait, _stop) = idle.wait_with_timeout(self.idle_wait);
+        // async-imap repart de zéro à chaque « je suis là » du serveur : une seconde borne, pour de bon. Rien de neuf alors.
+        if let Ok(waited) = timeout(self.idle_wait + self.idle_wait / 2, wait).await {
+            bounded(std::future::ready(waited)).await?;
+        }
         self.session = Some(bounded(idle.done()).await?);
         Ok(())
     }

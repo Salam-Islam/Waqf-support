@@ -88,7 +88,7 @@ where
         if stop() {
             break;
         }
-        match attempt(pool, signer, prefix, blobs, &open, clock.now(), &mut aside).await {
+        match attempt(pool, signer, prefix, blobs, &open, clock, &mut aside).await {
             Ok(Outcome::Idle) => break,
             Ok(_) => handled += 1,
             Err(error) => return (handled, Err(error)),
@@ -122,25 +122,36 @@ where
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
 {
-    attempt(pool, signer, prefix, blobs, open, now, &mut Vec::new()).await
+    attempt(pool, signer, prefix, blobs, open, &At(now), &mut Vec::new()).await
+}
+
+/// Heure fixe d'une tentative isolée (`run_once`).
+struct At(Timestamp);
+
+impl Clock for At {
+    fn now(&self) -> Timestamp {
+        self.0
+    }
 }
 
 /// `aside` : adresses des boîtes écartées de ce passage ; celle que cette tentative trouve injoignable s'y ajoute.
-async fn attempt<B, S, F>(
+/// L'heure est relue après l'envoi, qui peut durer des minutes : l'issue et la reprise partent de sa fin.
+async fn attempt<B, S, F, C>(
     pool: &PgPool,
     signer: &dyn ReplySigner,
     prefix: &ConversationPrefix,
     blobs: Option<&B>,
     open: F,
-    now: Timestamp,
+    clock: &C,
     aside: &mut Vec<String>,
 ) -> Result<Outcome, OutboxError>
 where
     B: BlobStore + Clone + Send + 'static,
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
+    C: Clock,
 {
-    let cap = CanRecordSend::for_send_worker();
+    let (now, cap) = (clock.now(), CanRecordSend::for_send_worker());
     if let Err(error) = send::hold(pool, &cap, now).await {
         tracing::warn!(%error, "retenue de la marche parallèle remise au passage suivant");
     }
@@ -182,6 +193,7 @@ where
     {
         Ok(sender) => match sender.send(&mail).await {
             Ok(()) => {
+                let now = clock.now();
                 // L'email est parti : une base gênée un instant ne doit pas laisser cet envoi « au résultat inconnu ».
                 let mut attempt = 1;
                 let mut cap = cap;
@@ -211,6 +223,7 @@ where
         },
         Err(failure) => failure,
     };
+    let now = clock.now();
     // Une réponse du serveur sur ce message n'accuse pas la boîte ; une boîte inutilisable ou une coupure en plein envoi si :
     // la réponse suivante attendrait autant.
     if failure.mailbox_down() || failure == SendFailure::Unknown {
