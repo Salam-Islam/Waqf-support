@@ -216,6 +216,17 @@ async fn ac_p2_t1_memory_reply_sent_keeps_status_chosen_since() -> TestResult {
     Ok(())
 }
 
+/// Un geste d'agent qui ne touche pas au statut ne retient pas la réponse.
+#[tokio::test]
+async fn ac_p2_t1_memory_reply_sent_after_assignment_waits() -> TestResult {
+    let repo = repo()?;
+    reply(&repo, 1, 0).await?;
+    assign(&repo, 1).await?;
+    repo.finish(&claim(&repo, OutboxKind::SendEmail, 10)?, Ok(()), at(11)?)?;
+    assert_eq!(status(&repo).await?, ConversationStatus::Pending { since: at(11)? });
+    Ok(())
+}
+
 /// Seule la dernière mise en file compte : un renvoi demandé après le choix du statut l'emporte.
 #[tokio::test]
 async fn ac_p2_t1_memory_reply_resent_after_status_waits() -> TestResult {
