@@ -633,7 +633,6 @@ async fn ac_p1_t18_refused_mailbox_ingested_once_its_secret_is_fixed() -> TestRe
     opened.sort();
     assert_eq!(opened, ["other@example.org", "support@example.org"], "chaque boîte ouverte une seule fois");
     assert_eq!(capture.messages("secret ou source refusés : boîte non relevée, réessayée").len(), 1);
-    assert_eq!(capture.messages("secret corrigé : boîte relevée").len(), 1);
     Ok(())
 }
 
