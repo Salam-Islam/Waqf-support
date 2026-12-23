@@ -96,7 +96,7 @@ async fn new_contact(pool: &PgPool, name: &str, address: &str, verified: bool) -
 async fn msg(pool: &PgPool, number: i64, kind: &str, body: &str, age_secs: i64, delivery: &str, warned: bool) -> R<()> {
     let id: String = sqlx::query_scalar(
         "INSERT INTO messages (conversation_id, kind, author_contact_id, author_agent_id, body_text, delivery, created_at)
-         SELECT c.id, $2::message_kind, CASE WHEN $2 = 'inbound' THEN c.contact_id END,
+         SELECT c.id, $2::message_kind, CASE WHEN $2::text = 'inbound' THEN c.contact_id END,
                 CASE WHEN $2 <> 'inbound' THEN (SELECT id FROM agents ORDER BY created_at LIMIT 1) END, $3, $4::message_delivery,
                 to_timestamp($5::float8)
          FROM conversations c WHERE c.number = $1 RETURNING id::text",
@@ -998,6 +998,38 @@ async fn ac_p1_t22_request_reads_as_one_flow() -> R<()> {
     let other = conv(&pool, &karim, "Écran", "open", 60).await?;
     let (_, html) = get(&app, &format!("/c/WS-{other}"), &agent).await?;
     assert!(!without_palette(&html).contains("adresse inconnue"), "{html}");
+    Ok(())
+}
+
+/// P1-T22b (F-INBOX-9) : « Résoudre » est le dernier geste de la ligne, en pause aussi ; l'aide des touches ne le cite que
+/// s'il est offert. Les initiales : deux lettres en alphabet latin (jusqu'à U+024F), une seule au-delà.
+#[tokio::test]
+async fn ac_p1_t22_resolve_comes_last() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    for (at, (name, initials, status, last)) in [
+        ("Ɏara Benali", "ɎB", "open", "status-resolve"),
+        ("ɐlma Karim", "Ɐ", "snoozed", "status-resolve"),
+        ("Nadia", "N", "resolved", "status-reopen"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let contact = new_contact(&pool, name, &format!("c{at}@example.net"), true).await?;
+        let number = conv(&pool, &contact, "Horaires", "open", 60).await?;
+        msg(&pool, number, "inbound", "Salam", 60, "none", false).await?;
+        let change = "UPDATE conversations SET status = $2::text::conv_status,
+                      snoozed_until = CASE WHEN $2::text = 'snoozed' THEN now() + interval '1 day' END WHERE number = $1";
+        sqlx::query(change).bind(number).bind(status).execute(&pool).await?;
+        let (_, html) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
+        let gestures = between(&html, "<div class=\"conv-actions\">", "</header>")?;
+        let button = gestures.rsplit_once("<button id=\"").ok_or("aucun geste")?.1;
+        assert!(button.starts_with(&format!("{last}\"")), "{status} : {button}");
+        assert_eq!(gestures.contains("id=\"status-unsnooze\""), status == "snoozed", "{gestures}");
+        assert_eq!(html.contains("Résoudre la conversation"), status != "resolved", "{status}");
+        assert!(html.contains(&format!("<span class=\"avatar\" aria-hidden=\"true\">{initials}</span>")), "{name}");
+    }
     Ok(())
 }
 

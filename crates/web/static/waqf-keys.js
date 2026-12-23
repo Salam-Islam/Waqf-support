@@ -124,20 +124,32 @@
     // Menus (`data-menu` : « Passer à », « Mettre en pause », profil…) : Échap les ferme et rend le focus à son bouton ; un clic ailleurs le ferme aussi.
     document.addEventListener("keydown", (event) => {
       const menu = event.key === "Escape" ? document.querySelector("details[data-menu][open]") : null;
-      if (!menu) return;
+      // Une fenêtre ouverte par-dessus (palette, aide) se ferme d'abord.
+      if (!menu || document.querySelector("dialog[open]")) return;
       menu.open = false;
       menu.querySelector("summary")?.focus();
       event.preventDefault();
     });
     document.addEventListener("click", (event) => {
+      // Un choix cliqué dans la palette peut ouvrir un menu : ce clic-là n'est pas « ailleurs ».
+      if (event.target instanceof Element && event.target.closest("#palette")) return;
       for (const menu of document.querySelectorAll("details[data-menu][open]")) {
         if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
       }
     });
+    // Un seul menu ouvert à la fois, quelle que soit la façon de l'ouvrir (clic, touche, palette).
+    const onToggle = (event) => {
+      const opened = event.target instanceof HTMLDetailsElement && event.target.open ? event.target : null;
+      if (!opened?.matches("[data-menu]")) return;
+      for (const menu of document.querySelectorAll("details[data-menu][open]")) if (menu !== opened) menu.open = false;
+    };
+    document.addEventListener("toggle", onToggle, true);
     // Après un choix refusé (version périmée), le menu ne reste pas ouvert par-dessus le message.
     document.addEventListener("htmx:after:request", (event) => {
       const menu = event.target instanceof Element ? event.target.closest("details[data-menu]") : null;
-      if (menu) menu.open = false;
+      if (!menu) return;
+      if (menu.contains(document.activeElement)) menu.querySelector("summary")?.focus();
+      menu.open = false;
     });
 
     // Déplace le focus d'un lien de conversation à l'autre (sans boucler), ou sur le premier (j) / dernier (k).

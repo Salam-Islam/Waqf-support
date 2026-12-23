@@ -3313,8 +3313,194 @@ test("ac_p1_t22_tabs_keep_both_texts", async ({ browser }, info) => {
     await expect(tab.locator("#note-body")).toHaveValue(`Note ${language}`);
     await tab.locator(".note-form button").click();
     await expect(tab.locator("article.note", { hasText: `Note ${language}` })).toBeVisible();
+    // La page relue après la note, puis après un message reçu en direct, garde l'onglet choisi.
+    await expect(note).toHaveAttribute("aria-selected", "true");
+    await expect(tab.locator("#note-body")).toBeVisible();
+    sql(`WITH v AS (UPDATE conversations SET version = version + 1, updated_at = now() WHERE number = ${number} RETURNING id, contact_id)
+         INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) SELECT id, 'inbound', contact_id, 'En direct ${language}' FROM v`);
+    await expect(tab.locator("article.message-inbound", { hasText: `En direct ${language}` })).toBeVisible({ timeout: 20000 });
+    await expect(note).toHaveAttribute("aria-selected", "true");
+    await expect(tab.locator("#reply-body")).toBeHidden();
     await reply.click();
     await expect(tab.locator("#reply-body")).toHaveValue(`Réponse ${language}`);
+    await context.close();
+  }
+});
+
+/** Rectangle entier dans la fenêtre (un débordement au début de ligne n'agrandit pas `scrollWidth`). */
+async function fits(tab: Page, selector: string) {
+  return tab.locator(selector).evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+  });
+}
+
+test("ac_p1_t22_send_stays_in_reach", async ({ browser }, info) => {
+  // Relecture du 23 déc. : proposition, fichiers et confirmation ensemble poussaient « Envoyer » sous une fenêtre basse, sans
+  // défilement possible. Les blocs sont montrés par le test ; leur contenu a le sien.
+  const number = replyableConversation("Champ très plein");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  for (const size of [laptop, { width: 960, height: 480 }, { width: 1366, height: 650 }]) {
+    await tab.setViewportSize(size);
+    await tab.goto(`/c/WS-${number}`);
+    await tab.locator("#reply-body").fill(Array.from({ length: 60 }, (_, i) => `ligne ${i + 1}`).join("\n"));
+    await tab.evaluate(() => {
+      document.getElementById("prop-gestes")?.removeAttribute("hidden");
+      const say = (id: string, lines: number) => {
+        const text = Array.from({ length: lines }, () => Object.assign(document.createElement("p"), { textContent: "Une ligne." }));
+        document.getElementById(id)?.replaceChildren(...text);
+      };
+      say("reply-status", 5);
+      say("reply-attach-status", 3);
+    });
+    const label = `${size.width}×${size.height}`;
+    expect(await fits(tab, ".reply .gestes .btn"), `« Envoyer » visible, ${label}`).toBe(true);
+    expect((await tab.locator("#fil").boundingBox())?.height ?? 0, `le fil reste lisible, ${label}`).toBeGreaterThanOrEqual(90);
+    // Ce qui ne tient pas s'atteint à la molette.
+    await tab.locator("#reply-recipient").scrollIntoViewIfNeeded();
+    await expect(tab.locator("#onglet-reponse")).toBeInViewport();
+  }
+  await context.close();
+});
+
+test("ac_p1_t22_menus_stay_on_a_phone_screen", async ({ browser }, info) => {
+  // Au téléphone, le menu « Passer à » d'une demande assignée sortait de l'écran : noms illisibles.
+  const free = replyableConversation("Menus au téléphone, libre");
+  const taken = replyableConversation("Menus au téléphone, prise");
+  sql(`INSERT INTO agents (email, display_name, role) VALUES ('khadija.t22@example.org', 'Khadija Benabdallah', 'agent')
+       ON CONFLICT DO NOTHING`);
+  sql(`UPDATE conversations SET assignee_id = (SELECT id FROM agents WHERE email = 'khadija.t22@example.org') WHERE number = ${taken}`);
+  for (const language of ["fr", "ar"]) {
+    for (const width of [390, 320]) {
+      const { context, tab } = await signedInTab(browser, info, { language, width });
+      for (const number of [free, taken]) {
+        await tab.goto(`/c/WS-${number}`);
+        const menus = tab.locator(".conv-actions .menu");
+        await expect(menus).toHaveCount(3);
+        for (let i = 0; i < 3; i += 1) {
+          await menus.nth(i).locator("summary").click();
+          await expect(tab.locator(".conv-actions .menu[open]"), "un seul menu ouvert").toHaveCount(1);
+          expect(await fits(tab, ".conv-actions .menu[open] .menu-choix"), `${language} ${width} menu ${i}`).toBe(true);
+        }
+      }
+      await context.close();
+    }
+  }
+});
+
+test("ac_p1_t22_pass_to_from_palette_and_mouse", async ({ browser }, info) => {
+  // « Assigner » choisi à la souris dans la palette : le menu s'ouvre et reste ouvert ; un collègue cliqué reçoit la demande.
+  sql(`INSERT INTO agents (email, display_name, role) VALUES ('khadija.t22@example.org', 'Khadija Benabdallah', 'agent')
+       ON CONFLICT DO NOTHING`);
+  const number = replyableConversation("Passer à la souris");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const menu = tab.locator(".menu", { has: tab.locator("#triage-assignee") });
+  await tab.keyboard.press("Control+k");
+  await tab.locator('#palette [data-target="#triage-assignee"]').click();
+  await expect(menu).toHaveAttribute("open", "");
+  await expect(tab.locator("#triage-assignee")).toBeFocused();
+  // Une autre touche ouvre un autre menu : celui-ci se ferme. La palette ouverte par-dessus se ferme la première.
+  await tab.locator(".snooze-menu > summary").click();
+  await expect(menu).not.toHaveAttribute("open", "");
+  await tab.keyboard.press("Control+k");
+  await tab.keyboard.press("Escape");
+  await expect(tab.locator("#palette")).toBeHidden();
+  await expect(tab.locator(".snooze-menu")).toHaveAttribute("open", "");
+  await tab.keyboard.press("Escape");
+  await expect(tab.locator(".snooze-menu")).not.toHaveAttribute("open", "");
+  // Refusé (la demande a changé) : le menu se ferme, le focus revient à son bouton, la raison est écrite.
+  await tab.locator("#triage-assignee").click();
+  sql(`UPDATE conversations SET version = version + 1 WHERE number = ${number}`);
+  const colleague = menu.getByRole("button", { name: "Khadija Benabdallah" });
+  await colleague.focus();
+  await tab.keyboard.press("Enter");
+  await expect(tab.locator("#triage-status")).not.toBeEmpty();
+  await expect(tab.locator("#triage-assignee")).toBeFocused();
+  await tab.reload();
+  await tab.locator("#triage-assignee").click();
+  await colleague.click();
+  await expect(tab.locator(".statut")).toContainText("Khadija Benabdallah");
+  await context.close();
+});
+
+test("ac_p1_t22_reply_news_reach_the_note_tab", async ({ browser }, info) => {
+  // « Annuler l'envoi » pendant qu'on écrit une note : le texte revient sous les yeux, dans l'onglet « Répondre ».
+  // Un message pour la réponse arrivé pendant la note : l'onglet « Répondre » le signale, et il est annoncé.
+  const number = replyableConversation("Annuler depuis la note");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  await tab.locator("#reply-body").fill("Réponse à reprendre");
+  await tab.locator(".reply .gestes .btn").click();
+  const cancel = tab.locator("form[data-hide-after-ms] button");
+  await expect(cancel).toBeVisible();
+  await tab.locator("#onglet-note").click();
+  await tab.locator("#note-body").fill("Note gardée");
+  await cancel.click();
+  await expect(tab.locator("#onglet-reponse")).toHaveAttribute("aria-selected", "true");
+  await expect(tab.locator("#reply-body")).toBeVisible();
+  await expect(tab.locator("#reply-body")).toHaveValue("Réponse à reprendre");
+  await expect(tab.locator("#reply-body")).toBeFocused();
+  await expect(tab.locator("#note-body")).toHaveValue("Note gardée");
+  // Réponse refusée après le passage à la note : la réponse du serveur est retenue jusque-là.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await tab.route("**/reply", async (route) => {
+    await held;
+    await route.continue();
+  });
+  sql(`UPDATE conversations SET version = version + 1 WHERE number = ${number}`);
+  await tab.locator(".reply .gestes .btn").click();
+  await tab.locator("#onglet-note").click();
+  release();
+  await expect(tab.locator("#onglet-reponse")).toHaveAttribute("data-attention", "");
+  await expect(tab.locator("#delivery-news")).toContainText("La demande a changé");
+  await expect(tab.locator("#note-body")).toBeFocused();
+  await tab.locator("#onglet-reponse").click();
+  await expect(tab.locator("#onglet-reponse")).not.toHaveAttribute("data-attention", "");
+  await expect(tab.locator("#reply-status")).toContainText("La demande a changé");
+  await context.close();
+});
+
+test("ac_p1_t22_overlaid_panel_tells_and_closes", async ({ browser }, info) => {
+  // Panneau par-dessus la page : Échap le ferme et rend le focus ; au téléphone, un refus s'y lit quand même.
+  const number = replyableConversation("Panneau par-dessus");
+  for (const width of [1100, 390]) {
+    const { context, tab } = await signedInTab(browser, info, { language: "fr", width });
+    await tab.goto(`/c/WS-${number}`);
+    const panel = tab.locator("#fiche");
+    await expect(panel).not.toHaveAttribute("open", "");
+    await panel.locator("> summary").click();
+    await expect(panel).toHaveAttribute("open", "");
+    if (width === 390) {
+      sql(`UPDATE conversations SET version = version + 1 WHERE number = ${number}`);
+      await tab.locator("#triage-priority").selectOption("high");
+      await tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-priority") }).getByRole("button").click();
+      await expect(tab.locator("#triage-status")).not.toBeEmpty();
+      const seen = await tab.locator("#triage-status").evaluate((e) => {
+        const r = e.getBoundingClientRect();
+        return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      });
+      expect(seen, "le refus est au-dessus du panneau").toBe(true);
+    }
+    await tab.keyboard.press("Escape");
+    await expect(panel).not.toHaveAttribute("open", "");
+    await expect(panel.locator("> summary")).toBeFocused();
+    await context.close();
+  }
+});
+
+test("ac_p1_t22_long_recipient_read_in_full", async ({ browser }, info) => {
+  // L'adresse dit à qui l'on écrit : longue, elle garde sa ligne et se lit en entier, domaine compris.
+  const number = replyableConversation("Adresse longue");
+  const address = `${"prenom.nom.compose".repeat(2)}.${number}@association-des-fideles.example.net`;
+  sql(`UPDATE contact_emails SET email = '${address}' WHERE contact_id = (SELECT contact_id FROM conversations WHERE number = ${number})`);
+  for (const [language, width] of [["fr", 1280], ["ar", 1280], ["fr", 390]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, width });
+    await tab.goto(`/c/WS-${number}`);
+    const line = tab.locator("#reply-recipient");
+    await expect(line).toContainText(address);
+    expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth && getComputedStyle(e).textOverflow === "clip"), language).toBe(true);
     await context.close();
   }
 });

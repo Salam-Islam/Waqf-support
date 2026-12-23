@@ -388,9 +388,10 @@ bdi { overflow-wrap: anywhere; }
 .conv-actions .btn-2 .icon { color: var(--fait); }
 #triage-status { margin: var(--u1) 0 0; font-size: var(--t-13); }
 #triage-status:empty { display: none; }
-.fil { flex: 1; min-block-size: 0; overflow-y: auto; padding-block: var(--u5) var(--u4); padding-inline: var(--marge); }
+.fil { flex: 1 1 0; min-block-size: 6rem; overflow-y: auto; padding-block: var(--u5) var(--u4); padding-inline: var(--marge); }
 .fil:focus-visible { outline-offset: -2px; }
-.saisie { flex: none; padding-block: 0 var(--u4); padding-inline: var(--marge); }
+/* Trop haute pour la fenêtre (fichiers, proposition, confirmation), la saisie défile et la ligne d'envoi reste en bas. */
+.saisie { flex: 0 1 auto; min-block-size: 0; overflow-y: auto; padding-block: 2px var(--u4); padding-inline: var(--marge); }
 .thread, .saisie > :not(.visually-hidden, dialog) { box-sizing: border-box; inline-size: 100%; max-inline-size: var(--texte); margin-inline: auto; }
 /* Menu (P1-T22b) : <details> natif, des choix en dessous ; Échap et un clic ailleurs le ferment (waqf-keys.js). */
 .menu { position: relative; flex: none; }
@@ -508,15 +509,18 @@ bdi { overflow-wrap: anywhere; }
 .onglets button { display: inline-flex; align-items: center; gap: 6px; padding: 0 var(--u2); border: 0; border-block-end: 2px solid transparent; border-radius: 0; background: none; color: var(--encre-2); font-size: var(--t-13); font-weight: var(--gras-nom); }
 .onglets [aria-selected="true"] { border-color: currentColor; color: var(--action); }
 #onglet-note[aria-selected="true"] { color: var(--prudence); }
+/* Un message attend dans l'onglet « Répondre » pendant qu'on écrit une note (il est aussi annoncé). */
+.onglets [data-attention]::after { content: ""; border: 4px solid var(--alerte); border-radius: 50%; }
 .reply { display: flex; flex-direction: column; }
 /* Champ compact (P1-T20) : il grandit avec le texte jusqu'à 35 % de la hauteur (la ligne d'envoi est dessous), puis défile. */
 .composer textarea { display: block; inline-size: 100%; max-inline-size: none; min-block-size: 4.5rem; max-block-size: 35vh; margin: 0; padding: var(--u2) var(--u4); border: 0; border-radius: var(--angle-bloc); outline: none; background: transparent; resize: none; font-size: var(--t-15); line-height: 1.6; field-sizing: content; overflow-y: auto; }
 /* Vide, le champ suit le sens de la page (son texte d'aide aussi) ; rempli, celui du texte. */
 [dir="rtl"] .composer textarea:placeholder-shown { direction: rtl; }
-/* Destinataire toujours lu avant l'envoi (P1-T9a), sur la ligne des onglets quand il y a la place. */
+/* Destinataire toujours lu avant l'envoi (P1-T9a), sur la ligne des onglets quand elle y tient ; longue, elle garde
+   sa propre ligne et se lit en entier, domaine compris. */
 .reply-recipient { margin: var(--u2) var(--u4) 0; color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
-@container (min-width: 34rem) {
-  .onglets ~ * .reply-recipient { position: absolute; inset-block-start: 14px; inset-inline-end: 0; max-inline-size: 60%; margin-block: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@container (min-width: 38rem) {
+  .onglets ~ * .reply-recipient:not(.long) { position: absolute; inset-block-start: 14px; inset-inline-end: 0; max-inline-size: calc(100% - 14.5rem); margin-block: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 }
 .reply-recipient bdi { color: var(--encre-2); }
 /* Proposition (P1-T21d, CIBLE §7) : réponse type insérée, pas encore retouchée : pointillé lapis, gestes juste dessous. */
@@ -534,7 +538,7 @@ bdi { overflow-wrap: anywhere; }
 .chip.reply-action::after { content: none; }
 .reply-actions .reply-action-remove { justify-content: center; inline-size: 1.5rem; min-block-size: 1.5rem; padding: 0; border: 0; border-radius: var(--angle); background: none; color: var(--muted); font-size: 0.9375rem; font-weight: var(--gras-texte); line-height: 1; }
 .reply-actions .reply-action-remove:hover { color: var(--text); }
-.reply-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: var(--u1) 10px 10px; }
+.reply-bar { position: sticky; inset-block-end: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: var(--u1) 10px 10px; border-radius: 0 0 var(--angle-bloc) var(--angle-bloc); background: var(--papier); }
 .reply-bar p { margin: 0; }
 .reply-tools { display: flex; flex: none; gap: 0.125rem; }
 .reply-tools span { font-weight: 600; }
@@ -576,11 +580,18 @@ bdi { overflow-wrap: anywhere; }
 @media (max-width: 47.9375rem) {
   .conv-header, .fil, .saisie { padding-inline: var(--u4); }
   .demande > main { display: flex; flex-direction: column; }
-  .fil { overflow: visible; }
+  .fil, .saisie { flex: none; overflow: visible; }
+  .reply-bar { position: static; }
   .fiche[open] { position: fixed; inset: 0; z-index: var(--z-flotte); inline-size: auto; }
   .fiche[open] > summary { position: fixed; }
   .conv-actions { margin-inline: -10px 0; }
   .conv-actions .btn-3 .icon { display: none; }
+  /* Un menu prend la largeur des gestes : il ne sort pas de l'écran. */
+  .conv-actions { position: relative; }
+  .conv-actions .menu { position: static; }
+  .conv-actions .menu-choix { inset-inline: 10px 0; }
+  /* Panneau ouvert par-dessus tout : « Enregistré » ou le refus se lisent au bas de l'écran. */
+  .flux:has(+ .fiche[open]) #triage-status:not(:empty) { position: fixed; inset-block-end: 0; inset-inline: 0; z-index: calc(var(--z-flotte) + 1); padding: var(--u3) var(--u4); border-block-start: 1px solid var(--trait); background: var(--papier); }
 }
 /* Téléphone : cible de 44 px pour le bouton principal (DIRECTION §5). */
 @media (max-width: 37.5rem) {

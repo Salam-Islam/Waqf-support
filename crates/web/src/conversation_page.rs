@@ -321,12 +321,13 @@ struct Triage {
 /// ne s'offre qu'à l'admin.
 fn status_actions(status: &str, admin: bool) -> Vec<(&'static str, &'static str)> {
     let all = [
-        ("resolve", "action-resolve", ["open", "pending", "snoozed"]),
         ("reopen", "action-reopen", ["resolved", "", ""]),
         ("snooze", "action-snooze", ["open", "pending", ""]),
         ("unsnooze", "action-unsnooze", ["snoozed", "", ""]),
         ("spam", "action-spam", ["open", "pending", "snoozed"]),
         ("not-spam", "action-not-spam", ["spam", "", ""]),
+        // En dernier : le geste qui finit la demande est au bout de la ligne (F-INBOX-9).
+        ("resolve", "action-resolve", ["open", "pending", "snoozed"]),
     ];
     all.into_iter()
         .filter(|(value, _, from)| from.contains(&status) && (admin || *value != "not-spam"))

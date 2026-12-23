@@ -38,12 +38,15 @@ rester utilisable et ne jamais déborder sur un téléphone.
   lieu, l'état (« Ouverte · urgente · à moi »), puis tous les gestes, nommés : « Me l'assigner » (demande libre seulement),
   « Passer à », « Mettre en pause », « … » (Autres actions), « Résoudre » à trait. Aucun geste n'est caché dans le panneau.
 - Menus (`details[data-menu]`) : « Passer à », « Mettre en pause » et « … » s'ouvrent sous leur bouton ; un choix par ligne, qui
-  agit tout de suite. Échap ou un clic à côté ferme et rend le focus au bouton. Un seul menu ouvert à la fois.
+  agit tout de suite. Échap ou un clic à côté ferme ; Échap et un choix refusé rendent le focus au bouton. Un seul menu
+  ouvert à la fois. Sous 48 rem, un menu prend la largeur de l'écran.
 - Conversation (P1-T22b) : tous les messages du même côté, initiales du contact ou du collègue en tête d'une suite (décor, le
   nom est écrit à côté) ; contact sur ivoire, équipe sur lapis clair, note interne sur safran avec un cadenas et le mot « Note
   interne ». C'est la seule partie qui défile ; elle s'ouvre sur le dernier message.
 - Un seul champ (P1-T22b), onglets « Répondre » et « Note interne » (flèches pour passer de l'un à l'autre, `r` et `n`
-  directement) : chacun garde son texte. Le destinataire reste écrit au-dessus de la réponse. Outils à gauche (joindre, « Réponse
+  directement) : chacun garde son texte. Un message pour la réponse pendant qu'on écrit une note marque l'onglet « Répondre » d'un
+  point rouge et il est annoncé. Le destinataire reste écrit au-dessus de la réponse, en entier (une adresse longue a sa ligne).
+  Trop haut pour la fenêtre, le bloc défile et la ligne d'envoi reste en bas. Outils à gauche (joindre, « Réponse
   type », mise en forme, aperçu), « Envoyer » à l'autre bout, seul bouton plein. L'annulation de 10 s est juste au-dessus du champ.
 - Panneau (P1-T22b) : ouvert d'office à partir de 75 rem (1200 px), il garde le dernier choix sur l'appareil (`localStorage`,
   clé `waqf.fiche`) ; plus étroit, il part fermé et passe par-dessus la page, Échap le ferme. `p`, `t` et la palette l'ouvrent.
@@ -137,10 +140,9 @@ remplace ces noms dans les écrans qu'il refait. Le tableau ci-dessous reste la 
 |---|---|
 | Fond, surfaces, traits | Blanc et gris chauds. La zone des vues a un fond légèrement gris. |
 | Accent (bleu lapis) | **Un seul bouton bleu d'accent par écran** : l'action principale (« Envoyer »). Aussi pour les liens. |
-| Actions de statut | Depuis P1-T21c, « Résoudre » et « Rouvrir » sont des boutons **à trait** (`.btn-2`) dans l'en-tête ; « Me l'assigner », « Passer à », « Mettre en pause » (ou « Reprendre ») sont des boutons légers (`.btn-3`), à côté. Les autres actions (« Enregistrer », « Autres actions ») sont des boutons **neutres à bordure**. |
+| Actions de statut | Depuis P1-T21c, « Résoudre » et « Rouvrir » sont des boutons **à trait** (`.btn-2`) dans l'en-tête ; « Me l'assigner », « Passer à », « Mettre en pause » sont des boutons légers (`.btn-3`), à côté ; « Reprendre » est à trait, avant « Résoudre », toujours en dernier. Les autres actions (« Enregistrer », « Autres actions ») sont des boutons **neutres à bordure**. |
 | Message du contact | Sur le fond ivoire `--lettre`, celui de l'équipe sur lapis clair, la note interne sur safran (P1-T22b). |
-| Réponse publique | Sans bulle, en retrait derrière un trait, dans la voix de l'outil (P1-T21c). |
-| Note interne (P1-T10) | Fond **safran clair** et barre à gauche (`.message.note`, CIBLE §7), avec le mot « Note interne » écrit avant le nom de l'auteur : jamais confondue avec une réponse. Son champ est sous celui de la réponse, aux mêmes couleurs, avec son propre bouton à trait (« Ajouter la note ») ; touche `N` et commande de la palette « Écrire une note interne ». Mention (T10b) : `@` ouvre sous le champ une liste des collègues (flèches, Entrée ou Tab, Échap, souris) ; la note mentionne ensuite « Pour : » et les noms, sous son texte, en petit. |
+| Note interne (P1-T10) | Fond **safran clair** (`.message.note`), avec un cadenas et le mot « Note interne » écrit avant le nom de l'auteur : jamais confondue avec une réponse. Son champ est l'onglet « Note interne » du champ unique, aux mêmes couleurs, avec son propre bouton à trait (« Ajouter la note ») ; touche `N` et commande de la palette « Écrire une note interne ». Mention (T10b) : `@` ouvre sous le champ une liste des collègues (flèches, Entrée ou Tab, Échap, souris) ; la note mentionne ensuite « Pour : » et les noms, sous son texte, en petit. |
 | Avertissement | Or, avec une icône et un texte. Réservé à ce qui demande de la prudence. |
 | Erreur, danger | Rouge, avec une icône et un texte. |
 

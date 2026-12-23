@@ -284,7 +284,7 @@
 
     // Proposition (P1-T21d, CIBLE §7) : la réponse insérée reste en pointillé, avec « Modifier » et « Écarter » dessous,
     // tant que l'agent n'y a pas touché. Écarter (ou Ctrl Z jusqu'au texte d'avant) remet le texte et les actions d'avant
-    // la première insertion ; taper dans le champ ou Modifier adopte le texte. Rien n'est envoyé : « Envoyer à » reste
+    // la première insertion ; taper dans le champ ou Modifier adopte le texte. Rien n'est envoyé : « Envoyer » reste
     // un geste de la personne. `applying` : vrai seulement pendant que ce script écrit dans le champ ; une frappe pendant
     // la lecture d'une réponse adopte donc la proposition en cours, et Écarter n'efface jamais ce que la personne a tapé.
     const form = field?.closest("form");
@@ -546,10 +546,13 @@
       // Sans rien à annuler, elle se range (P1-T22b : la commande de la palette la montre).
       bar.addEventListener("keydown", (event) => {
         if (event.key !== "Escape") return;
+        event.preventDefault(); // cet Échap ne ferme pas aussi le panneau
         if (awaiting || busy) return cancel();
         settle("");
         bar.hidden = true;
-        document.getElementById("palette-open")?.focus();
+        // Le bouton de la palette est caché quand le volet est replié : le focus va alors au champ, ou à son onglet.
+        const places = ["palette-open", "reply-body", "note-body", "fil"].map((id) => document.getElementById(id));
+        places.find((place) => place?.checkVisibility())?.focus();
       });
     }
     // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page relue le retire.

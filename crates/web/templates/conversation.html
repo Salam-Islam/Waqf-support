@@ -25,7 +25,7 @@
 <p>{{ tr.msg("pass-to-nobody") }}</p>
 {%- endif %}
 {%- for (id, name) in t.colleagues %}
-<form hx-post="/c/{{ number }}/assign" hx-sync="this:drop" hx-target="#triage-status">
+<form id="pass-{{ id }}" hx-post="/c/{{ number }}/assign" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ id }}">
 <button><bdi>{{ name }}</bdi></button>
@@ -215,7 +215,7 @@
 {%- if reply_version.is_some() && can_note %}
 {#- Un seul champ, deux onglets (P1-T22b, `waqf-compose.js`) : les deux textes sont gardés en passant de l'un à l'autre. #}
 <div class="onglets" role="tablist" aria-label="{{ tr.msg("composer-label") }}">
-<button type="button" role="tab" id="onglet-reponse" aria-controls="panneau-reponse" aria-selected="true" data-morph-keep="aria-selected tabindex">{{ tr.msg("composer-reply") }}</button>
+<button type="button" role="tab" id="onglet-reponse" aria-controls="panneau-reponse" aria-selected="true" data-morph-keep="aria-selected tabindex data-attention">{{ tr.msg("composer-reply") }}</button>
 <button type="button" role="tab" id="onglet-note" aria-controls="panneau-note" aria-selected="false" tabindex="-1" data-morph-keep="aria-selected tabindex"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg>{{ tr.msg("note-label") }}</button>
 </div>
 {%- endif %}
@@ -224,7 +224,7 @@
 <form class="reply" data-morph-keep="class" hx-post="/c/{{ number }}/reply" hx-sync="this:drop" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" data-draft-changed="{{ tr.msg("reply-draft-changed") }}" data-draft-newer="{{ tr.msg("reply-draft-newer") }}" data-draft-elsewhere="{{ tr.msg("reply-draft-elsewhere") }}" data-draft-swap="{{ tr.msg("reply-draft-swap") }}" data-draft-swapped="{{ tr.msg("reply-draft-swapped") }}" data-draft-kept="{{ tr.msg("reply-draft-kept") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
 {#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
-<p class="reply-recipient" id="reply-recipient">{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi></p>
+<p class="reply-recipient{% if email.len() > 54 %} long{% endif %}" id="reply-recipient">{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi></p>
 <label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
 <textarea id="reply-body"{% if let Some(d) = draft %} data-saved="{{ d.body }}" data-saved-at="{{ d.updated_at.as_unix_micros() }}" data-saved-version="{{ d.base_version.get() }}"{% endif %} aria-describedby="reply-recipient{% if !email_verified %} address-alert{% endif %} reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
 {#- Proposition (P1-T21d, CIBLE §7) : une réponse type insérée et pas encore retouchée ; waqf-palette.js montre ses gestes. #}

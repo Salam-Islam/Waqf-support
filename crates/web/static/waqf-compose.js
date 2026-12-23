@@ -167,11 +167,21 @@
     const local = others.filter((item) => item.at === undefined).map((item) => item.text);
     store.set(keyOf("others"), local.length > 0 ? JSON.stringify(local) : "");
   };
+  // Un message pour la réponse pendant qu'on écrit une note : l'onglet « Répondre » porte une marque, et le message est
+  // annoncé (sa propre zone est cachée).
+  const signal = () => {
+    const status = document.getElementById("reply-status");
+    if (!status?.textContent.trim() || !status.closest("[hidden]")) return;
+    document.getElementById("onglet-reponse")?.setAttribute("data-attention", "");
+    const news = document.getElementById("delivery-news");
+    if (news) news.textContent = status.textContent;
+  };
   // Message d'état du champ, suivi du bouton « Afficher l'autre texte » s'il y en a un.
   const tell = (text) => {
     const status = document.getElementById("reply-status");
     if (!status) return;
     status.textContent = text ?? "";
+    signal();
     if (others.length === 0) return;
     const button = document.createElement("button");
     Object.assign(button, { type: "button", className: "button-link", textContent: field()?.form?.dataset.draftSwap ?? "" });
@@ -426,9 +436,12 @@
   // fusionnée (texte envoyé rattaché au nouveau bouton « Annuler l'envoi », texte annulé remis dans le champ).
   // Une autre relecture (panneau, note) ne touche pas au champ. Une annulation est annoncée dans `#reply-status`.
   document.addEventListener("htmx:after:swap", (event) => {
+    if (event.detail?.ctx?.target?.id === "reply-status") return signal();
     if (event.detail?.ctx?.target?.id !== "main" || !refreshing || event.detail.ctx.live) return;
     const done = refreshing;
     refreshing = "";
+    // Le texte annulé revient sous les yeux, même si l'on était dans l'onglet de la note.
+    if (done === "cancelled" && field()?.closest("[hidden]")) document.getElementById("onglet-reponse")?.click();
     restoreDraft();
     syncPresence();
     const status = document.getElementById("reply-status");
@@ -617,6 +630,7 @@
       const panel = document.getElementById(other.getAttribute("aria-controls"));
       if (panel) panel.hidden = !chosen;
     }
+    tab.removeAttribute("data-attention");
   };
   const tabOf = (event) => (event.target instanceof Element ? event.target.closest('[role="tab"]') : null);
   document.addEventListener("click", (event) => {
