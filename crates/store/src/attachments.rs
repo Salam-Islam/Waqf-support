@@ -205,8 +205,8 @@ pub async fn retry_unanswered(conn: &mut PgConnection, now: Timestamp) -> Result
     Ok(done.rows_affected())
 }
 
-/// Supprime la copie reconstruite d'une pièce expirée, sous le verrou de son contenu, puis la détache de la ligne, avec
-/// la vignette. Le
+/// Supprime la copie reconstruite d'une pièce expirée, sous le verrou de son contenu, puis la détache de la ligne (la
+/// base retire alors la vignette, migration 0105). Le
 /// contenu reste tant qu'une autre ligne non purgée le référence comme copie. Appelée avant `purge_one`.
 pub async fn purge_rendered_one<F, E>(pool: &PgPool, file: &Expired, remove: F) -> Result<(), E>
 where
@@ -239,7 +239,7 @@ where
     if !needed {
         remove().await?;
     }
-    sqlx::query("UPDATE attachments SET rendered_sha256 = NULL, thumbnail = NULL WHERE id = $1::uuid")
+    sqlx::query("UPDATE attachments SET rendered_sha256 = NULL WHERE id = $1::uuid")
         .bind(&file.id)
         .execute(&mut *tx)
         .await

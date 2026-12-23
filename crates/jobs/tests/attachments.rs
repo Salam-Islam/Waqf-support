@@ -937,6 +937,7 @@ async fn ac_p1_t7_thumbnail_stored_then_purged_with_the_copy() -> TestResult {
         assert_eq!(thumbnail(&f.pool, name).await?.as_deref(), expected, "{name}");
         let left = std::fs::read_dir(&dir)?.flatten().filter(|e| e.file_name() != "secret.txt").count();
         assert_eq!(left, 0, "{name} : dossier vidé");
+        assert_eq!(dir.join("secret.txt").exists(), name == "e.png", "la cible du lien n'est pas touchée");
     }
     f.purge(91 * DAY).await?;
     let kept: i64 = sqlx::query_scalar(

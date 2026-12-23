@@ -357,31 +357,36 @@ async fn ac_p1_t7_thumbnail_only_when_visible() -> TestResult {
     Ok(())
 }
 
-/// La base elle-même refuse une vignette sans copie, sur une pièce purgée, vide ou trop lourde : une purge qui
-/// l'oublierait échoue au lieu de garder l'image.
+/// La base elle-même refuse une vignette sans copie, vide ou trop lourde, et la retire dès que la copie part ou que la
+/// pièce est purgée, même par une version de l'application qui ne la connaît pas (retour arrière).
 #[tokio::test]
 async fn ac_p1_t7_thumbnail_never_outlives_the_copy() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     let (_, m) = message(&pool).await?;
     file(&pool, &m, "photo.png", "clean", Some(1), 30, false).await?;
+    file(&pool, &m, "autre.png", "clean", Some(2), 30, false).await?;
     file(&pool, &m, "sans-copie.png", "clean", None, 30, false).await?;
     let app = app_pool(&pool).await?;
     let max = i32::try_from(limits::RENDER_THUMBNAIL_MAX_BYTES)?;
     let set = "UPDATE attachments SET thumbnail = decode(repeat('ab', $2), 'hex') WHERE filename = $1";
-    for (name, size, accepted) in
-        [("photo.png", 0, false), ("photo.png", max + 1, false), ("sans-copie.png", 8, false), ("photo.png", max, true)]
-    {
-        let done = sqlx::query(set).bind(name).bind(size).execute(&app).await;
-        assert_eq!(done.is_ok(), accepted, "{name} {size}");
-    }
-    for forgetful in [
-        "UPDATE attachments SET rendered_sha256 = NULL WHERE filename = 'photo.png'",
-        "UPDATE attachments SET purged_at = now() WHERE filename = 'photo.png'",
+    for (name, size, accepted) in [
+        ("photo.png", 0, false),
+        ("photo.png", max + 1, false),
+        ("sans-copie.png", 8, false),
+        ("photo.png", max, true),
+        ("autre.png", 1, true),
     ] {
-        assert!(sqlx::query(forgetful).execute(&app).await.is_err(), "{forgetful}");
+        let done = sqlx::query(set).bind(name).bind(size).execute(&app).await;
+        let refused = done.err().and_then(|e| e.as_database_error().and_then(|d| d.code().map(|c| c.into_owned())));
+        assert_eq!(refused.as_deref(), (!accepted).then_some("23514"), "{name} {size}");
     }
-    sqlx::query("UPDATE attachments SET thumbnail = NULL, rendered_sha256 = NULL, purged_at = now()")
-        .execute(&app)
-        .await?;
+    let kept = "SELECT count(*) FROM attachments WHERE thumbnail IS NOT NULL";
+    for (purge, left) in [
+        ("UPDATE attachments SET rendered_sha256 = NULL WHERE filename = 'photo.png'", 1_i64),
+        ("UPDATE attachments SET purged_at = now() WHERE filename = 'autre.png'", 0),
+    ] {
+        sqlx::query(purge).execute(&app).await?;
+        assert_eq!(sqlx::query_scalar::<_, i64>(kept).fetch_one(&app).await?, left, "{purge}");
+    }
     Ok(())
 }

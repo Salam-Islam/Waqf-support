@@ -346,7 +346,8 @@ async fn ac_p1_t7_preview_refused_like_the_copy() -> R<()> {
     let (other, _) = request(&pool).await?;
     let ok = file(&pool, &m, "photo.png", "clean", Some(1), 30).await?;
     let old = file(&pool, &m, "ancienne.png", "clean", Some(1), 0).await?;
-    for id in [&ok, &old] {
+    let unreadable = file(&pool, &m, "illisible.png", "error", Some(1), 30).await?;
+    for id in [&ok, &old, &unreadable] {
         set_thumbnail(&pool, id, JPEG).await?;
     }
     let app = app(&pool, Some(Blobs::with(&[(1, PNG)])))?;
@@ -356,6 +357,7 @@ async fn ac_p1_t7_preview_refused_like_the_copy() -> R<()> {
     for uri in [
         format!("/c/WS-{other}/a/{ok}/thumb"),
         format!("/c/WS-{number}/a/{old}/thumb"),
+        format!("/c/WS-{number}/a/{unreadable}/thumb"),
         format!("/c/WS-{number}/a/pas-un-identifiant/thumb"),
         format!("/c/XX-{number}/a/{ok}/thumb"),
     ] {
