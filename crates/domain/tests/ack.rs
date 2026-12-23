@@ -1,6 +1,6 @@
 //! P1-T16a : qui peut recevoir un accusé de réception automatique (EMAIL §4.2). Données inventées, domaines `example.*`.
 
-use domain::ack::ack_to;
+use domain::ack::{ack_to, form_ack_to};
 use domain::auth::{AuthResults, AuthVerdict, Verified};
 use domain::classify::{AutoReplySignal, Category};
 use domain::parsed::{IdempotenceKey, ParsedEmail, Sender, SuspicionReason};
@@ -193,5 +193,14 @@ fn ac_p1_t16_reply_tag_is_ignored_to_know_our_own_address() -> TestResult {
     assert_eq!(to.map(|to| to.untagged()).as_deref(), Some("support@example.org"));
     let plain = ack_to(&email("nadia@example.net"), Category::Human, &ThreadDecision::New, now()?);
     assert_eq!(plain.map(|to| to.untagged()).as_deref(), Some("nadia@example.net"));
+    Ok(())
+}
+
+/// Formulaire de contact : une personne reçoit l'accusé, une adresse que personne ne lit n'en reçoit pas.
+#[test]
+fn ac_p3_t1c_form_ack_only_to_a_read_address() -> TestResult {
+    let to = |address: &str| Ok::<_, Box<dyn std::error::Error>>(form_ack_to(&EmailAddress::parse(address)?));
+    assert_eq!(to("omar@example.net")?.map(|to| to.as_str().to_owned()).as_deref(), Some("omar@example.net"));
+    assert!(to("no-reply@example.net")?.is_none());
     Ok(())
 }
