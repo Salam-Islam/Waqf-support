@@ -11,7 +11,7 @@
 </header>
 {%- if unreadable > 0 %}
 <p role="alert" class="form-error">{{ tr.with("kb-history-unreadable", unreadable) }}</p>
-{%- else if lines.is_empty() %}
+{%- else if lines.is_empty() && !older %}
 <p>{{ tr.msg("kb-history-empty") }}</p>
 {%- endif %}
 <ul class="cles" role="list">
@@ -23,7 +23,7 @@
 <p lang="{{ a.lang }}" dir="{{ a.dir }}"><bdi>{{ l.title }}</bdi></p>
 <p class="hint"><time datetime="{{ l.date }}">{{ tr.day(l.date) }}</time> · {{ tr.msg("kb-history-author") }} <bdi>{{ l.author }}</bdi>
 {%- if let Some(reviewer) = l.reviewer %} · {{ tr.msg("kb-history-reviewer") }} <bdi>{{ reviewer }}</bdi>{% endif %}
-{%- if let Some(source) = l.source %} · {{ tr.msg("kb-history-source") }} {{ source }}{% endif %}</p>
+{%- if let Some(source) = l.source %} · {{ tr.with("kb-history-source", *source) }}{% endif %}</p>
 </div>
 </li>
 {%- endfor %}

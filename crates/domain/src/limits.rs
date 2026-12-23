@@ -929,3 +929,5 @@ pub const ARTICLE_VERSIONS_PAGE_SIZE: usize = 50;
 pub const ARTICLE_DIFF_MAX_CELLS: usize = 4_000_000;
 /// Lignes identiques gardées autour de chaque changement.
 pub const ARTICLE_DIFF_CONTEXT_LINES: usize = 3;
+/// Lignes d'une différence affichées sur une page ; les suivantes sont seulement comptées.
+pub const ARTICLE_DIFF_ROWS_MAX: usize = 2_000;

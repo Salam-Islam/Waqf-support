@@ -720,7 +720,7 @@ kb-history-empty = No published version yet.
 kb-history-version = Version
 kb-history-author = Written by
 kb-history-reviewer = Reviewed by
-kb-history-source = Translates version
+kb-history-source = Translates version { $v } of the original
 kb-history-pages = History pages
 kb-history-unreadable = { $v ->
     [one] One version cannot be read: it is missing from this list.
@@ -748,7 +748,15 @@ kb-history-products = Products
 kb-history-platforms = Platforms
 kb-history-app-versions = App versions
 kb-history-period = Validity period
-kb-history-none = None
+kb-history-all-products = All products
+kb-history-all-platforms = All platforms
+kb-history-translation = Translation
+kb-history-no-source = None
+kb-history-busy = Several comparisons are running; try again in a moment.
+kb-history-cut = { $v ->
+    [one] One more line is not shown.
+   *[other] { $v } more lines are not shown.
+  }
 kb-history-all-versions = All versions
 kb-history-always = No limit
 kb-history-from = from

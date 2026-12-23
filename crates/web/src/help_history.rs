@@ -2,6 +2,7 @@
 //! `GET /kb/{id}/history/{numéro}` montre ce qui a changé, par rapport à la précédente, à une autre version (`?with=2`) ou à
 //! la copie de travail (`?with=draft`). Lecture seule, réservée comme l'éditeur (D13).
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 use askama::Template;
@@ -9,10 +10,10 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::article::{ArticleText, ArticleVersion};
-use domain::article_info::{ArticleInfo, Codes};
+use domain::article_info::{ArticleInfo, Codes, Validity};
 use domain::text_diff::{DiffLine, DiffPart, diff, hunks};
 use domain::{ArticleId, Timestamp, limits};
-use store::articles::{self, Article, ArticlesError, History, Published};
+use store::articles::{self, Article, ArticlesError, History, Link, Published};
 use tokio::sync::Semaphore;
 
 use crate::admin_team::day;
@@ -85,11 +86,26 @@ struct Change {
     after: String,
 }
 
+/// La différence des textes : les lignes montrées, et le nombre de celles qui ne tiennent pas sur la page.
+struct Lines {
+    rows: Vec<Row>,
+    cut: usize,
+}
+
 struct Compared {
     /// (avant, après), s'il a changé ; `avant` absent : la première version.
     title: Option<(Option<String>, String)>,
     changes: Vec<Change>,
-    rows: Vec<Row>,
+    lines: Lines,
+}
+
+/// Ce que la page montre à la place, ou en guise, de la différence.
+enum Shown {
+    Compared(Compared),
+    /// Une des deux versions ne se lit pas.
+    Broken,
+    /// Toutes les places de calcul sont prises.
+    Busy,
 }
 
 #[derive(Template)]
@@ -104,8 +120,16 @@ struct ComparePage<'a> {
     heading: String,
     /// (valeur, libellé, choisi) du choix « comparer avec ».
     choices: Vec<(String, String, bool)>,
-    /// `None` : une des deux versions ne se lit pas.
-    compared: Option<Compared>,
+    shown: Shown,
+}
+
+/// La page rendue ; 429 quand la comparaison est à redemander.
+fn answer(page: &ComparePage<'_>) -> Response {
+    let mut res = render(page);
+    if matches!(page.shown, Shown::Busy) && res.status().is_success() {
+        *res.status_mut() = StatusCode::TOO_MANY_REQUESTS;
+    }
+    res
 }
 
 /// La valeur du paramètre `name` de l'adresse, s'il y est.
@@ -174,11 +198,23 @@ pub(crate) async fn list(
     .await
 }
 
-/// Un texte et ses métadonnées.
-type Side = (ArticleText, ArticleInfo);
+/// Un texte, ses métadonnées et, pour une traduction, la version de l'original.
+struct Side {
+    text: ArticleText,
+    info: ArticleInfo,
+    source: Option<ArticleVersion>,
+}
 
 fn side(published: Published) -> Side {
-    (published.text, published.info)
+    Side { text: published.text, info: published.info, source: published.source }
+}
+
+fn working_copy(article: &Article) -> Side {
+    let source = match article.link {
+        Link::Original => None,
+        Link::Translation { source, .. } => Some(source),
+    };
+    Side { text: article.text.clone(), info: article.info.clone(), source }
 }
 
 struct Read {
@@ -198,8 +234,7 @@ async fn read_sides(
 ) -> Result<Option<Read>, ArticlesError> {
     let mut conn = state.pool.acquire().await?;
     let article = articles::get(&mut conn, id).await?;
-    let history = articles::versions(&mut conn, id, None).await?;
-    let latest = history.versions.first().map_or(number, |v| v.number.max(number)).get();
+    let latest = articles::latest(&mut conn, id).await?.map_or(number, |latest| latest.max(number)).get();
     let other = match with {
         With::Previous => version_number(&(number.get() - 1).to_string()),
         With::Version(other) => Some(other),
@@ -218,66 +253,91 @@ async fn read_sides(
     let (Some(this), other) = (found.next(), found.next()) else { return Ok(None) };
     // De l'ancien au nouveau : la copie de travail et un numéro plus grand viennent après.
     let sides = match with {
-        With::Draft => (Some(this), (article.text.clone(), article.info.clone())),
-        With::Version(v) if v > number => match other {
-            Some(other) => (Some(this), other),
-            None => return Ok(None),
+        With::Draft => (Some(this), working_copy(&article)),
+        With::Previous => (other, this),
+        With::Version(v) => match (v.cmp(&number), other) {
+            (Ordering::Greater, Some(other)) => (Some(this), other),
+            (_, other) => (other, this),
         },
-        With::Previous | With::Version(_) => (other, this),
     };
     Ok(Some(Read { article, latest, sides: Some(sides) }))
 }
 
-fn codes(tr: &i18n::Tr<'_>, codes: &Codes) -> String {
-    if codes.as_slice().is_empty() { tr.msg("kb-history-none") } else { codes.as_slice().join(", ") }
+fn codes(tr: &i18n::Tr<'_>, codes: &Codes, all: &str) -> String {
+    if codes.as_slice().is_empty() { tr.msg(all) } else { codes.as_slice().join(", ") }
 }
 
-fn period(tr: &i18n::Tr<'_>, info: &ArticleInfo) -> String {
-    let said = |key: &str, at: Timestamp| format!("{} {}", tr.msg(key), tr.day(&day(at)));
-    let from = info.validity.from().map(|at| said("kb-history-from", at));
-    let until = info.validity.until().map(|at| said("kb-history-until", at));
+/// `other` : l'autre période ; une borne du même jour mais d'une autre heure est dite avec son heure.
+fn period(tr: &i18n::Tr<'_>, validity: Validity, other: Validity) -> String {
+    let said = |key: &str, at: Option<Timestamp>, other: Option<Timestamp>| {
+        at.map(|at| {
+            let mut text = format!("{} {}", tr.msg(key), tr.day(&day(at)));
+            if other.is_some_and(|other| other != at && day(other) == day(at)) {
+                let minutes = at.as_unix_micros().rem_euclid(86_400_000_000) / 60_000_000;
+                text = format!("{text} {:02}:{:02} UTC", minutes / 60, minutes % 60);
+            }
+            text
+        })
+    };
+    let from = said("kb-history-from", validity.from(), other.from());
+    let until = said("kb-history-until", validity.until(), other.until());
     let bounds: Vec<String> = from.into_iter().chain(until).collect();
     if bounds.is_empty() { tr.msg("kb-history-always") } else { bounds.join(" ") }
 }
 
-/// Les métadonnées qui diffèrent, chacune en mots.
-fn changes(tr: &i18n::Tr<'_>, old: &ArticleInfo, new: &ArticleInfo) -> Vec<Change> {
-    let said = |info: &ArticleInfo| {
-        let range = info.app_range.map_or_else(|| tr.msg("kb-history-all-versions"), |range| range.to_string());
-        [
-            ("kb-history-authority", tr.msg(&format!("kb-authority-{}", info.authority.as_str()))),
-            ("kb-history-products", codes(tr, &info.products)),
-            ("kb-history-platforms", codes(tr, &info.platforms)),
-            ("kb-history-app-versions", range),
-            ("kb-history-period", period(tr, info)),
-        ]
+/// Les réglages dont la valeur diffère, chacun en mots.
+fn changes(tr: &i18n::Tr<'_>, old: &Side, new: &Side) -> Vec<Change> {
+    let authority = |side: &Side| tr.msg(&format!("kb-authority-{}", side.info.authority.as_str()));
+    let range =
+        |side: &Side| side.info.app_range.map_or_else(|| tr.msg("kb-history-all-versions"), |range| range.to_string());
+    let source = |side: &Side| {
+        side.source.map_or_else(|| tr.msg("kb-history-no-source"), |n| tr.with("kb-history-source", n.get()))
     };
-    let pairs = said(old).into_iter().zip(said(new));
-    let differ = pairs.filter(|((_, before), (_, after))| before != after);
-    differ.map(|((label, before), (_, after))| Change { label, before, after }).collect()
+    let mut changes = Vec::new();
+    let mut add = |differs: bool, label, before: String, after: String| {
+        if differs {
+            changes.push(Change { label, before, after });
+        }
+    };
+    let (a, b) = (&old.info, &new.info);
+    add(a.authority != b.authority, "kb-history-authority", authority(old), authority(new));
+    let products = |info| codes(tr, info, "kb-history-all-products");
+    add(a.products != b.products, "kb-history-products", products(&a.products), products(&b.products));
+    let platforms = |info| codes(tr, info, "kb-history-all-platforms");
+    add(a.platforms != b.platforms, "kb-history-platforms", platforms(&a.platforms), platforms(&b.platforms));
+    add(a.app_range != b.app_range, "kb-history-app-versions", range(old), range(new));
+    let (before, after) = (period(tr, a.validity, b.validity), period(tr, b.validity, a.validity));
+    add(a.validity != b.validity, "kb-history-period", before, after);
+    add(old.source != new.source, "kb-history-translation", source(old), source(new));
+    changes
 }
 
-fn rows(old: &str, new: &str) -> Vec<Row> {
-    let parts = hunks(diff(old, new), limits::ARTICLE_DIFF_CONTEXT_LINES);
+fn lines(old: &str, new: &str) -> Lines {
+    let mut parts = hunks(diff(old, new), limits::ARTICLE_DIFF_CONTEXT_LINES);
     // Rien de changé : aucune ligne à montrer, ni même le nombre de lignes cachées.
     if matches!(parts.as_slice(), [DiffPart::Hidden(_)]) {
-        return Vec::new();
+        return Lines { rows: Vec::new(), cut: 0 };
     }
+    let rest = parts.split_off(parts.len().min(limits::ARTICLE_DIFF_ROWS_MAX));
+    let count = |part| match part {
+        DiffPart::Line(_) => 1,
+        DiffPart::Hidden(count) => count,
+    };
     let row = |part| match part {
         DiffPart::Line(DiffLine::Same(text)) => Row::Same(text),
         DiffPart::Line(DiffLine::Added(text)) => Row::Added(text),
         DiffPart::Line(DiffLine::Removed(text)) => Row::Removed(text),
         DiffPart::Hidden(count) => Row::Hidden(count),
     };
-    parts.into_iter().map(row).collect()
+    Lines { rows: parts.into_iter().map(row).collect(), cut: rest.into_iter().map(count).sum() }
 }
 
-/// La différence des textes, hors du fil des requêtes et dans les mêmes places que les aperçus ; `Err` : statut et message.
-async fn compute(slots: &Arc<Semaphore>, old: String, new: String) -> Result<Vec<Row>, StatusCode> {
+/// La différence des textes, hors du fil des requêtes et dans les mêmes places que les aperçus ; `Err` : statut.
+async fn compute(slots: &Arc<Semaphore>, old: String, new: String) -> Result<Lines, StatusCode> {
     let Ok(slot) = Arc::clone(slots).try_acquire_owned() else { return Err(StatusCode::TOO_MANY_REQUESTS) };
     let done = tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        rows(&old, &new)
+        lines(&old, &new)
     });
     done.await.map_err(|error| {
         tracing::error!(%error, "comparaison d'un article interrompue");
@@ -324,32 +384,41 @@ pub(crate) async fn compare(
             None => return not_found(),
         },
     };
+    if with == With::Version(number) {
+        return not_found();
+    }
     let read = match read_sides(&state, id, number, with).await {
         Ok(Some(read)) => read,
         Ok(None) => return not_found(),
         Err(error) => return failed(&error),
     };
-    let compared = match read.sides {
-        None => None,
+    // `Err(true)` : places prises ; `Err(false)` : version abîmée.
+    let computed = match read.sides {
+        None => Err(false),
         Some((old, new)) => {
-            let body = old.as_ref().map_or_else(String::new, |(text, _)| text.body.as_str().to_owned());
-            match compute(&state.kb_previews, body, new.0.body.as_str().to_owned()).await {
-                Ok(rows) => Some((old, new, rows)),
+            let body = old.as_ref().map_or_else(String::new, |old| old.text.body.as_str().to_owned());
+            match compute(&state.kb_previews, body, new.text.body.as_str().to_owned()).await {
+                Ok(lines) => Ok((old, new, lines)),
+                Err(StatusCode::TOO_MANY_REQUESTS) => Err(true),
                 Err(status) => return status.into_response(),
             }
         }
     };
     with_nav(&state, &headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
-        let compared = compared.map(|(old, new, rows)| {
-            let changes = old.as_ref().map_or_else(Vec::new, |(_, info)| changes(&tr, info, &new.1));
-            let old = old.map(|(text, _)| text.title.as_str().to_owned());
-            let new = new.0.title.as_str().to_owned();
-            let title = (old.as_deref() != Some(new.as_str())).then_some((old, new));
-            Compared { title, changes, rows }
-        });
+        let shown = match computed {
+            Err(true) => Shown::Busy,
+            Err(false) => Shown::Broken,
+            Ok((old, new, lines)) => {
+                let changes = old.as_ref().map_or_else(Vec::new, |old| changes(&tr, old, &new));
+                let old = old.map(|old| old.text.title.as_str().to_owned());
+                let new = new.text.title.as_str().to_owned();
+                let title = (old.as_deref() != Some(new.as_str())).then_some((old, new));
+                Shown::Compared(Compared { title, changes, lines })
+            }
+        };
         let number = number.get();
         let (heading, choices) = (heading(&tr, number, with), choices(&tr, read.latest, number, with));
-        render(&ComparePage { a: about(id, &read.article), number, heading, choices, compared, nav, csrf_token, tr })
+        answer(&ComparePage { a: about(id, &read.article), number, heading, choices, shown, nav, csrf_token, tr })
     })
     .await
 }
@@ -367,8 +436,55 @@ mod tests {
         assert_eq!(refused.err(), Some(StatusCode::TOO_MANY_REQUESTS));
         drop(held);
         for _ in 0..2 {
-            assert!(compute(&slots, "a".to_owned(), "b".to_owned()).await.is_ok_and(|rows| rows.len() == 2));
+            assert!(
+                compute(&slots, "a".to_owned(), "b".to_owned()).await.is_ok_and(|l| l.rows.len() == 2 && l.cut == 0)
+            );
         }
         Ok(())
+    }
+    /// Comparaison à redemander : la page est rendue, l'alerte dite, le statut 429 gardé.
+    #[test]
+    fn ac_p4_t1g_compare_busy_says_so() -> Result<(), Box<dyn std::error::Error>> {
+        let i18n = i18n::I18n::load()?;
+        let none = String::new;
+        let nav = Nav {
+            rail: Vec::new(),
+            views: Vec::new(),
+            actions: Vec::new(),
+            here: "/kb",
+            tools: Vec::new(),
+            settings: Vec::new(),
+            agent_id: none(),
+            agent: none(),
+            agent_initial: none(),
+        };
+        let a = About { id: none(), lang: "fr".to_owned(), dir: "ltr", title: none() };
+        let tr = i18n.negotiate(&HeaderMap::new());
+        let page = ComparePage {
+            tr,
+            nav,
+            csrf_token: none(),
+            a,
+            number: 1,
+            heading: none(),
+            choices: Vec::new(),
+            shown: Shown::Busy,
+        };
+        assert_eq!(answer(&page).status(), StatusCode::TOO_MANY_REQUESTS);
+        let html = page.render()?;
+        let said = r#"<p role="alert" class="form-error">Plusieurs comparaisons sont en cours ; réessayez dans un instant.</p>"#;
+        assert!(html.contains(said), "{html}");
+        let other = ComparePage { shown: Shown::Broken, ..page };
+        assert_eq!(answer(&other).status(), StatusCode::OK);
+        Ok(())
+    }
+
+    /// Le reste d'une longue différence est compté, lignes cachées comprises.
+    #[test]
+    fn ac_p4_t1g_compare_counts_every_cut_line() {
+        let added = vec!["a"; limits::ARTICLE_DIFF_ROWS_MAX + 1].join("\n");
+        let tail = "\nb".repeat(10);
+        let shown = lines(tail.trim_start(), &format!("{added}{tail}"));
+        assert_eq!((shown.rows.len(), shown.cut), (limits::ARTICLE_DIFF_ROWS_MAX, 11));
     }
 }

@@ -728,7 +728,7 @@ kb-history-empty = لا توجد نسخة منشورة بعد.
 kb-history-version = النسخة
 kb-history-author = كتبها
 kb-history-reviewer = راجعها
-kb-history-source = تترجم النسخة
+kb-history-source = تترجم النسخة { $v } من الأصل
 kb-history-pages = صفحات السجل
 kb-history-unreadable = { $v ->
     [one] نسخة واحدة لا تُقرأ: وهي غير ظاهرة في هذه القائمة.
@@ -756,7 +756,15 @@ kb-history-products = المنتجات
 kb-history-platforms = المنصات
 kb-history-app-versions = إصدارات التطبيق
 kb-history-period = مدة الصلاحية
-kb-history-none = لا شيء
+kb-history-all-products = كل المنتجات
+kb-history-all-platforms = كل المنصات
+kb-history-translation = الترجمة
+kb-history-no-source = لا شيء
+kb-history-busy = توجد عدة مقارنات قيد التنفيذ؛ أعد المحاولة بعد لحظة.
+kb-history-cut = { $v ->
+    [one] سطر آخر غير معروض.
+   *[other] أسطر أخرى غير معروضة: { $v }.
+  }
 kb-history-all-versions = كل الإصدارات
 kb-history-always = بلا حد
 kb-history-from = ابتداءً من

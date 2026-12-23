@@ -6,7 +6,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use domain::article::{ArticleBody, ArticleSlug, ArticleText, ArticleTitle};
+use domain::article::{ArticleBody, ArticleSlug, ArticleText, ArticleTitle, ArticleVersion};
 use domain::authz::{can_edit_help_center, can_publish_help_center};
 use domain::rights::{Extra, Extras};
 use domain::{AgentId, ArticleId, CollectionId, Locale, Role, Timestamp, limits};
@@ -184,7 +184,7 @@ async fn ac_p4_t1g_history_needs_its_right() -> R {
     let unknown = "/kb/00000000-0000-0000-0000-000000000000/history";
     let mut missing =
         vec![unknown.to_owned(), format!("{unknown}/1"), "/kb/x/history".to_owned(), "/kb/x/history/1".to_owned()];
-    for tail in ["?before=x", "?before=0", "/0", "/x", "/2", "/1?with=2", "/1?with=x", "/2?with=1"] {
+    for tail in ["?before=x", "?before=0", "/0", "/x", "/2", "/1?with=2", "/1?with=x", "/2?with=1", "/1?with=1"] {
         missing.push(format!("{path}{tail}"));
     }
     for uri in missing {
@@ -224,7 +224,10 @@ async fn ac_p4_t1g_history_lists_versions() -> R {
     let [second, first] = items.as_slice() else { return Err(html.clone().into()) };
     assert!(second.contains("Version 2</a>") && second.contains("Second titre"), "{second}");
     assert!(second.contains(&format!(r#"href="{}/2""#, desk.path)), "{second}");
-    assert!(second.contains(r#"Relue par <bdi>Bilal</bdi>"#) && second.contains("Traduit la version 7"), "{second}");
+    assert!(
+        second.contains(r#"Relue par <bdi>Bilal</bdi>"#) && second.contains("Traduit la version 7 de l&#39;original"),
+        "{second}"
+    );
     assert!(!second.contains("En ligne"), "{second}");
     assert!(first.contains("En ligne") && first.contains("Premier titre"), "{first}");
     assert!(first.contains(r#"<time datetime="2026-11-30">30 novembre 2026</time>"#), "{first}");
@@ -244,6 +247,16 @@ async fn ac_p4_t1g_history_pages_and_broken_rows() -> R {
     let first = desk.reader.page(&desk.path).await?;
     assert!(first.contains(&format!(r#"href="{}?before=2">Plus anciennes"#, desk.path)), "{first}");
     assert!(!first.contains("Les plus récentes"), "{first}");
+    // Une page au-delà de la dernière version n'est pas un article jamais publié.
+    let beyond = desk.reader.page(&format!("{}?before=1", desk.path)).await?;
+    assert!(!beyond.contains("Aucune version publiée") && beyond.contains("Les plus récentes"), "{beyond}");
+    // La liste de choix va jusqu'au dernier numéro, même si sa ligne est abîmée.
+    let last = format!(r#"<option value="{}">"#, size + 1);
+    desk.sql("UPDATE article_versions SET title = ' T' WHERE number = 51").await?;
+    let choices = desk.reader.page(&format!("{}/1", desk.path)).await?;
+    assert!(choices.contains(&last), "{choices}");
+    desk.sql("UPDATE article_versions SET title = 'Titre' WHERE number = 51").await?;
+
     let rest = desk.reader.page(&format!("{}?before=2", desk.path)).await?;
     assert!(rest.contains("Version 1</a>") && !rest.contains("Version 2</a>"), "{rest}");
     assert!(rest.contains("Les plus récentes") && !rest.contains("Plus anciennes"), "{rest}");
@@ -325,8 +338,8 @@ async fn ac_p4_t1g_compare_lists_settings() -> R {
     let html = desk.reader.page(&format!("{}/2", desk.path)).await?;
     for (label, before, after) in [
         ("Autorité", "Équipe du support", "Éditeur du produit"),
-        ("Produits", "Aucun", "app, widget"),
-        ("Plateformes", "Aucun", "ios"),
+        ("Produits", "Tous les produits", "app, widget"),
+        ("Plateformes", "Toutes les plateformes", "ios"),
         ("Versions de l&#39;application", "Toutes les versions", "&#62;=6.2"),
         ("Période de validité", "Sans limite", "à partir du 1er janvier 2027 jusqu&#39;au (non compris) 1er mars 2027"),
     ] {
@@ -348,9 +361,106 @@ async fn ac_p4_t1g_history_in_arabic() -> R {
     desk.version(2, "عنوان", "نص جديد").await?;
     let (status, html) = desk.reader.get_in(&format!("{}/2", desk.path), "ar").await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(r#"<div class="response-text" lang="ar" dir="rtl">"#), "{html}");
+    assert!(html.contains(r#"<div class="response-text diff" lang="ar" dir="rtl">"#), "{html}");
     assert!(html.contains("محذوف: </span>نص قديم</del>") && html.contains("مضاف: </span>نص جديد</ins>"), "{html}");
     let (_, list) = desk.reader.get_in(&desk.path, "ar").await?;
     assert!(list.contains(r#"<p lang="ar" dir="rtl"><bdi>عنوان</bdi></p>"#), "{list}");
+    // Le même article lu par une interface en français : il garde son sens, les mots de l'écran le leur.
+    let french = desk.reader.page(&format!("{}/2", desk.path)).await?;
+    assert!(french.contains(r#"<html lang="fr" dir="ltr">"#), "{french}");
+    assert!(french.contains(r#"<div class="response-text diff" lang="ar" dir="rtl">"#), "{french}");
+    assert!(french.contains(r#"<span class="visually-hidden" lang="fr">Retiré : </span>نص قديم</del>"#), "{french}");
+    Ok(())
+}
+
+/// La version de l'original qu'une traduction cite fait partie de ce qui change, contre une version ou la copie de travail ;
+/// deux bornes du même jour sont dites avec leur heure.
+#[tokio::test]
+async fn ac_p4_t1g_compare_says_source_and_hour() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let desk = Desk::new(&pool, "fr", "Titre", "Texte.").await?;
+    desk.version(1, "Titre", "Texte.").await?;
+    desk.version(2, "Titre", "Texte.").await?;
+    desk.sql("UPDATE article_versions SET source_version = number + 6, valid_from = '2027-01-01 08:00Z'").await?;
+    desk.sql("UPDATE article_versions SET valid_from = '2027-01-01 10:30Z' WHERE number = 2").await?;
+    let html = desk.reader.page(&format!("{}/2", desk.path)).await?;
+    assert!(!html.contains("Aucune différence"), "{html}");
+    assert!(html.contains("<bdi>Traduit la version 7 de l&#39;original</bdi></del>"), "{html}");
+    assert!(html.contains("<bdi>Traduit la version 8 de l&#39;original</bdi></ins>"), "{html}");
+    assert!(html.contains("<bdi>à partir du 1er janvier 2027 08:00 UTC</bdi></del>"), "{html}");
+    assert!(html.contains("<bdi>à partir du 1er janvier 2027 10:30 UTC</bdi></ins>"), "{html}");
+    // La copie de travail d'un original ne cite aucune version.
+    let draft = desk.reader.page(&format!("{}/2?with=draft", desk.path)).await?;
+    assert!(draft.contains("<bdi>Aucune</bdi></ins>"), "{draft}");
+    Ok(())
+}
+
+/// La copie de travail d'une traduction dit la version de l'original qu'elle cite.
+#[tokio::test]
+async fn ac_p4_t1g_compare_draft_of_translation() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let desk = Desk::new(&pool, "fr", "Titre", "Texte.").await?;
+    desk.publish().await?;
+    let new = NewArticle {
+        place: Place::Translation { of: desk.id, source: ArticleVersion::new(1)? },
+        locale: Locale::parse("en")?,
+        slug: ArticleSlug::parse("b")?,
+        text: ArticleText { title: ArticleTitle::parse("Title")?, body: ArticleBody::parse("Text.")? },
+    };
+    let edit = can_edit_help_center(&principal(desk.who)?)?;
+    let id = articles::create(&mut *pool.acquire().await?, &edit, &new, now()?).await?;
+    let translated = Desk { id, path: format!("/kb/{}/history", id.as_uuid().hyphenated()), ..desk };
+    translated.version(1, "Title", "Text.").await?;
+    let html = translated.reader.page(&format!("{}/1?with=draft", translated.path)).await?;
+    assert!(html.contains("<bdi>Traduit la version 1 de l&#39;original</bdi></ins>"), "{html}");
+    assert!(!html.contains("Aucune différence"), "{html}");
+    Ok(())
+}
+
+/// Au plus `ARTICLE_DIFF_ROWS_MAX` lignes à l'écran ; les autres sont comptées et dites.
+#[tokio::test]
+async fn ac_p4_t1g_compare_bounds_shown_lines() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let desk = Desk::new(&pool, "fr", "Titre", "Texte.").await?;
+    let lines = |prefix: &str, count: usize| (0..count).map(|n| format!("{prefix}{n}")).collect::<Vec<_>>().join("\n");
+    let half = limits::ARTICLE_DIFF_ROWS_MAX / 2;
+    desk.version(1, "Titre", &lines("a", half)).await?;
+    desk.version(2, "Titre", &lines("b", half)).await?;
+    desk.version(3, "Titre", &lines("c", half + 200)).await?;
+    let shown = |html: &str| html.matches("<div><ins>").count() + html.matches("<div><del>").count();
+    let full = desk.reader.page(&format!("{}/2", desk.path)).await?;
+    assert_eq!(shown(&full), limits::ARTICLE_DIFF_ROWS_MAX);
+    assert!(!full.contains("pas affichée"), "{full}");
+    let cut = desk.reader.page(&format!("{}/3", desk.path)).await?;
+    assert_eq!(shown(&cut), limits::ARTICLE_DIFF_ROWS_MAX);
+    assert!(cut.contains("200 lignes de plus ne sont pas affichées."), "{cut}");
+    Ok(())
+}
+
+/// Une base qui ne répond plus est une panne (500), jamais un historique vide.
+#[tokio::test]
+async fn ac_p4_t1g_history_database_down_is_500() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let desk = Desk::new(&pool, "fr", "Titre", "Texte.").await?;
+    desk.sql("ALTER TABLE article_versions RENAME TO article_versions_hors_service").await?;
+    for uri in [desk.path.clone(), format!("{}/1", desk.path)] {
+        assert_eq!(desk.reader.get(&uri).await?.0, StatusCode::INTERNAL_SERVER_ERROR, "{uri}");
+    }
+    Ok(())
+}
+
+/// Ajout et retrait : un fond des jetons, ni barré ni souligné.
+#[tokio::test]
+async fn ac_p4_t1g_compare_marks_are_tinted() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let res = app(&pool)?.oneshot(Request::get("/static/waqf.css").body(Body::empty())?).await?;
+    let css = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    for rule in [
+        ".diff :is(ins, del) { text-decoration: none; }",
+        ".diff ins { background: var(--fait-fond); }",
+        ".diff del { background: var(--alerte-fond); }",
+    ] {
+        assert!(css.contains(rule), "{rule}");
+    }
     Ok(())
 }
