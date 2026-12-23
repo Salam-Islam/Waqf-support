@@ -506,6 +506,15 @@ bdi { overflow-wrap: anywhere; }
 .composer:focus-within { border-color: var(--action); box-shadow: 0 0 0 1px var(--action); outline: 2px solid transparent; }
 .composer:has(#panneau-note:not([hidden])) { border-color: var(--prudence-trait); background: var(--prudence-fond); }
 .composer:has(#panneau-note:not([hidden])):focus-within { box-shadow: 0 0 0 1px var(--prudence-trait); }
+.composer[hidden], .flux:has(#fait) .hors-fait { display: none; }
+/* Après un geste (P1-T22f) : ce qui est fait, le geste inverse, puis rester ou passer à la suivante. */
+.fait { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--u2) var(--u4); padding: var(--u3) var(--u4); border-radius: var(--angle-bloc); background: var(--fait-fond); }
+.fait p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-weight: var(--gras-nom); }
+.fait p .icon { color: var(--fait); }
+.fait-gestes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2); margin-inline-start: auto; }
+.fait-gestes form { margin: 0; }
+.fait-gestes a { display: inline-flex; align-items: center; box-sizing: border-box; min-block-size: var(--bouton); text-decoration: none; }
+#triage-status form { display: inline-block; margin: 0; margin-inline-start: var(--u2); }
 .onglets { display: flex; gap: var(--u1); padding: 6px 10px 0; }
 .onglets button { display: inline-flex; align-items: center; gap: 6px; padding: 0 var(--u2); border: 0; border-block-end: 2px solid transparent; border-radius: 0; background: none; color: var(--encre-2); font-size: var(--t-13); font-weight: var(--gras-nom); }
 .onglets [aria-selected="true"] { border-color: currentColor; color: var(--action); }
@@ -554,8 +563,8 @@ bdi { overflow-wrap: anywhere; }
 .reply-bar .gestes { margin-inline-start: auto; }
 .gestes small { color: var(--encre-3); font-size: var(--t-12); }
 /* Bouton principal (DIRECTION §5) : un seul par écran, plein lapis. */
-.reply-bar .btn { gap: 0.3em; white-space: nowrap; min-inline-size: 0; min-block-size: var(--bouton); max-inline-size: 100%; padding: 0 var(--u4); border: 0; border-radius: var(--angle); background: var(--action); color: var(--sur-action); font-size: var(--t-13); font-weight: var(--gras-nom); }
-.reply-bar .btn:is(:hover, :active) { background: var(--action-fort); }
+.reply-bar .btn, .fait .btn { gap: 0.3em; white-space: nowrap; min-inline-size: 0; min-block-size: var(--bouton); max-inline-size: 100%; padding: 0 var(--u4); border: 0; border-radius: var(--angle); background: var(--action); color: var(--sur-action); font-size: var(--t-13); font-weight: var(--gras-nom); }
+.reply-bar .btn:is(:hover, :active), .fait .btn:is(:hover, :active) { background: var(--action-fort); }
 /* Envoi en attente (10 s) : ce qui part et de quoi l'annuler, au-dessus du champ. */
 .saisie > .inline-form { display: flex; margin-block: 0 var(--u2); padding: var(--u1) var(--u4); border-radius: var(--angle-bloc); background: var(--fait-fond); }
 .saisie > .inline-form button { padding: 0; border: 0; background: none; color: var(--fait); font-weight: var(--gras-nom); text-decoration: underline; text-underline-offset: 4px; }
