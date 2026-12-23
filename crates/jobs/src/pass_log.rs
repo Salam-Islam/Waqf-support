@@ -16,6 +16,7 @@ use store::tally::{Tallied, Tally, millis};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Task {
     Processing,
+    QueueCheck,
     Sending,
     Notices,
     SentCheck,
@@ -36,6 +37,7 @@ impl Task {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Processing => "traitement",
+            Self::QueueCheck => "controle_file",
             Self::Sending => "envoi",
             Self::Notices => "annonces",
             Self::SentCheck => "controle_envoyes",

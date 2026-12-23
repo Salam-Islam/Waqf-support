@@ -112,6 +112,13 @@ pub const AUDIT_ANCHORS_CHECKED: u32 = 400;
 /// Email canari : au-delà de cet âge, une sonde jamais revenue n'est plus reconnue. Un email qui porterait son jeton
 /// devient une demande ordinaire, visible des agents.
 pub const CANARY_PROBE_MAX_AGE: Duration = Duration::from_hours(24);
+/// Contrôle de la file des emails à traiter face au registre (audit du 22 déc. 2026, B9) : au démarrage, puis à ce rythme.
+pub const QUEUE_CHECK_INTERVAL: Duration = Duration::from_hours(24);
+/// Âge à partir duquel un email stocké sans issue et absent de la file est une anomalie ; aussi l'attente avant un nouveau
+/// contrôle quand le dernier a échoué ou a rempli son lot.
+pub const QUEUE_CHECK_GRACE: Duration = Duration::from_hours(1);
+/// Emails remis en file par contrôle, au plus.
+pub const QUEUE_CHECK_BATCH_MAX: u16 = 1_000;
 /// Pause entre deux lots du traitement quand le précédent n'était pas plein.
 pub const PROCESS_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// À l'arrêt d'`app` (P1-T1d) : délai laissé à la relève pour finir son cycle ; au-delà, elle est interrompue
@@ -368,8 +375,8 @@ pub const AUTH_RESULTS_MAX_HEADER_BYTES: usize = 8 * 1024;
 pub const AUTH_RESULTS_MAX_RESULTS: usize = 32;
 pub const AUTH_RESULTS_MAX_COMMENT_DEPTH: usize = 8;
 
-/// Email analysé (P1-T3b) : destinataires gardés, en-têtes de classification, corps texte ou HTML (comme
-/// `messages.body_text`), sujet et Message-ID (longueur de ligne de la RFC 5322), identifiants `References` gardés.
+/// Email analysé (P1-T3b) : destinataires gardés, en-têtes de classification, corps texte (comme
+/// `messages.body_text` ; le HTML suit `EMAIL_HTML_MAX_KIB`), sujet et Message-ID (longueur de ligne de la RFC 5322), identifiants `References` gardés.
 pub const PARSED_MAX_RECIPIENTS: usize = 100;
 pub const PARSED_MAX_CLASSIFICATION_HEADERS: usize = 32;
 pub const PARSED_MAX_BODY_CHARS: usize = 200_000;
