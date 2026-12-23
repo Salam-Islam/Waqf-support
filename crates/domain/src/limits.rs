@@ -216,6 +216,8 @@ pub const RENDER_POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// Appel du service par `app` (P1-T7b2b) : images demandées par passage, pause entre deux passages, attente maximale
 /// d'une réponse (le délai du service plus une marge) et taille maximale d'une copie lue.
 pub const RENDER_BATCH_MAX: u16 = 20;
+/// Images essayées avant de reprendre la file au début (un tour), au plus.
+pub const RENDER_CYCLE_MAX: usize = 10_000;
 /// Essais d'une image dont le service n'a pas répondu (déploiement, panne) avant `error` définitif.
 pub const RENDER_MAX_ATTEMPTS: i16 = 3;
 /// Images remises en attente par une commande `app images-retry`, au plus (la suite en relançant la commande).
@@ -671,12 +673,18 @@ pub const RESPONSE_FORM_MAX_BYTES: usize = 96 * KIB;
 pub const AI_REDACT_MIN_DIGITS: usize = 7;
 /// IA : texte d'un contact masqué en une fois, en caractères au plus (le masquage refuse au-delà, sans rien parcourir).
 pub const AI_REDACT_MAX_CHARS: usize = 8_000;
+/// IA : valeurs du contact déjà connues (nom, adresse) cherchées dans son texte, au plus.
+pub const AI_REDACT_KNOWN_MAX: usize = 20;
 /// IA (AI §8) : jetons de sortie d'un appel au modèle, raisonnement compris, au plus (le banc d'essai de Gemma 4 E4B
 /// avec raisonnement tenait en 2 500).
 pub const AI_OUTPUT_TOKENS_MAX: u32 = 3_000;
-/// IA : consignes et données d'une requête au modèle, en caractères au plus. Avec la sortie, la requête doit tenir dans
-/// le contexte du modèle (8 k jetons sur le staging ; l'arabe compte plus de jetons par caractère) : à revoir ensemble.
+/// IA : consignes (gabarit et sources) et données d'une requête au modèle, en caractères au plus.
 pub const AI_REQUEST_MAX_CHARS: usize = 12_000;
+/// IA : contexte du modèle (ADR 0018 : 8 k jetons) : consignes, données et sortie ensemble, vérifié à chaque requête.
+pub const AI_CONTEXT_TOKENS: u32 = 8_000;
+/// IA : octets de texte comptés pour un jeton, estimation prudente (3 lettres latines, une lettre arabe et demie) ; à
+/// mesurer sur le modèle choisi (P6-T2).
+pub const AI_BYTES_PER_TOKEN: usize = 3;
 // Bot à boutons (P5-T1a, BOT §4) : règles « bien formé », refusées à l'enregistrement quel que soit le chemin. Elles
 // ne sont pas réglables : la preuve K10 les suppose.
 /// Thèmes de l'accueil, au plus (boutons fixes non comptés).
