@@ -1,7 +1,7 @@
 //! Mise en forme d'un texte brut (P1-T19) : paragraphes, listes et liens, calculés par nous à partir du texte seul.
 //! Aucun balisage reçu n'est interprété : le résultat est une suite de blocs que chaque affichage (email envoyé,
 //! écran de la demande) échappe puis habille. Un lien n'est reconnu que s'il est écrit en entier (`http://` ou
-//! `https://`) : son texte affiché est son adresse, il ne peut donc pas en montrer une autre.
+//! `https://`) et mène à un hôte en ASCII : son texte affiché est son adresse, il ne peut donc pas en montrer une autre.
 
 use std::num::NonZeroUsize;
 
@@ -153,6 +153,16 @@ fn without_trailing(token: &str) -> &str {
     token
 }
 
+/// Hôte d'un lien : lettres et chiffres ASCII, `-` et `.`, puis un port éventuel. Toute autre écriture pourrait se lire
+/// comme un autre site : un sosie de `/` (`https://connu.org∕aide.autre`), un « а » cyrillique, un `@`
+/// (`https://connu@autre`). Un nom internationalisé n'est donc un lien que sous sa forme `xn--`.
+fn host_ok(host: &str) -> bool {
+    let (name, port) = host.split_once(':').map_or((host, None), |(name, port)| (name, Some(port)));
+    name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
+        && port.is_none_or(|port| !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()))
+}
+
 /// Longueur, en octets, de l'adresse web qui commence `rest`, ou rien. Jamais zéro : `inline` avance toujours.
 fn link_len(rest: &str) -> Option<NonZeroUsize> {
     let scheme = ["https://", "http://"].iter().find(|s| rest.starts_with(**s))?;
@@ -164,9 +174,7 @@ fn link_len(rest: &str) -> Option<NonZeroUsize> {
     let token = head.split(char::is_whitespace).next().filter(|token| end == rest.len() || token.len() < head.len())?;
     let token = without_trailing(token);
     let host = token.get(scheme.len()..)?.split(['/', '?', '#']).next()?;
-    // Un `@` dans l'hôte ferait lire un nom de site avant le vrai (`https://connu@autre`).
-    let ok = host.chars().next().is_some_and(char::is_alphanumeric)
-        && !host.contains('@')
+    let ok = host_ok(host)
         && !token.contains(UNSAFE)
         && !token.contains(char::is_control)
         && token.chars().count() <= limits::RICH_LINK_MAX_CHARS;
@@ -359,8 +367,26 @@ mod tests {
             "https://example.org/\u{2066}x\u{2069}",
             "https://connu.example@autre.example.net/login",
             "https://autre.example.net\\@connu.example.org",
+            // Sosies de `/`, lettre d'une autre écriture, encodage : le nom lu n'est pas le site suivi.
+            "https://connu.org\u{2215}aide.autre.example/",
+            "https://connu.org\u{2044}aide.autre.example/",
+            "https://connu.org\u{29F8}aide.autre.example/",
+            "https://\u{0430}pple.example/",
+            "https://connu.org%2Faide.autre.example/",
+            "https://connu.org:aide.autre.example/",
+            "https://connu.org:80:80/",
         ] {
             assert_eq!(blocks(plain), vec![Block::Paragraph(vec![vec![t(plain)]])], "{plain:?}");
+        }
+        // Un hôte en ASCII, son port et un nom internationalisé écrit en `xn--` restent des liens ; après l'hôte, toute
+        // écriture est admise.
+        for link in [
+            "https://example.org:8443/x",
+            "https://EXAMPLE.org",
+            "https://1.example-a.org?q=مسجد",
+            "https://xn--mgbh0fb.example/صلاة",
+        ] {
+            assert_eq!(blocks(link), vec![Block::Paragraph(vec![vec![l(link)]])], "{link:?}");
         }
         // Après le premier `/`, un `@` est une partie ordinaire de l'adresse.
         assert_eq!(
@@ -735,7 +761,7 @@ mod tests {
 
         /// Un lien reconnu est toujours une adresse complète, sans espace ni caractère d'attribut, et bornée.
         #[test]
-        fn ac_p1_t19_links_are_always_safe_addresses(text in "[a-z :/.\"<>'\n-]{0,80}(https?://)?[a-z@\u{200B}\u{200F}\\\\ :/.\"<>'\n1-]{0,80}") {
+        fn ac_p1_t19_links_are_always_safe_addresses(text in "[a-z :/.\"<>'\n-]{0,80}(https?://)?[a-zа∕@\u{200B}\u{200F}\\\\ :/.\"<>'\n1-]{0,80}") {
             for block in blocks(&text) {
                 let (Block::Paragraph(lines) | Block::Bullets(lines) | Block::Numbered(lines)) = block;
                 for inline in lines.into_iter().flatten() {
@@ -743,6 +769,8 @@ mod tests {
                         prop_assert!(url.starts_with("https://") || url.starts_with("http://"));
                         prop_assert!(!url.chars().any(|c| c.is_whitespace() || UNSAFE.contains(&c)));
                         prop_assert!(url.chars().count() <= limits::RICH_LINK_MAX_CHARS);
+                        let host = url.split(['/', '?', '#']).nth(2).unwrap_or_default();
+                        prop_assert!(host.chars().all(|c| c.is_ascii_alphanumeric() || "-.:".contains(c)), "{host}");
                     }
                 }
             }

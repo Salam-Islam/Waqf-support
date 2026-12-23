@@ -136,6 +136,10 @@ pub enum SendFailure {
     /// Chiffrement impossible ou refusé : rien n'est parti en clair.
     #[error("chiffrement impossible")]
     Tls,
+    /// Identifiants de la boîte refusés à `AUTH` (mot de passe expiré ou changé) : rien n'est parti, et le refus vise la
+    /// boîte, pas le message. À relancer, comme `Tls`, le temps que l'exploitant corrige.
+    #[error("identifiants de la boîte refusés")]
+    Auth { code: Option<u16> },
     /// Coupure ou délai **après** le début du contenu (`DATA` accepté) : le message a pu arriver. Jamais relancé
     /// automatiquement (EMAIL §4.4) : un humain vérifie le dossier « Envoyés » avant de renvoyer.
     #[error("résultat inconnu")]
@@ -144,12 +148,13 @@ pub enum SendFailure {
 
 impl SendFailure {
     /// Valeur de `outbox.send_error` : `smtp_permanent:550`, `smtp_transient:451`, `network`, `tls`. Un code SMTP
-    /// hors des familles 2xx, 4xx et 5xx est omis.
+    /// hors des familles 2xx, 4xx et 5xx est omis. Des identifiants refusés s'écrivent `smtp_transient:535`, ou
+    /// `smtp_transient` seul sans réponse du serveur : aucun autre échec relancé n'a de code 5xx ni d'absence de code.
     #[must_use]
     pub fn error_code(&self) -> String {
         let (kind, code) = match self {
             Self::Permanent { code } => ("smtp_permanent", *code),
-            Self::Transient { code } => ("smtp_transient", *code),
+            Self::Transient { code } | Self::Auth { code } => ("smtp_transient", *code),
             Self::Network => return "network".to_owned(),
             Self::Tls => return "tls".to_owned(),
             Self::Unknown => return "unknown_result".to_owned(),
@@ -173,6 +178,15 @@ impl SendFailure {
         let last = crate::limits::OUTBOX_BACKOFF_SECS.len().saturating_sub(1);
         let secs = crate::limits::OUTBOX_BACKOFF_SECS.get(index.min(last)).copied()?;
         Some(std::time::Duration::from_secs(secs))
+    }
+
+    /// Comme `retry_after` pour une réponse en file depuis `waited` : quand c'est la boîte qui est inutilisable
+    /// (identifiants ou chiffrement refusés), le barème épuisé continue à son dernier délai jusqu'à `OUTBOX_HOLD_MAX`.
+    /// Réécrire la réponse n'y changerait rien.
+    #[must_use]
+    pub fn reply_retry_after(&self, attempts: u32, waited: std::time::Duration) -> Option<std::time::Duration> {
+        let held = matches!(self, Self::Auth { .. } | Self::Tls) && waited < crate::limits::OUTBOX_HOLD_MAX;
+        self.retry_after(if held { attempts.min(crate::limits::OUTBOX_MAX_ATTEMPTS - 1) } else { attempts })
     }
 }
 

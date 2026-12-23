@@ -11,7 +11,7 @@ use domain::authz::{can_assign, can_note, can_open_attachment, can_reception, ca
 use domain::history::possible_duplicate;
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use domain::richtext::{Block, Inline, authored_blocks, blocks};
-use domain::{ConversationNumber, Timestamp, limits};
+use domain::{ConversationNumber, MessageId, Timestamp, limits};
 use store::conversation::RepoError;
 use store::inbox::{self, AddressRequests, MessageRow, OtherRequest};
 use store::sessions::Activity;
@@ -198,7 +198,10 @@ struct ConversationPage<'a> {
     /// Langue de la demande en lecture seule : (code, nom dans sa langue) ; `None` : inconnue.
     language: Option<(String, String)>,
     messages: Vec<Message>,
+    /// Messages plus anciens que ceux de la page ; le premier affiché sert de repère à leur lien.
     older: i64,
+    /// La page montre une tranche ancienne : un lien ramène aux derniers messages.
+    earlier: bool,
     /// Trop de pièces jointes pour une page : celles des messages les plus anciens ne sont pas listées (P1-T7c1).
     files_truncated: bool,
     /// Champ de note interne : seulement pour qui peut en écrire (P1-T10).
@@ -300,6 +303,8 @@ struct Triage {
     /// Langue écrite avant la liste, hors d'elle : affichée par son code, sans être proposée.
     unlisted: Option<String>,
     assignee: Option<String>,
+    /// Nom de l'assigné qui n'est plus dans `agents` (compte désactivé ou observateur) : affiché, pas proposé.
+    gone: Option<String>,
     /// L'agent connecté : « Me l'assigner » (même route, sa propre identité).
     me: String,
     agents: Vec<(String, String)>,
@@ -361,6 +366,14 @@ fn list_view(uri: &Uri) -> InboxView {
     asked.unwrap_or(InboxView::Open)
 }
 
+/// `?before=` : repère d'une tranche de messages plus anciens. Présent mais illisible : erreur.
+fn before(uri: &Uri) -> Result<Option<MessageId>, ()> {
+    url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+        .find(|(key, _)| key == "before")
+        .map(|(_, value)| MessageId::parse(&value).map_err(|_| ()))
+        .transpose()
+}
+
 pub(crate) async fn page(
     State(state): State<AppState>,
     Reread(Signed { principal, .. }, activity): Reread,
@@ -370,9 +383,10 @@ pub(crate) async fn page(
 ) -> Response {
     let prefix = &state.settings.conversation_prefix;
     let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
+    let Ok(before) = before(&uri) else { return StatusCode::NOT_FOUND.into_response() };
     let found = async {
         let mut conn = state.pool.acquire().await?;
-        let page = inbox::conversation(&mut conn, number).await?;
+        let page = inbox::conversation(&mut conn, number, before.as_ref()).await?;
         // Ouvrir la demande marque lues les mentions qui me nomment dans les notes affichées (P1-T10c), avant de compter
         // celles qui restent. Un échec n'empêche pas de lire la demande : la mention reste non lue. Une relecture de fond
         // (temps réel, pastille d'envoi) ne prouve pas que l'agent l'a vue : elle ne marque rien.
@@ -487,6 +501,9 @@ pub(crate) async fn page(
             languages: LANGUAGES,
             unlisted: head.language.clone().filter(|code| known_language(code).is_none()),
             assignee: head.assignee_id.clone(),
+            gone: (head.assignee_id.as_ref())
+                .filter(|id| !agents.iter().any(|a| a.id == **id))
+                .map(|_| neutralize_bidi(head.assignee_name.as_deref().unwrap_or_default())),
             agents: agents.into_iter().map(|a| (a.id, neutralize_bidi(&a.display_name))).collect(),
             snooze: crate::triage::SNOOZE_CHOICES.map(|(value, _, label)| (value, label)).to_vec(),
         })
@@ -577,8 +594,9 @@ pub(crate) async fn page(
             message
         })
         .collect();
+    let earlier = before.is_some();
     // Une note de l'équipe après le dernier mot du contact ne lui retire pas sa mise en avant : il attend toujours.
-    if let Some(last) = messages.iter_mut().rev().find(|m| !m.note) {
+    if let Some(last) = messages.iter_mut().rev().find(|m| !m.note).filter(|_| !earlier) {
         last.last = last.inbound && !last.long;
     }
     let filters = Filters::readable(uri.query().unwrap_or_default());
@@ -642,6 +660,7 @@ pub(crate) async fn page(
             status,
             messages,
             older,
+            earlier,
             files_truncated: files.truncated,
             reply_version,
             can_note: notes,

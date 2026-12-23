@@ -160,8 +160,7 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
     let is_html = |p: &mail_parser::MessagePart<'_>| p.is_content_type("text", "html");
     let text = joined(message.text_body().filter(|p| !is_html(p)), limits::PARSED_MAX_BODY_CHARS);
     // Un caractère de plus que la borne du nettoyage : un HTML trop grand y est refusé, jamais affiché coupé.
-    let html_max = limits::EMAIL_HTML_MAX_KIB * 1024;
-    let html = joined(message.html_body().filter(is_html), html_max + 1);
+    let html = joined(message.html_body().filter(is_html), limits::EMAIL_HTML_MAX_KIB * 1024 + 1);
     let subject = bounded(message.subject().unwrap_or_default(), limits::PARSED_MAX_SUBJECT_CHARS);
     // Langue (P1-T13c) : lue dans le texte, sinon dans le texte tiré du HTML ; `Content-Language` en dernier, s'il
     // n'est écrit qu'une fois.
@@ -172,12 +171,8 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
     };
     let written = text.as_deref().filter(|t| !t.trim().is_empty()).map(str::to_owned);
     let from_html = || html.as_deref().map(|h| mail_parser::decoders::html::html_to_text(before_quote(h)));
-    // Un HTML trop grand ne s'affichera pas : sans texte écrit, l'agent lit celui du HTML plutôt qu'un message vide.
-    let unread = html.as_deref().filter(|h| h.len() > html_max && written.is_none());
-    let rescued = unread.map(|h| bounded(&mail_parser::decoders::html::html_to_text(h), limits::PARSED_MAX_BODY_CHARS));
     let readable = written.or_else(from_html).unwrap_or_default();
     let language = domain::language::detect(&subject, &readable, content_language.as_deref());
-    let text = rescued.or(text);
     let attachments = file_parts(&message)
         .map(|part| Attachment {
             name: part.attachment_name().map(|n| bounded(n, limits::PARSED_MAX_NAME_CHARS)),
@@ -331,6 +326,6 @@ fn raw_text(value: &[u8]) -> String {
 
 /// Au plus `max` caractères, sans octet NUL : PostgreSQL le refuse dans un `text`, et l'email d'un fidèle ne doit pas
 /// disparaître pour cela (audit du 7 déc., S4). Tout texte venu du dehors passe ici.
-fn bounded(text: &str, max: usize) -> String {
+pub(crate) fn bounded(text: &str, max: usize) -> String {
     text.chars().filter(|c| *c != '\0').take(max).collect()
 }

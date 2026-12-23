@@ -80,6 +80,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   date de fin.
   - **AC-RBAC-3-1** : après retrait ou à la date de fin, le geste suivant est refusé, même avec une session ouverte avant ; une durée hors de
     1 à 90 jours, ou une date de fin sur un autre droit, est refusée.
+  - L'écran Équipe dit « à venir, sans effet aujourd'hui » à côté d'un droit en plus dont la fonction n'est pas livrée (`Extra::in_effect` : aujourd'hui D11, D12, D13, D14 et D24).
 - **F-RBAC-4** : **on ne donne que ce qu'on a.** Personne ne change son propre rôle ni ses propres droits (G8). Un administrateur gère les
   agents et les observateurs ; il ne nomme, ne modifie ni ne désactive un administrateur ou un propriétaire (G10). Seul un propriétaire gère les
   administrateurs (D19). Un propriétaire n'est nommé ou retiré que par une **commande lancée sur le serveur**, écrite au journal et annoncée par
@@ -148,7 +149,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 
 ## 3. Envoi des emails (F-MAIL-OUT)
 
-- **F-MAIL-OUT-1** : une réponse publique passe par l'outbox et est envoyée **au plus une fois** par clé d'idempotence, avec relances exponentielles (`limits::OUTBOX_MAX_ATTEMPTS` = 5 essais au total, puis état `dead` et alerte).
+- **F-MAIL-OUT-1** : une réponse publique passe par l'outbox et est envoyée **au plus une fois** par clé d'idempotence, avec relances exponentielles (`limits::OUTBOX_MAX_ATTEMPTS` = 5 essais au total, puis état `dead` et alerte). Si la boîte elle-même est inutilisable (mot de passe ou chiffrement refusé), la réponse attend en file, un essai par heure, 24 heures au plus (`limits::OUTBOX_HOLD_MAX`).
 - **F-MAIL-OUT-2** : les en-têtes de threading (`Message-ID`, `In-Reply-To`, `References`) et l'adresse de réponse signée sont corrects (EMAIL.md §4).
 - **F-MAIL-OUT-3** : le format est `multipart/alternative` (texte + HTML simple), avec la signature de l'équipe dans la langue du contact. Le HTML met en forme le texte de l'agent (paragraphes, listes, liens vers les adresses qu'il a écrites en entier ; gras `**texte**` et lien avec libellé `[libellé](adresse)`, que seul un agent peut écrire, P1-T19c), sans image, script ni ressource distante ; le texte cité du contact n'est jamais mis en forme (P1-T19, EMAIL.md §4.1).
 - **F-MAIL-OUT-4** : l'agent peut annuler un envoi pendant un délai réglable dans la configuration du serveur (**10 secondes** par défaut, de 0, pas d'annulation, à 30) (« Annuler l'envoi »).
@@ -196,6 +197,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 ## 6. Collaboration (F-COLLAB)
 
 - **F-COLLAB-1 — Assignation** : à un agent ou à une équipe. Il y a au plus un assigné à la fois. Un round-robin optionnel tient compte des agents « disponibles ».
+  Un agent peut retirer l'assigné (« Non assignée »). Une demande ouverte, en attente ou reportée dont l'assigné est désactivé ou passé observateur revient dans *Non assignées* dans la minute ; une demande résolue y revient si elle se rouvre.
 - **F-COLLAB-2 — Notes internes** : en Markdown limité, avec mentions `@agent` (qui notifient l'agent). Elles sont visuellement distinctes (fond jaune) et jamais envoyées.
 - **F-COLLAB-3 — Tags** : un catalogue géré par les admins, avec couleurs et descriptions. Un agent ne peut pas créer de tag à la volée (pour éviter les doublons), mais peut en proposer. Une conversation porte au plus `limits::MAX_TAGS_PER_CONVERSATION` = 20 tags.
 - **F-COLLAB-4 — Présence et collision** :

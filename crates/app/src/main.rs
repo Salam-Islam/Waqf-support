@@ -261,7 +261,12 @@ async fn migrate(config: &Config, bootstrap_role: Option<&str>) -> Result<()> {
     let mut conn = PgConnection::connect_with(&options).await.context("connexion à la base impossible")?;
     match bootstrap_role {
         Some(_) => store::setup::bootstrap(&mut conn).await?,
-        None => store::setup::migrate(&mut conn).await?,
+        None => {
+            let late = store::setup::migrate(&mut conn).await?;
+            if !late.is_empty() {
+                tracing::warn!(migrations = ?late, "migrations jouées après de plus récentes : vérifier qu'elles ne les défont pas");
+            }
+        }
     }
     tracing::info!(amorcage = bootstrap_role.is_some(), "migrations jouées");
     Ok(())
@@ -287,7 +292,9 @@ async fn check_role_at_startup(options: PgConnectOptions) -> Result<()> {
         return Ok(());
     };
     match store::setup::check_app_role(&mut conn).await {
-        Err(e @ (SetupError::AppIsSuperuser | SetupError::AppIsOwner)) => Err(e).context("démarrage refusé"),
+        Err(e @ (SetupError::AppIsSuperuser | SetupError::AppIsOwner | SetupError::AppIsPrivileged)) => {
+            Err(e).context("démarrage refusé")
+        }
         Err(e) => {
             tracing::warn!(%e, "rôle non vérifié au démarrage");
             Ok(())
@@ -457,11 +464,11 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
 /// Les fichiers joints (P1-T7d2) sont relus dans `blob_dir` ; sans lui, une réponse avec fichier ne part pas.
 async fn send_replies(
     pool: sqlx::PgPool,
-    credentials_dir: PathBuf,
-    blob_dir: Option<PathBuf>,
+    (credentials_dir, blob_dir): (PathBuf, Option<PathBuf>),
     keys: Arc<mail::reply::ReplyKeys>,
     prefix: ConversationPrefix,
     origin: String,
+    verdict: Arc<jobs::outbox::Verdict>,
     mut pause: StopPause,
 ) -> Exit {
     use jobs::reception::Pause;
@@ -492,6 +499,9 @@ async fn send_replies(
                 tracing::error!(%error, "envoi des réponses : base illisible");
                 timed.failed(handled);
             }
+        }
+        if let Err(error) = verdict.refresh(&pool).await {
+            tracing::warn!(%error, "réponses bloquées non comptées : la surveillance garde le dernier état connu");
         }
     })
     .await;
@@ -547,14 +557,16 @@ async fn wake_snoozed(
     delays: domain::sla::AutoDelays,
     mut pause: StopPause,
 ) -> Exit {
-    // Purge des brouillons oubliés (P1-T12f) et auto-résolution, auto-clôture (P2-T4), même tâche (elle tourne
+    // Purge des brouillons oubliés (P1-T12f), des traces d'accès (audit du 22 déc. 2026) et auto-résolution, auto-clôture (P2-T4), même tâche (elle tourne
     // toujours) : chacune son propre battement.
     let mut drafts_pause = pause.named("purge_brouillons");
+    let mut access_pause = pause.named("purge_acces");
     let mut aging_pause = pause.named("echeances");
     let repo = store::conversation::PgRepo::new(pool.clone());
     tokio::join!(
         jobs::timers::run(&repo, &web::SystemClock, &mut pause),
         jobs::drafts::run(&pool, &web::SystemClock, &mut drafts_pause),
+        jobs::access_purge::run(&pool, &web::SystemClock, &mut access_pause),
         jobs::timers::run_auto_status(&repo, &web::SystemClock, close, delays, &mut aging_pause),
     );
     Exit::Stopped
@@ -1139,21 +1151,22 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         let start = move |pause| ingest(pool.clone(), dir.clone(), pause);
         tasks.push(("releve", spawn_supervised("releve", start, pause.clone())));
     }
+    let sending = Arc::new(jobs::outbox::Verdict::default());
     match (config.send_replies, credentials_dir()) {
         (false, _) => {}
         (true, Some(dir)) => {
-            let boxes =
-                store::mailboxes::enabled(&pool).await.context("send_replies : lecture des boîtes impossible")?;
-            let keys = Arc::new(reply_keys(&boxes, Some(&dir))?.context("send_replies : secret « reply_key » exigé")?);
+            // Sans lire les boîtes : la clé est exigée de toute façon, et une base absente ne doit pas empêcher de démarrer.
+            let keys = Arc::new(reply_keys(&[], Some(&dir))?.context("send_replies : secret « reply_key » exigé")?);
             let prefix = settings.conversation_prefix.clone();
             let (pool, settle_dir) = (jobs_pool.clone(), dir.clone());
             let start = move |pause| settle_unknown(pool.clone(), settle_dir.clone(), pause);
             tasks.push(("controle_envoyes", spawn_supervised("controle_envoyes", start, pause.clone())));
             let (pool, blob_dir) = (jobs_pool.clone(), config.blob_dir.clone());
             let origin = web::PublicOrigin::parse(&config.public_origin)?.as_str().to_owned();
+            let sending = sending.clone();
             let start = move |pause| {
-                let (dir, blobs) = (dir.clone(), blob_dir.clone());
-                send_replies(pool.clone(), dir, blobs, keys.clone(), prefix.clone(), origin.clone(), pause)
+                let (dirs, sending) = ((dir.clone(), blob_dir.clone()), sending.clone());
+                send_replies(pool.clone(), dirs, keys.clone(), prefix.clone(), origin.clone(), sending, pause)
             };
             tasks.push((SEND_TASK, spawn_supervised("envoi", start, pause.clone())));
         }
@@ -1200,7 +1213,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         let start = move |pause| audit_anchor(pools.clone(), dir.clone(), to.clone(), audit.clone(), pause);
         tasks.push(("empreinte_audit", spawn_supervised("empreinte_audit", start, pause)));
     }
-    let health = jobs::health::Health { beats, canary: verdict, audit, reconcile: reconciled };
+    let health = jobs::health::Health { beats, canary: verdict, audit, reconcile: reconciled, sending };
     let closing = changes.clone();
     // Copies reconstruites des pièces jointes (P1-T7c1) : sans dossier lisible, la page liste les pièces sans aperçu.
     let blobs = config.blob_dir.as_deref().and_then(|dir| match store::blobs::FsBlobStore::open(dir) {

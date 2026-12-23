@@ -270,6 +270,7 @@ fn ac_p0_t5c_events_have_no_personal_data() -> TestResult {
         Event::ConversationOpened { id: ConversationId::parse(AGENT)? },
         Event::InternalNoteAdded { author: agent },
         Event::Assigned { agent },
+        Event::Unassigned { agent },
         Event::Tagged { tag: TagId::from_uuid(agent.as_uuid())? },
         Event::Untagged { tag: TagId::from_uuid(agent.as_uuid())? },
     ];
@@ -462,5 +463,63 @@ async fn ac_p2_t4_due_snoozed_pages_oldest_first() -> TestResult {
         "la page suivante repart après le repère"
     );
     assert_eq!(repo.due_snoozed(now(300)?, Some(later_due), 10).await?, []);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (D-4, S1) : les demandes encore à traiter au nom d'un compte désactivé ou passé observateur,
+/// et elles seules, sont candidates à la libération, par pages dans l'ordre des identifiants.
+#[tokio::test]
+async fn ac_p1_t11_orphaned_requests_listed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let repo = app_repo(&pool).await?;
+    sqlx::raw_sql(
+        "INSERT INTO agents (email, display_name, role, disabled_at) VALUES
+           ('gone@example.org', 'Parti', 'agent', now()), ('viewer@example.org', 'Observateur', 'viewer', NULL),
+           ('agent@example.org', 'Agent', 'agent', NULL), ('admin@example.org', 'Admin', 'admin', NULL),
+           ('owner@example.org', 'Owner', 'owner', NULL);
+         INSERT INTO contacts DEFAULT VALUES;
+         INSERT INTO conversations (contact_id, channel, subject, assignee_id, status, status_since, snoozed_until,
+                                    status_by_kind)
+         SELECT c.id, 'email', a.email || ' ' || s.name, a.id, s.name::conv_status, now(),
+                CASE WHEN s.name = 'snoozed' THEN now() END, CASE WHEN s.name IN ('resolved', 'spam') THEN 'system' END
+         FROM contacts c, agents a, unnest(ARRAY['open', 'pending', 'snoozed', 'resolved', 'closed', 'spam']) AS s (name);
+         INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM contacts;",
+    )
+    .execute(&pool)
+    .await?;
+    let want: Vec<String> = sqlx::query_scalar(
+        "SELECT id::text FROM conversations WHERE subject IN ('gone@example.org open', 'gone@example.org pending',
+           'gone@example.org snoozed', 'viewer@example.org open', 'viewer@example.org pending', 'viewer@example.org snoozed')
+         ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let first = repo.orphaned(None, 4).await?;
+    let rest = repo.orphaned(first.last().copied(), 4).await?;
+    let got: Vec<String> = first.iter().chain(&rest).map(ToString::to_string).collect();
+    assert_eq!((first.len(), got), (4, want));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (D-4, S1), contrôle dans l'écriture : le système ne retire pas une demande à un agent qui peut
+/// encore la traiter ; un agent, lui, la rend quand il veut ; le système la retire une fois le compte désactivé.
+#[tokio::test]
+async fn ac_p1_t11_release_checked_in_write_transaction() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, agent) = fixture(&pool).await?;
+    let repo = app_repo(&pool).await?;
+    let assign = decided(&repo, id, Command::Assign { cap: handler(agent)?, agent }, now(1)?).await?;
+    repo.commit(change(&assign, now(1)?)).await?;
+    let early = decided(&repo, id, Command::ReleaseAssignee, now(2)?).await?;
+    let result = repo.commit(change(&early, now(2)?)).await;
+    assert!(matches!(result, Err(RepoError::StaleVersion)), "{result:?}");
+    let given_back = decided(&repo, id, Command::Unassign { cap: handler(agent)? }, now(3)?).await?;
+    repo.commit(change(&given_back, now(3)?)).await?;
+    let again = decided(&repo, id, Command::Assign { cap: handler(agent)?, agent }, now(4)?).await?;
+    repo.commit(change(&again, now(4)?)).await?;
+    sqlx::query("UPDATE agents SET disabled_at = now()").execute(&pool).await?;
+    let release = decided(&repo, id, Command::ReleaseAssignee, now(5)?).await?;
+    repo.commit(change(&release, now(5)?)).await?;
+    assert_eq!(repo.load(id).await?.and_then(|c| c.assignee()), None);
     Ok(())
 }

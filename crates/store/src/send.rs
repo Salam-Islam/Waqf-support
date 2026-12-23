@@ -22,6 +22,15 @@ pub struct Claimed {
     pub outbox_id: String,
     pub message_id: String,
     pub attempts: u32,
+    /// Départ prévu (`outbox.not_before`), en microsecondes UTC : depuis quand la réponse attend.
+    pub due_us: i64,
+}
+
+type ClaimedRow = (String, String, i32, i64);
+
+fn claimed((outbox_id, message_id, attempts, due_us): ClaimedRow) -> Result<Claimed, RepoError> {
+    let attempts = u32::try_from(attempts).map_err(|_| RepoError::Corrupt)?;
+    Ok(Claimed { outbox_id, message_id, attempts, due_us })
 }
 
 pub async fn claim(pool: &PgPool, cap: &CanRecordSend, now: Timestamp) -> Result<Option<Claimed>, RepoError> {
@@ -43,7 +52,7 @@ pub async fn claim_except(
     // jamais réservée, même si `hold` n'a pas pu la retenir. Un bail échu n'est jamais repris (`lost`).
     let mut tx = pool.begin().await?;
     lock_mailboxes(&mut tx).await?;
-    let row: Option<(String, String, i32)> = sqlx::query_as(
+    let row: Option<ClaimedRow> = sqlx::query_as(
         "WITH next AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = o.message_id
                        JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
                        WHERE b.send_mode = 'live' AND o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
@@ -51,7 +60,8 @@ pub async fn claim_except(
                          AND b.address::text <> ALL($4::text[])
                        ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $3::bigint * interval '1 second'
-         FROM next WHERE o.id = next.id RETURNING o.id::text, o.message_id::text, o.attempts"
+         FROM next WHERE o.id = next.id RETURNING o.id::text, o.message_id::text, o.attempts,
+                   (extract(epoch FROM o.not_before) * 1000000)::bigint"
     )
     .bind(micros)
     .bind(max)
@@ -60,17 +70,14 @@ pub async fn claim_except(
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
-    row.map(|(outbox_id, message_id, attempts)| {
-        Ok(Claimed { outbox_id, message_id, attempts: u32::try_from(attempts).map_err(|_| RepoError::Corrupt)? })
-    })
-    .transpose()
+    row.map(claimed).transpose()
 }
 
 /// Les lignes sans issue inscrite dont le bail est échu (travailleur disparu : le courriel est peut-être parti) ou aux
 /// tentatives épuisées, au plus `OUTBOX_BATCH_MAX`. Une présélection : `finish_lost` revérifie chacune sous verrou.
 pub async fn lost(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Vec<Claimed>, RepoError> {
-    let rows: Vec<(String, String, i32)> = sqlx::query_as(
-        "SELECT id::text, message_id::text, attempts FROM outbox
+    let rows: Vec<ClaimedRow> = sqlx::query_as(
+        "SELECT id::text, message_id::text, attempts, (extract(epoch FROM not_before) * 1000000)::bigint FROM outbox
          WHERE kind = 'send_email' AND sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL
            AND (lease_until <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
                 OR (lease_until IS NULL AND attempts >= $2
@@ -82,9 +89,6 @@ pub async fn lost(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result
     .bind(i64::from(limits::OUTBOX_BATCH_MAX))
     .fetch_all(pool)
     .await?;
-    let claimed = |(outbox_id, message_id, attempts)| {
-        Ok(Claimed { outbox_id, message_id, attempts: u32::try_from(attempts).map_err(|_| RepoError::Corrupt)? })
-    };
     rows.into_iter().map(claimed).collect()
 }
 
@@ -279,7 +283,8 @@ async fn record(tx: &mut PgConnection, conversation: &str, command: Command, now
 }
 
 /// Trace durable de la remise au serveur de courrier (G4), écrite APRÈS la composition et AVANT l'envoi : si elle échoue,
-/// rien ne part. Une ligne par tentative (`outbound_emails`, ajout seul). Le destinataire n'est jamais journalisé.
+/// rien ne part. Une ligne par tentative (`outbound_emails`, ajout seul), numérotée à la suite : au-delà du barème
+/// (`finish_failed`), le compteur de la ligne d'outbox n'avance plus. Le destinataire n'est jamais journalisé.
 pub async fn record_handover(
     pool: &PgPool,
     _cap: &CanRecordSend,
@@ -291,7 +296,8 @@ pub async fn record_handover(
 ) -> Result<(), RepoError> {
     sqlx::query(
         "INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_bytes, attempt, handed_at)
-         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, 'epoch'::timestamptz + $7::bigint * interval '1 microsecond')",
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5,
+                 greatest($6, (SELECT max(attempt) + 1 FROM outbound_emails WHERE outbox_id = $1::uuid)), 'epoch'::timestamptz + $7::bigint * interval '1 microsecond')",
     )
     .bind(&claimed.outbox_id)
     .bind(&claimed.message_id)
@@ -307,7 +313,8 @@ pub async fn record_handover(
 
 /// Échec : `code` est une valeur de `outbox.send_error` ; `retry_after` `None` met fin à la ligne et le message passe en
 /// échec et la demande revient devant l'équipe (`PublicReplyFailed`), sinon la ligne est reprise après ce délai. Une ligne
-/// déjà terminée (issue inscrite par un autre travailleur après l'expiration du bail) ne change rien.
+/// déjà terminée (issue inscrite par un autre travailleur après l'expiration du bail) ne change rien. Une reprise décidée
+/// après la dernière tentative (`SendFailure::reply_retry_after`) en rend une : la ligne reste réservable.
 pub async fn finish_failed(
     pool: &PgPool,
     cap: CanRecordSend,
@@ -321,6 +328,7 @@ pub async fn finish_failed(
     let conversation = lock_conversation(&mut tx, &claimed.message_id).await?;
     let ended = sqlx::query(
         "UPDATE outbox SET send_error = $3, lease_until = NULL,
+                           attempts = CASE WHEN $4::bigint IS NULL THEN attempts ELSE least(attempts, $5 - 1) END,
                            dead_at = CASE WHEN $4::bigint IS NULL THEN ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') END,
                            next_attempt_at = CASE WHEN $4::bigint IS NULL THEN next_attempt_at
                                                   ELSE ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $4::bigint * interval '1 second' END
@@ -330,6 +338,7 @@ pub async fn finish_failed(
     .bind(&claimed.outbox_id)
     .bind(code)
     .bind(delay)
+    .bind(i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -343,6 +352,16 @@ pub async fn finish_failed(
         }
     }
     Ok(tx.commit().await?)
+}
+
+/// Une réponse attend-elle parce que sa boîte est inutilisable (identifiants ou chiffrement refusés, deux fois au moins :
+/// un refus isolé n'alerte pas) ? Lu par la surveillance.
+pub async fn blocked_by_mailbox(pool: &PgPool) -> Result<bool, RepoError> {
+    let blocked = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM outbox WHERE kind = 'send_email' AND sent_at IS NULL AND dead_at IS NULL
+                        AND cancelled_at IS NULL AND attempts >= 2 AND send_error ~ '^(tls|smtp_transient(:5[0-9]{2})?)$')",
+    );
+    Ok(blocked.fetch_one(pool).await?)
 }
 
 /// Réglages SMTP de la boîte d'une conversation (sans le secret).
