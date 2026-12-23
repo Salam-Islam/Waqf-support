@@ -40,6 +40,15 @@ impl Redacted {
 
     /// Remet les valeurs d'origine dans un texte (le brouillon du modèle) ; un repère inconnu reste tel quel.
     pub fn restore(&self, text: &str) -> String {
+        self.replace_tags(text, |original| original)
+    }
+
+    /// Le texte masqué sans ses repères : ce qui peut servir à une recherche.
+    pub(crate) fn without_tags(&self) -> String {
+        self.replace_tags(&self.text, |_| " ")
+    }
+
+    fn replace_tags<'a>(&'a self, text: &str, with: impl Fn(&'a str) -> &'a str) -> String {
         let chars: Vec<char> = text.chars().collect();
         let mut out = String::with_capacity(text.len());
         let mut i = 0;
@@ -49,7 +58,7 @@ impl Redacted {
                 self.originals.get(&tag).map(|original| (end, original))
             });
             if let Some((end, original)) = found {
-                out.push_str(original);
+                out.push_str(with(original));
                 i = end;
             } else {
                 out.push(c);
@@ -57,6 +66,16 @@ impl Redacted {
             }
         }
         out
+    }
+
+    /// Début du texte masqué, d'au plus `max_bytes` octets, coupé après un mot entier (dans le mot s'il n'y en a qu'un).
+    /// Coupé après le masquage : un morceau d'adresse ou de numéro ne reste jamais.
+    pub(crate) fn head(mut self, max_bytes: usize) -> Self {
+        if self.text.len() > max_bytes {
+            let head = self.text.get(..self.text.floor_char_boundary(max_bytes)).unwrap_or_default();
+            self.text = head.rsplit_once(char::is_whitespace).map_or(head, |(words, _)| words).to_owned();
+        }
+        self
     }
 }
 
