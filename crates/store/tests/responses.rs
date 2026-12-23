@@ -5,6 +5,7 @@ mod common;
 use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role, sqlstate};
 use domain::authz::{CanEditSharedResponses, CanReply, can_edit_shared_responses, can_reply};
 use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
+use domain::response_actions::MacroActions;
 use domain::rights::{Extra, Extras};
 use domain::role::Role;
 use domain::{AgentId, Locale, ResponseId, Timestamp, limits};
@@ -290,12 +291,12 @@ async fn ac_p1_t12_revise_bounds_languages() -> R {
 #[tokio::test]
 async fn ac_p1_t12_revise_rights_and_archive() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
-    let kb = kb(&pool).await?;
+    let kb = writer(&pool, ADMIN, Role::Admin, &[]).await?;
     let other = agent(&pool, OTHER).await?;
     let agent = agent(&pool, AGENT).await?;
     let public = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
     assert_eq!(revise(&pool, Editor::Agent(&agent), public, "fr", Some(1), None).await, Err(ResponsesError::Denied));
-    // Sa réponse réservée aux agents : il la modifie, un autre agent non, un rédacteur oui.
+    // Sa réponse réservée aux agents : il la modifie, un autre agent non, un administrateur oui.
     let own = create(&pool, Editor::Agent(&agent), ResponseScope::Agents, false).await?;
     assert_eq!(revise(&pool, Editor::Agent(&agent), own, "fr", Some(1), None).await?, 2);
     assert_eq!(revise(&pool, Editor::Agent(&other), own, "fr", Some(2), None).await, Err(ResponsesError::Denied));
@@ -329,10 +330,64 @@ async fn ac_p1_t12_revise_rights_and_archive() -> R {
     Ok(())
 }
 
+const ADMIN: &str = "0190a8f0-0000-7000-8000-00000000000e";
+
+/// Rédacteur d'une personne qui a le rôle `role` et les droits en plus `extras`.
+async fn writer(pool: &PgPool, id: &str, role: Role, extras: &[Extra]) -> R<CanEditSharedResponses> {
+    insert_agent(pool, id, role.as_str()).await?;
+    let extras = Extras::from_list(extras);
+    Ok(can_edit_shared_responses(&testkit::active_principal_with(AgentId::parse(id)?, role, extras)?)?)
+}
+
+/// Décision du 23 déc. 2026 : « modifier le bot » (D10) ou « macros partagées » (D5) ne permet pas de réécrire ni de
+/// retirer la réponse réservée aux agents d'un collègue ; son responsable et les administrateurs le peuvent. Réponses
+/// publiques et procédures officielles : inchangé.
+#[tokio::test]
+async fn ac_p1_t12_colleague_agent_only_response_protected() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let bot = writer(&pool, KB, Role::Agent, &[Extra::EditBot]).await?;
+    let macros = writer(&pool, OTHER, Role::Agent, &[Extra::SharedMacros]).await?;
+    let admin = writer(&pool, ADMIN, Role::Admin, &[]).await?;
+    let owner = writer(&pool, KB_UNKNOWN, Role::Owner, &[]).await?;
+    let author = agent(&pool, AGENT).await?;
+    let own = create(&pool, Editor::Agent(&author), ResponseScope::Agents, false).await?;
+    let mut conn = pool.acquire().await?;
+    for other in [&bot, &macros] {
+        let editor = Editor::Kb(other);
+        let denied = Err(ResponsesError::Denied);
+        assert_eq!(revise(&pool, editor, own, "fr", Some(1), None).await, Err(ResponsesError::Denied));
+        assert_eq!(revise(&pool, editor, own, "ar", None, Some(1)).await, Err(ResponsesError::Denied));
+        let archived = responses::set_state(&mut conn, editor, own, ResponseState::Archived, now()?).await;
+        assert_eq!(archived.map(|_| ()), denied);
+        assert_eq!(responses::mark_verified(&mut conn, editor, own, now()?).await, denied);
+        assert_eq!(responses::set_actions(&mut conn, editor, own, &MacroActions::none()).await, denied);
+        assert_eq!(responses::set_owner(&mut conn, other, own, other.agent()).await, denied);
+        assert_eq!(responses::set_scope(&mut conn, other, own, ResponseScope::Public, false).await, denied);
+        // La transaction refusée n'est annulée qu'à la prochaine requête de sa connexion : sans elle, le verrou reste.
+        sqlx::query("SELECT 1").execute(&mut *conn).await?;
+    }
+    // Restaurer est refusé de même ; les administrateurs, le propriétaire et le responsable passent.
+    assert_eq!(revise(&pool, Editor::Kb(&admin), own, "fr", Some(1), None).await?, 2);
+    assert_eq!(revise(&pool, Editor::Kb(&owner), own, "fr", Some(2), None).await?, 3);
+    assert_eq!(revise(&pool, Editor::Agent(&author), own, "fr", Some(3), None).await?, 4);
+    responses::set_state(&mut conn, Editor::Kb(&admin), own, ResponseState::Archived, now()?).await?;
+    let restored = responses::set_state(&mut conn, Editor::Kb(&bot), own, ResponseState::Active, now()?).await;
+    assert_eq!(restored.map(|_| ()), Err(ResponsesError::Denied));
+    sqlx::query("SELECT 1").execute(&mut *conn).await?;
+    // Sa propre réponse réservée aux agents, une réponse publique et une procédure officielle : comme avant.
+    let mine = create(&pool, Editor::Kb(&bot), ResponseScope::Agents, false).await?;
+    assert_eq!(revise(&pool, Editor::Kb(&bot), mine, "fr", Some(1), None).await?, 2);
+    for (scope, official) in [(ResponseScope::Public, false), (ResponseScope::Agents, true)] {
+        let shared = create(&pool, Editor::Kb(&macros), scope, official).await?;
+        assert_eq!(revise(&pool, Editor::Kb(&bot), shared, "fr", Some(1), None).await?, 2);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p1_t12_owner_verification_and_scope() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
-    let kb = kb(&pool).await?;
+    let kb = writer(&pool, ADMIN, Role::Admin, &[]).await?;
     let other = agent(&pool, OTHER).await?;
     let agent = agent(&pool, AGENT).await?;
     let own = create(&pool, Editor::Agent(&agent), ResponseScope::Agents, false).await?;
@@ -346,7 +401,7 @@ async fn ac_p1_t12_owner_verification_and_scope() -> R {
         responses::mark_verified(&mut conn, Editor::Agent(&other), own, later).await,
         Err(ResponsesError::Denied)
     );
-    // Seul un rédacteur transfère le responsable ou rend une réponse publique et officielle.
+    // Ici un administrateur ; seul un rédacteur transfère le responsable ou rend une réponse publique et officielle.
     responses::set_owner(&mut conn, &kb, own, AgentId::parse(OTHER)?).await?;
     assert_eq!(responses::get(&mut conn, own).await?.owner, AgentId::parse(OTHER)?);
     assert_eq!(revise(&pool, Editor::Agent(&other), own, "fr", Some(1), None).await?, 2);
@@ -372,7 +427,7 @@ async fn ac_p1_t12_owner_verification_and_scope() -> R {
 #[tokio::test]
 async fn ac_p1_t12_owner_must_be_active_and_archive_freezes() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
-    let kb = kb(&pool).await?;
+    let kb = writer(&pool, ADMIN, Role::Admin, &[]).await?;
     let agent = agent(&pool, AGENT).await?;
     insert_agent(&pool, OTHER, "viewer").await?;
     let own = create(&pool, Editor::Agent(&agent), ResponseScope::Agents, false).await?;
@@ -537,7 +592,7 @@ async fn ac_p1_t12_insert_context_read_by_number() -> R {
 #[tokio::test]
 async fn ac_p1_t12_macro_actions_saved_and_checked() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
-    use domain::response_actions::{MacroActions, MacroAssign, MacroStatus};
+    use domain::response_actions::{MacroAssign, MacroStatus};
     let other = agent(&pool, OTHER).await?;
     let author = agent(&pool, AGENT).await?;
     let id = create(&pool, Editor::Agent(&author), ResponseScope::Agents, false).await?;

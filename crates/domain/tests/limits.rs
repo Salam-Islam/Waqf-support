@@ -207,6 +207,8 @@ fn ac_p2_t6a_report_limits_match_spec() {
     assert_eq!(limits::REPORT_STOCK_OLD, std::time::Duration::from_hours(168));
     assert_eq!(limits::REPORT_RETURN_WINDOW, std::time::Duration::from_hours(168));
     assert_eq!(limits::REPORT_CONVERSATIONS_MAX, 250_000);
+    assert_eq!((limits::REPORT_SMALL_COUNT, limits::REPORT_PERCENT_MIN), (5, 20));
+    assert_eq!(limits::REPORT_PERIODS, [4, 13]);
 }
 
 /// Audit du 22 déc. 2026 (T3) : à l'arrêt, la tâche d'envoi a la plus longue session SMTP et 10 s pour noter l'issue,
@@ -246,4 +248,12 @@ fn ac_p4_t1e_image_limits_match_brief() {
     assert_eq!(limits::ARTICLE_IMAGES_STORED_MAX_BYTES, 2_147_483_648);
     assert_eq!(limits::ARTICLE_IMAGE_UNUSED_AFTER, std::time::Duration::from_hours(720));
     assert_eq!((limits::ARTICLE_IMAGE_PURGE_BATCH_MAX, limits::ARTICLE_DROPPED_MAX), (100, 50));
+}
+
+/// P4-T1g : historique d'un article.
+#[test]
+fn ac_p4_t1g_history_limits_exact() {
+    assert_eq!(limits::ARTICLE_VERSIONS_PAGE_SIZE, 50);
+    assert_eq!(limits::ARTICLE_DIFF_MAX_CELLS, 4_000_000);
+    assert_eq!(limits::ARTICLE_DIFF_CONTEXT_LINES, 3);
 }

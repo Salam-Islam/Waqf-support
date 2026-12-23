@@ -280,6 +280,17 @@ fn ac_p5_t14_capabilities_by_gesture() -> TestResult {
     Ok(())
 }
 
+/// Décision du 23 déc. 2026 : la capacité dit si l'auteur administre ; D5 ou D10 coché sur un agent n'y suffit pas.
+#[test]
+fn ac_p1_t12_shared_responses_cap_says_who_administers() -> TestResult {
+    let bot = Principal::new(agent(3)?, Role::Agent, Extras::from_list(&[Extra::EditBot]), AccountState::Active)?;
+    assert_eq!(authz::can_edit_shared_responses(&bot).map(|c| c.administers()), Ok(false));
+    for role in [Role::Admin, Role::Owner] {
+        assert_eq!(authz::can_edit_shared_responses(&active(3, role)?).map(|c| c.administers()), Ok(true), "{role:?}");
+    }
+    Ok(())
+}
+
 /// P5-T14c2b : capacités du bot, recopiées à la main de SPEC §0 : modifier (D10), mettre en ligne et revenir à une
 /// version (D11), relancer (D12). La relance dit aussi si l'auteur administre (G11 : après un arrêt « compte peut-être
 /// volé », seul un administrateur ou un propriétaire relance).
@@ -335,5 +346,25 @@ fn ac_p1_t7_open_attachment_needs_handling_right() -> Result<(), Box<dyn std::er
     }
     assert_eq!(authz::can_open_attachment(&active(6, Role::Viewer)?).err(), Some(Denied::Role));
     assert_eq!(authz::can_open_attachment(&active(6, Role::Agent)?).map(|c| c.agent()), Ok(agent(6)?));
+    Ok(())
+}
+
+/// F-REPORT-4, AC-REPORT-4 : chaque rôle, pour tous les agents, pour soi et pour un autre.
+#[test]
+fn ac_p2_t6b_who_sees_agent_figures() -> TestResult {
+    let (me, other) = (agent(1)?, agent(2)?);
+    let refused = Err(Denied::Role);
+    for (role, all, own, another) in [
+        (Role::Owner, Ok(None), Ok(Some(me)), Ok(Some(other))),
+        (Role::Admin, Ok(None), Ok(Some(me)), Ok(Some(other))),
+        (Role::Agent, Ok(Some(me)), Ok(Some(me)), refused),
+        (Role::KbEditor, Ok(Some(me)), Ok(Some(me)), refused),
+        (Role::Viewer, refused, refused, refused),
+    ] {
+        let p = active(1, role)?;
+        let seen = |asked| authz::can_see_agent_figures(&p, asked).map(|cap| cap.only());
+        assert_eq!((seen(None), seen(Some(me)), seen(Some(other))), (all, own, another), "{role:?}");
+        assert!(authz::can_see_reports(&p).is_ok(), "{role:?} voit les totaux");
+    }
     Ok(())
 }
