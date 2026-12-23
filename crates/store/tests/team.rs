@@ -534,3 +534,21 @@ async fn ac_p2_t21b_admin_closes_sessions() -> R {
     assert_eq!(open_sessions(&pool, ADMIN2).await?, 1);
     Ok(())
 }
+
+/// Un geste d'équipe prend d'abord son auteur et le compte visé : tant qu'il n'est pas fini, un autre geste attend. Un
+/// compte absent se dit au geste lui-même ; un auteur dont le rôle a changé est refusé.
+#[tokio::test]
+async fn ac_p2_t21b_team_gesture_holds_both_accounts() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let free = "SELECT id::text FROM agents WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE SKIP LOCKED";
+    let mut tx = pool.begin().await?;
+    team::hold(&mut tx, &manager(ADMIN, Role::Admin)?, id(AGENT)?).await?;
+    let left: Vec<String> = sqlx::query_scalar(free).bind(vec![AGENT, ADMIN, ADMIN2]).fetch_all(&pool).await?;
+    assert_eq!(left, [ADMIN2]);
+    team::hold(&mut tx, &manager(ADMIN, Role::Admin)?, id(OWNER2)?).await?;
+    tx.rollback().await?;
+    let mut tx = pool.begin().await?;
+    assert!(is(team::hold(&mut tx, &manager(ADMIN, Role::Owner)?, id(AGENT)?).await, &TeamError::Stale));
+    Ok(())
+}

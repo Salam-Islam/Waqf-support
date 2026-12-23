@@ -492,8 +492,6 @@ async fn finish(tx: Transaction<'_, Postgres>, done: Result<(), TeamError>) -> R
     done
 }
 
-/// Verrouille l'auteur et la cible (dans l'ordre des identifiants, comme `owners::remove`) ; rend le rôle de la cible
-/// et si elle est désactivée. L'auteur doit être actif avec le rôle de sa session.
 /// Prend le compte de l'auteur et celui de `target` avant tout autre verrou du geste (sa ré-authentification comprise),
 /// dans l'ordre des identifiants : deux personnes qui agissent l'une sur l'autre se suivent, et la seconde est refusée
 /// (`Stale`) si la première a changé ses droits. Un compte visé absent se dit au geste lui-même.
@@ -504,6 +502,8 @@ pub async fn hold(tx: &mut Transaction<'_, Postgres>, cap: &CanManageTeam, targe
     }
 }
 
+/// Verrouille l'auteur et la cible (dans l'ordre des identifiants, comme `owners::remove`) ; rend le rôle de la cible
+/// et si elle est désactivée. L'auteur doit être actif avec le rôle de sa session.
 async fn lock(
     tx: &mut Transaction<'_, Postgres>,
     cap: &CanManageTeam,

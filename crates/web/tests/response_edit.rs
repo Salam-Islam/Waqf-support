@@ -461,7 +461,7 @@ async fn ac_p1_t21_whole_form_keeps_untouched_passages_to_review() -> R<()> {
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
     create(&app, &agent, "Changer l'heure", "agents").await?;
     let id = id_of(&pool, "Changer l'heure").await?;
-    let (page, target) = (format!("/responses/{id}"), format!("/responses/{id}/revise"));
+    let (page, target) = (format!("/responses/{id}?lang=ar"), format!("/responses/{id}/revise"));
     for sent in [
         revise("fr", "1", "", "Bonjour.\n\nOuvrez les réglages."),
         revise("ar", "", "2", "مرحبا.\n\nافتحوا الإعدادات."),
@@ -472,8 +472,9 @@ async fn ac_p1_t21_whole_form_keeps_untouched_passages_to_review() -> R<()> {
         assert_eq!(post(&app, &target, &agent, &sent, true).await?.0, StatusCode::OK);
     }
     let count = |html: &str| (html.matches("passage-review").count(), html.matches("passage-ok").count());
-    let ar = section_of(&get(&app, &page, &agent).await?.1, "ar")?;
-    assert!(ar.contains("badge-warn"), "{ar}");
+    let html = get(&app, &page, &agent).await?.1;
+    assert_eq!(tab_state(&html, "ar")?, "à revoir");
+    let ar = section_of(&html, "ar")?;
     assert_eq!(count(&ar), (1, 1), "{ar}");
     // Même texte, titre seul : rien n'est relu.
     let titled = format!("{}&title=%D8%A7", revise("ar", "2", "3", "مرحبا.\n\nافتحوا الشاشة."));
@@ -482,8 +483,9 @@ async fn ac_p1_t21_whole_form_keeps_untouched_passages_to_review() -> R<()> {
     assert_eq!(count(&ar), (1, 1), "{ar}");
     let all = revise("ar", "3", "3", "أهلا.\n\nافتحوا شاشتكم.");
     assert_eq!(post(&app, &target, &agent, &all, true).await?.0, StatusCode::OK);
-    let ar = section_of(&get(&app, &page, &agent).await?.1, "ar")?;
-    assert!(!ar.contains("badge-warn") && !ar.contains("passage-review"), "{ar}");
+    let html = get(&app, &page, &agent).await?.1;
+    assert_eq!(tab_state(&html, "ar")?, "à jour");
+    assert!(!section_of(&html, "ar")?.contains("passage-review"), "{html}");
     Ok(())
 }
 
