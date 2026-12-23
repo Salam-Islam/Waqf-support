@@ -271,7 +271,12 @@ async fn ac_p2_t1_memory_reply_cancelled_only_in_time() -> TestResult {
 /// Échecs passagers d'une réponse : le barème, puis l'échec. Boîte refusée (`Tls`, `Auth`) : la ligne attend un jour.
 #[tokio::test]
 async fn ac_p2_t1_memory_reply_retry_schedule() -> TestResult {
-    for (failure, held) in [(TEMPORARY, false), (SendFailure::Network, false), (SendFailure::Tls, true)] {
+    for (failure, held) in [
+        (TEMPORARY, false),
+        (SendFailure::Transient { code: Some(421) }, true),
+        (SendFailure::Network, true),
+        (SendFailure::Tls, true),
+    ] {
         let repo = repo()?;
         reply(&repo, 1, 0).await?;
         let mut secs = 10;
@@ -291,6 +296,46 @@ async fn ac_p2_t1_memory_reply_retry_schedule() -> TestResult {
         }
         assert_eq!((last(&repo)?, state_of(&repo, 1)?), (Delivery::Dead(DeadReason::Exhausted), ReplyState::Failed));
     }
+    Ok(())
+}
+
+/// Mot de passe refusé : une réponse essaie pour toute la boîte, les autres attendent son heure puis son issue, et elle
+/// passe devant. Les annonces n'attendent pas.
+#[tokio::test]
+async fn ac_p2_t1_memory_refused_reply_tries_for_mailbox() -> TestResult {
+    let repo = repo()?;
+    reply(&repo, 1, 0).await?;
+    reply(&repo, 2, 0).await?;
+    assign(&repo, 0).await?;
+    let first = claim(&repo, OutboxKind::SendEmail, 10)?;
+    repo.finish(&first, Err(SendFailure::Auth { code: Some(535) }), at(10)?)?;
+    assert_eq!(repo.claim(OutboxKind::SendEmail, at(69)?)?, None, "la seconde attend l'heure de la première");
+    claim(&repo, OutboxKind::NotifyAgent, 69)?;
+    let again = claim(&repo, OutboxKind::SendEmail, 70)?;
+    assert_eq!((again.key.as_str(), again.attempts), (first.key.as_str(), 2), "la première passe devant");
+    assert_eq!(repo.claim(OutboxKind::SendEmail, at(71)?)?, None, "la seconde attend son issue");
+    repo.finish(&again, Err(TEMPORARY), at(72)?)?;
+    assert_ne!(claim(&repo, OutboxKind::SendEmail, 72)?.key, first.key, "un autre échec ne retient personne");
+    Ok(())
+}
+
+/// Mot de passe toujours refusé : ce qui attend depuis un jour finit en échec, la plus ancienne d'abord, le reste non.
+#[tokio::test]
+async fn ac_p2_t1_memory_overdue_replies_given_up() -> TestResult {
+    let repo = repo()?;
+    reply(&repo, 1, 5).await?;
+    reply(&repo, 2, 0).await?;
+    reply(&repo, 3, 6).await?;
+    assign(&repo, 0).await?;
+    let overdue = repo.claim_overdue(at(DAY + 15)?)?;
+    assert_eq!(overdue, [format!("send_email:{}", message(2)?), format!("send_email:{}", message(1)?)]);
+    assert!(repo.claim_overdue(at(DAY + 15)?)?.is_empty(), "déjà réservées");
+    for key in &overdue {
+        repo.give_up(key, at(DAY + 15)?)?;
+    }
+    let states = (state_of(&repo, 1)?, state_of(&repo, 2)?, state_of(&repo, 3)?);
+    assert_eq!(states, (ReplyState::Failed, ReplyState::Failed, ReplyState::Queued));
+    assert!(repo.outbox().iter().any(|o| o.delivery == Delivery::Dead(DeadReason::Exhausted)));
     Ok(())
 }
 

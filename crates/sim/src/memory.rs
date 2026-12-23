@@ -269,7 +269,7 @@ impl Tables {
             return Err(database(UNIQUE_VIOLATION));
         }
         let delivery = Delivery::Queued { attempts: 0, not_before: now };
-        Ok(Outboxed { kind, key: key.to_owned(), subject, queued_at: now, delivery })
+        Ok(Outboxed { kind, key: key.to_owned(), subject, queued_at: now, delivery, refused: false })
     }
 
     /// Le corps de `write_change` : tout est vérifié d'abord, puis tout est écrit d'un coup (tout ou rien, sans copie).

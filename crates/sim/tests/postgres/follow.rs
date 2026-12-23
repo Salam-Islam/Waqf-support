@@ -217,10 +217,22 @@ impl Model {
             // Boîte injoignable : le passage s'arrête (une seule boîte ici), les suivantes attendraient autant. Pour une
             // réponse, une issue inconnue (coupure) accuse aussi la boîte.
             let unreachable = match answer {
-                Ok(()) | Err(SendFailure::Permanent { .. } | SendFailure::Transient { .. }) => false,
+                Ok(()) | Err(SendFailure::Permanent { .. }) => false,
+                Err(SendFailure::Transient { code }) => kind == OutboxKind::SendEmail && code == Some(421),
                 Err(SendFailure::Unknown) => kind == OutboxKind::SendEmail,
                 Err(SendFailure::Network | SendFailure::Tls | SendFailure::Auth { .. }) => true,
             };
+            if kind == OutboxKind::SendEmail && matches!(answer, Err(SendFailure::Auth { .. })) {
+                if seen.stops_here(self) {
+                    return Ok(());
+                }
+                for overdue in self.repo.claim_overdue(now)? {
+                    if seen.stops_here(self) {
+                        return Ok(());
+                    }
+                    self.repo.give_up(&overdue, now)?;
+                }
+            }
             if unreachable {
                 break;
             }

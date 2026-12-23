@@ -21,6 +21,8 @@ pub struct Outboxed {
     pub subject: Subject,
     pub queued_at: Timestamp,
     pub delivery: Delivery,
+    /// Son dernier essai a trouvé le mot de passe de la boîte refusé.
+    pub refused: bool,
 }
 
 /// Ce dont parle une ligne d'outbox. `Other` : ligne sans règle de lecteur (tests du dépôt), toujours à envoyer.
@@ -112,7 +114,8 @@ fn unreachable(failure: SendFailure) -> bool {
 }
 
 /// Où en est la ligne après cet échec. Annonce : une boîte inutilisable la rend sans compter l'essai. Réponse : l'essai
-/// compte, mais une boîte aux identifiants ou au chiffrement refusés la fait attendre jusqu'à `OUTBOX_HOLD_MAX`.
+/// compte, mais une boîte inutilisable (injoignable, 421, identifiants ou chiffrement refusés) la fait attendre jusqu'à
+/// `OUTBOX_HOLD_MAX`.
 fn after_failure(item: &Outboxed, attempts: u32, failure: SendFailure, now: Timestamp) -> Result<Delivery, RepoError> {
     let first = limits::OUTBOX_BACKOFF_SECS.first().copied().unwrap_or_default();
     let last = limits::OUTBOX_BACKOFF_SECS.last().copied().unwrap_or_default();
@@ -128,7 +131,8 @@ fn after_failure(item: &Outboxed, attempts: u32, failure: SendFailure, now: Time
         return Ok(Delivery::Queued { attempts, not_before: after(now, delay)? });
     }
     let waited = now.duration_since(item.queued_at).unwrap_or_default();
-    let held = matches!(failure, SendFailure::Tls | SendFailure::Auth { .. }) && waited < limits::OUTBOX_HOLD_MAX;
+    let down = unreachable(failure) || failure == SendFailure::Transient { code: Some(421) };
+    let held = down && waited < limits::OUTBOX_HOLD_MAX;
     // La ligne attend encore : un essai lui est rendu pour rester réservable.
     let attempts = limits::OUTBOX_MAX_ATTEMPTS.saturating_sub(1);
     Ok(if held { Delivery::Queued { attempts, not_before: after(now, last)? } } else { dead })
@@ -147,6 +151,20 @@ impl Tables {
             }
             Subject::Reply(_) | Subject::Other => true,
         }
+    }
+
+    /// Une autre réponse, au mot de passe refusé, essaie pour toute la boîte : elle est réservée ou attend son heure.
+    /// Une seule boîte dans la simulation.
+    fn tried_by_another(&self, index: usize, now: Timestamp) -> bool {
+        self.outbox.iter().enumerate().any(|(other, o)| {
+            other != index
+                && o.refused
+                && match o.delivery {
+                    Delivery::Claimed { .. } => true,
+                    Delivery::Queued { not_before, .. } => not_before > now,
+                    _ => false,
+                }
+        })
     }
 
     fn too_old(item: &Outboxed, now: Timestamp) -> bool {
@@ -199,19 +217,24 @@ impl Tables {
 }
 
 impl MemoryRepo {
-    /// Réserve pour `OUTBOX_LEASE_SECS` la ligne prête du genre `kind` attendue depuis le plus longtemps.
+    /// Réserve pour `OUTBOX_LEASE_SECS` la ligne prête du genre `kind` attendue depuis le plus longtemps ; d'abord la
+    /// réponse au mot de passe refusé, qui essaie pour les autres.
     pub fn claim(&self, kind: OutboxKind, now: Timestamp) -> Result<Option<Claim>, RepoError> {
         let lease_until = after(now, limits::OUTBOX_LEASE_SECS)?;
         self.transaction(|tables| {
             let ready = tables.outbox.iter().enumerate().filter_map(|(index, o)| match o.delivery {
                 Delivery::Queued { not_before, .. }
-                    if o.kind == kind && not_before <= now && !Tables::too_old(o, now) && tables.wanted(o.subject) =>
+                    if o.kind == kind
+                        && not_before <= now
+                        && !Tables::too_old(o, now)
+                        && tables.wanted(o.subject)
+                        && (kind == OutboxKind::NotifyAgent || !tables.tried_by_another(index, now)) =>
                 {
-                    Some((not_before, index))
+                    Some((!o.refused || kind == OutboxKind::NotifyAgent, not_before, index))
                 }
                 _ => None,
             });
-            let Some((_, index)) = ready.min() else { return Ok(None) };
+            let Some((_, _, index)) = ready.min() else { return Ok(None) };
             let Some(item) = tables.outbox.get_mut(index) else { return Err(RepoError::Corrupt) };
             let Delivery::Queued { attempts, not_before } = item.delivery else { return Err(RepoError::Corrupt) };
             let attempts = attempts.saturating_add(1);
@@ -230,6 +253,7 @@ impl MemoryRepo {
                     && matches!(o.delivery, Delivery::Claimed { attempts, .. } if attempts == claim.attempts)
             });
             let Some(item) = held.and_then(|index| tables.outbox.get_mut(index)) else { return Ok(false) };
+            item.refused = item.kind == OutboxKind::SendEmail && matches!(result, Err(SendFailure::Auth { .. }));
             item.delivery = match result {
                 Ok(()) => Delivery::Sent,
                 Err(failure) => after_failure(item, claim.attempts, failure, now)?,
@@ -241,6 +265,31 @@ impl MemoryRepo {
             }
             Ok(true)
         })
+    }
+
+    /// Le mot de passe vient d'être refusé : réserve les réponses qui attendent depuis `OUTBOX_HOLD_MAX`, la plus ancienne
+    /// d'abord ; `give_up` met fin à chacune. Rend leurs clés.
+    pub fn claim_overdue(&self, now: Timestamp) -> Result<Vec<String>, RepoError> {
+        let lease_until = after(now, limits::OUTBOX_LEASE_SECS)?;
+        self.transaction(|tables| {
+            let mut overdue = Vec::new();
+            for item in tables.outbox.iter_mut().filter(|o| o.kind == OutboxKind::SendEmail) {
+                let waited = now.duration_since(item.queued_at).unwrap_or_default();
+                if let Delivery::Queued { attempts, not_before } = item.delivery
+                    && waited >= limits::OUTBOX_HOLD_MAX
+                {
+                    item.delivery = Delivery::Claimed { attempts, not_before, lease_until };
+                    overdue.push((item.queued_at, item.key.clone()));
+                }
+            }
+            overdue.sort_by_key(|(queued_at, _)| *queued_at);
+            Ok(overdue.into_iter().map(|(_, key)| key).collect())
+        })
+    }
+
+    /// Clôt sans l'envoyer une réponse rendue par `claim_overdue` : elle est en échec, la demande revient devant l'équipe.
+    pub fn give_up(&self, key: &str, now: Timestamp) -> Result<(), RepoError> {
+        self.end_as(key, DeadReason::Exhausted, now)
     }
 
     /// Balayage des annonces : une réservation dont le bail a expiré finit « résultat inconnu », jamais renvoyée ; une
@@ -293,9 +342,13 @@ impl MemoryRepo {
 
     /// Clôt une réponse rendue par `lost_replies` : résultat inconnu, la demande revient devant l'équipe.
     pub fn end_lost(&self, key: &str, now: Timestamp) -> Result<(), RepoError> {
+        self.end_as(key, DeadReason::Unknown, now)
+    }
+
+    fn end_as(&self, key: &str, reason: DeadReason, now: Timestamp) -> Result<(), RepoError> {
         self.transaction(|tables| {
             let Some(item) = tables.outbox.iter_mut().find(|o| o.key == key) else { return Err(RepoError::NotFound) };
-            item.delivery = Delivery::Dead(DeadReason::Unknown);
+            item.delivery = Delivery::Dead(reason);
             match item.subject {
                 Subject::Reply(message) => tables.reply_ends(message, ReplyState::Failed, now),
                 Subject::Assigned { .. } | Subject::Other => Ok(()),

@@ -121,7 +121,8 @@ impl OutboundMail for Sender {
         let drawn = post.rng.next_u64();
         let (answer, left) = match drawn % 20 {
             0..=12 => (Ok(()), true),
-            13 | 14 => (Err(SendFailure::Transient { code: Some(451) }), false),
+            13 => (Err(SendFailure::Transient { code: Some(451) }), false),
+            14 => (Err(SendFailure::Transient { code: Some(421) }), false),
             15 => (Err(SendFailure::Permanent { code: Some(550) }), false),
             16 => (Err(SendFailure::Network), false),
             17 => (Err(SendFailure::Tls), false),
