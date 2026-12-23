@@ -189,7 +189,8 @@ async fn ac_p1_t16_new_request_acknowledged_without_touching_it() -> R<()> {
     assert!(ack.text.clone().unwrap_or_default().contains("le numéro WS-1000."));
     assert_eq!(ack.in_reply_to, ["a@example.net"]);
     let sent = format!("{}{:?}{:?}", String::from_utf8_lossy(&mail.raw), ack.subject, ack.text).to_lowercase();
-    assert!(!sent.contains("piege") && !sent.contains("bcc"), "{sent}");
+    // « bcc: » avec ses deux-points : le jeton aléatoire du `Reply-To` peut contenir ces trois lettres.
+    assert!(!sent.contains("piege") && !sent.contains("bcc:"), "{sent}");
     assert_eq!(f.request().await?, before);
     let done = "SELECT count(*) FROM outbox o JOIN outbound_emails e ON e.outbox_id = o.id
                 WHERE o.kind = 'ack_email' AND o.sent_at IS NOT NULL AND o.lease_until IS NULL";
