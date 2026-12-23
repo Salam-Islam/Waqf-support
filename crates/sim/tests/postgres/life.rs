@@ -12,11 +12,11 @@ use domain::ports::{BlobError, BlobStore, Clock, OutboundMail, OutgoingMail, Raw
 use domain::reply::{CancelWindow, ReplyBody};
 use domain::response_actions::MacroActions;
 use domain::role::Role;
-use domain::sla::AutoDelays;
+use domain::sla::{AutoClose, AutoDelays};
 use domain::{AgentId, ConversationId, ConversationPrefix, Locale, MailboxId, MessageId, TagId, Timestamp, limits};
 use jobs::ack::FloodAlert;
 use jobs::processing::Settings;
-use jobs::timers::{self, AutoClose};
+use jobs::timers;
 use mail::MemorySource;
 use mail::reply::{ReplyKey, ReplyKeys};
 use sim::memory::{AgentState, DeadReason, Delivery, EmailKey, ReplyState, TagState};

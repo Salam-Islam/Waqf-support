@@ -246,7 +246,7 @@ pub(crate) async fn post(
                 decided: &decided,
                 body: &body,
                 now,
-                cancel: state.settings.reply_cancel,
+                cancel: state.service.get().cancel,
                 actions: &actions,
                 files: &files,
             },

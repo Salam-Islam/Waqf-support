@@ -21,6 +21,15 @@ pub enum SlaError {
     FirstAfterResolution,
 }
 
+/// Auto-clôture (irréversible : une demande fermée ne se rouvre jamais) : éteinte tant qu'un réglage ne l'allume pas
+/// (revue de la PR 275).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AutoClose {
+    #[default]
+    Off,
+    On,
+}
+
 /// Délais de l'auto-résolution et de l'auto-clôture (F-CONV-4), réglables entre les bornes de `limits`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AutoDelays {

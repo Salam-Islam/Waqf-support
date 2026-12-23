@@ -305,6 +305,8 @@ pub enum ReauthPurpose {
     ManageTeam,
     /// Effacement d'une personne (P2-T8b, D3).
     ErasePerson,
+    /// Durées de conservation et clôture automatique (P2-T8a, D20).
+    SensitiveSettings,
 }
 
 /// Empreinte SHA-256 du jeton de ré-authentification et de l'action visée : on ne peut la construire qu'en hachant un
@@ -321,6 +323,7 @@ impl ReauthTokenHash {
             ReauthPurpose::RemovePasskey => b"waqf:reauth:remove_passkey:",
             ReauthPurpose::ManageTeam => b"waqf:reauth:manage_team:",
             ReauthPurpose::ErasePerson => b"waqf:reauth:erase_person:",
+            ReauthPurpose::SensitiveSettings => b"waqf:reauth:sensitive_settings:",
         };
         Self(Sha256::digest([purpose, token.as_slice()].concat()).into())
     }
