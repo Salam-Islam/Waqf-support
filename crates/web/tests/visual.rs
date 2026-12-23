@@ -214,8 +214,8 @@ async fn ac_p1_t8e_row_states_have_text() -> R<()> {
     let icon = |name: &str| {
         format!(r#"<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{name}"/></svg>"#)
     };
-    // P1-T21b : la priorité est un signe (carré tourné) suivi de son texte pour les lecteurs d'écran.
-    assert!(line.contains(r#"<i class="s-pri"></i><span class="visually-hidden">Priorité urgente</span>"#), "{line}");
+    // P1-T22c : la priorité se lit en toutes lettres.
+    assert!(line.contains(r#"<span class="mark mark-priority">Priorité urgente</span>"#), "{line}");
     for (class, name, text) in [
         ("mark mark-warn", "mark-warn", "Expéditeur non vérifié"),
         ("mark mark-warn", "mark-warn", "Courrier indésirable"),
@@ -298,8 +298,8 @@ async fn ac_p1_t8d_inbox_shows_preview_priority_awaiting() -> R<()> {
     assert!(lc.contains("texte-reçu-c") && !html.contains("note-secrète-interne"), "{lc}");
     assert!(ld.contains(&"x".repeat(140)) && !ld.contains(&"x".repeat(141)), "{ld}");
     // Priorité : une marque seulement si elle est haute ou urgente.
-    assert!(la.contains("<i class=\"s-pri\"></i><span class=\"visually-hidden\">Priorité haute</span>"), "{la}");
-    assert!(lc.contains("<i class=\"s-pri\"></i><span class=\"visually-hidden\">Priorité urgente</span>"), "{lc}");
+    assert!(la.contains("<span class=\"mark mark-priority\">Priorité haute</span>"), "{la}");
+    assert!(lc.contains("<span class=\"mark mark-priority\">Priorité urgente</span>"), "{lc}");
     assert!(!lb.contains("Priorité") && !ld.contains("Priorité"));
     // Réponse attendue : ouverte et dernier message du contact.
     let awaiting = "is-awaiting";

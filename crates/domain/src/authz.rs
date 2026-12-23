@@ -191,6 +191,23 @@ impl CanErasePerson {
     }
 }
 
+/// D3 : exporter les données d'un contact (SPEC F-CONTACT-5). Une seule voie aujourd'hui : la commande `app
+/// contact-export`, sur le serveur, sans agent derrière (`Actor::System`). Un écran devra ajouter la sienne depuis un
+/// `Principal` qui a D3, avec une ré-authentification (SECURITY §4), comme `CanErasePerson`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanExportPerson {
+    _p: Private,
+}
+
+impl CanExportPerson {
+    /// Réservé à la commande du serveur (`crates/app/src/main.rs`). Interdit ailleurs par `disallowed-methods`
+    /// (`clippy.toml`) et par la garde textuelle `ac_p2_t8b_export_capability_only_in_server_command`.
+    #[must_use]
+    pub fn for_server_command() -> Self {
+        Self { _p: Private }
+    }
+}
+
 /// Capacité **système** du job de réception (F-MAIL-IN-1) : ouvrir une conversation, classer un email en spam.
 /// Aucun agent derrière : l'auteur est `Actor::System`. Seul le job de réception la crée (`disallowed-methods`).
 #[derive(Debug, PartialEq, Eq)]
