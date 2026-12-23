@@ -1,0 +1,4 @@
+# Produits par cargo-fuzz : une entrée qui fait échouer peut révéler une faille, elle ne se verse au corpus qu’avec son correctif.
+target
+artifacts
+coverage

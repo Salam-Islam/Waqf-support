@@ -27,7 +27,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Mutation complète avec seuils | `cargo-mutants` | `domain`, `mail::thread`, `ai::verify` | chaque semaine | prévu (P2-T2b) |
 | Simulation déterministe | crate `sim` (`MemoryRepo` et sa batterie de contrat commune avec `PgRepo`, P2-T1a ; simulateur `sim::world`, graines rejouées de `crates/sim/regressions.txt`, `just sim SEED=…`, P2-T1b) | domaine, `MemoryRepo`, réception et envoi modélisés | 200 graines à chaque `just check` ; la nuit de 1 000 graines et le sous-ensemble sur PostgreSQL ne sont pas branchés (CI non modifiée, proposé dans la PR) | en place |
 | Preuves bornées | `kani` | `domain` (`proofs.rs`, 18 preuves : K1 à K4, K6 à K8, K10, K11) | CI (job `kani`, si `domain` change) | en place ; K9 : prévu (P2-T2b) ; K5 retirée (9 déc. 2026) |
-| Fuzzing | `cargo-fuzz` | parseurs email, nettoyage HTML, normalisation, jeton de réponse | 10 min par cible chaque nuit | prévu (P2-T3) |
+| Fuzzing (§7) | `cargo-fuzz` | analyse d'un email, nettoyage HTML, normalisation arabe de la recherche, jeton de réponse | 10 min par cible chaque nuit (`fuzz.yml`) + `just fuzz <cible>` ; corpus rejoué par `just check` (`crates/mail/tests/fuzz_corpus.rs`) | en place |
 | Bout en bout | `@playwright/test` sous Chromium seulement (2 fichiers : l'enrôlement, qui porte presque tous les parcours malgré son nom, et la CSP de htmx) | parcours agent | CI (job `e2e`) + `just e2e` | en place ; parcours de la §5 : voir la §5 |
 | Accessibilité | `@axe-core/playwright` | les écrans de l'agent et leurs états (24 contrôles) | CI (job `e2e`) | en place |
 | Budget de vitesse des écrans | `sqlx` (`crates/web/tests/speed_budget.rs`, jeu de volume `fixtures/volume.sql` : une année d'activité inventée) | liste des demandes, page d'une demande | `just check` | en place |
@@ -120,9 +120,10 @@ tâche `prévu` est encore ouverte dans le PLAN.
 
 `veille.yml`, chaque jour : alertes RustSec, image publiée et images tierces rescannées, paquets npm.
 
-Prévu, rien de cela ne tourne encore : un workflow de nuit (simulation, fuzzing, mutation complète, Playwright sous Firefox et
-WebKit). La simulation et le fuzzing arrivent avec P2-T1 et P2-T3, la mutation complète avec P2-T2b. Le déploiement en staging
-se fait à la main (OPERATIONS).
+`fuzz.yml`, chaque nuit (01 h 43 UTC) et à la main, jamais sur une PR : fuzzing, 10 min par cible, sur un seul runner (§7).
+
+Prévu, rien de cela ne tourne encore : la nuit de simulation, la mutation complète (P2-T2b), Playwright sous Firefox et
+WebKit. Le déploiement en staging se fait à la main (OPERATIONS).
 
 Les jobs lourds (Kani, mutation, fuzzing, simulation longue) tournent **en CI, pas dans la session Claude Code**. Cela économise le quota de l'abonnement.
 La vérification de la matrice de traçabilité fait partie du job `check`.
@@ -131,3 +132,28 @@ Vitesse (22 déc. 2026) : chaque test copie la base modèle au lieu de rejouer t
 Vitesse (19 déc. 2026) : la base PostgreSQL de la CI tourne sans fsync (`just db-fast`, jamais ailleurs que sur une base jetable) ;
 les caches Cargo sont écrits par main seulement et relus par les PR ; la compilation de l'image reprend le cache de main
 (`just image-cache-in`), mais l'image publiée par `publish` est toujours compilée de zéro.
+
+## 7. Fuzzing (P2-T3)
+
+Un programme (`libFuzzer`, par `cargo-fuzz`) invente des entrées, garde celles qui exécutent du code nouveau et les
+modifie encore. Chaque cible vérifie des **propriétés**, écrites une fois dans `fuzz/src/lib.rs` :
+
+| Cible | Code contrôlé | Ce qui doit rester vrai pour toute entrée |
+|---|---|---|
+| `email` | `mail::parse` | toutes les bornes de `domain::limits`, aucun octet NUL, noms de fichiers sûrs ; fichiers, expéditeur et Message-ID lus à part identiques à l'analyse complète ; rien d'authentifié sans `Authentication-Results`, et un email qui se dit de chez nous est alors suspect |
+| `html` | `mail::html`, `mail::html_text` | sortie lue balise par balise : seulement des balises, attributs, styles et adresses permis (ni script, ni `on…`, ni image) ; liens protégés ; sous la limite ; un second nettoyage ne change rien |
+| `search` | `domain::search` | normaliser deux fois = une fois ; jamais plus long ; ni voyelle brève, ni tatweel, ni variante d'alif, ni chiffre arabe ; un texte vocalisé se cherche comme le même texte nu |
+| `reply_token` | `domain::reply_token`, `mail::reply` | aller-retour exact ; un caractère changé, une autre clé ou aucune clé : refusé ; un jeton accepté est toujours un jeton que nous avons signé |
+
+- **Lancer** : `cargo install --locked cargo-fuzz@<version de tools.toml>`, puis `just fuzz html 600`. Le Rust nightly daté de
+  `fuzz/rust-toolchain.toml` ne sert qu'ici. `fuzz/` est hors du workspace : rien n'en entre dans l'image ni dans `Cargo.lock`.
+- **Mêmes versions qu'en production** : `just fuzz-lock`, lancé par `just fuzz`, recopie les versions de `Cargo.lock`. Si
+  `fuzz/Cargo.lock` change alors, le committer ; l'oublier ne fausse rien.
+- **Corpus** : `fuzz/corpus/<cible>/`, petit et inventé, plus `fixtures/mail`. Jamais un vrai email.
+- **Un échec** : corriger d'abord en privé si c'est une faille. Réduire l'entrée (`cd fuzz && cargo fuzz tmin <cible> <fichier>`),
+  la ranger dans `fuzz/corpus/<cible>/` avec un nom qui dit le cas, dans la même PR que le correctif : elle est rejouée à chaque PR, à vie.
+- **Échec de nuit** : le dépôt est public, donc ses journaux, artefacts et caches aussi. Le workflow ne publie ni l'entrée ni le
+  message : seulement la cible, la graine et l'empreinte SHA-256 (ou « erreur d'outil » et le code de sortie s'il n'y a aucun cas). En local, au même commit : `FUZZ_SEED=<graine> just fuzz <cible> 600`,
+  après avoir vidé `fuzz/target/corpus/<cible>`. La graine aide sans garantir le même chemin (les tables de hachage de Rust sont
+  tirées au hasard) : si rien ne sort, prolonger. Chaque nuit repart du corpus versionné, sans mémoire de la veille.
+- **Hors champ** : la fonction SQL `search_normalize` (comparée à la version Rust par `testkit/tests/search_normalize.rs`).
