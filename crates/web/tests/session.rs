@@ -276,7 +276,7 @@ async fn ac_p0_t8b_logout_clears_cookie_when_database_fails() -> R<()> {
     let (_, headers, _) = send(&app, Request::get("/").body(Body::empty())?).await?;
     let csrf = headers.get(header::SET_COOKIE).ok_or("cookie")?.to_str()?.split(';').next().ok_or("vide")?.to_owned();
     let cookie = format!("{csrf}; __Host-sid={token}");
-    let page = Request::get("/").header(header::COOKIE, cookie.clone()).body(Body::empty())?;
+    let page = Request::get("/passkeys").header(header::COOKIE, cookie.clone()).body(Body::empty())?;
     let html = send(&app, page).await?.2;
     let meta = r#"<meta name="csrf-token" content=""#;
     let value = html.split(meta).nth(1).and_then(|rest| rest.split('"').next()).ok_or("jeton")?;
