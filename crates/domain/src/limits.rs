@@ -368,7 +368,8 @@ pub const DB_MAX_CONNECTIONS: u32 = 10;
 /// Connexions réservées aux tâches de fond (réception, traitement, envoi, rendu, purge) : un groupe à part, pour qu'une
 /// tâche qui s'emballe ne prive jamais le web de connexions, ni l'inverse (audit du 9 déc. 2026, M9).
 pub const DB_JOBS_MAX_CONNECTIONS: u32 = 10;
-/// Connexions du rôle de lecture seule (`app_ro`), qui ne sert qu'à lire le journal d'audit (empreinte quotidienne, P2-T18).
+/// Connexions de chaque groupe au rôle de lecture seule (`app_ro`) : un pour l'empreinte du journal d'audit (P2-T18), un
+/// pour les chiffres de l'équipe (P2-T6b), donc quatre au plus.
 pub const DB_READ_ONLY_MAX_CONNECTIONS: u32 = 2;
 
 /// Durée maximale d'une requête : au-delà, PostgreSQL l'annule (SQLSTATE 57014) au lieu de laisser une connexion prise.

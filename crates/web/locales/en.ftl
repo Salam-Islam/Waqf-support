@@ -696,6 +696,7 @@ reports-agent-resolved = Requests resolved
 reports-agent-replies = Replies sent
 reports-few = fewer than 5
 reports-few-or-masked = fewer than 5 or hidden
+reports-no-delay = not shown: fewer than 5 requests
 reports-no-share = fewer than 20 requests
 reports-no-trend = not calculated
 reports-share = { $v }%

@@ -696,6 +696,7 @@ reports-agent-resolved = Demandes résolues
 reports-agent-replies = Réponses envoyées
 reports-few = moins de 5
 reports-few-or-masked = moins de 5 ou masqué
+reports-no-delay = non montré : moins de 5 demandes
 reports-no-share = moins de 20 demandes
 reports-no-trend = non calculé
 reports-share = { $v } %

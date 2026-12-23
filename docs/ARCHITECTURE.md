@@ -367,7 +367,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | GET | `/c/{number}/responses` (+ `/{id}`) | agent, kb_editor, admin | Insertion d'une réponse dans une demande : liste des réponses actives, texte rendu dans la langue du contact et actions de la macro (JSON, rien n'est écrit) | **Existe** (P1-T12d2, palette T12d3, actions T12e4) |
 | GET/POST | `/kb/…` (sauf `/kb/bot/…`) | kb_editor | Articles, bulletins | **Prévu** (P4-T1) |
 | GET/POST | `/kb/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |
-| GET | `/reports/csv?table&weeks&agent` | viewer (D15) ; tableau par agent : agent (les siens), admin (chacun) | Export CSV des chiffres de l'équipe, petits nombres masqués, lu au rôle `app_ro` ; 503 sans le secret `db_ro_password` | **Existe** (P2-T6b1) ; écran `/reports` **Prévu** (P2-T6b2) |
+| GET | `/reports/csv?table&weeks&agent` | viewer (D15) ; tableau par agent : agent (les siens), admin (chacun) | Export CSV des chiffres de l'équipe, petits nombres masqués, lu au rôle `app_ro`, audité (`reports.exported`) ; 503 sans le secret `db_ro_password` | **Existe** (P2-T6b1) ; écran `/reports` **Prévu** (P2-T6b2) |
 | GET/POST | `/admin/…` | un droit par page (SPEC §0) | Administration | **Existe** pour `/admin/tags` (D6), `/admin/emails` (D23) et `/admin/team` (D16 ; gestes avec ré-authentification) ; le reste **Prévu** (P2-T8a) |
 | GET | `/{lang}/…` | public | Centre d'aide | **Prévu** (P4-T2) |
 | GET | `/w/v1/bulletins?lang&product` | public | Widget | **Prévu** (P3-T1, P4-T4) |

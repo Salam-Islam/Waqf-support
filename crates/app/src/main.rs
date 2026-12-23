@@ -681,7 +681,7 @@ async fn reconcile(
 }
 
 /// Rôle de lecture seule : le seul qui lit le journal d'audit, et celui des chiffres de l'équipe. Même hôte et même base que `database_url`, mot de passe
-/// dans son propre secret (`db_ro_password`), deux connexions au plus.
+/// dans son propre secret (`db_ro_password`), deux connexions au plus par groupe (un pour chacun des deux usages).
 fn read_only_pool(config: &Config) -> Result<sqlx::PgPool> {
     let options = database_options(config, "db_ro_password")?.username("app_ro");
     Ok(store::setup::read_only_pool_options().connect_lazy_with(options))

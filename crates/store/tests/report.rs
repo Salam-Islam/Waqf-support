@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use domain::authz::{CanSeeAgentFigures, can_see_agent_figures};
+use domain::authz::{CanSeeAgentFigures, can_see_agent_figures, can_see_reports};
 use domain::report::{Period, WeekFigures};
 use domain::sla::SlaPolicy;
 use domain::{AgentId, Role, Timestamp};
@@ -132,6 +132,23 @@ async fn moved(pool: &PgPool, id: &str, at: i64, status: &str, actor: &str, unti
 async fn figures(pool: &PgPool, weeks: u8) -> R<Vec<WeekFigures>> {
     let ro = ro(pool).await?;
     Ok(report::weekly(&ro, &period(weeks)?, &SlaPolicy::default()).await?)
+}
+
+/// Ce que l'écran et l'export lisent : les mêmes semaines, masquées.
+#[tokio::test]
+async fn ac_p2_t6b_shown_weeks_are_the_masked_ones() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    for hour in 0..6 {
+        conv(&pool, M + hour * HOUR, "email", false, None).await?;
+    }
+    conv(&pool, M - DAY, "email", false, None).await?;
+    let cap = can_see_reports(&testkit::active_principal(
+        AgentId::parse("0190a8f0-0000-7000-8000-0000000000aa")?,
+        Role::Viewer,
+    )?)?;
+    let weeks = report::shown(&ro(&pool).await?, &cap, &period(2)?, &SlaPolicy::default()).await?;
+    assert_eq!(weeks.iter().map(|w| w.received).collect::<Vec<_>>(), [None, Some(6)]);
+    Ok(())
 }
 
 /// AC-REPORT-1 : volume, tendance, stock par âge, délais médian et p90, part dans l'objectif, semaine par semaine.
@@ -493,9 +510,17 @@ async fn ac_p2_t6b_agent_figures_match_dataset() -> R {
     for n in 0..6 {
         let id = conv(&pool, M, "email", false, None).await?;
         let message = format!("0190a8f0-0000-7000-8000-00000000000{n}");
-        fact(&pool, &id, M + HOUR, "Assigned", serde_json::json!({ "agent_id": zoe })).await?;
+        // Assignée à Émile, puis à personne, puis à Zoé à l'instant même où la réponse part.
+        fact(&pool, &id, M + HOUR, "Assigned", serde_json::json!({ "agent_id": emile })).await?;
+        fact(&pool, &id, M + 2 * HOUR, "Unassigned", serde_json::json!({})).await?;
+        fact(&pool, &id, M + 3 * HOUR, "Assigned", serde_json::json!({ "agent_id": zoe })).await?;
         let queued = serde_json::json!({ "author_id": emile, "message_id": message });
         fact(&pool, &id, M + 2 * HOUR, "PublicReplyQueued", queued).await?;
+        // Une réponse sans auteur connu ne compte pour personne, et n'empêche pas de lire les autres.
+        let unsigned = format!("0190a8f0-0000-7000-8000-0000000000a{n}");
+        let sent = serde_json::json!({ "message_id": unsigned });
+        fact(&pool, &id, M + 3 * HOUR, "PublicReplyQueued", sent.clone()).await?;
+        fact(&pool, &id, M + 4 * HOUR, "PublicReplySent", sent).await?;
         // Une réponse mise en file et jamais partie ne compte pas.
         let lost = serde_json::json!({ "author_id": zoe, "message_id": "0190a8f0-0000-7000-8000-0000000000ff" });
         fact(&pool, &id, M + 2 * HOUR, "PublicReplyQueued", lost).await?;
@@ -522,6 +547,14 @@ async fn ac_p2_t6b_agent_figures_match_dataset() -> R {
     let more = "INSERT INTO agents (email, display_name, role)
                 SELECT 'n' || i || '@example.org', 'N', 'agent' FROM generate_series(1, $1) AS i";
     sqlx::query(more).bind(497).execute(&pool).await?;
+    // Une réponse de chacun : autant de lignes que la borne de lecture des réponses en admet.
+    let id = conv(&pool, M, "email", false, None).await?;
+    let each = "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+                SELECT $1::uuid, t.type, jsonb_build_object('author_id', a.id, 'message_id', a.id), 'system',
+                       'epoch'::timestamptz + $2 * interval '1 microsecond'
+                FROM agents a, (VALUES ('PublicReplyQueued'), ('PublicReplySent')) AS t(type)
+                WHERE a.role <> 'viewer' AND a.display_name <> 'Parti sans rien'";
+    sqlx::query(each).bind(&id).bind(M + 5 * HOUR).execute(&pool).await?;
     assert_eq!(read(Role::Admin, None).await?.len(), 500);
     account(&pool, "De trop", "agent", false).await?;
     let refused = report::agents(&ro, &cap(Role::Admin, None)?, &period(1)?).await;

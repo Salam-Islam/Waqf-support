@@ -138,9 +138,11 @@ async fn ac_p2_t6b_csv_masks_small_counts() -> R {
     assert_eq!((cell(last, "Écart")?, cell(last, "3 à 7")?), ("non calculé".into(), "moins de 5".into()));
     assert_eq!((cell(last, "Résolues par l'équipe")?, cell(last, "Résolution : délai")?), ("12".into(), "300".into()));
     assert_eq!(cell(last, "Résolutions dans")?, "moins de 20 demandes");
-    // AC-REPORT-3 et relecture de la PR 305 : la fenêtre de retour de la dernière semaine finit le 21 décembre.
-    assert_eq!(cell(last, "Remarque")?, "Les demandes revenues peuvent encore augmenter jusqu'au 21 décembre 2026.");
+    // AC-REPORT-3 et relecture de la PR 305 : la fenêtre de retour de la dernière semaine finit le 20 décembre inclus.
+    assert_eq!(cell(last, "Remarque")?, "Les demandes revenues peuvent encore augmenter jusqu'au 20 décembre 2026.");
     assert_eq!(cell(before, "Remarque")?, "");
+    // Un délai masqué se compte en minutes : « moins de 5 » y passerait pour 5 minutes.
+    assert_eq!(cell(before, "Résolution : délai")?, "non montré : moins de 5 demandes");
     for table in ["channels", "languages"] {
         // 15 reçues : « 12 emails » donnerait 3. Aucune valeur n'est donc montrée, ni nommée.
         let sheet = rows(&app, &format!("?table={table}"), &cookie).await?;
@@ -177,7 +179,7 @@ async fn ac_p2_t6b_agent_sees_only_own_figures() -> R {
         assert!(sheet.iter().skip(1).all(|r| r.first().is_some_and(|name| name == "Aïcha")), "{sheet:?}");
         assert_eq!(
             sheet.last().and_then(|r| r.get(2..)),
-            Some(["6", "moins de 5", "moins de 5", "300"].map(String::from).as_slice())
+            Some(["6", "moins de 5", "non montré : moins de 5 demandes", "300"].map(String::from).as_slice())
         );
     }
     let other = format!("?table=agents&agent={other}");
@@ -250,5 +252,59 @@ async fn ac_p2_t6b_export_refuses_bad_address_and_missing_read_role() -> R {
     let (status, _, body) = get(&app(&pool, false).await?, "", &cookie, "fr").await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(body.contains("ne sont pas disponibles"), "{body}");
+    Ok(())
+}
+
+/// « Autres valeurs » disparaît quand les valeurs montrées font le total de chaque semaine : elle ne dirait rien.
+#[tokio::test]
+async fn ac_p2_t6b_no_others_line_when_nothing_is_hidden() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (_, cookie) = signed_in(&pool, "Aïcha", "agent").await?;
+    for week in 0..4 {
+        requests(&pool, 7, M - week * 7 * DAY, "email", Some("fr"), None).await?;
+    }
+    let names = async |table: &str| -> R<Vec<String>> {
+        let sheet = rows(&app, &format!("?table={table}"), &cookie).await?;
+        Ok(sheet.into_iter().skip(1).filter_map(|row| row.into_iter().next()).collect())
+    };
+    assert_eq!(names("channels").await?, ["Email"]);
+    // Produit et thème sont écrits par d'autres : aucun signe qui retourne le texte ne passe.
+    sqlx::query("UPDATE conversations SET product = U&'\\202Eecran'").execute(&pool).await?;
+    let product = names("products").await?.concat();
+    assert!(product.contains("ecran") && !product.contains('\u{202e}'), "{product:?}");
+    requests(&pool, 1, M - 7 * DAY, "widget", Some("fr"), None).await?;
+    assert_eq!(names("channels").await?, ["Email", "Autres valeurs"]);
+    Ok(())
+}
+
+/// Deux agents du même nom restent distincts, sans leur adresse ; chaque export laisse une ligne d'audit sans chiffre.
+#[tokio::test]
+async fn ac_p2_t6b_export_tells_namesakes_apart_and_is_audited() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (admin, cookie) = signed_in(&pool, "Zoé", "admin").await?;
+    let (first, _) = signed_in(&pool, "Bilal", "agent").await?;
+    let (second, _) = signed_in(&pool, "Bilal", "agent").await?;
+    let mut names: Vec<_> =
+        rows(&app, "?table=agents", &cookie).await?.into_iter().skip(1).filter_map(|r| r.into_iter().next()).collect();
+    names.dedup();
+    let end = |id: &str| id.chars().skip(32).collect::<String>();
+    let mut expected = [format!("Bilal ({})", end(&first)), format!("Bilal ({})", end(&second)), "Zoé".to_owned()];
+    // Même nom : l'ordre est celui des identifiants.
+    if first > second {
+        expected.swap(0, 1);
+    }
+    assert_eq!(names, expected);
+    assert_eq!(status(&app, &format!("?table=agents&weeks=13&agent={first}"), &cookie).await?, StatusCode::OK);
+    let audited: Vec<(String, serde_json::Value)> = sqlx::query_as(
+        "SELECT actor_id::text, details FROM audit.audit_log WHERE action = 'reports.exported' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let end = (M + 7 * DAY) / 1_000_000;
+    let one = serde_json::json!({ "table": "agents", "weeks": 13, "end": end, "agent": first });
+    let all = serde_json::json!({ "table": "agents", "weeks": 4, "end": end });
+    assert_eq!(audited, [(admin.clone(), all), (admin, one)]);
     Ok(())
 }

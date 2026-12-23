@@ -10,11 +10,14 @@ use axum::extract::State;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{can_see_agent_figures, can_see_reports};
 use domain::inbox::neutralize_bidi;
 use domain::report::{Channel, Period};
 use domain::report_mask::{Share, ShownWeek};
 use domain::{AgentId, Timestamp, limits};
+use sqlx::PgPool;
+use store::audit::{self, AuditStoreError};
 use store::report::{self, AgentFigures, ReportError};
 
 use crate::admin_team::day;
@@ -102,7 +105,7 @@ impl Cells<'_> {
 
     /// En minutes entières : aucun séparateur décimal, qui change d'un pays à l'autre.
     fn minutes(&self, d: Option<Duration>) -> Cell {
-        self.count(d.map(|d| d.as_secs() / 60))
+        self.number(d.map(|d| d.as_secs() / 60), "reports-no-delay")
     }
 
     fn share(&self, share: Option<Share>) -> Cell {
@@ -149,7 +152,8 @@ fn weekly(tr: &i18n::Tr<'_>, weeks: &[ShownWeek], period: &Period) -> Sheet {
     ]);
     // La fenêtre de retour de la dernière semaine est encore ouverte (relecture de la PR 305).
     let window = i64::try_from(limits::REPORT_RETURN_WINDOW.as_micros()).unwrap_or_default();
-    let moving = tr.with("reports-moving", tr.day(&date(period.end_micros() + window)));
+    // Dernier jour compris : la fenêtre se ferme le lendemain à 0 h UTC.
+    let moving = tr.with("reports-moving", tr.day(&date(period.end_micros() + window - 1)));
     let row = |w: &ShownWeek| {
         vec![
             Cell::Text(date(w.week.start_micros())),
@@ -176,7 +180,8 @@ fn weekly(tr: &i18n::Tr<'_>, weeks: &[ShownWeek], period: &Period) -> Sheet {
     Sheet { head, rows: weeks.iter().map(row).collect() }
 }
 
-/// Une ligne par valeur montrée au moins une semaine, puis « Autres valeurs » ; une colonne par semaine.
+/// Une ligne par valeur montrée au moins une semaine ; une colonne par semaine. « Autres valeurs » finit le tableau, sauf
+/// si les valeurs montrées font le total de chaque semaine.
 fn breakdown<K: Ord>(
     tr: &i18n::Tr<'_>,
     title: &str,
@@ -193,11 +198,14 @@ fn breakdown<K: Ord>(
         std::iter::once(Cell::Text(label)).chain(weeks.iter().map(cell)).collect()
     };
     let mut rows: Vec<Vec<Cell>> = values.into_iter().map(|value| line(name(value), Some(value))).collect();
-    rows.push(line(tr.msg("reports-others"), None));
+    if weeks.iter().any(|w| w.received != Some(of(w).values().sum())) {
+        rows.push(line(tr.msg("reports-others"), None));
+    }
     Sheet { head, rows }
 }
 
-/// Une ligne par agent et par semaine, agents par ordre alphabétique (jamais classés).
+/// Une ligne par agent et par semaine, agents par ordre alphabétique (jamais classés). Deux agents du même nom se
+/// distinguent par la fin de leur identifiant, la même d'un export à l'autre.
 fn by_agent(tr: &i18n::Tr<'_>, agents: &[AgentFigures], period: &Period) -> Sheet {
     let c = Cells(tr);
     let head = c.head(&[
@@ -208,11 +216,16 @@ fn by_agent(tr: &i18n::Tr<'_>, agents: &[AgentFigures], period: &Period) -> Shee
         "reports-first-median",
         "reports-resolution-median",
     ]);
+    let same = |agent: &AgentFigures| agents.iter().filter(|other| other.name == agent.name).count() > 1;
     let rows = agents.iter().flat_map(|agent| {
-        let c = &c;
+        let (c, mut name) = (&c, neutralize_bidi(&agent.name));
+        if same(agent) {
+            let id = agent.agent.to_string();
+            name = format!("{name} ({})", id.get(id.len().saturating_sub(4)..).unwrap_or(&id));
+        }
         period.each().zip(&agent.weeks).map(move |(week, w)| {
             vec![
-                Cell::Text(neutralize_bidi(&agent.name)),
+                Cell::Text(name.clone()),
                 Cell::Text(date(week.start_micros())),
                 c.part(w.resolved),
                 c.count(w.replies),
@@ -254,6 +267,25 @@ fn channel_key(channel: Channel) -> &'static str {
     }
 }
 
+/// Ligne d'audit d'un export : qui, quel tableau, combien de semaines, finies à quel instant. Aucun chiffre.
+fn exported(asked: &Asked, by: AgentId, period: &Period) -> Result<AuditEntry, AuditError> {
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("table")?, AuditValue::Code(AuditCode::from_static(asked.name)?))?;
+    details.insert(AuditCode::from_static("weeks")?, AuditValue::Int(asked.weeks.into()))?;
+    details.insert(AuditCode::from_static("end")?, AuditValue::Int(period.end_micros() / 1_000_000))?;
+    if let Some(agent) = asked.agent {
+        details.insert(AuditCode::from_static("agent")?, AuditValue::Id(agent.as_uuid()))?;
+    }
+    let action = AuditCode::from_static("reports.exported")?;
+    Ok(AuditEntry { actor: AuditActor::Agent(by), action, target: None, ip_hash: None, details })
+}
+
+async fn record(pool: &PgPool, entry: &AuditEntry) -> Result<(), AuditStoreError> {
+    let mut tx = pool.begin().await?;
+    audit::append(&mut tx, entry).await?;
+    Ok(tx.commit().await?)
+}
+
 pub(crate) async fn export(
     State(state): State<AppState>,
     Signed { principal, .. }: Signed,
@@ -270,7 +302,7 @@ pub(crate) async fn export(
     let own = (asked.table == Table::Agents).then(|| can_see_agent_figures(&principal, asked.agent)).transpose();
     let Ok(agents) = own else { return StatusCode::FORBIDDEN.into_response() };
     let Some(ro) = &state.reports else { return refused("reports-unavailable") };
-    let code = |value: &Option<String>| value.clone().unwrap_or_else(|| tr.msg("reports-none"));
+    let code = |value: &Option<String>| value.as_deref().map_or_else(|| tr.msg("reports-none"), neutralize_bidi);
     let sheet = async {
         if let Some(cap) = agents {
             return Ok(by_agent(&tr, &report::agents(ro, &cap, &period).await?, &period));
@@ -295,6 +327,15 @@ pub(crate) async fn export(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
+    // Pas d'export sans sa ligne d'audit.
+    let recorded = match exported(&asked, principal.agent(), &period) {
+        Ok(entry) => record(&state.pool, &entry).await,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    if let Err(error) = recorded {
+        tracing::error!(%error, "chiffres de l'équipe : audit de l'export impossible");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     let file = format!("waqf-{}-{}-{}.csv", asked.name, asked.weeks, date(period.start_micros()));
     let headers = [
         (CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),

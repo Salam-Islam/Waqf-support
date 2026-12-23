@@ -704,6 +704,7 @@ reports-agent-resolved = الطلبات المحلولة
 reports-agent-replies = الردود المرسلة
 reports-few = أقل من 5
 reports-few-or-masked = أقل من 5 أو محجوب
+reports-no-delay = غير معروض: أقل من 5 طلبات
 reports-no-share = أقل من 20 طلبًا
 reports-no-trend = غير محسوب
 reports-share = { $v }%

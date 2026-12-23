@@ -129,9 +129,6 @@ impl Channel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolution {
     pub at: Timestamp,
-    /// L'agent qui l'a résolue, et celui à qui elle était assignée à ce moment (F-REPORT-4).
-    pub by: Option<AgentId>,
-    pub assignee: Option<AgentId>,
     /// Premier message du client (`MessageReceived`) après cette résolution, quel que soit le statut à ce moment (un
     /// agent qui rouvre ou le réveil d'une demande reportée ne sont pas des messages).
     pub reopened: Option<Timestamp>,
@@ -153,8 +150,6 @@ pub struct ConversationFacts {
     pub topic: Option<String>,
     /// Première réponse publique d'un agent réellement envoyée.
     pub first_reply: Option<Timestamp>,
-    /// L'agent à qui elle était assignée quand cette réponse est partie.
-    pub reply_assignee: Option<AgentId>,
     /// Première résolution par un agent (F-REPORT-1.4) : délai, résolues par l'équipe, réouvertures.
     pub team_resolution: Option<Resolution>,
     /// Première résolution par le système (sans réponse du client, F-CONV-4) : comptée à part, sans délai.
@@ -190,6 +185,23 @@ pub struct StockCount {
 pub struct WeekCount {
     pub week: Week,
     pub count: u64,
+}
+
+/// Un instant d'une demande, et l'agent à qui elle était assignée alors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AssignedAt {
+    pub at: Timestamp,
+    pub agent: Option<AgentId>,
+}
+
+/// Ce qu'une demande dit du travail de chaque agent (F-REPORT-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentFacts {
+    pub opened: Timestamp,
+    /// Première réponse publique d'un agent réellement envoyée.
+    pub first_reply: Option<AssignedAt>,
+    /// Première résolution par un agent, puis son auteur s'il est connu.
+    pub resolution: Option<(AssignedAt, Option<AgentId>)>,
 }
 
 /// Réponses publiques d'un agent parties pendant `week`.
@@ -379,11 +391,7 @@ pub struct AgentWeek {
 
 /// Chiffres masqués de chaque agent qui a au moins un fait dans la période : une valeur par semaine, dans l'ordre. Les
 /// résolutions sans auteur connu comptent dans les parts de l'équipe, sans être à personne.
-pub fn agents(
-    period: &Period,
-    facts: &[ConversationFacts],
-    replies: &[AgentReplies],
-) -> BTreeMap<AgentId, Vec<AgentWeek>> {
+pub fn agents(period: &Period, facts: &[AgentFacts], replies: &[AgentReplies]) -> BTreeMap<AgentId, Vec<AgentWeek>> {
     let len = usize::from(period.weeks);
     let slot = |week: Week| week.slot(period.first).filter(|i| *i < len);
     let mut resolved: Vec<BTreeMap<Option<AgentId>, u64>> = vec![BTreeMap::new(); len];
@@ -391,19 +399,19 @@ pub fn agents(
     let mut solved = firsts.clone();
     let mut sent: BTreeMap<(AgentId, usize), u64> = BTreeMap::new();
     for f in facts {
-        if let (Some(agent), Some(at)) = (f.reply_assignee, f.first_reply)
+        if let Some(AssignedAt { at, agent: Some(agent) }) = f.first_reply
             && let Some(i) = slot(Week::containing(at))
         {
             firsts.entry((agent, i)).or_default().push(since(f.opened, at));
         }
-        if let Some(res) = &f.team_resolution
-            && let Some(i) = slot(Week::containing(res.at))
+        if let Some((AssignedAt { at, agent }, by)) = f.resolution
+            && let Some(i) = slot(Week::containing(at))
         {
             if let Some(week) = resolved.get_mut(i) {
-                *week.entry(res.by).or_default() += 1;
+                *week.entry(by).or_default() += 1;
             }
-            if let Some(agent) = res.assignee {
-                solved.entry((agent, i)).or_default().push(since(f.opened, res.at));
+            if let Some(agent) = agent {
+                solved.entry((agent, i)).or_default().push(since(f.opened, at));
             }
         }
     }

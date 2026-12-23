@@ -4,7 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use domain::conversation::Priority;
-use domain::report::{AgentReplies, Channel, ConversationFacts, Period, Resolution, Week, WeekCount, agents, weekly};
+use domain::report::{
+    AgentFacts, AgentReplies, AssignedAt, Channel, ConversationFacts, Period, Resolution, Week, WeekCount, agents,
+    weekly,
+};
 use domain::report_mask::{Share, count, parts, share, shown};
 use domain::sla::{SlaPolicy, SlaTargets};
 use domain::{AgentId, Timestamp};
@@ -35,17 +38,22 @@ fn facts(opened: i64) -> TestResult<ConversationFacts> {
         product: None,
         topic: None,
         first_reply: None,
-        reply_assignee: None,
         team_resolution: None,
         system_resolution: None,
     })
 }
 
-/// Une demande ouverte lundi et résolue `hours` heures après par `by`, à qui elle était assignée.
-fn resolved(by: AgentId, hours: i64) -> TestResult<ConversationFacts> {
+/// Une demande ouverte lundi, répondue et résolue par l'équipe `hours` heures après.
+fn answered(hours: i64) -> TestResult<ConversationFacts> {
     let at = at(MONDAY + hours * HOUR)?;
-    let team_resolution = Some(Resolution { at, by: Some(by), assignee: Some(by), reopened: None, follow_up: None });
-    Ok(ConversationFacts { team_resolution, first_reply: Some(at), reply_assignee: Some(by), ..facts(MONDAY)? })
+    let team_resolution = Some(Resolution { at, reopened: None, follow_up: None });
+    Ok(ConversationFacts { team_resolution, first_reply: Some(at), ..facts(MONDAY)? })
+}
+
+/// Une demande ouverte lundi, répondue et résolue `hours` heures après par `by`, alors assignée à `assignee`.
+fn resolved(by: AgentId, assignee: AgentId, hours: i64) -> TestResult<AgentFacts> {
+    let at = AssignedAt { at: at(MONDAY + hours * HOUR)?, agent: Some(assignee) };
+    Ok(AgentFacts { opened: self::at(MONDAY)?, first_reply: Some(at), resolution: Some((at, Some(by))) })
 }
 
 fn one_week() -> TestResult<Period> {
@@ -109,6 +117,11 @@ fn ac_p2_t6b_neighbour_hidden_when_subtraction_would_tell() {
         BTreeMap::from([(Channel::Email, 40)]),
         "le voisin le plus petit seulement"
     );
+    assert_eq!(
+        of(&[(Channel::Email, 40), (Channel::Widget, 3), (Channel::Bot, 2)]),
+        BTreeMap::from([(Channel::Email, 40)]),
+        "un reste de 5 pour deux parts n'en donne aucune"
+    );
     let all = BTreeMap::from([(Channel::Email, 40), (Channel::Widget, 9)]);
     assert_eq!(parts(&all), all, "rien à protéger");
 }
@@ -167,9 +180,9 @@ fn ac_p2_t6b_trend_only_from_shown_weeks() -> TestResult {
 /// Une médiane de moins de 5 délais est presque le délai d'une seule demande : masquée.
 #[test]
 fn ac_p2_t6b_delays_hidden_under_five() -> TestResult {
-    let (a, period) = (agent(1)?, one_week()?);
+    let period = one_week()?;
     let week = |n: i64| -> TestResult<_> {
-        let all: Vec<ConversationFacts> = (1..=n).map(|h| resolved(a, h)).collect::<Result<_, _>>()?;
+        let all: Vec<ConversationFacts> = (1..=n).map(answered).collect::<Result<_, _>>()?;
         let figures = weekly(&period, &all, &[], &[], &SlaPolicy::default());
         Ok(shown(figures.first().ok_or("une semaine")?))
     };
@@ -189,9 +202,7 @@ fn ac_p2_t6b_delays_hidden_under_five() -> TestResult {
 /// F-SLA-1 : l'objectif est celui de la priorité de chaque demande, lu dans la politique réglable.
 #[test]
 fn ac_p2_t6b_targets_follow_priority_policy() -> TestResult {
-    let mut urgent = resolved(agent(1)?, 5)?;
-    urgent.priority = Priority::Urgent;
-    let all = [urgent, resolved(agent(1)?, 5)?];
+    let all = [ConversationFacts { priority: Priority::Urgent, ..answered(5)? }, answered(5)?];
     let within = |policy: &SlaPolicy| -> TestResult<_> {
         let figures = weekly(&one_week()?, &all, &[], &[], policy);
         let week = figures.first().ok_or("une semaine")?;
@@ -210,14 +221,11 @@ fn ac_p2_t6b_figures_by_agent() -> TestResult {
     let (a, b, c, period) = (agent(1)?, agent(2)?, agent(3)?, one_week()?);
     let mut all = Vec::new();
     for h in 1..=30 {
-        all.push(resolved(a, h)?);
+        all.push(resolved(a, a, h)?);
     }
     for h in 1..=8 {
         // Résolue par B, mais assignée à A : le délai est celui de A.
-        let mut f = resolved(b, 100 + h)?;
-        f.reply_assignee = Some(a);
-        f.team_resolution = f.team_resolution.map(|r| Resolution { assignee: Some(a), ..r });
-        all.push(f);
+        all.push(resolved(b, a, 100 + h)?);
     }
     let mut replies = vec![];
     for (agent, count) in [(a, 7), (b, 4), (a, 5)] {
@@ -226,9 +234,8 @@ fn ac_p2_t6b_figures_by_agent() -> TestResult {
     // Hors de la période : n'ajoute personne.
     let next = Week::containing(at(period.end_micros())?);
     replies.push(AgentReplies { agent: agent(4)?, week: next, count: 9 });
-    let read = |all: &[ConversationFacts], who| {
-        agents(&period, all, &replies).get(&who).and_then(|weeks| weeks.first().copied())
-    };
+    let read =
+        |all: &[AgentFacts], who| agents(&period, all, &replies).get(&who).and_then(|weeks| weeks.first().copied());
     let first = read(&all, a).ok_or("A")?;
     let hours = |h| Some(Duration::from_hours(h));
     assert_eq!((first.resolved, first.replies), (Some(30), Some(12)));
@@ -240,7 +247,7 @@ fn ac_p2_t6b_figures_by_agent() -> TestResult {
     );
     assert_eq!(read(&all, agent(4)?), None);
     // C en résout 2 : la plus petite part montrée (B) est masquée avec elle, pour lui comme pour les autres.
-    all.extend([resolved(c, 1)?, resolved(c, 2)?]);
+    all.extend([resolved(c, c, 1)?, resolved(c, c, 2)?]);
     assert_eq!(read(&all, a).ok_or("A")?.resolved, Some(30));
     assert_eq!(read(&all, b).ok_or("B")?.resolved, None);
     assert_eq!(read(&all, c).ok_or("C")?.resolved, None);

@@ -32,14 +32,13 @@ fn facts(opened: i64) -> TestResult<ConversationFacts> {
         product: None,
         topic: None,
         first_reply: None,
-        reply_assignee: None,
         team_resolution: None,
         system_resolution: None,
     })
 }
 
 fn resolution(at_micros: i64) -> TestResult<Resolution> {
-    Ok(Resolution { at: at(at_micros)?, by: None, assignee: None, reopened: None, follow_up: None })
+    Ok(Resolution { at: at(at_micros)?, reopened: None, follow_up: None })
 }
 
 /// Période d'une semaine : celle du lundi `MONDAY`.
