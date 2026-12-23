@@ -10,7 +10,7 @@ Ce document dit **à quoi l'interface doit ressembler et pourquoi**. Il sert de 
   décrit des sections 1 à 9 ci-dessous.
 - **En cours** (validé par le propriétaire le 22 déc. 2026, sur maquette) : la direction `docs/design/DIRECTION.md`, un seul flux au lieu
   des deux moitiés. La tâche P1-T22 du PLAN la met en place lot par lot ; chaque lot met à jour les sections qu'il remplace. **Fait** : les
-  couleurs, arrondis et boutons communs (T22a), l'écran d'une demande (T22b), la navigation et la liste (T22c). Un écran pas encore refait garde sa disposition, décrite en section 2.
+  couleurs, arrondis et boutons communs (T22a), l'écran d'une demande (T22b), la navigation et la liste (T22c), les autres pages (T22e). Un écran pas encore refait garde sa disposition, décrite en section 2.
 - `docs/design/CIBLE.md` (19 déc. 2026) est remplacée ; les renvois « CIBLE » ci-dessous datent les règles des écrans pas encore refaits.
 - Ce qui ne change pas : la section 7 (règles de construction liées à la sécurité), la section 8, WCAG 2.2 AA, l'arabe de droite à gauche,
   et l'interdit de tout ornement autre que géométrique.
@@ -85,6 +85,11 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Navigation (P1-T22c) : une icône et un mot par entrée, jamais une icône seule. Un nombre seulement pour ce qui attend
   quelqu'un : À moi (à traiter), Libres, Mentions non lues ; « Toutes » n'en a pas. En bas, « Réglages » (menu, selon les
   droits), les commandes (Ctrl K), l'aide du clavier et le profil.
+- Autres pages (P1-T22e, `page.html`) : la même navigation, au même endroit, puis une colonne qui défile. En tête, le titre
+  (20 px), une phrase, et l'action principale de l'autre côté ; un seul bouton plein. Une page de second rang (une personne, une
+  invitation, une passkey) porte au-dessus de son titre un lien vers la page qui la contient. L'entrée marquée est celle de la page
+  ou de celle qui la contient ; dans « Réglages », la page ouverte aussi. Une date s'écrit en toutes lettres (« 23 décembre 2026 »). Au
+  téléphone, la navigation est en haut et un tableau trop large défile seul.
 - Une vue a une seule place (P1-T22c) : trois onglets « À traiter », « En attente », « En pause » pour « À moi » et pour
   « Toutes » ; « En retard » en tête de liste, sur fond rouge clair, seulement s'il y en a ; le reste (bientôt en retard,
   résolues, spam) en tête du menu « Trier et filtrer », avec les filtres. L'onglet ou la vue ouverte porte

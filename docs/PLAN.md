@@ -537,7 +537,7 @@ Hors de cette tâche : la voix elle-même (transcription sur le serveur, ADR 002
 **[ ] P1-T22g** : trajet daté de la demande au-dessus de la conversation (bot, puis IA, puis équipe). Attend le bot (P5) ou l'IA (P6) : par email seulement, il répéterait la date du premier message.
 **[x] P1-T22c** : navigation de 88 px (icône et mot) et liste à onglets (à traiter, en attente, en pause), vues « en retard » comprises ; une seule place par vue. Tests : AC-INBOX-4.
 **[ ] P1-T22d** : réponses types.
-**[ ] P1-T22e** : autres pages dans la même coquille, téléphone, accueil.
+**[x] P1-T22e** : autres pages (recherche, équipe, étiquettes, emails non traités, compte) dans la même coquille, téléphone compris ; dates en toutes lettres ; `/` mène aux demandes, les gestes de compte sont réunis dans « Mon compte et sécurité ». Tests : AC-NAV-1 à AC-NAV-3.
 
 ---
 
