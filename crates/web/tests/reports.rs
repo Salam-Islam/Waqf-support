@@ -154,6 +154,14 @@ async fn ac_p2_t6b_csv_masks_small_counts() -> R {
     let weeks = rows(&app, "?table=weeks", &cookie).await?;
     let [head, .., before, last] = weeks.as_slice() else { return Err("lignes".into()) };
     assert_eq!((weeks.len(), head.len()), (5, 19), "4 semaines par défaut");
+    let minutes: Vec<_> = head.iter().filter_map(|h| h.strip_suffix(" (minutes)")).collect();
+    let delays = [
+        "Première réponse : délai médian",
+        "Première réponse : 9 sur 10 en moins de",
+        "Résolution : délai médian",
+        "Résolution : 9 sur 10 en moins de",
+    ];
+    assert_eq!(minutes, delays, "l'export dit l'unité de chaque délai");
     let cell = |row: &[String], name: &str| -> R<String> {
         let at = head.iter().position(|h| h.contains(name)).ok_or(name)?;
         Ok(row.get(at).ok_or(name)?.clone())
