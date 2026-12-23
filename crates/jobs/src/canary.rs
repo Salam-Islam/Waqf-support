@@ -17,7 +17,7 @@ use sqlx::PgPool;
 use store::conversation::RepoError;
 use store::send::MailboxSmtp;
 
-use crate::pass_log;
+use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 
 #[derive(Debug, thiserror::Error)]
@@ -172,8 +172,8 @@ where
     P: Pause,
 {
     loop {
-        let timed = pass_log::start("canari");
-        match pass(pool, &open, &mut tokens, clock).await {
+        let (timed, done) = pass_log::watch(Task::Canary, pass(pool, &open, &mut tokens, clock)).await;
+        match done {
             Ok(done) => {
                 if should_alert(&done, verdict.lost()) {
                     tracing::error!(

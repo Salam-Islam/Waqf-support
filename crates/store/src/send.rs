@@ -579,7 +579,8 @@ pub async fn unsettled(pool: &PgPool, now: Timestamp, max: u32) -> Result<Vec<Un
 /// « Envoyés » contient le `Message-ID` : le message passe en « envoyé » (même chemin que `finish_sent`, donc la
 /// conversation passe aussi « en attente », avec la même exception) et l'audit `reply.settled_sent` est écrit dans la
 /// même transaction, sans contenu. La ligne d'outbox reste `unknown_result` (historique). `false` : le message n'était plus
-/// en échec (un humain l'a remis en file entre-temps) : rien n'est modifié.
+/// en échec (un humain l'a remis en file entre-temps), ou sa dernière ligne n'est plus `item` au résultat inconnu : rien
+/// n'est modifié.
 pub async fn settle_sent(
     pool: &PgPool,
     cap: CanRecordSend,
@@ -590,6 +591,18 @@ pub async fn settle_sent(
     let target = AuditTarget::new("message", message.as_uuid()).map_err(|_| RepoError::Corrupt)?;
     let mut tx = pool.begin().await?;
     let conversation = lock_conversation(&mut tx, &item.message_id).await?;
+    // Relu sous le verrou : depuis `unsettled`, un avis de non-remise (`bounce::record`) a pu donner l'issue de la ligne,
+    // ou un renvoi en ajouter une. La copie dans « Envoyés » ne dit alors plus rien de la dernière.
+    let last: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT id::text, send_error FROM outbox WHERE kind = 'send_email' AND message_id = $1::uuid
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(&item.message_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if last != Some((item.outbox_id.clone(), Some("unknown_result".to_owned()))) {
+        return Ok(false);
+    }
     let done = record_sent(&mut tx, cap, &conversation, &item.message_id, "failed", now).await?;
     if done {
         let entry = AuditEntry {

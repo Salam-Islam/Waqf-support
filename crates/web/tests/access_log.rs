@@ -55,7 +55,9 @@ impl Subscriber for Capture {
         // Comme le journal de production : chaque requête SQL finie est signalée à la ligne de la requête web.
         if event.metadata().target() == "sqlx::query" {
             let seconds = line.get("elapsed_secs").and_then(|secs| secs.parse::<f64>().ok());
-            web::note_query(seconds.and_then(|secs| Duration::try_from_secs_f64(secs).ok()).unwrap_or_default());
+            store::tally::note_query(
+                seconds.and_then(|secs| Duration::try_from_secs_f64(secs).ok()).unwrap_or_default(),
+            );
         }
         if let Ok(mut lines) = self.0.lock() {
             lines.push(line);
@@ -223,11 +225,10 @@ async fn ac_p2_t19_abandoned_request_still_writes_its_line() -> R<()> {
     Ok(())
 }
 
-/// T19c : la ligne nomme le rôle de l'agent connecté et le travail fait en base pour cette requête (nombre de
-/// requêtes SQL, temps passé). Sans session, le rôle est `aucun`. Ni l'agent ni le texte des requêtes n'y entrent.
-#[tokio::test]
-async fn ac_p2_t19_request_line_names_the_role_and_the_database_work() -> R<()> {
-    let (pool, _db) = testkit::db::fresh().await?;
+/// L'interface sur une base jetable, avec un agent `viewer` connecté : la base (à garder), l'interface, le cookie de
+/// session et l'identifiant de l'agent.
+async fn signed_in() -> R<(testkit::db::TestDb, Router, String, String)> {
+    let (pool, db) = testkit::db::fresh().await?;
     let now = domain::timestamp::Timestamp::from_unix_micros(1_796_000_000_000_000)?;
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
@@ -250,10 +251,16 @@ async fn ac_p2_t19_request_line_names_the_role_and_the_database_work() -> R<()> 
     let mut tx = pool.begin().await?;
     store::sessions::create(&mut tx, &hash, domain::AgentId::parse(&id)?, now).await?;
     tx.commit().await?;
+    Ok((db, app, format!("__Host-sid={}", token.as_str()), id))
+}
 
+/// T19c : la ligne nomme le rôle de l'agent connecté et le travail fait en base pour cette requête (nombre de
+/// requêtes SQL, temps passé). Sans session, le rôle est `aucun`. Ni l'agent ni le texte des requêtes n'y entrent.
+#[tokio::test]
+async fn ac_p2_t19_request_line_names_the_role_and_the_database_work() -> R<()> {
+    let (_db, app, cookie, id) = signed_in().await?;
     let capture = Capture::default();
     let _guard = tracing::subscriber::set_default(capture.clone());
-    let cookie = format!("__Host-sid={}", token.as_str());
     let request = Request::get("/inbox").header("cookie", cookie).body(Body::empty())?;
     assert_eq!(app.clone().oneshot(request).await?.status(), StatusCode::OK);
     assert_eq!(app.oneshot(Request::get("/inbox").body(Body::empty())?).await?.status(), StatusCode::SEE_OTHER);
@@ -270,5 +277,29 @@ async fn ac_p2_t19_request_line_names_the_role_and_the_database_work() -> R<()> 
     assert_eq!(anonymous.get("queries").map(String::as_str), Some("0"), "pas de cookie : la base n'est pas lue");
     let text = format!("{signed:?}");
     assert!(!text.contains(&id) && !text.contains("SELECT") && !text.contains("example.org"), "{text}");
+    Ok(())
+}
+
+/// Une longue connexion (le flux `/events`) écrit sa seule ligne à son ouverture : rien tant qu'elle dure, rien à sa
+/// fermeture par le client. Sa durée est celle de l'ouverture, pas celle du flux.
+#[tokio::test]
+async fn ac_p2_t19_long_stream_writes_one_line_when_it_opens() -> R<()> {
+    let (_db, app, cookie, _) = signed_in().await?;
+    let capture = Capture::default();
+    let _guard = tracing::subscriber::set_default(capture.clone());
+    let written = || -> R<Vec<Line>> {
+        let lines = capture.0.lock().map_err(|_| "verrou")?.clone();
+        Ok(lines.into_iter().filter(|l| l.get("message").is_some_and(|m| m == "requete")).collect())
+    };
+    let request = Request::get("/events").header("cookie", cookie).body(Body::empty())?;
+    let response = app.oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let opened = written()?;
+    let [line] = opened.as_slice() else { return Err(format!("une ligne attendue : {opened:?}").into()) };
+    assert_eq!(line.get("route").map(String::as_str), Some("\"/events\""));
+    assert_eq!(line.get("outcome").map(String::as_str), Some("\"ok\""));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    drop(response);
+    assert_eq!(written()?, opened, "ni pendant le flux, ni à sa fermeture");
     Ok(())
 }
