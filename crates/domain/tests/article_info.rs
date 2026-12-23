@@ -1,0 +1,86 @@
+//! P4-T1c : métadonnées d'un article (SPEC F-KB-3).
+
+use domain::article_info::{AppRange, ArticleInfo, Authority, Codes, InfoError, Validity};
+use domain::{Timestamp, limits};
+
+type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+#[test]
+fn ac_p4_t1c_codes_sorted_without_double() -> R {
+    let max = "a".repeat(limits::ARTICLE_CODE_MAX_BYTES);
+    assert_eq!(Codes::parse(&["web", "app-mobile", "web", &max])?.as_slice(), [max.as_str(), "app-mobile", "web"]);
+    assert!(Codes::parse(&[])?.as_slice().is_empty());
+    for wrong in ["", "Web", "a b", "é", &format!("{max}a")] {
+        assert_eq!(Codes::parse(&["web", wrong]), Err(InfoError::Code), "{wrong:?}");
+    }
+    let many: Vec<String> = (0..=limits::ARTICLE_CODES_MAX).map(|n| format!("p{n}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    assert_eq!(Codes::parse(&many), Err(InfoError::TooManyCodes));
+    assert_eq!(Codes::parse(&many[1..])?.as_slice().len(), limits::ARTICLE_CODES_MAX);
+    assert_eq!((limits::ARTICLE_CODES_MAX, limits::ARTICLE_CODE_MAX_BYTES), (10, 40));
+    Ok(())
+}
+
+/// Une seule écriture par plage : ce qui est affiché se relit à l'identique.
+#[test]
+fn ac_p4_t1c_app_range_canonical() -> R {
+    for (input, shown) in [
+        (">=6.2,<7", ">=6.2,<7"),
+        (">=6.2.0", ">=6.2"),
+        (">=6.0.1", ">=6.0.1"),
+        ("<7.0.0", "<7"),
+        ("<0.65535", "<0.65535"),
+        (">=6.9,<6.10", ">=6.9,<6.10"),
+        (">=6,<6.0.1", ">=6,<6.0.1"),
+    ] {
+        let range = AppRange::parse(input)?;
+        assert_eq!(range.to_string(), shown);
+        assert_eq!(AppRange::parse(shown), Ok(range));
+    }
+    for wrong in [
+        "",
+        "6.2",
+        ">6",
+        "<=7",
+        ">=",
+        "<",
+        ">=6,",
+        ",<7",
+        "<7,>=6",
+        ">=7,<7",
+        ">=7.0,<6.9",
+        ">=6.2,<7,<8",
+        ">=6.2.1.0",
+        ">=6..2",
+        ">=+6",
+        ">= 6",
+        ">=65536",
+        ">=6.x",
+        "<-1",
+    ] {
+        assert_eq!(AppRange::parse(wrong), Err(InfoError::AppRange), "{wrong:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p4_t1c_validity_never_empty() -> R {
+    let (one, two) = (Some(Timestamp::from_unix_micros(1)?), Some(Timestamp::from_unix_micros(2)?));
+    for (from, until) in [(None, None), (one, None), (None, one), (one, two)] {
+        let validity = Validity::new(from, until)?;
+        assert_eq!((validity.from(), validity.until()), (from, until));
+    }
+    assert_eq!(Validity::new(one, one), Err(InfoError::Validity));
+    assert_eq!(Validity::new(two, one), Err(InfoError::Validity));
+    Ok(())
+}
+
+/// Un article est « de l'équipe » tant qu'une personne ne l'a pas dit officiel.
+#[test]
+fn ac_p4_t1c_authority_defaults_to_team() {
+    assert_eq!(ArticleInfo::default().authority, Authority::Team);
+    for authority in [Authority::Official, Authority::Team] {
+        assert_eq!(Authority::parse(authority.as_str()), Ok(authority));
+    }
+    assert_eq!(Authority::parse("Official"), Err(InfoError::Authority));
+}
