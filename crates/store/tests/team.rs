@@ -443,6 +443,17 @@ async fn ac_p5_t14_open_invitations_revoked() -> R {
     team::revoke_invitation(&mut conn, &owner2, &boss, now()?).await?;
     sqlx::query("UPDATE agents SET role = 'owner' WHERE id = $1::uuid").bind(OWNER).execute(&pool).await?;
     assert!(invitations::peek(&mut conn, &hash(2), now()?).await?.is_none(), "ne revit pas");
+    // Lien du tout premier compte, sans créateur : mort dès qu'un compte existe, il ne bloque personne (06-I1).
+    let first = EmailAddress::parse("premier@example.org")?;
+    sqlx::query(
+        "INSERT INTO agent_invitations (token_hash, email, role, expires_at)
+         VALUES (sha256('b'), $1, 'owner', to_timestamp($2::bigint / 1000000) + interval '1 day')",
+    )
+    .bind(first.as_str())
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    team::invite(&mut conn, &admin, &hash(5), &first, Role::Viewer, now()?).await?;
     Ok(())
 }
 
@@ -521,5 +532,23 @@ async fn ac_p2_t21b_admin_closes_sessions() -> R {
     let own = team::close_sessions(&mut conn, &admin, id(ADMIN)?, now()?).await;
     assert!(is(own, &TeamError::Refused(ManageError::OwnAccount)));
     assert_eq!(open_sessions(&pool, ADMIN2).await?, 1);
+    Ok(())
+}
+
+/// Un geste d'équipe prend d'abord son auteur et le compte visé : tant qu'il n'est pas fini, un autre geste attend. Un
+/// compte absent se dit au geste lui-même ; un auteur dont le rôle a changé est refusé.
+#[tokio::test]
+async fn ac_p2_t21b_team_gesture_holds_both_accounts() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let free = "SELECT id::text FROM agents WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE SKIP LOCKED";
+    let mut tx = pool.begin().await?;
+    team::hold(&mut tx, &manager(ADMIN, Role::Admin)?, id(AGENT)?).await?;
+    let left: Vec<String> = sqlx::query_scalar(free).bind(vec![AGENT, ADMIN, ADMIN2]).fetch_all(&pool).await?;
+    assert_eq!(left, [ADMIN2]);
+    team::hold(&mut tx, &manager(ADMIN, Role::Admin)?, id(OWNER2)?).await?;
+    tx.rollback().await?;
+    let mut tx = pool.begin().await?;
+    assert!(is(team::hold(&mut tx, &manager(ADMIN, Role::Owner)?, id(AGENT)?).await, &TeamError::Stale));
     Ok(())
 }

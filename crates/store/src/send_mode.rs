@@ -129,6 +129,18 @@ pub async fn set(
     .bind(now.as_unix_micros())
     .fetch_all(&mut *tx)
     .await?;
+    // Accusés de réception en file (P1-T16a) : retenus aussi, sans être comptés ni demander `--force`.
+    sqlx::query(
+        "UPDATE outbox o SET cancelled_at = t.now, held_at = t.now
+         FROM (SELECT 'epoch'::timestamptz + $2::bigint * interval '1 microsecond' AS now) t, messages m
+              JOIN conversations c ON c.id = m.conversation_id
+         WHERE m.id = o.message_id AND c.mailbox_id = $1::uuid AND o.kind = 'ack_email' AND o.sent_at IS NULL
+           AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL",
+    )
+    .bind(&id)
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
     crate::send::audit_held(&mut tx, &held).await.map_err(|_| SendModeError::Corrupt)?;
     let held = u64::try_from(held.len()).map_err(|_| SendModeError::Corrupt)?;
     let corrupt = |_| SendModeError::Corrupt;

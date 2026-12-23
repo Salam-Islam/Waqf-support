@@ -52,6 +52,7 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::TEAM_PAGE_MAX, 500); // P5-T14d2a
     assert_eq!(limits::LOCALE_SUBTAG_MAX_BYTES, 8);
     assert_eq!(limits::HTTP_BODY_MAX_BYTES, limits::MIB);
+    assert_eq!(limits::AUTH_BODY_MAX_BYTES, 65_536); // audit du 22 déc. 2026 (10-W10)
     assert_eq!(limits::REPLY_FORM_MAX_BYTES, 244_096); // PLAN P1-T9a2
     assert_eq!(
         (limits::REPLY_QUOTE_MAX_CHARS, limits::REPLY_REFERENCES_MAX, limits::REPLY_SUBJECT_MAX_CHARS),
@@ -214,4 +215,12 @@ fn ac_p2_t6a_report_limits_match_spec() {
 fn ac_p1_t9b_send_shutdown_grace_covers_the_longest_session() {
     assert_eq!(limits::SEND_SHUTDOWN_GRACE.as_secs(), limits::SMTP_SESSION_MAX_SECS + 10);
     assert!(limits::SEND_SHUTDOWN_GRACE.as_secs() < limits::OUTBOX_LEASE_SECS);
+}
+
+/// P1-T16a (EMAIL §4.2) : accusés de réception, borne globale et âge.
+#[test]
+fn ac_p1_t16_ack_limits_match_spec() {
+    assert_eq!(limits::ACK_MAX_PER_HOUR, 60);
+    assert_eq!(limits::ACK_MAX_AGE, std::time::Duration::from_hours(24));
+    assert_eq!(limits::ACK_CLOCK_SKEW, std::time::Duration::from_hours(1));
 }

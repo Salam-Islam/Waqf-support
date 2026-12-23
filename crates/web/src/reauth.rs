@@ -80,7 +80,7 @@ pub(crate) async fn options(
         Ok(None) => return refused(&state, &headers),
         Err(error) => return failure(&error),
     };
-    let passkeys: Vec<Passkey> = stored.iter().filter_map(|json| serde_json::from_str(json).ok()).collect();
+    let passkeys = crate::login::readable(&stored);
     let Ok((challenge, auth)) = state.webauthn.start_passkey_authentication(&passkeys) else {
         tracing::error!("webauthn : options de ré-authentification impossibles");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
