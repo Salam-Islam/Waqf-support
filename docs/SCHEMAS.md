@@ -241,8 +241,8 @@ flowchart TB
 |---|---|---|
 | `releve` | toujours | relève les boîtes activées, range le brut, inscrit le registre (§5) |
 | `traitement` | si `blob_dir` est configuré | transforme chaque email du registre en message d'une demande (§5) |
-| `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes par `render` (§5) |
-| `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste |
+| `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes, puis celles du centre d'aide, par `render` (§5) |
+| `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste. Efface aussi les images du centre d'aide que rien ne cite, 30 jours après leur envoi |
 | `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, purge les bruts dont l'empreinte est effacée, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) ; `releve` et `traitement` attendent son premier passage |
 | `controle_file` | avec `traitement` | au démarrage puis une fois par jour, compare la file `inbound_queue` au registre et remet en file un email stocké depuis plus d'une heure qu'elle aurait perdu (ligne `ERROR`) |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
@@ -346,6 +346,10 @@ erreur et l'image attend. Une requête prise sans réponse, ou un contenu absent
 
 La file est servie **à tour de rôle entre les messages** (une image de chaque message, puis la deuxième de chacun), et relue au plus tard après 45 s de copie : un email chargé d'images ne retarde pas les aperçus des autres.
 L'écran ne montre jamais l'image d'origine. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
+
+Les **images du centre d'aide** (P4-T1e, `jobs::article_images`) suivent chaque lot dans la même tâche et le même dossier d'échange, même si ce lot
+a échoué. L'original vient de la base et la copie y retourne (`article_images`) : `ready`, ou `refused` (illisible, copie de plus de 8 Mio, trois
+requêtes prises sans réponse ou trois copies refusées par la base). L'original est alors effacé ; une image refusée se renvoie, `images-retry` ne la concerne pas.
 
 ## 6. Réponse d'un agent
 
@@ -912,7 +916,7 @@ erDiagram
 ```
 
 **Centre d'aide** (P4-T1b) : une page par langue avec sa copie de travail ; versions publiées en ajout seul ; une traduction pointe son
-original et la version de l'original qu'elle traduit. L'éditeur (`/kb`, P4-T1f1) liste les articles et crée des brouillons ; modifier et publier n'ont pas encore d'écran.
+original et la version de l'original qu'elle traduit. Une version garde le lien vers ses images (P4-T1e). L'éditeur (`/kb`, P4-T1f1b) écrit la copie de travail ; publier n'a pas encore d'écran.
 
 ```mermaid
 erDiagram
@@ -922,6 +926,9 @@ erDiagram
   article_versions |o--o{ articles : "visible, ou traduite"
   agents ||--o{ articles : "dernier auteur"
   agents ||--o{ article_versions : "auteur, relecteur"
+  agents ||--o{ article_images : "envoie"
+  article_versions ||--o{ article_version_images : "cite"
+  article_images ||--o{ article_version_images : "citée par"
 
   kb_collections {
     uuid id PK
@@ -949,6 +956,18 @@ erDiagram
     integer source_version
     uuid author_id FK
     uuid reviewed_by FK
+  }
+  article_images {
+    uuid id PK
+    article_image_state state
+    bytea source
+    bytea png
+    uuid author_id FK
+  }
+  article_version_images {
+    uuid article_id PK
+    integer number PK
+    uuid image_id PK
   }
 ```
 
@@ -1030,7 +1049,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leur rendu, `kb::article_html`, et un éditeur qui liste et crée, P4-T1f1 ; ni modification ni publication à l'écran, ni image, ni page publique), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leurs images, `store::article_images`, leur rendu, `kb::article_html`, et un éditeur qui liste, écrit et montre l'aperçu, P4-T1f1b ; ni publication à l'écran, ni envoi d'image, ni page publique), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
 antivirus (`clamd`), stockage objet,
 rebond de notre réponse relié à sa demande (P2-T4c2), annonce « SLA proche » (P2-T12), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 
