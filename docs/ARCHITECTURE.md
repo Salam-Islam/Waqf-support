@@ -58,7 +58,7 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
   Existe aussi, absent du schéma : la crate `render` (processus isolé qui reconstruit une image reçue, P1-T7b).
 - **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`, `store/src/send.rs` pour un envoi en échec ou au résultat inconnu) ; la tâche `temps_reel` l'écoute (`store::realtime::relay`) et le diffuse aux flux SSE `GET /events` (P1-T8c, identifiant seul) ; la file (volet) se relit à chaque changement, et la demande ouverte quand le flux la nomme (`data-conversation` de la page, P1-T8c2) ; la pastille d'une réponse en file se relit seule, 2 minutes au plus (P1-T20h).
 - **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2 ; lecteur du format 2, le graphe, `read_graph`). **Prévu** — `KB` (P4-T1) et le centre d'aide public (P4-T2).
-- **Prévu** — `AI` (crate `ai`, vide ; P6-T1 et suivantes) et l'API du LLM (P6-T1).
+- **Prévu** — `AI` branchée (la crate `ai` a son port, le masquage, le budget et l'assemblage du contexte, sans appelant ; suite P6-T5) et l'API du LLM.
 - **Prévu** — le widget et son API publique (P3-T1 à P3-T4).
 - **Prévu** — `clamd` (analyse antivirus ; P1-T7, partie restante) : aucun code ne l'appelle.
 - **Prévu** — le stockage objet S3 (les bruts sont sur disque local, `FsBlobStore` ; S3 en P2) et l'export d'audit en Object Lock (P2-T14).
@@ -313,6 +313,9 @@ présent partout) en dev.
 Écarté (ADR 0023) : `tsvector` par langue (la lemmatisation et le découpage en mots changeraient le sens « suite de
 caractères » : « مسجد » ne trouverait plus « المسجد »). **Prévu, sans tâche** : tolérance aux fautes de frappe (opérateurs
 de similarité de `pg_trgm`) et classement par pertinence, si l'usage le demande.
+
+**Existe** (P6-T2a, sans appelant) : les sources de l'IA (`store::sources`) se cherchent autrement, mot par mot avec un classement, dans
+la seule bibliothèque de réponses, normalisée à la lecture (AI §3).
 
 - **Plus tard** (si besoin, ADR) : `pgvector` pour une recherche sémantique.
 

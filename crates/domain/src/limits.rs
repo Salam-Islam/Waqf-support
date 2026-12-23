@@ -644,6 +644,27 @@ pub const AI_OUTPUT_TOKENS_MAX: u32 = 3_000;
 /// IA : consignes et données d'une requête au modèle, en caractères au plus. Avec la sortie, la requête doit tenir dans
 /// le contexte du modèle (8 k jetons sur le staging ; l'arabe compte plus de jetons par caractère) : à revoir ensemble.
 pub const AI_REQUEST_MAX_CHARS: usize = 12_000;
+/// IA : contexte du modèle local (ADR 0018), en jetons : la requête et sa réponse y tiennent ensemble.
+pub const AI_CONTEXT_TOKENS: usize = 8_192;
+/// IA : poids d'un jeton dans l'estimation prudente de `ai::context` (une lettre latine pèse 1, une lettre arabe 2, un
+/// chiffre ou un signe 3). Un caractère pèse au moins 1 : une requête qui pèse `AI_REQUEST_MAX_CHARS` au plus tient
+/// aussi dans cette borne en caractères.
+pub const AI_TOKEN_WEIGHT: usize = 3;
+// Requête et réponse au plus, et 1 000 jetons de marge (gabarit de discussion du serveur, écart de l'estimation).
+const _: () =
+    assert!(AI_REQUEST_MAX_CHARS / AI_TOKEN_WEIGHT + AI_OUTPUT_TOKENS_MAX as usize + 1_000 <= AI_CONTEXT_TOKENS);
+/// IA : question du contact, en poids (`AI_TOKEN_WEIGHT`) au plus, soit 1 500 jetons ; la suite est coupée et signalée.
+/// Un caractère pèse au moins 1 : la question tient toujours dans `AI_REDACT_MAX_CHARS`.
+pub const AI_QUESTION_MAX_WEIGHT: usize = 4_500;
+const _: () = assert!(AI_QUESTION_MAX_WEIGHT <= AI_REDACT_MAX_CHARS);
+/// IA (AI §3) : sources données au modèle, au plus (Hit@5).
+pub const AI_SOURCES_MAX: usize = 5;
+/// IA : réponses de la bibliothèque comparées à une question, au plus, les plus récemment vérifiées d'abord.
+pub const AI_SOURCES_SCANNED_MAX: usize = 500;
+/// IA : mots utiles d'une question cherchés dans les sources, au plus, dans leur ordre d'arrivée.
+pub const AI_QUESTION_WORDS_MAX: usize = 24;
+/// IA : longueur minimale d'un mot cherché, en caractères (plus court, il est dans presque tous les textes).
+pub const AI_QUESTION_WORD_MIN_CHARS: usize = 3;
 // Bot à boutons (P5-T1a, BOT §4) : règles « bien formé », refusées à l'enregistrement quel que soit le chemin. Elles
 // ne sont pas réglables : la preuve K10 les suppose.
 /// Thèmes de l'accueil, au plus (boutons fixes non comptés).

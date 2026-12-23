@@ -9,6 +9,7 @@ use domain::authz::{CanEditSharedResponses, CanReply};
 use domain::response::{LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::response_actions::{MacroActions, MacroAssign};
 use domain::response_passage::{self, PassageRow};
+use domain::source::{Source, SourceId};
 use domain::{AgentId, ConversationNumber, IdError, Locale, ResponseId, Timestamp, limits};
 use sqlx::{Connection, PgConnection};
 
@@ -438,6 +439,12 @@ pub struct LateTranslation {
     pub since: Option<Timestamp>,
 }
 
+/// Texte commun d'une traduction en retard sur `wanted`, les passages du texte commun de l'original en vigueur (règle de
+/// `late_against`, sans le texte d'email).
+fn common_late(wanted: Option<&[String]>, revision: &Revision) -> bool {
+    sources_of(revision).zip(wanted).is_none_or(|((common, _), wanted)| common != wanted)
+}
+
 /// Traductions des réponses `ids`, dans les langues `served`, dont le texte commun ne traduit plus l'original en
 /// vigueur (règle de `late_against`, sans le texte d'email, que le bot ne montre pas), triées par réponse et langue.
 pub(crate) async fn late_common(
@@ -457,7 +464,7 @@ pub(crate) async fn late_common(
         let own = || revisions.iter().filter(|(r, _)| r == id).map(|(_, r)| r);
         let wanted = own().find(|r| r.lang == origin).map(|r| split_both(&r.translation).0);
         for revision in own().filter(|r| r.lang != origin && served.contains(&r.lang)) {
-            if sources_of(revision).map(|(common, _)| common).zip(wanted.clone()).is_none_or(|(s, w)| s != w) {
+            if common_late(wanted.as_deref(), revision) {
                 of.push(id.clone());
                 langs.push(revision.lang.as_str().to_owned());
                 sources.push(origin.as_str().to_owned());
@@ -486,6 +493,40 @@ pub(crate) async fn late_common(
             })
         })
         .collect()
+}
+
+/// Texte commun à donner comme source de l'IA pour chaque réponse de `ids`, dans leur ordre : dans la langue `lang`,
+/// sinon en anglais, sinon l'original (F-MACRO-3) ; jamais une traduction en retard sur l'original. Sans titre dans
+/// cette langue, celui de la réponse.
+pub(crate) async fn current_common(
+    tx: &mut PgConnection,
+    ids: &[String],
+    lang: Locale,
+) -> Result<Vec<Source>, ResponsesError> {
+    let metas: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT id::text, title, source_lang FROM responses WHERE id = ANY($1::uuid[])")
+            .bind(ids)
+            .fetch_all(&mut *tx)
+            .await?;
+    let revisions = latest(tx, ids).await?;
+    let english = Locale::parse("en").map_err(|_| ResponsesError::Corrupt)?;
+    let mut sources = Vec::new();
+    for id in ids {
+        let (_, title, origin) = metas.iter().find(|(of, ..)| of == id).ok_or(ResponsesError::Corrupt)?;
+        let origin = Locale::parse(origin).map_err(|_| ResponsesError::Corrupt)?;
+        let own = |lang: Locale| revisions.iter().find(|(of, r)| of == id && r.lang == lang).map(|(_, r)| r);
+        let original = own(origin).ok_or(ResponsesError::Corrupt)?;
+        let wanted = split_both(&original.translation).0;
+        let up_to_date = |r: &&Revision| r.lang == origin || !common_late(Some(&wanted), r);
+        let chosen = [lang, english].into_iter().find_map(|l| own(l).filter(up_to_date)).unwrap_or(original);
+        sources.push(Source {
+            id: SourceId::Response(ResponseId::parse(id)?),
+            lang: chosen.lang,
+            title: chosen.title.clone().map_or_else(|| stored_title(title), Ok)?,
+            text: chosen.translation.common().clone(),
+        });
+    }
+    Ok(sources)
 }
 
 /// Titre relu tel quel : une forme que `ResponseTitle::parse` corrigerait (espaces de bord) est une ligne abîmée.

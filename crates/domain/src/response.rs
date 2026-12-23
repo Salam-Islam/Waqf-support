@@ -134,8 +134,9 @@ impl AllowedLinks {
 }
 
 /// Caractères de contrôle (sauf retour à la ligne et tabulation), de direction, invisibles, de remplissage, à usage
-/// privé, sélecteurs de variante, étiquettes et non-caractères.
-fn forbidden(c: char) -> bool {
+/// privé, sélecteurs de variante, étiquettes et non-caractères. Refusés dans une réponse, retirés d'une question avant
+/// l'IA (`ai::context`) : une consigne cachée ne passe pas.
+pub fn forbidden(c: char) -> bool {
     (c.is_control() && c != '\n' && c != '\t')
         || matches!(c,
             '\u{AD}' | '\u{34F}' | '\u{600}'..='\u{605}' | '\u{61C}' | '\u{6DD}' | '\u{70F}' | '\u{8E2}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
