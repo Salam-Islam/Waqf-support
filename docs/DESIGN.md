@@ -29,7 +29,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
 
 | Zone | Contenu | Largeur |
 |---|---|---|
-| Navigation (`.rail`) | « À moi », « Libres », « Mentions », « Toutes » ; les pages (réponses types, équipe) ; au pied, réglages, commandes, aide et profil | 88 px (`--rail`) |
+| Navigation (`.rail`) | « À moi », « Libres », « Mentions », « Toutes » ; les pages (réponses types, équipe, chiffres) ; au pied, réglages, commandes, aide et profil | 88 px (`--rail`) |
 | Liste (`.liste`) | Titre de la vue, recherche (`/`), « Trier et filtrer », onglets, demandes en retard s'il y en a, les demandes | 316 px (`--liste`), repliable |
 | Demande (`.flux`) | En-tête, conversation (`#fil`), champ (`.saisie`), l'un sous l'autre | le reste, texte de 740 px au plus (`--texte`) |
 | Panneau (`#fiche`) | Contact et ses demandes, puis classement (numéro, priorité, langue, étiquettes) | 304 px (`--panneau`), repliable |
