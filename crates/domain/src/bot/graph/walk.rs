@@ -7,15 +7,15 @@
 //! ajoutés ici : personne ne peut les oublier. Une sortie sans suite ou un sous-parcours absent mène au formulaire.
 
 use super::super::graph_ready::under;
-use super::{Block, BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix};
+use super::{Block, BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, VisitPage};
 use crate::{Locale, limits};
 
-/// Ce que le serveur sait du visiteur : canal, page (chemin déjà converti, aucun paramètre), langue. Ni cookie, ni
+/// Ce que le serveur sait du visiteur : canal, page (début lisible, aucun paramètre ; `None` si inconnue), langue. Ni cookie, ni
 /// identifiant, ni historique.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Visit {
     pub channel: Channel,
-    pub page: Option<PathPrefix>,
+    pub page: Option<VisitPage>,
     pub locale: Locale,
 }
 
@@ -26,7 +26,8 @@ pub fn choose(graph: &Graph, stopped: &[FlowId], visit: &Visit) -> Option<FlowId
         FlowKind::Main(t) => {
             (t.channels.is_empty() || t.channels.contains(&visit.channel))
                 && (t.locales.is_empty() || t.locales.contains(&visit.locale))
-                && (t.paths.is_empty() || visit.page.as_ref().is_some_and(|p| t.paths.iter().any(|a| under(p, a))))
+                && (t.paths.is_empty()
+                    || visit.page.as_ref().is_some_and(|p| t.paths.iter().any(|a| under(p.as_prefix(), a))))
         }
         FlowKind::Default => true,
         FlowKind::Sub { .. } => false,
@@ -167,8 +168,8 @@ pub fn step(graph: &Graph, root: FlowId, screen: Screen, tap: Tap) -> Option<Arr
     }
 }
 
-/// Suit les blocs traversés depuis `from` (atteint par une sortie de `at`) jusqu'à un écran. Borné : sans boucle, un
-/// parcours et un sous-parcours ne se traversent qu'une fois chacun.
+/// Suit les blocs traversés depuis `from` (atteint par une sortie de `at`) jusqu'à un écran. Borné : sans
+/// boucle, la profondeur dépliée est limitée, même si deux « Aller à » traversent le même sous-parcours l'un après l'autre.
 fn walk(graph: &Graph, at: At, from: Option<BlockId>) -> Arrival {
     let mut here = at;
     let mut next = from;

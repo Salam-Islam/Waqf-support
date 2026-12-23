@@ -4,8 +4,8 @@
 use axum::http::HeaderMap;
 use axum::http::header::{ACCEPT_LANGUAGE, COOKIE};
 use domain::Locale;
-use fluent_bundle::FluentResource;
 use fluent_bundle::concurrent::FluentBundle;
+use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use unic_langid::LanguageIdentifier;
 
 /// Langues livrées. La première sert par défaut.
@@ -32,6 +32,8 @@ impl I18n {
         for (code, source) in CATALOGS {
             let langid: LanguageIdentifier = code.parse().map_err(|_| I18nError(code))?;
             let mut bundle = FluentBundle::new_concurrent(vec![langid]);
+            // Les seules valeurs insérées sont un nombre ou un nom de langue déjà traduit : rien à isoler.
+            bundle.set_use_isolating(false);
             bundle
                 .add_resource(FluentResource::try_new(source.to_owned()).map_err(|_| I18nError(code))?)
                 .map_err(|_| I18nError(code))?;
@@ -83,16 +85,61 @@ impl Tr<'_> {
 
     /// Texte du message `id` ; l'identifiant lui-même s'il manque (visible en test, jamais une panique).
     pub(crate) fn msg(&self, id: &str) -> String {
+        self.format(id, None)
+    }
+
+    /// Le même, avec sa valeur `$v` (un nombre choisit la bonne forme du pluriel).
+    pub(crate) fn with<'v>(&'v self, id: &str, value: impl Into<FluentValue<'v>>) -> String {
+        let mut args = FluentArgs::new();
+        args.set("v", value);
+        self.format(id, Some(&args))
+    }
+
+    fn format(&self, id: &str, args: Option<&FluentArgs<'_>>) -> String {
         let Some(catalog) = self.0 else { return id.to_owned() };
         let Some(pattern) = catalog.bundle.get_message(id).and_then(|m| m.value()) else { return id.to_owned() };
         let mut errors = Vec::new();
-        catalog.bundle.format_pattern(pattern, None, &mut errors).into_owned()
+        catalog.bundle.format_pattern(pattern, args, &mut errors).into_owned()
+    }
+
+    /// Un jour `AAAA-MM-JJ` en toutes lettres (« 23 décembre 2026 ») ; ce qui suit (une heure) est gardé, et un texte
+    /// d'une autre forme rendu tel quel.
+    pub(crate) fn day(&self, iso: &str) -> String {
+        let read = || {
+            let (date, rest) = iso.split_at_checked(10)?;
+            let mut parts = date.split('-');
+            let year = parts.next()?;
+            let month = parts.next()?.parse::<usize>().ok()?.checked_sub(1)?;
+            let day = parts.next()?.parse::<u8>().ok()?;
+            let months = self.msg("months");
+            let first = if day == 1 && self.lang() == "fr" { "er" } else { "" };
+            Some(format!("{day}{first} {} {year}{rest}", months.split(' ').nth(month)?))
+        };
+        read().unwrap_or_else(|| iso.to_owned())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::CATALOGS;
+
+    #[test]
+    fn ac_p1_t22_days_are_written_out() -> Result<(), super::I18nError> {
+        let i18n = super::I18n::load()?;
+        let day = |lang: &str, iso: &str| {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.extend(lang.parse().ok().map(|lang| (axum::http::header::ACCEPT_LANGUAGE, lang)));
+            i18n.negotiate(&headers).day(iso)
+        };
+        assert_eq!(day("fr", "2026-12-23"), "23 décembre 2026");
+        assert_eq!(day("fr", "2027-01-01 08:05"), "1er janvier 2027 08:05");
+        assert_eq!(day("en", "2026-02-01"), "1 February 2026");
+        assert_eq!(day("ar", "2026-08-09"), "9 أغسطس 2026");
+        for odd in ["", "—", "2026-13-01", "2026-00-01", "hier matin même", "éééééééé"] {
+            assert_eq!(day("fr", odd), odd);
+        }
+        Ok(())
+    }
 
     fn ids(source: &str) -> Vec<&str> {
         source.lines().filter_map(|l| l.split_once(" = ")).map(|(id, _)| id).collect()

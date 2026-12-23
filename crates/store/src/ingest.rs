@@ -110,11 +110,12 @@ pub async fn forget_start(pool: &PgPool, pending: &Pending) -> Result<(), RepoEr
 pub async fn pending(conn: &mut PgConnection, mailboxes: &[MailboxId], limit: u16) -> Result<Vec<Pending>, RepoError> {
     let mailboxes: Vec<String> = mailboxes.iter().map(ToString::to_string).collect();
     let rows = sqlx::query(
-        "SELECT i.id::text AS id, i.mailbox_id::text AS mailbox, i.folder, i.raw_sha256 FROM inbound_emails i
-         WHERE i.status = 'stored' AND i.mailbox_id = ANY($2::uuid[])
-           AND NOT EXISTS (SELECT 1 FROM inbound_outcomes o WHERE o.inbound_id = i.id)
-           AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)
-         ORDER BY i.received_at, i.id LIMIT $1",
+        // Le lot est choisi dans la file seule (`inbound_queue`), puis lu dans le registre : ce `LIMIT` d'abord garantit
+        // que PostgreSQL ne parcourt jamais tout le registre, même sans statistiques sur la file.
+        "WITH next AS MATERIALIZED (SELECT inbound_id FROM inbound_queue WHERE mailbox_id = ANY($2::uuid[])
+                                     ORDER BY received_at, inbound_id LIMIT $1)
+         SELECT i.id::text AS id, i.mailbox_id::text AS mailbox, i.folder, i.raw_sha256
+         FROM next n JOIN inbound_emails i ON i.id = n.inbound_id ORDER BY i.received_at, i.id",
     )
     .bind(i64::from(limit))
     .bind(&mailboxes)
@@ -132,6 +133,21 @@ pub async fn pending(conn: &mut PgConnection, mailboxes: &[MailboxId], limit: u1
         Ok(Pending { id: row.try_get("id")?, mailbox, folder, raw })
     };
     rows.iter().map(pending).collect()
+}
+
+/// Remet en file au plus `limit` emails stockés avant `before`, sans issue ni purge, que la file a perdus ; rend leur
+/// nombre. Lit tout l'historique : jamais dans la boucle de traitement.
+pub async fn requeue_lost(pool: &PgPool, before: Timestamp, limit: u16) -> Result<u64, RepoError> {
+    let lost = sqlx::query(
+        "INSERT INTO inbound_queue (inbound_id, mailbox_id, received_at)
+         SELECT i.id, i.mailbox_id, i.received_at FROM inbound_emails i
+          WHERE i.status = 'stored' AND i.received_at < 'epoch'::timestamptz + $1 * interval '1 microsecond'
+            AND NOT EXISTS (SELECT 1 FROM inbound_queue q WHERE q.inbound_id = i.id)
+            AND NOT EXISTS (SELECT 1 FROM inbound_outcomes o WHERE o.inbound_id = i.id)
+            AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)
+          ORDER BY i.received_at, i.id LIMIT $2 ON CONFLICT DO NOTHING",
+    );
+    Ok(lost.bind(before.as_unix_micros()).bind(i64::from(limit)).execute(pool).await?.rows_affected())
 }
 
 /// Ce que la base sait des fils candidats, pour `domain::threading::resolve_thread`.

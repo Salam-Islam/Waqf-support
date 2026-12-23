@@ -57,8 +57,7 @@ where
         tracing::warn!(ended, "accusés de réception qui ne partiront pas");
     }
     for _ in 0..limits::OUTBOX_BATCH_MAX {
-        if stop() || matches!(run_once(pool, signer, prefix, &open, clock.now()).await?, Outcome::Idle | Outcome::Retry)
-        {
+        if stop() || matches!(run_once(pool, signer, prefix, &open, clock).await?, Outcome::Idle | Outcome::Retry) {
             break;
         }
     }
@@ -72,25 +71,33 @@ pub async fn run_once<S, F>(
     signer: &dyn ReplySigner,
     prefix: &ConversationPrefix,
     open: F,
-    now: Timestamp,
+    clock: &impl Clock,
 ) -> Result<Outcome, RepoError>
 where
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
 {
-    let cap = send_capability();
+    let (cap, now) = (send_capability(), clock.now());
     let Some(claimed) = ack::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
     let Some(mail) = prepare(&claimed, signer, prefix, now) else {
         tracing::warn!("accusé de réception abandonné : composition impossible");
         ack::finish(pool, &cap, &claimed, Some(("compose_failed", None)), now).await?;
         return Ok(Outcome::Failed);
     };
-    // Jamais d'envoi sans trace. Si elle échoue, le bail échu clora la ligne : rien n'est parti.
-    ack::handed(pool, &cap, &claimed, &store::blobs::sha256(&mail.raw), mail.raw.len(), now).await?;
-    let sent = match open(&claimed.mailbox) {
+    // Jamais d'envoi sans trace. Si elle échoue, rien n'est parti : reprise plus tard, comme après une panne de réseau.
+    let traced = ack::handed(pool, &cap, &claimed, &store::blobs::sha256(&mail.raw), mail.raw.len(), now).await;
+    let opened = traced
+        .map_err(|error| {
+            tracing::error!(%error, "trace de remise non écrite : accusé non envoyé, nouvel essai plus tard");
+            SendFailure::Network
+        })
+        .and_then(|()| open(&claimed.mailbox));
+    let sent = match opened {
         Ok(sender) => sender.send(&mail).await,
         Err(failure) => Err(failure),
     };
+    // L'envoi peut durer des minutes : l'issue et la reprise partent de sa fin.
+    let now = clock.now();
     let Err(failure) = sent else {
         ack::finish(pool, &cap, &claimed, None, now).await?;
         return Ok(Outcome::Sent);

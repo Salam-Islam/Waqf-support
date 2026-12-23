@@ -305,7 +305,8 @@ async fn ac_p1_t11_admin_tags_back_to_inbox() -> R<()> {
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     let (_, html) = get(&app, "/admin/tags", &admin).await?;
-    assert!(html.contains(r#"<a href="/inbox">Boîte de réception</a>"#), "{html}");
+    // P1-T22e : la navigation commune y mène, sans second lien dans la page.
+    assert!(html.contains(r#"<a id="view-mine" class="rail-lien" href="/inbox?view=mine""#), "{html}");
     Ok(())
 }
 

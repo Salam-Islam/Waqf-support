@@ -1,16 +1,19 @@
-{% extends "base.html" %}
+{% extends "page.html" %}
 {% block title %}{{ tr.msg("team-title") }} · {% endblock %}
-{% block content %}
-<main id="main">
-<p class="back"><a href="/inbox">{{ tr.msg("inbox-title") }}</a></p>
+{% block main %}
+<header class="page-tete">
+<div>
 <h1>{{ tr.msg("team-title") }}</h1>
-<p class="hint">{{ tr.msg("team-intro") }}</p>
-<p><a href="/admin/team/invite">{{ tr.msg("team-invite-title") }}</a></p>
+<p>{{ tr.msg("team-intro") }}</p>
+</div>
+<a class="button" href="/admin/team/invite">{{ tr.msg("team-invite-title") }}</a>
+</header>
 {%- if let Some(warning) = owner_warning %}
 <div class="warnings"><p>{{ tr.msg(warning) }}</p></div>
 {%- endif %}
+<div class="tableau" role="region" aria-label='{{ tr.msg("team-title") }}' tabindex="0">
 <table class="tags">
-<caption>{{ tr.msg("team-caption") }}</caption>
+<caption class="visually-hidden">{{ tr.msg("team-caption") }}</caption>
 <thead>
 <tr>
 <th scope="col">{{ tr.msg("team-name") }}</th>
@@ -28,18 +31,18 @@
 {%- if r.extras.is_empty() %}{{ tr.msg("team-no-extra") }}{% else %}
 
 {%- for e in r.extras %}
-<div>{{ tr.msg(e.key) }}{% if let Some(until) = e.until %} ({{ tr.msg("team-until") }} <time dir="ltr" datetime="{{ until }}">{{ until }}</time>){% endif %}</div>
+<div>{{ tr.msg(e.key) }}{% if let Some(until) = e.until %} ({{ tr.msg("team-until") }} <time datetime="{{ until }}">{{ tr.day(until) }}</time>){% endif %}</div>
 {%- endfor %}
 
 {%- endif %}
 </td>
-<td>{% if let Some(seen) = r.last_seen %}<time dir="ltr" datetime="{{ seen }}">{{ seen }}</time>{% else %}{{ tr.msg("team-never") }}{% endif %}</td>
+<td>{% if let Some(seen) = r.last_seen %}<time datetime="{{ seen }}">{{ tr.day(seen) }}</time>{% else %}{{ tr.msg("team-never") }}{% endif %}</td>
 </tr>
 {%- endfor %}
 </tbody>
 </table>
+</div>
 {%- if truncated %}
 <p class="hint">{{ tr.msg("team-truncated") }} {{ max }}</p>
 {%- endif %}
-</main>
 {% endblock %}

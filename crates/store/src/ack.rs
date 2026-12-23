@@ -55,7 +55,7 @@ pub struct ClaimedAck {
 /// ligne est donc déjà tenue en partage : un changement de mode en cours est vu. Boîte en marche parallèle : la ligne est
 /// retenue dès l'écriture (EMAIL §4.6). Jamais à une de nos boîtes, même coupée, ni à un compte de l'équipe,
 /// que leur adresse porte une étiquette ou non. La borne
-/// globale est comptée sous un verrou ; « un par adresse et par 24 h » est tenu par la base (migration 0094).
+/// globale est comptée sous un verrou ; « un par adresse et par 24 h » est tenu par la base (migration 0101).
 pub async fn enqueue(
     tx: &mut PgConnection,
     acks: AutoAcks,
@@ -117,8 +117,14 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, max_age: Duration, now: 
     .rows_affected())
 }
 
+/// Boîte inutilisable, dans `outbox.send_error` (`SendFailure::mailbox_down`).
+const MAILBOX_DOWN: &str = "^(network|tls|smtp_transient(:(421|5[0-9]{2}))?)$";
+
 /// Réserve le prochain accusé, avec un bail, comme une réponse (`send::claim`) : boîte activée et en service, demande
 /// encore ouverte (ni résolue, ni passée en spam entre-temps) et sans réponse de l'équipe, en file depuis moins de `ACK_MAX_AGE`.
+/// La boîte dont un envoi attend son prochain essai parce qu'elle est inutilisable attend avec lui : un seul essai pour
+/// toute la boîte, pas un par accusé. Une demande qu'on est en train d'écrire (une réponse, peut-être) est laissée au
+/// passage suivant.
 pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Option<ClaimedAck>, RepoError> {
     let mut tx = pool.begin().await?;
     send::lock_mailboxes(&mut tx).await?;
@@ -135,7 +141,12 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
                          AND o.recipient IS NOT NULL AND o.sent_at IS NULL AND o.cancelled_at IS NULL
                          AND o.dead_at IS NULL AND o.lease_until IS NULL AND o.attempts < $2
                          AND o.next_attempt_at <= t.now AND o.created_at > t.now - $3::bigint * interval '1 second'
-                       ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
+                         AND NOT EXISTS (SELECT 1 FROM outbox r JOIN messages rm ON rm.id = r.message_id
+                                         JOIN conversations rc ON rc.id = rm.conversation_id
+                                         WHERE rc.mailbox_id = b.id AND r.kind IN ('send_email', 'ack_email')
+                                           AND r.sent_at IS NULL AND r.cancelled_at IS NULL AND r.dead_at IS NULL
+                                           AND r.send_error ~ $5 AND r.next_attempt_at > t.now)
+                       ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o, c SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = t.now + $4::bigint * interval '1 second'
          FROM next n, t WHERE o.id = n.outbox_id
          RETURNING o.id::text AS outbox_id, o.message_id::text AS message_id, o.attempts,
@@ -148,6 +159,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .bind(i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?)
     .bind(i64::try_from(limits::ACK_MAX_AGE.as_secs()).map_err(|_| RepoError::Corrupt)?)
     .bind(i64::try_from(limits::OUTBOX_LEASE_SECS).map_err(|_| RepoError::Corrupt)?)
+    .bind(MAILBOX_DOWN)
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;

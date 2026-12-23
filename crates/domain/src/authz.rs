@@ -101,6 +101,20 @@ pub struct CanPublishBot {
     _p: Private,
 }
 
+/// D13 (`kb_edit`) : écrire le centre d'aide (créer, modifier, traduire, proposer à la relecture).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanEditHelpCenter {
+    agent: AgentId,
+    _p: Private,
+}
+
+/// D14 (`kb_publish`, exige D13) : publier, dépublier, archiver un article du centre d'aide.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanPublishHelpCenter {
+    agent: AgentId,
+    _p: Private,
+}
+
 /// D12 : relancer le bot après un arrêt. Dit aussi si l'auteur administre l'équipe (D16) : après un arrêt « compte
 /// peut-être volé », seul un administrateur ou un propriétaire relance (G11).
 #[derive(Debug, PartialEq, Eq)]
@@ -177,6 +191,23 @@ impl CanErasePerson {
     }
 }
 
+/// D3 : exporter les données d'un contact (SPEC F-CONTACT-5). Une seule voie aujourd'hui : la commande `app
+/// contact-export`, sur le serveur, sans agent derrière (`Actor::System`). Un écran devra ajouter la sienne depuis un
+/// `Principal` qui a D3, avec une ré-authentification (SECURITY §4), comme `CanErasePerson`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanExportPerson {
+    _p: Private,
+}
+
+impl CanExportPerson {
+    /// Réservé à la commande du serveur (`crates/app/src/main.rs`). Interdit ailleurs par `disallowed-methods`
+    /// (`clippy.toml`) et par la garde textuelle `ac_p2_t8b_export_capability_only_in_server_command`.
+    #[must_use]
+    pub fn for_server_command() -> Self {
+        Self { _p: Private }
+    }
+}
+
 /// Capacité **système** du job de réception (F-MAIL-IN-1) : ouvrir une conversation, classer un email en spam.
 /// Aucun agent derrière : l'auteur est `Actor::System`. Seul le job de réception la crée (`disallowed-methods`).
 #[derive(Debug, PartialEq, Eq)]
@@ -241,6 +272,20 @@ impl CanEditBot {
 }
 
 impl CanPublishBot {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
+impl CanEditHelpCenter {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
+impl CanPublishHelpCenter {
     #[must_use]
     pub fn agent(&self) -> AgentId {
         self.agent
@@ -350,6 +395,14 @@ pub fn can_edit_bot(p: &Principal) -> Result<CanEditBot, Denied> {
 
 pub fn can_publish_bot(p: &Principal) -> Result<CanPublishBot, Denied> {
     allow(p, Right::PublishBot).map(|()| CanPublishBot { agent: p.agent, _p: Private })
+}
+
+pub fn can_edit_help_center(p: &Principal) -> Result<CanEditHelpCenter, Denied> {
+    allow(p, Right::EditHelpCenter).map(|()| CanEditHelpCenter { agent: p.agent, _p: Private })
+}
+
+pub fn can_publish_help_center(p: &Principal) -> Result<CanPublishHelpCenter, Denied> {
+    allow(p, Right::PublishHelpCenter).map(|()| CanPublishHelpCenter { agent: p.agent, _p: Private })
 }
 
 pub fn can_resume_bot(p: &Principal) -> Result<CanResumeBot, Denied> {

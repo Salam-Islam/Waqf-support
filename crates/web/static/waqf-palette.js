@@ -1,6 +1,6 @@
 // Palette de commandes (Ctrl K ou Cmd K), DESIGN §6. Le serveur décide de la liste (`#palette`) : une option désigne par
 // `data-target` un élément DÉJÀ présent dans la page, et `data-run` dit quoi en faire (« click » ou « focus »). La palette
-// ne crée aucune action : si l'élément manque, rien ne se passe. Seule exception, sur une demande où l'on peut répondre
+// ne crée aucune action : si l'élément manque, rien ne se passe. « go » ouvre la vue de `data-href`. Seule exception, sur une demande où l'on peut répondre
 // (`#palette-responses`, P1-T12d3) : les réponses de la bibliothèque, lues à la première ouverture ; en choisir une
 // insère son texte rendu par le serveur dans le champ de réponse, à la place du curseur. Rien n'est envoyé. Elle ne dépend pas du réglage « raccourcis désactivés »
 // (un raccourci à modificateur n'est pas concerné par WCAG 2.1.4) et s'ouvre aussi depuis un champ de saisie.
@@ -104,6 +104,8 @@
     function run(option) {
       const target = option.dataset.target ? document.querySelector(option.dataset.target) : null;
       dialog.close();
+      // Une vue n'a pas toujours son lien dans la page (onglets d'une autre liste) : la commande porte son adresse.
+      if (option.dataset.run === "go") return window.location.assign(option.dataset.href);
       if (option.dataset.run === "insert" && responses && option.dataset.response) {
         insert(option.dataset.response, option.dataset.lang === option.dataset.pick ? undefined : option.dataset.lang);
       }
@@ -296,6 +298,8 @@
       actions.hidden = queued.children.length === 0;
       return queued.children.length;
     }
+    // Page rechargée ou envoi annulé (`waqf-compose.js`) : les actions reviennent avec le texte.
+    actions?.addEventListener("restore", (event) => queue(event.detail));
 
     // Proposition (P1-T21d, CIBLE §7) : la réponse insérée reste en pointillé, avec « Modifier » et « Écarter » dessous,
     // tant que l'agent n'y a pas touché. Écarter (ou Ctrl Z jusqu'au texte d'avant) remet le texte et les actions d'avant

@@ -1,0 +1,11 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("add-passkey-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/passkeys">{{ tr.msg("account-title") }}</a></p>
+<h1>{{ tr.msg("add-passkey-title") }}</h1>
+</div>
+</header>
+{% let reauth = true %}{% include "add_passkey_form.html" %}
+{% endblock %}

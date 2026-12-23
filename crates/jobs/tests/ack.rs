@@ -419,6 +419,44 @@ async fn ac_p1_t16_flood_is_capped_and_logged() -> R<()> {
     Ok(())
 }
 
+/// Mot de passe refusé ou serveur en panne : un seul accusé essaie pour toute sa boîte, les autres attendent son prochain
+/// essai (des identifications refusées en rafale font bloquer un compte), puis tous partent, une fois chacun.
+#[tokio::test]
+async fn ac_p1_t16_acks_wait_for_a_mailbox_that_is_down() -> R<()> {
+    for failure in [SendFailure::Auth { code: Some(535) }, SendFailure::Network] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let mut f = Fixture::new(pool, &failure.error_code().replace(':', "-")).await?;
+        f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+        f.receive(MailFolder::Inbox, email("omar@example.net", "b@example.net", "Écran", ""), AutoAcks::On).await?;
+        let fake = Fake::failing(failure);
+        for at in [T0, T0 + 1, T0 + MINUTE - 1] {
+            f.send(&fake, at).await?;
+            assert_eq!(fake.calls().len(), 1);
+        }
+        f.send(&fake, T0 + MINUTE).await?;
+        let mut to: Vec<String> = fake.calls().iter().skip(1).map(|mail| mail.to.as_str().to_owned()).collect();
+        to.sort();
+        assert_eq!(to, ["nadia@example.net", "omar@example.net"]);
+    }
+    Ok(())
+}
+
+/// Trace impossible à écrire : rien ne part, et l'accusé est repris plus tard au lieu de finir « résultat inconnu ».
+#[tokio::test]
+async fn ac_p1_t16_ack_without_trace_is_not_sent_but_retried() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "trace").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    sqlx::query("ALTER TABLE outbound_emails ADD CONSTRAINT panne CHECK (false) NOT VALID").execute(&f.pool).await?;
+    let fake = Fake::default();
+    f.send(&fake, T0).await?;
+    assert_eq!(fake.calls().len(), 0);
+    sqlx::query("ALTER TABLE outbound_emails DROP CONSTRAINT panne").execute(&f.pool).await?;
+    f.send(&fake, T0 + MINUTE).await?;
+    assert_eq!(fake.calls().len(), 1);
+    Ok(())
+}
+
 /// Une alerte par heure, pas une par email.
 #[test]
 fn ac_p1_t16_flood_alert_once_per_hour() -> R<()> {
@@ -463,12 +501,12 @@ async fn ac_p1_t16_ack_pass_stops_and_survives_a_closed_mailbox() -> R<()> {
     jobs::ack::run_batch(&f.pool, f.keys.signer(), &f.prefix, open, &clock, || true).await?;
     assert_eq!(fake.calls().len(), 0);
     let closed = |_: &store::send::MailboxSmtp| Err::<Shared<'_>, _>(SendFailure::Tls);
-    let once = |at| Timestamp::from_unix_micros(at);
-    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, closed, once(T0)?).await?;
+    let once = |at| Timestamp::from_unix_micros(at).map(testkit::FakeClock::new);
+    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, closed, &once(T0)?).await?;
     assert_eq!(outcome, Outcome::Retry);
-    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, open, once(T0 + MINUTE)?).await?;
+    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, open, &once(T0 + MINUTE)?).await?;
     assert_eq!(outcome, Outcome::Sent);
-    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, open, once(T0 + MINUTE)?).await?;
+    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, open, &once(T0 + MINUTE)?).await?;
     assert_eq!(outcome, Outcome::Idle);
     Ok(())
 }

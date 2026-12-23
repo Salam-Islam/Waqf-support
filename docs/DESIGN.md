@@ -6,11 +6,11 @@ Ce document dit **à quoi l'interface doit ressembler et pourquoi**. Il sert de 
 
 ## 0. Deux états : ce qui existe, ce qui est prévu
 
-- **Existe** (dans le code) : le volet de la file (P1-T21b, section 2), la demande en un seul flux (P1-T22b, section 2) ; pour le reste, l'habillage « Manuscrit »,
+- **Existe** (dans le code) : la navigation et la liste (P1-T22c, section 2), la demande en un seul flux (P1-T22b, section 2), les réponses types (P1-T22d, section 2) ; pour le reste, l'habillage « Manuscrit »,
   décrit des sections 1 à 9 ci-dessous.
 - **En cours** (validé par le propriétaire le 22 déc. 2026, sur maquette) : la direction `docs/design/DIRECTION.md`, un seul flux au lieu
   des deux moitiés. La tâche P1-T22 du PLAN la met en place lot par lot ; chaque lot met à jour les sections qu'il remplace. **Fait** : les
-  couleurs, arrondis et boutons communs (T22a), l'écran d'une demande (T22b). Un écran pas encore refait garde sa disposition, décrite en section 2.
+  couleurs, arrondis et boutons communs (T22a), l'écran d'une demande (T22b), la navigation et la liste (T22c), les autres pages (T22e), les réponses types (T22d). Un écran pas encore refait garde sa disposition, décrite en section 2.
 - `docs/design/CIBLE.md` (19 déc. 2026) est remplacée ; les renvois « CIBLE » ci-dessous datent les règles des écrans pas encore refaits.
 - Ce qui ne change pas : la section 7 (règles de construction liées à la sécurité), la section 8, WCAG 2.2 AA, l'arabe de droite à gauche,
   et l'interdit de tout ornement autre que géométrique.
@@ -25,16 +25,17 @@ graphisme, les icônes ni les textes d'un autre produit.
 Ordre des priorités : lisible, puis rapide, puis joli. La version mobile vient après ; l'écran doit seulement
 rester utilisable et ne jamais déborder sur un téléphone.
 
-## 2. L'écran : la file, la demande, le panneau (P1-T21b et T22b)
+## 2. L'écran : la navigation, la liste, la demande, le panneau (P1-T22b et T22c)
 
 | Zone | Contenu | Largeur |
 |---|---|---|
-| Volet de la file | Compte de ma file en grand (« 5 dans ma file »), prioritaires et réponses prêtes s'il y en a ; onglets « À moi », « Libres », « Toutes » avec leur compte, les autres vues derrière « + » ; la file ; au pied, les pages, la recherche (Ctrl K), l'agent et l'aide | 296 px (`--volet`), replié 60 px (`--volet-plie`) |
+| Navigation (`.rail`) | « À moi », « Libres », « Mentions », « Toutes » ; les pages (réponses types, équipe) ; au pied, réglages, commandes, aide et profil | 88 px (`--rail`) |
+| Liste (`.liste`) | Titre de la vue, recherche (`/`), « Trier et filtrer », onglets, demandes en retard s'il y en a, les demandes | 316 px (`--liste`), repliable |
 | Demande (`.flux`) | En-tête, conversation (`#fil`), champ (`.saisie`), l'un sous l'autre | le reste, texte de 740 px au plus (`--texte`) |
 | Panneau (`#fiche`) | Contact et ses demandes, puis classement (numéro, priorité, langue, étiquettes) | 304 px (`--panneau`), repliable |
 
-- Le volet est sur fond de nuit (`--nuit`), la demande sur `--papier` ; un trait fin sépare le panneau.
-- En-tête (P1-T22b) : l'objet en titre, sur toute la largeur. Dessous, le contact, « adresse inconnue » sur fond rouge clair s'il y a
+- La navigation est sur fond de nuit (`--nuit`), la liste sur ivoire (`--lettre`), la demande sur `--papier` ; un trait fin sépare le panneau.
+- En-tête (P1-T22b) : l'objet en titre, sur toute la largeur. Dessous, le contact, « adresse non confirmée » sur fond rouge clair s'il y a
   lieu, l'état (« Ouverte · urgente · à moi »), puis tous les gestes, nommés : « Me l'assigner » (demande libre seulement),
   « Passer à », « Mettre en pause », « … » (Autres actions), « Résoudre » à trait. Aucun geste n'est caché dans le panneau.
 - Menus (`details[data-menu]`) : « Passer à », « Mettre en pause » et « … » s'ouvrent sous leur bouton ; un choix par ligne, qui
@@ -48,7 +49,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
   point rouge et il est annoncé. Le destinataire reste écrit au-dessus de la réponse, en entier (une adresse longue a sa ligne).
   Trop haut pour la fenêtre, le bloc défile et la ligne d'envoi reste en bas. Outils à gauche (joindre, « Réponse
   type », mise en forme, aperçu), « Envoyer » à l'autre bout, seul bouton plein. L'annulation de 10 s est juste au-dessus du champ.
-- Panneau (P1-T22b) : ouvert d'office à partir de 75 rem (1200 px), il garde le dernier choix sur l'appareil (`localStorage`,
+- Panneau (P1-T22b) : ouvert d'office à partir de 85 rem (1360 px), il garde le dernier choix sur l'appareil (`localStorage`,
   clé `waqf.fiche`) ; plus étroit, il part fermé et passe par-dessus la page, Échap le ferme. `p`, `t` et la palette l'ouvrent.
 - Présence (P1-T11c) : juste au-dessus du champ, en 13 px, les collègues sur la même demande ; « Nour écrit une
   réponse… » en lapis et gras, d'abord, puis « Karim consulte » en encre atténuée. Rien quand personne d'autre n'est là.
@@ -81,16 +82,42 @@ rester utilisable et ne jamais déborder sur un téléphone.
   lien ; sous l'aperçu, « Demandes cochées : N », puis deux rangées liste + bouton à trait (« Étiqueter », « Passer à »),
   cachées par `:has()` tant que rien n'est coché ; aucune fenêtre. Le compte rendu (« Demandes étiquetées : 1 · restées
   telles quelles : 2 ») est une ligne `role="status"` sous les segments ; un refus s'écrit sous les gestes.
-- Volet (CIBLE §15, décision 1) : ouvert à partir de 80 rem (1280 px), replié en bande de 60 px de 48 à 80 rem ; replié,
-  il garde le compte de ma file. Bouton en tête du volet ou touche `[` (qui suit le réglage des touches seules). Le dernier
-  choix est gardé sur l'appareil (`localStorage`, clé `waqf.volet`). Sous 48 rem, une barre en haut (compte et bouton)
-  sur une demande, la file en plein écran sur l'inbox ou après le bouton ; le choix n'y est pas gardé.
-- Deux signes seulement dans la file (CIBLE §6) : carré tourné plein = priorité haute ou urgente ; carré en pointillé =
-  réponse prête (aujourd'hui, mon brouillon non vide sur la demande ; demain, aussi la proposition de l'outil). Chacun
-  porte son texte pour les lecteurs d'écran. Les autres exceptions restent écrites en mots (§5). Plus d'initiale du
-  contact dans la file.
-- Le motif (étoile à huit branches) n'apparaît qu'au pied du volet, sous la fin de la file : les lignes ont le fond du
-  volet, le motif n'est jamais sous un texte.
+- Navigation (P1-T22c) : une icône et un mot par entrée, jamais une icône seule. Un nombre seulement pour ce qui attend
+  quelqu'un : À moi (à traiter), Libres, Mentions non lues ; « Toutes » n'en a pas. En bas, « Réglages » (menu, selon les
+  droits), les commandes (Ctrl K), l'aide du clavier et le profil.
+- Autres pages (P1-T22e, `page.html`) : la même navigation, au même endroit, puis une colonne qui défile. En tête, le titre
+  (20 px), une phrase, et l'action principale de l'autre côté ; un seul bouton plein. Une page de second rang (une personne, une
+  invitation, une passkey) porte au-dessus de son titre un lien vers la page qui la contient. L'entrée marquée est celle de la page
+  ou de celle qui la contient ; dans « Réglages », la page ouverte aussi. Une date s'écrit en toutes lettres (« 23 décembre 2026 »). Au
+  téléphone, la navigation est en haut et un tableau trop large défile seul.
+- Une vue a une seule place (P1-T22c) : trois onglets « À traiter », « En attente », « En pause » pour « À moi » et pour
+  « Toutes » ; « En retard » en tête de liste, sur fond rouge clair, seulement s'il y en a ; le reste (bientôt en retard,
+  résolues, spam) en tête du menu « Trier et filtrer », avec les filtres. L'onglet ou la vue ouverte porte
+  `aria-current="page"`, l'entrée de navigation qui la contient `aria-current="true"`.
+- Sans demande ouverte, la liste est toujours visible. À côté d'une demande, elle est ouverte à partir de 62 rem (992 px),
+  repliée de 48 à 62 rem ; repliée, elle laisse la navigation et ses
+  nombres. Bouton en tête de la navigation ou touche `[` (qui suit le réglage des touches seules). Le dernier choix est gardé
+  sur l'appareil (`localStorage`, clé `waqf.volet`). Sous 48 rem, la navigation passe en haut et la liste occupe l'écran ;
+  sur une demande, elle s'ouvre par le bouton et le choix n'est pas gardé.
+- Une ligne : initiales (décor), nom, âge, objet, début du dernier message, puis en mots ce qui sort de l'ordinaire :
+  « Priorité urgente » ou « haute », en retard, expéditeur non vérifié, « Mon brouillon ». Le statut n'y est pas répété : la
+  vue le dit déjà (sauf dans Mentions, qui mélange les statuts).
+- Réponses types (P1-T22d) : la même navigation et la même liste repliable, puis la réponse ouverte à côté.
+  - La liste se replie à côté d'une réponse ouverte ou d'une création ; seule, elle reste.
+  - Liste : « Toutes » et « À revoir », avec leur nombre ; « Nouvelle » pour en créer une. Une ligne dit l'état en mots (« Arabe à revoir »,
+    « 3 langues à jour »), puis officielle, archivée, publique ; « réservée aux agents », le cas courant, ne s'écrit que sur la page.
+  - En-tête : le titre, une phrase (responsable, vérifiée le ; la langue d'origine est le premier onglet) et « … » pour marquer vérifiée, archiver ou restaurer.
+  - Une langue à la fois : un onglet par langue avec son état en mots, « Ajouter une langue » au bout. Une langue à revoir s'ouvre d'abord.
+    L'original à gauche, la traduction à droite, un passage par ligne ; seul ce qui demande un geste est sur fond safran.
+  - Plié par défaut : « Modifier tout le texte », « Faire de cette langue l'original », « Responsable, visibilité et actions à l'envoi ».
+    « Enregistrer » est le seul bouton plein. Un refus rouvre la bonne langue et la bonne partie, avec le texte tapé ; s'il
+    n'a plus de champ (réponse archivée entre-temps), il reste à l'écran à recopier.
+  - Un texte commencé revient quand on change de langue ou de réponse, ou qu'on enregistre le passage d'à côté : il est
+    gardé dans l'onglet jusqu'à son enregistrement ou la déconnexion.
+  - Créer : `/responses/new`, dans la même page ; le réglage de la langue d'origine de l'équipe n'est que là, plié.
+  - Sous 48 rem : la liste ou la réponse, jamais les deux, avec un lien de retour ; l'original passe au-dessus de sa traduction.
+- Aucune demande choisie : une étoile à huit branches et une phrase. L'autre place du motif est le pied de la navigation,
+  jamais sous un texte de la liste.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.
 - Sous 48 rem de large, les zones s'empilent et la page défile d'un bloc. Rien ne déborde à 390 px.
 - La liste reste visible à côté de la conversation ouverte : on passe d'une demande à l'autre sans revenir en arrière.
@@ -110,7 +137,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
   et **IBM Plex Mono** (les touches), une seule voix pour toute la demande (Markazi Text retirée par P1-T22b),
   licence SIL OFL 1.1, servies par l'application elle-même (`/static/*.woff2`, 4 fichiers, environ 94 Kio en tout ; chaque jeu,
   latin, latin étendu ou arabe, n'est téléchargé que s'il sert). Aucune police ne vient d'un autre site : rien ne change dans la CSP.
-  Repli sur les polices du système. Texte courant en 14 px, graisse 400 ; graisses permises : 400, 500, 600 (250 pour le grand compte de la file, jusqu'à T22c)
+  Repli sur les polices du système. Texte courant en 14 px, graisse 400 ; graisses permises : 400, 500, 600
   (`docs/design/CIBLE.md` §4). Les tailles et les graisses des zones existantes (tableau ci-dessus, « gras », 600 et 700
   dans `waqf.css`) restent jusqu'au lot qui refait chaque zone.
 - Pas d'italique décoratif, pas de capitales sauf le petit titre de groupe.
@@ -155,8 +182,8 @@ remplace ces noms dans les écrans qu'il refait. Le tableau ci-dessous reste la 
 
 L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980), à condition que le reste soit calme.
 
-- Dans la liste, une demande normale n'a **aucune marque**. Seuls apparaissent : le signe de priorité haute ou urgente
-  et celui de réponse prête (§2), expéditeur non vérifié, courrier indésirable, statut autre que « ouverte ». Une étiquette (par ex. « sensible »)
+- Dans la liste, une demande normale n'a **aucune marque**. Seuls apparaissent, en mots : priorité haute ou urgente,
+  mon brouillon (§2), en retard, expéditeur non vérifié, courrier indésirable. Une étiquette (par ex. « sensible »)
   se lit dans le panneau de détails et sert de filtre.
 - Le nom est en gras quand une réponse est attendue de notre part (avec un texte caché pour les lecteurs d'écran).
 - Les heures sont relatives (« 3 min », « 4 h ») ; l'heure exacte en UTC est dans l'infobulle.
@@ -216,9 +243,9 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 - Propriétés logiques seulement (`inline-start`, `block-end`…) : la page en arabe se retourne sans règle à part.
   Un texte de contact est toujours dans un `<bdi>` ; une date ou une adresse est en `dir="ltr"`.
 - Pas d'animation décorative. Respect de `prefers-reduced-motion` si un mouvement devient utile un jour.
-- Ornements : géométrie seulement (étoile à huit branches, treillis, arche), jamais de calligraphie ni de texte
+- Ornements : géométrie seulement (étoile à huit branches, treillis), jamais de calligraphie ni de texte
   sacré. Ils sont décoratifs : `aria-hidden`, sans prise sur la souris, dessinés en SVG dans la page (pas d'image
-  externe), discrets en clair comme en sombre. Avatar de l'agent en carreau à huit côtés. Depuis P1-T21c, plus de
+  externe), discrets en clair comme en sombre. Avatars ronds. Depuis P1-T21c, plus de
   double filet ni d'étoile aux séparateurs de jour (le motif n'a que quatre places, CIBLE §5).
 - Conversation : un séparateur par jour (« Aujourd'hui » pour le jour courant) ; au-dessus de chaque message, le
   nom de l'auteur, l'heure seule, le canal (message reçu) ou l'état d'envoi (réponse), sans point médian.
@@ -256,7 +283,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   4 heures, 1 jour, 3 jours, 1 semaine ; `z` met en pause un jour. L'heure de reprise s'écrit dans l'état, en tête.
   Les demandes en pause ont leur vue « En pause » (lune).
 - Chaque fait une fois (P1-T20, revu par P1-T22b) : le statut est dans l'en-tête, le numéro et les étiquettes dans le panneau ; le destinataire
-  est une ligne fine « À adresse » au-dessus du champ ; « adresse inconnue » est un badge à côté du nom du contact,
+  est une ligne fine « À adresse » au-dessus du champ ; « adresse non confirmée » est un badge à côté du nom du contact,
   relié au champ de réponse (`aria-describedby`) pour les lecteurs d'écran ; le texte d'attente du champ dit seulement « Votre réponse… » ; le canal d'un message
   reçu est une icône (nom au survol et pour les lecteurs d'écran).
 - Écran compact (P1-T20g, revu par P1-T21c) : l'en-tête du contact tient sur deux lignes, le nom, le numéro et
@@ -288,8 +315,8 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 - Envoi sans rechargement (P1-T20j) : « Envoyer » vide le champ, la réponse paraît en bas du fil avec « Annuler
   l'envoi » et son décompte, « Réponse mise en file d'envoi » est annoncé et le focus reste dans le champ. « Annuler
   l'envoi » remet le texte annulé dans le champ, avant ce que l'agent avait commencé à écrire ensuite, focus au bout.
-- Volet sur un écran bas (P1-T20i, repris par P1-T21b) : seule la file défile ; le pied (liens d'administration,
-  recherche, agent, aide des raccourcis) reste en bas du volet.
+- Écran bas (P1-T20i, repris par P1-T22c) : seule la file défile ; la navigation se resserre et son pied (réglages,
+  commandes, aide, profil) reste visible.
 - Après un geste (P1-T22f) : « Résoudre » (e), « Mettre en pause » (z), « Spam », « Passer à » et « Remettre dans Libres »
   laissent la demande à l'écran. Un bandeau vert clair prend la place du champ : ce qui est fait avec une coche, un geste pour revenir dessus
   en bouton léger, « Continuer ici » à trait, « Demande suivante » plein (le seul de l'écran, il a le focus : Entrée y mène).
@@ -299,7 +326,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   s'annule, « Demande suivante » est aussi à côté de « Annuler l'envoi ».
 - Résoudre sans avoir répondu (P1-T22f) : une phrase sous les gestes et « Résoudre sans répondre », qui a le focus ; pas de
   fenêtre.
-- Menu du profil (P1-T20d) : le nom de l'agent, au pied du volet, ouvre vers le haut « Langue de
+- Menu du profil (P1-T20d) : les initiales de l'agent, au pied de la navigation, ouvrent un menu avec son nom, « Langue de
   l'interface » (Français, العربية, English, chacun écrit dans sa langue, le choix courant en gras) et « Se déconnecter ».
   Échap ou un clic à côté le ferme.
 - Collision à l'envoi (P1-T11d) : si la demande a changé pendant la saisie, le message d'état dit « La demande a

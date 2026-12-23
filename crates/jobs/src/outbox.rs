@@ -24,7 +24,7 @@ use mail::smtp::{SmtpSender, SmtpSettings};
 use sqlx::PgPool;
 use store::conversation::RepoError;
 use store::mailboxes::{MailboxConfig, MailboxError};
-use store::send::{self, Claimed, MailboxSmtp, SendContext, SentFile};
+use store::send::{self, Claimed, MailboxSmtp, SendContext, SentFile, Unsettled};
 
 /// Port SMTP du TLS dès la connexion ; tout autre port exige STARTTLS.
 const IMPLICIT_TLS_PORT: u16 = 465;
@@ -63,7 +63,8 @@ pub(crate) fn send_capability() -> CanRecordSend {
 /// Un passage d'envoi : les baux échus d'abord, une fois, puis une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` ou jusqu'à ce qu'il n'y ait plus
 /// rien à envoyer. Rend le nombre de lignes prises en main, quelle qu'en soit l'issue, et l'erreur qui a interrompu
 /// le passage s'il y en a une (le compte de ce qui était déjà fait n'est pas perdu). `stop`, lu avant chaque ligne :
-/// l'arrêt demandé laisse finir l'envoi en cours et n'en commence pas d'autre.
+/// l'arrêt demandé laisse finir l'envoi en cours et n'en commence pas d'autre. Une boîte injoignable est écartée jusqu'à
+/// la fin du passage : elle ne fait attendre les autres qu'une fois.
 pub async fn run_batch<B, S, F, C>(
     pool: &PgPool,
     signer: &dyn ReplySigner,
@@ -82,12 +83,12 @@ where
     if let Err(error) = finish_lost(pool, clock.now()).await {
         return (0, Err(error.into()));
     }
-    let mut handled = 0;
+    let (mut handled, mut aside) = (0, Vec::new());
     for _ in 0..limits::OUTBOX_BATCH_MAX {
         if stop() {
             break;
         }
-        match run_once(pool, signer, prefix, blobs, &open, clock.now()).await {
+        match attempt(pool, signer, prefix, blobs, &open, clock, &mut aside).await {
             Ok(Outcome::Idle) => break,
             Ok(_) => handled += 1,
             Err(error) => return (handled, Err(error)),
@@ -121,16 +122,46 @@ where
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
 {
-    let cap = CanRecordSend::for_send_worker();
+    attempt(pool, signer, prefix, blobs, open, &At(now), &mut Vec::new()).await
+}
+
+/// Heure fixe d'une tentative isolée (`run_once`).
+struct At(Timestamp);
+
+impl Clock for At {
+    fn now(&self) -> Timestamp {
+        self.0
+    }
+}
+
+/// `aside` : adresses des boîtes écartées de ce passage ; celle que cette tentative trouve injoignable s'y ajoute.
+/// L'heure est relue après l'envoi, qui peut durer des minutes : l'issue et la reprise partent de sa fin.
+async fn attempt<B, S, F, C>(
+    pool: &PgPool,
+    signer: &dyn ReplySigner,
+    prefix: &ConversationPrefix,
+    blobs: Option<&B>,
+    open: F,
+    clock: &C,
+    aside: &mut Vec<String>,
+) -> Result<Outcome, OutboxError>
+where
+    B: BlobStore + Clone + Send + 'static,
+    S: OutboundMail,
+    F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
+    C: Clock,
+{
+    let (now, cap) = (clock.now(), CanRecordSend::for_send_worker());
     if let Err(error) = send::hold(pool, &cap, now).await {
         tracing::warn!(%error, "retenue de la marche parallèle remise au passage suivant");
     }
-    let Some(claimed) = send::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
+    let Some(claimed) = send::claim_except(pool, &cap, now, aside).await? else { return Ok(Outcome::Idle) };
     let context = {
         let mut conn = pool.acquire().await?;
         send::context(&mut conn, &claimed).await?
     };
-    let Some(context) = context else { return end(pool, &claimed, "unknown_result", now).await };
+    let Some(mut context) = context else { return end(pool, &claimed, "unknown_result", now).await };
+    cite_as_sent(blobs, &mut context).await;
     let files = match read_files(blobs, &context.files).await {
         Ok(files) => files,
         Err(FileError::Missing) => return end(pool, &claimed, "attachment_missing", now).await,
@@ -162,6 +193,7 @@ where
     {
         Ok(sender) => match sender.send(&mail).await {
             Ok(()) => {
+                let now = clock.now();
                 // L'email est parti : une base gênée un instant ne doit pas laisser cet envoi « au résultat inconnu ».
                 let mut attempt = 1;
                 let mut cap = cap;
@@ -191,6 +223,12 @@ where
         },
         Err(failure) => failure,
     };
+    let now = clock.now();
+    // Une réponse du serveur sur ce message n'accuse pas la boîte ; une boîte inutilisable ou une coupure en plein envoi si :
+    // la réponse suivante attendrait autant.
+    if failure.mailbox_down() || failure == SendFailure::Unknown {
+        aside.push(context.mailbox.address.clone());
+    }
     let due = Timestamp::from_unix_micros(claimed.due_us).map_err(|_| RepoError::Corrupt)?;
     let retry = failure.reply_retry_after(claimed.attempts, now.duration_since(due).unwrap_or_default());
     if matches!(failure, SendFailure::Auth { .. }) {
@@ -199,6 +237,13 @@ where
     }
     tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une réponse échoué");
     record_failure(pool, &claimed, &failure.error_code(), retry, now).await?;
+    if matches!(failure, SendFailure::Auth { .. }) {
+        // Les réponses qui attendaient leur tour n'attendent pas plus longtemps que celle qui essaie pour elles.
+        let cap = CanRecordSend::for_send_worker();
+        for overdue in send::claim_overdue(pool, &cap, &context.mailbox.address, now).await? {
+            record_failure(pool, &overdue, &failure.error_code(), None, now).await?;
+        }
+    }
     Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
 }
 
@@ -251,6 +296,26 @@ async fn read_files<B: BlobStore + Clone + Send + 'static>(
         read.push((FileName::clean(Some(&file.name), kind), kind, content));
     }
     Ok(read)
+}
+
+/// Remplace les identifiants du fil par ceux que le client a écrits, relus dans le brut de son email (audit du 22 déc. 2026,
+/// E9) : la base n'en garde que la forme normalisée, qu'un logiciel de courrier strict ne reconnaît pas. Brut absent,
+/// illisible, ou portant d'autres identifiants : la forme normalisée reste, l'envoi n'attend pas.
+async fn cite_as_sent<B: BlobStore + Clone + Send + 'static>(blobs: Option<&B>, context: &mut SendContext) {
+    let (Some(blobs), Some(sha), Some(known)) = (blobs.cloned(), context.in_reply_to_raw, &context.in_reply_to) else {
+        return;
+    };
+    let read = move || blobs.get(sha).ok().flatten().and_then(|raw| mail::parse::thread_ids_as_sent(&raw));
+    let Some((id, references)) = tokio::task::spawn_blocking(read).await.ok().flatten() else { return };
+    let id = format!("<{id}>");
+    let references: Vec<String> = references.iter().map(|r| format!("<{r}>")).collect();
+    let same = id.eq_ignore_ascii_case(known)
+        && references.len() == context.references.len()
+        && references.iter().zip(&context.references).all(|(sent, known)| sent.eq_ignore_ascii_case(known));
+    if same {
+        context.in_reply_to = Some(id);
+        context.references = references;
+    }
 }
 
 /// Fin définitive sans envoi.
@@ -351,7 +416,8 @@ pub struct Settled {
     pub found: u32,
     /// Contrôle fait, copie absente : compté, le message reste en échec.
     pub absent: u32,
-    /// Contrôle impossible (dossier inconnu, serveur injoignable, boîte ou identifiant illisible) : rien n'a changé.
+    /// Contrôle impossible (dossier inconnu, serveur injoignable, boîte ou identifiant illisible) ou que la base n'a pas
+    /// pu noter : rien n'a changé.
     pub deferred: u32,
 }
 
@@ -367,13 +433,37 @@ impl Settled {
     }
 }
 
+/// Note l'issue d'un contrôle mené au bout. `false` : le message n'était plus à régler.
+async fn record_check(pool: &PgPool, item: &Unsettled, present: bool, now: Timestamp) -> Result<bool, RepoError> {
+    if present {
+        return send::settle_sent(pool, CanRecordSend::for_send_worker(), item, now).await;
+    }
+    send::record_absent(pool, item).await?;
+    Ok(true)
+}
+
 /// Règle les résultats d'envoi inconnus d'après « Envoyés » (T9c4b, EMAIL §4.4), au plus `SETTLE_BATCH_MAX` par passage.
 /// La tâche ne conclut « envoyé » que sur un « trouvé » : une erreur (dossier inconnu, réseau) laisse tout inchangé et le
 /// contrôle est refait au passage suivant ; une copie absente après les trois contrôles laisse le message en échec, et
-/// AUCUN renvoi n'est déclenché : c'est un humain qui décide. Une boîte en erreur n'est plus sollicitée pendant ce passage.
+/// AUCUN renvoi n'est déclenché : c'est un humain qui décide. Une boîte en erreur n'est plus sollicitée pendant ce passage ;
+/// seule une panne de la base l'arrête.
 /// `connect` ouvre la source IMAP d'une boîte (elle lit son secret) ; l'identifiant cherché est celui que l'application
 /// a écrit (`<message>@domaine-de-réponse`), reparsé avant d'entrer dans la commande IMAP.
+/// Puis les actions de macro des réponses parties, pas encore exécutées, sont reprises (`macro_actions::catch_up`) :
+/// celles que ce passage vient de confirmer, et celles d'un travailleur arrêté juste après « envoyée ».
 pub async fn settle_unknown<L, F>(pool: &PgPool, connect: F, now: Timestamp) -> Result<Settled, OutboxError>
+where
+    L: SentLookup + Send,
+    F: Fn(&MailboxConfig) -> Result<L, SourceError> + Sync,
+{
+    let settled = settle_due(pool, connect, now).await;
+    if let Err(error) = crate::macro_actions::catch_up(pool, now).await {
+        tracing::warn!(%error, "actions de macro non reprises, nouvel essai au passage suivant");
+    }
+    settled
+}
+
+async fn settle_due<L, F>(pool: &PgPool, connect: F, now: Timestamp) -> Result<Settled, OutboxError>
 where
     L: SentLookup + Send,
     F: Fn(&MailboxConfig) -> Result<L, SourceError> + Sync,
@@ -403,15 +493,17 @@ where
             continue;
         };
         match source.has_message_id(&id).await {
-            Ok(true) => {
-                if send::settle_sent(pool, CanRecordSend::for_send_worker(), &item, now).await? {
-                    report.found += 1;
+            Ok(present) => match record_check(pool, &item, present, now).await {
+                Ok(true) if present => report.found += 1,
+                Ok(true) => report.absent += 1,
+                Ok(false) => {}
+                Err(error) if error.is_outage() => return Err(error.into()),
+                Err(error) => {
+                    // Cette ligne seule attend le passage suivant : elle ne prive pas les autres de leur contrôle.
+                    tracing::warn!(%error, "contrôle d'Envoyés non noté, nouvel essai au passage suivant");
+                    report.deferred += 1;
                 }
-            }
-            Ok(false) => {
-                send::record_absent(pool, &item).await?;
-                report.absent += 1;
-            }
+            },
             Err(error) => {
                 // Sans identifiant ni adresse : seule la cause. Cette boîte n'est plus sollicitée à ce passage.
                 tracing::warn!(%error, "contrôle d'Envoyés impossible");

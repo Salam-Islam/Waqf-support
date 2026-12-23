@@ -387,6 +387,47 @@ async fn ac_p1_t16_ack_waits_only_for_an_open_request() -> R<()> {
     Ok(())
 }
 
+/// Une réponse en cours d'écriture tient la demande : l'accusé ne la double pas, il attend le passage suivant.
+#[tokio::test]
+async fn ac_p1_t16_ack_waits_while_the_request_is_being_written() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = seed(&pool).await?;
+    queued(&pool, &app).await?;
+    let mut writing = app.begin().await?;
+    sqlx::query("SELECT 1 FROM conversations FOR UPDATE").execute(&mut *writing).await?;
+    assert_eq!(ack::claim(&app, &cap(), at(T0)?).await?, None);
+    writing.rollback().await?;
+    assert!(ack::claim(&app, &cap(), at(T0)?).await?.is_some());
+    Ok(())
+}
+
+/// Une réponse retardée par sa boîte retient aussi les accusés de cette boîte ; un échec propre au message, non.
+#[tokio::test]
+async fn ac_p1_t16_ack_waits_for_a_reply_delayed_by_its_mailbox() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = seed(&pool).await?;
+    queued(&pool, &app).await?;
+    request(&pool, 2).await?;
+    sqlx::query(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                    SELECT id, 'public_reply', '0190a8f0-0000-7000-8000-00000000000a', 'Bonjour', 'queued'
+                    FROM conversations ORDER BY number DESC LIMIT 1 RETURNING id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, attempts, next_attempt_at)
+         SELECT 'send_email', 'send_email:' || id, '{}', id, 'omar@example.net', 1,
+                'epoch'::timestamptz + $1::bigint * interval '1 microsecond' FROM m",
+    )
+    .bind(T0 + 1)
+    .execute(&pool)
+    .await?;
+    for down in ["network", "tls", "smtp_transient", "smtp_transient:535", "smtp_transient:421"] {
+        sqlx::query("UPDATE outbox SET send_error = $1 WHERE kind = 'send_email'").bind(down).execute(&pool).await?;
+        assert_eq!(ack::claim(&app, &cap(), at(T0)?).await?, None, "{down}");
+    }
+    sqlx::query("UPDATE outbox SET send_error = 'smtp_transient:451' WHERE kind = 'send_email'").execute(&pool).await?;
+    assert!(ack::claim(&app, &cap(), at(T0)?).await?.is_some());
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p1_t16_ack_outcomes_recorded() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;

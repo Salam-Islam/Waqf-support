@@ -96,6 +96,15 @@ pub fn message_id_of_headers(headers: &[u8]) -> Option<String> {
     MessageParser::new().parse_headers(headers)?.message_id().and_then(normalize_message_id)
 }
 
+/// `Message-ID` et `References` lus dans les seuls en-têtes, tels que l'expéditeur les a écrits : à citer dans une réponse,
+/// un logiciel de courrier peut comparer exactement (audit du 22 déc. 2026, E9). Mêmes bornes et même ordre que `parse`,
+/// dont la forme normalisée ne sert qu'à comparer. `None` sans `Message-ID` lisible.
+pub fn thread_ids_as_sent(raw: &[u8]) -> Option<(String, Vec<String>)> {
+    let message = MessageParser::new().parse_headers(raw)?;
+    let id = message.message_id().and_then(clean_message_id)?;
+    Some((id, ids(message.references(), clean_message_id)))
+}
+
 /// `protected` : domaines des boîtes (décision D2). `authserv_id` absent : authentification inconnue.
 pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String]) -> ParseOutcome {
     let parser = MessageParser::new().max_depth(limits::MAX_MIME_DEPTH).max_parts(limits::MAX_MIME_PARTS);
@@ -161,8 +170,9 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
         .collect();
     // Listes de la RFC 8621 : chacune se rabat sur l'autre forme ; on ne garde que la vraie forme de chaque partie.
     let is_html = |p: &mail_parser::MessagePart<'_>| p.is_content_type("text", "html");
-    let text = joined(message.text_body().filter(|p| !is_html(p)));
-    let html = joined(message.html_body().filter(is_html));
+    let text = joined(message.text_body().filter(|p| !is_html(p)), limits::PARSED_MAX_BODY_CHARS);
+    // Un caractère de plus que la borne du nettoyage : un HTML trop grand y est refusé, jamais affiché coupé.
+    let html = joined(message.html_body().filter(is_html), limits::EMAIL_HTML_MAX_KIB * 1024 + 1);
     let subject = bounded(message.subject().unwrap_or_default(), limits::PARSED_MAX_SUBJECT_CHARS);
     // Langue (P1-T13c) : lue dans le texte, sinon dans le texte tiré du HTML ; `Content-Language` en dernier, s'il
     // n'est écrit qu'une fois.
@@ -185,8 +195,8 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
     ParseOutcome::Parsed(Box::new(ParsedEmail {
         message_id,
         key,
-        in_reply_to: ids(message.in_reply_to()),
-        references: ids(message.references()),
+        in_reply_to: ids(message.in_reply_to(), normalize_message_id),
+        references: ids(message.references(), normalize_message_id),
         from,
         recipients,
         subject,
@@ -206,7 +216,8 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
 /// Le texte de toutes ces parties, dans l'ordre du message, séparées par une ligne vide : un téléphone coupe le texte
 /// autour de chaque photo. N'ajoutent rien : une partie sans texte (une photo « en ligne ») ou vide, et une partie
 /// identique à la précédente dans un `multipart/alternative` (deux versions du même texte). `None` si aucune partie n'a de texte.
-fn joined<'m>(parts: impl Iterator<Item = mail_parser::MessagePart<'m>>) -> Option<String> {
+/// Au plus `max` caractères.
+fn joined<'m>(parts: impl Iterator<Item = mail_parser::MessagePart<'m>>, max: usize) -> Option<String> {
     let mut whole: Option<String> = None;
     let mut last = String::new();
     for part in parts.take(limits::MAX_MIME_PARTS) {
@@ -224,7 +235,7 @@ fn joined<'m>(parts: impl Iterator<Item = mail_parser::MessagePart<'m>>) -> Opti
             _ => whole = Some(text.into_owned()),
         }
     }
-    whole.map(|text| bounded(&text, limits::PARSED_MAX_BODY_CHARS))
+    whole.map(|text| bounded(&text, max))
 }
 
 /// `multipart/report` de la partie principale (RFC 6522) : DSN (RFC 3464) ou accusé de lecture (RFC 8098).
@@ -246,9 +257,11 @@ fn dsn_report(message: &Message<'_>) -> Option<DsnReport> {
     }
     let mut report = DsnReport::default();
     for part in message.root_part().children() {
-        let body = part.raw_body();
-        let body = String::from_utf8_lossy(body.get(..limits::DSN_MAX_BYTES).unwrap_or(body));
-        if part.is_content_type("message", "delivery-status") {
+        let body = part.decoded();
+        let body = String::from_utf8_lossy(body.get(..limits::DSN_MAX_BYTES).unwrap_or(&body));
+        // Les formes `global` : adresses internationales (RFC 6533).
+        let is = |main, sub| part.is_content_type(main, sub);
+        if is("message", "delivery-status") || is("message", "global-delivery-status") {
             // Groupes séparés par une ligne vide : `Final-Recipient: rfc822; adresse` et `Action: failed | delayed`.
             for group in body.replace("\r\n", "\n").split("\n\n") {
                 let field = |name: &str| {
@@ -273,10 +286,9 @@ fn dsn_report(message: &Message<'_>) -> Option<DsnReport> {
         } else if report.original_message_id.is_none() {
             report.original_message_id = match part.nested() {
                 Some(nested) => nested.message_id().and_then(normalize_message_id),
-                None if part.is_content_type("text", "rfc822-headers") => body.lines().find_map(|l| {
-                    let (key, value) = l.split_once(':')?;
-                    key.trim().eq_ignore_ascii_case("message-id").then(|| normalize_message_id(value)).flatten()
-                }),
+                None if is("text", "rfc822-headers") || is("message", "global-headers") => {
+                    message_id_of_headers(body.as_bytes())
+                }
                 None => None,
             };
         }
@@ -284,21 +296,24 @@ fn dsn_report(message: &Message<'_>) -> Option<DsnReport> {
     Some(report)
 }
 
-/// Message-ID sans `<>` ni espaces ; partie droite en minuscules, partie gauche telle quelle (RFC 5322).
-fn normalize_message_id(id: &str) -> Option<String> {
+/// Message-ID sans `<>` ni espaces, casse gardée.
+fn clean_message_id(id: &str) -> Option<String> {
     let id: String = id.chars().filter(|c| !c.is_whitespace() && !matches!(c, '<' | '>' | '\0')).collect();
-    if id.is_empty() || id.len() > limits::PARSED_MAX_MESSAGE_ID_BYTES {
-        return None;
-    }
+    (!id.is_empty() && id.len() <= limits::PARSED_MAX_MESSAGE_ID_BYTES).then_some(id)
+}
+
+/// `clean_message_id`, partie droite en minuscules, partie gauche telle quelle (RFC 5322) : pour comparer.
+fn normalize_message_id(id: &str) -> Option<String> {
+    let id = clean_message_id(id)?;
     Some(match id.rsplit_once('@') {
         Some((left, right)) => format!("{left}@{}", right.to_ascii_lowercase()),
         None => id,
     })
 }
 
-fn ids(list: Option<TextList<'_>>) -> Vec<String> {
+fn ids(list: Option<TextList<'_>>, read: fn(&str) -> Option<String>) -> Vec<String> {
     let Some(list) = list else { return Vec::new() };
-    list.iter().filter_map(normalize_message_id).take(limits::PARSED_MAX_REFERENCES).collect()
+    list.iter().filter_map(read).take(limits::PARSED_MAX_REFERENCES).collect()
 }
 
 fn addresses(list: Option<AddressList<'_>>) -> Vec<String> {

@@ -1,7 +1,7 @@
 # ARCHITECTURE
 
 > **Comment lire ce document.** Il décrit la cible (le plan) et l'état réel du code, avec deux marques.
-> - **Existe** : présent dans le code au 9 déc. 2026 (vérifié dans `crates/`).
+> - **Existe** : présent dans le code (vérifié dans `crates/` ; dernière relecture des constats de l'audit : 23 déc. 2026).
 > - **Prévu** : pas encore dans le code. Quand elle existe, la tâche de `docs/PLAN.md` est indiquée, par ex. « Prévu (P2-T5) ».
 >
 > Dans les tableaux, la colonne « État » porte la marque ; dans les listes, elle ouvre la ligne. Un titre ou un paragraphe sans marque décrit une règle
@@ -57,28 +57,29 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
   `jobs` (envoi par l'outbox, réception, traitement, purge des pièces jointes), PostgreSQL, la boîte mail IMAP/SMTP, les agents par passkey.
   Existe aussi, absent du schéma : la crate `render` (processus isolé qui reconstruit une image reçue, P1-T7b).
 - **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`, `store/src/send.rs` pour un envoi en échec ou au résultat inconnu) ; la tâche `temps_reel` l'écoute (`store::realtime::relay`) et le diffuse aux flux SSE `GET /events` (P1-T8c, identifiant seul) ; la file (volet) se relit à chaque changement, et la demande ouverte quand le flux la nomme (`data-conversation` de la page, P1-T8c2) ; la pastille d'une réponse en file se relit seule, 2 minutes au plus (P1-T20h).
-- **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2 ; lecteur du format 2, le graphe, `read_graph`). **Prévu** — `KB` (P4-T1) et le centre d'aide public (P4-T2).
-- **Prévu** — `AI` (crate `ai`, vide ; P6-T1 et suivantes) et l'API du LLM (P6-T1).
+- **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2 ; lecteur du format 2, le graphe, `read_graph`). **Existe** aussi : le cœur pur d'un article (`domain::article`, P4-T1a). **Prévu** — le reste de `KB` (P4-T1b à P4-T1g) et le centre d'aide public (P4-T2).
+- **Existe, pas branché** — la crate `ai` (P6-T1) : port `ai::llm::LlmClient`, adaptateur compatible OpenAI (`ai::openai`), budget journalier (`ai::budget`), masquage (`ai::redact`) et modèle à réponses enregistrées (`ai::scripted`). Aucune autre crate n'en dépend : le service n'appelle aucun modèle. **Prévu** — contexte, vérifications, évaluation (P6-T2 et suivantes).
 - **Prévu** — le widget et son API publique (P3-T1 à P3-T4).
 - **Prévu** — `clamd` (analyse antivirus ; P1-T7, partie restante) : aucun code ne l'appelle.
 - **Prévu** — le stockage objet S3 (les bruts sont sur disque local, `FsBlobStore` ; S3 en P2) et l'export d'audit en Object Lock (P2-T14).
 - **Prévu** — `/metrics` et `/readyz` complet (IMAP, espace disque) : seuls `/healthz` et `/readyz` (base) existent.
 - Les tâches de fond ne forment pas un module `jobs` autonome : `crates/app/src/main.rs` les lance (réception, traitement, envoi, vérification des envois inconnus, réveil des demandes reportées, email canari, rapprochement des boîtes, empreinte d'audit), chacune sous la surveillance de `jobs::supervise` :
   morte (panique ou erreur), elle est journalisée en erreur puis relancée après 30 s (P1-T18a). Chaque boucle bat quand elle se met en attente (`jobs::heartbeat`) ; la sonde interne `/tasksz` nomme celles qui se taisent depuis plus d'une heure de trop, bloquées ou mortes à chaque relance avant d'avoir fait un tour (P1-T18b ; limites dans OPERATIONS §4). La même sonde nomme `canari_perdu` quand l'email canari d'une boîte n'est pas revenu et `canari_en_panne` quand le canari ne peut plus travailler (P2-T17 : `jobs::canary`), `rapprochement_ecart` et `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne` pour le rapprochement quotidien de chaque boîte avec le registre des emails reçus (P2-T10b : `jobs::reconcile`, EMAIL §4.7), puis `audit_ecart` et `empreinte_en_panne` pour l'empreinte quotidienne de l'audit (P2-T18 : `jobs::audit_anchor`). Ces verdicts sont en mémoire (`jobs::health`) : la sonde ne touche pas la base. **Prévu** (P2-T7) — l'alerte externe qui lit cette sonde.
-  **Prévu** — SLA, rétention et sauvegarde d'audit en tâches planifiées (P2-T4, P2-T8b, P2-T14).
+  Autres tâches lancées là : `temps_reel`, purge des pièces jointes, des brouillons et des traces d'accès, effacements à rejouer (`jobs::erasure`, P2-T8b1). Les échéances SLA (P2-T4c1) n'ont pas de tâche : elles se calculent à la lecture (fonction SQL `conversation_sla`).
+  **Prévu** — rétention générale (P2-T8b4) et export de l'audit en Object Lock (P2-T14).
 
 ## 2. Principes appliqués (et où)
 
 | Principe | Source | Application concrète |
 |---|---|---|
-| Masquage d'information, modules profonds | Parnas (1972), Ousterhout, *A Philosophy of Software Design* | `mail::ingest(raw) -> IngestOutcome` cache MIME, encodages, threading et filtres derrière une seule fonction |
+| Masquage d'information, modules profonds | Parnas (1972), Ousterhout, *A Philosophy of Software Design* | `mail::parse::parse(raw, …) -> ParseOutcome` cache MIME, encodages et authentification derrière une seule fonction ; le rattachement (`domain::threading`) et le classement (`domain::classify`) sont des décisions pures à part |
 | Functional core / imperative shell | Gary Bernhardt, *Boundaries* | `domain` est pur ; `app` orchestre I/O → `decide` → persistance |
 | États illégaux non représentables | Yaron Minsky ; Scott Wlaschin, *Domain Modeling Made Functional* | `enum ConversationStatus` avec données ; `PublicReply` et `InternalNote` sont des types distincts |
 | Parse, don't validate | Alexis King | `EmailAddress::parse`, `ConversationNumber::parse`, `LlmAnswer::parse` |
 | Autorisation par capacités | Modèle objet-capacité (Mark Miller) | `CanReply` n'est constructible que par `authz` (§4) |
 | Outbox transactionnelle, idempotence | Kleppmann, *Designing Data-Intensive Applications* | §7 |
 | Limites partout, assertions | TigerStyle (TigerBeetle) | `domain::limits`, `debug_assert!` d'invariants en debug ; en production, une violation renvoie une erreur et journalise une alerte, sans jamais paniquer |
-| Simulation déterministe | FoundationDB, TigerBeetle | Crate `sim` (VERIFICATION.md §4). **Prévu** (P2-T1) : la crate existe mais ne contient qu'un commentaire |
+| Simulation déterministe | FoundationDB, TigerBeetle | Crate `sim` (VERIFICATION.md §4). **Existe** (P2-T1a, P2-T1b) : `sim::world` et `sim::memory` |
 | Ports et adaptateurs | Alistair Cockburn | §3 (appliqué en partie seulement : voir le tableau des ports) |
 
 ## 3. Crates et sens des dépendances
@@ -90,22 +91,22 @@ En service (Cargo.toml) :
 app ──► (web, jobs, mail, store, domain)
           web ──► (authn, mail, store, domain)
           authn ──► (domain, store)   seule à créer un `Principal`, depuis une session utilisable (P0-T8b)
-          jobs ──► (domain, store, mail)
+          jobs ──► (authn, domain, store, mail)
           mail ──► domain          store ──► (domain, kb)    render ──► domain          testkit ──► domain
           kb ──► domain   (format d'échange du bot, P5-T2)
-Cible, pas encore dans le code (`sim` vide ; `kb` et `ai` partiels) :
+          ai ──► domain   (rien n'en dépend encore)      sim ──► (domain, store ; testkit en test)   [jamais dans le binaire]
+Cible, pas encore dans le code :
           web ──► (kb, ai)         jobs ──► ai
-          ai ──► (domain, kb)
-          sim ──► (domain, mail, kb, ai, testkit)   [dev uniquement]
-domain ──► (rien d'externe sauf std, thiserror, serde, uuid, time)
+          ai ──► kb                sim ──► (mail, kb, ai)
+domain ──► (rien d'externe sauf std, thiserror, unicode-normalization, uuid)
 ```
 
-- `domain` ne dépend **d'aucune** crate d'I/O (pas de tokio, sqlx, reqwest). Une règle `cargo-deny`/`xtask` le vérifie en CI.
-- **Existe** — Crates : `domain`, `mail`, `store`, `authn`, `jobs`, `web`, `app`, `testkit`, `render`, `sim` (simulation déterministe, P2-T1). **Prévu** — base de connaissances de `kb` (P4-T1 ; le fichier d'échange du bot y est), `ai` (P6-T1).
-- **Existe** — `store` appelle `domain::decide` lui-même (`store/src/ingest.rs`, `store/src/send.rs`) ; `web` passe par `store::conversation::PgRepo`.
+- `domain` ne dépend **d'aucune** crate d'I/O (pas de tokio, sqlx, reqwest). Le test `ac_p0_t1_domain_has_no_io_deps` le vérifie (`just check`).
+- **Existe** — Crates : `domain`, `mail`, `store`, `authn`, `jobs`, `web`, `app`, `testkit`, `render`, `sim` (simulation déterministe, P2-T1), `kb` (fichier d'échange du bot), `ai` (pas branchée). **Prévu** — base de connaissances de `kb` (P4-T1).
+- **Existe** — `store` appelle `domain::decide` lui-même quand la décision se prend sous le verrou de la demande (`store/src/ingest.rs`, `send.rs`, `note.rs`, `bounce.rs`) ; `web` et `jobs` décident puis enregistrent par `store::conversation::PgRepo` (ou `store::reply` pour une réponse).
   Le schéma des dépendances ci-dessus reste la cible ; en particulier `web` ne dépend pas encore de `kb`, `ai` ni `jobs`.
-- Ports (traits) définis dans `domain::ports` et implémentés ailleurs. **Seuls `Clock`, `Rng`, `SecretRng`, `InboundMailSource`, `BlobStore` et deux ports d'envoi
-  (`OutboundMail`, `SentLookup`, absents de la cible ci-dessous) existent comme traits.** `MailSender`, `VirusScanner`, `LlmClient`, `Retriever` et `Repo`
+- Ports (traits) définis dans `domain::ports` et implémentés ailleurs. **Seuls `Clock`, `Rng`, `SecretRng`, `InboundMailSource`, `BlobStore`, et quatre ports absents de la cible
+  ci-dessous (`OutboundMail`, `SentLookup`, `MailboxListing`, `TaskHealth`), y existent comme traits.** `LlmClient` existe, mais dans `ai::llm`. `MailSender`, `VirusScanner`, `Retriever` et `Repo`
   n'existent pas : le code utilise directement `store::conversation::PgRepo` et `mail::smtp::SmtpSender` via `OutboundMail`. Exception : le trait `sim::repo::Repo`, connu de la seule crate `sim` (P2-T1a), implémenté par `PgRepo` et `MemoryRepo`.
 
 | Port | Rôle | Adaptateurs prod | Adaptateurs test | État |
@@ -117,7 +118,7 @@ domain ──► (rien d'externe sauf std, thiserror, serde, uuid, time)
 | `MailSender` | Envoyer | `SmtpSender` | `MemorySender` (avec pannes injectables), Mailpit | **Existe** sous le nom `OutboundMail` (`mail::smtp::SmtpSender`) ; `MemorySender` : **Prévu** ; le trait `MailSender` n'existe pas |
 | `BlobStore` | Brut des emails, rangé par son SHA-256 (`put` calcule la clé, `get` la revérifie, 25 Mio au plus) ; bloquant | `FsBlobStore` (`store::blobs`, disque local) ; S3 en P2, même port | `FsBlobStore` sur un dossier jetable | **Existe** (disque local) ; S3 **Prévu** (P2) |
 | `VirusScanner` | Analyse | `ClamdScanner` | `FakeScanner` | **Prévu** (P1-T7) : ni trait ni adaptateur |
-| `LlmClient` | Appels LLM | `AnthropicClient`, `BedrockClient`, `MistralClient` | `ScriptedLlm` (réponses enregistrées) | **Prévu** (P6-T1) |
+| `LlmClient` | Appels LLM | `OpenAiCompatible` (un seul adaptateur, ADR 0018) | `ScriptedLlm` (réponses enregistrées) | **Existe** dans la crate `ai` (`ai::llm::LlmClient`, `ai::openai`, `ai::scripted`), pas encore branché au service (P6-T1) |
 | `Retriever` | Sélection des sources | `ScopedFtsRetriever` (v1), `HybridRetriever` (v2) | idem sur données de test | **Prévu** (P6-T2) |
 | `Repo` | Persistance | `PgRepo` | `PgRepo` sur base de test (on teste le vrai SQL) ; **exception** : `MemoryRepo` pour la seule simulation (voir ci-dessous) | Pas de trait hors de `sim`. **Existe** : `store::conversation::PgRepo` (struct concrète, testée sur un vrai PostgreSQL) ; `sim::memory::MemoryRepo` et le trait `sim::repo::Repo` (P2-T1a) |
 
@@ -129,10 +130,10 @@ Partout ailleurs (tests d'intégration, `app`), seul `PgRepo` est utilisé.
 
 ## 4. Autorisation par capacités typées
 
-**Existe** — `domain::authz` (capacités `CanReply`, `CanIngest`, `CanRecordSend`, `CanManageTags`, `CanReception`, `CanEditSharedResponses`, `CanEditBot`, `CanPublishBot`, `CanResumeBot`, `CanManageTeam`, `CanErasePerson` (D3, ou rejeu de la liste des effacements par `jobs::erasure`), `Principal`…). Précisions sur l'état réel :
+**Existe** — `domain::authz` (capacités `CanReply`, `CanNote`, `CanAssign`, `CanOpenAttachment`, `CanIngest`, `CanRecordSend`, `CanManageTags`, `CanReception`, `CanEditSharedResponses`, `CanEditBot`, `CanPublishBot`, `CanResumeBot`, `CanEditHelpCenter` (D13) et `CanPublishHelpCenter` (D14 ; aucun écran encore, P4-T1f), `CanManageTeam`, `CanErasePerson` (D3, ou rejeu de la liste des effacements par `jobs::erasure`), `CanExportPerson` (D3, commande du serveur `app contact-export` seulement), `Principal`…). Précisions sur l'état réel :
 `authn` crée le `Principal` depuis une session, avec le rôle et les droits en plus actifs lus par la même requête (P5-T14c1) ; chaque
 capacité demande un droit de SPEC §0 (`domain::rights`) ; tout rôle lit toutes les conversations (pas de portée de lecture : décision du 9 déc. 2026, SPEC §9) ;
-`Command::AddNote` existe dans `domain` mais **aucune route web** ne l'appelle (P1-T10). Le code ci-dessous est un schéma de la cible, pas une copie du code.
+`Command::AddNote` est décidée par `store::note::add`, appelée par la route `/c/{number}/note` (P1-T10a). Le code ci-dessous est un schéma de la cible, pas une copie du code.
 
 ```rust
 // domain::authz — les constructeurs sont privés au module.
@@ -204,10 +205,11 @@ pub enum ConversationStatus {
   `delivery = 'sent'` (envoi réussi, ou copie trouvée dans « Envoyés » après un résultat inconnu) et ne rejoue rien si le message est déjà `sent`.
   Conversation devenue spam ou fermée entre-temps : le fait `PublicReplySent` s'écrit (le message est parti) et le statut ne change pas.
   **Exception** (audit du 22 déc. 2026) : si un message du client (`MessageReceived`), ou l'échec d'une autre réponse toujours pas partie, est entré dans la
-  demande depuis la mise en file de cette réponse, le fait s'écrit et **le statut ne change pas** (`SinceQueued::NeedsTeam`) : la demande n'est jamais mise « en attente du client »
+  demande depuis la mise en file de cette réponse, le fait s'écrit et **le statut ne change pas** (`SinceQueued::Superseded`) : la demande n'est jamais mise « en attente du client »
   par-dessus un message que personne n'a lu. C'est l'ordre d'écriture qui compte (`uuidv7()` de la base, sous le verrou de la demande : `store::conversation::since_queued`), pas les dates :
   tout un lot de réception porte l'heure de son début. Limite acceptée : `uuidv7()` lit l'horloge du serveur de base ; si elle recule entre la mise en file et l'arrivée du message,
-  l'ordre peut s'inverser et ce message ne plus retenir la demande. Le « résoudre » ou le « reporter » d'une macro suit la même règle (`PgRepo::commit_after_reply`).
+  l'ordre peut s'inverser et ce message ne plus retenir la demande. **Même règle pour un statut choisi par un agent** (résolue, reportée, rouverte) après la réponse, ou après son renvoi, et que rien n'a changé
+  ensuite : son dernier geste gagne, « Envoyer » puis « Résoudre » laisse la demande résolue. Le « résoudre » de la macro d'une autre réponse compte aussi, étant écrit au nom de son auteur. Un échec d'envoi la rouvre toujours. Le « résoudre » ou le « reporter » d'une macro suit la même règle, et s'arrête aussi devant un message entré sans rouvrir la demande (`PgRepo::commit_after_reply`).
   `PublicReplyQueued` et `PublicReplyCancelled` ne changent pas le statut.
 - `PublicReplyFailed` (audit du 22 déc. 2026) : réponse définitivement refusée, ou au résultat inconnu (coupure, travailleur disparu). Commande `RecordPublicReplyFailed`, même capacité, dans la
   même transaction que `delivery = 'failed'`. Une demande en attente, reportée ou résolue revient à Ouverte ; elle n'est donc plus résolue toute seule. Un échec temporaire, repris plus tard, n'écrit rien.
@@ -267,22 +269,22 @@ BEGIN
 COMMIT
 ```
 
-**Worker outbox (dans `jobs`) :** `SELECT … FOR UPDATE SKIP LOCKED LIMIT 10 WHERE next_attempt_at <= now()`, exécution,
-puis `sent_at` ou `attempts+1` avec backoff exponentiel plafonné (1 min, 5 min, 15 min, 1 h : `limits::OUTBOX_BACKOFF_SECS`), puis `dead` et alerte au bout de
+**Worker outbox (dans `jobs`) :** `SELECT … WHERE next_attempt_at <= <heure du service> … LIMIT 1 FOR UPDATE SKIP LOCKED`, une ligne à la fois et
+`limits::OUTBOX_BATCH_MAX = 20` par passage au plus, exécution, puis `sent_at` ou `attempts+1` avec backoff exponentiel plafonné (1 min, 5 min, 15 min, 1 h : `limits::OUTBOX_BACKOFF_SECS`), puis `dead` et alerte au bout de
 `limits::OUTBOX_MAX_ATTEMPTS = 5` essais (1 essai initial + 4 relances). Cette constante est la seule source : SPEC, contrainte SQL et tests s'y réfèrent.
-Exception : une réponse dont la boîte est inutilisable (identifiants ou chiffrement refusés) garde un essai par heure jusqu'à `limits::OUTBOX_HOLD_MAX` (24 h, EMAIL §4.4).
+Exception : une réponse dont la boîte est inutilisable (identifiants ou chiffrement refusés, serveur en panne) garde un essai par heure jusqu'à `limits::OUTBOX_HOLD_MAX` (24 h, EMAIL §4.4).
 Pour SMTP, la sémantique « au plus une fois » est approchée en générant le `Message-ID` **avant** l'envoi et en ne relançant pas
 une tentative dont le résultat est inconnu sans vérifier d'abord le dossier « Envoyés » via IMAP (EMAIL.md §4.4).
 
 **Marche parallèle (Existe, P2-T10a) :** une boîte en `send_mode = 'parallel'` ne fait partir aucune réponse : à la réservation, le worker
 retient (`held`) au lieu de réserver chaque réponse arrivée à son heure de départ ; la ligne est arrêtée sans envoi et ne repart jamais, même au
 rallumage (la commande `app mailbox-send-mode` retient aussi ce qui attendait, dans la transaction du changement, avec l'audit). Canari, empreinte
-d'audit et annonces à l'équipe continuent de partir (EMAIL.md §4.6). **Prévu** (P2-T10b, P2-T10c) : rapport quotidien de comparaison et tableau d'écarts.
+d'audit et annonces à l'équipe continuent de partir (EMAIL.md §4.6). **Existe** (P2-T10b) : rapprochement quotidien (`jobs::reconcile`). **Prévu** (P2-T10c) : tableau d'écarts.
 
 **Ingestion :** `INSERT … ON CONFLICT (message_id_hash) DO NOTHING` ; le SHA-256 du brut sert de clé secondaire.
 
 **Audit dans la même transaction :** `app_rw` n'a aucun droit sur `audit_log`. Il appelle la fonction `audit_append(...)`, déclarée
-`SECURITY DEFINER` et possédée par `audit_writer`. Elle prend un verrou consultatif transactionnel (`pg_advisory_xact_lock`) pour sérialiser la chaîne de
+`SECURITY DEFINER` et possédée par `audit_writer`. Elle verrouille la ligne unique de `audit.chain_lock` (`FOR UPDATE`, attente bornée) pour sérialiser la chaîne de
 hachage, lit le dernier `hash`, calcule le suivant et insère la ligne. L'audit est ainsi écrit dans la même transaction que l'état, sans donner à l'application
 le droit d'écrire directement dans la table.
 
@@ -299,7 +301,7 @@ combinants, des diacritiques arabes (tashkil) et du tatweel ; latin accentué �
 `ة → ه` ; `ؤ → و` ; `ئ → ي` ; chiffres arabes-indiens et persans → `0-9` (liste exacte : SPEC F-SEARCH-1). Idempotente
 (propriété `prop_arabic_normalize_idempotent`), elle ne fait jamais grandir le texte. La forme normalisée de l'objet, du nom et des
 adresses du contact et du texte des messages est **stockée** (colonnes générées `*_search`). La page « Demandes » cherche les mots
-normalisés comme une suite (`strpos`) dans ces colonnes, avec les filtres
+normalisés comme une suite de caractères (`LIKE`, voir P2-T5b) dans ces colonnes, avec les filtres
 `tag:`, `lang:` et `from:` (`domain::search::Query`) ; bornée par la période et 200 résultats, les plus récentes d'abord.
 
 **Existe** (P2-T5b, migration 0065, ADR 0023) : index GIN `gin_trgm_ops` de `pg_trgm` (extension de confiance, créée
@@ -322,13 +324,13 @@ de similarité de `pg_trgm`) et classement par pertinence, si l'usage le demande
 **Existe, avec une limite** — le limiteur de tentatives (`web::rate_limit`) et les défis WebAuthn et les aperçus d'email en attente (`web::pending`) vivent **en mémoire du processus** :
 une seule instance est supportée, et tout est remis à zéro au redémarrage. **Prévu** — les mettre en base si une seconde instance devient nécessaire (aucune tâche).
 
-Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 déc. 2026) : `/`, `/ping`, `/invitation/{token}` (+ `/options`, `/passkey`), `/login` (+ `/options`, `/finish`, `/recovery`),
+Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 déc. 2026) : `/`, `/ping`, `/events` (P1-T8c), `/parole`, `/invitation/{token}` (+ `/options`, `/passkey`), `/login` (+ `/options`, `/finish`, `/recovery`),
 `/logout`, `/sessions/others`, `/preferences/language`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/search` (P1-T21e1), `/search/bulk` (P1-T21e2), `/c/{number}`,
-`/c/{number}/{history,reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}` (copie d'une pièce jointe, P1-T7c1), `/c/{number}/responses` (+ `/{id}`, P1-T12d2), `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/admin/emails`, `/admin/team` (P5-T14d2a) (+ `/{id}`, `/{id}/role`, `/{id}/access`, P5-T14d2b1, `/{id}/extras`, P5-T14d2b2 ; `/{id}/sessions`, P2-T21b ; `/admin/team/invite`, P5-T14d2b3, `/admin/team/invite/revoke`, P5-T14d2b4), `/responses` (P1-T12c1) (+ `/{id}`, `/{id}/revise`, P1-T12c2 ; `/{id}/manage`, P1-T12c3 ; `/{id}/passage`, P1-T21f4a ; `/{id}/origin` et `?add=`, P1-T21f4b), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
+`/c/{number}/{history,reply,draft,preview,resend,cancel,note,assign,status,priority,language,tag,untag,presence}`, `/c/{number}/files` (+ `/new`, `/{id}/remove`, P1-T7d1), `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}` (copie d'une pièce jointe, P1-T7c1), `/c/{number}/responses` (+ `/{id}`, P1-T12d2), `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/admin/emails`, `/admin/team` (P5-T14d2a) (+ `/{id}`, `/{id}/role`, `/{id}/access`, P5-T14d2b1, `/{id}/extras`, P5-T14d2b2 ; `/{id}/sessions`, P2-T21b ; `/admin/team/invite`, P5-T14d2b3, `/admin/team/invite/revoke`, P5-T14d2b4), `/responses` (P1-T12c1) (+ `/settings`, `/new`, P1-T22d ; `/{id}`, `/{id}/revise`, P1-T12c2 ; `/{id}/manage`, P1-T12c3 ; `/{id}/passage`, P1-T21f4a ; `/{id}/origin`, P1-T21f4b ; `?lang=` et `?view=late`, P1-T22d), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
 
 **Existe** — session (P2-T21) : chaque route prend un extracteur de `web::session` (`Signed`, `Reread`, `Background`) ; les seules routes sans lui sont la liste publique de `crates/web/tests/session_required.rs`, comparée au routeur. Un refus CSRF porte `X-Waqf-Refused: csrf`, que la page traduit par « rechargez ».
 
-- Rendu serveur avec **askama** (templates vérifiés à la compilation, échappement automatique) + **htmx 4** (`hx-*`, héritage explicite) + extension SSE.
+- Rendu serveur avec **askama** (templates vérifiés à la compilation, échappement automatique) + **htmx 4** (`hx-*`, héritage explicite) ; flux SSE lu par `waqf-htmx.js`, sans extension htmx.
 - Un seul fichier CSS écrit à la main (propriétés logiques `margin-inline-start`… pour le RTL), pas de framework CSS.
 - Petits scripts maison seulement si indispensable (raccourcis clavier), servis en `'self'`, compatibles avec la CSP stricte (SECURITY.md §5).
 - i18n : **Fluent** (`.ftl`) pour FR, AR, EN ; la langue de l'agent est choisie dans son profil.
@@ -345,7 +347,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | POST | `/login/options` · `/login/finish` | public (limité par IP) | Connexion par passkey (P0-T8b2b) : défi factice pour une adresse inconnue, nouvelle session et ancienne révoquée | **Existe** |
 | POST | `/logout` | public | Déconnexion (htmx : `HX-Redirect: /`) | **Existe** |
 | POST | `/preferences/language` | public (garde CSRF) | Langue de l'interface (`fr`, `ar`, `en`) dans le cookie `__Host-waqf-lang` ; retour sur la page de l'application | **Existe** (P1-T20d) |
-| GET | `/inbox?view=&filters` | viewer | Liste | **Existe** (`view` ; filtres : **Prévu**, P1-T14) |
+| GET | `/inbox?view=&filters` | viewer | Liste | **Existe** (`view`, filtres et tri, P1-T14 ; filtre par canal : **Prévu**, P3-T3) |
 | GET | `/search?q=&by=&period=` | viewer | Page « Demandes » : recherche normalisée (index `pg_trgm`), filtres `tag:` `lang:` `from:` dans `q` (mal formé ou répété : message), regroupement unique, aperçu (valeur inconnue ou répétée : 400) | **Existe** (P1-T21e1, P2-T5a, P2-T5b) |
 | POST | `/search/bulk` | agent (`can_assign`) | Gestes en lot « Étiqueter » et « Passer à » sur au plus 50 demandes cochées (`WS-n:version`), un commit par demande par `decide`, puis `HX-Redirect` vers la même recherche avec le compte rendu | **Existe** (P1-T21e2) |
 | GET | `/c/{number}` | viewer | Conversation (numéro inconnu : 404) | **Existe** |
@@ -357,7 +359,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | Succès : `HX-Location` (même page relue sans rechargement, fusion de `#main`, P1-T20c), avec `fait`, `vers` et `suite` dans l'adresse après un geste qui clôt ou transmet (bandeau, P1-T22f) ; 409 et confirmation pour résoudre sans réponse (`confirm=1`) | **Existe** : `assign`, `status`, `priority`, `language`, et `tag` / `untag` (pas `/tags`) |
 | POST | `/c/{number}/presence` | viewer | Battement (`kind=viewing`, ou `composing` réservé à qui peut répondre) ; renvoie les collègues présents | **Existe** (P1-T11c) |
 | GET | `/events` | viewer | SSE : `conv` (identifiant d'une demande changée) ou `resync` ; tout rôle (toute l'équipe voit toutes les demandes) ; 8 flux par agent, 200 en tout, 5 min puis réouverture | **Existe** (P1-T8c) |
-| GET/POST | `/responses` | agent (réservée aux agents) ; publique avec D5 ou D10 (`CanEditSharedResponses`, P5-T14c2a) | Bibliothèque de réponses : liste, création, lecture, modification, traduction, archivage, vérification, responsable, portée | **Existe** (P1-T12c1, T12c2, T12c3) |
+| GET/POST | `/responses` (+ `/new`, `/{id}`) | agent (réservée aux agents) ; publique avec D5 ou D10 (`CanEditSharedResponses`, P5-T14c2a) | Bibliothèque de réponses : liste, création, lecture, modification, traduction, archivage, vérification, responsable, portée | **Existe** (P1-T12c1, T12c2, T12c3, T22d) |
 | GET | `/c/{number}/responses` (+ `/{id}`) | agent, kb_editor, admin | Insertion d'une réponse dans une demande : liste des réponses actives, texte rendu dans la langue du contact et actions de la macro (JSON, rien n'est écrit) | **Existe** (P1-T12d2, palette T12d3, actions T12e4) |
 | GET/POST | `/kb/…` (sauf `/kb/bot/…`) | kb_editor | Articles, bulletins | **Prévu** (P4-T1) |
 | GET/POST | `/kb/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |
@@ -370,19 +372,19 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | POST | `/w/v1/conversations` | public | Création (preuve de travail + limites) | **Prévu** (P3-T1) |
 | GET/POST | `/w/v1/track/{token}` | public (jeton) | Suivi | **Prévu** (P3-T3) |
 
-Existent en plus de ce tableau : `/invitation/…`, `/login/recovery`, `/passkeys…`, `/reauth…`, `/recovery-codes`, `/sessions/others`, `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}`, `/static/…`, `/healthz`, `/readyz`, `/tasksz`.
+Existent en plus de ce tableau : `/parole`, `/c/{number}/files…`, `/c/{number}/preview`, `/invitation/…`, `/login/recovery`, `/passkeys…`, `/reauth…`, `/recovery-codes`, `/sessions/others`, `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}`, `/static/…`, `/healthz`, `/readyz`, `/tasksz`.
 
 ## 10. Configuration
 
 - **Existe** — Fichier `config.toml` (non secret) + variables d'environnement ou fichiers systemd `LoadCredential` pour les secrets.
   Clés de `config.toml` : `listen` (adresse et port), `public_origin` (origine seule, comparée à l'en-tête `Origin` ; `https`, sauf `localhost`, `127.0.0.1` et `[::1]`), `client_ip` (sans valeur par défaut : `proxy`, l'en-tête `X-Waqf-Client-Ip` que Caddy écrase toujours, aucun autre en-tête n'étant lu ; ou `peer`, l'adresse de la socket, admis seulement pour une origine locale), `log_level` (`error`, `warn`, `info`, `debug`), `database_url` (sans mot de passe ; secret facultatif `db_password`, lu comme `csrf_key` ; socket Unix `postgres:///base?host=/chemin&user=app_rw` ou boucle locale seulement, jamais en clair sur un réseau ; `app migrate` y prend l'hôte et la base, se connecte en `migrator` avec le secret facultatif `migrator_password`, et `app migrate --bootstrap <rôle>` avec `superuser_password`),
   `conversation_prefix` (préfixe des numéros de conversation, 1 à 5 lettres majuscules ASCII, `WS` pour Waqf Support, ADR 0014 ; à fixer avant la mise en service et à ne plus changer ensuite, sinon les numéros déjà
-  communiqués aux contacts et les réponses par email qui les citent ne seraient plus reconnus), `blob_dir` (seule clé facultative : dossier du brut des
+  communiqués aux contacts et les réponses par email qui les citent ne seraient plus reconnus), `blob_dir` (facultative : dossier du brut des
   emails, exigé dès qu'une boîte est activée ; au démarrage, chaque boîte activée doit avoir un secret `mailbox-…` valide dans `$CREDENTIALS_DIRECTORY`
-  et `blob_dir` ne rien ouvrir aux « autres », sinon le démarrage est refusé, P1-T2) et `send_replies` (facultative, `false` par défaut : envoi des réponses des agents ; à `true`, le démarrage exige `$CREDENTIALS_DIRECTORY` et le secret `reply_key`, sans attendre la base : absente, le service démarre, `/readyz` répond 503 et l'envoi reprend avec elle, P1-T9b3) et `canary` (facultative, `false` par défaut : email canari horaire de chaque boîte activée ; à `true`, le démarrage exige `$CREDENTIALS_DIRECTORY`, P2-T17) et `audit_anchor_to` (facultative : adresse qui reçoit l'empreinte quotidienne du journal d'audit ; présente, le démarrage exige `$CREDENTIALS_DIRECTORY`, et la tâche lit le journal avec le rôle `app_ro`, secret `db_ro_password`, P2-T18) ; toute autre clé absente, inconnue ou invalide est une erreur. Exemple : `deploy/dev/config.toml`. Secret `csrf_key` (au moins 32 octets en hexadécimal) : fichier
+  et `blob_dir` ne rien ouvrir aux « autres », sinon le démarrage est refusé, P1-T2) et `send_replies` (facultative, `false` par défaut : envoi des réponses des agents ; à `true`, le démarrage exige `$CREDENTIALS_DIRECTORY` et le secret `reply_key`, sans attendre la base : absente, le service démarre, `/readyz` répond 503 et l'envoi reprend avec elle, P1-T9b3) et `canary` (facultative, `false` par défaut : email canari horaire de chaque boîte activée ; à `true`, le démarrage exige `$CREDENTIALS_DIRECTORY`, P2-T17) et `audit_anchor_to` (facultative : adresse qui reçoit l'empreinte quotidienne du journal d'audit ; présente, le démarrage exige `$CREDENTIALS_DIRECTORY`, et la tâche lit le journal avec le rôle `app_ro`, secret `db_ro_password`, P2-T18). Autres clés facultatives, décrites dans `crates/app/src/main.rs` et OPERATIONS : `render_dir`, `auto_close`, `auto_resolve_hours`, `auto_close_hours`, `[sla.…]`, `allowed_links`, `reply_cancel_secs`. Toute autre clé absente, inconnue ou invalide est une erreur. Exemple : `deploy/dev/config.toml`. Secret `csrf_key` (au moins 32 octets en hexadécimal) : fichier
   `$CREDENTIALS_DIRECTORY/csrf_key` (exigé dès que `$CREDENTIALS_DIRECTORY` est défini, 4 Kio au plus), sinon, en développement, variable `WAQF_CSRF_KEY`. Secret `ip_hash_key`, lu de la même façon : clé de l'empreinte HMAC-SHA-256 des IP (IPv6 comptée par /64), seule forme sous laquelle une IP est gardée (limitation des tentatives, audit).
-- **Prévu** — Paramètres métier modifiables à chaud **en base** (`settings`) : la table existe (migration 0001) mais **aucun code ne la lit ni ne l'écrit** ; : modèles IA par tâche, budgets, SLA, rétention, listes de domaines jetables (P2-T8a).
-- **Prévu** — Drapeaux de fonctionnalité (aucun n'existe ; `send_replies` et `canary` de `config.toml` sont les seuls interrupteurs, et ils vivent dans le fichier) : `ai.assist.enabled`, `ai.answer.enabled`, `ai.answer.shadow_only`, `widget.enabled`, `imap.<boîte>.enabled` (réception), `imap.<boîte>.send_enabled` (envoi ; `false` pendant la marche parallèle).
+- **Prévu** — Paramètres métier modifiables à chaud **en base** (`settings`) : la table existe (migration 0001) mais **aucun code ne la lit ni ne l'écrit** : modèles IA par tâche, budgets, SLA, rétention, listes de domaines jetables (P2-T8a).
+- **Prévu** — Drapeaux de fonctionnalité (aucun n'existe ; `send_replies`, `canary` et `auto_close` de `config.toml` sont les seuls interrupteurs, et ils vivent dans le fichier) : `ai.assist.enabled`, `ai.answer.enabled`, `ai.answer.shadow_only`, `widget.enabled`, `imap.<boîte>.enabled` (réception), `imap.<boîte>.send_enabled` (envoi ; `false` pendant la marche parallèle).
 
 ## 11. Observabilité
 

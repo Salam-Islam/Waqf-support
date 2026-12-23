@@ -7,6 +7,7 @@ use domain::attachment::FileKind;
 use domain::auth::{AuthResults, AuthVerdict, AuthservId};
 use domain::limits;
 use domain::parsed::{IdempotenceKey, KeyAuth, ParseOutcome, ParseRefusal, ParsedEmail};
+use mail::html::{Sanitized, sanitize};
 use mail::parse::{attachment_files, parse};
 use proptest::prelude::*;
 
@@ -146,6 +147,28 @@ fn ac_p1_t3_every_html_part_kept_in_order() -> TestResult {
     let html = |t: &str| format!("Content-Type: text/html\r\n\r\n<p>{t}</p>");
     let email = parsed(&mixed(&[PHOTO, &html("Avant"), PHOTO, &html("Apres")]))?;
     assert_eq!((email.html.as_deref(), email.text), (Some("<p>Avant</p>\n\n<p>Apres</p>"), None));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (E6) : le HTML n'est jamais coupé en silence. Jusqu'à la borne du nettoyage il arrive entier ;
+/// au-delà, le nettoyage le refuse (texte seul, tiré du HTML au traitement s'il n'y en a pas d'autre).
+#[test]
+fn ac_p1_t6_long_html_whole_or_refused() -> TestResult {
+    let html = |body: &str| format!("Content-Type: text/html\r\n\r\n{body}");
+    let max = limits::EMAIL_HTML_MAX_KIB * 1024;
+    let whole = format!("<p>{}</p><p>Salam</p>", "a".repeat(max - 19));
+    assert_eq!(whole.len(), max);
+    let email = parsed(html(&whole).as_bytes())?;
+    assert!(email.html.as_deref() == Some(whole.as_str()), "HTML coupé sous la borne");
+    // Des contrôles bidirectionnels, retirés avant l'analyse, ne ramènent pas un HTML coupé sous la borne.
+    for filler in ["a", "é", "a\u{202E}"] {
+        let long = format!("<p>Salam</p><p>{}</p>", filler.repeat(max));
+        let email = parsed(html(&long).as_bytes())?;
+        assert!(sanitize(&email.html.ok_or("HTML absent")?) == Sanitized::TooLarge, "{filler:?}");
+    }
+    // Un seul octet de trop, sans balise que le nettoyage refermerait : refusé aussi, pas coupé à la borne.
+    let email = parsed(html(&format!("<p>Salam</p>{}", "a".repeat(max - 11))).as_bytes())?;
+    assert!(sanitize(&email.html.ok_or("HTML absent")?) == Sanitized::TooLarge, "un octet de trop");
     Ok(())
 }
 
@@ -430,5 +453,25 @@ fn ac_p2_t10_message_id_of_headers_is_normalised_like_parse() -> TestResult {
     let raw = b"From: a@example.net\r\nMessage-ID: <Same@Example.NET>\r\nSubject: x\r\n\r\nSalam";
     let ParseOutcome::Parsed(email) = parse(raw, None, &[]) else { return Err("email refusé".into()) };
     assert_eq!(message_id_of_headers(b"Message-ID: <Same@Example.NET>\r\n\r\n"), email.message_id);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (07, E9) : les identifiants d'un fil sont rendus tels que l'expéditeur les a écrits, dans le même
+/// ordre et avec les mêmes bornes que `parse`, qui les normalise pour les comparer.
+#[test]
+fn ac_p1_t9b_thread_ids_kept_as_sent() -> TestResult {
+    let raw = b"From: a@example.net\r\nMessage-ID:\r\n <Abc@DB7PR04.Prod.EXAMPLE.net>\r\nReferences: <Un@EXAMPLE.net>\r\n <deux@example.org>\r\n\r\nSalam";
+    let (id, references) = mail::parse::thread_ids_as_sent(raw).ok_or("identifiants absents")?;
+    assert_eq!(id, "Abc@DB7PR04.Prod.EXAMPLE.net");
+    assert_eq!(references, ["Un@EXAMPLE.net", "deux@example.org"]);
+    let email = parsed(raw)?;
+    assert_eq!(email.message_id.as_deref(), Some("Abc@db7pr04.prod.example.net"));
+    assert_eq!(email.references, ["Un@example.net", "deux@example.org"]);
+    assert_eq!(mail::parse::thread_ids_as_sent(b"From: a@example.net\r\n\r\nSalam"), None);
+    // Un identifiant à la borne passe, un octet de plus est ignoré.
+    let raw_id = |len: usize| format!("Message-ID: <{}@x.org>\r\n\r\nSalam", "a".repeat(len - "@x.org".len()));
+    let read = |len: usize| mail::parse::thread_ids_as_sent(raw_id(len).as_bytes()).map(|(id, _)| id.len());
+    let max = domain::limits::PARSED_MAX_MESSAGE_ID_BYTES;
+    assert_eq!((read(max), read(max + 1)), (Some(max), None));
     Ok(())
 }

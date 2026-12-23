@@ -158,7 +158,7 @@ CREATE TABLE sessions (
 -- app_rw seul (migration 0007) : ni révoquée, ni expirée, moins de 12 h d'inactivité. app_rw ne met à jour que
 -- last_seen_at, revoked_at, reauth_at (0010) et reauth_token_hash (0011). Index des sessions ouvertes par agent. Déclencheur : désactiver un agent révoque ses sessions.
 -- Conservation (`ACCESS_TRACE_KEEP`, tâche `purge_acces`) : une session expirée ou révoquée est supprimée 30 jours après sa fin, sauf la
--- dernière vue de chaque compte (dernière activité, page « Qui peut quoi ») ; une invitation, utilisée ou non, 30 jours après son expiration.
+-- dernière vue de chaque compte (dernière activité, page « Équipe ») ; une invitation, utilisée ou non, 30 jours après son expiration.
 -- Une session 'recovery' (code de récupération, 15 min) ne sert qu'à ajouter une passkey : `authn` la refuse ailleurs.
 
 -- État : Existe (migration 0001) mais AUCUN code ne la lit ni ne l'écrit (seuls des tests l'utilisent).
@@ -260,6 +260,17 @@ CREATE TABLE inbound_outcomes (
   CHECK ((outcome = 'ingested') = (message_id IS NOT NULL))
 );
 -- app_rw : SELECT, INSERT ; ni UPDATE ni DELETE. app_ro : inbound_id, outcome, refuse_reason, decided_at (pas l'empreinte d'adresse).
+
+-- File des emails stockés à traiter (audit du 22 déc. 2026, 0093). Tenue par déclencheurs, dans la transaction de l'appelant : une
+-- ligne entre avec celle du registre, sort avec l'issue ou la purge, revient si `migrator` supprime l'issue (rejeu,
+-- OPERATIONS §3). Contrôlée face au registre une fois par jour (`jobs::queue_check`). Le registre reste la vérité ; la file évite de le relire en entier toutes les 5 s. Aucune donnée personnelle.
+-- État : Existe (migration 0093).
+CREATE TABLE inbound_queue (
+  inbound_id   uuid PRIMARY KEY REFERENCES inbound_emails(id) ON DELETE CASCADE,
+  mailbox_id   uuid NOT NULL REFERENCES mailboxes(id),
+  received_at  timestamptz NOT NULL            -- copies du registre, immuable
+);
+-- app_rw : SELECT, INSERT, DELETE. app_ro : rien.
 
 -- Débuts de traitement d'un email stocké (P1-T18c, 0029). Inscrit AVANT la lecture du brut, effacé du compte dès que le
 -- traitement revient (issue, verrou, panne) : ce qui reste compte les traitements jamais revenus (processus mort en chemin).
@@ -677,9 +688,9 @@ CREATE TABLE presence (
 
 -- ===== Outbox =====
 CREATE TYPE outbox_kind AS ENUM ('send_email','ack_email','notify_agent','ai_task','webhook');
--- État : Existe (migration 0002, modifiée par 0016, 0017, 0018, 0024 à 0026, 0064, 0094).
+-- État : Existe (migration 0002, modifiée par 0016, 0017, 0018, 0024 à 0026, 0064, 0101).
 -- ack_email (accusé de réception, EMAIL §4.2, P1-T16a) : message_id = l'email reçu, recipient figé, payload = '{}'. [DB] déclencheur
--- outbox_one_ack_per_day (0094) : un second accusé vers la même adresse à moins de 24 h n'est pas inséré, même en concurrence.
+-- outbox_one_ack_per_day (0101) : un second accusé vers la même adresse à moins de 24 h n'est pas inséré, même en concurrence.
 CREATE TABLE outbox (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
   kind             outbox_kind NOT NULL,
@@ -707,7 +718,7 @@ CREATE INDEX ON outbox (next_attempt_at) WHERE sent_at IS NULL AND cancelled_at 
 -- notify_agent (annonces, EMAIL §4.5) : payload = {template, agent_id (qui lit), about (compte concerné, absent pour le bot), at_us (instant du
 -- changement, absent hors équipe), conversation (numéro de la demande, mention et assignation, P1-T10c)}, jamais d'adresse, de nom ni de texte ; l'adresse et la langue sont relues dans agents à l'envoi (store::notices).
 CREATE INDEX ON outbox (message_id);                -- 0025
-CREATE INDEX outbox_acks ON outbox (created_at) WHERE kind = 'ack_email';   -- 0094
+CREATE INDEX outbox_acks ON outbox (created_at) WHERE kind = 'ack_email';   -- 0101
 
 -- 0026 (G4) : ce qui a été présenté au serveur de courrier, une ligne par tentative, écrite AVANT l'envoi (jamais d'envoi sans trace) ; l'issue se lit dans outbox.
 -- Ajout seul pour app_rw (SELECT, INSERT) ; app_ro lit tout sauf `recipient`.
@@ -921,6 +932,30 @@ CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qu
 | INV-9 | Tout jeton (session, invitation, suivi, réponse) n'est stocké que haché |
 | INV-10 | Le public ne reçoit que la version désignée et non arrêtée du bot, qui a passé la vérification « prêt » (formulaire à un clic de tout écran, BOT §6) |
 | INV-11 | Aucun `conversation_events.payload` ni `audit_log.details` ne contient de donnée personnelle |
+
+## Export d'un contact (SPEC F-CONTACT-5)
+
+**Existe (P2-T8b3)** : `store::contact_export::export` (capacité `CanExportPerson`), appelé par la commande `app contact-export`. Tout est lu dans une
+transaction `REPEATABLE READ` en lecture seule, puis écrit dans un dossier neuf (0700, fichiers 0600) : `export.json` et des fichiers `000001.bin`,
+`000002.eml`… dont le nom n'est qu'un numéro. Une table ajoutée à la liste d'effacement ci-dessous se décide aussi ici. Format `contact-export-v1`
+(un champ ajouté garde la version, un champ retiré ou changé de sens la change ; dates en UTC, `AAAA-MM-JJTHH:MM:SSZ`) :
+
+- `format`, `exported_at_unix_seconds` ;
+- `counts` : `messages`, `files_present`, `contents_expired`, `contents_absent` ; `left_out` : `internal_notes`, `replies_not_sent_to_this_contact`, `replies_returned` (nombres seulement) ;
+- un **contenu** est toujours `state` + `file` : `present` (nom du fichier), `expired` (purgé, durée de garde passée, `file` à `null`) ou `absent` (il devrait être dans le stockage et n'y est pas, `file` à `null`) ;
+- `contacts` : la fiche (`id`, `name`, `locale`, `mosque_ref`, `unverified_email`, `created_at`, `emails` avec `email`, `status`, `created_at`), et celles des contacts fusionnés en lui ;
+- `conversations` : `number` (`WS-12`), `subject`, `channel`, `status`, `language`, `attributes`, `tags`, `created_at`, et `messages` : `from` (`contact`, `support` ou `bot`, jamais le nom d'un agent), `address` (expéditeur déclaré), `at`, `language`, `text`, `raw_email` (un contenu, ou `null` si le message n'est pas un email reçu), `files` (`name`, `mime`, `size_bytes`, `scan`, et un contenu) ;
+- `messages_in_other_conversations` : ce qu'il a écrit dans la demande de quelqu'un d'autre (son message et le numéro de la demande, rien d'autre) ;
+- `emails_without_message` : ses emails refusés, en double ou en échec, dont le brut est encore là (`outcome`, `received_at`, `raw_email`).
+
+Une réponse n'est exportée que si le registre `outbound_emails` prouve qu'elle est partie vers une adresse de sa fiche, et vers aucune autre ; destinataire
+effacé ou inconnu, ou envoi sans registre : laissée de côté et comptée. `replies_returned` compte
+les réponses en échec (`failed`) dont le registre porte une adresse de sa fiche : revenues, ou refusées par un serveur de courrier. Les réponses en file
+(`queued`), retenues (`held`) ou annulées (`cancelled`) ne sont pas parties : ni exportées ni comptées. Non signalés : les réponses reçues dans la demande de quelqu'un d'autre, et les
+emails encore sans issue dans `inbound_outcomes`.
+
+Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`), brouillons, réponses jamais parties, messages d'un autre contact, noms des agents, priorité, suivi et échéances. Refus : contact inconnu, effacé, ou fusionné dans un autre
+(l'erreur dit lequel exporter). Au-delà d'une borne `CONTACT_EXPORT_*`, rien n'est écrit.
 
 ## Liste d'effacement RGPD (SPEC F-CONTACT-4)
 
