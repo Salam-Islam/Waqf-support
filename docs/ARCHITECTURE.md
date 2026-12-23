@@ -373,7 +373,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | GET/POST | `/admin/…` | un droit par page (SPEC §0) | Administration | **Existe** pour `/admin/tags` (D6), `/admin/emails` (D23) et `/admin/team` (D16 ; gestes avec ré-authentification) ; le reste **Prévu** (P2-T8a) |
 | GET | `/{lang}/…` | public | Centre d'aide | **Prévu** (P4-T2) |
 | GET | `/w/v1/challenge` | public, sites admis (`widget_origins`), sans cookie ni session | Nouveau défi de preuve de travail (`challenge`, `bits`) ; 404 sans `widget_enabled` | **Existe**, éteint (P3-T1d1) |
-| POST | `/w/v1/conversations` | pareil ; en-tête `Idempotency-Key` | Crée une demande du formulaire (JSON) : 202 et un texte, jamais un identifiant ni un jeton ; sinon un code (`error`) et un texte dans la langue d'`Accept-Language` | **Existe**, éteint (P3-T1d1) |
+| POST | `/w/v1/conversations` | pareil ; en-tête `Idempotency-Key` | Crée une demande du formulaire (JSON ; avec des fichiers, `files` les annonce, nom et taille, et leurs contenus suivent un retour à la ligne, bout à bout ; P3-T3d) : 202 et un texte, jamais un identifiant ni un jeton ; sinon un code (`error`) et un texte dans la langue d'`Accept-Language` | **Existe**, éteint (P3-T1d1) |
 | GET | `/w/v1/bulletins?lang&product` | public | Widget | **Prévu** (P3-T1, P4-T4) |
 | GET | `/w/v1/search?q&lang` | public | Widget | **Prévu** (P3-T1) |
 | GET | `/w/v1/bot?lang` | public | Table d'écrans de la version en ligne (BOT §9) ; aucun paramètre de version, aucune session | **Prévu** (P5-T4) |
