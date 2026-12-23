@@ -71,7 +71,7 @@ fn read_image(path: &Path, limit: usize, kind: FileKind) -> Option<Vec<u8>> {
     }
     let mut file = fs::OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(path).ok()?;
     let opened = file.metadata().ok()?;
-    if !opened.is_file() || on_disk.ino() != opened.ino() || on_disk.dev() != opened.dev() {
+    if (opened.is_file(), opened.ino(), opened.dev()) != (true, on_disk.ino(), on_disk.dev()) {
         return None;
     }
     let mut content = Vec::new();

@@ -95,10 +95,7 @@ fn thumbnail(pixels: &RgbaImage) -> Result<Vec<u8>, RenderError> {
         let on_white = |c: u8| 255 - (u16::from(255 - c) * u16::from(alpha) / 255) as u8;
         *to = Rgb([on_white(red), on_white(green), on_white(blue)]);
     }
-    let mut picture = DynamicImage::ImageRgb8(opaque);
-    if picture.width() > width || picture.height() > height {
-        picture = picture.thumbnail(width, height);
-    }
+    let picture = DynamicImage::ImageRgb8(opaque).thumbnail(width.min(pixels.width()), height.min(pixels.height()));
     let mut jpeg = Vec::new();
     picture
         .write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, THUMBNAIL_QUALITY))
