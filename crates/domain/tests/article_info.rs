@@ -86,3 +86,44 @@ fn ac_p4_t1c_authority_defaults_to_team() {
     }
     assert_eq!(Authority::parse("Official"), Err(InfoError::Authority));
 }
+
+/// Une période en jours UTC, le dernier compris ; une date hors du calendrier est refusée, jamais corrigée.
+#[test]
+fn ac_p4_t1f_validity_from_whole_days() -> Result<(), InfoError> {
+    const DAY: i64 = 86_400_000_000;
+    let micros = |at: Option<Timestamp>| at.map(|at| at.as_unix_micros());
+    let open = Validity::from_days("", "")?;
+    assert_eq!((open, open.last()), (Validity::default(), None));
+    let year = Validity::from_days("2026-12-07", "2026-12-31")?;
+    assert_eq!((micros(year.from()), micros(year.until())), (Some(20_794 * DAY), Some(20_819 * DAY)));
+    assert_eq!(micros(year.last()), Some(20_819 * DAY - 1));
+    let one = Validity::from_days("1970-01-01", "1970-01-01")?;
+    assert_eq!((micros(one.from()), micros(one.until())), (Some(0), Some(DAY)));
+    for (first, start) in
+        [("2000-02-29", 11_016), ("2100-03-01", 47_541), ("2027-01-31", 20_849), ("1999-12-31", 10_956)]
+    {
+        assert_eq!(micros(Validity::from_days(first, "")?.from()), Some(start * DAY), "{first}");
+    }
+    for wrong in [
+        "2026-02-29",
+        "2100-02-29",
+        "2026-13-01",
+        "2026-00-10",
+        "2026-04-31",
+        "2026-04-00",
+        "1969-12-31",
+        "2026-4-01",
+        "2026/04/01",
+        "+026-04-01",
+        "2026-04-01T00",
+        "26-04-01",
+        "é",
+        "hier",
+    ] {
+        assert_eq!(Validity::from_days(wrong, ""), Err(InfoError::Validity), "{wrong}");
+        assert_eq!(Validity::from_days("", wrong), Err(InfoError::Validity), "{wrong}");
+    }
+    assert_eq!(Validity::from_days("2026-12-08", "2026-12-07"), Err(InfoError::Validity));
+    assert_eq!(Validity::from_days("", "9999-12-31"), Err(InfoError::Validity), "le lendemain n'est pas représentable");
+    Ok(())
+}

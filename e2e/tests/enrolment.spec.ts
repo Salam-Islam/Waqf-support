@@ -5527,7 +5527,7 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     await keyboard.press("Enter");
     const message = tab.locator("#kb-message");
     await expect(message).toHaveText(saved);
-    await expect(tab.locator('main form button:not([type])')).toBeFocused();
+    await expect(tab.locator('main form button:not([type])').first()).toBeFocused();
     await accessible("enregistré");
     expect(errors, language).toEqual([]);
 
@@ -5538,7 +5538,7 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     await other.keyboard.press("Tab");
     await other.keyboard.press("Enter");
     await expect(other.locator("#kb-message")).toContainText(conflict);
-    await expect(other.locator('main form button:not([type])')).toBeFocused();
+    await expect(other.locator('main form button:not([type])').first()).toBeFocused();
     await expect(other.locator('textarea[name="body"]')).toHaveValue(`${typed} (2)`);
     await expect(other.locator(".response-text")).toHaveText(`${typed} (1)`);
     await other.keyboard.press("Shift+Tab");
@@ -5547,11 +5547,11 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     await other.reload();
     const theirs = other.locator('textarea[name="body"]');
     await expect(theirs).toHaveValue(/\(3\)/);
-    await other.locator('main form button:not([type])').press("Enter");
+    await other.locator('main form button:not([type])').first().press("Enter");
     await expect(other.locator("#kb-message")).toContainText(conflict);
     // Un champ vide n'efface pas de l'écran le texte de l'autre, et le refus marque le champ.
     await theirs.fill(" ");
-    await other.locator('main form button:not([type])').press("Enter");
+    await other.locator('main form button:not([type])').first().press("Enter");
     await expect(theirs).toHaveAttribute("aria-invalid", "true");
     await expect(other.locator(".response-text")).toHaveText(`${typed} (1)`);
     await tab.reload();
@@ -5570,9 +5570,9 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     const before = await place();
     expect(before[0]).toBe(middle + 2);
     expect(before[1]).toBeGreaterThan(0);
-    await tab.locator('main form button:not([type])').click();
+    await tab.locator('main form button:not([type])').first().click();
     await expect(message).toHaveText(saved);
-    await expect(tab.locator('main form button:not([type])')).toBeFocused();
+    await expect(tab.locator('main form button:not([type])').first()).toBeFocused();
     expect(await place()).toEqual(before);
     await expect(preview.locator("h2")).toHaveCount(200);
     // Entrée dans le titre enregistre aussi : le focus et le curseur y restent.
@@ -5590,7 +5590,7 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     // Ce retour en arrière n'est pas enregistré : il est gardé dans l'onglet.
     await tab.reload();
     await expect(body).not.toHaveValue(/zz/);
-    await tab.locator('main form button:not([type])').press("Enter");
+    await tab.locator('main form button:not([type])').first().press("Enter");
     await expect(message).toHaveText(saved);
 
     await tab.setViewportSize({ width: 390, height: 800 });
@@ -5641,7 +5641,7 @@ test("ac_p4_t1f_review_and_publish_with_keyboard_e2e", async ({ browser }, info)
     await expect(body).toHaveValue("[x](http://example.org) z");
     await expect(steps.locator(".btn")).toBeFocused();
     expect(errors.splice(0), language).toEqual([expect.stringContaining("409")]);
-    await tab.locator("main form button:not([type])").press("Enter");
+    await tab.locator("main form button:not([type])").first().press("Enter");
     await expect(message).not.toContainText(unsaved);
     await steps.locator(".btn").press("Enter");
     await expect(said).toContainText(submitted);
@@ -5677,6 +5677,57 @@ test("ac_p4_t1f_review_and_publish_with_keyboard_e2e", async ({ browser }, info)
     await context.close();
   }
   sql("SET session_replication_role = replica; DELETE FROM article_versions; DELETE FROM articles; DELETE FROM kb_collections");
+});
+
+test("ac_p4_t1f_article_info_with_keyboard_e2e", async ({ browser }, info) => {
+  // P4-T1f2b : les métadonnées puis l'adresse d'un article dont le texte est en cours d'écriture, en français puis en arabe.
+  for (const { language, saved, wrong } of [
+    { language: "fr", saved: "Enregistré.", wrong: "10 codes" },
+    { language: "ar", saved: "تم الحفظ.", wrong: "10 رموز" },
+  ]) {
+    sql(`INSERT INTO kb_collections (slug, titles, position) VALUES ('son', '{"fr": "Son", "ar": "الصوت"}', 1)`);
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const accessible = async (step: string) => {
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${step} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language} ${step}`).toBe(true);
+    };
+    sql(`WITH n AS (SELECT uuidv7() AS id) INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+         SELECT n.id, c.id, n.id, '${language}', 'heure', 'T', 'x', (SELECT id FROM agents ORDER BY created_at LIMIT 1), now() FROM n, kb_collections c WHERE c.slug = 'son'`);
+    await tab.goto(`/kb/${sql("SELECT id FROM articles")}`);
+    const body = tab.locator('textarea[name="body"]');
+    await body.fill("x, en cours");
+    await tab.locator("#kb-info > summary").press("Enter");
+    const products = tab.locator('input[name="products"]');
+    const message = tab.locator("#kb-info-message");
+    await products.fill("Télé");
+    await products.press("Enter");
+    await expect(message).toContainText(wrong);
+    await expect(products).toHaveAttribute("aria-invalid", "true");
+    await accessible("informations refusées");
+    expect(errors.splice(0), language).toEqual([expect.stringContaining("422")]);
+    await products.fill("tv");
+    await tab.locator('input[name="valid_to"]').fill("2027-01-31");
+    await products.press("Enter");
+    await expect(message).toHaveText(saved);
+    await expect(products).not.toHaveAttribute("aria-invalid");
+    // Le texte commencé reste, et s'enregistre ensuite sans faux conflit ; l'adresse suit.
+    await expect(body).toHaveValue("x, en cours");
+    await tab.locator('main form button:not([type])').first().press("Enter");
+    await expect(tab.locator("#kb-message")).toHaveText(saved);
+    await tab.locator('input[name="slug"]').fill("a-l-heure");
+    await tab.locator('input[name="slug"]').press("Enter");
+    await expect(tab.locator("#kb-head")).toContainText("a-l-heure");
+    await tab.setViewportSize({ width: 390, height: 800 });
+    await accessible("informations au téléphone");
+    expect(sql("SELECT body_md, slug, products, valid_until AT TIME ZONE 'UTC' FROM articles")).toBe("x, en cours|a-l-heure|{tv}|2027-02-01 00:00:00");
+    expect(errors, language).toEqual([]);
+    await context.close();
+    sql("DELETE FROM articles; DELETE FROM kb_collections");
+  }
 });
 
 test("ac_p2_t6b_team_figures_e2e", async ({ browser }, info) => {

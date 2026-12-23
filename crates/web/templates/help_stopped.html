@@ -1,0 +1,2 @@
+{#- Refus d'un geste ou des métadonnées ; l'article a changé : un lien le rouvre. #}
+<p class="form-error" id="kb-problem" data-invalid="{{ why.1 }}">{% include "help_refused.html" %}{% if why.2 == "kb-step-conflict" %} <a href="/kb/{{ id }}">{{ tr.msg("kb-step-reopen") }}</a>{% endif %}</p>

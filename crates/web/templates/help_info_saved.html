@@ -1,0 +1,11 @@
+{%- match saved %}
+{%- when Err(why) %}
+{% include "help_stopped.html" %}
+{%- when Ok(a) %}
+<p>{{ tr.msg("kb-saved") }}</p>
+{%- let oob = true %}
+{% include "help_head.html" %}
+{% include "help_revision.html" %}
+{% include "help_steps.html" %}
+<div id="kb-message" role="status" hx-swap-oob="true"></div>
+{%- endmatch %}

@@ -106,7 +106,7 @@ pub(crate) fn offered(state: ArticleState, may_publish: bool) -> Steps {
 }
 
 /// Ce qu'un refus dit à la personne ; `None` : une panne, ou un article disparu.
-fn refusal(error: &ArticlesError) -> Option<Refusal> {
+pub(crate) fn refusal(error: &ArticlesError) -> Option<Refusal> {
     let (status, key) = match error {
         ArticlesError::Conflict | ArticlesError::Refused(_) => (StatusCode::CONFLICT, "kb-step-conflict"),
         ArticlesError::Image => (StatusCode::CONFLICT, "kb-step-image"),

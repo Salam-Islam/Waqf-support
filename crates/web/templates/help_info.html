@@ -1,0 +1,49 @@
+{#- Métadonnées d'un article, puis son adresse tant qu'il n'a jamais été publié. La révision lue est celle du texte (`#kb-expected`), que chaque enregistrement met à jour. #}
+<details class="repli" id="kb-info"><summary>{{ tr.msg("kb-info") }}</summary>
+<form class="response-form" method="post" action="/kb/{{ a.id }}/info" hx-post="/kb/{{ a.id }}/info" hx-include="#kb-expected" hx-sync="this:drop" hx-target="#kb-info-message" hx-swap="innerHTML">
+<label>{{ tr.msg("kb-field-authority") }}
+<select name="authority" data-field="kb-field-authority">
+<option value="team"{% if !info.official %} selected{% endif %}>{{ tr.msg("kb-authority-team") }}</option>
+<option value="official"{% if info.official %} selected{% endif %}>{{ tr.msg("kb-authority-official") }}</option>
+</select></label>
+<label>{{ tr.msg("kb-field-products") }}
+<input name="products" data-field="kb-field-products" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="codes-help" value="{{ info.products }}"></label>
+<label>{{ tr.msg("kb-field-platforms") }}
+<input name="platforms" data-field="kb-field-platforms" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="codes-help" value="{{ info.platforms }}"></label>
+<p class="hint" id="codes-help">{{ tr.msg("kb-codes-help") }}</p>
+<div class="cote-a-cote" role="group" aria-label="{{ tr.msg("kb-field-app") }}">
+<label>{{ tr.msg("kb-app-from") }}
+<input name="app_from" data-field="kb-field-app" autocomplete="off" inputmode="decimal" dir="ltr" aria-describedby="app-help" value="{{ info.app_from }}"></label>
+<label>{{ tr.msg("kb-app-before") }}
+<input name="app_before" data-field="kb-field-app" autocomplete="off" inputmode="decimal" dir="ltr" aria-describedby="app-help" value="{{ info.app_before }}"></label>
+</div>
+<p class="hint" id="app-help">{{ tr.msg("kb-app-help") }}</p>
+<div class="cote-a-cote" role="group" aria-label="{{ tr.msg("kb-field-validity") }}">
+<label>{{ tr.msg("kb-valid-from") }}
+<input type="date" name="valid_from" data-field="kb-field-validity" aria-describedby="valid-help" value="{{ info.valid_from }}"></label>
+<label>{{ tr.msg("kb-valid-to") }}
+<input type="date" name="valid_to" data-field="kb-field-validity" aria-describedby="valid-help" value="{{ info.valid_to }}"></label>
+</div>
+<p class="hint" id="valid-help">{{ tr.msg("kb-valid-help") }}</p>
+<p><button class="btn-2">{{ tr.msg("kb-info-save") }}</button></p>
+</form>
+{%- if let Some(place) = info.place %}
+<form class="response-form" method="post" action="/kb/{{ a.id }}/place" hx-post="/kb/{{ a.id }}/place" hx-include="#kb-expected" hx-sync="this:drop" hx-target="#kb-info-message" hx-swap="innerHTML">
+{%- if place.collections.is_empty() %}
+<input type="hidden" name="collection" value="{{ place.collection }}">
+{%- else %}
+<label>{{ tr.msg("kb-field-collection") }}
+<select name="collection" data-field="kb-field-collection">
+{%- for (id, name) in place.collections %}
+<option value="{{ id }}" lang="{{ name.lang }}" dir="auto"{% if *id == place.collection %} selected{% endif %}>{{ name.title }}</option>
+{%- endfor %}
+</select></label>
+{%- endif %}
+<label>{{ tr.msg("kb-field-slug") }}
+<input name="slug" data-field="kb-field-slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help" value="{{ place.slug }}"></label>
+<p class="hint" id="slug-help">{{ tr.msg("kb-slug-help") }}</p>
+<p><button class="btn-2">{{ tr.msg("kb-place-save") }}</button></p>
+</form>
+{%- endif %}
+<div id="kb-info-message" role="status"></div>
+</details>

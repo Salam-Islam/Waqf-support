@@ -23,6 +23,7 @@ mod events;
 mod frame;
 mod help_article;
 mod help_center;
+mod help_info;
 mod help_preview;
 mod help_steps;
 mod history;
@@ -389,6 +390,14 @@ fn build(
             get(help_article::page)
                 .post(help_article::revise)
                 .layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/{id}/info",
+            post(help_info::describe).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/{id}/place",
+            post(help_info::relocate).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
         )
         .route(
             "/kb/{id}/step/{step}",

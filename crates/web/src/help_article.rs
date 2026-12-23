@@ -17,6 +17,7 @@ use store::articles::{self, Article, ArticlesError, Link, NewArticle, Place};
 use crate::admin_tags::field;
 use crate::conversation_page::{LANGUAGES, known_language};
 use crate::help_center::{Editor, Titled, collection_title, internal, note_key, state_key};
+use crate::help_info::{self, InfoForm};
 use crate::help_steps::{Steps, offered};
 use crate::inbox::Nav;
 use crate::response_list::language_name;
@@ -66,6 +67,7 @@ struct ArticlePage<'a> {
     /// Le geste qui vient d'être fait, en clé de traduction.
     said: Option<&'static str>,
     a: Opened,
+    info: InfoForm,
     draft: Saved,
     dir: &'static str,
 }
@@ -83,20 +85,20 @@ struct SavedFragment<'a> {
 }
 
 /// Un article ouvert, hors de son texte.
-struct Opened {
-    id: String,
-    lang: String,
-    heading: String,
-    collection: Option<Titled>,
-    slug: String,
-    language: String,
-    state: &'static str,
-    note: Option<&'static str>,
-    archived: bool,
-    expected: u64,
+pub(crate) struct Opened {
+    pub(crate) id: String,
+    pub(crate) lang: String,
+    pub(crate) heading: String,
+    pub(crate) collection: Option<Titled>,
+    pub(crate) slug: String,
+    pub(crate) language: String,
+    pub(crate) state: &'static str,
+    pub(crate) note: Option<&'static str>,
+    pub(crate) archived: bool,
+    pub(crate) expected: u64,
     /// Enregistrer ramène l'article au brouillon.
-    leaves_state: bool,
-    steps: Steps,
+    pub(crate) leaves_state: bool,
+    pub(crate) steps: Steps,
 }
 
 /// Titre et texte d'un article, et sa langue.
@@ -115,7 +117,7 @@ fn direction(lang: &str) -> &'static str {
     }
 }
 
-fn invalid(field: &'static str, key: &'static str) -> Refusal {
+pub(crate) fn invalid(field: &'static str, key: &'static str) -> Refusal {
     (StatusCode::UNPROCESSABLE_ENTITY, field, key)
 }
 
@@ -288,7 +290,10 @@ pub(crate) async fn collect(
 }
 
 /// L'article, et les collections pour nommer la sienne.
-async fn open(state: &AppState, id: ArticleId) -> Result<(Article, Vec<article_shelf::Collection>), ArticlesError> {
+pub(crate) async fn open(
+    state: &AppState,
+    id: ArticleId,
+) -> Result<(Article, Vec<article_shelf::Collection>), ArticlesError> {
     let mut conn = state.pool.acquire().await?;
     let article = articles::get(&mut conn, id).await?;
     Ok((article, article_shelf::readable_collections(&mut conn).await?))
@@ -301,7 +306,7 @@ pub(crate) fn failed(error: &ArticlesError) -> Response {
     }
 }
 
-fn opened(
+pub(crate) fn opened(
     tr: &i18n::Tr<'_>,
     editor: &Editor,
     id: ArticleId,
@@ -358,9 +363,10 @@ pub(crate) async fn show(
     };
     with_nav(state, headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
         let a = opened(&tr, editor, id, &article, &collections, article.revision);
+        let info = help_info::form(&tr, &article, &collections);
         let draft = stored(&article);
         let dir = direction(&draft.lang);
-        render(&ArticlePage { nav, csrf_token, writer: editor.edit.agent().to_string(), said, a, draft, dir, tr })
+        render(&ArticlePage { nav, csrf_token, writer: editor.edit.agent().to_string(), said, a, info, draft, dir, tr })
     })
     .await
 }

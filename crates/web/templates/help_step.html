@@ -1,7 +1,7 @@
 {#- Dans `#kb-message` : un refus, ou la confirmation d'un geste. Pas d'`aria-describedby` sur ce bouton : `waqf-compose.js` lit celui du premier bouton du formulaire. #}
 {%- match outcome %}
 {%- when Err(why) %}
-<p class="form-error">{% include "help_refused.html" %}{% if why.2 == "kb-step-conflict" %} <a href="/kb/{{ id }}">{{ tr.msg("kb-step-reopen") }}</a>{% endif %}</p>
+{% include "help_stopped.html" %}
 {%- when Ok(ask) %}
 <div role="group" aria-labelledby="kb-ask" tabindex="-1" autofocus>
 <p id="kb-ask">{{ tr.msg(ask.warning) }}</p>
