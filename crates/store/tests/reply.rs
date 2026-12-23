@@ -551,6 +551,45 @@ async fn ac_p1_t12_status_after_reply_only_when_nothing_came_since() -> TestResu
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (T8) : les contrôles d'« Envoyés » dus servent les boîtes tour à tour, la plus ancienne ligne
+/// de chacune d'abord, dans la limite demandée.
+#[tokio::test]
+async fn ac_p1_t9c_due_checks_take_turns_between_mailboxes() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    queued_reply(&pool).await?;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "UPDATE mailboxes SET sent_copy = 'server', sent_folder = 'Sent';
+         WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, sent_copy, sent_folder)
+                    VALUES ('autre@example.org', 'autre.example.org', 'imap', 993, 'smtp', 465, 'mailbox-autre', 'server', 'Sent') RETURNING id),
+              c AS (INSERT INTO conversations (contact_id, mailbox_id, channel, status, status_since)
+                    SELECT v.contact_id, b.id, 'email', 'open', now() FROM b, conversations v RETURNING id),
+              m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text)
+                    SELECT c.id, 'public_reply', '{AGENT}', 'Salam' FROM c, generate_series(1, 3) RETURNING id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id) SELECT 'send_email', 'send_email:' || id, '{{}}', id FROM m;
+         UPDATE messages SET delivery = 'failed';
+         UPDATE outbox SET attempts = 1, send_error = 'unknown_result', dead_at = 'epoch'::timestamptz + {T0} * interval '1 microsecond';
+         UPDATE outbox o SET dead_at = dead_at + interval '1 minute' FROM messages m JOIN conversations c ON c.id = m.conversation_id
+           JOIN mailboxes b ON b.id = c.mailbox_id WHERE m.id = o.message_id AND b.secret_ref <> 'mailbox-autre'"
+    )))
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let boxes = async |max: u32| -> TestResult<Vec<String>> {
+        let due = send::unsettled(&app, at_us(T0 + 200 * SECOND)?, max).await?;
+        let mut names = Vec::new();
+        for item in due {
+            let name =
+                sqlx::query_scalar("SELECT secret_ref FROM mailboxes WHERE id = $1::uuid").bind(&item.mailbox_id);
+            names.push(name.fetch_one(&pool).await?);
+        }
+        Ok(names)
+    };
+    let (own, other) = ("mailbox-support", "mailbox-autre");
+    assert_eq!(boxes(20).await?, [other, own, other, other]);
+    assert_eq!(boxes(2).await?, [other, own]);
+    Ok(())
+}
+
 /// Audit du 22 déc. 2026 (T4) : les actions d'une réponse partie attendent leur exécution jusqu'à être prises, un jour au
 /// plus ; une assignation d'après la mise en file se voit, pas celle d'avant.
 #[tokio::test]
