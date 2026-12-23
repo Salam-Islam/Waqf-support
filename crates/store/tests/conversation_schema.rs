@@ -206,6 +206,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "inbound_outcomes", "INSERT SELECT"),
         // Débuts de traitement (P1-T18c, 0029) : comptés et oubliés, jamais supprimés.
         ("app_rw", "inbound_starts", "INSERT SELECT"),
+        // File des emails à traiter (audit du 22 déc. 2026, 0093) : tenue par déclencheurs, avec les droits de l'appelant.
+        ("app_rw", "inbound_queue", "DELETE INSERT SELECT"),
         // Sondes de l'email canari (P2-T17, 0030) : inscrites, marquées vues, les anciennes supprimées.
         ("app_rw", "canary_probes", "DELETE SELECT"),
         // Relevé des empreintes d'audit parties (P2-T18, 0031) : ajouté et relu, jamais modifié ni supprimé.
