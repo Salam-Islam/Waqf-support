@@ -34,17 +34,20 @@ pub enum Acked {
 }
 
 /// Un accusé réservé et tout ce qu'il faut pour le composer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct ClaimedAck {
     /// Sa ligne d'outbox, l'email reçu auquel il répond, et le numéro de cette tentative.
+    #[sqlx(flatten)]
     pub claimed: Claimed,
     pub to: String,
     pub conversation_id: String,
+    #[sqlx(try_from = "i64")]
     pub number: u64,
     pub language: Option<String>,
     /// `Message-ID` de l'email reçu, avec `<>`.
     pub in_reply_to: Option<String>,
     pub references: Vec<String>,
+    #[sqlx(flatten)]
     pub mailbox: MailboxSmtp,
 }
 
@@ -111,33 +114,16 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, max_age: Duration, now: 
     .rows_affected())
 }
 
-type ClaimRow = (
-    String,
-    String,
-    i32,
-    String,
-    String,
-    i64,
-    Option<String>,
-    Option<String>,
-    Vec<String>,
-    String,
-    String,
-    String,
-    i32,
-    String,
-    bool,
-);
-
 /// Réserve le prochain accusé, avec un bail, comme une réponse (`send::claim`) : boîte activée et en service, demande
 /// encore ouverte (ni répondue, ni résolue, ni passée en spam entre-temps), en file depuis moins de `ACK_MAX_AGE`.
 pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Option<ClaimedAck>, RepoError> {
     let mut tx = pool.begin().await?;
     send::lock_mailboxes(&mut tx).await?;
-    let row: Option<ClaimRow> = sqlx::query_as(
+    let claimed = sqlx::query_as(
         "WITH t AS (SELECT 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' AS now),
-              next AS (SELECT o.id AS outbox_id, c.id, c.number, c.language, e.rfc_message_id, e.references_ids,
-                              b.address, b.reply_domain, b.smtp_host, b.smtp_port, b.secret_ref, b.plus_addressing
+              next AS (SELECT o.id AS outbox_id, c.id, c.number, c.language, '<' || e.rfc_message_id || '>' AS reply_to,
+                              ARRAY(SELECT '<' || r.id || '>' FROM unnest(e.references_ids) WITH ORDINALITY r(id, n)
+                                    ORDER BY r.n) AS refs, b.address, b.reply_domain, b.smtp_host, b.smtp_port, b.secret_ref, b.plus_addressing
                        FROM t, outbox o JOIN messages m ON m.id = o.message_id JOIN email_meta e ON e.message_id_pk = m.id
                        JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
                        WHERE o.kind = 'ack_email' AND b.enabled AND b.send_mode = 'live' AND c.status = 'open'
@@ -147,9 +133,10 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
                        ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = t.now + $4::bigint * interval '1 second'
          FROM next n, t WHERE o.id = n.outbox_id
-         RETURNING o.id::text, o.message_id::text, o.attempts, o.recipient, n.id::text, n.number, n.language,
-                   n.rfc_message_id, n.references_ids, n.address::text, n.reply_domain, n.smtp_host, n.smtp_port,
-                   n.secret_ref, n.plus_addressing",
+         RETURNING o.id::text AS outbox_id, o.message_id::text AS message_id, o.attempts, o.recipient AS \"to\",
+                   n.id::text AS conversation_id, n.number, n.language, n.reply_to AS in_reply_to, n.refs AS \"references\",
+                   n.address::text AS address, n.reply_domain, n.smtp_host AS host, n.smtp_port AS port, n.secret_ref,
+                   n.plus_addressing",
     )
     .bind(now.as_unix_micros())
     .bind(i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?)
@@ -158,44 +145,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
-    let Some((
-        outbox_id,
-        message_id,
-        attempts,
-        to,
-        conversation_id,
-        number,
-        language,
-        id,
-        references,
-        address,
-        reply_domain,
-        host,
-        port,
-        secret_ref,
-        plus_addressing,
-    )) = row
-    else {
-        return Ok(None);
-    };
-    let angle = |id: &str| format!("<{id}>");
-    Ok(Some(ClaimedAck {
-        claimed: Claimed { outbox_id, message_id, attempts: u32::try_from(attempts).map_err(|_| RepoError::Corrupt)? },
-        to,
-        conversation_id,
-        number: u64::try_from(number).map_err(|_| RepoError::Corrupt)?,
-        language,
-        in_reply_to: id.as_deref().map(angle),
-        references: references.iter().map(|r| angle(r)).collect(),
-        mailbox: MailboxSmtp {
-            address,
-            reply_domain,
-            host,
-            port: u16::try_from(port).map_err(|_| RepoError::Corrupt)?,
-            secret_ref,
-            plus_addressing,
-        },
-    }))
+    Ok(claimed)
 }
 
 /// Trace de la remise, écrite AVANT l'envoi : la ligne du registre des envois (`send::record_handover`) et `ack.handed` au

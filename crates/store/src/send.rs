@@ -17,10 +17,11 @@ use crate::conversation::{Change, RepoError, read, since_queued, write_change};
 use crate::recipient;
 
 /// Une ligne réservée : son identifiant, le message à envoyer, et le numéro de cette tentative (1 à 5).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Claimed {
     pub outbox_id: String,
     pub message_id: String,
+    #[sqlx(try_from = "i32")]
     pub attempts: u32,
 }
 
@@ -333,11 +334,12 @@ pub async fn finish_failed(
 }
 
 /// Réglages SMTP de la boîte d'une conversation (sans le secret).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MailboxSmtp {
     pub address: String,
     pub reply_domain: String,
     pub host: String,
+    #[sqlx(try_from = "i32")]
     pub port: u16,
     pub secret_ref: String,
     /// La boîte accepte les adresses « + » : seule condition d'un `Reply-To` signé (EMAIL §3).
