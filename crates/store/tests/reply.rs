@@ -1249,7 +1249,7 @@ async fn ac_p2_t10_resend_waits_for_a_mode_change_in_progress() -> TestResult {
             Ok::<_, Box<dyn std::error::Error + Send + Sync>>(done)
         }
     });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 1).await?;
     assert!(!resend.is_finished(), "le renvoi doit attendre le changement de mode");
     change.commit().await?;
     let refused = resend.await?.map_err(|e| e.to_string())?;
@@ -1289,20 +1289,30 @@ async fn ac_p2_t10_held_reply_cannot_be_cancelled_or_resent() -> TestResult {
 #[tokio::test]
 async fn ac_p2_t10_reply_queued_during_a_mode_change_waits_for_it() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
-    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    // Une réponse attend déjà dans une boîte en marche parallèle.
+    let (id, before) = queued_reply(&pool).await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
     let app = app_pool(&pool).await?;
-    let (decided, _) = reply(&app, id).await?;
+    let (decided, after) = reply(&app, id).await?;
     let mut change = pool.begin().await?;
-    sqlx::query("SELECT 1 FROM mailboxes FOR UPDATE").execute(&mut *change).await?;
+    let (support, live) = (domain::EmailAddress::parse("support@example.org")?, domain::mailbox::SendMode::Live);
+    let now = Timestamp::from_unix_micros(NOW)?;
+    store::send_mode::set(&mut change, &support, live, store::send_mode::Waiting::Refuse, now).await?;
     let writer = tokio::spawn({
         let app = app.clone();
         async move { queue(&app, &decided, "Salam").await }
     });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 1).await?;
     assert!(!writer.is_finished(), "la mise en file doit attendre le changement de mode");
     change.commit().await?;
     writer.await??;
-    assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'queued'").await?, 1);
+    let states: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id::text, delivery::text FROM messages WHERE kind = 'public_reply' ORDER BY delivery::text",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let held = (before.to_string(), "held".to_owned());
+    assert_eq!(states, [held, (after.to_string(), "queued".to_owned())], "retenue avant, en file après");
     Ok(())
 }
 

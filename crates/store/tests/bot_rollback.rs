@@ -375,7 +375,7 @@ async fn ac_p5_t3_rollback_and_publish_one_wins() -> R {
         rollback_with(&p1, 5, 1, seen, &allowed().map_err(|e| e.to_string())?).await.map_err(|e| e.to_string())
     });
     let forward = tokio::spawn(async move { publish(&p2, 6).await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 2).await?;
     hold.commit().await?;
     let (back, forward) = (back.await?, forward.await?);
     assert!(matches!((&back, &forward), (Ok(3), Err(_)) | (Err(_), Ok(3))), "{back:?} {forward:?}");

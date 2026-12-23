@@ -256,7 +256,7 @@ async fn ac_p5_t3_concurrent_publish_one_wins() -> R {
     let (p1, p2, s1, s2) = (pool.clone(), pool.clone(), seen.clone(), seen.clone());
     let a = tokio::spawn(async move { publish(&p1, 2, &s1).await });
     let b = tokio::spawn(async move { publish(&p2, 3, &s2).await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 2).await?;
     hold.commit().await?;
     let mut outcomes = [a.await?, b.await?];
     outcomes.sort_by_key(Result::is_err);
@@ -276,7 +276,7 @@ async fn ac_p5_t3_publish_double_click_same_version() -> R {
     let (p1, p2, s1, s2) = (pool.clone(), pool.clone(), seen.clone(), seen.clone());
     let a = tokio::spawn(async move { publish(&p1, 2, &s1).await });
     let b = tokio::spawn(async move { publish(&p2, 2, &s2).await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 2).await?;
     hold.commit().await?;
     assert_eq!([a.await?, b.await?], [Ok(2), Ok(2)]);
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 2);
@@ -309,7 +309,7 @@ async fn ac_p5_t3_publish_conflicts_with_pending_gesture() -> R {
     sqlx::query("UPDATE bot_draft SET revision = revision + 1").execute(&mut *gesture).await?;
     let (p, s) = (pool.clone(), seen.clone());
     let publishing = tokio::spawn(async move { publish(&p, 2, &s).await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 1).await?;
     gesture.commit().await?;
     assert_eq!(publishing.await?, Err(BotStoreError::Conflict));
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 1);
@@ -585,7 +585,7 @@ async fn ac_p5_t3_load_ignores_moved_pointer() -> R {
         sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut *hold).await?;
         let p = pool.clone();
         let checking = tokio::spawn(async move { load(&p, &allowed().map_err(|_| BotStoreError::Corrupt)?).await });
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        testkit::db::wait_for_locks(&pool, 1).await?;
         sqlx::query("UPDATE bot_live SET version = 2").execute(&mut *hold).await?;
         hold.commit().await?;
         assert_eq!(checking.await?, Err(BotStoreError::Conflict), "{state}");
