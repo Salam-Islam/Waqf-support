@@ -155,6 +155,28 @@ fn ac_p1_t9b_no_header_injection_from_subject() -> R<()> {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (T9) : une demande ouverte à la suite d'une autre garde l'ancien sujet ; un seul numéro part, le sien.
+#[test]
+fn ac_p1_t9b_subject_carries_only_its_own_number() -> R<()> {
+    let f = fixture("en", "Hello")?;
+    for (subject, expected) in [
+        ("Re: Écran noir [WS-5]", "Re: Écran noir [WS-1234]"),
+        ("Écran noir [WS-5] [WS-77]", "Re: Écran noir [WS-1234]"),
+        ("Re: Écran noir [WS-5] Re: [WS-1234]", "Re: Écran noir Re: [WS-1234]"),
+        ("Écran noir [AB-5]", "Re: Écran noir [AB-5] [WS-1234]"),
+        ("Écran noir [WS-05]", "Re: Écran noir [WS-05] [WS-1234]"),
+        ("Écran [WS-5] noir", "Re: Écran noir [WS-1234]"),
+        ("Horaires [WS-12] urgent", "Re: Horaires urgent [WS-1234]"),
+        ("[WS-12] Re: Horaires", "Re: Horaires [WS-1234]"),
+        ("Écran noir [salle]", "Re: Écran noir [salle] [WS-1234]"),
+    ] {
+        let email = build(&f, |r| r.subject = subject)?;
+        let parsed = MessageParser::default().parse(&email.raw).ok_or("illisible")?;
+        assert_eq!(parsed.subject(), Some(expected), "{subject}");
+    }
+    Ok(())
+}
+
 fn html_of(email: &ComposedEmail) -> R<String> {
     let parsed = MessageParser::default().parse(&email.raw).ok_or("illisible")?;
     Ok(parsed.body_html(0).ok_or("pas de HTML")?.replace("\r\n", "\n"))
@@ -527,7 +549,34 @@ fn any_file() -> impl Strategy<Value = (String, FileKind, Vec<u8>)> {
         .prop_map(|(name, (kind, head), tail)| (name, kind, [head, &tail[..]].concat()))
 }
 
+/// Morceaux d'un sujet hostile : numéros entiers, coupés, imbriqués, et de quoi atteindre la borne de longueur.
+fn subject_piece() -> impl Strategy<Value = String> {
+    let fixed = ["[WS-12]", "[WS-", "12]", "[", "]", "WS-7", "[AB-3]", "Re: ", " ", "é"].map(str::to_owned).to_vec();
+    prop_oneof![8 => proptest::sample::select(fixed), 1 => (150_usize..200).prop_map(|n| "x".repeat(n))]
+}
+
 proptest! {
+    /// Audit du 22 déc. 2026 (T9) : quel que soit le sujet reçu, la réponse du contact est lue avec le numéro de sa demande.
+    #[test]
+    fn prop_p1_t9b_subject_reads_back_its_own_number(
+        pieces in proptest::collection::vec(subject_piece(), 0..24),
+        n in 1_u64..100_000,
+    ) {
+        let subject = pieces.concat();
+        let prefix = domain::ConversationPrefix::parse("WS").map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let number = domain::ConversationNumber::new(n).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let text = number.to_text(&prefix);
+        let f = fixture("en", "Hello").map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let email = build(&f, |r| {
+            r.subject = &subject;
+            r.number = &text;
+        })
+        .map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let parsed = MessageParser::default().parse(&email.raw).ok_or(TestCaseError::fail("illisible"))?;
+        let sent = parsed.subject().unwrap_or_default();
+        prop_assert_eq!(domain::threading::subject_number(sent, &prefix), Some(number), "{}", sent);
+    }
+
     /// P1-T7d2 : quel que soit le nom saisi (toutes écritures, ponctuation, long) et le contenu, l'email composé se
     /// relit par `mail-parser` avec, dans l'ordre, les mêmes noms nettoyés et les mêmes octets.
     #[test]
