@@ -55,7 +55,7 @@ pub async fn claim_except(
     // jamais réservée, même si `hold` n'a pas pu la retenir. Un bail échu n'est jamais repris (`lost`).
     let mut tx = pool.begin().await?;
     lock_mailboxes(&mut tx).await?;
-    let refused = refusals(&mut tx, now).await?;
+    let refused = refusals(&mut tx, now, None).await?;
     let waiting = refused.into_iter().filter(|refusal| refusal.waiting).map(|refusal| refusal.address);
     let aside: Vec<String> = aside.iter().cloned().chain(waiting).collect();
     let row: Option<ClaimedRow> = sqlx::query_as(
@@ -83,6 +83,12 @@ pub async fn claim_except(
 /// Mot de passe d'envoi refusé, dans `outbox.send_error` (`SendFailure::Auth`).
 const AUTH_REFUSED: &str = "^smtp_transient(:5[0-9]{2})?$";
 
+/// Dernier délai du barème, en secondes : un essai par heure.
+const LAST_BACKOFF: u64 = {
+    let [.., last] = limits::OUTBOX_BACKOFF_SECS;
+    last
+};
+
 /// Boîte dont une réponse ou une annonce en file a eu son mot de passe refusé.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -95,9 +101,10 @@ pub struct Refusal {
 
 /// Les boîtes au mot de passe refusé. Tout ce qui envoie par une boîte la consulte (réponses, annonces, empreinte d'audit,
 /// sonde du canari) : un seul essai pour tous, sinon le fournisseur pourrait verrouiller le compte. Une annonce part de la
-/// première boîte activée (`notices::sender`). Une ligne close après un refus compte jusqu'à l'heure de l'essai suivant :
-/// sinon, un jour après, chaque ligne trop ancienne laisserait la suivante essayer aussitôt.
-async fn refusals(conn: &mut PgConnection, now: Timestamp) -> Result<Vec<Refusal>, RepoError> {
+/// première boîte activée (`notices::sender`). Une ligne close après un refus retient la boîte jusqu'à l'heure de l'essai
+/// suivant (sinon, un jour après, chaque ligne trop ancienne laisserait la suivante essayer aussitôt), et ses refus comptent
+/// une heure de plus : celle qui prend le relais garde le rythme. `except` : la ligne (`outbox.id`) qui vient d'essayer.
+async fn refusals(conn: &mut PgConnection, now: Timestamp, except: Option<&str>) -> Result<Vec<Refusal>, RepoError> {
     let rows: Vec<(String, i32, bool)> = sqlx::query_as(
         "SELECT b.address::text, max(r.attempts),
                 bool_or(r.lease_until IS NOT NULL OR r.next_attempt_at > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond')
@@ -106,11 +113,14 @@ async fn refusals(conn: &mut PgConnection, now: Timestamp) -> Result<Vec<Refusal
                                          ELSE (SELECT id FROM mailboxes WHERE enabled ORDER BY id LIMIT 1) END
          WHERE r.kind IN ('send_email', 'notify_agent') AND r.sent_at IS NULL AND r.send_error ~ $2
            AND ((r.cancelled_at IS NULL AND r.dead_at IS NULL)
-                OR r.next_attempt_at > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond')
+                OR r.next_attempt_at > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - $3::bigint * interval '1 second')
+           AND ($4::uuid IS NULL OR r.id <> $4::uuid)
          GROUP BY b.address",
     )
     .bind(now.as_unix_micros())
     .bind(AUTH_REFUSED)
+    .bind(i64::try_from(LAST_BACKOFF).map_err(|_| RepoError::Corrupt)?)
+    .bind(except)
     .fetch_all(conn)
     .await?;
     rows.into_iter()
@@ -120,10 +130,15 @@ async fn refusals(conn: &mut PgConnection, now: Timestamp) -> Result<Vec<Refusal
         .collect()
 }
 
-/// Le refus en cours de la boîte `address`, s'il y en a un.
-pub async fn refusal(pool: &PgPool, address: &str, now: Timestamp) -> Result<Option<Refusal>, RepoError> {
+/// Le refus en cours de la boîte `address`, s'il y en a un, sans compter la ligne `except`.
+pub async fn refusal(
+    pool: &PgPool,
+    address: &str,
+    except: Option<&str>,
+    now: Timestamp,
+) -> Result<Option<Refusal>, RepoError> {
     let mut conn = pool.acquire().await?;
-    Ok(refusals(&mut conn, now).await?.into_iter().find(|refusal| refusal.address == address))
+    Ok(refusals(&mut conn, now, except).await?.into_iter().find(|refusal| refusal.address == address))
 }
 
 /// Réserve les réponses de la boîte `address` qui attendent depuis `OUTBOX_HOLD_MAX`, au plus `OUTBOX_BATCH_MAX` : le mot
@@ -406,13 +421,13 @@ pub async fn finish_failed(
     now: Timestamp,
 ) -> Result<(), RepoError> {
     let delay = retry_after.map(|d| i64::try_from(d.as_secs())).transpose().map_err(|_| RepoError::Corrupt)?;
-    // Mot de passe refusé : même close, la ligne retient les autres de sa boîte jusqu'à l'heure suivante (`refusals`).
-    let last_delay = limits::OUTBOX_BACKOFF_SECS.last().copied().unwrap_or(3_600);
+    // Mot de passe refusé : même close, la ligne retient les autres de sa boîte jusqu'à l'heure suivante, et porte le nombre
+    // d'essais de la boîte (`claimed.attempts`, relevé par l'appelant), sans approcher de la fin (`refusals`).
     let mut tx = pool.begin().await?;
     let conversation = lock_conversation(&mut tx, &claimed.message_id).await?;
     let ended = sqlx::query(
         "UPDATE outbox SET send_error = $3, lease_until = NULL,
-                           attempts = CASE WHEN $4::bigint IS NULL THEN attempts ELSE least(attempts, $5 - 1) END,
+                           attempts = CASE WHEN $4::bigint IS NULL THEN attempts ELSE greatest(least(attempts, $5 - 1), least($8, $5 - 2)) END,
                            dead_at = CASE WHEN $4::bigint IS NULL THEN ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') END,
                            next_attempt_at = CASE WHEN $4::bigint IS NULL AND $3 !~ $6 THEN next_attempt_at
                                                   ELSE ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + coalesce($4::bigint, $7) * interval '1 second' END
@@ -424,7 +439,8 @@ pub async fn finish_failed(
     .bind(delay)
     .bind(i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?)
     .bind(AUTH_REFUSED)
-    .bind(i64::try_from(last_delay).map_err(|_| RepoError::Corrupt)?)
+    .bind(i64::try_from(LAST_BACKOFF).map_err(|_| RepoError::Corrupt)?)
+    .bind(i32::try_from(claimed.attempts).map_err(|_| RepoError::Corrupt)?)
     .execute(&mut *tx)
     .await?
     .rows_affected();

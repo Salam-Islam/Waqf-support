@@ -155,7 +155,7 @@ where
     if let Err(error) = send::hold(pool, &cap, now).await {
         tracing::warn!(%error, "retenue de la marche parallèle remise au passage suivant");
     }
-    let Some(claimed) = send::claim_except(pool, &cap, now, aside).await? else { return Ok(Outcome::Idle) };
+    let Some(mut claimed) = send::claim_except(pool, &cap, now, aside).await? else { return Ok(Outcome::Idle) };
     let context = {
         let mut conn = pool.acquire().await?;
         send::context(&mut conn, &claimed).await?
@@ -229,6 +229,11 @@ where
     if failure.mailbox_down() || failure == SendFailure::Unknown {
         aside.push(context.mailbox.address.clone());
     }
+    if matches!(failure, SendFailure::Auth { .. }) {
+        // Même calcul que les annonces : le rythme est celui de la boîte, pas de cette réponse.
+        let others = send::refusal(pool, &context.mailbox.address, Some(&claimed.outbox_id), now).await?;
+        claimed.attempts = claimed.attempts.max(others.map_or(1, |others| others.tries + 1));
+    }
     let due = Timestamp::from_unix_micros(claimed.due_us).map_err(|_| RepoError::Corrupt)?;
     let retry = failure.reply_retry_after(claimed.attempts, now.duration_since(due).unwrap_or_default());
     tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une réponse échoué");
@@ -263,7 +268,7 @@ pub(crate) async fn password_refused(
 /// La boîte attend-elle le prochain essai de son mot de passe (`send::refusal`) ? L'empreinte d'audit et la sonde du canari
 /// n'ajoutent pas le leur.
 pub(crate) async fn password_held(pool: &PgPool, address: &str, now: Timestamp) -> Result<bool, RepoError> {
-    Ok(send::refusal(pool, address, now).await?.is_some_and(|refusal| refusal.waiting))
+    Ok(send::refusal(pool, address, None, now).await?.is_some_and(|refusal| refusal.waiting))
 }
 
 /// Code journalisé quand rien n'a été envoyé pour cette raison.

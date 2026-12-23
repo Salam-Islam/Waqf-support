@@ -163,11 +163,15 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 - ClamAV : signatures mises à jour toutes les heures ; si `clamd` est indisponible, `scan=pending` et le fichier n'est **pas** téléchargeable (on échoue en mode fermé).
 - **Mot de passe d'envoi refusé par le serveur SMTP** : un seul essai pour toute la boîte, réponses et annonces à l'équipe ensemble
   (`store::send::refusal`) ; le reste attend son issue sans se connecter. Relances après 1, 5, 15 et 60 min, puis une fois par heure et par
-  boîte : un mot de passe faux ne martèle pas le serveur. Une réponse attend 24 heures environ (`OUTBOX_HOLD_MAX`), puis passe en échec et la
+  boîte, même quand une autre ligne prend le relais : un mot de passe faux ne martèle pas le serveur. Limite : le contrôle se fait juste avant
+  l'envoi, sans verrou, donc au plus deux connexions si une réponse et une annonce arrivent à échéance au même instant (l'empreinte et la sonde, ci-dessous, peuvent
+  de même tomber sur cet instant). Une réponse attend 24 heures environ (`OUTBOX_HOLD_MAX`), puis passe en échec et la
   demande revient à l'équipe ; une annonce attend 24 heures (`NOTICE_MAX_AGE`), puis est annulée avec une alerte.
   L'empreinte d'audit et la sonde du canari n'essaient pas non plus pendant cette attente. Sans réponse ni annonce en file, elles essaient chacune
   une fois par heure au plus.
-  L'exploitant est alerté par le journal d'erreurs (jamais le mot de passe) et par `envoi_bloque` dans `/tasksz`.
+  L'exploitant est alerté par le journal d'erreurs (jamais le mot de passe) et par `envoi_bloque` dans `/tasksz`. `envoi_bloque` ne dit rien quand
+  seules la sonde du canari ou l'empreinte sont refusées : leur propre alerte reste (`canari_perdu`, `empreinte_en_panne`). Une sonde retenue
+  compte comme perdue : `canari_perdu` sonne alors comme une panne de réception, alors que c'est l'envoi qui attend.
 
 ## 7. Données personnelles (RGPD)
 

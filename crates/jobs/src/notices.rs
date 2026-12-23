@@ -77,7 +77,7 @@ where
     let cap = crate::outbox::send_capability();
     let Some(mailbox) = notices::sender(pool).await? else { return Ok(Outcome::Idle) };
     // Mot de passe déjà refusé, à une réponse ou à une annonce : personne n'essaie avant l'heure prévue.
-    let refusal = store::send::refusal(pool, &mailbox.address, now).await?;
+    let refusal = store::send::refusal(pool, &mailbox.address, None, now).await?;
     if refusal.as_ref().is_some_and(|refusal| refusal.waiting) {
         return Ok(Outcome::Idle);
     }

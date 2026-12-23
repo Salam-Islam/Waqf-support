@@ -601,6 +601,50 @@ async fn ac_p1_t9c_notices_and_replies_share_one_try_per_hour() -> TestResult {
     Ok(())
 }
 
+/// Relecture de sécurité (m2) : la réponse qui prend le relais de celle qui essayait (annulée, ou morte après 24 h) garde le
+/// rythme atteint par la boîte, un essai par heure, au lieu de repartir à 1, 5 et 15 minutes.
+#[tokio::test]
+async fn ac_p1_t9c_next_reply_keeps_the_hourly_pace() -> TestResult {
+    const MINUTE: i64 = 60_000_000;
+    for (cancelled, end, expected) in [(true, 330, [141, 201, 261, 321]), (false, 1_710, [1_521, 1_581, 1_641, 1_701])]
+    {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+            .bind(T0)
+            .execute(&pool)
+            .await?;
+        sqlx::query(
+            "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+               VALUES ($1::uuid, 'public_reply', $2::uuid, 'Suite', 'queued') RETURNING id)
+             INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
+               SELECT 'send_email', 'send_email:' || id, jsonb_build_object('message_id', id), id, t, t
+                 FROM m, (SELECT 'epoch'::timestamptz + $3 * interval '1 microsecond' AS t) due",
+        )
+        .bind(CONVERSATION)
+        .bind(AGENT)
+        .bind(T0 + if cancelled { 90 } else { 600 } * MINUTE)
+        .execute(&pool)
+        .await?;
+        let app = app_pool(&pool).await?;
+        let fake = Fake::new(vec![Err(SendFailure::Auth { code: Some(535) }); 1_000]);
+        let mut tries = Vec::new();
+        for minute in 0..=end {
+            if cancelled && minute == 100 {
+                sqlx::query("UPDATE outbox SET cancelled_at = now() WHERE message_id = $1::uuid")
+                    .bind(MESSAGE)
+                    .execute(&pool)
+                    .await?;
+            }
+            let before = fake.calls().len();
+            batch(&app, &fake, T0 + minute * MINUTE).await?;
+            tries.extend(std::iter::repeat_n(minute, fake.calls().len() - before));
+        }
+        assert_eq!(tries.get(tries.len().saturating_sub(4)..), Some(&expected[..]), "{tries:?}");
+    }
+    Ok(())
+}
+
 /// L'attente est bornée : un jour après le départ prévu, la réponse passe en échec, la demande revient à l'équipe et la
 /// surveillance se tait. Un échec passager ordinaire n'est pas dit « boîte bloquée ».
 #[tokio::test]
