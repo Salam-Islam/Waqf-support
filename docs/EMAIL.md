@@ -42,7 +42,8 @@ IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossie
        boucle (notre propre boîte authentifiée, ou même expéditeur > 20 messages / heure, décompte de P1-T5 :
          seuls comptent les emails dans le même cas d'authentification que celui qu'on classe (DMARC `pass` du serveur de
          confiance pour le domaine du `From`, ou non), pour que des emails usurpés ne fassent pas taire un expéditeur authentifié)
-       spam : signaux du fournisseur seulement (dossier des indésirables, X-Spam-Flag / X-Spam-Status à yes), aucune heuristique de contenu ;
+       spam : dossier des indésirables du fournisseur seulement, aucune heuristique de contenu. X-Spam-Flag / X-Spam-Status à yes ne classent rien :
+         ils ne disent pas quel serveur les a posés (un relais qui se trompe cacherait une vraie demande) ; ils retiennent seulement l'accusé (§4.2) ;
          une réponse rattachée à une conversation existante y entre, marquée « venue des indésirables », sans la passer en spam ni accusé.
          Avant tout en-tête que l'expéditeur pose lui-même (audit du 9 déc., M2 : un `List-Id` ou un `X-Waqf-Loop` faisait sortir un spam).
          Donc un bounce ou une auto-réponse rangés aux indésirables sont du spam ; une réponse rattachée y entre sans rouvrir ni notifier.
@@ -138,7 +139,7 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 ### 4.2 Accusé de réception automatique
 État : existe (P1-T16a), **éteint par défaut** (`auto_ack = true` pour l'allumer, OPERATIONS §2). Éteint, rien n'est écrit : l'allumer plus tard n'envoie donc rien pour les anciennes demandes.
 - **Quand** (`domain::ack::ack_to`, pur ; dans le doute, rien) : seulement pour une **nouvelle** demande née d'un email, y compris la suite d'une demande fermée écrite par son contact. Il faut tout ceci à la fois :
-  - email classé « humain » (donc jamais une auto-réponse, même reconnue à son seul sujet, un avis de non-remise, une liste, un indésirable, une boucle) ; ni `Return-Path` vide, ni en-tête `X-Auto-Response-Suppress` ;
+  - email classé « humain » (donc jamais une auto-réponse, même reconnue à son seul sujet, un avis de non-remise, une liste, un indésirable, une boucle) ; ni `Return-Path` vide, ni en-tête `X-Auto-Response-Suppress`, ni `X-Spam-Flag` ou `X-Spam-Status` à `yes`, quel que soit le serveur qui l'a posé ;
   - expéditeur ni suspect ni `sender_mismatch`, et **DMARC `pass` aligné**, lu dans l'en-tête du serveur de la boîte (§5). Absent, `none`, ou SPF seul : aucun accusé. Sans cette preuve, l'accusé irait à une adresse peut-être usurpée, donc à quelqu'un qui n'a rien écrit. Une boîte sans `authserv_id` n'envoie donc **aucun** accusé ;
   - adresse lue par quelqu'un : ni `noreply` et ses variantes (en plusieurs langues), ni adresse de service (`postmaster`, `bounces`…), ni une de nos boîtes (même coupée), ni un compte de l'équipe, comparés avec et sans l'étiquette `+…` de l'expéditeur ;
   - email daté de moins de 24 h (`limits::ACK_MAX_AGE`), et pas du futur (1 h de tolérance, `limits::ACK_CLOCK_SKEW`). La date est celle que l'expéditeur écrit : cette règle évite des accusés tardifs, elle n'arrête pas un abus : une boîte relevée pour la première fois ou après une longue panne n'écrit pas pour de vieux emails.

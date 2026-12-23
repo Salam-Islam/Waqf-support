@@ -182,21 +182,21 @@ fn ac_p1_t4_loop_header_own_address_and_rate() -> TestResult {
     Ok(())
 }
 
-/// D3 : seulement les signaux du fournisseur, jamais une heuristique de contenu.
+/// D3 : seulement le dossier des indésirables, jamais une heuristique de contenu ni un en-tête `X-Spam-*`, qui ne dit
+/// pas quel serveur l'a posé (audit du 22 déc. 2026, T12).
 #[test]
 fn ac_p1_t4_spam_only_from_provider_signals() -> TestResult {
     let plain = parsed(&email("Promo <promo@example.net>", "Gagnez un iPhone gratuit !!!", ""))?;
     assert_eq!(classify(&plain, MailFolder::Inbox, &own(), 0), Category::Human);
     assert_eq!(classify(&plain, MailFolder::Junk, &own(), 0), Category::Spam);
-    assert_eq!(human("Lot", "X-Spam-Flag: YES\r\n")?, Category::Spam);
-    assert_eq!(human("Lot", "X-Spam-Status: Yes, score=9.1 required=5.0\r\n")?, Category::Spam);
-    assert_eq!(human("Lot", "X-Spam-Flag: NO\r\nX-Spam-Status: No, score=0.1\r\n")?, Category::Human);
+    assert_eq!(human("Lot", "X-Spam-Flag: YES\r\n")?, Category::Human);
+    assert_eq!(human("Lot", "X-Spam-Status: Yes, score=9.1 required=5.0\r\n")?, Category::Human);
     assert_eq!(effects(Category::Spam).status, StatusEffect::MarkSpam);
     Ok(())
 }
 
 /// Audit du 9 déc. 2026 (M2) : un en-tête qu'un expéditeur pose lui-même (`List-Id`, `Precedence`, `X-Waqf-Loop`,
-/// `Auto-Submitted`) ne fait pas sortir un email des indésirables ni d'un signal de spam du fournisseur. Seule une vraie
+/// `Auto-Submitted`) ne fait pas sortir un email des indésirables. Seule une vraie
 /// boucle (notre boîte authentifiée, ou le débit d'un expéditeur) passe avant le spam.
 #[test]
 fn ac_p1_t4_spam_signal_beats_sender_headers() -> TestResult {
@@ -208,8 +208,6 @@ fn ac_p1_t4_spam_signal_beats_sender_headers() -> TestResult {
     ] {
         let mail = parsed(&email("Promo <promo@example.net>", "Gagnez un iPhone", headers))?;
         assert_eq!(classify(&mail, MailFolder::Junk, &own(), 0), Category::Spam, "indésirables : {headers}");
-        let flagged = email("Promo <promo@example.net>", "Gagnez un iPhone", &format!("X-Spam-Flag: YES\r\n{headers}"));
-        assert_eq!(category(&flagged)?, Category::Spam, "signal du fournisseur : {headers}");
     }
     let plain = parsed(&email("Nadia <nadia@example.net>", "Question", ""))?;
     let max = limits::LOOP_MAX_PER_SENDER_PER_HOUR;

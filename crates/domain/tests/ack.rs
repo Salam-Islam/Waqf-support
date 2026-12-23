@@ -165,6 +165,11 @@ fn ac_p1_t16_no_ack_when_the_email_refuses_one() -> TestResult {
     assert_eq!(ack(&with("return-path", " <> "))?, None);
     assert!(ack(&with("return-path", "<nadia@example.net>"))?.is_some());
     assert_eq!(ack(&with("x-auto-response-suppress", "OOF, AutoReply"))?, None);
+    // Jugé indésirable par un serveur, on ne sait pas lequel : la demande s'ouvre, mais rien ne part tout seul (T12).
+    assert_eq!(ack(&with("x-spam-flag", " YES"))?, None);
+    assert_eq!(ack(&with("x-spam-status", "Yes, score=9.1 required=5.0"))?, None);
+    assert!(ack(&with("x-spam-flag", "NO"))?.is_some());
+    assert!(ack(&with("x-spam-status", "No, score=0.1"))?.is_some());
     Ok(())
 }
 
