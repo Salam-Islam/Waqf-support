@@ -20,8 +20,8 @@
 {%- else %}
 <ul class="conversations">
 {%- for r in lib.rows %}
-<li class="conversation"><div class="conv-body">
-<a class="conv-name" href="/responses/{{ r.id }}"{% if r.lang != tr.lang() %} lang="{{ r.lang }}"{% endif %}><bdi>{{ r.title }}</bdi></a>
+<li class="conversation"{% if r.current %} aria-current="true"{% endif %}><div class="conv-body">
+<a class="conv-name" href="/responses/{{ r.id }}{% if lib.late %}?view=late{% endif %}"{% if r.lang != tr.lang() %} lang="{{ r.lang }}"{% endif %}><bdi>{{ r.title }}</bdi></a>
 <p class="conv-marks">{% for (kind, text) in r.marks %}<span class="mark mark-{{ kind }}">{{ text }}</span>{% endfor %}</p>
 </div></li>
 {%- endfor %}
