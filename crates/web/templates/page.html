@@ -1,0 +1,16 @@
+{#- Pages hors des demandes (P1-T22e) : la navigation, puis une colonne qui défile. Pas d'`id="volet"` : rien n'est relu en arrière-plan. #}
+{% extends "base.html" %}
+{% block content %}
+<div class="screen seule">
+<div class="volet">
+{% let fold = false %}{% include "rail.html" %}
+</div>
+{% include "palette.html" %}
+{%- block shortcuts %}
+{% let shortcuts = &crate::inbox::PAGE_SHORTCUTS %}{% include "shortcuts_help.html" %}
+{%- endblock %}
+<main id="main"{% block main_attrs %}{% endblock %}>
+{%- block main %}{% endblock %}
+</main>
+</div>
+{% endblock %}

@@ -6,6 +6,7 @@ use askama::Template;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use domain::authz::Principal;
 use domain::conversation::Priority;
 use domain::inbox::{
     AgeFilter, AssigneeFilter, InboxSort, InboxView, LanguageFilter, RelativeTime, ReplyFilter, neutralize_bidi,
@@ -15,7 +16,7 @@ use domain::tag::TagSlug;
 use domain::{AgentId, ConversationNumber, ConversationPrefix};
 use store::agents::Assignable;
 use store::conversation::RepoError;
-use store::inbox::{self, InboxRow, ListFilter, SlaMark};
+use store::inbox::{self, InboxRow, ListFilter, SlaMark, ViewCounts};
 use store::tags::{CatalogueTag, TagState};
 
 use crate::conversation_page::{LANGUAGES, known_language, priority_key, tag_label};
@@ -289,29 +290,120 @@ type ToolLink = (&'static str, &'static str, &'static str);
 /// Un choix d'un filtre : (valeur dans l'adresse, clé de traduction, choisi).
 type FilterOption = (&'static str, &'static str, bool);
 
-/// Zones communes à l'inbox et à la page d'une conversation : la zone des vues et la liste de la vue.
+/// Touches des pages sans liste, pour l'aide : (touche, clé de traduction).
+pub(crate) const PAGE_SHORTCUTS: [(&str, &str); 3] =
+    [("/", "go-search"), ("Ctrl K", "shortcut-palette"), ("?", "shortcut-help")];
+
+/// Navigation commune (`rail.html`) et palette, sur les demandes comme sur les autres pages (P1-T22e).
+pub(crate) struct Nav {
+    /// À moi, Libres, Mentions, Toutes ; seulement les vues visibles pour ce rôle.
+    pub(crate) rail: Vec<NavView>,
+    /// Toutes les vues, pour la palette : (nom, clé de traduction).
+    pub(crate) views: Vec<(&'static str, String)>,
+    /// Commandes de la palette autres que les vues.
+    pub(crate) actions: Vec<PaletteAction>,
+    /// Adresse de l'entrée ouverte parmi `tools` ; vide sur les demandes.
+    pub(crate) here: &'static str,
+    /// Autres pages de la navigation (adresse, clé de traduction, icône) selon les droits, puis celles du menu
+    /// « Réglages ». La page liée refait le contrôle.
+    pub(crate) tools: Vec<ToolLink>,
+    pub(crate) settings: Vec<ToolLink>,
+    pub(crate) agent: String,
+    pub(crate) agent_initial: String,
+}
+
+impl Nav {
+    /// `view` : la vue affichée sur les demandes.
+    fn of(principal: &Principal, counts: &ViewCounts, agent: Option<&str>, view: Option<InboxView>) -> Self {
+        // Seul qui peut écrire une note peut être nommé : un lecteur n'a pas de vue « Mentions ».
+        let mentions = domain::authz::can_note(principal).is_ok().then_some(InboxView::Mentions);
+        let rail = [Some(InboxView::Mine), Some(InboxView::Unassigned), mentions, Some(InboxView::Open)];
+        let rail: Vec<InboxView> = rail.into_iter().flatten().collect();
+        let beyond = [InboxView::Late, InboxView::Soon, InboxView::MinePending, InboxView::MineSnoozed];
+        let beyond =
+            beyond.into_iter().chain([InboxView::Pending, InboxView::Snoozed, InboxView::Resolved, InboxView::Spam]);
+        let views = rail.iter().copied().chain(beyond).map(|v| (v.as_str(), view_link(v, counts, view).label));
+        let views = views.collect();
+        let whole = |v| view == Some(v) && v.tabs().is_none();
+        let rail = rail.into_iter().map(|v| {
+            let link = view_link(v, counts, view);
+            NavView {
+                // « Toutes » compte sur ses onglets : un nombre qui ne demande rien à personne n'est pas ici.
+                count: link.count.filter(|_| v != InboxView::Open),
+                here: (view.map(InboxView::place) == Some(v)).then_some(if whole(v) { "page" } else { "true" }),
+                ..link
+            }
+        });
+        let rail = rail.collect();
+        let (tools, settings) = tool_links(principal);
+        let agent = neutralize_bidi(agent.unwrap_or_default());
+        let agent_initial = agent.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        Self { rail, views, actions: Vec::new(), here: "", tools, settings, agent, agent_initial }
+    }
+
+    /// La page ouverte est dans le menu « Réglages ».
+    pub(crate) fn in_settings(&self) -> bool {
+        self.settings.iter().any(|(href, ..)| *href == self.here)
+    }
+
+    /// Navigation d'une page `here` hors des demandes. L'erreur est déjà journalisée.
+    pub(crate) async fn load(state: &AppState, principal: &Principal, here: &'static str) -> Result<Self, StatusCode> {
+        let read = async {
+            let mut conn = state.pool.acquire().await?;
+            let sla = inbox::SlaClock { policy: state.settings.sla, now: state.clock.now() };
+            let counts = inbox::counts(&mut conn, principal.agent(), sla).await?;
+            let agent = store::agents::display_name(&mut conn, principal.agent()).await?;
+            Ok::<_, RepoError>((counts, agent))
+        };
+        let (counts, agent) = read.await.map_err(|error| {
+            tracing::error!(%error, "navigation illisible");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+        Ok(Self { here, ..Self::of(principal, &counts, agent.as_deref(), None) })
+    }
+}
+
+/// Lien vers la vue `v` avec son compteur ; `view` : la vue affichée.
+fn view_link(v: InboxView, counts: &ViewCounts, view: Option<InboxView>) -> NavView {
+    let count = match v {
+        InboxView::Unassigned => Some(counts.unassigned),
+        InboxView::Mine => Some(counts.mine),
+        InboxView::MinePending => Some(counts.mine_pending),
+        InboxView::MineSnoozed => Some(counts.mine_snoozed),
+        InboxView::Pending => Some(counts.pending),
+        InboxView::Open => Some(counts.open),
+        InboxView::Snoozed => Some(counts.snoozed),
+        // Mentions non lues seulement : sans elles, pas de compteur.
+        InboxView::Mentions => (counts.mentions > 0).then_some(counts.mentions),
+        // En retard et bientôt en retard : compteur seulement s'il y en a, comme les mentions.
+        InboxView::Late => (counts.late > 0).then_some(counts.late),
+        InboxView::Soon => (counts.soon > 0).then_some(counts.soon),
+        InboxView::Resolved | InboxView::Spam => None,
+    };
+    NavView {
+        name: v.as_str(),
+        label: format!("view-{}", v.as_str()),
+        count: count.map(domain::inbox::count_label),
+        here: (view == Some(v)).then_some("page"),
+    }
+}
+
+/// Zones communes à l'inbox et à la page d'une conversation : la navigation et la liste de la vue.
 pub(crate) struct Screen {
+    pub(crate) nav: Nav,
     pub(crate) view: &'static str,
     /// Clé de traduction de la vue, titre de la liste.
     pub(crate) title: String,
     /// En tête de la liste (P1-T22c) : l'entrée de la navigation, ou la vue quand elle n'a pas d'onglets.
     pub(crate) heading: String,
-    /// Navigation (P1-T22c) : À moi, Libres, Mentions, Toutes ; seulement les vues visibles pour ce rôle.
-    pub(crate) rail: Vec<NavView>,
     /// À traiter, En attente, En pause ; vide pour une vue sans onglets.
     pub(crate) tabs: Vec<NavView>,
     /// « En retard », en tête de la liste dès qu'il y en a ; sinon avec les autres vues.
     pub(crate) late: Option<NavView>,
     /// Vues de « Trier et filtrer » : sans entrée dans la navigation ni onglet.
     pub(crate) others: Vec<NavView>,
-    /// Toutes les vues, pour la palette : (nom, clé de traduction).
-    pub(crate) views: Vec<(&'static str, String)>,
-    pub(crate) agent: String,
-    pub(crate) agent_initial: String,
     pub(crate) rows: Vec<Row>,
     pub(crate) next: Option<String>,
-    /// Commandes de la palette autres que les vues : seulement sur la page d'une conversation.
-    pub(crate) actions: Vec<PaletteAction>,
     /// Étiquette qui filtre la liste (identifiant court, `slug`, déjà validé), reprise dans l'adresse de la page suivante.
     pub(crate) tag: Option<String>,
     /// Catalogue lu pour le choix du filtre (la liste de l'inbox seulement) ; les libellés sont choisis à l'affichage.
@@ -337,10 +429,6 @@ pub(crate) struct Screen {
     /// Les collègues assignables (la liste de l'inbox seulement), puis le nom de l'agent précis du filtre en cours.
     pub(crate) agents: Vec<Assignable>,
     pub(crate) assignee_name: Option<String>,
-    /// Autres pages de la navigation (adresse, clé de traduction, icône) selon les droits, puis celles du menu
-    /// « Réglages ». La page liée refait le contrôle.
-    pub(crate) tools: Vec<ToolLink>,
-    pub(crate) settings: Vec<ToolLink>,
 }
 
 #[derive(Template)]
@@ -357,7 +445,7 @@ struct InboxPage<'a> {
 /// conversation. `current` : numéro de la conversation ouverte à côté de la liste. L'erreur est déjà journalisée.
 pub(crate) async fn load_screen(
     state: &AppState,
-    principal: &domain::authz::Principal,
+    principal: &Principal,
     view: InboxView,
     after: Option<ConversationNumber>,
     filters: &Filters,
@@ -430,49 +518,13 @@ pub(crate) async fn load_screen(
         // Une vue d'un seul statut le dit déjà en tête : la ligne ne le répète pas.
         row.marks.retain(|(kind, _)| *kind != "status" || view == InboxView::Mentions);
     }
-    let count = |v: &InboxView| match v {
-        InboxView::Unassigned => Some(counts.unassigned),
-        InboxView::Mine => Some(counts.mine),
-        InboxView::MinePending => Some(counts.mine_pending),
-        InboxView::MineSnoozed => Some(counts.mine_snoozed),
-        InboxView::Pending => Some(counts.pending),
-        InboxView::Open => Some(counts.open),
-        InboxView::Snoozed => Some(counts.snoozed),
-        // Mentions non lues seulement : sans elles, pas de compteur.
-        InboxView::Mentions => (counts.mentions > 0).then_some(counts.mentions),
-        // En retard et bientôt en retard : compteur seulement s'il y en a, comme les mentions.
-        InboxView::Late => (counts.late > 0).then_some(counts.late),
-        InboxView::Soon => (counts.soon > 0).then_some(counts.soon),
-        InboxView::Resolved | InboxView::Spam => None,
-    };
-    let link = |v: InboxView| NavView {
-        name: v.as_str(),
-        label: format!("view-{}", v.as_str()),
-        count: count(&v).map(domain::inbox::count_label),
-        here: (v == view).then_some("page"),
-    };
+    let link = |v: InboxView| view_link(v, &counts, Some(view));
     let tabs = view.tabs().into_iter().flatten().zip(["tab-open", "tab-pending", "tab-snoozed"]);
     let tabs: Vec<NavView> = tabs.map(|(v, label)| NavView { label: label.to_owned(), ..link(v) }).collect();
-    // Seul qui peut écrire une note peut être nommé : un lecteur n'a pas de vue « Mentions ».
-    let mentions = domain::authz::can_note(principal).is_ok().then_some(InboxView::Mentions);
-    let rail = [Some(InboxView::Mine), Some(InboxView::Unassigned), mentions, Some(InboxView::Open)];
-    let rail: Vec<InboxView> = rail.into_iter().flatten().collect();
     let late = (counts.late > 0).then(|| link(InboxView::Late));
     let mut others = vec![InboxView::Late, InboxView::Soon, InboxView::Resolved, InboxView::Spam];
     others.retain(|v| late.is_none() || *v != InboxView::Late);
-    let beyond = [InboxView::Late, InboxView::Soon, InboxView::MinePending, InboxView::MineSnoozed];
-    let beyond =
-        beyond.into_iter().chain([InboxView::Pending, InboxView::Snoozed, InboxView::Resolved, InboxView::Spam]);
-    let views = rail.iter().copied().chain(beyond).map(|v| (v.as_str(), link(v).label)).collect();
-    let rail = rail.into_iter().map(|v| NavView {
-        // « Toutes » compte sur ses onglets : un nombre qui ne demande rien à personne n'est pas dans la navigation.
-        count: link(v).count.filter(|_| v != InboxView::Open),
-        here: (v == view.place()).then_some(if v == view && tabs.is_empty() { "page" } else { "true" }),
-        ..link(v)
-    });
-    let rail = rail.collect();
     let heading = if tabs.is_empty() { view } else { view.place() };
-    let agent = neutralize_bidi(&agent.unwrap_or_default());
     let filters = Filters { tag: filters.tag.clone().filter(|_| tag_known), assignee, ..filters.clone() };
     // Du plus pressant au moins pressant, comme le tri de la liste.
     let priorities = [Priority::Urgent, Priority::High, Priority::Normal, Priority::Low];
@@ -486,23 +538,17 @@ pub(crate) async fn load_screen(
     } else {
         (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     };
-    let (tools, settings) = tool_links(principal);
     let me = principal.agent().to_string();
-    let agent_initial = agent.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     Ok(Screen {
+        nav: Nav::of(principal, &counts, agent.as_deref(), Some(view)),
         view: view.as_str(),
         title: format!("view-{}", view.as_str()),
         heading: format!("view-{}", heading.as_str()),
-        rail,
         tabs,
         late,
         others: others.into_iter().map(link).collect(),
-        views,
-        agent,
-        agent_initial,
         rows,
         next,
-        actions: Vec::new(),
         tag: filters.tag.as_ref().map(|slug| slug.as_str().to_owned()),
         filter_query: filters.query(),
         base: current.map_or_else(|| "/inbox".to_owned(), |number| format!("/c/{number}")),
@@ -519,13 +565,11 @@ pub(crate) async fn load_screen(
         assignee_name: assignee_name.map(|name| neutralize_bidi(&name)),
         tag_catalogue: catalogue,
         tag_options: Vec::new(),
-        tools,
-        settings,
     })
 }
 
 /// Autres pages, selon les droits : dans la navigation (réponses types, équipe), puis sous « Réglages ».
-fn tool_links(principal: &domain::authz::Principal) -> (Vec<ToolLink>, Vec<ToolLink>) {
+fn tool_links(principal: &Principal) -> (Vec<ToolLink>, Vec<ToolLink>) {
     let allowed =
         |links: [(bool, ToolLink); 2]| links.into_iter().filter(|(ok, _)| *ok).map(|(_, link)| link).collect();
     let tools = [
@@ -645,7 +689,7 @@ impl Screen {
                 (!self.chips.is_empty(), "filter-clear", "filter-clear", "click", "#filter-clear"),
             ];
             let offered = fields.into_iter().filter(|(shown, ..)| *shown);
-            self.actions.extend(offered.map(|(_, id, label, run, target)| PaletteAction {
+            self.nav.actions.extend(offered.map(|(_, id, label, run, target)| PaletteAction {
                 id,
                 label,
                 run,

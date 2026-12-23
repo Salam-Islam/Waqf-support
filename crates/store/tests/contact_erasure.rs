@@ -1171,11 +1171,19 @@ async fn ac_p2_t8b_erased_raw_leaves_the_queue() -> TestResult {
     assert_eq!(texts(&pool, queued).await?, ["0d"]);
     let later = Timestamp::from_unix_micros(4_000_000_000_000_000)?;
     assert_eq!(store::ingest::requeue_lost(&pool, later, 100).await?, 0, "rien de perdu");
-    // Brut purgé par l'effacement d'un contact (02, refusé de Nadia) dont l'issue disparaît : il ne revient pas.
+    // Brut purgé par l'effacement d'un contact (02, refusé de Nadia, encore dans la file) : il en sort, et n'y revient pas
+    // si son issue disparaît.
     sqlx::query("INSERT INTO inbound_outcomes (inbound_id, outcome) SELECT inbound_id, 'failed' FROM inbound_queue")
         .execute(&pool)
         .await?;
+    sqlx::query(
+        "INSERT INTO inbound_queue SELECT id, mailbox_id, received_at FROM inbound_emails
+         WHERE raw_sha256 = decode(repeat('02', 32), 'hex')",
+    )
+    .execute(&pool)
+    .await?;
     assert_eq!(erase(&pool, NADIA).await??, Erased::Now);
+    assert!(texts(&pool, queued).await?.is_empty(), "02 n'attend plus");
     sqlx::query("DELETE FROM inbound_outcomes WHERE outcome = 'refused'").execute(&pool).await?;
     assert_eq!(store::ingest::requeue_lost(&pool, later, 100).await?, 0);
     let mailbox = domain::ids::MailboxId::parse("0190a8f0-0000-7000-8000-0000000000b1")?;

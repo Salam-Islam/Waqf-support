@@ -11,23 +11,32 @@ use serde_json::{Value, json};
 use store::recovery::{self, CodesOwner};
 use store::sessions::{ReauthPurpose, SessionError};
 
+use crate::inbox::Nav;
 use crate::login::{failure, refused};
 use crate::reauth::presented;
 use crate::recovery_code::RecoveryCodes;
 use crate::session::Signed;
-use crate::{AppState, assets, i18n, no_store, render, with_csrf};
+use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
 #[derive(Template)]
 #[template(path = "recovery_codes.html")]
 struct RecoveryCodesPage<'a> {
     tr: i18n::Tr<'a>,
+    nav: Nav,
     csrf_token: String,
     /// Action visée par la ré-authentification, toujours demandée d'abord (le jeton ne vit que dans la page, H1).
     purpose: &'static str,
 }
 
-pub(crate) async fn page(State(state): State<AppState>, _: Signed, headers: HeaderMap) -> Response {
-    with_csrf(&state, &headers, |tr, csrf_token| render(&RecoveryCodesPage { tr, csrf_token, purpose: "renew_codes" }))
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+) -> Response {
+    with_nav(&state, &headers, &principal, "/passkeys", |tr, csrf_token, nav| {
+        render(&RecoveryCodesPage { nav, tr, csrf_token, purpose: "renew_codes" })
+    })
+    .await
 }
 
 pub(crate) async fn renew(

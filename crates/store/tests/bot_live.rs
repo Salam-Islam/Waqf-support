@@ -188,7 +188,7 @@ async fn ac_p5_t3_concurrent_stops_one_effect() -> R {
     let (p1, p2) = (pool.clone(), pool.clone());
     let a = tokio::spawn(async move { stop(&p1, StopReason::Broken).await });
     let b = tokio::spawn(async move { stop(&p2, StopReason::Other).await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 2).await?;
     hold.commit().await?;
     assert_eq!([a.await?, b.await?], [Ok(Live::Stopped { version: Some(2) }), Ok(Live::Stopped { version: Some(2) })]);
     assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.stopped'").await?, 1);

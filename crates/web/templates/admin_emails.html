@@ -1,15 +1,17 @@
-{% extends "base.html" %}
+{% extends "page.html" %}
 {% block title %}{{ tr.msg("admin-emails-title") }} · {% endblock %}
-{% block content %}
-<main id="main">
-<p class="back"><a href="/inbox">{{ tr.msg("inbox-title") }}</a></p>
+{% block main %}
+<header class="page-tete">
+<div>
 <h1>{{ tr.msg("admin-emails-title") }}</h1>
-<p class="hint">{{ tr.msg("admin-emails-intro") }} {{ max }}</p>
+<p id="emails-intro">{{ tr.msg("admin-emails-caption") }}</p>
+</div>
+</header>
 {%- if rows.is_empty() %}
 <p>{{ tr.msg("admin-emails-empty") }}</p>
 {%- else %}
-<table class="tags">
-<caption>{{ tr.msg("admin-emails-caption") }}</caption>
+<div class="tableau" role="region" aria-label='{{ tr.msg("admin-emails-title") }}' tabindex="0">
+<table class="tags" aria-describedby="emails-intro">
 <thead>
 <tr>
 <th scope="col">{{ tr.msg("admin-emails-received") }}</th>
@@ -23,7 +25,7 @@
 <tbody>
 {%- for r in rows %}
 <tr>
-<td><time dir="ltr">{{ r.received_at }} UTC</time></td>
+<td><time datetime="{{ r.received_at }}Z">{{ tr.day(r.received_at) }} UTC</time></td>
 <td><bdi>{{ r.mailbox }}</bdi></td>
 <td>{{ tr.msg(r.folder) }}</td>
 <td>{{ tr.msg(r.issue) }}</td>
@@ -33,6 +35,9 @@
 {%- endfor %}
 </tbody>
 </table>
+</div>
+{%- if rows.len() >= max %}
+<p class="hint">{{ tr.msg("admin-emails-intro") }} {{ max }}</p>
 {%- endif %}
-</main>
+{%- endif %}
 {% endblock %}

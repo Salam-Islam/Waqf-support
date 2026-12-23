@@ -536,7 +536,7 @@ async fn ac_p5_t14_team_open_invitations() -> R<()> {
     assert_eq!(post(&app, "/admin/team/invite", &owner, to_admin, true).await?, StatusCode::OK);
     let html = get(&app, "/admin/team/invite", &admin).await?.1;
     assert!(html.contains("n@example.org") && html.contains(r#"data-email="n@example.org""#), "{html}");
-    assert!(html.contains("2026-12-02"), "fin du lien (NOW + 48 h) : {html}");
+    assert!(html.contains("2 décembre 2026"), "fin du lien (NOW + 48 h) : {html}");
     assert!(!html.contains("chef@example.org"), "G10 : {html}");
     assert!(get(&app, "/admin/team/invite", &owner).await?.1.contains("chef@example.org"));
     let revoke = r#"{"email":"n@example.org"}"#;

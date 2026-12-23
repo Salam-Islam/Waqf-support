@@ -1,8 +1,11 @@
 //! P0-T8b3a : codes de récupération (SPEC F-AUTH-3, AC-AUTH-4), sous le rôle de l'application. Seules les empreintes
 //! SHA-256 sont en base ; un code ne sert qu'une fois et n'ouvre qu'une session « recovery » de 15 min.
 
+mod common;
+
 use std::error::Error;
 
+use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role, sqlstate};
 use domain::audit::IpHash;
 use domain::{AgentId, DisplayName, EmailAddress, Role, Timestamp, limits};
 use sqlx::pool::PoolConnection;
@@ -191,7 +194,7 @@ async fn ac_p0_t8b_recovery_regeneration_invalidates_old() -> R<()> {
     for update in
         ["UPDATE agent_recovery_codes SET code_hash = code_hash", "UPDATE agent_recovery_codes SET agent_id = agent_id"]
     {
-        assert!(sqlx::query(update).execute(&mut *conn).await.is_err(), "{update}");
+        assert_eq!(as_role(&mut conn, "app_rw", update).await?.as_deref(), Some(INSUFFICIENT_PRIVILEGE), "{update}");
     }
     Ok(())
 }
@@ -242,8 +245,9 @@ async fn ac_p0_t8b_recovery_code_revokes_sessions_audited_and_notified() -> R<()
     .bind(id.as_uuid().to_string())
     .execute(&mut *conn)
     .await;
-    assert!(too_long.is_err());
-    assert!(sqlx::query("UPDATE sessions SET kind = 'full'").execute(&mut *conn).await.is_err());
+    assert_eq!(sqlstate(too_long)?.as_deref(), Some(CHECK_VIOLATION));
+    let upgraded = as_role(&mut conn, "app_rw", "UPDATE sessions SET kind = 'full'").await?;
+    assert_eq!(upgraded.as_deref(), Some(INSUFFICIENT_PRIVILEGE));
     Ok(())
 }
 

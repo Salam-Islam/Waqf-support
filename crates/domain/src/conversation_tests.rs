@@ -2,6 +2,7 @@
 //! (`reference.rs`) avec les preuves Kani et pour construire des états quelconques.
 
 use proptest::prelude::*;
+use proptest::strategy::ValueTree;
 use uuid::Uuid;
 
 use crate::authz::{
@@ -460,6 +461,7 @@ enum Spec {
     Unassign(u128),
     Release,
     Tag(u128),
+    Untag(u128),
     Snooze(Timestamp),
     Resolve(u128),
     Reopen,
@@ -478,16 +480,26 @@ enum Spec {
     Priority(usize),
     Language(usize),
     LanguageFromEmail(usize),
+    Reply { stale: bool },
 }
 impl Spec {
-    fn build(self) -> Command {
+    /// La commande, telle qu'elle serait préparée sur `state` : seule une réponse porte la version qu'elle a lue.
+    fn build(self, state: &State) -> Command {
         match self {
+            Spec::Reply { stale } => {
+                let read = match state {
+                    State::Opened(c) => c.version(),
+                    State::NotOpened => Version::INITIAL,
+                };
+                reply(if stale { Version::new(read.get() + 1).unwrap() } else { read })
+            }
             Spec::Open => Command::Open { cap: CanIngest::for_reception_job(), id: conv_id() },
             Spec::AddNote(n) => Command::AddNote { cap: noter(n) },
             Spec::Assign(by, n) => Command::Assign { cap: handler(by), agent: agent(n) },
             Spec::Unassign(by) => Command::Unassign { cap: handler(by) },
             Spec::Release => Command::ReleaseAssignee,
             Spec::Tag(n) => Command::Tag { cap: handler(1), tag: tag(n) },
+            Spec::Untag(n) => Command::Untag { cap: handler(1), tag: tag(n) },
             Spec::Snooze(until) => Command::Snooze { cap: handler(1), until },
             Spec::Resolve(n) => Command::Resolve { cap: handler(n) },
             Spec::Reopen => Command::Reopen { cap: handler(2) },
@@ -514,6 +526,7 @@ impl Spec {
 fn language(n: usize) -> Locale {
     Locale::parse(["fr", "ar", "en"][n % 3]).unwrap()
 }
+/// Toutes les commandes : un cas de `Spec` par variante de `Command` (`ac_p0_t3_any_command_covers_every_command`).
 fn any_command() -> impl Strategy<Value = Spec> {
     prop_oneof![
         Just(Spec::Open),
@@ -522,6 +535,8 @@ fn any_command() -> impl Strategy<Value = Spec> {
         (1_u128..4).prop_map(Spec::Unassign),
         Just(Spec::Release),
         (1_u128..4).prop_map(Spec::Tag),
+        (1_u128..4).prop_map(Spec::Untag),
+        any::<bool>().prop_map(|stale| Spec::Reply { stale }),
         any_time().prop_map(Spec::Snooze),
         (1_u128..4).prop_map(Spec::Resolve),
         Just(Spec::Reopen),
@@ -548,11 +563,53 @@ fn any_run() -> impl Strategy<Value = (State, Vec<(Spec, Timestamp)>)> {
     (start, prop::collection::vec((any_command(), any_time()), 0..16))
 }
 
+/// Rang de chaque variante. Une commande nouvelle ne compile pas sans passer ici, puis fait échouer le test ci-dessous
+/// tant que `any_command` ne la tire pas.
+fn rank(command: &Command) -> usize {
+    match command {
+        Command::Open { .. } => 0,
+        Command::AddNote { .. } => 1,
+        Command::Assign { .. } => 2,
+        Command::Unassign { .. } => 3,
+        Command::Tag { .. } => 4,
+        Command::Untag { .. } => 5,
+        Command::SetPriority { .. } => 6,
+        Command::SetLanguage { .. } => 7,
+        Command::SetLanguageFromEmail { .. } => 8,
+        Command::Snooze { .. } => 9,
+        Command::Resolve { .. } => 10,
+        Command::Reopen { .. } => 11,
+        Command::Unsnooze { .. } => 12,
+        Command::MarkSpam { .. } => 13,
+        Command::NotSpam { .. } => 14,
+        Command::MarkSpamBySystem { .. } => 15,
+        Command::ReceiveMessage { .. } => 16,
+        Command::SendPublicReply { .. } => 17,
+        Command::RecordPublicReplySent { .. } => 18,
+        Command::RecordPublicReplyFailed { .. } => 19,
+        Command::WakeSnoozed => 20,
+        Command::ReleaseAssignee => 21,
+        Command::AutoResolve { .. } => 22,
+        Command::AutoClose { .. } => 23,
+        Command::RecordPublicReplyBounced { .. } => 24,
+    }
+}
+
+/// Audit du 22 déc. 2026 (D-6) : les propriétés disent « toute suite de commandes », donc `any_command` les tire toutes.
+#[test]
+fn ac_p0_t3_any_command_covers_every_command() {
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let state = opened();
+    let seen: std::collections::BTreeSet<usize> =
+        (0..2_000).map(|_| rank(&any_command().new_tree(&mut runner).unwrap().current().build(&state))).collect();
+    assert_eq!(seen, (0..25).collect());
+}
+
 proptest! {
     #[test]
     fn prop_transitions_only_from_table((mut state, run) in any_run()) {
         for (spec, now) in run {
-            let command = spec.build();
+            let command = spec.build(&state);
             let trigger = trigger_of(&command);
             if let Ok((next, events)) = execute(&state, command, now) {
                 if let (State::Opened(before), State::Opened(after)) = (&state, &next) {
@@ -572,7 +629,7 @@ proptest! {
     #[test]
     fn prop_version_strictly_increments((mut state, run) in any_run()) {
         for (spec, now) in run {
-            let command = spec.build();
+            let command = spec.build(&state);
             let before = match &state { State::Opened(c) => Some(c.version()), State::NotOpened => None };
             // Refusée : l'état n'est pas touché (`decide` ne reçoit qu'une référence).
             if let Ok(events) = decide_events(&state, command, now) {
@@ -583,6 +640,31 @@ proptest! {
                 let after = conversation(&next).version();
                 prop_assert_eq!(after, before.map_or(Ok(Version::INITIAL), |v| v.next()).unwrap());
                 state = next;
+            }
+        }
+    }
+}
+
+proptest! {
+    /// K11 pour toute commande (audit du 22 déc. 2026, D-6 : la preuve n'essaie ni l'ouverture, ni les étiquettes, ni la
+    /// langue, ni l'auto-résolution et l'auto-clôture) : seule une réponse partie sans rien reçu depuis fait passer à
+    /// « en attente » une conversation qui n'y était pas. Et une réponse partie, en échec ou non remise est toujours notée, jamais
+    /// refusée, depuis tout état d'une conversation ouverte.
+    #[test]
+    fn prop_pending_only_after_send((mut state, run) in any_run()) {
+        let pending = |state: &State| match state {
+            State::Opened(c) => matches!(c.status(), ConversationStatus::Pending { .. }),
+            State::NotOpened => false,
+        };
+        for (spec, now) in run {
+            let sent = matches!(spec, Spec::Sent);
+            let outcome = sent || matches!(spec, Spec::SentCrossed | Spec::Failed | Spec::Bounced);
+            match execute(&state, spec.build(&state), now) {
+                Ok((next, _)) => {
+                    prop_assert!(sent || pending(&state) || !pending(&next), "{:?} mène à « en attente »", spec);
+                    state = next;
+                }
+                Err(error) => prop_assert!(!outcome || state == State::NotOpened, "{:?} refusée : {:?}", spec, error),
             }
         }
     }
@@ -633,7 +715,7 @@ proptest! {
     #[test]
     fn prop_single_reply_per_version((mut state, run) in any_run()) {
         for (spec, now) in run {
-            if let Ok(events) = decide_events(&state, spec.build(), now) {
+            if let Ok(events) = decide_events(&state, spec.build(&state), now) {
                 state = apply(&state, &events).map_err(|e| TestCaseError::fail(e.to_string()))?;
             }
         }
@@ -834,7 +916,7 @@ proptest! {
     #[test]
     fn prop_internal_note_never_emailed((mut state, run) in any_run(), author in 1_u128..4) {
         for (spec, now) in run {
-            if let Ok(events) = decide_events(&state, spec.build(), now) {
+            if let Ok(events) = decide_events(&state, spec.build(&state), now) {
                 state = apply(&state, &events).map_err(|e| TestCaseError::fail(e.to_string()))?;
             }
             if let Ok(events) = decide_events(&state, Command::AddNote { cap: noter(author) }, now) {

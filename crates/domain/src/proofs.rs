@@ -130,7 +130,8 @@ fn any_conversation(tags: [Option<TagId>; limits::MAX_TAGS_PER_CONVERSATION]) ->
     }
 }
 
-/// Une étape : acceptée, `apply` réussit et `version` + 1 exactement ; refusée, l'état est inchangé.
+/// Une étape : acceptée, `apply` réussit et `version` + 1 exactement. Refusée, rien à prouver : `decide` ne reçoit qu'une
+/// référence, donc l'état ne peut pas avoir changé.
 fn check_step(before: Conversation, command: Command) {
     let state = State::Opened(Box::new(before.clone()));
     match decide(&state, command, any_time()) {
@@ -138,12 +139,14 @@ fn check_step(before: Conversation, command: Command) {
             Ok(State::Opened(after)) => assert!(after.version.get() == before.version.get() + 1),
             _ => unreachable!(),
         },
-        Err(_) => assert!(state == State::Opened(Box::new(before))),
+        Err(_) => {}
     }
 }
 
 // K3 par récurrence (VERIFICATION §2), découpée par famille de commandes. Hors du harnais des tags, ils sont vides :
-// seuls `Command::Tag` et `Event::Tagged` les lisent (`tag_event`), les autres chemins les recopient tels quels.
+// seuls `Command::Tag`, `Command::Untag` et leurs événements les lisent, les autres chemins les recopient tels quels.
+// Pas dans ces harnais : la réponse mise en file (`SendPublicReply`) et la langue (`SetLanguage`, `SetLanguageFromEmail`),
+// couvertes par la propriété `prop_version_strictly_increments`, qui tire toutes les commandes.
 
 fn any_message() -> MessageId {
     assumed(MessageId::from_uuid(any_uuid()))
@@ -205,9 +208,9 @@ fn kani_version_monotonic_note_assign() {
     check_step(any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]), command);
 }
 
-/// K2 : dans tout état (pas encore ouverte, ou ouverte avec n'importe quels statut, version, assignation, étiquettes),
-/// par tout agent qui peut écrire une note, une note interne ne produit jamais d'email ni d'envoi : la décision
-/// acceptée ne porte que `InternalNoteAdded`, au nom de l'auteur. L'état étant quelconque, cela vaut pour l'état
+/// K2 : dans tout état (pas encore ouverte, ou ouverte avec n'importe quels statut, version, assignation et priorité ;
+/// sans étiquette ni langue, que `AddNote` ne lit pas : `prop_internal_note_never_emailed` les fait varier), par tout
+/// agent qui peut écrire une note, une note interne ne produit jamais d'email ni d'envoi : la décision acceptée ne porte que `InternalNoteAdded`, au nom de l'auteur. L'état étant quelconque, cela vaut pour l'état
 /// atteint après toute suite de commandes, de toute longueur (VERIFICATION §2) ; aucune commande ne prend une note en
 /// entrée, donc aucune ne peut en tirer un email plus tard.
 #[kani::proof]
@@ -249,9 +252,10 @@ fn kani_single_reply_per_version() {
     assert!(first.is_err() || second.is_err());
 }
 
-/// F-MAIL-OUT-5 : « en attente » n'est atteint que par `RecordPublicReplySent`. Aucune autre commande (réponse mise en
-/// file, note interne, statut, assignation, spam, message reçu, échec d'envoi) ne fait passer une conversation qui
-/// n'était pas en attente à « en attente ».
+/// F-MAIL-OUT-5 : « en attente » n'est atteint que par `RecordPublicReplySent`. Aucune des commandes essayées ici (réponse
+/// mise en file, note interne, statut, assignation, priorité, spam, message reçu, échec d'envoi) ne fait passer une
+/// conversation qui n'était pas en attente à « en attente ». L'avis de non-remise, l'ouverture,
+/// les étiquettes, la langue, l'auto-résolution et l'auto-clôture n'y sont pas : la propriété `prop_pending_only_after_send` tire toutes les commandes.
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_pending_only_after_send() {
@@ -290,7 +294,8 @@ fn kani_pending_only_after_send() {
 
 /// F-MAIL-OUT-5, suite de `kani_pending_only_after_send` : `RecordPublicReplySent` mène toujours à « en attente » si rien
 /// n'est entré depuis la mise en file, sauf spam ou fermé, et ne change jamais le statut sinon. Un échec laisse toujours
-/// la demande ouverte, sauf spam ou fermé. Preuve à part : réunies, elles approchaient la limite de temps du job de CI.
+/// la demande ouverte, sauf spam ou fermé. La preuve porte sur les commandes acceptées ; qu'elles ne soient jamais refusées
+/// (hors version au maximum) est vérifié par `prop_pending_only_after_send`. Preuve à part : réunies, elles approchaient la limite de temps du job de CI.
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_send_outcome_status() {

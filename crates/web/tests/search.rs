@@ -295,7 +295,7 @@ async fn ac_p1_t21_search_reachable_from_queue_and_palette() -> R<()> {
     let (_, html) = get(&app, "/inbox?view=mine", Some(&agent), "fr").await?;
     assert!(html.contains(r#"id="go-search" class="icon-button" href="/search""#), "{html}");
     assert!(
-        html.contains(r##"id="palette-view-search" aria-selected="false" data-run="click" data-target="#go-search""##),
+        html.contains(r#"id="palette-view-search" aria-selected="false" data-run="go" data-href="/search""#),
         "{html}"
     );
     Ok(())
