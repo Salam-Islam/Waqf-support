@@ -89,7 +89,8 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
   (le navigateur doit donner les mêmes nombres ; la bibliothèque suit Unicode 18). Les réponses de la bibliothèque gardent leurs
   comptes sur le texte saisi : les changer rendrait illisibles des réponses déjà enregistrées et dépasserait la limite de la base.
 - Écritures admises (`domain::script`) : alphabet latin pour les langues latines ; alphabet arabe et latin pour les langues à écriture
-  arabe ; chiffres, ponctuation, symboles et émojis partout. Une langue absente des deux listes n'est pas servie (on l'y ajoute au
+  arabe ; chiffres, ponctuation, symboles et émojis partout. Un émoji tapé au clavier (❤️) garde son sélecteur U+FE0F, refusé ailleurs ;
+  les émojis assemblés (U+200D) restent refusés. Les formules ﷺ, ﷻ et ﷽ sont admises dans toute langue. Une langue absente des deux listes n'est pas servie (on l'y ajoute au
   besoin). Exemples : `fixtures/bot/scripts.txt`. Les réponses de la bibliothèque ne sont pas encore contrôlées par langue (elles le
   seront quand le stockage passera la langue au contrôle).
 

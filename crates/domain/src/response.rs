@@ -146,6 +146,23 @@ fn forbidden(c: char) -> bool {
         || (u32::from(c) & 0xFFFE) == 0xFFFE
 }
 
+/// Symbole qu'un clavier fait suivre de U+FE0F pour l'afficher en couleur (❤️, ⚠️, ➡️) : ni lettre, ni chiffre.
+fn takes_emoji_style(c: char) -> bool {
+    matches!(c, '\u{2190}'..='\u{21FF}' | '\u{2300}'..='\u{23FF}' | '\u{25A0}'..='\u{2775}' | '\u{2794}'..='\u{27BF}'
+        | '\u{2B00}'..='\u{2BFF}' | '\u{1F300}'..='\u{1FAFF}')
+}
+
+/// Un caractère interdit dans `text`. U+FE0F, invisible, n'est admis que juste après un symbole : ailleurs, il
+/// distinguerait deux textes qui se lisent pareil.
+fn has_forbidden(text: &str) -> bool {
+    let mut before = None;
+    text.chars().any(|c| {
+        let styled = c == '\u{FE0F}' && before.is_some_and(takes_emoji_style);
+        before = Some(c);
+        forbidden(c) && !styled
+    })
+}
+
 /// Signes diacritiques des écritures les plus courantes (latine, grecque, cyrillique, hébraïque, arabe, syriaque).
 fn mark(c: char) -> bool {
     matches!(c,
@@ -159,11 +176,11 @@ fn mark(c: char) -> bool {
 }
 
 pub(crate) fn check_chars(text: &str) -> Result<(), ResponseError> {
+    if has_forbidden(text) {
+        return Err(ResponseError::ForbiddenChar);
+    }
     let mut run = 0_usize;
     for c in text.chars() {
-        if forbidden(c) {
-            return Err(ResponseError::ForbiddenChar);
-        }
         run = if mark(c) { run + 1 } else { 0 };
         if run > limits::RESPONSE_MARKS_MAX {
             return Err(ResponseError::TooManyMarks);
@@ -224,6 +241,25 @@ pub(crate) fn check_contact_details(visible: &str) -> Result<(), ResponseError> 
     Ok(())
 }
 
+/// Coordonnées dans le texte tel qu'il s'affiche : gras, libellés et texte se touchent, variables vides. `parse` met une
+/// espace entre eux et ne voit donc pas `**exemple**.com`.
+fn check_glued(authored: &str) -> Result<(), ResponseError> {
+    let mut visible = String::new();
+    for line in authored.split('\n') {
+        for part in authored_line(line) {
+            match part {
+                Inline::Text(s) | Inline::Bold(s) | Inline::Named { label: s, .. } | Inline::Link(s) => {
+                    visible.push_str(&s);
+                }
+            }
+        }
+        visible.push('\n');
+    }
+    let mut joined = String::new();
+    scan_variables(&visible, |before, _| joined.push_str(before))?;
+    check_contact_details(&joined)
+}
+
 /// Parcourt les `{{…}}` d'un texte : `Ok(true)` s'il en porte, toutes connues ; `on_var` reçoit le texte entre deux
 /// variables puis le nom de chaque variable.
 fn scan_variables(text: &str, mut on_part: impl FnMut(&str, Option<&str>)) -> Result<bool, ResponseError> {
@@ -254,14 +290,16 @@ pub struct ResponseText {
 }
 
 impl ResponseText {
-    /// Texte écrit par une personne dans l'outil : les règles de `parse`, et au plus `RESPONSE_PASSAGES_MAX` paragraphes
-    /// (ADR 0022). La borne ne s'applique qu'à la saisie : un texte déjà enregistré, une version du bot ou un fichier
-    /// d'échange se relisent avec `parse`, sans elle.
+    /// Texte écrit par une personne dans l'outil : les règles de `parse`, au plus `RESPONSE_PASSAGES_MAX` paragraphes
+    /// (ADR 0022), et aucune coordonnée coupée par du gras ou un libellé (`**exemple**.com`). Ces deux règles ne
+    /// s'appliquent qu'à la saisie : un texte déjà enregistré, une version du bot ou un fichier d'échange se relisent avec
+    /// `parse`, sans elles.
     pub fn parse_input(input: &str, kind: TextKind, allowed: &AllowedLinks) -> Result<Self, ResponseError> {
         let text = Self::parse(input, kind, allowed)?;
         if crate::response_passage::count(&text.authored()) > limits::RESPONSE_PASSAGES_MAX {
             return Err(ResponseError::TooManyPassages);
         }
+        check_glued(&text.authored())?;
         Ok(text)
     }
 
@@ -390,7 +428,8 @@ impl ResponseTitle {
         let title = input.trim();
         let ok = !title.is_empty()
             && title.chars().count() <= limits::RESPONSE_TITLE_MAX_CHARS
-            && !title.chars().any(|c| forbidden(c) || c == '\n' || c == '\t');
+            && !has_forbidden(title)
+            && !title.contains(['\n', '\t']);
         if ok { Ok(Self(title.to_owned())) } else { Err(ResponseError::Title) }
     }
     pub fn as_str(&self) -> &str {
@@ -544,7 +583,7 @@ pub fn render(text: &ResponseText, values: &Values) -> Result<Rendered, Response
     for contact in [values.contact_first_name.as_str(), ""] {
         let (out, empty) = fill(text, [contact, agent, values.conversation_number.as_str()])?;
         let (checked, _) = fill(text, [contact, agent, values.number_prefix.as_str()])?;
-        if sound(text, &out, &checked) {
+        if sound(text, &out, &checked) && (contact.is_empty() || check_glued(&checked).is_ok()) {
             return Ok(Rendered { text: out, empty });
         }
     }
