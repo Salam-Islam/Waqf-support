@@ -523,10 +523,13 @@ CREATE TABLE attachments (
   expires_at      timestamptz NOT NULL,                    -- réception + 90 jours (limits::ATTACHMENT_RETENTION)
   purged_at       timestamptz,                             -- contenu supprimé ; nom et taille restent (« pièce jointe expirée »)
   rendered_sha256 bytea CHECK (length(rendered_sha256) = 32),  -- copie PNG reconstruite d'une image (P1-T7b2b) ; NULL après la purge
-  render_attempts smallint NOT NULL DEFAULT 0                  -- requêtes prises sans réponse, ou contenu absent ou abîmé ; `error` à limits::RENDER_MAX_ATTEMPTS
+  render_attempts smallint NOT NULL DEFAULT 0,                 -- requêtes prises sans réponse, ou contenu absent ou abîmé ; `error` à limits::RENDER_MAX_ATTEMPTS
+  thumbnail       bytea CHECK (length(thumbnail) BETWEEN 1 AND 262144),  -- vignette JPEG de l'aperçu (limits::RENDER_THUMBNAIL_MAX_BYTES) ; NULL après la purge ou si la copie date d'avant 0105
+  CONSTRAINT attachments_thumbnail_with_copy CHECK (thumbnail IS NULL OR (rendered_sha256 IS NOT NULL AND purged_at IS NULL))
 );
 -- Migrations 0022 (P1-T7a) et 0023 (P1-T7b2b : `rendered_sha256`). [DB] app_rw : SELECT, INSERT, UPDATE de `purged_at`,
--- `rendered_sha256`, `render_attempts` et `scan` seulement (`scan` : `pending` → `clean` ou `error`, imposé par un déclencheur) ; app_ro : rien.
+-- `rendered_sha256`, `thumbnail`, `render_attempts` et `scan` seulement (`scan` : `pending` → `clean` ou `error`, imposé par un déclencheur) ; app_ro : rien.
+-- 0105 : `thumbnail`, dans la ligne et non dans les blobs : elle part avec la ligne à l'effacement d'une personne, et un déclencheur la retire avec la copie ou à la purge.
 -- 0070 : `migrator` seul peut aussi remettre `error` à `pending` (`app images-retry`).
 
 -- État : Existe (migration 0002).

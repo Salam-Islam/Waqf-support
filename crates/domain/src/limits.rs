@@ -252,6 +252,11 @@ pub const RENDER_RETRY_MAX: u16 = 1_000;
 pub const RENDER_JOB_INTERVAL: Duration = Duration::from_secs(15);
 pub const RENDER_REQUEST_DEADLINE: Duration = Duration::from_secs(45);
 pub const RENDER_ANSWER_MAX_BYTES: usize = 24 * MIB;
+/// Vignette de l'aperçu (audit du 22 déc. 2026, R3) : deux fois le cadre de l'écran (160 × 120, `waqf.css`), pour les
+/// écrans à double densité, et poids maximal admis par `app` et par la base (migration 0105).
+pub const RENDER_THUMBNAIL_WIDTH: u32 = 320;
+pub const RENDER_THUMBNAIL_HEIGHT: u32 = 240;
+pub const RENDER_THUMBNAIL_MAX_BYTES: usize = 256 * KIB;
 pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
 pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
 pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;
