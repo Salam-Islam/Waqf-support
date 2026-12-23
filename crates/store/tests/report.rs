@@ -547,15 +547,17 @@ async fn ac_p2_t6b_agent_figures_match_dataset() -> R {
     let more = "INSERT INTO agents (email, display_name, role)
                 SELECT 'n' || i || '@example.org', 'N', 'agent' FROM generate_series(1, $1) AS i";
     sqlx::query(more).bind(497).execute(&pool).await?;
-    // Une réponse de chacun : autant de lignes que la borne de lecture des réponses en admet.
+    // Une réponse de chacun, chaque semaine : autant de lignes que la borne de lecture des réponses en admet.
     let id = conv(&pool, M, "email", false, None).await?;
     let each = "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
                 SELECT $1::uuid, t.type, jsonb_build_object('author_id', a.id, 'message_id', a.id), 'system',
                        'epoch'::timestamptz + $2 * interval '1 microsecond'
                 FROM agents a, (VALUES ('PublicReplyQueued'), ('PublicReplySent')) AS t(type)
                 WHERE a.role <> 'viewer' AND a.display_name <> 'Parti sans rien'";
-    sqlx::query(each).bind(&id).bind(M + 5 * HOUR).execute(&pool).await?;
-    assert_eq!(read(Role::Admin, None).await?.len(), 500);
+    for at in [M + 5 * HOUR, M - DAY] {
+        sqlx::query(each).bind(&id).bind(at).execute(&pool).await?;
+    }
+    assert_eq!(report::agents(&ro, &cap(Role::Admin, None)?, &period(2)?).await?.len(), 500);
     account(&pool, "De trop", "agent", false).await?;
     let refused = report::agents(&ro, &cap(Role::Admin, None)?, &period(1)?).await;
     assert!(matches!(refused, Err(ReportError::TooMany)), "{refused:?}");
