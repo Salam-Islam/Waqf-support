@@ -399,6 +399,60 @@ async fn ac_p2_t1_memory_closed_refusal_holds_mailbox() -> TestResult {
     Ok(())
 }
 
+/// Mot de passe refusé cinq fois en moins d'un jour : la réponse attend encore, un essai par heure.
+#[tokio::test]
+async fn ac_p2_t1_memory_refused_reply_waits_a_day() -> TestResult {
+    let repo = repo()?;
+    reply(&repo, 1, 0).await?;
+    for secs in [10, 70, 370, 1_270, 4_870] {
+        repo.finish(
+            &claim(&repo, OutboxKind::SendEmail, secs)?,
+            Err(SendFailure::Auth { code: Some(535) }),
+            at(secs)?,
+        )?;
+    }
+    assert_eq!(last(&repo)?, Delivery::Queued { attempts: 4, not_before: at(8_470)? });
+    Ok(())
+}
+
+/// Annonce balayée après un refus du mot de passe : abandonnée, elle retient encore la boîte jusqu'à l'essai suivant ;
+/// au résultat inconnu, son refus ne compte plus.
+#[tokio::test]
+async fn ac_p2_t1_memory_swept_notice_refusal() -> TestResult {
+    let refused = Err(SendFailure::Auth { code: Some(535) });
+    let stale = repo()?;
+    assign(&stale, 0).await?;
+    stale.finish(&claim(&stale, OutboxKind::NotifyAgent, DAY - 1)?, refused, at(DAY - 1)?)?;
+    assert_eq!(stale.sweep(at(DAY)?)?.stale, 1);
+    reply(&stale, 1, DAY).await?;
+    assert_eq!(stale.claim(OutboxKind::SendEmail, at(DAY + 58)?)?, None);
+    claim(&stale, OutboxKind::SendEmail, DAY + 59)?;
+
+    let lost = repo()?;
+    assign(&lost, 0).await?;
+    lost.finish(&claim(&lost, OutboxKind::NotifyAgent, 0)?, refused, at(0)?)?;
+    claim(&lost, OutboxKind::NotifyAgent, 60)?;
+    assert_eq!(lost.sweep(at(3_000)?)?.lost, 1);
+    reply(&lost, 1, 3_000).await?;
+    lost.finish(&claim(&lost, OutboxKind::SendEmail, 3_010)?, refused, at(3_010)?)?;
+    assert_eq!(last(&lost)?, Delivery::Queued { attempts: 1, not_before: at(3_070)? });
+    Ok(())
+}
+
+/// Une réponse close sans essai, parce que le mot de passe est refusé, retient la boîte une heure.
+#[tokio::test]
+async fn ac_p2_t1_memory_given_up_reply_holds_mailbox() -> TestResult {
+    let repo = repo()?;
+    reply(&repo, 1, 0).await?;
+    for key in repo.claim_overdue(at(DAY + 15)?)? {
+        repo.give_up(&key, at(DAY + 15)?)?;
+    }
+    assign(&repo, DAY + 15).await?;
+    assert_eq!(repo.claim(OutboxKind::NotifyAgent, at(DAY + 3_614)?)?, None);
+    claim(&repo, OutboxKind::NotifyAgent, DAY + 3_615)?;
+    Ok(())
+}
+
 /// Mot de passe toujours refusé : ce qui attend depuis un jour finit en échec, la plus ancienne d'abord, le reste non.
 #[tokio::test]
 async fn ac_p2_t1_memory_overdue_replies_given_up() -> TestResult {
