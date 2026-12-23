@@ -11,7 +11,7 @@ use domain::authz::{can_assign, can_note, can_open_attachment, can_reception, ca
 use domain::history::possible_duplicate;
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use domain::richtext::{Block, Inline, authored_blocks, blocks};
-use domain::{ConversationNumber, Timestamp, limits};
+use domain::{ConversationNumber, MessageId, Timestamp, limits};
 use store::conversation::RepoError;
 use store::inbox::{self, AddressRequests, MessageRow, OtherRequest};
 use store::sessions::Activity;
@@ -44,10 +44,10 @@ struct Message {
     /// Collègues nommés par la note (P1-T10b), noms neutralisés.
     mentioned: Vec<String>,
     author: String,
+    /// Une ou deux lettres de l'auteur, dans son rond (P1-T22b) ; décoratif, le nom est écrit à côté.
+    initials: String,
     /// Suit un message du même auteur, le même jour : nom masqué par le style, l'heure seule (P1-T19b).
     grouped: bool,
-    /// Court message du contact qui clôt le fil : il s'affiche en grand, dans la voix du contact (P1-T21c).
-    last: bool,
     from_address: String,
     /// Texte affiché (le texte nouveau, sinon tout le texte), mis en forme par nous : paragraphes, listes, liens.
     blocks: Vec<Block>,
@@ -114,6 +114,14 @@ impl FileChip {
     }
 }
 
+/// Initiales d'un auteur : première lettre des deux premiers mots ; une seule hors de l'alphabet latin, où deux lettres
+/// se lieraient (arabe).
+fn initials(name: &str) -> String {
+    let letters = || name.split_whitespace().filter_map(|word| word.chars().find(|c| c.is_alphanumeric()));
+    let latin = letters().take(2).all(|c| c < '\u{250}');
+    letters().take(if latin { 2 } else { 1 }).flat_map(char::to_uppercase).collect()
+}
+
 impl Message {
     fn of(row: MessageRow) -> Self {
         let suspicion = |reason: &str| row.suspicion.iter().any(|s| s == reason);
@@ -142,7 +150,6 @@ impl Message {
         let warnings: Vec<_> = warnings.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect();
         Self {
             grouped: false,
-            last: false,
             long: lines > limits::MESSAGE_FOLD_LINES || shown.chars().count() > limits::MESSAGE_FOLD_CHARS,
             links: warnings.is_empty(),
             more: rest.as_ref().map(|(_, key)| *key).or(row.has_html.then_some("conversation-show-html")),
@@ -161,6 +168,7 @@ impl Message {
             inbound: row.kind == "inbound",
             note,
             mentioned: row.mentioned.iter().map(|name| neutralize_bidi(name)).collect(),
+            initials: initials(&author),
             author,
             from_address: neutralize_bidi(row.from_address.as_deref().unwrap_or_default()),
             has_html: row.has_html,
@@ -198,7 +206,10 @@ struct ConversationPage<'a> {
     /// Langue de la demande en lecture seule : (code, nom dans sa langue) ; `None` : inconnue.
     language: Option<(String, String)>,
     messages: Vec<Message>,
+    /// Messages plus anciens que ceux de la page ; le premier affiché sert de repère à leur lien.
     older: i64,
+    /// La page montre une tranche ancienne : un lien ramène aux derniers messages.
+    earlier: bool,
     /// Trop de pièces jointes pour une page : celles des messages les plus anciens ne sont pas listées (P1-T7c1).
     files_truncated: bool,
     /// Champ de note interne : seulement pour qui peut en écrire (P1-T10).
@@ -224,7 +235,7 @@ struct ConversationPage<'a> {
     next: Option<String>,
     /// L'adresse du contact est vérifiée ; sinon « adresse inconnue » à côté de son nom (P1-T21c).
     email_verified: bool,
-    /// Ligne d'état de notre moitié (P1-T21c) : la demande m'est assignée ; sa priorité est haute ou urgente.
+    /// Ligne d'état de l'en-tête (P1-T21c) : la demande m'est assignée ; sa priorité est haute ou urgente.
     mine: bool,
     urgent: bool,
     /// Délai d'annulation d'un envoi, en secondes (0 : pas d'annulation), dit sous le bouton d'envoi.
@@ -288,9 +299,9 @@ struct Recent {
 
 struct Triage {
     version: i64,
-    /// Actions de statut de l'en-tête : (valeur du formulaire, libellé, classe du bouton), au plus deux.
-    head: Vec<(&'static str, &'static str, &'static str)>,
-    /// Les autres actions de statut possibles, sous « Autres actions ».
+    /// Actions de statut de l'en-tête : (valeur du formulaire, libellé), au plus deux ; le gabarit choisit leur forme.
+    head: Vec<(&'static str, &'static str)>,
+    /// Les autres actions de statut possibles (spam), sous « Autres actions ».
     more: Vec<(&'static str, &'static str)>,
     priority: String,
     priorities: [(&'static str, &'static str); 4],
@@ -302,7 +313,9 @@ struct Triage {
     assignee: Option<String>,
     /// L'agent connecté : « Me l'assigner » (même route, sa propre identité).
     me: String,
-    agents: Vec<(String, String)>,
+    /// « Passer à » (P1-T22b) : qui peut recevoir la demande, sans la personne qui l'a déjà ; pour une demande libre, sans
+    /// soi (« Me l'assigner » est à côté).
+    colleagues: Vec<(String, String)>,
     /// Délais de « Reporter » (P1-T20b) : (valeur du formulaire, libellé).
     snooze: Vec<(&'static str, &'static str)>,
 }
@@ -311,12 +324,13 @@ struct Triage {
 /// ne s'offre qu'à l'admin.
 fn status_actions(status: &str, admin: bool) -> Vec<(&'static str, &'static str)> {
     let all = [
-        ("resolve", "action-resolve", ["open", "pending", "snoozed"]),
         ("reopen", "action-reopen", ["resolved", "", ""]),
         ("snooze", "action-snooze", ["open", "pending", ""]),
         ("unsnooze", "action-unsnooze", ["snoozed", "", ""]),
         ("spam", "action-spam", ["open", "pending", "snoozed"]),
         ("not-spam", "action-not-spam", ["spam", "", ""]),
+        // En dernier : le geste qui finit la demande est au bout de la ligne (F-INBOX-9).
+        ("resolve", "action-resolve", ["open", "pending", "snoozed"]),
     ];
     all.into_iter()
         .filter(|(value, _, from)| from.contains(&status) && (admin || *value != "not-spam"))
@@ -361,6 +375,14 @@ fn list_view(uri: &Uri) -> InboxView {
     asked.unwrap_or(InboxView::Open)
 }
 
+/// `?before=` : repère d'une tranche de messages plus anciens. Présent mais illisible : erreur.
+fn before(uri: &Uri) -> Result<Option<MessageId>, ()> {
+    url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+        .find(|(key, _)| key == "before")
+        .map(|(_, value)| MessageId::parse(&value).map_err(|_| ()))
+        .transpose()
+}
+
 pub(crate) async fn page(
     State(state): State<AppState>,
     Reread(Signed { principal, .. }, activity): Reread,
@@ -370,9 +392,10 @@ pub(crate) async fn page(
 ) -> Response {
     let prefix = &state.settings.conversation_prefix;
     let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
+    let Ok(before) = before(&uri) else { return StatusCode::NOT_FOUND.into_response() };
     let found = async {
         let mut conn = state.pool.acquire().await?;
-        let page = inbox::conversation(&mut conn, number).await?;
+        let page = inbox::conversation(&mut conn, number, before.as_ref()).await?;
         // Ouvrir la demande marque lues les mentions qui me nomment dans les notes affichées (P1-T10c), avant de compter
         // celles qui restent. Un échec n'empêche pas de lire la demande : la mention reste non lue. Une relecture de fond
         // (temps réel, pastille d'envoi) ne prouve pas que l'agent l'a vue : elle ne marque rien.
@@ -464,35 +487,30 @@ pub(crate) async fn page(
     let triage = can_assign(&principal).ok().and_then(|_| {
         priority_key(&head.priority)?;
         let priorities = ["low", "normal", "high", "urgent"].map(|p| (p, priority_key(p).unwrap_or("priority-normal")));
-        // En-tête : l'action neutre (reporter ou réveiller), puis l'action principale (résoudre ou rouvrir).
         let admin = can_reception(&principal).is_ok();
-        let actions = status_actions(&head.status, admin);
-        let class_of = |value: &str| match value {
-            "snooze" | "unsnooze" => Some((0, "icon-button")),
-            "resolve" | "reopen" => Some((1, "btn-2")),
-            _ => None,
-        };
-        let mut top: Vec<_> =
-            actions.iter().filter_map(|(v, k)| class_of(v).map(|(order, class)| (order, *v, *k, class))).collect();
-        top.sort_by_key(|(order, ..)| *order);
-        let top: Vec<_> = top.into_iter().map(|(_, value, key, class)| (value, key, class)).collect();
+        let (more, top) = status_actions(&head.status, admin).into_iter().partition(|(value, _)| *value == "spam");
+        let own_id = principal.agent().to_string();
         Some(Triage {
             version: head.version,
-            more: actions.iter().filter(|(value, _)| !top.iter().any(|(shown, ..)| shown == value)).copied().collect(),
+            more,
             head: top,
-            me: principal.agent().to_string(),
+            me: own_id.clone(),
             priority: head.priority.clone(),
             priorities,
             language: head.language.clone(),
             languages: LANGUAGES,
             unlisted: head.language.clone().filter(|code| known_language(code).is_none()),
             assignee: head.assignee_id.clone(),
-            agents: agents.into_iter().map(|a| (a.id, neutralize_bidi(&a.display_name))).collect(),
+            colleagues: agents
+                .into_iter()
+                .filter(|a| a.id != *head.assignee_id.as_ref().unwrap_or(&own_id))
+                .map(|a| (a.id, neutralize_bidi(&a.display_name)))
+                .collect(),
             snooze: crate::triage::SNOOZE_CHOICES.map(|(value, _, label)| (value, label)).to_vec(),
         })
     });
     let can_triage = triage.is_some();
-    let resolvable = triage.as_ref().is_some_and(|t| t.head.iter().any(|(value, ..)| *value == "resolve"));
+    let resolvable = triage.as_ref().is_some_and(|t| t.head.iter().any(|(value, _)| *value == "resolve"));
     let me = can_reply(&principal).ok().map(|cap| cap.agent().to_string());
     let reply_version = me.as_ref().map(|_| head.version);
     let can = reply_version.is_some();
@@ -501,7 +519,7 @@ pub(crate) async fn page(
     let offers = |value: &str| {
         triage
             .as_ref()
-            .is_some_and(|t| t.head.iter().any(|(v, ..)| *v == value) || t.more.iter().any(|(v, _)| *v == value))
+            .is_some_and(|t| t.head.iter().any(|(v, _)| *v == value) || t.more.iter().any(|(v, _)| *v == value))
     };
     let snoozable = offers("snooze") || offers("unsnooze");
     // Le sélecteur d'ajout n'existe que s'il reste une étiquette active à poser : la commande en dépend.
@@ -547,7 +565,7 @@ pub(crate) async fn page(
     let mut previous_day = None;
     let mut previous_author = None;
     let plugged = state.blobs.is_some();
-    let mut messages: Vec<Message> = page
+    let messages: Vec<Message> = page
         .messages
         .into_iter()
         .map(|row| {
@@ -577,10 +595,7 @@ pub(crate) async fn page(
             message
         })
         .collect();
-    // Une note de l'équipe après le dernier mot du contact ne lui retire pas sa mise en avant : il attend toujours.
-    if let Some(last) = messages.iter_mut().rev().find(|m| !m.note) {
-        last.last = last.inbound && !last.long;
-    }
+    let earlier = before.is_some();
     let filters = Filters::readable(uri.query().unwrap_or_default());
     let mut screen = match load_screen(&state, &principal, list_view(&uri), None, &filters, Some(&number)).await {
         Ok(screen) => screen,
@@ -642,6 +657,7 @@ pub(crate) async fn page(
             status,
             messages,
             older,
+            earlier,
             files_truncated: files.truncated,
             reply_version,
             can_note: notes,
