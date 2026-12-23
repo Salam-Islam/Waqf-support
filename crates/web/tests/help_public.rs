@@ -238,3 +238,26 @@ async fn ac_p4_t2_image_checked_and_limited() -> R {
     assert_eq!(get(&app, &uri, &[]).await?.status, StatusCode::TOO_MANY_REQUESTS);
     Ok(())
 }
+
+/// Les trois valeurs du réglage, et aucune autre.
+#[test]
+fn ac_p4_t2_help_center_values() -> R {
+    for (value, mode) in [("off", HelpCenter::Off), ("preview", HelpCenter::Preview), ("public", HelpCenter::Public)] {
+        assert_eq!(HelpCenter::parse(value)?, mode);
+    }
+    for bad in ["", "Public", "on"] {
+        assert!(HelpCenter::parse(bad).is_err(), "{bad}");
+    }
+    Ok(())
+}
+
+/// Une base arrêtée est une panne : jamais une image vide ni introuvable.
+#[tokio::test]
+async fn ac_p4_t2_image_error_when_database_down() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    pool.close().await;
+    let reply = get(&app, &format!("/media/{IMAGE}"), &[]).await?;
+    assert_eq!((reply.status, reply.header("cache-control")), (StatusCode::INTERNAL_SERVER_ERROR, Some("no-store")));
+    Ok(())
+}
