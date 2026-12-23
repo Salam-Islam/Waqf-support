@@ -159,6 +159,17 @@ pub async fn consume(
     now: Timestamp,
 ) -> Result<Option<AgentId>, SessionError> {
     let reset_since = now.checked_sub(limits::ACCESS_RESET_VALIDITY)?;
+    // Le compte d'abord, comme `sessions::lock_account`, mais seulement pour un code qui convient : un code faux ne prend
+    // aucun verrou, donc sa réponse ne dit pas si l'adresse a un compte.
+    sqlx::query(
+        "SELECT 1 FROM agents a JOIN agent_recovery_codes c ON c.agent_id = a.id
+         WHERE a.email = $1::citext AND c.used_at IS NULL AND c.code_hash IN ($2, $3) FOR NO KEY UPDATE OF a",
+    )
+    .bind(login.email.as_str())
+    .bind(login.code.sheet.as_slice())
+    .bind(login.code.reset.as_slice())
+    .execute(&mut **tx)
+    .await?;
     // Sous READ COMMITTED, un second UPDATE simultané attend le premier puis relit `used_at` : il ne trouve plus rien.
     let found: Option<String> = sqlx::query_scalar(
         "UPDATE agent_recovery_codes c

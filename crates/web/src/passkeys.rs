@@ -80,9 +80,11 @@ pub(crate) async fn remove(
         if !sessions::consume_reauth(&mut tx, &hash, principal.agent(), &token, now).await? {
             return Ok(None);
         }
+        // Les sessions avant le journal d'audit, comme une déconnexion : l'inverse finirait en interblocage. Un retrait
+        // refusé n'est pas validé : aucune session n'est alors fermée.
+        sessions::revoke_others(&mut tx, &hash, &principal, now).await?;
         let removal = passkeys::remove(&mut tx, principal.agent(), &credential_id, now).await?;
         if removal == Removal::Removed {
-            sessions::revoke_others(&mut tx, &hash, &principal, now).await?;
             tx.commit().await?;
         }
         Ok::<_, SessionError>(Some(removal))

@@ -178,15 +178,16 @@ pub(crate) async fn passkey(
         if !rotate && !consumed {
             return Ok(false);
         }
+        // Les sessions avant le journal d'audit (`passkeys::add`), comme une déconnexion : pas d'interblocage.
+        if rotate && !sessions::upgrade_recovery(&mut tx, &old, &new, can.agent(), now).await? {
+            return Ok(false);
+        }
         let cap = if remove_others { PasskeyCap::ReplacingOthers } else { PasskeyCap::Enforced };
         if !passkeys::add(&mut tx, can.agent(), passkey.cred_id(), &json, now, cap).await? {
             return Ok(false);
         }
         if remove_others {
             passkeys::remove_others(&mut tx, can.agent(), passkey.cred_id(), now).await?;
-        }
-        if rotate && !sessions::upgrade_recovery(&mut tx, &old, &new, can.agent(), now).await? {
-            return Ok(false);
         }
         tx.commit().await?;
         Ok::<_, SessionError>(true)

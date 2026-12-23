@@ -74,7 +74,7 @@ pub async fn erase(
     let mut tx = conn.begin().await?;
     if let Eraser::Agent(agent) = cap.by() {
         let Some(reauth) = reauth else { return Err(ErasureError::Reauth) };
-        if !sessions::consume_reauth(&mut tx, reauth.session, agent, reauth.token, now).await? {
+        if !sessions::consume_reauth_only(&mut tx, reauth.session, agent, reauth.token, now).await? {
             return Err(ErasureError::Reauth);
         }
     }

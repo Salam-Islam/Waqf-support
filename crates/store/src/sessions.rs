@@ -78,6 +78,18 @@ impl From<sqlx::Error> for SessionError {
     }
 }
 
+/// Prend le compte `agent`, avant toute session, passkey ou code : le même ordre que sa désactivation, le retrait d'une
+/// passkey et la remise à zéro. L'accès attend donc leur fin, puis voit ce qu'elles ont laissé ; ni session dormante, ni
+/// interblocage (audit du 22 déc. 2026, S1). `false` : compte absent ou désactivé. `FOR NO KEY UPDATE` laisse passer les
+/// écritures qui ne font que citer l'agent (une note, une réponse).
+async fn lock_account(conn: &mut PgConnection, agent: AgentId) -> Result<bool, SessionError> {
+    let active = sqlx::query("SELECT 1 FROM agents WHERE id = $1::uuid AND disabled_at IS NULL FOR NO KEY UPDATE")
+        .bind(agent.as_uuid().to_string())
+        .fetch_optional(conn)
+        .await?;
+    Ok(active.is_some())
+}
+
 /// Ouvre une session de `limits::SESSION_MAX_LIFETIME` pour `agent`. Au-delà de `limits::SESSIONS_PER_AGENT_MAX`
 /// sessions ouvertes, les plus anciennes sont révoquées dans la même transaction.
 pub async fn create(
@@ -152,6 +164,9 @@ pub async fn upgrade_recovery(
     agent: AgentId,
     now: Timestamp,
 ) -> Result<bool, SessionError> {
+    if !lock_account(tx, agent).await? {
+        return Ok(false);
+    }
     let revoked = sqlx::query(
         "UPDATE sessions SET revoked_at = to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond'
          WHERE id_hash = $1 AND agent_id = $2::uuid AND kind = 'recovery' AND revoked_at IS NULL",
@@ -361,6 +376,9 @@ async fn reauthenticate_in(
     reauth: Reauth<'_>,
     now: Timestamp,
 ) -> Result<bool, SessionError> {
+    if !lock_account(tx, reauth.agent).await? {
+        return Ok(false);
+    }
     let opened = sqlx::query(
         "WITH old AS (
            UPDATE sessions s SET revoked_at = to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond'
@@ -404,6 +422,18 @@ async fn reauthenticate_in(
 /// `session` d'`agent`, sur présentation de son jeton pour cette action : `reauth_at` et le jeton remis à NULL. `false`
 /// (rien d'écrit) si elle manque, a servi, a expiré ou si le jeton ne correspond pas ; l'appelant annule alors l'action.
 pub async fn consume_reauth(
+    tx: &mut Transaction<'_, Postgres>,
+    session: &SessionHash,
+    agent: AgentId,
+    token: &ReauthTokenHash,
+    now: Timestamp,
+) -> Result<bool, SessionError> {
+    Ok(lock_account(tx, agent).await? && consume_reauth_only(tx, session, agent, token, now).await?)
+}
+
+/// Comme `consume_reauth`, sans prendre le compte : pour une action qui verrouille ensuite des demandes, où une
+/// assignation tient déjà la demande et attend le compte (`erasure::erase`).
+pub(crate) async fn consume_reauth_only(
     tx: &mut Transaction<'_, Postgres>,
     session: &SessionHash,
     agent: AgentId,
@@ -530,7 +560,9 @@ pub async fn login(
     now: Timestamp,
 ) -> Result<Option<LoggedIn>, SessionError> {
     let agent = login.agent;
-    if !passkeys::record_use(tx, agent, login.credential_id, login.passkey_json, now).await? {
+    if !lock_account(tx, agent).await?
+        || !passkeys::record_use(tx, agent, login.credential_id, login.passkey_json, now).await?
+    {
         return Ok(None);
     }
     revoke_browser_session(tx, login.old_session, now).await?;
