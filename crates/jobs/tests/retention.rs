@@ -45,6 +45,7 @@ struct Stop {
 impl jobs::reception::Pause for Stop {
     fn pause(&mut self, delay: Duration) -> impl std::future::Future<Output = bool> + Send {
         self.delays.push(delay);
+        assert!(self.delays.len() <= self.stop_at, "la boucle ne s'arrête pas quand la pause le demande");
         std::future::ready(self.delays.len() < self.stop_at)
     }
 }
