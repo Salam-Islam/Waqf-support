@@ -142,13 +142,13 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 ### 4.4 Échecs et doublons
 - Erreur SMTP permanente (5xx **sur le message** : `MAIL FROM`, `RCPT TO`, `DATA`, contenu), relances épuisées ou résultat inconnu → événement `PublicReplyFailed`, pas de relance. La demande revient à « ouverte » si elle ne l'était plus
   (en attente, reportée, résolue), donc dans la file de l'équipe, et les pages ouvertes se relisent (`conv_changed`). Aucune annonce n'est envoyée à l'auteur.
-- Erreur temporaire (4xx, réseau) → relance avec backoff (1, 5, 15 puis 60 minutes, 5 essais). Une boîte injoignable (réseau, chiffrement, identifiants, coupure en plein envoi) est écartée jusqu'à la fin du passage : ses autres réponses attendent sans tentative comptée, celles des autres boîtes partent. Limite : les annonces, envoyées juste avant, n'en disent rien aux réponses ; une boîte muette coûte donc deux attentes par passage, pas une.
-- **Boîte inutilisable** (audit du 22 déc. 2026, E4) : identifiants refusés à `AUTH` (535, ou aucun mécanisme commun), secret illisible ou
-  chiffrement refusé. Le refus vise la boîte, pas le message : la réponse reste en file, avec le même barème puis un essai par heure,
+- Erreur temporaire du message (4xx sauf 421) → relance avec backoff (1, 5, 15 puis 60 minutes, 5 essais). Une boîte injoignable (réseau, 421, chiffrement, identifiants, coupure en plein envoi) est écartée jusqu'à la fin du passage : ses autres réponses attendent sans tentative comptée, celles des autres boîtes partent. Limite : les annonces, envoyées juste avant, n'en disent rien aux réponses ; une boîte muette coûte donc deux attentes par passage, pas une.
+- **Boîte inutilisable** (audit du 22 déc. 2026, E4, T6) : identifiants refusés à `AUTH` (535, ou aucun mécanisme commun), secret illisible,
+  chiffrement refusé, ou serveur en panne (injoignable, coupure avant le contenu, 421). L'échec vise la boîte, pas le message : la réponse reste en file, avec le même barème puis un essai par heure,
   jusqu'à 24 heures après son départ prévu (`limits::OUTBOX_HOLD_MAX`) ; après, échec définitif et la demande revient à l'équipe.
-  Rien n'est parti avant `AUTH`, donc aucun doublon n'est possible. Code gardé : `smtp_transient:535` (ou `smtp_transient` sans réponse
-  du serveur), `tls` pour les deux autres cas. Chaque refus d'identifiants écrit une ligne `ERROR`, et `/tasksz` rend `envoi_bloque` dès qu'une réponse
-  attend après deux essais (OPERATIONS §4). Le secret est relu à chaque essai : une fois corrigé, tout part dans l'heure, sans redémarrage.
+  On sait que rien n'est parti (une coupure **après** le début du contenu est un résultat inconnu, jamais relancé), donc aucun doublon n'est possible. Code gardé : `smtp_transient:535` (ou `smtp_transient` sans réponse
+  du serveur), `tls` pour un secret illisible ou le chiffrement, `network` ou `smtp_transient:421` pour une panne. Chaque refus d'identifiants écrit une ligne `ERROR`, et `/tasksz` rend `envoi_bloque` dès qu'une réponse
+  attend après deux essais (quatre pour une panne du serveur, soit une vingtaine de minutes ; OPERATIONS §4). Le secret est relu à chaque essai : une fois corrigé, tout part dans l'heure, sans redémarrage.
 - **Avis de non-remise (DSN) reçu après l'envoi** (P2-T4c2, `domain::bounce`, `store::bounce`). Un avis standard (RFC 3464) est relié à notre réponse si **tout** correspond : le Message-ID
   d'origine cité est exactement `<id de la réponse>@<reply_domain>` ; l'avis est arrivé dans la boîte qui a envoyé la réponse ; `Final-Recipient` est la dernière adresse à laquelle elle a été
   remise (`outbound_emails`, donc jamais une réponse qui n'a pas été présentée au serveur). Il entre alors dans la demande de cette réponse, sans en ouvrir une autre, marqué

@@ -210,9 +210,9 @@ where
         },
         Err(failure) => failure,
     };
-    // Une réponse du serveur sur ce message n'accuse pas la boîte ; tout autre échec (réseau, chiffrement, identifiants, coupure) si :
+    // Une réponse du serveur sur ce message n'accuse pas la boîte ; une boîte inutilisable ou une coupure en plein envoi si :
     // la réponse suivante attendrait autant.
-    if !matches!(failure, SendFailure::Permanent { .. } | SendFailure::Transient { .. }) {
+    if failure.mailbox_down() || failure == SendFailure::Unknown {
         aside.push(context.mailbox.address.clone());
     }
     let due = Timestamp::from_unix_micros(claimed.due_us).map_err(|_| RepoError::Corrupt)?;

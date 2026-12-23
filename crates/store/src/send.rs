@@ -363,11 +363,14 @@ pub async fn finish_failed(
 }
 
 /// Une réponse attend-elle parce que sa boîte est inutilisable (identifiants ou chiffrement refusés, deux fois au moins :
-/// un refus isolé n'alerte pas) ? Lu par la surveillance.
+/// un refus isolé n'alerte pas) ou son serveur en panne (quatre essais au moins, soit une vingtaine de minutes : une
+/// coupure brève se répare seule) ? Lu par la surveillance.
 pub async fn blocked_by_mailbox(pool: &PgPool) -> Result<bool, RepoError> {
     let blocked = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM outbox WHERE kind = 'send_email' AND sent_at IS NULL AND dead_at IS NULL
-                        AND cancelled_at IS NULL AND attempts >= 2 AND send_error ~ '^(tls|smtp_transient(:5[0-9]{2})?)$')",
+                        AND cancelled_at IS NULL
+                        AND (attempts >= 2 AND send_error ~ '^(tls|smtp_transient(:5[0-9]{2})?)$'
+                             OR attempts >= 4 AND send_error IN ('network', 'smtp_transient:421')))",
     );
     Ok(blocked.fetch_one(pool).await?)
 }

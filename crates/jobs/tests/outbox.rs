@@ -409,6 +409,54 @@ async fn ac_p1_t9c_reply_waits_for_a_broken_mailbox() -> TestResult {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (T6) : une panne du serveur de courrier de plus de 81 minutes ne perd plus la réponse. Elle attend
+/// en file, un essai par heure, puis part une seule fois avec le même `Message-ID` ; un jour après son départ prévu, elle
+/// passe en échec et la demande revient à l'équipe.
+#[tokio::test]
+async fn ac_p1_t9c_reply_survives_a_long_server_outage() -> TestResult {
+    const HOUR: i64 = 3_600_000_000;
+    let start = |pool: PgPool| async move {
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond', attempts = 4")
+            .bind(T0)
+            .execute(&pool)
+            .await?;
+        app_pool(&pool).await
+    };
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = start(pool.clone()).await?;
+    let down = [SendFailure::Network, SendFailure::Transient { code: Some(421) }, SendFailure::Network];
+    let fake = Fake::new(down.into_iter().map(Err).collect());
+    let verdict = jobs::outbox::Verdict::default();
+    for hours in 2..5 {
+        assert_eq!(run(&app, &fake, T0 + hours * HOUR).await?, Outcome::Retry, "{hours} h");
+        assert_eq!(run(&app, &fake, T0 + (hours + 1) * HOUR - 1_000_000).await?, Outcome::Idle, "{hours} h");
+        verdict.refresh(&app).await?;
+        assert!(verdict.blocked(), "une longue panne se voit : {hours} h");
+    }
+    assert_eq!(run(&app, &fake, T0 + 5 * HOUR).await?, Outcome::Sent);
+    assert_eq!(run(&app, &fake, T0 + 48 * HOUR).await?, Outcome::Idle);
+    let ids: Vec<Option<String>> = fake
+        .calls()
+        .iter()
+        .map(|m| String::from_utf8_lossy(&m.raw).lines().find(|l| l.starts_with("Message-ID:")).map(str::to_owned))
+        .collect();
+    assert_eq!(ids.len(), 4, "trois pannes, puis un seul envoi accepté");
+    assert!(ids.iter().all(|id| id.is_some() && *id == ids[0]), "{ids:?}");
+    verdict.refresh(&app).await?;
+    assert!(!verdict.blocked());
+
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = start(pool.clone()).await?;
+    set_status(&pool, "resolved").await?;
+    let fake = Fake::new(vec![Err(SendFailure::Network); 2]);
+    assert_eq!(run(&app, &fake, T0 + 23 * HOUR).await?, Outcome::Retry);
+    assert_eq!(run(&app, &fake, T0 + 24 * HOUR).await?, Outcome::Failed);
+    assert_eq!(state(&pool).await?, (Some("network".to_owned()), "failed".to_owned()));
+    assert_eq!(conversation(&pool).await?.0, "open");
+    Ok(())
+}
+
 /// L'attente est bornée : un jour après le départ prévu, la réponse passe en échec, la demande revient à l'équipe et la
 /// surveillance se tait. Un échec passager ordinaire n'est pas dit « boîte bloquée ».
 #[tokio::test]
@@ -683,6 +731,7 @@ async fn ac_p1_t9b_slow_mailbox_set_aside_for_the_pass() -> TestResult {
     for (failure, calls, untouched) in [
         (SendFailure::Network, 2, 2),
         (SendFailure::Tls, 2, 2),
+        (SendFailure::Transient { code: Some(421) }, 2, 2),
         (SendFailure::Unknown, 2, 2),
         (SendFailure::Auth { code: Some(535) }, 2, 2),
         (refused, 4, 0),

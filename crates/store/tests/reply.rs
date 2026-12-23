@@ -1563,7 +1563,14 @@ async fn ac_p1_t9c_retry_after_the_last_attempt_stays_claimable() -> TestResult 
         assert_eq!((claimed.attempts, claimed.due_us), (attempts, due), "essai {rank}");
         let (cap, sha) = (testkit::send_worker_capability(), domain::ports::RawSha256::from_bytes([7; 32]));
         send::record_handover(&app, &cap, &claimed, "nadia@example.net", &sha, 1, at_us(at)?).await?;
-        for (code, blocked) in [("smtp_transient:451", false), ("network", false), ("tls", rank > 1)] {
+        // Une panne du serveur n'alerte qu'au quatrième essai : une coupure de quelques minutes se répare seule.
+        let codes = [
+            ("smtp_transient:451", false),
+            ("network", rank > 3),
+            ("smtp_transient:421", rank > 3),
+            ("tls", rank > 1),
+        ];
+        for (code, blocked) in codes {
             sqlx::query("UPDATE outbox SET send_error = $1").bind(code).execute(&pool).await?;
             assert_eq!(send::blocked_by_mailbox(&app).await?, blocked, "essai {rank}, {code}");
         }
