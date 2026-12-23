@@ -1149,3 +1149,36 @@ async fn ac_p2_t8b_erasure_many_shadows_in_batches() -> TestResult {
     assert_eq!(texts(&pool, per_transaction).await?, [vec!["2"], vec!["100"; 10]].concat());
     Ok(())
 }
+
+/// File des emails à traiter (0093) : un brut effacé dès son enregistrement, balayé après coup ou purgé par l'effacement
+/// d'un contact n'y est plus, le contrôle quotidien ne l'y remet pas, et le traitement ne le voit pas ; un autre attend
+/// toujours.
+#[tokio::test]
+async fn ac_p2_t8b_erased_raw_leaves_the_queue() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let queued = "SELECT encode(substr(i.raw_sha256, 1, 1), 'hex') FROM inbound_queue q
+                  JOIN inbound_emails i ON i.id = q.inbound_id ORDER BY 1";
+    // Effacé dès son enregistrement (0b), balayé après coup (0c), étranger à tout effacement (0d).
+    erasure::restore_raws(&pool, &[sha(0x0b)], at()?).await?;
+    let arrive = "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+                  SELECT '0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 2, n, 'stored', decode(repeat(s, 32), 'hex'), 1
+                    FROM (VALUES (1, '0b'), (2, '0c'), (3, '0d')) AS v (n, s)";
+    assert_eq!(in_tx(&pool, &[arrive]).await?, None);
+    assert_eq!(texts(&pool, queued).await?, ["0c", "0d"], "0b n'attend pas");
+    erasure::restore_raws(&pool, &[sha(0x0c)], at()?).await?;
+    erasure::sweep_raws(&pool, at()?).await?;
+    assert_eq!(texts(&pool, queued).await?, ["0d"]);
+    let later = Timestamp::from_unix_micros(4_000_000_000_000_000)?;
+    assert_eq!(store::ingest::requeue_lost(&pool, later, 100).await?, 0, "rien de perdu");
+    // Brut purgé par l'effacement d'un contact (02, refusé de Nadia) dont l'issue disparaît : il ne revient pas.
+    sqlx::query("INSERT INTO inbound_outcomes (inbound_id, outcome) SELECT inbound_id, 'failed' FROM inbound_queue")
+        .execute(&pool)
+        .await?;
+    assert_eq!(erase(&pool, NADIA).await??, Erased::Now);
+    sqlx::query("DELETE FROM inbound_outcomes WHERE outcome = 'refused'").execute(&pool).await?;
+    assert_eq!(store::ingest::requeue_lost(&pool, later, 100).await?, 0);
+    let mailbox = domain::ids::MailboxId::parse("0190a8f0-0000-7000-8000-0000000000b1")?;
+    assert!(store::ingest::pending(&mut *pool.acquire().await?, &[mailbox], 10).await?.is_empty());
+    Ok(())
+}

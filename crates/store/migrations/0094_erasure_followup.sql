@@ -112,5 +112,7 @@ BEGIN
 END $$;
 ALTER FUNCTION public.erased_raw_purged() OWNER TO migrator;
 REVOKE ALL ON FUNCTION public.erased_raw_purged() FROM PUBLIC;
-CREATE TRIGGER inbound_emails_erased_raw AFTER INSERT ON public.inbound_emails
+-- Le nom compte : PostgreSQL lance les déclencheurs dans l'ordre alphabétique, et celui-ci doit passer après
+-- `inbound_emails_queue` (0093), qui met l'email en file, pour que la purge l'en sorte.
+CREATE TRIGGER inbound_emails_raw_erased AFTER INSERT ON public.inbound_emails
   FOR EACH ROW WHEN (NEW.raw_sha256 IS NOT NULL) EXECUTE FUNCTION public.erased_raw_purged();
