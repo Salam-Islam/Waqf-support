@@ -272,7 +272,8 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
 - **Prévu** (P2-T7, production) — **pgBackRest** : sauvegarde complète hebdomadaire, différentielle quotidienne, WAL en continu ⇒ restauration à n'importe quel instant (PITR). Cible : stockage objet S3 de l'hébergeur, **chiffré côté client**.
 - **Prévu** (P2-T7 ; décision du propriétaire, stockage payant) — **restic** : copie quotidienne chiffrée vers un **second fournisseur** (règle 3-2-1). Rétention de 35 jours.
 - **Existe** — **Staging, en attendant** (P0-T9c1) : `deploy/staging/backup.sh` fait chaque nuit à 03 h 17 UTC un export `pg_dump` (format personnalisé) dans `/srv/waqf/backups`
-  (dossier 0700, fichiers 0600), vérifié avec `pg_restore --list`, et garde les 14 dernières. Mise en route :
+  (dossier 0700, fichiers 0600), vérifié avec `pg_restore --list`, et garde les 14 dernières. Les images du centre d'aide sont en base (P4-T1e, 2 Gio au plus) : prévoir
+  jusqu'à 14 fois leur poids dans ce dossier. Mise en route :
   `setup-server.sh` installe les unités `waqf-backup*` et `waqf-restore-check*` (service durci : `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`) et active les trois minuteries.
   `waqf-backup-check.timer` lance chaque jour à 08 h UTC `backup.sh --check`, qui échoue si la dernière sauvegarde a plus de 36 h : l'échec se voit dans `systemctl --failed`
   (et, quand Uptime Kuma sera en place, §4, par une alerte). Essai à la main : `sudo -u deploy WAQF_BACKUPS=/srv/waqf/backups /srv/waqf/staging/backup.sh`.

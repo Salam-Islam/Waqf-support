@@ -900,3 +900,14 @@ pub const ARTICLE_HTML_MAX_BYTES: usize = 4 * ARTICLE_BODY_MAX_BYTES;
 pub const ARTICLE_ANCHOR_MAX_CHARS: usize = 80;
 /// Minutage d'une vidéo, en secondes : 24 h ; au-delà, le lien mène au début.
 pub const ARTICLE_VIDEO_START_MAX_SECONDS: u32 = 86_400;
+/// Images d'un article (P4-T1e), différentes, au plus.
+pub const ARTICLE_IMAGES_MAX: usize = 20;
+/// Une image envoyée : une photo de téléphone entière. Recopiée dans les CHECK de la migration 0107, comme la suivante.
+pub const ARTICLE_IMAGE_MAX_BYTES: usize = 10 * MIB;
+/// Sa copie PNG, la seule servie : au-delà, l'image est refusée comme trop lourde.
+pub const ARTICLE_IMAGE_COPY_MAX_BYTES: usize = 4 * MIB;
+/// Images gardées en base, et leur poids total : la sauvegarde de la base les emporte.
+pub const ARTICLE_IMAGES_STORED_MAX: usize = 1_000;
+pub const ARTICLE_IMAGES_STORED_MAX_BYTES: i64 = 2 * 1024 * 1024 * 1024;
+/// Liens et images écartés que le rendu signale à l'auteur, au plus.
+pub const ARTICLE_DROPPED_MAX: usize = 50;
