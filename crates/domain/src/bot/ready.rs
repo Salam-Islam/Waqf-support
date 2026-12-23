@@ -1,7 +1,8 @@
 //! Vérification « prêt » (P5-T1b, BOT §4) : ce qui bloque la mise en ligne (erreur) et ce qui est seulement conseillé.
 //! Un constat ne porte que des codes et des identifiants, jamais de texte : il peut aller au journal ou à l'écran tel
-//! quel. Le stockage fournit l'état des réponses citées, liens relus avec la liste du jour compris. La taille de la
-//! table d'écrans (après rendu des textes) et l'âge des traductions (V3) se vérifient à la mise en ligne (P5-T3b).
+//! quel. Le stockage fournit l'état des réponses citées, liens relus avec la liste du jour compris. Pas vérifiés ici :
+//! le poids des textes de chaque langue et l'âge des traductions des réponses (V3), par `store::bot_review` ; la taille
+//! exacte de la table d'écrans, pas encore vérifiée (elle attend son format, P5-T4a).
 
 use super::{Label, Outline, Texts, TopicId, TopicKind, TopicMark, length};
 use crate::{Locale, ResponseId, limits};
@@ -75,8 +76,7 @@ pub struct Finding {
 }
 
 /// Plan vérifié pour des langues servies : champs privés, construit seulement par [`ready`]. Il ne vaut que pour
-/// l'état des réponses lu à cet instant : la mise en ligne (P5-T3b) le refait dans sa transaction, puis vérifie la
-/// taille de la table d'écrans.
+/// l'état des réponses lu à cet instant : la mise en ligne (P5-T3b) le refait dans sa transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ready {
     outline: Outline,
