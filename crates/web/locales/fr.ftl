@@ -702,6 +702,7 @@ kb-preview-none = Le texte mis en forme s'affiche ici quand vous choisissez « V
 kb-preview-note = Aperçu de votre texte au moment du clic. L'aperçu n'enregistre rien.
 kb-preview-deep = trop imbriqué pour être affiché : réduisez les listes et citations les unes dans les autres.
 kb-preview-heavy = trop lourd une fois mis en forme : partagez-le en plusieurs articles.
+kb-preview-images = trop d'images : 20 au plus.
 kb-preview-busy = plusieurs aperçus sont en cours ; réessayez dans un instant.
 kb-preview-failed = l'aperçu n'a pas pu être calculé. Rien n'est perdu : réessayez.
 kb-step-submit = Proposer à la relecture
