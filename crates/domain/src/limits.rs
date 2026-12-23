@@ -939,10 +939,13 @@ pub const ACK_MAX_PER_HOUR: u32 = 60;
 pub const ACK_MAX_AGE: Duration = Duration::from_hours(24);
 /// Avance admise de l'horloge de l'expéditeur : daté de plus loin dans le futur, l'âge d'un email est inconnu.
 pub const ACK_CLOCK_SKEW: Duration = Duration::from_hours(1);
-/// Accusés du formulaire de contact (P3-T1c), par heure glissante : en tout, et vers un même domaine. Comptés à part de
+/// Accusés du formulaire de contact (P3-T1c), par heure pleine (UTC) : en tout, et vers un même domaine. Comptés à part de
 /// `ACK_MAX_PER_HOUR` : n'importe qui peut taper l'adresse d'un autre, et un afflux ici ne prive pas les emails des leurs.
 pub const WIDGET_ACK_MAX_PER_HOUR: u32 = 30;
 pub const WIDGET_ACK_DOMAIN_MAX_PER_HOUR: u32 = 15;
+/// Heures pleines suivantes où un accusé au-delà de ces bornes peut attendre son tour (P3-T1d2) ; toutes prises, il est
+/// abandonné. Le dernier départ possible laisse au moins une heure d'essais avant `ACK_MAX_AGE`.
+pub const WIDGET_ACK_DEFER_MAX_HOURS: u32 = 23;
 /// Jeton de suivi d'une demande du formulaire (SPEC F-WIDGET-4) : 128 bits, valable 90 jours.
 pub const TRACKING_TOKEN_BYTES: usize = 16;
 pub const TRACKING_TOKEN_VALIDITY: Duration = Duration::from_hours(90 * 24);

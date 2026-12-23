@@ -209,6 +209,8 @@ fn ac_p3_t1c_form_ack_only_to_a_read_address() -> TestResult {
 #[test]
 fn ac_p3_t1c_tracking_limits_match_spec() {
     assert_eq!((limits::WIDGET_ACK_MAX_PER_HOUR, limits::WIDGET_ACK_DOMAIN_MAX_PER_HOUR), (30, 15));
+    assert_eq!(limits::WIDGET_ACK_DEFER_MAX_HOURS, 23);
+    assert!(std::time::Duration::from_hours(24) <= limits::ACK_MAX_AGE, "un accusé différé part encore");
     assert_eq!(limits::TRACKING_TOKEN_BYTES, 16);
     assert_eq!(limits::TRACKING_TOKEN_VALIDITY, std::time::Duration::from_hours(2160));
 }
