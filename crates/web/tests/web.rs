@@ -170,10 +170,14 @@ async fn ac_p0_t7_csrf_covers_every_route() -> R<()> {
     let (routes, after) =
         source.split_once(".layer(from_fn_with_state(state.clone(), csrf::guard))").ok_or("couche CSRF")?;
     let after = after.split("\n}").next().unwrap_or_default();
-    // Seules exceptions (P3-T1d) : le formulaire public, sans cookie ni session, qui vérifie lui-même l'origine
-    // (`ac_p3_t1d_only_allowed_sites_can_send`).
+    // Seules exceptions (P3-T1d) : le formulaire public et sa page de suivi, sans cookie ni session, qui vérifient eux-mêmes l'origine
+    // (`ac_p3_t1d_only_allowed_sites_can_send`, `ac_p3_t3_gestures_only_from_our_page`).
     let exempt: Vec<&str> = after.split(".route(\"").skip(1).filter_map(|r| r.split('"').next()).collect();
-    assert_eq!(exempt, ["/w/v1/challenge", "/w/v1/conversations"], "routes hors de la couche CSRF");
+    assert_eq!(
+        exempt,
+        ["/w/v1/challenge", "/w/v1/conversations", "/w/v1/track/{token}"],
+        "routes hors de la couche CSRF"
+    );
     assert_eq!(after.matches(".route(").count(), exempt.len(), "une route n'a pas été lue");
     for mounted in [".merge(", ".nest(", ".fallback", ".route_service("] {
         assert!(!after.contains(mounted), "{mounted} après la couche CSRF : non protégé");

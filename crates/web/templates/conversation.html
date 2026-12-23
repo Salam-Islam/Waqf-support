@@ -255,6 +255,9 @@
 {%- endif %}
 {%- if let Some(version) = reply_version %}
 <div id="panneau-reponse"{% if can_note %} role="tabpanel" aria-labelledby="onglet-reponse" data-morph-keep="hidden"{% endif %}>
+{%- if disowned %}
+<p class="thread-note" id="disowned">{{ tr.msg("conversation-disowned") }}</p>
+{%- endif %}
 <p class="thread-note" id="reply-closed"{% if !reply_closed %} hidden{% endif %}>{{ tr.msg("reply-closed") }}</p>
 <form class="reply"{% if reply_closed %} hidden{% endif %} data-morph-keep="class" hx-post="/c/{{ number }}/reply" hx-sync="this:drop" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" data-draft-changed="{{ tr.msg("reply-draft-changed") }}" data-draft-newer="{{ tr.msg("reply-draft-newer") }}" data-draft-elsewhere="{{ tr.msg("reply-draft-elsewhere") }}" data-draft-swap="{{ tr.msg("reply-draft-swap") }}" data-draft-swapped="{{ tr.msg("reply-draft-swapped") }}" data-draft-kept="{{ tr.msg("reply-draft-kept") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
 {#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}

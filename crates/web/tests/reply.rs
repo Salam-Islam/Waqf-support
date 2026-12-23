@@ -1341,3 +1341,25 @@ async fn ac_p1_t20_resend_without_reload() -> R<()> {
     assert_eq!(location_of(&headers)?, refresh_of(&format!("/c/WS-{n}?view=pending")));
     Ok(())
 }
+
+/// P3-T3b : la personne a dit « ce n'est pas moi ». L'agent qui ouvre la demande, rangée en indésirable, lit pourquoi ; pas pour
+/// un indésirable rangé par un agent, ni pour un email classé par le système.
+#[tokio::test]
+async fn ac_p3_t3_agent_reads_why_a_request_was_disowned() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let by_agent = "status = 'spam', status_by_kind = 'agent', status_by_agent = (SELECT id FROM agents LIMIT 1)";
+    for (change, told) in [
+        ("channel = 'widget'", false),
+        (by_agent, false),
+        ("status_by_kind = 'system', status_by_agent = NULL", true),
+        ("channel = 'email'", false),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE conversations SET {change}"))).execute(&pool).await?;
+        let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+        assert_eq!(html.contains(r#"<p class="thread-note" id="disowned">La personne qui a reçu"#), told, "{change}");
+    }
+    Ok(())
+}

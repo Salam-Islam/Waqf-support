@@ -909,7 +909,7 @@ CREATE TABLE contact_form_replies (
 -- demande (index unique partiel `tracking_tokens_one_live`) ; révocation définitive (déclencheur
 -- `tracking_tokens_revoked_for_good`). Un contact effacé : jetons révoqués par le déclencheur
 -- `contacts_erased_revoke_tracking`. app_rw : SELECT, INSERT, UPDATE (revoked_at), DELETE (échus ou révoqués
--- depuis 30 jours, `store::access_purge`) ; rien pour app_ro. Lu par `store::tracking` (P3-T3a, aucune page encore) : le
+-- depuis 30 jours, `store::access_purge`) ; rien pour app_ro. Lu par `store::tracking` (P3-T3, page `web::tracking_page`) : le
 -- lien vaut 90 jours après le dernier échange public, `expires_at` n'en est que le minimum.
 CREATE TABLE tracking_tokens (
   token_hash       bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),  -- SHA-256 du jeton de 128 bits

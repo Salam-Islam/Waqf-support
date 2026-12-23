@@ -214,3 +214,11 @@ fn ac_p3_t1c_tracking_limits_match_spec() {
     assert_eq!(limits::TRACKING_TOKEN_BYTES, 16);
     assert_eq!(limits::TRACKING_TOKEN_VALIDITY, std::time::Duration::from_hours(2160));
 }
+
+/// P3-T3 : bornes de la page de suivi.
+#[test]
+fn ac_p3_t3_tracking_page_limits() {
+    assert_eq!((limits::TRACKING_MESSAGES_MAX, limits::TRACKING_REPLIES_PER_HOUR), (100, 10));
+    assert_eq!(limits::TRACKING_REPEAT_WINDOW, std::time::Duration::from_mins(10));
+    assert_eq!((limits::TRACKING_RATE_PER_IP, limits::TRACKING_RATE_PER_NETWORK), (60, 300));
+}

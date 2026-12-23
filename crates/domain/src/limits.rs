@@ -959,6 +959,9 @@ pub const TRACKING_MESSAGES_MAX: u32 = 100;
 /// fois (double clic, page rechargée).
 pub const TRACKING_REPLIES_PER_HOUR: u32 = 10;
 pub const TRACKING_REPEAT_WINDOW: Duration = Duration::from_mins(10);
+/// Requêtes de la page de suivi, gestes compris, par IP et par réseau, par `WIDGET_RATE_WINDOW`.
+pub const TRACKING_RATE_PER_IP: u32 = 60;
+pub const TRACKING_RATE_PER_NETWORK: u32 = 300;
 
 // Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;

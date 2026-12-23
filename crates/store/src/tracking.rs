@@ -206,6 +206,9 @@ pub async fn reply(
     if !found.confirmed {
         return Ok(Replied::Unconfirmed);
     }
+    if found.closed {
+        return Ok(Replied::Closed);
+    }
     let since = |window| now.checked_sub(window).map(|t: Timestamp| t.as_unix_micros()).map_err(|_| RepoError::Corrupt);
     // Un message de la page, comme celui du formulaire, n'a pas de ligne `email_meta`.
     let (repeated, written): (bool, i64) = sqlx::query_as(
@@ -230,11 +233,7 @@ pub async fn reply(
     }
     let current = read_conversation(&mut tx, &found.id).await?.ok_or(RepoError::NotFound)?;
     let version = current.version();
-    let decided = match token.receive(current, now) {
-        Ok(decided) => decided,
-        Err(DomainError::InvalidTransition) => return Ok(Replied::Closed),
-        Err(error) => return Err(error.into()),
-    };
+    let decided = token.receive(current, now)?;
     write_change(&mut tx, Change { decided: &decided, now, outbox: &[], audit: None }, AuditActor::System, version)
         .await?;
     sqlx::query(

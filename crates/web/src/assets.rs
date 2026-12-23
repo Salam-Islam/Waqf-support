@@ -80,6 +80,14 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
     body: include_bytes!("../static/waqf-fonts.css"),
 };
 
+/// Pages publiques du centre d'aide (P4-T2a) : une feuille à part et courte, sans rien de l'outil de l'équipe. Ses jetons
+/// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
+pub(crate) const HELP_STYLESHEET: Asset = Asset {
+    name: "waqf-aide.css",
+    integrity: "sha384-rCrSqLMd3fdQM5y/i5c/SNC8Fxgvxs81oF5Hr0WqGgwv6lqno6oI0tkgyj3zKN9o",
+    body: include_bytes!("../static/waqf-aide.css"),
+};
+
 /// Fichiers de police (paquets npm de Fontsource `@fontsource-variable/readex-pro` 5.3.1 et
 /// `@fontsource/ibm-plex-mono` 5.3.2), non modifiés, seulement renommés. Une feuille de style ne peut pas porter
 /// d'empreinte SRI pour ses `url(` : l'empreinte de chaque fichier est figée dans le test `ac_p1_t21_fonts_served_with_fixed_hash`.
@@ -98,7 +106,8 @@ const ICONS: (&str, &[u8]) = ("waqf-icons.svg", include_bytes!("../static/waqf-i
 const FONT_CACHE: &str = "public, max-age=31536000, immutable";
 
 pub(crate) async fn serve(Path(file): Path<String>) -> Response {
-    if let Some(sheet) = [&STYLESHEET, &FONT_STYLESHEET].into_iter().find(|sheet| sheet.name == file) {
+    if let Some(sheet) = [&STYLESHEET, &FONT_STYLESHEET, &HELP_STYLESHEET].into_iter().find(|sheet| sheet.name == file)
+    {
         return ([(CONTENT_TYPE, "text/css; charset=utf-8")], sheet.body).into_response();
     }
     if let Some((_, body)) = FONTS.iter().find(|(name, _)| *name == file) {
