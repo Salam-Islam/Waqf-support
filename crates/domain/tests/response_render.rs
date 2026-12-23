@@ -178,3 +178,24 @@ proptest! {
         }
     }
 }
+
+/// Un texte enregistré avant la règle porte déjà `**exemple**.com` : le prénom n'y est pour rien, il reste. Celui qui forme
+/// à lui seul une adresse est retiré.
+#[test]
+fn ac_p1_t12_first_name_kept_when_the_text_was_already_unsound() {
+    let text = email("Bonjour {{contact.prenom}}, voir **exemple**.com").unwrap();
+    let rendered = render(&text, &values(Some("Yusuf"))).unwrap();
+    assert_eq!((rendered.text.as_str(), rendered.empty), ("Bonjour Yusuf, voir **exemple**.com", vec![]));
+}
+
+/// Audit du 22 déc. 2026 (T7) : un prénom mis en gras et collé à une extension s'afficherait comme une adresse web ; il est
+/// retiré et signalé vide, comme sans le gras.
+#[test]
+fn ac_p1_t12_bold_first_name_cannot_build_an_address() {
+    for template in ["Voir **{{contact.prenom}}**.com", "Voir {{contact.prenom}}.com"] {
+        let text = ResponseText::parse(template, TextKind::Email, &AllowedLinks::default()).unwrap();
+        let rendered = render(&text, &values(Some("Exemple"))).unwrap();
+        assert!(!rendered.text.contains("Exemple"), "{}", rendered.text);
+        assert_eq!(rendered.empty, ["contact.prenom"]);
+    }
+}

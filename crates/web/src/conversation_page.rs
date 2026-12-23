@@ -156,7 +156,8 @@ impl Message {
             rest: rest.map(|(text, _)| text),
             blocks,
             id: row.id,
-            resend: false,
+            // Confirmé plus bas selon l'agent et la boîte.
+            resend: row.resendable,
             cancel: None,
             cancel_until_us: row.cancel_until_us,
             datetime: crate::inbox::iso_minute(&row.at),
@@ -237,7 +238,7 @@ struct ConversationPage<'a> {
     done: Option<crate::done::Done>,
     /// Action de statut offerte par le bandeau : cachée dans l'en-tête tant qu'il est là (une action, une place).
     undone: String,
-    /// L'adresse du contact est vérifiée ; sinon « adresse inconnue » à côté de son nom (P1-T21c).
+    /// L'adresse du contact est vérifiée ; sinon « adresse non confirmée » à côté de son nom (P1-T21c).
     email_verified: bool,
     /// Ligne d'état de l'en-tête (P1-T21c) : la demande m'est assignée ; sa priorité est haute ou urgente.
     mine: bool,
@@ -588,7 +589,7 @@ pub(crate) async fn page(
             message.grouped = previous_day == Some(day) && previous_author == author && message.warnings.is_empty();
             (previous_day, previous_author) = (Some(day), author);
             // Marche parallèle (P2-T10a) : le renvoi serait refusé, il n'est pas offert.
-            message.resend = can && !head.parallel && message.delivery == Some("reply-unknown");
+            message.resend &= can && !head.parallel;
             let window_us =
                 i64::try_from(limits::DELIVERY_REFRESH_WINDOW_SECS.saturating_mul(1_000_000)).unwrap_or(i64::MAX);
             // Une date dans le futur (horloges décalées) ne prolonge pas la relecture : âge borné des deux côtés.
