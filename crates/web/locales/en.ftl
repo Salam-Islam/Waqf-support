@@ -829,6 +829,16 @@ reports-at-most = at most { $v }%
 reports-unavailable = Figures are not available: read access to the database is not set up on this server.
 reports-too-many = Too many requests to calculate this period. Choose 4 weeks.
 reports-export-limited = Too many exports: try again within an hour.
+contact-form-received = Your request has arrived. A confirmation email will come from { $v } (only one a day, even for several requests). If it does not arrive, check the address you typed, as we will reply to it, and your spam folder, or write to us at { $v }.
+contact-form-refused = Your request could not be sent. Reload the page and try again, or write to us at { $v }.
+contact-form-challenge = The automatic check is no longer valid. Try again.
+contact-form-email = This email address is not valid.
+contact-form-email-disposable = Disposable email addresses are not accepted: our answer would not reach you.
+contact-form-message-empty = Write your message before sending.
+contact-form-message-too-long = Your message is too long: 5,000 characters at most.
+contact-form-key-reused = This request has changed since it was first sent. Reload the page and try again.
+contact-form-too-many = Too many requests right now. Try again later, or write to us at { $v }.
+contact-form-unavailable = The form is not responding. Try again, or write to us at { $v }.
 
 # Page des réglages (P2-T8a)
 settings-title = Delays and retention

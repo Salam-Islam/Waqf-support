@@ -829,6 +829,16 @@ reports-at-most = au plus { $v } %
 reports-unavailable = Les chiffres ne sont pas disponibles : l'accès en lecture à la base n'est pas réglé sur ce serveur.
 reports-too-many = Trop de demandes pour calculer cette période. Choisissez 4 semaines.
 reports-export-limited = Trop d'exports : réessayez dans une heure au plus.
+contact-form-received = Votre demande est bien arrivée. Un email de confirmation vous parviendra de { $v } (un seul par jour, même pour plusieurs demandes). S'il manque, vérifiez l'adresse saisie, car nous vous répondrons à celle-ci, et vos indésirables, ou écrivez-nous à { $v }.
+contact-form-refused = Votre demande n'a pas pu être envoyée. Rechargez la page et réessayez, ou écrivez-nous à { $v }.
+contact-form-challenge = La vérification automatique n'est plus valable. Réessayez.
+contact-form-email = Cette adresse email n'est pas valide.
+contact-form-email-disposable = Les adresses email jetables ne sont pas acceptées : notre réponse ne vous parviendrait pas.
+contact-form-message-empty = Écrivez votre message avant d'envoyer.
+contact-form-message-too-long = Votre message est trop long : 5 000 caractères au plus.
+contact-form-key-reused = Cette demande a changé depuis son premier envoi. Rechargez la page et réessayez.
+contact-form-too-many = Trop de demandes en ce moment. Réessayez plus tard, ou écrivez-nous à { $v }.
+contact-form-unavailable = Le formulaire ne répond pas. Réessayez, ou écrivez-nous à { $v }.
 
 # Page des réglages (P2-T8a)
 settings-title = Délais et conservation

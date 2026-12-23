@@ -295,6 +295,22 @@ async fn ac_p3_t1_idempotency_key_replays_first_response() -> TestResult {
     Ok(())
 }
 
+/// Le formulaire ne s'allume que si sa boîte envoie vraiment : activée et en service.
+#[tokio::test]
+async fn ac_p3_t1d_mailbox_must_be_live() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let from = EmailAddress::parse("Support@example.org")?;
+    assert!(!store::mailboxes::is_live(&pool, &from).await?, "boîte inconnue");
+    mailbox(&admin).await?;
+    assert!(store::mailboxes::is_live(&pool, &from).await?);
+    for change in ["send_mode = 'parallel'", "send_mode = 'live', enabled = false"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE mailboxes SET {change}"))).execute(&admin).await?;
+        assert!(!store::mailboxes::is_live(&pool, &from).await?, "{change}");
+    }
+    Ok(())
+}
+
 /// Même clé pour une autre demande (adresse ou message) : refus, rien d'écrit, le défi reste utilisable.
 #[tokio::test]
 async fn ac_p3_t1_idempotency_key_reused_for_other_request_refused() -> TestResult {

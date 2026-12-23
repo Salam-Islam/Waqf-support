@@ -151,10 +151,16 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   `SELECT count(*) FILTER (WHERE sent_at IS NOT NULL) AS partis, count(*) FILTER (WHERE held_at IS NOT NULL) AS retenus, count(*) FILTER (WHERE dead_at IS NOT NULL) AS en_echec FROM outbox WHERE kind = 'ack_email';`
   **Éteindre** : `auto_ack = false`, recréer `app` ; ce qui attendait est annulé au premier passage de `traitement`. Avant de revenir à une image plus
   ancienne, retirer la ligne `auto_ack` (clé inconnue : elle refuserait de démarrer).
-  Formulaire de contact (P3-T1c, sans effet tant qu'aucune route ne crée de demande) : `form_ack_from = "<adresse d'une boîte activée>"` en plus de
+  Formulaire de contact (P3-T1c, sans effet tant que `widget_enabled` est absent) : `form_ack_from = "<adresse d'une boîte activée>"` en plus de
   `auto_ack` ; `app` refuse de démarrer si la boîte n'existe pas ou est coupée. Même précaution avant de revenir à une image plus ancienne.
   **Avant d'allumer** : chaque accusé porte un lien de suivi. La copie des envois (`sent_copy`, dossier « Envoyés ») le garderait en clair : choisir une
   boîte sans copie des envois, ou dont l'accès est réservé aux personnes qui peuvent déjà lire toutes les demandes.
+- **Formulaire de contact public** (P3-T1d) : éteint par défaut, **à ne pas allumer avant la fin de P3-T1d et sa relecture de sécurité**. Réglages, dans
+  `config.local.toml` : `widget_enabled = true` (exige `form_ack_from` ; boîte coupée ou en marche parallèle : le formulaire répond « indisponible » et une ligne `ERROR` le dit), `widget_origins = ["https://<site>"]` (20 au plus ; notre adresse est toujours
+  admise), `widget_disposable_domains = ["<domaine>"]` (sous-domaines compris) et `widget_pow_bits` (de 8 à 24 ; absent : 16). Éteindre : retirer
+  `widget_enabled` et recréer `app` ; ses adresses répondent 404. Avant de revenir à une image plus ancienne, retirer toutes les lignes `widget_*`.
+  Ligne `WARN` « limite globale atteinte » : plus de 120 demandes admises en une heure, sans doute un afflux anormal ; les visiteurs lisent « réessayez
+  plus tard » et l'adresse où écrire. Les compteurs sont en mémoire : un redémarrage les remet à zéro.
 - **Régler les délais et les objectifs SLA** (P2-T4c1), dans `config.local.toml`, puis recréer `app` :
   `auto_resolve_hours` (de 24 à 8 760 ; absent : 168) et `auto_close_hours` (de 168 à 8 760 ; absent : 720, et seulement si `auto_close = true`) ;
   objectifs par priorité dans des tables `[sla.low]`, `[sla.normal]`, `[sla.high]`, `[sla.urgent]`, chacune avec `first_response_hours` et

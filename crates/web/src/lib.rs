@@ -14,6 +14,7 @@ mod attachment;
 pub mod client_ip;
 mod clock;
 pub mod contact_challenge;
+mod contact_form;
 mod conversation_page;
 mod csrf;
 mod done;
@@ -82,6 +83,7 @@ use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
 use crate::inbox::Nav;
 
 pub use clock::SystemClock;
+pub use contact_form::{ContactForm, ContactFormError};
 pub use i18n::I18nError;
 pub use settings::{CsrfKey, IpHashKey, PublicOrigin, Settings, SettingsError};
 
@@ -142,6 +144,19 @@ struct AppState {
     reports: Option<PgPool>,
     /// Exports CSV de ces chiffres, comptés par compte.
     exports: Arc<rate_limit::RateLimiter<domain::AgentId>>,
+    /// Formulaire de contact public (P3-T1d) ; éteint, ses adresses répondent 404.
+    contact_form: Option<Arc<contact_form::Desk>>,
+}
+
+/// Ce que l'application sert en plus ; par défaut, rien de tout cela.
+#[derive(Default)]
+pub struct Options {
+    /// Copies reconstruites des pièces jointes (P1-T7c1).
+    pub blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
+    /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b).
+    pub reports: Option<PgPool>,
+    /// Formulaire de contact public (P3-T1d), éteint sauf réglage.
+    pub contact_form: Option<ContactForm>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -152,6 +167,8 @@ pub enum RouterError {
     Webauthn,
     #[error("csrf_key_previous doit différer de csrf_key")]
     CsrfKeyReused,
+    #[error("clé des défis du formulaire de contact refusée")]
+    ContactForm,
 }
 
 /// Partie WebAuthn (ADR 0008) : l'identifiant de la partie de confiance est le nom d'hôte de l'origine publique.
@@ -166,7 +183,7 @@ fn webauthn(origin: &PublicOrigin) -> Result<(Webauthn, String), RouterError> {
 /// L'application web seule, sans tâche de fond à surveiller (tests, outils) : la sonde `/tasksz` n'a rien à signaler.
 /// Les flux `/events` restent muets : rien ne leur diffuse de changement.
 pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sync>) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, Shared::default(), None, None)
+    build(settings, pool, clock, None, Shared::default(), Options::default())
 }
 
 /// L'application web seule, avec la base lue au rôle `app_ro` (tests des chiffres de l'équipe, P2-T6b).
@@ -176,7 +193,8 @@ pub fn router_with_reports(
     clock: Arc<dyn Clock + Send + Sync>,
     reports: PgPool,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, Shared::default(), None, Some(reports))
+    let options = Options { reports: Some(reports), ..Options::default() };
+    build(settings, pool, clock, None, Shared::default(), options)
 }
 
 /// L'application web seule, avec le stockage des pièces jointes (tests de P1-T7c1).
@@ -186,7 +204,18 @@ pub fn router_with_blobs(
     clock: Arc<dyn Clock + Send + Sync>,
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, Shared::default(), blobs, None)
+    build(settings, pool, clock, None, Shared::default(), Options { blobs, ..Options::default() })
+}
+
+/// L'application web seule, avec le formulaire de contact allumé (tests de P3-T1d).
+pub fn router_with_contact_form(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    contact_form: ContactForm,
+) -> Result<Router, RouterError> {
+    let options = Options { contact_form: Some(contact_form), ..Options::default() };
+    build(settings, pool, clock, None, Shared::default(), options)
 }
 
 /// L'application web seule, dont les flux `/events` reçoivent ce qui est publié dans `changes` (tests du temps réel).
@@ -196,22 +225,20 @@ pub fn router_with_changes(
     clock: Arc<dyn Clock + Send + Sync>,
     changes: store::realtime::Changes,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, Shared { changes, service: None }, None, None)
+    build(settings, pool, clock, None, Shared { changes, service: None }, Options::default())
 }
 
 /// L'application web et la santé des tâches de fond du processus, lue par la sonde interne `/tasksz` (P1-T18b) ;
-/// `shared.changes` est alimenté par le relais de la base (`store::realtime::relay`, P1-T8c) ; `blobs` sert les copies
-/// reconstruites des pièces jointes (P1-T7c1) ; `reports` lit les chiffres de l'équipe au rôle `app_ro` (P2-T6b).
+/// `shared.changes` est alimenté par le relais de la base (`store::realtime::relay`, P1-T8c).
 pub fn router_with_tasks(
     settings: Settings,
     pool: PgPool,
     clock: Arc<dyn Clock + Send + Sync>,
     tasks: Arc<dyn TaskHealth + Send + Sync>,
     shared: Shared,
-    blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
-    reports: Option<PgPool>,
+    options: Options,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, Some(tasks), shared, blobs, reports)
+    build(settings, pool, clock, Some(tasks), shared, options)
 }
 
 /// Construit l'application web complète. Échoue si une traduction est illisible ou si l'origine ne convient pas à WebAuthn.
@@ -221,8 +248,7 @@ fn build(
     clock: Arc<dyn Clock + Send + Sync>,
     tasks: Option<Arc<dyn TaskHealth + Send + Sync>>,
     shared: Shared,
-    blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
-    reports: Option<PgPool>,
+    options: Options,
 ) -> Result<Router, RouterError> {
     if settings.csrf_key_previous.as_ref().is_some_and(|previous| previous.as_bytes() == settings.csrf_key.as_bytes()) {
         return Err(RouterError::CsrfKeyReused);
@@ -232,6 +258,8 @@ fn build(
     let service = shared.service.unwrap_or_else(|| {
         Live::new(ServiceSettings { sla: settings.sla, cancel: settings.reply_cancel, ..ServiceSettings::default() })
     });
+    let desk = |form| contact_form::Desk::new(form, &settings).map(Arc::new).ok_or(RouterError::ContactForm);
+    let contact_form = options.contact_form.map(desk).transpose()?;
     let state = AppState {
         settings: Arc::new(settings),
         i18n: Arc::new(i18n::I18n::load()?),
@@ -247,10 +275,11 @@ fn build(
         changes: shared.changes,
         service,
         streams: Arc::new(events::Streams::default()),
-        blobs,
+        blobs: options.blobs,
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),
+        reports: options.reports,
+        contact_form,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
-        reports,
         exports: Arc::new(rate_limit::RateLimiter::report_export()),
     };
     Ok(Router::new()
@@ -463,6 +492,10 @@ fn build(
         // `Router::layer` ne protège que ce qui est déclaré au-dessus : toute route (et tout `merge` ou `nest`) doit être
         // ajoutée avant cette ligne. Vérifié par `ac_p0_t7_csrf_covers_every_route`.
         .layer(from_fn_with_state(state.clone(), csrf::guard))
+        // Formulaire de contact public (P3-T1d), les deux seules routes hors CSRF : ni cookie ni session n'y sont lus, donc
+        // rien à usurper ; l'origine est vérifiée par `contact_form`, qui borne aussi le corps. 404 sans réglage.
+        .route("/w/v1/challenge", get(contact_form::challenge).options(contact_form::preflight))
+        .route("/w/v1/conversations", post(contact_form::submit).options(contact_form::preflight))
         // Une ligne de journal par requête, de champs fixes (P2-T19) : gabarit de route, jamais l'URL réelle.
         .layer(from_fn(access_log::layer))
         .layer(map_response(security_headers))
