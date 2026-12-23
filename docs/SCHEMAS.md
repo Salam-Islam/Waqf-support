@@ -154,6 +154,7 @@ flowchart TD
   web --> mail
   web --> store
   web --> domain
+  web --> kb
   authn --> store
   authn --> domain
   jobs --> authn

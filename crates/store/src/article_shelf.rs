@@ -173,8 +173,17 @@ pub struct Collection {
     pub revision: Version,
 }
 
-/// Les collections dans leur ordre (au plus `KB_COLLECTIONS_MAX`).
+/// Les collections dans leur ordre (au plus `KB_COLLECTIONS_MAX`) ; une seule illisible refuse tout.
 pub async fn collections(conn: &mut PgConnection) -> Result<Vec<Collection>, ArticlesError> {
+    stored_collections(conn).await?.into_iter().collect()
+}
+
+/// Les mêmes, sans celles qu'on ne sait pas lire : la liste montre le reste, et compte leurs articles comme illisibles.
+pub async fn readable_collections(conn: &mut PgConnection) -> Result<Vec<Collection>, ArticlesError> {
+    Ok(stored_collections(conn).await?.into_iter().filter_map(Result::ok).collect())
+}
+
+async fn stored_collections(conn: &mut PgConnection) -> Result<Vec<Result<Collection, ArticlesError>>, ArticlesError> {
     let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
         "SELECT id::text, slug, titles::text, revision FROM kb_collections ORDER BY position, id LIMIT $1",
     )
@@ -192,7 +201,7 @@ pub async fn collections(conn: &mut PgConnection) -> Result<Vec<Collection>, Art
             revision: stored_revision(revision)?,
         })
     };
-    rows.into_iter().map(collection).collect()
+    Ok(rows.into_iter().map(collection).collect())
 }
 
 /// Remplace les titres d'une collection (`kb_collection.renamed`), visibles aussitôt : D14. Son adresse reste fixe.

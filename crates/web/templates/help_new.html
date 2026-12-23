@@ -9,8 +9,8 @@
 <p>{{ tr.msg("kb-new-intro") }}</p>
 </div>
 </header>
-{%- if let Some((_, field, key)) = error %}
-<p role="alert" class="form-error" tabindex="-1" autofocus>{% if !field.is_empty() %}{{ tr.msg(field) }} : {% endif %}{{ tr.msg(key) }}</p>
+{%- if let Some(why) = error %}
+<p role="alert" class="form-error" id="kb-problem" data-invalid="{{ why.1 }}" tabindex="-1" autofocus>{% include "help_refused.html" %}</p>
 {%- endif %}
 {%- if collections.is_empty() %}
 <p>{{ tr.msg("kb-no-collection") }}{% if !may_collect %} {{ tr.msg("kb-ask-collection") }}{% endif %}</p>
@@ -18,39 +18,37 @@
 <h2>{{ tr.msg("kb-collection-new") }}</h2>
 <form class="response-form" method="post" action="/kb/collections" hx-post="/kb/collections" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <label>{{ tr.msg("kb-collection-title") }}
-<input name="title" required maxlength="150" autocomplete="off" lang="fr" dir="ltr" value="{{ draft.shelf_title }}"></label>
+<input name="title" data-field="kb-collection-title" required maxlength="150" autocomplete="off" lang="fr" dir="ltr" value="{{ draft.shelf_title }}"></label>
 <label>{{ tr.msg("kb-collection-slug") }}
-<input name="slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help" value="{{ draft.shelf_slug }}"></label>
+<input name="slug" data-field="kb-collection-slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help" value="{{ draft.shelf_slug }}"></label>
 <p class="hint" id="slug-help">{{ tr.msg("kb-collection-slug-help") }}</p>
 <p><button class="btn">{{ tr.msg("kb-collection-create") }}</button></p>
 </form>
 {%- endif %}
 {%- else %}
+<div class="face">
 <form class="response-form" method="post" action="/kb/new" hx-post="/kb/new" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <label>{{ tr.msg("kb-field-collection") }}
-<select name="collection" required>
+<select name="collection" required data-kept data-field="kb-field-collection">
 <option value="">{{ tr.msg("kb-choose") }}</option>
 {%- for (id, name) in collections %}
 <option value="{{ id }}" lang="{{ name.lang }}" dir="auto"{% if *id == draft.collection || collections.len() == 1 %} selected{% endif %}>{{ name.title }}</option>
 {%- endfor %}
 </select></label>
 <label>{{ tr.msg("kb-field-lang") }}
-<select name="lang" required autocomplete="off" data-writes>
+<select name="lang" required autocomplete="off" data-kept data-writes data-field="kb-field-lang">
 <option value="" lang="" dir="auto">{{ tr.msg("kb-choose") }}</option>
 {%- for (code, name, dir) in languages %}
 <option lang="{{ code }}" dir="{{ dir }}" value="{{ code }}"{% if *code == draft.lang %} selected{% endif %}>{{ name }}</option>
 {%- endfor %}
 </select></label>
 <label>{{ tr.msg("kb-field-slug") }}
-<input name="slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help" value="{{ draft.slug }}"></label>
+<input name="slug" data-kept data-field="kb-field-slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help" value="{{ draft.slug }}"></label>
 <p class="hint" id="slug-help">{{ tr.msg("kb-slug-help") }}</p>
-<label>{{ tr.msg("kb-field-title") }}
-<input name="title" required maxlength="150" autocomplete="off" lang="{{ draft.lang }}" dir="{{ dir }}" value="{{ draft.title }}"></label>
-<label>{{ tr.msg("kb-field-body") }}
-<textarea name="body" required rows="18" lang="{{ draft.lang }}" dir="{{ dir }}" aria-describedby="body-help">
-{{ draft.body }}</textarea></label>
-<p class="hint" id="body-help">{{ tr.msg("kb-body-help") }}</p>
-<p><button class="btn">{{ tr.msg("kb-save") }}</button></p>
+{% include "help_fields.html" %}
+{% include "help_buttons.html" %}
 </form>
+{% include "help_zone.html" %}
+</div>
 {%- endif %}
 {% endblock %}

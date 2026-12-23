@@ -117,7 +117,12 @@ rester utilisable et ne jamais déborder sur un téléphone.
   - Créer : `/responses/new`, dans la même page ; le réglage de la langue d'origine de l'équipe n'est que là, plié.
   - Sous 48 rem : la liste ou la réponse, jamais les deux, avec un lien de retour ; l'original passe au-dessus de sa traduction.
 - Centre d'aide (P4-T1f1), dans la colonne des autres pages : un article par ligne sous le titre de sa collection, chaque langue avec
-  son état en mots. Un texte commencé revient, comme pour les réponses types.
+  son état en mots. En écriture, le champ d'un côté, l'aperçu de l'autre (dessous sous 48 rem) ; « Enregistrer » est le seul bouton
+  plein. La réponse ne remplace jamais le champ : le message, l'état et la révision changent autour de lui, le curseur et
+  l'aperçu restent. Message et aperçu s'annoncent (`role="status"`) sans prendre le focus ; le champ refusé est marqué
+  (`aria-invalid`). Un conflit montre le texte en vigueur au-dessus de l'aperçu. Un texte commencé revient, comme pour les réponses
+  types, avec sa collection, sa langue et son adresse. Citation : trait au début de ligne. En arabe, l'italique devient un
+  soulignement pointillé, le gras reste gras.
 - Aucune demande choisie : une étoile à huit branches et une phrase. L'autre place du motif est le pied de la navigation,
   jamais sous un texte de la liste.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.
