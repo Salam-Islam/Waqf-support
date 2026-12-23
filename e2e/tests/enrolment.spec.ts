@@ -2856,8 +2856,8 @@ test("ac_p1_t21_parole_bar_e2e", async ({ browser }, info) => {
   await expect(heard).toHaveText("Compris : Me l'assigner");
   await tab.keyboard.press("Enter");
   await expect.poll(() => sql(`SELECT assignee_id IS NOT NULL FROM conversations WHERE number = ${number}`)).toBe("t");
-  // La page n'est plus rechargée après l'assignation (P1-T20c) : « Fait » reste lu dans la barre.
-  await expect(heard).toHaveText("Fait : Me l'assigner");
+  // La page n'est plus rechargée après l'assignation (P1-T20c) : « Demandé » reste lu dans la barre ; la page dit si c'est fait.
+  await expect(heard).toHaveText("Demandé : Me l'assigner");
   // Aller : la vue s'ouvre tout de suite.
   await say("libres");
   await expect(tab).toHaveURL(/view=unassigned/);
@@ -3579,6 +3579,81 @@ test("ac_p1_t22_banner_after_each_gesture", async ({ browser }, info) => {
     expect(errors).toEqual([]);
     await context.close();
   }
+});
+
+test("ac_p1_t22_live_reread_keeps_what_is_true", async ({ browser }, info) => {
+  // P1-T22f (relecture) : une relecture en direct ne casse pas la confirmation (même version : elle marche encore et garde
+  // le focus ; version dépassée : elle part), retire un bandeau devenu faux sans perdre le focus, et ne le remet jamais
+  // pendant que l'agent écrit. La palette suit l'état de la demande et rend le champ caché par le bandeau.
+  const number = replyableConversation("Relecture en direct");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  const errors: string[] = [];
+  tab.on("pageerror", (err) => errors.push(err.message));
+  const row = (column: string) => sql(`SELECT ${column} FROM conversations WHERE number = ${number}`);
+  const reread = async (change = "") => {
+    const live = tab.waitForResponse((r) => r.url().includes(`/c/WS-${number}`) && r.request().headers()["x-waqf-background"] === "1");
+    if (change) sql(`UPDATE conversations SET ${change}, version = version + 1 WHERE number = ${number}`);
+    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+    await (await live).finished();
+    await tab.waitForTimeout(150);
+  };
+  const resolved = "status = 'resolved', status_by_agent = NULL, status_by_kind = 'system'";
+  const reopened = "status = 'open', status_by_agent = NULL, status_by_kind = NULL";
+  const inMain = () => tab.evaluate(() => document.activeElement?.closest("#main") !== null);
+  await tab.goto(`/c/WS-${number}?view=open`);
+  await tab.locator("h1").click();
+  const anyway = tab.locator("#triage-status button");
+  // Même version : le bouton marche toujours, au clavier, sans recharger la page.
+  await tab.keyboard.press("e");
+  await expect(anyway).toBeFocused();
+  await reread();
+  await expect(anyway).toBeFocused();
+  // Version dépassée : la phrase et son bouton s'en vont, le focus reste dans la demande.
+  await reread("priority = 'high'");
+  await expect(anyway).toHaveCount(0);
+  expect(await inMain()).toBe(true);
+  await tab.locator("h1").click();
+  await tab.keyboard.press("e");
+  await expect(anyway).toBeFocused();
+  await reread();
+  await tab.keyboard.press("Enter");
+  const banner = tab.locator("#fait");
+  await expect(banner).toContainText("Demande résolue.");
+  expect(row("status")).toBe("resolved");
+  // La palette suit l'état : « Rouvrir » est offert, « Résoudre » ne l'est plus.
+  await expect(tab.locator('#palette [data-target="#status-reopen"]')).toHaveCount(1);
+  await expect(tab.locator('#palette [data-target="#status-resolve"]')).toHaveCount(0);
+  // Rouverte ailleurs : le bandeau part, l'adresse l'oublie, le focus reste dans la demande.
+  await reread(reopened);
+  await expect(banner).toHaveCount(0);
+  expect(new URL(tab.url()).search).toBe("?view=open");
+  expect(await inMain()).toBe(true);
+  // Résolue par un collègue pendant la frappe : le champ reste, avec son texte et le focus.
+  await tab.locator("#reply-body").fill("Je tape");
+  await reread(resolved);
+  await expect(banner).toHaveCount(0);
+  await expect(tab.locator("#reply-body")).toBeFocused();
+  await reread(reopened);
+  // Bandeau affiché, onglet « Note interne » actif : « Continuer ici » rend la note ; la palette rend la réponse.
+  await tab.locator("#onglet-note").click();
+  await tab.locator("h1").click();
+  await tab.keyboard.press("z");
+  await expect(banner).toBeVisible();
+  await tab.locator("#fait-rester").press("Enter");
+  await expect(tab.locator("#note-body")).toBeFocused();
+  await tab.locator("#status-unsnooze").click();
+  await expect.poll(() => row("status")).toBe("open");
+  await tab.locator("h1").click();
+  await tab.keyboard.press("z");
+  await expect(banner).toBeVisible();
+  await tab.keyboard.press("Control+k");
+  await tab.locator("#palette-input").fill("Répondre");
+  await tab.keyboard.press("Enter");
+  await expect(tab.locator("#reply-body")).toBeFocused();
+  await expect(tab.locator("#reply-body")).toHaveValue("Je tape");
+  await expect(banner).toHaveCount(0);
+  expect(errors).toEqual([]);
+  await context.close();
 });
 
 test("ac_p1_t10_mention_keyboard_e2e", async ({ browser }, info) => {

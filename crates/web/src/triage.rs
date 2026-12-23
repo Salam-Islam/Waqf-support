@@ -213,6 +213,7 @@ async fn run(
     // Bandeau (P1-T22f) : après résoudre, mettre en pause, spam, ou passer à un collègue (se l'assigner, c'est continuer).
     let gesture = match kind {
         Kind::Status => Gesture::of_status(&value),
+        Kind::Assign if value == UNASSIGN => Some(Gesture::Freed),
         Kind::Assign => (value != principal.agent().to_string()).then_some(Gesture::Passed),
         _ => None,
     };
@@ -272,7 +273,10 @@ async fn run(
         Ok(Outcome::Done) => {
             let number = number.to_text(prefix);
             let to = match gesture {
-                Some(gesture) => conversation_done(&headers, &number, gesture, next.as_deref()),
+                Some(gesture) => {
+                    let to = AgentId::parse(&value).ok().filter(|_| gesture == Gesture::Passed);
+                    conversation_done(&headers, &number, gesture, to, next.as_deref())
+                }
                 None => conversation_refresh(&headers, &number),
             };
             match to {
@@ -284,7 +288,7 @@ async fn run(
             let tr = state.i18n.negotiate(&headers);
             let version = expected.get();
             let view = ResolveConfirm { tr, number: number.to_text(prefix), version, next };
-            (StatusCode::CONFLICT, render(&view)).into_response()
+            no_store((StatusCode::CONFLICT, render(&view)).into_response())
         }
         Ok(Outcome::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Ok(Outcome::Refused(id)) => status(&state, &headers, StatusCode::CONFLICT, id),

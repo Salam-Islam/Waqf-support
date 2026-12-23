@@ -564,6 +564,7 @@ parole-label = Say a command
 parole-placeholder = A command: “resolve”, “unassigned”
 parole-understood = Understood:
 parole-done = Done:
+parole-asked = Asked:
 parole-prepared = Suggested reply:
 parole-validate = Confirm
 parole-cancel = Cancel

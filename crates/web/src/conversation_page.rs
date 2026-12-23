@@ -616,7 +616,8 @@ pub(crate) async fn page(
         })
         .map(|row| row.number.clone());
     let done = triage.as_ref().and_then(|t| {
-        let assignee = head.assignee_id.as_deref().zip(head.assignee_name.as_deref());
+        let name = neutralize_bidi(head.assignee_name.as_deref().unwrap_or_default());
+        let assignee = head.assignee_id.as_deref().map(|id| (id, name.as_str()));
         let query = uri.query().unwrap_or_default();
         crate::done::read(query, prefix, &number, &head.status, assignee, &t.me, &t.head)
     });

@@ -1,5 +1,5 @@
 //! Bandeau « fait » (P1-T22f, DIRECTION §2) : après un geste qui clôt ou transmet une demande, la page reste sur elle ; à
-//! la place du champ, elle dit ce qui est fait, offre le geste inverse, puis « Continuer ici » ou « Demande suivante ».
+//! la place du champ, elle dit ce qui est fait, offre un geste pour revenir dessus, puis « Continuer ici » ou « Demande suivante ».
 //! Le geste et la suivante sont dans l'adresse (`fait`, `suite`), relus par des tables fermées. L'état lu en base décide :
 //! un bandeau qui ne correspond plus à la demande (rouverte par un collègue, réponse du contact) ne s'affiche pas.
 
@@ -10,7 +10,10 @@ pub(crate) enum Gesture {
     Resolved,
     Paused,
     Spam,
+    /// Passée à un collègue, nommé par `vers` dans l'adresse.
     Passed,
+    /// Remise dans Libres.
+    Freed,
 }
 
 impl Gesture {
@@ -20,11 +23,12 @@ impl Gesture {
             Self::Paused => "snooze",
             Self::Spam => "spam",
             Self::Passed => "assign",
+            Self::Freed => "free",
         }
     }
 
     fn parse(text: &str) -> Option<Self> {
-        [Self::Resolved, Self::Paused, Self::Spam, Self::Passed].into_iter().find(|g| g.as_str() == text)
+        [Self::Resolved, Self::Paused, Self::Spam, Self::Passed, Self::Freed].into_iter().find(|g| g.as_str() == text)
     }
 
     /// Le geste que dit une valeur acceptée du formulaire de statut (« snooze-1h » est une pause) ; les autres (rouvrir,
@@ -44,7 +48,7 @@ pub(crate) struct Done {
     pub(crate) text: &'static str,
     /// À qui la demande est passée ; personne si elle est remise à l'équipe.
     pub(crate) name: Option<String>,
-    /// Geste inverse : (route, valeur, libellé). Absent si l'agent n'en a pas le droit.
+    /// Geste pour revenir dessus : (route, valeur, libellé). Absent si l'agent n'en a pas le droit.
     pub(crate) undo: Option<(&'static str, String, &'static str)>,
     pub(crate) next: Option<String>,
 }
@@ -75,8 +79,10 @@ pub(crate) fn read(
         (Gesture::Resolved, "resolved", _) => ("done-resolved", None, undo_status("reopen")),
         (Gesture::Paused, "snoozed", _) => ("done-paused", None, undo_status("unsnooze")),
         (Gesture::Spam, "spam", _) => ("done-spam", None, undo_status("not-spam")),
-        (Gesture::Passed, _, Some((id, name))) if id != me => ("done-passed", Some(name.to_owned()), Some(take_back)),
-        (Gesture::Passed, _, None) => ("done-freed", None, Some(take_back)),
+        (Gesture::Passed, _, Some((id, name))) if id != me && one("vers")? == id => {
+            ("done-passed", Some(name.to_owned()), Some(take_back))
+        }
+        (Gesture::Freed, _, None) => ("done-freed", None, Some(take_back)),
         _ => return None,
     };
     Some(Done { text, name, undo, next })

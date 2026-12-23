@@ -564,6 +564,7 @@ parole-label = Dire un ordre
 parole-placeholder = Un ordre : « résoudre », « libres »
 parole-understood = Compris :
 parole-done = Fait :
+parole-asked = Demandé :
 parole-prepared = Réponse proposée :
 parole-validate = Valider
 parole-cancel = Annuler

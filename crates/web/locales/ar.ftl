@@ -564,6 +564,7 @@ parole-label = قل أمرًا
 parole-placeholder = أمر: «حل»، «متاحة»
 parole-understood = فهمت:
 parole-done = تم:
+parole-asked = طُلب:
 parole-prepared = ردّ مقترح:
 parole-validate = تأكيد
 parole-cancel = إلغاء

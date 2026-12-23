@@ -180,7 +180,7 @@
       if (!stay || event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
       event.preventDefault();
       stayHere();
-      document.getElementById("reply-body")?.focus();
+      [...document.querySelectorAll(".composer textarea")].find((field) => field.checkVisibility())?.focus();
     });
     const focusById = (id) => {
       const element = document.getElementById(id);

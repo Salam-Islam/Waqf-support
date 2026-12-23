@@ -172,7 +172,7 @@ async fn ac_p1_t11_assign_stale_version_conflict() -> R<()> {
     );
     let version = form_version(&app, n, &agent).await?;
     let (code, redirect, _) = post(&app, n, "assign", &agent, form(&version, &first), true).await?;
-    assert_eq!((code, redirect), (StatusCode::OK, Some(format!("/c/WS-{n}?fait=assign"))));
+    assert_eq!((code, redirect), (StatusCode::OK, Some(format!("/c/WS-{n}?fait=assign&vers={first}"))));
     let after = row(&pool, n).await?;
     assert_eq!((after.2.as_deref(), after.3), (Some(first.as_str()), 1));
     let (code, redirect, body) = post(&app, n, "assign", &agent, form(&version, &second), true).await?;
@@ -399,9 +399,10 @@ async fn ac_p1_t8d_action_keeps_view() -> R<()> {
     let n = conversation(&pool).await?;
     let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
     let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
+    let passed = format!("&fait=assign&vers={other}");
     for (route, value, done) in [
         ("priority", "high".to_owned(), ""),
-        ("assign", other, "&fait=assign"),
+        ("assign", other.clone(), passed.as_str()),
         ("status", "snooze".to_owned(), "&fait=snooze"),
     ] {
         let expected = format!("/c/WS-{n}?view=pending{done}");
@@ -660,10 +661,11 @@ async fn ac_p1_t20_panel_change_saved_without_reload() -> R<()> {
     let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
     let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
     let path = format!("/c/WS-{n}?view=pending");
+    let passed = format!("&fait=assign&vers={other}");
     // Un geste qui clôt ou transmet ajoute son bandeau (P1-T22f).
     for (route, value, done) in [
         ("priority", "high".to_owned(), ""),
-        ("assign", other, "&fait=assign"),
+        ("assign", other.clone(), passed.as_str()),
         ("language", "ar".to_owned(), ""),
         ("status", "resolve&confirm=1".to_owned(), "&fait=resolve"),
     ] {
@@ -699,12 +701,13 @@ async fn ac_p1_t22_gesture_says_done_and_leads_to_next() -> R<()> {
     let from = format!("{ORIGIN}/c/WS-{n}?view=open");
     let me: String =
         sqlx::query_scalar("SELECT id::text FROM agents WHERE email = 'a@example.org'").fetch_one(&pool).await?;
-    // (geste, valeur, mot de l'adresse, texte, valeur du geste inverse)
+    let passed = format!("assign&vers={other}");
+    // (geste, valeur, mot de l'adresse, texte, valeur du geste qui revient en arrière)
     let cases = [
         ("status", "snooze-1h", "snooze", "Demande en pause.", Some("unsnooze")),
         ("status", "resolve&confirm=1", "resolve", "Demande résolue.", Some("reopen")),
-        ("assign", other.as_str(), "assign", "Demande passée à <bdi>Bilal</bdi>", Some(me.as_str())),
-        ("assign", "none", "assign", "Demande remise dans Libres.", Some(me.as_str())),
+        ("assign", other.as_str(), passed.as_str(), "Demande passée à <bdi>Bilal</bdi>", Some(me.as_str())),
+        ("assign", "none", "free", "Demande remise dans Libres.", Some(me.as_str())),
         ("status", "spam", "spam", "Demande classée en spam.", None),
     ];
     for (route, value, word, text, undo) in cases {
@@ -728,7 +731,7 @@ async fn ac_p1_t22_gesture_says_done_and_leads_to_next() -> R<()> {
                 assert!(fait.contains("<button id=\"fait-annuler\""), "{fait}");
                 // La même action de l'en-tête est cachée tant que le bandeau est là : une action, une place.
                 let hidden = html.matches("<form class=\"hors-fait\"").count();
-                assert_eq!(hidden, usize::from(route == "status"), "{word} : {html}");
+                assert_eq!(hidden, usize::from(word != passed), "{word} : {html}");
             }
             None => assert!(!fait.contains("<form"), "un agent ne sort pas une demande du spam : {fait}"),
         }
@@ -775,6 +778,22 @@ async fn ac_p1_t22_banner_only_tells_the_truth() -> R<()> {
     assert_eq!(location.ok_or("HX-Location")?["path"], format!("/c/WS-{n}"));
     let (_, html) = get(&app, &format!("/c/WS-{n}?fait=assign"), &agent).await?;
     assert!(banner(&html).is_none(), "{html}");
+    // Passée à Bilal, puis libérée ou prise par une autre : la page ne dit plus « passée à » ni « remise dans Libres » à tort.
+    let bilal = other_agent(&pool, "b@example.org", "Bilal \u{202e}lil", "agent", false).await?;
+    let hind = other_agent(&pool, "h@example.org", "Hind", "agent", false).await?;
+    for (assignee, said, shown) in [
+        (Some(&bilal), format!("assign&vers={bilal}"), true),
+        (Some(&hind), format!("assign&vers={bilal}"), false),
+        (Some(&bilal), "assign".to_owned(), false),
+        (Some(&bilal), "free".to_owned(), false),
+        (None, format!("assign&vers={bilal}"), false),
+        (None, "free".to_owned(), true),
+    ] {
+        sqlx::query(mine).bind(n).bind(assignee).execute(&pool).await?;
+        let (_, html) = get(&app, &format!("/c/WS-{n}?fait={said}"), &agent).await?;
+        assert_eq!(banner(&html).is_some(), shown, "{assignee:?} {said}");
+        assert!(!html.contains('\u{202e}'), "nom affiché sans contrôle bidirectionnel");
+    }
     sqlx::query("UPDATE conversations SET status = 'resolved', status_by_kind = 'system' WHERE number = $1")
         .bind(n)
         .execute(&pool)
@@ -788,6 +807,55 @@ async fn ac_p1_t22_banner_only_tells_the_truth() -> R<()> {
     }
     let (_, html) = get(&app, &format!("/c/WS-{n}?fait=resolve&suite=WS-2"), &viewer).await?;
     assert!(!html.contains("id=\"fait\""), "{html}");
+    Ok(())
+}
+
+/// P1-T22f (relecture) : le menu « Passer à » tel que la page l'écrit. Quand la demande est à un collègue, y choisir mon
+/// nom la reprend (pas de suivante : je continue) ; un autre collègue ou « Remettre dans Libres » propose la suivante.
+#[tokio::test]
+async fn ac_p1_t22_pass_to_menu_posts_what_it_shows() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let me: String =
+        sqlx::query_scalar("SELECT id::text FROM agents WHERE email = 'a@example.org'").fetch_one(&pool).await?;
+    let bilal = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
+    let hind = other_agent(&pool, "h@example.org", "Hind", "agent", false).await?;
+    let n = conversation(&pool).await?;
+    sqlx::query(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT contact_id, mailbox_id, channel, 'Deuxième', 'open', now() FROM conversations WHERE number = $1",
+    )
+    .bind(n)
+    .execute(&pool)
+    .await?;
+    let from = format!("{ORIGIN}/c/WS-{n}?view=open");
+    for (id, value, onward) in [(&me, &me, false), (&hind, &hind, true), (&"none".to_owned(), &"none".to_owned(), true)]
+    {
+        sqlx::query("UPDATE conversations SET assignee_id = $2::uuid WHERE number = $1")
+            .bind(n)
+            .bind(&bilal)
+            .execute(&pool)
+            .await?;
+        let (_, page) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
+        let form = page.split(&format!("<form id=\"pass-{id}\"")).nth(1).ok_or("ligne du menu")?;
+        let form = form.split("</form>").next().ok_or("formulaire")?;
+        // Tous les champs du formulaire, comme le navigateur les envoie.
+        let fields: Vec<String> = form
+            .split("name=\"")
+            .skip(1)
+            .filter_map(|f| {
+                let name = f.split('"').next()?;
+                Some(format!("{name}={}", f.split("value=\"").nth(1)?.split('"').next()?))
+            })
+            .collect();
+        assert_eq!(fields.iter().any(|f| f.starts_with("next=")), onward, "{value} : {form}");
+        let (code, _, location) = post_raw(&app, n, "assign", &agent, fields.join("&"), &from).await?;
+        assert_eq!(code, StatusCode::OK, "{value} : {fields:?}");
+        let path = location.ok_or("HX-Location")?["path"].to_string();
+        assert_eq!((path.contains("fait="), path.contains("suite=")), (onward, onward), "{path}");
+        assert_eq!(row(&pool, n).await?.2.as_deref(), Some(value.as_str()).filter(|v| *v != "none"));
+    }
     Ok(())
 }
 
