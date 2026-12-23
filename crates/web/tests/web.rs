@@ -396,8 +396,8 @@ async fn ac_p1_t8d_stylesheet_has_no_physical_sides() -> R<()> {
     Ok(())
 }
 
-/// Polices de l'interface (P1-T21a) : Readex Pro (l'outil), Markazi Text (la voix du contact) et IBM Plex Mono (les
-/// touches), servies par l'application elle-même. Fichiers des paquets npm officiels de Fontsource, non modifiés : l'empreinte
+/// Polices de l'interface (P1-T21a) : Readex Pro (toute l'interface) et IBM Plex Mono (les touches
+/// du clavier), servies par l'application elle-même. Fichiers des paquets npm officiels de Fontsource, non modifiés : l'empreinte
 /// de chaque fichier est figée ici, un fichier remplacé sans que ce test change le fait échouer. Les anciennes polices ne
 /// sont plus servies, et la licence nomme chaque famille servie.
 #[tokio::test]
@@ -406,9 +406,6 @@ async fn ac_p1_t21_fonts_served_with_fixed_hash() -> R<()> {
         ("readex-pro-latin.woff2", "7074eeb987a25349069ed5c784e204904b928f4c878e9c3c88d636c01081ae52"),
         ("readex-pro-latin-ext.woff2", "51456344445b98029b9be92e7cbfbb0232054308b30d8ca771f9671fa861606b"),
         ("readex-pro-arabic.woff2", "b5815b71c48e513b5e65eb281dd53e5d6a556d6dac511a5d2cd00d628850d5c4"),
-        ("markazi-text-latin.woff2", "d2bf11fc30d9789ea87bf1b46e776adc3099700d19096a3caadc1ad292d10268"),
-        ("markazi-text-latin-ext.woff2", "53ca6d45e7f4f8d48aa96ac5a052fa8d515f7d3700e0580dc266e5da86103f93"),
-        ("markazi-text-arabic.woff2", "5e875d6141dfb250334d127d3ac6ea8d412e301f3265474e80d1cffe4fe4da13"),
         ("plex-mono-400.woff2", "7ced53420784c93cecccb7c27237594f0e41e5a7990581565f0aef8eda9e9d2f"),
     ];
     for (name, expected) in fonts {
@@ -420,7 +417,7 @@ async fn ac_p1_t21_fonts_served_with_fixed_hash() -> R<()> {
         assert_eq!(bytes.get(..4), Some(b"wOF2".as_slice()), "{name} : signature woff2");
         assert_eq!(data_encoding::HEXLOWER.encode(&Sha256::digest(&bytes)), expected, "{name}");
     }
-    for gone in ["plex-sans-400.woff2", "plex-sans-arabic-600.woff2"] {
+    for gone in ["plex-sans-400.woff2", "plex-sans-arabic-600.woff2", "markazi-text-latin.woff2"] {
         let (status, _, _) = get(&format!("/static/{gone}"), None).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{gone} n'est plus servie");
     }
@@ -428,7 +425,7 @@ async fn ac_p1_t21_fonts_served_with_fixed_hash() -> R<()> {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=utf-8");
     assert!(licence.contains("SIL OPEN FONT LICENSE Version 1.1"), "licence des polices servie avec elles");
-    for family in ["The Readex Pro Project Authors", "The Markazi Text Project Authors", "IBM Corp."] {
+    for family in ["The Readex Pro Project Authors", "IBM Corp."] {
         assert!(licence.contains(family), "droits de {family} cités");
     }
     Ok(())
@@ -504,11 +501,11 @@ async fn ac_p1_t21_fonts_stylesheet_only_local_urls() -> R<()> {
     let integrity = format!("sha384-{}", BASE64.encode(&Sha384::digest(css.as_bytes())));
     let tag = format!(r#"<link rel="stylesheet" href="/static/waqf-fonts.css" integrity="{integrity}">"#);
     assert!(html.contains(&tag), "balise attendue : {tag}");
-    assert_eq!(css.matches("@font-face").count(), 7, "Readex Pro et Markazi Text en trois jeux, Plex Mono en un");
+    assert_eq!(css.matches("@font-face").count(), 4, "Readex Pro en trois jeux, Plex Mono en un");
     assert_eq!(css.matches("url(").count(), css.matches("url(\"/static/").count(), "url locales seulement");
-    assert_eq!(css.matches("font-display: swap").count(), 7);
-    assert_eq!(css.matches("unicode-range:").count(), 7, "chaque jeu limité à son écriture");
-    for family in [r#"font-family: "Readex Pro""#, r#"font-family: "Markazi Text""#, r#"font-family: "Plex Mono""#] {
+    assert_eq!(css.matches("font-display: swap").count(), 4);
+    assert_eq!(css.matches("unicode-range:").count(), 4, "chaque jeu limité à son écriture");
+    for family in [r#"font-family: "Readex Pro""#, r#"font-family: "Plex Mono""#] {
         assert!(css.contains(family), "{family} déclarée");
     }
     for forbidden in ["http:", "https:", "//", "@import", "data:", "Plex Sans"] {

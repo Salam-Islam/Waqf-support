@@ -318,6 +318,44 @@ async fn ac_p1_t16_failed_ack_leaves_the_request_alone() -> R<()> {
     Ok(())
 }
 
+/// L'avis de non-remise d'un accusé (il cite notre `ack-…`, pas une réponse) ne rouvre rien, ne touche pas à la demande de la
+/// personne et n'est pas accusé à son tour : il reste visible de l'équipe, dans une demande à part (EMAIL §4.4).
+#[tokio::test]
+async fn ac_p1_t16_bounce_of_an_ack_reopens_nothing() -> R<()> {
+    for status in ["resolved", "closed"] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let mut f = Fixture::new(pool, status).await?;
+        f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+        let fake = Fake::default();
+        f.send(&fake, T0).await?;
+        let [mail] = <[_; 1]>::try_from(fake.calls()).map_err(|_| "un accusé attendu")?;
+        let id = parsed(&mail)?.message_id.ok_or("Message-ID")?;
+        assert!(id.starts_with("ack-"), "{id}");
+        sqlx::query("UPDATE conversations SET status = $1::conv_status, status_by_kind = 'system'")
+            .bind(status)
+            .execute(&f.pool)
+            .await?;
+        let first = "SELECT to_jsonb(c)::text FROM conversations c ORDER BY number LIMIT 1";
+        let before: String = sqlx::query_scalar(first).fetch_one(&f.pool).await?;
+        let dsn = format!(
+            "From: Mail Delivery System <mailer-daemon@mx.example.net>\r\nTo: support@example.org\r\n\
+             Subject: Undelivered Mail Returned to Sender\r\nMessage-ID: <avis@mx.example.net>\r\n\
+             Auto-Submitted: auto-replied\r\nMIME-Version: 1.0\r\n\
+             Content-Type: multipart/report; report-type=delivery-status; boundary=\"b\"\r\n\r\n\
+             --b\r\nContent-Type: text/plain\r\n\r\nNon remis.\r\n\
+             --b\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.example.net\r\n\r\n\
+             Final-Recipient: rfc822; nadia@example.net\r\nAction: failed\r\nStatus: 5.1.1\r\n\
+             --b\r\nContent-Type: text/rfc822-headers\r\n\r\nMessage-ID: <{id}>\r\n--b--\r\n"
+        );
+        f.receive(MailFolder::Inbox, dsn, AutoAcks::On).await?;
+        let after: String = sqlx::query_scalar(first).fetch_one(&f.pool).await?;
+        assert_eq!(after, before, "{status}");
+        assert_eq!(f.count("SELECT count(*) FROM conversations").await?, 2, "l'avis reste visible");
+        assert_eq!(f.count(ACKS).await?, 1);
+    }
+    Ok(())
+}
+
 /// Un refus temporaire arrête le passage (la boîte est sans doute gênée) ; l'accusé est repris après le délai, sous le même
 /// `Message-ID`, les autres au passage suivant.
 #[tokio::test]
@@ -408,7 +446,7 @@ async fn ac_p1_t16_abandoned_acks_are_logged() -> R<()> {
     f.send(&fake, T0 + 24 * 60 * MINUTE).await?;
     assert_eq!(logged(), 1);
     f.send(&fake, T0 + 24 * 60 * MINUTE).await?;
-    assert_eq!(logged(), 1);
+    assert_eq!(logged(), 0, "déjà dit");
     assert_eq!(fake.calls().len(), 0);
     Ok(())
 }

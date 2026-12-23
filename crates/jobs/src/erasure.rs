@@ -24,7 +24,7 @@ use domain::{ContactId, Timestamp};
 use store::conversation::RepoError;
 use store::erasure::{self, ErasureError};
 
-use crate::pass_log;
+use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 
 /// Nom du fichier de la liste, dans le dossier des bruts.
@@ -182,8 +182,8 @@ where
 {
     let mut busy_passes: u32 = 0;
     loop {
-        let timed = pass_log::start("effacement");
-        match pass(pool, blobs, list, clock.now()).await {
+        let (timed, done) = pass_log::watch(Task::Erasure, pass(pool, blobs, list, clock.now())).await;
+        match done {
             Ok(done) => {
                 busy_passes = if done.busy > 0 { busy_passes.saturating_add(1) } else { 0 };
                 if busy_passes > 0 && busy_passes.is_multiple_of(limits::ERASURE_BUSY_ALERT_PASSES) {

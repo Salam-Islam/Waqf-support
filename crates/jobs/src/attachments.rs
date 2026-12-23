@@ -10,7 +10,7 @@ use store::attachments::{self, Expired};
 use store::conversation::RepoError;
 use store::reply_files;
 
-use crate::pass_log;
+use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 
 #[derive(Debug, thiserror::Error)]
@@ -97,12 +97,12 @@ where
     P: Pause,
 {
     loop {
-        let timed = pass_log::start("purge_pieces_jointes");
         let now = clock.now();
-        let purged = match purge_batch(pool, blobs, now).await {
-            Ok(count) => purge_reply_files(pool, blobs, now).await.map(|files| (count, files)),
-            Err(error) => Err(error),
-        };
+        let (timed, purged) = pass_log::watch(Task::AttachmentPurge, async {
+            let count = purge_batch(pool, blobs, now).await?;
+            purge_reply_files(pool, blobs, now).await.map(|files| (count, files))
+        })
+        .await;
         let full = match purged {
             Ok((count, files)) => {
                 timed.done(pass_log::count(count.saturating_add(files)));

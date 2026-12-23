@@ -17,7 +17,7 @@ use store::audit_anchor::Head;
 use store::conversation::RepoError;
 use store::send::MailboxSmtp;
 
-use crate::pass_log;
+use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 
 /// Bilan d'un passage.
@@ -142,8 +142,8 @@ pub async fn run<S, F, C, P>(
     P: Pause,
 {
     loop {
-        let timed = pass_log::start("empreinte_audit");
-        match pass(rw, ro, &open, to, clock).await {
+        let (timed, done) = pass_log::watch(Task::AuditAnchor, pass(rw, ro, &open, to, clock)).await;
+        match done {
             Ok(done) => {
                 if done.gap() {
                     tracing::error!(
