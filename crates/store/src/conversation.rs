@@ -519,6 +519,27 @@ fn writable(change: &Change<'_>) -> Result<(AuditActor, Version), RepoError> {
     Ok((actor, expected))
 }
 
+/// L'événement compte-t-il comme activité (`updated_at`, qui range la file, F-INBOX-2) ? Ranger une demande (note,
+/// assignation, étiquette, priorité, langue) n'en est pas une pour le contact : la demande garde sa place. Sans `_` :
+/// un nouvel événement oblige à choisir.
+fn is_activity(event: &Event) -> bool {
+    match event {
+        Event::ConversationOpened { .. }
+        | Event::MessageReceived
+        | Event::StatusChanged { .. }
+        | Event::PublicReplyQueued { .. }
+        | Event::PublicReplySent { .. }
+        | Event::PublicReplyFailed { .. } => true,
+        Event::InternalNoteAdded { .. }
+        | Event::Assigned { .. }
+        | Event::Unassigned { .. }
+        | Event::Tagged { .. }
+        | Event::Untagged { .. }
+        | Event::PriorityChanged { .. }
+        | Event::LanguageChanged { .. } => false,
+    }
+}
+
 /// Le corps de `PgRepo::commit`, dans une transaction déjà ouverte (réception d'un email, P1-T5b) : rien n'est validé ici.
 pub(crate) async fn write_change(
     tx: &mut PgConnection,
@@ -580,8 +601,7 @@ pub(crate) async fn write_change(
     .bind(version)
     .bind(next.priority().as_str())
     .bind(next.language().map(Locale::as_str))
-    // Une note interne (P1-T10) n'est pas une activité pour le contact : la demande garde sa place dans la file.
-    .bind(decided.events().iter().all(|e| matches!(e, Event::InternalNoteAdded { .. })))
+    .bind(!decided.events().iter().any(is_activity))
     .execute(&mut *tx)
     .await?;
     // `status_since` ne bouge que si le statut change (une assignation ne remet pas l'horloge des SLA à zéro).

@@ -147,9 +147,12 @@ pub struct CanReception {
 }
 
 /// D5 ou D10 : créer, modifier, retirer une réponse publique de la bibliothèque (macros de l'équipe, textes du bot).
+/// Dit aussi si l'auteur administre l'équipe (D16) : seul un administrateur ou un propriétaire touche la réponse
+/// réservée aux agents d'un collègue (décision du 23 déc. 2026).
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanEditSharedResponses {
     agent: AgentId,
+    administers: bool,
     _p: Private,
 }
 
@@ -329,6 +332,10 @@ impl CanEditSharedResponses {
     pub fn agent(&self) -> AgentId {
         self.agent
     }
+    #[must_use]
+    pub fn administers(&self) -> bool {
+        self.administers
+    }
 }
 
 impl CanManageTeam {
@@ -380,7 +387,8 @@ pub fn can_reception(p: &Principal) -> Result<CanReception, Denied> {
 /// Une révision n'atteint le public qu'à la mise en ligne du bot, qui demande D11 (F-MACRO-4).
 pub fn can_edit_shared_responses(p: &Principal) -> Result<CanEditSharedResponses, Denied> {
     if p.access.allows(Right::SharedMacros) || p.access.allows(Right::EditBot) {
-        Ok(CanEditSharedResponses { agent: p.agent, _p: Private })
+        let administers = p.access.allows(Right::ManageTeam);
+        Ok(CanEditSharedResponses { agent: p.agent, administers, _p: Private })
     } else {
         Err(Denied::Role)
     }

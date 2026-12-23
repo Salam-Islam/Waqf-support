@@ -176,3 +176,28 @@ async fn ac_p1_t9b_copy_queue_follows_the_mailbox_settings() -> R<()> {
     }
     Ok(())
 }
+
+/// De quoi recomposer l'email : une réponse partie, même revenue en non-remise depuis ; jamais une réponse encore en file,
+/// ni annulée, ni retenue.
+#[tokio::test]
+async fn ac_p1_t9b_copy_context_only_for_a_sent_reply() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = sent(&pool).await?;
+    let handover = claim(&app, DUE).await?.and_then(|copy| copy.handover).ok_or("trace")?;
+    let mut conn = app.acquire().await?;
+    for (delivery, known) in
+        [("sent", true), ("failed", true), ("queued", false), ("cancelled", false), ("held", false)]
+    {
+        sqlx::query("UPDATE messages SET delivery = $2::text::message_delivery WHERE id = $1::uuid")
+            .bind(FIRST)
+            .bind(delivery)
+            .execute(&pool)
+            .await?;
+        let context = send::sent_context(&mut conn, &handover.sent).await?;
+        assert_eq!(context.is_some(), known, "{delivery}");
+        if let Some(context) = context {
+            assert_eq!((context.body.as_str(), context.recipient.as_deref()), ("Salam", Some("nadia@example.net")));
+        }
+    }
+    Ok(())
+}

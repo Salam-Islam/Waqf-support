@@ -317,10 +317,12 @@ async fn ac_p1_t9b_copy_given_up_after_72_hours() -> TestResult {
     send(&app, Ok(()), None).await?;
     let state = reply_state(&pool).await?;
     let folder = Folder::new(vec![Act::Fail(SourceError::AuthFailed); 9]);
-    assert_eq!(pass(&app, &folder, T0 + 72 * HOUR - 1).await?, copied(0, 0, 1));
+    let given_up = "copies dans « Envoyés » abandonnées : dépôt impossible trop longtemps";
     let (capture, _guard) = Capture::install();
+    assert_eq!(pass(&app, &folder, T0 + 72 * HOUR - 1).await?, copied(0, 0, 1));
+    assert_eq!(errors(&capture, given_up), 0, "rien d'abandonné, rien à dire");
     assert_eq!(pass(&app, &folder, T0 + 72 * HOUR).await?, copied(0, 0, 0));
-    assert_eq!(errors(&capture, "copies dans « Envoyés » abandonnées : dépôt impossible trop longtemps"), 1);
+    assert_eq!(errors(&capture, given_up), 1);
     assert_eq!(lines(&pool).await?, [(false, true, false, 1, Some("imap_auth".to_owned()))]);
     assert_eq!(reply_state(&pool).await?, state);
     Ok(())

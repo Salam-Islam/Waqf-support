@@ -132,3 +132,13 @@ Bello a validé l'option « hyper, déjà dans le projet » sur la carte du 16 d
 | `http-body-util` | 0.1.5 | 2026-08-12 | MIT | 741 M | seanmonstar | Lecture du corps de réponse avec plafond (`Limited`) |
 
 Crates nouvelles dans `Cargo.lock`, tirées par `hyper/client` : `want` 0.3.2 et `try-lock` 0.2.5 (seanmonstar, MIT), notées dans `docs/DECISIONS.md`.
+
+## 9. Ajout du 23 décembre 2026 : lecture du Markdown des articles (P4-T1d)
+
+Bello a validé l'option « Oui, pulldown-cmark 0.13.6 » sur la carte du 23 décembre 2026 (13 h 53, heure de Paris), qui annonçait cette crate et `unicase`. Le texte d'un article du centre d'aide s'écrit en Markdown (SPEC F-KB-1) ; la bibliothèque standard ne le lit pas. Utilisée seulement dans `kb`, sans aucune fonctionnalité (ni `getopts`, ni `html`, ni `serde`, ni `simd`) : elle lit, notre code écrit le HTML, `ammonia` le nettoie.
+
+| Crate | Version | Publiée le | Licence | Téléchargements | Propriétaires | Usage |
+|---|---|---|---|---|---|---|
+| `pulldown-cmark` | 0.13.6 | 2026-10-30 | MIT | 256 M | raphlinus, marcusklaas, Martin1887 | Lecture du Markdown (CommonMark) d'un article |
+
+Crate nouvelle dans `Cargo.lock`, tirée par elle : `unicase` 2.10.0 (5 oct. 2026, seanmonstar, MIT OR Apache-2.0). `bitflags` et `memchr` y étaient déjà. Son `build.rs` ne fait rien sans la fonctionnalité `gen-tests`. Sans `simd`, elle interdit `unsafe` dans son propre code.
