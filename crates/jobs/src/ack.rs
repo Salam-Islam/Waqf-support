@@ -15,7 +15,7 @@ use mail::compose::{DEFAULT_LOCALE, ReplyAddress};
 use sqlx::PgPool;
 use store::ack::{self, ClaimedAck};
 use store::conversation::RepoError;
-use store::send::MailboxSmtp;
+use store::send::{self, MailboxSmtp};
 
 use crate::outbox::{Outcome, send_capability};
 
@@ -78,7 +78,7 @@ where
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
 {
     let (cap, now) = (send_capability(), clock.now());
-    let Some(claimed) = ack::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
+    let Some(mut claimed) = ack::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
     let Some(mail) = prepare(&claimed, signer, prefix, now) else {
         tracing::warn!("accusé de réception abandonné : composition impossible");
         ack::finish(pool, &cap, &claimed, Some(("compose_failed", None)), now).await?;
@@ -102,9 +102,20 @@ where
         ack::finish(pool, &cap, &claimed, None, now).await?;
         return Ok(Outcome::Sent);
     };
-    let (code, retry) = (failure.error_code(), failure.retry_after(claimed.claimed.attempts));
+    let code = failure.error_code();
+    let retry = if matches!(failure, SendFailure::Auth { .. }) {
+        // Le rythme est celui de la boîte, comme pour les réponses ; l'accusé attend au plus `ACK_MAX_AGE`.
+        let others = send::refusal(pool, &claimed.mailbox.address, Some(&claimed.claimed.outbox_id), now).await?;
+        claimed.claimed.attempts = claimed.claimed.attempts.max(others.map_or(1, |others| others.tries + 1));
+        failure.reply_retry_after(claimed.claimed.attempts, std::time::Duration::ZERO)
+    } else {
+        failure.retry_after(claimed.claimed.attempts)
+    };
     tracing::warn!(code = %code, attempts = claimed.claimed.attempts, "envoi d'un accusé de réception échoué");
     ack::finish(pool, &cap, &claimed, Some((&code, retry)), now).await?;
+    if matches!(failure, SendFailure::Auth { .. }) {
+        crate::outbox::password_refused(pool, &claimed.mailbox.address, failure, now).await?;
+    }
     Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
 }
 

@@ -100,6 +100,9 @@ where
 {
     let token = tokens()?;
     let id = store::canary::record_sent(pool, watched.mailbox, &token, now).await?;
+    if crate::outbox::password_held(pool, &watched.smtp.address, now).await? {
+        return Ok(Err(crate::outbox::PASSWORD_HELD.to_owned()));
+    }
     Ok(send(open, &watched.smtp, &id, &token, now).await)
 }
 

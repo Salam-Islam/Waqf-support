@@ -15,7 +15,7 @@ use domain::{AgentId, ConversationNumber};
 use store::conversation::RepoError;
 use store::reply::find;
 
-use crate::inbox::conversation_refresh;
+use crate::inbox::{around, conversation_refresh};
 use crate::session::Signed;
 use crate::{AppState, no_store};
 
@@ -53,7 +53,7 @@ pub(crate) async fn post(
     };
     let now = state.clock.now();
     let added = async {
-        let Some(id) = find(&state.pool, number).await? else { return Ok(false) };
+        let Some(id) = find(&state.pool, number).await? else { return Ok(None) };
         // Les collègues nommés (`@nom`, P1-T10b) sont cherchés parmi ceux qui traitent les demandes, sauf l'auteur, sous
         // le nom que montre la page (neutralisé) ; la base revérifie. Sans `@`, rien à lire.
         let mut named = Vec::new();
@@ -69,16 +69,18 @@ pub(crate) async fn post(
             let members: Vec<(AgentId, &str)> = members.iter().map(|(agent, name)| (*agent, name.as_str())).collect();
             named = mentions(text.as_str(), &members);
         }
-        store::note::add(&state.pool, cap, id, &text, &named, now).await?;
-        Ok::<_, RepoError>(true)
+        let added = store::note::add(&state.pool, cap, id, &text, &named, now).await?;
+        Ok::<_, RepoError>(Some(added))
     };
     match added.await {
         // La page est relue sans rechargement (P1-T20c) : le brouillon de réponse reste dans son champ.
-        Ok(true) => match conversation_refresh(&headers, &number.to_text(prefix)) {
-            Some(to) => no_store([("HX-Location", to)].into_response()),
+        Ok(Some(added)) => match conversation_refresh(&headers, &number.to_text(prefix)) {
+            Some(to) => {
+                no_store(([("HX-Location", to)], [around(added.before, added.committed.version)]).into_response())
+            }
             None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         },
-        Ok(false) | Err(RepoError::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Ok(None) | Err(RepoError::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
             tracing::error!(%error, "note non écrite");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()

@@ -101,10 +101,11 @@
   // langue, « Recharger en gardant ma réponse », F5) et il revient dans le champ au chargement. Il est effacé quand
   // l'envoi est accepté ; le texte envoyé est alors rattaché à son bouton « Annuler l'envoi » (par l'identifiant du
   // message) tant que ce bouton est sur la page, pour qu'une annulation remette ce texte-là dans le champ. Les clés d'un
-  // autre agent sont effacées au chargement. Si le stockage est refusé, rien n'est gardé (comportement d'avant).
-  const owner = () => field()?.form?.dataset.owner ?? "";
+  // autre agent sont effacées au chargement de tout écran qui porte la liste. Si le stockage est refusé, rien n'est gardé (comportement d'avant).
+  const signedIn = () => document.querySelector(".rail")?.dataset.agent ?? "";
+  const owner = () => field()?.form?.dataset.owner ?? signedIn();
   const keyOf = (kind, extra = "") => `waqf.${kind}:${owner()}:${location.pathname}${extra}`;
-  // Vrai après « Se déconnecter » : plus rien ne s'écrit pendant que la page part.
+  // Vrai après « Se déconnecter », ici ou dans un autre onglet : plus rien ne s'écrit.
   let closed = false;
   const store = {
     get: (key) => {
@@ -132,17 +133,45 @@
       }
     },
   };
-  // Poste partagé (audit du 22 déc. 2026) : aucun texte ne reste dans l'onglet après une déconnexion. Une session qui
-  // expire les garde, pour la reconnexion du même agent.
-  const forget = () => {
-    for (const key of store.keys()) store.set(key, "");
+  // Poste partagé (audit du 22 déc. 2026) : « Se déconnecter » efface les textes de cet onglet ; une session qui expire
+  // les garde, pour la reconnexion du même agent. Les autres onglets cachent alors toute la page, sans rien en laisser
+  // de lisible, et gardent leurs textes pour lui seul : la page d'un autre compte, où qu'elle s'ouvre, les efface.
+  const tabs = typeof BroadcastChannel === "function" ? new BroadcastChannel("waqf") : null;
+  const forget = (agent) => {
+    for (const key of store.keys()) if (!agent || !key.includes(`:${agent}:`)) window.sessionStorage.removeItem(key);
   };
+  const cover = () => {
+    const out = document.getElementById("signed-out");
+    // Connexion et invitation : pages publiques, rien à cacher.
+    if (!(out instanceof HTMLTemplateElement) || /^\/(login|invitation)(\/|$)/.test(location.pathname)) return;
+    store.set(keyOf("note"), document.getElementById("note-body")?.value ?? "");
+    closed = true;
+    stop?.abort("cancelled");
+    document.dispatchEvent(new Event("waqf:covered"));
+    // Les raccourcis de la page n'ont plus rien à montrer.
+    window.addEventListener("keydown", (event) => event.stopImmediatePropagation(), true);
+    document.title = out.dataset.title ?? "";
+    const main = document.createElement("main");
+    const heading = Object.assign(document.createElement("h1"), { textContent: out.dataset.said ?? "" });
+    main.append(heading, out.content.cloneNode(true));
+    document.body.replaceChildren(main);
+    const link = main.querySelector("a");
+    // La même page : sans session, le serveur mène à la connexion, qui y ramène.
+    link?.setAttribute("href", `${location.pathname}${location.search}`);
+    link?.focus();
+  };
+  tabs?.addEventListener("message", (event) => {
+    const agent = event.data?.agent;
+    if (event.data === "logout" || (agent && signedIn() && signedIn() !== agent)) cover();
+    if (agent) forget(agent);
+  });
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest('form[hx-post="/logout"]') : null;
     if (!form || !ctx.response || ctx.response.status >= 300) return;
     forget();
     closed = true;
+    tabs?.postMessage("logout");
   });
   // Ce que l'onglet sait du brouillon du serveur (audit du 22 déc. 2026) : `at`, l'instant du dernier enregistrement
   // connu ; `version`, celle de la demande quand le texte a été écrit ; `sent`, le dernier texte parti, et `saved` s'il a
@@ -301,9 +330,7 @@
     store.set(keyOf("sent-actions"), "");
     const prefixes = [keyOf("sent", ":"), keyOf("sent-actions", ":")];
     for (const key of store.keys()) {
-      const foreign = !key.includes(`:${owner()}:`);
-      const gone = prefixes.some((prefix) => key.startsWith(prefix) && !cancels.includes(key.slice(prefix.length)));
-      if (foreign || gone) store.set(key, "");
+      if (prefixes.some((prefix) => key.startsWith(prefix) && !cancels.includes(key.slice(prefix.length)))) store.set(key, "");
     }
     const stale = store.get(keyOf("stale"));
     const focus = store.get(keyOf("focus"));
@@ -440,20 +467,30 @@
   // est visible (un brouillon oublié dans un onglet caché ne fait pas confirmer les collègues). Un changement part tout
   // de suite (événement `presencechange`), sans attendre le battement suivant. Les insertions par script (mise en
   // forme, réponse type) lancent elles aussi un événement `input`.
-  const syncPresence = () => {
+  // Un onglet caché n'annonce personne (audit du 22 déc. 2026, E13) : il dit une fois qu'on n'y écrit plus, puis se tait
+  // jusqu'au retour, qui l'annonce tout de suite.
+  let lastBeat = "";
+  document.addEventListener("htmx:before:request", (event) => {
+    const source = event.detail?.ctx?.sourceElement;
+    if (source?.id !== "presence") return;
+    if (document.visibilityState !== "visible" && lastBeat !== "composing") return event.preventDefault();
+    lastBeat = source.elements.namedItem("kind")?.value ?? "";
+  });
+  const syncPresence = (back = false) => {
     const form = document.getElementById("presence");
     const kind = form?.elements.namedItem("kind");
     const area = field();
-    if (!(kind instanceof HTMLInputElement) || !area) return;
-    const now = area.value.trim() && document.visibilityState === "visible" ? "composing" : "viewing";
-    if (kind.value === now) return;
+    if (!(kind instanceof HTMLInputElement)) return;
+    const writes = area?.value.trim() && !area.form?.hidden && document.visibilityState === "visible";
+    const now = writes ? "composing" : "viewing";
+    if (kind.value === now && !back) return;
     kind.value = now;
     form.dispatchEvent(new Event("presencechange"));
   };
   document.addEventListener("input", (event) => {
     if (event.target === field()) syncPresence();
   });
-  document.addEventListener("visibilitychange", syncPresence);
+  document.addEventListener("visibilitychange", () => syncPresence(document.visibilityState === "visible"));
   // Battement refusé (session finie) ou perdu : le bandeau est vidé plutôt que de montrer une présence périmée.
   document.addEventListener("htmx:finally:request", (event) => {
     const ctx = event.detail?.ctx;
@@ -465,6 +502,7 @@
   // Une autre relecture (panneau, note) ne touche pas au champ. Une annulation est annoncée dans `#reply-status`.
   document.addEventListener("htmx:after:swap", (event) => {
     if (event.detail?.ctx?.target?.id === "reply-status") return signal();
+    if (event.detail?.ctx?.target?.id === "main") syncPresence();
     if (event.detail?.ctx?.target?.id !== "main" || !refreshing || event.detail.ctx.live) return;
     const done = refreshing;
     refreshing = "";
@@ -616,7 +654,7 @@
   });
   // Page quittée avec un fichier en route : le navigateur demande confirmation, rien n'est perdu en silence.
   window.addEventListener("beforeunload", (event) => {
-    if (attaching) event.preventDefault();
+    if (attaching && !closed) event.preventDefault();
   });
   document.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || !event.target.closest("#reply-attach")) return;
@@ -641,6 +679,13 @@
   document.addEventListener("DOMContentLoaded", () => {
     const actions = document.querySelector("#reply-actions ul");
     if (actions) new MutationObserver(() => keepActions(actions)).observe(actions, { childList: true });
+    // Textes d'un autre compte : effacés dès la première page qui dit qui est là, la liste comprise.
+    const agent = signedIn();
+    if (agent) forget(agent);
+    if (agent) tabs?.postMessage({ agent });
+    const note = document.getElementById("note-body");
+    if (note && !note.value) note.value = store.get(keyOf("note")) ?? "";
+    store.set(keyOf("note"), "");
     restoreDraft();
     syncPresence();
     for (const tools of document.querySelectorAll(".reply-tools, .reply-preview, .reply-attach, #reply-responses")) tools.hidden = false;

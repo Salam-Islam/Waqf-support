@@ -219,6 +219,18 @@ fn ac_p1_t9b_send_shutdown_grace_covers_the_longest_session() {
     assert!(limits::SEND_SHUTDOWN_GRACE.as_secs() < limits::OUTBOX_LEASE_SECS);
 }
 
+/// P6-T2a (AI §3) : sources, mots cherchés, et place de la requête dans le contexte de 8 k jetons du modèle local.
+#[test]
+fn ac_p6_t2_context_limits_match_doc() {
+    assert_eq!((limits::AI_CONTEXT_TOKENS, limits::AI_TOKEN_WEIGHT), (8_000, 3));
+    assert_eq!((limits::AI_SOURCES_MAX, limits::AI_SOURCES_SCANNED_MAX), (5, 500));
+    assert_eq!((limits::AI_QUESTION_WORDS_MAX, limits::AI_QUESTION_WORD_MIN_CHARS), (24, 3));
+    assert_eq!((limits::AI_QUESTION_MAX_BYTES, limits::AI_QUESTION_UNSURE_TAIL_CHARS), (2_000, 200));
+    assert_eq!(limits::AI_REDACT_REACH, 5);
+    assert_eq!((limits::AI_SOURCE_MIN_SHARE_PERCENT, limits::AI_SOURCE_WORDS_ENOUGH), (30, 3));
+    assert_eq!(limits::AI_SOURCE_WORDS_MIN_SHARE_PERCENT, 15);
+}
+
 /// P1-T16a (EMAIL §4.2) : accusés de réception, borne globale et âge.
 #[test]
 fn ac_p1_t16_ack_limits_match_spec() {

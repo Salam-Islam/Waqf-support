@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
+use crate::context::neutral;
 use crate::llm::{ChatReply, ChatRequest, LlmClient, LlmError, Reasoning};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -131,15 +132,7 @@ impl OpenAiCompatible {
 
     fn body(&self, request: &ChatRequest) -> Vec<u8> {
         // Les données ne peuvent ni fermer ni ouvrir une balise (AI §6), formes pleine chasse et petites comprises.
-        let data: String = request
-            .data
-            .chars()
-            .map(|c| match c {
-                '<' | '＜' | '﹤' => '‹',
-                '>' | '＞' | '﹥' => '›',
-                _ => c,
-            })
-            .collect();
+        let data: String = request.data.chars().map(neutral).collect();
         let mut body = json!({
             "model": self.model,
             "messages": [

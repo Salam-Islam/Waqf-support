@@ -2,12 +2,14 @@
 //!
 //! - [`llm`] : le port [`llm::LlmClient`] (format compatible OpenAI derrière l'adaptateur), la requête et ses bornes ;
 //! - [`redact`] : masquage réversible des données personnelles, seul chemin pour faire entrer un texte dans une requête ;
+//! - [`context`] : sources validées et question du contact assemblées en une requête bornée ;
 //! - [`personal`] : noms, adresses et secrets annoncés ou déjà connus, pour le masquage ;
 //! - [`budget`] : plafond journalier d'appels et de jetons, vérifié avant chaque appel ;
 //! - [`scripted`] : faux modèle aux réponses écrites d'avance (tests, simulation) ;
 //! - [`openai`] : adaptateur réseau au format compatible OpenAI (llama.cpp, vLLM, Mistral, etc.), seule I/O de la crate.
 
 pub mod budget;
+pub mod context;
 pub mod llm;
 pub mod openai;
 pub mod personal;

@@ -11,6 +11,7 @@ error-refused = L'action n'a pas été acceptée. Rechargez la page, puis réess
 error-failed = Le serveur a eu un problème. Votre texte est toujours là. Vérifiez que l'action n'est pas déjà faite avant de recommencer.
 error-network = Pas de réponse du serveur : vérifiez votre connexion. Votre texte est toujours là. Vérifiez que l'action n'est pas déjà faite avant de recommencer.
 error-read = La page n'a pas pu être relue. Rechargez-la : ce que vous venez de faire est peut-être déjà enregistré.
+error-live = Mise à jour automatique interrompue : rechargez la page pour voir les nouveautés. Elle reprendra seule dès que possible.
 invitation-title = Invitation
 invitation-for = Créer votre accès agent pour
 invitation-name = Votre nom affiché
@@ -463,6 +464,7 @@ lang-tr = Turc
 profile-menu = Profil et langue
 profile-language = Langue de l'interface
 profile-logout = Se déconnecter
+signed-out-title = Vous êtes déconnecté
 
 # Insertion d'une réponse depuis la palette (P1-T12d3)
 insert-failed = Les réponses n'ont pas pu être lues. Rechargez la page.

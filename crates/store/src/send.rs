@@ -56,18 +56,15 @@ pub async fn claim_except(
     // jamais réservée, même si `hold` n'a pas pu la retenir. Un bail échu n'est jamais repris (`lost`).
     let mut tx = pool.begin().await?;
     lock_mailboxes(&mut tx).await?;
+    let refused = refusals(&mut tx, now, None).await?;
+    let waiting = refused.into_iter().filter(|refusal| refusal.waiting).map(|refusal| refusal.address);
+    let aside: Vec<String> = aside.iter().cloned().chain(waiting).collect();
     let row: Option<ClaimedRow> = sqlx::query_as(
         "WITH next AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = o.message_id
                        JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
                        WHERE b.send_mode = 'live' AND o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
                          AND o.lease_until IS NULL AND o.attempts < $2 AND o.not_before <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND o.next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND m.delivery = 'queued'
                          AND b.address::text <> ALL($4::text[])
-                         AND NOT EXISTS (SELECT 1 FROM outbox r JOIN messages rm ON rm.id = r.message_id
-                                         JOIN conversations rc ON rc.id = rm.conversation_id
-                                         WHERE rc.mailbox_id = b.id AND r.id <> o.id AND r.kind = 'send_email' AND r.sent_at IS NULL
-                                           AND r.cancelled_at IS NULL AND r.dead_at IS NULL AND r.send_error ~ $5
-                                           AND (r.lease_until IS NOT NULL
-                                                OR r.next_attempt_at > ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')))
                        ORDER BY coalesce(o.send_error ~ $5, false) DESC, o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $3::bigint * interval '1 second'
          FROM next WHERE o.id = next.id RETURNING o.id::text, o.message_id::text, o.attempts,
@@ -86,6 +83,68 @@ pub async fn claim_except(
 
 /// Mot de passe d'envoi refusé, dans `outbox.send_error` (`SendFailure::Auth`).
 const AUTH_REFUSED: &str = "^smtp_transient(:5[0-9]{2})?$";
+
+/// Dernier délai du barème, en secondes : un essai par heure.
+const LAST_BACKOFF: u64 = {
+    let [.., last] = limits::OUTBOX_BACKOFF_SECS;
+    last
+};
+
+/// Boîte dont une réponse, un accusé ou une annonce en file a eu son mot de passe refusé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub address: String,
+    /// Essais refusés de la ligne qui en compte le plus.
+    pub tries: u32,
+    /// Le prochain essai n'est pas encore dû, ou il est en cours : personne d'autre ne se connecte à cette boîte.
+    pub waiting: bool,
+}
+
+/// Les boîtes au mot de passe refusé. Tout ce qui envoie par une boîte la consulte (réponses, accusés, annonces, empreinte
+/// d'audit, sonde du canari) : un seul essai pour tous, sinon le fournisseur pourrait verrouiller le compte. Une annonce part de la
+/// première boîte activée (`notices::sender`). Une ligne close après un refus retient la boîte jusqu'à l'heure de l'essai
+/// suivant (sinon, un jour après, chaque ligne trop ancienne laisserait la suivante essayer aussitôt), et ses refus comptent
+/// une heure de plus : celle qui prend le relais garde le rythme. `except` : la ligne (`outbox.id`) qui vient d'essayer.
+pub(crate) async fn refusals(
+    conn: &mut PgConnection,
+    now: Timestamp,
+    except: Option<&str>,
+) -> Result<Vec<Refusal>, RepoError> {
+    let rows: Vec<(String, i32, bool)> = sqlx::query_as(
+        "SELECT b.address::text, max(r.attempts),
+                bool_or(r.lease_until IS NOT NULL OR r.next_attempt_at > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond')
+         FROM outbox r LEFT JOIN messages m ON m.id = r.message_id LEFT JOIN conversations c ON c.id = m.conversation_id
+         JOIN mailboxes b ON b.id = CASE WHEN r.kind <> 'notify_agent' THEN c.mailbox_id
+                                         ELSE (SELECT id FROM mailboxes WHERE enabled ORDER BY id LIMIT 1) END
+         WHERE r.kind IN ('send_email', 'ack_email', 'notify_agent') AND r.sent_at IS NULL AND r.send_error ~ $2
+           AND ((r.cancelled_at IS NULL AND r.dead_at IS NULL)
+                OR r.next_attempt_at > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - $3::bigint * interval '1 second')
+           AND ($4::uuid IS NULL OR r.id <> $4::uuid)
+         GROUP BY b.address",
+    )
+    .bind(now.as_unix_micros())
+    .bind(AUTH_REFUSED)
+    .bind(i64::try_from(LAST_BACKOFF).map_err(|_| RepoError::Corrupt)?)
+    .bind(except)
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|(address, tries, waiting)| {
+            Ok(Refusal { address, tries: u32::try_from(tries).map_err(|_| RepoError::Corrupt)?, waiting })
+        })
+        .collect()
+}
+
+/// Le refus en cours de la boîte `address`, s'il y en a un, sans compter la ligne `except`.
+pub async fn refusal(
+    pool: &PgPool,
+    address: &str,
+    except: Option<&str>,
+    now: Timestamp,
+) -> Result<Option<Refusal>, RepoError> {
+    let mut conn = pool.acquire().await?;
+    Ok(refusals(&mut conn, now, except).await?.into_iter().find(|refusal| refusal.address == address))
+}
 
 /// Réserve les réponses de la boîte `address` qui attendent depuis `OUTBOX_HOLD_MAX`, au plus `OUTBOX_BATCH_MAX` : le mot
 /// de passe vient d'être refusé pour l'une d'elles, l'appelant met fin aux autres sans se connecter.
@@ -367,14 +426,16 @@ pub async fn finish_failed(
     now: Timestamp,
 ) -> Result<(), RepoError> {
     let delay = retry_after.map(|d| i64::try_from(d.as_secs())).transpose().map_err(|_| RepoError::Corrupt)?;
+    // Mot de passe refusé : même close, la ligne retient les autres de sa boîte jusqu'à l'heure suivante, et porte le nombre
+    // d'essais de la boîte (`claimed.attempts`, relevé par l'appelant), sans approcher de la fin (`refusals`).
     let mut tx = pool.begin().await?;
     let conversation = lock_conversation(&mut tx, &claimed.message_id).await?;
     let ended = sqlx::query(
         "UPDATE outbox SET send_error = $3, lease_until = NULL,
-                           attempts = CASE WHEN $4::bigint IS NULL THEN attempts ELSE least(attempts, $5 - 1) END,
+                           attempts = CASE WHEN $4::bigint IS NULL THEN attempts ELSE greatest(least(attempts, $5 - 1), least($8, $5 - 2)) END,
                            dead_at = CASE WHEN $4::bigint IS NULL THEN ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') END,
-                           next_attempt_at = CASE WHEN $4::bigint IS NULL THEN next_attempt_at
-                                                  ELSE ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $4::bigint * interval '1 second' END
+                           next_attempt_at = CASE WHEN $4::bigint IS NULL AND $3 !~ $6 THEN next_attempt_at
+                                                  ELSE ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + coalesce($4::bigint, $7) * interval '1 second' END
          WHERE id = $2::uuid AND sent_at IS NULL AND dead_at IS NULL"
     )
     .bind(now.as_unix_micros())
@@ -382,6 +443,9 @@ pub async fn finish_failed(
     .bind(code)
     .bind(delay)
     .bind(i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?)
+    .bind(AUTH_REFUSED)
+    .bind(i64::try_from(LAST_BACKOFF).map_err(|_| RepoError::Corrupt)?)
+    .bind(i32::try_from(claimed.attempts).map_err(|_| RepoError::Corrupt)?)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -406,14 +470,16 @@ pub async fn finish_failed(
 
 /// Une réponse attend-elle parce que sa boîte est inutilisable (identifiants ou chiffrement refusés, deux fois au moins :
 /// un refus isolé n'alerte pas) ou son serveur en panne (quatre essais au moins, soit une vingtaine de minutes : une
-/// coupure brève se répare seule) ? Lu par la surveillance.
+/// coupure brève se répare seule) ? Une annonce ou un accusé au mot de passe refusé compte aussi : il essaie pour toute la boîte. Lu
+/// par la surveillance.
 pub async fn blocked_by_mailbox(pool: &PgPool) -> Result<bool, RepoError> {
     let blocked = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM outbox WHERE kind = 'send_email' AND sent_at IS NULL AND dead_at IS NULL
-                        AND cancelled_at IS NULL
-                        AND (attempts >= 2 AND send_error ~ '^(tls|smtp_transient(:5[0-9]{2})?)$'
-                             OR attempts >= 4 AND send_error IN ('network', 'smtp_transient:421')))",
-    );
+        "SELECT EXISTS (SELECT 1 FROM outbox WHERE sent_at IS NULL AND dead_at IS NULL AND cancelled_at IS NULL
+                        AND (kind IN ('send_email', 'ack_email', 'notify_agent') AND attempts >= 2 AND send_error ~ $1
+                             OR kind = 'send_email' AND attempts >= 2 AND send_error = 'tls'
+                             OR kind = 'send_email' AND attempts >= 4 AND send_error IN ('network', 'smtp_transient:421')))",
+    )
+    .bind(AUTH_REFUSED);
     Ok(blocked.fetch_one(pool).await?)
 }
 

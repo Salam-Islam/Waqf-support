@@ -1,0 +1,61 @@
+//! Recherche des sources de l'IA (AI §3, P6-T2a), en lecture seule. Seules sources aujourd'hui : les réponses publiques et
+//! actives de la bibliothèque, écrites par qui gère les réponses partagées. Jamais une réponse réservée aux agents (tout
+//! agent en écrit), une réponse archivée, une ancienne révision, ni rien d'une demande ou d'un contact.
+//!
+//! Chaque mot de la question est cherché n'importe où dans le titre et le texte de la dernière révision de chaque langue,
+//! dans la forme de `search_normalize`. Un mot compte trois fois plus dans le titre, et d'autant plus que peu de réponses
+//! le portent. Une réponse n'est une source que si elle porte `AI_SOURCE_MIN_SHARE_PERCENT` % de la question
+//! en rareté (un mot inconnu compte comme le plus rare), ou `AI_SOURCE_WORDS_MIN_SHARE_PERCENT` % avec au moins
+//! `AI_SOURCE_WORDS_ENOUGH` mots en commun : sinon, l'IA s'abstient.
+//! Sans index ni colonne en plus : la bibliothèque est petite et `AI_SOURCES_SCANNED_MAX` borne la lecture.
+
+use domain::source::{QuestionWords, Source};
+use domain::{Locale, limits};
+use sqlx::{Connection, PgConnection};
+
+use crate::responses::{self, ResponsesError};
+
+/// Au plus `AI_SOURCES_MAX` sources assez proches de la question, la meilleure d'abord (à égalité : procédure
+/// officielle, puis vérification la plus récente), lues dans un même état de la base. La réponse est trouvée par
+/// n'importe laquelle de ses langues, et donnée dans celle que choisit `responses::current_common`.
+pub async fn find(conn: &mut PgConnection, words: &QuestionWords, lang: Locale) -> Result<Vec<Source>, ResponsesError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let ids: Vec<String> = sqlx::query_scalar(
+        "WITH live AS MATERIALIZED (
+           SELECT id, title, official, verified_at FROM responses WHERE scope = 'public' AND archived_at IS NULL
+           ORDER BY verified_at DESC, id LIMIT $2),
+         last AS (
+           SELECT live.id, live.title, v.lang, max(v.revision) AS revision
+           FROM live JOIN response_revisions v ON v.response_id = live.id GROUP BY live.id, live.title, v.lang),
+         doc AS MATERIALIZED (
+           SELECT last.id, public.search_normalize(coalesce(v.title, last.title)) AS title,
+                  public.search_normalize(regexp_replace(v.body, '\\]\\(lien:[0-9]+\\)', ' ', 'g')) AS body
+           FROM last JOIN response_revisions v
+             ON v.response_id = last.id AND v.lang = last.lang AND v.revision = last.revision),
+         hit AS (
+           SELECT doc.id, w.word, max(CASE WHEN strpos(doc.title, w.word) > 0 THEN 3 ELSE 1 END) AS weight
+           FROM doc CROSS JOIN unnest($1::text[]) AS w(word)
+           WHERE strpos(doc.title, w.word) > 0 OR strpos(doc.body, w.word) > 0
+           GROUP BY doc.id, w.word),
+         rarity AS (
+           SELECT w.word, ln(1 + (SELECT count(*) FROM live)::float8 / greatest(count(hit.id), 1)) AS value
+           FROM unnest($1::text[]) AS w(word) LEFT JOIN hit USING (word) GROUP BY w.word)
+         SELECT live.id::text FROM hit JOIN rarity USING (word) JOIN live ON live.id = hit.id
+         GROUP BY live.id, live.official, live.verified_at
+         HAVING sum(rarity.value) >= CASE WHEN count(*) >= $4 THEN $6 ELSE $5 END * (SELECT sum(value) FROM rarity)
+         ORDER BY sum(hit.weight * rarity.value) DESC, live.official DESC, live.verified_at DESC, live.id
+         LIMIT $3",
+    )
+    .bind(words.as_slice())
+    .bind(i64::try_from(limits::AI_SOURCES_SCANNED_MAX).unwrap_or(i64::MAX))
+    .bind(i64::try_from(limits::AI_SOURCES_MAX).unwrap_or(i64::MAX))
+    .bind(i64::from(limits::AI_SOURCE_WORDS_ENOUGH))
+    .bind(f64::from(limits::AI_SOURCE_MIN_SHARE_PERCENT) / 100.0)
+    .bind(f64::from(limits::AI_SOURCE_WORDS_MIN_SHARE_PERCENT) / 100.0)
+    .fetch_all(&mut *tx)
+    .await?;
+    let sources = responses::current_common(&mut tx, &ids, lang).await?;
+    tx.commit().await?;
+    Ok(sources)
+}
