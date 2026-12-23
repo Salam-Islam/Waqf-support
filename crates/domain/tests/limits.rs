@@ -265,3 +265,10 @@ fn ac_p4_t1g_history_limits_exact() {
     assert_eq!(limits::ARTICLE_DIFF_MAX_CELLS, 4_000_000);
     assert_eq!(limits::ARTICLE_DIFF_CONTEXT_LINES, 3);
 }
+
+/// P4-T2a : centre d'aide public.
+#[test]
+fn ac_p4_t2_public_limits_match_brief() {
+    assert_eq!(limits::HELP_IMAGES_MAX_PER_IP, 600);
+    assert_eq!(limits::HELP_WINDOW, std::time::Duration::from_secs(60));
+}

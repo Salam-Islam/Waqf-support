@@ -17,7 +17,7 @@ use crate::frame::OwnPolicy;
 use crate::session::Signed;
 
 /// CSP de la copie : ouverte seule dans un onglet, elle ne peut rien exécuter ni rien charger.
-const COPY_CSP: &str = "sandbox; default-src 'none'; frame-ancestors 'none'";
+pub(crate) const COPY_CSP: &str = "sandbox; default-src 'none'; frame-ancestors 'none'";
 
 pub(crate) async fn copy(
     State(state): State<AppState>,

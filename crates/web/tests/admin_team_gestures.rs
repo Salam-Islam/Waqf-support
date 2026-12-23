@@ -336,7 +336,7 @@ async fn ac_p5_t14_extras_without_effect_are_said() -> R<()> {
         ("tag_catalog", "Catalogue des étiquettes", true),
         ("bot_publish", "Mettre le bot en ligne", false),
         ("bot_resume", "Relancer le bot", false),
-        ("kb_edit", "Modifier le centre d'aide", false),
+        ("kb_edit", "Modifier le centre d'aide", true),
         ("kb_publish", "Publier le centre d'aide", false),
         ("bulk_reply", "Réponse groupée", false),
     ] {

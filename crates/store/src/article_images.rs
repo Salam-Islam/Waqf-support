@@ -96,14 +96,23 @@ pub async fn for_editor(
     Ok(png.flatten())
 }
 
-/// La copie PNG, pour le public : seulement si une version en ligne cite l'image. Dépublier l'article la cache.
-pub async fn for_public(conn: &mut PgConnection, id: ArticleImageId) -> Result<Option<Vec<u8>>, ArticlesError> {
+/// La copie PNG, pour le public : seulement si une version en ligne, dans sa période de validité à `now`, cite l'image.
+/// Dépublier l'article la cache.
+pub async fn for_public(
+    conn: &mut PgConnection,
+    id: ArticleImageId,
+    now: Timestamp,
+) -> Result<Option<Vec<u8>>, ArticlesError> {
     let png: Option<Option<Vec<u8>>> = sqlx::query_scalar(
         "SELECT png FROM article_images i WHERE id = $1::uuid AND EXISTS (
-           SELECT 1 FROM article_version_images v JOIN articles a ON a.id = v.article_id AND a.live_version = v.number
-           WHERE v.image_id = i.id)",
+           SELECT 1 FROM article_version_images l JOIN articles a ON a.id = l.article_id AND a.live_version = l.number
+             JOIN article_versions v ON v.article_id = l.article_id AND v.number = l.number
+           WHERE l.image_id = i.id
+             AND (v.valid_from IS NULL OR v.valid_from <= 'epoch'::timestamptz + $2 * interval '1 microsecond')
+             AND (v.valid_until IS NULL OR v.valid_until > 'epoch'::timestamptz + $2 * interval '1 microsecond'))",
     )
     .bind(id.as_uuid().to_string())
+    .bind(now.as_unix_micros())
     .fetch_optional(conn)
     .await?;
     Ok(png.flatten())

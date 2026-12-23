@@ -951,3 +951,8 @@ pub const ARTICLE_VERSIONS_PAGE_SIZE: usize = 50;
 pub const ARTICLE_DIFF_MAX_CELLS: usize = 4_000_000;
 /// Lignes identiques gardées autour de chaque changement.
 pub const ARTICLE_DIFF_CONTEXT_LINES: usize = 3;
+
+/// Images du centre d'aide public (P4-T2a), par minute et par IP : large, car une mosquée partage une seule IP, et une
+/// page montre jusqu'à `ARTICLE_IMAGES_MAX` images.
+pub const HELP_WINDOW: Duration = Duration::from_secs(60);
+pub const HELP_IMAGES_MAX_PER_IP: u32 = 600;

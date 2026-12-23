@@ -148,7 +148,7 @@ async fn ac_p2_t19_one_line_per_request_with_fixed_fields_only() -> R<()> {
     assert_eq!(line.get("level").map(String::as_str), Some("ERROR"), "une panne se voit même à log_level = error");
 
     // Rien de ce que le client choisit n'entre dans la ligne : chemin inconnu, paramètres, méthode inventée.
-    let (status, lines) = lines_of(&capture, "FOUILLE-secret.abc", "/zzz/a@example.org?token=secret-abc").await?;
+    let (status, lines) = lines_of(&capture, "FOUILLE-secret.abc", "/zzz/a@example.org/b/c?token=secret-abc").await?;
     let [line] = lines.as_slice() else { return Err("une ligne attendue".into()) };
     assert_eq!(status, StatusCode::FORBIDDEN, "méthode qui écrit, sans jeton CSRF");
     assert_eq!(

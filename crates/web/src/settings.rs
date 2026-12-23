@@ -19,6 +19,30 @@ pub enum SettingsError {
     InvalidIpHashKey,
     #[error("client_ip doit valoir \"proxy\" (derrière Caddy) ou \"peer\" (origine locale seulement)")]
     InvalidClientIp,
+    #[error("help_center doit valoir \"off\", \"preview\" ou \"public\"")]
+    InvalidHelpCenter,
+}
+
+/// Le centre d'aide public (P4-T2a, réglage `help_center`). Seul le propriétaire choisit `public`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HelpCenter {
+    /// Ses adresses répondent 404, comme si elles n'existaient pas.
+    #[default]
+    Off,
+    /// Servi, mais interdit aux moteurs de recherche.
+    Preview,
+    Public,
+}
+
+impl HelpCenter {
+    pub fn parse(value: &str) -> Result<Self, SettingsError> {
+        match value {
+            "off" => Ok(Self::Off),
+            "preview" => Ok(Self::Preview),
+            "public" => Ok(Self::Public),
+            _ => Err(SettingsError::InvalidHelpCenter),
+        }
+    }
 }
 
 pub struct Settings {

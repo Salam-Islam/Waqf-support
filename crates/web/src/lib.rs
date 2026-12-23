@@ -21,6 +21,7 @@ mod email_preview;
 mod enrolment;
 mod events;
 mod frame;
+mod help_media;
 mod history;
 mod i18n;
 mod inbox;
@@ -75,7 +76,7 @@ use crate::inbox::Nav;
 
 pub use clock::SystemClock;
 pub use i18n::I18nError;
-pub use settings::{CsrfKey, IpHashKey, PublicOrigin, Settings, SettingsError};
+pub use settings::{CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings, SettingsError};
 
 /// En-têtes posés sur **toutes** les réponses, valeurs exactes de SECURITY §5.
 const SECURITY_HEADERS: [(&str, &str); 7] = [
@@ -120,6 +121,19 @@ struct AppState {
     uploads: Arc<tokio::sync::Semaphore>,
     /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b) ; sans elle, ils disent qu'ils ne sont pas servis.
     reports: Option<PgPool>,
+    /// Centre d'aide public (P4-T2a) : réglage et limites par IP.
+    help: Arc<help_media::Help>,
+}
+
+/// Ce que l'application sert en plus ; par défaut, rien de tout cela.
+#[derive(Default)]
+pub struct Options {
+    /// Copies reconstruites des pièces jointes (P1-T7c1).
+    pub blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
+    /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b).
+    pub reports: Option<PgPool>,
+    /// Centre d'aide public (P4-T2a), éteint sauf réglage.
+    pub help: HelpCenter,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -144,7 +158,7 @@ fn webauthn(origin: &PublicOrigin) -> Result<(Webauthn, String), RouterError> {
 /// L'application web seule, sans tâche de fond à surveiller (tests, outils) : la sonde `/tasksz` n'a rien à signaler.
 /// Les flux `/events` restent muets : rien ne leur diffuse de changement.
 pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sync>) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, store::realtime::Changes::default(), None, None)
+    build(settings, pool, clock, None, store::realtime::Changes::default(), Options::default())
 }
 
 /// L'application web seule, avec la base lue au rôle `app_ro` (tests des chiffres de l'équipe, P2-T6b).
@@ -154,7 +168,14 @@ pub fn router_with_reports(
     clock: Arc<dyn Clock + Send + Sync>,
     reports: PgPool,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, store::realtime::Changes::default(), None, Some(reports))
+    build(
+        settings,
+        pool,
+        clock,
+        None,
+        store::realtime::Changes::default(),
+        Options { reports: Some(reports), ..Options::default() },
+    )
 }
 
 /// L'application web seule, avec le stockage des pièces jointes (tests de P1-T7c1).
@@ -164,7 +185,17 @@ pub fn router_with_blobs(
     clock: Arc<dyn Clock + Send + Sync>,
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, store::realtime::Changes::default(), blobs, None)
+    build(settings, pool, clock, None, store::realtime::Changes::default(), Options { blobs, ..Options::default() })
+}
+
+/// L'application web seule, avec le centre d'aide public dans l'état donné (tests de P4-T2a).
+pub fn router_with_help(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    help: HelpCenter,
+) -> Result<Router, RouterError> {
+    build(settings, pool, clock, None, store::realtime::Changes::default(), Options { help, ..Options::default() })
 }
 
 /// L'application web seule, dont les flux `/events` reçoivent ce qui est publié dans `changes` (tests du temps réel).
@@ -174,22 +205,20 @@ pub fn router_with_changes(
     clock: Arc<dyn Clock + Send + Sync>,
     changes: store::realtime::Changes,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, changes, None, None)
+    build(settings, pool, clock, None, changes, Options::default())
 }
 
 /// L'application web et la santé des tâches de fond du processus, lue par la sonde interne `/tasksz` (P1-T18b) ;
-/// `changes` est alimenté par le relais de la base (`store::realtime::relay`, P1-T8c) ; `blobs` sert les copies
-/// reconstruites des pièces jointes (P1-T7c1) ; `reports` lit les chiffres de l'équipe au rôle `app_ro` (P2-T6b).
+/// `changes` est alimenté par le relais de la base (`store::realtime::relay`, P1-T8c).
 pub fn router_with_tasks(
     settings: Settings,
     pool: PgPool,
     clock: Arc<dyn Clock + Send + Sync>,
     tasks: Arc<dyn TaskHealth + Send + Sync>,
     changes: store::realtime::Changes,
-    blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
-    reports: Option<PgPool>,
+    options: Options,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, Some(tasks), changes, blobs, reports)
+    build(settings, pool, clock, Some(tasks), changes, options)
 }
 
 /// Construit l'application web complète. Échoue si une traduction est illisible ou si l'origine ne convient pas à WebAuthn.
@@ -199,8 +228,7 @@ fn build(
     clock: Arc<dyn Clock + Send + Sync>,
     tasks: Option<Arc<dyn TaskHealth + Send + Sync>>,
     changes: store::realtime::Changes,
-    blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
-    reports: Option<PgPool>,
+    options: Options,
 ) -> Result<Router, RouterError> {
     if settings.csrf_key_previous.as_ref().is_some_and(|previous| previous.as_bytes() == settings.csrf_key.as_bytes()) {
         return Err(RouterError::CsrfKeyReused);
@@ -221,9 +249,10 @@ fn build(
         previews: Arc::new(pending::Pending::new(limits::PREVIEW_VALIDITY, limits::PREVIEW_PENDING_MAX)),
         changes,
         streams: Arc::new(events::Streams::default()),
-        blobs,
+        blobs: options.blobs,
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),
-        reports,
+        reports: options.reports,
+        help: Arc::new(help_media::Help::new(options.help)),
     };
     Ok(Router::new()
         .route("/", get(index))
@@ -381,6 +410,8 @@ fn build(
         .route("/passkeys/remove", post(passkeys::remove))
         .route("/recovery-codes", get(renew_codes::page).post(renew_codes::renew))
         .route("/static/{file}", get(assets::serve))
+        // Centre d'aide public (P4-T2a).
+        .route("/media/{id}", get(help_media::image))
         .route("/healthz", get(|| async { "ok" }))
         // Prêt à servir : la base répond avec le bon rôle. IMAP et le disque s'ajouteront avec ces composants (P1-T1).
         .route("/readyz", get(readyz))

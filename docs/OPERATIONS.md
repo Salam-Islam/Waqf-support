@@ -146,6 +146,10 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   `SELECT count(*) FILTER (WHERE sent_at IS NOT NULL) AS partis, count(*) FILTER (WHERE held_at IS NOT NULL) AS retenus, count(*) FILTER (WHERE dead_at IS NOT NULL) AS en_echec FROM outbox WHERE kind = 'ack_email';`
   **Éteindre** : `auto_ack = false`, recréer `app` ; ce qui attendait est annulé au premier passage de `traitement`. Avant de revenir à une image plus
   ancienne, retirer la ligne `auto_ack` (clé inconnue : elle refuserait de démarrer).
+- **Montrer le centre d'aide public** (`help_center`, P4-T2a) : `"off"` sans réglage, et ses adresses répondent 404. `"preview"` dans
+  `config.local.toml`, puis recréer `app` : les images des articles en ligne sont servies (leurs pages : P4-T2a2), sans moteur de recherche, mais
+  toute personne qui a l'adresse les voit. `"public"` : décision du propriétaire seul. **Éteindre** : `"off"`, recréer `app` ; un navigateur
+  peut garder une page 5 min. Avant de revenir à une image plus ancienne, retirer la ligne (clé inconnue : elle refuserait de démarrer).
 - **Régler les délais et les objectifs SLA** (P2-T4c1), dans `config.local.toml`, puis recréer `app` :
   `auto_resolve_hours` (de 24 à 8 760 ; absent : 168) et `auto_close_hours` (de 168 à 8 760 ; absent : 720, et seulement si `auto_close = true`) ;
   objectifs par priorité dans des tables `[sla.low]`, `[sla.normal]`, `[sla.high]`, `[sla.urgent]`, chacune avec `first_response_hours` et
