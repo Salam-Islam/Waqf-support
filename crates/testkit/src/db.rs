@@ -347,3 +347,21 @@ async fn drop_database(conn: &mut PgConnection, name: &DbName) -> Result<(), sql
         .await?;
     Ok(())
 }
+
+/// Attend que `count` connexions de la base de `pool` attendent un verrou (5 s au plus, sinon une erreur). Un test qui
+/// annonce « B attend A » le montre ainsi par la base ; une simple pause serait aussi vraie sur une machine lente, sans
+/// aucun verrou (audit du 22 déc. 2026, T8). Chaque test a sa base : les verrous des voisins ne comptent pas.
+pub async fn wait_for_locks(pool: &PgPool, count: i64) -> Result<(), sqlx::Error> {
+    for _ in 0..500 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await?;
+        if waiting >= count {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    Err(sqlx::Error::Protocol(format!("{count} connexions devaient attendre un verrou")))
+}

@@ -2,7 +2,7 @@
 //! Un constat ne porte que des codes et des identifiants : jamais de texte. Pas encore ici (convertisseur de P5-T1e4) :
 //! la marque « procédure officielle » des sujets délicats (F-SENSITIVE-3) et l'état de l'étiquette d'un bloc Marquer.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::graph::compile;
 use super::graph::{BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger};
@@ -53,6 +53,8 @@ pub enum GraphCode {
     /// Appelé par un seul parcours.
     SubCalledOnce,
     SubUnused,
+    /// Au moins une sortie du sous-parcours n'est rendue par aucune fin atteinte : à retirer, ou à rendre.
+    SubExitUnused,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,7 +129,8 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
     if compile(graph).is_err() {
         out.push(Level::Error, GraphCode::TableTooLarge, GraphPlace::Bot, None);
     }
-    let reached: Vec<BTreeSet<BlockId>> = graph.flows().iter().map(reach).collect();
+    let returned = returned(graph);
+    let reached: Vec<BTreeSet<BlockId>> = graph.flows().iter().map(|f| reach(f, &returned)).collect();
     // (parcours appelant, sous-parcours appelé), une fois chacun ; un appel depuis un bloc non atteint ne compte pas.
     let calls: BTreeSet<(FlowId, FlowId)> = graph
         .flows()
@@ -161,6 +164,11 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
                 0 => out.push(Level::Advice, GraphCode::SubUnused, place, None),
                 1 => out.push(Level::Advice, GraphCode::SubCalledOnce, place, None),
                 _ => {}
+            }
+            if let FlowKind::Sub { exits } = &flow.kind
+                && returned.get(&flow.id).is_some_and(|r| r.len() < exits.len())
+            {
+                out.push(Level::Advice, GraphCode::SubExitUnused, place, None);
             }
         }
         if graph.depth(flow.id).unwrap_or(0) > limits::BOT_DEPTH_ADVICE {
@@ -210,17 +218,39 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
     out.0
 }
 
-/// Blocs atteints depuis le Début (premier bloc, garanti par `Graph::new`) ; chaque bloc n'est visité qu'une fois.
-fn reach(flow: &Flow) -> BTreeSet<BlockId> {
+/// Sorties que chaque sous-parcours rend vraiment : celles de ses fins atteintes.
+type Returned = BTreeMap<FlowId, BTreeSet<usize>>;
+
+fn returned(graph: &Graph) -> Returned {
+    let subs = graph.flows().iter().filter(|f| matches!(f.kind, FlowKind::Sub { .. }));
+    subs.map(|sub| {
+        // Un sous-parcours n'en appelle pas d'autre (`Graph::new`) : rien à connaître avant lui.
+        let seen = reach(sub, &Returned::new());
+        let ends = sub.blocks.iter().filter(|b| seen.contains(&b.id)).filter_map(|b| match b.kind {
+            BlockKind::SubEnd { exit } => Some(exit),
+            _ => None,
+        });
+        (sub.id, ends.collect())
+    })
+    .collect()
+}
+
+/// Blocs atteints depuis le Début (premier bloc, garanti par `Graph::new`) ; chaque bloc n'est visité qu'une fois. Un
+/// « Aller à » ne mène qu'aux suites des sorties rendues par son sous-parcours, à toutes s'il est absent.
+fn reach(flow: &Flow, returned: &Returned) -> BTreeSet<BlockId> {
     let mut seen = BTreeSet::new();
     let mut todo: Vec<BlockId> = flow.blocks.first().map(|b| b.id).into_iter().collect();
     while let Some(id) = todo.pop() {
         if !seen.insert(id) {
             continue;
         }
-        if let Some(block) = flow.blocks.iter().find(|b| b.id == id) {
-            todo.extend(block.kind.exits().into_iter().flatten());
-        }
+        let Some(block) = flow.blocks.iter().find(|b| b.id == id) else { continue };
+        let known = match &block.kind {
+            BlockKind::GoTo { flow, .. } => returned.get(flow),
+            _ => None,
+        };
+        let exits = block.kind.exits().into_iter().enumerate();
+        todo.extend(exits.filter(|(i, _)| known.is_none_or(|k| k.contains(i))).filter_map(|(_, to)| to));
     }
     seen
 }

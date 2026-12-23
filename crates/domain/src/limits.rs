@@ -106,6 +106,13 @@ pub const AUDIT_ANCHORS_CHECKED: u32 = 400;
 /// Email canari : au-delà de cet âge, une sonde jamais revenue n'est plus reconnue. Un email qui porterait son jeton
 /// devient une demande ordinaire, visible des agents.
 pub const CANARY_PROBE_MAX_AGE: Duration = Duration::from_hours(24);
+/// Contrôle de la file des emails à traiter face au registre (audit du 22 déc. 2026, B9) : au démarrage, puis à ce rythme.
+pub const QUEUE_CHECK_INTERVAL: Duration = Duration::from_hours(24);
+/// Âge à partir duquel un email stocké sans issue et absent de la file est une anomalie ; aussi l'attente avant un nouveau
+/// contrôle quand le dernier a échoué ou a rempli son lot.
+pub const QUEUE_CHECK_GRACE: Duration = Duration::from_hours(1);
+/// Emails remis en file par contrôle, au plus.
+pub const QUEUE_CHECK_BATCH_MAX: u16 = 1_000;
 /// Pause entre deux lots du traitement quand le précédent n'était pas plein.
 pub const PROCESS_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// À l'arrêt d'`app` (P1-T1d) : délai laissé à la relève pour finir son cycle ; au-delà, elle est interrompue
@@ -362,8 +369,8 @@ pub const AUTH_RESULTS_MAX_HEADER_BYTES: usize = 8 * 1024;
 pub const AUTH_RESULTS_MAX_RESULTS: usize = 32;
 pub const AUTH_RESULTS_MAX_COMMENT_DEPTH: usize = 8;
 
-/// Email analysé (P1-T3b) : destinataires gardés, en-têtes de classification, corps texte ou HTML (comme
-/// `messages.body_text`), sujet et Message-ID (longueur de ligne de la RFC 5322), identifiants `References` gardés.
+/// Email analysé (P1-T3b) : destinataires gardés, en-têtes de classification, corps texte (comme
+/// `messages.body_text` ; le HTML suit `EMAIL_HTML_MAX_KIB`), sujet et Message-ID (longueur de ligne de la RFC 5322), identifiants `References` gardés.
 pub const PARSED_MAX_RECIPIENTS: usize = 100;
 pub const PARSED_MAX_CLASSIFICATION_HEADERS: usize = 32;
 pub const PARSED_MAX_BODY_CHARS: usize = 200_000;
@@ -393,10 +400,14 @@ pub const CONVERSATION_PAGE_MAX_MESSAGES: u16 = 200;
 pub const QUOTE_HEADER_MAX_CHARS: usize = 300;
 /// Bloc d'en-têtes d'Outlook : lignes lues après `De :` pour trouver `Envoyé :`.
 pub const QUOTE_OUTLOOK_LOOKAHEAD_LINES: usize = 4;
+/// Bloc d'en-têtes d'Outlook : lignes au plus, pour trouver la première ligne du message cité.
+pub const QUOTE_OUTLOOK_BLOCK_MAX_LINES: usize = 10;
 /// Signature après `-- ` : lignes au plus ; au-delà, la ligne `-- ` est un séparateur et rien n'est coupé.
 pub const SIGNATURE_MAX_LINES: usize = 10;
 /// Signature mobile (« Envoyé de mon iPhone ») : longueur au plus de la ligne.
 pub const MOBILE_SIGNATURE_MAX_CHARS: usize = 80;
+/// Modèle d'appareil avec un chiffre (« S23 ») dans une signature mobile : longueur au plus, pour ne jamais prendre un numéro de téléphone.
+pub const DEVICE_MODEL_MAX_CHARS: usize = 5;
 /// HTML d'un email (P1-T6b) : taille au plus avant nettoyage ; au-delà, seul le texte s'affiche.
 pub const EMAIL_HTML_MAX_KIB: usize = 512;
 /// HTML d'un email : nombre de `<` au plus (compte bon marché avant l'analyse, qui borne aussi la profondeur).
@@ -697,12 +708,16 @@ pub const BOT_BUTTONS_MAX: usize = 9;
 pub const BOT_SUB_EXITS_MAX: usize = 9;
 pub const BOT_TRIGGER_PATHS_MAX: usize = 10;
 pub const BOT_TRIGGER_PATH_MAX_CHARS: usize = 200;
+/// Adresse de la page visitée, en octets au plus (un titre arabe encodé prend 6 octets par lettre) ; au-delà, inconnue.
+pub const BOT_VISIT_PAGE_MAX_BYTES: usize = 8 * KIB;
 pub const BOT_PROMPT_CODE_MAX_CHARS: usize = 32;
 /// Conseils du graphe (« prêt » ne bloque pas) : marche longue, parcours chargé.
 pub const BOT_DEPTH_ADVICE: usize = 6;
 pub const BOT_FLOW_BLOCKS_ADVICE: usize = 80;
 /// Lignes de la table d'écrans du graphe, tous parcours compris (un sous-parcours compte une fois par appel).
 pub const BOT_TABLE_ROWS_MAX: usize = 20_000;
+/// Table d'écrans d'une langue, en octets au plus (BOT §4) : ce que le visiteur reçoit en une fois.
+pub const BOT_TABLE_MAX_BYTES: usize = 256 * KIB;
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
