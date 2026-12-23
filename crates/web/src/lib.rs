@@ -4,6 +4,7 @@
 mod access_log;
 mod add_passkey;
 mod admin_emails;
+mod admin_settings;
 mod admin_tags;
 mod admin_team;
 mod admin_team_invite;
@@ -13,6 +14,7 @@ mod attachment;
 pub mod client_ip;
 mod clock;
 pub mod contact_challenge;
+mod contact_files;
 mod contact_form;
 mod conversation_page;
 mod csrf;
@@ -453,6 +455,18 @@ fn build(
         .route(
             "/admin/tags/{id}/restore",
             post(admin_tags::restore).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/settings",
+            get(admin_settings::page)
+                .post(admin_settings::save)
+                .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/settings/lasting",
+            get(admin_settings::confirm)
+                .post(admin_settings::save_lasting)
+                .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
         .route("/passkeys", get(passkeys::page))
         .route("/passkeys/remove", post(passkeys::remove))

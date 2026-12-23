@@ -517,7 +517,7 @@ CREATE TABLE attachments (
   message_id      uuid NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   blob_sha256     bytea NOT NULL,
   filename        text NOT NULL,                  -- nettoyé (pas de chemin, longueur bornée)
-  declared_mime   text,
+  declared_mime   text,                           -- vide pour un fichier du formulaire (P3-T3d)
   sniffed_mime    text NOT NULL,
   size_bytes      bigint NOT NULL CHECK (size_bytes BETWEEN 0 AND 26214400),  -- limits::MAX_RAW_EMAIL_BYTES = 25 Mio
   -- blob_sha256 n'est pas unique : un même fichier peut être partagé par deux messages. Le blob n'est supprimé que si plus aucune ligne ne le référence.
@@ -658,7 +658,7 @@ CREATE TABLE reply_files (
 -- État : Existe (migration 0061, P1-T7d2). Contenus de fichiers joints à vérifier par la purge (`jobs::attachments`) :
 -- supprimés du stockage s'ils ne servent plus à rien (sous le verrou de l'empreinte), puis la ligne est effacée. Un
 -- ajout écrit la sienne avant de ranger le contenu, à now + REPLY_FILE_ORPHAN_GRACE (1 h), et l'efface avec sa ligne
--- de reply_files : un contenu rangé dont la ligne n'a jamais été écrite est ainsi retrouvé. Un effacement l'écrit à
+-- de reply_files : un contenu rangé dont la ligne n'a jamais été écrite est ainsi retrouvé ; de même pour un fichier du formulaire et `attachments` (P3-T3d). Un effacement l'écrit à
 -- `-infinity` (tout de suite).
 CREATE TABLE reply_file_cleanups (
   id          uuid PRIMARY KEY DEFAULT uuidv7(),

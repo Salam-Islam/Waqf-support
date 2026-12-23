@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use domain::contact_files::{AnnouncedFiles, ContactFile};
 use domain::contact_form::{AdmittedRequest, DisposableDomains, IdempotencyKey, Submission};
 use domain::ports::RawSha256;
 use domain::proof_of_work::{ChallengeCrypto, Difficulty, SolvedChallenge, issue, verify};
@@ -192,7 +193,7 @@ async fn create(
     key: &IdempotencyKey,
     now: Timestamp,
 ) -> Result<Creation, RepoError> {
-    store::contact_form::create(pool, request, key, None, now).await
+    store::contact_form::create(pool, request, &[], key, None, now, async || Ok(())).await
 }
 
 fn created(done: Creation) -> TestResult<ConversationId> {
@@ -359,6 +360,109 @@ async fn ac_p3_t1_creation_with_stale_proof_never_reaches_the_database() -> Test
     Ok(())
 }
 
+const PDF: &[u8] = b"%PDF-1.7 papier";
+
+fn files(names: &[&str]) -> TestResult<Vec<ContactFile>> {
+    let announced = AnnouncedFiles::parse(names.iter().map(|name| ((*name).to_owned(), PDF.len())).collect())?;
+    Ok(announced.read(&PDF.repeat(names.len()))?)
+}
+
+/// P3-T3d : les fichiers entrent avec la demande, en une transaction. Le rangement n'est appelé que pour une demande créée ;
+/// s'il échoue, rien n'est écrit et le contenu, annoncé avant, sera vérifié par la purge.
+#[tokio::test]
+async fn ac_p3_t3_files_kept_with_the_request_or_not_at_all() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let to_check = "SELECT count(*) FROM reply_file_cleanups WHERE blob_sha256 = sha256($1)
+                      AND not_before = 'epoch'::timestamptz + $2::bigint * interval '1 microsecond'";
+    let grace = after(limits::REPLY_FILE_ORPHAN_GRACE)?.as_unix_micros();
+    let two = files(&["../reçu.exe", "copie.pdf"])?;
+    let send = async |n: u8, files: &[ContactFile], works: bool| {
+        let put = async || if works { Ok(()) } else { Err(RepoError::Corrupt) };
+        let (request, key) = (request(n, EMAIL, MESSAGE)?, key(1)?);
+        TestResult::Ok(store::contact_form::create(&pool, &request, files, &key, None, now()?, put).await)
+    };
+    assert!(matches!(send(1, &two, false).await?, Err(RepoError::Corrupt)));
+    assert_eq!(rows(&admin).await?, [0; 8]);
+    assert_eq!(sqlx::query_scalar::<_, i64>(to_check).bind(PDF).bind(grace).fetch_one(&admin).await?, 2);
+    sqlx::query("DELETE FROM reply_file_cleanups").execute(&admin).await?;
+
+    let id = created(send(1, &two, true).await??)?;
+    let written: Vec<(String, String, i64, String, bool, bool)> = sqlx::query_as(
+        "SELECT a.filename, a.sniffed_mime, a.size_bytes, a.scan::text, a.blob_sha256 = sha256($1),
+                m.conversation_id = $2::uuid AND a.expires_at = m.created_at + interval '90 days'
+         FROM attachments a JOIN messages m ON m.id = a.message_id ORDER BY a.id",
+    )
+    .bind(PDF)
+    .bind(id.to_string())
+    .fetch_all(&admin)
+    .await?;
+    let row = |name: &str| (name.to_owned(), "application/pdf".to_owned(), 15, "pending".to_owned(), true, true);
+    assert_eq!(written, [row("reçu.exe.pdf"), row("copie.pdf")]);
+    assert_eq!(sqlx::query_scalar::<_, i64>(to_check).bind(PDF).bind(grace).fetch_one(&admin).await?, 0);
+
+    // Relance : même réponse, rien de rangé de nouveau ; un autre nom, un fichier de moins : une autre demande.
+    assert_eq!(send(2, &two, false).await??, Creation::Replayed { conversation: id });
+    for other in [files(&["reçu.exe", "autre.pdf"])?, files(&["reçu.exe"])?, Vec::new()] {
+        assert_eq!(send(3, &other, false).await??, Creation::KeyReused);
+    }
+    // Défi déjà utilisé, ou échu : rien non plus à vérifier plus tard.
+    let late = after(limits::WIDGET_POW_VALIDITY)?;
+    for (n, at, refused) in [(1, now()?, Creation::ProofSpent), (4, late, Creation::ProofExpired)] {
+        let (asked, other) = (request(n, EMAIL, MESSAGE)?, key(2)?);
+        let put = async || Err(RepoError::Corrupt);
+        assert_eq!(store::contact_form::create(&pool, &asked, &two, &other, None, at, put).await?, refused);
+    }
+    for (table, count) in [("attachments", 2_i64), ("reply_file_cleanups", 0)] {
+        let sql = format!("SELECT count(*) FROM {table}");
+        assert_eq!(sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).fetch_one(&admin).await?, count, "{table}");
+    }
+    Ok(())
+}
+
+/// Avant de recevoir un fichier : un défi neuf et frais, ou la clé d'une demande déjà créée.
+#[tokio::test]
+async fn ac_p3_t3_spent_proof_opens_no_upload() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let may = async |n: u8, k: u8, at: Timestamp| {
+        TestResult::Ok(store::contact_form::may_send_files(&pool, &solved(n, now()?)?, &key(k)?, at).await?)
+    };
+    let expired = after(limits::WIDGET_POW_VALIDITY)?;
+    assert!(may(1, 1, now()?).await?);
+    assert!(!may(1, 1, expired).await?, "défi échu");
+    let _ = created(create(&pool, &request(1, EMAIL, MESSAGE)?, &key(1)?, now()?).await?)?;
+    assert!(!may(1, 2, now()?).await?, "défi déjà utilisé");
+    assert!(may(1, 1, now()?).await? && may(1, 1, expired).await?, "relance");
+    assert!(!may(1, 1, after(limits::IDEMPOTENCY_KEEP)?).await?, "réponse oubliée");
+    Ok(())
+}
+
+/// Le verrou commun à tous les accusés se prend après le rangement des fichiers, comme à la réception d'un email : ni
+/// interblocage, ni accusé des autres retardé par un gros fichier.
+#[tokio::test]
+async fn ac_p3_t3_files_are_kept_before_the_ack_is_queued() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    mailbox(&admin).await?;
+    let from = EmailAddress::parse(FROM)?;
+    let put = async || {
+        let free: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT 1 FROM outbox)
+             AND (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted
+                    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())) = 2",
+        )
+        .fetch_one(&admin)
+        .await?;
+        // Verrous tenus : la clé de la demande et le contenu du fichier, rien d'autre.
+        if free { Ok(()) } else { Err(RepoError::Corrupt) }
+    };
+    let (asked, file) = (request(1, EMAIL, MESSAGE)?, files(&["a.pdf"])?);
+    let _ = created(store::contact_form::create(&pool, &asked, &file, &key(1)?, Some(&from), now()?, put).await?)?;
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM outbox").fetch_one(&admin).await?, 1);
+    Ok(())
+}
+
 /// Panne au dernier pas (accusé impossible à inscrire) : ni contact, ni demande, ni défi consommé.
 #[tokio::test]
 async fn ac_p3_t1_creation_is_all_or_nothing() -> TestResult {
@@ -439,7 +543,9 @@ async fn submitted(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResu
     };
     let request = submission.admit(&DisposableDomains::default(), &Easy)?;
     let from = EmailAddress::parse(FROM)?;
-    match store::contact_form::create(pool, &request, &key(n)?, Some(&from), at).await? {
+    match store::contact_form::create(pool, &request, &[], &key(n)?, Some(&from), at, async || Ok::<_, RepoError>(()))
+        .await?
+    {
         Creation::Created { conversation, ack_dropped } => Ok((
             sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM outbox o JOIN messages m ON m.id = o.message_id
