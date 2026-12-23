@@ -313,13 +313,13 @@ async fn ac_p1_t14_filter_bar_shows_current_choices() -> R<()> {
     assert!(order.iter().all(Option::is_some) && order.is_sorted(), "{order:?}");
     assert!(!none.contains(" selected>") && !none.contains("Retirer les filtres"), "{none}");
     // Toujours repliée (la liste d'abord) : les filtres posés se lisent sur les pastilles.
-    assert!(none.contains(r#"<details class="list-filter-panel"><summary>Filtres</summary>"#), "{none}");
+    assert!(none.contains(r#"<details class="tri" data-menu><summary class="icon-button""#), "{none}");
     let (_, fr) = get(&app, "/inbox?view=open&priority=urgent&assignee=unassigned", &agent, "fr").await?;
     assert!(fr.contains(r#"<option value="urgent" selected>urgente</option>"#), "{fr}");
     assert!(fr.contains(r#"<option value="unassigned" dir="auto" selected>Non assignée</option>"#), "{fr}");
     assert!(fr.contains(r#"<a id="filter-clear" href="/inbox?view=open">Retirer les filtres</a>"#), "{fr}");
     assert!(
-        fr.contains(r#"<details class="list-filter-panel"><summary>Filtres</summary>"#),
+        fr.contains(r#"<details class="tri" data-menu><summary class="icon-button""#),
         "replié : les pastilles disent ce qui est posé"
     );
     for only in ["priority=low", "assignee=me"] {
@@ -329,7 +329,7 @@ async fn ac_p1_t14_filter_bar_shows_current_choices() -> R<()> {
     let (_, ar) = get(&app, "/inbox?view=open&priority=urgent", &agent, "ar").await?;
     assert!(ar.contains(r#"<option value="urgent" selected>عاجلة</option>"#), "{ar}");
     assert!(
-        ar.contains("<summary>التصفية</summary>") && ar.contains(r#"<option value="me" dir="auto">إليّ</option>"#),
+        ar.contains(">فرز وتصفية</span></summary>") && ar.contains(r#"<option value="me" dir="auto">إليّ</option>"#),
         "{ar}"
     );
     assert!(ar.contains(">كل الأولويات</option>") && ar.contains(">كل الوكلاء</option>"), "{ar}");

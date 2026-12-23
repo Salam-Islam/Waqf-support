@@ -19,13 +19,16 @@
       // stockage refusé : le choix reste en mémoire jusqu'au rechargement
     }
   }
-  // Volet de la file (P1-T21b, CIBLE §15) : ouvert dès 80rem, replié de 48 à 80rem ; le dernier choix de la personne est
-  // gardé (`waqf.volet`). Au téléphone, replié sur une demande et ouvert sur l'inbox, sans garder le choix. Renvoie la bascule.
+  // Liste des demandes (P1-T22c, DIRECTION §2) : toujours ouverte sur l'inbox. À côté d'une demande : ouverte dès 62rem, repliée
+  // en dessous (la navigation reste) ; le dernier choix de la personne est gardé (`waqf.volet`), sauf au téléphone, où elle
+  // est repliée d'office. Renvoie la bascule.
   function setupVolet() {
     const screen = document.querySelector(".screen");
     const fold = document.getElementById("volet-fold");
     if (!screen || !fold) return null;
-    const wide = window.matchMedia("(min-width: 80rem)");
+    screen.classList.add("volet-js");
+    if (!screen.classList.contains("demande")) return null;
+    const wide = window.matchMedia("(min-width: 62rem)");
     const narrow = window.matchMedia("(max-width: 47.9375rem)");
     let chosen = null;
     try {
@@ -38,19 +41,18 @@
       fold.setAttribute("aria-expanded", String(!folded));
     };
     const initial = () => {
-      if (narrow.matches) return screen.classList.contains("demande");
+      if (narrow.matches) return true;
       if (chosen === "plie" || chosen === "ouvert") return chosen === "plie";
       return !wide.matches;
     };
     apply(initial());
-    screen.classList.add("volet-js");
-    // Après le premier état seulement : le volet ne s'anime pas au chargement.
-    window.requestAnimationFrame(() => window.requestAnimationFrame(() => screen.classList.add("volet-anime")));
     wide.addEventListener("change", () => apply(initial()));
     narrow.addEventListener("change", () => apply(initial()));
     const toggle = () => {
       const folded = !screen.classList.contains("plie");
       apply(folded);
+      // Un menu resté ouvert dans la liste cachée prendrait le prochain Échap.
+      for (const menu of document.querySelectorAll("#liste details[data-menu][open]")) menu.open = false;
       if (narrow.matches) return;
       chosen = folded ? "plie" : "ouvert";
       try {
@@ -65,13 +67,13 @@
       fold.focus();
     };
   }
-  // Panneau d'une demande (P1-T22b) : ouvert d'office dès 75rem, où le dernier choix est gardé (`waqf.fiche`) ; en dessous
+  // Panneau d'une demande (P1-T22b) : ouvert d'office dès 85rem, où le dernier choix est gardé (`waqf.fiche`) ; en dessous
   // il passe par-dessus la page : fermé d'office, Échap le referme.
   function setupFiche() {
     const fiche = document.getElementById("fiche");
     const button = fiche?.querySelector("summary");
     if (!(fiche instanceof HTMLDetailsElement) || !button) return;
-    const wide = window.matchMedia("(min-width: 75rem)");
+    const wide = window.matchMedia("(min-width: 85rem)");
     let folded = false;
     try {
       folded = window.localStorage.getItem("waqf.fiche") === "plie";
