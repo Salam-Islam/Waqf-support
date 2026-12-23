@@ -22,6 +22,7 @@ mod done;
 mod draft;
 mod email_preview;
 mod enrolment;
+mod erase_person;
 mod events;
 mod frame;
 mod help_article;
@@ -325,6 +326,10 @@ fn build(
         .route("/parole", post(parole::understand).layer(DefaultBodyLimit::max(limits::PAROLE_FORM_MAX_BYTES)))
         .route("/c/{number}", get(conversation_page::page))
         .route("/c/{number}/history", get(history::page))
+        .route(
+            "/c/{number}/erase",
+            post(erase_person::erase).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)).get(erase_person::page),
+        )
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/draft", post(draft::save).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/files", get(reply_files::list))
