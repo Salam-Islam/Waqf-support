@@ -214,9 +214,14 @@ impl Model {
             }
             let answer = *answers.next().ok_or("ligne réservée mais jamais présentée au serveur de courrier")?;
             self.repo.finish(&claim, answer, now)?;
-            // Boîte injoignable : le passage des annonces s'arrête, les suivantes la trouveraient dans le même état.
-            let unreachable = matches!(answer, Err(SendFailure::Network | SendFailure::Tls | SendFailure::Auth { .. }));
-            if kind == OutboxKind::NotifyAgent && unreachable {
+            // Boîte injoignable : le passage s'arrête (une seule boîte ici), les suivantes attendraient autant. Pour une
+            // réponse, une issue inconnue (coupure) accuse aussi la boîte.
+            let unreachable = match answer {
+                Ok(()) | Err(SendFailure::Permanent { .. } | SendFailure::Transient { .. }) => false,
+                Err(SendFailure::Unknown) => kind == OutboxKind::SendEmail,
+                Err(SendFailure::Network | SendFailure::Tls | SendFailure::Auth { .. }) => true,
+            };
+            if unreachable {
                 break;
             }
         }
