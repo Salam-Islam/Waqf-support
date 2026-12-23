@@ -3,11 +3,12 @@
 
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
-use domain::{AgentId, Timestamp};
+use domain::{AgentId, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::sessions;
@@ -29,6 +30,11 @@ const NOW: i64 = M + 9 * DAY;
 const MASKED: &str = "moins de 5 ou masqué";
 
 async fn app(pool: &PgPool, reports: bool) -> R<Router> {
+    Ok(app_with_clock(pool, reports).await?.0)
+}
+
+/// L'application et son horloge de test, à l'instant `NOW`.
+async fn app_with_clock(pool: &PgPool, reports: bool) -> R<(Router, Arc<FakeClock>)> {
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -42,11 +48,11 @@ async fn app(pool: &PgPool, reports: bool) -> R<Router> {
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     if !reports {
-        return Ok(web::router(settings, pool.clone(), clock)?);
+        return Ok((web::router(settings, pool.clone(), clock.clone())?, clock));
     }
     let options = pool.connect_options().as_ref().clone().options([("role", "app_ro")]);
     let ro = PgPoolOptions::new().max_connections(2).connect_with(options).await?;
-    Ok(web::router_with_reports(settings, pool.clone(), clock, ro)?)
+    Ok((web::router_with_reports(settings, pool.clone(), clock.clone(), ro)?, clock))
 }
 
 /// Compte `name` de rôle `role` : identifiant et cookie de session.
@@ -339,6 +345,62 @@ async fn ac_p2_t6b_export_tells_namesakes_apart_and_is_audited() -> R {
     let one = serde_json::json!({ "table": "agents", "weeks": 13, "end": end, "agent": first });
     let all = serde_json::json!({ "table": "agents", "weeks": 4, "end": end });
     assert_eq!(audited, [(admin.clone(), all), (admin, one)]);
+    Ok(())
+}
+
+/// Lignes d'audit des exports.
+async fn audited_exports(pool: &PgPool) -> R<i64> {
+    let count = sqlx::query_scalar("SELECT count(*) FROM audit.audit_log WHERE action = 'reports.exported'");
+    Ok(count.fetch_one(pool).await?)
+}
+
+/// Autant d'exports que la limite d'un compte, tous servis.
+async fn all_allowed(app: &Router, cookie: &str) -> R {
+    for n in 1..=limits::REPORT_EXPORT_MAX_PER_WINDOW {
+        assert_eq!(status(app, "?table=weeks", cookie).await?, StatusCode::OK, "export {n}");
+    }
+    Ok(())
+}
+
+/// Au-delà de la limite d'un compte : 429, un message dans sa langue, ni CSV, ni lecture des chiffres, ni ligne d'audit ;
+/// les autres comptes ne sont pas touchés.
+#[tokio::test]
+async fn ac_p2_t6b_export_limited_per_agent() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (_, mine) = signed_in(&pool, "Aïcha", "agent").await?;
+    let (_, other) = signed_in(&pool, "Bilal", "agent").await?;
+    all_allowed(&app, &mine).await?;
+    let written = i64::from(limits::REPORT_EXPORT_MAX_PER_WINDOW);
+    assert_eq!(audited_exports(&pool).await?, written);
+    for (lang, message) in [("fr", "Trop d'exports"), ("en", "Too many exports"), ("ar", "عمليات تصدير كثيرة")]
+    {
+        let (status, headers, body) = get(&app, "?table=weeks", &mine, lang).await?;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{lang} : {body}");
+        assert!(body.starts_with(message), "{lang} : {body}");
+        assert_eq!(headers.get(header::CONTENT_DISPOSITION), None);
+        assert_eq!(headers.get(header::CACHE_CONTROL).ok_or("cache")?, "no-store");
+    }
+    assert_eq!(audited_exports(&pool).await?, written, "un refus n'écrit rien");
+    // Un export refusé ne lit pas les demandes : sans leur table, une lecture finirait en erreur 500.
+    sqlx::query("ALTER TABLE conversations RENAME TO conversations_away").execute(&pool).await?;
+    assert_eq!(status(&app, "?table=weeks", &mine).await?, StatusCode::TOO_MANY_REQUESTS);
+    sqlx::query("ALTER TABLE conversations_away RENAME TO conversations").execute(&pool).await?;
+    assert_eq!(status(&app, "?table=weeks", &other).await?, StatusCode::OK);
+    Ok(())
+}
+
+/// La fenêtre passée, le même compte exporte de nouveau ; une microseconde avant, non.
+#[tokio::test]
+async fn ac_p2_t6b_export_allowed_again_after_window() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (app, clock) = app_with_clock(&pool, true).await?;
+    let (_, cookie) = signed_in(&pool, "Aïcha", "agent").await?;
+    all_allowed(&app, &cookie).await?;
+    clock.advance(limits::REPORT_EXPORT_WINDOW - Duration::from_micros(1))?;
+    assert_eq!(status(&app, "?table=weeks", &cookie).await?, StatusCode::TOO_MANY_REQUESTS);
+    clock.advance(Duration::from_micros(1))?;
+    assert_eq!(status(&app, "?table=weeks", &cookie).await?, StatusCode::OK);
     Ok(())
 }
 
