@@ -698,7 +698,7 @@ pub(crate) async fn page(
             typed_address: head.from_form && !email_verified,
             mine: head.assignee_id.as_deref() == Some(principal.agent().to_string().as_str()),
             urgent: matches!(head.priority.as_str(), "high" | "urgent"),
-            cancel_secs: state.settings.reply_cancel.secs(),
+            cancel_secs: state.service.get().cancel.secs(),
             parallel: head.parallel,
             triage,
             shortcuts,

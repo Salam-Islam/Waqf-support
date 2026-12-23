@@ -72,7 +72,9 @@ use axum::routing::{get, post};
 use domain::authz::Principal;
 use domain::limits;
 use domain::ports::{BlobStore, Clock, TaskHealth};
+use domain::service_settings::ServiceSettings;
 use sqlx::PgPool;
+use store::service_settings::Live;
 use tower_http::limit::RequestBodyLimitLayer;
 use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
 
@@ -102,6 +104,14 @@ const SECURITY_HEADERS: [(&str, &str); 7] = [
     ("cross-origin-resource-policy", "same-site"),
 ];
 
+/// Ce que les tâches de fond et les écrans partagent : les changements de demandes, et les réglages en vigueur (P2-T8a ;
+/// sans eux, ceux de `Settings`).
+#[derive(Default)]
+pub struct Shared {
+    pub changes: store::realtime::Changes,
+    pub service: Option<Live>,
+}
+
 #[derive(Clone)]
 struct AppState {
     settings: Arc<Settings>,
@@ -119,6 +129,8 @@ struct AppState {
     previews: Arc<pending::Pending<email_preview::Key, String>>,
     /// Changements de demandes diffusés aux flux `/events` (P1-T8c), et ces flux comptés par agent.
     changes: store::realtime::Changes,
+    /// Réglages en vigueur (P2-T8a) : délais, objectifs, annulation d'une réponse.
+    service: Live,
     streams: Arc<events::Streams>,
     /// Stockage des pièces jointes (P1-T7c1) : sans lui, aucune copie n'est servie.
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
@@ -169,7 +181,7 @@ fn webauthn(origin: &PublicOrigin) -> Result<(Webauthn, String), RouterError> {
 /// L'application web seule, sans tâche de fond à surveiller (tests, outils) : la sonde `/tasksz` n'a rien à signaler.
 /// Les flux `/events` restent muets : rien ne leur diffuse de changement.
 pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sync>) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, store::realtime::Changes::default(), Options::default())
+    build(settings, pool, clock, None, Shared::default(), Options::default())
 }
 
 /// L'application web seule, avec la base lue au rôle `app_ro` (tests des chiffres de l'équipe, P2-T6b).
@@ -180,7 +192,7 @@ pub fn router_with_reports(
     reports: PgPool,
 ) -> Result<Router, RouterError> {
     let options = Options { reports: Some(reports), ..Options::default() };
-    build(settings, pool, clock, None, store::realtime::Changes::default(), options)
+    build(settings, pool, clock, None, Shared::default(), options)
 }
 
 /// L'application web seule, avec le stockage des pièces jointes (tests de P1-T7c1).
@@ -190,7 +202,7 @@ pub fn router_with_blobs(
     clock: Arc<dyn Clock + Send + Sync>,
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, store::realtime::Changes::default(), Options { blobs, ..Options::default() })
+    build(settings, pool, clock, None, Shared::default(), Options { blobs, ..Options::default() })
 }
 
 /// L'application web seule, avec le formulaire de contact allumé (tests de P3-T1d).
@@ -201,7 +213,7 @@ pub fn router_with_contact_form(
     contact_form: ContactForm,
 ) -> Result<Router, RouterError> {
     let options = Options { contact_form: Some(contact_form), ..Options::default() };
-    build(settings, pool, clock, None, store::realtime::Changes::default(), options)
+    build(settings, pool, clock, None, Shared::default(), options)
 }
 
 /// L'application web seule, dont les flux `/events` reçoivent ce qui est publié dans `changes` (tests du temps réel).
@@ -211,20 +223,20 @@ pub fn router_with_changes(
     clock: Arc<dyn Clock + Send + Sync>,
     changes: store::realtime::Changes,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, changes, Options::default())
+    build(settings, pool, clock, None, Shared { changes, service: None }, Options::default())
 }
 
 /// L'application web et la santé des tâches de fond du processus, lue par la sonde interne `/tasksz` (P1-T18b) ;
-/// `changes` est alimenté par le relais de la base (`store::realtime::relay`, P1-T8c).
+/// `shared.changes` est alimenté par le relais de la base (`store::realtime::relay`, P1-T8c).
 pub fn router_with_tasks(
     settings: Settings,
     pool: PgPool,
     clock: Arc<dyn Clock + Send + Sync>,
     tasks: Arc<dyn TaskHealth + Send + Sync>,
-    changes: store::realtime::Changes,
+    shared: Shared,
     options: Options,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, Some(tasks), changes, options)
+    build(settings, pool, clock, Some(tasks), shared, options)
 }
 
 /// Construit l'application web complète. Échoue si une traduction est illisible ou si l'origine ne convient pas à WebAuthn.
@@ -233,7 +245,7 @@ fn build(
     pool: PgPool,
     clock: Arc<dyn Clock + Send + Sync>,
     tasks: Option<Arc<dyn TaskHealth + Send + Sync>>,
-    changes: store::realtime::Changes,
+    shared: Shared,
     options: Options,
 ) -> Result<Router, RouterError> {
     if settings.csrf_key_previous.as_ref().is_some_and(|previous| previous.as_bytes() == settings.csrf_key.as_bytes()) {
@@ -241,6 +253,9 @@ fn build(
     }
     let (webauthn, rp_id) = webauthn(&settings.public_origin)?;
     let login = Arc::new(login::LoginContext::new(&settings.ip_hash_key, rp_id).ok_or(RouterError::Webauthn)?);
+    let service = shared.service.unwrap_or_else(|| {
+        Live::new(ServiceSettings { sla: settings.sla, cancel: settings.reply_cancel, ..ServiceSettings::default() })
+    });
     let desk = |form| contact_form::Desk::new(form, &settings).map(Arc::new).ok_or(RouterError::ContactForm);
     let contact_form = options.contact_form.map(desk).transpose()?;
     let state = AppState {
@@ -255,7 +270,8 @@ fn build(
         adding: Arc::new(pending::Pending::new(limits::ENROLMENT_VALIDITY, limits::ENROLMENT_PENDING_MAX)),
         reauth: Arc::new(pending::Pending::new(limits::LOGIN_CHALLENGE_VALIDITY, limits::LOGIN_PENDING_MAX)),
         previews: Arc::new(pending::Pending::new(limits::PREVIEW_VALIDITY, limits::PREVIEW_PENDING_MAX)),
-        changes,
+        changes: shared.changes,
+        service,
         streams: Arc::new(events::Streams::default()),
         blobs: options.blobs,
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),

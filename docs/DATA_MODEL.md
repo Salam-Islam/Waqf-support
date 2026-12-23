@@ -243,7 +243,7 @@ CREATE TABLE inbound_emails (
 -- app_rw : SELECT, INSERT sans id ni date ; ni UPDATE ni DELETE. app_ro : SELECT sans l'empreinte ni l'UID.
 -- Effacement (G7, 0027) : le blob est supprimé, la ligne gardée et marquée dans `inbound_purges` ; elle empêche qu'une
 -- relecture complète de la boîte (reprise après sinistre) ressuscite un email effacé. Durée de conservation du brut :
--- sans limite par défaut (décision du propriétaire du 8 déc. 2026) ; réglable depuis P2-T8b4 (`[retention] raw_days`, 45 jours au
+-- sans limite par défaut (décision du propriétaire du 8 déc. 2026) ; réglable depuis P2-T8b4 (`service_settings`, sinon `[retention] raw_days`, 45 jours au
 -- moins depuis `received_at`). Un email relu dont le brut est purgé (même empreinte) ne crée rien, et le fichier réécrit par
 -- la relève repart (`erasure_blobs`).
 
@@ -699,6 +699,22 @@ CREATE TYPE presence_kind AS ENUM ('viewing','composing');
 CREATE TABLE team_settings (
   singleton             boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   responses_source_lang text NOT NULL DEFAULT 'fr'   -- langue proposée pour l'original des nouvelles réponses
+);
+
+-- État : Existe (migration 0110, P2-T8a, `store::service_settings`). Réglages changés depuis l'application : une ligne unique,
+-- deux groupes. Un groupe est entier ou NULL (jamais enregistré : les valeurs de la configuration du serveur valent).
+-- Bornes en CHECK, les mêmes que `domain::service_settings`. Chaque valeur changée laisse une ligne d'audit `settings.changed`
+-- (nom du réglage, ancienne et nouvelle valeur). app_rw : SELECT, UPDATE de tout sauf `singleton`. app_ro : aucun droit.
+CREATE TABLE service_settings (
+  singleton          boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  everyday_version   bigint NOT NULL DEFAULT 0,      -- refuse l'enregistrement d'une page périmée
+  auto_resolve_hours integer,                        -- 24 à 8 760
+  reply_cancel_secs  integer,                        -- 0 à 30
+  -- sla_{low,normal,high,urgent}_{first,resolution}_hours integer : 1 à 8 760, première réponse <= résolution
+  lasting_version    bigint NOT NULL DEFAULT 0,
+  auto_close_hours   integer,                        -- 0 : jamais ; sinon 168 à 8 760
+  raw_days           integer,                        -- 0 : jamais ; sinon 45 à 3 650
+  sent_file_days     integer                         -- 0 : jamais ; sinon 90 à 3 650
 );
 
 -- État : Existe (migration 0052, P1-T11c). Purement informative (« X consulte », « X écrit… ») : une ligne par agent et

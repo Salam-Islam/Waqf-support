@@ -42,7 +42,7 @@ fn ac_p2_t8b_retention_limits_are_coherent() {
     assert_eq!(limits::RETENTION_MAX_DAYS, 3_650);
     assert_eq!(limits::RETENTION_BATCH_MAX, 40);
     assert_eq!(limits::RETENTION_BATCH_PAUSE, Duration::from_secs(60));
-    assert_eq!(limits::RETENTION_PERIOD, Duration::from_hours(24));
+    assert_eq!(limits::RETENTION_PERIOD, Duration::from_hours(1));
     let (queued, cleaned) = (2 * limits::RETENTION_BATCH_MAX, limits::ERASURE_BATCH_MAX);
     assert!(queued < cleaned, "la file des contenus à supprimer ne grossit pas");
     assert!(limits::RETENTION_BATCH_PAUSE >= limits::ERASURE_POLL_INTERVAL);

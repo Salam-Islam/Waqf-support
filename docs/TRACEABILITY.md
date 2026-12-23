@@ -119,6 +119,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-NOTIF-2 | P2-T12 | `ac_p2_t12_push_subscription_removed_on_logout` (à écrire) |
 | AC-NOTIF-3 | P1-T10 | `ac_p1_t10_mentions_listed_then_seen`, `ac_p1_t10_mention_notified_in_tool` |
 | AC-NOTIF-4 | P1-T10 | `ac_p1_t10_mention_and_assignment_notices_queued`, `ac_p1_t10_mention_and_assignment_emailed` |
+| AC-ADMIN-1-1 | P2-T8a | `ac_p2_t8a_settings_keep_the_server_limits`, `ac_p2_t8a_out_of_range_setting_is_named`, `ac_p2_t8a_first_response_never_after_resolution`, `ac_p2_t8a_saved_group_replaces_only_itself`, `ac_p2_t8a_defaults_delete_nothing`, `ac_p2_t8a_configured_targets_until_first_save`, `ac_p2_t8a_who_changes_settings`, `ac_p2_t8a_saved_settings_win_and_are_audited`, `ac_p2_t8a_stale_settings_page_refused`, `ac_p2_t8a_sensitive_settings_require_reauth`, `ac_p2_t8a_late_reading_never_undoes_a_change`, `ac_p2_t8a_never_is_kept_even_when_already_shown`, `ac_p2_t8a_closing_stops_within_a_pass_and_on_unreadable_settings`, `ac_p2_t8a_database_keeps_the_limits`, `ac_p2_t8a_deadlines_follow_the_saved_settings`, `ac_p2_t8a_retention_follows_the_saved_settings` |
 
 ## 2. Exigences sans critère chiffré (tâche de réalisation)
 
@@ -167,7 +168,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-REPORT-1, F-REPORT-2 | P2-T6a, P2-T6b1 (objectifs de la politique SLA : `ac_p2_t6b_targets_follow_priority_policy`), P2-T6b2 (CSAT : P2-T15, facultatif) |
 | F-REPORT-3 | P2-T6c |
 | F-REPORT-4, F-REPORT-5 | P2-T6b1, P2-T6b2 |
-| F-ADMIN-1 | P2-T8a |
+| F-ADMIN-1 | P2-T8a (réglages : P2-T8a1, AC-ADMIN-1-1) |
 | F-ADMIN-2 | P0-T6a (chaîne), P0-T6b (API typée), P0-T6c (export signé), P2-T14 (Object Lock) |
 | F-SEARCH-1 | P2-T5 (lots T5a et T5b faits) |
 | F-SEARCH-2 | P1-T21 (lot T21e1) |
