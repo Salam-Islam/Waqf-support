@@ -1,19 +1,18 @@
 //! Formulaire de contact (P3-T1, SPEC F-WIDGET-4b et 6) : usage unique des défis de preuve de travail, puis création de la
 //! demande, **en une transaction** (contact provisoire, demande ouverte par `domain::decide`, événements, message, accusé
-//! de réception à envoyer, réponse gardée pour une relance). Aucune route ne l'appelle encore (P3-T1d). L'heure vient de
+//! de réception à envoyer s'il est allumé, réponse gardée pour une relance). Aucune route ne l'appelle encore (P3-T1d). L'heure vient de
 //! l'horloge injectée (`now`), jamais de celle de la base.
 
+use domain::ack::form_ack_to;
 use domain::audit::AuditActor;
 use domain::contact_form::{AdmittedRequest, IdempotencyKey};
 use domain::proof_of_work::SolvedChallenge;
-use domain::{ConversationId, Locale, MessageId, Timestamp, limits};
-use serde_json::json;
+use domain::{ConversationId, EmailAddress, Locale, MailboxId, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
-use crate::conversation::{
-    Change, OutboxItem, OutboxKind, RepoError, insert_events, insert_outbox, notify, write_change,
-};
+use crate::ack;
+use crate::conversation::{Change, RepoError, insert_events, notify, write_change};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use = "un défi déjà utilisé ou échu doit faire refuser la demande"]
@@ -23,7 +22,7 @@ pub enum Spend {
     Expired,
 }
 
-/// Issue d'une création. Aucune ne dit si l'adresse était connue. Hors `Created`, rien n'est écrit.
+/// Issue d'une création. Aucune ne dit si l'adresse était connue, ni si un accusé part (il dépend de l'adresse tapée). Hors `Created`, rien n'est écrit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub enum Creation {
@@ -44,10 +43,12 @@ pub enum Creation {
 /// Crée la demande, ou retrouve celle déjà créée sous la même clé. La clé se cherche avant l'échéance et l'usage du défi :
 /// une relance honnête réussit même si son défi a servi ou expiré. Un défi trop vieux pour toute relance est refusé avant la
 /// première requête. L'appelant a déjà appliqué les limites de débit.
+/// `ack_from` : la boîte qui accuse réception (réglage `form_ack_from`) ; `None`, le réglage par défaut : aucun accusé.
 pub async fn create(
     pool: &PgPool,
     request: &AdmittedRequest,
     key: &IdempotencyKey,
+    ack_from: Option<&EmailAddress>,
     now: Timestamp,
 ) -> Result<Creation, RepoError> {
     if !request.proof().may_be_replayed(now) {
@@ -68,7 +69,7 @@ pub async fn create(
         Spend::AlreadySpent => return Ok(Creation::ProofSpent),
         Spend::Expired => return Ok(Creation::ProofExpired),
     }
-    let conversation = open(&mut tx, request, now).await?;
+    let conversation = open(&mut tx, request, ack_from, now).await?;
     let expires = now.checked_add(limits::IDEMPOTENCY_KEEP).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(
         "INSERT INTO contact_form_replies (key_sha256, request_sha256, conversation_id, expires_at)
@@ -113,24 +114,39 @@ async fn replay(
 }
 
 /// Contact provisoire **neuf**, sans jamais regarder si l'adresse est connue (F-WIDGET-4b) : ni rattachement, ni ligne
-/// `contact_emails`. Puis la demande, ses événements, le message et l'accusé de réception à envoyer.
-async fn open(tx: &mut PgConnection, request: &AdmittedRequest, now: Timestamp) -> Result<ConversationId, RepoError> {
-    let contact: String =
-        sqlx::query_scalar("INSERT INTO contacts (unverified_email) VALUES ($1::citext) RETURNING id::text")
-            .bind(request.email().as_str())
-            .fetch_one(&mut *tx)
+/// `contact_emails`. Puis la demande, ses événements, le message et l'accusé de réception à envoyer. La demande appartient à
+/// la boîte `ack_from`, si elle est activée ; sinon elle existe quand même, sans boîte ni accusé.
+async fn open(
+    tx: &mut PgConnection,
+    request: &AdmittedRequest,
+    ack_from: Option<&EmailAddress>,
+    now: Timestamp,
+) -> Result<ConversationId, RepoError> {
+    // Verrou partagé pris en premier : un changement de mode de la boîte en cours est vu (`send::lock_mailboxes`).
+    let mailbox: Option<String> =
+        sqlx::query_scalar("SELECT id::text FROM mailboxes WHERE address = $1::citext AND enabled FOR KEY SHARE")
+            .bind(ack_from.map(EmailAddress::as_str))
+            .fetch_optional(&mut *tx)
             .await?;
+    let (contact, address): (String, String) = sqlx::query_as(
+        "INSERT INTO contacts (unverified_email) VALUES ($1::citext) RETURNING id::text, unverified_email::text",
+    )
+    .bind(request.email().as_str())
+    .fetch_one(&mut *tx)
+    .await?;
     let id: String = sqlx::query_scalar("SELECT uuidv7()::text").fetch_one(&mut *tx).await?;
     let conversation = ConversationId::parse(&id).map_err(|_| RepoError::Corrupt)?;
     let opening = request.open(conversation, now)?;
     sqlx::query(
-        "INSERT INTO conversations (id, contact_id, channel, status, status_since, version)
-         VALUES ($1::uuid, $2::uuid, 'widget', 'open', 'epoch'::timestamptz + $3::bigint * interval '1 microsecond', $4)",
+        "INSERT INTO conversations (id, contact_id, channel, status, status_since, version, mailbox_id)
+         VALUES ($1::uuid, $2::uuid, 'widget', 'open', 'epoch'::timestamptz + $3::bigint * interval '1 microsecond', $4,
+                 $5::uuid)",
     )
     .bind(&id)
     .bind(&contact)
     .bind(now.as_unix_micros())
     .bind(i64::try_from(opening.version.get()).map_err(|_| RepoError::Corrupt)?)
+    .bind(&mailbox)
     .execute(&mut *tx)
     .await?;
     insert_events(tx, &id, opening.opened.events(), AuditActor::System, now).await?;
@@ -150,15 +166,12 @@ async fn open(tx: &mut PgConnection, request: &AdmittedRequest, now: Timestamp) 
     .bind(now.as_unix_micros())
     .fetch_one(&mut *tx)
     .await?;
-    // Rien du visiteur dans l'outbox : l'adresse se lira sur la fiche au moment de l'envoi (P3-T1c).
-    let ack = OutboxItem {
-        kind: OutboxKind::AckEmail,
-        idempotency_key: format!("ack_email:{message}"),
-        payload: json!({}),
-        message_id: Some(MessageId::parse(&message).map_err(|_| RepoError::Corrupt)?),
-        recipient: None,
-    };
-    insert_outbox(tx, &[ack]).await?;
+    // L'accusé part à l'adresse de la fiche provisoire, jamais à une ligne de `contact_emails`.
+    let to = form_ack_to(&EmailAddress::parse(&address).map_err(|_| RepoError::Corrupt)?);
+    if let (Some(mailbox), Some(to)) = (mailbox, to) {
+        let mailbox = MailboxId::parse(&mailbox).map_err(|_| RepoError::Corrupt)?;
+        ack::enqueue_form(tx, &to, &message, mailbox, now).await?;
+    }
     notify(tx, &id).await?;
     Ok(conversation)
 }

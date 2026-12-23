@@ -138,6 +138,9 @@ async fn status(pool: &PgPool, id: ConversationId) -> TestResult<String> {
 async fn ac_p1_t5_queue_never_reads_the_history() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     let waiting = stored(&pool, "inbox", 3).await?;
+    // La file reste sans statistiques, son pire cas. Sans cela, un autovacuum passé pendant le remplissage faisait choisir son
+    // index, dont le premier parcours compte les 20 000 entrées mortes laissées par ce test.
+    sqlx::query("ALTER TABLE inbound_queue SET (autovacuum_enabled = false)").execute(&pool).await?;
     let history = "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
         SELECT id, 'inbox', 2, n, 'stored', sha256(n::text::bytea), 100 FROM mailboxes, generate_series(1, 20000) n";
     sqlx::query(history).execute(&pool).await?;

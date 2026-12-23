@@ -162,6 +162,7 @@ async fn ac_p1_t16_ack_claimed_with_all_it_needs() -> R<()> {
         language: Some("ar".into()),
         in_reply_to: Some("<m1@example.net>".into()),
         references: vec!["<r@example.net>".into()],
+        form: false,
         mailbox: store::send::MailboxSmtp {
             address: "support@example.org".into(),
             reply_domain: "reply.example.org".into(),
@@ -533,7 +534,7 @@ async fn ac_p1_t16_ack_handover_is_traced() -> R<()> {
     let app = seed(&pool).await?;
     let message = queued(&pool, &app).await?;
     let claimed = ack::claim(&app, &cap(), at(T0)?).await?.ok_or("réservé")?;
-    ack::handed(&app, &cap(), &claimed, &RawSha256::from_bytes([7; 32]), 321, at(T0)?).await?;
+    ack::handed(&app, &cap(), &claimed, None, &RawSha256::from_bytes([7; 32]), 321, at(T0)?).await?;
     let trace: (String, String, i64, i32) =
         sqlx::query_as("SELECT message_id::text, recipient, size_bytes, attempt FROM outbound_emails")
             .fetch_one(&pool)
