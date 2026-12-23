@@ -447,6 +447,7 @@ responses-error-busy = someone is changing this response right now; try again in
 profile-menu = Profile and language
 profile-language = Interface language
 profile-logout = Sign out
+signed-out-title = You are signed out
 
 # Insertion d'une réponse depuis la palette (P1-T12d3)
 insert-failed = The responses could not be loaded. Reload the page.

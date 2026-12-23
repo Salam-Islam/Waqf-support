@@ -102,11 +102,11 @@
   // l'envoi est accepté ; le texte envoyé est alors rattaché à son bouton « Annuler l'envoi » (par l'identifiant du
   // message) tant que ce bouton est sur la page, pour qu'une annulation remette ce texte-là dans le champ. Les clés d'un
   // autre agent sont effacées au chargement de tout écran qui porte la liste. Si le stockage est refusé, rien n'est gardé (comportement d'avant).
-  const owner = () => field()?.form?.dataset.owner ?? "";
+  const signedIn = () => document.querySelector(".rail")?.dataset.agent ?? "";
+  const owner = () => field()?.form?.dataset.owner ?? signedIn();
   const keyOf = (kind, extra = "") => `waqf.${kind}:${owner()}:${location.pathname}${extra}`;
-  // Après « Se déconnecter », plus rien ne s'écrit : « here », la page part ; « elsewhere », fait dans un autre onglet,
-  // jusqu'à la prochaine frappe.
-  let closed = "";
+  // Vrai après « Se déconnecter », ici ou dans un autre onglet : plus rien ne s'écrit.
+  let closed = false;
   const store = {
     get: (key) => {
       try {
@@ -133,24 +133,41 @@
       }
     },
   };
-  // Poste partagé (audit du 22 déc. 2026) : aucun texte ne reste dans l'onglet après une déconnexion. Une session qui
-  // expire les garde, pour la reconnexion du même agent.
+  // Poste partagé (audit du 22 déc. 2026) : « Se déconnecter » efface les textes de cet onglet ; une session qui expire
+  // les garde, pour la reconnexion du même agent. Les autres onglets cachent alors toute la page, sans rien en laisser
+  // de lisible, et gardent leurs textes pour lui seul : la page d'un autre compte, où qu'elle s'ouvre, les efface.
   const tabs = typeof BroadcastChannel === "function" ? new BroadcastChannel("waqf") : null;
-  const forget = () => {
-    for (const key of store.keys()) store.set(key, "");
+  const forget = (agent) => {
+    for (const key of store.keys()) if (!agent || !key.includes(`:${agent}:`)) window.sessionStorage.removeItem(key);
   };
+  const cover = () => {
+    const out = document.getElementById("signed-out");
+    // Connexion et invitation : pages publiques, rien à cacher.
+    if (!(out instanceof HTMLTemplateElement) || /^\/(login|invitation)(\/|$)/.test(location.pathname)) return;
+    store.set(keyOf("note"), document.getElementById("note-body")?.value ?? "");
+    closed = true;
+    stop?.abort("cancelled");
+    // Les raccourcis de la page n'ont plus rien à montrer.
+    window.addEventListener("keydown", (event) => event.stopImmediatePropagation(), true);
+    document.title = out.dataset.title ?? "";
+    document.body.replaceChildren(out.content.cloneNode(true));
+    const link = document.querySelector("main a");
+    // La même page : sans session, le serveur mène à la connexion, qui y ramène.
+    link?.setAttribute("href", `${location.pathname}${location.search}`);
+    link?.focus();
+  };
+  tabs?.addEventListener("message", (event) => {
+    const agent = event.data?.agent;
+    if (event.data === "logout" || (agent && signedIn() && signedIn() !== agent)) cover();
+    if (agent) forget(agent);
+  });
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest('form[hx-post="/logout"]') : null;
     if (!form || !ctx.response || ctx.response.status >= 300) return;
     forget();
-    closed = "here";
+    closed = true;
     tabs?.postMessage("logout");
-  });
-  tabs?.addEventListener("message", (event) => {
-    if (event.data !== "logout") return;
-    forget();
-    closed ||= "elsewhere";
   });
   // Ce que l'onglet sait du brouillon du serveur (audit du 22 déc. 2026) : `at`, l'instant du dernier enregistrement
   // connu ; `version`, celle de la demande quand le texte a été écrit ; `sent`, le dernier texte parti, et `saved` s'il a
@@ -215,7 +232,6 @@
   });
   document.addEventListener("input", (event) => {
     if (event.target !== field()) return;
-    if (closed === "elsewhere") closed = "";
     store.set(keyOf("draft"), event.target.value);
     setBase({ version: formVersion() });
   });
@@ -634,7 +650,7 @@
   });
   // Page quittée avec un fichier en route : le navigateur demande confirmation, rien n'est perdu en silence.
   window.addEventListener("beforeunload", (event) => {
-    if (attaching) event.preventDefault();
+    if (attaching && !closed) event.preventDefault();
   });
   document.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || !event.target.closest("#reply-attach")) return;
@@ -660,8 +676,12 @@
     const actions = document.querySelector("#reply-actions ul");
     if (actions) new MutationObserver(() => keepActions(actions)).observe(actions, { childList: true });
     // Textes d'un autre compte : effacés dès la première page qui dit qui est là, la liste comprise.
-    const agent = document.querySelector(".rail")?.dataset.agent;
-    for (const key of store.keys()) if (agent && !key.includes(`:${agent}:`)) store.set(key, "");
+    const agent = signedIn();
+    if (agent) forget(agent);
+    if (agent) tabs?.postMessage({ agent });
+    const note = document.getElementById("note-body");
+    if (note && !note.value) note.value = store.get(keyOf("note")) ?? "";
+    store.set(keyOf("note"), "");
     restoreDraft();
     syncPresence();
     for (const tools of document.querySelectorAll(".reply-tools, .reply-preview, .reply-attach, #reply-responses")) tools.hidden = false;

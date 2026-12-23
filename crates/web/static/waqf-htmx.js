@@ -258,10 +258,15 @@
   // annulation acceptée a retiré l'élément, et rien n'annonce plus que la réponse est partie.
   const timed = new WeakSet();
   const asking = new WeakSet();
+  // Annulation demandée sans réponse lisible : nul ne sait si la réponse est partie, la page ne l'annonce pas.
+  const unanswered = new WeakSet();
   const ASKING_MS = 250;
   document.addEventListener("htmx:before:request", (event) => {
     const form = event.detail?.ctx?.sourceElement;
-    if (form instanceof Element && form.matches("[data-hide-after-ms]")) asking.add(form);
+    if (form instanceof Element && form.matches("[data-hide-after-ms]")) for (const set of [asking, unanswered]) set.add(form);
+  });
+  document.addEventListener("htmx:after:request", (event) => {
+    if ((event.detail?.ctx?.response?.status ?? 500) < 500) unanswered.delete(event.detail.ctx.sourceElement);
   });
   document.addEventListener("htmx:finally:request", (event) => asking.delete(event.detail?.ctx?.sourceElement));
   const timeOut = () => {
@@ -279,7 +284,7 @@
           const refusal = element.querySelector('[role="status"]')?.textContent.trim();
           const status = document.getElementById("reply-status");
           const announce = refusal && status?.checkVisibility() ? status : document.getElementById("cancel-expired");
-          const text = refusal || element.dataset.expiredText;
+          const text = refusal || (unanswered.has(element) ? "" : element.dataset.expiredText);
           if (announce && text) announce.textContent = text;
           const held = element.contains(document.activeElement);
           element.remove();
@@ -324,16 +329,18 @@
   };
   document.addEventListener("DOMContentLoaded", forgetDone);
   const LIVE_BACKOFF_MAX = 6;
-  // Refus de suite (environ 30 s) après lesquels la page dit qu'elle n'est plus à jour, une fois par panne.
-  const LIVE_TOLD_AFTER = 5;
+  // Durée sans flux ouvert (refus du serveur ou réseau coupé) après laquelle la page dit qu'elle n'est plus à jour : une
+  // fois par panne, et jamais à la place d'un autre message (nouvel essai toutes les `LIVE_TOLD_AGAIN_MS`).
+  const LIVE_TOLD_MS = 30000;
+  const LIVE_TOLD_AGAIN_MS = 1000;
   const LIVE_BOTTOM_PX = 80;
   let liveTimer = 0;
   let liveLate = false;
   let liveRequest = false;
   let mainSwaps = 0;
   let draftBase = null;
-  // Vrai entre une réponse envoyée, annulée ou renvoyée et la relecture qui suit : le texte du champ repart d'elle.
-  let renewed = false;
+  // Versions autour du dernier geste accepté, dites par le serveur (`X-Waqf-Version`) : trouvée, puis laissée.
+  let around = [];
   const LIVE_KEPT_ZONES = ["reply-status", "triage-status", "note-status", "delivery-news", "cancel-expired"];
   const replyField = () => document.querySelector("form.reply textarea");
   const replyVersion = (root) => root?.querySelector('form.reply input[name="version"]');
@@ -353,6 +360,7 @@
   };
   const liveRead = () => {
     liveTimer = 0;
+    if (!document.getElementById("volet")) return; // page cachée après une déconnexion
     if (document.visibilityState !== "visible") {
       liveLate = true;
       return;
@@ -367,14 +375,13 @@
   const liveSoon = () => {
     if (!liveTimer) liveTimer = window.setTimeout(liveRead, LIVE_DELAY_MS + Math.random() * LIVE_SPREAD_MS);
   };
-  // Réponse envoyée, annulée ou renvoyée (acceptée), ou champ vidé : le brouillon n'a plus de version à garder.
+  // Réponse envoyée (acceptée), ou champ vidé : le brouillon n'a plus de version à garder.
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest("form") : null;
-    const reply = form?.matches('form.reply, form[id^="cancel-"]') || ctx?.request?.action?.endsWith("/resend");
-    if (!reply || (ctx.response?.status ?? 500) >= 300) return;
-    draftBase = null;
-    renewed = true;
+    if (!form || (ctx.response?.status ?? 500) >= 300) return;
+    around = (ctx.response.headers?.get("X-Waqf-Version") ?? "").split(" ");
+    if (form.matches("form.reply")) draftBase = null;
   });
   document.addEventListener("input", (event) => {
     if (event.target === replyField() && !replyField()?.value.trim()) draftBase = null;
@@ -385,14 +392,19 @@
     if (here && (event?.type !== "conv" || event.data === here.dataset.conversation)) liveRequest = true;
     liveSoon();
   };
-  // Relecture après un geste de l'agent : ce geste fait avancer la version d'un pas au plus. Au-delà, un collègue a changé
-  // la demande entre-temps : le brouillon garde sa version, son envoi sera refusé comme périmé (audit, E17).
+  // Relecture après un geste de l'agent : le brouillon ne prend la version relue que si le geste a trouvé la sienne et
+  // laissé celle-là. Sinon, un collègue a changé la demande entre-temps : le brouillon garde sa version, son envoi sera
+  // refusé comme périmé (audit du 22 déc. 2026, E17).
   document.addEventListener("htmx:before:swap", (event) => {
     const ctx = event.detail?.ctx;
-    if (!ctx || ctx.live || ctx.target?.id !== "main" || renewed || draftBase !== null) return;
+    if (!ctx || ctx.live || ctx.target?.id !== "main") return;
+    const [before, after] = around;
+    around = [];
     const next = replyVersion(event.detail.tasks?.find((task) => task.type === "main")?.fragment);
     const kept = replyVersion(document);
-    if (replyField()?.value.trim() && kept && next && Number(next.value) > Number(kept.value) + 1) draftBase = kept.value;
+    if (!replyField()?.value.trim() || !kept || !next) return;
+    const own = kept.value === before && next.value === after;
+    draftBase = own || next.value === kept.value ? null : kept.value;
   });
   document.addEventListener("htmx:before:swap", (event) => {
     const ctx = event.detail?.ctx;
@@ -431,6 +443,7 @@
         for (const root of [document, fresh]) root?.querySelector(`#${id}`)?.setAttribute("hx-morph-skip", "");
       }
     }
+    ctx.live.aside = document.querySelector("form.reply")?.hidden;
     const thread = document.getElementById("fil");
     ctx.live.count = document.querySelectorAll("#main article.message-inbound").length;
     ctx.live.bottom = !!thread && thread.scrollHeight - thread.scrollTop - thread.clientHeight < LIVE_BOTTOM_PX;
@@ -441,7 +454,6 @@
     forgetDone();
     if (!ctx.live) {
       mainSwaps += 1;
-      renewed = false;
       // Brouillon écrit sur une version plus ancienne : la fusion d'un autre geste ne la remplace pas.
       const version = replyVersion(document);
       if (draftBase !== null && version && replyField()?.value.trim()) version.setAttribute("value", draftBase);
@@ -454,8 +466,12 @@
     // l'état.
     const focused = document.activeElement;
     if (ctx.live.focus && (!focused?.closest("#main") || focused.closest("form.reply[hidden]"))) document.querySelector(HEAD_ACTIONS)?.focus();
-    if (document.querySelectorAll("#main article.message-inbound").length <= ctx.live.count) return;
     const news = document.getElementById("live-news");
+    // Classée en spam par un collègue : le champ mis de côté est dit aussi au lecteur d'écran.
+    if (news && ctx.live.aside === false && document.querySelector("form.reply")?.hidden) {
+      news.textContent = document.getElementById("reply-closed")?.textContent ?? "";
+    }
+    if (document.querySelectorAll("#main article.message-inbound").length <= ctx.live.count) return;
     if (news?.dataset.new) news.textContent = news.dataset.new;
     const thread = document.getElementById("fil");
     if (thread && ctx.live.bottom) thread.scrollTop = thread.scrollHeight;
@@ -481,23 +497,31 @@
     let retries = 0;
     let waiting = 0;
     const said = document.querySelector("#request-error p");
+    let lost = 0;
+    const say = () => {
+      if (said?.textContent) lost = window.setTimeout(say, LIVE_TOLD_AGAIN_MS);
+      else tell("live");
+    };
     const listen = () => {
       waiting = 0;
+      lost ||= window.setTimeout(say, LIVE_TOLD_MS);
       const source = new EventSource("/events");
       source.addEventListener("open", () => {
         if (opened) liveChanged(null);
         opened = true;
         retries = 0;
+        window.clearTimeout(lost);
+        lost = 0;
         if (said && said.textContent === said.dataset.live) tell("none");
       });
       source.addEventListener("conv", liveChanged);
       source.addEventListener("resync", () => liveChanged(null));
       source.addEventListener("error", () => {
+        lost ||= window.setTimeout(say, LIVE_TOLD_MS);
         // Coupure simple : le navigateur rouvre seul. Refus (statut autre que 200) : le flux est fermé, on le rouvre.
         if (source.readyState !== EventSource.CLOSED) return;
-        retries += 1;
-        if (retries === LIVE_TOLD_AFTER && said?.textContent === "") tell("live");
-        waiting = window.setTimeout(listen, 1000 * 2 ** Math.min(retries, LIVE_BACKOFF_MAX));
+        retries = Math.min(retries + 1, LIVE_BACKOFF_MAX);
+        waiting = window.setTimeout(listen, 1000 * 2 ** retries);
       });
     };
     listen();

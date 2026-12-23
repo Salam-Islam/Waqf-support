@@ -12,7 +12,7 @@ use domain::{ConversationNumber, MessageId, limits};
 use store::conversation::RepoError;
 use store::reply::{cancel_queued, find, resend_unknown};
 
-use crate::inbox::conversation_refresh;
+use crate::inbox::{around, conversation_refresh};
 use crate::session::Signed;
 use crate::{AppState, no_store};
 
@@ -81,8 +81,8 @@ async fn run(
     };
     match resent.await {
         // Page relue sans rechargement (P1-T20) : le brouillon en cours reste dans son champ.
-        Ok(()) => match conversation_refresh(&headers, &number.to_text(prefix)) {
-            Some(to) => no_store([("HX-Location", to)].into_response()),
+        Ok(version) => match conversation_refresh(&headers, &number.to_text(prefix)) {
+            Some(to) => no_store(([("HX-Location", to)], [around(version, version)]).into_response()),
             None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         },
         Err(RepoError::NotFound) => StatusCode::NOT_FOUND.into_response(),

@@ -20,5 +20,7 @@
 <p data-session='{{ tr.msg("error-session") }}' data-stale='{{ tr.msg("error-stale") }}' data-denied='{{ tr.msg("error-denied") }}' data-missing='{{ tr.msg("error-missing") }}' data-too-large='{{ tr.msg("error-too-large") }}' data-refused='{{ tr.msg("error-refused") }}' data-failed='{{ tr.msg("error-failed") }}' data-network='{{ tr.msg("error-network") }}' data-read='{{ tr.msg("error-read") }}' data-live='{{ tr.msg("error-live") }}'></p>
 <button type="button" class="button-link">{{ tr.msg("shortcuts-close") }}</button>
 </div>
+{#- Déconnexion faite dans un autre onglet : `waqf-compose.js` met ceci à la place de la page entière. #}
+<template id="signed-out" data-title="{{ tr.msg("app-name") }}"><main><h1>{{ tr.msg("signed-out-title") }}</h1><p><a>{{ tr.msg("login-button") }}</a></p></main></template>
 </body>
 </html>

@@ -849,6 +849,77 @@ async fn ac_p1_t15_confirmation_covers_only_what_was_shown() -> R<()> {
     Ok(())
 }
 
+/// P1-T15c (relecture d'E12) : la confirmation suit les personnes, pas les noms affichés. Un homonyme qui se met à écrire,
+/// ou l'autre demande passée à un homonyme, fait reposer la question.
+#[tokio::test]
+async fn ac_p1_t15_confirmation_follows_people_not_names() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    for email in ["k1@example.org", "k2@example.org"] {
+        signed_in(&app, &pool, email, "agent").await?; // tous deux « Aïcha »
+    }
+    let (one, two) = (agent_id(&pool, "k1@example.org").await?, agent_id(&pool, "k2@example.org").await?);
+    let n = conversation(&pool).await?;
+    let other = other_request(&pool, n).await?;
+    let assign = "UPDATE conversations SET assignee_id = $1::uuid WHERE number = $2";
+    sqlx::query(assign).bind(&one).bind(other).execute(&pool).await?;
+    let id: String =
+        sqlx::query_scalar("SELECT id::text FROM conversations WHERE number = $1").bind(n).fetch_one(&pool).await?;
+    let id = domain::ConversationId::parse(&id)?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    store::presence::beat(&pool, id, domain::AgentId::parse(&one)?, PresenceKind::Composing, now).await?;
+    let version = form_version(&app, n, &me).await?;
+    let ask = async |confirm: &str| post(&app, n, &me, format!("{}{confirm}", form(&version, "Salam")), true).await;
+    let first = shown(&ask("").await?.2)?;
+    store::presence::beat(&pool, id, domain::AgentId::parse(&two)?, PresenceKind::Composing, now).await?;
+    let (status, _, body) = ask(&format!("&{first}")).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "un homonyme écrit aussi : {body}");
+    let second = shown(&body)?;
+    sqlx::query(assign).bind(&two).bind(other).execute(&pool).await?;
+    let (status, _, body) = ask(&format!("&{second}")).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "l'autre demande est passée à un homonyme : {body}");
+    assert_eq!(queued(&pool).await?, (0, 0));
+    assert_eq!(ask(&format!("&{}", shown(&body)?)).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+/// AC-COLLAB-1 (relecture d'E17) : chaque geste accepté dit la version trouvée et celle qu'il laisse
+/// (`X-Waqf-Version`). Réponse et note avancent d'un pas ; annuler et renvoyer ne changent pas la version.
+#[tokio::test]
+async fn ac_p1_t11_gestures_say_the_versions_around_them() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let around = async |route: &str, body: String| -> R<(StatusCode, String)> {
+        let req = Request::post(format!("/c/WS-{n}/{route}"))
+            .header(header::COOKIE, &me.cookies)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+            .header("HX-CSRF", &me.token)
+            .body(Body::from(body))?;
+        let res = app.clone().oneshot(req).await?;
+        let said = res.headers().get("x-waqf-version").map(|v| v.to_str().map(str::to_owned)).transpose()?;
+        Ok((res.status(), said.unwrap_or_default()))
+    };
+    let ok = |said: &str| (StatusCode::OK, said.to_owned());
+    assert_eq!(around("reply", form("0", "Salam")).await?, ok("0 1"));
+    let message: String =
+        sqlx::query_scalar("SELECT id::text FROM messages WHERE kind = 'public_reply'").fetch_one(&pool).await?;
+    // Un collègue change la demande : chaque geste suivant dit la version trouvée, pas celle de la page.
+    sqlx::query("UPDATE conversations SET version = version + 1").execute(&pool).await?;
+    assert_eq!(around("cancel", format!("message={message}")).await?, ok("2 2"));
+    assert_eq!(around("note", "body=Vu".to_owned()).await?, ok("2 3"));
+    assert_eq!(around("priority", "version=3&value=high".to_owned()).await?, ok("3 4"));
+    assert_eq!(around("status", "version=4&value=spam".to_owned()).await?, ok("4 5"));
+    assert_eq!(around("priority", "version=4&value=low".to_owned()).await?, (StatusCode::CONFLICT, String::new()));
+    sqlx::query("UPDATE outbox SET cancelled_at = NULL").execute(&pool).await?;
+    mark_unknown(&pool).await?;
+    assert_eq!(around("resend", format!("message={message}")).await?, ok("5 5"));
+    Ok(())
+}
+
 /// P1-T9a (audit du 22 déc. 2026, W10) : l'envoi est refusé sur une demande en spam ou fermée ; la page n'offre donc ni
 /// le champ, ni sa touche, ni sa commande, et dit pourquoi. La note reste possible.
 #[tokio::test]

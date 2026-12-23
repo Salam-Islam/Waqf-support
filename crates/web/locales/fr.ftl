@@ -447,6 +447,7 @@ responses-error-busy = quelqu'un modifie cette réponse en ce moment ; réessaye
 profile-menu = Profil et langue
 profile-language = Langue de l'interface
 profile-logout = Se déconnecter
+signed-out-title = Vous êtes déconnecté
 
 # Insertion d'une réponse depuis la palette (P1-T12d3)
 insert-failed = Les réponses n'ont pas pu être lues. Rechargez la page.

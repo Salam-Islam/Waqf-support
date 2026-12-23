@@ -447,6 +447,7 @@ responses-error-busy = شخص آخر يعدّل هذا الرد الآن؛ أع�
 profile-menu = الملف الشخصي واللغة
 profile-language = لغة الواجهة
 profile-logout = تسجيل الخروج
+signed-out-title = تم تسجيل خروجك
 
 # Insertion d'une réponse depuis la palette (P1-T12d3)
 insert-failed = تعذّرت قراءة الردود. أعد تحميل الصفحة.
