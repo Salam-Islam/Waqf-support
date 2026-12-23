@@ -1,14 +1,15 @@
 //! Travailleur des accusés de réception (P1-T16a, EMAIL §4.2) : réserve un accusé (`store::ack::claim`), le compose dans la
-//! langue de la demande (`mail::ack`), l'envoie par la boîte de la demande, puis note l'issue. Lancé seulement si les
-//! accusés sont allumés (`auto_ack`). Une issue, quelle qu'elle soit, ne change rien à la demande. Ni l'adresse ni le
+//! langue de la demande (`mail::ack`), avec un lien de suivi si elle vient du formulaire (P3-T1c), l'envoie par
+//! la boîte de la demande, puis note l'issue. Lancé seulement si les accusés sont allumés (`auto_ack`). Une issue, quelle qu'elle soit, ne change rien à la demande. Ni l'adresse ni le
 //! contenu ne sont journalisés.
 
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use domain::limits;
-use domain::ports::{Clock, OutboundMail, OutgoingMail, SendFailure};
+use domain::ports::{Clock, OutboundMail, OutgoingMail, SecretRngError, SendFailure};
 use domain::reply_token::ReplySigner;
 use domain::timestamp::Timestamp;
+use domain::tracking::TrackingToken;
 use domain::{ConversationId, ConversationNumber, ConversationPrefix, EmailAddress, Locale};
 use mail::ack::{OutgoingAck, compose};
 use mail::compose::{DEFAULT_LOCALE, ReplyAddress};
@@ -36,6 +37,14 @@ impl FloodAlert {
     }
 }
 
+/// De quoi faire le lien de suivi d'une demande du formulaire : l'origine publique, sans `/` final, et un jeton neuf tiré
+/// d'un `SecretRng` à chaque essai (la base n'en garde que l'empreinte : le relire est impossible).
+#[derive(Clone, Copy)]
+pub struct TrackingLinks<'a> {
+    pub origin: &'a str,
+    pub tokens: &'a (dyn Fn() -> Result<TrackingToken, SecretRngError> + Sync),
+}
+
 /// Un passage : arrête ce qui ne partira plus (bail échu, trop vieux), puis un accusé à la fois, au plus
 /// `OUTBOX_BATCH_MAX`. Un échec temporaire arrête le passage : le serveur est sans doute gêné, et un accusé n'a rien
 /// d'urgent. `stop`, lu avant chaque accusé : l'arrêt demandé n'en commence pas d'autre.
@@ -43,6 +52,7 @@ pub async fn run_batch<S, F, C>(
     pool: &PgPool,
     signer: &dyn ReplySigner,
     prefix: &ConversationPrefix,
+    links: &TrackingLinks<'_>,
     open: F,
     clock: &C,
     stop: impl Fn() -> bool,
@@ -57,7 +67,9 @@ where
         tracing::warn!(ended, "accusés de réception qui ne partiront pas");
     }
     for _ in 0..limits::OUTBOX_BATCH_MAX {
-        if stop() || matches!(run_once(pool, signer, prefix, &open, clock).await?, Outcome::Idle | Outcome::Retry) {
+        if stop()
+            || matches!(run_once(pool, signer, prefix, links, &open, clock).await?, Outcome::Idle | Outcome::Retry)
+        {
             break;
         }
     }
@@ -70,6 +82,7 @@ pub async fn run_once<S, F>(
     pool: &PgPool,
     signer: &dyn ReplySigner,
     prefix: &ConversationPrefix,
+    links: &TrackingLinks<'_>,
     open: F,
     clock: &impl Clock,
 ) -> Result<Outcome, RepoError>
@@ -79,13 +92,22 @@ where
 {
     let (cap, now) = (send_capability(), clock.now());
     let Some(mut claimed) = ack::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
-    let Some(mail) = prepare(&claimed, signer, prefix, now) else {
+    // Le jeton ne vit que le temps de cet essai, dans cet email ; sans aléa, l'accusé est abandonné comme s'il ne se
+    // composait pas.
+    let token = if claimed.form { (links.tokens)().ok() } else { None };
+    let link = token.map(|token| token.link(links.origin));
+    let composed =
+        if claimed.form && link.is_none() { None } else { prepare(&claimed, link.as_deref(), signer, prefix, now) };
+    let Some(mail) = composed else {
         tracing::warn!("accusé de réception abandonné : composition impossible");
         ack::finish(pool, &cap, &claimed, Some(("compose_failed", None)), now).await?;
         return Ok(Outcome::Failed);
     };
     // Jamais d'envoi sans trace. Si elle échoue, rien n'est parti : reprise plus tard, comme après une panne de réseau.
-    let traced = ack::handed(pool, &cap, &claimed, &store::blobs::sha256(&mail.raw), mail.raw.len(), now).await;
+    let traced = {
+        let sha = store::blobs::sha256(&mail.raw);
+        ack::handed(pool, &cap, &claimed, token.as_ref(), &sha, mail.raw.len(), now).await
+    };
     let opened = traced
         .map_err(|error| {
             tracing::error!(%error, "trace de remise non écrite : accusé non envoyé, nouvel essai plus tard");
@@ -123,6 +145,7 @@ where
 /// d'une réponse.
 fn prepare(
     ack: &ClaimedAck,
+    tracking_link: Option<&str>,
     signer: &dyn ReplySigner,
     prefix: &ConversationPrefix,
     now: Timestamp,
@@ -139,6 +162,7 @@ fn prepare(
         outbox_id: &ack.claimed.outbox_id,
         in_reply_to: ack.in_reply_to.as_deref(),
         references: &ack.references,
+        tracking_link,
         locale: &Locale::parse(ack.language.as_deref().unwrap_or(DEFAULT_LOCALE)).ok()?,
         now,
     };

@@ -1,8 +1,9 @@
 //! Adaptateur de production du port `SecretRng` : l'aléa du système d'exploitation (`getrandom`), jamais une graine.
 
 use domain::canary::ProbeToken;
-use domain::limits::CANARY_TOKEN_BYTES;
+use domain::limits::{CANARY_TOKEN_BYTES, TRACKING_TOKEN_BYTES};
 use domain::ports::{SecretRng, SecretRngError};
+use domain::tracking::TrackingToken;
 
 pub(crate) struct OsSecretRng;
 
@@ -18,4 +19,12 @@ pub fn probe_token() -> Result<ProbeToken, SecretRngError> {
     let mut bytes = [0; CANARY_TOKEN_BYTES];
     OsSecretRng.fill_secret(&mut bytes)?;
     Ok(ProbeToken::from_bytes(bytes))
+}
+
+/// Jeton de suivi neuf (P3-T1c), pour la tâche des accusés seulement : aucune route ne l'appelle, aucune réponse HTTP ne
+/// le porte.
+pub fn tracking_token() -> Result<TrackingToken, SecretRngError> {
+    let mut bytes = [0; TRACKING_TOKEN_BYTES];
+    OsSecretRng.fill_secret(&mut bytes)?;
+    Ok(TrackingToken::from_bytes(bytes))
 }

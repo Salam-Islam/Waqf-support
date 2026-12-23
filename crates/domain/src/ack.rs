@@ -8,7 +8,7 @@ use crate::parsed::ParsedEmail;
 use crate::threading::{SenderCheck, ThreadDecision};
 use crate::{EmailAddress, Timestamp, limits};
 
-/// L'adresse à laquelle un accusé peut partir. Seule `ack_to` la crée : aucune ligne d'accusé ne s'écrit sans ces règles.
+/// L'adresse à laquelle un accusé peut partir. Seules `ack_to` et `form_ack_to` la créent : aucune ligne d'accusé ne s'écrit sans ces règles.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AckTo(EmailAddress);
 
@@ -91,4 +91,10 @@ pub fn ack_to(email: &ParsedEmail, category: Category, thread: &ThreadDecision, 
         && recent(email, now);
     let address = email.from.address.as_ref().filter(|address| allowed && !unattended(address.as_str()))?;
     Some(AckTo(address.clone()))
+}
+
+/// L'adresse tapée dans le formulaire de contact (P3-T1c), sauf si personne ne la lit. Rien ne prouve qu'elle est au
+/// visiteur : l'accusé ne contient rien de lui, et `limits::WIDGET_ACK_*` bornent les envois.
+pub fn form_ack_to(address: &EmailAddress) -> Option<AckTo> {
+    (!unattended(address.as_str())).then(|| AckTo(address.clone()))
 }

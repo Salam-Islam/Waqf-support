@@ -50,10 +50,13 @@ impl Capture {
         (capture, guard)
     }
 
-    /// Toutes les lignes écrites depuis le dernier appel ; celles de message `message` sont rendues, les autres oubliées.
+    /// Toutes les lignes écrites depuis le dernier appel, tous niveaux et toutes bibliothèques.
+    pub fn all(&self) -> Vec<Line> {
+        self.0.lock().map(|mut lines| std::mem::take(&mut *lines)).unwrap_or_default()
+    }
+
+    /// Lignes écrites depuis le dernier appel ; celles de message `message` sont rendues, les autres oubliées.
     pub fn messages(&self, message: &str) -> Vec<Line> {
-        let Ok(mut lines) = self.0.lock() else { return Vec::new() };
-        let taken = std::mem::take(&mut *lines);
-        taken.into_iter().filter(|line| line.get("message").is_some_and(|m| m == message)).collect()
+        self.all().into_iter().filter(|line| line.get("message").is_some_and(|m| m == message)).collect()
     }
 }

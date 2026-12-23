@@ -1,5 +1,5 @@
-//! File des accusés de réception (P1-T16a, F-WIDGET-4, EMAIL §4.2). `enqueue` écrit la ligne `ack_email` de l'outbox dans la
-//! transaction qui ouvre la demande ; elle vise l'email reçu, dont elle prend la demande, la boîte et les identifiants. Le
+//! File des accusés de réception (P1-T16a, F-WIDGET-4, EMAIL §4.2). `enqueue` (`enqueue_form` pour le formulaire) écrit la
+//! ligne `ack_email` de l'outbox dans la transaction qui ouvre la demande ; elle vise l'email reçu, dont elle prend la demande, la boîte et les identifiants. Le
 //! travailleur la réserve à bail (`claim`), trace la remise (`handed`), envoie, puis inscrit l'issue (`finish`). Rien ici
 //! ne touche à la demande : ni statut, ni événement, ni message ; un accusé en échec ne change donc rien pour elle.
 
@@ -9,7 +9,9 @@ use domain::ack::AckTo;
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
 use domain::authz::CanRecordSend;
 use domain::ports::RawSha256;
+use domain::tracking::TrackingToken;
 use domain::{MailboxId, MessageId, Timestamp, limits};
+use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
 use crate::conversation::RepoError;
@@ -29,7 +31,7 @@ pub enum Acked {
     Not,
     /// En file, ou retenu si la boîte est en marche parallèle.
     Written,
-    /// Borne `ACK_MAX_PER_HOUR` atteinte : rien n'est écrit, à signaler.
+    /// Borne atteinte (`ACK_MAX_PER_HOUR`, ou `WIDGET_ACK_*` pour le formulaire) : rien n'est écrit, à signaler.
     Capped,
 }
 
@@ -47,6 +49,8 @@ pub struct ClaimedAck {
     /// `Message-ID` de l'email reçu, avec `<>`.
     pub in_reply_to: Option<String>,
     pub references: Vec<String>,
+    /// Demande venue du formulaire de contact : l'accusé porte un lien de suivi (P3-T1c).
+    pub form: bool,
     #[sqlx(flatten)]
     pub mailbox: MailboxSmtp,
 }
@@ -65,15 +69,57 @@ pub async fn enqueue(
     now: Timestamp,
 ) -> Result<Acked, RepoError> {
     let (AutoAcks::On, Some(to)) = (acks, to) else { return Ok(Acked::Not) };
+    write(tx, Source::Email, to, message, mailbox, now).await
+}
+
+/// Comme `enqueue`, pour la demande du formulaire qui vient de s'ouvrir par le message `message` (P3-T1c). Ses bornes
+/// (`WIDGET_ACK_*`, en tout et vers un même domaine) sont comptées à part de celle des emails. « Un par adresse et par
+/// 24 h », emails compris, ignore ici l'étiquette `+…` : on peut taper mille variantes de l'adresse d'un autre.
+pub(crate) async fn enqueue_form(
+    tx: &mut PgConnection,
+    to: &AckTo,
+    message: &str,
+    mailbox: MailboxId,
+    now: Timestamp,
+) -> Result<Acked, RepoError> {
+    write(tx, Source::Form, to, message, mailbox, now).await
+}
+
+/// D'où vient la demande : canal `widget` ou non.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Email,
+    Form,
+}
+
+async fn write(
+    tx: &mut PgConnection,
+    source: Source,
+    to: &AckTo,
+    message: &str,
+    mailbox: MailboxId,
+    now: Timestamp,
+) -> Result<Acked, RepoError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('ack_email', 0))").execute(&mut *tx).await?;
-    let recent: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM outbox WHERE kind = 'ack_email'
-           AND created_at > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - interval '1 hour'",
+    let (recent, same_domain): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE lower(split_part(o.recipient, '@', 2)) = lower(split_part($3, '@', 2)))
+         FROM outbox o LEFT JOIN messages m ON m.id = o.message_id LEFT JOIN conversations c ON c.id = m.conversation_id
+         WHERE o.kind = 'ack_email' AND ((c.channel = 'widget') IS TRUE) = $2
+           AND o.created_at > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - interval '1 hour'",
     )
     .bind(now.as_unix_micros())
+    .bind(source == Source::Form)
+    .bind(to.as_str())
     .fetch_one(&mut *tx)
     .await?;
-    if recent >= i64::from(limits::ACK_MAX_PER_HOUR) {
+    let capped = match source {
+        Source::Email => recent >= i64::from(limits::ACK_MAX_PER_HOUR),
+        Source::Form => {
+            recent >= i64::from(limits::WIDGET_ACK_MAX_PER_HOUR)
+                || same_domain >= i64::from(limits::WIDGET_ACK_DOMAIN_MAX_PER_HOUR)
+        }
+    };
+    if capped {
         return Ok(Acked::Capped);
     }
     let written = sqlx::query(
@@ -85,13 +131,17 @@ pub async fn enqueue(
          WHERE b.id = $4::uuid
            AND NOT EXISTS (SELECT 1 FROM mailboxes o WHERE ARRAY[$2, $3]::citext[]
                              && ARRAY[o.address, (split_part(o.address::text, '@', 1) || '@' || o.reply_domain)::citext])
-           AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.email = ANY(ARRAY[$2, $3]::citext[]))",
+           AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.email = ANY(ARRAY[$2, $3]::citext[]))
+           AND NOT ($6 AND EXISTS (SELECT 1 FROM outbox p WHERE p.kind = 'ack_email'
+                                     AND p.created_at > t.at - interval '24 hours'
+                                     AND lower(regexp_replace(p.recipient, '[+][^@]*@', '@')) = lower($3)))",
     )
     .bind(message)
     .bind(to.as_str())
     .bind(to.untagged())
     .bind(mailbox.to_string())
     .bind(now.as_unix_micros())
+    .bind(source == Source::Form)
     .execute(tx)
     .await?
     .rows_affected();
@@ -135,8 +185,8 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
         "WITH t AS (SELECT 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' AS now),
               next AS (SELECT o.id AS outbox_id, c.id, c.number, c.language, '<' || e.rfc_message_id || '>' AS reply_to,
                               ARRAY(SELECT '<' || r.id || '>' FROM unnest(e.references_ids) WITH ORDINALITY r(id, n)
-                                    ORDER BY r.n) AS refs, b.address, b.reply_domain, b.smtp_host, b.smtp_port, b.secret_ref, b.plus_addressing
-                       FROM t, outbox o JOIN messages m ON m.id = o.message_id JOIN email_meta e ON e.message_id_pk = m.id
+                                    ORDER BY r.n) AS refs, c.channel = 'widget' AS form, b.address, b.reply_domain, b.smtp_host, b.smtp_port, b.secret_ref, b.plus_addressing
+                       FROM t, outbox o JOIN messages m ON m.id = o.message_id LEFT JOIN email_meta e ON e.message_id_pk = m.id
                        JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
                        WHERE o.kind = 'ack_email' AND b.enabled AND b.send_mode = 'live' AND c.status = 'open'
                          AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.conversation_id = c.id
@@ -155,7 +205,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
          FROM next n, t WHERE o.id = n.outbox_id
          RETURNING o.id::text AS outbox_id, o.message_id::text AS message_id, o.attempts,
                    (extract(epoch FROM o.not_before) * 1000000)::bigint AS due_us, o.recipient AS \"to\",
-                   n.id::text AS conversation_id, n.number, n.language, n.reply_to AS in_reply_to, n.refs AS \"references\",
+                   n.id::text AS conversation_id, n.number, n.language, n.reply_to AS in_reply_to, n.refs AS \"references\", n.form,
                    n.address::text AS address, n.reply_domain, n.smtp_host AS host, n.smtp_port AS port, n.secret_ref,
                    n.plus_addressing",
     )
@@ -172,17 +222,26 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
 }
 
 /// Trace de la remise, écrite AVANT l'envoi : la ligne du registre des envois (`send::record_handover`) et `ack.handed` au
-/// journal d'audit (acteur système, l'email reçu seulement), ensemble. Si elle échoue, rien ne part.
+/// journal d'audit (acteur système, l'email reçu seulement), ensemble. Si elle échoue, rien ne part. Accusé du formulaire :
+/// `tracking`, exigé, est le jeton que porte l'email ; son empreinte s'inscrit ici et celui d'un essai précédent, jamais
+/// arrivé, est révoqué. Refusé pour un contact effacé entre-temps.
 pub async fn handed(
     pool: &PgPool,
     cap: &CanRecordSend,
     ack: &ClaimedAck,
+    tracking: Option<&TrackingToken>,
     raw_sha256: &RawSha256,
     size_bytes: usize,
     now: Timestamp,
 ) -> Result<(), RepoError> {
+    if tracking.is_some() != ack.form {
+        return Err(RepoError::Unsupported);
+    }
     let message = MessageId::parse(&ack.claimed.message_id).map_err(|_| RepoError::Corrupt)?;
     let mut tx = pool.begin().await?;
+    if let Some(token) = tracking {
+        track(&mut tx, &ack.conversation_id, token, now).await?;
+    }
     send::record_handover(&mut *tx, cap, &ack.claimed, &ack.to, raw_sha256, size_bytes, now).await?;
     let entry = AuditEntry {
         actor: AuditActor::System,
@@ -193,6 +252,38 @@ pub async fn handed(
     };
     crate::audit::append(&mut tx, &entry).await?;
     Ok(tx.commit().await?)
+}
+
+/// Inscrit l'empreinte du jeton de suivi, seul valable pour la demande `conversation`.
+async fn track(
+    tx: &mut PgConnection,
+    conversation: &str,
+    token: &TrackingToken,
+    now: Timestamp,
+) -> Result<(), RepoError> {
+    sqlx::query(
+        "UPDATE tracking_tokens SET revoked_at = 'epoch'::timestamptz + $2::bigint * interval '1 microsecond'
+         WHERE conversation_id = $1::uuid AND revoked_at IS NULL",
+    )
+    .bind(conversation)
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
+    let expires = now.checked_add(limits::TRACKING_TOKEN_VALIDITY).map_err(|_| RepoError::Corrupt)?;
+    let written = sqlx::query(
+        "INSERT INTO tracking_tokens (token_hash, conversation_id, created_at, expires_at)
+         SELECT $1, c.id, 'epoch'::timestamptz + $3::bigint * interval '1 microsecond',
+                'epoch'::timestamptz + $4::bigint * interval '1 microsecond'
+         FROM conversations c JOIN contacts k ON k.id = c.contact_id WHERE c.id = $2::uuid AND k.erased_at IS NULL",
+    )
+    .bind(&Sha256::digest(token.as_bytes())[..])
+    .bind(conversation)
+    .bind(now.as_unix_micros())
+    .bind(expires.as_unix_micros())
+    .execute(tx)
+    .await?
+    .rows_affected();
+    if written == 1 { Ok(()) } else { Err(RepoError::NotFound) }
 }
 
 /// Inscrit l'issue de la tentative et retire le bail. `failure` : `None`, parti ; sinon le code (`outbox.send_error`) et
