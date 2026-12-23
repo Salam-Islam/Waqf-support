@@ -906,3 +906,10 @@ pub const ARTICLE_HTML_MAX_BYTES: usize = 4 * ARTICLE_BODY_MAX_BYTES;
 pub const ARTICLE_ANCHOR_MAX_CHARS: usize = 80;
 /// Minutage d'une vidéo, en secondes : 24 h ; au-delà, le lien mène au début.
 pub const ARTICLE_VIDEO_START_MAX_SECONDS: u32 = 86_400;
+/// Historique d'un article (P4-T1g) : versions lues par page.
+pub const ARTICLE_VERSIONS_PAGE_SIZE: usize = 50;
+/// Différences entre deux textes (`text_diff`) : au plus ce nombre de cases (lignes différentes de l'un × de l'autre,
+/// début et fin communs retirés) ; au-delà, le milieu entier est montré retiré puis ajouté.
+pub const ARTICLE_DIFF_MAX_CELLS: usize = 4_000_000;
+/// Lignes identiques gardées autour de chaque changement.
+pub const ARTICLE_DIFF_CONTEXT_LINES: usize = 3;

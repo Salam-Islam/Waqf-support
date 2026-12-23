@@ -238,3 +238,11 @@ fn ac_p1_t16_ack_limits_match_spec() {
     assert_eq!(limits::ACK_MAX_AGE, std::time::Duration::from_hours(24));
     assert_eq!(limits::ACK_CLOCK_SKEW, std::time::Duration::from_hours(1));
 }
+
+/// P4-T1g : historique d'un article.
+#[test]
+fn ac_p4_t1g_history_limits_exact() {
+    assert_eq!(limits::ARTICLE_VERSIONS_PAGE_SIZE, 50);
+    assert_eq!(limits::ARTICLE_DIFF_MAX_CELLS, 4_000_000);
+    assert_eq!(limits::ARTICLE_DIFF_CONTEXT_LINES, 3);
+}
