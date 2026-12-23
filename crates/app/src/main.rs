@@ -428,11 +428,22 @@ impl jobs::reception::Pause for StopPause {
 async fn ingest(
     pool: sqlx::PgPool,
     blob_dir: Option<PathBuf>,
+    erasure: Arc<jobs::erasure::Verdict>,
     missing: Arc<jobs::reception::Verdict>,
-    pause: StopPause,
+    mut pause: StopPause,
 ) -> Exit {
     let blobs = blob_dir.and_then(|dir| store::blobs::FsBlobStore::open(&dir).ok());
-    jobs::reception::ingest_all(&pool, blobs, credentials_dir().as_deref(), imap_source, &missing, pause).await
+    // Après une restauration, les effacements se rejouent avant de relire la boîte (P2-T8b1-suite). Sans stockage, la
+    // tâche `effacement` ne tourne pas, et rien n'est relevé.
+    let open = match &blobs {
+        Some(_) => erasure.wait(&mut pause).await,
+        None => true,
+    };
+    if open {
+        jobs::reception::ingest_all(&pool, blobs, credentials_dir().as_deref(), imap_source, &missing, pause).await
+    } else {
+        Exit::Stopped
+    }
 }
 
 /// Source IMAP d'une boîte (relève et contrôle d'« Envoyés ») : TLS implicite, autorités du système.
@@ -569,6 +580,7 @@ async fn process(
     blob_dir: Option<PathBuf>,
     render_dir: Option<PathBuf>,
     prefix: ConversationPrefix,
+    erasure: Arc<jobs::erasure::Verdict>,
     acks: AutoAcks,
     mut pause: StopPause,
 ) -> Exit {
@@ -587,7 +599,12 @@ async fn process(
     let mut purge_pause = pause.named("purge_pieces_jointes");
     // Suites de l'effacement d'un contact (P2-T8b) : liste hors base dans ce dossier, rejeu, contenus à supprimer.
     let mut erasure_pause = pause.named("effacement");
-    let erasures = jobs::erasure::ErasureList::in_dir(&dir);
+    // Ses lignes sont signées par une sous-clé de `ip_hash_key` (hors de ce dossier) ; sans elle, la liste attend.
+    let list_key = secret("ip_hash_key").ok().and_then(|hex| store::erasure::ListKey::derive_from_hex(&hex).ok());
+    if list_key.is_none() {
+        tracing::error!("liste des effacements : secret « ip_hash_key » illisible, liste ni écrite ni rejouée");
+    }
+    let erasures = jobs::erasure::ErasureList::in_dir(&dir, list_key);
     // Contrôle quotidien de la file des emails à traiter, face au registre (audit du 22 déc. 2026, B9).
     let mut check_pause = pause.named("controle_file");
     // Copie reconstruite des images (P1-T7b2) : seulement si le dossier d'échange du service `render` est configuré.
@@ -599,10 +616,16 @@ async fn process(
     };
     let flood = jobs::ack::FloodAlert::default();
     let settings = jobs::processing::Settings { prefix: &prefix, keys: keys.as_ref(), acks, flood: &flood };
+    // Un email effacé, stocké dans une base restaurée, n'est pas traité avant le rejeu des effacements.
+    let processing = async {
+        if erasure.wait(&mut pause).await {
+            jobs::processing::run(&pool, &blobs, settings, &web::SystemClock, &mut pause).await;
+        }
+    };
     tokio::join!(
-        jobs::processing::run(&pool, &blobs, settings, &web::SystemClock, &mut pause),
+        processing,
         jobs::attachments::run(&pool, &blobs, &web::SystemClock, &mut purge_pause),
-        jobs::erasure::run(&pool, &blobs, &erasures, &web::SystemClock, &mut erasure_pause),
+        jobs::erasure::run(&pool, &blobs, &erasures, &web::SystemClock, &erasure, &mut erasure_pause),
         jobs::queue_check::run(&pool, &web::SystemClock, &mut check_pause),
         rendering,
     );
@@ -1269,11 +1292,12 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     let anchor = audit_anchor_setup(&config, credentials_dir())?
         .map(|(to, dir, ro)| (to, dir, ro, jobs_pool.clone(), pause.clone()));
     let mut tasks = Vec::new();
+    let erasure = Arc::new(jobs::erasure::Verdict::default());
     let reception = Arc::new(jobs::reception::Verdict::default());
     {
-        let (pool, dir) = (jobs_pool.clone(), config.blob_dir.clone());
+        let (pool, dir, erasure) = (jobs_pool.clone(), config.blob_dir.clone(), erasure.clone());
         let missing = Arc::clone(&reception);
-        let start = move |pause| ingest(pool.clone(), dir.clone(), missing.clone(), pause);
+        let start = move |pause| ingest(pool.clone(), dir.clone(), erasure.clone(), missing.clone(), pause);
         tasks.push(("releve", spawn_supervised("releve", start, pause.clone())));
     }
     let sending = Arc::new(jobs::outbox::Verdict::default());
@@ -1334,7 +1358,10 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     {
         let (blobs, render, prefix) =
             (config.blob_dir.clone(), config.render_dir.clone(), settings.conversation_prefix.clone());
-        let start = move |pause| process(jobs_pool.clone(), blobs.clone(), render.clone(), prefix.clone(), acks, pause);
+        let erasure = erasure.clone();
+        let start = move |pause| {
+            process(jobs_pool.clone(), blobs.clone(), render.clone(), prefix.clone(), erasure.clone(), acks, pause)
+        };
         tasks.push(("traitement", spawn_supervised("traitement", start, pause)));
     }
     let audit = Arc::new(jobs::audit_anchor::Verdict::default());
@@ -1343,7 +1370,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         let start = move |pause| audit_anchor(pools.clone(), dir.clone(), to.clone(), audit.clone(), pause);
         tasks.push(("empreinte_audit", spawn_supervised("empreinte_audit", start, pause)));
     }
-    let health = jobs::health::Health { beats, canary: verdict, audit, reconcile: reconciled, sending, reception };
+    let health =
+        jobs::health::Health { beats, canary: verdict, audit, reconcile: reconciled, sending, reception, erasure };
     let closing = changes.clone();
     // Copies reconstruites des pièces jointes (P1-T7c1) : sans dossier lisible, la page liste les pièces sans aperçu.
     let blobs = config.blob_dir.as_deref().and_then(|dir| match store::blobs::FsBlobStore::open(dir) {
@@ -1913,6 +1941,40 @@ mod tests {
         assert!(!pause.stopping());
         stop.send(true)?;
         assert!(pause.stopping());
+        Ok(())
+    }
+
+    /// P2-T8b1-suite : la relève attend le premier passage de la tâche `effacement` ; un arrêt la libère.
+    #[tokio::test]
+    async fn ac_p2_t8b_reception_task_waits_for_erasure() -> anyhow::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("waqf-ingest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let pause = StopPause { stop: stopped, beats: Heartbeats::default(), beat: None };
+        let verdict = std::sync::Arc::new(jobs::erasure::Verdict::default());
+        // Base fermée : dès qu'elle commence, la relève écrit qu'elle ne lit pas les boîtes.
+        let pool = sqlx::PgPool::connect_lazy("postgres://personne@127.0.0.1:1/rien")?;
+        pool.close().await;
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let logs = tracing_subscriber::fmt().with_writer(move || writer.clone()).finish();
+        let _guard = tracing::subscriber::set_default(logs);
+        let started = || captured.0.lock().map(|bytes| !bytes.is_empty()).map_err(|_| anyhow::anyhow!("tampon"));
+        let start = || {
+            super::ingest(pool.clone(), Some(dir.clone()), verdict.clone(), std::sync::Arc::default(), pause.clone())
+        };
+        let waiting = start();
+        tokio::pin!(waiting);
+        assert!(tokio::time::timeout(Duration::from_millis(200), &mut waiting).await.is_err());
+        assert!(!started()?, "elle attend le premier passage");
+        verdict.set(&Ok(jobs::erasure::Pass::default()));
+        assert!(tokio::time::timeout(Duration::from_millis(200), start()).await.is_err());
+        assert!(started()?, "elle commence");
+        stop.send(true)?;
+        assert_eq!((waiting.await, start().await), (Exit::Stopped, Exit::Stopped), "un arrêt la libère");
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
