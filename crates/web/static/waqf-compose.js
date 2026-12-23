@@ -150,8 +150,10 @@
     // Les raccourcis de la page n'ont plus rien à montrer.
     window.addEventListener("keydown", (event) => event.stopImmediatePropagation(), true);
     document.title = out.dataset.title ?? "";
-    document.body.replaceChildren(out.content.cloneNode(true));
-    const link = document.querySelector("main a");
+    const main = document.createElement("main");
+    main.append(out.content.cloneNode(true));
+    document.body.replaceChildren(main);
+    const link = main.querySelector("a");
     // La même page : sans session, le serveur mène à la connexion, qui y ramène.
     link?.setAttribute("href", `${location.pathname}${location.search}`);
     link?.focus();
