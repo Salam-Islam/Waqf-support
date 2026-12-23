@@ -80,7 +80,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   date de fin.
   - **AC-RBAC-3-1** : après retrait ou à la date de fin, le geste suivant est refusé, même avec une session ouverte avant ; une durée hors de
     1 à 90 jours, ou une date de fin sur un autre droit, est refusée.
-  - L'écran Équipe dit « à venir, sans effet aujourd'hui » à côté d'un droit en plus dont la fonction n'est pas livrée (`Extra::in_effect` : aujourd'hui D11, D12, D13, D14 et D24).
+  - L'écran Équipe dit « à venir, sans effet aujourd'hui » à côté d'un droit en plus dont la fonction n'est pas livrée (`Extra::in_effect` : aujourd'hui D11, D12 et D24).
 - **F-RBAC-4** : **on ne donne que ce qu'on a.** Personne ne change son propre rôle ni ses propres droits (G8). Un administrateur gère les
   agents et les observateurs ; il ne nomme, ne modifie ni ne désactive un administrateur ou un propriétaire (G10). Seul un propriétaire gère les
   administrateurs (D19). Un propriétaire n'est nommé ou retiré que par une **commande lancée sur le serveur**, écrite au journal et annoncée par

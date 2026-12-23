@@ -182,7 +182,10 @@ impl Extra {
     /// où sa fonction arrive. D10 agit déjà (textes de la bibliothèque, `authz::can_edit_shared_responses`).
     #[must_use]
     pub fn in_effect(self) -> bool {
-        matches!(self, Extra::EditBot | Extra::SharedMacros | Extra::TagCatalog)
+        matches!(
+            self,
+            Extra::EditBot | Extra::EditHelpCenter | Extra::PublishHelpCenter | Extra::SharedMacros | Extra::TagCatalog
+        )
     }
 
     /// Un bit par droit en plus, à sa place dans [`Extra::ALL`] (ordre de déclaration), sans boucle.

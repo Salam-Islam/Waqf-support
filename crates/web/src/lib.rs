@@ -21,6 +21,8 @@ mod email_preview;
 mod enrolment;
 mod events;
 mod frame;
+mod help_article;
+mod help_center;
 mod history;
 mod i18n;
 mod inbox;
@@ -365,6 +367,17 @@ fn build(
         .route(
             "/responses/{id}/manage",
             post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
+        )
+        .route("/kb", get(help_center::page))
+        .route(
+            "/kb/new",
+            get(help_article::new)
+                .post(help_article::create)
+                .layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/collections",
+            post(help_article::collect).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
         )
         .route(
             "/admin/tags",

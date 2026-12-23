@@ -260,6 +260,17 @@ fn ac_p1_t16_ack_limits_match_spec() {
     assert_eq!(limits::ACK_CLOCK_SKEW, std::time::Duration::from_hours(1));
 }
 
+/// P4-T1f : le plus long article admis tient dans son formulaire (saut de ligne envoyé `%0D%0A`), sous la borne commune.
+#[test]
+fn ac_p4_t1f_editor_limits() {
+    assert_eq!(limits::ARTICLE_FORM_MAX_BYTES, 397_312);
+    assert_eq!(limits::COLLECTION_FORM_MAX_BYTES, 4_096);
+    let short_fields = limits::ARTICLE_TITLE_MAX_CHARS * 4 * 3 + limits::ARTICLE_SLUG_MAX_BYTES + 256;
+    assert!(limits::COLLECTION_FORM_MAX_BYTES >= short_fields);
+    assert!(limits::ARTICLE_FORM_MAX_BYTES >= 6 * limits::ARTICLE_BODY_MAX_BYTES + short_fields);
+    const { assert!(limits::ARTICLE_FORM_MAX_BYTES < limits::HTTP_BODY_MAX_BYTES) };
+}
+
 /// P4-T1e : images du centre d'aide.
 #[test]
 fn ac_p4_t1e_image_limits_match_brief() {

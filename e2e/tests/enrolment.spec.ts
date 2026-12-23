@@ -3425,6 +3425,14 @@ test("ac_p1_t20_delivery_badge_kept_when_answer_lacks_it", async ({ browser }, i
 test("ac_p1_t20_profile_stays_visible_on_a_laptop", async ({ browser }, info) => {
   // Retest du 16 déc. : sur un portable (529 px utiles), le nom de l'agent en bas de la colonne des vues était coupé
   // depuis l'ajout de « Réponses ». Le pied de la colonne (agent, aide) reste visible ; seules les vues défilent.
+  // Dans les trois langues : les libellés sur deux lignes ne sont pas les mêmes.
+  for (const language of ["ar", "en", "fr"]) {
+    const { context, tab } = await signedInTab(browser, info, { language });
+    await tab.setViewportSize(laptop);
+    await tab.goto("/inbox");
+    await expect(tab.locator(".profile-menu > summary"), language).toBeInViewport({ ratio: 1 });
+    await context.close();
+  }
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
   await tab.setViewportSize(laptop);
   await tab.goto("/inbox");
@@ -5428,6 +5436,81 @@ test("ac_p1_t9c_cancel_without_answer_never_says_gone_e2e", async ({ browser }, 
   await expect(tab.locator("#cancel-expired")).toHaveText("");
   await expect(tab.locator("#request-error p")).toContainText("Pas de réponse du serveur");
   await context.close();
+});
+
+test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info) => {
+  // P4-T1f1 : la première collection, puis un nouvel article, retrouvé dans la liste, tout au clavier, en français puis en
+  // arabe ; aucune violation axe, aucun débordement au téléphone, aucune erreur en console. Suit la connexion de l'admin.
+  for (const { language, choice, dir, title, typed, draft } of [
+    { language: "fr", choice: 1, dir: "ltr", title: "Régler l'heure", typed: "# Étapes", draft: "Brouillon" },
+    { language: "ar", choice: 2, dir: "rtl", title: "ضبط الساعة", typed: "# الخطوات", draft: "مسودة" },
+  ]) {
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const accessible = async (step: string) => {
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${step} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    };
+    const { keyboard } = tab;
+    await tab.goto("/inbox");
+    await tab.locator('#volet a[href="/kb"]').press("Enter");
+    await tab.waitForURL("**/kb");
+    await accessible("liste");
+    await tab.locator('main a[href="/kb/new"]').press("Enter");
+    await tab.waitForURL("**/kb/new");
+    if (language === "fr") {
+      // Aucune collection au départ : la première se crée ici.
+      await accessible("première collection");
+      await tab.locator('input[name="title"]').focus();
+      await keyboard.type("Premiers pas");
+      await keyboard.press("Tab");
+      await keyboard.type("premiers-pas");
+      await keyboard.press("Enter");
+    }
+    const body = tab.locator('textarea[name="body"]');
+    const heading = tab.locator('input[name="title"]');
+    await expect(body).toBeVisible();
+    // Une seule collection : déjà choisie. La langue choisie donne son sens d'écriture aux champs.
+    await tab.locator('select[name="collection"]').focus();
+    await keyboard.press("Tab");
+    for (let step = 0; step < choice; step++) await keyboard.press("ArrowDown");
+    await expect(tab.locator('select[name="lang"]')).toHaveValue(language);
+    await expect(body).toHaveAttribute("dir", dir);
+    await expect(heading).toHaveAttribute("lang", language);
+    await keyboard.press("Tab");
+    await keyboard.type("regler-l-heure");
+    await keyboard.press("Tab");
+    await keyboard.type(title);
+    await keyboard.press("Tab");
+    await keyboard.type(typed);
+    await accessible("nouvel article");
+    // Quitter la page ne perd pas le texte commencé.
+    await tab.reload();
+    await expect(body).toHaveValue(typed);
+    await expect(heading).toHaveValue(title);
+    await tab.locator('select[name="lang"]').focus();
+    for (let step = 0; step < choice; step++) await keyboard.press("ArrowDown");
+    await keyboard.press("Tab");
+    await keyboard.type("regler-l-heure");
+    await keyboard.press("Enter");
+    await tab.waitForURL("**/kb");
+    const row = tab.locator("li.article");
+    await expect(row).toContainText(title);
+    await expect(row).toContainText(draft);
+    await accessible("liste remplie");
+
+    await tab.setViewportSize({ width: 390, height: 800 });
+    for (const place of ["/kb", "/kb/new"]) {
+      await tab.goto(place);
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language} ${place}`).toBe(true);
+    }
+    expect(errors, language).toEqual([]);
+    await context.close();
+    sql("DELETE FROM articles");
+  }
+  sql("DELETE FROM kb_collections");
 });
 
 test("ac_p2_t6b_team_figures_e2e", async ({ browser }, info) => {

@@ -925,6 +925,11 @@ pub const ACK_CLOCK_SKEW: Duration = Duration::from_hours(1);
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
 /// Texte Markdown d'un article ; un article arabe de 64 Kio fait environ 30 000 caractères.
 pub const ARTICLE_BODY_MAX_BYTES: usize = 64 * KIB;
+/// Formulaire d'un article (P4-T1f) : texte, titre et champs courts encodés. Un octet du texte en prend trois (`%XX`), et
+/// un saut de ligne six (`%0D%0A`) : le plus long texte admis passe toujours.
+pub const ARTICLE_FORM_MAX_BYTES: usize = 6 * ARTICLE_BODY_MAX_BYTES + 4 * KIB;
+/// Création d'une collection : un titre et une adresse encodés.
+pub const COLLECTION_FORM_MAX_BYTES: usize = 4 * KIB;
 pub const ARTICLE_SLUG_MAX_BYTES: usize = 80;
 /// Langues d'un article, au plus : autant que pour une réponse de la bibliothèque.
 pub const ARTICLE_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
