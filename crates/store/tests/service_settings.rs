@@ -6,6 +6,7 @@ use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role, sqlstate};
 use domain::authz::{
     CanChangeSensitiveSettings, CanChangeSettings, can_change_sensitive_settings, can_change_settings,
 };
+use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::service_settings::{Everyday, Lasting, ServiceSettings};
 use domain::{AgentId, Role, Timestamp};
 use sqlx::PgPool;
@@ -76,22 +77,26 @@ async fn ac_p2_t8a_saved_settings_win_and_are_audited() -> R {
     assert_eq!(live.reload(&pool).await?.settings, ServiceSettings::default());
     let mut conn = pool.acquire().await?;
     let same = live.get().everyday();
-    assert_eq!(service_settings::save_everyday(&mut conn, &everyday_cap()?, &live, same, 0).await?, Saved::Unchanged);
-    assert!(logged(&pool).await?.is_empty());
+    // Première fois, mêmes valeurs : écrites et au journal, le groupe ne suit plus la configuration du serveur.
+    assert_eq!(service_settings::save_everyday(&mut conn, &everyday_cap()?, &live, same, 0).await?, Saved::Changed);
+    let fixed: Vec<_> = logged(&pool).await?.into_iter().map(|(name, from, to, _)| (name, from == to)).collect();
+    assert_eq!(fixed, Everyday::FIELDS.map(|field| (field.name.to_owned(), true)));
+    assert_eq!(service_settings::save_everyday(&mut conn, &everyday_cap()?, &live, same, 1).await?, Saved::Unchanged);
+    assert_eq!(logged(&pool).await?.len(), Everyday::FIELDS.len());
 
     let mut values = same.values();
     (values[0], values[9]) = (48, 36);
     let new = Everyday::from_values(values)?;
-    assert_eq!(service_settings::save_everyday(&mut conn, &everyday_cap()?, &live, new, 0).await?, Saved::Changed);
+    assert_eq!(service_settings::save_everyday(&mut conn, &everyday_cap()?, &live, new, 1).await?, Saved::Changed);
     assert_eq!(live.get().everyday(), new, "servi tout de suite, sans redémarrer");
     let line = |name: &str, from, to| (name.to_owned(), from, to, OWNER.to_owned());
     assert_eq!(
-        logged(&pool).await?,
+        logged(&pool).await?.split_off(Everyday::FIELDS.len()),
         [line("auto_resolve_hours", 168, 48), line("sla_urgent_resolution_hours", 72, 36)]
     );
     let restarted = Live::new(ServiceSettings::default());
     let read = restarted.reload(&pool).await?;
-    assert_eq!((read.settings.everyday(), read.versions), (new, (1, 0)));
+    assert_eq!((read.settings.everyday(), read.versions), (new, (2, 0)));
     assert_eq!(restarted.get(), live.get());
     Ok(())
 }
@@ -134,6 +139,8 @@ async fn ac_p2_t8a_sensitive_settings_require_reauth() -> R {
     reauthenticated(&pool).await?;
     let live = Live::new(ServiceSettings::default());
     let mut conn = pool.acquire().await?;
+    // Avec les seuls droits de l'application.
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
     let session = SessionHash::of_token(&SESSION);
     let lasting = Lasting::from_values([336, 90, 365])?;
     let other = ReauthTokenHash::of(&TOKEN, ReauthPurpose::ManageTeam);
@@ -158,6 +165,49 @@ async fn ac_p2_t8a_sensitive_settings_require_reauth() -> R {
     )
     .await;
     assert!(matches!(again, Err(SaveError::Reauth)), "une ré-authentification ne sert qu'une fois : {again:?}");
+    Ok(())
+}
+
+/// « Jamais » choisi quand le serveur est à l'essai (montré comme 0) : enregistré quand même, il tient si le serveur passe
+/// ensuite à la suppression. Sans changement, la ré-authentification est consommée aussi ; un propriétaire retiré
+/// n'enregistre plus rien.
+#[tokio::test]
+async fn ac_p2_t8a_never_is_kept_even_when_already_shown() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let server = |mode| -> R<ServiceSettings> {
+        let retention = Some(RetentionPolicy::from_days(mode, Some(90), Some(365))?);
+        Ok(ServiceSettings { retention, ..ServiceSettings::default() })
+    };
+    let live = Live::new(server(RetentionMode::Count)?);
+    let never = Lasting::from_values([0; 3])?;
+    assert_eq!(live.get().lasting(), never);
+    let (session, token) =
+        (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
+    let reauth = SettingsReauth { session: &session, token: &token };
+    let cap = lasting_cap()?;
+    let at = now()?;
+    // Une connexion par enregistrement : un refus rend ses verrous avec elle.
+    let save = async |new, seen| {
+        let mut conn = pool.acquire().await?;
+        service_settings::save_lasting(&mut conn, &cap, reauth, &live, new, seen, at).await
+    };
+    for (seen, expected) in [(0, Saved::Changed), (1, Saved::Unchanged)] {
+        reauthenticated(&pool).await?;
+        let saved = save(never, seen).await?;
+        assert_eq!(saved, expected);
+        let again = save(never, 1).await;
+        assert!(matches!(again, Err(SaveError::Reauth)), "{again:?}");
+    }
+    assert_eq!(logged(&pool).await?.len(), 3);
+    let later = Live::new(server(RetentionMode::Delete)?).reload(&pool).await?.settings;
+    assert_eq!((later.retention, later.lasting()), (None, never));
+
+    reauthenticated(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
+    let delete = Lasting::from_values([168, 45, 90])?;
+    let removed = save(delete, 1).await;
+    assert!(matches!(removed, Err(SaveError::Reauth)), "{removed:?}");
     Ok(())
 }
 

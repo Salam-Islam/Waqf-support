@@ -153,7 +153,7 @@ fn ints(values: &[u32]) -> Result<Vec<i32>, RepoError> {
 }
 
 /// Enregistre le quotidien (D17), si la page montrait encore la version en vigueur (`seen`). Les mêmes valeurs
-/// n'écrivent rien.
+/// n'écrivent rien, sauf la première fois : le groupe cesse alors de suivre la configuration du serveur.
 pub async fn save_everyday(
     conn: &mut PgConnection,
     cap: &CanChangeSettings,
@@ -168,7 +168,7 @@ pub async fn save_everyday(
     }
     let settings = old.settings.with_everyday(new).map_err(|_| RepoError::Corrupt)?;
     let (from, to) = (old.settings.everyday().values(), new.values());
-    if from == to {
+    if from == to && seen > 0 {
         return Ok(Saved::Unchanged);
     }
     let version: i64 = sqlx::query_scalar(
@@ -183,7 +183,7 @@ pub async fn save_everyday(
     .bind(ints(&to)?)
     .fetch_one(&mut *tx)
     .await?;
-    audit_changes(&mut tx, cap.agent(), &Everyday::FIELDS, &from, &to).await?;
+    audit_changes(&mut tx, cap.agent(), &Everyday::FIELDS, seen == 0, &from, &to).await?;
     tx.commit().await?;
     live.publish(Loaded { settings, versions: (version, old.versions.1) });
     Ok(Saved::Changed)
@@ -204,13 +204,23 @@ pub async fn save_lasting(
     if !sessions::consume_reauth(&mut tx, reauth.session, cap.agent(), reauth.token, now).await? {
         return Err(SaveError::Reauth);
     }
+    // Le compte est verrouillé : un propriétaire retiré entre-temps n'enregistre plus rien.
+    let owner: bool = sqlx::query_scalar("SELECT role = 'owner' FROM agents WHERE id = $1::uuid")
+        .bind(cap.agent().to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+    if !owner {
+        return Err(SaveError::Reauth);
+    }
     let old = load_locked(&mut tx, &live.server).await?;
     if old.versions.1 != seen {
         return Err(SaveError::Stale);
     }
     let settings = old.settings.with_lasting(new).map_err(|_| RepoError::Corrupt)?;
     let (from, to) = (old.settings.lasting().values(), new.values());
-    if from == to {
+    if from == to && seen > 0 {
+        // Le geste a été confirmé : sa ré-authentification est consommée quand même.
+        tx.commit().await?;
         return Ok(Saved::Unchanged);
     }
     let version: i64 = sqlx::query_scalar(
@@ -220,21 +230,23 @@ pub async fn save_lasting(
     .bind(ints(&to)?)
     .fetch_one(&mut *tx)
     .await?;
-    audit_changes(&mut tx, cap.agent(), &Lasting::FIELDS, &from, &to).await?;
+    audit_changes(&mut tx, cap.agent(), &Lasting::FIELDS, seen == 0, &from, &to).await?;
     tx.commit().await?;
     live.publish(Loaded { settings, versions: (old.versions.0, version) });
     Ok(Saved::Changed)
 }
 
-/// Une ligne `settings.changed` par réglage dont la valeur change ; aucune donnée personnelle.
+/// Une ligne `settings.changed` par réglage dont la valeur change, et par réglage du groupe à son premier
+/// enregistrement (`first` : il ne suit plus la configuration du serveur) ; aucune donnée personnelle.
 async fn audit_changes(
     tx: &mut Transaction<'_, Postgres>,
     agent: AgentId,
     fields: &'static [Field],
+    first: bool,
     from: &[u32],
     to: &[u32],
 ) -> Result<(), SaveError> {
-    for (field, (from, to)) in fields.iter().zip(from.iter().zip(to)).filter(|(_, (from, to))| from != to) {
+    for (field, (from, to)) in fields.iter().zip(from.iter().zip(to)).filter(|(_, (from, to))| first || from != to) {
         let mut details = AuditDetails::new();
         details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static(field.name)?))?;
         details.insert(AuditCode::from_static("from")?, AuditValue::Int(i64::from(*from)))?;

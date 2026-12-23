@@ -614,6 +614,41 @@ async fn ac_p2_t8a_deadlines_follow_the_saved_settings() -> TestResult {
     Ok(())
 }
 
+/// P2-T8a : « jamais » enregistré pendant un passage arrête les clôtures à la page suivante ; un réglage illisible
+/// (sous le plancher) ne ferme et ne résout rien.
+#[tokio::test]
+async fn ac_p2_t8a_closing_stops_within_a_pass_and_on_unreadable_settings() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let repo = app_repo(&pool).await?;
+    for _ in 0..=limits::WAKE_BATCH_MAX {
+        aged(&pool, "resolved", 0).await?;
+    }
+    let closed = async || {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM conversations WHERE status = 'closed'")
+            .fetch_one(&pool)
+            .await
+    };
+    for sql in [
+        "ALTER TABLE service_settings DROP CONSTRAINT service_settings_auto_close_hours_check",
+        "UPDATE service_settings SET auto_close_hours = 1, raw_days = 0, sent_file_days = 0",
+        "CREATE FUNCTION never() RETURNS trigger LANGUAGE plpgsql AS
+         'BEGIN UPDATE service_settings SET auto_close_hours = 0; RETURN NEW; END'",
+        "CREATE TRIGGER never AFTER UPDATE ON conversations FOR EACH ROW EXECUTE FUNCTION never()",
+    ] {
+        sqlx::query(sql).execute(&pool).await?;
+    }
+    let live = Live::new(ServiceSettings { close: AutoClose::On, ..ServiceSettings::default() });
+    let clock = testkit::FakeClock::new(at(721 * HOUR_S)?);
+    let (capture, _guard) = support::Capture::install();
+    jobs::timers::run_auto_status(&repo, &pool, &live, &clock, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(capture.passes(), [support::pass_line("WARN", "failed", 0, "echeances")]);
+    assert_eq!(closed().await?, 0);
+    sqlx::query("UPDATE service_settings SET auto_close_hours = 168").execute(&pool).await?;
+    jobs::timers::run_auto_status(&repo, &pool, &live, &clock, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(closed().await?, i64::from(limits::WAKE_BATCH_MAX), "une page, puis plus rien");
+    Ok(())
+}
+
 /// Un message reçu dans la demande `id`, `at_s` secondes après `NOW`, classé `category` (`email_meta`, rangé en
 /// indésirable s'il est `spam`).
 async fn inbound(pool: &PgPool, id: ConversationId, at_s: i64, category: &str) -> TestResult {

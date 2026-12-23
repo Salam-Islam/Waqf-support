@@ -253,7 +253,7 @@ flowchart TB
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
 | `accuses` | si `auto_ack = true` (exige `send_replies`) | envoie les accusés de réception en file (EMAIL §4.2) ; ne touche pas à la demande |
 | `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) ; rend à « Non assignées » celles d'un compte désactivé ou passé observateur |
-| `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si `auto_close = true`, ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
+| `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si la clôture est allumée (`service_settings`, sinon `auto_close = true`), ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
 | `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `rapprochement` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | une fois par jour et par boîte, compare la boîte IMAP (lecture seule) au registre des emails reçus ; alerte sur un écart ou un rapport impossible (EMAIL §4.7) |
 | `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu) et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) ; sans annonce pendant 25 s, vérifie que la base répond encore, sinon change de connexion (ligne `WARN`) |
@@ -474,7 +474,7 @@ Précisions que le dessin ne porte pas, pour rester lisible :
 - `Closed` est définitif : un nouveau message ouvre une conversation liée. Dans `Spam`, un message reçu ne change rien.
 
 Toute autre transition est refusée (`InvalidTransition`). État réel : `Timer` est déclenché par la tâche `reveil` (§4), `AutoResolve`
-et `AutoClose` (si `auto_close = true`) par la tâche `echeances` (§4), chaque minute, au nom du système, jamais avant l'échéance (168 h ou 720 h par défaut, réglables, écoulées depuis le début du statut) ni si un message du contact est entré depuis. Il n'y a plus de traitement
+et `AutoClose` (si la clôture est allumée : `service_settings`, sinon `auto_close = true`) par la tâche `echeances` (§4), chaque minute, au nom du système, jamais avant l'échéance (168 h ou 720 h par défaut, réglables, écoulées depuis le début du statut) ni si un message du contact est entré depuis. Il n'y a plus de traitement
 particulier des demandes « sensibles » : une étiquette ordinaire suffit (migration `0028`).
 
 ## 8. Écriture d'une décision

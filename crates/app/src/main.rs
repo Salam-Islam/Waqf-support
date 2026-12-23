@@ -1271,7 +1271,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         auto_resolve_secs = delays.resolve_after().as_secs(),
         auto_close_secs = delays.close_after().as_secs(),
         auto_close = config.auto_close,
-        "délais d'auto-résolution et d'auto-clôture"
+        "délais d'auto-résolution et d'auto-clôture (valeurs de départ, sauf réglage dans l'application)"
     );
     let retention = retention(&config)?;
     match retention {
@@ -1279,7 +1279,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             mode = ?set.mode(),
             raw_secs = set.raw().map(|keep| keep.as_secs()),
             sent_file_secs = set.sent_files().map(|keep| keep.as_secs()),
-            "durées de conservation"
+            "durées de conservation (valeurs de départ, sauf réglage dans l'application)"
         ),
         None => tracing::info!("aucune durée de conservation dans la configuration"),
     }

@@ -100,9 +100,27 @@ async fn apply_one(repo: &PgRepo, id: ConversationId, now: Timestamp, kind: Dead
 /// s'arrête. Agent ou client qui écrit au même moment, ou verrou occupé : son écriture l'emporte (version), et si la
 /// demande est encore due le passage suivant la verra.
 async fn deadline_pass(repo: &PgRepo, now: Timestamp, page: u16, kind: Deadline) -> Result<Woken, RepoError> {
+    paged(repo, now, page, kind, None).await
+}
+
+/// Comme `deadline_pass` ; avec `live`, la clôture relit les réglages avant chaque page et s'arrête s'ils l'éteignent.
+async fn paged(
+    repo: &PgRepo,
+    now: Timestamp,
+    page: u16,
+    mut kind: Deadline,
+    live: Option<(&Live, &PgPool)>,
+) -> Result<Woken, RepoError> {
     let mut done = Woken::default();
     let mut after = None;
     for _ in 0..limits::WAKE_PASS_PAGES_MAX {
+        if let Some((live, pool)) = live {
+            let set = live.reload(pool).await?.settings;
+            if set.close == AutoClose::Off {
+                break;
+            }
+            kind = Deadline::AutoClose(set.delays);
+        }
         let due = kind.candidates(repo, now, after, page).await?;
         for item in &due {
             match apply_one(repo, item.id, now, kind).await {
@@ -184,17 +202,21 @@ pub async fn run<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, pause: &mut P) {
 }
 
 /// Tâche `echeances` : un passage d'auto-résolution (et d'auto-clôture si elle est allumée) par `WAKE_POLL_INTERVAL`,
-/// jusqu'à l'arrêt. Chaque passage relit les réglages (P2-T8a) et les met en service pour les écrans ; illisibles, il ne
+/// jusqu'à l'arrêt. Chaque passage relit les réglages (P2-T8a), et de nouveau avant chaque page de clôture ; illisibles, il ne
 /// ferme rien. Une panne de base est journalisée et le passage suivant réessaie.
 pub async fn run_auto_status<C: Clock, P: Pause>(repo: &PgRepo, pool: &PgPool, live: &Live, clock: &C, pause: &mut P) {
     every(pause, limits::WAKE_POLL_INTERVAL, || async {
         let pass = async {
-            let set = live.reload(pool).await?.settings;
-            auto_status_pass(repo, clock.now(), limits::WAKE_BATCH_MAX, set.close, set.delays).await
+            let (now, page) = (clock.now(), limits::WAKE_BATCH_MAX);
+            let delays = live.reload(pool).await?.settings.delays;
+            let resolved = deadline_pass(repo, now, page, Deadline::AutoResolve(delays)).await?;
+            // Une demande fermée ne se rouvre jamais : « jamais » enregistré pendant le passage arrête à la page suivante.
+            let closed = paged(repo, now, page, Deadline::AutoClose(delays), Some((live, pool))).await?;
+            Ok::<_, RepoError>(resolved.woken + closed.woken)
         };
         let (timed, done) = pass_log::watch(Task::Deadlines, pass).await;
         match done {
-            Ok(done) => timed.done(pass_log::count(done.resolved + done.closed)),
+            Ok(done) => timed.done(pass_log::count(done)),
             Err(error) => {
                 tracing::warn!(%error, "auto-résolution et auto-clôture interrompues, nouvel essai au prochain passage");
                 timed.failed(0);

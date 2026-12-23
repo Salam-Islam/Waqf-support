@@ -136,7 +136,10 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
 
 - **Allumer l'auto-clôture** (`auto_close = true`, P2-T4b) : éteinte par défaut, car une demande fermée ne se rouvre jamais (un nouveau message ouvre une autre demande, liée). L'auto-résolution à 168 h tourne toujours, elle (réversible : un message du contact rouvre). Au premier passage après l'allumage, **toutes** les demandes résolues depuis plus de 720 h sont fermées d'un coup. Avant d'allumer, les compter sur le serveur (en lecture seule) :
   `SELECT count(*) FROM conversations WHERE status = 'resolved' AND status_since <= now() - interval '720 hours';`
-  puis allumer, relancer `app`, et lire la ligne « passage » de `echeances` (`items` = demandes résolues ou fermées). Éteindre : `auto_close = false` et relancer (les demandes déjà fermées le restent).
+  puis allumer, relancer `app`, et lire la ligne « passage » de `echeances` (`items` = demandes résolues ou fermées). Éteindre : `auto_close = false` et relancer, **sauf si le propriétaire a enregistré ces durées dans l'application** : elles l'emportent, les y remettre à « jamais » (les demandes déjà fermées le restent).
+- **Arrêter en urgence clôtures et suppressions** réglées dans l'application (propriétaire injoignable ou sans clé, réglages illisibles) : `psql`, rôle `migrator` (`./waqf-compose exec postgres psql -h /run/waqf-pg -U migrator -d waqf`), puis
+  `UPDATE service_settings SET auto_close_hours = 0, raw_days = 0, sent_file_days = 0, lasting_version = lasting_version + 1;`
+  Pris en compte à la page ou au lot suivant, sans redémarrer. Ce changement ne passe pas par le journal d'audit : le noter.
 - **Allumer l'accusé de réception automatique** (`auto_ack = true`, P1-T16a) : éteint par défaut, car il écrit à de vraies personnes. Vérifier d'abord :
   `send_replies = true` (sinon `app` refuse de démarrer) et, pour chaque boîte, `authserv_id` réglé (sinon elle n'envoie aucun accusé : l'expéditeur ne
   peut pas être vérifié). Mettre `auto_ack = true` dans `config.local.toml`, recréer `app`, puis écrire à la boîte depuis une adresse extérieure à
@@ -312,7 +315,8 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   Restent toujours : le brut d'un email refusé, en échec, pas encore traité ou remis en file (il se rejoue depuis lui), les fichiers d'une demande pas fermée ou d'une réponse au
   résultat d'envoi inconnu, et tout contenu qui sert encore ailleurs. **Sans auto-clôture (`auto_close`), une demande résolue n'est jamais fermée : ses fichiers
   restent.** Les pièces jointes **reçues** ont leur propre règle, inchangée et toujours active : 90 jours après la réception. Une image plus ancienne refuse cette
-  table : l'ajouter après une livraison réussie, et la retirer avant un retour arrière. Rejouer l'essai après tout raccourcissement d'une durée.
+  table : l'ajouter après une livraison réussie, et la retirer avant un retour arrière. Une image d'avant la migration 0110 ignore les durées de l'application et reprend celles du fichier :
+  avant ce retour arrière, retirer aussi `auto_close` et `[retention]` du fichier si le propriétaire a enregistré les siennes. Rejouer l'essai après tout raccourcissement d'une durée.
 - **Exporter les données d'un contact** (droit d'accès, P2-T8b3) : pas encore d'écran, une commande sur le serveur.
   1. **Vérifier d'abord que la demande vient bien de la personne** (réponse depuis son adresse connue) : l'export contient toute sa correspondance.
   2. Préparer un dossier fermé à tous les autres (0700 exigé), à l'utilisateur de l'image : `install -d -m 700 -o 65532 -g 65532 /srv/waqf/exports`.
