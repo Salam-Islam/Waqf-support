@@ -35,7 +35,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
 | Panneau (`#fiche`) | Contact et ses demandes, puis classement (numéro, priorité, langue, étiquettes) | 304 px (`--panneau`), repliable |
 
 - La navigation est sur fond de nuit (`--nuit`), la liste sur ivoire (`--lettre`), la demande sur `--papier` ; un trait fin sépare le panneau.
-- En-tête (P1-T22b) : l'objet en titre, sur toute la largeur. Dessous, le contact, « adresse inconnue » sur fond rouge clair s'il y a
+- En-tête (P1-T22b) : l'objet en titre, sur toute la largeur. Dessous, le contact, « adresse non confirmée » sur fond rouge clair s'il y a
   lieu, l'état (« Ouverte · urgente · à moi »), puis tous les gestes, nommés : « Me l'assigner » (demande libre seulement),
   « Passer à », « Mettre en pause », « … » (Autres actions), « Résoudre » à trait. Aucun geste n'est caché dans le panneau.
 - Menus (`details[data-menu]`) : « Passer à », « Mettre en pause » et « … » s'ouvrent sous leur bouton ; un choix par ligne, qui
@@ -283,7 +283,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   4 heures, 1 jour, 3 jours, 1 semaine ; `z` met en pause un jour. L'heure de reprise s'écrit dans l'état, en tête.
   Les demandes en pause ont leur vue « En pause » (lune).
 - Chaque fait une fois (P1-T20, revu par P1-T22b) : le statut est dans l'en-tête, le numéro et les étiquettes dans le panneau ; le destinataire
-  est une ligne fine « À adresse » au-dessus du champ ; « adresse inconnue » est un badge à côté du nom du contact,
+  est une ligne fine « À adresse » au-dessus du champ ; « adresse non confirmée » est un badge à côté du nom du contact,
   relié au champ de réponse (`aria-describedby`) pour les lecteurs d'écran ; le texte d'attente du champ dit seulement « Votre réponse… » ; le canal d'un message
   reçu est une icône (nom au survol et pour les lecteurs d'écran).
 - Écran compact (P1-T20g, revu par P1-T21c) : l'en-tête du contact tient sur deux lignes, le nom, le numéro et

@@ -538,6 +538,7 @@ Hors de cette tâche : la voix elle-même (transcription sur le serveur, ADR 002
 **[x] P1-T22c** : navigation de 88 px (icône et mot) et liste à onglets (à traiter, en attente, en pause), vues « en retard » comprises ; une seule place par vue. Tests : AC-INBOX-4.
 **[x] P1-T22d** : réponses types. **[x] T22d1** : la liste à côté, dans la même navigation, et la création sur sa page. **[x] T22d2** : la page d'une réponse, une langue à la fois, gestion pliée. Tests : AC-MACRO-9.
 **[x] P1-T22e** : autres pages (recherche, équipe, étiquettes, emails non traités, compte) dans la même coquille, téléphone compris ; dates en toutes lettres ; `/` mène aux demandes, les gestes de compte sont réunis dans « Mon compte et sécurité ». Tests : AC-NAV-1 à AC-NAV-3.
+**[x] P1-T22h** : « adresse non confirmée » au lieu de « adresse inconnue » ; un champ vidé efface son brouillon, vérifié dans un navigateur. Tests : AC-INBOX-5, `ac_p1_t22_emptied_field_erases_the_saved_draft`.
 
 ---
 
