@@ -161,7 +161,10 @@ async fn ac_p2_t5_search_index_same_results_as_strpos() -> TestResult {
             }
         }
     }
-    let mut conn = pool.acquire().await?;
+    // Le jeu est si petit que PostgreSQL le lirait en entier : l'index est imposé, puis son usage vérifié à la fin (audit
+    // du 22 déc. 2026, T4). Une seule transaction : le compteur de lectures est celui de la transaction en cours.
+    let mut conn = pool.begin().await?;
+    sqlx::query("SET LOCAL enable_seqscan = off").execute(&mut *conn).await?;
     let (mut compared, mut three, mut found) = (0, 0, 0);
     for text in &texts {
         let Ok(Some(search_text)) = SearchText::parse(text) else { continue };
@@ -177,6 +180,14 @@ async fn ac_p2_t5_search_index_same_results_as_strpos() -> TestResult {
         compared > 500 && three > 150 && found > 400,
         "{compared} comparées, {three} de 3 caractères, {found} trouvées"
     );
+    // L'index du sujet n'y est pas : la condition sur le sujet, prise dans un `OR`, se lit sur chaque demande.
+    for index in ["messages_body", "contacts_name", "contact_emails_email"] {
+        let scans: i64 = sqlx::query_scalar("SELECT pg_stat_get_xact_numscans(($1 || '_trgm_idx')::regclass)")
+            .bind(index)
+            .fetch_one(&mut *conn)
+            .await?;
+        assert!(scans > 0, "la recherche n'est jamais passée par l'index {index}");
+    }
     Ok(())
 }
 

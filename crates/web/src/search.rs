@@ -18,9 +18,21 @@ use store::search::SearchRow;
 use store::tags::{CatalogueTag, TagState};
 
 use crate::conversation_page::{known_language, tag_label};
+use crate::inbox::Nav;
 use crate::inbox::status_key;
 use crate::session::Signed;
-use crate::{AppState, assets, i18n, render, with_csrf};
+use crate::{AppState, assets, i18n, render, with_nav};
+
+/// Touches de la page, pour l'aide : (touche, clé de traduction).
+const SHORTCUTS: [(&str, &str); 7] = [
+    ("j", "shortcut-next"),
+    ("k", "shortcut-previous"),
+    ("x", "search-bulk-key"),
+    ("/", "search-label"),
+    ("Esc", "search-back"),
+    ("Ctrl K", "shortcut-palette"),
+    ("?", "shortcut-help"),
+];
 
 /// Une demande trouvée, prête pour l'affichage.
 #[derive(Clone)]
@@ -57,6 +69,7 @@ struct Group {
 #[template(path = "search.html")]
 struct SearchPage<'a> {
     tr: i18n::Tr<'a>,
+    nav: Nav,
     csrf_token: String,
     /// Mots tels qu'affichés dans le champ (déjà nettoyés, ou tels que reçus s'ils sont trop longs).
     text: String,
@@ -75,6 +88,8 @@ struct SearchPage<'a> {
     more: bool,
     /// Cases et gestes en lot : seulement pour qui peut traiter les demandes.
     can_bulk: bool,
+    /// Touches de la page ; cocher seulement pour qui a des cases.
+    shortcuts: Vec<(&'static str, &'static str)>,
     /// Étiquettes actives et personnes qui peuvent recevoir des demandes : (identifiant, nom).
     bulk_tags: Vec<(String, String)>,
     bulk_people: Vec<(String, String)>,
@@ -283,7 +298,7 @@ pub(crate) async fn page(
     let text_query = text.as_ref().map_or_else(String::new, |t| {
         format!("q={}&", url::form_urlencoded::byte_serialize(t.as_str().as_bytes()).collect::<String>())
     });
-    with_csrf(&state, &headers, |tr, csrf_token| {
+    with_nav(&state, &headers, &principal, "", |tr, csrf_token, nav| {
         let mut groups = grouped
             .into_iter()
             .map(|g| {
@@ -312,6 +327,7 @@ pub(crate) async fn page(
         let bulk_people = people.iter().map(|a| (a.id.clone(), neutralize_bidi(&a.display_name))).collect();
         let ways = GroupBy::ALL.iter().map(|w| (w.as_str(), format!("search-by-{}", w.as_str()))).collect();
         render(&SearchPage {
+            nav,
             tr,
             csrf_token,
             text: text_shown,
@@ -325,9 +341,11 @@ pub(crate) async fn page(
             first,
             more: page.more,
             can_bulk,
+            shortcuts: SHORTCUTS.into_iter().filter(|(key, _)| can_bulk || *key != "x").collect(),
             bulk_tags,
             bulk_people,
             report,
         })
     })
+    .await
 }

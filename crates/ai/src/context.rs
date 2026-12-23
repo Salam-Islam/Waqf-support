@@ -375,6 +375,18 @@ mod tests {
         Ok(())
     }
 
+    /// Au-delà de `AI_REDACT_MAX_CHARS`, exactement `AI_QUESTION_UNSURE_TAIL_CHARS` caractères sont jetés, puis le mot entamé.
+    #[test]
+    fn ac_p6_t2_unsure_tail_dropped_exactly() -> R {
+        let url = format!("www.exemple.org/{}", "b".repeat(6_984));
+        // 7 000 caractères d'adresse, puis 333 mots entiers ; les 200 derniers caractères tiennent 66 mots et les deux
+        // lettres d'un autre : 266 restent. Un caractère de plus ou de moins en ferait partir un autre.
+        let question = Question::prepare(&format!("{url}{}", " mm".repeat(400)))?;
+        assert!(question.cut);
+        assert_eq!(question.masked.text(), format!("[URL_1]{}", " mm".repeat(266)));
+        Ok(())
+    }
+
     #[test]
     fn ac_p6_t2_context_fits_and_keeps_order() -> R {
         let long = |c: &str| c.repeat(limits::RESPONSE_TEXT_MAX_CHARS / c.chars().count());

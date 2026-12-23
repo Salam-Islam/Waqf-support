@@ -1,6 +1,6 @@
 //! Santé des tâches de fond, lue par la sonde interne `/tasksz` : les boucles muettes (P1-T18b), le verdict de l'email
-//! canari (P2-T17), celui de l'empreinte d'audit (P2-T18), celui du rapprochement (P2-T10b) et les
-//! réponses bloquées par leur boîte (EMAIL §4.4). Que des noms fixes du code, jamais une donnée.
+//! canari (P2-T17), celui de l'empreinte d'audit (P2-T18), celui du rapprochement (P2-T10b), les
+//! réponses bloquées par leur boîte (EMAIL §4.4) et le dossier des indésirables introuvable (EMAIL §2). Que des noms fixes du code, jamais une donnée.
 
 use std::sync::Arc;
 
@@ -8,7 +8,7 @@ use domain::ports::TaskHealth;
 use domain::timestamp::Timestamp;
 
 use crate::heartbeat::Heartbeats;
-use crate::{audit_anchor, canary, outbox, reconcile};
+use crate::{audit_anchor, canary, outbox, reception, reconcile};
 
 /// Le relevé des empreintes d'audit parties et le journal ne concordent pas.
 pub const AUDIT_GAP: &str = "audit_ecart";
@@ -22,6 +22,7 @@ pub struct Health {
     pub audit: Arc<audit_anchor::Verdict>,
     pub reconcile: Arc<reconcile::Verdict>,
     pub sending: Arc<outbox::Verdict>,
+    pub reception: Arc<reception::Verdict>,
 }
 
 impl TaskHealth for Health {
@@ -38,6 +39,7 @@ impl TaskHealth for Health {
             (self.reconcile.overdue(), reconcile::OVERDUE),
             (self.reconcile.broken(), reconcile::BROKEN),
             (self.sending.blocked(), outbox::BLOCKED),
+            (self.reception.raised(), reception::JUNK_MISSING),
         ];
         names.extend(alarms.into_iter().filter(|(raised, _)| *raised).map(|(_, name)| name));
         names

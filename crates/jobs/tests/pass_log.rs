@@ -27,6 +27,7 @@ async fn ac_p2_t19_pass_line_has_fixed_fields_only() {
         (Task::AuditAnchor, "empreinte_audit"),
         (Task::Reconcile, "rapprochement"),
         (Task::Erasure, "effacement"),
+        (Task::QueueCheck, "controle_file"),
     ];
     for (task, name) in names {
         pass_log::watch(task, async {}).await.0.done(3);

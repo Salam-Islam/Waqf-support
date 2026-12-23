@@ -24,6 +24,7 @@ L'adaptateur IMAP DOIT supporter `LOGIN`/`PLAIN` sur TLS **et** `XOAUTH2` (pour 
 ```
 IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossier des indésirables ──► récupérer le brut (FETCH BODY.PEEK[])
   ·  Email présent dans la boîte (la recherche IMAP le trouve) mais que le serveur ne rend pas : le lot s'arrête avant lui, voir plus bas
+  ·  Dossier des indésirables introuvable (renommé) ou refusé : ligne `ERROR` avec son nom et `indesirables_introuvables` sur `/tasksz`, la réception continue à son rythme habituel
   1. Bornes (domain::limits) : taille ≤ 25 Mio, en-têtes ≤ 1 Mio  → sinon ligne `rejected` du registre `inbound_emails`
   2. Stocker le brut (BlobStore, clé SHA-256) ; si le SHA-256 existe déjà → fin (idempotent)
   ·  Avant l'étape 3, le traitement (tâche séparée de la relève) inscrit un début en base (`inbound_starts`, P1-T18c) : un email
@@ -141,7 +142,7 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 ### 4.4 Échecs et doublons
 - Erreur SMTP permanente (5xx **sur le message** : `MAIL FROM`, `RCPT TO`, `DATA`, contenu), relances épuisées ou résultat inconnu → événement `PublicReplyFailed`, pas de relance. La demande revient à « ouverte » si elle ne l'était plus
   (en attente, reportée, résolue), donc dans la file de l'équipe, et les pages ouvertes se relisent (`conv_changed`). Aucune annonce n'est envoyée à l'auteur.
-- Erreur temporaire (4xx, réseau) → relance avec backoff (1, 5, 15 puis 60 minutes, 5 essais).
+- Erreur temporaire (4xx, réseau) → relance avec backoff (1, 5, 15 puis 60 minutes, 5 essais). Une boîte injoignable (réseau, chiffrement, identifiants, coupure en plein envoi) est écartée jusqu'à la fin du passage : ses autres réponses attendent sans tentative comptée, celles des autres boîtes partent. Limite : les annonces, envoyées juste avant, n'en disent rien aux réponses ; une boîte muette coûte donc deux attentes par passage, pas une.
 - **Boîte inutilisable** (audit du 22 déc. 2026, E4) : identifiants refusés à `AUTH` (535, ou aucun mécanisme commun), secret illisible ou
   chiffrement refusé. Le refus vise la boîte, pas le message : la réponse reste en file, avec le même barème puis un essai par heure,
   jusqu'à 24 heures après son départ prévu (`limits::OUTBOX_HOLD_MAX`) ; après, échec définitif et la demande revient à l'équipe.
@@ -225,12 +226,19 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 Heuristiques combinées, testées sur le corpus :
 - Couper au premier séparateur de citation reconnu : `On … wrote:` ; `Le … a écrit :` ; `El … escribió:` ; `Il … ha scritto:` ; `Am … schrieb:` ; `في … كتب:` ; `بتاريخ … كتب` ;
   `-----Original Message-----` ; `De : … Envoyé : …` (Outlook, aussi `Da: … Inviato: …`) ; blocs `>` en fin de message ; `<blockquote type="cite">` ; `div.gmail_quote` ; `#divRplyFwdMsg`.
-- Retirer les signatures : `-- ` standard, « Envoyé de mon iPhone » / « Sent from my … » / « أرسلت من … ».
+- Retirer les signatures : `-- ` standard, « Envoyé de mon iPhone » / « Sent from my … » / « أرسلت من … », seulement si le reste de la ligne ne nomme qu'un appareil connu.
 - Si le résultat fait moins de 2 caractères : garder le corps complet (ne jamais afficher un message vide).
 - Le corps complet reste toujours accessible : le bouton « ••• » du message montre ce qui suit le texte nouveau (« Signature et message cité ») ou, si le texte nouveau n'ouvre pas le message, tout le texte d'origine (« Afficher tout »). Ce texte n'est jamais mis en forme.
 - Garde-fous (P1-T6a, `domain::quote`) : on ne coupe qu'en début de ligne et on ne retire qu'une fin du corps. Un en-tête « Le … a écrit : »
   doit contenir un chiffre (la date) et tenir en 300 caractères ; sur deux lignes, seulement si la coupure tombe autour de l'adresse (Gmail coupe juste après l'adresse, ou juste avant quand le nom est long) et que la 2e ligne n'est pas à elle seule un en-tête ; un en-tête coupé en trois lignes n'est pas reconnu. Le texte nouveau est calculé à la réception : un email déjà reçu garde son découpage.
-  Les blocs `>` intercalés avec des réponses sont gardés.
+  Une réponse écrite **sous** une citation marquée `>`, ou entre ses lignes, est gardée, avec l'en-tête et les lignes `>` au-dessus d'elle (audit du 22 déc. 2026, T2) :
+  on ne coupe qu'après la dernière ligne `>` suivie d'un texte de la personne (une signature seule n'en est pas un). Un en-tête suivi d'un texte **sans** `>` ne coupe que
+  s'il porte une adresse entre chevrons (`<…@…>`) ; sinon c'est une phrase (« Le 12, l'imam nous a écrit : »). « Von meinem … » n'est une signature que si la ligne finit par « gesendet ».
+  Une citation **sans marque** (en-tête à adresse, bloc `De : … Envoyé : …` ou « message d'origine » dont le texte ne commence pas par `>`) se retire jusqu'au bout,
+  même si elle contient des lignes `>` puis du texte : c'est le cas de nos propres réponses, dont le pied suit le message cité.
+  Une ligne « Envoyé de mon … » qui contient un mot inconnu (« Envoyé de mon téléphone hier, sans réponse. ») est une phrase et s'affiche ; une signature d'appareil inconnu aussi.
+  **Restent cachés** (rien ne les distingue d'une citation ou d'une signature ; « ••• » les montre) : une réponse sous une citation que la messagerie ne marque pas d'un `>`
+  (Outlook, Yahoo), y compris si la personne a effacé le début de la citation marquée et écrit juste sous l'en-tête à adresse, et un texte de 10 lignes ou moins sous une ligne `--`. À l'inverse, une longue ligne citée que la messagerie a coupée sans remettre le `>` fait afficher la citation entière.
 - **Email en HTML seul** (audit du 22 déc. 2026, E10 et T5) : sans partie texte, ou si elle est blanche, le corps est le texte tiré du HTML
   **nettoyé** (§6, donc après ses bornes de taille, de balises et de recopies ), 200 000 caractères au plus
   (`mail::html_text`). Un `<blockquote>` y devient des lignes `> `, que les règles ci-dessus reconnaissent. La recherche, l'extrait, l'écran et la
@@ -270,7 +278,7 @@ russe, persan, ourdou, sindhi, pachto…).
 
 Limites connues : une langue hors de la liste reste inconnue ; un texte très court ou sans mots de liaison aussi (« écran noir
 mosquée ») ; deux langues très proches d'une des nôtres peuvent être prises pour elle (galicien pour le portugais, afrikaans pour le
-néerlandais) ; un message qui mêle deux langues reçoit celle qui domine ; une réponse écrite sous la citation reste inconnue.
+néerlandais) ; un message qui mêle deux langues reçoit celle qui domine ; une réponse écrite sous une citation sans marque `>` n'est pas lue, donc sa langue reste inconnue ; sous une citation marquée, elle est lue sans les lignes `>`.
 **À la réception (T13c2).** `mail::parse` appelle `detect` et range le résultat dans `ParsedEmail.language`. Sans partie texte (ou avec une
 partie texte vide), le texte est tiré du HTML, coupé à sa première citation (`<blockquote>`) ; un `Content-Language` écrit plusieurs fois
 est ignoré. `store::ingest` écrit ensuite, dans la transaction de l'email :
@@ -295,7 +303,7 @@ demandes ouvertes avant cette version gardent une langue vide. Limites connues :
 - Liens : `http`, `https` et `mailto` seulement, `target="_blank"` et `rel="noopener noreferrer"` ; le `title` d'un lien est retiré
   (il pourrait afficher une autre adresse), le navigateur montre la vraie au survol. URL relatives refusées.
 - Nettoyage (P1-T6b, `mail::html::sanitize`) à la réception (`body_html_clean`) puis de nouveau à l'affichage ; au-delà de 512 Kio ou
-  20 000 balises, à l'entrée comme à la sortie, seul le texte s'affiche. Contrôles bidirectionnels retirés. Images `cid:` retirées jusqu'à P1-T7 (analyse antivirus).
+  20 000 balises, à l'entrée comme à la sortie, seul le texte s'affiche. Sous cette taille le HTML n'est jamais coupé ; au-delà, un email sans texte écrit garde celui tiré de son HTML. Contrôles bidirectionnels retirés. Images `cid:` retirées jusqu'à P1-T7 (analyse antivirus).
 
 - **Recopies bornées** (audit du 22 déc. 2026, E2) : l'analyse HTML5 recopie dans chaque nouveau paragraphe les balises de mise en forme restées ouvertes ; `n` balises puis `n` paragraphes donnent `n²` éléments, et 30 Kio pouvaient épuiser la mémoire de l'application. Avant l'analyse, `mail::html_copies` majore cette mémoire ; au-delà de `EMAIL_HTML_MAX_COPIED_KIB` (64 Mio), seul le texte s'affiche. Une balise y est comptée ouverte jusqu'à la fin, sauf si tout ce qui la sépare de sa fermeture est exactement équilibré : compter « ouvertes moins fermées » se contourne (fermeture dans un commentaire, un script, une cellule, après 8 blocs). Deux exceptions vérifiées contre l'analyse réelle : un `<a>` mal fermé ne compte plus dès le lien suivant (moins de 8 balises entre les deux, ni tableau ni cellule), et un `svg`, `object`, `select` ou `template` au contenu simple est lu d'un coup, sans effet sur la suite. Une grande infolettre ou un long fil cité restent sous 20 % de la borne (`ac_p1_t6_real_layouts_stay_accepted`).
 - **Temps borné** : au plus 256 attributs par balise et 3 000 éléments ouverts les uns dans les autres, sinon texte seul. `mail::html_nest` majore cette profondeur en suivant les fermetures certaines : une balise oubliée dans un bloc qui se ferme ne compte plus. Après une construction qu'il ne sait pas suivre (fermetures croisées dans un tableau, élément `svg`, `object` ou `select` au contenu compliqué…), ce qui était ouvert reste compté : au pire, un email très long et très mal formé s'affiche en texte seul. Le nettoyage se fait hors de la boucle asynchrone, trois à la fois au plus.

@@ -1,4 +1,4 @@
-//! Page `/admin/team`, « Qui peut quoi » (P5-T14d2a, G12, G13, SPEC AC-RBAC-5-4) : chaque compte actif, son rôle, ses
+//! Page `/admin/team`, « Équipe » (P5-T14d2a, G12, G13, SPEC AC-RBAC-5-4) : chaque compte actif, son rôle, ses
 //! droits en plus encore actifs avec leur date de fin et sa dernière connexion, pour la revue trimestrielle des accès.
 //! En lecture seule, réservée à qui gère l'équipe (`CanManageTeam`, D16) : 404 pour les autres, renvoi à la connexion
 //! sans session. S'il ne reste qu'un propriétaire actif, un avertissement le dit (G13). Ni adresse ni numéro de compte.
@@ -14,8 +14,9 @@ use domain::rights::{Extra, TeamChange, may_change};
 use domain::{Role, Timestamp};
 use store::team::{self, Member};
 
+use crate::inbox::Nav;
 use crate::session::Signed;
-use crate::{AppState, assets, i18n, render, with_csrf};
+use crate::{AppState, assets, i18n, render, with_nav};
 
 /// Un droit en plus prêt pour l'affichage : clé de traduction et date de fin (AAAA-MM-JJ), s'il en a une.
 struct ExtraRow {
@@ -36,6 +37,7 @@ struct Row {
 #[template(path = "admin_team.html")]
 struct TeamPage<'a> {
     tr: i18n::Tr<'a>,
+    nav: Nav,
     csrf_token: String,
     rows: Vec<Row>,
     truncated: bool,
@@ -81,7 +83,7 @@ fn row(cap: &CanManageTeam, member: Member) -> Row {
 }
 
 fn internal(error: &dyn std::fmt::Display) -> Response {
-    tracing::error!(%error, "page « Qui peut quoi » : erreur");
+    tracing::error!(%error, "page « Équipe » : erreur");
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
@@ -103,7 +105,8 @@ pub(crate) async fn page(
         _ => None,
     };
     let rows = found.members.into_iter().map(|member| row(&cap, member)).collect();
-    with_csrf(&state, &headers, |tr, csrf_token| {
-        render(&TeamPage { tr, csrf_token, rows, truncated: found.truncated, owner_warning, max })
+    with_nav(&state, &headers, &principal, "/admin/team", |tr, csrf_token, nav| {
+        render(&TeamPage { nav, tr, csrf_token, rows, truncated: found.truncated, owner_warning, max })
     })
+    .await
 }

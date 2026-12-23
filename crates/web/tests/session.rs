@@ -101,8 +101,9 @@ async fn ac_p0_t8b_logout_revokes_session() -> R<()> {
     let csrf_cookie =
         headers.get(header::SET_COOKIE).ok_or("cookie CSRF")?.to_str()?.split(';').next().ok_or("vide")?.to_owned();
     // Le jeton CSRF est lié à la session du navigateur (P0-T8b4b) : un jeton par jeu de cookies.
-    let logout = async |cookie: String| -> R<(StatusCode, HeaderMap, String)> {
-        let page = Request::get("/").header(header::COOKIE, cookie.clone()).body(Body::empty())?;
+    let logout = async |cookie: String, signed_in: bool| -> R<(StatusCode, HeaderMap, String)> {
+        let at = if signed_in { "/passkeys" } else { "/" };
+        let page = Request::get(at).header(header::COOKIE, cookie.clone()).body(Body::empty())?;
         let (_, _, html) = send(&app, page).await?;
         let csrf_token = html
             .split(r#"<meta name="csrf-token" content=""#)
@@ -119,7 +120,7 @@ async fn ac_p0_t8b_logout_revokes_session() -> R<()> {
         send(&app, req).await
     };
 
-    let (status, headers, _) = logout(format!("{csrf_cookie}; __Host-sid={token}")).await?;
+    let (status, headers, _) = logout(format!("{csrf_cookie}; __Host-sid={token}"), true).await?;
     assert_eq!((status, &headers[header::LOCATION]), (StatusCode::SEE_OTHER, &"/".parse::<header::HeaderValue>()?));
     assert_eq!(headers[header::SET_COOKIE], CLEARED, "le navigateur oublie le cookie");
     let revoked: bool = sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM sessions").fetch_one(&pool).await?;
@@ -136,7 +137,7 @@ async fn ac_p0_t8b_logout_revokes_session() -> R<()> {
 
     // Session déjà révoquée, ou pas de session : même réponse, rien de plus à l'audit.
     for cookie in [format!("{csrf_cookie}; __Host-sid={token}"), csrf_cookie.to_owned()] {
-        let (status, headers, _) = logout(cookie).await?;
+        let (status, headers, _) = logout(cookie, false).await?;
         assert_eq!(
             (status, &headers[header::SET_COOKIE]),
             (StatusCode::SEE_OTHER, &CLEARED.parse::<header::HeaderValue>()?)
@@ -218,7 +219,7 @@ async fn ac_p0_t8b_logout_other_sessions() -> R<()> {
         html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("jeton")?.split('"').next().ok_or("jeton")?;
     let csrf_cookie =
         headers.get(header::SET_COOKIE).ok_or("cookie CSRF")?.to_str()?.split(';').next().ok_or("vide")?.to_owned();
-    let page = Request::get("/").header(header::COOKIE, format!("{csrf_cookie}; __Host-sid={current}"));
+    let page = Request::get("/passkeys").header(header::COOKIE, format!("{csrf_cookie}; __Host-sid={current}"));
     let (_, _, html) = send(&app, page.body(Body::empty())?).await?;
     assert!(html.contains(r#"hx-post="/sessions/others""#), "{html}");
     let token =

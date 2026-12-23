@@ -605,7 +605,7 @@ pub(crate) async fn page(
         Ok(screen) => screen,
         Err(code) => return code.into_response(),
     };
-    screen.actions = actions;
+    screen.nav.actions = actions;
     // La suivante de la liste, sinon celle d'avant ; hors de la page chargée (longue file, demande ouverte par la
     // recherche) ou dernière ligne d'une page qui a une suite : la tête de la liste, la plus pressée.
     let next = match screen.rows.iter().position(|row| row.current) {
