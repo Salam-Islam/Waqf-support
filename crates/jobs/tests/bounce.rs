@@ -10,13 +10,15 @@ use domain::ids::MailboxId;
 use domain::mailbox::{MailFolder, SecretName, UidValidity};
 use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
 use domain::timestamp::Timestamp;
+use jobs::ack::FloodAlert;
 use jobs::outbox::{Outcome, run_once};
-use jobs::processing::process_batch;
+use jobs::processing::{Settings, process_batch};
 use jobs::reception::ingest_once;
 use mail::MemorySource;
 use mail::reply::{ReplyKey, ReplyKeys};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use store::ack::AutoAcks;
 use store::blobs::FsBlobStore;
 use store::mailboxes::MailboxConfig;
 
@@ -113,8 +115,9 @@ impl Fixture {
         self.source.deliver(folder, raw.into_bytes())?;
         ingest_once(&mut self.source, &self.blobs, &self.app, self.config.id, folder).await?;
         let prefix = ConversationPrefix::parse("WS")?;
-        let mailboxes = std::slice::from_ref(&self.config);
-        let done = process_batch(&self.app, &self.blobs, mailboxes, &prefix, None, at(HOUR)?, || false).await?;
+        let (mailboxes, flood) = (std::slice::from_ref(&self.config), FloodAlert::default());
+        let settings = Settings { prefix: &prefix, keys: None, acks: AutoAcks::Off, flood: &flood };
+        let done = process_batch(&self.app, &self.blobs, mailboxes, settings, at(HOUR)?, || false).await?;
         assert_eq!(done.ingested, 1, "{done:?}");
         Ok(())
     }

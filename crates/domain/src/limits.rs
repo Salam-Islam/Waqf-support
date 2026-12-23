@@ -830,6 +830,16 @@ pub const REPORT_RETURN_WINDOW: Duration = Duration::from_hours(168);
 /// 13 × 3 × 3 pour l'autre ; leur travail suit le nombre de demandes de la période (index de la migration 0071).
 pub const REPORT_CONVERSATIONS_MAX: usize = 250_000;
 
+// Accusé de réception automatique (P1-T16a, EMAIL §4.2).
+/// Accusés écrits au plus par heure glissante, toutes boîtes et adresses confondues : quelqu'un qui usurpe mille adresses
+/// ne nous fait pas écrire à mille inconnus. Au-delà, rien n'est envoyé et une alerte est journalisée.
+pub const ACK_MAX_PER_HOUR: u32 = 60;
+/// Un email daté de plus longtemps (ancienne boîte relevée pour la première fois) ne reçoit pas d'accusé, et un accusé
+/// pas encore parti après ce délai est abandonné : il tromperait, arrivé trop tard.
+pub const ACK_MAX_AGE: Duration = Duration::from_hours(24);
+/// Avance admise de l'horloge de l'expéditeur : daté de plus loin dans le futur, l'âge d'un email est inconnu.
+pub const ACK_CLOCK_SKEW: Duration = Duration::from_hours(1);
+
 // Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
 /// Texte Markdown d'un article ; un article arabe de 64 Kio fait environ 30 000 caractères.
@@ -838,3 +848,7 @@ pub const ARTICLE_SLUG_MAX_BYTES: usize = 80;
 /// Langues d'un article, au plus : autant que pour une réponse de la bibliothèque.
 pub const ARTICLE_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
 pub const KB_COLLECTIONS_MAX: usize = 50;
+/// Articles, une page par langue, archivés compris : environ 60 sujets repris d'Intercom, avec une large marge.
+pub const ARTICLES_MAX: usize = 2_000;
+/// Versions publiées d'un article : une par semaine pendant près de 20 ans.
+pub const ARTICLE_VERSIONS_MAX: i32 = 1_000;

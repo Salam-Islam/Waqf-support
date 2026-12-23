@@ -11,16 +11,17 @@ use domain::limits;
 use domain::ports::RawSha256;
 use domain::timestamp::Timestamp;
 use domain::{ConversationId, MessageId};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 
 use crate::conversation::{Change, RepoError, read, since_queued, write_change};
 use crate::recipient;
 
 /// Une ligne réservée : son identifiant, le message à envoyer, et le numéro de cette tentative (1 à 5).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Claimed {
     pub outbox_id: String,
     pub message_id: String,
+    #[sqlx(try_from = "i32")]
     pub attempts: u32,
     /// Départ prévu (`outbox.not_before`), en microsecondes UTC : depuis quand la réponse attend.
     pub due_us: i64,
@@ -89,7 +90,7 @@ const LAST_BACKOFF: u64 = {
     last
 };
 
-/// Boîte dont une réponse ou une annonce en file a eu son mot de passe refusé.
+/// Boîte dont une réponse, un accusé ou une annonce en file a eu son mot de passe refusé.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     pub address: String,
@@ -99,19 +100,23 @@ pub struct Refusal {
     pub waiting: bool,
 }
 
-/// Les boîtes au mot de passe refusé. Tout ce qui envoie par une boîte la consulte (réponses, annonces, empreinte d'audit,
-/// sonde du canari) : un seul essai pour tous, sinon le fournisseur pourrait verrouiller le compte. Une annonce part de la
+/// Les boîtes au mot de passe refusé. Tout ce qui envoie par une boîte la consulte (réponses, accusés, annonces, empreinte
+/// d'audit, sonde du canari) : un seul essai pour tous, sinon le fournisseur pourrait verrouiller le compte. Une annonce part de la
 /// première boîte activée (`notices::sender`). Une ligne close après un refus retient la boîte jusqu'à l'heure de l'essai
 /// suivant (sinon, un jour après, chaque ligne trop ancienne laisserait la suivante essayer aussitôt), et ses refus comptent
 /// une heure de plus : celle qui prend le relais garde le rythme. `except` : la ligne (`outbox.id`) qui vient d'essayer.
-async fn refusals(conn: &mut PgConnection, now: Timestamp, except: Option<&str>) -> Result<Vec<Refusal>, RepoError> {
+pub(crate) async fn refusals(
+    conn: &mut PgConnection,
+    now: Timestamp,
+    except: Option<&str>,
+) -> Result<Vec<Refusal>, RepoError> {
     let rows: Vec<(String, i32, bool)> = sqlx::query_as(
         "SELECT b.address::text, max(r.attempts),
                 bool_or(r.lease_until IS NOT NULL OR r.next_attempt_at > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond')
          FROM outbox r LEFT JOIN messages m ON m.id = r.message_id LEFT JOIN conversations c ON c.id = m.conversation_id
-         JOIN mailboxes b ON b.id = CASE WHEN r.kind = 'send_email' THEN c.mailbox_id
+         JOIN mailboxes b ON b.id = CASE WHEN r.kind <> 'notify_agent' THEN c.mailbox_id
                                          ELSE (SELECT id FROM mailboxes WHERE enabled ORDER BY id LIMIT 1) END
-         WHERE r.kind IN ('send_email', 'notify_agent') AND r.sent_at IS NULL AND r.send_error ~ $2
+         WHERE r.kind IN ('send_email', 'ack_email', 'notify_agent') AND r.sent_at IS NULL AND r.send_error ~ $2
            AND ((r.cancelled_at IS NULL AND r.dead_at IS NULL)
                 OR r.next_attempt_at > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - $3::bigint * interval '1 second')
            AND ($4::uuid IS NULL OR r.id <> $4::uuid)
@@ -231,7 +236,7 @@ async fn lock_conversation(tx: &mut PgConnection, message_id: &str) -> Result<St
 /// relève (`FOR NO KEY UPDATE` sur ses curseurs). Toujours dans le même ordre : pas d'interblocage entre travailleurs.
 /// Toutes les boîtes sont verrouillées, pas seulement celles qui ont une réponse due : borne acceptée, il y en a au plus
 /// `MAX_MAILBOXES`, et un verrou partagé ne bloque qu'un changement de mode, geste rare lancé à la main.
-async fn lock_mailboxes(tx: &mut PgConnection) -> Result<(), RepoError> {
+pub(crate) async fn lock_mailboxes(tx: &mut PgConnection) -> Result<(), RepoError> {
     sqlx::query("SELECT count(*) FROM (SELECT 1 FROM mailboxes ORDER BY id FOR KEY SHARE) AS locked")
         .execute(&mut *tx)
         .await?;
@@ -383,7 +388,7 @@ async fn record(tx: &mut PgConnection, conversation: &str, command: Command, now
 /// rien ne part. Une ligne par tentative (`outbound_emails`, ajout seul), numérotée à la suite : au-delà du barème
 /// (`finish_failed`), le compteur de la ligne d'outbox n'avance plus. Le destinataire n'est jamais journalisé.
 pub async fn record_handover(
-    pool: &PgPool,
+    conn: impl PgExecutor<'_>,
     _cap: &CanRecordSend,
     claimed: &Claimed,
     recipient: &str,
@@ -403,7 +408,7 @@ pub async fn record_handover(
     .bind(i64::try_from(size_bytes).map_err(|_| RepoError::Corrupt)?)
     .bind(i32::try_from(claimed.attempts).map_err(|_| RepoError::Corrupt)?)
     .bind(now.as_unix_micros())
-    .execute(pool)
+    .execute(conn)
     .await?;
     Ok(())
 }
@@ -465,12 +470,12 @@ pub async fn finish_failed(
 
 /// Une réponse attend-elle parce que sa boîte est inutilisable (identifiants ou chiffrement refusés, deux fois au moins :
 /// un refus isolé n'alerte pas) ou son serveur en panne (quatre essais au moins, soit une vingtaine de minutes : une
-/// coupure brève se répare seule) ? Une annonce au mot de passe refusé compte aussi : elle essaie pour toute la boîte. Lu
+/// coupure brève se répare seule) ? Une annonce ou un accusé au mot de passe refusé compte aussi : il essaie pour toute la boîte. Lu
 /// par la surveillance.
 pub async fn blocked_by_mailbox(pool: &PgPool) -> Result<bool, RepoError> {
     let blocked = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM outbox WHERE sent_at IS NULL AND dead_at IS NULL AND cancelled_at IS NULL
-                        AND (kind IN ('send_email', 'notify_agent') AND attempts >= 2 AND send_error ~ $1
+                        AND (kind IN ('send_email', 'ack_email', 'notify_agent') AND attempts >= 2 AND send_error ~ $1
                              OR kind = 'send_email' AND attempts >= 2 AND send_error = 'tls'
                              OR kind = 'send_email' AND attempts >= 4 AND send_error IN ('network', 'smtp_transient:421')))",
     )
@@ -479,11 +484,12 @@ pub async fn blocked_by_mailbox(pool: &PgPool) -> Result<bool, RepoError> {
 }
 
 /// Réglages SMTP de la boîte d'une conversation (sans le secret).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MailboxSmtp {
     pub address: String,
     pub reply_domain: String,
     pub host: String,
+    #[sqlx(try_from = "i32")]
     pub port: u16,
     pub secret_ref: String,
     /// La boîte accepte les adresses « + » : seule condition d'un `Reply-To` signé (EMAIL §3).

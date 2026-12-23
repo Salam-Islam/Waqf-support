@@ -65,6 +65,7 @@ pub async fn email_enters(
         now: Timestamp::from_unix_micros(at)?,
         html_clean: None,
         files: &[],
+        acks: store::ack::AutoAcks::Off,
     };
     let cap = CanIngest::for_reception_job;
     let caps = ReceptionCaps { open: cap(), status: cap(), language: cap() };
