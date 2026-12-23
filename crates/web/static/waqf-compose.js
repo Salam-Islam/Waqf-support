@@ -817,3 +817,65 @@
     area.addEventListener("click", close);
   });
 })();
+(() => {
+  "use strict";
+  // Réponses types (P1-T22d) : une langue à la fois, donc un texte commencé quitte l'écran quand on change de langue, de
+  // réponse, ou qu'on enregistre le passage d'à côté. Il est gardé dans l'onglet, par agent, adresse et champ, et revient
+  // jusqu'à son enregistrement ; la déconnexion l'efface comme les autres (`waqf.`). `expected` : la révision lue en
+  // l'écrivant ; elle revient avec lui, le serveur refuse alors d'écraser ce qu'un collègue a enregistré entre-temps.
+  const writer = () => document.querySelector(".corps[data-writer]")?.dataset.writer ?? "";
+  const prefix = "waqf.reponse:";
+  const hidden = (form, name) => form.querySelector(`input[type="hidden"][name="${name}"]`);
+  const texts = (form) => Array.from(form.querySelectorAll('textarea, input[name="title"]'));
+  const source = (form) => document.getElementById(form.querySelector("button")?.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+  const key = (field) => {
+    const form = field.form;
+    const place = ["lang", "part", "at"].map((name) => hidden(form, name)?.value ?? "").join(":");
+    return `${prefix}${writer()}:${form.getAttribute("hx-post")}:${place}:${field.name}`;
+  };
+  const guarded = (form) => form instanceof HTMLFormElement && form.matches(".corps[data-writer] form");
+  document.addEventListener("input", (event) => {
+    const field = event.target;
+    if (!guarded(field?.form) || !texts(field.form).includes(field)) return;
+    try {
+      if (field.value === field.defaultValue) window.sessionStorage.removeItem(key(field));
+      else {
+        const kept = { text: field.value, source: source(field.form), expected: hidden(field.form, "expected")?.value };
+        window.sessionStorage.setItem(key(field), JSON.stringify(kept));
+      }
+    } catch {
+      // stockage refusé : rien n'est gardé
+    }
+  });
+  document.addEventListener("htmx:after:request", (event) => {
+    const ctx = event.detail?.ctx;
+    const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest("form") : null;
+    if (!guarded(form) || !ctx.response || ctx.response.status >= 300) return;
+    try {
+      for (const field of texts(form)) window.sessionStorage.removeItem(key(field));
+    } catch {
+      // stockage refusé : rien n'était gardé
+    }
+  });
+  document.addEventListener("DOMContentLoaded", () => {
+    try {
+      for (const name of Object.keys(window.sessionStorage)) {
+        if (writer() && name.startsWith(prefix) && !name.startsWith(`${prefix}${writer()}:`)) window.sessionStorage.removeItem(name);
+      }
+      for (const form of document.querySelectorAll(".corps[data-writer] form")) {
+        for (const field of texts(form)) {
+          const kept = JSON.parse(window.sessionStorage.getItem(key(field)) ?? "null");
+          // Un passage dont l'original a changé n'est plus celui que ce texte traduit.
+          if (!kept || kept.source !== source(form)) continue;
+          field.value = kept.text;
+          const read = hidden(form, "expected");
+          if (read && !hidden(form, "part")) read.value = kept.expected;
+          const fold = field.closest("details");
+          if (fold) fold.open = true;
+        }
+      }
+    } catch {
+      // stockage refusé ou illisible : les textes du serveur restent
+    }
+  });
+})();

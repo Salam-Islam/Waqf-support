@@ -19,7 +19,7 @@
       // stockage refusé : le choix reste en mémoire jusqu'au rechargement
     }
   }
-  // Liste des demandes (P1-T22c, DIRECTION §2) : toujours ouverte sur l'inbox. À côté d'une demande : ouverte dès 62rem, repliée
+  // Liste (P1-T22c, DIRECTION §2) : toujours ouverte quand elle est seule. À côté d'une demande ou d'une réponse type : ouverte dès 62rem, repliée
   // en dessous (la navigation reste) ; le dernier choix de la personne est gardé (`waqf.volet`), sauf au téléphone, où elle
   // est repliée d'office. Renvoie la bascule.
   function setupVolet() {
@@ -27,7 +27,7 @@
     const fold = document.getElementById("volet-fold");
     if (!screen || !fold) return null;
     screen.classList.add("volet-js");
-    if (!screen.classList.contains("demande")) return null;
+    if (!screen.matches(".demande, .ouverte")) return null;
     const wide = window.matchMedia("(min-width: 62rem)");
     const narrow = window.matchMedia("(max-width: 47.9375rem)");
     let chosen = null;
