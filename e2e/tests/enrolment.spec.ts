@@ -2209,11 +2209,11 @@ test("ac_p1_t10_double_click_writes_once_e2e", async ({ browser }, info) => {
     await tab.waitForTimeout(500);
     expect(notes(number), `écart de ${delay} ms`).toBe("1");
   }
-  await tab.goto("/responses");
+  await tab.goto("/responses/new");
   await tab.getByLabel("Titre").fill("Double clic, une fiche");
   await tab.getByLabel("Texte de l'original").fill("Une seule fiche.");
   await tab.getByRole("button", { name: "Enregistrer", exact: true }).dblclick();
-  await expect(tab.getByRole("cell", { name: "Double clic, une fiche" }).first()).toBeVisible();
+  await expect(tab.getByRole("heading", { level: 1, name: "Double clic, une fiche" })).toBeVisible();
   await tab.waitForTimeout(500);
   expect(sql("SELECT count(*) FROM responses WHERE title = 'Double clic, une fiche'")).toBe("1");
   // Au clavier, pendant l'envoi : le second geste tombe.
@@ -2378,8 +2378,8 @@ test("ac_p1_t10_quick_clicks_on_other_buttons_all_count_e2e", async ({ browser }
     await tab.mouse.up({ clickCount });
     await expect(items).toHaveCount(3 - clickCount);
   }
-  await tab.goto("/responses");
-  await tab.route("**/responses", async (route) => {
+  await tab.goto("/responses/new");
+  await tab.route("**/responses/*", async (route) => {
     if (route.request().isNavigationRequest()) await new Promise((resolve) => setTimeout(resolve, 1500));
     await route.continue();
   });
@@ -2390,7 +2390,7 @@ test("ac_p1_t10_quick_clicks_on_other_buttons_all_count_e2e", async ({ browser }
   await created;
   await tab.waitForTimeout(200);
   await tab.keyboard.press("Enter");
-  await expect(tab.getByRole("cell", { name: "Entrée maintenue, une fiche" }).first()).toBeVisible();
+  await expect(tab.getByRole("heading", { level: 1, name: "Entrée maintenue, une fiche" })).toBeVisible();
   expect(sql("SELECT count(*) FROM responses WHERE title = 'Entrée maintenue, une fiche'")).toBe("1");
   await context.close();
 });
@@ -2492,8 +2492,9 @@ test("ac_p1_t12_responses_page_e2e", async ({ browser }, info) => {
   // refus dit le champ et garde la saisie ; aucune violation axe en français et en arabe, thème clair et sombre.
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
   await tab.goto("/inbox");
-  await tab.getByRole("link", { name: "Réponses" }).click();
-  await expect(tab.getByRole("heading", { level: 1, name: "Réponses" })).toBeVisible();
+  await tab.getByRole("link", { name: "Réponses types" }).click();
+  await tab.getByRole("link", { name: "Nouvelle réponse type" }).press("Enter");
+  await expect(tab.getByRole("heading", { level: 1, name: "Nouvelle réponse type" })).toBeVisible();
   await tab.getByLabel("Titre").fill("Changer l'heure de la prière");
   await tab.getByLabel("Texte de l'original").fill("Ouvrez les réglages. Voir [l'aide](https://example.com/aide).");
   await tab.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
@@ -2502,15 +2503,16 @@ test("ac_p1_t12_responses_page_e2e", async ({ browser }, info) => {
   await expect(tab.getByRole("alert")).toBeFocused();
   await tab.getByLabel("Texte de l'original").fill("Ouvrez les réglages. Voir [l'aide](https://example.org/aide/heure).");
   await tab.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
-  await expect(tab.getByRole("cell", { name: "Changer l'heure de la prière" })).toBeVisible();
-  await expect(tab.getByLabel("Titre")).toHaveValue("");
+  await expect(tab.getByRole("heading", { level: 1, name: "Changer l'heure de la prière" })).toBeVisible();
   await context.close();
   for (const language of ["fr", "ar"]) {
     for (const colorScheme of ["light", "dark"] as const) {
       const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
-      expect((await tab.goto("/responses"))?.status()).toBe(200);
-      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      for (const path of ["/responses", "/responses/new"]) {
+        expect((await tab.goto(path))?.status()).toBe(200);
+        const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+        expect(results.violations.map((v) => `${language} ${colorScheme} ${path} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      }
       await context.close();
     }
   }
@@ -2576,6 +2578,60 @@ test("ac_p1_t12_response_manage_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t22_creation_beside_the_list", async ({ browser }, info) => {
+  // P1-T22d : la création s'ouvre à côté de la liste, dans la navigation commune ; un seul bouton plein ; au téléphone, une
+  // zone à la fois et un retour ; ni débordement ni erreur en console, en français et en arabe.
+  for (const language of ["fr", "ar"]) {
+    for (const [colorScheme, width, height] of [["light", 1440, 900], ["dark", 1280, 529], ["light", 390, 800]] as const) {
+      const where = `${language} ${width}`;
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+      await tab.setViewportSize({ width, height });
+      const errors: string[] = [];
+      tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+      tab.on("pageerror", (err) => errors.push(err.message));
+      const inside = () => tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+      const list = tab.locator("#liste");
+      await tab.goto("/responses");
+      expect(await inside(), where).toBe(true);
+      // Sans rien à côté, la liste est la page : `[` ne la replie pas.
+      await tab.locator("body").press("[");
+      await expect(list, where).toBeVisible();
+      await tab.locator('#liste a[href="/responses/new"]').press("Enter");
+      await tab.waitForURL("**/responses/new");
+      const back = tab.locator("main .retour a");
+      if (width === 390) {
+        await expect(list, where).toBeHidden();
+        await expect(back, where).toBeVisible();
+      } else {
+        await expect(back, where).toBeHidden();
+        await expect(tab.locator("#volet a[href=\"/responses\"][aria-current]").first(), where).toBeVisible();
+        await tab.locator("body").press("[");
+        await expect(list, where).toBeHidden();
+        await tab.locator("body").press("[");
+        await expect(list, where).toBeVisible();
+      }
+      const filled = await tab.evaluate(() => {
+        for (const fold of document.querySelectorAll<HTMLDetailsElement>("main details")) fold.open = true;
+        const probe = document.createElement("i");
+        probe.style.backgroundColor = "var(--action)";
+        document.body.append(probe);
+        const lapis = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return [...document.querySelectorAll("main button")].filter((e) => e.checkVisibility() && getComputedStyle(e).backgroundColor === lapis).length;
+      });
+      expect(filled, where).toBe(1);
+      expect(await inside(), where).toBe(true);
+      if (width === 390) {
+        await back.press("Enter");
+        await tab.waitForURL("**/responses");
+        await expect(list, where).toBeVisible();
+      }
+      expect(errors, where).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
 test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
   // Insertion d'une réponse (P1-T12d3), au clavier : Ctrl K depuis le champ de réponse, quelques lettres du titre,
   // Entrée. Le texte arrive à la place du curseur, dans la langue de la demande ; un repli de langue ou une valeur
@@ -2583,12 +2639,12 @@ test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
   const number = replyableConversation("Insérer une réponse");
   sql(`UPDATE conversations SET language = 'ar' WHERE number = ${number}`);
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
-  await tab.goto("/responses");
+  await tab.goto("/responses/new");
   await tab.getByLabel("Titre").fill("Accueil du contact");
   await tab.getByLabel("Texte de l'original").fill("Bonjour, merci pour votre message.");
   await tab.getByLabel("Texte de l'email (facultatif)").fill("Bonjour {{contact.prenom}}, merci pour votre message.");
   await tab.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
-  await expect(tab.getByRole("cell", { name: "Accueil du contact" })).toBeVisible();
+  await expect(tab.getByRole("heading", { level: 1, name: "Accueil du contact" })).toBeVisible();
   await tab.goto(`/c/WS-${number}`);
   const field = tab.locator("#reply-body");
   const note = tab.locator("#reply-insert-note");
@@ -3061,6 +3117,44 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
                    WHERE c.number = ${number}`);
   expect(row).toBe("1 me -");
   expect(problems).toEqual([]);
+  await context.close();
+});
+
+test("ac_p1_t12_macro_actions_stay_with_the_draft_e2e", async ({ browser }, info) => {
+  // Audit du 22 déc. 2026 (E9) : les actions d'une macro suivent le texte. Elles reviennent après F5 et après « Annuler
+  // l'envoi », partent avec la réponse renvoyée, et ne reviennent plus ensuite. Suit `ac_p1_t12_macro_actions_e2e`.
+  const number = replyableConversation("Actions gardées");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.locator("#reply-body");
+  const chips = tab.locator("#reply-actions").getByRole("listitem");
+  await field.press("Control+k");
+  await tab.keyboard.type("heure pri");
+  await expect(tab.locator("#palette").getByRole("option", { name: "Changer l'heure de la prière" })).toHaveAttribute("aria-selected", "true");
+  await tab.keyboard.press("Enter");
+  await expect(chips).toHaveCount(3);
+  await tab.locator("#reply-actions").getByRole("button", { name: "Retirer Résoudre" }).click();
+  const kept = ["Étiquette Horaires×", "Assigner à moi×"];
+  await expect(chips).toHaveText(kept);
+  await tab.reload();
+  await expect(field).not.toHaveValue("");
+  await expect(chips).toHaveText(kept);
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  const cancel = tab.locator("form[data-hide-after-ms]").getByRole("button");
+  await expect(cancel).toBeVisible();
+  await expect(chips).toHaveCount(0);
+  await cancel.click();
+  await expect(field).not.toHaveValue("");
+  await expect(chips).toHaveText(kept);
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await expect(cancel).toBeVisible();
+  const queued = () => sql(`SELECT cardinality(r.tags) || ' ' || r.assign || ' ' || coalesce(r.status, '-') FROM reply_actions r
+                   JOIN messages m ON m.id = r.message_id JOIN conversations c ON c.id = m.conversation_id
+                   WHERE c.number = ${number} AND m.delivery = 'queued'`);
+  await expect.poll(queued).toBe("1 me -");
+  await tab.reload();
+  await expect(field).toHaveValue("");
+  await expect(chips).toHaveCount(0);
   await context.close();
 });
 
@@ -4373,12 +4467,12 @@ test("ac_p2_t21_refusals_said_and_text_kept", async ({ browser }, info) => {
                 WHERE c.number = ${number} AND m.kind = 'internal_note' AND m.body_text = 'Note ${language}'`)).toBe("0");
 
     // Même refus sur une page dont `#main` entier est la cible : le formulaire reste (audit W1, recette C).
-    await tab.goto("/responses");
+    await tab.goto("/responses/new");
     await tab.locator('meta[name="csrf-token"]').evaluate((meta) => meta.setAttribute("content", "x"));
     const title = tab.locator('#main input[name="title"]').first();
     await title.fill(`Titre ${language}`);
     await tab.locator('#main textarea[name="body"]').first().fill("Texte.");
-    await tab.locator("#main form", { has: tab.locator('textarea[name="body"]') }).locator("button:not([type=button])").last().click();
+    await tab.locator("#main form", { has: tab.locator('textarea[name="body"]') }).locator("button.btn").click();
     await heard("stale");
     await expect(title).toHaveValue(`Titre ${language}`);
 

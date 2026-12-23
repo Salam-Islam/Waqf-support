@@ -584,6 +584,117 @@ async fn ac_p1_t12_status_after_reply_only_when_nothing_came_since() -> TestResu
     Ok(())
 }
 
+/// Un message du fidèle entré sans rouvrir la demande (rangé en indésirable, avis de retard) depuis la mise en file : le
+/// « résoudre » d'une macro le cacherait. Une réponse automatique, un accusé de lecture ou une boucle ne comptent pas, ni un
+/// message d'avant la réponse. Même liste que `commit_aged`.
+#[tokio::test]
+async fn ac_p1_t12_macro_status_yields_to_an_unread_message() -> TestResult {
+    for (category, before, written) in [
+        ("spam", false, false),
+        ("bounce", false, false),
+        ("human", false, false),
+        ("auto_reply_header", false, true),
+        ("read_receipt", false, true),
+        ("loop", false, true),
+        ("spam", true, true),
+    ] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let (id, message) = queued_reply(&pool).await?;
+        sqlx::query(
+            "WITH m AS (INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text)
+                        SELECT CASE WHEN $2 THEN '0190a8f0-0000-7000-8000-000000000001'::uuid ELSE uuidv7() END,
+                               id, 'inbound', contact_id, 'Salam' FROM conversations RETURNING id)
+             INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category, from_junk)
+             SELECT id, sha256('a'), sha256('b'), 'contact@example.org', '{}', $1, false FROM m",
+        )
+        .bind(category)
+        .bind(before)
+        .execute(&pool)
+        .await?;
+        let repo = PgRepo::new(app_pool(&pool).await?);
+        let conversation = repo.load(id).await?.ok_or("absente")?;
+        let now = at_us(T0)?;
+        let cap = domain::authz::can_assign(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+        let decided = decide(&State::Opened(Box::new(conversation)), Command::Resolve { cap }, now)?;
+        let change = Change { decided: &decided, now, outbox: &[], audit: None };
+        assert_eq!(repo.commit_after_reply(change, &message).await?.is_some(), written, "{category} {before}");
+    }
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T8) : les contrôles d'« Envoyés » dus servent les boîtes tour à tour, la plus ancienne ligne
+/// de chacune d'abord, dans la limite demandée.
+#[tokio::test]
+async fn ac_p1_t9c_due_checks_take_turns_between_mailboxes() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    queued_reply(&pool).await?;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "UPDATE mailboxes SET sent_copy = 'server', sent_folder = 'Sent';
+         WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, sent_copy, sent_folder)
+                    VALUES ('autre@example.org', 'autre.example.org', 'imap', 993, 'smtp', 465, 'mailbox-autre', 'server', 'Sent') RETURNING id),
+              c AS (INSERT INTO conversations (contact_id, mailbox_id, channel, status, status_since)
+                    SELECT v.contact_id, b.id, 'email', 'open', now() FROM b, conversations v RETURNING id),
+              m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text)
+                    SELECT c.id, 'public_reply', '{AGENT}', 'Salam' FROM c, generate_series(1, 3) RETURNING id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id) SELECT 'send_email', 'send_email:' || id, '{{}}', id FROM m;
+         UPDATE messages SET delivery = 'failed';
+         UPDATE outbox SET attempts = 1, send_error = 'unknown_result', dead_at = 'epoch'::timestamptz + {T0} * interval '1 microsecond';
+         UPDATE outbox o SET dead_at = dead_at + interval '1 minute' FROM messages m JOIN conversations c ON c.id = m.conversation_id
+           JOIN mailboxes b ON b.id = c.mailbox_id WHERE m.id = o.message_id AND b.secret_ref <> 'mailbox-autre'"
+    )))
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let boxes = async |max: u32| -> TestResult<Vec<String>> {
+        let due = send::unsettled(&app, at_us(T0 + 200 * SECOND)?, max).await?;
+        let mut names = Vec::new();
+        for item in due {
+            let name =
+                sqlx::query_scalar("SELECT secret_ref FROM mailboxes WHERE id = $1::uuid").bind(&item.mailbox_id);
+            names.push(name.fetch_one(&pool).await?);
+        }
+        Ok(names)
+    };
+    let (own, other) = ("mailbox-support", "mailbox-autre");
+    assert_eq!(boxes(20).await?, [other, own, other, other]);
+    assert_eq!(boxes(2).await?, [other, own]);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T4) : les actions d'une réponse partie attendent leur exécution jusqu'à être prises, un jour au
+/// plus ; une assignation d'après la mise en file se voit, pas celle d'avant.
+#[tokio::test]
+async fn ac_p1_t12_waiting_actions_and_later_assignment() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let assigned = "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, actor_id)
+                    SELECT id, 'Assigned', '{}', 'agent', $1::uuid FROM conversations";
+    let (id, message) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    sqlx::query("INSERT INTO reply_actions (message_id, agent_id, assign) VALUES ($1::uuid, $2::uuid, 'me')")
+        .bind(message.to_string())
+        .bind(AGENT)
+        .execute(&pool)
+        .await?;
+    let waiting = async |at: i64| {
+        store::reply::waiting_actions(&app, at_us(at)?).await.map_err(Box::<dyn std::error::Error>::from)
+    };
+    assert!(waiting(T0).await?.is_empty(), "pas encore partie");
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    assert!(send::finish_sent(&app, testkit::send_worker_capability(), &claimed, at_us(T0)?).await?);
+    assert_eq!(waiting(T0 + 86_399 * SECOND).await?, [message.to_string()]);
+    assert!(waiting(T0 + 86_400 * SECOND).await?.is_empty(), "plus d'un jour");
+    store::reply::take_actions(&mut *app.acquire().await?, &message.to_string(), at_us(T0)?)
+        .await?
+        .ok_or("à prendre")?;
+    assert!(waiting(T0).await?.is_empty(), "déjà prises");
+    assert!(!store::reply::assigned_since(&app, id, &message).await?);
+    sqlx::query(assigned).bind(AGENT).execute(&pool).await?;
+    assert!(store::reply::assigned_since(&app, id, &message).await?);
+    let later = store::reply::new_message_id(&app).await?;
+    assert!(!store::reply::assigned_since(&app, id, &later).await?, "assignée avant cette réponse");
+    Ok(())
+}
+
 /// Retrouvé dans « Envoyés » : l'appelant l'apprend une seule fois, avec le message « envoyé » et la ligne d'audit.
 #[tokio::test]
 async fn ac_p1_t9_settled_reply_reported_once() -> TestResult {
@@ -946,21 +1057,33 @@ async fn ac_p1_t12_reply_actions_taken_once_with_author_account() -> TestResult 
         },
     )
     .await?;
-    assert_eq!(store::reply::take_actions(&app, &message.to_string(), now).await?, None, "pas encore partie");
+    assert_eq!(
+        store::reply::take_actions(&mut *app.acquire().await?, &message.to_string(), now).await?,
+        None,
+        "pas encore partie"
+    );
     sqlx::query("UPDATE messages SET delivery = 'cancelled' WHERE id = $1::uuid")
         .bind(message.to_string())
         .execute(&pool)
         .await?;
-    assert_eq!(store::reply::take_actions(&app, &message.to_string(), now).await?, None, "annulée");
+    assert_eq!(
+        store::reply::take_actions(&mut *app.acquire().await?, &message.to_string(), now).await?,
+        None,
+        "annulée"
+    );
     sqlx::query("UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid")
         .bind(message.to_string())
         .execute(&pool)
         .await?;
-    let taken = store::reply::take_actions(&app, &message.to_string(), now).await?;
+    let taken = store::reply::take_actions(&mut *app.acquire().await?, &message.to_string(), now).await?;
     let expected =
         store::reply::TakenActions { author: AgentId::parse(AGENT)?, conversation: id, actions: actions.clone() };
     assert_eq!(taken, Some(expected));
-    assert_eq!(store::reply::take_actions(&app, &message.to_string(), now).await?, None, "une seule fois");
+    assert_eq!(
+        store::reply::take_actions(&mut *app.acquire().await?, &message.to_string(), now).await?,
+        None,
+        "une seule fois"
+    );
     let applied: bool = sqlx::query_scalar("SELECT applied_at IS NOT NULL FROM reply_actions").fetch_one(&pool).await?;
     assert!(applied);
     let mut conn = app.acquire().await?;
@@ -1243,6 +1366,16 @@ async fn ac_p1_t7_failed_reply_returns_files_to_draft() -> TestResult {
     // Issue tardive d'un travailleur après le résultat inconnu : le message n'est plus en file, rien ne revient.
     send::finish_failed(&app, testkit::send_worker_capability(), &claimed, "smtp_permanent:550", None, now).await?;
     assert_eq!(attached(&pool).await?, [Some(message.to_string())], "résultat inconnu gardé");
+    // Renvoi refusé : la première tentative est peut-être arrivée avec eux, ils restent à la réponse.
+    let resent =
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before, next_attempt_at)
+                  SELECT kind, 'send_email:0:9', payload, message_id, recipient, 'epoch', 'epoch' FROM outbox";
+    sqlx::query(resent).execute(&pool).await?;
+    sqlx::query("UPDATE messages SET delivery = 'queued' WHERE kind = 'public_reply'").execute(&pool).await?;
+    let claimed = claim_at(&app, T0 + 1_800 * SECOND).await?.ok_or("rien à envoyer")?;
+    send::finish_failed(&app, testkit::send_worker_capability(), &claimed, "smtp_permanent:550", None, now).await?;
+    assert_eq!(attached(&pool).await?, [Some(message.to_string())], "renvoi refusé");
+    sqlx::query("DELETE FROM outbox WHERE idempotency_key = 'send_email:0:9'").execute(&pool).await?;
     sqlx::query("UPDATE messages SET delivery = 'queued' WHERE kind = 'public_reply'").execute(&pool).await?;
     sqlx::query("UPDATE outbox SET dead_at = NULL, send_error = NULL, next_attempt_at = 'epoch'")
         .execute(&pool)

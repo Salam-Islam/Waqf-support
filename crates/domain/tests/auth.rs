@@ -195,3 +195,34 @@ proptest! {
         prop_assert_eq!(parse_trusted(&[&value], &trusted), expected);
     }
 }
+
+/// Audit du 22 déc. 2026 (D-8) : sous un suffixe en deux parties (`co.uk`), le nom à protéger est la partie qui le précède,
+/// pas « co », trop court pour être contrôlé.
+#[test]
+fn ac_p1_t4_display_name_impersonation_two_part_suffix() {
+    let imitates = |name: &str, protected: &str| {
+        domain::auth::impersonates(Some(name), Some("example.net"), &[protected.to_owned()])
+    };
+    assert!(imitates("Support Mosquee", "mosquee.co.uk"));
+    assert!(imitates("Support Mosquee", "aide.mosquee.com.tr"));
+    for protected in [
+        "mosquee.gouv.fr",
+        "mosquee.go.jp",
+        "mosquee.ne.jp",
+        "mosquee.ltd.uk",
+        "mosquee.me.uk",
+        "mosquee.nom.fr",
+        "mosquee.sch.uk",
+    ] {
+        assert!(imitates("Support Mosquee", protected), "{protected}");
+    }
+    assert!(imitates("Support Mosquee", "mosquee.org"));
+    assert!(!imitates("Support", "aide.mosquee.org"));
+    // Nom propre court, sous-domaine long : seul le nom propre compte, sinon « Support » serait une imitation.
+    assert!(!imitates("Support Client", "support.abc.org"));
+    assert!(!imitates("Support Client", "support.abc.fr"));
+    assert!(!imitates("Nadia", "abc.co.uk"));
+    // Le suffixe lui-même, ou un nom sans point : rien de plus à comparer.
+    assert!(imitates("Asso France", "asso.fr"));
+    assert!(imitates("Serveur interne", "interne"));
+}

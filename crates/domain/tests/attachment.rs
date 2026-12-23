@@ -97,10 +97,26 @@ fn ac_p1_t7_filename_cleaned() {
     assert_eq!(clean(Some("com1.txt"), FileKind::Other), "_com1.txt");
     assert_eq!(clean(Some("contrat.pdf"), FileKind::Pdf), "contrat.pdf");
     assert_eq!(clean(Some("mon_fichier (2).pdf"), FileKind::Pdf), "mon_fichier (2).pdf");
+    // Nom réservé long : le `_` ajouté devant compte aussi dans la borne (la base refuse plus de 200 octets).
+    let reserved = format!("con.{}", "a".repeat(300));
+    for kind in [FileKind::Webp, FileKind::Heic, FileKind::Webm, FileKind::Pdf, FileKind::Other] {
+        assert!(clean(Some(&reserved), kind).len() <= limits::ATTACHMENT_NAME_MAX_BYTES, "{kind:?}");
+    }
+    assert_eq!(clean(Some(&reserved), FileKind::Webp).len(), limits::ATTACHMENT_NAME_MAX_BYTES);
     // Borne en octets : 97 « é » (194 octets) puis « .pdf ».
     let long = clean(Some(&"é".repeat(500)), FileKind::Pdf);
     assert_eq!((long.len(), long.chars().count()), (198, 101));
     assert_eq!(long.rsplit_once('.').map(|(_, e)| e), Some("pdf"));
+}
+
+/// La place gardée dans un nom pour l'extension ajoutée en suppose quatre lettres au plus : une plus longue ferait dépasser
+/// la borne de la base.
+#[test]
+fn ac_p1_t7_added_extension_fits_its_room() {
+    use FileKind::{Gif, Heic, Jpeg, Mov, Mp4, Other, Pdf, Png, Webm, Webp};
+    for kind in [Pdf, Jpeg, Png, Gif, Webp, Heic, Mp4, Mov, Webm, Other] {
+        assert!(kind.extensions().iter().all(|e| (1..=4).contains(&e.len())), "{kind:?}");
+    }
 }
 
 /// Débuts de contenu de chaque type accepté, pour que la propriété exerce aussi l'extension imposée.
