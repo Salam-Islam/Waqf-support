@@ -88,7 +88,7 @@ where
         if stop() {
             break;
         }
-        match attempt(pool, signer, prefix, blobs, &open, clock.now(), &mut aside).await {
+        match attempt(pool, signer, prefix, blobs, &open, clock, &mut aside).await {
             Ok(Outcome::Idle) => break,
             Ok(_) => handled += 1,
             Err(error) => return (handled, Err(error)),
@@ -122,25 +122,36 @@ where
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
 {
-    attempt(pool, signer, prefix, blobs, open, now, &mut Vec::new()).await
+    attempt(pool, signer, prefix, blobs, open, &At(now), &mut Vec::new()).await
+}
+
+/// Heure fixe d'une tentative isolée (`run_once`).
+struct At(Timestamp);
+
+impl Clock for At {
+    fn now(&self) -> Timestamp {
+        self.0
+    }
 }
 
 /// `aside` : adresses des boîtes écartées de ce passage ; celle que cette tentative trouve injoignable s'y ajoute.
-async fn attempt<B, S, F>(
+/// L'heure est relue après l'envoi, qui peut durer des minutes : l'issue et la reprise partent de sa fin.
+async fn attempt<B, S, F, C>(
     pool: &PgPool,
     signer: &dyn ReplySigner,
     prefix: &ConversationPrefix,
     blobs: Option<&B>,
     open: F,
-    now: Timestamp,
+    clock: &C,
     aside: &mut Vec<String>,
 ) -> Result<Outcome, OutboxError>
 where
     B: BlobStore + Clone + Send + 'static,
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
+    C: Clock,
 {
-    let cap = CanRecordSend::for_send_worker();
+    let (now, cap) = (clock.now(), CanRecordSend::for_send_worker());
     if let Err(error) = send::hold(pool, &cap, now).await {
         tracing::warn!(%error, "retenue de la marche parallèle remise au passage suivant");
     }
@@ -149,7 +160,8 @@ where
         let mut conn = pool.acquire().await?;
         send::context(&mut conn, &claimed).await?
     };
-    let Some(context) = context else { return end(pool, &claimed, "unknown_result", now).await };
+    let Some(mut context) = context else { return end(pool, &claimed, "unknown_result", now).await };
+    cite_as_sent(blobs, &mut context).await;
     let files = match read_files(blobs, &context.files).await {
         Ok(files) => files,
         Err(FileError::Missing) => return end(pool, &claimed, "attachment_missing", now).await,
@@ -181,6 +193,7 @@ where
     {
         Ok(sender) => match sender.send(&mail).await {
             Ok(()) => {
+                let now = clock.now();
                 // L'email est parti : une base gênée un instant ne doit pas laisser cet envoi « au résultat inconnu ».
                 let mut attempt = 1;
                 let mut cap = cap;
@@ -210,9 +223,10 @@ where
         },
         Err(failure) => failure,
     };
-    // Une réponse du serveur sur ce message n'accuse pas la boîte ; tout autre échec (réseau, chiffrement, identifiants, coupure) si :
+    let now = clock.now();
+    // Une réponse du serveur sur ce message n'accuse pas la boîte ; une boîte inutilisable ou une coupure en plein envoi si :
     // la réponse suivante attendrait autant.
-    if !matches!(failure, SendFailure::Permanent { .. } | SendFailure::Transient { .. }) {
+    if failure.mailbox_down() || failure == SendFailure::Unknown {
         aside.push(context.mailbox.address.clone());
     }
     let due = Timestamp::from_unix_micros(claimed.due_us).map_err(|_| RepoError::Corrupt)?;
@@ -223,6 +237,13 @@ where
     }
     tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une réponse échoué");
     record_failure(pool, &claimed, &failure.error_code(), retry, now).await?;
+    if matches!(failure, SendFailure::Auth { .. }) {
+        // Les réponses qui attendaient leur tour n'attendent pas plus longtemps que celle qui essaie pour elles.
+        let cap = CanRecordSend::for_send_worker();
+        for overdue in send::claim_overdue(pool, &cap, &context.mailbox.address, now).await? {
+            record_failure(pool, &overdue, &failure.error_code(), None, now).await?;
+        }
+    }
     Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
 }
 
@@ -275,6 +296,26 @@ async fn read_files<B: BlobStore + Clone + Send + 'static>(
         read.push((FileName::clean(Some(&file.name), kind), kind, content));
     }
     Ok(read)
+}
+
+/// Remplace les identifiants du fil par ceux que le client a écrits, relus dans le brut de son email (audit du 22 déc. 2026,
+/// E9) : la base n'en garde que la forme normalisée, qu'un logiciel de courrier strict ne reconnaît pas. Brut absent,
+/// illisible, ou portant d'autres identifiants : la forme normalisée reste, l'envoi n'attend pas.
+async fn cite_as_sent<B: BlobStore + Clone + Send + 'static>(blobs: Option<&B>, context: &mut SendContext) {
+    let (Some(blobs), Some(sha), Some(known)) = (blobs.cloned(), context.in_reply_to_raw, &context.in_reply_to) else {
+        return;
+    };
+    let read = move || blobs.get(sha).ok().flatten().and_then(|raw| mail::parse::thread_ids_as_sent(&raw));
+    let Some((id, references)) = tokio::task::spawn_blocking(read).await.ok().flatten() else { return };
+    let id = format!("<{id}>");
+    let references: Vec<String> = references.iter().map(|r| format!("<{r}>")).collect();
+    let same = id.eq_ignore_ascii_case(known)
+        && references.len() == context.references.len()
+        && references.iter().zip(&context.references).all(|(sent, known)| sent.eq_ignore_ascii_case(known));
+    if same {
+        context.in_reply_to = Some(id);
+        context.references = references;
+    }
 }
 
 /// Fin définitive sans envoi.

@@ -264,7 +264,7 @@ Surveillance, en trois étages :
 - **Tâche bloquée** : chaque boucle bat quand elle se met en attente ; sans battement une heure après l'attente annoncée, `/tasksz`
   la nomme (`jobs::heartbeat`).
 - **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `rapprochement_ecart`, `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
-- **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé) : `/tasksz` rend `envoi_bloque`.
+- **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé, serveur en panne depuis une vingtaine de minutes) : `/tasksz` rend `envoi_bloque`.
 - **Dossier des indésirables introuvable** : `/tasksz` rend `indesirables_introuvables`.
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
@@ -385,9 +385,9 @@ sequenceDiagram
     O->>M: SMTP chiffré, Message-ID fixé avant l'envoi, adresse de réponse signée
     alt accepté par le serveur
       O->>P: une transaction : message sent + PublicReplySent (CanRecordSend) ;<br/>« en attente », sauf si le client a écrit depuis la mise en file
-    else échec temporaire
+    else échec temporaire du message
       O->>P: nouvelle tentative après 1, 5, 15 puis 60 min (5 essais au plus)
-    else boîte inutilisable (identifiants ou chiffrement refusés)
+    else boîte inutilisable (identifiants ou chiffrement refusés, serveur en panne)
       O->>P: même barème, puis un essai par heure pendant 24 h au plus ; /tasksz rend envoi_bloque
     else échec définitif
       O->>P: une transaction : message failed + PublicReplyFailed, la demande revient à « ouverte »
