@@ -345,7 +345,7 @@ AC-INBOX-2 : `@axe-core/playwright` 4.14.1
 (accord de Bello du 4 déc.), WCAG 2.1 A et AA, inbox et conversation en FR et en AR ; chaque nouvel écran principal s'ajoute à
 `ac_p1_t8b_axe_main_screens`. Tests : `ac_p1_t8a_*`.
 P1-T8b : `GET /c/WS-n`, en lecture seule et en texte brut (`<pre dir="auto">`, aucun HTML d'email avant P1-T6), 200 derniers messages
-(`limits::CONVERSATION_PAGE_MAX_MESSAGES`, le nombre de messages plus anciens est indiqué). Bandeaux : expéditeur différent du contact (avec
+(`limits::CONVERSATION_PAGE_MAX_MESSAGES`, le nombre de messages plus anciens est indiqué et mène à la tranche précédente, `?before=`). Bandeaux : expéditeur différent du contact (avec
 l'adresse réelle), raisons de suspicion, venu des indésirables. Tests : `ac_p1_t8b_*`.
 Démonstration (D6) : `just demo-seed` remplit la base de dev `waqf` (migrée, sans conversation) de 10 conversations inventées en FR, AR et EN,
 domaines `example.*`. Il exige le réglage de session explicite `waqf.demo_seed=on` (posé par la recette via `PGOPTIONS`),
@@ -568,7 +568,8 @@ Ajout du 14 déc. 2026 à P2-T1 : version légère d'abord, sans bibliothèque d
 **[ ] P2-T6c — Chiffres de priorité 2** : échanges par demande, événement `ResponseInserted` et usage de la bibliothèque, sujets à automatiser, charge par jour et tranche de 4 h. Tests : `ac_p2_t6c_response_use_recorded_without_text`, `ac_p2_t6c_automation_candidates_listed`.
 **[ ] P2-T7 — Sauvegardes et surveillance** : pgBackRest, restic, script d'exercice de restauration automatisé, Uptime Kuma, GlitchTip, alertes. Test : `ac_p2_t7_restore_drill_passes` (CI hebdomadaire sur VM jetable ou conteneur).
 **Note pour P2-T8b** (relecture sécurité de P0-T8a, B4) : purger les invitations utilisées ou expirées depuis N jours (email de la personne invitée),
-borne du nombre d'invitations en attente dans `domain::limits`, et durée de conservation dans SECURITY §7 (décision de Bello).
+borne du nombre d'invitations en attente dans `domain::limits`, et durée de conservation dans SECURITY §7 (décision de Bello). **Purge faite** le 22 déc. 2026 (audit, C1 : tâche `purge_acces`,
+30 jours, sessions finies comprises) ; restent la borne du nombre d'invitations et la durée à inscrire dans SECURITY §7.
 
 **[ ] P2-T8a — Administration** (agents, rôles, équipes, tags, boîtes, paramètres) · **[ ] P2-T8b — RGPD** (rétention, export d'un contact, effacement selon la liste de DATA_MODEL). Tests : AC-CONTACT-1, `ac_p2_t8b_erasure_*` (une par ligne de la liste d'effacement), `ac_p2_t8a_last_admin_cannot_be_removed`.
 Ajout du 14 déc. 2026 à P2-T8b : la liste des identifiants effacés (sans donnée personnelle) est gardée et rejouée après toute restauration de sauvegarde, pour qu'une personne effacée ne revienne pas. Test : `ac_p2_t8b_erasure_replayed_after_restore`.

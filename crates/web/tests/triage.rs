@@ -217,6 +217,52 @@ async fn ac_p1_t11_assign_only_to_active_handlers() -> R<()> {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (D-4) : une demande assignée se rend à l'équipe depuis sa page ; sans assigné, le choix n'est
+/// pas offert et le geste est refusé. L'ancien assigné reste lisible au journal, par son identifiant.
+#[tokio::test]
+async fn ac_p1_t11_unassign_from_the_page() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let n = conversation(&pool).await?;
+    let choice = r#"<option value="none">Non assignée</option>"#;
+    assert!(!get(&app, &format!("/c/WS-{n}"), &agent).await?.1.contains(choice), "rien à retirer");
+    let version = form_version(&app, n, &agent).await?;
+    assert_eq!(post(&app, n, "assign", &agent, form(&version, "none"), true).await?.0, StatusCode::CONFLICT);
+    let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
+    assert_eq!(post(&app, n, "assign", &agent, form(&version, &other), true).await?.0, StatusCode::OK);
+    assert!(get(&app, &format!("/c/WS-{n}"), &agent).await?.1.contains(choice));
+    let version = form_version(&app, n, &agent).await?;
+    assert_eq!(post(&app, n, "assign", &viewer, form(&version, "none"), true).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(post(&app, n, "assign", &agent, form(&version, "none"), true).await?.0, StatusCode::OK);
+    assert_eq!(row(&pool, n).await?.2, None);
+    assert_eq!(events(&pool, "Unassigned").await?, [serde_json::json!({ "agent_id": other })]);
+    Ok(())
+}
+
+/// L'assigné parti (demande déjà résolue, qui garde son nom) reste affiché : le choix ne dit pas « Non assignée ».
+#[tokio::test]
+async fn ac_p1_t11_gone_assignee_stays_shown() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
+    sqlx::query("UPDATE conversations SET assignee_id = $1::uuid, status = 'resolved', status_by_kind = 'system' WHERE number = $2")
+        .bind(&other)
+        .bind(n)
+        .execute(&pool)
+        .await?;
+    let gone = r#"<option value="" disabled selected>Bilal</option>"#;
+    let page = get(&app, &format!("/c/WS-{n}"), &agent).await?.1;
+    assert!(!page.contains(gone) && page.contains(r#" selected>Bilal</option>"#), "encore dans la liste");
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(&other).execute(&pool).await?;
+    let page = get(&app, &format!("/c/WS-{n}"), &agent).await?.1;
+    assert!(page.contains(gone) && page.contains(r#"<option value="none">Non assignée</option>"#));
+    Ok(())
+}
+
 /// Les actions de statut suivent la table d'états du domaine.
 #[tokio::test]
 async fn ac_p1_t11_status_actions_follow_domain_table() -> R<()> {

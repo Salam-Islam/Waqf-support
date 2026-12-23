@@ -201,8 +201,12 @@ async fn ac_p5_t14_team_notice_failures() -> TestResult {
     // Boîte injoignable : l'annonce est rendue sans compter de tentative et le passage s'arrête ; une panne de la boîte
     // n'épuise pas les tentatives. Le vrai expéditeur n'ouvre la connexion que dans `send` : la panne sort de là, et de
     // `open` seulement pour un secret illisible.
-    let outages =
-        [("network", SendFailure::Network, true), ("tls", SendFailure::Tls, true), ("tls", SendFailure::Tls, false)];
+    let outages = [
+        ("network", SendFailure::Network, true),
+        ("tls", SendFailure::Tls, true),
+        ("tls", SendFailure::Tls, false),
+        ("smtp_transient:535", SendFailure::Auth { code: Some(535) }, true),
+    ];
     for (minutes, (code, failure, opens)) in (2_i64..).step_by(2).zip(outages) {
         let fake = Fake::new(vec![Err(failure)]);
         let open = |_: &store::send::MailboxSmtp| if opens { Ok(Shared(&fake)) } else { Err(failure) };

@@ -167,6 +167,9 @@ ni `Display`, ni `Serialize`. Limite connue : il n'est pas effacé de la mémoir
 **Existe** — `domain::conversation::transition()`, prouvée par Kani et testée par propriétés. Réserves sur ce qui l'**appelle** vraiment :
 - **Existe** (P2-T4a) — `Timer` : la tâche de fond `reveil` (`jobs::timers`) cherche chaque minute les demandes reportées dont l'heure est passée et leur applique la commande
   `WakeSnoozed` (acteur système) ; en marche normale la demande revient à Ouverte dans la minute qui suit l'heure dite. Plus tard si la base est en panne, si la tâche vient d'être relancée, ou au-delà de 10 000 réveils dans le même passage. Une demande que la base refuse de lire ou d'écrire reste reportée et laisse une ligne `ERROR` à chaque passage. « Réveiller » (`Unsnooze`) à la main reste possible avant.
+- **Existe** (audit du 22 déc. 2026, D-4) — libération : la même tâche `reveil` rend chaque minute à « Non assignées » les demandes ouvertes, en attente ou reportées dont l'assigné est désactivé ou
+  observateur (`ReleaseAssignee`, acteur système, sans annonce). Le store la refuse, sous le verrou du compte, si l'assigné peut de nouveau traiter la demande. Une demande résolue garde son assigné et n'est libérée que si elle
+  se rouvre. Un agent retire l'assigné à la main avec « Non assignée » (`Unassign`, `CanAssign`). Le statut ne change pas.
 - **Existe** (P2-T4b) — `AutoResolve` et `AutoClose` : la tâche de fond `echeances` (`jobs::timers`, lancée avec `reveil`) cherche chaque minute les demandes en attente du client depuis 168 h
   (`AUTO_RESOLVE_AFTER`, depuis la dernière réponse envoyée) et les demandes résolues depuis 720 h (`AUTO_CLOSE_AFTER`, depuis la résolution), et leur applique les commandes `AutoResolve`
   et `AutoClose` (acteur système, sans capacité, refusées par `decide` avant l'échéance : `domain::sla`). Un message du client arrivé entre-temps l'emporte (version) ; un message du contact
@@ -221,7 +224,7 @@ La table est codée **une seule fois** dans `domain::conversation::transition()`
 
 Tous les événements sont écrits dans `conversation_events` (en ajout seulement) dans la même transaction que l'état.
 
-**Existe** — 12 événements (`domain::decide::Event`) : `ConversationOpened`, `MessageReceived`, `InternalNoteAdded`, `Assigned`, `Tagged`, `Untagged`, `PriorityChanged`,
+**Existe** — 13 événements (`domain::decide::Event`) : `ConversationOpened`, `MessageReceived`, `InternalNoteAdded`, `Assigned`, `Unassigned`, `Tagged`, `Untagged`, `PriorityChanged`,
 `LanguageChanged`, `StatusChanged`, `PublicReplyQueued`, `PublicReplySent`, `PublicReplyFailed`.
 
 **Prévu** — les autres événements de la cible, liste complète ci-dessous (ceux déjà livrés y figurent aussi) :
@@ -231,7 +234,7 @@ Tous les événements sont écrits dans `conversation_events` (en ajout seulemen
 `PriorityChanged`, `LanguageChanged`, `Merged`, `SlaBreached`, `BotPathRecorded`,
 `ResponseInserted`, `AiDraftGenerated`, `AiDraftUsed`, `AiAnswerShown`, `AiAbstained`, `HandedOffToHuman`, `LinkedToBulletin`, `ContactErased`.
 
-Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 12 ci-dessus. Le premier message d'une demande n'écrit que
+Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 13 ci-dessus. Le premier message d'une demande n'écrit que
 `ConversationOpened` ; un message qui ne rouvre pas (indésirable, rebond, auto-réponse reconnue à ses en-têtes) n'écrit aucun événement.
 
 Un email rejeté avant d'être lu (trop gros, en-têtes trop gros) n'appartient à aucune conversation : il devient une ligne `rejected` du registre
@@ -266,6 +269,7 @@ COMMIT
 **Worker outbox (dans `jobs`) :** `SELECT … FOR UPDATE SKIP LOCKED LIMIT 10 WHERE next_attempt_at <= now()`, exécution,
 puis `sent_at` ou `attempts+1` avec backoff exponentiel plafonné (1 min, 5 min, 15 min, 1 h : `limits::OUTBOX_BACKOFF_SECS`), puis `dead` et alerte au bout de
 `limits::OUTBOX_MAX_ATTEMPTS = 5` essais (1 essai initial + 4 relances). Cette constante est la seule source : SPEC, contrainte SQL et tests s'y réfèrent.
+Exception : une réponse dont la boîte est inutilisable (identifiants ou chiffrement refusés) garde un essai par heure jusqu'à `limits::OUTBOX_HOLD_MAX` (24 h, EMAIL §4.4).
 Pour SMTP, la sémantique « au plus une fois » est approchée en générant le `Message-ID` **avant** l'envoi et en ne relançant pas
 une tentative dont le résultat est inconnu sans vérifier d'abord le dossier « Envoyés » via IMAP (EMAIL.md §4.4).
 

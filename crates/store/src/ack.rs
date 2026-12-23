@@ -133,7 +133,8 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
                        ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = t.now + $4::bigint * interval '1 second'
          FROM next n, t WHERE o.id = n.outbox_id
-         RETURNING o.id::text AS outbox_id, o.message_id::text AS message_id, o.attempts, o.recipient AS \"to\",
+         RETURNING o.id::text AS outbox_id, o.message_id::text AS message_id, o.attempts,
+                   (extract(epoch FROM o.not_before) * 1000000)::bigint AS due_us, o.recipient AS \"to\",
                    n.id::text AS conversation_id, n.number, n.language, n.reply_to AS in_reply_to, n.refs AS \"references\",
                    n.address::text AS address, n.reply_domain, n.smtp_host AS host, n.smtp_port AS port, n.secret_ref,
                    n.plus_addressing",

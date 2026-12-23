@@ -582,6 +582,73 @@ async fn ac_p1_t6_ingest_stores_new_text_and_clean_html() -> TestResult {
     Ok(())
 }
 
+fn html_only(id: &str, html: &str) -> String {
+    format!(
+        "From: Nadia <nadia@example.net>\r\nTo: support@example.org\r\nSubject: Ecran\r\nMessage-ID: <{id}@example.net>\r\n\
+         MIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{html}\r\n"
+    )
+}
+
+/// Audit du 22 déc. 2026 (E10, T5) : le texte d'un email en HTML seul est gardé, tiré du HTML nettoyé. Il se retrouve
+/// donc par ses mots, s'affiche en extrait et se cite ; le message cité n'est pas pris pour du texte nouveau.
+#[tokio::test]
+async fn ac_p1_t6_html_only_email_keeps_its_text() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "html-seul").await?;
+    let raw = html_only(
+        "seul",
+        "<style>p{color:red}</style><p>L'écran de la <b>salle</b> reste noir.</p><script>alert(1)</script>\
+         <p>Merci &amp; salam</p><div>Le lun. 4 déc. 2026 à 10:12, Support a écrit :</div>\
+         <blockquote><p>Bonjour,</p><p>quel écran ?</p></blockquote>",
+    );
+    assert_eq!(f.receive(MailFolder::Inbox, raw).await?.ingested, 1);
+    let (body, new_text): (String, Option<String>) =
+        sqlx::query_as("SELECT body_text, body_new_text FROM messages").fetch_one(&f.pool).await?;
+    assert_eq!(new_text.as_deref(), Some("L'écran de la salle reste noir.\nMerci & salam"), "{body:?}");
+    assert!(body.contains("> quel écran ?") && !body.contains("alert") && !body.contains("color"), "{body:?}");
+    let words = domain::search::SearchText::parse("écran de la salle")?.ok_or("recherche vide")?;
+    let query = domain::search::Query::parse(&words).map_err(|_| "recherche refusée")?;
+    let found = store::search::find(&mut *f.pool.acquire().await?, &query, None).await?;
+    let previews: Vec<_> = found.rows.iter().map(|r| r.preview.as_deref()).collect();
+    assert_eq!(previews, [Some("L'écran de la salle reste noir.\nMerci & salam")]);
+    let number = domain::ConversationNumber::new(u64::try_from(found.rows[0].number)?)?;
+    let mut conn = f.pool.acquire().await?;
+    let page = store::inbox::conversation(&mut conn, number, None).await?.ok_or("demande absente")?;
+    let id = domain::ConversationId::parse(&page.head.id)?;
+    let preview = store::send::preview_context(&mut conn, &id).await?.ok_or("demande absente")?;
+    assert_eq!(preview.quoted.as_deref(), Some("L'écran de la salle reste noir.\nMerci & salam"));
+    Ok(())
+}
+
+/// Un HTML refusé par les bornes du nettoyage garde son texte, sans balise ni script ; une partie texte blanche est
+/// remplacée, une partie texte écrite ne l'est pas.
+#[tokio::test]
+async fn ac_p1_t6_html_text_of_refused_html_and_blank_text() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "html-bornes").await?;
+    let hostile = format!(
+        "<script>alert(1)</script><p>Salam, l'écran est noir</p>{}",
+        "<br>".repeat(domain::limits::EMAIL_HTML_MAX_TAGS + 1)
+    );
+    let parts = |id: &str, text: &str| {
+        format!(
+            "From: Nadia <nadia@example.net>\r\nTo: support@example.org\r\nSubject: S\r\nMessage-ID: <{id}@example.net>\r\n\
+             MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n\
+             --b\r\nContent-Type: text/plain\r\n\r\n{text}\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>du HTML</p>\r\n--b--\r\n"
+        )
+    };
+    for raw in [html_only("hostile", &hostile), parts("blanc", "  "), parts("texte", "du texte")] {
+        assert_eq!(f.receive(MailFolder::Inbox, raw).await?.ingested, 1);
+    }
+    let bodies: Vec<(String,)> =
+        sqlx::query_as("SELECT trim(body_text, E' \\r\\n') FROM messages ORDER BY id").fetch_all(&f.pool).await?;
+    assert_eq!(
+        bodies.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(),
+        ["Salam, l'écran est noir", "du HTML", "du texte"]
+    );
+    Ok(())
+}
+
 /// Une boîte désactivée qui garde plus d'un lot d'emails en attente, plus anciens, ne bloque pas les boîtes actives.
 #[tokio::test]
 async fn ac_p1_t5_disabled_mailbox_never_blocks_others() -> TestResult {

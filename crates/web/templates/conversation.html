@@ -27,9 +27,9 @@
 </div>
 {%- endif %}
 {%- endif %}
-{%- if older > 0 %}
-<p class="thread-note">{{ tr.msg("conversation-older") }} {{ older }}</p>
-{%- endif %}
+{%- if older > 0 %}{% if let Some(first) = messages.first() %}
+<p class="thread-note"><a href="/c/{{ number }}?view={{ screen.view }}{{ screen.filter_query }}&before={{ first.id }}">{{ tr.msg("conversation-older") }} {{ older }}</a></p>
+{%- endif %}{% endif %}
 {%- if files_truncated %}
 <p class="thread-note">{{ tr.msg("attachments-truncated") }}</p>
 {%- endif %}
@@ -107,6 +107,9 @@
 </div>
 </article>
 {%- endfor %}
+{%- if earlier %}
+<p class="thread-note"><a href="/c/{{ number }}?view={{ screen.view }}{{ screen.filter_query }}">{{ tr.msg("conversation-latest") }}</a></p>
+{%- endif %}
 </div>
 </section>
 <section class="nous">
@@ -156,7 +159,14 @@
 <form hx-post="/c/{{ number }}/assign" hx-sync="this:drop" data-save-when-changed autocomplete="off" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <select id="triage-assignee" name="value">
-<option value="" disabled{% if t.assignee.is_none() %} selected{% endif %}>—</option>
+{%- if t.assignee.is_none() %}
+<option value="" disabled selected>—</option>
+{%- else %}
+{%- if let Some(name) = t.gone %}
+<option value="" disabled selected>{{ name }}</option>
+{%- endif %}
+<option value="none">{{ tr.msg("details-unassigned") }}</option>
+{%- endif %}
 {%- for (id, name) in t.agents %}
 <option value="{{ id }}"{% if t.assignee.as_deref() == Some(id.as_str()) %} selected{% endif %}>{{ name }}</option>
 {%- endfor %}

@@ -154,7 +154,7 @@ async fn ac_p1_t16_ack_claimed_with_all_it_needs() -> R<()> {
     assert_eq!(ack::claim(&app, &cap(), at(T0 - 1)?).await?, None, "pas avant sa mise en file");
     let claimed = ack::claim(&app, &cap(), at(T0)?).await?.ok_or("aucun accusé réservé")?;
     let expected = ack::ClaimedAck {
-        claimed: store::send::Claimed { outbox_id: row, message_id: message, attempts: 1 },
+        claimed: store::send::Claimed { outbox_id: row, message_id: message, attempts: 1, due_us: T0 },
         to: "nadia@example.net".into(),
         conversation_id: conversation,
         number: u64::try_from(number)?,
