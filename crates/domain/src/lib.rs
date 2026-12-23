@@ -49,6 +49,7 @@ pub mod search;
 pub mod sla;
 pub mod source;
 pub mod tag;
+pub mod text_diff;
 pub mod threading;
 pub mod timestamp;
 pub mod version;
