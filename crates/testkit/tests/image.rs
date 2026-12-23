@@ -223,7 +223,17 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
         let out = Command::new("curl").args(base).args(extra).arg(&url).output()?;
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     };
-    assert_eq!(curl(&[], "/healthz")?, "ok 200", "/healthz à travers Caddy ; journaux :\n{}", logs());
+    // Au premier démarrage, Caddy écoute avant d'avoir son certificat (quelques dizaines de ms) : une connexion refusée
+    // (code 000) est refaite, toute autre réponse compte telle quelle.
+    let mut health = curl(&[], "/healthz")?;
+    for _ in 0..HEALTH_ATTEMPTS {
+        if health != " 000" {
+            break;
+        }
+        sleep(Duration::from_millis(200));
+        health = curl(&[], "/healthz")?;
+    }
+    assert_eq!(health, "ok 200", "/healthz à travers Caddy ; journaux :\n{}", logs());
     assert!(curl(&[], "/readyz")?.ends_with(" 404"), "/readyz public");
     assert_eq!(curl(&["--tls-max", "1.2"], "/healthz")?, " 000", "TLS 1.2 accepté");
 

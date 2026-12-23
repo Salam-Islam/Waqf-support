@@ -12,6 +12,10 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::ERASURE_LIST_MAX_BYTES, 4_194_304); // 4 Mio, P2-T8b
     assert_eq!(limits::ERASURE_BATCH_MAX, 100);
     assert_eq!(limits::ERASURE_BUSY_ALERT_PASSES, 60);
+    assert_eq!(limits::ERASURE_SHADOWS_PER_TX, 100);
+    assert_eq!(limits::ERASURE_ROUNDS_MAX, 10);
+    assert_eq!(limits::ERASURE_GATE_POLL_INTERVAL.as_secs(), 1);
+    assert_eq!(limits::ERASURE_GATE_MAX_FAILURES, 5);
     // version, body, confirm, 5 étiquettes, assignation, statut (P1-T12e2), 5 fichiers joints (P1-T7d2)
     assert_eq!(limits::REPLY_FORM_MAX_FIELDS, 15);
     assert_eq!(limits::MAX_MIME_DEPTH, 20);
