@@ -74,7 +74,7 @@ impl fmt::Display for AppVersion {
     }
 }
 
-/// Plage de versions : `>=6.2`, `<7` ou `>=6.2,<7`, jamais vide.
+/// Plage de versions : `>=6.2`, `<7` ou `>=6.2,<7`, jamais vide (`<0` est refusé).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppRange {
     From(AppVersion),
@@ -90,7 +90,7 @@ impl AppRange {
             Some((low, high)) => {
                 from(low).zip(before(high)).filter(|(low, high)| low < high).map(|(l, h)| Self::Between(l, h))
             }
-            None => from(input).map(Self::From).or_else(|| before(input).map(Self::Before)),
+            None => from(input).map(Self::From).or_else(|| before(input).filter(|v| v.0 != [0; 3]).map(Self::Before)),
         };
         range.ok_or(InfoError::AppRange)
     }

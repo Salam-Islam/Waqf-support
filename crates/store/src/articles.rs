@@ -600,9 +600,10 @@ fn article(row: &PgRow) -> Result<Article, ArticlesError> {
     })
 }
 
+/// Les textes ne sont comparés (donc lus) que si la version citée n'est plus la dernière.
 /// Les articles du groupe de `$1`, ou lui seul (`$2` faux) : l'original d'abord, puis par code de langue.
 const READ: &str = "SELECT a.id::text, a.collection_id::text, a.translation_group::text, a.locale, a.slug, a.title, a.body_md,
-        a.source_version::bigint, (s.title, s.body_md) IS DISTINCT FROM (o.title, o.body_md) AS late,
+        a.source_version::bigint, CASE WHEN s.number <> o.number THEN (s.title, s.body_md) IS DISTINCT FROM (o.title, o.body_md) ELSE false END AS late,
         g.live_version IS NOT NULL AS original_live, a.status::text, a.live_version::bigint, a.revision, a.author_id::text,
         a.products, a.platforms, a.app_version_range, a.authority::text,
         (extract(epoch FROM a.valid_from) * 1000000)::bigint AS valid_from_us,

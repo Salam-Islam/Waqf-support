@@ -46,23 +46,24 @@ pub async fn describe(
     Ok(next)
 }
 
-/// Une personne a relu l'article en ligne et le dit toujours juste (`article.confirmed`) : seule la date change.
+/// Une personne a relu l'article en ligne et le dit toujours juste (`article.confirmed`). Seulement à l'état publié :
+/// sinon la copie qu'elle lit n'est pas le texte en ligne. Seule la date change, pas la révision : une correction ou une
+/// publication en cours chez une autre personne n'est pas refusée pour autant.
 pub async fn confirm(
     conn: &mut PgConnection,
     editor: &CanEditHelpCenter,
     (id, expected): (ArticleId, Version),
     now: Timestamp,
-) -> Result<Version, ArticlesError> {
+) -> Result<(), ArticlesError> {
     let mut tx = conn.begin().await?;
     let locked = lock_at(&mut tx, id, expected).await?;
-    if locked.state.live().is_none() {
+    if !matches!(locked.state, ArticleState::Published { .. }) {
         return Err(ArticlesError::Refused(ArticleError::State));
     }
     stamp_reviewed(&mut tx, id, now).await?;
-    let next = write_state(&mut tx, id, locked.state, locked.revision, now).await?;
     record(&mut tx, editor.agent(), "article.confirmed", Some(AuditTarget::new("article", id.as_uuid())), None).await?;
     tx.commit().await?;
-    Ok(next)
+    Ok(())
 }
 
 /// Change l'adresse (collection et `slug`) d'un article jamais publié (`article.relocated`) ; `AddressFixed` ensuite. Une
@@ -112,6 +113,13 @@ pub struct Listed {
     pub last_reviewed_at: Option<Timestamp>,
 }
 
+/// Une ligne abîmée ne cache pas les autres : elle est comptée, à dire à l'écran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listing {
+    pub articles: Vec<Listed>,
+    pub unreadable: usize,
+}
+
 /// Identifiant, collection, groupe, langue, adresse, titre, source, texte source périmé, original visible, état, version
 /// visible, révision, dernière relecture.
 type ListRow =
@@ -119,10 +127,10 @@ type ListRow =
 
 /// Tous les articles, archivés compris (au plus `ARTICLES_MAX`) : par collection dans leur ordre, puis par groupe,
 /// l'original avant ses traductions.
-pub async fn list(conn: &mut PgConnection) -> Result<Vec<Listed>, ArticlesError> {
+pub async fn list(conn: &mut PgConnection) -> Result<Listing, ArticlesError> {
     let rows: Vec<ListRow> = sqlx::query_as(
         "SELECT a.id::text, a.collection_id::text, a.translation_group::text, a.locale, a.slug, a.title,
-                a.source_version::bigint, (s.title, s.body_md) IS DISTINCT FROM (o.title, o.body_md),
+                a.source_version::bigint, CASE WHEN s.number <> o.number THEN (s.title, s.body_md) IS DISTINCT FROM (o.title, o.body_md) ELSE false END,
                 g.live_version IS NOT NULL, a.status::text, a.live_version::bigint, a.revision,
                 (extract(epoch FROM a.last_reviewed_at) * 1000000)::bigint
          FROM articles a
@@ -136,7 +144,9 @@ pub async fn list(conn: &mut PgConnection) -> Result<Vec<Listed>, ArticlesError>
     .bind(i64::try_from(limits::ARTICLES_MAX).unwrap_or(i64::MAX))
     .fetch_all(conn)
     .await?;
-    rows.into_iter().map(listed).collect()
+    let total = rows.len();
+    let articles: Vec<Listed> = rows.into_iter().filter_map(|row| listed(row).ok()).collect();
+    Ok(Listing { unreadable: total - articles.len(), articles })
 }
 
 fn listed(row: ListRow) -> Result<Listed, ArticlesError> {
@@ -146,7 +156,7 @@ fn listed(row: ListRow) -> Result<Listed, ArticlesError> {
         collection: CollectionId::parse(&collection)?,
         locale: Locale::parse(&locale).map_err(|_| ArticlesError::Corrupt)?,
         slug: ArticleSlug::parse(&slug).map_err(|_| ArticlesError::Corrupt)?,
-        title: ArticleTitle::parse(&title).map_err(|_| ArticlesError::Corrupt)?,
+        title: ArticleTitle::parse(&title).ok().filter(|t| t.as_str() == title).ok_or(ArticlesError::Corrupt)?,
         link: link(ArticleId::parse(&group)?, source, late, original_live)?,
         state: state(&status, live)?,
         revision: stored_revision(revision)?,
@@ -229,6 +239,9 @@ pub async fn order_collections(
     order: &[CollectionId],
     now: Timestamp,
 ) -> Result<(), ArticlesError> {
+    if order.len() > limits::KB_COLLECTIONS_MAX {
+        return Err(ArticlesError::TooMany);
+    }
     let mut tx = conn.begin().await?;
     still_publisher(&mut tx, publisher, now).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(CREATE_LOCK).execute(&mut *tx).await?;

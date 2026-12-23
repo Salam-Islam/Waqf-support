@@ -750,7 +750,7 @@ CREATE INDEX ON outbound_emails (message_id);
 --   products, platforms text[] (codes courts triés, ≤ 10 ; vide : tous), app_version_range text (« >=6.2,<7 », forme
 --   canonique), authority kb_authority ('official','team', défaut 'team'), valid_from, valid_until [DB] from < until (articles).
 --   Sur articles seulement : last_reviewed_at (dernière publication ou « toujours juste »). kb_collections.revision.
---   app_rw : UPDATE de ces colonnes, de slug et collection_id [DOM : avant la première publication seulement], et de titles,
+--   app_rw : UPDATE de ces colonnes, de slug et collection_id [DB : déclencheur, avant la première publication seulement], et de titles,
 --   position, revision des collections.
 -- État : Prévu (P4-T3). Aucune migration ne la crée.
 ALTER TABLE articles ADD intercom_id text UNIQUE;  -- pour les redirections 301

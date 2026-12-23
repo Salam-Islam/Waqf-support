@@ -675,17 +675,31 @@ async fn ac_p4_t1c_last_review_date() -> R {
     let id = desk.original("a").await?;
     let later = Timestamp::from_unix_micros(NOW + 1_000_001)?;
     let early = article_shelf::confirm(&mut desk.conn, &desk.writer, (id, Version::INITIAL), later).await;
-    assert_eq!(early, Err(ArticlesError::Refused(ArticleError::State)));
+    assert_eq!(early.err(), Some(ArticlesError::Refused(ArticleError::State)));
     assert_eq!(desk.get(id).await?.last_reviewed_at, None);
     desk.publish(id).await?;
     let before = desk.get(id).await?;
     assert_eq!(before.last_reviewed_at, Some(now()?));
-    let next = article_shelf::confirm(&mut desk.conn, &desk.writer, (id, before.revision), later).await?;
-    let after = desk.get(id).await?;
-    assert_eq!((after.last_reviewed_at, after.revision, after.state), (Some(later), next, before.state));
-    let again = article_shelf::confirm(&mut desk.conn, &desk.writer, (id, before.revision), later).await;
-    assert_eq!(again, Err(ArticlesError::Conflict));
+    let stale = article_shelf::confirm(&mut desk.conn, &desk.writer, (id, Version::INITIAL), later).await;
+    assert_eq!(stale.err(), Some(ArticlesError::Conflict));
+    article_shelf::confirm(&mut desk.conn, &desk.writer, (id, before.revision), later).await?;
+    // Seule la date change : une personne qui corrigeait l'article au même moment enregistre sans conflit.
+    assert_eq!(desk.get(id).await?, Article { last_reviewed_at: Some(later), ..before });
     assert_eq!(audit(&pool).await?.last().map(|(a, _, _)| a.clone()).as_deref(), Some("article.confirmed"));
+
+    // Correction en cours ou en relecture : la copie lue n'est plus le texte en ligne, et la publication n'est pas gênée.
+    desk.write(id, "corrigé", None).await??;
+    for step in [None, Some(EditStep::Submit)] {
+        if let Some(step) = step {
+            desk.edit_step(id, step).await??;
+        }
+        let at = (id, desk.get(id).await?.revision);
+        let refused = article_shelf::confirm(&mut desk.conn, &desk.writer, at, later).await;
+        assert_eq!(refused.err(), Some(ArticlesError::Refused(ArticleError::State)), "{step:?}");
+        if step.is_some() {
+            articles::publish(&mut desk.conn, &desk.publisher, at, now()?).await?;
+        }
+    }
     Ok(())
 }
 
@@ -731,6 +745,8 @@ async fn ac_p4_t1c_list_ordered_with_flags() -> R {
     desk.publish(fr).await?;
     desk.write(ar, "deux", Some(2)).await??;
     let list = article_shelf::list(&mut desk.conn).await?;
+    assert_eq!(list.unreadable, 0);
+    let list = list.articles;
     assert_eq!(list.iter().map(|a| a.id).collect::<Vec<_>>(), [fr, ar, en, far]);
     for listed in &list {
         let full = desk.get(listed.id).await?;
@@ -744,7 +760,7 @@ async fn ac_p4_t1c_list_ordered_with_flags() -> R {
 
     let publisher = &desk.publisher;
     article_shelf::order_collections(&mut desk.conn, publisher, &[second, desk.collection], now()?).await?;
-    assert_eq!(article_shelf::list(&mut desk.conn).await?.first().map(|a| a.id), Some(far));
+    assert_eq!(article_shelf::list(&mut desk.conn).await?.articles.first().map(|a| a.id), Some(far));
     Ok(())
 }
 
@@ -776,6 +792,10 @@ async fn ac_p4_t1c_collections_renamed_and_ordered() -> R {
     for wrong in [vec![], vec![first], vec![first, first], vec![first, second, second]] {
         assert_eq!(article_shelf::order_collections(conn, cap, &wrong, when).await, Err(ArticlesError::Conflict));
     }
+    let many = vec![first; limits::KB_COLLECTIONS_MAX + 1];
+    assert_eq!(article_shelf::order_collections(conn, cap, &many, when).await, Err(ArticlesError::TooMany));
+    let full = vec![first; limits::KB_COLLECTIONS_MAX];
+    assert_eq!(article_shelf::order_collections(conn, cap, &full, when).await, Err(ArticlesError::Conflict));
     article_shelf::order_collections(conn, cap, &[second, first], when).await?;
     let after = article_shelf::collections(conn).await?;
     assert_eq!(ids(&after), [second, first]);
@@ -816,10 +836,49 @@ async fn ac_p4_t1c_database_rights_and_checks() -> R {
         "UPDATE articles SET app_version_range = ''",
         "UPDATE articles SET app_version_range = '6.2'",
         "UPDATE articles SET products = array_fill('a'::text, ARRAY[11])",
+        "UPDATE article_versions SET products = array_fill('a'::text, ARRAY[11])",
+        "UPDATE article_versions SET platforms = array_fill('a'::text, ARRAY[11])",
+        "UPDATE article_versions SET app_version_range = '6.2'",
+        "UPDATE article_versions SET valid_until = valid_from",
     ] {
         assert_eq!(sqlstate(sqlx::query(sql).execute(&pool).await)?.as_deref(), Some(CHECK_VIOLATION), "{sql}");
     }
     sqlx::query("UPDATE articles SET products = '{web,app}'").execute(&pool).await?;
     assert_eq!(articles::get(&mut desk.conn, id).await, Err(ArticlesError::Corrupt), "codes en désordre");
+    Ok(())
+}
+
+/// La base elle-même garde l'adresse d'un article publié une fois, même face à une requête directe de l'application.
+#[tokio::test]
+async fn ac_p4_t1c_database_keeps_published_address() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    desk.collection("autre").await?;
+    let id = desk.original("a").await?;
+    let slug = "UPDATE articles SET slug = slug || '-b'";
+    let shelf = "UPDATE articles SET collection_id = (SELECT id FROM kb_collections WHERE slug = 'autre')";
+    assert_eq!(as_role(&mut desk.conn, "app_rw", slug).await?, None, "jamais publié");
+    desk.publish(id).await?;
+    desk.publish_step(id, PublishStep::Unpublish).await??;
+    for sql in [slug, shelf] {
+        assert_eq!(as_role(&mut desk.conn, "app_rw", sql).await?.as_deref(), Some("23000"), "{sql}");
+    }
+    // Réécrire la même adresse n'est pas la changer.
+    assert_eq!(as_role(&mut desk.conn, "app_rw", "UPDATE articles SET slug = slug").await?, None);
+    Ok(())
+}
+
+/// Une ligne abîmée est comptée à part : le reste de la liste se lit.
+#[tokio::test]
+async fn ac_p4_t1c_list_survives_corrupt_row() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let (kept, broken) = (desk.original("a").await?, desk.original("b").await?);
+    sqlx::query("UPDATE articles SET title = ' T' WHERE id = $1::uuid")
+        .bind(broken.as_uuid().to_string())
+        .execute(&pool)
+        .await?;
+    let list = article_shelf::list(&mut desk.conn).await?;
+    assert_eq!((list.articles.iter().map(|a| a.id).collect::<Vec<_>>(), list.unreadable), (vec![kept], 1));
     Ok(())
 }
