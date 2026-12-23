@@ -769,7 +769,7 @@ CREATE INDEX ON outbound_emails (message_id);
 --   position, revision des collections.
 -- État : Existe (migration 0107, P4-T1e, `store::article_images`), aucun écran encore :
 -- article_images   : id (son adresse : /media/{id}), state ('pending','ready','refused'), source bytea (≤ 10 Mio, l'original,
---                    en attente seulement), png bytea (≤ 4 Mio), width, height (prête seulement), refusal ('too_heavy','unreadable',
+--                    en attente seulement), png bytea (≤ 8 Mio), width, height (prête seulement), refusal ('too_heavy','unreadable',
 --                    refusée seulement), attempts, author_id, created_at, settled_at. [DB] états cohérents (CHECK) ; une image prête ou
 --                    refusée ne change plus (déclencheur). app_rw : SELECT, INSERT, DELETE, UPDATE sauf auteur et date d'envoi.
 -- article_version_images : (article_id, number, image_id) PK, écrites avec la version. [DB] clé étrangère : l'image d'une version,

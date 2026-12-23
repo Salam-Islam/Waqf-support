@@ -8,7 +8,7 @@ CREATE TABLE public.article_images (
   id           uuid PRIMARY KEY DEFAULT uuidv7(),
   state        public.article_image_state NOT NULL DEFAULT 'pending',
   source       bytea CHECK (octet_length(source) BETWEEN 1 AND 10485760),  -- l'original, effacé dès qu'il a une suite
-  png          bytea CHECK (octet_length(png) BETWEEN 1 AND 4194304),
+  png          bytea CHECK (octet_length(png) BETWEEN 1 AND 8388608),
   width        integer CHECK (width BETWEEN 1 AND 1600),
   height       integer CHECK (height BETWEEN 1 AND 1600),
   refusal      public.article_image_refusal,
