@@ -396,6 +396,15 @@ fn ac_p5_t1_graph_ops_called_sub_flow_gains_and_loses_exits() {
     );
     let (_, inverse) = draft.decide(GraphOp::RemoveExit { flow: f(3), exit: 1 }).unwrap();
     assert_eq!(inverse, GraphOp::RestoreExit { flow: f(3), at: 1, name: name("Abandon"), relink: vec![(b(6), b(9))] });
+    // Un appel à un autre sous-parcours n'est pas touché.
+    let (other, _) = draft
+        .decide(GraphOp::NewFlow { name: name("Autre"), kind: FlowKind::Sub { exits: vec![name("Fin")] } })
+        .unwrap();
+    let goto = BlockKind::GoTo { flow: f(4), exits: vec![Some(b(9))] };
+    let other = round_trip(&other, GraphOp::NewBlock { flow: f(2), kind: goto });
+    for op in [GraphOp::NewExit { flow: f(3), name: name("X") }, GraphOp::RemoveExit { flow: f(3), exit: 1 }] {
+        assert_eq!(exits_of(&round_trip(&other, op)).2.last(), Some(&vec![Some(b(9))]));
+    }
     // Une sortie encore rendue par une fin n'est jamais retirée : la fin changerait de sens ou disparaîtrait.
     for exit in [0, 2] {
         assert_eq!(draft.decide(GraphOp::RemoveExit { flow: f(3), exit }), Err(GraphOpError::ExitUsed));
