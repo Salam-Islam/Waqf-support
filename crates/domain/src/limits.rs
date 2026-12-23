@@ -910,6 +910,9 @@ pub const REPORT_SMALL_COUNT: u64 = 5;
 pub const REPORT_PERCENT_MIN: u64 = 20;
 /// Périodes offertes à l'écran et dans l'export, en semaines ; la première par défaut.
 pub const REPORT_PERIODS: [u8; 2] = [4, REPORT_WEEKS_MAX];
+/// Exports CSV par compte et par fenêtre : chacun écrit une ligne d'audit ; au-delà, refus sans lecture ni ligne.
+pub const REPORT_EXPORT_MAX_PER_WINDOW: u32 = 30;
+pub const REPORT_EXPORT_WINDOW: Duration = Duration::from_hours(1);
 
 // Accusé de réception automatique (P1-T16a, EMAIL §4.2).
 /// Accusés écrits au plus par heure glissante, toutes boîtes et adresses confondues : quelqu'un qui usurpe mille adresses

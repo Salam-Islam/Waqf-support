@@ -762,3 +762,4 @@ reports-at-least = au moins { $v } %
 reports-at-most = au plus { $v } %
 reports-unavailable = Les chiffres ne sont pas disponibles : l'accès en lecture à la base n'est pas réglé sur ce serveur.
 reports-too-many = Trop de demandes pour calculer cette période. Choisissez 4 semaines.
+reports-export-limited = Trop d'exports : réessayez dans une heure au plus.
