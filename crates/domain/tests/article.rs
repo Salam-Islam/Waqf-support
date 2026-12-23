@@ -226,4 +226,5 @@ fn ac_p4_t1a_limits_exact() {
         (150, 65_536, 80)
     );
     assert_eq!((limits::ARTICLE_LANGUAGES_MAX, limits::KB_COLLECTIONS_MAX), (30, 50));
+    assert_eq!((limits::ARTICLES_MAX, limits::ARTICLE_VERSIONS_MAX), (2_000, 1_000));
 }

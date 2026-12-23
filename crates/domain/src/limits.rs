@@ -866,3 +866,7 @@ pub const ARTICLE_SLUG_MAX_BYTES: usize = 80;
 /// Langues d'un article, au plus : autant que pour une réponse de la bibliothèque.
 pub const ARTICLE_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
 pub const KB_COLLECTIONS_MAX: usize = 50;
+/// Articles, une page par langue, archivés compris : environ 60 sujets repris d'Intercom, avec une large marge.
+pub const ARTICLES_MAX: usize = 2_000;
+/// Versions publiées d'un article : une par semaine pendant près de 20 ans.
+pub const ARTICLE_VERSIONS_MAX: i32 = 1_000;
