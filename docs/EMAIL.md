@@ -153,6 +153,11 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 - **Abus restants, acceptés** : qui possède un domaine (donc un DMARC `pass`) peut écrire depuis 60 adresses et épuiser la borne de l'heure : les autres n'ont pas d'accusé pendant ce temps, leurs demandes sont là. Un vrai email signé, rejoué vers nous par un tiers (DKIM ne lie pas le destinataire), peut faire partir un accusé vers son auteur : un par victime et par jour au plus, sans rien que le tiers ait écrit.
 - **Limite** : l'avis de non-remise d'un accusé n'est pas encore relié à sa demande ; il ouvre une demande à part, comme tout avis inconnu (§4.4). Il ne rouvre rien et ne reçoit lui-même jamais d'accusé.
 - Boîte en marche parallèle (§4.6) : l'accusé est retenu dès son écriture, jamais envoyé, même au rallumage.
+- **Demande du formulaire** (P3-T1c, F-WIDGET-4 ; aucune route ne la crée encore) : même file, même tâche, mêmes règles d'envoi et d'abandon. **Éteint par défaut** : il faut `auto_ack = true` et `form_ack_from`, l'adresse d'une boîte activée, qui envoie l'accusé et devient la boîte de la demande. Différences :
+  - adresse lue dans `contacts.unverified_email`, que n'importe qui a pu taper : le texte (fixe, trois langues) dit d'ignorer l'email si l'on n'a rien demandé ;
+  - bornes à part de celle des emails : `limits::WIDGET_ACK_MAX_PER_HOUR` (30) en tout et `WIDGET_ACK_DOMAIN_MAX_PER_HOUR` (15) vers un même domaine. « Un par adresse et par 24 h », accusés d'emails compris, ignore ici l'étiquette `+…`. Au-delà, la demande existe, rien ne part et rien ne le dit au visiteur ;
+  - il porte le **lien de suivi** `<origine publique>/w/v1/track/<jeton>` : 128 bits tirés à chaque essai, dont la base ne garde que l'empreinte (`tracking_tokens`, 90 jours) ; un nouvel essai révoque le jeton du précédent. Ce lien n'existe que dans l'email : ni journal, ni réponse HTTP.
+  - Abus restants, acceptés : taper l'adresse d'un autre lui fait recevoir un email par jour au plus, sans rien que le tiers ait écrit, et le prive ce jour-là d'un accusé pour un vrai email.
 
 ### 4.3 Délivrabilité (production)
 - SPF incluant l'émetteur ; DKIM 2048 bits, rotation annuelle ; DMARC `p=none` (rapports) → `quarantine` → `reject` sur 6 semaines ; alignement sur le domaine `From`.

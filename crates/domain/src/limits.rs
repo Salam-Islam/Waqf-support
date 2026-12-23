@@ -876,6 +876,13 @@ pub const ACK_MAX_PER_HOUR: u32 = 60;
 pub const ACK_MAX_AGE: Duration = Duration::from_hours(24);
 /// Avance admise de l'horloge de l'expéditeur : daté de plus loin dans le futur, l'âge d'un email est inconnu.
 pub const ACK_CLOCK_SKEW: Duration = Duration::from_hours(1);
+/// Accusés du formulaire de contact (P3-T1c), par heure glissante : en tout, et vers un même domaine. Comptés à part de
+/// `ACK_MAX_PER_HOUR` : n'importe qui peut taper l'adresse d'un autre, et un afflux ici ne prive pas les emails des leurs.
+pub const WIDGET_ACK_MAX_PER_HOUR: u32 = 30;
+pub const WIDGET_ACK_DOMAIN_MAX_PER_HOUR: u32 = 15;
+/// Jeton de suivi d'une demande du formulaire (SPEC F-WIDGET-4) : 128 bits, valable 90 jours.
+pub const TRACKING_TOKEN_BYTES: usize = 16;
+pub const TRACKING_TOKEN_VALIDITY: Duration = Duration::from_hours(90 * 24);
 
 // Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
@@ -892,11 +899,3 @@ pub const ARTICLE_VERSIONS_MAX: i32 = 1_000;
 /// Produits, ou plateformes, d'un article (P4-T1c) ; recopiée dans le CHECK de la migration 0099.
 pub const ARTICLE_CODES_MAX: usize = 10;
 pub const ARTICLE_CODE_MAX_BYTES: usize = 40;
-/// Rendu d'un article (P4-T1d) : éléments ouverts les uns dans les autres (listes, citations, gras), au plus.
-pub const ARTICLE_HTML_MAX_DEPTH: usize = 32;
-/// HTML rendu, au plus : quatre fois le plus long texte ; un article ordinaire ne double pas.
-pub const ARTICLE_HTML_MAX_BYTES: usize = 4 * ARTICLE_BODY_MAX_BYTES;
-/// Ancre d'un titre, en caractères, sans son préfixe ni son numéro.
-pub const ARTICLE_ANCHOR_MAX_CHARS: usize = 80;
-/// Minutage d'une vidéo, en secondes : 24 h ; au-delà, le lien mène au début.
-pub const ARTICLE_VIDEO_START_MAX_SECONDS: u32 = 86_400;

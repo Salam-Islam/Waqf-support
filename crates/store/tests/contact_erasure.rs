@@ -208,6 +208,23 @@ async fn ac_p2_t8b_erasure_inbound_emails() -> TestResult {
     Ok(())
 }
 
+/// `tracking_tokens` (P3-T1c) : les liens de suivi de ses demandes ne valent plus rien ; ceux des autres restent.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_tracking_tokens() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query(
+        "INSERT INTO tracking_tokens (token_hash, conversation_id, created_at, expires_at)
+         SELECT sha256(id::text::bytea), id, now(), now() + interval '90 days' FROM conversations",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(erase(&pool, NADIA).await??, Erased::Now);
+    let live = texts(&pool, "SELECT conversation_id::text FROM tracking_tokens WHERE revoked_at IS NULL").await?;
+    assert_eq!(live, [KARIM_CONV]);
+    Ok(())
+}
+
 /// Lignes « Prévu » de la liste : ces tables n'existent pas encore. Le jour où l'une est créée, ce test échoue tant que
 /// l'effacement ne la traite pas (et son test `ac_p2_t8b_erasure_*` n'est pas écrit).
 #[tokio::test]
@@ -215,7 +232,7 @@ async fn ac_p2_t8b_erasure_planned_tables_absent() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     let present = texts(
         &pool,
-        "SELECT name FROM unnest(ARRAY['tracking_tokens', 'ai_runs', 'ai_feedback', 'kb_feedback']) AS name
+        "SELECT name FROM unnest(ARRAY['ai_runs', 'ai_feedback', 'kb_feedback']) AS name
          WHERE to_regclass('public.' || name) IS NOT NULL",
     )
     .await?;

@@ -337,3 +337,33 @@ fn ac_p2_t8b_export_capability_only_in_server_command() -> TestResult {
     assert_eq!(users, ["crates/app/src/main.rs", "crates/domain/src/authz.rs", "crates/testkit/src/erasure.rs"]);
     Ok(())
 }
+
+/// Ce code lit-il le sort de l'accusé d'une demande du formulaire (`Creation::Created { ack, .. }` ou le type `Acked`) ?
+fn reads_form_ack(code: &str) -> bool {
+    let word = |text: &str, name: &str| text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == name);
+    word(code, "Acked")
+        || code.split("Created {").skip(1).any(|rest| rest.split('}').next().is_some_and(|fields| word(fields, "ack")))
+}
+
+/// P3-T1c : le sort de l'accusé dépend de l'adresse tapée (déjà servie aujourd'hui, compte de l'équipe…). Aucun code de
+/// `web` ne le lit : aucune réponse HTTP ne peut le dire.
+#[test]
+fn ac_p3_t1c_form_ack_outcome_never_read_by_web() -> TestResult {
+    assert!(reads_form_ack("Creation::Created { conversation, ack } => ack"));
+    assert!(reads_form_ack("Creation::Created {\n    ack: done, .. } => done"));
+    assert!(reads_form_ack("use store::ack::Acked;"));
+    assert!(!reads_form_ack("Creation::Created { .. } | Creation::Replayed { .. } => back(\"ack\")"));
+    let root = root();
+    let mut files = Vec::new();
+    rust_files(&root, &mut files)?;
+    let mut seen = 0;
+    for file in &files {
+        let relative = file.strip_prefix(&root)?;
+        if relative.starts_with("crates/web/src") {
+            seen += 1;
+            assert!(!reads_form_ack(&fs::read_to_string(file)?), "{}", relative.display());
+        }
+    }
+    assert!(seen > 10, "témoin : les fichiers de `web` sont bien lus ({seen})");
+    Ok(())
+}

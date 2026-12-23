@@ -78,6 +78,10 @@ struct Config {
     /// écrit à de vraies personnes. Exige `send_replies`.
     #[serde(default)]
     auto_ack: bool,
+    /// Adresse de la boîte qui accuse réception des demandes du formulaire de contact (P3-T1c), avec leur lien de suivi.
+    /// Absente : aucun accusé pour elles. Exige `auto_ack` et une boîte activée.
+    #[serde(default)]
+    form_ack_from: Option<String>,
     /// Empreinte de l'audit hors serveur (P2-T18) : adresse qui reçoit chaque jour le numéro et l'empreinte de la
     /// dernière ligne du journal d'audit. Absente : rien ne part. Exige `$CREDENTIALS_DIRECTORY` (mot de passe d'envoi
     /// de la boîte) ; le journal se lit avec le rôle `app_ro` (secret `db_ro_password`).
@@ -124,6 +128,20 @@ struct SlaHours {
 fn auto_acks(config: &Config) -> Result<AutoAcks> {
     anyhow::ensure!(config.send_replies || !config.auto_ack, "auto_ack exige send_replies = true");
     Ok(if config.auto_ack { AutoAcks::On } else { AutoAcks::Off })
+}
+
+/// Le réglage `form_ack_from` : la boîte des accusés du formulaire. Sans `auto_ack`, personne ne les enverrait : refusé.
+fn form_ack_from(config: &Config) -> Result<Option<EmailAddress>> {
+    let Some(address) = &config.form_ack_from else { return Ok(None) };
+    anyhow::ensure!(config.auto_ack, "form_ack_from exige auto_ack = true");
+    Ok(Some(EmailAddress::parse(address).map_err(|_| anyhow::anyhow!("form_ack_from : adresse refusée"))?))
+}
+
+/// La boîte de `form_ack_from` est l'une des boîtes activées ; sinon aucun accusé ne partirait, sans que rien le dise.
+fn check_form_ack_from(from: Option<&EmailAddress>, mailboxes: &[MailboxConfig]) -> Result<()> {
+    let known = |from: &EmailAddress| mailboxes.iter().any(|m| m.login.eq_ignore_ascii_case(from.as_str()));
+    anyhow::ensure!(from.is_none_or(known), "form_ack_from : aucune boîte activée à cette adresse");
+    Ok(())
 }
 
 /// La tâche `accuses` est-elle lancée ? Seulement si les accusés sont allumés.
@@ -369,7 +387,10 @@ fn check_found(
 }
 
 async fn check_mailboxes_at_startup(pool: &sqlx::PgPool, config: &Config) -> Result<()> {
-    let found = store::mailboxes::enabled(pool).await;
+    let (from, found) = (form_ack_from(config)?, store::mailboxes::enabled(pool).await);
+    if let Ok(mailboxes) = &found {
+        check_form_ack_from(from.as_ref(), mailboxes).context("démarrage refusé")?;
+    }
     check_found(found, credentials_dir().as_deref(), config.blob_dir.as_deref()).context("démarrage refusé")
 }
 
@@ -544,15 +565,17 @@ async fn send_acks(
     credentials_dir: PathBuf,
     keys: Arc<mail::reply::ReplyKeys>,
     prefix: ConversationPrefix,
+    origin: String,
     mut pause: StopPause,
 ) -> Exit {
     use jobs::reception::Pause;
     let open = jobs::outbox::smtp_opener(&credentials_dir);
     let stop = pause.clone();
+    let links = jobs::ack::TrackingLinks { origin: &origin, tokens: &web::tracking_token };
     jobs::supervise::every(&mut pause, limits::OUTBOX_POLL_INTERVAL, || async {
-        let stopping = || stop.stopping();
+        let (signer, stopping) = (keys.signer(), || stop.stopping());
         if let Err(error) =
-            jobs::ack::run_batch(&pool, keys.signer(), &prefix, &open, &web::SystemClock, stopping).await
+            jobs::ack::run_batch(&pool, signer, &prefix, &links, &open, &web::SystemClock, stopping).await
         {
             tracing::error!(%error, "envoi des accusés de réception : base illisible");
         }
@@ -1288,7 +1311,10 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             tasks.push(("controle_envoyes", spawn_supervised("controle_envoyes", start, pause.clone())));
             if sends_acks(acks) {
                 let (pool, dir, keys, prefix) = (jobs_pool.clone(), dir.clone(), keys.clone(), prefix.clone());
-                let start = move |pause| send_acks(pool.clone(), dir.clone(), keys.clone(), prefix.clone(), pause);
+                let origin = web::PublicOrigin::parse(&config.public_origin)?.as_str().to_owned();
+                let start = move |pause| {
+                    send_acks(pool.clone(), dir.clone(), keys.clone(), prefix.clone(), origin.clone(), pause)
+                };
                 tasks.push(("accuses", spawn_supervised("accuses", start, pause.clone())));
             }
             let (pool, blob_dir) = (jobs_pool.clone(), config.blob_dir.clone());
@@ -1390,10 +1416,10 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
 mod tests {
     use super::{
         AutoAcks, Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup,
-        audit_check_report, auto_acks, auto_close, auto_delays, check_found, check_mailboxes, finish_tasks,
-        images_retry, log_filter, log_panics_without_payload, parse_args, parse_config, reply_cancel, run,
-        run_then_quit, secret_from, sends_acks, serve_logs, serve_until_stopped, shutdown_grace, sla_policy,
-        spawn_supervised,
+        audit_check_report, auto_acks, auto_close, auto_delays, check_form_ack_from, check_found, check_mailboxes,
+        finish_tasks, form_ack_from, images_retry, log_filter, log_panics_without_payload, parse_args, parse_config,
+        reply_cancel, run, run_then_quit, secret_from, sends_acks, serve_logs, serve_until_stopped, shutdown_grace,
+        sla_policy, spawn_supervised,
     };
     use tracing::Level;
 
@@ -1655,6 +1681,39 @@ mod tests {
         assert!(auto_acks(&config).is_err(), "sans envoi, les accusés s'entasseraient");
         config.auto_ack = false;
         assert_eq!(auto_acks(&config)?, AutoAcks::Off);
+        Ok(())
+    }
+
+    /// P3-T1c : l'accusé du formulaire est éteint par défaut ; allumé, il exige `auto_ack` (la tâche qui l'envoie) et une
+    /// boîte activée.
+    #[test]
+    fn ac_p3_t1c_form_acks_off_by_default_and_need_an_enabled_mailbox() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let (config, _, _, _) = parse_config(staging)?;
+        assert_eq!(form_ack_from(&config)?, None, "le staging n'allume pas l'accusé du formulaire");
+        assert!(check_form_ack_from(None, &[]).is_ok());
+        let (mut config, _, _, _) =
+            parse_config(&format!("{staging}\nauto_ack = true\nform_ack_from = \"Support@example.org\"\n"))?;
+        let from = form_ack_from(&config)?;
+        let boxes = [store::mailboxes::MailboxConfig {
+            id: domain::MailboxId::parse("01890000-0000-7000-8000-000000000001")?,
+            secret_ref: domain::mailbox::SecretName::parse("mailbox-ok")?,
+            junk_folder: None,
+            sent_folder: None,
+            imap_host: "imap.example.org".into(),
+            imap_port: 993,
+            login: "support@example.org".into(),
+            authserv_id: None,
+            reply_domain: "example.org".into(),
+            plus_addressing: false,
+        }];
+        assert!(check_form_ack_from(from.as_ref(), &boxes).is_ok());
+        assert!(check_form_ack_from(from.as_ref(), &[]).is_err(), "boîte inconnue ou coupée");
+        config.auto_ack = false;
+        assert!(form_ack_from(&config).is_err(), "sans auto_ack, rien ne l'enverrait");
+        config.auto_ack = true;
+        config.form_ack_from = Some("pas une adresse".into());
+        assert!(form_ack_from(&config).is_err());
         Ok(())
     }
 

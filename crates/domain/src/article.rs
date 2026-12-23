@@ -7,7 +7,7 @@
 use std::fmt;
 
 use crate::limits;
-use crate::response::{check_chars, forbidden};
+use crate::response::check_chars;
 
 /// Aucune variante ne recopie le texte refusé : une erreur peut être journalisée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -146,22 +146,12 @@ pub fn may_cite(given: ArticleVersion, current: Option<ArticleVersion>, latest: 
     Some(given) == latest || Some(given) == current
 }
 
-/// Admis dans un article en plus des caractères d'une réponse : les liants (persan, émojis composés), les marques de
-/// direction simples (arabe mêlé de latin), les sélecteurs de variante des émojis et la fin de verset (۝).
-fn extra(c: char) -> bool {
-    matches!(c, '\u{200C}'..='\u{200F}' | '\u{FE0E}' | '\u{FE0F}' | '\u{6DD}')
-}
-
-/// Un caractère qui peut s'afficher dans un article. Le rendu refait ce contrôle : `&#8238;` écrit en Markdown un signe
-/// de direction forcée que le texte source ne contient pas.
-#[must_use]
-pub fn displayable(c: char) -> bool {
-    extra(c) || !forbidden(c)
-}
-
-/// Règles de caractères de la bibliothèque de réponses, sauf `extra`, qui ne fait pas un texte à lui seul (`EmptyBody`).
+/// Règles de caractères de la bibliothèque de réponses, sauf les liants (persan, émojis composés), les marques de
+/// direction simples (arabe mêlé de latin), les sélecteurs de variante des émojis et la fin de verset (۝) : admis dans un
+/// article, mais ils ne font pas un texte à eux seuls (`EmptyBody`).
 fn check_text(text: &str) -> Result<(), ArticleError> {
-    let kept: String = text.chars().filter(|c| !extra(*c)).collect();
+    let extra = |c: &char| matches!(c, '\u{200C}'..='\u{200F}' | '\u{FE0E}' | '\u{FE0F}' | '\u{6DD}');
+    let kept: String = text.chars().filter(|c| !extra(c)).collect();
     if kept.trim().is_empty() {
         return Err(ArticleError::EmptyBody);
     }
@@ -186,7 +176,7 @@ impl ArticleTitle {
     }
 }
 
-/// Texte Markdown tel qu'écrit (`\r\n` devient `\n`). Il n'est pas sûr à afficher : `kb::article_html` en fait du HTML.
+/// Texte Markdown tel qu'écrit (`\r\n` devient `\n`). Il n'est pas sûr à afficher : le rendu le nettoiera (P4-T1d).
 #[derive(Clone, PartialEq, Eq)]
 pub struct ArticleBody(String);
 

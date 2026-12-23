@@ -4,8 +4,8 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (7) : `drafts`, `redirects`, `bulletins`,
-> `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
+> Tables **Prévues** (6) : `drafts`, `redirects`, `bulletins`,
+> `kb_feedback`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
 > L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Le type `kb_authority` **Existe** (0099). Les types `bulletin_status`, `ai_task` et `ai_verdict`
 > sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
@@ -692,6 +692,7 @@ CREATE TYPE outbox_kind AS ENUM ('send_email','ack_email','notify_agent','ai_tas
 -- État : Existe (migration 0002, modifiée par 0016, 0017, 0018, 0024 à 0026, 0064, 0101).
 -- ack_email (accusé de réception, EMAIL §4.2, P1-T16a) : message_id = l'email reçu, recipient figé, payload = '{}'. [DB] déclencheur
 -- outbox_one_ack_per_day (0101) : un second accusé vers la même adresse à moins de 24 h n'est pas inséré, même en concurrence.
+-- Demande du formulaire (P3-T1c) : message_id = son message, recipient = `contacts.unverified_email`, mêmes règles.
 CREATE TABLE outbox (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
   kind             outbox_kind NOT NULL,
@@ -758,7 +759,7 @@ CREATE INDEX ON outbound_emails (message_id);
 --   * versions numérotées par article, au lieu d'un uuid : même façon de faire que bot_versions et response_revisions ;
 --   * live_version remplace current_version_id : absente quand l'article n'est pas visible, elle dit ce que voit le public ;
 --   * title et body_md aussi sur articles : la copie de travail ne crée pas de version, seule une publication en crée ;
---   * body_html absent : figer un HTML nettoyé figerait aussi un défaut du nettoyage ; le rendu se refait à la lecture (`kb::article_html`, P4-T1d) ;
+--   * body_html absent : figer un HTML nettoyé figerait aussi un défaut du nettoyage ; le rendu décidera (P4-T1d) ;
 --   * search_text et tsv absents : la recherche est en P4-T2 (l'ADR 0023 a écarté tsvector).
 
 -- État : Existe (migration 0099, P4-T1c, `store::article_shelf`), sur articles ET article_versions (figées à la publication) :
@@ -847,13 +848,16 @@ CREATE TABLE contact_form_replies (
   expires_at      timestamptz NOT NULL                 -- index contact_form_replies_expires_at_idx
 );
 
--- État : Prévu (P3-T1c). Aucune migration ne la crée.
+-- État : Existe (migration 0104, P3-T1c). Jetons de suivi du formulaire, envoyés seulement dans l'accusé de réception. La ligne
+-- s'écrit avec la trace de la remise, avant l'envoi ; un nouvel essai révoque le jeton du précédent. [DB] un seul jeton valable par
+-- demande (index unique partiel `tracking_tokens_one_live`). Un contact effacé : jetons révoqués par le déclencheur
+-- `contacts_erased_revoke_tracking`. app_rw : SELECT, INSERT, UPDATE (revoked_at) ; rien pour app_ro. Aucune page ne le lit encore ;
+-- `first_used_at` (première ouverture du lien = email vérifié, SPEC F-WIDGET-4b) viendra avec P3-T3.
 CREATE TABLE tracking_tokens (
-  token_hash       bytea PRIMARY KEY,             -- SHA-256 du jeton de 128 bits
-  conversation_id  uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  created_at       timestamptz NOT NULL DEFAULT now(),
-  expires_at       timestamptz NOT NULL,
-  first_used_at    timestamptz,                   -- première ouverture du lien = email vérifié (SPEC F-WIDGET-4b)
+  token_hash       bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),  -- SHA-256 du jeton de 128 bits
+  conversation_id  uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, -- index tracking_tokens_conversation_idx
+  created_at       timestamptz NOT NULL,
+  expires_at       timestamptz NOT NULL CHECK (expires_at > created_at),     -- limits::TRACKING_TOKEN_VALIDITY (90 jours)
   revoked_at       timestamptz
 );
 
@@ -1001,7 +1005,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `drafts` | lignes des conversations du contact supprimées |
 | `reply_files` (ajout P2-T8b) | lignes des conversations du contact supprimées (nom de fichier) ; contenu supprimé s'il ne sert plus |
 | `outbox`, `outbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application)** : refus tant qu'une réponse au contact est en file (un accusé de réception en file est annulé d'abord, P1-T16a) ; puis `recipient` remplacé par `erased@invalid` (jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) et `payload` de l'outbox vidé, pour les messages des conversations du contact et ceux qu'il a écrits ailleurs. Seul `migrator` peut écrire cette valeur dans une adresse figée |
-| `tracking_tokens` | révoqués |
+| `tracking_tokens` | **Fait (0104)** : révoqués, dans la transaction qui marque le contact effacé (empreinte seule en base, aucune donnée personnelle) |
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
 | `articles`, `article_versions` | non concernés : textes de l'équipe, sans donnée d'un contact (règle d'écriture, aucun contrôle automatique) |
