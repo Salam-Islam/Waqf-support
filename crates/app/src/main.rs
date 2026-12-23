@@ -769,7 +769,11 @@ async fn agent_reset(config: &Config, email: &str) -> Result<()> {
 /// L'adresse d'une ligne de l'entrée standard (`--email -`) : elle ne paraît ni dans `ps` ni dans l'historique du shell.
 fn email_from(input: impl BufRead) -> Result<Who> {
     let mut line = String::new();
-    input.take(u64::try_from(limits::EMAIL_MAX_BYTES)? + 2).read_line(&mut line).context("adresse illisible")?;
+    // Un octet de trop : une adresse trop longue est refusée, pas coupée en une autre.
+    input
+        .take(u64::try_from(limits::EMAIL_MAX_BYTES)?.saturating_add(1))
+        .read_line(&mut line)
+        .context("adresse illisible")?;
     Ok(Who::Email(EmailAddress::parse(line.trim_end()).context("adresse email invalide")?))
 }
 
@@ -2045,7 +2049,9 @@ mod tests {
         let label = "d".repeat(61);
         let longest = format!("{}@{label}.{label}.{label}.net", "n".repeat(63));
         assert_eq!(longest.len(), domain::limits::EMAIL_MAX_BYTES - 1);
-        assert!(email_from(format!("{longest}\r\n").as_bytes()).is_ok(), "la plus longue passe");
+        let expected = Who::Email(domain::EmailAddress::parse(&longest)?);
+        assert_eq!(email_from(format!("{longest}\r\n").as_bytes())?, expected, "la plus longue passe entière");
+        assert!(email_from(format!("{longest}xyz\n").as_bytes()).is_err(), "trop longue : refusée, jamais coupée");
         for bad in ["", "\n", "pas-une-adresse\n"] {
             assert!(email_from(bad.as_bytes()).is_err(), "{bad:?}");
         }
