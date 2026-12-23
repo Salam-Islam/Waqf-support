@@ -10,8 +10,11 @@ error: cannot construct `CanIngest` with struct literal syntax due to private fi
 11 |     Command::Open { cap: CanIngest {}, id }
    |                          ^^^^^^^^^
    |
-help: you might have meant to use the `for_reception_job` associated function
+help: you might have meant to use an associated function to build this type
    |
 11 -     Command::Open { cap: CanIngest {}, id }
 11 +     Command::Open { cap: CanIngest::for_reception_job(), id }
+   |
+11 -     Command::Open { cap: CanIngest {}, id }
+11 +     Command::Open { cap: CanIngest::for_admitted_request(_), id }
    |
