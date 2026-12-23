@@ -3425,6 +3425,14 @@ test("ac_p1_t20_delivery_badge_kept_when_answer_lacks_it", async ({ browser }, i
 test("ac_p1_t20_profile_stays_visible_on_a_laptop", async ({ browser }, info) => {
   // Retest du 16 déc. : sur un portable (529 px utiles), le nom de l'agent en bas de la colonne des vues était coupé
   // depuis l'ajout de « Réponses ». Le pied de la colonne (agent, aide) reste visible ; seules les vues défilent.
+  // Dans les trois langues : les libellés sur deux lignes ne sont pas les mêmes.
+  for (const language of ["ar", "en", "fr"]) {
+    const { context, tab } = await signedInTab(browser, info, { language });
+    await tab.setViewportSize(laptop);
+    await tab.goto("/inbox");
+    await expect(tab.locator(".profile-menu > summary"), language).toBeInViewport({ ratio: 1 });
+    await context.close();
+  }
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
   await tab.setViewportSize(laptop);
   await tab.goto("/inbox");
