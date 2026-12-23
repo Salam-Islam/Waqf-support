@@ -25,6 +25,7 @@ mod help_article;
 mod help_center;
 mod help_collections;
 mod help_history;
+mod help_images;
 mod help_info;
 mod help_preview;
 mod help_steps;
@@ -400,6 +401,7 @@ fn build(
         )
         .route("/kb/{id}/history", get(help_history::list))
         .route("/kb/{id}/history/{number}", get(help_history::compare))
+        .route("/kb/images/{id}", get(help_images::progress))
         .route("/kb/preview", post(help_preview::preview).layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)))
         .route(
             "/kb/{id}",
@@ -448,12 +450,16 @@ fn build(
         // qui ne doit pas rougir pour une boîte mail lente.
         .route("/tasksz", get(tasksz))
         .fallback(|| async { StatusCode::NOT_FOUND })
-        // Corps borné à `HTTP_BODY_MAX_BYTES` pour tout ce qui est au-dessus ; seul l'envoi d'un fichier joint à une
-        // réponse (P1-T7d1), déclaré juste après, a sa propre borne, `REPLY_FILE_MAX_BYTES`.
+        // Corps borné à `HTTP_BODY_MAX_BYTES` pour tout ce qui est au-dessus ; seuls l'envoi d'un fichier joint à une
+        // réponse (P1-T7d1) et celui d'une image d'article (P4-T1f3b), déclarés juste après, ont leur propre borne.
         .layer(RequestBodyLimitLayer::new(limits::HTTP_BODY_MAX_BYTES))
         .route(
             "/c/{number}/files/new",
             post(reply_files::upload).layer(RequestBodyLimitLayer::new(limits::REPLY_FILE_MAX_BYTES)),
+        )
+        .route(
+            "/kb/images",
+            post(help_images::upload).layer(RequestBodyLimitLayer::new(limits::ARTICLE_IMAGE_MAX_BYTES)),
         )
         // `Router::layer` ne protège que ce qui est déclaré au-dessus : toute route (et tout `merge` ou `nest`) doit être
         // ajoutée avant cette ligne. Vérifié par `ac_p0_t7_csrf_covers_every_route`.

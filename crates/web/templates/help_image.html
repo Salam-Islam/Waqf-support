@@ -1,0 +1,12 @@
+{#- Ajouter une image (P4-T1f3b) : montré par waqf-compose.js, qui envoie le fichier seul puis écrit l'image à la place du curseur. Les deux champs n'ont pas de nom : ils ne partent jamais avec l'article. #}
+<details class="repli" id="kb-image" hidden data-upload="/kb/images" data-max-bytes="{{ domain::limits::ARTICLE_IMAGE_MAX_BYTES }}" data-max-ms="{{ domain::limits::REPLY_FILE_UPLOAD_MAX.as_millis() }}" data-no-file="{{ tr.msg("kb-image-no-file") }}" data-no-text="{{ tr.msg("kb-image-no-text") }}" data-sending="{{ tr.msg("kb-image-sending") }}" data-too-big="{{ tr.msg("kb-image-too-big") }}" data-format="{{ tr.msg("kb-image-format") }}" data-full="{{ tr.msg("kb-image-full") }}" data-busy="{{ tr.msg("kb-image-busy") }}" data-failed="{{ tr.msg("kb-image-failed") }}" data-pending="{{ tr.msg("kb-image-pending") }}" data-ready="{{ tr.msg("kb-image-ready") }}" data-too-heavy="{{ tr.msg("kb-image-too-heavy") }}" data-unreadable="{{ tr.msg("kb-image-unreadable") }}" data-later="{{ tr.msg("kb-image-later") }}"><summary>{{ tr.msg("kb-image-add") }}</summary>
+<label>{{ tr.msg("kb-image-file") }}
+<input type="file" id="kb-image-file" accept="image/jpeg,image/png,image/gif,image/webp" aria-describedby="kb-image-file-help"></label>
+<p class="hint" id="kb-image-file-help">{{ tr.msg("kb-image-file-help") }}</p>
+<label>{{ tr.msg("kb-image-text") }}
+<input type="text" id="kb-image-text" maxlength="{{ domain::limits::ARTICLE_IMAGE_TEXT_MAX_CHARS }}" autocomplete="off" lang="{{ draft.lang }}" dir="{{ dir }}" aria-describedby="kb-image-text-help"></label>
+<p class="hint" id="kb-image-text-help">{{ tr.msg("kb-image-text-help") }}</p>
+<p><button type="button" class="btn-2" id="kb-image-send">{{ tr.msg("kb-image-send") }}</button></p>
+</details>
+{#- Une ligne par image envoyée, hors du panneau : elle reste lue et vue une fois le panneau replié. #}
+<div id="kb-image-status" role="status" aria-atomic="false"></div>

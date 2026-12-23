@@ -942,3 +942,127 @@
     }
   });
 })();
+// Images d'un article (P4-T1f3b) : le fichier part seul, en corps brut et sans son nom ; l'image s'écrit ensuite à la place du
+// curseur, son texte de remplacement échappé pour Markdown. Rien n'est écrit dans le champ si l'envoi échoue. L'état de la
+// copie est relu toutes les `PAUSE_MS`, `LOOKS` fois au plus, puis l'aperçu prend le relais.
+(() => {
+  "use strict";
+  const PAUSE_MS = 5000;
+  const LOOKS = 24;
+  const REFUSALS = { 409: "full", 413: "tooBig", 415: "format", 429: "busy" };
+  const STATES = { ready: "ready", too_heavy: "tooHeavy", unreadable: "unreadable" };
+  const el = (id) => document.getElementById(id);
+  // Champs de texte où un curseur a été posé : dans les autres, l'image va à la fin.
+  const placed = new WeakSet();
+  let sending = false;
+  const show = () => {
+    if (el("kb-image")) el("kb-image").hidden = false;
+  };
+  const quoted = (text) => text.replace(/[\\`*_[\]<>&]/g, "\\$&");
+  // Une ligne par image, nommée par son texte de remplacement ; elle change sur place.
+  const line = () => {
+    const p = document.createElement("p");
+    el("kb-image-status")?.append(p);
+    return p;
+  };
+  const tell = (p, name, said) => {
+    const label = document.createElement("bdi");
+    label.textContent = name;
+    p.replaceChildren(label, " · ", said);
+  };
+  const send = async (file, { upload, maxBytes, maxMs }) => {
+    if (file.size > Number(maxBytes)) return { said: "tooBig" };
+    const control = new AbortController();
+    const late = window.setTimeout(() => control.abort(), Number(maxMs));
+    try {
+      const res = await fetch(upload, {
+        method: "POST",
+        headers: {
+          "HX-CSRF": document.querySelector('meta[name="csrf-token"]')?.content ?? "",
+          "Content-Type": "application/octet-stream",
+        },
+        body: file,
+        credentials: "same-origin",
+        redirect: "error",
+        signal: control.signal,
+      });
+      const address = res.status === 201 ? await res.text() : "";
+      if (/^\/media\/[0-9a-f-]{36}$/.test(address)) return { address };
+      return { said: REFUSALS[res.status] ?? "failed" };
+    } catch {
+      return { said: "failed" };
+    } finally {
+      window.clearTimeout(late);
+    }
+  };
+  const follow = async (address, p, name, words) => {
+    for (let look = 0; look < LOOKS; look++) {
+      await new Promise((resolve) => window.setTimeout(resolve, PAUSE_MS));
+      if (!p.isConnected) return;
+      try {
+        const res = await fetch(address.replace("/media/", "/kb/images/"), { credentials: "same-origin", redirect: "error" });
+        // Session finie, image effacée : relire n'y changera rien.
+        if (res.status >= 400 && res.status < 500) break;
+        const said = res.ok ? STATES[await res.text()] : undefined;
+        if (said) return tell(p, name, words[said]);
+      } catch {
+        // connexion perdue : relu au tour suivant
+      }
+    }
+    tell(p, name, words.later);
+  };
+  // Un champ à remplir : dit, marqué, et le focus y va.
+  const missing = (input, said) => {
+    input.setAttribute("aria-invalid", "true");
+    input.focus();
+    tell(el("kb-image-problem") ?? Object.assign(line(), { id: "kb-image-problem" }), input.labels[0]?.firstChild?.textContent.trim() ?? "", said);
+  };
+  const add = async () => {
+    const [box, input, alt] = [el("kb-image"), el("kb-image-file"), el("kb-image-text")];
+    if (!box || sending) return;
+    const words = { ...box.dataset };
+    const file = input.files?.[0];
+    const name = alt.value.trim();
+    for (const field of [input, alt]) field.removeAttribute("aria-invalid");
+    if (!file) return missing(input, words.noFile);
+    if (!/[\p{L}\p{N}]/u.test(name)) return missing(alt, words.noText);
+    el("kb-image-problem")?.remove();
+    let p = line();
+    tell(p, name, words.sending);
+    sending = true;
+    const { address, said } = await send(file, words);
+    sending = false;
+    // La page a pu être rendue de nouveau pendant l'envoi (refus d'un nouvel article) : le champ et la ligne sont relus.
+    const area = document.querySelector('.corps[data-writer] textarea[name="body"]');
+    if (!p.isConnected) p = line();
+    if (!address || !area) {
+      p.id = "kb-image-problem";
+      return tell(p, name, words[said ?? "failed"]);
+    }
+    const at = placed.has(area) ? area.selectionEnd : area.value.length;
+    area.setRangeText(`![${quoted(name)}](${address})`, at, at, "end");
+    placed.add(area);
+    // Comme une frappe : le texte commencé reste gardé dans l'onglet.
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    // Vidés seulement s'ils n'ont pas changé pendant l'envoi.
+    if (input.files?.[0] === file) input.value = "";
+    if (alt.value.trim() === name) alt.value = "";
+    if (box.contains(document.activeElement)) area.focus();
+    tell(p, name, words.pending);
+    await follow(address, p, name, words);
+  };
+  document.addEventListener("focusin", (event) => {
+    if (event.target instanceof HTMLTextAreaElement) placed.add(event.target);
+  });
+  document.addEventListener("click", (event) => {
+    if (event.target instanceof Element && event.target.closest("#kb-image-send")) add();
+  });
+  // Entrée dans le texte de remplacement ajoute l'image, au lieu d'enregistrer l'article.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing || event.target?.id !== "kb-image-text") return;
+    event.preventDefault();
+    add();
+  });
+  document.addEventListener("DOMContentLoaded", show);
+  document.addEventListener("htmx:after:swap", show);
+})();

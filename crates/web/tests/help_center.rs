@@ -23,6 +23,7 @@ type R<T = ()> = Result<T, Box<dyn Error>>;
 
 const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR-invente";
 const NOBODY: &str = "018f0000-0000-7000-8000-000000000001";
 
 fn now() -> R<Timestamp> {
@@ -118,6 +119,15 @@ impl Agent {
         }));
         sent.extend(confirmed.then_some(("confirmed", "1")));
         self.post(&format!("{}/step/{step}", page_of(id)), &sent).await
+    }
+
+    /// Une image envoyée comme par l'éditeur : corps brut, sans son nom.
+    async fn image(&self, body: Body) -> R<Answer> {
+        let req = Request::post("/kb/images")
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header("HX-CSRF", &self.token);
+        self.send(req, body).await
     }
 
     async fn post(&self, uri: &str, pairs: &[(&str, &str)]) -> R<Answer> {
@@ -893,14 +903,17 @@ async fn ac_p4_t1f_languages_listed_and_offered() -> R {
     title(" bord ").bind(arabic.as_uuid().to_string()).execute(&pool).await?;
     let (code, html) = who.get(&page_of(id)).await?;
     assert_eq!(code, StatusCode::OK);
-    assert!(html.contains("ne se lit pas") && !html.contains(&offer), "{html}");
+    assert!(html.contains("Une langue de cet article") && !html.contains(&offer), "{html}");
     title("الساعة").bind(arabic.as_uuid().to_string()).execute(&pool).await?;
 
     // Seul le texte publié de l'original ne se lit pas : la page de la traduction le dit et garde sa saisie.
     sqlx::query("UPDATE article_versions SET title = ' bord ' WHERE number = 2").execute(&pool).await?;
     let html = who.get(&page_of(arabic)).await?.1;
-    assert!(html.contains("ne se lit pas") && html.contains("<textarea") && html.contains(&offer), "{html}");
-    assert!(!who.get(&page_of(id)).await?.1.contains("ne se lit pas"));
+    assert!(
+        html.contains("Une langue de cet article") && html.contains("<textarea") && html.contains(&offer),
+        "{html}"
+    );
+    assert!(!who.get(&page_of(id)).await?.1.contains("Une langue de cet article"));
     sqlx::query("UPDATE article_versions SET title = 'Rétabli' WHERE number = 2").execute(&pool).await?;
 
     // Original archivé : plus rien à traduire.
@@ -1590,5 +1603,127 @@ async fn ac_p4_t1f_information_says_back_to_draft() -> R {
     let sent = [("expected", at.as_str()), ("title", "Titre"), ("body", "Neuf."), ("info_expected", at.as_str())];
     let html = who.post(&page_of(id), &sent).await?.2;
     assert!(html.contains(r#"id="kb-info-leaves" hx-swap-oob="true" hidden>"#), "{html}");
+    Ok(())
+}
+
+/// Les images gardées : état et poids.
+async fn images(pool: &PgPool) -> R<Vec<(String, Option<i32>)>> {
+    let sql = "SELECT state::text, octet_length(source) FROM article_images ORDER BY id";
+    Ok(sqlx::query_as(sql).fetch_all(pool).await?)
+}
+
+/// Une image envoyée depuis l'éditeur (D13) reçoit son adresse, puis dit où en est sa copie ; un fichier qui n'est pas une
+/// image, quoi qu'en dise l'envoi, une page d'un autre site ou un compte sans droit : refusés, rien n'est gardé.
+#[tokio::test]
+async fn ac_p4_t1f_image_sent_from_the_editor() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::writer(&pool).await?;
+    collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let html = who.get("/kb/new").await?.1;
+    assert!(html.contains(r#"data-upload="/kb/images" data-max-bytes="10485760""#), "{html}");
+
+    // Le type vient des octets, jamais de l'annonce.
+    for content in [&b""[..], b"<svg xmlns='http://www.w3.org/2000/svg'/>", b"%PDF-1.7 invente", b"GIF"] {
+        let req = Request::post("/kb/images")
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "image/png")
+            .header("HX-CSRF", &who.token);
+        assert_eq!(who.send(req, Body::from(content)).await?.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    // Page d'un autre site, puis jeton absent.
+    for (origin, token) in [("https://ailleurs.example.org", who.token.as_str()), (ORIGIN, "")] {
+        let req = Request::post("/kb/images").header(header::ORIGIN, origin).header("HX-CSRF", token);
+        assert_eq!(who.send(req, Body::from(PNG)).await?.0, StatusCode::FORBIDDEN, "{origin}");
+    }
+    let viewer = Agent::new(&pool, "v@example.org", "viewer", &[]).await?;
+    assert_eq!(viewer.image(Body::from(PNG)).await?.0, StatusCode::NOT_FOUND);
+    let nobody = Agent { cookies: String::new(), ..Agent::new(&pool, "n@example.org", "viewer", &[]).await? };
+    assert_eq!(nobody.image(Body::from(PNG)).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(images(&pool).await?, []);
+
+    let (code, _, address) = who.image(Body::from(PNG)).await?;
+    assert_eq!(code, StatusCode::CREATED);
+    let id = address.strip_prefix("/media/").ok_or_else(|| format!("adresse : {address}"))?.to_owned();
+    assert_eq!(images(&pool).await?, [("pending".to_owned(), Some(i32::try_from(PNG.len())?))]);
+    let state = format!("/kb/images/{id}");
+    assert_eq!(who.get(&state).await?, (StatusCode::OK, "pending".to_owned()));
+    assert_eq!(viewer.get(&state).await?.0, StatusCode::NOT_FOUND);
+    for unknown in [NOBODY, "abc"] {
+        assert_eq!(who.get(&format!("/kb/images/{unknown}")).await?.0, StatusCode::NOT_FOUND, "{unknown}");
+    }
+    sqlx::query("UPDATE article_images SET state = 'ready', source = NULL, png = '\\x01', width = 1, height = 1, settled_at = now()")
+        .execute(&pool)
+        .await?;
+    assert_eq!(who.get(&state).await?.1, "ready");
+    for refusal in ["too_heavy", "unreadable"] {
+        let (_, _, address) = who.image(Body::from(PNG)).await?;
+        sqlx::query("UPDATE article_images SET state = 'refused', source = NULL, refusal = $1::article_image_refusal, settled_at = now() WHERE state = 'pending'")
+            .bind(refusal)
+            .execute(&pool)
+            .await?;
+        assert_eq!(who.get(&address.replace("/media/", "/kb/images/")).await?.1, refusal);
+    }
+    sqlx::query("ALTER TABLE article_images RENAME TO images_hors_service").execute(&pool).await?;
+    assert_eq!(who.get(&state).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(who.image(Body::from(PNG)).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}
+
+/// Bornes d'un envoi : le poids se compte pendant la lecture, même sans longueur annoncée ; trop d'images gardées, trop
+/// d'envois à la fois ou un verrou tenu se disent chacun par leur code.
+#[tokio::test]
+async fn ac_p4_t1f_image_upload_bounded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::writer(&pool).await?;
+    let max = limits::ARTICLE_IMAGE_MAX_BYTES;
+    let weighing = |bytes: usize| [PNG, &vec![0; bytes - PNG.len()]].concat();
+    // Sans fin : seule une borne tenue pendant l'envoi l'arrête.
+    let endless = futures_util::stream::repeat_with(|| Ok::<_, std::io::Error>(vec![0u8; 1 << 16]));
+    assert_eq!(who.image(Body::from_stream(endless)).await?.0, StatusCode::PAYLOAD_TOO_LARGE);
+    let whole = futures_util::stream::iter([Ok::<_, std::io::Error>(weighing(max + 1))]);
+    assert_eq!(who.image(Body::from_stream(whole)).await?.0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(images(&pool).await?, []);
+    assert_eq!(who.image(Body::from(weighing(max))).await?.0, StatusCode::CREATED);
+
+    // Trois envois commencés prennent les places ; coupés, ils les rendent.
+    let mut stuck = Vec::new();
+    for _ in 0..limits::REPLY_FILE_UPLOADS_MAX {
+        let (parts, arriving) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        let body = futures_util::stream::unfold(arriving, |mut arriving| async move {
+            arriving.recv().await.map(|part| (Ok::<_, std::io::Error>(part), arriving))
+        });
+        let req = Request::post("/kb/images")
+            .header(header::COOKIE, &who.cookies)
+            .header(header::ORIGIN, ORIGIN)
+            .header("HX-CSRF", &who.token)
+            .body(Body::from_stream(body))?;
+        let running = tokio::spawn(who.app.clone().oneshot(req));
+        parts.send(PNG.to_vec()).await?;
+        parts.send(vec![0]).await?;
+        drop(parts.reserve().await?);
+        stuck.push((parts, running));
+    }
+    // Même application, donc mêmes places.
+    assert_eq!(who.image(Body::from(PNG)).await?.0, StatusCode::TOO_MANY_REQUESTS);
+    for (parts, running) in stuck {
+        drop(parts);
+        assert_eq!(running.await??.status(), StatusCode::CREATED);
+    }
+
+    // Verrou des créations tenu ailleurs.
+    let mut other = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(x'77735f6b6200'::bigint)").execute(&mut *other).await?;
+    assert_eq!(who.image(Body::from(PNG)).await?.0, StatusCode::TOO_MANY_REQUESTS);
+    drop(other);
+
+    sqlx::query(
+        "INSERT INTO article_images (source, author_id, created_at)
+         SELECT '\\x01', $1::uuid, now() FROM generate_series(1, $2 - (SELECT count(*) FROM article_images))",
+    )
+    .bind(who.id.to_string())
+    .bind(i64::try_from(limits::ARTICLE_IMAGES_STORED_MAX)?)
+    .execute(&pool)
+    .await?;
+    assert_eq!(who.image(Body::from(PNG)).await?.0, StatusCode::CONFLICT);
     Ok(())
 }

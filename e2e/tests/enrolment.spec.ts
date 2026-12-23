@@ -5868,7 +5868,11 @@ test("ac_p4_t1f_translation_beside_the_original_e2e", async ({ browser }, info) 
           const [mine, theirs] = [(await field.boundingBox())!, (await original.boundingBox())!];
           expect(theirs.y >= mine.y + mine.height, `${language} ${step} ${width} : dessous`).toBe(width === 390);
         }
-        if (process.env.WAQF_SHOTS) await tab.screenshot({ path: `${process.env.WAQF_SHOTS}/${step}-${language}-${width}.png`, fullPage: true });
+        if (process.env.WAQF_SHOTS) {
+          await tab.screenshot({ path: `${process.env.WAQF_SHOTS}/${step}-${language}-${width}.png`, fullPage: true });
+          // La capture laisse `style=""` sur les champs ; htmx le recopierait, et la CSP s'en plaindrait.
+          await tab.evaluate(() => document.querySelectorAll('[style=""]').forEach((field) => field.removeAttribute("style")));
+        }
       }
     };
     await tab.goto(`/kb/${id}`);
@@ -5931,6 +5935,155 @@ test("ac_p4_t1f_translation_beside_the_original_e2e", async ({ browser }, info) 
     expect(errors, language).toEqual([]);
     await context.close();
     sql("SET session_replication_role = replica; DELETE FROM article_versions; DELETE FROM articles; DELETE FROM kb_collections");
+  }
+});
+
+test("ac_p4_t1f_image_added_with_keyboard_e2e", async ({ browser }, info) => {
+  // P4-T1f3b : ajouter une image au curseur, au clavier, suivre sa copie jusqu'au bout, et ne rien perdre quand l'envoi est
+  // refusé, en français puis en arabe. Aucun service de copie ici : la base joue son rôle.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const alt = String.raw`Menu [1] *x* _y_ <b> \ &amp; ` + "`z`";
+  const settle = (what: string) => sql(`UPDATE article_images SET source = NULL, settled_at = now(), ${what} WHERE state = 'pending'`);
+  for (const { language, before, after, words } of [
+    { language: "fr", before: "Avant.", after: "Après.", words: { pending: "en préparation", ready: "prête.", heavy: "trop lourde une fois", later: "toujours en préparation", format: "n'est pas une image", big: "plus de 10 Mio", full: "le nombre ou le poids", failed: "n'a pas abouti", noFile: "choisissez un fichier", noText: "écrivez ce que montre", blocked: "ne peut pas être publié" } },
+    { language: "ar", before: "قبل.", after: "بعد.", words: { pending: "قيد التحضير", ready: "جاهزة.", heavy: "ثقيلة جدًا", later: "ما زالت", format: "ليس صورة", big: "أكثر من 10", full: "أقصى عدد أو حجم", failed: "لم يكتمل الإرسال", noFile: "اختر ملفًا", noText: "اكتب ما تُظهره", blocked: "لا يمكن نشر" } },
+  ]) {
+    sql(`INSERT INTO kb_collections (slug, titles, position) VALUES ('son', '{"fr": "Son", "ar": "الصوت"}', 1)`);
+    const id = sql("SELECT uuidv7()::text");
+    sql(`INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+         SELECT '${id}', c.id, '${id}', '${language}', 'heure', 'T', E'${before}\\n\\n${after}', (SELECT id FROM agents ORDER BY created_at LIMIT 1), now() FROM kb_collections c`);
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const checked = async (step: string) => {
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${step} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      for (const width of [390, 1440]) {
+        await tab.setViewportSize({ width, height: 900 });
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language} ${step} ${width}`).toBe(true);
+        if (process.env.WAQF_SHOTS) {
+          await tab.screenshot({ path: `${process.env.WAQF_SHOTS}/${step}-${language}-${width}.png`, fullPage: true });
+          // La capture laisse `style=""` sur les champs ; htmx le recopierait, et la CSP s'en plaindrait.
+          await tab.evaluate(() => document.querySelectorAll('[style=""]').forEach((field) => field.removeAttribute("style")));
+        }
+      }
+    };
+    // L'image elle-même est servie par le centre d'aide public (P4-T2a), absent ici.
+    await tab.route("**/media/*", (route) => route.fulfill({ contentType: "image/png", body: png }));
+    await tab.clock.install();
+    await tab.goto(`/kb/${id}`);
+    const { keyboard } = tab;
+    const body = tab.locator('textarea[name="body"]');
+    const status = tab.locator("#kb-image-status");
+    const file = tab.locator("#kb-image-file");
+    const text = tab.locator("#kb-image-text");
+    const send = tab.locator("#kb-image-send");
+    await expect(status).toHaveAttribute("role", "status");
+
+    // Du texte au panneau, au choix du fichier, puis Entrée dans le texte de remplacement : tout au clavier.
+    await body.focus();
+    await keyboard.press("Control+Home");
+    await keyboard.press("End");
+    for (let step = 0; step < 3; step++) await keyboard.press("Tab");
+    await expect(tab.locator("#kb-image > summary")).toBeFocused();
+    await keyboard.press("Enter");
+    await keyboard.press("Tab");
+    await expect(file).toBeFocused();
+    const [chooser] = await Promise.all([tab.waitForEvent("filechooser", { timeout: 5_000 }), keyboard.press("Space")]);
+    await chooser.setFiles({ name: "nom-du-fichier.png", mimeType: "image/png", buffer: png });
+    await text.focus();
+    await keyboard.type(alt);
+    await checked("image-a-envoyer");
+    const [sent] = await Promise.all([tab.waitForRequest("**/kb/images"), keyboard.press("Enter")]);
+    expect(JSON.stringify(await sent.allHeaders()) + (sent.postData() ?? "")).not.toContain("nom-du-fichier");
+    await expect(status).toContainText(words.pending);
+    await expect(status.locator("bdi")).toHaveText(alt);
+    await expect(body).toBeFocused();
+    const address = `/media/${sql("SELECT id FROM article_images")}`;
+    const first = String.raw`![Menu \[1\] \*x\* \_y\_ \<b\> \\ \&amp; ` + "\\`z\\`" + `](${address})`;
+    await expect(body).toHaveValue(`${before}${first}\n\n${after}`);
+    await expect(text).toHaveValue("");
+    // L'aperçu rend le texte de remplacement tel qu'il a été tapé, et dit que l'image n'est pas prête.
+    const preview = tab.locator('button[hx-post="/kb/preview"]');
+    await preview.press("Enter");
+    await expect(tab.locator("#kb-preview img")).toHaveAttribute("alt", alt);
+    await expect(tab.locator("#kb-preview-status")).toContainText(words.blocked);
+    settle("state = 'ready', png = '\\x01', width = 1, height = 1");
+    await tab.clock.runFor(5_000);
+    await expect(status).toContainText(words.ready);
+    await preview.press("Enter");
+    await expect(tab.locator("#kb-preview-status")).not.toContainText(words.blocked);
+    await checked("image-prete");
+
+    // Rechargée sans enregistrer : le texte et son image sont encore là.
+    await tab.reload();
+    await expect(body).toHaveValue(`${before}${first}\n\n${after}`);
+
+    // Refus : dits, le champ, le fichier et le texte de remplacement restent.
+    const unchanged = async (said: string) => {
+      await expect(status).toContainText(said);
+      await expect(status.locator("p")).toHaveCount(1);
+      await expect(body).toHaveValue(`${before}${first}\n\n${after}`);
+    };
+    await tab.locator("#kb-image > summary").press("Enter");
+    await send.press("Enter");
+    await unchanged(words.noFile);
+    await expect(file).toBeFocused();
+    await file.setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from("pas une image") });
+    await text.fill("…");
+    await send.press("Enter");
+    await unchanged(words.noText);
+    await expect(text).toBeFocused();
+    await expect(text).toHaveAttribute("aria-invalid", "true");
+    await text.fill("Photo");
+    await send.press("Enter");
+    await unchanged(words.format);
+    await expect(text).toHaveValue("Photo");
+    await expect(text).not.toHaveAttribute("aria-invalid");
+    await checked("image-refusee");
+    await file.setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.concat([png, Buffer.alloc(10 * 1024 * 1024)]) });
+    await send.press("Enter");
+    await unchanged(words.big);
+    await file.setInputFiles({ name: "a.png", mimeType: "image/png", buffer: png });
+    await tab.route("**/kb/images", (route) => route.fulfill({ status: 409 }));
+    await send.press("Enter");
+    await unchanged(words.full);
+    await tab.unroute("**/kb/images");
+    await tab.route("**/kb/images", (route) => route.abort());
+    await send.press("Enter");
+    await unchanged(words.failed);
+    await tab.unroute("**/kb/images");
+    expect(errors.splice(0), language).toEqual([expect.stringContaining("415"), expect.stringContaining("409"), expect.stringContaining("ERR_FAILED")]);
+
+    // Champ jamais touché depuis l'ouverture : l'image va à la fin. Sa copie est refusée, et c'est dit.
+    await send.press("Enter");
+    await expect(status).toContainText(words.pending);
+    await expect(body).toHaveValue(/\n\n.+!\[Photo\]\(\/media\/[0-9a-f-]{36}\)$/);
+    settle("state = 'refused', refusal = 'too_heavy'");
+    await tab.clock.runFor(5_000);
+    await expect(status).toContainText(words.heavy);
+
+    // Jamais prête : la relecture s'arrête d'elle-même, et l'écran le dit.
+    let looks = 0;
+    await tab.route("**/kb/images/*", (route) => { looks += 1; return route.fulfill({ body: "pending" }); });
+    await tab.locator("#kb-image-file").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: png });
+    await text.fill("Écran");
+    await send.press("Enter");
+    await expect(status).toContainText(words.pending);
+    for (let look = 1; look <= 24; look++) {
+      await tab.clock.runFor(5_000);
+      await expect.poll(() => looks).toBe(look);
+    }
+    await expect(status).toContainText(words.later);
+    await tab.clock.runFor(60_000);
+    expect(looks).toBe(24);
+    await tab.locator("main form button:not([type])").first().press("Enter");
+    await expect(tab.locator("#kb-message")).not.toBeEmpty();
+    expect(sql(`SELECT (length(body_md) - length(replace(body_md, '/media/', ''))) / 7 FROM articles`)).toBe("3");
+    expect(errors, language).toEqual([]);
+    await context.close();
+    sql("DELETE FROM article_images; DELETE FROM articles; DELETE FROM kb_collections");
   }
 });
 
