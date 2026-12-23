@@ -449,7 +449,7 @@ async fn ac_p3_t1d_global_limit_counts_only_admitted_requests() -> R<()> {
         assert_eq!(got.status, if over { StatusCode::TOO_MANY_REQUESTS } else { StatusCode::ACCEPTED }, "en tout, {n}");
     }
     assert_eq!(requests(&pool).await?, i64::from(limits::WIDGET_RATE_GLOBAL));
-    // Une saturation générale ne compte pas contre un réseau : rouvert, il a encore toute sa place, sauf un essai refusé.
+    // Une saturation générale ne compte pas contre un réseau : rouvert, il a encore toute sa place.
     let half = limits::WIDGET_RATE_ADMITTED_WINDOW / 2;
     desk.clock.advance(half)?;
     for n in 0..5 {
@@ -458,7 +458,7 @@ async fn ac_p3_t1d_global_limit_counts_only_admitted_requests() -> R<()> {
     }
     desk.clock.advance(half)?;
     for n in 0..limits::WIDGET_RATE_ADMITTED_PER_NETWORK {
-        let ip = format!("10.80.1.{}", n / limits::WIDGET_RATE_PER_IP);
+        let ip = format!("10.80.0.{}", 10 + n / limits::WIDGET_RATE_PER_IP);
         assert_eq!(desk.submit(&desk.ready(500 + n, &ip, EMAIL).await?).await?.status, StatusCode::ACCEPTED, "{n}");
     }
     Ok(())

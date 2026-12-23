@@ -1,8 +1,8 @@
 //! Formulaire de contact public (P3-T1d, SPEC F-WIDGET-4, 4b et 6), appelé par le widget depuis les sites admis : un défi de
 //! preuve de travail (`GET /w/v1/challenge`), puis la demande (`POST /w/v1/conversations`). Éteint sans réglage : 404.
 //!
-//! Ni cookie ni session. Ordre : origine, débit de l'IP et du réseau, corps, champ piège et preuve, boîte en service, puis la transaction ;
-//! elle consomme la preuve **avant** que la demande compte pour son réseau et pour tous (`Desk::admit`). **Aucune réponse ne dépend de ce que nous savons d'une adresse**, et aucune limite
+//! Ni cookie ni session. Ordre : origine, débit de l'IP et du réseau, corps, champ piège et preuve, place
+//! restante cette heure, boîte en service, puis la transaction ; seule une demande créée prend une place (`Desk::count`). **Aucune réponse ne dépend de ce que nous savons d'une adresse**, et aucune limite
 //! n'est propre à une adresse : un tiers pourrait la remplir pour faire taire son titulaire (seul l'accusé en a une). Ni l'adresse, ni son empreinte, ni un motif lié à elle ne va au journal.
 
 use std::net::SocketAddr;
@@ -24,7 +24,7 @@ use domain::proof_of_work::{Difficulty, issue};
 use domain::{EmailAddress, Timestamp, limits};
 use serde::Deserialize;
 use serde_json::json;
-use store::contact_form::{Admission, Creation};
+use store::contact_form::Creation;
 
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
 use crate::contact_challenge::ChallengeKey;
@@ -100,18 +100,19 @@ impl Desk {
         })
     }
 
-    /// Compte une demande à la preuve neuve. Pendant une saturation générale, rien ne compte contre le réseau.
-    fn admit(&self, network: IpHash, now: Timestamp) -> Admission {
-        if !self.global.is_full(&(), now) {
-            if self.admitted.hit(network, now) == Verdict::Limited {
-                return Admission::Refuse;
-            }
-            if self.global.hit((), now) == Verdict::Allowed {
-                return Admission::Open;
-            }
+    /// Reste-t-il de la place cette heure, en tout et pour ce réseau ? Ne compte rien.
+    fn has_room(&self, network: &IpHash, now: Timestamp) -> bool {
+        if self.global.is_full(&(), now) {
+            tracing::warn!("formulaire de contact : limite globale atteinte, demandes refusées");
+            return false;
         }
-        tracing::warn!("formulaire de contact : limite globale atteinte, demandes refusées");
-        Admission::Refuse
+        !self.admitted.is_full(network, now)
+    }
+
+    /// Compte une demande **créée**, et elle seule : ni une preuve rejouée, ni une relance, ni une requête interrompue ne ferme
+    /// donc le formulaire. Des envois simultanés peuvent dépasser la limite de quelques unités.
+    fn count(&self, network: IpHash, now: Timestamp) {
+        let _ = (self.admitted.hit(network, now), self.global.hit((), now));
     }
 }
 
@@ -318,6 +319,9 @@ async fn receive(state: &AppState, desk: &Desk, headers: &HeaderMap, network: Ip
     let request = submission.admit(&desk.form.disposable, &desk.key)?;
 
     let now = state.clock.now();
+    if !desk.has_room(&network, now) {
+        return Err(No::TooMany);
+    }
     let failed = |error: String| {
         tracing::error!(error, "formulaire de contact : demande non enregistrée");
         No::Unavailable
@@ -327,17 +331,16 @@ async fn receive(state: &AppState, desk: &Desk, headers: &HeaderMap, network: Ip
     if !live {
         return Err(failed("la boîte de form_ack_from n'est pas en service".to_owned()));
     }
-    let admit = || desk.admit(network, now);
-    let created = store::contact_form::create(&state.pool, &request, &key, Some(&desk.form.ack_from), admit, now).await;
+    let created = store::contact_form::create(&state.pool, &request, &key, Some(&desk.form.ack_from), now).await;
     match created.map_err(|error| failed(error.to_string()))? {
         Creation::Created { .. } => {
+            desk.count(network, now);
             if let Err(error) = store::contact_form::purge(&state.pool, now).await {
                 tracing::warn!(%error, "formulaire de contact : défis échus non oubliés");
             }
             Ok(())
         }
         Creation::Replayed { .. } => Ok(()),
-        Creation::Refused => Err(No::TooMany),
         Creation::KeyReused => Err(No::KeyReused),
         Creation::ProofSpent | Creation::ProofExpired => Err(No::Challenge),
     }

@@ -1,6 +1,6 @@
 //! Formulaire de contact (P3-T1, SPEC F-WIDGET-4b et 6) : usage unique des défis de preuve de travail, puis création de la
 //! demande, **en une transaction** (contact provisoire, demande ouverte par `domain::decide`, événements, message, accusé
-//! de réception à envoyer s'il est allumé, réponse gardée pour une relance). Appelée par `web::contact_form` (P3-T1d). L'heure vient de
+//! de réception à envoyer s'il est allumé, réponse gardée pour une relance). Aucune route ne l'appelle encore (P3-T1d). L'heure vient de
 //! l'horloge injectée (`now`), jamais de celle de la base.
 
 use domain::ack::form_ack_to;
@@ -22,14 +22,6 @@ pub enum Spend {
     Expired,
 }
 
-/// Place d'une demande dont la preuve vient d'être consommée.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Admission {
-    Open,
-    /// Trop de demandes, quelle que soit l'adresse : rien n'est écrit, le défi reste utilisable.
-    Refuse,
-}
-
 /// Issue d'une création. Aucune ne dit si l'adresse était connue, ni si un accusé part (il dépend de l'adresse tapée). Hors `Created`, rien n'est écrit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
@@ -46,22 +38,17 @@ pub enum Creation {
     /// Le navigateur doit demander un nouveau défi.
     ProofSpent,
     ProofExpired,
-    /// `Admission::Refuse` : à dire au visiteur.
-    Refused,
 }
 
 /// Crée la demande, ou retrouve celle déjà créée sous la même clé. La clé se cherche avant l'échéance et l'usage du défi :
 /// une relance honnête réussit même si son défi a servi ou expiré. Un défi trop vieux pour toute relance est refusé avant la
-/// première requête.
-/// `admit` compte la demande. Appelée **une fois au plus**, quand la clé est neuve et le défi consommé :
-/// une preuve rejouée ne compte donc jamais, ni contre un réseau, ni contre tous.
+/// première requête. L'appelant a déjà appliqué les limites de débit.
 /// `ack_from` : la boîte qui accuse réception (réglage `form_ack_from`) ; `None`, le réglage par défaut : aucun accusé.
 pub async fn create(
     pool: &PgPool,
     request: &AdmittedRequest,
     key: &IdempotencyKey,
     ack_from: Option<&EmailAddress>,
-    admit: impl FnOnce() -> Admission,
     now: Timestamp,
 ) -> Result<Creation, RepoError> {
     if !request.proof().may_be_replayed(now) {
@@ -81,9 +68,6 @@ pub async fn create(
         Spend::First => {}
         Spend::AlreadySpent => return Ok(Creation::ProofSpent),
         Spend::Expired => return Ok(Creation::ProofExpired),
-    }
-    if admit() == Admission::Refuse {
-        return Ok(Creation::Refused);
     }
     let conversation = open(&mut tx, request, ack_from, now).await?;
     let expires = now.checked_add(limits::IDEMPOTENCY_KEEP).map_err(|_| RepoError::Corrupt)?;

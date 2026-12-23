@@ -12,7 +12,7 @@ use domain::{AgentId, ContactId, ConversationId, EmailAddress, MailboxId, Role, 
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::ack::{self, Acked};
-use store::contact_form::{Admission, Creation, Spend, purge, spend};
+use store::contact_form::{Creation, Spend, purge, spend};
 use store::conversation::RepoError;
 use store::erasure::{self, Erased, ErasureReauth};
 use store::inbox::{AddressRequests, address_requests};
@@ -192,7 +192,7 @@ async fn create(
     key: &IdempotencyKey,
     now: Timestamp,
 ) -> Result<Creation, RepoError> {
-    store::contact_form::create(pool, request, key, None, || Admission::Open, now).await
+    store::contact_form::create(pool, request, key, None, now).await
 }
 
 fn created(done: Creation) -> TestResult<ConversationId> {
@@ -292,38 +292,6 @@ async fn ac_p3_t1_idempotency_key_replays_first_response() -> TestResult {
     assert_eq!(rows(&admin).await?, before);
     let late = after(limits::IDEMPOTENCY_KEEP)?;
     assert_eq!(create(&pool, &request(1, EMAIL, MESSAGE)?, &key(1)?, late).await?, Creation::ProofExpired);
-    Ok(())
-}
-
-/// P3-T1d, l'appelant ne compte une demande que si sa clé est neuve et sa preuve jamais servie, une fois ;
-/// refusée, elle n'écrit rien et sa preuve reste utilisable.
-#[tokio::test]
-async fn ac_p3_t1d_only_a_fresh_proof_is_counted() -> TestResult {
-    let (admin, _db) = testkit::db::fresh().await?;
-    let pool = app_pool(&admin).await?;
-    let counted = std::sync::atomic::AtomicU32::new(0);
-    let count = |admission| {
-        counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        admission
-    };
-    let (first, now) = (request(1, EMAIL, MESSAGE)?, now()?);
-    let send = |key, admission| store::contact_form::create(&pool, &first, key, None, move || count(admission), now);
-    let (one, two) = (key(1)?, key(2)?);
-    let empty = rows(&admin).await?;
-    assert_eq!(send(&one, Admission::Refuse).await?, Creation::Refused);
-    assert_eq!(rows(&admin).await?, empty);
-    created(send(&one, Admission::Open).await?)?;
-    assert_eq!(counted.load(std::sync::atomic::Ordering::Relaxed), 2);
-    assert!(matches!(send(&one, Admission::Open).await?, Creation::Replayed { .. }));
-    assert_eq!(send(&two, Admission::Open).await?, Creation::ProofSpent);
-    let reused = request(3, EMAIL, "Autre")?;
-    let reused = store::contact_form::create(&pool, &reused, &one, None, || count(Admission::Open), now).await?;
-    assert_eq!(reused, Creation::KeyReused);
-    assert_eq!(
-        counted.load(std::sync::atomic::Ordering::Relaxed),
-        2,
-        "ni relance, ni preuve servie, ni clé réutilisée"
-    );
     Ok(())
 }
 
@@ -464,7 +432,7 @@ async fn acked(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResult<b
     };
     let request = submission.admit(&DisposableDomains::default(), &Easy)?;
     let from = EmailAddress::parse(FROM)?;
-    match store::contact_form::create(pool, &request, &key(n)?, Some(&from), || Admission::Open, at).await? {
+    match store::contact_form::create(pool, &request, &key(n)?, Some(&from), at).await? {
         Creation::Created { conversation } => Ok(sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM outbox o JOIN messages m ON m.id = o.message_id
                             WHERE o.kind = 'ack_email' AND m.conversation_id = $1::uuid)",
