@@ -803,10 +803,84 @@ async fn agent_id(pool: &PgPool, email: &str) -> R<String> {
     Ok(sqlx::query_scalar("SELECT id::text FROM agents WHERE email = $1").bind(email).fetch_one(pool).await?)
 }
 
+/// Le champ `confirm` que renvoie « Envoyer quand même », tel que la question l'a rendu.
+fn shown(body: &str) -> R<String> {
+    let (_, rest) = body.split_once(r#"<button class="btn-2" name="confirm" value=""#).ok_or("pas de bouton")?;
+    let (value, label) = rest.split_once("\">").ok_or("bouton mal formé")?;
+    assert!(label.starts_with("Envoyer quand même</button>"), "{label}");
+    Ok(url::form_urlencoded::Serializer::new(String::new()).append_pair("confirm", value).finish())
+}
+
+/// P1-T15c (audit du 22 déc. 2026, E12) : « Envoyer quand même » ne vaut que pour ce qui a été montré. Un collègue qui
+/// se met à écrire entre la question et le clic, ou une autre raison sur la même demande, fait reposer la question,
+/// entière ; rien n'est écrit avant.
+#[tokio::test]
+async fn ac_p1_t15_confirmation_covers_only_what_was_shown() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    signed_in(&app, &pool, "k@example.org", "agent").await?;
+    sqlx::query("UPDATE agents SET display_name = 'Karim' WHERE email = 'k@example.org'").execute(&pool).await?;
+    let karim = agent_id(&pool, "k@example.org").await?;
+    let n = conversation(&pool).await?;
+    let other = other_request(&pool, n).await?;
+    sqlx::query("UPDATE conversations SET assignee_id = $1::uuid WHERE number = $2")
+        .bind(&karim)
+        .bind(other)
+        .execute(&pool)
+        .await?;
+    let version = form_version(&app, n, &me).await?;
+    let (_, _, body) = post(&app, n, &me, form(&version, "Salam"), true).await?;
+    let first = shown(&body)?;
+    let id: String =
+        sqlx::query_scalar("SELECT id::text FROM conversations WHERE number = $1").bind(n).fetch_one(&pool).await?;
+    let (id, karim) = (domain::ConversationId::parse(&id)?, domain::AgentId::parse(&karim)?);
+    store::presence::beat(&pool, id, karim, PresenceKind::Composing, Timestamp::from_unix_micros(NOW)?).await?;
+    let (status, _, body) = post(&app, n, &me, format!("{}&{first}", form(&version, "Salam")), true).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "Karim écrit depuis : {body}");
+    assert!(body.contains("<bdi>Karim</bdi> écrit une réponse à cette demande"), "{body}");
+    assert!(body.contains(&format!("WS-{other}")), "la question est reposée entière : {body}");
+    assert_eq!(queued(&pool).await?, (0, 0));
+    // Karim arrête d'écrire : la seconde confirmation couvre plus que nécessaire, l'envoi part.
+    let both = shown(&body)?;
+    store::presence::beat(&pool, id, karim, PresenceKind::Viewing, Timestamp::from_unix_micros(NOW)?).await?;
+    let (status, _, body) = post(&app, n, &me, format!("{}&{both}", form(&version, "Salam")), true).await?;
+    assert_eq!((status, queued(&pool).await?), (StatusCode::OK, (1, 1)), "{body}");
+    Ok(())
+}
+
+/// P1-T9a (audit du 22 déc. 2026, W10) : l'envoi est refusé sur une demande en spam ou fermée ; la page n'offre donc ni
+/// le champ, ni sa touche, ni sa commande, et dit pourquoi. La note reste possible.
+#[tokio::test]
+async fn ac_p1_t9a_no_reply_field_on_spam_or_closed() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let url = format!("/c/WS-{n}");
+    let why = "Cette conversation est fermée ou classée en spam : rouvrez-la avant de répondre.";
+    for (status, offered) in [("open", true), ("pending", true), ("resolved", true), ("spam", false), ("closed", false)] {
+        sqlx::query(
+            "UPDATE conversations SET status = $2::conv_status,
+                    status_by_kind = CASE WHEN $2 IN ('resolved', 'spam') THEN 'system' END WHERE number = $1",
+        )
+        .bind(n)
+        .bind(status)
+        .execute(&pool)
+        .await?;
+        let (_, html) = get(&app, &url, &me).await?;
+        assert_eq!(html.contains(r#"<form class="reply" hidden"#), !offered, "{status}");
+        assert_eq!(html.contains(r#"id="palette-action-reply""#), offered, "{status}");
+        assert_eq!(html.contains(r#"<p class="thread-note" id="reply-closed" hidden>"#), offered, "{status}");
+        assert!(html.contains(why) && html.contains(r#"id="note-body""#), "{status}");
+    }
+    Ok(())
+}
+
 /// P1-T15c (#61) : une autre demande en cours de la même personne est assignée à un autre agent, ou une réponse y
 /// attend son envoi : l'envoi demande une confirmation (409, rien d'écrit, numéro de l'autre demande et raison,
-/// bouton « Envoyer quand même » qui renvoie le formulaire avec `confirm=1`). Assignée à soi, non assignée, terminée :
-/// l'envoi part sans question. `confirm` n'accepte que `1`.
+/// bouton « Envoyer quand même » qui renvoie le formulaire avec ce qui a été montré). Assignée à soi, non assignée,
+/// terminée : l'envoi part sans question. Un `confirm` qui ne dit pas ce qui a été montré fait reposer la question.
 #[tokio::test]
 async fn ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_elsewhere() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -833,13 +907,16 @@ async fn ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_e
     assert!(body.contains("Cette personne a une autre demande en cours"), "{body}");
     let link = format!(r#"<a href="/c/WS-{other}" target="_blank" rel="noopener"><bdi>WS-{other}</bdi></a>"#);
     assert!(body.contains(&format!("{link} · Assignée à <bdi>Karim</bdi>")), "{body}");
-    assert!(body.contains(r#"<button class="btn-2" name="confirm" value="1">Envoyer quand même</button>"#), "{body}");
+    let shown = shown(&body)?;
     assert_eq!(queued(&pool).await?, (0, 0));
-    for bad in ["0", "", "oui", "1&confirm=1"] {
+    for (bad, refused) in
+        [("0", StatusCode::CONFLICT), ("", StatusCode::CONFLICT), ("1", StatusCode::CONFLICT), ("1&confirm=1", StatusCode::BAD_REQUEST)]
+    {
         let (status, _, _) = post(&app, n, &me, format!("{}&confirm={bad}", form(&version, "Salam")), true).await?;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "confirm={bad}");
+        assert_eq!(status, refused, "confirm={bad}");
     }
-    let (status, redirect, _) = post(&app, n, &me, format!("{}&confirm=1", form(&version, "Salam")), true).await?;
+    assert_eq!(queued(&pool).await?, (0, 0));
+    let (status, redirect, _) = post(&app, n, &me, format!("{}&{shown}", form(&version, "Salam")), true).await?;
     assert_eq!((status, redirect.is_some()), (StatusCode::OK, true));
     assert_eq!(queued(&pool).await?, (1, 1));
     // Réponse en file sur cette demande-ci : vue depuis l'autre demande (non assignée), elle fait confirmer.
@@ -1029,7 +1106,7 @@ async fn ac_p1_t21_cancel_lives_in_bar() -> R<()> {
 }
 
 /// P1-T11c (F-COLLAB-4) : un collègue écrit une réponse sur la même demande (battement `composing` de moins de 30 s) :
-/// l'envoi demande une confirmation qui le nomme (409, rien d'écrit), puis part avec `confirm=1`. Un collègue qui ne
+/// l'envoi demande une confirmation qui le nomme (409, rien d'écrit), puis part une fois confirmé. Un collègue qui ne
 /// fait que consulter ne fait rien confirmer.
 #[tokio::test]
 async fn ac_p1_t11_send_requires_confirmation_when_colleague_composing() -> R<()> {
@@ -1052,9 +1129,8 @@ async fn ac_p1_t11_send_requires_confirmation_when_colleague_composing() -> R<()
     let (status, redirect, body) = post(&app, n, &me, form(&version, "Salam"), true).await?;
     assert_eq!((status, redirect), (StatusCode::CONFLICT, None));
     assert!(body.contains("<bdi>Bilal</bdi> écrit une réponse à cette demande"), "{body}");
-    assert!(body.contains(r#"<button class="btn-2" name="confirm" value="1">Envoyer quand même</button>"#));
     assert_eq!(queued(&pool).await?, (0, 0), "rien n'est écrit avant la confirmation");
-    let (status, redirect, _) = post(&app, n, &me, format!("{}&confirm=1", form(&version, "Salam")), true).await?;
+    let (status, redirect, _) = post(&app, n, &me, format!("{}&{}", form(&version, "Salam"), shown(&body)?), true).await?;
     assert_eq!((status, redirect.is_some()), (StatusCode::OK, true));
 
     // Page périmée et collègue qui écrit : la collision l'emporte (rien à confirmer sur une page à recharger).
