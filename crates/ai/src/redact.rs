@@ -253,23 +253,65 @@ fn number_at(text: &[char], start: usize) -> Option<(usize, Kind)> {
     Some((end, if iban || digits > 15 { Kind::Number } else { Kind::Phone }))
 }
 
-/// `06:12:34:56:78` est un numéro : à partir de quatre groupes de chiffres collés par `:`, chaque `:` est lu comme une
-/// espace. `17:30`, `17:30:00` et `17.30` sont des heures : jamais un morceau de numéro.
-fn separate_times(text: &mut [char]) {
-    for run in text.split_mut(|c| !(c.is_numeric() || *c == ':')) {
-        let groups: Vec<usize> = run.split(|c| *c == ':').map(<[char]>::len).filter(|n| *n > 0).collect();
-        if groups.len() > 3 {
-            run.iter_mut().filter(|c| **c == ':').for_each(|c| *c = ' ');
-        } else if groups.len() > 1 && groups.iter().all(|n| *n <= 2) {
-            run.fill(STOP);
+/// Nombres d'un groupe de chiffres coupé par `sep`, si chacun a de un à `longest` chiffres, latins ou arabes.
+fn values(token: &[char], sep: char, longest: usize) -> Option<Vec<u32>> {
+    let digit = |c: &char| matches!(c, '0'..='9' | '٠'..='٩' | '۰'..='۹').then_some(u32::from(*c) & 0xF);
+    let value = |group: &[char]| {
+        if group.is_empty() || group.len() > longest {
+            return None;
         }
+        group.iter().try_fold(0, |n, c| Some(n * 10 + digit(c)?))
+    };
+    token.split(|c| *c == sep).map(value).collect()
+}
+
+/// `17:30`, `17:30:00` ou `17.30`.
+fn is_time(token: &[char]) -> bool {
+    let time = |sep| match values(token, sep, 2).as_deref() {
+        Some([hour, minute]) => *hour < 24 && *minute < 60 && token.get(token.len() - 3) == Some(&sep),
+        Some([hour, minute, second]) => sep == ':' && *hour < 24 && *minute < 60 && *second < 60,
+        _ => false,
+    };
+    time(':') || time('.')
+}
+
+/// `16/12` ou `16/12/2026`.
+fn is_date(token: &[char]) -> bool {
+    match values(token, '/', 4).as_deref() {
+        Some([day, month]) => *day < 32 && *month < 13,
+        Some([day, month, year]) => *day < 32 && *month < 13 && *year > 999,
+        _ => false,
     }
-    for run in text.split_mut(|c| !(c.is_ascii_digit() || *c == '.')) {
-        let dotted: String = run.iter().collect();
-        let time = dotted.trim_matches('.').split_once('.').filter(|(h, m)| h.len() <= 2 && m.len() == 2);
-        if time.is_some_and(|(h, m)| h.parse::<u8>().is_ok_and(|h| h < 24) && m.parse::<u8>().is_ok_and(|m| m < 60)) {
-            run.fill(STOP);
+}
+
+/// Une suite de groupes proches faite seulement d'heures et de dates (horaires de prière) : les heures n'y sont pas des
+/// morceaux de numéro. Un seul autre groupe (`06:12 34 56 78`), et tout est un numéro, `:` lu comme une espace.
+fn separate_times(text: &mut [char]) {
+    let mut i = 0;
+    while i < text.len() {
+        let mut tokens = Vec::new();
+        while sign(text, i).is_numeric() {
+            let start = i;
+            while sign(text, i).is_numeric()
+                || (matches!(sign(text, i), ':' | '.' | '/') && sign(text, i + 1).is_numeric())
+            {
+                i += 1;
+            }
+            tokens.push((start, i));
+            if let Some((next, _)) = gap_end(text, i).filter(|&(next, _)| sign(text, next).is_numeric()) {
+                i = next;
+            }
         }
+        let times = tokens.iter().all(|&(s, e)| text.get(s..e).is_some_and(|t| is_time(t) || is_date(t)));
+        for (s, e) in tokens {
+            let Some(token) = text.get_mut(s..e) else { continue };
+            if !times {
+                token.iter_mut().filter(|c| **c == ':').for_each(|c| *c = ' ');
+            } else if is_time(token) {
+                token.fill(STOP);
+            }
+        }
+        i += 1;
     }
 }
 
@@ -556,18 +598,36 @@ mod tests {
             // Une heure n'est jamais un morceau de numéro (horaires de prière).
             ("22/12/2026 17:30", "[TEL_1] 17:30"),
             ("Fajr 06:12, 22/12/2026", "Fajr 06:12, [TEL_1]"),
-            ("après 17:30 0612345678", "après 17:30 [TEL_1]"),
+            ("après 17:30 0612345678", "après [TEL_1]"),
             ("٠٦:١٢ ١٢:٤٥ ١٥:٠٢ ١٧:٣٠", "٠٦:١٢ ١٢:٤٥ ١٥:٠٢ ١٧:٣٠"),
             ("06.12 12.45 15.02", "06.12 12.45 15.02"),
             ("numéro:0612345678", "numéro:[TEL_1]"),
-            ("12:0612345678", "12:[TEL_1]"),
-            ("06.12 34.56 78.90", "06.12 [TEL_1]"),
-            ("23.59 0612345678, 24.10", "23.59 [TEL_1]"),
+            ("12:0612345678", "[TEL_1]"),
+            ("06.12 34.56 78.90", "[TEL_1]"),
+            ("23.59 12.60, 14.15", "[TEL_1]"),
+            ("23.59 0.00, 14.15", "23.59 0.00, 14.15"),
             ("1234 12.60 12", "[TEL_1]"),
-            ("12.59 0612345678", "12.59 [TEL_1]"),
+            ("24:10 12:45", "[TEL_1]"),
+            ("23:59 6:00:59 12:45", "23:59 6:00:59 12:45"),
+            ("12.30.15 17:30", "[TEL_1]"),
+            ("17:5 12:45 06", "[TEL_1]"),
+            ("17:5 12:45 6:15", "[TEL_1]"),
             ("003.45 12", "[TEL_1]"),
             ("6.1 12345", "[TEL_1]"),
-            ("1234567:12", "[TEL_1]:12"),
+            ("1234567:12", "[TEL_1]"),
+            // Relecture (D1) : un groupe en forme d'heure au milieu d'un numéro en fait partie.
+            ("06.12 34 56 78", "[TEL_1]"),
+            ("+212 6.12 34 56 78", "[TEL_1]"),
+            ("06:12 34 56 78", "[TEL_1]"),
+            ("06 12 34 56:78", "[TEL_1]"),
+            ("01 23 45 12.30", "[TEL_1]"),
+            ("12.30 45 67 89", "[TEL_1]"),
+            ("le 16/12, 17:30 et 18:45", "le 16/12, 17:30 et 18:45"),
+            ("05:0000:0000", "[TEL_1]"),
+            ("17:30 32/12", "[TEL_1]"),
+            ("17:30 12/13", "[TEL_1]"),
+            ("17:30 12/12/26", "[TEL_1]"),
+            ("17:30 31/12", "17:30 31/12"),
             ("numéro:06 12 34 56 78", "numéro:[TEL_1]"),
             ("bonjour :: merci, photo.jpg", "bonjour :: merci, photo.jpg"),
             ("::1 exemple.org/photo.jpg www.photo.jpg", "[IP_1] [URL_1] [URL_2]"),
@@ -601,6 +661,54 @@ mod tests {
             assert_eq!(masked.restore(masked.text()), input);
         }
         Ok(())
+    }
+
+    /// Un numéro français ou marocain, ses groupes et le signe entre deux groupes.
+    fn phone() -> impl Strategy<Value = String> {
+        let start = proptest::sample::select(vec!["0", "+33 ", "+212 ", "00212"]);
+        let sizes = proptest::sample::select(vec![
+            vec![2, 2, 2, 2, 2],
+            vec![2, 4, 4],
+            vec![4, 3, 3],
+            vec![4, 2, 2, 2],
+            vec![3, 3, 4],
+        ]);
+        let signs = proptest::collection::vec(proptest::sample::select(vec![" ", ".", ":", "-"]), 4);
+        (start, sizes, "[5-7][0-9]{8}", signs).prop_map(|(start, sizes, number, signs)| {
+            let digits = format!("0{number}");
+            let (mut groups, mut rest) = (Vec::new(), digits.as_str());
+            for size in sizes {
+                let (group, after) = rest.split_at(size);
+                groups.push(group.to_owned());
+                rest = after;
+            }
+            let mut text = groups.first().cloned().unwrap_or_default().replacen('0', start, 1);
+            for (group, sign) in groups.iter().skip(1).zip(signs) {
+                text.push_str(sign);
+                text.push_str(group);
+            }
+            text
+        })
+    }
+
+    proptest! {
+        /// Relecture de la PR 332 (D1) : un numéro à dix chiffres n'est jamais lisible, quel que soit le signe entre ses
+        /// groupes. Exceptions : une vraie suite d'heures (`06:12:12 13:14`), et les chiffres qui entourent quatre
+        /// groupes à points, pris pour une adresse IP (`+212 [IP_1] 78`, six chiffres au plus).
+        #[test]
+        fn prop_redact_phone_never_readable(text in phone()) {
+            let time = |t: &str| {
+                let parts: Vec<&str> = t.split([':', '.']).collect();
+                let limit = if t.contains(':') && !t.contains('.') { 3 } else { 2 };
+                (2..=limit).contains(&parts.len()) && parts.iter().all(|p| p.len() <= 2)
+                    && parts.iter().enumerate().all(|(i, p)| p.parse::<u8>().is_ok_and(|n| n < if i == 0 { 24 } else { 60 }))
+            };
+            prop_assume!(!text.split([' ', '-']).all(time));
+            let masked = redact(&text, &[]).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            let left = masked.text().replace("_1]", "").chars().filter(char::is_ascii_digit).count();
+            let allowed = if masked.text().contains("[IP_1]") { 6 } else { 0 };
+            prop_assert!(left <= allowed, "{} : {}", text, masked.text());
+        }
     }
 
     #[test]

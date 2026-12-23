@@ -102,12 +102,12 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   un mot qui contient une adresse IPv4 ou IPv6, même collée (`ip=10.0.0.1`, `fe80::1/64`), une adresse IP ; un mot avec `://`, `www.`
   ou en forme `nom.extension` (extension `xn--…` comprise) une adresse web, et la suite d'une adresse coupée par la fin de ligne si elle
   en a l'allure (8 signes au moins, avec un signe d'adresse ou des lettres et des chiffres mêlés) ; au moins `AI_REDACT_MIN_DIGITS` (7) chiffres séparés par des trous d'au plus trois
-  signes et une seule fin de ligne (ni lettre, ni chiffre, ni heure, `17:30` ou `17.30` ; quatre groupes de chiffres ou plus collés par `:` sont un numéro : espaces fines, tirets, barres, virgule arabe, signes invisibles) un numéro
+  signes et une seule fin de ligne (ni lettre, ni chiffre, ni `:` hors d'un numéro ; une suite de groupes proches faite **seulement** d'heures, `17:30` ou `17.30`, et de dates garde ses heures lisibles, mais un seul autre groupe en fait un numéro entier, `06:12 34 56 78` ou « 17:30 0612345678 » : espaces fines, tirets, barres, virgule arabe, signes invisibles) un numéro
   (`[TEL_n]`, ou `[NUM_n]` pour un IBAN, majuscules ou minuscules, ou plus de 15 chiffres). Une même valeur garde le même repère. Au plus `AI_REDACT_MAX_CHARS`
   caractères par appel. Limites assumées : une date (`16/12/2026`) est masquée, une heure (`17:30`) reste lisible ; un email écrit
   avec des espaces (`ali @ example.org`) ne garde que son `@` masqué, `ali [at] example.org` n'est pas reconnu.
 - **Noms, adresses postales et secrets** (`ai::personal`, audit du 22 déc. 2026) : `redact` reçoit à chaque appel les valeurs du contact
-  **déjà connues** (son nom affiché, son adresse s'il y en a une ; au plus `AI_REDACT_KNOWN_MAX`), cherchées sans casse ni accents (un nom qui dit « mosquée », « centre » ou « association » seulement en entier ; un mot de prière ou du métier, comme Fajr, Iman ou Islam, jamais seul) ; à
+  **déjà connues** (son nom affiché, son adresse s'il y en a une ; au plus `AI_REDACT_KNOWN_MAX`), cherchées sans casse ni accents (« mosquée », « centre », « association » et le mot qui les suit, seulement avec le nom entier ; un mot de prière ou du métier, comme Fajr, Iman ou Islam, jamais seul) ; à
   la tâche qui branchera l'IA (P6-T5) de les fournir. S'y ajoutent des mots repères en français, anglais et arabe : un nom annoncé
   (« je m'appelle », « my name is », « اسمي », `Nom :`), une adresse « numéro + voie » (avec le code postal et la ville qui suivent), un
   mot de passe ou un code secret annoncé (`mdp : …`, « mot de passe est … » s'il porte un chiffre ou un signe).
@@ -115,7 +115,9 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   (« j'ai vu Karim », une signature différente du nom affiché) ; un nom collé à d'autres lettres ou écrit dans une autre écriture que
   le nom connu ; une adresse sans numéro ou sans mot de voie connu, un code postal ou une ville seuls, la fin d'un nom de voie
   en minuscules sans code postal ; un nom annoncé en minuscules au-delà du premier mot (« je m'appelle ahmed benali »), ou en arabe au-delà du
-  deuxième ; un numéro écrit comme des heures (`06.12 12.45 15`) ; un mot de passe annoncé
+  deuxième ; un numéro écrit seulement comme des heures (`06:12:12 13:14`), les deux
+  derniers chiffres de `06.12.34.56 78` (lu comme une adresse IP) ; le nom d'une personne dans un nom de fichier (`cv-ahmed-benali.pdf`) ; un
+  mot de passe en lettres et `!` sans `:` (« mdp Soleil! ») ; un mot de passe annoncé
   sans repère, en lettres seules après « est », ou en plusieurs mots ; un code court (moins de 7 chiffres) sans repère, une
   date de naissance écrite en lettres ; un IBAN mal groupé peut garder des lettres. Le masquage **réduit** donc les données personnelles, il ne les supprime pas : avec le
   modèle local rien ne sort du serveur ; avant une API externe, le texte masqué est à traiter comme une donnée personnelle (registre,

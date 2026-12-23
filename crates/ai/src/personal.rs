@@ -11,7 +11,7 @@ use crate::redact::{Kind, Span, sign};
 /// Valeur du contact connue de l'appelant, cherchée sans tenir compte de la casse ni des accents.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Known<'a> {
-    /// Nom affiché : le nom entier, puis chacun de ses mots d'au moins trois lettres si c'est celui d'une personne.
+    /// Nom affiché : le nom entier, puis chacun de ses mots d'au moins trois lettres, sauf ceux d'un lieu.
     Name(&'a str),
     /// Valeur entière seulement (adresse postale, référence).
     Exact(&'a str),
@@ -21,7 +21,7 @@ pub enum Known<'a> {
 /// Islam) ; en arabe, sans « ال ».
 const COMMON: &str = "fajr|dhuhr|dohr|asr|maghrib|isha|icha|salah|salat|jumua|jumuah|adhan|iqama|iman|islam|ramadan|imam|\
     support|contact|les|des|the|فجر|ظهر|عصر|مغرب|عشاء|صلاة|جمعة|اذان|اقامة|ايمان|اسلام|رمضان|امام";
-/// Un nom affiché qui porte un de ces mots est celui d'un lieu : cherché en entier seulement.
+/// Mots de lieu d'un nom affiché : ni eux ni le mot qui les suit (« Mosquée de Lyon ») ne sont masqués seuls.
 const PLACES: &str = "mosquee|mosque|masjid|centre|center|association|islamique|islamic|culturel|مسجد|جامع|جمعية|مركز";
 
 /// Repères repliés par [`parole::fold`] : minuscules, sans accents, alif simple.
@@ -137,7 +137,17 @@ impl Reader<'_> {
             let listed =
                 |part: &str, list: &str| list.split('|').any(|word| word == part.strip_prefix("ال").unwrap_or(part));
             let telling = |part: &String| part.chars().count() > 2 && !listed(part, COMMON) && !listed(part, PLACES);
-            let person = name && !parts.iter().any(|part| listed(part, PLACES));
+            // Le mot qui suit un mot de lieu (« Mosquée de Lyon ») nomme le lieu, pas la personne.
+            let place = |at: usize| {
+                let before = parts.iter().take(at).rev().find(|part| !STREET_LEADS.contains(&part.as_str()));
+                before.is_some_and(|part| listed(part, PLACES))
+            };
+            let alone: Vec<&String> = parts
+                .iter()
+                .enumerate()
+                .filter(|&(at, part)| name && telling(part) && !place(at))
+                .map(|p| p.1)
+                .collect();
             if parts.len() < 2 && !parts.iter().any(telling) {
                 continue;
             }
@@ -146,9 +156,9 @@ impl Reader<'_> {
                     spans.extend(self.span(at, last, kind));
                 }
             }
-            for word in self.words.iter().filter(|_| person) {
+            for word in &self.words {
                 let bare = word.norm.strip_prefix(['و', 'ل', 'ب', 'ف']).unwrap_or(&word.norm);
-                if parts.iter().any(|part| telling(part) && (*part == word.norm || part == bare)) {
+                if alone.iter().any(|part| **part == word.norm || *part == bare) {
                     spans.push((word.start, word.end, kind));
                 }
             }
@@ -215,10 +225,10 @@ impl Reader<'_> {
         };
         let postcode = |w: usize| {
             let number = |min| self.words.get(w).is_some_and(|w| w.is_number(min, 5));
-            self.joined(w) && (number(5) || (number(4) && self.capital(w + 1)))
+            number(5) || (number(4) && self.joined(w) && self.capital(w + 1))
         };
         if let Some(code) = (last + 1..last + 4).take_while(|&w| near(w - 1)).find(|&w| postcode(w)) {
-            last = self.capitals(code + 1);
+            last = self.capitals(code);
         }
         self.span(at, last, Kind::Address)
     }
@@ -336,6 +346,14 @@ mod tests {
             ("la mosquee de lyon", "la [NOM_1]"),
         ];
         check(&known, &cases)?;
+        // Relecture (D2) : une personne et sa mosquée dans le même nom affiché.
+        let known = [Known::Name("Ahmed Benali - Mosquée Bilal"), Known::Name("Centre culturel des Lilas, Omar")];
+        let cases = [
+            ("Ahmed Benali", "[NOM_1] [NOM_2]"),
+            ("la mosquée Bilal, aux Lilas", "la mosquée Bilal, aux Lilas"),
+            ("Merci, Omar", "Merci, [NOM_1]"),
+        ];
+        check(&known, &cases)?;
         // Ni une prière ni un mot du métier, même quand c'est aussi un nom.
         let known =
             [Known::Name("Iman Fajr"), Known::Name("Islam"), Known::Name("إيمان المغرب"), Known::Name("مسجد النور")];
@@ -394,14 +412,16 @@ mod tests {
             ("12 rue Hugo\n\n69007 Lyon", "[ADR_1]\n\n69007 Lyon"),
             ("12 rue Hugo ---- 69007 Lyon", "[ADR_1] ---- 69007 Lyon"),
             ("12 rue Hugo, 75 Paris", "[ADR_1], 75 Paris"),
-            ("12 rue Hugo, 75011, Paris", "[ADR_1], 75011, Paris"),
+            ("12 rue Hugo, 75011, Paris", "[ADR_1], Paris"),
+            ("12 rue Hugo 75011 bonjour", "[ADR_1] bonjour"),
+            ("12 rue Hugo, 1000, Bruxelles", "[ADR_1], 1000, Bruxelles"),
             ("12 rue Hugo, 2026 bonjour", "[ADR_1], 2026 bonjour"),
             ("I live at 221 Big Old Red Baker Street", "I live at 221 Big Old Red Baker Street"),
             ("I live at 221 Baker, Street", "I live at 221 Baker, Street"),
             ("12, rue des Lilas 75011 Paris", "[ADR_1]"),
-            ("12 rue victor hugo 75011 paris merci", "[ADR_1] merci"),
+            ("12 rue victor hugo 75011 paris merci", "[ADR_1] paris merci"),
             ("12 rue victor hugo marie curie 75011 paris", "[ADR_1] hugo marie curie 75011 paris"),
-            ("12 rue victor hugo marie 75011 paris", "[ADR_1]"),
+            ("12 rue victor hugo marie 75011 Paris", "[ADR_1]"),
             ("12 rue Hugo -- 69007 Lyon", "[ADR_1]"),
             ("3 place Bellecour", "[ADR_1]"),
             ("12 ; rue Hugo", "12 ; rue Hugo"),
