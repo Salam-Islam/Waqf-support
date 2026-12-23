@@ -860,7 +860,8 @@
   });
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
-    const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest("form") : null;
+    // Le formulaire lui-même : l'aperçu d'un article (`/kb/preview`), demandé par un bouton, n'enregistre rien.
+    const form = ctx?.sourceElement;
     if (!guarded(form) || !ctx.response || ctx.response.status >= 300) return;
     try {
       for (const field of texts(form)) window.sessionStorage.removeItem(key(field));

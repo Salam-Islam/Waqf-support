@@ -689,7 +689,7 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 - **[ ] P4-T1e — Images** : téléversées, reconstruites par le service isolé `render` (ni EXIF ni contenu caché), redimensionnées.
 - **[~] P4-T1f — Éditeur** (écrans, FR et arabe, clavier), en quatre lots :
   - **[x] P4-T1f1 — Liste et nouvel article** (`/kb`, `/kb/new`) : articles par collection avec l'état de chaque langue, nouvel article (et la première collection, D14). D13 et D14 ne sont plus « à venir ». Tests : `ac_p4_t1f_*`.
-  - **[ ] P4-T1f1b — Modifier et voir l'aperçu** (`/kb/{id}`, `/kb/preview`) : enregistrement depuis la révision lue (conflit dit, saisie gardée), aperçu du texte saisi ; un rendu refusé (`RenderError`) se dit.
+  - **[x] P4-T1f1b — Modifier et voir l'aperçu** (`/kb/{id}`, `/kb/preview`) : enregistrement depuis la révision lue (conflit dit, saisie gardée), aperçu du texte saisi ; un rendu refusé (`RenderError`) se dit.
   - **[ ] P4-T1f2 — Relecture et publication** : proposer, renvoyer, publier, dépublier, archiver, restaurer ; métadonnées ; adresse ; gérer les collections (D14) ; dire les liens écartés du rendu.
   - **[ ] P4-T1f3 — Traduction face à l'original, et images**.
 - **[ ] P4-T1g — Historique** : versions d'un article et différences entre deux versions (F-KB-2).
