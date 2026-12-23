@@ -11,7 +11,7 @@
 {%- if let Some(t) = triage %}
 <div class="conv-actions">
 {%- if t.assignee.is_none() %}
-<form hx-post="/c/{{ number }}/assign" hx-sync="this:drop" hx-target="#triage-status">
+<form{% if undone == t.me %} class="hors-fait"{% endif %} hx-post="/c/{{ number }}/assign" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ t.me }}">
 <button id="assign-me" class="btn-3">{{ tr.msg("triage-assign-me") }}</button>
@@ -28,6 +28,7 @@
 <form id="pass-{{ id }}" hx-post="/c/{{ number }}/assign" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ id }}">
+{%- if let Some(n) = next %}{% if *id != t.me %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
 <button><bdi>{{ name }}</bdi></button>
 </form>
 {%- endfor %}
@@ -35,6 +36,7 @@
 <form id="pass-none" class="menu-fin" hx-post="/c/{{ number }}/assign" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="none">
+{%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}
 <button>{{ tr.msg("pass-to-team") }}</button>
 </form>
 {%- endif %}
@@ -75,7 +77,7 @@
 {%- endif %}
 {%- for (value, key) in t.head %}
 {%- if *value != "snooze" %}
-<form hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
+<form{% if undone == *value %} class="hors-fait"{% endif %} hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ value }}">
 {%- if *value == "resolve" %}{%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
@@ -87,7 +89,7 @@
 {%- endif %}
 </div>
 {%- if triage.is_some() %}
-<p id="triage-status" role="status" data-saved="{{ tr.msg("triage-saved") }}"></p>
+<div id="triage-status" role="status" data-saved="{% if done.is_none() %}{{ tr.msg("triage-saved") }}{% endif %}"></div>
 {%- endif %}
 </header>
 <p id="delivery-news" class="visually-hidden" role="status"></p>
@@ -205,7 +207,7 @@
 <p id="cancel-expired" class="visually-hidden" role="status"></p>
 {%- endif %}
 {#- Ordre écrit (P1-T21d2) : caché, la palette (Ctrl K) le montre ; il deviendra « Parler » avec la voix (DIRECTION §6). #}
-<form class="parole" id="parole" hx-morph-skip hidden data-url="/parole" data-understood='{{ tr.msg("parole-understood") }}' data-done='{{ tr.msg("parole-done") }}' data-prepared='{{ tr.msg("parole-prepared") }}' data-unknown='{{ tr.msg("parole-unknown") }}' data-absent='{{ tr.msg("parole-absent") }}' data-refused='{{ tr.msg("parole-refused") }}' data-failed='{{ tr.msg("parole-failed") }}'>
+<form class="parole" id="parole" hx-morph-skip hidden data-url="/parole" data-understood='{{ tr.msg("parole-understood") }}' data-done='{{ tr.msg("parole-done") }}' data-asked='{{ tr.msg("parole-asked") }}' data-prepared='{{ tr.msg("parole-prepared") }}' data-unknown='{{ tr.msg("parole-unknown") }}' data-absent='{{ tr.msg("parole-absent") }}' data-refused='{{ tr.msg("parole-refused") }}' data-failed='{{ tr.msg("parole-failed") }}'>
 <div class="parole-champ"><label class="visually-hidden" for="parole-texte">{{ tr.msg("parole-label") }}</label><input id="parole-texte" name="texte" type="text" maxlength="{{ domain::limits::PAROLE_MAX_CHARS }}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder='{{ tr.msg("parole-placeholder") }}'></div>
 <p id="parole-etat" class="parole-etat" role="status"></p>
 <p id="parole-gestes" class="parole-gestes" hidden><button type="button" class="btn-2" id="parole-valider" aria-describedby="parole-etat">{{ tr.msg("parole-validate") }}</button> <button type="button" class="btn-2" id="parole-annuler">{{ tr.msg("parole-cancel") }}</button></p>
@@ -217,11 +219,33 @@
 <button aria-describedby="cancel-hint-{{ m.id }}">{{ tr.msg("cancel-send") }} <span aria-hidden="true">(<span data-countdown aria-hidden="true">{{ ms.div_ceil(1000) }}</span> {{ tr.msg("unit-seconds") }})</span></button>
 <span id="cancel-hint-{{ m.id }}" hidden>{{ tr.msg("cancel-hint") }}</span>
 <p id="cancel-status-{{ m.id }}" role="status"></p>
+{%- if let Some(n) = next %}{% if done.is_none() %}
+<a href="/c/{{ n }}?view={{ screen.view }}{{ screen.filter_query }}">{{ tr.msg("done-next") }}</a>
+{%- endif %}{% endif %}
 </form>
 {%- endif %}
 {%- endfor %}
+{%- if let Some(d) = done %}
+{#- Bandeau d'après un geste (P1-T22f, module `done`) ; `waqf-keys.js` y place le focus et rend le champ. #}
+<div class="fait" id="fait" role="group" aria-labelledby="fait-texte">
+<p id="fait-texte"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#check"/></svg>{{ tr.msg(d.text) }}{% if let Some(name) = d.name %} <bdi>{{ name }}</bdi>{% endif %}</p>
+<div class="fait-gestes">
+{%- if let Some((route, value, label)) = d.undo %}
+<form hx-post="/c/{{ number }}/{{ route }}" hx-sync="this:drop" hx-target="#triage-status">
+<input type="hidden" name="version" value="{% if let Some(t) = triage %}{{ t.version }}{% endif %}" autocomplete="off">
+<input type="hidden" name="value" value="{{ value }}">
+<button id="fait-annuler" class="btn-3">{{ tr.msg(label) }}</button>
+</form>
+{%- endif %}
+<a id="fait-rester" class="btn-2" href="/c/{{ number }}?view={{ screen.view }}{{ screen.filter_query }}" aria-describedby="fait-texte">{{ tr.msg("done-stay") }}</a>
+{%- if let Some(n) = d.next %}
+<a id="fait-suivante" class="btn" href="/c/{{ n }}?view={{ screen.view }}{{ screen.filter_query }}" aria-describedby="fait-texte">{{ tr.msg("done-next") }}</a>
+{%- endif %}
+</div>
+</div>
+{%- endif %}
 {%- if reply_version.is_some() || can_note %}
-<div class="composer">
+<div class="composer"{% if done.is_some() %} hidden{% endif %}>
 {%- if reply_version.is_some() && can_note %}
 {#- Un seul champ, deux onglets (P1-T22b, `waqf-compose.js`) : les deux textes sont gardés en passant de l'un à l'autre. #}
 <div class="onglets" role="tablist" aria-label="{{ tr.msg("composer-label") }}">

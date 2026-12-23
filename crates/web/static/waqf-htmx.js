@@ -194,6 +194,7 @@
   // Autre page demandée (`HX-Redirect`, `HX-Refresh`) : le formulaire est levé au retour sur la page, ou après un délai si
   // l'agent refuse de la quitter.
   const LEAVING_MS = 10000;
+  const HEAD_ACTIONS = ".conv-actions form:not(.hors-fait) > button, .conv-actions summary, #fiche > summary";
   window.addEventListener("pageshow", () => (accepted = null));
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
@@ -227,6 +228,12 @@
     // Focus au tour suivant, une fois la fusion finie.
     window.setTimeout(() => {
       const focused = document.activeElement;
+      // Bandeau d'après un geste (P1-T22f) : Entrée mène à la demande suivante.
+      const onward = document.getElementById("fait-suivante") ?? document.getElementById("fait-rester");
+      if (onward && !inFiche) {
+        onward.focus();
+        return;
+      }
       const lost = !(focused instanceof HTMLElement) || focused === document.body || !focused.isConnected || focused.closest("[hidden]");
       // Réponse envoyée : le focus revient dans son champ, prêt pour la suite, sauf si l'agent est allé ailleurs.
       const reply = form.isConnected && form.matches("form.reply") ? form.querySelector("textarea") : null;
@@ -235,7 +242,7 @@
         return;
       }
       if (!lost) return;
-      const elsewhere = inFiche ? "#fiche[open] #triage-tag, #fiche > summary" : ".conv-actions button, .conv-actions summary, #fiche > summary";
+      const elsewhere = inFiche ? "#fiche[open] #triage-tag, #fiche > summary" : HEAD_ACTIONS;
       const next = (form.isConnected && form.querySelector("select")) || document.querySelector(elsewhere);
       if (next instanceof HTMLElement) next.focus();
     });
@@ -260,7 +267,9 @@
         if (left <= 0) {
           const announce = document.getElementById("cancel-expired");
           if (announce && element.dataset.expiredText) announce.textContent = element.dataset.expiredText;
+          const held = element.contains(document.activeElement);
           element.remove();
+          if (held) document.querySelector(".composer:not([hidden]) textarea")?.focus();
           return;
         }
         if (counter) counter.textContent = String(Math.ceil(left / 1000));
@@ -291,6 +300,15 @@
   // autre fusion tant qu'il n'est ni envoyé ni vidé, et les messages d'état affichés restent.
   const LIVE_DELAY_MS = 500;
   const LIVE_SPREAD_MS = 500;
+  // Bandeau d'après un geste (P1-T22f) : dès qu'il n'est plus vrai, l'adresse l'oublie aussi. Sinon un même geste fait plus
+  // tard par un collègue le remettrait à la place du champ, pendant que l'agent écrit.
+  const forgetDone = () => {
+    const url = new URL(location.href);
+    if (!url.searchParams.has("fait") || document.getElementById("fait")) return;
+    for (const name of ["fait", "vers", "suite"]) url.searchParams.delete(name);
+    history.replaceState(history.state, "", url);
+  };
+  document.addEventListener("DOMContentLoaded", forgetDone);
   const LIVE_BACKOFF_MAX = 6;
   const LIVE_BOTTOM_PX = 80;
   let liveTimer = 0;
@@ -370,7 +388,20 @@
       const later = fresh?.querySelector(`form[hx-post="${CSS.escape(form.getAttribute("hx-post") ?? "")}"] input[name="version"]`);
       if (unsaved(form) && now && later) later.setAttribute("value", now.value);
     }
-    ctx.live.zones = LIVE_KEPT_ZONES.map((id) => [id, [...(document.getElementById(id)?.childNodes ?? [])].map((n) => n.cloneNode(true))]);
+    // Une confirmation en attente (résoudre sans réponse, envoi à côté d'un collègue) reste telle quelle, focus compris ;
+    // faite sur une version dépassée, elle part : ce qu'elle dit n'est peut-être plus vrai.
+    const version = (root) => root?.querySelector('.conv-actions input[name="version"]')?.value;
+    const held = document.activeElement?.closest("#fait, #triage-status") ?? null;
+    ctx.live.focus = held !== null;
+    ctx.live.zones = [];
+    for (const id of LIVE_KEPT_ZONES) {
+      const zone = document.getElementById(id);
+      if (!zone?.querySelector("form")) {
+        ctx.live.zones.push([id, [...(zone?.childNodes ?? [])].map((n) => n.cloneNode(true))]);
+      } else if (id !== "triage-status" || version(document) === version(fresh)) {
+        for (const root of [document, fresh]) root?.querySelector(`#${id}`)?.setAttribute("hx-morph-skip", "");
+      }
+    }
     const thread = document.getElementById("fil");
     ctx.live.count = document.querySelectorAll("#main article.message-inbound").length;
     ctx.live.bottom = !!thread && thread.scrollHeight - thread.scrollTop - thread.clientHeight < LIVE_BOTTOM_PX;
@@ -378,6 +409,7 @@
   document.addEventListener("htmx:after:swap", (event) => {
     const ctx = event.detail?.ctx;
     if (ctx?.target?.id !== "main") return;
+    forgetDone();
     if (!ctx.live) {
       mainSwaps += 1;
       // Brouillon écrit sur une version plus ancienne : la fusion d'un autre geste ne la remplace pas.
@@ -386,7 +418,10 @@
       return;
     }
     for (const [id, nodes] of ctx.live.zones ?? []) document.getElementById(id)?.replaceChildren(...nodes);
+    for (const id of LIVE_KEPT_ZONES) document.getElementById(id)?.removeAttribute("hx-morph-skip");
     syncAll();
+    // Le bandeau ou la confirmation qui avait le focus n'est plus là : il va aux gestes de l'en-tête, qui disent l'état.
+    if (ctx.live.focus && !document.activeElement?.closest("#main")) document.querySelector(HEAD_ACTIONS)?.focus();
     if (document.querySelectorAll("#main article.message-inbound").length <= ctx.live.count) return;
     const news = document.getElementById("live-news");
     if (news?.dataset.new) news.textContent = news.dataset.new;

@@ -12,7 +12,7 @@ use domain::inbox::{
     relative_time,
 };
 use domain::tag::TagSlug;
-use domain::{ConversationNumber, ConversationPrefix};
+use domain::{AgentId, ConversationNumber, ConversationPrefix};
 use store::agents::Assignable;
 use store::conversation::RepoError;
 use store::inbox::{self, InboxRow, ListFilter, SlaMark};
@@ -652,8 +652,27 @@ pub(crate) fn conversation_location(headers: &HeaderMap, number: &str) -> Option
 /// `conversation_location`. htmx relit la page et fusionne `#main` (morph) : les nœuds gardés gardent leur état (champ de
 /// réponse, défilement, panneau ouvert, écouteurs des scripts) ; l'adresse est remplacée, l'historique n'empile rien.
 pub(crate) fn conversation_refresh(headers: &HeaderMap, number: &str) -> Option<HeaderValue> {
+    reread(conversation_location(headers, number)?.to_str().ok()?)
+}
+
+/// La même relecture, qui montre le bandeau du geste `done` et mène à la demande `next` (P1-T22f, module `done`).
+/// `to` : le collègue à qui la demande est passée.
+pub(crate) fn conversation_done(
+    headers: &HeaderMap,
+    number: &str,
+    done: crate::done::Gesture,
+    to: Option<AgentId>,
+    next: Option<&str>,
+) -> Option<HeaderValue> {
     let location = conversation_location(headers, number)?;
     let path = location.to_str().ok()?;
+    let sep = if path.contains('?') { '&' } else { '?' };
+    let to = to.map(|agent| format!("&vers={agent}")).unwrap_or_default();
+    let next = next.map(|next| format!("&suite={next}")).unwrap_or_default();
+    reread(&format!("{path}{sep}fait={}{to}{next}", done.as_str()))
+}
+
+fn reread(path: &str) -> Option<HeaderValue> {
     let value = serde_json::json!({
         "path": path, "target": "#main", "select": "#main", "swap": "outerMorph", "replace": path,
     });

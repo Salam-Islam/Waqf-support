@@ -2,7 +2,7 @@
 <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant="" aria-autocomplete="list" aria-label='{{ tr.msg("palette-label") }}' placeholder='{{ tr.msg("palette-label") }}…' autocomplete="off" autocapitalize="off" spellcheck="false">
 <div id="palette-list" role="listbox" aria-label='{{ tr.msg("palette-title") }}'>
 {%- if !screen.actions.is_empty() %}
-<div role="group" aria-labelledby="palette-actions-title">
+<div role="group" id="palette-actions" aria-labelledby="palette-actions-title">
 <div id="palette-actions-title" class="palette-group-title" role="presentation">{{ tr.msg("palette-group-actions") }}</div>
 {%- for action in screen.actions %}
 <div role="option" id="palette-action-{{ action.id }}" aria-selected="false" data-run="{{ action.run }}" data-target="{{ action.target }}"><span class="palette-label">{{ tr.msg(action.label) }}</span>{% if let Some(key) = action.key %}<kbd class="touche" dir="ltr">{{ key }}</kbd>{% endif %}</div>
