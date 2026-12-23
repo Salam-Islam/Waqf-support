@@ -60,7 +60,7 @@ fn ac_p4_t1a_state_machine_exhaustive() -> R {
 #[test]
 fn ac_p4_t1a_live_version_by_state() -> R {
     let live = Some(v(3)?);
-    assert_eq!(states()?.map(|s| s.live()), [None, live, None, live, live, None]);
+    assert_eq!(states()?.map(ArticleState::live), [None, live, None, live, live, None]);
     for state in states()? {
         assert_eq!(ArticleState::from_parts(state.status(), state.live()), Ok(state));
     }
