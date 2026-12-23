@@ -1983,6 +1983,8 @@ mod tests {
     /// qui finit dans le sien n'est pas dite coupée, même attendue après une tâche bloquée.
     #[tokio::test]
     async fn ac_p1_t18_shutdown_graces_run_together() {
+        // Avant de lancer les tâches : leurs délais courent dès leur création.
+        let started = std::time::Instant::now();
         let stuck = |name| (name, tokio::spawn(std::future::pending::<()>()));
         let late = tokio::spawn(tokio::time::sleep(Duration::from_millis(600)));
         let quick = tokio::spawn(tokio::time::sleep(Duration::from_millis(100)));
@@ -1990,7 +1992,6 @@ mod tests {
         let writer = captured.clone();
         let logs = tracing_subscriber::fmt().json().with_writer(move || writer.clone()).finish();
         let _guard = tracing::subscriber::set_default(logs);
-        let started = std::time::Instant::now();
         let tasks = vec![stuck("a"), stuck("b"), stuck("c"), stuck("d"), ("envoi", late), ("e", quick)];
         let grace = |name: &str| Duration::from_millis(if name == "envoi" { 5_000 } else { 400 });
         assert_eq!(finish_tasks(tasks, grace).await, ["a", "b", "c", "d"]);
