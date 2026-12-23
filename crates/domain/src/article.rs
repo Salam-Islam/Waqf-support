@@ -28,6 +28,8 @@ pub enum ArticleError {
     ForbiddenChar,
     #[error("adresse de page invalide")]
     Slug,
+    #[error("trop d'images dans l'article")]
+    TooManyImages,
 }
 
 /// Numéro d'une version publiée d'un article : 1, puis +1 à chaque publication (colonne `integer`).
