@@ -31,7 +31,7 @@ pub enum Acked {
     Not,
     /// En file, ou retenu si la boîte est en marche parallèle.
     Written,
-    /// Borne atteinte (`ACK_MAX_PER_HOUR`, ou `WIDGET_ACK_*` pour le formulaire) : rien n'est écrit, à signaler.
+    /// Borne atteinte (`ACK_MAX_PER_HOUR` ; pour le formulaire, plus aucune heure libre) : rien n'est écrit, à signaler.
     Capped,
 }
 
@@ -75,6 +75,7 @@ pub async fn enqueue(
 /// Comme `enqueue`, pour la demande du formulaire qui vient de s'ouvrir par le message `message` (P3-T1c). Ses bornes
 /// (`WIDGET_ACK_*`, en tout et vers un même domaine) sont comptées à part de celle des emails. « Un par adresse et par
 /// 24 h », emails compris, ignore ici l'étiquette `+…` : on peut taper mille variantes de l'adresse d'un autre.
+/// Au-delà d'une borne, l'accusé attend la première heure pleine où il reste de la place (P3-T1d2).
 pub(crate) async fn enqueue_form(
     tx: &mut PgConnection,
     to: &AckTo,
@@ -101,32 +102,17 @@ async fn write(
     now: Timestamp,
 ) -> Result<Acked, RepoError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('ack_email', 0))").execute(&mut *tx).await?;
-    let (recent, same_domain): (i64, i64) = sqlx::query_as(
-        "SELECT count(*), count(*) FILTER (WHERE lower(split_part(o.recipient, '@', 2)) = lower(split_part($3, '@', 2)))
-         FROM outbox o LEFT JOIN messages m ON m.id = o.message_id LEFT JOIN conversations c ON c.id = m.conversation_id
-         WHERE o.kind = 'ack_email' AND ((c.channel = 'widget') IS TRUE) = $2
-           AND o.created_at > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - interval '1 hour'",
-    )
-    .bind(now.as_unix_micros())
-    .bind(source == Source::Form)
-    .bind(to.as_str())
-    .fetch_one(&mut *tx)
-    .await?;
-    let capped = match source {
-        Source::Email => recent >= i64::from(limits::ACK_MAX_PER_HOUR),
-        Source::Form => {
-            recent >= i64::from(limits::WIDGET_ACK_MAX_PER_HOUR)
-                || same_domain >= i64::from(limits::WIDGET_ACK_DOMAIN_MAX_PER_HOUR)
-        }
+    let start = match source {
+        Source::Email => (emails_last_hour(tx, now).await? < i64::from(limits::ACK_MAX_PER_HOUR)).then_some(now),
+        Source::Form => form_slot(tx, to, now).await?,
     };
-    if capped {
-        return Ok(Acked::Capped);
-    }
+    let Some(start) = start else { return Ok(Acked::Capped) };
     let written = sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, created_at, not_before,
                              next_attempt_at, cancelled_at, held_at)
-         SELECT 'ack_email', 'ack:' || $1::text, '{}', $1::uuid, $2, t.at, t.at, t.at, h.at, h.at
+         SELECT 'ack_email', 'ack:' || $1::text, '{}', $1::uuid, $2, t.at, s.at, s.at, h.at, h.at
          FROM mailboxes b CROSS JOIN (SELECT 'epoch'::timestamptz + $5::bigint * interval '1 microsecond' AS at) t
+              CROSS JOIN (SELECT 'epoch'::timestamptz + $7::bigint * interval '1 microsecond' AS at) s
               CROSS JOIN LATERAL (SELECT CASE WHEN b.send_mode = 'live' THEN NULL ELSE t.at END AS at) h
          WHERE b.id = $4::uuid
            AND NOT EXISTS (SELECT 1 FROM mailboxes o WHERE ARRAY[$2, $3]::citext[]
@@ -142,10 +128,64 @@ async fn write(
     .bind(mailbox.to_string())
     .bind(now.as_unix_micros())
     .bind(source == Source::Form)
+    .bind(start.as_unix_micros())
     .execute(tx)
     .await?
     .rows_affected();
     Ok(if written == 1 { Acked::Written } else { Acked::Not })
+}
+
+/// Accusés d'emails écrits depuis une heure.
+async fn emails_last_hour(tx: &mut PgConnection, now: Timestamp) -> Result<i64, RepoError> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM outbox o LEFT JOIN messages m ON m.id = o.message_id LEFT JOIN conversations c ON c.id = m.conversation_id
+         WHERE o.kind = 'ack_email' AND (c.channel = 'widget') IS NOT TRUE
+           AND o.created_at > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - interval '1 hour'",
+    )
+    .bind(now.as_unix_micros())
+    .fetch_one(tx)
+    .await?)
+}
+
+/// Départ d'un accusé du formulaire : tout de suite, ou au début de la première heure pleine (UTC) où il reste de la place, en
+/// tout et vers son domaine ; `None` si les `WIDGET_ACK_DEFER_MAX_HOURS` suivantes sont prises. Compter par heure pleine
+/// garde la place des autres domaines quand un seul est saturé.
+async fn form_slot(tx: &mut PgConnection, to: &AckTo, now: Timestamp) -> Result<Option<Timestamp>, RepoError> {
+    let slot: Option<i64> = sqlx::query_scalar(
+        "WITH t AS (SELECT 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' AS now),
+              acks AS MATERIALIZED (
+                SELECT date_trunc('hour', o.not_before, 'UTC') AS hour,
+                       lower(split_part(o.recipient, '@', 2)) = lower(split_part($2, '@', 2)) AS same_domain
+                FROM t, outbox o JOIN messages m ON m.id = o.message_id JOIN conversations c ON c.id = m.conversation_id
+                WHERE o.kind = 'ack_email' AND c.channel = 'widget' AND o.created_at > t.now - interval '25 hours')
+         SELECT (extract(epoch FROM greatest(t.now, min(h.at))) * 1000000)::bigint
+         FROM t, LATERAL (SELECT date_trunc('hour', t.now, 'UTC') + n * interval '1 hour' AS at
+                          FROM generate_series(0, $3::bigint) AS n) h
+         WHERE (SELECT count(*) FROM acks a WHERE a.hour = h.at) < $4
+           AND (SELECT count(*) FROM acks a WHERE a.hour = h.at AND a.same_domain) < $5
+         GROUP BY t.now",
+    )
+    .bind(now.as_unix_micros())
+    .bind(to.as_str())
+    .bind(i64::from(limits::WIDGET_ACK_DEFER_MAX_HOURS))
+    .bind(i64::from(limits::WIDGET_ACK_MAX_PER_HOUR))
+    .bind(i64::from(limits::WIDGET_ACK_DOMAIN_MAX_PER_HOUR))
+    .fetch_optional(tx)
+    .await?;
+    slot.map(Timestamp::from_unix_micros).transpose().map_err(|_| RepoError::Corrupt)
+}
+
+/// Accusés du formulaire différés qui attendent encore leur heure.
+pub async fn deferred(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox WHERE kind = 'ack_email' AND not_before > created_at AND sent_at IS NULL
+           AND cancelled_at IS NULL AND dead_at IS NULL
+           AND not_before > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond'",
+    )
+    .bind(now.as_unix_micros())
+    .fetch_one(pool)
+    .await?;
+    u64::try_from(waiting).map_err(|_| RepoError::Corrupt)
 }
 
 /// Arrête ce qui ne partira pas, et en rend le nombre : bail échu (« résultat inconnu », jamais renvoyé : l'accusé est

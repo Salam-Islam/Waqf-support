@@ -887,11 +887,12 @@ CREATE TABLE contact_form_replies (
   expires_at      timestamptz NOT NULL                 -- index contact_form_replies_expires_at_idx
 );
 
--- État : Existe (migration 0104, P3-T1c). Jetons de suivi du formulaire, envoyés seulement dans l'accusé de réception. La ligne
+-- État : Existe (migrations 0104 et 0111, P3-T1c et d). Jetons de suivi du formulaire, envoyés seulement dans l'accusé de réception. La ligne
 -- s'écrit avec la trace de la remise, avant l'envoi ; un nouvel essai révoque le jeton du précédent. [DB] un seul jeton valable par
 -- demande (index unique partiel `tracking_tokens_one_live`) ; révocation définitive (déclencheur
 -- `tracking_tokens_revoked_for_good`). Un contact effacé : jetons révoqués par le déclencheur
--- `contacts_erased_revoke_tracking`. app_rw : SELECT, INSERT, UPDATE (revoked_at) ; rien pour app_ro. Aucune page ne le lit encore ;
+-- `contacts_erased_revoke_tracking`. app_rw : SELECT, INSERT, UPDATE (revoked_at), DELETE (échus ou révoqués
+-- depuis 30 jours, `store::access_purge`) ; rien pour app_ro. Aucune page ne le lit encore ;
 -- `first_used_at` (première ouverture du lien = email vérifié, SPEC F-WIDGET-4b) viendra avec P3-T3.
 CREATE TABLE tracking_tokens (
   token_hash       bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),  -- SHA-256 du jeton de 128 bits
