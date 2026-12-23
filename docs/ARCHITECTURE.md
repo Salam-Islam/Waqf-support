@@ -130,7 +130,7 @@ Partout ailleurs (tests d'intégration, `app`), seul `PgRepo` est utilisé.
 
 ## 4. Autorisation par capacités typées
 
-**Existe** — `domain::authz` (capacités `CanReply`, `CanNote`, `CanAssign`, `CanOpenAttachment`, `CanIngest`, `CanRecordSend`, `CanManageTags`, `CanReception`, `CanEditSharedResponses`, `CanEditBot`, `CanPublishBot`, `CanResumeBot`, `CanManageTeam`, `CanErasePerson` (D3, ou rejeu de la liste des effacements par `jobs::erasure`), `Principal`…). Précisions sur l'état réel :
+**Existe** — `domain::authz` (capacités `CanReply`, `CanNote`, `CanAssign`, `CanOpenAttachment`, `CanIngest`, `CanRecordSend`, `CanManageTags`, `CanReception`, `CanEditSharedResponses`, `CanEditBot`, `CanPublishBot`, `CanResumeBot`, `CanManageTeam`, `CanErasePerson` (D3, ou rejeu de la liste des effacements par `jobs::erasure`), `CanExportPerson` (D3, commande du serveur `app contact-export` seulement), `Principal`…). Précisions sur l'état réel :
 `authn` crée le `Principal` depuis une session, avec le rôle et les droits en plus actifs lus par la même requête (P5-T14c1) ; chaque
 capacité demande un droit de SPEC §0 (`domain::rights`) ; tout rôle lit toutes les conversations (pas de portée de lecture : décision du 9 déc. 2026, SPEC §9) ;
 `Command::AddNote` est décidée par `store::note::add`, appelée par la route `/c/{number}/note` (P1-T10a). Le code ci-dessous est un schéma de la cible, pas une copie du code.

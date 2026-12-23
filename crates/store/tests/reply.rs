@@ -1592,6 +1592,39 @@ async fn ac_p1_t9c_retry_after_the_last_attempt_stays_claimable() -> TestResult 
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (E4) : pendant qu'une réponse réessaie un mot de passe refusé, les autres de sa boîte attendent
+/// encore ; l'essai réussi, elles partent.
+#[tokio::test]
+async fn ac_p1_t9c_replies_wait_while_a_refused_password_is_retried() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    queued_reply(&pool).await?;
+    let (app, cap) = (app_pool(&pool).await?, testkit::send_worker_capability());
+    let refused = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let hour = Some(std::time::Duration::from_hours(1));
+    send::finish_failed(&app, testkit::send_worker_capability(), &refused, "smtp_transient:535", hour, at_us(T0)?)
+        .await?;
+    sqlx::raw_sql(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+           SELECT conversation_id, 'public_reply', author_agent_id, 'Suite', 'queued' FROM messages
+            WHERE delivery = 'queued' RETURNING id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
+           SELECT 'send_email', 'send_email:' || id, jsonb_build_object('message_id', id), id, 'epoch', 'epoch' FROM m",
+    )
+    .execute(&pool)
+    .await?;
+    assert!(send::claim(&app, &cap, at_us(T0 + SECOND)?).await?.is_none(), "avant l'essai");
+    let later = at_us(T0 + 3_601 * SECOND)?;
+    let retried = send::claim(&app, &cap, later).await?.ok_or("essai de l'heure")?;
+    assert_eq!(retried.outbox_id, refused.outbox_id);
+    assert!(send::claim(&app, &cap, later).await?.is_none(), "pendant l'essai");
+    sqlx::query("UPDATE outbox SET sent_at = now(), lease_until = NULL WHERE id::text = $1")
+        .bind(&retried.outbox_id)
+        .execute(&pool)
+        .await?;
+    assert!(send::claim(&app, &cap, later).await?.is_some(), "mot de passe accepté");
+    Ok(())
+}
+
 /// Audit du 22 déc. 2026 (E10) : les messages qui précèdent un repère, avec le nombre de ceux qui restent ; rien avant le
 /// premier, ni avec le repère d'une autre demande. Une demande sans message s'ouvre toujours.
 #[tokio::test]

@@ -116,7 +116,7 @@ impl FileChip {
 
 /// Initiales d'un auteur : première lettre des deux premiers mots ; une seule hors de l'alphabet latin, où deux lettres
 /// se lieraient (arabe).
-fn initials(name: &str) -> String {
+pub(crate) fn initials(name: &str) -> String {
     let letters = || name.split_whitespace().filter_map(|word| word.chars().find(|c| c.is_alphanumeric()));
     let latin = letters().take(2).all(|c| c < '\u{250}');
     letters().take(if latin { 2 } else { 1 }).flat_map(char::to_uppercase).collect()

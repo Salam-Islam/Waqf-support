@@ -166,6 +166,9 @@ fn ac_p1_t6_long_html_whole_or_refused() -> TestResult {
         let email = parsed(html(&long).as_bytes())?;
         assert!(sanitize(&email.html.ok_or("HTML absent")?) == Sanitized::TooLarge, "{filler:?}");
     }
+    // Un seul octet de trop, sans balise que le nettoyage refermerait : refusé aussi, pas coupé à la borne.
+    let email = parsed(html(&format!("<p>Salam</p>{}", "a".repeat(max - 11))).as_bytes())?;
+    assert!(sanitize(&email.html.ok_or("HTML absent")?) == Sanitized::TooLarge, "un octet de trop");
     Ok(())
 }
 

@@ -155,18 +155,15 @@ async fn ac_p1_t8d_conversation_keeps_list() -> R<()> {
     assert_eq!(lines.len(), 1, "la vue « en attente » n'a qu'une demande : {html}");
     assert!(html.contains("<li class=\"conversation\" aria-current=\"true\">"), "{html}");
     assert!(
-        html.contains("<a id=\"view-pending\" href=\"/inbox?view=pending\" aria-current=\"page\">"),
+        html.contains("<a id=\"tab-pending\" href=\"/inbox?view=pending\" aria-current=\"page\">"),
         "vue courante : {html}"
     );
-    assert_eq!(html.matches("aria-current=\"true\"").count(), 1);
+    assert_eq!(html.matches("<li class=\"conversation\" aria-current=\"true\">").count(), 1);
     // Vue absente ou invalide : « Toutes ouvertes » ; la ligne de la conversation ouverte y est marquée.
     for uri in [format!("/c/WS-{open}"), format!("/c/WS-{open}?view=zzz"), format!("/c/WS-{open}?view=")] {
         let (status, html) = get(&app, &uri, &agent).await?;
         assert_eq!(status, StatusCode::OK, "{uri}");
-        assert!(
-            html.contains("<a id=\"view-open\" href=\"/inbox?view=open\" aria-current=\"page\">"),
-            "{uri} : {html}"
-        );
+        assert!(html.contains("<a id=\"tab-open\" href=\"/inbox?view=open\" aria-current=\"page\">"), "{uri} : {html}");
         let marked: Vec<_> = html
             .split("<li class=\"conversation\"")
             .skip(1)
