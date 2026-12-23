@@ -1,0 +1,368 @@
+//! Page `/admin/settings` (P2-T8a, SPEC F-ADMIN-1) : les réglages que l'équipe change sans toucher au serveur. Le
+//! quotidien (D17) s'enregistre d'un geste. Ce qui ferme ou supprime pour toujours (D20, propriétaire) passe par une page
+//! de confirmation, qui dit combien d'éléments partiraient tout de suite, puis par une ré-authentification.
+
+use std::time::Duration;
+
+use askama::Template;
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{RawQuery, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use domain::authz::{Principal, can_change_sensitive_settings, can_change_settings};
+use domain::service_settings::{Everyday, Field, Lasting, SettingError};
+use serde::Deserialize;
+use store::conversation::{Aging, PgRepo, RepoError};
+use store::retention;
+use store::service_settings::{SaveError, Saved, SettingsReauth, save_everyday, save_lasting as store_lasting};
+use store::sessions::ReauthPurpose;
+
+use crate::inbox::Nav;
+use crate::login::refused;
+use crate::reauth::presented;
+use crate::session::Signed;
+use crate::{AppState, assets, i18n, no_store, render, with_nav};
+
+const EVERYDAY: &[Field; 10] = &Everyday::FIELDS;
+const LASTING: &[Field; 3] = &Lasting::FIELDS;
+
+/// Un champ prêt pour l'affichage : `value` vide veut dire « jamais » (`Field::never`).
+struct Input {
+    field: &'static Field,
+    label: String,
+    value: String,
+    wrong: bool,
+}
+
+/// Clé de traduction du libellé d'un réglage.
+fn label(name: &str) -> String {
+    format!("setting-{name}")
+}
+
+/// Message au-dessus d'un formulaire : sa clé, et le réglage dont il parle.
+#[derive(Clone, Copy)]
+enum Notice {
+    Saved,
+    Unchanged,
+    Stale,
+    Wrong(SettingError),
+}
+
+impl Notice {
+    fn text(self, tr: &i18n::Tr<'_>) -> String {
+        match self {
+            Notice::Saved => tr.msg("settings-saved"),
+            Notice::Unchanged => tr.msg("settings-unchanged"),
+            Notice::Stale => tr.msg("settings-stale"),
+            Notice::Wrong(SettingError::OutOfRange(name)) => tr.with("settings-out-of-range", tr.msg(&label(name))),
+            Notice::Wrong(SettingError::FirstAfterResolution(name)) => {
+                tr.with("settings-first-late", tr.msg(&label(name)))
+            }
+            Notice::Wrong(SettingError::Refused) => tr.msg("settings-refused"),
+        }
+    }
+
+    fn is_error(self) -> bool {
+        matches!(self, Notice::Stale | Notice::Wrong(_))
+    }
+
+    /// Le champ à corriger.
+    fn wrong(self) -> Option<&'static str> {
+        match self {
+            Notice::Wrong(SettingError::OutOfRange(name) | SettingError::FirstAfterResolution(name)) => Some(name),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "admin_settings.html")]
+struct SettingsPage<'a> {
+    tr: i18n::Tr<'a>,
+    nav: Nav,
+    csrf_token: String,
+    notice: Option<Notice>,
+    version: i64,
+    /// Résolution automatique et annulation d'une réponse.
+    everyday: Vec<Input>,
+    /// Objectifs par priorité, la plus pressée d'abord : libellé, première réponse, résolution.
+    targets: Vec<(&'static str, Input, Input)>,
+    lasting: Vec<Input>,
+    /// La personne peut changer ce qui ferme ou supprime (D20).
+    owner: bool,
+}
+
+/// Une ligne de la page de confirmation.
+struct Effect {
+    label: String,
+    before: String,
+    after: String,
+    /// Éléments déjà au-delà de la nouvelle durée : ils partent en premier, par lots.
+    now: i64,
+}
+
+#[derive(Template)]
+#[template(path = "admin_settings_confirm.html")]
+struct ConfirmPage<'a> {
+    tr: i18n::Tr<'a>,
+    nav: Nav,
+    csrf_token: String,
+    purpose: &'static str,
+    effects: Vec<Effect>,
+    version: i64,
+    values: Vec<(&'static str, u32)>,
+    /// Fichiers envoyés à durée limitée, mais clôture automatique éteinte : aucune demande ne se ferme, rien ne part.
+    never_closed: bool,
+}
+
+fn internal(error: &dyn std::fmt::Display) -> Response {
+    tracing::error!(%error, "page des réglages : erreur");
+    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+}
+
+/// La valeur d'un champ. Un champ de plus que le quotidien : la version ; le reste n'est pas lu.
+fn field(form: &[u8], name: &str) -> String {
+    let mut pairs = url::form_urlencoded::parse(form).take(EVERYDAY.len() + 1);
+    pairs.find(|(key, _)| key == name).map(|(_, value)| value.into_owned()).unwrap_or_default()
+}
+
+/// Les saisies d'un formulaire, telles que tapées (réaffichées après un refus).
+fn typed<const N: usize>(fields: &'static [Field; N], form: &[u8]) -> [String; N] {
+    std::array::from_fn(|i| fields.get(i).map(|f| field(form, f.name).trim().to_owned()).unwrap_or_default())
+}
+
+/// Les nombres d'un formulaire ; vide vaut 0 (« jamais ») où c'est permis.
+fn numbers<const N: usize>(fields: &'static [Field; N], typed: &[String; N]) -> Result<[u32; N], SettingError> {
+    let mut values = [0; N];
+    for ((value, field), text) in values.iter_mut().zip(fields).zip(typed) {
+        if !(field.never && text.is_empty()) {
+            *value = text.parse().map_err(|_| SettingError::OutOfRange(field.name))?;
+        }
+    }
+    Ok(values)
+}
+
+fn shown<const N: usize>(fields: &'static [Field; N], values: [u32; N]) -> [String; N] {
+    let mut texts = values.map(|value| value.to_string());
+    for (text, field) in texts.iter_mut().zip(fields) {
+        if field.never && text == "0" {
+            text.clear();
+        }
+    }
+    texts
+}
+
+/// Ce que la page montre à la place des valeurs en vigueur : la saisie refusée d'un formulaire.
+#[derive(Default)]
+struct Draft {
+    /// Version de la page qui a envoyé la saisie : corriger un champ ne doit pas effacer le changement d'un collègue.
+    seen: Option<i64>,
+    everyday: Option<[String; 10]>,
+    lasting: Option<[String; 3]>,
+}
+
+async fn show(
+    state: &AppState,
+    headers: &HeaderMap,
+    principal: &Principal,
+    status: StatusCode,
+    notice: Option<Notice>,
+    draft: Draft,
+) -> Response {
+    let (set, version) = match state.service.reload(&state.pool).await {
+        Ok(read) => (read.settings, read.versions.0),
+        Err(error) => return internal(&error),
+    };
+    let version = draft.seen.unwrap_or(version);
+    let wrong = notice.and_then(Notice::wrong);
+    let input = |(field, value): (&'static Field, String)| Input {
+        field,
+        label: label(field.name),
+        value,
+        wrong: wrong == Some(field.name),
+    };
+    let day = draft.everyday.unwrap_or_else(|| shown(EVERYDAY, set.everyday().values()));
+    let mut fields = EVERYDAY.iter().zip(day).map(input);
+    let everyday: Vec<Input> = fields.by_ref().take(2).collect();
+    let mut targets = Vec::new();
+    for key in ["priority-low", "priority-normal", "priority-high", "priority-urgent"] {
+        if let (Some(first), Some(resolution)) = (fields.next(), fields.next()) {
+            targets.insert(0, (key, first, resolution));
+        }
+    }
+    let lasting = draft.lasting.unwrap_or_else(|| shown(LASTING, set.lasting().values()));
+    let lasting = LASTING.iter().zip(lasting).map(input).collect();
+    let owner = can_change_sensitive_settings(principal).is_ok();
+    let mut res = with_nav(state, headers, principal, "/admin/settings", |tr, csrf_token, nav| {
+        render(&SettingsPage { tr, nav, csrf_token, notice, version, everyday, targets, lasting, owner })
+    })
+    .await;
+    if res.status().is_success() {
+        *res.status_mut() = status;
+    }
+    res
+}
+
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if can_change_settings(&principal).is_err() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let notice = (query.as_deref() == Some("saved=1")).then_some(Notice::Saved);
+    show(&state, &headers, &principal, StatusCode::OK, notice, Draft::default()).await
+}
+
+pub(crate) async fn save(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    // Sans version lisible, la page est tenue pour périmée.
+    let seen = field(&form, "version").parse().unwrap_or(-1);
+    let typed = typed(EVERYDAY, &form);
+    let new = match numbers(EVERYDAY, &typed).and_then(Everyday::from_values) {
+        Ok(new) => new,
+        Err(error) => {
+            let draft = Draft { seen: Some(seen), everyday: Some(typed), ..Draft::default() };
+            let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Notice::Wrong(error)));
+            return show(&state, &headers, &principal, code, notice, draft).await;
+        }
+    };
+    let saved = async {
+        let mut conn = state.pool.acquire().await?;
+        save_everyday(&mut conn, &cap, &state.service, new, seen).await
+    };
+    let (code, notice) = match saved.await {
+        Ok(Saved::Changed) => (StatusCode::OK, Notice::Saved),
+        Ok(Saved::Unchanged) => (StatusCode::OK, Notice::Unchanged),
+        Err(SaveError::Stale) => (StatusCode::CONFLICT, Notice::Stale),
+        Err(error) => return internal(&error),
+    };
+    show(&state, &headers, &principal, code, Some(notice), Draft::default()).await
+}
+
+/// Une durée en toutes lettres ; 0 : jamais.
+fn spoken(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
+    match (value, field.name) {
+        (0, _) => tr.msg("settings-never"),
+        (value, "auto_close_hours") => tr.with("settings-hours", value),
+        (value, _) => tr.with("settings-days", value),
+    }
+}
+
+/// Ce que chaque durée emporterait tout de suite, dans l'ordre de `Lasting::FIELDS`.
+async fn touched(state: &AppState, new: Lasting) -> Result<[i64; 3], RepoError> {
+    let now = state.clock.now();
+    let [close, raw, sent] = new.values();
+    let cutoff = |hours: u64| (hours > 0).then(|| now.checked_sub(Duration::from_hours(hours)).ok()).flatten();
+    let mut counts = [0; 3];
+    let [closed, raws, files] = &mut counts;
+    if let Some(cutoff) = cutoff(u64::from(close)) {
+        *closed = PgRepo::new(state.pool.clone()).count_aged(Aging::Resolved, cutoff).await?;
+    }
+    if let Some(cutoff) = cutoff(u64::from(raw) * 24) {
+        *raws = retention::due_raws(&state.pool, cutoff).await?.items;
+    }
+    if let Some(cutoff) = cutoff(u64::from(sent) * 24) {
+        *files = retention::due_sent_files(&state.pool, cutoff).await?.items;
+    }
+    Ok(counts)
+}
+
+/// Page de confirmation : rien n'est encore enregistré.
+pub(crate) async fn confirm(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if can_change_sensitive_settings(&principal).is_err() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let typed = typed(LASTING, query.as_deref().unwrap_or_default().as_bytes());
+    let new = match numbers(LASTING, &typed).and_then(Lasting::from_values) {
+        Ok(new) => new,
+        Err(error) => {
+            let draft = Draft { lasting: Some(typed), ..Draft::default() };
+            let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Notice::Wrong(error)));
+            return show(&state, &headers, &principal, code, notice, draft).await;
+        }
+    };
+    let read = async { Ok::<_, RepoError>((state.service.reload(&state.pool).await?, touched(&state, new).await?)) };
+    let (old, touched) = match read.await {
+        Ok(read) => read,
+        Err(error) => return internal(&error),
+    };
+    // Jamais enregistrées, les mêmes valeurs s'enregistrent : elles ne suivront plus la configuration du serveur.
+    if old.versions.1 > 0 && old.settings.lasting() == new {
+        return show(&state, &headers, &principal, StatusCode::OK, Some(Notice::Unchanged), Draft::default()).await;
+    }
+    let version = old.versions.1;
+    let [close, _, sent] = new.values();
+    let never_closed = close == 0 && sent > 0;
+    let (before, after) = (old.settings.lasting().values(), new.values());
+    with_nav(&state, &headers, &principal, "/admin/settings", |tr, csrf_token, nav| {
+        let effects = LASTING
+            .iter()
+            .zip(before.into_iter().zip(after))
+            .zip(touched)
+            .map(|((field, (before, after)), now)| Effect {
+                label: label(field.name),
+                before: spoken(&tr, field, before),
+                after: spoken(&tr, field, after),
+                now,
+            })
+            .collect();
+        let values = LASTING.iter().map(|field| field.name).zip(after).collect();
+        render(&ConfirmPage {
+            nav,
+            csrf_token,
+            purpose: "sensitive_settings",
+            effects,
+            version,
+            values,
+            never_closed,
+            tr,
+        })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct LastingRequest {
+    version: i64,
+    auto_close_hours: u32,
+    raw_days: u32,
+    sent_file_days: u32,
+}
+
+pub(crate) async fn save_lasting(
+    State(state): State<AppState>,
+    Signed { session, principal }: Signed,
+    headers: HeaderMap,
+    Json(req): Json<LastingRequest>,
+) -> Response {
+    let Ok(cap) = can_change_sensitive_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(token) = presented(&headers, ReauthPurpose::SensitiveSettings) else { return refused(&state, &headers) };
+    let Ok(new) = Lasting::from_values([req.auto_close_hours, req.raw_days, req.sent_file_days]) else {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    };
+    let reauth = SettingsReauth { session: &session, token: &token };
+    let saved = async {
+        let mut conn = state.pool.acquire().await?;
+        store_lasting(&mut conn, &cap, reauth, &state.service, new, req.version, state.clock.now()).await
+    };
+    match saved.await {
+        Ok(_) => no_store(StatusCode::NO_CONTENT.into_response()),
+        Err(SaveError::Stale) => StatusCode::CONFLICT.into_response(),
+        Err(SaveError::Reauth) => refused(&state, &headers),
+        Err(error) => internal(&error),
+    }
+}
