@@ -345,7 +345,7 @@ impl Drop for Firewall {
     }
 }
 
-const WG_CONF: &str = "[Interface]\nAddress = 10.44.0.1/24\nListenPort = 51820\nPrivateKey = (fictive)\n\n[Peer]\nAllowedIPs = 10.44.0.2/32\n";
+const WG_CONF: &str = "[Interface]\nAddress = 192.0.2.1/24\nListenPort = 51820\nPrivateKey = (fictive)\n\n[Peer]\nAllowedIPs = 192.0.2.2/32\n";
 
 #[test]
 fn ac_p2_t22a_firewall_keeps_wireguard() -> TestResult {
@@ -380,7 +380,7 @@ fn ac_p2_t22a_firewall_without_wireguard_opens_ssh() -> TestResult {
 fn ac_p2_t22a_firewall_refuses_unreadable_wireguard() -> TestResult {
     // Fichier de WireGuard présent mais port illisible : arrêt AVANT toute commande ufw (règles en place gardées).
     for conf in [
-        "[Interface]\nAddress = 10.44.0.1/24\n",
+        "[Interface]\nAddress = 192.0.2.1/24\n",
         "[Interface]\nListenPort = 70000\n",
         "[Interface]\nListenPort = 51820; 22\n",
     ] {
