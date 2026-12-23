@@ -58,12 +58,15 @@ fn unattended(address: &str) -> bool {
         || name.ends_with("-request")
 }
 
-/// L'email lui-même refuse une réponse automatique : chemin de retour vide (RFC 3834 §2) ou en-tête d'Exchange.
+/// L'email refuse une réponse automatique (chemin de retour vide, RFC 3834 §2, ou en-tête d'Exchange), ou un serveur l'a
+/// marqué indésirable : on ne sait pas lequel, donc cela ne classe pas la demande, mais suffit à se taire.
 fn declines(email: &ParsedEmail) -> bool {
-    email
-        .classification_headers
-        .iter()
-        .any(|(name, value)| name == "x-auto-response-suppress" || (name == "return-path" && value.trim() == "<>"))
+    email.classification_headers.iter().any(|(name, value)| match name.as_str() {
+        "x-auto-response-suppress" => true,
+        "return-path" => value.trim() == "<>",
+        "x-spam-flag" | "x-spam-status" => value.trim().to_ascii_lowercase().starts_with("yes"),
+        _ => false,
+    })
 }
 
 /// Daté de `ACK_MAX_AGE` au plus, et pas du futur (à `ACK_CLOCK_SKEW` près). Une date absente ou illisible vaut « ancien ».

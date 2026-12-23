@@ -16,7 +16,7 @@
 16-dsn-failure.eml Bounce
 17-dsn-delay.eml Bounce
 18-mailing-list.eml Bulk
-19-spam-flagged.eml Spam
+19-spam-flagged.eml Human
 20-html-only-ar.eml Human
 21-attachments-multiple.eml Human
 22-arabic-utf8-base64.eml Human
