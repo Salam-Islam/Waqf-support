@@ -348,3 +348,23 @@ fn ac_p1_t7_open_attachment_needs_handling_right() -> Result<(), Box<dyn std::er
     assert_eq!(authz::can_open_attachment(&active(6, Role::Agent)?).map(|c| c.agent()), Ok(agent(6)?));
     Ok(())
 }
+
+/// F-REPORT-4, AC-REPORT-4 : chaque rôle, pour tous les agents, pour soi et pour un autre.
+#[test]
+fn ac_p2_t6b_who_sees_agent_figures() -> TestResult {
+    let (me, other) = (agent(1)?, agent(2)?);
+    let refused = Err(Denied::Role);
+    for (role, all, own, another) in [
+        (Role::Owner, Ok(None), Ok(Some(me)), Ok(Some(other))),
+        (Role::Admin, Ok(None), Ok(Some(me)), Ok(Some(other))),
+        (Role::Agent, Ok(Some(me)), Ok(Some(me)), refused),
+        (Role::KbEditor, Ok(Some(me)), Ok(Some(me)), refused),
+        (Role::Viewer, refused, refused, refused),
+    ] {
+        let p = active(1, role)?;
+        let seen = |asked| authz::can_see_agent_figures(&p, asked).map(|cap| cap.only());
+        assert_eq!((seen(None), seen(Some(me)), seen(Some(other))), (all, own, another), "{role:?}");
+        assert!(authz::can_see_reports(&p).is_ok(), "{role:?} voit les totaux");
+    }
+    Ok(())
+}
