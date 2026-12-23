@@ -171,6 +171,7 @@ async fn ac_p2_t4_bounce_before_the_send_is_recorded_wins() -> TestResult {
         outbox_id: "0190a8f0-0000-7000-8000-000000000071".into(),
         message_id: MESSAGE.into(),
         attempts: 1,
+        due_us: 0,
     };
     assert!(!send::finish_sent(&app, testkit::send_worker_capability(), &claimed, now).await?);
     assert_eq!(state(&pool).await?.1, "failed");
@@ -236,7 +237,7 @@ async fn ac_p2_t4_bounce_after_a_resend_is_a_known_failure() -> TestResult {
     enters(&pool, &app, 1, linked(BounceOutcome::Failed)?).await??;
     let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
     let number = domain::ConversationNumber::new(number.try_into()?)?;
-    let page = store::inbox::conversation(&mut *app.acquire().await?, number).await?.ok_or("demande absente")?;
+    let page = store::inbox::conversation(&mut *app.acquire().await?, number, None).await?.ok_or("demande absente")?;
     let shown: Vec<&str> =
         page.messages.iter().filter(|m| m.kind == "public_reply").map(|m| m.delivery.as_str()).collect();
     assert_eq!(shown, ["failed"]);
