@@ -256,7 +256,7 @@ async fn ac_p5_t3_concurrent_publish_one_wins() -> R {
     let (p1, p2, s1, s2) = (pool.clone(), pool.clone(), seen.clone(), seen.clone());
     let a = tokio::spawn(async move { publish(&p1, 2, &s1).await });
     let b = tokio::spawn(async move { publish(&p2, 3, &s2).await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 2).await?;
     hold.commit().await?;
     let mut outcomes = [a.await?, b.await?];
     outcomes.sort_by_key(Result::is_err);
@@ -276,7 +276,7 @@ async fn ac_p5_t3_publish_double_click_same_version() -> R {
     let (p1, p2, s1, s2) = (pool.clone(), pool.clone(), seen.clone(), seen.clone());
     let a = tokio::spawn(async move { publish(&p1, 2, &s1).await });
     let b = tokio::spawn(async move { publish(&p2, 2, &s2).await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 2).await?;
     hold.commit().await?;
     assert_eq!([a.await?, b.await?], [Ok(2), Ok(2)]);
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 2);
@@ -309,7 +309,7 @@ async fn ac_p5_t3_publish_conflicts_with_pending_gesture() -> R {
     sqlx::query("UPDATE bot_draft SET revision = revision + 1").execute(&mut *gesture).await?;
     let (p, s) = (pool.clone(), seen.clone());
     let publishing = tokio::spawn(async move { publish(&p, 2, &s).await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 1).await?;
     gesture.commit().await?;
     assert_eq!(publishing.await?, Err(BotStoreError::Conflict));
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 1);
@@ -572,7 +572,8 @@ async fn ac_p5_t3_load_checks_audit_author_and_count() -> R {
 }
 
 /// Le pointeur bouge pendant le contrôle (mise en ligne d'une autre version) : la version nouvellement désignée n'est
-/// ni arrêtée ni accusée ; le contrôle rend un conflit, sans rien écrire.
+/// ni arrêtée ni accusée pour la précédente ; elle est contrôlée à son tour (audit du 22 déc. 2026, B12 : le contrôle était
+/// abandonné, avec un simple avertissement au démarrage). Rien n'est écrit.
 #[tokio::test]
 async fn ac_p5_t3_load_ignores_moved_pointer() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -585,10 +586,10 @@ async fn ac_p5_t3_load_ignores_moved_pointer() -> R {
         sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut *hold).await?;
         let p = pool.clone();
         let checking = tokio::spawn(async move { load(&p, &allowed().map_err(|_| BotStoreError::Corrupt)?).await });
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        testkit::db::wait_for_locks(&pool, 1).await?;
         sqlx::query("UPDATE bot_live SET version = 2").execute(&mut *hold).await?;
         hold.commit().await?;
-        assert_eq!(checking.await?, Err(BotStoreError::Conflict), "{state}");
+        assert_eq!(checking.await?, Ok(Loaded::Fine { version: 2 }), "{state}");
         assert_eq!(bot::live(&mut *pool.acquire().await?).await?, after);
     }
     assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.load.refused'").await?, 0);
@@ -872,5 +873,62 @@ async fn ac_p5_t3_texts_over_table_size_refused() -> R {
     );
     revise(54, 3, &last).await?;
     assert_eq!(bot_review::first_version(&mut conn, &[fr()?], &fits, &allowed()?, now()?).await, Ok(1));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (B11) : un arrêt du bot validé pendant une mise en ligne change la ligne du pointeur que celle-ci
+/// attend. Personne n'a touché au brouillon : la mise en ligne est rejouée, au lieu d'annoncer un conflit.
+#[tokio::test]
+async fn ac_p5_t3_publish_survives_concurrent_stop() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
+    let seen = review(&pool).await?;
+    let mut stopping = pool.begin().await?;
+    sqlx::query("UPDATE bot_live SET state = 'stopped', stop_reason = 'other'").execute(&mut *stopping).await?;
+    let (p, s) = (pool.clone(), seen.clone());
+    let publishing = tokio::spawn(async move { publish(&p, 2, &s).await });
+    testkit::db::wait_for_locks(&pool, 1).await?;
+    stopping.commit().await?;
+    assert_eq!(publishing.await?, Ok(2));
+    assert_eq!(bot::live(&mut *pool.acquire().await?).await?, Live::Stopped { version: Some(2) }, "l'arrêt tient");
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.version.published'").await?, 1);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 : tout le parcours du bot avec les droits de l'application (`app_rw`), et non ceux du propriétaire
+/// de la base. Un droit oublié par une migration se voit ici, pas en production.
+#[tokio::test]
+async fn ac_p5_t3_bot_lifecycle_with_application_rights() -> R {
+    // Départ du modèle, dans une base à part : les autres gestes demandent une première version.
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'a@example.org', 'A', 'agent')")
+        .bind(KB)
+        .execute(&pool)
+        .await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    bot::start(&mut conn, &editor()?, op(1)?, &plan()?, now()?).await?;
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let revision = bot::draft(&mut conn).await?.ok_or("brouillon")?.revision();
+    let edit = domain::bot::Edit::SetLabel { id: TopicId::new(3)?, locale: fr()?, label: Label::parse("Équipe")? };
+    bot::apply(&mut conn, &editor()?, op(10)?, revision, edit, now()?).await?;
+    let seen = bot_review::review(&mut conn, &[fr()?], &allowed()?).await?;
+    let ask = bot_review::Publish { op: op(11)?, served: vec![fr()?], seen, note: note("Libellé.")? };
+    assert_eq!(bot_review::publish(&mut conn, &publisher()?, ask, &allowed()?, now()?).await, Ok(2));
+    let first: String = sqlx::query_scalar("SELECT encode(content_digest, 'hex') FROM bot_versions WHERE number = 1")
+        .fetch_one(&pool)
+        .await?;
+    let ask = store::bot_rollback::Rollback {
+        op: op(12)?,
+        target: 1,
+        seen: ContentDigest::parse_hex(&first)?,
+        note: note("Retour.")?,
+    };
+    let back = store::bot_rollback::rollback(&mut conn, None, &publisher()?, ask, &allowed()?, now()?).await;
+    assert_eq!(back, Ok(3));
     Ok(())
 }

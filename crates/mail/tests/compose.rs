@@ -6,7 +6,7 @@ use std::path::Path;
 
 use domain::attachment::{FileKind, FileName};
 use domain::reply::ReplyBody;
-use domain::reply_token::{ReplySigner, reply_conversation};
+use domain::reply_token::{RecipientToken, ReplySigner, recipients_token};
 use domain::{ConversationId, EmailAddress, Locale, MessageId, Timestamp, limits};
 use mail::compose::{
     ComposeError, ComposedEmail, EmailPreview, OutgoingReply, ReplyAddress, ReplyAttachment, compose, preview_html,
@@ -152,6 +152,28 @@ fn ac_p1_t9b_no_header_injection_from_subject() -> R<()> {
             .subject()
             .is_some_and(|s| s.starts_with("Re: Salut") && s.ends_with("[WS-1234]") && !s.contains('\u{202E}'))
     );
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T9) : une demande ouverte à la suite d'une autre garde l'ancien sujet ; un seul numéro part, le sien.
+#[test]
+fn ac_p1_t9b_subject_carries_only_its_own_number() -> R<()> {
+    let f = fixture("en", "Hello")?;
+    for (subject, expected) in [
+        ("Re: Écran noir [WS-5]", "Re: Écran noir [WS-1234]"),
+        ("Écran noir [WS-5] [WS-77]", "Re: Écran noir [WS-1234]"),
+        ("Re: Écran noir [WS-5] Re: [WS-1234]", "Re: Écran noir Re: [WS-1234]"),
+        ("Écran noir [AB-5]", "Re: Écran noir [AB-5] [WS-1234]"),
+        ("Écran noir [WS-05]", "Re: Écran noir [WS-05] [WS-1234]"),
+        ("Écran [WS-5] noir", "Re: Écran noir [WS-1234]"),
+        ("Horaires [WS-12] urgent", "Re: Horaires urgent [WS-1234]"),
+        ("[WS-12] Re: Horaires", "Re: Horaires [WS-1234]"),
+        ("Écran noir [salle]", "Re: Écran noir [salle] [WS-1234]"),
+    ] {
+        let email = build(&f, |r| r.subject = subject)?;
+        let parsed = MessageParser::default().parse(&email.raw).ok_or("illisible")?;
+        assert_eq!(parsed.subject(), Some(expected), "{subject}");
+    }
     Ok(())
 }
 
@@ -311,14 +333,20 @@ fn ac_p1_t9b_reply_to_token_verifies() -> R<()> {
     let address =
         parsed.reply_to().and_then(|a| a.first()).and_then(|a| a.address()).ok_or("pas de Reply-To")?.to_owned();
     assert!(address.starts_with("support+r.") && address.ends_with("@reply.example.org"), "{address}");
-    assert_eq!(reply_conversation(&address, "reply.example.org", &[&FixedSigner]), Some(f.conversation));
+    assert_eq!(
+        recipients_token(std::slice::from_ref(&address), "reply.example.org", &[&FixedSigner]),
+        RecipientToken::Valid(f.conversation)
+    );
     struct Other;
     impl ReplySigner for Other {
         fn mac(&self, _: &[u8]) -> [u8; 32] {
             [1; 32]
         }
     }
-    assert_eq!(reply_conversation(&address, "reply.example.org", &[&Other]), None);
+    assert_eq!(
+        recipients_token(std::slice::from_ref(&address), "reply.example.org", &[&Other]),
+        RecipientToken::Invalid
+    );
     Ok(())
 }
 
@@ -382,6 +410,8 @@ fn ac_p2_t17_probe_email_carries_the_token_in_its_subject() -> Result<(), Box<dy
     assert_eq!(email.date, Some(1_796_205_600));
     let text = String::from_utf8(raw)?;
     assert_eq!(text.matches(&"5a".repeat(domain::limits::CANARY_TOKEN_BYTES)).count(), 1, "{text}");
+    // Audit du 22 déc. 2026 (07, E18) : une réponse d'absence réglée sur la boîte ne répond pas à la sonde.
+    assert!(text.lines().any(|line| line == "Auto-Submitted: auto-generated"), "{text}");
     Ok(())
 }
 
@@ -527,7 +557,34 @@ fn any_file() -> impl Strategy<Value = (String, FileKind, Vec<u8>)> {
         .prop_map(|(name, (kind, head), tail)| (name, kind, [head, &tail[..]].concat()))
 }
 
+/// Morceaux d'un sujet hostile : numéros entiers, coupés, imbriqués, et de quoi atteindre la borne de longueur.
+fn subject_piece() -> impl Strategy<Value = String> {
+    let fixed = ["[WS-12]", "[WS-", "12]", "[", "]", "WS-7", "[AB-3]", "Re: ", " ", "é"].map(str::to_owned).to_vec();
+    prop_oneof![8 => proptest::sample::select(fixed), 1 => (150_usize..200).prop_map(|n| "x".repeat(n))]
+}
+
 proptest! {
+    /// Audit du 22 déc. 2026 (T9) : quel que soit le sujet reçu, la réponse du contact est lue avec le numéro de sa demande.
+    #[test]
+    fn prop_p1_t9b_subject_reads_back_its_own_number(
+        pieces in proptest::collection::vec(subject_piece(), 0..24),
+        n in 1_u64..100_000,
+    ) {
+        let subject = pieces.concat();
+        let prefix = domain::ConversationPrefix::parse("WS").map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let number = domain::ConversationNumber::new(n).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let text = number.to_text(&prefix);
+        let f = fixture("en", "Hello").map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let email = build(&f, |r| {
+            r.subject = &subject;
+            r.number = &text;
+        })
+        .map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let parsed = MessageParser::default().parse(&email.raw).ok_or(TestCaseError::fail("illisible"))?;
+        let sent = parsed.subject().unwrap_or_default();
+        prop_assert_eq!(domain::threading::subject_number(sent, &prefix), Some(number), "{}", sent);
+    }
+
     /// P1-T7d2 : quel que soit le nom saisi (toutes écritures, ponctuation, long) et le contenu, l'email composé se
     /// relit par `mail-parser` avec, dans l'ordre, les mêmes noms nettoyés et les mêmes octets.
     #[test]
@@ -566,5 +623,36 @@ fn ac_p1_t7_reply_file_has_ascii_fallback_name() -> R<()> {
     let parsed = MessageParser::default().parse(raw.as_bytes()).ok_or("illisible")?;
     let names: Vec<Option<&str>> = parsed.attachments().map(|a| a.attachment_name()).collect();
     assert_eq!(names, [Some(accented.as_str()), Some(ascii.as_str())], "filename* reste le nom lu");
+    Ok(())
+}
+
+/// Relecture du 23 déc. 2026 : notre propre email, cité sans marque par Outlook sous la réponse de la personne, se retire
+/// en entier, alors que notre pied de page suit le message cité (EMAIL §5).
+#[test]
+fn ac_p1_t6_our_own_email_quoted_by_outlook_is_trimmed() -> R<()> {
+    for locale in ["fr", "ar", "en"] {
+        let f = fixture(locale, "Bonjour Nadia,\nvotre écran est corrigé.")?;
+        let html = preview_html(&EmailPreview {
+            locale: &f.locale,
+            agent_name: "Aïcha",
+            number: "WS-1234",
+            body: &f.body,
+            quoted: Some("L'écran est noir."),
+        });
+        let mail::html::Sanitized::Clean { html, .. } = mail::html::sanitize(&html) else {
+            return Err("HTML refusé".into());
+        };
+        let ours = mail::html_text::text(&html);
+        let below = ours.split_once("> L'écran est noir.").ok_or("sans citation")?.1;
+        assert!(below.contains("WS-1234"), "le pied suit la citation : {ours}");
+        let header =
+            "De : Aïcha <support@example.org>\nEnvoyé : lundi 4 décembre 2026 10:12\nÀ : Nadia\nObjet : Re: Écran";
+        let body = format!("Merci, c'est réglé.\n\n{header}\n\n{ours}");
+        assert_eq!(
+            domain::quote::new_text(&body),
+            domain::quote::NewText::Trimmed("Merci, c'est réglé.".to_owned()),
+            "{body}"
+        );
+    }
     Ok(())
 }

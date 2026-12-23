@@ -112,14 +112,20 @@ async fn ac_p1_t12_responses_page_lists_library() -> R<()> {
     assert_eq!(post(&app, "/responses", &agent, &created, true).await?.0, StatusCode::OK);
     let (code, html) = get(&app, "/responses", &agent).await?;
     assert_eq!(code, StatusCode::OK);
-    for expected in ["<h1>", "<bdi>Changer l&#39;heure</bdi>", "Réservée aux agents", ">FR<", r#"name="body""#] {
+    for expected in ["<bdi>Changer l&#39;heure</bdi>", "Français seulement", r#"href="/responses/new""#] {
         assert!(html.contains(expected), "{expected} absent : {html}");
     }
+    assert!(!html.contains(r#"name="body""#), "la création a sa page : {html}");
     // Un agent ne voit pas le choix « publique » ; la boîte de réception mène à la page.
-    assert!(!html.contains(r#"value="public""#));
+    let (code, new) = get(&app, "/responses/new", &agent).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(new.contains(r#"name="body""#) && new.contains("Réservée aux agents"), "{new}");
+    assert!(!new.contains(r#"value="public""#), "{new}");
     assert!(get(&app, "/inbox", &agent).await?.1.contains(r#"href="/responses""#));
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
-    assert_eq!(get(&app, "/responses", &viewer).await?.0, StatusCode::NOT_FOUND);
+    for page in ["/responses", "/responses/new"] {
+        assert_eq!(get(&app, page, &viewer).await?.0, StatusCode::NOT_FOUND, "{page}");
+    }
     assert_eq!(post(&app, "/responses", &viewer, &created, true).await?.0, StatusCode::NOT_FOUND);
     assert_eq!(responses(&pool).await?.len(), 1, "l'observateur n'écrit rien");
     assert!(!get(&app, "/inbox", &viewer).await?.1.contains(r#"href="/responses""#));
@@ -148,9 +154,11 @@ async fn ac_p1_t12_responses_create_rights() -> R<()> {
     assert!(responses(&pool).await?.is_empty());
     let mine = form(&[("title", "La mienne"), ("scope", "agents"), ("body", "Texte")]);
     let (code, location, _) = post(&app, "/responses", &agent, &mine, true).await?;
-    assert_eq!((code, location.as_deref()), (StatusCode::OK, Some("/responses")));
+    let id: String =
+        sqlx::query_scalar("SELECT id::text FROM responses WHERE title = 'La mienne'").fetch_one(&pool).await?;
+    assert_eq!((code, location), (StatusCode::OK, Some(format!("/responses/{id}"))), "la réponse créée s'ouvre");
     let editor = signed_in(&app, &pool, "k@example.org", "kb_editor").await?;
-    assert!(get(&app, "/responses", &editor).await?.1.contains(r#"value="public""#));
+    assert!(get(&app, "/responses/new", &editor).await?.1.contains(r#"value="public""#));
     let official = form(&[
         ("title", "Procédure"),
         ("scope", "public"),
@@ -217,7 +225,7 @@ async fn ac_p1_t21_team_origin_setting() -> R<()> {
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
     let editor = signed_in(&app, &pool, "k@example.org", "kb_editor").await?;
     assert_eq!(team_origin(&pool).await?, "fr", "français au départ");
-    let html = get(&app, "/responses", &agent).await?.1;
+    let html = get(&app, "/responses/new", &agent).await?.1;
     assert!(!html.contains(r#"action="/responses/settings""#), "un agent ne voit pas le réglage : {html}");
     assert!(html.contains(r#"value="fr" selected>"#), "l'original part du français : {html}");
     let english = form(&[("lang", "en")]);
@@ -232,12 +240,12 @@ async fn ac_p1_t21_team_origin_setting() -> R<()> {
             "{wrong}"
         );
     }
-    let html = get(&app, "/responses", &editor).await?.1;
+    let html = get(&app, "/responses/new", &editor).await?.1;
     assert!(html.contains(r#"action="/responses/settings""#), "{html}");
     let (code, location, _) = post(&app, "/responses/settings", &editor, &english, true).await?;
-    assert_eq!((code, location.as_deref()), (StatusCode::OK, Some("/responses")));
+    assert_eq!((code, location.as_deref()), (StatusCode::OK, Some("/responses/new")));
     assert_eq!(team_origin(&pool).await?, "en");
-    let html = get(&app, "/responses", &agent).await?.1;
+    let html = get(&app, "/responses/new", &agent).await?.1;
     assert!(html.contains(r#"value="en" selected>"#), "le formulaire part de l'anglais : {html}");
     let audit: Vec<String> =
         sqlx::query_scalar("SELECT action FROM audit.audit_log WHERE action LIKE 'responses.%' ORDER BY seq")
@@ -301,5 +309,146 @@ async fn ac_p1_t21_create_refuses_too_many_paragraphs() -> R<()> {
     assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("plus de 20 paragraphes"), "{html}");
     assert!(responses(&pool).await?.is_empty());
+    Ok(())
+}
+
+/// Ajoute une révision `lang` au texte de la réponse `title` ; `source` : révision du français traduite.
+async fn revision(pool: &PgPool, title: &str, lang: &str, revision: i32, body: &str, source: Option<i32>) -> R<()> {
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, source_fr_revision, author_id, created_at)
+         SELECT id, $2, $3, $4, $5, owner_id, now() FROM responses WHERE title = $1",
+    )
+    .bind(title)
+    .bind(lang)
+    .bind(revision)
+    .bind(body)
+    .bind(source)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Le morceau de page de la ligne qui montre `title`.
+fn line<'a>(html: &'a str, title: &str) -> Result<&'a str, String> {
+    let found = html.split("<li class=\"conversation\"").skip(1).find(|f| f.contains(&format!("<bdi>{title}</bdi>")));
+    found.and_then(|f| f.split("</li>").next()).ok_or_else(|| format!("{title} absente : {html}"))
+}
+
+/// P1-T22d (DIRECTION §2) : la liste dit en mots l'état de chaque réponse, dans la langue de l'agent ; l'onglet
+/// « À revoir » ne garde que les réponses actives dont une traduction est en retard, et chaque onglet dit son nombre.
+#[tokio::test]
+async fn ac_p1_t22_responses_list_tells_state_in_words() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    for title in ["À jour", "Arabe en retard", "Deux en retard", "Rangée", "Seule"] {
+        let sent = form(&[("title", title), ("scope", "agents"), ("body", "Un.")]);
+        assert_eq!(post(&app, "/responses", &agent, &sent, true).await?.0, StatusCode::OK);
+    }
+    for title in ["À jour", "Arabe en retard", "Deux en retard", "Rangée"] {
+        revision(&pool, title, "ar", 1, "واحد.", Some(1)).await?;
+        revision(&pool, title, "en", 1, "One.", Some(1)).await?;
+    }
+    for title in ["Arabe en retard", "Deux en retard", "Rangée"] {
+        revision(&pool, title, "fr", 2, "Deux.", None).await?;
+    }
+    revision(&pool, "Arabe en retard", "en", 2, "Two.", Some(2)).await?;
+    sqlx::query("UPDATE response_revisions SET title = 'محدّث' WHERE lang = 'ar' AND response_id = (SELECT id FROM responses WHERE title = 'À jour')")
+        .execute(&pool)
+        .await?;
+    sqlx::query("UPDATE responses SET archived_at = now() WHERE title = 'Rangée'").execute(&pool).await?;
+    sqlx::query("UPDATE responses SET scope = 'public', official = true WHERE title = 'Seule'").execute(&pool).await?;
+    let html = get(&app, "/responses", &agent).await?.1;
+    for (title, words) in [
+        ("À jour", vec!["3 langues à jour"]),
+        ("Arabe en retard", vec!["Arabe à revoir"]),
+        ("Deux en retard", vec!["2 langues à revoir"]),
+        ("Rangée", vec!["Archivée"]),
+        ("Seule", vec!["Français seulement", "Procédure officielle", "Publique"]),
+    ] {
+        let line = line(&html, title)?;
+        assert!(words.iter().all(|word| line.contains(&format!(">{word}</span>"))), "{title} : {line}");
+        assert_eq!(line.matches("class=\"mark").count(), words.len(), "rien de plus : {line}");
+    }
+    let tab = |html: &str, id: &str| -> R<String> {
+        let rest = html.split(&format!("<a id=\"{id}\"")).nth(1).ok_or("onglet absent")?;
+        Ok(rest.split("</a>").next().unwrap_or_default().to_owned())
+    };
+    let (all, late) = (tab(&html, "tab-all")?, tab(&html, "tab-late")?);
+    assert!(all.contains("aria-current=\"page\"") && all.contains("<span class=\"count\">5</span>"), "{all}");
+    assert!(!late.contains("aria-current") && late.contains("<span class=\"count\">2</span>"), "{late}");
+    let html = get(&app, "/responses?view=late", &agent).await?.1;
+    assert!(tab(&html, "tab-late")?.contains("aria-current=\"page\""), "{html}");
+    assert_eq!(html.matches("<li class=\"conversation\"").count(), 2, "{html}");
+    assert!(line(&html, "Arabe en retard")?.contains("?view=late\""), "la réponse ouverte garde l'onglet : {html}");
+    assert!(line(&html, "Deux en retard").is_ok(), "les deux à revoir : {html}");
+    assert_eq!(get(&app, "/responses?view=autre", &agent).await?.0, StatusCode::NOT_FOUND);
+    // En arabe : le titre arabe s'il existe, sinon celui de l'original avec sa langue.
+    let arabic = Agent { cookies: format!("{}; __Host-waqf-lang=ar", agent.cookies), token: agent.token.clone() };
+    let html = get(&app, "/responses", &arabic).await?.1;
+    assert!(line(&html, "محدّث")?.contains("3 لغات محدَّثة"), "{html}");
+    assert!(line(&html, "Seule")?.contains("lang=\"fr\""), "{html}");
+    let id: String =
+        sqlx::query_scalar("SELECT id::text FROM responses WHERE title = 'À jour'").fetch_one(&pool).await?;
+    let html = get(&app, &format!("/responses/{id}"), &arabic).await?.1;
+    assert!(html.contains("<h1><bdi>محدّث</bdi></h1>"), "le même titre sur la réponse ouverte : {html}");
+    Ok(())
+}
+
+/// P1-T22d : la navigation des demandes est aussi sur les pages des réponses types, avec ses comptes, la liste repliable
+/// et la palette ; l'entrée « Réponses types » est marquée. Relue par le temps réel, la page ne prolonge pas la session.
+#[tokio::test]
+async fn ac_p1_t22_responses_share_the_navigation() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let sent = form(&[("title", "Une"), ("scope", "agents"), ("body", "Texte")]);
+    assert_eq!(post(&app, "/responses", &agent, &sent, true).await?.0, StatusCode::OK);
+    sqlx::query(
+        "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id)
+         INSERT INTO conversations (contact_id, channel, subject, status, status_since)
+         SELECT id, 'email', 'libre', 'open', now() FROM c",
+    )
+    .execute(&pool)
+    .await?;
+    let id: String = sqlx::query_scalar("SELECT id::text FROM responses").fetch_one(&pool).await?;
+    for page in ["/responses".to_owned(), "/responses/new".to_owned(), format!("/responses/{id}")] {
+        let html = get(&app, &page, &agent).await?.1;
+        // Seule, la liste ne se replie pas : l'aide ne propose « [ » qu'à côté de quelque chose.
+        let key = |key: &str| html.contains(&format!(r#"<kbd dir="ltr">{key}</kbd>"#));
+        assert!(key("j") && key("[") == (page != "/responses"), "{page} : {html}");
+        for expected in [
+            r#"<a class="rail-lien" href="/responses" aria-current="true">"#,
+            r#"id="volet-fold" aria-expanded="true" aria-controls="liste""#,
+            r#"id="liste""#,
+            r#"id="palette""#,
+            r#"id="shortcuts-help""#,
+            r#"<main id="main">"#,
+        ] {
+            assert_eq!(html.matches(expected).count(), 1, "{page} : {expected} : {html}");
+        }
+        let free =
+            html.split("<a id=\"view-unassigned\"").nth(1).and_then(|r| r.split("</a>").next()).ok_or("libres")?;
+        assert!(free.contains("<span class=\"count\">1</span>") && !free.contains("aria-current"), "{free}");
+        assert_eq!(html.matches("<h1").count(), 1, "{page} : un seul titre");
+        assert!(line(&html, "Une")?.starts_with(" aria-current=\"true\"") == page.ends_with(&id), "{page} : {html}");
+        // Chaque commande de la palette désigne un élément de la page, ou une adresse.
+        for target in html.split("data-target=\"#").skip(1).filter_map(|r| r.split('"').next()) {
+            assert!(html.contains(&format!("id=\"{target}\"")), "{page} : {target} absent");
+        }
+    }
+    assert!(!get(&app, "/inbox", &agent).await?.1.contains(r#"href="/responses" aria-current"#));
+    let seen = async || {
+        sqlx::query_scalar::<_, i64>("SELECT (extract(epoch FROM last_seen_at) * 1000000)::bigint FROM sessions")
+            .fetch_one(&pool)
+            .await
+    };
+    sqlx::query("UPDATE sessions SET last_seen_at = last_seen_at - interval '10 minutes'").execute(&pool).await?;
+    let before = seen().await?;
+    let req = Request::get("/responses").header(header::COOKIE, &agent.cookies).header("X-Waqf-Background", "1");
+    assert_eq!(app.clone().oneshot(req.body(Body::empty())?).await?.status(), StatusCode::OK);
+    assert_eq!(seen().await?, before, "relecture de fond : la session ne bouge pas");
+    get(&app, "/responses", &agent).await?;
+    assert!(seen().await? > before);
     Ok(())
 }

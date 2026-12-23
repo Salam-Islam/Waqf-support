@@ -1,11 +1,15 @@
-{% extends "base.html" %}
+{% extends "page.html" %}
 {% block title %}{{ tr.msg("codes-renew-title") }} · {% endblock %}
-{% block content %}
-<main id="main">
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/passkeys">{{ tr.msg("account-title") }}</a></p>
 <h1>{{ tr.msg("codes-renew-title") }}</h1>
+<p>{{ tr.msg("codes-renew-intro") }}</p>
+</div>
+</header>
 {% include "reauth_form.html" %}
 <form id="codes" hidden method="post" data-error='{{ tr.msg("codes-renew-error") }}'>
-<p>{{ tr.msg("codes-renew-intro") }}</p>
 <button type="submit">{{ tr.msg("codes-renew-button") }}</button>
 </form>
 <p id="enrol-status" aria-live="polite"></p>
@@ -14,5 +18,4 @@
 <p><strong>{{ tr.msg("recovery-warning") }}</strong></p>
 <ol id="recovery-codes" dir="ltr" translate="no"></ol>
 </section>
-</main>
 {% endblock %}

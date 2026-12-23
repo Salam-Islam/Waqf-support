@@ -24,16 +24,6 @@ pub fn format_reply_tag(conversation: &ConversationId, signer: &dyn ReplySigner)
     format!("r.{}.{}", base32(id, CONV_CHARS), mac_text(id, signer))
 }
 
-/// La conversation d'une adresse de réponse au domaine `reply_domain`, si son MAC est valide pour l'une des clés
-/// (la clé courante, puis la précédente pendant une rotation). Sinon `None` : on passe à l'étape suivante.
-pub fn reply_conversation(address: &str, reply_domain: &str, signers: &[&dyn ReplySigner]) -> Option<ConversationId> {
-    let (local, domain) = address.trim().rsplit_once('@')?;
-    if !domain.eq_ignore_ascii_case(reply_domain) {
-        return None;
-    }
-    parse_reply_tag(local.split_once('+')?.1, signers)
-}
-
 /// Jeton lu dans les destinataires d'un email reçu (P1-T5c2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecipientToken {

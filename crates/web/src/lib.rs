@@ -12,6 +12,7 @@ mod assets;
 mod attachment;
 pub mod client_ip;
 mod clock;
+pub mod contact_challenge;
 mod conversation_page;
 mod csrf;
 mod done;
@@ -32,6 +33,7 @@ mod os_rng;
 mod parole;
 mod response_edit;
 mod response_insert;
+mod response_list;
 mod response_manage;
 mod responses_page;
 mod search;
@@ -59,13 +61,16 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::header::{CACHE_CONTROL, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{from_fn, from_fn_with_state, map_response};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
+use domain::authz::Principal;
 use domain::limits;
 use domain::ports::{BlobStore, Clock, TaskHealth};
 use sqlx::PgPool;
 use tower_http::limit::RequestBodyLimitLayer;
 use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
+
+use crate::inbox::Nav;
 
 pub use clock::SystemClock;
 pub use i18n::I18nError;
@@ -307,6 +312,7 @@ fn build(
             "/responses/settings",
             post(responses_page::settings).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
+        .route("/responses/new", get(responses_page::new))
         .route("/c/{number}/responses", get(response_insert::list))
         .route("/c/{number}/responses/{id}", get(response_insert::insert))
         .route("/responses/{id}", get(response_edit::page))
@@ -407,8 +413,6 @@ async fn security_headers(mut res: Response) -> Response {
 struct IndexPage<'a> {
     tr: i18n::Tr<'a>,
     csrf_token: String,
-    /// Agent connecté (session complète) : bouton « déconnecter mes autres sessions ».
-    signed_in: bool,
 }
 
 #[derive(Template)]
@@ -451,15 +455,31 @@ pub(crate) fn with_csrf(
     res
 }
 
+/// La même, avec la navigation commune (`page.html`) : une page `here` hors des demandes.
+pub(crate) async fn with_nav(
+    state: &AppState,
+    headers: &HeaderMap,
+    principal: &Principal,
+    here: &'static str,
+    page: impl FnOnce(i18n::Tr<'_>, String, Nav) -> Response,
+) -> Response {
+    match Nav::load(state, principal, here).await {
+        Ok(nav) => with_csrf(state, headers, |tr, csrf_token| page(tr, csrf_token, nav)),
+        Err(code) => code.into_response(),
+    }
+}
+
+/// Accueil d'un visiteur ; un agent connecté va droit à ses demandes.
 async fn index(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let signed_in = match session::signed_in(&state, &headers, store::sessions::Activity::Agent).await {
-        Ok(found) => found.is_some(),
+    match session::signed_in(&state, &headers, store::sessions::Activity::Agent).await {
+        Ok(Some(_)) => return no_store(Redirect::to("/inbox").into_response()),
+        Ok(None) => {}
         Err(error) => {
             tracing::error!(%error, "accueil : session illisible");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
-    };
-    with_csrf(&state, &headers, |tr, csrf_token| render(&IndexPage { tr, csrf_token, signed_in }))
+    }
+    with_csrf(&state, &headers, |tr, csrf_token| render(&IndexPage { tr, csrf_token }))
 }
 
 /// Échange htmx minimal du squelette (vérifié par le test E2E sous CSP), à remplacer par le premier vrai formulaire.

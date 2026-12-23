@@ -192,7 +192,7 @@ flowchart TD
 
 Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
 
-Le conteneur `app` est **un seul processus** : le serveur web et quatorze tâches de fond, chacune surveillée. Il n'y a pas de service
+Le conteneur `app` est **un seul processus** : le serveur web et seize tâches de fond, chacune surveillée. Il n'y a pas de service
 « worker » séparé : à l'échelle visée (quelques milliers de demandes par mois), un second service coûterait plus qu'il ne rapporte.
 
 <!-- schema: tasks -->
@@ -200,7 +200,7 @@ Le conteneur `app` est **un seul processus** : le serveur web et quatorze tâche
 flowchart TB
   subgraph proc["Processus app"]
     web["Serveur web<br/>pages et sondes"]
-    subgraph tasks["Quatorze tâches de fond, surveillées et relancées"]
+    subgraph tasks["Seize tâches de fond, surveillées et relancées"]
       direction LR
       subgraph watch["Échéances et contrôles"]
         direction TB
@@ -225,6 +225,7 @@ flowchart TB
         copie_images["copie_images"]
         purge_pieces_jointes["purge_pieces_jointes"]
         effacement["effacement"]
+        controle_file["controle_file"]
       end
     end
   end
@@ -242,15 +243,16 @@ flowchart TB
 | `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes par `render` (§5) |
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste |
 | `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) |
+| `controle_file` | avec `traitement` | au démarrage puis une fois par jour, compare la file `inbound_queue` au registre et remet en file un email stocké depuis plus d'une heure qu'elle aurait perdu (ligne `ERROR`) |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
 | `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours |
-| `envoi` | si `send_replies = true` | envoie les réponses en file (§6) ou retient celles des boîtes en marche parallèle, puis les annonces d'équipe aux membres (EMAIL §4.5) |
+| `envoi` | si `send_replies = true` | envoie les annonces d'équipe aux membres (EMAIL §4.5), puis les réponses en file (§6) ou retient celles des boîtes en marche parallèle ; une boîte injoignable est écartée jusqu'à la fin du passage |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
 | `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) ; rend à « Non assignées » celles d'un compte désactivé ou passé observateur |
 | `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si `auto_close = true`, ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
 | `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `rapprochement` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | une fois par jour et par boîte, compare la boîte IMAP (lecture seule) au registre des emails reçus ; alerte sur un écart ou un rapport impossible (EMAIL §4.7) |
-| `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu) et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) |
+| `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu) et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) ; sans annonce pendant 25 s, vérifie que la base répond encore, sinon change de connexion (ligne `WARN`) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
 
 À l'arrêt, chaque lot (`envoi`, `traitement`, `copie_images`) finit l'élément en cours sans commencer le suivant. Les délais courent ensemble : 250 s pour
@@ -262,7 +264,8 @@ Surveillance, en trois étages :
 - **Tâche bloquée** : chaque boucle bat quand elle se met en attente ; sans battement une heure après l'attente annoncée, `/tasksz`
   la nomme (`jobs::heartbeat`).
 - **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `rapprochement_ecart`, `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
-- **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé) : `/tasksz` rend `envoi_bloque`.
+- **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé, serveur en panne depuis une vingtaine de minutes) : `/tasksz` rend `envoi_bloque`.
+- **Dossier des indésirables introuvable** : `/tasksz` rend `indesirables_introuvables`.
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
 lit à la main sur le serveur. L'empreinte d'audit est une option de la pile de staging (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
@@ -292,7 +295,7 @@ sequenceDiagram
   P-->>R: COMMIT
   R->>B: marquer lus les emails stockés (jamais avant le COMMIT)
 
-  T->>P: lire les emails du registre sans issue
+  T->>P: lire la file des emails sans issue (inbound_queue)
   T->>P: inscrire le début de traitement (inbound_starts)
   T->>F: relire le brut (empreinte revérifiée)
   T->>T: analyse MIME, authentification lue, langue lue, HTML nettoyé (et texte tiré de lui, sans partie texte)
@@ -338,6 +341,7 @@ Une requête jamais prise (service arrêté), un dossier d'échange plein ou un 
 erreur et l'image attend. Une requête prise sans réponse, ou un contenu absent, compte un essai ; au troisième, `error`, que seule la commande
 `app images-retry` (rôle `migrator`) remet en attente.
 
+La file est servie **à tour de rôle entre les messages** (une image de chaque message, puis la deuxième de chacun), et relue au plus tard après 45 s de copie : un email chargé d'images ne retarde pas les aperçus des autres.
 L'écran ne montre jamais l'image d'origine. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
 
 ## 6. Réponse d'un agent
@@ -382,9 +386,9 @@ sequenceDiagram
     O->>M: SMTP chiffré, Message-ID fixé avant l'envoi, adresse de réponse signée
     alt accepté par le serveur
       O->>P: une transaction : message sent + PublicReplySent (CanRecordSend) ;<br/>« en attente », sauf si le client a écrit depuis la mise en file
-    else échec temporaire
+    else échec temporaire du message
       O->>P: nouvelle tentative après 1, 5, 15 puis 60 min (5 essais au plus)
-    else boîte inutilisable (identifiants ou chiffrement refusés)
+    else boîte inutilisable (identifiants ou chiffrement refusés, serveur en panne)
       O->>P: même barème, puis un essai par heure pendant 24 h au plus ; /tasksz rend envoi_bloque
     else échec définitif
       O->>P: une transaction : message failed + PublicReplyFailed, la demande revient à « ouverte »
@@ -407,7 +411,11 @@ en attente exige `--force`). Une réponse retenue ne part jamais, même au rallu
 Une réponse type insérée peut porter des actions (étiquettes, assignation, statut ; table `reply_actions`). Elles ne s'appliquent
 qu'une fois la réponse notée « envoyée », donc après le délai d'annulation, par `jobs::macro_actions` : au nom de l'auteur, avec ses
 droits à cet instant, par les mêmes commandes qu'à l'écran (`decide`). Une action devenue impossible est sautée sans bloquer
-l'email ; le statut est sauté aussi si le client a écrit depuis la mise en file. Pendant l'écriture, le brouillon est
+l'email ; le statut est sauté aussi si un message est entré (même rangé en indésirable), ou si un agent a choisi un statut, depuis la mise en file, l'assignation si la demande a été assignée depuis,
+et une étiquette si elle a été retirée depuis.
+Si l'envoi est confirmé plus tard par « Envoyés », ou si le travailleur s'est arrêté juste après « envoyée », la tâche `controle_envoyes`
+les reprend chaque minute, jusqu'à un jour après l'envoi. Avant l'envoi, l'onglet garde les actions avec le texte : elles reviennent
+après un rechargement et après « Annuler l'envoi ». Pendant l'écriture, le brouillon est
 enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
 L'onglet dit quel brouillon il connaît (`seen`, l'instant de `updated_at`) : s'il y en a un plus récent, 409 avec ce texte,
 et rien n'est écrasé ni effacé. Cet instant avance toujours, même si l'horloge recule.
@@ -486,7 +494,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 49 tables sont dessinées en sept groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 55 tables sont dessinées en huit groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -505,6 +513,7 @@ erDiagram
   agents ||--o{ messages : "auteur"
   agents ||--o{ presence : "consulte ou écrit"
   conversations ||--o{ presence : "présence"
+  conversations ||--o{ contact_form_replies : "créée par le formulaire"
   messages ||--o{ note_mentions : "mentionne"
   agents ||--o{ note_mentions : "mentionné"
 
@@ -569,6 +578,15 @@ erDiagram
     presence_kind kind
     timestamptz expires_at
   }
+  contact_form_challenges {
+    bytea nonce PK
+    timestamptz expires_at
+  }
+  contact_form_replies {
+    bytea key_sha256 PK
+    uuid conversation_id FK
+    timestamptz expires_at
+  }
   agents {
     uuid id PK
     citext email UK
@@ -583,6 +601,8 @@ erDiagram
   mailboxes ||--o{ conversations : "reçoit"
   mailboxes ||--o{ inbound_emails : "relève"
   inbound_emails ||--o| inbound_outcomes : "issue"
+  inbound_emails ||--o| inbound_queue : "attend son traitement"
+  mailboxes ||--o{ inbound_queue : "attend"
   inbound_emails ||--o| inbound_starts : "débuts de traitement"
   inbound_emails ||--o| inbound_purges : "brut purgé"
   messages ||--o{ inbound_outcomes : "devient"
@@ -611,6 +631,10 @@ erDiagram
   inbound_outcomes {
     uuid inbound_id PK
     uuid message_id FK
+  }
+  inbound_queue {
+    uuid inbound_id PK
+    timestamptz received_at
   }
   inbound_starts {
     uuid inbound_id PK
@@ -1004,6 +1028,7 @@ Présent en partie seulement :
 - **Effacement d'un contact (RGPD)** : `store::erasure::erase` (capacité `CanErasePerson`, D3, et ré-authentification « clé » consommée dans la transaction) traite toute la liste d'effacement de DATA_MODEL dans une transaction (fonction SQL `erase_contact`, migration 0091), avec la ligne d'audit `contact.erased` ; la tâche `effacement` tient la liste hors base, la rejoue après une restauration et supprime les fichiers. Aucun écran ne l'appelle encore (lot suivant de P2-T8b) ; la rétention n'existe pas encore.
 - **Export d'un contact (RGPD)** : `store::contact_export` (capacité `CanExportPerson`), par la seule commande du serveur `app contact-export` : `export.json` et fichiers numérotés dans un dossier neuf, audit `contact.exported` (format : DATA_MODEL). Aucun écran.
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
+- **Formulaire de contact** : ses règles (`domain::contact_form`), sa preuve de travail (`domain::proof_of_work`, clé `web::contact_challenge`) et l'usage unique d'un défi (`store::contact_form`, table `contact_form_challenges`, sans lien avec les autres) existent (P3-T1a), ainsi que la création de la demande en une transaction (`store::contact_form::create`, relances dans `contact_form_replies`, P3-T1b) ; aucune route ne les appelle, et les accusés de réception inscrits dans l'outbox ne partent pas encore (P3-T1c, P3-T1d).
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
 - **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée ne les montre pas encore (P1-T7d3).
 - **Marche parallèle** (P2-T10) : l'envoi coupé par boîte (P2-T10a : `mailboxes.send_mode`, réponses retenues, commande `app mailbox-send-mode`) et le rapprochement quotidien de chaque boîte avec le registre (P2-T10b : tâche `rapprochement`, tables `reconcile_reports`, `reconcile_gaps`, `reconcile_pending` et `inbound_copies`, alertes dans `/tasksz`) existent ; le tableau d'écarts pour l'administration (P2-T10c) non : les rapports se lisent en base.

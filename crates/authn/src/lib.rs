@@ -12,16 +12,8 @@ use store::sessions::{self, Activity, SessionError, SessionHash, SessionKind};
 
 /// Agent authentifié par cette session à `now`, ou `None` (session inconnue, révoquée, expirée, inactive depuis 12 h,
 /// session « recovery », ou compte désactivé).
-pub async fn authenticate(
-    conn: &mut PgConnection,
-    hash: &SessionHash,
-    now: Timestamp,
-) -> Result<Option<Principal>, SessionError> {
-    authenticate_for(conn, hash, now, Activity::Agent).await
-}
-
-/// Comme `authenticate` ; avec `Activity::Background` (requête envoyée seule par la page), l'activité n'est pas
-/// enregistrée : la session expire après 12 h sans action de l'agent, même si un onglet reste ouvert.
+/// Avec `Activity::Background` (requête envoyée seule par la page), l'activité n'est pas enregistrée : la session expire
+/// après 12 h sans action de l'agent, même si un onglet reste ouvert.
 pub async fn authenticate_for(
     conn: &mut PgConnection,
     hash: &SessionHash,

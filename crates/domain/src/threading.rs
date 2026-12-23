@@ -13,7 +13,7 @@ use crate::conversation_number::{ConversationNumber, ConversationPrefix};
 use crate::ids::{ConversationId, MessageId};
 use crate::parsed::ParsedEmail;
 
-/// Résultat de la vérification du jeton de réponse (`reply_token::reply_conversation`).
+/// Résultat de la vérification du jeton de réponse (`reply_token::recipients_token`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenCheck {
     Absent,
@@ -84,8 +84,27 @@ pub enum ThreadDecision {
 
 /// Numéro `[<préfixe>-n]` du sujet (EMAIL §3, étape 3) : le premier entre crochets qui est valide pour cette instance.
 pub fn subject_number(subject: &str, prefix: &ConversationPrefix) -> Option<ConversationNumber> {
-    let inside = subject.split('[').skip(1).filter_map(|part| part.split_once(']'));
-    inside.map(|(number, _)| number).find_map(|number| ConversationNumber::parse(number, prefix).ok())
+    subject.split('[').skip(1).find_map(|part| bracketed_number(part, prefix)).map(|(number, _)| number)
+}
+
+/// Le numéro valide qui commence `part` (le texte qui suit un `[`), et ce qui suit son `]`.
+fn bracketed_number<'a>(part: &'a str, prefix: &ConversationPrefix) -> Option<(ConversationNumber, &'a str)> {
+    let (inside, rest) = part.split_once(']')?;
+    ConversationNumber::parse(inside, prefix).ok().map(|number| (number, rest))
+}
+
+/// Le sujet sans aucun des numéros que `subject_number` lirait. Chacun laisse une espace : ce qui l'entoure ne peut pas en
+/// former un autre (`[WS-[WS-1]2]`).
+#[must_use]
+pub fn without_numbers(subject: &str, prefix: &ConversationPrefix) -> String {
+    let mut parts = subject.split('[');
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (mark, kept) = bracketed_number(part, prefix).map_or(('[', part), |(_, rest)| (' ', rest));
+        out.push(mark);
+        out.push_str(kept);
+    }
+    out
 }
 
 /// L'adresse de l'expéditeur, sauf si le serveur de confiance voit DMARC échouer (`fail`, `permerror`) : un tel email

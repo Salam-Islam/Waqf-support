@@ -7,7 +7,7 @@ use domain::inbox::InboxView;
 use domain::ports::SendFailure;
 use domain::reply::ReplyBody;
 use domain::role::Role;
-use domain::{AgentId, ConversationId, MessageId, Timestamp, Version};
+use domain::{AgentId, ConversationId, MessageId, Timestamp, Version, limits};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -301,7 +301,7 @@ async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send() -> TestResult {
     let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
     let page = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
     assert_eq!(page.head.contact_email.as_deref(), Some("b-bonne@example.net"));
-    assert!(page.head.contact_email_verified);
+    assert!(page.head.contact_email_confirmed);
     let sla = inbox::SlaClock { policy: domain::sla::SlaPolicy::default(), now: domain::Timestamp::EPOCH };
     let list = inbox::list(&mut conn, InboxView::Open, AgentId::parse(AGENT)?, None, inbox::ListFilter::default(), sla)
         .await?;
@@ -314,9 +314,68 @@ async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send() -> TestResult {
     assert_eq!((sent.email.as_str(), sent.verified), ("c-autre@example.net", false));
     let page = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
     assert_eq!(
-        (page.head.contact_email.as_deref(), page.head.contact_email_verified),
+        (page.head.contact_email.as_deref(), page.head.contact_email_confirmed),
         (Some("c-autre@example.net"), false)
     );
+    Ok(())
+}
+
+/// P1-T22i (F-INBOX-9) : l'adresse est confirmée quand tous les emails qu'elle a écrits dans cette demande ont un DMARC
+/// `pass` du serveur de confiance pour son domaine exact. Un seul email sans preuve, ou aucun email d'elle, et l'alerte
+/// reste. Les emails d'une autre adresse, ou d'une autre demande, ne comptent ni pour ni contre.
+#[tokio::test]
+async fn ac_p1_t22_address_confirmed_by_its_authenticated_emails() -> TestResult {
+    let pass = r#"{"dmarc":"pass","dmarc_from":"example.net"}"#;
+    let fail = r#"{"dmarc":"fail","dmarc_from":"example.net"}"#;
+    let nadia = "nadia@example.net";
+    let ok = |auth| (nadia, auth, "{}", true);
+    for (name, emails, confirmed) in [
+        ("aucun email", vec![], false),
+        ("authentifié", vec![ok(pass)], true),
+        ("casse du domaine", vec![ok(r#"{"dmarc":"pass","dmarc_from":"Example.NET"}"#)], true),
+        ("casse de l'adresse", vec![("Nadia@Example.net", pass, "{}", true)], true),
+        ("aucun serveur de confiance", vec![ok("{}")], false),
+        ("DMARC refusé", vec![ok(fail)], false),
+        ("autre domaine", vec![ok(r#"{"dmarc":"pass","dmarc_from":"example.com"}"#)], false),
+        ("sans domaine", vec![ok(r#"{"dmarc":"pass"}"#)], false),
+        ("From ambigu", vec![(nadia, pass, "{ambiguous_from}", true)], false),
+        ("un seul sans preuve", vec![ok(pass), ok("{}"), ok(pass)], false),
+        ("collègue sans preuve", vec![ok(pass), ("karim@example.net", "{}", "{}", true)], true),
+        ("collègue seul", vec![("karim@example.net", pass, "{}", true)], false),
+        ("autre demande", vec![(nadia, pass, "{}", false)], false),
+        ("doute dans une autre demande", vec![ok(pass), (nadia, "{}", "{}", false)], true),
+    ] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let id = fixture(&pool, &[(nadia, "unverified")], true).await?;
+        sqlx::query("INSERT INTO conversations (contact_id, channel, status, status_since) SELECT contact_id, 'email', 'open', now() FROM conversations")
+            .execute(&pool)
+            .await?;
+        for (i, (from, auth, suspicion, here)) in emails.iter().enumerate() {
+            sqlx::query(
+                "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                            SELECT id, 'inbound', contact_id, 'Salam' FROM conversations WHERE (id = $1::uuid) = $2 RETURNING id)
+                 INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, suspicion, category)
+                 SELECT id, sha256($3::bytea), sha256($3::bytea || 'r'::bytea), $4, $5::jsonb, $6::text[], 'human' FROM m",
+            )
+            .bind(id.to_string())
+            .bind(here)
+            .bind(vec![u8::try_from(i)?])
+            .bind(from)
+            .bind(auth)
+            .bind(suspicion)
+            .execute(&pool)
+            .await?;
+        }
+        let number: i64 = sqlx::query_scalar("SELECT number FROM conversations WHERE id = $1::uuid")
+            .bind(id.to_string())
+            .fetch_one(&pool)
+            .await?;
+        let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
+        let mut conn = pool.acquire().await?;
+        let page = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
+        assert_eq!(page.head.contact_email.as_deref(), Some(nadia), "{name}");
+        assert_eq!(page.head.contact_email_confirmed, confirmed, "{name}");
+    }
     Ok(())
 }
 
@@ -584,6 +643,117 @@ async fn ac_p1_t12_status_after_reply_only_when_nothing_came_since() -> TestResu
     Ok(())
 }
 
+/// Un message du fidèle entré sans rouvrir la demande (rangé en indésirable, avis de retard) depuis la mise en file : le
+/// « résoudre » d'une macro le cacherait. Une réponse automatique, un accusé de lecture ou une boucle ne comptent pas, ni un
+/// message d'avant la réponse. Même liste que `commit_aged`.
+#[tokio::test]
+async fn ac_p1_t12_macro_status_yields_to_an_unread_message() -> TestResult {
+    for (category, before, written) in [
+        ("spam", false, false),
+        ("bounce", false, false),
+        ("human", false, false),
+        ("auto_reply_header", false, true),
+        ("read_receipt", false, true),
+        ("loop", false, true),
+        ("spam", true, true),
+    ] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let (id, message) = queued_reply(&pool).await?;
+        sqlx::query(
+            "WITH m AS (INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text)
+                        SELECT CASE WHEN $2 THEN '0190a8f0-0000-7000-8000-000000000001'::uuid ELSE uuidv7() END,
+                               id, 'inbound', contact_id, 'Salam' FROM conversations RETURNING id)
+             INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category, from_junk)
+             SELECT id, sha256('a'), sha256('b'), 'contact@example.org', '{}', $1, false FROM m",
+        )
+        .bind(category)
+        .bind(before)
+        .execute(&pool)
+        .await?;
+        let repo = PgRepo::new(app_pool(&pool).await?);
+        let conversation = repo.load(id).await?.ok_or("absente")?;
+        let now = at_us(T0)?;
+        let cap = domain::authz::can_assign(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+        let decided = decide(&State::Opened(Box::new(conversation)), Command::Resolve { cap }, now)?;
+        let change = Change { decided: &decided, now, outbox: &[], audit: None };
+        assert_eq!(repo.commit_after_reply(change, &message).await?.is_some(), written, "{category} {before}");
+    }
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T8) : les contrôles d'« Envoyés » dus servent les boîtes tour à tour, la plus ancienne ligne
+/// de chacune d'abord, dans la limite demandée.
+#[tokio::test]
+async fn ac_p1_t9c_due_checks_take_turns_between_mailboxes() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    queued_reply(&pool).await?;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "UPDATE mailboxes SET sent_copy = 'server', sent_folder = 'Sent';
+         WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, sent_copy, sent_folder)
+                    VALUES ('autre@example.org', 'autre.example.org', 'imap', 993, 'smtp', 465, 'mailbox-autre', 'server', 'Sent') RETURNING id),
+              c AS (INSERT INTO conversations (contact_id, mailbox_id, channel, status, status_since)
+                    SELECT v.contact_id, b.id, 'email', 'open', now() FROM b, conversations v RETURNING id),
+              m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text)
+                    SELECT c.id, 'public_reply', '{AGENT}', 'Salam' FROM c, generate_series(1, 3) RETURNING id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id) SELECT 'send_email', 'send_email:' || id, '{{}}', id FROM m;
+         UPDATE messages SET delivery = 'failed';
+         UPDATE outbox SET attempts = 1, send_error = 'unknown_result', dead_at = 'epoch'::timestamptz + {T0} * interval '1 microsecond';
+         UPDATE outbox o SET dead_at = dead_at + interval '1 minute' FROM messages m JOIN conversations c ON c.id = m.conversation_id
+           JOIN mailboxes b ON b.id = c.mailbox_id WHERE m.id = o.message_id AND b.secret_ref <> 'mailbox-autre'"
+    )))
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let boxes = async |max: u32| -> TestResult<Vec<String>> {
+        let due = send::unsettled(&app, at_us(T0 + 200 * SECOND)?, max).await?;
+        let mut names = Vec::new();
+        for item in due {
+            let name =
+                sqlx::query_scalar("SELECT secret_ref FROM mailboxes WHERE id = $1::uuid").bind(&item.mailbox_id);
+            names.push(name.fetch_one(&pool).await?);
+        }
+        Ok(names)
+    };
+    let (own, other) = ("mailbox-support", "mailbox-autre");
+    assert_eq!(boxes(20).await?, [other, own, other, other]);
+    assert_eq!(boxes(2).await?, [other, own]);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T4) : les actions d'une réponse partie attendent leur exécution jusqu'à être prises, un jour au
+/// plus ; une assignation d'après la mise en file se voit, pas celle d'avant.
+#[tokio::test]
+async fn ac_p1_t12_waiting_actions_and_later_assignment() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let assigned = "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, actor_id)
+                    SELECT id, 'Assigned', '{}', 'agent', $1::uuid FROM conversations";
+    let (id, message) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    sqlx::query("INSERT INTO reply_actions (message_id, agent_id, assign) VALUES ($1::uuid, $2::uuid, 'me')")
+        .bind(message.to_string())
+        .bind(AGENT)
+        .execute(&pool)
+        .await?;
+    let waiting = async |at: i64| {
+        store::reply::waiting_actions(&app, at_us(at)?).await.map_err(Box::<dyn std::error::Error>::from)
+    };
+    assert!(waiting(T0).await?.is_empty(), "pas encore partie");
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    assert!(send::finish_sent(&app, testkit::send_worker_capability(), &claimed, at_us(T0)?).await?);
+    assert_eq!(waiting(T0 + 86_399 * SECOND).await?, [message.to_string()]);
+    assert!(waiting(T0 + 86_400 * SECOND).await?.is_empty(), "plus d'un jour");
+    store::reply::take_actions(&mut *app.acquire().await?, &message.to_string(), at_us(T0)?)
+        .await?
+        .ok_or("à prendre")?;
+    assert!(waiting(T0).await?.is_empty(), "déjà prises");
+    assert!(!store::reply::assigned_since(&app, id, &message).await?);
+    sqlx::query(assigned).bind(AGENT).execute(&pool).await?;
+    assert!(store::reply::assigned_since(&app, id, &message).await?);
+    let later = store::reply::new_message_id(&app).await?;
+    assert!(!store::reply::assigned_since(&app, id, &later).await?, "assignée avant cette réponse");
+    Ok(())
+}
+
 /// Retrouvé dans « Envoyés » : l'appelant l'apprend une seule fois, avec le message « envoyé » et la ligne d'audit.
 #[tokio::test]
 async fn ac_p1_t9_settled_reply_reported_once() -> TestResult {
@@ -840,8 +1010,10 @@ async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote() -> TestRe
     assert_eq!(quoted().await?, (None, None), "aucun message reçu");
 
     sqlx::query(
-        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
-                    SELECT id, 'inbound', contact_id, 'Texte complet' FROM conversations RETURNING id)
+        // Écrit avant la réponse (identifiant plus petit) : l'envoi ne cite rien de ce qui est entré après elle.
+        "WITH m AS (INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text)
+                    SELECT '0190a8f0-0000-7000-8000-0000000000e0', id, 'inbound', contact_id, 'Texte complet'
+                      FROM conversations RETURNING id)
          INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category,
                                  rfc_message_id)
          SELECT id, sha256('a'), sha256('b'), 'nadia@example.net', '{}', 'human', 'c1@example.net' FROM m",
@@ -946,21 +1118,33 @@ async fn ac_p1_t12_reply_actions_taken_once_with_author_account() -> TestResult 
         },
     )
     .await?;
-    assert_eq!(store::reply::take_actions(&app, &message.to_string(), now).await?, None, "pas encore partie");
+    assert_eq!(
+        store::reply::take_actions(&mut *app.acquire().await?, &message.to_string(), now).await?,
+        None,
+        "pas encore partie"
+    );
     sqlx::query("UPDATE messages SET delivery = 'cancelled' WHERE id = $1::uuid")
         .bind(message.to_string())
         .execute(&pool)
         .await?;
-    assert_eq!(store::reply::take_actions(&app, &message.to_string(), now).await?, None, "annulée");
+    assert_eq!(
+        store::reply::take_actions(&mut *app.acquire().await?, &message.to_string(), now).await?,
+        None,
+        "annulée"
+    );
     sqlx::query("UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid")
         .bind(message.to_string())
         .execute(&pool)
         .await?;
-    let taken = store::reply::take_actions(&app, &message.to_string(), now).await?;
+    let taken = store::reply::take_actions(&mut *app.acquire().await?, &message.to_string(), now).await?;
     let expected =
         store::reply::TakenActions { author: AgentId::parse(AGENT)?, conversation: id, actions: actions.clone() };
     assert_eq!(taken, Some(expected));
-    assert_eq!(store::reply::take_actions(&app, &message.to_string(), now).await?, None, "une seule fois");
+    assert_eq!(
+        store::reply::take_actions(&mut *app.acquire().await?, &message.to_string(), now).await?,
+        None,
+        "une seule fois"
+    );
     let applied: bool = sqlx::query_scalar("SELECT applied_at IS NOT NULL FROM reply_actions").fetch_one(&pool).await?;
     assert!(applied);
     let mut conn = app.acquire().await?;
@@ -1243,6 +1427,16 @@ async fn ac_p1_t7_failed_reply_returns_files_to_draft() -> TestResult {
     // Issue tardive d'un travailleur après le résultat inconnu : le message n'est plus en file, rien ne revient.
     send::finish_failed(&app, testkit::send_worker_capability(), &claimed, "smtp_permanent:550", None, now).await?;
     assert_eq!(attached(&pool).await?, [Some(message.to_string())], "résultat inconnu gardé");
+    // Renvoi refusé : la première tentative est peut-être arrivée avec eux, ils restent à la réponse.
+    let resent =
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before, next_attempt_at)
+                  SELECT kind, 'send_email:0:9', payload, message_id, recipient, 'epoch', 'epoch' FROM outbox";
+    sqlx::query(resent).execute(&pool).await?;
+    sqlx::query("UPDATE messages SET delivery = 'queued' WHERE kind = 'public_reply'").execute(&pool).await?;
+    let claimed = claim_at(&app, T0 + 1_800 * SECOND).await?.ok_or("rien à envoyer")?;
+    send::finish_failed(&app, testkit::send_worker_capability(), &claimed, "smtp_permanent:550", None, now).await?;
+    assert_eq!(attached(&pool).await?, [Some(message.to_string())], "renvoi refusé");
+    sqlx::query("DELETE FROM outbox WHERE idempotency_key = 'send_email:0:9'").execute(&pool).await?;
     sqlx::query("UPDATE messages SET delivery = 'queued' WHERE kind = 'public_reply'").execute(&pool).await?;
     sqlx::query("UPDATE outbox SET dead_at = NULL, send_error = NULL, next_attempt_at = 'epoch'")
         .execute(&pool)
@@ -1312,7 +1506,7 @@ async fn ac_p2_t10_resend_waits_for_a_mode_change_in_progress() -> TestResult {
             Ok::<_, Box<dyn std::error::Error + Send + Sync>>(done)
         }
     });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 1).await?;
     assert!(!resend.is_finished(), "le renvoi doit attendre le changement de mode");
     change.commit().await?;
     let refused = resend.await?.map_err(|e| e.to_string())?;
@@ -1352,20 +1546,30 @@ async fn ac_p2_t10_held_reply_cannot_be_cancelled_or_resent() -> TestResult {
 #[tokio::test]
 async fn ac_p2_t10_reply_queued_during_a_mode_change_waits_for_it() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
-    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    // Une réponse attend déjà dans une boîte en marche parallèle.
+    let (id, before) = queued_reply(&pool).await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
     let app = app_pool(&pool).await?;
-    let (decided, _) = reply(&app, id).await?;
+    let (decided, after) = reply(&app, id).await?;
     let mut change = pool.begin().await?;
-    sqlx::query("SELECT 1 FROM mailboxes FOR UPDATE").execute(&mut *change).await?;
+    let (support, live) = (domain::EmailAddress::parse("support@example.org")?, domain::mailbox::SendMode::Live);
+    let now = Timestamp::from_unix_micros(NOW)?;
+    store::send_mode::set(&mut change, &support, live, store::send_mode::Waiting::Refuse, now).await?;
     let writer = tokio::spawn({
         let app = app.clone();
         async move { queue(&app, &decided, "Salam").await }
     });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 1).await?;
     assert!(!writer.is_finished(), "la mise en file doit attendre le changement de mode");
     change.commit().await?;
     writer.await??;
-    assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'queued'").await?, 1);
+    let states: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id::text, delivery::text FROM messages WHERE kind = 'public_reply' ORDER BY delivery::text",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let held = (before.to_string(), "held".to_owned());
+    assert_eq!(states, [held, (after.to_string(), "queued".to_owned())], "retenue avant, en file après");
     Ok(())
 }
 
@@ -1430,7 +1634,10 @@ async fn ac_p1_t9c_retry_after_the_last_attempt_stays_claimable() -> TestResult 
         assert_eq!((claimed.attempts, claimed.due_us), (attempts, due), "essai {rank}");
         let (cap, sha) = (testkit::send_worker_capability(), domain::ports::RawSha256::from_bytes([7; 32]));
         send::record_handover(&app, &cap, &claimed, "nadia@example.net", &sha, 1, at_us(at)?).await?;
-        for (code, blocked) in [("smtp_transient:451", false), ("network", false), ("tls", rank > 1)] {
+        // Une panne du serveur n'alerte qu'au quatrième essai : une coupure de quelques minutes se répare seule.
+        let codes =
+            [("smtp_transient:451", false), ("network", rank > 3), ("smtp_transient:421", rank > 3), ("tls", rank > 1)];
+        for (code, blocked) in codes {
             sqlx::query("UPDATE outbox SET send_error = $1").bind(code).execute(&pool).await?;
             assert_eq!(send::blocked_by_mailbox(&app).await?, blocked, "essai {rank}, {code}");
         }
@@ -1441,6 +1648,60 @@ async fn ac_p1_t9c_retry_after_the_last_attempt_stays_claimable() -> TestResult 
         sqlx::query_scalar("SELECT attempt FROM outbound_emails ORDER BY attempt").fetch_all(&pool).await?;
     assert_eq!(ranks, (1..=7).collect::<Vec<_>>());
     assert_eq!(outcome(&pool).await?, (Some("smtp_transient:535".to_owned()), "queued".to_owned(), false, false));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (E4) : pendant qu'une réponse réessaie un mot de passe refusé, les autres de sa boîte attendent
+/// encore ; l'essai réussi, elles partent.
+#[tokio::test]
+async fn ac_p1_t9c_replies_wait_while_a_refused_password_is_retried() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    queued_reply(&pool).await?;
+    let (app, cap) = (app_pool(&pool).await?, testkit::send_worker_capability());
+    let refused = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let hour = Some(std::time::Duration::from_hours(1));
+    send::finish_failed(&app, testkit::send_worker_capability(), &refused, "smtp_transient:535", hour, at_us(T0)?)
+        .await?;
+    sqlx::raw_sql(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+           SELECT conversation_id, 'public_reply', author_agent_id, 'Suite', 'queued' FROM messages
+            WHERE delivery = 'queued' RETURNING id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
+           SELECT 'send_email', 'send_email:' || id, jsonb_build_object('message_id', id), id, 'epoch', 'epoch' FROM m",
+    )
+    .execute(&pool)
+    .await?;
+    assert!(send::claim(&app, &cap, at_us(T0 + SECOND)?).await?.is_none(), "avant l'essai");
+    let later = at_us(T0 + 3_601 * SECOND)?;
+    let retried = send::claim(&app, &cap, later).await?.ok_or("essai de l'heure")?;
+    assert_eq!(retried.outbox_id, refused.outbox_id);
+    assert!(send::claim(&app, &cap, later).await?.is_none(), "pendant l'essai");
+    sqlx::query("UPDATE outbox SET sent_at = now(), lease_until = NULL WHERE id::text = $1")
+        .bind(&retried.outbox_id)
+        .execute(&pool)
+        .await?;
+    assert!(send::claim(&app, &cap, later).await?.is_some(), "mot de passe accepté");
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T6) : mot de passe refusé, les réponses de cette boîte qui attendent depuis 24 h sont réservées
+/// pour finir en échec ; ni plus tôt, ni celles d'une autre boîte, ni deux fois.
+#[tokio::test]
+async fn ac_p1_t9c_overdue_replies_claimed_once_for_their_mailbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, message) = queued_reply(&pool).await?;
+    let (app, cap) = (app_pool(&pool).await?, testkit::send_worker_capability());
+    let day = i64::try_from(limits::OUTBOX_HOLD_MAX.as_micros())?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+        .bind(T0)
+        .execute(&pool)
+        .await?;
+    let ours = "support@example.org";
+    assert!(send::claim_overdue(&app, &cap, ours, at_us(T0 + day - SECOND)?).await?.is_empty(), "avant 24 h");
+    assert!(send::claim_overdue(&app, &cap, "autre@example.org", at_us(T0 + day)?).await?.is_empty(), "autre boîte");
+    let claimed = send::claim_overdue(&app, &cap, ours, at_us(T0 + day)?).await?;
+    assert_eq!(claimed.iter().map(|c| c.message_id.clone()).collect::<Vec<_>>(), [message.to_string()]);
+    assert!(send::claim_overdue(&app, &cap, ours, at_us(T0 + day)?).await?.is_empty(), "déjà réservée");
     Ok(())
 }
 

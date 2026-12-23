@@ -9,7 +9,7 @@ use domain::{AgentId, EmailAddress, Role, Timestamp, limits};
 use sqlx::pool::PoolConnection;
 use sqlx::{Connection, PgConnection, PgPool, Postgres};
 use store::recovery::{self, RecoveryCodeHash, RecoveryLogin};
-use store::sessions::{self, SessionHash, SessionKind};
+use store::sessions::{self, Activity, SessionHash, SessionKind};
 
 type R<T> = Result<T, Box<dyn Error>>;
 
@@ -23,6 +23,11 @@ fn at(micros: i64) -> R<Timestamp> {
 
 fn after(start: Timestamp, elapsed: Duration) -> R<Timestamp> {
     Ok(start.checked_add(elapsed)?)
+}
+
+/// Code SQLSTATE du refus de la base : un refus pour une autre cause (faute dans la requête) se voit.
+fn code<T>(result: &Result<T, sqlx::Error>) -> Option<String> {
+    result.as_ref().err()?.as_database_error()?.code().map(|c| c.into_owned())
 }
 
 async fn agent(pool: &PgPool, email: &str) -> R<AgentId> {
@@ -51,7 +56,7 @@ async fn open(conn: &mut PgConnection, n: u8, agent: AgentId, now: Timestamp) ->
 }
 
 async fn usable(conn: &mut PgConnection, hash: &SessionHash, now: Timestamp) -> R<bool> {
-    Ok(authn::authenticate(conn, hash, now).await?.is_some())
+    Ok(authn::authenticate_for(conn, hash, now, Activity::Agent).await?.is_some())
 }
 
 #[tokio::test]
@@ -61,7 +66,8 @@ async fn ac_p0_t8b_session_expires_after_idle() -> R<()> {
     let mut conn = app_rw(&pool).await?;
     let start = at(NOW)?;
     let hash = open(&mut conn, 1, id, start).await?;
-    let principal = authn::authenticate(&mut conn, &hash, start).await?.ok_or("session refusée")?;
+    let principal =
+        authn::authenticate_for(&mut conn, &hash, start, Activity::Agent).await?.ok_or("session refusée")?;
     assert_eq!((principal.agent(), principal.role()), (id, Role::Agent), "agent et rôle lus en base");
 
     // Une activité juste avant 12 h d'inactivité prolonge la session d'autant.
@@ -91,7 +97,7 @@ async fn ac_p0_t8b_session_expires_after_7_days() -> R<()> {
     // L'application ne peut ni repousser l'échéance, ni créer une session de plus de 7 jours.
     let extend =
         sqlx::query("UPDATE sessions SET expires_at = expires_at + interval '1 day'").execute(&mut *conn).await;
-    assert!(extend.is_err(), "UPDATE de expires_at refusé à app_rw");
+    assert_eq!(code(&extend).as_deref(), Some("42501"), "UPDATE de expires_at refusé à app_rw");
     let too_long = sqlx::query(
         "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at)
          VALUES ($1, $2::uuid, now(), now(), now() + interval '7 days 1 second')",
@@ -100,7 +106,7 @@ async fn ac_p0_t8b_session_expires_after_7_days() -> R<()> {
     .bind(id.as_uuid().to_string())
     .execute(&mut *conn)
     .await;
-    assert!(too_long.is_err(), "contrainte des 7 jours");
+    assert_eq!(code(&too_long).as_deref(), Some("23514"), "contrainte des 7 jours");
     Ok(())
 }
 
@@ -175,7 +181,7 @@ async fn ac_p0_t8b_disabled_agent_session_not_touched() -> R<()> {
 }
 
 /// Demande de l'architecte (T8b3) : la session ouverte par un code de récupération ne sert qu'à ajouter une passkey.
-/// `authenticate` la refuse, donc toute route qui exige un agent authentifié ; seule `can_add_passkey` l'accepte.
+/// `authenticate_for` la refuse, donc toute route qui exige un agent authentifié ; seule `can_add_passkey` l'accepte.
 #[tokio::test]
 async fn ac_p0_t8b_recovery_session_restricted() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -262,7 +268,7 @@ async fn ac_p5_t14_session_carries_active_grants() -> R<()> {
     let mut conn = app_rw(&pool).await?;
     let now = at(NOW)?;
     let hash = open(&mut conn, 1, id, now).await?;
-    let plain = authn::authenticate(&mut conn, &hash, now).await?.ok_or("session")?;
+    let plain = authn::authenticate_for(&mut conn, &hash, now, Activity::Agent).await?.ok_or("session")?;
     assert!(!plain.allows(Right::EditBot) && !plain.allows(Right::ResumeBot));
     // « Modifier le bot » sans fin, « relancer » pour un jour.
     sqlx::query(
@@ -275,11 +281,11 @@ async fn ac_p5_t14_session_carries_active_grants() -> R<()> {
     .bind(NOW)
     .execute(&pool)
     .await?;
-    let granted = authn::authenticate(&mut conn, &hash, now).await?.ok_or("session")?;
+    let granted = authn::authenticate_for(&mut conn, &hash, now, Activity::Agent).await?.ok_or("session")?;
     assert!(granted.allows(Right::EditBot) && granted.allows(Right::ResumeBot));
     let later = after(now, Duration::from_hours(24))?;
     let fresh = open(&mut conn, 2, id, later).await?;
-    let ended = authn::authenticate(&mut conn, &fresh, later).await?.ok_or("session")?;
+    let ended = authn::authenticate_for(&mut conn, &fresh, later, Activity::Agent).await?.ok_or("session")?;
     assert!(ended.allows(Right::EditBot) && !ended.allows(Right::ResumeBot), "fin du droit de relance");
     // D11 sans D10 : la base l'admet, le domaine le refuse ; la session ne donne rien.
     sqlx::query("DELETE FROM agent_grants WHERE grant_name = 'bot_edit'").execute(&pool).await?;
@@ -288,7 +294,7 @@ async fn ac_p5_t14_session_carries_active_grants() -> R<()> {
         .bind(admin.to_string())
         .execute(&pool)
         .await?;
-    assert!(authn::authenticate(&mut conn, &hash, now).await?.is_none(), "droits incohérents");
+    assert!(authn::authenticate_for(&mut conn, &hash, now, Activity::Agent).await?.is_none(), "droits incohérents");
     // Un droit en plus sur un autre rôle qu'agent : refusé aussi.
     sqlx::query("DELETE FROM agent_grants").execute(&pool).await?;
     sqlx::query("INSERT INTO agent_grants VALUES ($1::uuid, 'tag_catalog', $2::uuid, now(), NULL)")
@@ -296,8 +302,14 @@ async fn ac_p5_t14_session_carries_active_grants() -> R<()> {
         .bind(admin.to_string())
         .execute(&pool)
         .await?;
-    assert!(authn::authenticate(&mut conn, &hash, now).await?.is_some(), "agent avec un droit en plus");
+    assert!(
+        authn::authenticate_for(&mut conn, &hash, now, Activity::Agent).await?.is_some(),
+        "agent avec un droit en plus"
+    );
     sqlx::query("UPDATE agents SET role = 'viewer' WHERE id = $1::uuid").bind(id.to_string()).execute(&pool).await?;
-    assert!(authn::authenticate(&mut conn, &hash, now).await?.is_none(), "droit en plus sur un observateur");
+    assert!(
+        authn::authenticate_for(&mut conn, &hash, now, Activity::Agent).await?.is_none(),
+        "droit en plus sur un observateur"
+    );
     Ok(())
 }

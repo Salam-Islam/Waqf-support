@@ -134,6 +134,59 @@ fn ac_p1_t12_invisible_and_control_chars_rejected() {
     assert!(common("السلام عليكم، كيف حالك؟").is_ok());
 }
 
+/// Audit du 22 déc. 2026 (T10) : ❤️ ou ⚠️ tapés au clavier portent un sélecteur de présentation (U+FE0F), admis juste après
+/// un symbole. Partout ailleurs il est invisible, donc refusé, comme les autres sélecteurs et le liant U+200D.
+#[test]
+fn ac_p1_t12_emoji_with_presentation_selector_accepted() {
+    for text in [
+        "Merci \u{2764}\u{FE0F}",
+        "\u{26A0}\u{FE0F} Attention",
+        "\u{27A1}\u{FE0F}",
+        "\u{2B05}\u{FE0F}",
+        "\u{1F6E0}\u{FE0F}",
+    ] {
+        assert!(common(text).is_ok(), "{text:?}");
+        assert!(ResponseTitle::parse(text).is_ok(), "{text:?}");
+    }
+    for text in [
+        "\u{FE0F}Bonjour",
+        "Bon\u{FE0F}jour",
+        "1\u{FE0F}",
+        "exemple\u{FE0F}.com",
+        "\u{2764}\u{FE0F}\u{FE0F}",
+        "\u{2764}\u{FE0E}",
+        "\u{1F468}\u{200D}\u{1F469}",
+        "\u{2764}\n\u{FE0F}",
+    ] {
+        assert_eq!(common(text).unwrap_err(), ResponseError::ForbiddenChar, "{text:?}");
+        assert_eq!(ResponseTitle::parse(text).unwrap_err(), ResponseError::Title, "{text:?}");
+    }
+    // Un émoji ne sert pas de cachette à un numéro ni à une adresse.
+    assert_eq!(common("06\u{27A1}\u{FE0F}12\u{27A1}\u{FE0F}34\u{27A1}\u{FE0F}56").unwrap_err(), ResponseError::Number);
+    assert_eq!(common("\u{27A1}\u{FE0F}exemple.com").unwrap_err(), ResponseError::WebAddress);
+}
+
+/// Audit du 22 déc. 2026 (T7) : le gras ou un libellé collé à la suite ne cache pas une adresse web à la saisie. Un texte
+/// déjà enregistré se relit toujours : la règle ne vaut que pour ce qu'une personne écrit.
+#[test]
+fn ac_p1_t12_bold_does_not_hide_a_web_address() {
+    let input = |text: &str| ResponseText::parse_input(text, TextKind::Common, &allowed());
+    for text in ["Voir **exemple**.com", "Voir exemple.**com**", "[exemple](https://example.org/aide).com"] {
+        assert_eq!(input(text).unwrap_err(), ResponseError::WebAddress, "{text}");
+    }
+    let hidden = "Voir **{{contact.prenom}}exemple**.com";
+    assert_eq!(ResponseText::parse_input(hidden, TextKind::Email, &allowed()).unwrap_err(), ResponseError::WebAddress);
+    for text in [
+        "**Attention** : redémarrez.",
+        "Étape **1**. Ouvrez l'écran.",
+        "**Fin**. Merci",
+        "Lisez **ceci**, puis [l'aide](https://example.org/aide).",
+    ] {
+        assert!(input(text).is_ok(), "{text}");
+    }
+    assert!(ResponseText::from_stored("Voir **exemple**.com", &[], TextKind::Common).is_ok());
+}
+
 #[test]
 fn ac_p1_t12_combining_marks_bounded() {
     assert!(common("بَُِّ").is_ok());
@@ -314,4 +367,16 @@ proptest! {
 fn ac_p6_t1_fold_colon_and_slash_lookalikes() {
     use domain::response::fold;
     assert_eq!(['\u{2236}', '\u{2044}', '\u{2215}'].map(fold), [':', '/', '/']);
+}
+
+/// Audit du 22 déc. 2026 (A3) : une extension internationale (`xn--…`) est une adresse web, sans `https://` devant.
+#[test]
+fn ac_p6_t1_international_domain_is_a_web_address() {
+    use domain::response::web_like;
+    for address in ["exemple.xn--p1ai", "exemple.xn--p1ai/reset?token=abc", "EXEMPLE.XN--80AO21A"] {
+        assert!(web_like(address), "{address}");
+    }
+    for word in ["xn--p1ai", "exemple.xn--", "6.12"] {
+        assert!(!web_like(word), "{word}");
+    }
 }

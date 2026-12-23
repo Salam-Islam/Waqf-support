@@ -6,11 +6,11 @@ Ce document dit **à quoi l'interface doit ressembler et pourquoi**. Il sert de 
 
 ## 0. Deux états : ce qui existe, ce qui est prévu
 
-- **Existe** (dans le code) : la navigation et la liste (P1-T22c, section 2), la demande en un seul flux (P1-T22b, section 2) ; pour le reste, l'habillage « Manuscrit »,
+- **Existe** (dans le code) : la navigation et la liste (P1-T22c, section 2), la demande en un seul flux (P1-T22b, section 2), les réponses types (P1-T22d, section 2) ; pour le reste, l'habillage « Manuscrit »,
   décrit des sections 1 à 9 ci-dessous.
 - **En cours** (validé par le propriétaire le 22 déc. 2026, sur maquette) : la direction `docs/design/DIRECTION.md`, un seul flux au lieu
   des deux moitiés. La tâche P1-T22 du PLAN la met en place lot par lot ; chaque lot met à jour les sections qu'il remplace. **Fait** : les
-  couleurs, arrondis et boutons communs (T22a), l'écran d'une demande (T22b), la navigation et la liste (T22c). Un écran pas encore refait garde sa disposition, décrite en section 2.
+  couleurs, arrondis et boutons communs (T22a), l'écran d'une demande (T22b), la navigation et la liste (T22c), les autres pages (T22e), les réponses types (T22d). Un écran pas encore refait garde sa disposition, décrite en section 2.
 - `docs/design/CIBLE.md` (19 déc. 2026) est remplacée ; les renvois « CIBLE » ci-dessous datent les règles des écrans pas encore refaits.
 - Ce qui ne change pas : la section 7 (règles de construction liées à la sécurité), la section 8, WCAG 2.2 AA, l'arabe de droite à gauche,
   et l'interdit de tout ornement autre que géométrique.
@@ -35,7 +35,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
 | Panneau (`#fiche`) | Contact et ses demandes, puis classement (numéro, priorité, langue, étiquettes) | 304 px (`--panneau`), repliable |
 
 - La navigation est sur fond de nuit (`--nuit`), la liste sur ivoire (`--lettre`), la demande sur `--papier` ; un trait fin sépare le panneau.
-- En-tête (P1-T22b) : l'objet en titre, sur toute la largeur. Dessous, le contact, « adresse inconnue » sur fond rouge clair s'il y a
+- En-tête (P1-T22b) : l'objet en titre, sur toute la largeur. Dessous, le contact, « adresse non confirmée » sur fond rouge clair s'il y a
   lieu, l'état (« Ouverte · urgente · à moi »), puis tous les gestes, nommés : « Me l'assigner » (demande libre seulement),
   « Passer à », « Mettre en pause », « … » (Autres actions), « Résoudre » à trait. Aucun geste n'est caché dans le panneau.
 - Menus (`details[data-menu]`) : « Passer à », « Mettre en pause » et « … » s'ouvrent sous leur bouton ; un choix par ligne, qui
@@ -85,6 +85,11 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Navigation (P1-T22c) : une icône et un mot par entrée, jamais une icône seule. Un nombre seulement pour ce qui attend
   quelqu'un : À moi (à traiter), Libres, Mentions non lues ; « Toutes » n'en a pas. En bas, « Réglages » (menu, selon les
   droits), les commandes (Ctrl K), l'aide du clavier et le profil.
+- Autres pages (P1-T22e, `page.html`) : la même navigation, au même endroit, puis une colonne qui défile. En tête, le titre
+  (20 px), une phrase, et l'action principale de l'autre côté ; un seul bouton plein. Une page de second rang (une personne, une
+  invitation, une passkey) porte au-dessus de son titre un lien vers la page qui la contient. L'entrée marquée est celle de la page
+  ou de celle qui la contient ; dans « Réglages », la page ouverte aussi. Une date s'écrit en toutes lettres (« 23 décembre 2026 »). Au
+  téléphone, la navigation est en haut et un tableau trop large défile seul.
 - Une vue a une seule place (P1-T22c) : trois onglets « À traiter », « En attente », « En pause » pour « À moi » et pour
   « Toutes » ; « En retard » en tête de liste, sur fond rouge clair, seulement s'il y en a ; le reste (bientôt en retard,
   résolues, spam) en tête du menu « Trier et filtrer », avec les filtres. L'onglet ou la vue ouverte porte
@@ -97,6 +102,20 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Une ligne : initiales (décor), nom, âge, objet, début du dernier message, puis en mots ce qui sort de l'ordinaire :
   « Priorité urgente » ou « haute », en retard, expéditeur non vérifié, « Mon brouillon ». Le statut n'y est pas répété : la
   vue le dit déjà (sauf dans Mentions, qui mélange les statuts).
+- Réponses types (P1-T22d) : la même navigation et la même liste repliable, puis la réponse ouverte à côté.
+  - La liste se replie à côté d'une réponse ouverte ou d'une création ; seule, elle reste.
+  - Liste : « Toutes » et « À revoir », avec leur nombre ; « Nouvelle » pour en créer une. Une ligne dit l'état en mots (« Arabe à revoir »,
+    « 3 langues à jour »), puis officielle, archivée, publique ; « réservée aux agents », le cas courant, ne s'écrit que sur la page.
+  - En-tête : le titre, une phrase (responsable, vérifiée le ; la langue d'origine est le premier onglet) et « … » pour marquer vérifiée, archiver ou restaurer.
+  - Une langue à la fois : un onglet par langue avec son état en mots, « Ajouter une langue » au bout. Une langue à revoir s'ouvre d'abord.
+    L'original à gauche, la traduction à droite, un passage par ligne ; seul ce qui demande un geste est sur fond safran.
+  - Plié par défaut : « Modifier tout le texte », « Faire de cette langue l'original », « Responsable, visibilité et actions à l'envoi ».
+    « Enregistrer » est le seul bouton plein. Un refus rouvre la bonne langue et la bonne partie, avec le texte tapé ; s'il
+    n'a plus de champ (réponse archivée entre-temps), il reste à l'écran à recopier.
+  - Un texte commencé revient quand on change de langue ou de réponse, ou qu'on enregistre le passage d'à côté : il est
+    gardé dans l'onglet jusqu'à son enregistrement ou la déconnexion.
+  - Créer : `/responses/new`, dans la même page ; le réglage de la langue d'origine de l'équipe n'est que là, plié.
+  - Sous 48 rem : la liste ou la réponse, jamais les deux, avec un lien de retour ; l'original passe au-dessus de sa traduction.
 - Aucune demande choisie : une étoile à huit branches et une phrase. L'autre place du motif est le pied de la navigation,
   jamais sous un texte de la liste.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.
@@ -140,8 +159,8 @@ dans `waqf.css` (test `ac_p1_t21_tokens_match_design_reference`, en clair et en 
 **turquoise** réservé à l'IA et à la voix. Le thème sombre suit le système de l'agent (`prefers-color-scheme`). Boutons de 34 px à angles de 6 px,
 44 px au téléphone pour l'envoi ; plus de pan coupé ni de pilule ; barres de défilement fines.
 
-Le temps de la refonte, les anciens noms de `waqf.css` (`--bg`, `--accent`, `--gold`…) restent, mais chacun lit un jeton et
-n'a pas de valeur à lui ; les deux teintes de sélection sont le lapis dilué dans le papier (`color-mix`). Chaque lot de P1-T21
+Le temps de la refonte, les anciens noms de `waqf.css` (`--bg`, `--accent`, `--warn-bg`…) restent, mais chacun lit un jeton et
+n'a pas de valeur à lui. Chaque lot de P1-T21
 remplace ces noms dans les écrans qu'il refait. Le tableau ci-dessous reste la règle des écrans pas encore refaits.
 
 | Rôle | Règle |
@@ -264,7 +283,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   4 heures, 1 jour, 3 jours, 1 semaine ; `z` met en pause un jour. L'heure de reprise s'écrit dans l'état, en tête.
   Les demandes en pause ont leur vue « En pause » (lune).
 - Chaque fait une fois (P1-T20, revu par P1-T22b) : le statut est dans l'en-tête, le numéro et les étiquettes dans le panneau ; le destinataire
-  est une ligne fine « À adresse » au-dessus du champ ; « adresse inconnue » est un badge à côté du nom du contact,
+  est une ligne fine « À adresse » au-dessus du champ ; « adresse non confirmée » est un badge à côté du nom du contact,
   relié au champ de réponse (`aria-describedby`) pour les lecteurs d'écran ; le texte d'attente du champ dit seulement « Votre réponse… » ; le canal d'un message
   reçu est une icône (nom au survol et pour les lecteurs d'écran).
 - Écran compact (P1-T20g, revu par P1-T21c) : l'en-tête du contact tient sur deux lignes, le nom, le numéro et

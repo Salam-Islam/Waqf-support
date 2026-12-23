@@ -1,10 +1,13 @@
-{% extends "base.html" %}
+{% extends "page.html" %}
 {% block title %}{{ tr.msg("team-invite-title") }} · {% endblock %}
-{% block content %}
-<main id="main">
+{% block main %}
+<header class="page-tete">
+<div>
 <p class="back"><a href="/admin/team">{{ tr.msg("team-title") }}</a></p>
 <h1>{{ tr.msg("team-invite-title") }}</h1>
-<p class="hint">{{ tr.msg("team-invite-help") }}</p>
+<p>{{ tr.msg("team-invite-help") }}</p>
+</div>
+</header>
 {% include "reauth_form.html" %}
 <form id="team-invite" data-after-reauth hidden data-error='{{ tr.msg("team-invite-error") }}' data-conflict='{{ tr.msg("team-invite-taken") }}'>
 <label for="invite-email">{{ tr.msg("team-invite-email") }}</label>
@@ -15,30 +18,31 @@
 <option value="{{ r.value }}"{% if r.value == "agent" %} selected{% endif %}>{{ tr.msg(r.key) }}</option>
 {%- endfor %}
 </select>
-<p><button type="submit" class="button-neutral">{{ tr.msg("team-invite-send") }}</button></p>
+<p><button type="submit">{{ tr.msg("team-invite-send") }}</button></p>
 </form>
 <div id="invite-done" hidden>
 <label for="invite-link">{{ tr.msg("team-invite-link") }}</label>
 <input id="invite-link" readonly dir="ltr">
 <p><a href="/admin/team/invite">{{ tr.msg("team-invite-another") }}</a></p>
 </div>
-<h2>{{ tr.msg("team-invite-open") }}</h2>
+<h2 id="invite-open">{{ tr.msg("team-invite-open") }}</h2>
 {%- if open.is_empty() %}
 <p>{{ tr.msg("team-invite-none") }}</p>
 {%- else %}
+<div class="tableau" role="region" aria-labelledby="invite-open" tabindex="0">
 <table class="tags" id="team-invitations" data-error='{{ tr.msg("team-invite-revoke-error") }}'>
 <thead><tr><th scope="col">{{ tr.msg("team-invite-email") }}</th><th scope="col">{{ tr.msg("team-invite-role") }}</th><th scope="col">{{ tr.msg("team-invite-until") }}</th><th scope="col"><span class="visually-hidden">{{ tr.msg("team-invite-revoke") }}</span></th></tr></thead>
 <tbody>
 {%- for i in open %}
-<tr><td dir="ltr">{{ i.email }}</td><td>{{ tr.msg(i.role) }}</td><td><time dir="ltr" datetime="{{ i.until }}">{{ i.until }}</time></td>
+<tr><td dir="ltr">{{ i.email }}</td><td>{{ tr.msg(i.role) }}</td><td><time datetime="{{ i.until }}">{{ tr.day(i.until) }}</time></td>
 <td><button type="button" class="button-neutral" data-after-reauth hidden data-email="{{ i.email }}">{{ tr.msg("team-invite-revoke") }}</button></td></tr>
 {%- endfor %}
 </tbody>
 </table>
+</div>
 {%- if cut %}
 <p class="hint">{{ tr.msg("team-truncated") }} {{ open.len() }}</p>
 {%- endif %}
 {%- endif %}
 <p id="enrol-status" aria-live="polite"></p>
-</main>
 {% endblock %}
