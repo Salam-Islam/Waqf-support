@@ -669,6 +669,7 @@ async fn ac_p2_t8b_erasure_restored_raw_purged() -> TestResult {
     assert_eq!(listed, ["true"], "déjà dans la liste");
     assert_eq!(erasure::due_blobs(&pool).await?, [sha(0x02)]);
     assert_eq!(erasure::revived(&pool, &[sha(0x02)]).await?, 0, "aucun message n'en vient");
+    assert_eq!(erasure::revived(&pool, &[sha(0x01), sha(0x02), sha(0x04)]).await?, 2, "Nadia et Karim, en service");
     Ok(())
 }
 
