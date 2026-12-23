@@ -400,10 +400,14 @@ pub const CONVERSATION_PAGE_MAX_MESSAGES: u16 = 200;
 pub const QUOTE_HEADER_MAX_CHARS: usize = 300;
 /// Bloc d'en-têtes d'Outlook : lignes lues après `De :` pour trouver `Envoyé :`.
 pub const QUOTE_OUTLOOK_LOOKAHEAD_LINES: usize = 4;
+/// Bloc d'en-têtes d'Outlook : lignes au plus, pour trouver la première ligne du message cité.
+pub const QUOTE_OUTLOOK_BLOCK_MAX_LINES: usize = 10;
 /// Signature après `-- ` : lignes au plus ; au-delà, la ligne `-- ` est un séparateur et rien n'est coupé.
 pub const SIGNATURE_MAX_LINES: usize = 10;
 /// Signature mobile (« Envoyé de mon iPhone ») : longueur au plus de la ligne.
 pub const MOBILE_SIGNATURE_MAX_CHARS: usize = 80;
+/// Modèle d'appareil avec un chiffre (« S23 ») dans une signature mobile : longueur au plus, pour ne jamais prendre un numéro de téléphone.
+pub const DEVICE_MODEL_MAX_CHARS: usize = 5;
 /// HTML d'un email (P1-T6b) : taille au plus avant nettoyage ; au-delà, seul le texte s'affiche.
 pub const EMAIL_HTML_MAX_KIB: usize = 512;
 /// HTML d'un email : nombre de `<` au plus (compte bon marché avant l'analyse, qui borne aussi la profondeur).
@@ -704,12 +708,16 @@ pub const BOT_BUTTONS_MAX: usize = 9;
 pub const BOT_SUB_EXITS_MAX: usize = 9;
 pub const BOT_TRIGGER_PATHS_MAX: usize = 10;
 pub const BOT_TRIGGER_PATH_MAX_CHARS: usize = 200;
+/// Adresse de la page visitée, en octets au plus (un titre arabe encodé prend 6 octets par lettre) ; au-delà, inconnue.
+pub const BOT_VISIT_PAGE_MAX_BYTES: usize = 8 * KIB;
 pub const BOT_PROMPT_CODE_MAX_CHARS: usize = 32;
 /// Conseils du graphe (« prêt » ne bloque pas) : marche longue, parcours chargé.
 pub const BOT_DEPTH_ADVICE: usize = 6;
 pub const BOT_FLOW_BLOCKS_ADVICE: usize = 80;
 /// Lignes de la table d'écrans du graphe, tous parcours compris (un sous-parcours compte une fois par appel).
 pub const BOT_TABLE_ROWS_MAX: usize = 20_000;
+/// Table d'écrans d'une langue, en octets au plus (BOT §4) : ce que le visiteur reçoit en une fois.
+pub const BOT_TABLE_MAX_BYTES: usize = 256 * KIB;
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.

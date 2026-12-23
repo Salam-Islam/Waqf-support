@@ -1459,7 +1459,11 @@ async fn ac_p1_t7_worker_refuses_altered_file() -> TestResult {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("outbox-files/altered/sha256");
     let path = dir.join(&hex[..2]).join(&hex[2..4]).join(&hex);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    std::fs::write(&path, PDF)?;
+    // Un octet change, la signature du fichier reste celle d'un PNG et sa taille est la même : seule l'empreinte peut
+    // le refuser (audit du 22 déc. 2026, T9). Le type est vérifié par `ac_p1_t7_worker_refuses_file_of_other_type`.
+    let mut altered = PNG.to_vec();
+    *altered.last_mut().ok_or("fichier vide")? ^= 1;
+    std::fs::write(&path, &altered)?;
     let app = app_pool(&pool).await?;
     let fake = Fake::new(vec![]);
     assert_eq!(run_with(&app, &fake, &blobs).await?, Outcome::Failed);

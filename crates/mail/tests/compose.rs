@@ -570,3 +570,34 @@ fn ac_p1_t7_reply_file_has_ascii_fallback_name() -> R<()> {
     assert_eq!(names, [Some(accented.as_str()), Some(ascii.as_str())], "filename* reste le nom lu");
     Ok(())
 }
+
+/// Relecture du 23 déc. 2026 : notre propre email, cité sans marque par Outlook sous la réponse de la personne, se retire
+/// en entier, alors que notre pied de page suit le message cité (EMAIL §5).
+#[test]
+fn ac_p1_t6_our_own_email_quoted_by_outlook_is_trimmed() -> R<()> {
+    for locale in ["fr", "ar", "en"] {
+        let f = fixture(locale, "Bonjour Nadia,\nvotre écran est corrigé.")?;
+        let html = preview_html(&EmailPreview {
+            locale: &f.locale,
+            agent_name: "Aïcha",
+            number: "WS-1234",
+            body: &f.body,
+            quoted: Some("L'écran est noir."),
+        });
+        let mail::html::Sanitized::Clean { html, .. } = mail::html::sanitize(&html) else {
+            return Err("HTML refusé".into());
+        };
+        let ours = mail::html_text::text(&html);
+        let below = ours.split_once("> L'écran est noir.").ok_or("sans citation")?.1;
+        assert!(below.contains("WS-1234"), "le pied suit la citation : {ours}");
+        let header =
+            "De : Aïcha <support@example.org>\nEnvoyé : lundi 4 décembre 2026 10:12\nÀ : Nadia\nObjet : Re: Écran";
+        let body = format!("Merci, c'est réglé.\n\n{header}\n\n{ours}");
+        assert_eq!(
+            domain::quote::new_text(&body),
+            domain::quote::NewText::Trimmed("Merci, c'est réglé.".to_owned()),
+            "{body}"
+        );
+    }
+    Ok(())
+}

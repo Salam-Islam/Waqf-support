@@ -106,7 +106,7 @@ async fn ac_p0_t8a_invitation_concurrent_accepts_single_winner() -> R<()> {
     invitations::accept(&mut tx, &hash, now).await?;
     let other_hash = hash.clone();
     let other = tokio::spawn(async move { accept(&mut b, &other_hash, now).await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 1).await?;
     assert!(!other.is_finished(), "la seconde acceptation attend la fin de la première");
     tx.commit().await?;
     let second = other.await?;
@@ -194,7 +194,8 @@ async fn ac_p0_t8c_bootstrap_only_when_empty() -> R<()> {
     )
     .execute(&pool)
     .await;
-    assert!(not_admin.is_err(), "invitation sans créateur et sans rôle admin acceptée par le schéma");
+    let code = not_admin.err().and_then(|e| e.as_database_error()?.code().map(|c| c.into_owned()));
+    assert_eq!(code.as_deref(), Some("23514"), "invitation sans créateur et sans rôle admin acceptée par le schéma");
     Ok(())
 }
 
@@ -214,7 +215,7 @@ async fn ac_p0_t8c_bootstrap_audited() -> R<()> {
     admin(&pool).await?;
     let refused =
         invitations::create_bootstrap(&mut conn, &TokenHash::of_token(&[12; 32]), &invitee()?, at(NOW)?).await;
-    assert!(refused.is_err());
+    assert!(matches!(refused, Err(InvitationError::AgentsExist)), "{refused:?}");
     let lines: i64 = sqlx::query_scalar("SELECT count(*) FROM audit.audit_log").fetch_one(&pool).await?;
     assert_eq!(lines, 1, "un refus n'écrit pas dans l'audit");
     let broken: Option<i64> = sqlx::query_scalar("SELECT audit.verify_chain()").fetch_one(&pool).await?;
@@ -259,7 +260,7 @@ async fn ac_p0_t8c_bootstrap_accepts_serialised() -> R<()> {
         tx.rollback().await?;
         Ok::<_, sqlx::Error>(result)
     });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 1).await?;
     assert!(!other.is_finished(), "la seconde acceptation attend la fin de la première");
     sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('invitee@example.org', 'Admin', 'admin')")
         .execute(&mut *tx)
@@ -291,7 +292,7 @@ async fn ac_p0_t8c_bootstrap_single_admin_under_repeatable_read() -> R<()> {
         tx.rollback().await?;
         Ok::<_, sqlx::Error>(result)
     });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 1).await?;
     sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('invitee@example.org', 'Admin', 'admin')")
         .execute(&mut *tx)
         .await?;
@@ -343,7 +344,11 @@ async fn ac_p0_t8a_acceptance_creates_agent_and_audits() -> R<()> {
     let mut tx = conn.begin().await?;
     let inv = invitations::accept(&mut tx, &hash, at(NOW + 1)?).await?;
     let failed = agents::create_with_passkey(&mut tx, inv, id, &name, &[1], "{}", at(NOW + 1)?).await;
-    assert!(failed.is_err());
+    assert!(
+        matches!(&failed, Err(InvitationError::Database { code: Some(code) }) if code == "23505"),
+        "{:?}",
+        failed.err()
+    );
     tx.rollback().await?;
 
     let mut tx = conn.begin().await?;
