@@ -28,7 +28,8 @@ export default defineConfig({
     cwd: "..",
     // `/readyz` : base joignable et rôle `app_rw` vérifié (P0-T9b), donc prête pour l'enrôlement.
     url: "http://localhost:8080/readyz",
-    env: { WAQF_CSRF_KEY: TEST_CSRF_KEY, WAQF_IP_HASH_KEY: TEST_IP_HASH_KEY },
+    // Mot de passe quelconque : la base de dev accepte le rôle `app_ro` sans le vérifier (« trust »).
+    env: { WAQF_CSRF_KEY: TEST_CSRF_KEY, WAQF_IP_HASH_KEY: TEST_IP_HASH_KEY, WAQF_DB_RO_PASSWORD: "e2e" },
     reuseExistingServer: false,
     timeout: 300_000,
   },

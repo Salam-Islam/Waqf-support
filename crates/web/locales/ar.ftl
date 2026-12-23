@@ -516,6 +516,7 @@ view-mine-pending = لي، في الانتظار
 view-mine-snoozed = لي، مؤجلة
 rail-responses = ردود نموذجية
 rail-team = الفريق
+rail-reports = الأرقام
 rail-settings = الإعدادات
 other-views = قوائم أخرى
 filter-more = فرز هذه القائمة وتصفيتها
@@ -710,6 +711,39 @@ kb-error-busy = لم يُحفظ: شخص آخر يحفظ الآن. أعد الم�
 kb-error-full = لم يُحفظ: بلغ عدد المقالات أو المجموعات حده الأقصى.
 kb-error-denied = لم يُحفظ: لم يعد لديك حق نشر مركز المساعدة.
 kb-unreadable = مقالات تعذرت قراءتها وغير ظاهرة في هذه القائمة: { $v }. أبلغ الشخص الذي يدير الأداة.
+reports-title = أرقام الفريق
+reports-intro = أسابيع كاملة، يُسمّى كل أسبوع بتاريخ يوم الاثنين الذي يبدأ به (UTC). لا يظهر أي عدد أقل من 5، لأنه قد يدل على شخص بعينه.
+reports-period = الفترة
+reports-weeks = { $v ->
+    [few] { $v } أسابيع
+   *[other] { $v } أسبوعًا
+}
+reports-by-week = حسب الأسبوع
+reports-by-agent = حسب الموظف
+reports-mine = أرقامي
+reports-indicator = المؤشر
+reports-export = تصدير بصيغة CSV
+reports-in-minutes = بالدقائق
+reports-days = { $v ->
+    [one] يوم
+    [two] يومان
+    [few] { $v } أيام
+    [many] { $v } يومًا
+   *[other] { $v } يوم
+}
+reports-hours = { $v ->
+    [one] ساعة
+    [two] ساعتان
+    [few] { $v } ساعات
+   *[other] { $v } ساعة
+}
+reports-min = { $v ->
+    [one] دقيقة
+    [two] دقيقتان
+    [few] { $v } دقائق
+   *[other] { $v } دقيقة
+}
+reports-and = {" "}و
 reports-week = الأسبوع ابتداءً من الاثنين (UTC)
 reports-received = الطلبات الواردة
 reports-trend = الفرق عن متوسط الأسابيع الـ13 السابقة
@@ -719,12 +753,12 @@ reports-open-old = مفتوحة منذ أكثر من 7 أيام
 reports-pending = في انتظار جهة الاتصال
 reports-snoozed = مؤجلة
 reports-replied = الردود الأولى المرسلة
-reports-first-median = الرد الأول: المدة الوسيطة (بالدقائق)
-reports-first-p90 = الرد الأول: 9 من 10 خلال (بالدقائق)
+reports-first-median = الرد الأول: المدة الوسيطة
+reports-first-p90 = الرد الأول: 9 من 10 خلال
 reports-first-target = الردود الأولى ضمن الهدف
 reports-resolved = حلّها الفريق
-reports-resolution-median = الحل: المدة الوسيطة (بالدقائق)
-reports-resolution-p90 = الحل: 9 من 10 خلال (بالدقائق)
+reports-resolution-median = الحل: المدة الوسيطة
+reports-resolution-p90 = الحل: 9 من 10 خلال
 reports-resolution-target = الحلول ضمن الهدف
 reports-resolved-system = حُلّت دون رد من جهة الاتصال
 reports-reopened = عادت خلال 7 أيام
