@@ -290,7 +290,7 @@ hachage, lit le dernier `hash`, calcule le suivant et insère la ligne. L'audit 
 le droit d'écrire directement dans la table.
 
 **Présence (Existe, P1-T11c) :** table `presence` (TTL de 30 s), mise à jour par un battement htmx toutes les 10 s (`viewing`, ou `composing`
-quand le champ de réponse n'est pas vide) ; chaque battement efface au plus 100 lignes expirées, sans tâche de fond. Un collègue qui écrit
+quand le champ de réponse n'est pas vide ; rien depuis un onglet caché) ; chaque battement efface au plus 100 lignes expirées, sans tâche de fond. Un collègue qui écrit
 (`composing`) fait confirmer l'envoi d'une réponse à la même demande. Purement informative ;
 la sécurité contre les doubles réponses vient du **verrou optimiste** (`version`).
 
@@ -357,7 +357,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | POST | `/c/{number}/draft` | agent | Brouillon de la réponse (version vue, texte ; vide : effacé), `204` | **Existe** (P1-T12f2) |
 | POST | `/c/{number}/reply/{id}/cancel` | agent | Annuler pendant le délai réglé | **Existe** sous `/c/{number}/cancel` (et `/resend`, non décrit ici) ; les deux renvoient `HX-Location` (P1-T20) |
 | POST | `/c/{number}/note` | agent (`can_note`) | Note interne, puis `HX-Location` : la page est relue sans rechargement (P1-T20c) | **Existe** (P1-T10a) |
-| POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | Succès : `HX-Location` (même page relue sans rechargement, fusion de `#main`, P1-T20c), avec `fait`, `vers` et `suite` dans l'adresse après un geste qui clôt ou transmet (bandeau, P1-T22f) ; 409 et confirmation pour résoudre sans réponse (`confirm=1`) | **Existe** : `assign`, `status`, `priority`, `language`, et `tag` / `untag` (pas `/tags`) |
+| POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | Succès : `HX-Location` (même page relue sans rechargement, fusion de `#main`, P1-T20c) et `X-Waqf-Version` (versions trouvée et laissée, aussi pour réponse, note, annulation et renvoi), avec `fait`, `vers` et `suite` dans l'adresse après un geste qui clôt ou transmet (bandeau, P1-T22f) ; 409 et confirmation pour résoudre sans réponse (`confirm=1`) | **Existe** : `assign`, `status`, `priority`, `language`, et `tag` / `untag` (pas `/tags`) |
 | POST | `/c/{number}/presence` | viewer | Battement (`kind=viewing`, ou `composing` réservé à qui peut répondre) ; renvoie les collègues présents | **Existe** (P1-T11c) |
 | GET | `/events` | viewer | SSE : `conv` (identifiant d'une demande changée) ou `resync` ; tout rôle (toute l'équipe voit toutes les demandes) ; 8 flux par agent, 200 en tout, 5 min puis réouverture | **Existe** (P1-T8c) |
 | GET/POST | `/responses` (+ `/new`, `/{id}`) | agent (réservée aux agents) ; publique avec D5 ou D10 (`CanEditSharedResponses`, P5-T14c2a) | Bibliothèque de réponses : liste, création, lecture, modification, traduction, archivage, vérification, responsable, portée | **Existe** (P1-T12c1, T12c2, T12c3, T22d) |

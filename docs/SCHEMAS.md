@@ -367,7 +367,7 @@ sequenceDiagram
     W-->>A: 409, rien n'est écrit ; la réponse reste dans le champ<br/>et revient après « Recharger en gardant ma réponse »
   end
   opt une autre demande en cours de la même personne est assignée à un autre agent ou a une réponse en file
-    W-->>A: 409, confirmation demandée ; « Envoyer quand même » renvoie avec confirm=1
+    W-->>A: 409, confirmation demandée ; « Envoyer quand même » renvoie avec confirm, les raisons montrées
   end
   D-->>W: PublicReplyQueued
   W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant la fin du délai réglé, 10 s par défaut), destinataire figé,<br/>fichiers joints de l'auteur rattachés au message

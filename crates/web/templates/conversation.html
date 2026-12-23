@@ -200,7 +200,7 @@
 </div>
 <div class="saisie">
 {#- Présence (P1-T11c) : battement à l'ouverture, toutes les 10 s, et dès que le champ de réponse se remplit ou se vide
-(`waqf-compose.js` change `kind` et lance `presencechange`). Un refus ou une panne ne change rien au bandeau. #}
+(`waqf-compose.js` change `kind`, lance `presencechange` et retient les battements d’un onglet caché). Un refus ou une panne ne change rien au bandeau. #}
 <form id="presence" hx-morph-skip hx-post="/c/{{ number }}/presence" hx-trigger="load, every {{ domain::limits::PRESENCE_BEAT_SECS }}s, presencechange" hx-target="#presence-list" hx-sync="this:replace" hx-status:4xx="swap:none" hx-status:5xx="swap:none"><input type="hidden" name="kind" value="viewing" autocomplete="off"></form>
 <div id="presence-list" class="presence-list" hx-morph-skip></div>
 {%- if reply_version.is_some() %}
@@ -255,7 +255,8 @@
 {%- endif %}
 {%- if let Some(version) = reply_version %}
 <div id="panneau-reponse"{% if can_note %} role="tabpanel" aria-labelledby="onglet-reponse" data-morph-keep="hidden"{% endif %}>
-<form class="reply" data-morph-keep="class" hx-post="/c/{{ number }}/reply" hx-sync="this:drop" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" data-draft-changed="{{ tr.msg("reply-draft-changed") }}" data-draft-newer="{{ tr.msg("reply-draft-newer") }}" data-draft-elsewhere="{{ tr.msg("reply-draft-elsewhere") }}" data-draft-swap="{{ tr.msg("reply-draft-swap") }}" data-draft-swapped="{{ tr.msg("reply-draft-swapped") }}" data-draft-kept="{{ tr.msg("reply-draft-kept") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
+<p class="thread-note" id="reply-closed"{% if !reply_closed %} hidden{% endif %}>{{ tr.msg("reply-closed") }}</p>
+<form class="reply"{% if reply_closed %} hidden{% endif %} data-morph-keep="class" hx-post="/c/{{ number }}/reply" hx-sync="this:drop" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" data-draft-changed="{{ tr.msg("reply-draft-changed") }}" data-draft-newer="{{ tr.msg("reply-draft-newer") }}" data-draft-elsewhere="{{ tr.msg("reply-draft-elsewhere") }}" data-draft-swap="{{ tr.msg("reply-draft-swap") }}" data-draft-swapped="{{ tr.msg("reply-draft-swapped") }}" data-draft-kept="{{ tr.msg("reply-draft-kept") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
 {#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
 <p class="reply-recipient{% if email.len() > 54 %} long{% else if email.len() > 30 %} moyen{% endif %}" id="reply-recipient">{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi></p>

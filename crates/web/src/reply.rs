@@ -21,17 +21,17 @@ use domain::response_actions::MacroActions;
 use domain::{AgentId, ConversationNumber, Version, limits};
 use store::conversation::{PgRepo, RepoError};
 use store::inbox::{AddressRequests, address_requests};
-use store::presence::others as present;
+use store::presence::{Present, others as present};
 use store::reply::{QueuedReply, find, new_message_id, queue_public_reply};
 
-use crate::inbox::conversation_refresh;
+use crate::inbox::{around, conversation_refresh};
 use crate::session::Signed;
 use crate::{AppState, i18n, no_store, render};
 
-/// Champs `version` et `body`, chacun présent une seule fois, et `confirm=1` au plus une fois (envoi confirmé malgré
-/// un collègue qui écrit ou une autre demande en cours) ; les champs `macro_*` sont lus par `macro_fields` ; au plus
-/// `REPLY_FORM_MAX_FIELDS` champs en tout.
-pub(crate) fn fields(form: &[u8]) -> Option<(String, String, bool)> {
+/// Champs `version` et `body`, chacun présent une seule fois, et `confirm` au plus une fois (envoi confirmé malgré un
+/// collègue qui écrit ou une autre demande en cours : ce que la question a montré, voir `asked`) ; les champs `macro_*`
+/// sont lus par `macro_fields` ; au plus `REPLY_FORM_MAX_FIELDS` champs en tout.
+pub(crate) fn fields(form: &[u8]) -> Option<(String, String, Option<String>)> {
     let all: Vec<_> = url::form_urlencoded::parse(form).take(limits::REPLY_FORM_MAX_FIELDS + 1).collect();
     if all.len() > limits::REPLY_FORM_MAX_FIELDS {
         return None;
@@ -46,8 +46,8 @@ pub(crate) fn fields(form: &[u8]) -> Option<(String, String, bool)> {
         }
     };
     let confirmed = match pairs.len() {
-        2 => false,
-        3 => (one("confirm")? == "1").then_some(true)?,
+        2 => None,
+        3 => Some(one("confirm")?),
         _ => return None,
     };
     Some((one("version")?, one("body")?, confirmed))
@@ -124,9 +124,11 @@ struct Other {
     /// Raison : clé de traduction ; l'agent assigné seulement pour `AssignedElsewhere`.
     reason: &'static str,
     assignee: Option<String>,
+    /// La même personne, par son identifiant (`asked`).
+    assignee_id: String,
 }
 
-/// Confirmation demandée avant l'envoi : le bouton, dans le formulaire, le renvoie avec `confirm=1`.
+/// Confirmation demandée avant l'envoi : le bouton, dans le formulaire, le renvoie avec `confirm`, ce qu'elle a montré.
 #[derive(Template)]
 #[template(path = "reply_confirm.html")]
 struct Confirm<'a> {
@@ -134,6 +136,15 @@ struct Confirm<'a> {
     /// Collègues qui écrivent une réponse à cette demande-ci (P1-T11c), noms neutralisés.
     writers: Vec<String>,
     others: Vec<Other>,
+    /// Une ligne par raison montrée (`asked`).
+    shown: String,
+}
+
+/// Les raisons de demander confirmation, une par ligne : « Envoyer quand même » ne vaut que pour celles qu'il renvoie.
+/// Les personnes y sont par identifiant : deux collègues peuvent porter le même nom.
+fn asked(writers: &[Present], others: &[Other]) -> Vec<String> {
+    let writers = writers.iter().map(|writer| format!("writer {}", writer.agent));
+    writers.chain(others.iter().map(|o| format!("{} {} {}", o.reason, o.number, o.assignee_id))).collect()
 }
 
 /// Les autres demandes en cours de la même personne qui font confirmer l'envoi de `me` (adresse confirmée seulement :
@@ -153,13 +164,17 @@ async fn others_to_confirm(state: &AppState, id: &str, me: AgentId) -> Result<Ve
                 assignee: r.assignee_id,
                 reply_queued: r.reply_queued,
             };
+            let assignee_id = other.assignee.map(|agent| agent.to_string()).unwrap_or_default();
             let number = ConversationNumber::new(u64::try_from(r.number).ok()?).ok()?.to_text(prefix);
             Some(match send_warning(other, me)? {
-                SendWarning::ReplyQueued => Other { number, reason: "reply-other-queued", assignee: None },
+                SendWarning::ReplyQueued => {
+                    Other { number, reason: "reply-other-queued", assignee: None, assignee_id: String::new() }
+                }
                 SendWarning::AssignedElsewhere => Other {
                     number,
                     reason: "reply-other-assigned",
                     assignee: Some(neutralize_bidi(r.assignee_name.as_deref().unwrap_or_default())),
+                    assignee_id,
                 },
             })
         })
@@ -168,8 +183,8 @@ async fn others_to_confirm(state: &AppState, id: &str, me: AgentId) -> Result<Ve
 
 enum Outcome {
     Stale,
-    Confirm(Vec<String>, Vec<Other>),
-    Queued,
+    Confirm(Vec<Present>, Vec<Other>),
+    Queued(Version),
     NotFound,
     Refused(StatusCode, &'static str),
 }
@@ -215,19 +230,17 @@ pub(crate) async fn post(
             Err(error) => return Err(RepoError::Domain(error)),
         };
         // Après `decide` : une demande fermée ou une page périmée est refusée avant toute question (P1-T15c).
-        if !confirmed {
-            let writers: Vec<String> = present(&state.pool, id, me, now)
-                .await?
-                .into_iter()
-                .filter(|p| p.kind == PresenceKind::Composing)
-                .map(|p| neutralize_bidi(&p.name))
-                .collect();
-            let others = others_to_confirm(&state, &id.to_string(), me).await?;
-            if !writers.is_empty() || !others.is_empty() {
-                return Ok(Outcome::Confirm(writers, others));
-            }
+        let writers: Vec<Present> = present(&state.pool, id, me, now)
+            .await?
+            .into_iter()
+            .filter(|p| p.kind == PresenceKind::Composing)
+            .collect();
+        let others = others_to_confirm(&state, &id.to_string(), me).await?;
+        let confirmed = confirmed.unwrap_or_default();
+        if asked(&writers, &others).iter().any(|reason| !confirmed.lines().any(|line| line == reason)) {
+            return Ok(Outcome::Confirm(writers, others));
         }
-        queue_public_reply(
+        let queued = queue_public_reply(
             &state.pool,
             QueuedReply {
                 decided: &decided,
@@ -239,20 +252,22 @@ pub(crate) async fn post(
             },
         )
         .await?;
-        Ok::<_, RepoError>(Outcome::Queued)
+        Ok::<_, RepoError>(Outcome::Queued(queued.version))
     };
     let refused = |code, id| status(&state, &headers, code, id);
     match queued.await {
         // La page est relue sans rechargement (P1-T20) : le champ, le défilement et la vue restent ; « Annuler l'envoi » paraît.
-        Ok(Outcome::Queued) => match conversation_refresh(&headers, &number.to_text(prefix)) {
-            Some(to) => no_store([("HX-Location", to)].into_response()),
+        Ok(Outcome::Queued(version)) => match conversation_refresh(&headers, &number.to_text(prefix)) {
+            Some(to) => no_store(([("HX-Location", to)], [around(expected, version)]).into_response()),
             None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         },
         Ok(Outcome::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Ok(Outcome::Refused(code, id)) => refused(code, id),
         Ok(Outcome::Stale) | Err(RepoError::StaleVersion) => stale(&state, &headers),
         Ok(Outcome::Confirm(writers, others)) => {
-            let mut res = render(&Confirm { tr: state.i18n.negotiate(&headers), writers, others });
+            let shown = asked(&writers, &others).join("\n");
+            let writers = writers.iter().map(|writer| neutralize_bidi(&writer.name)).collect();
+            let mut res = render(&Confirm { tr: state.i18n.negotiate(&headers), writers, others, shown });
             if res.status() == StatusCode::OK {
                 *res.status_mut() = StatusCode::CONFLICT;
             }

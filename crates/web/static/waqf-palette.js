@@ -22,6 +22,8 @@
     const field = document.getElementById("reply-body");
     const note = document.getElementById("reply-insert-note");
     const responses = source instanceof HTMLTemplateElement && field instanceof HTMLTextAreaElement && note ? source : null;
+    // Demande en spam ou fermée : le champ est mis de côté, aucune réponse type n'y va.
+    const aside = () => field?.form?.hidden === true;
     let loading = false;
     let failed = false;
     // Lecture de la liste des réponses : une seule à la fois, gardée une fois réussie (la barre de parole l'attend aussi).
@@ -53,7 +55,8 @@
       for (const option of options) {
         // Une réponse se trouve aussi par ses titres dans les autres langues (P1-T21f5).
         const label = fold(`${option.querySelector(".palette-label")?.textContent ?? ""} ${option.dataset.search ?? ""}`);
-        option.hidden = (onlyResponses && option.dataset.run !== "insert") || !words.every((word) => label.includes(word));
+        const insertion = option.dataset.run === "insert";
+        option.hidden = (insertion ? aside() : onlyResponses) || !words.every((word) => label.includes(word));
       }
       for (const group of groups) group.hidden = !group.querySelector('[role="option"]:not([hidden])');
       const left = shown();
@@ -468,7 +471,7 @@
         else said.removeAttribute("dir");
       });
       function prepare(words) {
-        if (!responses) return settle(bar.dataset.absent ?? "");
+        if (!responses || aside()) return settle(bar.dataset.absent ?? "");
         load().then(() => {
           if (inserting) return; // une réponse arrive déjà dans le champ
           const wanted = fold(words).split(/\s+/).filter(Boolean);

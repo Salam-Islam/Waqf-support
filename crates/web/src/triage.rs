@@ -20,7 +20,7 @@ use store::reply::find;
 
 use crate::conversation_page::known_language;
 use crate::done::Gesture;
-use crate::inbox::{conversation_done, conversation_refresh};
+use crate::inbox::{around, conversation_done, conversation_refresh};
 use crate::session::Signed;
 use crate::{AppState, i18n, no_store, render};
 
@@ -190,7 +190,7 @@ struct ResolveConfirm<'a> {
 }
 
 enum Outcome {
-    Done,
+    Done(Version),
     Unanswered,
     NotFound,
     Refused(&'static str),
@@ -265,12 +265,12 @@ async fn run(
             return Ok(Outcome::Unanswered);
         }
         let entry = audit.then(|| triage_audit(principal.agent(), id, language)).transpose()?;
-        repo.commit(Change { decided: &decided, now, outbox: &[], audit: entry.as_ref() }).await?;
-        Ok::<_, RepoError>(Outcome::Done)
+        let committed = repo.commit(Change { decided: &decided, now, outbox: &[], audit: entry.as_ref() }).await?;
+        Ok::<_, RepoError>(Outcome::Done(committed.version))
     };
     match done.await {
         // La même page est relue sans rechargement (P1-T20c), avec le bandeau après un geste qui clôt ou transmet.
-        Ok(Outcome::Done) => {
+        Ok(Outcome::Done(version)) => {
             let number = number.to_text(prefix);
             let to = match gesture {
                 Some(gesture) => {
@@ -280,7 +280,7 @@ async fn run(
                 None => conversation_refresh(&headers, &number),
             };
             match to {
-                Some(to) => no_store([("HX-Location", to)].into_response()),
+                Some(to) => no_store(([("HX-Location", to)], [around(expected, version)]).into_response()),
                 None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
             }
         }
