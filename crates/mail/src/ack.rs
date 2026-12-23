@@ -29,12 +29,15 @@ pub struct OutgoingAck<'a> {
     /// `Message-ID` de l'email reçu, avec `<>`.
     pub in_reply_to: Option<&'a str>,
     pub references: &'a [String],
+    /// Lien de suivi : demande venue du formulaire de contact (P3-T1c). `None` : demande venue d'un email.
+    pub tracking_link: Option<&'a str>,
     pub locale: &'a Locale,
     pub now: Timestamp,
 }
 
 /// Sujet et corps fixes, où `{n}` est le numéro de la demande. Une langue sans traduction reçoit l'anglais, comme une réponse
 /// (`compose`). Aucun délai n'est promis, et aucun lien n'est donné (pas encore de centre d'aide).
+/// Demande du formulaire : `form_texts`.
 fn texts(locale: &Locale) -> (&'static str, &'static str) {
     match locale.as_str() {
         "fr" => (
@@ -55,6 +58,30 @@ fn texts(locale: &Locale) -> (&'static str, &'static str) {
     }
 }
 
+/// Comme `texts`, pour une demande du formulaire : `{l}` est le lien de suivi. L'adresse a pu être tapée par un autre : le
+/// texte le dit, et n'invite à rien d'autre qu'à ouvrir ce lien.
+fn form_texts(locale: &Locale) -> (&'static str, &'static str) {
+    let (subject, _) = texts(locale);
+    let body = match locale.as_str() {
+        "fr" => {
+            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro {n}.\r\n\r\n\
+             Pour suivre votre demande, ouvrez ce lien personnel, à ne pas partager :\r\n{l}\r\n\r\n\
+             Si vous n'avez rien demandé, ignorez cet email.\r\n\r\nCeci est un message automatique."
+        }
+        "ar" => {
+            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: {n}.\r\n\r\n\
+             لمتابعة طلبكم، افتحوا هذا الرابط الشخصي، ويرجى عدم مشاركته:\r\n{l}\r\n\r\n\
+             إذا لم ترسلوا أي طلب، فتجاهلوا هذه الرسالة.\r\n\r\nهذه رسالة آلية."
+        }
+        _ => {
+            "Hello,\r\n\r\nWe have received your message. Your request number is {n}.\r\n\r\n\
+             To follow your request, open this personal link and do not share it:\r\n{l}\r\n\r\n\
+             If you did not ask for anything, ignore this email.\r\n\r\nThis is an automatic message."
+        }
+    };
+    (subject, body)
+}
+
 fn header(name: HeaderName, value: &str) -> HeaderValue {
     HeaderValue::new(name, value.to_owned())
 }
@@ -64,7 +91,7 @@ fn header(name: HeaderName, value: &str) -> HeaderValue {
 pub fn compose(ack: &OutgoingAck<'_>, signer: &dyn ReplySigner) -> Result<ComposedEmail, ComposeError> {
     let id = format!("ack-{}", row_id(ack.outbox_id)?);
     let number = one_line(ack.number, limits::REPLY_NUMBER_MAX_CHARS);
-    let (subject, body) = texts(ack.locale);
+    let (subject, body) = if ack.tracking_link.is_some() { form_texts(ack.locale) } else { texts(ack.locale) };
     let address = |a: &EmailAddress| a.as_str().parse().map_err(|_| ComposeError::Address);
     let micros = u64::try_from(ack.now.as_unix_micros()).map_err(|_| ComposeError::Time)?;
     let date = UNIX_EPOCH.checked_add(Duration::from_micros(micros)).ok_or(ComposeError::Time)?;
@@ -88,7 +115,8 @@ pub fn compose(ack: &OutgoingAck<'_>, signer: &dyn ReplySigner) -> Result<Compos
     if !references.is_empty() {
         builder = builder.references(references.join(" "));
     }
-    let body = format!("{}\r\n{BRAND}\r\n", body.replace("{n}", &number));
+    let body = body.replace("{n}", &number).replace("{l}", ack.tracking_link.unwrap_or_default());
+    let body = format!("{body}\r\n{BRAND}\r\n");
     let message = builder.singlepart(SinglePart::plain(body)).map_err(|_| ComposeError::Build)?;
     Ok(ComposedEmail { raw: message.formatted() })
 }

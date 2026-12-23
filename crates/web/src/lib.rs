@@ -21,7 +21,10 @@ mod email_preview;
 mod enrolment;
 mod events;
 mod frame;
+mod help_article;
+mod help_center;
 mod help_media;
+mod help_preview;
 mod help_public;
 mod help_shelf;
 mod history;
@@ -41,7 +44,7 @@ mod response_manage;
 mod responses_page;
 mod search;
 mod search_bulk;
-pub use os_rng::probe_token;
+pub use os_rng::{probe_token, tracking_token};
 mod passkeys;
 pub mod pending;
 mod preferences;
@@ -121,6 +124,8 @@ struct AppState {
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
     /// Envois de fichiers joints en cours (P1-T7d1), au plus `REPLY_FILE_UPLOADS_MAX`.
     uploads: Arc<tokio::sync::Semaphore>,
+    /// Aperçus d'articles en cours (P4-T1f), au plus `ARTICLE_PREVIEWS_MAX`.
+    kb_previews: Arc<tokio::sync::Semaphore>,
     /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b) ; sans elle, ils disent qu'ils ne sont pas servis.
     reports: Option<PgPool>,
     /// Centre d'aide public (P4-T2a) : réglage, limites par IP, rendus gardés.
@@ -255,6 +260,7 @@ fn build(
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),
         reports: options.reports,
         help: Arc::new(help_media::Help::new(options.help)),
+        kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
     };
     Ok(Router::new()
         .route("/", get(index))
@@ -332,6 +338,7 @@ fn build(
         .route("/c/{number}/presence", post(presence::beat).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/m/{message}/html", get(frame::html))
         .route("/c/{number}/a/{id}", get(attachment::copy))
+        .route("/c/{number}/a/{id}/thumb", get(attachment::preview))
         .route(
             "/c/{number}/preview",
             get(email_preview::frame)
@@ -395,6 +402,24 @@ fn build(
         .route(
             "/responses/{id}/manage",
             post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
+        )
+        .route("/kb", get(help_center::page))
+        .route(
+            "/kb/new",
+            get(help_article::new)
+                .post(help_article::create)
+                .layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/collections",
+            post(help_article::collect).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
+        )
+        .route("/kb/preview", post(help_preview::preview).layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)))
+        .route(
+            "/kb/{id}",
+            get(help_article::page)
+                .post(help_article::revise)
+                .layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
         )
         .route(
             "/admin/tags",

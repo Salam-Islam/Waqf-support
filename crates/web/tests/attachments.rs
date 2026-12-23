@@ -193,7 +193,7 @@ async fn ac_p1_t7_page_shows_files_under_each_message() -> R<()> {
     let message = article(&page, &m)?;
     let link = format!("href=\"/c/WS-{number}/a/{ok}\"");
     assert!(message.contains(&link), "{message}");
-    assert!(message.contains(&format!("src=\"/c/WS-{number}/a/{ok}\"")), "aperçu");
+    assert!(message.contains(&format!("src=\"/c/WS-{number}/a/{ok}/thumb\"")), "l'aperçu demande la vignette");
     // Nom neutralisé (aucun caractère d'inversion du sens d'écriture) et isolé dans un `<bdi>`.
     assert!(message.contains("<bdi>facture-gpj.png</bdi>"), "{message}");
     assert!(!message.contains('\u{202e}'));
@@ -287,6 +287,82 @@ async fn ac_p1_t7_copy_served_as_sandboxed_png() -> R<()> {
     // Les autres en-têtes de sécurité restent posés.
     assert!(got.header("strict-transport-security").starts_with("max-age="));
     assert_eq!(got.header("cross-origin-resource-policy"), "same-site");
+    Ok(())
+}
+
+const JPEG: &[u8] = b"\xFF\xD8\xFF\xE0-vignette-synthetique";
+
+async fn set_thumbnail(pool: &PgPool, id: &str, content: &[u8]) -> R<()> {
+    sqlx::query("UPDATE attachments SET thumbnail = $2 WHERE id = $1::uuid")
+        .bind(id)
+        .bind(content)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (R3) : l'aperçu envoie la vignette JPEG, enfermée comme la copie, sans lire le stockage. Sans
+/// vignette (image copiée avant), ou si elle n'est pas un JPEG, il envoie la copie.
+#[tokio::test]
+async fn ac_p1_t7_preview_serves_the_thumbnail() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
+    let (number, m) = request(&pool).await?;
+    let ok = file(&pool, &m, "photo.png", "clean", Some(1), 30).await?;
+    let uri = format!("/c/WS-{number}/a/{ok}/thumb");
+    let app = app(&pool, Some(Blobs::with(&[(1, PNG)])))?;
+    let before = get(&app, &uri, Some(&cookie)).await?;
+    assert_eq!(
+        (before.status, before.header("content-type"), before.body.as_slice()),
+        (StatusCode::OK, "image/png", PNG)
+    );
+    set_thumbnail(&pool, &ok, b"<script>alert(1)</script>").await?;
+    let wrong = get(&app, &uri, Some(&cookie)).await?;
+    assert_eq!((wrong.header("content-type"), wrong.body.as_slice()), ("image/png", PNG));
+    set_thumbnail(&pool, &ok, JPEG).await?;
+    let broken = with_store(&pool, Some(Arc::new(Broken)))?;
+    for app in [&app, &broken] {
+        let got = get(app, &uri, Some(&cookie)).await?;
+        assert_eq!((got.status, got.body.as_slice()), (StatusCode::OK, JPEG));
+        assert_eq!(got.header("content-type"), "image/jpeg");
+        assert_eq!(got.header("x-content-type-options"), "nosniff");
+        assert_eq!(got.header("content-security-policy"), CSP);
+        assert_eq!(got.header("cache-control"), "no-store");
+        assert_eq!(got.header("content-disposition"), "inline");
+        assert_eq!(got.header("referrer-policy"), "no-referrer");
+    }
+    // Le lien, lui, ouvre toujours la copie entière.
+    assert_eq!(get(&app, &format!("/c/WS-{number}/a/{ok}"), Some(&cookie)).await?.body, PNG);
+    Ok(())
+}
+
+/// Mêmes refus que la copie : observateur 403, sans session la connexion, autre demande, expirée ou illisible 404.
+#[tokio::test]
+async fn ac_p1_t7_preview_refused_like_the_copy() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
+    let viewer = signed_in(&pool, "obs@example.org", "viewer").await?;
+    let (number, m) = request(&pool).await?;
+    let (other, _) = request(&pool).await?;
+    let ok = file(&pool, &m, "photo.png", "clean", Some(1), 30).await?;
+    let old = file(&pool, &m, "ancienne.png", "clean", Some(1), 0).await?;
+    let unreadable = file(&pool, &m, "illisible.png", "error", Some(1), 30).await?;
+    for id in [&ok, &old, &unreadable] {
+        set_thumbnail(&pool, id, JPEG).await?;
+    }
+    let app = app(&pool, Some(Blobs::with(&[(1, PNG)])))?;
+    let uri = format!("/c/WS-{number}/a/{ok}/thumb");
+    assert_eq!(get(&app, &uri, Some(&viewer)).await?.status, StatusCode::FORBIDDEN);
+    assert_eq!(get(&app, &uri, None).await?.status, StatusCode::SEE_OTHER);
+    for uri in [
+        format!("/c/WS-{other}/a/{ok}/thumb"),
+        format!("/c/WS-{number}/a/{old}/thumb"),
+        format!("/c/WS-{number}/a/{unreadable}/thumb"),
+        format!("/c/WS-{number}/a/pas-un-identifiant/thumb"),
+        format!("/c/XX-{number}/a/{ok}/thumb"),
+    ] {
+        assert_eq!(get(&app, &uri, Some(&cookie)).await?.status, StatusCode::NOT_FOUND, "{uri}");
+    }
     Ok(())
 }
 

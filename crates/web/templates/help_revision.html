@@ -1,0 +1,3 @@
+{#- Révision lue et effet d'un enregistrement, dans la page et dans sa réponse (`oob`). #}
+<input type="hidden" id="kb-expected" name="expected" value="{{ a.expected }}"{% if oob %} hx-swap-oob="true"{% endif %}>
+<p class="hint" id="kb-leaves"{% if oob %} hx-swap-oob="true"{% endif %}{% if !a.leaves_state || a.archived %} hidden{% endif %}>{{ tr.msg("kb-back-to-draft") }}</p>

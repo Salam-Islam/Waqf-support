@@ -1,16 +1,24 @@
 //! P3-T1a et b : un défi de preuve de travail ne sert qu'une fois (F-WIDGET-6) ; création de la demande, contact provisoire
-//! (AC-WIDGET-6) et relance (`Idempotency-Key`), en `app_rw` comme l'application. Horloge
-//! simulée, hachage de remplacement (toujours résolu).
+//! (AC-WIDGET-6) et relance (`Idempotency-Key`) ; P3-T1c : accusé de réception du formulaire, ses bornes et son jeton de
+//! suivi. En `app_rw` comme l'application. Horloge simulée, hachage de remplacement (toujours résolu).
 
 use std::time::Duration;
 
 use domain::contact_form::{AdmittedRequest, DisposableDomains, IdempotencyKey, Submission};
+use domain::ports::RawSha256;
 use domain::proof_of_work::{ChallengeCrypto, Difficulty, SolvedChallenge, issue, verify};
-use domain::{ConversationId, Timestamp, limits};
+use domain::tracking::TrackingToken;
+use domain::{AgentId, ContactId, ConversationId, EmailAddress, MailboxId, Role, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::contact_form::{Creation, Spend, create, purge, spend};
+use store::ack::{self, Acked};
+use store::contact_form::{Creation, Spend, purge, spend};
+use store::conversation::RepoError;
+use store::erasure::{self, Erased, ErasureReauth};
 use store::inbox::{AddressRequests, address_requests};
+use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, reauthenticate_admin, seed};
+use testkit::send_worker_capability as cap;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -177,6 +185,16 @@ async fn rows(pool: &PgPool) -> TestResult<Vec<i64>> {
     Ok(counts)
 }
 
+/// Création, accusés éteints (le réglage par défaut).
+async fn create(
+    pool: &PgPool,
+    request: &AdmittedRequest,
+    key: &IdempotencyKey,
+    now: Timestamp,
+) -> Result<Creation, RepoError> {
+    store::contact_form::create(pool, request, key, None, now).await
+}
+
 fn created(done: Creation) -> TestResult<ConversationId> {
     match done {
         Creation::Created { conversation } => Ok(conversation),
@@ -184,14 +202,14 @@ fn created(done: Creation) -> TestResult<ConversationId> {
     }
 }
 
-/// Une transaction écrit tout : demande ouverte, événements au nom du système, message, accusé à envoyer sans rien du
-/// visiteur. Une seule ligne de chaque.
+/// Une transaction écrit tout : demande ouverte, événements au nom du système, message. Une seule ligne de
+/// chaque ; accusés éteints : aucun accusé en file, aucune boîte.
 #[tokio::test]
 async fn ac_p3_t1_creation_writes_everything_once() -> TestResult {
     let (admin, _db) = testkit::db::fresh().await?;
     let pool = app_pool(&admin).await?;
     let id = created(create(&pool, &request(1, EMAIL, MESSAGE)?, &key(1)?, now()?).await?)?;
-    assert_eq!(rows(&admin).await?, [1, 0, 1, 2, 1, 1, 1, 1]);
+    assert_eq!(rows(&admin).await?, [1, 0, 1, 2, 1, 0, 1, 1]);
     let conversation: String = sqlx::query_scalar(
         "SELECT concat_ws('|', c.channel, c.status, c.language, c.version, c.subject, c.mailbox_id, t.unverified_email,
                           (extract(epoch FROM c.status_since) * 1000000)::bigint)
@@ -213,13 +231,6 @@ async fn ac_p3_t1_creation_writes_everything_once() -> TestResult {
     .fetch_one(&admin)
     .await?;
     assert_eq!((kind.as_str(), body.as_str(), language.as_deref()), ("inbound", MESSAGE, Some("ar")));
-    let ack: String = sqlx::query_scalar(
-        "SELECT concat_ws('|', o.kind, o.payload, o.recipient, o.idempotency_key = 'ack_email:' || m.id)
-         FROM outbox o JOIN messages m ON m.id = o.message_id",
-    )
-    .fetch_one(&admin)
-    .await?;
-    assert_eq!(ack, "ack_email|{}|t");
     Ok(())
 }
 
@@ -337,12 +348,13 @@ async fn ac_p3_t1_creation_with_stale_proof_never_reaches_the_database() -> Test
 async fn ac_p3_t1_creation_is_all_or_nothing() -> TestResult {
     let (admin, _db) = testkit::db::fresh().await?;
     let pool = app_pool(&admin).await?;
+    mailbox(&admin).await?;
     let refuse = "ALTER TABLE outbox ADD CONSTRAINT panne CHECK (kind <> 'ack_email')";
     sqlx::query(refuse).execute(&admin).await?;
-    assert!(create(&pool, &request(1, EMAIL, MESSAGE)?, &key(1)?, now()?).await.is_err());
+    assert!(acked(&pool, 1, EMAIL, now()?).await.is_err());
     assert_eq!(rows(&admin).await?, [0; 8]);
     sqlx::query("ALTER TABLE outbox DROP CONSTRAINT panne").execute(&admin).await?;
-    created(create(&pool, &request(1, EMAIL, MESSAGE)?, &key(1)?, now()?).await?)?;
+    assert!(acked(&pool, 1, EMAIL, now()?).await?);
     Ok(())
 }
 
@@ -355,7 +367,7 @@ async fn ac_p3_t1_concurrent_same_key_creates_one_request() -> TestResult {
     let (a, b) = tokio::join!(create(&pool, &first, &key, at), create(&pool, &second, &key, at));
     let replayed = [a?, b?].iter().filter(|done| matches!(done, Creation::Replayed { .. })).count();
     assert_eq!(replayed, 1);
-    assert_eq!(rows(&admin).await?, [1, 0, 1, 2, 1, 1, 1, 1]);
+    assert_eq!(rows(&admin).await?, [1, 0, 1, 2, 1, 0, 1, 1]);
     Ok(())
 }
 
@@ -372,5 +384,236 @@ async fn ac_p3_t1_kept_reply_has_no_personal_data_and_expires() -> TestResult {
     let last = after(limits::IDEMPOTENCY_KEEP - Duration::from_micros(1))?;
     assert_eq!(purge(&pool, last).await?, 2, "les deux défis seulement");
     assert_eq!(purge(&pool, after(limits::IDEMPOTENCY_KEEP)?).await?, 2, "les deux réponses");
+    Ok(())
+}
+
+const FROM: &str = "support@example.org";
+const HOUR: Duration = Duration::from_hours(1);
+const DAY: Duration = Duration::from_hours(24);
+
+/// La boîte d'envoi des accusés du formulaire et un compte d'agent.
+async fn mailbox(admin: &PgPool) -> TestResult<MailboxId> {
+    let id: String = sqlx::query_scalar(
+        "WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('aicha@example.com', 'Aïcha', 'agent'))
+         INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, plus_addressing)
+         VALUES ($1, 'reply.example.org', 'imap.example.org', 993, 'smtp.example.org', 587, 'mailbox-a', true) RETURNING id::text",
+    )
+    .bind(FROM)
+    .fetch_one(admin)
+    .await?;
+    Ok(MailboxId::parse(&id)?)
+}
+
+/// Demande `n`, accusés allumés : le sien est-il en file ? La création ne le dit pas, seule la base le sait.
+async fn acked(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResult<bool> {
+    let submission = Submission {
+        email: email.to_owned(),
+        message: MESSAGE.to_owned(),
+        locale: Some("fr".to_owned()),
+        trap: String::new(),
+        challenge: issue([n; 16], Difficulty::default(), at, &Easy)?,
+        solution: "0".to_owned(),
+    };
+    let request = submission.admit(&DisposableDomains::default(), &Easy)?;
+    let from = EmailAddress::parse(FROM)?;
+    match store::contact_form::create(pool, &request, &key(n)?, Some(&from), at).await? {
+        Creation::Created { conversation } => Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM outbox o JOIN messages m ON m.id = o.message_id
+                            WHERE o.kind = 'ack_email' AND m.conversation_id = $1::uuid)",
+        )
+        .bind(conversation.to_string())
+        .fetch_one(pool)
+        .await?),
+        other => Err(format!("création attendue : {other:?}").into()),
+    }
+}
+
+async fn count(admin: &PgPool, sql: &'static str) -> TestResult<i64> {
+    Ok(sqlx::query_scalar(sql).fetch_one(admin).await?)
+}
+
+const ACKS: &str = "SELECT count(*) FROM outbox WHERE kind = 'ack_email'";
+
+/// Allumé : l'accusé naît avec la demande, vers l'adresse de la fiche provisoire, sans rien d'autre du visiteur, et part de
+/// la boîte réglée. Le travailleur le réserve comme celui d'un email, sans email auquel répondre.
+#[tokio::test]
+async fn ac_p3_t1c_form_ack_written_with_the_request_and_claimed() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let from = mailbox(&admin).await?;
+    assert!(acked(&pool, 1, EMAIL, now()?).await?);
+    let ack: String = sqlx::query_scalar(
+        "SELECT concat_ws('|', o.payload, o.recipient = k.unverified_email::text, o.idempotency_key = 'ack:' || m.id,
+                          c.mailbox_id, (extract(epoch FROM o.created_at) * 1000000)::bigint, o.xmin = c.xmin,
+                          (SELECT count(*) FROM contact_emails))
+         FROM outbox o JOIN messages m ON m.id = o.message_id JOIN conversations c ON c.id = m.conversation_id
+         JOIN contacts k ON k.id = c.contact_id",
+    )
+    .fetch_one(&admin)
+    .await?;
+    assert_eq!(ack, format!("{{}}|t|t|{from}|{}|t|0", now()?.as_unix_micros()));
+    let claimed = ack::claim(&pool, &cap(), now()?).await?.ok_or("aucun accusé réservé")?;
+    assert_eq!((claimed.to.as_str(), claimed.mailbox.address.as_str(), claimed.form), (EMAIL, FROM, true));
+    assert_eq!((claimed.in_reply_to, claimed.references, claimed.language), (None, vec![], Some("ar".into())));
+    Ok(())
+}
+
+/// Boîte réglée absente ou coupée : la demande existe, sans accusé. Ni à une de nos boîtes, ni à l'équipe, ni à une adresse
+/// que personne ne lit.
+#[tokio::test]
+async fn ac_p3_t1c_form_ack_never_blocks_the_request() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    assert!(!acked(&pool, 1, EMAIL, now()?).await?, "boîte inconnue");
+    mailbox(&admin).await?;
+    let refused = ["support+a@example.org", "support@example.org", "aicha+x@example.com", "no-reply@example.net"];
+    for (n, email) in (2..).zip(refused) {
+        assert!(!acked(&pool, n, email, now()?).await?, "{email}");
+    }
+    sqlx::query("UPDATE mailboxes SET enabled = false").execute(&admin).await?;
+    assert!(!acked(&pool, 9, EMAIL, now()?).await?, "boîte coupée");
+    assert_eq!(count(&admin, ACKS).await?, 0);
+    assert_eq!(count(&admin, "SELECT count(*) FROM conversations").await?, 6);
+    Ok(())
+}
+
+/// Un accusé par personne et par 24 h, avec ceux des emails ; une étiquette `+…` ne fait pas une autre personne.
+#[tokio::test]
+async fn ac_p3_t1c_form_ack_one_per_address_and_day() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    mailbox(&admin).await?;
+    assert!(acked(&pool, 1, "nadia+un@example.net", now()?).await?);
+    for (n, email) in [(2, "nadia+un@example.net"), (3, "Nadia+deux@example.net"), (4, "nadia@example.net")] {
+        assert!(!acked(&pool, n, email, after(DAY - Duration::from_micros(1))?).await?, "{email}");
+    }
+    assert!(acked(&pool, 5, "nadia@example.net", after(DAY)?).await?);
+    // Un accusé d'email du même jour compte aussi.
+    sqlx::query("UPDATE conversations SET channel = 'email'").execute(&admin).await?;
+    assert!(!acked(&pool, 6, "nadia@example.net", after(DAY + HOUR)?).await?);
+    assert_eq!(count(&admin, ACKS).await?, 2);
+    Ok(())
+}
+
+/// Au-delà de `WIDGET_ACK_DOMAIN_MAX_PER_HOUR` vers un domaine, ou de `WIDGET_ACK_MAX_PER_HOUR` en tout, la demande existe
+/// sans accusé ; une heure plus tard, de nouveau.
+#[tokio::test]
+async fn ac_p3_t1c_form_acks_capped_per_domain_and_in_total() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    mailbox(&admin).await?;
+    let per_domain = u8::try_from(limits::WIDGET_ACK_DOMAIN_MAX_PER_HOUR)?;
+    let total = u8::try_from(limits::WIDGET_ACK_MAX_PER_HOUR)?;
+    assert!(per_domain < total, "un seul domaine ne prend pas tout");
+    for n in 0..per_domain {
+        assert!(acked(&pool, n, &format!("v{n}@example.net"), now()?).await?);
+    }
+    assert!(!acked(&pool, 100, "v100@Example.NET", now()?).await?, "domaine");
+    for n in per_domain..total {
+        assert!(acked(&pool, n, &format!("v@d{n}.example.com"), now()?).await?);
+    }
+    assert!(!acked(&pool, 101, "v@autre.example.com", now()?).await?, "total");
+    assert_eq!(count(&admin, "SELECT count(*) FROM conversations").await?, i64::from(total) + 2);
+    assert!(acked(&pool, 102, "v102@example.net", after(HOUR)?).await?);
+    Ok(())
+}
+
+/// Les bornes du formulaire public et celles des emails sont séparées : un afflux d'un côté ne prive pas l'autre.
+#[tokio::test]
+async fn ac_p3_t1c_form_flood_does_not_starve_email_acks() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let from = mailbox(&admin).await?;
+    for n in 0..u8::try_from(limits::WIDGET_ACK_MAX_PER_HOUR)? {
+        assert!(acked(&pool, n, &format!("v@d{n}.example.com"), now()?).await?);
+    }
+    // Autant d'accusés d'emails que leur borne en admet, plus un : seul le dernier est refusé.
+    let to = domain::ack::form_ack_to(&EmailAddress::parse("omar@example.net")?).ok_or("adresse refusée")?;
+    let flood = "WITH k AS (INSERT INTO contacts DEFAULT VALUES RETURNING id),
+                      c AS (INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM k RETURNING id),
+                      m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) SELECT c.id, 'inbound', k.id, 'x' FROM c, k, generate_series(1, $1) RETURNING id),
+                      o AS (INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, created_at)
+                            SELECT 'ack_email', 'ack:' || id, '{}', id, id || '@example.org',
+                                   'epoch'::timestamptz + $2::bigint * interval '1 microsecond' FROM m)
+                 SELECT max(id::text) FROM m";
+    let limit = i32::try_from(limits::ACK_MAX_PER_HOUR)?;
+    for (rows, expected) in [(limit - 1, Acked::Written), (1, Acked::Capped)] {
+        sqlx::query(flood).bind(rows).bind(now()?.as_unix_micros()).execute(&admin).await?;
+        let message: String = sqlx::query_scalar(
+            "SELECT m.id::text FROM messages m JOIN conversations c ON c.id = m.conversation_id
+             WHERE c.channel = 'widget' ORDER BY m.id LIMIT 1",
+        )
+        .fetch_one(&admin)
+        .await?;
+        sqlx::query("DELETE FROM outbox WHERE message_id = $1::uuid").bind(&message).execute(&admin).await?;
+        let mut tx = pool.begin().await?;
+        let done = ack::enqueue(&mut tx, store::ack::AutoAcks::On, Some(&to), &message, from, now()?).await?;
+        assert_eq!(done, expected);
+    }
+    Ok(())
+}
+
+/// Remise tracée avec le jeton : empreinte seule, échéance à 90 jours. Un nouvel essai tire un autre jeton et révoque le
+/// premier : un seul lien vaut par demande.
+#[tokio::test]
+async fn ac_p3_t1c_tracking_token_hashed_and_replaced_on_retry() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    mailbox(&admin).await?;
+    assert!(acked(&pool, 1, EMAIL, now()?).await?);
+    let raw = RawSha256::from_bytes([7; 32]);
+    let mut at = now()?;
+    for byte in [0xa1, 0xa2] {
+        let claimed = ack::claim(&pool, &cap(), at).await?.ok_or("aucun accusé réservé")?;
+        assert!(ack::handed(&pool, &cap(), &claimed, None, &raw, 9, at).await.is_err(), "jamais sans jeton");
+        ack::handed(&pool, &cap(), &claimed, Some(&TrackingToken::from_bytes([byte; 16])), &raw, 9, at).await?;
+        ack::finish(&pool, &cap(), &claimed, Some(("network", Some(HOUR))), at).await?;
+        at = at.checked_add(HOUR)?;
+    }
+    let tokens: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws('|', t.token_hash = sha256(decode(repeat(x.b, 16), 'hex')), t.revoked_at IS NULL,
+                          t.expires_at - t.created_at = interval '2160 hours', c.channel)
+         FROM (VALUES (1, 'a1'), (2, 'a2')) x (n, b)
+         JOIN tracking_tokens t ON t.token_hash = sha256(decode(repeat(x.b, 16), 'hex'))
+         JOIN conversations c ON c.id = t.conversation_id ORDER BY x.n",
+    )
+    .fetch_all(&admin)
+    .await?;
+    assert_eq!(tokens, ["t|f|t|widget", "t|t|t|widget"]);
+    assert_eq!(count(&admin, "SELECT count(*) FROM outbound_emails").await?, 2, "la remise sans jeton n'a rien écrit");
+    Ok(())
+}
+
+/// L'effacement n'attend pas un accusé en file, l'annule et révoque le lien de suivi ; aucun jeton ne s'ajoute après.
+#[tokio::test]
+async fn ac_p3_t1c_erasure_ends_form_ack_and_revokes_token() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    seed(&admin).await?;
+    assert!(acked(&pool, 1, "piege@example.net", now()?).await?);
+    let claimed = ack::claim(&pool, &cap(), now()?).await?.ok_or("aucun accusé réservé")?;
+    let (token, raw) = (TrackingToken::from_bytes([1; 16]), RawSha256::from_bytes([7; 32]));
+    ack::handed(&pool, &cap(), &claimed, Some(&token), &raw, 9, now()?).await?;
+    ack::finish(&pool, &cap(), &claimed, Some(("network", Some(HOUR))), now()?).await?;
+    let contact: String =
+        sqlx::query_scalar("SELECT id::text FROM contacts WHERE unverified_email = 'piege@example.net'")
+            .fetch_one(&admin)
+            .await?;
+    reauthenticate_admin(&admin, now()?.as_unix_micros()).await?;
+    let session = SessionHash::of_token(&ADMIN_SESSION);
+    let reauth = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson);
+    let erase = domain::authz::can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let reauth = Some(ErasureReauth { session: &session, token: &reauth });
+    let mut conn = pool.acquire().await?;
+    let role: String = sqlx::query_scalar("SELECT current_user::text").fetch_one(&mut *conn).await?;
+    assert_eq!(role, "app_rw", "l'effacement tourne avec les droits de l'application");
+    let erased = erasure::erase(&mut conn, &erase, reauth, ContactId::parse(&contact)?, now()?).await?;
+    assert!(matches!(erased, Erased::Now(_)));
+    let left = "SELECT count(*) FROM outbox WHERE kind = 'ack_email' AND cancelled_at IS NULL";
+    assert_eq!(count(&admin, left).await?, 0);
+    assert_eq!(count(&admin, "SELECT count(*) FROM tracking_tokens WHERE revoked_at IS NULL").await?, 0);
+    let late = TrackingToken::from_bytes([2; 16]);
+    assert!(ack::handed(&pool, &cap(), &claimed, Some(&late), &raw, 9, now()?).await.is_err());
+    assert_eq!(count(&admin, "SELECT count(*) FROM tracking_tokens").await?, 1);
     Ok(())
 }

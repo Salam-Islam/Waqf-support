@@ -155,6 +155,7 @@ flowchart TD
   web --> mail
   web --> store
   web --> domain
+  web --> kb
   authn --> store
   authn --> domain
   jobs --> authn
@@ -178,9 +179,9 @@ flowchart TD
 | `store` | PostgreSQL (`PgRepo`, sessions, registre des emails, outbox, audit) et blobs sur disque | base, disque |
 | `mail` | IMAP, SMTP, analyse MIME, nettoyage HTML, composition, lecture des secrets des boîtes | réseau |
 | `authn` | Seule à créer un `Principal`, depuis une session utilisable, avec les droits en plus actifs ; exception : l'auteur d'une réponse en file, pour ses actions de macro (P1-T12e3) | via `store` |
-| `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, recherche, équipe et droits, barre de parole, présence ; pages publiques du centre d'aide, éteintes par défaut (P4-T2a) | HTTP |
+| `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, centre d'aide, recherche, équipe et droits, barre de parole, présence ; pages publiques du centre d'aide, éteintes par défaut (P4-T2a) | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
-| `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |
+| `render` | Décoder puis réencoder une image en PNG, avec sa vignette JPEG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `bot-first-version`, `audit-check`, `images-retry` | tout |
 | `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, assemblage du contexte (sources entre marqueurs, P6-T2a), faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
@@ -251,8 +252,8 @@ flowchart TB
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
 | `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours |
 | `envoi` | si `send_replies = true` | envoie les annonces d'équipe aux membres (EMAIL §4.5), puis les réponses en file (§6) ou retient celles des boîtes en marche parallèle ; une boîte injoignable est écartée jusqu'à la fin du passage |
-| `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
-| `accuses` | si `auto_ack = true` (exige `send_replies`) | envoie les accusés de réception en file (EMAIL §4.2) ; ne touche pas à la demande |
+| `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés », puis y dépose la copie des réponses envoyées (`sent_copy = append`) (§6) |
+| `accuses` | si `auto_ack = true` (exige `send_replies`) | envoie les accusés de réception en file (EMAIL §4.2), avec un lien de suivi pour une demande du formulaire (P3-T1c) ; ne touche pas à la demande |
 | `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) ; rend à « Non assignées » celles d'un compte désactivé ou passé observateur |
 | `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si `auto_close = true`, ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
 | `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
@@ -337,10 +338,10 @@ sequenceDiagram
   J->>P: pièces jointes image en scan = pending
   J->>X: déposer id.req (octets de l'image)
   S->>X: prendre la requête (id.processing)
-  S->>S: décoder, réencoder en PNG, sans métadonnées
-  S->>X: écrire id.png, ou id.err (un code, jamais du contenu)
-  J->>X: lire la réponse : fichier ordinaire, taille bornée, signature PNG
-  J->>P: copie rangée dans les blobs, scan = clean (sinon error, sans relance)
+  S->>S: décoder, réencoder en PNG, sans métadonnées, et en tirer une vignette JPEG
+  S->>X: écrire id.thumb puis id.png, ou id.err (un code, jamais du contenu)
+  J->>X: lire la réponse : fichier ordinaire, taille bornée, signature PNG (JPEG pour la vignette)
+  J->>P: copie rangée dans les blobs, vignette dans la ligne, scan = clean (sinon error, sans relance)
 ```
 
 Une requête jamais prise (service arrêté), un dossier d'échange plein ou un stockage en panne ne comptent aucun essai : le passage est en
@@ -348,7 +349,7 @@ erreur et l'image attend. Une requête prise sans réponse, ou un contenu absent
 `app images-retry` (rôle `migrator`) remet en attente.
 
 La file est servie **à tour de rôle entre les messages** (une image de chaque message, puis la deuxième de chacun), et relue au plus tard après 45 s de copie : un email chargé d'images ne retarde pas les aperçus des autres.
-L'écran ne montre jamais l'image d'origine. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
+L'écran ne montre jamais l'image d'origine : l'aperçu sous le message est la vignette (320 × 240 au plus, `GET …/a/{id}/thumb`, ou la copie s'il n'y en a pas), le lien ouvre la copie. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
 
 Les **images du centre d'aide** (P4-T1e, `jobs::article_images`) suivent chaque lot dans la même tâche et le même dossier d'échange, même si ce lot
 a échoué. L'original vient de la base et la copie y retourne (`article_images`) : `ready`, ou `refused` (illisible, copie de plus de 8 Mio, trois
@@ -395,7 +396,8 @@ sequenceDiagram
     O->>P: trace de la remise (outbound_emails) : empreinte, taille, tentative
     O->>M: SMTP chiffré, Message-ID fixé avant l'envoi, adresse de réponse signée
     alt accepté par le serveur
-      O->>P: une transaction : message sent + PublicReplySent (CanRecordSend) ;<br/>« en attente », sauf si le client a écrit depuis la mise en file
+      O->>P: une transaction : message sent + PublicReplySent (CanRecordSend) ;<br/>« en attente », sauf si le client a écrit depuis la mise en file ;<br/>copie à déposer en file (outbox sent_copy) si la boîte est en append
+      O->>M: une minute après : Message-ID absent d'« Envoyés » ? y déposer la copie exacte (IMAP APPEND)
     else échec temporaire du message
       O->>P: nouvelle tentative après 1, 5, 15 puis 60 min (5 essais au plus)
     else boîte inutilisable (identifiants ou chiffrement refusés, serveur en panne)
@@ -412,7 +414,7 @@ sequenceDiagram
 
 L'outbox porte des identifiants et l'adresse du destinataire, figée au moment où l'agent écrit (celle qu'il a vue à l'écran) ; jamais
 le corps. Genre, message et destinataire d'une ligne ne se modifient plus (déclencheur SQL). La conversation ne passe « en attente »
-qu'à l'envoi effectif, et jamais par-dessus un message du client arrivé depuis la mise en file (ordre d'écriture, pas les dates). La boucle `envoi` tourne toutes les 5 secondes ; `controle_envoyes` traite à part les résultats inconnus (§4).
+qu'à l'envoi effectif, et jamais par-dessus un message du client arrivé depuis la mise en file (ordre d'écriture, pas les dates). La boucle `envoi` tourne toutes les 5 secondes ; `controle_envoyes` traite à part les résultats inconnus et les copies à déposer (§4) ; un dépôt raté ne change rien à la réponse (EMAIL §4.4).
 Marche parallèle (P2-T10a, EMAIL §4.6) : une boîte en `send_mode = 'parallel'` retient ses réponses au lieu de les envoyer (« retenue, non
 envoyée » sur la page, l'agent est prévenu près du bouton d'envoi, le renvoi est refusé) ; la commande du serveur `app mailbox-send-mode`
 prend la boîte `FOR UPDATE`, change le mode, retient ce qui attendait et écrit l'audit dans une transaction (couper l'envoi avec des réponses
@@ -524,6 +526,7 @@ erDiagram
   agents ||--o{ presence : "consulte ou écrit"
   conversations ||--o{ presence : "présence"
   conversations ||--o{ contact_form_replies : "créée par le formulaire"
+  conversations ||--o{ tracking_tokens : "suivie par lien"
   messages ||--o{ note_mentions : "mentionne"
   agents ||--o{ note_mentions : "mentionné"
 
@@ -604,6 +607,12 @@ erDiagram
     bytea key_sha256 PK
     uuid conversation_id FK
     timestamptz expires_at
+  }
+  tracking_tokens {
+    bytea token_hash PK
+    uuid conversation_id FK
+    timestamptz expires_at
+    timestamptz revoked_at
   }
   agents {
     uuid id PK
@@ -920,7 +929,7 @@ erDiagram
 ```
 
 **Centre d'aide** (P4-T1b) : une page par langue avec sa copie de travail ; versions publiées en ajout seul ; une traduction pointe son
-original et la version de l'original qu'elle traduit. Une version garde le lien vers ses images (P4-T1e). Aucun écran encore.
+original et la version de l'original qu'elle traduit. Une version garde le lien vers ses images (P4-T1e). L'éditeur (`/kb`, P4-T1f1b) écrit la copie de travail ; publier n'a pas encore d'écran.
 
 ```mermaid
 erDiagram
@@ -1054,7 +1063,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget, recherche du centre d'aide, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leurs images, `store::article_images`, leur rendu, `kb::article_html`, et leurs pages publiques, `web::help_public`, éteintes par défaut ; aucun écran d'écriture), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget, recherche du centre d'aide, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leurs images, `store::article_images`, leur rendu, `kb::article_html`, et un éditeur qui liste, écrit et montre l'aperçu, P4-T1f1b ; leurs pages publiques, `web::help_public`, sont éteintes par défaut ; ni publication à l'écran, ni envoi d'image), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
 antivirus (`clamd`), stockage objet,
 rebond de notre réponse relié à sa demande (P2-T4c2), annonce « SLA proche » (P2-T12), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 
@@ -1066,7 +1075,7 @@ Présent en partie seulement :
 - **Durées de conservation** (P2-T8b4) : le brut des emails et les fichiers envoyés ont leur réglage `[retention]`, éteint par défaut ; l'anonymisation des vieilles conversations (P2-T8b5) n'existe pas.
 - **Export d'un contact (RGPD)** : `store::contact_export` (capacité `CanExportPerson`), par la seule commande du serveur `app contact-export` : `export.json` et fichiers numérotés dans un dossier neuf, audit `contact.exported` (format : DATA_MODEL). Aucun écran.
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
-- **Formulaire de contact** : ses règles (`domain::contact_form`), sa preuve de travail (`domain::proof_of_work`, clé `web::contact_challenge`) et l'usage unique d'un défi (`store::contact_form`, table `contact_form_challenges`, sans lien avec les autres) existent (P3-T1a), ainsi que la création de la demande en une transaction (`store::contact_form::create`, relances dans `contact_form_replies`, P3-T1b) ; aucune route ne les appelle, et les accusés de réception inscrits dans l'outbox ne partent pas encore (P3-T1c, P3-T1d).
+- **Formulaire de contact** : ses règles (`domain::contact_form`), sa preuve de travail (`domain::proof_of_work`, clé `web::contact_challenge`) et l'usage unique d'un défi (`store::contact_form`, table `contact_form_challenges`, sans lien avec les autres) existent (P3-T1a), ainsi que la création de la demande en une transaction (`store::contact_form::create`, relances dans `contact_form_replies`, P3-T1b) ; l'accusé de réception et son lien de suivi (`tracking_tokens`, P3-T1c) partent par la tâche `accuses` si `form_ack_from` est réglé ; aucune route ne les appelle encore (P3-T1d) ni ne lit le lien (P3-T3).
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
 - **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée ne les montre pas encore (P1-T7d3).
 - **Marche parallèle** (P2-T10) : l'envoi coupé par boîte (P2-T10a : `mailboxes.send_mode`, réponses retenues, commande `app mailbox-send-mode`) et le rapprochement quotidien de chaque boîte avec le registre (P2-T10b : tâche `rapprochement`, tables `reconcile_reports`, `reconcile_gaps`, `reconcile_pending` et `inbound_copies`, alertes dans `/tasksz`) existent ; le tableau d'écarts pour l'administration (P2-T10c) non : les rapports se lisent en base.

@@ -33,6 +33,18 @@ struct Sent {
 
 /// L'accusé de `locale`, à `to`, en réponse à l'email `id` (avec `<>`), tel qu'il part puis tel qu'il se lit.
 fn sent(locale: &str, to: &str, id: Option<&str>, references: &[String], address: ReplyAddress) -> R<Sent> {
+    compose_with(locale, to, id, references, address, None)
+}
+
+/// Comme `sent`, avec le lien de suivi d'une demande du formulaire.
+fn compose_with(
+    locale: &str,
+    to: &str,
+    id: Option<&str>,
+    references: &[String],
+    address: ReplyAddress,
+    link: Option<&str>,
+) -> R<Sent> {
     let ack = OutgoingAck {
         mailbox: &EmailAddress::parse("support@example.org")?,
         reply_domain: "reply.example.org",
@@ -43,6 +55,7 @@ fn sent(locale: &str, to: &str, id: Option<&str>, references: &[String], address
         outbox_id: ROW,
         in_reply_to: id,
         references,
+        tracking_link: link,
         locale: &Locale::parse(locale)?,
         now: Timestamp::from_unix_micros(1_796_205_600_000_000)?,
     };
@@ -137,6 +150,7 @@ fn ac_p1_t16_ack_refuses_a_row_id_that_is_not_a_uuid() -> R<()> {
         outbox_id: "x>\r\nBcc: b@example.org",
         in_reply_to: None,
         references: &[],
+        tracking_link: None,
         locale: &locale,
         now: Timestamp::EPOCH,
     };
@@ -162,7 +176,49 @@ proptest! {
         prop_assert!(fixed.email.text.is_some_and(|t| t.contains("WS-12")));
         prop_assert_eq!(hostile.email.recipients.len(), 1);
         prop_assert!(!hostile.raw.contains("\nBcc:"));
+        // Accusé du formulaire : seuls la langue, le numéro et le lien comptent, quelle que soit l'adresse.
+        let form = |to: &str| compose_with(locale, to, None, &[], ReplyAddress::Signed, Some("https://x.example/t"))
+            .map_err(|e| TestCaseError::fail(e.to_string()));
+        let (fixed, hostile) = (form("nadia@example.net")?, form(&format!("{local}@example.net"))?);
+        prop_assert_eq!(&hostile.email.subject, &fixed.email.subject);
+        prop_assert_eq!(&hostile.email.text, &fixed.email.text);
     }
+}
+
+/// Accusé du formulaire (P3-T1c), lien de suivi compris : le texte exact, dans les trois langues, et rien d'autre.
+#[test]
+fn ac_p3_t1c_form_ack_texts_fr_ar_en() -> R<()> {
+    let link = "https://support.example.org/w/v1/track/0123456789abcdef0123456789abcdef";
+    let expected = [
+        (
+            "fr",
+            "Nous avons bien reçu votre message [WS-12]",
+            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro WS-12.\r\n\r\n\
+             Pour suivre votre demande, ouvrez ce lien personnel, à ne pas partager :\r\n{l}\r\n\r\n\
+             Si vous n'avez rien demandé, ignorez cet email.\r\n\r\nCeci est un message automatique.\r\nWaqf Support",
+        ),
+        (
+            "ar",
+            "لقد وصلتنا رسالتكم [WS-12]",
+            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: WS-12.\r\n\r\n\
+             لمتابعة طلبكم، افتحوا هذا الرابط الشخصي، ويرجى عدم مشاركته:\r\n{l}\r\n\r\n\
+             إذا لم ترسلوا أي طلب، فتجاهلوا هذه الرسالة.\r\n\r\nهذه رسالة آلية.\r\nWaqf Support",
+        ),
+        (
+            "tr",
+            "We have received your message [WS-12]",
+            "Hello,\r\n\r\nWe have received your message. Your request number is WS-12.\r\n\r\n\
+             To follow your request, open this personal link and do not share it:\r\n{l}\r\n\r\n\
+             If you did not ask for anything, ignore this email.\r\n\r\nThis is an automatic message.\r\nWaqf Support",
+        ),
+    ];
+    for (locale, subject, body) in expected {
+        let sent = compose_with(locale, "nadia@example.net", None, &[], ReplyAddress::Signed, Some(link))?;
+        assert_eq!(sent.email.subject, subject);
+        assert_eq!(sent.email.text.as_deref().map(str::trim_end), Some(body.replace("{l}", link).as_str()));
+        assert!(sent.raw.contains("Auto-Submitted: auto-replied\r\n"), "{}", sent.raw);
+    }
+    Ok(())
 }
 
 /// L'analyse garde les en-têtes par lesquels un email refuse une réponse automatique (`domain::ack`).

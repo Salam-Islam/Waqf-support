@@ -1,0 +1,31 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("rail-kb") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("rail-kb") }}</h1>
+<p>{{ tr.msg("kb-intro") }}</p>
+</div>
+<a class="button" href="/kb/new">{{ tr.msg("kb-new") }}</a>
+</header>
+{%- if unreadable > 0 %}
+<p role="alert" class="form-error">{{ tr.with("kb-unreadable", unreadable) }}</p>
+{%- else if shelves.is_empty() %}
+<p>{{ tr.msg("kb-empty") }}</p>
+{%- endif %}
+{%- for shelf in shelves %}
+<section aria-labelledby="collection-{{ loop.index }}">
+<h2 id="collection-{{ loop.index }}"{% if shelf.name.lang != tr.lang() %} lang="{{ shelf.name.lang }}"{% endif %}><bdi>{{ shelf.name.title }}</bdi></h2>
+<ul class="cles" role="list">
+{%- for line in shelf.lines %}
+<li class="article"><span class="article-nom"{% if line.name.lang != tr.lang() %} lang="{{ line.name.lang }}"{% endif %}><bdi>{{ line.name.title }}</bdi></span>
+<ul class="article-langues" role="list">
+{%- for page in line.pages %}
+<li><a href="/kb/{{ page.id }}">{{ page.language }} <span class="visually-hidden"><bdi>{{ line.name.title }}</bdi></span></a> <span class="mark mark-status">{{ tr.msg(page.state) }}</span>{% if let Some(note) = page.note %} <span class="mark mark-warn">{{ tr.msg(note) }}</span>{% endif %}</li>
+{%- endfor %}
+</ul></li>
+{%- endfor %}
+</ul>
+</section>
+{%- endfor %}
+{% endblock %}

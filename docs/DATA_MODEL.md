@@ -4,8 +4,8 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (7) : `drafts`, `redirects`, `bulletins`,
-> `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
+> Tables **Prévues** (6) : `drafts`, `redirects`, `bulletins`,
+> `kb_feedback`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
 > L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Le type `kb_authority` **Existe** (0099). Les types `bulletin_status`, `ai_task` et `ai_verdict`
 > sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
@@ -206,7 +206,7 @@ CREATE TABLE mailboxes (
   secret_ref    text NOT NULL CHECK (secret_ref ~ '^mailbox-[a-z0-9_-][a-z0-9_.-]{0,55}$'),  -- [DB] nom du secret, jamais le secret ; toujours « mailbox-… » (jamais csrf_key, db_password…), jamais « .. » (0012, = SecretName)
   enabled       boolean NOT NULL DEFAULT true,
   junk_folder   text CHECK (char_length(junk_folder) BETWEEN 1 AND 255 AND junk_folder !~ '[[:cntrl:]]'),  -- dossier des indésirables relevé aussi (découvert par \Junk ou configuré)
-  sent_folder   text CHECK (char_length(sent_folder) BETWEEN 1 AND 255 AND sent_folder !~ '[[:cntrl:]]'),  -- dossier « Envoyés » (0018) ; NULL : contrôle du résultat inconnu impossible (EMAIL §4.4)
+  sent_folder   text CHECK (char_length(sent_folder) BETWEEN 1 AND 255 AND sent_folder !~ '[[:cntrl:]]'),  -- dossier « Envoyés » (0018) ; NULL : contrôle du résultat inconnu impossible ; en 'append', dossier que le serveur marque \Sent (EMAIL §4.4)
   sent_copy     text NOT NULL DEFAULT 'append' CHECK (sent_copy IN ('server','append')),  -- qui dépose la copie dans « Envoyés »
   plus_addressing boolean NOT NULL DEFAULT false, -- la boîte accepte support+r.…@ (sinon : threading par en-têtes et sujet)
   imap_auth     text NOT NULL DEFAULT 'password' CHECK (imap_auth IN ('password','xoauth2')),  -- méthode d'authentification (EMAIL §1)
@@ -523,10 +523,13 @@ CREATE TABLE attachments (
   expires_at      timestamptz NOT NULL,                    -- réception + 90 jours (limits::ATTACHMENT_RETENTION)
   purged_at       timestamptz,                             -- contenu supprimé ; nom et taille restent (« pièce jointe expirée »)
   rendered_sha256 bytea CHECK (length(rendered_sha256) = 32),  -- copie PNG reconstruite d'une image (P1-T7b2b) ; NULL après la purge
-  render_attempts smallint NOT NULL DEFAULT 0                  -- requêtes prises sans réponse, ou contenu absent ou abîmé ; `error` à limits::RENDER_MAX_ATTEMPTS
+  render_attempts smallint NOT NULL DEFAULT 0,                 -- requêtes prises sans réponse, ou contenu absent ou abîmé ; `error` à limits::RENDER_MAX_ATTEMPTS
+  thumbnail       bytea CHECK (length(thumbnail) BETWEEN 1 AND 262144),  -- vignette JPEG de l'aperçu (limits::RENDER_THUMBNAIL_MAX_BYTES) ; NULL après la purge ou si la copie date d'avant 0105
+  CONSTRAINT attachments_thumbnail_with_copy CHECK (thumbnail IS NULL OR (rendered_sha256 IS NOT NULL AND purged_at IS NULL))
 );
 -- Migrations 0022 (P1-T7a) et 0023 (P1-T7b2b : `rendered_sha256`). [DB] app_rw : SELECT, INSERT, UPDATE de `purged_at`,
--- `rendered_sha256`, `render_attempts` et `scan` seulement (`scan` : `pending` → `clean` ou `error`, imposé par un déclencheur) ; app_ro : rien.
+-- `rendered_sha256`, `thumbnail`, `render_attempts` et `scan` seulement (`scan` : `pending` → `clean` ou `error`, imposé par un déclencheur) ; app_ro : rien.
+-- 0105 : `thumbnail`, dans la ligne et non dans les blobs : elle part avec la ligne à l'effacement d'une personne, et un déclencheur la retire avec la copie ou à la purge.
 -- 0070 : `migrator` seul peut aussi remettre `error` à `pending` (`app images-retry`).
 
 -- État : Existe (migration 0002).
@@ -710,10 +713,14 @@ CREATE TABLE presence (
 );
 
 -- ===== Outbox =====
-CREATE TYPE outbox_kind AS ENUM ('send_email','ack_email','notify_agent','ai_task','webhook');
--- État : Existe (migration 0002, modifiée par 0016, 0017, 0018, 0024 à 0026, 0064, 0101).
+CREATE TYPE outbox_kind AS ENUM ('send_email','ack_email','notify_agent','ai_task','webhook','sent_copy');
+-- État : Existe (migration 0002, modifiée par 0016, 0017, 0018, 0024 à 0026, 0061, 0064, 0101, 0106).
+-- sent_copy (0106, P1-T9b3, EMAIL §4.4) : copie d'une réponse envoyée à déposer dans « Envoyés » ; message_id = la réponse, recipient NULL,
+-- payload = '{}', not_before = l'instant de l'envoi, clé `sent_copy:<message>` ; écrite avec « envoyé ». sent_at = déposée ou déjà là ;
+-- lease_until échu = reprise (le dépôt cherche d'abord la copie), jamais unknown_result.
 -- ack_email (accusé de réception, EMAIL §4.2, P1-T16a) : message_id = l'email reçu, recipient figé, payload = '{}'. [DB] déclencheur
 -- outbox_one_ack_per_day (0101) : un second accusé vers la même adresse à moins de 24 h n'est pas inséré, même en concurrence.
+-- Demande du formulaire (P3-T1c) : message_id = son message, recipient = `contacts.unverified_email`, mêmes règles.
 CREATE TABLE outbox (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
   kind             outbox_kind NOT NULL,
@@ -725,7 +732,7 @@ CREATE TABLE outbox (
   not_before       timestamptz NOT NULL DEFAULT now(),   -- annulation d'envoi (délai réglé, 10 s par défaut)
   attempts         int NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),  -- limits::OUTBOX_MAX_ATTEMPTS
   next_attempt_at  timestamptz NOT NULL DEFAULT now(),
-  send_error       text CHECK (send_error ~ '^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient|compose_failed)(:[245][0-9]{2})?$'),
+  send_error       text CHECK (send_error ~ '^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient|compose_failed|attachment_missing|attachment_unavailable|imap_auth|folder_missing|copy_failed)(:[245][0-9]{2})?$'),
                    -- P1-T9a (0016, remplace last_error) : code catégorisé et code SMTP seulement ; une réponse SMTP brute peut citer l'adresse du destinataire
   sent_at          timestamptz,
   cancelled_at     timestamptz,                   -- notify_agent (P5-T14e1a) : annonce abandonnée, pas partie 24 h après le changement (NOTICE_MAX_AGE)
@@ -880,13 +887,17 @@ CREATE TABLE contact_form_replies (
   expires_at      timestamptz NOT NULL                 -- index contact_form_replies_expires_at_idx
 );
 
--- État : Prévu (P3-T1c). Aucune migration ne la crée.
+-- État : Existe (migration 0104, P3-T1c). Jetons de suivi du formulaire, envoyés seulement dans l'accusé de réception. La ligne
+-- s'écrit avec la trace de la remise, avant l'envoi ; un nouvel essai révoque le jeton du précédent. [DB] un seul jeton valable par
+-- demande (index unique partiel `tracking_tokens_one_live`) ; révocation définitive (déclencheur
+-- `tracking_tokens_revoked_for_good`). Un contact effacé : jetons révoqués par le déclencheur
+-- `contacts_erased_revoke_tracking`. app_rw : SELECT, INSERT, UPDATE (revoked_at) ; rien pour app_ro. Aucune page ne le lit encore ;
+-- `first_used_at` (première ouverture du lien = email vérifié, SPEC F-WIDGET-4b) viendra avec P3-T3.
 CREATE TABLE tracking_tokens (
-  token_hash       bytea PRIMARY KEY,             -- SHA-256 du jeton de 128 bits
-  conversation_id  uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  created_at       timestamptz NOT NULL DEFAULT now(),
-  expires_at       timestamptz NOT NULL,
-  first_used_at    timestamptz,                   -- première ouverture du lien = email vérifié (SPEC F-WIDGET-4b)
+  token_hash       bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),  -- SHA-256 du jeton de 128 bits
+  conversation_id  uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, -- index tracking_tokens_conversation_idx
+  created_at       timestamptz NOT NULL,
+  expires_at       timestamptz NOT NULL CHECK (expires_at > created_at),     -- limits::TRACKING_TOKEN_VALIDITY (90 jours)
   revoked_at       timestamptz
 );
 
@@ -1034,8 +1045,8 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `attachments` | lignes supprimées ; contenu et copie supprimés par la tâche `effacement` si plus aucune référence |
 | `drafts` | lignes des conversations du contact supprimées |
 | `reply_files` (ajout P2-T8b) | lignes des conversations du contact supprimées (nom de fichier) ; contenu supprimé s'il ne sert plus |
-| `outbox`, `outbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application)** : refus tant qu'une réponse au contact est en file (un accusé de réception en file est annulé d'abord, P1-T16a) ; puis `recipient` remplacé par `erased@invalid` (jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) et `payload` de l'outbox vidé, pour les messages des conversations du contact et ceux qu'il a écrits ailleurs. Seul `migrator` peut écrire cette valeur dans une adresse figée |
-| `tracking_tokens` | révoqués |
+| `outbox`, `outbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application)** : refus tant qu'une réponse au contact est en file (un accusé de réception en file est annulé d'abord, P1-T16a ; de même une copie à déposer dans « Envoyés », P1-T9b3, et l'effacement attend la fin d'un dépôt en cours ; la copie déjà déposée est dans la boîte IMAP, que l'application ne vide pas : OPERATIONS §3) ; puis `recipient` remplacé par `erased@invalid` (jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) et `payload` de l'outbox vidé, pour les messages des conversations du contact et ceux qu'il a écrits ailleurs. Seul `migrator` peut écrire cette valeur dans une adresse figée |
+| `tracking_tokens` | **Fait (0104)** : révoqués, dans la transaction qui marque le contact effacé (empreinte seule en base, aucune donnée personnelle) |
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
 | `articles`, `article_versions` | non concernés : textes de l'équipe, sans donnée d'un contact (règle d'écriture, aucun contrôle automatique) |

@@ -278,5 +278,8 @@ fn ac_p5_t14_team_changes_exhaustive() -> TestResult {
 #[test]
 fn ac_p5_t14_extras_in_effect_list() {
     let acting: Vec<Extra> = Extra::ALL.into_iter().filter(|extra| extra.in_effect()).collect();
-    assert_eq!(acting, [Extra::EditBot, Extra::EditHelpCenter, Extra::SharedMacros, Extra::TagCatalog]);
+    assert_eq!(
+        acting,
+        [Extra::EditBot, Extra::EditHelpCenter, Extra::PublishHelpCenter, Extra::SharedMacros, Extra::TagCatalog]
+    );
 }

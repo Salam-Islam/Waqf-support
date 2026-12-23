@@ -55,6 +55,7 @@ pub mod tag;
 pub mod text_diff;
 pub mod threading;
 pub mod timestamp;
+pub mod tracking;
 pub mod version;
 
 pub use conversation_number::{

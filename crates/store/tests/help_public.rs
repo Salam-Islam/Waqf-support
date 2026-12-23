@@ -5,7 +5,7 @@ use domain::article_image::{ArticleImageFile, address};
 use domain::article_info::{ArticleInfo, Authority, Codes, Validity};
 use domain::authz::{CanEditHelpCenter, CanPublishHelpCenter, can_edit_help_center, can_publish_help_center};
 use domain::rights::{Extra, Extras};
-use domain::{AgentId, ArticleId, CollectionId, Locale, Role, Timestamp, Version};
+use domain::{AgentId, ArticleId, ArticleImageId, CollectionId, Locale, Role, Timestamp, Version};
 use sqlx::PgPool;
 use sqlx::pool::PoolConnection;
 use store::articles::{self, NewArticle, Place};
@@ -91,6 +91,13 @@ impl Desk {
         let from = self.revision(id).await?;
         articles::publish_step(&mut self.conn, &self.publisher, from, step, at(0)?).await?;
         Ok(())
+    }
+    /// Le public voit-il cette image ? La réponse et la copie vont ensemble.
+    async fn sees(&mut self, image: ArticleImageId, micros: i64) -> R<bool> {
+        let seen = article_images::is_public(&mut self.conn, image, at(micros)?).await?;
+        let copy = article_images::for_public(&mut self.conn, image, at(micros)?).await?;
+        assert_eq!(copy.is_some(), seen, "{micros}");
+        Ok(seen)
     }
     async fn read(&mut self, lang: &str, name: &str) -> R<Option<PublicArticle>> {
         self.read_at("ecran", lang, name, 0).await
@@ -202,11 +209,68 @@ async fn ac_p4_t2_validity_hides_page_and_images() -> R {
     for (micros, seen) in [(9, false), (10, true), (19, true), (20, false)] {
         let page = desk.read_at("ecran", "fr", "veille", micros).await?;
         assert_eq!(page.as_ref().map(|page| &page.info), seen.then_some(&info), "{micros}");
-        let copy = article_images::for_public(&mut desk.conn, image, at(micros)?).await?;
-        assert_eq!(copy.is_some(), seen, "{micros}");
+        assert_eq!(desk.sees(image, micros).await?, seen, "{micros}");
         let other = desk.read_at("ecran", "ar", "sukun", micros).await?.ok_or("ar")?;
         assert_eq!(other.languages.len(), 1 + usize::from(seen), "{micros}");
     }
+    Ok(())
+}
+
+/// Une image ne sort que si une version en ligne la cite : un cas par condition. Sinon, une image pas encore publiée
+/// serait lisible par tous.
+#[tokio::test]
+async fn ac_p4_t2_image_public_only_when_live_version_cites_it() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let file = ArticleImageFile::parse(b"GIF89a".to_vec())?;
+    let image = article_images::add(&mut desk.conn, &desk.editor, &file, at(0)?).await?;
+    let waiting = article_images::add(&mut desk.conn, &desk.editor, &file, at(0)?).await?;
+    sqlx::query(
+        "UPDATE article_images SET state = 'ready', source = NULL, png = 'copie', width = 3, height = 2,
+                settled_at = now() WHERE id = $1::uuid",
+    )
+    .bind(image.as_uuid().to_string())
+    .execute(&pool)
+    .await?;
+    let id = desk.write(Place::Original(desk.shelf), "fr", "veille").await?;
+    let citing = text("Veille", &format!("![a]({})", address(image)))?;
+    let from = desk.revision(id).await?;
+    articles::revise(&mut desk.conn, &desk.editor, from, &citing, None, at(0)?).await?;
+    assert!(!desk.sees(image, 0).await?, "citée par un brouillon seulement");
+    desk.publish(id, &citing, None).await?;
+    assert!(desk.sees(image, 0).await?, "citée par la version en ligne");
+    let unknown = ArticleImageId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
+    assert!(!desk.sees(unknown, 0).await?, "identifiant inconnu");
+    // Liée à la version en ligne, mais sa copie n'est pas prête (la publication le refuse : écrit ici à la main).
+    sqlx::query("INSERT INTO article_version_images (article_id, number, image_id) VALUES ($1::uuid, 1, $2::uuid)")
+        .bind(id.as_uuid().to_string())
+        .bind(waiting.as_uuid().to_string())
+        .execute(&pool)
+        .await?;
+    assert!(!desk.sees(waiting, 0).await?, "copie pas encore prête");
+    for (from, until, seen) in [
+        (Some(1), None, false),
+        (Some(0), None, true),
+        (None, Some(0), false),
+        (None, Some(1), true),
+        (None, None, true),
+    ] {
+        sqlx::query(
+            "UPDATE article_versions SET valid_from = 'epoch'::timestamptz + $1 * interval '1 microsecond',
+                    valid_until = 'epoch'::timestamptz + $2 * interval '1 microsecond'",
+        )
+        .bind(from.map(|micros: i64| NOW + micros))
+        .bind(until.map(|micros: i64| NOW + micros))
+        .execute(&pool)
+        .await?;
+        assert_eq!(desk.sees(image, 0).await?, seen, "de {from:?} à {until:?}");
+    }
+    desk.publish(id, &text("Veille", "sans image")?, None).await?;
+    assert!(!desk.sees(image, 0).await?, "citée par une version remplacée");
+    desk.publish(id, &citing, None).await?;
+    assert!(desk.sees(image, 0).await?, "de nouveau citée");
+    desk.step(id, PublishStep::Unpublish).await?;
+    assert!(!desk.sees(image, 0).await?, "article dépublié");
     Ok(())
 }
 

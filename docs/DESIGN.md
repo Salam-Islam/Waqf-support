@@ -29,7 +29,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
 
 | Zone | Contenu | Largeur |
 |---|---|---|
-| Navigation (`.rail`) | « À moi », « Libres », « Mentions », « Toutes » ; les pages (réponses types, équipe, chiffres) ; au pied, réglages, commandes, aide et profil | 88 px (`--rail`) |
+| Navigation (`.rail`) | « À moi », « Libres », « Mentions », « Toutes » ; les pages (réponses types, centre d'aide, équipe, chiffres) ; au pied, réglages, commandes, aide et profil | 88 px (`--rail`) |
 | Liste (`.liste`) | Titre de la vue, recherche (`/`), « Trier et filtrer », onglets, demandes en retard s'il y en a, les demandes | 316 px (`--liste`), repliable |
 | Demande (`.flux`) | En-tête, conversation (`#fil`), champ (`.saisie`), l'un sous l'autre | le reste, texte de 740 px au plus (`--texte`) |
 | Panneau (`#fiche`) | Contact et ses demandes, puis classement (numéro, priorité, langue, étiquettes) | 304 px (`--panneau`), repliable |
@@ -116,6 +116,13 @@ rester utilisable et ne jamais déborder sur un téléphone.
     gardé dans l'onglet jusqu'à son enregistrement ou la déconnexion.
   - Créer : `/responses/new`, dans la même page ; le réglage de la langue d'origine de l'équipe n'est que là, plié.
   - Sous 48 rem : la liste ou la réponse, jamais les deux, avec un lien de retour ; l'original passe au-dessus de sa traduction.
+- Centre d'aide (P4-T1f1), dans la colonne des autres pages : un article par ligne sous le titre de sa collection, chaque langue avec
+  son état en mots. En écriture, le champ d'un côté, l'aperçu de l'autre (dessous sous 48 rem) ; « Enregistrer » est le seul bouton
+  plein. La réponse ne remplace jamais le champ : le message, l'état et la révision changent autour de lui, le curseur et
+  l'aperçu restent. Message et aperçu s'annoncent (`role="status"`) sans prendre le focus ; le champ refusé est marqué
+  (`aria-invalid`). Un conflit montre le texte en vigueur au-dessus de l'aperçu. Un texte commencé revient, comme pour les réponses
+  types, avec sa collection, sa langue et son adresse. Citation : trait au début de ligne. En arabe, l'italique devient un
+  soulignement pointillé, le gras reste gras.
 - Aucune demande choisie : une étoile à huit branches et une phrase. L'autre place du motif est le pied de la navigation,
   jamais sous un texte de la liste.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.
