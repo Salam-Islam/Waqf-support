@@ -1190,3 +1190,44 @@ async fn ac_p1_t21_title_per_language() -> R {
     }
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (T8) : une traduction qui cite le bon texte mais n'a pas autant de paragraphes est à revoir (un
+/// paragraphe oublié partait sans avertissement). Le texte d'email compte seulement si la traduction en a un.
+#[tokio::test]
+async fn ac_p1_t21_translation_missing_a_passage_is_late() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let kb = kb(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let new = NewResponse {
+        title: title()?,
+        scope: ResponseScope::Public,
+        official: false,
+        origin: locale("fr")?,
+        original: translation("Bonjour.\n\nOuvrez les réglages.\n\nMerci.", Some("Bonjour.\n\nMerci."))?,
+    };
+    let id = responses::create(&mut conn, Editor::Kb(&kb), &new, now()?).await?;
+    let whole = "مرحبا.\n\nافتحوا الإعدادات.\n\nشكرا.";
+    for (expected, common, email, late) in [
+        (None, "مرحبا.", None, true),
+        (Some(1), whole, None, false),
+        (Some(2), whole, Some("مرحبا."), true),
+        (Some(3), whole, Some("مرحبا.\n\nشكرا."), false),
+        (Some(4), "مرحبا.\n\nافتحوا.\n\nشكرا.\n\nسلام.", None, true),
+    ] {
+        let change = Revise {
+            lang: locale("ar")?,
+            expected,
+            translation: translation(common, email)?,
+            source_revision: Some(1),
+            passage_sources: None,
+            title: None,
+        };
+        responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
+        let response = responses::get(&mut conn, id).await?;
+        let ar = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
+        assert_eq!(response.late(ar), late, "{expected:?}");
+        let listed = responses::list(&mut conn).await?.rows.into_iter().find(|r| r.id == id).map(|r| r.late);
+        assert_eq!(listed, Some(if late { vec![locale("ar")?] } else { vec![] }), "{expected:?}");
+    }
+    Ok(())
+}
