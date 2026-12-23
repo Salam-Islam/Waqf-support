@@ -565,7 +565,7 @@ pub const TRIAGE_FORM_MAX_BYTES: usize = KIB;
 pub const TAG_FORM_MAX_BYTES: usize = 4 * KIB;
 /// Page `/admin/emails` (P1-T2) : emails non traités listés, au plus.
 pub const UNPROCESSED_EMAILS_PAGE_MAX: u16 = 200;
-/// Page `/admin/team` (« Qui peut quoi », P5-T14d2a) : comptes actifs listés, au plus.
+/// Page `/admin/team` (« Équipe », P5-T14d2a) : comptes actifs listés, au plus.
 pub const TEAM_PAGE_MAX: u16 = 500;
 /// Envoi SMTP : durée maximale d'une session entière (connexion, chiffrement, identification, message), en secondes.
 pub const SMTP_SESSION_TIMEOUT_SECS: u64 = 120;

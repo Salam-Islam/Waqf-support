@@ -17,14 +17,16 @@ use store::team::{self, TeamError};
 
 use crate::admin_team::{day, role_key};
 use crate::admin_team_member::{RoleChoice, authorized, finish_with, internal};
+use crate::inbox::Nav;
 use crate::invitation::new_invitation_token;
 use crate::session::Signed;
-use crate::{AppState, assets, i18n, render, with_csrf};
+use crate::{AppState, assets, i18n, render, with_nav};
 
 #[derive(Template)]
 #[template(path = "admin_team_invite.html")]
 struct InvitePage<'a> {
     tr: i18n::Tr<'a>,
+    nav: Nav,
     csrf_token: String,
     purpose: &'static str,
     roles: Vec<RoleChoice>,
@@ -55,9 +57,10 @@ pub(crate) async fn page(
         Ok(found) => found,
         Err(error) => return internal(&error),
     };
-    with_csrf(&state, &headers, |tr, csrf_token| {
-        render(&InvitePage { tr, csrf_token, purpose: "manage_team", roles, open, cut })
+    with_nav(&state, &headers, &principal, "/admin/team", |tr, csrf_token, nav| {
+        render(&InvitePage { nav, tr, csrf_token, purpose: "manage_team", roles, open, cut })
     })
+    .await
 }
 
 async fn open_rows(state: &AppState, cap: &CanManageTeam) -> Result<(Vec<OpenRow>, bool), TeamError> {
