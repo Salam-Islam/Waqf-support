@@ -1,4 +1,4 @@
-# Fuzzing de nuit (P2-T3, TESTING §7) : 10 min par cible, sur main. Jamais lancé par une PR ni par une poussée : la file des
+# Fuzzing de nuit (P2-T3, TESTING, chapitre 7) : 10 min par cible, sur main. Jamais lancé par une PR ni par une poussée : la file des
 # runners est le goulot de la CI, et le corpus versionné est déjà rejoué à chaque PR par un test ordinaire.
 # Un seul runner, une cible après l'autre. Lecture seule, aucun secret, aucun cache écrit.
 # Dépôt public : ni artefact ni cache, car n'importe qui pourrait y lire une entrée qui révèle une faille pas encore corrigée.
