@@ -574,6 +574,36 @@ async fn ac_p1_t9_settled_reply_reported_once() -> TestResult {
     Ok(())
 }
 
+/// Retrouvé dans « Envoyés », mais entre la lecture et l'écriture un avis de non-remise a donné l'issue de la ligne, ou
+/// une ligne plus récente existe : rien ne change (P2-T4c2 ; l'avis lui-même : `testkit/tests/bounce.rs`).
+#[tokio::test]
+async fn ac_p2_t4_bounce_settle_needs_the_last_line_still_unknown() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, message) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let cap = testkit::send_worker_capability;
+    send::finish_failed(&app, cap(), &claimed, "unknown_result", None, at_us(T0)?).await?;
+    let mailbox_id: String = sqlx::query_scalar("SELECT id::text FROM mailboxes").fetch_one(&pool).await?;
+    let item = send::Unsettled { outbox_id: claimed.outbox_id, message_id: message.to_string(), mailbox_id };
+    for (change, undo) in [
+        ("UPDATE outbox SET send_error = 'smtp_permanent'", "UPDATE outbox SET send_error = 'unknown_result'"),
+        (
+            "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, dead_at, send_error, created_at)
+             SELECT kind, 'send_email:0:2', payload, message_id, recipient, now(), 'unknown_result', created_at + interval '1 minute' FROM outbox",
+            "DELETE FROM outbox WHERE idempotency_key = 'send_email:0:2'",
+        ),
+    ] {
+        sqlx::query(change).execute(&pool).await?;
+        assert!(!send::settle_sent(&app, cap(), &item, at_us(T0 + SECOND)?).await?, "{change}");
+        assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'sent'").await?, 0);
+        assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'reply.settled_sent'").await?, 0);
+        sqlx::query(undo).execute(&pool).await?;
+    }
+    assert!(send::settle_sent(&app, cap(), &item, at_us(T0 + SECOND)?).await?, "la ligne est de nouveau inconnue");
+    Ok(())
+}
+
 /// Un message annulé (ou déjà parti) ne se réserve plus.
 #[tokio::test]
 async fn ac_p1_t9b_claim_skips_message_no_longer_queued() -> TestResult {

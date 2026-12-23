@@ -164,14 +164,22 @@ fn any_failed() -> Command {
     Command::RecordPublicReplyFailed { cap: CanRecordSend::for_send_worker(), message: any_message() }
 }
 
+/// Avis de non-remise : même bras de `decide` que `any_failed` (`ac_p2_t4_bounce_has_the_effect_of_a_failed_send`), donc
+/// prouvé une seule fois : l'ajouter aux deux preuves d'envoi épuisait la mémoire.
+fn any_bounced() -> Command {
+    Command::RecordPublicReplyBounced { cap: CanIngest::for_reception_job(), message: any_message() }
+}
+
 /// K3, commandes de statut : mettre en attente, résoudre, rouvrir, réveiller (agent ou échéance), spam (agent ou système),
-/// « pas un spam » (admin), message reçu, réponse notée partie (rien reçu depuis, ou quelque chose) ou en échec.
+/// « pas un spam » (admin), message reçu, réponse notée partie (rien reçu depuis, ou quelque chose), en échec ou
+/// non remise.
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_version_monotonic_status() {
-    let command = match kani::any::<u8>() % 11 {
+    let command = match kani::any::<u8>() % 12 {
         9 => any_sent(any_since()),
         10 => any_failed(),
+        11 => any_bounced(),
         0 => Command::Snooze { cap: any_handler(), until: any_time() },
         8 => Command::WakeSnoozed,
         7 => Command::NotSpam { cap: any_admin() },
@@ -455,6 +463,8 @@ fn kani_thread_priority() {
         ThreadDecision::Attach { conversation, .. } => Some(conversation),
         ThreadDecision::NewLinked { previous, .. } => Some(previous),
         ThreadDecision::New => None,
+        // Un avis de non-remise ne passe pas par `resolve`.
+        ThreadDecision::Bounce { .. } => unreachable!(),
     };
     let decision = resolve(token, headers, subject, &known);
     let first_own = headers.iter().filter_map(|id| find(*id)).find(|k| k.sender == SenderCheck::Contact);
