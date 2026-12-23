@@ -1,0 +1,197 @@
+//! Réglages que l'équipe change depuis l'application (P2-T8a, SPEC F-ADMIN-1). Deux groupes : le quotidien (D17,
+//! administrateur) et ce qui ferme ou supprime pour toujours (D20, propriétaire avec sa clé). Un groupe jamais enregistré
+//! garde les valeurs de la configuration du serveur. Bornes : celles de `limits`, les mêmes que pour la configuration ;
+//! la base les tient aussi (migration 0110).
+
+use std::time::Duration;
+
+use crate::conversation::Priority;
+use crate::limits;
+use crate::reply::CancelWindow;
+use crate::retention::{RetentionMode, RetentionPolicy};
+use crate::sla::{AutoClose, AutoDelays, SlaPolicy, SlaTargets};
+
+/// Un réglage : son nom (colonne, champ du formulaire, journal) et ses bornes. `never` : 0 veut dire « jamais ».
+#[derive(Debug, PartialEq, Eq)]
+pub struct Field {
+    pub name: &'static str,
+    pub min: u32,
+    pub max: u32,
+    pub never: bool,
+}
+
+impl Field {
+    const fn new(name: &'static str, min: u32, max: u32) -> Self {
+        Self { name, min, max, never: false }
+    }
+
+    const fn or_never(name: &'static str, min: u32, max: u32) -> Self {
+        Self { name, min, max, never: true }
+    }
+
+    fn check(&self, value: u32) -> Result<(), SettingError> {
+        if (self.never && value == 0) || (self.min..=self.max).contains(&value) {
+            Ok(())
+        } else {
+            Err(SettingError::OutOfRange(self.name))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SettingError {
+    #[error("réglage {0} hors des bornes")]
+    OutOfRange(&'static str),
+    #[error("réglage {0} : première réponse après la résolution")]
+    FirstAfterResolution(&'static str),
+    /// Une borne de ce module a quitté celle du type qu'elle règle.
+    #[error("réglage refusé par le domaine")]
+    Refused,
+}
+
+const TARGET_MAX: u32 = limits::SLA_TARGET_MAX_HOURS;
+
+/// Le quotidien : résolution automatique, délai d'annulation d'une réponse, objectifs de réponse par priorité.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Everyday([u32; 10]);
+
+impl Everyday {
+    /// Dans l'ordre des valeurs. La borne de l'annulation est `limits::REPLY_CANCEL_WINDOW_MAX_SECS`.
+    pub const FIELDS: [Field; 10] = [
+        Field::new("auto_resolve_hours", limits::AUTO_RESOLVE_MIN_HOURS, limits::AUTO_DELAY_MAX_HOURS),
+        Field::new("reply_cancel_secs", 0, 30),
+        Field::new("sla_low_first_hours", 1, TARGET_MAX),
+        Field::new("sla_low_resolution_hours", 1, TARGET_MAX),
+        Field::new("sla_normal_first_hours", 1, TARGET_MAX),
+        Field::new("sla_normal_resolution_hours", 1, TARGET_MAX),
+        Field::new("sla_high_first_hours", 1, TARGET_MAX),
+        Field::new("sla_high_resolution_hours", 1, TARGET_MAX),
+        Field::new("sla_urgent_first_hours", 1, TARGET_MAX),
+        Field::new("sla_urgent_resolution_hours", 1, TARGET_MAX),
+    ];
+
+    pub fn from_values(values: [u32; 10]) -> Result<Self, SettingError> {
+        Self::FIELDS.iter().zip(values).try_for_each(|(field, value)| field.check(value))?;
+        let [_, _, targets @ ..] = values;
+        let [_, _, fields @ ..] = &Self::FIELDS;
+        let (pairs, names) = (targets.as_chunks::<2>().0, fields.as_chunks::<2>().0);
+        for ([first, _], [reply, resolution]) in names.iter().zip(pairs) {
+            if reply > resolution {
+                return Err(SettingError::FirstAfterResolution(first.name));
+            }
+        }
+        Ok(Self(values))
+    }
+
+    #[must_use]
+    pub fn values(self) -> [u32; 10] {
+        self.0
+    }
+}
+
+/// Ce qui ne revient pas : clôture automatique (heures après la résolution), copie brute des emails (jours après la
+/// réception), fichiers envoyés (jours après la clôture). 0 : jamais.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lasting([u32; 3]);
+
+impl Lasting {
+    pub const FIELDS: [Field; 3] = [
+        Field::or_never("auto_close_hours", limits::AUTO_CLOSE_MIN_HOURS, limits::AUTO_DELAY_MAX_HOURS),
+        Field::or_never("raw_days", limits::RAW_RETENTION_MIN_DAYS, limits::RETENTION_MAX_DAYS),
+        Field::or_never("sent_file_days", limits::SENT_FILE_RETENTION_MIN_DAYS, limits::RETENTION_MAX_DAYS),
+    ];
+
+    pub fn from_values(values: [u32; 3]) -> Result<Self, SettingError> {
+        Self::FIELDS.iter().zip(values).try_for_each(|(field, value)| field.check(value))?;
+        Ok(Self(values))
+    }
+
+    #[must_use]
+    pub fn values(self) -> [u32; 3] {
+        self.0
+    }
+}
+
+/// Les réglages en vigueur, tels que les tâches et les écrans les lisent. Par défaut, rien n'est fermé ni supprimé.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ServiceSettings {
+    pub delays: AutoDelays,
+    pub close: AutoClose,
+    pub sla: SlaPolicy,
+    pub cancel: CancelWindow,
+    pub retention: Option<RetentionPolicy>,
+}
+
+impl ServiceSettings {
+    #[must_use]
+    pub fn everyday(&self) -> Everyday {
+        let first = |priority| hours(self.sla.targets(priority).first_response());
+        let resolution = |priority| hours(self.sla.targets(priority).resolution());
+        Everyday([
+            hours(self.delays.resolve_after()),
+            u32::try_from(self.cancel.secs()).unwrap_or(u32::MAX),
+            first(Priority::Low),
+            resolution(Priority::Low),
+            first(Priority::Normal),
+            resolution(Priority::Normal),
+            first(Priority::High),
+            resolution(Priority::High),
+            first(Priority::Urgent),
+            resolution(Priority::Urgent),
+        ])
+    }
+
+    /// Une durée à l'essai (`RetentionMode::Count`, configuration du serveur) ne supprime rien : elle vaut « jamais ».
+    #[must_use]
+    pub fn lasting(&self) -> Lasting {
+        let deletes = self.retention.filter(|policy| policy.mode() == RetentionMode::Delete);
+        let days = |keep: Option<Duration>| keep.map_or(0, |keep| hours(keep) / 24);
+        Lasting([
+            match self.close {
+                AutoClose::On => hours(self.delays.close_after()),
+                AutoClose::Off => 0,
+            },
+            days(deletes.and_then(RetentionPolicy::raw)),
+            days(deletes.and_then(RetentionPolicy::sent_files)),
+        ])
+    }
+
+    pub fn with_everyday(self, new: Everyday) -> Result<Self, SettingError> {
+        let [resolve, cancel, low1, low2, normal1, normal2, high1, high2, urgent1, urgent2] = new.0;
+        let targets = |first, resolution| SlaTargets::from_hours(first, resolution).map_err(|_| SettingError::Refused);
+        Ok(Self {
+            delays: delays(resolve, hours(self.delays.close_after()))?,
+            cancel: CancelWindow::parse(u64::from(cancel)).map_err(|_| SettingError::Refused)?,
+            sla: SlaPolicy::default()
+                .with(Priority::Low, targets(low1, low2)?)
+                .with(Priority::Normal, targets(normal1, normal2)?)
+                .with(Priority::High, targets(high1, high2)?)
+                .with(Priority::Urgent, targets(urgent1, urgent2)?),
+            ..self
+        })
+    }
+
+    /// Enregistrées depuis l'application, les durées de conservation suppriment pour de vrai : l'essai est le nombre
+    /// montré avant de confirmer.
+    pub fn with_lasting(self, new: Lasting) -> Result<Self, SettingError> {
+        let [close, raw, sent] = new.0.map(|value| (value > 0).then_some(value));
+        let resolve = hours(self.delays.resolve_after());
+        Ok(Self {
+            delays: delays(resolve, close.unwrap_or(hours(self.delays.close_after())))?,
+            close: if close.is_some() { AutoClose::On } else { AutoClose::Off },
+            retention: (raw.is_some() || sent.is_some())
+                .then(|| RetentionPolicy::from_days(RetentionMode::Delete, raw, sent))
+                .transpose()
+                .map_err(|_| SettingError::Refused)?,
+            ..self
+        })
+    }
+}
+
+fn delays(resolve: u32, close: u32) -> Result<AutoDelays, SettingError> {
+    AutoDelays::from_hours(resolve, close).map_err(|_| SettingError::Refused)
+}
+
+fn hours(duration: Duration) -> u32 {
+    u32::try_from(duration.as_secs() / 3_600).unwrap_or(u32::MAX)
+}
