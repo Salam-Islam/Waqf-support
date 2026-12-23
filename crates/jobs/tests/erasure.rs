@@ -736,5 +736,22 @@ async fn ac_p2_t8b_failed_followups_alert_once() -> TestResult {
     let alerts = capture.messages("fiches liées à un effacé en échec, nouvel essai au prochain passage");
     let counts: Vec<_> = alerts.iter().map(|line| line.get("contacts").map(String::as_str)).collect();
     assert_eq!(counts, [Some("2")]);
+    // Une base qui s'arrête arrête le passage : aucune fiche n'est comptée en échec ni repoussée.
+    let order = "SELECT string_agg(contact_id || ' ' || queued_at, ',' ORDER BY contact_id) FROM erasure_followups";
+    let queued: Option<String> = sqlx::query_scalar(order).fetch_one(&pool).await?;
+    sqlx::raw_sql(
+        "CREATE OR REPLACE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN RAISE EXCEPTION 'arrêt de test' USING ERRCODE = '57P01'; END $$",
+    )
+    .execute(&pool)
+    .await?;
+    let stopped = pass(&pool, &blobs, &signed(&dir)?, now()?).await;
+    assert!(matches!(stopped, Err(PassError::Store(_))), "{stopped:?}");
+    assert_eq!(sqlx::query_scalar::<_, Option<String>>(order).fetch_one(&pool).await?, queued);
+    // Réparée : tout est effacé, sans nouvelle alerte.
+    sqlx::raw_sql("DROP TRIGGER test_refuse ON contacts").execute(&pool).await?;
+    let done = pass(&pool, &blobs, &signed(&dir)?, now()?).await?;
+    assert_eq!((done.followed, done.failed), (2, 0));
+    assert_eq!(capture.messages("fiches liées à un effacé en échec, nouvel essai au prochain passage").len(), 1);
     Ok(())
 }
