@@ -133,7 +133,7 @@ const SCREENS: [(&str, u32); 22] = [
     ("/inbox?view=open&reply=awaited", LIST_SQL),
     ("/inbox?view=resolved&language=ar", LIST_SQL),
     ("/inbox?view=open&language=und", LIST_SQL),
-    ("/inbox?view=resolved&channel=widget", LIST_SQL),
+    ("/inbox?view=resolved&channel=email", LIST_SQL),
     ("/inbox?view=resolved&tag=sujet-4", TAGGED_LIST_SQL),
     ("/c/{page2}", REQUEST_SQL),
     ("/c/WS-2", REQUEST_SQL),
