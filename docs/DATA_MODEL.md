@@ -385,6 +385,19 @@ CREATE TABLE erasure_blobs (
   blob_sha256 bytea PRIMARY KEY CHECK (octet_length(blob_sha256) = 32),
   queued_at   timestamptz NOT NULL
 );
+-- Empreintes des bruts purgés par un effacement (P2-T8b1-suite, migration 0094, purges d'avant reprises), copiées dans la liste
+-- hors base. Un brut de même empreinte enregistré ensuite (boîte IMAP relue après une restauration) est purgé dès son
+-- enregistrement ; un brut arrivé avant son empreinte est purgé au passage suivant de la tâche `effacement`. app_rw : SELECT,
+-- INSERT (refusé si un message d'un contact en service vient de ce brut : `erased_raw_guard`), UPDATE (listed_at).
+CREATE TABLE erased_raws (
+  raw_sha256 bytea PRIMARY KEY CHECK (octet_length(raw_sha256) = 32),
+  listed_at  timestamptz
+);
+-- Fiches liées à effacer à la suite d'un effacement (P2-T8b1-suite, 0094). app_rw : SELECT, INSERT, DELETE, UPDATE (queued_at).
+CREATE TABLE erasure_followups (
+  contact_id uuid PRIMARY KEY REFERENCES contacts(id) ON DELETE CASCADE,
+  queued_at  timestamptz NOT NULL
+);
 
 -- ===== Conversations et messages =====
 CREATE TYPE conv_status   AS ENUM ('open','pending','snoozed','resolved','closed','spam');
@@ -981,12 +994,13 @@ qui peut contenir une donnée personnelle DOIT être ajouté ici, avec son test 
 
 **Existe (P2-T8b, lot 1, migration 0091)** : `store::erasure::erase` (capacité `CanErasePerson`, D3) appelle la fonction SQL `erase_contact`, qui traite
 toutes les lignes ci-dessous dans la transaction de l'appel, sous le rôle de l'application, et écrit l'identifiant dans `contact_erasures` ; l'audit
-`contact.erased` (auteur, identifiant du contact, aucun détail) est dans la même transaction. Refus sans rien changer tant qu'une réponse au contact
+`contact.erased` (auteur, identifiant du contact, nombres de fiches liées et laissées) est dans la même transaction. Refus sans rien changer tant qu'une réponse au contact
 est en file ou qu'un email stocké attend son traitement dans une boîte de ses demandes ; ré-authentification « clé » de l'agent consommée dans la
 même transaction (`ReauthPurpose::ErasePerson`). Un effacement ne se défait pas et ne se pose qu'avec sa ligne de `contact_erasures` (vérifié à la
 validation). Après l'effacement, la base refuse toute nouvelle adresse, conversation ou message du contact effacé, tout message de quelque genre dans
 ses demandes, tout rattachement à lui ou depuis lui (`contact_id`, `author_contact_id`, `conversation_id` : l'ancien contact compte aussi),
-toute pièce jointe sur un de ses messages, et toute réécriture de ses demandes (brouillon, fichier joint, sujet, attributs, corps) : erreur typée
+toute demande neuve, même d'un autre contact, qui suit une de ses demandes (`previous_conversation_id`), toute pièce jointe sur un de ses
+messages, et toute réécriture de ses demandes (brouillon, fichier joint, sujet, attributs, corps) : erreur typée
 « demande effacée » (`RepoError::Erased`). Les droits d'effacement de l'application valent pour tout rôle sauf `migrator` et un superutilisateur
 (un autre membre de `app_rw` n'y échappe pas). Un conflit de verrou passager (interblocage, sérialisation, attente trop longue) rend « occupé »,
 comme une réponse en file : rien n'a changé. Un email qui cite une demande effacée (numéro, jeton, en-têtes) ouvre une
@@ -1002,7 +1016,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 
 | Élément | Traitement |
 |---|---|
-| `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures` |
+| `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures`. **Fiches liées (P2-T8b1-suite, 0094, `linked_contacts`)** : le lien part des adresses de la fiche effacée (vérifiées, non vérifiée, et `email_meta.from_address` de ses messages, seule trace d'un email dont DMARC échoue). Les fiches « ombres » (aucune adresse vérifiée, et rien que des adresses de la personne) sont effacées à sa suite, chacune avec sa ligne d'audit. Une adresse que la personne n'a pas prouvée et qui est celle d'une autre fiche ne relie personne : l'effacement aboutit, l'autre fiche reste entière, et l'audit garde le nombre de fiches laissées (`kept`), sans adresse. Une fiche liée qui a aussi une adresse à elle, ou qui a écrit sous une autre adresse, n'est **jamais** effacée d'office ; l'effacement est refusé en la nommant (`ErasureError::Linked`), à effacer à part si c'est la même personne. Deux fiches sans adresse vérifiée qui annoncent la même adresse, que personne n'a vérifiée, partent ensemble : c'est l'adresse que l'on efface. Les ombres sont notées dans la transaction de l'effacement (`erasure_followups`, nombre `linked` à l'audit), puis effacées à la suite par la tâche `effacement`, au plus 500 par passage (audit `contact.erasure.followup`), relues sous verrou ; une fiche refusée passe derrière les autres : une inondation d'emails usurpés ne retarde pas l'effacement. Limites : un `From` illisible qui contient l'adresse parmi d'autres mots n'est pas relié |
 | `contact_emails` | lignes supprimées (l'adresse non vérifiée y est d'abord ajoutée le temps de la transaction, pour retrouver ses bruts) |
 | `messages` (toutes celles de ses conversations, notes comprises, et celles qu'il a écrites ailleurs) | `body_text` remplacé par un texte fixe « [effacé] », `body_new_text` et `body_html_clean` à NULL |
 | `conversations` | `subject` vidé, `attributes` vidés (`{}` : aucune clé n'est sûre d'être non personnelle) |
@@ -1015,7 +1029,9 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
 | `articles`, `article_versions` | non concernés : textes de l'équipe, sans donnée d'un contact (règle d'écriture, aucun contrôle automatique) |
-| `inbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application ; `inbound_outcomes.sender_sha256` de ses adresses remis à NULL)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement. Limites : un brut dont le `From` ou le fichier était illisible au traitement, un brut mis en échec sans être relu (P1-T18c), ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |
+| `inbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application ; `inbound_outcomes.sender_sha256` de ses adresses remis à NULL)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement ; par l'application, refus tant qu'un email attend dans une boîte activée, quelle qu'elle soit (sauf rejeu de la liste : seulement les boîtes de ses demandes), et un email purgé pendant son traitement ne crée rien. Limites : un brut dont le `From` ou le fichier était illisible au traitement, un brut mis en échec sans être relu (P1-T18c), ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |
+| Boîte IMAP (P2-T8b1-suite) | **Fait en partie (0094)** : l'empreinte de chaque brut purgé est gardée (`erased_raws`) et copiée dans la liste hors base ; un email de même empreinte relu dans la boîte est purgé dès son enregistrement, sorti de la file `inbound_queue` et jamais traité (`ac_p2_t8b_erasure_imap_mailbox`, `ac_p2_t8b_erased_raw_leaves_the_queue`), ou au passage suivant si l'empreinte arrive après lui (`ac_p2_t8b_fingerprint_after_email_swept`). La relève et le traitement attendent le premier passage de la tâche `effacement`. Email déjà traité : son message n'est pas effacé d'office, `/tasksz` rend `efface_revenu`. Les emails restent **dans la boîte** : les supprimer à la main (OPERATIONS §3) |
+| Empreintes gardées (`erased_raws`, `inbound_emails.raw_sha256`, `email_meta.raw_sha256`, liste hors base) | **Gardées après l'effacement, et pourquoi** : SHA-256 de l'email entier. On ne retrouve ni la personne ni le texte à partir d'elle, mais **qui détient déjà l'email exact peut prouver qu'il a été reçu ici, puis effacé** : c'est une donnée pseudonyme, pas anonyme (`app_ro` ne la lit pas, les journaux ne la citent jamais). Sans elle, un email effacé reviendrait à la première relecture de la boîte. **Durée** : au moins celle des sauvegardes (35 jours), et plus longtemps tant que l'email peut rester dans la boîte IMAP, que l'application ne vide pas (P2-T16) : une boîte renumérotée ou une base restaurée la relit en entier. Donc sans limite aujourd'hui ; quand la rétention de la boîte existera, P2-T8b4 fixera la fin (la plus longue des deux durées) |
 | Blobs `.eml` bruts | **Fait (P2-T8b)** : supprimés par la tâche `effacement` (`erasure_blobs`) s'ils ne servent plus ; la procédure `erase_mail_traces` (0027) laisse encore la suppression à la main. **Cible** : supprimés, **y compris toutes leurs versions** (versioning du stockage objet) et la copie chez le second fournisseur |
-| Sauvegardes | effacement au fil de la rotation (35 jours), mentionné dans la politique de confidentialité ; une base restaurée d'avant l'effacement est effacée de nouveau par la liste hors base `<blob_dir>/erasures.list` (tâche `effacement`, `ac_p2_t8b_erasure_replayed_after_restore`). Limite : un serveur perdu avec son disque perd aussi la liste ; un email du contact relu dans la boîte après une restauration ouvre un nouveau contact |
+| Sauvegardes | effacement au fil de la rotation (35 jours), mentionné dans la politique de confidentialité ; une base restaurée d'avant l'effacement est effacée de nouveau par la liste hors base `<blob_dir>/erasures.list` (tâche `effacement`, `ac_p2_t8b_erasure_replayed_after_restore`). Chaque ligne de la liste est signée (HMAC-SHA-256, sous-clé de `ip_hash_key`, hors du dossier de la liste) : une ligne modifiée ou ajoutée à la main est ignorée, avec une alerte et le passage en échec (`/tasksz` : `effacement_en_panne`). Limite : un serveur perdu avec son disque perd aussi la liste, d'où sa copie hors serveur (OPERATIONS §3) |
 | `conversation_events`, `audit_log` | rien à faire : ne contiennent aucune donnée personnelle (INV-11) |

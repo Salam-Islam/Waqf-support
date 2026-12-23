@@ -157,6 +157,28 @@ async fn ac_p2_t10_registry_gaps_are_unprocessed_or_refused() -> R<()> {
     Ok(())
 }
 
+/// Un email effacé puis relu de la boîte est purgé dès son enregistrement, sans issue à venir : ni lui ni un email en
+/// échec purgé ensuite n'est un écart, sinon `/tasksz` répondrait 503 pour une personne effacée. Un autre compte encore.
+#[tokio::test]
+async fn ac_p2_t8b_erased_raw_is_no_registry_gap() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mailbox = mailbox(&pool, "support", 10).await?;
+    let stuck = inbound(&pool, mailbox, 1, "stored", 7_200).await?;
+    let reread = inbound(&pool, mailbox, 2, "stored", 7_200).await?;
+    let failed = inbound(&pool, mailbox, 3, "stored", 7_200).await?;
+    outcome(&pool, &failed, "failed").await?;
+    for purged in [&reread, &failed] {
+        sqlx::query("INSERT INTO inbound_purges (inbound_id, reason) VALUES ($1::uuid, 'erasure')")
+            .bind(purged)
+            .execute(&pool)
+            .await?;
+    }
+    let app = app_pool(&pool).await?;
+    let gaps = reconcile::registry_gaps(&app, mailbox, at(-86_400)?, at(0)?).await?;
+    assert_eq!((gaps.unprocessed, gaps.refused), ((1, vec![stuck]), (0, vec![])));
+    Ok(())
+}
+
 /// Le rapport et ses écarts ne portent que des nombres, des UID et des identifiants internes : ni adresse, ni sujet, ni
 /// `Message-ID` (les colonnes des deux tables sont celles-ci et rien d'autre).
 #[tokio::test]

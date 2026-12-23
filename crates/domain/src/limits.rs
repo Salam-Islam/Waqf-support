@@ -93,8 +93,10 @@ pub const ACCESS_PURGE_BATCH_MAX: i64 = 1_000;
 pub const ACCESS_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 /// Effacement d'un contact (P2-T8b) : la tâche `effacement` passe toutes les `ERASURE_POLL_INTERVAL`. À chaque passage,
 /// au plus `ERASURE_BATCH_MAX` identifiants copiés dans la liste hors base et contenus supprimés du stockage (la suite
-/// au passage suivant) ; le rejeu essaie chaque contact de la liste pas encore effacé, borné par la liste. La liste se lit jusqu'à `ERASURE_LIST_MAX_BYTES` (4 Mio, plus de 100 000
-/// identifiants) : au-delà, le rejeu est refusé avec une alerte, jamais tronqué en silence.
+/// au passage suivant) ; le rejeu essaie chaque contact de la liste pas encore effacé, borné par la liste.
+///
+/// La liste ne dépasse pas `ERASURE_LIST_MAX_BYTES` (4 Mio, environ 31 000 empreintes ou 38 000 contacts) : au-delà, un
+/// ajout est refusé avec une alerte, et ce qui y est déjà se rejoue toujours ; jamais tronquée.
 pub const ERASURE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 pub const ERASURE_BATCH_MAX: u16 = 100;
 pub const ERASURE_LIST_MAX_BYTES: usize = 4 * MIB;
@@ -107,6 +109,13 @@ pub const CONTACT_EXPORT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Passages de suite où un contact à effacer de nouveau est refusé (réponse en file, email en cours) avant une alerte
 /// (P2-T8b, relecture de la PR 299) : une heure au rythme de `ERASURE_POLL_INTERVAL`, puis toutes les heures.
 pub const ERASURE_BUSY_ALERT_PASSES: u32 = 60;
+/// Fiches « ombres » d'une personne effacée, effacées à la suite par la tâche `effacement` : au plus tant par passage.
+/// N'importe qui en crée une par email usurpé : leur nombre n'est pas à nous.
+pub const ERASURE_FOLLOWUPS_MAX: u16 = 500;
+/// Relève et traitement attendent le premier passage de la tâche `effacement` ; ils le vérifient à ce rythme.
+pub const ERASURE_GATE_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Passages refusés par la base (pas une coupure) avant qu'ils démarrent quand même, avec l'alarme : cinq minutes.
+pub const ERASURE_GATE_MAX_FAILURES: u32 = 5;
 /// Empreinte de l'audit hors serveur (P2-T18) : un envoi par jour.
 pub const AUDIT_ANCHOR_PERIOD: Duration = Duration::from_hours(24);
 /// Empreinte de l'audit : pause entre deux passages de la tâche (un envoi raté est retenté au passage suivant).

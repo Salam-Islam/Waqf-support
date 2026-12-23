@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 56] = [
+    let more_objects: [(&str, &str, &str); 58] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "articles", "INSERT SELECT"),
@@ -238,6 +238,10 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Registre des contacts effacés et contenus à supprimer (P2-T8b, 0091) ; rien pour `app_ro`.
         ("app_rw", "contact_erasures", "INSERT SELECT"),
         ("app_rw", "erasure_blobs", "DELETE INSERT SELECT"),
+        // Empreintes des bruts effacés (P2-T8b1-suite, 0094) : boîte IMAP relue après une restauration.
+        ("app_rw", "erased_raws", "INSERT SELECT"),
+        // Fiches liées à effacer à la suite d'un effacement (P2-T8b1-suite, 0094).
+        ("app_rw", "erasure_followups", "DELETE INSERT SELECT"),
         ("app_ro", "inbound_purges", "SELECT"),
         ("app_rw", "conversation_events", "INSERT SELECT"),
         ("app_rw", "conversations", "SELECT"),
@@ -261,7 +265,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 42] = [
+    let columns: [(&str, &str, &str, String); 44] = [
         // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.
         ("app_rw", "kb_collections", "UPDATE", "titles position revision".to_string()),
         // Copie de travail d'un article (P4-T1b, 0096 ; métadonnées et adresse, 0099) : ni la langue ni le groupe.
@@ -365,6 +369,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "outbound_emails", "UPDATE", "recipient".to_string()),
         ("app_rw", "inbound_outcomes", "UPDATE", "sender_sha256".to_string()),
         ("app_rw", "contact_erasures", "UPDATE", "listed_at".to_string()),
+        ("app_rw", "erased_raws", "UPDATE", "listed_at".to_string()),
+        ("app_rw", "erasure_followups", "UPDATE", "queued_at".to_string()),
         ("app_rw", "sessions", "UPDATE", "last_seen_at reauth_at reauth_token_hash revoked_at".to_string()),
         ("app_rw", "agent_passkeys", "UPDATE", "last_used_at passkey_json".to_string()),
         ("app_rw", "agent_recovery_codes", "UPDATE", "used_at".to_string()),
