@@ -433,3 +433,21 @@ async fn ac_p2_t2c_cleanup_skipped_while_lock_held() -> R {
     assert!(ran && !left, "nettoyage jamais fait une fois le verrou libre (fait : {ran}, base restante : {left})");
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (T8) : `wait_for_locks` rend la main quand la base montre l'attente, et échoue sinon.
+#[tokio::test]
+async fn ac_p2_t2c_wait_for_locks_sees_the_blocked_session() -> R {
+    let (pool, _db) = db::fresh().await?;
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(1)").execute(&mut *held).await?;
+    let waiting = tokio::spawn({
+        let pool = pool.clone();
+        async move { sqlx::query("SELECT pg_advisory_lock(1)").execute(&pool).await.map(|_| ()) }
+    });
+    db::wait_for_locks(&pool, 1).await?;
+    assert!(!waiting.is_finished());
+    assert!(db::wait_for_locks(&pool, 2).await.is_err(), "une seule session attend");
+    held.commit().await?;
+    waiting.await??;
+    Ok(())
+}

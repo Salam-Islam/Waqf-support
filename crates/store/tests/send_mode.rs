@@ -508,7 +508,7 @@ async fn ac_p2_t10_claim_waits_for_a_mode_change_in_progress() -> R<()> {
             send::claim(&app, &testkit::send_worker_capability(), now).await
         }
     });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 1).await?;
     assert!(!worker.is_finished(), "la réservation doit attendre le changement de mode");
     change.commit().await?;
     let claimed = worker.await??;

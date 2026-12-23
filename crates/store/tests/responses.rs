@@ -105,8 +105,11 @@ async fn ac_p1_t12_public_requires_kb_editor() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let agent = agent(&pool, AGENT).await?;
     // Un agent ne crée ni réponse publique ni procédure officielle ; sa réponse réservée aux agents est à lui.
-    assert!(create(&pool, Editor::Agent(&agent), ResponseScope::Public, false).await.is_err());
-    assert!(create(&pool, Editor::Agent(&agent), ResponseScope::Agents, true).await.is_err());
+    for (scope, official) in [(ResponseScope::Public, false), (ResponseScope::Agents, true)] {
+        let refused = create(&pool, Editor::Agent(&agent), scope, official).await.err();
+        let cause = refused.as_ref().and_then(|e| e.downcast_ref::<ResponsesError>());
+        assert_eq!(cause, Some(&ResponsesError::Denied), "{scope:?} {refused:?}");
+    }
     let own = create(&pool, Editor::Agent(&agent), ResponseScope::Agents, false).await?;
     let mut conn = pool.acquire().await?;
     assert_eq!(responses::get(&mut conn, own).await?.owner, AgentId::parse(AGENT)?);
