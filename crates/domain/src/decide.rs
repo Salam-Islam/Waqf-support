@@ -173,6 +173,12 @@ pub enum Command {
         cap: CanRecordSend,
         message: MessageId,
     },
+    /// Un avis de non-remise dit que la réponse `message`, partie, n'est pas arrivée (P2-T4c2) : même fait et même effet
+    /// que `RecordPublicReplyFailed`, avec la capacité de la réception, qui lit l'avis.
+    RecordPublicReplyBounced {
+        cap: CanIngest,
+        message: MessageId,
+    },
     /// L'échéance d'un report est passée (P2-T4a) : la demande redevient Ouverte, au nom du système.
     /// Seule commande **sans capacité**, et c'est voulu : elle ne fait qu'appliquer une échéance que la conversation
     /// porte déjà. Refusée avant `until` ou hors de « reportée », elle ne donne à personne plus que ce que le temps
@@ -276,6 +282,7 @@ fn command_actor(command: &Command) -> Actor {
         | Command::ReceiveMessage { .. }
         | Command::RecordPublicReplySent { .. }
         | Command::RecordPublicReplyFailed { .. }
+        | Command::RecordPublicReplyBounced { .. }
         | Command::SetLanguageFromEmail { .. }
         | Command::WakeSnoozed
         | Command::ReleaseAssignee
@@ -344,7 +351,7 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::RecordPublicReplySent { message, since: SinceQueued::Nothing, .. } => {
             return fact_events(conversation, Event::PublicReplySent { message }, Trigger::PublicReplySent, now);
         }
-        Command::RecordPublicReplyFailed { message, .. } => {
+        Command::RecordPublicReplyFailed { message, .. } | Command::RecordPublicReplyBounced { message, .. } => {
             return fact_events(conversation, Event::PublicReplyFailed { message }, Trigger::PublicReplyFailed, now);
         }
         Command::ReceiveMessage { .. } => return received_events(conversation, now),

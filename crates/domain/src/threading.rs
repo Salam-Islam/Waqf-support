@@ -8,8 +8,9 @@
 
 use crate::EmailAddress;
 use crate::auth::{AuthResults, AuthVerdict, dmarc_aligned};
+use crate::bounce::BounceOutcome;
 use crate::conversation_number::{ConversationNumber, ConversationPrefix};
-use crate::ids::ConversationId;
+use crate::ids::{ConversationId, MessageId};
 use crate::parsed::ParsedEmail;
 
 /// Résultat de la vérification du jeton de réponse (`reply_token::reply_conversation`).
@@ -66,6 +67,13 @@ pub enum ThreadDecision {
         via: ThreadVia,
         sender: SenderCheck,
     },
+    /// Avis de non-remise qui cite exactement notre réponse `message` (P2-T4c2, `bounce`) : il entre dans sa conversation.
+    /// Jamais rendu par `resolve_thread`.
+    Bounce {
+        conversation: ConversationId,
+        message: MessageId,
+        outcome: BounceOutcome,
+    },
     /// Nouvelle conversation liée à `previous` : fil `Closed`, ou Message-ID d'un fil dont l'expéditeur n'est pas le contact.
     NewLinked {
         previous: ConversationId,
@@ -90,12 +98,14 @@ pub fn claimed_sender(email: &ParsedEmail) -> Option<&EmailAddress> {
     if failed(&email.auth) { None } else { email.from.address.as_ref() }
 }
 
-/// Rattaché par les en-têtes ou le sujet sans DMARC `pass` du serveur de confiance pour le domaine exact du `From` :
+/// Rattaché par les en-têtes, le sujet ou un avis de non-remise sans DMARC `pass` du serveur de confiance pour le domaine exact du `From` :
 /// rien ne prouve que le message vient du contact (un `[WS-n]` ou un Message-ID se devine ou se recopie, relecture du
 /// 7 déc. 2026). Il reste dans le fil, mais l'agent en est averti. Le jeton signé prouve l'adresse de réponse : pas d'alerte.
 pub fn attached_unverified(decision: &ThreadDecision, auth: &AuthResults, from_domain: Option<&str>) -> bool {
-    let by_guessable_key =
-        matches!(decision, ThreadDecision::Attach { via: ThreadVia::Headers | ThreadVia::Subject, .. });
+    let by_guessable_key = matches!(
+        decision,
+        ThreadDecision::Attach { via: ThreadVia::Headers | ThreadVia::Subject, .. } | ThreadDecision::Bounce { .. }
+    );
     by_guessable_key && !dmarc_aligned(auth, from_domain)
 }
 
