@@ -23,22 +23,22 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-htmx.js",
-        integrity: "sha384-6mjxE8Fz3R3jjlKZi4OqPG2Cgvy8tbbLW85j4rVvgAK2NWqEb3EsZCdcN1zfM6pP",
+        integrity: "sha384-VWrtJ5JLtL0zq7rCSkazbUxyL18MU/NdzLnyX0N3qSDwHrdye+y4zZ56Uosl71ai",
         body: include_bytes!("../static/waqf-htmx.js"),
     },
     Asset {
         name: "waqf-keys.js",
-        integrity: "sha384-YWsonS8Dnw2VHAr9PA8xfsAnbFEajpkgAVB+CckxU222mjKXe3n79DPzO7sMm1ss",
+        integrity: "sha384-PCkRn8qIkzHobIVKVAbWtxzYGW73WTLPziNue3nyo5W6lb1AayN3Kbt1+yBNBKkP",
         body: include_bytes!("../static/waqf-keys.js"),
     },
     Asset {
         name: "waqf-palette.js",
-        integrity: "sha384-YOQcMrta3TfMAINUDE949cKIYYBjH6qdOex9vWIyFmBLZMWroaUgbyYXcFdCUxEJ",
+        integrity: "sha384-OySSdNPNvEzP58q1XB2qhIkMrXXpvABuH49wRnaldflwpBATU6GjhwV+/rNHwEcX",
         body: include_bytes!("../static/waqf-palette.js"),
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-Q3PUq0QB9hr1wsNC5fgMSuaePAsM4TpUbosRhi1tNvVLSoVMLdMwKtgBBZYSSirf",
+        integrity: "sha384-aLKY650FMgC7X0gShwe6uUQ3i4rgZ0HWIepfbl8Q26crWZowGjOxC516wLkUEZ1X",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {
@@ -67,28 +67,25 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-YgMvxQ4eNEy9UzcumUj2DJZuBMcZ/ZKytqzNePSE58M67MezXHQkFtFiV6Pchz/3",
+    integrity: "sha384-FPO8XefsMT5kQMAqT5GRKkOMI893yE4oLoBIr59v13dIjXy+T92db66GrAuhslJ3",
     body: include_bytes!("../static/waqf.css"),
 };
 
-/// Polices de l'interface (P1-T21a) : `@font-face` de Readex Pro, Markazi Text et IBM Plex Mono. Feuille à part, car c'est la
+/// Polices de l'interface (P1-T21a) : `@font-face` de Readex Pro et IBM Plex Mono. Feuille à part, car c'est la
 /// seule qui a le droit de contenir `url(` (vers `/static/` seulement, test `ac_p1_t21_fonts_stylesheet_only_local_urls`).
 pub(crate) const FONT_STYLESHEET: Asset = Asset {
     name: "waqf-fonts.css",
-    integrity: "sha384-vV4E5GpQs5gTasCQtmTBB2HpjSJRnV6MSiuEKNzysRITfus+IUvmTB+gl7xciu2x",
+    integrity: "sha384-c32nj1trmBGH3YY8jWD32JyogIqXCoBtcUwkRy+lZloHE+gr1+/4ILUP3se8VKjk",
     body: include_bytes!("../static/waqf-fonts.css"),
 };
 
-/// Fichiers de police (paquets npm de Fontsource `@fontsource-variable/readex-pro` 5.3.1, `@fontsource-variable/markazi-text`
-/// 5.3.1 et `@fontsource/ibm-plex-mono` 5.3.2), non modifiés, seulement renommés. Une feuille de style ne peut pas porter
+/// Fichiers de police (paquets npm de Fontsource `@fontsource-variable/readex-pro` 5.3.1 et
+/// `@fontsource/ibm-plex-mono` 5.3.2), non modifiés, seulement renommés. Une feuille de style ne peut pas porter
 /// d'empreinte SRI pour ses `url(` : l'empreinte de chaque fichier est figée dans le test `ac_p1_t21_fonts_served_with_fixed_hash`.
-const FONTS: [(&str, &[u8]); 7] = [
+const FONTS: [(&str, &[u8]); 4] = [
     ("readex-pro-latin.woff2", include_bytes!("../static/fonts/readex-pro-latin.woff2")),
     ("readex-pro-latin-ext.woff2", include_bytes!("../static/fonts/readex-pro-latin-ext.woff2")),
     ("readex-pro-arabic.woff2", include_bytes!("../static/fonts/readex-pro-arabic.woff2")),
-    ("markazi-text-latin.woff2", include_bytes!("../static/fonts/markazi-text-latin.woff2")),
-    ("markazi-text-latin-ext.woff2", include_bytes!("../static/fonts/markazi-text-latin-ext.woff2")),
-    ("markazi-text-arabic.woff2", include_bytes!("../static/fonts/markazi-text-arabic.woff2")),
     ("plex-mono-400.woff2", include_bytes!("../static/fonts/plex-mono-400.woff2")),
 ];
 /// Licence des polices (SIL OFL 1.1), servie avec elles.

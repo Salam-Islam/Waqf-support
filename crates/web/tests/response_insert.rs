@@ -342,7 +342,7 @@ async fn ac_p1_t12_insert_returns_macro_actions() -> R<()> {
         serde_json::json!([
             { "name": "macro_tag", "value": tag, "label": "Écran" },
             { "name": "macro_assign", "value": "me", "label": "moi" },
-            { "name": "macro_status", "value": "snooze:86400", "label": "Reporter de 1 jour" },
+            { "name": "macro_status", "value": "snooze:86400", "label": "Mettre en pause pendant 1 jour" },
         ])
     );
     // Un autre agent, la résolution ; libellés en arabe pour un agent arabophone.

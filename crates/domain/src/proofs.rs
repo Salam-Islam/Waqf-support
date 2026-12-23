@@ -182,11 +182,13 @@ fn kani_version_monotonic_status() {
     check_step(any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]), command);
 }
 
-/// K3, ouverture (refusée sur une conversation déjà ouverte), note, assignation et priorité.
+/// K3, ouverture (refusée sur une conversation déjà ouverte), note, assignation, son retrait et priorité.
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_version_monotonic_note_assign() {
-    let command = match kani::any::<u8>() % 4 {
+    let command = match kani::any::<u8>() % 6 {
+        4 => Command::Unassign { cap: any_handler() },
+        5 => Command::ReleaseAssignee,
         0 => Command::Open { cap: CanIngest::for_reception_job(), id: assumed(ConversationId::from_uuid(any_uuid())) },
         1 => Command::AddNote { cap: any_noter() },
         2 => Command::Assign { cap: any_handler(), agent: any_agent() },
@@ -248,7 +250,9 @@ fn kani_pending_only_after_send() {
     let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
     let state = State::Opened(Box::new(before.clone()));
     let was_pending = matches!(before.status, ConversationStatus::Pending { .. });
-    let other = match kani::any::<u8>() % 14 {
+    let other = match kani::any::<u8>() % 16 {
+        15 => Command::Unassign { cap: any_handler() },
+        14 => Command::ReleaseAssignee,
         13 => any_failed(),
         12 => Command::WakeSnoozed,
         11 => Command::NotSpam { cap: any_admin() },

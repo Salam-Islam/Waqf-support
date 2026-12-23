@@ -178,6 +178,13 @@ impl Extra {
         matches!(self, Extra::PublishBot | Extra::ResumeBot)
     }
 
+    /// Une fonction livrée l'utilise-t-elle déjà ? Sinon l'écran Équipe le dit « à venir » : ce droit devient actif le jour
+    /// où sa fonction arrive. D10 agit déjà (textes de la bibliothèque, `authz::can_edit_shared_responses`).
+    #[must_use]
+    pub fn in_effect(self) -> bool {
+        matches!(self, Extra::EditBot | Extra::SharedMacros | Extra::TagCatalog)
+    }
+
     /// Un bit par droit en plus, à sa place dans [`Extra::ALL`] (ordre de déclaration), sans boucle.
     fn bit(self) -> u8 {
         1 << (self as u8)

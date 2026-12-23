@@ -201,7 +201,7 @@ async fn ac_p1_t8a_page_offers_spam_actions_by_role() -> R<()> {
     let admin = signed_in(&app, &pool, "admin@example.org", "admin").await?;
     let (opened, spammed) = (open(&pool, Some(&agent.id)).await?, in_spam(&pool).await?);
     let (spam, not_spam) = (r#"id="status-spam""#, r#"id="status-not-spam""#);
-    let assign = r#"<select id="triage-assignee" name="value">"#;
+    let assign = r#"id="triage-assignee""#;
     for who in [&agent, &admin] {
         let html = get(&app, &format!("/c/WS-{opened}"), who).await?.1;
         assert!(html.contains(spam) && !html.contains(not_spam) && html.contains(assign), "{html}");

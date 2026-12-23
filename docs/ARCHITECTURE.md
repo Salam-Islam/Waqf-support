@@ -167,6 +167,9 @@ ni `Display`, ni `Serialize`. Limite connue : il n'est pas effacé de la mémoir
 **Existe** — `domain::conversation::transition()`, prouvée par Kani et testée par propriétés. Réserves sur ce qui l'**appelle** vraiment :
 - **Existe** (P2-T4a) — `Timer` : la tâche de fond `reveil` (`jobs::timers`) cherche chaque minute les demandes reportées dont l'heure est passée et leur applique la commande
   `WakeSnoozed` (acteur système) ; en marche normale la demande revient à Ouverte dans la minute qui suit l'heure dite. Plus tard si la base est en panne, si la tâche vient d'être relancée, ou au-delà de 10 000 réveils dans le même passage. Une demande que la base refuse de lire ou d'écrire reste reportée et laisse une ligne `ERROR` à chaque passage. « Réveiller » (`Unsnooze`) à la main reste possible avant.
+- **Existe** (audit du 22 déc. 2026, D-4) — libération : la même tâche `reveil` rend chaque minute à « Non assignées » les demandes ouvertes, en attente ou reportées dont l'assigné est désactivé ou
+  observateur (`ReleaseAssignee`, acteur système, sans annonce). Le store la refuse, sous le verrou du compte, si l'assigné peut de nouveau traiter la demande. Une demande résolue garde son assigné et n'est libérée que si elle
+  se rouvre. Un agent retire l'assigné à la main avec « Non assignée » (`Unassign`, `CanAssign`). Le statut ne change pas.
 - **Existe** (P2-T4b) — `AutoResolve` et `AutoClose` : la tâche de fond `echeances` (`jobs::timers`, lancée avec `reveil`) cherche chaque minute les demandes en attente du client depuis 168 h
   (`AUTO_RESOLVE_AFTER`, depuis la dernière réponse envoyée) et les demandes résolues depuis 720 h (`AUTO_CLOSE_AFTER`, depuis la résolution), et leur applique les commandes `AutoResolve`
   et `AutoClose` (acteur système, sans capacité, refusées par `decide` avant l'échéance : `domain::sla`). Un message du client arrivé entre-temps l'emporte (version) ; un message du contact
@@ -222,7 +225,7 @@ La table est codée **une seule fois** dans `domain::conversation::transition()`
 
 Tous les événements sont écrits dans `conversation_events` (en ajout seulement) dans la même transaction que l'état.
 
-**Existe** — 12 événements (`domain::decide::Event`) : `ConversationOpened`, `MessageReceived`, `InternalNoteAdded`, `Assigned`, `Tagged`, `Untagged`, `PriorityChanged`,
+**Existe** — 13 événements (`domain::decide::Event`) : `ConversationOpened`, `MessageReceived`, `InternalNoteAdded`, `Assigned`, `Unassigned`, `Tagged`, `Untagged`, `PriorityChanged`,
 `LanguageChanged`, `StatusChanged`, `PublicReplyQueued`, `PublicReplySent`, `PublicReplyFailed`.
 
 **Prévu** — les autres événements de la cible, liste complète ci-dessous (ceux déjà livrés y figurent aussi) :
@@ -232,7 +235,7 @@ Tous les événements sont écrits dans `conversation_events` (en ajout seulemen
 `PriorityChanged`, `LanguageChanged`, `Merged`, `SlaBreached`, `BotPathRecorded`,
 `ResponseInserted`, `AiDraftGenerated`, `AiDraftUsed`, `AiAnswerShown`, `AiAbstained`, `HandedOffToHuman`, `LinkedToBulletin`, `ContactErased`.
 
-Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 12 ci-dessus. Le premier message d'une demande n'écrit que
+Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 13 ci-dessus. Le premier message d'une demande n'écrit que
 `ConversationOpened` ; un message qui ne rouvre pas (indésirable, rebond, auto-réponse reconnue à ses en-têtes) n'écrit aucun événement.
 
 Un email rejeté avant d'être lu (trop gros, en-têtes trop gros) n'appartient à aucune conversation : il devient une ligne `rejected` du registre
@@ -376,7 +379,7 @@ Existent en plus de ce tableau : `/invitation/…`, `/login/recovery`, `/passkey
   `conversation_prefix` (préfixe des numéros de conversation, 1 à 5 lettres majuscules ASCII, `WS` pour Waqf Support, ADR 0014 ; à fixer avant la mise en service et à ne plus changer ensuite, sinon les numéros déjà
   communiqués aux contacts et les réponses par email qui les citent ne seraient plus reconnus), `blob_dir` (seule clé facultative : dossier du brut des
   emails, exigé dès qu'une boîte est activée ; au démarrage, chaque boîte activée doit avoir un secret `mailbox-…` valide dans `$CREDENTIALS_DIRECTORY`
-  et `blob_dir` ne rien ouvrir aux « autres », sinon le démarrage est refusé, P1-T2) et `send_replies` (facultative, `false` par défaut : envoi des réponses des agents ; à `true`, le démarrage exige `$CREDENTIALS_DIRECTORY` et le secret `reply_key`, P1-T9b3) et `canary` (facultative, `false` par défaut : email canari horaire de chaque boîte activée ; à `true`, le démarrage exige `$CREDENTIALS_DIRECTORY`, P2-T17) et `audit_anchor_to` (facultative : adresse qui reçoit l'empreinte quotidienne du journal d'audit ; présente, le démarrage exige `$CREDENTIALS_DIRECTORY`, et la tâche lit le journal avec le rôle `app_ro`, secret `db_ro_password`, P2-T18) ; toute autre clé absente, inconnue ou invalide est une erreur. Exemple : `deploy/dev/config.toml`. Secret `csrf_key` (au moins 32 octets en hexadécimal) : fichier
+  et `blob_dir` ne rien ouvrir aux « autres », sinon le démarrage est refusé, P1-T2) et `send_replies` (facultative, `false` par défaut : envoi des réponses des agents ; à `true`, le démarrage exige `$CREDENTIALS_DIRECTORY` et le secret `reply_key`, sans attendre la base : absente, le service démarre, `/readyz` répond 503 et l'envoi reprend avec elle, P1-T9b3) et `canary` (facultative, `false` par défaut : email canari horaire de chaque boîte activée ; à `true`, le démarrage exige `$CREDENTIALS_DIRECTORY`, P2-T17) et `audit_anchor_to` (facultative : adresse qui reçoit l'empreinte quotidienne du journal d'audit ; présente, le démarrage exige `$CREDENTIALS_DIRECTORY`, et la tâche lit le journal avec le rôle `app_ro`, secret `db_ro_password`, P2-T18) ; toute autre clé absente, inconnue ou invalide est une erreur. Exemple : `deploy/dev/config.toml`. Secret `csrf_key` (au moins 32 octets en hexadécimal) : fichier
   `$CREDENTIALS_DIRECTORY/csrf_key` (exigé dès que `$CREDENTIALS_DIRECTORY` est défini, 4 Kio au plus), sinon, en développement, variable `WAQF_CSRF_KEY`. Secret `ip_hash_key`, lu de la même façon : clé de l'empreinte HMAC-SHA-256 des IP (IPv6 comptée par /64), seule forme sous laquelle une IP est gardée (limitation des tentatives, audit).
 - **Prévu** — Paramètres métier modifiables à chaud **en base** (`settings`) : la table existe (migration 0001) mais **aucun code ne la lit ni ne l'écrit** ; : modèles IA par tâche, budgets, SLA, rétention, listes de domaines jetables (P2-T8a).
 - **Prévu** — Drapeaux de fonctionnalité (aucun n'existe ; `send_replies` et `canary` de `config.toml` sont les seuls interrupteurs, et ils vivent dans le fichier) : `ai.assist.enabled`, `ai.answer.enabled`, `ai.answer.shadow_only`, `widget.enabled`, `imap.<boîte>.enabled` (réception), `imap.<boîte>.send_enabled` (envoi ; `false` pendant la marche parallèle).

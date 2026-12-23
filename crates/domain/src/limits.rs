@@ -80,6 +80,13 @@ pub const DRAFT_KEEP: Duration = Duration::from_hours(720);
 pub const DRAFT_PURGE_BATCH_MAX: i64 = 1_000;
 /// Brouillons : pause entre deux passages de la purge.
 pub const DRAFT_PURGE_INTERVAL: Duration = Duration::from_hours(1);
+/// Traces d'accès (audit du 22 déc. 2026) : une session finie (expirée ou révoquée) et une invitation expirée, utilisée ou
+/// non, sont oubliées après ce délai. La dernière session de chaque compte reste (dernière activité, revue des accès).
+pub const ACCESS_TRACE_KEEP: Duration = Duration::from_hours(720);
+/// Traces d'accès oubliées par passage, au plus, de chaque sorte (la suite au passage suivant).
+pub const ACCESS_PURGE_BATCH_MAX: i64 = 1_000;
+/// Traces d'accès : pause entre deux passages de la purge.
+pub const ACCESS_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 /// Effacement d'un contact (P2-T8b) : la tâche `effacement` passe toutes les `ERASURE_POLL_INTERVAL`. À chaque passage,
 /// au plus `ERASURE_BATCH_MAX` identifiants copiés dans la liste hors base et contenus supprimés du stockage (la suite
 /// au passage suivant) ; le rejeu essaie chaque contact de la liste pas encore effacé, borné par la liste. La liste se lit jusqu'à `ERASURE_LIST_MAX_BYTES` (4 Mio, plus de 100 000
@@ -397,8 +404,10 @@ pub const EMAIL_HTML_MAX_TAGS: usize = 20_000;
 /// HTML d'un email (audit du 22 déc. 2026, E2) : mémoire au plus que l'analyse peut prendre en recopiant des balises de
 /// mise en forme restées ouvertes (`mail::html_copies` la majore avant l'analyse) ; au-delà, seul le texte s'affiche.
 pub const EMAIL_HTML_MAX_COPIED_KIB: usize = 64 * 1024;
-/// HTML d'un email : attributs au plus par balise. L'analyse prend un temps au carré de leur nombre.
+/// HTML d'un email : attributs au plus par balise, et éléments ouverts les uns dans les autres au plus. L'analyse prend un
+/// temps au carré de l'un et de l'autre.
 pub const EMAIL_HTML_MAX_ATTRIBUTES: usize = 256;
+pub const EMAIL_HTML_MAX_DEPTH: usize = 3_000;
 /// Nettoyages en même temps au plus : chacun prend du calcul et jusqu'à `EMAIL_HTML_MAX_COPIED_KIB` de mémoire.
 pub const EMAIL_HTML_MAX_CLEANINGS: usize = 3;
 

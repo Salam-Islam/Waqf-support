@@ -123,6 +123,8 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         | Command::Open { .. }
         | Command::AddNote { .. }
         | Command::Assign { .. }
+        | Command::Unassign { .. }
+        | Command::ReleaseAssignee
         | Command::Tag { .. }
         | Command::SetPriority { .. }
         | Command::SetLanguage { .. }

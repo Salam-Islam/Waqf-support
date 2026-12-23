@@ -1,31 +1,37 @@
 /* Interface Waqf Support (P1-T8d). Propriétés logiques seulement : la page arabe (dir="rtl") se retourne sans règle à part.
-   Jetons de la direction cible (docs/design/CIBLE.md, P1-T21). Polices Readex Pro, Markazi Text et Plex Mono (waqf-fonts.css), repli sur le système. Aucune ressource externe. Textes ≥ 4,5:1, bordures de champs et focus ≥ 3:1. */
-/* Jetons de la direction cible (P1-T21a) : copie exacte de docs/design/jetons.json, vérifiée par le test
-   ac_p1_t21_tokens_match_design_reference. Rôles : docs/design/CIBLE.md §3 à §5. */
+   Jetons de la direction en vigueur (docs/design/DIRECTION.md, P1-T22). Polices Readex Pro et Plex Mono (waqf-fonts.css), repli sur le système. Aucune ressource externe. Textes ≥ 4,5:1, bordures de champs et focus ≥ 3:1. */
+/* Jetons (P1-T22a) : copie exacte de docs/design/jetons.json, vérifiée par le test
+   ac_p1_t21_tokens_match_design_reference. Rôles : docs/design/DIRECTION.md §3 à §5. */
 :root {
   color-scheme: light dark;
-  --papier: #FCFBF8;
-  --lettre: #F2EFE8;
-  --nuit: #141B34;
-  --encre: #191B22;
-  --encre-2: #4A4D57;
-  --encre-3: #62656E;
-  --sur-nuit: #F3F1EA;
-  --sur-nuit-2: #B9BED0;
-  --sur-nuit-3: #959BB2;
+  --papier: #FFFFFF;
+  --lettre: #F5F2EA;
+  --cote: #FAF8F3;
+  --nuit: #141D3C;
+  --nuit-2: #26345F;
+  --encre: #1A1D27;
+  --encre-2: #4C5160;
+  --encre-3: #5F6372;
+  --sur-nuit: #FFFFFF;
+  --sur-nuit-2: #C6CFEA;
+  --sur-nuit-3: #A9B4D6;
   --action: #2743B8;
   --action-fort: #1B308C;
+  --action-fond: #E9EEFC;
   --sur-action: #FFFFFF;
-  --alerte: #B3261E;
-  --alerte-nuit: #FF8A70;
-  --prudence: #7A4A00;
-  --prudence-fond: #FAF0DA;
+  --alerte: #A3231B;
+  --alerte-fond: #FBE3DE;
+  --alerte-nuit: #FFA896;
+  --prudence: #744700;
+  --prudence-fond: #FCF0D2;
   --prudence-trait: #B0740C;
-  --trait: #191B22;
-  --trait-doux: #D8D4CA;
-  --voile: rgba(252, 251, 248, .78);
+  --ia: #0A5F6B;
+  --ia-fond: #E3F3F3;
+  --fait: #2B6536;
+  --fait-fond: #E0F0E1;
+  --trait: #858272;
+  --trait-doux: #E3DED1;
   --outil: "Readex Pro", "Segoe UI", system-ui, sans-serif;
-  --lecture: "Markazi Text", "Readex Pro", Georgia, serif;
   --touche: "Plex Mono", ui-monospace, monospace;
   --t-11: 11px;
   --t-12: 12px;
@@ -33,10 +39,9 @@
   --t-14: 14px;
   --t-15: 15px;
   --t-20: 20px;
-  --t-34: 34px;
   --t-56: 56px;
   --gras-fin: 250;
-  --gras-texte: 350;
+  --gras-texte: 400;
   --gras-nom: 500;
   --gras-titre: 600;
   --u1: 4px;
@@ -51,48 +56,58 @@
   --u14: 56px;
   --volet: 296px;
   --volet-plie: 60px;
-  --lettre-l: 520px;
-  --angle: 2px;
-  --pan: 7px;
-  --pan-grand: 11px;
-  --trait-l: 1.5px;
-  --ombre: 6px 6px 0 var(--nuit);
+  --panneau: 304px;
+  --texte: 740px;
+  --marge: 28px;
+  --angle: 6px;
+  --angle-signe: 4px;
+  --angle-ligne: 8px;
+  --angle-bloc: 12px;
+  --trait-l: 1px;
+  --bouton: 34px;
+  --ombre: 0 8px 24px rgba(20,24,40,.18);
   --vite: 120ms;
   --pose: 200ms;
   --courbe: cubic-bezier(.2, 0, 0, 1);
-  --z-voile: 10;
   --z-flotte: 20;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --papier: #151A2E;
-    --lettre: #1C2239;
-    --nuit: #0A0D1B;
+    --papier: #1C2130;
+    --lettre: #161A27;
+    --cote: #191E2B;
+    --nuit: #0A0F22;
+    --nuit-2: #232E58;
     --encre: #ECEAE3;
-    --encre-2: #B9BED0;
-    --encre-3: #959BB2;
+    --encre-2: #C0C4D0;
+    --encre-3: #A0A6B7;
     --sur-nuit: #ECEAE3;
-    --sur-nuit-2: #B9BED0;
-    --sur-nuit-3: #8D93AA;
+    --sur-nuit-2: #B9C3E2;
+    --sur-nuit-3: #98A2C2;
     --action: #A9B8FF;
     --action-fort: #C6D0FF;
-    --sur-action: #0A0D1B;
-    --alerte: #FF8A70;
-    --alerte-nuit: #FF8A70;
-    --prudence: #E9BC6A;
-    --prudence-fond: #2B2516;
+    --action-fond: #2A3560;
+    --sur-action: #141B34;
+    --alerte: #FFA896;
+    --alerte-fond: #4A2523;
+    --alerte-nuit: #FFA896;
+    --prudence: #F0C877;
+    --prudence-fond: #3A2F18;
     --prudence-trait: #C4861A;
-    --trait: #ECEAE3;
-    --trait-doux: #2F3655;
-    --voile: rgba(10, 13, 27, .78);
-    --ombre: 6px 6px 0 #000;
+    --ia: #86D3DB;
+    --ia-fond: #173A40;
+    --fait: #9BD3A3;
+    --fait-fond: #213A28;
+    --trait: #7E869C;
+    --trait-doux: #333A4D;
+    --ombre: 0 8px 24px rgba(0,0,0,.5);
   }
 }
 @media (prefers-reduced-motion: reduce) {
   :root { --vite: 0ms; --pose: 0ms; }
 }
 /* Noms de l'habillage « Manuscrit », gardés le temps de la refonte (P1-T21b et suivants les remplacent écran par écran) :
-   chacun lit un jeton, aucun ne porte de valeur à lui. Pas de vert : une chose faite redevient de l'encre. Les deux teintes
+   chacun lit un jeton, aucun ne porte de valeur à lui. Les deux teintes
    de sélection sont le lapis dilué dans le papier, et la surface de survol l'encre diluée dans la lettre : pas une couleur de plus. */
 :root {
   --bg: var(--papier);
@@ -109,10 +124,10 @@
   --warn-bg: var(--prudence-fond);
   --warn-text: var(--prudence);
   --warn-line: var(--prudence-trait);
-  --danger-bg: var(--papier);
+  --danger-bg: var(--alerte-fond);
   --danger-text: var(--alerte);
   --danger-line: var(--alerte);
-  --info-bg: var(--tint);
+  --info-bg: var(--action-fond);
   --info-text: var(--action);
   --hairline: var(--trait-doux);
   --tint: color-mix(in srgb, var(--action) 9%, var(--papier));
@@ -120,7 +135,7 @@
   --avatar: var(--lettre);
   --solid: var(--encre);
   --on-solid: var(--papier);
-  --ok: var(--encre);
+  --ok: var(--fait);
 }
 body {
   margin: 0;
@@ -131,6 +146,7 @@ body {
   font-weight: var(--gras-texte);
   line-height: 1.5;
   text-align: start;
+  accent-color: var(--action);
 }
 main { max-inline-size: 64rem; margin-inline: auto; padding-inline: 1rem; box-sizing: border-box; }
 main { padding-block: 0.5rem 2rem; }
@@ -138,7 +154,8 @@ h1 { font-size: 1.5rem; line-height: 1.3; margin-block: 0.75rem; overflow-wrap: 
 h2 { font-size: 1.125rem; margin-block: 1rem 0.5rem; }
 a { color: var(--accent); }
 bdi { overflow-wrap: anywhere; }
-:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+* { scrollbar-width: thin; scrollbar-color: var(--trait-doux) transparent; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .skip-link {
   position: absolute;
@@ -196,7 +213,7 @@ bdi { overflow-wrap: anywhere; }
 .profile-menu > summary::-webkit-details-marker { display: none; }
 .profile-menu > summary bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .profile-menu > summary:hover, .profile-menu[open] > summary { background: var(--surface); }
-.profile-choices { position: absolute; z-index: 5; inset-block-end: calc(100% + 0.25rem); inset-inline: 0; display: flex; flex-direction: column; padding: 0.375rem; border-radius: 0.5rem; background: var(--bg); box-shadow: 0 0 0 1px var(--hairline), 0 0.25rem 1rem rgb(0 0 0 / 0.12); font-weight: var(--gras-texte); }
+.profile-choices { position: absolute; z-index: 5; inset-block-end: calc(100% + 0.25rem); inset-inline: 0; display: flex; flex-direction: column; padding: 0.375rem; border-radius: 0.5rem; background: var(--bg); box-shadow: 0 0 0 1px var(--hairline), var(--ombre); font-weight: var(--gras-texte); }
 .profile-choices p { margin: 0 0 0.25rem; padding-inline: 0.5rem; color: var(--muted); font-size: 0.8125rem; }
 .profile-choices form { margin: 0; }
 .profile-choices button { inline-size: 100%; min-block-size: 2rem; padding-inline: 0.5rem; border-radius: 0.375rem; color: var(--text); text-align: start; text-decoration: none; }
@@ -260,9 +277,9 @@ bdi { overflow-wrap: anywhere; }
 .more-views { position: relative; }
 .more-views > summary { justify-content: center; min-inline-size: 24px; list-style: none; cursor: pointer; }
 .more-views > summary::-webkit-details-marker { display: none; }
-.more-views .view-list { position: absolute; z-index: var(--z-flotte); inset-block-start: calc(100% + 6px); inset-inline-end: 0; flex-direction: column; gap: 0; min-inline-size: 12rem; padding: var(--u1); border: var(--trait-l) solid var(--trait); background: var(--papier); box-shadow: var(--ombre); }
+.more-views .view-list { position: absolute; z-index: var(--z-flotte); inset-block-start: calc(100% + 6px); inset-inline-end: 0; flex-direction: column; gap: 0; min-inline-size: 12rem; padding: var(--u1); border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); box-shadow: var(--ombre); }
 .more-views .view-list a { display: flex; gap: var(--u2); padding: 6px var(--u2); color: var(--encre); }
-.more-views .view-list a:hover { background: var(--encre); color: var(--papier); }
+.more-views .view-list a:hover { background: var(--lettre); }
 .more-views .count { margin-inline-start: auto; }
 .file { position: relative; z-index: 1; flex: 1; min-block-size: 0; overflow-y: auto; }
 .volet .chip { border-color: var(--sur-nuit-2); background: none; color: var(--sur-nuit); }
@@ -336,7 +353,7 @@ bdi { overflow-wrap: anywhere; }
   display: inline-block;
   padding: 0.0625rem 0.5rem;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--angle-signe);
   background: var(--surface);
   color: var(--text);
   font-size: 0.8125rem;
@@ -344,43 +361,64 @@ bdi { overflow-wrap: anywhere; }
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.badge-warn, .badge-danger { border-radius: 0.375rem; }
 .badge-warn { border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn-text); }
 .badge-danger { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger-text); }
 .badge-warn::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.375em; }
 .badge-danger::before { content: "✖"; content: "✖" / ""; margin-inline-end: 0.375em; }
 [role="note"].badge { display: block; margin-block: 0.5rem; padding: 0.375rem 0.75rem; font-weight: var(--gras-texte); }
 
-/* Demande (P1-T21c, docs/design/CIBLE.md §5 et §7) : à gauche (à droite en arabe) la moitié du contact, sur `--lettre` ;
-   puis la nôtre, sur le papier : l'état, les détails derrière « + Détails », la réponse, la barre. Chacune défile seule. */
-.demande > main { display: grid; grid-template-columns: min(var(--lettre-l), 50%) minmax(0, 1fr); }
-.lettre, .nous { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 0; overflow-y: auto; box-sizing: border-box; padding-block: var(--u8) var(--u6); padding-inline: var(--u9); }
-.lettre { background: var(--lettre); }
-.conv-header { display: flex; flex-direction: column; gap: var(--u3); }
-.conv-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u3); min-inline-size: 0; }
-.conv-header h1 { margin: 0; font-size: var(--t-15); font-weight: var(--gras-titre); line-height: 1.4; }
-.conv-number { color: var(--encre-3); font-size: var(--t-12); font-variant-numeric: tabular-nums; }
-.conv-sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2); margin: 0; color: var(--encre-2); font-size: var(--t-13); }
-/* Pan coupé (CIBLE §5) : réservé au bouton principal, à la barre de parole et à l'alerte. */
-.pan { --c: var(--pan); clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c)); }
-.badge-alerte { display: inline-flex; padding: 3px 11px; background: var(--alerte); color: var(--papier); font-size: var(--t-11); font-weight: var(--gras-nom); }
-.badge-alerte.pan { --c: 5px; }
-.etq { display: inline-flex; align-items: center; padding: 2px var(--u2); border: 1px solid var(--trait); border-radius: var(--angle); color: var(--encre); font-size: var(--t-11); white-space: nowrap; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* Demande en un seul flux (P1-T22b, docs/design/DIRECTION.md §2) : l'en-tête, la conversation qui défile, un seul champ ;
+   à droite, le panneau repliable. Le texte garde 740 px au plus. */
+.demande > main { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.flux { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 0; }
+.conv-header { flex: none; padding-block: var(--u3); padding-inline: var(--marge) var(--u4); border-block-end: 1px solid var(--trait-doux); }
+.conv-header h1 { margin: 0; font-size: var(--t-20); font-weight: var(--gras-titre); line-height: 1.3; }
+/* Place du bouton du panneau, posé dans le coin quand le panneau est replié ou par-dessus. */
+.flux:has(+ .fiche:not([open])) h1 { padding-inline-end: var(--u12); }
+.conv-ligne { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--u1) var(--u3); min-block-size: var(--bouton); margin-block-start: var(--u1); }
+.conv-qui { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--u2); min-inline-size: 0; margin: 0; font-size: var(--t-13); }
+.conv-contact { font-weight: var(--gras-titre); }
+.conv-number { color: var(--encre-3); font-weight: var(--gras-texte); font-variant-numeric: tabular-nums; }
+.badge-alerte { display: inline-flex; padding: 2px var(--u2); border-radius: var(--angle-signe); background: var(--alerte-fond); color: var(--alerte); font-size: var(--t-12); font-weight: var(--gras-nom); }
+.statut { color: var(--encre-2); }
+.statut .pri { color: var(--alerte); font-weight: var(--gras-nom); }
+.conv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-inline-start: auto; }
+.conv-actions form { margin: 0; }
+.conv-actions .btn-2 { margin-inline-start: var(--u1); }
+.conv-actions .btn-2 .icon { color: var(--fait); }
+#triage-status { margin: var(--u1) 0 0; font-size: var(--t-13); }
+#triage-status:empty { display: none; }
+.fil { flex: 1 1 0; min-block-size: 6rem; overflow-y: auto; padding-block: var(--u5) var(--u4); padding-inline: var(--marge); }
+.fil:focus-visible { outline-offset: -2px; }
+/* Trop haute pour la fenêtre (fichiers, proposition, confirmation), la saisie défile et la ligne d'envoi reste en bas. */
+.saisie { flex: 0 1 auto; min-block-size: 0; overflow-y: auto; padding-block: 2px var(--u4); padding-inline: var(--marge); }
+.thread, .saisie > :not(.visually-hidden, dialog) { box-sizing: border-box; inline-size: 100%; max-inline-size: var(--texte); margin-inline: auto; }
+/* Menu (P1-T22b) : <details> natif, des choix en dessous ; Échap et un clic ailleurs le ferment (waqf-keys.js). */
+.menu { position: relative; flex: none; }
+.menu > summary { display: inline-flex; align-items: center; list-style: none; cursor: pointer; }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu[open] > summary { background: var(--trait-doux); color: var(--encre); }
+.menu-choix { position: absolute; z-index: var(--z-flotte); inset-block-start: calc(100% + var(--u1)); inset-inline-end: 0; display: flex; flex-direction: column; min-inline-size: 11rem; max-block-size: 60vh; padding: 5px; overflow-y: auto; border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); box-shadow: var(--ombre); }
+.menu-choix p { margin: 0; padding: var(--u1) 10px; color: var(--encre-3); font-size: var(--t-12); }
+.menu-choix button { inline-size: 100%; padding: 0 10px; border: 0; border-radius: var(--angle); background: none; color: var(--encre); font-size: var(--t-13); font-weight: var(--gras-texte); text-align: start; }
+.menu-choix .menu-fin { margin-block-start: var(--u1); }
+.menu-choix button:hover { background: var(--lettre); }
 .warnings.history { margin-block-start: var(--u3); }
-.thread { display: flex; flex-direction: column; gap: var(--u5); margin-block-start: var(--u6); }
+.thread { display: flex; flex-direction: column; gap: var(--u4); }
 .thread-note, .day { margin: 0; color: var(--encre-3); font-size: var(--t-12); }
-/* Message : son auteur et l'heure, puis le texte, sans bulle. Le contact parle en Markazi Text ; notre réponse passée
-   garde la voix de l'outil, en retrait derrière un trait. Le dernier mot du contact s'affiche en grand. */
-.message-main { display: flex; flex-direction: column; gap: var(--u1); min-inline-size: 0; }
+/* Message : tous du même côté, initiales puis nom et heure, texte sur un fond : ivoire pour le contact, lapis clair pour
+   l'équipe, safran pour une note interne. */
+.message { display: grid; grid-template-columns: var(--u9) minmax(0, 1fr); column-gap: var(--u3); }
+.message-main { grid-column: 2; display: flex; flex-direction: column; gap: var(--u1); min-inline-size: 0; }
+.message .avatar { inline-size: var(--u9); block-size: var(--u9); clip-path: none; border-radius: 50%; background: var(--action-fond); color: var(--action-fort); font-size: var(--t-12); }
+.message-inbound .avatar { background: var(--trait-doux); color: var(--encre); }
+.note .avatar { background: var(--prudence-fond); color: var(--prudence); }
 .message-grouped .message-meta > bdi { display: none; }
-.bubble { overflow-wrap: anywhere; }
-.message-inbound .bubble { font-family: var(--lecture); font-size: var(--t-20); line-height: 1.4; }
-.message-outbound .bubble { padding-inline-start: var(--u3); border-inline-start: var(--trait-l) solid var(--trait-doux); color: var(--encre-2); }
-.dernier .bubble { font-size: var(--t-34); line-height: 1.3; }
-/* Note interne (P1-T10, CIBLE §7) : fond safran clair, barre à gauche, le mot « Note interne » écrit ; la seule surface
-   colorée de la moitié du contact. Son champ, sous la réponse, porte les mêmes couleurs : jamais confondu avec elle. */
-.message.note { padding: var(--u3) var(--u4); background: var(--prudence-fond); border-inline-start: 3px solid var(--prudence-trait); }
-.note-mot { color: var(--prudence); font-weight: var(--gras-nom); }
+.bubble { padding: var(--u3) 15px; border-radius: var(--angle-ligne); background: var(--action-fond); font-size: var(--t-15); line-height: 1.6; overflow-wrap: anywhere; }
+.message-inbound .bubble { background: var(--lettre); }
+.note .bubble { background: var(--prudence-fond); }
+.note-mot { display: inline-flex; align-items: center; gap: var(--u1); color: var(--prudence); font-weight: var(--gras-nom); }
+.note-mot .icon { inline-size: 13px; block-size: 13px; }
 .note-pour { margin: var(--u1) 0 0; color: var(--prudence); font-size: var(--t-12); }
 /* Pièces jointes sous le message (P1-T7c1) : nom, taille, et l'aperçu de la copie reconstruite ou la raison écrite. */
 .pj { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); margin: var(--u2) 0 0; padding: 0; list-style: none; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
@@ -389,16 +427,14 @@ bdi { overflow-wrap: anywhere; }
 .pj img { display: block; max-inline-size: 160px; max-block-size: 120px; border: 1px solid var(--trait-doux); border-radius: var(--angle); background: var(--lettre); }
 .pj bdi { overflow-wrap: anywhere; }
 :is(.pj-taille, .pj-etat) { color: var(--encre-3); font-size: var(--t-12); }
-.note-form { display: flex; flex-direction: column; gap: var(--u1); margin-block-start: var(--u5); }
-.note-titre { color: var(--prudence); font-size: var(--t-12); font-weight: var(--gras-nom); }
-.note-form textarea { max-inline-size: none; min-block-size: 2.5rem; max-block-size: 25vh; margin: 0; padding: var(--u2) var(--u3); border: 1px solid var(--prudence-trait); border-inline-start-width: 3px; border-radius: 0; background: var(--prudence-fond); color: var(--encre); resize: none; field-sizing: content; }
-.note-bas { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--u2) var(--u4); margin: 0; }
-.note-bas small { color: var(--encre-3); font-size: var(--t-11); }
+.note-form textarea { max-block-size: 25vh; margin: 0; }
+.note-bas { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--u2) var(--u4); margin: 0; padding: var(--u2) var(--u3) var(--u3) var(--u4); }
+.note-bas small { flex: 1; color: var(--encre-2); font-size: var(--t-12); }
 /* Collègues proposés après « @ » (P1-T10b). */
-.note-mentions { margin: 0; padding: var(--u1) 0; list-style: none; border: 1px solid var(--prudence-trait); background: var(--papier); }
+.note-mentions { margin: 0 var(--u3); padding: var(--u1) 0; list-style: none; border: 1px solid var(--prudence-trait); background: var(--papier); }
 .note-mentions [role="option"] { padding: var(--u1) var(--u3); cursor: pointer; }
 .note-mentions [aria-selected="true"] { background: var(--prudence-fond); color: var(--encre); font-weight: var(--gras-nom); }
-#note-status { margin: 0; color: var(--alerte); font-size: var(--t-13); }
+#note-status { margin: 0; padding: 0 var(--u4) var(--u3); color: var(--alerte); font-size: var(--t-13); }
 #note-status:empty { display: none; }
 .bubble pre { margin: 0; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
 .rich { display: flex; flex-direction: column; gap: 0.625rem; }
@@ -425,58 +461,71 @@ bdi { overflow-wrap: anywhere; }
 .history .history-note::before { content: none; }
 .warnings p::before { content: "\26A0\FE0E"; content: "\26A0\FE0E" / ""; margin-inline-end: 0.375em; }
 .badge-delivery { color: var(--ok); font-weight: 500; }
-.message-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--u2); margin: 0; color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
+.message-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--u2); margin: 0; color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
 .message-meta > bdi { color: var(--encre-2); font-weight: var(--gras-nom); }
 .message-channel { display: inline-flex; align-items: center; gap: 0.25rem; }
 .message-channel .icon { inline-size: 0.8125rem; block-size: 0.8125rem; }
-/* Notre moitié : une ligne d'état et ses deux gestes (reporter, résoudre), en boutons à trait. */
-.statut-ligne { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--u3); }
-.statut { margin: 0; color: var(--encre-2); font-size: var(--t-13); }
-.statut .pri { color: var(--alerte); font-weight: var(--gras-nom); }
-.conv-actions { display: flex; align-items: center; gap: var(--u2); }
-.conv-actions form { margin: 0; }
-.btn-2 { display: inline-flex; align-items: center; gap: var(--u2); min-block-size: 36px; padding: 7px 14px; border: var(--trait-l) solid var(--trait); border-radius: var(--angle); background: none; color: var(--encre); font-weight: var(--gras-texte); }
-.btn-2:hover { background: var(--encre); color: var(--papier); }
-.btn-2:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
-/* Détails repliés derrière « + » (règle 80/20) : assignation, priorité, langue, étiquettes, contact, demandes récentes. */
-.fiche { margin-block-start: var(--u2); font-size: var(--t-13); }
-.fiche > summary { display: inline-flex; align-items: center; gap: 6px; min-block-size: 2.25rem; padding: 0; color: var(--action); list-style: none; }
+.btn-2 { display: inline-flex; align-items: center; justify-content: center; gap: var(--u2); min-block-size: var(--bouton); padding: 0 13px; border: 1px solid var(--trait); border-radius: var(--angle); background: var(--papier); color: var(--encre); font-size: var(--t-13); font-weight: var(--gras-nom); }
+.btn-2:hover { background: var(--lettre); }
+.btn-2:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+/* Geste secondaire : sans trait, un fond au survol. */
+.btn-3 { display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; min-block-size: var(--bouton); padding: 0 10px; border: 0; border-radius: var(--angle); background: none; color: var(--encre-2); font-size: var(--t-13); font-weight: var(--gras-nom); white-space: nowrap; }
+.btn-3:hover { background: var(--trait-doux); color: var(--encre); }
+.btn-3[hidden] { display: none; }
+:is(.conv-actions, .reply-bar, .fiche) > .icon-button, .menu > .icon-button, .reply-tools .icon-button { inline-size: var(--bouton); block-size: var(--bouton); border-radius: var(--angle); }
+/* Panneau de droite (DIRECTION §2) : contact, puis classement. Son bouton reste dans le coin, ouvert ou replié ; sous
+   1200 px le panneau passe par-dessus la page. */
+.fiche { font-size: var(--t-13); }
+.fiche[open] { box-sizing: border-box; inline-size: var(--panneau); overflow-y: auto; border-inline-start: 1px solid var(--trait-doux); background: var(--cote); }
+.fiche > summary { position: absolute; z-index: 2; inset-block-start: 10px; inset-inline-end: var(--u3); display: flex; align-items: center; list-style: none; }
 .fiche > summary::-webkit-details-marker { display: none; }
-.fiche[open] { padding-block-end: var(--u4); border-block-end: 1px solid var(--trait-doux); }
-.fiche > div, .fiche section { display: flex; flex-direction: column; gap: 6px; }
-.fiche section { padding-block-start: var(--u4); }
-.fiche :is(h3, p, ul, dl, dd) { margin: 0; }
-.fiche h3 { color: var(--encre-3); font-size: var(--t-12); font-weight: var(--gras-nom); }
-.fiche form { margin: 0; }
-.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
-.facts dt, .facts label { display: inline; margin: 0; color: var(--muted); }
-.facts dd { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; min-inline-size: 0; }
-#triage-status { flex-basis: 100%; margin: 0; }
-#triage-status:empty { display: none; }
-.fiche select, .facts form > button[data-save] { inline-size: 100%; min-inline-size: 0; }
-.facts form { display: flex; flex-direction: column; gap: 0.25rem; inline-size: 100%; }
+.fiche section { display: flex; flex-direction: column; gap: 6px; padding: var(--u4) 18px; }
+.fiche section + section { border-block-start: 1px solid var(--trait-doux); }
+.fiche :is(p, ul, dl, dd, form) { margin: 0; }
+.fiche h2 { margin: 0; color: var(--encre-2); font-size: var(--t-12); font-weight: var(--gras-titre); line-height: 22px; }
+.fiche-sous { padding-block-start: var(--u1); color: var(--encre-3); font-size: var(--t-12); }
+.facts { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); align-items: baseline; gap: var(--u2); }
+.facts dt, .facts label { display: inline; margin: 0; color: var(--encre-3); }
+.facts dd { display: flex; flex-direction: column; align-items: flex-start; gap: var(--u1); min-inline-size: 0; }
+.facts form { display: flex; flex-direction: column; gap: var(--u1); inline-size: 100%; }
+.facts select, .facts form > button[data-save] { inline-size: 100%; min-inline-size: 0; }
 .facts form > button[data-save][hidden] { display: none; }
-.fiche :is(select, button:not(.button-link)) { min-block-size: 2.25rem; }
-.contact-name { font-size: var(--t-14); font-weight: var(--gras-nom); overflow-wrap: anywhere; }
+@media (max-width: 74.9375rem) {
+  .fiche[open] { position: absolute; z-index: 1; inset-block: 0; inset-inline-end: 0; box-shadow: var(--ombre); }
+}
 .fiche bdi { overflow-wrap: anywhere; }
 .unverified { color: var(--warn-text); font-weight: 600; }
 .recent { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
 /* Présence (P1-T11c) : collègues sur la même demande, juste au-dessus du champ de réponse ; qui écrit, en lapis. */
 .presence-list { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u4); color: var(--encre-2); font-size: var(--t-13); }
-.presence-list:not(:empty) { margin-block-start: var(--u6); }
+.presence-list:not(:empty) { margin-block-end: var(--u2); }
 .presence-composing { color: var(--action); font-weight: var(--gras-nom); }
-/* Réponse : un champ à trait plein, puis les outils, et un seul bouton plein « Envoyer à <nom> ». */
-.reply { container-type: inline-size; display: flex; flex-direction: column; margin-block-start: var(--u6); border: var(--trait-l) solid var(--trait); border-radius: var(--angle); }
-.reply:focus-within { outline: 2px solid var(--action); outline-offset: 3px; }
+/* Un seul champ (P1-T22b) : onglets « Répondre » et « Note interne » ; en note, tout le bloc passe au safran. */
+.composer { container-type: inline-size; position: relative; border: 1px solid var(--trait); border-radius: var(--angle-bloc); background: var(--papier); transition: border-color var(--pose) var(--courbe); }
+/* Contour transparent : rendu visible par les couleurs forcées du système, qui effacent ombre et bord. */
+.composer:focus-within { border-color: var(--action); box-shadow: 0 0 0 1px var(--action); outline: 2px solid transparent; }
+.composer:has(#panneau-note:not([hidden])) { border-color: var(--prudence-trait); background: var(--prudence-fond); }
+.composer:has(#panneau-note:not([hidden])):focus-within { box-shadow: 0 0 0 1px var(--prudence-trait); }
+.onglets { display: flex; gap: var(--u1); padding: 6px 10px 0; }
+.onglets button { display: inline-flex; align-items: center; gap: 6px; padding: 0 var(--u2); border: 0; border-block-end: 2px solid transparent; border-radius: 0; background: none; color: var(--encre-2); font-size: var(--t-13); font-weight: var(--gras-nom); }
+.onglets [aria-selected="true"] { border-color: currentColor; color: var(--action); }
+#onglet-note[aria-selected="true"] { color: var(--prudence); }
+/* Un message attend dans l'onglet « Répondre » pendant qu'on écrit une note (il est aussi annoncé). */
+.onglets [data-attention]::after { content: ""; border: 4px solid var(--alerte); border-radius: 50%; }
+.reply { display: flex; flex-direction: column; }
 /* Champ compact (P1-T20) : il grandit avec le texte jusqu'à 35 % de la hauteur (la ligne d'envoi est dessous), puis défile. */
-.reply textarea { max-inline-size: none; min-block-size: 6rem; max-block-size: 35vh; margin: 0; border: 0; border-radius: var(--angle); outline: none; background: transparent; resize: none; padding: var(--u4) var(--u5) var(--u2); font-size: var(--t-15); line-height: 1.6; field-sizing: content; overflow-y: auto; }
-/* Destinataire toujours lu avant l'envoi (P1-T9a) ; s'il est inconnu, l'alerte est à côté du nom du contact. */
-.reply-recipient { margin: var(--u3) var(--u5) 0; color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
+.composer textarea { display: block; inline-size: 100%; max-inline-size: none; min-block-size: 4.5rem; max-block-size: 35vh; margin: 0; padding: var(--u2) var(--u4); border: 0; border-radius: var(--angle-bloc); outline: none; background: transparent; resize: none; font-size: var(--t-15); line-height: 1.6; field-sizing: content; overflow-y: auto; }
+/* Vide, le champ suit le sens de la page (son texte d'aide aussi) ; rempli, celui du texte. */
+[dir="rtl"] .composer textarea:placeholder-shown { direction: rtl; }
+/* Destinataire toujours lu avant l'envoi (P1-T9a), sur la ligne des onglets quand elle y tient ; longue, elle garde
+   sa propre ligne et se lit en entier, domaine compris. */
+.reply-recipient { margin: var(--u2) var(--u4) 0; color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
+@container (min-width: 38rem) {
+  .onglets ~ * .reply-recipient:not(.long) { position: absolute; inset-block-start: 14px; inset-inline-end: 0; max-inline-size: calc(100% - 14.5rem); margin-block: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}
 .reply-recipient bdi { color: var(--encre-2); }
 /* Proposition (P1-T21d, CIBLE §7) : réponse type insérée, pas encore retouchée : pointillé lapis, gestes juste dessous. */
-.reply { transition: border-color var(--pose) var(--courbe); }
-.reply.prop { border-style: dashed; border-color: var(--action); }
-.reply.prop:focus-within { outline-style: dashed; outline-offset: 5px; }
+.composer:has(.reply.prop) { border-style: dashed; border-color: var(--action); }
 .prop-gestes { display: flex; flex-wrap: wrap; gap: var(--u2); margin: var(--u2) var(--u5) 0; }
 .prop-gestes[hidden] { display: none; }
 .reply-insert-note { margin: 0.25rem var(--u5) 0; color: var(--warn-text); font-size: 0.8125rem; line-height: 1.25; overflow-wrap: anywhere; }
@@ -490,54 +539,62 @@ bdi { overflow-wrap: anywhere; }
 .chip.reply-action::after { content: none; }
 .reply-actions .reply-action-remove { justify-content: center; inline-size: 1.5rem; min-block-size: 1.5rem; padding: 0; border: 0; border-radius: var(--angle); background: none; color: var(--muted); font-size: 0.9375rem; font-weight: var(--gras-texte); line-height: 1; }
 .reply-actions .reply-action-remove:hover { color: var(--text); }
-.reply-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u3); padding: var(--u2) var(--u3) var(--u3) var(--u4); }
+.reply-bar { position: sticky; inset-block-end: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: var(--u1) 10px 10px; border-radius: 0 0 var(--angle-bloc) var(--angle-bloc); background: var(--papier); }
 .reply-bar p { margin: 0; }
 .reply-tools { display: flex; flex: none; gap: 0.125rem; }
 .reply-tools span { font-weight: 600; }
 .reply-bar #reply-status { flex: 1; }
 /* Un message d'état (refus, collision P1-T11d) prend sa propre ligne, au-dessus des outils : un texte long reste lisible. */
-.reply-bar #reply-status:not(:empty) { order: -1; flex-basis: 100%; }
+.reply-bar #reply-status:not(:empty) { order: -1; flex-basis: 100%; padding-inline: 6px; }
 /* Fichiers joints : celui qui part, puis chaque refus avec son nom, sur leur propre ligne (jamais masqués). */
 .reply-attach-status { order: -1; flex-basis: 100%; color: var(--encre-2); font-size: var(--t-13); overflow-wrap: anywhere; }
 .reply-attach-status:empty { position: absolute; }
 .reply-others { margin: 0.5rem 0; padding-inline-start: 1.25rem; }
-.gestes { display: flex; flex-wrap: wrap; flex-basis: 100%; align-items: center; gap: var(--u2) var(--u4); }
-.gestes small { color: var(--encre-3); font-size: var(--t-11); }
-/* Bouton principal (CIBLE §7) : un seul par écran, à pans coupés ; au clavier, un double anneau intérieur (le pan coupé
-   rognerait un contour extérieur). */
-.reply-bar .btn { gap: 0.3em; white-space: nowrap; min-inline-size: 0; min-block-size: 40px; max-inline-size: 100%; padding: 10px 22px; border: 0; border-radius: 0; background: var(--action); color: var(--sur-action); font-weight: var(--gras-nom); }
-.btn bdi { display: inline-block; min-inline-size: 0; overflow: hidden; max-inline-size: 14em; white-space: nowrap; text-overflow: ellipsis; }
+.gestes { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--u1) var(--u3); }
+.reply-bar .gestes { margin-inline-start: auto; }
+.gestes small { color: var(--encre-3); font-size: var(--t-12); }
+/* Bouton principal (DIRECTION §5) : un seul par écran, plein lapis. */
+.reply-bar .btn { gap: 0.3em; white-space: nowrap; min-inline-size: 0; min-block-size: var(--bouton); max-inline-size: 100%; padding: 0 var(--u4); border: 0; border-radius: var(--angle); background: var(--action); color: var(--sur-action); font-size: var(--t-13); font-weight: var(--gras-nom); }
 .reply-bar .btn:is(:hover, :active) { background: var(--action-fort); }
-.reply-bar .btn:active { transform: translateY(1px); }
-.reply-bar .btn:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--action), inset 0 0 0 4px var(--sur-action); }
-/* Barre du bas de notre moitié : l'annulation de 10 s y vit (plus de bulle de notification). */
-.barre { margin-block-start: auto; padding-block-start: var(--u4); }
-/* La barre reste en bas de notre moitié quand celle-ci défile (note interne, P1-T10) : annulation et parole toujours visibles. */
-@media (min-width: 48rem) {
-  .barre { position: sticky; inset-block-end: 0; padding-block-end: var(--u2); background: var(--papier); }
-  /* Un champ qui prend le focus (touche N) défile au-dessus de la barre, jamais dessous. */
-  .demande .nous { scroll-padding-block-end: 7rem; }
-}
-.barre .inline-form { display: flex; margin: 0; padding: var(--u3) var(--u5); border: var(--trait-l) solid var(--trait); }
-.barre .inline-form button { min-block-size: 2rem; padding: 0; border: 0; background: none; color: var(--action); font-weight: var(--gras-nom); text-decoration: underline; text-underline-offset: 4px; }
-/* Barre de parole (P1-T21d2, CIBLE §7) : à pans coupés de 11 px, trait dessiné par le fond (le pan rognerait une
-   bordure) ; au focus, le trait passe au lapis et s'épaissit. « Compris », puis Valider et Annuler juste dessous. */
+/* Envoi en attente (10 s) : ce qui part et de quoi l'annuler, au-dessus du champ. */
+.saisie > .inline-form { display: flex; margin-block: 0 var(--u2); padding: var(--u1) var(--u4); border-radius: var(--angle-bloc); background: var(--fait-fond); }
+.saisie > .inline-form button { padding: 0; border: 0; background: none; color: var(--fait); font-weight: var(--gras-nom); text-decoration: underline; text-underline-offset: 4px; }
+/* Ordre écrit (P1-T21d2), montré par la palette. « Compris », puis Valider et Annuler juste dessous. */
 .parole { display: flex; flex-direction: column; gap: var(--u2); margin-block-end: var(--u3); }
 .parole[hidden], .parole-gestes[hidden] { display: none; }
-.parole-champ { --c: 11px; padding: var(--trait-l); background: var(--trait); }
-.parole-champ:focus-within { padding: 2px; background: var(--action); }
-.parole-champ input { display: block; inline-size: 100%; box-sizing: border-box; min-block-size: 44px; margin: 0; padding: var(--u2) var(--u5); border: 0; background: var(--papier); color: var(--encre); font: inherit; clip-path: inherit; }
+.parole-champ { border: 1px solid var(--trait); border-radius: var(--angle-bloc); }
+.parole-champ:focus-within { border-color: var(--action); box-shadow: 0 0 0 1px var(--action); outline: 2px solid transparent; }
+.parole .parole-champ input { display: block; inline-size: 100%; box-sizing: border-box; min-block-size: 44px; margin: 0; padding: var(--u2) var(--u5); border: 0; border-radius: inherit; background: none; color: var(--encre); font: inherit; }
 .parole-champ input:focus { outline: 0; }
-.parole-champ input::placeholder { color: var(--encre-3); }
+.composer textarea::placeholder, .parole-champ input::placeholder { color: var(--encre-3); }
 .parole-etat { margin: 0; color: var(--encre-2); font-size: var(--t-13); }
 .parole-gestes { display: flex; flex-wrap: wrap; gap: var(--u2); margin: 0; }
-/* Sous 48 rem, le contact puis nous, l'un sous l'autre ; la page défile d'un bloc. */
-@media (max-width: 47.9375rem) {
-  .demande > main { display: flex; flex-direction: column; }
-  .lettre, .nous { overflow: visible; padding: var(--u5); }
-  .dernier .bubble { font-size: var(--t-20); }
+/* Sous 48 rem, la page défile d'un bloc et le panneau ouvert prend l'écran. */
+/* Portable bas (529 px utiles) : la conversation garde plus de la moitié de la hauteur, le champ part de deux lignes
+   serrées. */
+@media (max-height: 45rem) and (min-width: 48rem) {
+  .conv-header { padding-block: var(--u2); }
+  .saisie { padding-block-end: var(--u2); }
+  .composer textarea { min-block-size: 3.5rem; padding-block: var(--u1); line-height: 1.5; }
+  .reply-bar { padding-block-end: 6px; }
 }
-/* Téléphone : cible de 44 px pour le bouton principal (CIBLE §7). */
+@media (max-width: 47.9375rem) {
+  .conv-header, .fil, .saisie { padding-inline: var(--u4); }
+  .demande > main { display: flex; flex-direction: column; }
+  .fil, .saisie { flex: none; overflow: visible; }
+  .reply-bar { position: static; }
+  .fiche[open] { position: fixed; inset: 0; z-index: var(--z-flotte); inline-size: auto; }
+  .fiche[open] > summary { position: fixed; }
+  .conv-actions { margin-inline: -10px 0; }
+  .conv-actions .btn-3 .icon { display: none; }
+  /* Un menu prend la largeur des gestes : il ne sort pas de l'écran. */
+  .conv-actions { position: relative; }
+  .conv-actions .menu { position: static; }
+  .conv-actions .menu-choix { inset-inline: 10px 0; }
+  /* Panneau ouvert par-dessus tout : « Enregistré » ou le refus se lisent au bas de l'écran. */
+  .flux:has(+ .fiche[open]) #triage-status:not(:empty) { position: fixed; inset-block-end: 0; inset-inline: 0; z-index: calc(var(--z-flotte) + 1); padding: var(--u3) var(--u4); border-block-start: 1px solid var(--trait); background: var(--papier); }
+}
+/* Téléphone : cible de 44 px pour le bouton principal (DIRECTION §5). */
 @media (max-width: 37.5rem) {
   .reply-bar .btn { min-block-size: 44px; }
 }
@@ -549,10 +606,10 @@ summary { display: list-item; min-block-size: 2.5rem; padding-block: 0.5rem; box
 /* Formulaires. */
 label { display: block; margin-block: 0.5rem 0.25rem; }
 input:not([type="checkbox"], [type="radio"]), select, textarea, button, .button {
-  min-block-size: 2.5rem;
+  min-block-size: var(--bouton);
   box-sizing: border-box;
   border: 1px solid var(--field);
-  border-radius: 0.25rem;
+  border-radius: var(--angle);
   background: var(--bg);
   color: var(--text);
   font: inherit;
@@ -567,11 +624,11 @@ button, .button {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--on-accent);
-  font-weight: 600;
+  font-weight: var(--gras-nom);
   cursor: pointer;
   text-decoration: none;
 }
-.button-neutral { border-color: var(--field); background: var(--bg); color: var(--text); font-weight: var(--gras-texte); }
+.button-neutral { border-color: var(--field); background: var(--bg); color: var(--text); }
 .button-dark { border-color: var(--solid); background: var(--solid); color: var(--on-solid); }
 .button-link { min-block-size: 2rem; padding-inline: 0; border: 0; background: none; color: var(--accent); font-weight: var(--gras-texte); text-decoration: underline; }
 .reply-bar .reply-preview { flex: none; min-block-size: 1.75rem; padding-inline: 0.25rem; font-size: 0.8125rem; }
@@ -583,7 +640,7 @@ button > [aria-hidden="true"] { margin-inline-start: 0.375em; }
 
 /* Sous 600 px : marges réduites. */
 /* Aide des raccourcis clavier (dialogue natif) et bouton qui l'ouvre. */
-dialog { max-inline-size: min(32rem, 92vw); border: 1px solid var(--field); border-radius: 0.5rem; background: var(--bg); color: var(--text); }
+dialog { max-inline-size: min(32rem, 92vw); border: 1px solid var(--trait-doux); border-radius: var(--angle-bloc); background: var(--bg); color: var(--text); }
 dialog::backdrop { background: rgb(0 0 0 / 55%); }
 dialog h2 { margin-block-start: 0; }
 #email-preview { inline-size: min(44rem, 94vw); max-inline-size: none; }
@@ -595,15 +652,14 @@ dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 0.375rem 1rem; 
 dialog dt, dialog dd { margin: 0; }
 kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 0.25rem; background: var(--surface); font-family: var(--touche); font-size: var(--t-11); font-weight: 400; }
 
-/* Palette de commandes (Ctrl K) : dialogue natif placé vers le haut de l'écran, options de 36 px, option active sur --tint. */
 /* Palette (P1-T21d, CIBLE §7) : un champ, les gestes de la demande d'abord, les pages ensuite ; chaque touche en `.touche`. */
-.palette { inline-size: min(40rem, 92vw); max-inline-size: 40rem; margin-block: 12vh auto; margin-inline: auto; padding: 0; overflow: hidden; border: var(--trait-l) solid var(--trait); border-radius: var(--angle); background: var(--papier); box-shadow: var(--ombre); }
+.palette { inline-size: min(40rem, 92vw); max-inline-size: 40rem; margin-block: 12vh auto; margin-inline: auto; padding: 0; overflow: hidden; border: 1px solid var(--trait-doux); border-radius: var(--angle-bloc); background: var(--papier); box-shadow: var(--ombre); }
 .palette input { display: block; inline-size: 100%; min-block-size: 3.25rem; border: 0; border-block-end: 1px solid var(--trait-doux); border-radius: 0; background: transparent; padding-inline: var(--u5); font-size: 1.0625rem; outline-offset: -3px; }
 .palette [role="listbox"] { max-block-size: min(30rem, 60vh); overflow-y: auto; padding: var(--u1) var(--u2) var(--u2); }
 .palette-group-title { padding: var(--u3) var(--u3) var(--u1); color: var(--encre-3); font-size: var(--t-12); font-weight: var(--gras-texte); }
 .palette [role="option"] { display: flex; justify-content: space-between; align-items: center; gap: var(--u4); min-block-size: 2.5rem; box-sizing: border-box; padding-inline: var(--u3); border-radius: var(--angle); color: var(--encre); font-size: var(--t-15); cursor: pointer; }
 .palette [role="option"]:hover { background: var(--trait-doux); }
-.palette [role="option"][aria-selected="true"] { background: var(--encre); color: var(--papier); }
+.palette [role="option"][aria-selected="true"] { background: var(--action-fond); box-shadow: inset 0 0 0 1px var(--action); }
 @media (forced-colors: active) { .palette [role="option"][aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
 .touche { flex: none; padding: 0 6px; border: 1px solid currentColor; border-radius: 3px; background: none; color: inherit; font-family: var(--touche); font-size: var(--t-11); white-space: nowrap; }
 .palette [hidden] { display: none; }
@@ -614,11 +670,9 @@ kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 
 .palette .lg [data-lang] { padding: 0 5px; border: 1px solid currentColor; border-radius: var(--angle); font-family: var(--touche); font-size: var(--t-11); }
 .palette .lg .prop { border-style: dashed; color: var(--action); }
 .palette .lg .ici { border-color: var(--encre); background: var(--encre); color: var(--papier); }
-.palette [aria-selected="true"] .lg .prop { color: inherit; }
-.palette [aria-selected="true"] .lg .ici { border-color: var(--papier); background: var(--papier); color: var(--encre); }
+.palette [aria-selected="true"] .lg .prop:not(.ici) { color: inherit; }
 /* Choisie et à revoir : le pointillé passe en contour, le bord prenant la couleur du fond. */
 .palette .lg .ici.prop { outline: 1px dashed var(--action); outline-offset: 1px; }
-.palette [aria-selected="true"] .lg .ici.prop { outline-color: var(--papier); }
 .palette .lg [data-lang] { cursor: pointer; }
 .palette-bas { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u5); margin: 0; padding: var(--u2) var(--u5); border-block-start: 1px solid var(--trait-doux); color: var(--encre-3); font-size: var(--t-12); }
 
@@ -667,7 +721,7 @@ main > .warnings { margin-block: 0.75rem; }
 @media (max-width: 40rem) { .passage { grid-template-columns: 1fr; } }
 .response-text { white-space: pre-wrap; max-inline-size: 75ch; margin-block: 0.5rem; padding: 0.5rem 0.75rem; border-inline-start: 3px solid var(--hairline); }
 /* Refus ou panne d'une requête (P2-T21) : au-dessus de la page, vide et absent sinon. */
-.panne { position: fixed; inset-block-start: var(--u2); inset-inline: var(--u4); z-index: var(--z-flotte); display: flex; align-items: start; gap: var(--u4); max-inline-size: 40rem; margin-inline: auto; padding: var(--u3) var(--u4); border: var(--trait-l) solid var(--alerte); background: var(--papier); color: var(--alerte); box-shadow: var(--ombre); }
+.panne { position: fixed; inset-block-start: var(--u2); inset-inline: var(--u4); z-index: var(--z-flotte); display: flex; align-items: start; gap: var(--u4); max-inline-size: 40rem; margin-inline: auto; padding: var(--u3) var(--u4); border: 1px solid var(--alerte); border-radius: var(--angle-ligne); background: var(--papier); color: var(--alerte); box-shadow: var(--ombre); }
 .panne:has(p:empty) { display: none; }
 .panne p { flex: 1; margin: 0; }
 .panne button { flex: none; }
@@ -682,28 +736,14 @@ main > .warnings { margin-block: 0.75rem; }
 .list-filter select { flex: 1; min-inline-size: 8rem; }
 .filter-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.5rem; margin: 0; padding: 0 1rem 0.75rem; list-style: none; }
 .filter-chips a { display: inline-flex; align-items: center; min-block-size: 1.5rem; }
-.chip { display: inline-flex; align-items: center; gap: 0.25rem; min-block-size: 1.5rem; padding: 0 0.5rem; border: 1px solid var(--line); border-radius: 0.75rem; background: var(--surface); color: var(--text); font-size: 0.8125rem; text-decoration: none; }
+.chip { display: inline-flex; align-items: center; gap: 0.25rem; min-block-size: 1.5rem; padding: 0 0.5rem; border: 1px solid var(--line); border-radius: var(--angle-signe); background: var(--surface); color: var(--text); font-size: 0.8125rem; text-decoration: none; }
 .chip::after { content: "×"; margin-inline-start: 0.125rem; color: var(--muted); }
 .chip:hover { border-color: var(--field); }
 .chip-kind { color: var(--muted); }
 .tag-list { display: flex; flex-direction: column; gap: 0.25rem; margin: 0; padding: 0; list-style: none; inline-size: 100%; }
 .tag-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .tag-list form { flex-direction: row; inline-size: auto; }
-.facts .facts-wide { grid-column: 1 / -1; }
-.facts .tag-add { flex-direction: row; align-items: center; gap: 0.5rem; margin-block-start: 0.25rem; }
-.facts .tag-add select { flex: 1; }
-
-/* « Reporter » (P1-T20b) : un menu natif (<details>) de délais, sous le bouton de l'en-tête. */
-.snooze-menu { position: relative; flex: none; }
-.snooze-menu > summary { display: inline-flex; align-items: center; list-style: none; cursor: pointer; }
-.snooze-menu > summary::-webkit-details-marker { display: none; }
-.snooze-menu[open] > summary { background: var(--surface); color: var(--text); }
-.snooze-choices { position: absolute; z-index: 5; inset-block-start: calc(100% + 0.25rem); inset-inline-end: 0; display: flex; flex-direction: column; min-inline-size: 10rem; padding: 0.375rem; border-radius: 0.5rem; background: var(--bg); box-shadow: 0 0 0 1px var(--hairline), 0 0.25rem 1rem rgb(0 0 0 / 0.12); }
-.snooze-choices p { margin: 0 0 0.25rem; padding-inline: 0.5rem; color: var(--muted); font-size: 0.8125rem; }
-.snooze-choices form { margin: 0; }
-.snooze-choices button { inline-size: 100%; min-block-size: 2rem; padding-inline: 0.5rem; border-radius: 0.375rem; color: var(--text); text-align: start; text-decoration: none; }
-.snooze-choices button:hover { background: var(--surface); }
-.facts .snoozed-until { color: var(--muted); font-size: 0.8125rem; }
+.facts .tag-add button { align-self: flex-start; }
 
 /* Page « Demandes » (P1-T21e1, CIBLE écran 09) : champ, regroupement unique, résultats à gauche, aperçu à droite. */
 main.recherche { max-inline-size: 90rem; padding: var(--u9) var(--u12); }
@@ -738,7 +778,7 @@ main.recherche { max-inline-size: 90rem; padding: var(--u9) var(--u12); }
 .res-autres summary:hover { color: var(--encre); }
 .apercu { position: sticky; inset-block-start: var(--u4); }
 .apercu-titre { margin: 0 0 var(--u2); font-size: var(--t-12); font-weight: var(--gras-texte); color: var(--encre-3); }
-.apercu-texte { margin: 0; padding: 14px 16px; background: var(--lettre); font-family: var(--lecture); font-size: 22px; line-height: 1.3; overflow-wrap: anywhere; }
+.apercu-texte { margin: 0; padding: 14px 16px; background: var(--lettre); font-size: var(--t-15); line-height: 1.6; overflow-wrap: anywhere; }
 .apercu-vide { margin: 0; color: var(--encre-3); font-size: var(--t-13); }
 .apercu .act { display: flex; flex-wrap: wrap; gap: var(--u4); align-items: center; margin-block-start: var(--u3); font-size: var(--t-12); color: var(--encre-3); }
 .apercu .act a.btn-2 { text-decoration: none; }

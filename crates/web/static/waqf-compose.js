@@ -167,11 +167,21 @@
     const local = others.filter((item) => item.at === undefined).map((item) => item.text);
     store.set(keyOf("others"), local.length > 0 ? JSON.stringify(local) : "");
   };
+  // Un message pour la réponse pendant qu'on écrit une note : l'onglet « Répondre » porte une marque, et le message est
+  // annoncé (sa propre zone est cachée).
+  const signal = () => {
+    const status = document.getElementById("reply-status");
+    if (!status?.textContent.trim() || !status.closest("[hidden]")) return;
+    document.getElementById("onglet-reponse")?.setAttribute("data-attention", "");
+    const news = document.getElementById("delivery-news");
+    if (news) news.textContent = status.textContent;
+  };
   // Message d'état du champ, suivi du bouton « Afficher l'autre texte » s'il y en a un.
   const tell = (text) => {
     const status = document.getElementById("reply-status");
     if (!status) return;
     status.textContent = text ?? "";
+    signal();
     if (others.length === 0) return;
     const button = document.createElement("button");
     Object.assign(button, { type: "button", className: "button-link", textContent: field()?.form?.dataset.draftSwap ?? "" });
@@ -454,9 +464,12 @@
   // fusionnée (texte envoyé rattaché au nouveau bouton « Annuler l'envoi », texte annulé remis dans le champ).
   // Une autre relecture (panneau, note) ne touche pas au champ. Une annulation est annoncée dans `#reply-status`.
   document.addEventListener("htmx:after:swap", (event) => {
+    if (event.detail?.ctx?.target?.id === "reply-status") return signal();
     if (event.detail?.ctx?.target?.id !== "main" || !refreshing || event.detail.ctx.live) return;
     const done = refreshing;
     refreshing = "";
+    // Le texte annulé revient sous les yeux, même si l'on était dans l'onglet de la note.
+    if (done === "cancelled" && field()?.closest("[hidden]")) document.getElementById("onglet-reponse")?.click();
     restoreDraft();
     syncPresence();
     const status = document.getElementById("reply-status");
@@ -630,9 +643,42 @@
     if (actions) new MutationObserver(() => keepActions(actions)).observe(actions, { childList: true });
     restoreDraft();
     syncPresence();
-    for (const tools of document.querySelectorAll(".reply-tools, .reply-preview, .reply-attach")) tools.hidden = false;
+    for (const tools of document.querySelectorAll(".reply-tools, .reply-preview, .reply-attach, #reply-responses")) tools.hidden = false;
     const dialog = document.getElementById("email-preview");
     dialog?.addEventListener("close", () => document.getElementById("email-preview-body")?.replaceChildren());
+  });
+})();
+
+// Onglets « Répondre » et « Note interne » (P1-T22b) : un seul panneau à la fois, les deux textes restent dans la page.
+// Un clic, une flèche, Début ou Fin ouvre l'onglet ; un clic met le focus dans son champ.
+(() => {
+  const open = (tab) => {
+    for (const other of tab.closest('[role="tablist"]')?.querySelectorAll('[role="tab"]') ?? []) {
+      const chosen = other === tab;
+      other.setAttribute("aria-selected", String(chosen));
+      other.tabIndex = chosen ? 0 : -1;
+      const panel = document.getElementById(other.getAttribute("aria-controls"));
+      if (panel) panel.hidden = !chosen;
+    }
+    tab.removeAttribute("data-attention");
+  };
+  const tabOf = (event) => (event.target instanceof Element ? event.target.closest('[role="tab"]') : null);
+  document.addEventListener("click", (event) => {
+    const tab = tabOf(event);
+    if (!tab) return;
+    open(tab);
+    document.getElementById(tab.getAttribute("aria-controls"))?.querySelector("textarea")?.focus();
+  });
+  document.addEventListener("keydown", (event) => {
+    const tab = tabOf(event);
+    const tabs = Array.from(tab?.closest('[role="tablist"]')?.querySelectorAll('[role="tab"]') ?? []);
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    const turned = step && document.dir === "rtl" ? -step : step;
+    const at = { Home: 0, End: tabs.length - 1 }[event.key] ?? (step ? (tabs.indexOf(tab) + turned + tabs.length) % tabs.length : -1);
+    if (!tab || !tabs[at]) return;
+    event.preventDefault();
+    open(tabs[at]);
+    tabs[at].focus();
   });
 })();
 

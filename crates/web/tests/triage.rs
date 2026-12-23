@@ -179,9 +179,9 @@ async fn ac_p1_t11_assign_stale_version_conflict() -> R<()> {
     assert_eq!((code, redirect), (StatusCode::CONFLICT, None));
     assert!(body.contains("a changé depuis l'ouverture"), "{body}");
     assert_eq!(row(&pool, n).await?, after, "rien n'est écrit sur une page périmée");
-    // Le formulaire rechargé porte la nouvelle version et l'assigné courant.
+    // La page rechargée dit l'assigné courant, et ses formulaires portent la nouvelle version.
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    assert!(html.contains(&format!(r#"<option value="{first}" selected>Bilal</option>"#)), "{html}");
+    assert!(html.contains(" · <bdi>Bilal</bdi></span>"), "{html}");
     let fresh = form_version(&app, n, &agent).await?;
     assert_eq!(post(&app, n, "assign", &agent, form(&fresh, &second), true).await?.0, StatusCode::OK);
     assert_eq!(row(&pool, n).await?.2.as_deref(), Some(second.as_str()));
@@ -214,6 +214,53 @@ async fn ac_p1_t11_assign_only_to_active_handlers() -> R<()> {
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert!(!html.contains("Lecteur") && !html.contains("Parti"), "{html}");
     assert!(events(&pool, "Assigned").await?.is_empty());
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (D-4) : une demande assignée se rend à l'équipe depuis sa page ; sans assigné, le choix n'est
+/// pas offert et le geste est refusé. L'ancien assigné reste lisible au journal, par son identifiant.
+#[tokio::test]
+async fn ac_p1_t11_unassign_from_the_page() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let n = conversation(&pool).await?;
+    let choice = "<button>Remettre dans Libres</button>";
+    assert!(!get(&app, &format!("/c/WS-{n}"), &agent).await?.1.contains(choice), "rien à retirer");
+    let version = form_version(&app, n, &agent).await?;
+    assert_eq!(post(&app, n, "assign", &agent, form(&version, "none"), true).await?.0, StatusCode::CONFLICT);
+    let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
+    assert_eq!(post(&app, n, "assign", &agent, form(&version, &other), true).await?.0, StatusCode::OK);
+    assert!(get(&app, &format!("/c/WS-{n}"), &agent).await?.1.contains(choice));
+    let version = form_version(&app, n, &agent).await?;
+    assert_eq!(post(&app, n, "assign", &viewer, form(&version, "none"), true).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(post(&app, n, "assign", &agent, form(&version, "none"), true).await?.0, StatusCode::OK);
+    assert_eq!(row(&pool, n).await?.2, None);
+    assert_eq!(events(&pool, "Unassigned").await?, [serde_json::json!({ "agent_id": other })]);
+    Ok(())
+}
+
+/// L'assigné parti (demande déjà résolue, qui garde son nom) reste écrit dans l'en-tête, et la demande peut
+/// être remise à l'équipe ; il n'est pas proposé dans « Passer à ».
+#[tokio::test]
+async fn ac_p1_t11_gone_assignee_stays_shown() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
+    sqlx::query("UPDATE conversations SET assignee_id = $1::uuid, status = 'resolved', status_by_kind = 'system' WHERE number = $2")
+        .bind(&other)
+        .bind(n)
+        .execute(&pool)
+        .await?;
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(&other).execute(&pool).await?;
+    let page = get(&app, &format!("/c/WS-{n}"), &agent).await?.1;
+    let statut = page.split_once("<span class=\"statut\">").ok_or("état")?.1.split_once("</p>").ok_or("fin")?.0;
+    assert!(statut.contains("<bdi>Bilal</bdi>"), "{statut}");
+    assert!(page.contains("<button>Remettre dans Libres</button>"));
+    assert!(!page.contains(&format!("id=\"pass-{other}\"")), "un compte parti ne reçoit plus de demande");
     Ok(())
 }
 

@@ -154,7 +154,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions() -> R<()> {
             "Écrire une note interne",
             "Assigner",
             "Me l'assigner",
-            "Reporter d'un jour",
+            "Mettre en pause un jour",
             "Résoudre",
             "Priorité",
             "Langue",
@@ -191,7 +191,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions() -> R<()> {
         [
             key("Répondre"),
             key("Assigner"),
-            key("Reporter d'un jour"),
+            key("Mettre en pause un jour"),
             key("Résoudre"),
             key("Priorité"),
             key("Raccourcis clavier")
@@ -202,7 +202,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions() -> R<()> {
     for fake in ["Macros", "Étiquette"] {
         assert!(!p.contains(fake), "{fake} n'existe pas encore : {p}");
     }
-    // Une conversation résolue : « Rouvrir » à la place de « Résoudre » et de « Reporter » ; assignée : plus de « Me l'assigner ».
+    // Une conversation résolue : « Rouvrir » à la place de « Résoudre » et de « Mettre en pause » ; assignée : plus de « Me l'assigner ».
     let done = conv(&pool, &c, "Fini", "resolved", 60).await?;
     sqlx::query("UPDATE conversations SET assignee_id = (SELECT id FROM agents LIMIT 1) WHERE number = $1")
         .bind(done)
@@ -212,7 +212,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions() -> R<()> {
     let labels: Vec<_> =
         options(palette(&html).ok_or("pas de palette")?).into_iter().map(|(label, ..)| label).collect();
     assert!(labels.contains(&"Rouvrir".to_owned()), "{labels:?}");
-    for gone in ["Résoudre", "Reporter d'un jour", "Me l'assigner", "Classer en spam"] {
+    for gone in ["Résoudre", "Mettre en pause un jour", "Me l'assigner", "Classer en spam"] {
         assert!(!labels.contains(&gone.to_owned()), "{gone} : {labels:?}");
     }
     Ok(())
