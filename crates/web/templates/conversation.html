@@ -159,7 +159,14 @@
 <form hx-post="/c/{{ number }}/assign" hx-sync="this:drop" data-save-when-changed autocomplete="off" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <select id="triage-assignee" name="value">
-<option value="" disabled{% if t.assignee.is_none() %} selected{% endif %}>—</option>
+{%- if t.assignee.is_none() %}
+<option value="" disabled selected>—</option>
+{%- else %}
+{%- if let Some(name) = t.gone %}
+<option value="" disabled selected>{{ name }}</option>
+{%- endif %}
+<option value="none">{{ tr.msg("details-unassigned") }}</option>
+{%- endif %}
 {%- for (id, name) in t.agents %}
 <option value="{{ id }}"{% if t.assignee.as_deref() == Some(id.as_str()) %} selected{% endif %}>{{ name }}</option>
 {%- endfor %}
