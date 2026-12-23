@@ -7,7 +7,10 @@ use crate::{AgentId, Locale, Timestamp};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InboxView {
     Unassigned,
+    /// Mes demandes à traiter (ouvertes) ; les deux suivantes : mes demandes en attente du contact, et en pause (P1-T22c).
     Mine,
+    MinePending,
+    MineSnoozed,
     Pending,
     Open,
     Resolved,
@@ -23,7 +26,7 @@ pub enum InboxView {
 }
 
 impl InboxView {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Unassigned,
         Self::Mine,
         Self::Pending,
@@ -34,6 +37,8 @@ impl InboxView {
         Self::Mentions,
         Self::Late,
         Self::Soon,
+        Self::MinePending,
+        Self::MineSnoozed,
     ];
 
     /// Nom dans l'URL (`?view=`) et dans la requête SQL.
@@ -42,6 +47,8 @@ impl InboxView {
         match self {
             Self::Unassigned => "unassigned",
             Self::Mine => "mine",
+            Self::MinePending => "mine-pending",
+            Self::MineSnoozed => "mine-snoozed",
             Self::Pending => "pending",
             Self::Open => "open",
             Self::Resolved => "resolved",
@@ -55,6 +62,30 @@ impl InboxView {
 
     pub fn parse(input: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|view| view.as_str() == input)
+    }
+
+    /// Onglets de la liste (P1-T22c) : à traiter, en attente, en pause ; pour « À moi » et « Toutes » seulement.
+    #[must_use]
+    pub fn tabs(self) -> Option<[Self; 3]> {
+        match self.place() {
+            Self::Mine => Some([Self::Mine, Self::MinePending, Self::MineSnoozed]),
+            _ if matches!(self, Self::Open | Self::Pending | Self::Snoozed) => {
+                Some([Self::Open, Self::Pending, Self::Snoozed])
+            }
+            _ => None,
+        }
+    }
+
+    /// Entrée de la navigation où se range la vue : ce qui n'a pas la sienne est une partie de « Toutes ».
+    #[must_use]
+    pub fn place(self) -> Self {
+        match self {
+            Self::Mine | Self::MinePending | Self::MineSnoozed => Self::Mine,
+            Self::Unassigned | Self::Mentions => self,
+            Self::Open | Self::Pending | Self::Snoozed | Self::Late | Self::Soon | Self::Resolved | Self::Spam => {
+                Self::Open
+            }
+        }
     }
 }
 

@@ -202,3 +202,55 @@ async fn ac_p1_t14_list_filters_by_language() -> TestResult {
     assert!(numbers(&pool, unknown_mine).await?.is_empty());
     Ok(())
 }
+
+/// P1-T22c : « À moi » est ce que j'ai à traiter (ouvertes) ; mes demandes en attente et en pause ont leur onglet. Chaque
+/// compteur dit la longueur de sa liste, et rien n'est à un collègue.
+#[tokio::test]
+async fn ac_p1_t22_my_tabs_list_and_count_the_same() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    for (id, email) in [(ME, "moi@example.org"), (OTHER, "autre@example.org")] {
+        sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $2, 'Agent', 'agent')")
+            .bind(id)
+            .bind(email)
+            .execute(&pool)
+            .await?;
+    }
+    let mut mine = Vec::new();
+    // Autant de demandes que le rang du statut : trois nombres différents.
+    for (status, many) in [("open", 1), ("pending", 2), ("snoozed", 3), ("resolved", 4)] {
+        for (who, extra) in [(Some(ME), 0), (Some(OTHER), 1), (None, 0)] {
+            for _ in 0..many + extra {
+                let number = conv(&pool, who, 60).await?;
+                sqlx::query(
+                    "UPDATE conversations SET status = $2::conv_status,
+                            snoozed_until = CASE WHEN $2 = 'snoozed' THEN now() + interval '1 day' END,
+                            status_by_kind = CASE WHEN $2 = 'resolved' THEN 'system' END
+                     WHERE number = $1",
+                )
+                .bind(number)
+                .bind(status)
+                .execute(&pool)
+                .await?;
+                if who == Some(ME) {
+                    mine.push((status, number));
+                }
+            }
+        }
+    }
+    let mut conn = pool.acquire().await?;
+    let me = AgentId::parse(ME)?;
+    let counts = inbox::counts(&mut conn, me, sla()?).await?;
+    for (view, status, count) in [
+        (InboxView::Mine, "open", counts.mine),
+        (InboxView::MinePending, "pending", counts.mine_pending),
+        (InboxView::MineSnoozed, "snoozed", counts.mine_snoozed),
+    ] {
+        let page = inbox::list(&mut conn, view, me, None, ListFilter::default(), sla()?).await?;
+        let mut listed: Vec<i64> = page.rows.iter().map(|row| row.number).collect();
+        listed.sort_unstable();
+        let expected: Vec<i64> = mine.iter().filter(|(s, _)| *s == status).map(|(_, n)| *n).collect();
+        assert_eq!(listed, expected, "{view:?}");
+        assert_eq!(count, i64::try_from(expected.len())?, "{view:?}");
+    }
+    Ok(())
+}

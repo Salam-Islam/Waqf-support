@@ -80,6 +80,12 @@ INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_
   ('0190a8f0-0000-7000-8000-0000000003a4', '0190a8f0-0000-7000-8000-0000000002f4', 'karim-perso@example.net', decode(repeat('cc', 32), 'hex'), 10, 1, now());
 ";
 
+/// La capacité de la commande du serveur `app contact-export` (P2-T8b3), pour les tests de l'export.
+#[must_use]
+pub fn export_capability() -> domain::authz::CanExportPerson {
+    domain::authz::CanExportPerson::for_server_command()
+}
+
 /// Jeton de la session complète de l'administrateur, et jeton de sa ré-authentification pour l'effacement.
 pub const ADMIN_SESSION: [u8; 32] = [0xa1; 32];
 pub const ERASE_TOKEN: [u8; 32] = [0xe1; 32];

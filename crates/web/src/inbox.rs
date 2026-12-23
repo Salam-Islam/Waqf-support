@@ -40,6 +40,7 @@ pub(crate) struct Row {
     pub(crate) ready: bool,
     pub(crate) preview: Option<String>,
     pub(crate) awaiting_reply: bool,
+    pub(crate) initials: String,
     /// Conversation ouverte à côté de la liste (page d'une conversation).
     pub(crate) current: bool,
 }
@@ -99,6 +100,7 @@ impl Row {
         Some(Self {
             number: number.to_text(prefix),
             subject: neutralize_bidi(&row.subject),
+            initials: crate::conversation_page::initials(&contact),
             contact,
             when_count,
             when_key,
@@ -128,8 +130,14 @@ pub(crate) fn status_key(status: &str) -> Option<&'static str> {
     }
 }
 
-/// Un lien de la zone des vues : nom dans l'URL, clé de traduction, compteur (aucun pour *Résolues* et *Spam*).
-type NavView = (&'static str, String, Option<String>);
+/// Un lien vers une vue : nom dans l'URL (et icône), clé de traduction, compteur s'il y en a un. `here` : valeur de
+/// `aria-current`, « page » pour la vue affichée, « true » pour l'entrée de la navigation qui la contient.
+pub(crate) struct NavView {
+    pub(crate) name: &'static str,
+    pub(crate) label: String,
+    pub(crate) count: Option<String>,
+    pub(crate) here: Option<&'static str>,
+}
 
 /// Commande de la palette (Ctrl K). Elle ne crée aucune action : `target` désigne un élément déjà présent dans la page
 /// (`run` : « click » ou « focus »), et la commande n'existe que si cet élément est affiché pour ce rôle et ce statut.
@@ -275,6 +283,9 @@ fn filter_value<T>(value: &str, parse: impl Fn(&str) -> Option<T>) -> Option<Opt
     if value.is_empty() { Some(None) } else { parse(value).map(Some) }
 }
 
+/// Une page de la navigation : (adresse, clé de traduction, icône).
+type ToolLink = (&'static str, &'static str, &'static str);
+
 /// Un choix d'un filtre : (valeur dans l'adresse, clé de traduction, choisi).
 type FilterOption = (&'static str, &'static str, bool);
 
@@ -283,15 +294,18 @@ pub(crate) struct Screen {
     pub(crate) view: &'static str,
     /// Clé de traduction de la vue, titre de la liste.
     pub(crate) title: String,
-    /// Premier groupe (Ma boîte, Non assignées, Toutes ouvertes), puis second groupe titré « Vues » ; seules les vues visibles.
-    pub(crate) primary: Vec<NavView>,
-    pub(crate) secondary: Vec<NavView>,
-    /// Tête du volet (P1-T21b) : nombre de demandes dans ma file, puis celles qui sont prioritaires ou ont une réponse
-    /// prête (`None` à zéro : rien n'est affiché). `more_open` : la vue en cours est derrière « + ».
-    pub(crate) mine_count: String,
-    pub(crate) mine_priority: Option<String>,
-    pub(crate) mine_ready: Option<String>,
-    pub(crate) more_open: bool,
+    /// En tête de la liste (P1-T22c) : l'entrée de la navigation, ou la vue quand elle n'a pas d'onglets.
+    pub(crate) heading: String,
+    /// Navigation (P1-T22c) : À moi, Libres, Mentions, Toutes ; seulement les vues visibles pour ce rôle.
+    pub(crate) rail: Vec<NavView>,
+    /// À traiter, En attente, En pause ; vide pour une vue sans onglets.
+    pub(crate) tabs: Vec<NavView>,
+    /// « En retard », en tête de la liste dès qu'il y en a ; sinon avec les autres vues.
+    pub(crate) late: Option<NavView>,
+    /// Vues de « Trier et filtrer » : sans entrée dans la navigation ni onglet.
+    pub(crate) others: Vec<NavView>,
+    /// Toutes les vues, pour la palette : (nom, clé de traduction).
+    pub(crate) views: Vec<(&'static str, String)>,
     pub(crate) agent: String,
     pub(crate) agent_initial: String,
     pub(crate) rows: Vec<Row>,
@@ -323,8 +337,10 @@ pub(crate) struct Screen {
     /// Les collègues assignables (la liste de l'inbox seulement), puis le nom de l'agent précis du filtre en cours.
     pub(crate) agents: Vec<Assignable>,
     pub(crate) assignee_name: Option<String>,
-    /// Liens de la colonne d'outils (adresse, clé de traduction, icône) selon les droits. La page liée refait le contrôle.
-    pub(crate) admin_links: Vec<(&'static str, &'static str, &'static str)>,
+    /// Autres pages de la navigation (adresse, clé de traduction, icône) selon les droits, puis celles du menu
+    /// « Réglages ». La page liée refait le contrôle.
+    pub(crate) tools: Vec<ToolLink>,
+    pub(crate) settings: Vec<ToolLink>,
 }
 
 #[derive(Template)]
@@ -411,10 +427,14 @@ pub(crate) async fn load_screen(
     };
     for row in &mut rows {
         row.current = current == Some(row.number.as_str());
+        // Une vue d'un seul statut le dit déjà en tête : la ligne ne le répète pas.
+        row.marks.retain(|(kind, _)| *kind != "status" || view == InboxView::Mentions);
     }
     let count = |v: &InboxView| match v {
         InboxView::Unassigned => Some(counts.unassigned),
         InboxView::Mine => Some(counts.mine),
+        InboxView::MinePending => Some(counts.mine_pending),
+        InboxView::MineSnoozed => Some(counts.mine_snoozed),
         InboxView::Pending => Some(counts.pending),
         InboxView::Open => Some(counts.open),
         InboxView::Snoozed => Some(counts.snoozed),
@@ -425,20 +445,33 @@ pub(crate) async fn load_screen(
         InboxView::Soon => (counts.soon > 0).then_some(counts.soon),
         InboxView::Resolved | InboxView::Spam => None,
     };
-    let group = |views: &[InboxView]| views.iter().map(|v| nav_view(*v, count(v))).collect::<Vec<_>>();
+    let link = |v: InboxView| NavView {
+        name: v.as_str(),
+        label: format!("view-{}", v.as_str()),
+        count: count(&v).map(domain::inbox::count_label),
+        here: (v == view).then_some("page"),
+    };
+    let tabs = view.tabs().into_iter().flatten().zip(["tab-open", "tab-pending", "tab-snoozed"]);
+    let tabs: Vec<NavView> = tabs.map(|(v, label)| NavView { label: label.to_owned(), ..link(v) }).collect();
     // Seul qui peut écrire une note peut être nommé : un lecteur n'a pas de vue « Mentions ».
     let mentions = domain::authz::can_note(principal).is_ok().then_some(InboxView::Mentions);
-    let late = Some(InboxView::Late);
-    let first: Vec<InboxView> =
-        [Some(InboxView::Mine), mentions, Some(InboxView::Unassigned), Some(InboxView::Open), late]
-            .into_iter()
-            .flatten()
-            .collect();
-    let primary = group(&first);
-    let secondary_views =
-        [InboxView::Soon, InboxView::Pending, InboxView::Snoozed, InboxView::Resolved, InboxView::Spam];
-    let secondary = group(&secondary_views);
-    let some = |n: i64| (n > 0).then(|| domain::inbox::count_label(n));
+    let rail = [Some(InboxView::Mine), Some(InboxView::Unassigned), mentions, Some(InboxView::Open)];
+    let rail: Vec<InboxView> = rail.into_iter().flatten().collect();
+    let late = (counts.late > 0).then(|| link(InboxView::Late));
+    let mut others = vec![InboxView::Late, InboxView::Soon, InboxView::Resolved, InboxView::Spam];
+    others.retain(|v| late.is_none() || *v != InboxView::Late);
+    let beyond = [InboxView::Late, InboxView::Soon, InboxView::MinePending, InboxView::MineSnoozed];
+    let beyond =
+        beyond.into_iter().chain([InboxView::Pending, InboxView::Snoozed, InboxView::Resolved, InboxView::Spam]);
+    let views = rail.iter().copied().chain(beyond).map(|v| (v.as_str(), link(v).label)).collect();
+    let rail = rail.into_iter().map(|v| NavView {
+        // « Toutes » compte sur ses onglets : un nombre qui ne demande rien à personne n'est pas dans la navigation.
+        count: link(v).count.filter(|_| v != InboxView::Open),
+        here: (v == view.place()).then_some(if v == view && tabs.is_empty() { "page" } else { "true" }),
+        ..link(v)
+    });
+    let rail = rail.collect();
+    let heading = if tabs.is_empty() { view } else { view.place() };
     let agent = neutralize_bidi(&agent.unwrap_or_default());
     let filters = Filters { tag: filters.tag.clone().filter(|_| tag_known), assignee, ..filters.clone() };
     // Du plus pressant au moins pressant, comme le tri de la liste.
@@ -453,17 +486,18 @@ pub(crate) async fn load_screen(
     } else {
         (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     };
+    let (tools, settings) = tool_links(principal);
     let me = principal.agent().to_string();
     let agent_initial = agent.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     Ok(Screen {
         view: view.as_str(),
         title: format!("view-{}", view.as_str()),
-        primary,
-        secondary,
-        mine_count: domain::inbox::count_label(counts.mine),
-        mine_priority: some(counts.mine_priority),
-        mine_ready: some(counts.mine_ready),
-        more_open: secondary_views.contains(&view),
+        heading: format!("view-{}", heading.as_str()),
+        rail,
+        tabs,
+        late,
+        others: others.into_iter().map(link).collect(),
+        views,
         agent,
         agent_initial,
         rows,
@@ -485,26 +519,24 @@ pub(crate) async fn load_screen(
         assignee_name: assignee_name.map(|name| neutralize_bidi(&name)),
         tag_catalogue: catalogue,
         tag_options: Vec::new(),
-        admin_links: tool_links(principal),
+        tools,
+        settings,
     })
 }
 
-/// Liens de la colonne d'outils : la bibliothèque de réponses pour qui peut répondre, le reste pour l'admin.
-fn tool_links(principal: &domain::authz::Principal) -> Vec<(&'static str, &'static str, &'static str)> {
-    let mut links = Vec::new();
-    if domain::authz::can_reply(principal).is_ok() {
-        links.push(("/responses", "responses-title", "list"));
-    }
-    if domain::authz::can_manage_tags(principal).is_ok() {
-        links.push(("/admin/tags", "admin-tags-title", "tag"));
-    }
-    if domain::authz::can_reception(principal).is_ok() {
-        links.push(("/admin/emails", "admin-emails-title", "mail"));
-    }
-    if domain::authz::can_manage_team(principal).is_ok() {
-        links.push(("/admin/team", "team-title", "view-mine"));
-    }
-    links
+/// Autres pages, selon les droits : dans la navigation (réponses types, équipe), puis sous « Réglages ».
+fn tool_links(principal: &domain::authz::Principal) -> (Vec<ToolLink>, Vec<ToolLink>) {
+    let allowed =
+        |links: [(bool, ToolLink); 2]| links.into_iter().filter(|(ok, _)| *ok).map(|(_, link)| link).collect();
+    let tools = [
+        (domain::authz::can_reply(principal).is_ok(), ("/responses", "rail-responses", "book")),
+        (domain::authz::can_manage_team(principal).is_ok(), ("/admin/team", "rail-team", "team")),
+    ];
+    let settings = [
+        (domain::authz::can_manage_tags(principal).is_ok(), ("/admin/tags", "admin-tags-title", "tag")),
+        (domain::authz::can_reception(principal).is_ok(), ("/admin/emails", "admin-emails-title", "mail")),
+    ];
+    (allowed(tools), allowed(settings))
 }
 
 impl Screen {
@@ -622,10 +654,6 @@ impl Screen {
             }));
         }
     }
-}
-
-fn nav_view(view: InboxView, count: Option<i64>) -> NavView {
-    (view.as_str(), format!("view-{}", view.as_str()), count.map(domain::inbox::count_label))
 }
 
 /// Adresse où renvoyer après une action sur la conversation `number` (déjà au format `WS-12`) : la même page, avec la
