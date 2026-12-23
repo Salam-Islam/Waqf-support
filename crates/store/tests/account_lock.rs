@@ -202,3 +202,21 @@ async fn ac_p2_t21b_access_alone_still_opens() -> R {
     }
     Ok(())
 }
+
+/// Relecture de l'audit du 22 déc. 2026 : ajouter ou retirer une passkey n'attend pas une écriture qui cite l'agent (une
+/// note, une réponse). Le geste tient déjà le journal d'audit, que cette écriture prend en dernier : attendre finirait en
+/// interblocage.
+#[tokio::test]
+async fn ac_p2_t21b_passkey_gestures_never_wait_for_a_citation() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let agent = seed(&pool).await?;
+    let mut note = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM agents WHERE id = $1::uuid FOR KEY SHARE").bind(AGENT).execute(&mut *note).await?;
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET LOCAL lock_timeout = '1s'").execute(&mut *tx).await?;
+    assert!(passkeys::add(&mut tx, agent, &[3; 16], "{}", now(), passkeys::PasskeyCap::Enforced).await?);
+    assert_eq!(passkeys::remove(&mut tx, agent, &[1; 16], now()).await?, Removal::Removed);
+    tx.commit().await?;
+    note.commit().await?;
+    Ok(())
+}

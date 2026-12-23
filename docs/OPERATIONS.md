@@ -39,7 +39,7 @@ Procédure (automatisée par la CI, approuvée à la main pour la production) :
 ```
 Une migration qui n'obtient pas ses verrous en 2 s (0093, traitement en cours) échoue sans rien changer : relancer `deploy.sh`.
 Toute autre migration abandonne de même après 10 s d'attente d'un verrou (`DB_MIGRATE_LOCK_TIMEOUT`) : chercher une session `psql` ou une sauvegarde en
-cours, puis relancer `deploy.sh`.
+cours, puis relancer `deploy.sh`. Les migrations d'avant le verrou refusé restent appliquées ; relancer reprend à celle qui a échoué.
 Migrations « contract » (suppression de colonnes) : **une version plus tard**, jamais dans la même livraison.
 Le retour arrière remet l'ancienne image, jamais l'ancien schéma : c'est pourquoi `deploy.sh` fait une sauvegarde (`backup.sh`, dossier `WAQF_BACKUPS`,
 `/srv/waqf/backups` par défaut) juste avant toute migration dès qu'une base existe (décidé sur le conteneur PostgreSQL, pas sur le digest noté). Une livraison sans sauvegarde réussie est refusée, version en service

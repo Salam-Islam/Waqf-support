@@ -581,3 +581,44 @@ async fn ac_p2_t21b_sessions_closed_from_page() -> R<()> {
     assert_eq!(audited(&pool, "team.sessions.closed").await?, 1);
     Ok(())
 }
+
+/// Relecture de l'audit du 22 déc. 2026 : deux administrateurs agissent l'un sur l'autre au même moment. Les deux comptes
+/// se prennent dans l'ordre des identifiants : le second geste attend sans rien tenir, puis est refusé proprement (409)
+/// parce que les droits de son auteur ont changé, jamais par une erreur interne.
+#[tokio::test]
+async fn ac_p5_t14_mutual_team_gestures_end_cleanly() -> R<()> {
+    for (role, body) in [("role", r#"{"role":"agent"}"#), ("access", r#"{"disabled":true}"#)] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let app = app(&pool)?;
+        let (one, _) = account(&pool, "a@example.org", "owner", None).await?;
+        let (two, session) = account(&pool, "b@example.org", "owner", Some(2)).await?;
+        // L'auteur a le plus grand identifiant : son propre compte ne vient pas en premier.
+        let (low, high) = if one < two { (one, two) } else { return Err("identifiants dans le désordre".into()) };
+        reauthenticated(&pool, "b@example.org", ReauthPurpose::ManageTeam).await?;
+        let mut other = pool.begin().await?;
+        let lock = "SELECT 1 FROM agents WHERE id = $1::uuid FOR UPDATE";
+        sqlx::query(lock).bind(&low).execute(&mut *other).await?;
+        let path = format!("/admin/team/{low}/{role}");
+        let gesture = post(&app, &path, &session, body, true);
+        let first = async {
+            let waiting =
+                "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+            while sqlx::query(waiting).fetch_optional(&pool).await?.is_none() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            sqlx::query("SET LOCAL lock_timeout = '3s'").execute(&mut *other).await?;
+            sqlx::query(lock).bind(&high).execute(&mut *other).await?;
+            sqlx::query("UPDATE agents SET role = 'agent' WHERE id = $1::uuid")
+                .bind(&high)
+                .execute(&mut *other)
+                .await?;
+            other.commit().await
+        };
+        let limit = std::time::Duration::from_secs(20);
+        let (second, first) = tokio::join!(gesture, tokio::time::timeout(limit, first));
+        first??;
+        assert_eq!(second?, StatusCode::CONFLICT, "{path}");
+        assert_eq!(role_of(&pool, &low).await?, "owner");
+    }
+    Ok(())
+}

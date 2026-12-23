@@ -82,7 +82,7 @@ pub(crate) async fn invite(
     headers: HeaderMap,
     Json(req): Json<InviteRequest>,
 ) -> Response {
-    let (cap, mut tx) = match authorized(&state, signed, &headers).await {
+    let (cap, mut tx) = match authorized(&state, signed, &headers, None).await {
         Ok(gate) => gate,
         Err(refusal) => return refusal.response(&state, &headers),
     };
@@ -113,7 +113,7 @@ pub(crate) async fn revoke(
     headers: HeaderMap,
     Json(req): Json<RevokeRequest>,
 ) -> Response {
-    let (cap, mut tx) = match authorized(&state, signed, &headers).await {
+    let (cap, mut tx) = match authorized(&state, signed, &headers, None).await {
         Ok(gate) => gate,
         Err(refusal) => return refusal.response(&state, &headers),
     };

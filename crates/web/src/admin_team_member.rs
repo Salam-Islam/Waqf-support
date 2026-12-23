@@ -208,6 +208,8 @@ pub(crate) enum Refusal {
     NotFound,
     /// Pas de ré-authentification valable pour ce geste.
     Reauth,
+    /// L'équipe a changé entre-temps (`TeamError::Stale`), ou la base a échoué.
+    Team(TeamError),
     Internal(SessionError),
 }
 
@@ -216,23 +218,28 @@ impl Refusal {
         match self {
             Refusal::NotFound => StatusCode::NOT_FOUND.into_response(),
             Refusal::Reauth => refused(state, headers),
+            Refusal::Team(error) => team_refused(&error),
             Refusal::Internal(error) => internal(&error),
         }
     }
 }
 
 /// La capacité de la personne et la transaction du geste, où sa ré-authentification pour la gestion de l'équipe est
-/// déjà consommée : le geste s'y fait, et seul un geste réussi la valide (un refus garde le jeton, comme `passkeys`).
+/// déjà consommée, les comptes de l'auteur et de `target` (absent : l'auteur seul) pris avant : le geste s'y fait, et seul un geste réussi la valide (un refus garde le jeton, comme `passkeys`).
 pub(crate) async fn authorized(
     state: &AppState,
     Signed { session: hash, principal }: Signed,
     headers: &HeaderMap,
+    target: Option<AgentId>,
 ) -> Result<(CanManageTeam, Transaction<'static, Postgres>), Refusal> {
     let now = state.clock.now();
     let checked = async {
         let Ok(cap) = can_manage_team(&principal) else { return Ok(Err(Refusal::NotFound)) };
         let Some(token) = presented(headers, ReauthPurpose::ManageTeam) else { return Ok(Err(Refusal::Reauth)) };
         let mut tx = state.pool.begin().await?;
+        if let Err(error) = team::hold(&mut tx, &cap, target.unwrap_or(cap.agent())).await {
+            return Ok(Err(Refusal::Team(error)));
+        }
         if !sessions::consume_reauth(&mut tx, &hash, principal.agent(), &token, now).await? {
             return Ok(Err(Refusal::Reauth));
         }
@@ -258,12 +265,18 @@ pub(crate) async fn finish_with(
     };
     match done {
         Ok(()) => no_store(Json(ok).into_response()),
-        Err(TeamError::Refused(_)) => StatusCode::FORBIDDEN.into_response(),
+        Err(error) => team_refused(&error),
+    }
+}
+
+fn team_refused(error: &TeamError) -> Response {
+    match error {
+        TeamError::Refused(_) => StatusCode::FORBIDDEN.into_response(),
         // Droit qui en exige un autre (un compte qui n'est pas agent est déjà refusé par `may_change`, en 403).
-        Err(TeamError::Grants(_)) => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
-        Err(TeamError::NotFound) => StatusCode::NOT_FOUND.into_response(),
-        Err(TeamError::Disabled | TeamError::Stale | TeamError::Taken) => StatusCode::CONFLICT.into_response(),
-        Err(error) => internal(&error),
+        TeamError::Grants(_) => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+        TeamError::NotFound => StatusCode::NOT_FOUND.into_response(),
+        TeamError::Disabled | TeamError::Stale | TeamError::Taken => StatusCode::CONFLICT.into_response(),
+        error => internal(error),
     }
 }
 
@@ -274,11 +287,12 @@ pub(crate) async fn set_role(
     Path(id): Path<String>,
     Json(req): Json<RoleRequest>,
 ) -> Response {
-    let (cap, mut tx) = match authorized(&state, signed, &headers).await {
+    let target = AgentId::parse(&id).ok();
+    let (cap, mut tx) = match authorized(&state, signed, &headers, target).await {
         Ok(gate) => gate,
         Err(refusal) => return refusal.response(&state, &headers),
     };
-    let Ok(target) = AgentId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(target) = target else { return StatusCode::NOT_FOUND.into_response() };
     // L'ancien rôle `kb_editor` n'est plus attribuable (migration 0050) : refusé comme un rôle inconnu.
     let Some(to) = Role::parse(&req.role).filter(|role| *role != Role::KbEditor) else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
@@ -294,11 +308,12 @@ pub(crate) async fn set_access(
     Path(id): Path<String>,
     Json(req): Json<AccessRequest>,
 ) -> Response {
-    let (cap, mut tx) = match authorized(&state, signed, &headers).await {
+    let target = AgentId::parse(&id).ok();
+    let (cap, mut tx) = match authorized(&state, signed, &headers, target).await {
         Ok(gate) => gate,
         Err(refusal) => return refusal.response(&state, &headers),
     };
-    let Ok(target) = AgentId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(target) = target else { return StatusCode::NOT_FOUND.into_response() };
     let done = team::set_disabled(&mut tx, &cap, target, req.disabled, state.clock.now()).await;
     finish(tx, done).await
 }
@@ -310,11 +325,12 @@ pub(crate) async fn close_sessions(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    let (cap, mut tx) = match authorized(&state, signed, &headers).await {
+    let target = AgentId::parse(&id).ok();
+    let (cap, mut tx) = match authorized(&state, signed, &headers, target).await {
         Ok(gate) => gate,
         Err(refusal) => return refusal.response(&state, &headers),
     };
-    let Ok(target) = AgentId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(target) = target else { return StatusCode::NOT_FOUND.into_response() };
     let done = team::close_sessions(&mut tx, &cap, target, state.clock.now()).await;
     finish(tx, done).await
 }
@@ -327,11 +343,12 @@ pub(crate) async fn set_extras(
     Path(id): Path<String>,
     Json(req): Json<ExtrasRequest>,
 ) -> Response {
-    let (cap, mut tx) = match authorized(&state, signed, &headers).await {
+    let target = AgentId::parse(&id).ok();
+    let (cap, mut tx) = match authorized(&state, signed, &headers, target).await {
         Ok(gate) => gate,
         Err(refusal) => return refusal.response(&state, &headers),
     };
-    let Ok(target) = AgentId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(target) = target else { return StatusCode::NOT_FOUND.into_response() };
     let Some(ExtrasWanted { give, remove }) = extras_wanted(&req) else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     };

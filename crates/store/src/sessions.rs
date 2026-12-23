@@ -81,8 +81,9 @@ impl From<sqlx::Error> for SessionError {
 /// Prend le compte `agent`, avant toute session, passkey ou code : le même ordre que sa désactivation, le retrait d'une
 /// passkey et la remise à zéro. L'accès attend donc leur fin, puis voit ce qu'elles ont laissé ; ni session dormante, ni
 /// interblocage (audit du 22 déc. 2026, S1). `false` : compte absent ou désactivé. `FOR NO KEY UPDATE` laisse passer les
-/// écritures qui ne font que citer l'agent (une note, une réponse).
-async fn lock_account(conn: &mut PgConnection, agent: AgentId) -> Result<bool, SessionError> {
+/// écritures qui ne font que citer l'agent (une note, une réponse) ; c'est le seul verrou du compte dans ces gestes, qui ne
+/// montent donc jamais en `FOR UPDATE` en tenant déjà le journal d'audit, que ces écritures attendent.
+pub(crate) async fn lock_account(conn: &mut PgConnection, agent: AgentId) -> Result<bool, SessionError> {
     let active = sqlx::query("SELECT 1 FROM agents WHERE id = $1::uuid AND disabled_at IS NULL FOR NO KEY UPDATE")
         .bind(agent.as_uuid().to_string())
         .fetch_optional(conn)

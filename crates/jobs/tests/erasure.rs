@@ -318,3 +318,50 @@ async fn ac_p2_t8b_erasure_bad_list_still_cleans() -> TestResult {
     }
     Ok(())
 }
+
+/// Relecture de l'audit du 22 déc. 2026 : une inondation d'emails qui usurpent l'adresse de Nadia n'empêche pas de
+/// l'effacer. Ses contacts sans adresse suivent par lots, d'un passage à l'autre ; celui qu'une réponse en file retient
+/// attend sans arrêter les autres.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_survives_a_flood_of_spoofed_mail() -> TestResult {
+    let dir = dir("flood")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    let flood = i32::from(limits::ERASURE_FOLLOWUPS_MAX) + 5;
+    sqlx::query(
+        "WITH c AS (INSERT INTO contacts (display_name) SELECT 'flot-nadia-' || n FROM generate_series(1, $1) n RETURNING id),
+              m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                      SELECT '0190a8f0-0000-7000-8000-0000000000d2', 'inbound', id, 'usurpé' FROM c RETURNING id)
+         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category)
+           SELECT id, sha256(id::text::bytea), sha256(id::text::bytea), 'nadia-pro@example.org', '{}', 'human' FROM m",
+    )
+    .bind(flood)
+    .execute(&pool)
+    .await?;
+    // Une réponse encore en file pour le premier de la suite.
+    sqlx::raw_sql(
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id)
+           SELECT 'send_email', 'send_email:' || m.id, '{}', m.id FROM messages m JOIN contacts c ON c.id = m.author_contact_id
+            WHERE c.display_name LIKE 'flot-%' ORDER BY c.id LIMIT 1",
+    )
+    .execute(&pool)
+    .await?;
+    erase_by_admin(&pool).await?;
+    let left = "SELECT count(*) FROM contacts WHERE display_name LIKE 'flot-%'";
+    let (list, max) = (ErasureList::in_dir(&dir), usize::from(limits::ERASURE_FOLLOWUPS_MAX));
+    let first = pass(&pool, &blobs, &list, now()?).await?;
+    assert_eq!((first.replayed, first.busy), (max - 1, 1));
+    let second = pass(&pool, &blobs, &list, Timestamp::from_unix_micros(NOW + 60_000_000)?).await?;
+    assert_eq!((second.replayed, second.busy), (5, 1));
+    assert_eq!(sqlx::query_scalar::<_, i64>(left).fetch_one(&pool).await?, 1);
+    sqlx::query("UPDATE outbox SET cancelled_at = now() WHERE idempotency_key LIKE 'send_email:%' AND sent_at IS NULL")
+        .execute(&pool)
+        .await?;
+    assert_eq!(pass(&pool, &blobs, &list, now()?).await?.replayed, 1);
+    assert_eq!(sqlx::query_scalar::<_, i64>(left).fetch_one(&pool).await?, 0);
+    // Chacun finit dans la liste hors base, comme Nadia.
+    for _ in 0..=(max / usize::from(limits::ERASURE_BATCH_MAX) + 1) {
+        pass(&pool, &blobs, &list, now()?).await?;
+    }
+    assert_eq!(list.read()?.0.len(), max + 6);
+    Ok(())
+}

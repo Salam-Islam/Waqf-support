@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Postgres, Transaction};
 
 use crate::audit;
-use crate::sessions::SessionError;
+use crate::sessions::{self, SessionError};
 
 /// Agent actif et ses passkeys (sérialisation JSON de webauthn-rs), au plus `limits::PASSKEYS_PER_AGENT_MAX`.
 #[derive(Debug)]
@@ -85,16 +85,13 @@ pub async fn add(
 ) -> Result<bool, SessionError> {
     let conn: &mut PgConnection = tx;
     let id = agent.as_uuid().to_string();
-    let locked = sqlx::query("SELECT 1 FROM agents WHERE id = $1::uuid AND disabled_at IS NULL FOR UPDATE")
-        .bind(&id)
-        .fetch_optional(&mut *conn)
-        .await?;
+    let locked = sessions::lock_account(conn, agent).await?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_passkeys WHERE agent_id = $1::uuid")
         .bind(&id)
         .fetch_one(&mut *conn)
         .await?;
     let max = i64::try_from(limits::PASSKEYS_PER_AGENT_MAX).map_err(|_| SessionError::Corrupt)?;
-    if locked.is_none() || (cap == PasskeyCap::Enforced && count >= max) {
+    if !locked || (cap == PasskeyCap::Enforced && count >= max) {
         return Ok(false);
     }
     sqlx::query(
@@ -196,10 +193,7 @@ pub async fn remove(
 ) -> Result<Removal, SessionError> {
     let conn: &mut PgConnection = tx;
     let id = agent.as_uuid().to_string();
-    let locked = sqlx::query("SELECT 1 FROM agents WHERE id = $1::uuid AND disabled_at IS NULL FOR UPDATE")
-        .bind(&id)
-        .fetch_optional(&mut *conn)
-        .await?;
+    let locked = sessions::lock_account(conn, agent).await?;
     let (count, owned): (i64, bool) = sqlx::query_as(
         "SELECT count(*), coalesce(bool_or(credential_id = $2), false) FROM agent_passkeys WHERE agent_id = $1::uuid",
     )
@@ -207,7 +201,7 @@ pub async fn remove(
     .bind(credential_id)
     .fetch_one(&mut *conn)
     .await?;
-    if locked.is_none() || !owned {
+    if !locked || !owned {
         return Ok(Removal::NotFound);
     }
     if count <= 1 {

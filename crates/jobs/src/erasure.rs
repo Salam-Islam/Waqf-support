@@ -7,7 +7,9 @@
 //!    nouveau, avec la ligne d'audit `contact.erasure.replayed`, dans l'ordre de la liste. Un refus passager (réponse en
 //!    file, email pas encore traité) est sauté et repris au passage suivant ; refusé `ERASURE_BUSY_ALERT_PASSES` passages
 //!    de suite, il lève une alerte. Un échec durable sur un contact est sauté avec une alerte, sans arrêter le reste.
-//! 3. **Stockage** : les contenus mis de côté par l'effacement (bruts purgés, pièces jointes et copies) sont supprimés
+//! 3. **Suite d'un effacement** : les contacts sans adresse qu'il a notés (`erasure::followups`) sont effacés un à un, au
+//!    plus `ERASURE_FOLLOWUPS_MAX` par passage, avec la même ligne d'audit que le rejeu.
+//! 4. **Stockage** : les contenus mis de côté par l'effacement (bruts purgés, pièces jointes et copies) sont supprimés
 //!    s'ils ne servent plus à rien.
 //!
 //! Les journaux ne citent que des nombres, jamais un identifiant ni une empreinte.
@@ -102,7 +104,7 @@ impl ErasureList {
     }
 }
 
-/// Ce qu'un passage a fait : identifiants copiés dans la liste, contacts effacés de nouveau, contacts à rejouer refusés
+/// Ce qu'un passage a fait : identifiants copiés dans la liste, contacts effacés de nouveau ou à la suite d'un autre, refusés
 /// pour l'instant (réponse en file, email en cours), contenus vérifiés.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Pass {
@@ -164,6 +166,24 @@ async fn replay(pool: &sqlx::PgPool, list: &ErasureList, now: Timestamp, done: &
                 tracing::error!(%error, "effacement à rejouer en échec : contact sauté, nouvel essai au prochain passage")
             }
         }
+    }
+    follow_up(pool, now, done).await
+}
+
+/// Efface les contacts sans adresse qu'un effacement a notés, un par transaction. Refusé ou en échec, l'un d'eux passe
+/// derrière les autres. Chacun rejoint la liste hors base au passage suivant.
+async fn follow_up(pool: &sqlx::PgPool, now: Timestamp, done: &mut Pass) -> Result<(), PassError> {
+    for contact in erasure::followups(pool).await? {
+        let mut conn = pool.acquire().await.map_err(RepoError::from)?;
+        match erasure::erase(&mut conn, &CanErasePerson::for_erasure_replay(), None, contact, now).await {
+            Ok(_) => {
+                done.replayed += 1;
+                continue;
+            }
+            Err(ErasureError::Busy) => done.busy += 1,
+            Err(error) => tracing::error!(%error, "effacement à la suite en échec, nouvel essai au prochain passage"),
+        }
+        erasure::postpone(pool, contact, now).await?;
     }
     Ok(())
 }
