@@ -162,7 +162,7 @@ async fn ac_p1_t8d_list_shows_only_exceptions() -> R<()> {
         line.contains("<span class=\"visually-hidden\"> Réponse attendue</span>"),
         "texte pour lecteur d'écran : {line}"
     );
-    assert!(!line.contains("avatar"), "plus d'initiale du contact dans la file (P1-T21b) : {line}");
+    assert!(line.contains("<span class=\"pastille\" aria-hidden=\"true\">N</span>"), "initiale du contact : {line}");
     assert!(line.contains(">12 min</time>"), "heure relative : {line}");
     assert!(!line.contains("<time dir="), "une durée n'est pas une date : pas de dir : {line}");
     assert!(line.contains("title=\"") && line.contains(" UTC\""), "date complète en infobulle : {line}");
@@ -175,13 +175,13 @@ async fn ac_p1_t8d_list_shows_only_exceptions() -> R<()> {
     let line = row(&open, "sujet-suspect")?;
     assert_eq!(line.matches("Expéditeur non vérifié").count(), 1, "une seule marque pour suspect + différent : {line}");
     assert!(line.contains("Courrier indésirable") && line.contains("Priorité haute"), "{line}");
-    assert_eq!(line.matches("class=\"mark").count(), 2, "la priorité est un signe, pas une marque (P1-T21b) : {line}");
+    assert_eq!(line.matches("class=\"mark").count(), 3, "priorité, expéditeur, indésirable : {line}");
     assert!(!line.contains("Suspect") && !line.contains("Expéditeur différent"), "anciennes marques retirées : {line}");
 
     assert!(row(&open, "sujet-urgent")?.contains("Priorité urgente"));
     let (_, pending_view) = get(&app, "/inbox?view=pending", &cookie).await?;
     let line = row(&pending_view, "sujet-attente")?;
-    assert!(line.contains(">En attente<"), "statut affiché s'il n'est pas « ouverte » : {line}");
+    assert!(!line.contains(">En attente<"), "l'onglet dit déjà le statut : {line}");
     assert!(!line.contains("Priorité"), "priorité basse : pas de marque : {line}");
     assert!(!line.contains("is-awaiting"), "en attente du contact : aucune réponse attendue de notre part : {line}");
     Ok(())
@@ -216,28 +216,31 @@ async fn ac_p1_t8d_views_grouped_with_counts() -> R<()> {
     conversation(&pool, "Nadia", "libre", "open", "normal").await?;
     conversation(&pool, "Nadia", "attente", "pending", "normal").await?;
     let (_, html) = get(&app, "/inbox?view=pending", &agent).await?;
-    // Dans la liste des vues : `data-list` du volet nomme aussi la vue courante, avant elle.
-    let views = html.split("<nav class=\"vues\"").nth(1).ok_or("pas de liste des vues")?;
+    // Navigation, puis les onglets de « Toutes », et le reste derrière « Trier et filtrer » : une place par vue (T22c).
+    let views = html.split("<ul class=\"rail-vues\"").nth(1).ok_or("pas de navigation")?;
     let at = |needle: &str| views.find(needle).ok_or_else(|| format!("{needle} absent : {html}"));
-    // Onglets À moi, Libres, Toutes ; derrière « + » (P1-T21b) : le reste.
     let order = [
-        "view=mine\"",
-        "view=mentions\"",
-        "view=unassigned\"",
-        "view=open\"",
-        "class=\"more-views\"",
-        "view=pending\"",
-        "view=resolved\"",
-        "view=spam\"",
+        "id=\"view-mine\"",
+        "id=\"view-unassigned\"",
+        "id=\"view-mentions\"",
+        "id=\"view-open\"",
+        "class=\"autres-vues\"",
+        "id=\"view-late\"",
+        "id=\"view-soon\"",
+        "id=\"view-resolved\"",
+        "id=\"view-spam\"",
+        "id=\"tab-open\"",
+        "id=\"tab-pending\"",
+        "id=\"tab-snoozed\"",
     ];
     let positions = order.iter().map(|needle| at(needle)).collect::<Result<Vec<_>, _>>()?;
     assert!(positions.windows(2).all(|w| w[0] < w[1]), "ordre des vues : {positions:?}");
     assert_eq!(html.matches("aria-current=\"page\"").count(), 1, "une seule vue courante");
     assert!(
-        html.contains("<a id=\"view-pending\" href=\"/inbox?view=pending\" aria-current=\"page\">"),
+        html.contains("<a id=\"tab-pending\" href=\"/inbox?view=pending\" aria-current=\"page\">"),
         "vue courante : {html}"
     );
-    assert!(html.contains("À moi") && html.contains("En attente du contact") && html.contains("Toutes"));
+    assert!(html.contains("À moi") && html.contains(">En attente <span") && html.contains("Toutes"));
     assert!(html.contains("<span class=\"count\">1</span>"), "compteur : {html}");
     assert!(html.contains("Aïcha"), "nom de l'agent connecté en bas de la zone");
     assert!(html.contains("id=\"shortcuts-open\""), "bouton des raccourcis");

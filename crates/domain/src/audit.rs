@@ -8,7 +8,7 @@ use std::fmt;
 use uuid::Uuid;
 
 use crate::limits::{AUDIT_CODE_MAX_SEGMENTS, AUDIT_CODE_SEGMENT_MAX_BYTES, AUDIT_DETAILS_MAX_ENTRIES};
-use crate::{AgentId, ContactId};
+use crate::{AgentId, ContactId, Locale};
 
 /// Les erreurs ne répètent jamais la valeur refusée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -133,6 +133,8 @@ pub enum AuditValue {
     Id(Uuid),
     /// Empreinte SHA-256 d'un contenu (version du bot) : elle le désigne sans le révéler.
     Digest([u8; 32]),
+    /// Code de langue (2 ou 3 lettres) d'un texte, jamais celle d'une personne.
+    Lang(Locale),
 }
 
 /// Détails d'une entrée : objet plat d'au plus `AUDIT_DETAILS_MAX_ENTRIES` clés distinctes.

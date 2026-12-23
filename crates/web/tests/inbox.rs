@@ -95,17 +95,22 @@ async fn ac_p1_t8a_views_match_status() -> R<()> {
     let (other, _) = signed_in(&pool, "b@example.org", "agent").await?;
     conversation(&pool, "sujet-libre", "open", None).await?;
     conversation(&pool, "sujet-mien", "pending", Some(me)).await?;
+    conversation(&pool, "sujet-amoi", "open", Some(me)).await?;
+    conversation(&pool, "sujet-pause", "snoozed", Some(me)).await?;
     conversation(&pool, "sujet-autre", "open", Some(other)).await?;
     conversation(&pool, "sujet-attente", "pending", None).await?;
     conversation(&pool, "sujet-resolu", "resolved", None).await?;
     conversation(&pool, "sujet-spam", "spam", None).await?;
     conversation(&pool, "sujet-admin", "open", Some(other)).await?;
-    let all = ["libre", "mien", "autre", "attente", "resolu", "spam", "admin"];
+    let all = ["libre", "mien", "amoi", "pause", "autre", "attente", "resolu", "spam", "admin"];
     for (view, expected) in [
         ("unassigned", &["libre"][..]),
-        ("mine", &["mien"]),
+        ("mine", &["amoi"]),
+        ("mine-pending", &["mien"]),
+        ("mine-snoozed", &["pause"]),
+        ("snoozed", &["pause"]),
         ("pending", &["mien", "attente"]),
-        ("open", &["libre", "autre", "admin"]),
+        ("open", &["libre", "amoi", "autre", "admin"]),
         ("resolved", &["resolu"]),
         ("spam", &["spam"]),
     ] {
@@ -200,9 +205,15 @@ async fn ac_p1_t8a_bidi_controls_neutralized() -> R<()> {
 
 /// Le compteur affiché dans le lien de la vue `view` ; `None` si le lien n'a pas de compteur, `Err` s'il est absent.
 fn shown_count(body: &str, view: &str) -> Result<Option<String>, String> {
-    let start = body.find(&format!("href=\"/inbox?view={view}\"")).ok_or_else(|| format!("lien de {view} absent"))?;
-    let link = body.get(start..).and_then(|rest| rest.split("</a>").next()).ok_or("lien tronqué")?;
-    Ok(link.split("<span class=\"count\">").nth(1).and_then(|rest| rest.split("</span>").next()).map(str::to_owned))
+    let links: Vec<&str> = body.split(&format!("href=\"/inbox?view={view}\"")).skip(1).collect();
+    if links.is_empty() {
+        return Err(format!("lien de {view} absent"));
+    }
+    // « Toutes » est dans la navigation (sans compteur) et sur son onglet (avec).
+    Ok(links.iter().find_map(|rest| {
+        let link = rest.split("</a>").next()?;
+        link.split("<span class=\"count\">").nth(1)?.split("</span>").next().map(str::to_owned)
+    }))
 }
 
 fn listed(body: &str) -> usize {
@@ -352,5 +363,24 @@ async fn ac_p2_t4_sla_views_list_count_and_mark() -> R<()> {
     assert_eq!(open.matches("class=\"mark mark-late\"").count(), 1, "une seule ligne en retard");
     assert_eq!(open.matches("class=\"mark mark-soon\"").count(), 1, "une seule ligne bientôt en retard");
     assert!(open.contains("</svg>En retard</span>") && open.contains("</svg>Bientôt en retard</span>"), "{open}");
+    Ok(())
+}
+
+/// P1-T22c : « En retard » est en tête de liste seulement s'il y en a ; sinon elle attend dans « Trier et filtrer ».
+#[tokio::test]
+async fn ac_p1_t22_late_is_shown_only_when_there_are_some() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    opened_hours_ago(&pool, "sujet-neuf", 1).await?;
+    let (_, calm) = get(&app, "/inbox?view=open", &cookie).await?;
+    assert!(!calm.contains("class=\"liste-retard\""), "{calm}");
+    assert_eq!(calm.matches("id=\"view-late\"").count(), 1, "{calm}");
+    opened_hours_ago(&pool, "sujet-retard", 30).await?;
+    let (_, late) = get(&app, "/inbox?view=mine", &cookie).await?;
+    let head = late.split("class=\"liste-retard\"").nth(1).ok_or("retard absent de la tête")?;
+    let head = head.split("</p>").next().unwrap_or_default();
+    assert!(head.contains("En retard") && head.contains("<span class=\"count\">1</span>"), "{head}");
+    assert_eq!(late.matches("id=\"view-late\"").count(), 1, "une seule place : {late}");
     Ok(())
 }

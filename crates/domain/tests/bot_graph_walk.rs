@@ -5,9 +5,10 @@
 use domain::bot::graph::walk::{Arrival, At, Origin, Screen, Tap, Visit, choose, offers, start, step};
 use domain::bot::graph::{
     Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger,
+    VisitPage,
 };
 use domain::bot::{Label, Message, Texts};
-use domain::{Locale, ResponseId, TagId};
+use domain::{Locale, ResponseId, TagId, limits};
 use proptest::prelude::*;
 
 #[cfg(test)]
@@ -128,7 +129,7 @@ fn arrive(screen: Screen, passed: &[u32]) -> Arrival {
 fn ac_p5_t1_graph_walk_flow_chosen_by_trigger() {
     let visit = |channel, page: Option<&str>, locale: &str| Visit {
         channel,
-        page: page.map(|p| PathPrefix::parse(p).unwrap()),
+        page: page.map(|p| VisitPage::read(p).unwrap()),
         locale: Locale::parse(locale).unwrap(),
     };
     let graph = sample();
@@ -152,6 +153,68 @@ fn ac_p5_t1_graph_walk_flow_chosen_by_trigger() {
     assert_eq!(choose(&graph, &[], &visit(Channel::App, None, "fr")), Some(f(3)));
     assert_eq!(choose(&graph, &[], &visit(Channel::App, None, "ar")), Some(f(4)));
     assert_eq!(choose(&graph, &[f(4)], &visit(Channel::App, None, "ar")), None);
+}
+
+/// Parcours 3 (chemins donnés), puis parcours 4 par défaut : le parcours choisi pour l'adresse `page`.
+#[cfg(test)]
+fn chosen(paths: &[&str], page: &str) -> Option<FlowId> {
+    let team = |start: u32| vec![begin(start, Some(start + 1)), block(start + 1, BlockKind::Team)];
+    let graph =
+        Graph::new(vec![flow(3, trigger(vec![], paths, vec![]), team(30)), flow(4, FlowKind::Default, team(40))])
+            .unwrap();
+    choose(&graph, &[], &Visit { channel: Channel::Site, page: VisitPage::read(page), locale: fr() })
+}
+
+#[test]
+fn ac_p5_t1_graph_walk_unreadable_page_keeps_its_section() {
+    // Titre arabe (encodé ou non), signes hors de la liste, paramètres, ancre, page très longue : la partie lisible.
+    let long = &format!("/ar/{}", "a".repeat(limits::BOT_TRIGGER_PATH_MAX_CHARS * 2));
+    for page in
+        ["/ar/%D8%A7%D9%84", "/ar/الصلاة", "/ar/~x", "/ar/a+b", "/ar/@x,y/z", "/ar?q=1", "/ar/#h", "/ar//x", long]
+    {
+        assert_eq!(chosen(&["/ar"], page), Some(f(3)), "{page}");
+        assert_eq!(chosen(&["/fr", "/aide"], page), Some(f(4)), "{page}");
+    }
+    // Un préfixe écrit avec sa barre finale prend aussi ; la partie illisible ne compte jamais comme lue.
+    assert_eq!(chosen(&["/ar/"], "/ar/%D8%A7"), Some(f(3)));
+    assert_eq!(chosen(&["/ar/"], long), Some(f(3)));
+    assert_eq!(chosen(&["/"], "/%D8%A7"), Some(f(3)));
+    assert_eq!(chosen(&["/ar/x"], "/ar/%D8%A7/x"), Some(f(4)));
+    assert_eq!(chosen(&["/ar"], "/ar%D8%A7"), Some(f(4)));
+    assert_eq!(chosen(&["/ar"], "/?p=/ar"), Some(f(4)));
+    // Bornes exactes : un préfixe de la longueur maximale, seul, suivi d'un segment ou d'un caractère de plus.
+    let full = format!("/{}", "a".repeat(limits::BOT_TRIGGER_PATH_MAX_CHARS - 1));
+    assert_eq!(chosen(&[&full], &full), Some(f(3)));
+    assert_eq!(chosen(&[&full], &format!("{full}/x")), Some(f(3)));
+    assert_eq!(chosen(&[&full], &format!("{full}a")), Some(f(4)));
+    // Retour en arrière (même encodé), adresse relative ou démesurée : page inconnue, aucun préfixe ne prend.
+    for page in ["/ar/../fr", "/ar/%2e%2E/fr", "/ar/./x", "/ar/é/.%2e", "ar", "", "?/ar"] {
+        assert_eq!(VisitPage::read(page), None, "{page}");
+        assert_eq!(chosen(&["/ar"], page), Some(f(4)), "{page}");
+    }
+    let edge = |n: usize| format!("/ar/{}", "%".repeat(n - 4));
+    assert!(VisitPage::read(&edge(limits::BOT_VISIT_PAGE_MAX_BYTES)).is_some());
+    assert_eq!(VisitPage::read(&edge(limits::BOT_VISIT_PAGE_MAX_BYTES + 1)), None);
+}
+
+proptest! {
+    /// Pour toute suite d'adresse sans retour en arrière : la section prend son parcours, jamais celui d'une autre.
+    #[test]
+    fn ac_p5_t1_graph_walk_any_page_keeps_its_section(rest in "\\PC{0,40}") {
+        let page = format!("/ar/{rest}");
+        prop_assume!(VisitPage::read(&page).is_some());
+        prop_assert_eq!(chosen(&["/ar"], &page), Some(f(3)));
+        prop_assert_eq!(chosen(&["/ar/"], &page), Some(f(3)));
+        prop_assert_eq!(chosen(&["/fr"], &page), Some(f(4)));
+    }
+
+    /// Une adresse que l'équipe pourrait écrire comme préfixe est lue en entier.
+    #[test]
+    fn ac_p5_t1_graph_walk_readable_page_read_whole(page in "(/[a-z0-9_-]{1,8}){1,6}") {
+        let whole = PathPrefix::parse(&page).unwrap();
+        prop_assert_eq!(VisitPage::read(&page).map(|p| p.as_prefix().clone()), Some(whole));
+        prop_assert_eq!(chosen(&[&page], &page), Some(f(3)));
+    }
 }
 
 #[test]
@@ -348,7 +411,7 @@ fn any_visit() -> impl Strategy<Value = Visit> {
     let channel = prop_oneof![Just(Channel::Site), Just(Channel::App)];
     (channel, page, prop_oneof![Just("fr"), Just("ar"), Just("en")]).prop_map(|(channel, page, locale)| Visit {
         channel,
-        page: page.map(|p| PathPrefix::parse(p).unwrap()),
+        page: page.map(|p| VisitPage::read(p).unwrap()),
         locale: Locale::parse(locale).unwrap(),
     })
 }
@@ -364,7 +427,7 @@ proptest! {
     ) {
         let graph = Graph::new(routes()).unwrap();
         let stopped: Vec<FlowId> = stopped.into_iter().map(f).collect();
-        let page = visit.page.as_ref().map(|p| p.as_str().to_owned());
+        let page = visit.page.as_ref().map(|p| p.as_prefix().as_str().to_owned());
         let under_aide = page.as_deref().is_some_and(|p| p == "/aide" || p.starts_with("/aide/"));
         let wanted = [
             (1, visit.channel == Channel::Site && under_aide),
