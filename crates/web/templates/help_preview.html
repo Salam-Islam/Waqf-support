@@ -1,0 +1,5 @@
+{%- match preview %}
+{%- when Ok(html) %}<p class="hint" tabindex="-1" autofocus>{{ tr.msg("kb-preview-note") }}</p>
+{{ html }}
+{%- when Err(key) %}<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg("kb-field-body") }} : {{ tr.msg(key) }}</p>
+{%- endmatch %}

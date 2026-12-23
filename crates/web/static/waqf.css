@@ -808,6 +808,11 @@ main > .warnings { margin-block: 0.75rem; }
 .seule > main > section + section { margin-block-start: var(--u9); }
 .cles { margin: 0 0 var(--u4); padding: 0; list-style: none; }
 .cles li { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); align-items: center; justify-content: space-between; padding-block: var(--u3); border-block-end: 1px solid var(--hairline); }
+/* Centre d'aide (P4-T1f) : un article par ligne, ses langues et leur état ; en écriture, l'aperçu à côté du champ. */
+.article-nom { flex: 1 1 18rem; overflow-wrap: anywhere; font-weight: var(--gras-nom); }
+.article-langues { flex: 1 1 18rem; display: flex; flex-direction: column; gap: var(--u2); margin: 0; padding: 0; list-style: none; font-size: var(--t-13); }
+.cles .article-langues li { justify-content: start; padding: 0; border: 0; }
+#kb-preview { overflow-wrap: anywhere; line-height: 1.6; }
 #shortcuts-help dd::first-letter { text-transform: uppercase; }
 
 /* Page « Demandes » (P1-T21e1, CIBLE écran 09) : champ, regroupement unique, résultats à gauche, aperçu à droite. */

@@ -21,6 +21,9 @@ mod email_preview;
 mod enrolment;
 mod events;
 mod frame;
+mod help_article;
+mod help_center;
+mod help_preview;
 mod history;
 mod i18n;
 mod inbox;
@@ -117,6 +120,8 @@ struct AppState {
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
     /// Envois de fichiers joints en cours (P1-T7d1), au plus `REPLY_FILE_UPLOADS_MAX`.
     uploads: Arc<tokio::sync::Semaphore>,
+    /// Aperçus d'articles en cours (P4-T1f), au plus `ARTICLE_PREVIEWS_MAX`.
+    kb_previews: Arc<tokio::sync::Semaphore>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -208,6 +213,7 @@ fn build(
         streams: Arc::new(events::Streams::default()),
         blobs,
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),
+        kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
     };
     Ok(Router::new()
         .route("/", get(index))
@@ -346,6 +352,24 @@ fn build(
         .route(
             "/responses/{id}/manage",
             post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
+        )
+        .route("/kb", get(help_center::page))
+        .route(
+            "/kb/new",
+            get(help_article::new)
+                .post(help_article::create)
+                .layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/collections",
+            post(help_article::collect).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
+        )
+        .route("/kb/preview", post(help_preview::preview).layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)))
+        .route(
+            "/kb/{id}",
+            get(help_article::page)
+                .post(help_article::revise)
+                .layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
         )
         .route(
             "/admin/tags",

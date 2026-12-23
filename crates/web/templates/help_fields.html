@@ -1,0 +1,7 @@
+{#- Titre, texte et boutons d'un article, sur `/kb/new` et `/kb/{id}` : `draft` porte la saisie, `dir` son sens d'écriture. #}
+<label>{{ tr.msg("kb-field-title") }}
+<input name="title" required maxlength="150" autocomplete="off" lang="{{ draft.lang }}" dir="{{ dir }}" value="{{ draft.title }}"></label>
+<label>{{ tr.msg("kb-field-body") }}
+<textarea name="body" required rows="18" lang="{{ draft.lang }}" dir="{{ dir }}" aria-describedby="body-help">
+{{ draft.body }}</textarea></label>
+<p class="hint" id="body-help">{{ tr.msg("kb-body-help") }}</p>
