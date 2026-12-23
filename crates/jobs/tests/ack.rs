@@ -331,7 +331,7 @@ async fn ac_p1_t16_bounce_of_an_ack_reopens_nothing() -> R<()> {
         let [mail] = <[_; 1]>::try_from(fake.calls()).map_err(|_| "un accusé attendu")?;
         let id = parsed(&mail)?.message_id.ok_or("Message-ID")?;
         assert!(id.starts_with("ack-"), "{id}");
-        sqlx::query("UPDATE conversations SET status = $1::conv_status, status_by_kind = 'system'")
+        sqlx::query("UPDATE conversations SET status = $1::conv_status, status_by_kind = CASE WHEN $1 = 'resolved' THEN 'system' END")
             .bind(status)
             .execute(&f.pool)
             .await?;
