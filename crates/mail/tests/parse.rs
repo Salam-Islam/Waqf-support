@@ -468,5 +468,10 @@ fn ac_p1_t9b_thread_ids_kept_as_sent() -> TestResult {
     assert_eq!(email.message_id.as_deref(), Some("Abc@db7pr04.prod.example.net"));
     assert_eq!(email.references, ["Un@example.net", "deux@example.org"]);
     assert_eq!(mail::parse::thread_ids_as_sent(b"From: a@example.net\r\n\r\nSalam"), None);
+    // Un identifiant à la borne passe, un octet de plus est ignoré.
+    let raw_id = |len: usize| format!("Message-ID: <{}@x.org>\r\n\r\nSalam", "a".repeat(len - "@x.org".len()));
+    let read = |len: usize| mail::parse::thread_ids_as_sent(raw_id(len).as_bytes()).map(|(id, _)| id.len());
+    let max = domain::limits::PARSED_MAX_MESSAGE_ID_BYTES;
+    assert_eq!((read(max), read(max + 1)), (Some(max), None));
     Ok(())
 }
