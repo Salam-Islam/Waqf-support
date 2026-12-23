@@ -30,7 +30,8 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
   `webauthn-rs` 0.6.2 : connexion par adresse email d'abord, comme le recommande la bibliothèque (décision du propriétaire, 3 déc. 2026, plan de P0-T8b).
 - Codes de récupération : 10, chacun de 128 bits d'aléa (`OsRng`), stockés hachés en SHA-256, usage unique, régénération qui invalide les anciens.
   Un hachage lent (Argon2id) est inutile pour un secret aléatoire et ferait de la vérification (jusqu'à 10 hachés testés) un levier de déni de service.
-  Tentatives limitées en débit par compte et par IP.
+  Tentatives limitées en débit par IP, par réseau (/24 en IPv4, /48 en IPv6) et par couple (IP, adresse) ; jamais par compte seul, ce qui
+  permettrait de bloquer la récupération d'un agent dont on connaît l'adresse (décision du propriétaire du 9 déc. 2026, `docs/DECISIONS.md`, audit M5).
 - Identifiant de session : 256 bits aléatoires (`OsRng`), stocké haché (SHA-256), cookie `__Host-sid; Secure; HttpOnly; SameSite=Strict; Path=/`
   (`Strict` plutôt que `Lax`, décision du propriétaire du 3 déc. 2026 : un lien ouvert depuis un email arrive sans session ; après la connexion,
   retour à la page demandée, par un chemin relatif seulement). Rotation à la connexion et à toute élévation ; 12 h d'inactivité ; 7 jours au maximum
@@ -160,12 +161,13 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   - **Original** (P1-T7c2) : seulement si l'antivirus l'a dit sain, toujours `Content-Type: application/octet-stream` et `Content-Disposition: attachment` (jamais affiché dans le navigateur), geste journalisé.
 - Images téléversées dans la KB : réencodées (suppression EXIF et polyglottes), taille bornée.
 - ClamAV : signatures mises à jour toutes les heures ; si `clamd` est indisponible, `scan=pending` et le fichier n'est **pas** téléchargeable (on échoue en mode fermé).
-- **Mot de passe d'envoi refusé par le serveur SMTP** (réponses aux demandes) : une seule réponse par boîte essaie pour toutes les autres, qui attendent son issue
-  (`store::send::claim_except`). Relances après 1, 5, 15 et 60 min, puis une fois par heure et par boîte : un mot de passe faux ne
-  martèle pas le serveur. Une réponse attend 24 heures au plus (`OUTBOX_HOLD_MAX`), puis passe en échec et la demande revient à l'équipe.
+- **Mot de passe d'envoi refusé par le serveur SMTP** : un seul essai pour toute la boîte, réponses et annonces à l'équipe ensemble
+  (`store::send::refusal`) ; le reste attend son issue sans se connecter. Relances après 1, 5, 15 et 60 min, puis une fois par heure et par
+  boîte : un mot de passe faux ne martèle pas le serveur. Une réponse attend 24 heures environ (`OUTBOX_HOLD_MAX`), puis passe en échec et la
+  demande revient à l'équipe ; une annonce attend 24 heures (`NOTICE_MAX_AGE`), puis est annulée avec une alerte.
+  L'empreinte d'audit et la sonde du canari n'essaient pas non plus pendant cette attente. Sans réponse ni annonce en file, elles essaient chacune
+  une fois par heure au plus.
   L'exploitant est alerté par le journal d'erreurs (jamais le mot de passe) et par `envoi_bloque` dans `/tasksz`.
-  Les annonces à l'équipe, qui partent de la première boîte activée, ont leur propre rythme (`jobs::notices`) : chacune est réessayée après
-  1 min, pendant 24 heures au plus.
 
 ## 7. Données personnelles (RGPD)
 

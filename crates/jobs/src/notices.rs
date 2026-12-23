@@ -76,6 +76,11 @@ where
 {
     let cap = crate::outbox::send_capability();
     let Some(mailbox) = notices::sender(pool).await? else { return Ok(Outcome::Idle) };
+    // Mot de passe déjà refusé, à une réponse ou à une annonce : personne n'essaie avant l'heure prévue.
+    let refusal = store::send::refusal(pool, &mailbox.address, now).await?;
+    if refusal.as_ref().is_some_and(|refusal| refusal.waiting) {
+        return Ok(Outcome::Idle);
+    }
     let Some(claimed) = notices::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
     let mail = match prepare(&mailbox, &claimed, origin, prefix, now) {
         Ok(mail) => mail,
@@ -95,8 +100,14 @@ where
             // Rien n'est parti vers personne : l'annonce est rendue sans compter de tentative, et le passage s'arrête
             // (les suivantes trouveraient la même boîte injoignable). Elle attend au plus `NOTICE_MAX_AGE`.
             tracing::warn!(code = %failure.error_code(), "boîte d'envoi des annonces inutilisable");
-            let delay = std::time::Duration::from_secs(limits::OUTBOX_BACKOFF_SECS.first().copied().unwrap_or(60));
-            notices::release(pool, &cap, &claimed, &failure.error_code(), delay, now).await?;
+            let refused = matches!(failure, SendFailure::Auth { .. });
+            // Mot de passe refusé : le barème des réponses, compté pour toute la boîte. Sinon, une minute.
+            let tries = if refused { claimed.attempts.max(refusal.map_or(1, |refusal| refusal.tries + 1)) } else { 1 };
+            let delay = failure.reply_retry_after(tries, std::time::Duration::ZERO).unwrap_or_default();
+            notices::release(pool, &cap, &claimed, &failure.error_code(), delay, refused.then_some(tries), now).await?;
+            if refused {
+                crate::outbox::password_refused(pool, &mailbox.address, failure, now).await?;
+            }
             return Ok(Outcome::Idle);
         }
         Ok(()) => {

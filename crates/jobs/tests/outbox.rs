@@ -532,9 +532,70 @@ async fn ac_p1_t9c_refused_password_tried_once_for_the_whole_mailbox() -> TestRe
             assert_eq!(tries.last(), Some(&142), "20 réponses par passage : {tries:?}");
             assert_eq!(ended, [("sent".to_owned(), 30)]);
         } else {
-            // Une par heure ; une de plus pour ce qui dépasse les 20 réponses d'un passage.
-            assert!(tries.len() <= 4 + 24 + 1, "{tries:?}");
+            assert_eq!(tries.len(), 4 + 24, "{tries:?}");
             assert_eq!(ended, [("failed".to_owned(), 30)]);
+        }
+    }
+    Ok(())
+}
+
+/// Suite de la relecture : les annonces à l'équipe partent de la même boîte. Trente annonces et une réponse devant un mot
+/// de passe refusé ne font ensemble qu'un essai par heure, au barème des réponses, et la surveillance le dit même si c'est
+/// une annonce qui essaie. Mot de passe corrigé dans la journée : tout part. Sinon la réponse échoue après 24 h.
+#[tokio::test]
+async fn ac_p1_t9c_notices_and_replies_share_one_try_per_hour() -> TestResult {
+    const MINUTE: i64 = 60_000_000;
+    for repaired in [false, true] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+            .bind(T0)
+            .execute(&pool)
+            .await?;
+        let app = app_pool(&pool).await?;
+        let fake = Fake::new(vec![Err(SendFailure::Auth { code: Some(535) }); if repaired { 26 } else { 1_000 }]);
+        let prefix = ConversationPrefix::parse("WS")?;
+        let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(&fake));
+        let verdict = jobs::outbox::Verdict::default();
+        let mut tries = Vec::new();
+        for minute in 0..=(25 * 60) {
+            // Les annonces arrivent après le premier refus de la réponse, une par minute.
+            if (1..=30).contains(&minute) {
+                sqlx::query(
+                    "INSERT INTO outbox (kind, idempotency_key, payload)
+                     VALUES ('notify_agent', 'n:' || $1, jsonb_build_object('template', 'agent_login', 'agent_id', $2::text,
+                             'about', $2::text, 'at_us', $3::bigint))",
+                )
+                .bind(minute)
+                .bind(AGENT)
+                .bind(T0 + minute * MINUTE)
+                .execute(&pool)
+                .await?;
+            }
+            let before = fake.calls().len();
+            let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0 + minute * MINUTE)?);
+            jobs::notices::run_batch(&app, "https://support.example.org", &prefix, open, &clock, || false).await.1?;
+            batch(&app, &fake, T0 + minute * MINUTE).await?;
+            tries.extend(std::iter::repeat_n(minute, fake.calls().len() - before));
+            verdict.refresh(&app).await?;
+            if minute < 1_440 {
+                assert_eq!(verdict.blocked(), (1..1_401).contains(&minute) || (!repaired && minute > 0), "{minute}");
+            }
+        }
+        assert_eq!(tries.get(..6), Some(&[0, 1, 6, 21, 81, 141][..]), "{tries:?}");
+        let sent: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM outbox WHERE sent_at IS NOT NULL").fetch_one(&pool).await?;
+        let reply: String = sqlx::query_scalar("SELECT delivery::text FROM messages WHERE id = $1::uuid")
+            .bind(MESSAGE)
+            .fetch_one(&pool)
+            .await?;
+        if repaired {
+            assert_eq!((sent, reply.as_str()), (31, "sent"));
+        } else {
+            assert_eq!((sent, reply.as_str()), (0, "failed"));
+            let day: Vec<i64> = tries.iter().copied().filter(|minute| *minute < 1_440).collect();
+            assert_eq!(day.len(), 4 + 23, "{tries:?}");
+            assert_eq!(tries.len(), day.len() + 1, "une ligne trop ancienne ne libère pas la suivante : {tries:?}");
         }
     }
     Ok(())
