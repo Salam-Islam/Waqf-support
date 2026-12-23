@@ -1,0 +1,52 @@
+{% extends "response_shell.html" %}
+{% block title %}{{ tr.msg("responses-new") }} · {% endblock %}
+{% block screen_class %} ouverte{% endblock %}
+{% block main %}
+<header class="conv-header">
+<p class="retour"><a href="/responses">{{ tr.msg("rail-responses") }}</a></p>
+<h1>{{ tr.msg("responses-new") }}</h1>
+</header>
+<div class="corps" data-writer="{{ writer }}">
+{%- if let Some((field, key)) = error %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(field) }} : {{ tr.msg(key) }}</p>
+{%- endif %}
+<form class="response-form" method="post" action="/responses" hx-post="/responses" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{{ tr.msg("responses-field-title") }}
+<input name="title" required maxlength="80" autocomplete="off" dir="auto" value="{{ draft.title }}"></label>
+<fieldset>
+<legend>{{ tr.msg("responses-field-scope") }}</legend>
+<label><input type="radio" name="scope" value="agents"{% if !draft.public || !kb_editor %} checked{% endif %}> {{ tr.msg("responses-scope-agents") }}</label>
+{%- if kb_editor %}
+<label><input type="radio" name="scope" value="public"{% if draft.public %} checked{% endif %}> {{ tr.msg("responses-scope-public") }}</label>
+{%- endif %}
+</fieldset>
+<label>{{ tr.msg("responses-field-origin") }}
+<select name="origin">
+{%- for (code, name) in languages %}
+<option lang="{{ code }}" value="{{ code }}"{% if *code == draft.origin %} selected{% endif %}>{{ name }}</option>
+{%- endfor %}
+</select></label>
+<label>{{ tr.msg("responses-body-origin") }}
+<textarea name="body" required maxlength="1200" rows="6" lang="{{ draft.origin }}" dir="auto" aria-describedby="body-help">{{ draft.body }}</textarea></label>
+<p class="hint" id="body-help">{{ tr.msg("responses-body-help") }}</p>
+<label>{{ tr.msg("responses-field-email") }}
+<textarea name="email" maxlength="5000" rows="6" lang="{{ draft.origin }}" dir="auto" aria-describedby="email-help">{{ draft.email }}</textarea></label>
+<p class="hint" id="email-help">{{ tr.msg("responses-email-help") }}</p>
+<p><button class="btn">{{ tr.msg("responses-create") }}</button></p>
+</form>
+{%- if kb_editor %}
+<details class="repli"><summary>{{ tr.msg("responses-team-origin") }}</summary>
+<form class="response-form" method="post" action="/responses/settings" hx-post="/responses/settings" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{{ tr.msg("responses-team-origin-field") }}
+<select name="lang" aria-describedby="team-origin-help">
+{%- for (code, name) in languages %}
+<option lang="{{ code }}" value="{{ code }}"{% if *code == team_origin %} selected{% endif %}>{{ name }}</option>
+{%- endfor %}
+</select></label>
+<p class="hint" id="team-origin-help">{{ tr.msg("responses-team-origin-help") }}</p>
+<p><button class="btn-2">{{ tr.msg("responses-team-origin-save") }}</button></p>
+</form>
+</details>
+{%- endif %}
+</div>
+{% endblock %}
