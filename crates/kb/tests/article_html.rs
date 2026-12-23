@@ -46,13 +46,25 @@ fn ac_p4_t1d_text_formatting() -> TestResult {
 #[test]
 fn ac_p4_t1d_headings_shifted_with_stable_anchors() -> TestResult {
     assert_eq!(
-        fr("# Régler l'**heure** !\n\n###### Fin")?,
-        "<h2 id=\"s-régler-l-heure\">Régler l'<strong>heure</strong> !</h2>\n<h6 id=\"s-fin\">Fin</h6>"
+        fr("# Régler l'**heure** !\n\n## Fin")?,
+        "<h2 id=\"s-régler-l-heure\">Régler l'<strong>heure</strong> !</h2>\n<h3 id=\"s-fin\">Fin</h3>"
     );
     let levels: String = (1..=6).map(|n| format!("{} t{n}\n\n", "#".repeat(n))).collect();
     let out = fr(&levels)?;
     for (n, level) in [(1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 6)] {
         assert!(out.contains(&format!("<h{level} id=\"s-t{n}\">t{n}</h{level}>")), "{out}");
+    }
+    // Jamais de niveau sauté, quel que soit le premier titre écrit ; deux titres frères gardent le même niveau.
+    for (written, shown) in [
+        (&[2, 3, 2][..], &[2, 3, 2][..]),
+        (&[4], &[2]),
+        (&[1, 3, 3, 2, 3], &[2, 3, 3, 3, 4]),
+        (&[3, 3, 1, 2], &[2, 2, 2, 3]),
+        (&[1, 6, 4], &[2, 3, 3]),
+    ] {
+        let out = fr(&written.iter().map(|n| format!("{} t\n\n", "#".repeat(*n))).collect::<String>())?;
+        let levels: Vec<usize> = out.split("<h").skip(1).filter_map(|h| h.get(..1)?.parse().ok()).collect();
+        assert_eq!(levels, shown, "{written:?} : {out}");
     }
     // Deux titres pareils, un titre qui a déjà la forme numérotée, un titre sans lettre.
     let out = fr("# A\n\n# A 2\n\n# A\n\n# !\n\n# A")?;

@@ -957,10 +957,24 @@ pub const ARTICLE_DIFF_CONTEXT_LINES: usize = 3;
 pub const HELP_WINDOW: Duration = Duration::from_secs(60);
 pub const HELP_PAGES_MAX_PER_IP: u32 = 120;
 pub const HELP_IMAGES_MAX_PER_IP: u32 = 600;
+/// Les mêmes, par réseau (/48 en IPv6, /24 en IPv4) : dix fois plus, car un opérateur met beaucoup de monde derrière peu
+/// d'adresses.
+pub const HELP_PAGES_MAX_PER_PREFIX: u32 = 1_200;
+pub const HELP_IMAGES_MAX_PER_PREFIX: u32 = 6_000;
+/// Lectures de la base par le public en même temps : le reste des connexions va à l'équipe.
+pub const HELP_READS_MAX: usize = 4;
+/// Images envoyées en même temps, dans tout le processus : chacune garde sa copie en mémoire jusqu'au dernier octet parti.
+pub const HELP_IMAGES_SENT_MAX: usize = 8;
+/// Envoi complet d'une image, au plus ; une lecture plus lente est coupée.
+pub const HELP_IMAGE_SEND_MAX: Duration = Duration::from_secs(30);
+/// Morceaux d'une image donnés au réseau et pas encore partis : en nombre, puis la taille d'un seul.
+pub const HELP_IMAGE_CHUNKS_MAX: usize = 4;
+pub const HELP_IMAGE_CHUNK_BYTES: usize = 64 * KIB;
 /// Rendus gardés en mémoire, en nombre et en octets de HTML.
 pub const HELP_CACHE_MAX_PAGES: usize = 200;
 pub const HELP_CACHE_MAX_BYTES: usize = 16 * MIB;
-/// Rendus calculés en même temps ; une page attend une place ce temps au plus, puis répond 503.
+/// Rendus calculés en même temps.
 pub const HELP_RENDERS_MAX: usize = 2;
-pub const HELP_RENDER_WAIT: Duration = Duration::from_secs(2);
+/// Attente d'une place (lecture, rendu ou image) au plus, puis 503.
+pub const HELP_PLACE_WAIT: Duration = Duration::from_secs(2);
 pub const HELP_DESCRIPTION_MAX_CHARS: usize = 160;

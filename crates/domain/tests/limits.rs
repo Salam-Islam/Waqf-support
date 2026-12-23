@@ -270,8 +270,12 @@ fn ac_p4_t1g_history_limits_exact() {
 #[test]
 fn ac_p4_t2_public_limits_match_brief() {
     assert_eq!((limits::HELP_PAGES_MAX_PER_IP, limits::HELP_IMAGES_MAX_PER_IP), (120, 600));
+    assert_eq!((limits::HELP_PAGES_MAX_PER_PREFIX, limits::HELP_IMAGES_MAX_PER_PREFIX), (1_200, 6_000));
+    assert_eq!((limits::HELP_READS_MAX, limits::HELP_IMAGES_SENT_MAX), (4, 8));
+    assert_eq!(limits::HELP_IMAGE_SEND_MAX, std::time::Duration::from_secs(30));
+    assert_eq!((limits::HELP_IMAGE_CHUNKS_MAX, limits::HELP_IMAGE_CHUNK_BYTES), (4, 65_536));
     assert_eq!(limits::HELP_WINDOW, std::time::Duration::from_secs(60));
     assert_eq!((limits::HELP_CACHE_MAX_PAGES, limits::HELP_CACHE_MAX_BYTES), (200, 16_777_216));
-    assert_eq!((limits::HELP_RENDERS_MAX, limits::HELP_RENDER_WAIT), (2, std::time::Duration::from_secs(2)));
+    assert_eq!((limits::HELP_RENDERS_MAX, limits::HELP_PLACE_WAIT), (2, std::time::Duration::from_secs(2)));
     assert_eq!(limits::HELP_DESCRIPTION_MAX_CHARS, 160);
 }

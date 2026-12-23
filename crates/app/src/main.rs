@@ -149,6 +149,17 @@ fn sends_acks(acks: AutoAcks) -> bool {
     acks == AutoAcks::On
 }
 
+/// Dit au démarrage si le public voit le centre d'aide ; `public` se remarque même avec un journal réduit.
+fn log_help_center(mode: web::HelpCenter) {
+    match mode {
+        web::HelpCenter::Off => tracing::info!(help_center = "off", "centre d'aide public éteint"),
+        web::HelpCenter::Preview => {
+            tracing::info!(help_center = "preview", "centre d'aide visible, interdit aux moteurs de recherche");
+        }
+        web::HelpCenter::Public => tracing::warn!(help_center = "public", "centre d'aide en ligne pour tous"),
+    }
+}
+
 /// Le réglage `help_center` de la configuration.
 fn help_center(config: &Config) -> Result<web::HelpCenter> {
     Ok(config.help_center.as_deref().map(web::HelpCenter::parse).transpose()?.unwrap_or_default())
@@ -1300,6 +1311,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     }
     let acks = auto_acks(&config)?;
     let help = help_center(&config)?;
+    log_help_center(help);
     let settings = web::Settings {
         public_origin: web::PublicOrigin::parse(&config.public_origin)?,
         csrf_key: web::CsrfKey::from_hex(&secret("csrf_key")?)?,
@@ -2462,6 +2474,22 @@ mod tests {
             ("https://support.example.org", "client_ip = \"x-forwarded-for\"\n"),
         ] {
             assert!(parse_config(&config(origin, client_ip)).is_err(), "{origin} {client_ip}");
+        }
+    }
+
+    /// P4-T2a : le journal dit au démarrage ce que voit le public.
+    #[test]
+    fn ac_p4_t2_mode_logged_at_start() {
+        use web::HelpCenter::{Off, Preview, Public};
+        for (mode, level, name) in [(Off, "INFO", "off"), (Preview, "INFO", "preview"), (Public, "WARN", "public")] {
+            let captured = Captured::default();
+            let writer = captured.clone();
+            let logs = tracing_subscriber::fmt().json().with_writer(move || writer.clone()).finish();
+            tracing::subscriber::with_default(logs, || super::log_help_center(mode));
+            let line = String::from_utf8(captured.0.lock().map(|b| b.clone()).unwrap_or_default()).unwrap_or_default();
+            assert_eq!(line.lines().count(), 1, "{line}");
+            assert!(line.contains(&format!(r#""level":"{level}""#)), "{line}");
+            assert!(line.contains(&format!(r#""help_center":"{name}""#)), "{line}");
         }
     }
 

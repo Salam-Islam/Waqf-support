@@ -96,15 +96,29 @@ pub async fn for_editor(
     Ok(png.flatten())
 }
 
-/// La copie PNG, pour le public : seulement si une version en ligne, dans sa période de validité à `now`, cite l'image.
-/// Dépublier l'article la cache.
+/// Le public voit-il cette image ? Seulement si une version en ligne, dans sa période de validité à `now`, la cite :
+/// dépublier l'article la cache. La copie n'est pas lue.
+pub async fn is_public(conn: &mut PgConnection, id: ArticleImageId, now: Timestamp) -> Result<bool, ArticlesError> {
+    Ok(public(conn, id, now, false).await?.is_some())
+}
+
+/// La copie PNG, pour le public, sous la même règle que [`is_public`].
 pub async fn for_public(
     conn: &mut PgConnection,
     id: ArticleImageId,
     now: Timestamp,
 ) -> Result<Option<Vec<u8>>, ArticlesError> {
-    let png: Option<Option<Vec<u8>>> = sqlx::query_scalar(
-        "SELECT png FROM article_images i WHERE id = $1::uuid AND EXISTS (
+    Ok(public(conn, id, now, true).await?.flatten())
+}
+
+async fn public(
+    conn: &mut PgConnection,
+    id: ArticleImageId,
+    now: Timestamp,
+    read: bool,
+) -> Result<Option<Option<Vec<u8>>>, ArticlesError> {
+    Ok(sqlx::query_scalar(
+        "SELECT CASE WHEN $3 THEN png END FROM article_images i WHERE id = $1::uuid AND png IS NOT NULL AND EXISTS (
            SELECT 1 FROM article_version_images l JOIN articles a ON a.id = l.article_id AND a.live_version = l.number
              JOIN article_versions v ON v.article_id = l.article_id AND v.number = l.number
            WHERE l.image_id = i.id
@@ -113,9 +127,9 @@ pub async fn for_public(
     )
     .bind(id.as_uuid().to_string())
     .bind(now.as_unix_micros())
+    .bind(read)
     .fetch_optional(conn)
-    .await?;
-    Ok(png.flatten())
+    .await?)
 }
 
 /// Lie à une version qui vient d'être écrite les images que cite son texte ; toutes doivent être prêtes (`Image`).

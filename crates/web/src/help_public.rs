@@ -11,8 +11,7 @@ use askama::Template;
 use askama::filters::HtmlSafe;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
-use axum::http::header::RETRY_AFTER;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use data_encoding::HEXLOWER;
 use domain::article::{ArticleBody, ArticleSlug, ArticleVersion};
@@ -24,7 +23,7 @@ use store::help_public::{self as shelf, PublicArticle};
 
 use crate::admin_team::day;
 use crate::conversation_page::known_language;
-use crate::help_media::{Help, Peer, cached, failed, gate, robots};
+use crate::help_media::{Help, Peer, cached, come_back, failed, place, robots};
 use crate::{AppState, HelpCenter, assets, i18n, no_store};
 
 type Key = (ArticleId, ArticleVersion);
@@ -68,24 +67,27 @@ async fn rendered(help: &Help, key: Key, body: ArticleBody, locale: Locale) -> R
     if let Some(page) = help.cache.get(key) {
         return Ok(page);
     }
-    let place = tokio::time::timeout(limits::HELP_RENDER_WAIT, Arc::clone(&help.renders).acquire_owned()).await;
-    let Ok(Ok(place)) = place else { return Err(StatusCode::SERVICE_UNAVAILABLE) };
-    // La place suit le calcul, pas la requête : une page fermée ne la rend pas avant la fin.
+    let place = place(&help.renders).await?;
+    // Calculé par un autre pendant l'attente.
+    if let Some(page) = help.cache.get(key) {
+        return Ok(page);
+    }
+    let cache = Arc::clone(&help.cache);
+    // La place et le rangement suivent le calcul, pas la requête : une page fermée ne rend pas la place avant la fin, et
+    // son rendu sert au lecteur suivant.
     let done = tokio::task::spawn_blocking(move || {
         let _place = place;
         let html = article_html::render(&body, locale)?.html;
-        Ok::<_, article_html::RenderError>(Kept {
-            html,
-            summary: kb::summary::summary(&body, limits::HELP_DESCRIPTION_MAX_CHARS),
-        })
+        let summary = kb::summary::summary(&body, limits::HELP_DESCRIPTION_MAX_CHARS);
+        let page = Arc::new(Kept { html, summary });
+        cache.keep(key, &page);
+        Ok::<_, article_html::RenderError>(page)
     });
-    let page = match done.await {
-        Ok(Ok(page)) => Arc::new(page),
-        Ok(Err(error)) => return Err(failed(&error)),
-        Err(error) => return Err(failed(&error)),
-    };
-    help.cache.keep(key, &page);
-    Ok(page)
+    match done.await {
+        Ok(Ok(page)) => Ok(page),
+        Ok(Err(error)) => Err(failed(&error)),
+        Err(error) => Err(failed(&error)),
+    }
 }
 
 /// HTML d'article, inséré sans échappement : `ArticleHtml` ne sort que de `kb::article_html::render`.
@@ -190,10 +192,10 @@ pub(crate) async fn article(
     let html = async {
         let locale = language(&lang)?;
         let (collection, slug) = (segment(&collection)?, segment(&slug)?);
-        let mut conn = state.pool.acquire().await.map_err(|error| failed(&error))?;
-        let read = shelf::article(&mut conn, locale, (&collection, &slug), state.clock.now()).await;
-        drop(conn);
-        let article = read.map_err(|error| failed(&error))?.ok_or(StatusCode::NOT_FOUND)?;
+        let mut reading = state.help.read(&state.pool).await?;
+        let found = shelf::article(&mut reading.conn, locale, (&collection, &slug), state.clock.now()).await;
+        drop(reading);
+        let article = found.map_err(|error| failed(&error))?.ok_or(StatusCode::NOT_FOUND)?;
         let kept = rendered(&state.help, (article.id, article.version), article.text.body.clone(), locale).await?;
         article_page(&state, locale, &collection, article, kept).render().map_err(|error| failed(&error))
     };
@@ -211,7 +213,7 @@ pub(crate) async fn answer(
     if state.help.mode == HelpCenter::Off {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let served = match gate(state, &state.help.pages, headers, peer) {
+    let served = match state.help.pages.hit(state, headers, peer) {
         Ok(()) => html.await,
         Err(status) => Err(status),
     };
@@ -291,16 +293,13 @@ fn refused(tr: i18n::Tr<'_>, status: StatusCode) -> Response {
     let (lang, dir) = (tr.lang().to_owned(), tr.dir());
     let missing = status == StatusCode::NOT_FOUND;
     let mut res = no_store(crate::render(&MissingPage { tr, lang, dir, noindex: true, missing }));
-    if matches!(status, StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE) {
-        res.headers_mut().insert(RETRY_AFTER, HeaderValue::from(limits::HELP_WINDOW.as_secs()));
-    }
     *res.status_mut() = status;
-    res
+    come_back(res)
 }
 
 #[cfg(test)]
 mod tests {
-    use axum::http::header::CACHE_CONTROL;
+    use axum::http::header::{CACHE_CONTROL, RETRY_AFTER};
 
     use super::*;
 
@@ -346,6 +345,35 @@ mod tests {
         let _all = Arc::clone(&help.renders).acquire_many_owned(places).await?;
         let again = rendered(&help, key(1)?, body, locale).await.map_err(|status| status.to_string())?;
         assert!(Arc::ptr_eq(&first, &again));
+        Ok(())
+    }
+
+    /// Deux lecteurs de la même page neuve : le second attend la place, puis prend le rendu du premier.
+    #[tokio::test]
+    async fn ac_p4_t2_render_shared_after_waiting() -> R {
+        let help = Help::new(HelpCenter::Public);
+        let (body, locale) = (ArticleBody::parse("un")?, Locale::parse("fr")?);
+        let others = u32::try_from(limits::HELP_RENDERS_MAX - 1)?;
+        let _others = Arc::clone(&help.renders).acquire_many_owned(others).await?;
+        let one = key(1)?;
+        let ask = || rendered(&help, one, body.clone(), locale);
+        let (first, second) = tokio::join!(ask(), ask());
+        assert!(Arc::ptr_eq(&first.map_err(|s| s.to_string())?, &second.map_err(|s| s.to_string())?));
+        Ok(())
+    }
+
+    /// Un lecteur parti pendant le calcul ne fait pas perdre le rendu.
+    #[tokio::test]
+    async fn ac_p4_t2_render_kept_when_reader_leaves() -> R {
+        let help = Help::new(HelpCenter::Public);
+        tokio::select! {
+            biased;
+            _ = rendered(&help, key(1)?, ArticleBody::parse("un")?, Locale::parse("fr")?) => return Err("trop tôt".into()),
+            () = std::future::ready(()) => {}
+        }
+        let places = u32::try_from(limits::HELP_RENDERS_MAX)?;
+        let _finished = Arc::clone(&help.renders).acquire_many_owned(places).await?;
+        assert!(help.cache.get(key(1)?).is_some());
         Ok(())
     }
 

@@ -284,6 +284,8 @@ struct Page {
     /// Ce qui fermera chaque élément ouvert ; vide pour un élément qui n'écrit rien (lien refusé).
     open: Vec<Cow<'static, str>>,
     heading: Option<Heading>,
+    /// Niveaux écrits des titres au-dessus du titre en cours.
+    above: Vec<HeadingLevel>,
     anchors: HashSet<String>,
     /// Dernier numéro donné à une ancre : mille titres pareils ne se comparent pas deux à deux.
     numbers: HashMap<String, usize>,
@@ -355,7 +357,7 @@ impl Page {
     fn start(&mut self, tag: Tag<'_>) -> Cow<'static, str> {
         let (begin, end) = match tag {
             Tag::Heading { level, .. } => {
-                self.heading = Some(Heading { level: shifted(level), from: self.out.len(), text: String::new() });
+                self.heading = Some(Heading { level: self.level(level), from: self.out.len(), text: String::new() });
                 return Cow::default();
             }
             Tag::Link { link_type, dest_url, .. } => {
@@ -431,6 +433,14 @@ impl Page {
         }
     }
 
+    /// Le h1 est le titre de la page : le plus haut titre écrit donne h2, quel que soit son niveau, et un niveau sauté
+    /// dans le texte ne l'est pas ici (un lecteur d'écran annonce les niveaux).
+    fn level(&mut self, written: HeadingLevel) -> u8 {
+        while self.above.pop_if(|above| *above >= written).is_some() {}
+        self.above.push(written);
+        u8::try_from(self.above.len()).map_or(6, |depth| depth.saturating_add(1).min(6))
+    }
+
     /// Un titre ne contient ni bloc ni autre titre : sa balise s'écrit quand son texte, donc son ancre, est connu.
     fn end_heading(&mut self) {
         let Some(Heading { level, from, text }) = self.heading.take() else { return };
@@ -454,17 +464,6 @@ impl Page {
             }
         }
         base
-    }
-}
-
-/// Le h1 est le titre de la page ; h6 n'a pas de suivant.
-fn shifted(level: HeadingLevel) -> u8 {
-    match level {
-        HeadingLevel::H1 => 2,
-        HeadingLevel::H2 => 3,
-        HeadingLevel::H3 => 4,
-        HeadingLevel::H4 => 5,
-        HeadingLevel::H5 | HeadingLevel::H6 => 6,
     }
 }
 

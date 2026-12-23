@@ -1,5 +1,5 @@
 {%- if languages.len() > 1 %}
-<nav aria-label="{{ tr.msg("help-languages") }}">
+<nav aria-label="{{ tr.msg("help-languages") }}" lang="{{ tr.lang() }}">
 <ul class="langues" role="list">
 {%- for l in languages %}
 <li><a href="{{ l.path }}" lang="{{ l.code }}" hreflang="{{ l.code }}" dir="{{ l.dir }}"{% if *l.path == *path %} aria-current="page"{% endif %}>{{ l.name }}</a></li>

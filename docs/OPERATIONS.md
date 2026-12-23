@@ -148,7 +148,8 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   ancienne, retirer la ligne `auto_ack` (clé inconnue : elle refuserait de démarrer).
 - **Montrer le centre d'aide public** (`help_center`, P4-T2a) : `"off"` sans réglage, et ses adresses répondent 404. `"preview"` dans
   `config.local.toml`, puis recréer `app` : les articles en ligne se lisent à `/{langue}/{collection}/{adresse}`, sans moteur de recherche, mais
-  toute personne qui a l'adresse les voit. `"public"` : décision du propriétaire seul. **Éteindre** : `"off"`, recréer `app` ; un navigateur
+  toute personne qui connaît le nom du site les voit (`/fr` les liste toutes). `"public"` : décision du propriétaire seul. Au démarrage, le journal
+  dit le mode (`help_center`), en avertissement pour `public`. **Éteindre** : `"off"`, recréer `app` ; un navigateur
   peut garder une page 5 min. Avant de revenir à une image plus ancienne, retirer la ligne (clé inconnue : elle refuserait de démarrer).
 - **Régler les délais et les objectifs SLA** (P2-T4c1), dans `config.local.toml`, puis recréer `app` :
   `auto_resolve_hours` (de 24 à 8 760 ; absent : 168) et `auto_close_hours` (de 168 à 8 760 ; absent : 720, et seulement si `auto_close = true`) ;

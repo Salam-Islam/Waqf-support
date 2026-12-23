@@ -1,4 +1,4 @@
-//! Accueil et collections du centre d'aide public (P4-T2a2, SPEC F-HC-1) : `/{lang}` et `/{lang}/{collection}`, avec les
+//! Accueil et collections du centre d'aide public (P4-T2a3, SPEC F-HC-1) : `/{lang}` et `/{lang}/{collection}`, avec les
 //! articles en ligne dans cette langue. Sans aucun article en ligne, la page n'existe pas : même 404 que l'inconnu.
 
 use askama::Template;
@@ -62,10 +62,10 @@ pub(crate) async fn collection(
 async fn list(state: &AppState, lang: &str, collection: Option<&str>) -> Result<String, StatusCode> {
     let locale = language(lang)?;
     let collection = collection.map(segment).transpose()?;
-    let mut conn = state.pool.acquire().await.map_err(|error| failed(&error))?;
-    let read = shelf::list(&mut conn, locale, collection.as_ref(), state.clock.now()).await;
-    drop(conn);
-    let found = read.map_err(|error| failed(&error))?;
+    let mut reading = state.help.read(&state.pool).await?;
+    let found = shelf::list(&mut reading.conn, locale, collection.as_ref(), state.clock.now()).await;
+    drop(reading);
+    let found = found.map_err(|error| failed(&error))?;
     if found.shelves.is_empty() {
         return Err(StatusCode::NOT_FOUND);
     }

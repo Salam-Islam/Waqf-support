@@ -4,9 +4,10 @@ use std::error::Error;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::{Body, to_bytes};
+use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use domain::{AgentId, Timestamp, limits};
+use futures_util::StreamExt;
 use sqlx::PgPool;
 use testkit::FakeClock;
 use tower::ServiceExt;
@@ -61,7 +62,16 @@ async fn get(app: &Router, uri: &str, extra: &[(&str, &str)]) -> R<Reply> {
         req = req.header(*name, *value);
     }
     let (parts, body) = app.clone().oneshot(req.body(Body::empty())?).await?.into_parts();
-    Ok(Reply { status: parts.status, headers: parts.headers, body: to_bytes(body, 1 << 22).await?.to_vec() })
+    Ok(Reply { status: parts.status, headers: parts.headers, body: read(body).await? })
+}
+
+/// Le corps, morceau par morceau : comme sur une connexion, un morceau lu est rendu avant de demander le suivant.
+async fn read(body: Body) -> R<Vec<u8>> {
+    let (mut stream, mut all) = (body.into_data_stream(), Vec::new());
+    while let Some(bytes) = stream.next().await {
+        all.extend_from_slice(&bytes?);
+    }
+    Ok(all)
 }
 
 /// Un article et sa version `number`, mise en ligne. `source` : version de l'original pour une traduction.
@@ -172,7 +182,7 @@ async fn ac_p4_t2_article_page_is_complete_and_escaped() -> R {
         "<bdi>tv, android</bdi>",
         "À partir de la version 6.2",
         "Avant la version 7",
-        r#"<h3 id="s-régler">Régler</h3>"#,
+        r#"<h2 id="s-régler">Régler</h2>"#,
     ] {
         assert!(html.contains(expected), "{expected} : {html}");
     }
@@ -280,8 +290,37 @@ async fn ac_p4_t2_language_without_interface() -> R {
         "Updated 23 December 2026",
         r#"dir="rtl" aria-current="page">fa</a>"#,
         r#"<li lang="fr"><a href="/fa/ecran"><bdi>L’écran</bdi></a></li>"#,
+        r##"<a class="saut" href="#main" lang="en" dir="ltr">Skip"##,
+        r#"<p class="marque" lang="en" dir="ltr">"#,
+        r#"<nav aria-label="You are here" lang="en">"#,
+        r#"<nav aria-label="Languages of this page" lang="en">"#,
+        r#"<li lang="en" dir="ltr"><a href="/fa">Help centre</a></li>"#,
     ] {
         assert!(html.contains(expected), "{expected} : {html}");
+    }
+    let app = app(&pool, HelpCenter::Public)?;
+    let home = get(&app, "/fa", &[]).await?;
+    for expected in [r#"<html lang="fa" dir="rtl">"#, r#"<title lang="en" dir="ltr">"#, r#"<h1 lang="en" dir="ltr">"#] {
+        assert!(home.html()?.contains(expected), "{expected} : {}", home.html()?);
+    }
+    let shelf = get(&app, "/fa/ecran", &[]).await?;
+    for expected in [r#"<nav aria-label="You are here" lang="en">"#, r#"<li lang="en" dir="ltr"><a href="/fa">"#] {
+        assert!(shelf.html()?.contains(expected), "{expected} : {}", shelf.html()?);
+    }
+    Ok(())
+}
+
+/// Une seule borne de version : l'autre ne s'affiche pas.
+#[tokio::test]
+async fn ac_p4_t2_one_sided_version_ranges() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let (since, before) = ("À partir de la version 6.2", "Avant la version 7");
+    for (range, shown, hidden) in [(">=6.2", since, "Avant la version"), ("<7", before, "À partir de la version")] {
+        sqlx::query("UPDATE article_versions SET app_version_range = $1").bind(range).execute(&pool).await?;
+        let page = get(&app, PAGE, &[]).await?;
+        assert!(page.html()?.contains(shown) && !page.html()?.contains(hidden), "{range} : {}", page.html()?);
     }
     Ok(())
 }
@@ -382,9 +421,9 @@ async fn ac_p4_t2_lists_only_live_articles() -> R {
     let html = home.html()?;
     for expected in [
         r#"<html lang="fr" dir="ltr">"#,
-        "<title>Toutes les réponses | Centre d&#39;aide</title>",
+        r#"<title lang="fr" dir="ltr">Toutes les réponses | Centre d&#39;aide</title>"#,
         r#"<link rel="canonical" href="https://support.example.org/fr">"#,
-        r#"<h1 lang="fr">Centre d&#39;aide</h1>"#,
+        r#"<h1 lang="fr" dir="ltr">Centre d&#39;aide</h1>"#,
         r#"<h2 lang="fr"><a href="/fr/ecran"><bdi>L’écran</bdi></a></h2>"#,
         r#"<li><a href="/fr/ecran/veille">L&#39;écran &#60;s&#39;éteint&#62;</a></li>"#,
     ] {
@@ -402,7 +441,7 @@ async fn ac_p4_t2_lists_only_live_articles() -> R {
         r#"<html lang="ar" dir="rtl">"#,
         "<title>الشاشة | مركز المساعدة</title>",
         r#"<h1 lang="ar"><bdi>الشاشة</bdi></h1>"#,
-        r#"<li lang="ar"><a href="/ar">مركز المساعدة</a></li>"#,
+        r#"<li lang="ar" dir="rtl"><a href="/ar">مركز المساعدة</a></li>"#,
         r#"<link rel="canonical" href="https://support.example.org/ar/ecran">"#,
         r#"<link rel="alternate" hreflang="fr" href="https://support.example.org/fr/ecran">"#,
         r#"<a href="/fr/ecran" lang="fr" hreflang="fr" dir="ltr">Français</a>"#,
@@ -453,6 +492,103 @@ async fn ac_p4_t2_pages_limited_per_ip() -> R {
     assert_eq!(app.clone().oneshot(other).await?.status(), StatusCode::OK);
     let unknown = Request::get(PAGE).body(Body::empty())?;
     assert_eq!(app.clone().oneshot(unknown).await?.status(), StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+/// Une limite de plus par réseau : changer d'adresse dans le même réseau ne la contourne pas.
+#[tokio::test]
+async fn ac_p4_t2_limited_per_network() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let ask = async |uri: &str, ip: String| -> R<StatusCode> {
+        let req = Request::get(uri).header("x-waqf-client-ip", ip).body(Body::empty())?;
+        Ok(app.clone().oneshot(req).await?.status())
+    };
+    for host in 0..limits::HELP_PAGES_MAX_PER_PREFIX / limits::HELP_PAGES_MAX_PER_IP {
+        for _ in 0..limits::HELP_PAGES_MAX_PER_IP {
+            assert_eq!(ask("/fr/a/A", format!("198.51.100.{host}")).await?, StatusCode::NOT_FOUND);
+        }
+    }
+    assert_eq!(ask(PAGE, "198.51.100.200".to_owned()).await?, StatusCode::TOO_MANY_REQUESTS, "même réseau");
+    assert_eq!(ask(PAGE, "203.0.113.1".to_owned()).await?, StatusCode::OK, "autre réseau");
+    let image = format!("/media/{IMAGE}");
+    assert_eq!(ask(&image, "198.51.100.200".to_owned()).await?, StatusCode::NOT_FOUND, "les images comptent à part");
+    Ok(())
+}
+
+const ADDRESSES: [&str; 4] = ["/fr", "/fr/ecran", PAGE, "/media/0190a8f0-0000-7000-8000-0000000000e1"];
+
+/// Une base arrêtée est une panne, jamais une page vide ni introuvable, et rien n'en est gardé.
+#[tokio::test]
+async fn ac_p4_t2_database_down_is_an_error() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    pool.close().await;
+    for uri in ADDRESSES {
+        let reply = get(&app, uri, &[]).await?;
+        assert!(reply.status.is_server_error(), "{uri} : {}", reply.status);
+        assert_eq!(reply.header("cache-control"), Some("no-store"), "{uri}");
+    }
+    Ok(())
+}
+
+/// Aucune connexion libre à temps : 503, et quand revenir. L'aperçu d'un brouillon aussi, centre d'aide éteint.
+#[tokio::test]
+async fn ac_p4_t2_busy_database_says_when_to_come_back() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let cookie = session(&pool).await?;
+    let one = sqlx::postgres::PgPoolOptions::new().max_connections(1);
+    let one = one.acquire_timeout(std::time::Duration::from_millis(50));
+    let one = one.connect_with(pool.connect_options().as_ref().clone()).await?;
+    let _taken = one.acquire().await?;
+    let (on, off) = (app(&one, HelpCenter::Public)?, app(&one, HelpCenter::Off)?);
+    for (app, uri) in ADDRESSES.map(|uri| (&on, uri)).into_iter().chain([(&off, ADDRESSES[3])]) {
+        let reply = get(app, uri, &[("cookie", &cookie)]).await?;
+        assert_eq!(
+            (reply.status, reply.header("retry-after"), reply.header("cache-control")),
+            (StatusCode::SERVICE_UNAVAILABLE, Some("60"), Some("no-store")),
+            "{uri}"
+        );
+    }
+    Ok(())
+}
+
+/// Le public n'occupe que `HELP_READS_MAX` connexions, même si la base tarde : le reste va à l'équipe.
+#[tokio::test]
+async fn ac_p4_t2_public_reads_bounded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let connections = u32::try_from(limits::HELP_READS_MAX + 3)?;
+    let wide = sqlx::postgres::PgPoolOptions::new().max_connections(connections);
+    let wide = wide.connect_with(pool.connect_options().as_ref().clone()).await?;
+    let app = app(&wide, HelpCenter::Public)?;
+    let mut lock = pool.begin().await?;
+    sqlx::query("LOCK TABLE articles IN ACCESS EXCLUSIVE MODE").execute(&mut *lock).await?;
+    let mut waiting = Vec::new();
+    for _ in 0..limits::HELP_READS_MAX {
+        let app = app.clone();
+        waiting
+            .push(tokio::spawn(async move { get(&app, PAGE, &[]).await.map(|r| r.status).map_err(|e| e.to_string()) }));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let patience = limits::HELP_PLACE_WAIT + std::time::Duration::from_secs(5);
+    for uri in ADDRESSES {
+        let refused = tokio::time::timeout(patience, get(&app, uri, &[])).await??;
+        assert_eq!(
+            (refused.status, refused.header("retry-after")),
+            (StatusCode::SERVICE_UNAVAILABLE, Some("60")),
+            "{uri}"
+        );
+    }
+    assert!(wide.size() - u32::try_from(wide.num_idle())? <= u32::try_from(limits::HELP_READS_MAX)?);
+    lock.rollback().await?;
+    for one in waiting {
+        assert_eq!(one.await??, StatusCode::OK, "les lectures admises finissent");
+    }
+    assert_eq!(get(&app, PAGE, &[]).await?.status, StatusCode::OK, "les places sont rendues");
     Ok(())
 }
 
@@ -518,6 +654,63 @@ async fn ac_p4_t2_image_public_only_with_its_page() -> R {
     }
     sql(&pool, "UPDATE articles SET live_version = NULL, status = 'draft'").await?;
     assert_eq!(get(&public, &uri, &[("if-none-match", tag)]).await?.status, StatusCode::NOT_FOUND, "dépubliée");
+    Ok(())
+}
+
+/// Un navigateur qui a déjà l'image ne la fait pas relire : 304 même si la copie rangée n'est plus servable.
+#[tokio::test]
+async fn ac_p4_t2_known_image_not_read_again() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    seed_image(&pool, b"<svg>").await?;
+    let uri = format!("/media/{IMAGE}");
+    let tag = format!("\"{IMAGE}\"");
+    let app = app(&pool, HelpCenter::Preview)?;
+    assert_eq!(get(&app, &uri, &[("if-none-match", &tag)]).await?.status, StatusCode::NOT_FOUND, "pas en ligne");
+    sql(&pool, "INSERT INTO article_version_images SELECT v.article_id, v.number, i.id FROM article_versions v, article_images i").await?;
+    let known = get(&app, &uri, &[("if-none-match", &tag)]).await?;
+    assert_eq!((known.status, known.body.len()), (StatusCode::NOT_MODIFIED, 0));
+    assert_eq!((known.header("etag"), known.header("x-robots-tag")), (Some(tag.as_str()), Some("noindex, nofollow")));
+    Ok(())
+}
+
+/// Une image tient sa place jusqu'à la fin de son envoi, celle d'un brouillon aussi ; au-delà, 503.
+#[tokio::test]
+async fn ac_p4_t2_images_sent_bounded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    seed_image(&pool, PNG).await?;
+    let cookie = session(&pool).await?;
+    sql(&pool, "INSERT INTO agent_grants (agent_id, grant_name, granted_at) SELECT id, 'kb_edit', now() FROM agents")
+        .await?;
+    let uri = format!("/media/{IMAGE}");
+    for (help, linked) in [(HelpCenter::Off, false), (HelpCenter::Public, true)] {
+        if linked {
+            sql(&pool, "INSERT INTO article_version_images SELECT v.article_id, v.number, i.id FROM article_versions v, article_images i").await?;
+        }
+        let app = app(&pool, help)?;
+        let mut sending = Vec::new();
+        for _ in 0..limits::HELP_IMAGES_SENT_MAX {
+            let req = Request::get(&uri).header("x-waqf-client-ip", "192.0.2.1").header("cookie", &cookie);
+            let res = app.clone().oneshot(req.body(Body::empty())?).await?;
+            assert_eq!(res.status(), StatusCode::OK);
+            sending.push(res);
+        }
+        let refused = get(&app, &uri, &[("cookie", &cookie)]).await?;
+        assert_eq!(
+            (refused.status, refused.header("retry-after"), refused.header("cache-control")),
+            (StatusCode::SERVICE_UNAVAILABLE, Some("60"), Some("no-store")),
+            "{help:?}"
+        );
+        if linked {
+            let tag = format!("\"{IMAGE}\"");
+            assert_eq!(get(&app, &uri, &[("if-none-match", &tag)]).await?.status, StatusCode::NOT_MODIFIED);
+            assert_eq!(get(&app, PAGE, &[]).await?.status, StatusCode::OK, "les pages n'attendent pas les images");
+        }
+        let last = sending.pop().ok_or("réponse")?;
+        assert_eq!(read(last.into_body()).await?, PNG);
+        assert_eq!(get(&app, &uri, &[("cookie", &cookie)]).await?.status, StatusCode::OK, "place rendue");
+    }
     Ok(())
 }
 

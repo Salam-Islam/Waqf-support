@@ -12,7 +12,7 @@ const author = "0190a8f0-0000-7000-8000-00000000000b";
 const image = "0190a8f0-0000-7000-8000-0000000000e1";
 const [french, arabic] = ["0190a8f0-0000-7000-8000-0000000000f1", "0190a8f0-0000-7000-8000-0000000000a1"];
 
-// Un article commence ses titres à « # », rendu h2 : « ## » en premier sauterait un niveau (axe : heading-order).
+// Le premier titre écrit donne h2, qu'il commence par « # » (français) ou « ## » (arabe) : axe, heading-order.
 const bodies = {
   fr: `Quand personne ne touche la télévision, elle peut s'éteindre **au bout de quatre heures**. Voici comment l'éviter.
 
@@ -31,7 +31,7 @@ const bodies = {
 - Écrivez-nous avec le [modèle exact](https://example.org/modele).`,
   ar: `عندما لا يلمس أحد التلفاز، قد ينطفئ **بعد أربع ساعات**. إليك كيف تتجنب ذلك.
 
-# ضبط وضع السكون
+## ضبط وضع السكون
 
 1. افتح *إعدادات* التلفاز.
 2. اختر «توفير الطاقة» ثم \`Never\`.
@@ -40,7 +40,7 @@ const bodies = {
 
 > في بعض الطرازات يعود هذا الإعداد بعد انقطاع التيار.
 
-## إذا استمر انطفاء الشاشة
+### إذا استمر انطفاء الشاشة
 
 - تحقق من المؤقت.
 - راسلنا مع ذكر [الطراز](https://example.org/modele).`,
