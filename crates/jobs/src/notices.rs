@@ -91,10 +91,10 @@ where
     };
     let failure = match result {
         // Le vrai expéditeur ne se connecte que dans `send` : une boîte injoignable sort de là, pas de `open`.
-        Err(failure @ (SendFailure::Network | SendFailure::Tls)) => {
+        Err(failure @ (SendFailure::Network | SendFailure::Tls | SendFailure::Auth { .. })) => {
             // Rien n'est parti vers personne : l'annonce est rendue sans compter de tentative, et le passage s'arrête
             // (les suivantes trouveraient la même boîte injoignable). Elle attend au plus `NOTICE_MAX_AGE`.
-            tracing::warn!(code = %failure.error_code(), "boîte d'envoi des annonces injoignable");
+            tracing::warn!(code = %failure.error_code(), "boîte d'envoi des annonces inutilisable");
             let delay = std::time::Duration::from_secs(limits::OUTBOX_BACKOFF_SECS.first().copied().unwrap_or(60));
             notices::release(pool, &cap, &claimed, &failure.error_code(), delay, now).await?;
             return Ok(Outcome::Idle);

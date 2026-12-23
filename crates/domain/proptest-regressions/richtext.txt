@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 03185f0d58fa0de78256c9305c7132c123171e13b88186c38a8893628c985712 # shrinks to text = "[www.](http://a)"
+cc 1aeba23596753404fd9ba8fadff9a1e914bde3b69dc9ea539416290960423483 # shrinks to text = "http://а\n"
