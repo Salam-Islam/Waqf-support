@@ -4,6 +4,8 @@
 //! Aucun filtre sur le fond : un article est écrit et relu par des personnes ; l'interdit « ni horaire ni avis
 //! religieux » porte sur le bot et l'IA (SPEC F-AI-SAFETY, AI §3).
 
+use std::fmt;
+
 use crate::limits;
 use crate::response::check_chars;
 
@@ -145,11 +147,15 @@ pub fn may_cite(given: ArticleVersion, current: Option<ArticleVersion>, latest: 
 }
 
 /// Règles de caractères de la bibliothèque de réponses, sauf les liants (persan, émojis composés), les marques de
-/// direction simples (arabe mêlé de latin) et les sélecteurs de variante des émojis : admis dans un article.
-fn chars_ok(text: &str) -> bool {
-    let kept: String =
-        text.chars().filter(|c| !matches!(c, '\u{200C}'..='\u{200F}' | '\u{FE0E}' | '\u{FE0F}')).collect();
-    check_chars(&kept).is_ok()
+/// direction simples (arabe mêlé de latin), les sélecteurs de variante des émojis et la fin de verset (۝) : admis dans un
+/// article, mais ils ne font pas un texte à eux seuls (`EmptyBody`).
+fn check_text(text: &str) -> Result<(), ArticleError> {
+    let extra = |c: &char| matches!(c, '\u{200C}'..='\u{200F}' | '\u{FE0E}' | '\u{FE0F}' | '\u{6DD}');
+    let kept: String = text.chars().filter(|c| !extra(c)).collect();
+    if kept.trim().is_empty() {
+        return Err(ArticleError::EmptyBody);
+    }
+    check_chars(&kept).map_err(|_| ArticleError::ForbiddenChar)
 }
 
 /// Titre : espaces de bord retirés, 1 à `ARTICLE_TITLE_MAX_CHARS` caractères sur une ligne.
@@ -159,10 +165,9 @@ pub struct ArticleTitle(String);
 impl ArticleTitle {
     pub fn parse(input: &str) -> Result<Self, ArticleError> {
         let title = input.trim();
-        let ok = !title.is_empty()
-            && title.chars().count() <= limits::ARTICLE_TITLE_MAX_CHARS
+        let ok = title.chars().count() <= limits::ARTICLE_TITLE_MAX_CHARS
             && !title.contains(['\n', '\t'])
-            && chars_ok(title);
+            && check_text(title).is_ok();
         if ok { Ok(Self(title.to_owned())) } else { Err(ArticleError::Title) }
     }
     #[must_use]
@@ -172,19 +177,24 @@ impl ArticleTitle {
 }
 
 /// Texte Markdown tel qu'écrit (`\r\n` devient `\n`). Il n'est pas sûr à afficher : le rendu le nettoiera (P4-T1d).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ArticleBody(String);
+
+/// La taille seulement : un brouillon ne part pas au journal.
+impl fmt::Debug for ArticleBody {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ArticleBody({} octets)", self.0.len())
+    }
+}
 
 impl ArticleBody {
     pub fn parse(input: &str) -> Result<Self, ArticleError> {
         let body = input.replace("\r\n", "\n");
-        if body.trim().is_empty() {
-            return Err(ArticleError::EmptyBody);
-        }
         if body.len() > limits::ARTICLE_BODY_MAX_BYTES {
             return Err(ArticleError::TooLong);
         }
-        if chars_ok(&body) { Ok(Self(body)) } else { Err(ArticleError::ForbiddenChar) }
+        check_text(&body)?;
+        Ok(Self(body))
     }
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -192,10 +202,16 @@ impl ArticleBody {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ArticleText {
     pub title: ArticleTitle,
     pub body: ArticleBody,
+}
+
+impl fmt::Debug for ArticleText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ArticleText").finish_non_exhaustive()
+    }
 }
 
 /// Morceau d'adresse d'un article ou d'une collection (`/{lang}/{collection}/{slug}`, F-HC-1) : minuscules ASCII,
