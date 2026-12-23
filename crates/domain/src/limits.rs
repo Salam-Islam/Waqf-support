@@ -94,6 +94,12 @@ pub const ACCESS_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 pub const ERASURE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 pub const ERASURE_BATCH_MAX: u16 = 100;
 pub const ERASURE_LIST_MAX_BYTES: usize = 4 * MIB;
+/// Export des données d'un contact (P2-T8b3) : au-delà d'une borne, l'export est refusé en entier, jamais tronqué. Messages
+/// (et demandes), texte des messages gardé en mémoire, fichiers copiés, et taille totale du dossier.
+pub const CONTACT_EXPORT_MESSAGES_MAX: usize = 20_000;
+pub const CONTACT_EXPORT_TEXT_MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub const CONTACT_EXPORT_FILES_MAX: usize = 10_000;
+pub const CONTACT_EXPORT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Passages de suite où un contact à effacer de nouveau est refusé (réponse en file, email en cours) avant une alerte
 /// (P2-T8b, relecture de la PR 299) : une heure au rythme de `ERASURE_POLL_INTERVAL`, puis toutes les heures.
 pub const ERASURE_BUSY_ALERT_PASSES: u32 = 60;
@@ -778,3 +784,7 @@ pub const ARTICLE_SLUG_MAX_BYTES: usize = 80;
 /// Langues d'un article, au plus : autant que pour une réponse de la bibliothèque.
 pub const ARTICLE_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
 pub const KB_COLLECTIONS_MAX: usize = 50;
+/// Articles, une page par langue, archivés compris : environ 60 sujets repris d'Intercom, avec une large marge.
+pub const ARTICLES_MAX: usize = 2_000;
+/// Versions publiées d'un article : une par semaine pendant près de 20 ans.
+pub const ARTICLE_VERSIONS_MAX: i32 = 1_000;

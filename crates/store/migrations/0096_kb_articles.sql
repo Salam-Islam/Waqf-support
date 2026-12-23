@@ -38,7 +38,7 @@ CREATE TABLE public.articles (
 CREATE TABLE public.article_versions (
   article_id      uuid NOT NULL REFERENCES public.articles(id),
   number          integer NOT NULL CHECK (number >= 1),
-  title           text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 150),
+  title           text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 150 AND title !~ '[[:cntrl:]]'),
   body_md         text NOT NULL CHECK (octet_length(body_md) BETWEEN 1 AND 65536),
   source_version  integer,
   author_id       uuid NOT NULL REFERENCES public.agents(id),

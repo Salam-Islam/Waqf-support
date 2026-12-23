@@ -13,7 +13,7 @@ use domain::rights::{Extra, Extras};
 use domain::{AgentId, ArticleId, CollectionId, Locale, Role, Timestamp, Version, limits};
 use sqlx::PgPool;
 use sqlx::pool::PoolConnection;
-use store::articles::{self, Article, ArticlesError, Link, NewArticle, Place};
+use store::articles::{self, Article, ArticlesError, Freshness, Link, NewArticle, Place};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -55,6 +55,14 @@ async fn desk(pool: &PgPool) -> R<Desk> {
     .bind(vec![WRITER, PUBLISHER])
     .execute(pool)
     .await?;
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_at)
+         SELECT a::uuid, g::agent_grant, now() FROM (VALUES ($1, 'kb_edit'), ($2, 'kb_edit'), ($2, 'kb_publish')) AS v (a, g)",
+    )
+    .bind(WRITER)
+    .bind(PUBLISHER)
+    .execute(pool)
+    .await?;
     let who = |id: &str, extras: &[Extra]| -> R<_> {
         Ok(testkit::active_principal_with(AgentId::parse(id)?, Role::Agent, Extras::from_list(extras))?)
     };
@@ -63,7 +71,7 @@ async fn desk(pool: &PgPool) -> R<Desk> {
     let mut conn = pool.acquire().await?;
     let titles = [(Locale::parse("fr")?, ArticleTitle::parse("Débuter")?)];
     let collection =
-        articles::create_collection(&mut conn, &publisher, &ArticleSlug::parse("debuter")?, &titles).await?;
+        articles::create_collection(&mut conn, &publisher, &ArticleSlug::parse("debuter")?, &titles, now()?).await?;
     Ok(Desk { conn, writer, publisher, collection })
 }
 
@@ -253,7 +261,10 @@ async fn ac_p4_t1b_translations_flagged_when_original_changes() -> R {
     desk.publish(fr).await?;
     let ar = desk.create(to_v1, "ar", "heure").await??;
     let en = desk.create(to_v1, "en", "time").await??;
-    let link = |source: i64, late: bool| -> R<Link> { Ok(Link::Translation { of: fr, source: v(source)?, late }) };
+    let link = |source: i64, late: bool| -> R<Link> {
+        let freshness = if late { Freshness::Late } else { Freshness::UpToDate };
+        Ok(Link::Translation { of: fr, source: v(source)?, freshness })
+    };
     assert_eq!(desk.get(ar).await?.link, link(1, false)?);
     assert_eq!(desk.get(ar).await?.collection, desk.collection);
 
@@ -284,7 +295,14 @@ async fn ac_p4_t1b_translations_flagged_when_original_changes() -> R {
     assert_eq!(desk.create(of_ar, "de", "zeit").await?, Err(ArticlesError::Source));
     let unknown = Place::Translation { of: ArticleId::parse(UNKNOWN)?, source: v(1)? };
     assert_eq!(desk.create(unknown, "de", "zeit").await?, Err(ArticlesError::UnknownArticle));
-    desk.publish_step(fr, PublishStep::Archive).await??;
+    // Retirer l'original laisse la traduction en ligne, et la signale.
+    let online = desk.get(ar).await?.state;
+    for step in [PublishStep::Unpublish, PublishStep::Archive] {
+        desk.publish_step(fr, step).await??;
+        let article = desk.get(ar).await?;
+        let freshness = Freshness::OriginalWithdrawn;
+        assert_eq!((article.state, article.link), (online, Link::Translation { of: fr, source: v(2)?, freshness }));
+    }
     let late = Place::Translation { of: fr, source: v(3)? };
     assert_eq!(desk.create(late, "de", "zeit").await?, Err(ArticlesError::Refused(ArticleError::State)));
     Ok(())
@@ -305,12 +323,15 @@ async fn ac_p4_t1b_addresses_and_languages_unique() -> R {
     assert_eq!(desk.create(nowhere, "fr", "c").await?, Err(ArticlesError::UnknownCollection));
     assert_eq!(articles::get(&mut desk.conn, ArticleId::parse(UNKNOWN)?).await, Err(ArticlesError::UnknownArticle));
 
+    assert_eq!(articles::group(&mut desk.conn, ArticleId::parse(UNKNOWN)?).await, Err(ArticlesError::UnknownArticle));
+
     let title = ArticleTitle::parse("B")?;
     let slug = ArticleSlug::parse("debuter")?;
     let titles = [(Locale::parse("fr")?, title.clone())];
-    let twice = articles::create_collection(&mut desk.conn, &desk.publisher, &slug, &titles).await;
+    let twice = articles::create_collection(&mut desk.conn, &desk.publisher, &slug, &titles, now()?).await;
     assert_eq!(twice, Err(ArticlesError::SlugTaken));
-    let empty = articles::create_collection(&mut desk.conn, &desk.publisher, &ArticleSlug::parse("b")?, &[]).await;
+    let empty =
+        articles::create_collection(&mut desk.conn, &desk.publisher, &ArticleSlug::parse("b")?, &[], now()?).await;
     assert_eq!(empty, Err(ArticlesError::Refused(ArticleError::Title)));
     let titles: String = sqlx::query_scalar("SELECT titles->>'fr' FROM kb_collections").fetch_one(&pool).await?;
     assert_eq!(titles, "Débuter");
@@ -335,11 +356,12 @@ async fn ac_p4_t1b_languages_and_collections_bounded() -> R {
     let titles = [(Locale::parse("fr")?, ArticleTitle::parse("B")?)];
     for n in 1..=limits::KB_COLLECTIONS_MAX {
         let slug = ArticleSlug::parse(&format!("c-{n}"))?;
-        let made = articles::create_collection(&mut desk.conn, &desk.publisher, &slug, &titles).await;
+        let made = articles::create_collection(&mut desk.conn, &desk.publisher, &slug, &titles, now()?).await;
         assert_eq!(made.err(), (n == limits::KB_COLLECTIONS_MAX).then_some(ArticlesError::TooMany), "{n}");
     }
     let many: Vec<_> = (0..=limits::ARTICLE_LANGUAGES_MAX).flat_map(|_| titles.clone()).collect();
-    let made = articles::create_collection(&mut desk.conn, &desk.publisher, &ArticleSlug::parse("z")?, &many).await;
+    let made =
+        articles::create_collection(&mut desk.conn, &desk.publisher, &ArticleSlug::parse("z")?, &many, now()?).await;
     assert_eq!(made, Err(ArticlesError::TooMany));
     Ok(())
 }
@@ -376,7 +398,7 @@ async fn ac_p4_t1b_published_versions_immutable_for_app() -> R {
     desk.publish(en).await?;
     desk.publish_step(en, PublishStep::Unpublish).await??;
     let titles = [(Locale::parse("fr")?, ArticleTitle::parse("B")?)];
-    articles::create_collection(&mut desk.conn, &desk.publisher, &ArticleSlug::parse("b")?, &titles).await?;
+    articles::create_collection(&mut desk.conn, &desk.publisher, &ArticleSlug::parse("b")?, &titles, now()?).await?;
     sqlx::query("RESET ROLE").execute(&mut *desk.conn).await?;
     Ok(())
 }
@@ -403,6 +425,7 @@ async fn ac_p4_t1b_impossible_states_refused_by_database() -> R {
             FOREIGN_KEY,
         ),
         ("UPDATE article_versions SET reviewed_by = author_id", CHECK_VIOLATION),
+        ("UPDATE article_versions SET title = E'a\\nb'", CHECK_VIOLATION),
     ] {
         assert_eq!(sqlstate(sqlx::query(sql).execute(&pool).await)?.as_deref(), Some(code), "{sql}");
     }
@@ -437,5 +460,150 @@ async fn ac_p4_t1b_self_published_has_no_reviewer() -> R {
     desk.publish(id).await?;
     let version = articles::version(&mut desk.conn, id, v(1)?).await?.ok_or("version absente")?;
     assert_eq!((version.author, version.reviewed_by), (me, None));
+    Ok(())
+}
+
+/// Un geste public relit le compte et le droit de son auteur : désactivé, droit retiré ou échu, il est refusé, même avec
+/// une capacité obtenue avant. Un administrateur publie d'office.
+#[tokio::test]
+async fn ac_p4_t1b_public_gesture_rechecks_right() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let id = desk.original("a").await?;
+    let revision = desk.edit_step(id, EditStep::Submit).await??;
+    let (when, logged) = (now()?, audit(&pool).await?.len());
+    for (lose, back) in [
+        ("UPDATE agents SET disabled_at = now()", "UPDATE agents SET disabled_at = NULL"),
+        ("UPDATE agents SET role = 'viewer'", "UPDATE agents SET role = 'agent'"),
+        (
+            "DELETE FROM agent_grants WHERE grant_name = 'kb_publish'",
+            "INSERT INTO agent_grants (agent_id, grant_name, granted_at)
+             SELECT id, 'kb_publish', now() FROM agents WHERE id::text LIKE '%b'",
+        ),
+    ] {
+        sqlx::query(lose).execute(&pool).await?;
+        let (conn, cap, at) = (&mut desk.conn, &desk.publisher, (id, revision));
+        assert_eq!(articles::publish(conn, cap, at, when).await, Err(ArticlesError::Denied), "{lose}");
+        let archived = articles::publish_step(conn, cap, at, PublishStep::Archive, when).await;
+        assert_eq!(archived, Err(ArticlesError::Denied), "{lose}");
+        let titles = [(Locale::parse("fr")?, ArticleTitle::parse("B")?)];
+        let made = articles::create_collection(conn, cap, &ArticleSlug::parse("b")?, &titles, when).await;
+        assert_eq!(made, Err(ArticlesError::Denied), "{lose}");
+        // Sur la même connexion : l'annulation de la transaction refusée (et son verrou) n'y part qu'à l'usage suivant.
+        sqlx::query(back).execute(&mut **conn).await?;
+    }
+    assert_eq!(audit(&pool).await?.len(), logged);
+    // Promue administratrice, sans droit en plus.
+    sqlx::query("DELETE FROM agent_grants").execute(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'admin'").execute(&pool).await?;
+    let done = articles::publish(&mut desk.conn, &desk.publisher, (id, revision), when).await;
+    assert_eq!(done, Ok(v(1)?));
+    Ok(())
+}
+
+/// Deux créations simultanées à une place de la borne : une seule passe.
+#[tokio::test]
+async fn ac_p4_t1b_collection_bound_exact_under_concurrency() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let desk = desk(&pool).await?;
+    sqlx::query(
+        "INSERT INTO kb_collections (slug, titles) SELECT 'x' || n, '{\"fr\": \"X\"}' FROM generate_series(1, $1) n",
+    )
+    .bind(i32::try_from(limits::KB_COLLECTIONS_MAX)? - 2)
+    .execute(&pool)
+    .await?;
+    let titles = [(Locale::parse("fr")?, ArticleTitle::parse("B")?)];
+    let (one, two, when) = (ArticleSlug::parse("one")?, ArticleSlug::parse("two")?, now()?);
+    let (mut first, mut second) = (pool.acquire().await?, pool.acquire().await?);
+    let (a, b) = tokio::join!(
+        articles::create_collection(&mut first, &desk.publisher, &one, &titles, when),
+        articles::create_collection(&mut second, &desk.publisher, &two, &titles, when),
+    );
+    assert!(
+        matches!((&a, &b), (Ok(_), Err(ArticlesError::TooMany)) | (Err(ArticlesError::TooMany), Ok(_))),
+        "{a:?} {b:?}"
+    );
+    Ok(())
+}
+
+/// Bornes des articles et des versions d'un article, à la valeur exacte.
+#[tokio::test]
+async fn ac_p4_t1b_articles_and_versions_bounded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let id = desk.original("a").await?;
+    desk.publish(id).await?;
+    sqlx::query(
+        "INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
+         SELECT article_id, n, title, body_md, author_id, created_at FROM article_versions, generate_series(2, $1) n",
+    )
+    .bind(limits::ARTICLE_VERSIONS_MAX - 1)
+    .execute(&pool)
+    .await?;
+    desk.write(id, "avant-dernier", None).await??;
+    assert_eq!(desk.publish(id).await?.get(), limits::ARTICLE_VERSIONS_MAX);
+    desk.write(id, "de trop", None).await??;
+    let revision = desk.edit_step(id, EditStep::Submit).await??;
+    let refused = articles::publish(&mut desk.conn, &desk.publisher, (id, revision), now()?).await;
+    assert_eq!(refused, Err(ArticlesError::TooMany));
+
+    sqlx::query(
+        "INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+         SELECT n.id, a.collection_id, n.id, 'fr', 'x' || n.i, 'T', 'x', a.author_id, now()
+         FROM articles a, (SELECT i, uuidv7() AS id FROM generate_series(1, $1) i) n",
+    )
+    .bind(i32::try_from(limits::ARTICLES_MAX)? - 2)
+    .execute(&pool)
+    .await?;
+    desk.original("dernier").await?;
+    assert_eq!(desk.create(Place::Original(desk.collection), "fr", "trop").await?, Err(ArticlesError::TooMany));
+    Ok(())
+}
+
+/// Une langue illisible ne bloque pas les autres : `get` ne lit que l'article demandé.
+#[tokio::test]
+async fn ac_p4_t1b_get_reads_one_article() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let fr = desk.original("a").await?;
+    desk.publish(fr).await?;
+    let en = desk.create(Place::Translation { of: fr, source: v(1)? }, "en", "a").await??;
+    sqlx::query("UPDATE articles SET title = ' T' WHERE locale = 'en'").execute(&pool).await?;
+    assert_eq!(desk.get(fr).await?.id, fr);
+    assert_eq!(articles::get(&mut desk.conn, en).await, Err(ArticlesError::Corrupt));
+    assert_eq!(articles::group(&mut desk.conn, fr).await, Err(ArticlesError::Corrupt));
+    Ok(())
+}
+
+/// Une erreur de la base autre qu'un verrou trop long garde son code : elle n'est pas dite « occupé ».
+#[tokio::test]
+async fn ac_p4_t1b_database_error_keeps_its_code() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let id = desk.original("a").await?;
+    sqlx::query("SET ROLE app_ro").execute(&mut *desk.conn).await?;
+    let read = articles::get(&mut desk.conn, id).await;
+    sqlx::query("RESET ROLE").execute(&mut *desk.conn).await?;
+    assert_eq!(read, Err(ArticlesError::Database { code: Some(INSUFFICIENT_PRIVILEGE.to_string()) }));
+    Ok(())
+}
+
+/// Une collection peut avoir un titre dans chacune des langues permises.
+#[tokio::test]
+async fn ac_p4_t1b_collection_titles_up_to_bound() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let mut titles = Vec::new();
+    for n in 0..limits::ARTICLE_LANGUAGES_MAX {
+        let (a, b) = (b'a' + u8::try_from(n / 26)?, b'a' + u8::try_from(n % 26)?);
+        titles.push((Locale::parse(&format!("{}{}", char::from(a), char::from(b)))?, ArticleTitle::parse("B")?));
+    }
+    let slug = ArticleSlug::parse("b")?;
+    articles::create_collection(&mut desk.conn, &desk.publisher, &slug, &titles, now()?).await?;
+    let kept: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM kb_collections, jsonb_object_keys(titles) WHERE slug = 'b'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(usize::try_from(kept)?, limits::ARTICLE_LANGUAGES_MAX);
     Ok(())
 }

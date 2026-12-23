@@ -1,7 +1,8 @@
 //! P4-T1a : article du centre d'aide (SPEC F-KB-2, F-KB-4), textes, états et numéros de version.
 
 use domain::article::{
-    ArticleBody, ArticleError, ArticleSlug, ArticleState, ArticleTitle, ArticleVersion, EditStep, PublishStep, may_cite,
+    ArticleBody, ArticleError, ArticleSlug, ArticleState, ArticleText, ArticleTitle, ArticleVersion, EditStep,
+    PublishStep, may_cite,
 };
 use domain::authz::{self, AccountState, Principal};
 use domain::rights::{Extra, Extras};
@@ -179,4 +180,51 @@ fn ac_p4_t1a_edit_and_publish_are_separate_rights() -> R {
         assert_eq!(can_publish.map(|c| c.agent()).ok(), publish.then_some(id));
     }
     Ok(())
+}
+
+/// Un titre ou un texte qui n'affiche rien est refusé, même fait de caractères admis ailleurs.
+#[test]
+fn ac_p4_t1a_invisible_only_text_refused() {
+    for blank in ["\u{200C}", "\u{200D}\u{200E} \u{200F}", "\u{FE0E}\u{FE0F}"] {
+        assert_eq!(ArticleTitle::parse(blank), Err(ArticleError::Title), "{blank:?}");
+        assert_eq!(ArticleBody::parse(blank), Err(ArticleError::EmptyBody), "{blank:?}");
+    }
+}
+
+/// Un verset entièrement vocalisé passe, avec ses signes de pause et de fin de verset, en écriture composée ou
+/// décomposée ; un empilement de signes au-delà de la limite reste refusé.
+#[test]
+fn ac_p4_t1a_vocalised_verse_accepted() -> R {
+    for verse in [
+        "صِرَٰطَ ٱلَّذِينَ أَنۡعَمۡتَ عَلَيۡهِمۡ غَيۡرِ ٱلۡمَغۡضُوبِ عَلَيۡهِمۡ وَلَا ٱلضَّآلِّينَ ۝",
+        "ٱللَّهُ لَآ إِلَٰهَ إِلَّا هُوَ ٱلۡحَيُّ ٱلۡقَيُّومُۚ لَا تَأۡخُذُهُۥ سِنَةٞ وَلَا نَوۡمٞۚ",
+        // Hamza écrite à part (forme décomposée), chadda, voyelle, petit alif.
+        "\u{627}\u{654}\u{64E}\u{646}\u{652} \u{644}\u{651}\u{64E}\u{670}\u{6DA}",
+    ] {
+        assert_eq!(ArticleBody::parse(verse)?.as_str(), verse);
+        assert_eq!(ArticleTitle::parse(verse)?.as_str(), verse);
+    }
+    let marks = |n: usize| format!("ل{}", "\u{64E}".repeat(n));
+    assert!(ArticleBody::parse(&marks(limits::RESPONSE_MARKS_MAX)).is_ok());
+    assert_eq!(ArticleBody::parse(&marks(limits::RESPONSE_MARKS_MAX + 1)), Err(ArticleError::ForbiddenChar));
+    Ok(())
+}
+
+/// Le texte d'un article ne part pas au journal par un `{:?}`.
+#[test]
+fn ac_p4_t1a_debug_hides_text() -> R {
+    let text = ArticleText { title: ArticleTitle::parse("Titre secret")?, body: ArticleBody::parse("corps secret")? };
+    assert_eq!(format!("{:?}", text.body), "ArticleBody(12 octets)");
+    assert_eq!(format!("{text:?}"), "ArticleText { .. }");
+    Ok(())
+}
+
+#[test]
+fn ac_p4_t1a_limits_exact() {
+    assert_eq!(
+        (limits::ARTICLE_TITLE_MAX_CHARS, limits::ARTICLE_BODY_MAX_BYTES, limits::ARTICLE_SLUG_MAX_BYTES),
+        (150, 65_536, 80)
+    );
+    assert_eq!((limits::ARTICLE_LANGUAGES_MAX, limits::KB_COLLECTIONS_MAX), (30, 50));
+    assert_eq!((limits::ARTICLES_MAX, limits::ARTICLE_VERSIONS_MAX), (2_000, 1_000));
 }

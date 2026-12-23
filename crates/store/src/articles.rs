@@ -3,6 +3,10 @@
 //! dépublier, archiver ou créer une collection `CanPublishHelpCenter` (D14). Chaque geste part de la révision lue : si
 //! elle n'est plus la dernière, il est refusé sans rien écraser ; il est décidé par `domain::article`, puis écrit et
 //! audité dans la même transaction.
+//!
+//! Un geste public (D14) relit sous verrou le compte et le droit de son auteur : un compte désactivé ou un droit retiré
+//! pendant que la page était ouverte ne publie plus. Un brouillon (D13) ne le fait pas, comme `store::responses` : la
+//! session est relue à chaque requête, et rien n'atteint le public sans un geste D14.
 
 use domain::article::{
     ArticleBody, ArticleError, ArticleSlug, ArticleState, ArticleText, ArticleTitle, ArticleVersion, EditStep,
@@ -10,9 +14,11 @@ use domain::article::{
 };
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
 use domain::authz::{CanEditHelpCenter, CanPublishHelpCenter};
-use domain::{AgentId, ArticleId, CollectionId, IdError, Locale, Timestamp, Version, limits};
+use domain::rights::{Access, Right, active_extras};
+use domain::{AgentId, ArticleId, CollectionId, IdError, Locale, Role, Timestamp, Version, limits};
 use sqlx::{Connection, PgConnection};
 
+use crate::agents;
 use crate::audit;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -28,8 +34,12 @@ pub enum ArticlesError {
     SlugTaken,
     #[error("article déjà écrit dans cette langue")]
     LanguageTaken,
-    #[error("trop de langues ou de collections")]
+    /// Une borne de `domain::limits` est atteinte : langues, collections, articles ou versions.
+    #[error("trop de langues, de collections, d'articles ou de versions")]
     TooMany,
+    /// Compte désactivé ou droit de publier retiré depuis l'ouverture de la page.
+    #[error("droit de publier perdu")]
+    Denied,
     /// Version de l'original absente pour une traduction, donnée pour un original, ou ni la dernière ni celle déjà citée.
     #[error("version de l'original invalide")]
     Source,
@@ -92,13 +102,22 @@ pub struct Article {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Link {
     Original,
-    /// Traduit la version `source` de l'original `of`. `late` : à mettre à jour, la dernière version publiée de
-    /// l'original n'a plus le même texte (déduit à la lecture, jamais écrit : ADR 0022).
+    /// Traduit la version `source` de l'original `of`.
     Translation {
         of: ArticleId,
         source: ArticleVersion,
-        late: bool,
+        freshness: Freshness,
     },
+}
+
+/// Où en est la copie de travail d'une traduction ; déduit à la lecture, jamais écrit (ADR 0022).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Freshness {
+    UpToDate,
+    /// À mettre à jour : la dernière version publiée de l'original n'a plus le texte traduit.
+    Late,
+    /// L'original n'est plus visible (dépublié ou archivé) ; la traduction, elle, reste en ligne : à une personne de voir.
+    OriginalWithdrawn,
 }
 
 /// Une version publiée, telle que figée.
@@ -154,12 +173,43 @@ async fn record(
     audit::append(tx, &entry).await.map(|_| ()).map_err(|_| ArticlesError::Audit)
 }
 
+/// Verrou des créations (collections, articles) : les bornes tiennent aussi quand deux personnes créent en même temps.
+const CREATE_LOCK: i64 = 0x7773_5f6b_6200; // « ws_kb »
+
+/// Prend le verrou des créations et compte les lignes déjà là ; `TooMany` à `max`.
+async fn room(tx: &mut PgConnection, count: &'static str, max: usize) -> Result<(), ArticlesError> {
+    sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *tx).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(CREATE_LOCK).execute(&mut *tx).await?;
+    let found: i64 = sqlx::query_scalar(count).fetch_one(tx).await?;
+    if usize::try_from(found).is_ok_and(|n| n < max) { Ok(()) } else { Err(ArticlesError::TooMany) }
+}
+
+/// L'auteur est encore un compte actif qui peut publier (D14). Sa ligne reste verrouillée en partage jusqu'au COMMIT :
+/// une désactivation ou un retrait de droit (`store::team` verrouille la même ligne) attend, ou est déjà vu ici.
+async fn still_publisher(
+    tx: &mut PgConnection,
+    publisher: &CanPublishHelpCenter,
+    now: Timestamp,
+) -> Result<(), ArticlesError> {
+    sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *tx).await?;
+    let role: Option<String> =
+        sqlx::query_scalar("SELECT role::text FROM agents WHERE id = $1::uuid AND disabled_at IS NULL FOR SHARE")
+            .bind(publisher.agent().to_string())
+            .fetch_optional(&mut *tx)
+            .await?;
+    let role = Role::parse(&role.ok_or(ArticlesError::Denied)?).ok_or(ArticlesError::Corrupt)?;
+    let grants = agents::grants(tx, publisher.agent()).await.map_err(|_| ArticlesError::Corrupt)?;
+    let access = Access::new(role, active_extras(&grants, now)).map_err(|_| ArticlesError::Denied)?;
+    if access.allows(Right::PublishHelpCenter) { Ok(()) } else { Err(ArticlesError::Denied) }
+}
+
 /// Crée une collection (`kb_collection.created`), titre en une langue au moins. Son titre n'est pas relu : d'où D14.
 pub async fn create_collection(
     conn: &mut PgConnection,
     publisher: &CanPublishHelpCenter,
     slug: &ArticleSlug,
     titles: &[(Locale, ArticleTitle)],
+    now: Timestamp,
 ) -> Result<CollectionId, ArticlesError> {
     if titles.len() > limits::ARTICLE_LANGUAGES_MAX {
         return Err(ArticlesError::TooMany);
@@ -170,16 +220,15 @@ pub async fn create_collection(
     let titles: serde_json::Map<String, serde_json::Value> =
         titles.iter().map(|(lang, title)| (lang.as_str().to_owned(), title.as_str().into())).collect();
     let mut tx = conn.begin().await?;
-    let id: Option<String> = sqlx::query_scalar(
-        "INSERT INTO kb_collections (slug, titles)
-         SELECT $1, $2::jsonb WHERE (SELECT count(*) FROM kb_collections) < $3 RETURNING id::text",
-    )
-    .bind(slug.as_str())
-    .bind(serde_json::Value::Object(titles).to_string())
-    .bind(i64::try_from(limits::KB_COLLECTIONS_MAX).unwrap_or(i64::MAX))
-    .fetch_optional(&mut *tx)
-    .await?;
-    let id = CollectionId::parse(&id.ok_or(ArticlesError::TooMany)?)?;
+    still_publisher(&mut tx, publisher, now).await?;
+    room(&mut tx, "SELECT count(*) FROM kb_collections", limits::KB_COLLECTIONS_MAX).await?;
+    let id: String =
+        sqlx::query_scalar("INSERT INTO kb_collections (slug, titles) VALUES ($1, $2::jsonb) RETURNING id::text")
+            .bind(slug.as_str())
+            .bind(serde_json::Value::Object(titles).to_string())
+            .fetch_one(&mut *tx)
+            .await?;
+    let id = CollectionId::parse(&id)?;
     record(&mut tx, publisher.agent(), "kb_collection.created", AuditTarget::new("kb_collection", id.as_uuid()), None)
         .await?;
     tx.commit().await?;
@@ -208,10 +257,10 @@ pub async fn create(
     now: Timestamp,
 ) -> Result<ArticleId, ArticlesError> {
     let mut tx = conn.begin().await?;
+    room(&mut tx, "SELECT count(*) FROM articles", limits::ARTICLES_MAX).await?;
     let (collection, group, source) = match new.place {
         Place::Original(collection) => (collection.as_uuid().to_string(), None, None),
         Place::Translation { of, source } => {
-            // Le verrou de l'original met en file les nouvelles langues : la borne tient.
             let original = lock(&mut tx, of).await?;
             if original.group != of || !may_cite(source, None, original.latest) {
                 return Err(ArticlesError::Source);
@@ -370,7 +419,10 @@ pub async fn edit_step(
         EditStep::Submit => "article.submitted",
         EditStep::SendBack => "article.sent_back",
     };
-    move_to(conn, editor.agent(), (id, expected), |state| state.edit_step(step), action, now).await
+    let mut tx = conn.begin().await?;
+    let next = move_to(&mut tx, editor.agent(), (id, expected), |s| s.edit_step(step), action, now).await?;
+    tx.commit().await?;
+    Ok(next)
 }
 
 /// Dépublie, archive ou restaure (`article.unpublished`, `article.archived`, `article.restored`) ; rien n'est supprimé.
@@ -386,23 +438,25 @@ pub async fn publish_step(
         PublishStep::Archive => "article.archived",
         PublishStep::Restore => "article.restored",
     };
-    move_to(conn, publisher.agent(), (id, expected), |state| state.publish_step(step), action, now).await
+    let mut tx = conn.begin().await?;
+    still_publisher(&mut tx, publisher, now).await?;
+    let next = move_to(&mut tx, publisher.agent(), (id, expected), |s| s.publish_step(step), action, now).await?;
+    tx.commit().await?;
+    Ok(next)
 }
 
 async fn move_to(
-    conn: &mut PgConnection,
+    tx: &mut PgConnection,
     agent: AgentId,
     (id, expected): (ArticleId, Version),
     change: impl FnOnce(ArticleState) -> Result<ArticleState, ArticleError>,
     action: &'static str,
     now: Timestamp,
 ) -> Result<Version, ArticlesError> {
-    let mut tx = conn.begin().await?;
-    let locked = lock_at(&mut tx, id, expected).await?;
+    let locked = lock_at(tx, id, expected).await?;
     let to = change(locked.state).map_err(ArticlesError::Refused)?;
-    let next = write_state(&mut tx, id, to, locked.revision, now).await?;
-    record(&mut tx, agent, action, AuditTarget::new("article", id.as_uuid()), None).await?;
-    tx.commit().await?;
+    let next = write_state(tx, id, to, locked.revision, now).await?;
+    record(tx, agent, action, AuditTarget::new("article", id.as_uuid()), None).await?;
     Ok(next)
 }
 
@@ -414,8 +468,12 @@ pub async fn publish(
     now: Timestamp,
 ) -> Result<ArticleVersion, ArticlesError> {
     let mut tx = conn.begin().await?;
+    still_publisher(&mut tx, publisher, now).await?;
     let locked = lock_at(&mut tx, id, expected).await?;
     let version = ArticleVersion::after(locked.latest).map_err(ArticlesError::Refused)?;
+    if version.get() > limits::ARTICLE_VERSIONS_MAX {
+        return Err(ArticlesError::TooMany);
+    }
     let to = locked.state.published(version).map_err(ArticlesError::Refused)?;
     sqlx::query(
         "INSERT INTO article_versions (article_id, number, title, body_md, source_version, author_id, reviewed_by, created_at)
@@ -437,49 +495,66 @@ pub async fn publish(
     Ok(version)
 }
 
-/// Identifiant, collection, groupe, langue, adresse, titre, texte, source, en retard, état, version visible, révision,
-/// auteur.
+/// Identifiant, collection, groupe, langue, adresse, titre, texte, source, texte source périmé,
+/// original visible, état, version visible, révision, auteur.
 type Row =
-    (String, String, String, String, String, String, String, Option<i64>, bool, String, Option<i64>, i64, String);
+    (String, String, String, String, String, String, String, Option<i64>, bool, bool, String, Option<i64>, i64, String);
 
 fn article(row: Row) -> Result<Article, ArticlesError> {
-    let (id, collection, group, locale, slug, title, body, source, late, status, live, revision, author) = row;
+    let (id, collection, group, locale, slug, title, body, source, late, original_live, status, live, revision, author) =
+        row;
     let (id, group) = (ArticleId::parse(&id)?, ArticleId::parse(&group)?);
+    let freshness = match (original_live, late) {
+        (false, _) => Freshness::OriginalWithdrawn,
+        (true, true) => Freshness::Late,
+        (true, false) => Freshness::UpToDate,
+    };
     Ok(Article {
         id,
         collection: CollectionId::parse(&collection)?,
         locale: Locale::parse(&locale).map_err(|_| ArticlesError::Corrupt)?,
         slug: ArticleSlug::parse(&slug).map_err(|_| ArticlesError::Corrupt)?,
         text: text(&title, &body)?,
-        link: number(source)?.map_or(Link::Original, |source| Link::Translation { of: group, source, late }),
+        link: number(source)?.map_or(Link::Original, |source| Link::Translation { of: group, source, freshness }),
         state: state(&status, live)?,
         revision: stored_revision(revision)?,
         author: AgentId::parse(&author)?,
     })
 }
 
-/// Un article et toutes les langues du même groupe : l'original d'abord, puis par code de langue.
-pub async fn group(conn: &mut PgConnection, id: ArticleId) -> Result<Vec<Article>, ArticlesError> {
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT a.id::text, a.collection_id::text, a.translation_group::text, a.locale, a.slug, a.title, a.body_md,
-                a.source_version::bigint, (s.title, s.body_md) IS DISTINCT FROM (o.title, o.body_md),
-                a.status::text, a.live_version::bigint, a.revision, a.author_id::text
-         FROM articles a
-         LEFT JOIN article_versions s ON s.article_id = a.translation_group AND s.number = a.source_version
-         LEFT JOIN article_versions o ON o.article_id = s.article_id
-              AND o.number = (SELECT max(number) FROM article_versions WHERE article_id = s.article_id)
-         WHERE a.translation_group = (SELECT translation_group FROM articles WHERE id = $1::uuid)
-         ORDER BY a.original_id IS NULL, a.locale LIMIT $2",
-    )
-    .bind(id.as_uuid().to_string())
-    .bind(i64::try_from(limits::ARTICLE_LANGUAGES_MAX).unwrap_or(i64::MAX))
-    .fetch_all(conn)
-    .await?;
+/// Les articles du groupe de `$1`, ou lui seul (`$2` faux) : l'original d'abord, puis par code de langue.
+const READ: &str = "SELECT a.id::text, a.collection_id::text, a.translation_group::text, a.locale, a.slug, a.title, a.body_md,
+        a.source_version::bigint, (s.title, s.body_md) IS DISTINCT FROM (o.title, o.body_md),
+        g.live_version IS NOT NULL, a.status::text, a.live_version::bigint, a.revision, a.author_id::text
+     FROM articles a
+     JOIN articles g ON g.id = a.translation_group
+     LEFT JOIN article_versions s ON s.article_id = a.translation_group AND s.number = a.source_version
+     LEFT JOIN article_versions o ON o.article_id = s.article_id
+          AND o.number = (SELECT max(number) FROM article_versions WHERE article_id = s.article_id)
+     WHERE a.translation_group = (SELECT translation_group FROM articles WHERE id = $1::uuid) AND ($2 OR a.id = $1::uuid)
+     ORDER BY a.original_id IS NULL, a.locale LIMIT $3";
+
+async fn read(conn: &mut PgConnection, id: ArticleId, all: bool) -> Result<Vec<Article>, ArticlesError> {
+    let rows: Vec<Row> = sqlx::query_as(READ)
+        .bind(id.as_uuid().to_string())
+        .bind(all)
+        .bind(i64::try_from(limits::ARTICLE_LANGUAGES_MAX).unwrap_or(i64::MAX))
+        .fetch_all(conn)
+        .await?;
+    if rows.is_empty() {
+        return Err(ArticlesError::UnknownArticle);
+    }
     rows.into_iter().map(article).collect()
 }
 
+/// Un article et toutes les langues du même groupe : l'original d'abord, puis par code de langue.
+pub async fn group(conn: &mut PgConnection, id: ArticleId) -> Result<Vec<Article>, ArticlesError> {
+    read(conn, id, true).await
+}
+
+/// Un article seul : une autre langue illisible ne le bloque pas.
 pub async fn get(conn: &mut PgConnection, id: ArticleId) -> Result<Article, ArticlesError> {
-    group(conn, id).await?.into_iter().find(|a| a.id == id).ok_or(ArticlesError::UnknownArticle)
+    read(conn, id, false).await?.pop().ok_or(ArticlesError::UnknownArticle)
 }
 
 /// Titre, texte, source, auteur, relecteur.
