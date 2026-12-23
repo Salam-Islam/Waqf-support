@@ -97,8 +97,6 @@ pub const ACCESS_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 /// identifiants) : au-delà, le rejeu est refusé avec une alerte, jamais tronqué en silence.
 pub const ERASURE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 pub const ERASURE_BATCH_MAX: u16 = 100;
-/// Contacts sans adresse effacés à la suite d'un autre, par passage, au plus (la suite au passage suivant).
-pub const ERASURE_FOLLOWUPS_MAX: u16 = 500;
 pub const ERASURE_LIST_MAX_BYTES: usize = 4 * MIB;
 /// Export des données d'un contact (P2-T8b3) : au-delà d'une borne, l'export est refusé en entier, jamais tronqué. Messages
 /// (et demandes), texte des messages gardé en mémoire, fichiers copiés, et taille totale du dossier.
