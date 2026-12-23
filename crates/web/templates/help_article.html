@@ -5,6 +5,7 @@
 {%- let oob = false %}
 <header class="page-tete">
 {% include "help_head.html" %}
+<a class="button" href="/kb/{{ a.id }}/history">{{ tr.msg("kb-history") }}</a>
 </header>
 {%- if a.archived %}
 <p>{{ tr.msg("kb-archived-note") }}</p>

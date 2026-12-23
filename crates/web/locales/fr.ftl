@@ -716,6 +716,55 @@ kb-error-conflict = Pas enregistré : quelqu'un a enregistré une autre version 
 kb-error-archived = Pas enregistré : cet article a été archivé entre-temps.
 kb-error-busy = Pas enregistré : quelqu'un d'autre est en train d'enregistrer. Réessayez dans un instant.
 kb-error-full = Pas enregistré : le nombre le plus grand d'articles ou de collections est atteint.
+kb-history = Historique
+kb-history-back = Retour à l'article
+kb-history-empty = Aucune version publiée pour l'instant.
+kb-history-version = Version
+kb-history-author = Écrite par
+kb-history-reviewer = Relue par
+kb-history-source = Traduit la version { $v } de l'original
+kb-history-pages = Pages de l'historique
+kb-history-unreadable = { $v ->
+    [one] Une version ne se lit pas : elle manque dans cette liste.
+   *[other] { $v } versions ne se lisent pas : elles manquent dans cette liste.
+  }
+kb-history-broken = Une de ces deux versions ne se lit pas : la comparaison n'est pas possible.
+kb-history-first = Version 1, la première publiée : tout est ajouté
+kb-history-between = Changements de la version %1 à la version %2
+kb-history-to-draft = Changements de la version %1 à la copie de travail
+kb-history-with = Comparer cette version avec
+kb-history-with-previous = La version précédente
+kb-history-with-draft = La copie de travail
+kb-history-compare = Comparer
+kb-history-same = Aucune différence.
+kb-history-same-text = Le texte est identique.
+kb-history-added = Ajouté :
+kb-history-removed = Retiré :
+kb-history-hidden = { $v ->
+    [one] Une ligne identique cachée
+   *[other] { $v } lignes identiques cachées
+  }
+kb-history-details = Réglages
+kb-history-authority = Autorité
+kb-history-products = Produits
+kb-history-platforms = Plateformes
+kb-history-app-versions = Versions de l'application
+kb-history-period = Période de validité
+kb-history-all-products = Tous les produits
+kb-history-all-platforms = Toutes les plateformes
+kb-history-translation = Traduction
+kb-history-no-source = Aucune
+kb-history-busy = Plusieurs comparaisons sont en cours ; réessayez dans un instant.
+kb-history-cut = { $v ->
+    [one] Une ligne de plus n'est pas affichée.
+   *[other] { $v } lignes de plus ne sont pas affichées.
+  }
+kb-history-all-versions = Toutes les versions
+kb-history-always = Sans limite
+kb-history-from = à partir du
+kb-history-until = jusqu'au (non compris)
+kb-authority-official = Éditeur du produit
+kb-authority-team = Équipe du support
 kb-in-field = { $v } :
 kb-error-denied-write = Pas enregistré : vous n'avez plus le droit de modifier le centre d'aide.
 kb-error-denied-publish = Pas enregistré : vous n'avez plus le droit de publier le centre d'aide.
@@ -779,6 +828,7 @@ reports-at-least = au moins { $v } %
 reports-at-most = au plus { $v } %
 reports-unavailable = Les chiffres ne sont pas disponibles : l'accès en lecture à la base n'est pas réglé sur ce serveur.
 reports-too-many = Trop de demandes pour calculer cette période. Choisissez 4 semaines.
+reports-export-limited = Trop d'exports : réessayez dans une heure au plus.
 contact-form-received = Votre demande est bien arrivée. Un email de confirmation vous parviendra de { $v } (un seul par jour, même pour plusieurs demandes). S'il manque, vérifiez l'adresse saisie, car nous vous répondrons à celle-ci, et vos indésirables, ou écrivez-nous à { $v }.
 contact-form-refused = Votre demande n'a pas pu être envoyée. Rechargez la page et réessayez, ou écrivez-nous à { $v }.
 contact-form-challenge = La vérification automatique n'est plus valable. Réessayez.

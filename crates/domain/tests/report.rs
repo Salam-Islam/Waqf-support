@@ -52,6 +52,13 @@ fn only(figures: Vec<WeekFigures>) -> TestResult<WeekFigures> {
     Ok(week)
 }
 
+/// Export CSV des chiffres : chaque export écrit une ligne d'audit, son rythme est donc borné par compte.
+#[test]
+fn ac_p2_t6b_export_rate_is_bounded() {
+    assert_eq!(limits::REPORT_EXPORT_MAX_PER_WINDOW, 30);
+    assert_eq!(limits::REPORT_EXPORT_WINDOW, Duration::from_hours(1));
+}
+
 #[test]
 fn ac_p2_t6a_week_runs_monday_to_monday_utc() -> TestResult {
     let week = Week::containing(at(MONDAY)?);
