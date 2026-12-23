@@ -222,6 +222,8 @@ pub const RENDER_POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// Appel du service par `app` (P1-T7b2b) : images demandées par passage, pause entre deux passages, attente maximale
 /// d'une réponse (le délai du service plus une marge) et taille maximale d'une copie lue.
 pub const RENDER_BATCH_MAX: u16 = 20;
+/// Images essayées avant de reprendre la file au début (un tour), au plus.
+pub const RENDER_CYCLE_MAX: usize = 10_000;
 /// Essais d'une image dont le service n'a pas répondu (déploiement, panne) avant `error` définitif.
 pub const RENDER_MAX_ATTEMPTS: i16 = 3;
 /// Images remises en attente par une commande `app images-retry`, au plus (la suite en relançant la commande).
@@ -232,6 +234,25 @@ pub const RENDER_ANSWER_MAX_BYTES: usize = 24 * MIB;
 pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
 pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
 pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;
+/// Message du formulaire avant nettoyage, en octets : les 5 000 caractères les plus lourds (4 octets) et des blancs autour.
+pub const WIDGET_MESSAGE_RAW_MAX_BYTES: usize = 32 * KIB;
+/// Preuve de travail du formulaire (P3-T1a) : bits nuls exigés (16 : environ 65 000 hachages en moyenne, soit de l'ordre
+/// d'une seconde sur un téléphone, estimation à mesurer en P3-T2) et bornes du réglage.
+pub const WIDGET_POW_BITS: u32 = 16;
+pub const WIDGET_POW_MIN_BITS: u32 = 8;
+pub const WIDGET_POW_MAX_BITS: u32 = 24;
+/// Durée de vie d'un défi : le temps de le résoudre et d'envoyer, relances comprises.
+pub const WIDGET_POW_VALIDITY: Duration = Duration::from_mins(10);
+/// Défi et solution reçus, en octets : au-delà, refusés sans calcul.
+pub const WIDGET_POW_CHALLENGE_MAX_BYTES: usize = 128;
+pub const WIDGET_POW_SOLUTION_MAX_BYTES: usize = 20;
+/// Un défi utilisé reste inscrit ce temps après son échéance, bien plus long que `DB_STATEMENT_TIMEOUT` : une requête
+/// lente, vérifiée juste avant l'échéance, ne peut pas le réutiliser après son oubli.
+pub const WIDGET_SPENT_GRACE: Duration = Duration::from_hours(1);
+/// Défis oubliés par passage de purge, au plus.
+pub const WIDGET_SPENT_PURGE_MAX: u16 = 100;
+/// Domaines jetables de la liste configurée.
+pub const WIDGET_DISPOSABLE_DOMAINS_MAX: usize = 10_000;
 
 /// Texte d'un message stocké (contrainte SQL de `DATA_MODEL.md`).
 pub const MESSAGE_BODY_MAX_CHARS: usize = 200_000;
@@ -663,12 +684,18 @@ pub const RESPONSE_FORM_MAX_BYTES: usize = 96 * KIB;
 pub const AI_REDACT_MIN_DIGITS: usize = 7;
 /// IA : texte d'un contact masqué en une fois, en caractères au plus (le masquage refuse au-delà, sans rien parcourir).
 pub const AI_REDACT_MAX_CHARS: usize = 8_000;
+/// IA : valeurs du contact déjà connues (nom, adresse) cherchées dans son texte, au plus.
+pub const AI_REDACT_KNOWN_MAX: usize = 20;
 /// IA (AI §8) : jetons de sortie d'un appel au modèle, raisonnement compris, au plus (le banc d'essai de Gemma 4 E4B
 /// avec raisonnement tenait en 2 500).
 pub const AI_OUTPUT_TOKENS_MAX: u32 = 3_000;
-/// IA : consignes et données d'une requête au modèle, en caractères au plus. Avec la sortie, la requête doit tenir dans
-/// le contexte du modèle (8 k jetons sur le staging ; l'arabe compte plus de jetons par caractère) : à revoir ensemble.
+/// IA : consignes (gabarit et sources) et données d'une requête au modèle, en caractères au plus.
 pub const AI_REQUEST_MAX_CHARS: usize = 12_000;
+/// IA : contexte du modèle (ADR 0018 : 8 k jetons) : consignes, données et sortie ensemble, vérifié à chaque requête.
+pub const AI_CONTEXT_TOKENS: u32 = 8_000;
+/// IA : octets de texte comptés pour un jeton, estimation prudente (3 lettres latines, une lettre arabe et demie) ; à
+/// mesurer sur le modèle choisi (P6-T2).
+pub const AI_BYTES_PER_TOKEN: usize = 3;
 // Bot à boutons (P5-T1a, BOT §4) : règles « bien formé », refusées à l'enregistrement quel que soit le chemin. Elles
 // ne sont pas réglables : la preuve K10 les suppose.
 /// Thèmes de l'accueil, au plus (boutons fixes non comptés).
