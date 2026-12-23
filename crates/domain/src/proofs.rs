@@ -209,8 +209,8 @@ fn kani_version_monotonic_note_assign() {
 }
 
 /// K2 : dans tout état (pas encore ouverte, ou ouverte avec n'importe quels statut, version, assignation et priorité ;
-/// sans étiquette ni langue, que `AddNote` ne lit pas : `prop_internal_note_never_emailed` les fait varier), par tout agent qui peut écrire une note, une note interne ne produit jamais d'email ni d'envoi : la décision
-/// acceptée ne porte que `InternalNoteAdded`, au nom de l'auteur. L'état étant quelconque, cela vaut pour l'état
+/// sans étiquette ni langue, que `AddNote` ne lit pas : `prop_internal_note_never_emailed` les fait varier), par tout
+/// agent qui peut écrire une note, une note interne ne produit jamais d'email ni d'envoi : la décision acceptée ne porte que `InternalNoteAdded`, au nom de l'auteur. L'état étant quelconque, cela vaut pour l'état
 /// atteint après toute suite de commandes, de toute longueur (VERIFICATION §2) ; aucune commande ne prend une note en
 /// entrée, donc aucune ne peut en tirer un email plus tard.
 #[kani::proof]
@@ -254,8 +254,8 @@ fn kani_single_reply_per_version() {
 
 /// F-MAIL-OUT-5 : « en attente » n'est atteint que par `RecordPublicReplySent`. Aucune des commandes essayées ici (réponse
 /// mise en file, note interne, statut, assignation, priorité, spam, message reçu, échec d'envoi) ne fait passer une
-/// conversation qui n'était pas en attente à « en attente ». L'avis de non-remise, l'ouverture, les étiquettes, la langue, l'auto-résolution
-/// et l'auto-clôture n'y sont pas : la propriété `prop_pending_only_after_send` tire toutes les commandes.
+/// conversation qui n'était pas en attente à « en attente ». L'avis de non-remise, l'ouverture,
+/// les étiquettes, la langue, l'auto-résolution et l'auto-clôture n'y sont pas : la propriété `prop_pending_only_after_send` tire toutes les commandes.
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_pending_only_after_send() {
