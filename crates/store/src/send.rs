@@ -40,7 +40,7 @@ pub async fn claim(pool: &PgPool, cap: &CanRecordSend, now: Timestamp) -> Result
 
 /// Comme `claim`, sans prendre de réponse des boîtes `aside` (leurs adresses) : celles que ce passage a trouvées
 /// injoignables. Leurs réponses restent en file, sans tentative comptée. Une réponse au mot de passe refusé essaie pour
-/// toute sa boîte : les autres attendent son prochain essai, et elle passe devant elles (trente réponses en file ne
+/// toute sa boîte : les autres attendent son prochain essai, puis son issue, et elle passe devant elles (trente réponses en file ne
 /// font pas trente identifications refusées par heure).
 pub async fn claim_except(
     pool: &PgPool,
@@ -65,7 +65,8 @@ pub async fn claim_except(
                                          JOIN conversations rc ON rc.id = rm.conversation_id
                                          WHERE rc.mailbox_id = b.id AND r.id <> o.id AND r.kind = 'send_email' AND r.sent_at IS NULL
                                            AND r.cancelled_at IS NULL AND r.dead_at IS NULL AND r.send_error ~ $5
-                                           AND r.next_attempt_at > ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'))
+                                           AND (r.lease_until IS NOT NULL
+                                                OR r.next_attempt_at > ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')))
                        ORDER BY coalesce(o.send_error ~ $5, false) DESC, o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $3::bigint * interval '1 second'
          FROM next WHERE o.id = next.id RETURNING o.id::text, o.message_id::text, o.attempts,
