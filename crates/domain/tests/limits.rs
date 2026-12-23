@@ -314,3 +314,9 @@ fn ac_p4_t2_public_limits_match_brief() {
     assert_eq!((limits::HELP_RENDERS_MAX, limits::HELP_PLACE_WAIT), (2, std::time::Duration::from_secs(2)));
     assert_eq!(limits::HELP_DESCRIPTION_MAX_CHARS, 160);
 }
+
+/// P2-T8a : formulaire des réglages.
+#[test]
+fn ac_p2_t8a_settings_form_limit() {
+    assert_eq!(limits::SETTINGS_FORM_MAX_BYTES, 1_024);
+}

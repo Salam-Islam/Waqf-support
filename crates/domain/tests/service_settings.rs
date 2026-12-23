@@ -125,6 +125,9 @@ fn ac_p2_t8a_defaults_delete_nothing() {
     let settings = ServiceSettings::default();
     assert_eq!(settings.lasting().values(), [0; 3]);
     assert_eq!(settings.everyday().values(), [168, 10, 24, 72, 24, 72, 24, 72, 24, 72]);
+    assert_eq!(settings.everyday().values(), Everyday::FIELDS.map(|f| f.proposed), "les valeurs conseillées");
+    let lasting = Lasting::from_values(Lasting::FIELDS.map(|f| f.proposed)).unwrap();
+    assert_eq!(lasting.values(), [720, 90, 365]);
 }
 
 /// D17 : administrateur et propriétaire ; D20 (ce qui ferme ou supprime pour toujours) : propriétaire seulement.

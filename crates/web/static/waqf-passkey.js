@@ -156,6 +156,22 @@ document.addEventListener("DOMContentLoaded", () => {
       remove: boxes.filter((box) => !box.checked && "held" in box.dataset).map((box) => box.value),
     };
   });
+  // Réglages qui ferment ou suppriment (P2-T8a) : un enregistrement par confirmation, puis retour à la page.
+  const lasting = document.getElementById("settings-lasting");
+  lasting?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const save = lasting.querySelector("button");
+    if (save.disabled) return;
+    save.disabled = true;
+    try {
+      const values = [...new FormData(lasting)].map(([name, value]) => [name, Number(value)]);
+      await post("/admin/settings/lasting", Object.fromEntries(values));
+      location.assign("/admin/settings?saved=1");
+    } catch (error) {
+      explain(error, lasting.dataset);
+      save.disabled = false;
+    }
+  });
   // Invitation (P5-T14d2b3) : le lien est montré une seule fois, à transmettre à la personne.
   invite?.addEventListener("submit", async (event) => {
     event.preventDefault();
