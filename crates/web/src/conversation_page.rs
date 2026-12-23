@@ -303,6 +303,8 @@ struct Triage {
     /// Langue écrite avant la liste, hors d'elle : affichée par son code, sans être proposée.
     unlisted: Option<String>,
     assignee: Option<String>,
+    /// Nom de l'assigné qui n'est plus dans `agents` (compte désactivé ou observateur) : affiché, pas proposé.
+    gone: Option<String>,
     /// L'agent connecté : « Me l'assigner » (même route, sa propre identité).
     me: String,
     agents: Vec<(String, String)>,
@@ -499,6 +501,9 @@ pub(crate) async fn page(
             languages: LANGUAGES,
             unlisted: head.language.clone().filter(|code| known_language(code).is_none()),
             assignee: head.assignee_id.clone(),
+            gone: (head.assignee_id.as_ref())
+                .filter(|id| !agents.iter().any(|a| a.id == **id))
+                .map(|_| neutralize_bidi(head.assignee_name.as_deref().unwrap_or_default())),
             agents: agents.into_iter().map(|a| (a.id, neutralize_bidi(&a.display_name))).collect(),
             snooze: crate::triage::SNOOZE_CHOICES.map(|(value, _, label)| (value, label)).to_vec(),
         })

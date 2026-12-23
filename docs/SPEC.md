@@ -80,6 +80,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   date de fin.
   - **AC-RBAC-3-1** : après retrait ou à la date de fin, le geste suivant est refusé, même avec une session ouverte avant ; une durée hors de
     1 à 90 jours, ou une date de fin sur un autre droit, est refusée.
+  - L'écran Équipe dit « à venir, sans effet aujourd'hui » à côté d'un droit en plus dont la fonction n'est pas livrée (`Extra::in_effect` : aujourd'hui D11, D12, D13, D14 et D24).
 - **F-RBAC-4** : **on ne donne que ce qu'on a.** Personne ne change son propre rôle ni ses propres droits (G8). Un administrateur gère les
   agents et les observateurs ; il ne nomme, ne modifie ni ne désactive un administrateur ou un propriétaire (G10). Seul un propriétaire gère les
   administrateurs (D19). Un propriétaire n'est nommé ou retiré que par une **commande lancée sur le serveur**, écrite au journal et annoncée par
@@ -196,6 +197,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 ## 6. Collaboration (F-COLLAB)
 
 - **F-COLLAB-1 — Assignation** : à un agent ou à une équipe. Il y a au plus un assigné à la fois. Un round-robin optionnel tient compte des agents « disponibles ».
+  Un agent peut retirer l'assigné (« Non assignée »). Une demande ouverte, en attente ou reportée dont l'assigné est désactivé ou passé observateur revient dans *Non assignées* dans la minute ; une demande résolue y revient si elle se rouvre.
 - **F-COLLAB-2 — Notes internes** : en Markdown limité, avec mentions `@agent` (qui notifient l'agent). Elles sont visuellement distinctes (fond jaune) et jamais envoyées.
 - **F-COLLAB-3 — Tags** : un catalogue géré par les admins, avec couleurs et descriptions. Un agent ne peut pas créer de tag à la volée (pour éviter les doublons), mais peut en proposer. Une conversation porte au plus `limits::MAX_TAGS_PER_CONVERSATION` = 20 tags.
 - **F-COLLAB-4 — Présence et collision** :
