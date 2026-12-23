@@ -34,7 +34,8 @@ pub struct MailboxConfig {
     pub secret_ref: SecretName,
     /// Dossier IMAP des indésirables ; `None` : seule la réception est relevée.
     pub junk_folder: Option<String>,
-    /// Dossier IMAP « Envoyés » ; `None` : le contrôle du résultat inconnu est impossible (EMAIL §4.4).
+    /// Dossier IMAP « Envoyés » ; `None` : le contrôle du résultat inconnu est impossible, et la copie d'une réponse va dans
+    /// le dossier annoncé `\Sent` (EMAIL §4.4).
     pub sent_folder: Option<String>,
     pub imap_host: String,
     pub imap_port: u16,

@@ -321,7 +321,7 @@ async fn attached(tx: &mut PgConnection, messages: &[Message], bounds: Bounds) -
                   'scan', scan)::text, blob_sha256, purged_at IS NOT NULL FROM (
            SELECT message_id, id, filename, sniffed_mime, size_bytes, scan::text, blob_sha256, purged_at FROM attachments
            UNION ALL
-           SELECT message_id, id, filename, sniffed_mime, size_bytes, NULL, blob_sha256, NULL FROM reply_files) AS f
+           SELECT message_id, id, filename, sniffed_mime, size_bytes, NULL, blob_sha256, purged_at FROM reply_files) AS f
          WHERE message_id = ANY ($1::uuid[]) ORDER BY message_id, id LIMIT $2",
     )
     .bind(ids)

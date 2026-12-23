@@ -294,7 +294,7 @@ pub fn smtp_opener(credentials_dir: &Path) -> impl Fn(&MailboxSmtp) -> Result<Sm
 }
 
 /// Un fichier joint qui ne peut pas partir. Jamais de nom ni d'empreinte dans le journal.
-enum FileError {
+pub(crate) enum FileError {
     /// Contenu absent, empreinte différente, type relu autre que celui enregistré, ou aucun stockage configuré.
     Missing,
     /// Stockage illisible pour l'instant.
@@ -303,7 +303,7 @@ enum FileError {
 
 /// Relit chaque fichier joint au moment de l'envoi (P1-T7d2) : le contenu doit avoir son empreinte (vérifiée par le
 /// stockage) et le type lu à l'ajout, relu ici dans le contenu (`outgoing_kind`). Le nom rangé est nettoyé à nouveau.
-async fn read_files<B: BlobStore + Clone + Send + 'static>(
+pub(crate) async fn read_files<B: BlobStore + Clone + Send + 'static>(
     blobs: Option<&B>,
     files: &[SentFile],
 ) -> Result<Vec<(FileName, FileKind, Vec<u8>)>, FileError> {
@@ -328,7 +328,7 @@ async fn read_files<B: BlobStore + Clone + Send + 'static>(
 /// Remplace les identifiants du fil par ceux que le client a écrits, relus dans le brut de son email (audit du 22 déc. 2026,
 /// E9) : la base n'en garde que la forme normalisée, qu'un logiciel de courrier strict ne reconnaît pas. Brut absent,
 /// illisible, ou portant d'autres identifiants : la forme normalisée reste, l'envoi n'attend pas.
-async fn cite_as_sent<B: BlobStore + Clone + Send + 'static>(blobs: Option<&B>, context: &mut SendContext) {
+pub(crate) async fn cite_as_sent<B: BlobStore + Clone + Send + 'static>(blobs: Option<&B>, context: &mut SendContext) {
     let (Some(blobs), Some(sha), Some(known)) = (blobs.cloned(), context.in_reply_to_raw, &context.in_reply_to) else {
         return;
     };
@@ -374,7 +374,7 @@ async fn record_failure(
 }
 
 /// Le courriel à envoyer, ou le code d'échec définitif (`outbox.send_error`).
-fn prepare(
+pub(crate) fn prepare(
     context: &SendContext,
     claimed: &Claimed,
     signer: &dyn ReplySigner,

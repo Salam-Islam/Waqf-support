@@ -24,6 +24,8 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::OUTBOX_MAX_ATTEMPTS, 5);
     assert_eq!(limits::EVENT_PAYLOAD_MAX_BYTES, 16_384); // 16 Kio, DATA_MODEL.md
     assert_eq!(limits::WIDGET_MAX_ATTACHMENTS, 3);
+    assert_eq!((limits::RENDER_THUMBNAIL_WIDTH, limits::RENDER_THUMBNAIL_HEIGHT), (320, 240));
+    assert_eq!(limits::RENDER_THUMBNAIL_MAX_BYTES, 262_144); // 256 Kio, CHECK de la migration 0105
     assert_eq!(limits::WIDGET_MAX_ATTACHMENTS_BYTES, 10 * limits::MIB);
     assert_eq!(limits::WIDGET_MAX_MESSAGE_CHARS, 5000);
     // P3-T1a : preuve de travail et défis utilisés
@@ -237,6 +239,17 @@ fn ac_p6_t2_context_limits_match_doc() {
     assert_eq!(limits::AI_REDACT_REACH, 5);
     assert_eq!((limits::AI_SOURCE_MIN_SHARE_PERCENT, limits::AI_SOURCE_WORDS_ENOUGH), (30, 3));
     assert_eq!(limits::AI_SOURCE_WORDS_MIN_SHARE_PERCENT, 15);
+}
+
+/// P1-T9b3 (EMAIL §4.4) : copie dans « Envoyés ». Un dépôt finit avant la fin de son bail, et un passage entier reste loin
+/// des 60 min de silence qui font passer la tâche pour bloquée.
+#[test]
+fn ac_p1_t9b_sent_copy_limits_match_doc() {
+    assert_eq!(limits::SENT_COPY_DELAY, std::time::Duration::from_secs(60));
+    assert_eq!(limits::SENT_COPY_MAX_AGE, std::time::Duration::from_hours(72));
+    assert_eq!(limits::SENT_COPY_BATCH_MAX, 10);
+    assert!(limits::SENT_COPY_SESSION_MAX.as_secs() + 60 <= limits::OUTBOX_LEASE_SECS);
+    assert!(limits::SENT_COPY_SESSION_MAX * limits::SENT_COPY_BATCH_MAX < std::time::Duration::from_mins(60));
 }
 
 /// P1-T16a (EMAIL §4.2) : accusés de réception, borne globale et âge.

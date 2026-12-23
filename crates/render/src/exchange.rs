@@ -1,5 +1,5 @@
 //! Dossier d'échange entre `app` et le service `render`, qui n'a aucun réseau (P1-T7b2a). Une requête est un fichier
-//! `<id>.req` (les octets de la pièce jointe), déposé par `app` ; la réponse est `<id>.png` (la copie) ou `<id>.err`
+//! `<id>.req` (les octets de la pièce jointe), déposé par `app` ; la réponse est `<id>.thumb` (la vignette) puis `<id>.png` (la copie), ou `<id>.err`
 //! (`unsupported`, `too_large` ou `corrupt` : un code, jamais du contenu). `app` lit puis supprime la réponse.
 //! Le service marque la requête en cours `<id>.processing` : un fichier qui y reste après un arrêt du processus
 //! (mémoire épuisée, plantage, délai dépassé) est une image illisible, jamais rejouée.
@@ -176,7 +176,11 @@ fn handle(dir: &Path, id: &str, deadline: Duration, work_fn: Work) -> Result<(),
         },
     };
     match outcome {
-        Ok(rendered) => answer(dir, id, "png", &rendered.png)?,
+        // La vignette d'abord : `app` lit tout dès que la copie paraît.
+        Ok(rendered) => {
+            answer(dir, id, "thumb", &rendered.thumbnail)?;
+            answer(dir, id, "png", &rendered.png)?;
+        }
         Err(error) => refuse(dir, id, error)?,
     }
     discard(&work);
