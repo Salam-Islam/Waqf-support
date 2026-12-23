@@ -113,6 +113,22 @@ impl Exchange {
     pub fn responses(&self) -> &[CitedResponse] {
         &self.responses
     }
+
+    /// Octets des textes que le visiteur reçoit dans cette langue (messages, boutons, réponses et leurs liens, une fois
+    /// chacun) : la table d'écrans de cette langue ne peut pas être plus petite.
+    pub fn text_bytes(&self, locale: &Locale) -> usize {
+        let label = |t: &Texts<Label>| t.get(locale).map_or(0, |l| l.as_str().len());
+        let message = |t: &Texts<Message>| t.get(locale).map_or(0, |m| m.as_str().len());
+        let themes = self.outline.themes().iter().map(|theme| {
+            let topics: usize = theme.topics().iter().map(|topic| label(&topic.label)).sum();
+            label(&theme.label) + message(&theme.message) + topics
+        });
+        let texts = self.responses.iter().flat_map(|r| &r.texts).filter(|(l, _)| l == locale).map(|(_, text)| {
+            let links: usize = text.links().iter().map(|link| link.host().len() + link.path().len()).sum();
+            text.template().len() + links
+        });
+        message(self.outline.welcome()) + themes.sum::<usize>() + texts.sum::<usize>()
+    }
 }
 
 /// Les réponses triées par identifiant, leurs textes triés par langue ; une langue en double, plus de

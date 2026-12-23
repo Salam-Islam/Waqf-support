@@ -241,3 +241,63 @@ async fn ac_p5_t3_review_digest_follows_content() -> R {
     assert_eq!(kb::bot_format::FORMAT, 1);
     Ok(())
 }
+
+/// Traductions en retard sur l'original (V3) : signalées avec la date du premier changement manqué, sans bloquer.
+#[tokio::test]
+async fn ac_p5_t3_review_dates_late_translations() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool, &plan(R2, "Connexion")?).await?;
+    let late = async |served: &[&str]| -> R<Vec<(String, String, Option<i64>)>> {
+        let seen = review(&pool, served, &allowed()?).await?;
+        assert!(seen.digest.is_some(), "un retard ne bloque jamais");
+        let list = seen.late.ok_or("âge non lu")?;
+        Ok(list
+            .iter()
+            .map(|l| {
+                (l.response.as_uuid().to_string(), l.locale.as_str().to_owned(), l.since.map(|t| t.as_unix_micros()))
+            })
+            .collect())
+    };
+    assert_eq!(late(&["fr", "en"]).await?, []);
+    // Deux changements du français : la date est celle du premier que la traduction n'a pas suivi.
+    for (revision, text, at) in [(2, "Écrivez à l'équipe.", 1_000_i64), (3, "Écrivez à toute l'équipe.", 2_000)] {
+        revise(&pool, R2, "fr", revision, text, None).await?;
+        sqlx::query(
+            "UPDATE response_revisions SET created_at = to_timestamp($3) WHERE response_id = $1::uuid AND lang = 'fr' AND revision = $2",
+        )
+        .bind(R2)
+        .bind(revision)
+        .bind(at)
+        .execute(&pool)
+        .await?;
+    }
+    let since = |at: Option<i64>| vec![(R2.to_owned(), "en".to_owned(), at)];
+    assert_eq!(late(&["fr", "en"]).await?, since(Some(1_000_000_000)));
+    // Une langue non servie n'est pas signalée ; une traduction refaite sur la révision 2 n'a manqué que la 3.
+    assert_eq!(late(&["fr"]).await?, []);
+    revise(&pool, R2, "en", 2, "Write to the team.", Some(2)).await?;
+    assert_eq!(late(&["fr", "en"]).await?, since(Some(2_000_000_000)));
+    revise(&pool, R2, "en", 3, "Write to the whole team.", Some(3)).await?;
+    assert_eq!(late(&["fr", "en"]).await?, []);
+    // Un passage de trop : à revoir, sans révision manquée, donc sans date.
+    sqlx::query("UPDATE response_revisions SET body_sources = '{autre}', email_sources = '{}' WHERE response_id = $1::uuid AND lang = 'en' AND revision = 3")
+        .bind(R2)
+        .execute(&pool)
+        .await?;
+    assert_eq!(late(&["fr", "en"]).await?, since(None));
+    // Un texte d'email abîmé, que le bot ne montre pas, ne bloque pas : l'âge est dit non lu, jamais « à jour ».
+    sqlx::query("UPDATE response_revisions SET email_body = '[x](lien:9)', email_links = '[]' WHERE response_id = $1::uuid AND lang = 'fr' AND revision = 3")
+        .bind(R2)
+        .execute(&pool)
+        .await?;
+    let seen = review(&pool, &["fr", "en"], &allowed()?).await?;
+    assert_eq!((seen.digest.is_some(), seen.late), (true, None));
+    // Une erreur de la base, elle, n'est jamais tue.
+    sqlx::query("ALTER TABLE responses RENAME COLUMN source_lang TO autre").execute(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    assert_eq!(
+        bot_review::review(&mut conn, &[loc("fr")?], &allowed()?).await.err(),
+        Some(BotStoreError::Database { code: Some("42703".to_owned()) })
+    );
+    Ok(())
+}
