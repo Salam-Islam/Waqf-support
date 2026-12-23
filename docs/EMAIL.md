@@ -42,12 +42,13 @@ IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossie
        boucle (notre propre boîte authentifiée, ou même expéditeur > 20 messages / heure, décompte de P1-T5 :
          seuls comptent les emails dans le même cas d'authentification que celui qu'on classe (DMARC `pass` du serveur de
          confiance pour le domaine du `From`, ou non), pour que des emails usurpés ne fassent pas taire un expéditeur authentifié)
-       spam : dossier des indésirables du fournisseur seulement, aucune heuristique de contenu. X-Spam-Flag / X-Spam-Status à yes ne classent rien :
-         ils ne disent pas quel serveur les a posés (un relais qui se trompe cacherait une vraie demande) ; ils retiennent seulement l'accusé (§4.2) ;
-         une réponse rattachée à une conversation existante y entre, marquée « venue des indésirables », sans la passer en spam ni accusé.
+       spam : dossier des indésirables du fournisseur seulement, aucune heuristique de contenu. ;
+         une réponse venue de ce dossier et rattachée à une conversation existante y entre, marquée « venue des indésirables », sans la passer en spam ni accusé.
          Avant tout en-tête que l'expéditeur pose lui-même (audit du 9 déc., M2 : un `List-Id` ou un `X-Waqf-Loop` faisait sortir un spam).
          Donc un bounce ou une auto-réponse rangés aux indésirables sont du spam ; une réponse rattachée y entre sans rouvrir ni notifier.
          Un avis de non-remise qui cite exactement une de nos réponses entre dans sa demande et la rouvre même s'il est classé spam (P2-T4c2, §4.4)
+         X-Spam-Flag / X-Spam-Status à yes ne classent rien : ils ne disent pas quel serveur les a posés (un relais qui se trompe cacherait
+         une vraie demande) ; ils retiennent seulement l'accusé (§4.2)
        boucle par l'en-tête X-Waqf-Loop (non vérifié à la réception : il ne sert qu'à se taire, jamais à sortir du spam)
        bounce / DSN (RFC 3464 : multipart/report; report-type=delivery-status ; ou mailer-daemon / postmaster ET sujet de non-remise connu)
        accusé de lecture (RFC 8098 : multipart/report; report-type=disposition-notification)

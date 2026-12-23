@@ -191,13 +191,15 @@ fn ac_p1_t4_spam_only_from_provider_signals() -> TestResult {
     assert_eq!(classify(&plain, MailFolder::Junk, &own(), 0), Category::Spam);
     assert_eq!(human("Lot", "X-Spam-Flag: YES\r\n")?, Category::Human);
     assert_eq!(human("Lot", "X-Spam-Status: Yes, score=9.1 required=5.0\r\n")?, Category::Human);
+    // Les autres signaux gardent leur effet.
+    assert_eq!(human("Lot", "X-Spam-Flag: YES\r\nList-Id: <lot.example.net>\r\n")?, Category::Bulk);
     assert_eq!(effects(Category::Spam).status, StatusEffect::MarkSpam);
     Ok(())
 }
 
 /// Audit du 9 déc. 2026 (M2) : un en-tête qu'un expéditeur pose lui-même (`List-Id`, `Precedence`, `X-Waqf-Loop`,
-/// `Auto-Submitted`) ne fait pas sortir un email des indésirables. Seule une vraie
-/// boucle (notre boîte authentifiée, ou le débit d'un expéditeur) passe avant le spam.
+/// `Auto-Submitted`) ne fait pas sortir un email des indésirables. Seule une vraie boucle (notre boîte authentifiée, ou
+/// le débit d'un expéditeur) passe avant le spam.
 #[test]
 fn ac_p1_t4_spam_signal_beats_sender_headers() -> TestResult {
     for headers in [
