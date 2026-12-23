@@ -109,7 +109,7 @@ Règles de sécurité :
   usurpé peut en effet citer un `[WS-n]` ou un Message-ID. Le jeton signé n'est pas concerné. Décision de Bello du 7 déc. 2026 (relecture de sécurité).
 - **Adresse confirmée** (P1-T22i, `store::recipient::proven`) : à côté du nom du contact, « adresse non confirmée » disparaît quand l'adresse à qui
   l'on répondra a écrit dans cette demande et que **tous** ses emails y ont un DMARC `pass` du serveur de confiance pour son domaine exact, avec un
-  seul expéditeur. Un seul email sans preuve, ou une boîte sans `authserv_id` : l'alerte reste. C'est un affichage : aucun droit n'en dépend.
+  seul expéditeur, et qu'au moins un vient d'une personne (une réponse automatique ne confirme rien). Un seul email sans preuve, ou une boîte sans `authserv_id` : l'alerte reste. C'est un affichage : aucun droit n'en dépend.
   Limites : DMARC prouve le domaine, pas la boîte (sur un domaine partagé mal tenu, un autre utilisateur peut écrire à la place du contact) ; un email
   reçu avant le réglage d'`authserv_id` reste sans preuve, donc sa demande garde l'alerte ; de même pour un domaine sans DMARC.
 - Si la conversation trouvée est `Closed` : nouvelle conversation avec `previous_conversation_id`.
