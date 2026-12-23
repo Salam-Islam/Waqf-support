@@ -9,6 +9,6 @@
 {%- if !lost.is_empty() %}
 {% include "help_lost.html" %}
 {%- endif %}
-<p><button type="button" class="btn-2" hx-post="/kb/{{ id }}/step/{{ ask.path }}" hx-vals='{"confirmed":"1"}' hx-target="#kb-message" hx-swap="innerHTML" hx-sync="closest form:drop">{{ tr.msg(ask.go) }}</button></p>
+<p><button type="button" class="btn-2" hx-post="/kb/{{ id }}/step/{{ ask.path }}" hx-vals='{"confirmed":"1"}' hx-target="#kb-message" hx-swap="innerHTML" hx-sync="this:drop">{{ tr.msg(ask.go) }}</button></p>
 </div>
 {%- endmatch %}
