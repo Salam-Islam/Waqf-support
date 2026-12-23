@@ -211,7 +211,11 @@ Heuristiques combinées, testées sur le corpus :
 - Le corps complet reste toujours accessible : le bouton « ••• » du message montre ce qui suit le texte nouveau (« Signature et message cité ») ou, si le texte nouveau n'ouvre pas le message, tout le texte d'origine (« Afficher tout »). Ce texte n'est jamais mis en forme.
 - Garde-fous (P1-T6a, `domain::quote`) : on ne coupe qu'en début de ligne et on ne retire qu'une fin du corps. Un en-tête « Le … a écrit : »
   doit contenir un chiffre (la date) et tenir en 300 caractères ; sur deux lignes, seulement si la coupure tombe autour de l'adresse (Gmail coupe juste après l'adresse, ou juste avant quand le nom est long) et que la 2e ligne n'est pas à elle seule un en-tête ; un en-tête coupé en trois lignes n'est pas reconnu. Le texte nouveau est calculé à la réception : un email déjà reçu garde son découpage.
-  Les blocs `>` intercalés avec des réponses sont gardés.
+  Une réponse écrite **sous** la citation, ou entre ses lignes, est toujours gardée, avec l'en-tête et les lignes `>` au-dessus d'elle (audit du 22 déc. 2026, T2) :
+  on ne coupe qu'après la dernière ligne `>` suivie d'un texte de la personne (une signature seule n'en est pas un). Un en-tête suivi d'un texte **sans** `>` ne coupe que
+  s'il porte une adresse entre chevrons (`<…@…>`) ; sinon c'est une phrase (« Le 12, l'imam nous a écrit : »). « Von meinem … » n'est une signature que si la ligne finit par « gesendet ».
+  **Restent cachés** (rien ne les distingue d'une citation ou d'une signature ; « ••• » les montre) : une réponse sous une citation que la messagerie ne marque pas d'un `>`
+  (Outlook, Yahoo), et un texte de 10 lignes ou moins sous une ligne `--`. À l'inverse, une longue ligne citée que la messagerie a coupée sans remettre le `>` fait afficher la citation entière.
 - **Email en HTML seul** (audit du 22 déc. 2026, E10 et T5) : sans partie texte, ou si elle est blanche, le corps est le texte tiré du HTML
   **nettoyé** (§6, donc après ses bornes de taille, de balises et de recopies ), 200 000 caractères au plus
   (`mail::html_text`). Un `<blockquote>` y devient des lignes `> `, que les règles ci-dessus reconnaissent. La recherche, l'extrait, l'écran et la

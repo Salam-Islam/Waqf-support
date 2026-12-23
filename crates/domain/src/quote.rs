@@ -1,6 +1,8 @@
 //! Texte nouveau d'un email (P1-T6a, EMAIL §5) : on retire, en fin de corps, la citation du message précédent et la
 //! signature. On ne coupe qu'en début de ligne et on ne retire qu'une fin : le texte nouveau est toujours un début du
-//! corps. S'il reste moins de 2 caractères visibles, on garde le corps complet (jamais de message vide).
+//! corps. Un texte de la personne écrit sous une citation, ou entre ses lignes, est toujours gardé, avec la citation
+//! au-dessus (audit du 22 déc. 2026) : dans le doute, on montre. S'il reste moins de 2 caractères visibles, on garde le
+//! corps complet (jamais de message vide).
 
 use crate::limits;
 
@@ -58,30 +60,47 @@ pub fn own_text(body: &str) -> &str {
         lines.push((start, raw.trim_end_matches(['\n', '\r'])));
         start += raw.len();
     }
-    let mut end = (0..lines.len()).find(|&i| quote_starts(&lines, i)).unwrap_or(lines.len());
-    end = drop_trailing_quote(&lines, end);
-    if let Some((_, last)) = end.checked_sub(1).and_then(|i| lines.get(i)) {
-        let last = normalize(last).to_lowercase();
-        if last.chars().count() <= limits::MOBILE_SIGNATURE_MAX_CHARS
-            && MOBILE_SIGNATURES.iter().any(|s| last.starts_with(s))
-        {
-            end = drop_trailing_quote(&lines, end - 1);
-        }
-    }
-    // Une ligne `-- ` ne coupe qu'une signature courte : suivie d'un long texte, c'est un séparateur du message.
-    let dash = lines.get(..end).and_then(|kept| kept.iter().rposition(|(_, l)| matches!(*l, "-- " | "--")));
-    if let Some(dash) = dash.filter(|&dash| end.saturating_sub(dash + 1) <= limits::SIGNATURE_MAX_LINES) {
-        end = drop_trailing_quote(&lines, dash);
-    }
+    // Une ligne citée suivie d'un texte de la personne (réponse sous la citation, ou entre ses lignes) n'est pas une fin :
+    // la coupure se cherche après elle.
+    let own = lines.get(..drop_signature(&lines, lines.len())).unwrap_or_default();
+    let from = own.iter().rposition(|(_, line)| quoted(line)).map_or(0, |i| i + 1);
+    let end = (from..lines.len()).find(|&i| quote_starts(&lines, i)).unwrap_or(lines.len());
+    let end = drop_signature(&lines, end);
     let cut = lines.get(end).map_or(body.len(), |(start, _)| *start);
     body.get(..cut).unwrap_or(body).trim_end()
+}
+
+/// Recule `end` au-dessus de la citation et de la signature de fin.
+fn drop_signature(lines: &[(usize, &str)], end: usize) -> usize {
+    let mut end = drop_trailing_quote(lines, end);
+    if let Some((_, last)) = end.checked_sub(1).and_then(|i| lines.get(i)) {
+        let last = normalize(last).to_lowercase();
+        // « Von meinem Handy aus geht es nicht. » est une phrase : la signature allemande finit par « gesendet ».
+        if last.chars().count() <= limits::MOBILE_SIGNATURE_MAX_CHARS
+            && MOBILE_SIGNATURES.iter().any(|s| last.starts_with(s))
+            && (!last.starts_with("von meinem ") || last.ends_with("gesendet"))
+        {
+            end = drop_trailing_quote(lines, end - 1);
+        }
+    }
+    // Une ligne `-- ` ne coupe qu'une signature courte et sans ligne citée : suivie d'un long texte, c'est un séparateur
+    // du message ; suivie d'une citation puis d'un texte, la réponse est dessous.
+    let kept = lines.get(..end).unwrap_or_default();
+    let dash = kept.iter().rposition(|(_, l)| matches!(*l, "-- " | "--")).filter(|dash| {
+        let below = kept.get(dash + 1..).unwrap_or_default();
+        below.len() <= limits::SIGNATURE_MAX_LINES && !below.iter().any(|(_, l)| quoted(l))
+    });
+    dash.map_or(end, |dash| drop_trailing_quote(lines, dash))
+}
+
+fn quoted(line: &str) -> bool {
+    line.trim_start().starts_with('>')
 }
 
 /// Recule `end` tant que la dernière ligne gardée est vide ou citée (`>`).
 fn drop_trailing_quote(lines: &[(usize, &str)], mut end: usize) -> usize {
     while let Some((_, line)) = end.checked_sub(1).and_then(|i| lines.get(i)) {
-        let line = line.trim();
-        if !(line.is_empty() || line.starts_with('>')) {
+        if !(line.trim().is_empty() || quoted(line)) {
             break;
         }
         end -= 1;
@@ -111,7 +130,14 @@ fn quote_starts(lines: &[(usize, &str)], i: usize) -> bool {
     let around_address = line.contains('@') || line.ends_with('<');
     let joined = format!("{line} {next}");
     let wrapped = !line.ends_with(':') && around_address && joined.contains('@') && !header(&next) && header(&joined);
-    header(&line) || wrapped || outlook || original
+    // Un en-tête écrit par une messagerie annonce des lignes `>`, ou porte l'adresse entre chevrons quand elle ne marque
+    // pas les lignes citées (Yahoo). Sinon (« Le 12, l'imam nous a écrit : »), c'est une phrase de la personne.
+    let announces = |text: &str, after: usize| {
+        let first = lines.iter().skip(after).map(|(_, l)| l).find(|l| !l.trim().is_empty());
+        let address = text.split_once('<').and_then(|(_, rest)| rest.split_once('>'));
+        first.is_some_and(|l| quoted(l)) || address.is_some_and(|(address, _)| address.contains('@'))
+    };
+    (header(&line) && announces(&line, i + 1)) || (wrapped && announces(&joined, i + 2)) || outlook || original
 }
 
 fn header(line: &str) -> bool {

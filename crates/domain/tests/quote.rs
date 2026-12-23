@@ -23,7 +23,7 @@ fn ac_p1_t6_new_text_cuts_known_separators() -> R<()> {
         .filter_map(|e| e.ok()?.file_name().into_string().ok()?.strip_suffix(".in.txt").map(str::to_owned))
         .collect();
     names.sort();
-    assert!(names.len() >= 23, "corpus complet");
+    assert!(names.len() >= 28, "corpus complet");
     for name in names {
         let body = std::fs::read_to_string(dir.join(format!("{name}.in.txt")))?;
         let expected = std::fs::read_to_string(dir.join(format!("{name}.out.txt")))?;
@@ -44,11 +44,9 @@ fn ac_p1_t6_new_text_never_empty() {
     assert_eq!(new_text("ok\n> a"), NewText::Trimmed("ok".to_owned()));
 }
 
-proptest! {
-    /// Le texte nouveau est toujours un début du corps (on ne retire qu'une fin), d'au moins 2 caractères visibles,
-    /// et différent du corps complet.
-    #[test]
-    fn prop_new_text_is_nonempty_prefix(lines in proptest::collection::vec(
+/// Lignes d'un email : texte, citations, signatures et en-têtes de citation, dans un ordre quelconque.
+fn quote_lines() -> impl Strategy<Value = Vec<String>> {
+    proptest::collection::vec(
         prop_oneof![
             "[a-zé ]{0,12}".prop_map(String::from),
             Just("> cité".to_owned()),
@@ -62,13 +60,29 @@ proptest! {
             Just("-----Original Message-----".to_owned()),
             Just("From: X".to_owned()),
             Just("Sent: 4 Dec 2026".to_owned()),
-        ], 0..12)) {
+        ],
+        0..12,
+    )
+}
+
+proptest! {
+    /// Le texte nouveau est toujours un début du corps (on ne retire qu'une fin), d'au moins 2 caractères visibles,
+    /// et différent du corps complet.
+    #[test]
+    fn prop_new_text_is_nonempty_prefix(lines in quote_lines()) {
         let body = lines.join("\n");
         if let NewText::Trimmed(text) = new_text(&body) {
             prop_assert!(body.starts_with(&text));
             prop_assert!(text.trim().chars().count() >= 2);
             prop_assert_ne!(text.as_str(), body.trim_end());
         }
+    }
+
+    /// Un texte écrit sous une ligne citée se voit toujours, quoi qu'il y ait avant et quelle que soit la citation qui suit.
+    #[test]
+    fn prop_new_text_shows_reply_below_quote(before in quote_lines(), after in 0_usize..3) {
+        let body = format!("{}\n> cité\nUn écran de 32 pouces.\n{}", before.join("\n"), "> fin\n".repeat(after));
+        prop_assert!(shown(&body).ends_with("\n> cité\nUn écran de 32 pouces."), "{}", body);
     }
 }
 
@@ -107,4 +121,49 @@ fn ac_p1_t20_gmail_header_wrapped_before_address() {
     assert_eq!(new_text(quoted), NewText::Whole);
     // Coupure sur « < » mais aucune adresse sur les deux lignes : pas un en-tête.
     assert_eq!(new_text("Merci\nLe 3 mars, l'imam <\na écrit :\nla suite"), NewText::Whole);
+}
+
+/// Audit du 22 déc. 2026 (domaine texte, T2) : la réponse écrite sous la citation, ou entre ses lignes, n'est jamais
+/// rangée avec « Signature et message cité ».
+#[test]
+fn ac_p1_t6_reply_below_quote_is_shown() {
+    let header = "Le 3 déc. 2026 à 10:00, Support <s@example.org> a écrit :";
+    // Ni une signature au-dessus de la citation, ni une citation au bout, ni une signature mobile ne la cachent.
+    for (body, kept) in [
+        (format!("Bonjour,\n-- \nNadia\n{header}\n> Quel modèle ?\nUn 32 pouces."), None),
+        (format!("Ok\n{header}\n> a\nUn 32 pouces.\n> b\n"), Some(format!("Ok\n{header}\n> a\nUn 32 pouces."))),
+        (
+            format!("Ok\n{header}\n> a\nUn 32 pouces.\n\nEnvoyé de mon iPhone"),
+            Some(format!("Ok\n{header}\n> a\nUn 32 pouces.")),
+        ),
+        // Outlook et « message d'origine » : une réponse sous des lignes `>` se voit aussi.
+        ("Ok\n-----Original Message-----\n> a\nUn 32 pouces.".to_owned(), None),
+        // Une seconde citation, après la réponse, se retire.
+        (format!("{header}\n> a\nUn 32 pouces.\n{header}\n> b"), Some(format!("{header}\n> a\nUn 32 pouces."))),
+    ] {
+        assert_eq!(new_text(&body), kept.map_or(NewText::Whole, NewText::Trimmed), "{body}");
+    }
+    // Seule une signature suit la citation : elle reste retirée avec elle.
+    for signature in ["-- \nNadia", "Envoyé de mon iPhone", "Von meinem iPhone gesendet"] {
+        assert_eq!(shown(&format!("Bien reçu\n{header}\n> a\n\n{signature}")), "Bien reçu", "{signature}");
+    }
+}
+
+/// Un en-tête suivi d'un texte sans `>` n'est une citation que s'il porte une adresse entre chevrons, comme l'écrivent
+/// les messageries qui ne marquent pas les lignes citées ; sinon, c'est une phrase de la personne.
+#[test]
+fn ac_p1_t6_header_without_marks_needs_an_address() {
+    let cut = "Ok merci\nOn Mon, Dec 4, 2026 at 10:12 AM, Support <s@example.org> wrote:\n\nHello";
+    assert_eq!(shown(cut), "Ok merci");
+    for sentence in [
+        "Bonjour,\nLe 12, l'imam nous a écrit :\n\nle Fajr est faux.",
+        "Bonjour,\nLe 12, l'imam nous a écrit :",
+        "Bonjour,\nLe 12, tresorier@example.org a écrit :\nle Fajr est faux.",
+        "Bonjour,\nLe 12, tresorier@example.org\na écrit :\nle Fajr est faux.",
+        "Bonjour,\nLe 12 (vu < 5 fois), x@example.org a écrit :\nle Fajr est faux.",
+    ] {
+        assert_eq!(new_text(sentence), NewText::Whole, "{sentence}");
+    }
+    // Suivi de lignes citées, même après une ligne vide, le même en-tête sans adresse coupe.
+    assert_eq!(shown("Ok merci\nLe 12/12/26, Support a écrit :\n\n> Salam"), "Ok merci");
 }
