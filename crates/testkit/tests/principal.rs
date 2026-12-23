@@ -68,7 +68,7 @@ fn ac_p0_t4_principal_built_only_by_authn() -> TestResult {
 }
 
 /// P0-T8b : seules `domain`, `testkit` et `authn` lèvent `disallowed-methods` (exception déclarée dans leur
-/// `Cargo.toml`). Un `clippy.toml` propre à une crate (`jobs`, pour `CanIngest`, P1-T5c) remplace le fichier racine :
+/// `Cargo.toml`). Un `clippy.toml` propre à une crate (`jobs`, P1-T5c ; `app`, pour `CanExportPerson`, P2-T8b3) remplace le fichier racine :
 /// il doit garder `Principal::new` interdit.
 #[test]
 fn ac_p0_t8b_principal_only_from_authn() -> TestResult {
@@ -92,7 +92,7 @@ fn ac_p0_t8b_principal_only_from_authn() -> TestResult {
         }
     }
     configs.sort();
-    assert_eq!(configs, ["jobs"], "clippy.toml propres à une crate");
+    assert_eq!(configs, ["app", "jobs"], "clippy.toml propres à une crate");
     Ok(())
 }
 
@@ -302,5 +302,38 @@ fn ac_p2_t8b_replay_capability_only_in_erasure_job() -> TestResult {
     }
     assert!(offenders.is_empty(), "`CanErasePerson` de rejeu créée hors de la tâche :\n{}", offenders.join("\n"));
     assert!(!erasure_replay_allowed(Path::new("crates/jobs/src/outbox.rs")));
+    Ok(())
+}
+
+/// Une interdiction du `clippy.toml` racine manque dans celui d'`app` : seulement celle de la commande d'export (P2-T8b3).
+#[test]
+fn ac_p2_t8b_export_app_keeps_other_clippy_bans() -> TestResult {
+    let bans = |path: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        let text = fs::read_to_string(root().join(path))?;
+        Ok(text.lines().filter(|line| line.contains("path = \"domain::authz::")).map(str::to_owned).collect())
+    };
+    let kept = bans("crates/app/clippy.toml")?;
+    let lifted: Vec<String> = bans("clippy.toml")?.into_iter().filter(|ban| !kept.contains(ban)).collect();
+    let [only] = lifted.as_slice() else { return Err(format!("une seule levée attendue : {lifted:?}").into()) };
+    assert!(only.contains("CanExportPerson::for_server_command"), "{only}");
+    Ok(())
+}
+
+/// P2-T8b3 : la capacité d'exporter les données d'un contact n'est créée que par la commande du serveur.
+#[test]
+fn ac_p2_t8b_export_capability_only_in_server_command() -> TestResult {
+    let root = root();
+    let mut files = Vec::new();
+    rust_files(&root, &mut files)?;
+    let needle = format!("{}_server_command", "for"); // construit ici pour que ce fichier ne se détecte pas lui-même
+    let mut users = Vec::new();
+    for file in &files {
+        let relative = file.strip_prefix(&root)?;
+        if !is_test_code(relative) && fs::read_to_string(file)?.contains(&needle) {
+            users.push(relative.display().to_string());
+        }
+    }
+    users.sort();
+    assert_eq!(users, ["crates/app/src/main.rs", "crates/domain/src/authz.rs", "crates/testkit/src/erasure.rs"]);
     Ok(())
 }

@@ -14,12 +14,12 @@ La même page va du trajet à la conversation puis au champ de réponse : jamais
 
 | Zone | Largeur | Contenu |
 |---|---|---|
-| Navigation | 88 px, indigo | icône et mot : À moi, Libres, Mentions, Toutes ; Réponses types, Membres ; en bas Réglages et le profil |
-| Liste | 316 px, ivoire | onglets À traiter, En attente, En pause, avec leur compte ; les urgentes d'abord, puis les plus anciennes ; Résolues, Spam et En retard dans « Trier et filtrer » |
+| Navigation | 88 px, indigo | icône et mot : À moi, Libres, Mentions, Toutes ; Réponses types, Équipe ; en bas Réglages et le profil |
+| Liste | 316 px, ivoire | onglets À traiter, En attente, En pause, avec leur compte ; les urgentes d'abord, puis les plus anciennes ; En retard en tête s'il y en a ; Résolues et Spam dans « Trier et filtrer » |
 | Demande | le reste, texte de 740 px au plus, blanc | en-tête, trajet, conversation, un seul champ |
 | Panneau | 304 px, repliable | diagnostic (s'il y a une IA), contact, classement |
 
-- Sous 1200 px, le panneau passe par-dessus la page ; sous 860 px, la liste se plie ; sous 600 px, une zone à la fois.
+- Sous 1360 px, le panneau passe par-dessus la page ; sous 992 px, la liste se plie ; sous 768 px, une zone à la fois.
 - **En-tête** : l'objet sur toute la largeur ; dessous, le contact, l'état, « Passer à », « Pause », « … », « Résoudre ».
 - **Trajet** : les étapes avec leur heure, au-dessus de la conversation. Une étape absente n'est pas montrée.
 - **Conversation** : tous les messages du même côté, initiales en tête ; contact sur ivoire, équipe sur lapis clair, note interne sur safran avec un cadenas et le mot « Note interne ».
