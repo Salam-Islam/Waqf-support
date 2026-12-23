@@ -98,23 +98,25 @@ pub async fn due(pool: &PgPool, now: Timestamp, limit: u16) -> Result<Vec<Expire
 }
 
 /// Les images non expirées dont la copie n'a pas été tentée (`pending`, formats d'image de la liste fermée), au plus
-/// `limit`, les plus anciennes d'abord ; avec `after`, seulement celles qui suivent cette pièce.
+/// `limit`, hors `tried`. À tour de rôle entre les messages : la première image de chaque message (les plus anciens
+/// d'abord), puis la deuxième de chacun, etc. Une image déjà essayée compte dans le tour de son message ; un message chargé d'images ne retarde pas ceux des autres.
 pub async fn pending_images(
     pool: &PgPool,
     now: Timestamp,
-    after: Option<&str>,
+    tried: &[String],
     limit: u16,
 ) -> Result<Vec<PendingImage>, RepoError> {
     let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
-        "SELECT id::text, blob_sha256 FROM attachments
+        "SELECT id::text, blob_sha256 FROM (
+           SELECT id, blob_sha256, row_number() OVER (PARTITION BY message_id ORDER BY id) AS turn FROM attachments
          WHERE scan = 'pending' AND purged_at IS NULL AND sniffed_mime IN ('image/jpeg', 'image/png', 'image/gif', 'image/webp')
            AND expires_at > 'epoch'::timestamptz + $2 * interval '1 microsecond'
-           AND ($3::uuid IS NULL OR id > $3::uuid)
-         ORDER BY id LIMIT $1",
+         ) AS waiting WHERE id <> ALL($3::text[]::uuid[])
+         ORDER BY turn, id LIMIT $1",
     )
     .bind(i64::from(limit))
     .bind(now.as_unix_micros())
-    .bind(after)
+    .bind(tried)
     .fetch_all(pool)
     .await?;
     rows.into_iter().map(|(id, sha)| Ok(PendingImage { id, sha: sha_of(sha)? })).collect()
