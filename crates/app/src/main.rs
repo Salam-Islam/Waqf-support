@@ -25,6 +25,7 @@ use anyhow::{Context, Result};
 use domain::mailbox::SendMode;
 use domain::{ConversationPrefix, EmailAddress, Locale, Timestamp, limits};
 use jobs::heartbeat::{Beat, Heartbeats};
+use jobs::pass_log::Task;
 use jobs::supervise::Exit;
 use serde::Deserialize;
 use sqlx::Connection;
@@ -261,7 +262,12 @@ async fn migrate(config: &Config, bootstrap_role: Option<&str>) -> Result<()> {
     let mut conn = PgConnection::connect_with(&options).await.context("connexion à la base impossible")?;
     match bootstrap_role {
         Some(_) => store::setup::bootstrap(&mut conn).await?,
-        None => store::setup::migrate(&mut conn).await?,
+        None => {
+            let late = store::setup::migrate(&mut conn).await?;
+            if !late.is_empty() {
+                tracing::warn!(migrations = ?late, "migrations jouées après de plus récentes : vérifier qu'elles ne les défont pas");
+            }
+        }
     }
     tracing::info!(amorcage = bootstrap_role.is_some(), "migrations jouées");
     Ok(())
@@ -287,7 +293,9 @@ async fn check_role_at_startup(options: PgConnectOptions) -> Result<()> {
         return Ok(());
     };
     match store::setup::check_app_role(&mut conn).await {
-        Err(e @ (SetupError::AppIsSuperuser | SetupError::AppIsOwner)) => Err(e).context("démarrage refusé"),
+        Err(e @ (SetupError::AppIsSuperuser | SetupError::AppIsOwner | SetupError::AppIsPrivileged)) => {
+            Err(e).context("démarrage refusé")
+        }
         Err(e) => {
             tracing::warn!(%e, "rôle non vérifié au démarrage");
             Ok(())
@@ -423,8 +431,9 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
         imap_source(mailbox, secret)
     };
     jobs::supervise::every(&mut pause, limits::SETTLE_POLL_INTERVAL, || async {
-        let timed = jobs::pass_log::start("controle_envoyes");
-        match jobs::outbox::settle_unknown(&pool, connect, web::SystemClock.now()).await {
+        let work = jobs::outbox::settle_unknown(&pool, connect, web::SystemClock.now());
+        let (timed, settled) = jobs::pass_log::watch(Task::SentCheck, work).await;
+        match settled {
             Ok(settled) => {
                 if settled.any() {
                     tracing::info!(
@@ -451,11 +460,11 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
 /// Les fichiers joints (P1-T7d2) sont relus dans `blob_dir` ; sans lui, une réponse avec fichier ne part pas.
 async fn send_replies(
     pool: sqlx::PgPool,
-    credentials_dir: PathBuf,
-    blob_dir: Option<PathBuf>,
+    (credentials_dir, blob_dir): (PathBuf, Option<PathBuf>),
     keys: Arc<mail::reply::ReplyKeys>,
     prefix: ConversationPrefix,
     origin: String,
+    verdict: Arc<jobs::outbox::Verdict>,
     mut pause: StopPause,
 ) -> Exit {
     use jobs::reception::Pause;
@@ -470,22 +479,28 @@ async fn send_replies(
     let open = jobs::outbox::smtp_opener(&credentials_dir);
     let stop = pause.clone();
     jobs::supervise::every(&mut pause, limits::OUTBOX_POLL_INTERVAL, || async {
-        let timed = jobs::pass_log::start("envoi");
-        match jobs::outbox::run_batch(&pool, keys.signer(), &prefix, blobs.as_ref(), &open, &web::SystemClock, || {
-            stop.stopping()
-        })
-        .await
-        {
+        let stopping = || stop.stopping();
+        let replies =
+            jobs::outbox::run_batch(&pool, keys.signer(), &prefix, blobs.as_ref(), &open, &web::SystemClock, stopping);
+        let (timed, sent) = jobs::pass_log::watch(Task::Sending, replies).await;
+        match sent {
             (handled, Ok(())) => timed.done(handled),
             (handled, Err(error)) => {
                 tracing::error!(%error, "envoi des réponses : base illisible");
                 timed.failed(handled);
             }
         }
-        if let (_, Err(error)) =
-            jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, || stop.stopping()).await
-        {
-            tracing::error!(%error, "envoi des annonces d'équipe : base illisible");
+        if let Err(error) = verdict.refresh(&pool).await {
+            tracing::warn!(%error, "réponses bloquées non comptées : la surveillance garde le dernier état connu");
+        }
+        let notices = jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, stopping);
+        let (timed, sent) = jobs::pass_log::watch(Task::Notices, notices).await;
+        match sent {
+            (handled, Ok(())) => timed.done(handled),
+            (handled, Err(error)) => {
+                tracing::error!(%error, "envoi des annonces d'équipe : base illisible");
+                timed.failed(handled);
+            }
         }
     })
     .await;
@@ -541,14 +556,16 @@ async fn wake_snoozed(
     delays: domain::sla::AutoDelays,
     mut pause: StopPause,
 ) -> Exit {
-    // Purge des brouillons oubliés (P1-T12f) et auto-résolution, auto-clôture (P2-T4), même tâche (elle tourne
+    // Purge des brouillons oubliés (P1-T12f), des traces d'accès (audit du 22 déc. 2026) et auto-résolution, auto-clôture (P2-T4), même tâche (elle tourne
     // toujours) : chacune son propre battement.
     let mut drafts_pause = pause.named("purge_brouillons");
+    let mut access_pause = pause.named("purge_acces");
     let mut aging_pause = pause.named("echeances");
     let repo = store::conversation::PgRepo::new(pool.clone());
     tokio::join!(
         jobs::timers::run(&repo, &web::SystemClock, &mut pause),
         jobs::drafts::run(&pool, &web::SystemClock, &mut drafts_pause),
+        jobs::access_purge::run(&pool, &web::SystemClock, &mut access_pause),
         jobs::timers::run_auto_status(&repo, &web::SystemClock, close, delays, &mut aging_pause),
     );
     Exit::Stopped
@@ -894,7 +911,7 @@ fn log_filter(level: Level) -> Targets {
 /// Cible sous laquelle sqlx signale chaque requête SQL finie.
 const SQL_TARGET: &str = "sqlx::query";
 
-/// Porte la durée de chaque requête SQL finie à `note` (le compte de la requête web en cours, P2-T19c). De l'événement
+/// Porte la durée de chaque requête SQL finie à `note` (le compte de la requête web ou du passage en cours, P2-T19). De l'événement
 /// de sqlx, seule la durée est lue : jamais le texte de la requête.
 struct QueryTally(fn(std::time::Duration));
 
@@ -1071,7 +1088,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
                 .context("résultat non affiché")?;
             return Ok(ExitCode::SUCCESS);
         }
-        Command::Serve => serve_logs(level, std::io::stdout, web::note_query).init(),
+        Command::Serve => serve_logs(level, std::io::stdout, store::tally::note_query).init(),
     }
 
     // Réglages des échéances lus avant de lancer la moindre tâche : un réglage refusé arrête `app` tout de suite, au
@@ -1140,6 +1157,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         let start = move |pause| ingest(pool.clone(), dir.clone(), pause);
         tasks.push(("releve", spawn_supervised("releve", start, pause.clone())));
     }
+    let sending = Arc::new(jobs::outbox::Verdict::default());
     match (config.send_replies, credentials_dir()) {
         (false, _) => {}
         (true, Some(dir)) => {
@@ -1151,9 +1169,10 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             tasks.push(("controle_envoyes", spawn_supervised("controle_envoyes", start, pause.clone())));
             let (pool, blob_dir) = (jobs_pool.clone(), config.blob_dir.clone());
             let origin = web::PublicOrigin::parse(&config.public_origin)?.as_str().to_owned();
+            let sending = sending.clone();
             let start = move |pause| {
-                let (dir, blobs) = (dir.clone(), blob_dir.clone());
-                send_replies(pool.clone(), dir, blobs, keys.clone(), prefix.clone(), origin.clone(), pause)
+                let (dirs, sending) = ((dir.clone(), blob_dir.clone()), sending.clone());
+                send_replies(pool.clone(), dirs, keys.clone(), prefix.clone(), origin.clone(), sending, pause)
             };
             tasks.push((SEND_TASK, spawn_supervised("envoi", start, pause.clone())));
         }
@@ -1200,7 +1219,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         let start = move |pause| audit_anchor(pools.clone(), dir.clone(), to.clone(), audit.clone(), pause);
         tasks.push(("empreinte_audit", spawn_supervised("empreinte_audit", start, pause)));
     }
-    let health = jobs::health::Health { beats, canary: verdict, audit, reconcile: reconciled };
+    let health = jobs::health::Health { beats, canary: verdict, audit, reconcile: reconciled, sending };
     let closing = changes.clone();
     // Copies reconstruites des pièces jointes (P1-T7c1) : sans dossier lisible, la page liste les pièces sans aperçu.
     let blobs = config.blob_dir.as_deref().and_then(|dir| match store::blobs::FsBlobStore::open(dir) {
@@ -1331,6 +1350,40 @@ mod tests {
         assert!(*elapsed >= Duration::from_millis(20) && *elapsed < Duration::from_secs(30), "{elapsed:?}");
         let text = String::from_utf8(captured.0.lock().map_err(|_| anyhow::anyhow!("tampon"))?.clone())?;
         assert!(!text.contains("texte-de-la-requete") && !text.contains("pg_sleep"), "{text}");
+        Ok(())
+    }
+
+    /// P2-T19 : de bout en bout, le vrai sqlx sous le vrai journal du service. La ligne d'un passage de tâche de fond
+    /// porte exactement ses champs fixes, le nombre de ses requêtes SQL et leur durée ; jamais leur texte.
+    #[tokio::test]
+    async fn ac_p2_t19_pass_line_carries_real_database_work() -> anyhow::Result<()> {
+        use anyhow::Context;
+        use sqlx::Connection;
+        let url = std::env::var("DATABASE_URL").map_err(|_| anyhow::anyhow!("DATABASE_URL exigée pour ce test"))?;
+        let mut connection = sqlx::PgConnection::connect(&url).await?;
+        let captured = Captured::default();
+        let writer = captured.clone();
+        {
+            let logs = serve_logs(Level::INFO, move || writer.clone(), store::tally::note_query);
+            let _guard = tracing::subscriber::set_default(logs);
+            let (timed, done) = jobs::pass_log::watch(jobs::pass_log::Task::Wake, async {
+                sqlx::query("SELECT 'fidele@example.org'").execute(&mut connection).await?;
+                sqlx::query("SELECT pg_sleep(0.02)").execute(&mut connection).await
+            })
+            .await;
+            done?;
+            timed.done(1);
+        }
+        let text = String::from_utf8(captured.0.lock().map_err(|_| anyhow::anyhow!("tampon"))?.clone())?;
+        assert_eq!(text.lines().count(), 1, "une seule ligne : {text}");
+        let (_, fields) = text.split_once("\"fields\":{").context("champs absents")?;
+        let (fields, _) = fields.split_once('}').context("fin des champs absente")?;
+        let (start, rest) = fields.split_once("\"duration_ms\":").context("durée absente")?;
+        assert_eq!(start, r#""message":"passage","task":"reveil","outcome":"ok","items":1,"#);
+        let (duration_ms, db_ms) = rest.split_once(",\"queries\":2,\"db_ms\":").context("deux requêtes attendues")?;
+        let (duration_ms, db_ms): (u64, u64) = (duration_ms.parse()?, db_ms.parse()?);
+        assert!((20..=duration_ms).contains(&db_ms), "{text}");
+        assert!(!text.contains("SELECT") && !text.contains("example.org"), "{text}");
         Ok(())
     }
 

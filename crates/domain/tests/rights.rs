@@ -273,3 +273,10 @@ fn ac_p5_t14_team_changes_exhaustive() -> TestResult {
     }
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (D-5) : seuls ces droits en plus ont déjà une fonction livrée ; les autres se disent « à venir ».
+#[test]
+fn ac_p5_t14_extras_in_effect_list() {
+    let acting: Vec<Extra> = Extra::ALL.into_iter().filter(|extra| extra.in_effect()).collect();
+    assert_eq!(acting, [Extra::EditBot, Extra::SharedMacros, Extra::TagCatalog]);
+}

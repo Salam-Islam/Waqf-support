@@ -1,0 +1,8 @@
+{{ tr.msg("resolve-unanswered") }}
+<form hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ version }}" autocomplete="off">
+<input type="hidden" name="value" value="resolve">
+{%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}
+<input type="hidden" name="confirm" value="1">
+<button class="btn-2" autofocus>{{ tr.msg("resolve-anyway") }}</button>
+</form>

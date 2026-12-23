@@ -1,5 +1,6 @@
 //! Persistance PostgreSQL.
 
+pub mod access_purge;
 pub mod access_reset;
 pub mod agents;
 pub mod attachments;
@@ -10,6 +11,7 @@ pub mod bot;
 pub mod bot_live;
 pub mod bot_review;
 pub mod bot_rollback;
+pub mod bounce;
 pub mod canary;
 pub mod conversation;
 pub mod drafts;
@@ -38,4 +40,5 @@ pub mod send_mode;
 pub mod sessions;
 pub mod setup;
 pub mod tags;
+pub mod tally;
 pub mod team;

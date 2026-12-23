@@ -80,6 +80,13 @@ pub const DRAFT_KEEP: Duration = Duration::from_hours(720);
 pub const DRAFT_PURGE_BATCH_MAX: i64 = 1_000;
 /// Brouillons : pause entre deux passages de la purge.
 pub const DRAFT_PURGE_INTERVAL: Duration = Duration::from_hours(1);
+/// Traces d'accès (audit du 22 déc. 2026) : une session finie (expirée ou révoquée) et une invitation expirée, utilisée ou
+/// non, sont oubliées après ce délai. La dernière session de chaque compte reste (dernière activité, revue des accès).
+pub const ACCESS_TRACE_KEEP: Duration = Duration::from_hours(720);
+/// Traces d'accès oubliées par passage, au plus, de chaque sorte (la suite au passage suivant).
+pub const ACCESS_PURGE_BATCH_MAX: i64 = 1_000;
+/// Traces d'accès : pause entre deux passages de la purge.
+pub const ACCESS_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 /// Effacement d'un contact (P2-T8b) : la tâche `effacement` passe toutes les `ERASURE_POLL_INTERVAL`. À chaque passage,
 /// au plus `ERASURE_BATCH_MAX` identifiants copiés dans la liste hors base et contenus supprimés du stockage (la suite
 /// au passage suivant) ; le rejeu essaie chaque contact de la liste pas encore effacé, borné par la liste. La liste se lit jusqu'à `ERASURE_LIST_MAX_BYTES` (4 Mio, plus de 100 000
@@ -504,6 +511,10 @@ pub const MESSAGE_FOLD_CHARS: usize = 1_200;
 pub const SMTP_TIMEOUT_SECS: u64 = 30;
 /// File d'envoi (P1-T9b2) : délais avant la relance après la 1re, 2e, 3e et 4e tentative échouée, en secondes.
 pub const OUTBOX_BACKOFF_SECS: [u64; 4] = [60, 300, 900, 3_600];
+/// File d'envoi (audit du 22 déc. 2026, E4) : une réponse dont la boîte est inutilisable (mot de passe ou chiffrement
+/// refusé) reste en file ce temps au plus depuis son départ prévu, un essai par heure une fois le barème épuisé. Après,
+/// elle passe en échec et la demande revient à l'équipe : au-delà d'un jour, mieux vaut qu'un agent le sache.
+pub const OUTBOX_HOLD_MAX: Duration = Duration::from_hours(24);
 /// File d'envoi : un travailleur qui réserve une ligne la garde ce temps ; passé ce délai, une autre tentative peut la reprendre.
 pub const OUTBOX_LEASE_SECS: u64 = 300;
 /// Envoi des réponses (P1-T9b3) : lignes de l'outbox traitées au plus par cycle, puis pause.

@@ -173,7 +173,7 @@ async fn ac_p1_t9b_recipient_frozen_at_queue() -> TestResult {
     .await?;
     let mut conn = pool.acquire().await?;
     let outbox_id: String = sqlx::query_scalar("SELECT id::text FROM outbox").fetch_one(&pool).await?;
-    let claimed = send::Claimed { outbox_id, message_id: message.to_string(), attempts: 1 };
+    let claimed = send::Claimed { outbox_id, message_id: message.to_string(), attempts: 1, due_us: 0 };
     let context = send::context(&mut conn, &claimed).await?.ok_or("contexte absent")?;
     assert_eq!(context.recipient.as_deref(), Some("nadia@example.net"));
     // Une ligne d'avant la migration n'a pas d'adresse figée. La base interdit désormais de la retirer : pour en
@@ -299,7 +299,7 @@ async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send() -> TestResult {
     assert_eq!((sent.email.as_str(), sent.verified), ("b-bonne@example.net", true));
     let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
     let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
-    let page = inbox::conversation(&mut conn, number).await?.ok_or("absente")?;
+    let page = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
     assert_eq!(page.head.contact_email.as_deref(), Some("b-bonne@example.net"));
     assert!(page.head.contact_email_verified);
     let sla = inbox::SlaClock { policy: domain::sla::SlaPolicy::default(), now: domain::Timestamp::EPOCH };
@@ -312,7 +312,7 @@ async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send() -> TestResult {
         .await?;
     let sent = recipient::primary(&mut conn, &id.to_string()).await?.ok_or("sans destinataire")?;
     assert_eq!((sent.email.as_str(), sent.verified), ("c-autre@example.net", false));
-    let page = inbox::conversation(&mut conn, number).await?.ok_or("absente")?;
+    let page = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
     assert_eq!(
         (page.head.contact_email.as_deref(), page.head.contact_email_verified),
         (Some("c-autre@example.net"), false)
@@ -347,6 +347,39 @@ async fn queued_reply(pool: &PgPool) -> TestResult<(ConversationId, MessageId)> 
     queue(&app, &decided, "Salam").await?;
     sqlx::query("UPDATE outbox SET not_before = 'epoch', next_attempt_at = 'epoch'").execute(pool).await?;
     Ok((id, message))
+}
+
+/// P1-T22f : une demande a une réponse dès qu'une réponse publique existe, même en échec ; annulée, elle ne compte pas ; une
+/// note interne non plus.
+#[tokio::test]
+async fn ac_p1_t22_answered_means_a_public_reply() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, _) = queued_reply(&pool).await?;
+    let other: String = sqlx::query_scalar(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT contact_id, mailbox_id, channel, 'Autre', 'open', now() FROM conversations RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(!store::reply::answered(&pool, ConversationId::parse(&other)?).await?, "la réponse d'une autre demande");
+    for (kind, delivery, expected) in [
+        ("public_reply", "queued", true),
+        ("public_reply", "failed", true),
+        ("public_reply", "cancelled", false),
+        ("internal_note", "none", false),
+    ] {
+        sqlx::query(
+            "UPDATE messages SET kind = $2::text::message_kind, delivery = $3::text::message_delivery
+              WHERE conversation_id = $1::uuid AND author_agent_id IS NOT NULL",
+        )
+        .bind(id.to_string())
+        .bind(kind)
+        .bind(delivery)
+        .execute(&pool)
+        .await?;
+        assert_eq!(store::reply::answered(&pool, id).await?, expected, "{kind} {delivery}");
+    }
+    Ok(())
 }
 
 /// Comme le travailleur d'envoi : la retenue des boîtes en marche parallèle (transaction à part), les baux échus, puis la
@@ -574,6 +607,36 @@ async fn ac_p1_t9_settled_reply_reported_once() -> TestResult {
     Ok(())
 }
 
+/// Retrouvé dans « Envoyés », mais entre la lecture et l'écriture un avis de non-remise a donné l'issue de la ligne, ou
+/// une ligne plus récente existe : rien ne change (P2-T4c2 ; l'avis lui-même : `testkit/tests/bounce.rs`).
+#[tokio::test]
+async fn ac_p2_t4_bounce_settle_needs_the_last_line_still_unknown() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, message) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let cap = testkit::send_worker_capability;
+    send::finish_failed(&app, cap(), &claimed, "unknown_result", None, at_us(T0)?).await?;
+    let mailbox_id: String = sqlx::query_scalar("SELECT id::text FROM mailboxes").fetch_one(&pool).await?;
+    let item = send::Unsettled { outbox_id: claimed.outbox_id, message_id: message.to_string(), mailbox_id };
+    for (change, undo) in [
+        ("UPDATE outbox SET send_error = 'smtp_permanent'", "UPDATE outbox SET send_error = 'unknown_result'"),
+        (
+            "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, dead_at, send_error, created_at)
+             SELECT kind, 'send_email:0:2', payload, message_id, recipient, now(), 'unknown_result', created_at + interval '1 minute' FROM outbox",
+            "DELETE FROM outbox WHERE idempotency_key = 'send_email:0:2'",
+        ),
+    ] {
+        sqlx::query(change).execute(&pool).await?;
+        assert!(!send::settle_sent(&app, cap(), &item, at_us(T0 + SECOND)?).await?, "{change}");
+        assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'sent'").await?, 0);
+        assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'reply.settled_sent'").await?, 0);
+        sqlx::query(undo).execute(&pool).await?;
+    }
+    assert!(send::settle_sent(&app, cap(), &item, at_us(T0 + SECOND)?).await?, "la ligne est de nouveau inconnue");
+    Ok(())
+}
+
 /// Un message annulé (ou déjà parti) ne se réserve plus.
 #[tokio::test]
 async fn ac_p1_t9b_claim_skips_message_no_longer_queued() -> TestResult {
@@ -764,7 +827,7 @@ async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote() -> TestRe
     let (id, message) = queued_reply(&pool).await?;
     let app = app_pool(&pool).await?;
     let outbox_id: String = sqlx::query_scalar("SELECT id::text FROM outbox").fetch_one(&pool).await?;
-    let claimed = send::Claimed { outbox_id, message_id: message.to_string(), attempts: 1 };
+    let claimed = send::Claimed { outbox_id, message_id: message.to_string(), attempts: 1, due_us: 0 };
     // Le texte cité par l'aperçu, après avoir vérifié que l'envoi citerait le même.
     let quoted = || async {
         let mut conn = app.acquire().await?;
@@ -1347,5 +1410,66 @@ async fn ac_p1_t8c_unknown_send_result_signals_open_pages() -> TestResult {
     assert!(claim_at(&app, T0 + 86_400 * SECOND).await?.is_none());
     assert_eq!(outcome(&pool).await?.1, "failed");
     assert_eq!(signalled(&mut listener).await?, Some(id.to_string()));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (E4) : une reprise accordée après la dernière tentative laisse la ligne réservable, avec sa trace
+/// de remise. La boîte est dite bloquée au deuxième refus, pas au premier ni pour un échec ordinaire.
+#[tokio::test]
+async fn ac_p1_t9c_retry_after_the_last_attempt_stays_claimable() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let hour = Some(std::time::Duration::from_hours(1));
+    let due: i64 = sqlx::query_scalar("SELECT (extract(epoch FROM not_before) * 1000000)::bigint FROM outbox")
+        .fetch_one(&pool)
+        .await?;
+    for (rank, attempts) in [(1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 5), (7, 5)] {
+        let at = T0 + i64::from(rank) * 3_600 * SECOND;
+        let claimed = claim_at(&app, at).await?.ok_or("la ligne doit rester réservable")?;
+        assert_eq!((claimed.attempts, claimed.due_us), (attempts, due), "essai {rank}");
+        let (cap, sha) = (testkit::send_worker_capability(), domain::ports::RawSha256::from_bytes([7; 32]));
+        send::record_handover(&app, &cap, &claimed, "nadia@example.net", &sha, 1, at_us(at)?).await?;
+        for (code, blocked) in [("smtp_transient:451", false), ("network", false), ("tls", rank > 1)] {
+            sqlx::query("UPDATE outbox SET send_error = $1").bind(code).execute(&pool).await?;
+            assert_eq!(send::blocked_by_mailbox(&app).await?, blocked, "essai {rank}, {code}");
+        }
+        send::finish_failed(&app, cap, &claimed, "smtp_transient:535", hour, at_us(at)?).await?;
+        assert_eq!(send::blocked_by_mailbox(&app).await?, rank > 1, "essai {rank}");
+    }
+    let ranks: Vec<i32> =
+        sqlx::query_scalar("SELECT attempt FROM outbound_emails ORDER BY attempt").fetch_all(&pool).await?;
+    assert_eq!(ranks, (1..=7).collect::<Vec<_>>());
+    assert_eq!(outcome(&pool).await?, (Some("smtp_transient:535".to_owned()), "queued".to_owned(), false, false));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (E10) : les messages qui précèdent un repère, avec le nombre de ceux qui restent ; rien avant le
+/// premier, ni avec le repère d'une autre demande. Une demande sans message s'ouvre toujours.
+#[tokio::test]
+async fn ac_p1_t8b_messages_before_a_mark() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool, &[("nadia@example.net", "verified")], true).await?;
+    sqlx::query("DELETE FROM messages").execute(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
+    let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
+    let empty = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
+    assert_eq!((empty.messages.len(), empty.older), (0, 0));
+    sqlx::query(
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+         SELECT c.id, 'inbound', c.contact_id, g::text, 'epoch'::timestamptz + g * interval '1 second'
+         FROM conversations c, generate_series(1, 203) g",
+    )
+    .execute(&pool)
+    .await?;
+    let last = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
+    assert_eq!((last.messages.len(), last.older), (200, 3));
+    let mark = MessageId::parse(&last.messages.first().ok_or("vide")?.id)?;
+    let before = inbox::conversation(&mut conn, number, Some(&mark)).await?.ok_or("absente")?;
+    let bodies: Vec<_> = before.messages.iter().map(|m| m.body.as_str()).collect();
+    assert_eq!((bodies, before.older), (vec!["1", "2", "3"], 0));
+    let first = MessageId::parse(&before.messages.first().ok_or("vide")?.id)?;
+    assert!(inbox::conversation(&mut conn, number, Some(&first)).await?.is_none());
     Ok(())
 }

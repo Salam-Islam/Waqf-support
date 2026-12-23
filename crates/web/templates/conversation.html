@@ -3,13 +3,98 @@
 {% block screen_class %} demande{% endblock %}
 {% block title %}{{ number }} · {{ subject }} · {% endblock %}
 {% block main %}
-<section class="lettre" data-conversation="{{ conversation_id }}">
+<section class="flux" data-conversation="{{ conversation_id }}">
 <header class="conv-header">
-<div class="conv-line"><h1><bdi>{{ contact }}</bdi></h1> <span class="conv-number" dir="ltr">{{ number }}</span>{% if !email_verified %} <span class="badge-alerte" id="address-alert">{{ tr.msg("contact-unknown-address") }}</span>{% endif %}</div>
-<p class="conv-sub"><bdi>{{ subject }}</bdi>{% for tg in tags %} <span class="etq"><bdi>{{ tg.label }}</bdi></span>{% endfor %}</p>
+<h1><bdi>{{ subject }}</bdi></h1>
+<div class="conv-ligne">
+<p class="conv-qui"><bdi class="conv-contact">{{ contact }}</bdi>{% if !email_verified %} <span class="badge-alerte" id="address-alert">{{ tr.msg("contact-unknown-address") }}</span>{% endif %} <span class="statut">{{ tr.msg(status) }}{% if let Some((iso, shown)) = snoozed_until %} · {{ tr.msg("statut-wakes") }} <span class="snoozed-until"><time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span>{% endif %}{% if urgent %} · <span class="pri">{{ tr.msg(priority) }}</span>{% endif %} · {% if mine %}{{ tr.msg("statut-mine") }}{% else if assignee_name.is_empty() %}{{ tr.msg("statut-free") }}{% else %}<bdi>{{ assignee_name }}</bdi>{% endif %}</span></p>
+{%- if let Some(t) = triage %}
+<div class="conv-actions">
+{%- if t.assignee.is_none() %}
+<form{% if undone == t.me %} class="hors-fait"{% endif %} hx-post="/c/{{ number }}/assign" hx-sync="this:drop" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<input type="hidden" name="value" value="{{ t.me }}">
+<button id="assign-me" class="btn-3">{{ tr.msg("triage-assign-me") }}</button>
+</form>
+{%- endif %}
+{#- « Passer à » : un collègue par ligne ; la touche A l'ouvre et y place le focus. #}
+<details class="menu" data-menu>
+<summary id="triage-assignee" class="btn-3"><svg class="icon sens" aria-hidden="true"><use href="/static/waqf-icons.svg#pass"/></svg>{{ tr.msg("pass-to") }}</summary>
+<div class="menu-choix" role="group" aria-labelledby="triage-assignee">
+{%- if t.colleagues.is_empty() %}
+<p>{{ tr.msg("pass-to-nobody") }}</p>
+{%- endif %}
+{%- for (id, name) in t.colleagues %}
+<form id="pass-{{ id }}" hx-post="/c/{{ number }}/assign" hx-sync="this:drop" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<input type="hidden" name="value" value="{{ id }}">
+{%- if let Some(n) = next %}{% if *id != t.me %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
+<button><bdi>{{ name }}</bdi></button>
+</form>
+{%- endfor %}
+{%- if t.assignee.is_some() %}
+<form id="pass-none" class="menu-fin" hx-post="/c/{{ number }}/assign" hx-sync="this:drop" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<input type="hidden" name="value" value="none">
+{%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}
+<button>{{ tr.msg("pass-to-team") }}</button>
+</form>
+{%- endif %}
+</div>
+</details>
+{%- for (value, key) in t.head %}
+{%- if *value == "snooze" %}
+<details class="menu snooze-menu" data-menu>
+<summary class="btn-3" aria-keyshortcuts="z" title="Z : {{ tr.msg("snooze-1d") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#snooze"/></svg>{{ tr.msg(key) }}</summary>
+<div class="menu-choix" role="group" aria-labelledby="snooze-for">
+<p id="snooze-for">{{ tr.msg("snooze-for") }}</p>
+{%- for (choice, label) in t.snooze %}
+<form hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<input type="hidden" name="value" value="{{ choice }}">
+{%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}
+<button{% if *choice == "snooze" %} id="status-snooze" data-shortcut="z"{% endif %}>{{ tr.msg(label) }}</button>
+</form>
+{%- endfor %}
+</div>
+</details>
+{%- endif %}
+{%- endfor %}
+{%- if !t.more.is_empty() %}
+<details class="menu" data-menu>
+<summary class="icon-button" aria-label="{{ tr.msg("details-more-actions") }}" title="{{ tr.msg("details-more-actions") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#more"/></svg></summary>
+<div class="menu-choix" role="group" aria-label="{{ tr.msg("details-more-actions") }}">
+{%- for (value, key) in t.more %}
+<form hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<input type="hidden" name="value" value="{{ value }}">
+{%- if *value == "spam" %}{%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
+<button id="status-{{ value }}">{{ tr.msg(key) }}</button>
+</form>
+{%- endfor %}
+</div>
+</details>
+{%- endif %}
+{%- for (value, key) in t.head %}
+{%- if *value != "snooze" %}
+<form{% if undone == *value %} class="hors-fait"{% endif %} hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<input type="hidden" name="value" value="{{ value }}">
+{%- if *value == "resolve" %}{%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
+<button id="status-{{ value }}" class="btn-2"{% if *value == "resolve" %} data-shortcut="e"{% else if *value == "unsnooze" %} data-shortcut="z"{% endif %}>{% if *value == "resolve" %}<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#check"/></svg>{% endif %}{{ tr.msg(key) }}</button>
+</form>
+{%- endif %}
+{%- endfor %}
+</div>
+{%- endif %}
+</div>
+{%- if triage.is_some() %}
+<div id="triage-status" role="status" data-saved="{% if done.is_none() %}{{ tr.msg("triage-saved") }}{% endif %}"></div>
+{%- endif %}
 </header>
 <p id="delivery-news" class="visually-hidden" role="status"></p>
 <p id="live-news" class="visually-hidden" role="status" hx-morph-skip data-new="{{ tr.msg("live-new-message") }}"></p>
+<div class="fil" id="fil" role="region" tabindex="0" aria-label="{{ tr.msg("thread-label") }}">
 <div class="thread" data-today="{{ tr.msg("day-today") }}">
 {%- if !others_open.is_empty() %}
 <details class="warnings history">
@@ -27,9 +112,9 @@
 </div>
 {%- endif %}
 {%- endif %}
-{%- if older > 0 %}
-<p class="thread-note">{{ tr.msg("conversation-older") }} {{ older }}</p>
-{%- endif %}
+{%- if older > 0 %}{% if let Some(first) = messages.first() %}
+<p class="thread-note"><a href="/c/{{ number }}?view={{ screen.view }}{{ screen.filter_query }}&before={{ first.id }}">{{ tr.msg("conversation-older") }} {{ older }}</a></p>
+{%- endif %}{% endif %}
 {%- if files_truncated %}
 <p class="thread-note">{{ tr.msg("attachments-truncated") }}</p>
 {%- endif %}
@@ -37,9 +122,10 @@
 {%- if let Some(day) = m.day %}
 <p class="day">{% if day.is_empty() %}{{ tr.msg("day-today") }}{% else %}<time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}</p>
 {%- endif %}
-<article class="message {% if m.note %}note{% else if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}{% if m.last %} dernier{% endif %}" id="msg-{{ m.id }}">
-<div class="message-main">
-<p class="message-meta">{% if m.note %}<span class="note-mot">{{ tr.msg("note-label") }}</span> {% endif %}<bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
+<article class="message {% if m.note %}note{% else if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}" id="msg-{{ m.id }}">
+{% if !m.grouped %}<span class="avatar" aria-hidden="true">{{ m.initials }}</span>
+{% endif %}<div class="message-main">
+<p class="message-meta">{% if m.note %}<span class="note-mot"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg>{{ tr.msg("note-label") }}</span> {% endif %}<bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
 {%- if m.inbound %} <span class="message-channel" title="{{ tr.msg("channel-email") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mail"/></svg><span class="visually-hidden">{{ tr.msg("channel-email") }}</span></span>{% endif %}
 {%- if let Some(key) = m.delivery %} <span id="delivery-{{ m.id }}" class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}"{% if m.refresh %} hx-get="/c/{{ number }}" hx-select="#delivery-{{ m.id }}" hx-swap="outerHTML ignoreTitle:true" hx-headers='{"X-Waqf-Background":"1"}' hx-trigger="load delay:{{ refresh_secs }}s"{% endif %}>{{ tr.msg(key) }}</span>{% endif %}</p>
 {%- if !m.warnings.is_empty() %}
@@ -107,70 +193,140 @@
 </div>
 </article>
 {%- endfor %}
+{%- if earlier %}
+<p class="thread-note"><a href="/c/{{ number }}?view={{ screen.view }}{{ screen.filter_query }}">{{ tr.msg("conversation-latest") }}</a></p>
+{%- endif %}
+</div>
+</div>
+<div class="saisie">
+{#- Présence (P1-T11c) : battement à l'ouverture, toutes les 10 s, et dès que le champ de réponse se remplit ou se vide
+(`waqf-compose.js` change `kind` et lance `presencechange`). Un refus ou une panne ne change rien au bandeau. #}
+<form id="presence" hx-morph-skip hx-post="/c/{{ number }}/presence" hx-trigger="load, every {{ domain::limits::PRESENCE_BEAT_SECS }}s, presencechange" hx-target="#presence-list" hx-sync="this:replace" hx-status:4xx="swap:none" hx-status:5xx="swap:none"><input type="hidden" name="kind" value="viewing" autocomplete="off"></form>
+<div id="presence-list" class="presence-list" hx-morph-skip></div>
+{%- if reply_version.is_some() %}
+<p id="cancel-expired" class="visually-hidden" role="status"></p>
+{%- endif %}
+{#- Ordre écrit (P1-T21d2) : caché, la palette (Ctrl K) le montre ; il deviendra « Parler » avec la voix (DIRECTION §6). #}
+<form class="parole" id="parole" hx-morph-skip hidden data-url="/parole" data-understood='{{ tr.msg("parole-understood") }}' data-done='{{ tr.msg("parole-done") }}' data-asked='{{ tr.msg("parole-asked") }}' data-prepared='{{ tr.msg("parole-prepared") }}' data-unknown='{{ tr.msg("parole-unknown") }}' data-absent='{{ tr.msg("parole-absent") }}' data-refused='{{ tr.msg("parole-refused") }}' data-failed='{{ tr.msg("parole-failed") }}'>
+<div class="parole-champ"><label class="visually-hidden" for="parole-texte">{{ tr.msg("parole-label") }}</label><input id="parole-texte" name="texte" type="text" maxlength="{{ domain::limits::PAROLE_MAX_CHARS }}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder='{{ tr.msg("parole-placeholder") }}'></div>
+<p id="parole-etat" class="parole-etat" role="status"></p>
+<p id="parole-gestes" class="parole-gestes" hidden><button type="button" class="btn-2" id="parole-valider" aria-describedby="parole-etat">{{ tr.msg("parole-validate") }}</button> <button type="button" class="btn-2" id="parole-annuler">{{ tr.msg("parole-cancel") }}</button></p>
+</form>
+{%- for m in messages %}
+{%- if let Some(ms) = m.cancel %}
+<form class="inline-form" id="cancel-{{ m.id }}" data-hide-after-ms="{{ ms }}" data-expired-text='{% if parallel %}{{ tr.msg("cancel-expired-parallel") }}{% else %}{{ tr.msg("cancel-expired") }}{% endif %}' hx-post="/c/{{ number }}/cancel" hx-sync="this:drop" hx-target="#cancel-status-{{ m.id }}">
+<input type="hidden" name="message" value="{{ m.id }}">
+<button aria-describedby="cancel-hint-{{ m.id }}">{{ tr.msg("cancel-send") }} <span aria-hidden="true">(<span data-countdown aria-hidden="true">{{ ms.div_ceil(1000) }}</span> {{ tr.msg("unit-seconds") }})</span></button>
+<span id="cancel-hint-{{ m.id }}" hidden>{{ tr.msg("cancel-hint") }}</span>
+<p id="cancel-status-{{ m.id }}" role="status"></p>
+{%- if let Some(n) = next %}{% if done.is_none() %}
+<a href="/c/{{ n }}?view={{ screen.view }}{{ screen.filter_query }}">{{ tr.msg("done-next") }}</a>
+{%- endif %}{% endif %}
+</form>
+{%- endif %}
+{%- endfor %}
+{%- if let Some(d) = done %}
+{#- Bandeau d'après un geste (P1-T22f, module `done`) ; `waqf-keys.js` y place le focus et rend le champ. #}
+<div class="fait" id="fait" role="group" aria-labelledby="fait-texte">
+<p id="fait-texte"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#check"/></svg>{{ tr.msg(d.text) }}{% if let Some(name) = d.name %} <bdi>{{ name }}</bdi>{% endif %}</p>
+<div class="fait-gestes">
+{%- if let Some((route, value, label)) = d.undo %}
+<form hx-post="/c/{{ number }}/{{ route }}" hx-sync="this:drop" hx-target="#triage-status">
+<input type="hidden" name="version" value="{% if let Some(t) = triage %}{{ t.version }}{% endif %}" autocomplete="off">
+<input type="hidden" name="value" value="{{ value }}">
+<button id="fait-annuler" class="btn-3">{{ tr.msg(label) }}</button>
+</form>
+{%- endif %}
+<a id="fait-rester" class="btn-2" href="/c/{{ number }}?view={{ screen.view }}{{ screen.filter_query }}" aria-describedby="fait-texte">{{ tr.msg("done-stay") }}</a>
+{%- if let Some(n) = d.next %}
+<a id="fait-suivante" class="btn" href="/c/{{ n }}?view={{ screen.view }}{{ screen.filter_query }}" aria-describedby="fait-texte">{{ tr.msg("done-next") }}</a>
+{%- endif %}
+</div>
+</div>
+{%- endif %}
+{%- if reply_version.is_some() || can_note %}
+<div class="composer"{% if done.is_some() %} hidden{% endif %}>
+{%- if reply_version.is_some() && can_note %}
+{#- Un seul champ, deux onglets (P1-T22b, `waqf-compose.js`) : les deux textes sont gardés en passant de l'un à l'autre. #}
+<div class="onglets" role="tablist" aria-label="{{ tr.msg("composer-label") }}">
+<button type="button" role="tab" id="onglet-reponse" aria-controls="panneau-reponse" aria-selected="true" data-morph-keep="aria-selected tabindex data-attention">{{ tr.msg("composer-reply") }}</button>
+<button type="button" role="tab" id="onglet-note" aria-controls="panneau-note" aria-selected="false" tabindex="-1" data-morph-keep="aria-selected tabindex"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg>{{ tr.msg("note-label") }}</button>
+</div>
+{%- endif %}
+{%- if let Some(version) = reply_version %}
+<div id="panneau-reponse"{% if can_note %} role="tabpanel" aria-labelledby="onglet-reponse" data-morph-keep="hidden"{% endif %}>
+<form class="reply" data-morph-keep="class" hx-post="/c/{{ number }}/reply" hx-sync="this:drop" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" data-draft-changed="{{ tr.msg("reply-draft-changed") }}" data-draft-newer="{{ tr.msg("reply-draft-newer") }}" data-draft-elsewhere="{{ tr.msg("reply-draft-elsewhere") }}" data-draft-swap="{{ tr.msg("reply-draft-swap") }}" data-draft-swapped="{{ tr.msg("reply-draft-swapped") }}" data-draft-kept="{{ tr.msg("reply-draft-kept") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
+{#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
+<input type="hidden" name="version" value="{{ version }}" autocomplete="off">
+<p class="reply-recipient{% if email.len() > 54 %} long{% endif %}" id="reply-recipient">{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi></p>
+<label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
+<textarea id="reply-body"{% if let Some(d) = draft %} data-saved="{{ d.body }}" data-saved-at="{{ d.updated_at.as_unix_micros() }}" data-saved-version="{{ d.base_version.get() }}"{% endif %} aria-describedby="reply-recipient{% if !email_verified %} address-alert{% endif %} reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
+{#- Proposition (P1-T21d, CIBLE §7) : une réponse type insérée et pas encore retouchée ; waqf-palette.js montre ses gestes. #}
+<p class="prop-gestes" id="prop-gestes" data-morph-keep="hidden" hidden data-note="{{ tr.msg("proposal-note") }}"><button type="button" class="btn-2" id="prop-edit">{{ tr.msg("proposal-edit") }}</button> <button type="button" class="btn-2" id="prop-discard">{{ tr.msg("proposal-discard") }}</button></p>
+<p id="reply-insert-note" class="reply-insert-note" role="status"></p>
+{% include "reply_files.html" %}
+<div id="reply-actions" class="reply-actions" hx-morph-skip hidden data-tags-max="{{ domain::limits::RESPONSE_ACTION_TAGS_MAX }}" data-remove="{{ tr.msg("macro-actions-remove") }}" data-queued="{{ tr.msg("macro-actions-queued-count") }}" data-label-kind="{{ tr.msg("palette-tag") }}" data-assign-kind="{{ tr.msg("macro-actions-assign") }}"><p id="reply-actions-title" class="reply-actions-title">{{ tr.msg("macro-actions-queued") }}</p><ul class="reply-actions-list" aria-labelledby="reply-actions-title"></ul></div>
+{#- Réponses de la palette (P1-T12d3) : waqf-palette.js lit la liste à la première ouverture et insère la réponse choisie. #}
+<template id="palette-responses" data-list="/c/{{ number }}/responses" data-failed="{{ tr.msg("insert-failed") }}" data-loading="{{ tr.msg("insert-loading") }}" data-archived="{{ tr.msg("insert-archived") }}" data-fallback="{{ tr.msg("insert-fallback") }}" data-missing="{{ tr.msg("insert-missing") }}" data-contact="{{ tr.msg("insert-var-contact") }}" data-agent="{{ tr.msg("insert-var-agent") }}" data-number="{{ tr.msg("insert-var-number") }}" data-truncated="{{ tr.msg("insert-truncated") }}" data-late="{{ tr.msg("insert-late") }}" data-late-mark="{{ tr.msg("insert-late-mark") }}" data-chosen-mark="{{ tr.msg("insert-chosen-mark") }}" data-chosen="{{ tr.msg("insert-chosen") }}" data-foot-lang="{{ tr.msg("palette-foot-lang") }}"><div role="group" aria-labelledby="palette-responses-title"><div id="palette-responses-title" class="palette-group-title" role="presentation">{{ tr.msg("responses-title") }}</div></div></template>
+<div class="reply-bar">{#- Joindre un fichier (P1-T7d1) : montré par waqf-compose.js, qui envoie le fichier choisi ou déposé sur le champ. #}
+<button type="button" id="reply-attach" class="icon-button reply-attach" data-morph-keep="hidden" hidden data-upload="/c/{{ number }}/files/new" data-max-bytes="{{ domain::limits::REPLY_FILE_MAX_BYTES }}" data-max-files="{{ domain::limits::REPLY_FILES_MAX }}" data-max-ms="{{ domain::limits::REPLY_FILE_UPLOAD_MAX.as_millis() }}" data-cancel="{{ tr.msg("reply-attach-cancel") }}" data-cancelled="{{ tr.msg("reply-attach-cancelled") }}" data-sending="{{ tr.msg("reply-attach-sending") }}" data-done="{{ tr.msg("reply-attach-done") }}" data-too-big="{{ tr.msg("reply-attach-too-big") }}" data-too-many="{{ tr.msg("reply-attach-too-many") }}" data-refused="{{ tr.msg("reply-attach-refused") }}" data-failed="{{ tr.msg("reply-attach-failed") }}" data-waiting="{{ tr.msg("reply-attach-waiting") }}" data-resumed="{{ tr.msg("reply-attach-resumed") }}" data-not-sent="{{ tr.msg("reply-attach-not-sent") }}" aria-label="{{ tr.msg("reply-attach") }}" title="{{ tr.msg("reply-attach") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#clip"/></svg></button>
+<button type="button" id="reply-responses" class="btn-3" data-morph-keep="hidden" hidden><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#book"/></svg>{{ tr.msg("reply-responses") }}</button><input type="file" id="reply-attach-input" hidden multiple accept="image/jpeg,image/png,image/gif,image/webp,application/pdf"><div id="reply-attach-status" class="reply-attach-status" role="status" hx-morph-skip></div><div class="reply-tools" data-morph-keep="hidden" role="group" aria-label="{{ tr.msg("format-group") }}" hidden>
+<button type="button" class="icon-button" data-format="bold" aria-label="{{ tr.msg("format-bold") }}" aria-keyshortcuts="Control+B Meta+B" title="{{ tr.msg("format-bold") }} (Ctrl B)"><span aria-hidden="true">{{ tr.msg("format-bold-letter") }}</span></button>
+<button type="button" class="icon-button" data-format="list" aria-label="{{ tr.msg("format-list") }}" title="{{ tr.msg("format-list") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#list"/></svg></button>
+<button type="button" class="icon-button" data-format="link" aria-label="{{ tr.msg("format-link") }}" title="{{ tr.msg("format-link") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#link"/></svg></button>
+</div><button type="button" class="btn-3 reply-preview" data-morph-keep="hidden" hx-post="/c/{{ number }}/preview" hx-target="#email-preview-body" hx-sync="this:drop" data-failed="{{ tr.msg("email-preview-failed") }}" aria-label="{{ tr.msg("email-preview") }}" hidden>{{ tr.msg("email-preview-short") }}</button><div id="reply-status" role="status" data-saved="{% if parallel %}{{ tr.msg("reply-accepted-parallel") }}{% else %}{{ tr.msg("reply-accepted") }}{% endif %}" data-cancelled="{{ tr.msg("reply-cancel-done") }}"></div><p class="gestes">{% if parallel %}<small class="reply-parallel">{{ tr.msg("reply-parallel-note") }}</small> {% else if cancel_secs > 0 %}<small>{{ tr.msg("reply-cancel-note") }} {{ cancel_secs }} {{ tr.msg("unit-seconds") }}</small> {% endif %}<button class="btn">{{ tr.msg("reply-send") }}</button></p></div>
+</form>
+</div>
+{%- endif %}
+{%- if can_note %}
+{#- Note interne (P1-T10, SPEC F-COLLAB-2) : formulaire à part de la réponse, sans destinataire ; touche N. #}
+<div id="panneau-note"{% if reply_version.is_some() %} role="tabpanel" aria-labelledby="onglet-note" data-morph-keep="hidden" hidden{% endif %}>
+<form class="note-form" hx-post="/c/{{ number }}/note" hx-sync="this:drop" hx-target="#note-status" autocomplete="off">
+<label class="visually-hidden" for="note-body">{{ tr.msg("note-title") }}</label>
+<textarea id="note-body" name="body" dir="auto" rows="2" required maxlength="{{ domain::limits::NOTE_MAX_CHARS }}" aria-describedby="note-help" aria-controls="note-mention-list" placeholder="{{ tr.msg("note-placeholder") }}"></textarea>
+<ul id="note-mention-list" class="note-mentions" hx-morph-skip role="listbox" aria-label="{{ tr.msg("note-mention-list") }}" hidden></ul>
+<span id="note-mention-status" class="visually-hidden" role="status" data-label="{{ tr.msg("note-mention-list") }}"></span>
+{#- Collègues qu'une note peut nommer (P1-T10b) : waqf-compose.js les propose après « @ ». #}
+<datalist id="note-members">{% for name in note_members %}<option value="{{ name }}"></option>{% endfor %}</datalist>
+<p class="note-bas"><small id="note-help">{{ tr.msg("note-help") }}</small> <button class="btn-2">{{ tr.msg("note-add") }}</button></p>
+<p id="note-status" role="status" data-saved="{{ tr.msg("note-added") }}"></p>
+</form>
+</div>
+{%- endif %}
+</div>
+{%- endif %}
+{%- if reply_version.is_some() %}
+<dialog id="email-preview" hx-morph-skip aria-labelledby="email-preview-title">
+<div class="email-preview-head">
+<h2 id="email-preview-title">{{ tr.msg("email-preview") }}</h2>
+{#- Avant l'iframe et avec le focus à l'ouverture : Échap ne ferme pas un dialogue dont le focus est dans une iframe isolée. #}
+<form method="dialog"><button class="button-neutral" autofocus>{{ tr.msg("shortcuts-close") }}</button></form>
+</div>
+<p class="email-preview-note">{{ tr.msg("email-preview-note") }}</p>
+<div id="email-preview-body"></div>
+</dialog>
+{%- endif %}
 </div>
 </section>
-<section class="nous">
-<div class="statut-ligne">
-<p class="statut">{{ tr.msg(status) }}{% if let Some((iso, shown)) = snoozed_until %} · {{ tr.msg("statut-wakes") }} <span class="snoozed-until"><time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span>{% endif %}{% if urgent %} · <span class="pri">{{ tr.msg(priority) }}</span>{% endif %} · {% if mine %}{{ tr.msg("statut-mine") }}{% else if assignee_name.is_empty() %}{{ tr.msg("statut-free") }}{% else %}<bdi>{{ assignee_name }}</bdi>{% endif %}</p>
-{%- if let Some(t) = triage %}
-{%- if !t.head.is_empty() %}
-<div class="conv-actions">
-{%- for (value, key, class) in t.head %}
-{%- if *value == "snooze" %}
-<details class="snooze-menu">
-<summary class="icon-button" aria-label="{{ tr.msg(key) }}" aria-keyshortcuts="z" title="{{ tr.msg(key) }} (Z : {{ tr.msg("snooze-1d") }})"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#snooze"/></svg></summary>
-<div class="snooze-choices" role="group" aria-labelledby="snooze-for">
-<p id="snooze-for">{{ tr.msg("snooze-for") }}</p>
-{%- for (choice, label) in t.snooze %}
-<form hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
-<input type="hidden" name="value" value="{{ choice }}">
-{%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}
-<button{% if *choice == "snooze" %} id="status-snooze" data-shortcut="z"{% endif %} class="button-link">{{ tr.msg(label) }}</button>
-</form>
+{#- Panneau de droite : ouvert d'office sur un écran large, par-dessus la page sinon (`waqf-keys.js`). #}
+<details class="fiche" id="fiche" open><summary class="icon-button" title="{{ tr.msg("details-title") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#panel"/></svg><span class="visually-hidden">{{ tr.msg("details-title") }}</span></summary>
+<section aria-labelledby="contact-title">
+<h2 id="contact-title">{{ tr.msg("details-contact") }}</h2>
+<p><bdi dir="ltr">{{ email }}</bdi></p>
+{%- if !recent.is_empty() %}
+<p class="fiche-sous">{{ tr.msg("details-recent") }}</p>
+<ul class="recent">
+{%- for r in recent %}
+<li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi>{{ r.subject }}</bdi></a> · {{ tr.msg(r.status) }}{% if r.unconfirmed %} · <span class="unverified">{{ tr.msg("history-unconfirmed") }}</span>{% endif %}</li>
 {%- endfor %}
-</div>
-</details>
-{%- else %}
-<form hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
-<input type="hidden" name="value" value="{{ value }}">
-{%- if let Some(n) = next %}{% if *value == "resolve" || *value == "spam" %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
-<button id="status-{{ value }}" class="{{ class }}"{% if *value == "resolve" %} data-shortcut="e"{% else if *value == "snooze" || *value == "unsnooze" %} data-shortcut="z"{% endif %}{% if *class == "icon-button" %} aria-label="{{ tr.msg(key) }}" title="{{ tr.msg(key) }} (Z)"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#wake"/></svg>{% else %}>{{ tr.msg(key) }}{% endif %}</button>
-</form>
+</ul>
+<p class="back"><a href="/c/{{ number }}/history">{{ tr.msg("details-history-all") }}</a></p>
 {%- endif %}
-{%- endfor %}
-</div>
-{%- endif %}
-{%- endif %}
-{%- if triage.is_some() %}
-<p id="triage-status" role="status" data-saved="{{ tr.msg("triage-saved") }}"></p>
-{%- endif %}
-</div>
-<details class="fiche" id="fiche"><summary><span aria-hidden="true">+</span> {{ tr.msg("details-title") }}</summary>
-<div>
+</section>
+<section aria-labelledby="sort-title">
+<h2 id="sort-title">{{ tr.msg("details-sort") }} <span class="conv-number" dir="ltr">{{ number }}</span></h2>
 <dl class="facts">
 {%- if let Some(t) = triage %}
-<dt><label for="triage-assignee">{{ tr.msg("triage-assignee") }}</label></dt>
-<dd>
-<form hx-post="/c/{{ number }}/assign" hx-sync="this:drop" data-save-when-changed autocomplete="off" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
-<select id="triage-assignee" name="value">
-<option value="" disabled{% if t.assignee.is_none() %} selected{% endif %}>—</option>
-{%- for (id, name) in t.agents %}
-<option value="{{ id }}"{% if t.assignee.as_deref() == Some(id.as_str()) %} selected{% endif %}>{{ name }}</option>
-{%- endfor %}
-</select>
-<button class="button-neutral" data-save>{{ tr.msg("triage-save") }}</button>
-</form>
-{%- if t.assignee.is_none() %}
-<form hx-post="/c/{{ number }}/assign" hx-sync="this:drop" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
-<input type="hidden" name="value" value="{{ t.me }}">
-<button id="assign-me" class="button-link">{{ tr.msg("triage-assign-me") }}</button>
-</form>
-{%- endif %}
-</dd>
 <dt><label for="triage-priority">{{ tr.msg("triage-priority") }}</label></dt>
 <dd>
 <form hx-post="/c/{{ number }}/priority" hx-sync="this:drop" data-save-when-changed autocomplete="off" hx-target="#triage-status">
@@ -201,15 +357,13 @@
 </form>
 </dd>
 {%- else %}
-<dt>{{ tr.msg("triage-assignee") }}</dt>
-<dd>{% if assignee_name.is_empty() %}{{ tr.msg("details-unassigned") }}{% else %}<bdi>{{ assignee_name }}</bdi>{% endif %}</dd>
 <dt>{{ tr.msg("triage-priority") }}</dt>
 <dd>{{ tr.msg(priority) }}</dd>
 <dt>{{ tr.msg("details-language") }}</dt>
 <dd>{% if let Some((code, name)) = language %}<bdi lang="{{ code }}">{{ name }}</bdi>{% else %}{{ tr.msg("details-language-unknown") }}{% endif %}</dd>
 {%- endif %}
-<dt class="facts-wide">{{ tr.msg("details-tags") }}</dt>
-<dd class="facts-wide">
+<dt>{{ tr.msg("details-tags") }}</dt>
+<dd>
 {%- if tags.is_empty() %}
 {{ tr.msg("details-no-tags") }}
 {%- else %}
@@ -244,105 +398,6 @@
 {%- endif %}
 </dd>
 </dl>
-</div>
-{%- if let Some(t) = triage %}
-{%- if !t.more.is_empty() %}
-<section aria-labelledby="more-title">
-<h3 id="more-title">{{ tr.msg("details-more-actions") }}</h3>
-{%- for (value, key) in t.more %}
-<form hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
-<input type="hidden" name="value" value="{{ value }}">
-{%- if let Some(n) = next %}{% if *value == "resolve" || *value == "spam" %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
-<button id="status-{{ value }}" class="button-neutral">{{ tr.msg(key) }}</button>
-</form>
-{%- endfor %}
 </section>
-{%- endif %}
-{%- endif %}
-<section aria-labelledby="contact-title">
-<h3 id="contact-title">{{ tr.msg("details-contact") }}</h3>
-<p class="contact-name"><bdi>{{ contact }}</bdi></p>
-<p><bdi dir="ltr">{{ email }}</bdi></p>
-</section>
-{%- if !recent.is_empty() %}
-<section aria-labelledby="recent-title">
-<h3 id="recent-title">{{ tr.msg("details-recent") }}</h3>
-<ul class="recent">
-{%- for r in recent %}
-<li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi>{{ r.subject }}</bdi></a> · {{ tr.msg(r.status) }}{% if r.unconfirmed %} · <span class="unverified">{{ tr.msg("history-unconfirmed") }}</span>{% endif %}</li>
-{%- endfor %}
-</ul>
-<p class="back"><a href="/c/{{ number }}/history">{{ tr.msg("details-history-all") }}</a></p>
-</section>
-{%- endif %}
 </details>
-{#- Présence (P1-T11c) : battement à l'ouverture, toutes les 10 s, et dès que le champ de réponse se remplit ou se vide
-(`waqf-compose.js` change `kind` et lance `presencechange`). Un refus ou une panne ne change rien au bandeau. #}
-<form id="presence" hx-morph-skip hx-post="/c/{{ number }}/presence" hx-trigger="load, every {{ domain::limits::PRESENCE_BEAT_SECS }}s, presencechange" hx-target="#presence-list" hx-sync="this:replace" hx-status:4xx="swap:none" hx-status:5xx="swap:none"><input type="hidden" name="kind" value="viewing" autocomplete="off"></form>
-<div id="presence-list" class="presence-list" hx-morph-skip></div>
-{%- if let Some(version) = reply_version %}
-<p id="cancel-expired" class="visually-hidden" role="status"></p>
-<form class="reply" data-morph-keep="class" hx-post="/c/{{ number }}/reply" hx-sync="this:drop" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" data-draft-changed="{{ tr.msg("reply-draft-changed") }}" data-draft-newer="{{ tr.msg("reply-draft-newer") }}" data-draft-elsewhere="{{ tr.msg("reply-draft-elsewhere") }}" data-draft-swap="{{ tr.msg("reply-draft-swap") }}" data-draft-swapped="{{ tr.msg("reply-draft-swapped") }}" data-draft-kept="{{ tr.msg("reply-draft-kept") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
-{#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
-<input type="hidden" name="version" value="{{ version }}" autocomplete="off">
-<p class="reply-recipient" id="reply-recipient">{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi></p>
-<label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
-<textarea id="reply-body"{% if let Some(d) = draft %} data-saved="{{ d.body }}" data-saved-at="{{ d.updated_at.as_unix_micros() }}" data-saved-version="{{ d.base_version.get() }}"{% endif %} aria-describedby="reply-recipient{% if !email_verified %} address-alert{% endif %} reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
-{#- Proposition (P1-T21d, CIBLE §7) : une réponse type insérée et pas encore retouchée ; waqf-palette.js montre ses gestes. #}
-<p class="prop-gestes" id="prop-gestes" data-morph-keep="hidden" hidden data-note="{{ tr.msg("proposal-note") }}"><button type="button" class="btn-2" id="prop-edit">{{ tr.msg("proposal-edit") }}</button> <button type="button" class="btn-2" id="prop-discard">{{ tr.msg("proposal-discard") }}</button></p>
-<p id="reply-insert-note" class="reply-insert-note" role="status"></p>
-{% include "reply_files.html" %}
-<div id="reply-actions" class="reply-actions" hx-morph-skip hidden data-tags-max="{{ domain::limits::RESPONSE_ACTION_TAGS_MAX }}" data-remove="{{ tr.msg("macro-actions-remove") }}" data-queued="{{ tr.msg("macro-actions-queued-count") }}" data-label-kind="{{ tr.msg("palette-tag") }}" data-assign-kind="{{ tr.msg("macro-actions-assign") }}"><p id="reply-actions-title" class="reply-actions-title">{{ tr.msg("macro-actions-queued") }}</p><ul class="reply-actions-list" aria-labelledby="reply-actions-title"></ul></div>
-{#- Réponses de la palette (P1-T12d3) : waqf-palette.js lit la liste à la première ouverture et insère la réponse choisie. #}
-<template id="palette-responses" data-list="/c/{{ number }}/responses" data-failed="{{ tr.msg("insert-failed") }}" data-loading="{{ tr.msg("insert-loading") }}" data-archived="{{ tr.msg("insert-archived") }}" data-fallback="{{ tr.msg("insert-fallback") }}" data-missing="{{ tr.msg("insert-missing") }}" data-contact="{{ tr.msg("insert-var-contact") }}" data-agent="{{ tr.msg("insert-var-agent") }}" data-number="{{ tr.msg("insert-var-number") }}" data-truncated="{{ tr.msg("insert-truncated") }}" data-late="{{ tr.msg("insert-late") }}" data-late-mark="{{ tr.msg("insert-late-mark") }}" data-chosen-mark="{{ tr.msg("insert-chosen-mark") }}" data-chosen="{{ tr.msg("insert-chosen") }}" data-foot-lang="{{ tr.msg("palette-foot-lang") }}"><div role="group" aria-labelledby="palette-responses-title"><div id="palette-responses-title" class="palette-group-title" role="presentation">{{ tr.msg("responses-title") }}</div></div></template>
-<div class="reply-bar">{#- Joindre un fichier (P1-T7d1) : montré par waqf-compose.js, qui envoie le fichier choisi ou déposé sur le champ. #}
-<button type="button" id="reply-attach" class="button-link reply-attach" data-morph-keep="hidden" hidden data-upload="/c/{{ number }}/files/new" data-max-bytes="{{ domain::limits::REPLY_FILE_MAX_BYTES }}" data-max-files="{{ domain::limits::REPLY_FILES_MAX }}" data-max-ms="{{ domain::limits::REPLY_FILE_UPLOAD_MAX.as_millis() }}" data-cancel="{{ tr.msg("reply-attach-cancel") }}" data-cancelled="{{ tr.msg("reply-attach-cancelled") }}" data-sending="{{ tr.msg("reply-attach-sending") }}" data-done="{{ tr.msg("reply-attach-done") }}" data-too-big="{{ tr.msg("reply-attach-too-big") }}" data-too-many="{{ tr.msg("reply-attach-too-many") }}" data-refused="{{ tr.msg("reply-attach-refused") }}" data-failed="{{ tr.msg("reply-attach-failed") }}" data-waiting="{{ tr.msg("reply-attach-waiting") }}" data-resumed="{{ tr.msg("reply-attach-resumed") }}" data-not-sent="{{ tr.msg("reply-attach-not-sent") }}">{{ tr.msg("reply-attach") }}</button><input type="file" id="reply-attach-input" hidden multiple accept="image/jpeg,image/png,image/gif,image/webp,application/pdf"><div id="reply-attach-status" class="reply-attach-status" role="status" hx-morph-skip></div><div class="reply-tools" data-morph-keep="hidden" role="group" aria-label="{{ tr.msg("format-group") }}" hidden>
-<button type="button" class="icon-button" data-format="bold" aria-label="{{ tr.msg("format-bold") }}" aria-keyshortcuts="Control+B Meta+B" title="{{ tr.msg("format-bold") }} (Ctrl B)"><span aria-hidden="true">{{ tr.msg("format-bold-letter") }}</span></button>
-<button type="button" class="icon-button" data-format="list" aria-label="{{ tr.msg("format-list") }}" title="{{ tr.msg("format-list") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#list"/></svg></button>
-<button type="button" class="icon-button" data-format="link" aria-label="{{ tr.msg("format-link") }}" title="{{ tr.msg("format-link") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#link"/></svg></button>
-</div><button type="button" class="button-link reply-preview" data-morph-keep="hidden" hx-post="/c/{{ number }}/preview" hx-target="#email-preview-body" hx-sync="this:drop" data-failed="{{ tr.msg("email-preview-failed") }}" hidden>{{ tr.msg("email-preview") }}</button><div id="reply-status" role="status" data-saved="{% if parallel %}{{ tr.msg("reply-accepted-parallel") }}{% else %}{{ tr.msg("reply-accepted") }}{% endif %}" data-cancelled="{{ tr.msg("reply-cancel-done") }}"></div><p class="gestes"><button class="btn">{{ tr.msg("reply-send-to") }} <bdi>{{ contact }}</bdi></button>{% if cancel_secs > 0 %} <small>{{ tr.msg("reply-cancel-note") }} {{ cancel_secs }} {{ tr.msg("unit-seconds") }}</small>{% endif %}{% if parallel %} <small class="reply-parallel">{{ tr.msg("reply-parallel-note") }}</small>{% endif %}</p></div>
-</form>
-<dialog id="email-preview" hx-morph-skip aria-labelledby="email-preview-title">
-<div class="email-preview-head">
-<h2 id="email-preview-title">{{ tr.msg("email-preview") }}</h2>
-{#- Avant l'iframe et avec le focus à l'ouverture : Échap ne ferme pas un dialogue dont le focus est dans une iframe isolée. #}
-<form method="dialog"><button class="button-neutral" autofocus>{{ tr.msg("shortcuts-close") }}</button></form>
-</div>
-<p class="email-preview-note">{{ tr.msg("email-preview-note") }}</p>
-<div id="email-preview-body"></div>
-</dialog>
-{%- endif %}
-{%- if can_note %}
-{#- Note interne (P1-T10, SPEC F-COLLAB-2) : formulaire à part de la réponse, sans destinataire ; touche N. #}
-<form class="note-form" hx-post="/c/{{ number }}/note" hx-sync="this:drop" hx-target="#note-status" autocomplete="off">
-<label class="note-titre" for="note-body">{{ tr.msg("note-title") }}</label>
-<textarea id="note-body" name="body" dir="auto" rows="1" required maxlength="{{ domain::limits::NOTE_MAX_CHARS }}" aria-describedby="note-help" aria-controls="note-mention-list" placeholder="{{ tr.msg("note-placeholder") }}"></textarea>
-<ul id="note-mention-list" class="note-mentions" hx-morph-skip role="listbox" aria-label="{{ tr.msg("note-mention-list") }}" hidden></ul>
-<span id="note-mention-status" class="visually-hidden" role="status" data-label="{{ tr.msg("note-mention-list") }}"></span>
-{#- Collègues qu'une note peut nommer (P1-T10b) : waqf-compose.js les propose après « @ ». #}
-<datalist id="note-members">{% for name in note_members %}<option value="{{ name }}"></option>{% endfor %}</datalist>
-<p class="note-bas"><small id="note-help">{{ tr.msg("note-help") }}</small> <button class="btn-2">{{ tr.msg("note-add") }}</button></p>
-<p id="note-status" role="status" data-saved="{{ tr.msg("note-added") }}"></p>
-</form>
-{%- endif %}
-<div class="barre" id="barre">
-{#- Barre de parole (P1-T21d2, CIBLE §7 et §9) : un ordre tapé ; waqf-palette.js la montre et désigne l'élément déjà dans la page. Sans script, elle reste cachée. #}
-<form class="parole" id="parole" hx-morph-skip hidden data-url="/parole" data-understood='{{ tr.msg("parole-understood") }}' data-done='{{ tr.msg("parole-done") }}' data-prepared='{{ tr.msg("parole-prepared") }}' data-unknown='{{ tr.msg("parole-unknown") }}' data-absent='{{ tr.msg("parole-absent") }}' data-refused='{{ tr.msg("parole-refused") }}' data-failed='{{ tr.msg("parole-failed") }}'>
-<div class="parole-champ"><label class="visually-hidden" for="parole-texte">{{ tr.msg("parole-label") }}</label><input id="parole-texte" name="texte" type="text" maxlength="{{ domain::limits::PAROLE_MAX_CHARS }}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder='{{ tr.msg("parole-placeholder") }}'></div>
-<p id="parole-etat" class="parole-etat" role="status"></p>
-<p id="parole-gestes" class="parole-gestes" hidden><button type="button" class="btn-2" id="parole-valider" aria-describedby="parole-etat">{{ tr.msg("parole-validate") }}</button> <button type="button" class="btn-2" id="parole-annuler">{{ tr.msg("parole-cancel") }}</button></p>
-</form>
-{%- for m in messages %}
-{%- if let Some(ms) = m.cancel %}
-<form class="inline-form" id="cancel-{{ m.id }}" data-hide-after-ms="{{ ms }}" data-expired-text='{% if parallel %}{{ tr.msg("cancel-expired-parallel") }}{% else %}{{ tr.msg("cancel-expired") }}{% endif %}' hx-post="/c/{{ number }}/cancel" hx-sync="this:drop" hx-target="#cancel-status-{{ m.id }}">
-<input type="hidden" name="message" value="{{ m.id }}">
-<button aria-describedby="cancel-hint-{{ m.id }}">{{ tr.msg("cancel-send") }} <span aria-hidden="true">(<span data-countdown aria-hidden="true">{{ ms.div_ceil(1000) }}</span> {{ tr.msg("unit-seconds") }})</span></button>
-<span id="cancel-hint-{{ m.id }}" hidden>{{ tr.msg("cancel-hint") }}</span>
-<p id="cancel-status-{{ m.id }}" role="status"></p>
-</form>
-{%- endif %}
-{%- endfor %}
-</div>
-</section>
 {% endblock %}

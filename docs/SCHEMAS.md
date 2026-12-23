@@ -192,7 +192,7 @@ flowchart TD
 
 Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
 
-Le conteneur `app` est **un seul processus** : le serveur web et treize tâches de fond, chacune surveillée. Il n'y a pas de service
+Le conteneur `app` est **un seul processus** : le serveur web et quatorze tâches de fond, chacune surveillée. Il n'y a pas de service
 « worker » séparé : à l'échelle visée (quelques milliers de demandes par mois), un second service coûterait plus qu'il ne rapporte.
 
 <!-- schema: tasks -->
@@ -200,13 +200,14 @@ Le conteneur `app` est **un seul processus** : le serveur web et treize tâches 
 flowchart TB
   subgraph proc["Processus app"]
     web["Serveur web<br/>pages et sondes"]
-    subgraph tasks["Treize tâches de fond, surveillées et relancées"]
+    subgraph tasks["Quatorze tâches de fond, surveillées et relancées"]
       direction LR
       subgraph watch["Échéances et contrôles"]
         direction TB
         reveil["reveil"]
         echeances["echeances"]
         purge_brouillons["purge_brouillons"]
+        purge_acces["purge_acces"]
         canari["canari"]
         rapprochement["rapprochement"]
         empreinte_audit["empreinte_audit"]
@@ -242,9 +243,10 @@ flowchart TB
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste |
 | `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
+| `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours |
 | `envoi` | si `send_replies = true` | envoie les réponses en file (§6) ou retient celles des boîtes en marche parallèle, puis les annonces d'équipe aux membres (EMAIL §4.5) |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
-| `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) |
+| `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) ; rend à « Non assignées » celles d'un compte désactivé ou passé observateur |
 | `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si `auto_close = true`, ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
 | `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `rapprochement` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | une fois par jour et par boîte, compare la boîte IMAP (lecture seule) au registre des emails reçus ; alerte sur un écart ou un rapport impossible (EMAIL §4.7) |
@@ -260,6 +262,7 @@ Surveillance, en trois étages :
 - **Tâche bloquée** : chaque boucle bat quand elle se met en attente ; sans battement une heure après l'attente annoncée, `/tasksz`
   la nomme (`jobs::heartbeat`).
 - **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `rapprochement_ecart`, `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
+- **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé) : `/tasksz` rend `envoi_bloque`.
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
 lit à la main sur le serveur. L'empreinte d'audit est une option de la pile de staging (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
@@ -292,7 +295,8 @@ sequenceDiagram
   T->>P: lire les emails du registre sans issue
   T->>P: inscrire le début de traitement (inbound_starts)
   T->>F: relire le brut (empreinte revérifiée)
-  T->>T: analyse MIME, authentification lue, langue lue, HTML nettoyé
+  T->>T: analyse MIME, authentification lue, langue lue, HTML nettoyé (et texte tiré de lui, sans partie texte)
+  T->>P: avis de non-remise : cherche la réponse citée (outbound_emails)
   T->>D: classer, rattacher, décider (capacité CanIngest)
   D-->>T: événements à écrire
   T->>F: ranger les pièces jointes admises
@@ -306,6 +310,8 @@ le serveur, sans réponse automatique. Deux cas particuliers : un email pendant 
 (`canary_probes`) et ne crée aucune demande. La langue lue à l'analyse (`domain::language`, EMAIL §5bis) est gardée avec chaque
 message ; celle de la demande est fixée une fois, par le premier message concluant de son contact, par `decide`
 (`SetLanguageFromEmail`, événement `LanguageChanged` au nom du système) ; une langue déjà connue, ou corrigée par un agent, ne change plus.
+Un avis de non-remise qui cite exactement une de nos réponses entre dans sa demande ; s'il annonce un échec définitif, la même transaction
+met la réponse en échec et rouvre la demande (`PublicReplyFailed`, P2-T4c2, EMAIL §4.4).
 
 ### Images jointes : copie reconstruite
 
@@ -378,6 +384,8 @@ sequenceDiagram
       O->>P: une transaction : message sent + PublicReplySent (CanRecordSend) ;<br/>« en attente », sauf si le client a écrit depuis la mise en file
     else échec temporaire
       O->>P: nouvelle tentative après 1, 5, 15 puis 60 min (5 essais au plus)
+    else boîte inutilisable (identifiants ou chiffrement refusés)
+      O->>P: même barème, puis un essai par heure pendant 24 h au plus ; /tasksz rend envoi_bloque
     else échec définitif
       O->>P: une transaction : message failed + PublicReplyFailed, la demande revient à « ouverte »
     else résultat inconnu

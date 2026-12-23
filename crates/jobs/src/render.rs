@@ -18,7 +18,7 @@ use domain::timestamp::Timestamp;
 use store::attachments::{self, PendingImage};
 use store::conversation::RepoError;
 
-use crate::pass_log;
+use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 
 #[derive(Debug, thiserror::Error)]
@@ -228,9 +228,10 @@ where
 {
     let mut after = None;
     loop {
-        let timed = pass_log::start("copie_images");
         let (now, deadline) = (clock.now(), limits::RENDER_REQUEST_DEADLINE);
-        let full = match render_batch(pool, blobs, dir, now, deadline, &mut after, || pause.stopping()).await {
+        let batch = render_batch(pool, blobs, dir, now, deadline, &mut after, || pause.stopping());
+        let (timed, handled) = pass_log::watch(Task::ImageCopy, batch).await;
+        let full = match handled {
             Ok(count) => {
                 timed.done(pass_log::count(count));
                 count >= usize::from(limits::RENDER_BATCH_MAX)
