@@ -127,7 +127,17 @@ async fn ac_p1_t8c_late_stream_asks_to_reload_everything() -> R<()> {
     Ok(())
 }
 
-/// Au plus `EVENTS_STREAMS_PER_AGENT_MAX` flux par agent (onglets) ; un flux fermé rend sa place.
+/// Demande si la session vaut encore, sans ouvrir de flux (`HEAD`, fait par la page quand le flux est perdu).
+async fn probe(app: &Router, cookie: Option<&str>) -> R<Response<Body>> {
+    let mut req = Request::head("/events");
+    if let Some(cookie) = cookie {
+        req = req.header(header::COOKIE, cookie);
+    }
+    Ok(app.clone().oneshot(req.body(Body::empty())?).await?)
+}
+
+/// Au plus `EVENTS_STREAMS_PER_AGENT_MAX` flux par agent (onglets) ; un flux fermé rend sa place. Un `HEAD` n'en garde
+/// aucune.
 #[tokio::test]
 async fn ac_p1_t8c_events_limited_per_agent() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -135,6 +145,12 @@ async fn ac_p1_t8c_events_limited_per_agent() -> R<()> {
     let (app, _) = app(&pool, &changes)?;
     let agent = session(&pool, "a@example.org", "agent").await?;
     let other = session(&pool, "b@example.org", "agent").await?;
+    let mut probes = Vec::new();
+    for _ in 0..=limits::EVENTS_STREAMS_PER_AGENT_MAX {
+        probes.push(probe(&app, Some(&agent)).await?);
+    }
+    assert!(probes.iter().all(|res| res.status() == StatusCode::OK), "{probes:?}");
+    assert_eq!(probe(&app, None).await?.status(), StatusCode::UNAUTHORIZED);
     let mut kept = Vec::new();
     for _ in 0..limits::EVENTS_STREAMS_PER_AGENT_MAX {
         let res = open(&app, Some(&agent)).await?;
@@ -166,6 +182,7 @@ async fn ac_p1_t8c_background_reads_do_not_keep_session_alive() -> R<()> {
     let before = seen().await?;
     clock.advance(Duration::from_secs(3600))?;
     assert_eq!(open(&app, Some(&agent)).await?.status(), StatusCode::OK);
+    assert_eq!(probe(&app, Some(&agent)).await?.status(), StatusCode::OK);
     let req = Request::get("/inbox").header(header::COOKIE, &agent).header("X-Waqf-Background", "1");
     assert_eq!(app.clone().oneshot(req.body(Body::empty())?).await?.status(), StatusCode::OK);
     assert_eq!(seen().await?, before, "lecture de fond : pas une activité");

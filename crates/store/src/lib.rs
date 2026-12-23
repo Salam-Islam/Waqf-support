@@ -44,6 +44,7 @@ pub mod send;
 pub mod send_mode;
 pub mod sessions;
 pub mod setup;
+pub mod sources;
 pub mod tags;
 pub mod tally;
 pub mod team;

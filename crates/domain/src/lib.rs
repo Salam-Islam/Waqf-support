@@ -47,6 +47,7 @@ pub mod role;
 pub mod script;
 pub mod search;
 pub mod sla;
+pub mod source;
 pub mod tag;
 pub mod threading;
 pub mod timestamp;

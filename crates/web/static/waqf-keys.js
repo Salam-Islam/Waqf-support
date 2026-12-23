@@ -182,7 +182,8 @@
       if (!stay || event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
       event.preventDefault();
       stayHere();
-      [...document.querySelectorAll(".composer textarea")].find((field) => field.checkVisibility())?.focus();
+      const field = [...document.querySelectorAll(".composer textarea")].find((area) => area.checkVisibility());
+      (field ?? document.querySelector('.composer [role="tab"][aria-selected="true"]'))?.focus();
     });
     const focusById = (id) => {
       const element = document.getElementById(id);

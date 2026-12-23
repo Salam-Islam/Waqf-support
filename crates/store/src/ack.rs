@@ -128,6 +128,9 @@ const MAILBOX_DOWN: &str = "^(network|tls|smtp_transient(:(421|5[0-9]{2}))?)$";
 pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Option<ClaimedAck>, RepoError> {
     let mut tx = pool.begin().await?;
     send::lock_mailboxes(&mut tx).await?;
+    // Mot de passe refusé à une réponse, à un autre accusé ou à une annonce : personne n'essaie avant l'heure prévue.
+    let refused = send::refusals(&mut tx, now, None).await?;
+    let aside: Vec<String> = refused.into_iter().filter(|r| r.waiting).map(|r| r.address).collect();
     let claimed = sqlx::query_as(
         "WITH t AS (SELECT 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' AS now),
               next AS (SELECT o.id AS outbox_id, c.id, c.number, c.language, '<' || e.rfc_message_id || '>' AS reply_to,
@@ -146,6 +149,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
                                          WHERE rc.mailbox_id = b.id AND r.kind IN ('send_email', 'ack_email')
                                            AND r.sent_at IS NULL AND r.cancelled_at IS NULL AND r.dead_at IS NULL
                                            AND r.send_error ~ $5 AND r.next_attempt_at > t.now)
+                         AND b.address::text <> ALL($6::text[])
                        ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o, c SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = t.now + $4::bigint * interval '1 second'
          FROM next n, t WHERE o.id = n.outbox_id
@@ -160,6 +164,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .bind(i64::try_from(limits::ACK_MAX_AGE.as_secs()).map_err(|_| RepoError::Corrupt)?)
     .bind(i64::try_from(limits::OUTBOX_LEASE_SECS).map_err(|_| RepoError::Corrupt)?)
     .bind(MAILBOX_DOWN)
+    .bind(aside)
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -191,7 +196,8 @@ pub async fn handed(
 }
 
 /// Inscrit l'issue de la tentative et retire le bail. `failure` : `None`, parti ; sinon le code (`outbox.send_error`) et
-/// le délai de la relance, `None` s'il n'y en a pas (la ligne est close). `false` : la ligne était déjà close.
+/// le délai de la relance, `None` s'il n'y en a pas (la ligne est close). Relancée, la ligne porte `ack.claimed.attempts`,
+/// relevé par l'appelant au nombre d'essais de la boîte, en restant réservable. `false` : la ligne était déjà close.
 pub async fn finish(
     pool: &PgPool,
     _cap: &CanRecordSend,
@@ -203,6 +209,7 @@ pub async fn finish(
     let done = sqlx::query(
         "WITH t AS (SELECT 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' AS now)
          UPDATE outbox o SET lease_until = NULL, send_error = $3::text,
+                attempts = CASE WHEN $4::bigint IS NULL THEN o.attempts ELSE least(greatest(o.attempts, $5), $6 - 1) END,
                 sent_at = CASE WHEN $3::text IS NULL THEN t.now END,
                 dead_at = CASE WHEN $3::text IS NOT NULL AND $4::bigint IS NULL THEN t.now END,
                 next_attempt_at = coalesce(t.now + $4::bigint * interval '1 second', o.next_attempt_at)
@@ -212,6 +219,8 @@ pub async fn finish(
     .bind(&ack.claimed.outbox_id)
     .bind(failure.map(|(code, _)| code))
     .bind(retry.map_err(|_| RepoError::Corrupt)?)
+    .bind(i32::try_from(ack.claimed.attempts).map_err(|_| RepoError::Corrupt)?)
+    .bind(i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?)
     .execute(pool)
     .await?
     .rows_affected();

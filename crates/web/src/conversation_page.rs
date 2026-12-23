@@ -219,6 +219,8 @@ struct ConversationPage<'a> {
     note_members: Vec<String>,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
     reply_version: Option<i64>,
+    /// Demande en spam ou fermée : le champ de réponse est là, caché.
+    reply_closed: bool,
     /// Intervalle de relecture de la pastille d'une réponse en file (P1-T20h), en secondes.
     refresh_secs: u64,
     /// Agent qui répond : le brouillon gardé dans l'onglet lui est propre (P1-T20).
@@ -518,7 +520,9 @@ pub(crate) async fn page(
     let resolvable = triage.as_ref().is_some_and(|t| t.head.iter().any(|(value, _)| *value == "resolve"));
     let me = can_reply(&principal).ok().map(|cap| cap.agent().to_string());
     let reply_version = me.as_ref().map(|_| head.version);
-    let can = reply_version.is_some();
+    // L'envoi serait refusé (`reply-closed`) : le champ est mis de côté avec son texte, et la page dit pourquoi.
+    let reply_closed = matches!(head.status.as_str(), "spam" | "closed");
+    let can = reply_version.is_some() && !reply_closed;
     let notes = can_note(&principal).is_ok();
     // Une action de statut est offerte (en-tête ou « Autres actions ») : la commande de la palette en dépend.
     let offers = |value: &str| {
@@ -589,7 +593,7 @@ pub(crate) async fn page(
             message.grouped = previous_day == Some(day) && previous_author == author && message.warnings.is_empty();
             (previous_day, previous_author) = (Some(day), author);
             // Marche parallèle (P2-T10a) : le renvoi serait refusé, il n'est pas offert.
-            message.resend &= can && !head.parallel;
+            message.resend &= me.is_some() && !head.parallel;
             let window_us =
                 i64::try_from(limits::DELIVERY_REFRESH_WINDOW_SECS.saturating_mul(1_000_000)).unwrap_or(i64::MAX);
             // Une date dans le futur (horloges décalées) ne prolonge pas la relecture : âge borné des deux côtés.
@@ -672,6 +676,7 @@ pub(crate) async fn page(
             earlier,
             files_truncated: files.truncated,
             reply_version,
+            reply_closed,
             can_note: notes,
             note_members,
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
