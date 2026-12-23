@@ -709,6 +709,8 @@ mod tests {
             ("BE68 5390 0754 7034 avec 2 photos", "[NUM_1] avec 2 photos"),
             ("GB82 WEST 1234 5698 7654 32 AVEC 2 PHOTOS", "[NUM_1] AVEC 2 PHOTOS"),
             ("BE68 5390 0754 7034 MERCI 2", "[NUM_1] MERCI 2"),
+            ("BE68 5390 0754 7034 AVEC MERCI", "[NUM_1] AVEC MERCI"),
+            ("TV55 MARCHE 0612345678", "TV55 MARCHE [TEL_1]"),
             ("TV55 NE MARCHE PAS 0612345678", "TV55 NE MARCHE PAS [TEL_1]"),
             ("tv55 ne marche pas 0612345678", "tv55 ne marche pas [TEL_1]"),
             ("GB82 WEST ABCD 1234567", "GB82 WEST ABCD [TEL_1]"),
