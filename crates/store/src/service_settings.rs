@@ -1,0 +1,252 @@
+//! Réglages changés depuis l'application (P2-T8a, migration 0110) : lus à chaque passage des tâches, gardés en mémoire
+//! pour les écrans (`Live`), écrits avec une ligne de journal par réglage changé.
+
+use std::sync::{Arc, PoisonError, RwLock};
+
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
+use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
+use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
+use domain::{AgentId, Timestamp};
+use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
+
+use crate::audit::{self, AuditStoreError};
+use crate::conversation::RepoError;
+use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
+
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    /// Un collègue a enregistré ce groupe depuis l'affichage de la page.
+    #[error("réglages modifiés depuis l'affichage")]
+    Stale,
+    #[error("ré-authentification manquante, expirée ou déjà utilisée")]
+    Reauth,
+    #[error(transparent)]
+    Repo(#[from] RepoError),
+    #[error(transparent)]
+    Audit(#[from] AuditStoreError),
+    #[error(transparent)]
+    Session(#[from] SessionError),
+    #[error(transparent)]
+    Entry(#[from] AuditError),
+}
+
+impl From<sqlx::Error> for SaveError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Repo(error.into())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Saved {
+    Changed,
+    Unchanged,
+}
+
+/// Preuve de la ré-authentification récente (session complète, jeton pour `ReauthPurpose::SensitiveSettings`).
+#[derive(Clone, Copy)]
+pub struct SettingsReauth<'a> {
+    pub session: &'a SessionHash,
+    pub token: &'a ReauthTokenHash,
+}
+
+/// Réglages en vigueur et version de chaque groupe (quotidien, durable) au moment de la lecture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Loaded {
+    pub settings: ServiceSettings,
+    /// Renvoyées par la page, pour refuser un enregistrement périmé.
+    pub versions: (i64, i64),
+}
+
+/// Réglages en mémoire, partagés par les tâches et les écrans. `reload` les relit en base ; la tâche `echeances` le fait à
+/// chaque passage (une minute), un enregistrement les publie tout de suite.
+#[derive(Debug, Clone)]
+pub struct Live {
+    /// Valeurs de la configuration du serveur, pour un groupe jamais enregistré.
+    server: ServiceSettings,
+    current: Arc<RwLock<Loaded>>,
+}
+
+impl Live {
+    #[must_use]
+    pub fn new(server: ServiceSettings) -> Self {
+        Self { server, current: Arc::new(RwLock::new(Loaded { settings: server, versions: (0, 0) })) }
+    }
+
+    /// Pour l'affichage. Une tâche qui ferme ou supprime relit la base (`reload`) : au démarrage, la mémoire ne porte
+    /// encore que les valeurs du serveur.
+    #[must_use]
+    pub fn get(&self) -> ServiceSettings {
+        self.current.read().unwrap_or_else(PoisonError::into_inner).settings
+    }
+
+    /// Met `new` en service, sauf si la mémoire porte déjà une version plus récente (lecture finie après un enregistrement).
+    pub fn publish(&self, new: Loaded) {
+        let mut current = self.current.write().unwrap_or_else(PoisonError::into_inner);
+        if new.versions.0 >= current.versions.0 && new.versions.1 >= current.versions.1 {
+            *current = new;
+        }
+    }
+
+    /// Relit la base et met en service ce qu'elle porte.
+    pub async fn reload(&self, pool: &PgPool) -> Result<Loaded, RepoError> {
+        let loaded = load(pool, &self.server).await?;
+        self.publish(loaded);
+        Ok(loaded)
+    }
+}
+
+/// Les deux groupes, en tableaux dans l'ordre de `FIELDS`, et leurs versions.
+type Row = (i64, Vec<Option<i32>>, i64, Vec<Option<i32>>);
+
+/// Les réglages en vigueur : ceux de la base, sinon ceux du serveur.
+pub async fn load(pool: &PgPool, server: &ServiceSettings) -> Result<Loaded, RepoError> {
+    let row: Row = sqlx::query_as(
+        "SELECT everyday_version, ARRAY[auto_resolve_hours, reply_cancel_secs, sla_low_first_hours,
+                sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
+                sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
+                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days] FROM service_settings",
+    )
+    .fetch_one(pool)
+    .await?;
+    read(row, server)
+}
+
+/// Comme `load`, dans la transaction d'un enregistrement : la ligne reste verrouillée jusqu'à sa fin.
+async fn load_locked(tx: &mut Transaction<'_, Postgres>, server: &ServiceSettings) -> Result<Loaded, RepoError> {
+    let row: Row = sqlx::query_as(
+        "SELECT everyday_version, ARRAY[auto_resolve_hours, reply_cancel_secs, sla_low_first_hours,
+                sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
+                sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
+                lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days] FROM service_settings FOR UPDATE",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    read(row, server)
+}
+
+fn read(
+    (everyday_version, everyday, lasting_version, lasting): Row,
+    server: &ServiceSettings,
+) -> Result<Loaded, RepoError> {
+    let mut settings = *server;
+    if let Some(values) = group(everyday)? {
+        let everyday = Everyday::from_values(values).map_err(|_| RepoError::Corrupt)?;
+        settings = settings.with_everyday(everyday).map_err(|_| RepoError::Corrupt)?;
+    }
+    if let Some(values) = group(lasting)? {
+        let lasting = Lasting::from_values(values).map_err(|_| RepoError::Corrupt)?;
+        settings = settings.with_lasting(lasting).map_err(|_| RepoError::Corrupt)?;
+    }
+    Ok(Loaded { settings, versions: (everyday_version, lasting_version) })
+}
+
+/// Un groupe entier, ou `None` s'il n'a jamais été enregistré.
+fn group<const N: usize>(values: Vec<Option<i32>>) -> Result<Option<[u32; N]>, RepoError> {
+    let Some(values) = values.into_iter().collect::<Option<Vec<i32>>>() else { return Ok(None) };
+    let values =
+        values.into_iter().map(u32::try_from).collect::<Result<Vec<_>, _>>().map_err(|_| RepoError::Corrupt)?;
+    values.try_into().map(Some).map_err(|_| RepoError::Corrupt)
+}
+
+fn ints(values: &[u32]) -> Result<Vec<i32>, RepoError> {
+    values.iter().map(|value| i32::try_from(*value).map_err(|_| RepoError::Corrupt)).collect()
+}
+
+/// Enregistre le quotidien (D17), si la page montrait encore la version en vigueur (`seen`). Les mêmes valeurs
+/// n'écrivent rien.
+pub async fn save_everyday(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    live: &Live,
+    new: Everyday,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    let old = load_locked(&mut tx, &live.server).await?;
+    if old.versions.0 != seen {
+        return Err(SaveError::Stale);
+    }
+    let settings = old.settings.with_everyday(new).map_err(|_| RepoError::Corrupt)?;
+    let (from, to) = (old.settings.everyday().values(), new.values());
+    if from == to {
+        return Ok(Saved::Unchanged);
+    }
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE service_settings SET everyday_version = everyday_version + 1,
+           auto_resolve_hours = ($1::int[])[1], reply_cancel_secs = ($1::int[])[2],
+           sla_low_first_hours = ($1::int[])[3], sla_low_resolution_hours = ($1::int[])[4],
+           sla_normal_first_hours = ($1::int[])[5], sla_normal_resolution_hours = ($1::int[])[6],
+           sla_high_first_hours = ($1::int[])[7], sla_high_resolution_hours = ($1::int[])[8],
+           sla_urgent_first_hours = ($1::int[])[9], sla_urgent_resolution_hours = ($1::int[])[10]
+         RETURNING everyday_version",
+    )
+    .bind(ints(&to)?)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit_changes(&mut tx, cap.agent(), &Everyday::FIELDS, &from, &to).await?;
+    tx.commit().await?;
+    live.publish(Loaded { settings, versions: (version, old.versions.1) });
+    Ok(Saved::Changed)
+}
+
+/// Enregistre ce qui ferme ou supprime pour toujours (D20) : comme `save_everyday`, avec la ré-authentification de
+/// l'agent, consommée dans la même transaction.
+pub async fn save_lasting(
+    conn: &mut PgConnection,
+    cap: &CanChangeSensitiveSettings,
+    reauth: SettingsReauth<'_>,
+    live: &Live,
+    new: Lasting,
+    seen: i64,
+    now: Timestamp,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    if !sessions::consume_reauth(&mut tx, reauth.session, cap.agent(), reauth.token, now).await? {
+        return Err(SaveError::Reauth);
+    }
+    let old = load_locked(&mut tx, &live.server).await?;
+    if old.versions.1 != seen {
+        return Err(SaveError::Stale);
+    }
+    let settings = old.settings.with_lasting(new).map_err(|_| RepoError::Corrupt)?;
+    let (from, to) = (old.settings.lasting().values(), new.values());
+    if from == to {
+        return Ok(Saved::Unchanged);
+    }
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE service_settings SET lasting_version = lasting_version + 1, auto_close_hours = ($1::int[])[1],
+           raw_days = ($1::int[])[2], sent_file_days = ($1::int[])[3] RETURNING lasting_version",
+    )
+    .bind(ints(&to)?)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit_changes(&mut tx, cap.agent(), &Lasting::FIELDS, &from, &to).await?;
+    tx.commit().await?;
+    live.publish(Loaded { settings, versions: (old.versions.0, version) });
+    Ok(Saved::Changed)
+}
+
+/// Une ligne `settings.changed` par réglage dont la valeur change ; aucune donnée personnelle.
+async fn audit_changes(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    fields: &'static [Field],
+    from: &[u32],
+    to: &[u32],
+) -> Result<(), SaveError> {
+    for (field, (from, to)) in fields.iter().zip(from.iter().zip(to)).filter(|(_, (from, to))| from != to) {
+        let mut details = AuditDetails::new();
+        details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static(field.name)?))?;
+        details.insert(AuditCode::from_static("from")?, AuditValue::Int(i64::from(*from)))?;
+        details.insert(AuditCode::from_static("to")?, AuditValue::Int(i64::from(*to)))?;
+        let entry = AuditEntry {
+            actor: AuditActor::Agent(agent),
+            action: AuditCode::from_static("settings.changed")?,
+            target: None,
+            ip_hash: None,
+            details,
+        };
+        audit::append(tx, &entry).await?;
+    }
+    Ok(())
+}

@@ -7,9 +7,11 @@ use domain::ConversationId;
 use domain::decide::{Command, State, decide};
 use domain::limits;
 use domain::ports::Clock;
-use domain::sla::AutoDelays;
+use domain::sla::{AutoClose, AutoDelays};
 use domain::timestamp::Timestamp;
+use sqlx::PgPool;
 use store::conversation::{Aging, Change, Due, PgRepo, RepoError};
+use store::service_settings::Live;
 
 use crate::pass_log::{self, Task};
 use crate::reception::Pause;
@@ -31,14 +33,6 @@ pub struct Aged {
     pub closed: usize,
     /// Comme `Woken::failed`.
     pub failed: usize,
-}
-
-/// Auto-clôture (irréversible : une demande fermée ne se rouvre jamais) : éteinte tant que la configuration ne
-/// l'allume pas (`auto_close = true`, revue de la PR 275).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AutoClose {
-    Off,
-    On,
 }
 
 /// Une sorte d'échéance : la commande qui l'applique et les demandes candidates.
@@ -189,17 +183,15 @@ pub async fn run<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, pause: &mut P) {
     .await;
 }
 
-/// Tâche `echeances` : un passage d'auto-résolution (et d'auto-clôture si `close` est allumée) par `WAKE_POLL_INTERVAL`, jusqu'à l'arrêt.
-/// Une panne de base est journalisée et le passage suivant réessaie.
-pub async fn run_auto_status<C: Clock, P: Pause>(
-    repo: &PgRepo,
-    clock: &C,
-    close: AutoClose,
-    delays: AutoDelays,
-    pause: &mut P,
-) {
+/// Tâche `echeances` : un passage d'auto-résolution (et d'auto-clôture si elle est allumée) par `WAKE_POLL_INTERVAL`,
+/// jusqu'à l'arrêt. Chaque passage relit les réglages (P2-T8a) et les met en service pour les écrans ; illisibles, il ne
+/// ferme rien. Une panne de base est journalisée et le passage suivant réessaie.
+pub async fn run_auto_status<C: Clock, P: Pause>(repo: &PgRepo, pool: &PgPool, live: &Live, clock: &C, pause: &mut P) {
     every(pause, limits::WAKE_POLL_INTERVAL, || async {
-        let pass = auto_status_pass(repo, clock.now(), limits::WAKE_BATCH_MAX, close, delays);
+        let pass = async {
+            let set = live.reload(pool).await?.settings;
+            auto_status_pass(repo, clock.now(), limits::WAKE_BATCH_MAX, set.close, set.delays).await
+        };
         let (timed, done) = pass_log::watch(Task::Deadlines, pass).await;
         match done {
             Ok(done) => timed.done(pass_log::count(done.resolved + done.closed)),

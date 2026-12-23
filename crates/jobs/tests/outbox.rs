@@ -834,7 +834,7 @@ async fn ac_p1_t9c_failed_send_keeps_status() -> TestResult {
 async fn status_a_week_later(app: &PgPool, at: i64) -> Result<String, Error> {
     let later = Timestamp::from_unix_micros(at + 168 * 3_600_000_000)?;
     let repo = store::conversation::PgRepo::new(app.clone());
-    jobs::timers::auto_status_pass(&repo, later, 100, jobs::timers::AutoClose::On, domain::sla::AutoDelays::default())
+    jobs::timers::auto_status_pass(&repo, later, 100, domain::sla::AutoClose::On, domain::sla::AutoDelays::default())
         .await?;
     Ok(conversation(app).await?.0)
 }

@@ -24,6 +24,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use domain::mailbox::SendMode;
 use domain::retention::{RetentionMode, RetentionPolicy};
+use domain::service_settings::ServiceSettings;
+use domain::sla::AutoClose;
 use domain::{ContactId, ConversationPrefix, EmailAddress, Locale, Timestamp, limits};
 use jobs::heartbeat::{Beat, Heartbeats};
 use jobs::pass_log::Task;
@@ -35,6 +37,7 @@ use store::ack::AutoAcks;
 use store::contact_export::{Bounds, Target, Who};
 use store::mailboxes::{MailboxConfig, MailboxError};
 use store::send_mode::Waiting;
+use store::service_settings::Live;
 use store::setup::SetupError;
 use tracing::Level;
 use tracing::level_filters::LevelFilter;
@@ -147,8 +150,8 @@ fn sends_acks(acks: AutoAcks) -> bool {
 }
 
 /// Le réglage `auto_close` de la configuration.
-fn auto_close(config: &Config) -> jobs::timers::AutoClose {
-    if config.auto_close { jobs::timers::AutoClose::On } else { jobs::timers::AutoClose::Off }
+fn auto_close(config: &Config) -> AutoClose {
+    if config.auto_close { AutoClose::On } else { AutoClose::Off }
 }
 
 /// Les réglages `auto_resolve_hours` et `auto_close_hours` (P2-T4c).
@@ -611,7 +614,7 @@ async fn process(
     pool: sqlx::PgPool,
     folders: Folders,
     prefix: ConversationPrefix,
-    retention: Option<RetentionPolicy>,
+    live: Live,
     erasure: Arc<jobs::erasure::Verdict>,
     acks: AutoAcks,
     mut pause: StopPause,
@@ -648,12 +651,7 @@ async fn process(
         }
     };
     // Durées de conservation (P2-T8b4) : ici, car la tâche `effacement` supprime les fichiers qu'elle met en file.
-    let mut retention_pause = retention.map(|_| pause.named("retention"));
-    let retaining = async {
-        if let (Some(policy), Some(pause)) = (retention, &mut retention_pause) {
-            jobs::retention::run(&pool, policy, &web::SystemClock, pause).await;
-        }
-    };
+    let mut retention_pause = pause.named("retention");
     let flood = jobs::ack::FloodAlert::default();
     let settings = jobs::processing::Settings { prefix: &prefix, keys: keys.as_ref(), acks, flood: &flood };
     // Un email effacé, stocké dans une base restaurée, n'est pas traité avant le rejeu des effacements.
@@ -668,18 +666,13 @@ async fn process(
         jobs::erasure::run(&pool, &blobs, &erasures, &web::SystemClock, &erasure, &mut erasure_pause),
         jobs::queue_check::run(&pool, &web::SystemClock, &mut check_pause),
         rendering,
-        retaining,
+        jobs::retention::run(&pool, &live, &web::SystemClock, &mut retention_pause),
     );
     Exit::Stopped
 }
 
 /// Réveil des demandes reportées dont l'échéance est passée (P2-T4a), jusqu'à l'arrêt.
-async fn wake_snoozed(
-    pool: sqlx::PgPool,
-    close: jobs::timers::AutoClose,
-    delays: domain::sla::AutoDelays,
-    mut pause: StopPause,
-) -> Exit {
+async fn wake_snoozed(pool: sqlx::PgPool, live: Live, mut pause: StopPause) -> Exit {
     // Purge des brouillons oubliés (P1-T12f), des traces d'accès (audit du 22 déc. 2026) et auto-résolution, auto-clôture (P2-T4), même tâche (elle tourne
     // toujours) : chacune son propre battement.
     let mut drafts_pause = pause.named("purge_brouillons");
@@ -690,7 +683,7 @@ async fn wake_snoozed(
         jobs::timers::run(&repo, &web::SystemClock, &mut pause),
         jobs::drafts::run(&pool, &web::SystemClock, &mut drafts_pause),
         jobs::access_purge::run(&pool, &web::SystemClock, &mut access_pause),
-        jobs::timers::run_auto_status(&repo, &web::SystemClock, close, delays, &mut aging_pause),
+        jobs::timers::run_auto_status(&repo, &pool, &live, &web::SystemClock, &mut aging_pause),
     );
     Exit::Stopped
 }
@@ -1288,8 +1281,16 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             sent_file_secs = set.sent_files().map(|keep| keep.as_secs()),
             "durées de conservation"
         ),
-        None => tracing::info!("aucune durée de conservation réglée : rien n'est supprimé"),
+        None => tracing::info!("aucune durée de conservation dans la configuration"),
     }
+    // Valeurs du serveur, tant que l'équipe n'en a pas enregistré d'autres depuis l'application (P2-T8a).
+    let live = Live::new(ServiceSettings {
+        delays,
+        close: auto_close(&config),
+        sla: sla_policy(&config)?,
+        cancel: reply_cancel(&config)?,
+        retention,
+    });
     let acks = auto_acks(&config)?;
     let settings = web::Settings {
         public_origin: web::PublicOrigin::parse(&config.public_origin)?,
@@ -1299,8 +1300,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         ip_hash_key: web::IpHashKey::from_hex(&secret("ip_hash_key")?)?,
         conversation_prefix,
         allowed_links: allowed_links(&config)?,
-        reply_cancel: reply_cancel(&config)?,
-        sla: sla_policy(&config)?,
+        reply_cancel: live.get().cancel,
+        sla: live.get().sla,
     };
     let options = database_options(&config, "db_password")?;
     check_role_at_startup(options.clone()).await?;
@@ -1396,8 +1397,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         tasks.push(("rapprochement", spawn_supervised("rapprochement", start, pause.clone())));
     }
     {
-        let (pool, close) = (jobs_pool.clone(), auto_close(&config));
-        let start = move |pause| wake_snoozed(pool.clone(), close, delays, pause);
+        let (pool, live) = (jobs_pool.clone(), live.clone());
+        let start = move |pause| wake_snoozed(pool.clone(), live.clone(), pause);
         tasks.push(("reveil", spawn_supervised("reveil", start, pause.clone())));
     }
     let changes = store::realtime::Changes::default();
@@ -1409,9 +1410,9 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     {
         let folders = Folders { blobs: config.blob_dir.clone(), render: config.render_dir.clone() };
         let prefix = settings.conversation_prefix.clone();
-        let erasure = erasure.clone();
+        let (erasure, live) = (erasure.clone(), live.clone());
         let start = move |pause| {
-            process(jobs_pool.clone(), folders.clone(), prefix.clone(), retention, erasure.clone(), acks, pause)
+            process(jobs_pool.clone(), folders.clone(), prefix.clone(), live.clone(), erasure.clone(), acks, pause)
         };
         tasks.push(("traitement", spawn_supervised("traitement", start, pause)));
     }
@@ -1447,7 +1448,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         tracing::warn!("chiffres de l'équipe non servis : secret db_ro_password absent");
     }
     let clock = Arc::new(web::SystemClock);
-    let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), changes, blobs, reports)?;
+    let shared = web::Shared { changes, service: Some(live) };
+    let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, blobs, reports)?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
     tracing::info!(%listen, "serveur démarré");
@@ -1481,6 +1483,7 @@ mod tests {
         spawn_supervised,
     };
     use domain::retention::{RetentionMode, RetentionPolicy};
+    use domain::sla::AutoClose;
     use tracing::Level;
 
     /// Journal d'essai : tout ce que `tracing` écrit va dans un tampon partagé.
@@ -1750,9 +1753,9 @@ mod tests {
     fn ac_p2_t4_auto_close_disabled_by_default() -> anyhow::Result<()> {
         let staging = include_str!("../../../deploy/staging/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
-        assert_eq!(auto_close(&config), jobs::timers::AutoClose::Off, "le staging n'allume pas l'auto-clôture");
+        assert_eq!(auto_close(&config), AutoClose::Off, "le staging n'allume pas l'auto-clôture");
         let (config, _, _, _) = parse_config(&format!("{staging}\nauto_close = true\n"))?;
-        assert_eq!(auto_close(&config), jobs::timers::AutoClose::On);
+        assert_eq!(auto_close(&config), AutoClose::On);
         assert!(parse_config(&format!("{staging}\nautoclose = true\n")).is_err());
         Ok(())
     }

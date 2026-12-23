@@ -111,9 +111,10 @@ pub const RETENTION_MAX_DAYS: u32 = 3_650;
 /// au même rythme : la file des contenus à supprimer se vide à chaque passage, et le fichier d'un contact effacé, qui
 /// prend son tour, attend au plus un passage de plus (sauf fichiers qui résistent, repris à chaque passage).
 pub const RETENTION_BATCH_MAX: u16 = 40;
-/// Rétention : pause après un lot plein ou un échec, et pause quand il ne reste rien à faire (ou à l'essai).
+/// Rétention : pause après un lot plein ou un échec, et pause quand il ne reste rien à faire (ou à l'essai). Une heure :
+/// une durée changée dans l'application s'applique dans l'heure (P2-T8a).
 pub const RETENTION_BATCH_PAUSE: Duration = Duration::from_secs(60);
-pub const RETENTION_PERIOD: Duration = Duration::from_hours(24);
+pub const RETENTION_PERIOD: Duration = Duration::from_hours(1);
 /// Export des données d'un contact (P2-T8b3) : au-delà d'une borne, l'export est refusé en entier, jamais tronqué. Messages
 /// (et demandes), texte des messages gardé en mémoire, fichiers copiés, et taille totale du dossier.
 pub const CONTACT_EXPORT_MESSAGES_MAX: usize = 20_000;

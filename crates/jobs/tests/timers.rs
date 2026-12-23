@@ -6,12 +6,14 @@ mod support;
 use domain::authz::can_assign;
 use domain::decide::{Command, State, decide};
 use domain::role::Role;
-use domain::sla::AutoDelays;
+use domain::service_settings::ServiceSettings;
+use domain::sla::{AutoClose, AutoDelays};
 use domain::{AgentId, ConversationId, Timestamp, limits};
-use jobs::timers::{Aged, AutoClose, Woken, auto_status_pass, wake_pass};
+use jobs::timers::{Aged, Woken, auto_status_pass, wake_pass};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::conversation::{Change, PgRepo};
+use store::service_settings::Live;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -566,16 +568,49 @@ async fn ac_p2_t4_auto_status_worker_runs_until_stop() -> TestResult {
     let pending = aged(&pool, "pending", 0).await?;
     let resolved = aged(&pool, "resolved", 0).await?;
     let early = testkit::FakeClock::new(at(168 * HOUR_S - 1)?);
-    jobs::timers::run_auto_status(&repo, &early, AutoClose::On, AutoDelays::default(), &mut StopAtFirst(Vec::new()))
-        .await;
+    // Clôture allumée par la configuration du serveur : rien n'est enregistré dans l'application.
+    let live = Live::new(ServiceSettings { close: AutoClose::On, ..ServiceSettings::default() });
+    jobs::timers::run_auto_status(&repo, &pool, &live, &early, &mut StopAtFirst(Vec::new())).await;
     assert_eq!(status(&pool, pending).await?, "pending");
     let clock = testkit::FakeClock::new(at(720 * HOUR_S)?);
     let mut pause = StopAtFirst(Vec::new());
     let (capture, _guard) = support::Capture::install();
-    jobs::timers::run_auto_status(&repo, &clock, AutoClose::On, AutoDelays::default(), &mut pause).await;
+    jobs::timers::run_auto_status(&repo, &pool, &live, &clock, &mut pause).await;
     assert_eq!((status(&pool, pending).await?, status(&pool, resolved).await?), ("resolved".into(), "closed".into()));
     assert_eq!(pause.0, [limits::WAKE_POLL_INTERVAL]);
     assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 2, "echeances")]);
+    Ok(())
+}
+
+/// P2-T8a : chaque passage relit les réglages. Ceux de l'application remplacent ceux du serveur, et les écrans les
+/// reçoivent ; illisibles, rien n'est fermé ni résolu.
+#[tokio::test]
+async fn ac_p2_t8a_deadlines_follow_the_saved_settings() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let repo = app_repo(&pool).await?;
+    let pending = aged(&pool, "pending", 0).await?;
+    let resolved = aged(&pool, "resolved", 0).await?;
+    let server = ServiceSettings { close: AutoClose::On, ..ServiceSettings::default() };
+    let clock = testkit::FakeClock::new(at(721 * HOUR_S)?);
+    let closed = testkit::db::fresh().await?;
+    closed.0.close().await;
+    let live = Live::new(server);
+    let (capture, _guard) = support::Capture::install();
+    jobs::timers::run_auto_status(&repo, &closed.0, &live, &clock, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(capture.passes(), [support::pass_line("WARN", "failed", 0, "echeances")]);
+    let both =
+        async || Ok::<_, Box<dyn std::error::Error>>((status(&pool, pending).await?, status(&pool, resolved).await?));
+    assert_eq!(both().await?, ("pending".into(), "resolved".into()));
+
+    sqlx::query("UPDATE service_settings SET auto_close_hours = 0, raw_days = 0, sent_file_days = 0")
+        .execute(&pool)
+        .await?;
+    jobs::timers::run_auto_status(&repo, &pool, &live, &clock, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(both().await?, ("resolved".into(), "resolved".into()), "clôture éteinte dans l'application");
+    assert_eq!(live.get().close, AutoClose::Off, "relu pour les écrans");
+    sqlx::query("UPDATE service_settings SET auto_close_hours = 168").execute(&pool).await?;
+    jobs::timers::run_auto_status(&repo, &pool, &live, &clock, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(status(&pool, resolved).await?, "closed");
     Ok(())
 }
 

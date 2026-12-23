@@ -11,6 +11,7 @@ use domain::ids::MailboxId;
 use domain::mailbox::{MailFolder, SecretName, UidValidity};
 use domain::ports::BlobStore;
 use domain::retention::{RetentionMode, RetentionPolicy};
+use domain::service_settings::ServiceSettings;
 use domain::{AgentId, ContactId, ConversationPrefix, Role, Timestamp, limits};
 use jobs::erasure::ErasureList;
 use jobs::processing::{Settings, process_batch};
@@ -22,6 +23,7 @@ use store::ack::AutoAcks;
 use store::blobs::{FsBlobStore, sha256};
 use store::erasure::{ErasureReauth, ListKey};
 use store::mailboxes::MailboxConfig;
+use store::service_settings::Live;
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN};
 
@@ -34,6 +36,11 @@ const RAW: &str = "From: Nadia <nadia@example.net>\r\nTo: support@example.org\r\
 fn now() -> TestResult<Timestamp> {
     let micros = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_micros();
     Ok(Timestamp::from_unix_micros(i64::try_from(micros)?)?)
+}
+
+/// Les durées de la configuration du serveur, rien n'étant enregistré dans l'application.
+fn live(policy: RetentionPolicy) -> Live {
+    Live::new(ServiceSettings { retention: Some(policy), ..ServiceSettings::default() })
 }
 
 /// Pause simulée : note les délais demandés et arrête la boucle au `stop_at`-ième.
@@ -152,7 +159,7 @@ async fn ac_p2_t8b_purged_email_never_resurrected() -> TestResult {
     f.read_mailbox(7).await?;
     f.age(91).await?;
     let clock = testkit::FakeClock::new(now()?);
-    jobs::retention::run(&f.app, policy(RetentionMode::Delete)?, &clock, &mut stop(1)).await;
+    jobs::retention::run(&f.app, &live(policy(RetentionMode::Delete)?), &clock, &mut stop(1)).await;
     assert_eq!(f.counts().await?, (1, 1, 1, 1));
     assert!(f.present()?, "le fichier part après l'état en base");
     assert_eq!(f.clean().await?, 1);
@@ -176,7 +183,7 @@ async fn ac_p2_t8b_erased_after_retention_never_resurrected() -> TestResult {
     f.read_mailbox(7).await?;
     f.age(91).await?;
     let clock = testkit::FakeClock::new(now()?);
-    jobs::retention::run(&f.app, policy(RetentionMode::Delete)?, &clock, &mut stop(1)).await;
+    jobs::retention::run(&f.app, &live(policy(RetentionMode::Delete)?), &clock, &mut stop(1)).await;
     f.clean().await?;
     assert!(!f.present()?);
 
@@ -224,7 +231,7 @@ async fn ac_p2_t8b_kept_raw_survives_a_reread() -> TestResult {
     Ok(())
 }
 
-/// Mode d'essai : les nombres au journal, rien d'écrit en base ni supprimé, et un seul compte par jour.
+/// Mode d'essai : les nombres au journal, rien d'écrit en base ni supprimé, et un seul compte par heure.
 #[tokio::test]
 async fn ac_p2_t8b_retention_trial_deletes_nothing() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -233,7 +240,7 @@ async fn ac_p2_t8b_retention_trial_deletes_nothing() -> TestResult {
     f.age(91).await?;
     let (capture, _guard) = support::Capture::install();
     let (clock, mut pause) = (testkit::FakeClock::new(now()?), stop(1));
-    jobs::retention::run(&f.app, policy(RetentionMode::Count)?, &clock, &mut pause).await;
+    jobs::retention::run(&f.app, &live(policy(RetentionMode::Count)?), &clock, &mut pause).await;
     let lines = capture.messages("rétention à l'essai : seraient supprimés, rien ne l'est");
     let line = lines.first().ok_or("ligne d'essai")?;
     let field = |name: &str| line.iter().find(|(n, _)| n.as_str() == name).map(|(_, v)| v.clone());
@@ -247,7 +254,7 @@ async fn ac_p2_t8b_retention_trial_deletes_nothing() -> TestResult {
     Ok(())
 }
 
-/// Ligne « passage » d'un lot, lot plein suivi d'une pause courte, puis pause d'un jour ; seule la durée réglée agit.
+/// Ligne « passage » d'un lot, lot plein suivi d'une pause courte, puis pause d'une heure ; seule la durée réglée agit.
 #[tokio::test]
 async fn ac_p2_t8b_retention_pass_line_and_rhythm() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -266,10 +273,10 @@ async fn ac_p2_t8b_retention_pass_line_and_rhythm() -> TestResult {
     let clock = testkit::FakeClock::new(now()?);
     let (capture, _guard) = support::Capture::install();
     let sent_only = RetentionPolicy::from_days(RetentionMode::Delete, None, Some(365))?;
-    jobs::retention::run(&f.app, sent_only, &clock, &mut stop(1)).await;
+    jobs::retention::run(&f.app, &live(sent_only), &clock, &mut stop(1)).await;
     assert_eq!(capture.passes(), Vec::<Vec<(String, String)>>::new(), "durée du brut absente : jamais supprimé");
     let mut pause = stop(3);
-    jobs::retention::run(&f.app, policy(RetentionMode::Delete)?, &clock, &mut pause).await;
+    jobs::retention::run(&f.app, &live(policy(RetentionMode::Delete)?), &clock, &mut pause).await;
     assert_eq!(pause.delays, [limits::RETENTION_BATCH_PAUSE, limits::RETENTION_PERIOD, limits::RETENTION_PERIOD]);
     let line = |items| support::pass_line("INFO", "ok", items, "retention");
     assert_eq!(capture.passes(), [line(40), line(2)]);
@@ -286,9 +293,38 @@ async fn ac_p2_t8b_retention_retries_after_a_failure() -> TestResult {
     for mode in [RetentionMode::Count, RetentionMode::Delete] {
         let (capture, _guard) = support::Capture::install();
         let mut pause = stop(1);
-        jobs::retention::run(&f.app, policy(mode)?, &clock, &mut pause).await;
+        jobs::retention::run(&f.app, &live(policy(mode)?), &clock, &mut pause).await;
         assert_eq!(capture.passes(), [support::pass_line("WARN", "failed", 0, "retention")]);
         assert_eq!(pause.delays, [limits::RETENTION_BATCH_PAUSE]);
     }
+    Ok(())
+}
+
+/// P2-T8a : les durées enregistrées dans l'application remplacent celles du serveur dès le lot suivant ; « jamais »
+/// arrête tout, sans ligne de passage.
+#[tokio::test]
+async fn ac_p2_t8a_retention_follows_the_saved_settings() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let f = Fixture::new(pool, "application").await?;
+    f.read_mailbox(7).await?;
+    f.age(91).await?;
+    let clock = testkit::FakeClock::new(now()?);
+    let live = live(policy(RetentionMode::Delete)?);
+    let set = async |raw: i32| {
+        sqlx::query("UPDATE service_settings SET auto_close_hours = 0, raw_days = $1, sent_file_days = 0")
+            .bind(raw)
+            .execute(&f.pool)
+            .await
+    };
+    let (capture, _guard) = support::Capture::install();
+    set(0).await?;
+    let mut pause = stop(1);
+    jobs::retention::run(&f.app, &live, &clock, &mut pause).await;
+    assert_eq!(pause.delays, [limits::RETENTION_PERIOD]);
+    assert_eq!(capture.passes(), Vec::<Vec<(String, String)>>::new());
+    assert_eq!(f.counts().await?, (1, 1, 1, 0), "la configuration du serveur ne supprime plus");
+    set(90).await?;
+    jobs::retention::run(&f.app, &live, &clock, &mut stop(1)).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "retention")]);
     Ok(())
 }

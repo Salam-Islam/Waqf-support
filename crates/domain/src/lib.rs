@@ -49,6 +49,7 @@ pub mod rights;
 pub mod role;
 pub mod script;
 pub mod search;
+pub mod service_settings;
 pub mod sla;
 pub mod source;
 pub mod tag;

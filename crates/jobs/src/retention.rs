@@ -1,5 +1,5 @@
-//! Tâche `retention` (P2-T8b4, SPEC F-GDPR-1) : applique les durées de conservation réglées dans `[retention]`. Lancée
-//! seulement si ce réglage existe. À l'essai (`mode = "count"`), elle compte et ne supprime rien. Sinon elle marque les
+//! Tâche `retention` (P2-T8b4, SPEC F-GDPR-1) : applique les durées de conservation réglées dans l'application (P2-T8a),
+//! sinon dans `[retention]`, relues avant chaque lot. Aucune durée : elle ne fait rien. À l'essai (`mode = "count"`), elle compte et ne supprime rien. Sinon elle marque les
 //! éléments en base, par petits lots ; la tâche `effacement` supprime leurs fichiers. Les journaux ne citent que des
 //! nombres.
 
@@ -11,6 +11,7 @@ use domain::{Timestamp, limits};
 use sqlx::PgPool;
 use store::conversation::RepoError;
 use store::retention::{self, Due, RawCursor};
+use store::service_settings::Live;
 
 use crate::pass_log::{self, Task};
 use crate::reception::Pause;
@@ -50,12 +51,22 @@ pub async fn purge(
 }
 
 /// Un passage par `RETENTION_PERIOD` ; après un lot plein ou un échec, le suivant vient après `RETENTION_BATCH_PAUSE`.
-pub async fn run<C: Clock, P: Pause>(pool: &PgPool, policy: RetentionPolicy, clock: &C, pause: &mut P) {
+/// Réglages illisibles : rien n'est supprimé.
+pub async fn run<C: Clock, P: Pause>(pool: &PgPool, live: &Live, clock: &C, pause: &mut P) {
     let mut after = RawCursor::default();
     loop {
-        let rest = match policy.mode() {
-            RetentionMode::Count => try_out(pool, policy, clock.now()).await,
-            RetentionMode::Delete => pass(pool, policy, clock.now(), &mut after).await,
+        let (read, set) = pass_log::watch(Task::Retention, live.reload(pool)).await;
+        let rest = match set.map(|set| set.settings.retention) {
+            Ok(None) => limits::RETENTION_PERIOD,
+            Ok(Some(policy)) => match policy.mode() {
+                RetentionMode::Count => try_out(pool, policy, clock.now()).await,
+                RetentionMode::Delete => pass(pool, policy, clock.now(), &mut after).await,
+            },
+            Err(error) => {
+                tracing::warn!(%error, "rétention : réglages illisibles, rien n'est supprimé, nouvel essai");
+                read.failed(0);
+                limits::RETENTION_BATCH_PAUSE
+            }
         };
         if !pause.pause(rest).await {
             return;

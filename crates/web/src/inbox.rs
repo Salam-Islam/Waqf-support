@@ -353,7 +353,7 @@ impl Nav {
     pub(crate) async fn load(state: &AppState, principal: &Principal, here: &'static str) -> Result<Self, StatusCode> {
         let read = async {
             let mut conn = state.pool.acquire().await?;
-            let sla = inbox::SlaClock { policy: state.settings.sla, now: state.clock.now() };
+            let sla = inbox::SlaClock { policy: state.service.get().sla, now: state.clock.now() };
             let counts = inbox::counts(&mut conn, principal.agent(), sla).await?;
             let agent = store::agents::display_name(&mut conn, principal.agent()).await?;
             Ok::<_, RepoError>((counts, agent))
@@ -488,7 +488,7 @@ pub(crate) async fn load_screen(
             sort: filters.sort,
         };
         let agents = if current.is_none() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
-        let sla = inbox::SlaClock { policy: state.settings.sla, now };
+        let sla = inbox::SlaClock { policy: state.service.get().sla, now };
         let page = inbox::list(&mut conn, view, principal.agent(), after, filter, sla).await?;
         let counts = inbox::counts(&mut conn, principal.agent(), sla).await?;
         let agent = store::agents::display_name(&mut conn, principal.agent()).await?;

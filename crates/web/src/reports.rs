@@ -344,7 +344,7 @@ pub(crate) async fn export(
         if let Some(cap) = agents {
             return Ok(by_agent(&tr, &report::agents(ro, &cap, &period).await?, &period));
         }
-        let weeks = report::shown(ro, &cap, &period, &state.settings.sla).await?;
+        let weeks = report::shown(ro, &cap, &period, &state.service.get().sla).await?;
         let mut sheet = by_week(&tr, asked.table, &weeks);
         if asked.table == Table::Weeks {
             sheet.head.push(Head::Text(tr.msg("reports-note")));
@@ -483,7 +483,7 @@ pub(crate) async fn page(
             Some(cap) => Some(report::agents(ro, cap, &period).await?),
             None => None,
         };
-        Ok(Some((report::shown(ro, &cap, &period, &state.settings.sla).await?, agents)))
+        Ok(Some((report::shown(ro, &cap, &period, &state.service.get().sla).await?, agents)))
     };
     let (found, refused) = match read.await {
         Ok(Some(found)) => (found, None),

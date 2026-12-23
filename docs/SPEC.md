@@ -50,10 +50,10 @@ personne. « Clé » : la clé d'accès est redemandée au moment du geste (§1,
 | D3 | Données d'une personne | Exporter ou effacer un contact (RGPD, F-CONTACT-4) | non | non | clé | clé | |
 | D22 | Administrer le bot | Importer, exporter, caviarder une version | non | non | clé | clé | |
 | D16 | Gérer l'équipe | Inviter un agent ou un observateur, changer son rôle entre ces deux-là, donner ou retirer ses droits en plus, désactiver ou réactiver son compte, fermer ses sessions | non | non | clé | clé | |
-| D17 | Réglages courants | Signatures, horaires, équipes, widget, bac à sable de l'IA, couper ou relancer l'IA (avec la clé) | non | non | oui | oui | |
+| D17 | Réglages courants | Délais et objectifs de réponse, signatures, horaires, équipes, widget, bac à sable de l'IA, couper ou relancer l'IA (avec la clé) | non | non | oui | oui | |
 | D18 | Journal d'audit | Consulter le journal | non | non | oui | oui | |
 | D19 | Gérer les administrateurs | Nommer ou retirer un administrateur, désactiver son compte | non | non | non | clé | |
-| D20 | Réglages sensibles | Boîtes mail connectées, durées de conservation, modèles et budgets de l'IA | non | non | non | clé | |
+| D20 | Réglages sensibles | Boîtes mail connectées, durées de conservation, clôture automatique, modèles et budgets de l'IA | non | non | non | clé | |
 | D21 | Sortie des données | Export complet de la base (F-GDPR-3), export du journal d'audit | non | non | non | clé | |
 
 Hors de cette liste, exprès : **son propre compte** (clés d'accès, codes de secours, sessions, langue, pour tout rôle) ; **le serveur**
@@ -414,8 +414,9 @@ entières, jamais le jour en cours.
 ## 16. Administration et conformité (F-ADMIN, F-GDPR)
 
 - **F-ADMIN-1** : gestion des agents, rôles, équipes, tags, signatures, horaires, boîtes mail connectées, modèles et budgets IA, durées de rétention (qui peut quoi : SPEC §0, droits D16 à D20).
+  - **AC-ADMIN-1-1** (P2-T8a1) : la résolution automatique, le délai d'annulation d'une réponse et les objectifs par priorité (D17), la clôture automatique et les durées de conservation (D20, avec la clé) se changent dans l'application, dans les mêmes bornes que la configuration du serveur, tenues aussi par la base ; un groupe jamais enregistré garde les valeurs du serveur ; le changement vaut sans redémarrer, au passage suivant des tâches ; chaque réglage changé laisse une ligne au journal (ancienne et nouvelle valeur) ; une page périmée est refusée ; réglages illisibles : rien n'est fermé ni supprimé.
 - **F-ADMIN-2** : **journal d'audit** consultable et exportable, chaîné par hachage et exporté chaque jour vers un stockage immuable (Object Lock).
-- **F-GDPR-1** : durées de rétention appliquées par un job quotidien (valeurs par défaut dans SECURITY.md §7).
+- **F-GDPR-1** : durées de rétention appliquées par un job au moins quotidien (valeurs par défaut dans SECURITY.md §7).
 - **F-GDPR-2** : registre des traitements et politique de confidentialité publiés (textes fournis par l'association).
 - **F-GDPR-3** : export complet des données de l'association (portabilité, sortie d'outil) : base + fichiers, avec un format documenté. Réservé au propriétaire (D21, SPEC §0).
 
