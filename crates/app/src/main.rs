@@ -1451,9 +1451,9 @@ mod tests {
     use super::{
         AutoAcks, Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup,
         audit_check_report, auto_acks, auto_close, auto_delays, check_form_ack_from, check_found, check_mailboxes,
-        finish_tasks, form_ack_from, images_retry, log_filter, log_panics_without_payload, parse_args, parse_config,
-        reply_cancel, run, run_then_quit, secret_from, sends_acks, serve_logs, serve_until_stopped, shutdown_grace,
-        sla_policy, spawn_supervised,
+        check_mailboxes_at_startup, finish_tasks, form_ack_from, images_retry, log_filter, log_panics_without_payload,
+        parse_args, parse_config, reply_cancel, run, run_then_quit, secret_from, sends_acks, serve_logs,
+        serve_until_stopped, shutdown_grace, sla_policy, spawn_supervised,
     };
     use tracing::Level;
 
@@ -1748,6 +1748,18 @@ mod tests {
         config.auto_ack = true;
         config.form_ack_from = Some("pas une adresse".into());
         assert!(form_ack_from(&config).is_err());
+        Ok(())
+    }
+
+    /// P3-T1c : le démarrage lui-même refuse le mauvais réglage, avant toute lecture en base.
+    #[tokio::test]
+    async fn ac_p3_t1c_bad_form_ack_setting_refuses_to_start() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let (mut config, _, _, _) = parse_config(staging)?;
+        config.form_ack_from = Some("support@example.org".into());
+        let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://127.0.0.1:1/absente")?;
+        let refused = check_mailboxes_at_startup(&pool, &config).await.err().map(|e| e.to_string());
+        assert_eq!(refused.as_deref(), Some("form_ack_from exige auto_ack = true"));
         Ok(())
     }
 
