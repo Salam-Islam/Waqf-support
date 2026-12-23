@@ -265,9 +265,12 @@ struct Locked {
     latest: Option<ArticleVersion>,
 }
 
+/// État, version visible, révision, groupe, source.
+type LockedRow = (String, Option<i64>, i64, String, Option<i64>);
+
 async fn lock(tx: &mut PgConnection, id: ArticleId) -> Result<Locked, ArticlesError> {
     sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *tx).await?;
-    let row: Option<(String, Option<i64>, i64, String, Option<i64>)> = sqlx::query_as(
+    let row: Option<LockedRow> = sqlx::query_as(
         "SELECT status::text, live_version::bigint, revision, translation_group::text, source_version::bigint
          FROM articles WHERE id = $1::uuid FOR UPDATE",
     )
@@ -479,13 +482,16 @@ pub async fn get(conn: &mut PgConnection, id: ArticleId) -> Result<Article, Arti
     group(conn, id).await?.into_iter().find(|a| a.id == id).ok_or(ArticlesError::UnknownArticle)
 }
 
+/// Titre, texte, source, auteur, relecteur.
+type VersionRow = (String, String, Option<i64>, String, Option<String>);
+
 /// Une version publiée d'un article, visible ou non ; `None` si ce numéro n'existe pas.
 pub async fn version(
     conn: &mut PgConnection,
     id: ArticleId,
     wanted: ArticleVersion,
 ) -> Result<Option<Published>, ArticlesError> {
-    let row: Option<(String, String, Option<i64>, String, Option<String>)> = sqlx::query_as(
+    let row: Option<VersionRow> = sqlx::query_as(
         "SELECT title, body_md, source_version::bigint, author_id::text, reviewed_by::text FROM article_versions
          WHERE article_id = $1::uuid AND number = $2",
     )
