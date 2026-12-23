@@ -156,6 +156,21 @@ pub struct CanEditSharedResponses {
     _p: Private,
 }
 
+/// D17 : changer les réglages courants (délais, objectifs, annulation d'une réponse).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanChangeSettings {
+    agent: AgentId,
+    _p: Private,
+}
+
+/// D20 : changer les réglages sensibles (durées de conservation, clôture automatique). Ce qu'ils ferment ou suppriment
+/// ne revient pas : l'écriture exige en plus une ré-authentification (« clé », SPEC §0).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanChangeSensitiveSettings {
+    agent: AgentId,
+    _p: Private,
+}
+
 /// D15 : voir les chiffres de l'équipe (P2-T6b), sans ceux de chaque agent.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanSeeReports {
@@ -340,6 +355,20 @@ impl CanManageTags {
     }
 }
 
+impl CanChangeSettings {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
+impl CanChangeSensitiveSettings {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
 impl CanReception {
     #[must_use]
     pub fn agent(&self) -> AgentId {
@@ -401,6 +430,15 @@ pub fn can_manage_tags(p: &Principal) -> Result<CanManageTags, Denied> {
 
 pub fn can_reception(p: &Principal) -> Result<CanReception, Denied> {
     allow(p, Right::Reception).map(|()| CanReception { agent: p.agent, _p: Private })
+}
+
+pub fn can_change_settings(p: &Principal) -> Result<CanChangeSettings, Denied> {
+    allow(p, Right::Settings).map(|()| CanChangeSettings { agent: p.agent, _p: Private })
+}
+
+/// Propriétaire seulement.
+pub fn can_change_sensitive_settings(p: &Principal) -> Result<CanChangeSensitiveSettings, Denied> {
+    allow(p, Right::SensitiveSettings).map(|()| CanChangeSensitiveSettings { agent: p.agent, _p: Private })
 }
 
 /// D5 (macros de l'équipe) ou D10 (modifier le bot : ses textes sont des réponses publiques de la bibliothèque, BOT §5).

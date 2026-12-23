@@ -23,6 +23,7 @@ use store::report::{self, AgentFigures, ReportError};
 
 use crate::admin_team::day;
 use crate::inbox::Nav;
+use crate::rate_limit::Verdict;
 use crate::response_list::language_name;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
@@ -340,11 +341,15 @@ pub(crate) async fn export(
     let own = (asked.table == Table::Agents).then(|| can_see_agent_figures(&principal, asked.agent)).transpose();
     let Ok(agents) = own else { return StatusCode::FORBIDDEN.into_response() };
     let Some(ro) = &state.reports else { return refused("reports-unavailable") };
+    // Avant toute lecture des chiffres : au-delà de la limite, ni travail ni ligne d'audit.
+    if state.exports.hit(principal.agent(), state.clock.now()) == Verdict::Limited {
+        return no_store((StatusCode::TOO_MANY_REQUESTS, tr.msg("reports-export-limited")).into_response());
+    }
     let sheet = async {
         if let Some(cap) = agents {
             return Ok(by_agent(&tr, &report::agents(ro, &cap, &period).await?, &period));
         }
-        let weeks = report::shown(ro, &cap, &period, &state.settings.sla).await?;
+        let weeks = report::shown(ro, &cap, &period, &state.service.get().sla).await?;
         let mut sheet = by_week(&tr, asked.table, &weeks);
         if asked.table == Table::Weeks {
             sheet.head.push(Head::Text(tr.msg("reports-note")));
@@ -483,7 +488,7 @@ pub(crate) async fn page(
             Some(cap) => Some(report::agents(ro, cap, &period).await?),
             None => None,
         };
-        Ok(Some((report::shown(ro, &cap, &period, &state.settings.sla).await?, agents)))
+        Ok(Some((report::shown(ro, &cap, &period, &state.service.get().sla).await?, agents)))
     };
     let (found, refused) = match read.await {
         Ok(Some(found)) => (found, None),
