@@ -573,7 +573,8 @@ CREATE TABLE response_revisions (
   -- Que la langue citée soit l'original en vigueur et la révision sa dernière : `store::responses`, sous le verrou.
   origin_lang        text,
   origin_revision    integer,
-  -- Depuis 0055 (P1-T21f4, ADR 0022 point 4) : pour une traduction écrite par un geste sur un passage, le texte du
+  -- Depuis 0055 (P1-T21f4, ADR 0022 point 4) : pour une traduction écrite par un geste sur un passage, ou d’un bloc en
+  -- laissant tel quel un passage à revoir, le texte du
   -- passage de l'original que traduit chacun de ses passages (texte commun, texte d'email ; ensemble, 20 au plus chacun, vide =
   -- inconnue). NULL : chaque passage traduit celui de même place dans la révision citée. Nombre = passages, par `store`.
   body_sources       text[],

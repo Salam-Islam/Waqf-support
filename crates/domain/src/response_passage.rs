@@ -205,3 +205,33 @@ pub fn apply(rows: &[PassageRow], at: usize, edit: &PassageEdit) -> Option<Rewri
     let (passages, sources) = all.into_iter().map(|(_, pair)| pair).unzip();
     Some(Rewritten { passages, sources })
 }
+
+/// Sources d'une traduction réécrite d'un bloc : un passage au texte inchangé garde la sienne (personne ne l'a relu) ;
+/// un passage écrit traduit le passage de l'original en vigueur auquel répondait celui qu'il remplace, ou celui de même
+/// place si le nombre de passages change (vide : aucun). `true` : au moins un passage inchangé.
+pub fn carried(original: &[String], old: &Rewritten, new: &[String]) -> (Vec<String>, bool) {
+    let rows = compare(original, &old.passages, &old.sources);
+    let source_at = |j: usize| old.sources.get(j).cloned().unwrap_or_default();
+    // Passage de l'original en vigueur face à l'ancien passage `j`.
+    let facing = |j: usize| {
+        let (text, source) = (old.passages.get(j), old.sources.get(j));
+        let row = rows.iter().find(|row| row.translation.as_ref() == text && row.source.as_ref() == source);
+        row.and_then(|row| row.original.clone()).unwrap_or_else(|| source_at(j))
+    };
+    let mut free: Vec<usize> = (0..old.passages.len()).collect();
+    let mut unchanged = false;
+    let mut sources = Vec::with_capacity(new.len());
+    for (i, text) in new.iter().enumerate() {
+        let same = free.iter().copied().find(|j| old.passages.get(*j) == Some(text));
+        sources.push(match same {
+            Some(j) => {
+                free.retain(|k| *k != j);
+                unchanged = true;
+                source_at(j)
+            }
+            None if new.len() == old.passages.len() => facing(i),
+            None => original.get(i).cloned().unwrap_or_default(),
+        });
+    }
+    (sources, unchanged)
+}
