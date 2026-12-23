@@ -186,14 +186,15 @@ pub fn fold(c: char) -> char {
     }
 }
 
-/// Un mot qui ressemble à une adresse web : `www.…`, ou `nom.extension` (extension en lettres) dans un des morceaux
+/// Un mot qui ressemble à une adresse web : `www.…`, ou `nom.extension` (extension en lettres ou `xn--…`) dans un des morceaux
 /// que séparent les signes autres que lettres, chiffres, `.` et `-` (`site:exemple.com`, `exemple.com?x`).
 pub fn web_like(word: &str) -> bool {
     let domain = |piece: &str| {
         let tail = piece.rsplit('.').next().unwrap_or_default();
+        let punycode = tail.strip_prefix("xn--").is_some_and(|rest| rest.chars().any(char::is_alphanumeric));
         piece.contains('.')
             && tail.chars().count() >= 2
-            && tail.chars().all(char::is_alphabetic)
+            && (punycode || tail.chars().all(char::is_alphabetic))
             && piece.split('.').all(|label| !label.is_empty())
     };
     let word = word.to_lowercase();

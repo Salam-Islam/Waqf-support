@@ -4,7 +4,7 @@
 //!
 //! Règle de complétude (testée par propriétés) : après masquage, le texte ne porte plus aucun `@`, `://` ni `www.`, ni
 //! mot qui ressemble à une adresse web (formes pleine chasse comprises), ni `AI_REDACT_MIN_DIGITS` chiffres séparés
-//! par de petits trous (trois signes au plus, ni lettre, ni chiffre, ni `:`, ni fin de ligne). Un texte qui ressemble
+//! par de petits trous (trois signes au plus et une seule fin de ligne, ni lettre, ni chiffre, ni `:`). Un texte qui ressemble
 //! déjà à un repère (`[TEL_3]`) est masqué lui aussi (`[TXT_1]`) : le retour au texte d'origine est toujours exact.
 //! Limites assumées : une date (`16/12/2026`) est masquée comme un numéro ; une heure (`17:30`) reste lisible.
 
@@ -138,47 +138,114 @@ fn word_kind(word: &str) -> Option<Kind> {
     }
 }
 
+/// Zone déjà prise ou fin du texte : ni chiffre, ni lettre, ni trou. Un `\0` du texte est lu comme une espace.
+const STOP: char = '\0';
+
 /// Signe admis dans le petit trou entre deux chiffres d'un numéro : ni lettre, ni chiffre, ni `:` (une heure reste
-/// lisible), ni fin de ligne. Espaces fines, tirets, barres, virgule arabe, signes invisibles et accents compris.
+/// lisible). Espaces fines, tirets, barres, virgule arabe, signes invisibles et accents compris.
 fn number_gap(c: char) -> bool {
-    !c.is_alphanumeric() && c != ':' && c != '\n'
+    !c.is_alphanumeric() && c != ':' && c != STOP
 }
 
-/// Trou le plus long admis entre deux chiffres d'un numéro, en signes.
+/// Trou le plus long admis entre deux chiffres d'un numéro, en signes (fin de ligne non comptée).
 const NUMBER_GAP_MAX: usize = 3;
 
-/// Numéro qui commence en `start` (chiffre, `+` suivi d'un chiffre, ou début d'IBAN `AA00`) : fin exclue et genre,
-/// s'il compte au moins `AI_REDACT_MIN_DIGITS` chiffres.
-fn number_at(folded: &[char], start: usize) -> Option<(usize, Kind)> {
-    let at = |i: usize| folded.get(i).copied().unwrap_or('\n');
+fn sign(text: &[char], i: usize) -> char {
+    text.get(i).copied().unwrap_or(STOP)
+}
+
+/// Fin du petit trou qui commence en `i`, et s'il passe à la ligne (une fois au plus : un email replié coupe un numéro,
+/// une ligne vide le termine). `None` : pas de trou, ou trop long.
+fn gap_end(text: &[char], i: usize) -> Option<(usize, bool)> {
+    let (mut j, mut signs, mut wrapped) = (i, 0, false);
+    while number_gap(sign(text, j)) {
+        match sign(text, j) {
+            '\n' if wrapped => return None,
+            '\n' => wrapped = true,
+            '\r' if sign(text, j + 1) == '\n' => {}
+            _ => signs += 1,
+        }
+        if signs > NUMBER_GAP_MAX {
+            return None;
+        }
+        j += 1;
+    }
+    (j > i).then_some((j, wrapped))
+}
+
+/// Chiffres du numéro qui commence en `i`, sans passer à la ligne.
+fn digits_on_line(text: &[char], mut i: usize) -> usize {
+    let mut digits = 0;
+    while sign(text, i).is_numeric() {
+        digits += 1;
+        i += 1;
+        if let Some((next, false)) = gap_end(text, i) {
+            i = next;
+        }
+    }
+    digits
+}
+
+/// Groupe d'un IBAN qui commence en `i` : il porte un chiffre, ou ce sont les quatre lettres de la banque, juste après
+/// le début (`GB82 WEST …`). Les mots qui suivent un IBAN ou un sigle (`TV55 ne marche pas`) n'en sont pas.
+fn iban_group(text: &[char], i: usize, bank: bool) -> bool {
+    let group: Vec<char> = (i..).map(|j| sign(text, j)).take_while(|c| c.is_alphanumeric()).collect();
+    group.iter().any(|c| c.is_numeric()) || (bank && group.len() == 4 && group.iter().all(char::is_ascii_alphabetic))
+}
+
+/// Numéro qui commence en `start` (chiffre, `+` suivi d'un chiffre, ou début d'IBAN `AA00`, majuscules ou minuscules) :
+/// fin exclue et genre, s'il compte au moins `AI_REDACT_MIN_DIGITS` chiffres.
+fn number_at(text: &[char], start: usize) -> Option<(usize, Kind)> {
+    let at = |i: usize| sign(text, i);
     let iban = start.checked_sub(1).is_none_or(|p| !at(p).is_alphanumeric())
-        && at(start).is_ascii_uppercase()
-        && at(start + 1).is_ascii_uppercase()
+        && at(start).is_ascii_alphabetic()
+        && at(start + 1).is_ascii_alphabetic()
         && at(start + 2).is_ascii_digit()
         && at(start + 3).is_ascii_digit();
     if !iban && !(at(start).is_numeric() || (at(start) == '+' && at(start + 1).is_numeric())) {
         return None;
     }
-    let body = |c: char| c.is_numeric() || (iban && c.is_ascii_uppercase());
-    let (mut end, mut digits, mut i) = (start, 0, start + usize::from(at(start) == '+'));
-    // Au-delà du texte, `at` rend une fin de ligne : ni chiffre, ni trou, la boucle s'arrête.
-    loop {
-        if body(at(i)) {
+    let body = |c: char| c.is_numeric() || (iban && c.is_ascii_alphabetic());
+    let (mut digits, mut i, mut bank) = (0, start + usize::from(at(start) == '+'), true);
+    let end = loop {
+        while body(at(i)) {
             digits += usize::from(at(i).is_numeric());
             i += 1;
-            end = i;
-            continue;
         }
-        let gap = (i..i + NUMBER_GAP_MAX).take_while(|&j| number_gap(at(j))).count();
-        if gap == 0 || !body(at(i + gap)) {
-            break;
+        let Some((next, wrapped)) = gap_end(text, i).filter(|&(next, _)| body(at(next))) else { break i };
+        if iban && !iban_group(text, next, bank) {
+            break i;
         }
-        i += gap;
-    }
+        // Deux numéros sur deux lignes restent deux numéros ; un chiffre seul en début de ligne est une liste.
+        let below = if wrapped { digits_on_line(text, next) } else { 0 };
+        if digits >= limits::AI_REDACT_MIN_DIGITS && (below == 1 || below >= limits::AI_REDACT_MIN_DIGITS) {
+            break i;
+        }
+        (i, bank) = (next, false);
+    };
     if digits < limits::AI_REDACT_MIN_DIGITS {
         return None;
     }
     Some((end, if iban || digits > 15 { Kind::Number } else { Kind::Phone }))
+}
+
+/// `06:12:34:56:78` est un numéro, `17:30:00` une heure : à partir de quatre groupes de chiffres collés par `:`, chaque
+/// `:` est lu comme une espace.
+fn open_colon_numbers(text: &mut [char]) {
+    for run in text.split_mut(|c| !(c.is_numeric() || *c == ':')) {
+        let groups = run.split(|c| *c == ':').filter(|g| !g.is_empty()).count();
+        if groups > 3 {
+            run.iter_mut().filter(|c| **c == ':').for_each(|c| *c = ' ');
+        }
+    }
+}
+
+/// Suite probable d'une adresse web coupée par la fin de ligne : assez longue, avec un signe d'adresse, des lettres et
+/// des chiffres mêlés, ou d'un seul tenant. Un mot ordinaire ou une heure (`17h30`) reste lisible.
+fn url_tail(word: &str) -> bool {
+    let count = word.chars().count();
+    let mixed = word.chars().any(char::is_numeric) && word.chars().any(char::is_alphabetic);
+    count >= 8 && (mixed || word.contains(['=', '&', '%', '/', '?', '#', '_']) || (count >= 20 && word.is_ascii()))
 }
 
 type Span = (usize, usize, Kind);
@@ -199,7 +266,7 @@ pub fn redact(input: &str) -> Result<Redacted, LlmError> {
     if chars.len() > limits::AI_REDACT_MAX_CHARS {
         return Err(LlmError::RequestTooLarge);
     }
-    let folded: Vec<char> = chars.iter().map(|&c| fold(c)).collect();
+    let folded: Vec<char> = chars.iter().map(|&c| if c == STOP { ' ' } else { fold(c) }).collect();
     let mut spans: Vec<Span> = Vec::new();
     let mut taken = vec![false; chars.len()];
     // 1. Mots : email, adresse IP, adresse web (ponctuation autour retirée, sinon le mot entier).
@@ -216,14 +283,24 @@ pub fn redact(input: &str) -> Result<Redacted, LlmError> {
             _ => {}
         }
     }
+    // Fin de la dernière adresse web, tant qu'aucun autre mot ne l'a suivie.
+    let mut url_end: Option<usize> = None;
     for (i, end) in words {
         let slice = folded.get(i..end).unwrap_or_default();
         let s = i + slice.iter().take_while(|&&c| edge(c)).count();
         let e = (end - slice.iter().rev().take_while(|&&c| edge(c)).count()).max(s);
         let found = word_kind(&word(s, e)).map(|k| (s, e, k)).or_else(|| word_kind(&word(i, end)).map(|k| (i, end, k)));
+        if s == e && found.is_none() {
+            continue; // Ponctuation seule (`>` d'une citation).
+        }
+        let below = |u: usize| folded.get(u..i).unwrap_or_default().iter().filter(|c| **c == '\n').count() == 1;
+        let tail = url_end.is_some_and(below) && url_tail(&word(s, e));
+        let found = found.or_else(|| tail.then_some((s, e, Kind::Url)));
         if let Some((s, e, kind)) = found {
             take(&mut spans, &mut taken, s, e, kind);
         }
+        let closed = matches!(slice.last(), Some('.' | ',' | ';' | '!' | ')' | '>' | '»' | '"'));
+        url_end = (matches!(found, Some((_, _, Kind::Url))) && !closed).then_some(end);
     }
     // 2. Textes déjà en forme de repère (aucun ne peut commencer dans un autre) ; 3. numéros, jamais à travers une zone
     // prise ni depuis l'intérieur d'un numéro déjà pris.
@@ -232,7 +309,8 @@ pub fn redact(input: &str) -> Result<Redacted, LlmError> {
             take(&mut spans, &mut taken, i, end, Kind::Literal);
         }
     }
-    let open: Vec<char> = folded.iter().zip(&taken).map(|(&c, &t)| if t { '\n' } else { c }).collect();
+    let mut open: Vec<char> = folded.iter().zip(&taken).map(|(&c, &t)| if t { STOP } else { c }).collect();
+    open_colon_numbers(&mut open);
     for i in 0..open.len() {
         if taken.get(i) == Some(&false)
             && let Some((end, kind)) = number_at(&open, i)
@@ -301,6 +379,16 @@ mod tests {
         "www.exemple.org/x",
         "192.168.1.20",
         "2001:db8::1",
+        "06 12 34\n56 78 90",
+        "06 12 34 \r\n> 56 78 90",
+        "06 12 34 56\n78 90",
+        "4970 1012\n3456 7890",
+        "06:12:34:56:78",
+        "٠٦:١٢:٣٤:٥٦:٧٨",
+        "gb82 west 1234 5698 7654 32",
+        "gb82west12345698765432",
+        "fr76 3000 6000 0112 3456 7890 189",
+        "exemple.xn--p1ai/reset?token=abc",
     ];
     const PLAIN: &[&str] = &[
         "bonjour",
@@ -319,22 +407,32 @@ mod tests {
     const SEPARATORS: &[&str] = &[" ", "\n", ", ", " (", ") ", ". ", " : "];
 
     /// Aucun `@`, `://`, `www.`, mot en forme d'adresse web, ni chiffres au-delà du seuil séparés par de petits trous
-    /// (après repli pleine chasse) : la même règle que le masquage, écrite autrement.
+    /// (après repli pleine chasse, nos repères retirés) : la même règle que le masquage, écrite autrement.
     fn complete(text: &str) -> bool {
-        let folded: String = text.chars().map(fold).collect::<String>().to_lowercase();
-        let (mut digits, mut gap, mut longest) = (0_usize, 0_usize, 0_usize);
-        for c in folded.chars() {
+        let folded: String = text.replace("\r\n", "\n").chars().map(fold).collect::<String>().to_lowercase();
+        let web = folded.split_whitespace().any(|w| w.contains("://") || web_like(w));
+        let marks = Kind::ALL.map(|kind| format!("[{}_", kind.tag().to_lowercase()));
+        let bare = marks.iter().fold(folded.clone(), |text, mark| {
+            text.split(mark.as_str())
+                .enumerate()
+                .map(|(n, part)| if n == 0 { part } else { part.trim_start_matches(|c: char| c.is_ascii_digit()) })
+                .collect::<Vec<_>>()
+                .join("x")
+        });
+        let (mut digits, mut gap, mut lines, mut longest) = (0_usize, 0_usize, 0_usize, 0_usize);
+        for c in bare.chars() {
             if c.is_numeric() {
-                digits = if gap > 3 { 1 } else { digits + 1 };
-                gap = 0;
-            } else if c.is_alphanumeric() || c == ':' || c == '\n' {
-                (digits, gap) = (0, 0);
+                digits = if gap > 3 || lines > 1 { 1 } else { digits + 1 };
+                (gap, lines) = (0, 0);
+            } else if c.is_alphanumeric() || c == ':' {
+                (digits, gap, lines) = (0, 0, 0);
+            } else if c == '\n' {
+                lines += 1;
             } else {
                 gap += 1;
             }
             longest = longest.max(digits);
         }
-        let web = folded.split_whitespace().any(|w| w.contains("://") || web_like(w));
         !folded.contains('@') && !folded.contains("www.") && !web && longest < AI_REDACT_MIN_DIGITS
     }
 
@@ -376,6 +474,44 @@ mod tests {
             prop_assert_eq!(masked.restore(masked.text()), text.clone());
             prop_assert!(complete(masked.text()), "incomplet : {:?}", masked.text());
         }
+    }
+
+    /// Audit du 22 déc. 2026 (A3) : formes réelles d'un email en texte replié, d'un IBAN tapé en minuscules, d'un numéro
+    /// à deux-points et d'une adresse web internationale.
+    #[test]
+    fn ac_p6_t1_redact_wrapped_and_unusual_forms() -> Result<(), LlmError> {
+        let long = "https://exemple.org/reset?token=abcdef0123";
+        let cases = [
+            ("Mon numéro : 06 12 34\n56 78 90, merci", "Mon numéro : [TEL_1], merci"),
+            ("06 12 34 \r\n> 56 78 90", "[TEL_1]"),
+            // Deux numéros sur deux lignes restent deux numéros ; une liste numérotée n'est pas avalée.
+            ("0612345678\n0712345678", "[TEL_1]\n[TEL_2]"),
+            ("0612345678\n2. écran noir", "[TEL_1]\n2. écran noir"),
+            // Une ligne vide sépare toujours.
+            ("12345\n\n67890", "12345\n\n67890"),
+            ("06:12:34:56:78", "[TEL_1]"),
+            ("+33 6:12:34:56:78", "[TEL_1]"),
+            ("de 17:30:00 à 18:45, 1:20:30", "de 17:30:00 à 18:45, 1:20:30"),
+            ("IBAN gb82 west 1234 5698 7654 32 merci", "IBAN [NUM_1] merci"),
+            ("gb82west12345698765432", "[NUM_1]"),
+            // Un modèle d'écran suivi de mots n'est pas un IBAN : les mots restent lisibles.
+            ("TV55 NE MARCHE PAS 0612345678", "TV55 NE MARCHE PAS [TEL_1]"),
+            ("tv55 ne marche pas 0612345678", "tv55 ne marche pas [TEL_1]"),
+            ("voir exemple.xn--p1ai/reset?token=abc", "voir [URL_1]"),
+            // La suite d'une adresse web coupée par la fin de ligne, jamais le mot ordinaire ou l'heure qui suit.
+            (&format!("{long}\nabcd4567efgh\nMerci"), "[URL_1]\n[URL_2]\nMerci"),
+            (&format!("> {long}\r\n> abc&lang=fr"), "> [URL_1]\r\n> [URL_2]"),
+            (&format!("{long}\nMerci beaucoup"), "[URL_1]\nMerci beaucoup"),
+            (&format!("{long}\n17h30 pour isha"), "[URL_1]\n17h30 pour isha"),
+            (&format!("{long} abcd4567efgh"), "[URL_1] abcd4567efgh"),
+            (&format!("{long}\n\nabcd4567efgh"), "[URL_1]\n\nabcd4567efgh"),
+        ];
+        for (input, expected) in cases {
+            let masked = redact(input)?;
+            assert_eq!(masked.text(), expected, "{input}");
+            assert_eq!(masked.restore(masked.text()), input);
+        }
+        Ok(())
     }
 
     #[test]
