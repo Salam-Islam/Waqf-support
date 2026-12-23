@@ -746,7 +746,7 @@ async fn ac_p2_t8b_failed_followups_alert_once() -> TestResult {
     .execute(&pool)
     .await?;
     let stopped = pass(&pool, &blobs, &signed(&dir)?, now()?).await;
-    assert!(matches!(stopped, Err(PassError::Store(_))), "{stopped:?}");
+    assert!(matches!(stopped, Err(jobs::erasure::PassError::Store(_))), "{stopped:?}");
     assert_eq!(sqlx::query_scalar::<_, Option<String>>(order).fetch_one(&pool).await?, queued);
     // Réparée : tout est effacé, sans nouvelle alerte.
     sqlx::raw_sql("DROP TRIGGER test_refuse ON contacts").execute(&pool).await?;
