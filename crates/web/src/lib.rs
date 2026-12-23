@@ -52,6 +52,7 @@ pub mod recovery_code;
 mod renew_codes;
 mod reply;
 mod reply_files;
+mod reports;
 pub mod session;
 mod settings;
 mod triage;
@@ -122,6 +123,8 @@ struct AppState {
     uploads: Arc<tokio::sync::Semaphore>,
     /// Aperçus d'articles en cours (P4-T1f), au plus `ARTICLE_PREVIEWS_MAX`.
     kb_previews: Arc<tokio::sync::Semaphore>,
+    /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b) ; sans elle, ils disent qu'ils ne sont pas servis.
+    reports: Option<PgPool>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -146,7 +149,17 @@ fn webauthn(origin: &PublicOrigin) -> Result<(Webauthn, String), RouterError> {
 /// L'application web seule, sans tâche de fond à surveiller (tests, outils) : la sonde `/tasksz` n'a rien à signaler.
 /// Les flux `/events` restent muets : rien ne leur diffuse de changement.
 pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sync>) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, store::realtime::Changes::default(), None)
+    build(settings, pool, clock, None, store::realtime::Changes::default(), None, None)
+}
+
+/// L'application web seule, avec la base lue au rôle `app_ro` (tests des chiffres de l'équipe, P2-T6b).
+pub fn router_with_reports(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    reports: PgPool,
+) -> Result<Router, RouterError> {
+    build(settings, pool, clock, None, store::realtime::Changes::default(), None, Some(reports))
 }
 
 /// L'application web seule, avec le stockage des pièces jointes (tests de P1-T7c1).
@@ -156,7 +169,7 @@ pub fn router_with_blobs(
     clock: Arc<dyn Clock + Send + Sync>,
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, store::realtime::Changes::default(), blobs)
+    build(settings, pool, clock, None, store::realtime::Changes::default(), blobs, None)
 }
 
 /// L'application web seule, dont les flux `/events` reçoivent ce qui est publié dans `changes` (tests du temps réel).
@@ -166,12 +179,12 @@ pub fn router_with_changes(
     clock: Arc<dyn Clock + Send + Sync>,
     changes: store::realtime::Changes,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, changes, None)
+    build(settings, pool, clock, None, changes, None, None)
 }
 
 /// L'application web et la santé des tâches de fond du processus, lue par la sonde interne `/tasksz` (P1-T18b) ;
 /// `changes` est alimenté par le relais de la base (`store::realtime::relay`, P1-T8c) ; `blobs` sert les copies
-/// reconstruites des pièces jointes (P1-T7c1).
+/// reconstruites des pièces jointes (P1-T7c1) ; `reports` lit les chiffres de l'équipe au rôle `app_ro` (P2-T6b).
 pub fn router_with_tasks(
     settings: Settings,
     pool: PgPool,
@@ -179,8 +192,9 @@ pub fn router_with_tasks(
     tasks: Arc<dyn TaskHealth + Send + Sync>,
     changes: store::realtime::Changes,
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
+    reports: Option<PgPool>,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, Some(tasks), changes, blobs)
+    build(settings, pool, clock, Some(tasks), changes, blobs, reports)
 }
 
 /// Construit l'application web complète. Échoue si une traduction est illisible ou si l'origine ne convient pas à WebAuthn.
@@ -191,6 +205,7 @@ fn build(
     tasks: Option<Arc<dyn TaskHealth + Send + Sync>>,
     changes: store::realtime::Changes,
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
+    reports: Option<PgPool>,
 ) -> Result<Router, RouterError> {
     if settings.csrf_key_previous.as_ref().is_some_and(|previous| previous.as_bytes() == settings.csrf_key.as_bytes()) {
         return Err(RouterError::CsrfKeyReused);
@@ -214,6 +229,7 @@ fn build(
         blobs,
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
+        reports,
     };
     Ok(Router::new()
         .route("/", get(index))
@@ -297,6 +313,7 @@ fn build(
                 .post(email_preview::post)
                 .layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)),
         )
+        .route("/reports/csv", get(reports::export))
         .route("/admin/emails", get(admin_emails::page))
         .route("/admin/team", get(admin_team::page))
         .route(

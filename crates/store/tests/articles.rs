@@ -15,7 +15,7 @@ use domain::{AgentId, ArticleId, CollectionId, Locale, Role, Timestamp, Version,
 use sqlx::PgPool;
 use sqlx::pool::PoolConnection;
 use store::article_shelf;
-use store::articles::{self, Article, ArticlesError, Freshness, Link, NewArticle, Place};
+use store::articles::{self, Article, ArticlesError, Freshness, History, Link, NewArticle, Person, Place, VersionLine};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -888,5 +888,125 @@ async fn ac_p4_t1c_list_survives_corrupt_row() -> R {
         .await?;
     let list = article_shelf::list(&mut desk.conn).await?;
     assert_eq!((list.articles.iter().map(|a| a.id).collect::<Vec<_>>(), list.unreadable), (vec![kept], 1));
+    Ok(())
+}
+
+/// F-KB-2 : l'historique, de la plus récente à la plus ancienne, avec auteur, relecteur et version en ligne.
+#[tokio::test]
+async fn ac_p4_t1g_versions_newest_first_with_people() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    sqlx::query("UPDATE agents SET display_name = 'Publieur' WHERE id = $1::uuid")
+        .bind(PUBLISHER)
+        .execute(&pool)
+        .await?;
+    let id = desk.original("a").await?;
+    assert_eq!(articles::versions(&mut desk.conn, id, None).await?.versions, []);
+    desk.publish(id).await?;
+    desk.write(id, "deux", None).await??;
+    desk.publish(id).await?;
+
+    let writer = Person { id: AgentId::parse(WRITER)?, name: "A".to_owned() };
+    let publisher = Person { id: AgentId::parse(PUBLISHER)?, name: "Publieur".to_owned() };
+    let line = |n: i64, live: bool| -> R<VersionLine> {
+        Ok(VersionLine {
+            number: v(n)?,
+            title: ArticleTitle::parse("T")?,
+            published_at: now()?,
+            author: writer.clone(),
+            reviewed_by: Some(publisher.clone()),
+            source: None,
+            live,
+        })
+    };
+    let history = articles::versions(&mut desk.conn, id, None).await?;
+    assert_eq!(history, History { versions: vec![line(2, true)?, line(1, false)?], unreadable: 0, next: None });
+
+    // Une traduction cite sa version de l'original ; publiée par la seule personne qui l'a écrite, sans relecteur.
+    let translation = desk.create(Place::Translation { of: id, source: v(2)? }, "ar", "a").await??;
+    let own = text("Titre", "texte")?;
+    let at = (translation, desk.get(translation).await?.revision);
+    let editor = can_edit_help_center(&testkit::active_principal_with(
+        AgentId::parse(PUBLISHER)?,
+        Role::Agent,
+        Extras::from_list(&[Extra::EditHelpCenter]),
+    )?)?;
+    articles::revise(&mut desk.conn, &editor, at, &own, Some(v(2)?), now()?).await?;
+    desk.publish(translation).await?;
+    let lines = articles::versions(&mut desk.conn, translation, None).await?.versions;
+    let expected = VersionLine {
+        title: own.title,
+        author: publisher.clone(),
+        reviewed_by: None,
+        source: Some(v(2)?),
+        ..line(1, true)?
+    };
+    assert_eq!(lines, [expected]);
+
+    // Dépublié : plus aucune version en ligne.
+    desk.publish_step(id, PublishStep::Unpublish).await??;
+    let lines = articles::versions(&mut desk.conn, id, None).await?.versions;
+    assert_eq!(lines.iter().map(|l| l.live).collect::<Vec<_>>(), [false, false]);
+    Ok(())
+}
+
+/// Copie `count` fois la version 1 sous les numéros suivants.
+async fn more_versions(pool: &PgPool, id: ArticleId, count: usize) -> R {
+    sqlx::query(
+        "INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
+         SELECT article_id, n, title, body_md, author_id, created_at FROM article_versions, generate_series(2, $2::int + 1) AS n
+         WHERE article_id = $1::uuid AND number = 1",
+    )
+    .bind(id.as_uuid().to_string())
+    .bind(i32::try_from(count)?)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Au plus `ARTICLE_VERSIONS_PAGE_SIZE` par page ; le curseur est le numéro, et une page juste pleine n'en a pas.
+#[tokio::test]
+async fn ac_p4_t1g_versions_paginated() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let id = desk.original("a").await?;
+    desk.publish(id).await?;
+    let page = limits::ARTICLE_VERSIONS_PAGE_SIZE;
+    more_versions(&pool, id, page - 1).await?;
+    let numbers = |h: &History| h.versions.iter().map(|l| l.number.get()).collect::<Vec<_>>();
+    let full = articles::versions(&mut desk.conn, id, None).await?;
+    assert_eq!((full.versions.len(), full.next), (page, None));
+
+    sqlx::query(
+        "INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
+         SELECT article_id, $2, title, body_md, author_id, created_at FROM article_versions WHERE article_id = $1::uuid AND number = 1",
+    )
+    .bind(id.as_uuid().to_string())
+    .bind(i32::try_from(page + 1)?)
+    .execute(&pool)
+    .await?;
+    let first = articles::versions(&mut desk.conn, id, None).await?;
+    assert_eq!((first.versions.len(), first.next), (page, Some(v(2)?)));
+    assert_eq!(numbers(&first).first().copied(), Some(i32::try_from(page + 1)?));
+    let rest = articles::versions(&mut desk.conn, id, first.next).await?;
+    assert_eq!((numbers(&rest), rest.next), (vec![1], None));
+    Ok(())
+}
+
+/// Une version abîmée est comptée à part ; le curseur avance quand même.
+#[tokio::test]
+async fn ac_p4_t1g_versions_survive_corrupt_row() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let id = desk.original("a").await?;
+    desk.publish(id).await?;
+    more_versions(&pool, id, limits::ARTICLE_VERSIONS_PAGE_SIZE).await?;
+    // La dernière ligne de la première page (numéro 2) est abîmée.
+    sqlx::query("UPDATE article_versions SET title = ' T' WHERE number = 2").execute(&pool).await?;
+    let first = articles::versions(&mut desk.conn, id, None).await?;
+    assert_eq!(
+        (first.versions.len(), first.unreadable, first.next),
+        (limits::ARTICLE_VERSIONS_PAGE_SIZE - 1, 1, Some(v(2)?))
+    );
     Ok(())
 }

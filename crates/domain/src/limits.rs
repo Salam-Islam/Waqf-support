@@ -93,8 +93,10 @@ pub const ACCESS_PURGE_BATCH_MAX: i64 = 1_000;
 pub const ACCESS_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 /// Effacement d'un contact (P2-T8b) : la tâche `effacement` passe toutes les `ERASURE_POLL_INTERVAL`. À chaque passage,
 /// au plus `ERASURE_BATCH_MAX` identifiants copiés dans la liste hors base et contenus supprimés du stockage (la suite
-/// au passage suivant) ; le rejeu essaie chaque contact de la liste pas encore effacé, borné par la liste. La liste se lit jusqu'à `ERASURE_LIST_MAX_BYTES` (4 Mio, plus de 100 000
-/// identifiants) : au-delà, le rejeu est refusé avec une alerte, jamais tronqué en silence.
+/// au passage suivant) ; le rejeu essaie chaque contact de la liste pas encore effacé, borné par la liste.
+///
+/// La liste ne dépasse pas `ERASURE_LIST_MAX_BYTES` (4 Mio, environ 31 000 empreintes ou 38 000 contacts) : au-delà, un
+/// ajout est refusé avec une alerte, et ce qui y est déjà se rejoue toujours ; jamais tronquée.
 pub const ERASURE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 pub const ERASURE_BATCH_MAX: u16 = 100;
 pub const ERASURE_LIST_MAX_BYTES: usize = 4 * MIB;
@@ -107,6 +109,13 @@ pub const CONTACT_EXPORT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Passages de suite où un contact à effacer de nouveau est refusé (réponse en file, email en cours) avant une alerte
 /// (P2-T8b, relecture de la PR 299) : une heure au rythme de `ERASURE_POLL_INTERVAL`, puis toutes les heures.
 pub const ERASURE_BUSY_ALERT_PASSES: u32 = 60;
+/// Fiches « ombres » d'une personne effacée, effacées à la suite par la tâche `effacement` : au plus tant par passage.
+/// N'importe qui en crée une par email usurpé : leur nombre n'est pas à nous.
+pub const ERASURE_FOLLOWUPS_MAX: u16 = 500;
+/// Relève et traitement attendent le premier passage de la tâche `effacement` ; ils le vérifient à ce rythme.
+pub const ERASURE_GATE_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Passages refusés par la base (pas une coupure) avant qu'ils démarrent quand même, avec l'alarme : cinq minutes.
+pub const ERASURE_GATE_MAX_FAILURES: u32 = 5;
 /// Empreinte de l'audit hors serveur (P2-T18) : un envoi par jour.
 pub const AUDIT_ANCHOR_PERIOD: Duration = Duration::from_hours(24);
 /// Empreinte de l'audit : pause entre deux passages de la tâche (un envoi raté est retenté au passage suivant).
@@ -368,7 +377,8 @@ pub const DB_MAX_CONNECTIONS: u32 = 10;
 /// Connexions réservées aux tâches de fond (réception, traitement, envoi, rendu, purge) : un groupe à part, pour qu'une
 /// tâche qui s'emballe ne prive jamais le web de connexions, ni l'inverse (audit du 9 déc. 2026, M9).
 pub const DB_JOBS_MAX_CONNECTIONS: u32 = 10;
-/// Connexions du rôle de lecture seule (`app_ro`), qui ne sert qu'à lire le journal d'audit (empreinte quotidienne, P2-T18).
+/// Connexions de chaque groupe au rôle de lecture seule (`app_ro`) : un pour l'empreinte du journal d'audit (P2-T18), un
+/// pour les chiffres de l'équipe (P2-T6b), donc quatre au plus.
 pub const DB_READ_ONLY_MAX_CONNECTIONS: u32 = 2;
 
 /// Durée maximale d'une requête : au-delà, PostgreSQL l'annule (SQLSTATE 57014) au lieu de laisser une connexion prise.
@@ -866,6 +876,11 @@ pub const REPORT_RETURN_WINDOW: Duration = Duration::from_hours(168);
 /// tendance et le stock ne sont pas bornés par elle : la base les compte et rend au plus 13 lignes pour l'une,
 /// 13 × 3 × 3 pour l'autre ; leur travail suit le nombre de demandes de la période (index de la migration 0071).
 pub const REPORT_CONVERSATIONS_MAX: usize = 250_000;
+/// Petits nombres (F-REPORT-5) : sous le premier, un nombre se lit « moins de 5 » ; sous le second, aucun pourcentage.
+pub const REPORT_SMALL_COUNT: u64 = 5;
+pub const REPORT_PERCENT_MIN: u64 = 20;
+/// Périodes offertes à l'écran et dans l'export, en semaines ; la première par défaut.
+pub const REPORT_PERIODS: [u8; 2] = [4, REPORT_WEEKS_MAX];
 
 // Accusé de réception automatique (P1-T16a, EMAIL §4.2).
 /// Accusés écrits au plus par heure glissante, toutes boîtes et adresses confondues : quelqu'un qui usurpe mille adresses
@@ -907,3 +922,10 @@ pub const ARTICLE_HTML_MAX_BYTES: usize = 4 * ARTICLE_BODY_MAX_BYTES;
 pub const ARTICLE_ANCHOR_MAX_CHARS: usize = 80;
 /// Minutage d'une vidéo, en secondes : 24 h ; au-delà, le lien mène au début.
 pub const ARTICLE_VIDEO_START_MAX_SECONDS: u32 = 86_400;
+/// Historique d'un article (P4-T1g) : versions lues par page.
+pub const ARTICLE_VERSIONS_PAGE_SIZE: usize = 50;
+/// Différences entre deux textes (`text_diff`) : au plus ce nombre de cases (lignes différentes de l'un × de l'autre,
+/// début et fin communs retirés) ; au-delà, le milieu entier est montré retiré puis ajouté.
+pub const ARTICLE_DIFF_MAX_CELLS: usize = 4_000_000;
+/// Lignes identiques gardées autour de chaque changement.
+pub const ARTICLE_DIFF_CONTEXT_LINES: usize = 3;
