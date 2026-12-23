@@ -244,6 +244,11 @@ impl Pass {
     fn sound(&self) -> bool {
         self.failed == 0 && self.ignored == 0 && self.refused == 0
     }
+
+    /// Éléments traités, annoncés sur la ligne « passage ».
+    pub fn items(&self) -> usize {
+        self.listed + self.replayed + self.followed + self.cleaned
+    }
 }
 
 /// Un passage : liste et rejeu, puis stockage. Un échec de la liste (illisible, trop grande, sans clé, base) n'arrête
@@ -410,7 +415,7 @@ pub async fn run<B, C, P>(
                         "effacement à rejouer bloqué : réponse en file, email en cours, autre fiche liée ou conflit de verrou"
                     );
                 }
-                let items = pass_log::count(done.listed + done.replayed + done.followed + done.cleaned);
+                let items = pass_log::count(done.items());
                 // Un contact en échec durable, une ligne ignorée ou une liste pleine se voient aussi sur la ligne « passage ».
                 if done.sound() { timed.done(items) } else { timed.failed(items) }
             }
