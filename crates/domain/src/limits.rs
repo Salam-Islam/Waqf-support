@@ -301,12 +301,20 @@ pub const WIDGET_RATE_GLOBAL: u32 = 120;
 pub const WIDGET_BODY_MAX_BYTES: usize = 64 * KIB;
 /// Durée d'une requête du formulaire, lecture du corps comprise (hors fichiers joints) : au-delà, elle est abandonnée et sa transaction annulée.
 pub const WIDGET_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-/// Fichiers joints à une demande (P3-T3d) : envois reçus en même temps (chacun tient jusqu'à `WIDGET_MAX_ATTACHMENTS_BYTES` en
-/// mémoire), à part de ceux de l'équipe ; au-delà, 429. Un envoi figé rend sa place après `WIDGET_UPLOAD_STALL_MAX`, un envoi
+/// Fichiers joints à une demande (P3-T3d) : envois reçus en même temps, en tout et par réseau (chacun tient en mémoire jusqu'à deux
+/// fois `WIDGET_MAX_ATTACHMENTS_BYTES`, le temps de séparer les fichiers), à part de ceux de l'équipe ; au-delà, 429. Un envoi figé rend sa place après `WIDGET_UPLOAD_STALL_MAX`, un envoi
 /// lent après `WIDGET_UPLOAD_MAX` (10 Mio à 57 Kio/s).
-pub const WIDGET_UPLOADS_MAX: usize = 4;
+pub const WIDGET_UPLOADS_MAX: usize = 6;
+pub const WIDGET_UPLOADS_PER_NETWORK: usize = 2;
 pub const WIDGET_UPLOAD_STALL_MAX: Duration = Duration::from_secs(15);
 pub const WIDGET_UPLOAD_MAX: Duration = Duration::from_mins(3);
+/// Volume de fichiers gardés par jour, en Mio commencés, en tout et par réseau : gardés 90 jours, au plus environ 27 Gio.
+/// Au-delà, les fichiers sont refusés, jamais une demande sans fichier.
+pub const WIDGET_FILES_WINDOW: Duration = Duration::from_hours(24);
+pub const WIDGET_FILES_MIB: u32 = 300;
+pub const WIDGET_FILES_MIB_PER_NETWORK: u32 = 60;
+/// Après un refus, la suite de l'envoi est lue sans être gardée pendant ce temps au plus.
+pub const WIDGET_DRAIN_MAX: Duration = Duration::from_secs(5);
 /// Sites admis à montrer le formulaire (`widget_origins`), en plus du nôtre.
 pub const WIDGET_ORIGINS_MAX: usize = 20;
 

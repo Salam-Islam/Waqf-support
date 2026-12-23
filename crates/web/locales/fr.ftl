@@ -841,6 +841,7 @@ contact-form-message-empty = Écrivez votre message avant d'envoyer.
 contact-form-message-too-long = Votre message est trop long : 5 000 caractères au plus.
 contact-form-files-limit = Trois fichiers au plus, et 10 Mo en tout.
 contact-form-file = Ce fichier ne peut pas être joint : seulement des images (JPEG, PNG, GIF, WebP) et des PDF, jamais vides.
+contact-form-files-busy = Les fichiers ne peuvent pas être reçus pour le moment. Envoyez votre message sans fichier, ou écrivez-nous à { $v }.
 contact-form-key-reused = Cette demande a changé depuis son premier envoi. Rechargez la page et réessayez.
 contact-form-too-many = Trop de demandes en ce moment. Réessayez plus tard, ou écrivez-nous à { $v }.
 contact-form-unavailable = Le formulaire ne répond pas. Réessayez, ou écrivez-nous à { $v }.

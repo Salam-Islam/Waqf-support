@@ -87,7 +87,7 @@ impl Desk {
     }
 
     /// Avec un stockage de fichiers.
-    fn with_blobs(pool: PgPool, blobs: Arc<Blobs>) -> R<Self> {
+    fn with_blobs(pool: PgPool, blobs: Arc<dyn BlobStore + Send + Sync>) -> R<Self> {
         let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
         let easiest = Difficulty::parse(limits::WIDGET_POW_MIN_BITS).ok_or("difficulté")?;
         let origins = ContactForm::origins(&[SITE.to_owned()])?;
@@ -178,6 +178,21 @@ impl domain::ports::TaskHealth for Healthy {
 /// Stockage en mémoire.
 #[derive(Default)]
 struct Blobs(Mutex<BTreeMap<[u8; 32], Vec<u8>>>);
+
+/// Stockage en panne, ou qui abîme ce qu'il range.
+struct Broken(Option<RawSha256>);
+
+impl BlobStore for Broken {
+    fn put(&self, _: &[u8]) -> Result<RawSha256, BlobError> {
+        self.0.ok_or(BlobError::Unavailable)
+    }
+    fn get(&self, _: RawSha256) -> Result<Option<Vec<u8>>, BlobError> {
+        Err(BlobError::Unavailable)
+    }
+    fn delete(&self, _: RawSha256) -> Result<(), BlobError> {
+        Err(BlobError::Unavailable)
+    }
+}
 
 impl Blobs {
     fn contents(&self) -> Vec<Vec<u8>> {
@@ -572,7 +587,7 @@ async fn ac_p3_t3_files_come_with_the_request() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     let blobs = Arc::new(Blobs::default());
-    let desk = Desk::with_blobs(pool.clone(), Arc::clone(&blobs))?;
+    let desk = Desk::with_blobs(pool.clone(), Arc::clone(&blobs) as _)?;
     let sending = announcing(&desk.ready(1, "192.0.2.1", EMAIL).await?, &[("a.png", PNG.len()), ("b.pdf", PDF.len())]);
     let both = [PNG, PDF].concat();
     for _ in 0..2 {
@@ -595,13 +610,13 @@ async fn ac_p3_t3_refused_files_are_explained() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     let blobs = Arc::new(Blobs::default());
-    let desk = Desk::with_blobs(pool.clone(), Arc::clone(&blobs))?;
+    let desk = Desk::with_blobs(pool.clone(), Arc::clone(&blobs) as _)?;
     let good = desk.ready(1, "192.0.2.1", EMAIL).await?;
     let from = |n: usize, sending: Sending| Sending { ip: format!("192.0.2.{n}"), ..sending };
     let size = PNG.len();
     let one = [("a.png", size)];
     let max = limits::WIDGET_MAX_ATTACHMENTS_BYTES;
-    // Ces envois ne finissent jamais : la réponse vient de l'annonce seule.
+    // Jugés sur l'annonce : le contenu, absent, donnerait un autre refus.
     let early = [
         (announcing(&good, &[("a", 1); 4]), StatusCode::UNPROCESSABLE_ENTITY, "files_limit"),
         (announcing(&good, &[("a", max), ("b", 1)]), StatusCode::UNPROCESSABLE_ENTITY, "files_limit"),
@@ -609,10 +624,7 @@ async fn ac_p3_t3_refused_files_are_explained() -> R<()> {
         (with(&announcing(&good, &one), "solution", "x"), StatusCode::BAD_REQUEST, "challenge"),
     ];
     for (n, (sending, status, code)) in early.into_iter().enumerate() {
-        let line = Bytes::from(format!("{}\n", sending.body));
-        let first = futures_util::stream::iter([Ok::<_, std::io::Error>(line)]);
-        let endless = futures_util::StreamExt::chain(first, futures_util::stream::pending());
-        let got = desk.stream(&from(10 + n, sending), Body::from_stream(endless)).await?;
+        let got = desk.submit_with(&from(10 + n, sending), b"").await?;
         assert_eq!((got.status, got.code()), (status, Some(code)));
     }
     let long = [PNG, b"x"].concat();
@@ -629,16 +641,23 @@ async fn ac_p3_t3_refused_files_are_explained() -> R<()> {
     }
     assert_eq!((requests(&pool).await?, blobs.contents().len()), (0, 0));
     // Sans stockage, ou stockage en panne : la personne n'est jamais laissée croire que ses fichiers sont partis.
-    let without = Desk::open(pool.clone())?;
-    let got = without.submit_with(&announcing(&good, &one), PNG).await?;
-    assert_eq!((got.status, requests(&pool).await?), (StatusCode::SERVICE_UNAVAILABLE, 0));
+    let damaging = Broken(Some(store::blobs::sha256(b"autre chose")));
+    for without in [
+        Desk::open(pool.clone())?,
+        Desk::with_blobs(pool.clone(), Arc::new(Broken(None)))?,
+        Desk::with_blobs(pool.clone(), Arc::new(damaging))?,
+    ] {
+        let got = without.submit_with(&announcing(&good, &one), PNG).await?;
+        assert_eq!((got.status, requests(&pool).await?), (StatusCode::SERVICE_UNAVAILABLE, 0));
+    }
     // Le même défi sert encore : aucun refus ne l'a consommé.
     let got = desk.submit_with(&announcing(&good, &one), PNG).await?;
     assert_eq!((got.status, requests(&pool).await?), (StatusCode::ACCEPTED, 1), "{}", got.body);
     Ok(())
 }
 
-/// Un envoi figé rend sa place ; au plus `WIDGET_UPLOADS_MAX` à la fois, et une demande sans fichier passe toujours.
+/// Un envoi figé rend sa place ; un réseau n'en tient que `WIDGET_UPLOADS_PER_NETWORK`, et une demande sans fichier passe
+/// toujours.
 #[tokio::test]
 async fn ac_p3_t3_stalled_uploads_are_bounded() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -646,12 +665,11 @@ async fn ac_p3_t3_stalled_uploads_are_bounded() -> R<()> {
     let desk = Arc::new(Desk::with_blobs(pool.clone(), Arc::new(Blobs::default()))?);
     let mut stuck = Vec::new();
     let one = [("a.png", PNG.len())];
-    for n in 0..u32::try_from(limits::WIDGET_UPLOADS_MAX)? {
+    for n in 0..u32::try_from(limits::WIDGET_UPLOADS_PER_NETWORK)? {
         let sending = announcing(&desk.ready(n, "192.0.2.1", EMAIL).await?, &one);
-        let line = Bytes::from(format!("{}\n", sending.body));
+        let mut line = Some(Bytes::from(format!("{}\n", sending.body)));
         let (started, start) = tokio::sync::oneshot::channel();
         let mut started = Some(started);
-        let mut line = Some(line);
         // Le second morceau est demandé quand la lecture des fichiers a commencé, donc la place prise.
         let body = futures_util::stream::poll_fn(move |_| {
             let Some(line) = line.take() else {
@@ -666,9 +684,11 @@ async fn ac_p3_t3_stalled_uploads_are_bounded() -> R<()> {
         }));
         start.await?;
     }
-    let late = announcing(&desk.ready(8, "192.0.2.2", EMAIL).await?, &one);
+    let late = announcing(&desk.ready(7, "192.0.2.2", EMAIL).await?, &one);
     let got = desk.submit_with(&late, PNG).await?;
-    assert_eq!((got.status, got.code()), (StatusCode::TOO_MANY_REQUESTS, Some("too_many")));
+    assert_eq!((got.status, got.code()), (StatusCode::TOO_MANY_REQUESTS, Some("files_busy")));
+    let elsewhere = announcing(&desk.ready(8, "203.0.113.1", EMAIL).await?, &one);
+    assert_eq!(desk.submit_with(&elsewhere, PNG).await?.status, StatusCode::ACCEPTED);
     assert_eq!(desk.submit(&desk.ready(9, "192.0.2.2", EMAIL).await?).await?.status, StatusCode::ACCEPTED);
     tokio::time::pause();
     let start = tokio::time::Instant::now();
@@ -678,6 +698,103 @@ async fn ac_p3_t3_stalled_uploads_are_bounded() -> R<()> {
     assert!(start.elapsed() <= limits::WIDGET_UPLOAD_STALL_MAX + Duration::from_secs(1), "{:?}", start.elapsed());
     tokio::time::resume();
     assert_eq!(desk.submit_with(&late, PNG).await?.status, StatusCode::ACCEPTED, "place rendue");
+    Ok(())
+}
+
+/// Le volume du jour d'un réseau se compte aux demandes créées : au-delà, plus de fichiers, mais toujours des messages.
+#[tokio::test]
+async fn ac_p3_t3_daily_volume_refuses_files_only() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let desk = Desk::with_blobs(pool.clone(), Arc::new(Blobs::default()))?;
+    let mut heavy = PDF.to_vec();
+    heavy.resize(limits::WIDGET_MAX_ATTACHMENTS_BYTES, b' ');
+    let mut last = None;
+    for n in 0..=limits::WIDGET_FILES_MIB_PER_NETWORK / 10 {
+        let sending = announcing(&desk.ready(n, "192.0.2.1", EMAIL).await?, &[("a.pdf", heavy.len())]);
+        let whole = [sending.body.to_string().as_bytes(), b"\n", &heavy].concat();
+        let got = desk.stream(&sending, Body::from(whole)).await?;
+        last = Some((n, got.status, got.code().map(ToOwned::to_owned)));
+        if got.status != StatusCode::ACCEPTED {
+            break;
+        }
+    }
+    let full = limits::WIDGET_FILES_MIB_PER_NETWORK / 10;
+    assert_eq!(last, Some((full, StatusCode::TOO_MANY_REQUESTS, Some("files_busy".to_owned()))));
+    assert_eq!(desk.submit(&desk.ready(20, "192.0.2.1", EMAIL).await?).await?.status, StatusCode::ACCEPTED);
+    Ok(())
+}
+
+/// Un défi déjà utilisé ne fait pas recevoir de fichier : refusé avant (leur contenu, faux ici, donnerait un autre refus). Un
+/// long envoi ne périme pas un défi admis à temps.
+#[tokio::test]
+async fn ac_p3_t3_proof_judged_before_the_files() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let desk = Desk::with_blobs(pool.clone(), Arc::new(Blobs::default()))?;
+    let one = [("a.png", PNG.len())];
+    let used = desk.ready(1, "192.0.2.1", EMAIL).await?;
+    assert_eq!(desk.submit(&used).await?.status, StatusCode::ACCEPTED);
+    let again = announcing(&Sending { key: Some(key(2)), ..used }, &one);
+    let got = desk.submit_with(&again, b"faux").await?;
+    assert_eq!((got.status, got.code()), (StatusCode::BAD_REQUEST, Some("challenge")));
+
+    let slow = announcing(&desk.ready(3, "192.0.2.1", EMAIL).await?, &one);
+    let mut parts = vec![Bytes::from(format!("{}\n", slow.body)), Bytes::from_static(PNG)].into_iter();
+    let clock = Arc::clone(&desk.clock);
+    // Le temps passe entre la demande et ses fichiers.
+    let body = futures_util::stream::poll_fn(move |_| {
+        let part = parts.next();
+        if part.as_ref().is_some_and(|part| part == PNG) {
+            let _ = clock.advance(limits::WIDGET_POW_VALIDITY);
+        }
+        std::task::Poll::Ready(part.map(Ok::<_, std::io::Error>))
+    });
+    assert_eq!(desk.stream(&slow, Body::from_stream(body)).await?.status, StatusCode::ACCEPTED);
+    Ok(())
+}
+
+/// La demande tient sur une ligne d'au plus `WIDGET_BODY_MAX_BYTES`, borne comprise.
+#[tokio::test]
+async fn ac_p3_t3_request_line_is_bounded() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let desk = Desk::open(pool)?;
+    let sending = desk.ready(1, "192.0.2.1", EMAIL).await?;
+    let mut line = sending.body.to_string();
+    line.push_str(&" ".repeat(limits::WIDGET_BODY_MAX_BYTES - line.len()));
+    assert_eq!(desk.stream(&sending, Body::from(line)).await?.status, StatusCode::ACCEPTED);
+    let long = "{".repeat(limits::WIDGET_BODY_MAX_BYTES + 1);
+    assert_eq!(desk.stream(&sending, Body::from(long)).await?.code(), Some("message_too_long"));
+    Ok(())
+}
+
+/// Après un refus, la suite de l'envoi est lue jusqu'au bout, pour que le navigateur reçoive la réponse ; mais ni sans fin, ni
+/// au-delà du poids d'une demande.
+#[tokio::test(start_paused = true)]
+async fn ac_p3_t3_refused_upload_is_drained() -> R<()> {
+    let desk = Desk::open(no_database()?)?;
+    let bad = with(&desk.ready(1, "192.0.2.1", EMAIL).await?, "solution", "x");
+    let piece = Bytes::from(vec![b'x'; 1 << 20]);
+    let most = limits::WIDGET_MAX_ATTACHMENTS_BYTES / piece.len();
+    for (sent, read) in [(3, 3), (100, most + 1)] {
+        let left = Arc::new(Mutex::new(0_usize));
+        let count = Arc::clone(&left);
+        let line = Bytes::from(format!("{}\n", bad.body));
+        let rest = std::iter::repeat_n(piece.clone(), sent).inspect(move |_| {
+            if let Ok(mut count) = count.lock() {
+                *count += 1;
+            }
+        });
+        let body = futures_util::stream::iter(std::iter::once(line).chain(rest).map(Ok::<_, std::io::Error>));
+        assert_eq!(desk.stream(&bad, Body::from_stream(body)).await?.code(), Some("challenge"));
+        assert_eq!(left.lock().map(|count| *count).unwrap_or_default(), read);
+    }
+    let line = futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from(format!("{}\n", bad.body)))]);
+    let endless = futures_util::StreamExt::chain(line, futures_util::stream::pending());
+    let start = tokio::time::Instant::now();
+    assert_eq!(desk.stream(&bad, Body::from_stream(endless)).await?.code(), Some("challenge"));
+    assert_eq!(start.elapsed(), limits::WIDGET_DRAIN_MAX);
     Ok(())
 }
 

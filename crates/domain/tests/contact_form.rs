@@ -399,7 +399,10 @@ fn ac_p3_t1d_rate_limits_match_spec() {
     const { assert!(limits::WIDGET_RATE_ADMITTED_PER_NETWORK < limits::WIDGET_RATE_GLOBAL) };
     assert_eq!((limits::WIDGET_BODY_MAX_BYTES, limits::WIDGET_ORIGINS_MAX), (65_536, 20));
     assert_eq!(limits::WIDGET_REQUEST_TIMEOUT, std::time::Duration::from_secs(10));
-    assert_eq!(limits::WIDGET_UPLOADS_MAX, 4);
+    assert_eq!((limits::WIDGET_UPLOADS_MAX, limits::WIDGET_UPLOADS_PER_NETWORK), (6, 2));
+    assert_eq!((limits::WIDGET_FILES_MIB, limits::WIDGET_FILES_MIB_PER_NETWORK), (300, 60));
+    assert_eq!(limits::WIDGET_FILES_WINDOW, minutes(24 * 60));
+    assert_eq!(limits::WIDGET_DRAIN_MAX, std::time::Duration::from_secs(5));
     assert_eq!(limits::WIDGET_UPLOAD_STALL_MAX, std::time::Duration::from_secs(15));
     assert_eq!(limits::WIDGET_UPLOAD_MAX, minutes(3));
     const { assert!(limits::WIDGET_BODY_MAX_BYTES > limits::WIDGET_MESSAGE_RAW_MAX_BYTES) };

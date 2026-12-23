@@ -865,6 +865,7 @@ contact-form-message-empty = اكتب رسالتك قبل الإرسال.
 contact-form-message-too-long = رسالتك طويلة جداً: 5000 حرف على الأكثر.
 contact-form-files-limit = ثلاثة ملفات على الأكثر، و10 ميغابايت في المجموع.
 contact-form-file = لا يمكن إرفاق هذا الملف: الصور (JPEG وPNG وGIF وWebP) وملفات PDF فقط، على ألا تكون فارغة.
+contact-form-files-busy = لا يمكن استلام الملفات في الوقت الحالي. أرسل رسالتك بدون ملفات، أو راسلنا على { $v }.
 contact-form-key-reused = تغيّر هذا الطلب منذ إرساله أول مرة. أعد تحميل الصفحة وحاول مرة أخرى.
 contact-form-too-many = الطلبات كثيرة جداً الآن. حاول لاحقاً، أو راسلنا على { $v }.
 contact-form-unavailable = النموذج لا يستجيب. حاول مرة أخرى، أو راسلنا على { $v }.

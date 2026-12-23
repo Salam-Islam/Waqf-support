@@ -406,7 +406,60 @@ async fn ac_p3_t3_files_kept_with_the_request_or_not_at_all() -> TestResult {
     for other in [files(&["reçu.exe", "autre.pdf"])?, files(&["reçu.exe"])?, Vec::new()] {
         assert_eq!(send(3, &other, false).await??, Creation::KeyReused);
     }
-    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM attachments").fetch_one(&admin).await?, 2);
+    // Défi déjà utilisé, ou échu : rien non plus à vérifier plus tard.
+    let late = after(limits::WIDGET_POW_VALIDITY)?;
+    for (n, at, refused) in [(1, now()?, Creation::ProofSpent), (4, late, Creation::ProofExpired)] {
+        let (asked, other) = (request(n, EMAIL, MESSAGE)?, key(2)?);
+        let put = async || Err(RepoError::Corrupt);
+        assert_eq!(store::contact_form::create(&pool, &asked, &two, &other, None, at, put).await?, refused);
+    }
+    for (table, count) in [("attachments", 2_i64), ("reply_file_cleanups", 0)] {
+        let sql = format!("SELECT count(*) FROM {table}");
+        assert_eq!(sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).fetch_one(&admin).await?, count, "{table}");
+    }
+    Ok(())
+}
+
+/// Avant de recevoir un fichier : un défi neuf et frais, ou la clé d'une demande déjà créée.
+#[tokio::test]
+async fn ac_p3_t3_one_proof_does_not_open_many_uploads() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let may = async |n: u8, k: u8, at: Timestamp| {
+        TestResult::Ok(store::contact_form::may_send_files(&pool, &solved(n, now()?)?, &key(k)?, at).await?)
+    };
+    let expired = after(limits::WIDGET_POW_VALIDITY)?;
+    assert!(may(1, 1, now()?).await?);
+    assert!(!may(1, 1, expired).await?, "défi échu");
+    let _ = created(create(&pool, &request(1, EMAIL, MESSAGE)?, &key(1)?, now()?).await?)?;
+    assert!(!may(1, 2, now()?).await?, "défi déjà utilisé");
+    assert!(may(1, 1, now()?).await? && may(1, 1, expired).await?, "relance");
+    assert!(!may(1, 1, after(limits::IDEMPOTENCY_KEEP)?).await?, "réponse oubliée");
+    Ok(())
+}
+
+/// Le verrou commun à tous les accusés se prend après le rangement des fichiers, comme à la réception d'un email : ni
+/// interblocage, ni accusé des autres retardé par un gros fichier.
+#[tokio::test]
+async fn ac_p3_t3_files_are_kept_before_the_ack_is_queued() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    mailbox(&admin).await?;
+    let from = EmailAddress::parse(FROM)?;
+    let put = async || {
+        let free: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT 1 FROM outbox)
+             AND (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted
+                    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())) = 2",
+        )
+        .fetch_one(&admin)
+        .await?;
+        // Verrous tenus : la clé de la demande et le contenu du fichier, rien d'autre.
+        if free { Ok(()) } else { Err(RepoError::Corrupt) }
+    };
+    let (asked, file) = (request(1, EMAIL, MESSAGE)?, files(&["a.pdf"])?);
+    let _ = created(store::contact_form::create(&pool, &asked, &file, &key(1)?, Some(&from), now()?, put).await?)?;
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM outbox").fetch_one(&admin).await?, 1);
     Ok(())
 }
 
