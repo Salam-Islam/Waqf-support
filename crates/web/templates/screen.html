@@ -18,7 +18,7 @@
 <li><a id="view-{{ name }}" href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
 {%- endfor %}
 </ul>
-<details class="more-views"><summary{% if screen.more_open %} class="ici"{% endif %}><span aria-hidden="true">+</span>{% if screen.more_open %} {{ tr.msg(screen.title) }}{% endif %}<span class="visually-hidden"> {{ tr.msg("inbox-views-group") }}</span></summary>
+<details class="more-views" data-menu><summary{% if screen.more_open %} class="ici"{% endif %}><span aria-hidden="true">+</span>{% if screen.more_open %} {{ tr.msg(screen.title) }}{% endif %}<span class="visually-hidden"> {{ tr.msg("inbox-views-group") }}</span></summary>
 <ul class="view-list">
 {%- for (name, label, count) in screen.secondary %}
 <li><a id="view-{{ name }}" href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
@@ -130,7 +130,7 @@
 <p class="palette-open"><button type="button" id="palette-open"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#keyboard"/></svg><span>{{ tr.msg("palette-open") }}</span> <kbd class="touche" dir="ltr">Ctrl K</kbd></button></p>
 </div>
 <div class="agent-bar">
-<details class="profile-menu">
+<details class="profile-menu" data-menu>
 <summary><span class="avatar avatar-agent" aria-hidden="true">{{ screen.agent_initial }}</span><bdi>{{ screen.agent }}</bdi><span class="visually-hidden"> · {{ tr.msg("profile-menu") }}</span></summary>
 <div class="profile-choices">
 <p id="profile-language">{{ tr.msg("profile-language") }}</p>
