@@ -96,6 +96,8 @@ mod tests {
         assert_eq!(words("How do I pair the TV with your app?"), ["pair", "app"]);
         assert!(QuestionWords::parse("Bonjour, merci ! ... 12 \u{064E}").is_none());
         assert!(QuestionWords::parse("").is_none());
+        assert_eq!(words("code ab12cd 12345 ٣٤٥٦ Ⅷabc"), ["code"], "aucun mot qui porte un chiffre");
+        assert!(words("Quelle autre voudrais, where would هل اريد").is_empty(), "mots vides");
     }
 
     #[test]
@@ -108,10 +110,11 @@ mod tests {
 
     #[test]
     fn ac_p6_t2_question_words_are_bounded() {
-        let many = (0..100).map(|n| format!("mot{n:03}a")).collect::<Vec<_>>().join(" ");
+        let many =
+            ('a'..='z').flat_map(|a| ('a'..='z').map(move |b| format!("mot{a}{b}"))).collect::<Vec<_>>().join(" ");
         let found = words(&many);
         assert_eq!(found.len(), limits::AI_QUESTION_WORDS_MAX);
-        assert_eq!(found.first().map(String::as_str), Some("mot000a"));
+        assert_eq!(found.first().map(String::as_str), Some("motaa"));
         let late = format!("{}tardif", " ".repeat(limits::AI_REDACT_MAX_CHARS));
         assert!(QuestionWords::parse(&late).is_none(), "au-delà de la borne, rien n'est lu");
     }
@@ -125,6 +128,7 @@ mod tests {
             for (i, word) in found.iter().enumerate() {
                 prop_assert!(word.chars().count() >= limits::AI_QUESTION_WORD_MIN_CHARS);
                 prop_assert_eq!(&normalize(word), word);
+                prop_assert!(!word.chars().any(char::is_numeric));
                 prop_assert!(text.contains(word.as_str()), "{} absent de la question", word);
                 prop_assert!(!found.iter().take(i).any(|w| w == word), "doublon {}", word);
             }

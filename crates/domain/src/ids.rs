@@ -69,6 +69,34 @@ impl ResponseId {
     }
 }
 
+/// Article du centre d'aide (table `articles`, P4-T1) : une page dans une langue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ArticleId(u128);
+
+impl ArticleId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+
+/// Collection du centre d'aide (table `kb_collections`, P4-T1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CollectionId(u128);
+
+impl CollectionId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+
 /// Identifiant d'une opération sur le bot, choisi par le navigateur : une opération rejouée (double clic, renvoi après
 /// coupure) n'a pas de second effet (BOT §6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

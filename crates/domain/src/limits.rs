@@ -653,14 +653,19 @@ pub const AI_TOKEN_WEIGHT: usize = 3;
 // Requête et réponse au plus, et 1 000 jetons de marge (gabarit de discussion du serveur, écart de l'estimation).
 const _: () =
     assert!(AI_REQUEST_MAX_CHARS / AI_TOKEN_WEIGHT + AI_OUTPUT_TOKENS_MAX as usize + 1_000 <= AI_CONTEXT_TOKENS);
-/// IA : question du contact, en poids (`AI_TOKEN_WEIGHT`) au plus, soit 1 500 jetons ; la suite est coupée et signalée.
-/// Un caractère pèse au moins 1 : la question tient toujours dans `AI_REDACT_MAX_CHARS`.
-pub const AI_QUESTION_MAX_WEIGHT: usize = 4_500;
-const _: () = assert!(AI_QUESTION_MAX_WEIGHT <= AI_REDACT_MAX_CHARS);
+/// IA : question du contact, masquée, en octets UTF-8 au plus ; la suite est coupée et signalée. Un découpeur en jetons
+/// rend au plus un jeton par octet : c'est un vrai majorant, même pour un texte hostile (2 000 jetons).
+pub const AI_QUESTION_MAX_BYTES: usize = 2_000;
+const _: () = assert!(AI_QUESTION_MAX_BYTES <= AI_REDACT_MAX_CHARS);
 /// IA (AI §3) : sources données au modèle, au plus (Hit@5).
 pub const AI_SOURCES_MAX: usize = 5;
 /// IA : réponses de la bibliothèque comparées à une question, au plus, les plus récemment vérifiées d'abord.
 pub const AI_SOURCES_SCANNED_MAX: usize = 500;
+/// IA : part de la question (en rareté des mots) qu'une réponse doit contenir pour être une source, en pour cent ; en
+/// dessous, l'IA s'abstient.
+pub const AI_SOURCE_MIN_SHARE_PERCENT: u32 = 30;
+/// IA : nombre de mots distincts en commun qui suffit quelle que soit cette part (question longue).
+pub const AI_SOURCE_WORDS_ENOUGH: u32 = 3;
 /// IA : mots utiles d'une question cherchés dans les sources, au plus, dans leur ordre d'arrivée.
 pub const AI_QUESTION_WORDS_MAX: usize = 24;
 /// IA : longueur minimale d'un mot cherché, en caractères (plus court, il est dans presque tous les textes).
@@ -796,3 +801,12 @@ pub const REPORT_RETURN_WINDOW: Duration = Duration::from_hours(168);
 /// tendance et le stock ne sont pas bornés par elle : la base les compte et rend au plus 13 lignes pour l'une,
 /// 13 × 3 × 3 pour l'autre ; leur travail suit le nombre de demandes de la période (index de la migration 0071).
 pub const REPORT_CONVERSATIONS_MAX: usize = 250_000;
+
+// Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
+pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
+/// Texte Markdown d'un article ; un article arabe de 64 Kio fait environ 30 000 caractères.
+pub const ARTICLE_BODY_MAX_BYTES: usize = 64 * KIB;
+pub const ARTICLE_SLUG_MAX_BYTES: usize = 80;
+/// Langues d'un article, au plus : autant que pour une réponse de la bibliothèque.
+pub const ARTICLE_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
+pub const KB_COLLECTIONS_MAX: usize = 50;
