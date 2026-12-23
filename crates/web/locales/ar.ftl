@@ -225,8 +225,8 @@ triage-unknown-agent = هذا الوكيل غير موجود أو لا يمكن�
 shortcuts-open = اختصارات لوحة المفاتيح
 shortcuts-enable = تفعيل اختصارات لوحة المفاتيح
 shortcuts-close = إغلاق
-shortcut-next = المحادثة التالية
-shortcut-previous = المحادثة السابقة
+shortcut-next = التالي في القائمة
+shortcut-previous = السابق في القائمة
 shortcut-help = عرض هذه المساعدة
 shortcut-reply = الرد
 shortcut-assign = اختيار الوكيل المسؤول
@@ -373,19 +373,19 @@ snooze-1d = يوم واحد
 snooze-3d = 3 أيام
 snooze-7d = أسبوع واحد
 responses-title = الردود
-responses-caption = مكتبة ردود الفريق. لا يُحذف الرد أبدًا: بل يُؤرشف.
 responses-languages = اللغات
 responses-archived = مؤرشف
 responses-official = إجراء رسمي
 responses-scope-agents = للوكلاء فقط
 responses-scope-public = عام
-responses-empty = لا توجد ردود بعد.
+responses-empty = لا توجد ردود نموذجية بعد.
 responses-truncated = تُعرض أول 500 رد فقط.
-responses-new = رد جديد
+responses-new = رد نموذجي جديد
+responses-new-short = جديد
 responses-create = حفظ
 responses-field-title = العنوان
 responses-field-title-lang = العنوان بهذه اللغة (اختياري: وإلا فعنوان الأصل)
-responses-field-scope = النطاق
+responses-field-scope = من يمكنه رؤيتها
 responses-field-body = النص
 responses-body-origin = نص الأصل
 responses-field-email = نص البريد الإلكتروني (اختياري)
@@ -399,7 +399,7 @@ responses-error-links = رابط مكتوب بشكل خاطئ، أو خارج ا
 responses-error-details = عنوان ويب خارج رابط، أو عنوان بريد إلكتروني، أو رقم (أكثر من 6 أرقام متتالية): لا مكان لبيانات الاتصال في رد مشترك.
 responses-error-variable = متغير غير معروف، أو متغير خارج نص البريد الإلكتروني.
 responses-error-denied = لا ينشئ ردًا عامًا أو إجراءً رسميًا إلا المحررون.
-responses-field-origin = لغة الأصل
+responses-field-origin = اللغة الأصلية
 responses-error-origin = اختر لغة من القائمة.
 responses-team-origin = لغة الأصل للفريق
 responses-team-origin-field = اللغة المقترحة للردود الجديدة
@@ -443,6 +443,31 @@ responses-transfer = نقل
 responses-error-manage-denied = المحرّرون وحدهم ينقلون الرد أو يغيّرون نطاقه.
 responses-error-owner = لا يمكن لهذا الحساب أن يكون مسؤولًا عن رد (معطّل أو للقراءة فقط).
 responses-error-busy = شخص آخر يعدّل هذا الرد الآن؛ أعد المحاولة بعد لحظة.
+responses-tabs = الردود النموذجية المعروضة
+responses-all = الكل
+responses-none-late = لا توجد ترجمة للمراجعة.
+responses-choose = اختر ردًا نموذجيًا من القائمة
+responses-late-one = { $v } للمراجعة
+responses-late-many = { $v ->
+    [two] لغتان للمراجعة
+    [few] { $v } لغات للمراجعة
+   *[other] { $v } لغة للمراجعة
+}
+responses-only = { $v } فقط
+responses-up-to-date = { $v ->
+    [two] لغتان محدَّثتان
+    [few] { $v } لغات محدَّثة
+   *[other] { $v } لغة محدَّثة
+}
+lang-fr = الفرنسية
+lang-ar = العربية
+lang-en = الإنجليزية
+lang-de = الألمانية
+lang-es = الإسبانية
+lang-it = الإيطالية
+lang-nl = الهولندية
+lang-pt = البرتغالية
+lang-tr = التركية
 profile-menu = الملف الشخصي واللغة
 profile-language = لغة الواجهة
 profile-logout = تسجيل الخروج
