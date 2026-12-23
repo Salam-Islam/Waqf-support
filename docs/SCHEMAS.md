@@ -338,6 +338,7 @@ Une requête jamais prise (service arrêté), un dossier d'échange plein ou un 
 erreur et l'image attend. Une requête prise sans réponse, ou un contenu absent, compte un essai ; au troisième, `error`, que seule la commande
 `app images-retry` (rôle `migrator`) remet en attente.
 
+La file est servie **à tour de rôle entre les messages** (une image de chaque message, puis la deuxième de chacun), et relue au plus tard après 45 s de copie : un email chargé d'images ne retarde pas les aperçus des autres.
 L'écran ne montre jamais l'image d'origine. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
 
 ## 6. Réponse d'un agent

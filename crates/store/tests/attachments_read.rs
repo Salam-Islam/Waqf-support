@@ -192,13 +192,35 @@ async fn ac_p1_t7_retried_images_are_queued_in_order() -> TestResult {
     sqlx::query("SET ROLE migrator").execute(&mut *conn).await?;
     assert_eq!(retry_unanswered(&mut conn, now()?).await?, 2);
     sqlx::query("RESET ROLE").execute(&mut *conn).await?;
-    let queued = async |after: Option<&str>, limit: u16| -> TestResult<Vec<String>> {
-        Ok(pending_images(&pool, now()?, after, limit).await?.into_iter().map(|image| image.id).collect())
+    let queued = async |tried: &[String], limit: u16| -> TestResult<Vec<String>> {
+        Ok(pending_images(&pool, now()?, tried, limit).await?.into_iter().map(|image| image.id).collect())
     };
     ids.truncate(2);
-    assert_eq!(queued(None, 10).await?, ids);
-    assert_eq!(queued(None, 1).await?, ids[..1]);
-    assert_eq!(queued(Some(&ids[0]), 10).await?, ids[1..]);
+    assert_eq!(queued(&[], 10).await?, ids);
+    assert_eq!(queued(&[], 1).await?, ids[..1]);
+    assert_eq!(queued(&ids[..1], 10).await?, ids[1..]);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (R2) : une image par message à tour de rôle, les plus anciennes d'abord ; une image déjà essayée
+/// laisse son tour à la suivante du même message.
+#[tokio::test]
+async fn ac_p1_t7_pending_images_take_turns_between_messages() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, first) = message(&pool).await?;
+    let (_, second) = message(&pool).await?;
+    let mut ids = Vec::new();
+    for (of, name) in [(&first, "a.png"), (&first, "b.png"), (&first, "c.png"), (&second, "d.png"), (&second, "e.png")]
+    {
+        ids.push(file(&pool, of, name, "pending", None, 30, false).await?);
+    }
+    let queued = async |tried: &[String], limit: u16| -> TestResult<Vec<usize>> {
+        let images = pending_images(&pool, now()?, tried, limit).await?;
+        Ok(images.iter().filter_map(|image| ids.iter().position(|id| *id == image.id)).collect())
+    };
+    assert_eq!(queued(&[], 10).await?, [0, 3, 1, 4, 2]);
+    assert_eq!(queued(&[], 2).await?, [0, 3]);
+    assert_eq!(queued(&ids[..1], 10).await?, [1, 3, 2, 4]);
     Ok(())
 }
 

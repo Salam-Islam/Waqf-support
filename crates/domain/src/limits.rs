@@ -203,6 +203,8 @@ pub const RENDER_POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// Appel du service par `app` (P1-T7b2b) : images demandées par passage, pause entre deux passages, attente maximale
 /// d'une réponse (le délai du service plus une marge) et taille maximale d'une copie lue.
 pub const RENDER_BATCH_MAX: u16 = 20;
+/// Images essayées avant de reprendre la file au début (un tour), au plus.
+pub const RENDER_CYCLE_MAX: usize = 10_000;
 /// Essais d'une image dont le service n'a pas répondu (déploiement, panne) avant `error` définitif.
 pub const RENDER_MAX_ATTEMPTS: i16 = 3;
 /// Images remises en attente par une commande `app images-retry`, au plus (la suite en relançant la commande).
