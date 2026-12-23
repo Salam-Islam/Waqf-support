@@ -6,7 +6,7 @@ use std::path::Path;
 
 use domain::attachment::{FileKind, FileName};
 use domain::reply::ReplyBody;
-use domain::reply_token::{ReplySigner, reply_conversation};
+use domain::reply_token::{RecipientToken, ReplySigner, recipients_token};
 use domain::{ConversationId, EmailAddress, Locale, MessageId, Timestamp, limits};
 use mail::compose::{
     ComposeError, ComposedEmail, EmailPreview, OutgoingReply, ReplyAddress, ReplyAttachment, compose, preview_html,
@@ -333,14 +333,20 @@ fn ac_p1_t9b_reply_to_token_verifies() -> R<()> {
     let address =
         parsed.reply_to().and_then(|a| a.first()).and_then(|a| a.address()).ok_or("pas de Reply-To")?.to_owned();
     assert!(address.starts_with("support+r.") && address.ends_with("@reply.example.org"), "{address}");
-    assert_eq!(reply_conversation(&address, "reply.example.org", &[&FixedSigner]), Some(f.conversation));
+    assert_eq!(
+        recipients_token(std::slice::from_ref(&address), "reply.example.org", &[&FixedSigner]),
+        RecipientToken::Valid(f.conversation)
+    );
     struct Other;
     impl ReplySigner for Other {
         fn mac(&self, _: &[u8]) -> [u8; 32] {
             [1; 32]
         }
     }
-    assert_eq!(reply_conversation(&address, "reply.example.org", &[&Other]), None);
+    assert_eq!(
+        recipients_token(std::slice::from_ref(&address), "reply.example.org", &[&Other]),
+        RecipientToken::Invalid
+    );
     Ok(())
 }
 

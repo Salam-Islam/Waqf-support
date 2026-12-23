@@ -101,11 +101,9 @@
   :root { --vite: 0ms; --pose: 0ms; }
 }
 /* Noms de l'habillage « Manuscrit », gardés le temps de la refonte (P1-T21b et suivants les remplacent écran par écran) :
-   chacun lit un jeton, aucun ne porte de valeur à lui. Les deux teintes
-   de sélection sont le lapis dilué dans le papier, et la surface de survol l'encre diluée dans la lettre : pas une couleur de plus. */
+   chacun lit un jeton, aucun ne porte de valeur à lui. La surface de survol est l'encre diluée dans la lettre : pas une couleur de plus. */
 :root {
   --bg: var(--papier);
-  --ground: var(--lettre);
   --surface: color-mix(in srgb, var(--encre) 5%, var(--lettre));
   --text: var(--encre);
   --muted: var(--encre-2);
@@ -114,21 +112,14 @@
   --accent: var(--action);
   --on-accent: var(--sur-action);
   --focus: var(--action);
-  --gold: var(--prudence-trait);
   --warn-bg: var(--prudence-fond);
   --warn-text: var(--prudence);
   --warn-line: var(--prudence-trait);
   --danger-bg: var(--alerte-fond);
   --danger-text: var(--alerte);
   --danger-line: var(--alerte);
-  --info-bg: var(--action-fond);
-  --info-text: var(--action);
   --hairline: var(--trait-doux);
-  --tint: color-mix(in srgb, var(--action) 9%, var(--papier));
-  --tint-strong: color-mix(in srgb, var(--action) 18%, var(--papier));
   --avatar: var(--lettre);
-  --solid: var(--encre);
-  --on-solid: var(--papier);
   --ok: var(--fait);
 }
 body {
@@ -367,9 +358,7 @@ bdi { overflow-wrap: anywhere; }
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.badge-warn { border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn-text); }
 .badge-danger { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger-text); }
-.badge-warn::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.375em; }
 .badge-danger::before { content: "✖"; content: "✖" / ""; margin-inline-end: 0.375em; }
 [role="note"].badge { display: block; margin-block: 0.5rem; padding: 0.375rem 0.75rem; font-weight: var(--gras-texte); }
 
@@ -649,7 +638,6 @@ button, .button {
   text-decoration: none;
 }
 .button-neutral { border-color: var(--field); background: var(--bg); color: var(--text); }
-.button-dark { border-color: var(--solid); background: var(--solid); color: var(--on-solid); }
 .button-link { min-block-size: 2rem; padding-inline: 0; border: 0; background: none; color: var(--accent); font-weight: var(--gras-texte); text-decoration: underline; }
 .reply-bar .reply-preview { flex: none; min-block-size: 1.75rem; padding-inline: 0.25rem; font-size: 0.8125rem; }
 /* Le bouton est un conteneur flex : l'espace avant le compte à rebours y disparaît, on le rend par une marge. */

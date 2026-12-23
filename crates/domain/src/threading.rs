@@ -13,7 +13,7 @@ use crate::conversation_number::{ConversationNumber, ConversationPrefix};
 use crate::ids::{ConversationId, MessageId};
 use crate::parsed::ParsedEmail;
 
-/// Résultat de la vérification du jeton de réponse (`reply_token::reply_conversation`).
+/// Résultat de la vérification du jeton de réponse (`reply_token::recipients_token`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenCheck {
     Absent,
