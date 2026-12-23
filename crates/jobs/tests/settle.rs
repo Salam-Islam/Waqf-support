@@ -314,6 +314,35 @@ async fn ac_p1_t12_macro_actions_resumed_after_a_stop() -> TestResult {
     Ok(())
 }
 
+/// Une ligne que la base refuse d'écrire n'empêche pas la suivante d'avoir ses actions ; une panne arrête le passage.
+#[tokio::test]
+async fn ac_p1_t12_macro_actions_resumed_despite_a_refused_row() -> TestResult {
+    for (sqlstate, applied) in [("55P03", 1), ("57P01", 0)] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool).await?;
+        more_unknown(&pool, "autre", 1, T0).await?;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "UPDATE messages SET delivery = 'sent';
+             INSERT INTO reply_actions (message_id, agent_id, assign) SELECT id, author_agent_id, 'me' FROM messages;
+             INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+               SELECT conversation_id, 'PublicReplySent', jsonb_build_object('message_id', id), 'system',
+                      'epoch'::timestamptz + {T0} * interval '1 microsecond' FROM messages ORDER BY id;
+             CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION 'refus de test' USING ERRCODE = '{sqlstate}'; END $$;
+             CREATE TRIGGER refuse BEFORE UPDATE ON reply_actions FOR EACH ROW WHEN (OLD.message_id = '{MESSAGE}') EXECUTE FUNCTION refuse();"
+        )))
+        .execute(&pool)
+        .await?;
+        let app = app_pool(&pool).await?;
+        settle(&app, &Folder::new(vec![]), T0 + 61 * SECOND).await?;
+        let assigned: i64 = sqlx::query_scalar("SELECT count(*) FROM conversations WHERE assignee_id IS NOT NULL")
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(assigned, applied, "{sqlstate}");
+    }
+    Ok(())
+}
+
 /// Un collègue s'est assigné la demande pendant que l'envoi était inconnu : la macro ne la lui reprend pas.
 #[tokio::test]
 async fn ac_p1_t12_macro_assignment_yields_to_a_later_one() -> TestResult {
