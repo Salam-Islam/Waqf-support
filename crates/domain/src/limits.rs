@@ -956,6 +956,9 @@ pub const ARTICLE_IMAGE_COPY_MAX_BYTES: usize = 8 * MIB;
 /// jour y restent (OPERATIONS §3).
 pub const ARTICLE_IMAGES_STORED_MAX: usize = 1_000;
 pub const ARTICLE_IMAGES_STORED_MAX_BYTES: i64 = 2 * 1024 * 1024 * 1024;
+/// Une image que rien ne cite est effacée ce temps après son envoi, par lots, à chaque passage de la purge.
+pub const ARTICLE_IMAGE_UNUSED_AFTER: Duration = Duration::from_hours(30 * 24);
+pub const ARTICLE_IMAGE_PURGE_BATCH_MAX: u16 = 100;
 /// Liens et images écartés que le rendu signale à l'auteur, au plus.
 pub const ARTICLE_DROPPED_MAX: usize = 50;
 /// Historique d'un article (P4-T1g) : versions lues par page.

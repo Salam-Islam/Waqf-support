@@ -802,7 +802,8 @@ CREATE INDEX ON outbound_emails (message_id);
 --                    refusée ne change plus (déclencheur). app_rw : SELECT, INSERT, DELETE, UPDATE sauf auteur et date d'envoi.
 -- article_version_images : (article_id, number, image_id) PK, écrites avec la version. [DB] clé étrangère : l'image d'une version,
 --                    visible ou non, ne s'efface pas. app_rw : SELECT, INSERT seulement. app_ro : aucun droit sur les deux.
--- [DOM] Au plus 20 images par article, 1 000 images et 2 Gio en tout. Aucune donnée d'un contact : l'effacement ne les touche pas.
+-- [DOM] Au plus 20 images par article, 1 000 images et 2 Gio en tout ; 3 essais de copie sans réponse, puis `unreadable` ; une image
+-- que rien ne cite est effacée 30 jours après son envoi (`purge_unused`). Aucune donnée d'un contact : l'effacement ne les touche pas.
 -- État : Prévu (P4-T3). Aucune migration ne la crée.
 ALTER TABLE articles ADD intercom_id text UNIQUE;  -- pour les redirections 301
 

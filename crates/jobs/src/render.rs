@@ -18,6 +18,7 @@ use domain::timestamp::Timestamp;
 use store::attachments::{self, PendingImage};
 use store::conversation::RepoError;
 
+use crate::article_images;
 use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 
@@ -46,7 +47,7 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// `O_NONBLOCK` (Linux, x86_64 et aarch64) : l'ouverture d'un tube nommé que le service aurait déposé ne bloque jamais.
 const O_NONBLOCK: i32 = 0o4000;
 
-enum Answer {
+pub(crate) enum Answer {
     Copy(Vec<u8>),
     /// Réponse d'erreur ou suspecte : définitif.
     Refused,
@@ -99,7 +100,7 @@ fn sweep(dir: &Path) {
 }
 
 /// Dépose la requête (écrite sous un nom que le service ignore, puis renommée) et attend la réponse.
-fn exchange(dir: &Path, id: &str, content: &[u8], deadline: Duration) -> Answer {
+pub(crate) fn exchange(dir: &Path, id: &str, content: &[u8], deadline: Duration) -> Answer {
     let (part, request) = (dir.join(format!("{id}.part")), dir.join(format!("{id}.req")));
     let written =
         fs::OpenOptions::new().write(true).create_new(true).open(&part).and_then(|mut f| f.write_all(content));
@@ -128,7 +129,7 @@ fn exchange(dir: &Path, id: &str, content: &[u8], deadline: Duration) -> Answer 
     }
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     tokio::task::spawn_blocking(work).await.ok()
 }
 
@@ -227,7 +228,8 @@ pub async fn render_batch<B: BlobStore + Clone + Send + 'static>(
     outage.map_or(Ok(handled), Err)
 }
 
-/// Un passage par `RENDER_JOB_INTERVAL` (sans pause tant que la file n'est pas finie), jusqu'à l'arrêt.
+/// Un passage par `RENDER_JOB_INTERVAL` (sans pause tant que la file n'est pas finie), jusqu'à l'arrêt. Les images du
+/// centre d'aide suivent chaque lot, même en erreur : une seule tâche occupe le dossier d'échange.
 pub async fn run<B, C, P>(pool: &sqlx::PgPool, blobs: &B, dir: &Path, clock: &C, pause: &mut P)
 where
     B: BlobStore + Clone + Send + 'static,
@@ -250,6 +252,7 @@ where
                 false
             }
         };
+        let more = article_images::pass(pool, dir, now, || pause.stopping()).await || more;
         let delay = if more { Duration::ZERO } else { limits::RENDER_JOB_INTERVAL };
         if !pause.pause(delay).await {
             return;

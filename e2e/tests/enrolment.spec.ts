@@ -5427,3 +5427,61 @@ test("ac_p1_t9c_cancel_without_answer_never_says_gone_e2e", async ({ browser }, 
   await expect(tab.locator("#request-error p")).toContainText("Pas de réponse du serveur");
   await context.close();
 });
+
+test("ac_p2_t6b_team_figures_e2e", async ({ browser }, info) => {
+  // P2-T6b2 (F-REPORT-2 à 5) : la page « Chiffres » s'ouvre depuis la navigation ; 4 ou 13 semaines, petits nombres
+  // masqués, tableau de chaque agent pour un administrateur, export du tableau affiché. Français et arabe (RTL), clair et
+  // sombre, large et téléphone, axe sans violation. Données inventées, dans la dernière semaine entière.
+  sql(`WITH w AS (SELECT date_bin('168 hours', now(), 'epoch'::timestamptz + interval '96 hours') - interval '160 hours' AS t),
+            a AS (SELECT id FROM agents WHERE email = 'admin@example.org'),
+            c AS (INSERT INTO contacts (display_name) VALUES ('Contact des chiffres') RETURNING id),
+            v AS (INSERT INTO conversations (contact_id, channel, status, status_since, status_by_kind, created_at, language)
+                  SELECT c.id, CASE WHEN i <= 3 THEN 'widget' ELSE 'email' END::conv_channel, 'resolved', w.t + interval '51 hours', 'system',
+                         w.t, CASE WHEN i % 2 = 0 THEN 'ar' ELSE 'fr' END
+                  FROM w, c, generate_series(1, 40) AS i RETURNING id, created_at)
+       INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+       SELECT v.id, e.type, e.payload, 'agent', v.created_at + e.after
+       FROM v, a, LATERAL (VALUES
+         ('Assigned', jsonb_build_object('agent_id', a.id), interval '1 hour'),
+         ('PublicReplyQueued', jsonb_build_object('author_id', a.id, 'message_id', v.id), interval '3 hours'),
+         ('PublicReplySent', jsonb_build_object('message_id', v.id), interval '3 hours'),
+         ('StatusChanged', jsonb_build_object('status', 'resolved', 'by_kind', 'agent', 'by_id', a.id), interval '51 hours')) AS e(type, payload, after)`);
+  const words = {
+    fr: { nav: "Chiffres", title: "Chiffres de l'équipe", long: "13 semaines", few: "moins de 5 ou masqué", delay: "2 j 3 h", channel: "Email" },
+    ar: { nav: "الأرقام", title: "أرقام الفريق", long: "13 أسبوعًا", few: "أقل من 5 أو محجوب", delay: "يومان و3 ساعات", channel: "البريد الإلكتروني" },
+  } as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    await tab.goto("/inbox?view=mine");
+    await tab.locator(".rail-pages").getByRole("link", { name: w.nav }).click();
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    await expect(tab.locator('.rail-lien[href="/reports"]')).toHaveAttribute("aria-current", "true");
+    await expect(tab.locator("#weeks ~ .tableau thead th")).toHaveCount(5);
+    // La dernière semaine est la première colonne, en vue même sur un téléphone.
+    const latest = tab.locator("#weeks ~ .tableau tbody tr").nth(12).locator("td").first();
+    await expect(latest).toHaveText(w.delay);
+    const box = (await latest.boundingBox())!;
+    expect(box.x >= 0 && box.x + box.width <= width, `${language} ${width} : dernière semaine en vue`).toBe(true);
+    // 3 formulaires du site sur 40 demandes : ni leur nombre, ni le voisin qui le trahirait.
+    await expect(tab.locator("#channels ~ .tableau tbody tr").last().locator("td").first()).toHaveText(w.few);
+    await expect(tab.locator("#agents ~ .tableau tbody").first().locator("tr")).toHaveCount(4);
+    await tab.locator(".segments").getByRole("link", { name: w.long }).click();
+    await expect(tab.locator("#weeks ~ .tableau thead th")).toHaveCount(14);
+    await expect(tab.locator(".segments [aria-current]")).toHaveText(w.long);
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language} ${width} : rien ne déborde`).toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} ${colorScheme} ${width} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    const downloading = tab.waitForEvent("download");
+    await tab.locator('a[href="/reports/csv?table=channels&weeks=13"]').click();
+    const file = await downloading;
+    expect(file.suggestedFilename()).toMatch(/^waqf-channels-13-\d{4}-\d\d-\d\d\.csv$/);
+    const text = fs.readFileSync(await file.path(), "utf8");
+    expect(text).toContain(w.few);
+    expect(text).not.toContain("Contact des chiffres");
+    await tab.screenshot({ path: info.outputPath(`p2-t6b-${language}-${colorScheme}-${width}.png`), fullPage: true });
+    await context.close();
+  }
+});

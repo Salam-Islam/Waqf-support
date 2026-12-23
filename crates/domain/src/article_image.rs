@@ -80,6 +80,20 @@ impl ArticleImageFile {
     }
 }
 
+/// Copie PNG rendue par le service, vérifiée avant d'être gardée.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ImageCopy {
+    png: Vec<u8>,
+    width: u32,
+    height: u32,
+}
+
+impl fmt::Debug for ImageCopy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ImageCopy({} × {}, {} octets)", self.width, self.height, self.png.len())
+    }
+}
+
 /// Pourquoi une image n'a pas de copie.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
@@ -99,5 +113,32 @@ impl Refusal {
     #[must_use]
     pub fn parse(stored: &str) -> Option<Self> {
         [Self::TooHeavy, Self::Unreadable].into_iter().find(|refusal| refusal.as_str() == stored)
+    }
+}
+
+impl ImageCopy {
+    /// Largeur et hauteur viennent de l'en-tête du PNG, de 1 à `RENDER_MAX_SIDE` pixels.
+    pub fn parse(png: Vec<u8>) -> Result<Self, Refusal> {
+        if png.len() > limits::ARTICLE_IMAGE_COPY_MAX_BYTES {
+            return Err(Refusal::TooHeavy);
+        }
+        // Signature (8 octets), longueur (4), « IHDR » (4), largeur (4), hauteur (4).
+        let side = |from: usize| {
+            let bytes = png.get(from..from + 4)?.try_into().ok()?;
+            Some(u32::from_be_bytes(bytes)).filter(|side| (1..=limits::RENDER_MAX_SIDE).contains(side))
+        };
+        let header = FileKind::sniff(&png) == FileKind::Png && png.get(12..16) == Some(b"IHDR");
+        match (header, side(16), side(20)) {
+            (true, Some(width), Some(height)) => Ok(Self { png, width, height }),
+            _ => Err(Refusal::Unreadable),
+        }
+    }
+    #[must_use]
+    pub fn png(&self) -> &[u8] {
+        &self.png
+    }
+    #[must_use]
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
     }
 }
