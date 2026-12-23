@@ -72,7 +72,9 @@ fn answer(mailbox: &Mailbox, command: &str) -> (String, bool) {
     if verb == "SEARCH" && what == "HEADER" {
         let id = command.rsplit('"').nth(1).unwrap_or_default();
         let found = mailbox.uids.iter().filter(|uid| id == sent_id(**uid)).map(|uid| format!(" {uid}"));
-        return (format!("* SEARCH{}\r\n", found.collect::<String>()), mailbox.refused_search.is_none());
+        // La fin d'une autre commande ne vaut pas réponse à celle-ci.
+        let lines = format!("Z0 OK autre commande\r\n* SEARCH{}\r\n", found.collect::<String>());
+        return (lines, mailbox.refused_search.is_none());
     }
     if verb == "SEARCH" {
         let set = if what == "UID" { words.next().unwrap_or_default() } else { "1:*" };
