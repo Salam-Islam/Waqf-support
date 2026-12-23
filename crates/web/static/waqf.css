@@ -305,7 +305,7 @@ bdi { overflow-wrap: anywhere; }
 .mark:is(.mark-priority, .mark-late) { background: var(--alerte-fond); color: var(--alerte); }
 .mark:is(.mark-soon, .mark-warn) { background: var(--prudence-fond); color: var(--prudence); }
 .mark-mention { background: var(--action-fond); color: var(--action-fort); }
-.mark-ready { padding-inline: 0; background: none; }
+:is(.mark-ready, .mark-plain) { padding-inline: 0; background: none; }
 .plie .liste { display: none; }
 @media (max-height: 40rem) {
   .rail { gap: 2px; padding-block: var(--u1); }
