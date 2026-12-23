@@ -9,13 +9,14 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::TagId;
-use domain::authz::{CanManageTags, can_manage_tags};
+use domain::authz::{CanManageTags, Principal, can_manage_tags};
 use domain::limits;
 use domain::tag::{TagColor, TagLabels, TagSlug};
 use store::tags::{self, CatalogueChange, CatalogueTag, TagCatalogueError, TagState};
 
+use crate::inbox::Nav;
 use crate::session::Signed;
-use crate::{AppState, assets, i18n, no_store, render, with_csrf};
+use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
 /// Ligne du tableau, déjà prête pour l'affichage.
 struct Row {
@@ -32,6 +33,7 @@ struct Row {
 #[template(path = "admin_tags.html")]
 struct TagsPage<'a> {
     tr: i18n::Tr<'a>,
+    nav: Nav,
     csrf_token: String,
     rows: Vec<Row>,
     /// Clé de traduction du message d'erreur du formulaire.
@@ -91,15 +93,17 @@ fn internal(error: &dyn std::fmt::Display) -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-/// Droit de gérer le catalogue, extrait après la session (`Signed`, sans elle : son refus) ; 404 sans ce droit.
-pub(crate) struct Admin(CanManageTags);
+/// Droit de gérer le catalogue, extrait après la session (`Signed`, sans elle : son refus), et qui l'a ; 404 sans ce
+/// droit.
+pub(crate) struct Admin(CanManageTags, Principal);
 
 impl FromRequestParts<AppState> for Admin {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
         let Signed { principal, .. } = Signed::from_request_parts(parts, state).await?;
-        can_manage_tags(&principal).map(Self).map_err(|_| StatusCode::NOT_FOUND.into_response())
+        let can = can_manage_tags(&principal).map_err(|_| StatusCode::NOT_FOUND.into_response())?;
+        Ok(Self(can, principal))
     }
 }
 
@@ -107,6 +111,7 @@ impl FromRequestParts<AppState> for Admin {
 async fn show(
     state: &AppState,
     headers: &HeaderMap,
+    principal: &Principal,
     status: StatusCode,
     error: Option<&'static str>,
     draft: Draft,
@@ -116,15 +121,18 @@ async fn show(
         Ok(listed) => listed.into_iter().map(row).collect(),
         Err(error) => return internal(&error),
     };
-    let mut res = with_csrf(state, headers, |tr, csrf_token| render(&TagsPage { tr, csrf_token, rows, error, draft }));
+    let mut res = with_nav(state, headers, principal, "/admin/tags", |tr, csrf_token, nav| {
+        render(&TagsPage { tr, nav, csrf_token, rows, error, draft })
+    })
+    .await;
     if res.status().is_success() {
         *res.status_mut() = status;
     }
     res
 }
 
-pub(crate) async fn page(State(state): State<AppState>, _: Admin, headers: HeaderMap) -> Response {
-    show(&state, &headers, StatusCode::OK, None, Draft::empty()).await
+pub(crate) async fn page(State(state): State<AppState>, Admin(_, principal): Admin, headers: HeaderMap) -> Response {
+    show(&state, &headers, &principal, StatusCode::OK, None, Draft::empty()).await
 }
 
 /// Valeur du champ `name` (la première), vide s'il manque ; au plus `FORM_MAX_FIELDS` champs lus.
@@ -138,7 +146,7 @@ pub(crate) fn field(form: &[u8], name: &str) -> String {
 
 pub(crate) async fn create(
     State(state): State<AppState>,
-    Admin(cap): Admin,
+    Admin(cap, principal): Admin,
     headers: HeaderMap,
     form: Bytes,
 ) -> Response {
@@ -149,7 +157,8 @@ pub(crate) async fn create(
         TagColor::parse(&field(&form, "color")),
     );
     let (Ok(slug), Ok(labels), Ok(color)) = parsed else {
-        return show(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, Some("admin-tags-invalid"), draft).await;
+        return show(&state, &headers, &principal, StatusCode::UNPROCESSABLE_ENTITY, Some("admin-tags-invalid"), draft)
+            .await;
     };
     let created = async {
         tags::create(
@@ -165,10 +174,10 @@ pub(crate) async fn create(
     match created.await {
         Ok(_) => to_list(),
         Err(TagCatalogueError::SlugTaken) => {
-            show(&state, &headers, StatusCode::CONFLICT, Some("admin-tags-taken"), draft).await
+            show(&state, &headers, &principal, StatusCode::CONFLICT, Some("admin-tags-taken"), draft).await
         }
         Err(TagCatalogueError::CatalogueFull) => {
-            show(&state, &headers, StatusCode::CONFLICT, Some("admin-tags-full"), draft).await
+            show(&state, &headers, &principal, StatusCode::CONFLICT, Some("admin-tags-full"), draft).await
         }
         Err(error) => internal(&error),
     }
@@ -184,7 +193,7 @@ pub(crate) async fn restore(state: State<AppState>, cap: Admin, id: Path<String>
 
 async fn set_state(
     State(state): State<AppState>,
-    Admin(cap): Admin,
+    Admin(cap, _): Admin,
     Path(id): Path<String>,
     _body: Bytes,
     wanted: TagState,

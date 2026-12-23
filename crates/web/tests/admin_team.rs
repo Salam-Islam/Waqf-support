@@ -1,4 +1,4 @@
-//! P5-T14d2a : page « Qui peut quoi » (`/admin/team`, G12, G13, SPEC AC-RBAC-5-4). Données inventées, domaines example.*.
+//! P5-T14d2a : page « Équipe » (`/admin/team`, G12, G13, SPEC AC-RBAC-5-4). Données inventées, domaines example.*.
 
 use std::error::Error;
 use std::sync::Arc;
@@ -118,7 +118,7 @@ async fn ac_p5_t14_who_can_what_page() -> R<()> {
     let (status, html) = get(&app, "/admin/team", Some(&admin)).await?;
     assert_eq!(status, StatusCode::OK);
     for expected in [
-        "<h1>Qui peut quoi</h1>",
+        "<h1>Équipe</h1>",
         "<bdi>Amina Admin</bdi>",
         "<bdi>Omar Proprio</bdi>",
         "<bdi>Valia Vue</bdi>",
@@ -128,8 +128,8 @@ async fn ac_p5_t14_who_can_what_page() -> R<()> {
         "Observateur",
         "Modifier le bot",
         "Mettre le bot en ligne",
-        r#"<time dir="ltr" datetime="2026-12-29">2026-12-29</time>"#,
-        r#"<time dir="ltr" datetime="2026-11-30">2026-11-30</time>"#,
+        r#"<time datetime="2026-12-29">29 décembre 2026</time>"#,
+        r#"<time datetime="2026-11-30">30 novembre 2026</time>"#,
     ] {
         assert!(html.contains(expected), "{expected} absent : {html}");
     }
