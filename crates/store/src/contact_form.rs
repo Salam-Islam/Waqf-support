@@ -42,13 +42,17 @@ pub enum Creation {
 }
 
 /// Crée la demande, ou retrouve celle déjà créée sous la même clé. La clé se cherche avant l'échéance et l'usage du défi :
-/// une relance honnête réussit même si son défi a servi ou expiré. L'appelant a déjà appliqué les limites de débit.
+/// une relance honnête réussit même si son défi a servi ou expiré. Un défi trop vieux pour toute relance est refusé avant la
+/// première requête. L'appelant a déjà appliqué les limites de débit.
 pub async fn create(
     pool: &PgPool,
     request: &AdmittedRequest,
     key: &IdempotencyKey,
     now: Timestamp,
 ) -> Result<Creation, RepoError> {
+    if !request.proof().may_be_replayed(now) {
+        return Ok(Creation::ProofExpired);
+    }
     let (key_sha, request_sha) = (key_digest(key), request_digest(key, request));
     let mut tx = pool.begin().await?;
     // Deux envois de même clé s'attendent : le second retrouve la réponse du premier.

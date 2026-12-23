@@ -102,6 +102,20 @@ pub struct CanPublishBot {
     _p: Private,
 }
 
+/// D13 (`kb_edit`) : écrire le centre d'aide (créer, modifier, traduire, proposer à la relecture).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanEditHelpCenter {
+    agent: AgentId,
+    _p: Private,
+}
+
+/// D14 (`kb_publish`, exige D13) : publier, dépublier, archiver un article du centre d'aide.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanPublishHelpCenter {
+    agent: AgentId,
+    _p: Private,
+}
+
 /// D12 : relancer le bot après un arrêt. Dit aussi si l'auteur administre l'équipe (D16) : après un arrêt « compte
 /// peut-être volé », seul un administrateur ou un propriétaire relance (G11).
 #[derive(Debug, PartialEq, Eq)]
@@ -271,6 +285,20 @@ impl CanPublishBot {
     }
 }
 
+impl CanEditHelpCenter {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
+impl CanPublishHelpCenter {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
 impl CanResumeBot {
     #[must_use]
     pub fn agent(&self) -> AgentId {
@@ -374,6 +402,14 @@ pub fn can_edit_bot(p: &Principal) -> Result<CanEditBot, Denied> {
 
 pub fn can_publish_bot(p: &Principal) -> Result<CanPublishBot, Denied> {
     allow(p, Right::PublishBot).map(|()| CanPublishBot { agent: p.agent, _p: Private })
+}
+
+pub fn can_edit_help_center(p: &Principal) -> Result<CanEditHelpCenter, Denied> {
+    allow(p, Right::EditHelpCenter).map(|()| CanEditHelpCenter { agent: p.agent, _p: Private })
+}
+
+pub fn can_publish_help_center(p: &Principal) -> Result<CanPublishHelpCenter, Denied> {
+    allow(p, Right::PublishHelpCenter).map(|()| CanPublishHelpCenter { agent: p.agent, _p: Private })
 }
 
 pub fn can_resume_bot(p: &Principal) -> Result<CanResumeBot, Denied> {

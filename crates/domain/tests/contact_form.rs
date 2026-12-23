@@ -357,6 +357,7 @@ fn ac_p3_t1_idempotency_key_validated() {
 fn ac_p3_t1_request_debug_is_masked() {
     let shown = format!("{:?}", admit(|_| ()).unwrap());
     assert!(!shown.contains("amina") && !shown.contains("noir"), "{shown}");
+    assert_eq!(format!("{:?}", ContactMessage::parse("noir").unwrap()), "ContactMessage(<masqué>)");
 }
 
 proptest! {

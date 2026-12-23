@@ -11,24 +11,35 @@ use axum::http::header::SET_COOKIE;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use domain::authz::Principal;
 use domain::limits;
 use serde_json::{Value, json};
 use store::passkeys::{self, PasskeyCap};
 use store::sessions::{self, ReauthPurpose, SessionError, SessionHash, SessionKind};
 use webauthn_rs::prelude::{CredentialID, Passkey, RegisterPublicKeyCredential};
 
+use crate::inbox::Nav;
 use crate::login::refused;
 use crate::reauth::presented;
 use crate::session::{Signed, new_session_token, session_cookie, session_hash};
-use crate::{AppState, assets, i18n, no_store, render, with_csrf};
+use crate::{AppState, assets, i18n, no_store, render, with_csrf, with_nav};
 
 #[derive(Template)]
 #[template(path = "add_passkey.html")]
-struct AddPasskeyPage<'a> {
+struct RecoveryAddPage<'a> {
     tr: i18n::Tr<'a>,
     csrf_token: String,
-    /// Session complète : la page demande d'abord la ré-authentification.
-    reauth: bool,
+    /// Lu par le formulaire de ré-authentification, que cette page ne montre pas.
+    purpose: &'static str,
+}
+
+/// La même depuis « Mon compte et sécurité » : la navigation, et d'abord la ré-authentification.
+#[derive(Template)]
+#[template(path = "add_passkey_signed.html")]
+struct AddPasskeyPage<'a> {
+    tr: i18n::Tr<'a>,
+    nav: Nav,
+    csrf_token: String,
     /// Action visée par la ré-authentification.
     purpose: &'static str,
 }
@@ -66,8 +77,9 @@ impl FromRequestParts<AppState> for Adding {
 }
 
 /// Qui ouvre la page : une session « recovery », ou une session complète, qui se ré-authentifiera d'abord.
-pub(crate) struct Opening {
-    reauth: bool,
+pub(crate) enum Opening {
+    Recovery,
+    Full(Principal),
 }
 
 impl FromRequestParts<AppState> for Opening {
@@ -75,8 +87,8 @@ impl FromRequestParts<AppState> for Opening {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
         match allowed(state, &parts.headers).await {
-            Ok(Some(Adding { can, .. })) if can.kind() == SessionKind::Recovery => Ok(Self { reauth: false }),
-            Ok(_) => Signed::from_request_parts(parts, state).await.map(|_| Self { reauth: true }),
+            Ok(Some(Adding { can, .. })) if can.kind() == SessionKind::Recovery => Ok(Self::Recovery),
+            Ok(_) => Signed::from_request_parts(parts, state).await.map(|signed| Self::Full(signed.principal)),
             Err(error) => Err(failure(&error)),
         }
     }
@@ -87,11 +99,20 @@ fn failure(error: &SessionError) -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-pub(crate) async fn page(State(state): State<AppState>, Opening { reauth }: Opening, headers: HeaderMap) -> Response {
-    // Session complète : toujours la confirmation d'abord, le jeton qu'elle donne ne vit que dans la page (H1).
-    with_csrf(&state, &headers, |tr, csrf_token| {
-        render(&AddPasskeyPage { tr, csrf_token, reauth, purpose: "add_passkey" })
-    })
+pub(crate) async fn page(State(state): State<AppState>, opening: Opening, headers: HeaderMap) -> Response {
+    let purpose = "add_passkey";
+    match opening {
+        Opening::Recovery => {
+            with_csrf(&state, &headers, |tr, csrf_token| render(&RecoveryAddPage { tr, csrf_token, purpose }))
+        }
+        // Toujours la confirmation d'abord : le jeton qu'elle donne ne vit que dans la page (H1).
+        Opening::Full(principal) => {
+            with_nav(&state, &headers, &principal, "/passkeys", |tr, csrf_token, nav| {
+                render(&AddPasskeyPage { tr, nav, csrf_token, purpose })
+            })
+            .await
+        }
+    }
 }
 
 pub(crate) async fn options(
@@ -195,7 +216,8 @@ pub(crate) async fn passkey(
         Ok(true) if rotate => {
             no_store(([(SET_COOKIE, session_cookie(&token))], Json(json!({ "next": "/" }))).into_response())
         }
-        Ok(true) => no_store(Json(json!({ "next": "/" })).into_response()),
+        // Ajoutée depuis « Mon compte et sécurité » : retour là où elle se voit.
+        Ok(true) => no_store(Json(json!({ "next": "/passkeys" })).into_response()),
         Ok(false) => StatusCode::CONFLICT.into_response(),
         Err(error) => failure(&error),
     }

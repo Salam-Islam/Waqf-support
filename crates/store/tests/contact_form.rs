@@ -314,6 +314,24 @@ async fn ac_p3_t1_creation_refuses_spent_or_expired_proof() -> TestResult {
     Ok(())
 }
 
+/// Un défi trop vieux pour qu'une réponse existe encore, ou venu du futur, est refusé sans aucune requête : la base est
+/// fermée ici. Juste avant cette limite, la base est consultée (une relance honnête reste possible).
+#[tokio::test]
+async fn ac_p3_t1_creation_with_stale_proof_never_reaches_the_database() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    pool.close().await;
+    let (request, key, tick) = (request(1, EMAIL, MESSAGE)?, key(1)?, Duration::from_micros(1));
+    let end = after(limits::WIDGET_POW_VALIDITY + limits::IDEMPOTENCY_KEEP)?;
+    for refused in [end, end.checked_add(tick)?, now()?.checked_sub(tick)?] {
+        assert_eq!(create(&pool, &request, &key, refused).await?, Creation::ProofExpired);
+    }
+    for consulted in [end.checked_sub(tick)?, now()?] {
+        assert!(create(&pool, &request, &key, consulted).await.is_err());
+    }
+    Ok(())
+}
+
 /// Panne au dernier pas (accusé impossible à inscrire) : ni contact, ni demande, ni défi consommé.
 #[tokio::test]
 async fn ac_p3_t1_creation_is_all_or_nothing() -> TestResult {

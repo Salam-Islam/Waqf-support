@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 50] = [
+    let more_objects: [(&str, &str, &str); 51] = [
         // Droits en plus d'un agent (P5-T14b, 0049) : donnés et retirés, jamais modifiés.
         ("app_rw", "agent_grants", "DELETE INSERT SELECT"),
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
@@ -187,7 +187,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_ro", "conversation_tags", "SELECT"),
         // Défis du formulaire de contact déjà utilisés (P3-T1a, 0097) : inscrits, oubliés après échéance, jamais modifiés.
         ("app_rw", "contact_form_challenges", "DELETE INSERT SELECT"),
-        // Réponses du formulaire gardées pour une relance (P3-T1b, 0098) : inscrites, lues, oubliées ; jamais modifiées.
+        // Réponses du formulaire gardées pour une relance (P3-T1b, 0100) : inscrites, lues, oubliées ; jamais modifiées.
         ("app_rw", "contact_form_replies", "DELETE INSERT SELECT"),
         // Présence (P1-T11c, 0052) : battement (ajout ou remplacement de `kind` et `expires_at`), effacement des expirées.
         ("app_rw", "presence", "DELETE INSERT SELECT"),
@@ -210,6 +210,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "inbound_outcomes", "INSERT SELECT"),
         // Débuts de traitement (P1-T18c, 0029) : comptés et oubliés, jamais supprimés.
         ("app_rw", "inbound_starts", "INSERT SELECT"),
+        // File des emails à traiter (audit du 22 déc. 2026, 0093) : tenue par déclencheurs, avec les droits de l'appelant.
+        ("app_rw", "inbound_queue", "DELETE INSERT SELECT"),
         // Sondes de l'email canari (P2-T17, 0030) : inscrites, marquées vues, les anciennes supprimées.
         ("app_rw", "canary_probes", "DELETE SELECT"),
         // Relevé des empreintes d'audit parties (P2-T18, 0031) : ajouté et relu, jamais modifié ni supprimé.

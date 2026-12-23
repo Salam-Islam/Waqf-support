@@ -138,6 +138,10 @@ fn admissible(html: &str) -> bool {
 /// changer, deux fois pour un email ordinaire.
 #[must_use]
 pub fn sanitize(html: &str) -> Sanitized {
+    // Avant tout retrait : un HTML trop grand a pu être coupé à l'analyse de l'email.
+    if html.len() > limits::EMAIL_HTML_MAX_KIB * 1024 {
+        return Sanitized::TooLarge;
+    }
     // Contrôles bidirectionnels retirés partout (texte, liens) : ils retourneraient l'affichage d'une adresse ou d'un
     // nom de fichier. L'arabe n'en a pas besoin (ordre implicite).
     let html: String =

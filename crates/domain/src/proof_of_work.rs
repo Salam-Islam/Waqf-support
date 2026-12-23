@@ -75,6 +75,13 @@ impl SolvedChallenge {
         let left = self.expires_at.duration_since(now).unwrap_or_default();
         !left.is_zero() && left <= limits::WIDGET_POW_VALIDITY
     }
+
+    /// Une réponse donnée à une demande qui portait ce défi peut-elle encore exister ? Non s'il vient du futur, ou si
+    /// `IDEMPOTENCY_KEEP` a passé depuis son échéance : à refuser sans consulter la base, sinon un défi résolu une seule
+    /// fois ouvrirait des transactions pour toujours.
+    pub fn may_be_replayed(&self, now: Timestamp) -> bool {
+        self.is_fresh(now) || now.duration_since(self.expires_at).is_some_and(|age| age < limits::IDEMPOTENCY_KEEP)
+    }
 }
 
 /// Nouveau défi. `nonce` : 128 bits tirés d'un `SecretRng` par l'appelant, jamais réutilisés.
