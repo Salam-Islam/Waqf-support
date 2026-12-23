@@ -701,12 +701,16 @@ pub const BOT_BUTTONS_MAX: usize = 9;
 pub const BOT_SUB_EXITS_MAX: usize = 9;
 pub const BOT_TRIGGER_PATHS_MAX: usize = 10;
 pub const BOT_TRIGGER_PATH_MAX_CHARS: usize = 200;
+/// Adresse de la page visitée, en octets au plus (un titre arabe encodé prend 6 octets par lettre) ; au-delà, inconnue.
+pub const BOT_VISIT_PAGE_MAX_BYTES: usize = 8 * KIB;
 pub const BOT_PROMPT_CODE_MAX_CHARS: usize = 32;
 /// Conseils du graphe (« prêt » ne bloque pas) : marche longue, parcours chargé.
 pub const BOT_DEPTH_ADVICE: usize = 6;
 pub const BOT_FLOW_BLOCKS_ADVICE: usize = 80;
 /// Lignes de la table d'écrans du graphe, tous parcours compris (un sous-parcours compte une fois par appel).
 pub const BOT_TABLE_ROWS_MAX: usize = 20_000;
+/// Table d'écrans d'une langue, en octets au plus (BOT §4) : ce que le visiteur reçoit en une fois.
+pub const BOT_TABLE_MAX_BYTES: usize = 256 * KIB;
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.

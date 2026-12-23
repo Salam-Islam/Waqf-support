@@ -94,8 +94,7 @@ pub struct PathPrefix(String);
 
 impl PathPrefix {
     pub fn parse(input: &str) -> Result<Self, GraphError> {
-        let safe = input.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
-            && !input.split('/').any(|segment| segment == "." || segment == "..");
+        let safe = input.split('/').all(readable) && !input.split('/').any(|segment| segment == "." || segment == "..");
         if !input.starts_with('/') || !safe || input.contains("//") || input.len() > limits::BOT_TRIGGER_PATH_MAX_CHARS
         {
             return Err(GraphError::Invalid);
@@ -103,6 +102,45 @@ impl PathPrefix {
         Ok(Self(input.to_owned()))
     }
     pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Segment de chemin lisible : lettres et chiffres ASCII, « - », « _ », « . ».
+fn readable(segment: &str) -> bool {
+    segment.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Page visitée, venue du visiteur : seulement son début lisible, segment par segment. Un titre arabe ou encodé, une
+/// adresse longue ou des paramètres laissent donc le visiteur dans sa section (« /ar/%D8… » est lue « /ar/ »), sans
+/// jamais compter comme lue une partie qui ne l'est pas. L'équipe, elle, écrit un [`PathPrefix`] strict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisitPage(PathPrefix);
+
+impl VisitPage {
+    /// `None` (page inconnue) : adresse relative, démesurée, ou avec un segment « . » ou « .. », même encodé.
+    pub fn read(input: &str) -> Option<Self> {
+        let path = input.split(['?', '#']).next()?.strip_prefix('/')?;
+        let dots = |segment: &str| matches!(segment.to_ascii_lowercase().replace("%2e", ".").as_str(), "." | "..");
+        if input.len() > limits::BOT_VISIT_PAGE_MAX_BYTES || path.split('/').any(dots) {
+            return None;
+        }
+        let mut kept = String::new();
+        for segment in path.split('/') {
+            if kept.len() == limits::BOT_TRIGGER_PATH_MAX_CHARS {
+                break;
+            }
+            // La barre reste même devant un segment illisible : « /ar/ » est bien le début de l'adresse.
+            kept.push('/');
+            let fits = kept.len() + segment.len() <= limits::BOT_TRIGGER_PATH_MAX_CHARS;
+            if segment.is_empty() || !fits || !readable(segment) {
+                break;
+            }
+            kept.push_str(segment);
+        }
+        PathPrefix::parse(&kept).ok().map(Self)
+    }
+    pub fn as_prefix(&self) -> &PathPrefix {
         &self.0
     }
 }
