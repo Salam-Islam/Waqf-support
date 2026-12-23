@@ -6,10 +6,12 @@ mod inbound;
 
 use std::sync::Mutex;
 
-use domain::ConversationPrefix;
+use domain::authz::can_reply;
 use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
 use domain::reply_token::reply_conversation;
+use domain::role::Role;
 use domain::timestamp::Timestamp;
+use domain::{AgentId, ConversationId, ConversationPrefix, MessageId};
 use inbound::{client_writes, email_enters};
 use jobs::outbox::{Outcome, run_once};
 use mail::reply::{ReplyKey, ReplyKeys};
@@ -22,6 +24,7 @@ type Error = Box<dyn std::error::Error>;
 type TestResult = Result<(), Error>;
 
 const CONVERSATION: &str = "0190a8f0-0000-7000-8000-0000000000c1";
+const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000a";
 const MESSAGE: &str = "0190a8f0-0000-7000-8000-0000000000e1";
 const T0: i64 = 1_796_205_600_000_000;
 
@@ -766,21 +769,28 @@ async fn ac_p1_t9c_unknown_then_human_resend_sets_pending() -> TestResult {
     assert_eq!(state(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned()));
     let failed = ("open".to_owned(), before.1 + 1, vec!["PublicReplyFailed".to_owned()]);
     assert_eq!(conversation(&pool).await?, failed);
-    // Ce que fait `store::reply::resend_unknown` : une nouvelle ligne avec la même charge utile, le message en file.
+    // Le geste de l'agent, par la vraie fonction (audit du 22 déc. 2026, T5) : ce qu'elle écrit doit convenir au travailleur.
     let later = T0 + 3_600_000_000;
-    sqlx::query(
-        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
-         SELECT kind, idempotency_key || ':1', payload, message_id, 'epoch'::timestamptz + $1 * interval '1 microsecond',
-                'epoch'::timestamptz + $1 * interval '1 microsecond' FROM outbox",
-    )
-    .bind(later)
-    .execute(&pool)
-    .await?;
-    sqlx::query("UPDATE messages SET delivery = 'queued' WHERE kind = 'public_reply'").execute(&pool).await?;
+    let agent = testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent).map_err(|_| "agent refusé")?;
+    let cap = can_reply(&agent).map_err(|_| "réponse refusée")?;
+    let (id, message) = (ConversationId::parse(CONVERSATION)?, MessageId::parse(MESSAGE)?);
+    store::reply::resend_unknown(&app, &cap, &id, &message, Timestamp::from_unix_micros(later)?).await?;
+    // Pas avant le geste, puis une seule fois.
+    assert_eq!(run(&app, &fake, later - 1).await?, Outcome::Idle);
     assert_eq!(run(&app, &fake, later).await?, Outcome::Sent);
+    assert_eq!(run(&app, &fake, later + 3_600_000_000).await?, Outcome::Idle);
     let (status, version, events) = conversation(&pool).await?;
     assert_eq!((status.as_str(), version), ("pending", before.1 + 2));
     assert_eq!(events, ["PublicReplyFailed", "PublicReplySent", "StatusChanged"]);
+    // Le client reçoit le même message : même destinataire, même `Message-ID` à chaque présentation.
+    let calls = fake.calls();
+    let id_line = |mail: &OutgoingMail| {
+        let raw = String::from_utf8_lossy(&mail.raw).into_owned();
+        raw.lines().find(|l| l.to_ascii_lowercase().starts_with("message-id:")).map(str::to_owned)
+    };
+    let expected = Some(format!("Message-ID: <{MESSAGE}@reply.example.org>"));
+    assert_eq!(calls.iter().map(id_line).collect::<Vec<_>>(), vec![expected; 3]);
+    assert!(calls.iter().all(|mail| mail.to.as_str() == "nadia@example.net"), "destinataire figé");
     Ok(())
 }
 
