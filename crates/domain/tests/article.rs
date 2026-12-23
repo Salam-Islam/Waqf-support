@@ -75,6 +75,7 @@ fn ac_p4_t1a_live_version_by_state() -> R {
 fn ac_p4_t1a_version_numbers_only_grow() -> R {
     assert_eq!(ArticleVersion::after(None)?.get(), 1);
     assert_eq!(ArticleVersion::after(Some(v(3)?))?, v(4)?);
+    assert_eq!(v(4)?.get(), 4);
     let max = i64::from(i32::MAX);
     assert_eq!(ArticleVersion::after(Some(v(max)?)), Err(ArticleError::Version));
     for wrong in [i64::MIN, -1, 0, max + 1] {
