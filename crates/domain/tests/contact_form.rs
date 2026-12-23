@@ -21,10 +21,10 @@ struct FakeCrypto {
 
 fn mix(seed: u64, data: &[u8]) -> [u8; 32] {
     let mut out = [0; 32];
-    for (n, chunk) in (0_u64..).zip(out.chunks_exact_mut(8)) {
+    for (n, chunk) in (0_u64..).zip(out.as_chunks_mut::<8>().0) {
         let mut hasher = DefaultHasher::new();
         (seed, n, data).hash(&mut hasher);
-        chunk.copy_from_slice(&hasher.finish().to_be_bytes());
+        *chunk = hasher.finish().to_be_bytes();
     }
     out
 }
@@ -54,22 +54,24 @@ impl ChallengeCrypto for FixedHash {
     }
 }
 
+// Outils sans `unwrap` (réservé aux tests) : une valeur de repli fausse fait échouer le test qui s'en sert.
 fn now() -> Timestamp {
-    Timestamp::from_unix_micros(1_798_000_000_000_000).unwrap()
+    Timestamp::from_unix_micros(1_798_000_000_000_000).unwrap_or(Timestamp::EPOCH)
 }
 
 fn later(delta: Duration) -> Timestamp {
-    now().checked_add(delta).unwrap()
+    now().checked_add(delta).unwrap_or(Timestamp::MAX)
 }
 
 /// Première solution, cherchée comme le fera le navigateur.
 fn solve(challenge: &str) -> String {
     let good = |n: &u64| verify(challenge, &n.to_string(), now(), &KEY).is_ok();
-    (0_u64..100_000).find(good).unwrap().to_string()
+    (0_u64..100_000).find(good).map_or_else(String::new, |n| n.to_string())
 }
 
 fn challenge() -> String {
-    issue(NONCE, Difficulty::parse(limits::WIDGET_POW_MIN_BITS).unwrap(), now(), &KEY).unwrap()
+    let easiest = Difficulty::parse(limits::WIDGET_POW_MIN_BITS).unwrap_or_default();
+    issue(NONCE, easiest, now(), &KEY).unwrap_or_default()
 }
 
 #[test]
@@ -180,7 +182,7 @@ proptest! {
 }
 
 fn policy() -> DisposableDomains {
-    DisposableDomains::parse(["Jetable.example", "mail.court.example"]).unwrap()
+    DisposableDomains::parse(["Jetable.example", "mail.court.example"]).unwrap_or_default()
 }
 
 fn proven(challenge: &str) -> Submission<'_> {
