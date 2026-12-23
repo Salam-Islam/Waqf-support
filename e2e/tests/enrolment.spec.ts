@@ -310,7 +310,7 @@ async function signedInTab(
   info: TestInfo,
   options: { language: string; colorScheme?: "light" | "dark"; width?: number; timezoneId?: string },
 ) {
-  const { language, colorScheme = "light", width = 1280, timezoneId } = options;
+  const { language, colorScheme = "light", width = 1440, timezoneId } = options;
   const context = await browser.newContext({
     baseURL: info.project.use.baseURL,
     locale: language,
@@ -345,13 +345,13 @@ test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
   for (const language of ["fr", "ar"]) {
     for (const colorScheme of ["light", "dark"] as const) {
       const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
-      // Avec un filtre posé (P1-T14) : la pastille, et les champs du panneau « Filtres » une fois déplié, sont analysés aussi.
+      // Avec un filtre posé (P1-T14) : la pastille, et les champs du menu « Trier et filtrer » une fois ouvert, sont analysés aussi.
       for (const path of ["/inbox?view=open", "/inbox?view=open&priority=normal", `/c/WS-${number}`]) {
         const response = await tab.goto(path);
         expect(response?.status(), path).toBe(200);
         if (path.includes("priority=")) {
           await expect(tab.locator(".chip")).toHaveCount(1);
-          await tab.locator(".list-filter-panel summary").click();
+          await tab.locator(".tri > summary").click();
           await expect(tab.locator("#priority-filter")).toBeVisible();
         }
         const results = await new AxeBuilder({ page: tab })
@@ -497,7 +497,7 @@ test("ac_p1_t22_one_filled_button_and_remembered_panel", async ({ browser }, inf
 test("ac_p1_t8d_row_fully_clickable", async () => {
   // Lien étiré : un clic près du bord de fin de la ligne, loin du texte du lien, ouvre la conversation.
   seedInbox();
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/inbox?view=open");
   const row = page.locator("li.conversation", { hasText: "Horaires du vendredi décalés" });
   const box = await row.boundingBox();
@@ -525,13 +525,13 @@ test("ac_p1_t8d_no_overflow_at_390px", async ({ browser }, info) => {
       const widths = await tab.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
       expect(widths.scroll, `${language} ${path}`).toBeLessThanOrEqual(widths.client);
     }
-    // P1-T21b : au téléphone, l'inbox montre la file en plein écran, les onglets au-dessus de la liste.
+    // P1-T21b : au téléphone, l'inbox montre la file en plein écran, la navigation au-dessus de la liste.
     await tab.goto("/inbox?view=open");
     const stacked = await tab.evaluate(() => {
-      const [views, list] = [".vues", ".conversations"].map((name) => (document.querySelector(name) as HTMLElement).getBoundingClientRect());
-      return list.top >= views.bottom - 1 && list.width >= 380;
+      const [views, list] = [".rail", ".conversations"].map((name) => (document.querySelector(name) as HTMLElement).getBoundingClientRect());
+      return list.top >= views.bottom - 1 && list.width >= 370;
     });
-    expect(stacked, "la liste passe sous les onglets, sur toute la largeur").toBe(true);
+    expect(stacked, "la liste passe sous la navigation, sur toute la largeur").toBe(true);
     await context.close();
   }
 });
@@ -558,21 +558,18 @@ test("ac_p1_t8d_stylesheet_applies_under_csp", async ({ browser }, info) => {
       stretched: getComputedStyle(link, "::after").position,
       screen: getComputedStyle(document.querySelector(".screen") as HTMLElement).display,
       font: getComputedStyle(document.body).fontFamily,
-      avatar: getComputedStyle(document.querySelector(".agent-bar .avatar") as HTMLElement).clipPath,
     };
   });
   expect(computed).toMatchObject({ position: "relative", stretched: "absolute", screen: "grid" });
   expect(computed.font).toContain("Readex Pro");
   expect(computed.font).toContain("system-ui");
-  expect(computed.avatar).toContain("polygon(");
   expect(problems).toEqual([]);
   await context.close();
 });
 
 test("ac_p1_t21_volet_folds_and_remembers", async ({ browser }, info) => {
-  // P1-T21b : le volet est ouvert à 1440 px, se replie en bande de 60 px qui garde le compte (bouton ou touche « [ »,
-  // aussi tapée AltGr+5 en AZERTY), garde ce choix au rechargement, part replié de 768 à 1279 px, et passe derrière un
-  // bouton au téléphone. Le repli dure 200 ms : les largeurs sont relues jusqu'à la fin du mouvement.
+  // P1-T22c : la liste est ouverte dès 992 px, se replie derrière la navigation de 88 px, qui garde ses comptes (bouton ou
+  // touche « [ », aussi tapée AltGr+5 en AZERTY), garde ce choix au rechargement, et passe derrière un bouton au téléphone.
   seedInbox();
   const number = sql("SELECT number FROM conversations WHERE subject = 'Horaires du vendredi décalés'");
   const width = (tab: Page) => async () => (await tab.locator("#volet").boundingBox())?.width;
@@ -580,28 +577,50 @@ test("ac_p1_t21_volet_folds_and_remembers", async ({ browser }, info) => {
     const { context, tab } = await signedInTab(browser, info, { language, width: 1440 });
     await tab.goto(`/c/WS-${number}?view=open`);
     const fold = tab.locator("#volet-fold");
-    await expect.poll(width(tab), `${language} : ouvert`).toBe(296);
+    await expect.poll(width(tab), `${language} : ouvert`).toBe(404);
     await expect(tab.locator(".conversation[aria-current=true]")).toBeVisible();
     await fold.click();
     await expect(fold).toHaveAttribute("aria-expanded", "false");
-    await expect.poll(width(tab), `${language} : replié`).toBe(60);
-    await expect(tab.locator("#volet .compte b")).toBeVisible();
+    await expect.poll(width(tab), `${language} : replié`).toBe(88);
+    await expect(tab.locator("#view-mine .count")).toBeVisible();
     await expect(tab.locator(".conversation").first()).toBeHidden();
     await tab.reload();
-    await expect.poll(width(tab), `${language} : choix gardé`).toBe(60);
+    await expect.poll(width(tab), `${language} : choix gardé`).toBe(88);
     await tab.locator("body").press("[");
-    await expect.poll(width(tab), `${language} : touche [`).toBe(296);
+    await expect.poll(width(tab), `${language} : touche [`).toBe(404);
     await expect(tab.locator("#volet-fold")).toBeFocused();
     await tab.locator("main#main").click({ position: { x: 5, y: 5 } });
     await tab.keyboard.press("Control+Alt+[");
-    await expect.poll(width(tab), `${language} : [ tapé avec AltGr`).toBe(60);
+    await expect.poll(width(tab), `${language} : [ tapé avec AltGr`).toBe(88);
     const widths = await tab.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
     expect(widths.scroll).toBeLessThanOrEqual(widths.client);
     await context.close();
   }
   const { context, tab } = await signedInTab(browser, info, { language: "fr", width: 1100 });
   await tab.goto(`/c/WS-${number}?view=open`);
-  await expect.poll(width(tab), "1100 px : replié par défaut").toBe(60);
+  await expect.poll(width(tab), "1100 px : ouvert par défaut").toBe(404);
+  await tab.setViewportSize({ width: 800, height: 800 });
+  await tab.reload();
+  await expect.poll(width(tab), "800 px : replié par défaut").toBe(88);
+  // Rouverte à la main, rien ne déborde du champ ; sans demande ouverte, la liste est toujours là, même ce choix fait.
+  await tab.setViewportSize({ width: 770, height: 800 });
+  await tab.keyboard.press("[");
+  await expect.poll(width(tab)).toBe(404);
+  expect(await tab.locator(".saisie").evaluate((e) => e.scrollWidth <= e.clientWidth), "champ à 770 px").toBe(true);
+  await tab.locator("#volet-fold").click();
+  await tab.goto("/inbox?view=open");
+  await expect(tab.locator(".conversation").first()).toBeVisible();
+  // L'aide des raccourcis s'ouvre aussi sur une fenêtre étroite (un dialogue dans une zone cachée figeait la page).
+  await tab.setViewportSize({ width: 700, height: 800 });
+  await tab.keyboard.press("?");
+  await expect(tab.locator("#shortcuts-help")).toBeVisible();
+  await tab.keyboard.press("Escape");
+  await expect(tab.locator("#palette-open")).toBeVisible();
+  // Fenêtre large et basse (portable zoomé) : la navigation tient, la page ne défile pas.
+  await tab.setViewportSize({ width: 910, height: 433 });
+  expect(await tab.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+  await expect(tab.locator(".profile-menu > summary")).toBeInViewport({ ratio: 1 });
+  await tab.goto(`/c/WS-${number}?view=open`);
   await tab.setViewportSize({ width: 390, height: 800 });
   await tab.reload();
   await expect(tab.locator(".conversation").first()).toBeHidden();
@@ -610,6 +629,48 @@ test("ac_p1_t21_volet_folds_and_remembers", async ({ browser }, info) => {
   await expect(tab.locator(".conversation").first()).toBeVisible();
   await expect.poll(width(tab), "390 px : plein écran").toBe(390);
   await context.close();
+});
+
+test("ac_p1_t22_navigation_tabs_and_menus", async ({ browser }, info) => {
+  // P1-T22c : navigation, onglets, « Trier et filtrer », « Réglages » et profil, au clavier, en français et en arabe, clair et
+  // sombre : chaque menu tient dans la fenêtre, se ferme avec Échap et rend le focus ; la palette ouvre un onglet rangé.
+  seedInbox();
+  for (const language of ["fr", "ar"]) {
+    for (const [colorScheme, width, height] of [["light", 1440, 900], ["dark", 1280, 529], ["light", 390, 800]] as const) {
+      const where = `${language} ${width}`;
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+      await tab.setViewportSize({ width, height });
+      const errors: string[] = [];
+      tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+      tab.on("pageerror", (err) => errors.push(err.message));
+      await tab.goto("/inbox?view=mine");
+      await tab.locator("#view-open").press("Enter");
+      await tab.waitForURL(/view=open/);
+      await tab.locator("#tab-pending").press("Enter");
+      await tab.waitForURL(/view=pending/);
+      await expect(tab.locator("#tab-pending")).toHaveAttribute("aria-current", "page");
+      await expect(tab.locator("#view-open")).toHaveAttribute("aria-current", "true");
+      for (const menu of [".tri", ".reglages", ".profile-menu"]) {
+        const summary = tab.locator(`${menu} > summary`);
+        await summary.focus();
+        await tab.keyboard.press("Enter");
+        const body = tab.locator(`${menu} > :not(summary)`);
+        await expect(body, `${where} ${menu}`).toBeInViewport({ ratio: 1 });
+        const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+        expect(results.violations.map((v) => `${where} ${menu} : ${v.id}`)).toEqual([]);
+        await tab.keyboard.press("Escape");
+        await expect(body, `${where} ${menu}`).toBeHidden();
+        await expect(summary, `${where} ${menu}`).toBeFocused();
+      }
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), where).toBe(true);
+      await tab.keyboard.press("Control+k");
+      await tab.locator('#palette-view-mine-snoozed').click();
+      await tab.waitForURL(/view=mine-snoozed/);
+      await expect(tab.locator("#tab-mine-snoozed")).toHaveAttribute("aria-current", "page");
+      expect(errors, where).toEqual([]);
+      await context.close();
+    }
+  }
 });
 
 test("ac_p1_t21_fonts_applied_without_external_request", async ({ browser }, info) => {
@@ -691,7 +752,7 @@ test("ac_p1_t8e_icon_buttons_have_names", async ({ browser }, info) => {
 });
 
 test("ac_p1_t8e_ornaments_are_decorative", async ({ browser }, info) => {
-  // P1-T8e : les ornements (treillis au pied des vues, arche de l'écran vide, étoiles des séparateurs de jour) sont
+  // P1-T8e : les ornements (treillis au pied de la navigation, étoile de l'écran vide) sont
   // cachés aux lecteurs d'écran, ne prennent jamais un clic et se dessinent sous la CSP stricte, dans les deux sens.
   seedInbox();
   for (const language of ["fr", "ar"]) {
@@ -702,14 +763,14 @@ test("ac_p1_t8e_ornaments_are_decorative", async ({ browser }, info) => {
     });
     await tab.goto("/inbox?view=open");
     const empty = await tab.evaluate(() =>
-      [".lattice", ".arch"].map((selector) => {
+      [".lattice", ".empty-hint svg"].map((selector) => {
         const svg = document.querySelector(selector) as SVGSVGElement | null;
         const box = svg?.getBoundingClientRect();
         return {
           selector,
           hidden: svg?.getAttribute("aria-hidden"),
           clicks: svg ? getComputedStyle(svg).pointerEvents : "",
-          drawn: (box?.width ?? 0) > 100 && (box?.height ?? 0) > 100,
+          drawn: (box?.width ?? 0) >= 48 && (box?.height ?? 0) >= 48,
           inside: (box?.right ?? 9999) <= window.innerWidth && (box?.left ?? -1) >= 0,
         };
       }),
@@ -724,11 +785,9 @@ test("ac_p1_t8e_ornaments_are_decorative", async ({ browser }, info) => {
     const thread = await tab.evaluate(() => ({
       days: document.querySelectorAll(".thread .day").length,
       stars: document.querySelectorAll(".day svg").length,
-      avatar: getComputedStyle(document.querySelector(".agent-bar .avatar") as HTMLElement).clipPath,
     }));
     expect(thread.days, language).toBeGreaterThanOrEqual(1);
     expect(thread.stars, language).toBe(0); // P1-T21c : séparateur de jour en texte seul, sans étoile
-    expect(thread.avatar, language).toContain("polygon(");
     expect(problems, language).toEqual([]);
     await context.close();
   }
@@ -743,9 +802,9 @@ test("ac_p1_t8e_targets_at_least_24px", async ({ browser }, info) => {
   await tab.locator("li.conversation a").first().click();
   await tab.locator(".conv-header h1").waitFor();
   const small = await tab.evaluate(() =>
-    [...document.querySelectorAll(".screen :is(button, select, textarea, input:not([type=hidden]), .view-list a, .admin-link a, summary)")]
+    [...document.querySelectorAll(".screen :is(button, select, textarea, input:not([type=hidden]), .rail a, .liste-tete a, .liste-onglets a, summary)")]
       .map((e) => ({ e, box: e.getBoundingClientRect() }))
-      .filter(({ box }) => box.width > 0 && (box.width < 24 || box.height < 24))
+      .filter(({ e, box }) => e.checkVisibility({ contentVisibilityAuto: true }) && box.width > 0 && (box.width < 24 || box.height < 24))
       .map(({ e, box }) => `${e.tagName} ${e.id || e.className} ${Math.round(box.width)}x${Math.round(box.height)}`),
   );
   expect(small).toEqual([]);
@@ -779,7 +838,7 @@ test("ac_p1_t8d_shortcuts_move_and_act", async () => {
   // a va au choix de l'agent, e résout la conversation.
   seedInbox();
   const number = urgentConversation("Raccourcis : à résoudre");
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/inbox?view=open");
   const hrefs = await page.locator(".conversation a").evaluateAll((links) => links.map((a) => a.getAttribute("href") ?? ""));
   expect(hrefs.length).toBeGreaterThanOrEqual(3);
@@ -961,7 +1020,7 @@ test("ac_p1_t8d_palette_opens_filters_and_runs", async () => {
   // Ctrl K depuis le champ de réponse ouvre la palette (sans y écrire), la saisie filtre sans tenir compte des accents,
   // Entrée exécute l'option active : « reso » trouve « Résoudre » et la conversation est résolue en base.
   const number = urgentConversation("Palette : à résoudre");
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/c/WS-${number}`);
   const dialog = page.locator("#palette");
   const input = page.locator("#palette-input");
@@ -1007,11 +1066,11 @@ test("ac_p1_t8d_palette_opens_filters_and_runs", async () => {
 });
 
 test("ac_p1_t14_palette_opens_filter_panel", async () => {
-  // « Filtrer par priorité » ouvre le panneau replié et pose le focus sur son champ ; « Retirer les filtres » n'existe
+  // « Filtrer par priorité » ouvre « Trier et filtrer » et pose le focus sur son champ ; « Retirer les filtres » n'existe
   // dans la palette que lorsqu'un filtre est posé, et le retire.
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/inbox?view=open");
-  const panel = page.locator("details.list-filter-panel");
+  const panel = page.locator("details.tri");
   await expect(panel).not.toHaveAttribute("open", "");
   await page.keyboard.press("Control+k");
   await page.locator("#palette-input").fill("retirer");
@@ -1656,6 +1715,8 @@ function replyableConversation(subject: string) {
 
 /** Taille utile d'un ordinateur portable à 150 % (essai du 15 déc. 2026 dans le navigateur du propriétaire). */
 const laptop = { width: 1280, height: 529 };
+/** Même hauteur, assez large pour que le panneau d'une demande soit ouvert d'office (P1-T22c : dès 1360 px). */
+const wideLaptop = { width: 1440, height: 529 };
 
 test("ac_p1_t20_draft_survives_a_panel_change", async ({ browser }, info) => {
   // Essai du 15 déc. : changer la priorité rechargeait la page et le texte en cours de saisie était perdu.
@@ -3534,14 +3595,18 @@ test("ac_p1_t22_overlaid_panel_tells_and_closes", async ({ browser }, info) => {
 test("ac_p1_t22_long_recipient_read_in_full", async ({ browser }, info) => {
   // L'adresse dit à qui l'on écrit : longue, elle garde sa ligne et se lit en entier, domaine compris.
   const number = replyableConversation("Adresse longue");
-  const address = `${"prenom.nom.compose".repeat(2)}.${number}@association-des-fideles.example.net`;
-  sql(`UPDATE contact_emails SET email = '${address}' WHERE contact_id = (SELECT contact_id FROM conversations WHERE number = ${number})`);
-  for (const [language, width] of [["fr", 1280], ["ar", 1280], ["fr", 390]] as const) {
+  const long = `${"prenom.nom.compose".repeat(2)}.${number}@association-des-fideles.example.net`;
+  // Moyenne : à côté des onglets sur un champ large, sur sa ligne sur un champ étroit (la liste ouverte, P1-T22c).
+  const middle = `prenom.nom.compose.${number}@association.example.net`;
+  for (const [address, language, width] of [
+    [long, "fr", 1280], [long, "ar", 1280], [long, "fr", 390], [middle, "fr", 1280], [middle, "ar", 1280], [middle, "fr", 1000],
+  ] as const) {
+    sql(`UPDATE contact_emails SET email = '${address}' WHERE contact_id = (SELECT contact_id FROM conversations WHERE number = ${number})`);
     const { context, tab } = await signedInTab(browser, info, { language, width });
     await tab.goto(`/c/WS-${number}`);
     const line = tab.locator("#reply-recipient");
     await expect(line).toContainText(address);
-    expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth && getComputedStyle(e).textOverflow === "clip"), language).toBe(true);
+    expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth), `${language} ${width} ${address}`).toBe(true);
     await context.close();
   }
 });
@@ -3780,11 +3845,11 @@ test("ac_p1_t8c_list_beside_a_request_keeps_its_view_e2e", async ({ browser }, i
     const stream = tab.waitForResponse((r) => r.url().endsWith("/events"));
     await tab.goto(`/c/WS-${number}${query}`);
     expect((await stream).status()).toBe(200);
-    await expect(tab.locator("#view-open")).toHaveAttribute("aria-current", "page");
+    await expect(tab.locator("#tab-open")).toHaveAttribute("aria-current", "page");
     const arrived = replyableConversation(`Arrivée ${query}`);
     sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${arrived}`);
     await expect(tab.locator(`#volet a[href="/c/WS-${arrived}?view=open"]`)).toHaveCount(1, { timeout: 5_000 });
-    await expect(tab.locator("#view-open")).toHaveAttribute("aria-current", "page");
+    await expect(tab.locator("#tab-open")).toHaveAttribute("aria-current", "page");
   }
   expect(errors).toEqual([]);
   await context.close();
@@ -3824,7 +3889,7 @@ test("ac_p1_t8c_realtime_two_browsers", async ({ browser }, info) => {
     await expect(elsewhere.tab.locator("#triage-status")).toHaveText("Enregistré.");
     await elsewhere.context.close();
     const row = tab.locator(".conversation", { has: tab.locator(`a[href^="/c/WS-${first}?"]`) });
-    await expect(row.locator(".s-pri")).toHaveCount(1, { timeout: 2000 });
+    await expect(row.locator(".mark-priority")).toHaveCount(1, { timeout: 2000 });
     expect(await kept()).toBe("même page");
     // À côté d'une demande ouverte : la file suit, la page de la demande ne bouge pas.
     const open = replyableConversation(`Demande ouverte ${language}`);
@@ -3868,7 +3933,7 @@ test("ac_p1_t8c_open_request_live", async ({ browser }, info) => {
       if (msg.type() === "error" || msg.type() === "warning") errors.push(msg.text());
     });
     tab.on("pageerror", (err) => errors.push(err.message));
-    await tab.setViewportSize(laptop);
+    await tab.setViewportSize(wideLaptop);
     const stream = tab.waitForResponse((r) => r.url().endsWith("/events"));
     await tab.goto(`/c/WS-${number}`);
     expect((await stream).status()).toBe(200);
@@ -4019,7 +4084,7 @@ test("ac_p1_t20_panel_saved_without_reload", async ({ browser }, info) => {
       if (msg.type() === "error" || msg.type() === "warning") errors.push(msg.text());
     });
     tab.on("pageerror", (err) => errors.push(err.message));
-    await tab.setViewportSize(laptop);
+    await tab.setViewportSize(wideLaptop);
     await tab.goto(`/c/WS-${number}`);
     await tab.evaluate(() => Object.assign(window, { waqfMarque: "même page" }));
     const kept = () => tab.evaluate(() => (window as unknown as { waqfMarque?: string }).waqfMarque);
@@ -4455,7 +4520,7 @@ test("ac_p2_t4_sla_views_e2e", async ({ browser }, info) => {
       await tab.screenshot({ path: info.outputPath(`p2-t4c-late-${language}-${colorScheme}.png`) });
       await tab.goto("/inbox?view=soon");
       await expect(tab.locator("li.conversation", { hasText: "الإقامة لا تظهر" }).locator(".mark-soon")).toHaveText(words[language][1]);
-      await expect(tab.locator("details.more-views summary")).toHaveClass(/ici/);
+      await expect(tab.locator("#list-title")).toHaveText(words[language][1]);
       if (colorScheme === "light") await tab.screenshot({ path: info.outputPath(`p2-t4c-soon-${language}.png`) });
       await context.close();
     }

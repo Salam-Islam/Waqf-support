@@ -194,6 +194,18 @@ fn ac_p1_t6_header_without_marks_needs_an_address() {
     assert_eq!(shown("Ok merci\nLe 12/12/26, Support a écrit :\n\n> Salam"), "Ok merci");
 }
 
+/// Une ligne démesurée n'est pas analysée ; la borne est exacte (300 caractères de 4 octets au plus).
+#[test]
+fn ac_p1_t6_header_line_length_is_bounded() {
+    let max = domain::limits::QUOTE_HEADER_MAX_CHARS * 4;
+    let body = |size: usize| {
+        let header = "On Mon, Dec 4, 2026 at 10:12 AM, Support <s@example.org> wrote:";
+        format!("Ok merci\n{header:<size$}\n\nHello")
+    };
+    assert_eq!(shown(&body(max)), "Ok merci");
+    assert_eq!(new_text(&body(max + 1)), NewText::Whole);
+}
+
 /// Relecture du 23 déc. 2026 : une citation sans marque (Outlook, Yahoo) contient souvent elle-même des lignes `>` puis
 /// du texte, comme le pied de nos propres réponses ; elle se retire en entier.
 #[test]
