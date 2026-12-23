@@ -78,6 +78,14 @@ pub async fn erase(
             return Err(ErasureError::Reauth);
         }
     }
+    // Lues avant : `erase_contact` les supprime.
+    let addresses: Vec<String> = sqlx::query_scalar(
+        "SELECT email::text FROM contact_emails WHERE contact_id = $1::uuid
+         UNION SELECT unverified_email::text FROM contacts WHERE id = $1::uuid AND unverified_email IS NOT NULL",
+    )
+    .bind(contact.to_string())
+    .fetch_all(&mut *tx)
+    .await?;
     let done: bool =
         sqlx::query_scalar("SELECT erase_contact($1::uuid, 'epoch'::timestamptz + $2 * interval '1 microsecond')")
             .bind(contact.to_string())
@@ -87,20 +95,48 @@ pub async fn erase(
     if !done {
         return Ok(Erased::Already);
     }
+    let mut gone = vec![contact];
+    gone.extend(erase_unproven(&mut tx, &addresses, now).await?);
     let (actor, action) = match cap.by() {
         Eraser::Agent(agent) => (AuditActor::Agent(agent), "contact.erased"),
         Eraser::Replay => (AuditActor::System, "contact.erasure.replayed"),
     };
-    let entry = AuditEntry {
-        actor,
-        action: AuditCode::from_static(action).map_err(|_| RepoError::Corrupt)?,
-        target: Some(AuditTarget::new("contact", contact.as_uuid()).map_err(|_| RepoError::Corrupt)?),
-        ip_hash: None,
-        details: AuditDetails::new(),
-    };
-    audit::append(&mut tx, &entry).await?;
+    let action = AuditCode::from_static(action).map_err(|_| RepoError::Corrupt)?;
+    for contact in gone {
+        let entry = AuditEntry {
+            actor,
+            action,
+            target: Some(AuditTarget::new("contact", contact.as_uuid()).map_err(|_| RepoError::Corrupt)?),
+            ip_hash: None,
+            details: AuditDetails::new(),
+        };
+        audit::append(&mut tx, &entry).await?;
+    }
     tx.commit().await?;
     Ok(Erased::Now)
+}
+
+/// Efface aussi les contacts sans adresse à qui la réception a donné un email venu, dit-il, de l'une de ces adresses, sans
+/// le prouver (DMARC en échec, `threading::claimed_sender`) : c'est peut-être la personne, et l'adresse est la sienne.
+/// Rend leurs identifiants. Une seule requête, bornée par `DB_STATEMENT_TIMEOUT` : tout est effacé, ou rien.
+async fn erase_unproven(
+    tx: &mut PgConnection,
+    addresses: &[String],
+    now: Timestamp,
+) -> Result<Vec<ContactId>, ErasureError> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "WITH unproven AS MATERIALIZED (
+           SELECT DISTINCT c.id FROM email_meta e JOIN messages m ON m.id = e.message_id_pk
+             JOIN contacts c ON c.id = m.author_contact_id
+            WHERE e.from_address = ANY($1::text[]::citext[]) AND c.erased_at IS NULL AND c.unverified_email IS NULL
+              AND NOT EXISTS (SELECT 1 FROM contact_emails o WHERE o.contact_id = c.id))
+         SELECT id::text FROM unproven WHERE erase_contact(id, 'epoch'::timestamptz + $2 * interval '1 microsecond')",
+    )
+    .bind(addresses)
+    .bind(now.as_unix_micros())
+    .fetch_all(tx)
+    .await?;
+    Ok(contact_ids(ids)?)
 }
 
 fn contact_ids(ids: Vec<String>) -> Result<Vec<ContactId>, RepoError> {

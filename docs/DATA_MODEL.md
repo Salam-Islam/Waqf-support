@@ -959,6 +959,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | Élément | Traitement |
 |---|---|
 | `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures` |
+| Contacts sans adresse dont un email venait, sans le prouver (DMARC en échec), d'une de ses adresses | effacés de la même façon, dans la même transaction, chacun avec sa ligne de `contact_erasures` et d'audit (`store::erasure::erase`, `ac_p2_t8b_erasure_reaches_unauthenticated_mail`) |
 | `contact_emails` | lignes supprimées (l'adresse non vérifiée y est d'abord ajoutée le temps de la transaction, pour retrouver ses bruts) |
 | `messages` (toutes celles de ses conversations, notes comprises, et celles qu'il a écrites ailleurs) | `body_text` remplacé par un texte fixe « [effacé] », `body_new_text` et `body_html_clean` à NULL |
 | `conversations` | `subject` vidé, `attributes` vidés (`{}` : aucune clé n'est sûre d'être non personnelle) |

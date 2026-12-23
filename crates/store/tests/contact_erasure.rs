@@ -237,6 +237,45 @@ async fn ac_p2_t8b_erasure_audit_without_personal_data() -> TestResult {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (04-B2) : un email à son adresse dont l'authentification a échoué (transfert automatique qui casse
+/// DMARC) est rangé chez un contact sans adresse. L'effacer l'emporte aussi, qu'il ait ouvert sa demande ou qu'il soit
+/// entré dans celle de Karim, avec sa ligne d'audit ; un tel email à l'adresse d'un autre reste.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_reaches_unauthenticated_mail() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    // Trois contacts sans adresse : demande ouverte à l'adresse vérifiée, message chez Karim à l'adresse non vérifiée, et
+    // demande à l'adresse de Karim.
+    sqlx::raw_sql(
+        "INSERT INTO contacts (id, display_name) VALUES ('0190a8f0-0000-7000-8000-0000000000e1', 'nadia-anonyme'),
+           ('0190a8f0-0000-7000-8000-0000000000e2', 'nadia-anonyme-2'), ('0190a8f0-0000-7000-8000-0000000000e3', 'karim-anonyme');
+         INSERT INTO conversations (id, contact_id, mailbox_id, channel, status, status_since, subject) VALUES
+           ('0190a8f0-0000-7000-8000-0000000000d8', '0190a8f0-0000-7000-8000-0000000000e1', '0190a8f0-0000-7000-8000-0000000000b1', 'email', 'open', now(), 'nadia-transfert'),
+           ('0190a8f0-0000-7000-8000-0000000000d9', '0190a8f0-0000-7000-8000-0000000000e3', '0190a8f0-0000-7000-8000-0000000000b1', 'email', 'open', now(), 'karim-transfert');
+         INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text) VALUES
+           ('0190a8f0-0000-7000-8000-000000000401', '0190a8f0-0000-7000-8000-0000000000d8', 'inbound', '0190a8f0-0000-7000-8000-0000000000e1', 'nadia-t1'),
+           ('0190a8f0-0000-7000-8000-000000000402', '0190a8f0-0000-7000-8000-0000000000d2', 'inbound', '0190a8f0-0000-7000-8000-0000000000e2', 'nadia-t2'),
+           ('0190a8f0-0000-7000-8000-000000000403', '0190a8f0-0000-7000-8000-0000000000d9', 'inbound', '0190a8f0-0000-7000-8000-0000000000e3', 'karim-t3');
+         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category) VALUES
+           ('0190a8f0-0000-7000-8000-000000000401', decode(repeat('41', 32), 'hex'), decode(repeat('41', 32), 'hex'), 'Nadia-Perso@example.net', '{\"dmarc\": \"fail\"}', 'human'),
+           ('0190a8f0-0000-7000-8000-000000000402', decode(repeat('42', 32), 'hex'), decode(repeat('42', 32), 'hex'), 'nadia-pro@example.org', '{\"dmarc\": \"fail\"}', 'human'),
+           ('0190a8f0-0000-7000-8000-000000000403', decode(repeat('43', 32), 'hex'), decode(repeat('43', 32), 'hex'), 'karim-perso@example.net', '{\"dmarc\": \"fail\"}', 'human');",
+    )
+    .execute(&pool)
+    .await?;
+    erase(&pool, NADIA).await??;
+    assert_eq!(personal_data_left(&pool, None, "nadia").await?, Vec::<String>::new());
+    let kept = texts(&pool, "SELECT body_text FROM messages WHERE body_text LIKE 'karim-t%' ORDER BY id").await?;
+    assert_eq!(kept, ["karim-texte", "karim-t3"]);
+    let audited =
+        texts(&pool, "SELECT target FROM audit.audit_log WHERE action = 'contact.erased' ORDER BY target").await?;
+    let anonymous = |n: u8| format!("contact:0190a8f0-0000-7000-8000-0000000000e{n}");
+    assert_eq!(audited, [format!("contact:{NADIA}"), anonymous(1), anonymous(2)]);
+    let registered = texts(&pool, "SELECT 'contact:' || contact_id FROM contact_erasures ORDER BY contact_id").await?;
+    assert_eq!(registered, audited, "rejoués après une restauration, comme elle");
+    Ok(())
+}
+
 /// INV-7 : plus aucune trace de Nadia, dans aucune colonne d'aucune table ; Karim est intact (la recherche marche).
 #[tokio::test]
 async fn ac_p2_t8b_inv7_no_personal_data_left() -> TestResult {
