@@ -30,7 +30,7 @@
         "/^tools\\.toml$/"
       ],
       "matchStrings": [
-        "(?<depName>just|cargo-nextest|cargo-deny|cargo-mutants|kani-verifier) = \"(?<currentValue>[0-9][0-9.]*)\""
+        "(?<depName>just|cargo-nextest|cargo-deny|cargo-mutants|cargo-fuzz|kani-verifier) = \"(?<currentValue>[0-9][0-9.]*)\""
       ],
       "datasourceTemplate": "crate"
     },

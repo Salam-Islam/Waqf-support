@@ -1,0 +1,19 @@
+From: a@example.net
+Content-Type: multipart/mixed; boundary=b
+
+--b
+Content-Type: text/html; charset=iso-8859-6
+Content-Transfer-Encoding: quoted-printable
+
+<p>=C7=E1=
+--b
+Content-Type: message/rfc822
+
+From: c@example.net
+Content-Type: multipart/mixed; boundary=b
+
+--b
+Content-Disposition: attachment; filename*0*=utf-8''..%2F..%2Fa; filename*1=.exe
+
+x
+--b--
