@@ -389,6 +389,10 @@ async fn ac_p4_t1g_compare_says_source_and_hour() -> R {
     assert!(html.contains("<bdi>Traduit la version 8 de l&#39;original</bdi></ins>"), "{html}");
     assert!(html.contains("<bdi>à partir du 1er janvier 2027 08:00 UTC</bdi></del>"), "{html}");
     assert!(html.contains("<bdi>à partir du 1er janvier 2027 10:30 UTC</bdi></ins>"), "{html}");
+    // Deux jours différents suffisent : l'heure ne s'affiche pas.
+    desk.sql("UPDATE article_versions SET valid_from = '2027-01-02 10:30Z' WHERE number = 2").await?;
+    let html = desk.reader.page(&format!("{}/2", desk.path)).await?;
+    assert!(html.contains("<bdi>à partir du 2 janvier 2027</bdi></ins>"), "{html}");
     // La copie de travail d'un original ne cite aucune version.
     let draft = desk.reader.page(&format!("{}/2?with=draft", desk.path)).await?;
     assert!(draft.contains("<bdi>Aucune</bdi></ins>"), "{draft}");
