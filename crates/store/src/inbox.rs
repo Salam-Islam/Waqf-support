@@ -144,7 +144,9 @@ pub async fn list(
            FROM conversations c
            WHERE CASE $1
                    WHEN 'unassigned' THEN c.status = 'open' AND c.assignee_id IS NULL
-                   WHEN 'mine' THEN c.assignee_id = $2::uuid AND c.status IN ('open', 'pending', 'snoozed')
+                   WHEN 'mine' THEN c.assignee_id = $2::uuid AND c.status = 'open'
+                   WHEN 'mine-pending' THEN c.assignee_id = $2::uuid AND c.status = 'pending'
+                   WHEN 'mine-snoozed' THEN c.assignee_id = $2::uuid AND c.status = 'snoozed'
                    WHEN 'pending' THEN c.status = 'pending'
                    WHEN 'open' THEN c.status = 'open'
                    WHEN 'resolved' THEN c.status = 'resolved'
@@ -260,9 +262,9 @@ pub struct ViewCounts {
     pub pending: i64,
     pub open: i64,
     pub snoozed: i64,
-    /// Dans ma file (`mine`) : demandes de priorité haute ou urgente, et demandes où j'ai une réponse prête.
-    pub mine_priority: i64,
-    pub mine_ready: i64,
+    /// Mes demandes en attente du contact, et en pause (P1-T22c) ; `mine` : celles à traiter.
+    pub mine_pending: i64,
+    pub mine_snoozed: i64,
     /// Demandes, de tout statut, où une mention de moi n'est pas encore lue (P1-T10c).
     pub mentions: i64,
     /// Demandes en retard et bientôt en retard (P2-T4c, `conversation_sla`, comme la liste).
@@ -277,13 +279,12 @@ pub async fn counts(conn: &mut PgConnection, me: AgentId, sla: SlaClock) -> Resu
     let counts = sqlx::query_as(
         "WITH sla AS MATERIALIZED (SELECT * FROM conversation_sla($2, $3, $4, $5, $6))
          SELECT count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IS NULL) AS unassigned,
-                count(*) FILTER (WHERE c.assignee_id = $1::uuid) AS mine,
+                count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id = $1::uuid) AS mine,
                 count(*) FILTER (WHERE c.status = 'pending') AS pending,
                 count(*) FILTER (WHERE c.status = 'open') AS open,
                 count(*) FILTER (WHERE c.status = 'snoozed') AS snoozed,
-                count(*) FILTER (WHERE c.assignee_id = $1::uuid AND c.priority IN ('high', 'urgent')) AS mine_priority,
-                count(*) FILTER (WHERE c.assignee_id = $1::uuid AND EXISTS (SELECT 1 FROM drafts d
-                    WHERE d.conversation_id = c.id AND d.agent_id = $1::uuid AND d.body IS NOT NULL)) AS mine_ready,
+                count(*) FILTER (WHERE c.status = 'pending' AND c.assignee_id = $1::uuid) AS mine_pending,
+                count(*) FILTER (WHERE c.status = 'snoozed' AND c.assignee_id = $1::uuid) AS mine_snoozed,
                 (SELECT count(DISTINCT nm.conversation_id) FROM note_mentions nm
                  WHERE nm.agent_id = $1::uuid AND nm.seen_at IS NULL) AS mentions,
                 (SELECT count(*) FILTER (WHERE s.sla = 'late') FROM sla s) AS late,

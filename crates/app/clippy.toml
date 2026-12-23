@@ -1,0 +1,14 @@
+# Clippy ne fusionne pas ses fichiers de configuration : il prend le plus proche. Ce fichier reprend donc le
+# `clippy.toml` racine, sans `CanExportPerson::for_server_command` : la commande `app contact-export` crée cette capacité
+# (P2-T8b3), limitée à `crates/app/src/main.rs` par la garde `ac_p2_t8b_export_capability_only_in_server_command`.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+disallowed-methods = [
+    { path = "domain::authz::Principal::new", reason = "réservé à la couche d'authentification (P0-T4)" },
+    { path = "domain::authz::CanIngest::for_reception_job", reason = "réservé au job de réception des emails (P1-T1)" },
+    { path = "domain::authz::CanRecordSend::for_send_worker", reason = "réservé au travailleur d'envoi des réponses (P1-T9c)" },
+    { path = "domain::authz::CanErasePerson::for_erasure_replay", reason = "réservé au rejeu de la liste des effacements (P2-T8b)" },
+]

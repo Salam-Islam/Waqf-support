@@ -269,21 +269,21 @@ async fn ac_p1_t10_mention_notified_in_tool() -> R<()> {
     sqlx::query("UPDATE agents SET display_name = 'Youssef' WHERE email = 'y@example.org'").execute(&pool).await?;
     let n = conversation(&pool).await?;
     let (_, inbox) = get(&app, "/inbox", &named).await?;
-    assert!(inbox.contains(r#"href="/inbox?view=mentions">Mentions</a>"#), "vue sans compteur : {inbox}");
+    assert!(inbox.contains(r##"#view-mentions"/></svg>Mentions</a>"##), "vue sans compteur : {inbox}");
     assert_eq!(post(&app, n, "note", &author, note("@Youssef tu peux voir ?"), true).await?.0, StatusCode::OK);
     let (_, author_inbox) = get(&app, "/inbox?view=mentions", &author).await?;
     assert!(!author_inbox.contains(&format!("/c/WS-{n}?")), "l'auteur n'est pas nommé : {author_inbox}");
     assert_eq!(get(&app, &format!("/c/WS-{n}"), &author).await?.0, StatusCode::OK);
     let (_, list) = get(&app, "/inbox?view=mentions", &named).await?;
     assert!(
-        list.contains(r#"href="/inbox?view=mentions" aria-current="page">Mentions <span class="count">1</span></a>"#),
+        list.contains(r##"#view-mentions"/></svg>Mentions <span class="count">1</span></a>"##),
         "compteur des mentions non lues : {list}"
     );
     assert!(list.contains(&format!("/c/WS-{n}?view=mentions")), "{list}");
     assert!(list.contains("mark-mention"), "marque de la ligne : {list}");
     assert_eq!(get(&app, &format!("/c/WS-{n}?view=mentions"), &named).await?.0, StatusCode::OK);
     let (_, list) = get(&app, "/inbox?view=mentions", &named).await?;
-    assert!(list.contains(r#"aria-current="page">Mentions</a>"#), "mention lue : plus de compteur : {list}");
+    assert!(list.contains(r##"#view-mentions"/></svg>Mentions</a>"##), "mention lue : plus de compteur : {list}");
     assert!(list.contains(&format!("/c/WS-{n}?view=mentions")) && !list.contains("mark-mention"), "{list}");
     Ok(())
 }
