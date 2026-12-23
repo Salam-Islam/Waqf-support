@@ -1,5 +1,6 @@
 //! Chiffres de l'équipe, priorité 1 (P2-T6a, SPEC F-REPORT-1, F-REPORT-5) : calcul pur, semaine par semaine, sur des
-//! faits déjà lus par `store::report` (rôle `app_ro`). Aucun texte, aucune donnée de contact, aucun identifiant.
+//! faits déjà lus par `store::report` (rôle `app_ro`). Aucun texte, aucune donnée de contact, aucun identifiant de demande.
+//! Chiffres bruts : l'écran et l'export ne montrent que ce que rend `report_mask`.
 //!
 //! Une semaine va du lundi 0 h UTC au lundi suivant 0 h (exclu). Chaque chiffre tombe dans la semaine de son fait :
 //! l'ouverture pour le volume, la première réponse publique envoyée pour le délai de première réponse, la première
@@ -10,7 +11,10 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use crate::{Timestamp, limits};
+use crate::conversation::Priority;
+use crate::report_mask;
+use crate::sla::SlaPolicy;
+use crate::{AgentId, Timestamp, limits};
 
 const DAY_MICROS: i64 = 24 * 3600 * 1_000_000;
 const WEEK_MICROS: i64 = 7 * DAY_MICROS;
@@ -82,6 +86,12 @@ impl Period {
         self.weeks
     }
 
+    /// Ses semaines, dans l'ordre.
+    pub fn each(&self) -> impl Iterator<Item = Week> {
+        let first = self.first;
+        (0..self.weeks).map(move |i| first.plus(i64::from(i)))
+    }
+
     pub fn start_micros(&self) -> i64 {
         self.first.start_micros()
     }
@@ -119,6 +129,9 @@ impl Channel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolution {
     pub at: Timestamp,
+    /// L'agent qui l'a résolue, et celui à qui elle était assignée à ce moment (F-REPORT-4).
+    pub by: Option<AgentId>,
+    pub assignee: Option<AgentId>,
     /// Premier message du client (`MessageReceived`) après cette résolution, quel que soit le statut à ce moment (un
     /// agent qui rouvre ou le réveil d'une demande reportée ne sont pas des messages).
     pub reopened: Option<Timestamp>,
@@ -133,11 +146,15 @@ pub struct ConversationFacts {
     pub channel: Channel,
     /// Passée par le bot avant d'arriver (parcours non vide).
     pub via_bot: bool,
+    /// Priorité actuelle : elle donne l'objectif (F-SLA-1), comme pour la vue « En retard ».
+    pub priority: Priority,
     pub language: Option<String>,
     pub product: Option<String>,
     pub topic: Option<String>,
     /// Première réponse publique d'un agent réellement envoyée.
     pub first_reply: Option<Timestamp>,
+    /// L'agent à qui elle était assignée quand cette réponse est partie.
+    pub reply_assignee: Option<AgentId>,
     /// Première résolution par un agent (F-REPORT-1.4) : délai, résolues par l'équipe, réouvertures.
     pub team_resolution: Option<Resolution>,
     /// Première résolution par le système (sans réponse du client, F-CONV-4) : comptée à part, sans délai.
@@ -175,11 +192,12 @@ pub struct WeekCount {
     pub count: u64,
 }
 
-/// Objectifs de F-SLA-1, donnés par l'appelant.
+/// Réponses publiques d'un agent parties pendant `week`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Targets {
-    pub first_response: Duration,
-    pub resolution: Duration,
+pub struct AgentReplies {
+    pub agent: AgentId,
+    pub week: Week,
+    pub count: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -188,6 +206,8 @@ pub struct Received {
     /// Total des `limits::REPORT_TREND_WEEKS` semaines précédentes : la tendance est `total` moins cette somme divisée
     /// par 13 (gardée entière ici, pour un chiffre exact).
     pub previous_weeks_total: u64,
+    /// L'une de ces semaines est sous `limits::REPORT_SMALL_COUNT` : la tendance trahirait ce petit nombre.
+    pub previous_week_small: bool,
     /// Arrivées par le canal du bot ou passées par lui.
     pub from_bot: u64,
     pub by_channel: BTreeMap<Channel, u64>,
@@ -211,7 +231,7 @@ pub struct Delays {
     pub count: u64,
     pub median: Option<Duration>,
     pub p90: Option<Duration>,
-    /// Délais inférieurs ou égaux à l'objectif.
+    /// Délais inférieurs ou égaux à l'objectif de la priorité de chaque demande.
     pub within_target: u64,
 }
 
@@ -235,13 +255,16 @@ pub fn nearest_rank(sorted: &[Duration], p: usize) -> Option<Duration> {
     sorted.get(rank.saturating_sub(1)).copied()
 }
 
-fn delays(mut values: Vec<Duration>, target: Duration) -> Delays {
+/// Chaque délai avec son objectif.
+fn delays(values: Vec<(Duration, Duration)>) -> Delays {
+    let within_target = values.iter().filter(|(d, target)| d <= target).count() as u64;
+    let mut values: Vec<Duration> = values.into_iter().map(|(d, _)| d).collect();
     values.sort_unstable();
     Delays {
         count: values.len() as u64,
         median: nearest_rank(&values, 50),
         p90: nearest_rank(&values, 90),
-        within_target: values.iter().filter(|d| **d <= target).count() as u64,
+        within_target,
     }
 }
 
@@ -263,15 +286,16 @@ pub fn weekly(
     facts: &[ConversationFacts],
     opened_before: &[WeekCount],
     stock: &[StockCount],
-    targets: &Targets,
+    policy: &SlaPolicy,
 ) -> Vec<WeekFigures> {
     let len = usize::from(period.weeks);
     let trend = usize::from(limits::REPORT_TREND_WEEKS);
     let trend_first = period.first.plus(-i64::from(limits::REPORT_TREND_WEEKS));
     let mut totals = vec![0_u64; trend + len];
-    let mut weeks: Vec<WeekFigures> = (0..period.weeks)
-        .map(|i| WeekFigures {
-            week: period.first.plus(i64::from(i)),
+    let mut weeks: Vec<WeekFigures> = period
+        .each()
+        .map(|week| WeekFigures {
+            week,
             received: Received::default(),
             stock: Stock::default(),
             first_response: Delays::default(),
@@ -284,6 +308,7 @@ pub fn weekly(
     let mut solved = vec![Vec::new(); len];
     let week_of = |at: Timestamp| Week::containing(at).slot(period.first);
     for f in facts {
+        let targets = policy.targets(f.priority);
         if let Some(r) = week_of(f.opened).and_then(|i| weeks.get_mut(i)).map(|w| &mut w.received) {
             r.total += 1;
             r.from_bot += u64::from(f.channel == Channel::Bot || f.via_bot);
@@ -295,13 +320,13 @@ pub fn weekly(
         if let Some(reply) = f.first_reply
             && let Some(list) = week_of(reply).and_then(|i| replies.get_mut(i))
         {
-            list.push(since(f.opened, reply));
+            list.push((since(f.opened, reply), targets.first_response()));
         }
         if let Some(res) = &f.team_resolution
             && let Some(i) = week_of(res.at)
             && let (Some(w), Some(list)) = (weeks.get_mut(i), solved.get_mut(i))
         {
-            list.push(since(f.opened, res.at));
+            list.push((since(f.opened, res.at), targets.resolution()));
             w.reopened += u64::from(returned_in_window(res));
         }
         if let Some(w) = f.system_resolution.and_then(week_of).and_then(|i| weeks.get_mut(i)) {
@@ -330,9 +355,80 @@ pub fn weekly(
     }
     for (i, ((w, reply), solve)) in weeks.iter_mut().zip(replies).zip(solved).enumerate() {
         // Les 13 semaines qui précèdent la semaine `i` occupent les rangs `i` à `i + 12` de `totals`.
-        w.received.previous_weeks_total = totals.iter().skip(i).take(trend).sum();
-        w.first_response = delays(reply, targets.first_response);
-        w.resolution = delays(solve, targets.resolution);
+        let previous = || totals.iter().skip(i).take(trend);
+        w.received.previous_weeks_total = previous().sum();
+        w.received.previous_week_small = previous().any(|n| *n < limits::REPORT_SMALL_COUNT);
+        w.first_response = delays(reply);
+        w.resolution = delays(solve);
     }
     weeks
+}
+
+/// Une semaine d'un agent (F-REPORT-4), déjà masquée (`report_mask`) : l'écran et l'export ne voient rien d'autre.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AgentWeek {
+    /// Demandes dont il a fait la première résolution par un agent. Une part du total de l'équipe, masquée comme telle :
+    /// la petite part d'un collègue ne se déduit pas.
+    pub resolved: Option<u64>,
+    /// Réponses publiques parties.
+    pub replies: Option<u64>,
+    /// Délais médians des demandes qui lui étaient assignées à ce moment.
+    pub first_response: Option<Duration>,
+    pub resolution: Option<Duration>,
+}
+
+/// Chiffres masqués de chaque agent qui a au moins un fait dans la période : une valeur par semaine, dans l'ordre. Les
+/// résolutions sans auteur connu comptent dans les parts de l'équipe, sans être à personne.
+pub fn agents(
+    period: &Period,
+    facts: &[ConversationFacts],
+    replies: &[AgentReplies],
+) -> BTreeMap<AgentId, Vec<AgentWeek>> {
+    let len = usize::from(period.weeks);
+    let slot = |week: Week| week.slot(period.first).filter(|i| *i < len);
+    let mut resolved: Vec<BTreeMap<Option<AgentId>, u64>> = vec![BTreeMap::new(); len];
+    let mut firsts: BTreeMap<(AgentId, usize), Vec<Duration>> = BTreeMap::new();
+    let mut solved = firsts.clone();
+    let mut sent: BTreeMap<(AgentId, usize), u64> = BTreeMap::new();
+    for f in facts {
+        if let (Some(agent), Some(at)) = (f.reply_assignee, f.first_reply)
+            && let Some(i) = slot(Week::containing(at))
+        {
+            firsts.entry((agent, i)).or_default().push(since(f.opened, at));
+        }
+        if let Some(res) = &f.team_resolution
+            && let Some(i) = slot(Week::containing(res.at))
+        {
+            if let Some(week) = resolved.get_mut(i) {
+                *week.entry(res.by).or_default() += 1;
+            }
+            if let Some(agent) = res.assignee {
+                solved.entry((agent, i)).or_default().push(since(f.opened, res.at));
+            }
+        }
+    }
+    for r in replies {
+        if let Some(i) = slot(r.week) {
+            *sent.entry((r.agent, i)).or_default() += r.count;
+        }
+    }
+    let known = resolved.iter().flat_map(|week| week.keys().flatten().copied());
+    let known = known.chain(firsts.keys().chain(solved.keys()).chain(sent.keys()).map(|(agent, _)| *agent));
+    let mut figures: BTreeMap<AgentId, Vec<AgentWeek>> =
+        known.map(|agent| (agent, vec![AgentWeek::default(); len])).collect();
+    let resolved: Vec<_> = resolved.iter().map(report_mask::parts).collect();
+    let median = |delays: &mut BTreeMap<_, Vec<Duration>>, key| {
+        let mut values = delays.remove(&key).unwrap_or_default();
+        values.sort_unstable();
+        nearest_rank(&values, 50).filter(|_| report_mask::count(values.len() as u64).is_some())
+    };
+    for (agent, weeks) in &mut figures {
+        for (i, (week, resolved)) in weeks.iter_mut().zip(&resolved).enumerate() {
+            week.resolved = resolved.get(&Some(*agent)).copied();
+            week.replies = sent.get(&(*agent, i)).copied().and_then(report_mask::count);
+            week.first_response = median(&mut firsts, (*agent, i));
+            week.resolution = median(&mut solved, (*agent, i));
+        }
+    }
+    figures
 }

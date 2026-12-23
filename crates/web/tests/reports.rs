@@ -1,0 +1,254 @@
+//! P2-T6b1 : export CSV des chiffres de l'équipe (`/reports/csv`, SPEC F-REPORT-2, 4 et 5, AC-REPORT-3 à 5), lu au rôle
+//! `app_ro`. Données inventées, domaines example.*.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use domain::{AgentId, Timestamp};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use store::sessions;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T = ()> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+/// Lundi 7 décembre 2026, 0 h UTC : début de la dernière semaine montrée.
+const M: i64 = 1_796_601_600_000_000;
+const HOUR: i64 = 3_600_000_000;
+const DAY: i64 = 24 * HOUR;
+/// Mercredi suivant.
+const NOW: i64 = M + 9 * DAY;
+const MASKED: &str = "moins de 5 ou masqué";
+
+async fn app(pool: &PgPool, reports: bool) -> R<Router> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    if !reports {
+        return Ok(web::router(settings, pool.clone(), clock)?);
+    }
+    let options = pool.connect_options().as_ref().clone().options([("role", "app_ro")]);
+    let ro = PgPoolOptions::new().max_connections(2).connect_with(options).await?;
+    Ok(web::router_with_reports(settings, pool.clone(), clock, ro)?)
+}
+
+/// Compte `name` de rôle `role` : identifiant et cookie de session.
+async fn signed_in(pool: &PgPool, name: &str, role: &str) -> R<(String, String)> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role)
+         VALUES (gen_random_uuid()::text || '@example.org', $1, $2::agent_role) RETURNING id::text",
+    )
+    .bind(name)
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    sessions::create(&mut tx, &hash, AgentId::parse(&id)?, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    Ok((id, format!("__Host-sid={}", token.as_str())))
+}
+
+async fn get(app: &Router, query: &str, cookie: &str, lang: &str) -> R<(StatusCode, HeaderMap, String)> {
+    let req = Request::get(format!("/reports/csv{query}"))
+        .header(header::COOKIE, cookie)
+        .header(header::ACCEPT_LANGUAGE, lang)
+        .body(Body::empty())?;
+    let (parts, body) = app.clone().oneshot(req).await?.into_parts();
+    Ok((parts.status, parts.headers, String::from_utf8(to_bytes(body, 1 << 22).await?.to_vec())?))
+}
+
+async fn status(app: &Router, query: &str, cookie: &str) -> R<StatusCode> {
+    Ok(get(app, query, cookie, "fr").await?.0)
+}
+
+/// Les lignes de l'export en français, en cases sans guillemets ; la première est l'en-tête.
+async fn rows(app: &Router, query: &str, cookie: &str) -> R<Vec<Vec<String>>> {
+    let (status, _, body) = get(app, query, cookie, "fr").await?;
+    assert_eq!(status, StatusCode::OK, "{query} : {body}");
+    let body = body.strip_prefix('\u{feff}').ok_or("marque UTF-8")?;
+    Ok(body.lines().map(|line| line.split(';').map(|cell| cell.trim_matches('"').to_owned()).collect()).collect())
+}
+
+/// `n` demandes ouvertes à `at` par ce canal dans cette langue, au nom et au sujet reconnaissables ; résolues 5 h après par `by`.
+async fn requests(pool: &PgPool, n: i32, at: i64, channel: &str, language: Option<&str>, by: Option<&str>) -> R {
+    sqlx::query(
+        "WITH g AS (SELECT 'epoch'::timestamptz + $2 * interval '1 microsecond' AS t, uuidv7() AS contact FROM generate_series(1, $1)),
+              p AS (INSERT INTO contacts (id, display_name) SELECT contact, 'Nadia Contact' FROM g),
+              m AS (INSERT INTO contact_emails (email, contact_id) SELECT contact || '@example.net', contact FROM g),
+              c AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since, created_at, language,
+                                               status_by_kind, status_by_agent)
+                    SELECT contact, $3::conv_channel, 'Sujet privé', CASE WHEN $5::uuid IS NULL THEN 'open' ELSE 'resolved' END::conv_status,
+                           t, t, $4, CASE WHEN $5::uuid IS NOT NULL THEN 'agent' END, $5::uuid
+                    FROM g RETURNING id, created_at, contact_id),
+              msg AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) SELECT id, 'inbound', contact_id, 'Texte privé' FROM c)
+         INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+         SELECT c.id, e.type, e.payload, 'agent', c.created_at + e.after
+         FROM c, (VALUES ('Assigned', jsonb_build_object('agent_id', $5::text), interval '1 hour'),
+                         ('StatusChanged', jsonb_build_object('status', 'resolved', 'by_kind', 'agent', 'by_id', $5::text), interval '5 hours'))
+                 AS e(type, payload, after)
+         WHERE $5::uuid IS NOT NULL",
+    )
+    .bind(n)
+    .bind(at)
+    .bind(channel)
+    .bind(language)
+    .bind(by)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// AC-REPORT-3 : « moins de 5 » sous 5, aucun pourcentage sous 20, et ni le total ni l'autre période ne rendent un
+/// nombre masqué.
+#[tokio::test]
+async fn ac_p2_t6b_csv_masks_small_counts() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (agent, cookie) = signed_in(&pool, "Aïcha", "agent").await?;
+    requests(&pool, 12, M, "email", Some("fr"), Some(&agent)).await?;
+    requests(&pool, 3, M + HOUR, "widget", Some("ar"), None).await?;
+    requests(&pool, 2, M - 7 * DAY, "email", None, None).await?;
+    let weeks = rows(&app, "?table=weeks", &cookie).await?;
+    let [head, .., before, last] = weeks.as_slice() else { return Err("lignes".into()) };
+    assert_eq!((weeks.len(), head.len()), (5, 19), "4 semaines par défaut");
+    let cell = |row: &[String], name: &str| -> R<String> {
+        let at = head.iter().position(|h| h.contains(name)).ok_or(name)?;
+        Ok(row.get(at).ok_or(name)?.clone())
+    };
+    assert_eq!((cell(last, "Semaine")?, cell(last, "reçues")?), ("2026-12-07".into(), "15".into()));
+    assert_eq!((cell(before, "reçues")?, cell(before, "Écart")?), ("moins de 5".into(), "non calculé".into()));
+    assert_eq!((cell(last, "Écart")?, cell(last, "3 à 7")?), ("non calculé".into(), "moins de 5".into()));
+    assert_eq!((cell(last, "Résolues par l'équipe")?, cell(last, "Résolution : délai")?), ("12".into(), "300".into()));
+    assert_eq!(cell(last, "Résolutions dans")?, "moins de 20 demandes");
+    // AC-REPORT-3 et relecture de la PR 305 : la fenêtre de retour de la dernière semaine finit le 21 décembre.
+    assert_eq!(cell(last, "Remarque")?, "Les demandes revenues peuvent encore augmenter jusqu'au 21 décembre 2026.");
+    assert_eq!(cell(before, "Remarque")?, "");
+    for table in ["channels", "languages"] {
+        // 15 reçues : « 12 emails » donnerait 3. Aucune valeur n'est donc montrée, ni nommée.
+        let sheet = rows(&app, &format!("?table={table}"), &cookie).await?;
+        let hidden = ["Autres valeurs", MASKED, MASKED, MASKED, MASKED].map(String::from).to_vec();
+        assert_eq!(sheet.get(1..), Some([hidden].as_slice()), "{table}");
+    }
+    requests(&pool, 30, M, "email", Some("ar"), None).await?;
+    requests(&pool, 6, M, "bot", Some("fr"), None).await?;
+    for weeks in ["4", "13"] {
+        let sheet = rows(&app, &format!("?table=channels&weeks={weeks}"), &cookie).await?;
+        let last: Vec<(&str, &str)> =
+            sheet.iter().skip(1).filter_map(|r| Some((r.first()?.as_str(), r.last()?.as_str()))).collect();
+        assert_eq!(last, [("Email", "42"), ("Autres valeurs", MASKED)], "3 formulaires, donc le bot masqué aussi");
+    }
+    let sheet = rows(&app, "?table=languages", &cookie).await?;
+    let named: Vec<_> = sheet.iter().skip(1).filter_map(|r| r.first()).collect();
+    assert_eq!(named, ["Arabe", "Français", "Autres valeurs"]);
+    Ok(())
+}
+
+/// AC-REPORT-4 : un agent n'a que ses lignes ; celles d'un autre lui sont refusées, et un observateur n'en voit aucune.
+#[tokio::test]
+async fn ac_p2_t6b_agent_sees_only_own_figures() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (me, mine) = signed_in(&pool, "Aïcha", "agent").await?;
+    let (other, _) = signed_in(&pool, "Bilal", "agent").await?;
+    let (_, viewer) = signed_in(&pool, "Chadi", "viewer").await?;
+    requests(&pool, 6, M, "email", None, Some(&me)).await?;
+    requests(&pool, 9, M, "email", None, Some(&other)).await?;
+    for query in ["?table=agents".to_owned(), format!("?table=agents&agent={me}")] {
+        let sheet = rows(&app, &query, &mine).await?;
+        assert_eq!(sheet.len(), 5);
+        assert!(sheet.iter().skip(1).all(|r| r.first().is_some_and(|name| name == "Aïcha")), "{sheet:?}");
+        assert_eq!(
+            sheet.last().and_then(|r| r.get(2..)),
+            Some(["6", "moins de 5", "moins de 5", "300"].map(String::from).as_slice())
+        );
+    }
+    let other = format!("?table=agents&agent={other}");
+    assert_eq!(status(&app, &other, &mine).await?, StatusCode::FORBIDDEN);
+    for query in ["?table=agents", &other] {
+        assert_eq!(status(&app, query, &viewer).await?, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(status(&app, "?table=weeks", &viewer).await?, StatusCode::OK, "les totaux, oui");
+    Ok(())
+}
+
+/// AC-REPORT-4 : administrateur et propriétaire voient chaque agent, par ordre alphabétique, ou un seul.
+#[tokio::test]
+async fn ac_p2_t6b_admin_sees_each_agent() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (_, admin) = signed_in(&pool, "Zoé", "admin").await?;
+    let (_, owner) = signed_in(&pool, "Émile", "owner").await?;
+    let (bilal, _) = signed_in(&pool, "Bilal", "agent").await?;
+    signed_in(&pool, "Chadi", "viewer").await?;
+    requests(&pool, 6, M, "email", None, Some(&bilal)).await?;
+    for cookie in [&admin, &owner] {
+        let sheet = rows(&app, "?table=agents&weeks=13", cookie).await?;
+        let mut names: Vec<_> = sheet.iter().skip(1).filter_map(|r| r.first()).collect();
+        assert_eq!(names.len(), 39);
+        names.dedup();
+        assert_eq!(names, ["Bilal", "Émile", "Zoé"]);
+        assert_eq!(sheet.get(13).and_then(|r| r.get(1..3)), Some(["2026-12-07", "6"].map(String::from).as_slice()));
+        assert_eq!(rows(&app, &format!("?table=agents&agent={bilal}"), cookie).await?.len(), 5);
+    }
+    Ok(())
+}
+
+/// AC-REPORT-5 : aucun export ne porte de donnée d'un contact ; un nom d'agent ne devient pas une formule.
+#[tokio::test]
+async fn ac_p2_t6b_export_has_no_contact_data() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (agent, cookie) = signed_in(&pool, "=HYPERLINK(1)", "admin").await?;
+    requests(&pool, 25, M, "email", Some("fr"), Some(&agent)).await?;
+    for table in ["weeks", "channels", "languages", "products", "topics", "agents"] {
+        for lang in ["fr", "ar", "en"] {
+            let (status, headers, body) = get(&app, &format!("?table={table}&weeks=13"), &cookie, lang).await?;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(headers.get(header::CONTENT_TYPE).ok_or("type")?, "text/csv; charset=utf-8");
+            assert_eq!(headers.get(header::CACHE_CONTROL).ok_or("cache")?, "no-store");
+            let file = format!("attachment; filename=\"waqf-{table}-13-2026-09-14.csv\"");
+            assert_eq!(headers.get(header::CONTENT_DISPOSITION).ok_or("fichier")?, file.as_str());
+            for private in ["Nadia", "Contact", "example", "privé", "WS-"] {
+                assert!(!body.contains(private), "{table} {lang} : {private}");
+            }
+            assert!(!body.contains("reports-"), "traduction manquante : {body}");
+            assert!(!body.contains("\"="), "{table} : formule");
+        }
+    }
+    assert!(get(&app, "?table=agents", &cookie, "fr").await?.2.contains("\"'=HYPERLINK(1)\""));
+    Ok(())
+}
+
+/// Adresse illisible refusée ; sans la base `app_ro`, l'export dit qu'il n'est pas servi au lieu de lire en `app_rw`.
+#[tokio::test]
+async fn ac_p2_t6b_export_refuses_bad_address_and_missing_read_role() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (me, cookie) = signed_in(&pool, "Aïcha", "admin").await?;
+    let served = app(&pool, true).await?;
+    let agent = format!("?table=weeks&agent={me}");
+    for query in ["?table=contacts", "?weeks=5", "?weeks=", "?table=agents&agent=x", &agent] {
+        assert_eq!(status(&served, query, &cookie).await?, StatusCode::BAD_REQUEST, "{query}");
+    }
+    let (status, _, body) = get(&app(&pool, false).await?, "", &cookie, "fr").await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains("ne sont pas disponibles"), "{body}");
+    Ok(())
+}

@@ -829,6 +829,11 @@ pub const REPORT_RETURN_WINDOW: Duration = Duration::from_hours(168);
 /// tendance et le stock ne sont pas bornés par elle : la base les compte et rend au plus 13 lignes pour l'une,
 /// 13 × 3 × 3 pour l'autre ; leur travail suit le nombre de demandes de la période (index de la migration 0071).
 pub const REPORT_CONVERSATIONS_MAX: usize = 250_000;
+/// Petits nombres (F-REPORT-5) : sous le premier, un nombre se lit « moins de 5 » ; sous le second, aucun pourcentage.
+pub const REPORT_SMALL_COUNT: u64 = 5;
+pub const REPORT_PERCENT_MIN: u64 = 20;
+/// Périodes offertes à l'écran et dans l'export, en semaines ; la première par défaut.
+pub const REPORT_PERIODS: [u8; 2] = [4, REPORT_WEEKS_MAX];
 
 // Accusé de réception automatique (P1-T16a, EMAIL §4.2).
 /// Accusés écrits au plus par heure glissante, toutes boîtes et adresses confondues : quelqu'un qui usurpe mille adresses

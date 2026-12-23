@@ -2,10 +2,12 @@
 
 use std::time::Duration;
 
+use domain::conversation::Priority;
 use domain::report::{
-    AgeBand, Channel, ConversationFacts, Period, ReportError, Resolution, StockCount, StockStatus, Targets, Week,
-    WeekCount, WeekFigures, nearest_rank, weekly,
+    AgeBand, Channel, ConversationFacts, Period, ReportError, Resolution, StockCount, StockStatus, Week, WeekCount,
+    WeekFigures, nearest_rank, weekly,
 };
+use domain::sla::SlaPolicy;
 use domain::{Timestamp, limits};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -19,27 +21,25 @@ fn at(micros: i64) -> TestResult<Timestamp> {
     Ok(Timestamp::from_unix_micros(micros)?)
 }
 
-fn targets() -> Targets {
-    Targets { first_response: Duration::from_hours(24), resolution: Duration::from_hours(72) }
-}
-
 /// Une demande reçue par email à `opened`, sans réponse ni résolution.
 fn facts(opened: i64) -> TestResult<ConversationFacts> {
     Ok(ConversationFacts {
         opened: at(opened)?,
         channel: Channel::Email,
         via_bot: false,
+        priority: Priority::Normal,
         language: None,
         product: None,
         topic: None,
         first_reply: None,
+        reply_assignee: None,
         team_resolution: None,
         system_resolution: None,
     })
 }
 
 fn resolution(at_micros: i64) -> TestResult<Resolution> {
-    Ok(Resolution { at: at(at_micros)?, reopened: None, follow_up: None })
+    Ok(Resolution { at: at(at_micros)?, by: None, assignee: None, reopened: None, follow_up: None })
 }
 
 /// Période d'une semaine : celle du lundi `MONDAY`.
@@ -124,7 +124,7 @@ fn ac_p2_t6a_received_counted_by_week_and_breakdown() -> TestResult {
     let after = facts(MONDAY + 7 * DAY)?;
     let all = [bot, widget, email, plain, earlier, after];
     let [first, second]: [WeekFigures; 2] =
-        weekly(&period, &all, &[], &[], &targets()).try_into().map_err(|_| "deux semaines attendues")?;
+        weekly(&period, &all, &[], &[], &SlaPolicy::default()).try_into().map_err(|_| "deux semaines attendues")?;
     assert_eq!(first.week, period.first());
     assert_eq!(first.received.total, 1);
     let r = second.received;
@@ -156,7 +156,7 @@ fn ac_p2_t6a_trend_sums_thirteen_previous_weeks() -> TestResult {
     before.push(WeekCount { week: week(0)?, count: 50 });
     let all = [facts(MONDAY - 7 * DAY)?, facts(MONDAY - 6 * DAY)?, facts(MONDAY - 5 * DAY)?, facts(MONDAY)?];
     let [first, second]: [WeekFigures; 2] =
-        weekly(&period, &all, &before, &[], &targets()).try_into().map_err(|_| "deux semaines attendues")?;
+        weekly(&period, &all, &before, &[], &SlaPolicy::default()).try_into().map_err(|_| "deux semaines attendues")?;
     assert_eq!((first.received.total, first.received.previous_weeks_total), (3, 14));
     assert_eq!(
         (second.received.total, second.received.previous_weeks_total),
@@ -182,7 +182,7 @@ fn ac_p2_t6a_stock_split_by_status_and_age() -> TestResult {
         count(Week::containing(at(MONDAY + 7 * DAY)?), StockStatus::Open, AgeBand::OverSevenDays, 8),
     ];
     let [a, b]: [WeekFigures; 2] =
-        weekly(&period, &[], &[], &stock, &targets()).try_into().map_err(|_| "deux semaines attendues")?;
+        weekly(&period, &[], &[], &stock, &SlaPolicy::default()).try_into().map_err(|_| "deux semaines attendues")?;
     assert_eq!(a.stock.open_over_7_days, 9);
     assert_eq!(a.stock.open_under_3_days + a.stock.pending + a.stock.snoozed, 0);
     let s = b.stock;
@@ -210,7 +210,7 @@ fn ac_p2_t6a_delays_by_week_of_event_with_target() -> TestResult {
     outside.first_reply = Some(at(MONDAY - 8 * DAY)?);
     outside.team_resolution = Some(resolution(MONDAY + 8 * DAY)?);
     all.push(outside);
-    let week = only(weekly(&period, &all, &[], &[], &targets()))?;
+    let week = only(weekly(&period, &all, &[], &[], &SlaPolicy::default()))?;
     let h = Duration::from_hours;
     let reply = week.first_response;
     assert_eq!((reply.count, reply.within_target), (3, 2), "la réponse à 1 h tombe la semaine d'avant");
@@ -230,7 +230,7 @@ fn ac_p2_t6a_system_resolution_outside_delays() -> TestResult {
     by_team.team_resolution = Some(resolution(MONDAY + 2 * HOUR)?);
     let mut outside = facts(MONDAY - 8 * DAY)?;
     outside.system_resolution = Some(at(MONDAY - HOUR)?);
-    let week = only(weekly(&period, &[by_system, by_team, outside], &[], &[], &targets()))?;
+    let week = only(weekly(&period, &[by_system, by_team, outside], &[], &[], &SlaPolicy::default()))?;
     assert_eq!((week.resolution.count, week.resolved_by_system), (1, 1));
     assert_eq!(week.resolution.median, Some(Duration::from_hours(2)));
     Ok(())
@@ -244,7 +244,7 @@ fn ac_p2_t6a_team_resolution_after_system_one_counted() -> TestResult {
     let mut f = facts(MONDAY - 5 * DAY)?;
     f.system_resolution = Some(at(MONDAY + HOUR)?);
     f.team_resolution = Some(resolution(MONDAY + 2 * DAY)?);
-    let week = only(weekly(&period, &[f], &[], &[], &targets()))?;
+    let week = only(weekly(&period, &[f], &[], &[], &SlaPolicy::default()))?;
     assert_eq!((week.resolution.count, week.resolved_by_system), (1, 1));
     assert_eq!(week.resolution.median, Some(Duration::from_hours(7 * 24)));
     Ok(())
@@ -270,7 +270,7 @@ fn ac_p2_t6a_return_within_window_counted_once() -> TestResult {
         make(Some(window + 1), Some(8 * DAY))?,
         make(None, None)?,
     ];
-    let week = only(weekly(&period, &all, &[], &[], &targets()))?;
+    let week = only(weekly(&period, &all, &[], &[], &SlaPolicy::default()))?;
     assert_eq!((week.resolution.count, week.reopened), (5, 3));
     Ok(())
 }

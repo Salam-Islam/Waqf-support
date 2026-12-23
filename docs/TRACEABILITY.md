@@ -105,9 +105,9 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-BOT-18 | P5-T12 | `ac_p5_t12_axe_clean_all_views` (à écrire) |
 | AC-REPORT-1 | P2-T6a | `ac_p2_t6a_weekly_figures_match_dataset`, `ac_p2_t6a_week_runs_monday_to_monday_utc`, `ac_p2_t6a_period_never_includes_current_week`, `ac_p2_t6a_period_refuses_zero_or_too_many_weeks`, `ac_p2_t6a_channel_parsed_from_closed_list`, `ac_p2_t6a_nearest_rank_takes_observed_value`, `ac_p2_t6a_received_counted_by_week_and_breakdown`, `ac_p2_t6a_trend_sums_thirteen_previous_weeks`, `ac_p2_t6a_stock_split_by_status_and_age`, `ac_p2_t6a_delays_by_week_of_event_with_target`, `ac_p2_t6a_report_limits_match_spec`, `ac_p2_t6a_too_many_conversations_refused` |
 | AC-REPORT-2 | P2-T6a | `ac_p2_t6a_auto_resolved_counted_apart`, `ac_p2_t6a_reopen_within_7_days_counted_once`, `ac_p2_t6a_system_resolution_outside_delays`, `ac_p2_t6a_return_within_window_counted_once`, `ac_p2_t6a_team_resolution_after_system_one_counted`, `ac_p2_t6a_team_resolution_after_auto_resolution_counted`, `ac_p2_t6a_client_writes_after_agent_reopen_counted`, `ac_p2_t6a_client_writes_after_send_failure_counted`, `ac_p2_t6a_reopen_without_client_message_not_counted`, `ac_p2_t6a_client_writes_on_8th_day_not_counted`, `ac_p2_t6a_client_return_counted_despite_earlier_message`, `ac_p2_t6a_client_email_after_agent_reopen_counted` et `ac_p2_t6a_bounce_after_resolution_not_counted` (vraie réception, `crates/jobs/tests/report_reopen.rs`) |
-| AC-REPORT-3 | P2-T6b | `ac_p2_t6b_small_counts_masked_screen_and_csv` (à écrire) |
-| AC-REPORT-4 | P2-T6b | `ac_p2_t6b_agent_sees_only_own_figures` (à écrire), `ac_p2_t6b_admin_sees_each_agent` (à écrire) |
-| AC-REPORT-5 | P2-T6b | `ac_p2_t6b_export_has_no_contact_data` (à écrire) |
+| AC-REPORT-3 | P2-T6b1, P2-T6b2 | `ac_p2_t6b_csv_masks_small_counts`, `ac_p2_t6b_counts_under_five_hidden`, `ac_p2_t6b_no_percentage_under_twenty_nor_small_part_deduced`, `ac_p2_t6b_hidden_part_never_deduced_from_total`, `ac_p2_t6b_neighbour_hidden_when_subtraction_would_tell`, `ac_p2_t6b_same_mask_whatever_the_period`, `ac_p2_t6b_trend_only_from_shown_weeks`, `ac_p2_t6b_delays_hidden_under_five`, `ac_p2_t6b_small_counts_masked_screen_and_csv` (à écrire) |
+| AC-REPORT-4 | P2-T6b1 | `ac_p2_t6b_agent_sees_only_own_figures`, `ac_p2_t6b_admin_sees_each_agent`, `ac_p2_t6b_who_sees_agent_figures`, `ac_p2_t6b_agent_figures_match_dataset`, `ac_p2_t6b_figures_by_agent` |
+| AC-REPORT-5 | P2-T6b1 | `ac_p2_t6b_export_has_no_contact_data`, `ac_p2_t6b_export_refuses_bad_address_and_missing_read_role`, `ac_p2_t6b_csv_neutralises_formulas`, `ac_p2_t6b_csv_numbers_bare_and_separator_by_language` |
 | AC-REPORT-6 | P2-T6c | `ac_p2_t6c_response_use_recorded_without_text` (à écrire) |
 | AC-REPORT-7 | P2-T6a | `ac_p2_t6a_thirteen_weeks_under_2s` |
 | AC-HC-1 | P4-T3 | `ac_p4_t3_intercom_import_59_articles` (à écrire) |
@@ -162,9 +162,9 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-INBOX-6 | P2-T12 (lots a et b) |
 | F-AI-SANDBOX | P6-T7 |
 | F-AI-GAPS | P6-T8 |
-| F-REPORT-1, F-REPORT-2 | P2-T6a, P2-T6b (CSAT : P2-T15, facultatif) |
+| F-REPORT-1, F-REPORT-2 | P2-T6a, P2-T6b1 (objectifs de la politique SLA : `ac_p2_t6b_targets_follow_priority_policy`), P2-T6b2 (CSAT : P2-T15, facultatif) |
 | F-REPORT-3 | P2-T6c |
-| F-REPORT-4, F-REPORT-5 | P2-T6b |
+| F-REPORT-4, F-REPORT-5 | P2-T6b1, P2-T6b2 |
 | F-ADMIN-1 | P2-T8a |
 | F-ADMIN-2 | P0-T6a (chaîne), P0-T6b (API typée), P0-T6c (export signé), P2-T14 (Object Lock) |
 | F-SEARCH-1 | P2-T5 (lots T5a et T5b faits) |

@@ -5,11 +5,10 @@
 #[path = "support/inbound.rs"]
 mod inbound;
 
-use std::time::Duration;
-
 use domain::Timestamp;
 use domain::classify::Category;
-use domain::report::{Period, Targets, WeekFigures};
+use domain::report::{Period, WeekFigures};
+use domain::sla::SlaPolicy;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
@@ -67,9 +66,8 @@ async fn app_pool(pool: &PgPool, role: &str) -> TestResult<PgPool> {
 async fn week(pool: &PgPool) -> TestResult<WeekFigures> {
     let ro = app_pool(pool, "app_ro").await?;
     let period = Period::ending_before(Timestamp::from_unix_micros(M + 7 * DAY + HOUR)?, 1)?;
-    let targets = Targets { first_response: Duration::from_hours(24), resolution: Duration::from_hours(72) };
     let [week]: [WeekFigures; 1] =
-        store::report::weekly(&ro, &period, &targets).await?.try_into().map_err(|_| "une semaine")?;
+        store::report::weekly(&ro, &period, &SlaPolicy::default()).await?.try_into().map_err(|_| "une semaine")?;
     Ok(week)
 }
 
