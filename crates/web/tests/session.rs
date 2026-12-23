@@ -264,3 +264,29 @@ async fn ac_p0_t8b_logout_other_sessions() -> R<()> {
     assert_eq!(alerts().await?.len(), 1, "rien de révoqué, pas d'alerte");
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (10-W10) : base en panne à la déconnexion, la page dit l'échec (la session vit encore côté
+/// serveur) mais le navigateur oublie le cookie, comme la personne l'a demandé.
+#[tokio::test]
+async fn ac_p0_t8b_logout_clears_cookie_when_database_fails() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let token = open(&pool, agent(&pool).await?).await?;
+    let (_, headers, _) = send(&app, Request::get("/").body(Body::empty())?).await?;
+    let csrf = headers.get(header::SET_COOKIE).ok_or("cookie")?.to_str()?.split(';').next().ok_or("vide")?.to_owned();
+    let cookie = format!("{csrf}; __Host-sid={token}");
+    let page = Request::get("/").header(header::COOKIE, cookie.clone()).body(Body::empty())?;
+    let html = send(&app, page).await?.2;
+    let meta = r#"<meta name="csrf-token" content=""#;
+    let value = html.split(meta).nth(1).and_then(|rest| rest.split('"').next()).ok_or("jeton")?;
+    pool.close().await;
+    let req = Request::post("/logout")
+        .header(header::COOKIE, cookie)
+        .header("HX-CSRF", value)
+        .header(header::ORIGIN, ORIGIN)
+        .body(Body::empty())?;
+    let (status, headers, _) = send(&app, req).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(headers.get(header::SET_COOKIE).ok_or("cookie gardé")?, CLEARED);
+    Ok(())
+}

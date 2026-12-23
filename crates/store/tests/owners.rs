@@ -75,6 +75,10 @@ async fn ac_p5_t14_owner_only_by_server_command() -> R<()> {
         .fetch_one(&pool)
         .await?;
     assert_eq!(lines, 1);
+    // Une adresse enregistrée avec une majuscule est trouvée aussi (06-X1).
+    sqlx::query("UPDATE agents SET email = 'Admin@Example.org' WHERE id = $1::uuid").bind(ADMIN).execute(&pool).await?;
+    assert_eq!(owners::name(&mut conn, &email("admin")?, now()?).await?, AgentId::parse(ADMIN)?);
+    assert_eq!(owners::remove(&mut conn, &email("admin")?, now()?).await?, AgentId::parse(ADMIN)?);
     Ok(())
 }
 

@@ -975,3 +975,26 @@ async fn ac_p2_t17_folded_subject_is_still_a_probe() -> TestResult {
     assert_eq!(done, Processed { probes: 1, ..Processed::default() });
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (04-B13) : un `From` illisible et très long en caractères de 3 octets entre dans l'index de la
+/// base (borné en octets) ; l'email n'est pas perdu.
+#[tokio::test]
+async fn ac_p1_t3_long_wide_sender_is_ingested() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "from-long").await?;
+    // Suite sans répétition : la base ne peut pas la compresser sous la limite de l'index.
+    let mut seed = 7u32;
+    let wide: String = (0..950)
+        .filter_map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            char::from_u32(0x4E00 + (seed >> 8) % 20_000)
+        })
+        .collect();
+    let raw = format!(
+        "From: <{wide}>\r\nTo: support@example.org\r\nSubject: Ecran\r\nMessage-ID: <long@example.net>\r\n\r\nBonjour\r\n"
+    );
+    assert_eq!(f.receive(MailFolder::Inbox, raw).await?.ingested, 1);
+    let stored: String = sqlx::query_scalar("SELECT from_address::text FROM email_meta").fetch_one(&f.pool).await?;
+    assert!(wide.starts_with(&stored) && stored.len() > 900 && stored.len() <= 998, "{}", stored.len());
+    Ok(())
+}

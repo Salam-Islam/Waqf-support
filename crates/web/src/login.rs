@@ -154,9 +154,19 @@ fn decoy(login: &LoginContext, email: &EmailAddress) -> Option<Value> {
     }}))
 }
 
+/// Passkeys enregistrées que cette version sait relire. Une passkey illisible (format changé par une mise à jour)
+/// empêche de se connecter avec elle : le journal le dit, sans dire de qui.
+pub(crate) fn readable(stored: &[String]) -> Vec<Passkey> {
+    let passkeys: Vec<Passkey> = stored.iter().filter_map(|json| serde_json::from_str(json).ok()).collect();
+    if passkeys.len() < stored.len() {
+        tracing::warn!(nombre = stored.len() - passkeys.len(), "passkey enregistrée illisible : ignorée");
+    }
+    passkeys
+}
+
 /// Vraies options, sans les indications de transport, que le défi factice ne peut pas imiter.
 fn real(state: &AppState, agent: AgentId, stored: &[String]) -> Option<(Value, LoginState)> {
-    let passkeys: Vec<Passkey> = stored.iter().filter_map(|json| serde_json::from_str(json).ok()).collect();
+    let passkeys = readable(stored);
     let (challenge, auth) = state.webauthn.start_passkey_authentication(&passkeys).ok()?;
     let mut options = serde_json::to_value(challenge).ok()?;
     for credential in options.pointer_mut("/publicKey/allowCredentials")?.as_array_mut()? {

@@ -88,11 +88,12 @@ pub(crate) async fn locked_account(
     tx: &mut Transaction<'_, Postgres>,
     email: &EmailAddress,
 ) -> Result<(AgentId, String, bool), OwnerError> {
-    let row: Option<(String, String, bool)> =
-        sqlx::query_as("SELECT id::text, role::text, disabled_at IS NOT NULL FROM agents WHERE email = $1 FOR UPDATE")
-            .bind(email.as_str())
-            .fetch_optional(&mut **tx)
-            .await?;
+    let row: Option<(String, String, bool)> = sqlx::query_as(
+        "SELECT id::text, role::text, disabled_at IS NOT NULL FROM agents WHERE email = $1::citext FOR UPDATE",
+    )
+    .bind(email.as_str())
+    .fetch_optional(&mut **tx)
+    .await?;
     let (id, role, disabled) = row.ok_or(OwnerError::NoAccount)?;
     Ok((AgentId::parse(&id).map_err(|_| OwnerError::Corrupt)?, role, disabled))
 }

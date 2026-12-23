@@ -8,6 +8,10 @@ pub const MIB: usize = 1024 * KIB;
 
 // Email entrant (`EMAIL.md` §2, étape 1).
 pub const MAX_RAW_EMAIL_BYTES: usize = 25 * MIB;
+/// Âge d'un fichier temporaire de contenu au-delà duquel son écriture est morte (elle dure quelques secondes).
+pub const BLOB_TEMP_MAX_AGE: Duration = Duration::from_hours(1);
+/// Expéditeur gardé tel que reçu, en octets : sous la taille d'une entrée d'index de PostgreSQL (environ 2 700).
+pub const FROM_MAX_BYTES: usize = 998;
 pub const MAX_MIME_DEPTH: usize = 20;
 pub const MAX_MIME_PARTS: usize = 200;
 pub const MAX_HEADERS_BYTES: usize = MIB;
@@ -262,6 +266,9 @@ pub const LOCALE_SUBTAG_MAX_BYTES: usize = 8;
 
 /// Corps d'une requête HTTP (formulaires de l'interface). Au-delà : 413, avant toute lecture.
 pub const HTTP_BODY_MAX_BYTES: usize = MIB;
+/// Corps d'une route de connexion, d'invitation ou de passkey : la réponse d'un authentificateur, certificats compris,
+/// tient en quelques Kio, et la plupart de ces routes sont ouvertes à tous.
+pub const AUTH_BODY_MAX_BYTES: usize = 64 * KIB;
 
 /// Durée de validité d'une invitation d'agent (SPEC F-AUTH-2).
 pub const INVITATION_VALIDITY: Duration = Duration::from_hours(48);
@@ -338,6 +345,8 @@ pub const DB_STATEMENT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Attente maximale d'un verrou (SQLSTATE 55P03 au-delà) : une ligne tenue ailleurs ne fige pas une requête web.
 pub const DB_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+/// La même, pour une migration : pendant qu'elle attend, les requêtes suivantes sur la table attendent derrière elle.
+pub const DB_MIGRATE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Transaction ouverte et inactive : PostgreSQL ferme la session au-delà, et ses verrous tombent.
 pub const DB_IDLE_IN_TRANSACTION_TIMEOUT: Duration = Duration::from_mins(1);

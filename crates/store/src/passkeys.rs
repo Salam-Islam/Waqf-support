@@ -23,7 +23,7 @@ pub async fn for_login(conn: &mut PgConnection, email: &EmailAddress) -> Result<
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT a.id::text, p.passkey_json::text
          FROM agents a JOIN agent_passkeys p ON p.agent_id = a.id
-         WHERE a.email = $1 AND a.disabled_at IS NULL
+         WHERE a.email = $1::citext AND a.disabled_at IS NULL
          ORDER BY p.created_at, p.credential_id LIMIT $2",
     )
     .bind(email.as_str())

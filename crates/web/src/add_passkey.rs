@@ -15,7 +15,7 @@ use domain::limits;
 use serde_json::{Value, json};
 use store::passkeys::{self, PasskeyCap};
 use store::sessions::{self, ReauthPurpose, SessionError, SessionHash, SessionKind};
-use webauthn_rs::prelude::{CredentialID, Passkey, RegisterPublicKeyCredential};
+use webauthn_rs::prelude::{CredentialID, RegisterPublicKeyCredential};
 
 use crate::login::refused;
 use crate::reauth::presented;
@@ -109,12 +109,8 @@ pub(crate) async fn options(
     if can.kind() == SessionKind::Full && who.passkeys.len() >= limits::PASSKEYS_PER_AGENT_MAX {
         return StatusCode::CONFLICT.into_response();
     }
-    let existing: Vec<CredentialID> = who
-        .passkeys
-        .iter()
-        .filter_map(|json| serde_json::from_str::<Passkey>(json).ok())
-        .map(|p| p.cred_id().clone())
-        .collect();
+    let existing: Vec<CredentialID> =
+        crate::login::readable(&who.passkeys).iter().map(|p| p.cred_id().clone()).collect();
     let uuid = can.agent().as_uuid();
     let started = state.webauthn.start_passkey_registration(uuid, &who.email, &who.display_name, Some(existing));
     let Ok((challenge, registration)) = started else {

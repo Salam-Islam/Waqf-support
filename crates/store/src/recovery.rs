@@ -175,7 +175,7 @@ pub async fn consume(
         "UPDATE agent_recovery_codes c
          SET used_at = to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond'
          FROM agents a
-         WHERE c.agent_id = a.id AND a.email = $1 AND a.disabled_at IS NULL AND c.used_at IS NULL
+         WHERE c.agent_id = a.id AND a.email = $1::citext AND a.disabled_at IS NULL AND c.used_at IS NULL
            AND (c.code_hash = $2 OR (c.code_hash = $4 AND c.created_at > to_timestamp(0) + ($5 / 1000000) * interval '1 second' + ($5 % 1000000) * interval '1 microsecond'))
          RETURNING a.id::text",
     )

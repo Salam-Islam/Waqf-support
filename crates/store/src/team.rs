@@ -82,11 +82,13 @@ async fn invite_in(
     sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut **tx).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(ACCEPT_LOCK).execute(&mut **tx).await?;
     // Déjà un compte, ou déjà un lien en attente pour cette adresse (même suspendu : son créateur n'a plus le droit,
-    // mais pourrait le retrouver) : un seul à la fois.
+    // mais pourrait le retrouver) : un seul à la fois. Le lien du tout premier compte (sans créateur) est mort : il
+    // existe déjà un compte.
     let taken: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM agents WHERE email = $1::citext)
              OR EXISTS (SELECT 1 FROM agent_invitations i WHERE i.email = $1::citext
-                          AND i.used_at IS NULL AND i.expires_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second'
+                          AND i.created_by IS NOT NULL AND i.used_at IS NULL
+                          AND i.expires_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second'
                                                                    + ($2 % 1000000) * interval '1 microsecond')",
     )
     .bind(email.as_str())
