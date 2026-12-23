@@ -1662,6 +1662,12 @@ async fn ac_p1_t9c_replies_wait_while_a_refused_password_is_retried() -> TestRes
     let hour = Some(std::time::Duration::from_hours(1));
     send::finish_failed(&app, testkit::send_worker_capability(), &refused, "smtp_transient:535", hour, at_us(T0)?)
         .await?;
+    // Ce refus vaut pour sa boîte seulement ; la ligne qui vient d'essayer ne se compte pas elle-même.
+    let (ours, soon) = ("support@example.org", at_us(T0 + SECOND)?);
+    let held = send::Refusal { address: ours.to_owned(), tries: 1, waiting: true };
+    assert_eq!(send::refusal(&app, ours, None, soon).await?, Some(held));
+    assert_eq!(send::refusal(&app, "autre@example.org", None, soon).await?, None);
+    assert_eq!(send::refusal(&app, ours, Some(&refused.outbox_id), soon).await?, None);
     sqlx::raw_sql(
         "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
            SELECT conversation_id, 'public_reply', author_agent_id, 'Suite', 'queued' FROM messages

@@ -428,6 +428,35 @@ async fn ac_p1_t16_ack_waits_for_a_reply_delayed_by_its_mailbox() -> R<()> {
     Ok(())
 }
 
+/// Un mot de passe refusé à un accusé retient toute la boîte, comme à une réponse ; refusé à une annonce, il retient les
+/// accusés.
+#[tokio::test]
+async fn ac_p1_t16_refused_password_shared_with_replies_and_notices() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = seed(&pool).await?;
+    queued(&pool, &app).await?;
+    let mut first = ack::claim(&app, &cap(), at(T0)?).await?.ok_or("accusé")?;
+    // Le nombre d'essais de la boîte est gardé, sans jamais épuiser la ligne.
+    first.claimed.attempts = 9;
+    let hour = Some(Duration::from_hours(1));
+    assert!(ack::finish(&app, &cap(), &first, Some(("smtp_transient:535", hour)), at(T0)?).await?);
+    let refusal = store::send::refusal(&app, &first.mailbox.address, None, at(T0 + 1)?).await?.ok_or("refus")?;
+    assert_eq!((refusal.tries, refusal.waiting), (limits::OUTBOX_MAX_ATTEMPTS - 1, true));
+    sqlx::query("DELETE FROM outbox").execute(&pool).await?;
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, attempts, send_error, next_attempt_at)
+         VALUES ('notify_agent', 'agent_login:1', '{}', 1, 'smtp_transient:535', 'epoch'::timestamptz + $1::bigint * interval '1 microsecond')",
+    )
+    .bind(T0 + 1)
+    .execute(&pool)
+    .await?;
+    let other = request(&pool, 2).await?;
+    assert_eq!(enqueue(&app, "omar@example.net", &other, T0).await?, Acked::Written);
+    assert_eq!(ack::claim(&app, &cap(), at(T0)?).await?, None);
+    assert!(ack::claim(&app, &cap(), at(T0 + 1)?).await?.is_some());
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p1_t16_ack_outcomes_recorded() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
