@@ -621,6 +621,8 @@ pub const RESPONSE_FORM_MAX_BYTES: usize = 96 * KIB;
 pub const AI_REDACT_MIN_DIGITS: usize = 7;
 /// IA : texte d'un contact masqué en une fois, en caractères au plus (le masquage refuse au-delà, sans rien parcourir).
 pub const AI_REDACT_MAX_CHARS: usize = 8_000;
+/// IA : valeurs du contact déjà connues (nom, adresse) cherchées dans son texte, au plus.
+pub const AI_REDACT_KNOWN_MAX: usize = 20;
 /// IA (AI §8) : jetons de sortie d'un appel au modèle, raisonnement compris, au plus (le banc d'essai de Gemma 4 E4B
 /// avec raisonnement tenait en 2 500).
 pub const AI_OUTPUT_TOKENS_MAX: u32 = 3_000;

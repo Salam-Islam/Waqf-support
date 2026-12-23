@@ -94,7 +94,7 @@ mod tests {
     }
 
     fn request(max: u32) -> Result<ChatRequest, LlmError> {
-        ChatRequest::new("consignes", &redact("question")?, max, Reasoning::On)
+        ChatRequest::new("consignes", &redact("question", &[])?, max, Reasoning::On)
     }
 
     #[tokio::test]

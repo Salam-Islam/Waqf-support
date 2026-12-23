@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn ac_p6_t1_request_bounded_and_debug_without_content() -> Result<(), LlmError> {
-        let data = redact("Bonjour, mon écran est noir")?;
+        let data = redact("Bonjour, mon écran est noir", &[])?;
         let request = ChatRequest::new("consignes", &data, 0, Reasoning::On)?;
         assert_eq!(request.max_output_tokens, 1);
         let request = ChatRequest::new("consignes", &data, u32::MAX, Reasoning::Off)?;

@@ -15,6 +15,7 @@ use domain::limits;
 use domain::response::{fold, web_like};
 
 use crate::llm::LlmError;
+use crate::personal::{self, Known};
 
 /// Texte masqué et sa correspondance. `Debug` ne montre jamais les valeurs d'origine.
 #[derive(Clone, PartialEq, Eq)]
@@ -61,17 +62,30 @@ impl Redacted {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Kind {
+pub(crate) enum Kind {
     Email,
     Url,
     Ip,
     Phone,
     Number,
+    Name,
+    Address,
+    Secret,
     Literal,
 }
 
 impl Kind {
-    const ALL: [Kind; 6] = [Kind::Email, Kind::Url, Kind::Ip, Kind::Phone, Kind::Number, Kind::Literal];
+    const ALL: [Kind; 9] = [
+        Kind::Email,
+        Kind::Url,
+        Kind::Ip,
+        Kind::Phone,
+        Kind::Number,
+        Kind::Name,
+        Kind::Address,
+        Kind::Secret,
+        Kind::Literal,
+    ];
 
     fn tag(self) -> &'static str {
         match self {
@@ -80,6 +94,9 @@ impl Kind {
             Kind::Ip => "IP",
             Kind::Phone => "TEL",
             Kind::Number => "NUM",
+            Kind::Name => "NOM",
+            Kind::Address => "ADR",
+            Kind::Secret => "SECRET",
             Kind::Literal => "TXT",
         }
     }
@@ -150,7 +167,7 @@ fn number_gap(c: char) -> bool {
 /// Trou le plus long admis entre deux chiffres d'un numéro, en signes (fin de ligne non comptée).
 const NUMBER_GAP_MAX: usize = 3;
 
-fn sign(text: &[char], i: usize) -> char {
+pub(crate) fn sign(text: &[char], i: usize) -> char {
     text.get(i).copied().unwrap_or(STOP)
 }
 
@@ -248,7 +265,7 @@ fn url_tail(word: &str) -> bool {
     count >= 8 && (mixed || word.contains(['=', '&', '%', '/', '?', '#', '_']) || (count >= 20 && word.is_ascii()))
 }
 
-type Span = (usize, usize, Kind);
+pub(crate) type Span = (usize, usize, Kind);
 
 /// Prend la zone `s..e` si aucun de ses signes n'est déjà pris.
 fn take(spans: &mut Vec<Span>, taken: &mut [bool], s: usize, e: usize, kind: Kind) {
@@ -260,8 +277,21 @@ fn take(spans: &mut Vec<Span>, taken: &mut [bool], s: usize, e: usize, kind: Kin
     }
 }
 
+/// Prend ce qui reste libre de la zone `s..e`, morceau par morceau : rien n'échappe quand deux zones se recouvrent.
+fn take_free(spans: &mut Vec<Span>, taken: &mut [bool], text: &[char], (s, e, kind): Span) {
+    let mut at = s;
+    while at < e {
+        let free = (at..e).take_while(|&i| taken.get(i) == Some(&false)).count();
+        if (at..at + free).any(|i| !sign(text, i).is_whitespace()) {
+            take(spans, taken, at, at + free, kind);
+        }
+        at += free + 1;
+    }
+}
+
 /// Masque un texte (message d'un contact, extrait d'une conversation) d'au plus `AI_REDACT_MAX_CHARS` caractères.
-pub fn redact(input: &str) -> Result<Redacted, LlmError> {
+/// `known` : le nom et l'adresse du contact déjà en base, à donner à chaque appel (liste vide seulement s'il n'y en a pas).
+pub fn redact(input: &str, known: &[Known<'_>]) -> Result<Redacted, LlmError> {
     let chars: Vec<char> = input.chars().collect();
     if chars.len() > limits::AI_REDACT_MAX_CHARS {
         return Err(LlmError::RequestTooLarge);
@@ -302,7 +332,11 @@ pub fn redact(input: &str) -> Result<Redacted, LlmError> {
         let closed = matches!(slice.last(), Some('.' | ',' | ';' | '!' | ')' | '>' | '»' | '"'));
         url_end = (matches!(found, Some((_, _, Kind::Url))) && !closed).then_some(end);
     }
-    // 2. Textes déjà en forme de repère (aucun ne peut commencer dans un autre) ; 3. numéros, jamais à travers une zone
+    // 2. Données annoncées ou connues : nom, adresse, secret.
+    for span in personal::spans(&folded, known)? {
+        take_free(&mut spans, &mut taken, &folded, span);
+    }
+    // 3. Textes déjà en forme de repère (aucun ne peut commencer dans un autre) ; 4. numéros, jamais à travers une zone
     // prise ni depuis l'intérieur d'un numéro déjà pris.
     for i in 0..chars.len() {
         if let Some(end) = placeholder_end(&chars, i) {
@@ -389,7 +423,14 @@ mod tests {
         "gb82west12345698765432",
         "fr76 3000 6000 0112 3456 7890 189",
         "exemple.xn--p1ai/reset?token=abc",
+        "mdp: Soleil42",
+        "mot de passe : 06 12 34",
+        "je m'appelle Ahmed Benali",
+        "12 rue des Lilas, 75011 Paris",
+        "Yasmine Haddad",
+        "yasmine",
     ];
+    const KNOWN: &[Known<'static>] = &[Known::Name("Yasmine Haddad")];
     const PLAIN: &[&str] = &[
         "bonjour",
         "mosquée",
@@ -458,7 +499,7 @@ mod tests {
     proptest! {
         #[test]
         fn prop_redact_reversible_and_complete((text, secrets) in mixed()) {
-            let masked = redact(&text).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            let masked = redact(&text, KNOWN).map_err(|e| TestCaseError::fail(e.to_string()))?;
             prop_assert_eq!(masked.restore(masked.text()), text.clone());
             prop_assert!(complete(masked.text()), "incomplet : {:?}", masked.text());
             for secret in secrets {
@@ -470,7 +511,7 @@ mod tests {
         // Alphabet resserré sur les signes qui comptent (chiffres de deux écritures, `@`, `:`, `/`, `[`, `_`, lettres des
         // repères), pour que les cas limites sortent souvent.
         fn prop_redact_reversible_and_complete_on_any_text(text in "[a-zA-Z0-9@:/.w ()+\\-\\[\\]_٣＠\n]{0,60}|\\PC{0,60}") {
-            let masked = redact(&text).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            let masked = redact(&text, KNOWN).map_err(|e| TestCaseError::fail(e.to_string()))?;
             prop_assert_eq!(masked.restore(masked.text()), text.clone());
             prop_assert!(complete(masked.text()), "incomplet : {:?}", masked.text());
         }
@@ -507,7 +548,7 @@ mod tests {
             (&format!("{long}\n\nabcd4567efgh"), "[URL_1]\n\nabcd4567efgh"),
         ];
         for (input, expected) in cases {
-            let masked = redact(input)?;
+            let masked = redact(input, &[])?;
             assert_eq!(masked.text(), expected, "{input}");
             assert_eq!(masked.restore(masked.text()), input);
         }
@@ -516,10 +557,11 @@ mod tests {
 
     #[test]
     fn ac_p6_t1_redact_examples() -> Result<(), LlmError> {
-        let masked = redact("Écrivez à ali@example.org ou au 06 12 34 56 78, IBAN FR76 3000 6000 0112 3456 7890 189.")?;
+        let masked =
+            redact("Écrivez à ali@example.org ou au 06 12 34 56 78, IBAN FR76 3000 6000 0112 3456 7890 189.", &[])?;
         assert_eq!(masked.text(), "Écrivez à [EMAIL_1] ou au [TEL_1], IBAN [NUM_1].");
         // Même valeur, même repère ; les heures, versions et petits codes restent lisibles.
-        let masked = redact("ali@example.org puis ali@example.org, à 17:30, version 6.12, code 12345")?;
+        let masked = redact("ali@example.org puis ali@example.org, à 17:30, version 6.12, code 12345", &[])?;
         assert_eq!(masked.text(), "[EMAIL_1] puis [EMAIL_1], à 17:30, version 6.12, code 12345");
         // Le brouillon du modèle reçoit les valeurs ; un repère inventé par le modèle reste tel quel.
         assert_eq!(
@@ -527,7 +569,7 @@ mod tests {
             "Votre adresse : ali@example.org ([EMAIL_2])."
         );
         // Un repère déjà présent dans le message n'est pas confondu avec les nôtres.
-        let masked = redact("[EMAIL_1] et a@b.c")?;
+        let masked = redact("[EMAIL_1] et a@b.c", &[])?;
         assert_eq!(masked.text(), "[TXT_1] et [EMAIL_1]");
         assert_eq!(masked.restore(masked.text()), "[EMAIL_1] et a@b.c");
         let shown = format!("{masked:?}");
@@ -537,7 +579,7 @@ mod tests {
         for plain in
             ["de 17:30 à 18:45 le 16/12, version 6.12.3", "à 17:30:00", "voir a.b.c.d", "123456", "123    4567"]
         {
-            assert_eq!(redact(plain)?.text(), plain);
+            assert_eq!(redact(plain, &[])?.text(), plain);
         }
         // Bornes exactes : sept chiffres, quinze (téléphone) et seize (carte) ; `+` compris ; début d'IBAN exact.
         let cases = [
@@ -552,14 +594,14 @@ mod tests {
             ("[TEL_] [TEL_1x [TEL_7]", "[TEL_] [TEL_1x [TXT_1]"),
         ];
         for (input, expected) in cases {
-            assert_eq!(redact(input)?.text(), expected, "{input}");
+            assert_eq!(redact(input, &[])?.text(), expected, "{input}");
         }
         // Au-delà de la borne, refus sans rien parcourir.
-        assert_eq!(redact(&"@ ".repeat(domain::limits::AI_REDACT_MAX_CHARS)), Err(LlmError::RequestTooLarge));
+        assert_eq!(redact(&"@ ".repeat(domain::limits::AI_REDACT_MAX_CHARS), &[]), Err(LlmError::RequestTooLarge));
         // À la borne, le pire cas reste linéaire (un repère par mot) : borne de temps large, pour un build de debug.
         let start = std::time::Instant::now();
-        redact(&"@ ".repeat(domain::limits::AI_REDACT_MAX_CHARS / 2))?;
-        redact(&"1 a ".repeat(domain::limits::AI_REDACT_MAX_CHARS / 4))?;
+        redact(&"@ ".repeat(domain::limits::AI_REDACT_MAX_CHARS / 2), &[])?;
+        redact(&"1 a ".repeat(domain::limits::AI_REDACT_MAX_CHARS / 4), &[])?;
         assert!(start.elapsed() < std::time::Duration::from_secs(2));
         Ok(())
     }
