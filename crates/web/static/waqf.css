@@ -749,6 +749,10 @@ main > .warnings { margin-block: 0.75rem; }
 .passage-gestes > :is(details[open], form:has(textarea)) { flex: 1 0 100%; }
 .passage-form { margin: 0; }
 .response-text { max-inline-size: var(--texte); margin-block: 0 var(--u4); }
+/* Différences d'un article (P4-T1g2) : un fond, les signes + et − portent le sens sans la couleur. */
+.diff :is(ins, del) { text-decoration: none; }
+.diff ins { background: var(--fait-fond); }
+.diff del { background: var(--alerte-fond); }
 .repli { margin-block-start: var(--u3); border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); }
 .repli > summary { padding-inline: var(--u3); font-size: var(--t-13); font-weight: var(--gras-nom); }
 .repli > :not(summary) { margin: 0 var(--u4) var(--u4); }
