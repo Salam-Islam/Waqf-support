@@ -1,17 +1,18 @@
-//! Export CSV des chiffres de l'équipe, `/reports/csv` (P2-T6b1, SPEC F-REPORT-2, F-REPORT-4, F-REPORT-5) : un tableau
-//! (`table`), sur 4 ou 13 semaines (`weeks`). Un tableau ne se construit qu'à partir de valeurs déjà masquées
-//! (`domain::report_mask`) ; l'écran (P2-T6b2) affichera ces mêmes tableaux. Aucune donnée d'un contact : des nombres, des
+//! Chiffres de l'équipe, sur 4 ou 13 semaines (`weeks`) : écran `/reports` (P2-T6b2) et export CSV d'un tableau (`table`),
+//! `/reports/csv` (P2-T6b1, SPEC F-REPORT-2, F-REPORT-4, F-REPORT-5). Les deux montrent les mêmes tableaux, qui ne se
+//! construisent qu'à partir de valeurs déjà masquées (`domain::report_mask`). Aucune donnée d'un contact : des nombres, des
 //! codes (canal, langue, produit, thème) et, pour qui y a droit, le nom des agents. Lecture au rôle `app_ro`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+use askama::Template;
 use axum::extract::State;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
-use domain::authz::{can_see_agent_figures, can_see_reports};
+use domain::authz::{can_manage_team, can_see_agent_figures, can_see_reports};
 use domain::inbox::neutralize_bidi;
 use domain::report::{Channel, Period};
 use domain::report_mask::{Share, ShownWeek};
@@ -21,9 +22,10 @@ use store::audit::{self, AuditStoreError};
 use store::report::{self, AgentFigures, ReportError};
 
 use crate::admin_team::day;
+use crate::inbox::Nav;
 use crate::response_list::language_name;
 use crate::session::Signed;
-use crate::{AppState, i18n, no_store};
+use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Table {
@@ -70,14 +72,28 @@ impl Asked {
     }
 }
 
-/// Une case, déjà masquée.
+/// Une case, déjà masquée. L'écran et l'export écrivent autrement un jour et un délai.
 enum Cell {
     Text(String),
+    /// Ce qui s'écrit à la place d'une valeur qui ne se montre pas.
+    Hidden(String),
     Number(i64),
+    /// Jour UTC, AAAA-MM-JJ.
+    Day(String),
+    /// En minutes entières : aucun séparateur décimal, qui change d'un pays à l'autre.
+    Minutes(u64),
+}
+
+/// En-tête d'une colonne.
+enum Head {
+    Text(String),
+    Day(String),
+    /// Colonne de délais : l'export dit qu'ils sont en minutes.
+    Delay(String),
 }
 
 struct Sheet {
-    head: Vec<String>,
+    head: Vec<Head>,
     rows: Vec<Vec<Cell>>,
 }
 
@@ -85,13 +101,13 @@ struct Sheet {
 struct Cells<'a>(&'a i18n::Tr<'a>);
 
 impl Cells<'_> {
-    fn text(&self, key: &str) -> Cell {
-        Cell::Text(self.0.msg(key))
+    fn hidden(&self, key: &str) -> Cell {
+        Cell::Hidden(self.0.msg(key))
     }
 
     /// `hidden` : ce qui s'écrit à la place d'une valeur masquée.
     fn number(&self, n: Option<u64>, hidden: &str) -> Cell {
-        n.and_then(|n| i64::try_from(n).ok()).map_or_else(|| self.text(hidden), Cell::Number)
+        n.and_then(|n| i64::try_from(n).ok()).map_or_else(|| self.hidden(hidden), Cell::Number)
     }
 
     fn count(&self, n: Option<u64>) -> Cell {
@@ -103,22 +119,24 @@ impl Cells<'_> {
         self.number(n, "reports-few-or-masked")
     }
 
-    /// En minutes entières : aucun séparateur décimal, qui change d'un pays à l'autre.
-    fn minutes(&self, d: Option<Duration>) -> Cell {
-        self.number(d.map(|d| d.as_secs() / 60), "reports-no-delay")
+    fn delay(&self, d: Option<Duration>) -> Cell {
+        d.map_or_else(|| self.hidden("reports-no-delay"), |d| Cell::Minutes(d.as_secs() / 60))
     }
 
     fn share(&self, share: Option<Share>) -> Cell {
-        Cell::Text(match share {
-            None => self.0.msg("reports-no-share"),
-            Some(Share::Exact(n)) => self.0.with("reports-share", n),
-            Some(Share::AtLeast(n)) => self.0.with("reports-at-least", n),
-            Some(Share::AtMost(n)) => self.0.with("reports-at-most", n),
-        })
+        let (key, n) = match share {
+            None => return self.hidden("reports-no-share"),
+            Some(Share::Exact(n)) => ("reports-share", n),
+            Some(Share::AtLeast(n)) => ("reports-at-least", n),
+            Some(Share::AtMost(n)) => ("reports-at-most", n),
+        };
+        Cell::Text(self.0.with(key, n))
     }
 
-    fn head(&self, keys: &[&str]) -> Vec<String> {
-        keys.iter().map(|key| self.0.msg(key)).collect()
+    fn head(&self, keys: &[&str]) -> Vec<Head> {
+        let delay = |key: &str| key.ends_with("-median") || key.ends_with("-p90");
+        let head = |key: &&str| if delay(key) { Head::Delay(self.0.msg(key)) } else { Head::Text(self.0.msg(key)) };
+        keys.iter().map(head).collect()
     }
 }
 
@@ -127,7 +145,14 @@ fn date(micros: i64) -> String {
     Timestamp::from_unix_micros(micros).map(day).unwrap_or_default()
 }
 
-fn weekly(tr: &i18n::Tr<'_>, weeks: &[ShownWeek], period: &Period) -> Sheet {
+/// Jusqu'à quand les réouvertures de la dernière semaine bougent encore (relecture de la PR 305).
+fn moving(tr: &i18n::Tr<'_>, period: &Period) -> String {
+    let window = i64::try_from(limits::REPORT_RETURN_WINDOW.as_micros()).unwrap_or_default();
+    // Dernier jour compris : la fenêtre se ferme le lendemain à 0 h UTC.
+    tr.with("reports-moving", tr.day(&date(period.end_micros() + window - 1)))
+}
+
+fn weekly(tr: &i18n::Tr<'_>, weeks: &[ShownWeek]) -> Sheet {
     let c = Cells(tr);
     let head = c.head(&[
         "reports-week",
@@ -148,33 +173,27 @@ fn weekly(tr: &i18n::Tr<'_>, weeks: &[ShownWeek], period: &Period) -> Sheet {
         "reports-resolution-target",
         "reports-resolved-system",
         "reports-reopened",
-        "reports-note",
     ]);
-    // La fenêtre de retour de la dernière semaine est encore ouverte (relecture de la PR 305).
-    let window = i64::try_from(limits::REPORT_RETURN_WINDOW.as_micros()).unwrap_or_default();
-    // Dernier jour compris : la fenêtre se ferme le lendemain à 0 h UTC.
-    let moving = tr.with("reports-moving", tr.day(&date(period.end_micros() + window - 1)));
     let row = |w: &ShownWeek| {
         vec![
-            Cell::Text(date(w.week.start_micros())),
+            Cell::Day(date(w.week.start_micros())),
             c.count(w.received),
-            w.trend.map_or_else(|| c.text("reports-no-trend"), Cell::Number),
+            w.trend.map_or_else(|| c.hidden("reports-no-trend"), Cell::Number),
             c.count(w.open_under_3_days),
             c.count(w.open_3_to_7_days),
             c.count(w.open_over_7_days),
             c.count(w.pending),
             c.count(w.snoozed),
             c.count(w.first_response.count),
-            c.minutes(w.first_response.median),
-            c.minutes(w.first_response.p90),
+            c.delay(w.first_response.median),
+            c.delay(w.first_response.p90),
             c.share(w.first_response.within_target),
             c.count(w.resolution.count),
-            c.minutes(w.resolution.median),
-            c.minutes(w.resolution.p90),
+            c.delay(w.resolution.median),
+            c.delay(w.resolution.p90),
             c.share(w.resolution.within_target),
             c.count(w.resolved_by_system),
             c.share(w.reopened),
-            Cell::Text(if w.week == period.last() { moving.clone() } else { String::new() }),
         ]
     };
     Sheet { head, rows: weeks.iter().map(row).collect() }
@@ -190,8 +209,8 @@ fn breakdown<K: Ord>(
     name: impl Fn(&K) -> String,
 ) -> Sheet {
     let c = Cells(tr);
-    let mut head = vec![tr.msg(title)];
-    head.extend(weeks.iter().map(|w| date(w.week.start_micros())));
+    let mut head = vec![Head::Text(tr.msg(title))];
+    head.extend(weeks.iter().map(|w| Head::Day(date(w.week.start_micros()))));
     let values: BTreeSet<&K> = weeks.iter().flat_map(|w| of(w).keys()).collect();
     let line = |label, value: Option<&K>| {
         let cell = |w| c.part(value.and_then(|value| of(w).get(value)).copied());
@@ -226,15 +245,29 @@ fn by_agent(tr: &i18n::Tr<'_>, agents: &[AgentFigures], period: &Period) -> Shee
         period.each().zip(&agent.weeks).map(move |(week, w)| {
             vec![
                 Cell::Text(name.clone()),
-                Cell::Text(date(week.start_micros())),
+                Cell::Day(date(week.start_micros())),
                 c.part(w.resolved),
                 c.count(w.replies),
-                c.minutes(w.first_response),
-                c.minutes(w.resolution),
+                c.delay(w.first_response),
+                c.delay(w.resolution),
             ]
         })
     });
     Sheet { head, rows: rows.collect() }
+}
+
+/// Le tableau demandé, sauf celui des agents : il se lit autrement (`by_agent`).
+fn by_week(tr: &i18n::Tr<'_>, table: Table, weeks: &[ShownWeek]) -> Sheet {
+    let code = |value: &Option<String>| value.as_deref().map_or_else(|| tr.msg("reports-none"), neutralize_bidi);
+    let channel = |channel: &Channel| tr.msg(channel_key(*channel));
+    let language = |value: &Option<String>| value.as_deref().map_or_else(|| code(value), |v| language_name(tr, v));
+    match table {
+        Table::Channels => breakdown(tr, "reports-channel", weeks, |w| &w.by_channel, channel),
+        Table::Languages => breakdown(tr, "reports-language", weeks, |w| &w.by_language, language),
+        Table::Products => breakdown(tr, "reports-product", weeks, |w| &w.by_product, code),
+        Table::Topics => breakdown(tr, "reports-topic", weeks, |w| &w.by_topic, code),
+        Table::Weeks | Table::Agents => weekly(tr, weeks),
+    }
 }
 
 /// Un texte entre guillemets. Un tableur lit comme une formule une case qui commence par `=`, `+`, `-`, `@` (ou leur
@@ -247,13 +280,18 @@ fn quoted(text: &str) -> String {
 }
 
 /// UTF-8 avec sa marque (le tableur lit l'arabe et les accents) ; séparateur attendu par un tableur en français, ou virgule.
-fn csv(sheet: &Sheet, lang: &str) -> String {
-    let separator = if lang == "fr" { ";" } else { "," };
+fn csv(sheet: &Sheet, tr: &i18n::Tr<'_>) -> String {
+    let separator = if tr.lang() == "fr" { ";" } else { "," };
     let field = |cell: &Cell| match cell {
-        Cell::Text(text) => quoted(text),
+        Cell::Text(text) | Cell::Hidden(text) | Cell::Day(text) => quoted(text),
         Cell::Number(n) => n.to_string(),
+        Cell::Minutes(n) => n.to_string(),
     };
-    let head = sheet.head.iter().map(|text| quoted(text)).collect::<Vec<_>>();
+    let title = |head: &Head| match head {
+        Head::Text(text) | Head::Day(text) => quoted(text),
+        Head::Delay(text) => quoted(&format!("{text} ({})", tr.msg("reports-in-minutes"))),
+    };
+    let head = sheet.head.iter().map(title).collect::<Vec<_>>();
     let rows = sheet.rows.iter().map(|row| row.iter().map(field).collect::<Vec<_>>());
     let lines = std::iter::once(head).chain(rows).map(|line| line.join(separator) + "\r\n");
     std::iter::once("\u{feff}".to_owned()).chain(lines).collect()
@@ -302,22 +340,20 @@ pub(crate) async fn export(
     let own = (asked.table == Table::Agents).then(|| can_see_agent_figures(&principal, asked.agent)).transpose();
     let Ok(agents) = own else { return StatusCode::FORBIDDEN.into_response() };
     let Some(ro) = &state.reports else { return refused("reports-unavailable") };
-    let code = |value: &Option<String>| value.as_deref().map_or_else(|| tr.msg("reports-none"), neutralize_bidi);
     let sheet = async {
         if let Some(cap) = agents {
             return Ok(by_agent(&tr, &report::agents(ro, &cap, &period).await?, &period));
         }
         let weeks = report::shown(ro, &cap, &period, &state.settings.sla).await?;
-        let channel = |channel: &Channel| tr.msg(channel_key(*channel));
-        let language = |value: &Option<String>| value.as_deref().map_or_else(|| code(value), |v| language_name(&tr, v));
-        Ok::<_, ReportError>(match asked.table {
-            Table::Channels => breakdown(&tr, "reports-channel", &weeks, |w| &w.by_channel, channel),
-            Table::Languages => breakdown(&tr, "reports-language", &weeks, |w| &w.by_language, language),
-            Table::Products => breakdown(&tr, "reports-product", &weeks, |w| &w.by_product, code),
-            Table::Topics => breakdown(&tr, "reports-topic", &weeks, |w| &w.by_topic, code),
-            // `Agents` est déjà rendu plus haut.
-            Table::Weeks | Table::Agents => weekly(&tr, &weeks, &period),
-        })
+        let mut sheet = by_week(&tr, asked.table, &weeks);
+        if asked.table == Table::Weeks {
+            sheet.head.push(Head::Text(tr.msg("reports-note")));
+            let last = sheet.rows.len().saturating_sub(1);
+            for (at, row) in sheet.rows.iter_mut().enumerate() {
+                row.push(Cell::Text(if at == last { moving(&tr, &period) } else { String::new() }));
+            }
+        }
+        Ok::<_, ReportError>(sheet)
     };
     let sheet = match sheet.await {
         Ok(sheet) => sheet,
@@ -341,12 +377,165 @@ pub(crate) async fn export(
         (CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
         (CONTENT_DISPOSITION, format!("attachment; filename=\"{file}\"")),
     ];
-    no_store((headers, csv(&sheet, tr.lang())).into_response())
+    no_store((headers, csv(&sheet, &tr)).into_response())
+}
+
+/// Une ligne à l'écran : l'agent et son nombre de semaines (sur sa première ligne), l'intitulé, puis les cases.
+struct Line {
+    agent: Option<(String, usize)>,
+    label: String,
+    cells: Vec<Shown>,
+}
+
+/// Une case écrite pour l'écran ; `hidden` : la valeur ne se montre pas.
+struct Shown {
+    text: String,
+    hidden: bool,
+}
+
+struct View {
+    name: &'static str,
+    title: String,
+    head: Vec<String>,
+    lines: Vec<Line>,
+}
+
+/// « 2 j 3 h », « 5 h 10 min » ou « 12 min ».
+fn delay(tr: &i18n::Tr<'_>, minutes: u64) -> String {
+    let (days, hours, rest) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+    let units = match (days, hours) {
+        (0, 0) => [("reports-min", rest), ("", 0)],
+        (0, _) => [("reports-hours", hours), ("reports-min", rest)],
+        _ => [("reports-days", days), ("reports-hours", hours)],
+    };
+    let [(first, n), (second, m)] = units;
+    let first = tr.with(first, n);
+    if m == 0 { first } else { format!("{first}{}{}", tr.msg("reports-and"), tr.with(second, m)) }
+}
+
+fn shown(tr: &i18n::Tr<'_>, cell: &Cell) -> Shown {
+    let text = match cell {
+        Cell::Text(text) | Cell::Hidden(text) => text.clone(),
+        // Isolé : le signe reste devant le nombre dans une page en arabe.
+        Cell::Number(n) => format!("\u{2066}{n}\u{2069}"),
+        Cell::Day(day) => tr.day(day),
+        Cell::Minutes(n) => delay(tr, *n),
+    };
+    Shown { text, hidden: matches!(cell, Cell::Hidden(_)) }
+}
+
+fn title(tr: &i18n::Tr<'_>, head: &Head) -> String {
+    match head {
+        Head::Text(text) | Head::Delay(text) => text.clone(),
+        Head::Day(day) => tr.day(day),
+    }
+}
+
+/// Les semaines passent en colonnes, comme dans les répartitions : dix-huit colonnes ne tiennent pas à l'écran.
+fn turned(tr: &i18n::Tr<'_>, sheet: &Sheet) -> (Vec<String>, Vec<Line>) {
+    let mut columns: Vec<_> = sheet.rows.iter().map(|row| row.iter()).collect();
+    let mut next = || columns.iter_mut().filter_map(Iterator::next).map(|cell| shown(tr, cell)).collect::<Vec<_>>();
+    let mut head = vec![tr.msg("reports-indicator")];
+    head.extend(next().into_iter().map(|week| week.text));
+    let line = |label: &Head| Line { agent: None, label: title(tr, label), cells: next() };
+    (head, sheet.head.iter().skip(1).map(line).collect())
+}
+
+/// Une ligne par rangée. `weeks` : nombre de semaines par agent, quand la première case est son nom.
+fn straight(tr: &i18n::Tr<'_>, sheet: &Sheet, weeks: Option<usize>) -> (Vec<String>, Vec<Line>) {
+    let line = |(at, row): (usize, &Vec<Cell>)| {
+        let mut cells = row.iter().map(|cell| shown(tr, cell));
+        let agent = weeks.and_then(|n| Some((cells.next()?.text, n))).filter(|(_, n)| at % n == 0);
+        Line { agent, label: cells.next().map(|cell| cell.text).unwrap_or_default(), cells: cells.collect() }
+    };
+    (sheet.head.iter().map(|head| title(tr, head)).collect(), sheet.rows.iter().enumerate().map(line).collect())
+}
+
+#[derive(Template)]
+#[template(path = "reports.html")]
+struct ReportsPage<'a> {
+    tr: i18n::Tr<'a>,
+    nav: Nav,
+    csrf_token: String,
+    weeks: u8,
+    moving: String,
+    views: Vec<View>,
+    /// Pourquoi il n'y a pas de tableaux (clé de traduction).
+    refused: Option<&'static str>,
+}
+
+/// Écran « Chiffres » : tous les tableaux auxquels l'agent a droit, sur la période demandée.
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    let Some(asked) = Asked::read(&uri) else { return StatusCode::BAD_REQUEST.into_response() };
+    let (Ok(cap), Ok(period)) = (can_see_reports(&principal), Period::ending_before(state.clock.now(), asked.weeks))
+    else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    let own = can_see_agent_figures(&principal, None).ok();
+    let read = async {
+        let Some(ro) = &state.reports else { return Ok(None) };
+        let agents = match &own {
+            Some(cap) => Some(report::agents(ro, cap, &period).await?),
+            None => None,
+        };
+        Ok(Some((report::shown(ro, &cap, &period, &state.settings.sla).await?, agents)))
+    };
+    let (found, refused) = match read.await {
+        Ok(Some(found)) => (found, None),
+        Ok(None) => ((Vec::new(), None), Some("reports-unavailable")),
+        Err(ReportError::TooMany) => ((Vec::new(), None), Some("reports-too-many")),
+        Err(error) => {
+            tracing::error!(%error, "chiffres de l'équipe : erreur");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let (mut weeks, agents) = found;
+    // La dernière semaine d'abord : c'est elle qu'on vient lire, et sur un téléphone les autres défilent.
+    weeks.reverse();
+    let agents_title = if can_manage_team(&principal).is_ok() { "reports-by-agent" } else { "reports-mine" };
+    let view = |tr: &i18n::Tr<'_>, table: Table, name| {
+        let (title, (head, lines)) = match table {
+            Table::Weeks => (tr.msg("reports-by-week"), turned(tr, &by_week(tr, table, &weeks))),
+            Table::Agents => {
+                let mut sheet = by_agent(tr, agents.as_ref()?, &period);
+                let weeks = usize::from(asked.weeks);
+                sheet.rows.chunks_mut(weeks).for_each(<[_]>::reverse);
+                (tr.msg(agents_title), straight(tr, &sheet, Some(weeks)))
+            }
+            _ => {
+                let (head, lines) = straight(tr, &by_week(tr, table, &weeks), None);
+                (head.first().cloned().unwrap_or_default(), (head, lines))
+            }
+        };
+        Some(View { name, title, head, lines })
+    };
+    let mut page = with_nav(&state, &headers, &principal, "/reports", |tr, csrf_token, nav| {
+        let tables = if refused.is_none() { Table::ALL.as_slice() } else { &[] };
+        let views = tables.iter().filter_map(|(table, name)| view(&tr, *table, *name)).collect();
+        render(&ReportsPage { moving: moving(&tr, &period), nav, csrf_token, weeks: asked.weeks, views, refused, tr })
+    })
+    .await;
+    if refused.is_some() && page.status() == StatusCode::OK {
+        *page.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+    }
+    page
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Cell, Sheet, csv, quoted};
+    use axum::http::{HeaderMap, HeaderValue, header::ACCEPT_LANGUAGE};
+
+    use super::{Cell, Head, Sheet, csv, delay, quoted};
+    use crate::i18n::I18n;
+
+    fn wanted(lang: &'static str) -> HeaderMap {
+        HeaderMap::from_iter([(ACCEPT_LANGUAGE, HeaderValue::from_static(lang))])
+    }
 
     /// Aucune case ne démarre une formule dans un tableur, même cachée derrière un blanc ou en pleine chasse.
     #[test]
@@ -360,8 +549,27 @@ mod tests {
 
     #[test]
     fn ac_p2_t6b_csv_numbers_bare_and_separator_by_language() {
-        let sheet = Sheet { head: vec!["a".into()], rows: vec![vec![Cell::Number(-3), Cell::Text("x".into())]] };
-        assert_eq!(csv(&sheet, "fr"), "\u{feff}\"a\"\r\n-3;\"x\"\r\n");
-        assert_eq!(csv(&sheet, "ar"), "\u{feff}\"a\"\r\n-3,\"x\"\r\n");
+        let sheet =
+            Sheet { head: vec![Head::Text("a".into())], rows: vec![vec![Cell::Number(-3), Cell::Text("x".into())]] };
+        let i18n = I18n::load().unwrap();
+        assert_eq!(csv(&sheet, &i18n.negotiate(&wanted("fr"))), "\u{feff}\"a\"\r\n-3;\"x\"\r\n");
+        assert_eq!(csv(&sheet, &i18n.negotiate(&wanted("ar"))), "\u{feff}\"a\"\r\n-3,\"x\"\r\n");
+    }
+
+    /// Un délai se lit en jours et heures, sans unité vide.
+    #[test]
+    fn ac_p2_t6b_delay_in_days_and_hours() {
+        let i18n = I18n::load().unwrap();
+        for (minutes, fr, ar) in [
+            (0, "0 min", "0 دقيقة"),
+            (59, "59 min", "59 دقيقة"),
+            (300, "5 h", "5 ساعات"),
+            (310, "5 h 10 min", "5 ساعات و10 دقائق"),
+            (2880, "2 j", "يومان"),
+            (3065, "2 j 3 h", "يومان و3 ساعات"),
+        ] {
+            let read = |lang| delay(&i18n.negotiate(&wanted(lang)), minutes).replace('\u{a0}', " ");
+            assert_eq!((read("fr").as_str(), read("ar").as_str()), (fr, ar));
+        }
     }
 }

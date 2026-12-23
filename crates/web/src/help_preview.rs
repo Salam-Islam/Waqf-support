@@ -48,9 +48,12 @@ async fn rendered(slots: &Arc<Semaphore>, body: ArticleBody, locale: Locale) -> 
         article_html::render(&body, locale)
     });
     match done.await {
-        Ok(Ok(html)) => Ok(html),
+        Ok(Ok(rendered)) => Ok(rendered.html),
         Ok(Err(RenderError::TooDeep)) => Err((StatusCode::UNPROCESSABLE_ENTITY, "kb-field-body", "kb-preview-deep")),
         Ok(Err(RenderError::TooLarge)) => Err((StatusCode::UNPROCESSABLE_ENTITY, "kb-field-body", "kb-preview-heavy")),
+        Ok(Err(RenderError::TooManyImages)) => {
+            Err((StatusCode::UNPROCESSABLE_ENTITY, "kb-field-body", "kb-preview-images"))
+        }
         Err(error) => {
             tracing::error!(%error, "aperçu d'un article interrompu");
             Err((StatusCode::INTERNAL_SERVER_ERROR, "kb-field-body", "kb-preview-failed"))

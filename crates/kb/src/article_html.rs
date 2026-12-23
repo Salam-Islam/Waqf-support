@@ -1,16 +1,18 @@
 //! Texte Markdown d'un article vers du HTML sûr (P4-T1d, SPEC F-KB-1). Deux barrières : ce module n'écrit que ses propres
 //! balises et échappe tout le reste, puis `ammonia` n'en laisse passer que la même liste.
 //!
-//! CommonMark seul, sans extension. Le HTML écrit dans le Markdown s'affiche comme du texte. Aucune ressource n'est
-//! chargée : une image montre son texte de remplacement (les images viendront de P4-T1e), une vidéo YouTube est un lien
-//! suivi de son minutage. Un lien refusé garde son libellé.
+//! CommonMark seul, sans extension. Le HTML écrit dans le Markdown s'affiche comme du texte. Rien n'est chargé
+//! d'ailleurs : la seule image admise est une image envoyée (P4-T1e, `domain::article_image`), une vidéo YouTube est un
+//! lien suivi de son minutage. Une image ou un lien refusé garde son texte, et `Rendered::dropped` le dit à l'auteur.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use ammonia::{Builder, UrlRelative};
+use domain::ArticleImageId;
 use domain::article::{ArticleBody, displayable};
+use domain::article_image::{address, cited, parse_address};
 use domain::email::EmailAddress;
 use domain::limits;
 use domain::locale::Locale;
@@ -35,16 +37,47 @@ impl fmt::Debug for ArticleHtml {
     }
 }
 
+/// Ce que le rendu n'a pas montré comme écrit : à dire à l'auteur, jamais au public.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Dropped {
+    /// Le libellé d'un lien refusé ; seul ce texte s'affiche.
+    Link(String),
+    /// Le texte de remplacement d'une image qui n'est pas une image envoyée ; seul ce texte s'affiche.
+    ImageAddress(String),
+    /// Une image sans texte de remplacement (une lettre ou un chiffre au moins) : un lecteur d'écran n'en dirait rien.
+    ImageText(ArticleImageId),
+}
+
+/// Le genre seulement, comme `ArticleHtml`.
+impl fmt::Debug for Dropped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Link(_) => "Link",
+            Self::ImageAddress(_) => "ImageAddress",
+            Self::ImageText(_) => "ImageText",
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rendered {
+    pub html: ArticleHtml,
+    /// Dans l'ordre du texte, `ARTICLE_DROPPED_MAX` au plus.
+    pub dropped: Vec<Dropped>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RenderError {
     #[error("listes, citations ou mises en forme trop imbriquées")]
     TooDeep,
     #[error("page trop lourde une fois mise en forme")]
     TooLarge,
+    #[error("trop d'images dans l'article")]
+    TooManyImages,
 }
 
 /// Balises d'un article ; `render` n'en écrit pas d'autre.
-const TAGS: [&str; 19] = [
+const TAGS: [&str; 20] = [
     "a",
     "blockquote",
     "br",
@@ -57,6 +90,7 @@ const TAGS: [&str; 19] = [
     "h5",
     "h6",
     "hr",
+    "img",
     "li",
     "ol",
     "p",
@@ -73,16 +107,18 @@ const ANCHOR_PREFIX: &str = "s-";
 
 /// La boîte rendue porte la langue et le sens d'écriture de l'article, quels que soient ceux de la page autour.
 /// Du calcul seulement, qui suit la taille du texte ; un texte hors bornes est refusé, jamais coupé.
-pub fn render(body: &ArticleBody, locale: Locale) -> Result<ArticleHtml, RenderError> {
+pub fn render(body: &ArticleBody, locale: Locale) -> Result<Rendered, RenderError> {
     if body.as_str().lines().any(|line| containers(line) > limits::ARTICLE_HTML_MAX_DEPTH) {
         return Err(RenderError::TooDeep);
     }
-    let mut page = Page::default();
+    let cited = cited(body).map_err(|_| RenderError::TooManyImages)?;
+    let mut page = Page { cited, ..Page::default() };
     for event in Parser::new(body.as_str()) {
         page.event(event)?;
     }
     let dir = if locale.is_rtl() { "rtl" } else { "ltr" };
-    clean(&format!("<div lang=\"{locale}\" dir=\"{dir}\">{}</div>", page.out)).map(ArticleHtml)
+    let html = clean(&format!("<div lang=\"{locale}\" dir=\"{dir}\">{}</div>", page.out)).map(ArticleHtml)?;
+    Ok(Rendered { html, dropped: page.dropped })
 }
 
 /// Marques de citation et de liste au début d'une ligne : `> - 1. a` en a trois. Comptées avant la lecture : des
@@ -112,6 +148,7 @@ pub fn clean(html: &str) -> Result<String, RenderError> {
         ("a", HashSet::from(["href", "dir"])),
         ("code", HashSet::from(["dir"])),
         ("div", HashSet::from(["lang", "dir"])),
+        ("img", HashSet::from(["src", "alt", "loading"])),
         ("ol", HashSet::from(["start"])),
         ("pre", HashSet::from(["dir"])),
         ("span", HashSet::from(["dir"])),
@@ -130,6 +167,8 @@ pub fn clean(html: &str) -> Result<String, RenderError> {
         .attribute_filter(|_, attribute, value| {
             let kept = match attribute {
                 "href" => destination(value).is_some(),
+                "src" => parse_address(value).is_some(),
+                "loading" => value == "lazy",
                 "id" => value.starts_with(ANCHOR_PREFIX),
                 _ => true,
             };
@@ -137,8 +176,24 @@ pub fn clean(html: &str) -> Result<String, RenderError> {
         })
         .clean(html)
         .to_string();
+    let clean = without_unknown_images(clean);
     bounded(&clean)?;
     Ok(clean)
+}
+
+/// `ammonia` retire l'adresse refusée d'une image, pas sa balise : ici, l'image part entière. Il échappe `<`, `>` et `"`
+/// dans un texte comme dans un attribut : `<img` ne commence qu'une vraie balise, et ` src="` qu'un vrai attribut.
+fn without_unknown_images(html: String) -> String {
+    let mut parts = html.split("<img");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (tag, rest) = part.split_once('>').unwrap_or_default();
+        if tag.contains(" src=\"") {
+            out.push_str(&format!("<img{tag}>"));
+        }
+        out.push_str(rest);
+    }
+    out
 }
 
 /// Où mène un lien, une fois admis.
@@ -215,6 +270,14 @@ struct Heading {
     text: String,
 }
 
+struct Image {
+    /// L'image envoyée ; absente si l'adresse est refusée.
+    id: Option<ArticleImageId>,
+    /// Où commence son texte dans `Page::out`.
+    from: usize,
+    text: String,
+}
+
 #[derive(Default)]
 struct Page {
     out: String,
@@ -224,15 +287,32 @@ struct Page {
     anchors: HashSet<String>,
     /// Dernier numéro donné à une ancre : mille titres pareils ne se comparent pas deux à deux.
     numbers: HashMap<String, usize>,
-    /// Images ouvertes : seul leur texte s'affiche.
+    /// Images que la publication vérifie : aucune autre ne s'affiche.
+    cited: Vec<ArticleImageId>,
+    /// Images ouvertes : celle du dehors s'affiche, les autres ne donnent que leur texte.
     images: usize,
+    image: Option<Image>,
+    /// Libellé du lien refusé en cours (un lien n'en contient pas d'autre).
+    refused_link: Option<String>,
+    dropped: Vec<Dropped>,
 }
 
 impl Page {
     fn event(&mut self, event: Event<'_>) -> Result<(), RenderError> {
         match event {
-            Event::Start(Tag::Image { .. }) => self.images += 1,
-            Event::End(TagEnd::Image) => self.images = self.images.saturating_sub(1),
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                if self.images == 0 {
+                    let id = parse_address(&dest_url).filter(|id| self.cited.contains(id));
+                    self.image = Some(Image { id, from: self.out.len(), text: String::new() });
+                }
+                self.images += 1;
+            }
+            Event::End(TagEnd::Image) => {
+                self.images = self.images.saturating_sub(1);
+                if self.images == 0 {
+                    self.end_image();
+                }
+            }
             Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => self.text(&text),
             Event::SoftBreak => self.text("\n"),
             Event::Code(text) if self.images > 0 => self.text(&text),
@@ -249,7 +329,12 @@ impl Page {
                 self.open.pop();
                 self.end_heading();
             }
-            Event::End(_) => {
+            Event::End(end) => {
+                if end == TagEnd::Link
+                    && let Some(label) = self.refused_link.take()
+                {
+                    self.report(Dropped::Link(label));
+                }
                 let close = self.open.pop().unwrap_or_default();
                 self.out.push_str(&close);
             }
@@ -273,7 +358,11 @@ impl Page {
                 self.heading = Some(Heading { level: shifted(level), from: self.out.len(), text: String::new() });
                 return Cow::default();
             }
-            Tag::Link { link_type, dest_url, .. } => return self.link(link_type, &dest_url).unwrap_or_default(),
+            Tag::Link { link_type, dest_url, .. } => {
+                let close = self.link(link_type, &dest_url);
+                self.refused_link = close.is_none().then(String::new);
+                return close.unwrap_or_default();
+            }
             Tag::List(Some(first)) if first != 1 => {
                 self.out.push_str(&format!("<ol start=\"{first}\">\n"));
                 return Cow::Borrowed("</ol>\n");
@@ -314,7 +403,32 @@ impl Page {
         if let Some(heading) = &mut self.heading {
             heading.text.push_str(&shown);
         }
+        if let Some(image) = &mut self.image {
+            image.text.push_str(&shown);
+        }
+        if let Some(label) = &mut self.refused_link {
+            label.push_str(&shown);
+        }
         self.out.push_str(&escape(&shown));
+    }
+
+    fn report(&mut self, dropped: Dropped) {
+        if self.dropped.len() < limits::ARTICLE_DROPPED_MAX {
+            self.dropped.push(dropped);
+        }
+    }
+
+    /// Le texte d'une image est déjà écrit : une image admise le remplace, une image refusée le laisse.
+    fn end_image(&mut self) {
+        let Some(Image { id, from, text }) = self.image.take() else { return };
+        match id {
+            None => self.report(Dropped::ImageAddress(text)),
+            Some(id) if !text.contains(char::is_alphanumeric) => self.report(Dropped::ImageText(id)),
+            Some(id) => {
+                self.out.truncate(from);
+                self.out.push_str(&format!("<img src=\"{}\" alt=\"{}\" loading=\"lazy\">", address(id), escape(&text)));
+            }
+        }
     }
 
     /// Un titre ne contient ni bloc ni autre titre : sa balise s'écrit quand son texte, donc son ancre, est connu.
