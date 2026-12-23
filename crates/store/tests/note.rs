@@ -98,7 +98,7 @@ async fn ac_p1_t10_note_written_without_outbox() -> TestResult {
     let note = |text: &str, at| ("internal_note".to_owned(), "none".to_owned(), AGENT.to_owned(), text.to_owned(), at);
     assert_eq!(rows, vec![note("Vu au téléphone,\n**ne pas** relancer.", NOW), note("Deuxième note", NOW + 1)]);
     assert_eq!(count(&pool, updated).await?, 1_767_225_600);
-    // Une assignation, elle, compte comme activité.
+    // Une assignation non plus (F-INBOX-2, décision du 23 déc. 2026).
     let agent = AgentId::parse(AGENT)?;
     let cap = can_assign(&testkit::active_principal(agent, Role::Agent)?)?;
     let repo = PgRepo::new(app.clone());
@@ -106,7 +106,7 @@ async fn ac_p1_t10_note_written_without_outbox() -> TestResult {
     let at = Timestamp::from_unix_micros(NOW + 2)?;
     let assign = decide(&state, Command::Assign { cap, agent }, at)?;
     repo.commit(Change { decided: &assign, now: at, outbox: &[], audit: None }).await?;
-    assert!(count(&pool, updated).await? > 1_767_225_600);
+    assert_eq!(count(&pool, updated).await?, 1_767_225_600);
     assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 0);
     let events: Vec<String> =
         sqlx::query_scalar("SELECT type FROM conversation_events ORDER BY id").fetch_all(&pool).await?;
