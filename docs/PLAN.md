@@ -697,7 +697,7 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
   - **[x] P4-T1f1b — Modifier et voir l'aperçu** (`/kb/{id}`, `/kb/preview`) : enregistrement depuis la révision lue (conflit dit, saisie gardée), aperçu du texte saisi ; un rendu refusé (`RenderError`) se dit.
   - **[x] P4-T1f2 — Relecture et publication** (`/kb/{id}/step/{geste}`, `web::help_steps`) : proposer, renvoyer, publier, dépublier, archiver, restaurer, « toujours juste » ; chaque geste exige la révision lue et le texte affiché ; contrôle du rendu avant de publier, le même dans l'aperçu (liens et images écartés, image pas prête). Tests : `ac_p4_t1f_*`.
   - **[x] P4-T1f2b — Métadonnées et adresse** (`web::help_info`) : panneau repliable (qui garantit, produits, plateformes, versions de l'application, période en jours UTC), adresse et collection tant que l'article n'a jamais été publié. Tests : `ac_p4_t1f_*`.
-  - **[ ] P4-T1f2c — Collections** (`/kb/collections`, D14) : créer, renommer par langue, ranger au clavier.
+  - **[x] P4-T1f2c — Collections** (`/kb/collections`, D14, `web::help_collections`) : créer, renommer par langue, monter et descendre au clavier. Tests : `ac_p4_t1f_*`.
   - **[ ] P4-T1f3 — Traduction face à l'original, et images**.
 - **[x] P4-T1g1 — Historique, cœur et lecture** (F-KB-2, sans écran) : différences par lignes (`domain::text_diff`, coût borné, zones identiques repliables) ; versions publiées d'un article, de la plus récente à la plus ancienne, 50 par page (`store::articles::versions`). Tests : `ac_p4_t1g_*`.
 - **[ ] P4-T1g2 — Historique, écran** : liste des versions et différences entre deux d'entre elles (FR et arabe, clavier) ; dit les lignes abîmées (`History::unreadable`).

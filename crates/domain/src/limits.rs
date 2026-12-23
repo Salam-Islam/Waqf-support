@@ -917,6 +917,8 @@ pub const ARTICLE_FORM_MAX_BYTES: usize = 6 * ARTICLE_BODY_MAX_BYTES + 4 * KIB;
 pub const ARTICLE_PREVIEWS_MAX: usize = 4;
 /// Création d'une collection (un titre et une adresse encodés), et métadonnées d'un article.
 pub const COLLECTION_FORM_MAX_BYTES: usize = 4 * KIB;
+/// Titres d'une collection, un champ par langue (P4-T1f2c) : le plus long titre admis passe dans chaque langue.
+pub const COLLECTION_TITLES_FORM_MAX_BYTES: usize = 64 * KIB;
 pub const ARTICLE_SLUG_MAX_BYTES: usize = 80;
 /// Langues d'un article, au plus : autant que pour une réponse de la bibliothèque.
 pub const ARTICLE_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;

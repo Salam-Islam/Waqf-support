@@ -68,6 +68,7 @@ struct ListPage<'a> {
     nav: Nav,
     csrf_token: String,
     shelves: Vec<Shelf>,
+    may_collect: bool,
     /// Lignes que la base ne rend pas lisibles, à dire.
     unreadable: usize,
 }
@@ -159,7 +160,7 @@ pub(crate) async fn page(State(state): State<AppState>, editor: Editor, headers:
         // Un article dont la collection manque ou ne se lit pas n'a pas de place : il est compté, jamais tu.
         let placed: usize = shelves.iter().flat_map(|shelf| &shelf.lines).map(|line| line.pages.len()).sum();
         let unreadable = unreadable + articles.len().saturating_sub(placed);
-        render(&ListPage { tr, nav, csrf_token, shelves, unreadable })
+        render(&ListPage { tr, nav, csrf_token, shelves, may_collect: editor.publish.is_some(), unreadable })
     })
     .await
 }

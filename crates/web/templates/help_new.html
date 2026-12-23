@@ -15,15 +15,7 @@
 {%- if collections.is_empty() %}
 <p>{{ tr.msg("kb-no-collection") }}{% if !may_collect %} {{ tr.msg("kb-ask-collection") }}{% endif %}</p>
 {%- if may_collect %}
-<h2>{{ tr.msg("kb-collection-new") }}</h2>
-<form class="response-form" method="post" action="/kb/collections" hx-post="/kb/collections" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
-<label>{{ tr.msg("kb-collection-title") }}
-<input name="title" data-field="kb-collection-title" required maxlength="150" autocomplete="off" lang="fr" dir="ltr" value="{{ draft.shelf_title }}"></label>
-<label>{{ tr.msg("kb-collection-slug") }}
-<input name="slug" data-field="kb-collection-slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help" value="{{ draft.shelf_slug }}"></label>
-<p class="hint" id="slug-help">{{ tr.msg("kb-collection-slug-help") }}</p>
-<p><button class="btn">{{ tr.msg("kb-collection-create") }}</button></p>
-</form>
+<p><a class="btn" href="/kb/collections">{{ tr.msg("kb-collection-create") }}</a></p>
 {%- endif %}
 {%- else %}
 <div class="face">

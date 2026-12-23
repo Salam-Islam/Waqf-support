@@ -1,0 +1,49 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("kb-collections") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/kb">{{ tr.msg("rail-kb") }}</a></p>
+<h1>{{ tr.msg("kb-collections") }}</h1>
+<p>{{ tr.msg("kb-collections-intro") }}</p>
+</div>
+</header>
+{%- if let Some(why) = said.error %}
+<p role="alert" class="form-error" id="kb-problem" tabindex="-1" autofocus>{% include "help_refused.html" %}</p>
+{%- else if let Some(key) = said.done %}
+<p role="status" tabindex="-1" autofocus>{{ tr.msg(key) }} <a href="/kb/new">{{ tr.msg("kb-new") }}</a></p>
+{%- endif %}
+{%- if rows.is_empty() %}
+<p>{{ tr.msg("kb-no-collection") }}</p>
+{%- else %}
+<ol class="cles" role="list">
+{%- for r in rows %}
+<li class="article"><span class="article-nom"><span id="name-{{ r.id }}"{% if r.name.lang != tr.lang() %} lang="{{ r.name.lang }}"{% endif %}><bdi>{{ r.name.title }}</bdi></span> <bdi class="hint" dir="ltr">{{ r.slug }}</bdi></span>
+<div class="gestes-article">
+<form method="post" action="/kb/collections/{{ r.id }}/move/up" hx-post="/kb/collections/{{ r.id }}/move/up" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><button class="btn-3" id="up-{{ r.id }}" aria-describedby="name-{{ r.id }}"{% if loop.first %} disabled{% endif %}{% if r.focus == Some(Way::Up) %} autofocus{% endif %}>{{ tr.msg("kb-move-up") }}</button></form>
+<form method="post" action="/kb/collections/{{ r.id }}/move/down" hx-post="/kb/collections/{{ r.id }}/move/down" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><button class="btn-3" id="down-{{ r.id }}" aria-describedby="name-{{ r.id }}"{% if loop.last %} disabled{% endif %}{% if r.focus == Some(Way::Down) %} autofocus{% endif %}>{{ tr.msg("kb-move-down") }}</button></form>
+</div>
+<details class="repli"{% if r.open %} open{% endif %}><summary aria-describedby="name-{{ r.id }}">{{ tr.msg("kb-rename") }}</summary>
+<form class="response-form" method="post" action="/kb/collections/{{ r.id }}/titles" hx-post="/kb/collections/{{ r.id }}/titles" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="expected" value="{{ r.revision }}">
+<p class="hint">{{ tr.msg("kb-rename-help") }}</p>
+{%- for n in r.names %}
+<label>{{ n.language }}
+<input name="title-{{ n.code }}" maxlength="150" autocomplete="off" lang="{{ n.code }}" dir="{{ n.dir }}" value="{{ n.title }}"></label>
+{%- endfor %}
+<p><button class="btn-2">{{ tr.msg("kb-save") }}</button></p>
+</form>
+</details></li>
+{%- endfor %}
+</ol>
+{%- endif %}
+<h2>{{ tr.msg("kb-collection-new") }}</h2>
+<form class="response-form" method="post" action="/kb/collections" hx-post="/kb/collections" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{{ tr.msg("kb-collection-title") }}
+<input name="title" required maxlength="150" autocomplete="off" lang="fr" dir="ltr"{% if said.wrong("kb-collection-title") %} aria-invalid="true" aria-describedby="kb-problem"{% endif %} value="{{ said.draft.0 }}"></label>
+<label>{{ tr.msg("kb-collection-slug") }}
+<input name="slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help{% if said.wrong("kb-collection-slug") %} kb-problem{% endif %}"{% if said.wrong("kb-collection-slug") %} aria-invalid="true"{% endif %} value="{{ said.draft.1 }}"></label>
+<p class="hint" id="slug-help">{{ tr.msg("kb-collection-slug-help") }}</p>
+<p><button class="btn">{{ tr.msg("kb-collection-create") }}</button></p>
+</form>
+{% endblock %}

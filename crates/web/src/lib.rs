@@ -23,6 +23,7 @@ mod events;
 mod frame;
 mod help_article;
 mod help_center;
+mod help_collections;
 mod help_info;
 mod help_preview;
 mod help_steps;
@@ -382,7 +383,17 @@ fn build(
         )
         .route(
             "/kb/collections",
-            post(help_article::collect).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
+            get(help_collections::page)
+                .post(help_collections::create)
+                .layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/collections/{id}/titles",
+            post(help_collections::rename).layer(DefaultBodyLimit::max(limits::COLLECTION_TITLES_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/collections/{id}/move/{way}",
+            post(help_collections::shift).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
         )
         .route("/kb/preview", post(help_preview::preview).layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)))
         .route(

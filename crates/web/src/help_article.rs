@@ -26,7 +26,7 @@ use crate::{AppState, assets, i18n, no_store, render, with_nav};
 /// Statut, champ en cause (vide : toute la page) et message, en clés de traduction.
 pub(crate) type Refusal = (StatusCode, &'static str, &'static str);
 
-/// Saisie de `/kb/new`, réaffichée après un refus ; `shelf_*` : le formulaire de la première collection.
+/// Saisie de `/kb/new`, réaffichée après un refus.
 #[derive(Default)]
 struct Draft {
     collection: String,
@@ -34,8 +34,6 @@ struct Draft {
     slug: String,
     title: String,
     body: String,
-    shelf_title: String,
-    shelf_slug: String,
 }
 
 #[derive(Template)]
@@ -50,7 +48,7 @@ struct NewPage<'a> {
     collections: Vec<(String, Titled)>,
     /// (code, nom, sens d'écriture).
     languages: Vec<(&'static str, &'static str, &'static str)>,
-    /// Peut créer la première collection (D14).
+    /// Peut créer une collection (D14).
     may_collect: bool,
     error: Option<Refusal>,
     draft: Draft,
@@ -109,7 +107,7 @@ struct Saved {
 }
 
 /// Sens d'écriture d'une langue ; `auto` tant qu'elle n'est pas choisie.
-fn direction(lang: &str) -> &'static str {
+pub(crate) fn direction(lang: &str) -> &'static str {
     match Locale::parse(lang) {
         Ok(locale) if locale.is_rtl() => "rtl",
         Ok(_) => "ltr",
@@ -137,27 +135,16 @@ pub(crate) fn text(title: &str, body: &str) -> Result<ArticleText, Refusal> {
     Ok(ArticleText { title, body })
 }
 
-/// Le geste refusé : il dit quelle adresse est prise, et quel droit manque.
-#[derive(Clone, Copy)]
-enum Gesture {
-    Write,
-    Collect,
-}
-
 /// Ce qu'un refus de la base dit à la personne ; `None` : une panne.
-fn refusal(gesture: Gesture, error: &ArticlesError) -> Option<Refusal> {
-    let (slug, denied) = match gesture {
-        Gesture::Write => ("kb-field-slug", "kb-error-denied-write"),
-        Gesture::Collect => ("kb-collection-slug", "kb-error-denied-publish"),
-    };
+fn refusal(error: &ArticlesError) -> Option<Refusal> {
     Some(match error {
         ArticlesError::UnknownCollection => invalid("kb-field-collection", "kb-error-collection"),
-        ArticlesError::SlugTaken => (StatusCode::CONFLICT, slug, "kb-error-slug-taken"),
+        ArticlesError::SlugTaken => (StatusCode::CONFLICT, "kb-field-slug", "kb-error-slug-taken"),
         ArticlesError::Conflict => (StatusCode::CONFLICT, "", "kb-error-conflict"),
         ArticlesError::Refused(ArticleError::State) => (StatusCode::CONFLICT, "", "kb-error-archived"),
         ArticlesError::Busy => (StatusCode::CONFLICT, "", "kb-error-busy"),
         ArticlesError::TooMany => (StatusCode::CONFLICT, "", "kb-error-full"),
-        ArticlesError::Denied => (StatusCode::FORBIDDEN, "", denied),
+        ArticlesError::Denied => (StatusCode::FORBIDDEN, "", "kb-error-denied-write"),
         _ => return None,
     })
 }
@@ -234,7 +221,6 @@ pub(crate) async fn create(State(state): State<AppState>, editor: Editor, header
         slug: field(&form, "slug"),
         title: field(&form, "title"),
         body: field(&form, "body"),
-        ..Draft::default()
     };
     if known_language(&draft.lang).is_none() {
         draft.lang.clear();
@@ -249,40 +235,7 @@ pub(crate) async fn create(State(state): State<AppState>, editor: Editor, header
     };
     match created.await {
         Ok(id) => redirect(&format!("/kb/{}", id.as_uuid().hyphenated())),
-        Err(error) => match refusal(Gesture::Write, &error) {
-            Some(refused) => show_new(&state, &headers, &editor, Some(refused), draft).await,
-            None => internal(&error),
-        },
-    }
-}
-
-/// Crée une collection au titre français (D14, 403 sinon), puis revient à l'article.
-pub(crate) async fn collect(
-    State(state): State<AppState>,
-    editor: Editor,
-    headers: HeaderMap,
-    form: Bytes,
-) -> Response {
-    let Some(publish) = &editor.publish else { return StatusCode::FORBIDDEN.into_response() };
-    let draft = Draft { shelf_title: field(&form, "title"), shelf_slug: field(&form, "slug"), ..Draft::default() };
-    let parsed = || {
-        let title = ArticleTitle::parse(&draft.shelf_title);
-        let title = title.map_err(|_| invalid("kb-collection-title", "kb-error-title"))?;
-        let slug = ArticleSlug::parse(&draft.shelf_slug);
-        let french = Locale::parse("fr").map_err(|_| invalid("", "kb-error-lang"))?;
-        Ok((slug.map_err(|_| invalid("kb-collection-slug", "kb-error-slug"))?, [(french, title)]))
-    };
-    let (slug, titles) = match parsed() {
-        Ok(parsed) => parsed,
-        Err(refused) => return show_new(&state, &headers, &editor, Some(refused), draft).await,
-    };
-    let created = async {
-        let mut conn = state.pool.acquire().await.map_err(ArticlesError::from)?;
-        articles::create_collection(&mut conn, publish, &slug, &titles, state.clock.now()).await
-    };
-    match created.await {
-        Ok(_) => redirect("/kb/new"),
-        Err(error) => match refusal(Gesture::Collect, &error) {
+        Err(error) => match refusal(&error) {
             Some(refused) => show_new(&state, &headers, &editor, Some(refused), draft).await,
             None => internal(&error),
         },
@@ -424,7 +377,7 @@ pub(crate) async fn revise(
     };
     match done.await {
         Ok(_) => answer(&state, &headers, &editor, id, expected, None).await,
-        Err(error) => match refusal(Gesture::Write, &error) {
+        Err(error) => match refusal(&error) {
             Some(why) => answer(&state, &headers, &editor, id, expected, Some(why)).await,
             None => failed(&error),
         },
@@ -450,14 +403,9 @@ mod tests {
             (ArticlesError::Source, 0, None),
             (ArticlesError::Database { code: None }, 0, None),
         ] {
-            let said = refusal(Gesture::Write, &error);
+            let said = refusal(&error);
             assert_eq!(said.map(|(status, ..)| status.as_u16()), key.map(|_| status), "{error}");
             assert_eq!(said.map(|(.., key)| key), key, "{error}");
         }
-        // Le même refus, dit pour une collection.
-        let (slug, denied) = (ArticlesError::SlugTaken, ArticlesError::Denied);
-        assert_eq!(refusal(Gesture::Write, &slug).map(|(_, field, _)| field), Some("kb-field-slug"));
-        assert_eq!(refusal(Gesture::Collect, &slug).map(|(_, field, _)| field), Some("kb-collection-slug"));
-        assert_eq!(refusal(Gesture::Collect, &denied).map(|(.., key)| key), Some("kb-error-denied-publish"));
     }
 }

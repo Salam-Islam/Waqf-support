@@ -127,6 +127,8 @@ rester utilisable et ne jamais déborder sur un téléphone.
   réponses types, avec sa collection, sa langue et son adresse. Citation : trait au début de ligne. En arabe, l'italique devient
   un soulignement pointillé, le gras reste gras. Sous le texte, un panneau replié tient les informations de l'article, puis son
   adresse tant qu'il n'a jamais été publié ; ses boutons sont à trait, et l'enregistrer ne touche pas au texte commencé (P4-T1f2b).
+  Page des collections (P4-T1f2c) : « Monter » et « Descendre » sur chaque ligne, le bouton garde le focus après le déplacement
+  (l'autre au bout de la liste) ; un titre par langue dans un panneau replié ; « Créer la collection » est le seul bouton plein.
 - Aucune demande choisie : une étoile à huit branches et une phrase. L'autre place du motif est le pied de la navigation,
   jamais sous un texte de la liste.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.

@@ -216,7 +216,9 @@ async fn ac_p4_t1f_editor_needs_its_right() -> R {
         for page in ["/kb".to_owned(), "/kb/new".to_owned(), format!("/kb/{NOBODY}")] {
             assert_eq!(other.get(&page).await?.0, StatusCode::NOT_FOUND, "{role} {page}");
         }
-        for page in ["/kb/new", "/kb/collections", "/kb/preview", &format!("/kb/{NOBODY}")] {
+        for page in
+            ["/kb/new", "/kb/collections", "/kb/preview", &format!("/kb/{NOBODY}"), &format!("/kb/{NOBODY}/info")]
+        {
             assert_eq!(other.post(page, &[("body", "x"), ("lang", "fr")]).await?.0, StatusCode::NOT_FOUND, "{page}");
         }
     }
@@ -301,38 +303,49 @@ async fn ac_p4_t1f_list_by_collection_with_states() -> R {
     Ok(())
 }
 
-/// Aucun article sans collection : c'est dit, et qui peut publier (D14) en crée une sur place.
+/// Aucun article sans collection : c'est dit, et qui peut publier (D14) va en créer une, page par page.
 #[tokio::test]
 async fn ac_p4_t1f_first_collection() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let writer = Agent::writer(&pool).await?;
     let html = writer.get("/kb/new").await?.1;
     assert!(html.contains("Aucune collection") && html.contains("Demandez à une personne"), "{html}");
-    assert!(!html.contains(r#"hx-post="/kb/new""#) && !html.contains(r#"hx-post="/kb/collections""#), "{html}");
+    assert!(!html.contains(r#"hx-post="/kb/new""#) && !html.contains("/kb/collections"), "{html}");
+    assert!(!writer.get("/kb").await?.1.contains("/kb/collections"));
     let sent = [("title", "Débuter"), ("slug", "debuter")];
-    assert_eq!(writer.post("/kb/collections", &sent).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(writer.get("/kb/collections").await?.0, StatusCode::FORBIDDEN);
+    for page in ["", &format!("/{NOBODY}/titles"), &format!("/{NOBODY}/move/up")] {
+        assert_eq!(writer.post(&format!("/kb/collections{page}"), &sent).await?.0, StatusCode::FORBIDDEN, "{page}");
+    }
 
     let publisher = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
-    let html = publisher.get("/kb/new").await?.1;
-    assert!(html.contains(r#"hx-post="/kb/collections""#) && !html.contains("Demandez à une personne"), "{html}");
+    for page in ["/kb", "/kb/new"] {
+        let html = publisher.get(page).await?.1;
+        assert!(html.contains(r#"href="/kb/collections""#) && !html.contains("Demandez à une personne"), "{html}");
+    }
+    let (code, html) = publisher.get("/kb/collections").await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("Aucune collection") && html.contains(r#"hx-post="/kb/collections""#), "{html}");
+    assert!(!html.contains("aria-invalid"), "{html}");
     for (title, slug, message) in [
         ("", "debuter", "Titre en français :</strong> "),
         ("Débuter", "Dé buter", "Adresse de la collection :</strong> "),
     ] {
         let (code, _, html) = publisher.post("/kb/collections", &[("title", title), ("slug", slug)]).await?;
         assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(html.contains(message), "{message} absent : {html}");
+        assert!(html.contains(message) && html.matches(r#"aria-invalid="true""#).count() == 1, "{message} : {html}");
         assert!(
             html.contains(&format!(r#"value="{title}""#)) && html.contains(&format!(r#"value="{slug}""#)),
             "{html}"
         );
     }
-    let (code, to, _) = publisher.post("/kb/collections", &sent).await?;
-    assert_eq!((code, to.as_deref()), (StatusCode::OK, Some("/kb/new")));
+    let (code, _, html) = publisher.post("/kb/collections", &sent).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("Collection créée.") && html.contains("<bdi>Débuter</bdi>"), "{html}");
     let (code, _, html) = publisher.post("/kb/collections", &sent).await?;
     assert_eq!(code, StatusCode::CONFLICT);
-    let taken = r#"data-invalid="kb-collection-slug" tabindex="-1" autofocus><strong>Adresse de la collection :</strong> un autre article"#;
-    assert!(html.contains(taken), "{html}");
+    assert!(html.contains("autofocus><strong>Adresse de la collection :</strong> un autre article"), "{html}");
+    assert!(html.contains(r#"value="debuter""#), "la saisie reste : {html}");
     let rows: Vec<(String, String)> =
         sqlx::query_as("SELECT slug, titles::text FROM kb_collections").fetch_all(&pool).await?;
     assert_eq!(rows, [("debuter".to_owned(), r#"{"fr": "Débuter"}"#.to_owned())]);
@@ -350,6 +363,69 @@ async fn ac_p4_t1f_first_collection() -> R {
     assert_eq!((code, to), (StatusCode::UNAUTHORIZED, None));
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM kb_collections").fetch_one(&pool).await?;
     assert_eq!(count, 1);
+    Ok(())
+}
+
+/// Titres et ordre des collections, en base.
+async fn shelves(pool: &PgPool) -> R<Vec<(String, String, i64)>> {
+    let sql = "SELECT slug, titles::text, revision FROM kb_collections ORDER BY position";
+    Ok(sqlx::query_as(sql).fetch_all(pool).await?)
+}
+
+/// Renommer par langue depuis la révision lue, monter et descendre d'une place en gardant le focus sur le bouton.
+#[tokio::test]
+async fn ac_p4_t1f_collections_renamed_and_ordered() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let a = collection(&pool, "a", r#"{"fr": "Débuter", "ja": "はじめに"}"#).await?.as_uuid().to_string();
+    let b = collection(&pool, "b", r#"{"fr": "Écrans"}"#).await?.as_uuid().to_string();
+    let c = collection(&pool, "c", r#"{"ar": "الصوت"}"#).await?.as_uuid().to_string();
+    let titles = |id: &str| format!("/kb/collections/{id}/titles");
+    let long = "é".repeat(limits::ARTICLE_TITLE_MAX_CHARS + 1);
+    for (sent, kept) in [
+        (vec![("expected", "0"), ("title-fr", "Écrans"), ("title-ar", long.as_str())], long.as_str()),
+        (vec![("expected", "0"), ("title-fr", " "), ("title-ar", "")], " "),
+    ] {
+        let (code, _, html) = who.post(&titles(&b), &sent).await?;
+        assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(html.contains("Titre :</strong> de 1 à 150") && html.contains(&format!(r#"value="{kept}""#)), "{html}");
+        assert_eq!(html.matches(r#"<details class="repli" open>"#).count(), 1, "{html}");
+    }
+    let sent = [("expected", "0"), ("title-fr", ""), ("title-ar", "البداية"), ("title-en", "Start"), ("title-xx", "?")];
+    let (code, _, html) = who.post(&titles(&a), &sent).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("Titres enregistrés.") && html.contains(r#"dir="rtl" value="البداية""#), "{html}");
+    // Une langue que l'écran ne propose pas garde son titre.
+    let stored: serde_json::Value = serde_json::from_str(&shelves(&pool).await?[0].1)?;
+    assert_eq!(stored, serde_json::json!({"ar": "البداية", "en": "Start", "ja": "はじめに"}));
+    let (code, _, html) = who.post(&titles(&a), &[("expected", "0"), ("title-fr", "Autre")]).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("a changé les collections") && !html.contains(r#"value="Autre""#), "{html}");
+    assert_eq!(who.post(&titles("x"), &sent).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(who.post(&titles(&a), &[("title-fr", "Autre")]).await?.0, StatusCode::BAD_REQUEST);
+    let unknown = "01900000-0000-7000-8000-000000000000";
+    assert_eq!(who.post(&titles(unknown), &sent).await?.0, StatusCode::CONFLICT);
+
+    let html = who.get("/kb/collections").await?.1;
+    for (id, up, down) in [(&a, true, false), (&b, false, false), (&c, false, true)] {
+        let edge = |way: &str| html.contains(&format!(r#"id="{way}-{id}" aria-describedby="name-{id}" disabled"#));
+        assert_eq!((edge("up"), edge("down")), (up, down), "{html}");
+    }
+    for (id, way, order, focused) in
+        [(&c, "up", "acb", "up"), (&c, "up", "cab", "down"), (&c, "up", "cab", "down"), (&a, "down", "cba", "up")]
+    {
+        let (code, _, html) = who.post(&format!("/kb/collections/{id}/move/{way}"), &[]).await?;
+        assert_eq!(code, StatusCode::OK);
+        let now: String = shelves(&pool).await?.into_iter().map(|(slug, ..)| slug).collect();
+        assert_eq!(now, order);
+        let button = html.split(&format!(r#"id="{focused}-{id}""#)).nth(1).and_then(|rest| rest.split('>').next());
+        assert!(button.is_some_and(|b| b.contains("autofocus") && !b.contains("disabled")), "{html}");
+        assert_eq!(html.matches("autofocus").count(), 1, "{html}");
+    }
+    for page in [format!("{a}/move/left"), "x/move/up".to_owned()] {
+        assert_eq!(who.post(&format!("/kb/collections/{page}"), &[]).await?.0, StatusCode::NOT_FOUND, "{page}");
+    }
+    assert_eq!(who.post(&format!("/kb/collections/{unknown}/move/up"), &[]).await?.0, StatusCode::CONFLICT);
     Ok(())
 }
 

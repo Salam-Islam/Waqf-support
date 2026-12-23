@@ -5460,12 +5460,17 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     await tab.waitForURL("**/kb/new");
     if (language === "fr") {
       // Aucune collection au départ : la première se crée ici.
+      await tab.locator('main a[href="/kb/collections"]').press("Enter");
+      await tab.waitForURL("**/kb/collections");
       await accessible("première collection");
       await tab.locator('input[name="title"]').focus();
       await keyboard.type("Premiers pas");
       await keyboard.press("Tab");
       await keyboard.type("premiers-pas");
       await keyboard.press("Enter");
+      await expect(tab.locator('main > p[role="status"]')).toBeFocused();
+      await tab.locator('main > p[role="status"] a').press("Enter");
+      await tab.waitForURL("**/kb/new");
     }
     const body = tab.locator('textarea[name="body"]');
     const heading = tab.locator('input[name="title"]');
@@ -5727,6 +5732,46 @@ test("ac_p4_t1f_article_info_with_keyboard_e2e", async ({ browser }, info) => {
     expect(errors, language).toEqual([]);
     await context.close();
     sql("DELETE FROM articles; DELETE FROM kb_collections");
+  }
+});
+
+test("ac_p4_t1f_collections_with_keyboard_e2e", async ({ browser }, info) => {
+  // P4-T1f2c : ranger les collections au clavier (le bouton garde le focus), puis renommer, en français puis en arabe.
+  for (const { language, renamed } of [
+    { language: "fr", renamed: "Titres enregistrés" },
+    { language: "ar", renamed: "حُفظت العناوين" },
+  ]) {
+    sql(`INSERT INTO kb_collections (slug, titles, position) VALUES ('debuter', '{"fr": "Débuter", "ar": "البداية"}', 1), ('ecrans', '{"fr": "Écrans", "ar": "الشاشات"}', 2), ('son', '{"fr": "Son", "ar": "الصوت"}', 3)`);
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const accessible = async (step: string) => {
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${step} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language} ${step}`).toBe(true);
+    };
+    const order = () => tab.locator("main ol > li .hint[dir]").allTextContents();
+    await tab.goto("/kb/collections");
+    await accessible("collections");
+    await tab.locator("main ol > li").nth(2).locator('button[id^="up-"]').focus();
+    await tab.keyboard.press("Enter");
+    await expect.poll(order).toEqual(["debuter", "son", "ecrans"]);
+    await expect(tab.locator("main ol > li").nth(1).locator('button[id^="up-"]')).toBeFocused();
+    await tab.keyboard.press("Enter");
+    await expect.poll(order).toEqual(["son", "debuter", "ecrans"]);
+    await expect(tab.locator("main ol > li").nth(0).locator('button[id^="down-"]')).toBeFocused();
+    const first = tab.locator("main ol > li").first();
+    await first.locator("summary").press("Enter");
+    await accessible("renommer");
+    await first.locator('input[name="title-en"]').fill("Sound");
+    await first.locator('input[name="title-en"]').press("Enter");
+    await expect(tab.locator('main > p[role="status"]')).toContainText(renamed);
+    await tab.setViewportSize({ width: 390, height: 800 });
+    await accessible("collections au téléphone");
+    expect(errors, language).toEqual([]);
+    await context.close();
+    sql("DELETE FROM kb_collections");
   }
 });
 

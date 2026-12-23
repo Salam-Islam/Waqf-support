@@ -920,7 +920,7 @@ erDiagram
 ```
 
 **Centre d'aide** (P4-T1b) : une page par langue avec sa copie de travail ; versions publiées en ajout seul ; une traduction pointe son
-original et la version de l'original qu'elle traduit. Une version garde le lien vers ses images (P4-T1e). L'éditeur (`/kb`, P4-T1f) écrit la copie de travail et ses métadonnées, la fait relire et la publie.
+original et la version de l'original qu'elle traduit. Une version garde le lien vers ses images (P4-T1e). L'éditeur (`/kb`, P4-T1f) écrit la copie de travail et ses métadonnées, la fait relire et la publie ; il range aussi les collections.
 
 ```mermaid
 erDiagram

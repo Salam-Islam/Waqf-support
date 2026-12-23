@@ -254,7 +254,11 @@ fn ac_p4_t1f_editor_limits() {
     assert_eq!(limits::COLLECTION_FORM_MAX_BYTES, 4_096);
     let short_fields = limits::ARTICLE_TITLE_MAX_CHARS * 4 * 3 + limits::ARTICLE_SLUG_MAX_BYTES + 256;
     assert!(limits::COLLECTION_FORM_MAX_BYTES >= short_fields);
-    // Deux listes de codes pour les métadonnées.
+    // Un titre par langue, et deux listes de codes pour les métadonnées.
+    let title = limits::ARTICLE_TITLE_MAX_CHARS * 4 * 3 + 16;
+    assert_eq!(limits::COLLECTION_TITLES_FORM_MAX_BYTES, 65_536);
+    const { assert!(limits::COLLECTION_TITLES_FORM_MAX_BYTES < limits::HTTP_BODY_MAX_BYTES) };
+    assert!(limits::COLLECTION_TITLES_FORM_MAX_BYTES >= limits::ARTICLE_LANGUAGES_MAX * title + 256);
     let codes = 2 * limits::ARTICLE_CODES_MAX * (limits::ARTICLE_CODE_MAX_BYTES + 6);
     assert!(limits::COLLECTION_FORM_MAX_BYTES >= codes + 512);
     assert!(limits::ARTICLE_FORM_MAX_BYTES >= 6 * limits::ARTICLE_BODY_MAX_BYTES + short_fields);
