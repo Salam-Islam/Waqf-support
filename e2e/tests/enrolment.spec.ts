@@ -1855,6 +1855,34 @@ test("ac_p1_t12_draft_saved_every_5_seconds", async ({ browser }, info) => {
   await context.close();
 });
 
+test("ac_p1_t22_emptied_field_erases_the_saved_draft", async ({ browser }, info) => {
+  // P1-T22h (audit du 22 déc., G1) : vider le champ efface le brouillon du serveur, même après un enregistrement refusé ;
+  // il ne revient ni au rechargement, ni dans un autre onglet.
+  const number = replyableConversation("Brouillon vidé");
+  const saved = () => sql(`SELECT coalesce(max(body), 'aucun') FROM drafts d JOIN conversations c ON c.id = d.conversation_id WHERE c.number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.getByLabel("Répondre au contact");
+  await field.fill("Texte à oublier");
+  await expect.poll(saved, { timeout: 15000 }).toBe("Texte à oublier");
+  const refusals: string[] = [];
+  await tab.route(`**/c/WS-${number}/draft`, async (route) => {
+    refusals.push(route.request().postData() ?? "");
+    await route.fulfill({ status: 422, body: "" });
+  });
+  await field.fill("Texte refusé");
+  await expect.poll(() => refusals.length, { timeout: 15000 }).toBeGreaterThan(0);
+  await tab.unroute(`**/c/WS-${number}/draft`);
+  await field.fill("");
+  await expect.poll(saved, { timeout: 15000 }).toBe("aucun");
+  await tab.reload();
+  await expect(field).toHaveValue("");
+  const other = await context.newPage();
+  await other.goto(`/c/WS-${number}`);
+  await expect(other.getByLabel("Répondre au contact")).toHaveValue("");
+  await context.close();
+});
+
 /** Zone lue par un agent voyant : présente, visible et d'une taille réelle (jamais un texte masqué visuellement). */
 async function readable(zone: Locator) {
   await expect(zone).toBeVisible();
