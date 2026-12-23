@@ -535,7 +535,7 @@ Hors de cette tâche : la voix elle-même (transcription sur le serveur, ADR 002
 **[x] P1-T22b** : écran d'une demande en un seul flux (en-tête avec tous les gestes, conversation, un seul champ à deux onglets, panneau de droite repliable).
 **[x] P1-T22f** : bandeau après un geste (ce qui est fait, annuler, « Continuer ici » ou « Demande suivante ») et confirmation pour résoudre sans avoir répondu. Tests : AC-INBOX-8.
 **[ ] P1-T22g** : trajet daté de la demande au-dessus de la conversation (bot, puis IA, puis équipe). Attend le bot (P5) ou l'IA (P6) : par email seulement, il répéterait la date du premier message.
-**[ ] P1-T22c** : navigation de 88 px et liste avec onglets, vues « en retard » comprises.
+**[x] P1-T22c** : navigation de 88 px (icône et mot) et liste à onglets (à traiter, en attente, en pause), vues « en retard » comprises ; une seule place par vue. Tests : AC-INBOX-4.
 **[ ] P1-T22d** : réponses types.
 **[ ] P1-T22e** : autres pages dans la même coquille, téléphone, accueil.
 
