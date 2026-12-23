@@ -401,16 +401,16 @@ async fn receive(
         let sent = contents(parts, ready.start, total).await?;
         files = ready.files.read(&sent)?;
     }
-    if in_time(save(state, desk, &ready.request, files.into(), &ready.key, ready.at)).await? {
+    let created = || {
         let now = state.clock.now();
         desk.count(network, now);
         desk.uploads.count(&network, total, now);
-    }
-    Ok(())
+    };
+    in_time(save(state, desk, &ready.request, files.into(), &ready.key, ready.at, created)).await
 }
 
 /// Lit la demande et la juge, avant tout fichier. Avec des fichiers, le défi doit aussi être frais et jamais utilisé, sauf relance :
-/// sinon une seule preuve ouvrirait autant d'envois qu'on veut.
+/// sinon une preuve déjà servie ouvrirait encore des envois.
 async fn admit(
     state: &AppState,
     desk: &Desk,
@@ -448,7 +448,7 @@ async fn admit(
     Ok(Ready { request, key, files, at, start })
 }
 
-/// Enregistre la demande. Vrai si elle est créée, faux pour une relance.
+/// Enregistre la demande. `count` : appelé dès qu'elle est créée, avant tout autre travail qu'une coupure du client abandonnerait.
 async fn save(
     state: &AppState,
     desk: &Desk,
@@ -456,7 +456,8 @@ async fn save(
     files: Arc<[ContactFile]>,
     key: &IdempotencyKey,
     now: Timestamp,
-) -> Result<bool, No> {
+    count: impl FnOnce(),
+) -> Result<(), No> {
     let (blobs, contents) = (state.blobs.clone(), Arc::clone(&files));
     let put = async || {
         let blobs = blobs.ok_or(BlobError::Unavailable)?;
@@ -472,15 +473,16 @@ async fn save(
         store::contact_form::create(&state.pool, request, &files, key, Some(&desk.form.ack_from), now, put).await;
     match created.map_err(failed)? {
         Creation::Created { ack_dropped, .. } => {
+            count();
             if ack_dropped {
                 tracing::error!("formulaire de contact : accusé abandonné, plus aucune heure libre");
             }
             if let Err(error) = store::contact_form::purge(&state.pool, now).await {
                 tracing::warn!(%error, "formulaire de contact : défis échus non oubliés");
             }
-            Ok(true)
+            Ok(())
         }
-        Creation::Replayed { .. } => Ok(false),
+        Creation::Replayed { .. } => Ok(()),
         Creation::KeyReused => Err(No::KeyReused),
         Creation::ProofSpent | Creation::ProofExpired => Err(No::Challenge),
     }

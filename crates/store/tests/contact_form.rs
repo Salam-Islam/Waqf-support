@@ -422,7 +422,7 @@ async fn ac_p3_t3_files_kept_with_the_request_or_not_at_all() -> TestResult {
 
 /// Avant de recevoir un fichier : un défi neuf et frais, ou la clé d'une demande déjà créée.
 #[tokio::test]
-async fn ac_p3_t3_one_proof_does_not_open_many_uploads() -> TestResult {
+async fn ac_p3_t3_spent_proof_opens_no_upload() -> TestResult {
     let (admin, _db) = testkit::db::fresh().await?;
     let pool = app_pool(&admin).await?;
     let may = async |n: u8, k: u8, at: Timestamp| {
