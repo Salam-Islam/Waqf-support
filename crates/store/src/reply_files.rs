@@ -211,14 +211,12 @@ where
     Ok(Removed::Removed)
 }
 
-/// Le contenu sert-il encore : fichier joint (brouillon ou envoyé), pièce reçue non purgée ou sa copie, copie brute
-/// d'un email. À appeler sous le verrou de l'empreinte.
+/// Le contenu sert-il encore : fichier joint (brouillon ou envoyé, non purgé), pièce reçue non purgée ou sa copie, copie
+/// brute non purgée d'un email. À appeler sous le verrou de l'empreinte.
 async fn needed(conn: &mut PgConnection, sha: RawSha256) -> Result<bool, RepoError> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1)
-             OR EXISTS (SELECT 1 FROM attachments WHERE (blob_sha256 = $1 OR rendered_sha256 = $1) AND purged_at IS NULL)
-             OR EXISTS (SELECT 1 FROM messages WHERE raw_blob_sha256 = $1)
-             OR EXISTS (SELECT 1 FROM inbound_emails WHERE raw_sha256 = $1)",
+        "SELECT EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1 AND purged_at IS NULL) OR raw_in_use($1)
+             OR EXISTS (SELECT 1 FROM attachments WHERE (blob_sha256 = $1 OR rendered_sha256 = $1) AND purged_at IS NULL)",
     )
     .bind(&sha.as_bytes()[..])
     .fetch_one(conn)

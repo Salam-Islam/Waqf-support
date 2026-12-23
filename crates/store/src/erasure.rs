@@ -348,7 +348,7 @@ where
     lock(&mut tx, sha.as_bytes()).await?;
     let needed: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM attachments WHERE (blob_sha256 = $1 OR rendered_sha256 = $1) AND purged_at IS NULL)
-             OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1)
+             OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1 AND purged_at IS NULL)
              OR EXISTS (SELECT 1 FROM inbound_emails i WHERE i.raw_sha256 = $1
                          AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id))",
     )
@@ -415,7 +415,8 @@ pub async fn restore_raws(pool: &PgPool, shas: &[RawSha256], now: Timestamp) -> 
 }
 
 /// Purge chaque brut enregistré dont l'empreinte est effacée et qui ne l'est pas encore : empreinte arrivée après lui
-/// (liste rejouée), ou en même temps. Son fichier est mis de côté pour `due_blobs`.
+/// (liste rejouée), ou en même temps. Marqué au même instant par la rétention : attendu, puis laissé tel quel. Son fichier
+/// est mis de côté pour `due_blobs` dans tous les cas.
 pub async fn sweep_raws(pool: &PgPool, now: Timestamp) -> Result<(), RepoError> {
     sqlx::query(
         "WITH late AS (
@@ -423,6 +424,7 @@ pub async fn sweep_raws(pool: &PgPool, now: Timestamp) -> Result<(), RepoError> 
             WHERE NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)
          ), purged AS (
            INSERT INTO inbound_purges (inbound_id, reason) SELECT id, 'erasure' FROM late
+           ON CONFLICT (inbound_id) DO NOTHING
          )
          INSERT INTO erasure_blobs (blob_sha256, queued_at)
            SELECT raw_sha256, 'epoch'::timestamptz + $1 * interval '1 microsecond' FROM late
