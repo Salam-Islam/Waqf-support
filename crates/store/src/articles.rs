@@ -21,6 +21,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{Connection, PgConnection, Row};
 
 use crate::agents;
+use crate::article_images;
 use crate::audit;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -36,8 +37,8 @@ pub enum ArticlesError {
     SlugTaken,
     #[error("article déjà écrit dans cette langue")]
     LanguageTaken,
-    /// Une borne de `domain::limits` est atteinte : langues, collections, articles ou versions.
-    #[error("trop de langues, de collections, d'articles ou de versions")]
+    /// Une borne de `domain::limits` est atteinte : langues, collections, articles, versions, nombre ou poids des images.
+    #[error("trop de langues, de collections, d'articles, de versions ou d'images")]
     TooMany,
     /// Compte désactivé ou droit de publier retiré depuis l'ouverture de la page.
     #[error("droit de publier perdu")]
@@ -49,6 +50,9 @@ pub enum ArticlesError {
     /// est celle de son original.
     #[error("adresse fixe")]
     AddressFixed,
+    /// Une image citée n'existe pas, n'a pas encore sa copie, ou a été refusée.
+    #[error("image absente ou pas prête")]
+    Image,
     #[error("geste refusé : {0}")]
     Refused(ArticleError),
     /// L'article est verrouillé par une autre écriture au-delà du délai d'attente.
@@ -74,6 +78,8 @@ impl From<sqlx::Error> for ArticlesError {
             Some("articles_locale_slug_key" | "kb_collections_slug_key") => return Self::SlugTaken,
             Some("articles_translation_group_locale_key") => return Self::LanguageTaken,
             Some("articles_collection_id_fkey") => return Self::UnknownCollection,
+            // Image effacée pendant la publication.
+            Some("article_version_images_image_id_fkey") => return Self::Image,
             _ => {}
         }
         match database.and_then(|e| e.code()).map(|code| code.into_owned()) {
@@ -501,7 +507,8 @@ async fn move_to(
     Ok(next)
 }
 
-/// Publie la copie relue (`article.published`) : une version immuable de plus, que le public voit aussitôt.
+/// Publie la copie relue (`article.published`) : une version immuable de plus, que le public voit aussitôt, avec ses
+/// images (`Image` si l'une manque).
 pub async fn publish(
     conn: &mut PgConnection,
     publisher: &CanPublishHelpCenter,
@@ -516,20 +523,21 @@ pub async fn publish(
         return Err(ArticlesError::TooMany);
     }
     let to = locked.state.published(version).map_err(ArticlesError::Refused)?;
-    sqlx::query(
+    let body: String = sqlx::query_scalar(
         "INSERT INTO article_versions (article_id, number, title, body_md, source_version, author_id, reviewed_by,
                                        products, platforms, app_version_range, authority, valid_from, valid_until, created_at)
          SELECT id, $3, title, body_md, source_version, author_id, nullif($4::uuid, author_id),
                 products, platforms, app_version_range, authority, valid_from, valid_until,
                 to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond'
-         FROM articles WHERE id = $2::uuid",
+         FROM articles WHERE id = $2::uuid RETURNING body_md",
     )
     .bind(now.as_unix_micros())
     .bind(id.as_uuid().to_string())
     .bind(version.get())
     .bind(publisher.agent().as_uuid().to_string())
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
+    article_images::link(&mut tx, (id, version), &body).await?;
     write_state(&mut tx, id, to, locked.revision, now).await?;
     stamp_reviewed(&mut tx, id, now).await?;
     let detail = ("version", AuditValue::Int(i64::from(version.get())));

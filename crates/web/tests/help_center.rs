@@ -23,7 +23,7 @@ type R<T = ()> = Result<T, Box<dyn Error>>;
 
 const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
-const NOBODY: &str = "00000000-0000-0000-0000-000000000000";
+const NOBODY: &str = "018f0000-0000-7000-8000-000000000001";
 
 fn now() -> R<Timestamp> {
     Ok(Timestamp::from_unix_micros(NOW)?)
@@ -218,7 +218,9 @@ async fn ac_p4_t1f_editor_needs_its_right() -> R {
     }
     // Base illisible : 500, jamais une liste vide.
     sqlx::query("ALTER TABLE articles RENAME TO articles_hors_service").execute(&pool).await?;
-    assert_eq!(writer.get("/kb").await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    for page in ["/kb".to_owned(), format!("/kb/{NOBODY}")] {
+        assert_eq!(writer.get(&page).await?.0, StatusCode::INTERNAL_SERVER_ERROR, "{page}");
+    }
     Ok(())
 }
 
@@ -558,11 +560,14 @@ async fn ac_p4_t1f_preview_of_typed_text() -> R {
     assert!(html.contains("&lt;script&gt;") && !html.contains("<script") && !html.contains("javascript:"), "{html}");
     assert!(html.contains("n&#39;enregistre rien") && !html.contains("<html"), "un morceau de page : {html}");
     let heavy = "&".repeat(limits::ARTICLE_BODY_MAX_BYTES);
+    let picture = |n: usize| format!("![écran](/media/018f0000-0000-7000-8000-{n:012})\n");
+    let pictures: String = (0..=limits::ARTICLE_IMAGES_MAX).map(picture).collect();
     for (body, message) in [
         (" ".to_owned(), "écrivez"),
         ("x".repeat(limits::ARTICLE_BODY_MAX_BYTES + 1), "trop long"),
         (format!("{}x", "> ".repeat(limits::ARTICLE_HTML_MAX_DEPTH + 1)), "trop imbriqué"),
         (heavy, "trop lourd"),
+        (pictures, "trop d&#39;images"),
     ] {
         let (code, _, html) = ask("fr", &body).await?;
         assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{message}");

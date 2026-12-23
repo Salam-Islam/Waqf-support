@@ -700,6 +700,7 @@ kb-preview-none = The formatted text appears here when you choose “Show previe
 kb-preview-note = Preview of your text when you clicked. The preview saves nothing.
 kb-preview-deep = too deeply nested to be shown: reduce lists and quotes inside one another.
 kb-preview-heavy = too heavy once formatted: split it into several articles.
+kb-preview-images = too many images: 20 at most.
 kb-preview-busy = several previews are running; try again in a moment.
 kb-preview-failed = the preview could not be made. Nothing is lost: try again.
 kb-error-collection = choose a collection from the list.
