@@ -319,6 +319,20 @@ async fn ac_p2_t1_memory_refused_reply_tries_for_mailbox() -> TestResult {
     Ok(())
 }
 
+/// Deux réponses refusées ensemble et dues à la même heure ne s'attendent pas l'une l'autre.
+#[tokio::test]
+async fn ac_p2_t1_memory_refused_replies_never_deadlock() -> TestResult {
+    let repo = repo()?;
+    reply(&repo, 1, 0).await?;
+    reply(&repo, 2, 0).await?;
+    let both = [claim(&repo, OutboxKind::SendEmail, 10)?, claim(&repo, OutboxKind::SendEmail, 10)?];
+    for held in &both {
+        repo.finish(held, Err(SendFailure::Auth { code: Some(535) }), at(10)?)?;
+    }
+    assert_eq!(claim(&repo, OutboxKind::SendEmail, 70)?.key, both[0].key);
+    Ok(())
+}
+
 /// Mot de passe toujours refusé : ce qui attend depuis un jour finit en échec, la plus ancienne d'abord, le reste non.
 #[tokio::test]
 async fn ac_p2_t1_memory_overdue_replies_given_up() -> TestResult {
