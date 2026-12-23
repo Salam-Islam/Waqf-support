@@ -701,7 +701,7 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
   - **[ ] P4-T1f2 — Relecture et publication** : proposer, renvoyer, publier, dépublier, archiver, restaurer ; métadonnées ; adresse ; gérer les collections (D14) ; dire les liens écartés du rendu.
   - **[ ] P4-T1f3 — Traduction face à l'original, et images** : route d'envoi des images (la lecture, `/media/{uuid}`, existe : P4-T2a1).
 - **[x] P4-T1g1 — Historique, cœur et lecture** (F-KB-2, sans écran) : différences par lignes (`domain::text_diff`, coût borné, zones identiques repliables) ; versions publiées d'un article, de la plus récente à la plus ancienne, 50 par page (`store::articles::versions`). Tests : `ac_p4_t1g_*`.
-- **[ ] P4-T1g2 — Historique, écran** : liste des versions et différences entre deux d'entre elles (FR et arabe, clavier) ; dit les lignes abîmées (`History::unreadable`).
+- **[x] P4-T1g2 — Historique, écran** (`/kb/{id}/history`, `/kb/{id}/history/{numéro}`, `?with=` une version ou `draft`) : liste des versions et différences entre deux d'entre elles (FR et arabe, clavier) ; dit les lignes abîmées (`History::unreadable`). Lecture seule : pas de « restaurer ». Tests : `ac_p4_t1g_*` (HTTP et Playwright).
 **[~] P4-T2 — Centre d'aide public** (F-HC-1 à F-HC-3), en lots (découpage du 23 déc. 2026). Éteint par défaut : seul le propriétaire met `help_center = "public"`.
 - **[x] P4-T2a — Pages**, en trois PR empilées :
   - **[x] P4-T2a1 — Réglage, lecture et images** (`store::help_public`, `web::help_media`) : réglage `help_center` (`off`, `preview`, `public`), lecture de la version en ligne et en période seulement, signal « peut être en retard » jugé sur la version en ligne de la traduction, `/media/{id}`, limites par IP. Tests : `ac_p4_t2_*`.

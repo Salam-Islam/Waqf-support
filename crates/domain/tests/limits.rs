@@ -288,6 +288,7 @@ fn ac_p4_t1g_history_limits_exact() {
     assert_eq!(limits::ARTICLE_VERSIONS_PAGE_SIZE, 50);
     assert_eq!(limits::ARTICLE_DIFF_MAX_CELLS, 4_000_000);
     assert_eq!(limits::ARTICLE_DIFF_CONTEXT_LINES, 3);
+    assert_eq!(limits::ARTICLE_DIFF_ROWS_MAX, 2_000);
 }
 
 /// P4-T2a : centre d'aide public.
