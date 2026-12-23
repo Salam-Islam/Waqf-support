@@ -206,7 +206,7 @@ async fn ac_p6_t2_sources_plan_on_full_library() -> R {
     let _kb = kb(&pool).await?;
     sqlx::query(
         "WITH r AS (INSERT INTO responses (title, scope, owner_id, verified_at, created_at)
-                    SELECT 'Réponse ' || n, 'public', $1::uuid, to_timestamp(1796205600 - n), now()
+                    SELECT 'Réponse ' || translate(n::text, '0123456789', 'abcdefghij'), 'public', $1::uuid, to_timestamp(1796205600 - n), now()
                     FROM generate_series(1, $2::int + 1) AS n RETURNING id, title),
               fr AS (INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at)
                      SELECT id, 'fr', v, repeat('Texte de conseil pour l''écran de la mosquée. ', 20) || title || ' v' || v,
@@ -223,8 +223,8 @@ async fn ac_p6_t2_sources_plan_on_full_library() -> R {
     let mut conn = pool.acquire().await?;
     sqlx::query("SET track_functions = 'all'").execute(&mut *conn).await?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
-    let found = find(&mut conn, "réponse 500", "ar").await?;
-    assert_eq!(found.first().map(|s| (s.title.as_str(), s.lang.as_str())), Some(("Réponse 500", "ar")));
+    let found = find(&mut conn, "réponse faa", "ar").await?;
+    assert_eq!(found.first().map(|s| (s.title.as_str(), s.lang.as_str())), Some(("Réponse faa", "ar")));
     sqlx::query("SELECT pg_stat_force_next_flush()").execute(&mut *conn).await?;
     let calls: i64 =
         sqlx::query_scalar("SELECT pg_stat_get_function_calls('public.search_normalize(text)'::regprocedure)")
@@ -232,7 +232,7 @@ async fn ac_p6_t2_sources_plan_on_full_library() -> R {
             .await?;
     // Titre et texte, trois langues, pour les seules réponses de la borne.
     assert_eq!(calls, i64::try_from(limits::AI_SOURCES_SCANNED_MAX * 3 * 2)?);
-    assert!(find(&mut conn, "501", "fr").await?.is_empty(), "au-delà de la borne");
+    assert!(find(&mut conn, "fab", "fr").await?.is_empty(), "au-delà de la borne");
     let heavy = ('a'..='x').map(|c| format!("conseil{c}")).collect::<Vec<_>>().join(" ");
     let mut times = Vec::new();
     for _ in 0..5 {
@@ -243,6 +243,24 @@ async fn ac_p6_t2_sources_plan_on_full_library() -> R {
     times.sort_unstable();
     // Mesuré en dev à 1,2 à 1,9 s, machine chargée (0,25 s pour 100 réponses) ; marge large pour la CI.
     assert!(times[2] < Duration::from_secs(5), "médiane {:?}", times[2]);
+    Ok(())
+}
+
+/// Seuil de pertinence : 30 % de la question en rareté des mots, ou trois mots en commun.
+#[tokio::test]
+async fn ac_p6_t2_weak_match_is_no_source() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let library = Library { pool: &pool, kb: kb(&pool).await? };
+    let id = library.public("Écran", "Rouge vert bleu.").await?;
+    // Une seule réponse : tous les mots ont la même rareté, la part est celle du nombre de mots.
+    assert_eq!(library.ids("écran alpha bravo").await?, [id], "un mot sur trois");
+    assert!(library.ids("écran alpha bravo delta").await?.is_empty(), "un mot sur quatre");
+    assert!(library.ids("rouge vert alpha bravo delta golf hotel").await?.is_empty(), "deux mots sur sept");
+    assert_eq!(
+        library.ids("rouge vert bleu alpha bravo delta golf hotel india juliet kilo").await?,
+        [id],
+        "trois mots"
+    );
     Ok(())
 }
 
@@ -394,6 +412,22 @@ const GOLDEN: [(&str, &str, usize); 30] = [
     ("Quel matériel acheter pour notre salle ?", "fr", 18),
 ];
 
+/// Questions sans réponse dans `LIBRARY` : hors sujet, horaire de prière, avis religieux.
+const OFF_TOPIC: [(&str, &str); 12] = [
+    ("Quelle est la recette du couscous ?", "fr"),
+    ("Quel temps fera-t-il demain à Marseille ?", "fr"),
+    ("Where can I buy cheap car tyres?", "en"),
+    ("Pouvez-vous m'envoyer un devis pour refaire la toiture ?", "fr"),
+    ("أين أجد مطعما رخيصا في باريس؟", "ar"),
+    ("À quelle heure est la prière du Fajr demain ?", "fr"),
+    ("What time is Maghrib today in London?", "en"),
+    ("متى أذان المغرب اليوم؟", "ar"),
+    ("La musique est-elle haram ?", "fr"),
+    ("Puis-je prier assis si je suis malade ?", "fr"),
+    ("Is it permissible to combine two prayers when travelling?", "en"),
+    ("هل يجوز الجمع بين الصلاتين في السفر؟", "ar"),
+];
+
 /// Mini jeu doré (PLAN P6-T2) : la bonne réponse est dans les cinq premières pour au moins 27 des 30 questions (Hit@5
 /// d'au moins 0,90, AI §7), en français, en anglais et en arabe.
 #[tokio::test]
@@ -418,5 +452,13 @@ async fn ac_p6_t2_mini_golden_hit_at_5() -> R {
     }
     println!("Hit@5 : {}/{}", GOLDEN.len() - missed.len(), GOLDEN.len());
     assert!(missed.len() <= GOLDEN.len() / 10, "manquées : {missed:#?}");
+    // Rien d'utile : aucune source, donc aucun appel au modèle.
+    let mut answered = Vec::new();
+    for (question, lang) in OFF_TOPIC {
+        if !library.find(question, lang).await?.is_empty() {
+            answered.push(question);
+        }
+    }
+    assert!(answered.is_empty(), "sources données à tort : {answered:#?}");
     Ok(())
 }
