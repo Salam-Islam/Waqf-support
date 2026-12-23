@@ -24,6 +24,8 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::OUTBOX_MAX_ATTEMPTS, 5);
     assert_eq!(limits::EVENT_PAYLOAD_MAX_BYTES, 16_384); // 16 Kio, DATA_MODEL.md
     assert_eq!(limits::WIDGET_MAX_ATTACHMENTS, 3);
+    assert_eq!((limits::RENDER_THUMBNAIL_WIDTH, limits::RENDER_THUMBNAIL_HEIGHT), (320, 240));
+    assert_eq!(limits::RENDER_THUMBNAIL_MAX_BYTES, 262_144); // 256 Kio, CHECK de la migration 0105
     assert_eq!(limits::WIDGET_MAX_ATTACHMENTS_BYTES, 10 * limits::MIB);
     assert_eq!(limits::WIDGET_MAX_MESSAGE_CHARS, 5000);
     // P3-T1a : preuve de travail et défis utilisés
