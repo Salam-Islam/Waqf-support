@@ -1020,7 +1020,8 @@ async fn ac_p1_t22_resolve_comes_last() -> R<()> {
         let number = conv(&pool, &contact, "Horaires", "open", 60).await?;
         msg(&pool, number, "inbound", "Salam", 60, "none", false).await?;
         let change = "UPDATE conversations SET status = $2::text::conv_status,
-                      snoozed_until = CASE WHEN $2::text = 'snoozed' THEN now() + interval '1 day' END WHERE number = $1";
+                      snoozed_until = CASE WHEN $2::text = 'snoozed' THEN now() + interval '1 day' END,
+                      status_by_kind = CASE WHEN $2::text = 'resolved' THEN 'system' END WHERE number = $1";
         sqlx::query(change).bind(number).bind(status).execute(&pool).await?;
         let (_, html) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
         let gestures = between(&html, "<div class=\"conv-actions\">", "</header>")?;

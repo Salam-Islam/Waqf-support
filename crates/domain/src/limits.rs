@@ -397,8 +397,10 @@ pub const EMAIL_HTML_MAX_TAGS: usize = 20_000;
 /// HTML d'un email (audit du 22 déc. 2026, E2) : mémoire au plus que l'analyse peut prendre en recopiant des balises de
 /// mise en forme restées ouvertes (`mail::html_copies` la majore avant l'analyse) ; au-delà, seul le texte s'affiche.
 pub const EMAIL_HTML_MAX_COPIED_KIB: usize = 64 * 1024;
-/// HTML d'un email : attributs au plus par balise. L'analyse prend un temps au carré de leur nombre.
+/// HTML d'un email : attributs au plus par balise, et éléments ouverts les uns dans les autres au plus. L'analyse prend un
+/// temps au carré de l'un et de l'autre.
 pub const EMAIL_HTML_MAX_ATTRIBUTES: usize = 256;
+pub const EMAIL_HTML_MAX_DEPTH: usize = 3_000;
 /// Nettoyages en même temps au plus : chacun prend du calcul et jusqu'à `EMAIL_HTML_MAX_COPIED_KIB` de mémoire.
 pub const EMAIL_HTML_MAX_CLEANINGS: usize = 3;
 
@@ -502,6 +504,10 @@ pub const MESSAGE_FOLD_CHARS: usize = 1_200;
 pub const SMTP_TIMEOUT_SECS: u64 = 30;
 /// File d'envoi (P1-T9b2) : délais avant la relance après la 1re, 2e, 3e et 4e tentative échouée, en secondes.
 pub const OUTBOX_BACKOFF_SECS: [u64; 4] = [60, 300, 900, 3_600];
+/// File d'envoi (audit du 22 déc. 2026, E4) : une réponse dont la boîte est inutilisable (mot de passe ou chiffrement
+/// refusé) reste en file ce temps au plus depuis son départ prévu, un essai par heure une fois le barème épuisé. Après,
+/// elle passe en échec et la demande revient à l'équipe : au-delà d'un jour, mieux vaut qu'un agent le sache.
+pub const OUTBOX_HOLD_MAX: Duration = Duration::from_hours(24);
 /// File d'envoi : un travailleur qui réserve une ligne la garde ce temps ; passé ce délai, une autre tentative peut la reprendre.
 pub const OUTBOX_LEASE_SECS: u64 = 300;
 /// Envoi des réponses (P1-T9b3) : lignes de l'outbox traitées au plus par cycle, puis pause.
