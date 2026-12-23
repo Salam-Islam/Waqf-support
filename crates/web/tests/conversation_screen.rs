@@ -896,7 +896,7 @@ async fn ac_p1_t20_conversation_screen_stays_compact() -> R<()> {
     // Une seule mise en garde sur l'adresse, à côté du nom (P1-T21c).
     assert_eq!(without_palette(&html).matches("adresse non confirmée").count(), 1, "{html}");
     let (_, aside) = html.split_once("<details class=\"fiche\"").ok_or("panneau")?;
-    assert!(!aside.contains("inconnue") && aside.contains("nadia@example.net"), "{aside}");
+    assert!(!aside.contains("non confirmée") && aside.contains("nadia@example.net"), "{aside}");
     assert!(aside.contains(&format!(">WS-{current}<")), "{aside}");
     assert!(html.contains("<p id=\"cancel-expired\" class=\"visually-hidden\" role=\"status\"></p>"), "{html}");
     // Sans champ de réponse, la mise en garde reste à côté du nom.
