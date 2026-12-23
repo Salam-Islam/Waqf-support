@@ -65,7 +65,40 @@
       fold.focus();
     };
   }
+  // Panneau d'une demande (P1-T22b) : ouvert d'office dès 75rem, où le dernier choix est gardé (`waqf.fiche`) ; en dessous
+  // il passe par-dessus la page : fermé d'office, Échap le referme.
+  function setupFiche() {
+    const fiche = document.getElementById("fiche");
+    const button = fiche?.querySelector("summary");
+    if (!(fiche instanceof HTMLDetailsElement) || !button) return;
+    const wide = window.matchMedia("(min-width: 75rem)");
+    let folded = false;
+    try {
+      folded = window.localStorage.getItem("waqf.fiche") === "plie";
+    } catch {
+      // stockage refusé : l'état par défaut de la largeur
+    }
+    const initial = () => (fiche.open = wide.matches && !folded);
+    initial();
+    wide.addEventListener("change", initial);
+    button.addEventListener("click", () => {
+      if (!wide.matches) return;
+      folded = fiche.open;
+      try {
+        window.localStorage.setItem("waqf.fiche", folded ? "plie" : "ouvert");
+      } catch {
+        // stockage refusé : le choix vaut pour cette page
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented || wide.matches || !fiche.open) return;
+      if (document.querySelector("dialog[open], details[data-menu][open]")) return;
+      fiche.open = false;
+      button.focus();
+    });
+  }
   document.addEventListener("DOMContentLoaded", () => {
+    setupFiche();
     let toggleVolet = null;
     try {
       toggleVolet = setupVolet();
@@ -88,22 +121,22 @@
     };
     opener.addEventListener("click", openHelp);
 
-    // Menus « Reporter » (P1-T20b) et du profil (P1-T20d) : Échap les ferme et rend le focus à son bouton ; un clic ailleurs le ferme aussi.
+    // Menus (`data-menu` : « Passer à », « Mettre en pause », profil…) : Échap les ferme et rend le focus à son bouton ; un clic ailleurs le ferme aussi.
     document.addEventListener("keydown", (event) => {
-      const menu = event.key === "Escape" ? document.querySelector("details:is(.snooze-menu, .profile-menu, .more-views)[open]") : null;
+      const menu = event.key === "Escape" ? document.querySelector("details[data-menu][open]") : null;
       if (!menu) return;
       menu.open = false;
       menu.querySelector("summary")?.focus();
       event.preventDefault();
     });
     document.addEventListener("click", (event) => {
-      for (const menu of document.querySelectorAll("details:is(.snooze-menu, .profile-menu, .more-views)[open]")) {
+      for (const menu of document.querySelectorAll("details[data-menu][open]")) {
         if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
       }
     });
     // Après un choix refusé (version périmée), le menu ne reste pas ouvert par-dessus le message.
     document.addEventListener("htmx:after:request", (event) => {
-      const menu = event.target instanceof Element ? event.target.closest("details.snooze-menu") : null;
+      const menu = event.target instanceof Element ? event.target.closest("details[data-menu]") : null;
       if (menu) menu.open = false;
     });
 
@@ -120,9 +153,12 @@
     }
     const focusById = (id) => {
       const element = document.getElementById(id);
-      // Un champ des détails repliés (P1-T21c) ne prend pas le focus : le panneau s'ouvre d'abord.
-      const panel = element?.closest("details");
-      if (panel) panel.open = true;
+      // Un champ sous l'autre onglet : l'onglet s'ouvre d'abord.
+      const panel = element?.closest('[role="tabpanel"][hidden]');
+      if (panel) document.getElementById(panel.getAttribute("aria-labelledby"))?.click();
+      // Un champ d'un panneau ou d'un menu replié ne prend pas le focus : il s'ouvre d'abord.
+      const folded = element?.closest("details");
+      if (folded) folded.open = true;
       element?.focus();
       return element !== null;
     };

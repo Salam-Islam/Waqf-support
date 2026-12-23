@@ -600,9 +600,41 @@
   document.addEventListener("DOMContentLoaded", () => {
     restoreDraft();
     syncPresence();
-    for (const tools of document.querySelectorAll(".reply-tools, .reply-preview, .reply-attach")) tools.hidden = false;
+    for (const tools of document.querySelectorAll(".reply-tools, .reply-preview, .reply-attach, #reply-responses")) tools.hidden = false;
     const dialog = document.getElementById("email-preview");
     dialog?.addEventListener("close", () => document.getElementById("email-preview-body")?.replaceChildren());
+  });
+})();
+
+// Onglets « Répondre » et « Note interne » (P1-T22b) : un seul panneau à la fois, les deux textes restent dans la page.
+// Un clic, une flèche, Début ou Fin ouvre l'onglet ; un clic met le focus dans son champ.
+(() => {
+  const open = (tab) => {
+    for (const other of tab.closest('[role="tablist"]')?.querySelectorAll('[role="tab"]') ?? []) {
+      const chosen = other === tab;
+      other.setAttribute("aria-selected", String(chosen));
+      other.tabIndex = chosen ? 0 : -1;
+      const panel = document.getElementById(other.getAttribute("aria-controls"));
+      if (panel) panel.hidden = !chosen;
+    }
+  };
+  const tabOf = (event) => (event.target instanceof Element ? event.target.closest('[role="tab"]') : null);
+  document.addEventListener("click", (event) => {
+    const tab = tabOf(event);
+    if (!tab) return;
+    open(tab);
+    document.getElementById(tab.getAttribute("aria-controls"))?.querySelector("textarea")?.focus();
+  });
+  document.addEventListener("keydown", (event) => {
+    const tab = tabOf(event);
+    const tabs = Array.from(tab?.closest('[role="tablist"]')?.querySelectorAll('[role="tab"]') ?? []);
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    const turned = step && document.dir === "rtl" ? -step : step;
+    const at = { Home: 0, End: tabs.length - 1 }[event.key] ?? (step ? (tabs.indexOf(tab) + turned + tabs.length) % tabs.length : -1);
+    if (!tab || !tabs[at]) return;
+    event.preventDefault();
+    open(tabs[at]);
+    tabs[at].focus();
   });
 })();
 

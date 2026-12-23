@@ -179,9 +179,9 @@ async fn ac_p1_t11_assign_stale_version_conflict() -> R<()> {
     assert_eq!((code, redirect), (StatusCode::CONFLICT, None));
     assert!(body.contains("a changé depuis l'ouverture"), "{body}");
     assert_eq!(row(&pool, n).await?, after, "rien n'est écrit sur une page périmée");
-    // Le formulaire rechargé porte la nouvelle version et l'assigné courant.
+    // La page rechargée dit l'assigné courant, et ses formulaires portent la nouvelle version.
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    assert!(html.contains(&format!(r#"<option value="{first}" selected>Bilal</option>"#)), "{html}");
+    assert!(html.contains(" · <bdi>Bilal</bdi></span>"), "{html}");
     let fresh = form_version(&app, n, &agent).await?;
     assert_eq!(post(&app, n, "assign", &agent, form(&fresh, &second), true).await?.0, StatusCode::OK);
     assert_eq!(row(&pool, n).await?.2.as_deref(), Some(second.as_str()));

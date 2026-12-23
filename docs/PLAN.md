@@ -532,7 +532,8 @@ Hors de cette tâche : la voix elle-même (transcription sur le serveur, ADR 002
 
 **[~] P1-T22 — Interface en un seul flux** (ajoutée le 22 déc. 2026 : le propriétaire a trouvé l'écran en deux moitiés peu clair ; direction validée par lui sur maquette, `docs/design/DIRECTION.md`). Remplace les lots de P1-T21 pas commencés et la disposition de T21b et T21c. L'IA et la voix n'en font pas partie : l'écran est complet sans elles. Lots, chacun avec ses tests d'abord (sur le sens, pas sur les classes de style) et des captures avant et après :
 **[x] P1-T22a** : direction écrite, jetons (couleurs, arrondis, ombre), boutons et champs communs.
-**[ ] P1-T22b** : écran d'une demande en un seul flux (en-tête, trajet, conversation, un seul champ, panneau de droite, bandeau après un geste).
+**[x] P1-T22b** : écran d'une demande en un seul flux (en-tête avec tous les gestes, conversation, un seul champ à deux onglets, panneau de droite repliable).
+**[ ] P1-T22f** : sur cet écran, le trajet daté de la demande au-dessus de la conversation, et le bandeau après un geste (ce qui est fait, annuler, « Continuer ici » ou « Demande suivante » ; confirmation pour résoudre sans avoir répondu).
 **[ ] P1-T22c** : navigation de 88 px et liste avec onglets, vues « en retard » comprises.
 **[ ] P1-T22d** : réponses types.
 **[ ] P1-T22e** : autres pages dans la même coquille, téléphone, accueil.

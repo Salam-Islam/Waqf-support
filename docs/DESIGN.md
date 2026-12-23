@@ -6,11 +6,11 @@ Ce document dit **à quoi l'interface doit ressembler et pourquoi**. Il sert de 
 
 ## 0. Deux états : ce qui existe, ce qui est prévu
 
-- **Existe** (dans le code) : la coquille cible en trois zones (P1-T21b, section 2), la demande en deux moitiés, contact et nous (P1-T21c, section 2) ; pour le reste, l'habillage « Manuscrit »,
+- **Existe** (dans le code) : le volet de la file (P1-T21b, section 2), la demande en un seul flux (P1-T22b, section 2) ; pour le reste, l'habillage « Manuscrit »,
   décrit des sections 1 à 9 ci-dessous.
 - **En cours** (validé par le propriétaire le 22 déc. 2026, sur maquette) : la direction `docs/design/DIRECTION.md`, un seul flux au lieu
   des deux moitiés. La tâche P1-T22 du PLAN la met en place lot par lot ; chaque lot met à jour les sections qu'il remplace. **Fait** : les
-  couleurs, arrondis et boutons communs (T22a). Un écran pas encore refait garde sa disposition, décrite en section 2.
+  couleurs, arrondis et boutons communs (T22a), l'écran d'une demande (T22b). Un écran pas encore refait garde sa disposition, décrite en section 2.
 - `docs/design/CIBLE.md` (19 déc. 2026) est remplacée ; les renvois « CIBLE » ci-dessous datent les règles des écrans pas encore refaits.
 - Ce qui ne change pas : la section 7 (règles de construction liées à la sécurité), la section 8, WCAG 2.2 AA, l'arabe de droite à gauche,
   et l'interdit de tout ornement autre que géométrique.
@@ -25,48 +25,52 @@ graphisme, les icônes ni les textes d'un autre produit.
 Ordre des priorités : lisible, puis rapide, puis joli. La version mobile vient après ; l'écran doit seulement
 rester utilisable et ne jamais déborder sur un téléphone.
 
-## 2. L'écran : trois zones, toujours les mêmes (cible, P1-T21b et T21c)
+## 2. L'écran : la file, la demande, le panneau (P1-T21b et T22b)
 
 | Zone | Contenu | Largeur |
 |---|---|---|
 | Volet de la file | Compte de ma file en grand (« 5 dans ma file »), prioritaires et réponses prêtes s'il y en a ; onglets « À moi », « Libres », « Toutes » avec leur compte, les autres vues derrière « + » ; la file ; au pied, les pages, la recherche (Ctrl K), l'agent et l'aide | 296 px (`--volet`), replié 60 px (`--volet-plie`) |
-| Contact (`.lettre`) | Nom, numéro, « adresse inconnue » s'il y a lieu, objet et étiquettes posées, autres demandes en cours, puis le fil | 520 px (`--lettre-l`), la moitié au plus |
-| Nous (`.nous`) | Ligne d'état et gestes (Reporter, Résoudre), « + Détails » replié, la réponse et « Envoyer à <nom> », la barre du bas | le reste |
+| Demande (`.flux`) | En-tête, conversation (`#fil`), champ (`.saisie`), l'un sous l'autre | le reste, texte de 740 px au plus (`--texte`) |
+| Panneau (`#fiche`) | Contact et ses demandes, puis classement (numéro, priorité, langue, étiquettes) | 304 px (`--panneau`), repliable |
 
-- Le volet est sur fond de nuit (`--nuit`) ; le contact sur `--lettre`, nous sur `--papier` : les fonds séparent, aucun trait.
-- Contact (P1-T21c) : pas de bulle ni d'initiale ; au-dessus de chaque message, son auteur et l'heure. Le contact parle en
-  Markazi Text (20 px), notre réponse passée garde la voix de l'outil, en retrait derrière un trait. Son dernier message,
-  court et dernier du fil, s'affiche en 34 px (20 px sous 48 rem). « adresse inconnue » est écrite sur fond rouge clair.
-- Nous (P1-T21c) : « Ouverte · urgente · à moi » sur une ligne (la reprise d'une demande en pause aussi) ; les détails
-  (assignation, priorité, langue, étiquettes, autres actions, contact, demandes récentes) restent derrière « + Détails »,
-  que les touches `a`, `p`, `t` et la palette ouvrent d'elles-mêmes. Le destinataire reste écrit au-dessus du champ.
-  Un seul bouton plein, « Envoyer à <nom> » ; Résoudre et Reporter
-  sont à trait. L'annulation de 10 s est dans la barre du bas de notre moitié, qui recevra la barre
-  de parole (T21d2).
+- Le volet est sur fond de nuit (`--nuit`), la demande sur `--papier` ; un trait fin sépare le panneau.
+- En-tête (P1-T22b) : l'objet en titre, sur toute la largeur. Dessous, le contact, « adresse inconnue » sur fond rouge clair s'il y a
+  lieu, l'état (« Ouverte · urgente · à moi »), puis tous les gestes, nommés : « Me l'assigner » (demande libre seulement),
+  « Passer à », « Mettre en pause », « … » (Autres actions), « Résoudre » à trait. Aucun geste n'est caché dans le panneau.
+- Menus (`details[data-menu]`) : « Passer à », « Mettre en pause » et « … » s'ouvrent sous leur bouton ; un choix par ligne, qui
+  agit tout de suite. Échap ou un clic à côté ferme et rend le focus au bouton. Un seul menu ouvert à la fois.
+- Conversation (P1-T22b) : tous les messages du même côté, initiales du contact ou du collègue en tête d'une suite (décor, le
+  nom est écrit à côté) ; contact sur ivoire, équipe sur lapis clair, note interne sur safran avec un cadenas et le mot « Note
+  interne ». C'est la seule partie qui défile ; elle s'ouvre sur le dernier message.
+- Un seul champ (P1-T22b), onglets « Répondre » et « Note interne » (flèches pour passer de l'un à l'autre, `r` et `n`
+  directement) : chacun garde son texte. Le destinataire reste écrit au-dessus de la réponse. Outils à gauche (joindre, « Réponse
+  type », mise en forme, aperçu), « Envoyer » à l'autre bout, seul bouton plein. L'annulation de 10 s est juste au-dessus du champ.
+- Panneau (P1-T22b) : ouvert d'office à partir de 75 rem (1200 px), il garde le dernier choix sur l'appareil (`localStorage`,
+  clé `waqf.fiche`) ; plus étroit, il part fermé et passe par-dessus la page, Échap le ferme. `p`, `t` et la palette l'ouvrent.
 - Présence (P1-T11c) : juste au-dessus du champ, en 13 px, les collègues sur la même demande ; « Nour écrit une
   réponse… » en lapis et gras, d'abord, puis « Karim consulte » en encre atténuée. Rien quand personne d'autre n'est là.
   Envoyer pendant qu'un collègue écrit fait confirmer dans la zone d'état du champ : le collègue est nommé, et
-  « Envoyer quand même » est un bouton à trait (le seul bouton plein reste « Envoyer à <nom> »).
+  « Envoyer quand même » est un bouton à trait (le seul bouton plein reste « Envoyer »).
 - Proposition (P1-T21d1, CIBLE §7) : une réponse type insérée et pas encore retouchée est une proposition. Le cadre du
   champ passe en pointillé lapis et « Modifier », « Écarter » (boutons à trait) apparaissent juste dessous. Écarter
   remet le texte et les actions d'avant la première insertion, focus au champ ; taper dans le champ ou Modifier adopte
   le texte (trait plein en 200 ms, curseur à la fin). Ctrl Z jusqu'au texte d'avant vaut Écarter (actions en file
   comprises) ; une frappe pendant la lecture d'une seconde réponse adopte la première, et Écarter, écrit comme une
   saisie, se rattrape par Ctrl Z. L'insertion est annoncée (« Réponse proposée : Modifier ou Écarter, juste dessous »).
-  Avec le focus dans le champ, un anneau lapis s'ajoute. « Envoyer à » reste le seul bouton
+  Avec le focus dans le champ, un anneau lapis s'ajoute. « Envoyer » reste le seul bouton
   plein, et reste un geste de la personne.
-- Barre de parole (P1-T21d2, CIBLE §7 et §9) : en bas de notre moitié, au-dessus de l'annulation de 10 s, un champ à
-  trait (lapis au focus), caché sans script. Entrée envoie la
+- Champ d'ordre (P1-T21d2, CIBLE §7 et §9) : au-dessus de la réponse, un champ à trait (lapis au focus), caché depuis P1-T22b tant que
+  la voix n'existe pas ; la commande « Dire un ordre » de la palette le montre, Échap le cache. Entrée envoie la
   phrase au serveur, qui dit ce qu'il a compris ; la ligne d'état dessous (`role="status"`) l'annonce. Un geste qui change
   la demande montre « Compris : <geste> » puis Valider et Annuler (boutons à trait, focus sur Valider, Échap annule) ;
   aller se fait tout de suite (« Fait : … ») ; une réponse type nommée arrive en proposition, sur sa propre ligne ; envoyer
-  est refusé en mots. La palette offre « Dire un ordre ».
+  est refusé en mots. 
 - Page « Demandes » (P1-T21e1, CIBLE écran 09) : pleine largeur, sans volet. En tête le titre, le compte trouvé, la
   période, et « Échap retour à ma file » ; le champ à trait avec la loupe ; « Regrouper par » en segments (le choisi
   souligné de lapis, `aria-current`) et, au bout, l'élargissement à toute la période. À gauche les groupes (titre, nombre,
   « N en cours » à l'autre bout, trois lignes puis « N autres » replié dans un `<details>`), chaque ligne un lien
   entier : contact, objet, à qui (ou l'état si la demande est close), âge. À droite l'aperçu collant : le dernier message
-  du contact en Markazi Text 22 px sur le fond « lettre », « Ouvrir Entrée » à trait et le nombre de messages. Sans
+  du contact sur le fond « lettre », « Ouvrir Entrée » à trait et le nombre de messages. Sans
   script, l'aperçu montre la première ligne ; avec `waqf-search.js`, il suit la ligne qui a le focus ou la souris (copie
   d'un `<template>` déjà échappé, jamais `innerHTML`). Sous 48 rem, l'aperçu passe sous la liste. Le volet offre
   « Chercher des demandes » (touche `/`) juste au-dessus du bouton de la palette, renommé « Commandes ».
@@ -74,7 +78,6 @@ rester utilisable et ne jamais déborder sur un téléphone.
   lien ; sous l'aperçu, « Demandes cochées : N », puis deux rangées liste + bouton à trait (« Étiqueter », « Passer à »),
   cachées par `:has()` tant que rien n'est coché ; aucune fenêtre. Le compte rendu (« Demandes étiquetées : 1 · restées
   telles quelles : 2 ») est une ligne `role="status"` sous les segments ; un refus s'écrit sous les gestes.
-- Sous 48 rem, le contact puis nous, l'un sous l'autre.
 - Volet (CIBLE §15, décision 1) : ouvert à partir de 80 rem (1280 px), replié en bande de 60 px de 48 à 80 rem ; replié,
   il garde le compte de ma file. Bouton en tête du volet ou touche `[` (qui suit le réglage des touches seules). Le dernier
   choix est gardé sur l'appareil (`localStorage`, clé `waqf.volet`). Sous 48 rem, une barre en haut (compte et bouton)
@@ -101,8 +104,8 @@ rester utilisable et ne jamais déborder sur un téléphone.
 | Nom du contact dans les détails | 15 px, 600 |
 
 - **Remplacé par P1-T21a (19 déc. 2026)** : polices **Readex Pro** (l'outil et nous, variable de 160 à 700, latin et arabe),
-  **Markazi Text** (la voix du contact, servie dès ce lot, appliquée au message par T21c) et **IBM Plex Mono** (les touches),
-  licence SIL OFL 1.1, servies par l'application elle-même (`/static/*.woff2`, 7 fichiers, environ 188 Kio en tout ; chaque jeu,
+  et **IBM Plex Mono** (les touches), une seule voix pour toute la demande (Markazi Text retirée par P1-T22b),
+  licence SIL OFL 1.1, servies par l'application elle-même (`/static/*.woff2`, 4 fichiers, environ 94 Kio en tout ; chaque jeu,
   latin, latin étendu ou arabe, n'est téléchargé que s'il sert). Aucune police ne vient d'un autre site : rien ne change dans la CSP.
   Repli sur les polices du système. Texte courant en 14 px, graisse 400 ; graisses permises : 400, 500, 600 (250 pour le grand compte de la file, jusqu'à T22c)
   (`docs/design/CIBLE.md` §4). Les tailles et les graisses des zones existantes (tableau ci-dessus, « gras », 600 et 700
@@ -110,7 +113,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Pas d'italique décoratif, pas de capitales sauf le petit titre de groupe.
 - Une ligne de liste tient en **trois lignes au plus** : qui et quand ; le sujet ; un aperçu atténué. Une quatrième
   ligne n'apparaît que pour une exception (voir §5).
-- La moitié du contact fait 520 px au plus : des lignes courtes se lisent mieux (Dyson et Haselgrove, 2001).
+- Le texte d'une demande fait 740 px au plus : des lignes courtes se lisent mieux (Dyson et Haselgrove, 2001).
 - Espacements pris dans une seule échelle : 2, 4, 6, 8, 10, 12, 14, 16, 20, 24 px. Pas de valeur hors échelle, sauf le
   trait de 1 px (filets, intervalle entre deux lignes de liste) et 32 px (avatar, espace avant le pied de la zone des vues).
 - Séparations par un **trait de 1 px** ou par un fond légèrement différent, jamais les deux, jamais d'ombre portée
@@ -134,8 +137,8 @@ remplace ces noms dans les écrans qu'il refait. Le tableau ci-dessous reste la 
 |---|---|
 | Fond, surfaces, traits | Blanc et gris chauds. La zone des vues a un fond légèrement gris. |
 | Accent (bleu lapis) | **Un seul bouton bleu d'accent par écran** : l'action principale (« Envoyer »). Aussi pour les liens. |
-| Actions de statut | Depuis P1-T21c, « Résoudre » et « Rouvrir » sont des boutons **à trait** (`.btn-2`) sur la ligne d'état ; « Reporter » (ou « Réveiller ») est un bouton-icône nommé, à côté. Les autres actions (« Enregistrer », « Autres actions ») sont des boutons **neutres à bordure**. |
-| Message du contact | Sans bulle, sur le fond `--lettre` de sa moitié, en Markazi Text (P1-T21c). |
+| Actions de statut | Depuis P1-T21c, « Résoudre » et « Rouvrir » sont des boutons **à trait** (`.btn-2`) dans l'en-tête ; « Me l'assigner », « Passer à », « Mettre en pause » (ou « Reprendre ») sont des boutons légers (`.btn-3`), à côté. Les autres actions (« Enregistrer », « Autres actions ») sont des boutons **neutres à bordure**. |
+| Message du contact | Sur le fond ivoire `--lettre`, celui de l'équipe sur lapis clair, la note interne sur safran (P1-T22b). |
 | Réponse publique | Sans bulle, en retrait derrière un trait, dans la voix de l'outil (P1-T21c). |
 | Note interne (P1-T10) | Fond **safran clair** et barre à gauche (`.message.note`, CIBLE §7), avec le mot « Note interne » écrit avant le nom de l'auteur : jamais confondue avec une réponse. Son champ est sous celui de la réponse, aux mêmes couleurs, avec son propre bouton à trait (« Ajouter la note ») ; touche `N` et commande de la palette « Écrire une note interne ». Mention (T10b) : `@` ouvre sous le champ une liste des collègues (flèches, Entrée ou Tab, Échap, souris) ; la note mentionne ensuite « Pour : » et les noms, sous son texte, en petit. |
 | Avertissement | Or, avec une icône et un texte. Réservé à ce qui demande de la prudence. |
@@ -161,7 +164,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 ## 6. Clavier
 
 - Les gestes courants ont une touche, comme dans Intercom : `j` / `k` (demande suivante, précédente), `r`
-  (répondre), `a` (assigner), `e` (résoudre), `z` (reporter ou réveiller), `p` (priorité), `t` (étiquette), `?` (aide). Pas de touche
+  (répondre), `a` (assigner), `e` (résoudre), `z` (mettre en pause ou reprendre), `p` (priorité), `t` (étiquette), `?` (aide). Pas de touche
   directe pour le spam (trop facile à déclencher par erreur). Les raccourcis se désactivent (WCAG 2.1.4) et ne se
   déclenchent jamais dans un champ de saisie.
 - **Ctrl K** (ou Cmd K) ouvre la palette de commandes, même depuis le champ de réponse et même si les raccourcis sont
@@ -182,9 +185,9 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   Sur la liste, elle offre une commande par champ du panneau de filtres (« Filtrer par priorité », « Trier la liste »…) :
   la commande ouvre le panneau replié et pose le focus sur le champ ; « Retirer les filtres » n'y figure que si un filtre est posé.
   Comme sur une demande, ces commandes viennent avant les vues : à l'ouverture, Entrée lance la première (« Filtrer par priorité »).
-- « Reporter » et « Résoudre » sont dans l'en-tête de la conversation : ce ne sont pas des actions rares. La palette
+- « Mettre en pause » et « Résoudre » sont dans l'en-tête de la conversation : ce ne sont pas des actions rares. La palette
   ne fait que les rappeler, avec leur touche directe.
-- Une liste de choix (« Assignée à », « Priorité ») n'envoie **rien** au changement de sa valeur : au clavier, chaque
+- Une liste de choix (« Priorité », « Langue ») n'envoie **rien** au changement de sa valeur : au clavier, chaque
   flèche la change (WCAG 3.2.2). Le bouton neutre « Enregistrer » envoie ; avec JavaScript il n'apparaît que si la valeur
   diffère de celle d'origine, juste après la liste dans l'ordre du focus.
 - Tout se fait aussi à la souris. Le clavier est un accélérateur, pas une obligation (Nielsen : reconnaître
@@ -233,9 +236,8 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   cliqué dans l'aperçu s'ouvre dans un autre onglet (seul ajout à l'email : `<base target="_blank">`). Un double
   clic ne demande qu'un aperçu ; un échec (page périmée, session finie) s'écrit dans le message d'état du champ.
   L'aperçu montre l'email même si l'envoi serait refusé ensuite (demande fermée, contact sans adresse).
-- Champ compact et brouillon (P1-T20) : vide, le champ a deux lignes et laisse au moins 60 % de la colonne au fil,
-  même sur un portable à 529 px utiles ; il grandit avec le texte jusqu'à 40 % de la hauteur, puis défile. Depuis
-  P1-T21c, outils et aperçu sur une ligne, « Envoyer à <nom> » sur la suivante ; l'aide « Ctrl K » sous le champ est
+- Champ compact et brouillon (P1-T20) : vide, le champ a deux lignes et laisse plus de la moitié de la hauteur à la conversation,
+  même sur un portable à 529 px utiles ; il grandit avec le texte jusqu'à 40 % de la hauteur, puis défile. L'aide « Ctrl K » sous le champ est
   retirée (la palette garde sa touche). Le texte tapé est gardé dans l'onglet, par demande, jusqu'à l'envoi
   accepté : changer la priorité ou recharger la page ne le perd plus, et « Annuler l'envoi » le remet dans le champ.
   Il est aussi enregistré sur le serveur toutes les 5 s quand il a changé, et quand l'onglet est quitté (P1-T12f2) : un
@@ -248,10 +250,10 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   (5 textes au plus). « Se déconnecter » efface tous ces textes de l'onglet (poste partagé) ; une session qui expire les garde pour la
   reconnexion du même agent. Si la demande a changé depuis le brouillon repris, un avertissement le dit tant que
   le texte n'est pas retouché. Un champ vidé moins de 5 s avant un rechargement peut laisser revenir l'ancien brouillon. Après un refus de session ou de jeton, l'enregistrement s'arrête jusqu'au rechargement.
-- Reporter (P1-T20) : le bouton-icône ouvre un petit menu (`<details>` ; Échap ou un clic à côté le ferme) « Reporter de » 1 heure,
-  4 heures, 1 jour, 3 jours, 1 semaine ; `z` reporte d'un jour. L'heure de reprise s'écrit sur la ligne d'état de
-  notre moitié (P1-T21c). Les demandes reportées ont leur vue « En pause » (lune).
-- Chaque fait une fois (P1-T20, revu par P1-T21c) : le statut est la ligne d'état de notre moitié ; le destinataire
+- Mettre en pause (P1-T20) : le bouton ouvre un menu « Mettre en pause pendant » 1 heure,
+  4 heures, 1 jour, 3 jours, 1 semaine ; `z` met en pause un jour. L'heure de reprise s'écrit dans l'état, en tête.
+  Les demandes en pause ont leur vue « En pause » (lune).
+- Chaque fait une fois (P1-T20, revu par P1-T22b) : le statut est dans l'en-tête, le numéro et les étiquettes dans le panneau ; le destinataire
   est une ligne fine « À adresse » au-dessus du champ ; « adresse inconnue » est un badge à côté du nom du contact,
   relié au champ de réponse (`aria-describedby`) pour les lecteurs d'écran ; le texte d'attente du champ dit seulement « Votre réponse… » ; le canal d'un message
   reçu est une icône (nom au survol et pour les lecteurs d'écran).
@@ -286,7 +288,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   l'envoi » remet le texte annulé dans le champ, avant ce que l'agent avait commencé à écrire ensuite, focus au bout.
 - Volet sur un écran bas (P1-T20i, repris par P1-T21b) : seule la file défile ; le pied (liens d'administration,
   recherche, agent, aide des raccourcis) reste en bas du volet.
-- Demande suivante (P1-T20) : « Résoudre » (e), « Reporter » (z) et « Classer en spam » ouvrent la demande qui suit
+- Demande suivante (P1-T20) : « Résoudre » (e), « Mettre en pause » (z) et « Classer en spam » ouvrent la demande qui suit
   dans la liste de gauche (celle d'avant si c'était la dernière), avec la même vue et les mêmes filtres. Seule dans la
   vue, la demande reste affichée avec sa pastille. La liste à côté d'une demande est sa première page (50 lignes) : en
   bas d'une page qui a une suite, ou pour une demande hors de cette page, la demande reste affichée.
@@ -323,7 +325,7 @@ message de succès qui reste à l'écran · police ou image venue d'un autre sit
 - Fitts (1954) : une cible grande et proche est plus rapide à atteindre. D'où « Envoyer » sous le texte.
 - Treisman et Gelade (1980) : un élément qui diffère par un seul trait saute aux yeux. D'où « ne montrer que l'exception ».
 - Cowan (2001) : la mémoire de travail tient environ quatre éléments. D'où quatre zones et peu de groupes.
-- Dyson et Haselgrove (2001) : les lignes de longueur moyenne se lisent le mieux. D'où la largeur de la moitié du contact.
+- Dyson et Haselgrove (2001) : les lignes de longueur moyenne se lisent le mieux. D'où la largeur du texte d'une demande.
 - Tuch et al. (2012) : une interface visuellement simple et familière est jugée plus fiable dès le premier regard.
 - Nielsen, heuristiques d'utilisabilité : reconnaître plutôt que se souvenir, cohérence, sobriété.
 - Documentation publique d'Intercom (« The help desk explained », « How to use Command K ») et de Help Scout,

@@ -188,7 +188,7 @@ async fn ac_p1_t11_tags_shown_in_details() -> R<()> {
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
     let (_, none) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    assert!(none.contains(r#"<dt class="facts-wide">Étiquettes</dt>"#) && none.contains("Aucune"), "{none}");
+    assert!(none.contains(r#"<dt>Étiquettes</dt>"#) && none.contains("Aucune"), "{none}");
     let id = tag(&pool, "billing", "Facturation", "الفوترة", "Billing", false).await?;
     put(&pool, n, &id).await?;
     let uri = format!("/c/WS-{n}");
