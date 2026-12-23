@@ -400,10 +400,12 @@ pub struct SendContext {
     /// L'adresse figée à la mise en file (`outbox.recipient`) ; pour une ancienne ligne sans adresse figée, la même règle
     /// que l'affichage (`recipient::primary`). `None` : plus d'adresse utilisable.
     pub recipient: Option<String>,
-    /// `Message-ID` du dernier message du client, avec `<>`.
+    /// `Message-ID` du dernier message du client, avec `<>`, normalisé comme à la réception.
     pub in_reply_to: Option<String>,
     /// Chaîne `References` de ce message, avec `<>`.
     pub references: Vec<String>,
+    /// Empreinte du brut de ce message : les mêmes identifiants y sont tels que le client les a écrits.
+    pub in_reply_to_raw: Option<RawSha256>,
     /// Texte nouveau du dernier message du client.
     pub quoted: Option<String>,
     /// Fichiers joints à la réponse (P1-T7d2), dans l'ordre d'ajout.
@@ -418,8 +420,8 @@ pub struct SentFile {
     pub mime: String,
 }
 
-/// Dernier message du client : `Message-ID`, `References`, texte nouveau, texte complet, citable.
-type LastInbound = (Option<String>, Vec<String>, Option<String>, String, bool);
+/// Dernier message du client : `Message-ID`, `References`, texte nouveau, texte complet, citable, empreinte du brut.
+type LastInbound = (Option<String>, Vec<String>, Option<String>, String, bool, Option<Vec<u8>>);
 
 type ContextRow =
     (String, i64, String, Option<String>, String, String, String, String, String, i32, String, bool, Option<String>);
@@ -435,7 +437,8 @@ async fn last_inbound(conn: &mut PgConnection, conversation_id: &str) -> Result<
         "SELECT e.rfc_message_id, e.references_ids, m.body_new_text, m.body_text,
                 e.category = 'human' AND NOT e.attached_unverified AND NOT EXISTS (
                     SELECT 1 FROM messages n WHERE n.conversation_id = m.conversation_id AND n.kind = 'inbound'
-                      AND (n.created_at, n.id) > (m.created_at, m.id))
+                      AND (n.created_at, n.id) > (m.created_at, m.id)),
+                e.raw_sha256
          FROM messages m JOIN email_meta e ON e.message_id_pk = m.id JOIN conversations c ON c.id = m.conversation_id
          WHERE m.conversation_id = $1::uuid AND m.kind = 'inbound' AND m.author_contact_id = c.contact_id
          ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
@@ -468,7 +471,7 @@ pub async fn preview_context(
         .fetch_optional(&mut *conn)
         .await?;
     let Some(language) = language else { return Ok(None) };
-    let (rfc_id, _, new_text, body_text, citable) = last_inbound(conn, &id).await?.unwrap_or_default();
+    let (rfc_id, _, new_text, body_text, citable, _) = last_inbound(conn, &id).await?.unwrap_or_default();
     Ok(Some(PreviewContext { language, quoted: quoted(citable && rfc_id.is_some(), new_text, body_text) }))
 }
 
@@ -505,7 +508,7 @@ pub async fn context(conn: &mut PgConnection, claimed: &Claimed) -> Result<Optio
         return Ok(None);
     };
     let last = last_inbound(conn, &conversation_id).await?;
-    let (rfc_id, references, new_text, body_text, citable) = last.unwrap_or_default();
+    let (rfc_id, references, new_text, body_text, citable, raw) = last.unwrap_or_default();
     let angle = |id: &str| format!("<{id}>");
     let recipient = match frozen {
         Some(frozen) => Some(frozen),
@@ -529,6 +532,7 @@ pub async fn context(conn: &mut PgConnection, claimed: &Claimed) -> Result<Optio
         recipient,
         in_reply_to: rfc_id.as_deref().map(angle),
         references: references.iter().map(|r| angle(r)).collect(),
+        in_reply_to_raw: raw.map(crate::attachments::sha_of).transpose()?,
         quoted: quoted(citable && rfc_id.is_some(), new_text, body_text),
         files: files(conn, &claimed.message_id).await?,
     }))

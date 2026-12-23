@@ -93,6 +93,15 @@ pub fn message_id_of_headers(headers: &[u8]) -> Option<String> {
     MessageParser::new().parse_headers(headers)?.message_id().and_then(normalize_message_id)
 }
 
+/// `Message-ID` et `References` lus dans les seuls en-têtes, tels que l'expéditeur les a écrits : à citer dans une réponse,
+/// un logiciel de courrier peut comparer exactement (audit du 22 déc. 2026, E9). Mêmes bornes et même ordre que `parse`,
+/// dont la forme normalisée ne sert qu'à comparer. `None` sans `Message-ID` lisible.
+pub fn thread_ids_as_sent(raw: &[u8]) -> Option<(String, Vec<String>)> {
+    let message = MessageParser::new().parse_headers(raw)?;
+    let id = message.message_id().and_then(clean_message_id)?;
+    Some((id, ids(message.references(), clean_message_id)))
+}
+
 /// `protected` : domaines des boîtes (décision D2). `authserv_id` absent : authentification inconnue.
 pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String]) -> ParseOutcome {
     let parser = MessageParser::new().max_depth(limits::MAX_MIME_DEPTH).max_parts(limits::MAX_MIME_PARTS);
@@ -183,8 +192,8 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
     ParseOutcome::Parsed(Box::new(ParsedEmail {
         message_id,
         key,
-        in_reply_to: ids(message.in_reply_to()),
-        references: ids(message.references()),
+        in_reply_to: ids(message.in_reply_to(), normalize_message_id),
+        references: ids(message.references(), normalize_message_id),
         from,
         recipients,
         subject,
@@ -283,21 +292,24 @@ fn dsn_report(message: &Message<'_>) -> Option<DsnReport> {
     Some(report)
 }
 
-/// Message-ID sans `<>` ni espaces ; partie droite en minuscules, partie gauche telle quelle (RFC 5322).
-fn normalize_message_id(id: &str) -> Option<String> {
+/// Message-ID sans `<>` ni espaces, casse gardée.
+fn clean_message_id(id: &str) -> Option<String> {
     let id: String = id.chars().filter(|c| !c.is_whitespace() && !matches!(c, '<' | '>' | '\0')).collect();
-    if id.is_empty() || id.len() > limits::PARSED_MAX_MESSAGE_ID_BYTES {
-        return None;
-    }
+    (!id.is_empty() && id.len() <= limits::PARSED_MAX_MESSAGE_ID_BYTES).then_some(id)
+}
+
+/// `clean_message_id`, partie droite en minuscules, partie gauche telle quelle (RFC 5322) : pour comparer.
+fn normalize_message_id(id: &str) -> Option<String> {
+    let id = clean_message_id(id)?;
     Some(match id.rsplit_once('@') {
         Some((left, right)) => format!("{left}@{}", right.to_ascii_lowercase()),
         None => id,
     })
 }
 
-fn ids(list: Option<TextList<'_>>) -> Vec<String> {
+fn ids(list: Option<TextList<'_>>, read: fn(&str) -> Option<String>) -> Vec<String> {
     let Some(list) = list else { return Vec::new() };
-    list.iter().filter_map(normalize_message_id).take(limits::PARSED_MAX_REFERENCES).collect()
+    list.iter().filter_map(read).take(limits::PARSED_MAX_REFERENCES).collect()
 }
 
 fn addresses(list: Option<AddressList<'_>>) -> Vec<String> {

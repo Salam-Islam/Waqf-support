@@ -149,7 +149,8 @@ where
         let mut conn = pool.acquire().await?;
         send::context(&mut conn, &claimed).await?
     };
-    let Some(context) = context else { return end(pool, &claimed, "unknown_result", now).await };
+    let Some(mut context) = context else { return end(pool, &claimed, "unknown_result", now).await };
+    cite_as_sent(blobs, &mut context).await;
     let files = match read_files(blobs, &context.files).await {
         Ok(files) => files,
         Err(FileError::Missing) => return end(pool, &claimed, "attachment_missing", now).await,
@@ -275,6 +276,26 @@ async fn read_files<B: BlobStore + Clone + Send + 'static>(
         read.push((FileName::clean(Some(&file.name), kind), kind, content));
     }
     Ok(read)
+}
+
+/// Remplace les identifiants du fil par ceux que le client a écrits, relus dans le brut de son email (audit du 22 déc. 2026,
+/// E9) : la base n'en garde que la forme normalisée, qu'un logiciel de courrier strict ne reconnaît pas. Brut absent,
+/// illisible, ou portant d'autres identifiants : la forme normalisée reste, l'envoi n'attend pas.
+async fn cite_as_sent<B: BlobStore + Clone + Send + 'static>(blobs: Option<&B>, context: &mut SendContext) {
+    let (Some(blobs), Some(sha), Some(known)) = (blobs.cloned(), context.in_reply_to_raw, &context.in_reply_to) else {
+        return;
+    };
+    let read = move || blobs.get(sha).ok().flatten().and_then(|raw| mail::parse::thread_ids_as_sent(&raw));
+    let Some((id, references)) = tokio::task::spawn_blocking(read).await.ok().flatten() else { return };
+    let id = format!("<{id}>");
+    let references: Vec<String> = references.iter().map(|r| format!("<{r}>")).collect();
+    let same = id.eq_ignore_ascii_case(known)
+        && references.len() == context.references.len()
+        && references.iter().zip(&context.references).all(|(sent, known)| sent.eq_ignore_ascii_case(known));
+    if same {
+        context.in_reply_to = Some(id);
+        context.references = references;
+    }
 }
 
 /// Fin définitive sans envoi.

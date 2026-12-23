@@ -488,6 +488,37 @@ async fn ac_p1_t9c_wait_for_a_broken_mailbox_is_bounded() -> TestResult {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (07, E9) : la réponse cite les identifiants tels que le client les a écrits, relus dans le brut de
+/// son email, et non leur forme normalisée. Un brut qui porte d'autres identifiants n'est pas cru.
+#[tokio::test]
+async fn ac_p1_t9b_reply_cites_ids_as_sent() -> TestResult {
+    let blobs = blob_store("ids")?;
+    // Dans le brut : `Message-ID`, `References` ; puis ce que cite la réponse.
+    let as_sent = ("Client-1@EXAMPLE.net", "client-0@Example.NET");
+    let kept = ("Client-1@example.net", "client-0@example.net");
+    use domain::ports::BlobStore;
+    for (sent, cited) in [
+        (as_sent, as_sent),
+        (("Autre@EXAMPLE.net", as_sent.1), kept),
+        ((as_sent.0, "autre@example.net"), kept),
+    ] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        let raw = format!("Message-ID: <{}>\r\nReferences: <{}>\r\n\r\nBonjour", sent.0, sent.1);
+        sqlx::query("UPDATE email_meta SET rfc_message_id = 'Client-1@example.net', raw_sha256 = $1")
+            .bind(blobs.put(raw.as_bytes())?.as_bytes().as_slice())
+            .execute(&pool)
+            .await?;
+        let fake = Fake::new(vec![]);
+        assert_eq!(run_with(&app_pool(&pool).await?, &fake, &blobs).await?, Outcome::Sent);
+        let raw = String::from_utf8(fake.calls().first().ok_or("rien n'est parti")?.raw.clone())?;
+        let lines: Vec<&str> = raw.lines().collect();
+        assert!(lines.contains(&format!("In-Reply-To: <{}>", cited.0).as_str()), "{raw}");
+        assert!(lines.contains(&format!("References: <{}> <{}>", cited.1, cited.0).as_str()), "{raw}");
+    }
+    Ok(())
+}
+
 /// Plus aucune adresse utilisable au moment de partir : rien n'est envoyé, le message est en échec.
 #[tokio::test]
 async fn ac_p1_t9b_worker_without_recipient_fails_no_recipient() -> TestResult {
