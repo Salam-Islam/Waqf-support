@@ -159,12 +159,23 @@ pub async fn consume(
     now: Timestamp,
 ) -> Result<Option<AgentId>, SessionError> {
     let reset_since = now.checked_sub(limits::ACCESS_RESET_VALIDITY)?;
+    // Le compte d'abord, comme `sessions::lock_account`, mais seulement pour un code qui convient : un code faux ne prend
+    // aucun verrou, donc sa réponse ne dit pas si l'adresse a un compte.
+    sqlx::query(
+        "SELECT 1 FROM agents a JOIN agent_recovery_codes c ON c.agent_id = a.id
+         WHERE a.email = $1::citext AND c.used_at IS NULL AND c.code_hash IN ($2, $3) FOR NO KEY UPDATE OF a",
+    )
+    .bind(login.email.as_str())
+    .bind(login.code.sheet.as_slice())
+    .bind(login.code.reset.as_slice())
+    .execute(&mut **tx)
+    .await?;
     // Sous READ COMMITTED, un second UPDATE simultané attend le premier puis relit `used_at` : il ne trouve plus rien.
     let found: Option<String> = sqlx::query_scalar(
         "UPDATE agent_recovery_codes c
          SET used_at = to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond'
          FROM agents a
-         WHERE c.agent_id = a.id AND a.email = $1 AND a.disabled_at IS NULL AND c.used_at IS NULL
+         WHERE c.agent_id = a.id AND a.email = $1::citext AND a.disabled_at IS NULL AND c.used_at IS NULL
            AND (c.code_hash = $2 OR (c.code_hash = $4 AND c.created_at > to_timestamp(0) + ($5 / 1000000) * interval '1 second' + ($5 % 1000000) * interval '1 microsecond'))
          RETURNING a.id::text",
     )

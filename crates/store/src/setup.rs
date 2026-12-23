@@ -9,6 +9,8 @@
 //!
 //! Les deux premières vérifient d'abord la base : propriétaire `migrator`, collation intégrée `PG_UNICODE_FAST`.
 
+use std::time::Duration;
+
 use std::sync::LazyLock;
 
 use domain::limits;
@@ -204,6 +206,7 @@ pub async fn migrate(conn: &mut PgConnection) -> Result<Vec<i64>, SetupError> {
         None => &MIGRATOR,
         Some(_) => &MIGRATOR_BEHIND,
     };
+    bound(conn, "lock_timeout", limits::DB_MIGRATE_LOCK_TIMEOUT).await?;
     migrator.run(&mut *conn).await?;
     Ok(late(&done, &known))
 }
@@ -244,12 +247,14 @@ async fn bound_session(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
         ("idle_in_transaction_session_timeout", limits::DB_IDLE_IN_TRANSACTION_TIMEOUT),
     ];
     for (setting, bound) in bounds {
-        sqlx::query("SELECT set_config($1, $2, false)")
-            .bind(setting)
-            .bind(format!("{}ms", bound.as_millis()))
-            .execute(&mut *conn)
-            .await?;
+        self::bound(conn, setting, bound).await?;
     }
+    Ok(())
+}
+
+async fn bound(conn: &mut PgConnection, setting: &str, bound: Duration) -> Result<(), sqlx::Error> {
+    let bound = format!("{}ms", bound.as_millis());
+    sqlx::query("SELECT set_config($1, $2, false)").bind(setting).bind(bound).execute(conn).await?;
     Ok(())
 }
 

@@ -1294,3 +1294,26 @@ async fn ac_p2_t8b_queue_read_before_linked_contacts() -> TestResult {
     assert_eq!(erased_ids(&pool).await?, [NADIA.to_owned(), late?]);
     Ok(())
 }
+
+/// P1-T16a : un accusé de réception encore en file ne retarde pas l'effacement. Il est annulé, et son adresse disparaît ;
+/// celui d'un autre contact reste.
+#[tokio::test]
+async fn ac_p1_t16_erased_contact_gets_no_ack() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::raw_sql(
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient) VALUES
+           ('ack_email', 'ack:01', '{}', '0190a8f0-0000-7000-8000-0000000002e1', 'nadia@example.net'),
+           ('ack_email', 'ack:02', '{}', '0190a8f0-0000-7000-8000-0000000002e4', 'karim@example.net')",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
+    let acks: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT recipient, cancelled_at IS NOT NULL FROM outbox WHERE kind = 'ack_email' ORDER BY idempotency_key",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(acks, [("erased@invalid".to_owned(), true), ("karim@example.net".to_owned(), false)]);
+    Ok(())
+}

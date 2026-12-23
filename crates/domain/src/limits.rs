@@ -8,6 +8,10 @@ pub const MIB: usize = 1024 * KIB;
 
 // Email entrant (`EMAIL.md` §2, étape 1).
 pub const MAX_RAW_EMAIL_BYTES: usize = 25 * MIB;
+/// Âge d'un fichier temporaire de contenu au-delà duquel son écriture est morte (elle dure quelques secondes).
+pub const BLOB_TEMP_MAX_AGE: Duration = Duration::from_hours(1);
+/// Expéditeur gardé tel que reçu, en octets : sous la taille d'une entrée d'index de PostgreSQL (environ 2 700).
+pub const FROM_MAX_BYTES: usize = 998;
 pub const MAX_MIME_DEPTH: usize = 20;
 pub const MAX_MIME_PARTS: usize = 200;
 pub const MAX_HEADERS_BYTES: usize = MIB;
@@ -302,6 +306,9 @@ pub const LOCALE_SUBTAG_MAX_BYTES: usize = 8;
 
 /// Corps d'une requête HTTP (formulaires de l'interface). Au-delà : 413, avant toute lecture.
 pub const HTTP_BODY_MAX_BYTES: usize = MIB;
+/// Corps d'une route de connexion, d'invitation ou de passkey : la réponse d'un authentificateur, certificats compris,
+/// tient en quelques Kio, et la plupart de ces routes sont ouvertes à tous.
+pub const AUTH_BODY_MAX_BYTES: usize = 64 * KIB;
 
 /// Durée de validité d'une invitation d'agent (SPEC F-AUTH-2).
 pub const INVITATION_VALIDITY: Duration = Duration::from_hours(48);
@@ -378,6 +385,8 @@ pub const DB_STATEMENT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Attente maximale d'un verrou (SQLSTATE 55P03 au-delà) : une ligne tenue ailleurs ne fige pas une requête web.
 pub const DB_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+/// La même, pour une migration : pendant qu'elle attend, les requêtes suivantes sur la table attendent derrière elle.
+pub const DB_MIGRATE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Transaction ouverte et inactive : PostgreSQL ferme la session au-delà, et ses verrous tombent.
 pub const DB_IDLE_IN_TRANSACTION_TIMEOUT: Duration = Duration::from_mins(1);
@@ -830,6 +839,16 @@ pub const REPORT_RETURN_WINDOW: Duration = Duration::from_hours(168);
 /// 13 × 3 × 3 pour l'autre ; leur travail suit le nombre de demandes de la période (index de la migration 0071).
 pub const REPORT_CONVERSATIONS_MAX: usize = 250_000;
 
+// Accusé de réception automatique (P1-T16a, EMAIL §4.2).
+/// Accusés écrits au plus par heure glissante, toutes boîtes et adresses confondues : quelqu'un qui usurpe mille adresses
+/// ne nous fait pas écrire à mille inconnus. Au-delà, rien n'est envoyé et une alerte est journalisée.
+pub const ACK_MAX_PER_HOUR: u32 = 60;
+/// Un email daté de plus longtemps (ancienne boîte relevée pour la première fois) ne reçoit pas d'accusé, et un accusé
+/// pas encore parti après ce délai est abandonné : il tromperait, arrivé trop tard.
+pub const ACK_MAX_AGE: Duration = Duration::from_hours(24);
+/// Avance admise de l'horloge de l'expéditeur : daté de plus loin dans le futur, l'âge d'un email est inconnu.
+pub const ACK_CLOCK_SKEW: Duration = Duration::from_hours(1);
+
 // Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
 /// Texte Markdown d'un article ; un article arabe de 64 Kio fait environ 30 000 caractères.
@@ -838,3 +857,7 @@ pub const ARTICLE_SLUG_MAX_BYTES: usize = 80;
 /// Langues d'un article, au plus : autant que pour une réponse de la bibliothèque.
 pub const ARTICLE_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
 pub const KB_COLLECTIONS_MAX: usize = 50;
+/// Articles, une page par langue, archivés compris : environ 60 sujets repris d'Intercom, avec une large marge.
+pub const ARTICLES_MAX: usize = 2_000;
+/// Versions publiées d'un article : une par semaine pendant près de 20 ans.
+pub const ARTICLE_VERSIONS_MAX: i32 = 1_000;

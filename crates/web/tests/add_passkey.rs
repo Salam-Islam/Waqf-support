@@ -1,7 +1,7 @@
 //! P0-T8b3b2 : ajout d'une passkey à son compte, avec la session « recovery », ou une session complète ré-authentifiée
 //! (P0-T8b4c, `authn::can_add_passkey`).
-//! La signature de l'authentificateur et la rotation de session sont couvertes par l'E2E Chromium
-//! (`ac_p0_t8b_recovery_code_to_new_passkey_e2e`) et par les tests de `store` (`ac_p0_t8b_add_passkey_*`).
+//! La signature de l'authentificateur est couverte par l'E2E Chromium (`ac_p0_t8b_recovery_code_to_new_passkey_e2e`) ;
+//! ici, une création sans attestation, que personne ne signe, suffit à suivre l'ajout jusqu'au bout.
 
 use std::error::Error;
 use std::sync::Arc;
@@ -370,6 +370,44 @@ async fn ac_p0_t8b_passkeys_list_and_remove_needs_reauth() -> R<()> {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (D1) : le retrait ferme les autres sessions avant d'écrire au journal, comme une déconnexion.
+/// Une déconnexion en cours, qui tient sa session puis veut le journal, ne finit donc pas en interblocage.
+#[tokio::test]
+async fn ac_p2_t21b_passkey_removal_closes_sessions_before_the_journal() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let session = agent_with_session(&pool, 2, "full").await?;
+    sqlx::query(
+        "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at)
+         SELECT sha256($1), agent_id, created_at, last_seen_at, created_at + interval '7 days' FROM sessions",
+    )
+    .bind([5u8; 32].as_slice())
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE sessions SET expires_at = created_at + interval '7 days'").execute(&pool).await?;
+    reauthenticated(&pool, ReauthPurpose::RemovePasskey).await?;
+    let mut logout = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM sessions WHERE id_hash = sha256($1) FOR UPDATE")
+        .bind([5u8; 32].as_slice())
+        .execute(&mut *logout)
+        .await?;
+    let body = format!(r#"{{"credential_id":"{CRED_ID}"}}"#);
+    let remove = with_token(&app, "/passkeys/remove", &session, &body, Some(&REAUTH_TOKEN));
+    let journal = async {
+        let waiting = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        while sqlx::query(waiting).fetch_optional(&pool).await?.is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        sqlx::query("SELECT 1 FROM audit.chain_lock FOR UPDATE NOWAIT").execute(&mut *logout).await?;
+        logout.commit().await
+    };
+    let limit = std::time::Duration::from_secs(20);
+    let (removed, journal) = tokio::join!(remove, tokio::time::timeout(limit, journal));
+    journal?.map_err(|error| format!("le retrait tient déjà le journal : {error}"))?;
+    assert_eq!(removed?.0, StatusCode::OK);
+    Ok(())
+}
+
 /// Relecture de P2-T21b : confirmation expirée et session finie sont deux 401 différents, que la page dit autrement.
 #[tokio::test]
 async fn ac_p2_t21b_expired_reauth_is_not_an_ended_session() -> R<()> {
@@ -398,5 +436,60 @@ async fn ac_p0_t8b_add_passkey_refuses_unverified_answer() -> R<()> {
     assert_eq!(with_token(&app, finish, &session, fake, None).await?.0, StatusCode::BAD_REQUEST, "réponse fausse");
     let passkeys: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_passkeys").fetch_one(&pool).await?;
     assert_eq!(passkeys, 1);
+    Ok(())
+}
+
+/// Réponse d'un authentificateur neuf (attestation « none », clé publique : point de base de P-256) au défi de `options`.
+async fn created(pool: &PgPool, options: &str, id: [u8; 16]) -> R<String> {
+    const X: &[u8] = b"6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296";
+    const Y: &[u8] = b"4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5";
+    let options: Value = serde_json::from_str(options)?;
+    let challenge = options.pointer("/publicKey/challenge").and_then(Value::as_str).ok_or("défi")?;
+    let site: Vec<u8> = sqlx::query_scalar("SELECT sha256('support.example.org')").fetch_one(pool).await?;
+    let (x, y) = (data_encoding::HEXUPPER.decode(X)?, data_encoding::HEXUPPER.decode(Y)?);
+    // Présence, vérification de la personne et clé jointe ; compteur et modèle à zéro.
+    let key: [&[u8]; 4] = [&[0xA5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 32], &x, &[0x22, 0x58, 32], &y];
+    let data = [site.as_slice(), &[0x45], &[0; 20], &[0, 16], &id, &key.concat()].concat();
+    let len = u8::try_from(data.len())?;
+    let object = [b"\xA3cfmtdnonegattStmt\xA0hauthData\x58".as_slice(), &[len], &data].concat();
+    let client = serde_json::json!({ "type": "webauthn.create", "challenge": challenge, "origin": ORIGIN }).to_string();
+    let id = BASE64URL_NOPAD.encode(&id);
+    Ok(serde_json::json!({
+        "id": id, "rawId": id, "type": "public-key", "extensions": {},
+        "response": {
+            "attestationObject": BASE64URL_NOPAD.encode(&object),
+            "clientDataJSON": BASE64URL_NOPAD.encode(client.as_bytes()),
+        },
+    })
+    .to_string())
+}
+
+/// Une session « recovery » qui ajoute sa passkey devient complète, sous un nouveau jeton ; une session complète garde le
+/// sien, avec une ré-authentification qui ne sert qu'une fois.
+#[tokio::test]
+async fn ac_p0_t8b_verified_answer_adds_the_passkey() -> R<()> {
+    let finish = "/passkeys/new/passkey";
+    for kind in ["recovery", "full"] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let app = app(&pool)?;
+        let session = agent_with_session(&pool, 1, kind).await?;
+        let proof = (kind == "full").then_some(REAUTH_TOKEN);
+        if proof.is_some() {
+            reauthenticated(&pool, ReauthPurpose::AddPasskey).await?;
+        }
+        let (status, _, sent) = options(&app, &session, &csrf(&app, &session).await?).await?;
+        assert_eq!(status, StatusCode::OK);
+        let answer = created(&pool, &sent, [9; 16]).await?;
+        let (status, headers, body) = with_token(&app, finish, &session, &answer, proof.as_ref()).await?;
+        assert_eq!(status, StatusCode::OK, "{kind} : {body}");
+        let count = "SELECT count(*) FROM agent_passkeys";
+        assert_eq!(sqlx::query_scalar::<_, i64>(count).fetch_one(&pool).await?, 2, "{kind}");
+        assert_eq!(headers.contains_key(header::SET_COOKIE), kind == "recovery");
+        let live = "SELECT array_agg(kind::text || ' ' || (id_hash = sha256($1))::text) FROM sessions WHERE revoked_at IS NULL";
+        let live: Vec<String> = sqlx::query_scalar(live).bind([4u8; 32].as_slice()).fetch_one(&pool).await?;
+        assert_eq!(live, [if kind == "recovery" { "full false" } else { "full true" }]);
+        let again = with_token(&app, finish, &session, &answer, proof.as_ref()).await?.0;
+        assert_ne!(again, StatusCode::OK, "{kind} : une seule fois");
+    }
     Ok(())
 }
