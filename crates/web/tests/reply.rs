@@ -297,8 +297,8 @@ async fn ac_p1_t9a_reply_body_escaped() -> R<()> {
     Ok(())
 }
 
-/// L'agent voit à qui sa réponse ira, avant de l'envoyer. Tant que l'adresse n'est pas vérifiée (rien ne la marque
-/// encore vérifiée), un avertissement s'affiche dans le formulaire ; une adresse vérifiée n'en a pas.
+/// L'agent voit à qui sa réponse ira, avant de l'envoyer. Tant que l'adresse n'est ni vérifiée ni prouvée par ses
+/// emails (P1-T22i), un avertissement s'affiche dans le formulaire ; une adresse vérifiée n'en a pas.
 #[tokio::test]
 async fn ac_p1_t9a_reply_form_shows_recipient_and_warns() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;

@@ -605,7 +605,18 @@ pub(crate) async fn write_change(
     }
     write_tags(tx, &id, decided.events()).await?;
     insert_events(tx, &id, decided.events(), actor, change.now).await?;
-    for item in change.outbox {
+    insert_outbox(tx, change.outbox).await?;
+    // La notification ne part qu'au COMMIT ; l'audit vient en dernier, pour tenir le verrou de chaîne le moins longtemps.
+    notify(tx, &id).await?;
+    if let Some(entry) = change.audit {
+        audit::append(tx, entry).await?;
+    }
+    Ok(Committed { version: next.version(), events: decided.events().to_vec() })
+}
+
+/// Effets externes de la transaction en cours, exécutés après le COMMIT.
+pub(crate) async fn insert_outbox(tx: &mut PgConnection, items: &[OutboxItem]) -> Result<(), RepoError> {
+    for item in items {
         sqlx::query(
             "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient)
              VALUES ($1::outbox_kind, $2, $3::jsonb, $4::uuid, $5)",
@@ -618,12 +629,7 @@ pub(crate) async fn write_change(
         .execute(&mut *tx)
         .await?;
     }
-    // La notification ne part qu'au COMMIT ; l'audit vient en dernier, pour tenir le verrou de chaîne le moins longtemps.
-    notify(tx, &id).await?;
-    if let Some(entry) = change.audit {
-        audit::append(tx, entry).await?;
-    }
-    Ok(Committed { version: next.version(), events: decided.events().to_vec() })
+    Ok(())
 }
 
 /// Journal d'événements de la conversation `id` (texte d'UUID).

@@ -47,14 +47,13 @@ pub enum ProofError {
     /// Défi absent, modifié ou signé par une autre clé, ou solution mal écrite.
     #[error("preuve de travail invalide")]
     Invalid,
-    /// Le navigateur doit demander un nouveau défi.
-    #[error("défi expiré")]
-    Expired,
     #[error("preuve de travail insuffisante")]
     Unsolved,
 }
 
-/// Défi signé par nous, non expiré et résolu. Seul [`verify`] en crée. Reste à vérifier qu'il n'a pas déjà servi.
+/// Défi signé par nous et résolu. Seul [`verify`] en crée. Restent à vérifier son échéance et qu'il n'a pas déjà servi :
+/// `store::contact_form::spend` fait les deux, après avoir cherché une réponse déjà donnée (relance honnête d'une demande
+/// créée, dont le défi a pu expirer).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SolvedChallenge {
     nonce: [u8; 16],
@@ -68,6 +67,20 @@ impl SolvedChallenge {
 
     pub fn expires_at(&self) -> Timestamp {
         self.expires_at
+    }
+
+    /// Avant l'échéance. Plus loin que la durée de vie : horloge reculée depuis l'émission, refusé aussi (un défi ne vit
+    /// jamais plus longtemps).
+    pub fn is_fresh(&self, now: Timestamp) -> bool {
+        let left = self.expires_at.duration_since(now).unwrap_or_default();
+        !left.is_zero() && left <= limits::WIDGET_POW_VALIDITY
+    }
+
+    /// Une réponse donnée à une demande qui portait ce défi peut-elle encore exister ? Non s'il vient du futur, ou si
+    /// `IDEMPOTENCY_KEEP` a passé depuis son échéance : à refuser sans consulter la base, sinon un défi résolu une seule
+    /// fois ouvrirait des transactions pour toujours.
+    pub fn may_be_replayed(&self, now: Timestamp) -> bool {
+        self.is_fresh(now) || now.duration_since(self.expires_at).is_some_and(|age| age < limits::IDEMPOTENCY_KEEP)
     }
 }
 
@@ -84,13 +97,8 @@ pub fn issue(
     Ok(format!("{payload}.{mac}"))
 }
 
-/// Vérifie la signature d'abord : rien n'est lu d'un défi que nous n'avons pas écrit.
-pub fn verify(
-    challenge: &str,
-    solution: &str,
-    now: Timestamp,
-    crypto: &dyn ChallengeCrypto,
-) -> Result<SolvedChallenge, ProofError> {
+/// Vérifie la signature d'abord : rien n'est lu d'un défi que nous n'avons pas écrit. Ne juge pas l'échéance.
+pub fn verify(challenge: &str, solution: &str, crypto: &dyn ChallengeCrypto) -> Result<SolvedChallenge, ProofError> {
     let solution_ok = (1..=limits::WIDGET_POW_SOLUTION_MAX_BYTES).contains(&solution.len())
         && solution.bytes().all(|b| b.is_ascii_digit());
     if challenge.len() > limits::WIDGET_POW_CHALLENGE_MAX_BYTES || !solution_ok {
@@ -101,11 +109,6 @@ pub fn verify(
         return Err(ProofError::Invalid);
     }
     let (solved, difficulty) = read(payload).ok_or(ProofError::Invalid)?;
-    // Plus loin que la durée de vie : horloge reculée depuis l'émission. Refusé, un défi ne vit jamais plus longtemps.
-    let left = solved.expires_at.duration_since(now).unwrap_or_default();
-    if left.is_zero() || left > limits::WIDGET_POW_VALIDITY {
-        return Err(ProofError::Expired);
-    }
     let hash = crypto.sha256(format!("{challenge}.{solution}").as_bytes());
     let head = u32::from_be_bytes(hash.first_chunk().copied().unwrap_or([0xff; 4]));
     if head.leading_zeros() < difficulty.bits() {

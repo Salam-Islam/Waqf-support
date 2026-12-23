@@ -301,7 +301,7 @@ async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send() -> TestResult {
     let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
     let page = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
     assert_eq!(page.head.contact_email.as_deref(), Some("b-bonne@example.net"));
-    assert!(page.head.contact_email_verified);
+    assert!(page.head.contact_email_confirmed);
     let sla = inbox::SlaClock { policy: domain::sla::SlaPolicy::default(), now: domain::Timestamp::EPOCH };
     let list = inbox::list(&mut conn, InboxView::Open, AgentId::parse(AGENT)?, None, inbox::ListFilter::default(), sla)
         .await?;
@@ -314,9 +314,68 @@ async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send() -> TestResult {
     assert_eq!((sent.email.as_str(), sent.verified), ("c-autre@example.net", false));
     let page = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
     assert_eq!(
-        (page.head.contact_email.as_deref(), page.head.contact_email_verified),
+        (page.head.contact_email.as_deref(), page.head.contact_email_confirmed),
         (Some("c-autre@example.net"), false)
     );
+    Ok(())
+}
+
+/// P1-T22i (F-INBOX-9) : l'adresse est confirmée quand tous les emails qu'elle a écrits dans cette demande ont un DMARC
+/// `pass` du serveur de confiance pour son domaine exact. Un seul email sans preuve, ou aucun email d'elle, et l'alerte
+/// reste. Les emails d'une autre adresse, ou d'une autre demande, ne comptent ni pour ni contre.
+#[tokio::test]
+async fn ac_p1_t22_address_confirmed_by_its_authenticated_emails() -> TestResult {
+    let pass = r#"{"dmarc":"pass","dmarc_from":"example.net"}"#;
+    let fail = r#"{"dmarc":"fail","dmarc_from":"example.net"}"#;
+    let nadia = "nadia@example.net";
+    let ok = |auth| (nadia, auth, "{}", true);
+    for (name, emails, confirmed) in [
+        ("aucun email", vec![], false),
+        ("authentifié", vec![ok(pass)], true),
+        ("casse du domaine", vec![ok(r#"{"dmarc":"pass","dmarc_from":"Example.NET"}"#)], true),
+        ("casse de l'adresse", vec![("Nadia@Example.net", pass, "{}", true)], true),
+        ("aucun serveur de confiance", vec![ok("{}")], false),
+        ("DMARC refusé", vec![ok(fail)], false),
+        ("autre domaine", vec![ok(r#"{"dmarc":"pass","dmarc_from":"example.com"}"#)], false),
+        ("sans domaine", vec![ok(r#"{"dmarc":"pass"}"#)], false),
+        ("From ambigu", vec![(nadia, pass, "{ambiguous_from}", true)], false),
+        ("un seul sans preuve", vec![ok(pass), ok("{}"), ok(pass)], false),
+        ("collègue sans preuve", vec![ok(pass), ("karim@example.net", "{}", "{}", true)], true),
+        ("collègue seul", vec![("karim@example.net", pass, "{}", true)], false),
+        ("autre demande", vec![(nadia, pass, "{}", false)], false),
+        ("doute dans une autre demande", vec![ok(pass), (nadia, "{}", "{}", false)], true),
+    ] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let id = fixture(&pool, &[(nadia, "unverified")], true).await?;
+        sqlx::query("INSERT INTO conversations (contact_id, channel, status, status_since) SELECT contact_id, 'email', 'open', now() FROM conversations")
+            .execute(&pool)
+            .await?;
+        for (i, (from, auth, suspicion, here)) in emails.iter().enumerate() {
+            sqlx::query(
+                "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                            SELECT id, 'inbound', contact_id, 'Salam' FROM conversations WHERE (id = $1::uuid) = $2 RETURNING id)
+                 INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, suspicion, category)
+                 SELECT id, sha256($3::bytea), sha256($3::bytea || 'r'::bytea), $4, $5::jsonb, $6::text[], 'human' FROM m",
+            )
+            .bind(id.to_string())
+            .bind(here)
+            .bind(vec![u8::try_from(i)?])
+            .bind(from)
+            .bind(auth)
+            .bind(suspicion)
+            .execute(&pool)
+            .await?;
+        }
+        let number: i64 = sqlx::query_scalar("SELECT number FROM conversations WHERE id = $1::uuid")
+            .bind(id.to_string())
+            .fetch_one(&pool)
+            .await?;
+        let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
+        let mut conn = pool.acquire().await?;
+        let page = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?;
+        assert_eq!(page.head.contact_email.as_deref(), Some(nadia), "{name}");
+        assert_eq!(page.head.contact_email_confirmed, confirmed, "{name}");
+    }
     Ok(())
 }
 
