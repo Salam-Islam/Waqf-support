@@ -82,7 +82,7 @@ mod tests {
     use proptest::prelude::*;
 
     fn words(question: &str) -> Vec<String> {
-        QuestionWords::parse(question).map(|w| w.as_slice().to_vec()).unwrap_or_default()
+        QuestionWords::parse(question).map_or_default(|w| w.as_slice().to_vec())
     }
 
     #[test]
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn ac_p6_t2_question_words_are_bounded() {
-        let many: String = (0..100).map(|n| format!("mot{n:03}a ")).collect();
+        let many = (0..100).map(|n| format!("mot{n:03}a")).collect::<Vec<_>>().join(" ");
         let found = words(&many);
         assert_eq!(found.len(), limits::AI_QUESTION_WORDS_MAX);
         assert_eq!(found.first().map(String::as_str), Some("mot000a"));

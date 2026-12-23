@@ -233,7 +233,7 @@ async fn ac_p6_t2_sources_plan_on_full_library() -> R {
     // Titre et texte, trois langues, pour les seules réponses de la borne.
     assert_eq!(calls, i64::try_from(limits::AI_SOURCES_SCANNED_MAX * 3 * 2)?);
     assert!(find(&mut conn, "501", "fr").await?.is_empty(), "au-delà de la borne");
-    let heavy: String = ('a'..='x').map(|c| format!("conseil{c} ")).collect();
+    let heavy = ('a'..='x').map(|c| format!("conseil{c}")).collect::<Vec<_>>().join(" ");
     let mut times = Vec::new();
     for _ in 0..5 {
         let start = Instant::now();

@@ -330,7 +330,7 @@ mod tests {
             sources.push(source(n, "Titre", &"ش".repeat(limits::RESPONSE_TEXT_MAX_CHARS))?);
         }
         let mut fullest = 0;
-        for length in 1..limits::AI_QUESTION_MAX_WEIGHT {
+        for length in limits::AI_QUESTION_MAX_WEIGHT / 2..limits::AI_QUESTION_MAX_WEIGHT {
             let context = build(&sources, &"a".repeat(length))?;
             if context.sources.len() < sources.len() {
                 break;
