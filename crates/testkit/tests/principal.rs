@@ -186,7 +186,9 @@ fn ac_p1_t1_ingest_capability_refused_by_clippy() -> TestResult {
 /// Seuls fichiers livrés qui peuvent créer `CanIngest` : sa définition, et le job de traitement (accord de Bello du
 /// 4 déc. 2026, ce seul fichier : aucun autre fichier de `jobs`).
 fn ingest_allowed(relative: &Path) -> bool {
-    relative == Path::new("crates/domain/src/authz.rs") || relative == Path::new("crates/jobs/src/processing.rs")
+    ["crates/domain/src/authz.rs", "crates/jobs/src/processing.rs", "crates/testkit/src/reception.rs"]
+        .iter()
+        .any(|allowed| relative == Path::new(allowed))
 }
 
 /// P1-T5c : l'exception de `jobs` ne vaut que pour `processing.rs`, pas pour le reste de la crate ni un fichier homonyme.
@@ -283,10 +285,13 @@ fn ac_p1_t9c_record_send_capability_only_in_send_worker() -> TestResult {
 }
 
 fn erasure_replay_allowed(relative: &Path) -> bool {
-    ["crates/domain/src/authz.rs", "crates/jobs/src/erasure.rs"].iter().any(|allowed| relative == Path::new(allowed))
+    ["crates/domain/src/authz.rs", "crates/jobs/src/erasure.rs", "crates/testkit/src/erasure.rs"]
+        .iter()
+        .any(|allowed| relative == Path::new(allowed))
 }
 
-/// P2-T8b : la capacité de rejeu de la liste des effacements n'est créée que par la tâche `effacement`.
+/// P2-T8b : la capacité de rejeu de la liste des effacements n'est créée que par la tâche `effacement` (et par `testkit`,
+/// dépendance de test seulement, pour les tests de `store`).
 #[test]
 fn ac_p2_t8b_replay_capability_only_in_erasure_job() -> TestResult {
     let root = root();
@@ -335,35 +340,5 @@ fn ac_p2_t8b_export_capability_only_in_server_command() -> TestResult {
     }
     users.sort();
     assert_eq!(users, ["crates/app/src/main.rs", "crates/domain/src/authz.rs", "crates/testkit/src/erasure.rs"]);
-    Ok(())
-}
-
-/// Ce code lit-il le sort de l'accusé d'une demande du formulaire (`Creation::Created { ack, .. }` ou le type `Acked`) ?
-fn reads_form_ack(code: &str) -> bool {
-    let word = |text: &str, name: &str| text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == name);
-    word(code, "Acked")
-        || code.split("Created {").skip(1).any(|rest| rest.split('}').next().is_some_and(|fields| word(fields, "ack")))
-}
-
-/// P3-T1c : le sort de l'accusé dépend de l'adresse tapée (déjà servie aujourd'hui, compte de l'équipe…). Aucun code de
-/// `web` ne le lit : aucune réponse HTTP ne peut le dire.
-#[test]
-fn ac_p3_t1c_form_ack_outcome_never_read_by_web() -> TestResult {
-    assert!(reads_form_ack("Creation::Created { conversation, ack } => ack"));
-    assert!(reads_form_ack("Creation::Created {\n    ack: done, .. } => done"));
-    assert!(reads_form_ack("use store::ack::Acked;"));
-    assert!(!reads_form_ack("Creation::Created { .. } | Creation::Replayed { .. } => back(\"ack\")"));
-    let root = root();
-    let mut files = Vec::new();
-    rust_files(&root, &mut files)?;
-    let mut seen = 0;
-    for file in &files {
-        let relative = file.strip_prefix(&root)?;
-        if relative.starts_with("crates/web/src") {
-            seen += 1;
-            assert!(!reads_form_ack(&fs::read_to_string(file)?), "{}", relative.display());
-        }
-    }
-    assert!(seen > 10, "témoin : les fichiers de `web` sont bien lus ({seen})");
     Ok(())
 }

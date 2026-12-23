@@ -217,6 +217,14 @@ fn ac_p1_t9b_send_shutdown_grace_covers_the_longest_session() {
     assert!(limits::SEND_SHUTDOWN_GRACE.as_secs() < limits::OUTBOX_LEASE_SECS);
 }
 
+/// P2-T8b1-suite : fiches « ombres » effacées par passage, attente du premier passage de la tâche `effacement`.
+#[test]
+fn ac_p2_t8b_erasure_follow_up_limits() {
+    assert_eq!(limits::ERASURE_FOLLOWUPS_MAX, 500);
+    assert_eq!(limits::ERASURE_GATE_POLL_INTERVAL.as_secs(), 1);
+    assert_eq!(limits::ERASURE_GATE_MAX_FAILURES, 5);
+}
+
 /// P6-T2a (AI §3) : sources, mots cherchés, et place de la requête dans le contexte de 8 k jetons du modèle local.
 #[test]
 fn ac_p6_t2_context_limits_match_doc() {

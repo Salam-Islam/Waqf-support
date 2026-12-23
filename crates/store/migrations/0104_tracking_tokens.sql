@@ -17,6 +17,18 @@ ALTER TABLE public.tracking_tokens OWNER TO migrator;
 -- app_rw : inscrire, lire, révoquer ; ni changer l'échéance ou la demande d'un jeton, ni le supprimer. Rien pour app_ro.
 GRANT SELECT, INSERT, UPDATE (revoked_at) ON public.tracking_tokens TO app_rw;
 
+-- Une révocation est définitive, pour tout rôle : un lien ne revit jamais.
+CREATE FUNCTION public.tracking_revoked_for_good() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  RAISE EXCEPTION 'jeton de suivi déjà révoqué' USING ERRCODE = 'check_violation';
+END $$;
+ALTER FUNCTION public.tracking_revoked_for_good() OWNER TO migrator;
+REVOKE ALL ON FUNCTION public.tracking_revoked_for_good() FROM PUBLIC;
+CREATE TRIGGER tracking_tokens_revoked_for_good BEFORE UPDATE ON public.tracking_tokens
+  FOR EACH ROW WHEN (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+  EXECUTE FUNCTION public.tracking_revoked_for_good();
+
 -- Liste d'effacement RGPD : dans la transaction qui marque un contact effacé, les liens de ses demandes sont révoqués.
 CREATE FUNCTION public.revoke_tracking_of_erased() RETURNS trigger
   LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$

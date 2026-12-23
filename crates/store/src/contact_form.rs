@@ -11,7 +11,7 @@ use domain::{ConversationId, EmailAddress, Locale, MailboxId, Timestamp, limits}
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
-use crate::ack::{self, Acked};
+use crate::ack;
 use crate::conversation::{Change, RepoError, insert_events, notify, write_change};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,15 +22,12 @@ pub enum Spend {
     Expired,
 }
 
-/// Issue d'une création. Aucune ne dit si l'adresse était connue. Hors `Created`, rien n'est écrit.
+/// Issue d'une création. Aucune ne dit si l'adresse était connue, ni si un accusé part (il dépend de l'adresse tapée). Hors `Created`, rien n'est écrit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub enum Creation {
-    /// `ack` : pour les essais ; il dépend de l'adresse tapée, donc `web` ne le lit jamais (garde
-    /// `ac_p3_t1c_form_ack_outcome_never_read_by_web`).
     Created {
         conversation: ConversationId,
-        ack: Acked,
     },
     /// Relance d'une demande déjà créée (même clé, même contenu) : à répondre comme `Created`.
     Replayed {
@@ -72,7 +69,7 @@ pub async fn create(
         Spend::AlreadySpent => return Ok(Creation::ProofSpent),
         Spend::Expired => return Ok(Creation::ProofExpired),
     }
-    let (conversation, ack) = open(&mut tx, request, ack_from, now).await?;
+    let conversation = open(&mut tx, request, ack_from, now).await?;
     let expires = now.checked_add(limits::IDEMPOTENCY_KEEP).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(
         "INSERT INTO contact_form_replies (key_sha256, request_sha256, conversation_id, expires_at)
@@ -85,7 +82,7 @@ pub async fn create(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Creation::Created { conversation, ack })
+    Ok(Creation::Created { conversation })
 }
 
 /// La réponse déjà donnée sous cette clé, si elle vaut encore ; une réponse échue s'oublie et la clé redevient libre.
@@ -124,7 +121,7 @@ async fn open(
     request: &AdmittedRequest,
     ack_from: Option<&EmailAddress>,
     now: Timestamp,
-) -> Result<(ConversationId, Acked), RepoError> {
+) -> Result<ConversationId, RepoError> {
     // Verrou partagé pris en premier : un changement de mode de la boîte en cours est vu (`send::lock_mailboxes`).
     let mailbox: Option<String> =
         sqlx::query_scalar("SELECT id::text FROM mailboxes WHERE address = $1::citext AND enabled FOR KEY SHARE")
@@ -171,15 +168,12 @@ async fn open(
     .await?;
     // L'accusé part à l'adresse de la fiche provisoire, jamais à une ligne de `contact_emails`.
     let to = form_ack_to(&EmailAddress::parse(&address).map_err(|_| RepoError::Corrupt)?);
-    let ack = match (mailbox, to) {
-        (Some(mailbox), Some(to)) => {
-            let mailbox = MailboxId::parse(&mailbox).map_err(|_| RepoError::Corrupt)?;
-            ack::enqueue_form(tx, &to, &message, mailbox, now).await?
-        }
-        _ => Acked::Not,
-    };
+    if let (Some(mailbox), Some(to)) = (mailbox, to) {
+        let mailbox = MailboxId::parse(&mailbox).map_err(|_| RepoError::Corrupt)?;
+        ack::enqueue_form(tx, &to, &message, mailbox, now).await?;
+    }
     notify(tx, &id).await?;
-    Ok((conversation, ack))
+    Ok(conversation)
 }
 
 fn key_digest(key: &IdempotencyKey) -> [u8; 32] {
