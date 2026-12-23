@@ -94,6 +94,19 @@ pub const ACCESS_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 pub const ERASURE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 pub const ERASURE_BATCH_MAX: u16 = 100;
 pub const ERASURE_LIST_MAX_BYTES: usize = 4 * MIB;
+/// Durées de conservation réglables (P2-T8b4, `[retention]`), en jours. Planchers : le brut survit aux 35 jours de
+/// sauvegardes, avec une marge (toute sauvegarde contient alors la ligne du registre d'un brut purgé, donc une boîte relue après
+/// une restauration ne le ressuscite pas) ; un fichier envoyé est gardé après la clôture au moins aussi longtemps qu'une
+/// pièce reçue. La base refuse aussi, à un jour près (migration 0095).
+pub const RAW_RETENTION_MIN_DAYS: u32 = 45;
+pub const SENT_FILE_RETENTION_MIN_DAYS: u32 = 90;
+pub const RETENTION_MAX_DAYS: u32 = 3_650;
+/// Rétention : bruts, et autant de fichiers envoyés, marqués par passage. Deux fois ce nombre reste sous `ERASURE_BATCH_MAX`,
+/// au même rythme : la file des contenus à supprimer ne grossit pas et un effacement n'attend pas derrière.
+pub const RETENTION_BATCH_MAX: u16 = 40;
+/// Rétention : pause après un lot plein ou un échec, et pause quand il ne reste rien à faire (ou à l'essai).
+pub const RETENTION_BATCH_PAUSE: Duration = Duration::from_secs(60);
+pub const RETENTION_PERIOD: Duration = Duration::from_hours(24);
 /// Passages de suite où un contact à effacer de nouveau est refusé (réponse en file, email en cours) avant une alerte
 /// (P2-T8b, relecture de la PR 299) : une heure au rythme de `ERASURE_POLL_INTERVAL`, puis toutes les heures.
 pub const ERASURE_BUSY_ALERT_PASSES: u32 = 60;

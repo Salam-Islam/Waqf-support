@@ -16,5 +16,6 @@ pub mod processing;
 pub mod reception;
 pub mod reconcile;
 pub mod render;
+pub mod retention;
 pub mod supervise;
 pub mod timers;
