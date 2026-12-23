@@ -11,10 +11,11 @@ use domain::response_actions::MacroActions;
 use domain::{AgentId, ResponseId, limits};
 use store::responses::{self, ResponseState, ResponsesError};
 
+use crate::AppState;
 use crate::admin_tags::field;
-use crate::response_edit::{Shown, show};
+use crate::response_edit::{self, Shown};
+use crate::response_list::reopened;
 use crate::responses_page::{Rights, internal};
-use crate::{AppState, no_store};
 
 enum Action {
     State(ResponseState),
@@ -66,6 +67,7 @@ pub(crate) async fn manage(
     let editor = rights.editor();
     let kb_only = matches!(action, Action::Owner(_) | Action::Scope(..));
     let is_actions = matches!(action, Action::Actions(_));
+    let setting = kb_only || is_actions;
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
         let now = state.clock.now();
@@ -81,9 +83,10 @@ pub(crate) async fn manage(
             (Action::Actions(None), _) => Err(ResponsesError::UnknownTag),
         }
     };
-    let refuse = |status, key| show(&state, &headers, &rights, id, status, Shown::Alert(key));
+    let refuse =
+        |status, key| response_edit::refuse(&state, &headers, &rights, id, status, Shown::Managed(key, setting));
     match done.await {
-        Ok(()) => no_store([("HX-Redirect", format!("/responses/{}", id.as_uuid().hyphenated()))].into_response()),
+        Ok(()) => reopened(&headers, id, None),
         Err(ResponsesError::Denied) if kb_only => refuse(StatusCode::FORBIDDEN, "responses-error-manage-denied").await,
         Err(ResponsesError::Denied) => refuse(StatusCode::FORBIDDEN, "responses-error-edit-denied").await,
         Err(ResponsesError::Archived) => refuse(StatusCode::CONFLICT, "responses-error-archived").await,
