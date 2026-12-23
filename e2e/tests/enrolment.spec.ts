@@ -4332,6 +4332,57 @@ test("ac_p1_t8c_open_request_live", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t8c_saved_said_despite_live_read_e2e", async ({ browser }, info) => {
+  // La demande est relue en fond pendant que la page d'un geste accepté se met en place : « Enregistré. » reste dit, et la
+  // page montre le geste. L'ordre est forcé : la relecture de fond n'est remise à htmx qu'au début de cette fusion.
+  for (const [language, saved] of [["fr", "Enregistré."], ["ar", "تم الحفظ."]]) {
+    const number = replyableConversation(`Relecture croisée ${language}`);
+    const { context, tab } = await signedInTab(browser, info, { language });
+    await tab.setViewportSize(wideLaptop);
+    const stream = tab.waitForResponse((r) => r.url().endsWith("/events"));
+    await tab.goto(`/c/WS-${number}`);
+    expect((await stream).status()).toBe(200);
+    await tab.evaluate(() => {
+      const order: string[] = [];
+      Object.assign(window, { waqfOrdre: order });
+      let open = () => {};
+      const merging = new Promise<void>((resolve) => (open = resolve));
+      const real = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const answer = await real(input, init);
+        const background = new Headers(init?.headers).has("X-Waqf-Background");
+        if (!background || !String(input).startsWith("/c/") || order.length > 0) return answer;
+        const text = await answer.text();
+        order.push("relecture retenue");
+        answer.text = () => merging.then(() => text);
+        return answer;
+      };
+      for (const name of ["before:swap", "finally:request"]) {
+        document.addEventListener(`htmx:${name}`, (event) => {
+          const ctx = (event as CustomEvent).detail?.ctx;
+          if (ctx?.target?.id !== "main") return;
+          order.push(`${ctx.live ? "fond" : "geste"} ${name}`);
+          if (!ctx.live) open();
+        });
+      }
+    });
+    const order = () => tab.evaluate(() => (window as unknown as { waqfOrdre: string[] }).waqfOrdre);
+    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+    await expect.poll(order).toEqual(["relecture retenue"]);
+    await tab.locator("#triage-priority").selectOption("urgent");
+    await tab.locator("form", { has: tab.locator("#triage-priority") }).locator("button[data-save]").click();
+    await expect.poll(async () => (await order()).includes("fond finally:request")).toBe(true);
+    // Le croisement voulu a bien eu lieu : la relecture de fond est arrivée avant la fin de la fusion du geste.
+    expect((await order()).slice(0, 3)).toEqual(["relecture retenue", "geste before:swap", "fond before:swap"]);
+    await expect(tab.locator("#triage-status")).toHaveText(saved);
+    await expect(tab.locator("#triage-priority")).toHaveValue("urgent");
+    // La relecture écartée est refaite, et ne l'efface pas non plus.
+    await expect.poll(async () => (await order()).filter((step) => step === "fond finally:request").length).toBeGreaterThan(1);
+    await expect(tab.locator("#triage-status")).toHaveText(saved);
+    await context.close();
+  }
+});
+
 test("ac_p1_t20_reply_sent_and_cancelled_without_reload", async ({ browser }, info) => {
   // P1-T20 : la réponse envoyée et « Annuler l'envoi » relisent la page sans la recharger (marque posée dans `window`
   // gardée). Après l'envoi : la réponse paraît dans le fil avec « Annuler l'envoi » et son décompte, le champ est vide et
