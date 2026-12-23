@@ -23,6 +23,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use domain::mailbox::SendMode;
+use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::{ConversationPrefix, EmailAddress, Locale, Timestamp, limits};
 use jobs::heartbeat::{Beat, Heartbeats};
 use jobs::pass_log::Task;
@@ -94,6 +95,20 @@ struct Config {
     /// priorité absente garde 24 h pour la première réponse et 72 h pour la résolution.
     #[serde(default)]
     sla: SlaConfig,
+    /// Durées de conservation (P2-T8b4). Absente : rien n'est jamais supprimé (OPERATIONS : essai, allumage, arrêt).
+    #[serde(default)]
+    retention: Option<RetentionConfig>,
+}
+
+/// La table `[retention]` : `mode` obligatoire (`count` : compter sans supprimer, `delete`), et au moins une durée.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetentionConfig {
+    mode: String,
+    /// Brut des emails : jours depuis la réception, de 45 à 3 650. Absent : gardé sans limite.
+    raw_days: Option<u32>,
+    /// Fichiers envoyés avec nos réponses : jours depuis la clôture de la demande, de 90 à 3 650. Absent : gardés.
+    sent_file_days: Option<u32>,
 }
 
 /// Les tables `[sla.<priorité>]` de la configuration.
@@ -183,6 +198,15 @@ fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::c
     let origin = web::PublicOrigin::parse(&config.public_origin)?;
     let client_ip = web::client_ip::ClientIpSource::parse(&config.client_ip, &origin)?;
     Ok((config, level, prefix, client_ip))
+}
+
+/// La table `[retention]`, si elle existe.
+fn retention(config: &Config) -> Result<Option<RetentionPolicy>> {
+    let Some(set) = &config.retention else { return Ok(None) };
+    let mode = RetentionMode::parse(&set.mode).context("[retention] mode : count (essai) ou delete")?;
+    RetentionPolicy::from_days(mode, set.raw_days, set.sent_file_days)
+        .map(Some)
+        .context("[retention] au moins une durée ; raw_days : de 45 à 3 650 ; sent_file_days : de 90 à 3 650")
 }
 
 fn reply_cancel(config: &Config) -> Result<domain::reply::CancelWindow> {
@@ -515,6 +539,7 @@ async fn process(
     blob_dir: Option<PathBuf>,
     render_dir: Option<PathBuf>,
     prefix: ConversationPrefix,
+    retention: Option<RetentionPolicy>,
     mut pause: StopPause,
 ) -> Exit {
     let Some(dir) = blob_dir else { return Exit::Disabled };
@@ -540,11 +565,19 @@ async fn process(
             jobs::render::run(&pool, &blobs, dir, &web::SystemClock, render_pause).await;
         }
     };
+    // Durées de conservation (P2-T8b4) : ici, car la tâche `effacement` supprime les fichiers qu'elle met en file.
+    let mut retention_pause = retention.map(|_| pause.named("retention"));
+    let retaining = async {
+        if let (Some(policy), Some(pause)) = (retention, &mut retention_pause) {
+            jobs::retention::run(&pool, policy, &web::SystemClock, pause).await;
+        }
+    };
     tokio::join!(
         jobs::processing::run(&pool, &blobs, &prefix, keys.as_ref(), &web::SystemClock, &mut pause),
         jobs::attachments::run(&pool, &blobs, &web::SystemClock, &mut purge_pause),
         jobs::erasure::run(&pool, &blobs, &erasures, &web::SystemClock, &mut erasure_pause),
         rendering,
+        retaining,
     );
     Exit::Stopped
 }
@@ -1100,6 +1133,16 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         auto_close = config.auto_close,
         "délais d'auto-résolution et d'auto-clôture"
     );
+    let retention = retention(&config)?;
+    match retention {
+        Some(set) => tracing::info!(
+            mode = ?set.mode(),
+            raw_secs = set.raw().map(|keep| keep.as_secs()),
+            sent_file_secs = set.sent_files().map(|keep| keep.as_secs()),
+            "durées de conservation"
+        ),
+        None => tracing::info!("aucune durée de conservation réglée : rien n'est supprimé"),
+    }
     let settings = web::Settings {
         public_origin: web::PublicOrigin::parse(&config.public_origin)?,
         csrf_key: web::CsrfKey::from_hex(&secret("csrf_key")?)?,
@@ -1210,7 +1253,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     {
         let (blobs, render, prefix) =
             (config.blob_dir.clone(), config.render_dir.clone(), settings.conversation_prefix.clone());
-        let start = move |pause| process(jobs_pool.clone(), blobs.clone(), render.clone(), prefix.clone(), pause);
+        let start =
+            move |pause| process(jobs_pool.clone(), blobs.clone(), render.clone(), prefix.clone(), retention, pause);
         tasks.push(("traitement", spawn_supervised("traitement", start, pause)));
     }
     let audit = Arc::new(jobs::audit_anchor::Verdict::default());
@@ -1258,9 +1302,10 @@ mod tests {
     use super::{
         Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup, audit_check_report,
         auto_close, auto_delays, check_found, check_mailboxes, finish_tasks, images_retry, log_filter,
-        log_panics_without_payload, parse_args, parse_config, reply_cancel, run, run_then_quit, secret_from,
+        log_panics_without_payload, parse_args, parse_config, reply_cancel, retention, run, run_then_quit, secret_from,
         serve_logs, serve_until_stopped, shutdown_grace, sla_policy, spawn_supervised,
     };
+    use domain::retention::{RetentionMode, RetentionPolicy};
     use tracing::Level;
 
     /// Journal d'essai : tout ce que `tracing` écrit va dans un tampon partagé.
@@ -1549,6 +1594,34 @@ mod tests {
             parse_config(&format!("{staging}\n[sla.high]\nfirst_response_hours = 1\n")).is_err(),
             "objectif incomplet"
         );
+        Ok(())
+    }
+
+    /// P2-T8b4 : sans `[retention]`, rien n'est jamais supprimé (décision du propriétaire du 8 déc. 2026). Le mode est
+    /// toujours écrit ; une durée trop courte, une table vide ou une faute de frappe arrête `app`.
+    #[test]
+    fn ac_p2_t8b_retention_off_by_default() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let read = |table: &str| parse_config(&format!("{staging}\n{table}")).and_then(|(c, ..)| retention(&c));
+        assert_eq!(read("")?, None, "le staging ne supprime rien");
+        assert_eq!(
+            read("[retention]\nmode = \"count\"\nraw_days = 90\nsent_file_days = 365\n")?,
+            Some(RetentionPolicy::from_days(RetentionMode::Count, Some(90), Some(365))?)
+        );
+        assert_eq!(
+            read("[retention]\nmode = \"delete\"\nraw_days = 45\n")?,
+            Some(RetentionPolicy::from_days(RetentionMode::Delete, Some(45), None)?)
+        );
+        for refused in [
+            "raw_days = 90",
+            "mode = \"delete\"",
+            "mode = \"on\"\nraw_days = 90",
+            "mode = \"delete\"\nraw_days = 44",
+            "mode = \"delete\"\nsent_file_days = 89",
+            "mode = \"delete\"\nraw_day = 90",
+        ] {
+            assert!(read(&format!("[retention]\n{refused}\n")).is_err(), "{refused}");
+        }
         Ok(())
     }
 

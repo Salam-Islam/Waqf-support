@@ -171,7 +171,7 @@ where
     lock(&mut tx, sha.as_bytes()).await?;
     let needed: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM attachments WHERE (blob_sha256 = $1 OR rendered_sha256 = $1) AND purged_at IS NULL)
-             OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1)
+             OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1 AND purged_at IS NULL)
              OR EXISTS (SELECT 1 FROM inbound_emails i WHERE i.raw_sha256 = $1
                          AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id))",
     )

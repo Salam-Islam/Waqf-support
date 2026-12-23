@@ -1,0 +1,315 @@
+//! P2-T8b4 (F-GDPR-1, migration 0095) : durées de conservation du brut des emails et des fichiers envoyés. Les lectures et
+//! écritures de l'application tournent sous `app_rw` : les gardes de la base s'appliquent. Données inventées
+//! (`testkit::erasure`) : 101 (Nadia) et 104 (Karim) traités, 102 refusé ; `f1` part avec la réponse de Nadia.
+
+mod common;
+
+use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role};
+use domain::attachment::Shown;
+use domain::authz::{can_erase_person, can_open_attachment};
+use domain::ports::RawSha256;
+use domain::{AgentId, ContactId, Role, Timestamp, limits};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use store::conversation::RepoError;
+use store::erasure::{self, Erased, ErasureReauth};
+use store::retention::{Due, RawCursor, due_raws, due_sent_files, purge_raws, purge_sent_files};
+use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, NADIA, reauthenticate_admin, seed};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const DAY_US: i64 = 86_400_000_000;
+const REPLY: &str = "0190a8f0-0000-7000-8000-0000000002f1";
+
+async fn app_pool(pool: &PgPool) -> TestResult<PgPool> {
+    let options = (*pool.connect_options()).clone();
+    let setup = PgPoolOptions::new()
+        .after_connect(|conn, _| Box::pin(async move { sqlx::query("SET ROLE app_rw").execute(conn).await.map(drop) }));
+    Ok(setup.connect_with(options).await?)
+}
+
+/// L'instant d'il y a `days` jours (les gardes de la base lisent son horloge).
+fn ago(days: i64) -> TestResult<Timestamp> {
+    let micros = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_micros();
+    Ok(Timestamp::from_unix_micros(i64::try_from(micros)? - days * DAY_US)?)
+}
+
+async fn texts(pool: &PgPool, sql: &'static str) -> TestResult<Vec<String>> {
+    Ok(sqlx::query_scalar(sql).fetch_all(pool).await?)
+}
+
+/// Tout le jeu a 100 jours. En plus : `05` en échec, `06` en attente, `07` doublon, `08` sonde du canari, `09` d'hier.
+async fn aged(pool: &PgPool) -> TestResult {
+    seed(pool).await?;
+    sqlx::raw_sql(
+        "INSERT INTO inbound_emails (id, mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+           SELECT ('0190a8f0-0000-7000-8000-00000000010' || n)::uuid, '0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 1, n,
+                  'stored', decode(repeat('0' || n, 32), 'hex'), 100 FROM generate_series(5, 9) AS n;
+         INSERT INTO inbound_outcomes (inbound_id, outcome) VALUES
+           ('0190a8f0-0000-7000-8000-000000000105', 'failed'), ('0190a8f0-0000-7000-8000-000000000107', 'duplicate'),
+           ('0190a8f0-0000-7000-8000-000000000108', 'canary'), ('0190a8f0-0000-7000-8000-000000000109', 'duplicate');
+         UPDATE inbound_emails SET received_at = now() - interval '100 days';
+         UPDATE inbound_emails SET received_at = now() - interval '1 day' WHERE uid = 9;",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Ferme la demande de Nadia il y a `days` jours.
+async fn close(pool: &PgPool, status: &str, days: i32) -> TestResult {
+    sqlx::query(
+        "UPDATE conversations SET status = $1::conv_status, status_since = now() - $2 * interval '1 day',
+                status_by_kind = CASE WHEN $1 IN ('resolved', 'spam') THEN 'system' END
+         WHERE id = '0190a8f0-0000-7000-8000-0000000000d1'",
+    )
+    .bind(status)
+    .bind(days)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+const QUEUED: &str = "SELECT left(encode(blob_sha256, 'hex'), 2) FROM erasure_blobs ORDER BY 1";
+const PURGED: &str = "SELECT concat_ws('|', right(inbound_id::text, 3), reason) FROM inbound_purges ORDER BY 1";
+
+/// Seuls les emails traités et assez vieux partent ; le refusé, l'échec, l'attente et le récent restent. La ligne du
+/// registre garde son empreinte, et le contenu attend sa suppression.
+#[tokio::test]
+async fn ac_p2_t8b_raw_retention_spares_unprocessed_and_recent() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    aged(&pool).await?;
+    let app = app_pool(&pool).await?;
+    assert_eq!(due_raws(&app, ago(90)?).await?, Due { items: 4, bytes: 400 });
+    assert_eq!(due_raws(&app, ago(101)?).await?, Due::default());
+    assert_eq!(purge_raws(&app, ago(101)?, ago(0)?, &mut RawCursor::default()).await?, 0, "durée pas encore passée");
+    assert_eq!(texts(&pool, QUEUED).await?, Vec::<String>::new());
+    assert_eq!(purge_raws(&app, ago(90)?, ago(0)?, &mut RawCursor::default()).await?, 4);
+    assert_eq!(texts(&pool, PURGED).await?, ["101|retention", "104|retention", "107|retention", "108|retention"]);
+    assert_eq!(texts(&pool, QUEUED).await?, ["01", "04", "07", "08"]);
+    let kept: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM inbound_emails WHERE raw_sha256 IS NOT NULL").fetch_one(&pool).await?;
+    assert_eq!(kept, 8);
+    assert_eq!(due_raws(&app, ago(90)?).await?, Due::default());
+    assert_eq!(purge_raws(&app, ago(90)?, ago(0)?, &mut RawCursor::default()).await?, 0, "une seule fois");
+    Ok(())
+}
+
+/// Un lot est borné, le suivant reprend après le précédent, à dates égales aussi.
+#[tokio::test]
+async fn ac_p2_t8b_raw_retention_runs_in_bounded_batches() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::raw_sql(
+        "WITH e AS (
+           INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes, received_at)
+             SELECT '0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 2, n, 'stored', sha256(n::text::bytea), 1,
+                    now() - interval '100 days' FROM generate_series(1, 45) AS n RETURNING id)
+         INSERT INTO inbound_outcomes (inbound_id, outcome) SELECT id, 'duplicate' FROM e",
+    )
+    .execute(&pool)
+    .await?;
+    let (app, mut after) = (app_pool(&pool).await?, RawCursor::default());
+    let mut batches = Vec::new();
+    for _ in 0..3 {
+        batches.push(purge_raws(&app, ago(90)?, ago(0)?, &mut after).await?);
+    }
+    assert_eq!(batches, [usize::from(limits::RETENTION_BATCH_MAX), 5, 0]);
+    Ok(())
+}
+
+/// La base tient la règle sans faire confiance à l'application : ni brut récent ou pas traité, ni fichier d'une demande
+/// pas fermée depuis longtemps, ni retour en arrière.
+#[tokio::test]
+async fn ac_p2_t8b_app_rw_cannot_purge_what_must_be_kept() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    aged(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let denied = Some(INSUFFICIENT_PRIVILEGE.to_owned());
+    for sql in [
+        "INSERT INTO inbound_purges (inbound_id, reason) VALUES ('0190a8f0-0000-7000-8000-000000000102', 'retention')",
+        "INSERT INTO inbound_purges (inbound_id, reason) VALUES ('0190a8f0-0000-7000-8000-000000000105', 'retention')",
+        "INSERT INTO inbound_purges (inbound_id, reason) VALUES ('0190a8f0-0000-7000-8000-000000000106', 'retention')",
+        "INSERT INTO inbound_purges (inbound_id, reason) VALUES ('0190a8f0-0000-7000-8000-000000000109', 'retention')",
+        "INSERT INTO inbound_purges (inbound_id, reason) VALUES ('0190a8f0-0000-7000-8000-000000000101', 'erasure')",
+        "UPDATE inbound_emails SET received_at = now() - interval '1 year'",
+        "UPDATE reply_files SET purged_at = now()",
+    ] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, denied, "app_rw : {sql}");
+    }
+    const PURGE_FILE: &str = "UPDATE reply_files SET purged_at = now()";
+    for (status, days) in [("resolved", 400), ("closed", 88)] {
+        close(&pool, status, days).await?;
+        assert_eq!(as_role(&mut conn, "app_rw", PURGE_FILE).await?, denied, "{status} depuis {days} jours");
+    }
+    close(&pool, "closed", 91).await?;
+    assert_eq!(as_role(&mut conn, "app_rw", PURGE_FILE).await?, None);
+    for sql in [PURGE_FILE, "UPDATE reply_files SET purged_at = NULL"] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, denied, "app_rw : {sql}");
+    }
+    let detached = "UPDATE reply_files SET message_id = NULL";
+    assert_eq!(as_role(&mut conn, "app_rw", detached).await?, Some(CHECK_VIOLATION.to_owned()), "jamais un brouillon");
+    Ok(())
+}
+
+/// Fichiers envoyés : la clôture compte, pas la date d'envoi. Active, résolue ou fermée depuis peu : rien ne part. Une
+/// réponse au résultat inconnu garde ses fichiers. Après la purge, le nom et la taille restent, dits « expirés ».
+#[tokio::test]
+async fn ac_p2_t8b_sent_files_kept_until_long_after_closing() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    aged(&pool).await?;
+    sqlx::raw_sql("UPDATE reply_files SET created_at = now() - interval '900 days'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    for (status, days) in [("open", 900), ("pending", 900), ("resolved", 900), ("spam", 900), ("closed", 364)] {
+        close(&pool, status, days).await?;
+        assert_eq!(due_sent_files(&app, ago(365)?).await?, Due::default(), "{status} depuis {days} jours");
+        assert_eq!(purge_sent_files(&app, ago(365)?, ago(0)?).await?, 0, "{status} depuis {days} jours");
+    }
+    close(&pool, "closed", 366).await?;
+    sqlx::raw_sql("UPDATE outbox SET sent_at = NULL, dead_at = now()").execute(&pool).await?;
+    assert_eq!(due_sent_files(&app, ago(365)?).await?, Due::default(), "envoi pas confirmé");
+    assert_eq!(purge_sent_files(&app, ago(365)?, ago(0)?).await?, 0, "envoi pas confirmé");
+    sqlx::raw_sql("UPDATE outbox SET sent_at = now(), dead_at = NULL").execute(&pool).await?;
+
+    assert_eq!(due_sent_files(&app, ago(365)?).await?, Due { items: 1, bytes: 10 });
+    assert_eq!(purge_sent_files(&app, ago(365)?, ago(0)?).await?, 1);
+    assert_eq!(texts(&pool, QUEUED).await?, ["f1"]);
+    assert_eq!(purge_sent_files(&app, ago(365)?, ago(0)?).await?, 0, "une seule fois");
+    assert_eq!(due_sent_files(&app, ago(365)?).await?, Due::default());
+
+    let cap = can_open_attachment(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let mut conn = app.acquire().await?;
+    let page = store::attachments::for_messages(&mut conn, &cap, &[REPLY.to_owned()], ago(0)?).await?;
+    let shown: Vec<_> = page.files.iter().map(|f| (f.name.as_str(), f.size, f.shown)).collect();
+    assert_eq!(shown, [("nadia-facture.pdf", 10, Shown::Expired)]);
+    Ok(())
+}
+
+async fn cleaned(pool: &PgPool, sha: u8) -> TestResult<bool> {
+    let mut deleted = false;
+    erasure::clean_blob(pool, RawSha256::from_bytes([sha; 32]), async |_| {
+        deleted = true;
+        Ok::<_, RepoError>(())
+    })
+    .await?;
+    Ok(deleted)
+}
+
+/// Un même contenu sert ailleurs : il reste, et part avec son dernier usage. Ici le brut de Karim (`04`) est aussi une
+/// pièce jointe reçue et un fichier envoyé.
+#[tokio::test]
+async fn ac_p2_t8b_shared_content_leaves_with_its_last_use() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    aged(&pool).await?;
+    close(&pool, "closed", 366).await?;
+    sqlx::raw_sql(
+        "UPDATE reply_files SET blob_sha256 = decode(repeat('04', 32), 'hex');
+         UPDATE attachments SET blob_sha256 = decode(repeat('04', 32), 'hex') WHERE filename = 'karim-commun.pdf'",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    purge_sent_files(&app, ago(365)?, ago(0)?).await?;
+    assert!(!cleaned(&app, 4).await?, "brut et pièce jointe encore gardés");
+    purge_raws(&app, ago(90)?, ago(0)?, &mut RawCursor::default()).await?;
+    assert!(!cleaned(&app, 4).await?, "pièce jointe encore gardée");
+    // Dernier usage : la pièce reçue expire ; ni le brut purgé ni le fichier envoyé purgé ne retiennent le contenu.
+    let after = ago(-91)?;
+    let mut removed = 0;
+    for file in store::attachments::due(&app, after, 10).await? {
+        let karim = file.sha == RawSha256::from_bytes([4; 32]);
+        store::attachments::purge_rendered_one(&app, &file, async || Ok::<_, RepoError>(())).await?;
+        store::attachments::purge_one(&app, &file, after, async || {
+            removed += usize::from(karim);
+            Ok::<_, RepoError>(())
+        })
+        .await?;
+    }
+    assert_eq!(removed, 1);
+    Ok(())
+}
+
+/// Même règle pour une copie d'image et pour un contenu à vérifier (`reply_file_cleanups`) : un brut purgé, un fichier
+/// envoyé purgé, ne retiennent plus rien ; gardés, ils retiennent.
+#[tokio::test]
+async fn ac_p2_t8b_purged_uses_no_longer_hold_other_contents() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    aged(&pool).await?;
+    close(&pool, "closed", 366).await?;
+    sqlx::raw_sql(
+        "UPDATE attachments SET rendered_sha256 = decode(repeat('01', 32), 'hex') WHERE filename = 'nadia-photo.png';
+         INSERT INTO reply_file_cleanups (blob_sha256, not_before) VALUES (decode(repeat('04', 32), 'hex'), '-infinity'),
+           (decode(repeat('f1', 32), 'hex'), '-infinity')",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let check = async |keep: bool| -> TestResult {
+        for cleanup in store::reply_files::due_cleanups(&app, ago(0)?).await? {
+            let mut deleted = false;
+            let kept = store::reply_files::clean_one(&app, &cleanup, async |_| {
+                deleted = true;
+                // En échec : la vérification reste due pour l'étape suivante.
+                if keep { Ok(()) } else { Err(RepoError::Corrupt) }
+            })
+            .await;
+            assert_eq!((deleted, kept.is_ok()), (!keep, keep), "contenu {:?}", cleanup.sha);
+        }
+        Ok(())
+    };
+    check(true).await?;
+    sqlx::raw_sql(
+        "INSERT INTO reply_file_cleanups (blob_sha256, not_before) VALUES (decode(repeat('04', 32), 'hex'), '-infinity'),
+           (decode(repeat('f1', 32), 'hex'), '-infinity')",
+    )
+    .execute(&pool)
+    .await?;
+    purge_raws(&app, ago(90)?, ago(0)?, &mut RawCursor::default()).await?;
+    purge_sent_files(&app, ago(365)?, ago(0)?).await?;
+    check(false).await?;
+    let mut removed = 0;
+    for file in store::attachments::due(&app, ago(-91)?, 10).await?.iter().filter(|f| f.rendered.is_some()) {
+        store::attachments::purge_rendered_one(&app, file, async || {
+            removed += 1;
+            Ok::<_, RepoError>(())
+        })
+        .await?;
+    }
+    assert_eq!(removed, 1, "la copie identique au brut purgé part");
+    Ok(())
+}
+
+/// Un brut purgé pour rétention, puis son contact effacé : l'effacement aboutit, l'empreinte reste au registre (l'email
+/// est encore reconnu si la boîte est relue) et le brut n'est pas marqué deux fois.
+#[tokio::test]
+async fn ac_p2_t8b_contact_erased_after_retention() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    aged(&pool).await?;
+    close(&pool, "closed", 366).await?;
+    sqlx::raw_sql(
+        "INSERT INTO inbound_outcomes (inbound_id, outcome) VALUES ('0190a8f0-0000-7000-8000-000000000106', 'duplicate')",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    purge_raws(&app, ago(90)?, ago(0)?, &mut RawCursor::default()).await?;
+    purge_sent_files(&app, ago(365)?, ago(0)?).await?;
+    let now = ago(0)?;
+    reauthenticate_admin(&pool, now.as_unix_micros()).await?;
+    let cap = can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let (session, token) =
+        (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
+    let reauth = Some(ErasureReauth { session: &session, token: &token });
+    let mut conn = app.acquire().await?;
+    let done = erasure::erase(&mut conn, &cap, reauth, ContactId::parse(NADIA)?, now).await?;
+    assert_eq!(done, Erased::Now);
+    let nadia = texts(
+        &pool,
+        "SELECT concat_ws('|', p.reason, left(encode(i.raw_sha256, 'hex'), 2)) FROM inbound_purges p
+           JOIN inbound_emails i ON i.id = p.inbound_id WHERE right(i.id::text, 3) IN ('101', '102') ORDER BY 1",
+    )
+    .await?;
+    assert_eq!(nadia, ["erasure|02", "retention|01"]);
+    Ok(())
+}
