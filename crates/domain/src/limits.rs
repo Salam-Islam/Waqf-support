@@ -912,10 +912,14 @@ pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
 pub const ARTICLE_BODY_MAX_BYTES: usize = 64 * KIB;
 /// Formulaire d'un article (P4-T1f) : texte, titre et champs courts encodés. Un octet du texte en prend trois (`%XX`), et
 /// un saut de ligne six (`%0D%0A`) : le plus long texte admis passe toujours.
-pub const ARTICLE_FORM_MAX_BYTES: usize = 6 * ARTICLE_BODY_MAX_BYTES + 4 * KIB;
+pub const ARTICLE_FORM_MAX_BYTES: usize = 6 * ARTICLE_BODY_MAX_BYTES + 4 * KIB + ARTICLE_INFO_FORM_MAX_BYTES;
+/// Informations d'un article (P4-T1f2b) : celles qu'on envoie, et celles qu'on avait lues.
+pub const ARTICLE_INFO_FORM_MAX_BYTES: usize = 8 * KIB;
+/// Champs lus dans un formulaire d'article : un geste envoie le texte et les informations affichés, soit 16 champs.
+pub const ARTICLE_FORM_MAX_FIELDS: usize = 16;
 /// Aperçus d'articles calculés en même temps ; au-delà, l'éditeur demande de recommencer.
 pub const ARTICLE_PREVIEWS_MAX: usize = 4;
-/// Création d'une collection (un titre et une adresse encodés), et métadonnées d'un article.
+/// Création d'une collection (un titre et une adresse encodés), et ordre des collections.
 pub const COLLECTION_FORM_MAX_BYTES: usize = 4 * KIB;
 /// Titres d'une collection, un champ par langue (P4-T1f2c) : le plus long titre admis passe dans chaque langue.
 pub const COLLECTION_TITLES_FORM_MAX_BYTES: usize = 64 * KIB;

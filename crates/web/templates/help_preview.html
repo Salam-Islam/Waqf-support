@@ -6,6 +6,7 @@
 <p class="form-error">{{ tr.msg("kb-step-image") }}</p>
 {%- endif %}
 {%- let lost = &checked.lost %}
+{%- let more = checked.more %}
 {%- if !lost.is_empty() %}
 <p>{{ tr.msg("kb-lost") }}</p>
 {% include "help_lost.html" %}

@@ -404,11 +404,11 @@ fn build(
         )
         .route(
             "/kb/{id}/info",
-            post(help_info::describe).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
+            post(help_info::describe).layer(DefaultBodyLimit::max(limits::ARTICLE_INFO_FORM_MAX_BYTES)),
         )
         .route(
             "/kb/{id}/place",
-            post(help_info::relocate).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
+            post(help_info::relocate).layer(DefaultBodyLimit::max(limits::ARTICLE_INFO_FORM_MAX_BYTES)),
         )
         .route(
             "/kb/{id}/step/{step}",

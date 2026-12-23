@@ -20,7 +20,7 @@
 {%- else %}
 {%- let full = false %}
 <div class="face">
-<form class="response-form" method="post" action="/kb/{{ a.id }}" hx-post="/kb/{{ a.id }}" hx-sync="this:drop" hx-target="#kb-message" hx-swap="innerHTML">
+<form class="response-form" method="post" action="/kb/{{ a.id }}" hx-post="/kb/{{ a.id }}" hx-include="#kb-info-expected, #kb-info-read" hx-sync="this:drop" hx-target="#kb-message" hx-swap="innerHTML">
 <input type="hidden" name="lang" value="{{ draft.lang }}">
 {% include "help_fields.html" %}
 {% include "help_revision.html" %}

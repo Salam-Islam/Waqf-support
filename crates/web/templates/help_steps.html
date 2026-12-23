@@ -1,16 +1,16 @@
-{#- Gestes offerts dans cet état et avec ces droits, dans la page et dans la réponse d'un enregistrement (`oob`). Ils envoient aussi la saisie : le serveur refuse si elle n'est pas enregistrée. #}
+{#- Gestes offerts dans cet état et avec ces droits, dans la page et dans la réponse d'un enregistrement (`oob`). Ils envoient aussi le texte et les informations affichés : le serveur refuse s'ils ne sont pas enregistrés. #}
 <div class="gestes-article" id="kb-steps"{% if oob %} hx-swap-oob="true"{% endif %}>
 {%- if let Some(s) = a.steps.next %}
-<button type="button" class="btn" hx-post="/kb/{{ a.id }}/step/{{ s.path }}" hx-target="#kb-message" hx-swap="innerHTML" hx-sync="this:drop">{{ tr.msg(s.label) }}</button>
+<button type="button" class="btn" hx-post="/kb/{{ a.id }}/step/{{ s.path }}" hx-include="#kb-info [name]" hx-target="#kb-message" hx-swap="innerHTML" hx-sync="this:drop">{{ tr.msg(s.label) }}</button>
 {%- endif %}
 {%- if let Some(s) = a.steps.beside %}
-<button type="button" class="btn-2" hx-post="/kb/{{ a.id }}/step/{{ s.path }}" hx-target="#kb-message" hx-swap="innerHTML" hx-sync="this:drop">{{ tr.msg(s.label) }}</button>
+<button type="button" class="btn-2" hx-post="/kb/{{ a.id }}/step/{{ s.path }}" hx-include="#kb-info [name]" hx-target="#kb-message" hx-swap="innerHTML" hx-sync="this:drop">{{ tr.msg(s.label) }}</button>
 {%- endif %}
 {%- if !a.steps.menu.is_empty() %}
 <details class="menu" data-menu><summary class="icon-button" title="{{ tr.msg("details-more-actions") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#more"/></svg><span class="visually-hidden">{{ tr.msg("details-more-actions") }}</span></summary>
 <div class="menu-choix" role="group" aria-label="{{ tr.msg("details-more-actions") }}">
 {%- for s in a.steps.menu %}
-<button type="button" hx-post="/kb/{{ a.id }}/step/{{ s.path }}" hx-target="#kb-message" hx-swap="innerHTML" hx-sync="this:drop">{{ tr.msg(s.label) }}</button>
+<button type="button" hx-post="/kb/{{ a.id }}/step/{{ s.path }}" hx-include="#kb-info [name]" hx-target="#kb-message" hx-swap="innerHTML" hx-sync="this:drop">{{ tr.msg(s.label) }}</button>
 {%- endfor %}
 </div></details>
 {%- endif %}

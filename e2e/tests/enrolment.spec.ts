@@ -5612,9 +5612,9 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
 test("ac_p4_t1f_review_and_publish_with_keyboard_e2e", async ({ browser }, info) => {
   // P4-T1f2 : proposer, publier malgré un lien écarté, dépublier après confirmation, tout au clavier, en français puis en arabe.
   sql(`INSERT INTO kb_collections (slug, titles, position) VALUES ('debuter', '{"fr": "Débuter", "ar": "البداية"}', 1)`);
-  for (const { language, title, draft, submitted, asks, published, unsaved, publicAsk, withdrawn } of [
-    { language: "fr", title: "Régler l’heure", draft: "Brouillon", submitted: "Proposé à la relecture", asks: "Lien refusé", published: "Publié", unsaved: "Enregistrez-le d'abord", publicAsk: "Le public ne verra plus", withdrawn: "Dépublié" },
-    { language: "ar", title: "ضبط الساعة", draft: "مسودة", submitted: "أُرسل للمراجعة", asks: "رابط مرفوض", published: "نُشر", unsaved: "احفظه أولًا", publicAsk: "لن يرى الجمهور", withdrawn: "أُلغي النشر" },
+  for (const { language, title, draft, submitted, asks, published, unsaved, publicAsk, withdrawn, archivedNote, restored } of [
+    { language: "fr", title: "Régler l’heure", draft: "Brouillon", submitted: "Proposé à la relecture", asks: "Lien refusé", published: "Publié", unsaved: "Enregistrez-le d'abord", publicAsk: "Le public ne verra plus", withdrawn: "Dépublié", archivedNote: "article est archivé", restored: "Restauré" },
+    { language: "ar", title: "ضبط الساعة", draft: "مسودة", submitted: "أُرسل للمراجعة", asks: "رابط مرفوض", published: "نُشر", unsaved: "احفظه أولًا", publicAsk: "لن يرى الجمهور", withdrawn: "أُلغي النشر", archivedNote: "هذا المقال مؤرشف", restored: "استُعيد" },
   ]) {
     const { context, tab } = await signedInTab(browser, info, { language });
     const errors: string[] = [];
@@ -5678,6 +5678,29 @@ test("ac_p4_t1f_review_and_publish_with_keyboard_e2e", async ({ browser }, info)
     await tab.keyboard.press("Enter");
     await expect(said).toContainText(withdrawn);
     await expect(state).toHaveText(draft);
+
+    // Archiver puis restaurer : la page archivée n'a plus de champ, la confirmation refusée ou acceptée garde le focus.
+    await steps.locator("summary").press("Enter");
+    await steps.locator('button[hx-post$="/archive"]').press("Enter");
+    await expect(message.locator("[role=group]")).toBeFocused();
+    await tab.keyboard.press("Tab");
+    await tab.keyboard.press("Enter");
+    await expect(tab.locator("main")).toContainText(archivedNote);
+    await steps.locator('button[hx-post$="/restore"]').press("Enter");
+    await expect(message.locator("[role=group]")).toBeFocused();
+    await accessible("archivé");
+    await tab.keyboard.press("Tab");
+    sql("UPDATE articles SET revision = revision + 1");
+    await tab.keyboard.press("Enter");
+    await expect(message.locator("#kb-problem")).toBeFocused();
+    expect(errors.splice(0), language).toEqual([expect.stringContaining("409")]);
+    await message.locator("a").press("Enter");
+    await steps.locator('button[hx-post$="/restore"]').press("Enter");
+    await expect(message.locator("[role=group]")).toBeFocused();
+    await tab.keyboard.press("Tab");
+    await tab.keyboard.press("Enter");
+    await expect(said).toContainText(restored);
+    await expect(state).toHaveText(draft);
     expect(errors, language).toEqual([]);
     await context.close();
   }
@@ -5686,9 +5709,9 @@ test("ac_p4_t1f_review_and_publish_with_keyboard_e2e", async ({ browser }, info)
 
 test("ac_p4_t1f_article_info_with_keyboard_e2e", async ({ browser }, info) => {
   // P4-T1f2b : les métadonnées puis l'adresse d'un article dont le texte est en cours d'écriture, en français puis en arabe.
-  for (const { language, saved, wrong } of [
-    { language: "fr", saved: "Enregistré.", wrong: "10 codes" },
-    { language: "ar", saved: "تم الحفظ.", wrong: "10 رموز" },
+  for (const { language, saved, wrong, unsavedInfo, submitted, other } of [
+    { language: "fr", saved: "Enregistré.", wrong: "10 codes", unsavedInfo: "sans être enregistrées", submitted: "Proposé à la relecture", other: "ont changé aussi" },
+    { language: "ar", saved: "تم الحفظ.", wrong: "10 رموز", unsavedInfo: "ولم تُحفظ", submitted: "أُرسل للمراجعة", other: "تغيرت معلومات المقال" },
   ]) {
     sql(`INSERT INTO kb_collections (slug, titles, position) VALUES ('son', '{"fr": "Son", "ar": "الصوت"}', 1)`);
     const { context, tab } = await signedInTab(browser, info, { language });
@@ -5719,16 +5742,50 @@ test("ac_p4_t1f_article_info_with_keyboard_e2e", async ({ browser }, info) => {
     await products.press("Enter");
     await expect(message).toHaveText(saved);
     await expect(products).not.toHaveAttribute("aria-invalid");
-    // Le texte commencé reste, et s'enregistre ensuite sans faux conflit ; l'adresse suit.
+    // Le texte commencé reste, même après un rechargement, et s'enregistre ensuite sans faux conflit ; l'adresse suit.
     await expect(body).toHaveValue("x, en cours");
+    await tab.reload();
+    await expect(body).toHaveValue("x, en cours");
+    await expect(products).toHaveValue("tv");
     await tab.locator('main form button:not([type])').first().press("Enter");
     await expect(tab.locator("#kb-message")).toHaveText(saved);
+    await tab.locator("#kb-info > summary").press("Enter");
     await tab.locator('input[name="slug"]').fill("a-l-heure");
     await tab.locator('input[name="slug"]').press("Enter");
     await expect(tab.locator("#kb-head")).toContainText("a-l-heure");
     await tab.setViewportSize({ width: 390, height: 800 });
     await accessible("informations au téléphone");
     expect(sql("SELECT body_md, slug, products, valid_until AT TIME ZONE 'UTC' FROM articles")).toBe("x, en cours|a-l-heure|{tv}|2027-02-01 00:00:00");
+
+    // Des informations changées et pas enregistrées arrêtent le geste ; la saisie reste.
+    const submit = tab.locator('#kb-steps button[hx-post$="/submit"]');
+    await products.fill("tv, radio");
+    await submit.press("Enter");
+    await expect(tab.locator("#kb-message")).toContainText(unsavedInfo);
+    await expect(products).toHaveValue("tv, radio");
+    await products.fill("tv");
+
+    // Un collègue change les informations pendant que j'écris : dit, panneau à jour, texte gardé.
+    await body.fill("y");
+    sql("UPDATE articles SET products = '{radio}', revision = revision + 1");
+    await tab.locator('main form button:not([type])').first().press("Enter");
+    await expect(tab.locator("#kb-message")).toContainText(other);
+    await expect(products).toHaveValue("radio");
+    await expect(body).toHaveValue("y");
+    // Rechargée, la page rend ce vieux texte : le geste demande de l'enregistrer, son conflit est redit, puis il part.
+    await tab.reload();
+    await expect(body).toHaveValue("y");
+    await submit.press("Enter");
+    await expect(tab.locator("#kb-message a")).toHaveCount(0);
+    await expect(tab.locator("#kb-problem")).toBeVisible();
+    await tab.locator('main form button:not([type])').first().press("Enter");
+    await expect(tab.locator("#kb-other section")).toBeVisible();
+    await tab.locator('main form button:not([type])').first().press("Enter");
+    await expect(tab.locator("#kb-message")).toHaveText(saved);
+    await submit.press("Enter");
+    await expect(tab.locator('main > p[role="status"]')).toContainText(submitted);
+    expect(sql("SELECT body_md, products, status FROM articles")).toBe("y|{radio}|review");
+    expect(errors.splice(0), language).toEqual(Array(4).fill(expect.stringContaining("409")));
     expect(errors, language).toEqual([]);
     await context.close();
     sql("DELETE FROM articles; DELETE FROM kb_collections");

@@ -1,6 +1,6 @@
 //! Gestes sur un article du centre d'aide (P4-T1f2, SPEC F-KB-2) : `POST /kb/{id}/step/{geste}`. Chaque geste porte la
 //! révision lue et le texte affiché : si l'un n'est plus ce qui est enregistré, rien n'est fait. On publie donc exactement
-//! le texte que la personne a sous les yeux. Le rendu est contrôlé avant de publier ; retirer au public demande une
+//! le texte que la personne a sous les yeux, avec les informations qu'elle voit. Le rendu est contrôlé avant de publier ; retirer au public demande une
 //! confirmation, que le serveur exige.
 
 use askama::Template;
@@ -13,9 +13,9 @@ use domain::{ArticleId, Version};
 use store::article_shelf;
 use store::articles::{self, Article, ArticlesError};
 
-use crate::admin_tags::field;
-use crate::help_article::{Refusal, expected_in, failed, show, text, with_status};
+use crate::help_article::{Refusal, expected_in, failed, field, revision_in, show, text, with_status};
 use crate::help_center::Editor;
+use crate::help_info;
 use crate::help_preview::{Lost, check};
 use crate::{AppState, i18n, no_store, render};
 
@@ -125,31 +125,45 @@ struct StepFragment<'a> {
     tr: i18n::Tr<'a>,
     id: String,
     outcome: Result<Ask, Refusal>,
+    /// Le refus d'une confirmation reçoit le focus : son bouton n'est plus là.
+    focus: bool,
 }
 
 /// Une confirmation : ce que verra le public (clé), ce que le rendu a écarté, et le bouton.
 struct Ask {
     warning: &'static str,
     lost: Vec<Lost>,
+    more: bool,
     path: &'static str,
     go: &'static str,
 }
 
-/// L'article lu est celui de la personne : même révision, même texte, geste possible.
+/// L'article lu est celui de la personne : même révision, même texte, mêmes informations, geste possible.
 fn still(article: &Article, step: Step, expected: Version, form: &[u8]) -> Result<(), Refusal> {
-    if article.revision != expected || !step.possible(article.state) {
-        return Err((StatusCode::CONFLICT, "", "kb-step-conflict"));
+    let stop = |key| Err((StatusCode::CONFLICT, "", key));
+    if !step.possible(article.state) {
+        return stop("kb-step-conflict");
+    }
+    if article.revision != expected {
+        // La page est à jour, mais son texte est un brouillon plus ancien rendu par l'onglet : la rouvrir le rendrait encore.
+        let reopened = revision_in(form, "info_expected") == Some(article.revision);
+        return stop(if reopened { "kb-step-unsaved" } else { "kb-step-conflict" });
     }
     // Archivé : la page montre le texte sans champ.
-    let shown = article.state == ArticleState::Archived
-        || text(&field(form, "title"), &field(form, "body")).is_ok_and(|text| text == article.text);
-    if shown { Ok(()) } else { Err((StatusCode::CONFLICT, "", "kb-step-unsaved")) }
+    if article.state == ArticleState::Archived {
+        return Ok(());
+    }
+    if !text(&field(form, "title"), &field(form, "body")).is_ok_and(|text| text == article.text) {
+        return stop("kb-step-unsaved");
+    }
+    if help_info::shown(form, article) { Ok(()) } else { stop("kb-step-unsaved-info") }
 }
 
 /// La confirmation à demander avant ce geste ; `None` : aucune.
 async fn ask(state: &AppState, editor: &Editor, article: &Article, step: Step) -> Result<Option<Ask>, Refusal> {
     let (path, label, _) = step.words();
-    let (warning, go, lost) = match step {
+    let none = Vec::new;
+    let (warning, go, lost, more) = match step {
         Step::Edit(_) | Step::Confirm => return Ok(None),
         Step::Publish => {
             let checked = check(state, &editor.edit, article.text.body.clone(), article.locale).await?;
@@ -159,16 +173,16 @@ async fn ask(state: &AppState, editor: &Editor, article: &Article, step: Step) -
             if checked.lost.is_empty() {
                 return Ok(None);
             }
-            ("kb-ask-publish", "kb-step-publish-anyway", checked.lost)
+            ("kb-ask-publish", "kb-step-publish-anyway", checked.lost, checked.more)
         }
-        Step::Public(PublishStep::Unpublish) => ("kb-ask-unpublish", label, Vec::new()),
+        Step::Public(PublishStep::Unpublish) => ("kb-ask-unpublish", label, none(), false),
         Step::Public(PublishStep::Archive) if article.state.live().is_some() => {
-            ("kb-ask-archive-live", label, Vec::new())
+            ("kb-ask-archive-live", label, none(), false)
         }
-        Step::Public(PublishStep::Archive) => ("kb-ask-archive", label, Vec::new()),
-        Step::Public(PublishStep::Restore) => ("kb-ask-restore", label, Vec::new()),
+        Step::Public(PublishStep::Archive) => ("kb-ask-archive", label, none(), false),
+        Step::Public(PublishStep::Restore) => ("kb-ask-restore", label, none(), false),
     };
-    Ok(Some(Ask { warning, lost, path, go }))
+    Ok(Some(Ask { warning, lost, more, path, go }))
 }
 
 async fn act(state: &AppState, editor: &Editor, at: (ArticleId, Version), step: Step) -> Result<(), ArticlesError> {
@@ -196,10 +210,11 @@ pub(crate) async fn step(
         return StatusCode::NOT_FOUND.into_response();
     };
     let Some(expected) = expected_in(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let confirmed = field(&form, "confirmed") == "1";
     let say = |outcome: Result<Ask, Refusal>| {
         let refused = outcome.as_ref().err().copied();
         let (tr, id) = (state.i18n.negotiate(&headers), id.as_uuid().hyphenated().to_string());
-        with_status(no_store(render(&StepFragment { tr, id, outcome })), refused)
+        with_status(no_store(render(&StepFragment { tr, id, focus: confirmed && refused.is_some(), outcome })), refused)
     };
     let stop = |error: &ArticlesError| refusal(error).map_or_else(|| failed(error), |why| say(Err(why)));
     if step.is_public() && editor.publish.is_none() {
@@ -218,7 +233,7 @@ pub(crate) async fn step(
     }
     match ask(&state, &editor, &article, step).await {
         Err(why) => return say(Err(why)),
-        Ok(Some(ask)) if field(&form, "confirmed") != "1" => return say(Ok(ask)),
+        Ok(Some(ask)) if !confirmed => return say(Ok(ask)),
         Ok(_) => {}
     }
     // La révision est relue sous verrou : le texte contrôlé ci-dessus est celui qui part.

@@ -2,4 +2,7 @@
 {%- for l in lost %}
 <li>{{ tr.msg(l.why) }} <bdi>{{ l.label }}</bdi></li>
 {%- endfor %}
+{%- if more %}
+<li>{{ tr.msg("kb-lost-more") }}</li>
+{%- endif %}
 </ul>

@@ -10,14 +10,14 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::article::{ArticleBody, ArticleError, ArticleSlug, ArticleState, ArticleText, ArticleTitle};
 use domain::locale::Locale;
-use domain::{ArticleId, CollectionId, Version};
+use domain::{ArticleId, CollectionId, Version, limits};
 use store::article_shelf;
 use store::articles::{self, Article, ArticlesError, Link, NewArticle, Place};
 
-use crate::admin_tags::field;
+use crate::admin_tags::field_among;
 use crate::conversation_page::{LANGUAGES, known_language};
 use crate::help_center::{Editor, Titled, collection_title, internal, note_key, state_key};
-use crate::help_info::{self, InfoForm};
+use crate::help_info::{self, InfoForm, Seal};
 use crate::help_steps::{Steps, offered};
 use crate::inbox::Nav;
 use crate::response_list::language_name;
@@ -80,6 +80,10 @@ struct SavedFragment<'a> {
     error: Option<Refusal>,
     /// Texte en vigueur, face à une saisie refusée pour conflit.
     current: Option<Saved>,
+    /// Le panneau des informations n'a pas changé : sa nouvelle révision.
+    seal: Option<Seal>,
+    /// Un collègue a changé les informations : le panneau, à jour.
+    info: Option<InfoForm>,
 }
 
 /// Un article ouvert, hors de son texte.
@@ -113,6 +117,11 @@ pub(crate) fn direction(lang: &str) -> &'static str {
         Ok(_) => "ltr",
         Err(_) => "auto",
     }
+}
+
+/// Un champ d'un formulaire d'article : un geste envoie aussi les informations.
+pub(crate) fn field(form: &[u8], name: &str) -> String {
+    field_among(form, name, limits::ARTICLE_FORM_MAX_FIELDS)
 }
 
 pub(crate) fn invalid(field: &'static str, key: &'static str) -> Refusal {
@@ -324,13 +333,14 @@ pub(crate) async fn show(
     .await
 }
 
-/// Ce que l'enregistrement a donné ; `expected` : la révision que portait la saisie.
+/// Ce que l'enregistrement a donné ; `expected` : la révision qu'il a créée, ou celle que portait la saisie refusée.
+/// `info_read` : les informations que la page montrait.
 async fn answer(
     state: &AppState,
     headers: &HeaderMap,
     editor: &Editor,
     id: ArticleId,
-    expected: Version,
+    (expected, info_read): (Version, &str),
     error: Option<Refusal>,
 ) -> Response {
     let (article, collections) = match open(state, id).await {
@@ -339,17 +349,25 @@ async fn answer(
     };
     let conflict = error.is_some_and(|(.., key)| key == "kb-error-conflict");
     // Conflit : le texte en vigueur est montré, un second enregistrement le remplace en connaissance de cause.
-    let expected = if conflict || error.is_none() { article.revision } else { expected };
+    let expected = if conflict { article.revision } else { expected };
     let tr = state.i18n.negotiate(headers);
     let a = opened(&tr, editor, id, &article, &collections, expected);
     let current = conflict.then(|| stored(&article));
+    let seal = help_info::seal(&article, expected);
+    let changed = conflict && seal.read != info_read && !a.archived;
+    let info = changed.then(|| help_info::form(&tr, &article, &collections));
+    let seal = ((conflict || error.is_none()) && !changed && !a.archived).then_some(seal);
     let dir = direction(&a.lang);
-    with_status(no_store(render(&SavedFragment { a, dir, error, current, tr })), error)
+    with_status(no_store(render(&SavedFragment { a, dir, error, current, seal, info, tr })), error)
 }
 
 /// La révision lue, que porte chaque geste.
 pub(crate) fn expected_in(form: &[u8]) -> Option<Version> {
-    Version::new(field(form, "expected").parse().ok()?).ok()
+    revision_in(form, "expected")
+}
+
+pub(crate) fn revision_in(form: &[u8], name: &str) -> Option<Version> {
+    Version::new(field(form, name).parse().ok()?).ok()
 }
 
 pub(crate) async fn revise(
@@ -361,9 +379,10 @@ pub(crate) async fn revise(
 ) -> Response {
     let Ok(id) = ArticleId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(expected) = expected_in(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let read = field(&form, "info_read");
     let text = match text(&field(&form, "title"), &field(&form, "body")) {
         Ok(text) => text,
-        Err(why) => return answer(&state, &headers, &editor, id, expected, Some(why)).await,
+        Err(why) => return answer(&state, &headers, &editor, id, (expected, &read), Some(why)).await,
     };
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ArticlesError::from)?;
@@ -376,9 +395,10 @@ pub(crate) async fn revise(
         articles::revise(&mut conn, &editor.edit, (id, expected), &text, source, state.clock.now()).await
     };
     match done.await {
-        Ok(_) => answer(&state, &headers, &editor, id, expected, None).await,
+        // La révision que cet enregistrement a donnée, pas la dernière : un collègue a pu écrire depuis.
+        Ok(next) => answer(&state, &headers, &editor, id, (next, &read), None).await,
         Err(error) => match refusal(&error) {
-            Some(why) => answer(&state, &headers, &editor, id, expected, Some(why)).await,
+            Some(why) => answer(&state, &headers, &editor, id, (expected, &read), Some(why)).await,
             None => failed(&error),
         },
     }

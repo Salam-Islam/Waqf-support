@@ -250,18 +250,21 @@ fn ac_p1_t16_ack_limits_match_spec() {
 /// P4-T1f : le plus long article admis tient dans son formulaire (saut de ligne envoyé `%0D%0A`), sous la borne commune.
 #[test]
 fn ac_p4_t1f_editor_limits() {
-    assert_eq!((limits::ARTICLE_FORM_MAX_BYTES, limits::ARTICLE_PREVIEWS_MAX), (397_312, 4));
+    assert_eq!((limits::ARTICLE_FORM_MAX_BYTES, limits::ARTICLE_PREVIEWS_MAX), (405_504, 4));
     assert_eq!(limits::COLLECTION_FORM_MAX_BYTES, 4_096);
     let short_fields = limits::ARTICLE_TITLE_MAX_CHARS * 4 * 3 + limits::ARTICLE_SLUG_MAX_BYTES + 256;
     assert!(limits::COLLECTION_FORM_MAX_BYTES >= short_fields);
-    // Un titre par langue, et deux listes de codes pour les métadonnées.
+    // Un titre par langue ; l'ordre de toutes les collections ; les informations envoyées et celles qu'on avait lues.
     let title = limits::ARTICLE_TITLE_MAX_CHARS * 4 * 3 + 16;
     assert_eq!(limits::COLLECTION_TITLES_FORM_MAX_BYTES, 65_536);
     const { assert!(limits::COLLECTION_TITLES_FORM_MAX_BYTES < limits::HTTP_BODY_MAX_BYTES) };
     assert!(limits::COLLECTION_TITLES_FORM_MAX_BYTES >= limits::ARTICLE_LANGUAGES_MAX * title + 256);
     let codes = 2 * limits::ARTICLE_CODES_MAX * (limits::ARTICLE_CODE_MAX_BYTES + 6);
-    assert!(limits::COLLECTION_FORM_MAX_BYTES >= codes + 512);
-    assert!(limits::ARTICLE_FORM_MAX_BYTES >= 6 * limits::ARTICLE_BODY_MAX_BYTES + short_fields);
+    assert_eq!((limits::ARTICLE_INFO_FORM_MAX_BYTES, limits::ARTICLE_FORM_MAX_FIELDS), (8_192, 16));
+    let info = 2 * (codes + limits::ARTICLE_SLUG_MAX_BYTES + 256) + 256;
+    assert!(limits::ARTICLE_INFO_FORM_MAX_BYTES >= info);
+    const { assert!(limits::COLLECTION_FORM_MAX_BYTES >= limits::KB_COLLECTIONS_MAX * 37 + 16) };
+    assert!(limits::ARTICLE_FORM_MAX_BYTES >= 6 * limits::ARTICLE_BODY_MAX_BYTES + short_fields + info);
     const { assert!(limits::ARTICLE_FORM_MAX_BYTES < limits::HTTP_BODY_MAX_BYTES) };
 }
 

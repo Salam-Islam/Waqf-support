@@ -1,5 +1,5 @@
-{#- Métadonnées d'un article, puis son adresse tant qu'il n'a jamais été publié. La révision lue est celle du texte (`#kb-expected`), que chaque enregistrement met à jour. #}
-<details class="repli" id="kb-info"><summary>{{ tr.msg("kb-info") }}</summary>
+{#- Métadonnées d'un article, puis son adresse tant qu'il n'a jamais été publié. `oob` : un collègue a changé les informations, le panneau revient à jour. #}
+<details class="repli" id="kb-info"{% if oob %} hx-swap-oob="true" open{% endif %}><summary>{{ tr.msg("kb-info") }}</summary>
 <form class="response-form" method="post" action="/kb/{{ a.id }}/info" hx-post="/kb/{{ a.id }}/info" hx-include="#kb-expected" hx-sync="this:drop" hx-target="#kb-info-message" hx-swap="innerHTML">
 <label>{{ tr.msg("kb-field-authority") }}
 <select name="authority" data-field="kb-field-authority">
@@ -25,12 +25,15 @@
 <input type="date" name="valid_to" data-field="kb-field-validity" aria-describedby="valid-help" value="{{ info.valid_to }}"></label>
 </div>
 <p class="hint" id="valid-help">{{ tr.msg("kb-valid-help") }}</p>
-<p><button class="btn-2">{{ tr.msg("kb-info-save") }}</button></p>
+{%- let moved = false %}
+{%- let seal = &info.seal %}
+{% include "help_info_revision.html" %}
+<p><button class="btn-2" aria-describedby="kb-info-leaves">{{ tr.msg("kb-info-save") }}</button></p>
 </form>
 {%- if let Some(place) = info.place %}
-<form class="response-form" method="post" action="/kb/{{ a.id }}/place" hx-post="/kb/{{ a.id }}/place" hx-include="#kb-expected" hx-sync="this:drop" hx-target="#kb-info-message" hx-swap="innerHTML">
+<form class="response-form" method="post" action="/kb/{{ a.id }}/place" hx-post="/kb/{{ a.id }}/place" hx-include="#kb-expected, #kb-info-expected" hx-sync="this:drop" hx-target="#kb-info-message" hx-swap="innerHTML">
 {%- if place.collections.is_empty() %}
-<input type="hidden" name="collection" value="{{ place.collection }}">
+<input type="hidden" name="collection" data-field="kb-field-collection" value="{{ place.collection }}">
 {%- else %}
 <label>{{ tr.msg("kb-field-collection") }}
 <select name="collection" data-field="kb-field-collection">

@@ -63,6 +63,8 @@ impl From<Dropped> for Lost {
 pub(crate) struct Checked {
     html: Shown,
     pub(crate) lost: Vec<Lost>,
+    /// Il y en a d'autres, au-delà de ceux qui sont listés.
+    pub(crate) more: bool,
     /// Une image citée manque, attend sa copie ou a été refusée : la publication sera refusée.
     pub(crate) blocked: bool,
 }
@@ -75,7 +77,7 @@ pub(crate) async fn check(
     locale: Locale,
 ) -> Result<Checked, Refusal> {
     let images = cited(&body).unwrap_or_default();
-    let Rendered { html, dropped } = rendered(&state.kb_previews, body, locale).await?;
+    let Rendered { html, dropped, more_dropped } = rendered(&state.kb_previews, body, locale).await?;
     let blocked = async {
         let mut conn = state.pool.acquire().await?;
         for id in images {
@@ -89,7 +91,7 @@ pub(crate) async fn check(
         tracing::error!(%error, "images d'un article : lecture impossible");
         (StatusCode::INTERNAL_SERVER_ERROR, "", "kb-preview-failed")
     })?;
-    Ok(Checked { html: Shown(html), lost: dropped.into_iter().map(Lost::from).collect(), blocked })
+    Ok(Checked { html: Shown(html), lost: dropped.into_iter().map(Lost::from).collect(), more: more_dropped, blocked })
 }
 
 async fn rendered(slots: &Arc<Semaphore>, body: ArticleBody, locale: Locale) -> Result<Rendered, Refusal> {

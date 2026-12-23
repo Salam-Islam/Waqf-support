@@ -27,6 +27,8 @@ struct Name {
     dir: &'static str,
     language: String,
     title: String,
+    /// Le titre refusé.
+    wrong: bool,
 }
 
 struct Row {
@@ -37,6 +39,8 @@ struct Row {
     names: Vec<Name>,
     /// Titres refusés : le formulaire reste ouvert sur la saisie.
     open: bool,
+    /// Titres en vigueur (langue, code, titre), face à une saisie refusée parce qu'ils ont changé.
+    current: Vec<(String, String, String)>,
     /// Bouton qui reprend le focus après un déplacement.
     focus: Option<Way>,
 }
@@ -55,7 +59,9 @@ struct Said {
     /// Saisie d'une création refusée : titre, adresse.
     draft: (String, String),
     /// Saisie d'un renommage refusé.
-    typed: Option<(CollectionId, Vec<(String, String)>)>,
+    typed: Option<(CollectionId, Vec<(&'static str, String)>)>,
+    /// Langue du titre refusé.
+    language: Option<&'static str>,
     moved: Option<(CollectionId, Way)>,
 }
 
@@ -73,6 +79,8 @@ struct CollectionsPage<'a> {
     nav: Nav,
     csrf_token: String,
     rows: Vec<Row>,
+    /// L'ordre affiché, que chaque déplacement renvoie.
+    order: String,
     said: Said,
 }
 
@@ -100,7 +108,7 @@ fn focus(way: Way, at: usize, count: usize) -> Way {
 fn row(tr: &i18n::Tr<'_>, said: &Said, collection: &Collection, at: usize, count: usize) -> Option<Row> {
     let typed = said.typed.as_ref().filter(|(id, _)| *id == collection.id).map(|(_, titles)| titles);
     let title = |code: &str| match typed {
-        Some(typed) => typed.iter().find(|(lang, _)| lang == code).map(|(_, title)| title.clone()),
+        Some(typed) => typed.iter().find(|(lang, _)| *lang == code).map(|(_, title)| title.clone()),
         None => collection.titles.iter().find(|(lang, _)| lang.as_str() == code).map(|(_, t)| t.as_str().to_owned()),
     };
     let name = |(code, _): (&'static str, &'static str)| Name {
@@ -108,6 +116,11 @@ fn row(tr: &i18n::Tr<'_>, said: &Said, collection: &Collection, at: usize, count
         dir: direction(code),
         language: language_name(tr, code),
         title: title(code).unwrap_or_default(),
+        wrong: typed.is_some() && said.language == Some(code),
+    };
+    let changed = typed.is_some() && said.error.is_some_and(|(.., key)| key == "kb-titles-conflict");
+    let stored = |(lang, title): &(Locale, ArticleTitle)| {
+        (language_name(tr, lang.as_str()), lang.as_str().to_owned(), title.as_str().to_owned())
     };
     Some(Row {
         id: collection.id.as_uuid().to_string(),
@@ -116,6 +129,7 @@ fn row(tr: &i18n::Tr<'_>, said: &Said, collection: &Collection, at: usize, count
         revision: collection.revision.get(),
         names: LANGUAGES.into_iter().map(name).collect(),
         open: typed.is_some(),
+        current: if changed { collection.titles.iter().map(stored).collect() } else { Vec::new() },
         focus: said.moved.filter(|(id, _)| *id == collection.id).map(|(_, way)| focus(way, at, count)),
     })
 }
@@ -134,7 +148,8 @@ async fn show(state: &AppState, headers: &HeaderMap, editor: &Editor, said: Said
     let page = with_nav(state, headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
         let count = collections.len();
         let rows = collections.iter().enumerate().filter_map(|(at, c)| row(&tr, &said, c, at, count)).collect();
-        render(&CollectionsPage { tr, nav, csrf_token, rows, said })
+        let ids: Vec<String> = collections.iter().map(|c| c.id.as_uuid().to_string()).collect();
+        render(&CollectionsPage { tr, nav, csrf_token, rows, order: ids.join(" "), said })
     });
     with_status(page.await, refused)
 }
@@ -150,6 +165,10 @@ async fn after<T>(
     let said = match done {
         Ok(_) => good,
         Err(error) => match refusal(&error) {
+            // Des titres saisis ici : ce sont ceux de cette collection qui ont changé, et la saisie reste.
+            Some((status, field, "kb-collections-conflict")) if bad.typed.is_some() => {
+                Said { error: Some((status, field, "kb-titles-conflict")), ..bad }
+            }
             Some(why) => Said { error: Some(why), ..bad },
             None => return internal(&error),
         },
@@ -188,13 +207,14 @@ pub(crate) async fn create(State(state): State<AppState>, editor: Editor, header
     after(&state, &headers, &editor, write.await, (good, Said { draft, ..Said::default() })).await
 }
 
-/// Les titres saisis, un champ par langue ; un titre vide retire la langue.
-fn titles(typed: &[(String, String)]) -> Result<Vec<(Locale, ArticleTitle)>, Refusal> {
-    let bad = || invalid("kb-field-title", "kb-error-title");
-    let filled = typed.iter().filter(|(_, title)| !title.trim().is_empty());
-    let title = |(lang, title): &(String, String)| Locale::parse(lang).ok().zip(ArticleTitle::parse(title).ok());
-    let titles: Vec<_> = filled.map(title).collect::<Option<_>>().ok_or_else(bad)?;
-    if titles.is_empty() { Err(bad()) } else { Ok(titles) }
+/// Les titres saisis, un champ par langue ; un titre vide retire la langue. Refus : la langue en cause, ou aucune s'il n'en
+/// reste pas une seule.
+fn titles(typed: &[(&'static str, String)]) -> Result<Vec<(Locale, ArticleTitle)>, Option<&'static str>> {
+    let mut titles = Vec::new();
+    for (code, title) in typed.iter().filter(|(_, title)| !title.trim().is_empty()) {
+        titles.push(Locale::parse(code).ok().zip(ArticleTitle::parse(title).ok()).ok_or(Some(*code))?);
+    }
+    if titles.is_empty() { Err(None) } else { Ok(titles) }
 }
 
 async fn renamed(
@@ -221,22 +241,24 @@ pub(crate) async fn rename(
     let Ok(id) = CollectionId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(expected) = expected_in(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     let fields = url::form_urlencoded::parse(&form).take(limits::ARTICLE_LANGUAGES_MAX);
-    let typed: Vec<(String, String)> = fields
+    let typed: Vec<(&'static str, String)> = fields
         .filter_map(|(name, title)| {
             let (code, _) = known_language(name.strip_prefix("title-")?)?;
-            Some((code.to_owned(), title.into_owned()))
+            Some((code, title.into_owned()))
         })
         .collect();
     let titles = match titles(&typed) {
         Ok(titles) => titles,
-        Err(why) => {
-            let said = Said { error: Some(why), typed: Some((id, typed)), ..Said::default() };
+        Err(language) => {
+            let error = Some(invalid("kb-field-title", "kb-error-title"));
+            let said = Said { error, language, typed: Some((id, typed)), ..Said::default() };
             return show(&state, &headers, &editor, said).await;
         }
     };
     let done = renamed(&state, publish, (id, expected), titles).await;
     let good = Said { done: Some("kb-collection-renamed"), ..Said::default() };
-    after(&state, &headers, &editor, done, (good, Said::default())).await
+    let bad = Said { typed: Some((id, typed)), ..Said::default() };
+    after(&state, &headers, &editor, done, (good, bad)).await
 }
 
 /// L'ordre une fois `id` monté ou descendu d'une place ; au bout, l'ordre ne change pas ; `None` si `id` n'y est pas.
@@ -256,6 +278,7 @@ pub(crate) async fn shift(
     editor: Editor,
     headers: HeaderMap,
     Path((id, way)): Path<(String, String)>,
+    form: Bytes,
 ) -> Response {
     let Some(publish) = &editor.publish else { return StatusCode::FORBIDDEN.into_response() };
     let way = match way.as_str() {
@@ -264,11 +287,15 @@ pub(crate) async fn shift(
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     let Ok(id) = CollectionId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    // L'ordre que la page montre : la base le compare au sien.
+    let Ok(seen) = field(&form, "order").split_whitespace().map(CollectionId::parse).collect::<Result<Vec<_>, _>>()
+    else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
     let write = async {
-        let order: Vec<CollectionId> = read(&state).await?.iter().map(|c| c.id).collect();
-        let order = shifted(&order, id, way).ok_or(ArticlesError::Conflict)?;
+        let order = shifted(&seen, id, way).ok_or(ArticlesError::Conflict)?;
         let mut conn = state.pool.acquire().await?;
-        article_shelf::order_collections(&mut conn, publish, &order, state.clock.now()).await
+        article_shelf::order_collections(&mut conn, publish, (&seen, &order), state.clock.now()).await
     };
     let good = Said { moved: Some((id, way)), ..Said::default() };
     after(&state, &headers, &editor, write.await, (good, Said::default())).await

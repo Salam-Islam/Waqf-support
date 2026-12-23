@@ -9,27 +9,36 @@
 </div>
 </header>
 {%- if let Some(why) = said.error %}
-<p role="alert" class="form-error" id="kb-problem" tabindex="-1" autofocus>{% include "help_refused.html" %}</p>
+<p role="alert" class="form-error" id="kb-problem" tabindex="-1" autofocus>{% if let Some(code) = said.language %}<strong>{{ tr.with("kb-title-in", crate::response_list::language_name(tr, code)) }}</strong> {{ tr.msg(why.2) }}{% else %}{% include "help_refused.html" %}{% endif %}</p>
 {%- else if let Some(key) = said.done %}
 <p role="status" tabindex="-1" autofocus>{{ tr.msg(key) }} <a href="/kb/new">{{ tr.msg("kb-new") }}</a></p>
 {%- endif %}
 {%- if rows.is_empty() %}
 <p>{{ tr.msg("kb-no-collection") }}</p>
 {%- else %}
+<input type="hidden" id="kb-order" name="order" value="{{ order }}">
 <ol class="cles" role="list">
 {%- for r in rows %}
 <li class="article"><span class="article-nom"><span id="name-{{ r.id }}"{% if r.name.lang != tr.lang() %} lang="{{ r.name.lang }}"{% endif %}><bdi>{{ r.name.title }}</bdi></span> <bdi class="hint" dir="ltr">{{ r.slug }}</bdi></span>
 <div class="gestes-article">
-<form method="post" action="/kb/collections/{{ r.id }}/move/up" hx-post="/kb/collections/{{ r.id }}/move/up" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><button class="btn-3" id="up-{{ r.id }}" aria-describedby="name-{{ r.id }}"{% if loop.first %} disabled{% endif %}{% if r.focus == Some(Way::Up) %} autofocus{% endif %}>{{ tr.msg("kb-move-up") }}</button></form>
-<form method="post" action="/kb/collections/{{ r.id }}/move/down" hx-post="/kb/collections/{{ r.id }}/move/down" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><button class="btn-3" id="down-{{ r.id }}" aria-describedby="name-{{ r.id }}"{% if loop.last %} disabled{% endif %}{% if r.focus == Some(Way::Down) %} autofocus{% endif %}>{{ tr.msg("kb-move-down") }}</button></form>
+<form method="post" action="/kb/collections/{{ r.id }}/move/up" hx-post="/kb/collections/{{ r.id }}/move/up" hx-include="#kb-order" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><button class="btn-3" id="up-{{ r.id }}" aria-describedby="name-{{ r.id }}"{% if loop.first %} disabled{% endif %}{% if r.focus == Some(Way::Up) %} autofocus{% endif %}>{{ tr.msg("kb-move-up") }}</button></form>
+<form method="post" action="/kb/collections/{{ r.id }}/move/down" hx-post="/kb/collections/{{ r.id }}/move/down" hx-include="#kb-order" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><button class="btn-3" id="down-{{ r.id }}" aria-describedby="name-{{ r.id }}"{% if loop.last %} disabled{% endif %}{% if r.focus == Some(Way::Down) %} autofocus{% endif %}>{{ tr.msg("kb-move-down") }}</button></form>
 </div>
 <details class="repli"{% if r.open %} open{% endif %}><summary aria-describedby="name-{{ r.id }}">{{ tr.msg("kb-rename") }}</summary>
 <form class="response-form" method="post" action="/kb/collections/{{ r.id }}/titles" hx-post="/kb/collections/{{ r.id }}/titles" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="expected" value="{{ r.revision }}">
 <p class="hint">{{ tr.msg("kb-rename-help") }}</p>
+{%- if !r.current.is_empty() %}
+<p id="kb-titles-current">{{ tr.msg("kb-titles-current") }}</p>
+<ul class="reply-others" aria-labelledby="kb-titles-current">
+{%- for (language, code, title) in r.current %}
+<li>{{ tr.with("kb-in-field", language.as_str()) }} <bdi lang="{{ code }}">{{ title }}</bdi></li>
+{%- endfor %}
+</ul>
+{%- endif %}
 {%- for n in r.names %}
 <label>{{ n.language }}
-<input name="title-{{ n.code }}" maxlength="150" autocomplete="off" lang="{{ n.code }}" dir="{{ n.dir }}" value="{{ n.title }}"></label>
+<input name="title-{{ n.code }}" maxlength="150" autocomplete="off" lang="{{ n.code }}" dir="{{ n.dir }}"{% if n.wrong %} aria-invalid="true" aria-describedby="kb-problem"{% endif %} value="{{ n.title }}"></label>
 {%- endfor %}
 <p><button class="btn-2">{{ tr.msg("kb-save") }}</button></p>
 </form>
