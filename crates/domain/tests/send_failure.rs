@@ -53,8 +53,9 @@ fn ac_p1_t9b_retry_schedule_bounded() {
     }
 }
 
-/// Audit du 22 déc. 2026 (E4) : une boîte inutilisable (identifiants, chiffrement) garde la réponse en file jusqu'à
-/// `OUTBOX_HOLD_MAX`, un essai par heure après le barème ; tout autre échec suit le barème et s'y arrête.
+/// Audit du 22 déc. 2026 (E4, T6) : une boîte inutilisable (identifiants, chiffrement) ou un serveur en panne (réseau,
+/// 421) garde la réponse en file jusqu'à `OUTBOX_HOLD_MAX`, un essai par heure après le barème ; tout autre échec suit le
+/// barème et s'y arrête.
 #[test]
 fn ac_p1_t9c_mailbox_trouble_holds_the_reply() {
     use std::time::Duration;
@@ -62,15 +63,22 @@ fn ac_p1_t9c_mailbox_trouble_holds_the_reply() {
     let hold = domain::limits::OUTBOX_HOLD_MAX;
     let secs =
         |failure: SendFailure, attempts, waited| failure.reply_retry_after(attempts, waited).map(|d| d.as_secs());
-    for failure in [SendFailure::Auth { code: Some(535) }, SendFailure::Tls] {
+    let troubles = [
+        SendFailure::Auth { code: Some(535) },
+        SendFailure::Tls,
+        SendFailure::Network,
+        SendFailure::Transient { code: Some(421) },
+    ];
+    for failure in troubles {
         assert_eq!(secs(failure, 1, Duration::ZERO), Some(60), "{failure:?}");
         assert_eq!(secs(failure, 1, hold), Some(60), "le barème reste dû : {failure:?}");
         assert_eq!(secs(failure, max, hold.saturating_sub(Duration::from_secs(1))), Some(3_600), "{failure:?}");
         assert_eq!(secs(failure, max, hold), None, "{failure:?}");
     }
     assert_eq!(secs(SendFailure::Network, 2, Duration::ZERO), Some(300));
-    assert_eq!(secs(SendFailure::Network, max, Duration::ZERO), None);
-    assert_eq!(secs(SendFailure::Transient { code: Some(451) }, max, Duration::ZERO), None);
+    for code in [Some(420), Some(422), Some(450), Some(451), None] {
+        assert_eq!(secs(SendFailure::Transient { code }, max, Duration::ZERO), None, "refus du message : {code:?}");
+    }
     for failure in [SendFailure::Permanent { code: Some(550) }, SendFailure::Unknown] {
         assert_eq!(secs(failure, 1, Duration::ZERO), None, "{failure:?}");
     }

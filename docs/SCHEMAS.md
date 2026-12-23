@@ -264,7 +264,7 @@ Surveillance, en trois étages :
 - **Tâche bloquée** : chaque boucle bat quand elle se met en attente ; sans battement une heure après l'attente annoncée, `/tasksz`
   la nomme (`jobs::heartbeat`).
 - **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `rapprochement_ecart`, `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
-- **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé) : `/tasksz` rend `envoi_bloque`.
+- **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé, serveur en panne depuis une vingtaine de minutes) : `/tasksz` rend `envoi_bloque`.
 - **Dossier des indésirables introuvable** : `/tasksz` rend `indesirables_introuvables`.
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
@@ -385,9 +385,9 @@ sequenceDiagram
     O->>M: SMTP chiffré, Message-ID fixé avant l'envoi, adresse de réponse signée
     alt accepté par le serveur
       O->>P: une transaction : message sent + PublicReplySent (CanRecordSend) ;<br/>« en attente », sauf si le client a écrit depuis la mise en file
-    else échec temporaire
+    else échec temporaire du message
       O->>P: nouvelle tentative après 1, 5, 15 puis 60 min (5 essais au plus)
-    else boîte inutilisable (identifiants ou chiffrement refusés)
+    else boîte inutilisable (identifiants ou chiffrement refusés, serveur en panne)
       O->>P: même barème, puis un essai par heure pendant 24 h au plus ; /tasksz rend envoi_bloque
     else échec définitif
       O->>P: une transaction : message failed + PublicReplyFailed, la demande revient à « ouverte »
@@ -526,6 +526,10 @@ erDiagram
   }
   erasure_blobs {
     bytea blob_sha256 PK
+    timestamptz queued_at
+  }
+  erasure_followups {
+    uuid contact_id PK
     timestamptz queued_at
   }
   contact_emails {
@@ -913,7 +917,8 @@ erDiagram
 `audit_log` et `chain_lock` vivent dans le schéma `audit`. `audit_anchors` est le relevé des empreintes d'audit parties par email : il
 recopie un numéro et une empreinte de `audit_log`, sans clé étrangère. `inbound_purges` est écrite par l'effacement d'un contact
 (P2-T8b) ; la raison `retention` attend la durée de conservation du brut (§12). `erasure_blobs` (empreintes de contenus effacés à supprimer
-du stockage) n'a pas de clé étrangère : un contenu est partagé par empreinte.
+du stockage) n'a pas de clé étrangère : un contenu est partagé par empreinte. `erasure_followups` (contacts sans adresse à effacer à la
+suite d'un autre, 0098) non plus : noter n'attend aucun contact.
 
 ## 10. Rôles SQL : qui peut écrire quoi
 
@@ -973,7 +978,7 @@ Présent en partie seulement :
 
 - **Notes internes** : écrites depuis la page d'une demande (`web::note`, `store::note`, P1-T10a), jamais envoyées (aucune ligne d'outbox ; la base refuse `delivery` autre que `none`) ; les mentions `@` (P1-T10b) et la vue « Mentions » avec ses mentions non lues (P1-T10c1, `store::note::mark_seen` à l'ouverture de la demande) existent ; l'annonce par email d'une mention ou d'une assignation (`notify_agent`, P1-T10c2) aussi.
 - **Recherche** : la page « Demandes » (`store::search`, P1-T21e1) cherche des mots normalisés (arabe sans tashkil ni tatweel, formes d'alif, de ya et de ta marbuta réunies, latin sans accents : `domain::search::normalize` et la fonction SQL `search_normalize`, P2-T5a) comme une suite dans la forme stockée à l'écriture (colonnes générées `*_search`), avec les filtres `tag:`, `lang:` et `from:`, bornée par la période et 200 résultats ; la liste se filtre par vue, étiquette, priorité, agent, ancienneté, réponse attendue et langue. Depuis P2-T5b, la suite est cherchée par `LIKE '%…%'` (motif échappé, même sens) que servent les index GIN de `pg_trgm` (migration 0065, ADR 0023) ; il n'y a ni lemmatisation par langue ni tolérance aux fautes de frappe. Ses gestes en lot (`/search/bulk`, P1-T21e2) passent par le même chemin que le tri d'une demande (`decide`, `PgRepo::commit`), une demande à la fois.
-- **Effacement d'un contact (RGPD)** : `store::erasure::erase` (capacité `CanErasePerson`, D3, et ré-authentification « clé » consommée dans la transaction) traite toute la liste d'effacement de DATA_MODEL dans une transaction (fonction SQL `erase_contact`, migration 0091), avec la ligne d'audit `contact.erased` ; la tâche `effacement` tient la liste hors base, la rejoue après une restauration et supprime les fichiers. Aucun écran ne l'appelle encore (lot suivant de P2-T8b) ; la rétention n'existe pas encore.
+- **Effacement d'un contact (RGPD)** : `store::erasure::erase` (capacité `CanErasePerson`, D3, et ré-authentification « clé » consommée dans la transaction) traite toute la liste d'effacement de DATA_MODEL dans une transaction (fonction SQL `erase_contact`, migration 0091), avec la ligne d'audit `contact.erased` ; la tâche `effacement` tient la liste hors base, la rejoue après une restauration, efface les contacts sans adresse notés par un effacement (`erasure_followups`) et supprime les fichiers. Aucun écran ne l'appelle encore (lot suivant de P2-T8b) ; la rétention n'existe pas encore.
 - **Export d'un contact (RGPD)** : `store::contact_export` (capacité `CanExportPerson`), par la seule commande du serveur `app contact-export` : `export.json` et fichiers numérotés dans un dossier neuf, audit `contact.exported` (format : DATA_MODEL). Aucun écran.
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).

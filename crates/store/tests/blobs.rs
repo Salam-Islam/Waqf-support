@@ -124,3 +124,28 @@ fn ac_p1_t2_blob_dir_world_accessible_refused() -> TestResult {
     assert_eq!(FsBlobStore::open(&dir.join("file")).err(), Some(BlobDirError::NotDirectory));
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (06-B1) : une écriture coupée (panne, arrêt brutal) laisse une copie d'email que rien n'efface ;
+/// `sweep` l'enlève passé `BLOB_TEMP_MAX_AGE`, sans toucher une écriture en cours ni un contenu rangé.
+#[test]
+fn ac_p1_t2_interrupted_writes_are_swept() -> TestResult {
+    let dir = blob_dir("balayage")?;
+    let blobs = FsBlobStore::open(&dir)?;
+    let key = blobs.put(b"contenu")?;
+    let stored = path_of(&dir, key);
+    let folder = stored.parent().ok_or("dossier")?;
+    let (old, recent) = (folder.join(".tmp-vieux"), folder.join(".tmp-recent"));
+    let limit = std::time::SystemTime::now() - limits::BLOB_TEMP_MAX_AGE;
+    for (path, at) in [
+        (&old, limit - std::time::Duration::from_mins(1)),
+        (&recent, limit + std::time::Duration::from_mins(1)),
+        (&stored, limit - std::time::Duration::from_hours(1)),
+    ] {
+        fs::write(path, b"contenu")?;
+        fs::File::options().write(true).open(path)?.set_modified(at)?;
+    }
+    assert_eq!(blobs.sweep()?, 1);
+    assert!(!old.exists() && recent.exists() && stored.exists());
+    assert_eq!(blobs.sweep()?, 0);
+    Ok(())
+}

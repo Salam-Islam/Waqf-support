@@ -360,9 +360,11 @@ pub(crate) async fn revise(
             }
         },
     };
-    let change = Revise { lang, expected, translation, source_revision: source, passage_sources: None, title };
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
+        // Lu avant le verrou : si la langue ou l'original changent entre-temps, `expected` et `source` font refuser.
+        let passage_sources = responses::get(&mut conn, id).await?.carried_sources(lang, &translation);
+        let change = Revise { lang, expected, translation, source_revision: source, passage_sources, title };
         responses::revise(&mut conn, rights.editor(), id, &change, state.clock.now()).await
     };
     let conflict = |key| refuse(StatusCode::CONFLICT, ("responses-field-body", key));

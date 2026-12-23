@@ -8,6 +8,10 @@ pub const MIB: usize = 1024 * KIB;
 
 // Email entrant (`EMAIL.md` §2, étape 1).
 pub const MAX_RAW_EMAIL_BYTES: usize = 25 * MIB;
+/// Âge d'un fichier temporaire de contenu au-delà duquel son écriture est morte (elle dure quelques secondes).
+pub const BLOB_TEMP_MAX_AGE: Duration = Duration::from_hours(1);
+/// Expéditeur gardé tel que reçu, en octets : sous la taille d'une entrée d'index de PostgreSQL (environ 2 700).
+pub const FROM_MAX_BYTES: usize = 998;
 pub const MAX_MIME_DEPTH: usize = 20;
 pub const MAX_MIME_PARTS: usize = 200;
 pub const MAX_HEADERS_BYTES: usize = MIB;
@@ -93,6 +97,8 @@ pub const ACCESS_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 /// identifiants) : au-delà, le rejeu est refusé avec une alerte, jamais tronqué en silence.
 pub const ERASURE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 pub const ERASURE_BATCH_MAX: u16 = 100;
+/// Contacts sans adresse effacés à la suite d'un autre, par passage, au plus (la suite au passage suivant).
+pub const ERASURE_FOLLOWUPS_MAX: u16 = 500;
 pub const ERASURE_LIST_MAX_BYTES: usize = 4 * MIB;
 /// Export des données d'un contact (P2-T8b3) : au-delà d'une borne, l'export est refusé en entier, jamais tronqué. Messages
 /// (et demandes), texte des messages gardé en mémoire, fichiers copiés, et taille totale du dossier.
@@ -137,8 +143,8 @@ pub const BLOCKING_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub const TASK_RESTART_DELAY: Duration = Duration::from_secs(30);
 /// Battement (P1-T18b) : temps laissé à une boucle pour finir un tour, en plus de l'attente qu'elle a annoncée.
 /// Au-delà, la sonde interne la dit muette. Large exprès, car une fausse alerte use la confiance dans la sonde : un tour
-/// normal mais long tient dedans (20 envois à 120 s chacun = 40 min ; 20 images à 45 s = 15 min ; première relève
-/// d'une boîte chargée, 2 000 emails, environ 20 min). Un serveur de messagerie qui répond chaque fois juste sous son
+/// normal mais long tient dedans (première relève d'une boîte chargée, 2 000 emails, environ 20 min). Les lots d'envoi, de
+/// traitement et de copie d'images battent aussi avant chaque élément : 20 envois de 240 s ne la dépassent pas. Un serveur de messagerie qui répond chaque fois juste sous son
 /// délai peut encore la dépasser : c'est alors une lenteur qui mérite d'être vue.
 pub const TASK_STALL_GRACE: Duration = Duration::from_mins(60);
 /// Réveil des demandes reportées (P2-T4a) : un passage par `WAKE_POLL_INTERVAL`, qui lit les échéances passées par
@@ -268,6 +274,9 @@ pub const LOCALE_SUBTAG_MAX_BYTES: usize = 8;
 
 /// Corps d'une requête HTTP (formulaires de l'interface). Au-delà : 413, avant toute lecture.
 pub const HTTP_BODY_MAX_BYTES: usize = MIB;
+/// Corps d'une route de connexion, d'invitation ou de passkey : la réponse d'un authentificateur, certificats compris,
+/// tient en quelques Kio, et la plupart de ces routes sont ouvertes à tous.
+pub const AUTH_BODY_MAX_BYTES: usize = 64 * KIB;
 
 /// Durée de validité d'une invitation d'agent (SPEC F-AUTH-2).
 pub const INVITATION_VALIDITY: Duration = Duration::from_hours(48);
@@ -344,6 +353,8 @@ pub const DB_STATEMENT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Attente maximale d'un verrou (SQLSTATE 55P03 au-delà) : une ligne tenue ailleurs ne fige pas une requête web.
 pub const DB_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+/// La même, pour une migration : pendant qu'elle attend, les requêtes suivantes sur la table attendent derrière elle.
+pub const DB_MIGRATE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Transaction ouverte et inactive : PostgreSQL ferme la session au-delà, et ses verrous tombent.
 pub const DB_IDLE_IN_TRANSACTION_TIMEOUT: Duration = Duration::from_mins(1);
@@ -528,8 +539,8 @@ pub const MESSAGE_FOLD_CHARS: usize = 1_200;
 pub const SMTP_TIMEOUT_SECS: u64 = 30;
 /// File d'envoi (P1-T9b2) : délais avant la relance après la 1re, 2e, 3e et 4e tentative échouée, en secondes.
 pub const OUTBOX_BACKOFF_SECS: [u64; 4] = [60, 300, 900, 3_600];
-/// File d'envoi (audit du 22 déc. 2026, E4) : une réponse dont la boîte est inutilisable (mot de passe ou chiffrement
-/// refusé) reste en file ce temps au plus depuis son départ prévu, un essai par heure une fois le barème épuisé. Après,
+/// File d'envoi (audit du 22 déc. 2026, E4, T6) : une réponse dont la boîte est inutilisable (mot de passe ou chiffrement
+/// refusé, serveur injoignable) reste en file ce temps au plus depuis son départ prévu, un essai par heure une fois le barème épuisé. Après,
 /// elle passe en échec et la demande revient à l'équipe : au-delà d'un jour, mieux vaut qu'un agent le sache.
 pub const OUTBOX_HOLD_MAX: Duration = Duration::from_hours(24);
 /// File d'envoi : un travailleur qui réserve une ligne la garde ce temps ; passé ce délai, une autre tentative peut la reprendre.

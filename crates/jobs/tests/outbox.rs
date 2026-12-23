@@ -409,6 +409,242 @@ async fn ac_p1_t9c_reply_waits_for_a_broken_mailbox() -> TestResult {
     Ok(())
 }
 
+/// Un serveur qui ne rend sa réponse qu'au bout de deux minutes.
+struct Slow<'a>(&'a testkit::FakeClock, Result<(), SendFailure>);
+
+impl OutboundMail for Slow<'_> {
+    async fn send(&self, _: &OutgoingMail) -> Result<(), SendFailure> {
+        self.0.advance(std::time::Duration::from_mins(2)).map_err(|_| SendFailure::Unknown)?;
+        self.1
+    }
+}
+
+/// Audit du 22 déc. 2026 (08, T12) : l'heure d'un envoi et celle de la reprise partent de la fin de l'envoi, pas de son
+/// début : après deux minutes d'attente, la reprise « dans une minute » était déjà échue.
+#[tokio::test]
+async fn ac_p1_t9b_outcome_dated_after_the_send() -> TestResult {
+    for (result, column) in [
+        (Err(SendFailure::Network), "SELECT (extract(epoch FROM next_attempt_at) * 1000000)::bigint FROM outbox"),
+        (Ok(()), "SELECT (extract(epoch FROM sent_at) * 1000000)::bigint FROM outbox"),
+    ] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        let (app, keys) = (app_pool(&pool).await?, keys()?);
+        let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?);
+        let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Slow(&clock, result));
+        let prefix = ConversationPrefix::parse("WS")?;
+        let (handled, done) =
+            jobs::outbox::run_batch(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock, || false).await;
+        done?;
+        assert_eq!(handled, 1);
+        let at: i64 = sqlx::query_scalar(column).fetch_one(&pool).await?;
+        assert_eq!((at - T0) / 1_000_000, if result.is_ok() { 120 } else { 180 }, "{column}");
+    }
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T6) : une panne du serveur de courrier de plus de 81 minutes ne perd plus la réponse. Elle attend
+/// en file, un essai par heure, puis part une seule fois avec le même `Message-ID` ; un jour après son départ prévu, elle
+/// passe en échec et la demande revient à l'équipe.
+#[tokio::test]
+async fn ac_p1_t9c_reply_survives_a_long_server_outage() -> TestResult {
+    const HOUR: i64 = 3_600_000_000;
+    let start = |pool: PgPool| async move {
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        sqlx::query(
+            "UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond', attempts = 4",
+        )
+        .bind(T0)
+        .execute(&pool)
+        .await?;
+        app_pool(&pool).await
+    };
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = start(pool.clone()).await?;
+    let down = [SendFailure::Network, SendFailure::Transient { code: Some(421) }, SendFailure::Network];
+    let fake = Fake::new(down.into_iter().map(Err).collect());
+    let verdict = jobs::outbox::Verdict::default();
+    for hours in 2..5 {
+        assert_eq!(run(&app, &fake, T0 + hours * HOUR).await?, Outcome::Retry, "{hours} h");
+        assert_eq!(run(&app, &fake, T0 + (hours + 1) * HOUR - 1_000_000).await?, Outcome::Idle, "{hours} h");
+        verdict.refresh(&app).await?;
+        assert!(verdict.blocked(), "une longue panne se voit : {hours} h");
+    }
+    assert_eq!(run(&app, &fake, T0 + 5 * HOUR).await?, Outcome::Sent);
+    assert_eq!(run(&app, &fake, T0 + 48 * HOUR).await?, Outcome::Idle);
+    let ids: Vec<Option<String>> = fake
+        .calls()
+        .iter()
+        .map(|m| String::from_utf8_lossy(&m.raw).lines().find(|l| l.starts_with("Message-ID:")).map(str::to_owned))
+        .collect();
+    assert_eq!(ids.len(), 4, "trois pannes, puis un seul envoi accepté");
+    assert!(ids.iter().all(|id| id.is_some() && *id == ids[0]), "{ids:?}");
+    verdict.refresh(&app).await?;
+    assert!(!verdict.blocked());
+
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = start(pool.clone()).await?;
+    set_status(&pool, "resolved").await?;
+    let fake = Fake::new(vec![Err(SendFailure::Network); 2]);
+    assert_eq!(run(&app, &fake, T0 + 23 * HOUR).await?, Outcome::Retry);
+    assert_eq!(run(&app, &fake, T0 + 24 * HOUR).await?, Outcome::Failed);
+    assert_eq!(state(&pool).await?, (Some("network".to_owned()), "failed".to_owned()));
+    assert_eq!(conversation(&pool).await?.0, "open");
+    Ok(())
+}
+
+/// Relecture : trente réponses en file devant un mot de passe refusé ne font pas trente identifications par heure (le
+/// fournisseur verrouillerait le compte). Une seule réponse essaie, les autres attendent son prochain essai ; toutes
+/// passent en échec après un jour, et toutes partent dès que le mot de passe est corrigé.
+#[tokio::test]
+async fn ac_p1_t9c_refused_password_tried_once_for_the_whole_mailbox() -> TestResult {
+    const MINUTE: i64 = 60_000_000;
+    for repaired in [false, true] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        sqlx::raw_sql(
+            "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+               SELECT '0190a8f0-0000-7000-8000-0000000000c1', 'public_reply', '0190a8f0-0000-7000-8000-00000000000a',
+                      'Suite', 'queued' FROM generate_series(1, 29) RETURNING *)
+             INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
+               SELECT 'send_email', 'send_email:' || id, jsonb_build_object('message_id', id), id, 'epoch', 'epoch' FROM m",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+            .bind(T0)
+            .execute(&pool)
+            .await?;
+        let app = app_pool(&pool).await?;
+        let fake = Fake::new(vec![Err(SendFailure::Auth { code: Some(535) }); if repaired { 5 } else { 1_000 }]);
+        let mut tries = Vec::new();
+        for minute in 0..=(25 * 60) {
+            let before = fake.calls().len();
+            batch(&app, &fake, T0 + minute * MINUTE).await?;
+            tries.extend(std::iter::repeat_n(minute, fake.calls().len() - before));
+        }
+        let ended: Vec<(String, i64)> =
+            sqlx::query_as("SELECT delivery::text, count(*) FROM messages WHERE kind = 'public_reply' GROUP BY 1")
+                .fetch_all(&pool)
+                .await?;
+        if repaired {
+            assert_eq!(tries.get(..5), Some(&[0, 1, 6, 21, 81][..]));
+            assert_eq!(tries.last(), Some(&142), "20 réponses par passage : {tries:?}");
+            assert_eq!(ended, [("sent".to_owned(), 30)]);
+        } else {
+            assert_eq!(tries.len(), 4 + 24, "{tries:?}");
+            assert_eq!(ended, [("failed".to_owned(), 30)]);
+        }
+    }
+    Ok(())
+}
+
+/// Suite de la relecture : les annonces à l'équipe partent de la même boîte. Trente annonces et une réponse devant un mot
+/// de passe refusé ne font ensemble qu'un essai par heure, au barème des réponses, et la surveillance le dit même si c'est
+/// une annonce qui essaie. Mot de passe corrigé dans la journée : tout part. Sinon la réponse échoue après 24 h.
+#[tokio::test]
+async fn ac_p1_t9c_notices_and_replies_share_one_try_per_hour() -> TestResult {
+    const MINUTE: i64 = 60_000_000;
+    for repaired in [false, true] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+            .bind(T0)
+            .execute(&pool)
+            .await?;
+        let app = app_pool(&pool).await?;
+        let fake = Fake::new(vec![Err(SendFailure::Auth { code: Some(535) }); if repaired { 26 } else { 1_000 }]);
+        let prefix = ConversationPrefix::parse("WS")?;
+        let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(&fake));
+        let verdict = jobs::outbox::Verdict::default();
+        let mut tries = Vec::new();
+        for minute in 0..=(25 * 60) {
+            // Les annonces arrivent après le premier refus de la réponse, une par minute.
+            if (1..=30).contains(&minute) {
+                sqlx::query(
+                    "INSERT INTO outbox (kind, idempotency_key, payload)
+                     VALUES ('notify_agent', 'n:' || $1, jsonb_build_object('template', 'agent_login', 'agent_id', $2::text,
+                             'about', $2::text, 'at_us', $3::bigint))",
+                )
+                .bind(minute)
+                .bind(AGENT)
+                .bind(T0 + minute * MINUTE)
+                .execute(&pool)
+                .await?;
+            }
+            let before = fake.calls().len();
+            let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0 + minute * MINUTE)?);
+            jobs::notices::run_batch(&app, "https://support.example.org", &prefix, open, &clock, || false).await.1?;
+            batch(&app, &fake, T0 + minute * MINUTE).await?;
+            tries.extend(std::iter::repeat_n(minute, fake.calls().len() - before));
+            verdict.refresh(&app).await?;
+            if minute < 1_440 {
+                assert_eq!(verdict.blocked(), (1..1_401).contains(&minute) || (!repaired && minute > 0), "{minute}");
+            }
+        }
+        assert_eq!(tries.get(..6), Some(&[0, 1, 6, 21, 81, 141][..]), "{tries:?}");
+        let sent: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM outbox WHERE sent_at IS NOT NULL").fetch_one(&pool).await?;
+        let reply: String = sqlx::query_scalar("SELECT delivery::text FROM messages WHERE id = $1::uuid")
+            .bind(MESSAGE)
+            .fetch_one(&pool)
+            .await?;
+        if repaired {
+            assert_eq!((sent, reply.as_str()), (31, "sent"));
+        } else {
+            assert_eq!((sent, reply.as_str()), (0, "failed"));
+            let day: Vec<i64> = tries.iter().copied().filter(|minute| *minute < 1_440).collect();
+            assert_eq!(day.len(), 4 + 23, "{tries:?}");
+            assert_eq!(tries.len(), day.len() + 1, "une ligne trop ancienne ne libère pas la suivante : {tries:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Relecture de sécurité (m2) : la réponse qui prend le relais de celle qui essayait (annulée, ou morte après 24 h) garde le
+/// rythme atteint par la boîte, un essai par heure, au lieu de repartir à 1, 5 et 15 minutes.
+#[tokio::test]
+async fn ac_p1_t9c_next_reply_keeps_the_hourly_pace() -> TestResult {
+    const MINUTE: i64 = 60_000_000;
+    for (cancelled, end, expected) in [(true, 330, [141, 201, 261, 321]), (false, 1_710, [1_521, 1_581, 1_641, 1_701])]
+    {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+            .bind(T0)
+            .execute(&pool)
+            .await?;
+        sqlx::query(
+            "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+               VALUES ($1::uuid, 'public_reply', $2::uuid, 'Suite', 'queued') RETURNING id)
+             INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
+               SELECT 'send_email', 'send_email:' || id, jsonb_build_object('message_id', id), id, t, t
+                 FROM m, (SELECT 'epoch'::timestamptz + $3 * interval '1 microsecond' AS t) due",
+        )
+        .bind(CONVERSATION)
+        .bind(AGENT)
+        .bind(T0 + if cancelled { 90 } else { 600 } * MINUTE)
+        .execute(&pool)
+        .await?;
+        let app = app_pool(&pool).await?;
+        let fake = Fake::new(vec![Err(SendFailure::Auth { code: Some(535) }); 1_000]);
+        let mut tries = Vec::new();
+        for minute in 0..=end {
+            if cancelled && minute == 100 {
+                sqlx::query("UPDATE outbox SET cancelled_at = now() WHERE message_id = $1::uuid")
+                    .bind(MESSAGE)
+                    .execute(&pool)
+                    .await?;
+            }
+            let before = fake.calls().len();
+            batch(&app, &fake, T0 + minute * MINUTE).await?;
+            tries.extend(std::iter::repeat_n(minute, fake.calls().len() - before));
+        }
+        assert_eq!(tries.get(tries.len().saturating_sub(4)..), Some(&expected[..]), "{tries:?}");
+    }
+    Ok(())
+}
+
 /// L'attente est bornée : un jour après le départ prévu, la réponse passe en échec, la demande revient à l'équipe et la
 /// surveillance se tait. Un échec passager ordinaire n'est pas dit « boîte bloquée ».
 #[tokio::test]
@@ -437,6 +673,35 @@ async fn ac_p1_t9c_wait_for_a_broken_mailbox_is_bounded() -> TestResult {
     assert_eq!(conversation(&pool).await?.0, "open");
     verdict.refresh(&app).await?;
     assert!(!verdict.blocked());
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (07, E9) : la réponse cite les identifiants tels que le client les a écrits, relus dans le brut de
+/// son email, et non leur forme normalisée. Un brut qui porte d'autres identifiants n'est pas cru.
+#[tokio::test]
+async fn ac_p1_t9b_reply_cites_ids_as_sent() -> TestResult {
+    let blobs = blob_store("ids")?;
+    // Dans le brut : `Message-ID`, `References` ; puis ce que cite la réponse.
+    let as_sent = ("Client-1@EXAMPLE.net", "client-0@Example.NET");
+    let kept = ("Client-1@example.net", "client-0@example.net");
+    use domain::ports::BlobStore;
+    for (sent, cited) in
+        [(as_sent, as_sent), (("Autre@EXAMPLE.net", as_sent.1), kept), ((as_sent.0, "autre@example.net"), kept)]
+    {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        let raw = format!("Message-ID: <{}>\r\nReferences: <{}>\r\n\r\nBonjour", sent.0, sent.1);
+        sqlx::query("UPDATE email_meta SET rfc_message_id = 'Client-1@example.net', raw_sha256 = $1")
+            .bind(blobs.put(raw.as_bytes())?.as_bytes().as_slice())
+            .execute(&pool)
+            .await?;
+        let fake = Fake::new(vec![]);
+        assert_eq!(run_with(&app_pool(&pool).await?, &fake, &blobs).await?, Outcome::Sent);
+        let raw = String::from_utf8(fake.calls().first().ok_or("rien n'est parti")?.raw.clone())?;
+        let lines: Vec<&str> = raw.lines().collect();
+        assert!(lines.contains(&format!("In-Reply-To: <{}>", cited.0).as_str()), "{raw}");
+        assert!(lines.contains(&format!("References: <{}> <{}>", cited.1, cited.0).as_str()), "{raw}");
+    }
     Ok(())
 }
 
@@ -608,6 +873,21 @@ async fn ac_p1_t9_client_message_from_an_earlier_batch_keeps_request_open() -> T
     Ok(())
 }
 
+/// Relecture : un message rangé en indésirable entre la mise en file et l'envoi ne rouvre rien, mais personne ne l'a lu : la
+/// demande reste « ouverte » et ne se résout pas seule une semaine après.
+#[tokio::test]
+async fn ac_p1_t9_junk_message_before_send_keeps_request_open() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    email_enters(&pool, &app, CONVERSATION, T0, domain::classify::Category::Spam).await?;
+    assert_eq!(run(&app, &Fake::new(vec![]), T0 + 15_000_000).await?, Outcome::Sent);
+    let (status, _, events) = conversation(&pool).await?;
+    assert_eq!((status.as_str(), events), ("open", vec!["PublicReplySent".to_owned()]));
+    assert_eq!(status_a_week_later(&app, T0 + 15_000_000).await?, "open");
+    Ok(())
+}
+
 /// Une réponse automatique ou un rebond entré pendant l'envoi n'est pas un message du client : la demande passe « en
 /// attente » comme d'habitude (AC-MAIL-IN-3).
 #[tokio::test]
@@ -683,6 +963,7 @@ async fn ac_p1_t9b_slow_mailbox_set_aside_for_the_pass() -> TestResult {
     for (failure, calls, untouched) in [
         (SendFailure::Network, 2, 2),
         (SendFailure::Tls, 2, 2),
+        (SendFailure::Transient { code: Some(421) }, 2, 2),
         (SendFailure::Unknown, 2, 2),
         (SendFailure::Auth { code: Some(535) }, 2, 2),
         (refused, 4, 0),
@@ -708,6 +989,10 @@ async fn ac_p1_t9b_slow_mailbox_set_aside_for_the_pass() -> TestResult {
         )
         .execute(&pool)
         .await?;
+        sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+            .bind(T0)
+            .execute(&pool)
+            .await?;
         let app = app_pool(&pool).await?;
         let fake = Fake::new(vec![Err(failure)]);
         batch(&app, &fake, T0).await?;
@@ -716,8 +1001,11 @@ async fn ac_p1_t9b_slow_mailbox_set_aside_for_the_pass() -> TestResult {
         assert_eq!(sent.last().map(|m| m.from.as_str().to_owned()).as_deref(), Some("autre@example.org"));
         let waiting = "SELECT count(*) FROM outbox WHERE attempts = 0 AND lease_until IS NULL AND dead_at IS NULL";
         assert_eq!(sqlx::query_scalar::<_, i64>(waiting).fetch_one(&pool).await?, untouched, "{failure:?}");
-        // Écartée pour ce passage seulement.
+        // Écartée pour ce passage seulement ; un mot de passe refusé, jusqu'au prochain essai de la réponse refusée.
         batch(&app, &fake, T0).await?;
+        let held = if matches!(failure, SendFailure::Auth { .. }) { untouched } else { 0 };
+        assert_eq!(sqlx::query_scalar::<_, i64>(waiting).fetch_one(&pool).await?, held, "{failure:?}");
+        batch(&app, &fake, T0 + 60_000_000).await?;
         assert_eq!(sqlx::query_scalar::<_, i64>(waiting).fetch_one(&pool).await?, 0, "{failure:?}");
     }
     Ok(())
@@ -999,13 +1287,13 @@ async fn ac_p1_t9c_unknown_then_human_resend_sets_pending() -> TestResult {
     Ok(())
 }
 
-/// Un message entrant de plus dans la conversation, plus récent que celui du client. `author` : le contact de la
+/// Un message entrant de plus dans la conversation, plus récent que celui du client, entré avant la réponse. `author` : le contact de la
 /// conversation (`d1`) ou un tiers (`d2`, créé ici).
 async fn later_inbound(pool: &PgPool, author: &str, unverified: bool, category: &str) -> Result<(), Error> {
     sqlx::query(
         "WITH third AS (INSERT INTO contacts (id, display_name) VALUES ('0190a8f0-0000-7000-8000-0000000000d2', 'Tiers')),
               m AS (INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text, created_at)
-                    VALUES ('0190a8f0-0000-7000-8000-0000000000f2', '0190a8f0-0000-7000-8000-0000000000c1', 'inbound',
+                    VALUES ('0190a8f0-0000-7000-8000-0000000000df', '0190a8f0-0000-7000-8000-0000000000c1', 'inbound',
                             $1::uuid, 'TEXTE-A-NE-PAS-CITER', now() + interval '1 minute') RETURNING id)
          INSERT INTO email_meta (message_id_pk, rfc_message_id, message_id_hash, raw_sha256, from_address, auth_results,
                                  category, sender_mismatch, attached_unverified)
@@ -1073,6 +1361,21 @@ async fn ac_p1_t9b_quote_ignores_automatic_message() -> TestResult {
     let raw = sent_raw(&pool).await?;
     assert!(!raw.contains("TEXTE-A-NE-PAS-CITER"), "{raw}");
     assert!(raw.contains("In-Reply-To: <autre-9@example.com>"), "{raw}");
+    Ok(())
+}
+
+/// Relecture : une réponse peut attendre un jour en file. Elle répond au message que l'agent a lu, pas à celui que le client
+/// a écrit depuis : ni son fil ni son texte ne sont cités.
+#[tokio::test]
+async fn ac_p1_t9b_waiting_reply_cites_the_message_it_answers() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    sqlx::query("UPDATE messages SET created_at = 'epoch' WHERE kind = 'inbound'").execute(&pool).await?;
+    client_writes(&pool, &app_pool(&pool).await?, CONVERSATION, T0 - 1_000_000).await?;
+    let raw = sent_raw(&pool).await?;
+    assert!(raw.contains("In-Reply-To: <client-1@example.net>"), "{raw}");
+    assert!(raw.contains("reste noir"), "{raw}");
+    assert!(!raw.contains("ca-ne-marche-pas@example.net") && !raw.contains("mosqu"), "{raw}");
     Ok(())
 }
 

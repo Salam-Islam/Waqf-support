@@ -3,7 +3,7 @@
 use domain::limits;
 use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
 use domain::response_passage::{
-    PassageEdit, PassageRow, PassageState, Rewritten, apply, compare, count, split, validated,
+    PassageEdit, PassageRow, PassageState, Rewritten, apply, carried, compare, count, split, validated,
 };
 use proptest::prelude::*;
 
@@ -168,6 +168,29 @@ fn longest_common(a: &[String], b: &[String]) -> usize {
 
 fn count_of(items: &[String], wanted: &str) -> usize {
     items.iter().filter(|item| *item == wanted).count()
+}
+
+/// Audit du 22 déc. 2026 : une réécriture d'un bloc ne valide que les passages écrits.
+#[test]
+fn ac_p1_t21_whole_rewrite_carries_untouched_sources() {
+    let original = v(&["A2", "B2", "C"]);
+    let old = Rewritten { passages: v(&["a", "b"]), sources: v(&["A", "B"]) };
+    // Un passage corrigé traduit celui qui lui fait face ; l'autre garde sa source.
+    assert_eq!(carried(&original, &old, &v(&["a", "b2"])), (v(&["A", "B2"]), true));
+    assert_eq!(carried(&original, &old, &v(&["a", "b"])), (v(&["A", "B"]), true));
+    // Tout est réécrit ; un passage ajouté prend l'original de même place, ou aucun.
+    assert_eq!(carried(&original, &old, &v(&["x", "y"])), (v(&["A2", "B2"]), false));
+    assert_eq!(carried(&original, &old, &v(&["a", "b", "c"])), (v(&["A", "B", "C"]), true));
+    assert_eq!(carried(&original, &old, &v(&["w", "x", "y", "z"])), (v(&["A2", "B2", "C", ""]), false));
+    // Retiré, déplacé ou répété : chaque ancien passage ne sert qu'une fois.
+    assert_eq!(carried(&original, &old, &v(&["b"])), (v(&["B"]), true));
+    assert_eq!(carried(&original, &old, &v(&["b", "a"])), (v(&["B", "A"]), true));
+    assert_eq!(carried(&original, &old, &v(&["a", "a"])), (v(&["A", "B2"]), true));
+    // L'original a gagné un passage au début : le passage corrigé reste face au sien.
+    let shifted = v(&["N", "A", "B"]);
+    assert_eq!(carried(&shifted, &old, &v(&["a", "b2"])), (v(&["A", "B"]), true));
+    // Un passage retiré de l'original, corrigé, garde sa source : toujours à retirer.
+    assert_eq!(carried(&v(&["A"]), &old, &v(&["a", "b2"])), (v(&["A", "B"]), true));
 }
 
 proptest! {

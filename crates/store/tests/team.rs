@@ -443,6 +443,17 @@ async fn ac_p5_t14_open_invitations_revoked() -> R {
     team::revoke_invitation(&mut conn, &owner2, &boss, now()?).await?;
     sqlx::query("UPDATE agents SET role = 'owner' WHERE id = $1::uuid").bind(OWNER).execute(&pool).await?;
     assert!(invitations::peek(&mut conn, &hash(2), now()?).await?.is_none(), "ne revit pas");
+    // Lien du tout premier compte, sans créateur : mort dès qu'un compte existe, il ne bloque personne (06-I1).
+    let first = EmailAddress::parse("premier@example.org")?;
+    sqlx::query(
+        "INSERT INTO agent_invitations (token_hash, email, role, expires_at)
+         VALUES (sha256('b'), $1, 'owner', to_timestamp($2::bigint / 1000000) + interval '1 day')",
+    )
+    .bind(first.as_str())
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    team::invite(&mut conn, &admin, &hash(5), &first, Role::Viewer, now()?).await?;
     Ok(())
 }
 

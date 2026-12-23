@@ -779,6 +779,15 @@ async fn ac_p1_t21_late_follows_original_text() -> R {
     assert_eq!(common.iter().map(|r| r.state).collect::<Vec<_>>(), [UpToDate, ToReview]);
     assert_eq!(common.get(1).and_then(|r| r.source.clone()).as_deref(), Some("Ouvrez les réglages."));
     assert!(email.is_empty());
+    // Réécriture d'un bloc : le passage laissé tel quel reste à revoir ; tout réécrit, ou l'original : rien à garder.
+    let carried =
+        |body: &str| Ok::<_, Box<dyn std::error::Error>>(response.carried_sources(locale("ar")?, &text(body)?));
+    let sources = carried("أهلا.\n\nافتحوا الإعدادات.")?.ok_or("sources")?;
+    assert_eq!(sources.common, ["Bonjour.", "Ouvrez les réglages."]);
+    assert!(sources.email.is_empty());
+    assert_eq!(carried("أهلا.\n\nافتحوا الشاشة.")?, None);
+    assert_eq!(response.carried_sources(locale("fr")?, &text("Bonjour.")?), None);
+    assert_eq!(response.carried_sources(locale("en")?, &text("Hello.")?), None);
     // L'original n'a pas de passages à revoir ; retour au premier texte : la traduction redevient à jour.
     let fr = response.revisions.iter().find(|r| r.lang.as_str() == "fr").ok_or("fr")?;
     assert!(!response.late(fr) && response.passages(fr).is_none());
@@ -795,6 +804,7 @@ async fn ac_p1_t21_late_follows_original_text() -> R {
     let response = responses::get(&mut conn, id).await?;
     let ar = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
     assert!(!response.late(ar));
+    assert_eq!(response.carried_sources(locale("ar")?, &text("مرحبا.")?), None, "déjà à jour");
     // Seul le texte d'email, puis seul un lien, changent : la traduction est à revoir chaque fois.
     for (expected, common, email) in [
         (3, "Bonjour.\n\nOuvrez les réglages.", Some("Bonjour {{contact.prenom}},")),
@@ -1187,6 +1197,64 @@ async fn ac_p1_t21_title_per_language() -> R {
         let sql = "UPDATE response_revisions SET title = $1 WHERE lang = 'fr'";
         let refused = sqlx::query(sql).bind(bad).execute(&pool).await;
         assert_eq!(sqlstate(refused)?.as_deref(), Some(CHECK_VIOLATION), "{bad:?}");
+    }
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T8) : une traduction qui cite le bon texte mais n'a pas autant de paragraphes est à revoir (un
+/// paragraphe oublié partait sans avertissement). Le texte d'email compte seulement si la traduction en a un.
+#[tokio::test]
+async fn ac_p1_t21_translation_missing_a_passage_is_late() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let kb = kb(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let new = NewResponse {
+        title: title()?,
+        scope: ResponseScope::Public,
+        official: false,
+        origin: locale("fr")?,
+        original: translation("Bonjour.\n\nOuvrez les réglages.\n\nMerci.", Some("Bonjour.\n\nMerci."))?,
+    };
+    let id = responses::create(&mut conn, Editor::Kb(&kb), &new, now()?).await?;
+    let whole = "مرحبا.\n\nافتحوا الإعدادات.\n\nشكرا.";
+    for (expected, common, email, late) in [
+        (None, "مرحبا.", None, true),
+        (Some(1), whole, None, false),
+        (Some(2), whole, Some("مرحبا."), true),
+        (Some(3), whole, Some("مرحبا.\n\nشكرا."), false),
+        (Some(4), "مرحبا.\n\nافتحوا.\n\nشكرا.\n\nسلام.", None, true),
+    ] {
+        let change = Revise {
+            lang: locale("ar")?,
+            expected,
+            translation: translation(common, email)?,
+            source_revision: Some(1),
+            passage_sources: None,
+            title: None,
+        };
+        responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
+        let response = responses::get(&mut conn, id).await?;
+        let ar = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
+        assert_eq!(response.late(ar), late, "{expected:?}");
+        let listed = responses::list(&mut conn).await?.rows.into_iter().find(|r| r.id == id).map(|r| r.late);
+        assert_eq!(listed, Some(if late { vec![locale("ar")?] } else { vec![] }), "{expected:?}");
+    }
+    // Un texte d'email que l'original n'a pas : un passage en reste, donc à revoir.
+    let new = NewResponse { original: translation("Bonjour.", None)?, ..new };
+    let id = responses::create(&mut conn, Editor::Kb(&kb), &new, now()?).await?;
+    for (expected, email, late) in [(None, None, false), (Some(1), Some("مرحبا."), true)] {
+        let change = Revise {
+            lang: locale("ar")?,
+            expected,
+            translation: translation("مرحبا.", email)?,
+            source_revision: Some(1),
+            passage_sources: None,
+            title: None,
+        };
+        responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
+        let response = responses::get(&mut conn, id).await?;
+        let ar = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
+        assert_eq!(response.late(ar), late, "{email:?}");
     }
     Ok(())
 }

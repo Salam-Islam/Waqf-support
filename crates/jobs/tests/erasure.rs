@@ -318,3 +318,82 @@ async fn ac_p2_t8b_erasure_bad_list_still_cleans() -> TestResult {
     }
     Ok(())
 }
+
+/// Relecture de l'audit du 22 déc. 2026 : une liste inutilisable n'empêche pas l'effacement des contacts notés ; ceux qui
+/// échouent durablement ne font qu'une ligne d'alerte, avec leur nombre, et n'arrêtent pas les autres.
+#[tokio::test]
+async fn ac_p2_t8b_followups_do_not_need_the_list() -> TestResult {
+    let dir = dir("followups")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    sqlx::raw_sql(
+        "INSERT INTO contacts (id, display_name) SELECT ('0190a8f0-0000-7000-8000-0000000000e' || n)::uuid, 'noté-' || n
+           FROM generate_series(1, 3) n;
+         INSERT INTO erasure_followups SELECT id, now() FROM contacts WHERE display_name LIKE 'noté-%';
+         CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN RAISE EXCEPTION 'refus de test' USING ERRCODE = 'XX000'; END $$;
+         CREATE TRIGGER test_refuse BEFORE UPDATE ON contacts FOR EACH ROW
+           WHEN (OLD.display_name IN ('noté-1', 'noté-2')) EXECUTE FUNCTION test_refuse();",
+    )
+    .execute(&pool)
+    .await?;
+    std::fs::write(dir.join(LIST_FILE), "x".repeat(limits::ERASURE_LIST_MAX_BYTES + 1))?;
+    let (capture, _guard) = support::Capture::install();
+    let failed = pass(&pool, &blobs, &ErasureList::in_dir(&dir), now()?).await;
+    assert!(matches!(failed, Err(jobs::erasure::PassError::List(jobs::erasure::ListError::TooLarge))));
+    let alerts = capture.messages("effacements à la suite en échec, nouvel essai au prochain passage");
+    let counts: Vec<_> = alerts.iter().map(|line| line.get("contacts").map(String::as_str)).collect();
+    assert_eq!(counts, [Some("2")]);
+    let left: Vec<String> =
+        sqlx::query_scalar("SELECT display_name FROM contacts WHERE display_name LIKE 'noté-%' ORDER BY 1")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(left, ["noté-1", "noté-2"]);
+    Ok(())
+}
+
+/// Relecture de l'audit du 22 déc. 2026 : une inondation d'emails qui usurpent l'adresse de Nadia n'empêche pas de
+/// l'effacer. Ses contacts sans adresse suivent par lots, d'un passage à l'autre ; celui qu'une réponse en file retient
+/// attend sans arrêter les autres.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_survives_a_flood_of_spoofed_mail() -> TestResult {
+    let dir = dir("flood")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    let flood = i32::from(limits::ERASURE_FOLLOWUPS_MAX) + 5;
+    sqlx::query(
+        "WITH c AS (INSERT INTO contacts (display_name) SELECT 'flot-nadia-' || n FROM generate_series(1, $1) n RETURNING id),
+              m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                      SELECT '0190a8f0-0000-7000-8000-0000000000d2', 'inbound', id, 'usurpé' FROM c RETURNING id)
+         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category)
+           SELECT id, sha256(id::text::bytea), sha256(id::text::bytea), 'nadia-pro@example.org', '{}', 'human' FROM m",
+    )
+    .bind(flood)
+    .execute(&pool)
+    .await?;
+    // Une réponse encore en file pour le premier de la suite.
+    sqlx::raw_sql(
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id)
+           SELECT 'send_email', 'send_email:' || m.id, '{}', m.id FROM messages m JOIN contacts c ON c.id = m.author_contact_id
+            WHERE c.display_name LIKE 'flot-%' ORDER BY c.id LIMIT 1",
+    )
+    .execute(&pool)
+    .await?;
+    erase_by_admin(&pool).await?;
+    let left = "SELECT count(*) FROM contacts WHERE display_name LIKE 'flot-%'";
+    let (list, max) = (ErasureList::in_dir(&dir), usize::from(limits::ERASURE_FOLLOWUPS_MAX));
+    let first = pass(&pool, &blobs, &list, now()?).await?;
+    assert_eq!((first.replayed, first.busy), (max - 1, 1));
+    let second = pass(&pool, &blobs, &list, Timestamp::from_unix_micros(NOW + 60_000_000)?).await?;
+    assert_eq!((second.replayed, second.busy), (5, 1));
+    assert_eq!(sqlx::query_scalar::<_, i64>(left).fetch_one(&pool).await?, 1);
+    sqlx::query("UPDATE outbox SET cancelled_at = now() WHERE idempotency_key LIKE 'send_email:%' AND sent_at IS NULL")
+        .execute(&pool)
+        .await?;
+    assert_eq!(pass(&pool, &blobs, &list, now()?).await?.replayed, 1);
+    assert_eq!(sqlx::query_scalar::<_, i64>(left).fetch_one(&pool).await?, 0);
+    // Chacun finit dans la liste hors base, comme Nadia.
+    for _ in 0..=(max / usize::from(limits::ERASURE_BATCH_MAX) + 1) {
+        pass(&pool, &blobs, &list, now()?).await?;
+    }
+    assert_eq!(list.read()?.0.len(), max + 6);
+    Ok(())
+}

@@ -272,7 +272,7 @@ COMMIT
 **Worker outbox (dans `jobs`) :** `SELECT … WHERE next_attempt_at <= <heure du service> … LIMIT 1 FOR UPDATE SKIP LOCKED`, une ligne à la fois et
 `limits::OUTBOX_BATCH_MAX = 20` par passage au plus, exécution, puis `sent_at` ou `attempts+1` avec backoff exponentiel plafonné (1 min, 5 min, 15 min, 1 h : `limits::OUTBOX_BACKOFF_SECS`), puis `dead` et alerte au bout de
 `limits::OUTBOX_MAX_ATTEMPTS = 5` essais (1 essai initial + 4 relances). Cette constante est la seule source : SPEC, contrainte SQL et tests s'y réfèrent.
-Exception : une réponse dont la boîte est inutilisable (identifiants ou chiffrement refusés) garde un essai par heure jusqu'à `limits::OUTBOX_HOLD_MAX` (24 h, EMAIL §4.4).
+Exception : une réponse dont la boîte est inutilisable (identifiants ou chiffrement refusés, serveur en panne) garde un essai par heure jusqu'à `limits::OUTBOX_HOLD_MAX` (24 h, EMAIL §4.4).
 Pour SMTP, la sémantique « au plus une fois » est approchée en générant le `Message-ID` **avant** l'envoi et en ne relançant pas
 une tentative dont le résultat est inconnu sans vérifier d'abord le dossier « Envoyés » via IMAP (EMAIL.md §4.4).
 

@@ -385,6 +385,14 @@ CREATE TABLE erasure_blobs (
   blob_sha256 bytea PRIMARY KEY CHECK (octet_length(blob_sha256) = 32),
   queued_at   timestamptz NOT NULL
 );
+-- Contacts sans adresse à effacer à la suite d'un autre (migration 0098) : un email disait, sans le prouver, venir d'une de ses
+-- adresses. Identifiants seulement, notés dans la transaction de l'effacement, puis effacés un à un par la tâche `effacement`
+-- (au plus `ERASURE_FOLLOWUPS_MAX` par passage). Sans clé étrangère : noter n'attend aucun contact.
+-- app_rw : SELECT, INSERT, DELETE, UPDATE (queued_at) (un refusé passe derrière les autres).
+CREATE TABLE erasure_followups (
+  contact_id uuid PRIMARY KEY,
+  queued_at  timestamptz NOT NULL
+);
 
 -- ===== Conversations et messages =====
 CREATE TYPE conv_status   AS ENUM ('open','pending','snoozed','resolved','closed','spam');
@@ -573,7 +581,8 @@ CREATE TABLE response_revisions (
   -- Que la langue citée soit l'original en vigueur et la révision sa dernière : `store::responses`, sous le verrou.
   origin_lang        text,
   origin_revision    integer,
-  -- Depuis 0055 (P1-T21f4, ADR 0022 point 4) : pour une traduction écrite par un geste sur un passage, le texte du
+  -- Depuis 0055 (P1-T21f4, ADR 0022 point 4) : pour une traduction écrite par un geste sur un passage, ou d'un bloc en
+  -- laissant tel quel un passage à revoir, le texte du
   -- passage de l'original que traduit chacun de ses passages (texte commun, texte d'email ; ensemble, 20 au plus chacun, vide =
   -- inconnue). NULL : chaque passage traduit celui de même place dans la révision citée. Nombre = passages, par `store`.
   body_sources       text[],
@@ -983,6 +992,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | Élément | Traitement |
 |---|---|
 | `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures` |
+| Contacts sans adresse dont un email venait, sans le prouver (DMARC en échec), d'une de ses adresses | notés dans la même transaction (`erasure_followups`), puis effacés de la même façon par la tâche `effacement`, en une minute environ (plus en cas d'inondation), chacun avec sa ligne de `contact_erasures` et d'audit (`contact.erasure.followup`). Une adresse non vérifiée qu'un autre contact a prouvée ne compte pas ; un contact noté qui reçoit une adresse à lui reste (relu sous verrou ; sa note est supprimée) (`ac_p2_t8b_erasure_reaches_unauthenticated_mail`, `ac_p2_t8b_erasure_spares_another_contacts_address`) |
 | `contact_emails` | lignes supprimées (l'adresse non vérifiée y est d'abord ajoutée le temps de la transaction, pour retrouver ses bruts) |
 | `messages` (toutes celles de ses conversations, notes comprises, et celles qu'il a écrites ailleurs) | `body_text` remplacé par un texte fixe « [effacé] », `body_new_text` et `body_html_clean` à NULL |
 | `conversations` | `subject` vidé, `attributes` vidés (`{}` : aucune clé n'est sûre d'être non personnelle) |

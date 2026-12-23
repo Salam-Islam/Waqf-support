@@ -400,7 +400,9 @@ impl jobs::reception::Pause for StopPause {
         }
     }
 
+    /// Lu entre deux éléments d'un lot : la boucle avance, elle bat. Seul un élément bloqué la rend muette.
     fn stopping(&self) -> bool {
+        self.mark(Duration::ZERO);
         *self.stop.borrow()
     }
 }
@@ -1296,7 +1298,16 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     let closing = changes.clone();
     // Copies reconstruites des pièces jointes (P1-T7c1) : sans dossier lisible, la page liste les pièces sans aperçu.
     let blobs = config.blob_dir.as_deref().and_then(|dir| match store::blobs::FsBlobStore::open(dir) {
-        Ok(blobs) => Some(Arc::new(blobs) as Arc<dyn domain::ports::BlobStore + Send + Sync>),
+        Ok(blobs) => {
+            // Restes d'écritures coupées par l'arrêt précédent ; hors du chemin du démarrage.
+            let left = blobs.clone();
+            tokio::task::spawn_blocking(move || match left.sweep() {
+                Ok(0) => {}
+                Ok(count) => tracing::info!(count, "contenus : fichiers temporaires abandonnés effacés"),
+                Err(error) => tracing::error!(%error, "contenus : fichiers temporaires non vérifiés"),
+            });
+            Some(Arc::new(blobs) as Arc<dyn domain::ports::BlobStore + Send + Sync>)
+        }
         Err(error) => {
             tracing::error!(%error, "pièces jointes : blob_dir illisible, aucune copie servie");
             None
@@ -1884,6 +1895,23 @@ mod tests {
         assert!(!pause.pause(rest).await, "arrêt demandé : la pause rend la main");
         assert_eq!(beats.stalled(later(rest + GRACE - MINUTE)?), [""; 0], "attente de 5 h annoncée");
         assert_eq!(beats.stalled(later(rest + GRACE + MINUTE)?), ["envoi"], "5 h et la marge sont passées");
+        Ok(())
+    }
+
+    /// Audit du 22 déc. 2026 (D-7) : entre deux éléments d'un lot (envois de 240 s au plus, 20 par passage), la boucle bat : un
+    /// long passage qui avance n'est pas dit muet.
+    #[tokio::test]
+    async fn ac_p1_t18_each_item_of_a_batch_beats() -> anyhow::Result<()> {
+        use domain::ports::TaskHealth;
+        use jobs::reception::Pause;
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let beats = Heartbeats::default();
+        let pause = StopPause { stop: stopped, beats: beats.clone(), beat: None }.named("envoi");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let limit = GRACE - Duration::from_millis(200);
+        assert_eq!(beats.stalled(later(limit)?), ["envoi"], "témoin : sans battement, l'échéance d'origine est passée");
+        assert!(!pause.stopping());
+        assert_eq!(beats.stalled(later(limit)?), [""; 0], "un élément de plus : la boucle vit");
         Ok(())
     }
 

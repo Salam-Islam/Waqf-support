@@ -86,6 +86,12 @@ pub fn export_capability() -> domain::authz::CanExportPerson {
     domain::authz::CanExportPerson::for_server_command()
 }
 
+/// La capacité de la tâche `effacement`, pour les tests de `store`.
+#[must_use]
+pub fn replay_capability() -> domain::authz::CanErasePerson {
+    domain::authz::CanErasePerson::for_erasure_replay()
+}
+
 /// Jeton de la session complète de l'administrateur, et jeton de sa ré-authentification pour l'effacement.
 pub const ADMIN_SESSION: [u8; 32] = [0xa1; 32];
 pub const ERASE_TOKEN: [u8; 32] = [0xe1; 32];

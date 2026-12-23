@@ -180,7 +180,7 @@ pub struct CanErasePerson {
 impl CanErasePerson {
     /// Réservé au rejeu de la liste des effacements (`jobs::erasure`). Interdit ailleurs par `disallowed-methods`
     /// (`clippy.toml`) et par la garde textuelle `ac_p2_t8b_replay_capability_only_in_erasure_job`. Il ne fait que
-    /// refaire un effacement déjà décidé par un agent qui avait D3 : la liste ne contient que ces identifiants.
+    /// refaire ou finir (`erase_followup`) un effacement déjà décidé par un agent qui avait D3.
     #[must_use]
     pub fn for_erasure_replay() -> Self {
         Self { by: Eraser::Replay, _p: Private }

@@ -370,6 +370,44 @@ async fn ac_p0_t8b_passkeys_list_and_remove_needs_reauth() -> R<()> {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (D1) : le retrait ferme les autres sessions avant d'écrire au journal, comme une déconnexion.
+/// Une déconnexion en cours, qui tient sa session puis veut le journal, ne finit donc pas en interblocage.
+#[tokio::test]
+async fn ac_p2_t21b_passkey_removal_closes_sessions_before_the_journal() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let session = agent_with_session(&pool, 2, "full").await?;
+    sqlx::query(
+        "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at)
+         SELECT sha256($1), agent_id, created_at, last_seen_at, created_at + interval '7 days' FROM sessions",
+    )
+    .bind([5u8; 32].as_slice())
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE sessions SET expires_at = created_at + interval '7 days'").execute(&pool).await?;
+    reauthenticated(&pool, ReauthPurpose::RemovePasskey).await?;
+    let mut logout = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM sessions WHERE id_hash = sha256($1) FOR UPDATE")
+        .bind([5u8; 32].as_slice())
+        .execute(&mut *logout)
+        .await?;
+    let body = format!(r#"{{"credential_id":"{CRED_ID}"}}"#);
+    let remove = with_token(&app, "/passkeys/remove", &session, &body, Some(&REAUTH_TOKEN));
+    let journal = async {
+        let waiting = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        while sqlx::query(waiting).fetch_optional(&pool).await?.is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        sqlx::query("SELECT 1 FROM audit.chain_lock FOR UPDATE NOWAIT").execute(&mut *logout).await?;
+        logout.commit().await
+    };
+    let limit = std::time::Duration::from_secs(20);
+    let (removed, journal) = tokio::join!(remove, tokio::time::timeout(limit, journal));
+    journal?.map_err(|error| format!("le retrait tient déjà le journal : {error}"))?;
+    assert_eq!(removed?.0, StatusCode::OK);
+    Ok(())
+}
+
 /// Relecture de P2-T21b : confirmation expirée et session finie sont deux 401 différents, que la page dit autrement.
 #[tokio::test]
 async fn ac_p2_t21b_expired_reauth_is_not_an_ended_session() -> R<()> {

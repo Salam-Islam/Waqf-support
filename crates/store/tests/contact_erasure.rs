@@ -18,7 +18,7 @@ use store::erasure::{self, Erased, ErasureError, ErasureReauth};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 use testkit::erasure::{
     ADMIN, ADMIN_SESSION, ERASE_TOKEN, KARIM, KARIM_CONV, NADIA, NADIA_CONV, personal_data_left, reauthenticate_admin,
-    seed,
+    replay_capability, seed,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -234,6 +234,160 @@ async fn ac_p2_t8b_erasure_audit_without_personal_data() -> TestResult {
     )
     .await?;
     assert_eq!(audit, [format!("agent|{ADMIN}|contact.erased|contact:{NADIA}|{{}}")]);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (04-B2) : un email à son adresse dont l'authentification a échoué (transfert automatique qui casse
+/// DMARC) est rangé chez un contact sans adresse. L'effacer l'emporte aussi, qu'il ait ouvert sa demande ou qu'il soit
+/// entré dans celle de Karim, avec sa ligne d'audit ; un tel email à l'adresse d'un autre reste.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_reaches_unauthenticated_mail() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    // Trois contacts sans adresse : demande ouverte à l'adresse vérifiée, message chez Karim à l'adresse non vérifiée, et
+    // demande à l'adresse de Karim. Un quatrième a répondu dans une demande de Nadia, que l'effacement vide d'abord.
+    let sql = "INSERT INTO contacts (id, display_name) VALUES ('0190a8f0-0000-7000-8000-0000000000e1', 'nadia-anonyme'),
+           ('0190a8f0-0000-7000-8000-0000000000e2', 'nadia-anonyme-2'), ('0190a8f0-0000-7000-8000-0000000000e3', 'karim-anonyme'),
+           ('0190a8f0-0000-7000-8000-0000000000e4', 'nadia-anonyme-4');
+         INSERT INTO conversations (id, contact_id, mailbox_id, channel, status, status_since, subject) VALUES
+           ('0190a8f0-0000-7000-8000-0000000000d8', '0190a8f0-0000-7000-8000-0000000000e1', '0190a8f0-0000-7000-8000-0000000000b1', 'email', 'open', now(), 'nadia-transfert'),
+           ('0190a8f0-0000-7000-8000-0000000000d9', '0190a8f0-0000-7000-8000-0000000000e3', '0190a8f0-0000-7000-8000-0000000000b1', 'email', 'open', now(), 'karim-transfert');
+         INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text) VALUES
+           ('0190a8f0-0000-7000-8000-000000000401', '0190a8f0-0000-7000-8000-0000000000d8', 'inbound', '0190a8f0-0000-7000-8000-0000000000e1', 'nadia-t1'),
+           ('0190a8f0-0000-7000-8000-000000000402', '0190a8f0-0000-7000-8000-0000000000d2', 'inbound', '0190a8f0-0000-7000-8000-0000000000e2', 'nadia-t2'),
+           ('0190a8f0-0000-7000-8000-000000000403', '0190a8f0-0000-7000-8000-0000000000d9', 'inbound', '0190a8f0-0000-7000-8000-0000000000e3', 'karim-t3');
+         INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text)
+           SELECT '0190a8f0-0000-7000-8000-000000000404', id, 'inbound', '0190a8f0-0000-7000-8000-0000000000e4', 'nadia-t4'
+             FROM conversations WHERE contact_id = '{NADIA}' ORDER BY id LIMIT 1;
+         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category) VALUES
+           ('0190a8f0-0000-7000-8000-000000000401', decode(repeat('41', 32), 'hex'), decode(repeat('41', 32), 'hex'), 'Nadia-Perso@example.net', '{\"dmarc\": \"fail\"}', 'human'),
+           ('0190a8f0-0000-7000-8000-000000000402', decode(repeat('42', 32), 'hex'), decode(repeat('42', 32), 'hex'), 'nadia-pro@example.org', '{\"dmarc\": \"fail\"}', 'human'),
+           ('0190a8f0-0000-7000-8000-000000000403', decode(repeat('43', 32), 'hex'), decode(repeat('43', 32), 'hex'), 'karim-perso@example.net', '{\"dmarc\": \"fail\"}', 'human'),
+           ('0190a8f0-0000-7000-8000-000000000404', decode(repeat('44', 32), 'hex'), decode(repeat('44', 32), 'hex'), 'nadia-pro@example.org', '{\"dmarc\": \"fail\"}', 'human');"
+        .replace("{NADIA}", NADIA);
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await?;
+    erase(&pool, NADIA).await??;
+    assert_eq!(follow_up(&pool).await?, 3);
+    assert_eq!(personal_data_left(&pool, None, "nadia").await?, Vec::<String>::new());
+    let kept = texts(&pool, "SELECT body_text FROM messages WHERE body_text LIKE 'karim-t%' ORDER BY id").await?;
+    assert_eq!(kept, ["karim-texte", "karim-t3"]);
+    let audited = texts(&pool, "SELECT target FROM audit.audit_log WHERE action LIKE 'contact.eras%' ORDER BY target");
+    let audited = audited.await?;
+    let anonymous = |n: u8| format!("contact:0190a8f0-0000-7000-8000-0000000000e{n}");
+    assert_eq!(audited, [format!("contact:{NADIA}"), anonymous(1), anonymous(2), anonymous(4)]);
+    let registered = texts(&pool, "SELECT 'contact:' || contact_id FROM contact_erasures ORDER BY contact_id").await?;
+    assert_eq!(registered, audited, "rejoués après une restauration, comme elle");
+    Ok(())
+}
+
+/// Un contact noté, effacé à la suite comme par la tâche `effacement`, sous le rôle `app_rw`.
+async fn erase_followup(pool: &PgPool, contact: &str) -> TestResult<Erased> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let contact = ContactId::parse(contact)?;
+    let refused = erasure::erase_followup(&mut conn, &admin_cap()?, contact, at()?).await;
+    assert!(matches!(refused, Err(ErasureError::Reauth)), "un agent passe par `erase` et sa clé");
+    let done = erasure::erase_followup(&mut conn, &replay_capability(), contact, at()?).await?;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    Ok(done)
+}
+
+/// Efface un à un les contacts notés par un effacement ; rend leur nombre.
+async fn follow_up(pool: &PgPool) -> TestResult<usize> {
+    let ids = erasure::followups(pool).await?;
+    for id in &ids {
+        assert_eq!(erase_followup(pool, &id.to_string()).await?, Erased::Now);
+    }
+    assert!(erasure::followups(pool).await?.is_empty());
+    Ok(ids.len())
+}
+
+/// Relecture de l'audit du 22 déc. 2026 : l'adresse non vérifiée de Nadia est en fait celle de Karim, qui l'a prouvée.
+/// Effacer Nadia ne touche pas les emails venus, sans preuve, de cette adresse. Un contact en attente qui reçoit une
+/// adresse à lui n'est plus effacé ; celui qui résiste passe derrière les autres.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_spares_another_contacts_address() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("UPDATE contacts SET unverified_email = 'karim-perso@example.net' WHERE id = $1::uuid")
+        .bind(NADIA)
+        .execute(&pool)
+        .await?;
+    sqlx::raw_sql(
+        "INSERT INTO contacts (id, display_name) VALUES ('0190a8f0-0000-7000-8000-0000000000e1', 'tiers'),
+           ('0190a8f0-0000-7000-8000-0000000000e2', 'nadia-2'), ('0190a8f0-0000-7000-8000-0000000000e3', 'nadia-3');
+         INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text) VALUES
+           ('0190a8f0-0000-7000-8000-000000000401', '0190a8f0-0000-7000-8000-0000000000d2', 'inbound', '0190a8f0-0000-7000-8000-0000000000e1', 't1'),
+           ('0190a8f0-0000-7000-8000-000000000402', '0190a8f0-0000-7000-8000-0000000000d2', 'inbound', '0190a8f0-0000-7000-8000-0000000000e2', 't2'),
+           ('0190a8f0-0000-7000-8000-000000000403', '0190a8f0-0000-7000-8000-0000000000d2', 'inbound', '0190a8f0-0000-7000-8000-0000000000e3', 't3');
+         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category)
+           SELECT id, sha256(id::text::bytea), sha256(id::text::bytea),
+                  CASE body_text WHEN 't1' THEN 'karim-perso@example.net' ELSE 'nadia-perso@example.net' END, '{}', 'human'
+             FROM messages WHERE body_text IN ('t1', 't2', 't3');",
+    )
+    .execute(&pool)
+    .await?;
+    erase(&pool, NADIA).await??;
+    let anonymous = |n: u8| format!("0190a8f0-0000-7000-8000-0000000000e{n}");
+    let waiting = async || {
+        Ok::<_, Box<dyn std::error::Error>>(
+            erasure::followups(&pool).await?.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(waiting().await?, [anonymous(2), anonymous(3)]);
+    let later = Timestamp::from_unix_micros((NOW + 60) * 1_000_000)?;
+    erasure::postpone(&pool, ContactId::parse(&anonymous(2))?, later).await?;
+    assert_eq!(waiting().await?, [anonymous(3), anonymous(2)]);
+    sqlx::query(
+        "INSERT INTO contact_emails (email, contact_id, status) VALUES ('x@example.net', $1::uuid, 'verified')",
+    )
+    .bind(anonymous(3))
+    .execute(&pool)
+    .await?;
+    // Relu sous verrou au moment d'effacer : il garde tout, et sa ligne sans objet disparaît. De même s'il est déjà effacé.
+    assert_eq!(erase_followup(&pool, &anonymous(3)).await?, Erased::Already);
+    assert_eq!(waiting().await?, [anonymous(2)]);
+    assert_eq!(erase_followup(&pool, &anonymous(2)).await?, Erased::Now);
+    sqlx::query("INSERT INTO erasure_followups VALUES ($1::uuid, now())").bind(anonymous(2)).execute(&pool).await?;
+    assert_eq!(erase_followup(&pool, &anonymous(2)).await?, Erased::Already);
+    assert_eq!(waiting().await?, Vec::<String>::new());
+    let kept = "SELECT display_name FROM contacts WHERE display_name IN ('tiers', 'nadia-2', 'nadia-3') ORDER BY 1";
+    assert_eq!(texts(&pool, kept).await?, ["nadia-3", "tiers"]);
+    let followed = "SELECT actor_kind || '|' || target FROM audit.audit_log WHERE action = 'contact.erasure.followup'";
+    assert_eq!(texts(&pool, followed).await?, [format!("system|contact:{}", anonymous(2))]);
+    Ok(())
+}
+
+/// Une adresse arrive pendant que l'effacement à la suite attend : lue après le verrou, elle sauve le contact.
+#[tokio::test]
+async fn ac_p2_t8b_followup_rechecked_under_lock() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let contact = "0190a8f0-0000-7000-8000-0000000000e1";
+    sqlx::raw_sql(
+        "INSERT INTO contacts (id, display_name) VALUES ('0190a8f0-0000-7000-8000-0000000000e1', 'tiers');
+         INSERT INTO erasure_followups VALUES ('0190a8f0-0000-7000-8000-0000000000e1', now());",
+    )
+    .execute(&pool)
+    .await?;
+    let mut linking = pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO contact_emails (email, contact_id, status) VALUES ('t@example.net', $1::uuid, 'verified')",
+    )
+    .bind(contact)
+    .execute(&mut *linking)
+    .await?;
+    let link = async {
+        let waiting = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        while sqlx::query(waiting).fetch_optional(&pool).await?.is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        linking.commit().await
+    };
+    let limit = std::time::Duration::from_secs(20);
+    let (done, linked) = tokio::join!(erase_followup(&pool, contact), tokio::time::timeout(limit, link));
+    linked??;
+    assert_eq!(done?, Erased::Already);
+    assert_eq!(texts(&pool, "SELECT display_name FROM contacts").await?, ["tiers"]);
     Ok(())
 }
 
