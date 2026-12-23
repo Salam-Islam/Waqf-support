@@ -24,7 +24,7 @@ pub async fn run<C: Clock, P: Pause>(pool: &PgPool, clock: &C, pause: &mut P) {
                 lost < u64::from(limits::QUEUE_CHECK_BATCH_MAX)
             }
             Err(error) => {
-                tracing::warn!(%error, "file de traitement non contrôlée, nouvel essai");
+                tracing::error!(%error, "file de traitement non contrôlée, nouvel essai");
                 timed.failed(0);
                 false
             }

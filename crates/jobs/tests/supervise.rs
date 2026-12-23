@@ -187,6 +187,20 @@ async fn ac_p1_t18_mailbox_panic_fails_the_ingestion() -> TestResult {
     Ok(())
 }
 
+/// Une boîte désactivée pendant que son alerte est levée ne la garde pas levée après la relance de la relève.
+#[tokio::test]
+async fn ac_p1_t2_missing_junk_alert_forgets_disabled_mailbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (blobs, credentials) = dirs("forgotten")?;
+    let missing = Arc::new(jobs::reception::Verdict::default());
+    missing.set(domain::MailboxId::parse("00000000-0000-7000-8000-000000000001")?, true);
+    let connect = |_: &MailboxConfig, _| Ok(PanickingSource);
+    let pause = CountedPause::new(usize::MAX);
+    ingest_all(&pool, Some(blobs), Some(&credentials), connect, &missing, pause).await;
+    assert!(!missing.raised());
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p1_t18_ingestion_without_mailbox_is_disabled() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;

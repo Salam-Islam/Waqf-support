@@ -52,6 +52,11 @@ impl Verdict {
         known.extend(missing.then_some(mailbox));
     }
 
+    /// Une relance relit les boîtes activées : celle qui ne l'est plus ne doit pas garder l'alerte levée.
+    fn clear(&self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
     pub fn raised(&self) -> bool {
         !self.0.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
     }
@@ -284,6 +289,7 @@ where
     B: BlobStore + Clone + Send + Sync + 'static,
     P: Pause + Clone + Send + 'static,
 {
+    missing.clear();
     let mut backoff = Backoff { next_failure: limits::INGEST_MIN_POLL_INTERVAL };
     let list = loop {
         match mailboxes::enabled(pool).await {

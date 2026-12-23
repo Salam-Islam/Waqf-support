@@ -37,6 +37,7 @@ Procédure (automatisée par la CI, approuvée à la main pour la production) :
    Une étiquette (`latest`, `:<sha>`) est refusée : seul un digest sha256 est accepté.
 3. En cas d'échec des tests de fumée : retour automatique au digest noté ; le script sort en erreur dans tous les cas.
 ```
+Une migration qui n'obtient pas ses verrous en 2 s (0093, traitement en cours) échoue sans rien changer : relancer `deploy.sh`.
 Migrations « contract » (suppression de colonnes) : **une version plus tard**, jamais dans la même livraison.
 Le retour arrière remet l'ancienne image, jamais l'ancien schéma : c'est pourquoi `deploy.sh` fait une sauvegarde (`backup.sh`, dossier `WAQF_BACKUPS`,
 `/srv/waqf/backups` par défaut) juste avant toute migration dès qu'une base existe (décidé sur le conteneur PostgreSQL, pas sur le digest noté). Une livraison sans sauvegarde réussie est refusée, version en service
