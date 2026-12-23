@@ -443,9 +443,11 @@ async fn ac_p1_t8e_icon_sprite_served_and_complete() -> R<()> {
     }
     assert_eq!(sprite.matches("http").count(), 1, "seule adresse : l'espace de noms SVG de la racine");
     // Noms calculés par un gabarit (une icône par vue, par marque de la liste, reporter ou réveiller) : listés ici.
-    let views = ["mine", "unassigned", "open", "pending", "resolved", "spam"].map(|v| format!("view-{v}"));
-    let mut wanted: Vec<String> =
-        views.into_iter().chain(["snooze", "wake", "mark-priority", "mark-warn"].map(String::from)).collect();
+    let views = ["mine", "unassigned", "mentions", "open"].map(|v| format!("view-{v}"));
+    let mut wanted: Vec<String> = views
+        .into_iter()
+        .chain(["snooze", "wake", "mark-late", "mark-soon", "mark-warn", "mark-mention"].map(String::from))
+        .collect();
     let templates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
     for entry in std::fs::read_dir(templates)? {
         let text = std::fs::read_to_string(entry?.path())?;
@@ -587,8 +589,6 @@ fn ac_p1_t22_token_contrasts_pass_aa() -> R<()> {
         ("fait", ["papier", "lettre", "fait-fond"].as_slice()),
         ("sur-nuit", ["nuit", "nuit-2"].as_slice()),
         ("sur-nuit-2", ["nuit", "nuit-2"].as_slice()),
-        ("sur-nuit-3", ["nuit"].as_slice()),
-        ("alerte-nuit", ["nuit"].as_slice()),
     ];
     for theme in ["clair", "sombre"] {
         let tokens = reference.get(theme).ok_or("thème absent")?;

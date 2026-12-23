@@ -16,6 +16,8 @@ export default defineConfig({
       name: "chromium",
       use: {
         ...devices["Desktop Chrome"],
+        // Assez large pour la liste et le panneau ouverts ensemble (P1-T22c : panneau ouvert d'office dès 1360 px).
+        viewport: { width: 1440, height: 900 },
         // Permet d'utiliser un Chromium déjà installé (variable facultative).
         launchOptions: process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {},
       },
