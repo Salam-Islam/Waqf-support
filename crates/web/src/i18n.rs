@@ -88,11 +88,45 @@ impl Tr<'_> {
         let mut errors = Vec::new();
         catalog.bundle.format_pattern(pattern, None, &mut errors).into_owned()
     }
+
+    /// Un jour `AAAA-MM-JJ` en toutes lettres (« 23 décembre 2026 ») ; ce qui suit (une heure) est gardé, et un texte
+    /// d'une autre forme rendu tel quel.
+    pub(crate) fn day(&self, iso: &str) -> String {
+        let read = || {
+            let (date, rest) = iso.split_at_checked(10)?;
+            let mut parts = date.split('-');
+            let year = parts.next()?;
+            let month = parts.next()?.parse::<usize>().ok()?.checked_sub(1)?;
+            let day = parts.next()?.parse::<u8>().ok()?;
+            let months = self.msg("months");
+            let first = if day == 1 && self.lang() == "fr" { "er" } else { "" };
+            Some(format!("{day}{first} {} {year}{rest}", months.split(' ').nth(month)?))
+        };
+        read().unwrap_or_else(|| iso.to_owned())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::CATALOGS;
+
+    #[test]
+    fn ac_p1_t22_days_are_written_out() -> Result<(), super::I18nError> {
+        let i18n = super::I18n::load()?;
+        let day = |lang: &str, iso: &str| {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.extend(lang.parse().ok().map(|lang| (axum::http::header::ACCEPT_LANGUAGE, lang)));
+            i18n.negotiate(&headers).day(iso)
+        };
+        assert_eq!(day("fr", "2026-12-23"), "23 décembre 2026");
+        assert_eq!(day("fr", "2027-01-01 08:05"), "1er janvier 2027 08:05");
+        assert_eq!(day("en", "2026-02-01"), "1 February 2026");
+        assert_eq!(day("ar", "2026-08-09"), "9 أغسطس 2026");
+        for odd in ["", "—", "2026-13-01", "2026-00-01", "hier matin même", "éééééééé"] {
+            assert_eq!(day("fr", odd), odd);
+        }
+        Ok(())
+    }
 
     fn ids(source: &str) -> Vec<&str> {
         source.lines().filter_map(|l| l.split_once(" = ")).map(|(id, _)| id).collect()

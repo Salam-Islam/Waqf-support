@@ -252,8 +252,10 @@
           acted = focusById("triage-tag");
           break;
         case "/":
-          acted = document.getElementById("go-search") !== null;
-          document.getElementById("go-search")?.click();
+          // Hors des demandes, la palette sait où est la recherche ; sur la page de recherche, waqf-search.js mène au champ.
+          acted = !document.getElementById("search-q") && document.querySelector("#go-search, #palette-view-search") !== null;
+          if (acted && document.getElementById("go-search")) document.getElementById("go-search").click();
+          else if (acted) window.location.assign(document.getElementById("palette-view-search").dataset.href);
           break;
         case "?":
           openHelp();

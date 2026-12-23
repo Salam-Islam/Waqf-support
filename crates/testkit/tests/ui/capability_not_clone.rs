@@ -1,8 +1,8 @@
 // P0-T4 (relecture M1) : une capacité, un `Principal` ou une commande ne se copie pas  : un droit ne doit pas
 // survivre à une désactivation, ni resservir pour une autre commande.
 use domain::authz::{
-    CanAssign, CanEditBot, CanEditSharedResponses, CanManageTeam, CanManageTags, CanNote, CanPublishBot, CanReception,
-    CanReply, CanResumeBot, Principal,
+    CanAssign, CanEditBot, CanEditHelpCenter, CanEditSharedResponses, CanManageTeam, CanManageTags, CanNote, CanPublishBot,
+    CanPublishHelpCenter, CanReception, CanReply, CanResumeBot, Principal,
 };
 use domain::decide::Command;
 
@@ -19,6 +19,8 @@ fn main() {
     need::<CanManageTags>();
     need::<CanReception>();
     need::<CanEditSharedResponses>();
+    need::<CanEditHelpCenter>();
+    need::<CanPublishHelpCenter>();
     need::<Principal>();
     need::<Command>();
 }

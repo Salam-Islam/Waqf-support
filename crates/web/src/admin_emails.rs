@@ -11,8 +11,9 @@ use domain::limits;
 use domain::mailbox::MailFolder;
 use store::inbound::{self, Unprocessed, UnprocessedIssue};
 
+use crate::inbox::Nav;
 use crate::session::Signed;
-use crate::{AppState, assets, i18n, render, with_csrf};
+use crate::{AppState, assets, i18n, render, with_nav};
 
 /// Ligne du tableau, déjà prête pour l'affichage.
 struct Row {
@@ -29,9 +30,10 @@ struct Row {
 #[template(path = "admin_emails.html")]
 struct EmailsPage<'a> {
     tr: i18n::Tr<'a>,
+    nav: Nav,
     csrf_token: String,
     rows: Vec<Row>,
-    max: u16,
+    max: usize,
 }
 
 fn row(email: Unprocessed) -> Row {
@@ -74,5 +76,8 @@ pub(crate) async fn page(
         Ok(listed) => listed.into_iter().map(row).collect(),
         Err(error) => return internal(&error),
     };
-    with_csrf(&state, &headers, |tr, csrf_token| render(&EmailsPage { tr, csrf_token, rows, max }))
+    with_nav(&state, &headers, &principal, "/admin/emails", |tr, csrf_token, nav| {
+        render(&EmailsPage { nav, tr, csrf_token, rows, max: usize::from(max) })
+    })
+    .await
 }

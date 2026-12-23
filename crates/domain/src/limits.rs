@@ -569,7 +569,7 @@ pub const TRIAGE_FORM_MAX_BYTES: usize = KIB;
 pub const TAG_FORM_MAX_BYTES: usize = 4 * KIB;
 /// Page `/admin/emails` (P1-T2) : emails non traités listés, au plus.
 pub const UNPROCESSED_EMAILS_PAGE_MAX: u16 = 200;
-/// Page `/admin/team` (« Qui peut quoi », P5-T14d2a) : comptes actifs listés, au plus.
+/// Page `/admin/team` (« Équipe », P5-T14d2a) : comptes actifs listés, au plus.
 pub const TEAM_PAGE_MAX: u16 = 500;
 /// Envoi SMTP : durée maximale d'une session entière (connexion, chiffrement, identification, message), en secondes.
 pub const SMTP_SESSION_TIMEOUT_SECS: u64 = 120;
@@ -789,3 +789,12 @@ pub const REPORT_RETURN_WINDOW: Duration = Duration::from_hours(168);
 /// tendance et le stock ne sont pas bornés par elle : la base les compte et rend au plus 13 lignes pour l'une,
 /// 13 × 3 × 3 pour l'autre ; leur travail suit le nombre de demandes de la période (index de la migration 0071).
 pub const REPORT_CONVERSATIONS_MAX: usize = 250_000;
+
+// Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
+pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
+/// Texte Markdown d'un article ; un article arabe de 64 Kio fait environ 30 000 caractères.
+pub const ARTICLE_BODY_MAX_BYTES: usize = 64 * KIB;
+pub const ARTICLE_SLUG_MAX_BYTES: usize = 80;
+/// Langues d'un article, au plus : autant que pour une réponse de la bibliothèque.
+pub const ARTICLE_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
+pub const KB_COLLECTIONS_MAX: usize = 50;

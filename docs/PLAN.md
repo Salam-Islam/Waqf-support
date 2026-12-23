@@ -537,7 +537,7 @@ Hors de cette tâche : la voix elle-même (transcription sur le serveur, ADR 002
 **[ ] P1-T22g** : trajet daté de la demande au-dessus de la conversation (bot, puis IA, puis équipe). Attend le bot (P5) ou l'IA (P6) : par email seulement, il répéterait la date du premier message.
 **[x] P1-T22c** : navigation de 88 px (icône et mot) et liste à onglets (à traiter, en attente, en pause), vues « en retard » comprises ; une seule place par vue. Tests : AC-INBOX-4.
 **[ ] P1-T22d** : réponses types.
-**[ ] P1-T22e** : autres pages dans la même coquille, téléphone, accueil.
+**[x] P1-T22e** : autres pages (recherche, équipe, étiquettes, emails non traités, compte) dans la même coquille, téléphone compris ; dates en toutes lettres ; `/` mène aux demandes, les gestes de compte sont réunis dans « Mon compte et sécurité ». Tests : AC-NAV-1 à AC-NAV-3.
 
 ---
 
@@ -652,7 +652,14 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 
 ## P4 — Centre d'aide, base de connaissances, bulletins (≈ 10 sessions)
 
-**[ ] P4-T1 — Modèle et éditeur KB** (collections, articles, versions, traductions, statuts, images nettoyées).
+**[ ] P4-T1 — Modèle et éditeur KB** (collections, articles, versions, traductions, statuts, images nettoyées ; F-KB-1 à F-KB-4). Lots (découpage du 23 déc. 2026), les trois premiers sans écran :
+- **[x] P4-T1a — Cœur pur** (`domain::article`) : textes validés (titre, Markdown, adresse), états brouillon, relecture, publié, archivé, avec la version que voit le public, numéros de version, règle de la version traduite, capacités `CanEditHelpCenter` (D13) et `CanPublishHelpCenter` (D14). Tests : `ac_p4_t1a_*`.
+- **[ ] P4-T1b — Base** (`store::articles`, migration) : collections, articles, versions publiées en ajout seul (droits de `app_rw`), conflit de version, traductions liées et signalées, audit. Tests : `ac_p4_t1b_*`.
+- **[ ] P4-T1c — Métadonnées et rangement** (F-KB-3) : produits, plateformes, plage de versions, autorité, validité, date de relecture, figés avec la version ; changer l'adresse d'un article jamais publié ; renommer, ordonner une collection, déplacer un article ; liste des articles.
+- **[ ] P4-T1d — Rendu sûr** : Markdown rendu puis nettoyé (`ammonia`), liens et vidéos YouTube avec horodatage (F-KB-1). Demande l'accord du propriétaire pour un lecteur Markdown (dépendance nouvelle) ou un sous-ensemble maison.
+- **[ ] P4-T1e — Images** : téléversées, reconstruites par le service isolé `render` (ni EXIF ni contenu caché), redimensionnées.
+- **[ ] P4-T1f — Éditeur** : liste, écriture avec aperçu, relecture, publication, traduction face à l'original (écrans, FR et arabe, clavier). La mention « à venir » de D13 et D14 tombe ici (`Extra::in_effect`).
+- **[ ] P4-T1g — Historique** : versions d'un article et différences entre deux versions (F-KB-2).
 **[ ] P4-T2 — Centre d'aide public** (rendu, SEO, `hreflang`, sitemap, données structurées, recherche, « utile ? »). Tests : AC-HC-2.
 **[ ] P4-T3 — Outils d'export et d'import Intercom** (MIGRATION_INTERCOM §2), rapport, redirections 301. Tests : AC-HC-1 sur un export de test fourni par l'association.
 **[ ] P4-T4 — Bulletins** (F-BULLETIN), affichage en moins de 60 s, liaison et réponse groupée avec aperçu. Tests : AC-BULLETIN-1, `ac_p4_t4_visible_in_widget_within_60s`.

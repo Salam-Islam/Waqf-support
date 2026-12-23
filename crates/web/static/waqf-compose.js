@@ -660,7 +660,7 @@
     const actions = document.querySelector("#reply-actions ul");
     if (actions) new MutationObserver(() => keepActions(actions)).observe(actions, { childList: true });
     // Textes d'un autre compte : effacés dès la première page qui dit qui est là, la liste comprise.
-    const agent = document.getElementById("volet")?.dataset.agent;
+    const agent = document.querySelector(".rail")?.dataset.agent;
     for (const key of store.keys()) if (agent && !key.includes(`:${agent}:`)) store.set(key, "");
     restoreDraft();
     syncPresence();

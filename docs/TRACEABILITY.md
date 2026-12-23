@@ -57,6 +57,9 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-SEARCH-3-1 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_picks_parse_and_bound`, `ac_p1_t21_bulk_refuses_bad_requests` |
 | AC-SEARCH-3-2 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_tag_one_commit_each`, `ac_p1_t21_bulk_assign_one_commit_each`, `ac_p1_t21_bulk_hidden_from_viewer` |
 | AC-SEARCH-3-3 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_keyboard_and_mouse` (navigateur, FR clair et AR sombre, axe) |
+| AC-NAV-1 | P1-T22 (lot T22e) | `ac_p1_t22_other_pages_share_the_navigation`, `ac_p1_t22_other_pages_share_the_navigation_e2e` (navigateur, FR et AR, clair et sombre, 1440, 1280×529 et 390 px, axe) |
+| AC-NAV-2 | P1-T22 (lot T22e) | `ac_p1_t22_team_page_in_plain_words`, `ac_p1_t22_days_are_written_out` |
+| AC-NAV-3 | P1-T22 (lot T22e), P0-T8b | `ac_p1_t22_home_goes_to_requests_and_account_page_gathers`, `ac_p0_t8b_logout_other_sessions` |
 | AC-INBOX-12 | P1-T22 (lot T22a) | `ac_p1_t22_token_contrasts_pass_aa` |
 | AC-INBOX-3 | P1-T21 (lot T21a) | `ac_p1_t21_tokens_match_design_reference`, `ac_p1_t21_fonts_served_with_fixed_hash`, `ac_p1_t21_fonts_stylesheet_only_local_urls`, `ac_p1_t21_fonts_applied_without_external_request` (navigateur, FR et AR) ; les contrastes des nouveaux jetons restent vérifiés par le test axe de la ligne AC-INBOX-2 |
 | AC-CONV-1 | P0-T3 | `prop_transitions_only_from_table`, `ac_p0_t3_table_exhaustive`, preuve K1 (`kani_transition_total_and_sound`) |
@@ -146,7 +149,8 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-BOT-11 à F-BOT-13 | P5-T1 (lot e), P5-T7, P5-T10, P5-T11, P5-T12, P5-T14 (ADR 0019, BOT §16) |
 | F-BOT-10 | P5-T8 |
 | F-BOT-5 | P7-T1 à P7-T3 |
-| F-HC-1 à F-HC-4, F-KB-1 à F-KB-4 | P4-T1 à P4-T5 |
+| F-HC-1 à F-HC-4, F-KB-1, F-KB-3 | P4-T1 à P4-T5 |
+| F-KB-2, F-KB-4 | P4-T1a (`ac_p4_t1a_state_machine_exhaustive`, `ac_p4_t1a_live_version_by_state`, `ac_p4_t1a_version_numbers_only_grow`, `ac_p4_t1a_translation_source_rule`, `ac_p4_t1a_title_rules`, `ac_p4_t1a_body_rules`, `ac_p4_t1a_slug_rules`, `ac_p4_t1a_article_ids_typed`, `ac_p4_t1a_edit_and_publish_are_separate_rights`, `ac_p4_t1a_invisible_only_text_refused`, `ac_p4_t1a_vocalised_verse_accepted`, `ac_p4_t1a_debug_hides_text`, `ac_p4_t1a_limits_exact`), P4-T1b, P4-T1g (différences) |
 | F-BULLETIN-1 à F-BULLETIN-3 | P4-T4, P5-T14 (droit D24 de la réponse groupée) |
 | F-AI-ASSIST | P6-T1 à P6-T5 |
 | F-AI-ANSWER, F-AI-EVAL | P6-T6, P7-T1 à P7-T3 |
