@@ -158,8 +158,9 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
         .collect();
     // Listes de la RFC 8621 : chacune se rabat sur l'autre forme ; on ne garde que la vraie forme de chaque partie.
     let is_html = |p: &mail_parser::MessagePart<'_>| p.is_content_type("text", "html");
-    let text = joined(message.text_body().filter(|p| !is_html(p)));
-    let html = joined(message.html_body().filter(is_html));
+    let text = joined(message.text_body().filter(|p| !is_html(p)), limits::PARSED_MAX_BODY_CHARS);
+    // Un caractère de plus que la borne du nettoyage : un HTML trop grand y est refusé, jamais affiché coupé.
+    let html = joined(message.html_body().filter(is_html), limits::EMAIL_HTML_MAX_KIB * 1024 + 1);
     let subject = bounded(message.subject().unwrap_or_default(), limits::PARSED_MAX_SUBJECT_CHARS);
     // Langue (P1-T13c) : lue dans le texte, sinon dans le texte tiré du HTML ; `Content-Language` en dernier, s'il
     // n'est écrit qu'une fois.
@@ -203,7 +204,8 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
 /// Le texte de toutes ces parties, dans l'ordre du message, séparées par une ligne vide : un téléphone coupe le texte
 /// autour de chaque photo. N'ajoutent rien : une partie sans texte (une photo « en ligne ») ou vide, et une partie
 /// identique à la précédente dans un `multipart/alternative` (deux versions du même texte). `None` si aucune partie n'a de texte.
-fn joined<'m>(parts: impl Iterator<Item = mail_parser::MessagePart<'m>>) -> Option<String> {
+/// Au plus `max` caractères.
+fn joined<'m>(parts: impl Iterator<Item = mail_parser::MessagePart<'m>>, max: usize) -> Option<String> {
     let mut whole: Option<String> = None;
     let mut last = String::new();
     for part in parts.take(limits::MAX_MIME_PARTS) {
@@ -221,7 +223,7 @@ fn joined<'m>(parts: impl Iterator<Item = mail_parser::MessagePart<'m>>) -> Opti
             _ => whole = Some(text.into_owned()),
         }
     }
-    whole.map(|text| bounded(&text, limits::PARSED_MAX_BODY_CHARS))
+    whole.map(|text| bounded(&text, max))
 }
 
 /// `multipart/report` de la partie principale (RFC 6522) : DSN (RFC 3464) ou accusé de lecture (RFC 8098).
