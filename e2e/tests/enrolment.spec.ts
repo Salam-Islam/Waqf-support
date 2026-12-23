@@ -5429,11 +5429,11 @@ test("ac_p1_t9c_cancel_without_answer_never_says_gone_e2e", async ({ browser }, 
 });
 
 test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info) => {
-  // P4-T1f1 : créer, écrire, voir l'aperçu, enregistrer, être prévenu d'un conflit, tout au clavier, en français puis en
+  // P4-T1f1 : la première collection, puis un nouvel article, retrouvé dans la liste, tout au clavier, en français puis en
   // arabe ; aucune violation axe, aucun débordement au téléphone, aucune erreur en console. Suit la connexion de l'admin.
-  for (const { language, choice, dir, title, typed, shown, saved, conflict } of [
-    { language: "fr", choice: 1, dir: "ltr", title: "Régler l'heure", typed: "# Étapes", shown: "Étapes", saved: "Enregistré.", conflict: "quelqu'un a enregistré" },
-    { language: "ar", choice: 2, dir: "rtl", title: "ضبط الساعة", typed: "# الخطوات", shown: "الخطوات", saved: "تم الحفظ.", conflict: "حفظ شخص آخر" },
+  for (const { language, choice, dir, title, typed, draft } of [
+    { language: "fr", choice: 1, dir: "ltr", title: "Régler l'heure", typed: "# Étapes", draft: "Brouillon" },
+    { language: "ar", choice: 2, dir: "rtl", title: "ضبط الساعة", typed: "# الخطوات", draft: "مسودة" },
   ]) {
     const { context, tab } = await signedInTab(browser, info, { language });
     const errors: string[] = [];
@@ -5475,16 +5475,8 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     await keyboard.type(title);
     await keyboard.press("Tab");
     await keyboard.type(typed);
-    // Enregistrer, puis l'aperçu, qui prend le focus ; Maj+Tab ramène au bouton.
-    await keyboard.press("Tab");
-    await keyboard.press("Tab");
-    await keyboard.press("Enter");
-    const preview = tab.locator("#kb-preview");
-    await expect(preview.locator("h2")).toHaveText(shown);
-    await expect(preview.locator("div[lang]")).toHaveCSS("direction", dir);
-    await expect(preview.locator(".hint")).toBeFocused();
     await accessible("nouvel article");
-    // L'aperçu n'enregistre rien : quitter la page ne perd pas le texte.
+    // Quitter la page ne perd pas le texte commencé.
     await tab.reload();
     await expect(body).toHaveValue(typed);
     await expect(heading).toHaveValue(title);
@@ -5493,42 +5485,20 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     await keyboard.press("Tab");
     await keyboard.type("regler-l-heure");
     await keyboard.press("Enter");
-    await tab.waitForURL(/\/kb\/[0-9a-f-]{36}$/);
-    await expect(tab.getByRole("heading", { level: 1 })).toHaveText(title);
-    await expect(body).toHaveAttribute("dir", dir);
-
-    const other = await context.newPage();
-    await other.goto(tab.url());
-    await body.focus();
-    await keyboard.press("Control+End");
-    await keyboard.type(" (1)");
-    await keyboard.press("Tab");
-    await keyboard.press("Enter");
-    await expect(tab.locator('main [role="status"]')).toHaveText(saved);
-    await expect(tab.locator('main [role="status"]')).toBeFocused();
-    await accessible("enregistré");
-    expect(errors, language).toEqual([]);
-
-    // L'autre onglet part de l'ancienne version : refusé, sa saisie reste, le texte en vigueur est montré.
-    await other.locator('textarea[name="body"]').focus();
-    await other.keyboard.press("Control+End");
-    await other.keyboard.type(" (2)");
-    await other.keyboard.press("Tab");
-    await other.keyboard.press("Enter");
-    await expect(other.locator('main [role="alert"]')).toContainText(conflict);
-    await expect(other.locator('main [role="alert"]')).toBeFocused();
-    await expect(other.locator('textarea[name="body"]')).toHaveValue(`${typed} (2)`);
-    await expect(other.locator(".response-text")).toHaveText(`${typed} (1)`);
-    await tab.reload();
-    await expect(body).toHaveValue(`${typed} (1)`);
+    await tab.waitForURL("**/kb");
+    const row = tab.locator("li.article");
+    await expect(row).toContainText(title);
+    await expect(row).toContainText(draft);
+    await accessible("liste remplie");
 
     await tab.setViewportSize({ width: 390, height: 800 });
-    for (const place of [tab.url(), "/kb", "/kb/new"]) {
+    for (const place of ["/kb", "/kb/new"]) {
       await tab.goto(place);
       expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language} ${place}`).toBe(true);
     }
     expect(errors, language).toEqual([]);
     await context.close();
+    sql("DELETE FROM articles");
   }
-  sql("DELETE FROM articles; DELETE FROM kb_collections");
+  sql("DELETE FROM kb_collections");
 });

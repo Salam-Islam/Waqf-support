@@ -26,7 +26,6 @@
 </form>
 {%- endif %}
 {%- else %}
-<div class="face">
 <form class="response-form" method="post" action="/kb/new" hx-post="/kb/new" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <label>{{ tr.msg("kb-field-collection") }}
 <select name="collection" required>
@@ -45,10 +44,13 @@
 <label>{{ tr.msg("kb-field-slug") }}
 <input name="slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help" value="{{ draft.slug }}"></label>
 <p class="hint" id="slug-help">{{ tr.msg("kb-slug-help") }}</p>
-{% include "help_fields.html" %}
-{% include "help_buttons.html" %}
+<label>{{ tr.msg("kb-field-title") }}
+<input name="title" required maxlength="150" autocomplete="off" lang="{{ draft.lang }}" dir="{{ dir }}" value="{{ draft.title }}"></label>
+<label>{{ tr.msg("kb-field-body") }}
+<textarea name="body" required rows="18" lang="{{ draft.lang }}" dir="{{ dir }}" aria-describedby="body-help">
+{{ draft.body }}</textarea></label>
+<p class="hint" id="body-help">{{ tr.msg("kb-body-help") }}</p>
+<p><button class="btn">{{ tr.msg("kb-save") }}</button></p>
 </form>
-{% include "help_zone.html" %}
-</div>
 {%- endif %}
 {% endblock %}

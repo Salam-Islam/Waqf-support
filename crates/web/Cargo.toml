@@ -14,8 +14,6 @@ authn = { path = "../authn", version = "0.0.0" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "matched-path", "json"] }
 data-encoding = "2.11.1"
 domain = { path = "../domain", version = "0.0.0" }
-# Aperçu d'un article du centre d'aide (P4-T1f).
-kb = { path = "../kb", version = "0.0.0" }
 # Nettoyage du HTML d'un email à l'affichage (P1-T6c, plan P1-T6 D1).
 mail = { path = "../mail", version = "0.0.0" }
 fluent-bundle = "0.16.0"

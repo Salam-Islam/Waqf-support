@@ -45,7 +45,6 @@ pub(crate) struct Titled {
 
 /// Une langue d'un article ; `state` et `note` : clés de traduction.
 struct PageRow {
-    id: String,
     language: String,
     state: &'static str,
     note: Option<&'static str>,
@@ -78,7 +77,7 @@ pub(crate) fn internal(error: &dyn std::fmt::Display) -> Response {
 }
 
 /// Le titre dans la langue de l'agent, sinon le premier.
-pub(crate) fn title_in<'t>(
+fn title_in<'t>(
     tr: &i18n::Tr<'_>,
     titles: impl Iterator<Item = (&'t Locale, &'t ArticleTitle)> + Clone,
 ) -> Option<Titled> {
@@ -92,7 +91,7 @@ pub(crate) fn collection_title(tr: &i18n::Tr<'_>, collection: &Collection) -> Op
 }
 
 /// Clé de traduction de l'état.
-pub(crate) fn state_key(state: ArticleState) -> &'static str {
+fn state_key(state: ArticleState) -> &'static str {
     match state {
         ArticleState::Draft { live: None } => "kb-state-draft",
         ArticleState::Draft { live: Some(_) } => "kb-state-live-draft",
@@ -103,7 +102,7 @@ pub(crate) fn state_key(state: ArticleState) -> &'static str {
 }
 
 /// Ce qu'une traduction demande, en clé de traduction ; archivée, elle ne demande rien.
-pub(crate) fn note_key(state: ArticleState, link: Link) -> Option<&'static str> {
+fn note_key(state: ArticleState, link: Link) -> Option<&'static str> {
     match link {
         _ if state == ArticleState::Archived => None,
         Link::Translation { freshness: Freshness::Late, .. } => Some("kb-late"),
@@ -122,7 +121,6 @@ fn original(article: &Listed) -> ArticleId {
 
 fn line(tr: &i18n::Tr<'_>, pages: &[&Listed]) -> Option<Line> {
     let row = |page: &&Listed| PageRow {
-        id: page.id.as_uuid().hyphenated().to_string(),
         language: language_name(tr, page.locale.as_str()),
         state: state_key(page.state),
         note: note_key(page.state, page.link),

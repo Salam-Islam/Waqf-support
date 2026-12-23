@@ -1,4 +1,4 @@
-//! P4-T1f1 : éditeur du centre d'aide (`/kb`) : liste, nouvel article, écriture, aperçu. Données inventées, `example.*`.
+//! P4-T1f1 : éditeur du centre d'aide (`/kb`) : liste et nouvel article. Données inventées, `example.*`.
 
 use std::error::Error;
 use std::sync::Arc;
@@ -173,16 +173,6 @@ impl Desk<'_> {
     }
 }
 
-/// Titre, texte, révision et source citée en base.
-async fn stored(pool: &PgPool, id: ArticleId) -> R<(String, String, i64, Option<i32>)> {
-    let sql = "SELECT title, body_md, revision, source_version FROM articles WHERE id = $1::uuid";
-    Ok(sqlx::query_as(sql).bind(id.as_uuid().to_string()).fetch_one(pool).await?)
-}
-
-fn page_of(id: ArticleId) -> String {
-    format!("/kb/{}", id.as_uuid().hyphenated())
-}
-
 /// Le morceau de liste (`<li>` d'un article) qui porte ce texte.
 fn line<'a>(html: &'a str, text: &str) -> R<&'a str> {
     let found = html.split(r#"<li class="article">"#).skip(1).find(|part| part.contains(text));
@@ -204,17 +194,12 @@ async fn ac_p4_t1f_editor_needs_its_right() -> R {
     for (email, role) in [("b@example.org", "agent"), ("v@example.org", "viewer")] {
         let other = Agent::new(&pool, email, role, &[]).await?;
         assert!(!other.get("/inbox").await?.1.contains(r#"href="/kb""#), "{role}");
-        for page in ["/kb".to_owned(), "/kb/new".to_owned(), format!("/kb/{NOBODY}")] {
-            assert_eq!(other.get(&page).await?.0, StatusCode::NOT_FOUND, "{role} {page}");
+        for page in ["/kb", "/kb/new"] {
+            assert_eq!(other.get(page).await?.0, StatusCode::NOT_FOUND, "{role} {page}");
         }
-        for page in ["/kb/new", "/kb/collections", "/kb/preview", &format!("/kb/{NOBODY}")] {
+        for page in ["/kb/new", "/kb/collections"] {
             assert_eq!(other.post(page, &[("body", "x"), ("lang", "fr")]).await?.0, StatusCode::NOT_FOUND, "{page}");
         }
-    }
-    for page in [format!("/kb/{NOBODY}"), "/kb/abc".to_owned()] {
-        assert_eq!(writer.get(&page).await?.0, StatusCode::NOT_FOUND, "{page}");
-        let sent = [("expected", "1"), ("title", "T"), ("body", "x")];
-        assert_eq!(writer.post(&page, &sent).await?.0, StatusCode::NOT_FOUND, "{page}");
     }
     // Base illisible : 500, jamais une liste vide.
     sqlx::query("ALTER TABLE articles RENAME TO articles_hors_service").execute(&pool).await?;
@@ -240,8 +225,7 @@ async fn ac_p4_t1f_list_by_collection_with_states() -> R {
     let (_, html) = writer.get("/kb").await?;
     assert!(html.find("Débuter") < html.find("Écrans"), "ordre des collections : {html}");
     let row = line(&html, "Changer l’heure")?;
-    assert!(row.contains(&page_of(clock)) && row.contains(&page_of(arabic)), "une ligne par article : {row}");
-    assert!(row.contains("Français") && row.contains("Arabe"), "{row}");
+    assert!(row.contains("Français") && row.contains("Arabe"), "une ligne par article : {row}");
     assert!(row.contains(">En ligne<") && row.contains(">Brouillon<") && !row.contains("À mettre à jour"), "{row}");
     assert!(line(&html, "Écran noir")?.contains(">Brouillon<"));
     let in_arabic = writer.get_in("/kb", "ar").await?;
@@ -321,7 +305,7 @@ async fn ac_p4_t1f_first_collection() -> R {
     Ok(())
 }
 
-/// Créer mène à l'article ; un refus dit quel champ et pourquoi, et rend toute la saisie.
+/// Créer ramène à la liste ; un refus dit quel champ et pourquoi, et rend toute la saisie.
 #[tokio::test]
 async fn ac_p4_t1f_create_article() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -360,9 +344,10 @@ async fn ac_p4_t1f_create_article() -> R {
     assert_eq!(unknown.0, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(unknown.2.contains("Collection : choisissez"), "{}", unknown.2);
     let (code, to, _) = writer.post("/kb/new", &good).await?;
-    let id: String = sqlx::query_scalar("SELECT id::text FROM articles").fetch_one(&pool).await?;
-    assert_eq!((code, to), (StatusCode::OK, Some(format!("/kb/{id}"))));
-    assert_eq!(stored(&pool, ArticleId::parse(&id)?).await?, ("الساعة".to_owned(), "# نص\n\nx".to_owned(), 0, None));
+    assert_eq!((code, to), (StatusCode::OK, Some("/kb".to_owned())));
+    let written: (String, String) = sqlx::query_as("SELECT title, body_md FROM articles").fetch_one(&pool).await?;
+    assert_eq!(written, ("الساعة".to_owned(), "# نص\n\nx".to_owned()));
+    assert!(line(&writer.get("/kb").await?.1, "الساعة")?.contains(">Brouillon<"));
     let (code, _, html) = writer.post("/kb/new", &good).await?;
     assert_eq!(code, StatusCode::CONFLICT);
     assert!(html.contains("Adresse de la page : un autre article"), "{html}");
@@ -394,157 +379,5 @@ async fn ac_p4_t1f_longest_text_fits() -> R {
     assert_eq!(send(format!("{lines}xy")).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(send("%".repeat(limits::ARTICLE_FORM_MAX_BYTES / 3)).await?.0, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(send(format!("{lines}x")).await?.0, StatusCode::OK);
-    Ok(())
-}
-
-/// Enregistrer depuis la révision lue ; une révision dépassée n'écrase rien et rend la saisie.
-#[tokio::test]
-async fn ac_p4_t1f_save_and_conflict() -> R {
-    let (pool, _db) = testkit::db::fresh().await?;
-    let writer = Agent::writer(&pool).await?;
-    let desk = Desk { pool: &pool, who: writer.id };
-    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
-    let id = desk.create(Place::Original(shelf), "fr", "heure", "L’heure").await?;
-    let page = page_of(id);
-    let html = writer.get(&page).await?.1;
-    for part in [
-        "<bdi>L’heure</bdi>",
-        "Français",
-        "Débuter",
-        ">Brouillon<",
-        r#"name="expected" value="0""#,
-        ">\nTexte.</textarea>",
-        r#"lang="fr" dir="ltr""#,
-    ] {
-        assert!(html.contains(part), "{part} absent : {html}");
-    }
-    assert!(!html.contains("repasser l&#39;article en brouillon"), "déjà un brouillon : {html}");
-    let sent = |expected, body| [("expected", expected), ("title", "Le temps"), ("body", body)];
-    let (code, to, html) = writer.post(&page, &sent("0", "Deux.")).await?;
-    assert_eq!((code, to), (StatusCode::OK, None));
-    assert!(html.contains("Enregistré.") && html.contains(r#"name="expected" value="1""#), "{html}");
-    assert_eq!(stored(&pool, id).await?, ("Le temps".to_owned(), "Deux.".to_owned(), 1, None));
-
-    let (code, _, html) = writer.post(&page, &sent("0", "Trois.")).await?;
-    assert_eq!(code, StatusCode::CONFLICT);
-    assert!(html.contains("quelqu&#39;un a enregistré") && html.contains(">\nTrois.</textarea>"), "{html}");
-    assert!(html.contains("Deux.</div>"), "le texte en vigueur est à côté : {html}");
-    assert!(html.contains(r#"name="expected" value="1""#), "un second envoi, en connaissance de cause : {html}");
-    assert_eq!(stored(&pool, id).await?.1, "Deux.", "rien n'est écrasé");
-
-    // Un texte refusé garde la révision lue : corrigé, il n'écrase pas ce qu'un collègue a enregistré entre-temps.
-    let (code, _, html) = writer.post(&page, &sent("0", "")).await?;
-    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("Texte : écrivez") && html.contains(r#"name="expected" value="0""#), "{html}");
-    assert!(html.contains(r#"value="Le temps""#) && !html.contains("Deux.</div>"), "{html}");
-    let (code, _, html) = writer.post(&page, &[("expected", "1"), ("title", ""), ("body", "Trois.")]).await?;
-    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("Titre : de 1 à 150"), "{html}");
-    for expected in ["", "-1", "x"] {
-        assert_eq!(writer.post(&page, &sent(expected, "x")).await?.0, StatusCode::BAD_REQUEST, "{expected}");
-    }
-
-    // Occupé : verrou tenu ailleurs ; la révision lue reste.
-    let mut other = pool.begin().await?;
-    sqlx::query("SELECT 1 FROM articles FOR UPDATE").execute(&mut *other).await?;
-    let (code, _, html) = writer.post(&page, &sent("1", "Trois.")).await?;
-    assert_eq!(code, StatusCode::CONFLICT);
-    assert!(html.contains("en train d&#39;enregistrer") && html.contains(r#"name="expected" value="1""#), "{html}");
-    assert!(!html.contains("Deux.</div>"), "{html}");
-    Ok(())
-}
-
-/// Corriger un article en ligne : c'est dit avant, et la version en ligne reste. Archivé : lecture seule, saisie rendue.
-#[tokio::test]
-async fn ac_p4_t1f_live_and_archived_articles() -> R {
-    let (pool, _db) = testkit::db::fresh().await?;
-    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
-    let desk = Desk { pool: &pool, who: who.id };
-    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
-    let id = desk.create(Place::Original(shelf), "fr", "heure", "L’heure").await?;
-    desk.publish(id).await?;
-    let page = page_of(id);
-    let html = who.get(&page).await?.1;
-    assert!(html.contains(">En ligne<") && html.contains("repasser l&#39;article en brouillon"), "{html}");
-    let revision = stored(&pool, id).await?.2;
-    let sent = |expected: i64| [("expected", expected.to_string()), ("title", "T".into()), ("body", "Neuf.".into())];
-    let send = async |expected: i64| {
-        let sent = sent(expected);
-        who.post(&page, &sent.each_ref().map(|(n, v)| (*n, v.as_str()))).await
-    };
-    let html = send(revision).await?.2;
-    assert!(html.contains(">En ligne avec modifications non publiées<"), "{html}");
-    desk.step(id, PublishStep::Archive).await?;
-    let html = who.get(&page).await?.1;
-    assert!(html.contains("article est archivé") && html.contains("Neuf.</div>"), "{html}");
-    assert!(!html.contains("<textarea") && !html.contains(r#"hx-post="/kb/"#), "{html}");
-    let revision = stored(&pool, id).await?.2;
-    for expected in [revision, revision - 1] {
-        let (code, _, html) =
-            who.post(&page, &[("expected", &expected.to_string()), ("title", "T"), ("body", "Perdu ?")]).await?;
-        assert_eq!(code, StatusCode::CONFLICT);
-        assert!(html.contains("Perdu ?</div>") && html.contains(r#"role="alert""#), "saisie à recopier : {html}");
-    }
-    assert_eq!(stored(&pool, id).await?.1, "Neuf.");
-    Ok(())
-}
-
-/// Une traduction se modifie dans son sens d'écriture et garde la version de l'original qu'elle citait.
-#[tokio::test]
-async fn ac_p4_t1f_translation_keeps_its_source() -> R {
-    let (pool, _db) = testkit::db::fresh().await?;
-    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
-    let desk = Desk { pool: &pool, who: who.id };
-    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
-    let original = desk.create(Place::Original(shelf), "fr", "heure", "L’heure").await?;
-    let source = desk.publish(original).await?;
-    let id = desk.create(Place::Translation { of: original, source }, "ar", "heure", "الساعة").await?;
-    desk.revise(original, "L’heure exacte").await?;
-    desk.publish(original).await?;
-    let html = who.get(&page_of(id)).await?.1;
-    assert!(html.contains(r#"lang="ar" dir="rtl""#) && html.contains("À mettre à jour"), "{html}");
-    let sent = [("expected", "0"), ("title", "الساعة"), ("body", "نص")];
-    assert_eq!(who.post(&page_of(id), &sent).await?.0, StatusCode::OK);
-    assert_eq!(stored(&pool, id).await?, ("الساعة".to_owned(), "نص".to_owned(), 1, Some(1)));
-    Ok(())
-}
-
-/// L'aperçu rend la saisie sans rien enregistrer, nettoyée, dans la langue de l'article ; un refus se dit en clair.
-#[tokio::test]
-async fn ac_p4_t1f_preview_of_typed_text() -> R {
-    let (pool, _db) = testkit::db::fresh().await?;
-    let writer = Agent::writer(&pool).await?;
-    let ask = async |lang: &str, body: &str| writer.post("/kb/preview", &[("lang", lang), ("body", body)]).await;
-    let (code, _, html) = ask("ar", "# عنوان\n\n**نص** <script>alert(1)</script> [x](javascript:alert(1))").await?;
-    assert_eq!(code, StatusCode::OK);
-    assert!(html.contains(r#"<div lang="ar" dir="rtl">"#) && html.contains("<strong>نص</strong>"), "{html}");
-    assert!(html.contains("&lt;script&gt;") && !html.contains("<script") && !html.contains("javascript:"), "{html}");
-    assert!(html.contains("pas encore enregistré") && !html.contains("<html"), "un morceau de page : {html}");
-    let heavy = "&".repeat(limits::ARTICLE_BODY_MAX_BYTES);
-    for (body, message) in [
-        (" ".to_owned(), "écrivez"),
-        ("x".repeat(limits::ARTICLE_BODY_MAX_BYTES + 1), "trop long"),
-        (format!("{}x", "> ".repeat(limits::ARTICLE_HTML_MAX_DEPTH + 1)), "trop imbriqué"),
-        (heavy, "trop lourd"),
-    ] {
-        let (code, _, html) = ask("fr", &body).await?;
-        assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{message}");
-        assert!(html.contains(r#"role="alert""#) && html.contains(message), "{message} absent : {html}");
-    }
-    assert_eq!(ask("", "x").await?.0, StatusCode::BAD_REQUEST);
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM articles").fetch_one(&pool).await?;
-    assert_eq!(count, 0);
-    Ok(())
-}
-
-/// Un seul type entre dans une page sans échappement : le HTML nettoyé par `kb::article_html`.
-#[test]
-fn ac_p4_t1f_only_cleaned_html_unescaped() -> R {
-    let mut code = String::new();
-    for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))? {
-        code.push_str(&std::fs::read_to_string(file?.path())?);
-    }
-    assert_eq!(code.matches("HtmlSafe for").count(), 1);
-    assert!(code.contains("struct Shown(ArticleHtml);") && code.contains("HtmlSafe for Shown {}"));
     Ok(())
 }
