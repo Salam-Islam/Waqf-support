@@ -180,12 +180,18 @@ impl SendFailure {
         Some(std::time::Duration::from_secs(secs))
     }
 
-    /// Comme `retry_after` pour une réponse en file depuis `waited` : quand c'est la boîte qui est inutilisable
-    /// (identifiants ou chiffrement refusés), le barème épuisé continue à son dernier délai jusqu'à `OUTBOX_HOLD_MAX`.
-    /// Réécrire la réponse n'y changerait rien.
+    /// L'échec vient de la boîte ou de son serveur (injoignable, 421 « service indisponible », identifiants ou chiffrement
+    /// refusés), pas du message : le suivant de la même boîte échouerait autant, et on sait que rien n'est parti.
+    #[must_use]
+    pub fn mailbox_down(&self) -> bool {
+        matches!(self, Self::Network | Self::Tls | Self::Auth { .. } | Self::Transient { code: Some(421) })
+    }
+
+    /// Comme `retry_after` pour une réponse en file depuis `waited` : quand la boîte est inutilisable (`mailbox_down`), le
+    /// barème épuisé continue à son dernier délai jusqu'à `OUTBOX_HOLD_MAX`. Réécrire la réponse n'y changerait rien.
     #[must_use]
     pub fn reply_retry_after(&self, attempts: u32, waited: std::time::Duration) -> Option<std::time::Duration> {
-        let held = matches!(self, Self::Auth { .. } | Self::Tls) && waited < crate::limits::OUTBOX_HOLD_MAX;
+        let held = self.mailbox_down() && waited < crate::limits::OUTBOX_HOLD_MAX;
         self.retry_after(if held { attempts.min(crate::limits::OUTBOX_MAX_ATTEMPTS - 1) } else { attempts })
     }
 }

@@ -28,4 +28,5 @@
 <symbol id="settings" viewBox="0 0 16 16"><path d="M2 4.500h7M12.500 4.500H14M2 11.500h1.500M7 11.500h7 M10.700 6.200a1.700 1.700 0 100-3.400 1.700 1.700 0 000 3.400z M5.300 13.200a1.700 1.700 0 100-3.400 1.700 1.700 0 000 3.400z"/></symbol>
 <symbol id="filter" viewBox="0 0 16 16"><path d="M2 4h12M4.500 8h7M6.500 12h3"/></symbol>
 <symbol id="command" viewBox="0 0 16 16"><path d="M2 3h12v10H2z M4.500 6l2 2-2 2 M8 10.500h3.500"/></symbol>
+<symbol id="plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
 </svg>
