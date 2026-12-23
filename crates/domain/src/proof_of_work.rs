@@ -13,6 +13,7 @@ use crate::reply_token::same;
 use crate::timestamp::{Timestamp, TimestampError};
 
 const FORMAT: &str = "v1";
+const MAC_BYTES: usize = 16;
 
 /// HMAC-SHA256 avec la clé des défis, et SHA-256. Un port : le domaine ne fait pas de cryptographie, la clé ne le
 /// traverse jamais. Production : `web::contact_challenge::ChallengeKey`.
@@ -127,6 +128,9 @@ fn read(payload: &str) -> Option<(SolvedChallenge, Difficulty)> {
 
 /// 128 premiers bits du HMAC, en hexadécimal.
 fn mac_text(payload: &str, crypto: &dyn ChallengeCrypto) -> String {
-    let mac = crypto.mac(payload.as_bytes());
-    format!("{:032x}", u128::from_be_bytes(mac.first_chunk().copied().unwrap_or_default()))
+    crypto
+        .mac(payload.as_bytes())
+        .iter()
+        .take(MAC_BYTES)
+        .fold(String::new(), |text, byte| text + &format!("{byte:02x}"))
 }

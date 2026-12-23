@@ -9,10 +9,12 @@ use crate::email::{EmailAddress, EmailError};
 use crate::limits;
 use crate::locale::Locale;
 use crate::proof_of_work::{ChallengeCrypto, ProofError, SolvedChallenge, verify};
+use crate::response::forbidden;
 use crate::timestamp::Timestamp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ContactMessageError {
+    /// Vide, ou fait seulement de blancs et de caractères invisibles.
     #[error("message vide")]
     Empty,
     #[error("message trop long")]
@@ -20,8 +22,8 @@ pub enum ContactMessageError {
 }
 
 /// Message du visiteur : même nettoyage qu'une réponse (caractères de contrôle et contrôles bidirectionnels retirés, sauf
-/// retour à la ligne et tabulation ; `\r\n` devient `\n`), sans blanc autour, au plus `WIDGET_MAX_MESSAGE_CHARS`
-/// caractères. Texte brut, jamais interprété comme du HTML.
+/// retour à la ligne et tabulation ; `\r\n` et les séparateurs U+2028 et U+2029 deviennent `\n`), sans blanc autour, au
+/// moins un caractère visible, au plus `WIDGET_MAX_MESSAGE_CHARS` caractères. Texte brut, jamais interprété comme du HTML.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ContactMessage(String);
 
@@ -34,9 +36,9 @@ impl ContactMessage {
             matches!(c, '\n' | '\t')
                 || !(c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
         };
-        let text: String = input.chars().filter(kept).collect();
+        let text: String = input.replace(['\u{2028}', '\u{2029}'], "\n").chars().filter(kept).collect();
         let text = text.trim();
-        if text.is_empty() {
+        if text.chars().all(|c| c.is_whitespace() || forbidden(c)) {
             return Err(ContactMessageError::Empty);
         }
         if text.chars().count() > limits::WIDGET_MAX_MESSAGE_CHARS {
@@ -71,12 +73,12 @@ pub struct DisposableDomains(HashSet<String>);
 
 impl DisposableDomains {
     /// Noms de domaine seuls (domaine international en punycode), au plus `WIDGET_DISPOSABLE_DOMAINS_MAX`.
-    pub fn parse<'a>(entries: impl IntoIterator<Item = &'a str>) -> Result<Self, DomainListError> {
+    pub fn parse(entries: &[String]) -> Result<Self, DomainListError> {
+        if entries.len() > limits::WIDGET_DISPOSABLE_DOMAINS_MAX {
+            return Err(DomainListError::TooMany);
+        }
         let mut domains = HashSet::new();
-        for (index, entry) in entries.into_iter().enumerate() {
-            if index >= limits::WIDGET_DISPOSABLE_DOMAINS_MAX {
-                return Err(DomainListError::TooMany);
-            }
+        for (index, entry) in entries.iter().enumerate() {
             // Mêmes règles que le domaine d'une adresse : un nom qu'aucune adresse ne peut porter est une faute de frappe.
             let address = EmailAddress::parse(&format!("x@{entry}"));
             let address = address.map_err(|_| DomainListError::Invalid { entry: index + 1 })?;
@@ -119,18 +121,18 @@ pub enum Refusal {
 }
 
 /// Ce que le navigateur envoie, tel que reçu. Pas de `Debug` : contient l'adresse et le message.
-pub struct Submission<'a> {
-    pub email: &'a str,
-    pub message: &'a str,
+pub struct Submission {
+    pub email: String,
+    pub message: String,
     /// Langue de la page ; illisible, elle est inconnue.
-    pub locale: Option<&'a str>,
+    pub locale: Option<String>,
     /// Champ caché du formulaire, vide chez une vraie personne.
-    pub trap: &'a str,
-    pub challenge: &'a str,
-    pub solution: &'a str,
+    pub trap: String,
+    pub challenge: String,
+    pub solution: String,
 }
 
-impl Submission<'_> {
+impl Submission {
     /// Du moins cher au plus cher ; la preuve avant les champs : sans travail, aucune réponse sur leur contenu.
     pub fn admit(
         &self,
@@ -141,13 +143,13 @@ impl Submission<'_> {
         if !self.trap.is_empty() {
             return Err(Refusal::Trap);
         }
-        let proof = verify(self.challenge, self.solution, now, crypto)?;
+        let proof = verify(&self.challenge, &self.solution, now, crypto)?;
         let email = EmailAddress::parse(self.email.trim())?;
         if disposable.contains(&email) {
             return Err(Refusal::DisposableDomain);
         }
-        let message = ContactMessage::parse(self.message)?;
-        let locale = self.locale.and_then(|l| Locale::parse(l).ok());
+        let message = ContactMessage::parse(&self.message)?;
+        let locale = self.locale.as_deref().and_then(|l| Locale::parse(l).ok());
         Ok(AdmittedRequest { email, message, locale, proof })
     }
 }

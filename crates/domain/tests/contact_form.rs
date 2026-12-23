@@ -2,6 +2,7 @@
 //! puis admission d'une demande. Hachage de remplacement, sans valeur cryptographique : le vrai (SHA-256, HMAC) est essayé
 //! dans `crates/web/tests/contact_challenge.rs`.
 
+use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
@@ -131,6 +132,33 @@ fn ac_p3_t1_pow_short_lived() {
     assert_eq!(verify(&challenge, &solution, earlier, &KEY), Err(ProofError::Expired));
 }
 
+/// Compte les HMAC demandés.
+struct CountedMac {
+    calls: Cell<u32>,
+}
+
+impl ChallengeCrypto for CountedMac {
+    fn mac(&self, message: &[u8]) -> [u8; 32] {
+        self.calls.set(self.calls.get() + 1);
+        KEY.mac(message)
+    }
+    fn sha256(&self, data: &[u8]) -> [u8; 32] {
+        KEY.sha256(data)
+    }
+}
+
+/// Défi de 128 octets : signature calculée. De 129 : refusé sans aucun calcul.
+#[test]
+fn ac_p3_t1_pow_oversized_challenge_costs_nothing() {
+    for (bytes, calls) in [(128, 1), (129, 0)] {
+        let crypto = CountedMac { calls: Cell::new(0) };
+        let challenge = format!("{}.{}", "a".repeat(bytes - 33), "0".repeat(32));
+        assert_eq!(challenge.len(), bytes);
+        assert_eq!(verify(&challenge, "0", now(), &crypto), Err(ProofError::Invalid));
+        assert_eq!(crypto.calls.get(), calls, "{bytes} octets");
+    }
+}
+
 #[test]
 fn ac_p3_t1_pow_other_key_refused() {
     let challenge = challenge();
@@ -182,25 +210,25 @@ proptest! {
 }
 
 fn policy() -> DisposableDomains {
-    DisposableDomains::parse(["Jetable.example", "mail.court.example"]).unwrap_or_default()
+    DisposableDomains::parse(&["Jetable.example".to_owned(), "mail.court.example".to_owned()]).unwrap_or_default()
 }
 
-fn proven(challenge: &str) -> Submission<'_> {
+fn proven(challenge: &str) -> Submission {
     Submission {
-        email: " Amina@Example.net ",
-        message: "Salam,\r\nl'écran est noir.",
-        locale: Some("ar-MA"),
-        trap: "",
-        challenge,
-        solution: "",
+        email: " Amina@Example.net ".to_owned(),
+        message: "Salam,\r\nl'écran est noir.".to_owned(),
+        locale: Some("ar-MA".to_owned()),
+        trap: String::new(),
+        challenge: challenge.to_owned(),
+        solution: String::new(),
     }
 }
 
 /// Soumet `change(demande valable)` avec une preuve juste.
-fn admit(change: impl Fn(&mut Submission<'_>)) -> Result<domain::contact_form::AdmittedRequest, Refusal> {
+fn admit(change: impl Fn(&mut Submission)) -> Result<domain::contact_form::AdmittedRequest, Refusal> {
     let challenge = challenge();
     let solution = solve(&challenge);
-    let mut submission = Submission { solution: &solution, ..proven(&challenge) };
+    let mut submission = Submission { solution, ..proven(&challenge) };
     change(&mut submission);
     submission.admit(&policy(), now(), &KEY)
 }
@@ -218,7 +246,8 @@ fn ac_p3_t1_valid_request_admitted() {
 #[test]
 fn ac_p3_t1_pow_required() {
     let refused = |challenge: &str, solution: &str| {
-        let submission = Submission { solution, email: "pas une adresse", ..proven(challenge) };
+        let submission =
+            Submission { solution: solution.to_owned(), email: "pas une adresse".to_owned(), ..proven(challenge) };
         submission.admit(&policy(), now(), &KEY).unwrap_err()
     };
     assert_eq!(refused("", ""), Refusal::Proof(ProofError::Invalid));
@@ -230,23 +259,23 @@ fn ac_p3_t1_pow_required() {
 #[test]
 fn ac_p3_t1_trap_field_refused() {
     for trap in ["https://pub.example", " "] {
-        assert_eq!(admit(|s| s.trap = trap).unwrap_err(), Refusal::Trap);
-        assert_eq!(admit(|s| (s.trap, s.challenge) = (trap, "")).unwrap_err(), Refusal::Trap);
+        assert_eq!(admit(|s| s.trap = trap.to_owned()).unwrap_err(), Refusal::Trap);
+        assert_eq!(admit(|s| (s.trap, s.challenge) = (trap.to_owned(), String::new())).unwrap_err(), Refusal::Trap);
     }
 }
 
 #[test]
 fn ac_p3_t1_bad_email_or_message_refused() {
-    assert_eq!(admit(|s| s.email = "amina").unwrap_err(), Refusal::Email(EmailError::MissingAt));
+    assert_eq!(admit(|s| s.email = "amina".to_owned()).unwrap_err(), Refusal::Email(EmailError::MissingAt));
     let injected = "a@example.net\nBcc: b@example.net";
-    assert_eq!(admit(|s| s.email = injected).unwrap_err(), Refusal::Email(EmailError::ControlCharacter));
-    assert_eq!(admit(|s| s.message = " \n").unwrap_err(), Refusal::Message(ContactMessageError::Empty));
+    assert_eq!(admit(|s| s.email = injected.to_owned()).unwrap_err(), Refusal::Email(EmailError::ControlCharacter));
+    assert_eq!(admit(|s| s.message = " \n".to_owned()).unwrap_err(), Refusal::Message(ContactMessageError::Empty));
 }
 
 /// Langue illisible : la demande passe, langue inconnue.
 #[test]
 fn ac_p3_t1_unreadable_locale_is_unknown() {
-    assert_eq!(admit(|s| s.locale = Some("<script>")).unwrap().locale(), None);
+    assert_eq!(admit(|s| s.locale = Some("<script>".to_owned())).unwrap().locale(), None);
     assert_eq!(admit(|s| s.locale = None).unwrap().locale(), None);
 }
 
@@ -254,10 +283,10 @@ fn ac_p3_t1_unreadable_locale_is_unknown() {
 #[test]
 fn ac_p3_t1_disposable_domains_refused() {
     for email in ["a@jetable.example", "a@JETABLE.example", "a@x.y.jetable.example", "a@mail.court.example"] {
-        assert_eq!(admit(|s| s.email = email).unwrap_err(), Refusal::DisposableDomain, "{email}");
+        assert_eq!(admit(|s| s.email = email.to_owned()).unwrap_err(), Refusal::DisposableDomain, "{email}");
     }
     for email in ["a@court.example", "a@pasjetable.example", "a@jetable.example.net"] {
-        assert!(admit(|s| s.email = email).is_ok(), "{email}");
+        assert!(admit(|s| s.email = email.to_owned()).is_ok(), "{email}");
     }
 }
 
@@ -265,13 +294,13 @@ fn ac_p3_t1_disposable_domains_refused() {
 #[test]
 fn ac_p3_t1_disposable_list_validated() {
     for bad in ["", "example", "*.example.net", "a@example.net", " example.net"] {
-        let list = DisposableDomains::parse(["ok.example", bad]);
+        let list = DisposableDomains::parse(&["ok.example".to_owned(), bad.to_owned()]);
         assert_eq!(list.unwrap_err(), DomainListError::Invalid { entry: 2 }, "{bad}");
     }
     let max = limits::WIDGET_DISPOSABLE_DOMAINS_MAX;
     let names: Vec<String> = (0..=max).map(|n| format!("d{n}.example")).collect();
-    assert!(DisposableDomains::parse(names.iter().take(max).map(String::as_str)).is_ok());
-    assert_eq!(DisposableDomains::parse(names.iter().map(String::as_str)).unwrap_err(), DomainListError::TooMany);
+    assert!(DisposableDomains::parse(&names[..max]).is_ok());
+    assert_eq!(DisposableDomains::parse(&names).unwrap_err(), DomainListError::TooMany);
 }
 
 /// 5 000 caractères, comptés comme des caractères (pas des octets) après nettoyage.
@@ -286,6 +315,17 @@ fn ac_p3_t1_message_length_bounded() {
     assert_eq!(ContactMessage::parse(&over), Err(ContactMessageError::TooLong));
 }
 
+/// Séparateurs de ligne Unicode : des retours à la ligne. Un message sans rien de visible est vide ; les liants de l'arabe et
+/// du persan restent dans un vrai message.
+#[test]
+fn ac_p3_t1_message_needs_visible_text() {
+    assert_eq!(ContactMessage::parse("a\u{2028}b\u{2029}c").unwrap().as_str(), "a\nb\nc");
+    for hidden in ["\u{200B}", "\u{FEFF} \u{200D}", "\u{2028}\u{2029}", "\u{3164}", "\u{2800}\u{AD}", "\u{E0041}"] {
+        assert_eq!(ContactMessage::parse(hidden), Err(ContactMessageError::Empty), "{hidden:?}");
+    }
+    assert_eq!(ContactMessage::parse("می\u{200C}خواهم").unwrap().as_str(), "می\u{200C}خواهم");
+}
+
 /// Ni l'adresse ni le message n'apparaissent dans un journal qui écrirait la demande.
 #[test]
 fn ac_p3_t1_request_debug_is_masked() {
@@ -297,11 +337,11 @@ proptest! {
     /// Le message gardé n'a ni caractère de contrôle (hors retour à la ligne et tabulation), ni contrôle
     /// bidirectionnel, ni blanc autour, reste dans la borne, et le relire ne le change plus.
     #[test]
-    fn prop_p3_t1_message_is_clean_and_stable(input in "(\\PC|[\r\n\t\0\u{7}\u{202E}\u{2066} a\u{0645}]){0,60}") {
+    fn prop_p3_t1_message_is_clean_and_stable(input in "(\\PC|[\r\n\t\0\u{7}\u{202E}\u{2066}\u{2028}\u{200B} a\u{0645}]){0,60}") {
         if let Ok(message) = ContactMessage::parse(&input) {
             let text = message.as_str();
             let bad = |c: char| (c.is_control() && !"\n\t".contains(c))
-                || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+                || matches!(c, '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
             prop_assert!(!text.is_empty() && text.trim() == text && !text.contains(bad));
             prop_assert_eq!(ContactMessage::parse(text).unwrap(), message);
         }
