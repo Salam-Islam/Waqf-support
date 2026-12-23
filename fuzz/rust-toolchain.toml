@@ -1,0 +1,4 @@
+# `cargo-fuzz` exige un Rust « nightly » (instrumentation). Date fixe, changée à la main. Aucun code livré n'en sort.
+[toolchain]
+channel = "nightly-2026-12-15"
+profile = "minimal"

@@ -435,6 +435,7 @@ Tout ce qui est installé, compilé ou exécuté figure ici. Un actif ajouté sa
 | Paquets npm des tests de navigateur, et le Chromium que Playwright télécharge | `e2e/package-lock.json` | Renovate | veille quotidienne (job `tiers`), alertes OSV de Renovate |
 | htmx (fichier embarqué) | `crates/web/static/htmx-*.min.js` (empreinte SRI) | à la main | à la main (avis de sécurité du dépôt htmx) |
 | Actions GitHub | `.github/workflows/*.yml` (SHA) | Renovate | `just actions-origin` ; avis de sécurité : à la main |
+| Fuzzing : `libfuzzer-sys`, `cargo-fuzz`, Rust nightly | `fuzz/Cargo.toml`, `fuzz/Cargo.lock`, `tools.toml`, `fuzz/rust-toolchain.toml` | Renovate, sauf le nightly (à la main) | alertes OSV de Renovate ; jamais dans l'image |
 | Outils de la CI (just, nextest, cargo-deny, Kani, gitleaks, cosign, BuildKit, Trivy, Node) | `tools.toml`, `ci.yml` | à la main, sauf ce que le tableau de bord de Renovate propose | à la main ; ils ne tournent qu'en CI, sans secret de production |
 | Serveur (Debian, noyau, Docker Engine et plugin Compose, SSH, cosign) | sur le serveur | mises à jour de sécurité automatiques de Debian, à contrôler chaque mois | à la main : `apt list --upgradable`, version de Docker |
 | Comptes et services (GitHub, hébergeur, DNS, boîtes mail) | hors dépôt | sans objet | aucun scanner : double authentification, à la main |
