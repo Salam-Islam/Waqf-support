@@ -670,6 +670,34 @@ async fn ac_p1_t7_render_one_email_does_not_hold_the_queue() -> TestResult {
     Ok(())
 }
 
+/// Prend la requête et ne répond jamais.
+fn answer_nothing(_: &str, _: &Path) {}
+
+/// Relecture de la PR 332 (C1) : des images sans réponse, qui prennent chacune tout le passage, ne retiennent pas
+/// l'image d'un autre email : elle est essayée dès le deuxième passage.
+#[tokio::test]
+async fn ac_p1_t7_render_silent_images_do_not_hold_the_queue() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "render-muet").await?;
+    let names = many(5);
+    let files: Vec<_> = names.iter().map(|name| (name.as_str(), "image/png", PNG_B64)).collect();
+    f.receive(with_files("e4@example.net", &files)).await?;
+    f.receive(with_files("e5@example.net", &[("z.png", "image/png", PNG_B64)])).await?;
+    let dir = exchange_dir("muet")?;
+    let _service = responder(&dir, answer_nothing, 2);
+    let deadline = Duration::from_millis(500);
+    let mut tried = Vec::new();
+    for _ in 0..2 {
+        assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut tried, || false).await?, 1);
+    }
+    let asked: Vec<String> =
+        sqlx::query_scalar("SELECT filename FROM attachments WHERE render_attempts > 0 ORDER BY filename")
+            .fetch_all(&f.pool)
+            .await?;
+    assert_eq!(asked, ["a00.png", "z.png"]);
+    Ok(())
+}
+
 /// Note les pauses demandées et arrête la boucle à la deuxième.
 struct StopAtSecond(Vec<Duration>);
 

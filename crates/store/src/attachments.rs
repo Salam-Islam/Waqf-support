@@ -99,7 +99,7 @@ pub async fn due(pool: &PgPool, now: Timestamp, limit: u16) -> Result<Vec<Expire
 
 /// Les images non expirées dont la copie n'a pas été tentée (`pending`, formats d'image de la liste fermée), au plus
 /// `limit`, hors `tried`. À tour de rôle entre les messages : la première image de chaque message (les plus anciens
-/// d'abord), puis la deuxième de chacun, etc. ; un message chargé d'images ne retarde pas ceux des autres.
+/// d'abord), puis la deuxième de chacun, etc. Une image déjà essayée compte dans le tour de son message ; un message chargé d'images ne retarde pas ceux des autres.
 pub async fn pending_images(
     pool: &PgPool,
     now: Timestamp,
@@ -111,7 +111,7 @@ pub async fn pending_images(
            SELECT id, blob_sha256, row_number() OVER (PARTITION BY message_id ORDER BY id) AS turn FROM attachments
          WHERE scan = 'pending' AND purged_at IS NULL AND sniffed_mime IN ('image/jpeg', 'image/png', 'image/gif', 'image/webp')
            AND expires_at > 'epoch'::timestamptz + $2 * interval '1 microsecond'
-           AND id <> ALL($3::text[]::uuid[])) AS waiting
+         ) AS waiting WHERE id <> ALL($3::text[]::uuid[])
          ORDER BY turn, id LIMIT $1",
     )
     .bind(i64::from(limit))

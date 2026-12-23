@@ -136,9 +136,16 @@ fn has_ip(word: &str) -> bool {
     };
     word.split(|c: char| !(c.is_ascii_hexdigit() || c == '.' || c == ':')).any(|piece| {
         let colons = piece.matches(':').count();
-        let ipv6 = colons >= 2 && (piece.contains("::") || colons >= 5);
+        let ipv6 =
+            colons >= 2 && piece.contains(|c: char| c.is_ascii_hexdigit()) && (piece.contains("::") || colons >= 5);
         ipv6 || piece.split(':').any(|p| ipv4(p.trim_matches('.')))
     })
+}
+
+/// Nom de fichier seul (`photo.jpg`), que rien d'autre ne fait ressembler à une adresse.
+fn file_name(lower: &str) -> bool {
+    let name = |stem: &str| stem.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'));
+    lower.rsplit_once('.').is_some_and(|(stem, end)| name(stem) && ["jpg", "jpeg", "png", "pdf"].contains(&end))
 }
 
 /// Genre d'un mot (déjà replié) : email, adresse web ou adresse IP.
@@ -148,7 +155,7 @@ fn word_kind(word: &str) -> Option<Kind> {
         Some(Kind::Email)
     } else if has_ip(&lower) {
         Some(Kind::Ip)
-    } else if lower.contains("://") || web_like(&lower) {
+    } else if lower.contains("://") || (web_like(&lower) && !file_name(&lower)) {
         Some(Kind::Url)
     } else {
         None
@@ -246,13 +253,22 @@ fn number_at(text: &[char], start: usize) -> Option<(usize, Kind)> {
     Some((end, if iban || digits > 15 { Kind::Number } else { Kind::Phone }))
 }
 
-/// `06:12:34:56:78` est un numéro, `17:30:00` une heure : à partir de quatre groupes de chiffres collés par `:`, chaque
-/// `:` est lu comme une espace.
-fn open_colon_numbers(text: &mut [char]) {
+/// `06:12:34:56:78` est un numéro : à partir de quatre groupes de chiffres collés par `:`, chaque `:` est lu comme une
+/// espace. `17:30`, `17:30:00` et `17.30` sont des heures : jamais un morceau de numéro.
+fn separate_times(text: &mut [char]) {
     for run in text.split_mut(|c| !(c.is_numeric() || *c == ':')) {
-        let groups = run.split(|c| *c == ':').filter(|g| !g.is_empty()).count();
-        if groups > 3 {
+        let groups: Vec<usize> = run.split(|c| *c == ':').map(<[char]>::len).filter(|n| *n > 0).collect();
+        if groups.len() > 3 {
             run.iter_mut().filter(|c| **c == ':').for_each(|c| *c = ' ');
+        } else if groups.len() > 1 && groups.iter().all(|n| *n <= 2) {
+            run.fill(STOP);
+        }
+    }
+    for run in text.split_mut(|c| !(c.is_ascii_digit() || *c == '.')) {
+        let dotted: String = run.iter().collect();
+        let time = dotted.trim_matches('.').split_once('.').filter(|(h, m)| h.len() <= 2 && m.len() == 2);
+        if time.is_some_and(|(h, m)| h.parse::<u8>().is_ok_and(|h| h < 24) && m.parse::<u8>().is_ok_and(|m| m < 60)) {
+            run.fill(STOP);
         }
     }
 }
@@ -343,7 +359,7 @@ pub fn redact(input: &str, known: &[Known<'_>]) -> Result<Redacted, LlmError> {
         }
     }
     let mut open: Vec<char> = folded.iter().zip(&taken).map(|(&c, &t)| if t { STOP } else { c }).collect();
-    open_colon_numbers(&mut open);
+    separate_times(&mut open);
     for i in 0..open.len() {
         if taken.get(i) == Some(&false)
             && let Some((end, kind)) = number_at(&open, i)
@@ -450,7 +466,8 @@ mod tests {
     /// (après repli pleine chasse, nos repères retirés) : la même règle que le masquage, écrite autrement.
     fn complete(text: &str) -> bool {
         let folded: String = text.replace("\r\n", "\n").chars().map(fold).collect::<String>().to_lowercase();
-        let web = folded.split_whitespace().any(|w| w.contains("://") || web_like(w));
+        let web =
+            folded.split_whitespace().any(|w| w.contains("://") || (web_like(w) && !file_name(w.trim_matches(edge))));
         let marks = Kind::ALL.map(|kind| format!("[{}_", kind.tag().to_lowercase()));
         let bare = marks.iter().fold(folded.clone(), |text, mark| {
             text.split(mark.as_str())
@@ -460,11 +477,13 @@ mod tests {
                 .join("x")
         });
         let (mut digits, mut gap, mut lines, mut longest) = (0_usize, 0_usize, 0_usize, 0_usize);
-        for c in bare.chars() {
+        let mut bare: Vec<char> = bare.chars().map(|c| if c == STOP { ' ' } else { c }).collect();
+        separate_times(&mut bare);
+        for c in bare {
             if c.is_numeric() {
                 digits = if gap > 3 || lines > 1 { 1 } else { digits + 1 };
                 (gap, lines) = (0, 0);
-            } else if c.is_alphanumeric() || c == ':' {
+            } else if c.is_alphanumeric() || c == ':' || c == STOP {
                 (digits, gap, lines) = (0, 0, 0);
             } else if c == '\n' {
                 lines += 1;
@@ -534,6 +553,24 @@ mod tests {
             ("06:12:34:56:78", "[TEL_1]"),
             ("+33 6:12:34:56:78", "[TEL_1]"),
             ("12:34:56:78", "[TEL_1]"),
+            // Une heure n'est jamais un morceau de numéro (horaires de prière).
+            ("22/12/2026 17:30", "[TEL_1] 17:30"),
+            ("Fajr 06:12, 22/12/2026", "Fajr 06:12, [TEL_1]"),
+            ("après 17:30 0612345678", "après 17:30 [TEL_1]"),
+            ("٠٦:١٢ ١٢:٤٥ ١٥:٠٢ ١٧:٣٠", "٠٦:١٢ ١٢:٤٥ ١٥:٠٢ ١٧:٣٠"),
+            ("06.12 12.45 15.02", "06.12 12.45 15.02"),
+            ("numéro:0612345678", "numéro:[TEL_1]"),
+            ("12:0612345678", "12:[TEL_1]"),
+            ("06.12 34.56 78.90", "06.12 [TEL_1]"),
+            ("23.59 0612345678, 24.10", "23.59 [TEL_1]"),
+            ("1234 12.60 12", "[TEL_1]"),
+            ("12.59 0612345678", "12.59 [TEL_1]"),
+            ("003.45 12", "[TEL_1]"),
+            ("6.1 12345", "[TEL_1]"),
+            ("1234567:12", "[TEL_1]:12"),
+            ("numéro:06 12 34 56 78", "numéro:[TEL_1]"),
+            ("bonjour :: merci, photo.jpg", "bonjour :: merci, photo.jpg"),
+            ("::1 exemple.org/photo.jpg www.photo.jpg", "[IP_1] [URL_1] [URL_2]"),
             ("de 17:30:00 à 18:45, 1:20:30", "de 17:30:00 à 18:45, 1:20:30"),
             ("IBAN gb82 west 1234 5698 7654 32 merci", "IBAN [NUM_1] merci"),
             ("gb82west12345698765432", "[NUM_1]"),

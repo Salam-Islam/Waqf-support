@@ -11,71 +11,29 @@ use crate::redact::{Kind, Span, sign};
 /// Valeur du contact connue de l'appelant, cherchée sans tenir compte de la casse ni des accents.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Known<'a> {
-    /// Nom d'une personne : le nom entier, puis chacun de ses mots d'au moins trois lettres.
+    /// Nom affiché : le nom entier, puis chacun de ses mots d'au moins trois lettres si c'est celui d'une personne.
     Name(&'a str),
     /// Valeur entière seulement (adresse postale, référence).
     Exact(&'a str),
 }
 
-/// Mots d'un nom affiché qui ne désignent personne : seuls, ils restent lisibles (« Mosquée de Lyon »).
-const COMMON: &[&str] = &[
-    "mosquee",
-    "mosque",
-    "masjid",
-    "centre",
-    "center",
-    "association",
-    "islamique",
-    "islamic",
-    "culturel",
-    "support",
-    "contact",
-    "imam",
-    "les",
-    "des",
-    "the",
-    "مسجد",
-    "جامع",
-    "جمعية",
-    "مركز",
-];
+/// Listes séparées par `|`. Mots de prière et du métier : jamais masqués seuls, même s'ils sont aussi un nom (Iman,
+/// Islam) ; en arabe, sans « ال ».
+const COMMON: &str = "fajr|dhuhr|dohr|asr|maghrib|isha|icha|salah|salat|jumua|jumuah|adhan|iqama|iman|islam|ramadan|imam|\
+    support|contact|les|des|the|فجر|ظهر|عصر|مغرب|عشاء|صلاة|جمعة|اذان|اقامة|ايمان|اسلام|رمضان|امام";
+/// Un nom affiché qui porte un de ces mots est celui d'un lieu : cherché en entier seulement.
+const PLACES: &str = "mosquee|mosque|masjid|centre|center|association|islamique|islamic|culturel|مسجد|جامع|جمعية|مركز";
 
 /// Repères repliés par [`parole::fold`] : minuscules, sans accents, alif simple.
-const SECRET_CUES: &[&str] = &[
-    "mot de passe",
-    "mots de passe",
-    "mdp",
-    "password",
-    "passwd",
-    "pwd",
-    "passcode",
-    "code pin",
-    "pin code",
-    "pin",
-    "otp",
-    "code secret",
-    "code d acces",
-    "code de verification",
-    "code de confirmation",
-    "code de securite",
-    "code de connexion",
-    "verification code",
-    "security code",
-    "access code",
-    "كلمة السر",
-    "كلمة المرور",
-    "كلمة سري",
-    "كلمة مروري",
-    "الرقم السري",
-    "الرمز السري",
-    "رمز التحقق",
-    "رمز الدخول",
-];
-const SECRET_LINKS: &[&str] = &["est", "is", "etait", "was", "هو", "هي"];
+const SECRET_CUES: &str = "mot de passe|mots de passe|mdp|password|passwd|pwd|passcode|code pin|pin code|pin|otp|code secret|\
+    code d acces|code de verification|code de confirmation|code de securite|code de connexion|\
+    verification code|security code|access code|كلمة السر|كلمة المرور|كلمة سري|كلمة مروري|الرقم السري|\
+    الرمز السري|رمز التحقق|رمز الدخول";
+const SECRET_LINKS: &[&str] = &["est", "c est", "is", "etait", "was", "هو", "هي"];
 
-const NAME_CUES: &[&str] = &["je m appelle", "moi c est", "mon nom est", "my name is", "my name s", "اسمي"];
+const NAME_CUES: &str = "je m appelle|mon nom est|my name is|my name s|اسمي";
 /// Champs d'un formulaire : repères seulement devant `:`.
-const NAME_LABELS: &[&str] = &["nom", "prenom", "name", "الاسم"];
+const NAME_LABELS: &str = "nom|prenom|name|الاسم";
 const NAME_PARTICLES: &[&str] = &["ben", "bin", "ibn", "al", "el", "abu", "abou", "بن", "ابن", "ابو", "عبد"];
 
 const STREETS_BEFORE: &[&str] =
@@ -151,8 +109,8 @@ impl Reader<'_> {
         last
     }
 
-    fn cue(&self, at: usize, cues: &[&str]) -> Option<usize> {
-        cues.iter().filter_map(|cue| self.phrase(at, cue.split(' '))).max()
+    fn cue(&self, at: usize, cues: &str) -> Option<usize> {
+        cues.split('|').filter_map(|cue| self.phrase(at, cue.split(' '))).max()
     }
 
     fn initial(&self, word: usize) -> char {
@@ -176,8 +134,11 @@ impl Reader<'_> {
             };
             let folded: Vec<char> = text.chars().map(domain::response::fold).collect();
             let parts: Vec<String> = words(&folded).into_iter().map(|w| w.norm).collect();
-            let telling = |part: &String| part.chars().count() > 2 && !COMMON.contains(&part.as_str());
-            if !parts.iter().any(telling) {
+            let listed =
+                |part: &str, list: &str| list.split('|').any(|word| word == part.strip_prefix("ال").unwrap_or(part));
+            let telling = |part: &String| part.chars().count() > 2 && !listed(part, COMMON) && !listed(part, PLACES);
+            let person = name && !parts.iter().any(|part| listed(part, PLACES));
+            if parts.len() < 2 && !parts.iter().any(telling) {
                 continue;
             }
             for at in 0..self.words.len() {
@@ -185,7 +146,7 @@ impl Reader<'_> {
                     spans.extend(self.span(at, last, kind));
                 }
             }
-            for word in self.words.iter().filter(|_| name) {
+            for word in self.words.iter().filter(|_| person) {
                 let bare = word.norm.strip_prefix(['و', 'ل', 'ب', 'ف']).unwrap_or(&word.norm);
                 if parts.iter().any(|part| telling(part) && (*part == word.norm || part == bare)) {
                     spans.push((word.start, word.end, kind));
@@ -224,7 +185,11 @@ impl Reader<'_> {
         } else {
             self.words.get(at).filter(|w| w.is_number(1, 4))?;
             let street = if self.joined(at) && is(at + 1, &["bis", "ter", "quater"]) { at + 2 } else { at + 1 };
-            if !(at..street).all(|w| self.joined(w)) {
+            if !(at..street).all(|w| self.joined(w) || matches!(self.between(w), [',', ' '])) {
+                return None;
+            }
+            // « 1 place disponible » n'est pas une adresse.
+            if is(street, &["place"]) && !is(street + 1, STREET_LEADS) && !self.capital(street + 1) {
                 return None;
             }
             if is(street, STREETS_BEFORE) {
@@ -243,11 +208,17 @@ impl Reader<'_> {
                     + 1
             }
         };
-        let near = self.between(last);
-        let close = near.len() <= 4 && near.iter().filter(|c| **c == '\n').count() <= 1;
-        let postcode = self.words.get(last + 1).is_some_and(|w| w.is_number(4, 5));
-        if close && postcode && self.joined(last + 1) && self.capital(last + 2) {
-            last = self.capitals(last + 2);
+        // Code postal (cinq chiffres, ou quatre devant une majuscule) et ville, à trois mots au plus de la voie.
+        let near = |w: usize| {
+            let gap = self.between(w);
+            gap.len() <= 4 && gap.iter().filter(|c| **c == '\n').count() <= 1
+        };
+        let postcode = |w: usize| {
+            let number = |min| self.words.get(w).is_some_and(|w| w.is_number(min, 5));
+            self.joined(w) && (number(5) || (number(4) && self.capital(w + 1)))
+        };
+        if let Some(code) = (last + 1..last + 4).take_while(|&w| near(w - 1)).find(|&w| postcode(w)) {
+            last = self.capitals(code + 1);
         }
         self.span(at, last, Kind::Address)
     }
@@ -258,34 +229,44 @@ impl Reader<'_> {
     }
 
     /// Mot de passe ou code secret annoncé. Après `:` ou `=` (dans les `SECRET_REACH` signes), le mot qui suit est pris
-    /// tel quel ; sans eux, seulement s'il porte un chiffre ou un signe (« mot de passe oublié » reste lisible).
+    /// tel quel ; sans eux, le premier des quatre mots suivants qui porte un chiffre ou un signe, avec des lettres si
+    /// d'autres mots que « est » le précèdent (« mot de passe oublié » ou « changé à 17h30 » restent lisibles).
     fn secret(&self, at: usize) -> Option<Span> {
         const SECRET_REACH: usize = 40;
-        let cue = self.words.get(self.cue(at, SECRET_CUES)?)?.end;
+        let mut from = self.words.get(self.cue(at, SECRET_CUES)?)?.end;
         let stop = |c: char| matches!(c, '\n' | '\0' | '.' | '!' | '?' | ',' | ';');
         // `17:30` est une heure, pas une annonce.
         let digit = |i: usize| sign(self.text, i).is_numeric();
-        let mark = (cue..cue + SECRET_REACH)
+        let mark = (from..from + SECRET_REACH)
             .take_while(|&i| !stop(sign(self.text, i)))
             .find(|&i| matches!(sign(self.text, i), ':' | '=') && !(digit(i - 1) && digit(i + 1)));
-        let mut start = self.value_start(mark.map_or(cue, |i| i + 1))?;
-        let link = self.words.iter().find(|w| w.start == start && w.is(SECRET_LINKS));
-        if let Some(link) = link.filter(|_| mark.is_none()) {
-            start = self.value_start(link.end)?;
+        from = mark.map_or(from, |i| i + 1);
+        let telling = |c: &char| c.is_numeric() || "@#$%&*_+=~^".contains(*c);
+        let mut letters = 0;
+        for _ in 0..4 {
+            let start = self.value_start(from)?;
+            let chunk = self.text.get(start..)?.split(|c| c.is_whitespace()).next().filter(|c| !c.is_empty())?;
+            let closing =
+                chunk.iter().rev().take_while(|c| matches!(c, '.' | ',' | ';' | ')' | '"' | '»' | '”')).count();
+            let value = chunk.get(..chunk.len() - closing)?;
+            let likely = value.len() >= 4 && value.iter().any(telling);
+            if mark.is_some() || (likely && value.iter().filter(|c| c.is_alphabetic()).count() >= letters) {
+                return (!value.is_empty()).then_some((start, start + value.len(), Kind::Secret));
+            }
+            if chunk.last().is_some_and(|c| stop(*c)) {
+                return None;
+            }
+            if !SECRET_LINKS.contains(&parole::fold(&chunk.iter().collect::<String>()).as_str()) {
+                letters = 2;
+            }
+            from = start + chunk.len();
         }
-        let rest = self.text.get(start..)?;
-        let value = rest.split(|c| c.is_whitespace()).next()?;
-        let closing = value.iter().rev().take_while(|c| matches!(c, '.' | ',' | ';' | ')' | '"' | '»' | '”')).count();
-        let value = value.get(..value.len() - closing)?;
-        let telling = |c: &char| c.is_numeric() || "@#$%&*!_+=~^".contains(*c);
-        let bare = value.iter().rev().skip_while(|c| matches!(c, '!' | '?'));
-        let likely = value.len() >= 4 && bare.into_iter().any(telling);
-        (!value.is_empty() && (mark.is_some() || likely)).then_some((start, start + value.len(), Kind::Secret))
+        None
     }
 
-    /// Début de la valeur après `at` : blancs (une fin de ligne au plus) et guillemets passés.
+    /// Début de la valeur après `at` : blancs (une fin de ligne au plus), virgule et guillemets passés.
     fn value_start(&self, at: usize) -> Option<usize> {
-        let skipped = |c: &char| c.is_whitespace() || matches!(c, '(' | '"' | '«' | '“');
+        let skipped = |c: &char| c.is_whitespace() || matches!(c, ',' | '(' | '"' | '«' | '“');
         let gap: Vec<char> = self.text.get(at..)?.iter().copied().take_while(skipped).collect();
         (gap.iter().filter(|c| **c == '\n').count() <= 1).then_some(at + gap.len())
     }
@@ -349,8 +330,21 @@ mod tests {
         check(&known, &cases)?;
         // Un compte au nom d'une mosquée n'efface pas les mots courants ; un nom trop court non plus.
         let known = [Known::Name("Mosquée de Lyon"), Known::Name("Centre"), Known::Name("Li"), Known::Name(" ")];
-        let cases =
-            [("la mosquée de Lille, au centre, li", "la mosquée de Lille, au centre, li"), ("À Lyon", "À [NOM_1]")];
+        let cases = [
+            ("la mosquée de Lille, au centre, li", "la mosquée de Lille, au centre, li"),
+            ("À Lyon", "À Lyon"),
+            ("la mosquee de lyon", "la [NOM_1]"),
+        ];
+        check(&known, &cases)?;
+        // Ni une prière ni un mot du métier, même quand c'est aussi un nom.
+        let known =
+            [Known::Name("Iman Fajr"), Known::Name("Islam"), Known::Name("إيمان المغرب"), Known::Name("مسجد النور")];
+        let cases = [
+            ("iman, islam, Fajr à 06:12", "iman, islam, Fajr à 06:12"),
+            ("iman fajr", "[NOM_1]"),
+            ("المغرب والإيمان في النور", "المغرب والإيمان في النور"),
+            ("في مسجد النور", "في [NOM_1]"),
+        ];
         check(&known, &cases)?;
         // Bornes : refus au lieu d'un masquage partiel.
         assert!(redact("a", &[Known::Name("Ali"); AI_REDACT_KNOWN_MAX]).is_ok());
@@ -372,6 +366,7 @@ mod tests {
             ("اسمي أحمد بن علي", "اسمي [NOM_1]"),
             ("اسمي أحمد ok merci", "اسمي [NOM_1] ok merci"),
             ("Je m'appelle A B C D E", "Je m'appelle [NOM_1] E"),
+            ("moi c'est pareil", "moi c'est pareil"),
             // Sans nom annoncé, rien n'est touché.
             ("le nom de la mosquée est faux", "le nom de la mosquée est faux"),
             ("je suis imam à Lyon", "je suis imam à Lyon"),
@@ -400,12 +395,21 @@ mod tests {
             ("12 rue Hugo ---- 69007 Lyon", "[ADR_1] ---- 69007 Lyon"),
             ("12 rue Hugo, 75 Paris", "[ADR_1], 75 Paris"),
             ("12 rue Hugo, 75011, Paris", "[ADR_1], 75011, Paris"),
-            ("12 rue Hugo, 75011 bonjour", "[ADR_1], 75011 bonjour"),
+            ("12 rue Hugo, 2026 bonjour", "[ADR_1], 2026 bonjour"),
             ("I live at 221 Big Old Red Baker Street", "I live at 221 Big Old Red Baker Street"),
             ("I live at 221 Baker, Street", "I live at 221 Baker, Street"),
+            ("12, rue des Lilas 75011 Paris", "[ADR_1]"),
+            ("12 rue victor hugo 75011 paris merci", "[ADR_1] merci"),
+            ("12 rue victor hugo marie curie 75011 paris", "[ADR_1] hugo marie curie 75011 paris"),
+            ("12 rue victor hugo marie 75011 paris", "[ADR_1]"),
+            ("12 rue Hugo -- 69007 Lyon", "[ADR_1]"),
+            ("3 place Bellecour", "[ADR_1]"),
+            ("12 ; rue Hugo", "12 ; rue Hugo"),
+            ("12 rue victor et mon écran", "[ADR_1] et mon écran"),
+            ("12 rue Hugo 1000 Bruxelles", "[ADR_1]"),
             // Un nombre et un mot courants ne font pas une adresse.
             ("3 écrans dans la rue", "3 écrans dans la rue"),
-            ("version 12, rue calme", "version 12, rue calme"),
+            ("il reste 1 place disponible", "il reste 1 place disponible"),
             ("4 Écrans Noirs", "4 Écrans Noirs"),
             ("75011 Paris", "75011 Paris"),
         ];
@@ -420,6 +424,11 @@ mod tests {
             ("Mot de passe : soleil", "Mot de passe : [SECRET_1]"),
             ("Mot de passe du compte :\n« soleil »", "Mot de passe du compte :\n« [SECRET_1] »"),
             ("password=abc", "password=[SECRET_1]"),
+            ("mon mot de passe, c'est Soleil42", "mon mot de passe, c'est [SECRET_1]"),
+            ("mot de passe c’est 4821", "mot de passe c’est [SECRET_1]"),
+            ("mot de passe actuel est Soleil42", "mot de passe actuel est [SECRET_1]"),
+            ("mdp provisoire Soleil42", "mdp provisoire [SECRET_1]"),
+            ("mot de passe wifi du bureau Soleil42", "mot de passe wifi du bureau [SECRET_1]"),
             ("mdp 2: soleil", "mdp 2: [SECRET_1]"),
             ("mdp:4821", "mdp:[SECRET_1]"),
             ("code PIN 4821, merci", "code PIN [SECRET_1], merci"),
@@ -429,6 +438,13 @@ mod tests {
             ("mot de passe oublié !", "mot de passe oublié !"),
             ("mon mot de passe est incorrect", "mon mot de passe est incorrect"),
             ("mot de passe changé à 17:30", "mot de passe changé à 17:30"),
+            ("mot de passe changé à 17h30", "mot de passe changé à 17h30"),
+            ("code pin 123", "code pin 123"),
+            ("mot de passe oublié A1234", "mot de passe oublié A1234"),
+            ("mdp provisoire ab12", "mdp provisoire [SECRET_1]"),
+            ("mot de passe oublié depuis 2026", "mot de passe oublié depuis 2026"),
+            ("mot de passe oublié. Écran42", "mot de passe oublié. Écran42"),
+            ("mot de passe perdu un deux trois Soleil42", "mot de passe perdu un deux trois Soleil42"),
             ("mot de passe oublié. Écran : noir", "mot de passe oublié. Écran : noir"),
             ("mot de passe :\n\nBonjour", "mot de passe :\n\nBonjour"),
             ("code erreur 4821", "code erreur 4821"),

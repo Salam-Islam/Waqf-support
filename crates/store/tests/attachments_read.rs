@@ -203,7 +203,7 @@ async fn ac_p1_t7_retried_images_are_queued_in_order() -> TestResult {
 }
 
 /// Audit du 22 déc. 2026 (R2) : une image par message à tour de rôle, les plus anciennes d'abord ; une image déjà essayée
-/// laisse son tour à la suivante du même message.
+/// compte pour le tour de son message.
 #[tokio::test]
 async fn ac_p1_t7_pending_images_take_turns_between_messages() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -220,7 +220,8 @@ async fn ac_p1_t7_pending_images_take_turns_between_messages() -> TestResult {
     };
     assert_eq!(queued(&[], 10).await?, [0, 3, 1, 4, 2]);
     assert_eq!(queued(&[], 2).await?, [0, 3]);
-    assert_eq!(queued(&ids[..1], 10).await?, [1, 3, 2, 4]);
+    // L'image essayée garde sa place dans le compte : son message passe derrière.
+    assert_eq!(queued(&ids[..1], 10).await?, [3, 1, 4, 2]);
     Ok(())
 }
 
