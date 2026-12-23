@@ -1,0 +1,75 @@
+{#- Une ligne ajoutée ou retirée : un signe, un mot pour le lecteur d'écran et `<ins>` / `<del>`, jamais la couleur seule. #}
+{% extends "page.html" %}
+{% block title %}{{ heading }} · {{ a.title }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/kb/{{ a.id }}/history">{{ tr.msg("kb-history") }}</a></p>
+<h1>{{ heading }}</h1>
+<p lang="{{ a.lang }}" dir="{{ a.dir }}"><bdi>{{ a.title }}</bdi></p>
+</div>
+</header>
+<form class="response-form" method="get" action="/kb/{{ a.id }}/history/{{ number }}">
+<label>{{ tr.msg("kb-history-with") }}
+<select name="with">
+{%- for (value, label, chosen) in choices %}
+<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ label }}</option>
+{%- endfor %}
+</select></label>
+<p><button class="btn">{{ tr.msg("kb-history-compare") }}</button></p>
+</form>
+{%- match shown -%}
+{%- when Shown::Compared with (c) %}
+{%- let added = tr.msg("kb-history-added") %}
+{%- let removed = tr.msg("kb-history-removed") %}
+{%- if c.title.is_none() && c.changes.is_empty() && c.lines.rows.is_empty() %}
+<p>{{ tr.msg("kb-history-same") }}</p>
+{%- else %}
+{%- if let Some((old, new)) = c.title %}
+<h2>{{ tr.msg("kb-field-title") }}</h2>
+<div class="response-text diff" lang="{{ a.lang }}" dir="{{ a.dir }}">
+{%- if let Some(old) = old -%}
+<div><del><span aria-hidden="true">− </span><span class="visually-hidden" lang="{{ tr.lang() }}">{{ removed }} </span>{{ old }}</del></div>
+{%- endif -%}
+<div><ins><span aria-hidden="true">+ </span><span class="visually-hidden" lang="{{ tr.lang() }}">{{ added }} </span>{{ new }}</ins></div></div>
+{%- endif %}
+{%- if !c.changes.is_empty() %}
+<h2>{{ tr.msg("kb-history-details") }}</h2>
+<ul class="cles diff" role="list">
+{%- for change in c.changes %}
+<li><span>{{ tr.msg(change.label) }}</span>
+<span><del><span aria-hidden="true">− </span><span class="visually-hidden">{{ removed }} </span><bdi>{{ change.before }}</bdi></del>
+<ins><span aria-hidden="true">+ </span><span class="visually-hidden">{{ added }} </span><bdi>{{ change.after }}</bdi></ins></span></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+<h2>{{ tr.msg("kb-field-body") }}</h2>
+{%- if c.lines.rows.is_empty() %}
+<p>{{ tr.msg("kb-history-same-text") }}</p>
+{%- else %}
+<div class="response-text diff" lang="{{ a.lang }}" dir="{{ a.dir }}">
+{%- for row in c.lines.rows -%}
+{%- match row -%}
+{%- when Row::Same with (text) -%}
+<div>{% if text.is_empty() %}<br>{% else %}{{ text }}{% endif %}</div>
+{%- when Row::Added with (text) -%}
+<div><ins><span aria-hidden="true">+ </span><span class="visually-hidden" lang="{{ tr.lang() }}">{{ added }} </span>{{ text }}</ins></div>
+{%- when Row::Removed with (text) -%}
+<div><del><span aria-hidden="true">− </span><span class="visually-hidden" lang="{{ tr.lang() }}">{{ removed }} </span>{{ text }}</del></div>
+{%- when Row::Hidden with (count) -%}
+<div class="hint" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">{{ tr.with("kb-history-hidden", *count) }}</div>
+{%- endmatch -%}
+{%- endfor -%}
+</div>
+{%- if c.lines.cut > 0 %}
+<p class="hint">{{ tr.with("kb-history-cut", c.lines.cut) }}</p>
+{%- endif %}
+{%- endif %}
+{%- endif %}
+{%- when Shown::Broken %}
+<p role="alert" class="form-error">{{ tr.msg("kb-history-broken") }}</p>
+{%- when Shown::Busy %}
+<p role="alert" class="form-error">{{ tr.msg("kb-history-busy") }}</p>
+{%- endmatch %}
+{% endblock %}

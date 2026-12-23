@@ -1,5 +1,5 @@
-//! Limitation des tentatives par empreinte d'IP (P0-T8b2a) ou d'adresse (P0-T8b3b), en mémoire : une seule instance en
-//! P0 (OPERATIONS). Fenêtre fixe par clé ; table bornée qui, pleine, évince la clé la plus ancienne (relecture de
+//! Limitation des tentatives par empreinte d'IP (P0-T8b2a) ou d'adresse (P0-T8b3b), et des exports des chiffres par compte
+//! (P2-T6b), en mémoire : une seule instance en P0 (OPERATIONS). Fenêtre fixe par clé ; table bornée qui, pleine, évince la clé la plus ancienne (relecture de
 //! sécurité de P0, M1 : refuser toute clé nouvelle bloquait la connexion de tous).
 
 use std::collections::HashMap;
@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use domain::audit::IpHash;
-use domain::{Timestamp, limits};
+use domain::{AgentId, Timestamp, limits};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -43,6 +43,14 @@ impl RateLimiter<[u8; 32]> {
     #[must_use]
     pub fn recovery_ip_account() -> Self {
         Self::new(limits::RECOVERY_ATTEMPT_WINDOW, limits::RECOVERY_MAX_ATTEMPTS_PER_IP_AND_ACCOUNT)
+    }
+}
+
+impl RateLimiter<AgentId> {
+    /// Export CSV des chiffres : `REPORT_EXPORT_MAX_PER_WINDOW` par `REPORT_EXPORT_WINDOW` et par compte.
+    #[must_use]
+    pub fn report_export() -> Self {
+        Self::new(limits::REPORT_EXPORT_WINDOW, limits::REPORT_EXPORT_MAX_PER_WINDOW)
     }
 }
 

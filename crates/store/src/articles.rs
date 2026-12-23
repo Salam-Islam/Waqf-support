@@ -369,7 +369,8 @@ async fn lock(tx: &mut PgConnection, id: ArticleId) -> Result<Locked, ArticlesEr
     })
 }
 
-async fn latest(tx: &mut PgConnection, id: ArticleId) -> Result<Option<ArticleVersion>, ArticlesError> {
+/// Le dernier numéro publié, lisible ou non ; `None` si l'article n'a jamais été publié.
+pub async fn latest(tx: &mut PgConnection, id: ArticleId) -> Result<Option<ArticleVersion>, ArticlesError> {
     let sql = "SELECT max(number)::bigint FROM article_versions WHERE article_id = $1::uuid";
     number(sqlx::query_scalar(sql).bind(id.as_uuid().to_string()).fetch_one(tx).await?)
 }

@@ -24,6 +24,7 @@ mod events;
 mod frame;
 mod help_article;
 mod help_center;
+mod help_history;
 mod help_preview;
 mod history;
 mod i18n;
@@ -127,6 +128,8 @@ struct AppState {
     kb_previews: Arc<tokio::sync::Semaphore>,
     /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b) ; sans elle, ils disent qu'ils ne sont pas servis.
     reports: Option<PgPool>,
+    /// Exports CSV de ces chiffres, comptés par compte.
+    exports: Arc<rate_limit::RateLimiter<domain::AgentId>>,
     /// Formulaire de contact public (P3-T1d) ; éteint, ses adresses répondent 404.
     contact_form: Option<Arc<contact_form::Desk>>,
 }
@@ -259,6 +262,7 @@ fn build(
         reports: options.reports,
         contact_form,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
+        exports: Arc::new(rate_limit::RateLimiter::report_export()),
     };
     Ok(Router::new()
         .route("/", get(index))
@@ -412,6 +416,8 @@ fn build(
             "/kb/collections",
             post(help_article::collect).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
         )
+        .route("/kb/{id}/history", get(help_history::list))
+        .route("/kb/{id}/history/{number}", get(help_history::compare))
         .route("/kb/preview", post(help_preview::preview).layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)))
         .route(
             "/kb/{id}",

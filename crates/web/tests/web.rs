@@ -583,7 +583,7 @@ fn ac_p1_t22_token_contrasts_pass_aa() -> R<()> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/jetons.json");
     let reference: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
     let text = [
-        ("encre", ["papier", "lettre", "cote", "action-fond", "prudence-fond"].as_slice()),
+        ("encre", ["papier", "lettre", "cote", "action-fond", "prudence-fond", "fait-fond", "alerte-fond"].as_slice()),
         ("encre-2", ["papier", "lettre", "cote", "action-fond"].as_slice()),
         ("encre-3", ["papier", "lettre", "cote"].as_slice()),
         ("action", ["papier", "lettre", "cote", "action-fond"].as_slice()),
