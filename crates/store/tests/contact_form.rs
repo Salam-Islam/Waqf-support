@@ -12,7 +12,7 @@ use domain::{AgentId, ContactId, ConversationId, EmailAddress, MailboxId, Role, 
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::ack::{self, Acked};
-use store::contact_form::{Creation, Spend, purge, spend};
+use store::contact_form::{Creation, Effect, Spend, purge, spend};
 use store::conversation::RepoError;
 use store::erasure::{self, Erased, ErasureReauth};
 use store::inbox::{AddressRequests, address_requests};
@@ -192,7 +192,7 @@ async fn create(
     key: &IdempotencyKey,
     now: Timestamp,
 ) -> Result<Creation, RepoError> {
-    store::contact_form::create(pool, request, key, None, now).await
+    store::contact_form::create(pool, request, key, None, Effect::Open, now).await
 }
 
 fn created(done: Creation) -> TestResult<ConversationId> {
@@ -292,6 +292,26 @@ async fn ac_p3_t1_idempotency_key_replays_first_response() -> TestResult {
     assert_eq!(rows(&admin).await?, before);
     let late = after(limits::IDEMPOTENCY_KEEP)?;
     assert_eq!(create(&pool, &request(1, EMAIL, MESSAGE)?, &key(1)?, late).await?, Creation::ProofExpired);
+    Ok(())
+}
+
+/// P3-T1d, limite par adresse : rien ne s'ouvre et aucun accusé ne part, boîte allumée comprise ; clé et défi se comportent
+/// comme d'habitude, et une relance reste sans effet même quand la limite est passée.
+#[tokio::test]
+async fn ac_p3_t1d_silent_request_behaves_like_an_open_one() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    mailbox(&admin).await?;
+    let from = EmailAddress::parse(FROM)?;
+    let first = request(1, EMAIL, MESSAGE)?;
+    let silent = store::contact_form::create(&pool, &first, &key(1)?, Some(&from), Effect::Silent, now()?).await?;
+    assert_eq!(silent, Creation::Silenced);
+    let kept = rows(&admin).await?;
+    assert_eq!(kept, [0, 0, 0, 0, 0, 0, 1, 1], "la clé et le défi seulement");
+    assert_eq!(create(&pool, &first, &key(1)?, now()?).await?, Creation::Silenced);
+    assert_eq!(create(&pool, &request(2, EMAIL, "Autre")?, &key(1)?, now()?).await?, Creation::KeyReused);
+    assert_eq!(create(&pool, &first, &key(2)?, now()?).await?, Creation::ProofSpent);
+    assert_eq!(rows(&admin).await?, kept);
     Ok(())
 }
 
@@ -416,7 +436,7 @@ async fn acked(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResult<b
     };
     let request = submission.admit(&DisposableDomains::default(), &Easy)?;
     let from = EmailAddress::parse(FROM)?;
-    match store::contact_form::create(pool, &request, &key(n)?, Some(&from), at).await? {
+    match store::contact_form::create(pool, &request, &key(n)?, Some(&from), Effect::Open, at).await? {
         Creation::Created { conversation } => Ok(sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM outbox o JOIN messages m ON m.id = o.message_id
                             WHERE o.kind = 'ack_email' AND m.conversation_id = $1::uuid)",

@@ -19,10 +19,7 @@ impl AckTo {
 
     /// Sans son étiquette (`support+r.x@…` devient `support@…`), pour reconnaître nos propres adresses.
     pub fn untagged(&self) -> String {
-        match self.as_str().split_once('@') {
-            Some((local, domain)) => format!("{}@{domain}", local.split('+').next().unwrap_or(local)),
-            None => self.as_str().to_owned(),
-        }
+        self.0.untagged()
     }
 }
 

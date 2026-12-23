@@ -877,13 +877,13 @@ CREATE TABLE contact_form_challenges (
   expires_at timestamptz NOT NULL                      -- index contact_form_challenges_expires_at_idx
 );
 
--- État : Existe (migration 0100, P3-T1b). Réponses déjà données du formulaire (`Idempotency-Key`), gardées 24 heures
+-- État : Existe (migration 0100, modifiée par 0111, P3-T1b et d). Réponses déjà données du formulaire (`Idempotency-Key`), gardées 24 heures
 -- (`limits::IDEMPOTENCY_KEEP`) puis oubliées. L'empreinte de la demande est salée par la clé, que la base ne garde pas :
 -- aucune donnée personnelle, rien à effacer. app_rw : SELECT, INSERT, DELETE ; rien pour app_ro.
 CREATE TABLE contact_form_replies (
   key_sha256      bytea PRIMARY KEY CHECK (octet_length(key_sha256) = 32),
   request_sha256  bytea NOT NULL CHECK (octet_length(request_sha256) = 32),
-  conversation_id uuid NOT NULL REFERENCES conversations(id),
+  conversation_id uuid REFERENCES conversations(id),   -- vide : au-delà de la limite par adresse, rien n'a été ouvert (0111)
   expires_at      timestamptz NOT NULL                 -- index contact_form_replies_expires_at_idx
 );
 

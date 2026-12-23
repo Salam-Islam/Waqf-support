@@ -1,6 +1,6 @@
 //! Formulaire de contact (P3-T1, SPEC F-WIDGET-4b et 6) : usage unique des défis de preuve de travail, puis création de la
 //! demande, **en une transaction** (contact provisoire, demande ouverte par `domain::decide`, événements, message, accusé
-//! de réception à envoyer s'il est allumé, réponse gardée pour une relance). Aucune route ne l'appelle encore (P3-T1d). L'heure vient de
+//! de réception à envoyer s'il est allumé, réponse gardée pour une relance). Appelée par `web::contact_form` (P3-T1d). L'heure vient de
 //! l'horloge injectée (`now`), jamais de celle de la base.
 
 use domain::ack::form_ack_to;
@@ -22,7 +22,17 @@ pub enum Spend {
     Expired,
 }
 
-/// Issue d'une création. Aucune ne dit si l'adresse était connue, ni si un accusé part (il dépend de l'adresse tapée). Hors `Created`, rien n'est écrit.
+/// Effet d'une demande admise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// Ouvre la demande.
+    Open,
+    /// Trop de demandes pour cette adresse : rien ne s'ouvre et aucun accusé ne part, mais la clé et le défi se comportent
+    /// comme d'habitude. La réponse ne dit donc jamais que quelqu'un vient d'écrire avec cette adresse.
+    Silent,
+}
+
+/// Issue d'une création. Aucune ne dit si l'adresse était connue, ni si un accusé part (il dépend de l'adresse tapée). Hors `Created` et `Silenced`, rien n'est écrit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub enum Creation {
@@ -33,6 +43,8 @@ pub enum Creation {
     Replayed {
         conversation: ConversationId,
     },
+    /// Rien d'ouvert (`Effect::Silent`), maintenant ou lors du premier envoi : à répondre **comme `Created`**.
+    Silenced,
     /// Même clé pour une autre demande : 409.
     KeyReused,
     /// Le navigateur doit demander un nouveau défi.
@@ -49,6 +61,7 @@ pub async fn create(
     request: &AdmittedRequest,
     key: &IdempotencyKey,
     ack_from: Option<&EmailAddress>,
+    effect: Effect,
     now: Timestamp,
 ) -> Result<Creation, RepoError> {
     if !request.proof().may_be_replayed(now) {
@@ -69,7 +82,10 @@ pub async fn create(
         Spend::AlreadySpent => return Ok(Creation::ProofSpent),
         Spend::Expired => return Ok(Creation::ProofExpired),
     }
-    let conversation = open(&mut tx, request, ack_from, now).await?;
+    let conversation = match effect {
+        Effect::Open => Some(open(&mut tx, request, ack_from, now).await?),
+        Effect::Silent => None,
+    };
     let expires = now.checked_add(limits::IDEMPOTENCY_KEEP).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(
         "INSERT INTO contact_form_replies (key_sha256, request_sha256, conversation_id, expires_at)
@@ -77,12 +93,12 @@ pub async fn create(
     )
     .bind(&key_sha[..])
     .bind(&request_sha[..])
-    .bind(conversation.to_string())
+    .bind(conversation.map(|id| id.to_string()))
     .bind(expires.as_unix_micros())
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Creation::Created { conversation })
+    Ok(conversation.map_or(Creation::Silenced, |conversation| Creation::Created { conversation }))
 }
 
 /// La réponse déjà donnée sous cette clé, si elle vaut encore ; une réponse échue s'oublie et la clé redevient libre.
@@ -100,7 +116,7 @@ async fn replay(
     .bind(now.as_unix_micros())
     .execute(&mut *tx)
     .await?;
-    let found: Option<(Vec<u8>, String)> =
+    let found: Option<(Vec<u8>, Option<String>)> =
         sqlx::query_as("SELECT request_sha256, conversation_id::text FROM contact_form_replies WHERE key_sha256 = $1")
             .bind(&key[..])
             .fetch_optional(&mut *tx)
@@ -109,6 +125,7 @@ async fn replay(
     if known != request {
         return Ok(Some(Creation::KeyReused));
     }
+    let Some(conversation) = conversation else { return Ok(Some(Creation::Silenced)) };
     let conversation = ConversationId::parse(&conversation).map_err(|_| RepoError::Corrupt)?;
     Ok(Some(Creation::Replayed { conversation }))
 }

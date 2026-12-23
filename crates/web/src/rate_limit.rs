@@ -47,7 +47,7 @@ impl RateLimiter<[u8; 32]> {
 }
 
 impl<K: Eq + Hash + Clone> RateLimiter<K> {
-    fn new(window: Duration, max: u32) -> Self {
+    pub(crate) fn new(window: Duration, max: u32) -> Self {
         Self { window, max, entries: Mutex::new(HashMap::new()) }
     }
 

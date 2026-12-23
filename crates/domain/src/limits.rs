@@ -283,6 +283,24 @@ pub const IDEMPOTENCY_KEY_MAX_BYTES: usize = 64;
 pub const IDEMPOTENCY_KEEP: Duration = Duration::from_hours(24);
 /// Domaines jetables de la liste configurée.
 pub const WIDGET_DISPOSABLE_DOMAINS_MAX: usize = 10_000;
+/// Débit du formulaire (P3-T1d, F-WIDGET-6), en mémoire et avant toute transaction. Envois et défis demandés, par IP (ou
+/// /64 en IPv6) et par réseau (/24 ou /48 : un opérateur mobile y met beaucoup d'abonnés), par `WIDGET_RATE_WINDOW`.
+pub const WIDGET_RATE_WINDOW: Duration = Duration::from_mins(10);
+pub const WIDGET_RATE_PER_IP: u32 = 10;
+pub const WIDGET_RATE_PER_NETWORK: u32 = 60;
+pub const WIDGET_RATE_CHALLENGES_PER_IP: u32 = 30;
+pub const WIDGET_RATE_CHALLENGES_PER_NETWORK: u32 = 180;
+/// Demandes admises (preuve de travail vérifiée) par heure : pour une même adresse, étiquette `+…` retirée, puis en tout
+/// (environ 100 demandes par **jour** attendues, tous canaux).
+pub const WIDGET_RATE_ADMITTED_WINDOW: Duration = Duration::from_hours(1);
+pub const WIDGET_RATE_PER_ADDRESS: u32 = 5;
+pub const WIDGET_RATE_GLOBAL: u32 = 120;
+/// Corps d'une demande en JSON : le message le plus lourd (`WIDGET_MESSAGE_RAW_MAX_BYTES`), échappements et champs compris.
+pub const WIDGET_BODY_MAX_BYTES: usize = 64 * KIB;
+/// Durée d'une requête du formulaire, lecture du corps comprise : au-delà, elle est abandonnée et sa transaction annulée.
+pub const WIDGET_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Sites admis à montrer le formulaire (`widget_origins`), en plus du nôtre.
+pub const WIDGET_ORIGINS_MAX: usize = 20;
 
 /// Texte d'un message stocké (contrainte SQL de `DATA_MODEL.md`).
 pub const MESSAGE_BODY_MAX_CHARS: usize = 200_000;

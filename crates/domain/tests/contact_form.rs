@@ -386,3 +386,16 @@ proptest! {
         }
     }
 }
+
+/// P3-T1d : débits, taille et durée d'une requête du formulaire (SPEC F-WIDGET-6).
+#[test]
+fn ac_p3_t1d_rate_limits_match_spec() {
+    let minutes = std::time::Duration::from_mins;
+    assert_eq!((limits::WIDGET_RATE_WINDOW, limits::WIDGET_RATE_ADMITTED_WINDOW), (minutes(10), minutes(60)));
+    assert_eq!((limits::WIDGET_RATE_PER_IP, limits::WIDGET_RATE_PER_NETWORK), (10, 60));
+    assert_eq!((limits::WIDGET_RATE_CHALLENGES_PER_IP, limits::WIDGET_RATE_CHALLENGES_PER_NETWORK), (30, 180));
+    assert_eq!((limits::WIDGET_RATE_PER_ADDRESS, limits::WIDGET_RATE_GLOBAL), (5, 120));
+    assert_eq!((limits::WIDGET_BODY_MAX_BYTES, limits::WIDGET_ORIGINS_MAX), (65_536, 20));
+    assert_eq!(limits::WIDGET_REQUEST_TIMEOUT, std::time::Duration::from_secs(10));
+    const { assert!(limits::WIDGET_BODY_MAX_BYTES > limits::WIDGET_MESSAGE_RAW_MAX_BYTES) };
+}
