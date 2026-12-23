@@ -226,6 +226,25 @@ pub const RENDER_ANSWER_MAX_BYTES: usize = 24 * MIB;
 pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
 pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
 pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;
+/// Message du formulaire avant nettoyage, en octets : les 5 000 caractères les plus lourds (4 octets) et des blancs autour.
+pub const WIDGET_MESSAGE_RAW_MAX_BYTES: usize = 32 * KIB;
+/// Preuve de travail du formulaire (P3-T1a) : bits nuls exigés (16 : environ 65 000 hachages en moyenne, soit de l'ordre
+/// d'une seconde sur un téléphone, estimation à mesurer en P3-T2) et bornes du réglage.
+pub const WIDGET_POW_BITS: u32 = 16;
+pub const WIDGET_POW_MIN_BITS: u32 = 8;
+pub const WIDGET_POW_MAX_BITS: u32 = 24;
+/// Durée de vie d'un défi : le temps de le résoudre et d'envoyer, relances comprises.
+pub const WIDGET_POW_VALIDITY: Duration = Duration::from_mins(10);
+/// Défi et solution reçus, en octets : au-delà, refusés sans calcul.
+pub const WIDGET_POW_CHALLENGE_MAX_BYTES: usize = 128;
+pub const WIDGET_POW_SOLUTION_MAX_BYTES: usize = 20;
+/// Un défi utilisé reste inscrit ce temps après son échéance, bien plus long que `DB_STATEMENT_TIMEOUT` : une requête
+/// lente, vérifiée juste avant l'échéance, ne peut pas le réutiliser après son oubli.
+pub const WIDGET_SPENT_GRACE: Duration = Duration::from_hours(1);
+/// Défis oubliés par passage de purge, au plus.
+pub const WIDGET_SPENT_PURGE_MAX: u16 = 100;
+/// Domaines jetables de la liste configurée.
+pub const WIDGET_DISPOSABLE_DOMAINS_MAX: usize = 10_000;
 
 /// Texte d'un message stocké (contrainte SQL de `DATA_MODEL.md`).
 pub const MESSAGE_BODY_MAX_CHARS: usize = 200_000;
