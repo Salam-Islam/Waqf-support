@@ -331,7 +331,7 @@ async fn ac_p2_t8b_erasure_refused_while_busy() -> TestResult {
 /// P1-T9b3 : une copie en attente de dépôt dans « Envoyés » ne retient pas l'effacement et ne partira plus, même si son
 /// travailleur a disparu ; un dépôt en cours fait attendre l'effacement. La copie d'un autre contact reste.
 #[tokio::test]
-async fn ac_p1_t9b3_erasure_cancels_a_waiting_copy() -> TestResult {
+async fn ac_p1_t9b_erasure_cancels_a_waiting_copy() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     sqlx::raw_sql(

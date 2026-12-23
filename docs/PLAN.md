@@ -399,7 +399,7 @@ les erreurs « client » de lettre ne sont plus rangées sous `tls`. **T9c2** (r
 `sent`, audit `reply.settled_sent` ; erreur ou dossier inconnu = inchangé ; jamais de renvoi automatique), branchée dans `app` avec `send_replies`. **PR 3** (réponse envoyée → « en attente ») : capacité `CanRecordSend` (travailleur d'envoi seulement : `for_send_worker`, `disallowed-methods` et garde textuelle
 `crates/jobs/src/outbox.rs`), `Command::RecordPublicReplySent` → événement `PublicReplySent` puis `Pending` (spam ou fermé : le fait seul), appelée par `finish_sent`
 et `settle_sent` dans la transaction de `delivery = 'sent'` (idempotent) ; `claim` et `finish_failed` exigent la même capacité ; preuve Kani `kani_pending_only_after_send`.
-T9b3 (23 déc. 2026) : copie des réponses envoyées dans « Envoyés » quand `sent_copy = append` : ligne d'outbox `sent_copy` écrite avec « envoyé » (migration 0106), `jobs::sent_copy`, port `domain::ports::SentDeposit` (EMAIL §4.4). Tests d'abord : `ac_p1_t9b3_*` (TRACEABILITY).
+T9b3 (23 déc. 2026) : copie des réponses envoyées dans « Envoyés » quand `sent_copy = append` : ligne d'outbox `sent_copy` écrite avec « envoyé » (migration 0106), `jobs::sent_copy`, port `domain::ports::SentDeposit` (EMAIL §4.4). Tests d'abord : `ac_p1_t9b_*`, ligne « Copie dans « Envoyés » » de TRACEABILITY.
 
 **[ ] P1-T10 — Notes internes et mentions**
 Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.

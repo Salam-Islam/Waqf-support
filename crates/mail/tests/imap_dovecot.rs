@@ -285,7 +285,7 @@ async fn sent_copies(boxes: &mut Dovecot) -> Result<Vec<(Vec<u8>, bool)>, Error>
 /// Dossier réglé, ou trouvé par son attribut `\Sent` : la copie y est, à l'octet près et marquée lue ; la redéposer, par la
 /// même connexion ou une autre, ne fait pas de doublon, et une autre réponse s'ajoute.
 #[tokio::test]
-async fn ac_p1_t9b3_deposit_is_exact_seen_and_single() -> TestResult {
+async fn ac_p1_t9b_deposit_is_exact_seen_and_single() -> TestResult {
     for (test, folder) in [("copy-set", Some("Sent")), ("copy-special", None)] {
         let mut boxes = Dovecot::open(test).await?;
         boxes.source = ImapIdleSource::new(
@@ -306,7 +306,7 @@ async fn ac_p1_t9b3_deposit_is_exact_seen_and_single() -> TestResult {
 
 /// Le serveur a déjà rangé sa propre copie : rien n'est ajouté ni changé.
 #[tokio::test]
-async fn ac_p1_t9b3_copy_made_by_the_server_is_kept_alone() -> TestResult {
+async fn ac_p1_t9b_copy_made_by_the_server_is_kept_alone() -> TestResult {
     let mut boxes = Dovecot::open("copy-server").await?;
     boxes.admin.create("Sent").await?;
     let own = reply_raw(0xe1, 10);
@@ -318,7 +318,7 @@ async fn ac_p1_t9b3_copy_made_by_the_server_is_kept_alone() -> TestResult {
 
 /// Dossier réglé que le serveur ne connaît pas : `FolderMissing`, rien n'est créé.
 #[tokio::test]
-async fn ac_p1_t9b3_unknown_folder_is_not_created() -> TestResult {
+async fn ac_p1_t9b_unknown_folder_is_not_created() -> TestResult {
     let mut boxes = Dovecot::open("copy-unknown").await?;
     let unknown = ImapSettings { sent_folder: Some("Dossier-inconnu".into()), ..settings(&boxes.user) };
     let mut source = ImapIdleSource::new(unknown, secret("copy-unknown", PASSWORD)?, test_tls()?);
@@ -332,7 +332,7 @@ async fn ac_p1_t9b3_unknown_folder_is_not_created() -> TestResult {
 /// L'accord du serveur se perd : un relais laisse passer le contenu, puis coupe la connexion à la première réponse qui
 /// suit. La reprise trouve la copie : une seule.
 #[tokio::test]
-async fn ac_p1_t9b3_answer_lost_after_the_content_gives_one_copy() -> TestResult {
+async fn ac_p1_t9b_answer_lost_after_the_content_gives_one_copy() -> TestResult {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     const CONTENT: usize = 300_000;
     let mut boxes = Dovecot::open("copy-lost").await?;

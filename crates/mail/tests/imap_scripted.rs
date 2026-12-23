@@ -545,7 +545,7 @@ async fn ac_p1_t1_connection_cut_at_idle_is_a_failure() -> R<()> {
 /// P1-T9b3 : un dépôt que le serveur refuse (boîte pleine) n'accuse pas le dossier ; une recherche en panne ne fait pas
 /// déposer une copie de plus.
 #[tokio::test]
-async fn ac_p1_t9b3_refused_deposit_or_search_adds_nothing() -> R<()> {
+async fn ac_p1_t9b_refused_deposit_or_search_adds_nothing() -> R<()> {
     let id = SentMessageId::parse(&sent_id(12))?;
     let full = Mailbox { append: "NO [OVERQUOTA] boite pleine", ..mailbox([11], &[], &[]) };
     let (mut source, server) = serve("append-full", full).await?;
@@ -567,7 +567,7 @@ async fn ac_p1_t9b3_refused_deposit_or_search_adds_nothing() -> R<()> {
 /// P1-T9b3 : dossier non réglé. Aucun dossier `\Sent` annoncé : `FolderMissing`, rien n'est deviné d'après un nom ;
 /// connexion coupée pendant la liste : une panne, pas un dossier introuvable.
 #[tokio::test]
-async fn ac_p1_t9b3_unset_folder_is_never_guessed() -> R<()> {
+async fn ac_p1_t9b_unset_folder_is_never_guessed() -> R<()> {
     let id = SentMessageId::parse(&sent_id(12))?;
     let plain = "* LIST () \"/\" INBOX\r\n* LIST (\\Drafts) \"/\" Brouillons\r\n* LIST () \"/\" Sent\r\n";
     for (test, list, error) in

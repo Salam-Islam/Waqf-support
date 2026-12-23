@@ -197,7 +197,7 @@ const fn copied(added: u32, present: u32, failed: u32) -> Copied {
 
 /// La copie est, à l'octet près, l'email parti, sous son `Message-ID` ; une seule, pas avant une minute.
 #[tokio::test]
-async fn ac_p1_t9b3_sent_reply_is_copied_byte_for_byte() -> TestResult {
+async fn ac_p1_t9b_sent_reply_is_copied_byte_for_byte() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
@@ -221,7 +221,7 @@ async fn ac_p1_t9b3_sent_reply_is_copied_byte_for_byte() -> TestResult {
 
 /// Écrite dans la transaction de « envoyé » : si elle ne s'écrit pas, « envoyé » non plus.
 #[tokio::test]
-async fn ac_p1_t9b3_copy_line_is_written_with_the_success() -> TestResult {
+async fn ac_p1_t9b_copy_line_is_written_with_the_success() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
@@ -238,7 +238,7 @@ async fn ac_p1_t9b3_copy_line_is_written_with_the_success() -> TestResult {
 
 /// L'accord du serveur s'est perdu après le dépôt : l'essai suivant trouve la copie, sans en ajouter une seconde.
 #[tokio::test]
-async fn ac_p1_t9b3_lost_answer_gives_one_copy() -> TestResult {
+async fn ac_p1_t9b_lost_answer_gives_one_copy() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
@@ -254,7 +254,7 @@ async fn ac_p1_t9b3_lost_answer_gives_one_copy() -> TestResult {
 
 /// Un travailleur disparu en plein dépôt : reprise au bail échu, pas avant.
 #[tokio::test]
-async fn ac_p1_t9b3_expired_lease_is_resumed() -> TestResult {
+async fn ac_p1_t9b_expired_lease_is_resumed() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
@@ -271,7 +271,7 @@ async fn ac_p1_t9b3_expired_lease_is_resumed() -> TestResult {
 /// Serveur injoignable : un seul essai pour toutes les copies de la boîte, au barème puis chaque heure ; revenu, tout est
 /// déposé. La réponse ne change jamais.
 #[tokio::test]
-async fn ac_p1_t9b3_unreachable_server_then_back() -> TestResult {
+async fn ac_p1_t9b_unreachable_server_then_back() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     reply(&pool, "0190a8f0-0000-7000-8000-0000000000e2").await?;
@@ -297,7 +297,7 @@ async fn ac_p1_t9b3_unreachable_server_then_back() -> TestResult {
 
 /// Panne sans fin : la copie est abandonnée 72 h après l'envoi, avec une alerte ; la réponse reste « envoyée ».
 #[tokio::test]
-async fn ac_p1_t9b3_copy_given_up_after_72_hours() -> TestResult {
+async fn ac_p1_t9b_copy_given_up_after_72_hours() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
@@ -316,7 +316,7 @@ async fn ac_p1_t9b3_copy_given_up_after_72_hours() -> TestResult {
 /// Dossier introuvable : une seule alerte par boîte, sans adresse ni contenu ; réglé, la copie est déposée, et une nouvelle
 /// panne se signale de nouveau.
 #[tokio::test]
-async fn ac_p1_t9b3_missing_folder_alerts_once() -> TestResult {
+async fn ac_p1_t9b_missing_folder_alerts_once() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
@@ -347,7 +347,7 @@ async fn ac_p1_t9b3_missing_folder_alerts_once() -> TestResult {
 /// Envoi refusé, à refaire ou au résultat inconnu, réponse retenue (marche parallèle), boîte dont le serveur dépose la
 /// copie : aucune ligne, rien n'est déposé.
 #[tokio::test]
-async fn ac_p1_t9b3_nothing_without_a_known_success() -> TestResult {
+async fn ac_p1_t9b_nothing_without_a_known_success() -> TestResult {
     let refused = SendFailure::Permanent { code: Some(550) };
     for answer in [Err(refused), Err(SendFailure::Network), Err(SendFailure::Unknown), Ok(())] {
         let (pool, _db) = testkit::db::fresh().await?;
@@ -374,7 +374,7 @@ async fn ac_p1_t9b3_nothing_without_a_known_success() -> TestResult {
 
 /// Un avis de non-remise arrivé avant le dépôt n'empêche pas la copie : l'email est bien parti.
 #[tokio::test]
-async fn ac_p1_t9b3_bounced_reply_is_still_copied() -> TestResult {
+async fn ac_p1_t9b_bounced_reply_is_still_copied() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
@@ -393,7 +393,7 @@ async fn ac_p1_t9b3_bounced_reply_is_still_copied() -> TestResult {
 /// Ce qui est recomposé n'est plus, à l'octet près, ce qui est parti (nom de l'agent changé) : rien n'est déposé, la ligne
 /// se clôt, les autres copies passent.
 #[tokio::test]
-async fn ac_p1_t9b3_never_deposits_a_different_email() -> TestResult {
+async fn ac_p1_t9b_never_deposits_a_different_email() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
@@ -411,7 +411,7 @@ async fn ac_p1_t9b3_never_deposits_a_different_email() -> TestResult {
 
 /// Une réponse avec un fichier joint : la copie le porte aussi, à l'octet près.
 #[tokio::test]
-async fn ac_p1_t9b3_copy_carries_the_attached_file() -> TestResult {
+async fn ac_p1_t9b_copy_carries_the_attached_file() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
