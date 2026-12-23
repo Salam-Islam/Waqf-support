@@ -1,5 +1,6 @@
 //! Cœur pur du produit : règles, états et décisions. Aucune I/O, aucune horloge, aucun aléa.
 
+pub mod article;
 pub mod attachment;
 pub mod audit;
 pub mod auth;
@@ -54,7 +55,10 @@ pub use conversation_number::{
 };
 pub use display_name::{DisplayName, DisplayNameError};
 pub use email::{EmailAddress, EmailError};
-pub use ids::{AgentId, BotOpId, ContactId, ConversationId, IdError, MailboxId, MessageId, ResponseId, TagId};
+pub use ids::{
+    AgentId, ArticleId, BotOpId, CollectionId, ContactId, ConversationId, IdError, MailboxId, MessageId, ResponseId,
+    TagId,
+};
 pub use locale::{Locale, LocaleError};
 pub use role::Role;
 pub use timestamp::{Timestamp, TimestampError};

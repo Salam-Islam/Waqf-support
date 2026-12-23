@@ -1,16 +1,19 @@
-{% extends "base.html" %}
+{% extends "page.html" %}
 {% block title %}{{ tr.msg("team-member-title") }} · {% endblock %}
-{% block content %}
-<main id="main">
+{% block main %}
+<header class="page-tete">
+<div>
 <p class="back"><a href="/admin/team">{{ tr.msg("team-title") }}</a></p>
 <h1><bdi>{{ name }}</bdi></h1>
 <p>{{ tr.msg("team-member-role") }} {{ tr.msg(role) }}{% if disabled %}. {{ tr.msg("team-member-disabled") }}{% endif %}</p>
+</div>
+</header>
 {%- if !extras.is_empty() %}
 <p>{{ tr.msg("team-member-extras") }}{% if !held_any %} {{ tr.msg("team-no-extra") }}{% endif %}</p>
 {%- if held_any %}
 <ul>
 {%- for e in extras %}{% if e.held %}
-<li>{{ tr.msg(e.key) }}{% if e.soon %} {{ tr.msg("team-extra-soon") }}{% endif %}{% if let Some(until) = e.until %} ({{ tr.msg("team-until") }} <time dir="ltr" datetime="{{ until }}">{{ until }}</time>){% endif %}</li>
+<li>{{ tr.msg(e.key) }}{% if e.soon %} {{ tr.msg("team-extra-soon") }}{% endif %}{% if let Some(until) = e.until %} ({{ tr.msg("team-until") }} <time datetime="{{ until }}">{{ tr.day(until) }}</time>){% endif %}</li>
 {%- endif %}{% endfor %}
 </ul>
 {%- endif %}
@@ -37,7 +40,7 @@
 <button type="button" class="button-link" data-shortcut="kb_edit kb_publish">{{ tr.msg("team-shortcut-kb") }}</button></p>
 {%- for e in extras %}
 <p><label><input type="checkbox" name="extra" value="{{ e.value }}"{% if e.held %} checked data-held{% endif %}> {{ tr.msg(e.key) }}{% if e.soon %} {{ tr.msg("team-extra-soon") }}{% endif %}</label>
-{%- if let Some(until) = e.until %} ({{ tr.msg("team-until") }} <time dir="ltr" datetime="{{ until }}">{{ until }}</time>){% endif %}
+{%- if let Some(until) = e.until %} ({{ tr.msg("team-until") }} <time datetime="{{ until }}">{{ tr.day(until) }}</time>){% endif %}
 {%- if e.may_expire && !e.held %} <label>{{ tr.msg("team-member-days") }} <input type="number" name="days-{{ e.value }}" min="{{ days.0 }}" max="{{ days.1 }}" inputmode="numeric" size="3"></label>{% endif %}</p>
 {%- endfor %}
 </fieldset>
@@ -56,5 +59,4 @@
 </form>
 </div>
 <p id="enrol-status" aria-live="polite"></p>
-</main>
 {% endblock %}

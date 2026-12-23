@@ -2,53 +2,7 @@
 {% block content %}
 <div class="screen{% block screen_class %}{% endblock %}">
 <section class="zone volet" id="volet" data-list="/inbox?view={{ screen.view }}{{ screen.filter_query }}" data-not-reread="{{ tr.msg("saved-not-reread") }}" aria-labelledby="list-title">
-{#- Navigation (P1-T22c, DIRECTION §2) : une icône et un mot par entrée ; le pied porte les réglages et le profil. #}
-<div class="rail">
-<svg class="lattice" aria-hidden="true"><defs><pattern id="lattice-tile" width="44" height="44" patternUnits="userSpaceOnUse"><rect class="lattice-line" x="6.44" y="6.44" width="31.12" height="31.12"/><rect class="lattice-line" x="6.44" y="6.44" width="31.12" height="31.12" transform="rotate(45 22 22)"/></pattern><linearGradient id="lattice-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0.5"/></linearGradient><mask id="lattice-mask"><rect width="100%" height="100%" fill="url(#lattice-fade)"/></mask></defs><rect width="100%" height="100%" fill="url(#lattice-tile)" mask="url(#lattice-mask)"/></svg>
-<button type="button" id="volet-fold" aria-expanded="true" aria-controls="liste" data-morph-keep="aria-expanded" title='{{ tr.msg("volet-fold") }} (&#8294;[&#8297;)'><svg class="icon sens" aria-hidden="true"><use href="/static/waqf-icons.svg#volet"/></svg><span class="visually-hidden">{{ tr.msg("volet-fold") }}</span></button>
-<nav aria-label='{{ tr.msg("inbox-views") }}'>
-<ul class="rail-vues" role="list">
-{%- for v in screen.rail %}
-<li><a id="view-{{ v.name }}" class="rail-lien" href="/inbox?view={{ v.name }}"{% if let Some(here) = v.here %} aria-current="{{ here }}"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#view-{{ v.name }}"/></svg>{{ tr.msg(v.label) }}{% if let Some(count) = v.count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
-{%- endfor %}
-</ul>
-{%- if !screen.tools.is_empty() %}
-<ul class="rail-pages" role="list">
-{%- for (href, label, icon) in screen.tools %}
-<li><a class="rail-lien" href="{{ href }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg>{{ tr.msg(label) }}</a></li>
-{%- endfor %}
-</ul>
-{%- endif %}
-</nav>
-<div class="rail-pied">
-{%- if !screen.settings.is_empty() %}
-<details class="reglages" data-menu><summary class="rail-lien"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#settings"/></svg>{{ tr.msg("rail-settings") }}</summary>
-<ul class="rail-menu" role="list">
-{%- for (href, label, icon) in screen.settings %}
-<li><a href="{{ href }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg>{{ tr.msg(label) }}</a></li>
-{%- endfor %}
-</ul>
-</details>
-{%- endif %}
-<div class="rail-clavier">
-<button type="button" id="palette-open" class="icon-button" aria-label='{{ tr.msg("palette-open") }} (Ctrl K)' title='{{ tr.msg("palette-open") }} (Ctrl K)'><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#command"/></svg></button>
-<button type="button" id="shortcuts-open" class="icon-button" aria-label='{{ tr.msg("shortcuts-open") }}' title='{{ tr.msg("shortcuts-open") }}'><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#keyboard"/></svg></button>
-</div>
-<details class="profile-menu" data-menu>
-<summary title="{{ screen.agent }}"><span class="avatar avatar-agent" aria-hidden="true">{{ screen.agent_initial }}</span><span class="visually-hidden"><bdi>{{ screen.agent }}</bdi> · {{ tr.msg("profile-menu") }}</span></summary>
-<div class="profile-choices">
-<p class="profile-nom"><bdi>{{ screen.agent }}</bdi></p>
-<p id="profile-language">{{ tr.msg("profile-language") }}</p>
-<div role="group" aria-labelledby="profile-language">
-{%- for (code, name) in [("fr", "Français"), ("ar", "العربية"), ("en", "English")] %}
-<form hx-post="/preferences/language" hx-sync="this:drop"><input type="hidden" name="value" value="{{ code }}"><button class="button-link" lang="{{ code }}" aria-pressed="{% if *code == tr.lang() %}true{% else %}false{% endif %}">{{ name }}</button></form>
-{%- endfor %}
-</div>
-<form hx-post="/logout" hx-sync="this:drop"><button class="button-link">{{ tr.msg("profile-logout") }}</button></form>
-</div>
-</details>
-</div>
-</div>
+{% let nav = &screen.nav %}{% let fold = true %}{% include "rail.html" %}
 <div class="liste" id="liste">
 <div class="liste-tete">
 <h2 id="list-title">{{ tr.msg(screen.heading) }}</h2>
@@ -172,7 +126,7 @@
 </div>
 </div>
 </section>
-{% include "palette.html" %}
+{% let nav = &screen.nav %}{% include "palette.html" %}
 {#- Hors de la navigation : un dialogue dans une zone cachée figerait la page. #}
 {% include "shortcuts_help.html" %}
 <main id="main">

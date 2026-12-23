@@ -633,14 +633,18 @@ async fn ac_p1_t6_html_text_of_refused_html_and_blank_text() -> TestResult {
              --b\r\nContent-Type: text/plain\r\n\r\n{text}\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>du HTML</p>\r\n--b--\r\n"
         )
     };
-    for raw in [html_only("hostile", &hostile), parts("blanc", "  "), parts("texte", "du texte")] {
+    // Trop long, et non trop de balises : même chemin.
+    let long = format!("<p>Trop long</p><p>{}</p>", " ".repeat(domain::limits::EMAIL_HTML_MAX_KIB * 1024));
+    for raw in
+        [html_only("hostile", &hostile), html_only("long", &long), parts("blanc", "  "), parts("texte", "du texte")]
+    {
         assert_eq!(f.receive(MailFolder::Inbox, raw).await?.ingested, 1);
     }
     let bodies: Vec<(String,)> =
         sqlx::query_as("SELECT trim(body_text, E' \\r\\n') FROM messages ORDER BY id").fetch_all(&f.pool).await?;
     assert_eq!(
         bodies.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(),
-        ["Salam, l'écran est noir", "du HTML", "du texte"]
+        ["Salam, l'écran est noir", "Trop long", "du HTML", "du texte"]
     );
     Ok(())
 }
