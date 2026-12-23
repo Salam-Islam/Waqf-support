@@ -290,10 +290,15 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   l'envoi » remet le texte annulé dans le champ, avant ce que l'agent avait commencé à écrire ensuite, focus au bout.
 - Volet sur un écran bas (P1-T20i, repris par P1-T21b) : seule la file défile ; le pied (liens d'administration,
   recherche, agent, aide des raccourcis) reste en bas du volet.
-- Demande suivante (P1-T20) : « Résoudre » (e), « Mettre en pause » (z) et « Classer en spam » ouvrent la demande qui suit
-  dans la liste de gauche (celle d'avant si c'était la dernière), avec la même vue et les mêmes filtres. Seule dans la
-  vue, la demande reste affichée avec sa pastille. La liste à côté d'une demande est sa première page (50 lignes) : en
-  bas d'une page qui a une suite, ou pour une demande hors de cette page, la demande reste affichée.
+- Après un geste (P1-T22f) : « Résoudre » (e), « Mettre en pause » (z), « Spam », « Passer à » et « Remettre dans Libres »
+  laissent la demande à l'écran. Un bandeau vert clair prend la place du champ : ce qui est fait avec une coche, le geste inverse
+  en bouton léger, « Continuer ici » à trait, « Demande suivante » plein (le seul de l'écran, il a le focus : Entrée y mène).
+  La suivante est celle qui suit dans la liste de gauche (celle d'avant si c'était la dernière), même vue, mêmes filtres ;
+  seule dans la vue, le bandeau ne la propose pas. « Continuer ici » et `r` rendent le champ avec son texte. La liste à côté
+  d'une demande est sa première page (50 lignes) : au-delà, pas de suivante non plus. Pendant les 10 s où un envoi
+  s'annule, « Demande suivante » est aussi à côté de « Annuler l'envoi ».
+- Résoudre sans avoir répondu (P1-T22f) : une phrase sous les gestes et « Résoudre sans répondre », qui a le focus ; pas de
+  fenêtre.
 - Menu du profil (P1-T20d) : le nom de l'agent, au pied du volet, ouvre vers le haut « Langue de
   l'interface » (Français, العربية, English, chacun écrit dans sa langue, le choix courant en gras) et « Se déconnecter ».
   Échap ou un clic à côté le ferme.

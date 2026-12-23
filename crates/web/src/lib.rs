@@ -15,6 +15,7 @@ pub mod client_ip;
 mod clock;
 mod conversation_page;
 mod csrf;
+mod done;
 mod draft;
 mod email_preview;
 mod enrolment;

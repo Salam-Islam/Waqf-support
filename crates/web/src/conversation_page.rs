@@ -233,6 +233,10 @@ struct ConversationPage<'a> {
     /// Demande ouverte après « Résoudre », « Reporter » ou « Spam » (P1-T20) : la suivante de la liste affichée, sinon la
     /// précédente ; aucune si la demande est seule.
     next: Option<String>,
+    /// Bandeau d'après un geste (P1-T22f), à la place du champ.
+    done: Option<crate::done::Done>,
+    /// Action de statut offerte par le bandeau : cachée dans l'en-tête tant qu'il est là (une action, une place).
+    undone: String,
     /// L'adresse du contact est vérifiée ; sinon « adresse inconnue » à côté de son nom (P1-T21c).
     email_verified: bool,
     /// Ligne d'état de l'en-tête (P1-T21c) : la demande m'est assignée ; sa priorité est haute ou urgente.
@@ -611,6 +615,11 @@ pub(crate) async fn page(
             screen.rows.get(at + 1).or_else(|| screen.rows.get(at.checked_sub(1)?).filter(|_| screen.next.is_none()))
         })
         .map(|row| row.number.clone());
+    let done = triage.as_ref().and_then(|t| {
+        let assignee = head.assignee_id.as_deref().zip(head.assignee_name.as_deref());
+        let query = uri.query().unwrap_or_default();
+        crate::done::read(query, prefix, &number, &head.status, assignee, &t.me, &t.head)
+    });
     let (recent, others_open_total, others_hidden) = match recent {
         Some(AddressRequests::Listed { created_us, in_progress, requests, .. }) => {
             let this = (Timestamp::from_unix_micros(created_us).ok(), head.subject.as_str());
@@ -673,6 +682,8 @@ pub(crate) async fn page(
                 .filter(|_| head.status == "snoozed")
                 .and_then(|at| Some((crate::inbox::iso_minute(at)?, at.to_owned()))),
             next,
+            undone: done.as_ref().and_then(|d| d.undo.as_ref()).map(|(_, value, _)| value.clone()).unwrap_or_default(),
+            done,
             email_verified,
             mine: head.assignee_id.as_deref() == Some(principal.agent().to_string().as_str()),
             urgent: matches!(head.priority.as_str(), "high" | "urgent"),

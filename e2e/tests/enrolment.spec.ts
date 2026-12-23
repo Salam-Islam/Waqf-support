@@ -801,7 +801,13 @@ test("ac_p1_t8d_shortcuts_move_and_act", async () => {
   await page.getByRole("heading", { level: 1 }).click();
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
   await page.keyboard.press("e");
-  // Résolue, elle quitte la vue : la demande suivante de la liste s'ouvre (P1-T20, comme Intercom).
+  // Personne n'a répondu : la page demande confirmation (P1-T22f), le bouton a le focus. Résolue, elle le dit et propose la
+  // demande suivante de la liste : Entrée y va.
+  await expect(page.getByRole("button", { name: "Résoudre sans répondre" })).toBeFocused();
+  expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("link", { name: "Demande suivante" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await page.waitForURL((url) => url.pathname + url.search === hrefs[1]);
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("resolved");
   // Sur la liste : k sans focus prend la dernière ligne.
@@ -988,10 +994,10 @@ test("ac_p1_t8d_palette_opens_filters_and_runs", async () => {
   await input.fill("reso");
   await expect(page.locator("#palette-status")).toHaveText("");
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
-  // Résolue, elle quitte la vue : la page passe à la demande suivante (P1-T20).
-  await Promise.all([page.waitForEvent("load"), page.keyboard.press("Enter")]);
+  await page.keyboard.press("Enter");
   await expect(dialog).toBeHidden();
-  expect(page.url()).not.toMatch(new RegExp(`/c/WS-${number}(\\?|$)`));
+  await page.getByRole("button", { name: "Résoudre sans répondre" }).press("Enter");
+  await expect(page.locator("#fait")).toContainText("Demande résolue.");
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("resolved");
   // Un clic exécute aussi : « Toutes ouvertes » mène à la vue.
   await page.keyboard.press("Control+k");
@@ -1141,11 +1147,9 @@ test("ac_p1_t8d_shortcuts_z_and_p", async () => {
   await page.keyboard.press("p");
   await expect(page.locator("#triage-priority")).toBeFocused();
   await page.getByRole("heading", { level: 1 }).click();
-  // Reportée, elle quitte la vue et la suivante s'ouvre (P1-T20) : on y revient pour la réveiller.
-  await Promise.all([page.waitForEvent("load"), page.keyboard.press("z")]);
-  expect(status()).toBe("snoozed");
-  await page.goto(`/c/WS-${number}`);
+  await page.keyboard.press("z");
   await expect(page.locator(".statut")).toContainText("En pause");
+  expect(status()).toBe("snoozed");
   await page.getByRole("heading", { level: 1 }).click();
   await page.keyboard.press("z");
   await expect(page.locator(".statut")).toContainText("Ouverte");
@@ -2394,9 +2398,8 @@ test("ac_p1_t20_snooze_menu_with_keyboard", async ({ browser }, info) => {
   await tab.keyboard.press("Tab");
   await tab.keyboard.press("Tab");
   await expect(choices.nth(1)).toBeFocused();
-  // La demande reportée quitte la vue et la suivante s'ouvre (P1-T20) : on y revient.
-  await Promise.all([tab.waitForEvent("load"), tab.keyboard.press("Enter")]);
-  await tab.goto(`/c/WS-${number}`);
+  await tab.keyboard.press("Enter");
+  await expect(tab.locator("#fait")).toContainText("Demande en pause.");
   await expect(tab.locator(".statut")).toContainText("En pause");
   await expect(tab.locator(".snoozed-until time")).toBeVisible();
   // Sur un portable, l'échéance se lit en entier : dans l'en-tête, elle passait sous le bouton « Reprendre ».
@@ -3501,6 +3504,79 @@ test("ac_p1_t22_long_recipient_read_in_full", async ({ browser }, info) => {
     const line = tab.locator("#reply-recipient");
     await expect(line).toContainText(address);
     expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth && getComputedStyle(e).textOverflow === "clip"), language).toBe(true);
+    await context.close();
+  }
+});
+
+test("ac_p1_t22_banner_after_each_gesture", async ({ browser }, info) => {
+  // P1-T22f : après un geste, la page reste sur la demande (marque posée dans `window` gardée) ; le bandeau prend la place du
+  // champ, avec le geste inverse et la suivante. « Continuer ici » rend le champ et son texte. Tout au clavier, sans erreur.
+  const words = {
+    fr: { resolved: "Demande résolue.", paused: "Demande en pause.", anyway: "Résoudre sans répondre" },
+    ar: { resolved: "تمت معالجة الطلب.", paused: "تم تأجيل الطلب.", anyway: "إنهاء دون رد" },
+  };
+  for (const language of ["fr", "ar"] as const) {
+    const number = replyableConversation(`Bandeau ${language}`);
+    const { context, tab } = await signedInTab(browser, info, { language, width: 390 });
+    const errors: string[] = [];
+    tab.on("console", (msg) => {
+      // 409 : la confirmation demandée, écrite en rouge par le navigateur.
+      if (["error", "warning"].includes(msg.type()) && !msg.text().includes("409")) errors.push(msg.text());
+    });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const status = () => sql(`SELECT status FROM conversations WHERE number = ${number}`);
+    await tab.goto(`/c/WS-${number}?view=open`);
+    await tab.evaluate(() => Object.assign(window, { waqfMarque: "même page" }));
+    await tab.locator("#reply-body").fill(`Texte gardé ${language}`);
+    await tab.locator("h1").click();
+    await tab.keyboard.press("e");
+    const anyway = tab.locator("#triage-status button");
+    await expect(anyway).toBeFocused();
+    await expect(anyway).toHaveText(words[language].anyway);
+    await tab.keyboard.press("Enter");
+    const banner = tab.locator("#fait");
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText(words[language].resolved);
+    await expect(tab.locator("#fait-suivante")).toBeFocused();
+    await expect(tab.locator("#triage-status")).toBeEmpty();
+    await expect(tab.locator(".composer")).toBeHidden();
+    await expect(tab.locator("#status-reopen")).toBeHidden();
+    expect(status()).toBe("resolved");
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => v.id)).toEqual([]);
+    // Une étiquette ou un message lu en direct garde le bandeau ; « Continuer ici » le retire pour de bon.
+    const live = tab.waitForResponse((r) => r.url().includes("fait=resolve") && r.request().headers()["x-waqf-background"] === "1");
+    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+    await live;
+    await expect(banner).toBeVisible();
+    await tab.locator("#fait-rester").focus();
+    await tab.keyboard.press("Enter");
+    await expect(banner).toHaveCount(0);
+    await expect(tab.locator("#reply-body")).toHaveValue(`Texte gardé ${language}`);
+    await expect(tab.locator("#reply-body")).toBeFocused();
+    expect(new URL(tab.url()).search).toBe("?view=open");
+    await tab.locator("#status-reopen").press("Enter");
+    await expect.poll(status).toBe("open");
+    // Mise en pause, puis reprise depuis le bandeau : le champ revient avec son texte.
+    await tab.locator("h1").click();
+    await tab.keyboard.press("z");
+    await expect(banner).toContainText(words[language].paused);
+    await tab.locator("#fait-annuler").press("Enter");
+    await expect(banner).toHaveCount(0);
+    await expect(tab.locator("#reply-body")).toBeVisible();
+    await expect(tab.locator("#reply-body")).toHaveValue(`Texte gardé ${language}`);
+    await expect.poll(status).toBe("open");
+    // `r` pendant le bandeau : le champ revient, prêt à écrire.
+    await tab.locator("h1").click();
+    await tab.keyboard.press("z");
+    await expect(banner).toBeVisible();
+    await tab.locator("h1").click();
+    await tab.keyboard.press("r");
+    await expect(tab.locator("#reply-body")).toBeFocused();
+    await expect(banner).toHaveCount(0);
+    expect(await tab.evaluate(() => (window as unknown as { waqfMarque?: string }).waqfMarque)).toBe("même page");
+    expect(errors).toEqual([]);
     await context.close();
   }
 });

@@ -227,6 +227,12 @@
     // Focus au tour suivant, une fois la fusion finie.
     window.setTimeout(() => {
       const focused = document.activeElement;
+      // Bandeau d'après un geste (P1-T22f) : Entrée mène à la demande suivante.
+      const onward = document.getElementById("fait-suivante") ?? document.getElementById("fait-rester");
+      if (onward && !inFiche) {
+        onward.focus();
+        return;
+      }
       const lost = !(focused instanceof HTMLElement) || focused === document.body || !focused.isConnected || focused.closest("[hidden]");
       // Réponse envoyée : le focus revient dans son champ, prêt pour la suite, sauf si l'agent est allé ailleurs.
       const reply = form.isConnected && form.matches("form.reply") ? form.querySelector("textarea") : null;

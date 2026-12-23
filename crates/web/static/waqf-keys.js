@@ -163,8 +163,28 @@
       target.scrollIntoView({ block: "nearest" });
       return true;
     }
+    // « Continuer ici » (P1-T22f) : le bandeau d'après un geste s'en va, le champ revient avec son texte. L'adresse aussi
+    // l'oublie, sinon la relecture suivante de la page le remettrait.
+    const stayHere = () => {
+      const banner = document.getElementById("fait");
+      const stay = document.getElementById("fait-rester");
+      if (!banner || !(stay instanceof HTMLAnchorElement)) return false;
+      history.replaceState(history.state, "", stay.href);
+      banner.remove();
+      const composer = document.querySelector(".composer");
+      if (composer instanceof HTMLElement) composer.hidden = false;
+      return true;
+    };
+    document.addEventListener("click", (event) => {
+      const stay = event.target instanceof Element ? event.target.closest("#fait-rester") : null;
+      if (!stay || event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
+      event.preventDefault();
+      stayHere();
+      document.getElementById("reply-body")?.focus();
+    });
     const focusById = (id) => {
       const element = document.getElementById(id);
+      if (element?.closest(".composer[hidden]")) stayHere();
       // Un champ sous l'autre onglet : l'onglet s'ouvre d'abord.
       const panel = element?.closest('[role="tabpanel"][hidden]');
       if (panel) document.getElementById(panel.getAttribute("aria-labelledby"))?.click();

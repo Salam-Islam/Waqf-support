@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use askama::Template;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -18,9 +19,10 @@ use store::conversation::{Change, PgRepo, RepoError};
 use store::reply::find;
 
 use crate::conversation_page::known_language;
-use crate::inbox::{conversation_location, conversation_refresh};
+use crate::done::Gesture;
+use crate::inbox::{conversation_done, conversation_refresh};
 use crate::session::Signed;
-use crate::{AppState, no_store};
+use crate::{AppState, i18n, no_store, render};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
@@ -32,11 +34,20 @@ pub(crate) enum Kind {
     Untag,
 }
 
-/// Choix « Non assignée » du formulaire d'assignation : la demande revient à l'équipe.
+/// Choix « Remettre dans Libres » de « Passer à » : la demande revient à l'équipe.
 const UNASSIGN: &str = "none";
 
-/// Champs `version` et `value`, chacun présent une seule fois, et `next` au plus une fois (P1-T20), rien d'autre.
-fn fields(form: &[u8]) -> Option<(Version, String, Option<String>)> {
+struct Fields {
+    version: Version,
+    value: String,
+    /// Demande suivante proposée après le geste (P1-T20).
+    next: Option<String>,
+    /// Résoudre sans avoir répondu, confirmé (P1-T22f).
+    confirmed: bool,
+}
+
+/// Champs `version` et `value`, chacun présent une seule fois, `next` et `confirm=1` au plus une fois, rien d'autre.
+fn fields(form: &[u8]) -> Option<Fields> {
     let pairs: Vec<_> = url::form_urlencoded::parse(form).take(limits::FORM_MAX_FIELDS + 1).collect();
     let one = |name: &str| {
         let mut found = pairs.iter().filter(|(key, _)| key == name);
@@ -45,11 +56,15 @@ fn fields(form: &[u8]) -> Option<(Version, String, Option<String>)> {
             _ => None,
         }
     };
-    let next = one("next");
-    (pairs.len() == 2 + usize::from(next.is_some())).then_some(())?;
+    let (next, confirm) = (one("next"), one("confirm"));
+    (pairs.len() == 2 + usize::from(next.is_some()) + usize::from(confirm.is_some())).then_some(())?;
+    if confirm.as_deref().is_some_and(|value| value != "1") {
+        return None;
+    }
     let version = one("version")?;
     let digits = !version.is_empty() && version.len() <= 19 && version.bytes().all(|b| b.is_ascii_digit());
-    Some((Version::new(version.parse().ok().filter(|_| digits)?).ok()?, one("value")?, next))
+    let version = Version::new(version.parse().ok().filter(|_| digits)?).ok()?;
+    Some(Fields { version, value: one("value")?, next, confirmed: confirm.is_some() })
 }
 
 /// Délais de « Reporter » (P1-T20b) : (valeur du formulaire, secondes, libellé), dans l'ordre de
@@ -164,8 +179,19 @@ fn triage_audit(
     })
 }
 
+/// « Personne n'a répondu » : le bouton renvoie le même geste avec `confirm=1`.
+#[derive(Template)]
+#[template(path = "resolve_confirm.html")]
+struct ResolveConfirm<'a> {
+    tr: i18n::Tr<'a>,
+    number: String,
+    version: u64,
+    next: Option<String>,
+}
+
 enum Outcome {
     Done,
+    Unanswered,
     NotFound,
     Refused(&'static str),
 }
@@ -181,13 +207,22 @@ async fn run(
     let prefix = &state.settings.conversation_prefix;
     let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
     let Ok(cap) = can_assign(&principal) else { return StatusCode::FORBIDDEN.into_response() };
-    let Some((expected, value, next)) = fields(&form) else { return StatusCode::BAD_REQUEST.into_response() };
-    // Demande suivante : seulement après résoudre, reporter ou spam (la demande quitte d'ordinaire la vue ; « Mes
-    // demandes » garde les reportées, on passe quand même à la suivante, comme Intercom), et un numéro bien formé.
-    let closes = matches!(kind, Kind::Status) && (value == "resolve" || value == "spam" || value.starts_with("snooze"));
+    let Some(Fields { version: expected, value, next, confirmed }) = fields(&form) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    // Bandeau (P1-T22f) : après résoudre, mettre en pause, spam, ou passer à un collègue (se l'assigner, c'est continuer).
+    let gesture = match kind {
+        Kind::Status => Gesture::of_status(&value),
+        Kind::Assign => (value != principal.agent().to_string()).then_some(Gesture::Passed),
+        _ => None,
+    };
+    if confirmed && gesture != Some(Gesture::Resolved) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    // La demande suivante n'accompagne qu'un de ces gestes, et son numéro est bien formé.
     let next = match next.map(|text| ConversationNumber::parse(&text, prefix)) {
         None => None,
-        Some(Ok(next)) if closes => Some(next),
+        Some(Ok(next)) if gesture.is_some() => Some(next.to_text(prefix)),
         Some(_) => return StatusCode::BAD_REQUEST.into_response(),
     };
     let admin = can_reception(&principal).ok();
@@ -225,22 +260,32 @@ async fn run(
             Err(DomainError::TooManyTags) => return Ok(Outcome::Refused("triage-too-many-tags")),
             Err(error) => return Err(RepoError::Domain(error)),
         };
+        if gesture == Some(Gesture::Resolved) && !confirmed && !store::reply::answered(&state.pool, id).await? {
+            return Ok(Outcome::Unanswered);
+        }
         let entry = audit.then(|| triage_audit(principal.agent(), id, language)).transpose()?;
         repo.commit(Change { decided: &decided, now, outbox: &[], audit: entry.as_ref() }).await?;
         Ok::<_, RepoError>(Outcome::Done)
     };
     match done.await {
-        // Demande suivante : autre page, rechargée. Sinon la même page est relue sans rechargement (P1-T20c).
-        Ok(Outcome::Done) => match next {
-            Some(next) => match conversation_location(&headers, &next.to_text(prefix)) {
-                Some(to) => no_store([("HX-Redirect", to)].into_response()),
-                None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            },
-            None => match conversation_refresh(&headers, &number.to_text(prefix)) {
+        // La même page est relue sans rechargement (P1-T20c), avec le bandeau après un geste qui clôt ou transmet.
+        Ok(Outcome::Done) => {
+            let number = number.to_text(prefix);
+            let to = match gesture {
+                Some(gesture) => conversation_done(&headers, &number, gesture, next.as_deref()),
+                None => conversation_refresh(&headers, &number),
+            };
+            match to {
                 Some(to) => no_store([("HX-Location", to)].into_response()),
                 None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            },
-        },
+            }
+        }
+        Ok(Outcome::Unanswered) => {
+            let tr = state.i18n.negotiate(&headers);
+            let version = expected.get();
+            let view = ResolveConfirm { tr, number: number.to_text(prefix), version, next };
+            (StatusCode::CONFLICT, render(&view)).into_response()
+        }
         Ok(Outcome::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Ok(Outcome::Refused(id)) => status(&state, &headers, StatusCode::CONFLICT, id),
         Err(RepoError::StaleVersion) => status(&state, &headers, StatusCode::CONFLICT, "triage-stale"),

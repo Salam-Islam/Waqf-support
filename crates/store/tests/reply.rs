@@ -349,6 +349,39 @@ async fn queued_reply(pool: &PgPool) -> TestResult<(ConversationId, MessageId)> 
     Ok((id, message))
 }
 
+/// P1-T22f : une demande a une réponse dès qu'une réponse publique existe, même en échec ; annulée, elle ne compte pas ; une
+/// note interne non plus.
+#[tokio::test]
+async fn ac_p1_t22_answered_means_a_public_reply() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, _) = queued_reply(&pool).await?;
+    let other: String = sqlx::query_scalar(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT contact_id, mailbox_id, channel, 'Autre', 'open', now() FROM conversations RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(!store::reply::answered(&pool, ConversationId::parse(&other)?).await?, "la réponse d'une autre demande");
+    for (kind, delivery, expected) in [
+        ("public_reply", "queued", true),
+        ("public_reply", "failed", true),
+        ("public_reply", "cancelled", false),
+        ("internal_note", "none", false),
+    ] {
+        sqlx::query(
+            "UPDATE messages SET kind = $2::text::message_kind, delivery = $3::text::message_delivery
+              WHERE conversation_id = $1::uuid AND author_agent_id IS NOT NULL",
+        )
+        .bind(id.to_string())
+        .bind(kind)
+        .bind(delivery)
+        .execute(&pool)
+        .await?;
+        assert_eq!(store::reply::answered(&pool, id).await?, expected, "{kind} {delivery}");
+    }
+    Ok(())
+}
+
 /// Comme le travailleur d'envoi : la retenue des boîtes en marche parallèle (transaction à part), les baux échus, puis la
 /// réservation.
 async fn claim_at(app: &PgPool, at: i64) -> TestResult<Option<send::Claimed>> {
