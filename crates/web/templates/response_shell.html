@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="screen reponses{% block screen_class %}{% endblock %}">
+<section class="zone volet" id="volet" aria-labelledby="list-title">
+{% let nav = &lib.nav %}{% let fold = true %}{% include "rail.html" %}
+<div class="liste" id="liste">
+<div class="liste-tete">
+<h2 id="list-title">{{ tr.msg("rail-responses") }}</h2>
+<a class="btn-3" href="/responses/new"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#plus"/></svg>{{ tr.msg("responses-new-short") }}<span class="visually-hidden"> ({{ tr.msg("responses-new") }})</span></a>
+</div>
+<nav class="liste-onglets" aria-label="{{ tr.msg("responses-tabs") }}">
+<ul role="list">
+<li><a id="tab-all" href="/responses"{% if !lib.late %} aria-current="page"{% endif %}>{{ tr.msg("responses-all") }} <span class="count">{{ lib.all_count }}</span></a></li>
+<li><a id="tab-late" href="/responses?view=late"{% if lib.late %} aria-current="page"{% endif %}>{{ tr.msg("responses-passage-review") }} <span class="count">{{ lib.late_count }}</span></a></li>
+</ul>
+</nav>
+<div class="file">
+{%- if lib.rows.is_empty() %}
+<p class="list-empty">{% if lib.late %}{{ tr.msg("responses-none-late") }}{% else %}{{ tr.msg("responses-empty") }}{% endif %}</p>
+{%- else %}
+<ul class="conversations">
+{%- for r in lib.rows %}
+<li class="conversation"{% if r.current %} aria-current="true"{% endif %}><div class="conv-body">
+<a class="conv-name" href="/responses/{{ r.id }}{% if lib.late %}?view=late{% endif %}"{% if r.lang != tr.lang() %} lang="{{ r.lang }}"{% endif %}><bdi>{{ r.title }}</bdi></a>
+<p class="conv-marks">{% for (kind, text) in r.marks %}<span class="mark mark-{{ kind }}">{{ text }}</span>{% endfor %}</p>
+</div></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if lib.truncated %}
+<p class="hint">{{ tr.msg("responses-truncated") }}</p>
+{%- endif %}
+</div>
+</div>
+</section>
+{% let nav = &lib.nav %}{% include "palette.html" %}
+{% let shortcuts = &lib.shortcuts %}{% include "shortcuts_help.html" %}
+<main id="main">
+{%- block main %}{% endblock %}
+</main>
+</div>
+{% endblock %}

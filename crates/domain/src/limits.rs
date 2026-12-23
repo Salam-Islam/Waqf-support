@@ -147,8 +147,8 @@ pub const BLOCKING_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub const TASK_RESTART_DELAY: Duration = Duration::from_secs(30);
 /// Battement (P1-T18b) : temps laissé à une boucle pour finir un tour, en plus de l'attente qu'elle a annoncée.
 /// Au-delà, la sonde interne la dit muette. Large exprès, car une fausse alerte use la confiance dans la sonde : un tour
-/// normal mais long tient dedans (20 envois à 120 s chacun = 40 min ; 20 images à 45 s = 15 min ; première relève
-/// d'une boîte chargée, 2 000 emails, environ 20 min). Un serveur de messagerie qui répond chaque fois juste sous son
+/// normal mais long tient dedans (première relève d'une boîte chargée, 2 000 emails, environ 20 min). Les lots d'envoi, de
+/// traitement et de copie d'images battent aussi avant chaque élément : 20 envois de 240 s ne la dépassent pas. Un serveur de messagerie qui répond chaque fois juste sous son
 /// délai peut encore la dépasser : c'est alors une lenteur qui mérite d'être vue.
 pub const TASK_STALL_GRACE: Duration = Duration::from_mins(60);
 /// Réveil des demandes reportées (P2-T4a) : un passage par `WAKE_POLL_INTERVAL`, qui lit les échéances passées par
@@ -538,8 +538,8 @@ pub const MESSAGE_FOLD_CHARS: usize = 1_200;
 pub const SMTP_TIMEOUT_SECS: u64 = 30;
 /// File d'envoi (P1-T9b2) : délais avant la relance après la 1re, 2e, 3e et 4e tentative échouée, en secondes.
 pub const OUTBOX_BACKOFF_SECS: [u64; 4] = [60, 300, 900, 3_600];
-/// File d'envoi (audit du 22 déc. 2026, E4) : une réponse dont la boîte est inutilisable (mot de passe ou chiffrement
-/// refusé) reste en file ce temps au plus depuis son départ prévu, un essai par heure une fois le barème épuisé. Après,
+/// File d'envoi (audit du 22 déc. 2026, E4, T6) : une réponse dont la boîte est inutilisable (mot de passe ou chiffrement
+/// refusé, serveur injoignable) reste en file ce temps au plus depuis son départ prévu, un essai par heure une fois le barème épuisé. Après,
 /// elle passe en échec et la demande revient à l'équipe : au-delà d'un jour, mieux vaut qu'un agent le sache.
 pub const OUTBOX_HOLD_MAX: Duration = Duration::from_hours(24);
 /// File d'envoi : un travailleur qui réserve une ligne la garde ce temps ; passé ce délai, une autre tentative peut la reprendre.
@@ -588,6 +588,9 @@ pub const SMTP_MIN_BYTES_PER_SEC: usize = 256 * KIB;
 /// Envoi SMTP : durée maximale d'une session, message de 25 Mio compris ; une minute sous `OUTBOX_LEASE_SECS`, pour
 /// noter l'issue avant qu'un autre travailleur puisse reprendre la ligne.
 pub const SMTP_SESSION_MAX_SECS: u64 = 240;
+
+/// Envoi SMTP : attente la plus longue de la réponse à `QUIT`, après la session, une fois l'issue du message connue.
+pub const SMTP_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Durée maximale de la session SMTP pour un message de `raw_len` octets, en secondes (P1-T7d2).
 /// Base `SMTP_SESSION_TIMEOUT_SECS`, plus une seconde par `SMTP_MIN_BYTES_PER_SEC` octets, bornée à `SMTP_SESSION_MAX_SECS`.

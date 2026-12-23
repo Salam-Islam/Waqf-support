@@ -56,7 +56,8 @@ pub enum BotStoreError {
     /// Des écarts marqués par un retour arrière attendent d'être confirmés ou annulés un par un.
     #[error("changements écartés par un retour arrière à confirmer ou annuler")]
     Discarded,
-    /// La chaîne d'audit a été allongée par d'autres à chaque essai (`BOT_VERSION_WRITE_TRIES_MAX`) : à refaire.
+    /// La chaîne d'audit, le pointeur ou le brouillon ont été changés par d'autres à chaque essai
+    /// (`BOT_VERSION_WRITE_TRIES_MAX`) : à refaire.
     #[error("journal d'audit occupé")]
     Busy,
     /// Une valeur lue en base ne passe pas le domaine.
@@ -72,9 +73,10 @@ impl From<sqlx::Error> for BotStoreError {
         if matches!(error, sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_)) {
             return Self::Corrupt;
         }
-        // Lecture répétable : une ligne changée par une autre transaction depuis l'instantané (40001) est un conflit.
+        // Lecture répétable : une ligne changée par une autre transaction depuis l'instantané (40001). Ce n'est pas forcément
+        // le brouillon (un arrêt du bot suffit) : l'appelant rejoue tout, et c'est la révision relue qui dit un conflit.
         if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("40001") {
-            return Self::Conflict;
+            return Self::Busy;
         }
         Self::Database { code: error.as_database_error().and_then(|e| e.code()).map(|code| code.into_owned()) }
     }
