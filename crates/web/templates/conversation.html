@@ -175,7 +175,7 @@
 {%- if !m.files.is_empty() %}
 <ul class="pj" aria-label="{{ tr.msg("attachments-label") }}">
 {%- for f in m.files %}
-<li id="pj-{{ f.id }}">{% if let Opens::Copy = f.opens %}<a href="/c/{{ number }}/a/{{ f.id }}" target="_blank" rel="noopener noreferrer"><img src="/c/{{ number }}/a/{{ f.id }}" alt="" loading="lazy"><bdi>{{ f.name }}</bdi></a>{% else %}<bdi>{{ f.name }}</bdi>{% endif %} <span class="pj-taille">{{ f.size }} {{ tr.msg(f.unit) }}</span>{% if let Opens::Not(key) = f.opens %} <span class="pj-etat">{{ tr.msg(key) }}</span>{% endif %}</li>
+<li id="pj-{{ f.id }}">{% if let Opens::Copy = f.opens %}<a href="/c/{{ number }}/a/{{ f.id }}" target="_blank" rel="noopener noreferrer"><img src="/c/{{ number }}/a/{{ f.id }}/thumb" alt="" loading="lazy"><bdi>{{ f.name }}</bdi></a>{% else %}<bdi>{{ f.name }}</bdi>{% endif %} <span class="pj-taille">{{ f.size }} {{ tr.msg(f.unit) }}</span>{% if let Opens::Not(key) = f.opens %} <span class="pj-etat">{{ tr.msg(key) }}</span>{% endif %}</li>
 {%- endfor %}
 </ul>
 {%- endif %}

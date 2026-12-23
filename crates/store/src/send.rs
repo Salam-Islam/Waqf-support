@@ -321,6 +321,7 @@ pub async fn finish_sent(
     .await?
     .rows_affected();
     if done == 1 {
+        crate::sent_copy::enqueue(&mut tx, &claimed.message_id, now).await?;
         record_sent(&mut tx, cap, &conversation, &claimed.message_id, "queued", now).await?;
     }
     tx.commit().await?;
@@ -593,16 +594,31 @@ pub async fn preview_context(
 
 /// `None` : le message n'existe plus, n'est plus en file ou n'a pas de boîte.
 pub async fn context(conn: &mut PgConnection, claimed: &Claimed) -> Result<Option<SendContext>, RepoError> {
+    context_of(conn, claimed, &["queued"]).await
+}
+
+/// Comme `context`, pour une réponse déjà partie (copie dans « Envoyés »), même si un avis de non-remise l'a mise en échec
+/// depuis. `sent` : la ligne `send_email` qui l'a envoyée.
+pub async fn sent_context(conn: &mut PgConnection, sent: &Claimed) -> Result<Option<SendContext>, RepoError> {
+    context_of(conn, sent, &["sent", "failed"]).await
+}
+
+async fn context_of(
+    conn: &mut PgConnection,
+    claimed: &Claimed,
+    delivery: &[&str],
+) -> Result<Option<SendContext>, RepoError> {
     let row: Option<ContextRow> = sqlx::query_as(
         "SELECT c.id::text, c.number, c.subject, c.language, m.body_text, a.display_name,
                 b.address::text, b.reply_domain, b.smtp_host, b.smtp_port, b.secret_ref, b.plus_addressing,
                 (SELECT o.recipient FROM outbox o WHERE o.id = $2::uuid)
          FROM messages m JOIN conversations c ON c.id = m.conversation_id
          JOIN agents a ON a.id = m.author_agent_id JOIN mailboxes b ON b.id = c.mailbox_id
-         WHERE m.id = $1::uuid AND m.kind = 'public_reply' AND m.delivery = 'queued'",
+         WHERE m.id = $1::uuid AND m.kind = 'public_reply' AND m.delivery::text = ANY($3)",
     )
     .bind(&claimed.message_id)
     .bind(&claimed.outbox_id)
+    .bind(delivery)
     .fetch_optional(&mut *conn)
     .await?;
     let Some((
