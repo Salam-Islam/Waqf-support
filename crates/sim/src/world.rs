@@ -815,12 +815,14 @@ mod tests {
         for seed in 1..=200 {
             let mut world = played(seed, SIM_STEPS)?;
             world.now = world.now.checked_add(Duration::from_secs(3600 * u64::try_from(SNOOZE_MAX_HOURS)?))?;
-            let due = |w: &World| ready(w.repo.due_snoozed(w.now, None, limits::WAKE_BATCH_MAX));
-            if due(&world)?.is_empty() {
+            let due = |w: &World| -> TestResult<usize> {
+                Ok(ready(w.repo.due_snoozed(w.now, None, limits::WAKE_BATCH_MAX))??.len())
+            };
+            if due(&world)? == 0 {
                 continue;
             }
             world.timers().map_err(|v| v.to_string())?;
-            assert!(due(&world)?.is_empty(), "graine {seed} : {:?}", due(&world)?);
+            assert_eq!(due(&world)?, 0, "graine {seed}");
             return Ok(());
         }
         Err("aucune graine ne laisse de demande reportée".into())

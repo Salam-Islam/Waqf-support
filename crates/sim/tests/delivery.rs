@@ -7,7 +7,9 @@ use domain::ports::SendFailure;
 use domain::reply::CancelWindow;
 use domain::role::Role;
 use domain::{AgentId, ConversationId, MessageId, Timestamp, limits};
-use sim::memory::{AgentState, Claim, DeadReason, Delivery, EmailKey, Ingested, MemoryRepo, ReplyState, Swept};
+use sim::memory::{
+    AgentState, Claim, DeadReason, Delivery, EmailKey, Inbound, Ingested, MemoryRepo, ReplyState, Swept,
+};
 use sim::repo::Repo;
 use store::conversation::{Change, OutboxKind, RepoError};
 use testkit::active_principal;
@@ -190,6 +192,7 @@ async fn ac_p2_t1_memory_reply_sent_after_other_recovered_waits() -> TestResult 
 #[tokio::test]
 async fn ac_p2_t1_memory_reply_counts_as_row() -> TestResult {
     let repo = filled(MemoryRepo::with_max_rows(8))?;
+    repo.add_inbound(demand()?, at(0)?, Inbound::Contact)?;
     reply(&repo, 1, 0).await?;
     let full = repo.add_agent(agent(3)?, Role::Agent, AgentState::Active);
     assert!(matches!(&full, Err(e) if e.is_outage()), "{full:?}");
