@@ -2,6 +2,7 @@
 
 pub mod access_purge;
 pub mod ack;
+pub mod article_images;
 pub mod attachments;
 pub mod audit_anchor;
 pub mod canary;
@@ -18,5 +19,6 @@ pub mod queue_check;
 pub mod reception;
 pub mod reconcile;
 pub mod render;
+pub mod retention;
 pub mod supervise;
 pub mod timers;

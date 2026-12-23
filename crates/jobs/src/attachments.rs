@@ -6,6 +6,7 @@ use domain::limits;
 use domain::ports::Clock;
 use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::timestamp::Timestamp;
+use store::article_images;
 use store::attachments::{self, Expired};
 use store::conversation::RepoError;
 use store::reply_files;
@@ -100,13 +101,20 @@ where
         let now = clock.now();
         let (timed, purged) = pass_log::watch(Task::AttachmentPurge, async {
             let count = purge_batch(pool, blobs, now).await?;
-            purge_reply_files(pool, blobs, now).await.map(|files| (count, files))
+            let files = purge_reply_files(pool, blobs, now).await?;
+            // Images du centre d'aide que rien ne cite (P4-T1e) : un lot par passage, sans fichier sur le disque.
+            // Un échec se dit à part : il ne cache ni le compte des pièces purgées, ni un lot plein à poursuivre.
+            let images = article_images::purge_unused(pool, now).await.unwrap_or_else(|error| {
+                tracing::warn!(%error, "purge des images du centre d'aide interrompue, nouvel essai au prochain passage");
+                0
+            });
+            Ok::<_, PurgeError>((count, pass_log::count(files).saturating_add(images)))
         })
         .await;
         let full = match purged {
-            Ok((count, files)) => {
-                timed.done(pass_log::count(count.saturating_add(files)));
-                // Seules les pièces reçues relancent un passage sans pause : les fichiers joints attendent le suivant.
+            Ok((count, others)) => {
+                timed.done(pass_log::count(count).saturating_add(others));
+                // Seules les pièces reçues relancent un passage sans pause : le reste attend le suivant.
                 count >= usize::from(limits::ATTACHMENT_PURGE_BATCH_MAX)
             }
             Err(error) => {

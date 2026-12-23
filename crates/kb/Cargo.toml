@@ -9,8 +9,12 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# Rendu d'un article (P4-T1d) : seconde barrière, même version que `mail` (ADR 0015).
+ammonia = "=4.2.7"
 # Plan du bot, textes et réponses : types validants du domaine.
 domain = { path = "../domain", version = "0.0.0" }
+# Lecture du Markdown d'un article (ADR 0015 §9) : le lecteur seul, le HTML est écrit par `article_html`.
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 # Fichier d'échange du bot en JSON (BOT §8, ADR 0012).
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.157"

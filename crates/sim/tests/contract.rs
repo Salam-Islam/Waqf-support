@@ -978,15 +978,15 @@ mod memory {
         use sim::memory::{EmailKey, Ingested};
         let repo = MemoryRepo::new();
         let id = |n: u8| ConversationId::parse(&format!("0190a8f0-0000-7000-8000-0000000000{n:02x}"));
-        assert_eq!(repo.ingest(EmailKey(1), None, id(1)?, now(0)?)?, Ingested::Opened(id(1)?));
-        assert_eq!(repo.ingest(EmailKey(1), None, id(2)?, now(1)?)?, Ingested::Duplicate);
-        assert_eq!(sqlstate(&repo.ingest(EmailKey(2), Some(id(9)?), id(2)?, now(1)?)), Some("23503"));
-        assert_eq!(sqlstate(&repo.ingest(EmailKey(3), None, id(1)?, now(1)?)), Some("23505"));
-        assert_eq!(repo.ingest(EmailKey(4), Some(id(1)?), id(3)?, now(2)?)?, Ingested::Added(id(1)?));
+        assert_eq!(repo.ingest(EmailKey(1), None, id(1)?, None, now(0)?)?, Ingested::Opened(id(1)?));
+        assert_eq!(repo.ingest(EmailKey(1), None, id(2)?, None, now(1)?)?, Ingested::Duplicate);
+        assert_eq!(sqlstate(&repo.ingest(EmailKey(2), Some(id(9)?), id(2)?, None, now(1)?)), Some("23503"));
+        assert_eq!(sqlstate(&repo.ingest(EmailKey(3), None, id(1)?, None, now(1)?)), Some("23505"));
+        assert_eq!(repo.ingest(EmailKey(4), Some(id(1)?), id(3)?, None, now(2)?)?, Ingested::Added(id(1)?));
         assert_eq!(repo.emails().into_iter().collect::<Vec<_>>(), [(EmailKey(1), id(1)?), (EmailKey(4), id(1)?)]);
         let small = MemoryRepo::with_max_rows(3);
-        small.ingest(EmailKey(1), None, id(1)?, now(0)?)?;
-        let full = small.ingest(EmailKey(2), Some(id(1)?), id(2)?, now(1)?);
+        small.ingest(EmailKey(1), None, id(1)?, None, now(0)?)?;
+        let full = small.ingest(EmailKey(2), Some(id(1)?), id(2)?, None, now(1)?);
         assert!(matches!(&full, Err(e) if e.is_outage()), "{full:?}");
         Ok(())
     }
@@ -995,7 +995,8 @@ mod memory {
     /// close après `OUTBOX_MAX_ATTEMPTS` essais ; une réservation balayée n'est plus notée.
     #[tokio::test]
     async fn ac_p2_t1_memory_outbox_delivery() -> TestResult {
-        use sim::memory::{Attempt, DeadReason, Delivery};
+        use domain::ports::SendFailure;
+        use sim::memory::{DeadReason, Delivery};
         let repo = MemoryRepo::new();
         let agent = AgentId::parse(AGENT)?;
         repo.add_agent(agent, Role::Agent, AgentState::Active)?;
@@ -1014,18 +1015,18 @@ mod memory {
         let delivery = |key: &str| repo.outbox().into_iter().find(|o| o.key == key).map(|o| o.delivery);
         let mut at = 0;
         for attempt in 1..=domain::limits::OUTBOX_MAX_ATTEMPTS {
-            let claim = repo.claim(now(at)?)?.ok_or("rien de prêt")?;
+            let claim = repo.claim(OutboxKind::NotifyAgent, now(at)?)?.ok_or("rien de prêt")?;
             assert_eq!((claim.key.as_str(), claim.attempts), ("test:1", attempt));
-            assert!(repo.finish(&claim, Attempt::Transient, now(at)?)?);
+            assert!(repo.finish(&claim, Err(SendFailure::Transient { code: None }), now(at)?)?);
             if attempt < domain::limits::OUTBOX_MAX_ATTEMPTS {
                 assert!(matches!(delivery("test:1"), Some(Delivery::Queued { attempts, .. }) if attempts == attempt));
             }
-            let next = repo.claim(now(at)?)?;
+            let next = repo.claim(OutboxKind::NotifyAgent, now(at)?)?;
             if attempt == 1 {
                 let late = next.ok_or("test:2 prête")?;
                 assert_eq!(late.key, "test:2");
-                assert_eq!(repo.sweep(now(at + 300)?)?, 1, "bail expiré : résultat inconnu");
-                assert!(!repo.finish(&late, Attempt::Sent, now(at + 301)?)?, "jamais notée après le balayage");
+                assert_eq!(repo.sweep(now(at + 300)?)?.lost, 1, "bail expiré : résultat inconnu");
+                assert!(!repo.finish(&late, Ok(()), now(at + 301)?)?, "jamais notée après le balayage");
             } else {
                 assert_eq!(next, None, "pas avant le délai, et jamais une ligne balayée");
             }

@@ -425,7 +425,7 @@ responses-passage-fix = تصحيح
 responses-passage-write = حفظ هذا المقطع
 responses-passage-remove = حذف هذا المقطع
 responses-error-passage-one = المقطع فقرة واحدة، بلا سطر فارغ، ولا يمكن أن يكون فارغًا.
-responses-error-edit-denied = لا يعدّل الرد العام أو الرسمي إلا المحررون؛ أما الرد المخصص للوكلاء فيعدّله مسؤوله أيضًا.
+responses-error-edit-denied = لا يعدّل الرد العام أو الرسمي إلا المحررون؛ أما الرد المخصص للوكلاء فلا يعدّله إلا مسؤوله أو أحد المشرفين.
 responses-error-conflict = حفظ شخص آخر نسخة أخرى في الأثناء. النص الحالي معروض؛ احفظ مرة أخرى للإبقاء على نصك.
 responses-error-source = تغيّر النص الأصلي في الأثناء: اقرأه ثم احفظ الترجمة مرة أخرى.
 responses-error-archived = هذا الرد مؤرشف؛ استعده لتعديله.
@@ -437,7 +437,7 @@ responses-archive = أرشفة
 responses-restore = استعادة
 responses-scope-save = حفظ النطاق
 responses-transfer = نقل
-responses-error-manage-denied = المحرّرون وحدهم ينقلون الرد أو يغيّرون نطاقه.
+responses-error-manage-denied = المحرّرون وحدهم ينقلون الرد أو يغيّرون نطاقه؛ أما رد زميلك المخصص للوكلاء فيلزم له مشرف.
 responses-error-owner = لا يمكن لهذا الحساب أن يكون مسؤولًا عن رد (معطّل أو للقراءة فقط).
 responses-error-busy = شخص آخر يعدّل هذا الرد الآن؛ أعد المحاولة بعد لحظة.
 responses-tabs = الردود النموذجية المعروضة
@@ -516,6 +516,7 @@ view-mine-pending = لي، في الانتظار
 view-mine-snoozed = لي، مؤجلة
 rail-responses = ردود نموذجية
 rail-team = الفريق
+rail-reports = الأرقام
 rail-settings = الإعدادات
 other-views = قوائم أخرى
 filter-more = فرز هذه القائمة وتصفيتها
@@ -670,3 +671,78 @@ search-bulk-same = بقيت كما هي:
 search-bulk-key = تحديد السطر
 search-bulk-stopped = لم تستجب قاعدة البيانات، فتوقف الإجراء. أعد تحميل الصفحة قبل المحاولة من جديد. الطلبات التي تغيّرت قبل التوقف:
 go-search = البحث في الطلبات
+reports-title = أرقام الفريق
+reports-intro = أسابيع كاملة، يُسمّى كل أسبوع بتاريخ يوم الاثنين الذي يبدأ به (UTC). لا يظهر أي عدد أقل من 5، لأنه قد يدل على شخص بعينه.
+reports-period = الفترة
+reports-weeks = { $v ->
+    [few] { $v } أسابيع
+   *[other] { $v } أسبوعًا
+}
+reports-by-week = حسب الأسبوع
+reports-by-agent = حسب الموظف
+reports-mine = أرقامي
+reports-indicator = المؤشر
+reports-export = تصدير بصيغة CSV
+reports-in-minutes = بالدقائق
+reports-days = { $v ->
+    [one] يوم
+    [two] يومان
+    [few] { $v } أيام
+    [many] { $v } يومًا
+   *[other] { $v } يوم
+}
+reports-hours = { $v ->
+    [one] ساعة
+    [two] ساعتان
+    [few] { $v } ساعات
+   *[other] { $v } ساعة
+}
+reports-min = { $v ->
+    [one] دقيقة
+    [two] دقيقتان
+    [few] { $v } دقائق
+   *[other] { $v } دقيقة
+}
+reports-and = {" "}و
+reports-week = الأسبوع ابتداءً من الاثنين (UTC)
+reports-received = الطلبات الواردة
+reports-trend = الفرق عن متوسط الأسابيع الـ13 السابقة
+reports-open-new = مفتوحة منذ أقل من 3 أيام
+reports-open-days = مفتوحة منذ 3 إلى 7 أيام
+reports-open-old = مفتوحة منذ أكثر من 7 أيام
+reports-pending = في انتظار جهة الاتصال
+reports-snoozed = مؤجلة
+reports-replied = الردود الأولى المرسلة
+reports-first-median = الرد الأول: المدة الوسيطة
+reports-first-p90 = الرد الأول: 9 من 10 خلال
+reports-first-target = الردود الأولى ضمن الهدف
+reports-resolved = حلّها الفريق
+reports-resolution-median = الحل: المدة الوسيطة
+reports-resolution-p90 = الحل: 9 من 10 خلال
+reports-resolution-target = الحلول ضمن الهدف
+reports-resolved-system = حُلّت دون رد من جهة الاتصال
+reports-reopened = عادت خلال 7 أيام
+reports-note = ملاحظة
+reports-moving = قد يزداد عدد الطلبات العائدة حتى { $v }.
+reports-channel = القناة
+reports-channel-email = البريد الإلكتروني
+reports-channel-widget = نموذج الموقع
+reports-channel-bot = الروبوت
+reports-language = اللغة
+reports-product = المنتج
+reports-topic = الموضوع
+reports-none = غير محدد
+reports-others = قيم أخرى
+reports-agent = الموظف
+reports-agent-resolved = الطلبات المحلولة
+reports-agent-replies = الردود المرسلة
+reports-few = أقل من 5
+reports-few-or-masked = أقل من 5 أو محجوب
+reports-no-delay = غير معروض: أقل من 5 طلبات
+reports-no-share = أقل من 20 طلبًا
+reports-no-trend = غير محسوب
+reports-share = { $v }%
+reports-at-least = { $v }% على الأقل
+reports-at-most = { $v }% على الأكثر
+reports-unavailable = الأرقام غير متاحة: لم يُضبط الوصول إلى قاعدة البيانات للقراءة على هذا الخادم.
+reports-too-many = عدد الطلبات كبير جدًا لحساب هذه الفترة. اختر 4 أسابيع.

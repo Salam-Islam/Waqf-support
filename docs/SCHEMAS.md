@@ -183,8 +183,8 @@ flowchart TD
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `bot-first-version`, `audit-check`, `images-retry` | tout |
 | `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, assemblage du contexte (sources entre marqueurs, P6-T2a), faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
-| `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; base de connaissances prévue (P4) | aucun |
-| `sim` | Simulation (P2-T1, de développement seulement, jamais dans `app`) : trait `Repo` (le seul du dépôt) et `MemoryRepo`, qui passe la même batterie de contrat que `PgRepo` (`sim/tests/contract.rs`) ; simulateur à graine `sim::world` (P2-T1b, `just sim SEED=…`) | aucun |
+| `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; rendu d'un article en HTML sûr (`article_html`) ; reste de la base de connaissances prévu (P4) | aucun |
+| `sim` | Simulation (P2-T1, de développement seulement, jamais dans `app`) : trait `Repo` (le seul du dépôt) et `MemoryRepo`, qui passe la même batterie de contrat que `PgRepo` (`sim/tests/contract.rs`) ; simulateur à graine `sim::world` (P2-T1b, `just sim SEED=…`) ; rejeu du vrai code de `store` et `jobs` sur PostgreSQL, comparé au modèle (P2-T1c1, `just sim-pg`) | aucun |
 
 `domain` ne dépend d'aucune crate du dépôt : c'est le cœur fonctionnel, tout le reste est l'enveloppe.
 
@@ -192,7 +192,7 @@ flowchart TD
 
 Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
 
-Le conteneur `app` est **un seul processus** : le serveur web et seize tâches de fond, chacune surveillée. Il n'y a pas de service
+Le conteneur `app` est **un seul processus** : le serveur web et dix-sept tâches de fond, chacune surveillée. Il n'y a pas de service
 « worker » séparé : à l'échelle visée (quelques milliers de demandes par mois), un second service coûterait plus qu'il ne rapporte.
 
 <!-- schema: tasks -->
@@ -200,7 +200,7 @@ Le conteneur `app` est **un seul processus** : le serveur web et seize tâches d
 flowchart TB
   subgraph proc["Processus app"]
     web["Serveur web<br/>pages et sondes"]
-    subgraph tasks["Seize tâches de fond, surveillées et relancées"]
+    subgraph tasks["Dix-sept tâches de fond, surveillées et relancées"]
       direction LR
       subgraph watch["Échéances et contrôles"]
         direction TB
@@ -226,6 +226,7 @@ flowchart TB
         copie_images["copie_images"]
         purge_pieces_jointes["purge_pieces_jointes"]
         effacement["effacement"]
+        retention["retention"]
         controle_file["controle_file"]
       end
     end
@@ -241,9 +242,10 @@ flowchart TB
 |---|---|---|
 | `releve` | toujours | relève les boîtes activées, range le brut, inscrit le registre (§5) |
 | `traitement` | si `blob_dir` est configuré | transforme chaque email du registre en message d'une demande (§5) |
-| `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes par `render` (§5) |
-| `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste |
-| `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) |
+| `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes, puis celles du centre d'aide, par `render` (§5) |
+| `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste. Efface aussi les images du centre d'aide que rien ne cite, 30 jours après leur envoi |
+| `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, purge les bruts dont l'empreinte est effacée, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) ; `releve` et `traitement` attendent son premier passage |
+| `retention` | avec `traitement`, si `[retention]` est configuré (éteinte par défaut) | une fois par jour, compte (`mode = "count"`) ou marque (`"delete"`) les bruts et les fichiers envoyés dont la durée est passée ; `effacement` supprime leurs contenus (P2-T8b4) |
 | `controle_file` | avec `traitement` | au démarrage puis une fois par jour, compare la file `inbound_queue` au registre et remet en file un email stocké depuis plus d'une heure qu'elle aurait perdu (ligne `ERROR`) |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
 | `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours |
@@ -268,10 +270,11 @@ Surveillance, en trois étages :
 - **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `rapprochement_ecart`, `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
 - **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé, serveur en panne depuis une vingtaine de minutes) : `/tasksz` rend `envoi_bloque`.
 - **Dossier des indésirables introuvable** : `/tasksz` rend `indesirables_introuvables`.
+- **Effacement** : `/tasksz` rend `effacement_en_panne` (dernier passage en échec) ou `efface_revenu` (message d'un contact en service venu d'un email effacé).
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
 lit à la main sur le serveur. L'empreinte d'audit est une option de la pile de staging (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
-monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `audit-check`.
+monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `audit-check`. Sans ce secret, les chiffres de l'équipe ne sont pas servis (503, P2-T6b1).
 
 ## 5. Réception d'un email
 
@@ -345,6 +348,10 @@ erreur et l'image attend. Une requête prise sans réponse, ou un contenu absent
 
 La file est servie **à tour de rôle entre les messages** (une image de chaque message, puis la deuxième de chacun), et relue au plus tard après 45 s de copie : un email chargé d'images ne retarde pas les aperçus des autres.
 L'écran ne montre jamais l'image d'origine : l'aperçu sous le message est la vignette (320 × 240 au plus, `GET …/a/{id}/thumb`, ou la copie s'il n'y en a pas), le lien ouvre la copie. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
+
+Les **images du centre d'aide** (P4-T1e, `jobs::article_images`) suivent chaque lot dans la même tâche et le même dossier d'échange, même si ce lot
+a échoué. L'original vient de la base et la copie y retourne (`article_images`) : `ready`, ou `refused` (illisible, copie de plus de 8 Mio, trois
+requêtes prises sans réponse ou trois copies refusées par la base). L'original est alors effacé ; une image refusée se renvoie, `images-retry` ne la concerne pas.
 
 ## 6. Réponse d'un agent
 
@@ -496,7 +503,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 55 tables sont dessinées en huit groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 57 tables sont dessinées en huit groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -530,6 +537,14 @@ erDiagram
   }
   erasure_blobs {
     bytea blob_sha256 PK
+    timestamptz queued_at
+  }
+  erased_raws {
+    bytea raw_sha256 PK
+    timestamptz listed_at
+  }
+  erasure_followups {
+    uuid contact_id PK
     timestamptz queued_at
   }
   contact_emails {
@@ -841,6 +856,7 @@ erDiagram
     bytea blob_sha256
     text sniffed_mime
     bigint size_bytes
+    timestamptz purged_at
   }
   reply_file_cleanups {
     uuid id PK
@@ -903,7 +919,7 @@ erDiagram
 ```
 
 **Centre d'aide** (P4-T1b) : une page par langue avec sa copie de travail ; versions publiées en ajout seul ; une traduction pointe son
-original et la version de l'original qu'elle traduit. Aucun écran encore.
+original et la version de l'original qu'elle traduit. Une version garde le lien vers ses images (P4-T1e). Aucun écran encore.
 
 ```mermaid
 erDiagram
@@ -913,6 +929,9 @@ erDiagram
   article_versions |o--o{ articles : "visible, ou traduite"
   agents ||--o{ articles : "dernier auteur"
   agents ||--o{ article_versions : "auteur, relecteur"
+  agents ||--o{ article_images : "envoie"
+  article_versions ||--o{ article_version_images : "cite"
+  article_images ||--o{ article_version_images : "citée par"
 
   kb_collections {
     uuid id PK
@@ -941,6 +960,18 @@ erDiagram
     uuid author_id FK
     uuid reviewed_by FK
   }
+  article_images {
+    uuid id PK
+    article_image_state state
+    bytea source
+    bytea png
+    uuid author_id FK
+  }
+  article_version_images {
+    uuid article_id PK
+    integer number PK
+    uuid image_id PK
+  }
 ```
 
 **Audit** : tables sans clé étrangère.
@@ -967,7 +998,9 @@ erDiagram
 `audit_log` et `chain_lock` vivent dans le schéma `audit`. `audit_anchors` est le relevé des empreintes d'audit parties par email : il
 recopie un numéro et une empreinte de `audit_log`, sans clé étrangère. `inbound_purges` est écrite par l'effacement d'un contact
 (P2-T8b) ; la raison `retention` attend la durée de conservation du brut (§12). `erasure_blobs` (empreintes de contenus effacés à supprimer
-du stockage) n'a pas de clé étrangère : un contenu est partagé par empreinte.
+du stockage) et `erased_raws` (empreintes des bruts effacés, même purgés avant pour rétention, copiées dans la liste hors base ; un email de même empreinte est purgé dès
+son enregistrement, 0094) n'ont pas de clé étrangère : un contenu est partagé par empreinte. `erasure_followups` (0094) : fiches
+liées à une personne effacée, notées dans sa transaction et effacées à la suite par la tâche `effacement`.
 
 ## 10. Rôles SQL : qui peut écrire quoi
 
@@ -988,7 +1021,8 @@ L'application ne peut ni modifier le schéma, ni écrire directement dans le jou
 (P2-T8b, migration 0091), elle reçoit quelques droits de plus (vider les métadonnées email, supprimer les pièces jointes, marquer un brut
 purgé, remplacer un destinataire par `erased@invalid`) que des déclencheurs limitent aux lignes d'un contact déjà effacé, et aux seules
 valeurs vides, pour tout rôle sauf `migrator` et un superutilisateur ; `erase_contact` tourne avec ses droits (pas de `SECURITY DEFINER`). Un effacement ne se défait pas, ne se pose qu'avec sa ligne
-du registre `contact_erasures` (déclencheur vérifié à la validation), et rien ne se rattache ni ne se réécrit ensuite chez un contact effacé. D'une boîte mail, elle n'écrit que
+du registre `contact_erasures` (déclencheur vérifié à la validation), et rien ne se rattache ni ne se réécrit ensuite chez un contact effacé. Pour
+la rétention (P2-T8b4, 0095), elle peut marquer purgés un brut traité et reçu depuis 44 jours, et un fichier envoyé d'une demande fermée depuis 89 jours : d'autres déclencheurs refusent le reste. D'une boîte mail, elle n'écrit que
 les curseurs de relève et le mode d'envoi (`send_mode`, P2-T10a, changé par la seule commande du serveur `mailbox-send-mode`). Avec son rôle d'écriture
 elle ne peut pas non plus le lire : la tâche `empreinte_audit` ouvre pour cela une seconde connexion, en `app_ro`.
 Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit_append` (0003), `agent_invitation_acceptable` (0006), `session_usable` (0007), `search_normalize` (0062) et `conversation_sla` (0090, échéances SLA de l'inbox, P2-T4c1).
@@ -1019,7 +1053,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb` n'a que le fichier d'échange du bot ; les articles ont leurs règles, `domain::article`, et leurs tables, `store::articles`, sans écran, image ni page publique), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leurs images, `store::article_images`, et leur rendu, `kb::article_html`, sans écran ni page publique), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
 antivirus (`clamd`), stockage objet,
 rebond de notre réponse relié à sa demande (P2-T4c2), annonce « SLA proche » (P2-T12), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 
@@ -1027,14 +1061,15 @@ Présent en partie seulement :
 
 - **Notes internes** : écrites depuis la page d'une demande (`web::note`, `store::note`, P1-T10a), jamais envoyées (aucune ligne d'outbox ; la base refuse `delivery` autre que `none`) ; les mentions `@` (P1-T10b) et la vue « Mentions » avec ses mentions non lues (P1-T10c1, `store::note::mark_seen` à l'ouverture de la demande) existent ; l'annonce par email d'une mention ou d'une assignation (`notify_agent`, P1-T10c2) aussi.
 - **Recherche** : la page « Demandes » (`store::search`, P1-T21e1) cherche des mots normalisés (arabe sans tashkil ni tatweel, formes d'alif, de ya et de ta marbuta réunies, latin sans accents : `domain::search::normalize` et la fonction SQL `search_normalize`, P2-T5a) comme une suite dans la forme stockée à l'écriture (colonnes générées `*_search`), avec les filtres `tag:`, `lang:` et `from:`, bornée par la période et 200 résultats ; la liste se filtre par vue, étiquette, priorité, agent, ancienneté, réponse attendue et langue. Depuis P2-T5b, la suite est cherchée par `LIKE '%…%'` (motif échappé, même sens) que servent les index GIN de `pg_trgm` (migration 0065, ADR 0023) ; il n'y a ni lemmatisation par langue ni tolérance aux fautes de frappe. Ses gestes en lot (`/search/bulk`, P1-T21e2) passent par le même chemin que le tri d'une demande (`decide`, `PgRepo::commit`), une demande à la fois.
-- **Effacement d'un contact (RGPD)** : `store::erasure::erase` (capacité `CanErasePerson`, D3, et ré-authentification « clé » consommée dans la transaction) traite toute la liste d'effacement de DATA_MODEL dans une transaction (fonction SQL `erase_contact`, migration 0091), avec la ligne d'audit `contact.erased` ; la tâche `effacement` tient la liste hors base, la rejoue après une restauration et supprime les fichiers. Aucun écran ne l'appelle encore (lot suivant de P2-T8b) ; la rétention n'existe pas encore.
+- **Effacement d'un contact (RGPD)** : `store::erasure::erase` (capacité `CanErasePerson`, D3, et ré-authentification « clé » consommée dans la transaction) traite toute la liste d'effacement de DATA_MODEL dans une transaction (fonction SQL `erase_contact`, migration 0091), avec la ligne d'audit `contact.erased` ; la tâche `effacement` tient la liste hors base, la rejoue après une restauration et supprime les fichiers. Aucun écran ne l'appelle encore (lot suivant de P2-T8b).
+- **Durées de conservation** (P2-T8b4) : le brut des emails et les fichiers envoyés ont leur réglage `[retention]`, éteint par défaut ; l'anonymisation des vieilles conversations (P2-T8b5) n'existe pas.
 - **Export d'un contact (RGPD)** : `store::contact_export` (capacité `CanExportPerson`), par la seule commande du serveur `app contact-export` : `export.json` et fichiers numérotés dans un dossier neuf, audit `contact.exported` (format : DATA_MODEL). Aucun écran.
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
 - **Formulaire de contact** : ses règles (`domain::contact_form`), sa preuve de travail (`domain::proof_of_work`, clé `web::contact_challenge`) et l'usage unique d'un défi (`store::contact_form`, table `contact_form_challenges`, sans lien avec les autres) existent (P3-T1a), ainsi que la création de la demande en une transaction (`store::contact_form::create`, relances dans `contact_form_replies`, P3-T1b) ; aucune route ne les appelle, et les accusés de réception inscrits dans l'outbox ne partent pas encore (P3-T1c, P3-T1d).
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
 - **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée ne les montre pas encore (P1-T7d3).
 - **Marche parallèle** (P2-T10) : l'envoi coupé par boîte (P2-T10a : `mailboxes.send_mode`, réponses retenues, commande `app mailbox-send-mode`) et le rapprochement quotidien de chaque boîte avec le registre (P2-T10b : tâche `rapprochement`, tables `reconcile_reports`, `reconcile_gaps`, `reconcile_pending` et `inbound_copies`, alertes dans `/tasksz`) existent ; le tableau d'écarts pour l'administration (P2-T10c) non : les rapports se lisent en base.
-- **Chiffres de l'équipe** (F-REPORT) : le calcul de priorité 1 existe (`domain::report`, lecture `store::report` au rôle `app_ro`, P2-T6a) ; aucun écran, aucun export ni chiffre par agent (P2-T6b), ni priorité 2 (P2-T6c).
+- **Chiffres de l'équipe** (F-REPORT) : le calcul de priorité 1 existe (`domain::report`, lecture `store::report` au rôle `app_ro`, P2-T6a), avec les chiffres par agent, le masquage des petits nombres (`domain::report_mask`) et l'export CSV (`GET /reports/csv`, `web::reports`, P2-T6b1), servi seulement si `app` a le secret `db_ro_password` ; l'écran `/reports` montre les mêmes tableaux, ouvert depuis la navigation (P2-T6b2) ; pas encore la priorité 2 (P2-T6c).
 - **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile de staging existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
 
 Quand mettre ce fichier à jour, dans la même PR que le changement :
@@ -1080,9 +1115,9 @@ Les rôles sont **emboîtés** : chacun peut tout ce que peut le précédent.
 
 | Rôle | Ce qu'il ajoute (droits d'office) | Qui le donne |
 |---|---|---|
-| Lecteur (`viewer`) | voir les demandes (D1), voir le bot (D7), voir les chiffres (D15) | un administrateur |
-| Agent (`agent`) | traiter les demandes (D2), ses réponses types personnelles (D4), suivre et arrêter le bot (D8, D9) | un administrateur |
-| Administrateur (`admin`) | données d'une personne (D3), réponses types partagées et étiquettes (D5, D6), bot et centre d'aide (D10 à D14), équipe (D16), réglages (D17), journal d'audit (D18), administration du bot (D22), réception (D23), réponse en lot (D24) | un propriétaire |
+| Lecteur (`viewer`) | voir les demandes (D1), voir le bot (D7), voir les chiffres de l'équipe (D15) | un administrateur |
+| Agent (`agent`) | traiter les demandes (D2), ses propres chiffres (`CanSeeAgentFigures`, P2-T6b1), ses réponses types personnelles (D4), suivre et arrêter le bot (D8, D9) | un administrateur |
+| Administrateur (`admin`) | données d'une personne (D3), réponses types partagées et étiquettes (D5, D6), bot et centre d'aide (D10 à D14), équipe et chiffres de chaque agent (D16), réglages (D17), journal d'audit (D18), administration du bot (D22), réception (D23), réponse en lot (D24) | un propriétaire |
 | Propriétaire (`owner`) | gérer les administrateurs (D19), réglages sensibles (D20), export des données (D21) | une commande sur le serveur (`owner-add`), jamais l'interface |
 
 Huit **droits en plus** se cochent sur un agent seulement, pour 1 à 90 jours ou sans fin : modifier, mettre en ligne et relancer le

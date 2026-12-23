@@ -209,6 +209,8 @@ fn ac_p2_t6a_report_limits_match_spec() {
     assert_eq!(limits::REPORT_STOCK_OLD, std::time::Duration::from_hours(168));
     assert_eq!(limits::REPORT_RETURN_WINDOW, std::time::Duration::from_hours(168));
     assert_eq!(limits::REPORT_CONVERSATIONS_MAX, 250_000);
+    assert_eq!((limits::REPORT_SMALL_COUNT, limits::REPORT_PERCENT_MIN), (5, 20));
+    assert_eq!(limits::REPORT_PERIODS, [4, 13]);
 }
 
 /// Audit du 22 déc. 2026 (T3) : à l'arrêt, la tâche d'envoi a la plus longue session SMTP et 10 s pour noter l'issue,
@@ -217,6 +219,14 @@ fn ac_p2_t6a_report_limits_match_spec() {
 fn ac_p1_t9b_send_shutdown_grace_covers_the_longest_session() {
     assert_eq!(limits::SEND_SHUTDOWN_GRACE.as_secs(), limits::SMTP_SESSION_MAX_SECS + 10);
     assert!(limits::SEND_SHUTDOWN_GRACE.as_secs() < limits::OUTBOX_LEASE_SECS);
+}
+
+/// P2-T8b1-suite : fiches « ombres » effacées par passage, attente du premier passage de la tâche `effacement`.
+#[test]
+fn ac_p2_t8b_erasure_follow_up_limits() {
+    assert_eq!(limits::ERASURE_FOLLOWUPS_MAX, 500);
+    assert_eq!(limits::ERASURE_GATE_POLL_INTERVAL.as_secs(), 1);
+    assert_eq!(limits::ERASURE_GATE_MAX_FAILURES, 5);
 }
 
 /// P6-T2a (AI §3) : sources, mots cherchés, et place de la requête dans le contexte de 8 k jetons du modèle local.
@@ -237,4 +247,23 @@ fn ac_p1_t16_ack_limits_match_spec() {
     assert_eq!(limits::ACK_MAX_PER_HOUR, 60);
     assert_eq!(limits::ACK_MAX_AGE, std::time::Duration::from_hours(24));
     assert_eq!(limits::ACK_CLOCK_SKEW, std::time::Duration::from_hours(1));
+}
+
+/// P4-T1e : images du centre d'aide.
+#[test]
+fn ac_p4_t1e_image_limits_match_brief() {
+    const MIB: usize = 1024 * 1024;
+    assert_eq!((limits::ARTICLE_IMAGE_MAX_BYTES, limits::ARTICLE_IMAGE_COPY_MAX_BYTES), (10 * MIB, 8 * MIB));
+    assert_eq!((limits::ARTICLE_IMAGES_MAX, limits::ARTICLE_IMAGES_STORED_MAX), (20, 1_000));
+    assert_eq!(limits::ARTICLE_IMAGES_STORED_MAX_BYTES, 2_147_483_648);
+    assert_eq!(limits::ARTICLE_IMAGE_UNUSED_AFTER, std::time::Duration::from_hours(720));
+    assert_eq!((limits::ARTICLE_IMAGE_PURGE_BATCH_MAX, limits::ARTICLE_DROPPED_MAX), (100, 50));
+}
+
+/// P4-T1g : historique d'un article.
+#[test]
+fn ac_p4_t1g_history_limits_exact() {
+    assert_eq!(limits::ARTICLE_VERSIONS_PAGE_SIZE, 50);
+    assert_eq!(limits::ARTICLE_DIFF_MAX_CELLS, 4_000_000);
+    assert_eq!(limits::ARTICLE_DIFF_CONTEXT_LINES, 3);
 }

@@ -2,6 +2,7 @@
 
 pub mod ack;
 pub mod article;
+pub mod article_image;
 pub mod article_info;
 pub mod attachment;
 pub mod audit;
@@ -38,9 +39,11 @@ pub mod reconcile;
 pub mod reply;
 pub mod reply_token;
 pub mod report;
+pub mod report_mask;
 pub mod response;
 pub mod response_actions;
 pub mod response_passage;
+pub mod retention;
 pub mod richtext;
 pub mod rights;
 pub mod role;
@@ -49,6 +52,7 @@ pub mod search;
 pub mod sla;
 pub mod source;
 pub mod tag;
+pub mod text_diff;
 pub mod threading;
 pub mod timestamp;
 pub mod version;
@@ -59,8 +63,8 @@ pub use conversation_number::{
 pub use display_name::{DisplayName, DisplayNameError};
 pub use email::{EmailAddress, EmailError};
 pub use ids::{
-    AgentId, ArticleId, BotOpId, CollectionId, ContactId, ConversationId, IdError, MailboxId, MessageId, ResponseId,
-    TagId,
+    AgentId, ArticleId, ArticleImageId, BotOpId, CollectionId, ContactId, ConversationId, IdError, MailboxId,
+    MessageId, ResponseId, TagId,
 };
 pub use locale::{Locale, LocaleError};
 pub use role::Role;

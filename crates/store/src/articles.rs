@@ -21,6 +21,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{Connection, PgConnection, Row};
 
 use crate::agents;
+use crate::article_images;
 use crate::audit;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -36,8 +37,8 @@ pub enum ArticlesError {
     SlugTaken,
     #[error("article déjà écrit dans cette langue")]
     LanguageTaken,
-    /// Une borne de `domain::limits` est atteinte : langues, collections, articles ou versions.
-    #[error("trop de langues, de collections, d'articles ou de versions")]
+    /// Une borne de `domain::limits` est atteinte : langues, collections, articles, versions, nombre ou poids des images.
+    #[error("trop de langues, de collections, d'articles, de versions ou d'images")]
     TooMany,
     /// Compte désactivé ou droit de publier retiré depuis l'ouverture de la page.
     #[error("droit de publier perdu")]
@@ -49,6 +50,9 @@ pub enum ArticlesError {
     /// est celle de son original.
     #[error("adresse fixe")]
     AddressFixed,
+    /// Une image citée n'existe pas, n'a pas encore sa copie, ou a été refusée.
+    #[error("image absente ou pas prête")]
+    Image,
     #[error("geste refusé : {0}")]
     Refused(ArticleError),
     /// L'article est verrouillé par une autre écriture au-delà du délai d'attente.
@@ -74,6 +78,8 @@ impl From<sqlx::Error> for ArticlesError {
             Some("articles_locale_slug_key" | "kb_collections_slug_key") => return Self::SlugTaken,
             Some("articles_translation_group_locale_key") => return Self::LanguageTaken,
             Some("articles_collection_id_fkey") => return Self::UnknownCollection,
+            // Image effacée pendant la publication.
+            Some("article_version_images_image_id_fkey") => return Self::Image,
             _ => {}
         }
         match database.and_then(|e| e.code()).map(|code| code.into_owned()) {
@@ -501,7 +507,8 @@ async fn move_to(
     Ok(next)
 }
 
-/// Publie la copie relue (`article.published`) : une version immuable de plus, que le public voit aussitôt.
+/// Publie la copie relue (`article.published`) : une version immuable de plus, que le public voit aussitôt, avec ses
+/// images (`Image` si l'une manque).
 pub async fn publish(
     conn: &mut PgConnection,
     publisher: &CanPublishHelpCenter,
@@ -516,20 +523,21 @@ pub async fn publish(
         return Err(ArticlesError::TooMany);
     }
     let to = locked.state.published(version).map_err(ArticlesError::Refused)?;
-    sqlx::query(
+    let body: String = sqlx::query_scalar(
         "INSERT INTO article_versions (article_id, number, title, body_md, source_version, author_id, reviewed_by,
                                        products, platforms, app_version_range, authority, valid_from, valid_until, created_at)
          SELECT id, $3, title, body_md, source_version, author_id, nullif($4::uuid, author_id),
                 products, platforms, app_version_range, authority, valid_from, valid_until,
                 to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond'
-         FROM articles WHERE id = $2::uuid",
+         FROM articles WHERE id = $2::uuid RETURNING body_md",
     )
     .bind(now.as_unix_micros())
     .bind(id.as_uuid().to_string())
     .bind(version.get())
     .bind(publisher.agent().as_uuid().to_string())
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
+    article_images::link(&mut tx, (id, version), &body).await?;
     write_state(&mut tx, id, to, locked.revision, now).await?;
     stamp_reviewed(&mut tx, id, now).await?;
     let detail = ("version", AuditValue::Int(i64::from(version.get())));
@@ -665,4 +673,89 @@ pub async fn version(
         author: AgentId::parse(row.try_get("author_id")?)?,
         reviewed_by: reviewer.as_deref().map(AgentId::parse).transpose()?,
     }))
+}
+
+/// Une personne citée dans l'historique.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub id: AgentId,
+    pub name: String,
+}
+
+/// Une version publiée, sans son texte (`version` le donne).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionLine {
+    pub number: ArticleVersion,
+    pub title: ArticleTitle,
+    pub published_at: Timestamp,
+    pub author: Person,
+    /// Qui a publié, si ce n'est pas l'auteur du texte.
+    pub reviewed_by: Option<Person>,
+    /// Pour une traduction : la version de l'original traduite.
+    pub source: Option<ArticleVersion>,
+    /// La version que voit le public.
+    pub live: bool,
+}
+
+/// Une page de l'historique, de la plus récente à la plus ancienne. Une ligne abîmée ne cache pas les autres : elle est
+/// comptée, à dire à l'écran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct History {
+    pub versions: Vec<VersionLine>,
+    pub unreadable: usize,
+    /// `before` de la page suivante ; `None` à la dernière.
+    pub next: Option<ArticleVersion>,
+}
+
+/// Les versions publiées d'un article de numéro inférieur à `before` (toutes sans lui), au plus
+/// `ARTICLE_VERSIONS_PAGE_SIZE`. Article inconnu ou jamais publié : aucune.
+pub async fn versions(
+    conn: &mut PgConnection,
+    id: ArticleId,
+    before: Option<ArticleVersion>,
+) -> Result<History, ArticlesError> {
+    let size = limits::ARTICLE_VERSIONS_PAGE_SIZE;
+    // Une ligne de plus que la page : elle dit seulement qu'il y en a d'autres.
+    let mut rows: Vec<VersionRow> = sqlx::query_as(
+        "SELECT v.number::bigint, v.title, (extract(epoch FROM v.created_at) * 1000000)::bigint, v.author_id::text,
+                w.display_name, v.reviewed_by::text, r.display_name, v.source_version::bigint,
+                a.live_version IS NOT DISTINCT FROM v.number
+         FROM article_versions v
+         JOIN articles a ON a.id = v.article_id
+         JOIN agents w ON w.id = v.author_id
+         LEFT JOIN agents r ON r.id = v.reviewed_by
+         WHERE v.article_id = $1::uuid AND ($2::integer IS NULL OR v.number < $2)
+         ORDER BY v.number DESC LIMIT $3",
+    )
+    .bind(id.as_uuid().to_string())
+    .bind(before.map(ArticleVersion::get))
+    .bind(i64::try_from(size).unwrap_or(i64::MAX).saturating_add(1))
+    .fetch_all(conn)
+    .await?;
+    let more = rows.len() > size;
+    rows.truncate(size);
+    let next = match rows.last() {
+        Some(last) if more => number(Some(last.0))?,
+        _ => None,
+    };
+    let total = rows.len();
+    let versions: Vec<VersionLine> = rows.into_iter().filter_map(|row| version_line(row).ok()).collect();
+    Ok(History { unreadable: total - versions.len(), versions, next })
+}
+
+/// Numéro, titre, date, auteur et son nom, relecteur et son nom, source, en ligne.
+type VersionRow = (i64, String, i64, String, String, Option<String>, Option<String>, Option<i64>, bool);
+
+fn version_line(row: VersionRow) -> Result<VersionLine, ArticlesError> {
+    let (n, title, at, author, author_name, reviewer, reviewer_name, source, live) = row;
+    let person = |id: &str, name: String| AgentId::parse(id).map(|id| Person { id, name });
+    Ok(VersionLine {
+        number: number(Some(n))?.ok_or(ArticlesError::Corrupt)?,
+        title: ArticleTitle::parse(&title).ok().filter(|t| t.as_str() == title).ok_or(ArticlesError::Corrupt)?,
+        published_at: instant(Some(at))?.ok_or(ArticlesError::Corrupt)?,
+        author: person(&author, author_name)?,
+        reviewed_by: reviewer.zip(reviewer_name).map(|(id, name)| person(&id, name)).transpose()?,
+        source: number(source)?,
+        live,
+    })
 }

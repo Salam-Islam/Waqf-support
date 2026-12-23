@@ -147,9 +147,25 @@ pub struct CanReception {
 }
 
 /// D5 ou D10 : créer, modifier, retirer une réponse publique de la bibliothèque (macros de l'équipe, textes du bot).
+/// Dit aussi si l'auteur administre l'équipe (D16) : seul un administrateur ou un propriétaire touche la réponse
+/// réservée aux agents d'un collègue (décision du 23 déc. 2026).
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanEditSharedResponses {
     agent: AgentId,
+    administers: bool,
+    _p: Private,
+}
+
+/// D15 : voir les chiffres de l'équipe (P2-T6b), sans ceux de chaque agent.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanSeeReports {
+    _p: Private,
+}
+
+/// F-REPORT-4 : voir les chiffres d'un agent (`Some`) ou de chacun (`None`).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanSeeAgentFigures {
+    only: Option<AgentId>,
     _p: Private,
 }
 
@@ -310,6 +326,13 @@ impl CanResumeBot {
     }
 }
 
+impl CanSeeAgentFigures {
+    #[must_use]
+    pub fn only(&self) -> Option<AgentId> {
+        self.only
+    }
+}
+
 impl CanManageTags {
     #[must_use]
     pub fn agent(&self) -> AgentId {
@@ -328,6 +351,10 @@ impl CanEditSharedResponses {
     #[must_use]
     pub fn agent(&self) -> AgentId {
         self.agent
+    }
+    #[must_use]
+    pub fn administers(&self) -> bool {
+        self.administers
     }
 }
 
@@ -380,7 +407,8 @@ pub fn can_reception(p: &Principal) -> Result<CanReception, Denied> {
 /// Une révision n'atteint le public qu'à la mise en ligne du bot, qui demande D11 (F-MACRO-4).
 pub fn can_edit_shared_responses(p: &Principal) -> Result<CanEditSharedResponses, Denied> {
     if p.access.allows(Right::SharedMacros) || p.access.allows(Right::EditBot) {
-        Ok(CanEditSharedResponses { agent: p.agent, _p: Private })
+        let administers = p.access.allows(Right::ManageTeam);
+        Ok(CanEditSharedResponses { agent: p.agent, administers, _p: Private })
     } else {
         Err(Denied::Role)
     }
@@ -389,6 +417,24 @@ pub fn can_edit_shared_responses(p: &Principal) -> Result<CanEditSharedResponses
 /// D16 : gérer l'équipe des agents et des observateurs (et des administrateurs pour un propriétaire, D19).
 pub fn can_manage_team(p: &Principal) -> Result<CanManageTeam, Denied> {
     allow(p, Right::ManageTeam).map(|()| CanManageTeam { agent: p.agent, role: p.role, _p: Private })
+}
+
+/// D15 : tous les rôles.
+pub fn can_see_reports(p: &Principal) -> Result<CanSeeReports, Denied> {
+    allow(p, Right::SeeReports).map(|()| CanSeeReports { _p: Private })
+}
+
+/// F-REPORT-4 : qui gère l'équipe voit chaque agent, ou celui qu'il demande ; un agent ne voit que les siens, et demander
+/// ceux d'un autre est refusé ; un observateur n'en voit aucun.
+pub fn can_see_agent_figures(p: &Principal, asked: Option<AgentId>) -> Result<CanSeeAgentFigures, Denied> {
+    allow_all(p, &[Right::SeeReports, Right::HandleConversations])?;
+    if p.allows(Right::ManageTeam) {
+        return Ok(CanSeeAgentFigures { only: asked, _p: Private });
+    }
+    match asked {
+        Some(other) if other != p.agent => Err(Denied::Role),
+        _ => Ok(CanSeeAgentFigures { only: Some(p.agent), _p: Private }),
+    }
 }
 
 /// D3 : données d'une personne (administrateur et propriétaire ; jamais un droit en plus).

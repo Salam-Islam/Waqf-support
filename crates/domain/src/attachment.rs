@@ -233,7 +233,7 @@ pub enum Shown {
     Waiting,
     /// Refusée, infectée ou illisible : jamais montrée.
     Unreadable,
-    /// Garde de 90 jours finie : le nom et la taille restent.
+    /// Contenu supprimé (90 jours après la réception ; fichier envoyé : durée réglée, P2-T8b4) : le nom et la taille restent.
     Expired,
     /// Fichier que nous avons joint à une réponse partie (P1-T7d3) : nom et taille seulement, ni aperçu ni lien (aucun
     /// téléchargement sans antivirus, F-MAIL-IN-8).

@@ -21,5 +21,8 @@ serde_json = "1.0.157"
 # Capacités et base jetable (`testkit::db::fresh`) pour jouer la batterie de contrat sur `PgRepo` aussi ; jeton des
 # agents simulés (`sim::world::Grant`) dans les tests et `just sim`.
 testkit = { path = "../testkit", version = "0.0.0" }
+# Le vrai code de la réception et de l'envoi, rejoué sur PostgreSQL et comparé au modèle (`tests/postgres`, P2-T1c1).
+jobs = { path = "../jobs", version = "0.0.0" }
+mail = { path = "../mail", version = "0.0.0" }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
-tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt", "time"] }
+tokio = { version = "1.54.1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
