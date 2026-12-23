@@ -24,6 +24,7 @@ mod frame;
 mod help_article;
 mod help_center;
 mod help_collections;
+mod help_history;
 mod help_info;
 mod help_preview;
 mod help_steps;
@@ -396,6 +397,8 @@ fn build(
             "/kb/collections/{id}/move/{way}",
             post(help_collections::shift).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
         )
+        .route("/kb/{id}/history", get(help_history::list))
+        .route("/kb/{id}/history/{number}", get(help_history::compare))
         .route("/kb/preview", post(help_preview::preview).layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)))
         .route(
             "/kb/{id}",

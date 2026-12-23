@@ -724,8 +724,6 @@ kb-title-in = العنوان ({ $v }):
 kb-step-unsaved-info = لم يحدث شيء: غُيّرت معلومات في المقال ولم تُحفظ. احفظها أولًا، أو أعد فتح المقال.
 kb-lost-more = وعناصر أخرى أيضًا في بقية النص.
 kb-field-authority = من يضمن هذا المقال
-kb-authority-team = فريق الدعم
-kb-authority-official = ناشر المنتج (رسمي)
 kb-field-products = المنتجات
 kb-field-platforms = المنصات
 kb-codes-help = رموز قصيرة تفصل بينها فواصل. فارغ: الكل.
@@ -795,6 +793,55 @@ kb-error-conflict = لم يُحفظ: حفظ شخص آخر نسخة أخرى في
 kb-error-archived = لم يُحفظ: تمت أرشفة هذا المقال في الأثناء.
 kb-error-busy = لم يُحفظ: شخص آخر يحفظ الآن. أعد المحاولة بعد لحظة.
 kb-error-full = لم يُحفظ: بلغ عدد المقالات أو المجموعات حده الأقصى.
+kb-history = سجل النسخ
+kb-history-back = العودة إلى المقال
+kb-history-empty = لا توجد نسخة منشورة بعد.
+kb-history-version = النسخة
+kb-history-author = كتبها
+kb-history-reviewer = راجعها
+kb-history-source = تترجم النسخة { $v } من الأصل
+kb-history-pages = صفحات السجل
+kb-history-unreadable = { $v ->
+    [one] نسخة واحدة لا تُقرأ: وهي غير ظاهرة في هذه القائمة.
+   *[other] عدد النسخ التي لا تُقرأ: { $v }، وهي غير ظاهرة في هذه القائمة.
+  }
+kb-history-broken = إحدى النسختين لا تُقرأ: لا يمكن مقارنتهما.
+kb-history-first = النسخة 1، أول نسخة منشورة: كل ما فيها مضاف
+kb-history-between = التغييرات من النسخة %1 إلى النسخة %2
+kb-history-to-draft = التغييرات من النسخة %1 إلى نسخة العمل
+kb-history-with = قارن هذه النسخة مع
+kb-history-with-previous = النسخة السابقة
+kb-history-with-draft = نسخة العمل
+kb-history-compare = قارن
+kb-history-same = لا يوجد أي فرق.
+kb-history-same-text = النص مطابق.
+kb-history-added = مضاف:
+kb-history-removed = محذوف:
+kb-history-hidden = { $v ->
+    [one] سطر واحد مطابق مخفي
+   *[other] الأسطر المطابقة المخفية: { $v }
+  }
+kb-history-details = الإعدادات
+kb-history-authority = المرجعية
+kb-history-products = المنتجات
+kb-history-platforms = المنصات
+kb-history-app-versions = إصدارات التطبيق
+kb-history-period = مدة الصلاحية
+kb-history-all-products = كل المنتجات
+kb-history-all-platforms = كل المنصات
+kb-history-translation = الترجمة
+kb-history-no-source = لا شيء
+kb-history-busy = توجد عدة مقارنات قيد التنفيذ؛ أعد المحاولة بعد لحظة.
+kb-history-cut = { $v ->
+    [one] سطر آخر غير معروض.
+   *[other] أسطر أخرى غير معروضة: { $v }.
+  }
+kb-history-all-versions = كل الإصدارات
+kb-history-always = بلا حد
+kb-history-from = ابتداءً من
+kb-history-until = إلى غاية (غير مشمول)
+kb-authority-official = ناشر المنتج
+kb-authority-team = فريق الدعم
 kb-in-field = { $v }:
 kb-error-denied-write = لم يُحفظ: لم يعد لديك حق تعديل مركز المساعدة.
 kb-error-denied-publish = لم يُحفظ: لم يعد لديك حق نشر مركز المساعدة.

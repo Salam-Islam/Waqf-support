@@ -939,7 +939,7 @@ pub const ARTICLE_FORM_MAX_BYTES: usize = 6 * ARTICLE_BODY_MAX_BYTES + 4 * KIB +
 pub const ARTICLE_INFO_FORM_MAX_BYTES: usize = 8 * KIB;
 /// Champs lus dans un formulaire d'article : un geste envoie le texte et les informations affichés, soit 16 champs.
 pub const ARTICLE_FORM_MAX_FIELDS: usize = 16;
-/// Aperçus d'articles calculés en même temps ; au-delà, l'éditeur demande de recommencer.
+/// Aperçus et comparaisons de versions d'articles calculés en même temps ; au-delà, l'éditeur demande de recommencer.
 pub const ARTICLE_PREVIEWS_MAX: usize = 4;
 /// Création d'une collection (un titre et une adresse encodés), et ordre des collections.
 pub const COLLECTION_FORM_MAX_BYTES: usize = 4 * KIB;
@@ -986,3 +986,5 @@ pub const ARTICLE_VERSIONS_PAGE_SIZE: usize = 50;
 pub const ARTICLE_DIFF_MAX_CELLS: usize = 4_000_000;
 /// Lignes identiques gardées autour de chaque changement.
 pub const ARTICLE_DIFF_CONTEXT_LINES: usize = 3;
+/// Lignes d'une différence affichées sur une page ; les suivantes sont seulement comptées.
+pub const ARTICLE_DIFF_ROWS_MAX: usize = 2_000;

@@ -5,6 +5,7 @@
 {%- let oob = false %}
 <header class="page-tete">
 {% include "help_head.html" %}
+<a class="btn-2" href="/kb/{{ a.id }}/history">{{ tr.msg("kb-history") }}</a>
 </header>
 {%- if let Some(key) = said %}
 <p role="status" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
