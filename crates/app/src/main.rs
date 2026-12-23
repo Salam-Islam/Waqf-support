@@ -490,9 +490,22 @@ fn imap_source(
 }
 
 /// Résultats d'envoi inconnus (P1-T9c4b) : contrôle d'« Envoyés » à chaque passage, jusqu'à l'arrêt. Le secret de la boîte
-/// est relu à chaque passage ; seul un « trouvé » change l'état d'un message (jamais de renvoi automatique).
-async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause: StopPause) -> Exit {
+/// est relu à chaque passage ; seul un « trouvé » change l'état d'un message (jamais de renvoi automatique). Puis les copies
+/// des réponses envoyées y sont déposées (P1-T9b3), pour les boîtes `sent_copy = append`. L'arrêt peut couper un dépôt :
+/// repris au démarrage suivant, sans doublon.
+async fn settle_unknown(
+    pool: sqlx::PgPool,
+    (credentials_dir, blob_dir): (PathBuf, Option<PathBuf>),
+    keys: Arc<mail::reply::ReplyKeys>,
+    prefix: ConversationPrefix,
+    mut pause: StopPause,
+) -> Exit {
     use domain::ports::Clock;
+    let blobs = blob_dir.map(|dir| store::blobs::FsBlobStore::open(&dir)).transpose();
+    if blobs.is_err() {
+        tracing::error!("stockage des fichiers joints illisible : copies des réponses non déposées dans Envoyés");
+    }
+    let alerts = jobs::sent_copy::Alerts::default();
     let connect = |mailbox: &MailboxConfig| {
         let secret = mail::SecretRef::check(mailbox.secret_ref.clone(), &credentials_dir)
             .map_err(|_| domain::mailbox::SourceError::SecretUnavailable)?;
@@ -515,6 +528,24 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
             }
             Err(error) => {
                 tracing::error!(%error, "contrôle d'Envoyés : base illisible");
+                timed.failed(0);
+            }
+        }
+        let Ok(blobs) = &blobs else { return };
+        let copies = jobs::sent_copy::run_batch(
+            &pool,
+            keys.signer(),
+            &prefix,
+            blobs.as_ref(),
+            connect,
+            &alerts,
+            &web::SystemClock,
+        );
+        let (timed, copied) = jobs::pass_log::watch(Task::SentCopy, copies).await;
+        match copied {
+            Ok(copied) => timed.done(copied.handled()),
+            Err(error) => {
+                tracing::error!(%error, "copies dans Envoyés : base illisible");
                 timed.failed(0);
             }
         }
@@ -1359,8 +1390,10 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             // Sans lire les boîtes : la clé est exigée de toute façon, et une base absente ne doit pas empêcher de démarrer.
             let keys = Arc::new(reply_keys(&[], Some(&dir))?.context("send_replies : secret « reply_key » exigé")?);
             let prefix = settings.conversation_prefix.clone();
-            let (pool, settle_dir) = (jobs_pool.clone(), dir.clone());
-            let start = move |pause| settle_unknown(pool.clone(), settle_dir.clone(), pause);
+            let (pool, dirs) = (jobs_pool.clone(), (dir.clone(), config.blob_dir.clone()));
+            let (copy_keys, copy_prefix) = (keys.clone(), prefix.clone());
+            let start =
+                move |pause| settle_unknown(pool.clone(), dirs.clone(), copy_keys.clone(), copy_prefix.clone(), pause);
             tasks.push(("controle_envoyes", spawn_supervised("controle_envoyes", start, pause.clone())));
             if sends_acks(acks) {
                 let (pool, dir, keys, prefix) = (jobs_pool.clone(), dir.clone(), keys.clone(), prefix.clone());
@@ -1953,6 +1986,8 @@ mod tests {
     /// qui finit dans le sien n'est pas dite coupée, même attendue après une tâche bloquée.
     #[tokio::test]
     async fn ac_p1_t18_shutdown_graces_run_together() {
+        // Avant de lancer les tâches : leurs délais courent dès leur création.
+        let started = std::time::Instant::now();
         let stuck = |name| (name, tokio::spawn(std::future::pending::<()>()));
         let late = tokio::spawn(tokio::time::sleep(Duration::from_millis(600)));
         let quick = tokio::spawn(tokio::time::sleep(Duration::from_millis(100)));
@@ -1960,7 +1995,6 @@ mod tests {
         let writer = captured.clone();
         let logs = tracing_subscriber::fmt().json().with_writer(move || writer.clone()).finish();
         let _guard = tracing::subscriber::set_default(logs);
-        let started = std::time::Instant::now();
         let tasks = vec![stuck("a"), stuck("b"), stuck("c"), stuck("d"), ("envoi", late), ("e", quick)];
         let grace = |name: &str| Duration::from_millis(if name == "envoi" { 5_000 } else { 400 });
         assert_eq!(finish_tasks(tasks, grace).await, ["a", "b", "c", "d"]);

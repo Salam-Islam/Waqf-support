@@ -21,6 +21,7 @@
 <symbol id="lock" viewBox="0 0 16 16"><path d="M3.500 7.500h9V14h-9z M5.500 7.500V5a2.500 2.500 0 015 0v2.500"/></symbol>
 <symbol id="clip" viewBox="0 0 16 16"><path d="M13.500 7.500l-5.300 5.300a3.200 3.200 0 01-4.500-4.500l5.800-5.800a2.100 2.100 0 013 3L6.800 11.200a1 1 0 01-1.400-1.400L10.500 4.700"/></symbol>
 <symbol id="book" viewBox="0 0 16 16"><path d="M2.500 3h4A1.500 1.500 0 018 4.500V14a2 2 0 00-1.500-1h-4z M13.500 3h-4A1.500 1.500 0 008 4.500V14a2 2 0 011.500-1h4z"/></symbol>
+<symbol id="help" viewBox="0 0 16 16"><path d="M14 8A6 6 0 112 8a6 6 0 0112 0z M6.200 6.400a1.800 1.800 0 113.100 1.200C8.600 8.200 8 8.500 8 9.300 M8 11.400h.01"/></symbol>
 <symbol id="panel" viewBox="0 0 16 16"><path d="M2 3h12v10H2z M10 3v10"/></symbol>
 <symbol id="khatim" viewBox="0 0 16 16"><path d="M3 3h10v10H3z M8 .93L15.07 8 8 15.07.93 8z"/></symbol>
 <symbol id="view-mentions" viewBox="0 0 16 16"><path d="M10.5 8a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z M10.5 8v1.2a1.8 1.8 0 003.5 0V8a6 6 0 10-2.4 4.8"/></symbol>

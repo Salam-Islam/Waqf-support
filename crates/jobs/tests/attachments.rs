@@ -307,6 +307,43 @@ fn answer_copy(id: &str, dir: &Path) {
     deposit(dir, &format!("{id}.png"), COPY);
 }
 
+const THUMBNAIL: &[u8] = b"\xFF\xD8\xFF\xE0-synthetic-thumbnail";
+
+/// Comme le vrai service : la vignette d'abord, la copie ensuite.
+fn answer_both(id: &str, dir: &Path) {
+    deposit(dir, &format!("{id}.thumb"), THUMBNAIL);
+    answer_copy(id, dir);
+}
+
+fn answer_thumbnail_not_a_jpeg(id: &str, dir: &Path) {
+    deposit(dir, &format!("{id}.thumb"), b"<html>pas une image</html>");
+    answer_copy(id, dir);
+}
+
+fn answer_thumbnail_too_big(id: &str, dir: &Path) {
+    let mut content = THUMBNAIL.to_vec();
+    content.resize(limits::RENDER_THUMBNAIL_MAX_BYTES + 1, 0);
+    deposit(dir, &format!("{id}.thumb"), &content);
+    answer_copy(id, dir);
+}
+
+fn answer_thumbnail_symlink(id: &str, dir: &Path) {
+    let target = dir.join("secret.txt");
+    let _ = std::fs::write(&target, THUMBNAIL);
+    let _ = std::os::unix::fs::symlink(&target, dir.join(format!("{id}.thumb")));
+    answer_copy(id, dir);
+}
+
+/// Une vignette sans copie : la réponse reste un refus.
+fn answer_thumbnail_then_corrupt(id: &str, dir: &Path) {
+    deposit(dir, &format!("{id}.thumb"), THUMBNAIL);
+    answer_corrupt(id, dir);
+}
+
+async fn thumbnail(pool: &PgPool, name: &str) -> Result<Option<Vec<u8>>, Error> {
+    Ok(sqlx::query_scalar("SELECT thumbnail FROM attachments WHERE filename = $1").bind(name).fetch_one(pool).await?)
+}
+
 fn answer_corrupt(id: &str, dir: &Path) {
     deposit(dir, &format!("{id}.err"), b"corrupt");
 }
@@ -891,6 +928,54 @@ async fn ac_p1_t7_render_job_sends_images_only() -> TestResult {
     assert_eq!(std::fs::read_dir(&dir)?.count(), 0, "aucune requête pour un PDF ou un format refusé");
     assert_eq!(scan_and_copy(&f.pool, "recu.pdf").await?.0, "pending");
     assert_eq!(scan_and_copy(&f.pool, "x.pdf").await?.0, "rejected");
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (R3) : la vignette est rangée avec la pièce et part avec la copie à la purge. Une vignette
+/// suspecte, trop lourde ou absente (ancien `render`) est ignorée : la copie, elle, reste montrable.
+#[tokio::test]
+async fn ac_p1_t7_thumbnail_stored_then_purged_with_the_copy() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "render-vignette").await?;
+    let cases: [(&str, Answerer, &str, Option<&[u8]>); 6] = [
+        ("a.png", answer_both, "clean", Some(THUMBNAIL)),
+        ("b.png", answer_copy, "clean", None),
+        ("c.png", answer_thumbnail_not_a_jpeg, "clean", None),
+        ("d.png", answer_thumbnail_too_big, "clean", None),
+        ("e.png", answer_thumbnail_symlink, "clean", None),
+        ("f.png", answer_thumbnail_then_corrupt, "error", None),
+    ];
+    for (name, answer, scan, expected) in cases {
+        f.receive(with_files(&format!("{name}@example.net"), &[(name, "image/png", PNG_B64)])).await?;
+        let dir = exchange_dir(&format!("vignette-{name}"))?;
+        let service = responder(&dir, answer, 1);
+        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut Vec::new(), || false).await?;
+        service.join().map_err(|_| "responder")?;
+        assert_eq!(scan_and_copy(&f.pool, name).await?.0, scan, "{name}");
+        assert_eq!(thumbnail(&f.pool, name).await?.as_deref(), expected, "{name}");
+        let left = std::fs::read_dir(&dir)?.flatten().filter(|e| e.file_name() != "secret.txt").count();
+        assert_eq!(left, 0, "{name} : dossier vidé");
+        assert_eq!(dir.join("secret.txt").exists(), name == "e.png", "la cible du lien n'est pas touchée");
+    }
+    f.purge(91 * DAY).await?;
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM attachments WHERE thumbnail IS NOT NULL OR rendered_sha256 IS NOT NULL OR purged_at IS NULL",
+    )
+    .fetch_one(&f.pool)
+    .await?;
+    assert_eq!(kept, 0, "ni vignette ni copie après 90 jours");
+    Ok(())
+}
+
+/// Une vignette arrivée après l'attente est retirée au passage suivant, comme toute réponse tardive.
+#[tokio::test]
+async fn ac_p1_t7_late_thumbnail_is_swept() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let f = Fixture::new(pool, "render-vignette-tard").await?;
+    let dir = exchange_dir("vignette-tard")?;
+    deposit(&dir, "ancienne.thumb", THUMBNAIL);
+    render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100), &mut Vec::new(), || false).await?;
+    assert_eq!(std::fs::read_dir(&dir)?.count(), 0);
     Ok(())
 }
 

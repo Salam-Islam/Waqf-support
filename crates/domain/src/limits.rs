@@ -253,6 +253,11 @@ pub const RENDER_RETRY_MAX: u16 = 1_000;
 pub const RENDER_JOB_INTERVAL: Duration = Duration::from_secs(15);
 pub const RENDER_REQUEST_DEADLINE: Duration = Duration::from_secs(45);
 pub const RENDER_ANSWER_MAX_BYTES: usize = 24 * MIB;
+/// Vignette de l'aperçu (audit du 22 déc. 2026, R3) : deux fois le cadre de l'écran (160 × 120, `waqf.css`), pour les
+/// écrans à double densité, et poids maximal admis par `app` et par la base (migration 0105).
+pub const RENDER_THUMBNAIL_WIDTH: u32 = 320;
+pub const RENDER_THUMBNAIL_HEIGHT: u32 = 240;
+pub const RENDER_THUMBNAIL_MAX_BYTES: usize = 256 * KIB;
 pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
 pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
 pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;
@@ -610,6 +615,16 @@ pub const SETTLE_GIVE_UP_SECS: u64 = 86_400;
 pub const SETTLE_BATCH_MAX: u32 = 20;
 /// Résultat d'envoi inconnu : pause entre deux passages.
 pub const SETTLE_POLL_INTERVAL: Duration = Duration::from_secs(60);
+/// Copie dans « Envoyés » (EMAIL §4.4) : attente après l'envoi, pour trouver la copie d'un serveur qui la dépose lui-même.
+pub const SENT_COPY_DELAY: Duration = Duration::from_secs(60);
+/// Copie dans « Envoyés » : un dépôt qui échoue est repris au barème `OUTBOX_BACKOFF_SECS`, puis à son dernier délai, et
+/// abandonné ce temps après l'envoi : une panne de serveur d'un week-end ne perd aucune copie.
+pub const SENT_COPY_MAX_AGE: Duration = Duration::from_hours(72);
+/// Copie dans « Envoyés » : dépôts au plus par passage (`SETTLE_POLL_INTERVAL`), un seul email en mémoire à la fois.
+pub const SENT_COPY_BATCH_MAX: u32 = 10;
+/// Copie dans « Envoyés » : durée maximale d'un dépôt entier (email recomposé, connexion, recherche, envoi) ; une minute sous
+/// `OUTBOX_LEASE_SECS`, pour noter l'issue avant qu'un autre travailleur puisse reprendre la ligne.
+pub const SENT_COPY_SESSION_MAX: Duration = Duration::from_secs(SMTP_SESSION_MAX_SECS);
 /// Catalogue de tags (P1-T11b) : longueur d'un slug et d'un libellé (en caractères).
 pub const TAG_SLUG_MAX_CHARS: usize = 40;
 pub const TAG_LABEL_MAX_CHARS: usize = 60;
@@ -911,6 +926,11 @@ pub const ACK_CLOCK_SKEW: Duration = Duration::from_hours(1);
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
 /// Texte Markdown d'un article ; un article arabe de 64 Kio fait environ 30 000 caractères.
 pub const ARTICLE_BODY_MAX_BYTES: usize = 64 * KIB;
+/// Formulaire d'un article (P4-T1f) : texte, titre et champs courts encodés. Un octet du texte en prend trois (`%XX`), et
+/// un saut de ligne six (`%0D%0A`) : le plus long texte admis passe toujours.
+pub const ARTICLE_FORM_MAX_BYTES: usize = 6 * ARTICLE_BODY_MAX_BYTES + 4 * KIB;
+/// Création d'une collection : un titre et une adresse encodés.
+pub const COLLECTION_FORM_MAX_BYTES: usize = 4 * KIB;
 pub const ARTICLE_SLUG_MAX_BYTES: usize = 80;
 /// Langues d'un article, au plus : autant que pour une réponse de la bibliothèque.
 pub const ARTICLE_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;

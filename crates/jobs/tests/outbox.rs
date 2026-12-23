@@ -230,7 +230,8 @@ async fn ac_p1_t9b_stop_ends_the_batch_between_two_replies() -> TestResult {
     end?;
     assert_eq!((handled, fake.calls().len()), (1, 1));
     let waiting: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM outbox WHERE sent_at IS NULL AND attempts = 0 AND lease_until IS NULL AND dead_at IS NULL",
+        "SELECT count(*) FROM outbox
+         WHERE kind = 'send_email' AND sent_at IS NULL AND attempts = 0 AND lease_until IS NULL AND dead_at IS NULL",
     )
     .fetch_one(&pool)
     .await?;
@@ -1004,7 +1005,8 @@ async fn ac_p1_t9b_slow_mailbox_set_aside_for_the_pass() -> TestResult {
         let sent = fake.calls();
         assert_eq!(sent.len(), calls, "{failure:?}");
         assert_eq!(sent.last().map(|m| m.from.as_str().to_owned()).as_deref(), Some("autre@example.org"));
-        let waiting = "SELECT count(*) FROM outbox WHERE attempts = 0 AND lease_until IS NULL AND dead_at IS NULL";
+        let waiting = "SELECT count(*) FROM outbox
+                       WHERE kind = 'send_email' AND attempts = 0 AND lease_until IS NULL AND dead_at IS NULL";
         assert_eq!(sqlx::query_scalar::<_, i64>(waiting).fetch_one(&pool).await?, untouched, "{failure:?}");
         // Écartée pour ce passage seulement ; un mot de passe refusé, jusqu'au prochain essai de la réponse refusée.
         batch(&app, &fake, T0).await?;

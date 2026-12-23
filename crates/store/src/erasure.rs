@@ -241,12 +241,15 @@ async fn erase_one(
     .bind(id.to_string())
     .execute(&mut *tx)
     .await?;
-    // Un accusé de réception encore en file (P1-T16a) est annulé : il ne doit pas faire attendre l'effacement.
+    // Un accusé de réception encore en file (P1-T16a) est annulé : il ne doit pas faire attendre l'effacement. La copie
+    // d'une réponse pas encore déposée dans « Envoyés » (P1-T9b3) aussi, même au bail échu : elle n'ira plus dans la boîte.
     sqlx::query(
         "UPDATE outbox o SET cancelled_at = 'epoch'::timestamptz + $2::bigint * interval '1 microsecond'
          FROM messages m JOIN conversations c ON c.id = m.conversation_id
-         WHERE m.id = o.message_id AND (c.contact_id = $1::uuid OR m.author_contact_id = $1::uuid) AND o.kind = 'ack_email'
-           AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL",
+         WHERE m.id = o.message_id AND (c.contact_id = $1::uuid OR m.author_contact_id = $1::uuid) AND o.kind IN ('ack_email', 'sent_copy')
+           AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
+           AND (o.lease_until IS NULL
+                OR (o.kind = 'sent_copy' AND o.lease_until <= 'epoch'::timestamptz + $2::bigint * interval '1 microsecond'))",
     )
     .bind(id.to_string())
     .bind(now.as_unix_micros())

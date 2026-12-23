@@ -58,7 +58,7 @@ async fn copy_one(
     let id = format!("{}-{:x}", image.as_uuid(), now.as_unix_micros().unsigned_abs());
     let dir = dir.to_path_buf();
     let outcome = match blocking(move || exchange(&dir, &id, &source, deadline)).await.unwrap_or(Answer::Silent) {
-        Answer::Copy(png) => ImageCopy::parse(png),
+        Answer::Copy { png, .. } => ImageCopy::parse(png),
         Answer::Refused => Err(Refusal::Unreadable),
         Answer::Silent => return Ok(store_images::note_attempt(pool, image, now).await?),
         Answer::NotTaken => return Err(RenderJobError::ServiceDown),

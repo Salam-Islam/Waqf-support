@@ -848,6 +848,16 @@
       // stockage refusé : rien n'est gardé
     }
   });
+  // Nouvel article (P4-T1f) : le titre et le texte prennent la langue choisie et son sens d'écriture.
+  document.addEventListener("change", (event) => {
+    const select = event.target;
+    const chosen = select instanceof HTMLSelectElement && select.matches("[data-writes]") ? select.selectedOptions[0] : null;
+    if (!chosen) return;
+    for (const field of texts(select.form)) {
+      field.lang = chosen.lang;
+      field.dir = chosen.dir;
+    }
+  });
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest("form") : null;

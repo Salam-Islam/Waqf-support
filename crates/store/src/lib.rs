@@ -44,6 +44,7 @@ pub mod retention;
 pub mod search;
 pub mod send;
 pub mod send_mode;
+pub mod sent_copy;
 pub mod service_settings;
 pub mod sessions;
 pub mod setup;

@@ -21,6 +21,8 @@ mod email_preview;
 mod enrolment;
 mod events;
 mod frame;
+mod help_article;
+mod help_center;
 mod history;
 mod i18n;
 mod inbox;
@@ -317,6 +319,7 @@ fn build(
         .route("/c/{number}/presence", post(presence::beat).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/m/{message}/html", get(frame::html))
         .route("/c/{number}/a/{id}", get(attachment::copy))
+        .route("/c/{number}/a/{id}/thumb", get(attachment::preview))
         .route(
             "/c/{number}/preview",
             get(email_preview::frame)
@@ -380,6 +383,17 @@ fn build(
         .route(
             "/responses/{id}/manage",
             post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
+        )
+        .route("/kb", get(help_center::page))
+        .route(
+            "/kb/new",
+            get(help_article::new)
+                .post(help_article::create)
+                .layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/collections",
+            post(help_article::collect).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
         )
         .route(
             "/admin/tags",
