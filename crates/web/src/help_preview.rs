@@ -9,14 +9,14 @@ use askama::filters::HtmlSafe;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use domain::article::ArticleBody;
 use domain::locale::Locale;
 use kb::article_html::{self, ArticleHtml, RenderError};
 use tokio::sync::Semaphore;
 
 use crate::admin_tags::field;
-use crate::help_article::body_error;
+use crate::help_article::{Refusal, body_error};
 use crate::help_center::Editor;
 use crate::{AppState, i18n, no_store, render};
 
@@ -35,17 +35,12 @@ impl HtmlSafe for Shown {}
 #[template(path = "help_preview.html")]
 struct PreviewFragment<'a> {
     tr: i18n::Tr<'a>,
-    /// Le rendu, ou la clé du message de refus.
-    preview: Result<Shown, &'static str>,
+    preview: Result<Shown, Refusal>,
 }
 
-async fn rendered(
-    slots: &Arc<Semaphore>,
-    body: ArticleBody,
-    locale: Locale,
-) -> Result<ArticleHtml, (StatusCode, &'static str)> {
+async fn rendered(slots: &Arc<Semaphore>, body: ArticleBody, locale: Locale) -> Result<ArticleHtml, Refusal> {
     let Ok(slot) = Arc::clone(slots).try_acquire_owned() else {
-        return Err((StatusCode::TOO_MANY_REQUESTS, "kb-preview-busy"));
+        return Err((StatusCode::TOO_MANY_REQUESTS, "kb-field-body", "kb-preview-busy"));
     };
     // La place suit le calcul, pas la requête : une page fermée ne la rend pas avant la fin.
     let done = tokio::task::spawn_blocking(move || {
@@ -54,25 +49,23 @@ async fn rendered(
     });
     match done.await {
         Ok(Ok(html)) => Ok(html),
-        Ok(Err(RenderError::TooDeep)) => Err((StatusCode::UNPROCESSABLE_ENTITY, "kb-preview-deep")),
-        Ok(Err(RenderError::TooLarge)) => Err((StatusCode::UNPROCESSABLE_ENTITY, "kb-preview-heavy")),
+        Ok(Err(RenderError::TooDeep)) => Err((StatusCode::UNPROCESSABLE_ENTITY, "kb-field-body", "kb-preview-deep")),
+        Ok(Err(RenderError::TooLarge)) => Err((StatusCode::UNPROCESSABLE_ENTITY, "kb-field-body", "kb-preview-heavy")),
         Err(error) => {
             tracing::error!(%error, "aperçu d'un article interrompu");
-            Err((StatusCode::INTERNAL_SERVER_ERROR, "kb-preview-failed"))
+            Err((StatusCode::INTERNAL_SERVER_ERROR, "kb-field-body", "kb-preview-failed"))
         }
     }
 }
 
 pub(crate) async fn preview(State(state): State<AppState>, _: Editor, headers: HeaderMap, form: Bytes) -> Response {
-    let Ok(locale) = Locale::parse(&field(&form, "lang")) else { return StatusCode::BAD_REQUEST.into_response() };
-    let done = match ArticleBody::parse(&field(&form, "body")) {
-        Ok(body) => rendered(&state.kb_previews, body, locale).await,
-        Err(error) => Err((StatusCode::UNPROCESSABLE_ENTITY, body_error(error))),
+    let done = match (Locale::parse(&field(&form, "lang")), ArticleBody::parse(&field(&form, "body"))) {
+        (Err(_), _) => Err((StatusCode::UNPROCESSABLE_ENTITY, "kb-field-lang", "kb-error-lang")),
+        (_, Err(error)) => Err(body_error(error)),
+        (Ok(locale), Ok(body)) => rendered(&state.kb_previews, body, locale).await,
     };
-    let (status, preview) = match done {
-        Ok(html) => (StatusCode::OK, Ok(Shown(html))),
-        Err((status, key)) => (status, Err(key)),
-    };
+    let status = done.as_ref().err().map_or(StatusCode::OK, |(status, ..)| *status);
+    let preview = done.map(Shown);
     let mut res = no_store(render(&PreviewFragment { tr: state.i18n.negotiate(&headers), preview }));
     if res.status().is_success() {
         *res.status_mut() = status;
@@ -91,7 +84,7 @@ mod tests {
         let (body, locale) = (ArticleBody::parse("x")?, Locale::parse("fr")?);
         let held = slots.acquire().await?;
         let refused = rendered(&slots, body.clone(), locale).await;
-        assert_eq!(refused.err(), Some((StatusCode::TOO_MANY_REQUESTS, "kb-preview-busy")));
+        assert_eq!(refused.err(), Some((StatusCode::TOO_MANY_REQUESTS, "kb-field-body", "kb-preview-busy")));
         drop(held);
         for _ in 0..2 {
             assert!(rendered(&slots, body.clone(), locale).await.is_ok());

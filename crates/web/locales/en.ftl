@@ -688,7 +688,6 @@ kb-saved = Saved.
 kb-back-to-draft = Saving turns the article back into a draft, to be reviewed. The live version, if any, does not change.
 kb-archived-note = This article is archived: its text cannot be changed.
 kb-current = Saved text
-kb-yours = Your text, not saved: copy it to keep it
 kb-no-collection = No collections yet: an article always belongs to a collection.
 kb-ask-collection = Ask someone who can publish the help centre to create one.
 kb-collection-new = First collection
@@ -698,7 +697,7 @@ kb-collection-slug = Collection address
 kb-preview = Preview
 kb-preview-go = Show preview
 kb-preview-none = The formatted text appears here when you choose “Show preview”.
-kb-preview-note = Preview of your text when you clicked, not saved yet.
+kb-preview-note = Preview of your text when you clicked. The preview saves nothing.
 kb-preview-deep = too deeply nested to be shown: reduce lists and quotes inside one another.
 kb-preview-heavy = too heavy once formatted: split it into several articles.
 kb-preview-busy = several previews are running; try again in a moment.
@@ -715,7 +714,9 @@ kb-error-conflict = Not saved: someone saved another version in the meantime. Yo
 kb-error-archived = Not saved: this article was archived in the meantime.
 kb-error-busy = Not saved: someone else is saving right now. Try again in a moment.
 kb-error-full = Not saved: the maximum number of articles or collections is reached.
-kb-error-denied = Not saved: you no longer have the right to publish the help centre.
+kb-in-field = { $v }:
+kb-error-denied-write = Not saved: you no longer have the right to edit the help centre.
+kb-error-denied-publish = Not saved: you no longer have the right to publish the help centre.
 kb-unreadable = { $v ->
     [one] 1 unreadable article is missing from this list. Tell the person who administers the tool.
    *[other] { $v } unreadable articles are missing from this list. Tell the person who administers the tool.

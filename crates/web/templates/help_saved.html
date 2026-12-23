@@ -1,0 +1,20 @@
+{%- if let Some(why) = error %}
+<p class="form-error" id="kb-problem" data-invalid="{{ why.1 }}">{% include "help_refused.html" %}</p>
+{%- else %}
+<p>{{ tr.msg("kb-saved") }}</p>
+{%- endif %}
+{%- let oob = true %}
+{% include "help_head.html" %}
+{% include "help_revision.html" %}
+{#- Un refus d'une autre nature laisse à l'écran le texte en vigueur d'un conflit pas encore tranché. #}
+{%- if error.is_none() || current.is_some() %}
+<div id="kb-other" hx-swap-oob="true">
+{%- if let Some(c) = current %}
+<section aria-labelledby="kb-current">
+<h2 id="kb-current">{{ tr.msg("kb-current") }}</h2>
+<p lang="{{ c.lang }}"><bdi>{{ c.title }}</bdi></p>
+<div class="response-text" lang="{{ c.lang }}" dir="{{ dir }}">{{ c.body }}</div>
+</section>
+{% endif -%}
+</div>
+{%- endif %}

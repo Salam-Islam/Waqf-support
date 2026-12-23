@@ -147,7 +147,7 @@ pub(crate) async fn page(State(state): State<AppState>, editor: Editor, headers:
         let mut conn = state.pool.acquire().await.map_err(ArticlesError::from)?;
         // Les articles d'abord : une collection créée entre les deux lectures ne manque alors à aucun d'eux.
         let listing = article_shelf::list(&mut conn).await?;
-        Ok::<_, ArticlesError>((listing, article_shelf::collections(&mut conn).await?))
+        Ok::<_, ArticlesError>((listing, article_shelf::readable_collections(&mut conn).await?))
     };
     let (Listing { articles, unreadable }, collections) = match read.await {
         Ok(read) => read,
@@ -155,6 +155,9 @@ pub(crate) async fn page(State(state): State<AppState>, editor: Editor, headers:
     };
     with_nav(&state, &headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
         let shelves = shelves(&tr, &collections, &articles);
+        // Un article dont la collection manque ou ne se lit pas n'a pas de place : il est compté, jamais tu.
+        let placed: usize = shelves.iter().flat_map(|shelf| &shelf.lines).map(|line| line.pages.len()).sum();
+        let unreadable = unreadable + articles.len().saturating_sub(placed);
         render(&ListPage { tr, nav, csrf_token, shelves, unreadable })
     })
     .await

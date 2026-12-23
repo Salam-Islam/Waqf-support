@@ -798,8 +798,16 @@ async fn ac_p4_t1c_collections_renamed_and_ordered() -> R {
     assert_eq!(article_shelf::order_collections(conn, cap, &full, when).await, Err(ArticlesError::Conflict));
     article_shelf::order_collections(conn, cap, &[second, first], when).await?;
     let after = article_shelf::collections(conn).await?;
+    assert_eq!(article_shelf::readable_collections(conn).await?, after, "toutes lisibles");
     assert_eq!(ids(&after), [second, first]);
     assert_eq!((&after[1].titles, after[1].revision), (&titles, rev(1)?));
+    // Un titre abîmé refuse la lecture stricte ; l'autre laisse la collection de côté.
+    sqlx::query("UPDATE kb_collections SET titles = '{\"fr\": \"\"}' WHERE id = $1::uuid")
+        .bind(second.as_uuid().to_string())
+        .execute(&pool)
+        .await?;
+    assert_eq!(article_shelf::collections(conn).await, Err(ArticlesError::Corrupt));
+    assert_eq!(ids(&article_shelf::readable_collections(conn).await?), [first]);
     let log = audit(&pool).await?;
     let changed: Vec<_> = log.iter().filter(|(a, _, _)| a != "kb_collection.created").collect();
     assert_eq!(changed.len(), 2);

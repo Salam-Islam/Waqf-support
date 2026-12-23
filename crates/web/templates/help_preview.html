@@ -1,5 +1,6 @@
+{#- Le rendu va dans `#kb-preview` ; ce qu'il faut en dire, dans `#kb-preview-status`, annoncé sans prendre le focus. #}
 {%- match preview %}
-{%- when Ok(html) %}<p class="hint" tabindex="-1" autofocus>{{ tr.msg("kb-preview-note") }}</p>
-{{ html }}
-{%- when Err(key) %}<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg("kb-field-body") }} : {{ tr.msg(key) }}</p>
+{%- when Ok(html) %}{{ html }}
+<div id="kb-preview-status" hx-swap-oob="innerHTML"><p class="hint">{{ tr.msg("kb-preview-note") }}</p></div>
+{%- when Err(why) %}<div id="kb-preview-status" hx-swap-oob="innerHTML"><p class="form-error">{% include "help_refused.html" %}</p></div>
 {%- endmatch %}

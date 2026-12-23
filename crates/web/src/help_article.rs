@@ -1,7 +1,7 @@
 //! Écriture d'un article du centre d'aide (P4-T1f, SPEC F-KB-1 et F-KB-2) : `/kb/new` crée un brouillon, `/kb/{id}` montre
 //! et enregistre la copie de travail d'une langue. Un enregistrement part de la révision lue : si quelqu'un a écrit
-//! entre-temps, il est refusé, la saisie reste dans le champ, à côté du texte en vigueur. Un refus d'une autre nature
-//! garde la révision lue, pour que le conflit soit encore vu au renvoi.
+//! entre-temps, il est refusé, et le texte en vigueur est montré. Un refus d'une autre nature garde la révision lue, pour que
+//! le conflit soit encore vu au renvoi. La réponse ne remplace jamais le champ : curseur, annulation et aperçu restent.
 
 use askama::Template;
 use axum::body::Bytes;
@@ -12,7 +12,7 @@ use domain::article::{ArticleBody, ArticleError, ArticleSlug, ArticleState, Arti
 use domain::locale::Locale;
 use domain::{ArticleId, CollectionId, Version};
 use store::article_shelf;
-use store::articles::{self, ArticlesError, Link, NewArticle, Place};
+use store::articles::{self, Article, ArticlesError, Link, NewArticle, Place};
 
 use crate::admin_tags::field;
 use crate::conversation_page::{LANGUAGES, known_language};
@@ -22,7 +22,7 @@ use crate::response_list::language_name;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
 /// Statut, champ en cause (vide : toute la page) et message, en clés de traduction.
-type Refusal = (StatusCode, &'static str, &'static str);
+pub(crate) type Refusal = (StatusCode, &'static str, &'static str);
 
 /// Saisie de `/kb/new`, réaffichée après un refus ; `shelf_*` : le formulaire de la première collection.
 #[derive(Default)]
@@ -62,7 +62,27 @@ struct ArticlePage<'a> {
     nav: Nav,
     csrf_token: String,
     writer: String,
+    a: Opened,
+    draft: Saved,
+    dir: &'static str,
+}
+
+/// Réponse à un enregistrement : le message, et ce qui change autour du champ (`hx-swap-oob`), jamais le champ.
+#[derive(Template)]
+#[template(path = "help_saved.html")]
+struct SavedFragment<'a> {
+    tr: i18n::Tr<'a>,
+    a: Opened,
+    dir: &'static str,
+    error: Option<Refusal>,
+    /// Texte en vigueur, face à une saisie refusée pour conflit.
+    current: Option<Saved>,
+}
+
+/// Un article ouvert, hors de son texte.
+struct Opened {
     id: String,
+    lang: String,
     heading: String,
     collection: Option<Titled>,
     slug: String,
@@ -70,15 +90,9 @@ struct ArticlePage<'a> {
     state: &'static str,
     note: Option<&'static str>,
     archived: bool,
-    draft: Saved,
-    dir: &'static str,
     expected: u64,
-    /// Texte en vigueur, face à une saisie refusée pour conflit, ou d'un article archivé.
-    current: Option<Saved>,
     /// Enregistrer ramène l'article au brouillon.
     leaves_state: bool,
-    saved: bool,
-    error: Option<Refusal>,
 }
 
 /// Titre et texte d'un article, et sa langue.
@@ -86,13 +100,6 @@ struct Saved {
     lang: String,
     title: String,
     body: String,
-}
-
-/// Ce que la page d'un article dit de plus.
-enum Shown {
-    Plain,
-    Saved,
-    Refused { title: String, body: String, expected: Version, why: Refusal },
 }
 
 /// Sens d'écriture d'une langue ; `auto` tant qu'elle n'est pas choisie.
@@ -109,30 +116,42 @@ fn invalid(field: &'static str, key: &'static str) -> Refusal {
 }
 
 /// Clé du message d'un texte refusé.
-pub(crate) fn body_error(error: ArticleError) -> &'static str {
-    match error {
+pub(crate) fn body_error(error: ArticleError) -> Refusal {
+    let key = match error {
         ArticleError::EmptyBody => "kb-error-empty",
         ArticleError::TooLong => "kb-error-long",
         _ => "kb-error-chars",
-    }
+    };
+    invalid("kb-field-body", key)
 }
 
 fn text(title: &str, body: &str) -> Result<ArticleText, Refusal> {
     let title = ArticleTitle::parse(title).map_err(|_| invalid("kb-field-title", "kb-error-title"))?;
-    let body = ArticleBody::parse(body).map_err(|error| invalid("kb-field-body", body_error(error)))?;
+    let body = ArticleBody::parse(body).map_err(body_error)?;
     Ok(ArticleText { title, body })
 }
 
+/// Le geste refusé : il dit quelle adresse est prise, et quel droit manque.
+#[derive(Clone, Copy)]
+enum Gesture {
+    Write,
+    Collect,
+}
+
 /// Ce qu'un refus de la base dit à la personne ; `None` : une panne.
-fn refusal(error: &ArticlesError) -> Option<Refusal> {
+fn refusal(gesture: Gesture, error: &ArticlesError) -> Option<Refusal> {
+    let (slug, denied) = match gesture {
+        Gesture::Write => ("kb-field-slug", "kb-error-denied-write"),
+        Gesture::Collect => ("kb-collection-slug", "kb-error-denied-publish"),
+    };
     Some(match error {
         ArticlesError::UnknownCollection => invalid("kb-field-collection", "kb-error-collection"),
-        ArticlesError::SlugTaken => (StatusCode::CONFLICT, "kb-field-slug", "kb-error-slug-taken"),
+        ArticlesError::SlugTaken => (StatusCode::CONFLICT, slug, "kb-error-slug-taken"),
         ArticlesError::Conflict => (StatusCode::CONFLICT, "", "kb-error-conflict"),
         ArticlesError::Refused(ArticleError::State) => (StatusCode::CONFLICT, "", "kb-error-archived"),
         ArticlesError::Busy => (StatusCode::CONFLICT, "", "kb-error-busy"),
         ArticlesError::TooMany => (StatusCode::CONFLICT, "", "kb-error-full"),
-        ArticlesError::Denied => (StatusCode::FORBIDDEN, "", "kb-error-denied"),
+        ArticlesError::Denied => (StatusCode::FORBIDDEN, "", denied),
         _ => return None,
     })
 }
@@ -224,7 +243,7 @@ pub(crate) async fn create(State(state): State<AppState>, editor: Editor, header
     };
     match created.await {
         Ok(id) => redirect(&format!("/kb/{}", id.as_uuid().hyphenated())),
-        Err(error) => match refusal(&error) {
+        Err(error) => match refusal(Gesture::Write, &error) {
             Some(refused) => show_new(&state, &headers, &editor, Some(refused), draft).await,
             None => internal(&error),
         },
@@ -257,65 +276,57 @@ pub(crate) async fn collect(
     };
     match created.await {
         Ok(_) => redirect("/kb/new"),
-        Err(error) => match refusal(&error) {
+        Err(error) => match refusal(Gesture::Collect, &error) {
             Some(refused) => show_new(&state, &headers, &editor, Some(refused), draft).await,
             None => internal(&error),
         },
     }
 }
 
-async fn show(state: &AppState, headers: &HeaderMap, editor: &Editor, id: ArticleId, shown: Shown) -> Response {
-    let read = async {
-        let mut conn = state.pool.acquire().await.map_err(ArticlesError::from)?;
-        Ok::<_, ArticlesError>((articles::get(&mut conn, id).await?, article_shelf::collections(&mut conn).await?))
-    };
-    let (article, collections) = match read.await {
-        Ok(read) => read,
-        Err(ArticlesError::UnknownArticle) => return StatusCode::NOT_FOUND.into_response(),
-        Err(error) => return internal(&error),
-    };
-    let archived = article.state == ArticleState::Archived;
+/// L'article, et les collections pour nommer la sienne.
+async fn open(state: &AppState, id: ArticleId) -> Result<(Article, Vec<article_shelf::Collection>), ArticlesError> {
+    let mut conn = state.pool.acquire().await?;
+    let article = articles::get(&mut conn, id).await?;
+    Ok((article, article_shelf::readable_collections(&mut conn).await?))
+}
+
+fn failed(error: &ArticlesError) -> Response {
+    match error {
+        ArticlesError::UnknownArticle => StatusCode::NOT_FOUND.into_response(),
+        error => internal(error),
+    }
+}
+
+fn opened(
+    tr: &i18n::Tr<'_>,
+    id: ArticleId,
+    article: &Article,
+    collections: &[article_shelf::Collection],
+    expected: Version,
+) -> Opened {
     let lang = article.locale.as_str();
-    let stored = || Saved {
+    let collection = collections.iter().find(|c| c.id == article.collection);
+    Opened {
+        id: id.as_uuid().hyphenated().to_string(),
         lang: lang.to_owned(),
+        heading: article.text.title.as_str().to_owned(),
+        collection: collection.and_then(|c| collection_title(tr, c)),
+        slug: article.slug.as_str().to_owned(),
+        language: language_name(tr, lang),
+        state: state_key(article.state),
+        note: note_key(article.state, article.link),
+        archived: article.state == ArticleState::Archived,
+        expected: expected.get(),
+        leaves_state: !matches!(article.state, ArticleState::Draft { .. }),
+    }
+}
+
+fn stored(article: &Article) -> Saved {
+    Saved {
+        lang: article.locale.as_str().to_owned(),
         title: article.text.title.as_str().to_owned(),
         body: article.text.body.as_str().to_owned(),
-    };
-    let saved = matches!(shown, Shown::Saved);
-    let (draft, expected, error) = match shown {
-        Shown::Plain | Shown::Saved => (stored(), article.revision, None),
-        Shown::Refused { title, body, expected, why } => {
-            // Conflit : le texte en vigueur est montré, un second enregistrement le remplace en connaissance de cause.
-            let expected = if why.2 == "kb-error-conflict" { article.revision } else { expected };
-            (Saved { lang: lang.to_owned(), title, body }, expected, Some(why))
-        }
-    };
-    let current = (archived || error.is_some_and(|(.., key)| key == "kb-error-conflict")).then(stored);
-    let page = with_nav(state, headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
-        let collection = collections.iter().find(|c| c.id == article.collection);
-        render(&ArticlePage {
-            nav,
-            csrf_token,
-            writer: editor.edit.agent().to_string(),
-            id: id.as_uuid().hyphenated().to_string(),
-            heading: article.text.title.as_str().to_owned(),
-            collection: collection.and_then(|c| collection_title(&tr, c)),
-            slug: article.slug.as_str().to_owned(),
-            language: language_name(&tr, lang),
-            state: state_key(article.state),
-            note: note_key(article.state, article.link),
-            archived,
-            draft,
-            dir: direction(lang),
-            expected: expected.get(),
-            current,
-            leaves_state: !matches!(article.state, ArticleState::Draft { .. }),
-            saved,
-            error,
-            tr,
-        })
-    });
-    with_status(page.await, error)
+    }
 }
 
 pub(crate) async fn page(
@@ -325,7 +336,39 @@ pub(crate) async fn page(
     Path(id): Path<String>,
 ) -> Response {
     let Ok(id) = ArticleId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
-    show(&state, &headers, &editor, id, Shown::Plain).await
+    let (article, collections) = match open(&state, id).await {
+        Ok(read) => read,
+        Err(error) => return failed(&error),
+    };
+    with_nav(&state, &headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
+        let a = opened(&tr, id, &article, &collections, article.revision);
+        let draft = stored(&article);
+        let dir = direction(&draft.lang);
+        render(&ArticlePage { nav, csrf_token, writer: editor.edit.agent().to_string(), a, draft, dir, tr })
+    })
+    .await
+}
+
+/// Ce que l'enregistrement a donné ; `expected` : la révision que portait la saisie.
+async fn answer(
+    state: &AppState,
+    headers: &HeaderMap,
+    id: ArticleId,
+    expected: Version,
+    error: Option<Refusal>,
+) -> Response {
+    let (article, collections) = match open(state, id).await {
+        Ok(read) => read,
+        Err(error) => return failed(&error),
+    };
+    let conflict = error.is_some_and(|(.., key)| key == "kb-error-conflict");
+    // Conflit : le texte en vigueur est montré, un second enregistrement le remplace en connaissance de cause.
+    let expected = if conflict || error.is_none() { article.revision } else { expected };
+    let tr = state.i18n.negotiate(headers);
+    let a = opened(&tr, id, &article, &collections, expected);
+    let current = conflict.then(|| stored(&article));
+    let dir = direction(&a.lang);
+    with_status(no_store(render(&SavedFragment { a, dir, error, current, tr })), error)
 }
 
 pub(crate) async fn revise(
@@ -339,12 +382,9 @@ pub(crate) async fn revise(
     let Some(expected) = field(&form, "expected").parse().ok().and_then(|n| Version::new(n).ok()) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let (title, body) = (field(&form, "title"), field(&form, "body"));
-    let parsed = text(&title, &body);
-    let refused = |why| show(&state, &headers, &editor, id, Shown::Refused { title, body, expected, why });
-    let text = match parsed {
+    let text = match text(&field(&form, "title"), &field(&form, "body")) {
         Ok(text) => text,
-        Err(why) => return refused(why).await,
+        Err(why) => return answer(&state, &headers, id, expected, Some(why)).await,
     };
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ArticlesError::from)?;
@@ -357,11 +397,10 @@ pub(crate) async fn revise(
         articles::revise(&mut conn, &editor.edit, (id, expected), &text, source, state.clock.now()).await
     };
     match done.await {
-        Ok(_) => show(&state, &headers, &editor, id, Shown::Saved).await,
-        Err(ArticlesError::UnknownArticle) => StatusCode::NOT_FOUND.into_response(),
-        Err(error) => match refusal(&error) {
-            Some(why) => refused(why).await,
-            None => internal(&error),
+        Ok(_) => answer(&state, &headers, id, expected, None).await,
+        Err(error) => match refusal(Gesture::Write, &error) {
+            Some(why) => answer(&state, &headers, id, expected, Some(why)).await,
+            None => failed(&error),
         },
     }
 }
@@ -380,14 +419,19 @@ mod tests {
             (ArticlesError::Refused(ArticleError::State), 409, Some("kb-error-archived")),
             (ArticlesError::Busy, 409, Some("kb-error-busy")),
             (ArticlesError::TooMany, 409, Some("kb-error-full")),
-            (ArticlesError::Denied, 403, Some("kb-error-denied")),
+            (ArticlesError::Denied, 403, Some("kb-error-denied-write")),
             (ArticlesError::Corrupt, 0, None),
             (ArticlesError::Source, 0, None),
             (ArticlesError::Database { code: None }, 0, None),
         ] {
-            let said = refusal(&error);
+            let said = refusal(Gesture::Write, &error);
             assert_eq!(said.map(|(status, ..)| status.as_u16()), key.map(|_| status), "{error}");
             assert_eq!(said.map(|(.., key)| key), key, "{error}");
         }
+        // Le même refus, dit pour une collection.
+        let (slug, denied) = (ArticlesError::SlugTaken, ArticlesError::Denied);
+        assert_eq!(refusal(Gesture::Write, &slug).map(|(_, field, _)| field), Some("kb-field-slug"));
+        assert_eq!(refusal(Gesture::Collect, &slug).map(|(_, field, _)| field), Some("kb-collection-slug"));
+        assert_eq!(refusal(Gesture::Collect, &denied).map(|(.., key)| key), Some("kb-error-denied-publish"));
     }
 }

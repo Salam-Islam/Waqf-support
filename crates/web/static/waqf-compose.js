@@ -828,6 +828,8 @@
   const prefix = "waqf.reponse:";
   const hidden = (form, name) => form.querySelector(`input[type="hidden"][name="${name}"]`);
   const texts = (form) => Array.from(form.querySelectorAll('textarea, input[name="title"]'));
+  // Nouvel article (P4-T1f) : la collection, la langue et l'adresse (`data-kept`) reviennent avec le texte.
+  const kept = (form) => [...texts(form), ...form.querySelectorAll("[data-kept]")];
   const source = (form) => document.getElementById(form.querySelector("button")?.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
   const key = (field) => {
     const form = field.form;
@@ -837,34 +839,58 @@
   const guarded = (form) => form instanceof HTMLFormElement && form.matches(".corps[data-writer] form");
   document.addEventListener("input", (event) => {
     const field = event.target;
-    if (!guarded(field?.form) || !texts(field.form).includes(field)) return;
+    if (!guarded(field?.form) || !kept(field.form).includes(field)) return;
     try {
       if (field.value === field.defaultValue) window.sessionStorage.removeItem(key(field));
       else {
-        const kept = { text: field.value, source: source(field.form), expected: hidden(field.form, "expected")?.value };
-        window.sessionStorage.setItem(key(field), JSON.stringify(kept));
+        // Après un conflit, la révision gardée reste celle d'avant : rouvrir la page le montrera de nouveau.
+        const expected = field.form.dataset.read ?? hidden(field.form, "expected")?.value;
+        window.sessionStorage.setItem(key(field), JSON.stringify({ text: field.value, source: source(field.form), expected }));
       }
     } catch {
       // stockage refusé : rien n'est gardé
     }
   });
   // Nouvel article (P4-T1f) : le titre et le texte prennent la langue choisie et son sens d'écriture.
-  document.addEventListener("change", (event) => {
-    const select = event.target;
+  const writes = (select) => {
     const chosen = select instanceof HTMLSelectElement && select.matches("[data-writes]") ? select.selectedOptions[0] : null;
     if (!chosen) return;
     for (const field of texts(select.form)) {
       field.lang = chosen.lang;
       field.dir = chosen.dir;
     }
+  };
+  document.addEventListener("change", (event) => writes(event.target));
+  // Refus d'un article (`data-invalid`, P4-T1f) : le champ en cause est marqué et relié au message ; les autres, démarqués.
+  document.addEventListener("htmx:after:swap", () => {
+    const problem = document.getElementById("kb-problem");
+    for (const field of document.querySelectorAll(".corps[data-writer] [data-field]")) {
+      const wrong = Boolean(problem) && problem.dataset.invalid === field.dataset.field;
+      const about = (field.getAttribute("aria-describedby") ?? "").split(" ").filter((id) => id && id !== "kb-problem");
+      if (wrong) about.push("kb-problem");
+      field.toggleAttribute("aria-invalid", wrong);
+      if (wrong) field.setAttribute("aria-invalid", "true");
+      if (about.length > 0) field.setAttribute("aria-describedby", about.join(" "));
+      else field.removeAttribute("aria-describedby");
+    }
   });
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     // Le formulaire lui-même : l'aperçu d'un article (`/kb/preview`), demandé par un bouton, n'enregistre rien.
     const form = ctx?.sourceElement;
-    if (!guarded(form) || !ctx.response || ctx.response.status >= 300) return;
+    if (!guarded(form) || !ctx.response) return;
+    const sent = ctx.request?.body;
+    if (ctx.response.status === 409) form.dataset.read ??= sent?.get?.("expected") ?? "";
+    if (ctx.response.status >= 300) return;
+    delete form.dataset.read;
     try {
-      for (const field of texts(form)) window.sessionStorage.removeItem(key(field));
+      for (const field of kept(form)) {
+        // Le champ reste en place : ce qui est enregistré devient sa valeur de départ, et ce qui a été tapé pendant
+        // l'envoi reste gardé.
+        const saved = String(sent?.get?.(field.name) ?? field.value).replaceAll("\r\n", "\n");
+        if (!(field instanceof HTMLSelectElement) && field.defaultValue !== saved) field.defaultValue = saved;
+        if (field.value === saved) window.sessionStorage.removeItem(key(field));
+      }
     } catch {
       // stockage refusé : rien n'était gardé
     }
@@ -875,13 +901,16 @@
         if (writer() && name.startsWith(prefix) && !name.startsWith(`${prefix}${writer()}:`)) window.sessionStorage.removeItem(name);
       }
       for (const form of document.querySelectorAll(".corps[data-writer] form")) {
-        for (const field of texts(form)) {
-          const kept = JSON.parse(window.sessionStorage.getItem(key(field)) ?? "null");
+        for (const field of kept(form)) {
+          const found = JSON.parse(window.sessionStorage.getItem(key(field)) ?? "null");
           // Un passage dont l'original a changé n'est plus celui que ce texte traduit.
-          if (!kept || kept.source !== source(form)) continue;
-          field.value = kept.text;
+          if (!found || found.source !== source(form)) continue;
+          // Un choix qui n'est plus dans la liste (collection retirée) n'est pas remis.
+          if (field instanceof HTMLSelectElement && !Array.from(field.options).some((o) => o.value === found.text)) continue;
+          field.value = found.text;
+          writes(field);
           const read = hidden(form, "expected");
-          if (read && !hidden(form, "part")) read.value = kept.expected;
+          if (read && !hidden(form, "part")) read.value = found.expected;
           const fold = field.closest("details");
           if (fold) fold.open = true;
         }

@@ -688,7 +688,6 @@ kb-saved = Enregistré.
 kb-back-to-draft = Enregistrer fait repasser l'article en brouillon, à relire. La version en ligne, s'il y en a une, ne change pas.
 kb-archived-note = Cet article est archivé : son texte ne se modifie pas.
 kb-current = Texte enregistré
-kb-yours = Votre texte, non enregistré : copiez-le pour le garder
 kb-no-collection = Aucune collection pour l'instant : un article est toujours rangé dans une collection.
 kb-ask-collection = Demandez à une personne qui peut publier le centre d'aide d'en créer une.
 kb-collection-new = Première collection
@@ -698,7 +697,7 @@ kb-collection-slug = Adresse de la collection
 kb-preview = Aperçu
 kb-preview-go = Voir l'aperçu
 kb-preview-none = Le texte mis en forme s'affiche ici quand vous choisissez « Voir l'aperçu ».
-kb-preview-note = Aperçu de votre texte au moment du clic, pas encore enregistré.
+kb-preview-note = Aperçu de votre texte au moment du clic. L'aperçu n'enregistre rien.
 kb-preview-deep = trop imbriqué pour être affiché : réduisez les listes et citations les unes dans les autres.
 kb-preview-heavy = trop lourd une fois mis en forme : partagez-le en plusieurs articles.
 kb-preview-busy = plusieurs aperçus sont en cours ; réessayez dans un instant.
@@ -715,7 +714,9 @@ kb-error-conflict = Pas enregistré : quelqu'un a enregistré une autre version 
 kb-error-archived = Pas enregistré : cet article a été archivé entre-temps.
 kb-error-busy = Pas enregistré : quelqu'un d'autre est en train d'enregistrer. Réessayez dans un instant.
 kb-error-full = Pas enregistré : le nombre le plus grand d'articles ou de collections est atteint.
-kb-error-denied = Pas enregistré : vous n'avez plus le droit de publier le centre d'aide.
+kb-in-field = { $v } :
+kb-error-denied-write = Pas enregistré : vous n'avez plus le droit de modifier le centre d'aide.
+kb-error-denied-publish = Pas enregistré : vous n'avez plus le droit de publier le centre d'aide.
 kb-unreadable = { $v ->
     [one] 1 article illisible manque dans cette liste. Prévenez la personne qui administre l'outil.
    *[other] { $v } articles illisibles manquent dans cette liste. Prévenez la personne qui administre l'outil.

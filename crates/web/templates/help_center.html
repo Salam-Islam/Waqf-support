@@ -21,7 +21,7 @@
 <li class="article"><span class="article-nom"{% if line.name.lang != tr.lang() %} lang="{{ line.name.lang }}"{% endif %}><bdi>{{ line.name.title }}</bdi></span>
 <ul class="article-langues" role="list">
 {%- for page in line.pages %}
-<li><a href="/kb/{{ page.id }}">{{ page.language }}<span class="visually-hidden"> : <bdi>{{ line.name.title }}</bdi></span></a> <span class="mark mark-status">{{ tr.msg(page.state) }}</span>{% if let Some(note) = page.note %} <span class="mark mark-warn">{{ tr.msg(note) }}</span>{% endif %}</li>
+<li><a href="/kb/{{ page.id }}">{{ page.language }} <span class="visually-hidden"><bdi>{{ line.name.title }}</bdi></span></a> <span class="mark mark-status">{{ tr.msg(page.state) }}</span>{% if let Some(note) = page.note %} <span class="mark mark-warn">{{ tr.msg(note) }}</span>{% endif %}</li>
 {%- endfor %}
 </ul></li>
 {%- endfor %}

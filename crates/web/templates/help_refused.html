@@ -1,0 +1,2 @@
+{#- Refus : le champ en cause, puis la raison. `data-invalid` : `waqf-compose.js` marque le champ (`aria-invalid`). #}
+{%- let (_, field, key) = why %}{% if !field.is_empty() %}<strong>{{ tr.with("kb-in-field", tr.msg(field)) }}</strong> {% endif %}{{ tr.msg(key) }}
