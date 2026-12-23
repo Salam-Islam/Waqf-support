@@ -185,6 +185,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_ro", "tags", "SELECT"),
         ("app_rw", "conversation_tags", "DELETE INSERT SELECT"),
         ("app_ro", "conversation_tags", "SELECT"),
+        // Défis du formulaire de contact déjà utilisés (P3-T1a, 0097) : inscrits, oubliés après échéance, jamais modifiés.
+        ("app_rw", "contact_form_challenges", "DELETE INSERT SELECT"),
         // Présence (P1-T11c, 0052) : battement (ajout ou remplacement de `kind` et `expires_at`), effacement des expirées.
         ("app_rw", "presence", "DELETE INSERT SELECT"),
         ("app_ro", "presence", "SELECT"),

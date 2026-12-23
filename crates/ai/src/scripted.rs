@@ -55,7 +55,7 @@ mod tests {
     #[tokio::test]
     async fn ac_p6_t1_scripted_keeps_bounded_requests() -> Result<(), LlmError> {
         let llm = ScriptedLlm::new(Vec::new());
-        let request = ChatRequest::new("consignes", &redact("question")?, 10, Reasoning::Off)?;
+        let request = ChatRequest::new("consignes", &redact("question", &[])?, 10, Reasoning::Off)?;
         for _ in 0..=limits::AI_SCRIPTED_REQUESTS_MAX {
             assert_eq!(llm.complete(&request).await, Err(LlmError::Unavailable));
         }
