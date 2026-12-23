@@ -6,11 +6,11 @@ Ce document dit **à quoi l'interface doit ressembler et pourquoi**. Il sert de 
 
 ## 0. Deux états : ce qui existe, ce qui est prévu
 
-- **Existe** (dans le code) : la navigation et la liste (P1-T22c, section 2), la demande en un seul flux (P1-T22b, section 2) ; pour le reste, l'habillage « Manuscrit »,
+- **Existe** (dans le code) : la navigation et la liste (P1-T22c, section 2), la demande en un seul flux (P1-T22b, section 2), les réponses types (P1-T22d, section 2) ; pour le reste, l'habillage « Manuscrit »,
   décrit des sections 1 à 9 ci-dessous.
 - **En cours** (validé par le propriétaire le 22 déc. 2026, sur maquette) : la direction `docs/design/DIRECTION.md`, un seul flux au lieu
   des deux moitiés. La tâche P1-T22 du PLAN la met en place lot par lot ; chaque lot met à jour les sections qu'il remplace. **Fait** : les
-  couleurs, arrondis et boutons communs (T22a), l'écran d'une demande (T22b), la navigation et la liste (T22c), les autres pages (T22e). Un écran pas encore refait garde sa disposition, décrite en section 2.
+  couleurs, arrondis et boutons communs (T22a), l'écran d'une demande (T22b), la navigation et la liste (T22c), les autres pages (T22e), les réponses types (T22d). Un écran pas encore refait garde sa disposition, décrite en section 2.
 - `docs/design/CIBLE.md` (19 déc. 2026) est remplacée ; les renvois « CIBLE » ci-dessous datent les règles des écrans pas encore refaits.
 - Ce qui ne change pas : la section 7 (règles de construction liées à la sécurité), la section 8, WCAG 2.2 AA, l'arabe de droite à gauche,
   et l'interdit de tout ornement autre que géométrique.
@@ -102,12 +102,20 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Une ligne : initiales (décor), nom, âge, objet, début du dernier message, puis en mots ce qui sort de l'ordinaire :
   « Priorité urgente » ou « haute », en retard, expéditeur non vérifié, « Mon brouillon ». Le statut n'y est pas répété : la
   vue le dit déjà (sauf dans Mentions, qui mélange les statuts).
-- Réponses types (P1-T22d) : la même navigation et la même liste repliable. La page d'une réponse n'est pas encore refaite.
-  - La liste se replie à côté d'une création ; seule, elle reste.
+- Réponses types (P1-T22d) : la même navigation et la même liste repliable, puis la réponse ouverte à côté.
+  - La liste se replie à côté d'une réponse ouverte ou d'une création ; seule, elle reste.
   - Liste : « Toutes » et « À revoir », avec leur nombre ; « Nouvelle » pour en créer une. Une ligne dit l'état en mots (« Arabe à revoir »,
     « 3 langues à jour »), puis officielle, archivée, publique ; « réservée aux agents », le cas courant, ne s'écrit que sur la page.
+  - En-tête : le titre, une phrase (responsable, vérifiée le ; la langue d'origine est le premier onglet) et « … » pour marquer vérifiée, archiver ou restaurer.
+  - Une langue à la fois : un onglet par langue avec son état en mots, « Ajouter une langue » au bout. Une langue à revoir s'ouvre d'abord.
+    L'original à gauche, la traduction à droite, un passage par ligne ; seul ce qui demande un geste est sur fond safran.
+  - Plié par défaut : « Modifier tout le texte », « Faire de cette langue l'original », « Responsable, visibilité et actions à l'envoi ».
+    « Enregistrer » est le seul bouton plein. Un refus rouvre la bonne langue et la bonne partie, avec le texte tapé ; s'il
+    n'a plus de champ (réponse archivée entre-temps), il reste à l'écran à recopier.
+  - Un texte commencé revient quand on change de langue ou de réponse, ou qu'on enregistre le passage d'à côté : il est
+    gardé dans l'onglet jusqu'à son enregistrement ou la déconnexion.
   - Créer : `/responses/new`, dans la même page ; le réglage de la langue d'origine de l'équipe n'est que là, plié.
-  - Sous 48 rem : la liste ou la création, jamais les deux, avec un lien de retour.
+  - Sous 48 rem : la liste ou la réponse, jamais les deux, avec un lien de retour ; l'original passe au-dessus de sa traduction.
 - Aucune demande choisie : une étoile à huit branches et une phrase. L'autre place du motif est le pied de la navigation,
   jamais sous un texte de la liste.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.

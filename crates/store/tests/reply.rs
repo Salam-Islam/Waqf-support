@@ -7,7 +7,7 @@ use domain::inbox::InboxView;
 use domain::ports::SendFailure;
 use domain::reply::ReplyBody;
 use domain::role::Role;
-use domain::{AgentId, ConversationId, MessageId, Timestamp, Version};
+use domain::{AgentId, ConversationId, MessageId, Timestamp, Version, limits};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -951,8 +951,10 @@ async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote() -> TestRe
     assert_eq!(quoted().await?, (None, None), "aucun message reçu");
 
     sqlx::query(
-        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
-                    SELECT id, 'inbound', contact_id, 'Texte complet' FROM conversations RETURNING id)
+        // Écrit avant la réponse (identifiant plus petit) : l'envoi ne cite rien de ce qui est entré après elle.
+        "WITH m AS (INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text)
+                    SELECT '0190a8f0-0000-7000-8000-0000000000e0', id, 'inbound', contact_id, 'Texte complet'
+                      FROM conversations RETURNING id)
          INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category,
                                  rfc_message_id)
          SELECT id, sha256('a'), sha256('b'), 'nadia@example.net', '{}', 'human', 'c1@example.net' FROM m",
@@ -1573,7 +1575,10 @@ async fn ac_p1_t9c_retry_after_the_last_attempt_stays_claimable() -> TestResult 
         assert_eq!((claimed.attempts, claimed.due_us), (attempts, due), "essai {rank}");
         let (cap, sha) = (testkit::send_worker_capability(), domain::ports::RawSha256::from_bytes([7; 32]));
         send::record_handover(&app, &cap, &claimed, "nadia@example.net", &sha, 1, at_us(at)?).await?;
-        for (code, blocked) in [("smtp_transient:451", false), ("network", false), ("tls", rank > 1)] {
+        // Une panne du serveur n'alerte qu'au quatrième essai : une coupure de quelques minutes se répare seule.
+        let codes =
+            [("smtp_transient:451", false), ("network", rank > 3), ("smtp_transient:421", rank > 3), ("tls", rank > 1)];
+        for (code, blocked) in codes {
             sqlx::query("UPDATE outbox SET send_error = $1").bind(code).execute(&pool).await?;
             assert_eq!(send::blocked_by_mailbox(&app).await?, blocked, "essai {rank}, {code}");
         }
@@ -1584,6 +1589,60 @@ async fn ac_p1_t9c_retry_after_the_last_attempt_stays_claimable() -> TestResult 
         sqlx::query_scalar("SELECT attempt FROM outbound_emails ORDER BY attempt").fetch_all(&pool).await?;
     assert_eq!(ranks, (1..=7).collect::<Vec<_>>());
     assert_eq!(outcome(&pool).await?, (Some("smtp_transient:535".to_owned()), "queued".to_owned(), false, false));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (E4) : pendant qu'une réponse réessaie un mot de passe refusé, les autres de sa boîte attendent
+/// encore ; l'essai réussi, elles partent.
+#[tokio::test]
+async fn ac_p1_t9c_replies_wait_while_a_refused_password_is_retried() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    queued_reply(&pool).await?;
+    let (app, cap) = (app_pool(&pool).await?, testkit::send_worker_capability());
+    let refused = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let hour = Some(std::time::Duration::from_hours(1));
+    send::finish_failed(&app, testkit::send_worker_capability(), &refused, "smtp_transient:535", hour, at_us(T0)?)
+        .await?;
+    sqlx::raw_sql(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+           SELECT conversation_id, 'public_reply', author_agent_id, 'Suite', 'queued' FROM messages
+            WHERE delivery = 'queued' RETURNING id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
+           SELECT 'send_email', 'send_email:' || id, jsonb_build_object('message_id', id), id, 'epoch', 'epoch' FROM m",
+    )
+    .execute(&pool)
+    .await?;
+    assert!(send::claim(&app, &cap, at_us(T0 + SECOND)?).await?.is_none(), "avant l'essai");
+    let later = at_us(T0 + 3_601 * SECOND)?;
+    let retried = send::claim(&app, &cap, later).await?.ok_or("essai de l'heure")?;
+    assert_eq!(retried.outbox_id, refused.outbox_id);
+    assert!(send::claim(&app, &cap, later).await?.is_none(), "pendant l'essai");
+    sqlx::query("UPDATE outbox SET sent_at = now(), lease_until = NULL WHERE id::text = $1")
+        .bind(&retried.outbox_id)
+        .execute(&pool)
+        .await?;
+    assert!(send::claim(&app, &cap, later).await?.is_some(), "mot de passe accepté");
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T6) : mot de passe refusé, les réponses de cette boîte qui attendent depuis 24 h sont réservées
+/// pour finir en échec ; ni plus tôt, ni celles d'une autre boîte, ni deux fois.
+#[tokio::test]
+async fn ac_p1_t9c_overdue_replies_claimed_once_for_their_mailbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, message) = queued_reply(&pool).await?;
+    let (app, cap) = (app_pool(&pool).await?, testkit::send_worker_capability());
+    let day = i64::try_from(limits::OUTBOX_HOLD_MAX.as_micros())?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+        .bind(T0)
+        .execute(&pool)
+        .await?;
+    let ours = "support@example.org";
+    assert!(send::claim_overdue(&app, &cap, ours, at_us(T0 + day - SECOND)?).await?.is_empty(), "avant 24 h");
+    assert!(send::claim_overdue(&app, &cap, "autre@example.org", at_us(T0 + day)?).await?.is_empty(), "autre boîte");
+    let claimed = send::claim_overdue(&app, &cap, ours, at_us(T0 + day)?).await?;
+    assert_eq!(claimed.iter().map(|c| c.message_id.clone()).collect::<Vec<_>>(), [message.to_string()]);
+    assert!(send::claim_overdue(&app, &cap, ours, at_us(T0 + day)?).await?.is_empty(), "déjà réservée");
     Ok(())
 }
 

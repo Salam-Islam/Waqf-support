@@ -380,16 +380,18 @@ async fn ac_p1_t22_responses_list_tells_state_in_words() -> R<()> {
     let html = get(&app, "/responses?view=late", &agent).await?.1;
     assert!(tab(&html, "tab-late")?.contains("aria-current=\"page\""), "{html}");
     assert_eq!(html.matches("<li class=\"conversation\"").count(), 2, "{html}");
-    assert!(
-        line(&html, "Arabe en retard").is_ok() && line(&html, "Deux en retard").is_ok(),
-        "les deux à revoir : {html}"
-    );
+    assert!(line(&html, "Arabe en retard")?.contains("?view=late\""), "la réponse ouverte garde l'onglet : {html}");
+    assert!(line(&html, "Deux en retard").is_ok(), "les deux à revoir : {html}");
     assert_eq!(get(&app, "/responses?view=autre", &agent).await?.0, StatusCode::NOT_FOUND);
     // En arabe : le titre arabe s'il existe, sinon celui de l'original avec sa langue.
     let arabic = Agent { cookies: format!("{}; __Host-waqf-lang=ar", agent.cookies), token: agent.token.clone() };
     let html = get(&app, "/responses", &arabic).await?.1;
     assert!(line(&html, "محدّث")?.contains("3 لغات محدَّثة"), "{html}");
     assert!(line(&html, "Seule")?.contains("lang=\"fr\""), "{html}");
+    let id: String =
+        sqlx::query_scalar("SELECT id::text FROM responses WHERE title = 'À jour'").fetch_one(&pool).await?;
+    let html = get(&app, &format!("/responses/{id}"), &arabic).await?.1;
+    assert!(html.contains("<h1><bdi>محدّث</bdi></h1>"), "le même titre sur la réponse ouverte : {html}");
     Ok(())
 }
 
@@ -409,8 +411,9 @@ async fn ac_p1_t22_responses_share_the_navigation() -> R<()> {
     )
     .execute(&pool)
     .await?;
-    for page in ["/responses", "/responses/new"] {
-        let html = get(&app, page, &agent).await?.1;
+    let id: String = sqlx::query_scalar("SELECT id::text FROM responses").fetch_one(&pool).await?;
+    for page in ["/responses".to_owned(), "/responses/new".to_owned(), format!("/responses/{id}")] {
+        let html = get(&app, &page, &agent).await?.1;
         // Seule, la liste ne se replie pas : l'aide ne propose « [ » qu'à côté de quelque chose.
         let key = |key: &str| html.contains(&format!(r#"<kbd dir="ltr">{key}</kbd>"#));
         assert!(key("j") && key("[") == (page != "/responses"), "{page} : {html}");
@@ -428,6 +431,7 @@ async fn ac_p1_t22_responses_share_the_navigation() -> R<()> {
             html.split("<a id=\"view-unassigned\"").nth(1).and_then(|r| r.split("</a>").next()).ok_or("libres")?;
         assert!(free.contains("<span class=\"count\">1</span>") && !free.contains("aria-current"), "{free}");
         assert_eq!(html.matches("<h1").count(), 1, "{page} : un seul titre");
+        assert!(line(&html, "Une")?.starts_with(" aria-current=\"true\"") == page.ends_with(&id), "{page} : {html}");
         // Chaque commande de la palette désigne un élément de la page, ou une adresse.
         for target in html.split("data-target=\"#").skip(1).filter_map(|r| r.split('"').next()) {
             assert!(html.contains(&format!("id=\"{target}\"")), "{page} : {target} absent");

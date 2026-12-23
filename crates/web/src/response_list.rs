@@ -1,15 +1,56 @@
 //! Coquille des pages « Réponses types » (P1-T22d, DIRECTION §2) : la navigation commune, puis la liste des réponses, qui
-//! reste à côté de la création. Chaque ligne dit son état en mots, dans la langue de l'agent.
+//! reste à côté de la réponse ouverte ou de la création. Chaque ligne dit son état en mots, dans la langue de l'agent.
 
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::response::ResponseScope;
+use domain::{Locale, ResponseId};
 use store::responses::{self, ResponseState, ResponsesError, Summary};
 
 use crate::conversation_page::known_language;
 use crate::inbox::Nav;
 use crate::responses_page::{Rights, internal};
-use crate::{AppState, i18n};
+use crate::{AppState, i18n, no_store};
+
+/// Ce que l'adresse demande : la langue à montrer, et l'onglet « À revoir » de la liste.
+#[derive(Default)]
+pub(crate) struct Asked {
+    pub(crate) lang: Option<Locale>,
+    pub(crate) late: bool,
+}
+
+impl Asked {
+    /// Lecture indulgente (la liste seule refuse une vue inconnue) ; seules des formes canoniques sont réécrites.
+    pub(crate) fn of(query: &str) -> Self {
+        let mut asked = Self::default();
+        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+            match key.as_ref() {
+                "lang" => asked.lang = Locale::parse(&value).ok(),
+                "view" => asked.late = value == "late",
+                _ => {}
+            }
+        }
+        asked
+    }
+
+    /// Page d'où part un geste (`HX-Current-URL`, envoyé par htmx).
+    pub(crate) fn current(headers: &HeaderMap) -> Self {
+        let url = headers.get("HX-Current-URL").and_then(|v| v.to_str().ok()).and_then(|v| url::Url::parse(v).ok());
+        url.as_ref().and_then(url::Url::query).map(Self::of).unwrap_or_default()
+    }
+}
+
+/// Geste accepté : la réponse rouverte sur `lang` (sinon la langue affichée), l'onglet de la liste gardé.
+pub(crate) fn reopened(headers: &HeaderMap, id: ResponseId, lang: Option<Locale>) -> Response {
+    let asked = Asked::current(headers);
+    let lang = lang.or(asked.lang).map(|lang| format!("lang={}", lang.as_str()));
+    let kept: Vec<String> = lang.into_iter().chain(asked.late.then(|| "view=late".to_owned())).collect();
+    let query = if kept.is_empty() { String::new() } else { format!("?{}", kept.join("&")) };
+    match HeaderValue::from_str(&format!("/responses/{}{query}", id.as_uuid().hyphenated())) {
+        Ok(to) => no_store([("HX-Redirect", to)].into_response()),
+        Err(error) => internal(&error),
+    }
+}
 
 pub(crate) struct Row {
     pub(crate) id: String,
@@ -18,6 +59,15 @@ pub(crate) struct Row {
     pub(crate) lang: String,
     /// En mots : (variante de style de `.mark`, texte).
     pub(crate) marks: Vec<(&'static str, String)>,
+    pub(crate) current: bool,
+}
+
+/// Ce qui est ouvert à côté de la liste.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Beside {
+    Nothing,
+    Creation,
+    Response(ResponseId),
 }
 
 pub(crate) struct Library {
@@ -58,13 +108,13 @@ fn marks(tr: &i18n::Tr<'_>, row: &Summary) -> Vec<(&'static str, String)> {
     std::iter::once(state).chain(official).chain(public).collect()
 }
 
-/// La navigation et la liste ; `beside` : la création est ouverte à côté. L'erreur est déjà journalisée.
+/// La navigation et la liste, à côté de `beside`. L'erreur est déjà journalisée.
 pub(crate) async fn load(
     state: &AppState,
     headers: &HeaderMap,
     rights: &Rights,
     late: bool,
-    beside: bool,
+    beside: Beside,
 ) -> Result<Library, Box<Response>> {
     let nav = Nav::load(state, &rights.principal, "/responses").await;
     let nav = nav.map_err(|code: StatusCode| Box::new(code.into_response()))?;
@@ -85,6 +135,7 @@ pub(crate) async fn load(
             title: title.as_str().to_owned(),
             lang: lang.as_str().to_owned(),
             marks: marks(&tr, row),
+            current: beside == Beside::Response(row.id),
         }
     });
     let mut shortcuts = vec![
@@ -96,6 +147,6 @@ pub(crate) async fn load(
         ("?", "shortcut-help"),
     ];
     // Sans rien à côté, la liste est la page : elle ne se replie pas.
-    shortcuts.retain(|(key, _)| *key != "[" || beside);
+    shortcuts.retain(|(key, _)| *key != "[" || beside != Beside::Nothing);
     Ok(Library { nav, shortcuts, late, all_count, late_count, rows: shown.collect(), truncated: listed.truncated })
 }

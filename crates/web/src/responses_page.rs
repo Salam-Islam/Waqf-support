@@ -17,7 +17,7 @@ use store::responses::{self, Editor, NewResponse, ResponsesError};
 
 use crate::admin_tags::field;
 use crate::conversation_page::{LANGUAGES, known_language};
-use crate::response_list::{self, Library};
+use crate::response_list::{self, Beside, Library, reopened};
 use crate::session::{Reread, Signed};
 use crate::{AppState, assets, i18n, no_store, render, with_csrf};
 
@@ -46,6 +46,8 @@ struct NewPage<'a> {
     tr: i18n::Tr<'a>,
     csrf_token: String,
     lib: Library,
+    /// Agent connecté, voir `EditPage`.
+    writer: String,
     /// Un rédacteur peut choisir « publique ».
     kb_editor: bool,
     /// Champ en cause (clé de traduction) et clé du message.
@@ -100,7 +102,7 @@ async fn show(
     error: Option<(&'static str, &'static str)>,
     mut draft: Draft,
 ) -> Response {
-    let lib = match response_list::load(state, headers, rights, false, true).await {
+    let lib = match response_list::load(state, headers, rights, false, Beside::Creation).await {
         Ok(lib) => lib,
         Err(refused) => return *refused,
     };
@@ -117,7 +119,8 @@ async fn show(
     }
     let mut res = with_csrf(state, headers, |tr, csrf_token| {
         let (languages, kb_editor) = (LANGUAGES, rights.kb.is_some());
-        render(&NewPage { tr, csrf_token, lib, kb_editor, error, draft, languages, team_origin })
+        let writer = rights.agent().as_uuid().hyphenated().to_string();
+        render(&NewPage { tr, csrf_token, lib, writer, kb_editor, error, draft, languages, team_origin })
     });
     if res.status().is_success() {
         *res.status_mut() = status;
@@ -132,7 +135,7 @@ pub(crate) async fn page(State(state): State<AppState>, rights: Rights, headers:
         "late" => true,
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
-    match response_list::load(&state, &headers, &rights, late, false).await {
+    match response_list::load(&state, &headers, &rights, late, Beside::Nothing).await {
         Ok(lib) => with_csrf(&state, &headers, |tr, csrf_token| render(&ResponsesPage { tr, csrf_token, lib })),
         Err(refused) => *refused,
     }
@@ -216,7 +219,7 @@ pub(crate) async fn create(State(state): State<AppState>, rights: Rights, header
         responses::create(&mut conn, rights.editor(), &new, state.clock.now()).await
     };
     match created.await {
-        Ok(id) => no_store([("HX-Redirect", format!("/responses/{}", id.as_uuid().hyphenated()))].into_response()),
+        Ok(id) => reopened(&headers, id, None),
         Err(ResponsesError::Denied) => {
             let error = Some(("responses-field-scope", "responses-error-denied"));
             show(&state, &headers, StatusCode::FORBIDDEN, &rights, error, draft).await
