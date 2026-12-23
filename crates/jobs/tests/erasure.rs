@@ -319,6 +319,38 @@ async fn ac_p2_t8b_erasure_bad_list_still_cleans() -> TestResult {
     Ok(())
 }
 
+/// Relecture de l'audit du 22 déc. 2026 : une liste inutilisable n'empêche pas l'effacement des contacts notés ; ceux qui
+/// échouent durablement ne font qu'une ligne d'alerte, avec leur nombre, et n'arrêtent pas les autres.
+#[tokio::test]
+async fn ac_p2_t8b_followups_do_not_need_the_list() -> TestResult {
+    let dir = dir("followups")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    sqlx::raw_sql(
+        "INSERT INTO contacts (id, display_name) SELECT ('0190a8f0-0000-7000-8000-0000000000e' || n)::uuid, 'noté-' || n
+           FROM generate_series(1, 3) n;
+         INSERT INTO erasure_followups SELECT id, now() FROM contacts WHERE display_name LIKE 'noté-%';
+         CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN RAISE EXCEPTION 'refus de test' USING ERRCODE = 'XX000'; END $$;
+         CREATE TRIGGER test_refuse BEFORE UPDATE ON contacts FOR EACH ROW
+           WHEN (OLD.display_name IN ('noté-1', 'noté-2')) EXECUTE FUNCTION test_refuse();",
+    )
+    .execute(&pool)
+    .await?;
+    std::fs::write(dir.join(LIST_FILE), "x".repeat(limits::ERASURE_LIST_MAX_BYTES + 1))?;
+    let (capture, _guard) = support::Capture::install();
+    let failed = pass(&pool, &blobs, &ErasureList::in_dir(&dir), now()?).await;
+    assert!(matches!(failed, Err(jobs::erasure::PassError::List(jobs::erasure::ListError::TooLarge))));
+    let alerts = capture.messages("effacements à la suite en échec, nouvel essai au prochain passage");
+    let counts: Vec<_> = alerts.iter().map(|line| line.get("contacts").map(String::as_str)).collect();
+    assert_eq!(counts, [Some("2")]);
+    let left: Vec<String> =
+        sqlx::query_scalar("SELECT display_name FROM contacts WHERE display_name LIKE 'noté-%' ORDER BY 1")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(left, ["noté-1", "noté-2"]);
+    Ok(())
+}
+
 /// Relecture de l'audit du 22 déc. 2026 : une inondation d'emails qui usurpent l'adresse de Nadia n'empêche pas de
 /// l'effacer. Ses contacts sans adresse suivent par lots, d'un passage à l'autre ; celui qu'une réponse en file retient
 /// attend sans arrêter les autres.

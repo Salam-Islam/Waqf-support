@@ -918,7 +918,7 @@ erDiagram
 recopie un numéro et une empreinte de `audit_log`, sans clé étrangère. `inbound_purges` est écrite par l'effacement d'un contact
 (P2-T8b) ; la raison `retention` attend la durée de conservation du brut (§12). `erasure_blobs` (empreintes de contenus effacés à supprimer
 du stockage) n'a pas de clé étrangère : un contenu est partagé par empreinte. `erasure_followups` (contacts sans adresse à effacer à la
-suite d'un autre, 0240) non plus : noter n'attend aucun contact.
+suite d'un autre, 0098) non plus : noter n'attend aucun contact.
 
 ## 10. Rôles SQL : qui peut écrire quoi
 
@@ -970,7 +970,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb` n'a que le fichier d'échange du bot), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage et le budget),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb` n'a que le fichier d'échange du bot ; `domain::article` n'a que les règles d'un article, sans base ni écran), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage et le budget),
 antivirus (`clamd`), stockage objet,
 rebond de notre réponse relié à sa demande (P2-T4c2), annonce « SLA proche » (P2-T12), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 

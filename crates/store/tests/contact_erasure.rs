@@ -18,7 +18,7 @@ use store::erasure::{self, Erased, ErasureError, ErasureReauth};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 use testkit::erasure::{
     ADMIN, ADMIN_SESSION, ERASE_TOKEN, KARIM, KARIM_CONV, NADIA, NADIA_CONV, personal_data_left, reauthenticate_admin,
-    seed,
+    replay_capability, seed,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -280,11 +280,23 @@ async fn ac_p2_t8b_erasure_reaches_unauthenticated_mail() -> TestResult {
     Ok(())
 }
 
-/// Efface un à un les contacts mis en attente par un effacement, comme la tâche `effacement`, mais au nom de l'administrateur ; rend leur nombre.
+/// Un contact noté, effacé à la suite comme par la tâche `effacement`, sous le rôle `app_rw`.
+async fn erase_followup(pool: &PgPool, contact: &str) -> TestResult<Erased> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let contact = ContactId::parse(contact)?;
+    let refused = erasure::erase_followup(&mut conn, &admin_cap()?, contact, at()?).await;
+    assert!(matches!(refused, Err(ErasureError::Reauth)), "un agent passe par `erase` et sa clé");
+    let done = erasure::erase_followup(&mut conn, &replay_capability(), contact, at()?).await?;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    Ok(done)
+}
+
+/// Efface un à un les contacts notés par un effacement ; rend leur nombre.
 async fn follow_up(pool: &PgPool) -> TestResult<usize> {
     let ids = erasure::followups(pool).await?;
     for id in &ids {
-        assert_eq!(erase(pool, &id.to_string()).await??, Erased::Now);
+        assert_eq!(erase_followup(pool, &id.to_string()).await?, Erased::Now);
     }
     assert!(erasure::followups(pool).await?.is_empty());
     Ok(ids.len())
@@ -332,8 +344,50 @@ async fn ac_p2_t8b_erasure_spares_another_contacts_address() -> TestResult {
     .bind(anonymous(3))
     .execute(&pool)
     .await?;
+    // Relu sous verrou au moment d'effacer : il garde tout, et sa ligne sans objet disparaît. De même s'il est déjà effacé.
+    assert_eq!(erase_followup(&pool, &anonymous(3)).await?, Erased::Already);
     assert_eq!(waiting().await?, [anonymous(2)]);
-    assert_eq!(texts(&pool, "SELECT display_name FROM contacts WHERE display_name = 'tiers'").await?, ["tiers"]);
+    assert_eq!(erase_followup(&pool, &anonymous(2)).await?, Erased::Now);
+    sqlx::query("INSERT INTO erasure_followups VALUES ($1::uuid, now())").bind(anonymous(2)).execute(&pool).await?;
+    assert_eq!(erase_followup(&pool, &anonymous(2)).await?, Erased::Already);
+    assert_eq!(waiting().await?, Vec::<String>::new());
+    let kept = "SELECT display_name FROM contacts WHERE display_name IN ('tiers', 'nadia-2', 'nadia-3') ORDER BY 1";
+    assert_eq!(texts(&pool, kept).await?, ["nadia-3", "tiers"]);
+    let followed = "SELECT actor_kind || '|' || target FROM audit.audit_log WHERE action = 'contact.erasure.followup'";
+    assert_eq!(texts(&pool, followed).await?, [format!("system|contact:{}", anonymous(2))]);
+    Ok(())
+}
+
+/// Une adresse arrive pendant que l'effacement à la suite attend : lue après le verrou, elle sauve le contact.
+#[tokio::test]
+async fn ac_p2_t8b_followup_rechecked_under_lock() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let contact = "0190a8f0-0000-7000-8000-0000000000e1";
+    sqlx::raw_sql(
+        "INSERT INTO contacts (id, display_name) VALUES ('0190a8f0-0000-7000-8000-0000000000e1', 'tiers');
+         INSERT INTO erasure_followups VALUES ('0190a8f0-0000-7000-8000-0000000000e1', now());",
+    )
+    .execute(&pool)
+    .await?;
+    let mut linking = pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO contact_emails (email, contact_id, status) VALUES ('t@example.net', $1::uuid, 'verified')",
+    )
+    .bind(contact)
+    .execute(&mut *linking)
+    .await?;
+    let link = async {
+        let waiting = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        while sqlx::query(waiting).fetch_optional(&pool).await?.is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        linking.commit().await
+    };
+    let limit = std::time::Duration::from_secs(20);
+    let (done, linked) = tokio::join!(erase_followup(&pool, contact), tokio::time::timeout(limit, link));
+    linked??;
+    assert_eq!(done?, Erased::Already);
+    assert_eq!(texts(&pool, "SELECT display_name FROM contacts").await?, ["tiers"]);
     Ok(())
 }
 

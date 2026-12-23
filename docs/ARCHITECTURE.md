@@ -57,7 +57,7 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
   `jobs` (envoi par l'outbox, réception, traitement, purge des pièces jointes), PostgreSQL, la boîte mail IMAP/SMTP, les agents par passkey.
   Existe aussi, absent du schéma : la crate `render` (processus isolé qui reconstruit une image reçue, P1-T7b).
 - **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`, `store/src/send.rs` pour un envoi en échec ou au résultat inconnu) ; la tâche `temps_reel` l'écoute (`store::realtime::relay`) et le diffuse aux flux SSE `GET /events` (P1-T8c, identifiant seul) ; la file (volet) se relit à chaque changement, et la demande ouverte quand le flux la nomme (`data-conversation` de la page, P1-T8c2) ; la pastille d'une réponse en file se relit seule, 2 minutes au plus (P1-T20h).
-- **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2 ; lecteur du format 2, le graphe, `read_graph`). **Prévu** — `KB` (P4-T1) et le centre d'aide public (P4-T2).
+- **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2 ; lecteur du format 2, le graphe, `read_graph`). **Existe** aussi : le cœur pur d'un article (`domain::article`, P4-T1a). **Prévu** — le reste de `KB` (P4-T1b à P4-T1g) et le centre d'aide public (P4-T2).
 - **Existe, pas branché** — la crate `ai` (P6-T1) : port `ai::llm::LlmClient`, adaptateur compatible OpenAI (`ai::openai`), budget journalier (`ai::budget`), masquage (`ai::redact`) et modèle à réponses enregistrées (`ai::scripted`). Aucune autre crate n'en dépend : le service n'appelle aucun modèle. **Prévu** — contexte, vérifications, évaluation (P6-T2 et suivantes).
 - **Prévu** — le widget et son API publique (P3-T1 à P3-T4).
 - **Prévu** — `clamd` (analyse antivirus ; P1-T7, partie restante) : aucun code ne l'appelle.
@@ -130,7 +130,7 @@ Partout ailleurs (tests d'intégration, `app`), seul `PgRepo` est utilisé.
 
 ## 4. Autorisation par capacités typées
 
-**Existe** — `domain::authz` (capacités `CanReply`, `CanNote`, `CanAssign`, `CanOpenAttachment`, `CanIngest`, `CanRecordSend`, `CanManageTags`, `CanReception`, `CanEditSharedResponses`, `CanEditBot`, `CanPublishBot`, `CanResumeBot`, `CanManageTeam`, `CanErasePerson` (D3, ou rejeu de la liste des effacements par `jobs::erasure`), `CanExportPerson` (D3, commande du serveur `app contact-export` seulement), `Principal`…). Précisions sur l'état réel :
+**Existe** — `domain::authz` (capacités `CanReply`, `CanNote`, `CanAssign`, `CanOpenAttachment`, `CanIngest`, `CanRecordSend`, `CanManageTags`, `CanReception`, `CanEditSharedResponses`, `CanEditBot`, `CanPublishBot`, `CanResumeBot`, `CanEditHelpCenter` (D13) et `CanPublishHelpCenter` (D14 ; aucun écran encore, P4-T1f), `CanManageTeam`, `CanErasePerson` (D3, ou rejeu de la liste des effacements par `jobs::erasure`), `CanExportPerson` (D3, commande du serveur `app contact-export` seulement), `Principal`…). Précisions sur l'état réel :
 `authn` crée le `Principal` depuis une session, avec le rôle et les droits en plus actifs lus par la même requête (P5-T14c1) ; chaque
 capacité demande un droit de SPEC §0 (`domain::rights`) ; tout rôle lit toutes les conversations (pas de portée de lecture : décision du 9 déc. 2026, SPEC §9) ;
 `Command::AddNote` est décidée par `store::note::add`, appelée par la route `/c/{number}/note` (P1-T10a). Le code ci-dessous est un schéma de la cible, pas une copie du code.

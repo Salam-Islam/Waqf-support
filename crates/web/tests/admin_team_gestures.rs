@@ -364,8 +364,8 @@ fn ac_p5_t14_extras_in_effect_follow_the_code() -> R<()> {
         (Extra::TagCatalog, code.contains("can_manage_tags(")),
         (Extra::PublishBot, code.contains("can_publish_bot(")),
         (Extra::ResumeBot, code.contains("can_resume_bot(")),
-        (Extra::EditHelpCenter, authz.contains("Right::EditHelpCenter")),
-        (Extra::PublishHelpCenter, authz.contains("Right::PublishHelpCenter")),
+        (Extra::EditHelpCenter, code.contains("can_edit_help_center(")),
+        (Extra::PublishHelpCenter, code.contains("can_publish_help_center(")),
         (Extra::BulkReply, authz.contains("Right::BulkReply")),
     ] {
         assert_eq!(extra.in_effect(), used, "{extra:?}");
