@@ -759,7 +759,13 @@ async fn ac_p4_t1c_list_ordered_with_flags() -> R {
     assert_eq!(list.iter().map(|a| a.link).collect::<Vec<_>>(), [Link::Original, current, late, Link::Original]);
 
     let publisher = &desk.publisher;
-    article_shelf::order_collections(&mut desk.conn, publisher, &[second, desk.collection], now()?).await?;
+    article_shelf::order_collections(
+        &mut desk.conn,
+        publisher,
+        (&[desk.collection, second], &[second, desk.collection]),
+        now()?,
+    )
+    .await?;
     assert_eq!(article_shelf::list(&mut desk.conn).await?.articles.first().map(|a| a.id), Some(far));
     Ok(())
 }
@@ -790,13 +796,25 @@ async fn ac_p4_t1c_collections_renamed_and_ordered() -> R {
     assert_eq!(empty, Err(ArticlesError::Refused(ArticleError::Title)));
 
     for wrong in [vec![], vec![first], vec![first, first], vec![first, second, second]] {
-        assert_eq!(article_shelf::order_collections(conn, cap, &wrong, when).await, Err(ArticlesError::Conflict));
+        let done = article_shelf::order_collections(conn, cap, (&[first, second], &wrong), when).await;
+        assert_eq!(done, Err(ArticlesError::Conflict));
+    }
+    // L'ordre lu n'est plus celui de la base : quelqu'un a rangé, ou créé une collection.
+    for seen in [vec![second, first], vec![first], vec![]] {
+        let done = article_shelf::order_collections(conn, cap, (&seen, &[second, first]), when).await;
+        assert_eq!(done, Err(ArticlesError::Conflict));
     }
     let many = vec![first; limits::KB_COLLECTIONS_MAX + 1];
-    assert_eq!(article_shelf::order_collections(conn, cap, &many, when).await, Err(ArticlesError::TooMany));
+    assert_eq!(
+        article_shelf::order_collections(conn, cap, (&[first, second], &many), when).await,
+        Err(ArticlesError::TooMany)
+    );
     let full = vec![first; limits::KB_COLLECTIONS_MAX];
-    assert_eq!(article_shelf::order_collections(conn, cap, &full, when).await, Err(ArticlesError::Conflict));
-    article_shelf::order_collections(conn, cap, &[second, first], when).await?;
+    assert_eq!(
+        article_shelf::order_collections(conn, cap, (&[first, second], &full), when).await,
+        Err(ArticlesError::Conflict)
+    );
+    article_shelf::order_collections(conn, cap, (&[first, second], &[second, first]), when).await?;
     let after = article_shelf::collections(conn).await?;
     assert_eq!(article_shelf::readable_collections(conn).await?, after, "toutes lisibles");
     assert_eq!(ids(&after), [second, first]);
@@ -817,7 +835,7 @@ async fn ac_p4_t1c_collections_renamed_and_ordered() -> R {
     sqlx::query("DELETE FROM agent_grants WHERE grant_name = 'kb_publish'").execute(&pool).await?;
     let renamed = article_shelf::rename_collection(conn, cap, (first, rev(1)?), &titles, when).await;
     assert_eq!(renamed, Err(ArticlesError::Denied));
-    let ordered = article_shelf::order_collections(conn, cap, &[first, second], when).await;
+    let ordered = article_shelf::order_collections(conn, cap, (&[second, first], &[first, second]), when).await;
     assert_eq!(ordered, Err(ArticlesError::Denied));
     Ok(())
 }
@@ -837,7 +855,8 @@ async fn ac_p4_t1c_database_rights_and_checks() -> R {
     let titles = [(Locale::parse("fr")?, ArticleTitle::parse("B")?)];
     let first = (desk.collection, Version::INITIAL);
     article_shelf::rename_collection(&mut desk.conn, &desk.publisher, first, &titles, now()?).await?;
-    article_shelf::order_collections(&mut desk.conn, &desk.publisher, &[desk.collection], now()?).await?;
+    article_shelf::order_collections(&mut desk.conn, &desk.publisher, (&[desk.collection], &[desk.collection]), now()?)
+        .await?;
     sqlx::query("RESET ROLE").execute(&mut *desk.conn).await?;
     for sql in [
         "UPDATE articles SET valid_until = valid_from",

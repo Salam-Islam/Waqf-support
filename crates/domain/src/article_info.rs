@@ -4,7 +4,10 @@
 
 use std::fmt;
 
+use std::time::Duration;
+
 use crate::article::ArticleSlug;
+use crate::inbox::utc_date;
 use crate::{Timestamp, limits};
 
 /// Aucune variante ne recopie la saisie.
@@ -132,6 +135,21 @@ impl Authority {
     }
 }
 
+const DAY: Duration = Duration::from_hours(24);
+
+/// Début du jour UTC `AAAA-MM-JJ`, tel que l'envoie un champ de date.
+fn day_start(input: &str) -> Option<Timestamp> {
+    let digits = |from: usize, to: usize| input.get(from..to)?.parse::<u32>().ok().map(i64::from);
+    let (year, month, day) = (digits(0, 4)?, digits(5, 7)?, digits(8, 10)?);
+    // Inverse de `utc_date` (Howard Hinnant, « days_from_civil »), qui refuse ensuite un jour hors du calendrier.
+    let shifted = year - i64::from(month <= 2);
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = shifted * 365 + shifted / 4 - shifted / 100 + shifted / 400 + day_of_year - 719_468;
+    let at = Timestamp::from_unix_micros(days * 86_400_000_000).ok()?;
+    let (y, m, d) = utc_date(at.as_unix_micros());
+    (format!("{y:04}-{m:02}-{d:02}") == input).then_some(at)
+}
+
 /// Période où l'article vaut : de `from` (compris) à `until` (exclu) ; une borne absente n'en est pas une.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Validity {
@@ -145,6 +163,20 @@ impl Validity {
             return Err(InfoError::Validity);
         }
         Ok(Self { from, until })
+    }
+    /// Du premier au dernier jour UTC (`AAAA-MM-JJ`), compris tous les deux ; vide : pas de borne.
+    pub fn from_days(first: &str, last: &str) -> Result<Self, InfoError> {
+        let bound = |input: &str| match input {
+            "" => Ok(None),
+            input => day_start(input).map(Some).ok_or(InfoError::Validity),
+        };
+        let until = bound(last)?.map(|day| day.checked_add(DAY)).transpose().map_err(|_| InfoError::Validity)?;
+        Self::new(bound(first)?, until)
+    }
+    /// Dernier instant compris dans la période.
+    #[must_use]
+    pub fn last(self) -> Option<Timestamp> {
+        self.until?.checked_sub(Duration::from_micros(1)).ok()
     }
     #[must_use]
     pub fn from(self) -> Option<Timestamp> {

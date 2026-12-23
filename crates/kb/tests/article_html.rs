@@ -372,7 +372,12 @@ fn ac_p4_t1e_dropped_links_and_images_reported() -> TestResult {
         assert_eq!(dropped(&format!("![a]({wrong})"))?, [other("a")], "{wrong}");
         assert_eq!(fr(&format!("![a]({wrong})"))?, "<p>a</p>", "{wrong}");
     }
-    assert_eq!(dropped(&"[a](x) ".repeat(limits::ARTICLE_DROPPED_MAX + 1))?.len(), limits::ARTICLE_DROPPED_MAX);
+    // Au-delà de la liste, l'auteur sait qu'il y en a d'autres.
+    for (count, more) in [(limits::ARTICLE_DROPPED_MAX, false), (limits::ARTICLE_DROPPED_MAX + 1, true)] {
+        let body = ArticleBody::parse(&"[a](x) ".repeat(count))?;
+        let rendered = render(&body, Locale::parse("fr")?)?;
+        assert_eq!((rendered.dropped.len(), rendered.more_dropped), (limits::ARTICLE_DROPPED_MAX, more));
+    }
     let kinds = [link("secret"), other("secret"), Dropped::ImageText(id)];
     assert_eq!(format!("{kinds:?}"), "[Link, ImageAddress, ImageText]");
     Ok(())

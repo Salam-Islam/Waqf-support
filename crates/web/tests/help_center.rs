@@ -52,7 +52,7 @@ struct Agent {
     token: String,
 }
 
-/// Code, `HX-Redirect`, corps.
+/// Code, `HX-Redirect` ou `HX-Retarget`, corps.
 type Answer = (StatusCode, Option<String>, String);
 
 impl Agent {
@@ -93,7 +93,8 @@ impl Agent {
     async fn send(&self, req: axum::http::request::Builder, body: Body) -> R<Answer> {
         let res = self.app.clone().oneshot(req.header(header::COOKIE, &self.cookies).body(body)?).await?;
         let status = res.status();
-        let to = res.headers().get("HX-Redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+        let to = res.headers().get("HX-Redirect").or_else(|| res.headers().get("HX-Retarget"));
+        let to = to.and_then(|v| v.to_str().ok()).map(str::to_owned);
         Ok((status, to, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
     }
 
@@ -104,6 +105,19 @@ impl Agent {
 
     async fn get_in(&self, uri: &str, lang: &str) -> R<String> {
         Ok(self.send(Request::get(uri).header(header::ACCEPT_LANGUAGE, lang), Body::empty()).await?.2)
+    }
+
+    /// Un geste depuis la page de l'article : la révision, le texte et les informations affichés partent avec lui.
+    async fn step(&self, id: ArticleId, step: &str, shown: (i64, &str, &str), confirmed: bool) -> R<Answer> {
+        let expected = shown.0.to_string();
+        let info = panel(&self.get(&page_of(id)).await?.1);
+        let mut sent = vec![("lang", "fr"), ("title", shown.1), ("body", shown.2), ("expected", expected.as_str())];
+        sent.extend(info.iter().map(|(name, value)| match name.as_str() {
+            "info_expected" => ("info_expected", expected.as_str()),
+            name => (name, value.as_str()),
+        }));
+        sent.extend(confirmed.then_some(("confirmed", "1")));
+        self.post(&format!("{}/step/{step}", page_of(id)), &sent).await
     }
 
     async fn post(&self, uri: &str, pairs: &[(&str, &str)]) -> R<Answer> {
@@ -179,6 +193,23 @@ async fn stored(pool: &PgPool, id: ArticleId) -> R<(String, String, i64, Option<
     Ok(sqlx::query_as(sql).bind(id.as_uuid().to_string()).fetch_one(pool).await?)
 }
 
+/// Les champs du panneau des informations, tels qu'un navigateur les enverrait ; aucun sur un article archivé.
+fn panel(html: &str) -> Vec<(String, String)> {
+    let inside = html.split(r#"id="kb-info""#).nth(1).and_then(|rest| rest.split("</details>").next()).unwrap_or("");
+    let named = inside.split(r#" name=""#).skip(1).filter_map(|part| {
+        let (name, rest) = part.split_once('"')?;
+        let tag = rest.split('>').next()?;
+        let of = |text: &str| text.split(r#"value=""#).nth(1).and_then(|v| v.split('"').next()).map(str::to_owned);
+        let chosen = || {
+            let select = rest.split("</select>").next()?;
+            select.split("<option ").find(|option| option.split('>').next().is_some_and(|o| o.ends_with(" selected")))
+        };
+        let value = of(tag).or_else(|| chosen().and_then(of))?;
+        Some((name.to_owned(), value))
+    });
+    named.collect()
+}
+
 fn page_of(id: ArticleId) -> String {
     format!("/kb/{}", id.as_uuid().hyphenated())
 }
@@ -207,7 +238,9 @@ async fn ac_p4_t1f_editor_needs_its_right() -> R {
         for page in ["/kb".to_owned(), "/kb/new".to_owned(), format!("/kb/{NOBODY}")] {
             assert_eq!(other.get(&page).await?.0, StatusCode::NOT_FOUND, "{role} {page}");
         }
-        for page in ["/kb/new", "/kb/collections", "/kb/preview", &format!("/kb/{NOBODY}")] {
+        for page in
+            ["/kb/new", "/kb/collections", "/kb/preview", &format!("/kb/{NOBODY}"), &format!("/kb/{NOBODY}/info")]
+        {
             assert_eq!(other.post(page, &[("body", "x"), ("lang", "fr")]).await?.0, StatusCode::NOT_FOUND, "{page}");
         }
     }
@@ -258,7 +291,8 @@ async fn ac_p4_t1f_list_by_collection_with_states() -> R {
     let row = line(&html, "Changer l’heure (2)")?;
     assert!(row.contains(">En ligne avec modifications non publiées<") && !row.contains("À mettre à jour"), "{row}");
     desk.submit(clock).await?;
-    assert!(line(&writer.get("/kb").await?.1, "Changer l’heure (2)")?.contains(">En relecture<"));
+    let html = writer.get("/kb").await?.1;
+    assert!(line(&html, "Changer l’heure (2)")?.contains(">En ligne, modifications en relecture<"), "{html}");
     // Republié : la traduction est en retard. Archivée, elle n'attend plus rien.
     let mut conn = pool.acquire().await?;
     let at = (clock, articles::get(&mut conn, clock).await?.revision);
@@ -291,38 +325,49 @@ async fn ac_p4_t1f_list_by_collection_with_states() -> R {
     Ok(())
 }
 
-/// Aucun article sans collection : c'est dit, et qui peut publier (D14) en crée une sur place.
+/// Aucun article sans collection : c'est dit, et qui peut publier (D14) va en créer une, page par page.
 #[tokio::test]
 async fn ac_p4_t1f_first_collection() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let writer = Agent::writer(&pool).await?;
     let html = writer.get("/kb/new").await?.1;
     assert!(html.contains("Aucune collection") && html.contains("Demandez à une personne"), "{html}");
-    assert!(!html.contains(r#"hx-post="/kb/new""#) && !html.contains(r#"hx-post="/kb/collections""#), "{html}");
+    assert!(!html.contains(r#"hx-post="/kb/new""#) && !html.contains("/kb/collections"), "{html}");
+    assert!(!writer.get("/kb").await?.1.contains("/kb/collections"));
     let sent = [("title", "Débuter"), ("slug", "debuter")];
-    assert_eq!(writer.post("/kb/collections", &sent).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(writer.get("/kb/collections").await?.0, StatusCode::FORBIDDEN);
+    for page in ["", &format!("/{NOBODY}/titles"), &format!("/{NOBODY}/move/up")] {
+        assert_eq!(writer.post(&format!("/kb/collections{page}"), &sent).await?.0, StatusCode::FORBIDDEN, "{page}");
+    }
 
     let publisher = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
-    let html = publisher.get("/kb/new").await?.1;
-    assert!(html.contains(r#"hx-post="/kb/collections""#) && !html.contains("Demandez à une personne"), "{html}");
+    for page in ["/kb", "/kb/new"] {
+        let html = publisher.get(page).await?.1;
+        assert!(html.contains(r#"href="/kb/collections""#) && !html.contains("Demandez à une personne"), "{html}");
+    }
+    let (code, html) = publisher.get("/kb/collections").await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("Aucune collection") && html.contains(r#"hx-post="/kb/collections""#), "{html}");
+    assert!(!html.contains("aria-invalid"), "{html}");
     for (title, slug, message) in [
         ("", "debuter", "Titre en français :</strong> "),
         ("Débuter", "Dé buter", "Adresse de la collection :</strong> "),
     ] {
         let (code, _, html) = publisher.post("/kb/collections", &[("title", title), ("slug", slug)]).await?;
         assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(html.contains(message), "{message} absent : {html}");
+        assert!(html.contains(message) && html.matches(r#"aria-invalid="true""#).count() == 1, "{message} : {html}");
         assert!(
             html.contains(&format!(r#"value="{title}""#)) && html.contains(&format!(r#"value="{slug}""#)),
             "{html}"
         );
     }
-    let (code, to, _) = publisher.post("/kb/collections", &sent).await?;
-    assert_eq!((code, to.as_deref()), (StatusCode::OK, Some("/kb/new")));
+    let (code, _, html) = publisher.post("/kb/collections", &sent).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("Collection créée.") && html.contains("<bdi>Débuter</bdi>"), "{html}");
     let (code, _, html) = publisher.post("/kb/collections", &sent).await?;
     assert_eq!(code, StatusCode::CONFLICT);
-    let taken = r#"data-invalid="kb-collection-slug" tabindex="-1" autofocus><strong>Adresse de la collection :</strong> un autre article"#;
-    assert!(html.contains(taken), "{html}");
+    assert!(html.contains("autofocus><strong>Adresse de la collection :</strong> un autre article"), "{html}");
+    assert!(html.contains(r#"value="debuter""#), "la saisie reste : {html}");
     let rows: Vec<(String, String)> =
         sqlx::query_as("SELECT slug, titles::text FROM kb_collections").fetch_all(&pool).await?;
     assert_eq!(rows, [("debuter".to_owned(), r#"{"fr": "Débuter"}"#.to_owned())]);
@@ -340,6 +385,263 @@ async fn ac_p4_t1f_first_collection() -> R {
     assert_eq!((code, to), (StatusCode::UNAUTHORIZED, None));
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM kb_collections").fetch_one(&pool).await?;
     assert_eq!(count, 1);
+    Ok(())
+}
+
+/// Titres et ordre des collections, en base.
+async fn shelves(pool: &PgPool) -> R<Vec<(String, String, i64)>> {
+    let sql = "SELECT slug, titles::text, revision FROM kb_collections ORDER BY position";
+    Ok(sqlx::query_as(sql).fetch_all(pool).await?)
+}
+
+/// Renommer par langue depuis la révision lue, monter et descendre d'une place en gardant le focus sur le bouton.
+#[tokio::test]
+async fn ac_p4_t1f_collections_renamed_and_ordered() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let a = collection(&pool, "a", r#"{"fr": "Débuter", "ja": "はじめに"}"#).await?.as_uuid().to_string();
+    let b = collection(&pool, "b", r#"{"fr": "Écrans"}"#).await?.as_uuid().to_string();
+    let c = collection(&pool, "c", r#"{"ar": "الصوت"}"#).await?.as_uuid().to_string();
+    let titles = |id: &str| format!("/kb/collections/{id}/titles");
+    let long = "é".repeat(limits::ARTICLE_TITLE_MAX_CHARS + 1);
+    for (sent, kept) in [
+        (vec![("expected", "0"), ("title-fr", "Écrans"), ("title-ar", long.as_str())], long.as_str()),
+        (vec![("expected", "0"), ("title-fr", " "), ("title-ar", "")], " "),
+    ] {
+        let (code, _, html) = who.post(&titles(&b), &sent).await?;
+        assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(html.contains("</strong> de 1 à 150") && html.contains(&format!(r#"value="{kept}""#)), "{html}");
+        assert_eq!(html.matches(r#"<details class="repli" open>"#).count(), 1, "{html}");
+        // La langue du titre refusé est dite, et son champ marqué.
+        let wrong = html.contains("Titre (Arabe) :") && html.contains(r#"dir="rtl" aria-invalid="true""#);
+        assert_eq!(wrong, kept == long, "{html}");
+        assert_eq!(html.matches("aria-invalid").count(), usize::from(wrong), "{html}");
+    }
+    let sent = [("expected", "0"), ("title-fr", ""), ("title-ar", "البداية"), ("title-en", "Start"), ("title-xx", "?")];
+    let (code, _, html) = who.post(&titles(&a), &sent).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("Titres enregistrés.") && html.contains(r#"dir="rtl" value="البداية""#), "{html}");
+    // Une langue que l'écran ne propose pas garde son titre.
+    let stored: serde_json::Value = serde_json::from_str(&shelves(&pool).await?[0].1)?;
+    assert_eq!(stored, serde_json::json!({"ar": "البداية", "en": "Start", "ja": "はじめに"}));
+    let (code, _, html) = who.post(&titles(&a), &[("expected", "0"), ("title-fr", "Autre")]).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    // La saisie reste, face aux titres en vigueur ; un second envoi part de la révision relue.
+    assert!(html.contains("a changé ces titres") && html.contains(r#"value="Autre""#), "{html}");
+    assert!(
+        html.contains(r#"<bdi lang="en">Start</bdi>"#) && html.contains(r#"<bdi lang="ja">はじめに</bdi>"#),
+        "{html}"
+    );
+    assert!(html.contains(r#"name="expected" value="1""#), "{html}");
+    let mut other = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM kb_collections FOR UPDATE").execute(&mut *other).await?;
+    let (code, _, html) = who.post(&titles(&a), &[("expected", "1"), ("title-fr", "Autre")]).await?;
+    drop(other);
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("en train d&#39;enregistrer") && html.contains(r#"value="Autre""#), "{html}");
+    assert!(!html.contains("Titres en vigueur"), "{html}");
+    assert_eq!(who.post(&titles("x"), &sent).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(who.post(&titles(&a), &[("title-fr", "Autre")]).await?.0, StatusCode::BAD_REQUEST);
+    let unknown = "01900000-0000-7000-8000-000000000000";
+    assert_eq!(who.post(&titles(unknown), &sent).await?.0, StatusCode::CONFLICT);
+
+    let html = who.get("/kb/collections").await?.1;
+    for (id, up, down) in [(&a, true, false), (&b, false, false), (&c, false, true)] {
+        let edge = |way: &str| html.contains(&format!(r#"id="{way}-{id}" aria-describedby="name-{id}" disabled"#));
+        assert_eq!((edge("up"), edge("down")), (up, down), "{html}");
+    }
+    let all = |ids: [&String; 3]| ids.map(String::as_str).join(" ");
+    assert!(html.contains(&format!(r#"id="kb-order" name="order" value="{}""#, all([&a, &b, &c]))), "{html}");
+    for (seen, id, way, order, focused) in [
+        ([&a, &b, &c], &c, "up", "acb", "up"),
+        ([&a, &c, &b], &c, "up", "cab", "down"),
+        ([&c, &a, &b], &c, "up", "cab", "down"),
+        ([&c, &a, &b], &a, "down", "cba", "up"),
+    ] {
+        let (code, _, html) = who.post(&format!("/kb/collections/{id}/move/{way}"), &[("order", &all(seen))]).await?;
+        assert_eq!(code, StatusCode::OK);
+        let now: String = shelves(&pool).await?.into_iter().map(|(slug, ..)| slug).collect();
+        assert_eq!(now, order);
+        let button = html.split(&format!(r#"id="{focused}-{id}""#)).nth(1).and_then(|rest| rest.split('>').next());
+        assert!(button.is_some_and(|b| b.contains("autofocus") && !b.contains("disabled")), "{html}");
+        assert_eq!(html.matches("autofocus").count(), 1, "{html}");
+    }
+    // Un collègue a rangé depuis : rien ne bouge, l'ordre en vigueur est montré.
+    let (code, _, html) = who.post(&format!("/kb/collections/{b}/move/up"), &[("order", &all([&a, &b, &c]))]).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("a changé les collections") && html.contains(&all([&c, &b, &a])), "{html}");
+    let kept: String = shelves(&pool).await?.into_iter().map(|(slug, ..)| slug).collect();
+    assert_eq!(kept, "cba");
+    let order = all([&c, &b, &a]);
+    for (page, order, code) in [
+        (format!("{a}/move/left"), order.as_str(), 404),
+        ("x/move/up".to_owned(), order.as_str(), 404),
+        (format!("{unknown}/move/up"), order.as_str(), 409),
+        (format!("{a}/move/up"), "x", 400),
+        (format!("{a}/move/up"), "", 409),
+    ] {
+        let (status, ..) = who.post(&format!("/kb/collections/{page}"), &[("order", order)]).await?;
+        assert_eq!(status.as_u16(), code, "{page} {order}");
+    }
+    Ok(())
+}
+
+/// Métadonnées en base : autorité, produits, plateformes, versions, jours de validité.
+async fn info(pool: &PgPool, id: ArticleId) -> R<(String, Vec<String>, Vec<String>, Option<String>, String, String)> {
+    let sql = "SELECT authority::text, products, platforms, app_version_range,
+                      coalesce(to_char(valid_from AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), ''),
+                      coalesce(to_char(valid_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), '')
+               FROM articles WHERE id = $1::uuid";
+    Ok(sqlx::query_as(sql).bind(id.as_uuid().to_string()).fetch_one(pool).await?)
+}
+
+/// Le panneau enregistre les métadonnées depuis la révision lue, sans toucher au texte ; l'article est à relire.
+#[tokio::test]
+async fn ac_p4_t1f_article_info_saved() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let id = desk.create(Place::Original(shelf), "fr", "heure", "Titre").await?;
+    desk.publish(id).await?;
+    let page = format!("{}/info", page_of(id));
+    let at = stored(&pool, id).await?.2.to_string();
+    let good = [
+        ("info_expected", at.as_str()),
+        ("expected", at.as_str()),
+        ("authority", "official"),
+        ("products", "tv, ecran-mural،tv"),
+        ("platforms", ""),
+        ("app_from", " 6.2"),
+        ("app_before", "7"),
+        ("valid_from", "2026-12-01"),
+        ("valid_to", "2026-12-31"),
+    ];
+    let with = |name: &str, value: &'static str| good.map(|(n, v)| if n == name { (n, value) } else { (n, v) });
+    for (sent, message) in [
+        (with("authority", "x"), "Qui garantit cet article :</strong> choisissez"),
+        (with("products", "Télé"), "Produits :</strong> 10 codes"),
+        (with("platforms", "a b c d e f g h i j k"), "Plateformes :</strong> 10 codes"),
+        (with("app_from", "8"), "Versions de l&#39;application :</strong> écrivez"),
+        (
+            with("valid_to", "2026-11-30"),
+            "Période de validité :</strong> le dernier jour ne peut pas être avant le premier, ou date hors limites",
+        ),
+    ] {
+        let (code, _, html) = who.post(&page, &sent).await?;
+        assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{message}");
+        assert!(html.contains(message) && html.contains(r#"data-invalid="kb-field-"#), "{message} absent : {html}");
+        assert!(!html.contains("hx-swap-oob"), "{html}");
+    }
+    let (code, _, html) = who.post(&page, &with("info_expected", "0")).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("Rouvrir"), "{html}");
+    assert_eq!(who.post(&page, &good[1..]).await?.0, StatusCode::BAD_REQUEST);
+    assert_eq!(who.post(&page, &with("expected", "")).await?.0, StatusCode::BAD_REQUEST);
+    assert_eq!(who.post(&format!("/kb/{NOBODY}/info"), &good).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(info(&pool, id).await?.0, "team", "rien n'est écrit");
+
+    let (code, _, html) = who.post(&page, &good).await?;
+    assert_eq!(code, StatusCode::OK);
+    let next = stored(&pool, id).await?.2;
+    assert!(html.contains("Enregistré.") && html.contains(&format!(r#"name="expected" value="{next}""#)), "{html}");
+    assert!(
+        html.contains("/step/submit\"") && !html.contains("<textarea"),
+        "le texte reste, les gestes suivent : {html}"
+    );
+    let codes = vec!["ecran-mural".to_owned(), "tv".to_owned()];
+    let expected = ("official", codes, Vec::new(), Some(">=6.2,<7"), "2026-12-01 00:00", "2027-01-01 00:00");
+    let (authority, products, platforms, range, from, until) = info(&pool, id).await?;
+    let got = (authority.as_str(), products, platforms, range.as_deref(), from.as_str(), until.as_str());
+    assert_eq!(got, expected);
+    // La page rend ce qui est enregistré, chaque borne seule comprise.
+    let html = who.get(&page_of(id)).await?.1;
+    for part in [
+        r#"value="official" selected"#,
+        r#"value="ecran-mural, tv""#,
+        r#"name="valid_from" data-field="kb-field-validity" aria-describedby="valid-help" value="2026-12-01""#,
+        r#"name="valid_to" data-field="kb-field-validity" aria-describedby="valid-help" value="2026-12-31""#,
+    ] {
+        assert!(html.contains(part), "{part} absent : {html}");
+    }
+    for (from, before, range) in
+        [("6.2", "7", Some(">=6.2,<7")), ("6", "", Some(">=6")), ("", "7.1", Some("<7.1")), ("", "", None)]
+    {
+        let at = stored(&pool, id).await?.2.to_string();
+        let sent = [
+            ("info_expected", at.as_str()),
+            ("expected", at.as_str()),
+            ("authority", "team"),
+            ("app_from", from),
+            ("app_before", before),
+        ];
+        assert_eq!(who.post(&page, &sent).await?.0, StatusCode::OK);
+        assert_eq!(info(&pool, id).await?.3.as_deref(), range);
+        let html = who.get(&page_of(id)).await?.1;
+        for (name, value) in [("app_from", from), ("app_before", before)] {
+            let shown = html.split(&format!(r#"name="{name}""#)).nth(1).and_then(|rest| rest.split('>').next());
+            assert!(shown.is_some_and(|s| s.ends_with(&format!(r#"value="{value}""#))), "{name} {value} : {html}");
+        }
+        assert!(html.contains(r#"value="team" selected"#), "{html}");
+    }
+    Ok(())
+}
+
+/// L'adresse et la collection changent tant que l'article n'a jamais été publié, même dépublié depuis.
+#[tokio::test]
+async fn ac_p4_t1f_address_moves_before_first_publication() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let start = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let screens = collection(&pool, "ecrans", r#"{"fr": "Écrans"}"#).await?.as_uuid().to_string();
+    let id = desk.create(Place::Original(start), "fr", "heure", "Titre").await?;
+    desk.create(Place::Original(start), "fr", "prise", "Autre").await?;
+    let page = format!("{}/place", page_of(id));
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(
+        html.contains(&format!(r#"hx-post="{page}""#)) && html.contains(&format!(r#"value="{screens}""#)),
+        "{html}"
+    );
+    assert!(html.contains(&format!(r#"value="{}" lang="fr" dir="auto" selected"#, start.as_uuid())), "{html}");
+    let unknown = "01900000-0000-7000-8000-000000000000";
+    for (at, collection, slug, code, message) in [
+        ("0", "", "a", 422, "Collection :</strong> choisissez"),
+        ("0", unknown, "a", 422, "Collection :</strong> choisissez"),
+        ("0", screens.as_str(), "É", 422, "Adresse de la page :</strong> minuscules"),
+        ("0", screens.as_str(), "prise", 409, "Adresse de la page :</strong> un autre article"),
+        ("7", screens.as_str(), "a", 409, "Rouvrir"),
+    ] {
+        let sent = [("info_expected", at), ("expected", at), ("collection", collection), ("slug", slug)];
+        let (status, _, html) = who.post(&page, &sent).await?;
+        assert_eq!(status.as_u16(), code, "{message}");
+        assert!(html.contains(message), "{message} absent : {html}");
+    }
+    let sent = |at: &'static str| {
+        [("info_expected", at), ("expected", at), ("collection", screens.as_str()), ("slug", "a-l-heure")]
+    };
+    let (code, _, html) = who.post(&page, &sent("0")).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("Écrans") && html.contains("a-l-heure") && html.contains(r#"value="1""#), "{html}");
+    assert_eq!(who.post(&page, &sent("0")[1..]).await?.0, StatusCode::BAD_REQUEST);
+    assert_eq!(who.post(&format!("/kb/{NOBODY}/place"), &sent("0")).await?.0, StatusCode::NOT_FOUND);
+
+    let source = desk.publish(id).await?;
+    desk.step(id, PublishStep::Unpublish).await?;
+    assert!(!who.get(&page_of(id)).await?.1.contains("/place\""), "déjà publié une fois");
+    let at = stored(&pool, id).await?.2.to_string();
+    let (code, _, html) = who
+        .post(&page, &[("info_expected", &at), ("expected", &at), ("collection", screens.as_str()), ("slug", "autre")])
+        .await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("a déjà été publié"), "{html}");
+    // Une traduction garde la collection de son original.
+    let arabic = desk.create(Place::Translation { of: id, source }, "ar", "heure", "الساعة").await?;
+    let html = who.get(&page_of(arabic)).await?.1;
+    let kept = format!(r#"<input type="hidden" name="collection" data-field="kb-field-collection" value="{screens}">"#);
+    assert!(html.contains(&kept) && !html.contains(r#"<select name="collection""#), "{html}");
+    let page = format!("{}/place", page_of(arabic));
+    assert_eq!(who.post(&page, &sent("0")).await?.0, StatusCode::OK);
     Ok(())
 }
 
@@ -512,10 +814,10 @@ async fn ac_p4_t1f_live_and_archived_articles() -> R {
     desk.step(id, PublishStep::Archive).await?;
     let html = who.get(&page).await?.1;
     assert!(
-        html.contains("article est archivé") && !html.contains(r#"id="kb-message""#) && html.contains("Neuf.</div>"),
+        html.contains("article est archivé") && html.contains("/step/restore") && html.contains("Neuf.</div>"),
         "{html}"
     );
-    assert!(!html.contains("<textarea") && !html.contains(r#"hx-post="/kb/"#), "{html}");
+    assert!(!html.contains("<textarea") && !html.contains(&format!(r#"hx-post="{page}""#)), "{html}");
     let revision = stored(&pool, id).await?.2;
     for expected in [revision, revision - 1] {
         let (code, _, html) =
@@ -604,5 +906,479 @@ fn ac_p4_t1f_only_cleaned_html_unescaped() -> R {
         read += 1;
     }
     assert!(read > 20, "les gabarits ont été lus : {read}");
+    Ok(())
+}
+
+/// État et version que voit le public, en base.
+async fn status(pool: &PgPool, id: ArticleId) -> R<(String, Option<i32>)> {
+    let sql = "SELECT status::text, live_version FROM articles WHERE id = $1::uuid";
+    Ok(sqlx::query_as(sql).bind(id.as_uuid().to_string()).fetch_one(pool).await?)
+}
+
+/// Un article en brouillon au texte donné, enregistré par HTTP ; rend sa révision.
+async fn written(desk: &Desk<'_>, who: &Agent, shelf: CollectionId, slug: &str, body: &str) -> R<(ArticleId, i64)> {
+    let id = desk.create(Place::Original(shelf), "fr", slug, "Titre").await?;
+    let sent = [("expected", "0"), ("title", "Titre"), ("body", body)];
+    assert_eq!(who.post(&page_of(id), &sent).await?.0, StatusCode::OK);
+    Ok((id, stored(desk.pool, id).await?.2))
+}
+
+const ALL_STEPS: [&str; 7] = ["submit", "send-back", "publish", "confirm", "unpublish", "archive", "restore"];
+
+/// Chaque geste × droit × état : la page n'offre que les gestes permis, et le serveur refuse les autres quand même.
+#[tokio::test]
+async fn ac_p4_t1f_each_step_by_right_and_state() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let writer = Agent::writer(&pool).await?;
+    let publisher = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: publisher.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    // Gestes de D13, puis ceux qu'ajoute D14, avec l'état obtenu.
+    type Moves = &'static [(&'static str, &'static str, Option<i32>)];
+    let table: [(&str, Moves, Moves); 6] = [
+        ("draft", &[("submit", "review", None)], &[("archive", "archived", None)]),
+        (
+            "live-draft",
+            &[("submit", "review", Some(1))],
+            &[("unpublish", "draft", None), ("archive", "archived", None)],
+        ),
+        (
+            "review",
+            &[("send-back", "draft", None)],
+            &[("publish", "published", Some(1)), ("archive", "archived", None)],
+        ),
+        (
+            "live-review",
+            &[("send-back", "draft", Some(1))],
+            &[("publish", "published", Some(2)), ("unpublish", "draft", None), ("archive", "archived", None)],
+        ),
+        (
+            "published",
+            &[("confirm", "published", Some(1))],
+            &[("unpublish", "draft", None), ("archive", "archived", None)],
+        ),
+        ("archived", &[], &[("restore", "draft", None)]),
+    ];
+    let mut n = 0;
+    for (state, edit, public) in table {
+        for step in ALL_STEPS {
+            for (who, may_publish) in [(&writer, false), (&publisher, true)] {
+                n += 1;
+                let id = desk.create(Place::Original(shelf), "fr", &format!("a-{n}"), "Titre").await?;
+                if ["live-draft", "live-review", "published"].contains(&state) {
+                    desk.publish(id).await?;
+                }
+                if ["live-draft", "live-review"].contains(&state) {
+                    desk.revise(id, "Titre").await?;
+                }
+                if state.ends_with("review") {
+                    desk.submit(id).await?;
+                }
+                if state == "archived" {
+                    desk.step(id, PublishStep::Archive).await?;
+                }
+                let case = format!("{state} {step} {may_publish}");
+                let before = status(&pool, id).await?;
+                let allowed = |name: &str| {
+                    let found = |moves: Moves| moves.iter().find(|m| m.0 == name).copied();
+                    found(edit).or_else(|| found(public).filter(|_| may_publish))
+                };
+                let html = who.get(&page_of(id)).await?.1;
+                let offered = html.contains(&format!("/step/{step}\""));
+                assert_eq!(offered, allowed(step).is_some(), "{case} : {html}");
+                assert!(html.matches(r#"class="btn""#).count() <= 1, "un seul bouton plein, {case} : {html}");
+                let waits = html.contains("En attente d&#39;une personne");
+                assert_eq!(waits, !may_publish && state.ends_with("review"), "{case}");
+                let (title, body, revision, _) = stored(&pool, id).await?;
+                let (code, to, html) = who.step(id, step, (revision, &title, &body), true).await?;
+                if let Some((_, status_after, live)) = allowed(step) {
+                    assert_eq!((code, to.as_deref()), (StatusCode::OK, Some("#main")), "{case} : {html}");
+                    assert_eq!(status(&pool, id).await?, (status_after.to_owned(), live), "{case}");
+                    assert!(html.contains(r#"<p role="status" tabindex="-1" autofocus>"#), "{case} : {html}");
+                } else {
+                    let public = ["publish", "unpublish", "archive", "restore"].contains(&step);
+                    let expected = if public && !may_publish { StatusCode::FORBIDDEN } else { StatusCode::CONFLICT };
+                    assert_eq!((code, to), (expected, None), "{case} : {html}");
+                    assert!(html.contains("Rien n&#39;a été fait") && !html.contains("<html"), "{case} : {html}");
+                    assert_eq!(status(&pool, id).await?, before, "{case}");
+                    assert_eq!(stored(&pool, id).await?.2, revision, "{case}");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Le texte affiché est celui qui est enregistré, à la révision lue ; sinon rien n'est fait.
+#[tokio::test]
+async fn ac_p4_t1f_step_acts_on_the_text_shown() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let (id, at) = written(&desk, &who, shelf, "heure", "Un.\n\nDeux.").await?;
+    for (title, body) in [("Titre", "Un."), ("Autre", "Un.\n\nDeux."), ("", "Un.\n\nDeux."), ("Titre", "")] {
+        let (code, to, html) = who.step(id, "submit", (at, title, body), false).await?;
+        assert_eq!((code, to), (StatusCode::CONFLICT, None));
+        assert!(html.contains("Enregistrez-le d&#39;abord") && !html.contains("Rouvrir"), "{html}");
+    }
+    let (code, _, html) = who.step(id, "submit", (at - 1, "Titre", "Un.\n\nDeux."), false).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains(&format!(r#"<a href="{}">Rouvrir"#, page_of(id))), "{html}");
+    assert_eq!(status(&pool, id).await?.0, "draft");
+    // Comme l'envoie un navigateur.
+    let sent = "Un.\r\n\r\nDeux.";
+    assert_eq!(who.step(id, "submit", (at, "Titre", sent), false).await?.0, StatusCode::OK);
+    // Un collègue corrige pendant la relecture : l'ancien texte n'est pas publié, le nouveau non plus.
+    let read = stored(&pool, id).await?.2;
+    desk.revise(id, "Titre").await?;
+    desk.submit(id).await?;
+    let (code, _, html) = who.step(id, "publish", (read, "Titre", sent), true).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("Rouvrir l&#39;article"), "le changement du collègue d'abord : {html}");
+    let now = stored(&pool, id).await?.2;
+    assert_eq!(who.step(id, "publish", (now, "Titre", sent), true).await?.0, StatusCode::CONFLICT);
+    assert_eq!(status(&pool, id).await?, ("review".to_owned(), None));
+    // Occupé : verrou tenu ailleurs.
+    let mut other = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM articles FOR UPDATE").execute(&mut *other).await?;
+    let (code, _, html) = who.step(id, "publish", (now, "Titre", "Corrigé."), false).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("en train d&#39;agir"), "{html}");
+    drop(other);
+    assert_eq!(who.step(id, "publish", (now, "Titre", "Corrigé."), false).await?.0, StatusCode::OK);
+    let shown: Vec<(String,)> = sqlx::query_as("SELECT body_md FROM article_versions").fetch_all(&pool).await?;
+    assert_eq!(shown, [("Corrigé.".to_owned(),)]);
+
+    // Adresses et révisions mal formées.
+    let sent = [("expected", "1"), ("title", "T"), ("body", "x")];
+    for page in
+        [format!("{}/step/delete", page_of(id)), format!("/kb/{NOBODY}/step/submit"), "/kb/abc/step/submit".into()]
+    {
+        assert_eq!(who.post(&page, &sent).await?.0, StatusCode::NOT_FOUND, "{page}");
+    }
+    let page = format!("{}/step/archive", page_of(id));
+    assert_eq!(who.post(&page, &[("title", "T"), ("body", "x")]).await?.0, StatusCode::BAD_REQUEST);
+    let viewer = Agent::new(&pool, "v@example.org", "viewer", &[]).await?;
+    assert_eq!(viewer.post(&page, &sent).await?.0, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// Retirer ou rendre un article dit d'abord ce que verra le public ; sans confirmation, rien n'est fait.
+#[tokio::test]
+async fn ac_p4_t1f_public_steps_ask_first() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let id = desk.create(Place::Original(shelf), "fr", "heure", "Titre").await?;
+    let ask = async |step: &str, message: &str| -> R {
+        let (title, body, at, _) = stored(&pool, id).await?;
+        let before = status(&pool, id).await?;
+        let (code, to, html) = who.step(id, step, (at, &title, &body), false).await?;
+        assert_eq!((code, to), (StatusCode::OK, None));
+        assert!(html.contains(message) && html.contains(r#"hx-vals='{"confirmed":"1"}'"#), "{html}");
+        assert!(html.contains(&format!("/step/{step}\"")), "{html}");
+        assert_eq!(status(&pool, id).await?, before);
+        assert_eq!(who.step(id, step, (at, &title, &body), true).await?.0, StatusCode::OK);
+        Ok(())
+    };
+    ask("archive", "Le public ne voit pas cet article").await?;
+    ask("restore", "L&#39;article redevient un brouillon").await?;
+    desk.publish(id).await?;
+    ask("unpublish", "Le public ne verra plus cet article").await?;
+    desk.publish(id).await?;
+    ask("archive", "Le public ne verra plus cet article").await?;
+    assert_eq!(status(&pool, id).await?, ("archived".to_owned(), None));
+    Ok(())
+}
+
+/// Avant de publier, le texte enregistré est rendu : ce qui est écarté se confirme, une image pas prête ou un texte qui
+/// ne se rend pas bloque. L'aperçu dit la même chose.
+#[tokio::test]
+async fn ac_p4_t1f_publish_checks_the_rendering() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let ready: String = sqlx::query_scalar(
+        "INSERT INTO article_images (source, author_id, created_at) VALUES ('\\x01', $1::uuid, now()) RETURNING id::text",
+    )
+    .bind(who.id.to_string())
+    .fetch_one(&pool)
+    .await?;
+    let image = format!("![](/media/{ready})");
+    let body = format!("[le <site>](http://example.org) ![photo](https://example.org/a.png) {image}");
+    let (id, at) = written(&desk, &who, shelf, "heure", &body).await?;
+    let publish = async |at: i64, confirmed: bool| who.step(id, "publish", (at, "Titre", &body), confirmed).await;
+    assert_eq!(who.step(id, "submit", (at, "Titre", &body), false).await?.0, StatusCode::OK);
+    let at = at + 1;
+    // L'image attend sa copie : bloqué, même confirmé.
+    for confirmed in [false, true] {
+        let (code, _, html) = publish(at, confirmed).await?;
+        assert_eq!(code, StatusCode::CONFLICT);
+        assert!(html.contains("ne peut pas être publié") && !html.contains("confirmed"), "{html}");
+        // Le bouton de confirmation n'est plus là : le message reçoit le focus.
+        assert_eq!(html.contains(r#"tabindex="-1" autofocus"#), confirmed, "{html}");
+    }
+    let preview = async || who.post("/kb/preview", &[("lang", "fr"), ("body", &body)]).await;
+    let (code, _, html) = preview().await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("ne peut pas être publié"), "{html}");
+    sqlx::query("UPDATE article_images SET state = 'ready', source = NULL, png = '\\x01', width = 1, height = 1, settled_at = now()")
+        .execute(&pool)
+        .await?;
+    let lost = [
+        "Lien refusé, seul son texte reste : <bdi>le &#60;site&#62;</bdi>".to_owned(),
+        "Image qui ne vient pas de l&#39;outil, seul son texte reste : <bdi>photo</bdi>".to_owned(),
+        format!("Image sans texte de remplacement : <bdi>/media/{ready}</bdi>"),
+    ];
+    let html = preview().await?.2;
+    assert!(!html.contains("ne peut pas être publié") && lost.iter().all(|l| html.contains(l)), "{html}");
+    let (code, to, html) = publish(at, false).await?;
+    assert_eq!((code, to), (StatusCode::OK, None));
+    assert!(html.contains("Publier quand même") && lost.iter().all(|l| html.contains(l)), "{html}");
+    assert_eq!(status(&pool, id).await?.0, "review");
+    let (code, _, html) = publish(at, true).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("ce texte que voit le public"), "{html}");
+    assert_eq!(status(&pool, id).await?, ("published".to_owned(), Some(1)));
+
+    // Un texte sans rien d'écarté se publie sans question, et l'aperçu ne dit rien de plus.
+    let html = who.post("/kb/preview", &[("lang", "fr"), ("body", "Bien.")]).await?.2;
+    assert!(!html.contains("ne s&#39;afficheront pas") && !html.contains("ne peut pas être publié"), "{html}");
+    for (count, more) in [(limits::ARTICLE_DROPPED_MAX, false), (limits::ARTICLE_DROPPED_MAX + 1, true)] {
+        let body = "[a](x) ".repeat(count);
+        let html = who.post("/kb/preview", &[("lang", "fr"), ("body", &body)]).await?.2;
+        assert_eq!(html.contains("Et d&#39;autres encore"), more, "{html}");
+        let (id, at) = written(&desk, &who, shelf, &format!("liens-{count}"), &body).await?;
+        desk.submit(id).await?;
+        let html = who.step(id, "publish", (at + 1, "Titre", &body), false).await?.2;
+        assert_eq!(html.contains("Et d&#39;autres encore"), more, "{html}");
+    }
+    // Ni un texte qui ne se rend pas, ni une image inconnue.
+    let too_many =
+        (0..=limits::ARTICLE_IMAGES_MAX).map(|n| format!("![a](/media/{n:08}-0000-4000-8000-000000000000) "));
+    for (slug, body, status, message) in [
+        ("lourd", "&".repeat(limits::ARTICLE_BODY_MAX_BYTES), 422, "trop lourd"),
+        ("images", too_many.collect(), 422, "20 au plus"),
+        ("inconnue", "![a](/media/01900000-0000-7000-8000-000000000000)".to_owned(), 409, "ne peut pas être publié"),
+    ] {
+        let (id, at) = written(&desk, &who, shelf, slug, &body).await?;
+        desk.submit(id).await?;
+        let (code, _, html) = who.step(id, "publish", (at + 1, "Titre", &body), true).await?;
+        assert_eq!(code.as_u16(), status, "{slug} : {html}");
+        assert!(html.contains(message), "{slug} : {html}");
+    }
+    let versions: i64 = sqlx::query_scalar("SELECT count(*) FROM article_versions").fetch_one(&pool).await?;
+    assert_eq!(versions, 1);
+    Ok(())
+}
+
+/// Un enregistrement change les gestes offerts, sans toucher au champ.
+#[tokio::test]
+async fn ac_p4_t1f_saving_refreshes_the_steps() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let id = desk.create(Place::Original(shelf), "fr", "heure", "Titre").await?;
+    desk.submit(id).await?;
+    assert!(who.get(&page_of(id)).await?.1.contains("/step/publish\""));
+    let (_, _, html) = who.post(&page_of(id), &[("expected", "1"), ("title", "Titre"), ("body", "Neuf.")]).await?;
+    assert!(html.contains(r#"id="kb-steps" hx-swap-oob="true""#), "{html}");
+    assert!(html.contains("/step/submit\"") && !html.contains("/step/publish\""), "{html}");
+    Ok(())
+}
+
+/// Un collègue change les informations pendant que j'écris : mon texte est refusé, le panneau revient à jour, et rien de ce
+/// qu'il a enregistré n'est écrasé sans être dit.
+#[tokio::test]
+async fn ac_p4_t1f_colleague_changes_the_information() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let me = Agent::writer(&pool).await?;
+    let colleague = Agent::new(&pool, "c@example.org", "agent", &["kb_edit"]).await?;
+    let desk = Desk { pool: &pool, who: me.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let id = desk.create(Place::Original(shelf), "fr", "heure", "Titre").await?;
+    let (page, info_page) = (page_of(id), format!("{}/info", page_of(id)));
+    let mine = panel(&me.get(&page).await?.1);
+    let names: Vec<&str> = mine.iter().map(|(name, _)| name.as_str()).collect();
+    let fields = ["authority", "products", "platforms", "app_from", "app_before", "valid_from", "valid_to"];
+    let place = ["collection", "slug"];
+    assert_eq!(names, [&fields[..], &["info_expected", "info_read"], &place].concat());
+    let value = |panel: &[(String, String)], name: &str| {
+        panel.iter().find(|(n, _)| n == name).map(|(_, value)| value.clone()).unwrap_or_default()
+    };
+    let save = async |who: &Agent, panel: &[(String, String)], expected: &str, products: &str| {
+        let mut sent: Vec<(&str, &str)> = vec![("expected", expected)];
+        sent.extend(panel.iter().map(|(n, v)| (n.as_str(), if n == "products" { products } else { v })));
+        who.post(&info_page, &sent).await
+    };
+    let write = async |panel: &[(String, String)], expected: &str, body: &str| {
+        let (at, read) = (value(panel, "info_expected"), value(panel, "info_read"));
+        let sent = [("expected", expected), ("title", "Titre"), ("body", body)];
+        me.post(&page, &[&sent[..], &[("info_expected", &at), ("info_read", &read)]].concat()).await
+    };
+
+    // Le collègue n'a changé que le texte : le mien est refusé, mes informations restent, à la révision relue.
+    desk.revise(id, "Titre").await?;
+    let (code, _, html) = write(&mine, "0", "Le mien.").await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains(r#"id="kb-info-expected" name="info_expected" value="1" hx-swap-oob="true""#), "{html}");
+    assert!(!html.contains(r#"id="kb-info""#) && !html.contains("ont changé aussi"), "{html}");
+
+    // Il change les informations : dit, et le panneau revient ouvert, avec les siennes.
+    let mine = panel(&me.get(&page).await?.1);
+    assert_eq!(save(&colleague, &mine, "1", "tv").await?.0, StatusCode::OK);
+    let (code, _, html) = write(&mine, "1", "Le mien.").await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("ont changé aussi") && html.contains(r#"id="kb-info" hx-swap-oob="true" open>"#), "{html}");
+    let fresh = panel(&html);
+    assert_eq!((value(&fresh, "products"), value(&fresh, "info_expected")), ("tv".to_owned(), "2".to_owned()));
+    // L'ancien panneau ne peut rien écraser ; celui qui vient d'arriver, si.
+    let (code, _, html) = save(&me, &mine, "2", "").await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains(r#"id="kb-info-problem""#) && !html.contains(r#"id="kb-problem""#), "{html}");
+    assert_eq!(info(&pool, id).await?.1, ["tv"]);
+    // Le second envoi du texte, en connaissance de cause, garde les informations du collègue.
+    let (code, _, html) = write(&fresh, "2", "Le mien.").await?;
+    assert_eq!(code, StatusCode::OK, "{html}");
+    assert_eq!((stored(&pool, id).await?.1.as_str(), info(&pool, id).await?.1), ("Le mien.", vec!["tv".to_owned()]));
+    Ok(())
+}
+
+/// Le panneau a sa révision : l'enregistrer fait suivre celle du texte seulement si elle était la même, et un vieux texte
+/// rendu par l'onglet ne fait pas tourner en rond.
+#[tokio::test]
+async fn ac_p4_t1f_information_and_text_keep_their_own_revision() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::writer(&pool).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let id = desk.create(Place::Original(shelf), "fr", "heure", "Titre").await?;
+    desk.revise(id, "Titre").await?;
+    let page = format!("{}/info", page_of(id));
+    let text_at = |html: &str| {
+        html.split(r#"name="expected" value=""#).nth(1).and_then(|v| v.split('"').next()).map(str::to_owned)
+    };
+    for (info_expected, expected, after) in [("1", "1", "2"), ("2", "0", "0")] {
+        let sent = [("info_expected", info_expected), ("expected", expected), ("authority", "team")];
+        let (code, _, html) = who.post(&page, &sent).await?;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(text_at(&html).as_deref(), Some(after), "{html}");
+        let next = stored(&pool, id).await?.2;
+        assert!(html.contains(&format!(r#"name="info_expected" value="{next}""#)), "{html}");
+    }
+    // Page à jour, texte plus ancien : l'enregistrer d'abord (son conflit sera dit), sans lien qui rouvrirait la même page.
+    let at = stored(&pool, id).await?.2.to_string();
+    let sent = [("expected", "1"), ("title", "Titre"), ("body", "Vieux"), ("info_expected", at.as_str())];
+    let (code, _, html) = who.post(&format!("{}/step/submit", page_of(id)), &sent).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("Enregistrez-le d&#39;abord") && !html.contains("Rouvrir"), "{html}");
+    Ok(())
+}
+
+/// La révision rendue est celle de cet enregistrement, même si un collègue écrit aussitôt après.
+#[tokio::test]
+async fn ac_p4_t1f_saved_revision_is_its_own() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::writer(&pool).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let id = desk.create(Place::Original(shelf), "fr", "heure", "Titre").await?;
+    // Joue le collègue : au COMMIT de la révision 1, il écrit la 2.
+    for sql in [
+        "CREATE FUNCTION collegue() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+           UPDATE articles SET revision = 2 WHERE id = NEW.id; RETURN NULL; END $$",
+        "CREATE CONSTRAINT TRIGGER collegue AFTER UPDATE ON articles DEFERRABLE INITIALLY DEFERRED
+           FOR EACH ROW WHEN (NEW.revision = 1) EXECUTE FUNCTION collegue()",
+    ] {
+        sqlx::query(sql).execute(&pool).await?;
+    }
+    let sent = [("expected", "0"), ("title", "Titre"), ("body", "Neuf.")];
+    let (code, _, html) = who.post(&page_of(id), &sent).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(stored(&pool, id).await?.2 > 1, "le collègue a écrit");
+    assert!(html.contains(r#"name="expected" value="1""#), "{html}");
+    // Ses informations n'ont pas été lues : un conflit suivant rendra le panneau.
+    assert!(
+        html.contains(r#"name="info_expected" value="1""#) && html.contains(r#"name="info_read" value="""#),
+        "{html}"
+    );
+    Ok(())
+}
+
+/// Un geste avec des informations changées et pas enregistrées est refusé, comme pour le texte.
+#[tokio::test]
+async fn ac_p4_t1f_step_acts_on_the_information_shown() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let other = collection(&pool, "son", r#"{"fr": "Son"}"#).await?.as_uuid().to_string();
+    let id = desk.create(Place::Original(shelf), "fr", "heure", "Titre").await?;
+    let step = async |name: &str, changed: (&str, &str)| -> R<(StatusCode, String)> {
+        let fields = panel(&who.get(&page_of(id)).await?.1);
+        let at = stored(&pool, id).await?.2.to_string();
+        let mut sent = vec![("lang", "fr"), ("title", "Titre"), ("body", "Texte."), ("expected", at.as_str())];
+        sent.extend(fields.iter().map(|(n, v)| (n.as_str(), if n == changed.0 { changed.1 } else { v })));
+        sent.push(("confirmed", "1"));
+        let (code, _, html) = who.post(&format!("{}/step/{name}", page_of(id)), &sent).await?;
+        Ok((code, html))
+    };
+    for changed in [
+        ("authority", "official"),
+        ("products", "tv"),
+        ("platforms", "Télé"),
+        ("app_from", "6"),
+        ("app_before", "7"),
+        ("valid_from", "2026-12-01"),
+        ("valid_to", "2026-12-31"),
+        ("collection", other.as_str()),
+        ("slug", "autre"),
+        ("slug", ""),
+    ] {
+        let (code, html) = step("submit", changed).await?;
+        assert_eq!(code, StatusCode::CONFLICT, "{changed:?}");
+        assert!(
+            html.contains("changées sans être enregistrées") && !html.contains("Rouvrir</a>"),
+            "{changed:?} {html}"
+        );
+        assert_eq!(status(&pool, id).await?.0, "draft", "{changed:?}");
+    }
+    // Une écriture différente des mêmes informations n'est pas un changement.
+    assert_eq!(step("submit", ("products", " , ")).await?.0, StatusCode::OK);
+    desk.step(id, PublishStep::Archive).await?;
+    // La page archivée n'a ni texte ni informations à envoyer.
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(panel(&html).is_empty() && !html.contains(r#"name="title""#) && !html.contains(r#"name="body""#), "{html}");
+    let at = stored(&pool, id).await?.2.to_string();
+    let page = format!("{}/step/restore", page_of(id));
+    let (code, to, html) = who.post(&page, &[("expected", &at)]).await?;
+    assert_eq!((code, to), (StatusCode::OK, None));
+    assert!(html.contains("/step/restore\"") && status(&pool, id).await?.0 == "archived", "{html}");
+    assert_eq!(who.post(&page, &[("expected", &at), ("confirmed", "1")]).await?.0, StatusCode::OK);
+    assert_eq!(status(&pool, id).await?.0, "draft");
+    Ok(())
+}
+
+/// Sur un article en ligne ou en relecture, le panneau dit que l'enregistrer le remet en brouillon.
+#[tokio::test]
+async fn ac_p4_t1f_information_says_back_to_draft() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let id = desk.create(Place::Original(shelf), "fr", "heure", "Titre").await?;
+    let hidden = r#"id="kb-info-leaves" hidden>"#;
+    assert!(who.get(&page_of(id)).await?.1.contains(hidden));
+    desk.publish(id).await?;
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(html.contains(r#"id="kb-info-leaves">Enregistrer dans ce panneau"#), "{html}");
+    let at = stored(&pool, id).await?.2.to_string();
+    let sent = [("expected", at.as_str()), ("title", "Titre"), ("body", "Neuf."), ("info_expected", at.as_str())];
+    let html = who.post(&page_of(id), &sent).await?.2;
+    assert!(html.contains(r#"id="kb-info-leaves" hx-swap-oob="true" hidden>"#), "{html}");
     Ok(())
 }
