@@ -295,7 +295,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   en bouton léger, « Continuer ici » à trait, « Demande suivante » plein (le seul de l'écran, il a le focus : Entrée y mène).
   La suivante est celle qui suit dans la liste de gauche (celle d'avant si c'était la dernière), même vue, mêmes filtres ;
   seule dans la vue, le bandeau ne la propose pas. « Continuer ici » et `r` rendent le champ avec son texte. La liste à côté
-  d'une demande est sa première page (50 lignes) : au-delà, pas de suivante non plus. Pendant les 10 s où un envoi
+  d'une demande est sa première page (50 lignes) : pour une demande plus loin, la suivante est la tête de la liste. Pendant les 10 s où un envoi
   s'annule, « Demande suivante » est aussi à côté de « Annuler l'envoi ».
 - Résoudre sans avoir répondu (P1-T22f) : une phrase sous les gestes et « Résoudre sans répondre », qui a le focus ; pas de
   fenêtre.

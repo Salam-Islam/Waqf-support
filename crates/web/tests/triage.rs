@@ -623,6 +623,35 @@ async fn ac_p1_t20_resolve_opens_the_next_request() -> R<()> {
     Ok(())
 }
 
+/// P1-T22f : une demande hors de la page chargée de la liste (file longue), ou dernière d'une page qui a une suite,
+/// propose la tête de la liste : le bandeau n'est jamais sans suivante tant qu'il reste une demande.
+#[tokio::test]
+async fn ac_p1_t22_next_is_the_head_when_the_queue_is_long() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let first = conversation(&pool).await?;
+    let page = i64::from(domain::limits::INBOX_PAGE_MAX);
+    sqlx::query(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT contact_id, mailbox_id, channel, 'Suite ' || i, 'open', now() + i * interval '1 minute'
+         FROM conversations, generate_series(1, $2) AS i WHERE number = $1",
+    )
+    .bind(first)
+    .bind(page)
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE conversations SET updated_at = 'epoch'::timestamptz + number * interval '1 minute'")
+        .execute(&pool)
+        .await?;
+    let next = |n: i64| format!("<input type=\"hidden\" name=\"next\" value=\"WS-{n}\">");
+    for (open, expected) in [(first, first + 1), (first + page - 1, first), (first + page, first)] {
+        let (_, html) = get(&app, &format!("/c/WS-{open}?view=open"), &agent).await?;
+        assert!(html.contains(&next(expected)), "WS-{open} : {html}");
+    }
+    Ok(())
+}
+
 /// POST depuis la page `current` ; renvoie le statut et les en-têtes `HX-Redirect` et `HX-Location` bruts.
 async fn post_raw(
     app: &Router,
