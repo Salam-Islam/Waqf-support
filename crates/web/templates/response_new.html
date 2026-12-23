@@ -6,7 +6,7 @@
 <p class="retour"><a href="/responses">{{ tr.msg("rail-responses") }}</a></p>
 <h1>{{ tr.msg("responses-new") }}</h1>
 </header>
-<div class="corps">
+<div class="corps" data-writer="{{ writer }}">
 {%- if let Some((field, key)) = error %}
 <p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(field) }} : {{ tr.msg(key) }}</p>
 {%- endif %}
