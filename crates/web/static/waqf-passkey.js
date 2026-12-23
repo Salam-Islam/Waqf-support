@@ -172,6 +172,22 @@ document.addEventListener("DOMContentLoaded", () => {
       save.disabled = false;
     }
   });
+  // Effacement d'une personne (P2-T8b2) : un seul envoi ; la page relue dit que c'est fait.
+  const erase = document.getElementById("erase-person");
+  erase?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const go = erase.querySelector("button");
+    if (go.disabled) return;
+    go.disabled = true;
+    try {
+      await post(location.pathname, { contact: erase.dataset.contact, apart: erase.dataset.apart.split(" ").filter(Boolean) });
+      location.reload();
+    } catch (error) {
+      if (error.message === "423") status.textContent = erase.dataset.busy;
+      else explain(error, erase.dataset);
+      go.disabled = false;
+    }
+  });
   // Invitation (P5-T14d2b3) : le lien est montré une seule fois, à transmettre à la personne.
   invite?.addEventListener("submit", async (event) => {
     event.preventDefault();
