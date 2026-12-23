@@ -571,13 +571,14 @@ pub(crate) async fn load_screen(
     })
 }
 
-/// Autres pages, selon les droits : dans la navigation (réponses types, centre d'aide, équipe), puis sous « Réglages ».
+/// Autres pages, selon les droits : dans la navigation (réponses types, centre d'aide, équipe, chiffres), puis sous « Réglages ».
 fn tool_links(principal: &Principal) -> (Vec<ToolLink>, Vec<ToolLink>) {
     let allowed = |links: &[(bool, ToolLink)]| links.iter().filter(|(ok, _)| *ok).map(|(_, link)| *link).collect();
     let tools = [
         (domain::authz::can_reply(principal).is_ok(), ("/responses", "rail-responses", "book")),
         (domain::authz::can_edit_help_center(principal).is_ok(), ("/kb", "rail-kb", "help")),
         (domain::authz::can_manage_team(principal).is_ok(), ("/admin/team", "rail-team", "team")),
+        (domain::authz::can_see_reports(principal).is_ok(), ("/reports", "rail-reports", "chart")),
     ];
     let settings = [
         (domain::authz::can_manage_tags(principal).is_ok(), ("/admin/tags", "admin-tags-title", "tag")),

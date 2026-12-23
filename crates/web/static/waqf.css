@@ -806,6 +806,10 @@ main > .warnings { margin-block: 0.75rem; }
 /* `relative` : un texte caché dans une cellule défile avec le tableau, il n'élargit pas la page. */
 .tableau { position: relative; overflow-x: auto; }
 .tableau bdi { overflow-wrap: break-word; }
+/* Semaines en colonnes (`/reports`) : l'intitulé reste en vue pendant que les semaines défilent. */
+.semaines :is(th, td) { min-inline-size: 7rem; }
+.semaines tr > :first-child { position: sticky; inset-inline-start: 0; min-inline-size: min(14rem, 30vw); background: var(--bg); }
+.tags th[scope="rowgroup"] { vertical-align: top; }
 @media (max-width: 47.9375rem) { .tableau :is(th, td) { padding-inline: var(--u1); font-size: var(--t-13); } .tableau time { white-space: normal; } }
 :where(.seule) h2 { font-size: var(--t-15); }
 .seule > main > section + section { margin-block-start: var(--u9); }
@@ -827,11 +831,11 @@ main > .warnings { margin-block: 0.75rem; }
 .recherche .champ:focus-within { outline: 2px solid var(--action); outline-offset: 2px; }
 .recherche .champ input[type="search"] { flex: 1; min-inline-size: 0; border: 0; background: none; color: var(--encre); font: inherit; font-size: 16px; outline: none; }
 .recherche .alerte { margin-block: var(--u2) 0; color: var(--alerte); font-size: var(--t-13); }
-.recherche .segments { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-block-start: 14px; font-size: var(--t-13); color: var(--encre-3); }
-.recherche .segments a { color: var(--encre-2); text-decoration: none; padding-block-end: 2px; }
-.recherche .segments a:hover { color: var(--encre); text-decoration: underline; }
-.recherche .segments .ici { color: var(--encre); font-weight: var(--gras-nom); border-block-end: 2px solid var(--action); }
-.recherche .segments .periode { margin-inline-start: auto; }
+.segments { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-block-start: 14px; font-size: var(--t-13); color: var(--encre-3); }
+.segments a { color: var(--encre-2); text-decoration: none; padding-block-end: 2px; }
+.segments a:hover { color: var(--encre); text-decoration: underline; }
+.segments .ici { color: var(--encre); font-weight: var(--gras-nom); border-block-end: 2px solid var(--action); }
+.segments .periode { margin-inline-start: auto; }
 .recherche .colonnes { display: flex; gap: var(--u9); align-items: flex-start; margin-block-start: 22px; }
 .recherche .col { flex: 1; min-inline-size: 0; }
 .recherche .resultats { flex: 1.5; }
