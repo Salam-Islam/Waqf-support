@@ -213,3 +213,23 @@ fn ac_p1_t7_render_exchange_decoder_crash_is_unreadable_image() -> TestResult {
     assert_eq!(fs::read_to_string(dir.join("n1.err"))?, "corrupt");
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (m1) : un tube nommé déposé comme requête ne bloque pas le service (son ouverture attendrait un
+/// écrivain pour toujours, hors du délai de traitement) ; un lien n'est ni suivi ni ouvert. La requête suivante passe.
+#[test]
+fn ac_p1_t7_render_exchange_named_pipe_never_blocks() -> TestResult {
+    let dir = scratch("pipe")?;
+    assert!(Command::new("mkfifo").arg(dir.join("p1.req")).status()?.success());
+    assert!(Command::new("mkfifo").arg(dir.join("cible")).status()?.success());
+    std::os::unix::fs::symlink(dir.join("cible"), dir.join("p2.req"))?;
+    fs::write(dir.join("p3.req"), png()?)?;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let served = dir.clone();
+    std::thread::spawn(move || sender.send(exchange::serve_pending(&served)));
+    let served = receiver.recv_timeout(Duration::from_secs(10)).map_err(|_| "service bloqué par un tube")?;
+    assert_eq!(served?, 3);
+    assert_eq!(fs::read_to_string(dir.join("p1.err"))?, "corrupt");
+    assert_eq!(fs::read_to_string(dir.join("p2.err"))?, "corrupt");
+    assert!(dir.join("p3.png").exists());
+    Ok(())
+}

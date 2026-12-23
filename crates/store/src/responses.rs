@@ -168,11 +168,16 @@ fn validated_against(original: &Revision, revision: &Revision) -> bool {
         && response_passage::validated(&response_passage::compare(&original_email, &email, &sources_email))
 }
 
-/// Traduction à revoir (ADR 0022) : ses passages ne traduisent pas, un à un, ceux de l'original en vigueur. Sans
-/// original lisible ni source, rien n'est à jour. L'original ne l'est jamais.
+/// Traduction à revoir (ADR 0022) : ses passages ne traduisent pas, un à un, ceux de l'original en vigueur, ou il en manque
+/// ou en reste. Un texte d'email que la traduction n'a pas du tout ne manque pas : son texte commun le remplace à l'envoi.
+/// Sans original lisible ni source, rien n'est à jour. L'original ne l'est jamais.
 fn late_against(origin: Locale, original: Option<&Revision>, revision: &Revision) -> bool {
     let wanted = original.map(|original| split_both(&original.translation));
-    revision.lang != origin && sources_of(revision).zip(wanted).is_none_or(|(sources, wanted)| sources != wanted)
+    let (common, email) = split_both(&revision.translation);
+    revision.lang != origin
+        && sources_of(revision).zip(wanted).is_none_or(|(sources, wanted)| {
+            sources != wanted || common.len() != wanted.0.len() || (!email.is_empty() && email.len() != wanted.1.len())
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -442,7 +447,8 @@ pub struct LateTranslation {
 /// Texte commun d'une traduction en retard sur `wanted`, les passages du texte commun de l'original en vigueur (règle de
 /// `late_against`, sans le texte d'email).
 fn common_late(wanted: Option<&[String]>, revision: &Revision) -> bool {
-    sources_of(revision).zip(wanted).is_none_or(|((common, _), wanted)| common != wanted)
+    let passages = split_both(&revision.translation).0.len();
+    sources_of(revision).zip(wanted).is_none_or(|((common, _), wanted)| common != wanted || passages != wanted.len())
 }
 
 /// Traductions des réponses `ids`, dans les langues `served`, dont le texte commun ne traduit plus l'original en

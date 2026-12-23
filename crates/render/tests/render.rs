@@ -210,6 +210,21 @@ fn ac_p1_t7_render_animated_webp_unsupported() {
     assert_eq!(render_image(&riff(&[riff_chunk(b"VP8X", &vp8x)]), FileKind::Webp), Err(RenderError::Unsupported));
 }
 
+/// Audit du 22 déc. 2026 (m8) : un bloc d'image ou de canevas trop court pour porter ses dimensions est refusé. Le décodeur
+/// lirait la suite du fichier à sa place : ni les dimensions ni le drapeau d'animation n'auraient été contrôlés.
+#[test]
+fn ac_p1_t7_render_webp_truncated_header_chunk_refused() -> TestResult {
+    for (fourcc, needed) in [(b"VP8X", 10), (b"VP8 ", 10), (b"VP8L", 5)] {
+        for size in [0, needed - 1] {
+            let evil = riff(&[riff_chunk(fourcc, &vec![0; size]), riff_chunk(b"VP8L", &[0x2F, 3, 0, 0, 0])]);
+            assert_eq!(render::check_webp(&evil), Err(RenderError::Corrupt), "{fourcc:?} {size}");
+        }
+        let whole = riff(&[riff_chunk(fourcc, &vec![0; needed])]);
+        assert_eq!(render::check_webp(&whole), Ok(()), "{fourcc:?}");
+    }
+    Ok(())
+}
+
 /// JPEG et GIF qui annoncent des dimensions énormes dans leur en-tête : refusés avant le décodage.
 #[test]
 fn ac_p1_t7_render_jpeg_and_gif_bombs_refused() -> TestResult {

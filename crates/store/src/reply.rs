@@ -8,9 +8,9 @@ use domain::authz::CanReply;
 use domain::decide::{Decided, Event};
 use domain::reply::{CancelWindow, ReplyBody};
 use domain::response_actions::MacroActions;
-use domain::{AgentId, ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp, limits};
+use domain::{AgentId, ConversationId, ConversationNumber, EmailAddress, MessageId, TagId, Timestamp, limits};
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::conversation::{Change, Committed, OutboxItem, OutboxKind, RepoError, notify, write_change};
 
@@ -291,10 +291,63 @@ pub struct TakenActions {
 /// Ligne lue de `reply_actions` : auteur, demande, étiquettes, assignation, statut.
 type TakenRow = (String, String, Vec<String>, Option<String>, Option<String>);
 
+/// Les réponses parties depuis un jour au plus (`SETTLE_GIVE_UP_SECS`) dont les actions de macro n'ont pas été prises, la
+/// plus ancienne d'abord, au plus `SETTLE_BATCH_MAX`. Au-delà d'un jour, la demande a vécu : les appliquer surprendrait.
+pub async fn waiting_actions(pool: &PgPool, now: Timestamp) -> Result<Vec<String>, RepoError> {
+    Ok(sqlx::query_scalar(
+        "SELECT r.message_id::text FROM reply_actions r JOIN messages m ON m.id = r.message_id AND m.delivery = 'sent'
+         JOIN conversation_events e ON e.conversation_id = m.conversation_id AND e.type = 'PublicReplySent'
+              AND e.payload->>'message_id' = m.id::text
+         WHERE r.applied_at IS NULL
+           AND e.at > 'epoch'::timestamptz + $1 * interval '1 microsecond' - $2 * interval '1 second'
+         ORDER BY e.at, e.id LIMIT $3",
+    )
+    .bind(now.as_unix_micros())
+    .bind(i64::try_from(limits::SETTLE_GIVE_UP_SECS).map_err(|_| RepoError::Corrupt)?)
+    .bind(i64::from(limits::SETTLE_BATCH_MAX))
+    .fetch_all(pool)
+    .await?)
+}
+
+/// La demande a-t-elle été assignée depuis la mise en file de la réponse `reply` ? Même ordre que `since_queued`.
+pub async fn assigned_since(pool: &PgPool, conversation: ConversationId, reply: &MessageId) -> Result<bool, RepoError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM conversation_events
+                        WHERE conversation_id = $1::uuid AND type = 'Assigned' AND id > $2::uuid)",
+    )
+    .bind(conversation.to_string())
+    .bind(reply.to_string())
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Un collègue a-t-il retiré l'étiquette `tag` depuis la mise en file de la réponse `reply` ? Même ordre que `since_queued`.
+pub async fn untagged_since(
+    pool: &PgPool,
+    conversation: ConversationId,
+    reply: &MessageId,
+    tag: TagId,
+) -> Result<bool, RepoError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM conversation_events WHERE conversation_id = $1::uuid AND type = 'Untagged'
+                        AND id > $2::uuid AND payload->>'tag_id' = $3)",
+    )
+    .bind(conversation.to_string())
+    .bind(reply.to_string())
+    .bind(tag.as_uuid().to_string())
+    .fetch_one(pool)
+    .await?)
+}
+
 /// Prend les actions de la réponse `message` qui n'ont pas encore été prises (`applied_at` écrit) : une seule fois,
 /// même si deux travailleurs passent, et seulement pour une réponse partie (`delivery = 'sent'`) de leur auteur.
-/// `None` sans action, déjà prises, ou réponse pas encore partie, annulée ou en échec. Une forme illisible est close et `Corrupt`.
-pub async fn take_actions(pool: &PgPool, message: &str, now: Timestamp) -> Result<Option<TakenActions>, RepoError> {
+/// `None` sans action, déjà prises, ou réponse pas encore partie, annulée ou en échec. Une forme illisible est `Corrupt`.
+/// Dans la transaction de l'appelant, qui valide une fois le compte de l'auteur lu : une gêne passagère rend la ligne.
+pub async fn take_actions(
+    tx: &mut PgConnection,
+    message: &str,
+    now: Timestamp,
+) -> Result<Option<TakenActions>, RepoError> {
     let row: Option<TakenRow> = sqlx::query_as(
         "UPDATE reply_actions r SET applied_at = 'epoch'::timestamptz + $2 * interval '1 microsecond'
          FROM messages m
@@ -304,7 +357,7 @@ pub async fn take_actions(pool: &PgPool, message: &str, now: Timestamp) -> Resul
     )
     .bind(message)
     .bind(now.as_unix_micros())
-    .fetch_optional(pool)
+    .fetch_optional(tx)
     .await?;
     let Some((author, conversation, tags, assign, status)) = row else { return Ok(None) };
     let tags: Vec<&str> = tags.iter().map(String::as_str).collect();

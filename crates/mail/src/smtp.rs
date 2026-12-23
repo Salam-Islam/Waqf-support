@@ -125,8 +125,19 @@ fn address(text: &str) -> Result<Address, SendFailure> {
     text.parse().map_err(|_| SendFailure::Permanent { code: None })
 }
 
+/// Ferme la connexion, au plus `SMTP_CLOSE_TIMEOUT`. L'issue du message est déjà connue : un serveur qui se tait à `QUIT`
+/// n'y change rien.
+async fn close(mut conn: AsyncSmtpConnection) {
+    let _ = tokio::time::timeout(limits::SMTP_CLOSE_TIMEOUT, conn.abort()).await;
+}
+
 impl SmtpSender {
-    async fn session(&self, mail: &OutgoingMail, content_started: &AtomicBool) -> Result<(), SendFailure> {
+    /// La connexion à fermer et la réponse du serveur au message ; une erreur : la session n'est pas allée jusque-là.
+    async fn session(
+        &self,
+        mail: &OutgoingMail,
+        content_started: &AtomicBool,
+    ) -> Result<(AsyncSmtpConnection, Result<(), SendFailure>), SendFailure> {
         // Un courrier non ASCII exigerait 8BITMIME : `compose` n'en produit pas.
         if !mail.raw.is_ascii() {
             return Err(SendFailure::Permanent { code: None });
@@ -148,8 +159,7 @@ impl SmtpSender {
                 if !*implicit {
                     // Sans STARTTLS, rien ne part : ni identifiant ni message.
                     if !conn.can_starttls() {
-                        conn.abort().await;
-                        return Err(SendFailure::Tls);
+                        return Ok((conn, Err(SendFailure::Tls)));
                     }
                     // Ici, toute erreur qui n'est pas une réponse du serveur est un échec de la poignée de main TLS
                     // (lettre la range parfois sous « réseau »).
@@ -167,13 +177,7 @@ impl SmtpSender {
             }
         };
         let result = self.dialogue(&mut conn, from, to, &mail.raw, content_started).await;
-        match &result {
-            Ok(()) => {
-                let _ = conn.quit().await;
-            }
-            Err(_) => conn.abort().await,
-        }
-        result
+        Ok((conn, result))
     }
 
     async fn dialogue(
@@ -209,7 +213,12 @@ impl OutboundMail for SmtpSender {
         )
         .await
         {
-            Ok(result) => result,
+            // Hors du délai de la session : la réponse du serveur ne se perd pas dans la fermeture.
+            Ok(Ok((conn, result))) => {
+                close(conn).await;
+                result
+            }
+            Ok(Err(failure)) => Err(failure),
             Err(_) if content_started.load(Ordering::SeqCst) => Err(SendFailure::Unknown),
             Err(_) => Err(SendFailure::Network),
         }

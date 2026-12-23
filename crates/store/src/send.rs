@@ -200,7 +200,7 @@ pub(crate) async fn audit_held(tx: &mut PgConnection, held: &[String]) -> Result
 }
 
 /// Envoyé : la ligne et le message sont marqués ensemble, et la conversation passe « en attente » (`PublicReplySent`,
-/// P1-T9c) dans la même transaction, sauf si quelque chose attend l'équipe depuis la mise en file (`since_queued`). `false` : la ligne était déjà terminée (classée en `unknown_result` par un autre
+/// P1-T9c) dans la même transaction, sauf si quelque chose a dépassé la réponse depuis sa mise en file (`since_queued`). `false` : la ligne était déjà terminée (classée en `unknown_result` par un autre
 /// travailleur après l'expiration du bail, ou annulée) : rien n'est modifié.
 pub async fn finish_sent(
     pool: &PgPool,
@@ -347,8 +347,15 @@ pub async fn finish_failed(
         let failed = record_failed(&mut tx, cap, &conversation, &claimed.message_id, now).await?;
         // Échec définitif (P1-T7d2) : les fichiers joints reviennent au brouillon de l'auteur. Pas après un résultat
         // inconnu (un renvoi humain refait le même message, avec eux), ni un fichier absent ou altéré (il repartirait
-        // cassé : les fichiers restent avec la réponse en échec, l'agent les joint de nouveau).
-        if failed && code != "unknown_result" && code != "attachment_missing" {
+        // cassé : les fichiers restent avec la réponse en échec, l'agent les joint de nouveau), ni un renvoi refusé après un
+        // résultat inconnu (la première tentative est peut-être arrivée avec eux).
+        let uncertain: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM outbox WHERE kind = 'send_email' AND message_id = $1::uuid AND send_error = 'unknown_result')",
+        )
+        .bind(&claimed.message_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if failed && !uncertain && code != "attachment_missing" {
             crate::reply_files::release(&mut tx, &claimed.message_id, now).await?;
         }
     }
@@ -552,10 +559,11 @@ pub struct Unsettled {
     pub mailbox_id: String,
 }
 
-/// Les contrôles dus (P1-T9c4b, EMAIL §4.4) : la DERNIÈRE ligne d'outbox du message est terminée en `unknown_result`, le
-/// message est toujours en échec (un renvoi humain l'a sinon remis en file), la boîte dépose elle-même la copie
+/// Les contrôles dus (P1-T9c4b, EMAIL §4.4) : la DERNIÈRE ligne `unknown_result` du message, même suivie d'un
+/// renvoi refusé (elle est peut-être arrivée), le message toujours en échec (un renvoi humain l'a sinon remis en file), la boîte dépose elle-même la copie
 /// (`sent_copy = server`, dossier réglé), et le prochain contrôle est échu : 1, 5 puis 15 min après la fin de la ligne
-/// (`SETTLE_CHECK_DELAYS_SECS`), pas plus d'un jour après (`SETTLE_GIVE_UP_SECS`).
+/// (`SETTLE_CHECK_DELAYS_SECS`), pas plus d'un jour après (`SETTLE_GIVE_UP_SECS`). Les boîtes sont servies tour à tour : une
+/// boîte injoignable ne prend pas toutes les places.
 pub async fn unsettled(pool: &PgPool, now: Timestamp, max: u32) -> Result<Vec<Unsettled>, RepoError> {
     let delays: Vec<i64> = limits::SETTLE_CHECK_DELAYS_SECS
         .iter()
@@ -570,12 +578,13 @@ pub async fn unsettled(pool: &PgPool, now: Timestamp, max: u32) -> Result<Vec<Un
          WHERE o.kind = 'send_email' AND o.send_error = 'unknown_result' AND o.dead_at IS NOT NULL AND o.sent_at IS NULL
            AND o.settle_checks < $3
            AND NOT EXISTS (SELECT 1 FROM outbox n WHERE n.kind = 'send_email' AND n.message_id = o.message_id
+                           AND n.send_error = 'unknown_result'
                            AND (n.created_at, n.id) > (o.created_at, o.id))
            AND m.kind = 'public_reply' AND m.delivery = 'failed'
            AND b.enabled AND b.sent_copy = 'server' AND b.sent_folder IS NOT NULL
            AND o.dead_at + ($4::bigint[])[o.settle_checks + 1] * interval '1 second' <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
            AND o.dead_at + $5::bigint * interval '1 second' > ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
-         ORDER BY o.dead_at, o.id LIMIT $2",
+         ORDER BY row_number() OVER (PARTITION BY b.id ORDER BY o.dead_at, o.id), o.dead_at, o.id LIMIT $2",
     )
     .bind(now.as_unix_micros())
     .bind(i64::from(max))
@@ -593,7 +602,7 @@ pub async fn unsettled(pool: &PgPool, now: Timestamp, max: u32) -> Result<Vec<Un
 /// « Envoyés » contient le `Message-ID` : le message passe en « envoyé » (même chemin que `finish_sent`, donc la
 /// conversation passe aussi « en attente », avec la même exception) et l'audit `reply.settled_sent` est écrit dans la
 /// même transaction, sans contenu. La ligne d'outbox reste `unknown_result` (historique). `false` : le message n'était plus
-/// en échec (un humain l'a remis en file entre-temps), ou sa dernière ligne n'est plus `item` au résultat inconnu : rien
+/// en échec (un humain l'a remis en file entre-temps), ou sa dernière ligne au résultat inconnu n'est plus `item` : rien
 /// n'est modifié.
 pub async fn settle_sent(
     pool: &PgPool,
@@ -606,15 +615,15 @@ pub async fn settle_sent(
     let mut tx = pool.begin().await?;
     let conversation = lock_conversation(&mut tx, &item.message_id).await?;
     // Relu sous le verrou : depuis `unsettled`, un avis de non-remise (`bounce::record`) a pu donner l'issue de la ligne,
-    // ou un renvoi en ajouter une. La copie dans « Envoyés » ne dit alors plus rien de la dernière.
-    let last: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT id::text, send_error FROM outbox WHERE kind = 'send_email' AND message_id = $1::uuid
+    // ou un renvoi en ajouter une au résultat inconnu, contrôlée à son tour.
+    let last: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM outbox WHERE kind = 'send_email' AND message_id = $1::uuid AND send_error = 'unknown_result'
          ORDER BY created_at DESC, id DESC LIMIT 1",
     )
     .bind(&item.message_id)
     .fetch_optional(&mut *tx)
     .await?;
-    if last != Some((item.outbox_id.clone(), Some("unknown_result".to_owned()))) {
+    if last.as_ref() != Some(&item.outbox_id) {
         return Ok(false);
     }
     let done = record_sent(&mut tx, cap, &conversation, &item.message_id, "failed", now).await?;
