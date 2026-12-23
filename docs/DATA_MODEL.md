@@ -439,6 +439,7 @@ CREATE TABLE conversations (
   resolution_due_at     timestamptz,            -- non remplie (idem)
   first_responded_at    timestamptz,            -- non remplie : lue dans messages (réponse publique partie)
   confirmed_email  citext REFERENCES contact_emails(email) ON UPDATE CASCADE ON DELETE SET NULL, -- 0112 : adresse du formulaire confirmée par le lien de suivi ; on y répond
+  disowned_at      timestamptz,                   -- 0113 : « ce n'est pas moi » dit depuis le lien de suivi ; montré à l'agent, même hors des indésirables
   previous_conversation_id uuid REFERENCES conversations(id),
   merged_into      uuid REFERENCES conversations(id),
   bulletin_id      uuid,                          -- FK ajoutée après création de bulletins

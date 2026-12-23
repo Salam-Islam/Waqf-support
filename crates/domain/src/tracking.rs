@@ -3,8 +3,9 @@
 
 use crate::authz::CanIngest;
 use crate::conversation::DomainError;
-use crate::decide::{Command, Conversation, Decided, State, decide};
+use crate::decide::{Command, Conversation, Decided, State, decide, language_from_email};
 use crate::limits::TRACKING_TOKEN_BYTES;
+use crate::locale::Locale;
 use crate::timestamp::Timestamp;
 
 /// Tiré d'un `SecretRng` au moment de composer l'accusé. Jamais journalisé, jamais rendu par une réponse HTTP.
@@ -39,6 +40,16 @@ impl TrackingToken {
     pub fn receive(&self, conversation: Conversation, now: Timestamp) -> Result<Decided, DomainError> {
         let cap = CanIngest::for_tracking_link(self);
         decide(&State::Opened(Box::new(conversation)), Command::ReceiveMessage { cap }, now)
+    }
+
+    /// Langue de la demande, fixée par ce message si elle est encore inconnue, comme par un email reçu.
+    pub fn speaks(
+        &self,
+        conversation: Conversation,
+        spoken: Locale,
+        now: Timestamp,
+    ) -> Result<Option<Decided>, DomainError> {
+        language_from_email(conversation, CanIngest::for_tracking_link(self), spoken, now)
     }
 
     /// « Ce n'est pas moi » : quelqu'un d'autre a tapé cette adresse. La demande quitte la file, en indésirable au nom du

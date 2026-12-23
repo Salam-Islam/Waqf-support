@@ -210,10 +210,15 @@ pub async fn reply(
         return Ok(Replied::Closed);
     }
     let since = |window| now.checked_sub(window).map(|t: Timestamp| t.as_unix_micros()).map_err(|_| RepoError::Corrupt);
-    // Un message de la page, comme celui du formulaire, n'a pas de ligne `email_meta`.
+    // Doublon : le même texte, écrit ici, est encore le dernier échange (après une réponse, « Oui » est un nouveau message).
+    // Limite : les messages de la page, sans ligne `email_meta`, moins celui du formulaire, le premier de la demande.
     let (repeated, written): (bool, i64) = sqlx::query_as(
-        "SELECT coalesce(bool_or(m.body_text = $2 AND m.created_at > 'epoch'::timestamptz + $3::bigint * interval '1 microsecond'), false),
-                count(*)
+        "SELECT coalesce(bool_or(m.body_text = $2 AND m.created_at > 'epoch'::timestamptz + $3::bigint * interval '1 microsecond'
+                                 AND m.id = (SELECT l.id FROM messages l WHERE l.conversation_id = $1::uuid
+                                               AND l.kind IN ('inbound', 'public_reply')
+                                             ORDER BY l.created_at DESC, l.id DESC LIMIT 1)), false),
+                count(*) FILTER (WHERE m.id <> (SELECT f.id FROM messages f WHERE f.conversation_id = $1::uuid
+                                                ORDER BY f.created_at, f.id LIMIT 1))
          FROM messages m
          WHERE m.conversation_id = $1::uuid AND m.kind = 'inbound'
            AND m.created_at > 'epoch'::timestamptz + $4::bigint * interval '1 microsecond'
@@ -236,6 +241,15 @@ pub async fn reply(
     let decided = token.receive(current, now)?;
     write_change(&mut tx, Change { decided: &decided, now, outbox: &[], audit: None }, AuditActor::System, version)
         .await?;
+    let language = detect("", message.as_str(), None);
+    if let Some(spoken) = language {
+        let current = read_conversation(&mut tx, &found.id).await?.ok_or(RepoError::NotFound)?;
+        let version = current.version();
+        if let Some(decided) = token.speaks(current, spoken, now)? {
+            let change = Change { decided: &decided, now, outbox: &[], audit: None };
+            write_change(&mut tx, change, AuditActor::System, version).await?;
+        }
+    }
     sqlx::query(
         "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, language, created_at)
          VALUES ($1::uuid, 'inbound', $2::uuid, $3, $4, 'epoch'::timestamptz + $5::bigint * interval '1 microsecond')",
@@ -243,7 +257,7 @@ pub async fn reply(
     .bind(&found.id)
     .bind(&found.contact)
     .bind(message.as_str())
-    .bind(detect("", message.as_str(), None).as_ref().map(Locale::as_str))
+    .bind(language.as_ref().map(Locale::as_str))
     .bind(now.as_unix_micros())
     .execute(&mut *tx)
     .await?;
@@ -251,7 +265,8 @@ pub async fn reply(
     Ok(Replied::Received)
 }
 
-/// « Ce n'est pas moi » : la demande passe en indésirable et le lien est révoqué, ensemble. `false`, rien n'est écrit : le lien
+/// « Ce n'est pas moi » : la demande passe en indésirable et le lien est révoqué, ensemble ; `disowned_at` le garde
+/// pour l'agent. `false`, rien n'est écrit : le lien
 /// ne vaut plus, ou la personne a déjà dit que c'était bien sa demande. Une demande fermée le reste ; son lien est révoqué.
 pub async fn disown(pool: &PgPool, token: &TrackingToken, now: Timestamp) -> Result<bool, RepoError> {
     let mut tx = pool.begin().await?;
@@ -274,7 +289,15 @@ pub async fn disown(pool: &PgPool, token: &TrackingToken, now: Timestamp) -> Res
     .bind(now.as_unix_micros())
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "UPDATE conversations SET disowned_at = 'epoch'::timestamptz + $2::bigint * interval '1 microsecond' WHERE id = $1::uuid",
+    )
+    .bind(&found.id)
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
     crate::audit::append(&mut tx, &entry("tracking.disowned", &found.id)?).await?;
+    notify(&mut tx, &found.id).await?;
     tx.commit().await?;
     Ok(true)
 }

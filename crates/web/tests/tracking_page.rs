@@ -83,6 +83,9 @@ impl Site {
     }
 }
 
+/// L'instant `NOW`, lisible par une machine.
+const DATED: &str = r#"<time datetime="2026-12-23T04:26Z">"#;
+
 /// Une demande du formulaire et son lien.
 async fn request(pool: &PgPool) -> R {
     sqlx::query(
@@ -133,6 +136,7 @@ async fn ac_p3_t3_page_asks_then_confirms_then_replies() -> R {
             r#"<meta name="robots" content="noindex, nofollow">"#,
             "<h1>Est-ce bien votre demande ?</h1>",
             "Bonjour &#60;b&#62;vous&#60;/b&#62;\nMerci",
+            DATED,
             r#"value="confirm">Oui, c&#39;est ma demande</button>"#,
             r#"value="disown">Ce n&#39;est pas moi</button>"#,
         ] {
@@ -146,13 +150,18 @@ async fn ac_p3_t3_page_asks_then_confirms_then_replies() -> R {
     assert!(early.html.contains("Est-ce bien votre demande"), "{}", early.html);
     assert_eq!(state(&pool).await?, ("open".to_owned(), 1, false));
 
+    for early in ["?sent", "?confirmed"] {
+        let got = site.get(&format!("{LINK}{early}"), "fr").await?;
+        assert!(!got.html.contains(r#"role="status""#), "rien n'est encore fait : {}", got.html);
+    }
+
     let done = site.act("do=confirm").await?;
     let to = done.headers.get(header::LOCATION).ok_or("renvoi")?.to_str()?;
     assert_eq!((done.status, to), (StatusCode::SEE_OTHER, format!("{LINK}?confirmed").as_str()));
     assert_eq!(state(&pool).await?, ("open".to_owned(), 1, true));
     let page = site.get(to, "fr").await?;
     sane(&page);
-    assert!(page.html.contains(r#"<p class="fait" role="status">C&#39;est confirmé."#), "{}", page.html);
+    assert!(page.html.contains(r#"<p id="issue" class="fait" role="status">C&#39;est confirmé."#), "{}", page.html);
     assert!(page.html.contains("<textarea") && !page.html.contains(r#"value="disown""#), "{}", page.html);
     // Un second onglet resté sur la question.
     let late = site.act("do=disown").await?;
@@ -180,7 +189,13 @@ async fn ac_p3_t3_page_keeps_a_refused_message() -> R {
     site.act("do=confirm").await?;
     let empty = site.act("do=reply&message=+").await?;
     assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(empty.html.contains(r#"<p class="retard" role="alert">Écrivez votre message"#), "{}", empty.html);
+    assert!(
+        empty.html.contains(r#"<p id="issue" class="retard" role="alert">Écrivez votre message"#),
+        "{}",
+        empty.html
+    );
+    assert!(empty.html.contains(r#"aria-invalid="true" aria-describedby="issue""#), "{}", empty.html);
+    assert!(!site.get(LINK, "fr").await?.html.contains("aria-invalid"));
     let long = "a".repeat(limits::WIDGET_MAX_MESSAGE_CHARS + 1);
     let got = site.act(&format!("do=reply&message={long}")).await?;
     assert_eq!(got.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -189,17 +204,21 @@ async fn ac_p3_t3_page_keeps_a_refused_message() -> R {
     let got = site.act(&format!("do=reply&message={huge}")).await?;
     assert_eq!(got.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(state(&pool).await?.1, 1);
-    site.clock.advance(Duration::from_hours(1))?;
     for n in 0..limits::TRACKING_REPLIES_PER_HOUR {
         assert_eq!(site.act(&format!("do=reply&message=n{n}")).await?.status, StatusCode::SEE_OTHER, "{n}");
     }
     let got = site.act("do=reply&message=Encore+un").await?;
     assert_eq!(got.status, StatusCode::TOO_MANY_REQUESTS);
-    assert!(got.html.contains("Encore un</textarea>") && got.html.contains(MAILBOX), "{}", got.html);
+    assert!(got.html.contains("Encore un</textarea>") && got.html.contains("Trop de messages"), "{}", got.html);
     sqlx::query("UPDATE conversations SET status = 'closed'").execute(&pool).await?;
     let got = site.act("do=reply&message=Trop+tard").await?;
     assert_eq!(got.status, StatusCode::CONFLICT);
-    assert!(got.html.contains("Cette demande est close") && !got.html.contains("<textarea"), "{}", got.html);
+    for shown in ["Cette demande est close", "Votre message n&#39;a pas été envoyé.", " readonly>Trop tard</textarea>"]
+    {
+        assert!(got.html.contains(shown), "{shown} : {}", got.html);
+    }
+    assert!(!got.html.contains(r#"value="reply""#), "{}", got.html);
+    assert!(!site.get(LINK, "fr").await?.html.contains("<textarea"), "plus de champ");
     assert_eq!(site.act("do=autre").await?.status, StatusCode::BAD_REQUEST);
     Ok(())
 }

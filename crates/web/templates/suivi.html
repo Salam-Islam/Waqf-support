@@ -29,7 +29,7 @@
 </header>
 <main id="main">
 {%- if let Some((text, error)) = notice %}
-<p class="{% if *error %}retard{% else %}fait{% endif %}" role="{% if *error %}alert{% else %}status{% endif %}">{{ text }}</p>
+<p id="issue" class="{% if *error %}retard{% else %}fait{% endif %}" role="{% if *error %}alert{% else %}status{% endif %}">{{ text }}</p>
 {%- endif %}
 {%- match view %}
 {%- when View::Ask(messages) %}
@@ -46,10 +46,14 @@
 {% call echanges(messages, "track-you") %}{% endcall %}
 {%- if *closed %}
 <p>{{ tr.with("track-closed", contact.to_string()) }}</p>
+{%- if !draft.is_empty() %}
+<label for="message">{{ tr.msg("track-unsent") }}</label>
+<textarea id="message" dir="auto" rows="6" readonly>{{ draft }}</textarea>
+{%- endif %}
 {%- else %}
 <form method="post">
 <label for="message">{{ tr.msg("track-reply") }}</label>
-<textarea id="message" name="message" dir="auto" rows="6" required maxlength="5000">{{ draft }}</textarea>
+<textarea id="message" name="message" dir="auto" rows="6" required maxlength="5000"{% if self.refused() %} aria-invalid="true" aria-describedby="issue"{% endif %}>{{ draft }}</textarea>
 <div class="gestes"><button name="do" value="reply">{{ tr.msg("track-send") }}</button></div>
 </form>
 {%- endif %}

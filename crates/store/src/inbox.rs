@@ -392,7 +392,7 @@ pub async fn conversation(
     let head: Option<ConversationHead> = sqlx::query_as(
         "SELECT c.id::text AS id, c.subject, c.status::text AS status, ct.display_name AS contact_name,
                 NULL::text AS contact_email, false AS contact_email_confirmed, c.channel = 'widget' AS from_form,
-                coalesce(c.channel = 'widget' AND c.status = 'spam' AND c.status_by_kind = 'system', false) AS disowned, c.version,
+                c.disowned_at IS NOT NULL AS disowned, c.version,
                 c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority,
                 c.language, to_char(c.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS snoozed_until,
                 coalesce(b.send_mode = 'parallel', false) AS parallel
@@ -408,6 +408,8 @@ pub async fn conversation(
     if let Some(recipient) = crate::recipient::primary(&mut *conn, &head.id).await? {
         head.contact_email_confirmed =
             recipient.verified || crate::recipient::proven(&mut *conn, &head.id, &recipient.email).await?;
+        // Un email prouvé de cette adresse, venu ensuite, l'emporte.
+        head.disowned = head.disowned && !head.contact_email_confirmed;
         head.contact_email = Some(recipient.email);
     }
     let mut messages: Vec<MessageRow> = sqlx::query_as(

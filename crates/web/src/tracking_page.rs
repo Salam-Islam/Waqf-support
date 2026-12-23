@@ -22,7 +22,7 @@ use crate::{AppState, assets, i18n, no_store, render};
 enum View {
     /// L'adresse n'est pas encore confirmée : la demande, puis « c'est bien ma demande » ou « ce n'est pas moi ».
     Ask(Vec<TrackedMessage>),
-    /// La demande confirmée ; `draft` : le texte refusé, rendu à la personne.
+    /// La demande confirmée ; `draft` : le texte refusé, rendu à la personne (à copier si la demande est fermée).
     Talk {
         messages: Vec<TrackedMessage>,
         closed: bool,
@@ -50,6 +50,11 @@ impl Page<'_> {
     /// Date ISO 8601 (UTC) de l'attribut `datetime`.
     fn iso(&self, message: &TrackedMessage) -> String {
         message.at.replace(' ', "T") + "Z"
+    }
+
+    /// Le message tapé vient d'être refusé.
+    fn refused(&self) -> bool {
+        matches!(self.notice, Some((_, true)))
     }
 }
 
@@ -141,9 +146,9 @@ pub(crate) async fn page(
     let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
     let work = async |token: TrackingToken| {
         let Some(mut shown) = current(&state, &token).await? else { return Ok(gone()) };
-        shown.notice = match uri.query() {
-            Some("sent") => Some(("track-sent", false)),
-            Some("confirmed") => Some(("track-confirmed", false)),
+        shown.notice = match (&shown.view, uri.query()) {
+            (View::Talk { .. }, Some("sent")) => Some(("track-sent", false)),
+            (View::Talk { .. }, Some("confirmed")) => Some(("track-confirmed", false)),
             _ => None,
         };
         Ok(Done::Show(StatusCode::OK, shown))
@@ -207,10 +212,10 @@ async fn reply(state: &AppState, token: &TrackingToken, typed: &str) -> Result<D
         Replied::Gone => Ok(gone()),
         // La page relue montre pourquoi : la question sur l'adresse, ou la demande fermée.
         Replied::Unconfirmed | Replied::Closed => {
-            Ok(current(state, token).await?.map_or_else(gone, |shown| Done::Show(StatusCode::CONFLICT, shown)))
+            refused(state, token, StatusCode::CONFLICT, "track-not-sent", message.as_str()).await
         }
         Replied::TooMany => {
-            refused(state, token, StatusCode::TOO_MANY_REQUESTS, "contact-form-too-many", message.as_str()).await
+            refused(state, token, StatusCode::TOO_MANY_REQUESTS, "track-too-many", message.as_str()).await
         }
     }
 }
