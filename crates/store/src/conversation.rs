@@ -463,7 +463,9 @@ async fn unread_since(tx: &mut PgConnection, id: &str, reply: Option<&MessageId>
 /// dernière mise en file, renvoi compris, et que rien n'a changé ensuite. Le « résoudre » de la macro d'une autre réponse compte
 /// aussi : il est écrit au nom de son auteur. L'ordre est celui des écritures, pas celui des dates : l'identifiant de la
 /// réponse et ceux du journal sont des `uuidv7()` de la même base, tirés à l'écriture. Un message entré entre le tirage de
-/// l'identifiant et la mise en file fait refuser celle-ci (version périmée). L'appelant tient le verrou de la demande.
+/// l'identifiant et la mise en file fait refuser celle-ci (version périmée). Un message rangé en indésirable n'écrit pas
+/// `MessageReceived` : il compte aussi, sinon la demande attendrait le client puis se résoudrait seule sans que personne
+/// l'ait lu ; un rebond ou une réponse automatique ne compte pas (AC-MAIL-IN-3). L'appelant tient le verrou de la demande.
 pub(crate) async fn since_queued(
     tx: &mut PgConnection,
     conversation: &str,
@@ -476,6 +478,8 @@ pub(crate) async fn since_queued(
                                OR (e.type = 'PublicReplyFailed' AND EXISTS (
                                      SELECT 1 FROM messages m WHERE m.id = (e.payload->>'message_id')::uuid
                                         AND m.id <> $2::uuid AND m.delivery = 'failed'))))
+             OR EXISTS (SELECT 1 FROM messages m JOIN email_meta e ON e.message_id_pk = m.id
+                        WHERE m.conversation_id = $1::uuid AND m.kind = 'inbound' AND m.id > $2::uuid AND e.category = 'spam')
              OR coalesce((SELECT e.actor_kind = 'agent' FROM conversation_events e
                           WHERE e.conversation_id = $1::uuid AND e.type = 'StatusChanged'
                             AND e.id > (SELECT o.id FROM outbox o WHERE o.kind = 'send_email' AND o.message_id = $2::uuid

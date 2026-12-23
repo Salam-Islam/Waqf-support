@@ -59,7 +59,7 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
 - **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`, `store/src/send.rs` pour un envoi en échec ou au résultat inconnu) ; la tâche `temps_reel` l'écoute (`store::realtime::relay`) et le diffuse aux flux SSE `GET /events` (P1-T8c, identifiant seul) ; la file (volet) se relit à chaque changement, et la demande ouverte quand le flux la nomme (`data-conversation` de la page, P1-T8c2) ; la pastille d'une réponse en file se relit seule, 2 minutes au plus (P1-T20h).
 - **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2 ; lecteur du format 2, le graphe, `read_graph`). **Existe** aussi : le cœur pur d'un article (`domain::article`, P4-T1a). **Prévu** — le reste de `KB` (P4-T1b à P4-T1g) et le centre d'aide public (P4-T2).
 - **Existe, pas branché** — la crate `ai` (P6-T1, P6-T2a) : port `ai::llm::LlmClient`, adaptateur compatible OpenAI (`ai::openai`), budget journalier (`ai::budget`), masquage (`ai::redact`), assemblage du contexte (`ai::context`, sources lues par `store::sources`) et modèle à réponses enregistrées (`ai::scripted`). Aucune autre crate n'en dépend : le service n'appelle aucun modèle. **Prévu** — vérifications, brouillons, évaluation (P6-T5 et suivantes).
-- **Prévu** — le widget et son API publique (P3-T1 à P3-T4).
+- **Prévu** — le widget et son API publique (P3-T1 à P3-T4). Existent seulement, sans route (P3-T1a) : l'admission d'une demande (`domain::contact_form::Submission::admit`), la preuve de travail (`domain::proof_of_work`) et l'usage unique d'un défi (`store::contact_form::spend`).
 - **Prévu** — `clamd` (analyse antivirus ; P1-T7, partie restante) : aucun code ne l'appelle.
 - **Prévu** — le stockage objet S3 (les bruts sont sur disque local, `FsBlobStore` ; S3 en P2) et l'export d'audit en Object Lock (P2-T14).
 - **Prévu** — `/metrics` et `/readyz` complet (IMAP, espace disque) : seuls `/healthz` et `/readyz` (base) existent.
@@ -114,6 +114,7 @@ domain ──► (rien d'externe sauf std, thiserror, unicode-normalization, uui
 | `Clock` | Heure courante | `SystemClock` | `FakeClock` (contrôlable) | **Existe** (`web::clock::SystemClock`, `testkit::FakeClock`) |
 | `Rng` | Aléa **non secret** (simulation, jitter) | `OsRng` | `SeededRng` | **Existe** : trait et `testkit::SeededRng` ; aucun adaptateur de prod `OsRng` n'est implémenté |
 | `SecretRng` | Octets secrets (jetons, sessions, codes de récupération) ; jamais déterministe | adossé à `getrandom` (P0-T8a) | aucun : pas de version à graine, par construction | **Existe** (`web::os_rng::OsSecretRng`) |
+| `ChallengeCrypto` (`domain::proof_of_work`) | HMAC et SHA-256 des défis du formulaire de contact ; la clé ne traverse pas le domaine | `web::contact_challenge::ChallengeKey` | hachage de remplacement dans les tests | **Existe** (P3-T1a, aucune route ne l'appelle encore) |
 | `InboundMailSource` | Lire les emails entrants (lots bornés, `\Seen` après COMMIT seulement) | `ImapIdleSource` | `MemorySource` (crate `mail`, pour les tests et `sim`, jamais construite par `app`), Dovecot (intégration, `just mail-test`) | **Existe** (`mail::imap::ImapIdleSource`, `mail::memory::MemorySource`) |
 | `MailSender` | Envoyer | `SmtpSender` | `MemorySender` (avec pannes injectables), Mailpit | **Existe** sous le nom `OutboundMail` (`mail::smtp::SmtpSender`) ; `MemorySender` : **Prévu** ; le trait `MailSender` n'existe pas |
 | `BlobStore` | Brut des emails, rangé par son SHA-256 (`put` calcule la clé, `get` la revérifie, 25 Mio au plus) ; bloquant | `FsBlobStore` (`store::blobs`, disque local) ; S3 en P2, même port | `FsBlobStore` sur un dossier jetable | **Existe** (disque local) ; S3 **Prévu** (P2) |
@@ -272,7 +273,7 @@ COMMIT
 **Worker outbox (dans `jobs`) :** `SELECT … WHERE next_attempt_at <= <heure du service> … LIMIT 1 FOR UPDATE SKIP LOCKED`, une ligne à la fois et
 `limits::OUTBOX_BATCH_MAX = 20` par passage au plus, exécution, puis `sent_at` ou `attempts+1` avec backoff exponentiel plafonné (1 min, 5 min, 15 min, 1 h : `limits::OUTBOX_BACKOFF_SECS`), puis `dead` et alerte au bout de
 `limits::OUTBOX_MAX_ATTEMPTS = 5` essais (1 essai initial + 4 relances). Cette constante est la seule source : SPEC, contrainte SQL et tests s'y réfèrent.
-Exception : une réponse dont la boîte est inutilisable (identifiants ou chiffrement refusés) garde un essai par heure jusqu'à `limits::OUTBOX_HOLD_MAX` (24 h, EMAIL §4.4).
+Exception : une réponse dont la boîte est inutilisable (identifiants ou chiffrement refusés, serveur en panne) garde un essai par heure jusqu'à `limits::OUTBOX_HOLD_MAX` (24 h, EMAIL §4.4).
 Pour SMTP, la sémantique « au plus une fois » est approchée en générant le `Message-ID` **avant** l'envoi et en ne relançant pas
 une tentative dont le résultat est inconnu sans vérifier d'abord le dossier « Envoyés » via IMAP (EMAIL.md §4.4).
 
@@ -329,7 +330,7 @@ une seule instance est supportée, et tout est remis à zéro au redémarrage. *
 
 Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 déc. 2026) : `/`, `/ping`, `/events` (P1-T8c), `/parole`, `/invitation/{token}` (+ `/options`, `/passkey`), `/login` (+ `/options`, `/finish`, `/recovery`),
 `/logout`, `/sessions/others`, `/preferences/language`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/search` (P1-T21e1), `/search/bulk` (P1-T21e2), `/c/{number}`,
-`/c/{number}/{history,reply,draft,preview,resend,cancel,note,assign,status,priority,language,tag,untag,presence}`, `/c/{number}/files` (+ `/new`, `/{id}/remove`, P1-T7d1), `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}` (copie d'une pièce jointe, P1-T7c1), `/c/{number}/responses` (+ `/{id}`, P1-T12d2), `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/admin/emails`, `/admin/team` (P5-T14d2a) (+ `/{id}`, `/{id}/role`, `/{id}/access`, P5-T14d2b1, `/{id}/extras`, P5-T14d2b2 ; `/{id}/sessions`, P2-T21b ; `/admin/team/invite`, P5-T14d2b3, `/admin/team/invite/revoke`, P5-T14d2b4), `/responses` (P1-T12c1) (+ `/settings`, `/{id}`, `/{id}/revise`, P1-T12c2 ; `/{id}/manage`, P1-T12c3 ; `/{id}/passage`, P1-T21f4a ; `/{id}/origin` et `?add=`, P1-T21f4b), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
+`/c/{number}/{history,reply,draft,preview,resend,cancel,note,assign,status,priority,language,tag,untag,presence}`, `/c/{number}/files` (+ `/new`, `/{id}/remove`, P1-T7d1), `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}` (copie d'une pièce jointe, P1-T7c1), `/c/{number}/responses` (+ `/{id}`, P1-T12d2), `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/admin/emails`, `/admin/team` (P5-T14d2a) (+ `/{id}`, `/{id}/role`, `/{id}/access`, P5-T14d2b1, `/{id}/extras`, P5-T14d2b2 ; `/{id}/sessions`, P2-T21b ; `/admin/team/invite`, P5-T14d2b3, `/admin/team/invite/revoke`, P5-T14d2b4), `/responses` (P1-T12c1) (+ `/settings`, `/new`, P1-T22d ; `/{id}`, `/{id}/revise`, P1-T12c2 ; `/{id}/manage`, P1-T12c3 ; `/{id}/passage`, P1-T21f4a ; `/{id}/origin`, P1-T21f4b ; `?lang=` et `?view=late`, P1-T22d), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
 
 **Existe** — session (P2-T21) : chaque route prend un extracteur de `web::session` (`Signed`, `Reread`, `Background`) ; les seules routes sans lui sont la liste publique de `crates/web/tests/session_required.rs`, comparée au routeur. Un refus CSRF porte `X-Waqf-Refused: csrf`, que la page traduit par « rechargez ».
 
@@ -362,7 +363,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | Succès : `HX-Location` (même page relue sans rechargement, fusion de `#main`, P1-T20c), avec `fait`, `vers` et `suite` dans l'adresse après un geste qui clôt ou transmet (bandeau, P1-T22f) ; 409 et confirmation pour résoudre sans réponse (`confirm=1`) | **Existe** : `assign`, `status`, `priority`, `language`, et `tag` / `untag` (pas `/tags`) |
 | POST | `/c/{number}/presence` | viewer | Battement (`kind=viewing`, ou `composing` réservé à qui peut répondre) ; renvoie les collègues présents | **Existe** (P1-T11c) |
 | GET | `/events` | viewer | SSE : `conv` (identifiant d'une demande changée) ou `resync` ; tout rôle (toute l'équipe voit toutes les demandes) ; 8 flux par agent, 200 en tout, 5 min puis réouverture | **Existe** (P1-T8c) |
-| GET/POST | `/responses` | agent (réservée aux agents) ; publique avec D5 ou D10 (`CanEditSharedResponses`, P5-T14c2a) | Bibliothèque de réponses : liste, création, lecture, modification, traduction, archivage, vérification, responsable, portée | **Existe** (P1-T12c1, T12c2, T12c3) |
+| GET/POST | `/responses` (+ `/new`, `/{id}`) | agent (réservée aux agents) ; publique avec D5 ou D10 (`CanEditSharedResponses`, P5-T14c2a) | Bibliothèque de réponses : liste, création, lecture, modification, traduction, archivage, vérification, responsable, portée | **Existe** (P1-T12c1, T12c2, T12c3, T22d) |
 | GET | `/c/{number}/responses` (+ `/{id}`) | agent, kb_editor, admin | Insertion d'une réponse dans une demande : liste des réponses actives, texte rendu dans la langue du contact et actions de la macro (JSON, rien n'est écrit) | **Existe** (P1-T12d2, palette T12d3, actions T12e4) |
 | GET/POST | `/kb/…` (sauf `/kb/bot/…`) | kb_editor | Articles, bulletins | **Prévu** (P4-T1) |
 | GET/POST | `/kb/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |
@@ -372,7 +373,8 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | GET | `/w/v1/search?q&lang` | public | Widget | **Prévu** (P3-T1) |
 | GET | `/w/v1/bot?lang` | public | Table d'écrans de la version en ligne (BOT §9) ; aucun paramètre de version, aucune session | **Prévu** (P5-T4) |
 | POST | `/w/v1/bot/step` | public | Pas suivant calculé par le serveur, pour l'IA seulement (le bot à boutons suit la table) | **Prévu** (P7-T1) |
-| POST | `/w/v1/conversations` | public | Création (preuve de travail + limites) | **Prévu** (P3-T1) |
+| GET | `/w/v1/challenge` | public | Défi de preuve de travail signé | **Prévu** (P3-T1d) |
+| POST | `/w/v1/conversations` | public | Création (preuve de travail + limites) | **Prévu** (P3-T1d) |
 | GET/POST | `/w/v1/track/{token}` | public (jeton) | Suivi | **Prévu** (P3-T3) |
 
 Existent en plus de ce tableau : `/parole`, `/c/{number}/files…`, `/c/{number}/preview`, `/invitation/…`, `/login/recovery`, `/passkeys…`, `/reauth…`, `/recovery-codes`, `/sessions/others`, `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}`, `/static/…`, `/healthz`, `/readyz`, `/tasksz`.

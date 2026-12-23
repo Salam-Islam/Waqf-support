@@ -12,6 +12,7 @@ mod assets;
 mod attachment;
 pub mod client_ip;
 mod clock;
+pub mod contact_challenge;
 mod conversation_page;
 mod csrf;
 mod done;
@@ -32,6 +33,7 @@ mod os_rng;
 mod parole;
 mod response_edit;
 mod response_insert;
+mod response_list;
 mod response_manage;
 mod responses_page;
 mod search;
@@ -310,6 +312,7 @@ fn build(
             "/responses/settings",
             post(responses_page::settings).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
+        .route("/responses/new", get(responses_page::new))
         .route("/c/{number}/responses", get(response_insert::list))
         .route("/c/{number}/responses/{id}", get(response_insert::insert))
         .route("/responses/{id}", get(response_edit::page))

@@ -15,6 +15,7 @@ use domain::response::forbidden;
 use domain::source::{QuestionWords, Source, SourceId};
 use domain::{Locale, limits};
 
+use crate::personal::Known;
 use crate::redact::{Redacted, redact};
 
 /// Pourquoi il n'y a pas de contexte. Aucune variante ne porte de contenu.
@@ -50,12 +51,13 @@ pub struct Question {
 }
 
 impl Question {
-    pub fn prepare(raw: &str) -> Result<Self, ContextError> {
+    /// `known` : le nom et l'adresse du contact déjà en base, à donner à chaque appel, comme à [`redact`].
+    pub fn prepare(raw: &str, known: &[Known<'_>]) -> Result<Self, ContextError> {
         let (text, overflow) = clean(raw);
-        let masked = redact(&text).map_err(|_| ContextError::TooLarge)?;
+        let masked = redact(&text, known).map_err(|_| ContextError::TooLarge)?;
         let whole = masked.text().len();
         let sure = if overflow {
-            masked.text().char_indices().nth_back(limits::AI_QUESTION_UNSURE_TAIL_CHARS - 1).map_or(0, |(at, _)| at)
+            masked.text().char_indices().nth_back(unsure_tail(known) - 1).map_or(0, |(at, _)| at)
         } else {
             whole
         };
@@ -71,6 +73,15 @@ impl Question {
     pub fn words(&self) -> Option<QuestionWords> {
         QuestionWords::parse(&self.masked.without_tags())
     }
+}
+
+/// Caractères jetés à la fin d'un texte trop long : la plus longue donnée qui, coupée là, échapperait au masquage. Une
+/// valeur connue n'est reconnue qu'entière.
+fn unsure_tail(known: &[Known<'_>]) -> usize {
+    let reach = |k: &Known<'_>| match k {
+        Known::Name(text) | Known::Exact(text) => text.chars().count() * limits::AI_REDACT_REACH,
+    };
+    known.iter().map(reach).max().unwrap_or(0).max(limits::AI_QUESTION_UNSURE_TAIL_CHARS)
 }
 
 /// Une source telle que le modèle la lit : une citation se vérifie contre ce texte (V3, P6-T5).
@@ -102,10 +113,10 @@ pub(crate) fn neutral(c: char) -> char {
 
 /// Poids d'un caractère de nos textes (consignes, sources), en tiers de jeton (`AI_TOKEN_WEIGHT`) : lettre latine ou
 /// blanc 1 ; lettre grecque, cyrillique, hébraïque ou arabe 2 ; voyelle arabe écrite, chiffre, ponctuation, emoji, autre
-/// écriture 3. Une estimation, pas un majorant : ces textes sont écrits par l'équipe. La question et les marqueurs, eux,
+/// écriture 3 ; jamais moins que ses octets, que `ChatRequest::new` compte. Une estimation, pas un majorant : ces textes sont écrits par l'équipe. La question et les marqueurs, eux,
 /// comptent un jeton par octet ([`bytes_weight`]).
 fn char_weight(c: char) -> usize {
-    match c {
+    let weight = match c {
         _ if c.is_whitespace() => 1,
         '\0'..='\u{024F}' if c.is_alphabetic() => 1,
         '\u{0610}'..='\u{061A}' | '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{06D6}'..='\u{06ED}' => {
@@ -113,7 +124,8 @@ fn char_weight(c: char) -> usize {
         }
         '\u{0370}'..='\u{08FF}' if c.is_alphabetic() => 2,
         _ => limits::AI_TOKEN_WEIGHT,
-    }
+    };
+    weight.max(c.len_utf8())
 }
 
 fn weight(text: &str) -> usize {
@@ -125,8 +137,8 @@ fn bytes_weight(text: &str) -> usize {
     limits::AI_TOKEN_WEIGHT * text.len()
 }
 
-/// Question nettoyée : `\r\n` en `\n`, tout autre séparateur de ligne en espace (le masquage ne lit pas un numéro à
-/// travers une fin de ligne), signes invisibles retirés, chevrons neutralisés. Au plus `AI_REDACT_MAX_CHARS` caractères ;
+/// Question nettoyée : `\r\n` en `\n`, tout autre séparateur de ligne en espace (le masquage ne connaît que
+/// `\n` comme fin de ligne), signes invisibles retirés, chevrons neutralisés. Au plus `AI_REDACT_MAX_CHARS` caractères ;
 /// au-delà (vrai), le mot entamé est retiré.
 fn clean(raw: &str) -> (String, bool) {
     let mut text = String::new();
@@ -222,11 +234,11 @@ mod tests {
     }
 
     fn build(sources: &[Source], question: &str) -> R<Context> {
-        Ok(assemble(RULES, Locale::parse("ar")?, sources, Question::prepare(question)?, Nonce(NONCE))?)
+        Ok(assemble(RULES, Locale::parse("ar")?, sources, Question::prepare(question, &[])?, Nonce(NONCE))?)
     }
 
     fn refused(sources: &[Source], question: &str) -> R<ContextError> {
-        let context = Question::prepare(question)
+        let context = Question::prepare(question, &[])
             .and_then(|question| assemble(RULES, Locale::parse("ar").unwrap(), sources, question, Nonce(NONCE)));
         match context {
             Ok(_) => Err("contexte accepté".into()),
@@ -267,7 +279,7 @@ mod tests {
         let ids: Vec<SourceId> = context.sources.iter().map(|s| s.id).collect();
         assert_eq!(ids, [sources[0].id, sources[1].id]);
         assert_eq!(context.sources[1].text, "Réglages › Heure", "le texte cité est celui que le modèle a lu");
-        ChatRequest::new(&context.instructions, &context.question, 10, Reasoning::On)?;
+        ChatRequest::new(&context.instructions, &context.question, limits::AI_OUTPUT_TOKENS_MAX, Reasoning::On)?;
         Ok(())
     }
 
@@ -311,7 +323,7 @@ mod tests {
     #[test]
     fn ac_p6_t2_line_separators_do_not_split_numbers() -> R {
         for sep in ["\r", "\u{85}", "\u{2028}", "\u{2029}", "\u{B}", "\u{C}"] {
-            let question = Question::prepare(&["06", "12", "34", "56", "78"].join(sep))?;
+            let question = Question::prepare(&["06", "12", "34", "56", "78"].join(sep), &[])?;
             assert_eq!(question.masked.text(), "[TEL_1]", "{sep:?}");
         }
         Ok(())
@@ -321,7 +333,7 @@ mod tests {
     #[test]
     fn ac_p6_t2_search_words_hold_no_personal_data() -> R {
         let words = |text: &str| -> R<Vec<String>> {
-            Ok(Question::prepare(text)?.words().map(|w| w.as_slice().to_vec()).unwrap_or_default())
+            Ok(Question::prepare(text, &[])?.words().map(|w| w.as_slice().to_vec()).unwrap_or_default())
         };
         let text =
             "Écran noir, ali.dupont@example.org, 06 12 34 56 78, www.exemple.org/jeton, code ab12cd et ٣٤٥, [TXT_9]";
@@ -337,14 +349,14 @@ mod tests {
         for letter in ["a", "ش", "屏", "📺"] {
             let exact = format!("mot {}{}", letter.repeat((max - 8) / letter.len()), " fin");
             let exact = format!("{exact}{}", "s".repeat(max - exact.len()));
-            let question = Question::prepare(&exact)?;
+            let question = Question::prepare(&exact, &[])?;
             assert!(!question.cut && question.masked.text() == exact, "{letter}");
-            let question = Question::prepare(&format!("{exact}s"))?;
+            let question = Question::prepare(&format!("{exact}s"), &[])?;
             assert!(question.cut);
             assert_eq!(Some(question.masked.text()), exact.rsplit_once(' ').map(|(head, _)| head), "{letter}");
         }
         // Un seul mot plus long que la borne, déjà masqué : coupé entre deux caractères.
-        let question = Question::prepare(&"é".repeat(max))?;
+        let question = Question::prepare(&"é".repeat(max), &[])?;
         assert!(question.cut && question.masked.text() == "é".repeat(max / 2));
         // Coupé au milieu d'une adresse, d'un numéro ou d'un IBAN de n'importe quel pays : aucun reste.
         let secrets = [
@@ -364,7 +376,7 @@ mod tests {
                 for room in 1..60 {
                     // À la seconde borne, une longue adresse web laisse la fin du texte dans la question masquée.
                     let head = format!("{start}{}", "b".repeat(limit - room - start.len()));
-                    let question = Question::prepare(&format!("{head} {secret} suite"))?;
+                    let question = Question::prepare(&format!("{head} {secret} suite"), &[])?;
                     let text = question.masked.text();
                     for piece in ["ali", "WEST", "ABNA", "MALT", "GB", "NL", "MT", "06", "12", "49", "33"] {
                         assert!(!text.contains(piece), "{piece} de {secret}, {limit} moins {room}");
@@ -381,9 +393,63 @@ mod tests {
         let url = format!("www.exemple.org/{}", "b".repeat(6_984));
         // 7 000 caractères d'adresse, puis 333 mots entiers ; les 200 derniers caractères tiennent 66 mots et les deux
         // lettres d'un autre : 266 restent. Un caractère de plus ou de moins en ferait partir un autre.
-        let question = Question::prepare(&format!("{url}{}", " mm".repeat(400)))?;
+        let question = Question::prepare(&format!("{url}{}", " mm".repeat(400)), &[])?;
         assert!(question.cut);
         assert_eq!(question.masked.text(), format!("[URL_1]{}", " mm".repeat(266)));
+        Ok(())
+    }
+
+    /// Une valeur connue du contact, coupée à l'une des deux bornes, ne laisse aucun de ses mots, même longue et écrite
+    /// avec des trous ; elle est masquée comme les autres dans une question courte.
+    #[test]
+    fn ac_p6_t2_known_values_masked_before_the_cut() -> R {
+        let address = "Résidence les Oliviers, bâtiment Cèdre, escalier gauche, porte verte, lieu dit Hautbois, commune de \
+                       Valfleuri, canton de Montclair, province de Sudaria, région du Grandlac, pays Imaginaire";
+        let known = [Known::Name("Yo Li"), Known::Exact(address)];
+        let question = Question::prepare(&format!("Bonjour, Yo Li, {address}"), &known)?;
+        assert_eq!(question.masked.text(), "Bonjour, [NOM_1], [ADR_1]");
+        assert!(!question.cut);
+        let spread = address.replace(' ', "  \n ");
+        let start = format!("{}www.exemple.org/", "mot ".repeat(300));
+        for secret in [address, spread.as_str(), "Yo  \n Li"] {
+            for room in 1..secret.chars().count() {
+                let head = format!("{start}{}", "b".repeat(limits::AI_REDACT_MAX_CHARS - room - start.len()));
+                let question = Question::prepare(&format!("{head} {secret} suite"), &known)?;
+                for piece in ["Résidence", "Oliviers", "Cèdre", "Hautbois", "Sudaria", "Yo", "Li"] {
+                    assert!(!question.masked.text().contains(piece), "{piece}, moins {room}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Nom annoncé, adresse postale, mot de passe et numéro replié (audit du 22 déc. 2026) : coupés, aucun reste.
+    #[test]
+    fn ac_p6_t2_announced_values_cut_without_leaking_a_piece() -> R {
+        let secrets = [
+            "je m'appelle Yacine Benali",
+            "12 bis rue des Lilas, 69003 Valfleuri",
+            "221 Upper Baker Street",
+            "mot de passe : Zx9!kq",
+            "06 12\n> 34 56 78",
+            "GB82 - WEST - 1234 - 5698 - 7654 - 32",
+        ];
+        for secret in secrets {
+            for (start, limit) in [
+                ("mot ".to_owned(), limits::AI_QUESTION_MAX_BYTES),
+                (format!("{}www.exemple.org/", "mot ".repeat(100)), limits::AI_REDACT_MAX_CHARS),
+            ] {
+                for room in 1..60 {
+                    let head = format!("{start}{}", "b".repeat(limit - room - start.len()));
+                    let question = Question::prepare(&format!("{head} {secret} suite"), &[])?;
+                    let pieces =
+                        ["Yacine", "Benali", "Lilas", "Valfleuri", "Upper", "Baker", "Zx9", "12", "34", "WEST", "GB"];
+                    for piece in pieces {
+                        assert!(!question.masked.text().contains(piece), "{piece} de {secret}, {limit} moins {room}");
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -411,19 +477,31 @@ mod tests {
         let context = build(&many, &format!("a {}", "@ ".repeat(3_000)))?;
         assert!(context.question_cut && context.question.text().len() <= limits::AI_QUESTION_MAX_BYTES);
         let rules: &'static str = Box::leak("x".repeat(limits::AI_REQUEST_MAX_CHARS).into_boxed_str());
-        let refusal = assemble(rules, Locale::parse("fr")?, &many, Question::prepare("écran")?, Nonce(NONCE)).err();
+        let refusal =
+            assemble(rules, Locale::parse("fr")?, &many, Question::prepare("écran", &[])?, Nonce(NONCE)).err();
         assert_eq!(refusal, Some(ContextError::TooLarge));
         Ok(())
     }
 
     #[test]
     fn ac_p6_t2_weight_is_cautious() {
-        assert_eq!(weight("Écran noir"), 10);
+        assert_eq!(weight("Écran noir"), 11);
         assert_eq!(weight("شاشة"), 8);
         assert_eq!(weight("شَاشَةٌ"), 17, "une voyelle arabe écrite vaut un jeton");
         assert_eq!(weight("экран"), 10);
-        assert_eq!(weight("12.📺屏"), 15);
+        assert_eq!(weight("12.📺屏"), 16);
         assert_eq!(weight("٣،"), 6, "chiffre et virgule arabes");
+    }
+
+    /// Consignes et sources pleines de lettres accentuées (deux octets) : ce qui est assemblé tient dans la requête, sortie comprise.
+    #[test]
+    fn ac_p6_t2_assembled_context_always_accepted() -> R {
+        let full = "é".repeat(limits::RESPONSE_TEXT_MAX_CHARS);
+        let rules: &'static str = Box::leak("é".repeat(4_000).into_boxed_str());
+        let sources = (1..=5).map(|n| source(n, "Titre", &full)).collect::<R<Vec<_>>>()?;
+        let context = assemble(rules, Locale::parse("fr")?, &sources, Question::prepare("écran", &[])?, Nonce(NONCE))?;
+        ChatRequest::new(&context.instructions, &context.question, limits::AI_OUTPUT_TOKENS_MAX, Reasoning::On)?;
+        Ok(())
     }
 
     /// La borne est exacte : la plus longue question qui laisse passer toutes les sources remplit la requête, au poids près.
@@ -525,7 +603,7 @@ mod tests {
             let asked = context.question.text();
             prop_assert!(!asked.contains(['<', '>', '＜', '＞', '@']) && !asked.contains("://"));
             prop_assert!(!asked.chars().any(forbidden) && asked.len() <= limits::AI_QUESTION_MAX_BYTES);
-            prop_assert!(ChatRequest::new(text, &context.question, 10, Reasoning::On).is_ok());
+            prop_assert!(ChatRequest::new(text, &context.question, limits::AI_OUTPUT_TOKENS_MAX, Reasoning::On).is_ok());
         }
     }
 }

@@ -26,6 +26,11 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::WIDGET_MAX_ATTACHMENTS, 3);
     assert_eq!(limits::WIDGET_MAX_ATTACHMENTS_BYTES, 10 * limits::MIB);
     assert_eq!(limits::WIDGET_MAX_MESSAGE_CHARS, 5000);
+    // P3-T1a : preuve de travail et défis utilisés
+    assert_eq!((limits::WIDGET_POW_MIN_BITS, limits::WIDGET_POW_BITS, limits::WIDGET_POW_MAX_BITS), (8, 16, 24));
+    assert_eq!(limits::WIDGET_POW_VALIDITY, Duration::from_secs(600));
+    assert_eq!(limits::WIDGET_SPENT_GRACE, limits::DB_STATEMENT_TIMEOUT * 120); // aucune requête ne dure autant
+    const { assert!(limits::WIDGET_MESSAGE_RAW_MAX_BYTES > limits::WIDGET_MAX_MESSAGE_CHARS * 4) };
     assert_eq!(limits::ATTACHMENT_NAME_MAX_BYTES, 200); // P1-T7
     assert_eq!(limits::ATTACHMENT_SNIFF_BYTES, 64);
     assert_eq!(limits::ATTACHMENTS_SHOWN_MAX, 400); // P1-T7c1 : pièces jointes lues pour une page
@@ -213,10 +218,11 @@ fn ac_p1_t9b_send_shutdown_grace_covers_the_longest_session() {
 /// P6-T2a (AI §3) : sources, mots cherchés, et place de la requête dans le contexte de 8 k jetons du modèle local.
 #[test]
 fn ac_p6_t2_context_limits_match_doc() {
-    assert_eq!((limits::AI_CONTEXT_TOKENS, limits::AI_TOKEN_WEIGHT), (8_192, 3));
+    assert_eq!((limits::AI_CONTEXT_TOKENS, limits::AI_TOKEN_WEIGHT), (8_000, 3));
     assert_eq!((limits::AI_SOURCES_MAX, limits::AI_SOURCES_SCANNED_MAX), (5, 500));
     assert_eq!((limits::AI_QUESTION_WORDS_MAX, limits::AI_QUESTION_WORD_MIN_CHARS), (24, 3));
     assert_eq!((limits::AI_QUESTION_MAX_BYTES, limits::AI_QUESTION_UNSURE_TAIL_CHARS), (2_000, 200));
+    assert_eq!(limits::AI_REDACT_REACH, 5);
     assert_eq!((limits::AI_SOURCE_MIN_SHARE_PERCENT, limits::AI_SOURCE_WORDS_ENOUGH), (30, 3));
     assert_eq!(limits::AI_SOURCE_WORDS_MIN_SHARE_PERCENT, 15);
 }

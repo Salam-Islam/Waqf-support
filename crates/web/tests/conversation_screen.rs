@@ -304,9 +304,9 @@ async fn ac_p1_t8d_details_panel() -> R<()> {
     let (_, html) = get(&app, &format!("/c/WS-{taken}?view=open"), &agent).await?;
     assert!(!html.contains("Me l&#39;assigner") && !html.contains("Me l'assigner"), "déjà assignée");
     // L'état de l'adresse ne se dit que s'il y a un problème, à côté du nom (P1-T21c, CIBLE §2 principe 6).
-    assert!(html.contains("adresse inconnue") && !html.contains("Adresse vérifiée"), "{html}");
+    assert!(html.contains("adresse non confirmée") && !html.contains("Adresse vérifiée"), "{html}");
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &agent).await?;
-    assert!(!html.contains("Adresse vérifiée") && !html.contains("adresse inconnue"));
+    assert!(!html.contains("Adresse vérifiée") && !html.contains("adresse non confirmée"));
     assert!(html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>"));
     // P1-T22b : tous les gestes sur la demande sont dans l'en-tête, nommés en toutes lettres ; 1 jour porte le raccourci z,
     // « Résoudre » le raccourci e ; le panneau de droite n'en a aucun.
@@ -839,7 +839,7 @@ async fn ac_p1_t20_conversation_shows_each_fact_once() -> R<()> {
     let recipient = form.split("<p class=\"reply-recipient\"").nth(1).ok_or("ligne du destinataire")?;
     let recipient = recipient.split("</p>").next().ok_or("fin")?;
     assert!(
-        recipient.contains("<bdi dir=\"ltr\">bilal@example.net</bdi>") && html.contains("adresse inconnue"),
+        recipient.contains("<bdi dir=\"ltr\">bilal@example.net</bdi>") && html.contains("adresse non confirmée"),
         "{recipient}"
     );
     // La ligne précède le champ, qui la cite comme description : un lecteur d'écran la dit en entrant dans le champ.
@@ -859,7 +859,10 @@ async fn ac_p1_t20_conversation_shows_each_fact_once() -> R<()> {
     let (_, html) = get(&app, &format!("/c/WS-{open}"), &agent).await?;
     let form = html.split(&format!("hx-post=\"/c/WS-{open}/reply\"")).nth(1).ok_or("formulaire")?;
     let form = form.split("</form>").next().ok_or("fin du formulaire")?;
-    assert!(form.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>") && !html.contains("adresse inconnue"), "{form}");
+    assert!(
+        form.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>") && !html.contains("adresse non confirmée"),
+        "{form}"
+    );
     Ok(())
 }
 
@@ -891,14 +894,14 @@ async fn ac_p1_t20_conversation_screen_stays_compact() -> R<()> {
     assert!(title.ends_with("<h1><bdi>Horaires faux depuis lundi</bdi>"), "{title}");
     assert!(rest.contains(">Nadia</bdi>") && rest.contains("id=\"address-alert\""), "{rest}");
     // Une seule mise en garde sur l'adresse, à côté du nom (P1-T21c).
-    assert_eq!(without_palette(&html).matches("adresse inconnue").count(), 1, "{html}");
+    assert_eq!(without_palette(&html).matches("adresse non confirmée").count(), 1, "{html}");
     let (_, aside) = html.split_once("<details class=\"fiche\"").ok_or("panneau")?;
-    assert!(!aside.contains("inconnue") && aside.contains("nadia@example.net"), "{aside}");
+    assert!(!aside.contains("non confirmée") && aside.contains("nadia@example.net"), "{aside}");
     assert!(aside.contains(&format!(">WS-{current}<")), "{aside}");
     assert!(html.contains("<p id=\"cancel-expired\" class=\"visually-hidden\" role=\"status\"></p>"), "{html}");
     // Sans champ de réponse, la mise en garde reste à côté du nom.
     let (_, html) = get(&app, &format!("/c/WS-{current}"), &viewer).await?;
-    assert_eq!(without_palette(&html).matches("adresse inconnue").count(), 1, "{html}");
+    assert_eq!(without_palette(&html).matches("adresse non confirmée").count(), 1, "{html}");
     Ok(())
 }
 
@@ -989,12 +992,12 @@ async fn ac_p1_t22_request_reads_as_one_flow() -> R<()> {
     assert_eq!(between(&html, "<button class=\"btn\">", "</button>")?, "Envoyer");
     // L'exception sur l'adresse : en mots, une fois, à côté du nom ; rien quand l'adresse est vérifiée.
     let header = between(&html, "<header class=\"conv-header\">", "</header>")?;
-    assert!(header.contains("id=\"address-alert\">adresse inconnue<"), "{header}");
-    assert_eq!(html.matches("adresse inconnue").count(), 1, "{html}");
+    assert!(header.contains("id=\"address-alert\">adresse non confirmée<"), "{header}");
+    assert_eq!(html.matches("adresse non confirmée").count(), 1, "{html}");
     let karim = new_contact(&pool, "Karim", "karim@example.net", true).await?;
     let other = conv(&pool, &karim, "Écran", "open", 60).await?;
     let (_, html) = get(&app, &format!("/c/WS-{other}"), &agent).await?;
-    assert!(!without_palette(&html).contains("adresse inconnue"), "{html}");
+    assert!(!without_palette(&html).contains("adresse non confirmée"), "{html}");
     Ok(())
 }
 
