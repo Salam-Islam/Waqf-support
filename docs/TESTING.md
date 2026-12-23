@@ -25,7 +25,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Corpus email | `fixtures/mail/*.eml` (37 fichiers synthétiques) | `mail` | `just check` | en place ; corpus complet de 100 `.eml` : prévu (P1-T17) |
 | Test de mutation sur le diff | `cargo-mutants` (`--in-diff`, §6) | code Rust modifié par la PR | CI (job `mutants`, sur PR) + `just mutants-diff` | en place |
 | Mutation complète avec seuils | `cargo-mutants` | `domain`, `mail::thread`, `ai::verify` | chaque semaine | prévu (P2-T2b) |
-| Simulation déterministe | crate `sim` (`MemoryRepo` et sa batterie de contrat commune avec `PgRepo`, P2-T1a ; simulateur `sim::world`, graines rejouées de `crates/sim/regressions.txt`, `just sim SEED=…`, P2-T1b) | domaine, `MemoryRepo`, réception et envoi modélisés | 200 graines à chaque `just check` ; la nuit de 1 000 graines et le sous-ensemble sur PostgreSQL ne sont pas branchés (CI non modifiée, proposé dans la PR) | en place |
+| Simulation déterministe | crate `sim` (`MemoryRepo` et sa batterie de contrat commune avec `PgRepo`, P2-T1a ; simulateur `sim::world`, graines rejouées de `crates/sim/regressions.txt`, `just sim SEED=…`, P2-T1b) | domaine, `MemoryRepo`, réception et envoi modélisés ; et le vrai code de `store` et `jobs` sur PostgreSQL, comparé au modèle et arrêté à un ordre SQL choisi (`sim/tests/postgres`, `just sim-pg`, P2-T1c1) | 200 graines en mémoire et 6 sur PostgreSQL à chaque `just check` ; la nuit de 1 000 graines n'est pas branchée (P2-T1c4, change la CI) | en place |
 | Preuves bornées | `kani` | `domain` (`proofs.rs`, 16 preuves) | CI (job `kani`, si `domain` change) | en place ; K8, K9 : prévu (P2-T2b) ; K5 retirée (9 déc. 2026) |
 | Fuzzing | `cargo-fuzz` | parseurs email, nettoyage HTML, normalisation, jeton de réponse | 10 min par cible chaque nuit | prévu (P2-T3) |
 | Bout en bout | `@playwright/test` sous Chromium seulement (2 fichiers : enrôlement passkey, CSP htmx) | parcours agent | CI (job `e2e`) + `just e2e` | en place ; parcours de la §5 : voir la §5 |
@@ -45,7 +45,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Mutation complète (mutants survivants non justifiés) | `domain` ≥ 90 % tués ; `mail::thread`, `ai::verify` ≥ 85 % | prévu (P2-T2b) |
 | Couverture de lignes (indicative, `cargo-llvm-cov`) | `domain` ≥ 95 %, global ≥ 80 % | non planifié (la mutation la remplace) |
 | Corpus email | 100 % des fils et classifications attendus | en place (sur 37 fichiers) |
-| Simulation | 0 violation d'invariant sur les graines de CI | en place (200 graines, P2-T1b) |
+| Simulation | 0 violation d'invariant sur les graines de CI | en place (200 graines en mémoire, P2-T1b ; 6 sur PostgreSQL, P2-T1c1) |
 | Kani | toutes les preuves `#[kani::proof]` vérifiées | en place |
 | Widget | ≤ 30 Ko gzip | prévu (P3-T2) |
 | Lighthouse (centre d'aide) | SEO ≥ 95, accessibilité ≥ 95 | prévu (phase P4) |

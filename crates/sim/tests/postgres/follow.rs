@@ -106,17 +106,24 @@ impl Model {
         }
     }
 
+    fn entry(&mut self, index: usize) -> Result<&mut Registered, Error> {
+        self.registry.get_mut(index).ok_or_else(|| "email inconnu".into())
+    }
+
     /// Chaque email en attente : début compté, écriture, début oublié. Mort `PROCESS_MAX_STARTS` fois en chemin, il est
     /// mis en échec sans être relu.
     fn process(&mut self, now: Timestamp, seen: &Observed<'_>) -> Result<(), Error> {
-        let waiting: Vec<usize> = (0..self.registry.len()).filter(|i| self.registry[*i].outcome.is_none()).collect();
+        let waiting: Vec<usize> =
+            self.registry.iter().enumerate().filter(|(_, r)| r.outcome.is_none()).map(|(i, _)| i).collect();
         for index in waiting.into_iter().take(usize::from(limits::PROCESS_BATCH_MAX)) {
-            self.registry[index].starts += 1;
+            let entry = self.entry(index)?;
+            entry.starts += 1;
+            let (starts, sha) = (u32::try_from(entry.starts)?, entry.sha.clone());
             if seen.stops_here(self) {
                 return Ok(());
             }
-            if u32::try_from(self.registry[index].starts)? > limits::PROCESS_MAX_STARTS {
-                self.registry[index].outcome = Some(Settled::Failed);
+            if starts > limits::PROCESS_MAX_STARTS {
+                self.entry(index)?.outcome = Some(Settled::Failed);
                 if seen.stops_here(self) {
                     return Ok(());
                 }
@@ -128,17 +135,16 @@ impl Model {
                 Settled::Ingested(id) => id,
                 Settled::Duplicate | Settled::Failed => ConversationId::parse("0190a8f0-0000-7000-8000-ffffffffffff")?,
             };
-            let sha = self.registry[index].sha.clone();
             let letter = self.letters.iter().find(|l| l.sha == sha).ok_or("email jamais déposé")?;
-            self.registry[index].outcome =
-                Some(match self.repo.ingest(letter.key, letter.to, id, letter.language, now)? {
-                    Ingested::Opened(id) | Ingested::Added(id) => Settled::Ingested(id),
-                    Ingested::Duplicate => Settled::Duplicate,
-                });
+            let settled = match self.repo.ingest(letter.key, letter.to, id, letter.language, now)? {
+                Ingested::Opened(id) | Ingested::Added(id) => Settled::Ingested(id),
+                Ingested::Duplicate => Settled::Duplicate,
+            };
+            self.entry(index)?.outcome = Some(settled);
             if seen.stops_here(self) {
                 return Ok(());
             }
-            self.registry[index].starts -= 1;
+            self.entry(index)?.starts -= 1;
             if seen.stops_here(self) {
                 return Ok(());
             }

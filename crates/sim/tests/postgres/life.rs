@@ -533,8 +533,9 @@ impl Life {
         if kind == 0
             && let index = self.pick(self.raws.len())
             && let Some(raw) = self.raws.get(index).cloned()
+            && let Some(sender) = self.senders.get(index).cloned()
+            && let Some(letter) = self.model.letters.get(index).cloned()
         {
-            let (sender, letter) = (self.senders[index].clone(), self.model.letters[index].clone());
             let copy = if self.pick(2) == 0 { raw } else { [b"X-Relay: b\r\n".as_slice(), &raw].concat() };
             return self.deliver(copy, sender, letter);
         }
@@ -809,7 +810,8 @@ impl Life {
     fn learn(&mut self, op: &Op, unchanged: bool) -> Result<(), Error> {
         for (key, id) in self.model.repo.emails() {
             let opener = self.model.letters.iter().position(|l| l.key == key).ok_or("email inconnu")?;
-            self.contacts.entry(id).or_insert_with(|| self.senders[opener].clone());
+            let sender = self.senders.get(opener).ok_or("expéditeur inconnu")?;
+            self.contacts.entry(id).or_insert_with(|| sender.clone());
         }
         if unchanged && matches!(op, Op::Gesture(_) | Op::Queue(..)) {
             self.outcome.stale += 1;

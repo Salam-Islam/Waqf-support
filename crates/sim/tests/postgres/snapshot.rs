@@ -61,7 +61,7 @@ impl Snapshot {
                 let (id, model) = self.events.iter().find(|(id, events)| real.events.get(id) != Some(events))?;
                 let real = real.events.get(id).cloned().unwrap_or_default();
                 let same = model.iter().zip(&real).take_while(|(a, b)| a == b).count();
-                Some(format!("journal {id}\n  modèle : {:?}\n  réel   : {:?}", &model[same..], &real[same..]))
+                Some(format!("journal {id}\n  modèle : {:?}\n  réel   : {:?}", model.get(same..), real.get(same..)))
             })
             .or_else(|| maps("messages reçus", &self.inbound, &real.inbound))
             .or_else(|| maps("réponse", &self.replies, &real.replies))
@@ -102,12 +102,13 @@ pub fn model(repo: &MemoryRepo, registry: &[Registered]) -> Snapshot {
 /// celles qui ont changé sont relues.
 pub type Known = BTreeMap<ConversationId, (String, Conversation)>;
 
+type InboundRow = (Vec<u8>, i16, Option<String>, Option<String>);
 type OutboxRow = (String, i32, i64, Option<i64>, bool, bool, bool, Option<String>);
 
 /// L'état de la base, par la connexion d'administration (hors du relais). Chaque demande doit commencer par
 /// `ConversationOpened`, que le modèle n'écrit pas.
 pub async fn real(admin: &PgPool, known: &mut Known) -> Result<Snapshot, Error> {
-    let registered: Vec<(Vec<u8>, i16, Option<String>, Option<String>)> = sqlx::query_as(
+    let registered: Vec<InboundRow> = sqlx::query_as(
         "SELECT i.raw_sha256, coalesce(s.starts, 0::smallint), o.outcome, m.conversation_id::text
          FROM inbound_emails i LEFT JOIN inbound_starts s ON s.inbound_id = i.id
          LEFT JOIN inbound_outcomes o ON o.inbound_id = i.id LEFT JOIN messages m ON m.id = o.message_id

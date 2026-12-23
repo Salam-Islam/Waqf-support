@@ -6,7 +6,8 @@
 //! Limites connues :
 //! - il n'y a aucune table `messages` : tout lien de l'outbox vers un message (`message_id`, ou celui que le déclencheur
 //!   `outbox_fill_message_id` recopie de la charge utile d'un `send_email`) est refusé comme une clé étrangère
-//!   manquante (23503) ;
+//!   manquante (23503) ; les réponses publiques suivies par `memory::delivery` passent par `queue_reply`, jamais
+//!   par `commit` ;
 //! - la valeur recopie suit la grammaire du type `uuid` (casse, tirets après un groupe de quatre, accolades) ; une valeur
 //!   JSON non textuelle est lue par son texte JSON, comme `->>` ;
 //! - les aides de préparation (`insert`, `add_agent`, `add_tag`) ne connaissent pas les contacts ni les boîtes mail :

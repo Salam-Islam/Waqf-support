@@ -100,10 +100,10 @@ async fn message(from: &mut TcpStream) -> Result<(u8, Vec<u8>), Error> {
     let mut head = [0_u8; 5];
     from.read_exact(&mut head).await?;
     let length = u32::from_be_bytes([head[1], head[2], head[3], head[4]]);
-    let mut whole = head.to_vec();
-    whole.resize(usize::try_from(length)? + 1, 0);
-    from.read_exact(&mut whole[5..]).await?;
-    Ok((head[0], whole))
+    // La longueur annoncée se compte elle-même (4 octets), pas le type.
+    let mut content = vec![0; usize::try_from(length)?.checked_sub(4).ok_or("message trop court")?];
+    from.read_exact(&mut content).await?;
+    Ok((head[0], [head.as_slice(), &content].concat()))
 }
 
 async fn relay(mut client: TcpStream, server: (&str, u16), shared: &Shared) -> Result<(), Error> {
@@ -113,10 +113,10 @@ async fn relay(mut client: TcpStream, server: (&str, u16), shared: &Shared) -> R
     // Le message d'ouverture n'a pas de type : longueur, puis contenu.
     let mut head = [0_u8; 4];
     client.read_exact(&mut head).await?;
-    let mut startup = head.to_vec();
-    startup.resize(usize::try_from(u32::from_be_bytes(head))?, 0);
-    client.read_exact(&mut startup[4..]).await?;
-    server.write_all(&startup).await?;
+    let mut startup =
+        vec![0; usize::try_from(u32::from_be_bytes(head))?.checked_sub(4).ok_or("ouverture trop courte")?];
+    client.read_exact(&mut startup).await?;
+    server.write_all(&[head.as_slice(), &startup].concat()).await?;
     answer(&mut server, &mut client, true).await?;
     let (mut batch, mut executes) = (Vec::new(), false);
     loop {

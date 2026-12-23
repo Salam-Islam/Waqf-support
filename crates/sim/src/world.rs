@@ -5,14 +5,14 @@
 //! mail restent). Après chaque pas, les invariants de DATA_MODEL qui se voient ici sont vérifiés ; à la fin, une
 //! vidange sans panne vérifie qu'aucune demande n'est perdue et qu'aucun email n'est parti deux fois.
 //!
-//! Hors du champ (dit dans la PR) : les réponses publiques et leur envoi (ils ne passent pas par `commit`), donc
-//! « en attente » et l'auto-résolution ; les jetons (INV-9 : aucun jeton n'existe en mémoire) ; la gestion des comptes
+//! Hors du champ d'ici : les réponses publiques et leur envoi (ils ne passent pas par `commit`), donc
+//! « en attente » et l'auto-résolution (joués sur le vrai code par `tests/postgres`, P2-T1c1) ; les jetons (INV-9 : aucun jeton n'existe en mémoire) ; la gestion des comptes
 //! (aucun pas ne désactive ni ne rétrograde un agent). La panne brutale éprouve le modèle de `MemoryRepo` : le vrai
-//! code de `store::ingest` et de `jobs::notices` n'est pas appelé (P2-T1c : un sous-ensemble sur `PgRepo`).
+//! code de `store::ingest` et de `jobs::notices` n'est appelé que par `tests/postgres`, sur un vrai PostgreSQL.
 //!
 //! INV-4 (aucune réponse en file hors du chemin des réponses) et INV-8 (un administrateur actif) sont contrôlés à
 //! chaque pas mais **sans objet** tant que les réponses publiques et la gestion des comptes ne sont pas simulées : rien
-//! ici ne peut les violer. Ils ne comptent pas comme vérifiés par la simulation (P2-T1c).
+//! ici ne peut les violer. Ils ne comptent pas comme vérifiés par ce simulateur (P2-T1c2, P2-T1c3).
 //!
 //! `testkit` reste une dépendance de test seulement (`ac_p0_t5c_testkit_only_dev_dependency`) : le jeton des agents
 //! simulés vient de l'appelant (`Grant`, `testkit::active_principal` dans les tests et `just sim`).
