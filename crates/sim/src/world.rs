@@ -5,14 +5,14 @@
 //! mail restent). Après chaque pas, les invariants de DATA_MODEL qui se voient ici sont vérifiés ; à la fin, une
 //! vidange sans panne vérifie qu'aucune demande n'est perdue et qu'aucun email n'est parti deux fois.
 //!
-//! Hors du champ (dit dans la PR) : les réponses publiques et leur envoi (ils ne passent pas par `commit`), donc
-//! « en attente » et l'auto-résolution ; les jetons (INV-9 : aucun jeton n'existe en mémoire) ; la gestion des comptes
+//! Hors du champ d'ici : les réponses publiques et leur envoi (ils ne passent pas par `commit`), donc
+//! « en attente » et l'auto-résolution (joués sur le vrai code par `tests/postgres`, P2-T1c1) ; les jetons (INV-9 : aucun jeton n'existe en mémoire) ; la gestion des comptes
 //! (aucun pas ne désactive ni ne rétrograde un agent). La panne brutale éprouve le modèle de `MemoryRepo` : le vrai
-//! code de `store::ingest` et de `jobs::notices` n'est pas appelé (P2-T1c : un sous-ensemble sur `PgRepo`).
+//! code de `store::ingest` et de `jobs::notices` n'est appelé que par `tests/postgres`, sur un vrai PostgreSQL.
 //!
 //! INV-4 (aucune réponse en file hors du chemin des réponses) et INV-8 (un administrateur actif) sont contrôlés à
 //! chaque pas mais **sans objet** tant que les réponses publiques et la gestion des comptes ne sont pas simulées : rien
-//! ici ne peut les violer. Ils ne comptent pas comme vérifiés par la simulation (P2-T1c).
+//! ici ne peut les violer. Ils ne comptent pas comme vérifiés par ce simulateur (P2-T1c2, P2-T1c3).
 //!
 //! `testkit` reste une dépendance de test seulement (`ac_p0_t5c_testkit_only_dev_dependency`) : le jeton des agents
 //! simulés vient de l'appelant (`Grant`, `testkit::active_principal` dans les tests et `just sim`).
@@ -26,13 +26,13 @@ use std::time::Duration;
 use domain::authz::{Denied, Principal, can_assign, can_note, can_reception};
 use domain::conversation::{ConversationStatus, Outcome, Priority, Trigger, transition};
 use domain::decide::{Command, Conversation, Event, State, apply, decide};
-use domain::ports::Rng;
+use domain::ports::{Rng, SendFailure};
 use domain::role::Role;
 use domain::sla::AutoDelays;
-use domain::{AgentId, ConversationId, Locale, TagId, Timestamp, limits};
-use store::conversation::{Aging, Change, Committed, OutboxKind, RepoError, event_record};
+use domain::{AgentId, ConversationId, Locale, TagId, Timestamp, Version, limits};
+use store::conversation::{Aging, Change, OutboxKind, RepoError, event_record};
 
-use crate::memory::{AgentState, Attempt, Claim, DeadReason, Delivery, EmailKey, Ingested, MemoryRepo, TagState};
+use crate::memory::{AgentState, Claim, DeadReason, Delivery, EmailKey, Ingested, MemoryRepo, TagState};
 use crate::repo::Repo;
 
 /// Début de chaque scénario (2 déc. 2026, 10 h UTC).
@@ -189,7 +189,7 @@ enum Ingest {
 enum Send {
     Idle,
     Claimed(Claim),
-    Tried(Claim, Attempt),
+    Tried(Claim, Result<(), SendFailure>),
 }
 
 struct World {
@@ -383,14 +383,17 @@ impl World {
                 self.next = self.next.saturating_add(1);
                 let new_id = ConversationId::parse(&format!("0190a8f0-0000-7000-8000-c{:011x}", self.next))
                     .map_err(|e| self.fail("réception", e))?;
-                let ingested = self.repo.ingest(mail.key, mail.to, new_id, self.now);
+                let ingested = self.repo.ingest(mail.key, mail.to, new_id, None, self.now);
                 match ingested.map_err(|e| self.fail("réception", e))? {
                     Ingested::Opened(id) => {
                         let State::Opened(born) = self.load(id)? else { return Err(self.fail("réception", id)) };
                         self.born.insert(id, (*born, 0));
                         self.ingested.insert(mail.key);
                     }
-                    Ingested::Added(_) => _ = self.ingested.insert(mail.key),
+                    Ingested::Added(id) => {
+                        self.ingested.insert(mail.key);
+                        self.received(id)?;
+                    }
                     Ingested::Duplicate => {}
                 }
                 self.ingest = Ingest::Stored(index);
@@ -456,7 +459,7 @@ impl World {
             .map_err(|e| self.fail("dépôt", e))?;
         match result {
             Ok(committed) => {
-                self.accepted(id, &committed)?;
+                self.accepted(id, committed.version)?;
                 let note = decided.events().iter().all(|e| matches!(e, Event::InternalNoteAdded { .. }));
                 if note && self.repo.outbox().len() != outbox_before {
                     return Err(self.fail("INV-2", "une note interne a produit un effet externe"));
@@ -473,14 +476,26 @@ impl World {
         Ok(State::Opened(Box::new(loaded)))
     }
 
+    /// Un message entré dans la demande est une décision (il la rouvre), sauf en indésirable : rien ne change.
+    fn received(&mut self, id: ConversationId) -> Result<(), Violation> {
+        let State::Opened(current) = self.load(id)? else { return Err(self.fail("réception", id)) };
+        if matches!(current.status(), ConversationStatus::Spam { .. }) {
+            return Ok(());
+        }
+        if current.status() != ConversationStatus::Open {
+            return Err(self.fail("réception", "un message du contact n'a pas rouvert la demande"));
+        }
+        self.accepted(id, current.version())
+    }
+
     /// INV-3 : une décision écrite donne exactement la version suivante.
-    fn accepted(&mut self, id: ConversationId, committed: &Committed) -> Result<(), Violation> {
+    fn accepted(&mut self, id: ConversationId, version: Version) -> Result<(), Violation> {
         let count = self.born.get_mut(&id).map(|(_, count)| {
             *count = count.saturating_add(1);
             *count
         });
-        if count != Some(committed.version.get()) {
-            return Err(self.fail("INV-3", format!("version {} après {count:?} décisions", committed.version.get())));
+        if count != Some(version.get()) {
+            return Err(self.fail("INV-3", format!("version {} après {count:?} décisions", version.get())));
         }
         self.touched.insert(id);
         Ok(())
@@ -508,7 +523,7 @@ impl World {
             ready(self.repo.commit(change)).map_err(|e| self.fail("dépôt", e))?.map(Some)
         };
         match written {
-            Ok(Some(committed)) => self.accepted(id, &committed),
+            Ok(Some(committed)) => self.accepted(id, committed.version),
             Ok(None) | Err(RepoError::StaleVersion) => Ok(()),
             Err(other) => Err(self.fail("dépôt", other)),
         }
@@ -519,18 +534,19 @@ impl World {
         match self.send.clone() {
             Send::Idle => {
                 // Chaque passage commence par le balayage, comme `jobs::notices`.
-                self.alerts = self.alerts.saturating_add(self.repo.sweep(now).map_err(|e| self.fail("envoi", e))?);
-                if let Some(claim) = self.repo.claim(now).map_err(|e| self.fail("envoi", e))? {
+                let swept = self.repo.sweep(now).map_err(|e| self.fail("envoi", e))?;
+                self.alerts = self.alerts.saturating_add(swept.lost);
+                if let Some(claim) = self.repo.claim(OutboxKind::NotifyAgent, now).map_err(|e| self.fail("envoi", e))? {
                     self.send = Send::Claimed(claim);
                 }
             }
             Send::Claimed(claim) => {
                 let attempt = match self.pick(SEND_OUT_OF) {
-                    0..SEND_OK_END => Attempt::Sent,
-                    SEND_OK_END..SEND_TRANSIENT_END => Attempt::Transient,
-                    _ => Attempt::Permanent,
+                    0..SEND_OK_END => Ok(()),
+                    SEND_OK_END..SEND_TRANSIENT_END => Err(SendFailure::Transient { code: None }),
+                    _ => Err(SendFailure::Permanent { code: None }),
                 };
-                if attempt == Attempt::Sent {
+                if attempt.is_ok() {
                     let count = self.delivered.entry(claim.key.clone()).or_insert(0);
                     *count = count.saturating_add(1);
                 }
@@ -580,7 +596,7 @@ impl World {
     fn replay(&self, id: ConversationId) -> Result<(), Violation> {
         let Some((born, decisions)) = self.born.get(&id) else { return Ok(()) };
         let mut state = State::Opened(Box::new(born.clone()));
-        for event in self.repo.events_of(id) {
+        for (event, _) in self.repo.events_of(id) {
             if !codes_only(&event_record(&event).1) {
                 return Err(self.fail("INV-11", format!("{} porte une valeur libre", event_record(&event).0)));
             }
@@ -633,7 +649,7 @@ impl World {
             match item.delivery {
                 Delivery::Sent if delivered == 1 => {}
                 Delivery::Dead(DeadReason::Unknown) => unknown = unknown.saturating_add(1),
-                Delivery::Dead(_) if delivered == 0 => {}
+                Delivery::Dead(_) | Delivery::Cancelled if delivered == 0 => {}
                 other => {
                     return Err(self.fail("outbox", format!("{} fini en {other:?}, envoyé {delivered} fois", item.key)));
                 }
@@ -772,25 +788,44 @@ mod tests {
             sent: 5,
             unknown: 3,
             alerts: 3,
-            decisions: 39,
+            decisions: 44,
             elapsed_secs: 328_560,
             trace: 11_012_517_925_032_311_911,
         };
         let forty_two = Report {
             steps: 300,
-            crashes: 4,
+            crashes: 5,
             conversations: 44,
-            emails: 57,
-            sent: 6,
+            emails: 56,
+            sent: 4,
             unknown: 1,
             alerts: 1,
-            decisions: 35,
-            elapsed_secs: 1_187_340,
-            trace: 12_479_613_423_949_307_175,
+            decisions: 34,
+            elapsed_secs: 1_189_260,
+            trace: 6_297_438_420_104_884_789,
         };
         assert_eq!(report(1)?, one);
         assert_eq!(report(42)?, forty_two);
         Ok(())
+    }
+
+    /// Les échéances agissent : une demande reportée dont l'heure est passée est rouverte.
+    #[test]
+    fn ac_p2_t1_sim_timers_wake_snoozed() -> TestResult {
+        for seed in 1..=200 {
+            let mut world = played(seed, SIM_STEPS)?;
+            world.now = world.now.checked_add(Duration::from_secs(3600 * u64::try_from(SNOOZE_MAX_HOURS)?))?;
+            let due = |w: &World| -> TestResult<usize> {
+                Ok(ready(w.repo.due_snoozed(w.now, None, limits::WAKE_BATCH_MAX))??.len())
+            };
+            if due(&world)? == 0 {
+                continue;
+            }
+            world.timers().map_err(|v| v.to_string())?;
+            assert_eq!(due(&world)?, 0, "graine {seed}");
+            return Ok(());
+        }
+        Err("aucune graine ne laisse de demande reportée".into())
     }
 
     #[test]

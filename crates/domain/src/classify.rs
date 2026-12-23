@@ -89,15 +89,14 @@ pub fn classify(email: &ParsedEmail, folder: MailFolder, own: &[String], recent_
             subject.strip_prefix(p).is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_alphanumeric()))
         })
     };
-    let yes = |value: &String| value.starts_with("yes");
     let auto = header("auto-submitted").iter().any(|v| v.split([';', '(', ' ']).next() != Some("no"))
         || [header("x-autoreply"), header("x-autorespond")].concat().iter().any(|v| v != "no")
         || header("precedence").iter().any(|v| v == "auto_reply");
-    // Signal de spam du fournisseur (dossier indésirables, en-têtes posés par son filtre) : avant tout en-tête que
-    // l'expéditeur choisit lui-même (`List-Id`, `Precedence`, `Auto-Submitted`, `X-Waqf-Loop`), sinon un spam en sort
-    // en en posant un (audit du 9 déc. 2026, M2). Une vraie boucle (notre boîte authentifiée, débit) passe avant.
-    let spam =
-        folder == MailFolder::Junk || header("x-spam-flag").iter().any(yes) || header("x-spam-status").iter().any(yes);
+    // Signal de spam du fournisseur : son dossier des indésirables, avant tout en-tête que l'expéditeur choisit lui-même
+    // (`List-Id`, `Precedence`, `Auto-Submitted`, `X-Waqf-Loop`), sinon un spam en sort en en posant un (audit du 9 déc.
+    // 2026, M2). Une vraie boucle (notre boîte authentifiée, débit) passe avant. Les en-têtes `X-Spam-*` ne comptent pas :
+    // ils ne disent pas quel serveur les a posés (audit du 22 déc. 2026, T12) ; ils retiennent seulement l'accusé (`ack`).
+    let spam = folder == MailFolder::Junk;
     if ours || recent_from_sender >= limits::LOOP_MAX_PER_SENDER_PER_HOUR {
         Category::Loop
     } else if spam {

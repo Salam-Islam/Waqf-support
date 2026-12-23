@@ -222,6 +222,22 @@ async fn ac_p1_t5_junk_reply_enters_conversation_without_spam() -> TestResult {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (T12) : un email de la boîte de réception qu'un serveur a marqué `X-Spam-*` ouvre une demande
+/// ordinaire, et rouvre la sienne s'il y répond : on ne sait pas quel serveur l'a marqué.
+#[tokio::test]
+async fn ac_p1_t5_spam_header_in_inbox_stays_an_ordinary_request() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "spam-header").await?;
+    f.receive(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "X-Spam-Flag: YES\r\n", "Question"))
+        .await?;
+    assert_eq!(f.threads().await?, [(1000, "open".to_owned())]);
+    sqlx::query("UPDATE conversations SET status = 'pending'").execute(&f.pool).await?;
+    let marked = "In-Reply-To: <a@example.net>\r\nX-Spam-Status: Yes, score=9.1\r\n";
+    f.receive(MailFolder::Inbox, email("nadia@example.net", "b@example.net", marked, "Toujours éteint.")).await?;
+    assert_eq!(f.threads().await?, vec![(1000, "open".to_owned()); 2]);
+    Ok(())
+}
+
 /// AC-MAIL-IN-3 de bout en bout : une auto-réponse (RFC 3834) du contact rejoint sa conversation en attente sans la
 /// rouvrir.
 #[tokio::test]

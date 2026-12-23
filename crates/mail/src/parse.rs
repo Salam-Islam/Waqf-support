@@ -19,10 +19,10 @@ const CLASSIFICATION_HEADERS: [&str; 10] = [
     "x-autoreply",
     "x-autorespond",
     "list-id",
-    "x-spam-flag",
-    "x-spam-status",
     "x-waqf-loop",
     // Lus seulement pour l'accusé de réception (`domain::ack`).
+    "x-spam-flag",
+    "x-spam-status",
     "return-path",
     "x-auto-response-suppress",
 ];
