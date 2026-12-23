@@ -146,7 +146,8 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-BOT-11 à F-BOT-13 | P5-T1 (lot e), P5-T7, P5-T10, P5-T11, P5-T12, P5-T14 (ADR 0019, BOT §16) |
 | F-BOT-10 | P5-T8 |
 | F-BOT-5 | P7-T1 à P7-T3 |
-| F-HC-1 à F-HC-4, F-KB-1 à F-KB-4 | P4-T1 à P4-T5 |
+| F-HC-1 à F-HC-4, F-KB-1, F-KB-3 | P4-T1 à P4-T5 |
+| F-KB-2, F-KB-4 | P4-T1a (`ac_p4_t1a_state_machine_exhaustive`, `ac_p4_t1a_live_version_by_state`, `ac_p4_t1a_version_numbers_only_grow`, `ac_p4_t1a_translation_source_rule`, `ac_p4_t1a_title_rules`, `ac_p4_t1a_body_rules`, `ac_p4_t1a_slug_rules`, `ac_p4_t1a_article_ids_typed`, `ac_p4_t1a_edit_and_publish_are_separate_rights`, `ac_p4_t1a_invisible_only_text_refused`, `ac_p4_t1a_vocalised_verse_accepted`, `ac_p4_t1a_debug_hides_text`, `ac_p4_t1a_limits_exact`), P4-T1b, P4-T1g (différences) |
 | F-BULLETIN-1 à F-BULLETIN-3 | P4-T4, P5-T14 (droit D24 de la réponse groupée) |
 | F-AI-ASSIST | P6-T1 à P6-T5 |
 | F-AI-ANSWER, F-AI-EVAL | P6-T6, P7-T1 à P7-T3 |
