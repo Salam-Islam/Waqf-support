@@ -566,6 +566,22 @@ async fn ac_p1_t9b_unreadable_line_does_not_stop_the_pass() -> TestResult {
     Ok(())
 }
 
+/// Base gênée pendant la relecture de la réponse : la copie n'est pas perdue, elle est reprise au barème.
+#[tokio::test]
+async fn ac_p1_t9b_database_trouble_is_retried() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    send(&app, Ok(()), None).await?;
+    let folder = Folder::default();
+    sqlx::query("REVOKE SELECT ON reply_files FROM app_rw").execute(&pool).await?;
+    assert_eq!(pass(&app, &folder, DUE).await?, copied(0, 0, 1));
+    assert_eq!(lines(&pool).await?, [(false, false, false, 1, Some("compose_failed".to_owned()))]);
+    sqlx::query("GRANT SELECT ON reply_files TO app_rw").execute(&pool).await?;
+    assert_eq!(pass(&app, &folder, DUE + 60 * SECOND).await?, copied(1, 0, 0));
+    Ok(())
+}
+
 /// Dépôt refusé par le serveur (boîte pleine) : une seule alerte, nouvel essai plus tard. Email trop gros : perdu tout de
 /// suite, avec une alerte.
 #[tokio::test]
