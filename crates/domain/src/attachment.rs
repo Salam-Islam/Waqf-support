@@ -145,8 +145,8 @@ pub fn outgoing_kind(content: &[u8]) -> Result<FileKind, OutgoingError> {
 pub struct FileName(String);
 
 const DEFAULT_NAME: &str = "piece-jointe";
-/// Place gardée pour l'extension ajoutée (un point et au plus quatre lettres).
-const EXTENSION_ROOM: usize = 5;
+/// Place gardée pour l'extension ajoutée (un point et au plus quatre lettres) et le `_` devant un nom réservé.
+const EXTENSION_ROOM: usize = 6;
 /// Ponctuation gardée dans un nom, en plus des lettres et des chiffres de toutes les écritures.
 const KEPT_PUNCTUATION: &str = " ._-()+,@&_";
 /// Noms que Windows réserve à des périphériques, quelle que soit l'extension.

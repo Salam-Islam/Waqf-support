@@ -1,6 +1,6 @@
 //! Règles « prêt » (bloquent la mise en ligne) et conseils (ne bloquent jamais) du graphe du bot (ADR 0019, BOT §16).
-//! Un constat ne porte que des codes et des identifiants : jamais de texte. Pas encore ici (convertisseur de P5-T1e4) :
-//! la marque « procédure officielle » des sujets délicats (F-SENSITIVE-3) et l'état de l'étiquette d'un bloc Marquer.
+//! Un constat ne porte que des codes et des identifiants : jamais de texte. Pas ici : la
+//! marque « procédure officielle » des sujets délicats (F-SENSITIVE-3), que le graphe ne porte pas.
 
 use std::collections::{BTreeMap, BTreeSet};
 

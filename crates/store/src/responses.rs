@@ -167,11 +167,16 @@ fn validated_against(original: &Revision, revision: &Revision) -> bool {
         && response_passage::validated(&response_passage::compare(&original_email, &email, &sources_email))
 }
 
-/// Traduction à revoir (ADR 0022) : ses passages ne traduisent pas, un à un, ceux de l'original en vigueur. Sans
-/// original lisible ni source, rien n'est à jour. L'original ne l'est jamais.
+/// Traduction à revoir (ADR 0022) : ses passages ne traduisent pas, un à un, ceux de l'original en vigueur, ou il en manque
+/// ou en reste. Un texte d'email que la traduction n'a pas du tout ne manque pas : son texte commun le remplace à l'envoi.
+/// Sans original lisible ni source, rien n'est à jour. L'original ne l'est jamais.
 fn late_against(origin: Locale, original: Option<&Revision>, revision: &Revision) -> bool {
     let wanted = original.map(|original| split_both(&original.translation));
-    revision.lang != origin && sources_of(revision).zip(wanted).is_none_or(|(sources, wanted)| sources != wanted)
+    let (common, email) = split_both(&revision.translation);
+    revision.lang != origin
+        && sources_of(revision).zip(wanted).is_none_or(|(sources, wanted)| {
+            sources != wanted || common.len() != wanted.0.len() || (!email.is_empty() && email.len() != wanted.1.len())
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -474,7 +479,9 @@ pub(crate) async fn late_common(
         let own = || revisions.iter().filter(|(r, _)| r == id).map(|(_, r)| r);
         let wanted = own().find(|r| r.lang == origin).map(|r| split_both(&r.translation).0);
         for revision in own().filter(|r| r.lang != origin && served.contains(&r.lang)) {
-            if sources_of(revision).map(|(common, _)| common).zip(wanted.clone()).is_none_or(|(s, w)| s != w) {
+            let passages = split_both(&revision.translation).0.len();
+            let sources_common = sources_of(revision).map(|(common, _)| common);
+            if sources_common.zip(wanted.as_ref()).is_none_or(|(s, w)| s != *w || passages != w.len()) {
                 of.push(id.clone());
                 langs.push(revision.lang.as_str().to_owned());
                 sources.push(origin.as_str().to_owned());

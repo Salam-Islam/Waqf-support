@@ -14,7 +14,7 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue}
 use domain::authz::{CanNote, CanResumeBot};
 use domain::bot::StopReason;
 use domain::response::{AllowedLinks, ResponseError};
-use domain::{AgentId, Timestamp};
+use domain::{AgentId, Timestamp, limits};
 use kb::bot_format::{self, FormatError};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
@@ -265,8 +265,24 @@ pub enum Loaded {
 
 /// Contrôle au chargement (BOT §8, X38) de la version désignée : empreintes recalculées depuis la ligne, comparées à
 /// celles du journal d'audit de sa mise en ligne quand `audit_reader` (rôle `app_ro`) est donné, et textes relus avec
-/// la liste de liens du jour. Un écart arrête le bot avec une alerte ; rien n'est retiré en silence.
+/// la liste de liens du jour. Un écart arrête le bot avec une alerte ; rien n'est retiré en silence. Le pointeur qui
+/// passe à une autre version pendant le contrôle le fait recommencer, un nombre borné de fois (puis `Conflict`).
 pub async fn check_on_load(
+    conn: &mut PgConnection,
+    mut audit_reader: Option<&mut PgConnection>,
+    allowed: &AllowedLinks,
+    now: Timestamp,
+) -> Result<Loaded, BotStoreError> {
+    for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
+        match check_once(conn, audit_reader.as_deref_mut(), allowed, now).await {
+            Err(BotStoreError::Conflict) => {}
+            other => return other,
+        }
+    }
+    Err(BotStoreError::Conflict)
+}
+
+async fn check_once(
     conn: &mut PgConnection,
     audit_reader: Option<&mut PgConnection>,
     allowed: &AllowedLinks,
