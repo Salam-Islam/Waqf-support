@@ -395,6 +395,24 @@ async fn ac_p2_t19_purge_pass_writes_its_line() -> TestResult {
     Ok(())
 }
 
+/// P4-T1e : la purge des images du centre d'aide échoue (table absente) ; les pièces jointes purgées restent comptées, et
+/// un lot plein est suivi d'un autre sans pause.
+#[tokio::test]
+async fn ac_p4_t1e_failed_image_purge_keeps_the_attachment_pass() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "purge-images").await?;
+    let batch = usize::from(domain::limits::ATTACHMENT_PURGE_BATCH_MAX);
+    f.receive(with_files("p10@example.net", &vec![("ecran.png", "image/png", PNG_B64); batch])).await?;
+    sqlx::query("ALTER TABLE article_images RENAME TO article_images_absent").execute(&f.pool).await?;
+    let clock = testkit::FakeClock::new(now()?.checked_add(91 * DAY)?);
+    let (capture, _guard) = support::Capture::install();
+    let mut pause = StopAtFirst(Vec::new());
+    jobs::attachments::run(&f.pool, &f.blobs, &clock, &mut pause).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 100, "purge_pieces_jointes")]);
+    assert_eq!(pause.0, [Duration::ZERO]);
+    Ok(())
+}
+
 /// P2-T19 : le passage qui reconstruit une image écrit sa ligne ; un lot non plein est suivi de la pause normale.
 #[tokio::test]
 async fn ac_p2_t19_render_pass_writes_its_line() -> TestResult {

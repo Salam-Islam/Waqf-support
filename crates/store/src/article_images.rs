@@ -1,15 +1,16 @@
-//! Images du centre d'aide (P4-T1e, SPEC F-KB-1), en base (migration 0107). Une image envoyée attend sa copie PNG
-//! (service `render`, tâche P4-T1e2) ; l'original est alors effacé et seule la copie est servie. Le public ne reçoit que les
+//! Images du centre d'aide (P4-T1e, SPEC F-KB-1), en base (migration 0107). Une image envoyée attend sa copie, faite par
+//! la tâche `jobs::article_images` ; l'original est alors effacé et seule la copie est servie. Le public ne reçoit que les
 //! images d'une version en ligne ; publier lie les images citées à la version, et la base refuse ensuite de les effacer.
 
 use domain::article::{ArticleBody, ArticleVersion};
-use domain::article_image::{ArticleImageFile, Refusal, cited};
+use domain::article_image::{ArticleImageFile, ImageCopy, Refusal, cited};
 use domain::audit::{AuditTarget, AuditValue};
 use domain::authz::CanEditHelpCenter;
 use domain::{ArticleId, ArticleImageId, Timestamp, limits};
-use sqlx::{Connection, PgConnection};
+use sqlx::{Connection, PgConnection, PgPool};
 
 use crate::articles::{ArticlesError, record, room};
+use crate::conversation::RepoError;
 
 /// Où en est une image, pour son auteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,4 +127,86 @@ pub(crate) async fn link(
     .execute(tx)
     .await?;
     if usize::try_from(linked.rows_affected()) == Ok(images.len()) { Ok(()) } else { Err(ArticlesError::Image) }
+}
+
+/// Efface au plus `ARTICLE_IMAGE_PURGE_BATCH_MAX` images que ni une version ni une copie de travail ne citent,
+/// `ARTICLE_IMAGE_UNUSED_AFTER` après leur envoi ; rend leur nombre. Une image publiée au même moment fait échouer le
+/// passage (clé étrangère) : rien n'est effacé, le suivant ne la voit plus. Un brouillon enregistré au même moment peut
+/// perdre son image : la publication le verra.
+pub async fn purge_unused(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
+    let before = now.checked_sub(limits::ARTICLE_IMAGE_UNUSED_AFTER).map_err(|_| RepoError::Corrupt)?;
+    let done = sqlx::query(
+        "DELETE FROM article_images WHERE id IN (
+           SELECT id FROM article_images i
+           WHERE created_at <= 'epoch'::timestamptz + $1 * interval '1 microsecond'
+             AND NOT EXISTS (SELECT 1 FROM article_version_images v WHERE v.image_id = i.id)
+             AND NOT EXISTS (SELECT 1 FROM articles a WHERE strpos(a.body_md, '/media/' || i.id::text) > 0)
+           ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)",
+    )
+    .bind(before.as_unix_micros())
+    .bind(i64::from(limits::ARTICLE_IMAGE_PURGE_BATCH_MAX))
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// File des copies : au plus `RENDER_BATCH_MAX` images en attente, les moins essayées puis les plus anciennes d'abord.
+pub async fn pending(pool: &PgPool) -> Result<Vec<ArticleImageId>, RepoError> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id::text FROM article_images WHERE state = 'pending' ORDER BY attempts, id LIMIT $1",
+    )
+    .bind(i64::from(limits::RENDER_BATCH_MAX))
+    .fetch_all(pool)
+    .await?;
+    ids.iter().map(|id| ArticleImageId::parse(id).map_err(|_| RepoError::Corrupt)).collect()
+}
+
+/// L'original d'une image encore en attente.
+pub async fn source(pool: &PgPool, id: ArticleImageId) -> Result<Option<Vec<u8>>, RepoError> {
+    let source: Option<Option<Vec<u8>>> = sqlx::query_scalar("SELECT source FROM article_images WHERE id = $1::uuid")
+        .bind(id.as_uuid().to_string())
+        .fetch_optional(pool)
+        .await?;
+    Ok(source.flatten())
+}
+
+/// Suite définitive d'une image en attente : sa copie, ou la raison du refus. L'original est effacé.
+pub async fn settle(
+    pool: &PgPool,
+    id: ArticleImageId,
+    outcome: &Result<ImageCopy, Refusal>,
+    now: Timestamp,
+) -> Result<(), RepoError> {
+    let copy = outcome.as_ref().ok();
+    let side = |n: u32| i32::try_from(n).map_err(|_| RepoError::Corrupt);
+    let (width, height) = copy.map(ImageCopy::size).map_or((None, None), |(w, h)| (Some(w), Some(h)));
+    sqlx::query(
+        "UPDATE article_images SET state = CASE WHEN $2::bytea IS NULL THEN 'refused' ELSE 'ready' END::article_image_state,
+                source = NULL, png = $2, width = $3, height = $4, refusal = $5::article_image_refusal,
+                settled_at = 'epoch'::timestamptz + $6 * interval '1 microsecond'
+         WHERE id = $1::uuid AND state = 'pending'",
+    )
+    .bind(id.as_uuid().to_string())
+    .bind(copy.map(ImageCopy::png))
+    .bind(width.map(side).transpose()?)
+    .bind(height.map(side).transpose()?)
+    .bind(outcome.as_ref().err().map(|refusal| refusal.as_str()))
+    .bind(now.as_unix_micros())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Requête prise par le service sans réponse : un essai de plus, refusée à `RENDER_MAX_ATTEMPTS`.
+pub async fn note_attempt(pool: &PgPool, id: ArticleImageId, now: Timestamp) -> Result<(), RepoError> {
+    let attempts: Option<i16> = sqlx::query_scalar(
+        "UPDATE article_images SET attempts = attempts + 1 WHERE id = $1::uuid AND state = 'pending' RETURNING attempts",
+    )
+    .bind(id.as_uuid().to_string())
+    .fetch_optional(pool)
+    .await?;
+    if attempts.is_some_and(|n| n >= limits::RENDER_MAX_ATTEMPTS) {
+        settle(pool, id, &Err(Refusal::Unreadable), now).await?;
+    }
+    Ok(())
 }

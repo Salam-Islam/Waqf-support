@@ -254,7 +254,8 @@ fn ac_p4_t1e_image_limits_match_brief() {
     assert_eq!((limits::ARTICLE_IMAGE_MAX_BYTES, limits::ARTICLE_IMAGE_COPY_MAX_BYTES), (10 * MIB, 8 * MIB));
     assert_eq!((limits::ARTICLE_IMAGES_MAX, limits::ARTICLE_IMAGES_STORED_MAX), (20, 1_000));
     assert_eq!(limits::ARTICLE_IMAGES_STORED_MAX_BYTES, 2_147_483_648);
-    assert_eq!(limits::ARTICLE_DROPPED_MAX, 50);
+    assert_eq!(limits::ARTICLE_IMAGE_UNUSED_AFTER, std::time::Duration::from_hours(720));
+    assert_eq!((limits::ARTICLE_IMAGE_PURGE_BATCH_MAX, limits::ARTICLE_DROPPED_MAX), (100, 50));
 }
 
 /// P4-T1g : historique d'un article.
