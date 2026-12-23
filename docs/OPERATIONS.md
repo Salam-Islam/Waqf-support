@@ -97,8 +97,8 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   `openssl rand -hex 32` ; sans elle, le rattachement par jeton est sauté ; voir plus bas), `superuser_password`, en `root:waqf-secrets` 0440 ; le groupe `waqf-secrets`, au GID fixe 10999,
   est ajouté par `compose.yaml` aux seuls conteneurs qui lisent un secret), `WAQF_CONFIG` (facultatif).
   Le mot de passe d'une boîte mail est un fichier `mailbox-…` du même dossier (`mailbox-support`, par exemple), mêmes droits : une boîte ne peut
-  désigner que ces fichiers, jamais un secret du serveur (P1-T1a). Une boîte dont le secret est refusé n'est pas relevée : après rotation ou
-  correction d'un secret, redémarrer app. Une boîte ajoutée ou activée est relevée elle aussi au redémarrage d'app.
+  désigner que ces fichiers, jamais un secret du serveur (P1-T1a). Une boîte dont le secret est refusé n'est pas relevée ; il est réessayé
+  toutes les 5 minutes, sans redémarrer app, et les autres boîtes continuent. Une boîte ajoutée ou activée est relevée elle aussi au redémarrage d'app.
   La configuration d'une boîte (serveurs, secret, `authserv_id`, dossiers, activation) se règle avec le rôle `migrator` (propriétaire du schéma), jamais avec celui de l'application (migration 0020) :
   un web compromis ne peut ni créer une boîte ni rediriger sa connexion. L'interface d'administration (P2-T8a) accordera de nouveau ces droits, colonne par colonne.
   Mise en service d'une boîte : régler `authserv_id` (l'identifiant en tête de l'`Authentication-Results` écrit par le fournisseur), puis envoyer un email

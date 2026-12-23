@@ -23,6 +23,7 @@ L'adaptateur IMAP DOIT supporter `LOGIN`/`PLAIN` sur TLS **et** `XOAUTH2` (pour 
 
 ```
 IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossier des indésirables ──► récupérer le brut (FETCH BODY.PEEK[])
+  ·  Serveur sans IDLE, ou qui parle sans arrêt sans rien de neuf : relève toutes les 60 à 90 s environ, sans erreur
   ·  Email présent dans la boîte (la recherche IMAP le trouve) mais que le serveur ne rend pas : le lot s'arrête avant lui, voir plus bas
   ·  Dossier des indésirables introuvable (renommé) ou refusé : ligne `ERROR` avec son nom et `indesirables_introuvables` sur `/tasksz`, la réception continue à son rythme habituel
   1. Bornes (domain::limits) : taille ≤ 25 Mio, en-têtes ≤ 1 Mio  → sinon ligne `rejected` du registre `inbound_emails`
@@ -149,7 +150,7 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
   On sait que rien n'est parti (une coupure **après** le début du contenu est un résultat inconnu, jamais relancé), donc aucun doublon n'est possible. Code gardé : `smtp_transient:535` (ou `smtp_transient` sans réponse
   du serveur), `tls` pour un secret illisible ou le chiffrement, `network` ou `smtp_transient:421` pour une panne. Chaque refus d'identifiants écrit une ligne `ERROR`, et `/tasksz` rend `envoi_bloque` dès qu'une réponse
   attend après deux essais (quatre pour une panne du serveur, soit une vingtaine de minutes ; OPERATIONS §4). Le secret est relu à chaque essai : une fois corrigé, tout part dans l'heure, sans redémarrage.
-- **Avis de non-remise (DSN) reçu après l'envoi** (P2-T4c2, `domain::bounce`, `store::bounce`). Un avis standard (RFC 3464) est relié à notre réponse si **tout** correspond : le Message-ID
+- **Avis de non-remise (DSN) reçu après l'envoi** (P2-T4c2, `domain::bounce`, `store::bounce`). Un avis standard (RFC 3464, ou sa forme internationale RFC 6533, encodé ou non) est relié à notre réponse si **tout** correspond : le Message-ID
   d'origine cité est exactement `<id de la réponse>@<reply_domain>` ; l'avis est arrivé dans la boîte qui a envoyé la réponse ; `Final-Recipient` est la dernière adresse à laquelle elle a été
   remise (`outbound_emails`, donc jamais une réponse qui n'a pas été présentée au serveur). Il entre alors dans la demande de cette réponse, sans en ouvrir une autre, marqué
   `sender_mismatch` (et `attached_unverified` sans DMARC aligné).
@@ -166,7 +167,7 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
     qui il a transmis l'email avec ses en-têtes) peut : faire passer **cette** réponse pour non remise et rouvrir la demande si elle n'est ni fermée ni en spam ; retirer le renvoi d'une réponse au résultat inconnu ; retenir l'auto-résolution
     par un faux retard ; ajouter du texte dans la demande, visible de l'équipe, signalé « autre expéditeur ». Il ne peut ni lire quoi que ce soit, ni faire partir un email, ni changer le contact ou
     l'adresse des réponses, ni résoudre, fermer ou mettre en spam, ni toucher à une autre demande. Le seul vrai secret est le Message-ID (une adresse se devine) : son identifiant porte une part aléatoire (`uuidv7`), il ne se devine pas en pratique. Le texte d'un avis ne devra jamais être montré au client (widget).
-  - Limites connues : une adresse qui transfère vers une autre donne un `Final-Recipient` différent, donc aucun lien (`Original-Recipient` n'est pas lu) ; un Message-ID recopié en majuscules, ou replié sur la ligne suivante dans une partie `text/rfc822-headers`, n'est pas lu, donc aucun lien non plus ; l'adresse du contact n'est pas marquée « en échec ».
+  - Limites connues : une adresse qui transfère vers une autre donne un `Final-Recipient` différent, donc aucun lien (`Original-Recipient` n'est pas lu) ; un Message-ID dont la partie gauche est recopiée en majuscules n'est pas reconnu, donc aucun lien non plus ; l'adresse du contact n'est pas marquée « en échec ».
 - **Copie dans « Envoyés »** : si `sent_copy = append`, l'application dépose la copie par `IMAP APPEND` après un envoi réussi (pour que l'historique reste complet dans le webmail).
 - **Résultat inconnu** (coupure ou délai APRÈS le début du contenu, `DATA`) : le message n'est **jamais relancé automatiquement**, parce qu'il a peut-être déjà
   été remis. Il passe en échec avec le code `unknown_result` et la page demande de vérifier le dossier « Envoyés » avant de renvoyer. Tout ce qui arrive avant le
@@ -289,11 +290,11 @@ demandes ouvertes avant cette version gardent une langue vide. Limites connues :
 `<blockquote>` ou un texte caché par son style sont lus comme le reste ; aucun événement ne note quand la langue a été fixée.
 
 ## 6. Rendu sécurisé du HTML reçu
-- `ammonia` avec liste blanche stricte (pas de `style` inline au-delà d'une petite liste, pas de `form`, `input`, `iframe`, `object`, `svg`, `math`).
+- `ammonia` avec liste blanche stricte (pas de `style` inline au-delà d'une petite liste, pas de `form`, `input`, `iframe`, `object`, `svg`, `math`). La couleur de fond des tableaux (`bgcolor`) est gardée, jamais une image de fond.
 - Affichage (P1-T6c) dans `<iframe sandbox src="/c/WS-n/m/{id}/html">` **sans** `allow-scripts` ni `allow-same-origin`, repliée par défaut.
   La route vérifie la session et que le message est bien dans la conversation, et répond avec sa propre CSP : `default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none';
   frame-ancestors 'self'; sandbox allow-popups allow-popups-to-escape-sandbox` (enfermée même ouverte directement), `no-store`, `no-referrer`.
-- Images distantes bloquées par défaut ; bouton « Afficher les images » qui passe par un proxy interne (pas de fuite d'IP de l'agent, pas de pixel de suivi).
+- Images distantes bloquées par défaut ; prévu, pas encore fait (P1-T6d) : bouton « Afficher les images » qui passe par un proxy interne (pas de fuite d'IP de l'agent, pas de pixel de suivi).
 - Liens : `http`, `https` et `mailto` seulement, `target="_blank"` et `rel="noopener noreferrer"` ; le `title` d'un lien est retiré
   (il pourrait afficher une autre adresse), le navigateur montre la vraie au survol. URL relatives refusées.
 - Nettoyage (P1-T6b, `mail::html::sanitize`) à la réception (`body_html_clean`) puis de nouveau à l'affichage ; au-delà de 512 Kio ou
