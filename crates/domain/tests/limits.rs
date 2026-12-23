@@ -184,6 +184,8 @@ fn ac_p2_t4_sla_limits_match_spec() {
 /// P2-T4 (F-CONV-4) : délais de l'auto-résolution et de l'auto-clôture, en durées écoulées.
 #[test]
 fn ac_p2_t4_auto_delays_match_spec() {
+    // Traces d'accès (audit du 22 déc. 2026, C1) : DATA_MODEL.md.
+    assert_eq!(limits::ACCESS_TRACE_KEEP, std::time::Duration::from_hours(720));
     assert_eq!(limits::AUTO_RESOLVE_AFTER, std::time::Duration::from_hours(168));
     assert_eq!(limits::AUTO_CLOSE_AFTER, std::time::Duration::from_hours(720));
 }

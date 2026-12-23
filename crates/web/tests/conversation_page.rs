@@ -271,7 +271,7 @@ async fn ac_p1_t8_viewer_cannot_see_reply_button() -> R<()> {
     let (status, body) = get(&app, &format!("/c/WS-{n}"), &viewer).await?;
     assert_eq!(status, StatusCode::OK);
     // Le menu du profil (langue, déconnexion : P1-T20d) concerne l'agent, pas la conversation : hors du contrôle.
-    let body = match body.split_once("<details class=\"profile-menu\">") {
+    let body = match body.split_once("<details class=\"profile-menu\" data-menu>") {
         Some((before, rest)) => {
             let (menu, after) = rest.split_once("</details>").ok_or("fin du menu du profil")?;
             let posts = menu.matches("hx-post=").count();
@@ -322,7 +322,7 @@ async fn ac_p1_t8c_open_request_names_itself_for_live_reads() -> R<()> {
     let message: String = sqlx::query_scalar("SELECT id::text FROM messages").fetch_one(&pool).await?;
     let (status, body) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains(&format!(r#"<section class="lettre" data-conversation="{id}">"#)), "{body}");
+    assert!(body.contains(&format!(r#" data-conversation="{id}">"#)), "{body}");
     assert!(body.contains(&format!(r#"" id="msg-{message}">"#)), "{body}");
     assert!(body.contains(r#"<p id="live-news" class="visually-hidden" role="status" hx-morph-skip"#), "{body}");
     Ok(())

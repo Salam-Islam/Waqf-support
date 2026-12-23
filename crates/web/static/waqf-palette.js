@@ -28,6 +28,8 @@
     let pending = null;
     // Ouverte depuis le champ de réponse : la première réponse est proposée, et le texte ira à la place du curseur.
     let fromField = false;
+    // Ouverte par « Réponse type » (P1-T22b) : seulement les réponses de la bibliothèque.
+    let onlyResponses = false;
     // Un choix fait aux flèches depuis l'ouverture : la liste des réponses qui arrive ensuite ne le remplace pas.
     let moved = false;
     // Sélection du champ à l'ouverture : le focus passe à la palette, puis la lecture de la réponse est asynchrone.
@@ -51,7 +53,7 @@
       for (const option of options) {
         // Une réponse se trouve aussi par ses titres dans les autres langues (P1-T21f5).
         const label = fold(`${option.querySelector(".palette-label")?.textContent ?? ""} ${option.dataset.search ?? ""}`);
-        option.hidden = !words.every((word) => label.includes(word));
+        option.hidden = (onlyResponses && option.dataset.run !== "insert") || !words.every((word) => label.includes(word));
       }
       for (const group of groups) group.hidden = !group.querySelector('[role="option"]:not([hidden])');
       const left = shown();
@@ -73,6 +75,16 @@
       activate(left[next]);
     }
 
+    // Un élément caché se montre d'abord : l'autre onglet du champ, un panneau replié, l'ordre écrit.
+    function reveal(element) {
+      const panel = element.closest('[role="tabpanel"][hidden]');
+      if (panel) document.getElementById(panel.getAttribute("aria-labelledby"))?.click();
+      const folded = element.closest("details");
+      if (folded) folded.open = true;
+      const hidden = element.closest("form[hidden]");
+      if (hidden) hidden.hidden = false;
+    }
+
     // La palette se ferme d'abord (le focus revient où il était), puis l'élément désigné agit.
     function run(option) {
       const target = option.dataset.target ? document.querySelector(option.dataset.target) : null;
@@ -83,9 +95,7 @@
       if (!(target instanceof HTMLElement)) return;
       if (option.dataset.run === "click") target.click();
       else if (option.dataset.run === "focus") {
-        // Un champ rangé dans un panneau replié (les filtres de la liste) ne prend pas le focus : le panneau s'ouvre d'abord.
-        const panel = target.closest("details");
-        if (panel) panel.open = true;
+        reveal(target);
         target.focus();
       }
     }
@@ -274,7 +284,7 @@
 
     // Proposition (P1-T21d, CIBLE §7) : la réponse insérée reste en pointillé, avec « Modifier » et « Écarter » dessous,
     // tant que l'agent n'y a pas touché. Écarter (ou Ctrl Z jusqu'au texte d'avant) remet le texte et les actions d'avant
-    // la première insertion ; taper dans le champ ou Modifier adopte le texte. Rien n'est envoyé : « Envoyer à » reste
+    // la première insertion ; taper dans le champ ou Modifier adopte le texte. Rien n'est envoyé : « Envoyer » reste
     // un geste de la personne. `applying` : vrai seulement pendant que ce script écrit dans le champ ; une frappe pendant
     // la lecture d'une réponse adopte donc la proposition en cours, et Écarter n'efface jamais ce que la personne a tapé.
     const form = field?.closest("form");
@@ -344,7 +354,10 @@
           const [start, end] =
             origin === null || field.value === origin ? at : [field.selectionStart, field.selectionEnd];
           // Le focus revient au champ, sauf si un autre dialogue s'est ouvert entre-temps.
-          if (!document.querySelector("dialog[open]")) field.focus();
+          if (!document.querySelector("dialog[open]")) {
+            reveal(field);
+            field.focus();
+          }
           const snapshot = { text: field.value, chips: queued ? Array.from(queued.children) : [] };
           // Ajoutée à la fin d'un texte déjà là (palette ouverte ailleurs, barre de parole) : sur une ligne à elle.
           const glued = origin === null && start > 0 && !/\s$/.test(field.value.slice(0, start));
@@ -376,9 +389,10 @@
         });
     }
 
-    function open() {
+    function open(responsesOnly = false) {
       if (dialog.open || document.querySelector("dialog[open]")) return;
-      fromField = document.activeElement === field;
+      onlyResponses = responsesOnly;
+      fromField = responsesOnly || document.activeElement === field;
       moved = false;
       if (fromField) {
         caret = [field.selectionStart, field.selectionEnd];
@@ -402,7 +416,8 @@
       event.preventDefault(); // pas la barre de recherche du navigateur
       open();
     });
-    document.getElementById("palette-open")?.addEventListener("click", open);
+    document.getElementById("palette-open")?.addEventListener("click", () => open());
+    document.getElementById("reply-responses")?.addEventListener("click", () => open(true));
 
     // Barre de parole (P1-T21d2, CIBLE §9) : le serveur dit ce qu'il a compris de la phrase (`domain::parole`), jamais
     // du texte d'une demande. Comme la palette, la barre ne fait qu'un geste déjà offert par la page : la commande du
@@ -414,7 +429,6 @@
     const heard = document.getElementById("parole-etat");
     const confirm = document.getElementById("parole-gestes");
     if (bar instanceof HTMLFormElement && said instanceof HTMLInputElement && heard && confirm) {
-      bar.hidden = false;
       const label = (option) => option.querySelector(".palette-label")?.textContent ?? "";
       let awaiting = null;
       // Une phrase à la fois : une seconde Entrée pendant la lecture est ignorée ; une réponse arrivée après une
@@ -529,8 +543,16 @@
       };
       document.getElementById("parole-annuler")?.addEventListener("click", cancel);
       // Échap dans la barre (champ ou gestes) : rien n'est fait, même pour une phrase encore en lecture.
+      // Sans rien à annuler, elle se range (P1-T22b : la commande de la palette la montre).
       bar.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && (awaiting || busy)) cancel();
+        if (event.key !== "Escape") return;
+        event.preventDefault(); // cet Échap ne ferme pas aussi le panneau
+        if (awaiting || busy) return cancel();
+        settle("");
+        bar.hidden = true;
+        // Le bouton de la palette est caché quand le volet est replié : le focus va alors au champ, ou à son onglet.
+        const places = ["palette-open", "reply-body", "note-body", "fil"].map((id) => document.getElementById(id));
+        places.find((place) => place?.checkVisibility())?.focus();
       });
     }
     // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page relue le retire.

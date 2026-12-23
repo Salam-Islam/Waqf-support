@@ -328,10 +328,10 @@ async fn ac_p1_t19c_reply_field_offers_the_email_preview() -> R<()> {
             .body;
     // `hx-sync` : un double clic ne demande qu'un aperçu ; `data-failed` : le texte montré si la demande échoue.
     let button = format!(
-        "<button type=\"button\" class=\"button-link reply-preview\" data-morph-keep=\"hidden\" hx-post=\"/c/WS-{n}/preview\" \
+        "<button type=\"button\" class=\"btn-3 reply-preview\" data-morph-keep=\"hidden\" hx-post=\"/c/WS-{n}/preview\" \
          hx-target=\"#email-preview-body\" hx-sync=\"this:drop\" data-failed=\"L&#39;aperçu n&#39;a pas pu être préparé."
     );
-    assert!(page.contains(">Aperçu de l&#39;email</button>"), "{page}");
+    assert!(page.contains("aria-label=\"Aperçu de l&#39;email\" hidden>Aperçu</button>"), "{page}");
     assert!(page.contains(&button), "{page}");
     assert!(
         page.contains("<dialog id=\"email-preview\" hx-morph-skip aria-labelledby=\"email-preview-title\">"),
