@@ -442,6 +442,9 @@ async fn ac_p4_t1f_collections_renamed_and_ordered() -> R {
         html.contains(r#"<bdi lang="en">Start</bdi>"#) && html.contains(r#"<bdi lang="ja">はじめに</bdi>"#),
         "{html}"
     );
+    // Chaque titre saisi revient dans son champ, pas dans celui d'une autre langue.
+    assert!(html.contains(r#"lang="fr" dir="ltr" value="Autre""#), "{html}");
+    assert_eq!(html.matches(r#"value="Autre""#).count(), 1, "{html}");
     assert!(html.contains(r#"name="expected" value="1""#), "{html}");
     let mut other = pool.begin().await?;
     sqlx::query("SELECT 1 FROM kb_collections FOR UPDATE").execute(&mut *other).await?;

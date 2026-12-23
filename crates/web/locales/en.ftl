@@ -938,3 +938,4 @@ reports-at-least = at least { $v }%
 reports-at-most = at most { $v }%
 reports-unavailable = Figures are not available: read access to the database is not set up on this server.
 reports-too-many = Too many requests to calculate this period. Choose 4 weeks.
+reports-export-limited = Too many exports: try again within an hour.

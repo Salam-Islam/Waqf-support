@@ -176,7 +176,7 @@ ni `Display`, ni `Serialize`. Limite connue : il n'est pas effacé de la mémoir
   (`AUTO_RESOLVE_AFTER`, depuis la dernière réponse envoyée) et les demandes résolues depuis 720 h (`AUTO_CLOSE_AFTER`, depuis la résolution), et leur applique les commandes `AutoResolve`
   et `AutoClose` (acteur système, sans capacité, refusées par `decide` avant l'échéance : `domain::sla`). Un message du client arrivé entre-temps l'emporte (version) ; un message du contact
   entré sans rouvrir depuis le début du statut (indésirable, avis de retard ; pas une auto-réponse reconnue à ses en-têtes) l'empêche aussi, contrôlé sous le verrou de la ligne (`PgRepo::commit_aged`).
-  L'auto-clôture ne tourne que si `auto_close = true` (configuration, éteinte par défaut). Rien n'est envoyé. Les délais se règlent (`auto_resolve_hours`, `auto_close_hours` : `domain::sla::AutoDelays`, bornés, portés par les commandes ; P2-T4c1).
+  L'auto-clôture est éteinte par défaut ; l'allume `auto_close = true` (configuration) ou une durée enregistrée dans l'application, qui l'emporte (P2-T8a). Rien n'est envoyé. Les délais se règlent (`auto_resolve_hours`, `auto_close_hours` : `domain::sla::AutoDelays`, bornés, portés par les commandes ; P2-T4c1).
 - **Existe** — les autres colonnes passent par une route (`/c/{number}/status`, `/reply`) ou par la réception (`MessageReceived`).
 
 ```rust
@@ -369,7 +369,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | GET | `/kb/{id}/history`, `/kb/{id}/history/{numéro}` | D13 (`CanEditHelpCenter`), 404 sinon | Versions publiées (50 par page, `?before=`) ; différences avec la précédente, ou `?with=` une version ou `draft` ; lecture seule, calcul dans les places des aperçus (429 au-delà) | **Existe** (P4-T1g2) |
 | GET/POST | `/kb/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |
 | GET | `/reports?weeks` | viewer (D15) ; tableau par agent : agent (les siens), admin (chacun) | Écran « Chiffres », 4 ou 13 semaines : les mêmes tableaux masqués que l'export, la dernière semaine d'abord, et un lien d'export par tableau ; 503 avec l'explication sans le secret `db_ro_password` | **Existe** (P2-T6b2) |
-| GET | `/reports/csv?table&weeks&agent` | viewer (D15) ; tableau par agent : agent (les siens), admin (chacun) | Export CSV des chiffres de l'équipe, petits nombres masqués, lu au rôle `app_ro`, audité (`reports.exported`) ; 503 sans le secret `db_ro_password` | **Existe** (P2-T6b1) |
+| GET | `/reports/csv?table&weeks&agent` | viewer (D15) ; tableau par agent : agent (les siens), admin (chacun) | Export CSV des chiffres de l'équipe, petits nombres masqués, lu au rôle `app_ro`, audité (`reports.exported`), 30 par heure et par compte puis 429 ; 503 sans le secret `db_ro_password` | **Existe** (P2-T6b1) |
 | GET/POST | `/admin/…` | un droit par page (SPEC §0) | Administration | **Existe** pour `/admin/tags` (D6), `/admin/emails` (D23) et `/admin/team` (D16 ; gestes avec ré-authentification) ; le reste **Prévu** (P2-T8a) |
 | GET | `/{lang}/…` | public | Centre d'aide | **Prévu** (P4-T2) |
 | GET | `/w/v1/bulletins?lang&product` | public | Widget | **Prévu** (P3-T1, P4-T4) |
