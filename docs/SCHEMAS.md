@@ -264,7 +264,7 @@ Surveillance, en trois étages :
 - **Tâche bloquée** : chaque boucle bat quand elle se met en attente ; sans battement une heure après l'attente annoncée, `/tasksz`
   la nomme (`jobs::heartbeat`).
 - **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `rapprochement_ecart`, `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
-- **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé) : `/tasksz` rend `envoi_bloque`.
+- **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé, serveur en panne depuis une vingtaine de minutes) : `/tasksz` rend `envoi_bloque`.
 - **Dossier des indésirables introuvable** : `/tasksz` rend `indesirables_introuvables`.
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
@@ -385,9 +385,9 @@ sequenceDiagram
     O->>M: SMTP chiffré, Message-ID fixé avant l'envoi, adresse de réponse signée
     alt accepté par le serveur
       O->>P: une transaction : message sent + PublicReplySent (CanRecordSend) ;<br/>« en attente », sauf si le client a écrit depuis la mise en file
-    else échec temporaire
+    else échec temporaire du message
       O->>P: nouvelle tentative après 1, 5, 15 puis 60 min (5 essais au plus)
-    else boîte inutilisable (identifiants ou chiffrement refusés)
+    else boîte inutilisable (identifiants ou chiffrement refusés, serveur en panne)
       O->>P: même barème, puis un essai par heure pendant 24 h au plus ; /tasksz rend envoi_bloque
     else échec définitif
       O->>P: une transaction : message failed + PublicReplyFailed, la demande revient à « ouverte »
@@ -410,7 +410,11 @@ en attente exige `--force`). Une réponse retenue ne part jamais, même au rallu
 Une réponse type insérée peut porter des actions (étiquettes, assignation, statut ; table `reply_actions`). Elles ne s'appliquent
 qu'une fois la réponse notée « envoyée », donc après le délai d'annulation, par `jobs::macro_actions` : au nom de l'auteur, avec ses
 droits à cet instant, par les mêmes commandes qu'à l'écran (`decide`). Une action devenue impossible est sautée sans bloquer
-l'email ; le statut est sauté aussi si le client a écrit depuis la mise en file. Pendant l'écriture, le brouillon est
+l'email ; le statut est sauté aussi si un message est entré (même rangé en indésirable), ou si un agent a choisi un statut, depuis la mise en file, l'assignation si la demande a été assignée depuis,
+et une étiquette si elle a été retirée depuis.
+Si l'envoi est confirmé plus tard par « Envoyés », ou si le travailleur s'est arrêté juste après « envoyée », la tâche `controle_envoyes`
+les reprend chaque minute, jusqu'à un jour après l'envoi. Avant l'envoi, l'onglet garde les actions avec le texte : elles reviennent
+après un rechargement et après « Annuler l'envoi ». Pendant l'écriture, le brouillon est
 enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
 L'onglet dit quel brouillon il connaît (`seen`, l'instant de `updated_at`) : s'il y en a un plus récent, 409 avec ce texte,
 et rien n'est écrasé ni effacé. Cet instant avance toujours, même si l'horloge recule.

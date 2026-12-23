@@ -217,6 +217,24 @@
     if (!button || !area) return;
     if (store.set(keyOf("draft"), area.value) && store.set(keyOf("stale"), "1")) location.reload();
   });
+  // Actions de macro sous le champ (audit du 22 déc. 2026, E9) : gardées avec le texte, sous la forme que
+  // `waqf-palette.js` sait remettre (`queue`), et rattachées comme lui au bouton « Annuler l'envoi ».
+  const keepActions = (list) => {
+    const chips = Array.from(list.querySelectorAll("input"), (input) => ({
+      name: input.name,
+      value: input.value,
+      label: input.closest("li")?.querySelector("bdi")?.textContent ?? "",
+    }));
+    store.set(keyOf("actions"), chips.length > 0 ? JSON.stringify(chips) : "");
+  };
+  const showActions = (json) => {
+    if (!json) return;
+    try {
+      document.getElementById("reply-actions")?.dispatchEvent(new CustomEvent("restore", { detail: JSON.parse(json) }));
+    } catch {
+      // Valeur illisible : rien à remettre.
+    }
+  };
   // Réponse du serveur : `HX-Location` (page relue sans rechargement, P1-T20) veut dire « accepté » (réponse mise en
   // file, ou envoi annulé). Le texte gardé pour l'annulation est celui de la requête, pas celui du champ.
   const accepted = (ctx) => Boolean(ctx?.response && ctx.response.status < 300 && ctx.response.headers?.get("HX-Location"));
@@ -240,6 +258,7 @@
       area.value = "";
       refreshing = "sent";
       // Les actions de macro sont parties avec la réponse : la file sous le champ est vidée.
+      store.set(keyOf("sent-actions"), store.get(keyOf("actions")) ?? "");
       const actions = document.getElementById("reply-actions");
       actions?.querySelector("ul")?.replaceChildren();
       if (actions) actions.hidden = true;
@@ -252,6 +271,8 @@
       if (sent) store.set(keyOf("focus"), "1");
       // Le texte annulé, suivi du brouillon en cours, revient tout de suite (une frappe pendant la relecture le suit).
       if (sent && area) area.value = store.get(keyOf("draft")) ?? "";
+      showActions(store.get(keyOf("sent-actions", `:${id}`)));
+      store.set(keyOf("sent-actions", `:${id}`), "");
       refreshing = "cancelled";
     }
   });
@@ -272,12 +293,16 @@
     const cancels = Array.from(document.querySelectorAll('form[data-hide-after-ms] input[name="message"]'), (i) => i.value);
     const pending = store.get(keyOf("sent"));
     const last = cancels.at(-1);
-    if (pending && last && !store.get(keyOf("sent", `:${last}`))) store.set(keyOf("sent", `:${last}`), pending);
+    if (pending && last && !store.get(keyOf("sent", `:${last}`))) {
+      store.set(keyOf("sent", `:${last}`), pending);
+      store.set(keyOf("sent-actions", `:${last}`), store.get(keyOf("sent-actions")) ?? "");
+    }
     store.set(keyOf("sent"), "");
-    const prefix = keyOf("sent", ":");
+    store.set(keyOf("sent-actions"), "");
+    const prefixes = [keyOf("sent", ":"), keyOf("sent-actions", ":")];
     for (const key of store.keys()) {
       const foreign = !key.includes(`:${owner()}:`);
-      const gone = key.startsWith(prefix) && !cancels.includes(key.slice(prefix.length));
+      const gone = prefixes.some((prefix) => key.startsWith(prefix) && !cancels.includes(key.slice(prefix.length)));
       if (foreign || gone) store.set(key, "");
     }
     const stale = store.get(keyOf("stale"));
@@ -300,6 +325,9 @@
     const written = mine && !same(tab, saved) ? base.version : savedVersion;
     const text = mine ? tab : saved;
     if (area.value !== text) area.value = text;
+    // Les actions suivent leur texte : sans lui, elles s'appliqueraient à une autre réponse.
+    if (mine) showActions(store.get(keyOf("actions")));
+    else store.set(keyOf("actions"), "");
     lastSaved = same(text, saved) ? text : saved;
     lastVersion = formVersion();
     base.at = savedAt;
@@ -611,6 +639,8 @@
     attach(Array.from(event.dataTransfer.files));
   });
   document.addEventListener("DOMContentLoaded", () => {
+    const actions = document.querySelector("#reply-actions ul");
+    if (actions) new MutationObserver(() => keepActions(actions)).observe(actions, { childList: true });
     restoreDraft();
     syncPresence();
     for (const tools of document.querySelectorAll(".reply-tools, .reply-preview, .reply-attach, #reply-responses")) tools.hidden = false;
@@ -741,5 +771,67 @@
     });
     area.addEventListener("blur", close);
     area.addEventListener("click", close);
+  });
+})();
+(() => {
+  "use strict";
+  // Réponses types (P1-T22d) : une langue à la fois, donc un texte commencé quitte l'écran quand on change de langue, de
+  // réponse, ou qu'on enregistre le passage d'à côté. Il est gardé dans l'onglet, par agent, adresse et champ, et revient
+  // jusqu'à son enregistrement ; la déconnexion l'efface comme les autres (`waqf.`). `expected` : la révision lue en
+  // l'écrivant ; elle revient avec lui, le serveur refuse alors d'écraser ce qu'un collègue a enregistré entre-temps.
+  const writer = () => document.querySelector(".corps[data-writer]")?.dataset.writer ?? "";
+  const prefix = "waqf.reponse:";
+  const hidden = (form, name) => form.querySelector(`input[type="hidden"][name="${name}"]`);
+  const texts = (form) => Array.from(form.querySelectorAll('textarea, input[name="title"]'));
+  const source = (form) => document.getElementById(form.querySelector("button")?.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+  const key = (field) => {
+    const form = field.form;
+    const place = ["lang", "part", "at"].map((name) => hidden(form, name)?.value ?? "").join(":");
+    return `${prefix}${writer()}:${form.getAttribute("hx-post")}:${place}:${field.name}`;
+  };
+  const guarded = (form) => form instanceof HTMLFormElement && form.matches(".corps[data-writer] form");
+  document.addEventListener("input", (event) => {
+    const field = event.target;
+    if (!guarded(field?.form) || !texts(field.form).includes(field)) return;
+    try {
+      if (field.value === field.defaultValue) window.sessionStorage.removeItem(key(field));
+      else {
+        const kept = { text: field.value, source: source(field.form), expected: hidden(field.form, "expected")?.value };
+        window.sessionStorage.setItem(key(field), JSON.stringify(kept));
+      }
+    } catch {
+      // stockage refusé : rien n'est gardé
+    }
+  });
+  document.addEventListener("htmx:after:request", (event) => {
+    const ctx = event.detail?.ctx;
+    const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest("form") : null;
+    if (!guarded(form) || !ctx.response || ctx.response.status >= 300) return;
+    try {
+      for (const field of texts(form)) window.sessionStorage.removeItem(key(field));
+    } catch {
+      // stockage refusé : rien n'était gardé
+    }
+  });
+  document.addEventListener("DOMContentLoaded", () => {
+    try {
+      for (const name of Object.keys(window.sessionStorage)) {
+        if (writer() && name.startsWith(prefix) && !name.startsWith(`${prefix}${writer()}:`)) window.sessionStorage.removeItem(name);
+      }
+      for (const form of document.querySelectorAll(".corps[data-writer] form")) {
+        for (const field of texts(form)) {
+          const kept = JSON.parse(window.sessionStorage.getItem(key(field)) ?? "null");
+          // Un passage dont l'original a changé n'est plus celui que ce texte traduit.
+          if (!kept || kept.source !== source(form)) continue;
+          field.value = kept.text;
+          const read = hidden(form, "expected");
+          if (read && !hidden(form, "part")) read.value = kept.expected;
+          const fold = field.closest("details");
+          if (fold) fold.open = true;
+        }
+      }
+    } catch {
+      // stockage refusé ou illisible : les textes du serveur restent
+    }
   });
 })();

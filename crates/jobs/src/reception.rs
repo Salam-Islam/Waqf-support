@@ -272,8 +272,8 @@ pub async fn run<S, B, P>(
 
 /// Relève toutes les boîtes activées jusqu'à l'arrêt (P1-T1d), une tâche par boîte. Base injoignable : nouvel essai
 /// après une attente bornée. Chaque secret est revérifié juste avant le lancement : un secret refusé est journalisé par
-/// son seul nom et sa boîte n'est pas relevée, jusqu'au redémarrage d'`app` (ou jusqu'à la relance suivante si aucune
-/// boîte n'a pu être relevée : `Exit::Failed`). Boîtes incohérentes, trop nombreuses ou
+/// son seul nom et sa boîte est réessayée toutes les `INGEST_MAX_BACKOFF`, sans gêner les autres (si aucune boîte n'a pu
+/// être relevée : `Exit::Failed`, la surveillance relance tout). Boîtes incohérentes, trop nombreuses ou
 /// en XOAUTH2, ou dossier des blobs absent : aucune relève, une erreur au journal, et `Exit::Failed` (la surveillance
 /// réessaiera). Aucune boîte activée : `Exit::Disabled`.
 pub async fn ingest_all<S, B, P>(
@@ -313,35 +313,60 @@ where
         tracing::error!("blob_dir absent ou refusé : aucune relève");
         return Exit::Failed;
     };
+    let open = |mailbox: &MailboxConfig| {
+        let dir = credentials.ok_or(SourceError::SecretUnavailable)?;
+        let secret = SecretRef::check(mailbox.secret_ref.clone(), dir).map_err(|_| SourceError::SecretUnavailable)?;
+        connect(mailbox, secret)
+    };
     let mut tasks = JoinSet::new();
-    for mailbox in list {
-        let secret = credentials.ok_or(SourceError::SecretUnavailable).and_then(|dir| {
-            SecretRef::check(mailbox.secret_ref.clone(), dir).map_err(|_| SourceError::SecretUnavailable)
-        });
-        let Ok(mut source) = secret.and_then(|secret| connect(&mailbox, secret)) else {
-            let name = mailbox.secret_ref.as_str();
-            tracing::error!(mailbox = %mailbox.id, secret = name, "secret ou source refusés : boîte non relevée");
-            continue;
-        };
-        if mailbox.authserv_id.is_none() {
-            tracing::warn!(mailbox = %mailbox.id, "authserv_id absent : authentification des emails inconnue");
+    // Boîtes pas encore relevées : toutes, puis celles au secret refusé, réessayées à intervalle fixe.
+    let (mut waiting, mut retrying) = (list, false);
+    loop {
+        let mut refused = Vec::new();
+        for mailbox in waiting {
+            let Ok(mut source) = open(&mailbox) else {
+                if !retrying {
+                    let name = mailbox.secret_ref.as_str();
+                    tracing::error!(mailbox = %mailbox.id, secret = name, "secret ou source refusés : boîte non relevée, réessayée");
+                }
+                refused.push(mailbox);
+                continue;
+            };
+            if retrying {
+                tracing::info!(mailbox = %mailbox.id, "secret corrigé : boîte relevée");
+            }
+            if mailbox.authserv_id.is_none() {
+                tracing::warn!(mailbox = %mailbox.id, "authserv_id absent : authentification des emails inconnue");
+            }
+            let (blobs, pool, missing, mut pause) = (blobs.clone(), pool.clone(), Arc::clone(missing), pause.clone());
+            tasks.spawn(async move { run(&mut source, &blobs, &pool, &mailbox, &missing, &mut pause).await });
         }
-        let (blobs, pool, missing, mut pause) = (blobs.clone(), pool.clone(), Arc::clone(missing), pause.clone());
-        tasks.spawn(async move { run(&mut source, &blobs, &pool, &mailbox, &missing, &mut pause).await });
-    }
-    if tasks.is_empty() {
-        // Toutes les boîtes ont été refusées (déjà journalisé) : ce n'est pas un arrêt, la surveillance réessaiera.
-        return Exit::Failed;
-    }
-    // Une relève ne rend la main qu'à l'arrêt. Si l'une meurt (panique), on rend `Failed` : en quittant, le `JoinSet`
-    // interrompt les autres, et la surveillance relance la relève de toutes les boîtes.
-    while let Some(ended) = tasks.join_next().await {
-        if ended.is_err() {
-            tracing::error!("relève d'une boîte interrompue (panique)");
+        if tasks.is_empty() {
+            // Toutes les boîtes ont été refusées (déjà journalisé) : ce n'est pas un arrêt, la surveillance réessaiera.
             return Exit::Failed;
         }
+        (waiting, retrying) = (refused, true);
+        // Une relève ne rend la main qu'à l'arrêt : les autres finissent alors leur cycle. Si l'une meurt (panique), on rend
+        // `Failed` : en quittant, le `JoinSet` interrompt les autres, et la surveillance relance la relève de toutes les boîtes.
+        loop {
+            tokio::select! {
+                ended = tasks.join_next() => match ended {
+                    Some(Ok(())) => waiting.clear(),
+                    Some(Err(_)) => {
+                        tracing::error!("relève d'une boîte interrompue (panique)");
+                        return Exit::Failed;
+                    }
+                    None => return Exit::Stopped,
+                },
+                again = pause.pause(limits::INGEST_MAX_BACKOFF), if !waiting.is_empty() => {
+                    if again {
+                        break;
+                    }
+                    waiting.clear();
+                }
+            }
+        }
     }
-    Exit::Stopped
 }
 
 #[cfg(test)]

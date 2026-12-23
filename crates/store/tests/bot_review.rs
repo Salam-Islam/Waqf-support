@@ -285,6 +285,11 @@ async fn ac_p5_t3_review_dates_late_translations() -> R {
         .execute(&pool)
         .await?;
     assert_eq!(late(&["fr", "en"]).await?, since(None));
+    // Le bon texte cité, mais un paragraphe de trop dans la traduction : à revoir aussi (audit du 22 déc. 2026, T8).
+    revise(&pool, R2, "en", 4, "Write to the whole team.", Some(3)).await?;
+    assert_eq!(late(&["fr", "en"]).await?, []);
+    revise(&pool, R2, "en", 5, "Write to the whole team.\n\nThanks.", Some(3)).await?;
+    assert_eq!(late(&["fr", "en"]).await?, since(None));
     // Un texte d'email abîmé, que le bot ne montre pas, ne bloque pas : l'âge est dit non lu, jamais « à jour ».
     sqlx::query("UPDATE response_revisions SET email_body = '[x](lien:9)', email_links = '[]' WHERE response_id = $1::uuid AND lang = 'fr' AND revision = 3")
         .bind(R2)

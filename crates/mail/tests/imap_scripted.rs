@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use domain::limits;
-use domain::mailbox::{Fetched, ImapUid, MailCursor, MailFolder, SecretName, SourceError, UidValidity};
-use domain::ports::{InboundMailSource, MailboxListing};
+use domain::mailbox::{Fetched, ImapUid, MailCursor, MailFolder, SecretName, SentMessageId, SourceError, UidValidity};
+use domain::ports::{InboundMailSource, MailboxListing, SentLookup};
 use mail::imap::tls_with_roots;
 use mail::{ImapIdleSource, ImapSettings, SecretRef};
 use rustls::pki_types::pem::PemObject;
@@ -30,6 +30,10 @@ struct Mailbox {
     no_body: BTreeSet<u32>,
     /// `SEARCH` ne trouve rien, même ce que `FETCH` décrit.
     broken_search: bool,
+    /// `SEARCH` finit par `NO` ou `BAD`, après une ligne vide.
+    refused_search: Option<&'static str>,
+    /// Seules les recherches dont l'intervalle finit ainsi sont refusées ; vide : toutes.
+    refused_range: &'static str,
     /// Emails dont le serveur annonce une petite taille, puis envoie bien plus que le maximum admis.
     lying: BTreeSet<u32>,
     /// Email supprimé juste après avoir été décrit.
@@ -38,12 +42,33 @@ struct Mailbox {
     announced: BTreeMap<u32, usize>,
     /// Email dont la lecture coupe la connexion.
     cut: Option<u32>,
+    idle: Idle,
+    logins: usize,
+}
+
+/// Ce que fait le serveur d'une commande `IDLE`.
+#[derive(Default, Clone, Copy)]
+enum Idle {
+    /// Il ne l'annonce pas dans ses capacités.
+    #[default]
+    Absent,
+    /// Annoncée, puis `BAD`.
+    Refused,
+    /// Annoncée, puis la connexion est coupée.
+    Cut,
+    /// Acceptée, puis « je suis là » sans arrêt, sans rien de neuf.
+    Chatty,
 }
 
 type Shared = Arc<Mutex<Mailbox>>;
 
 fn raw(uid: u32) -> String {
     format!("Message-ID: <{uid}@example.net>\r\n\r\nSalam {uid}")
+}
+
+/// Le `Message-ID` que l'application aurait écrit pour l'email `uid` d'« Envoyés ».
+fn sent_id(uid: u32) -> String {
+    format!("<0190a8f0-0000-7000-8000-{uid:012}@example.net>")
 }
 
 /// `12`, `1:200`, `13:*` (qui désigne toujours au moins le dernier email) ou une liste (`11:12,14`).
@@ -62,10 +87,18 @@ fn selected(mailbox: &Mailbox, set: &str) -> Vec<u32> {
 fn answer(mailbox: &Mailbox, command: &str) -> (String, bool) {
     let mut words = command.split(' ').skip(2);
     let (verb, what) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+    if verb == "SEARCH" && what == "HEADER" {
+        let id = command.rsplit('"').nth(1).unwrap_or_default();
+        let found = mailbox.uids.iter().filter(|uid| id == sent_id(**uid)).map(|uid| format!(" {uid}"));
+        // La fin d'une autre commande ne vaut pas réponse à celle-ci.
+        let lines = format!("Z0 OK autre commande\r\n* SEARCH{}\r\n", found.collect::<String>());
+        return (lines, mailbox.refused_search.is_none());
+    }
     if verb == "SEARCH" {
         let set = if what == "UID" { words.next().unwrap_or_default() } else { "1:*" };
         let found: String = selected(mailbox, set).iter().map(|uid| format!(" {uid}")).collect();
-        return (format!("* SEARCH{}\r\n", if mailbox.broken_search { "" } else { &found }), true);
+        let refused = mailbox.refused_search.is_some() && set.ends_with(mailbox.refused_range);
+        return (format!("* SEARCH{}\r\n", if mailbox.broken_search || refused { "" } else { &found }), !refused);
     }
     let (mut lines, mut complete) = (String::new(), true);
     for (n, uid) in selected(mailbox, what).into_iter().enumerate() {
@@ -107,8 +140,35 @@ async fn converse(tcp: TcpStream, acceptor: TlsAcceptor, mailbox: Shared) {
         if mailbox.lock().is_ok_and(|m| m.cut.is_some_and(|uid| command.contains(&format!("{uid} BODY.PEEK[]")))) {
             return;
         }
-        let tag = command.split(' ').next().unwrap_or_default();
+        let tag = command.split(' ').next().unwrap_or_default().to_owned();
+        if command.ends_with(" IDLE") {
+            let idle = mailbox.lock().map(|m| m.idle).unwrap_or_default();
+            if matches!(idle, Idle::Cut) {
+                return;
+            }
+            if !matches!(idle, Idle::Chatty) {
+                let _ = stream.get_mut().write_all(format!("{tag} BAD commande inconnue\r\n").as_bytes()).await;
+                continue;
+            }
+            let _ = stream.get_mut().write_all(b"+ attente\r\n").await;
+            let mut done = String::new();
+            while tokio::time::timeout(Duration::from_millis(20), stream.read_line(&mut done)).await.is_err() {
+                let _ = stream.get_mut().write_all(b"* OK Still here\r\n").await;
+            }
+            let _ = stream.get_mut().write_all(format!("{tag} OK fini\r\n").as_bytes()).await;
+            continue;
+        }
         let (data, complete) = match command.split(' ').nth(1) {
+            Some("CAPABILITY") => {
+                let absent = mailbox.lock().is_ok_and(|m| matches!(m.idle, Idle::Absent));
+                (format!("* CAPABILITY IMAP4rev1{}\r\n", if absent { "" } else { " IDLE" }), true)
+            }
+            Some("LOGIN") => {
+                if let Ok(mut m) = mailbox.lock() {
+                    m.logins += 1;
+                }
+                (String::new(), true)
+            }
             Some("SELECT" | "EXAMINE") => ("* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n".to_owned(), true),
             Some("UID") => mailbox
                 .lock()
@@ -122,7 +182,14 @@ async fn converse(tcp: TcpStream, acceptor: TlsAcceptor, mailbox: Shared) {
                 .unwrap_or_default(),
             _ => (String::new(), true),
         };
-        let done = if complete { "OK fait" } else { "NO [SERVERBUG] certains messages n'ont pas pu etre lus" };
+        let refused = mailbox.lock().ok().and_then(|m| m.refused_search).filter(|_| !complete);
+        let done = if let Some(refused) = refused {
+            refused
+        } else if complete {
+            "OK fait"
+        } else {
+            "NO [SERVERBUG] certains messages n'ont pas pu etre lus"
+        };
         let _ = stream.get_mut().write_all(format!("{data}{tag} {done}\r\n").as_bytes()).await;
     }
 }
@@ -160,7 +227,7 @@ async fn serve(test: &str, mailbox: Mailbox) -> R<(ImapIdleSource, Shared)> {
         port: listener.local_addr()?.port(),
         user: "test".into(),
         junk_folder: Some("Junk".into()),
-        sent_folder: None,
+        sent_folder: Some("Sent".into()),
     };
     let shared = Arc::new(Mutex::new(mailbox));
     let (acceptor, seen) = (TlsAcceptor::from(Arc::new(server)), Arc::clone(&shared));
@@ -369,5 +436,88 @@ async fn ac_p2_t10_undescribed_email_stays_in_the_listing() -> R<()> {
     let listing = source.list_since(MailFolder::Inbox, since).await?;
     let found: Vec<_> = listing.emails.iter().map(|(uid, id, _)| (uid.get(), id.as_deref())).collect();
     assert_eq!(found, [(11, Some("11@example.net")), (12, None), (13, Some("13@example.net"))]);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (E8) : une recherche que le serveur refuse n'est jamais « absent d'Envoyés » : le contrôle est
+/// impossible, il n'est pas compté. Une recherche menée au bout dit trouvé ou absent, sur la même connexion.
+#[tokio::test]
+async fn ac_p1_t9c_refused_search_is_never_absent() -> R<()> {
+    let id = |uid: u32| SentMessageId::parse(&sent_id(uid));
+    let (mut source, server) = serve("sent-search", mailbox([11, 12], &[], &[])).await?;
+    assert_eq!(source.has_message_id(&id(12)?).await, Ok(true));
+    assert_eq!(source.has_message_id(&id(99)?).await, Ok(false));
+    for refused in ["NO [UNAVAILABLE] trop occupe", "BAD recherche impossible"] {
+        server.lock().map_err(|_| "verrou")?.refused_search = Some(refused);
+        assert_eq!(source.has_message_id(&id(99)?).await, Err(SourceError::Protocol), "{refused}");
+    }
+    server.lock().map_err(|_| "verrou")?.refused_search = None;
+    assert_eq!(source.has_message_id(&id(99)?).await, Ok(false));
+    Ok(())
+}
+
+/// Même cause (audit du 22 déc. 2026, E8) : une recherche refusée n'est pas « rien de neuf ». La relève échoue et
+/// l'email suivant est relevé au passage d'après, que ce soit la recherche de la fenêtre ou celle du prochain email.
+#[tokio::test]
+async fn ac_p1_t1_refused_search_is_not_an_empty_folder() -> R<()> {
+    for range in ["", ":*"] {
+        for refused in ["NO [UNAVAILABLE] trop occupe", "BAD recherche impossible"] {
+            // Loin après 11, le prochain email est hors de la première fenêtre : il faut les deux recherches pour le voir.
+            let far = Mailbox { refused_search: Some(refused), refused_range: range, ..mailbox([11, 5_000], &[], &[]) };
+            let (mut source, server) = serve("refused-fetch", far).await?;
+            let got = source.fetch(MailFolder::Inbox, after(11)?).await;
+            assert_eq!(got.err(), Some(SourceError::Protocol), "« {range} » {refused}");
+            server.lock().map_err(|_| "verrou")?.refused_search = None;
+            assert_eq!(source.fetch(MailFolder::Inbox, after(11)?).await?.items(), [message(5_000)?]);
+        }
+    }
+    Ok(())
+}
+
+/// Le rapprochement quotidien non plus : une recherche refusée n'est pas une période sans email.
+#[tokio::test]
+async fn ac_p2_t10_refused_search_is_not_an_empty_listing() -> R<()> {
+    let since = domain::Timestamp::from_unix_micros(1_796_205_600_000_000)?;
+    for refused in ["NO [UNAVAILABLE] trop occupe", "BAD recherche impossible"] {
+        let stuck = Mailbox { refused_search: Some(refused), ..mailbox([11], &[], &[]) };
+        let (mut source, server) = serve("refused-listing", stuck).await?;
+        assert_eq!(source.list_since(MailFolder::Inbox, since).await.err(), Some(SourceError::Protocol), "{refused}");
+        server.lock().map_err(|_| "verrou")?.refused_search = None;
+        assert_eq!(source.list_since(MailFolder::Inbox, since).await?.emails.len(), 1);
+    }
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (07, E12, E14) : un serveur sans IDLE, ou qui parle sans arrêt sans rien de neuf, n'est pas une
+/// relève en échec (elle attendrait jusqu'à 5 minutes) : l'attente dure ce qui était prévu, puis la relève continue.
+#[tokio::test]
+async fn ac_p1_t1_idle_falls_back_to_polling() -> R<()> {
+    let wait = Duration::from_secs(1);
+    // Un refus coûte sa connexion, une fois : ensuite, plus d'IDLE ni de nouvelle identification.
+    for (test, idle, logins) in
+        [("idle-absent", Idle::Absent, 1), ("idle-refused", Idle::Refused, 2), ("idle-chatty", Idle::Chatty, 1)]
+    {
+        let (source, server) = serve(test, Mailbox { idle, ..mailbox([11], &[], &[]) }).await?;
+        let mut source = source.with_idle_wait(wait);
+        for _ in 0..3 {
+            let started = std::time::Instant::now();
+            let waited = tokio::time::timeout(Duration::from_secs(20), source.wait_for_new(MailFolder::Inbox)).await;
+            assert_eq!(waited.map_err(|_| test)?, Ok(()), "{test}");
+            assert!(started.elapsed() >= wait, "{test} : pas de relève en boucle serrée");
+            assert!(started.elapsed() < wait * 5 / 2, "{test} : une fois et demie l'attente au plus");
+        }
+        assert_eq!(source.fetch(MailFolder::Inbox, after(10)?).await?.items(), [message(11)?], "{test}");
+        assert_eq!(server.lock().map_err(|_| "verrou")?.logins, logins, "{test}");
+    }
+    Ok(())
+}
+
+/// Relecture : une connexion coupée pendant la demande d'IDLE est une panne, pas un serveur sans IDLE : l'attente croissante
+/// de la relève continue.
+#[tokio::test]
+async fn ac_p1_t1_connection_cut_at_idle_is_a_failure() -> R<()> {
+    let (source, _server) = serve("idle-cut", Mailbox { idle: Idle::Cut, ..mailbox([11], &[], &[]) }).await?;
+    let mut source = source.with_idle_wait(Duration::from_secs(1));
+    assert_eq!(source.wait_for_new(MailFolder::Inbox).await, Err(SourceError::Unavailable));
     Ok(())
 }

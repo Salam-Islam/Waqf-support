@@ -542,7 +542,7 @@ async fn ac_p1_t21_titles_per_language_in_list() -> R<()> {
             .fetch_all(&pool)
             .await?;
     assert_eq!(titles, [("ar".to_owned(), None), ("en".to_owned(), Some("Prayer times".to_owned()))]);
-    let page = get(&app, &format!("/responses/{id}"), &editor).await?.1;
+    let page = get(&app, &format!("/responses/{id}?lang=en"), &editor).await?.1;
     assert!(page.contains(r#"value="Prayer times""#), "{page}");
     let number = conversation(&pool, Some("Yusuf"), Some("ar")).await?;
     let list = format!("/c/{number}/responses");

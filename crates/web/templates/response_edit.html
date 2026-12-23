@@ -1,39 +1,86 @@
-{% extends "base.html" %}
-{% block title %}{{ title }} · {{ tr.msg("responses-title") }} · {% endblock %}
-{% block content %}
-<main id="main">
-<p class="back"><a href="/responses">{{ tr.msg("responses-title") }}</a></p>
-<h1><bdi>{{ title }}</bdi></h1>
-<p>{% if public %}{{ tr.msg("responses-scope-public") }}{% else %}{{ tr.msg("responses-scope-agents") }}{% endif %}
-{%- if official %} <span class="badge">{{ tr.msg("responses-official") }}</span>{% endif %}
-{%- if archived %} <span class="badge">{{ tr.msg("responses-archived") }}</span>{% endif %}</p>
-<p class="hint">{{ tr.msg("responses-owner") }} : <bdi>{{ owner_name }}</bdi> · {{ tr.msg("responses-verified") }} <time dir="ltr" datetime="{{ verified }}">{{ verified }}</time></p>
+{% extends "response_shell.html" %}
+{% block title %}{{ title }} · {{ tr.msg("rail-responses") }} · {% endblock %}
+{% block screen_class %} ouverte{% endblock %}
+{% block main %}
+<header class="conv-header">
+<p class="retour"><a href="/responses{% if lib.late %}?view=late{% endif %}">{{ tr.msg("rail-responses") }}</a></p>
+<h1{% if title_lang.as_str() != tr.lang() %} lang="{{ title_lang.as_str() }}"{% endif %}><bdi>{{ title }}</bdi></h1>
+<div class="conv-ligne">
+<p class="conv-qui"><span>{{ tr.msg("responses-owner") }} : <bdi>{{ owner_name }}</bdi> · {{ tr.msg("responses-verified") }} <time datetime="{{ verified }}">{{ tr.day(verified) }}</time></span>
+{%- if archived %} <span class="mark mark-status">{{ tr.msg("responses-archived") }}</span>{% endif %}
+{%- if official %} <span class="mark mark-status">{{ tr.msg("responses-official") }}</span>{% endif %} <span class="mark mark-status">{% if public %}{{ tr.msg("responses-scope-public") }}{% else %}{{ tr.msg("responses-scope-agents") }}{% endif %}</span></p>
+{%- if can_manage %}
+<div class="conv-actions"><details class="menu" data-menu>
+<summary class="icon-button" title="{{ tr.msg("details-more-actions") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#more"/></svg><span class="visually-hidden">{{ tr.msg("details-more-actions") }}</span></summary>
+<div class="menu-choix" role="group" aria-label="{{ tr.msg("details-more-actions") }}">
+{%- if archived %}
+<form method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><input type="hidden" name="action" value="restore"><button>{{ tr.msg("responses-restore") }}</button></form>
+{%- else %}
+<form method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><input type="hidden" name="action" value="verify"><button>{{ tr.msg("responses-verify") }}</button></form>
+<form method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><input type="hidden" name="action" value="archive"><button>{{ tr.msg("responses-archive") }}</button></form>
+{%- endif %}
+</div>
+</details></div>
+{%- endif %}
+</div>
+</header>
+<nav class="langues" aria-label="{{ tr.msg("responses-languages") }}">
+<ul class="liste-langues" role="list">
+{%- for t in tabs %}
+<li><a href="?lang={{ t.code }}{% if lib.late %}&amp;view=late{% endif %}"{% if t.code == b.code %} aria-current="page"{% endif %}>{{ t.name }} <span{% if t.state == "insert-late-mark" %} class="a-revoir"{% endif %}>{{ tr.msg(t.state) }}</span></a></li>
+{%- endfor %}
+</ul>
+{%- if !addable.is_empty() %}
+<details class="menu" data-menu><summary class="btn-3">{{ tr.msg("responses-add-lang") }}</summary>
+<div class="menu-choix" role="group" aria-label="{{ tr.msg("responses-add-lang") }}">
+{%- for (code, name) in addable %}
+<a href="?lang={{ code }}{% if lib.late %}&amp;view=late{% endif %}">{{ name }}</a>
+{%- endfor %}
+</div>
+</details>
+{%- endif %}
+</nav>
+<section class="corps" data-writer="{{ writer }}" tabindex="0" aria-labelledby="lang-{{ b.code }}">
+<h2 id="lang-{{ b.code }}" class="visually-hidden">{{ b.name }}</h2>
 {%- if let Some(key) = alert %}
 <p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
 {%- endif %}
-{%- for b in blocks %}
-<section class="response-lang" aria-labelledby="lang-{{ b.code }}">
-<h2 id="lang-{{ b.code }}" lang="{{ b.code }}">{{ b.name }}</h2>
-{%- if b.origin %}
-<p><span class="badge">{{ tr.msg("responses-origin") }}</span></p>
+{%- if let Some(text) = lost %}
+<p class="hint">{{ tr.msg("responses-lost") }}</p>
+<div class="response-text" lang="{{ b.code }}" dir="auto">{{ text }}</div>
 {%- endif %}
-{%- if let Some((from, last)) = b.stale %}
-<p class="badge badge-warn" role="note">{% if from != last %}{{ tr.msg("responses-stale") }} <bdi dir="ltr">({{ from }} → {{ last }})</bdi>{% else %}{{ tr.msg("responses-stale-passages") }}{% endif %}</p>
+{%- if let Some(r) = b.refused %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{% if !r.error.0.is_empty() %}{{ tr.msg(r.error.0) }} : {% endif %}{{ tr.msg(r.error.1) }}</p>
+{%- if !can_edit %}
+<div class="response-text" lang="{{ b.code }}" dir="auto">{{ r.body }}</div>
+<div class="response-text" lang="{{ b.code }}" dir="auto">{{ r.email }}</div>
+{%- endif %}
 {%- endif %}
 {%- if !b.passages.is_empty() %}
+<p class="passage passages-tete" aria-hidden="true"><span>{{ origin_name }}</span><span>{{ b.name }}</span></p>
 <ol class="passages" aria-label="{{ tr.msg("responses-passages") }}">
 {%- for p in b.passages %}
 <li class="passage passage-{{ p.kind }}">
-<p class="passage-state">{{ tr.msg(p.state) }}{% if p.part == "email" %} · {{ tr.msg("responses-passage-email") }}{% endif %}</p>
+{%- if p.part == "email" && p.at == 0 %}
+<p class="passage-partie">{{ tr.msg("responses-passage-email") }}</p>
+{%- endif %}
 <div class="passage-original" id="passage-{{ b.code }}-{{ p.part }}-{{ p.at }}" lang="{{ origin_code }}" dir="auto">{{ p.original }}</div>
-<div class="passage-translation" lang="{{ b.code }}" dir="auto">{{ p.translation }}</div>
+<div class="passage-cote">
+{%- if p.kind != "ok" %}
+<p class="passage-state">{{ tr.msg(p.state) }}</p>
+{%- endif %}
 {%- if let Some(was) = p.was %}
 <p class="hint">{{ tr.msg("responses-passage-was") }} <span lang="{{ origin_code }}" dir="auto">{{ was }}</span></p>
 {%- endif %}
+{%- if !p.translation.is_empty() %}
+<div class="passage-translation" lang="{{ b.code }}" dir="auto">{{ p.translation }}</div>
+{%- endif %}
 {%- if can_edit %}
+<div class="passage-gestes">
 {%- for action in p.gestures %}
-{%- if action == "write" && p.kind == "review" %}
-<details class="passage-fix"><summary>{{ tr.msg("responses-passage-fix") }}</summary>
+{%- let fold = action == "write" && p.kind != "translate" %}
+{%- if fold %}
+<details class="passage-fix"{% if p.typed.is_some() %} open{% endif %}><summary class="btn-3" aria-describedby="passage-{{ b.code }}-{{ p.part }}-{{ p.at }}">{{ tr.msg("responses-passage-fix") }}</summary>
 {%- endif %}
 <form class="passage-form" method="post" action="/responses/{{ id }}/passage" hx-post="/responses/{{ id }}/passage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="lang" value="{{ b.code }}">
@@ -43,56 +90,38 @@
 <input type="hidden" name="at" value="{{ p.at }}">
 <input type="hidden" name="action" value="{{ action }}">
 {%- if action == "write" %}
-<label>{{ tr.msg("responses-passage-text") }}
-<textarea name="text" required rows="3" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}">{{ p.translation }}</textarea></label>
+<label><span class="visually-hidden">{{ tr.msg("responses-passage-text") }}</span>
+<textarea name="text" required rows="3" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}">{% if let Some(text) = p.typed %}{{ text }}{% else %}{{ p.translation }}{% endif %}</textarea></label>
 {%- endif %}
-<button aria-describedby="passage-{{ b.code }}-{{ p.part }}-{{ p.at }}"{% if action == "validate" %} class="button-dark"{% endif %}>{% if action == "validate" %}{{ tr.msg("responses-passage-validate") }}{% else if action == "write" %}{{ tr.msg("responses-passage-write") }}{% else %}{{ tr.msg("responses-passage-remove") }}{% endif %}</button>
+<button class="btn-2" aria-describedby="passage-{{ b.code }}-{{ p.part }}-{{ p.at }}">{% if action == "validate" %}{{ tr.msg("responses-passage-validate") }}{% else if action == "write" %}{{ tr.msg("responses-passage-write") }}{% else %}{{ tr.msg("responses-passage-remove") }}{% endif %}</button>
 </form>
-{%- if action == "write" && p.kind == "review" %}
+{%- if fold %}
 </details>
 {%- endif %}
 {%- endfor %}
+</div>
 {%- endif %}
+</div>
 </li>
 {%- endfor %}
 </ol>
+{%- else %}
+<div class="{% if b.origin %}texte{% else %}face{% endif %}">
+<div>
+<div class="response-text" lang="{{ origin_code }}" dir="auto">{{ original.0 }}</div>
+{%- if !original.1.is_empty() %}
+<p class="passage-partie">{{ tr.msg("responses-passage-email") }}</p>
+<div class="response-text" lang="{{ origin_code }}" dir="auto">{{ original.1 }}</div>
 {%- endif %}
-{%- if can_edit && b.may_lead %}
-<form class="response-actions" method="post" action="/responses/{{ id }}/origin" hx-post="/responses/{{ id }}/origin" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
-<input type="hidden" name="lang" value="{{ b.code }}">
-<input type="hidden" name="expected" value="{% if let Some(n) = b.revision %}{{ n }}{% endif %}">
-<input type="hidden" name="source" value="{% if let Some(n) = origin_revision %}{{ n }}{% endif %}">
-<label>{{ tr.msg("responses-origin-title") }}
-<input name="title" required maxlength="80" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}" value="{{ b.title }}"></label>
-<button aria-describedby="lang-{{ b.code }}">{{ tr.msg("responses-make-origin") }}</button>
-</form>
-{%- endif %}
-{%- if let Some(r) = b.refused %}
-<p role="alert" class="form-error" tabindex="-1" autofocus>{% if !r.error.0.is_empty() %}{{ tr.msg(r.error.0) }} : {% endif %}{{ tr.msg(r.error.1) }}</p>
-{%- if !can_edit %}
-<div class="response-text" lang="{{ b.code }}" dir="auto">{{ r.body }}</div>
-<div class="response-text" lang="{{ b.code }}" dir="auto">{{ r.email }}</div>
-{%- endif %}
-{%- endif %}
-{%- if b.revision.is_none() %}
-<p class="hint">{{ tr.msg("responses-no-text") }}</p>
-{%- endif %}
-{%- if !can_edit || b.refused.is_some() %}
-{%- if b.revision.is_some() %}
-<div class="response-text" lang="{{ b.code }}" dir="auto">{{ b.body }}</div>
-{%- if !b.email.is_empty() %}
-<div class="response-text" lang="{{ b.code }}" dir="auto">{{ b.email }}</div>
-{%- endif %}
-{%- endif %}
+</div>
 {%- endif %}
 {%- if can_edit %}
+<details class="repli"{% if b.refused.is_some() || b.revision.is_none() %} open{% endif %}><summary>{% if b.revision.is_some() %}{{ tr.msg("responses-edit-text") }}{% else %}{{ tr.msg("responses-add-lang-go") }}{% endif %}</summary>
 <form class="response-form" method="post" action="/responses/{{ id }}/revise" hx-post="/responses/{{ id }}/revise" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="lang" value="{{ b.code }}">
 <input type="hidden" name="expected" value="{% if let Some(n) = b.revision %}{{ n }}{% endif %}">
 {%- if !b.origin %}
 <input type="hidden" name="source" value="{% if let Some(n) = origin_revision %}{{ n }}{% endif %}">
-{%- endif %}
-{%- if !b.origin %}
 <label>{{ tr.msg("responses-field-title-lang") }}
 <input name="title" maxlength="80" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}" value="{% if let Some(r) = b.refused %}{{ r.title }}{% else %}{{ b.title }}{% endif %}"></label>
 {%- endif %}
@@ -100,37 +129,27 @@
 <textarea name="body" required maxlength="1200" rows="5" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}">{% if let Some(r) = b.refused %}{{ r.body }}{% else %}{{ b.body }}{% endif %}</textarea></label>
 <label>{{ tr.msg("responses-field-email") }}
 <textarea name="email" maxlength="5000" rows="5" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}">{% if let Some(r) = b.refused %}{{ r.email }}{% else %}{{ b.email }}{% endif %}</textarea></label>
-<p><button class="button-dark">{{ tr.msg("responses-create") }}</button></p>
+<p><button class="btn">{{ tr.msg("responses-create") }}</button></p>
 </form>
+</details>
 {%- endif %}
-</section>
-{%- endfor %}
-{%- if can_edit && !addable.is_empty() %}
-<form class="response-form" method="get" action="/responses/{{ id }}">
-<label>{{ tr.msg("responses-add-lang") }}
-<select name="add">
-{%- for (code, name) in addable %}
-<option value="{{ code }}" lang="{{ code }}">{{ name }}</option>
-{%- endfor %}
-</select></label>
-<button>{{ tr.msg("responses-add-lang-go") }}</button>
-</form>
+{%- if b.passages.is_empty() %}
+</div>
 {%- endif %}
-{%- if can_manage %}
-<section class="response-manage" aria-labelledby="manage">
-<h2 id="manage">{{ tr.msg("responses-manage") }}</h2>
-{%- if archived %}
-<form method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
-<input type="hidden" name="action" value="restore"><button class="button-dark">{{ tr.msg("responses-restore") }}</button>
+{%- if can_edit %}
+{%- if b.may_lead %}
+<details class="repli"><summary>{{ tr.msg("responses-make-origin") }}</summary>
+<form class="response-form" method="post" action="/responses/{{ id }}/origin" hx-post="/responses/{{ id }}/origin" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="lang" value="{{ b.code }}">
+<input type="hidden" name="expected" value="{% if let Some(n) = b.revision %}{{ n }}{% endif %}">
+<input type="hidden" name="source" value="{% if let Some(n) = origin_revision %}{{ n }}{% endif %}">
+<label>{{ tr.msg("responses-origin-title") }}
+<input name="title" required maxlength="80" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}" value="{{ b.title }}"></label>
+<p><button class="btn-2">{{ tr.msg("responses-make-origin") }}</button></p>
 </form>
-{%- else %}
-<form class="response-actions" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
-<input type="hidden" name="action" value="verify"><button>{{ tr.msg("responses-verify") }}</button>
-</form>
-<form class="response-actions" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
-<input type="hidden" name="action" value="archive"><button>{{ tr.msg("responses-archive") }}</button>
-</form>
+</details>
 {%- endif %}
+<details class="repli" id="gestion"{% if managed %} open{% endif %}><summary>{% if kb_manage %}{{ tr.msg("responses-manage") }}{% else %}{{ tr.msg("macro-actions") }}{% endif %}</summary>
 {%- if kb_manage %}
 <form class="response-form" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="action" value="owner">
@@ -143,7 +162,7 @@
 <option value="{{ a.id }}" dir="auto"{% if a.id == owner_id %} selected{% endif %}>{{ a.display_name }}</option>
 {%- endfor %}
 </select></label>
-<button>{{ tr.msg("responses-transfer") }}</button>
+<button class="btn-2">{{ tr.msg("responses-transfer") }}</button>
 </form>
 <form class="response-form" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="action" value="scope">
@@ -153,13 +172,12 @@
 <label><input type="radio" name="scope" value="public"{% if public %} checked{% endif %}> {{ tr.msg("responses-scope-public") }}</label>
 </fieldset>
 <label><input type="checkbox" name="official"{% if official %} checked{% endif %}> {{ tr.msg("responses-official") }}</label>
-<p><button>{{ tr.msg("responses-scope-save") }}</button></p>
+<p><button class="btn-2">{{ tr.msg("responses-scope-save") }}</button></p>
 </form>
 {%- endif %}
-</section>
 {%- if let Some(m) = macro_form %}
-<section class="response-manage" id="macro-actions" aria-labelledby="macro-actions-title">
-<h2 id="macro-actions-title">{{ tr.msg("macro-actions") }}</h2>
+<div id="macro-actions" role="group" aria-labelledby="macro-actions-title">
+<h3 id="macro-actions-title">{{ tr.msg("macro-actions") }}</h3>
 <p class="hint" id="macro-actions-help">{{ tr.msg("macro-actions-help") }}</p>
 <form class="response-form" aria-describedby="macro-actions-help" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="action" value="actions">
@@ -185,10 +203,11 @@
 <option value="{{ value }}"{% if chosen %} selected{% endif %}>{% if value == "resolve" %}{{ tr.msg(label) }}{% else %}{{ tr.msg("snooze-for") }} {{ tr.msg(label) }}{% endif %}</option>
 {%- endfor %}
 </select></label>
-<p><button>{{ tr.msg("macro-actions-save") }}</button></p>
+<p><button class="btn-2">{{ tr.msg("macro-actions-save") }}</button></p>
 </form>
+</div>
+{%- endif %}
+</details>
+{%- endif %}
 </section>
-{%- endif %}
-{%- endif %}
-</main>
 {% endblock %}

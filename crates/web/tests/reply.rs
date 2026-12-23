@@ -310,7 +310,7 @@ async fn ac_p1_t9a_reply_form_shows_recipient_and_warns() -> R<()> {
     assert!(form_html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>"), "{form_html}");
     // P1-T21c : l'avertissement est dit à côté du nom du contact, en mots ; le destinataire reste écrit dans le formulaire.
     assert!(form_html.contains(r#"<p class="reply-recipient" id="reply-recipient">"#), "{form_html}");
-    assert!(html.contains(r#"<span class="badge-alerte" id="address-alert">adresse inconnue</span>"#), "{html}");
+    assert!(html.contains(r#"<span class="badge-alerte" id="address-alert">adresse non confirmée</span>"#), "{html}");
     // L'alerte fait partie de la description du champ de réponse : un lecteur d'écran l'entend en y entrant.
     assert!(form_html.contains(r#"aria-describedby="reply-recipient address-alert reply-insert-note""#), "{form_html}");
     sqlx::query("UPDATE contact_emails SET status = 'verified'").execute(&pool).await?;
@@ -318,7 +318,7 @@ async fn ac_p1_t9a_reply_form_shows_recipient_and_warns() -> R<()> {
     let form_html = html.split(&format!(r#"hx-post="/c/WS-{n}/reply""#)).nth(1).ok_or("pas de formulaire")?;
     assert!(
         form_html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>")
-            && !html.contains("adresse inconnue")
+            && !html.contains("adresse non confirmée")
             && form_html.contains(r#"aria-describedby="reply-recipient reply-insert-note""#),
         "{form_html}"
     );
@@ -479,6 +479,29 @@ async fn ac_p1_t9c_resend_only_for_unknown_result() -> R<()> {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (B6) : résultat inconnu, renvoi, puis refus du serveur. La première tentative est peut-être
+/// arrivée : la page demande toujours de vérifier « Envoyés », sans un bouton que le serveur refuserait toujours.
+#[tokio::test]
+async fn ac_p1_t9c_refused_resend_keeps_the_unknown_result() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let message = unknown_reply(&pool, &app, &agent, n).await?;
+    assert_eq!(resend(&app, n, &agent, &message, true).await?.0, StatusCode::OK);
+    mark_unknown(&pool).await?;
+    sqlx::query(
+        "UPDATE outbox SET send_error = 'smtp_permanent:550'
+         WHERE id = (SELECT id FROM outbox ORDER BY created_at DESC, id DESC LIMIT 1)",
+    )
+    .execute(&pool)
+    .await?;
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(html.contains("vérifiez le dossier") && !html.contains("/resend"), "{html}");
+    assert_eq!(resend(&app, n, &agent, &message, true).await?.0, StatusCode::CONFLICT);
+    Ok(())
+}
+
 /// `viewer` : 403 et pas de bouton ; sans jeton CSRF : 403 ; le message d'une autre conversation
 /// n'est pas renvoyable ; au plus `REPLY_RESEND_MAX` renvois par message.
 #[tokio::test]
@@ -501,9 +524,12 @@ async fn ac_p1_t9c_resend_forbidden_and_bounded() -> R<()> {
     .await?;
     assert_eq!(resend(&app, other, &agent, &message, true).await?.0, StatusCode::CONFLICT);
     for round in 1..=limits::REPLY_RESEND_MAX {
+        assert!(get(&app, &format!("/c/WS-{n}"), &agent).await?.1.contains("/resend"), "renvoi {round}");
         assert_eq!(resend(&app, n, &agent, &message, true).await?.0, StatusCode::OK, "renvoi {round}");
         mark_unknown(&pool).await?;
     }
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(html.contains("vérifiez le dossier") && !html.contains("/resend"), "bouton toujours refusé : {html}");
     assert_eq!(resend(&app, n, &agent, &message, true).await?.0, StatusCode::CONFLICT);
     assert_eq!(resend_state(&pool).await?.0, 1 + i64::from(limits::REPLY_RESEND_MAX));
     Ok(())

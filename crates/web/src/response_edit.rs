@@ -1,9 +1,10 @@
-//! Page `/responses/{id}` (P1-T12c2, BOT §5) : une réponse, la dernière révision de chaque langue, et pour qui peut la
-//! modifier un formulaire par langue (français, arabe, anglais, puis les autres langues déjà écrites). Une modification
-//! part de la révision lue : si quelqu'un a écrit entre-temps, elle est refusée, la saisie reste à l'écran à côté du
-//! texte en vigueur. L'original est dans la langue d'origine de la réponse (ADR 0022) ; une traduction note la révision
-//! de l'original qu'elle traduit et est signalée « à revoir » quand il a changé depuis. La page montre aussi le responsable et la date de dernière vérification, et offre les
-//! gestes de gestion (`response_manage`) à qui peut les faire.
+//! Page `/responses/{id}` (P1-T12c2, BOT §5) : une réponse à côté de la liste, une langue à la fois (P1-T22d), la dernière
+//! révision de chacune, et de quoi la modifier pour qui le peut. `?lang=` choisit la langue ; sans lui, la première
+//! traduction à revoir, sinon la première traduction, sinon l'original. Une modification part de la révision lue : si
+//! quelqu'un a écrit entre-temps, elle est refusée, la saisie reste à l'écran à côté du texte en vigueur. L'original est
+//! dans la langue d'origine de la réponse (ADR 0022) ; une traduction note la révision de l'original qu'elle traduit et
+//! est signalée « à revoir » quand il a changé depuis. La page montre aussi le responsable et la date de dernière
+//! vérification, et offre les gestes de gestion (`response_manage`) à qui peut les faire.
 
 use askama::Template;
 use axum::body::Bytes;
@@ -16,15 +17,23 @@ use domain::response_actions::{MacroActions, MacroAssign};
 use domain::response_passage::{self, PassageEdit, PassageRow, PassageState};
 use domain::{Locale, ResponseId};
 use store::agents::Assignable;
-use store::responses::{self, NewOrigin, Response as Stored, ResponseState, ResponsesError, Revise};
+use store::responses::{self, NewOrigin, Response as Stored, ResponseState, ResponsesError, Revise, Revision};
 use store::tags::{CatalogueTag, TagState};
 
 use crate::admin_tags::field;
-use crate::conversation_page::{LANGUAGES, tag_label};
+use crate::conversation_page::{LANGUAGES, known_language, tag_label};
+use crate::response_list::{self, Asked, Library, language_name, reopened};
 use crate::responses_page::{Rights, internal, translation};
-use crate::{AppState, assets, i18n, no_store, render, with_csrf};
+use crate::{AppState, assets, i18n, render, with_csrf};
 
-/// Une langue de la page : son texte en vigueur, et la saisie refusée s'il y en a une.
+/// Un onglet : une langue et son état en mots (clé de traduction).
+struct Tab {
+    code: String,
+    name: String,
+    state: &'static str,
+}
+
+/// La langue montrée : son texte en vigueur, et la saisie refusée s'il y en a une.
 struct Block {
     code: String,
     name: String,
@@ -35,8 +44,6 @@ struct Block {
     body: String,
     email: String,
     title: String,
-    /// Traduction qui ne traduit pas la dernière révision de l'original : (celle qu'elle traduit, la dernière).
-    stale: Option<(u32, u32)>,
     refused: Option<Refused>,
     /// Passages d'une traduction face à ceux de l'original (P1-T21f4), texte commun puis texte d'email.
     passages: Vec<Passage>,
@@ -58,12 +65,14 @@ struct Passage {
     translation: String,
     /// À revoir : le texte de l'original que ce passage traduisait, s'il est connu.
     was: Option<String>,
+    /// Nouveau texte refusé, remis dans son champ.
+    typed: Option<String>,
 }
 
 fn passages(part: &'static str, rows: Vec<PassageRow>) -> impl Iterator<Item = Passage> {
     rows.into_iter().enumerate().map(move |(at, row)| {
         let (kind, state, gestures): (_, _, &[&str]) = match row.state {
-            PassageState::UpToDate => ("ok", "responses-passage-ok", &[]),
+            PassageState::UpToDate => ("ok", "", &["write"]),
             PassageState::ToReview => ("review", "responses-passage-review", &["validate", "write"]),
             PassageState::ToTranslate => ("translate", "responses-passage-translate", &["write"]),
             PassageState::Orphan => ("orphan", "responses-passage-orphan", &["remove"]),
@@ -74,12 +83,22 @@ fn passages(part: &'static str, rows: Vec<PassageRow>) -> impl Iterator<Item = P
             .source
             .filter(|s| row.state == PassageState::ToReview && !s.is_empty() && Some(s) != row.original.as_ref());
         let (original, translation) = (row.original.unwrap_or_default(), row.translation.unwrap_or_default());
-        Passage { part: part.to_owned(), at, kind: kind.to_owned(), state, gestures, original, translation, was }
+        Passage {
+            part: part.to_owned(),
+            at,
+            kind: kind.to_owned(),
+            state,
+            gestures,
+            original,
+            translation,
+            was,
+            typed: None,
+        }
     })
 }
 
 /// Passages d'une langue de la page : rien pour l'original ou une langue sans texte.
-fn rows_of(response: &Stored, revision: Option<&responses::Revision>) -> Vec<Passage> {
+fn rows_of(response: &Stored, revision: Option<&Revision>) -> Vec<Passage> {
     let Some((common, email)) = revision.and_then(|r| response.passages(r)) else { return Vec::new() };
     passages("common", common).chain(passages("email", email)).collect()
 }
@@ -96,20 +115,29 @@ pub(crate) struct Refused {
 struct EditPage<'a> {
     tr: i18n::Tr<'a>,
     csrf_token: String,
+    lib: Library,
+    /// Agent connecté : ses textes commencés, gardés dans l'onglet, ne reviennent que pour lui.
+    writer: String,
     id: String,
+    /// Comme dans la liste : le titre dans la langue de l'agent s'il existe, sinon celui de l'original.
     title: String,
+    title_lang: Locale,
     public: bool,
     official: bool,
     archived: bool,
     can_edit: bool,
     /// Dernière révision de l'original, citée par une traduction.
     origin_revision: Option<u32>,
-    blocks: Vec<Block>,
+    /// L'original d'abord, puis les langues dans l'ordre de l'outil.
+    tabs: Vec<Tab>,
+    b: Block,
     owner_id: String,
     owner_name: String,
-    /// Langue de l'original, pour lire ses passages.
+    /// Langue de l'original, pour lire ses passages : code, nom ; son texte commun et son texte d'email.
     origin_code: String,
-    /// Langues de la liste de l'outil qui n'ont pas encore de section : (code, nom).
+    origin_name: String,
+    original: (String, String),
+    /// Langues de la liste de l'outil qui n'ont pas encore d'onglet : (code, nom).
     addable: Vec<(String, String)>,
     /// Dernière vérification, `AAAA-MM-JJ` (UTC).
     verified: String,
@@ -120,8 +148,11 @@ struct EditPage<'a> {
     agents: Vec<Assignable>,
     /// Le responsable figure dans `agents` ; sinon le choix part d'une option vide (aucun transfert par mégarde).
     owner_listed: bool,
-    /// Refus d'un geste de gestion (clé de traduction).
+    /// Refus d'un geste (clé de traduction) ; `managed` : un réglage de la zone de gestion, qui reste ouverte.
     alert: Option<&'static str>,
+    managed: bool,
+    /// Texte d'un passage refusé dont la place a pu changer : à recopier, sous le message.
+    lost: Option<String>,
     /// Actions de la macro (P1-T12e), pour qui peut modifier la réponse active.
     macro_form: Option<MacroForm>,
 }
@@ -174,33 +205,41 @@ fn written(translation: &Translation) -> (String, String) {
     (translation.common().authored(), translation.email().map(|e| e.authored()).unwrap_or_default())
 }
 
-/// Ce qu'une page montre en plus de la réponse : la saisie refusée d'une langue, ou le refus d'un geste de gestion.
+/// Nouveau texte d'un passage refusé : sa place, et les révisions (langue, original) sur lesquelles il a été écrit.
+pub(crate) struct Typed {
+    part: String,
+    at: usize,
+    text: String,
+    read: (u32, u32),
+}
+
+/// Ce qu'une page montre en plus de la réponse : la saisie refusée d'une langue, ou le refus d'un autre geste.
 pub(crate) enum Shown {
-    Plain,
-    /// Une langue de la liste de l'outil à ajouter : sa section vide s'affiche (P1-T21f4b).
-    Adding(String),
-    Refused(String, Refused),
-    Alert(&'static str),
+    /// La langue demandée ; sans texte, sa section vide s'ouvre pour qui peut l'écrire (P1-T21f4b).
+    Plain(Option<Locale>),
+    Refused(Locale, Refused),
+    /// Refus sur une langue : clé du message, texte du passage s'il y en a un.
+    Alert(Locale, &'static str, Option<Typed>),
+    /// Refus d'un geste de gestion ; `true` : un réglage de la zone repliée, qui reste ouverte.
+    Managed(&'static str, bool),
 }
 
 /// La page, avec ce qui a été refusé s'il y a lieu.
-pub(crate) async fn show(
+async fn show(
     state: &AppState,
     headers: &HeaderMap,
     rights: &Rights,
     id: ResponseId,
     status: StatusCode,
     shown: Shown,
+    late: bool,
 ) -> Response {
-    let mut adding = None;
-    let (refused, alert) = match shown {
-        Shown::Plain => (None, None),
-        Shown::Adding(code) => {
-            adding = Some(code);
-            (None, None)
-        }
-        Shown::Refused(lang, refused) => (Some((lang, refused)), None),
-        Shown::Alert(key) => (None, Some(key)),
+    let managed = matches!(shown, Shown::Managed(_, true));
+    let (wanted, refused, alert, mut typed) = match shown {
+        Shown::Plain(lang) => (lang, None, None, None),
+        Shown::Refused(lang, refused) => (Some(lang), Some(refused), None, None),
+        Shown::Alert(lang, key, typed) => (Some(lang), None, Some(key), typed),
+        Shown::Managed(key, _) => (Asked::current(headers).lang, None, Some(key), None),
     };
     let read = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
@@ -221,69 +260,93 @@ pub(crate) async fn show(
         Err(ResponsesError::UnknownResponse) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return internal(&error),
     };
-    let origin = response.source_lang;
-    let origin_revision = response.revisions.iter().find(|r| r.lang == origin).map(|r| r.revision);
-    let first: Vec<String> = LANGUAGES.iter().take(3).map(|(code, _)| (*code).to_owned()).collect();
-    let others = response.revisions.iter().map(|r| r.lang.as_str().to_owned()).filter(|c| !first.contains(c));
-    let mut codes: Vec<String> = first.clone().into_iter().chain(others).collect();
-    // Langue ajoutée, ou saisie refusée dans une langue pas encore écrite : sa section, une fois, à la fin.
-    let wanted = adding.into_iter().chain(refused.as_ref().map(|(lang, _)| lang.clone()));
-    for code in wanted {
-        if LANGUAGES.iter().any(|(c, _)| *c == code) && !codes.contains(&code) {
-            codes.push(code);
-        }
-    }
-    let addable: Vec<(String, String)> = LANGUAGES
-        .iter()
-        .filter(|(code, _)| !codes.iter().any(|c| c == code))
-        .map(|(code, name)| ((*code).to_owned(), (*name).to_owned()))
-        .collect();
-    let mut refused = refused;
-    let blocks = codes
-        .into_iter()
-        .map(|code| {
-            let current = response.revisions.iter().find(|r| r.lang.as_str() == code);
-            let (body, email) = current.map(|r| written(&r.translation)).unwrap_or_default();
-            // Même règle que la liste et l'insertion (`Response::late`) : (révision de l'original traduite, `0` sans
-            // source ou d'un autre original ; dernière révision de l'original).
-            let cited = |r: &responses::Revision| match r.source {
-                Some((lang, from)) if lang == origin => from,
-                _ => 0,
-            };
-            let late = current.filter(|r| response.late(r));
-            let stale = late.map(cited).zip(origin_revision);
-            let name =
-                LANGUAGES.iter().find(|(c, _)| *c == code).map_or_else(|| code.clone(), |(_, n)| (*n).to_owned());
-            let refused = refused.take_if(|(lang, _)| *lang == code).map(|(_, r)| r);
-            let origin = code == origin.as_str();
-            let passages = rows_of(&response, current);
-            let listed = LANGUAGES.iter().any(|(c, _)| *c == code);
-            let may_lead = listed && !origin && current.is_some() && passages.iter().all(|p| p.kind == "ok");
-            let revision = current.map(|r| r.revision);
-            let title = current.and_then(|r| r.title.as_ref()).map(|t| t.as_str().to_owned()).unwrap_or_default();
-            Block { code, name, revision, origin, body, email, title, stale, refused, passages, may_lead }
-        })
-        .collect();
+    let lib = match response_list::load(state, headers, rights, late, response_list::Beside::Response(id)).await {
+        Ok(lib) => lib,
+        Err(refused) => return *refused,
+    };
+    let tr = state.i18n.negotiate(headers);
     let can_manage = rights.editor().may_edit(response.scope, response.official, response.owner);
     let can_edit = response.state == ResponseState::Active && can_manage;
+    let origin = response.source_lang;
+    let own = response.revisions.iter().find(|r| r.lang.as_str() == tr.lang());
+    let own = own.and_then(|r| r.title.as_ref().map(|title| (r.lang, title)));
+    let (title_lang, title) = own.unwrap_or((origin, &response.title));
+    let listed = |code: &str| known_language(code).is_some();
+    let place = |code: &str| LANGUAGES.iter().position(|(c, _)| *c == code).unwrap_or(LANGUAGES.len());
+    let mut revisions: Vec<&Revision> = response.revisions.iter().collect();
+    revisions.sort_by_key(|r| (r.lang != origin, place(r.lang.as_str())));
+    let translations = || revisions.iter().filter(|r| r.lang != origin);
+    let first = translations().find(|r| response.late(r)).or_else(|| translations().next()).map_or(origin, |r| r.lang);
+    let written_in = |lang: &Locale| revisions.iter().any(|r| r.lang == *lang);
+    let may_open = |lang: &Locale| written_in(lang) || refused.is_some() || (can_edit && listed(lang.as_str()));
+    let lang = wanted.filter(may_open).unwrap_or(first);
+    let mut tabs: Vec<Tab> = revisions
+        .iter()
+        .map(|r| Tab {
+            code: r.lang.as_str().to_owned(),
+            name: language_name(&tr, r.lang.as_str()),
+            state: match (r.lang == origin, response.late(r)) {
+                (true, _) => "responses-origin",
+                (_, true) => "insert-late-mark",
+                (_, false) => "responses-tab-up-to-date",
+            },
+        })
+        .collect();
+    let code = lang.as_str().to_owned();
+    let name = language_name(&tr, &code);
+    if !written_in(&lang) {
+        tabs.push(Tab { code: code.clone(), name: name.clone(), state: "responses-tab-new" });
+    }
+    let addable = LANGUAGES.iter().filter(|(code, _)| can_edit && !tabs.iter().any(|t| t.code == *code));
+    let addable = addable.map(|(code, _)| ((*code).to_owned(), language_name(&tr, code))).collect();
+    let origin_revision = response.original().map(|r| r.revision);
+    let original = response.original().map(|r| written(&r.translation)).unwrap_or_default();
+    let current = revisions.iter().find(|r| r.lang == lang).copied();
+    let mut passages = rows_of(&response, current);
+    let still = current.map(|r| r.revision).zip(origin_revision);
+    // Rien n'a bougé depuis la lecture : le texte refusé revient dans son champ. Sans champ (réponse archivée, droit
+    // retiré), il reste à recopier.
+    if let Some(back) = typed.take_if(|t| can_edit && still == Some(t.read))
+        && let Some(row) = passages.iter_mut().find(|p| p.part == back.part && p.at == back.at)
+    {
+        row.typed = Some(back.text);
+    }
+    let (body, email) = current.map(|r| written(&r.translation)).unwrap_or_default();
+    let b = Block {
+        revision: current.map(|r| r.revision),
+        origin: lang == origin,
+        body,
+        email,
+        title: current.and_then(|r| r.title.as_ref()).map(|t| t.as_str().to_owned()).unwrap_or_default(),
+        refused,
+        may_lead: listed(&code) && lang != origin && current.is_some() && passages.iter().all(|p| p.kind == "ok"),
+        passages,
+        code,
+        name,
+    };
     let (year, month, day) = utc_date(response.verified_at.as_unix_micros());
     let mut res = with_csrf(state, headers, |tr, csrf_token| {
         let macro_form = can_edit.then(|| macro_form(&response.actions, &catalogue, &agents, tr.lang()));
         render(&EditPage {
-            tr,
             csrf_token,
+            lib,
+            writer: rights.agent().as_uuid().hyphenated().to_string(),
             id: response.id.as_uuid().hyphenated().to_string(),
-            title: response.title.as_str().to_owned(),
+            title: title.as_str().to_owned(),
+            title_lang,
             public: response.scope == ResponseScope::Public,
             official: response.official,
             archived: response.state == ResponseState::Archived,
             can_edit,
             origin_revision,
-            blocks,
+            tabs,
+            b,
             owner_listed: agents.iter().any(|a| a.id == response.owner.as_uuid().hyphenated().to_string()),
             owner_id: response.owner.as_uuid().hyphenated().to_string(),
             owner_name,
+            origin_name: language_name(&tr, origin.as_str()),
             origin_code: origin.as_str().to_owned(),
+            original,
             addable,
             verified: format!("{year:04}-{month:02}-{day:02}"),
             can_manage,
@@ -291,6 +354,9 @@ pub(crate) async fn show(
             agents,
             alert,
             macro_form,
+            managed,
+            lost: typed.map(|t| t.text),
+            tr,
         })
     });
     if res.status().is_success() {
@@ -299,8 +365,8 @@ pub(crate) async fn show(
     res
 }
 
-/// `?add=<code>` : la section vide d'une langue de la liste de l'outil, pour l'écrire (P1-T21f4b) ; un code hors liste
-/// est ignoré.
+/// `?lang=<code>` : la langue à montrer, ou la section vide d'une langue de la liste de l'outil, pour l'écrire
+/// (P1-T21f4b) ; un code hors liste est ignoré. `?view=late` : l'onglet de la liste à côté.
 pub(crate) async fn page(
     State(state): State<AppState>,
     rights: Rights,
@@ -309,10 +375,20 @@ pub(crate) async fn page(
     uri: Uri,
 ) -> Response {
     let Ok(id) = ResponseId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
-    let query = uri.query().unwrap_or_default().as_bytes();
-    let adding = Some(field(query, "add")).filter(|code| !code.is_empty());
-    let shown = adding.map_or(Shown::Plain, Shown::Adding);
-    show(&state, &headers, &rights, id, StatusCode::OK, shown).await
+    let asked = Asked::of(uri.query().unwrap_or_default());
+    show(&state, &headers, &rights, id, StatusCode::OK, Shown::Plain(asked.lang), asked.late).await
+}
+
+/// La page après un refus : l'onglet de la liste reste celui de la page d'où part le geste.
+pub(crate) async fn refuse(
+    state: &AppState,
+    headers: &HeaderMap,
+    rights: &Rights,
+    id: ResponseId,
+    status: StatusCode,
+    shown: Shown,
+) -> Response {
+    show(state, headers, rights, id, status, shown, Asked::current(headers).late).await
 }
 
 /// Numéro de révision d'un champ caché : vide = aucun.
@@ -340,7 +416,7 @@ pub(crate) async fn revise(
     let (body, email, title) = (field(&form, "body"), field(&form, "email"), field(&form, "title"));
     let refuse = |status, error| {
         let refused = Refused { error, body: body.clone(), email: email.clone(), title: title.clone() };
-        show(&state, &headers, &rights, id, status, Shown::Refused(lang.as_str().to_owned(), refused))
+        self::refuse(&state, &headers, &rights, id, status, Shown::Refused(lang, refused))
     };
     let translation = match translation(&state, &body, &email) {
         Ok(translation) => translation,
@@ -367,7 +443,7 @@ pub(crate) async fn revise(
     };
     let conflict = |key| refuse(StatusCode::CONFLICT, ("responses-field-body", key));
     match done.await {
-        Ok(_) => no_store([("HX-Redirect", format!("/responses/{}", id.as_uuid().hyphenated()))].into_response()),
+        Ok(_) => reopened(&headers, id, Some(lang)),
         Err(ResponsesError::Denied) => refuse(StatusCode::FORBIDDEN, ("", "responses-error-edit-denied")).await,
         Err(ResponsesError::Conflict | ResponsesError::Busy) => conflict("responses-error-conflict").await,
         Err(ResponsesError::Source) => conflict("responses-error-source").await,
@@ -407,7 +483,15 @@ pub(crate) async fn passage(
     ) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let alert = |status, key| show(&state, &headers, &rights, id, status, Shown::Alert(key));
+    let alert = |status, key| {
+        let typed = match &edit {
+            PassageEdit::Write(text) => {
+                Some(Typed { part: part.clone(), at, text: text.clone(), read: (expected, source) })
+            }
+            _ => None,
+        };
+        refuse(&state, &headers, &rights, id, status, Shown::Alert(lang, key, typed))
+    };
     if let PassageEdit::Write(text) = &edit
         && response_passage::count(text) != 1
     {
@@ -459,10 +543,8 @@ pub(crate) async fn passage(
         responses::revise(&mut conn, rights.editor(), id, &change, state.clock.now()).await
     };
     match done.await {
-        Ok(_) => {
-            // Sans ancre : une adresse qui ne diffère que par l'ancre ne recharge pas la page.
-            no_store([("HX-Redirect", format!("/responses/{}", id.as_uuid().hyphenated()))].into_response())
-        }
+        // Sans ancre : une adresse qui ne diffère que par l'ancre ne recharge pas la page.
+        Ok(_) => reopened(&headers, id, Some(lang)),
         Err(ResponsesError::Denied) => alert(StatusCode::FORBIDDEN, "responses-error-edit-denied").await,
         Err(ResponsesError::Conflict | ResponsesError::Busy) => {
             alert(StatusCode::CONFLICT, "responses-error-conflict").await
@@ -491,7 +573,7 @@ pub(crate) async fn origin(
     else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let alert = |status, key| show(&state, &headers, &rights, id, status, Shown::Alert(key));
+    let alert = |status, key| refuse(&state, &headers, &rights, id, status, Shown::Alert(lang, key, None));
     // Titre de la réponse dans sa nouvelle langue d'origine (P1-T21f5) : jamais un titre écrit dans une autre langue.
     let Ok(title) = ResponseTitle::parse(&field(&form, "title")) else {
         return alert(StatusCode::UNPROCESSABLE_ENTITY, "responses-error-origin-title").await;
@@ -508,7 +590,7 @@ pub(crate) async fn origin(
         .await
     };
     match done.await {
-        Ok(()) => no_store([("HX-Redirect", format!("/responses/{}", id.as_uuid().hyphenated()))].into_response()),
+        Ok(()) => reopened(&headers, id, Some(lang)),
         Err(ResponsesError::Denied) => alert(StatusCode::FORBIDDEN, "responses-error-edit-denied").await,
         Err(ResponsesError::NotUpToDate) => alert(StatusCode::CONFLICT, "responses-error-origin-late").await,
         Err(ResponsesError::Conflict | ResponsesError::Busy | ResponsesError::Source) => {

@@ -4,8 +4,8 @@
 use axum::http::HeaderMap;
 use axum::http::header::{ACCEPT_LANGUAGE, COOKIE};
 use domain::Locale;
-use fluent_bundle::FluentResource;
 use fluent_bundle::concurrent::FluentBundle;
+use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use unic_langid::LanguageIdentifier;
 
 /// Langues livrées. La première sert par défaut.
@@ -32,6 +32,8 @@ impl I18n {
         for (code, source) in CATALOGS {
             let langid: LanguageIdentifier = code.parse().map_err(|_| I18nError(code))?;
             let mut bundle = FluentBundle::new_concurrent(vec![langid]);
+            // Les seules valeurs insérées sont un nombre ou un nom de langue déjà traduit : rien à isoler.
+            bundle.set_use_isolating(false);
             bundle
                 .add_resource(FluentResource::try_new(source.to_owned()).map_err(|_| I18nError(code))?)
                 .map_err(|_| I18nError(code))?;
@@ -83,10 +85,21 @@ impl Tr<'_> {
 
     /// Texte du message `id` ; l'identifiant lui-même s'il manque (visible en test, jamais une panique).
     pub(crate) fn msg(&self, id: &str) -> String {
+        self.format(id, None)
+    }
+
+    /// Le même, avec sa valeur `$v` (un nombre choisit la bonne forme du pluriel).
+    pub(crate) fn with<'v>(&'v self, id: &str, value: impl Into<FluentValue<'v>>) -> String {
+        let mut args = FluentArgs::new();
+        args.set("v", value);
+        self.format(id, Some(&args))
+    }
+
+    fn format(&self, id: &str, args: Option<&FluentArgs<'_>>) -> String {
         let Some(catalog) = self.0 else { return id.to_owned() };
         let Some(pattern) = catalog.bundle.get_message(id).and_then(|m| m.value()) else { return id.to_owned() };
         let mut errors = Vec::new();
-        catalog.bundle.format_pattern(pattern, None, &mut errors).into_owned()
+        catalog.bundle.format_pattern(pattern, args, &mut errors).into_owned()
     }
 
     /// Un jour `AAAA-MM-JJ` en toutes lettres (« 23 décembre 2026 ») ; ce qui suit (une heure) est gardé, et un texte
