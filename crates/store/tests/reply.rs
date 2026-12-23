@@ -551,6 +551,38 @@ async fn ac_p1_t12_status_after_reply_only_when_nothing_came_since() -> TestResu
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (T4) : les actions d'une réponse partie attendent leur exécution jusqu'à être prises, un jour au
+/// plus ; une assignation d'après la mise en file se voit, pas celle d'avant.
+#[tokio::test]
+async fn ac_p1_t12_waiting_actions_and_later_assignment() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let assigned = "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, actor_id)
+                    SELECT id, 'Assigned', '{}', 'agent', $1::uuid FROM conversations";
+    let (id, message) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    sqlx::query("INSERT INTO reply_actions (message_id, agent_id, assign) VALUES ($1::uuid, $2::uuid, 'me')")
+        .bind(message.to_string())
+        .bind(AGENT)
+        .execute(&pool)
+        .await?;
+    let waiting = async |at: i64| {
+        store::reply::waiting_actions(&app, at_us(at)?).await.map_err(Box::<dyn std::error::Error>::from)
+    };
+    assert!(waiting(T0).await?.is_empty(), "pas encore partie");
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    assert!(send::finish_sent(&app, testkit::send_worker_capability(), &claimed, at_us(T0)?).await?);
+    assert_eq!(waiting(T0 + 86_399 * SECOND).await?, [message.to_string()]);
+    assert!(waiting(T0 + 86_400 * SECOND).await?.is_empty(), "plus d'un jour");
+    store::reply::take_actions(&app, &message.to_string(), at_us(T0)?).await?.ok_or("à prendre")?;
+    assert!(waiting(T0).await?.is_empty(), "déjà prises");
+    assert!(!store::reply::assigned_since(&app, id, &message).await?);
+    sqlx::query(assigned).bind(AGENT).execute(&pool).await?;
+    assert!(store::reply::assigned_since(&app, id, &message).await?);
+    let later = store::reply::new_message_id(&app).await?;
+    assert!(!store::reply::assigned_since(&app, id, &later).await?, "assignée avant cette réponse");
+    Ok(())
+}
+
 /// Retrouvé dans « Envoyés » : l'appelant l'apprend une seule fois, avec le message « envoyé » et la ligne d'audit.
 #[tokio::test]
 async fn ac_p1_t9_settled_reply_reported_once() -> TestResult {
