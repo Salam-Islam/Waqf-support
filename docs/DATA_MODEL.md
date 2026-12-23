@@ -158,7 +158,7 @@ CREATE TABLE sessions (
 -- app_rw seul (migration 0007) : ni révoquée, ni expirée, moins de 12 h d'inactivité. app_rw ne met à jour que
 -- last_seen_at, revoked_at, reauth_at (0010) et reauth_token_hash (0011). Index des sessions ouvertes par agent. Déclencheur : désactiver un agent révoque ses sessions.
 -- Conservation (`ACCESS_TRACE_KEEP`, tâche `purge_acces`) : une session expirée ou révoquée est supprimée 30 jours après sa fin, sauf la
--- dernière vue de chaque compte (dernière activité, page « Qui peut quoi ») ; une invitation, utilisée ou non, 30 jours après son expiration.
+-- dernière vue de chaque compte (dernière activité, page « Équipe ») ; une invitation, utilisée ou non, 30 jours après son expiration.
 -- Une session 'recovery' (code de récupération, 15 min) ne sert qu'à ajouter une passkey : `authn` la refuse ailleurs.
 
 -- État : Existe (migration 0001) mais AUCUN code ne la lit ni ne l'écrit (seuls des tests l'utilisent).
@@ -260,6 +260,17 @@ CREATE TABLE inbound_outcomes (
   CHECK ((outcome = 'ingested') = (message_id IS NOT NULL))
 );
 -- app_rw : SELECT, INSERT ; ni UPDATE ni DELETE. app_ro : inbound_id, outcome, refuse_reason, decided_at (pas l'empreinte d'adresse).
+
+-- File des emails stockés à traiter (audit du 22 déc. 2026, 0093). Tenue par déclencheurs, dans la transaction de l'appelant : une
+-- ligne entre avec celle du registre, sort avec l'issue ou la purge, revient si `migrator` supprime l'issue (rejeu,
+-- OPERATIONS §3). Contrôlée face au registre une fois par jour (`jobs::queue_check`). Le registre reste la vérité ; la file évite de le relire en entier toutes les 5 s. Aucune donnée personnelle.
+-- État : Existe (migration 0093).
+CREATE TABLE inbound_queue (
+  inbound_id   uuid PRIMARY KEY REFERENCES inbound_emails(id) ON DELETE CASCADE,
+  mailbox_id   uuid NOT NULL REFERENCES mailboxes(id),
+  received_at  timestamptz NOT NULL            -- copies du registre, immuable
+);
+-- app_rw : SELECT, INSERT, DELETE. app_ro : rien.
 
 -- Débuts de traitement d'un email stocké (P1-T18c, 0029). Inscrit AVANT la lecture du brut, effacé du compte dès que le
 -- traitement revient (issue, verrou, panne) : ce qui reste compte les traitements jamais revenus (processus mort en chemin).

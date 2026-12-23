@@ -166,7 +166,7 @@ pub enum SourceError {
     Unavailable,
     #[error("authentification refusée par le serveur de messagerie")]
     AuthFailed,
-    #[error("dossier introuvable")]
+    #[error("dossier introuvable, ou refusé par le serveur de messagerie")]
     FolderMissing,
     #[error("réponse du serveur de messagerie non conforme")]
     Protocol,

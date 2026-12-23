@@ -112,6 +112,13 @@ pub const AUDIT_ANCHORS_CHECKED: u32 = 400;
 /// Email canari : au-delà de cet âge, une sonde jamais revenue n'est plus reconnue. Un email qui porterait son jeton
 /// devient une demande ordinaire, visible des agents.
 pub const CANARY_PROBE_MAX_AGE: Duration = Duration::from_hours(24);
+/// Contrôle de la file des emails à traiter face au registre (audit du 22 déc. 2026, B9) : au démarrage, puis à ce rythme.
+pub const QUEUE_CHECK_INTERVAL: Duration = Duration::from_hours(24);
+/// Âge à partir duquel un email stocké sans issue et absent de la file est une anomalie ; aussi l'attente avant un nouveau
+/// contrôle quand le dernier a échoué ou a rempli son lot.
+pub const QUEUE_CHECK_GRACE: Duration = Duration::from_hours(1);
+/// Emails remis en file par contrôle, au plus.
+pub const QUEUE_CHECK_BATCH_MAX: u16 = 1_000;
 /// Pause entre deux lots du traitement quand le précédent n'était pas plein.
 pub const PROCESS_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// À l'arrêt d'`app` (P1-T1d) : délai laissé à la relève pour finir son cycle ; au-delà, elle est interrompue
@@ -130,8 +137,8 @@ pub const BLOCKING_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub const TASK_RESTART_DELAY: Duration = Duration::from_secs(30);
 /// Battement (P1-T18b) : temps laissé à une boucle pour finir un tour, en plus de l'attente qu'elle a annoncée.
 /// Au-delà, la sonde interne la dit muette. Large exprès, car une fausse alerte use la confiance dans la sonde : un tour
-/// normal mais long tient dedans (20 envois à 120 s chacun = 40 min ; 20 images à 45 s = 15 min ; première relève
-/// d'une boîte chargée, 2 000 emails, environ 20 min). Un serveur de messagerie qui répond chaque fois juste sous son
+/// normal mais long tient dedans (première relève d'une boîte chargée, 2 000 emails, environ 20 min). Les lots d'envoi, de
+/// traitement et de copie d'images battent aussi avant chaque élément : 20 envois de 240 s ne la dépassent pas. Un serveur de messagerie qui répond chaque fois juste sous son
 /// délai peut encore la dépasser : c'est alors une lenteur qui mérite d'être vue.
 pub const TASK_STALL_GRACE: Duration = Duration::from_mins(60);
 /// Réveil des demandes reportées (P2-T4a) : un passage par `WAKE_POLL_INTERVAL`, qui lit les échéances passées par
@@ -368,8 +375,8 @@ pub const AUTH_RESULTS_MAX_HEADER_BYTES: usize = 8 * 1024;
 pub const AUTH_RESULTS_MAX_RESULTS: usize = 32;
 pub const AUTH_RESULTS_MAX_COMMENT_DEPTH: usize = 8;
 
-/// Email analysé (P1-T3b) : destinataires gardés, en-têtes de classification, corps texte ou HTML (comme
-/// `messages.body_text`), sujet et Message-ID (longueur de ligne de la RFC 5322), identifiants `References` gardés.
+/// Email analysé (P1-T3b) : destinataires gardés, en-têtes de classification, corps texte (comme
+/// `messages.body_text` ; le HTML suit `EMAIL_HTML_MAX_KIB`), sujet et Message-ID (longueur de ligne de la RFC 5322), identifiants `References` gardés.
 pub const PARSED_MAX_RECIPIENTS: usize = 100;
 pub const PARSED_MAX_CLASSIFICATION_HEADERS: usize = 32;
 pub const PARSED_MAX_BODY_CHARS: usize = 200_000;
@@ -399,10 +406,14 @@ pub const CONVERSATION_PAGE_MAX_MESSAGES: u16 = 200;
 pub const QUOTE_HEADER_MAX_CHARS: usize = 300;
 /// Bloc d'en-têtes d'Outlook : lignes lues après `De :` pour trouver `Envoyé :`.
 pub const QUOTE_OUTLOOK_LOOKAHEAD_LINES: usize = 4;
+/// Bloc d'en-têtes d'Outlook : lignes au plus, pour trouver la première ligne du message cité.
+pub const QUOTE_OUTLOOK_BLOCK_MAX_LINES: usize = 10;
 /// Signature après `-- ` : lignes au plus ; au-delà, la ligne `-- ` est un séparateur et rien n'est coupé.
 pub const SIGNATURE_MAX_LINES: usize = 10;
 /// Signature mobile (« Envoyé de mon iPhone ») : longueur au plus de la ligne.
 pub const MOBILE_SIGNATURE_MAX_CHARS: usize = 80;
+/// Modèle d'appareil avec un chiffre (« S23 ») dans une signature mobile : longueur au plus, pour ne jamais prendre un numéro de téléphone.
+pub const DEVICE_MODEL_MAX_CHARS: usize = 5;
 /// HTML d'un email (P1-T6b) : taille au plus avant nettoyage ; au-delà, seul le texte s'affiche.
 pub const EMAIL_HTML_MAX_KIB: usize = 512;
 /// HTML d'un email : nombre de `<` au plus (compte bon marché avant l'analyse, qui borne aussi la profondeur).
@@ -517,8 +528,8 @@ pub const MESSAGE_FOLD_CHARS: usize = 1_200;
 pub const SMTP_TIMEOUT_SECS: u64 = 30;
 /// File d'envoi (P1-T9b2) : délais avant la relance après la 1re, 2e, 3e et 4e tentative échouée, en secondes.
 pub const OUTBOX_BACKOFF_SECS: [u64; 4] = [60, 300, 900, 3_600];
-/// File d'envoi (audit du 22 déc. 2026, E4) : une réponse dont la boîte est inutilisable (mot de passe ou chiffrement
-/// refusé) reste en file ce temps au plus depuis son départ prévu, un essai par heure une fois le barème épuisé. Après,
+/// File d'envoi (audit du 22 déc. 2026, E4, T6) : une réponse dont la boîte est inutilisable (mot de passe ou chiffrement
+/// refusé, serveur injoignable) reste en file ce temps au plus depuis son départ prévu, un essai par heure une fois le barème épuisé. Après,
 /// elle passe en échec et la demande revient à l'équipe : au-delà d'un jour, mieux vaut qu'un agent le sache.
 pub const OUTBOX_HOLD_MAX: Duration = Duration::from_hours(24);
 /// File d'envoi : un travailleur qui réserve une ligne la garde ce temps ; passé ce délai, une autre tentative peut la reprendre.
@@ -558,7 +569,7 @@ pub const TRIAGE_FORM_MAX_BYTES: usize = KIB;
 pub const TAG_FORM_MAX_BYTES: usize = 4 * KIB;
 /// Page `/admin/emails` (P1-T2) : emails non traités listés, au plus.
 pub const UNPROCESSED_EMAILS_PAGE_MAX: u16 = 200;
-/// Page `/admin/team` (« Qui peut quoi », P5-T14d2a) : comptes actifs listés, au plus.
+/// Page `/admin/team` (« Équipe », P5-T14d2a) : comptes actifs listés, au plus.
 pub const TEAM_PAGE_MAX: u16 = 500;
 /// Envoi SMTP : durée maximale d'une session entière (connexion, chiffrement, identification, message), en secondes.
 pub const SMTP_SESSION_TIMEOUT_SECS: u64 = 120;
@@ -567,6 +578,9 @@ pub const SMTP_MIN_BYTES_PER_SEC: usize = 256 * KIB;
 /// Envoi SMTP : durée maximale d'une session, message de 25 Mio compris ; une minute sous `OUTBOX_LEASE_SECS`, pour
 /// noter l'issue avant qu'un autre travailleur puisse reprendre la ligne.
 pub const SMTP_SESSION_MAX_SECS: u64 = 240;
+
+/// Envoi SMTP : attente la plus longue de la réponse à `QUIT`, après la session, une fois l'issue du message connue.
+pub const SMTP_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Durée maximale de la session SMTP pour un message de `raw_len` octets, en secondes (P1-T7d2).
 /// Base `SMTP_SESSION_TIMEOUT_SECS`, plus une seconde par `SMTP_MIN_BYTES_PER_SEC` octets, bornée à `SMTP_SESSION_MAX_SECS`.

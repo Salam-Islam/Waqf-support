@@ -16,7 +16,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Couche | Outil | Où | Quand | État |
 |---|---|---|---|---|
 | Types | compilateur, `clippy` `-D warnings` (+ `clippy::pedantic` sur `domain`) | tout | chaque build | en place |
-| Propriétés | `proptest` | `domain`, `mail`, `testkit` | `just check` | en place |
+| Propriétés | `proptest` | `domain`, `mail`, `kb`, `ai`, `testkit` | `just check` | en place |
 | Propriétés à états (suites d'actions comparées à un modèle) | `proptest-state-machine` : remplacé par le simulateur à graine de la crate `sim` (P2-T1b, sans bibliothèque, décision du 22 déc. 2026) | `domain`, `sim` | `just check` | non planifié |
 | Sorties attendues | fichiers écrits à la main (`fixtures/mail/out`, `expected-*.txt`), comparés par les tests | emails sortants, corpus | `just check` | en place |
 | Intégration base | `sqlx` (base jetable par test, copie de la base modèle migrée : `testkit::db::fresh`, §3 ; `sqlx::test` pour les seuls tests qui jouent les migrations eux-mêmes) sur un vrai PostgreSQL 18 | `store`, `web`, `jobs`, `testkit` | `just check` (`just test` démarre le PostgreSQL 18 de `deploy/dev/compose.yaml`) | en place |
@@ -26,13 +26,13 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Test de mutation sur le diff | `cargo-mutants` (`--in-diff`, §6) | code Rust modifié par la PR | CI (job `mutants`, sur PR) + `just mutants-diff` | en place |
 | Mutation complète avec seuils | `cargo-mutants` | `domain`, `mail::thread`, `ai::verify` | chaque semaine | prévu (P2-T2b) |
 | Simulation déterministe | crate `sim` (`MemoryRepo` et sa batterie de contrat commune avec `PgRepo`, P2-T1a ; simulateur `sim::world`, graines rejouées de `crates/sim/regressions.txt`, `just sim SEED=…`, P2-T1b) | domaine, `MemoryRepo`, réception et envoi modélisés | 200 graines à chaque `just check` ; la nuit de 1 000 graines et le sous-ensemble sur PostgreSQL ne sont pas branchés (CI non modifiée, proposé dans la PR) | en place |
-| Preuves bornées | `kani` | `domain` (`proofs.rs`, 16 preuves) | CI (job `kani`, si `domain` change) | en place ; K8, K9 : prévu (P2-T2b) ; K5 retirée (9 déc. 2026) |
+| Preuves bornées | `kani` | `domain` (`proofs.rs`, 18 preuves : K1 à K4, K6 à K8, K10, K11) | CI (job `kani`, si `domain` change) | en place ; K9 : prévu (P2-T2b) ; K5 retirée (9 déc. 2026) |
 | Fuzzing | `cargo-fuzz` | parseurs email, nettoyage HTML, normalisation, jeton de réponse | 10 min par cible chaque nuit | prévu (P2-T3) |
-| Bout en bout | `@playwright/test` sous Chromium seulement (2 fichiers : enrôlement passkey, CSP htmx) | parcours agent | CI (job `e2e`) + `just e2e` | en place ; parcours de la §5 : voir la §5 |
-| Accessibilité | `@axe-core/playwright` | écran d'enrôlement seulement | CI (job `e2e`) | en place (1 écran) |
+| Bout en bout | `@playwright/test` sous Chromium seulement (2 fichiers : l'enrôlement, qui porte presque tous les parcours malgré son nom, et la CSP de htmx) | parcours agent | CI (job `e2e`) + `just e2e` | en place ; parcours de la §5 : voir la §5 |
+| Accessibilité | `@axe-core/playwright` | les écrans de l'agent et leurs états (24 contrôles) | CI (job `e2e`) | en place |
 | Budget de vitesse des écrans | `sqlx` (`crates/web/tests/speed_budget.rs`, jeu de volume `fixtures/volume.sql` : une année d'activité inventée) | liste des demandes, page d'une demande | `just check` | en place |
 | Performance | `k6` ou `oha` sur le staging | widget, inbox | avant bascule, puis mensuel | non planifié |
-| Évaluation IA | harnais `eval` | `ai` (vide aujourd'hui) | voir AI.md §7 | prévu (P6-T6) |
+| Évaluation IA | harnais `eval` | `ai` (port, budget et masquage seulement, pas branchée) | voir AI.md §7 | prévu (P6-T6) |
 | Sécurité | `cargo-deny` (dont alertes RustSec), `gitleaks`, `trivy` | tout | CI + veille quotidienne (`veille.yml`) | en place |
 | Sécurité dynamique | ZAP baseline | application déployée | nuit | non planifié |
 
@@ -40,7 +40,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 
 | Mesure | Seuil | État |
 |---|---|---|
-| Tests | 100 % verts, aucun `#[ignore]` (vérifié par grep) | en place |
+| Tests | 100 % verts, aucun `#[ignore]`, aucun `test.skip`, `test.fixme` ni `test.only` dans le navigateur (`ac_p2_t2a_no_test_is_skipped`) | en place |
 | Mutation sur le diff d'une PR | aucun mutant manqué ; une exclusion se justifie dans la recette `mutants-diff` du `justfile` (`--exclude`), relue comme du code | en place |
 | Mutation complète (mutants survivants non justifiés) | `domain` ≥ 90 % tués ; `mail::thread`, `ai::verify` ≥ 85 % | prévu (P2-T2b) |
 | Couverture de lignes (indicative, `cargo-llvm-cov`) | `domain` ≥ 95 %, global ≥ 80 % | non planifié (la mutation la remplace) |
@@ -49,12 +49,12 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Kani | toutes les preuves `#[kani::proof]` vérifiées | en place |
 | Widget | ≤ 30 Ko gzip | prévu (P3-T2) |
 | Lighthouse (centre d'aide) | SEO ≥ 95, accessibilité ≥ 95 | prévu (phase P4) |
-| Vitesse d'un écran (liste, demande) sur une année d'activité inventée, temps du serveur, meilleur de 5 essais | ≤ 200 ms ; requêtes SQL : 6 pour la liste (7 avec un filtre par étiquette), 12 pour une demande, le même nombre quelle que soit la taille de la base. Mesuré le 15 déc. 2026 : 4 à 17 ms. Base plus grosse, à la main : `WAQF_SPEED_VOLUME=180000 cargo nextest run -p web ac_p2_t20_screens --no-capture` (cinq ans : 8 à 55 ms) | en place |
+| Vitesse d'un écran (liste, demande) sur une année d'activité inventée, temps du serveur, meilleur de 5 essais | ≤ 200 ms ; requêtes SQL : 6 pour la liste (7 avec un filtre par étiquette), 16 pour une demande (plafonds écrits dans `speed_budget.rs`), le même nombre quelle que soit la taille de la base. Mesuré le 15 déc. 2026 : 4 à 17 ms. Base plus grosse, à la main : `WAQF_SPEED_VOLUME=180000 cargo nextest run -p web ac_p2_t20_screens --no-capture` (cinq ans : 8 à 55 ms) | en place |
 | Durée de `just check` en CI | ≤ 10 min (sinon découper les jobs) | en place |
 
 ## 3. Conventions
 - Nom des tests : `ac_<phase>_<tache>_<cas>` pour l'acceptation (`ac_p0_t5c_stale_version_rejected` : phase `p0`, tâche `t5c`, cas `stale_version_rejected` ; c'est le **seul** format), `prop_<invariant>` pour les propriétés, `kani_<propriete>` pour les preuves.
-- Un test = un comportement. Données construites par des **builders** de `testkit` (`ConversationBuilder::open().with_messages(3)…`).
+- Un test = un comportement. Chaque fichier de tests prépare ses données par de petites fonctions à lui (`fixture`, `conversation`, `agent`…). Des builders communs dans `testkit` (`ConversationBuilder`) seraient mieux, mais **n'existent pas** (aucune tâche).
 - Base de test (P2-T2c) : `let (pool, _db) = testkit::db::fresh().await?;` sous `#[tokio::test]`. Les migrations sont jouées une
   fois dans une base modèle (`waqf_tpl_<empreinte des migrations>`, créée sous verrou par le premier test, refaite quand une
   migration change) ; chaque test en reçoit une copie à lui (`CREATE DATABASE … TEMPLATE`), avec les réglages et les droits de
@@ -71,8 +71,10 @@ tâche `prévu` est encore ouverte dans le PLAN.
   la copie réessayée une seule fois (`ac_p2_t2c_template_removed_before_copy_is_rebuilt`). Conditions : `DATABASE_URL`
   est un superutilisateur (`pg_stat_file`, rôles des migrations) et tous les processus de test se connectent à cette même
   base (un verrou consultatif ne vaut que dans une base).
-- Horloge et aléa toujours injectés (`FakeClock`, `SeededRng`) : **aucun test ne dépend de l'heure réelle ni du hasard non contrôlé**.
-- Aucune donnée réelle : les fixtures sont anonymisées par un script versionné (`tools/anonymize-eml`) qui remplace noms, emails, téléphones et IP.
+- Horloge et aléa injectés (`FakeClock`, `SeededRng`) pour tout ce que le code décide. **Exceptions, à ne pas étendre** : quand la base compare elle-même à son horloge (`now()`), le test part de l'heure réelle
+  (`jobs/tests/processing.rs`, `attachments.rs`) ; les budgets de temps mesurent une durée réelle (`speed_budget.rs`, `search_index.rs`) ; `proptest` tire une graine nouvelle à chaque passage et garde celles qui ont échoué (`*.proptest-regressions`).
+- « B attend A » se montre par la base (`testkit::db::wait_for_locks`), jamais par une pause ; un refus se vérifie avec sa cause (code SQLSTATE ou erreur typée), jamais par `is_err()` seul.
+- Aucune donnée réelle : les fixtures d'aujourd'hui sont inventées, écrites à la main. **Prévu (P1-T17)** : un script versionné (`tools/anonymize-eml`) qui remplace noms, emails, téléphones et IP d'emails réels.
 - Un bug trouvé = d'abord un test qui le reproduit (graine de simulation, cas de fuzzing ou `.eml`), ensuite le correctif.
 
 ## 4. Propriétés de référence à écrire (minimum)
@@ -125,7 +127,7 @@ se fait à la main (OPERATIONS).
 Les jobs lourds (Kani, mutation, fuzzing, simulation longue) tournent **en CI, pas dans la session Claude Code**. Cela économise le quota de l'abonnement.
 La vérification de la matrice de traçabilité fait partie du job `check`.
 
-Vitesse (22 déc. 2026) : chaque test copie la base modèle au lieu de rejouer les 62 migrations (§3, P2-T2c).
+Vitesse (22 déc. 2026) : chaque test copie la base modèle au lieu de rejouer toutes les migrations (§3, P2-T2c).
 Vitesse (19 déc. 2026) : la base PostgreSQL de la CI tourne sans fsync (`just db-fast`, jamais ailleurs que sur une base jetable) ;
 les caches Cargo sont écrits par main seulement et relus par les PR ; la compilation de l'image reprend le cache de main
 (`just image-cache-in`), mais l'image publiée par `publish` est toujours compilée de zéro.

@@ -6,7 +6,7 @@
 use std::iter::once;
 
 use crate::classify::Category;
-use crate::quote::own_text;
+use crate::quote::{own_text, quoted};
 use crate::threading::SenderCheck;
 use crate::{Locale, limits};
 
@@ -222,7 +222,7 @@ pub fn for_request(
 
 /// Début de ce que la personne a écrit elle-même, sans les lignes citées (`>`) qui restent.
 fn own_lines(body: &str) -> String {
-    let lines = own_text(body).lines().filter(|line| !line.trim_start().starts_with('>'));
+    let lines = own_text(body).lines().filter(|line| !quoted(line));
     lines.flat_map(|line| line.chars().chain(once('\n'))).take(limits::LANGUAGE_DETECT_MAX_CHARS).collect()
 }
 

@@ -149,7 +149,7 @@ async fn ac_p1_t12_response_manage_archive_restore_verify() -> R<()> {
     let html = get(&app, &page, &owner).await?.1;
     assert!(
         html.contains("Responsable : <bdi>AICHA</bdi>")
-            && html.contains("Vérifiée le <time dir=\"ltr\" datetime=\"2026-01-02\">"),
+            && html.contains("Vérifiée le <time datetime=\"2026-01-02\">2 janvier 2026<"),
         "{html}"
     );
     assert!(html.contains("Marquer vérifiée") && html.contains("Archiver") && !html.contains("Restaurer"), "{html}");

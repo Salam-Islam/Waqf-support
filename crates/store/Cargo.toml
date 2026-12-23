@@ -23,7 +23,7 @@ sha2 = "0.11.1"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
 thiserror = "2.0.21"
 # Diffusion des changements de demandes aux flux du temps réel (P1-T8c), canal borné.
-tokio = { version = "1.54.1", default-features = false, features = ["sync"] }
+tokio = { version = "1.54.1", default-features = false, features = ["sync", "time"] }
 
 [dev-dependencies]
 # Capacités pour les tests (`Principal` réservé à l'authentification et à `testkit`).
@@ -32,4 +32,4 @@ testkit = { path = "../testkit", version = "0.0.0" }
 # les tests qui jouent les migrations eux-mêmes). Sans TLS (base locale).
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
 # Écritures parallèles (audit, acceptation concurrente d'une invitation).
-tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt", "time"] }
+tokio = { version = "1.54.1", default-features = false, features = ["io-util", "macros", "net", "rt", "time"] }

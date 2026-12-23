@@ -91,7 +91,7 @@ fn classify(error: &image::ImageError) -> RenderError {
 /// Le décodeur WebP ne reçoit ni `max_alloc` ni borne sur les blocs : un bloc annonçant 4 Gio, ou un VP8 dont les
 /// dimensions internes dépassent le canevas, alloue avant tout contrôle. Le conteneur RIFF est donc parcouru ici :
 /// tout bloc plus grand que le reste du fichier est refusé, comme tout bloc d'image (`VP8 `, `VP8L`) ou canevas
-/// (`VP8X`) de plus de `RENDER_MAX_PIXELS`. Un WebP animé n'est pas pris en charge.
+/// (`VP8X`) de plus de `RENDER_MAX_PIXELS`, ou trop court pour porter ses dimensions (le décodeur lirait la suite). Un WebP animé n'est pas pris en charge.
 pub fn check_webp(content: &[u8]) -> Result<(), RenderError> {
     if content.get(..4) != Some(b"RIFF") || content.get(8..12) != Some(b"WEBP") {
         return Err(RenderError::Corrupt);
@@ -120,6 +120,7 @@ pub fn check_webp(content: &[u8]) -> Result<(), RenderError> {
                 let bits = byte(1) | byte(2) << 8 | byte(3) << 16 | byte(4) << 24;
                 u64::from((bits & 0x3FFF) + 1) * u64::from(((bits >> 14) & 0x3FFF) + 1)
             }
+            b"VP8X" | b"VP8 " | b"VP8L" => return Err(RenderError::Corrupt),
             _ => 0,
         };
         if pixels > limits::RENDER_MAX_PIXELS {

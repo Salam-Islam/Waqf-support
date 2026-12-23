@@ -25,6 +25,11 @@ fn after(start: Timestamp, elapsed: Duration) -> R<Timestamp> {
     Ok(start.checked_add(elapsed)?)
 }
 
+/// Code SQLSTATE du refus de la base : un refus pour une autre cause (faute dans la requête) se voit.
+fn code<T>(result: &Result<T, sqlx::Error>) -> Option<String> {
+    result.as_ref().err()?.as_database_error()?.code().map(|c| c.into_owned())
+}
+
 async fn agent(pool: &PgPool, email: &str) -> R<AgentId> {
     let id: String = sqlx::query_scalar(
         "INSERT INTO agents (email, display_name, role) VALUES ($1, 'Aïcha', 'agent') RETURNING id::text",
@@ -91,7 +96,7 @@ async fn ac_p0_t8b_session_expires_after_7_days() -> R<()> {
     // L'application ne peut ni repousser l'échéance, ni créer une session de plus de 7 jours.
     let extend =
         sqlx::query("UPDATE sessions SET expires_at = expires_at + interval '1 day'").execute(&mut *conn).await;
-    assert!(extend.is_err(), "UPDATE de expires_at refusé à app_rw");
+    assert_eq!(code(&extend).as_deref(), Some("42501"), "UPDATE de expires_at refusé à app_rw");
     let too_long = sqlx::query(
         "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at)
          VALUES ($1, $2::uuid, now(), now(), now() + interval '7 days 1 second')",
@@ -100,7 +105,7 @@ async fn ac_p0_t8b_session_expires_after_7_days() -> R<()> {
     .bind(id.as_uuid().to_string())
     .execute(&mut *conn)
     .await;
-    assert!(too_long.is_err(), "contrainte des 7 jours");
+    assert_eq!(code(&too_long).as_deref(), Some("23514"), "contrainte des 7 jours");
     Ok(())
 }
 

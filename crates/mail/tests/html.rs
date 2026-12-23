@@ -259,3 +259,50 @@ proptest! {
         prop_assert_eq!(once, twice);
     }
 }
+
+/// Audit du 22 déc. 2026 (07, E11) : la couleur de fond des tableaux est gardée comme celle du texte ; un texte blanc sur
+/// une cellule foncée devenait blanc sur fond clair. `background` (une image à charger) reste retiré.
+#[test]
+fn ac_p1_t6_table_background_colour_kept() {
+    for (tag, html) in [
+        (
+            "table",
+            "<table bgcolor=\"#003366\" background=\"https://example.net/x.png\"><tbody><tr><td>a</td></tr></tbody></table>",
+        ),
+        (
+            "tr",
+            "<table><tbody><tr bgcolor=\"#003366\" background=\"https://example.net/x.png\"><td>a</td></tr></tbody></table>",
+        ),
+        (
+            "td",
+            "<table><tbody><tr><td bgcolor=\"#003366\" background=\"https://example.net/x.png\">a</td></tr></tbody></table>",
+        ),
+        (
+            "th",
+            "<table><tbody><tr><th bgcolor=\"#003366\" background=\"https://example.net/x.png\">a</th></tr></tbody></table>",
+        ),
+    ] {
+        let Sanitized::Clean { html: clean, .. } = sanitize(html) else { panic!("{tag} : trop grand") };
+        assert!(clean.as_str().contains(&format!("<{tag} bgcolor=\"#003366\">")), "{}", clean.as_str());
+        assert!(!clean.as_str().contains("example.net"), "{}", clean.as_str());
+    }
+}
+
+/// Relecture : `bgcolor` n'est gardé que pour une couleur `#hex` ou un nom en lettres.
+#[test]
+fn ac_p1_t6_background_colour_value_checked() {
+    let cell = |value: &str| {
+        let html = format!("<table><tbody><tr><td bgcolor=\"{value}\">a</td></tr></tbody></table>");
+        let Sanitized::Clean { html, .. } = sanitize(&html) else { panic!("trop grand") };
+        html.as_str().contains("bgcolor")
+    };
+    for kept in ["#fff", "#003366", "navy", "LightGoldenrodYellow", " #ABC "] {
+        assert!(cell(kept), "{kept}");
+    }
+    for refused in
+        ["", "#", "#ggg", "#0033667788", "url(https://example.net/x)", "red;color:red", "003366", "expression(1)", "é"]
+    {
+        assert!(!cell(refused), "{refused}");
+    }
+    assert!(!cell(&"a".repeat(21)));
+}

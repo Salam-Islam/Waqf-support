@@ -112,7 +112,7 @@ async fn ac_p0_t5c_stale_version_rejected() -> TestResult {
     let (waiting_repo, note, at) =
         (repo.clone(), decided(&repo, id, Command::AddNote { cap: noter(agent)? }, now(2)?).await?, now(2)?);
     let waiting = tokio::spawn(async move { waiting_repo.commit(change(&note, at)).await.map_err(|e| e.to_string()) });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    testkit::db::wait_for_locks(&pool, 1).await?;
     assert!(!waiting.is_finished(), "la commande doit attendre le verrou de ligne");
     sqlx::query("UPDATE conversations SET version = 2").execute(&mut *other).await?;
     sqlx::query("INSERT INTO conversation_events (conversation_id, type, payload, actor_kind) SELECT id, 'Assigned', '{}', 'system' FROM conversations")

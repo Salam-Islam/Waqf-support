@@ -138,6 +138,10 @@ fn admissible(html: &str) -> bool {
 /// changer, deux fois pour un email ordinaire.
 #[must_use]
 pub fn sanitize(html: &str) -> Sanitized {
+    // Avant tout retrait : un HTML trop grand a pu être coupé à l'analyse de l'email.
+    if html.len() > limits::EMAIL_HTML_MAX_KIB * 1024 {
+        return Sanitized::TooLarge;
+    }
     // Contrôles bidirectionnels retirés partout (texte, liens) : ils retourneraient l'affichage d'une adresse ou d'un
     // nom de fichier. L'arabe n'en a pas besoin (ordre implicite).
     let html: String =
@@ -175,13 +179,24 @@ fn pass(html: &str) -> Option<(String, u32, u32)> {
     let remote = Arc::new(AtomicU32::new(0));
     let inline = Arc::new(AtomicU32::new(0));
     let (remote_seen, inline_seen) = (Arc::clone(&remote), Arc::clone(&inline));
-    let table =
-        HashSet::from(["align", "valign", "colspan", "rowspan", "width", "border", "cellpadding", "cellspacing"]);
+    // `bgcolor` : une couleur seulement ; sans lui, un texte blanc prévu sur une cellule foncée devient illisible.
+    let table = HashSet::from([
+        "align",
+        "valign",
+        "colspan",
+        "rowspan",
+        "width",
+        "border",
+        "cellpadding",
+        "cellspacing",
+        "bgcolor",
+    ]);
     let tag_attributes = HashMap::from([
         ("a", HashSet::from(["href"])),
         ("img", HashSet::from(["src", "alt", "width", "height"])),
         ("font", HashSet::from(["color", "face", "size"])),
         ("table", table.clone()),
+        ("tr", HashSet::from(["bgcolor"])),
         ("td", table.clone()),
         ("th", table),
     ]);
@@ -211,6 +226,7 @@ fn pass(html: &str) -> Option<(String, u32, u32)> {
                     .then_some(Cow::Borrowed(value)),
                 // Un titre de lien peut afficher une autre adresse que la vraie.
                 ("a", "title") => None,
+                (_, "bgcolor") => is_colour(&lower).then_some(Cow::Borrowed(value)),
                 (_, "style") if lower.contains("url(") || lower.contains("expression(") => None,
                 _ => Some(Cow::Borrowed(value)),
             }
@@ -218,4 +234,12 @@ fn pass(html: &str) -> Option<(String, u32, u32)> {
         .clean(html)
         .to_string();
     Some((clean, remote.load(Ordering::Relaxed), inline.load(Ordering::Relaxed)))
+}
+
+/// Une couleur `#rgb` ou `#rrggbb`, ou un nom : des lettres seulement, au plus 20 (le plus long nom CSS).
+fn is_colour(value: &str) -> bool {
+    match value.strip_prefix('#') {
+        Some(hex) => matches!(hex.len(), 3 | 6) && hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => (1..=20).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphabetic()),
+    }
 }
