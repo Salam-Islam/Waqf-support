@@ -286,7 +286,8 @@ pub enum Ingested {
     },
     /// Même clé d'idempotence qu'un email déjà ingéré : gardé dans le registre, sans nouveau message (AC-MAIL-IN-2).
     Duplicate,
-    /// Cet email a déjà une issue (deux traitements du même email).
+    /// Rien n'est écrit : cet email a déjà une issue (deux traitements du même email), ou son brut vient d'être purgé
+    /// (personne effacée pendant le traitement).
     AlreadyDone,
 }
 
@@ -311,6 +312,9 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
         let duplicate = "INSERT INTO inbound_outcomes (inbound_id, outcome, sender_sha256)
                          VALUES ($1::uuid, 'duplicate', sha256(convert_to(lower($2), 'UTF8')))";
         sqlx::query(duplicate).bind(&r.pending.id).bind(r.email.from.raw.as_deref()).execute(&mut *tx).await?;
+        if purged(&mut tx, r.pending).await? {
+            return Ok(Ingested::AlreadyDone);
+        }
         tx.commit().await?;
         return Ok(Ingested::Duplicate);
     }
@@ -417,11 +421,22 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     .bind(&message)
     .execute(&mut *tx)
     .await?;
+    if purged(&mut tx, r.pending).await? {
+        return Ok(Ingested::AlreadyDone);
+    }
     let to = ack_to(r.email, r.category, &r.thread, r.now);
     let ack = ack::enqueue(&mut tx, r.acks, to.as_ref(), &message, r.pending.mailbox, r.now).await?;
     notify(&mut tx, &id).await?;
     tx.commit().await?;
     Ok(Ingested::Message { conversation, ack })
+}
+
+/// Le brut a été purgé depuis que le traitement a lu la file : tout est à annuler. À appeler **après** avoir inscrit
+/// l'issue : comme la purge, elle retire la ligne de la file (0093), donc attend une purge en cours, qui est alors vue
+/// ici. Plus tôt, ce verrou viendrait avant ceux des demandes et des contacts, à l'inverse d'un effacement.
+async fn purged(tx: &mut PgConnection, pending: &Pending) -> Result<bool, RepoError> {
+    let purge = sqlx::query("SELECT 1 FROM inbound_purges WHERE inbound_id = $1::uuid").bind(&pending.id);
+    Ok(purge.fetch_optional(tx).await?.is_some())
 }
 
 /// Le contact de l'adresse validée, créé avec un email non vérifié s'il est inconnu (D5) ; sans adresse lisible, un
