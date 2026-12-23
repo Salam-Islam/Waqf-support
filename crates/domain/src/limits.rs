@@ -104,7 +104,8 @@ pub const RAW_RETENTION_MIN_DAYS: u32 = 45;
 pub const SENT_FILE_RETENTION_MIN_DAYS: u32 = 90;
 pub const RETENTION_MAX_DAYS: u32 = 3_650;
 /// Rétention : bruts, et autant de fichiers envoyés, marqués par passage. Deux fois ce nombre reste sous `ERASURE_BATCH_MAX`,
-/// au même rythme : la file des contenus à supprimer ne grossit pas et un effacement n'attend pas derrière.
+/// au même rythme : la file des contenus à supprimer se vide à chaque passage, et le fichier d'un contact effacé, qui
+/// prend son tour, attend au plus un passage de plus (sauf fichiers qui résistent, repris à chaque passage).
 pub const RETENTION_BATCH_MAX: u16 = 40;
 /// Rétention : pause après un lot plein ou un échec, et pause quand il ne reste rien à faire (ou à l'essai).
 pub const RETENTION_BATCH_PAUSE: Duration = Duration::from_secs(60);

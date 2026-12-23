@@ -908,7 +908,7 @@ erDiagram
 `audit_log` et `chain_lock` vivent dans le schéma `audit`. `audit_anchors` est le relevé des empreintes d'audit parties par email : il
 recopie un numéro et une empreinte de `audit_log`, sans clé étrangère. `inbound_purges` est écrite par l'effacement d'un contact
 (P2-T8b) ; la raison `retention` attend la durée de conservation du brut (§12). `erasure_blobs` (empreintes de contenus effacés à supprimer
-du stockage) et `erased_raws` (empreintes des bruts effacés, copiées dans la liste hors base ; un email de même empreinte est purgé dès
+du stockage) et `erased_raws` (empreintes des bruts effacés, même purgés avant pour rétention, copiées dans la liste hors base ; un email de même empreinte est purgé dès
 son enregistrement, 0092) n'ont pas de clé étrangère : un contenu est partagé par empreinte.
 
 ## 10. Rôles SQL : qui peut écrire quoi

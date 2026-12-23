@@ -62,3 +62,101 @@ ALTER FUNCTION public.reply_file_purge_guard() OWNER TO migrator;
 REVOKE ALL ON FUNCTION public.reply_file_purge_guard() FROM PUBLIC;
 CREATE TRIGGER reply_files_purge BEFORE UPDATE OF purged_at ON public.reply_files
   FOR EACH ROW EXECUTE FUNCTION public.reply_file_purge_guard();
+
+-- 3. Un brut purgé pour rétention, puis son contact effacé : l'empreinte entre dans `erased_raws` (0092), donc dans la
+--    liste hors base, comme celle d'un brut purgé par l'effacement. `erase_contact` (0091) est redéfinie pour cela
+--    seulement (étape « traces email ») ; le reste, le propriétaire et les droits sont inchangés. La garde
+--    `erased_raw_guard` (0092) vaut toujours : l'application n'inscrit pas l'empreinte d'un contact en service.
+CREATE OR REPLACE FUNCTION public.erase_contact(p_contact uuid, p_at timestamptz) RETURNS boolean
+  LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  v_erased_at timestamptz;
+  v_conversations uuid[];
+  v_messages uuid[];
+  v_senders bytea[];
+BEGIN
+  PERFORM 1 FROM public.conversations WHERE contact_id = p_contact ORDER BY id FOR UPDATE;
+  SELECT erased_at INTO v_erased_at FROM public.contacts WHERE id = p_contact FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'contact inconnu' USING ERRCODE = 'no_data_found';
+  END IF;
+  IF v_erased_at IS NOT NULL THEN
+    RETURN false;
+  END IF;
+  SELECT coalesce(array_agg(id ORDER BY id), '{}') INTO v_conversations
+    FROM (SELECT id FROM public.conversations WHERE contact_id = p_contact ORDER BY id FOR UPDATE) AS locked;
+  SELECT coalesce(array_agg(m.id), '{}') INTO v_messages FROM public.messages m
+   WHERE m.author_contact_id = p_contact OR m.conversation_id = ANY (v_conversations);
+  IF EXISTS (SELECT 1 FROM public.inbound_emails i WHERE i.status = 'stored'
+              AND i.mailbox_id IN (SELECT v.mailbox_id FROM public.messages m
+                                   JOIN public.conversations v ON v.id = m.conversation_id WHERE m.id = ANY (v_messages)
+                                   UNION SELECT mailbox_id FROM public.conversations WHERE id = ANY (v_conversations))
+              AND NOT EXISTS (SELECT 1 FROM public.inbound_outcomes o WHERE o.inbound_id = i.id)
+              AND NOT EXISTS (SELECT 1 FROM public.inbound_purges p WHERE p.inbound_id = i.id))
+     OR EXISTS (SELECT 1 FROM public.outbox o WHERE o.message_id = ANY (v_messages)
+                 AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL) THEN
+    RAISE EXCEPTION 'réponse en file ou email pas encore traité' USING ERRCODE = 'object_in_use';
+  END IF;
+  INSERT INTO public.contact_emails (email, contact_id)
+    SELECT unverified_email, id FROM public.contacts WHERE id = p_contact AND unverified_email IS NOT NULL
+    ON CONFLICT (email) DO NOTHING;
+  UPDATE public.contacts SET display_name = NULL, notes = NULL, mosque_ref = NULL, unverified_email = NULL,
+                             erased_at = p_at WHERE id = p_contact;
+  INSERT INTO public.contact_erasures (contact_id, erased_at) VALUES (p_contact, p_at);
+  SELECT coalesce(array_agg(sha256(convert_to(lower(email::text), 'UTF8'))), '{}') INTO v_senders
+    FROM public.contact_emails WHERE contact_id = p_contact;
+  -- Traces email (comme `erase_mail_traces`, 0027).
+  UPDATE public.outbox SET recipient = 'erased@invalid', payload = '{}'
+   WHERE message_id = ANY (v_messages) AND (recipient IS DISTINCT FROM 'erased@invalid' OR payload <> '{}');
+  UPDATE public.outbound_emails SET recipient = 'erased@invalid'
+   WHERE message_id = ANY (v_messages) AND recipient <> 'erased@invalid';
+  -- Bruts déjà purgés compris (rétention, 0095) : leur empreinte doit être connue de l'effacement. Un autre écrivain
+  -- (rétention, balayage) peut marquer le même brut au même instant : attendu, puis ignoré, l'empreinte s'inscrit ici.
+  WITH targets AS (
+    SELECT i.id, i.raw_sha256 FROM public.inbound_emails i
+     WHERE i.raw_sha256 IS NOT NULL
+       AND (EXISTS (SELECT 1 FROM public.inbound_outcomes o WHERE o.inbound_id = i.id
+                     AND (o.message_id = ANY (v_messages) OR o.sender_sha256 = ANY (v_senders)))
+            OR i.raw_sha256 IN (SELECT m.raw_blob_sha256 FROM public.messages m WHERE m.id = ANY (v_messages)))
+  ), purged AS (
+    INSERT INTO public.inbound_purges (inbound_id, reason) SELECT id, 'erasure' FROM targets
+    ON CONFLICT (inbound_id) DO NOTHING
+  ), known AS (
+    INSERT INTO public.erased_raws (raw_sha256)
+      SELECT t.raw_sha256 FROM targets t
+       WHERE NOT EXISTS (SELECT 1 FROM public.erased_raws r WHERE r.raw_sha256 = t.raw_sha256)
+    ON CONFLICT (raw_sha256) DO NOTHING
+  )
+  INSERT INTO public.erasure_blobs (blob_sha256, queued_at) SELECT raw_sha256, p_at FROM targets
+    ON CONFLICT (blob_sha256) DO NOTHING;
+  UPDATE public.inbound_outcomes SET sender_sha256 = NULL WHERE sender_sha256 = ANY (v_senders);
+  UPDATE public.email_meta SET from_address = '', to_addresses = '{}', rfc_message_id = NULL, in_reply_to = NULL,
+                               references_ids = '{}', auth_results = '{}'
+   WHERE message_id_pk = ANY (v_messages);
+  -- Pièces jointes : les lignes, puis leurs contenus et copies à supprimer s'ils ne servent plus. Les empreintes sont
+  -- celles des lignes supprimées (une copie posée par `render` juste avant n'échappe pas).
+  WITH gone AS (
+    DELETE FROM public.attachments WHERE message_id = ANY (v_messages) RETURNING blob_sha256, rendered_sha256
+  )
+  INSERT INTO public.erasure_blobs (blob_sha256, queued_at)
+    SELECT DISTINCT s.sha, p_at FROM gone, LATERAL (VALUES (gone.blob_sha256), (gone.rendered_sha256)) AS s (sha)
+     WHERE s.sha IS NOT NULL
+    ON CONFLICT (blob_sha256) DO NOTHING;
+  UPDATE public.messages SET body_text = '[effacé]', body_new_text = NULL, body_html_clean = NULL
+   WHERE id = ANY (v_messages);
+  UPDATE public.conversations SET subject = '', attributes = '{}' WHERE id = ANY (v_conversations);
+  DELETE FROM public.drafts WHERE conversation_id = ANY (v_conversations);
+  -- Fichiers joints aux réponses : leur contenu part aussi s'il ne sert plus (et `reply_file_cleanups`, 0061).
+  WITH gone AS (DELETE FROM public.reply_files WHERE conversation_id = ANY (v_conversations) RETURNING blob_sha256)
+  INSERT INTO public.erasure_blobs (blob_sha256, queued_at)
+    SELECT DISTINCT blob_sha256, p_at FROM gone
+    ON CONFLICT (blob_sha256) DO NOTHING;
+  DELETE FROM public.contact_emails WHERE contact_id = p_contact;
+  RETURN true;
+END $$;
+-- Contacts effacés avant cette migration dont un brut avait été purgé pour rétention.
+INSERT INTO public.erased_raws (raw_sha256)
+  SELECT i.raw_sha256 FROM public.inbound_purges p JOIN public.inbound_emails i ON i.id = p.inbound_id
+   WHERE p.reason = 'retention' AND i.raw_sha256 IS NOT NULL
+     AND EXISTS (SELECT 1 FROM public.messages m WHERE m.raw_blob_sha256 = i.raw_sha256 AND public.message_of_erased(m.id))
+  ON CONFLICT (raw_sha256) DO NOTHING;

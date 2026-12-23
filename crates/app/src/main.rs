@@ -203,6 +203,7 @@ fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::c
 /// La table `[retention]`, si elle existe.
 fn retention(config: &Config) -> Result<Option<RetentionPolicy>> {
     let Some(set) = &config.retention else { return Ok(None) };
+    anyhow::ensure!(config.blob_dir.is_some(), "[retention] exige blob_dir : sans lui, la tâche ne tournerait jamais");
     let mode = RetentionMode::parse(&set.mode).context("[retention] mode : count (essai) ou delete")?;
     RetentionPolicy::from_days(mode, set.raw_days, set.sent_file_days)
         .map(Some)
@@ -1647,6 +1648,10 @@ mod tests {
         ] {
             assert!(read(&format!("[retention]\n{refused}\n")).is_err(), "{refused}");
         }
+        let homeless: String =
+            staging.lines().filter(|l| !l.starts_with("blob_dir")).map(|l| format!("{l}\n")).collect();
+        let (config, ..) = parse_config(&format!("{homeless}[retention]\nmode = \"count\"\nraw_days = 90\n"))?;
+        assert!(retention(&config).is_err(), "sans blob_dir, la tâche ne tournerait jamais");
         Ok(())
     }
 

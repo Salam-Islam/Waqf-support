@@ -279,9 +279,11 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
 - **Durées de conservation** (P2-T8b4, migration 0095) : éteintes tant que la table `[retention]` n'est pas dans `config.local.toml`. **Une suppression ne se défait
   pas** : toujours passer par l'essai. Deux durées, chacune absente = jamais supprimé : `raw_days` (copie brute des emails, jours depuis la réception,
   de 45 à 3 650) et `sent_file_days` (contenu des fichiers envoyés avec nos réponses, jours depuis la **clôture** de la demande, de 90 à 3 650).
-  Une durée hors bornes, une table vide ou une faute de frappe empêche `app` de démarrer.
+  Une durée hors bornes, une table vide, une faute de frappe ou la table sans `blob_dir` empêche `app` de démarrer.
   1. **Essai** : ajouter à la fin du fichier `[retention]`, `mode = "count"`, `raw_days = 90`, `sent_file_days = 365`, puis recréer `app`. Dans la minute, puis
      chaque jour, le journal dit « rétention à l'essai » avec `raws`, `raw_bytes`, `sent_files`, `sent_bytes` : ce qui serait supprimé. Rien ne l'est.
+     **Avant `delete`, savoir ce qu'on perd** : le brut est la **seule copie** des pièces jointes refusées (type interdit), hors limites (taille, nombre)
+     ou dont l'enregistrement a échoué. Elles ne sont nulle part ailleurs, et leur email compte comme traité : passé `raw_days`, elles sont perdues.
   2. **Allumer** : vérifier que ces nombres sont attendus et que la sauvegarde du jour est faite, puis `mode = "delete"` et recréer `app`. Les éléments partent par
      lots de 40 de chaque sorte par minute (57 600 par jour), puis un passage par jour. Ligne « passage » de `retention` : `items` = éléments marqués ; les fichiers
      sont supprimés dans les minutes qui suivent par la tâche `effacement`.
@@ -337,7 +339,8 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   Ce que la procédure ne fait pas encore (P2-T8b) : fiche du contact, textes des messages, métadonnées, **pièces jointes et copies PNG** (fichiers
   à part, partagés par contenu entre messages). Elle ne retrouve pas un brut refusé, doublon ou en échec dont l'expéditeur était illisible ou dont
   le fichier était déjà illisible au traitement, ni ceux d'une adresse retirée de la fiche. Elle purge aussi le brut d'un tiers écrit dans une
-  conversation du contact (il le cite ou s'adresse à lui).
+  conversation du contact (il le cite ou s'adresse à lui). Un brut déjà purgé par la rétention n'est pas repris par elle : son empreinte ne rejoint
+  la liste des effacements qu'avec l'effacement complet (`erase_contact`).
 - **Reprise des emails après sinistre** : si des blobs manquent (copie restic plus ancienne que la base restaurée), remettre à zéro le curseur de la boîte
   (`last_uid`, `uid_validity` et ceux des indésirables à NULL) : tout est relu, et l'idempotence (empreinte du brut, UID) écarte ce qui est déjà inscrit.
 - **Rejouer un email en échec** : la page `/admin/emails` (droit D23, administrateur et propriétaire) liste les emails rejetés, refusés ou en échec, avec les 8 derniers caractères de leur

@@ -381,6 +381,9 @@ CREATE TABLE erasure_blobs (
 -- hors base. Un brut de même empreinte enregistré ensuite (boîte IMAP relue après une restauration) est purgé dès son
 -- enregistrement ; un brut arrivé avant son empreinte est purgé au passage suivant de la tâche `effacement`. app_rw : SELECT,
 -- INSERT (refusé si un message d'un contact en service vient de ce brut : `erased_raw_guard`), UPDATE (listed_at).
+-- Un brut purgé pour rétention (0095) y entre quand son contact est effacé ensuite : `erase_contact` l'inscrit elle-même, sa
+-- ligne d'`inbound_purges` garde la raison `retention`. Contacts effacés avant 0095 : reprise par les messages seulement (le
+-- lien par l'expéditeur, `sender_sha256`, avait déjà été vidé).
 CREATE TABLE erased_raws (
   raw_sha256 bytea PRIMARY KEY CHECK (octet_length(raw_sha256) = 32),
   listed_at  timestamptz
@@ -938,7 +941,7 @@ CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qu
 L'effacement d'un contact traite **exactement** les éléments suivants, dans une transaction, puis les blobs par un job. Toute nouvelle table ou tout nouveau blob
 qui peut contenir une donnée personnelle DOIT être ajouté ici, avec son test (`ac_p2_t8b_erasure_*`).
 
-**Existe (P2-T8b, lot 1, migration 0091)** : `store::erasure::erase` (capacité `CanErasePerson`, D3) appelle la fonction SQL `erase_contact`, qui traite
+**Existe (P2-T8b, lot 1, migration 0091 ; `erase_contact` redéfinie par 0095)** : `store::erasure::erase` (capacité `CanErasePerson`, D3) appelle la fonction SQL `erase_contact`, qui traite
 toutes les lignes ci-dessous dans la transaction de l'appel, sous le rôle de l'application, et écrit l'identifiant dans `contact_erasures` ; l'audit
 `contact.erased` (auteur, identifiant du contact, aucun détail) est dans la même transaction. Refus sans rien changer tant qu'une réponse au contact
 est en file ou qu'un email stocké attend son traitement dans une boîte de ses demandes ; ré-authentification « clé » de l'agent consommée dans la

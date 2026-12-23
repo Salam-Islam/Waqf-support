@@ -12,7 +12,7 @@ use domain::{AgentId, ContactId, Role, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::conversation::RepoError;
-use store::erasure::{self, Erased, ErasureReauth};
+use store::erasure::{self, Erased, ErasureError, ErasureReauth};
 use store::retention::{Due, RawCursor, due_raws, due_sent_files, purge_raws, purge_sent_files};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, NADIA, reauthenticate_admin, seed};
@@ -295,15 +295,7 @@ async fn ac_p2_t8b_contact_erased_after_retention() -> TestResult {
     let app = app_pool(&pool).await?;
     purge_raws(&app, ago(90)?, ago(0)?, &mut RawCursor::default()).await?;
     purge_sent_files(&app, ago(365)?, ago(0)?).await?;
-    let now = ago(0)?;
-    reauthenticate_admin(&pool, now.as_unix_micros()).await?;
-    let cap = can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
-    let (session, token) =
-        (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
-    let reauth = Some(ErasureReauth { session: &session, token: &token });
-    let mut conn = app.acquire().await?;
-    let done = erasure::erase(&mut conn, &cap, reauth, ContactId::parse(NADIA)?, now).await?;
-    assert_eq!(done, Erased::Now);
+    assert_eq!(erase_nadia(&pool, &app).await??, Erased::Now);
     let nadia = texts(
         &pool,
         "SELECT concat_ws('|', p.reason, left(encode(i.raw_sha256, 'hex'), 2)) FROM inbound_purges p
@@ -311,5 +303,137 @@ async fn ac_p2_t8b_contact_erased_after_retention() -> TestResult {
     )
     .await?;
     assert_eq!(nadia, ["erasure|02", "retention|01"]);
+    assert_eq!(texts(&pool, ERASED).await?, ["01", "02"], "les deux empreintes sont connues de l'effacement");
+    assert_eq!(texts(&pool, QUEUED).await?, ["01", "02", "04", "06", "07", "08", "a1", "a2", "a3", "f1"]);
+    // Effacé avant 0095 : la migration reprend l'empreinte (son `INSERT … SELECT`, rejoué ici). Karim n'y est pas.
+    sqlx::raw_sql("DELETE FROM erased_raws").execute(&pool).await?;
+    let migration = include_str!("../migrations/0095_retention.sql");
+    let start = migration.find("INSERT INTO public.erased_raws (raw_sha256)\n  SELECT i.").ok_or("reprise absente")?;
+    let backfill: &'static str = migration[start..].split_inclusive(';').next().ok_or("reprise")?;
+    sqlx::raw_sql(backfill).execute(&pool).await?;
+    assert_eq!(texts(&pool, ERASED).await?, ["01"]);
+    Ok(())
+}
+
+const ERASED: &str = "SELECT left(encode(raw_sha256, 'hex'), 2) FROM erased_raws ORDER BY 1";
+
+/// L'administrateur efface Nadia, sous `app_rw`.
+async fn erase_nadia(pool: &PgPool, app: &PgPool) -> TestResult<Result<Erased, ErasureError>> {
+    let now = ago(0)?;
+    reauthenticate_admin(pool, now.as_unix_micros()).await?;
+    let cap = can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let (session, token) =
+        (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
+    let reauth = Some(ErasureReauth { session: &session, token: &token });
+    let mut conn = app.acquire().await?;
+    Ok(erasure::erase(&mut conn, &cap, reauth, ContactId::parse(NADIA)?, now).await)
+}
+
+/// Attend qu'une requête de cette base soit bloquée par une autre.
+async fn wait_for_a_waiter(pool: &PgPool) -> TestResult {
+    for _ in 0..200 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await?;
+        if waiting > 0 {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    Err("aucune requête en attente".into())
+}
+
+/// Deux écrivains marquent le même brut au même instant (rétention d'abord, pas encore validée) : l'effacement attend,
+/// puis aboutit, et l'empreinte lui est connue. De même pour le balayage de la tâche `effacement`.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_and_retention_mark_the_same_raw() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let mark = "INSERT INTO inbound_purges (inbound_id, reason) VALUES ($1::uuid, 'retention')";
+    let mut other = pool.begin().await?;
+    sqlx::query(mark).bind("0190a8f0-0000-7000-8000-000000000101").execute(&mut *other).await?;
+    let (erased, freed) = tokio::join!(erase_nadia(&pool, &app), async {
+        wait_for_a_waiter(&pool).await?;
+        other.commit().await?;
+        TestResult::Ok(())
+    });
+    freed?;
+    assert_eq!(erased??, Erased::Now);
+    assert_eq!(texts(&pool, PURGED).await?, ["101|retention", "102|erasure"]);
+    assert_eq!(texts(&pool, ERASED).await?, ["01", "02"]);
+
+    // Une empreinte inscrite après l'email (liste rejouée) : le balayage la trouve pendant que la rétention la marque.
+    sqlx::raw_sql("INSERT INTO erased_raws (raw_sha256) VALUES (decode(repeat('04', 32), 'hex'))")
+        .execute(&pool)
+        .await?;
+    let mut other = pool.begin().await?;
+    sqlx::query(mark).bind("0190a8f0-0000-7000-8000-000000000104").execute(&mut *other).await?;
+    let now = ago(0)?;
+    let (swept, freed) = tokio::join!(erasure::sweep_raws(&app, now), async {
+        wait_for_a_waiter(&pool).await?;
+        other.commit().await?;
+        TestResult::Ok(())
+    });
+    freed?;
+    swept?;
+    assert!(texts(&pool, QUEUED).await?.contains(&"04".to_owned()), "son fichier part quand même");
+    Ok(())
+}
+
+/// Joue `sql` sous `app_rw` dans une transaction annulée, après `setup` joué par le superutilisateur : `now()` y est le
+/// même, les bornes se vérifient à la microseconde.
+async fn denied_after(pool: &PgPool, setup: &'static str, sql: &'static str) -> TestResult<bool> {
+    let mut tx = pool.begin().await?;
+    sqlx::raw_sql(setup).execute(&mut *tx).await?;
+    sqlx::raw_sql("SET LOCAL ROLE app_rw").execute(&mut *tx).await?;
+    match common::sqlstate(sqlx::query(sql).execute(&mut *tx).await)?.as_deref() {
+        None => Ok(false),
+        Some(INSUFFICIENT_PRIVILEGE) => Ok(true),
+        Some(other) => Err(format!("refus inattendu : {other}").into()),
+    }
+}
+
+/// Bornes des gardes de la base, à la microseconde : 44 jours depuis la réception, 89 depuis la clôture ; et la
+/// réponse partie (`sent_at`), que l'envoi soit en file, annulé ou au résultat inconnu.
+#[tokio::test]
+async fn ac_p2_t8b_database_guards_hold_at_their_exact_bounds() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let raw =
+        "INSERT INTO inbound_purges (inbound_id, reason) VALUES ('0190a8f0-0000-7000-8000-000000000101', 'retention')";
+    let file = "UPDATE reply_files SET purged_at = now()";
+    for (setup, sql, denied) in [
+        ("UPDATE inbound_emails SET received_at = now() - interval '44 days'", raw, true),
+        ("UPDATE inbound_emails SET received_at = now() - interval '44 days 1 microsecond'", raw, false),
+        ("UPDATE conversations SET status = 'closed', status_since = now() - interval '89 days'", file, true),
+        (
+            "UPDATE conversations SET status = 'closed', status_since = now() - interval '89 days 1 microsecond'",
+            file,
+            false,
+        ),
+        (
+            "UPDATE conversations SET status = 'closed', status_since = now() - interval '900 days';
+             UPDATE outbox SET sent_at = NULL",
+            file,
+            true,
+        ),
+        (
+            "UPDATE conversations SET status = 'closed', status_since = now() - interval '900 days';
+             UPDATE outbox SET sent_at = NULL, cancelled_at = now()",
+            file,
+            true,
+        ),
+        (
+            "UPDATE conversations SET status = 'closed', status_since = now() - interval '900 days';
+             UPDATE outbox SET sent_at = NULL, dead_at = now()",
+            file,
+            true,
+        ),
+    ] {
+        assert_eq!(denied_after(&pool, setup, sql).await?, denied, "{setup}");
+    }
     Ok(())
 }

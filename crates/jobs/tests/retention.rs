@@ -6,11 +6,12 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use domain::authz::can_erase_person;
 use domain::ids::MailboxId;
 use domain::mailbox::{MailFolder, SecretName, UidValidity};
 use domain::ports::BlobStore;
 use domain::retention::{RetentionMode, RetentionPolicy};
-use domain::{ConversationPrefix, Timestamp, limits};
+use domain::{AgentId, ContactId, ConversationPrefix, Role, Timestamp, limits};
 use jobs::erasure::ErasureList;
 use jobs::processing::process_batch;
 use jobs::reception::ingest_once;
@@ -18,7 +19,10 @@ use mail::MemorySource;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::blobs::{FsBlobStore, sha256};
+use store::erasure::{ErasureReauth, ListKey};
 use store::mailboxes::MailboxConfig;
+use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN};
 
 type Error = Box<dyn std::error::Error>;
 type TestResult<T = ()> = Result<T, Error>;
@@ -125,7 +129,7 @@ impl Fixture {
     }
 
     async fn clean(&self) -> TestResult<usize> {
-        let list = ErasureList::in_dir(&self.dir);
+        let list = ErasureList::in_dir(&self.dir, Some(ListKey::derive_from_hex(&"5a".repeat(32))?));
         Ok(jobs::erasure::pass(&self.app, &self.blobs, &list, now()?).await?.cleaned)
     }
 }
@@ -156,6 +160,51 @@ async fn ac_p2_t8b_purged_email_never_resurrected() -> TestResult {
         f.clean().await?;
         assert!(!f.present()?, "le brut relu repart (relecture sous {validity})");
     }
+    Ok(())
+}
+
+/// Rétention, puis effacement du contact, puis relecture complète de la boîte : rien ne revient, dans la même base comme
+/// dans une base d'avant l'email (restauration, sans ligne au registre), où seule la liste hors base connaît l'empreinte.
+#[tokio::test]
+async fn ac_p2_t8b_erased_after_retention_never_resurrected() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let f = Fixture::new(pool, "effacement").await?;
+    f.read_mailbox(7).await?;
+    f.age(91).await?;
+    let clock = testkit::FakeClock::new(now()?);
+    jobs::retention::run(&f.app, policy(RetentionMode::Delete)?, &clock, &mut stop(1)).await;
+    f.clean().await?;
+    assert!(!f.present()?);
+
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'admin@example.org', 'A', 'admin')",
+    )
+    .bind(ADMIN)
+    .execute(&f.pool)
+    .await?;
+    let at = now()?;
+    testkit::erasure::reauthenticate_admin(&f.pool, at.as_unix_micros()).await?;
+    let nadia: String = sqlx::query_scalar("SELECT id::text FROM contacts").fetch_one(&f.pool).await?;
+    let cap = can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let (session, token) =
+        (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
+    let reauth = Some(ErasureReauth { session: &session, token: &token });
+    store::erasure::erase(&mut *f.app.acquire().await?, &cap, reauth, ContactId::parse(&nadia)?, at).await?;
+    f.clean().await?;
+    f.read_mailbox(8).await?;
+    f.clean().await?;
+    assert_eq!(f.counts().await?, (1, 1, 1, 1));
+    assert!(!f.present()?);
+
+    let list = std::fs::read(f.dir.join(jobs::erasure::LIST_FILE))?;
+    let (older, _older_db) = testkit::db::fresh().await?;
+    let g = Fixture::new(older, "effacement-restauration").await?;
+    std::fs::write(g.dir.join(jobs::erasure::LIST_FILE), list)?;
+    g.clean().await?;
+    g.read_mailbox(8).await?;
+    g.clean().await?;
+    assert_eq!(g.counts().await?, (1, 0, 0, 1), "email relu : purgé, jamais traité");
+    assert!(!g.present()?);
     Ok(())
 }
 
