@@ -177,6 +177,7 @@ pub fn event_record(event: &Event) -> (&'static str, Value) {
         Event::InternalNoteAdded { author } => ("InternalNoteAdded", json!({ "author_id": author.to_string() })),
         Event::Untagged { tag } => ("Untagged", json!({ "tag_id": tag.as_uuid().to_string() })),
         Event::Assigned { agent } => ("Assigned", json!({ "agent_id": agent.to_string() })),
+        Event::Unassigned { agent } => ("Unassigned", json!({ "agent_id": agent.to_string() })),
         Event::PriorityChanged { to } => ("PriorityChanged", json!({ "priority": to.as_str() })),
         Event::LanguageChanged { to } => ("LanguageChanged", json!({ "language": to.as_str() })),
         Event::Tagged { tag } => ("Tagged", json!({ "tag_id": tag.as_uuid().to_string() })),
@@ -334,6 +335,23 @@ impl PgRepo {
         rows.iter().map(due).collect()
     }
 
+    /// Demandes encore à traiter dont l'assigné ne peut plus les traiter (désactivé ou observateur : l'inverse de
+    /// `agents::assignable`), par identifiant, au plus `limit`, strictement après `after`. Une présélection : l'écriture
+    /// le revérifie sous le verrou du compte (`write_change`).
+    pub async fn orphaned(&self, after: Option<ConversationId>, limit: u16) -> Result<Vec<ConversationId>, RepoError> {
+        let ids: Vec<String> = sqlx::query_scalar(
+            "SELECT c.id::text FROM conversations c JOIN agents a ON a.id = c.assignee_id
+             WHERE c.status IN ('open', 'pending', 'snoozed') AND ($1::uuid IS NULL OR c.id > $1::uuid)
+               AND (a.disabled_at IS NOT NULL OR a.role NOT IN ('owner', 'admin', 'agent', 'kb_editor'))
+             ORDER BY c.id LIMIT $2",
+        )
+        .bind(after.map(|id| id.to_string()))
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+        ids.iter().map(|id| ConversationId::parse(id).map_err(|_| RepoError::Corrupt)).collect()
+    }
+
     /// Demandes dans le statut `status` depuis `cutoff` au plus tard (P2-T4), la plus ancienne d'abord, au plus `limit`,
     /// strictement après `after` s'il est donné, sans celles où un message du contact est entré depuis (comme
     /// `commit_aged`, qui le revérifie sous verrou). Une simple présélection : c'est `decide` qui juge l'échéance.
@@ -382,8 +400,8 @@ impl PgRepo {
     }
 
     /// Écrit une échéance automatique (P2-T4b, `AutoResolve`, `AutoClose`) comme `commit`, sauf si un message du
-    /// contact est entré dans la demande depuis le début de son statut sans la rouvrir (rangé en indésirable ; un rebond
-    /// ouvre une autre demande, écart connu P2-T4c) : `None`, rien n'est écrit, un agent doit le voir. Une auto-réponse reconnue à ses en-têtes,
+    /// contact est entré dans la demande depuis le début de son statut sans la rouvrir (rangé en indésirable, avis de
+    /// retard de remise) : `None`, rien n'est écrit, un agent doit le voir. Une auto-réponse reconnue à ses en-têtes,
     /// un accusé de lecture ou une boucle ne comptent pas (ils ne changent pas le statut, AC-MAIL-IN-3). Contrôlé sous
     /// le verrou de la ligne, dans la transaction d'écriture.
     pub async fn commit_aged(&self, change: Change<'_>) -> Result<Option<Committed>, RepoError> {
@@ -501,6 +519,14 @@ pub(crate) async fn write_change(
     };
     let version = i64::try_from(next.version().get()).map_err(|_| RepoError::Corrupt)?;
     for event in decided.events() {
+        // Le système ne retire une demande qu'à quelqu'un qui ne peut plus la traiter : compte réactivé ou rôle rendu
+        // depuis la lecture, il la garde.
+        if let Event::Unassigned { agent } = event
+            && actor == AuditActor::System
+            && crate::agents::lock_assignable(tx, &agent.to_string()).await?
+        {
+            return Err(RepoError::StaleVersion);
+        }
         if let Event::Assigned { agent } = event {
             if !crate::agents::lock_assignable(tx, &agent.to_string()).await? {
                 return Err(RepoError::AssigneeUnavailable);

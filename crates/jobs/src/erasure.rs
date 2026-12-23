@@ -32,7 +32,7 @@ use domain::ports::{BlobError, BlobStore, Clock, RawSha256};
 use store::conversation::RepoError;
 use store::erasure::{self, ErasureError, ListEntry, ListKey};
 
-use crate::pass_log;
+use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 
 /// Nom du fichier de la liste, dans le dossier des bruts.
@@ -315,8 +315,7 @@ pub async fn run<B, C, P>(
 {
     let mut busy_passes: u32 = 0;
     loop {
-        let timed = pass_log::start("effacement");
-        let outcome = pass(pool, blobs, list, clock.now()).await;
+        let (timed, outcome) = pass_log::watch(Task::Erasure, pass(pool, blobs, list, clock.now())).await;
         verdict.set(&outcome);
         match outcome {
             Ok(done) => {

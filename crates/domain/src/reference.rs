@@ -118,11 +118,15 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         Command::ReceiveMessage { .. } => Some(Trigger::MessageReceived),
         // La réponse ne change le statut qu'à l'envoi réel (`RecordPublicReplySent`, P1-T9c) : pas à la mise en file.
         Command::RecordPublicReplySent { since: SinceQueued::Nothing, .. } => Some(Trigger::PublicReplySent),
-        Command::RecordPublicReplyFailed { .. } => Some(Trigger::PublicReplyFailed),
+        Command::RecordPublicReplyFailed { .. } | Command::RecordPublicReplyBounced { .. } => {
+            Some(Trigger::PublicReplyFailed)
+        }
         Command::RecordPublicReplySent { since: SinceQueued::NeedsTeam, .. }
         | Command::Open { .. }
         | Command::AddNote { .. }
         | Command::Assign { .. }
+        | Command::Unassign { .. }
+        | Command::ReleaseAssignee
         | Command::Tag { .. }
         | Command::SetPriority { .. }
         | Command::SetLanguage { .. }

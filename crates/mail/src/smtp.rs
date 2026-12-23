@@ -99,11 +99,19 @@ fn before_content(error: &SmtpError) -> SendFailure {
     } else if error.is_tls() {
         SendFailure::Tls
     } else if error.is_client() {
-        // Erreur de la bibliothèque, pas du chiffrement : aucun mécanisme d'authentification commun, par exemple.
-        // Une relance ne la corrigerait pas.
+        // Erreur de la bibliothèque, pas du chiffrement : une relance ne la corrigerait pas.
         SendFailure::Permanent { code: None }
     } else {
         SendFailure::Network
+    }
+}
+
+/// Un échec de l'identification : un refus vise la boîte (mot de passe expiré, mécanisme retiré), jamais le message. Une
+/// panne passagère, une coupure ou un délai gardent leur sens.
+fn at_login(error: &SmtpError) -> SendFailure {
+    match before_content(error) {
+        SendFailure::Permanent { code } => SendFailure::Auth { code },
+        other => other,
     }
 }
 
@@ -181,7 +189,7 @@ impl SmtpSender {
             if !conn.is_encrypted() {
                 return Err(SendFailure::Tls);
             }
-            conn.auth(&[Mechanism::Plain, Mechanism::Login], credentials).await.map_err(|e| before_content(&e))?;
+            conn.auth(&[Mechanism::Plain, Mechanism::Login], credentials).await.map_err(|e| at_login(&e))?;
         }
         conn.command(Mail::new(Some(from), vec![])).await.map_err(|e| before_content(&e))?;
         conn.command(Rcpt::new(to, vec![])).await.map_err(|e| before_content(&e))?;

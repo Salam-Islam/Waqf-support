@@ -982,8 +982,8 @@ async fn ac_p1_t9c_zero_window_no_cancel() -> R<()> {
     Ok(())
 }
 
-/// P1-T21c (CIBLE §7) : l'annulation de 10 s ne vit plus sous le message mais dans la barre en bas de notre moitié, une
-/// région annoncée aux lecteurs d'écran ; le message garde sa pastille « en file d'envoi ».
+/// P1-T21c, P1-T22b : l'annulation de 10 s ne vit pas sous le message mais juste au-dessus du champ, hors de la partie
+/// qui défile ; le message garde sa pastille « en file d'envoi ».
 #[tokio::test]
 async fn ac_p1_t21_cancel_lives_in_bar() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -992,8 +992,8 @@ async fn ac_p1_t21_cancel_lives_in_bar() -> R<()> {
     let n = conversation(&pool).await?;
     queued_reply(&app, &agent, n, &pool).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    let (_, bar) = html.split_once("<div class=\"barre\" id=\"barre\">").ok_or("barre absente")?;
-    let (bar, _) = bar.split_once("</div>\n</section>").ok_or("fin de la barre")?;
+    let (_, below) = html.split_once("<div class=\"saisie\">").ok_or("zone de saisie absente")?;
+    let (bar, _) = below.split_once("role=\"tablist\"").ok_or("champ absent")?;
     assert!(bar.contains(&format!("hx-post=\"/c/WS-{n}/cancel\"")) && bar.contains("data-hide-after-ms"), "{bar}");
     for article in html.split("<article").skip(1) {
         let article = article.split("</article>").next().unwrap_or_default();

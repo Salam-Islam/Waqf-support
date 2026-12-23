@@ -115,9 +115,9 @@
   // Ouverture d'une conversation : le fil défile jusqu'au dernier message (sans animation) et la ligne courante de la
   // liste est amenée dans la zone visible. Les polices et les images arrivent après DOMContentLoaded et allongent le
   // fil : il est ramené en bas une fois les polices prêtes et la page chargée, sauf si l'agent a déjà fait défiler.
-  // Depuis P1-T21c, c'est la moitié du contact (`.lettre`) qui défile, avec son en-tête et le fil.
+  // C'est la conversation seule (`#fil`) qui défile ; l'en-tête et le champ restent en place (P1-T22b).
   document.addEventListener("DOMContentLoaded", () => {
-    const thread = document.querySelector(".lettre");
+    const thread = document.getElementById("fil");
     document.querySelector('.conversation[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
     if (!thread) return;
     let moved = false;
@@ -221,7 +221,7 @@
     if (form.isConnected && form.matches(".note-form, form.reply")) {
       const area = form.querySelector("textarea");
       if (area && form.matches(".note-form")) area.value = "";
-      const thread = document.querySelector(".lettre");
+      const thread = document.getElementById("fil");
       if (thread) thread.scrollTop = thread.scrollHeight;
     }
     // Focus au tour suivant, une fois la fusion finie.
@@ -282,7 +282,7 @@
   // file de requêtes : elle ne retarde ni n'écarte la relecture d'un enregistrement (`#main`). Un délai au hasard étale
   // les relectures des onglets ouverts. Le flux rouvert (échéance du serveur, coupure) relit aussi la file ; un flux
   // refusé (serveur redémarré, 429) est rouvert après 2, 4, 8… s, puis toutes les 64 s : une longue panne n'éteint jamais le temps réel en silence.
-  // La demande ouverte (P1-T8c2, `data-conversation` de `.lettre`) est relue de même quand le flux la nomme (ou dit de
+  // La demande ouverte (P1-T8c2, `data-conversation`) est relue de même quand le flux la nomme (ou dit de
   // tout relire) : fusion de `#main` comme après un enregistrement. Un brouillon commencé garde la version sur laquelle
   // il a été écrit : l'envoi après un changement reste refusé comme périmé (AC-COLLAB-1). Une relecture partie avant
   // une autre fusion de `#main`, ou depuis une autre adresse, ne remplace rien (elle est refaite). Un nouveau message est
@@ -307,11 +307,11 @@
     const original = select ? Array.from(select.options).find((option) => option.defaultSelected)?.value ?? "" : "";
     return !!select && select.value !== original;
   };
-  const openRequest = () => document.querySelector("section.lettre[data-conversation]");
+  const openRequest = () => document.querySelector("section[data-conversation]");
   const readRequest = () => {
     liveRequest = false;
     const live = { swaps: mainSwaps, path: `${location.pathname}${location.search}` };
-    const options = { source: "section.lettre", target: "#main", select: "#main", live };
+    const options = { source: "section[data-conversation]", target: "#main", select: "#main", live };
     const headers = { "X-Waqf-Background": "1" };
     htmx.ajax("GET", live.path, { ...options, swap: "outerMorph ignoreTitle:true", headers }).catch(() => {});
   };
@@ -371,7 +371,7 @@
       if (unsaved(form) && now && later) later.setAttribute("value", now.value);
     }
     ctx.live.zones = LIVE_KEPT_ZONES.map((id) => [id, [...(document.getElementById(id)?.childNodes ?? [])].map((n) => n.cloneNode(true))]);
-    const thread = document.querySelector(".lettre");
+    const thread = document.getElementById("fil");
     ctx.live.count = document.querySelectorAll("#main article.message-inbound").length;
     ctx.live.bottom = !!thread && thread.scrollHeight - thread.scrollTop - thread.clientHeight < LIVE_BOTTOM_PX;
   });
@@ -390,7 +390,7 @@
     if (document.querySelectorAll("#main article.message-inbound").length <= ctx.live.count) return;
     const news = document.getElementById("live-news");
     if (news?.dataset.new) news.textContent = news.dataset.new;
-    const thread = document.querySelector(".lettre");
+    const thread = document.getElementById("fil");
     if (thread && ctx.live.bottom) thread.scrollTop = thread.scrollHeight;
   });
   document.addEventListener("htmx:before:swap", (event) => {

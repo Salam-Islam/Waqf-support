@@ -32,6 +32,9 @@ pub(crate) enum Kind {
     Untag,
 }
 
+/// Choix « Non assignée » du formulaire d'assignation : la demande revient à l'équipe.
+const UNASSIGN: &str = "none";
+
 /// Champs `version` et `value`, chacun présent une seule fois, et `next` au plus une fois (P1-T20), rien d'autre.
 fn fields(form: &[u8]) -> Option<(Version, String, Option<String>)> {
     let pairs: Vec<_> = url::form_urlencoded::parse(form).take(limits::FORM_MAX_FIELDS + 1).collect();
@@ -193,6 +196,7 @@ async fn run(
     }
     let now = state.clock.now();
     let command = match kind {
+        Kind::Assign if value == UNASSIGN => Some(Command::Unassign { cap }),
         Kind::Assign => AgentId::parse(&value).ok().map(|agent| Command::Assign { cap, agent }),
         Kind::Status => status_command(cap, admin, &value, now),
         Kind::Priority => Priority::parse(&value).map(|priority| Command::SetPriority { cap, priority }),

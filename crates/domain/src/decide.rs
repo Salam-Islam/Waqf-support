@@ -81,7 +81,7 @@ pub enum SinceQueued {
     NeedsTeam,
 }
 
-/// Commandes. Chacune exige la capacité de `authz` qui l'autorise (SPEC §0), sauf `WakeSnoozed`, `AutoResolve` et `AutoClose` (voir leur note). L'ouverture et `MarkSpamBySystem` (email
+/// Commandes. Chacune exige la capacité de `authz` qui l'autorise (SPEC §0), sauf `WakeSnoozed`, `ReleaseAssignee`, `AutoResolve` et `AutoClose` (voir leur note). L'ouverture et `MarkSpamBySystem` (email
 /// relevé dans les indésirables, F-MAIL-IN-1) viennent du job de réception (`CanIngest`).
 /// Ni `Clone` ni `Copy`, comme les capacités qu'elles portent. `ReceiveMessage` : message du client rattaché à la
 /// conversation (P1-T5), seulement si sa catégorie rouvre (P1-T4 `effects`).
@@ -97,6 +97,10 @@ pub enum Command {
     Assign {
         cap: CanAssign,
         agent: AgentId,
+    },
+    /// Rend la demande à l'équipe : plus d'assigné ; refusée sans effet s'il n'y en a pas.
+    Unassign {
+        cap: CanAssign,
     },
     Tag {
         cap: CanAssign,
@@ -168,11 +172,22 @@ pub enum Command {
         cap: CanRecordSend,
         message: MessageId,
     },
+    /// Un avis de non-remise dit que la réponse `message`, partie, n'est pas arrivée (P2-T4c2) : même fait et même effet
+    /// que `RecordPublicReplyFailed`, avec la capacité de la réception, qui lit l'avis.
+    RecordPublicReplyBounced {
+        cap: CanIngest,
+        message: MessageId,
+    },
     /// L'échéance d'un report est passée (P2-T4a) : la demande redevient Ouverte, au nom du système.
     /// Seule commande **sans capacité**, et c'est voulu : elle ne fait qu'appliquer une échéance que la conversation
     /// porte déjà. Refusée avant `until` ou hors de « reportée », elle ne donne à personne plus que ce que le temps
     /// aurait donné (et tout agent qui traite la demande peut déjà la réveiller plus tôt par `Unsnooze`).
     WakeSnoozed,
+    /// L'assigné ne peut plus traiter la demande (compte désactivé ou passé observateur) : elle revient dans « Non
+    /// assignées », au nom du système. Sans capacité, comme `WakeSnoozed` : `store::conversation` la refuse, sous le verrou
+    /// du compte, tant que l'assigné peut encore la traiter. Refusée hors de « ouverte », « en attente » et « reportée » :
+    /// une demande traitée garde le nom de qui l'a traitée, et sera libérée si elle se rouvre.
+    ReleaseAssignee,
     /// En attente du client depuis `delays.resolve_after` (P2-T4, F-CONV-4, 168 h par défaut) : la demande passe à
     /// Résolue, au nom du système. Sans capacité pour la même raison que `WakeSnoozed` : refusée avant l'échéance ou
     /// hors de « en attente ».
@@ -199,6 +214,10 @@ pub enum Event {
         author: AgentId,
     },
     Assigned {
+        agent: AgentId,
+    },
+    /// `agent` n'est plus l'assigné, et personne ne l'est.
+    Unassigned {
         agent: AgentId,
     },
     Tagged {
@@ -262,8 +281,10 @@ fn command_actor(command: &Command) -> Actor {
         | Command::ReceiveMessage { .. }
         | Command::RecordPublicReplySent { .. }
         | Command::RecordPublicReplyFailed { .. }
+        | Command::RecordPublicReplyBounced { .. }
         | Command::SetLanguageFromEmail { .. }
         | Command::WakeSnoozed
+        | Command::ReleaseAssignee
         | Command::AutoResolve { .. }
         | Command::AutoClose { .. } => Actor::System,
         Command::NotSpam { cap } => Actor::Agent(cap.agent()),
@@ -275,6 +296,7 @@ fn command_actor(command: &Command) -> Actor {
         | Command::SetLanguage { cap, .. }
         | Command::Untag { cap, .. }
         | Command::Snooze { cap, .. }
+        | Command::Unassign { cap }
         | Command::Resolve { cap }
         | Command::Reopen { cap }
         | Command::Unsnooze { cap }
@@ -328,12 +350,24 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::RecordPublicReplySent { message, since: SinceQueued::Nothing, .. } => {
             return fact_events(conversation, Event::PublicReplySent { message }, Trigger::PublicReplySent, now);
         }
-        Command::RecordPublicReplyFailed { message, .. } => {
+        Command::RecordPublicReplyFailed { message, .. } | Command::RecordPublicReplyBounced { message, .. } => {
             return fact_events(conversation, Event::PublicReplyFailed { message }, Trigger::PublicReplyFailed, now);
         }
         Command::ReceiveMessage { .. } => return received_events(conversation, now),
         Command::Assign { agent, .. } if conversation.assignee == Some(agent) => return Err(DomainError::NoChange),
         Command::Assign { agent, .. } => return Ok(vec![Event::Assigned { agent }]),
+        Command::ReleaseAssignee
+            if !matches!(
+                conversation.status,
+                ConversationStatus::Open | ConversationStatus::Pending { .. } | ConversationStatus::Snoozed { .. }
+            ) =>
+        {
+            return Err(DomainError::InvalidTransition);
+        }
+        Command::Unassign { .. } | Command::ReleaseAssignee => {
+            let agent = conversation.assignee.ok_or(DomainError::NoChange)?;
+            return Ok(vec![Event::Unassigned { agent }]);
+        }
         Command::Tag { tag, .. } => return tag_event(conversation, tag).map(|event| vec![event]),
         Command::Untag { tag, .. } if !conversation.tags.contains(&Some(tag)) => return Err(DomainError::NoChange),
         Command::Untag { tag, .. } => return Ok(vec![Event::Untagged { tag }]),
@@ -457,6 +491,7 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
             | Event::PublicReplySent { .. }
             | Event::PublicReplyFailed { .. } => {}
             Event::Assigned { agent } => conversation.assignee = Some(*agent),
+            Event::Unassigned { .. } => conversation.assignee = None,
             Event::PriorityChanged { to } => conversation.priority = *to,
             Event::LanguageChanged { to } => conversation.language = Some(*to),
             Event::Tagged { tag } => {

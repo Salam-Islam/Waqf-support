@@ -188,7 +188,7 @@ pub(crate) async fn signed_in(
     let mut conn = state.pool.acquire().await?;
     let principal = authn::authenticate_for(&mut conn, &session, state.clock.now(), activity).await?;
     Ok(principal.map(|principal| {
-        crate::access_log::note_role(principal.role());
+        store::tally::note_role(principal.role());
         Signed { session, principal }
     }))
 }
