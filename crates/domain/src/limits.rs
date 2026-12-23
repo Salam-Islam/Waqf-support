@@ -131,8 +131,8 @@ pub const BLOCKING_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub const TASK_RESTART_DELAY: Duration = Duration::from_secs(30);
 /// Battement (P1-T18b) : temps laissé à une boucle pour finir un tour, en plus de l'attente qu'elle a annoncée.
 /// Au-delà, la sonde interne la dit muette. Large exprès, car une fausse alerte use la confiance dans la sonde : un tour
-/// normal mais long tient dedans (20 envois à 120 s chacun = 40 min ; 20 images à 45 s = 15 min ; première relève
-/// d'une boîte chargée, 2 000 emails, environ 20 min). Un serveur de messagerie qui répond chaque fois juste sous son
+/// normal mais long tient dedans (première relève d'une boîte chargée, 2 000 emails, environ 20 min). Les lots d'envoi, de
+/// traitement et de copie d'images battent aussi avant chaque élément : 20 envois de 240 s ne la dépassent pas. Un serveur de messagerie qui répond chaque fois juste sous son
 /// délai peut encore la dépasser : c'est alors une lenteur qui mérite d'être vue.
 pub const TASK_STALL_GRACE: Duration = Duration::from_mins(60);
 /// Réveil des demandes reportées (P2-T4a) : un passage par `WAKE_POLL_INTERVAL`, qui lit les échéances passées par
