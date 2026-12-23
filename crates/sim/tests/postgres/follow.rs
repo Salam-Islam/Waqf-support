@@ -75,7 +75,7 @@ impl Model {
     /// Joue `op` sur le modèle, puis exige l'égalité avec la base.
     pub async fn follow(&mut self, op: &Op, now: Timestamp, seen: &Observed<'_>) -> Result<(), Error> {
         if seen.stops_here(self) {
-            return Ok(());
+            return unseen(seen.answers);
         }
         match op {
             Op::Fetch => self.fetch(),
@@ -199,18 +199,19 @@ impl Model {
         }
         for lost in self.repo.lost_replies(now).into_iter().filter(|_| kind == OutboxKind::SendEmail) {
             if seen.stops_here(self) {
-                return Ok(());
+                return unseen(seen.answers);
             }
             self.repo.end_lost(&lost, now)?;
         }
         let mut answers = seen.answers.iter();
         for _ in 0..limits::OUTBOX_BATCH_MAX {
             if seen.stops_here(self) {
-                return Ok(());
+                return unseen(answers.as_slice());
             }
             let Some(claim) = self.repo.claim(kind, now)? else { break };
             if seen.stops_here(self) {
-                return Ok(());
+                // Réservée : elle a pu être présentée, une fois, sans que son issue soit écrite.
+                return unseen(answers.as_slice().get(1..).unwrap_or_default());
             }
             let answer = *answers.next().ok_or("ligne réservée mais jamais présentée au serveur de courrier")?;
             self.repo.finish(&claim, answer, now)?;
@@ -222,13 +223,13 @@ impl Model {
                 Err(SendFailure::Unknown) => kind == OutboxKind::SendEmail,
                 Err(SendFailure::Network | SendFailure::Tls | SendFailure::Auth { .. }) => true,
             };
-            if kind == OutboxKind::SendEmail && matches!(answer, Err(SendFailure::Auth { .. })) {
+            if matches!(answer, Err(SendFailure::Auth { .. })) {
                 if seen.stops_here(self) {
-                    return Ok(());
+                    return unseen(answers.as_slice());
                 }
                 for overdue in self.repo.claim_overdue(now)? {
                     if seen.stops_here(self) {
-                        return Ok(());
+                        return unseen(answers.as_slice());
                     }
                     self.repo.give_up(&overdue, now)?;
                 }
@@ -237,10 +238,16 @@ impl Model {
                 break;
             }
         }
-        match answers.next() {
-            Some(_) => Err("un email de plus que prévu a été présenté au serveur de courrier".into()),
-            None => Ok(()),
-        }
+        unseen(answers.as_slice())
+    }
+}
+
+/// Le serveur de courrier n'a rien vu d'autre que ce que la base a réservé.
+fn unseen(left: &[Result<(), SendFailure>]) -> Result<(), Error> {
+    if left.is_empty() {
+        Ok(())
+    } else {
+        Err("un email de plus que prévu a été présenté au serveur de courrier".into())
     }
 }
 

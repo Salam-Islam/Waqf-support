@@ -596,7 +596,7 @@ impl World {
     fn replay(&self, id: ConversationId) -> Result<(), Violation> {
         let Some((born, decisions)) = self.born.get(&id) else { return Ok(()) };
         let mut state = State::Opened(Box::new(born.clone()));
-        for event in self.repo.events_of(id) {
+        for (event, _) in self.repo.events_of(id) {
             if !codes_only(&event_record(&event).1) {
                 return Err(self.fail("INV-11", format!("{} porte une valeur libre", event_record(&event).0)));
             }

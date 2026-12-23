@@ -3,12 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use domain::decide::Conversation;
+use domain::conversation::Actor;
+use domain::decide::{Conversation, Event};
 use domain::{ConversationId, Timestamp};
 use serde_json::Value;
 use sim::memory::{DeadReason, Delivery, MemoryRepo, ReplyState};
 use sqlx::PgPool;
-use store::conversation::{PgRepo, event_record};
+use store::conversation::{OutboxKind, PgRepo, event_record};
 
 use crate::gate::Error;
 
@@ -27,14 +28,18 @@ pub enum Settled {
     Failed,
 }
 
+/// Un événement du journal : son type, sa charge, et qui l'a fait (`agent <identifiant>` ou `system`).
+pub type Fact = (String, Value, String);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     pub registry: Vec<Registered>,
     pub conversations: BTreeMap<ConversationId, (Conversation, Timestamp)>,
-    pub events: BTreeMap<ConversationId, Vec<(String, Value)>>,
+    pub events: BTreeMap<ConversationId, Vec<Fact>>,
     pub inbound: BTreeMap<ConversationId, i64>,
     pub replies: BTreeMap<String, (ConversationId, String)>,
-    pub outbox: BTreeMap<String, Delivery>,
+    /// Genre et livraison de chaque ligne, par clé.
+    pub outbox: BTreeMap<String, (String, Delivery)>,
 }
 
 impl Snapshot {
@@ -69,10 +74,28 @@ impl Snapshot {
     }
 }
 
+fn kind_name(kind: OutboxKind) -> &'static str {
+    match kind {
+        OutboxKind::SendEmail => "send_email",
+        OutboxKind::AckEmail => "ack_email",
+        OutboxKind::NotifyAgent => "notify_agent",
+        OutboxKind::AiTask => "ai_task",
+        OutboxKind::Webhook => "webhook",
+    }
+}
+
 pub fn model(repo: &MemoryRepo, registry: &[Registered]) -> Snapshot {
     let rows = repo.conversations();
     let events = |id: ConversationId| {
-        repo.events_of(id).iter().map(event_record).map(|(kind, payload)| (kind.to_owned(), payload)).collect()
+        let fact = |(event, by): &(Event, Actor)| {
+            let (kind, payload) = event_record(event);
+            let by = match by {
+                Actor::Agent(id) => format!("agent {id}"),
+                Actor::System => "system".to_owned(),
+            };
+            (kind.to_owned(), payload, by)
+        };
+        repo.events_of(id).iter().map(fact).collect()
     };
     let mut inbound: BTreeMap<ConversationId, i64> = BTreeMap::new();
     for id in repo.emails().into_values() {
@@ -94,7 +117,7 @@ pub fn model(repo: &MemoryRepo, registry: &[Registered]) -> Snapshot {
             .into_iter()
             .map(|(id, r)| (id.to_string(), (r.conversation, state(r.state).to_owned())))
             .collect(),
-        outbox: repo.outbox().into_iter().map(|o| (o.key, o.delivery)).collect(),
+        outbox: repo.outbox().into_iter().map(|o| (o.key, (kind_name(o.kind).to_owned(), o.delivery))).collect(),
     }
 }
 
@@ -103,7 +126,7 @@ pub fn model(repo: &MemoryRepo, registry: &[Registered]) -> Snapshot {
 pub type Known = BTreeMap<ConversationId, (String, Conversation)>;
 
 type InboundRow = (Vec<u8>, i16, Option<String>, Option<String>);
-type OutboxRow = (String, i32, i64, Option<i64>, bool, bool, bool, Option<String>);
+type OutboxRow = (String, String, i32, i64, Option<i64>, bool, bool, bool, Option<String>);
 
 /// L'état de la base, par la connexion d'administration (hors du relais). Chaque demande doit commencer par
 /// `ConversationOpened`, que le modèle n'écrit pas.
@@ -137,7 +160,7 @@ pub async fn real(admin: &PgPool, known: &mut Known) -> Result<Snapshot, Error> 
     .fetch_all(admin)
     .await?;
     let mut conversations = BTreeMap::new();
-    let mut events: BTreeMap<ConversationId, Vec<(String, Value)>> = BTreeMap::new();
+    let mut events: BTreeMap<ConversationId, Vec<Fact>> = BTreeMap::new();
     for (id, since, mark) in rows {
         let id = ConversationId::parse(&id)?;
         let conversation = match known.get(&id) {
@@ -148,15 +171,17 @@ pub async fn real(admin: &PgPool, known: &mut Known) -> Result<Snapshot, Error> 
         conversations.insert(id, (conversation, Timestamp::from_unix_micros(since)?));
         events.insert(id, Vec::new());
     }
-    let journal: Vec<(String, String, Value)> =
-        sqlx::query_as("SELECT conversation_id::text, type, payload FROM conversation_events ORDER BY id")
-            .fetch_all(admin)
-            .await?;
-    for (id, kind, payload) in journal {
-        events.entry(ConversationId::parse(&id)?).or_default().push((kind, payload));
+    let journal: Vec<(String, String, Value, String)> = sqlx::query_as(
+        "SELECT conversation_id::text, type, payload, concat_ws(' ', actor_kind, actor_id::text)
+         FROM conversation_events ORDER BY id",
+    )
+    .fetch_all(admin)
+    .await?;
+    for (id, kind, payload, by) in journal {
+        events.entry(ConversationId::parse(&id)?).or_default().push((kind, payload, by));
     }
     for (id, journal) in &mut events {
-        if journal.first().is_none_or(|(kind, _)| kind != "ConversationOpened") {
+        if journal.first().is_none_or(|(kind, ..)| kind != "ConversationOpened") {
             return Err(format!("journal de {id} sans ouverture").into());
         }
         journal.remove(0);
@@ -174,14 +199,14 @@ pub async fn real(admin: &PgPool, known: &mut Known) -> Result<Snapshot, Error> 
     .await?;
     let replies = replies.into_iter().map(|(id, c, state)| Ok((id, (ConversationId::parse(&c)?, state))));
     let rows: Vec<OutboxRow> = sqlx::query_as(
-        "SELECT idempotency_key, attempts, (extract(epoch FROM next_attempt_at) * 1000000)::bigint,
+        "SELECT idempotency_key, kind::text, attempts, (extract(epoch FROM next_attempt_at) * 1000000)::bigint,
                 (extract(epoch FROM lease_until) * 1000000)::bigint, sent_at IS NOT NULL, cancelled_at IS NOT NULL,
                 dead_at IS NOT NULL, send_error FROM outbox",
     )
     .fetch_all(admin)
     .await?;
     let mut outbox = BTreeMap::new();
-    for (key, attempts, next, lease, sent, cancelled, dead, error) in rows {
+    for (key, kind, attempts, next, lease, sent, cancelled, dead, error) in rows {
         let attempts = u32::try_from(attempts)?;
         let delivery = match (sent, cancelled, dead, lease) {
             (true, false, false, None) => Delivery::Sent,
@@ -200,7 +225,7 @@ pub async fn real(admin: &PgPool, known: &mut Known) -> Result<Snapshot, Error> 
             }
             other => return Err(format!("ligne d'outbox {key} incohérente : {other:?}").into()),
         };
-        outbox.insert(key, delivery);
+        outbox.insert(key, (kind, delivery));
     }
     let inbound = inbound.collect::<Result<_, Error>>()?;
     let replies = replies.collect::<Result<_, Error>>()?;

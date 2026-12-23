@@ -269,7 +269,7 @@ impl Tables {
             return Err(database(UNIQUE_VIOLATION));
         }
         let delivery = Delivery::Queued { attempts: 0, not_before: now };
-        Ok(Outboxed { kind, key: key.to_owned(), subject, queued_at: now, delivery, refused: false })
+        Ok(Outboxed { kind, key: key.to_owned(), subject, queued_at: now, delivery, refused: None })
     }
 
     /// Le corps de `write_change` : tout est vérifié d'abord, puis tout est écrit d'un coup (tout ou rien, sans copie).
@@ -520,9 +520,9 @@ impl MemoryRepo {
         self.lock().emails.clone()
     }
 
-    /// Événements écrits pour la demande `id`, dans l'ordre.
-    pub fn events_of(&self, id: ConversationId) -> Vec<Event> {
-        self.lock().events.iter().filter(|(c, ..)| *c == id).map(|(_, e, _)| e.clone()).collect()
+    /// Événements écrits pour la demande `id`, dans l'ordre, et leur auteur.
+    pub fn events_of(&self, id: ConversationId) -> Vec<(Event, Actor)> {
+        self.lock().events.iter().filter(|(c, ..)| *c == id).map(|(_, e, by)| (e.clone(), *by)).collect()
     }
 
     /// Demandes et début de leur statut (`status_since`), par identifiant.

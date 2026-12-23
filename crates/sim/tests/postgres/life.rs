@@ -1,6 +1,6 @@
 //! Une vie : le vrai code et le modèle avancent ensemble, un pas à la fois.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ use jobs::processing::Settings;
 use jobs::timers::{self, AutoClose};
 use mail::MemorySource;
 use mail::reply::{ReplyKey, ReplyKeys};
-use sim::memory::{AgentState, Delivery, EmailKey, ReplyState, TagState};
+use sim::memory::{AgentState, DeadReason, Delivery, EmailKey, ReplyState, TagState};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::ack::AutoAcks;
@@ -82,8 +82,11 @@ pub struct Outcome {
     pub failed_emails: usize,
     pub replies: usize,
     pub sent_replies: usize,
+    pub failed_replies: usize,
+    /// Réponses dont une tentative a fini au résultat inconnu.
     pub lost_replies: usize,
     pub notices_sent: usize,
+    /// Gestes et réponses refusés, faits sur un état dépassé.
     pub stale: u32,
     pub statements: u64,
     pub trace: u64,
@@ -112,6 +115,8 @@ impl BlobStore for Disk {
 struct Post {
     rng: SeededRng,
     answers: Vec<Result<(), SendFailure>>,
+    /// `Message-ID` et destinataire de chaque email présenté par l'opération en cours, parti ou non.
+    handed: Vec<(String, String)>,
     delivered: BTreeMap<String, u32>,
 }
 
@@ -133,9 +138,10 @@ impl OutboundMail for Sender {
             _ => (Err(SendFailure::Unknown), drawn & 0x100 == 0),
         };
         post.answers.push(answer);
+        let raw = String::from_utf8_lossy(&mail.raw).into_owned();
+        let id = raw.lines().find_map(|l| l.strip_prefix("Message-ID: ")).unwrap_or("absent").trim().to_owned();
+        post.handed.push((id.clone(), mail.to.as_str().to_owned()));
         if left {
-            let raw = String::from_utf8_lossy(&mail.raw).into_owned();
-            let id = raw.lines().find_map(|l| l.strip_prefix("Message-ID: ")).unwrap_or("absent").trim().to_owned();
             *post.delivered.entry(id).or_default() += 1;
         }
         answer
@@ -277,7 +283,8 @@ impl Life {
             reply_domain: REPLY_DOMAIN.into(),
             plus_addressing: false,
         };
-        let post = Post { rng: SeededRng::new(!seed), answers: Vec::new(), delivered: BTreeMap::new() };
+        let post =
+            Post { rng: SeededRng::new(!seed), answers: Vec::new(), handed: Vec::new(), delivered: BTreeMap::new() };
         let mut life = Self {
             fault,
             process: Process::start(&admin).await?,
@@ -318,15 +325,14 @@ impl Life {
         Ok(self.outcome)
     }
 
-    /// Une même opération, tuée tour à tour à **chacun** de ses ordres SQL, perdu ou sans réponse, jusqu'à ce qu'elle
-    /// finisse vivante. Après chaque mort, un processus neuf reprend et tout doit finir.
+    /// Une même opération, tuée tour à tour à **chacun** de ses ordres SQL, perdu, jusqu'à ce qu'elle finisse vivante. Après chaque mort, un processus neuf reprend et tout doit finir.
     pub async fn kill_everywhere(mut self, scenes: &[Scene]) -> Result<Vec<(Scene, u32)>, Error> {
         let mut lengths = Vec::new();
         self.next += 1;
         self.letter(self.next, None, None)?;
         self.settle().await?;
         for scene in scenes {
-            let mut length = 0;
+            let (mut length, mut finished) = (0, false);
             // `Unanswered` au n-ième ordre laisse la base comme `Lost` au suivant : un seul des deux suffit ici.
             for statement in 1..=SCENE_MAX_STATEMENTS {
                 let at = |e: Error| format!("{scene:?}, ordre {statement} : {e}");
@@ -335,9 +341,13 @@ impl Life {
                 let died = self.run_killed(&op, Some(kill)).await.map_err(at)?;
                 self.settle().await.map_err(at)?;
                 if !died {
+                    finished = true;
                     break;
                 }
                 length = statement;
+            }
+            if !finished {
+                return Err(format!("{scene:?} : pas finie en {SCENE_MAX_STATEMENTS} ordres").into());
             }
             lengths.push((*scene, length));
         }
@@ -739,6 +749,7 @@ impl Life {
         self.process.gate.arm(kill);
         if let Ok(mut post) = self.post.lock() {
             post.answers.clear();
+            post.handed.clear();
         }
         let done = {
             let Self { process, source, disk, post, keys, mailboxes, prefix, now, .. } = &mut *self;
@@ -764,8 +775,9 @@ impl Life {
         let seen = Observed { real: &real, crashed, answers: &answers };
         let detail = |e: Error| format!("{op:?} (arrêt : {crashed}, {statements} ordres) : {e}");
         self.model.follow(op, self.now, &seen).await.map_err(detail)?;
-        self.learn(op, before == real)?;
+        self.learn(op, before == real, crashed)?;
         self.check(&real)?;
+        self.check_recipients(&real).await?;
         Ok(crashed)
     }
 
@@ -811,13 +823,13 @@ impl Life {
     }
 
     /// Ce que la suite du scénario doit savoir : les demandes neuves, leur contact, et les réponses acceptées.
-    fn learn(&mut self, op: &Op, unchanged: bool) -> Result<(), Error> {
+    fn learn(&mut self, op: &Op, unchanged: bool, crashed: bool) -> Result<(), Error> {
         for (key, id) in self.model.repo.emails() {
             let opener = self.model.letters.iter().position(|l| l.key == key).ok_or("email inconnu")?;
             let sender = self.senders.get(opener).ok_or("expéditeur inconnu")?;
             self.contacts.entry(id).or_insert_with(|| sender.clone());
         }
-        if unchanged && matches!(op, Op::Gesture(_) | Op::Queue(..)) {
+        if unchanged && !crashed && matches!(op, Op::Gesture(_) | Op::Queue(..)) {
             self.outcome.stale += 1;
         }
         if let (Op::Queue(decided, _), false) = (op, unchanged) {
@@ -845,6 +857,77 @@ impl Life {
         Ok(())
     }
 
+    /// Chaque email présenté l'est à la bonne personne : une réponse au contact de sa demande, une annonce à l'assigné.
+    async fn check_recipients(&self, real: &snapshot::Snapshot) -> Result<(), Error> {
+        let handed = self.post.lock().map_err(|_| "serveur de courrier perdu")?.handed.clone();
+        for (id, to) in handed {
+            let name = id.trim_matches(['<', '>']).split('@').next().unwrap_or_default();
+            let expected = if let Some(row) = name.strip_prefix("notice-") {
+                let key: String = sqlx::query_scalar("SELECT idempotency_key FROM outbox WHERE id = $1::uuid")
+                    .bind(row)
+                    .fetch_one(&self.admin)
+                    .await?;
+                let about = key.split(':').nth(1).ok_or("annonce sans demande")?;
+                let (conversation, _) =
+                    real.conversations.get(&ConversationId::parse(about)?).ok_or("annonce d'une demande inconnue")?;
+                let assignee = conversation.assignee().ok_or("annonce sans assigné")?;
+                sqlx::query_scalar("SELECT email::text FROM agents WHERE id = $1::uuid")
+                    .bind(assignee.to_string())
+                    .fetch_one(&self.admin)
+                    .await?
+            } else {
+                let (conversation, _) = real.replies.get(name).ok_or("email parti sans réponse en base")?;
+                let (contact, _) = self.contacts.get(conversation).ok_or("contact inconnu")?;
+                format!("c{contact}@example.net")
+            };
+            if to != expected {
+                return Err(format!("mauvais destinataire : {id} présenté à {to}, attendu {expected}").into());
+            }
+        }
+        Ok(())
+    }
+
+    /// AC-COLLAB-2, sans hasard : deux agents répondent à la même version ; la seconde réponse est refusée, rien d'autre
+    /// n'est écrit, et une seule part.
+    pub async fn second_reply_refused(mut self) -> Result<(), Error> {
+        self.next += 1;
+        self.letter(self.next, None, None)?;
+        self.settle().await?;
+        let id = *self.contacts.keys().next().ok_or("aucune demande")?;
+        let expected = self.current(id)?.version();
+        let mut decisions = Vec::new();
+        for n in [1, 2] {
+            let message = reply::new_message_id(&self.admin).await?;
+            let cap = can_reply(&active_principal(agent(n)?, Role::Agent)?)?;
+            decisions.push(self.decided(id, Command::SendPublicReply { cap, expected, message })?);
+        }
+        let mut answers = Vec::new();
+        for decided in &decisions {
+            let (body, actions) = (ReplyBody::parse("Salam, c'est corrigé.")?, MacroActions::none());
+            let cancel = CancelWindow::default();
+            let queued = QueuedReply { decided, body: &body, now: self.now, actions: &actions, cancel, files: &[] };
+            let real = reply::queue_public_reply(&self.process.pool, queued).await;
+            let model = self.model.repo.queue_reply(decided, cancel, self.now);
+            answers.push((real.map(|c| c.version), model.map(|c| c.version)));
+        }
+        let [(Ok(real), Ok(model)), (Err(RepoError::StaleVersion), Err(RepoError::StaleVersion))] = answers.as_slice()
+        else {
+            return Err(format!("attendu : acceptée puis refusée, obtenu {answers:?}").into());
+        };
+        if real != model {
+            return Err(format!("version réelle {real:?}, du modèle {model:?}").into());
+        }
+        let real = snapshot::real(&self.admin, &mut self.known).await?;
+        if let Some(found) = self.model.snapshot().difference(&real) {
+            return Err(found.into());
+        }
+        let queued = real.outbox.values().filter(|(kind, _)| kind == "send_email").count();
+        if (queued, real.replies.len()) != (1, 1) {
+            return Err(format!("{queued} envois et {} réponses, attendu un de chaque", real.replies.len()).into());
+        }
+        self.drain().await
+    }
+
     /// Sans panne : tout email a son issue, tout envoi finit.
     async fn drain(&mut self) -> Result<(), Error> {
         for _ in 0..DRAIN_MAX {
@@ -864,8 +947,7 @@ impl Life {
         let real = snapshot::real(&self.admin, &mut self.known).await?;
         self.check(&real)?;
         let post = self.post.lock().map_err(|_| "serveur de courrier perdu")?;
-        let mut answered = BTreeSet::new();
-        for ((conversation, base), message) in &self.bases {
+        for message in self.bases.values() {
             let left = post.delivered.get(&format!("<{message}@{REPLY_DOMAIN}>")).copied().unwrap_or(0);
             let state = real.replies.get(&message.to_string()).map(|(_, state)| state.as_str());
             if state == Some("sent") && left == 0 {
@@ -873,9 +955,6 @@ impl Life {
             }
             if state == Some("cancelled") && left > 0 {
                 return Err(format!("{message} annulée mais partie").into());
-            }
-            if left > 0 && !answered.insert((*conversation, *base)) {
-                return Err(format!("AC-COLLAB-2 : deux réponses parties pour la version {base}").into());
             }
         }
         let outcomes = |wanted: fn(&Settled) -> bool| {
@@ -888,7 +967,9 @@ impl Life {
         self.outcome.replies = real.replies.len();
         let ended = |wanted: &str| real.replies.values().filter(|(_, state)| state == wanted).count();
         self.outcome.sent_replies = ended("sent");
-        self.outcome.lost_replies = ended("failed");
+        self.outcome.failed_replies = ended("failed");
+        let lost = ("send_email".to_owned(), Delivery::Dead(DeadReason::Unknown));
+        self.outcome.lost_replies = real.outbox.values().filter(|row| **row == lost).count();
         self.outcome.notices_sent = post.delivered.keys().filter(|id| id.starts_with("<notice-")).count();
         Ok(())
     }

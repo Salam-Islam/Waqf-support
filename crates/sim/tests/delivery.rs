@@ -299,8 +299,24 @@ async fn ac_p2_t1_memory_reply_retry_schedule() -> TestResult {
     Ok(())
 }
 
+/// Un 421 compte comme un essai pour une annonce : au bout du barème elle est abandonnée, sans l'attente d'un jour des
+/// réponses (EMAIL §4.5).
+#[tokio::test]
+async fn ac_p2_t1_memory_notice_421_exhausts() -> TestResult {
+    let repo = repo()?;
+    assign(&repo, 0).await?;
+    let mut secs = 0;
+    for delay in [60, 300, 900, 3_600, 0] {
+        let held = claim(&repo, OutboxKind::NotifyAgent, secs)?;
+        repo.finish(&held, Err(SendFailure::Transient { code: Some(421) }), at(secs)?)?;
+        secs += delay;
+    }
+    assert_eq!(last(&repo)?, Delivery::Dead(DeadReason::Exhausted));
+    Ok(())
+}
+
 /// Mot de passe refusé : une réponse essaie pour toute la boîte, les autres attendent son heure puis son issue, et elle
-/// passe devant. Les annonces n'attendent pas.
+/// passe devant. Les annonces attendent aussi.
 #[tokio::test]
 async fn ac_p2_t1_memory_refused_reply_tries_for_mailbox() -> TestResult {
     let repo = repo()?;
@@ -310,7 +326,7 @@ async fn ac_p2_t1_memory_refused_reply_tries_for_mailbox() -> TestResult {
     let first = claim(&repo, OutboxKind::SendEmail, 10)?;
     repo.finish(&first, Err(SendFailure::Auth { code: Some(535) }), at(10)?)?;
     assert_eq!(repo.claim(OutboxKind::SendEmail, at(69)?)?, None, "la seconde attend l'heure de la première");
-    claim(&repo, OutboxKind::NotifyAgent, 69)?;
+    assert_eq!(repo.claim(OutboxKind::NotifyAgent, at(69)?)?, None, "l'annonce aussi");
     let again = claim(&repo, OutboxKind::SendEmail, 70)?;
     assert_eq!((again.key.as_str(), again.attempts), (first.key.as_str(), 2), "la première passe devant");
     assert_eq!(repo.claim(OutboxKind::SendEmail, at(71)?)?, None, "la seconde attend son issue");
@@ -319,7 +335,8 @@ async fn ac_p2_t1_memory_refused_reply_tries_for_mailbox() -> TestResult {
     Ok(())
 }
 
-/// Deux réponses refusées ensemble et dues à la même heure ne s'attendent pas l'une l'autre.
+/// Deux réponses refusées ensemble ne s'attendent pas l'une l'autre : la seconde porte la suite du barème, et la première part à
+/// l'heure exacte de ce délai commun.
 #[tokio::test]
 async fn ac_p2_t1_memory_refused_replies_never_deadlock() -> TestResult {
     let repo = repo()?;
@@ -329,7 +346,56 @@ async fn ac_p2_t1_memory_refused_replies_never_deadlock() -> TestResult {
     for held in &both {
         repo.finish(held, Err(SendFailure::Auth { code: Some(535) }), at(10)?)?;
     }
-    assert_eq!(claim(&repo, OutboxKind::SendEmail, 70)?.key, both[0].key);
+    assert!(repo.claim(OutboxKind::SendEmail, at(309)?)?.is_none());
+    assert_eq!(claim(&repo, OutboxKind::SendEmail, 310)?.key, both[0].key);
+    Ok(())
+}
+
+/// Le barème du mot de passe refusé compte pour toute la boîte : une annonce qui prend le relais d'une réponse continue le
+/// rythme, puis un essai par heure, sans jamais épuiser les siens.
+#[tokio::test]
+async fn ac_p2_t1_memory_refusals_share_schedule() -> TestResult {
+    let repo = repo()?;
+    let refused = Err(SendFailure::Auth { code: Some(535) });
+    reply(&repo, 1, 0).await?;
+    assign(&repo, 0).await?;
+    repo.finish(&claim(&repo, OutboxKind::SendEmail, 10)?, refused, at(10)?)?;
+    let mut secs = 70;
+    for (attempts, delay) in [(2, 300), (3, 900), (3, 3_600), (3, 3_600)] {
+        let notice = claim(&repo, OutboxKind::NotifyAgent, secs)?;
+        repo.finish(&notice, refused, at(secs)?)?;
+        let delivery = repo.outbox().into_iter().find(|o| o.key == notice.key).map(|o| o.delivery);
+        assert_eq!(delivery, Some(Delivery::Queued { attempts, not_before: at(secs + delay)? }));
+        assert_eq!(repo.claim(OutboxKind::SendEmail, at(secs + delay - 1)?)?, None);
+        secs += delay;
+    }
+    Ok(())
+}
+
+/// Une réponse close après un jour de refus retient encore la boîte une heure, et son compte une heure de plus.
+#[tokio::test]
+async fn ac_p2_t1_memory_closed_refusal_holds_mailbox() -> TestResult {
+    let refused = Err(SendFailure::Auth { code: Some(535) });
+    for (late, attempts) in [(DAY + 3_600, 3), (DAY + 7_199, 3), (DAY + 7_200, 1)] {
+        let repo = repo()?;
+        reply(&repo, 1, 0).await?;
+        let mut secs = 10;
+        for delay in [60, 300, 900, 3_600] {
+            repo.finish(&claim(&repo, OutboxKind::SendEmail, secs)?, refused, at(secs)?)?;
+            secs += delay;
+        }
+        repo.finish(&claim(&repo, OutboxKind::SendEmail, DAY + 10)?, refused, at(DAY + 10)?)?;
+        assert_eq!(state_of(&repo, 1)?, ReplyState::Failed);
+        assign(&repo, DAY + 10).await?;
+        assert_eq!(repo.claim(OutboxKind::NotifyAgent, at(DAY + 3_609)?)?, None, "la boîte attend encore");
+        let notice = claim(&repo, OutboxKind::NotifyAgent, late + 10)?;
+        repo.finish(&notice, refused, at(late + 10)?)?;
+        assert!(
+            matches!(last(&repo)?, Delivery::Queued { attempts: tries, .. } if tries == attempts),
+            "{:?}",
+            last(&repo)?
+        );
+    }
     Ok(())
 }
 
@@ -358,14 +424,14 @@ async fn ac_p2_t1_memory_overdue_replies_given_up() -> TestResult {
 async fn ac_p2_t1_memory_notice_unreachable_mailbox_costs_no_attempt() -> TestResult {
     let repo = repo()?;
     assign(&repo, 0).await?;
-    for (round, failure) in (0..).zip([SendFailure::Network, SendFailure::Tls, SendFailure::Auth { code: None }]) {
+    for (round, failure) in (0..).zip([SendFailure::Network, SendFailure::Tls]) {
         let held = claim(&repo, OutboxKind::NotifyAgent, round * 60)?;
         assert_eq!(held.attempts, 1);
         repo.finish(&held, Err(failure), at(round * 60)?)?;
         assert_eq!(last(&repo)?, Delivery::Queued { attempts: 0, not_before: at(round * 60 + 60)? });
     }
-    repo.finish(&claim(&repo, OutboxKind::NotifyAgent, 180)?, Err(TEMPORARY), at(180)?)?;
-    assert_eq!(last(&repo)?, Delivery::Queued { attempts: 1, not_before: at(240)? });
+    repo.finish(&claim(&repo, OutboxKind::NotifyAgent, 120)?, Err(TEMPORARY), at(120)?)?;
+    assert_eq!(last(&repo)?, Delivery::Queued { attempts: 1, not_before: at(180)? });
     Ok(())
 }
 

@@ -6,6 +6,10 @@
 //!
 //! Un seul fil. L'heure de la base suit l'heure simulée pour les colonnes que l'outbox compare (`sim_now`) ; ailleurs,
 //! l'heure est un paramètre du vrai code. Données inventées, domaines `example.*`.
+//!
+//! L'ordre du journal, des emails et des lignes à égalité d'heure est celui des identifiants : la comparaison suppose que
+//! les `uuidv7()` d'une même base croissent (PostgreSQL le garantit dans une session, pas entre deux ; ici les écritures
+//! se suivent, jamais deux à la fois).
 
 mod follow;
 mod gate;
@@ -30,15 +34,35 @@ const STEPS: u32 = 120;
 fn seeds() -> TestResult<std::ops::RangeInclusive<u64>> {
     let Ok(text) = std::env::var("SIM_PG_SEEDS") else { return Ok(1..=6) };
     let (first, last) = text.split_once('-').unwrap_or((&text, &text));
-    Ok(first.parse()?..=last.parse()?)
+    let seeds = first.parse()?..=last.parse()?;
+    if seeds.is_empty() { Err(format!("SIM_PG_SEEDS={text} : aucune graine").into()) } else { Ok(seeds) }
+}
+
+/// Une série verte où il ne se passe rien ne prouve rien : chaque événement qui compte arrive au moins une fois dans les
+/// graines de `just check`.
+fn busy(lives: &[Outcome]) -> TestResult {
+    let sum = |count: fn(&Outcome) -> usize| lives.iter().map(count).sum::<usize>();
+    let floor = [
+        ("arrêts brutaux", lives.iter().map(|o| o.crashes).sum::<u32>() > 0),
+        ("refus sur état dépassé", lives.iter().map(|o| o.stale).sum::<u32>() > 0),
+        ("réponses parties", sum(|o| o.sent_replies) > 0),
+        ("réponses perdues", sum(|o| o.lost_replies) > 0),
+        ("emails en double", sum(|o| o.duplicates) > 0),
+        ("annonces parties", sum(|o| o.notices_sent) > 0),
+    ];
+    let missing: Vec<&str> = floor.iter().filter(|(_, seen)| !seen).map(|(name, _)| *name).collect();
+    if missing.is_empty() { Ok(()) } else { Err(format!("jamais arrivé : {}", missing.join(", ")).into()) }
 }
 
 #[tokio::test]
 async fn ac_p2_t1_pg_seeds_match_model() -> TestResult {
-    let mut failed = Vec::new();
+    let (mut failed, mut lives) = (Vec::new(), Vec::new());
     for seed in seeds()? {
         match live(seed, STEPS, Fault::None).await {
-            Ok(outcome) => println!("graine {seed} : {outcome:?}"),
+            Ok(outcome) => {
+                println!("graine {seed} : {outcome:?}");
+                lives.push(outcome);
+            }
             Err(error) => {
                 println!("{error}");
                 failed.push(error.to_string());
@@ -46,7 +70,21 @@ async fn ac_p2_t1_pg_seeds_match_model() -> TestResult {
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    Ok(())
+    // Une graine rejouée seule peut être calme.
+    if std::env::var("SIM_PG_SEEDS").is_err() { busy(&lives) } else { Ok(()) }
+}
+
+#[test]
+fn ac_p2_t1_pg_quiet_seeds_rejected() {
+    let quiet = busy(&[Outcome::default()]).map_err(|e| e.to_string());
+    assert!(quiet.as_ref().is_err_and(|e| e.contains("réponses perdues")), "{quiet:?}");
+}
+
+/// AC-COLLAB-2 : jamais deux réponses publiques pour une même `version` (gestes successifs).
+#[tokio::test]
+async fn ac_p2_t1_pg_second_reply_same_version_refused() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    Life::start(1, admin, Fault::None).await?.second_reply_refused().await
 }
 
 /// Même graine, mêmes ordres SQL, mêmes arrêts, même bilan.
@@ -94,7 +132,7 @@ async fn caught(fault: Fault) -> TestResult<String> {
 #[tokio::test]
 async fn ac_p2_t1_pg_catches_requeue_after_crash() -> TestResult {
     let error = caught(Fault::RequeueAfterCrash).await?;
-    assert!(error.contains("envoi en double"), "{error}");
+    assert!(error.contains("un email de plus que prévu"), "{error}");
     Ok(())
 }
 
