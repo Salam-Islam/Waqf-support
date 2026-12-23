@@ -66,3 +66,17 @@ fn ac_p2_t10_health_names_reconcile_alarms() -> TestResult {
     assert_eq!(health.stalled(now()?), ["rapprochement_en_panne"]);
     Ok(())
 }
+
+/// P2-T8b1-suite : la sonde interne nomme la tâche `effacement` en panne et un effacé revenu.
+#[test]
+fn ac_p2_t8b_health_names_erasure_alarms() -> TestResult {
+    use jobs::erasure::Pass;
+    let health = Health::default();
+    health.erasure.set(&Ok(Pass { ignored: 1, ..Pass::default() }));
+    assert_eq!(health.stalled(now()?), ["effacement_en_panne"]);
+    health.erasure.set(&Ok(Pass { revived: 1, ..Pass::default() }));
+    assert_eq!(health.stalled(now()?), ["efface_revenu"]);
+    health.erasure.set(&Ok(Pass::default()));
+    assert!(health.stalled(now()?).is_empty());
+    Ok(())
+}

@@ -654,19 +654,21 @@ async fn ac_p2_t8b_erasure_imap_mailbox() -> TestResult {
     Ok(())
 }
 
-/// Après une restauration, une empreinte de la liste purge le brut déjà en base (avant même le rejeu du contact).
+/// Après une restauration, une empreinte de la liste purge le brut déjà en base : remise, puis balayage.
 #[tokio::test]
 async fn ac_p2_t8b_erasure_restored_raw_purged() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
-    assert_eq!(erasure::restore_raws(&pool, &[sha(0x01)], at()?).await?, 1);
-    assert_eq!(erasure::restore_raws(&pool, &[sha(0x01)], at()?).await?, 0, "déjà là");
+    assert_eq!(erasure::restore_raws(&pool, &[sha(0x02)], at()?).await?, 1);
+    assert_eq!(erasure::restore_raws(&pool, &[sha(0x02)], at()?).await?, 0, "déjà là");
+    erasure::sweep_raws(&pool, at()?).await?;
     let purged =
         texts(&pool, "SELECT right(inbound_id::text, 3) || '|' || reason FROM inbound_purges ORDER BY 1").await?;
-    assert_eq!(purged, ["101|erasure"]);
+    assert_eq!(purged, ["102|erasure"]);
     let listed = texts(&pool, "SELECT (listed_at IS NOT NULL)::text FROM erased_raws").await?;
     assert_eq!(listed, ["true"], "déjà dans la liste");
-    assert_eq!(erasure::due_blobs(&pool).await?, [sha(0x01)]);
+    assert_eq!(erasure::due_blobs(&pool).await?, [sha(0x02)]);
+    assert_eq!(erasure::revived(&pool, &[sha(0x02)]).await?, 0, "aucun message n'en vient");
     Ok(())
 }
 
@@ -938,5 +940,211 @@ async fn ac_p2_t8b_contact_locale_is_a_code() -> TestResult {
         let expected = refused.then(|| CHECK_VIOLATION.to_owned());
         assert_eq!(common::sqlstate(sqlx::query(sql).execute(&mut *conn).await)?, expected, "{sql}");
     }
+    Ok(())
+}
+
+/// Un email dont DMARC échoue, tel que la réception l'écrit (relecture de la PR 321) : une fiche sans aucune adresse, sa
+/// demande, son message, et l'adresse annoncée dans `email_meta` seulement. `n` : identifiants et empreinte du brut.
+async fn forged(pool: &PgPool, n: u8, from: &str) -> TestResult<String> {
+    let id = |kind: &str| format!("0190a8f0-0000-7000-8000-0000000{kind}{n:02x}");
+    let (contact, conversation, message) = (id("0ec"), id("0ed"), id("0ee"));
+    sqlx::query("INSERT INTO contacts (id, display_name) VALUES ($1::uuid, 'nadia-ombre')")
+        .bind(&contact)
+        .execute(pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO conversations (id, contact_id, mailbox_id, channel, status, status_since)
+         VALUES ($1::uuid, $2::uuid, '0190a8f0-0000-7000-8000-0000000000b1', 'email', 'open', now())",
+    )
+    .bind(&conversation)
+    .bind(&contact)
+    .execute(pool)
+    .await?;
+    announced(pool, n, &message, &conversation, &contact, from).await?;
+    Ok(contact)
+}
+
+/// Un message reçu de `contact` qui annonce l'adresse `from`.
+async fn announced(pool: &PgPool, n: u8, message: &str, conversation: &str, contact: &str, from: &str) -> TestResult {
+    let raw = [n; 32];
+    sqlx::query(
+        "INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text, raw_blob_sha256)
+         VALUES ($1::uuid, $2::uuid, 'inbound', $3::uuid, 'texte annoncé', $4)",
+    )
+    .bind(message)
+    .bind(conversation)
+    .bind(contact)
+    .bind(&raw[..])
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category)
+         VALUES ($1::uuid, $2, $2, $3, '{}', 'human')",
+    )
+    .bind(message)
+    .bind(&raw[..])
+    .bind(from)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn erased_ids(pool: &PgPool) -> TestResult<Vec<String>> {
+    texts(pool, "SELECT id::text FROM contacts WHERE erased_at IS NOT NULL ORDER BY id").await
+}
+
+/// Effacer une fiche sans adresse vérifiée part des adresses qu'annoncent ses messages : les autres fiches de la même
+/// adresse (casse ignorée) partent avec elle, et le brut refusé de cette adresse. Un expéditeur illisible ne relie
+/// personne.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_shadow_by_announced_address() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let first = forged(&pool, 0x11, "partage@example.org").await?;
+    let second = forged(&pool, 0x12, "PARTAGE@example.org").await?;
+    let other = forged(&pool, 0x13, "autre@example.org").await?;
+    let (bounce, bounce_too) =
+        (forged(&pool, 0x14, "MAILER-DAEMON").await?, forged(&pool, 0x15, "MAILER-DAEMON").await?);
+    sqlx::raw_sql(
+        "INSERT INTO inbound_emails (id, mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes) VALUES
+           ('0190a8f0-0000-7000-8000-000000000116', '0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 3, 1, 'stored',
+            decode(repeat('16', 32), 'hex'), 1);
+         INSERT INTO inbound_outcomes (inbound_id, outcome, refuse_reason, sender_sha256) VALUES
+           ('0190a8f0-0000-7000-8000-000000000116', 'refused', 'unparsable', sha256('partage@example.org'))",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(erase(&pool, &second).await??, Erased::Now);
+    assert_eq!(erased_ids(&pool).await?, [first, second.clone()]);
+    let purged = texts(&pool, "SELECT right(inbound_id::text, 3) FROM inbound_purges").await?;
+    assert_eq!(purged, ["116"], "brut refusé de la même adresse");
+    assert_eq!(erase(&pool, &bounce).await??, Erased::Now);
+    let left = erased_ids(&pool).await?;
+    assert!(!left.contains(&bounce_too) && !left.contains(&other), "{left:?}");
+    Ok(())
+}
+
+/// Une adresse vérifiée d'un tiers, usurpée par un email dont DMARC échoue : effacer la fiche de cet email est refusé en
+/// nommant le tiers, rien ne change. Effacer le tiers lui-même emporte la fiche qui annonce son adresse.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_never_takes_a_spoofed_third_party() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let spoof = forged(&pool, 0x11, "Karim-Perso@example.net").await?;
+    let karim = ContactId::parse(KARIM)?;
+    let refused = erase(&pool, &spoof).await?;
+    assert!(matches!(refused, Err(ErasureError::Linked(ref ids)) if ids == &[karim]), "{refused:?}");
+    assert!(erased_ids(&pool).await?.is_empty());
+    assert_eq!(erase(&pool, KARIM).await??, Erased::Now);
+    assert_eq!(erased_ids(&pool).await?, [KARIM.to_owned(), spoof]);
+    Ok(())
+}
+
+/// Une fiche sans adresse vérifiée qui a aussi écrit sous une autre adresse (message, ou adresse non vérifiée) est
+/// peut-être une autre personne : refus en la nommant.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_ambiguous_shadow_named() -> TestResult {
+    for mixed_by_message in [true, false] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        seed(&pool).await?;
+        let shadow = forged(&pool, 0x11, "nadia-perso@example.net").await?;
+        if mixed_by_message {
+            let message = "0190a8f0-0000-7000-8000-0000000ee012";
+            announced(&pool, 0x12, message, "0190a8f0-0000-7000-8000-00000000ed11", &shadow, "tiers@example.org")
+                .await?;
+        } else {
+            sqlx::query("UPDATE contacts SET unverified_email = 'tiers@example.org' WHERE id = $1::uuid")
+                .bind(&shadow)
+                .execute(&pool)
+                .await?;
+        }
+        let refused = erase(&pool, NADIA).await?;
+        let named = ContactId::parse(&shadow)?;
+        assert!(matches!(refused, Err(ErasureError::Linked(ref ids)) if ids == &[named]), "{refused:?}");
+        assert!(erased_ids(&pool).await?.is_empty());
+    }
+    Ok(())
+}
+
+/// Liens relus sous verrou : une ombre qui reçoit une adresse vérifiée pendant l'attente n'est plus une ombre. Refus.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_links_read_under_lock() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let shadow = forged(&pool, 0x11, "nadia-perso@example.net").await?;
+    let mut holder = pool.acquire().await?;
+    let mut held = holder.begin().await?;
+    sqlx::query("INSERT INTO contact_emails (email, contact_id) VALUES ('tiers@example.org', $1::uuid)")
+        .bind(&shadow)
+        .execute(&mut *held)
+        .await?;
+    let release = async {
+        wait_for_lock_waiters(&pool, 1).await?;
+        held.commit().await?;
+        TestResult::Ok(())
+    };
+    let (refused, released) = tokio::join!(erase(&pool, NADIA), release);
+    released?;
+    let (refused, named) = (refused?, ContactId::parse(&shadow)?);
+    assert!(matches!(refused, Err(ErasureError::Linked(ref ids)) if ids == &[named]), "{refused:?}");
+    assert!(erased_ids(&pool).await?.is_empty());
+    Ok(())
+}
+
+/// L'application n'inscrit pas l'empreinte du message d'un contact en service (elle purgerait son brut) : refusé par la
+/// base, et sautée par la remise de la liste. Une empreinte sans message passe.
+#[tokio::test]
+async fn ac_p2_t8b_live_fingerprint_refused_for_app_rw() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    let live = "INSERT INTO erased_raws (raw_sha256) VALUES (decode(repeat('04', 32), 'hex'))";
+    assert_eq!(in_tx(&pool, &[live]).await?.as_deref(), Some(INSUFFICIENT_PRIVILEGE));
+    let free = "INSERT INTO erased_raws (raw_sha256) VALUES (decode(repeat('0d', 32), 'hex'))";
+    assert_eq!(in_tx(&pool, &[free]).await?, None);
+    assert_eq!(erasure::restore_raws(&pool, &[sha(0x04), sha(0x0e)], at()?).await?, 1);
+    let purged = texts(&pool, "SELECT right(inbound_id::text, 3) FROM inbound_purges ORDER BY 1").await?;
+    assert_eq!(purged, ["101", "102"], "le brut de Karim reste");
+    Ok(())
+}
+
+/// Purges d'effacement d'avant 0092 : leurs empreintes sont reprises par la migration (son `INSERT … SELECT`, rejoué
+/// ici) ; une purge de rétention ne l'est pas.
+#[tokio::test]
+async fn ac_p2_t8b_past_purges_backfilled() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::raw_sql(
+        "ALTER TABLE inbound_purges DISABLE TRIGGER inbound_purges_erased_raw;
+         INSERT INTO inbound_purges (inbound_id, reason) VALUES
+           ('0190a8f0-0000-7000-8000-000000000102', 'erasure'), ('0190a8f0-0000-7000-8000-000000000104', 'retention');",
+    )
+    .execute(&pool)
+    .await?;
+    let migration = include_str!("../migrations/0092_erasure_followup.sql");
+    let start = migration.find("INSERT INTO public.erased_raws (raw_sha256)\n  SELECT i.").ok_or("reprise absente")?;
+    let backfill: &'static str = migration[start..].split_inclusive(';').next().ok_or("reprise")?;
+    sqlx::raw_sql(backfill).execute(&pool).await?;
+    assert_eq!(erasure::unlisted_raws(&pool).await?, [sha(0x02)]);
+    Ok(())
+}
+
+/// N'importe qui crée des ombres : au plus `ERASURE_SHADOWS_PER_TX` par transaction et `ERASURE_ROUNDS_MAX` transactions
+/// par appel. Au-delà, l'appel dit que ce n'est pas fini, la personne garde ses liens, et le suivant termine.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_many_shadows_in_batches() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query(
+        "INSERT INTO contacts (unverified_email) SELECT 'nadia-perso@example.net' FROM generate_series(1, 1001)",
+    )
+    .execute(&pool)
+    .await?;
+    let per_transaction =
+        "SELECT count(*)::text FROM contacts WHERE erased_at IS NOT NULL GROUP BY xmin ORDER BY count(*)";
+    let unfinished = erase(&pool, NADIA).await?;
+    assert!(matches!(unfinished, Err(ErasureError::Unfinished)), "{unfinished:?}");
+    assert_eq!(texts(&pool, per_transaction).await?, vec!["100"; 10]);
+    assert!(!erased_ids(&pool).await?.contains(&NADIA.to_owned()));
+    assert_eq!(erase(&pool, NADIA).await??, Erased::Now);
+    assert_eq!(texts(&pool, per_transaction).await?, [vec!["2"], vec!["100"; 10]].concat());
     Ok(())
 }

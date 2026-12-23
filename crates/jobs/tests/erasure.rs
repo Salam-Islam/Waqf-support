@@ -10,7 +10,7 @@ use std::time::Duration;
 use domain::authz::can_erase_person;
 use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::{AgentId, ContactId, Role, Timestamp, limits};
-use jobs::erasure::{ErasureList, LIST_FILE, Pass, pass};
+use jobs::erasure::{ErasureList, LIST_FILE, Pass, Verdict, pass};
 use sqlx::PgPool;
 use store::blobs::FsBlobStore;
 use store::erasure::ErasureReauth;
@@ -98,7 +98,7 @@ async fn ac_p2_t8b_erasure_raw_blobs() -> TestResult {
     let list = signed(&dir)?;
     assert_eq!(
         pass(&pool, &blobs, &list, now()?).await?,
-        Pass { listed: 3, replayed: 0, busy: 0, failed: 0, cleaned: 6 }
+        Pass { listed: 3, replayed: 0, busy: 0, failed: 0, cleaned: 6, ..Pass::default() }
     );
     for (sha, kept) in
         [("01", false), ("02", false), ("a1", false), ("a2", false), ("f1", false), ("a3", true), ("04", true)]
@@ -151,8 +151,8 @@ async fn ac_p2_t8b_erasure_replayed_after_restore() -> TestResult {
     store_files(&dir)?;
     assert!(!personal_data_left(&restored, Some(&dir), "nadia").await?.is_empty(), "la restauration la ramène");
     let done = pass(&restored, &blobs, &list, now()?).await?;
-    // Deux empreintes remises (leurs bruts purgés), puis Nadia.
-    assert_eq!((done.replayed, done.cleaned), (3, 6));
+    // Nadia d'abord : elle emporte ses bruts et leurs empreintes, déjà dans la liste (rien à remettre).
+    assert_eq!((done.replayed, done.cleaned), (1, 6));
     assert_eq!(personal_data_left(&restored, Some(&dir), "nadia").await?, Vec::<String>::new());
     let audit: Vec<String> = sqlx::query_scalar(
         "SELECT concat_ws('|', actor_kind, action, target, details::text) FROM audit.audit_log ORDER BY seq",
@@ -213,7 +213,15 @@ async fn ac_p2_t8b_erasure_replay_busy_alerts() -> TestResult {
     let clock = testkit::FakeClock::new(now()?);
     let alert = "effacement à rejouer bloqué : réponse en file, email en cours, autre fiche liée ou conflit de verrou";
     let (capture, _guard) = support::Capture::install();
-    jobs::erasure::run(&pool, &blobs, &list, &clock, &mut Passes(limits::ERASURE_BUSY_ALERT_PASSES)).await;
+    jobs::erasure::run(
+        &pool,
+        &blobs,
+        &list,
+        &clock,
+        &Verdict::default(),
+        &mut Passes(limits::ERASURE_BUSY_ALERT_PASSES),
+    )
+    .await;
     assert!(capture.messages(alert).is_empty(), "rien à rejouer");
     std::fs::write(dir.join(LIST_FILE), sealed(&[ListEntry::Contact(ContactId::parse(NADIA)?)])?)?;
     sqlx::raw_sql(
@@ -226,10 +234,26 @@ async fn ac_p2_t8b_erasure_replay_busy_alerts() -> TestResult {
     .execute(&pool)
     .await?;
     let busy = pass(&pool, &blobs, &list, now()?).await?;
-    assert_eq!(busy, Pass { listed: 0, replayed: 0, busy: 1, failed: 0, cleaned: 0 });
-    jobs::erasure::run(&pool, &blobs, &list, &clock, &mut Passes(limits::ERASURE_BUSY_ALERT_PASSES - 1)).await;
+    assert_eq!(busy, Pass { listed: 0, replayed: 0, busy: 1, failed: 0, cleaned: 0, ..Pass::default() });
+    jobs::erasure::run(
+        &pool,
+        &blobs,
+        &list,
+        &clock,
+        &Verdict::default(),
+        &mut Passes(limits::ERASURE_BUSY_ALERT_PASSES - 1),
+    )
+    .await;
     assert!(capture.messages(alert).is_empty(), "pas encore");
-    jobs::erasure::run(&pool, &blobs, &list, &clock, &mut Passes(limits::ERASURE_BUSY_ALERT_PASSES)).await;
+    jobs::erasure::run(
+        &pool,
+        &blobs,
+        &list,
+        &clock,
+        &Verdict::default(),
+        &mut Passes(limits::ERASURE_BUSY_ALERT_PASSES),
+    )
+    .await;
     assert_eq!(capture.messages(alert).len(), 1);
     Ok(())
 }
@@ -252,7 +276,7 @@ async fn ac_p2_t8b_erasure_pass_writes_its_line() -> TestResult {
     let clock = testkit::FakeClock::new(now()?);
     let (capture, _guard) = support::Capture::install();
     let mut pause = StopAtFirst(Vec::new());
-    jobs::erasure::run(&pool, &blobs, &signed(&dir)?, &clock, &mut pause).await;
+    jobs::erasure::run(&pool, &blobs, &signed(&dir)?, &clock, &Verdict::default(), &mut pause).await;
     assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 9, "effacement")]);
     assert_eq!(pause.0, [limits::ERASURE_POLL_INTERVAL]);
     Ok(())
@@ -299,7 +323,7 @@ async fn ac_p2_t8b_erasure_stubborn_file_kept_for_next_pass() -> TestResult {
     erase_by_admin(&pool).await?;
     let done = pass(&pool, &Stubborn, &signed(&dir)?, now()?).await?;
     // Seul le contenu partagé avec Karim n'a rien à supprimer.
-    assert_eq!(done, Pass { listed: 3, replayed: 0, busy: 0, failed: 0, cleaned: 1 });
+    assert_eq!(done, Pass { listed: 3, replayed: 0, busy: 0, failed: 0, cleaned: 1, ..Pass::default() });
     let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM erasure_blobs").fetch_one(&pool).await?;
     assert_eq!(queued, 5);
     Ok(())
@@ -378,12 +402,12 @@ async fn ac_p2_t8b_erasure_failed_replay_skipped() -> TestResult {
     let alert = "effacement à rejouer en échec : contact sauté, nouvel essai au prochain passage";
     let (capture, _guard) = support::Capture::install();
     let done = pass(&pool, &blobs, &list, now()?).await?;
-    assert_eq!(done, Pass { listed: 0, replayed: 1, busy: 0, failed: 1, cleaned: 6 });
+    assert_eq!(done, Pass { listed: 0, replayed: 1, busy: 0, failed: 1, cleaned: 6, ..Pass::default() });
     assert_eq!(capture.messages(alert).len(), 1);
     assert_eq!(personal_data_left(&pool, Some(&dir), "nadia").await?, Vec::<String>::new());
     // La ligne « passage » de la boucle le dit aussi (les deux empreintes de Nadia y sont copiées dans la liste).
     let clock = testkit::FakeClock::new(now()?);
-    jobs::erasure::run(&pool, &blobs, &list, &clock, &mut StopAtFirst(Vec::new())).await;
+    jobs::erasure::run(&pool, &blobs, &list, &clock, &Verdict::default(), &mut StopAtFirst(Vec::new())).await;
     assert_eq!(capture.passes(), [support::pass_line("WARN", "failed", 2, "effacement")]);
     Ok(())
 }
@@ -401,6 +425,158 @@ async fn ac_p2_t8b_erasure_bad_list_still_cleans() -> TestResult {
     assert_eq!(queued, 0);
     for sha in ["01", "02", "a1", "a2", "f1"] {
         assert!(!present(&dir, sha), "contenu {sha}");
+    }
+    Ok(())
+}
+
+/// Un brut enregistré par une relève en cours quand son empreinte arrive (aucune des deux transactions ne voit l'autre)
+/// est purgé au passage suivant, et son fichier supprimé (relecture de la PR 321).
+#[tokio::test]
+async fn ac_p2_t8b_fingerprint_after_email_swept() -> TestResult {
+    let dir = dir("swept")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    let mut receiving = pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+         VALUES ('0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 9, 1, 'stored', decode(repeat('a1', 32), 'hex'), 1)",
+    )
+    .execute(&mut *receiving)
+    .await?;
+    let list = signed(&dir)?;
+    list.append(&[ListEntry::Raw(RawSha256::from_bytes([0xa1; 32]))])?;
+    assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass { replayed: 1, ..Pass::default() });
+    receiving.commit().await?;
+    sqlx::query("DELETE FROM attachments").execute(&pool).await?;
+    assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass { cleaned: 1, ..Pass::default() });
+    assert!(!present(&dir, "a1"));
+    let purged: Vec<String> = sqlx::query_scalar(
+        "SELECT p.reason FROM inbound_purges p JOIN inbound_emails i ON i.id = p.inbound_id WHERE i.uid_validity = 9",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(purged, ["erasure"]);
+    assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass::default());
+    Ok(())
+}
+
+/// Au rejeu, un contact lié à une fiche qui a une adresse vérifiée est sauté comme un refus passager (alerte au bout
+/// d'une heure) : ni lui ni l'autre n'est effacé, les suivants passent.
+#[tokio::test]
+async fn ac_p2_t8b_replay_skips_linked_contact() -> TestResult {
+    let dir = dir("linked")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    let shadow = "0190a8f0-0000-7000-8000-0000000000c3";
+    sqlx::query("INSERT INTO contacts (id, unverified_email) VALUES ($1::uuid, 'karim-perso@example.net')")
+        .bind(shadow)
+        .execute(&pool)
+        .await?;
+    let list = signed(&dir)?;
+    list.append(&[ListEntry::Contact(ContactId::parse(shadow)?), ListEntry::Contact(ContactId::parse(NADIA)?)])?;
+    let done = pass(&pool, &blobs, &list, now()?).await?;
+    assert_eq!((done.busy, done.replayed, done.failed), (1, 1, 0));
+    let erased: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM contacts WHERE erased_at IS NOT NULL").fetch_all(&pool).await?;
+    assert_eq!(erased, [NADIA]);
+    Ok(())
+}
+
+/// Des lignes ignorées (clé changée, fichier retouché) : la ligne « passage » est en échec, pas « ok ».
+#[tokio::test]
+async fn ac_p2_t8b_ignored_lines_fail_the_pass() -> TestResult {
+    let dir = dir("rotated")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    let old = ErasureList::in_dir(&dir, Some(ListKey::derive_from_hex(&"a5".repeat(32))?));
+    old.append(&[ListEntry::Contact(ContactId::parse(NADIA)?)])?;
+    let clock = testkit::FakeClock::new(now()?);
+    let (capture, _guard) = support::Capture::install();
+    let verdict = Verdict::default();
+    jobs::erasure::run(&pool, &blobs, &signed(&dir)?, &clock, &verdict, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(capture.passes(), [support::pass_line("WARN", "failed", 0, "effacement")]);
+    assert!(verdict.broken());
+    Ok(())
+}
+
+/// Un email déjà traité quand son empreinte arrive : son message (contact en service) n'est ni effacé ni privé de son
+/// brut, mais compté, avec une alerte à chaque passage ; plus rien une fois ce contact effacé.
+#[tokio::test]
+async fn ac_p2_t8b_revived_message_alerts() -> TestResult {
+    let dir = dir("revived")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    let list = signed(&dir)?;
+    list.append(&[ListEntry::Raw(RawSha256::from_bytes([0x01; 32]))])?;
+    let alert = "email d'une personne effacée revenu dans une demande : à effacer";
+    let (capture, _guard) = support::Capture::install();
+    assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass { revived: 1, ..Pass::default() });
+    assert_eq!(capture.messages(alert).len(), 1);
+    assert!(present(&dir, "01"));
+    // Empreinte inscrite en base (course avec le traitement) : comptée de même, une seule fois.
+    sqlx::query("INSERT INTO erased_raws VALUES (decode(repeat('01', 32), 'hex'), now())").execute(&pool).await?;
+    assert_eq!(pass(&pool, &blobs, &list, now()?).await?.revived, 1);
+    erase_by_admin(&pool).await?;
+    assert_eq!(capture.messages(alert).len(), 1);
+    assert_eq!(pass(&pool, &blobs, &list, now()?).await?.revived, 0);
+    assert!(capture.messages(alert).is_empty());
+    Ok(())
+}
+
+/// Une liste pleine refuse l'ajout en entier (rien n'est noté « copié »), avec une alerte, et se rejoue toujours : la
+/// borne ne bloque pas les effacements déjà inscrits. Pile à la borne, l'ajout passe.
+#[tokio::test]
+async fn ac_p2_t8b_full_list_still_replayed() -> TestResult {
+    let dir = dir("full")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    let (list, path) = (signed(&dir)?, dir.join(LIST_FILE));
+    let raw = ListEntry::Raw(RawSha256::from_bytes([0xee; 32]));
+    let nadia = sealed(&[ListEntry::Contact(ContactId::parse(NADIA)?)])?;
+    let line = sealed(&[raw])?.len();
+    std::fs::write(&path, format!("{}{nadia}", "\n".repeat(limits::ERASURE_LIST_MAX_BYTES - nadia.len() - line)))?;
+    list.append(&[raw])?;
+    assert_eq!(std::fs::metadata(&path)?.len(), u64::try_from(limits::ERASURE_LIST_MAX_BYTES)?);
+    assert!(matches!(list.append(&[raw]), Err(jobs::erasure::ListError::TooLarge)));
+    sqlx::query("INSERT INTO erased_raws (raw_sha256) VALUES (decode(repeat('ed', 32), 'hex'))").execute(&pool).await?;
+    let alert = "liste des effacements pleine : effacements non copiés";
+    let (capture, _guard) = support::Capture::install();
+    let clock = testkit::FakeClock::new(now()?);
+    let verdict = Verdict::default();
+    jobs::erasure::run(&pool, &blobs, &list, &clock, &verdict, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(capture.messages(alert).len(), 1);
+    assert!(verdict.broken());
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM erasure_blobs").fetch_one(&pool).await?;
+    assert_eq!((personal_data_left(&pool, Some(&dir), "nadia").await?, queued), (Vec::new(), 0), "Nadia est rejouée");
+    let unlisted: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM erased_raws WHERE listed_at IS NULL").fetch_one(&pool).await?;
+    assert_eq!(unlisted, 3, "ed, et les deux bruts de Nadia, absents de la liste");
+    Ok(())
+}
+
+/// Relève et traitement attendent le premier passage. Il les ouvre s'il est allé au bout, ou si seule la liste est
+/// inutilisable (jamais en silence : `/tasksz`) ; pas quand la base échoue. Un arrêt demandé avant n'ouvre rien.
+#[tokio::test]
+async fn ac_p2_t8b_reception_waits_for_first_pass() -> TestResult {
+    use jobs::erasure::{ListError, PassError};
+    use store::conversation::RepoError;
+    let verdict = Verdict::default();
+    assert!(!verdict.broken());
+    let mut pause = StopAtFirst(Vec::new());
+    assert!(!verdict.wait(&mut pause).await, "arrêt demandé");
+    assert_eq!(pause.0, [limits::ERASURE_GATE_POLL_INTERVAL]);
+    verdict.set(&Err(PassError::Store(RepoError::Corrupt)));
+    assert!(verdict.broken() && !verdict.wait(&mut StopAtFirst(Vec::new())).await, "base en échec");
+    verdict.set(&Err(PassError::List(ListError::NoKey)));
+    assert!(verdict.broken() && verdict.wait(&mut StopAtFirst(Vec::new())).await, "liste inutilisable");
+    let healthy = Verdict::default();
+    healthy.set(&Ok(Pass { busy: 1, revived: 2, ..Pass::default() }));
+    assert!(!healthy.broken() && healthy.wait(&mut StopAtFirst(Vec::new())).await);
+    healthy.set(&Err(PassError::Store(RepoError::Corrupt)));
+    assert_eq!(healthy.revived(), 2, "le dernier compte connu reste");
+    assert!(healthy.wait(&mut StopAtFirst(Vec::new())).await, "ouverte pour de bon");
+    for unsound in [
+        Pass { failed: 1, ..Pass::default() },
+        Pass { ignored: 1, ..Pass::default() },
+        Pass { refused: 1, ..Pass::default() },
+    ] {
+        healthy.set(&Ok(unsound));
+        assert!(healthy.broken(), "{unsound:?}");
     }
     Ok(())
 }
