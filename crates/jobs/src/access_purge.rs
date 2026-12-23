@@ -6,15 +6,15 @@ use domain::limits;
 use domain::ports::Clock;
 use sqlx::PgPool;
 
-use crate::pass_log;
+use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 use crate::supervise::every;
 
 /// Un passage par `ACCESS_PURGE_INTERVAL`, jusqu'à l'arrêt ; une panne de base est journalisée et réessayée.
 pub async fn run<C: Clock, P: Pause>(pool: &PgPool, clock: &C, pause: &mut P) {
     every(pause, limits::ACCESS_PURGE_INTERVAL, || async {
-        let timed = pass_log::start("purge_acces");
-        match store::access_purge::purge(pool, clock.now()).await {
+        let (timed, purged) = pass_log::watch(Task::AccessPurge, store::access_purge::purge(pool, clock.now())).await;
+        match purged {
             Ok(count) => timed.done(count),
             Err(error) => {
                 tracing::warn!(%error, "purge des traces d'accès interrompue, nouvel essai au prochain passage");

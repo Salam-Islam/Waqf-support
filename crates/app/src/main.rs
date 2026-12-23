@@ -25,6 +25,7 @@ use anyhow::{Context, Result};
 use domain::mailbox::SendMode;
 use domain::{ConversationPrefix, EmailAddress, Locale, Timestamp, limits};
 use jobs::heartbeat::{Beat, Heartbeats};
+use jobs::pass_log::Task;
 use jobs::supervise::Exit;
 use serde::Deserialize;
 use sqlx::Connection;
@@ -430,8 +431,9 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
         imap_source(mailbox, secret)
     };
     jobs::supervise::every(&mut pause, limits::SETTLE_POLL_INTERVAL, || async {
-        let timed = jobs::pass_log::start("controle_envoyes");
-        match jobs::outbox::settle_unknown(&pool, connect, web::SystemClock.now()).await {
+        let work = jobs::outbox::settle_unknown(&pool, connect, web::SystemClock.now());
+        let (timed, settled) = jobs::pass_log::watch(Task::SentCheck, work).await;
+        match settled {
             Ok(settled) => {
                 if settled.any() {
                     tracing::info!(
@@ -477,12 +479,11 @@ async fn send_replies(
     let open = jobs::outbox::smtp_opener(&credentials_dir);
     let stop = pause.clone();
     jobs::supervise::every(&mut pause, limits::OUTBOX_POLL_INTERVAL, || async {
-        let timed = jobs::pass_log::start("envoi");
-        match jobs::outbox::run_batch(&pool, keys.signer(), &prefix, blobs.as_ref(), &open, &web::SystemClock, || {
-            stop.stopping()
-        })
-        .await
-        {
+        let stopping = || stop.stopping();
+        let replies =
+            jobs::outbox::run_batch(&pool, keys.signer(), &prefix, blobs.as_ref(), &open, &web::SystemClock, stopping);
+        let (timed, sent) = jobs::pass_log::watch(Task::Sending, replies).await;
+        match sent {
             (handled, Ok(())) => timed.done(handled),
             (handled, Err(error)) => {
                 tracing::error!(%error, "envoi des réponses : base illisible");
@@ -492,10 +493,14 @@ async fn send_replies(
         if let Err(error) = verdict.refresh(&pool).await {
             tracing::warn!(%error, "réponses bloquées non comptées : la surveillance garde le dernier état connu");
         }
-        if let (_, Err(error)) =
-            jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, || stop.stopping()).await
-        {
-            tracing::error!(%error, "envoi des annonces d'équipe : base illisible");
+        let notices = jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, stopping);
+        let (timed, sent) = jobs::pass_log::watch(Task::Notices, notices).await;
+        match sent {
+            (handled, Ok(())) => timed.done(handled),
+            (handled, Err(error)) => {
+                tracing::error!(%error, "envoi des annonces d'équipe : base illisible");
+                timed.failed(handled);
+            }
         }
     })
     .await;
@@ -906,7 +911,7 @@ fn log_filter(level: Level) -> Targets {
 /// Cible sous laquelle sqlx signale chaque requête SQL finie.
 const SQL_TARGET: &str = "sqlx::query";
 
-/// Porte la durée de chaque requête SQL finie à `note` (le compte de la requête web en cours, P2-T19c). De l'événement
+/// Porte la durée de chaque requête SQL finie à `note` (le compte de la requête web ou du passage en cours, P2-T19). De l'événement
 /// de sqlx, seule la durée est lue : jamais le texte de la requête.
 struct QueryTally(fn(std::time::Duration));
 
@@ -1083,7 +1088,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
                 .context("résultat non affiché")?;
             return Ok(ExitCode::SUCCESS);
         }
-        Command::Serve => serve_logs(level, std::io::stdout, web::note_query).init(),
+        Command::Serve => serve_logs(level, std::io::stdout, store::tally::note_query).init(),
     }
 
     // Réglages des échéances lus avant de lancer la moindre tâche : un réglage refusé arrête `app` tout de suite, au
@@ -1345,6 +1350,40 @@ mod tests {
         assert!(*elapsed >= Duration::from_millis(20) && *elapsed < Duration::from_secs(30), "{elapsed:?}");
         let text = String::from_utf8(captured.0.lock().map_err(|_| anyhow::anyhow!("tampon"))?.clone())?;
         assert!(!text.contains("texte-de-la-requete") && !text.contains("pg_sleep"), "{text}");
+        Ok(())
+    }
+
+    /// P2-T19 : de bout en bout, le vrai sqlx sous le vrai journal du service. La ligne d'un passage de tâche de fond
+    /// porte exactement ses champs fixes, le nombre de ses requêtes SQL et leur durée ; jamais leur texte.
+    #[tokio::test]
+    async fn ac_p2_t19_pass_line_carries_real_database_work() -> anyhow::Result<()> {
+        use anyhow::Context;
+        use sqlx::Connection;
+        let url = std::env::var("DATABASE_URL").map_err(|_| anyhow::anyhow!("DATABASE_URL exigée pour ce test"))?;
+        let mut connection = sqlx::PgConnection::connect(&url).await?;
+        let captured = Captured::default();
+        let writer = captured.clone();
+        {
+            let logs = serve_logs(Level::INFO, move || writer.clone(), store::tally::note_query);
+            let _guard = tracing::subscriber::set_default(logs);
+            let (timed, done) = jobs::pass_log::watch(jobs::pass_log::Task::Wake, async {
+                sqlx::query("SELECT 'fidele@example.org'").execute(&mut connection).await?;
+                sqlx::query("SELECT pg_sleep(0.02)").execute(&mut connection).await
+            })
+            .await;
+            done?;
+            timed.done(1);
+        }
+        let text = String::from_utf8(captured.0.lock().map_err(|_| anyhow::anyhow!("tampon"))?.clone())?;
+        assert_eq!(text.lines().count(), 1, "une seule ligne : {text}");
+        let (_, fields) = text.split_once("\"fields\":{").context("champs absents")?;
+        let (fields, _) = fields.split_once('}').context("fin des champs absente")?;
+        let (start, rest) = fields.split_once("\"duration_ms\":").context("durée absente")?;
+        assert_eq!(start, r#""message":"passage","task":"reveil","outcome":"ok","items":1,"#);
+        let (duration_ms, db_ms) = rest.split_once(",\"queries\":2,\"db_ms\":").context("deux requêtes attendues")?;
+        let (duration_ms, db_ms): (u64, u64) = (duration_ms.parse()?, db_ms.parse()?);
+        assert!((20..=duration_ms).contains(&db_ms), "{text}");
+        assert!(!text.contains("SELECT") && !text.contains("example.org"), "{text}");
         Ok(())
     }
 

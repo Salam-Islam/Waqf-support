@@ -15,7 +15,7 @@ use store::conversation::RepoError;
 use store::mailboxes::MailboxConfig;
 use store::reconcile::{self, Found};
 
-use crate::pass_log;
+use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 
 #[derive(Debug, thiserror::Error)]
@@ -207,8 +207,8 @@ where
     P: Pause,
 {
     loop {
-        let timed = pass_log::start("rapprochement");
-        match pass(pool, &connect, clock).await {
+        let (timed, done) = pass_log::watch(Task::Reconcile, pass(pool, &connect, clock)).await;
+        match done {
             Ok(done) => {
                 verdict.set(done.latest);
                 timed.done(u64::from(done.reports));
