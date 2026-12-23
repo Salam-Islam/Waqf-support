@@ -44,11 +44,11 @@ pub(crate) struct Titled {
 }
 
 /// Une langue d'un article ; `state` et `note` : clés de traduction.
-struct PageRow {
-    id: String,
-    language: String,
-    state: &'static str,
-    note: Option<&'static str>,
+pub(crate) struct PageRow {
+    pub(crate) id: String,
+    pub(crate) language: String,
+    pub(crate) state: &'static str,
+    pub(crate) note: Option<&'static str>,
 }
 
 struct Line {
@@ -122,13 +122,17 @@ fn original(article: &Listed) -> ArticleId {
     }
 }
 
+pub(crate) fn page_row(tr: &i18n::Tr<'_>, id: ArticleId, lang: &str, state: ArticleState, link: Link) -> PageRow {
+    PageRow {
+        id: id.as_uuid().hyphenated().to_string(),
+        language: language_name(tr, lang),
+        state: state_key(state),
+        note: note_key(state, link),
+    }
+}
+
 fn line(tr: &i18n::Tr<'_>, pages: &[&Listed]) -> Option<Line> {
-    let row = |page: &&Listed| PageRow {
-        id: page.id.as_uuid().hyphenated().to_string(),
-        language: language_name(tr, page.locale.as_str()),
-        state: state_key(page.state),
-        note: note_key(page.state, page.link),
-    };
+    let row = |page: &&Listed| page_row(tr, page.id, page.locale.as_str(), page.state, page.link);
     let name = title_in(tr, pages.iter().map(|page| (&page.locale, &page.title)))?;
     Some(Line { name, pages: pages.iter().map(row).collect() })
 }

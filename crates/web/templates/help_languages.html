@@ -1,0 +1,30 @@
+{#- Les autres langues d'un article, avec leur état, et celles où le traduire. Le bouton porte son `type` : « Enregistrer » reste le premier bouton sans `type` de la page. #}
+{%- if beside.unreadable %}
+<p role="alert" class="form-error">{{ tr.msg("kb-languages-unreadable") }}</p>
+{%- endif %}
+{%- if let Some(l) = beside.languages %}
+{%- if !l.others.is_empty() || !l.missing.is_empty() || l.publish_first %}
+<section id="kb-languages" aria-labelledby="kb-languages-title">
+<h2 id="kb-languages-title">{{ tr.msg("kb-languages") }}</h2>
+{%- if !l.others.is_empty() %}
+<ul class="article-langues" role="list">
+{%- for page in l.others %}
+<li><a href="/kb/{{ page.id }}">{{ page.language }}</a> <span class="mark mark-status">{{ tr.msg(page.state) }}</span>{% if let Some(note) = page.note %} <span class="mark mark-warn">{{ tr.msg(note) }}</span>{% endif %}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if l.publish_first %}
+<p class="hint">{{ tr.msg("kb-translate-first") }}</p>
+{%- else if !l.missing.is_empty() %}
+<form method="get" action="/kb/{{ l.original }}/translate" class="gestes-article">
+<label>{{ tr.msg("kb-translate-into") }} <select name="lang">
+{%- for (code, name) in l.missing %}
+<option value="{{ code }}">{{ name }}</option>
+{%- endfor %}
+</select></label>
+<button type="submit" class="btn-2">{{ tr.msg("kb-translate-go") }}</button>
+</form>
+{%- endif %}
+</section>
+{%- endif %}
+{%- endif %}

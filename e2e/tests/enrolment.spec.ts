@@ -5834,6 +5834,106 @@ test("ac_p4_t1f_collections_with_keyboard_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p4_t1f_translation_beside_the_original_e2e", async ({ browser }, info) => {
+  // P4-T1f3a : traduire un article publié face à l'original, puis le dire à jour quand l'original a changé, au clavier ;
+  // l'écran en français écrit de l'arabe, l'écran en arabe écrit du français.
+  const author = sql("SELECT id::text FROM agents WHERE email = 'admin@example.org'");
+  for (const { language, from, to, dirs, title, body, next, typed, heading, changed, moved, done } of [
+    { language: "fr", from: "fr", to: "ar", dirs: ["ltr", "rtl"], title: "Régler l’heure", body: "Ouvrez le menu.", next: "Ouvrez les réglages.", typed: "افتح القائمة.", heading: "ضبط الساعة", changed: "a changé depuis cette traduction", moved: "a encore changé", done: "suit la dernière version" },
+    { language: "ar", from: "ar", to: "fr", dirs: ["rtl", "ltr"], title: "ضبط الساعة", body: "افتح القائمة.", next: "افتح الإعدادات.", typed: "Ouvrez le menu.", heading: "Régler l’heure", changed: "تغيّر الأصل منذ", moved: "مرة أخرى", done: "آخر نسخة من الأصل" },
+  ]) {
+    sql(`INSERT INTO kb_collections (slug, titles, position) VALUES ('son', '{"fr": "Son", "ar": "الصوت"}', 1)`);
+    const id = sql("SELECT uuidv7()::text");
+    const publish = (number: number, text: string) =>
+      sql(`INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at) VALUES ('${id}', ${number}, '${title}', '${text}', '${author}', now());
+           UPDATE articles SET status = 'published', live_version = ${number}, body_md = '${text}' WHERE id = '${id}'`);
+    sql(`INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+         SELECT '${id}', id, '${id}', '${from}', 'heure', '${title}', 'x', '${author}', now() FROM kb_collections`);
+    publish(1, body);
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const main = tab.locator("main");
+    const field = tab.locator('textarea[name="body"]');
+    const original = tab.locator("#kb-original .response-text");
+    const checked = async (step: string) => {
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${step} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      for (const width of [390, 1440]) {
+        await tab.setViewportSize({ width, height: 900 });
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language} ${step} ${width}`).toBe(true);
+        // Côte à côte quand la place le permet, l'un sous l'autre au téléphone.
+        if ((await original.count()) > 0) {
+          const [mine, theirs] = [(await field.boundingBox())!, (await original.boundingBox())!];
+          expect(theirs.y >= mine.y + mine.height, `${language} ${step} ${width} : dessous`).toBe(width === 390);
+        }
+        if (process.env.WAQF_SHOTS) await tab.screenshot({ path: `${process.env.WAQF_SHOTS}/${step}-${language}-${width}.png`, fullPage: true });
+      }
+    };
+    await tab.goto(`/kb/${id}`);
+    await checked("article");
+    await tab.locator('#kb-languages select[name="lang"]').focus();
+    await tab.keyboard.press("Tab");
+    await tab.keyboard.press("Enter");
+    await tab.waitForURL("**/translate?lang=*");
+    await tab.goto(`/kb/${id}/translate?lang=${to}`);
+    await expect(original).toHaveText(body);
+    await expect(original).toHaveCSS("direction", dirs[0]);
+    await expect(field).toHaveCSS("direction", dirs[1]);
+    await expect(field).toHaveAttribute("lang", to);
+    await tab.locator('input[name="title"]').focus();
+    await tab.keyboard.type(heading);
+    await tab.keyboard.press("Tab");
+    await tab.keyboard.type(typed);
+    await checked("nouvelle-traduction");
+    // L'original est publié de nouveau pendant l'écriture : dit, la saisie reste, le nouveau texte est montré.
+    publish(2, `${body} 2`);
+    await tab.locator("main form button:not([type])").first().press("Enter");
+    await expect(tab.locator("#kb-problem")).toBeFocused();
+    await expect(original).toHaveText(`${body} 2`);
+    await expect(field).toHaveValue(typed);
+    expect(errors.splice(0), language).toEqual([expect.stringContaining("409")]);
+    await tab.locator("main form button:not([type])").first().press("Enter");
+    await tab.waitForURL((url) => /^\/kb\/[0-9a-f-]{36}$/.test(url.pathname) && !url.pathname.endsWith(id));
+    await expect(tab.getByRole("heading", { level: 1 })).toHaveText(heading);
+    await expect(original).toHaveText(`${body} 2`);
+    await expect(main).not.toContainText(changed);
+
+    // L'original change : ce qui a changé se lit sur l'écran de comparaison, et la saisie commencée reste.
+    publish(3, next);
+    await tab.reload();
+    await expect(tab.locator("#kb-original")).toContainText(changed);
+    await field.fill(`${typed} 3`);
+    await checked("a-mettre-a-jour");
+    await tab.locator("#kb-original a").press("Enter");
+    await tab.waitForURL("**/history/3?with=2");
+    await expect(tab.locator("main ins")).toContainText(next);
+    await tab.goBack();
+    await expect(field).toHaveValue(`${typed} 3`);
+    await tab.locator("main form button:not([type])").first().press("Enter");
+    await expect(tab.locator("#kb-message")).not.toBeEmpty();
+    // Enregistrer ne la dit pas à jour ; une version plus récente que celle qu'on a vue l'empêche.
+    await expect(tab.locator("#kb-head .mark-warn")).toHaveCount(1);
+    publish(4, `${next} 4`);
+    const upToDate = tab.locator('button[hx-post$="/step/up-to-date"]');
+    await upToDate.press("Enter");
+    await expect(tab.locator("#kb-problem")).toContainText(moved);
+    expect(errors.splice(0), language).toEqual([expect.stringContaining("409")]);
+    await tab.locator("#kb-problem a").press("Enter");
+    await expect(original).toHaveText(`${next} 4`);
+    await upToDate.press("Enter");
+    await expect(tab.locator('main > p[role="status"]')).toContainText(done);
+    await expect(tab.locator('main > p[role="status"]')).toBeFocused();
+    await expect(upToDate).toHaveCount(0);
+    await expect(tab.locator("#kb-head .mark-warn")).toHaveCount(0);
+    expect(sql(`SELECT body_md, source_version FROM articles WHERE locale = '${to}'`)).toBe(`${typed} 3|4`);
+    expect(errors, language).toEqual([]);
+    await context.close();
+    sql("SET session_replication_role = replica; DELETE FROM article_versions; DELETE FROM articles; DELETE FROM kb_collections");
+  }
+});
+
 test("ac_p4_t1g_history_with_keyboard_e2e", async ({ browser }, info) => {
   // P4-T1g2 : de l'article à son historique puis à la comparaison, au clavier, en français et en arabe, au téléphone.
   const author = sql("SELECT id::text FROM agents WHERE email = 'admin@example.org'");

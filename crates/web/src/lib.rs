@@ -28,6 +28,7 @@ mod help_history;
 mod help_info;
 mod help_preview;
 mod help_steps;
+mod help_translate;
 mod history;
 mod i18n;
 mod inbox;
@@ -413,6 +414,12 @@ fn build(
         .route(
             "/kb/{id}/place",
             post(help_info::relocate).layer(DefaultBodyLimit::max(limits::ARTICLE_INFO_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/{id}/translate",
+            get(help_translate::new)
+                .post(help_translate::create)
+                .layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
         )
         .route(
             "/kb/{id}/step/{step}",

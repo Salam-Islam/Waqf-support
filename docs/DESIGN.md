@@ -133,6 +133,9 @@ rester utilisable et ne jamais déborder sur un téléphone.
   Page des collections (P4-T1f2c) : « Monter » et « Descendre » sur chaque ligne, le bouton garde le focus après le déplacement
   (l'autre au bout de la liste) ; un titre par langue dans un panneau replié ; « Créer la collection » est le seul bouton plein.
   Un renommage refusé garde la saisie ; si les titres ont changé, ceux en vigueur sont au-dessus.
+  Traduction (P4-T1f3a) : sous l'en-tête, les autres langues avec leur état et « Traduire en ». L'original se lit de l'autre côté de
+  la saisie, au-dessus de l'aperçu, dans un panneau ouvert qui se replie (dessous sous 48 rem) ; chaque côté a sa langue et son sens
+  d'écriture. S'il a changé, le panneau le dit et mène à la comparaison ; « Traduction à jour », bouton à trait, est sous « Enregistrer ».
 - Aucune demande choisie : une étoile à huit branches et une phrase. L'autre place du motif est le pied de la navigation,
   jamais sous un texte de la liste.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.
