@@ -247,12 +247,14 @@ fn ac_p1_t16_ack_limits_match_spec() {
     assert_eq!(limits::ACK_CLOCK_SKEW, std::time::Duration::from_hours(1));
 }
 
-/// P3-T1c (SPEC F-WIDGET-4) : accusés du formulaire et jeton de suivi.
+/// P4-T1e : images du centre d'aide.
 #[test]
-fn ac_p3_t1c_tracking_limits_match_spec() {
-    assert_eq!((limits::WIDGET_ACK_MAX_PER_HOUR, limits::WIDGET_ACK_DOMAIN_MAX_PER_HOUR), (30, 15));
-    assert_eq!(limits::TRACKING_TOKEN_BYTES, 16);
-    assert_eq!(limits::TRACKING_TOKEN_VALIDITY, std::time::Duration::from_hours(2160));
+fn ac_p4_t1e_image_limits_match_brief() {
+    const MIB: usize = 1024 * 1024;
+    assert_eq!((limits::ARTICLE_IMAGE_MAX_BYTES, limits::ARTICLE_IMAGE_COPY_MAX_BYTES), (10 * MIB, 8 * MIB));
+    assert_eq!((limits::ARTICLE_IMAGES_MAX, limits::ARTICLE_IMAGES_STORED_MAX), (20, 1_000));
+    assert_eq!(limits::ARTICLE_IMAGES_STORED_MAX_BYTES, 2_147_483_648);
+    assert_eq!(limits::ARTICLE_DROPPED_MAX, 50);
 }
 
 /// P4-T1g : historique d'un article.

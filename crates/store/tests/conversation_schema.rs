@@ -161,11 +161,14 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 57] = [
+    let more_objects: [(&str, &str, &str); 59] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "articles", "INSERT SELECT"),
         ("app_rw", "article_versions", "INSERT SELECT"),
+        // Images d'un article (P4-T1e, 0107) : effacées si aucune version ne les cite ; le lien avec une version est figé.
+        ("app_rw", "article_images", "DELETE INSERT SELECT"),
+        ("app_rw", "article_version_images", "INSERT SELECT"),
         // Droits en plus d'un agent (P5-T14b, 0049) : donnés et retirés, jamais modifiés.
         ("app_rw", "agent_grants", "DELETE INSERT SELECT"),
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
@@ -264,7 +267,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 44] = [
+    let columns: [(&str, &str, &str, String); 45] = [
         // Un jeton de suivi (P3-T1c, 0104) ne se modifie que pour être révoqué.
         ("app_rw", "tracking_tokens", "UPDATE", "revoked_at".to_string()),
         // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.
@@ -278,6 +281,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
                 app_version_range authority valid_from valid_until last_reviewed_at slug collection_id"
                 .to_string(),
         ),
+        // Une image reçoit sa copie ou son refus (P4-T1e, 0107) : ni son auteur ni sa date ne changent.
+        ("app_rw", "article_images", "UPDATE", "state source png width height refusal attempts settled_at".to_string()),
         // Ouvrir la demande marque ses mentions lues (P1-T10c, 0059) : seule `seen_at` change.
         ("app_rw", "note_mentions", "UPDATE", "seen_at".to_string()),
         // Un battement ne change que le type et l'échéance de la présence.

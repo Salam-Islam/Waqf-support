@@ -2,6 +2,7 @@
 
 pub mod ack;
 pub mod article;
+pub mod article_image;
 pub mod article_info;
 pub mod attachment;
 pub mod audit;
@@ -62,8 +63,8 @@ pub use conversation_number::{
 pub use display_name::{DisplayName, DisplayNameError};
 pub use email::{EmailAddress, EmailError};
 pub use ids::{
-    AgentId, ArticleId, BotOpId, CollectionId, ContactId, ConversationId, IdError, MailboxId, MessageId, ResponseId,
-    TagId,
+    AgentId, ArticleId, ArticleImageId, BotOpId, CollectionId, ContactId, ConversationId, IdError, MailboxId,
+    MessageId, ResponseId, TagId,
 };
 pub use locale::{Locale, LocaleError};
 pub use role::Role;

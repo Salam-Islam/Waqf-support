@@ -783,6 +783,14 @@ CREATE INDEX ON outbound_emails (message_id);
 --   Sur articles seulement : last_reviewed_at (dernière publication ou « toujours juste »). kb_collections.revision.
 --   app_rw : UPDATE de ces colonnes, de slug et collection_id [DB : déclencheur, avant la première publication seulement], et de titles,
 --   position, revision des collections.
+-- État : Existe (migration 0107, P4-T1e, `store::article_images`), aucun écran encore :
+-- article_images   : id (son adresse : /media/{id}), state ('pending','ready','refused'), source bytea (≤ 10 Mio, l'original,
+--                    en attente seulement), png bytea (≤ 8 Mio), width, height (prête seulement), refusal ('too_heavy','unreadable',
+--                    refusée seulement), attempts, author_id, created_at, settled_at. [DB] états cohérents (CHECK) ; une image prête ou
+--                    refusée ne change plus (déclencheur). app_rw : SELECT, INSERT, DELETE, UPDATE sauf auteur et date d'envoi.
+-- article_version_images : (article_id, number, image_id) PK, écrites avec la version. [DB] clé étrangère : l'image d'une version,
+--                    visible ou non, ne s'efface pas. app_rw : SELECT, INSERT seulement. app_ro : aucun droit sur les deux.
+-- [DOM] Au plus 20 images par article, 1 000 images et 2 Gio en tout. Aucune donnée d'un contact : l'effacement ne les touche pas.
 -- État : Prévu (P4-T3). Aucune migration ne la crée.
 ALTER TABLE articles ADD intercom_id text UNIQUE;  -- pour les redirections 301
 

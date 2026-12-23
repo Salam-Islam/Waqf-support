@@ -3,16 +3,18 @@
 use std::error::Error;
 use std::fmt::Write as _;
 
+use domain::ArticleImageId;
 use domain::article::ArticleBody;
+use domain::article_image::{self, address, cited};
 use domain::limits;
 use domain::locale::Locale;
-use kb::article_html::{ArticleHtml, RenderError, clean, render};
+use kb::article_html::{ArticleHtml, Dropped, RenderError, clean, render};
 use proptest::prelude::*;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn html(markdown: &str, locale: &str) -> Result<Result<ArticleHtml, RenderError>, Box<dyn Error>> {
-    Ok(render(&ArticleBody::parse(markdown)?, Locale::parse(locale)?))
+    Ok(render(&ArticleBody::parse(markdown)?, Locale::parse(locale)?).map(|rendered| rendered.html))
 }
 
 /// Le HTML d'un article français, sans la boîte qui l'entoure.
@@ -300,6 +302,96 @@ fn ac_p4_t1d_hostile_text_stays_cheap() -> TestResult {
     Ok(())
 }
 
+const IMAGE: &str = "/media/0190a8f0-0000-7000-8000-00000000000a";
+
+fn image(alt: &str) -> String {
+    format!("<img src=\"{IMAGE}\" alt=\"{alt}\" loading=\"lazy\">")
+}
+
+/// P4-T1e : une image envoyée s'affiche avec son texte de remplacement ; aucune mise en forme n'y entre.
+#[test]
+fn ac_p4_t1e_uploaded_image_shown() -> TestResult {
+    assert_eq!(
+        fr(&format!("a ![Écran *réglé* `x`\nici]({IMAGE} \"titre\") b"))?,
+        format!("<p>a {} b</p>", image("Écran réglé x\nici"))
+    );
+    assert_eq!(
+        fr(&format!("![a \"<b>\" &amp; c]({IMAGE})"))?,
+        format!("<p>{}</p>", image("a &quot;&lt;b&gt;&quot; &amp; c"))
+    );
+    assert_eq!(
+        fr(&format!("[![a]({IMAGE})](/fr/aide)"))?,
+        format!("<p><a href=\"/fr/aide\" {REL}>{}</a></p>", image("a"))
+    );
+    assert_eq!(
+        fr(&format!("# Le ![logo][i] ici\n\n[i]: {IMAGE}"))?,
+        format!("<h2 id=\"s-le-logo-ici\">Le {} ici</h2>", image("logo"))
+    );
+    // Une image dans le texte d'une autre ne donne que son texte.
+    assert_eq!(fr(&format!("![a ![b](/x.png) c]({IMAGE}) *d*"))?, format!("<p>{} <em>d</em></p>", image("a b c")));
+    assert_eq!(fr(&format!("![a ![b]({IMAGE}) c](/x.png)"))?, "<p>a b c</p>");
+    Ok(())
+}
+
+/// P4-T1e : ce qui n'est pas montré comme écrit est dit à l'auteur, dans l'ordre et sans dépasser la borne.
+#[test]
+fn ac_p4_t1e_dropped_links_and_images_reported() -> TestResult {
+    let id = ArticleImageId::parse("0190a8f0-0000-7000-8000-00000000000a")?;
+    let dropped = |text: &str| -> Result<_, Box<dyn Error>> {
+        Ok(render(&ArticleBody::parse(text)?, Locale::parse("fr")?)?.dropped)
+    };
+    let (link, other) = (|t: &str| Dropped::Link(t.into()), |t: &str| Dropped::ImageAddress(t.into()));
+    assert_eq!(dropped(&format!("[a](/b) <https://a.org> ![c]({IMAGE}) # *d*"))?, []);
+    assert_eq!(
+        dropped(&format!(
+            "[un *lien*](http://a.org) hors [b](/c) ![suivi](https://a.org/x.png) ![]({IMAGE})\n\n[![d](/e.png)](javascript:x) f <ftp://g>"
+        ))?,
+        [link("un lien"), other("suivi"), Dropped::ImageText(id), other("d"), link("d"), link("ftp://g")]
+    );
+    for empty in ["", " ", "!", "&#8204;", "&#8238;"] {
+        let text = format!("a ![{empty}]({IMAGE})");
+        assert_eq!(dropped(&text)?, [Dropped::ImageText(id)], "{text}");
+        assert!(!fr(&text)?.contains("<img"), "{text}");
+    }
+    // Une adresse que le texte source n'écrit pas telle quelle n'est pas vérifiée à la publication : refusée.
+    let encoded = format!("&#47;{}", &IMAGE[1..]);
+    let upper = IMAGE.replace("a8f0", "A8F0");
+    for wrong in [&encoded, &upper, &format!("{IMAGE}?a"), &format!("https://a.org{IMAGE}"), &format!("/{IMAGE}")] {
+        assert_eq!(dropped(&format!("![a]({wrong})"))?, [other("a")], "{wrong}");
+        assert_eq!(fr(&format!("![a]({wrong})"))?, "<p>a</p>", "{wrong}");
+    }
+    assert_eq!(dropped(&"[a](x) ".repeat(limits::ARTICLE_DROPPED_MAX + 1))?.len(), limits::ARTICLE_DROPPED_MAX);
+    let kinds = [link("secret"), other("secret"), Dropped::ImageText(id)];
+    assert_eq!(format!("{kinds:?}"), "[Link, ImageAddress, ImageText]");
+    Ok(())
+}
+
+#[test]
+fn ac_p4_t1e_too_many_images_refused() -> TestResult {
+    let text = |count: usize| -> String {
+        (1..=count).map(|n| format!("![a](/media/0190a8f0-0000-7000-8000-{n:012x})\n")).collect()
+    };
+    let page = fr(&text(limits::ARTICLE_IMAGES_MAX))?;
+    assert_eq!(page.matches("<img ").count(), limits::ARTICLE_IMAGES_MAX);
+    assert_eq!(html(&text(limits::ARTICLE_IMAGES_MAX + 1), "fr")?, Err(RenderError::TooManyImages));
+    Ok(())
+}
+
+/// P4-T1e : la seconde barrière n'admet une image qu'à son adresse exacte ; toute autre part entière.
+#[test]
+fn ac_p4_t1e_second_barrier_keeps_only_uploaded_images() {
+    let fine = image("a &lt;img src=&quot;x&quot;&gt;");
+    assert_eq!(clean(&fine).as_deref(), Ok(fine.as_str()));
+    for (attack, want) in [
+        (format!("a<img alt=b src=https://a.org/x.png>c<img src=x>d{}", image("e")), format!("acd{}", image("e"))),
+        (format!("<img src=\"{IMAGE}\" loading=eager srcset=x onload=x>"), format!("<img src=\"{IMAGE}\">")),
+        (format!("<img alt=' src=\"{IMAGE}\"'>"), String::new()),
+        ("<image src=x><p>&lt;img a</p>".to_owned(), "<p>&lt;img a</p>".to_owned()),
+    ] {
+        assert_eq!(clean(&attack), Ok(want), "{attack}");
+    }
+}
+
 /// `ammonia` seul arrête aussi ce que la première barrière n'écrit jamais.
 #[test]
 fn ac_p4_t1d_second_barrier_stands_alone() {
@@ -323,7 +415,7 @@ fn ac_p4_t1d_second_barrier_stands_alone() {
 
 /// Chaque balise écrite est une balise de la liste, avec les attributs prévus et rien d'autre, bien fermée.
 fn check_tags(page: &str) -> Result<(), String> {
-    const VOID: [&str; 2] = ["br", "hr"];
+    const VOID: [&str; 3] = ["br", "hr", "img"];
     let mut open: Vec<&str> = Vec::new();
     let mut parts = page.split('<');
     if parts.next() != Some("") {
@@ -348,6 +440,7 @@ fn check_tags(page: &str) -> Result<(), String> {
             "ol" => &["start"],
             "code" | "pre" => &["dir"],
             "span" => &["class", "dir"],
+            "img" => &["src", "alt", "loading"],
             "p" | "ul" | "li" | "blockquote" | "br" | "hr" | "em" | "strong" => &[],
             _ => return Err(format!("balise <{name}>")),
         };
@@ -367,6 +460,9 @@ fn check_tags(page: &str) -> Result<(), String> {
             if attribute == "href" && (!safe(value) || value.contains(['\\', '\t', '\n', ' '])) {
                 return Err(format!("lien {value}"));
             }
+            if attribute == "src" && article_image::parse_address(value).is_none() {
+                return Err(format!("image {value}"));
+            }
         }
         if !VOID.contains(&name) {
             open.push(name);
@@ -378,7 +474,13 @@ fn check_tags(page: &str) -> Result<(), String> {
 fn check(markdown: &str, locale: &str) -> Result<(), TestCaseError> {
     let Ok(body) = ArticleBody::parse(markdown) else { return Ok(()) };
     let locale = Locale::parse(locale).map_err(|e| TestCaseError::fail(e.to_string()))?;
-    let Ok(page) = render(&body, locale) else { return Ok(()) };
+    let Ok(rendered) = render(&body, locale) else { return Ok(()) };
+    let page = rendered.html;
+    // La publication ne vérifie que les images de `cited` : aucune autre ne doit pouvoir s'afficher.
+    let known: Vec<String> = cited(&body).unwrap_or_default().into_iter().map(address).collect();
+    for shown in page.as_str().split("<img src=\"").skip(1) {
+        prop_assert!(known.iter().any(|a| shown.starts_with(&format!("{a}\""))), "{shown} : {markdown}");
+    }
     check_tags(page.as_str()).map_err(|e| TestCaseError::fail(format!("{e}\n{}", page.as_str())))?;
     prop_assert_eq!(clean(page.as_str()), Ok(page.as_str().to_owned()), "nettoyé de nouveau, il ne change pas");
     let hidden = |c: char| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200B}' | '\0'..='\u{8}');
@@ -422,6 +524,10 @@ fn ac_p4_t1d_attack_corpus_is_harmless() -> TestResult {
         "[a](https://youtu.be/dQw4w9_Wg-Q?t=\"><b>)",
         "<style>@import 'x';</style>",
         "<base href=//x>",
+        "![\"><script>x</script>](/media/0190a8f0-0000-7000-8000-00000000000a)",
+        "![a\" onerror=x](/media/0190a8f0-0000-7000-8000-00000000000a \"\\\"onerror=x\")",
+        "![a](/media/0190a8f0-0000-7000-8000-00000000000a\"onerror=x)",
+        "<img src=/media/0190a8f0-0000-7000-8000-00000000000a onerror=x>",
         "<xmp><p title=\"</xmp><img src=x onerror=x>\">",
     ] {
         assert!(html(attack, "fr")?.is_ok(), "{attack}");
@@ -437,7 +543,10 @@ proptest! {
             4 => prop::sample::select(vec![
                 "[", "]", "(", ")", "](", "![", "*", "**", "_", "`", "```\n", "# ", "> ", "- ", "1. ", "\n", "\n\n", "    ", "\t", "<", ">", "\"", "'", "&", "\\", "=", "  \n",
                 "<script>", "</script>", "<a href=\"", "<!--", "-->", "<svg>", "</div>", "<p>", "onclick=x", "javascript:", "https://a.org", "https://youtu.be/dQw4w9_Wg-Q?t=9", "mailto:a@b.org", "//b.org", "/fr", "#a",
-                "&#8238;", "&#0;", "&lt;", "&quot;", "&#10;", "&nbsp;", "[a]: ", "صلاة", "é", "\u{200C}", "---\n", "<https://a.org>",
+                "&#8238;", "&#0;", "&lt;", "&quot;", "&#10;", "&nbsp;", "[a]: ", "صلاة", "é",
+                "![a](/media/0190a8f0-0000-7000-8000-00000000000a)", "![a](&#47;media/0190a8f0-0000-7000-8000-00000000000b)", "![a](\\/media/0190a8f0-0000-7000-8000-00000000000a)",
+                "/media/0190a8f0-0000-7000-8000-00000000000a", "0190a8f0-0000-7000-8000-00000000000b", "/media/", "![a][a]",
+                "\u{200C}", "---\n", "<https://a.org>",
             ]).prop_map(str::to_owned),
             1 => "\\PC{0,6}",
         ], 0..60),
