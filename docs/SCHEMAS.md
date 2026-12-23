@@ -929,6 +929,8 @@ erDiagram
     integer live_version FK
     integer source_version FK
     bigint revision
+    kb_authority authority
+    timestamptz last_reviewed_at
   }
   article_versions {
     uuid article_id PK

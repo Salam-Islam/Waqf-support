@@ -7,7 +7,7 @@
 > Tables **Prévues** (7) : `drafts`, `redirects`, `bulletins`,
 > `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
-> L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Les types `kb_authority`, `bulletin_status`, `ai_task` et `ai_verdict`
+> L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Le type `kb_authority` **Existe** (0099). Les types `bulletin_status`, `ai_task` et `ai_verdict`
 > sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
 
 Règles :
@@ -742,13 +742,13 @@ CREATE INDEX ON outbound_emails (message_id);
 -- ===== Base de connaissances =====
 -- État : Existe (migration 0096, P4-T1b, `store::articles`). Colonnes exactes dans la migration ; résumé :
 -- kb_status        : 'draft','review','published','archived'.
--- kb_collections   : id, slug UNIQUE, titles jsonb (langue → titre), position. app_rw : SELECT, INSERT.
+-- kb_collections   : id, slug UNIQUE, titles jsonb (langue → titre), position, revision (0099). app_rw : SELECT, INSERT, UPDATE sauf slug.
 -- articles         : une page par langue et sa copie de travail : collection_id, translation_group (l'original du groupe : lui-même
 --                    pour un original), original_id (générée, remplie pour un original seulement : une traduction ne se traduit pas
 --                    [DB]), locale, slug, title, body_md (≤ 64 Kio), source_version (version de l'original que traduit la copie),
 --                    author_id (dernier auteur du texte), status, live_version (version que voit le public), revision (+1 par geste),
 --                    updated_at. UNIQUE (locale, slug) et (translation_group, locale). [DB] publié ⇒ live_version ; archivé ⇒ aucune.
---                    app_rw : SELECT, INSERT, UPDATE sauf adresse, langue, groupe et collection ; pas de DELETE.
+--                    app_rw : SELECT, INSERT, UPDATE sauf langue et groupe ; pas de DELETE.
 -- article_versions : (article_id, number) PK, title, body_md, source_version, author_id, reviewed_by (≠ auteur ; absent : l'auteur a
 --                    publié seul), created_at. app_rw : SELECT, INSERT seulement (ajout seul) [DB].
 -- Une traduction est « à mettre à jour » quand la version qu'elle cite n'a plus le texte de la dernière version publiée de
@@ -761,15 +761,12 @@ CREATE INDEX ON outbound_emails (message_id);
 --   * body_html absent : figer un HTML nettoyé figerait aussi un défaut du nettoyage ; le rendu décidera (P4-T1d) ;
 --   * search_text et tsv absents : la recherche est en P4-T2 (l'ADR 0023 a écarté tsvector).
 
--- État : Prévu (P4-T1c, F-KB-3). Aucune migration ne les crée. Figés aussi avec chaque version.
-CREATE TYPE kb_authority AS ENUM ('official','team');
-ALTER TABLE articles
-  ADD products           text[] NOT NULL DEFAULT '{}',
-  ADD platforms          text[] NOT NULL DEFAULT '{}',
-  ADD app_version_range  text,                    -- ex. ">=6.2,<7"
-  ADD authority          kb_authority NOT NULL DEFAULT 'team',
-  ADD valid_from         timestamptz, ADD valid_until timestamptz,
-  ADD last_reviewed_at   timestamptz;
+-- État : Existe (migration 0099, P4-T1c, `store::article_shelf`), sur articles ET article_versions (figées à la publication) :
+--   products, platforms text[] (codes courts triés, ≤ 10 ; vide : tous), app_version_range text (« >=6.2,<7 », forme
+--   canonique), authority kb_authority ('official','team', défaut 'team'), valid_from, valid_until [DB] from < until (articles).
+--   Sur articles seulement : last_reviewed_at (dernière publication ou « toujours juste »). kb_collections.revision.
+--   app_rw : UPDATE de ces colonnes, de slug et collection_id [DB : déclencheur, avant la première publication seulement], et de titles,
+--   position, revision des collections.
 -- État : Prévu (P4-T3). Aucune migration ne la crée.
 ALTER TABLE articles ADD intercom_id text UNIQUE;  -- pour les redirections 301
 
