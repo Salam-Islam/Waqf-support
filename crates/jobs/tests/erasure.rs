@@ -303,6 +303,21 @@ async fn ac_p2_t8b_erasure_pass_writes_its_line() -> TestResult {
     Ok(())
 }
 
+/// La ligne « passage » additionne les quatre sortes d'éléments traités, et elles seules.
+#[test]
+fn ac_p2_t8b_erasure_items_add_up() {
+    let done = jobs::erasure::Pass {
+        listed: 2,
+        replayed: 3,
+        followed: 5,
+        cleaned: 7,
+        busy: 100,
+        failed: 100,
+        ..Default::default()
+    };
+    assert_eq!(done.items(), 17);
+}
+
 /// Une ligne illisible de la liste se signale par une erreur au journal, à chaque passage ; une liste saine, jamais.
 #[tokio::test]
 async fn ac_p2_t8b_erasure_unreadable_list_line_alerts() -> TestResult {

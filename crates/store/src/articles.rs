@@ -666,3 +666,88 @@ pub async fn version(
         reviewed_by: reviewer.as_deref().map(AgentId::parse).transpose()?,
     }))
 }
+
+/// Une personne citée dans l'historique.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub id: AgentId,
+    pub name: String,
+}
+
+/// Une version publiée, sans son texte (`version` le donne).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionLine {
+    pub number: ArticleVersion,
+    pub title: ArticleTitle,
+    pub published_at: Timestamp,
+    pub author: Person,
+    /// Qui a publié, si ce n'est pas l'auteur du texte.
+    pub reviewed_by: Option<Person>,
+    /// Pour une traduction : la version de l'original traduite.
+    pub source: Option<ArticleVersion>,
+    /// La version que voit le public.
+    pub live: bool,
+}
+
+/// Une page de l'historique, de la plus récente à la plus ancienne. Une ligne abîmée ne cache pas les autres : elle est
+/// comptée, à dire à l'écran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct History {
+    pub versions: Vec<VersionLine>,
+    pub unreadable: usize,
+    /// `before` de la page suivante ; `None` à la dernière.
+    pub next: Option<ArticleVersion>,
+}
+
+/// Les versions publiées d'un article de numéro inférieur à `before` (toutes sans lui), au plus
+/// `ARTICLE_VERSIONS_PAGE_SIZE`. Article inconnu ou jamais publié : aucune.
+pub async fn versions(
+    conn: &mut PgConnection,
+    id: ArticleId,
+    before: Option<ArticleVersion>,
+) -> Result<History, ArticlesError> {
+    let size = limits::ARTICLE_VERSIONS_PAGE_SIZE;
+    // Une ligne de plus que la page : elle dit seulement qu'il y en a d'autres.
+    let mut rows: Vec<VersionRow> = sqlx::query_as(
+        "SELECT v.number::bigint, v.title, (extract(epoch FROM v.created_at) * 1000000)::bigint, v.author_id::text,
+                w.display_name, v.reviewed_by::text, r.display_name, v.source_version::bigint,
+                a.live_version IS NOT DISTINCT FROM v.number
+         FROM article_versions v
+         JOIN articles a ON a.id = v.article_id
+         JOIN agents w ON w.id = v.author_id
+         LEFT JOIN agents r ON r.id = v.reviewed_by
+         WHERE v.article_id = $1::uuid AND ($2::integer IS NULL OR v.number < $2)
+         ORDER BY v.number DESC LIMIT $3",
+    )
+    .bind(id.as_uuid().to_string())
+    .bind(before.map(ArticleVersion::get))
+    .bind(i64::try_from(size).unwrap_or(i64::MAX).saturating_add(1))
+    .fetch_all(conn)
+    .await?;
+    let more = rows.len() > size;
+    rows.truncate(size);
+    let next = match rows.last() {
+        Some(last) if more => number(Some(last.0))?,
+        _ => None,
+    };
+    let total = rows.len();
+    let versions: Vec<VersionLine> = rows.into_iter().filter_map(|row| version_line(row).ok()).collect();
+    Ok(History { unreadable: total - versions.len(), versions, next })
+}
+
+/// Numéro, titre, date, auteur et son nom, relecteur et son nom, source, en ligne.
+type VersionRow = (i64, String, i64, String, String, Option<String>, Option<String>, Option<i64>, bool);
+
+fn version_line(row: VersionRow) -> Result<VersionLine, ArticlesError> {
+    let (n, title, at, author, author_name, reviewer, reviewer_name, source, live) = row;
+    let person = |id: &str, name: String| AgentId::parse(id).map(|id| Person { id, name });
+    Ok(VersionLine {
+        number: number(Some(n))?.ok_or(ArticlesError::Corrupt)?,
+        title: ArticleTitle::parse(&title).ok().filter(|t| t.as_str() == title).ok_or(ArticlesError::Corrupt)?,
+        published_at: instant(Some(at))?.ok_or(ArticlesError::Corrupt)?,
+        author: person(&author, author_name)?,
+        reviewed_by: reviewer.zip(reviewer_name).map(|(id, name)| person(&id, name)).transpose()?,
+        source: number(source)?,
+        live,
+    })
+}
