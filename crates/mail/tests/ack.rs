@@ -1,7 +1,7 @@
 //! P1-T16a : l'accusé de réception automatique composé (EMAIL §4.2). Données inventées, domaines `example.*`.
 
 use domain::parsed::{ParseOutcome, ParsedEmail};
-use domain::reply_token::{ReplySigner, reply_conversation};
+use domain::reply_token::{RecipientToken, ReplySigner, recipients_token};
 use domain::{ConversationId, EmailAddress, Locale, Timestamp};
 use mail::ack::{OutgoingAck, compose};
 use mail::compose::ReplyAddress;
@@ -113,8 +113,8 @@ fn ac_p1_t16_reply_to_the_ack_reaches_the_request() -> R<()> {
     let Sent { raw, .. } = signed("fr")?;
     let line = raw.lines().find_map(|l| l.strip_prefix("Reply-To: ")).ok_or("Reply-To absent")?;
     assert_eq!(
-        reply_conversation(line.trim(), "reply.example.org", &[&FixedSigner]),
-        Some(ConversationId::parse(CONVERSATION)?)
+        recipients_token(&[line.trim().to_owned()], "reply.example.org", &[&FixedSigner]),
+        RecipientToken::Valid(ConversationId::parse(CONVERSATION)?)
     );
     let plain = sent("fr", "nadia@example.net", None, &[], ReplyAddress::Mailbox)?;
     assert!(!plain.raw.contains("Reply-To:"));
