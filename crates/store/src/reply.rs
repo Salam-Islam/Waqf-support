@@ -24,11 +24,16 @@ pub async fn find(pool: &PgPool, number: ConversationNumber) -> Result<Option<Co
     id.map(|id| ConversationId::parse(&id).map_err(|_| RepoError::Corrupt)).transpose()
 }
 
-/// Une réponse publique existe pour cette demande (envoyée, en file ou en échec ; une réponse annulée ne compte pas).
+/// Une réponse publique est partie, en file, ou au résultat inconnu (en échec, mais peut-être arrivée : une ligne
+/// d'outbox `unknown_result`, EMAIL §4.4). Un échec définitif, une réponse retenue (marche parallèle) ou annulée ne
+/// comptent pas : le contact n'a rien reçu de l'application.
 pub async fn answered(pool: &PgPool, id: ConversationId) -> Result<bool, RepoError> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM messages
-          WHERE conversation_id = $1::uuid AND kind = 'public_reply' AND delivery <> 'cancelled')",
+        "SELECT EXISTS (SELECT 1 FROM messages m
+          WHERE m.conversation_id = $1::uuid AND m.kind = 'public_reply'
+            AND (m.delivery IN ('queued', 'sent')
+              OR m.delivery = 'failed' AND EXISTS (SELECT 1 FROM outbox o
+                   WHERE o.kind = 'send_email' AND o.message_id = m.id AND o.send_error = 'unknown_result')))",
     )
     .bind(id.to_string())
     .fetch_one(pool)

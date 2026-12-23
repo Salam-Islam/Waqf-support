@@ -194,7 +194,8 @@ async fn ac_p1_t12_response_manage_archive_restore_verify() -> R<()> {
 async fn ac_p1_t12_response_manage_owner_and_scope() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
-    let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
+    // Un administrateur : la réponse réservée aux agents d'un collègue ne s'ouvre pas à un autre rédacteur.
+    let editor = signed_in(&app, &pool, "karim@example.org", "admin").await?;
     let owner = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
     let next = signed_in(&app, &pool, "samir@example.org", "agent").await?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
@@ -368,5 +369,44 @@ async fn ac_p1_t12_macro_actions_edited_on_page() -> R<()> {
     assert!(!html.contains("id=\"macro-actions\""), "{html}");
     assert_eq!(post(&app, &target, &other, &save, true).await?.0, StatusCode::FORBIDDEN);
     assert_eq!(actions(&pool, &id).await?, ["response.actions_changed", "response.actions_changed"]);
+    Ok(())
+}
+
+/// Décision du 23 déc. 2026 : avec le seul droit « modifier le bot » (D10), la réponse réservée aux agents d'un collègue
+/// se lit sans aucun formulaire et chaque envoi est refusé ; un administrateur la gère.
+#[tokio::test]
+async fn ac_p1_t12_colleague_agent_only_response_has_no_forms() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let owner = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
+    create(&app, &owner, "La sienne", "agents").await?;
+    let id = id_of(&pool, "La sienne").await?;
+    let (page, target) = (format!("/responses/{id}"), format!("/responses/{id}/manage"));
+    let bot = signed_in(&app, &pool, "karim@example.org", "agent").await?;
+    sqlx::query("INSERT INTO agent_grants (agent_id, grant_name, granted_at) VALUES ($1::uuid, 'bot_edit', now())")
+        .bind(&bot.id)
+        .execute(&pool)
+        .await?;
+    let before = row(&pool, &id).await?;
+    let html = get(&app, &page, &bot).await?.1;
+    for gesture in [r#"name="action""#, r#"name="body""#, r#"name="owner""#] {
+        assert!(!html.contains(gesture), "{gesture} : {html}");
+    }
+    let sent = [
+        manage("archive"),
+        manage("verify"),
+        form(&[("action", "owner"), ("owner", &bot.id)]),
+        form(&[("action", "scope"), ("scope", "public")]),
+    ];
+    for body in sent {
+        assert_eq!(post(&app, &target, &bot, &body, true).await?.0, StatusCode::FORBIDDEN, "{body}");
+    }
+    let revise = form(&[("lang", "fr"), ("expected", "1"), ("body", "Réécrite")]);
+    assert_eq!(post(&app, &format!("{page}/revise"), &bot, &revise, true).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(row(&pool, &id).await?, before);
+    assert!(actions(&pool, &id).await?.is_empty());
+    let admin = signed_in(&app, &pool, "nadia@example.org", "admin").await?;
+    assert!(get(&app, &page, &admin).await?.1.contains(r#"name="owner""#));
+    assert_eq!(post(&app, &target, &admin, &manage("archive"), true).await?.0, StatusCode::OK);
     Ok(())
 }
