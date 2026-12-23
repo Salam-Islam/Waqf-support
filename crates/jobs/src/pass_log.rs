@@ -31,6 +31,7 @@ pub enum Task {
     AuditAnchor,
     Reconcile,
     Erasure,
+    Retention,
 }
 
 impl Task {
@@ -54,6 +55,7 @@ impl Task {
             Self::AuditAnchor => "empreinte_audit",
             Self::Reconcile => "rapprochement",
             Self::Erasure => "effacement",
+            Self::Retention => "retention",
         }
     }
 }
