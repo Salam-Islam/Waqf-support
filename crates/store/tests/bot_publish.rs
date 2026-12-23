@@ -807,3 +807,70 @@ async fn ac_p5_t3_oversized_bot_refused_before_live() -> R {
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 0);
     Ok(())
 }
+
+/// Une langue dont les textes seuls dépassent la taille d'une table d'écrans (256 Kio) est refusée à la relecture et à
+/// la première version, alors que le fichier tient sous sa limite ; à la limite exacte, elle passe.
+#[tokio::test]
+async fn ac_p5_t3_texts_over_table_size_refused() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'kb@example.org', 'A', 'agent')")
+        .bind(KB)
+        .execute(&pool)
+        .await?;
+    let label = |text: &str| Ok::<_, Box<dyn std::error::Error>>(Texts::new(vec![(fr()?, Label::parse(text)?)])?);
+    let msg = |text: &str| Ok::<_, Box<dyn std::error::Error>>(Texts::new(vec![(fr()?, Message::parse(text)?)])?);
+    // Sept thèmes : 54 réponses pleines (caractères de 4 octets), puis une réponse qui complète et un sujet « équipe ».
+    let (full, rid) =
+        ("🕌".repeat(limits::BOT_ANSWER_MAX_CHARS), |n: u32| format!("0193b5f0-0000-7000-8000-{n:012}"));
+    let mut lines = vec![Line::Welcome { message: msg("Bonjour.")? }];
+    let mut left = limits::BOT_TABLE_MAX_BYTES - "Bonjour.".len();
+    let mut next = 1;
+    for n in 0..56_u32 {
+        if n % 9 == 0 {
+            lines.push(Line::Theme { id: TopicId::new(next)?, label: label("Compte")?, message: msg("Choix")? });
+            left -= "Compte".len() + "Choix".len();
+            next += 1;
+        }
+        let kind = if n < 55 { TopicKind::Answer(ResponseId::parse(&rid(n))?) } else { TopicKind::Team };
+        lines.push(Line::Topic { id: TopicId::new(next)?, label: label("Sujet")?, kind, mark: TopicMark::Ordinary });
+        left -= "Sujet".len() + if n < 54 { full.len() } else { 0 };
+        next += 1;
+    }
+    let last = format!("{}{}", "🕌".repeat(left / 4), "a".repeat(left % 4));
+    let revise = async |id: u32, revision: i32, body: &str| -> R {
+        sqlx::query(
+            "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, author_id, created_at)
+             VALUES ($1::uuid, 'fr', $2, $3, '[]', $4::uuid, now())",
+        )
+        .bind(rid(id))
+        .bind(revision)
+        .bind(body)
+        .bind(KB)
+        .execute(&pool)
+        .await?;
+        Ok(())
+    };
+    for n in 0..55_u32 {
+        sqlx::query(
+            "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
+             VALUES ($1::uuid, 'Sujet', 'public', $2::uuid, now(), now())",
+        )
+        .bind(rid(n))
+        .bind(KB)
+        .execute(&pool)
+        .await?;
+        revise(n, 1, if n < 54 { &full } else { &last }).await?;
+    }
+    let mut conn = pool.acquire().await?;
+    bot::start(&mut conn, &editor()?, op(1)?, &Outline::from_lines(lines, next)?, now()?).await?;
+    let fits = bot_review::review(&mut conn, &[fr()?], &allowed()?).await?.digest.ok_or("pas prêt")?;
+    revise(54, 2, &format!("{last}a")).await?;
+    assert_eq!(bot_review::review(&mut conn, &[fr()?], &allowed()?).await.err(), Some(BotStoreError::TooLarge));
+    assert_eq!(
+        bot_review::first_version(&mut conn, &[fr()?], &fits, &allowed()?, now()?).await,
+        Err(BotStoreError::TooLarge)
+    );
+    revise(54, 3, &last).await?;
+    assert_eq!(bot_review::first_version(&mut conn, &[fr()?], &fits, &allowed()?, now()?).await, Ok(1));
+    Ok(())
+}

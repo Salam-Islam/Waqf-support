@@ -261,6 +261,17 @@ CREATE TABLE inbound_outcomes (
 );
 -- app_rw : SELECT, INSERT ; ni UPDATE ni DELETE. app_ro : inbound_id, outcome, refuse_reason, decided_at (pas l'empreinte d'adresse).
 
+-- File des emails stockés à traiter (audit du 22 déc. 2026, 0093). Tenue par déclencheurs, dans la transaction de l'appelant : une
+-- ligne entre avec celle du registre, sort avec l'issue ou la purge, revient si `migrator` supprime l'issue (rejeu,
+-- OPERATIONS §3). Contrôlée face au registre une fois par jour (`jobs::queue_check`). Le registre reste la vérité ; la file évite de le relire en entier toutes les 5 s. Aucune donnée personnelle.
+-- État : Existe (migration 0093).
+CREATE TABLE inbound_queue (
+  inbound_id   uuid PRIMARY KEY REFERENCES inbound_emails(id) ON DELETE CASCADE,
+  mailbox_id   uuid NOT NULL REFERENCES mailboxes(id),
+  received_at  timestamptz NOT NULL            -- copies du registre, immuable
+);
+-- app_rw : SELECT, INSERT, DELETE. app_ro : rien.
+
 -- Débuts de traitement d'un email stocké (P1-T18c, 0029). Inscrit AVANT la lecture du brut, effacé du compte dès que le
 -- traitement revient (issue, verrou, panne) : ce qui reste compte les traitements jamais revenus (processus mort en chemin).
 -- Au-delà de PROCESS_MAX_STARTS, l'email passe en `failed` sans être relu. Aucune donnée personnelle.

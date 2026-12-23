@@ -376,14 +376,19 @@ impl StopPause {
         let beat = self.beats.beat(name, web::SystemClock.now());
         Self { stop: self.stop.clone(), beats: self.beats.clone(), beat: Some(beat) }
     }
-}
 
-impl jobs::reception::Pause for StopPause {
-    fn pause(&mut self, delay: Duration) -> impl Future<Output = bool> + Send {
+    /// Bat : la boucle vit, et son prochain signe viendra dans `delay`.
+    fn mark(&self, delay: Duration) {
         use domain::ports::Clock;
         if let Some(beat) = &self.beat {
             beat.mark(web::SystemClock.now(), delay);
         }
+    }
+}
+
+impl jobs::reception::Pause for StopPause {
+    fn pause(&mut self, delay: Duration) -> impl Future<Output = bool> + Send {
+        self.mark(delay);
         let mut stop = self.stop.clone();
         async move {
             tokio::select! {
@@ -401,9 +406,14 @@ impl jobs::reception::Pause for StopPause {
 
 /// Relève des boîtes activées (P1-T1d) : IMAP en TLS implicite, certificat et nom d'hôte vérifiés par les autorités
 /// du système. Le brut va dans `blob_dir` ; rien n'est relevé sans boîte activée.
-async fn ingest(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, pause: StopPause) -> Exit {
+async fn ingest(
+    pool: sqlx::PgPool,
+    blob_dir: Option<PathBuf>,
+    missing: Arc<jobs::reception::Verdict>,
+    pause: StopPause,
+) -> Exit {
     let blobs = blob_dir.and_then(|dir| store::blobs::FsBlobStore::open(&dir).ok());
-    jobs::reception::ingest_all(&pool, blobs, credentials_dir().as_deref(), imap_source, pause).await
+    jobs::reception::ingest_all(&pool, blobs, credentials_dir().as_deref(), imap_source, &missing, pause).await
 }
 
 /// Source IMAP d'une boîte (relève et contrôle d'« Envoyés ») : TLS implicite, autorités du système.
@@ -456,7 +466,8 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
 }
 
 /// Envoi des réponses (P1-T9b2b) : une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` par cycle, puis une pause.
-/// Les annonces d'équipe (P5-T14e1b) partent dans la même boucle, après les réponses (leur alerte est dans `jobs::notices`).
+/// Les annonces d'équipe (P5-T14e1b) partent dans la même boucle, avant les réponses : une alerte de
+/// sécurité n'attend pas une boîte lente (leur alerte est dans `jobs::notices`).
 /// Les fichiers joints (P1-T7d2) sont relus dans `blob_dir` ; sans lui, une réponse avec fichier ne part pas.
 async fn send_replies(
     pool: sqlx::PgPool,
@@ -480,6 +491,15 @@ async fn send_replies(
     let stop = pause.clone();
     jobs::supervise::every(&mut pause, limits::OUTBOX_POLL_INTERVAL, || async {
         let stopping = || stop.stopping();
+        let notices = jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, stopping);
+        let (timed, sent) = jobs::pass_log::watch(Task::Notices, notices).await;
+        match sent {
+            (handled, Ok(())) => timed.done(handled),
+            (handled, Err(error)) => {
+                tracing::error!(%error, "envoi des annonces d'équipe : base illisible");
+                timed.failed(handled);
+            }
+        }
         let replies =
             jobs::outbox::run_batch(&pool, keys.signer(), &prefix, blobs.as_ref(), &open, &web::SystemClock, stopping);
         let (timed, sent) = jobs::pass_log::watch(Task::Sending, replies).await;
@@ -492,15 +512,6 @@ async fn send_replies(
         }
         if let Err(error) = verdict.refresh(&pool).await {
             tracing::warn!(%error, "réponses bloquées non comptées : la surveillance garde le dernier état connu");
-        }
-        let notices = jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, stopping);
-        let (timed, sent) = jobs::pass_log::watch(Task::Notices, notices).await;
-        match sent {
-            (handled, Ok(())) => timed.done(handled),
-            (handled, Err(error)) => {
-                tracing::error!(%error, "envoi des annonces d'équipe : base illisible");
-                timed.failed(handled);
-            }
         }
     })
     .await;
@@ -533,6 +544,8 @@ async fn process(
     // Suites de l'effacement d'un contact (P2-T8b) : liste hors base dans ce dossier, rejeu, contenus à supprimer.
     let mut erasure_pause = pause.named("effacement");
     let erasures = jobs::erasure::ErasureList::in_dir(&dir);
+    // Contrôle quotidien de la file des emails à traiter, face au registre (audit du 22 déc. 2026, B9).
+    let mut check_pause = pause.named("controle_file");
     // Copie reconstruite des images (P1-T7b2) : seulement si le dossier d'échange du service `render` est configuré.
     let mut render_pause = render_dir.as_ref().map(|_| pause.named("copie_images"));
     let rendering = async {
@@ -544,6 +557,7 @@ async fn process(
         jobs::processing::run(&pool, &blobs, &prefix, keys.as_ref(), &web::SystemClock, &mut pause),
         jobs::attachments::run(&pool, &blobs, &web::SystemClock, &mut purge_pause),
         jobs::erasure::run(&pool, &blobs, &erasures, &web::SystemClock, &mut erasure_pause),
+        jobs::queue_check::run(&pool, &web::SystemClock, &mut check_pause),
         rendering,
     );
     Exit::Stopped
@@ -572,23 +586,22 @@ async fn wake_snoozed(
 }
 
 /// Temps réel (P1-T8c) : relais du `NOTIFY conv_changed` vers les flux `/events`, jusqu'à l'arrêt. Le relais ne rend la
-/// main que sur une erreur de la base (relancé par le superviseur) ; il bat tant qu'il écoute.
-async fn relay_changes(pool: sqlx::PgPool, changes: store::realtime::Changes, mut pause: StopPause) -> Exit {
-    use jobs::reception::Pause;
-    let relay = store::realtime::relay(&pool, &changes);
-    tokio::pin!(relay);
-    loop {
-        tokio::select! {
-            error = &mut relay => {
-                tracing::warn!(%error, "temps réel : écoute de la base interrompue");
-                return Exit::Failed;
-            }
-            alive = pause.pause(Duration::from_secs(domain::limits::EVENTS_KEEPALIVE_SECS)) => {
-                if !alive {
-                    return Exit::Stopped;
-                }
-            }
+/// main que sur une erreur de la base (relancé par le superviseur) ; il bat quand la base répond sur sa connexion.
+async fn relay_changes(pool: sqlx::PgPool, changes: store::realtime::Changes, pause: StopPause) -> Exit {
+    let silence = Duration::from_secs(domain::limits::EVENTS_KEEPALIVE_SECS);
+    let mut stop = pause.stop.clone();
+    let link = |link| match link {
+        store::realtime::Link::Alive => pause.mark(silence),
+        store::realtime::Link::Replaced => {
+            tracing::warn!("temps réel : connexion d'écoute muette ou coupée, remplacée")
         }
+    };
+    tokio::select! {
+        error = store::realtime::relay(&pool, &changes, silence, link) => {
+            tracing::warn!(%error, "temps réel : écoute de la base interrompue");
+            Exit::Failed
+        }
+        _ = stop.wait_for(|stopped| *stopped) => Exit::Stopped,
     }
 }
 
@@ -1152,9 +1165,11 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     let anchor = audit_anchor_setup(&config, credentials_dir())?
         .map(|(to, dir, ro)| (to, dir, ro, jobs_pool.clone(), pause.clone()));
     let mut tasks = Vec::new();
+    let reception = Arc::new(jobs::reception::Verdict::default());
     {
         let (pool, dir) = (jobs_pool.clone(), config.blob_dir.clone());
-        let start = move |pause| ingest(pool.clone(), dir.clone(), pause);
+        let missing = Arc::clone(&reception);
+        let start = move |pause| ingest(pool.clone(), dir.clone(), missing.clone(), pause);
         tasks.push(("releve", spawn_supervised("releve", start, pause.clone())));
     }
     let sending = Arc::new(jobs::outbox::Verdict::default());
@@ -1219,7 +1234,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         let start = move |pause| audit_anchor(pools.clone(), dir.clone(), to.clone(), audit.clone(), pause);
         tasks.push(("empreinte_audit", spawn_supervised("empreinte_audit", start, pause)));
     }
-    let health = jobs::health::Health { beats, canary: verdict, audit, reconcile: reconciled, sending };
+    let health = jobs::health::Health { beats, canary: verdict, audit, reconcile: reconciled, sending, reception };
     let closing = changes.clone();
     // Copies reconstruites des pièces jointes (P1-T7c1) : sans dossier lisible, la page liste les pièces sans aperçu.
     let blobs = config.blob_dir.as_deref().and_then(|dir| match store::blobs::FsBlobStore::open(dir) {

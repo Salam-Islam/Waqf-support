@@ -501,3 +501,27 @@ fn ac_p5_t3_write_refuses_what_read_refuses() {
     // Au-dessus (9 réponses de 1 200 caractères en 26 langues) : refusé à l'écriture, comme à la lecture.
     assert_eq!(write(&exchange(9)).err(), Some(FormatError::TooLarge));
 }
+
+/// Poids des textes d'une langue : accueil, boutons, messages, et chaque réponse citée une fois, liens compris.
+#[test]
+fn ac_p5_t3_text_bytes_counts_one_language() {
+    let topic = |n: u32, name: &str, kind: TopicKind| Line::Topic {
+        id: id(n),
+        label: label(name, None),
+        kind,
+        mark: TopicMark::Ordinary,
+    };
+    let lines = vec![
+        Line::Welcome { message: message("Été") },
+        Line::Theme { id: id(1), label: label("Compte", Some("حساب")), message: message("Quoi ?") },
+        topic(2, "Accès", TopicKind::Answer(rid(1))),
+        topic(3, "Mot", TopicKind::Answer(rid(1))),
+        topic(4, "Autre", TopicKind::Team),
+    ];
+    let cited = cited(1, false, "Voir [ici](https://aide.example.org/articles).");
+    let exchange = Exchange::new(Outline::from_lines(lines, 5).unwrap(), vec![cited]).unwrap();
+    let answer = "Voir [ici](lien:1).".len() + "aide.example.org".len() + "/articles".len();
+    assert_eq!(exchange.text_bytes(&lang("fr")), 5 + 6 + 6 + 6 + 3 + 5 + answer);
+    assert_eq!(exchange.text_bytes(&lang("ar")), "حساب".len());
+    assert_eq!(exchange.text_bytes(&lang("en")), 0);
+}
