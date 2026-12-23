@@ -998,6 +998,24 @@ async fn ac_p1_t22_request_reads_as_one_flow() -> R<()> {
     let other = conv(&pool, &karim, "Écran", "open", 60).await?;
     let (_, html) = get(&app, &format!("/c/WS-{other}"), &agent).await?;
     assert!(!without_palette(&html).contains("adresse non confirmée"), "{html}");
+    // P1-T22i : rien non plus quand son email dans la demande est authentifié ; un email sans preuve la ramène.
+    let samir = new_contact(&pool, "Samir", "samir@example.net", false).await?;
+    let proven = conv(&pool, &samir, "Son coupé", "open", 60).await?;
+    for (auth, alert) in [(r#"{"dmarc":"pass","dmarc_from":"example.net"}"#, false), ("{}", true)] {
+        msg(&pool, proven, "inbound", "Salam", 60, "none", false).await?;
+        sqlx::query(
+            "INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category)
+             SELECT m.id, sha256(convert_to(m.id::text, 'UTF8')), sha256(convert_to(m.id || 'r', 'UTF8')), 'samir@example.net', $2::jsonb, 'human'
+             FROM messages m JOIN conversations c ON c.id = m.conversation_id AND c.number = $1
+             WHERE NOT EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id)",
+        )
+        .bind(proven)
+        .bind(auth)
+        .execute(&pool)
+        .await?;
+        let (_, html) = get(&app, &format!("/c/WS-{proven}"), &agent).await?;
+        assert_eq!(html.contains("id=\"address-alert\""), alert, "{auth} {html}");
+    }
     Ok(())
 }
 
