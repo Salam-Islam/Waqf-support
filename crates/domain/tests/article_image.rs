@@ -1,7 +1,7 @@
 //! P4-T1e : adresse d'une image d'article, images citées, fichier envoyé et copie rendue.
 
 use domain::article::{ArticleBody, ArticleError};
-use domain::article_image::{ArticleImageFile, ImageFileError, Refusal, address, cited, parse_address};
+use domain::article_image::{ArticleImageFile, ImageCopy, ImageFileError, Refusal, address, cited, parse_address};
 use domain::{ArticleImageId, IdError, limits};
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -79,10 +79,35 @@ fn ac_p4_t1e_uploaded_file_typed_by_content() -> R {
     Ok(())
 }
 
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend(width.to_be_bytes());
+    png.extend(height.to_be_bytes());
+    png
+}
+
 #[test]
-fn ac_p4_t1e_refusal_has_one_stored_form() {
-    for (refusal, stored) in [(Refusal::TooHeavy, "too_heavy"), (Refusal::Unreadable, "unreadable")] {
-        assert_eq!((refusal.as_str(), Refusal::parse(stored)), (stored, Some(refusal)));
+fn ac_p4_t1e_copy_size_read_from_header() -> R {
+    let max = limits::RENDER_MAX_SIDE;
+    let copy = ImageCopy::parse(png(max, 1)).map_err(|e| format!("{e:?}"))?;
+    assert_eq!((copy.size(), copy.png()), ((max, 1), &png(max, 1)[..]));
+    assert_eq!(format!("{copy:?}"), "ImageCopy(1600 × 1, 24 octets)");
+    let mut not_png = png(1, 1);
+    not_png[0] = 0;
+    let mut other_header = png(1, 1);
+    other_header[12] = b'J';
+    let short = png(1, 1)[..23].to_vec();
+    for wrong in [png(0, 1), png(1, 0), png(max + 1, 1), png(1, max + 1), not_png, other_header, short, Vec::new()] {
+        assert_eq!(ImageCopy::parse(wrong), Err(Refusal::Unreadable));
+    }
+    let mut heavy = png(2, 3);
+    heavy.resize(limits::ARTICLE_IMAGE_COPY_MAX_BYTES, 0);
+    assert_eq!(ImageCopy::parse(heavy.clone()).map(|copy| copy.size()), Ok((2, 3)));
+    heavy.push(0);
+    assert_eq!(ImageCopy::parse(heavy), Err(Refusal::TooHeavy));
+    for refusal in [Refusal::TooHeavy, Refusal::Unreadable] {
+        assert_eq!(Refusal::parse(refusal.as_str()), Some(refusal));
     }
     assert_eq!(Refusal::parse("ready"), None);
+    Ok(())
 }

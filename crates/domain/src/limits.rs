@@ -909,5 +909,8 @@ pub const ARTICLE_IMAGE_COPY_MAX_BYTES: usize = 4 * MIB;
 /// Images gardées en base, et leur poids total : la sauvegarde de la base les emporte.
 pub const ARTICLE_IMAGES_STORED_MAX: usize = 1_000;
 pub const ARTICLE_IMAGES_STORED_MAX_BYTES: i64 = 2 * 1024 * 1024 * 1024;
+/// Une image que rien ne cite est effacée ce temps après son envoi, par lots, à chaque passage de la purge.
+pub const ARTICLE_IMAGE_UNUSED_AFTER: Duration = Duration::from_hours(30 * 24);
+pub const ARTICLE_IMAGE_PURGE_BATCH_MAX: u16 = 100;
 /// Liens et images écartés que le rendu signale à l'auteur, au plus.
 pub const ARTICLE_DROPPED_MAX: usize = 50;
