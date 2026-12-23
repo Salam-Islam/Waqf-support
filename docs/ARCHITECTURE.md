@@ -59,7 +59,7 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
 - **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`, `store/src/send.rs` pour un envoi en échec ou au résultat inconnu) ; la tâche `temps_reel` l'écoute (`store::realtime::relay`) et le diffuse aux flux SSE `GET /events` (P1-T8c, identifiant seul) ; la file (volet) se relit à chaque changement, et la demande ouverte quand le flux la nomme (`data-conversation` de la page, P1-T8c2) ; la pastille d'une réponse en file se relit seule, 2 minutes au plus (P1-T20h).
 - **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2 ; lecteur du format 2, le graphe, `read_graph`). **Existe** aussi : les règles d'un article (`domain::article`, P4-T1a) et leur stockage (`store::articles`, P4-T1b), qu'aucun écran n'appelle encore. **Prévu** — le reste de `KB` (P4-T1c à P4-T1g) et le centre d'aide public (P4-T2).
 - **Existe, pas branché** — la crate `ai` (P6-T1) : port `ai::llm::LlmClient`, adaptateur compatible OpenAI (`ai::openai`), budget journalier (`ai::budget`), masquage (`ai::redact`) et modèle à réponses enregistrées (`ai::scripted`). Aucune autre crate n'en dépend : le service n'appelle aucun modèle. **Prévu** — contexte, vérifications, évaluation (P6-T2 et suivantes).
-- **Prévu** — le widget et son API publique (P3-T1 à P3-T4).
+- **Prévu** — le widget et son API publique (P3-T1 à P3-T4). Existent seulement, sans route (P3-T1a) : l'admission d'une demande (`domain::contact_form::Submission::admit`), la preuve de travail (`domain::proof_of_work`) et l'usage unique d'un défi (`store::contact_form::spend`).
 - **Prévu** — `clamd` (analyse antivirus ; P1-T7, partie restante) : aucun code ne l'appelle.
 - **Prévu** — le stockage objet S3 (les bruts sont sur disque local, `FsBlobStore` ; S3 en P2) et l'export d'audit en Object Lock (P2-T14).
 - **Prévu** — `/metrics` et `/readyz` complet (IMAP, espace disque) : seuls `/healthz` et `/readyz` (base) existent.
@@ -114,6 +114,7 @@ domain ──► (rien d'externe sauf std, thiserror, unicode-normalization, uui
 | `Clock` | Heure courante | `SystemClock` | `FakeClock` (contrôlable) | **Existe** (`web::clock::SystemClock`, `testkit::FakeClock`) |
 | `Rng` | Aléa **non secret** (simulation, jitter) | `OsRng` | `SeededRng` | **Existe** : trait et `testkit::SeededRng` ; aucun adaptateur de prod `OsRng` n'est implémenté |
 | `SecretRng` | Octets secrets (jetons, sessions, codes de récupération) ; jamais déterministe | adossé à `getrandom` (P0-T8a) | aucun : pas de version à graine, par construction | **Existe** (`web::os_rng::OsSecretRng`) |
+| `ChallengeCrypto` (`domain::proof_of_work`) | HMAC et SHA-256 des défis du formulaire de contact ; la clé ne traverse pas le domaine | `web::contact_challenge::ChallengeKey` | hachage de remplacement dans les tests | **Existe** (P3-T1a, aucune route ne l'appelle encore) |
 | `InboundMailSource` | Lire les emails entrants (lots bornés, `\Seen` après COMMIT seulement) | `ImapIdleSource` | `MemorySource` (crate `mail`, pour les tests et `sim`, jamais construite par `app`), Dovecot (intégration, `just mail-test`) | **Existe** (`mail::imap::ImapIdleSource`, `mail::memory::MemorySource`) |
 | `MailSender` | Envoyer | `SmtpSender` | `MemorySender` (avec pannes injectables), Mailpit | **Existe** sous le nom `OutboundMail` (`mail::smtp::SmtpSender`) ; `MemorySender` : **Prévu** ; le trait `MailSender` n'existe pas |
 | `BlobStore` | Brut des emails, rangé par son SHA-256 (`put` calcule la clé, `get` la revérifie, 25 Mio au plus) ; bloquant | `FsBlobStore` (`store::blobs`, disque local) ; S3 en P2, même port | `FsBlobStore` sur un dossier jetable | **Existe** (disque local) ; S3 **Prévu** (P2) |
@@ -369,7 +370,8 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | GET | `/w/v1/search?q&lang` | public | Widget | **Prévu** (P3-T1) |
 | GET | `/w/v1/bot?lang` | public | Table d'écrans de la version en ligne (BOT §9) ; aucun paramètre de version, aucune session | **Prévu** (P5-T4) |
 | POST | `/w/v1/bot/step` | public | Pas suivant calculé par le serveur, pour l'IA seulement (le bot à boutons suit la table) | **Prévu** (P7-T1) |
-| POST | `/w/v1/conversations` | public | Création (preuve de travail + limites) | **Prévu** (P3-T1) |
+| GET | `/w/v1/challenge` | public | Défi de preuve de travail signé | **Prévu** (P3-T1d) |
+| POST | `/w/v1/conversations` | public | Création (preuve de travail + limites) | **Prévu** (P3-T1d) |
 | GET/POST | `/w/v1/track/{token}` | public (jeton) | Suivi | **Prévu** (P3-T3) |
 
 Existent en plus de ce tableau : `/parole`, `/c/{number}/files…`, `/c/{number}/preview`, `/invitation/…`, `/login/recovery`, `/passkeys…`, `/reauth…`, `/recovery-codes`, `/sessions/others`, `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}`, `/static/…`, `/healthz`, `/readyz`, `/tasksz`.

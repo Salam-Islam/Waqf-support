@@ -827,7 +827,16 @@ CREATE TABLE kb_feedback (
 );
 
 -- ===== Widget =====
--- État : Prévu (P3-T3). Aucune migration ne la crée.
+-- État : Existe (migration 0097, P3-T1a). Défis de preuve de travail déjà utilisés : la clé primaire garantit l'usage
+-- unique. Écrite dans la transaction qui crée la demande (P3-T1b) ; oubliée une heure après l'échéance du défi
+-- (`limits::WIDGET_SPENT_GRACE`), 100 lignes au plus par passage. app_rw : SELECT, INSERT, DELETE ; rien pour app_ro.
+-- Aucune donnée personnelle, aucun lien avec la demande.
+CREATE TABLE contact_form_challenges (
+  nonce      bytea PRIMARY KEY CHECK (octet_length(nonce) = 16),
+  expires_at timestamptz NOT NULL                      -- index contact_form_challenges_expires_at_idx
+);
+
+-- État : Prévu (P3-T1c). Aucune migration ne la crée.
 CREATE TABLE tracking_tokens (
   token_hash       bytea PRIMARY KEY,             -- SHA-256 du jeton de 128 bits
   conversation_id  uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,

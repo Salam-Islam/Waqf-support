@@ -238,10 +238,10 @@ where
         hyper::client::conn::http1::handshake(io).await.map_err(|_| LlmError::Unavailable)?;
     let driver = tokio::spawn(connection);
     let result = async {
-        let response = sender.send_request(request).await.map_err(|_| LlmError::Unavailable)?;
+        let response = sender.send_request(request).await.map_err(|_| LlmError::Interrupted)?;
         let status = response.status();
         let body = Limited::new(response.into_body(), limits::AI_REPLY_MAX_BYTES).collect().await.map_err(|e| {
-            if e.downcast_ref::<LengthLimitError>().is_some() { LlmError::ReplyTooLarge } else { LlmError::Unavailable }
+            if e.downcast_ref::<LengthLimitError>().is_some() { LlmError::ReplyTooLarge } else { LlmError::Interrupted }
         })?;
         Ok((status, body.to_bytes()))
     }
@@ -252,8 +252,11 @@ where
 
 /// Lit `choices[0].message.content` ; le raisonnement (`reasoning_content`) n'est jamais repris.
 fn parse(status: StatusCode, body: &[u8], max_output_tokens: u32) -> Result<ChatReply, LlmError> {
-    if !status.is_success() {
-        return Err(LlmError::Unavailable);
+    match status {
+        s if s.is_success() => {}
+        StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS => return Err(LlmError::Unavailable),
+        s if s.is_redirection() || s.is_client_error() => return Err(LlmError::Rejected),
+        _ => return Err(LlmError::Interrupted),
     }
     let json: Value = serde_json::from_slice(body).map_err(|_| LlmError::Malformed)?;
     let choice = json.get("choices").and_then(|c| c.get(0)).ok_or(LlmError::Malformed)?;
