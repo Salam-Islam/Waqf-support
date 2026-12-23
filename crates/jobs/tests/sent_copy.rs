@@ -13,7 +13,7 @@ use domain::mailbox::{SentMessageId, SourceError};
 use domain::ports::{BlobStore, Deposited, OutboundMail, OutgoingMail, SendFailure, SentDeposit};
 use domain::timestamp::Timestamp;
 use jobs::outbox::{Outcome, run_once};
-use jobs::sent_copy::{Copied, MissingFolders, run_batch};
+use jobs::sent_copy::{Alerts, Copied, run_batch};
 use mail::reply::{ReplyKey, ReplyKeys};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -152,20 +152,20 @@ async fn send(
 }
 
 async fn pass(app: &PgPool, folder: &Folder, at: i64) -> Result<Copied, Error> {
-    pass_with(app, folder, None, &MissingFolders::default(), at).await
+    pass_with(app, folder, None, &Alerts::default(), at).await
 }
 
 async fn pass_with(
     app: &PgPool,
     folder: &Folder,
     blobs: Option<&FsBlobStore>,
-    missing: &MissingFolders,
+    alerts: &Alerts,
     at: i64,
 ) -> Result<Copied, Error> {
     let connect = |_: &MailboxConfig| Ok::<_, SourceError>(Shared(folder));
     let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(at)?);
     let (keys, prefix) = (keys()?, ConversationPrefix::parse("WS")?);
-    Ok(run_batch(app, keys.signer(), &prefix, blobs, connect, missing, &clock).await?)
+    Ok(run_batch(app, keys.signer(), &prefix, blobs, connect, alerts, &clock).await?)
 }
 
 /// Lignes de copie : (déposée, abandonnée, annulée, essais, code).
@@ -191,8 +191,21 @@ async fn reply_state(pool: &PgPool) -> Result<String, Error> {
     .await?)
 }
 
+const LOST: &str = "copie dans « Envoyés » perdue : la réponse, elle, est partie";
+
+/// Combien de lignes `ERROR` portent ce message depuis le dernier appel : ce que voit la surveillance.
+fn errors(capture: &Capture, message: &str) -> usize {
+    let lines = capture.messages(message);
+    lines.iter().filter(|line| line.get("level").is_some_and(|level| level == "ERROR")).count()
+}
+
 const fn copied(added: u32, present: u32, failed: u32) -> Copied {
     Copied { added, present, failed }
+}
+
+#[test]
+fn ac_p1_t9b_pass_counts_every_copy() {
+    assert_eq!(copied(1, 2, 4).handled(), 7);
 }
 
 /// La copie est, à l'octet près, l'email parti, sous son `Message-ID` ; une seule, pas avant une minute.
@@ -307,7 +320,7 @@ async fn ac_p1_t9b_copy_given_up_after_72_hours() -> TestResult {
     assert_eq!(pass(&app, &folder, T0 + 72 * HOUR - 1).await?, copied(0, 0, 1));
     let (capture, _guard) = Capture::install();
     assert_eq!(pass(&app, &folder, T0 + 72 * HOUR).await?, copied(0, 0, 0));
-    assert_eq!(capture.messages("copies dans « Envoyés » abandonnées : dépôt impossible trop longtemps").len(), 1);
+    assert_eq!(errors(&capture, "copies dans « Envoyés » abandonnées : dépôt impossible trop longtemps"), 1);
     assert_eq!(lines(&pool).await?, [(false, true, false, 1, Some("imap_auth".to_owned()))]);
     assert_eq!(reply_state(&pool).await?, state);
     Ok(())
@@ -322,14 +335,14 @@ async fn ac_p1_t9b_missing_folder_alerts_once() -> TestResult {
     let app = app_pool(&pool).await?;
     send(&app, Ok(()), None).await?;
     let folder = Folder::new(vec![Act::Fail(SourceError::FolderMissing); 3]);
-    let missing = MissingFolders::default();
+    let alerts = Alerts::default();
     let (capture, _guard) = Capture::install();
     let alert = "dossier « Envoyés » introuvable : copies des réponses non déposées, régler `mailboxes.sent_folder`";
     let warning = "copie dans « Envoyés » non déposée";
     let mut at = DUE;
     let mut logged = Vec::new();
     for (delay, message, lines) in [(60, alert, 1), (300, alert, 0), (900, warning, 1)] {
-        assert_eq!(pass_with(&app, &folder, None, &missing, at).await?, copied(0, 0, 1));
+        assert_eq!(pass_with(&app, &folder, None, &alerts, at).await?, copied(0, 0, 1));
         let found = capture.messages(message);
         assert_eq!(found.len(), lines, "{message}");
         logged.extend(found);
@@ -340,7 +353,12 @@ async fn ac_p1_t9b_missing_folder_alerts_once() -> TestResult {
     for private in ["@", "Nadia", "Aïcha", "corrigé", "Écran noir", MESSAGE] {
         assert!(!text.contains(private), "{private} : {text}");
     }
-    assert_eq!(pass_with(&app, &folder, None, &missing, at).await?, copied(1, 0, 0));
+    assert_eq!(pass_with(&app, &folder, None, &alerts, at).await?, copied(1, 0, 0));
+    reply(&pool, "0190a8f0-0000-7000-8000-0000000000e2").await?;
+    send(&app, Ok(()), None).await?;
+    let folder = Folder::new(vec![Act::Fail(SourceError::FolderMissing)]);
+    assert_eq!(pass_with(&app, &folder, None, &alerts, at + 60 * SECOND).await?, copied(0, 0, 1));
+    assert_eq!(errors(&capture, alert), 1, "nouvelle panne, nouvelle alerte");
     Ok(())
 }
 
@@ -402,8 +420,9 @@ async fn ac_p1_t9b_never_deposits_a_different_email() -> TestResult {
     reply(&pool, "0190a8f0-0000-7000-8000-0000000000e2").await?;
     send(&app, Ok(()), None).await?;
     let folder = Folder::default();
+    let (capture, _guard) = Capture::install();
     assert_eq!(pass(&app, &folder, DUE).await?, copied(1, 0, 1));
-    assert_eq!(folder.calls(), 1);
+    assert_eq!((folder.calls(), errors(&capture, LOST)), (1, 1));
     let dead = (false, true, false, 1, Some("compose_failed".to_owned()));
     assert_eq!(lines(&pool).await?, [dead, (true, false, false, 1, None)]);
     Ok(())
@@ -415,10 +434,7 @@ async fn ac_p1_t9b_copy_carries_the_attached_file() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("copie-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
-    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-    let blobs = FsBlobStore::open(&dir)?;
+    let blobs = blob_store("copie")?;
     let content = b"%PDF-1.4\nfacture\n%%EOF\n";
     let sha = store::blobs::sha256(content);
     assert_eq!(blobs.put(content)?, sha);
@@ -435,8 +451,150 @@ async fn ac_p1_t9b_copy_carries_the_attached_file() -> TestResult {
     let mail = send(&app, Ok(()), Some(&blobs)).await?;
     assert!(String::from_utf8_lossy(&mail.raw).contains("facture.pdf"));
     let folder = Folder::default();
-    assert_eq!(pass_with(&app, &folder, Some(&blobs), &MissingFolders::default(), DUE).await?, copied(1, 0, 0));
+    assert_eq!(pass_with(&app, &folder, Some(&blobs), &Alerts::default(), DUE).await?, copied(1, 0, 0));
     assert_eq!(folder.copies().pop().map(|(_, raw)| raw), Some(mail.raw));
-    std::fs::remove_dir_all(&dir)?;
     Ok(())
+}
+
+/// La réponse cite l'email reçu, dans le texte et par ses identifiants tels que le client les a écrits (relus dans le
+/// brut) : la copie aussi, à l'octet près.
+#[tokio::test]
+async fn ac_p1_t9b_copy_quotes_the_answered_email() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let blobs = blob_store("copie-citation")?;
+    let raw = b"Message-ID: <Client-1@EXAMPLE.net>\r\nReferences: <client-0@Example.NET>\r\n\r\nBonjour";
+    sqlx::query(
+        "WITH m AS (INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text, created_at)
+                    VALUES ('0190a8f0-0000-7000-8000-0000000000e0', '0190a8f0-0000-7000-8000-0000000000c1', 'inbound',
+                            '0190a8f0-0000-7000-8000-0000000000d1', 'L''écran reste noir.', 'epoch') RETURNING id)
+         INSERT INTO email_meta (message_id_pk, rfc_message_id, message_id_hash, raw_sha256, in_reply_to, references_ids,
+                                 from_address, auth_results, category)
+         SELECT id, 'Client-1@example.net', decode(repeat('01', 32), 'hex'), $1, 'client-0@example.net',
+                ARRAY['client-0@example.net'], 'nadia@example.net', '{}', 'human' FROM m",
+    )
+    .bind(blobs.put(raw)?.as_bytes().as_slice())
+    .execute(&pool)
+    .await?;
+    let mail = send(&app, Ok(()), Some(&blobs)).await?;
+    let text = String::from_utf8(mail.raw.clone())?;
+    for cited in [
+        "In-Reply-To: <Client-1@EXAMPLE.net>",
+        "References: <client-0@Example.NET> <Client-1@EXAMPLE.net>",
+        "reste noir",
+    ] {
+        assert!(text.contains(cited), "{cited} : {text}");
+    }
+    let folder = Folder::default();
+    assert_eq!(pass_with(&app, &folder, Some(&blobs), &Alerts::default(), DUE).await?, copied(1, 0, 0));
+    assert_eq!(folder.copies().pop().map(|(_, raw)| raw), Some(mail.raw));
+    Ok(())
+}
+
+/// Mot de passe refusé : le dépôt suit le rythme de l'envoi (même compte), et un refus au dépôt attend une heure tout de
+/// suite.
+#[tokio::test]
+async fn ac_p1_t9b_refused_password_is_not_hammered() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    send(&app, Ok(()), None).await?;
+    reply(&pool, "0190a8f0-0000-7000-8000-0000000000e2").await?;
+    send(&app, Err(SendFailure::Auth { code: Some(535) }), None).await?;
+    let next: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM next_attempt_at) * 1000000)::bigint FROM outbox
+         WHERE kind = 'send_email' AND sent_at IS NULL",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let folder = Folder::new(vec![Act::Fail(SourceError::AuthFailed)]);
+    sqlx::query("UPDATE outbox SET next_attempt_at = 'epoch' WHERE kind = 'sent_copy'").execute(&pool).await?;
+    assert_eq!(pass(&app, &folder, next - 1).await?, copied(0, 0, 0));
+    assert_eq!(folder.calls(), 0, "l'envoi attend : le dépôt aussi");
+    assert_eq!(pass(&app, &folder, next).await?, copied(0, 0, 1));
+    assert_eq!(pass(&app, &folder, next + HOUR - 1).await?, copied(0, 0, 0));
+    assert_eq!(folder.calls(), 1);
+    assert_eq!(pass(&app, &folder, next + HOUR).await?, copied(1, 0, 0));
+    Ok(())
+}
+
+/// Boîte passée en marche parallèle, ou dont le serveur range désormais la copie, entre l'envoi et le dépôt : la ligne est
+/// annulée, rien n'est déposé, même si le réglage revient.
+#[tokio::test]
+async fn ac_p1_t9b_mailbox_settings_are_read_again() -> TestResult {
+    for (change, back) in [
+        ("UPDATE mailboxes SET send_mode = 'parallel'", "UPDATE mailboxes SET send_mode = 'live'"),
+        ("UPDATE mailboxes SET sent_copy = 'server'", "UPDATE mailboxes SET sent_copy = 'append'"),
+    ] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool).await?;
+        let app = app_pool(&pool).await?;
+        send(&app, Ok(()), None).await?;
+        sqlx::query(change).execute(&pool).await?;
+        let cap = testkit::send_worker_capability();
+        let claimed = store::sent_copy::claim(&app, &cap, Timestamp::from_unix_micros(DUE)?).await?;
+        assert_eq!(claimed, None, "{change} : jamais réservée, même avant l'annulation");
+        let folder = Folder::default();
+        assert_eq!(pass(&app, &folder, DUE).await?, copied(0, 0, 0), "{change}");
+        assert_eq!(lines(&pool).await?, [(false, false, true, 0, None)], "{change}");
+        sqlx::query(back).execute(&pool).await?;
+        assert_eq!(pass(&app, &folder, DUE + HOUR).await?, copied(0, 0, 0), "{change}");
+        assert_eq!(folder.calls(), 0);
+    }
+    Ok(())
+}
+
+/// Une copie qui ne se refait pas (trace de l'envoi absente) se clôt, avec une alerte ; la suivante passe au même passage.
+#[tokio::test]
+async fn ac_p1_t9b_unreadable_line_does_not_stop_the_pass() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    send(&app, Ok(()), None).await?;
+    reply(&pool, "0190a8f0-0000-7000-8000-0000000000e2").await?;
+    send(&app, Ok(()), None).await?;
+    sqlx::query("DELETE FROM outbound_emails WHERE message_id = $1::uuid").bind(MESSAGE).execute(&pool).await?;
+    let folder = Folder::default();
+    let (capture, _guard) = Capture::install();
+    assert_eq!(pass(&app, &folder, DUE).await?, copied(1, 0, 1));
+    assert_eq!(errors(&capture, LOST), 1);
+    let dead = (false, true, false, 1, Some("compose_failed".to_owned()));
+    assert_eq!(lines(&pool).await?, [dead, (true, false, false, 1, None)]);
+    Ok(())
+}
+
+/// Dépôt refusé par le serveur (boîte pleine) : une seule alerte, nouvel essai plus tard. Email trop gros : perdu tout de
+/// suite, avec une alerte.
+#[tokio::test]
+async fn ac_p1_t9b_refused_copy_is_reported() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    send(&app, Ok(()), None).await?;
+    let folder = Folder::new(vec![
+        Act::Fail(SourceError::Protocol),
+        Act::Fail(SourceError::Protocol),
+        Act::Fail(SourceError::TooLarge),
+    ]);
+    let alerts = Alerts::default();
+    let (capture, _guard) = Capture::install();
+    let failed = |dead, tries| (false, dead, false, tries, Some("copy_failed".to_owned()));
+    let refused = "dépôt dans « Envoyés » refusé par le serveur : boîte pleine ?";
+    for (at, message, count, line) in [
+        (DUE, refused, 1, failed(false, 1)),
+        (DUE + 60 * SECOND, refused, 0, failed(false, 2)),
+        (DUE + HOUR, LOST, 1, failed(true, 3)),
+    ] {
+        assert_eq!(pass_with(&app, &folder, None, &alerts, at).await?, copied(0, 0, 1));
+        assert_eq!((errors(&capture, message), lines(&pool).await?), (count, vec![line]));
+    }
+    Ok(())
+}
+
+fn blob_store(test: &str) -> Result<FsBlobStore, Error> {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(FsBlobStore::open(&dir)?)
 }

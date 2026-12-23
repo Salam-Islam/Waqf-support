@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use async_imap::error::Error as ImapError;
 use async_imap::imap_proto::{MailboxDatum, Response, Status};
-use async_imap::types::NameAttribute;
+use async_imap::types::{Name, NameAttribute};
 use async_imap::{Client, Session};
 use domain::limits;
 use domain::mailbox::{FetchBatch, Fetched, ImapUid, MailCursor, MailFolder, SentMessageId, SourceError, UidValidity};
@@ -311,7 +311,7 @@ impl ImapIdleSource {
     /// lui-même (boîte pleine, email trop gros pour ce serveur) est `Protocol` : le dossier, lui, vient de s'ouvrir.
     async fn deposit_sent_now(&mut self, id: &SentMessageId, raw: &[u8]) -> Result<Deposited, SourceError> {
         if raw.len() > limits::MAX_RAW_EMAIL_BYTES {
-            return Err(SourceError::Protocol);
+            return Err(SourceError::TooLarge);
         }
         let mut session = self.session().await?;
         let folder = match &self.settings.sent_folder {
@@ -319,7 +319,17 @@ impl ImapIdleSource {
             None => Self::special_sent(&mut session).await?,
         };
         session.get_mut().reset();
-        bounded(session.examine(&folder)).await?;
+        match bounded(session.examine(&folder)).await {
+            // Un `NO` peut être passager : le dossier n'est introuvable que si le serveur ne le liste pas.
+            Err(SourceError::FolderMissing) => {
+                let known = Self::folders(&mut session).await?;
+                let listed = known.iter().any(|name| {
+                    name.name() == folder && !name.attributes().iter().any(|a| matches!(a, NameAttribute::NoSelect))
+                });
+                return Err(if listed { SourceError::Protocol } else { SourceError::FolderMissing });
+            }
+            other => other?,
+        };
         let query = format!("HEADER Message-ID \"{}\"", id.as_str());
         if !Self::search(&mut session, &query).await?.is_empty() {
             self.session = Some(session);
@@ -338,15 +348,18 @@ impl ImapIdleSource {
 
     /// Le dossier que le serveur annonce `\Sent` (SPECIAL-USE, RFC 6154), quel que soit son nom ou sa langue.
     async fn special_sent(session: &mut ImapSession) -> Result<String, SourceError> {
+        let names = Self::folders(session).await?;
+        let sent = names.iter().find(|name| name.attributes().contains(&NameAttribute::Sent));
+        sent.map(|name| name.name().to_owned()).ok_or(SourceError::FolderMissing)
+    }
+
+    /// Tous les dossiers que le serveur liste.
+    async fn folders(session: &mut ImapSession) -> Result<Vec<Name>, SourceError> {
         session.get_mut().reset();
         let names = bounded(session.list(Some(""), Some("*"))).await?;
         let names = bounded(names.try_collect::<Vec<_>>()).await?;
-        // async-imap rend une liste vide quand la connexion est coupée ; une boîte a toujours au moins `INBOX`.
-        if names.is_empty() {
-            return Err(SourceError::Unavailable);
-        }
-        let sent = names.iter().find(|name| name.attributes().contains(&NameAttribute::Sent));
-        sent.map(|name| name.name().to_owned()).ok_or(SourceError::FolderMissing)
+        // async-imap rend une liste vide quand la connexion est coupée ou la commande refusée ; une boîte a au moins `INBOX`.
+        if names.is_empty() { Err(SourceError::Unavailable) } else { Ok(names) }
     }
 
     /// Les UID que trouve cette recherche. `uid_search` d'async-imap lit un `NO` ou un `BAD` final comme une liste vide

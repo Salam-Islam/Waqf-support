@@ -466,7 +466,7 @@ async fn settle_unknown(
     if blobs.is_err() {
         tracing::error!("stockage des fichiers joints illisible : copies des réponses non déposées dans Envoyés");
     }
-    let missing = jobs::sent_copy::MissingFolders::default();
+    let alerts = jobs::sent_copy::Alerts::default();
     let connect = |mailbox: &MailboxConfig| {
         let secret = mail::SecretRef::check(mailbox.secret_ref.clone(), &credentials_dir)
             .map_err(|_| domain::mailbox::SourceError::SecretUnavailable)?;
@@ -499,7 +499,7 @@ async fn settle_unknown(
             &prefix,
             blobs.as_ref(),
             connect,
-            &missing,
+            &alerts,
             &web::SystemClock,
         );
         let (timed, copied) = jobs::pass_log::watch(Task::SentCopy, copies).await;

@@ -592,7 +592,7 @@ pub const SENT_COPY_DELAY: Duration = Duration::from_secs(60);
 pub const SENT_COPY_MAX_AGE: Duration = Duration::from_hours(72);
 /// Copie dans « Envoyés » : dépôts au plus par passage (`SETTLE_POLL_INTERVAL`), un seul email en mémoire à la fois.
 pub const SENT_COPY_BATCH_MAX: u32 = 10;
-/// Copie dans « Envoyés » : durée maximale d'un dépôt entier (connexion, recherche, envoi du contenu) ; une minute sous
+/// Copie dans « Envoyés » : durée maximale d'un dépôt entier (email recomposé, connexion, recherche, envoi) ; une minute sous
 /// `OUTBOX_LEASE_SECS`, pour noter l'issue avant qu'un autre travailleur puisse reprendre la ligne.
 pub const SENT_COPY_SESSION_MAX: Duration = Duration::from_secs(SMTP_SESSION_MAX_SECS);
 /// Catalogue de tags (P1-T11b) : longueur d'un slug et d'un libellé (en caractères).

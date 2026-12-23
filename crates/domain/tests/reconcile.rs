@@ -146,6 +146,7 @@ fn ac_p2_t10_source_error_codes_carry_no_data() {
         SourceError::UidValidityMismatch,
         SourceError::SecretUnavailable,
         SourceError::TooMany,
+        SourceError::TooLarge,
     ]
     .map(|e| e.code());
     assert_eq!(
@@ -159,7 +160,8 @@ fn ac_p2_t10_source_error_codes_carry_no_data() {
             "protocol",
             "protocol",
             "secret_unavailable",
-            "too_many"
+            "too_many",
+            "protocol"
         ]
     );
 }
