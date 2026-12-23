@@ -3256,6 +3256,8 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
       await context.close();
     }
   }
+  // Une autre demande : sur une machine lente, le brouillon des écrans ci-dessus est enregistré et reviendrait ici.
+  const fresh = replyableConversation("Actions sous le champ, suite");
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
   await tab.setViewportSize(laptop);
   const problems: string[] = [];
@@ -3263,7 +3265,7 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
   tab.on("console", (msg) => {
     if (msg.type() === "error") problems.push(msg.text());
   });
-  await tab.goto(`/c/WS-${number}`);
+  await tab.goto(`/c/WS-${fresh}`);
   const field = tab.locator("#reply-body");
   for (let i = 0; i < 2; i++) {
     await insert(tab);
@@ -3297,7 +3299,7 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
   await expect(queued(tab)).toBeHidden();
   const row = sql(`SELECT cardinality(r.tags) || ' ' || r.assign || ' ' || coalesce(r.status, '-') FROM reply_actions r
                    JOIN messages m ON m.id = r.message_id JOIN conversations c ON c.id = m.conversation_id
-                   WHERE c.number = ${number}`);
+                   WHERE c.number = ${fresh}`);
   expect(row).toBe("1 me -");
   expect(problems).toEqual([]);
   await context.close();
