@@ -12,7 +12,7 @@ use domain::article_image::{ArticleImageFile, ImageFileError, address};
 use store::article_images::{self, ImageState};
 use store::articles::ArticlesError;
 
-use crate::help_center::{Editor, internal};
+use crate::help_center::{BackgroundEditor, Editor, internal};
 use crate::reply_files::received;
 use crate::{AppState, no_store};
 
@@ -42,12 +42,17 @@ pub(crate) async fn upload(State(state): State<AppState>, editor: Editor, body: 
     }
 }
 
-/// `pending`, `ready`, ou la raison du refus (`too_heavy`, `unreadable`) ; 404 si l'image n'existe pas ou plus.
-pub(crate) async fn progress(State(state): State<AppState>, editor: Editor, Path(id): Path<String>) -> Response {
+/// `pending`, `ready`, ou la raison du refus (`too_heavy`, `unreadable`) ; 404 si l'image n'existe pas ou plus. La page le
+/// demande d'elle-même : ce n'est pas une activité de la personne.
+pub(crate) async fn progress(
+    State(state): State<AppState>,
+    BackgroundEditor(edit): BackgroundEditor,
+    Path(id): Path<String>,
+) -> Response {
     let Ok(id) = ArticleImageId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
     let read = async {
         let mut conn = state.pool.acquire().await?;
-        article_images::state(&mut conn, &editor.edit, id).await
+        article_images::state(&mut conn, &edit, id).await
     };
     match read.await {
         Ok(Some(ImageState::Pending)) => no_store("pending".into_response()),

@@ -136,8 +136,10 @@ rester utilisable et ne jamais déborder sur un téléphone.
   Traduction (P4-T1f3a) : sous l'en-tête, les autres langues avec leur état et « Traduire en ». L'original se lit de l'autre côté de
   la saisie, au-dessus de l'aperçu, dans un panneau ouvert qui se replie (dessous sous 48 rem) ; chaque côté a sa langue et son sens
   d'écriture. S'il a changé, le panneau le dit et mène à la comparaison ; « Traduction à jour », bouton à trait, est sous « Enregistrer ».
+  Langue déjà traduite entre-temps : le refus mène à la traduction existante.
   Image (P4-T1f3b) : panneau replié sous « Enregistrer », fichier puis texte de remplacement ; Entrée envoie, l'image s'écrit au curseur
   (à la fin si le champ n'a pas encore servi) et le focus revient au texte. Une ligne par image dit où elle en est, hors du panneau.
+  « Enregistrer » ou un geste pendant l'envoi attend, puis se fait seul ; si l'envoi échoue, il ne se fait pas, et la ligne le dit.
 - Aucune demande choisie : une étoile à huit branches et une phrase. L'autre place du motif est le pied de la navigation,
   jamais sous un texte de la liste.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.

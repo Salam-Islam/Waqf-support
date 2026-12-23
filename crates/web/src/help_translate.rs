@@ -137,7 +137,7 @@ pub(crate) fn beside(tr: &i18n::Tr<'_>, article: &Article, family: &Family) -> B
         }
     });
     let follows = match article.link {
-        Link::Translation { source, freshness: Freshness::Late, .. } => Some(source),
+        Link::Translation { source, freshness: Freshness::Late | Freshness::LateAndWithdrawn, .. } => Some(source),
         _ => None,
     };
     let shown = original.as_ref().zip(latest.zip(published.as_ref()));
@@ -154,6 +154,10 @@ struct TranslatePage<'a> {
     csrf_token: String,
     writer: String,
     error: Option<Refusal>,
+    /// La traduction qui existe déjà dans cette langue.
+    there: Option<String>,
+    /// La version de l'original que la traduction suivra.
+    source: i32,
     /// Nom de la langue où l'on traduit.
     language: String,
     o: Original,
@@ -176,27 +180,50 @@ async fn published_original(
     Ok(published.map(|published| (article, latest, published)))
 }
 
+/// Un refus, avec les versions de l'original que la personne a lues.
+struct Stopped {
+    why: Refusal,
+    /// Celle que la page envoyait.
+    source: ArticleVersion,
+    /// La plus ancienne lue pendant l'écriture : les différences partent d'elle.
+    since: ArticleVersion,
+    there: Option<ArticleId>,
+}
+
 async fn show(
     state: &AppState,
     headers: &HeaderMap,
     editor: &Editor,
     (original, number, published): (Article, ArticleVersion, Published),
-    (error, draft): (Option<Refusal>, Draft),
+    (stopped, draft): (Option<Stopped>, Draft),
 ) -> Response {
+    let error = stopped.as_ref().map(|s| s.why);
+    let since = stopped.as_ref().map(|s| s.since).filter(|since| *since < number);
+    // Seul le refus qui dit « l'original a changé » passe à la nouvelle version ; un autre garde celle qui a été lue.
+    let source = stopped.as_ref().filter(|s| s.why.2 != CHANGED).map_or(number, |s| s.source);
     let page = with_nav(state, headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
         render(&TranslatePage {
             nav,
             csrf_token,
             writer: editor.edit.agent().to_string(),
             error,
+            there: stopped.and_then(|s| s.there).map(id_text),
+            source: source.get(),
             language: language_name(&tr, &draft.lang),
-            o: reading(&tr, &original, (number, &published), None),
+            o: reading(&tr, &original, (number, &published), since),
             dir: direction(&draft.lang),
             draft,
             tr,
         })
     });
     with_status(page.await, error)
+}
+
+/// L'article de ce groupe dans cette langue, s'il se lit.
+async fn translated(state: &AppState, id: ArticleId, lang: &str) -> Result<Option<ArticleId>, ArticlesError> {
+    let mut conn = state.pool.acquire().await?;
+    let group = readable(articles::group(&mut conn, id).await)?.unwrap_or_default();
+    Ok(group.into_iter().find(|a| a.locale.as_str() == lang).map(|a| a.id))
 }
 
 pub(crate) async fn new(
@@ -213,10 +240,7 @@ pub(crate) async fn new(
     };
     let read = async {
         let Some(found) = published_original(&state, id).await? else { return Ok(None) };
-        let mut conn = state.pool.acquire().await?;
-        let there = readable(articles::group(&mut conn, id).await)?.unwrap_or_default();
-        let there = there.into_iter().find(|a| a.locale.as_str() == lang).map(|a| a.id);
-        Ok::<_, ArticlesError>(Some((found, there)))
+        Ok::<_, ArticlesError>(Some((found, translated(&state, id, lang).await?)))
     };
     match read.await {
         Ok(Some((_, Some(there)))) => no_store(Redirect::to(&format!("/kb/{}", id_text(there))).into_response()),
@@ -231,12 +255,16 @@ pub(crate) async fn new(
     }
 }
 
+/// Les deux refus propres à une traduction, en clés de traduction.
+const TAKEN: &str = "kb-error-language-taken";
+const CHANGED: &str = "kb-error-original";
+
 /// Ce qu'un refus de la base dit à la personne ; `None` : une panne.
 fn refused(error: &ArticlesError) -> Option<Refusal> {
     match error {
-        ArticlesError::LanguageTaken => Some((StatusCode::CONFLICT, "", "kb-error-language-taken")),
+        ArticlesError::LanguageTaken => Some((StatusCode::CONFLICT, "", TAKEN)),
         // La version lue n'est plus la dernière.
-        ArticlesError::Source => Some((StatusCode::CONFLICT, "", "kb-error-original")),
+        ArticlesError::Source => Some((StatusCode::CONFLICT, "", CHANGED)),
         error => refusal(error),
     }
 }
@@ -286,9 +314,16 @@ pub(crate) async fn create(
         }
     };
     // L'original est relu : après un conflit, sa nouvelle version est montrée et c'est elle que suit l'envoi suivant.
-    match published_original(&state, id).await {
-        Ok(Some(found)) => show(&state, &headers, &editor, found, (Some(why), draft)).await,
-        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+    let since = version_in(&form, "since").map_or(source, |since| since.min(source));
+    let read = async {
+        let there = if why.2 == TAKEN { translated(&state, id, &draft.lang).await? } else { None };
+        Ok::<_, ArticlesError>((published_original(&state, id).await?, there))
+    };
+    match read.await {
+        Ok((Some(found), there)) => {
+            show(&state, &headers, &editor, found, (Some(Stopped { why, source, since, there }), draft)).await
+        }
+        Ok((None, _)) => StatusCode::NOT_FOUND.into_response(),
         Err(error) => failed(&error),
     }
 }

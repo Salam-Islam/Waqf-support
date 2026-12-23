@@ -10,12 +10,16 @@
 </div>
 </header>
 {%- if let Some(why) = error %}
-<p role="alert" class="form-error" id="kb-problem" data-invalid="{{ why.1 }}" tabindex="-1" autofocus>{% include "help_refused.html" %}</p>
+<p role="alert" class="form-error" id="kb-problem" data-invalid="{{ why.1 }}" tabindex="-1" autofocus>{% include "help_refused.html" %}{% if let Some(there) = there %} <a href="/kb/{{ there }}">{{ tr.msg("kb-error-language-open") }}</a>{% endif %}</p>
 {%- endif %}
 <div class="face">
 <form class="response-form" method="post" action="/kb/{{ o.id }}/translate" hx-post="/kb/{{ o.id }}/translate" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="lang" value="{{ draft.lang }}">
-<input type="hidden" name="source" value="{{ o.number }}">
+{#- La version de l'original lue en écrivant : `waqf-compose.js` la garde avec le brouillon et la remet. #}
+<input type="hidden" name="source" value="{{ source }}" data-seen>
+{%- if let Some(from) = o.follows %}
+<input type="hidden" name="since" value="{{ from }}">
+{%- endif %}
 <label>{{ tr.msg("kb-field-slug") }}
 <input name="slug" data-kept data-field="kb-field-slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help" value="{{ draft.slug }}"></label>
 <p class="hint" id="slug-help">{{ tr.msg("kb-slug-help") }}</p>
