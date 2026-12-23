@@ -922,6 +922,21 @@ pub const ARTICLE_HTML_MAX_BYTES: usize = 4 * ARTICLE_BODY_MAX_BYTES;
 pub const ARTICLE_ANCHOR_MAX_CHARS: usize = 80;
 /// Minutage d'une vidéo, en secondes : 24 h ; au-delà, le lien mène au début.
 pub const ARTICLE_VIDEO_START_MAX_SECONDS: u32 = 86_400;
+/// Images d'un article (P4-T1e), différentes, au plus.
+pub const ARTICLE_IMAGES_MAX: usize = 20;
+/// Une image envoyée : une photo de téléphone entière. Recopiée dans les CHECK de la migration 0107, comme la suivante.
+pub const ARTICLE_IMAGE_MAX_BYTES: usize = 10 * MIB;
+/// Sa copie PNG, la seule servie : une photo de 1600 × 1600 à gros grain y tient ; au-delà, refusée comme trop lourde.
+pub const ARTICLE_IMAGE_COPY_MAX_BYTES: usize = 8 * MIB;
+/// Images gardées en base, et leur poids total : la sauvegarde de la base les emporte. Celles de toute version publiée un
+/// jour y restent (OPERATIONS §3).
+pub const ARTICLE_IMAGES_STORED_MAX: usize = 1_000;
+pub const ARTICLE_IMAGES_STORED_MAX_BYTES: i64 = 2 * 1024 * 1024 * 1024;
+/// Une image que rien ne cite est effacée ce temps après son envoi, par lots, à chaque passage de la purge.
+pub const ARTICLE_IMAGE_UNUSED_AFTER: Duration = Duration::from_hours(30 * 24);
+pub const ARTICLE_IMAGE_PURGE_BATCH_MAX: u16 = 100;
+/// Liens et images écartés que le rendu signale à l'auteur, au plus.
+pub const ARTICLE_DROPPED_MAX: usize = 50;
 /// Historique d'un article (P4-T1g) : versions lues par page.
 pub const ARTICLE_VERSIONS_PAGE_SIZE: usize = 50;
 /// Différences entre deux textes (`text_diff`) : au plus ce nombre de cases (lignes différentes de l'un × de l'autre,
