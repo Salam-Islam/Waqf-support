@@ -191,6 +191,9 @@ fn ac_p1_t21_whole_rewrite_carries_untouched_sources() {
     assert_eq!(carried(&shifted, &old, &v(&["a", "b2"])), (v(&["A", "B"]), true));
     // Un passage retiré de l'original, corrigé, garde sa source : toujours à retirer.
     assert_eq!(carried(&v(&["A"]), &old, &v(&["a", "b2"])), (v(&["A", "B"]), true));
+    // Deux passages de même texte : chacun reste face au sien.
+    let twins = Rewritten { passages: v(&["a", "a"]), sources: v(&["A", "B"]) };
+    assert_eq!(carried(&original, &twins, &v(&["x", "y"])), (v(&["A2", "B2"]), false));
 }
 
 proptest! {
