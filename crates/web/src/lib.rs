@@ -12,6 +12,7 @@ mod assets;
 mod attachment;
 pub mod client_ip;
 mod clock;
+pub mod contact_challenge;
 mod conversation_page;
 mod csrf;
 mod done;
