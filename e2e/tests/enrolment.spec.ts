@@ -5427,3 +5427,108 @@ test("ac_p1_t9c_cancel_without_answer_never_says_gone_e2e", async ({ browser }, 
   await expect(tab.locator("#request-error p")).toContainText("Pas de réponse du serveur");
   await context.close();
 });
+
+test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info) => {
+  // P4-T1f1 : créer, écrire, voir l'aperçu, enregistrer, être prévenu d'un conflit, tout au clavier, en français puis en
+  // arabe ; aucune violation axe, aucun débordement au téléphone, aucune erreur en console. Suit la connexion de l'admin.
+  for (const { language, choice, dir, title, typed, shown, saved, conflict } of [
+    { language: "fr", choice: 1, dir: "ltr", title: "Régler l'heure", typed: "# Étapes", shown: "Étapes", saved: "Enregistré.", conflict: "quelqu'un a enregistré" },
+    { language: "ar", choice: 2, dir: "rtl", title: "ضبط الساعة", typed: "# الخطوات", shown: "الخطوات", saved: "تم الحفظ.", conflict: "حفظ شخص آخر" },
+  ]) {
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const accessible = async (step: string) => {
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${step} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    };
+    const { keyboard } = tab;
+    await tab.goto("/inbox");
+    await tab.locator('#volet a[href="/kb"]').press("Enter");
+    await tab.waitForURL("**/kb");
+    await accessible("liste");
+    await tab.locator('main a[href="/kb/new"]').press("Enter");
+    await tab.waitForURL("**/kb/new");
+    if (language === "fr") {
+      // Aucune collection au départ : la première se crée ici.
+      await accessible("première collection");
+      await tab.locator('input[name="title"]').focus();
+      await keyboard.type("Premiers pas");
+      await keyboard.press("Tab");
+      await keyboard.type("premiers-pas");
+      await keyboard.press("Enter");
+    }
+    const body = tab.locator('textarea[name="body"]');
+    const heading = tab.locator('input[name="title"]');
+    await expect(body).toBeVisible();
+    // Une seule collection : déjà choisie. La langue choisie donne son sens d'écriture aux champs.
+    await tab.locator('select[name="collection"]').focus();
+    await keyboard.press("Tab");
+    for (let step = 0; step < choice; step++) await keyboard.press("ArrowDown");
+    await expect(tab.locator('select[name="lang"]')).toHaveValue(language);
+    await expect(body).toHaveAttribute("dir", dir);
+    await expect(heading).toHaveAttribute("lang", language);
+    await keyboard.press("Tab");
+    await keyboard.type("regler-l-heure");
+    await keyboard.press("Tab");
+    await keyboard.type(title);
+    await keyboard.press("Tab");
+    await keyboard.type(typed);
+    // Enregistrer, puis l'aperçu, qui prend le focus ; Maj+Tab ramène au bouton.
+    await keyboard.press("Tab");
+    await keyboard.press("Tab");
+    await keyboard.press("Enter");
+    const preview = tab.locator("#kb-preview");
+    await expect(preview.locator("h2")).toHaveText(shown);
+    await expect(preview.locator("div[lang]")).toHaveCSS("direction", dir);
+    await expect(preview.locator(".hint")).toBeFocused();
+    await accessible("nouvel article");
+    // L'aperçu n'enregistre rien : quitter la page ne perd pas le texte.
+    await tab.reload();
+    await expect(body).toHaveValue(typed);
+    await expect(heading).toHaveValue(title);
+    await tab.locator('select[name="lang"]').focus();
+    for (let step = 0; step < choice; step++) await keyboard.press("ArrowDown");
+    await keyboard.press("Tab");
+    await keyboard.type("regler-l-heure");
+    await keyboard.press("Enter");
+    await tab.waitForURL(/\/kb\/[0-9a-f-]{36}$/);
+    await expect(tab.getByRole("heading", { level: 1 })).toHaveText(title);
+    await expect(body).toHaveAttribute("dir", dir);
+
+    const other = await context.newPage();
+    await other.goto(tab.url());
+    await body.focus();
+    await keyboard.press("Control+End");
+    await keyboard.type(" (1)");
+    await keyboard.press("Tab");
+    await keyboard.press("Enter");
+    await expect(tab.locator('main [role="status"]')).toHaveText(saved);
+    await expect(tab.locator('main [role="status"]')).toBeFocused();
+    await accessible("enregistré");
+    expect(errors, language).toEqual([]);
+
+    // L'autre onglet part de l'ancienne version : refusé, sa saisie reste, le texte en vigueur est montré.
+    await other.locator('textarea[name="body"]').focus();
+    await other.keyboard.press("Control+End");
+    await other.keyboard.type(" (2)");
+    await other.keyboard.press("Tab");
+    await other.keyboard.press("Enter");
+    await expect(other.locator('main [role="alert"]')).toContainText(conflict);
+    await expect(other.locator('main [role="alert"]')).toBeFocused();
+    await expect(other.locator('textarea[name="body"]')).toHaveValue(`${typed} (2)`);
+    await expect(other.locator(".response-text")).toHaveText(`${typed} (1)`);
+    await tab.reload();
+    await expect(body).toHaveValue(`${typed} (1)`);
+
+    await tab.setViewportSize({ width: 390, height: 800 });
+    for (const place of [tab.url(), "/kb", "/kb/new"]) {
+      await tab.goto(place);
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language} ${place}`).toBe(true);
+    }
+    expect(errors, language).toEqual([]);
+    await context.close();
+  }
+  sql("DELETE FROM articles; DELETE FROM kb_collections");
+});
