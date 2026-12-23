@@ -207,6 +207,8 @@ fn ac_p2_t6a_report_limits_match_spec() {
     assert_eq!(limits::REPORT_STOCK_OLD, std::time::Duration::from_hours(168));
     assert_eq!(limits::REPORT_RETURN_WINDOW, std::time::Duration::from_hours(168));
     assert_eq!(limits::REPORT_CONVERSATIONS_MAX, 250_000);
+    assert_eq!((limits::REPORT_SMALL_COUNT, limits::REPORT_PERCENT_MIN), (5, 20));
+    assert_eq!(limits::REPORT_PERIODS, [4, 13]);
 }
 
 /// Audit du 22 déc. 2026 (T3) : à l'arrêt, la tâche d'envoi a la plus longue session SMTP et 10 s pour noter l'issue,
