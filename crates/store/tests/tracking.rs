@@ -350,8 +350,9 @@ async fn ac_p3_t3_reply_joins_the_same_request() -> TestResult {
     // Une réponse de l'équipe entre-temps : le même texte (« Oui ») répond à autre chose, il est gardé.
     let asked = minute.checked_add(Duration::from_mins(1))?;
     sqlx::query(
-        "INSERT INTO messages (conversation_id, kind, body_text, delivery, created_at)
-         VALUES ($1::uuid, 'public_reply', 'Et demain ?', 'sent', 'epoch'::timestamptz + $2::bigint * interval '1 microsecond')",
+        "WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('a@example.org', 'Aïcha', 'agent') RETURNING id)
+         INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery, created_at)
+         SELECT $1::uuid, 'public_reply', id, 'Et demain ?', 'sent', 'epoch'::timestamptz + $2::bigint * interval '1 microsecond' FROM a",
     )
     .bind(&id)
     .bind(asked.as_unix_micros())
