@@ -13,4 +13,5 @@ allow-indexing-slicing-in-tests = true
 
 disallowed-methods = [
     { path = "domain::authz::Principal::new", reason = "réservé à la couche d'authentification (P0-T4)" },
+    { path = "domain::authz::CanExportPerson::for_server_command", reason = "réservé à la commande contact-export du serveur (P2-T8b3)" },
 ]
