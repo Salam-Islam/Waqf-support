@@ -144,6 +144,9 @@ async fn ac_p1_t5_queue_never_reads_the_history() -> TestResult {
     let done = "INSERT INTO inbound_outcomes (inbound_id, outcome) SELECT id, 'duplicate' FROM inbound_emails WHERE uid_validity = 2";
     sqlx::query(done).execute(&pool).await?;
     sqlx::query("ANALYZE inbound_emails, inbound_outcomes").execute(&pool).await?;
+    // Comme le fait l'autovacuum : selon l'instant où il passait, le premier parcours de l'index de la file comptait une fois
+    // les 20 000 entrées mortes que ce test vient d'y laisser.
+    sqlx::query("VACUUM inbound_queue").execute(&pool).await?;
     // Lignes et entrées d'index lues dans cette transaction, sur toutes les tables de la réception.
     let read = "SELECT coalesce(sum(pg_stat_get_xact_tuples_returned(c.oid) + pg_stat_get_xact_tuples_fetched(c.oid)), 0)::bigint
         FROM pg_class c WHERE c.relname LIKE 'inbound\\_%'";
