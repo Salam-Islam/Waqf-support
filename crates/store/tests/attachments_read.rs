@@ -3,11 +3,13 @@
 
 use domain::attachment::Shown;
 use domain::authz::{CanOpenAttachment, can_open_attachment};
+use domain::ports::RawSha256;
 use domain::role::Role;
 use domain::{AgentId, ConversationNumber, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::attachments::{for_messages, pending_images, rendered_copy, retry_unanswered, thumbnail};
+use store::attachments::{for_messages, pending_images, rendered_copy, retry_unanswered, set_rendered, thumbnail};
+use store::conversation::RepoError;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -388,5 +390,31 @@ async fn ac_p1_t7_thumbnail_never_outlives_the_copy() -> TestResult {
         sqlx::query(purge).execute(&app).await?;
         assert_eq!(sqlx::query_scalar::<_, i64>(kept).fetch_one(&app).await?, left, "{purge}");
     }
+    Ok(())
+}
+
+/// La copie et sa vignette se rangent ensemble, une seule fois : rien n'est rangé pour une pièce déjà traitée ou expirée.
+#[tokio::test]
+async fn ac_p1_t7_copy_and_thumbnail_set_once() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (number, m) = message(&pool).await?;
+    let id = file(&pool, &m, "photo.png", "pending", None, 30, false).await?;
+    let expired = file(&pool, &m, "expiree.png", "pending", None, 0, false).await?;
+    let app = app_pool(&pool).await?;
+    let mut puts = 0;
+    for (id, byte, done) in [(&id, 1_u8, true), (&id, 2, false), (&expired, 3, false)] {
+        let put = async || {
+            puts += 1;
+            Ok::<(), RepoError>(())
+        };
+        let copy = RawSha256::from_bytes([byte; 32]);
+        assert_eq!(set_rendered(&app, id, copy, Some(b"vignette".as_slice()), now()?, put).await?, done, "{byte}");
+    }
+    assert_eq!(puts, 1, "contenu rangé une seule fois");
+    let mut conn = app.acquire().await?;
+    let (cap, n) = (cap()?, ConversationNumber::new(u64::try_from(number)?)?);
+    let copy = rendered_copy(&mut conn, &cap, n, &id, now()?).await?;
+    assert_eq!(copy.map(|sha| *sha.as_bytes()), Some([1; 32]));
+    assert_eq!(thumbnail(&mut conn, &cap, n, &id, now()?).await?.as_deref(), Some(&b"vignette"[..]));
     Ok(())
 }
