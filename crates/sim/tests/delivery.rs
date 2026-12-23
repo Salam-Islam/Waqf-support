@@ -1,0 +1,300 @@
+//! P2-T1c1 : les règles de livraison de `MemoryRepo`, une par une (`tests/postgres` les confronte ensuite au vrai code).
+
+use domain::authz::{can_assign, can_reply};
+use domain::conversation::ConversationStatus;
+use domain::decide::{Command, State, decide};
+use domain::ports::SendFailure;
+use domain::reply::CancelWindow;
+use domain::role::Role;
+use domain::{AgentId, ConversationId, MessageId, Timestamp, limits};
+use sim::memory::{AgentState, Claim, DeadReason, Delivery, EmailKey, Ingested, MemoryRepo, ReplyState, Swept};
+use sim::repo::Repo;
+use store::conversation::{Change, OutboxKind, RepoError};
+use testkit::active_principal;
+
+type Error = Box<dyn std::error::Error>;
+type TestResult = Result<(), Error>;
+
+const T0: i64 = 1_796_205_600_000_000;
+const TEMPORARY: SendFailure = SendFailure::Transient { code: Some(451) };
+const DAY: i64 = 24 * 3600;
+
+fn at(secs: i64) -> Result<Timestamp, Error> {
+    Ok(Timestamp::from_unix_micros(T0 + secs * 1_000_000)?)
+}
+
+fn agent(n: u8) -> Result<AgentId, Error> {
+    Ok(AgentId::parse(&format!("0190a8f0-0000-7000-8000-0000000000a{n}"))?)
+}
+
+fn demand() -> Result<ConversationId, Error> {
+    Ok(ConversationId::parse("0190a8f0-0000-7000-8000-0000000000c1")?)
+}
+
+fn message(n: u8) -> Result<MessageId, Error> {
+    Ok(MessageId::parse(&format!("0190a8f0-0000-7000-8000-0000000000e{n}"))?)
+}
+
+/// Une demande ouverte, deux agents actifs.
+fn repo() -> Result<MemoryRepo, Error> {
+    let repo = MemoryRepo::new();
+    repo.add_agent(agent(1)?, Role::Agent, AgentState::Active)?;
+    repo.add_agent(agent(2)?, Role::Agent, AgentState::Active)?;
+    repo.ingest(EmailKey(1), None, demand()?, None, at(0)?)?;
+    Ok(repo)
+}
+
+async fn state(repo: &MemoryRepo) -> Result<State, Error> {
+    Ok(State::Opened(Box::new(repo.load(demand()?).await?.ok_or("demande absente")?)))
+}
+
+async fn status(repo: &MemoryRepo) -> Result<ConversationStatus, Error> {
+    Ok(repo.load(demand()?).await?.ok_or("demande absente")?.status())
+}
+
+/// L'agent 1 répond ; la réponse part au plus tôt 10 s après.
+async fn reply(repo: &MemoryRepo, n: u8, secs: i64) -> TestResult {
+    let state = state(repo).await?;
+    let State::Opened(current) = &state else { return Err("demande fermée".into()) };
+    let cap = can_reply(&active_principal(agent(1)?, Role::Agent)?)?;
+    let command = Command::SendPublicReply { cap, expected: current.version(), message: message(n)? };
+    repo.queue_reply(&decide(&state, command, at(secs)?)?, CancelWindow::default(), at(secs)?)?;
+    Ok(())
+}
+
+/// L'agent 1 assigne la demande à l'agent 2 : une annonce.
+async fn assign(repo: &MemoryRepo, secs: i64) -> TestResult {
+    let cap = can_assign(&active_principal(agent(1)?, Role::Agent)?)?;
+    let decided = decide(&state(repo).await?, Command::Assign { cap, agent: agent(2)? }, at(secs)?)?;
+    repo.commit(Change { decided: &decided, now: at(secs)?, outbox: &[], audit: None }).await?;
+    Ok(())
+}
+
+fn claim(repo: &MemoryRepo, kind: OutboxKind, secs: i64) -> Result<Claim, Error> {
+    Ok(repo.claim(kind, at(secs)?)?.ok_or_else(|| format!("rien de prêt à {secs} s"))?)
+}
+
+fn last(repo: &MemoryRepo) -> Result<Delivery, Error> {
+    Ok(repo.outbox().last().ok_or("outbox vide")?.delivery)
+}
+
+fn state_of(repo: &MemoryRepo, n: u8) -> Result<ReplyState, Error> {
+    let id = message(n)?;
+    Ok(repo.replies().iter().find(|(m, _)| *m == id).ok_or("réponse absente")?.1.state)
+}
+
+/// Une réponse partie met la demande « en attente » ; elle ne se réserve pas avant la fin du délai d'annulation.
+#[tokio::test]
+async fn ac_p2_t1_memory_reply_sent_waits_for_client() -> TestResult {
+    let repo = repo()?;
+    reply(&repo, 1, 0).await?;
+    assert_eq!(status(&repo).await?, ConversationStatus::Open, "rien n'est encore parti");
+    assert_eq!(repo.claim(OutboxKind::SendEmail, at(9)?)?, None);
+    assert_eq!(repo.claim(OutboxKind::NotifyAgent, at(10)?)?, None, "une réponse n'est pas une annonce");
+    let held = claim(&repo, OutboxKind::SendEmail, 10)?;
+    assert!(repo.finish(&held, Ok(()), at(12)?)?);
+    assert_eq!(status(&repo).await?, ConversationStatus::Pending { since: at(12)? });
+    assert_eq!((last(&repo)?, state_of(&repo, 1)?), (Delivery::Sent, ReplyState::Sent));
+    assert!(!repo.finish(&held, Ok(()), at(13)?)?, "une issue ne se note qu'une fois");
+    Ok(())
+}
+
+/// Le client a écrit depuis la mise en file : la réponse part, la demande reste devant l'équipe.
+#[tokio::test]
+async fn ac_p2_t1_memory_reply_sent_after_client_wrote_stays_open() -> TestResult {
+    let repo = repo()?;
+    reply(&repo, 1, 0).await?;
+    let to = Some(demand()?);
+    assert_eq!(repo.ingest(EmailKey(2), to, demand()?, None, at(5)?)?, Ingested::Added(demand()?));
+    repo.finish(&claim(&repo, OutboxKind::SendEmail, 10)?, Ok(()), at(12)?)?;
+    assert_eq!((status(&repo).await?, state_of(&repo, 1)?), (ConversationStatus::Open, ReplyState::Sent));
+    // Le message est entré avant la réponse suivante : il ne la retient pas.
+    reply(&repo, 2, 20).await?;
+    repo.finish(&claim(&repo, OutboxKind::SendEmail, 30)?, Ok(()), at(31)?)?;
+    assert_eq!(status(&repo).await?, ConversationStatus::Pending { since: at(31)? });
+    Ok(())
+}
+
+/// Une autre réponse a échoué depuis la mise en file, et n'est toujours pas partie : la demande reste ouverte. Son propre
+/// échec, suivi d'un renvoi qui part, ne compte pas.
+#[tokio::test]
+async fn ac_p2_t1_memory_reply_failure_keeps_team_in_front() -> TestResult {
+    let repo = repo()?;
+    reply(&repo, 1, 0).await?;
+    reply(&repo, 2, 0).await?;
+    let first = claim(&repo, OutboxKind::SendEmail, 10)?;
+    repo.finish(&first, Err(SendFailure::Unknown), at(11)?)?;
+    assert_eq!((status(&repo).await?, state_of(&repo, 1)?), (ConversationStatus::Open, ReplyState::Failed));
+    repo.finish(&claim(&repo, OutboxKind::SendEmail, 12)?, Ok(()), at(13)?)?;
+    assert_eq!(status(&repo).await?, ConversationStatus::Open, "la première attend toujours quelqu'un");
+    repo.resend_reply(message(1)?, at(20)?)?;
+    repo.finish(&claim(&repo, OutboxKind::SendEmail, 20)?, Ok(()), at(21)?)?;
+    assert_eq!(status(&repo).await?, ConversationStatus::Pending { since: at(21)? });
+    Ok(())
+}
+
+/// Une réponse au bail expiré finit « résultat inconnu », devant l'équipe, et ne repart que si une personne le demande,
+/// `REPLY_RESEND_MAX` fois au plus.
+#[tokio::test]
+async fn ac_p2_t1_memory_reply_resent_only_after_unknown_result() -> TestResult {
+    let repo = repo()?;
+    reply(&repo, 1, 0).await?;
+    let refused = |r: Result<(), RepoError>| matches!(r, Err(RepoError::NotResendable));
+    assert!(refused(repo.resend_reply(message(1)?, at(1)?)), "encore en file");
+    let mut secs = 10;
+    for rows in 1..=limits::REPLY_RESEND_MAX + 1 {
+        claim(&repo, OutboxKind::SendEmail, secs)?;
+        assert!(repo.lost_replies(at(secs + 299)?).is_empty(), "bail encore tenu");
+        let lost = repo.lost_replies(at(secs + 300)?);
+        assert_eq!(lost.len(), 1);
+        repo.end_lost(&lost[0], at(secs + 300)?)?;
+        assert_eq!((last(&repo)?, state_of(&repo, 1)?), (Delivery::Dead(DeadReason::Unknown), ReplyState::Failed));
+        assert_eq!(u32::try_from(repo.outbox().len())?, rows);
+        secs += 400;
+        assert_eq!(refused(repo.resend_reply(message(1)?, at(secs)?)), rows > limits::REPLY_RESEND_MAX);
+    }
+    let keys: Vec<String> = repo.outbox().into_iter().map(|o| o.key).collect();
+    assert_eq!(keys[1], format!("send_email:{}:1", message(1)?));
+    // Un refus définitif ne se renvoie pas.
+    reply(&repo, 2, secs).await?;
+    repo.finish(
+        &claim(&repo, OutboxKind::SendEmail, secs + 10)?,
+        Err(SendFailure::Permanent { code: None }),
+        at(secs + 11)?,
+    )?;
+    assert_eq!(last(&repo)?, Delivery::Dead(DeadReason::Permanent));
+    assert!(refused(repo.resend_reply(message(2)?, at(secs + 12)?)));
+    Ok(())
+}
+
+/// Annulation : seulement par l'auteur, avant la fin du délai, avant toute réservation, une fois.
+#[tokio::test]
+async fn ac_p2_t1_memory_reply_cancelled_only_in_time() -> TestResult {
+    let repo = repo()?;
+    reply(&repo, 1, 0).await?;
+    let refused = |r: Result<(), RepoError>| matches!(r, Err(RepoError::NotCancellable));
+    assert!(refused(repo.cancel_reply(agent(2)?, message(1)?, at(5)?)), "pas l'auteur");
+    assert!(refused(repo.cancel_reply(agent(1)?, message(1)?, at(10)?)), "trop tard");
+    assert!(refused(repo.cancel_reply(agent(1)?, message(2)?, at(5)?)), "inconnue");
+    repo.cancel_reply(agent(1)?, message(1)?, at(9)?)?;
+    assert_eq!((last(&repo)?, state_of(&repo, 1)?), (Delivery::Cancelled, ReplyState::Cancelled));
+    assert!(refused(repo.cancel_reply(agent(1)?, message(1)?, at(9)?)), "déjà annulée");
+    assert_eq!(repo.claim(OutboxKind::SendEmail, at(20)?)?, None);
+    Ok(())
+}
+
+/// Échecs passagers d'une réponse : le barème, puis l'échec. Boîte refusée (`Tls`, `Auth`) : la ligne attend un jour.
+#[tokio::test]
+async fn ac_p2_t1_memory_reply_retry_schedule() -> TestResult {
+    for (failure, held) in [(TEMPORARY, false), (SendFailure::Network, false), (SendFailure::Tls, true)] {
+        let repo = repo()?;
+        reply(&repo, 1, 0).await?;
+        let mut secs = 10;
+        for (tries, delay) in (1..).zip([60, 300, 900, 3_600]) {
+            let held = claim(&repo, OutboxKind::SendEmail, secs)?;
+            assert_eq!(held.attempts, tries);
+            repo.finish(&held, Err(failure), at(secs)?)?;
+            assert_eq!(repo.claim(OutboxKind::SendEmail, at(secs + delay - 1)?)?, None);
+            secs += delay;
+        }
+        repo.finish(&claim(&repo, OutboxKind::SendEmail, secs)?, Err(failure), at(secs)?)?;
+        if held {
+            let not_before = at(secs + 3_600)?;
+            assert_eq!(last(&repo)?, Delivery::Queued { attempts: 4, not_before });
+            let late = claim(&repo, OutboxKind::SendEmail, 10 + DAY)?;
+            repo.finish(&late, Err(failure), at(10 + DAY)?)?;
+        }
+        assert_eq!((last(&repo)?, state_of(&repo, 1)?), (Delivery::Dead(DeadReason::Exhausted), ReplyState::Failed));
+    }
+    Ok(())
+}
+
+/// Boîte injoignable : l'annonce est rendue pour une minute sans compter d'essai, autant de fois qu'il faut.
+#[tokio::test]
+async fn ac_p2_t1_memory_notice_unreachable_mailbox_costs_no_attempt() -> TestResult {
+    let repo = repo()?;
+    assign(&repo, 0).await?;
+    for (round, failure) in (0..).zip([SendFailure::Network, SendFailure::Tls, SendFailure::Auth { code: None }]) {
+        let held = claim(&repo, OutboxKind::NotifyAgent, round * 60)?;
+        assert_eq!(held.attempts, 1);
+        repo.finish(&held, Err(failure), at(round * 60)?)?;
+        assert_eq!(last(&repo)?, Delivery::Queued { attempts: 0, not_before: at(round * 60 + 60)? });
+    }
+    repo.finish(&claim(&repo, OutboxKind::NotifyAgent, 180)?, Err(TEMPORARY), at(180)?)?;
+    assert_eq!(last(&repo)?, Delivery::Queued { attempts: 1, not_before: at(240)? });
+    Ok(())
+}
+
+/// Balayage : bail expiré, annonce d'un jour, lecteur qui n'a plus la demande ou ne peut plus la traiter. Chacune comptée, aucune
+/// ne part ensuite.
+#[tokio::test]
+async fn ac_p2_t1_memory_notice_sweep_counts_each_reason() -> TestResult {
+    let lost = repo()?;
+    assign(&lost, 0).await?;
+    claim(&lost, OutboxKind::NotifyAgent, 0)?;
+    assert_eq!(lost.sweep(at(299)?)?, Swept::default());
+    assert_eq!(lost.sweep(at(300)?)?, Swept { lost: 1, ..Swept::default() });
+    assert_eq!(last(&lost)?, Delivery::Dead(DeadReason::Unknown));
+
+    let stale = repo()?;
+    assign(&stale, 0).await?;
+    assert_eq!(stale.sweep(at(DAY - 1)?)?, Swept::default());
+    assert_eq!(stale.claim(OutboxKind::NotifyAgent, at(DAY)?)?, None, "trop ancienne, même avant le balayage");
+    assert_eq!(stale.sweep(at(DAY)?)?, Swept { stale: 1, ..Swept::default() });
+    assert_eq!(last(&stale)?, Delivery::Cancelled);
+
+    for (role, account) in [(Role::Viewer, AgentState::Active), (Role::Agent, AgentState::Disabled)] {
+        let gone = repo()?;
+        assign(&gone, 0).await?;
+        assert_eq!(gone.orphaned(), []);
+        gone.add_agent(agent(2)?, role, account)?;
+        assert_eq!(gone.orphaned(), [demand()?]);
+        assert_eq!(gone.claim(OutboxKind::NotifyAgent, at(1)?)?, None);
+        assert_eq!(gone.sweep(at(1)?)?, Swept { ineligible: 1, ..Swept::default() });
+    }
+
+    // Le balayage des annonces ne touche jamais une réponse.
+    let reply_only = repo()?;
+    reply(&reply_only, 1, 0).await?;
+    claim(&reply_only, OutboxKind::SendEmail, 10)?;
+    assert_eq!(reply_only.sweep(at(2 * DAY)?)?, Swept::default());
+    Ok(())
+}
+
+/// Un message du contact rouvre la demande ; en indésirable il entre sans bruit ; fermée, il en ouvre une autre, avec la
+/// langue lue dans l'email.
+#[tokio::test]
+async fn ac_p2_t1_memory_contact_message_reopens() -> TestResult {
+    let repo = repo()?;
+    let cap = || active_principal(agent(1)?, Role::Agent).and_then(|p| can_assign(&p)).map_err(Error::from);
+    let write = |key, secs| {
+        repo.ingest(
+            EmailKey(key),
+            Some(demand()?),
+            ConversationId::parse("0190a8f0-0000-7000-8000-0000000000c2")?,
+            Some(domain::Locale::parse("fr")?),
+            at(secs)?,
+        )
+        .map_err(Error::from)
+    };
+    let decided = decide(&state(&repo).await?, Command::Resolve { cap: cap()? }, at(1)?)?;
+    repo.commit(Change { decided: &decided, now: at(1)?, outbox: &[], audit: None }).await?;
+    assert_eq!(write(2, 2)?, Ingested::Added(demand()?));
+    assert_eq!(status(&repo).await?, ConversationStatus::Open);
+    assert_eq!(repo.load(demand()?).await?.ok_or("absente")?.language(), None, "expéditeur non prouvé");
+
+    let decided = decide(&state(&repo).await?, Command::MarkSpam { cap: cap()? }, at(3)?)?;
+    let spam = repo.commit(Change { decided: &decided, now: at(3)?, outbox: &[], audit: None }).await?;
+    assert_eq!(write(3, 4)?, Ingested::Added(demand()?));
+    let now = repo.load(demand()?).await?.ok_or("absente")?;
+    assert!(matches!(now.status(), ConversationStatus::Spam { .. }) && now.version() == spam.version);
+
+    let closed = MemoryRepo::new();
+    let second = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000c2")?;
+    closed.insert(demand()?, ConversationStatus::Closed { at: at(0)? }, at(0)?)?;
+    let french = Some(domain::Locale::parse("fr")?);
+    assert_eq!(closed.ingest(EmailKey(1), Some(demand()?), second, french, at(1)?)?, Ingested::Opened(second));
+    let opened = closed.conversations().into_iter().find(|(id, ..)| *id == second).ok_or("absente")?;
+    assert_eq!((opened.1.language().copied(), opened.1.version().get(), opened.2), (french, 1, at(1)?));
+    Ok(())
+}
