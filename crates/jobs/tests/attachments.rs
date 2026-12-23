@@ -291,16 +291,23 @@ fn responder(dir: &Path, answer: fn(&str, &Path), requests: usize) -> std::threa
 
 type Answerer = fn(&str, &Path);
 
+/// Dépose une réponse comme le vrai service (`render::exchange::answer`) : écrite sous un nom ignoré, puis renommée.
+/// Écrite sous son nom définitif, elle serait parfois lue vide par `app`, donc refusée pour de bon.
+fn deposit(dir: &Path, name: &str, content: &[u8]) {
+    let temporary = dir.join(format!("{name}.tmp"));
+    let _ = std::fs::write(&temporary, content).and_then(|()| std::fs::rename(&temporary, dir.join(name)));
+}
+
 fn answer_copy(id: &str, dir: &Path) {
-    let _ = std::fs::write(dir.join(format!("{id}.png")), COPY);
+    deposit(dir, &format!("{id}.png"), COPY);
 }
 
 fn answer_corrupt(id: &str, dir: &Path) {
-    let _ = std::fs::write(dir.join(format!("{id}.err")), "corrupt");
+    deposit(dir, &format!("{id}.err"), b"corrupt");
 }
 
 fn answer_not_a_png(id: &str, dir: &Path) {
-    let _ = std::fs::write(dir.join(format!("{id}.png")), b"<html>pas une image</html>");
+    deposit(dir, &format!("{id}.png"), b"<html>pas une image</html>");
 }
 
 fn answer_fifo(id: &str, dir: &Path) {
