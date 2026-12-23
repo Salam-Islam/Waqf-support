@@ -443,11 +443,6 @@ async fn check_mailboxes_at_startup(pool: &sqlx::PgPool, config: &Config) -> Res
     let (from, found) = (form_ack_from(config)?, store::mailboxes::enabled(pool).await);
     if let Ok(mailboxes) = &found {
         check_form_ack_from(from.as_ref(), mailboxes).context("démarrage refusé")?;
-        if let Some(from) = from.as_ref().filter(|_| config.widget_enabled) {
-            // En marche parallèle, aucun accusé ne partirait : le visiteur n'aurait ni preuve ni lien de suivi.
-            let live = store::mailboxes::is_live(pool, from).await.context("démarrage refusé")?;
-            anyhow::ensure!(live, "widget_enabled : la boîte de form_ack_from est en marche parallèle");
-        }
     }
     check_found(found, credentials_dir().as_deref(), config.blob_dir.as_deref()).context("démarrage refusé")
 }

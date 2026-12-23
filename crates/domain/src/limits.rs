@@ -290,10 +290,9 @@ pub const WIDGET_RATE_PER_IP: u32 = 10;
 pub const WIDGET_RATE_PER_NETWORK: u32 = 60;
 pub const WIDGET_RATE_CHALLENGES_PER_IP: u32 = 30;
 pub const WIDGET_RATE_CHALLENGES_PER_NETWORK: u32 = 180;
-/// Demandes admises (preuve de travail vérifiée, jamais servie) par heure : pour une même adresse, étiquette `+…` retirée, puis en tout
+/// Demandes admises (preuve de travail vérifiée, jamais servie) par heure, en tout
 /// (environ 100 demandes par **jour** attendues, tous canaux).
 pub const WIDGET_RATE_ADMITTED_WINDOW: Duration = Duration::from_hours(1);
-pub const WIDGET_RATE_PER_ADDRESS: u32 = 5;
 /// Par réseau : un seul ne peut pas épuiser la limite globale.
 pub const WIDGET_RATE_ADMITTED_PER_NETWORK: u32 = 30;
 pub const WIDGET_RATE_GLOBAL: u32 = 120;

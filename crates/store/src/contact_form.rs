@@ -9,7 +9,7 @@ use domain::contact_form::{AdmittedRequest, IdempotencyKey};
 use domain::proof_of_work::SolvedChallenge;
 use domain::{ConversationId, EmailAddress, Locale, MailboxId, Timestamp, limits};
 use sha2::{Digest, Sha256};
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool};
 
 use crate::ack;
 use crate::conversation::{Change, RepoError, insert_events, notify, write_change};
@@ -22,19 +22,15 @@ pub enum Spend {
     Expired,
 }
 
-/// Effet d'une demande admise.
+/// Place d'une demande dont la preuve vient d'être consommée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Effect {
-    /// Ouvre la demande.
+pub enum Admission {
     Open,
-    /// Trop de demandes pour cette adresse : rien ne s'ouvre et aucun accusé ne part, mais la clé et le défi se comportent
-    /// comme d'habitude. La réponse ne dit donc jamais que quelqu'un vient d'écrire avec cette adresse.
-    Silent,
-    /// Trop de demandes en tout ou depuis ce réseau, quelle que soit l'adresse : rien n'est écrit, le défi reste utilisable.
+    /// Trop de demandes, quelle que soit l'adresse : rien n'est écrit, le défi reste utilisable.
     Refuse,
 }
 
-/// Issue d'une création. Aucune ne dit si l'adresse était connue, ni si un accusé part (il dépend de l'adresse tapée). Hors `Created` et `Silenced`, rien n'est écrit.
+/// Issue d'une création. Aucune ne dit si l'adresse était connue, ni si un accusé part (il dépend de l'adresse tapée). Hors `Created`, rien n'est écrit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub enum Creation {
@@ -45,29 +41,27 @@ pub enum Creation {
     Replayed {
         conversation: ConversationId,
     },
-    /// Rien d'ouvert (`Effect::Silent`), maintenant ou lors du premier envoi : à répondre **comme `Created`**.
-    Silenced,
     /// Même clé pour une autre demande : 409.
     KeyReused,
     /// Le navigateur doit demander un nouveau défi.
     ProofSpent,
     ProofExpired,
-    /// `Effect::Refuse` : à dire au visiteur.
+    /// `Admission::Refuse` : à dire au visiteur.
     Refused,
 }
 
 /// Crée la demande, ou retrouve celle déjà créée sous la même clé. La clé se cherche avant l'échéance et l'usage du défi :
 /// une relance honnête réussit même si son défi a servi ou expiré. Un défi trop vieux pour toute relance est refusé avant la
 /// première requête.
-/// `decide` compte la demande et rend son effet. Appelée **une fois au plus**, quand la clé est neuve et le défi consommé :
-/// une preuve rejouée ne compte donc jamais, ni contre une adresse, ni contre tous.
+/// `admit` compte la demande. Appelée **une fois au plus**, quand la clé est neuve et le défi consommé :
+/// une preuve rejouée ne compte donc jamais, ni contre un réseau, ni contre tous.
 /// `ack_from` : la boîte qui accuse réception (réglage `form_ack_from`) ; `None`, le réglage par défaut : aucun accusé.
 pub async fn create(
     pool: &PgPool,
     request: &AdmittedRequest,
     key: &IdempotencyKey,
     ack_from: Option<&EmailAddress>,
-    decide: impl FnOnce() -> Effect,
+    admit: impl FnOnce() -> Admission,
     now: Timestamp,
 ) -> Result<Creation, RepoError> {
     if !request.proof().may_be_replayed(now) {
@@ -88,21 +82,10 @@ pub async fn create(
         Spend::AlreadySpent => return Ok(Creation::ProofSpent),
         Spend::Expired => return Ok(Creation::ProofExpired),
     }
-    let effect = decide();
-    if effect == Effect::Refuse {
+    if admit() == Admission::Refuse {
         return Ok(Creation::Refused);
     }
-    // Sans effet, la demande s'écrit puis s'annule : même travail et mêmes requêtes, donc ni la durée de la réponse ni le
-    // journal ne trahissent la limite d'une adresse.
-    let mut writing = tx.begin().await?;
-    let opened = open(&mut writing, request, ack_from, now).await?;
-    let conversation = if effect == Effect::Open {
-        writing.commit().await?;
-        Some(opened)
-    } else {
-        writing.rollback().await?;
-        None
-    };
+    let conversation = open(&mut tx, request, ack_from, now).await?;
     let expires = now.checked_add(limits::IDEMPOTENCY_KEEP).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(
         "INSERT INTO contact_form_replies (key_sha256, request_sha256, conversation_id, expires_at)
@@ -110,12 +93,12 @@ pub async fn create(
     )
     .bind(&key_sha[..])
     .bind(&request_sha[..])
-    .bind(conversation.map(|id| id.to_string()))
+    .bind(conversation.to_string())
     .bind(expires.as_unix_micros())
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(conversation.map_or(Creation::Silenced, |conversation| Creation::Created { conversation }))
+    Ok(Creation::Created { conversation })
 }
 
 /// La réponse déjà donnée sous cette clé, si elle vaut encore ; une réponse échue s'oublie et la clé redevient libre.
@@ -133,7 +116,7 @@ async fn replay(
     .bind(now.as_unix_micros())
     .execute(&mut *tx)
     .await?;
-    let found: Option<(Vec<u8>, Option<String>)> =
+    let found: Option<(Vec<u8>, String)> =
         sqlx::query_as("SELECT request_sha256, conversation_id::text FROM contact_form_replies WHERE key_sha256 = $1")
             .bind(&key[..])
             .fetch_optional(&mut *tx)
@@ -142,7 +125,6 @@ async fn replay(
     if known != request {
         return Ok(Some(Creation::KeyReused));
     }
-    let Some(conversation) = conversation else { return Ok(Some(Creation::Silenced)) };
     let conversation = ConversationId::parse(&conversation).map_err(|_| RepoError::Corrupt)?;
     Ok(Some(Creation::Replayed { conversation }))
 }

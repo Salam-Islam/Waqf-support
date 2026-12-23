@@ -1,9 +1,9 @@
 //! Formulaire de contact public (P3-T1d, SPEC F-WIDGET-4, 4b et 6), appelé par le widget depuis les sites admis : un défi de
 //! preuve de travail (`GET /w/v1/challenge`), puis la demande (`POST /w/v1/conversations`). Éteint sans réglage : 404.
 //!
-//! Ni cookie ni session. Ordre : origine, débit de l'IP et du réseau, corps, champ piège et preuve, puis la seule transaction ;
-//! elle consomme la preuve **avant** que la demande compte pour son réseau, pour tous et pour son adresse (`Desk::admit`). **Aucune réponse ne dépend de ce que nous savons d'une adresse** : au-delà de sa
-//! limite, la demande est acceptée sans effet. Ni l'adresse, ni son empreinte, ni un motif lié à elle ne va au journal.
+//! Ni cookie ni session. Ordre : origine, débit de l'IP et du réseau, corps, champ piège et preuve, boîte en service, puis la transaction ;
+//! elle consomme la preuve **avant** que la demande compte pour son réseau et pour tous (`Desk::admit`). **Aucune réponse ne dépend de ce que nous savons d'une adresse**, et aucune limite
+//! n'est propre à une adresse : un tiers pourrait la remplir pour faire taire son titulaire (seul l'accusé en a une). Ni l'adresse, ni son empreinte, ni un motif lié à elle ne va au journal.
 
 use std::net::SocketAddr;
 
@@ -22,17 +22,15 @@ use domain::contact_form::{ContactMessageError, DisposableDomains, IdempotencyKe
 use domain::ports::SecretRng;
 use domain::proof_of_work::{Difficulty, issue};
 use domain::{EmailAddress, Timestamp, limits};
-use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
 use serde_json::json;
-use sha2::Sha256;
-use store::contact_form::{Creation, Effect};
+use store::contact_form::{Admission, Creation};
 
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
 use crate::contact_challenge::ChallengeKey;
 use crate::os_rng::OsSecretRng;
 use crate::rate_limit::{RateLimiter, Verdict};
-use crate::settings::{IpHashKey, PublicOrigin, Settings};
+use crate::settings::{PublicOrigin, Settings};
 use crate::{AppState, no_store};
 
 type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
@@ -87,7 +85,6 @@ pub(crate) struct Desk {
     challenges: Gate,
     submissions: Gate,
     admitted: RateLimiter<IpHash>,
-    addresses: RateLimiter<[u8; 32]>,
     global: RateLimiter<()>,
 }
 
@@ -99,25 +96,22 @@ impl Desk {
             challenges: Gate::new(limits::WIDGET_RATE_CHALLENGES_PER_IP, limits::WIDGET_RATE_CHALLENGES_PER_NETWORK),
             submissions: Gate::new(limits::WIDGET_RATE_PER_IP, limits::WIDGET_RATE_PER_NETWORK),
             admitted: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_ADMITTED_PER_NETWORK),
-            addresses: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_PER_ADDRESS),
             global: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_GLOBAL),
         })
     }
 
-    /// Compte une demande à la preuve neuve, et rend son effet. L'adresse vient en dernier : ce qui est refusé ne compte pas
-    /// contre elle.
-    fn admit(&self, network: IpHash, address: [u8; 32], now: Timestamp) -> Effect {
-        if self.admitted.hit(network, now) == Verdict::Limited {
-            return Effect::Refuse;
+    /// Compte une demande à la preuve neuve. Pendant une saturation générale, rien ne compte contre le réseau.
+    fn admit(&self, network: IpHash, now: Timestamp) -> Admission {
+        if !self.global.is_full(&(), now) {
+            if self.admitted.hit(network, now) == Verdict::Limited {
+                return Admission::Refuse;
+            }
+            if self.global.hit((), now) == Verdict::Allowed {
+                return Admission::Open;
+            }
         }
-        if self.global.hit((), now) == Verdict::Limited {
-            tracing::warn!("formulaire de contact : limite globale atteinte, demandes refusées");
-            return Effect::Refuse;
-        }
-        match self.addresses.hit(address, now) {
-            Verdict::Allowed => Effect::Open,
-            Verdict::Limited => Effect::Silent,
-        }
+        tracing::warn!("formulaire de contact : limite globale atteinte, demandes refusées");
+        Admission::Refuse
     }
 }
 
@@ -139,17 +133,13 @@ impl Gate {
         let (key, now) = (&state.settings.ip_hash_key, state.clock.now());
         let ip = client_ip(&state.settings.client_ip, headers, peer).ok_or(No::Refused)?;
         let (ip, network) = ip_hash(key, ip).zip(ip_prefix_hash(key, ip)).ok_or(No::Unavailable)?;
+        // Un réseau déjà plein ne remplit pas la table des IP.
+        if self.networks.is_full(&network, now) {
+            return Err(No::TooMany);
+        }
         let allowed = self.ips.hit(ip, now) == Verdict::Allowed && self.networks.hit(network, now) == Verdict::Allowed;
         if allowed { Ok(network) } else { Err(No::TooMany) }
     }
-}
-
-/// Empreinte à clé de l'adresse sans son étiquette, séparée des empreintes d'IP par un préfixe.
-fn address_hash(key: &IpHashKey, address: &EmailAddress) -> Option<[u8; 32]> {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).ok()?;
-    mac.update(b"waqf:contact-form-address:");
-    mac.update(address.untagged().as_bytes());
-    Some(mac.finalize().into_bytes().into())
 }
 
 /// Pourquoi une demande n'est pas acceptée : un code pour le widget, un texte pour la personne. Rien de ce qui a été reçu.
@@ -328,16 +318,19 @@ async fn receive(state: &AppState, desk: &Desk, headers: &HeaderMap, network: Ip
     let request = submission.admit(&desk.form.disposable, &desk.key)?;
 
     let now = state.clock.now();
-    let address = address_hash(&state.settings.ip_hash_key, request.email()).ok_or(No::Unavailable)?;
-    let decide = || desk.admit(network, address, now);
-    let created =
-        store::contact_form::create(&state.pool, &request, &key, Some(&desk.form.ack_from), decide, now).await;
-    let created = created.map_err(|error| {
-        tracing::error!(%error, "formulaire de contact : demande non enregistrée");
+    let failed = |error: String| {
+        tracing::error!(error, "formulaire de contact : demande non enregistrée");
         No::Unavailable
-    })?;
-    match created {
-        Creation::Created { .. } | Creation::Silenced => {
+    };
+    // Boîte coupée ou en marche parallèle : ni accusé, ni lien de suivi ne partirait. Même refus pour toute adresse.
+    let live = store::mailboxes::is_live(&state.pool, &desk.form.ack_from).await.map_err(|e| failed(e.to_string()))?;
+    if !live {
+        return Err(failed("la boîte de form_ack_from n'est pas en service".to_owned()));
+    }
+    let admit = || desk.admit(network, now);
+    let created = store::contact_form::create(&state.pool, &request, &key, Some(&desk.form.ack_from), admit, now).await;
+    match created.map_err(|error| failed(error.to_string()))? {
+        Creation::Created { .. } => {
             if let Err(error) = store::contact_form::purge(&state.pool, now).await {
                 tracing::warn!(%error, "formulaire de contact : défis échus non oubliés");
             }

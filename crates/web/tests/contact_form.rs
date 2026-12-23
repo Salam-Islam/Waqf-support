@@ -194,6 +194,7 @@ async fn ac_p3_t1d_routes_are_404_unless_enabled() -> R<()> {
 #[tokio::test]
 async fn ac_p3_t1_no_token_in_response() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
     let desk = Desk::open(pool.clone())?;
     let sending = desk.ready(1, "192.0.2.1", EMAIL).await?;
     let got = desk.submit(&sending).await?;
@@ -220,6 +221,7 @@ async fn ac_p3_t1_no_token_in_response() -> R<()> {
 #[tokio::test]
 async fn ac_p3_t1d_only_allowed_sites_can_send() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
     let desk = Desk::open(pool.clone())?;
     let sending = desk.ready(1, "192.0.2.1", EMAIL).await?;
     for origin in [None, Some("https://pirate.example"), Some("null"), Some("https://www.example.org.pirate.example")] {
@@ -266,6 +268,7 @@ async fn ac_p3_t1d_only_allowed_sites_can_send() -> R<()> {
 #[tokio::test]
 async fn ac_p3_t1_rate_limit_429() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
     let desk = Desk::open(pool.clone())?;
     for n in 0..100 {
         let got = desk.submit(&desk.ready(n, "192.0.2.1", &format!("p{n}@example.net")).await?).await?;
@@ -311,38 +314,42 @@ async fn ac_p3_t1d_rate_limited_by_network_and_for_challenges() -> R<()> {
     Ok(())
 }
 
-/// Au-delà de la limite d'une adresse (étiquettes et casse comprises), **toutes** les réponses restent les mêmes :
-/// acceptation, relance, clé réutilisée, défi déjà utilisé. Seul l'effet manque : aucune demande, aucun accusé.
+/// Remplir le formulaire avec l'adresse d'une autre personne ne la fait pas taire : ses demandes s'ouvrent toujours. Elle ne
+/// reçoit qu'un accusé, et aucune réponse ne change.
 #[tokio::test]
-async fn ac_p3_t1d_address_limit_is_silent() -> R<()> {
+async fn ac_p3_t1d_nobody_can_silence_an_address() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     let desk = Desk::open(pool.clone())?;
-    let max = limits::WIDGET_RATE_PER_ADDRESS;
-    let mut open = None;
-    for n in 0..max {
+    let mut answers = BTreeSet::new();
+    for n in 0..20 {
         let sending = desk.ready(n, &format!("10.20.{n}.1"), &format!("Nadia+{n}@example.net")).await?;
         let got = desk.submit(&sending).await?;
-        assert_eq!(got.status, StatusCode::ACCEPTED);
-        open = Some(got);
+        answers.insert(format!("{} {:?} {}", got.status, got.headers, got.body));
     }
-    let open = open.ok_or("aucune demande")?;
-    let sending = desk.ready(max, "192.0.2.1", EMAIL).await?;
-    for _ in 0..2 {
-        let got = desk.submit(&sending).await?;
-        assert_eq!((got.status, &got.body), (open.status, &open.body), "envoi, puis relance");
-        assert_eq!(got.headers, open.headers);
-    }
-    assert_eq!(desk.submit(&with(&sending, "message", "Autre")).await?.code(), Some("key_reused"));
-    let spent = Sending { key: Some(key(900)), ..sending };
-    assert_eq!(desk.submit(&spent).await?.code(), Some("challenge"));
-    assert_eq!(requests(&pool).await?, i64::from(max));
+    let got = desk.submit(&desk.ready(20, "192.0.2.1", EMAIL).await?).await?;
+    answers.insert(format!("{} {:?} {}", got.status, got.headers, got.body));
+    assert_eq!((answers.len(), got.status), (1, StatusCode::ACCEPTED), "{answers:?}");
+    assert_eq!(requests(&pool).await?, 21);
     let acks: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
-    assert_eq!(acks, 1, "un accusé par personne et par jour, aucun de plus au-delà de la limite");
-    // Une heure plus tard, l'adresse repasse.
-    desk.clock.advance(limits::WIDGET_RATE_ADMITTED_WINDOW)?;
-    assert_eq!(desk.submit(&desk.ready(901, "192.0.2.1", EMAIL).await?).await?.status, StatusCode::ACCEPTED);
-    assert_eq!(requests(&pool).await?, i64::from(max) + 1);
+    assert_eq!(acks, 1);
+    Ok(())
+}
+
+/// Boîte coupée ou en marche parallèle, même après le démarrage : refus clair, rien d'écrit, et la même demande passe quand
+/// elle revient en service.
+#[tokio::test]
+async fn ac_p3_t1d_closed_without_a_live_mailbox() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let desk = Desk::open(pool.clone())?;
+    let sending = desk.ready(1, "192.0.2.1", EMAIL).await?;
+    assert_eq!(desk.submit(&sending).await?.code(), Some("unavailable"), "aucune boîte");
+    mailbox(&pool).await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
+    assert_eq!(desk.submit(&sending).await?.code(), Some("unavailable"), "marche parallèle");
+    assert_eq!(requests(&pool).await?, 0);
+    sqlx::query("UPDATE mailboxes SET send_mode = 'live'").execute(&pool).await?;
+    assert_eq!(desk.submit(&sending).await?.status, StatusCode::ACCEPTED);
     Ok(())
 }
 
@@ -406,11 +413,12 @@ async fn ac_p3_t1d_refusals_are_explained_without_echo() -> R<()> {
     Ok(())
 }
 
-/// Une preuve ne compte qu'une fois : rejouée 200 fois sous d'autres clés, elle ne ferme le formulaire ni à une adresse, ni à
+/// Une preuve ne compte qu'une fois : rejouée 200 fois sous d'autres clés, elle ne ferme le formulaire ni à un réseau, ni à
 /// tous. La limite globale protège l'équipe et la base, et aucun réseau ne peut l'épuiser seul.
 #[tokio::test]
 async fn ac_p3_t1d_global_limit_counts_only_admitted_requests() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
     let desk = Desk::open(pool.clone())?;
     let first = desk.ready(0, "10.60.0.1", EMAIL).await?;
     assert_eq!(desk.submit(&first).await?.status, StatusCode::ACCEPTED);
@@ -421,8 +429,8 @@ async fn ac_p3_t1d_global_limit_counts_only_admitted_requests() -> R<()> {
         assert_eq!(desk.submit(&replayed).await?.code(), Some("challenge"));
     }
     let mut opened = 1;
-    // La même adresse passe encore, jusqu'à sa limite ; puis un seul réseau, jusqu'à la sienne.
-    for n in 1..limits::WIDGET_RATE_PER_ADDRESS {
+    // La même adresse passe encore ; puis un seul réseau, jusqu'à sa limite.
+    for n in 1..5 {
         assert_eq!(desk.submit(&desk.ready(n, "10.60.1.1", EMAIL).await?).await?.status, StatusCode::ACCEPTED);
         opened += 1;
     }
@@ -441,6 +449,18 @@ async fn ac_p3_t1d_global_limit_counts_only_admitted_requests() -> R<()> {
         assert_eq!(got.status, if over { StatusCode::TOO_MANY_REQUESTS } else { StatusCode::ACCEPTED }, "en tout, {n}");
     }
     assert_eq!(requests(&pool).await?, i64::from(limits::WIDGET_RATE_GLOBAL));
+    // Une saturation générale ne compte pas contre un réseau : rouvert, il a encore toute sa place, sauf un essai refusé.
+    let half = limits::WIDGET_RATE_ADMITTED_WINDOW / 2;
+    desk.clock.advance(half)?;
+    for n in 0..5 {
+        let ip = format!("10.80.0.{n}");
+        assert_eq!(desk.submit(&desk.ready(400 + n, &ip, EMAIL).await?).await?.status, StatusCode::TOO_MANY_REQUESTS);
+    }
+    desk.clock.advance(half)?;
+    for n in 0..limits::WIDGET_RATE_ADMITTED_PER_NETWORK {
+        let ip = format!("10.80.1.{}", n / limits::WIDGET_RATE_PER_IP);
+        assert_eq!(desk.submit(&desk.ready(500 + n, &ip, EMAIL).await?).await?.status, StatusCode::ACCEPTED, "{n}");
+    }
     Ok(())
 }
 
@@ -529,8 +549,8 @@ impl tracing::Subscriber for Journal {
     fn exit(&self, _: &tracing::span::Id) {}
 }
 
-/// Rien d'une demande au journal, acceptée, sans effet ou en panne ; et la limite d'une adresse n'y laisse aucune trace, pas
-/// même le nombre de requêtes SQL.
+/// Rien d'une demande au journal, acceptée ou en panne ; et rien n'y distingue une adresse déjà servie d'une neuve, pas même
+/// le nombre de requêtes SQL.
 #[tokio::test]
 async fn ac_p3_t1d_nothing_of_the_request_is_logged() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -539,7 +559,7 @@ async fn ac_p3_t1d_nothing_of_the_request_is_logged() -> R<()> {
     let journal = Journal::default();
     let _guard = tracing::subscriber::set_default(journal.clone());
     let mut lines = Vec::new();
-    for n in 0..=limits::WIDGET_RATE_PER_ADDRESS {
+    for n in 0..4 {
         let sending = desk.ready(n, "192.0.2.1", EMAIL).await?;
         journal.0.lock().map_err(|_| "verrou")?.clear();
         assert_eq!(desk.submit(&sending).await?.status, StatusCode::ACCEPTED);
@@ -554,10 +574,8 @@ async fn ac_p3_t1d_nothing_of_the_request_is_logged() -> R<()> {
         assert!(line.contains("queries=") && !line.contains("queries=0"), "{line}");
         lines.push((text.lines().count(), line));
     }
-    // La première demande envoie un accusé ; de la deuxième à la dernière, sans effet, plus rien ne change.
-    lines.remove(0);
     lines.dedup();
-    assert_eq!(lines.len(), 1, "une demande sans effet se journalise comme les autres : {lines:?}");
+    assert_eq!(lines.len(), 1, "avec ou sans accusé, la même ligne : {lines:?}");
     let down = Desk::open(no_database()?)?;
     let sending = down.ready(0, "192.0.2.1", EMAIL).await?;
     assert_eq!(down.submit(&sending).await?.status, StatusCode::SERVICE_UNAVAILABLE);

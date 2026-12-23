@@ -72,15 +72,6 @@ impl EmailAddress {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-
-    /// Sans son étiquette (`support+r.x@…` devient `support@…`) : la même boîte s'écrit de mille façons.
-    #[must_use]
-    pub fn untagged(&self) -> String {
-        match self.0.split_once('@') {
-            Some((local, domain)) => format!("{}@{domain}", local.split('+').next().unwrap_or(local)),
-            None => self.0.clone(),
-        }
-    }
 }
 
 impl fmt::Debug for EmailAddress {

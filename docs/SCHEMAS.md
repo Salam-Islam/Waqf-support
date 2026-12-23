@@ -524,7 +524,7 @@ erDiagram
   agents ||--o{ messages : "auteur"
   agents ||--o{ presence : "consulte ou écrit"
   conversations ||--o{ presence : "présence"
-  conversations |o--o{ contact_form_replies : "créée par le formulaire"
+  conversations ||--o{ contact_form_replies : "créée par le formulaire"
   conversations ||--o{ tracking_tokens : "suivie par lien"
   messages ||--o{ note_mentions : "mentionne"
   agents ||--o{ note_mentions : "mentionné"
