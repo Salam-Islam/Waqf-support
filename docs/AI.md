@@ -46,11 +46,18 @@ Entrées : langue, produit, thème (issus du bot ou des attributs), question (te
 1. Bulletins actifs pour ce produit/version → toujours inclus en premier (autorité maximale)
 2. Articles candidats = publiés ∧ valides aujourd'hui ∧ (produit ∈ products) ∧ (version ∈ plage)
 3. Classement : FTS normalisé (ARCHITECTURE §8) + bonus thème + bonus authority=official + fraîcheur (last_reviewed_at)
-4. Sélection : articles ENTIERS (pas de découpage), top-k jusqu'à 25 000 tokens, traductions dans la langue demandée sinon EN/FR
+4. Sélection : articles ENTIERS (pas de découpage), les mieux classés tant qu'ils tiennent dans la place restante (ci-dessous), traductions dans la langue demandée sinon EN/FR
 5. Réponse du bot pour ce sujet (version en ligne, si elle existe) → incluse comme source "macro_officielle"
 Sortie : paquet ordonné [ {source_id, type, titre, url, texte, date} ]
 ```
 
+- **Place réelle des sources** (audit du 22 déc. 2026, vérifiée par `ChatRequest::new`) : consignes, sources, message et sortie tiennent
+  ensemble dans le contexte du modèle, `AI_CONTEXT_TOKENS` (8 000 jetons, ADR 0018), et l'entrée dans `AI_REQUEST_MAX_CHARS` (12 000
+  caractères). Avec la sortie la plus longue (3 000), il reste 5 000 jetons d'entrée, estimés à un jeton pour `AI_BYTES_PER_TOKEN` (3)
+  octets : environ 12 000 lettres latines ou 7 500 lettres arabes **en tout**. Un long message laisse donc la place d'un ou deux
+  articles courts, pas de 25 000 jetons comme l'écrit l'ADR 0006. Un article qui ne tient pas n'est pas coupé : il est écarté, et sans
+  source l'IA s'abstient. **À trancher avant P6-T2, par un nouvel ADR** : contexte plus grand (mémoire et temps de calcul à mesurer),
+  modèle par API, ou articles découpés. L'estimation est à mesurer sur le modèle choisi.
 - **Cache de prompt** : préfixe stable = consignes système + paquet par (produit, langue), mis en cache 1 h ; seule la question varie.
 - **Retriever v2** (ADR à écrire le moment venu) : embeddings + recherche hybride + reranking, **si** plus de 150 documents actifs ou si Hit@5 < 0,90 sur le jeu doré.
 
@@ -144,10 +151,13 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 
 ## 8. Coûts et limites
 - Budget journalier par tâche (ex. 2 $/jour pour A5, 3 $/jour pour A4) ; au-delà, A5 se coupe et passe la main, A4 affiche « indisponible ».
-- Au plus 3 réponses IA par session de widget ; au plus 4 000 tokens de sortie par appel (`AI_OUTPUT_TOKENS_MAX`, raisonnement compris) ;
+- Au plus 3 réponses IA par session de widget ; au plus 3 000 tokens de sortie par appel (`AI_OUTPUT_TOKENS_MAX`, raisonnement compris) ;
   délai maximal de 20 s pour une API. Le modèle local met 1 à 3 minutes : ses brouillons sont préparés par une tâche de fond, jamais
   attendus en direct.
-- Budget journalier (`ai::budget`) : appels et jetons de sortie par jour UTC, vérifiés avant l'appel ; un appel en échec compte ; au
+- Budget journalier (`ai::budget`) : appels et jetons de sortie par jour UTC, réservés avant l'appel ; un appel en échec compte. Le plafond
+  de sortie entier est réservé, puis remplacé par les jetons réellement écrits ; un appel abandonné, coupé ou en délai dépassé garde sa
+  réserve ; un modèle jamais joint (`Unavailable`) ou une requête refusée (`Rejected`, statut 3xx ou 4xx) la rend. Deux appels simultanés ne
+  dépassent jamais ensemble le budget. Au
   démarrage, la dépense du jour est relue (P6-T5). Pour un modèle local, il protège le temps de calcul du serveur partagé.
 - Les modèles Claude 5.5 raisonnent par défaut (réflexion adaptative) : ces tokens de raisonnement sont facturés comme des tokens de sortie et ne sont pas comptés
   ci-dessous. Fixer l'effort au plus bas qui garde la qualité (`low` pour A1-A3 et A5) et **mesurer** le coût réel dans `ai_runs` dès P6-T1.
