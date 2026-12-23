@@ -124,6 +124,7 @@ warn-impersonation = The display name imitates our organisation.
 warn-from-junk = Fetched from the junk folder.
 reply-label = Reply to the contact
 reply-recipient = To
+reply-typed-address = Address typed in the form, possibly by someone else. Before changing an email or prayer times, ask for confirmation here and wait for the reply.
 reply-placeholder = Your reply…
 reply-queued = queued for sending
 reply-sent = sent

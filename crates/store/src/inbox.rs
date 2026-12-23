@@ -140,7 +140,7 @@ pub async fn list(
         "WITH cursor AS (SELECT priority, updated_at, id FROM conversations WHERE number = $3),
          sla AS MATERIALIZED (SELECT * FROM conversation_sla($15, $16, $17, $18, $19)),
          page AS (
-           SELECT c.id, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority
+           SELECT c.id, c.channel, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority
            FROM conversations c
            WHERE CASE $1
                    WHEN 'unassigned' THEN c.status = 'open' AND c.assignee_id IS NULL
@@ -180,8 +180,9 @@ pub async fn list(
                     c.updated_at, c.id
            LIMIT $4)
          SELECT c.number, c.subject, ct.display_name AS contact_name,
-                (SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
-                 ORDER BY ce.created_at, ce.email LIMIT 1) AS contact_email,
+                coalesce((SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
+                          ORDER BY ce.created_at, ce.email LIMIT 1),
+                         CASE WHEN c.channel = 'widget' THEN ct.unverified_email::text END) AS contact_email,
                 c.status::text AS status, a.display_name AS assignee,
                 to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS updated,
                 (extract(epoch FROM c.updated_at) * 1000000)::bigint AS updated_us,
@@ -314,6 +315,8 @@ pub struct ConversationHead {
     /// `contact_email` est marquée vérifiée, ou prouvée par ses emails dans cette demande (`recipient::proven`) ; faux
     /// sans adresse.
     pub contact_email_confirmed: bool,
+    /// Demande du formulaire de contact : son adresse a été tapée par la personne, ou par une autre.
+    pub from_form: bool,
     /// Version lue, que le formulaire de réponse renvoie (P1-T9a : une réponse par version).
     pub version: i64,
     /// Agent assigné (P1-T11a), et priorité (`conv_priority`).
@@ -383,7 +386,7 @@ pub async fn conversation(
     let before = before.map(ToString::to_string);
     let head: Option<ConversationHead> = sqlx::query_as(
         "SELECT c.id::text AS id, c.subject, c.status::text AS status, ct.display_name AS contact_name,
-                NULL::text AS contact_email, false AS contact_email_confirmed, c.version,
+                NULL::text AS contact_email, false AS contact_email_confirmed, c.channel = 'widget' AS from_form, c.version,
                 c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority,
                 c.language, to_char(c.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS snoozed_until,
                 coalesce(b.send_mode = 'parallel', false) AS parallel

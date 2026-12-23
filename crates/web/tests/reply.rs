@@ -325,6 +325,45 @@ async fn ac_p1_t9a_reply_form_shows_recipient_and_warns() -> R<()> {
     Ok(())
 }
 
+/// P3-T1d3 : demande du formulaire. La réponse part à l'adresse tapée ; tant qu'elle n'est pas prouvée, un rappel dit de la
+/// faire confirmer avant un changement sensible. Le renvoi garde cette adresse. Une demande par email n'a pas ce rappel.
+#[tokio::test]
+async fn ac_p3_t1d_reply_goes_to_the_typed_address_with_a_reminder() -> R<()> {
+    const NOTE: &str = r#"<p class="reply-insert-note" id="typed-address">Adresse tapée dans le formulaire"#;
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let page = format!("/c/WS-{n}");
+    assert!(!get(&app, &page, &agent).await?.1.contains("typed-address"), "demande par email");
+    sqlx::query("DELETE FROM contact_emails").execute(&pool).await?;
+    sqlx::query("UPDATE contacts SET unverified_email = 'nadia@example.net'").execute(&pool).await?;
+    sqlx::query("UPDATE conversations SET channel = 'widget'").execute(&pool).await?;
+    let (_, html) = get(&app, &page, &agent).await?;
+    assert!(html.contains(NOTE) && html.contains("adresse non confirmée"), "{html}");
+    assert!(
+        html.contains(r#"aria-describedby="reply-recipient address-alert typed-address reply-insert-note""#),
+        "{html}"
+    );
+    let message = unknown_reply(&pool, &app, &agent, n).await?;
+    let sent = resend(&app, n, &agent, &message, true).await?.0;
+    assert!(sent.is_success() || sent.is_redirection(), "{sent}");
+    let to: Vec<Option<String>> = sqlx::query_scalar("SELECT recipient FROM outbox").fetch_all(&pool).await?;
+    assert_eq!(to, [Some("nadia@example.net".to_owned()), Some("nadia@example.net".to_owned())]);
+    // La personne a répondu depuis cette adresse, avec un DMARC valable : plus d'alerte ni de rappel.
+    sqlx::query(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                    SELECT id, 'inbound', contact_id, 'Je confirme' FROM conversations RETURNING id)
+         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category, from_junk)
+         SELECT id, sha256('m'), sha256('r'), 'nadia@example.net', '{\"dmarc\":\"pass\",\"dmarc_from\":\"example.net\"}', 'human', false FROM m",
+    )
+    .execute(&pool)
+    .await?;
+    let (_, html) = get(&app, &page, &agent).await?;
+    assert!(!html.contains("typed-address") && !html.contains("adresse non confirmée"), "{html}");
+    Ok(())
+}
+
 /// La page dit où en est chaque réponse : en file, envoyée, ou échec (l'agent doit pouvoir le voir).
 #[tokio::test]
 async fn ac_p1_t9b_page_shows_delivery_state() -> R<()> {

@@ -1,5 +1,6 @@
 //! Destinataire d'une réponse (P1-T9b1) : la première adresse du contact qui ne rebondit pas (`created_at`, puis
-//! `email`). La page de la conversation, la mise en file et l'envoi lisent ce même résultat : l'agent voit l'adresse
+//! `email`) ; à défaut, pour une demande du formulaire, l'adresse que la personne y a tapée, jamais confirmée (P3-T1d3,
+//! décision du propriétaire, 23 déc. 2026). La page de la conversation, la mise en file et l'envoi lisent ce même résultat : l'agent voit l'adresse
 //! à laquelle la réponse partira. Le sous-select de la liste de l'inbox (`inbox::list`) suit la même règle, vérifiée par
 //! `ac_p1_t9b_recipient_rule_shared_by_display_and_send`.
 
@@ -14,12 +15,13 @@ pub struct Recipient {
     pub verified: bool,
 }
 
-/// `None` : le contact n'a aucune adresse qui ne rebondit pas.
+/// `None` : le contact n'a aucune adresse où répondre.
 pub async fn primary(conn: &mut PgConnection, conversation_id: &str) -> Result<Option<Recipient>, RepoError> {
     Ok(sqlx::query_as(
-        "SELECT ce.email::text AS email, ce.status = 'verified' AS verified
-         FROM conversations c JOIN contact_emails ce ON ce.contact_id = c.contact_id
-         WHERE c.id = $1::uuid AND ce.status <> 'bouncing'
+        "SELECT coalesce(ce.email, ct.unverified_email)::text AS email, coalesce(ce.status = 'verified', false) AS verified
+         FROM conversations c JOIN contacts ct ON ct.id = c.contact_id
+         LEFT JOIN contact_emails ce ON ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
+         WHERE c.id = $1::uuid AND (ce.email IS NOT NULL OR (c.channel = 'widget' AND ct.unverified_email IS NOT NULL))
          ORDER BY ce.created_at, ce.email LIMIT 1",
     )
     .bind(conversation_id)

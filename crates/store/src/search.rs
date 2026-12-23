@@ -65,12 +65,15 @@ pub async fn find(conn: &mut PgConnection, query: &Query, since: Option<Timestam
                                               WHERE t.conversation_id = c.id AND g.slug = $6))
              AND ($7::text IS NULL OR c.language = $7)
              AND ($8::text IS NULL OR EXISTS (SELECT 1 FROM contact_emails ce WHERE ce.contact_id = c.contact_id
-                                              AND ce.email = $8::citext))
+                                              AND ce.email = $8::citext)
+                  OR (c.channel = 'widget' AND EXISTS (SELECT 1 FROM contacts ct WHERE ct.id = c.contact_id
+                                                       AND ct.unverified_email = $8::citext)))
            ORDER BY c.updated_at DESC, c.id DESC
            LIMIT $3)
          SELECT c.number, c.subject, ct.display_name AS contact_name,
-                (SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
-                 ORDER BY ce.created_at, ce.email LIMIT 1) AS contact_email,
+                coalesce((SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
+                          ORDER BY ce.created_at, ce.email LIMIT 1),
+                         CASE WHEN c.channel = 'widget' THEN ct.unverified_email::text END) AS contact_email,
                 c.status::text AS status, c.assignee_id::text AS assignee_id, a.display_name AS assignee, c.language,
                 (extract(epoch FROM c.updated_at) * 1000000)::bigint AS updated_us,
                 (SELECT count(*) FROM messages m WHERE m.conversation_id = c.id

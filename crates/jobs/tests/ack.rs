@@ -638,6 +638,8 @@ async fn ac_p3_t1c_form_ack_carries_the_only_copy_of_the_token() -> R<()> {
     assert_eq!(f.count("SELECT count(DISTINCT conversation_id) FROM messages").await?, 1);
     let linked = "SELECT count(*) FROM conversations c JOIN contact_emails e ON e.contact_id = c.contact_id";
     assert_eq!(f.count(linked).await?, 0, "la fiche provisoire reste sans adresse confirmée");
+    let doubted = "SELECT count(*) FROM email_meta WHERE sender_mismatch";
+    assert_eq!(f.count(doubted).await?, 0, "l'adresse tapée est bien celle de la demande (P3-T1d3)");
     Ok(())
 }
 

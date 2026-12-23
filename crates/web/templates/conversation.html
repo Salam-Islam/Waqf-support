@@ -260,8 +260,11 @@
 {#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
 <p class="reply-recipient{% if email.len() > 54 %} long{% else if email.len() > 30 %} moyen{% endif %}" id="reply-recipient">{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi></p>
+{%- if typed_address %}
+<p class="reply-insert-note" id="typed-address">{{ tr.msg("reply-typed-address") }}</p>
+{%- endif %}
 <label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
-<textarea id="reply-body"{% if let Some(d) = draft %} data-saved="{{ d.body }}" data-saved-at="{{ d.updated_at.as_unix_micros() }}" data-saved-version="{{ d.base_version.get() }}"{% endif %} aria-describedby="reply-recipient{% if !email_verified %} address-alert{% endif %} reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
+<textarea id="reply-body"{% if let Some(d) = draft %} data-saved="{{ d.body }}" data-saved-at="{{ d.updated_at.as_unix_micros() }}" data-saved-version="{{ d.base_version.get() }}"{% endif %} aria-describedby="reply-recipient{% if !email_verified %} address-alert{% endif %}{% if typed_address %} typed-address{% endif %} reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
 {#- Proposition (P1-T21d, CIBLE §7) : une réponse type insérée et pas encore retouchée ; waqf-palette.js montre ses gestes. #}
 <p class="prop-gestes" id="prop-gestes" data-morph-keep="hidden" hidden data-note="{{ tr.msg("proposal-note") }}"><button type="button" class="btn-2" id="prop-edit">{{ tr.msg("proposal-edit") }}</button> <button type="button" class="btn-2" id="prop-discard">{{ tr.msg("proposal-discard") }}</button></p>
 <p id="reply-insert-note" class="reply-insert-note" role="status"></p>

@@ -124,6 +124,7 @@ warn-impersonation = الاسم المعروض ينتحل اسم منظمتنا.
 warn-from-junk = وصلت من مجلد الرسائل غير المرغوب فيها.
 reply-label = الرد على جهة الاتصال
 reply-recipient = إلى
+reply-typed-address = كُتب هذا العنوان في نموذج الاتصال، وربما كتبه شخص آخر. قبل تغيير بريد إلكتروني أو مواقيت، اطلب التأكيد من هنا وانتظر الرد.
 reply-placeholder = ردّك…
 reply-queued = في قائمة الإرسال
 reply-sent = تم الإرسال

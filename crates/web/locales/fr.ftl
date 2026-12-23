@@ -124,6 +124,7 @@ warn-impersonation = Le nom affiché imite notre organisation.
 warn-from-junk = Relevé dans le dossier des indésirables.
 reply-label = Répondre au contact
 reply-recipient = À
+reply-typed-address = Adresse tapée dans le formulaire, peut-être par quelqu'un d'autre. Avant de changer un email ou des horaires, demandez une confirmation ici et attendez la réponse.
 reply-placeholder = Votre réponse…
 reply-queued = en file d'envoi
 reply-sent = envoyée
