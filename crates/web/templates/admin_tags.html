@@ -1,11 +1,14 @@
-{% extends "base.html" %}
+{% extends "page.html" %}
 {% block title %}{{ tr.msg("admin-tags-title") }} · {% endblock %}
-{% block content %}
-<main id="main">
-<p class="back"><a href="/inbox">{{ tr.msg("inbox-title") }}</a></p>
+{% block main %}
+<header class="page-tete">
+<div>
 <h1>{{ tr.msg("admin-tags-title") }}</h1>
-<table class="tags">
-<caption>{{ tr.msg("admin-tags-caption") }}</caption>
+<p id="tags-intro">{{ tr.msg("admin-tags-caption") }}</p>
+</div>
+</header>
+<div class="tableau" role="region" aria-label='{{ tr.msg("admin-tags-title") }}' tabindex="0">
+<table class="tags" aria-describedby="tags-intro">
 <thead>
 <tr>
 <th scope="col">{{ tr.msg("admin-tags-slug") }}</th>
@@ -24,7 +27,7 @@
 <td><bdi>{{ r.fr }}</bdi></td>
 <td><bdi>{{ r.ar }}</bdi></td>
 <td><bdi>{{ r.en }}</bdi></td>
-<td><svg class="tag-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="{{ r.color }}"/></svg> <bdi>{{ r.color }}</bdi></td>
+<td><svg class="tag-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="{{ r.color }}"/></svg><span class="visually-hidden">{{ r.color }}</span></td>
 <td>{% if r.archived %}{{ tr.msg("admin-tags-archived") }}{% else %}{{ tr.msg("admin-tags-active") }}{% endif %}</td>
 <td>
 {%- if r.archived %}
@@ -41,6 +44,7 @@
 {%- endfor %}
 </tbody>
 </table>
+</div>
 <h2>{{ tr.msg("admin-tags-new") }}</h2>
 {%- if let Some(key) = error %}
 <p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
@@ -57,7 +61,6 @@
 <input name="en" required maxlength="60" lang="en" value="{{ draft.en }}"></label>
 <label>{{ tr.msg("admin-tags-color") }}
 <input name="color" type="color" value="{{ draft.color }}" required></label>
-<p><button class="button-dark">{{ tr.msg("admin-tags-create") }}</button></p>
+<p><button>{{ tr.msg("admin-tags-create") }}</button></p>
 </form>
-</main>
 {% endblock %}

@@ -7,6 +7,13 @@ document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("enrol");
   const reauth = document.getElementById("reauth");
   const renew = document.getElementById("codes");
+  // Codes et lien d'invitation, montrés une seule fois à côté de la navigation : quitter la page demande confirmation, tant
+  // qu'ils n'ont pas été copiés.
+  let copied = false;
+  document.addEventListener("copy", () => (copied = true));
+  window.addEventListener("beforeunload", (event) => {
+    if (!copied && document.querySelector(".seule :is(#recovery, #invite-done):not([hidden])")) event.preventDefault();
+  });
   const owned = document.getElementById("passkeys");
   const member = document.getElementById("team-member");
   const invite = document.getElementById("team-invite");
@@ -76,6 +83,8 @@ document.addEventListener("DOMContentLoaded", () => {
       })).json();
       // Nouvelle session (nouveau cookie) : le jeton CSRF de la page change avec elle.
       csrf = done.csrf_token;
+      // Les gestes htmx de la page (autres sessions, langue, déconnexion) lisent le leur ici.
+      document.querySelector('meta[name="csrf-token"]').content = csrf;
       reauthToken = done.reauth_token;
       reauth.hidden = true;
       if (form ?? renew) (form ?? renew).hidden = false;
