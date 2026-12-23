@@ -1,0 +1,184 @@
+//! Demande envoyée par le formulaire de contact (SPEC F-WIDGET-3, 4b et 6, P3-T1a) : du texte reçu à une demande admise.
+//! Aucune règle ne regarde les contacts connus : un refus ne peut donc rien apprendre sur une adresse. L'adresse d'une
+//! demande admise reste **non vérifiée**.
+
+use std::collections::HashSet;
+use std::fmt;
+
+use crate::email::{EmailAddress, EmailError};
+use crate::limits;
+use crate::locale::Locale;
+use crate::proof_of_work::{ChallengeCrypto, ProofError, SolvedChallenge, verify};
+use crate::response::forbidden;
+use crate::timestamp::Timestamp;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ContactMessageError {
+    /// Vide, ou fait seulement de blancs et de caractères invisibles.
+    #[error("message vide")]
+    Empty,
+    #[error("message trop long")]
+    TooLong,
+}
+
+/// Message du visiteur : même nettoyage qu'une réponse (caractères de contrôle et contrôles bidirectionnels retirés, sauf
+/// retour à la ligne et tabulation ; `\r\n` et les séparateurs U+2028 et U+2029 deviennent `\n`), sans blanc autour, au
+/// moins un caractère visible, au plus `WIDGET_MAX_MESSAGE_CHARS` caractères. Texte brut, jamais interprété comme du HTML.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContactMessage(String);
+
+impl ContactMessage {
+    pub fn parse(input: &str) -> Result<Self, ContactMessageError> {
+        if input.len() > limits::WIDGET_MESSAGE_RAW_MAX_BYTES {
+            return Err(ContactMessageError::TooLong);
+        }
+        let kept = |c: &char| {
+            matches!(c, '\n' | '\t')
+                || !(c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+        };
+        let text: String = input.replace(['\u{2028}', '\u{2029}'], "\n").chars().filter(kept).collect();
+        let text = text.trim();
+        if text.chars().all(|c| c.is_whitespace() || forbidden(c)) {
+            return Err(ContactMessageError::Empty);
+        }
+        if text.chars().count() > limits::WIDGET_MAX_MESSAGE_CHARS {
+            return Err(ContactMessageError::TooLong);
+        }
+        Ok(Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ContactMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ContactMessage(<masqué>)")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DomainListError {
+    /// `entry` : rang dans la liste, à partir de 1.
+    #[error("domaine jetable n° {entry} invalide")]
+    Invalid { entry: usize },
+    #[error("trop de domaines jetables")]
+    TooMany,
+}
+
+/// Domaines d'adresses jetables refusés, avec leurs sous-domaines. Vide sans réglage.
+#[derive(Debug, Clone, Default)]
+pub struct DisposableDomains(HashSet<String>);
+
+impl DisposableDomains {
+    /// Noms de domaine seuls (domaine international en punycode), au plus `WIDGET_DISPOSABLE_DOMAINS_MAX`.
+    pub fn parse(entries: &[String]) -> Result<Self, DomainListError> {
+        if entries.len() > limits::WIDGET_DISPOSABLE_DOMAINS_MAX {
+            return Err(DomainListError::TooMany);
+        }
+        let mut domains = HashSet::new();
+        for (index, entry) in entries.iter().enumerate() {
+            // Mêmes règles que le domaine d'une adresse : un nom qu'aucune adresse ne peut porter est une faute de frappe.
+            let address = EmailAddress::parse(&format!("x@{entry}"));
+            let address = address.map_err(|_| DomainListError::Invalid { entry: index + 1 })?;
+            domains.insert(domain_of(&address).to_owned());
+        }
+        Ok(Self(domains))
+    }
+
+    fn contains(&self, address: &EmailAddress) -> bool {
+        let mut rest = Some(domain_of(address));
+        while let Some(domain) = rest {
+            if self.0.contains(domain) {
+                return true;
+            }
+            rest = domain.split_once('.').map(|(_, parent)| parent);
+        }
+        false
+    }
+}
+
+fn domain_of(address: &EmailAddress) -> &str {
+    address.as_str().split_once('@').map_or("", |(_, domain)| domain)
+}
+
+/// Pourquoi une demande est refusée. Ne contient jamais ce qui a été reçu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Refusal {
+    /// Champ caché rempli : un robot, ou un navigateur trop zélé. Le refus se dit : une vraie personne ne doit jamais
+    /// croire sa demande partie.
+    #[error("champ piège rempli")]
+    Trap,
+    #[error(transparent)]
+    Proof(#[from] ProofError),
+    #[error(transparent)]
+    Email(#[from] EmailError),
+    #[error("adresse jetable")]
+    DisposableDomain,
+    #[error(transparent)]
+    Message(#[from] ContactMessageError),
+}
+
+/// Ce que le navigateur envoie, tel que reçu. Pas de `Debug` : contient l'adresse et le message.
+pub struct Submission {
+    pub email: String,
+    pub message: String,
+    /// Langue de la page ; illisible, elle est inconnue.
+    pub locale: Option<String>,
+    /// Champ caché du formulaire, vide chez une vraie personne.
+    pub trap: String,
+    pub challenge: String,
+    pub solution: String,
+}
+
+impl Submission {
+    /// Du moins cher au plus cher ; la preuve avant les champs : sans travail, aucune réponse sur leur contenu.
+    pub fn admit(
+        &self,
+        disposable: &DisposableDomains,
+        now: Timestamp,
+        crypto: &dyn ChallengeCrypto,
+    ) -> Result<AdmittedRequest, Refusal> {
+        if !self.trap.is_empty() {
+            return Err(Refusal::Trap);
+        }
+        let proof = verify(&self.challenge, &self.solution, now, crypto)?;
+        let email = EmailAddress::parse(self.email.trim())?;
+        if disposable.contains(&email) {
+            return Err(Refusal::DisposableDomain);
+        }
+        let message = ContactMessage::parse(&self.message)?;
+        let locale = self.locale.as_deref().and_then(|l| Locale::parse(l).ok());
+        Ok(AdmittedRequest { email, message, locale, proof })
+    }
+}
+
+/// Demande admise : seul [`Submission::admit`] en crée, la preuve de travail est donc toujours vérifiée. La création doit
+/// encore consommer `proof` (usage unique) dans sa transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdmittedRequest {
+    email: EmailAddress,
+    message: ContactMessage,
+    locale: Option<Locale>,
+    proof: SolvedChallenge,
+}
+
+impl AdmittedRequest {
+    /// Adresse déclarée, **non vérifiée** : ne jamais rattacher la demande à la fiche qui la porte (F-WIDGET-4b).
+    pub fn email(&self) -> &EmailAddress {
+        &self.email
+    }
+
+    pub fn message(&self) -> &ContactMessage {
+        &self.message
+    }
+
+    pub fn locale(&self) -> Option<Locale> {
+        self.locale
+    }
+
+    pub fn proof(&self) -> &SolvedChallenge {
+        &self.proof
+    }
+}
