@@ -1,8 +1,6 @@
 //! P3-T1a : preuve de travail du formulaire de contact avec les vrais HMAC-SHA256 et SHA-256. Le défi et sa solution
 //! attendus viennent d'un calcul indépendant (Python, `hmac` et `hashlib`) : le navigateur devra trouver les mêmes.
 
-use std::time::Duration;
-
 use domain::proof_of_work::{Difficulty, ProofError, issue, verify};
 use domain::{Timestamp, limits};
 use web::IpHashKey;
@@ -21,20 +19,17 @@ fn key(byte: &str) -> Result<ChallengeKey, Box<dyn std::error::Error>> {
 fn ac_p3_t1_pow_matches_independent_vector() -> TestResult {
     let (key, now) = (key("11")?, Timestamp::from_unix_micros(1_798_000_000_000_000)?);
     assert_eq!(issue([7; 16], Difficulty::default(), now, &key)?, CHALLENGE);
-    let solved = verify(CHALLENGE, &SOLUTION.to_string(), now, &key)?;
+    let solved = verify(CHALLENGE, &SOLUTION.to_string(), &key)?;
     assert_eq!(solved.expires_at(), now.checked_add(limits::WIDGET_POW_VALIDITY)?);
     // Première solution du calcul indépendant : la précédente ne suffit pas.
-    assert_eq!(verify(CHALLENGE, &(SOLUTION - 1).to_string(), now, &key), Err(ProofError::Unsolved));
-    let late = now.checked_add(limits::WIDGET_POW_VALIDITY + Duration::from_micros(1))?;
-    assert_eq!(verify(CHALLENGE, &SOLUTION.to_string(), late, &key), Err(ProofError::Expired));
+    assert_eq!(verify(CHALLENGE, &(SOLUTION - 1).to_string(), &key), Err(ProofError::Unsolved));
     Ok(())
 }
 
 /// Un autre serveur (autre `ip_hash_key`) n'accepte pas nos défis ; la clé ne se lit pas dans un journal.
 #[test]
 fn ac_p3_t1_pow_key_is_per_server_and_masked() -> TestResult {
-    let now = Timestamp::from_unix_micros(1_798_000_000_000_000)?;
-    assert_eq!(verify(CHALLENGE, &SOLUTION.to_string(), now, &key("22")?), Err(ProofError::Invalid));
+    assert_eq!(verify(CHALLENGE, &SOLUTION.to_string(), &key("22")?), Err(ProofError::Invalid));
     assert_eq!(format!("{:?}", key("11")?), "ChallengeKey(<masquée>)");
     Ok(())
 }
