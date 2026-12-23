@@ -289,7 +289,7 @@ hachage, lit le dernier `hash`, calcule le suivant et insère la ligne. L'audit 
 le droit d'écrire directement dans la table.
 
 **Présence (Existe, P1-T11c) :** table `presence` (TTL de 30 s), mise à jour par un battement htmx toutes les 10 s (`viewing`, ou `composing`
-quand le champ de réponse n'est pas vide) ; chaque battement efface au plus 100 lignes expirées, sans tâche de fond. Un collègue qui écrit
+quand le champ de réponse n'est pas vide ; rien depuis un onglet caché) ; chaque battement efface au plus 100 lignes expirées, sans tâche de fond. Un collègue qui écrit
 (`composing`) fait confirmer l'envoi d'une réponse à la même demande. Purement informative ;
 la sécurité contre les doubles réponses vient du **verrou optimiste** (`version`).
 

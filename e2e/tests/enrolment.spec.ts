@@ -4593,7 +4593,7 @@ const showTab = (tab: Page, visible: boolean) =>
 test("ac_p1_t9a_spam_puts_the_reply_aside_e2e", async ({ browser }, info) => {
   // Audit du 22 déc. 2026 (W10) : classée en spam par un collègue pendant qu'on écrit, la demande n'offre plus le champ
   // de réponse et dit pourquoi ; le focus n'est pas perdu, la palette n'insère plus de réponse type, la note reste. « Pas
-  // un spam » : le texte est encore là et la réponse part. Français et arabe.
+  // un spam » : le texte est encore là. Français et arabe.
   for (const [language, why] of [["fr", "classée en spam"], ["ar", "مصنفة كرسائل مزعجة"]] as const) {
     const number = replyableConversation(`Classée ${language}`);
     const { context, tab } = await signedInTab(browser, info, { language });
@@ -4784,20 +4784,25 @@ test("ac_p1_t8c_stopped_live_updates_are_said_e2e", async ({ browser }, info) =>
     await next(5, 16_000);
     await expect(message).toContainText(stopped);
     await readable(message);
-    await tab.locator("#request-error button").click();
-    await expect(message).toHaveText("");
+    // En français, l'agent ferme le message ; en arabe, il le laisse, et la reprise l'efface.
+    if (language === "fr") {
+      await tab.locator("#request-error button").click();
+      await expect(message).toHaveText("");
+    }
     await next(6, 32_000);
     await tab.waitForTimeout(150);
-    await expect(message).toHaveText(""); // déjà dit pour cette panne
+    if (language === "fr") await expect(message).toHaveText(""); // déjà dit pour cette panne
     // Retour sur l'onglet : essai immédiat, sans attendre la minute.
     await showTab(tab, false);
     await showTab(tab, true);
     await expect.poll(() => tries).toBe(7);
     await tab.waitForTimeout(150);
     down = false;
+    if (language === "ar") await expect(message).toContainText(stopped);
     const back = tab.waitForResponse((r) => r.url().endsWith("/events") && r.status() === 200);
     await showTab(tab, true);
     await back;
+    await expect(message).toHaveText("");
     await context.close();
   }
 });
