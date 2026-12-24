@@ -26,7 +26,7 @@
 |---|---|---|---|---|
 | A1 | Traduction d'un message (vers la langue de l'agent) | Agent | Claude Sonnet 5.5 | P6 |
 | A2 | Résumé d'une conversation longue | Agent | Claude Haiku 5.5 | P6 |
-| A3 | Suggestion de tags, produit, thème, priorité, articles | Agent (un clic pour appliquer) | Claude Haiku 5.5 | P6 |
+| A3 | Tri à l'arrivée : étiquettes du catalogue posées par le code, pour la répartition (F-COLLAB-7). Suggestion de produit, thème, priorité, articles | Tri : aucun clic, corrigeable. Suggestions : agent (un clic pour appliquer) | Claude Haiku 5.5 | P6 |
 | A4 | Brouillon de réponse dans la langue du contact, avec sources | Agent (édite, puis envoie lui-même) | Claude Sonnet 5.5 | P6 |
 | A5 | Réponse du bot dans le widget, après qualification | **Utilisateur** | Claude Haiku 5.5 | P7 (ombre puis progressif) |
 | A6 | Juge d'évaluation, audit de la base (contradictions, articles obsolètes) | Équipe KB | Claude Opus 5.5 (batch) | P7 |
