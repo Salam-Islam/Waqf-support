@@ -99,12 +99,16 @@
 {%- endif %}
 {%- for t in teams %}
 <section aria-labelledby="equipe-{{ t.id }}">
-<h3 id="equipe-{{ t.id }}"><bdi>{{ t.name }}</bdi></h3>
+<h3 id="equipe-{{ t.id }}"><bdi>{{ t.title }}</bdi></h3>
 {% call team(t, "/admin/routing/teams/" ~ t.id, "routing-team-save", "button-neutral") %}{% endcall %}
+<details class="repli">
+<summary aria-describedby="equipe-{{ t.id }}">{{ tr.msg("routing-team-retire") }}</summary>
 <form hx-post="/admin/routing/teams/{{ t.id }}/retire" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
-<p><button class="button-neutral" aria-describedby="equipe-{{ t.id }}">{{ tr.msg("routing-team-retire") }}</button></p>
+<p>{{ tr.msg("routing-team-retire-help") }}</p>
+<p><button class="button-neutral" aria-describedby="equipe-{{ t.id }}">{{ tr.msg("routing-team-retire-confirm") }}</button></p>
 </form>
+</details>
 </section>
 {%- endfor %}
 <h3>{{ tr.msg("routing-team-new") }}</h3>

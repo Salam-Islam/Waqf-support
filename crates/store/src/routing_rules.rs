@@ -65,11 +65,8 @@ pub async fn create(conn: &mut PgConnection, cap: &CanChangeSettings, new: &Rule
         return Err(RuleError::Full);
     }
     let insert = "INSERT INTO routing_rules (name, position) VALUES ($1, $2) RETURNING id::text";
-    let id: String = sqlx::query_scalar(insert)
-        .bind(new.name.as_str())
-        .bind(last.saturating_add(1))
-        .fetch_one(&mut *tx)
-        .await?;
+    let id: String =
+        sqlx::query_scalar(insert).bind(new.name.as_str()).bind(last.saturating_add(1)).fetch_one(&mut *tx).await?;
     let id = RuleId::parse(&id).map_err(|_| RuleError::Corrupt)?;
     write(&mut tx, id, new).await?;
     audit(&mut tx, cap, "settings.rule.created", id, content(new)?).await?;
@@ -210,7 +207,8 @@ fn content(rule: &RuleDraft) -> Result<AuditDetails, AuditError> {
         details.insert(AuditCode::from_static("language")?, AuditValue::Lang(language))?;
     }
     if let Some(channel) = rule.filters.channel {
-        details.insert(AuditCode::from_static("channel")?, AuditValue::Code(AuditCode::from_static(channel.as_str())?))?;
+        details
+            .insert(AuditCode::from_static("channel")?, AuditValue::Code(AuditCode::from_static(channel.as_str())?))?;
     }
     if let Some(tag) = rule.filters.tag {
         details.insert(AuditCode::from_static("tag")?, AuditValue::Id(tag.as_uuid()))?;

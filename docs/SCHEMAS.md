@@ -814,7 +814,7 @@ erDiagram
   }
   teams {
     uuid id PK
-    text name UK
+    text name "unique en service, sans la casse"
     bigint version
     timestamptz retired_at
   }

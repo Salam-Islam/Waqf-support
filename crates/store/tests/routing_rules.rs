@@ -45,7 +45,8 @@ async fn ac_p1_t13f_rule_saved_changed_and_cut() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let (a, admin, viewer) =
         (agent(&pool, "a", "agent").await?, agent(&pool, "c", "admin").await?, agent(&pool, "v", "viewer").await?);
-    let team: String = sqlx::query_scalar("INSERT INTO teams (name) VALUES ('t') RETURNING id::text").fetch_one(&pool).await?;
+    let team: String =
+        sqlx::query_scalar("INSERT INTO teams (name) VALUES ('t') RETURNING id::text").fetch_one(&pool).await?;
     let tag: String = sqlx::query_scalar(
         "INSERT INTO tags (slug, label, color) VALUES ('ecran', '{\"fr\":\"x\",\"ar\":\"x\",\"en\":\"x\"}', '#2e7d32')
          RETURNING id::text",
@@ -53,8 +54,11 @@ async fn ac_p1_t13f_rule_saved_changed_and_cut() -> R {
     .fetch_one(&pool)
     .await?;
     let (cap, mut conn) = (cap(admin)?, pool.acquire().await?);
-    let filters =
-        Filters { language: Some(Locale::parse("ar")?), channel: Some(Channel::Widget), tag: Some(TagId::parse(&tag)?) };
+    let filters = Filters {
+        language: Some(Locale::parse("ar")?),
+        channel: Some(Channel::Widget),
+        tag: Some(TagId::parse(&tag)?),
+    };
     let shares = [(Destination::Agent(a), 50), (Destination::Team(TeamId::parse(&team)?), 30)];
     let first = draft("Arabe", filters, &shares)?;
     routing_rules::create(&mut conn, &cap, &first).await?;
@@ -69,7 +73,7 @@ async fn ac_p1_t13f_rule_saved_changed_and_cut() -> R {
         shares: Some(first.shares.clone()),
     };
     assert_eq!(rule, expected);
-    assert_eq!(playing(&[rule.clone()]), [rule.rule().ok_or("règle lisible")?]);
+    assert_eq!(playing(std::slice::from_ref(&rule)), [rule.rule().ok_or("règle lisible")?]);
 
     let away = draft("Arabe", Filters::default(), &[(Destination::Agent(viewer), 10)])?;
     for refused in [
@@ -97,7 +101,10 @@ async fn ac_p1_t13f_rule_saved_changed_and_cut() -> R {
     assert_eq!(only(&mut conn, "Tout").await?.version, 2, "déjà allumée");
     routing_rules::set_enabled(&mut conn, &cap, (rule.id, 2), false).await?;
     let cut = only(&mut conn, "Tout").await?;
-    assert_eq!((cut.enabled, cut.version, cut.filters, cut.shares.clone()), (false, 3, Filters::default(), Some(second.shares)));
+    assert_eq!(
+        (cut.enabled, cut.version, cut.filters, cut.shares.clone()),
+        (false, 3, Filters::default(), Some(second.shares))
+    );
     assert_eq!(playing(&[cut]), [], "coupée");
     routing_rules::set_enabled(&mut conn, &cap, (rule.id, 3), true).await?;
     let expected = [
@@ -134,7 +141,8 @@ async fn ac_p1_t13f_rules_shifted_one_by_one_and_bounded() -> R {
         routing_rules::shift(&mut conn, &cap, (rule.id, rule.version), way).await?;
         assert_eq!(names(&mut conn).await?, order, "{way:?}");
     }
-    let moved: Vec<_> = journal(&pool).await?.into_iter().filter(|(action, _)| action == "settings.rule.moved").collect();
+    let moved: Vec<_> =
+        journal(&pool).await?.into_iter().filter(|(action, _)| action == "settings.rule.moved").collect();
     let ways: Vec<_> = moved.iter().map(|(_, details)| details["to"].as_str().unwrap_or_default()).collect();
     assert_eq!(ways, ["up", "down", "down"]);
 

@@ -30,6 +30,8 @@ struct Member {
 struct TeamForm {
     id: String,
     version: i64,
+    /// Nom enregistré : le titre, même quand la saisie est refusée.
+    title: String,
     name: String,
     members: Vec<Member>,
     /// Refus de cet envoi : clé de traduction.
@@ -64,9 +66,10 @@ impl FromRequestParts<AppState> for Settler {
     }
 }
 
-/// Un envoi refusé : l'équipe visée (`None` : la nouvelle), sa saisie et la raison.
+/// Un envoi refusé : l'équipe visée (`None` : la nouvelle), la version que montrait la page, sa saisie et la raison.
 struct Refusal {
     team: Option<TeamId>,
+    seen: i64,
     name: String,
     members: Vec<AgentId>,
     error: &'static str,
@@ -96,14 +99,19 @@ async fn show(
         Ok(facts) => facts,
         Err(error) => return internal(&error),
     };
+    // L'équipe visée vient d'être retirée : son formulaire n'est plus là pour dire le refus.
+    let gone = refusal.as_ref().and_then(|r| r.team).is_some_and(|id| facts.teams.iter().all(|t| t.id != id));
+    let error = error.or(gone.then_some("routing-stale"));
     let form = |team: Option<Team>| {
         let refused = refusal.as_ref().filter(|r| r.team == team.as_ref().map(|t| t.id));
         let known = team.as_ref().map(|t| t.members.as_slice()).unwrap_or_default();
         TeamForm {
             id: team.as_ref().map(|t| t.id.as_uuid().hyphenated().to_string()).unwrap_or_default(),
-            version: team.as_ref().map_or(0, |t| t.version),
+            // La version vue par la page refusée : corrigée puis renvoyée, elle reste périmée si l'équipe a changé.
+            version: refused.map(|r| r.seen).or(team.as_ref().map(|t| t.version)).unwrap_or_default(),
             members: members(&facts.agents, refused.map_or(known, |r| &r.members)),
             error: refused.map(|r| r.error),
+            title: team.as_ref().map(|t| t.name.clone()).unwrap_or_default(),
             name: refused.map(|r| r.name.clone()).or(team.map(|t| t.name)).unwrap_or_default(),
         }
     };
@@ -176,13 +184,13 @@ async fn write_team(
 ) -> Response {
     let Some(members) = chosen(form) else { return StatusCode::BAD_REQUEST.into_response() };
     let typed = field(form, "name");
-    let refuse = |error, members| Some(Refusal { team, name: typed.clone(), members, error });
+    // Sans version lisible, la page est tenue pour périmée.
+    let seen = field(form, "version").parse().unwrap_or(-1);
+    let refuse = |error, members| Some(Refusal { team, seen, name: typed.clone(), members, error });
     let Some(name) = RoutingName::parse(&typed) else {
         let refusal = refuse("routing-team-invalid", members);
         return show(state, headers, principal, (StatusCode::UNPROCESSABLE_ENTITY, false, None), refusal, None).await;
     };
-    // Sans version lisible, la page est tenue pour périmée.
-    let seen = field(form, "version").parse().unwrap_or(-1);
     let written = async {
         let mut conn = state.pool.acquire().await?;
         match team {

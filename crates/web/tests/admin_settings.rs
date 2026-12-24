@@ -459,6 +459,12 @@ async fn ac_p2_t25_team_change_needs_right_and_audited() -> R<()> {
         assert_eq!(got, status, "{body}");
         assert!(html.contains(text), "{body} : {html}");
     }
+    // Refus sur une équipe qui existe : son formulaire garde la saisie et la version vue, son titre reste le sien.
+    let (_, html) = post(&app, &one, &boss, "version=9&name=+", false).await?;
+    assert!(html.contains(r#"name="version" value="9""#) && html.contains("<bdi>Android TV</bdi></h3>"), "{html}");
+    assert_eq!(html.matches("Il faut un nom d&#39;une seule ligne").count(), 1, "{html}");
+    let gone = format!("{TEAMS}/{admin}");
+    assert!(post(&app, &gone, &boss, "version=1&name=+", false).await?.1.contains("Voici la version actuelle"));
     assert_eq!(post(&app, TEAMS, &boss, "name=x&member=zz", false).await?.0, StatusCode::BAD_REQUEST);
     let same = format!("version=1&{new}");
     assert_eq!(post(&app, &one, &boss, &same, false).await?.0, StatusCode::OK);
@@ -531,7 +537,9 @@ async fn ac_p1_t13f_rule_change_needs_right_and_audited() -> R<()> {
     let (_, boss) = account(&pool, "admin@example.org", "admin", Some(3)).await?;
     let team: String =
         sqlx::query_scalar("INSERT INTO teams (name) VALUES ('Ecrans') RETURNING id::text").fetch_one(&pool).await?;
-    let new = format!("name=Arabe&language=ar&channel=email&tag=&to=a:{agent}&percent=50&to=t:{team}&percent=30&to=&percent=");
+    let new = format!(
+        "name=Arabe&language=ar&channel=email&tag=&to=a:{agent}&percent=50&to=t:{team}&percent=30&to=&percent="
+    );
     let new_page = format!("{RULES}/new");
     for who in [&cookie, &viewing] {
         assert_eq!(get(&app, &new_page, who).await?.0, StatusCode::NOT_FOUND);
@@ -569,7 +577,12 @@ async fn ac_p1_t13f_rule_change_needs_right_and_audited() -> R<()> {
         (RULES, "name=Saisie".to_owned(), StatusCode::UNPROCESSABLE_ENTITY, wrong),
         (RULES, format!("name=Saisie&to=a:{agent}&percent=101"), StatusCode::UNPROCESSABLE_ENTITY, wrong),
         (RULES, format!("name=Saisie&to=a:{agent}&percent=abc"), StatusCode::UNPROCESSABLE_ENTITY, wrong),
-        (RULES, format!("name=Saisie&to=a:{agent}&percent=60&to=t:{team}&percent=60"), StatusCode::UNPROCESSABLE_ENTITY, wrong),
+        (
+            RULES,
+            format!("name=Saisie&to=a:{agent}&percent=60&to=t:{team}&percent=60"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            wrong,
+        ),
         (RULES, format!("name=Saisie&to=a:{viewer}&percent=5"), StatusCode::CONFLICT, "plus en service"),
         (&one, format!("version=9&{new}"), StatusCode::CONFLICT, "Voici la version actuelle"),
         (&off, "version=9".to_owned(), StatusCode::CONFLICT, "Voici la version actuelle"),
@@ -633,7 +646,10 @@ async fn ac_p1_t13f_order_and_trial() -> R<()> {
     };
     let gesture = async |name: &str, end: &str| -> R<StatusCode> {
         let (id, version): (String, i64) =
-            sqlx::query_as("SELECT id::text, version FROM routing_rules WHERE name = $1").bind(name).fetch_one(&pool).await?;
+            sqlx::query_as("SELECT id::text, version FROM routing_rules WHERE name = $1")
+                .bind(name)
+                .fetch_one(&pool)
+                .await?;
         Ok(post(&app, &format!("{RULES}/{id}/{end}"), &boss, &format!("version={version}"), false).await?.0)
     };
     assert_eq!(names().await?, "Arabe Formulaire Tout");

@@ -168,7 +168,7 @@ CREATE TABLE sessions (
 -- État : Existe (migrations 0001 et 0123, P2-T25a, `store::teams`). Destinations d'une règle de répartition (F-COLLAB-6).
 CREATE TABLE teams (
   id         uuid PRIMARY KEY DEFAULT uuidv7(),
-  name       text NOT NULL,                          -- 1 à 60 caractères
+  name       text NOT NULL CHECK (name ~ '^[^[:cntrl:]]{1,60}$'),
   version    bigint NOT NULL DEFAULT 1,              -- refuse l'enregistrement d'une page périmée
   retired_at timestamptz                             -- retirée : sans membre, son nom est libre
 );
