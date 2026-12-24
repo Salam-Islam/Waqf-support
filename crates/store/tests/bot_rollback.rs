@@ -4,10 +4,11 @@
 //! Une autre version que la précédente attend l'accord d'une deuxième personne (V1, P5-T3c). Textes inventés.
 
 use domain::authz::{CanEditBot, CanPublishBot, can_edit_bot, can_publish_bot};
-use domain::bot::{Edit, Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
+use domain::bot::Message;
+use domain::bot::graph::{BlockId, BlockKind, FlowId, FlowKind, GraphDraft, GraphOp};
 use domain::response::AllowedLinks;
 use domain::role::Role;
-use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
+use domain::{AgentId, BotOpId, Locale, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
@@ -46,25 +47,8 @@ fn allowed() -> R<AllowedLinks> {
     Ok(AllowedLinks::parse(&["aide.example.org/compte"])?)
 }
 
-fn label(text: &str) -> R<Texts<Label>> {
-    Ok(Texts::new(vec![(fr()?, Label::parse(text)?)])?)
-}
-
-/// Accueil ; thème 1 avec les sujets 2 (réponse R1) et 3 (équipe), en français.
-fn plan() -> R<Outline> {
-    let msg = |text: &str| Ok::<_, Box<dyn std::error::Error>>(Texts::new(vec![(fr()?, Message::parse(text)?)])?);
-    let lines = vec![
-        Line::Welcome { message: msg("Bonjour.")? },
-        Line::Theme { id: TopicId::new(1)?, label: label("Compte")?, message: msg("Quel souci ?")? },
-        Line::Topic {
-            id: TopicId::new(2)?,
-            label: label("Connexion")?,
-            kind: TopicKind::Answer(ResponseId::parse(R1)?),
-            mark: TopicMark::Ordinary,
-        },
-        Line::Topic { id: TopicId::new(3)?, label: label("Autre")?, kind: TopicKind::Team, mark: TopicMark::Ordinary },
-    ];
-    Ok(Outline::from_lines(lines, 4)?)
+fn plan() -> R<GraphDraft> {
+    testkit::bot::small(R1)
 }
 
 async fn revise(pool: &PgPool, revision: i32, body: &str) -> R {
@@ -85,12 +69,12 @@ async fn count(pool: &PgPool, sql: &'static str) -> R<i64> {
     Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
 }
 
-/// Renomme le sujet `id` dans les changements en attente (geste `n`).
-async fn rename(pool: &PgPool, n: u32, id: u32, text: &str) -> R {
+/// Renomme le bouton de rang `rank` dans les changements en attente (geste `n`).
+async fn rename(pool: &PgPool, n: u32, rank: usize, text: &str) -> R {
     let mut conn = pool.acquire().await?;
-    let revision = bot::draft(&mut conn).await?.ok_or("aucun changement")?.revision();
-    let edit = Edit::SetLabel { id: TopicId::new(id)?, locale: fr()?, label: Label::parse(text)? };
-    bot::apply(&mut conn, &editor()?, op(n)?, revision, edit, now()?).await?;
+    let draft = bot::draft(&mut conn).await?.ok_or("aucun changement")?;
+    let edit = testkit::bot::relabel(&draft, 2, rank, text)?;
+    bot::apply(&mut conn, &editor()?, op(n)?, draft.revision(), edit, now()?).await?;
     Ok(())
 }
 
@@ -130,7 +114,7 @@ async fn setup(pool: &PgPool) -> R {
     revise(pool, 1, "Voir [l'aide](lien:1).").await?;
     let seen = bot_review::review(&mut conn, &[fr()?], &allowed()?).await?.digest.ok_or("pas prêt")?;
     assert_eq!(bot_review::first_version(&mut conn, &[fr()?], &seen, &allowed()?, now()?).await?, 1);
-    rename(pool, 2, 2, "Mot de passe").await?;
+    rename(pool, 2, 0, "Mot de passe").await?;
     revise(pool, 2, "Lisez [la page](lien:1).").await?;
     assert_eq!(publish(pool, 3).await?, 2);
     Ok(())
@@ -179,10 +163,10 @@ async fn rollback(pool: &PgPool, n: u32, target: u64) -> Result<u64, BotStoreErr
     rollback_with(pool, n, target, seen, &allowed().map_err(|_| BotStoreError::Corrupt)?).await
 }
 
-type Kept = (Vec<String>, String, String, Vec<u8>);
+type Kept = (Vec<String>, String, Vec<u8>);
 
 async fn copy_of(pool: &PgPool, number: i64) -> R<Kept> {
-    Ok(sqlx::query_as("SELECT languages, plan, texts, content_digest FROM bot_versions WHERE number = $1")
+    Ok(sqlx::query_as("SELECT languages, texts, content_digest FROM bot_versions WHERE number = $1")
         .bind(number)
         .fetch_one(pool)
         .await?)
@@ -194,7 +178,7 @@ async fn copy_of(pool: &PgPool, number: i64) -> R<Kept> {
 async fn ac_p5_t3_rollback_exact_copy() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
-    rename(&pool, 4, 3, "Divers").await?;
+    rename(&pool, 4, 1, "Divers").await?;
     sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
     let (plan_before, revision_before): (String, i64) =
         sqlx::query_as("SELECT plan, revision FROM bot_draft").fetch_one(&pool).await?;
@@ -220,7 +204,7 @@ async fn ac_p5_t3_rollback_exact_copy() -> R {
     .await?;
     let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
     assert_eq!(details["version"], 3);
-    assert_eq!(details["content"], hex(&copy_of(&pool, 1).await?.3));
+    assert_eq!(details["content"], hex(&copy_of(&pool, 1).await?.2));
     let alerts: Vec<String> = sqlx::query_scalar(
         "SELECT payload->>'agent_id' FROM outbox WHERE payload->>'template' = 'bot_rolled_back' AND payload->>'version' = '3'",
     )
@@ -258,7 +242,7 @@ async fn ac_p5_t3_rollback_with_delisted_link_refused() -> R {
     // Même avec des empreintes recalculées, l'audit de la mise en ligne garde les vraies.
     let texts: String = sqlx::query_scalar("SELECT texts FROM bot_versions WHERE number = 1").fetch_one(&pool).await?;
     let mut hash = Sha256::new();
-    hash.update(b"waqf-bot-content/format-1\nfr,\n");
+    hash.update(b"waqf-bot-content/format-2\nfr,\n");
     hash.update(texts.as_bytes());
     let content = hash.finalize().to_vec();
     let mut hash = Sha256::new();
@@ -283,20 +267,20 @@ async fn ac_p5_t3_rollback_with_delisted_link_refused() -> R {
 async fn ac_p5_t3_discarded_changes_block_next_publish() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
-    rename(&pool, 4, 3, "Divers").await?;
+    rename(&pool, 4, 1, "Divers").await?;
     assert_eq!(rollback(&pool, 5, 1).await?, 3);
-    type Mark = (i64, String, Option<i64>, Option<String>, Option<String>, Option<String>);
+    type Mark = (i64, String, Option<i64>, Option<String>, Option<i16>, Option<String>, Option<String>);
     let marks = |pool: PgPool| async move {
         sqlx::query_as::<_, Mark>(
-            "SELECT version, change, topic, place, response_id::text, lang FROM bot_discarded ORDER BY id",
+            "SELECT version, change, block, place, button, response_id::text, lang FROM bot_discarded ORDER BY id",
         )
         .fetch_all(&pool)
         .await
     };
     let expected = |version: i64| {
         vec![
-            (version, "text".to_owned(), Some(2), Some("label".to_owned()), None, Some("fr".to_owned())),
-            (version, "response".to_owned(), None, None, Some(R1.to_owned()), Some("fr".to_owned())),
+            (version, "text".to_owned(), Some(2), Some("button".to_owned()), Some(0), None, Some("fr".to_owned())),
+            (version, "response".to_owned(), None, None, None, Some(R1.to_owned()), Some("fr".to_owned())),
         ]
     };
     assert_eq!(marks(pool.clone()).await?, expected(3));
@@ -309,7 +293,7 @@ async fn ac_p5_t3_discarded_changes_block_next_publish() -> R {
     assert_eq!(publish(&pool, 8).await, Ok(5));
     // Après la mise en ligne de « Divers », revenir à la version d'avant ne marque que lui.
     assert_eq!(rollback(&pool, 9, 4).await?, 6);
-    let divers = (6, "text".to_owned(), Some(3), Some("label".to_owned()), None, Some("fr".to_owned()));
+    let divers = (6, "text".to_owned(), Some(2), Some("button".to_owned()), Some(1), None, Some("fr".to_owned()));
     assert_eq!(marks(pool.clone()).await?, [divers]);
     Ok(())
 }
@@ -343,7 +327,7 @@ async fn ac_p5_t3_discarded_change_undone_unblocks_publish() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     assert_eq!(rollback(&pool, 4, 1).await?, 3);
-    rename(&pool, 5, 2, "Connexion").await?;
+    rename(&pool, 5, 0, "Connexion").await?;
     assert_eq!(publish(&pool, 6).await, Err(BotStoreError::Discarded));
     // Un autre texte que celui en ligne n'annule pas l'écart : personne n'a dit que la faute n'y est plus.
     revise(&pool, 3, "Lisez [la page corrigée](lien:1).").await?;
@@ -351,10 +335,10 @@ async fn ac_p5_t3_discarded_change_undone_unblocks_publish() -> R {
     assert_eq!(marked(&pool).await?.len(), 2);
     revise(&pool, 4, "Voir [l'aide](lien:1).").await?;
     // Un changement sans rapport avec les écarts part en ligne avec le reste.
-    rename(&pool, 11, 3, "Divers").await?;
+    rename(&pool, 11, 1, "Divers").await?;
     assert_eq!(publish(&pool, 8).await, Ok(4));
     assert_eq!(marked(&pool).await?, Vec::<i64>::new());
-    rename(&pool, 9, 2, "Mot de passe").await?;
+    rename(&pool, 9, 0, "Mot de passe").await?;
     assert_eq!(publish(&pool, 10).await, Ok(5));
     Ok(())
 }
@@ -370,11 +354,14 @@ async fn ac_p5_t3_discarded_changes_confirmed_one_by_one() -> R {
     let list = bot_rollback::discarded(&mut conn).await?;
     let seen: Vec<_> = list
         .iter()
-        .map(|d| (d.change.as_str(), d.topic, d.place.as_deref(), d.response.as_deref(), d.lang.as_deref()))
+        .map(|d| (d.change.as_str(), d.block, d.place.as_deref(), d.button, d.response.as_deref(), d.lang.as_deref()))
         .collect();
     assert_eq!(
         seen,
-        [("text", Some(2), Some("label"), None, Some("fr")), ("response", None, None, Some(R1), Some("fr"))]
+        [
+            ("text", Some(2), Some("button"), Some(0), None, Some("fr")),
+            ("response", None, None, None, Some(R1), Some("fr"))
+        ]
     );
     let ids = marked(&pool).await?;
     let (first, second) = (*ids.first().ok_or("aucun écart")?, *ids.last().ok_or("aucun écart")?);
@@ -390,7 +377,7 @@ async fn ac_p5_t3_discarded_changes_confirmed_one_by_one() -> R {
     .await?;
     // Quel écart, en codes et identifiants, jamais de texte.
     let line = |details: serde_json::Value| (Some(KB.to_owned()), details);
-    let label = serde_json::json!({ "version": 3, "mark": first, "change": "text", "topic": 2, "place": "label", "lang": "fr" });
+    let label = serde_json::json!({ "version": 3, "mark": first, "change": "text", "block": 2, "place": "button", "button": 0, "lang": "fr" });
     let answer =
         serde_json::json!({ "version": 3, "mark": second, "change": "response", "response": R1, "lang": "fr" });
     assert_eq!(audit, [line(label), line(answer)]);
@@ -414,7 +401,7 @@ async fn ac_p5_t3_discarded_confirm_refused_on_stale_draft() -> R {
     let seen = bot::draft(&mut conn).await?.ok_or("aucun changement")?.revision();
     let ids = marked(&pool).await?;
     let first = *ids.first().ok_or("aucun écart")?;
-    rename(&pool, 5, 2, "Tout autre texte").await?;
+    rename(&pool, 5, 0, "Tout autre texte").await?;
     assert_eq!(confirm_seen(&pool, first, seen).await, Err(BotStoreError::Conflict));
     assert_eq!(confirm_seen(&pool, first, seen + 2).await, Err(BotStoreError::Conflict));
     assert_eq!(marked(&pool).await?, ids);
@@ -423,16 +410,16 @@ async fn ac_p5_t3_discarded_confirm_refused_on_stale_draft() -> R {
     Ok(())
 }
 
-/// Un sujet retiré par la version quittée ne peut pas revenir (identifiant jamais repris) : confirmer est la sortie.
+/// Un bloc retiré par la version quittée ne peut pas revenir (identifiant jamais repris) : confirmer est la sortie.
 #[tokio::test]
 async fn ac_p5_t3_discarded_removal_can_be_confirmed() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let mut conn = pool.acquire().await?;
-    let theme = TopicId::new(1)?;
     for (n, edit) in [
-        (4, Edit::AddTopic { theme, label: label("Plus")?, kind: TopicKind::Team }),
-        (5, Edit::Remove { id: TopicId::new(3)? }),
+        (4, GraphOp::NewBlock { flow: FlowId::new(1)?, kind: BlockKind::Team }),
+        (5, GraphOp::RemoveBlock { id: BlockId::new(4)? }),
+        (10, GraphOp::Link { from: BlockId::new(2)?, exit: 1, to: Some(BlockId::new(5)?) }),
     ] {
         let revision = bot::draft(&mut conn).await?.ok_or("aucun changement")?.revision();
         bot::apply(&mut conn, &editor()?, op(n)?, revision, edit, now()?).await?;
@@ -457,7 +444,7 @@ async fn ac_p5_t3_rollback_only_to_previous_version() -> R {
         assert_eq!(rollback(&pool, 5, target).await, Err(BotStoreError::NoVersion));
     }
     assert_eq!(rollback_with(&pool, 5, 1, digest_of(&pool, 2).await?, &allowed()?).await, Err(BotStoreError::Changed));
-    rename(&pool, 6, 3, "Divers").await?;
+    rename(&pool, 6, 1, "Divers").await?;
     assert_eq!(publish(&pool, 7).await?, 3);
     assert_eq!(rollback(&pool, 8, 1).await, Err(BotStoreError::NeedsApproval));
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 3);
@@ -499,7 +486,7 @@ async fn ac_p5_t3_rollback_replayed_once() -> R {
 async fn ac_p5_t3_rollback_and_publish_one_wins() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
-    rename(&pool, 4, 3, "Divers").await?;
+    rename(&pool, 4, 1, "Divers").await?;
     let seen = digest_of(&pool, 1).await?;
     let mut hold = pool.begin().await?;
     sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut *hold).await?;
@@ -571,5 +558,78 @@ async fn ac_p5_t3_rollback_survives_concurrent_audit() -> R {
     assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.version.rollback'").await?, 1);
     let broken: Option<i64> = sqlx::query_scalar("SELECT audit.verify_chain()").fetch_one(&pool).await?;
     assert_eq!(broken, None);
+    Ok(())
+}
+
+/// Mise en ligne puis retour au format 2 : la version garde le graphe relu à l'identique, le retour remet l'ancien, et
+/// chaque sorte d'écart du graphe (parcours, bloc, lien, texte) passe les CHECK de la base et l'audit.
+#[tokio::test]
+async fn ac_p5_t3_graph_publish_and_rollback() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let name = |t: &str| domain::bot::Label::parse(t);
+    let one = FlowId::new(1)?;
+    let sub = |t: &str| Ok::<_, domain::bot::BotError>(FlowKind::Sub { exits: vec![name(t)?] });
+    let say =
+        BlockKind::Message { text: testkit::bot::message(&[fr()?], "Un instant.")?, next: Some(BlockId::new(2)?) };
+    // Version 3 : deux sous-parcours (2 et 3, blocs 5 à 8) et un message avant les boutons (bloc 9).
+    let grown = vec![
+        GraphOp::NewFlow { name: name("Aide")?, kind: sub("Fin")? },
+        GraphOp::NewBlock { flow: FlowId::new(2)?, kind: BlockKind::SubEnd { exit: 0 } },
+        GraphOp::Link { from: BlockId::new(5)?, exit: 0, to: Some(BlockId::new(6)?) },
+        GraphOp::NewFlow { name: name("Compte")?, kind: sub("Fin")? },
+        GraphOp::NewBlock { flow: FlowId::new(3)?, kind: BlockKind::SubEnd { exit: 0 } },
+        GraphOp::Link { from: BlockId::new(7)?, exit: 0, to: Some(BlockId::new(8)?) },
+        GraphOp::NewBlock { flow: one, kind: say },
+        GraphOp::Link { from: BlockId::new(1)?, exit: 0, to: Some(BlockId::new(9)?) },
+    ];
+    // Version 4 : parcours échangés, l'un renommé et sa sortie aussi, message retiré, équipe remplacée.
+    let changed = vec![
+        GraphOp::MoveFlow { id: FlowId::new(3)?, to: 1 },
+        GraphOp::SetFlow { id: FlowId::new(3)?, name: name("Mon compte")?, kind: sub("Terminé")? },
+        GraphOp::Link { from: BlockId::new(1)?, exit: 0, to: Some(BlockId::new(2)?) },
+        GraphOp::RemoveBlock { id: BlockId::new(9)? },
+        GraphOp::SetBlock { id: BlockId::new(4)?, kind: BlockKind::Answer(domain::ResponseId::parse(R1)?) },
+        GraphOp::NewFlow { name: name("Autre")?, kind: sub("Fin")? },
+        GraphOp::NewBlock { flow: FlowId::new(4)?, kind: BlockKind::SubEnd { exit: 0 } },
+        GraphOp::Link { from: BlockId::new(10)?, exit: 0, to: Some(BlockId::new(11)?) },
+    ];
+    let mut n = 100;
+    for (number, gestures) in [(3, grown), (4, changed)] {
+        for gesture in gestures {
+            let revision = bot::draft(&mut conn).await?.ok_or("aucun changement")?.revision();
+            bot::apply(&mut conn, &editor()?, op(n)?, revision, gesture, now()?).await?;
+            n += 1;
+        }
+        assert_eq!(publish(&pool, n).await, Ok(number));
+        n += 1;
+        let (_, texts, _) = copy_of(&pool, i64::try_from(number)?).await?;
+        let kept = kb::bot_format::read_graph_file(texts.as_bytes(), &allowed()?)?;
+        assert_eq!(Some(kept.draft().graph()), bot::draft(&mut conn).await?.as_ref().map(|d| d.graph()));
+    }
+    assert_eq!(rollback(&pool, 200, 3).await?, 5);
+    assert_eq!(copy_of(&pool, 5).await?, copy_of(&pool, 3).await?);
+    let marks = bot_rollback::discarded(&mut conn).await?;
+    let seen: Vec<_> = marks.iter().map(|m| (m.change.as_str(), m.flow, m.block)).collect();
+    assert_eq!(
+        seen,
+        [
+            ("links", None, Some(1)),
+            ("kind", None, Some(4)),
+            ("block_removed", None, Some(9)),
+            ("flow_moved", Some(3), None),
+            ("flow_name", Some(3), None),
+            ("flow_kind", Some(3), None),
+            ("flow_moved", Some(2), None),
+            ("flow_added", Some(4), None),
+        ]
+    );
+    assert_eq!(publish(&pool, 201).await, Err(BotStoreError::Discarded));
+    for mark in marks {
+        confirm(&pool, mark.id).await?;
+    }
+    assert_eq!(publish(&pool, 202).await, Ok(6));
+    assert_eq!(copy_of(&pool, 6).await?, copy_of(&pool, 4).await?);
     Ok(())
 }

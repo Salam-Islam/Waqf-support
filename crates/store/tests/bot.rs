@@ -5,7 +5,10 @@ mod common;
 
 use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role};
 use domain::authz::{CanEditBot, can_edit_bot};
-use domain::bot::{BotError, Draft, Edit, Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
+use domain::bot::graph::{
+    BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphOp, GraphOpError,
+};
+use domain::bot::{Label, graph::Block};
 use domain::role::Role;
 use domain::{AgentId, BotOpId, Locale, Timestamp, limits};
 use sqlx::PgPool;
@@ -35,32 +38,19 @@ async fn editor(pool: &PgPool, id: &str) -> R<CanEditBot> {
     Ok(can_edit_bot(&testkit::active_principal(AgentId::parse(id)?, Role::KbEditor)?)?)
 }
 
-fn fr() -> R<Locale> {
-    Ok(Locale::parse("fr")?)
+/// Le petit graphe, avec des compteurs plus loin que ses blocs (des identifiants ont déjà été retirés).
+fn plan() -> R<GraphDraft> {
+    let small = testkit::bot::small("0193b5f0-0000-7000-8000-0000000000a1")?;
+    Ok(GraphDraft::new(small.graph().clone(), 0, 9, 5)?)
 }
 
-fn label(text: &str) -> R<Texts<Label>> {
-    Ok(Texts::new(vec![(fr()?, Label::parse(text)?)])?)
+fn rename(draft: &GraphDraft, text: &str) -> R<GraphOp> {
+    testkit::bot::relabel(draft, 2, 0, text)
 }
 
-fn message(text: &str) -> R<Texts<Message>> {
-    Ok(Texts::new(vec![(fr()?, Message::parse(text)?)])?)
-}
-
-/// Accueil ; thème 1 (sujets 2 et 3) ; prochain identifiant 9 (des identifiants ont déjà été retirés).
-fn plan() -> R<Outline> {
-    let id = |n| TopicId::new(n);
-    let lines = vec![
-        Line::Welcome { message: message("Bonjour.")? },
-        Line::Theme { id: id(1)?, label: label("Compte")?, message: message("Quel souci ?")? },
-        Line::Topic { id: id(2)?, label: label("Connexion")?, kind: TopicKind::Team, mark: TopicMark::Ordinary },
-        Line::Topic { id: id(3)?, label: label("Adresse")?, kind: TopicKind::Unanswered, mark: TopicMark::Sensitive },
-    ];
-    Ok(Outline::from_lines(lines, 9)?)
-}
-
-fn rename(n: u32, text: &str) -> R<Edit> {
-    Ok(Edit::SetLabel { id: TopicId::new(n)?, locale: fr()?, label: Label::parse(text)? })
+/// Le Début mène au bloc `to`.
+fn link(to: u32) -> R<GraphOp> {
+    Ok(GraphOp::Link { from: BlockId::new(1)?, exit: 0, to: Some(BlockId::new(to)?) })
 }
 
 #[tokio::test]
@@ -119,22 +109,25 @@ async fn ac_p5_t3_draft_saved_with_revision() -> R {
     let kb = editor(&pool, KB).await?;
     let mut conn = pool.acquire().await?;
     let started = bot::start(&mut conn, &kb, op(1)?, &plan()?, now()?).await?;
-    assert_eq!(started, Draft::new(plan()?, 0));
+    assert_eq!(started, plan()?);
     // Relu à l'identique, prochain identifiant compris (jamais rendu après un retrait).
-    assert_eq!(bot::draft(&mut conn).await?, Some(Draft::new(plan()?, 0)));
-    let renamed = bot::apply(&mut conn, &kb, op(2)?, 0, rename(2, "Se connecter")?, now()?).await?;
+    assert_eq!(bot::draft(&mut conn).await?, Some(plan()?));
+    let renamed = bot::apply(&mut conn, &kb, op(2)?, 0, rename(&started, "Se connecter")?, now()?).await?;
     assert_eq!(renamed.revision(), 1);
     assert_eq!(bot::draft(&mut conn).await?, Some(renamed.clone()));
-    let added = Edit::AddTopic { theme: TopicId::new(1)?, label: label("Nouveau")?, kind: TopicKind::Team };
+    let added = GraphOp::NewBlock { flow: FlowId::new(1)?, kind: BlockKind::Team };
     let grown = bot::apply(&mut conn, &kb, op(3)?, 1, added, now()?).await?;
-    assert_eq!(grown.outline().next_id(), 10);
-    assert_eq!(bot::draft(&mut conn).await?.map(|d| d.outline().next_id()), Some(10));
+    assert_eq!((grown.next_block(), grown.next_flow()), (10, 5));
+    assert_eq!(bot::draft(&mut conn).await?.map(|d| (d.next_block(), d.next_flow())), Some((10, 5)));
     // Révision périmée : rien n'est écrasé. Geste refusé par le domaine : rien n'est écrit.
-    assert_eq!(bot::apply(&mut conn, &kb, op(4)?, 1, rename(2, "Autre")?, now()?).await, Err(BotStoreError::Conflict));
-    let unknown = rename(77, "Rien")?;
+    assert_eq!(
+        bot::apply(&mut conn, &kb, op(4)?, 1, rename(&grown, "Autre")?, now()?).await,
+        Err(BotStoreError::Conflict)
+    );
+    let unknown = GraphOp::RemoveBlock { id: BlockId::new(77)? };
     assert_eq!(
         bot::apply(&mut conn, &kb, op(5)?, 2, unknown, now()?).await,
-        Err(BotStoreError::Edit(BotError::Unknown))
+        Err(BotStoreError::Edit(GraphOpError::Unknown))
     );
     assert_eq!(bot::draft(&mut conn).await?, Some(grown));
     let ops: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_draft_ops").fetch_one(&pool).await?;
@@ -146,7 +139,7 @@ async fn ac_p5_t3_draft_saved_with_revision() -> R {
         sqlx::query_as("SELECT gesture, target FROM bot_draft_ops ORDER BY id").fetch_all(&pool).await?;
     assert_eq!(
         codes,
-        [("start".to_owned(), None), ("set_label".to_owned(), Some(2)), ("add_topic".to_owned(), Some(1))]
+        [("start".to_owned(), None), ("set_block".to_owned(), Some(2)), ("new_block".to_owned(), Some(1))]
     );
     Ok(())
 }
@@ -157,10 +150,10 @@ async fn ac_p5_t3_replayed_operation_no_second_effect() -> R {
     let kb = editor(&pool, KB).await?;
     let mut conn = pool.acquire().await?;
     bot::start(&mut conn, &kb, op(1)?, &plan()?, now()?).await?;
-    assert_eq!(bot::start(&mut conn, &kb, op(1)?, &plan()?, now()?).await?, Draft::new(plan()?, 0));
-    let once = bot::apply(&mut conn, &kb, op(2)?, 0, Edit::MoveDown { id: TopicId::new(2)? }, now()?).await?;
+    assert_eq!(bot::start(&mut conn, &kb, op(1)?, &plan()?, now()?).await?, plan()?);
+    let once = bot::apply(&mut conn, &kb, op(2)?, 0, link(3)?, now()?).await?;
     // Rejoué avec la révision d'origine (double clic, renvoi après coupure) : le résultat déjà écrit, pas un second geste.
-    let again = bot::apply(&mut conn, &kb, op(2)?, 0, Edit::MoveDown { id: TopicId::new(2)? }, now()?).await?;
+    let again = bot::apply(&mut conn, &kb, op(2)?, 0, link(3)?, now()?).await?;
     assert_eq!(again, once);
     assert_eq!(bot::draft(&mut conn).await?, Some(once.clone()));
     let ops: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_draft_ops").fetch_one(&pool).await?;
@@ -168,9 +161,9 @@ async fn ac_p5_t3_replayed_operation_no_second_effect() -> R {
     // Le même identifiant pour un autre geste, une autre cible ou un autre auteur n'est pas un rejeu.
     let other = editor(&pool, KB2).await?;
     for (who, edit) in [
-        (&kb, Edit::MoveUp { id: TopicId::new(2)? }),
-        (&kb, Edit::MoveDown { id: TopicId::new(3)? }),
-        (&other, Edit::MoveDown { id: TopicId::new(2)? }),
+        (&kb, GraphOp::RemoveBlock { id: BlockId::new(1)? }),
+        (&kb, GraphOp::Link { from: BlockId::new(2)?, exit: 0, to: None }),
+        (&other, link(3)?),
     ] {
         assert_eq!(bot::apply(&mut conn, who, op(2)?, 1, edit, now()?).await, Err(BotStoreError::Conflict));
     }
@@ -188,14 +181,14 @@ async fn ac_p5_t3_gesture_log_bounded() -> R {
     // Journal rempli jusqu'à un geste de la limite : le dernier passe, le suivant est refusé sans écriture.
     sqlx::query(
         "INSERT INTO bot_draft_ops (op_id, revision, gesture, author_id, created_at)
-         SELECT uuidv7(), 0, 'set_label', $1::uuid, now() FROM generate_series(1, $2)",
+         SELECT uuidv7(), 0, 'set_block', $1::uuid, now() FROM generate_series(1, $2)",
     )
     .bind(KB)
     .bind(i32::try_from(limits::BOT_DRAFT_OPS_MAX)? - 2)
     .execute(&pool)
     .await?;
-    let last = bot::apply(&mut conn, &kb, op(2)?, 0, rename(2, "Dernier")?, now()?).await?;
-    let refused = bot::apply(&mut conn, &kb, op(3)?, 1, rename(2, "De trop")?, now()?).await;
+    let last = bot::apply(&mut conn, &kb, op(2)?, 0, rename(&plan()?, "Dernier")?, now()?).await?;
+    let refused = bot::apply(&mut conn, &kb, op(3)?, 1, rename(&plan()?, "De trop")?, now()?).await;
     assert_eq!(refused, Err(BotStoreError::TooManyGestures));
     assert_eq!(bot::draft(&mut conn).await?, Some(last));
     let ops: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_draft_ops").fetch_one(&pool).await?;
@@ -218,7 +211,7 @@ async fn ac_p5_t3_all_authors_kept() -> R {
     for n in 0..total {
         let who = if n == 0 { &second } else { &first };
         let text = if n % 2 == 0 { "Pair" } else { "Impair" };
-        bot::apply(&mut conn, who, op(n + 2)?, u64::from(n), rename(2, text)?, now()?).await?;
+        bot::apply(&mut conn, who, op(n + 2)?, u64::from(n), rename(&plan()?, text)?, now()?).await?;
     }
     assert_eq!(bot::authors(&mut conn).await?, [AgentId::parse(KB)?, AgentId::parse(KB2)?]);
     // Le plan d'avant n'est gardé que pour les derniers gestes.
@@ -235,39 +228,121 @@ async fn ac_p5_t3_all_authors_kept() -> R {
     Ok(())
 }
 
+/// Un graphe aux limites de forme : 600 blocs en quatre parcours, presque tous à neuf boutons, textes au plus long.
+fn at_limits(langs: &[&str]) -> R<GraphDraft> {
+    let langs = langs.iter().map(|l| Locale::parse(l)).collect::<Result<Vec<_>, _>>()?;
+    let text = testkit::bot::message(&langs, &"ع".repeat(limits::BOT_MESSAGE_MAX_CHARS))?;
+    let label = testkit::bot::label(&langs, &"ع".repeat(limits::BOT_LABEL_MAX_CHARS))?;
+    let buttons = vec![Button { label, next: None }; limits::BOT_BUTTONS_MAX];
+    let mut flows = Vec::new();
+    let per_flow = u32::try_from(limits::BOT_FLOW_BLOCKS_MAX)?;
+    for f in 0..u32::try_from(limits::BOT_BLOCKS_MAX)? / per_flow {
+        let mut blocks = vec![Block { id: BlockId::new(f * per_flow + 1)?, kind: BlockKind::Start { next: None } }];
+        for n in 2..=per_flow {
+            let kind = BlockKind::Buttons { text: text.clone(), buttons: buttons.clone() };
+            blocks.push(Block { id: BlockId::new(f * per_flow + n)?, kind });
+        }
+        let kind = if f == 0 { FlowKind::Default } else { FlowKind::Sub { exits: vec![Label::parse("Fin")?] } };
+        flows.push(Flow { id: FlowId::new(f + 1)?, name: Label::parse("Parcours")?, kind, blocks });
+    }
+    let next = u32::try_from(flows.len())? + 1;
+    Ok(GraphDraft::new(Graph::new(flows)?, 0, u32::try_from(limits::BOT_BLOCKS_MAX)? + 1, next)?)
+}
+
+/// Le plus grand graphe permis, en français, arabe et anglais, s'enregistre, se relit à l'identique et se modifie ;
+/// plan d'avant compris.
+#[tokio::test]
+async fn ac_p5_t3_graph_at_limits_is_stored() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let kb = editor(&pool, KB).await?;
+    let mut conn = pool.acquire().await?;
+    let big = at_limits(&["fr", "ar", "en"])?;
+    bot::start(&mut conn, &kb, op(1)?, &big, now()?).await?;
+    assert_eq!(bot::draft(&mut conn).await?.as_ref(), Some(&big));
+    let next = bot::apply(&mut conn, &kb, op(2)?, 0, rename(&big, "Court")?, now()?).await?;
+    assert_eq!(bot::draft(&mut conn).await?, Some(next));
+    Ok(())
+}
+
+/// Au-delà de la limite de taille (douze langues pleines) : refusé au départ comme à un geste, rien n'est perdu.
 #[tokio::test]
 async fn ac_p5_t3_draft_size_bounded() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let kb = editor(&pool, KB).await?;
     let mut conn = pool.acquire().await?;
-    // Plan bien formé mais trop gros à écrire : 30 langues, textes au plus long, 9 thèmes de 9 sujets.
-    let langs = [
-        "fr", "en", "es", "de", "it", "pt", "nl", "tr", "id", "ms", "sq", "bs", "sw", "ha", "so", "wo", "ff", "ro",
-        "pl", "sv", "da", "no", "fi", "cs", "hr", "sl", "az", "uz", "ar", "fa",
-    ];
-    let labels = Texts::new(
-        langs.iter().map(|l| Ok((Locale::parse(l)?, Label::parse(&"é".repeat(60))?))).collect::<R<Vec<_>>>()?,
-    )?;
-    let messages = Texts::new(
-        langs.iter().map(|l| Ok((Locale::parse(l)?, Message::parse(&"é".repeat(300))?))).collect::<R<Vec<_>>>()?,
-    )?;
-    let mut lines = vec![Line::Welcome { message: messages.clone() }];
-    let mut next = 0;
-    for _ in 0..limits::BOT_THEMES_MAX {
-        next += 1;
-        lines.push(Line::Theme { id: TopicId::new(next)?, label: labels.clone(), message: messages.clone() });
-        for _ in 0..limits::BOT_TOPICS_PER_THEME_MAX {
-            next += 1;
-            lines.push(Line::Topic {
-                id: TopicId::new(next)?,
-                label: labels.clone(),
-                kind: TopicKind::Team,
-                mark: TopicMark::Ordinary,
-            });
-        }
-    }
-    let big = Outline::from_lines(lines, next + 1)?;
+    let big = at_limits(&["fr", "ar", "en", "es", "de", "it", "pt", "nl", "tr", "id", "ms", "sq"])?;
     assert_eq!(bot::start(&mut conn, &kb, op(1)?, &big, now()?).await, Err(BotStoreError::TooLarge));
     assert_eq!(bot::draft(&mut conn).await?, None);
+    Ok(())
+}
+
+/// Brouillon au format 2 : le graphe et ses deux compteurs se relisent à l'identique, même après le retrait du bloc et
+/// du parcours les plus récents (identifiants jamais rendus) ; un autre format ou un compteur en retard est illisible.
+#[tokio::test]
+async fn ac_p5_t3_graph_draft_roundtrip() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let kb = editor(&pool, KB).await?;
+    let mut conn = pool.acquire().await?;
+    // La révision donnée ne compte pas : un départ est toujours à la révision 0.
+    let given = GraphDraft::new(plan()?.graph().clone(), 7, 9, 5)?;
+    assert_eq!(bot::start(&mut conn, &kb, op(1)?, &given, now()?).await?, plan()?);
+    let sub = FlowKind::Sub { exits: vec![Label::parse("Fin")?] };
+    for (n, gesture) in [
+        GraphOp::NewFlow { name: Label::parse("Horaires")?, kind: sub },
+        GraphOp::RemoveFlow { id: FlowId::new(5)? },
+        GraphOp::NewBlock { flow: FlowId::new(1)?, kind: BlockKind::Team },
+        GraphOp::RemoveBlock { id: BlockId::new(10)? },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = u32::try_from(n)?;
+        let done = bot::apply(&mut conn, &kb, op(n + 2)?, u64::from(n), gesture, now()?).await?;
+        assert_eq!(bot::draft(&mut conn).await?, Some(done));
+    }
+    let left = bot::draft(&mut conn).await?.ok_or("brouillon")?;
+    assert_eq!((left.next_block(), left.next_flow(), left.revision()), (11, 6, 4));
+    assert_eq!(left.graph(), plan()?.graph());
+    let targets: Vec<Option<i64>> =
+        sqlx::query_scalar("SELECT target FROM bot_draft_ops ORDER BY id").fetch_all(&pool).await?;
+    assert_eq!(targets, [None, None, Some(5), Some(1), Some(10)]);
+    for (sql, back) in [
+        ("UPDATE bot_draft SET next_id = 4", "UPDATE bot_draft SET next_id = 11"),
+        ("UPDATE bot_draft SET next_flow = 1", "UPDATE bot_draft SET next_flow = 6"),
+        ("UPDATE bot_draft SET format = 3", "UPDATE bot_draft SET format = 2"),
+    ] {
+        sqlx::query(sql).execute(&pool).await?;
+        assert_eq!(bot::draft(&mut conn).await, Err(BotStoreError::Corrupt), "{sql}");
+        sqlx::query(back).execute(&pool).await?;
+    }
+    assert_eq!(bot::draft(&mut conn).await?, Some(left));
+    let old = "UPDATE bot_draft SET format = 1";
+    assert_eq!(as_role(&mut conn, "app_rw", old).await?, Some(CHECK_VIOLATION.to_string()));
+    Ok(())
+}
+
+/// Une restauration n'est acceptée que de la pile d'annulation du serveur (P5-T6), jamais d'une requête.
+#[tokio::test]
+async fn ac_p5_t3_restore_gesture_refused() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let kb = editor(&pool, KB).await?;
+    let mut conn = pool.acquire().await?;
+    bot::start(&mut conn, &kb, op(1)?, &plan()?, now()?).await?;
+    let block = Block { id: BlockId::new(8)?, kind: BlockKind::Team };
+    let flow = Flow {
+        id: FlowId::new(4)?,
+        name: Label::parse("Ancien")?,
+        kind: FlowKind::Sub { exits: vec![Label::parse("Fin")?] },
+        blocks: vec![Block { id: BlockId::new(7)?, kind: BlockKind::Start { next: None } }],
+    };
+    let one = FlowId::new(1)?;
+    for restore in [
+        GraphOp::RestoreBlock { flow: one, at: 1, block, relink: vec![] },
+        GraphOp::RestoreFlow { at: 1, flow },
+        GraphOp::RestoreExit { flow: one, at: 0, name: Label::parse("Fin")?, relink: vec![] },
+    ] {
+        assert_eq!(bot::apply(&mut conn, &kb, op(2)?, 0, restore, now()?).await, Err(BotStoreError::Restore));
+    }
+    assert_eq!(bot::draft(&mut conn).await?, Some(plan()?));
     Ok(())
 }

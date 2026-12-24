@@ -3,7 +3,8 @@
 //! deux mises en ligne simultanées. Textes inventés.
 
 use domain::authz::{CanEditBot, CanPublishBot, can_edit_bot, can_publish_bot, can_resume_bot};
-use domain::bot::{Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
+use domain::bot::Message;
+use domain::bot::graph::{BlockId, BlockKind, Button, GraphDraft};
 use domain::response::AllowedLinks;
 use domain::role::Role;
 use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
@@ -48,22 +49,43 @@ fn note(text: &str) -> R<Message> {
     Ok(Message::parse(text)?)
 }
 
-/// Accueil ; thème 1 avec les sujets 2 (réponse R1) et 3 (équipe), en français.
-fn plan() -> R<Outline> {
-    let one = |text: &str| Ok::<_, Box<dyn std::error::Error>>(Texts::new(vec![(fr()?, Label::parse(text)?)])?);
-    let msg = |text: &str| Ok::<_, Box<dyn std::error::Error>>(Texts::new(vec![(fr()?, Message::parse(text)?)])?);
-    let lines = vec![
-        Line::Welcome { message: msg("Bonjour.")? },
-        Line::Theme { id: TopicId::new(1)?, label: one("Compte")?, message: msg("Quel souci ?")? },
-        Line::Topic {
-            id: TopicId::new(2)?,
-            label: one("Connexion")?,
-            kind: TopicKind::Answer(ResponseId::parse(R1)?),
-            mark: TopicMark::Ordinary,
-        },
-        Line::Topic { id: TopicId::new(3)?, label: one("Autre")?, kind: TopicKind::Team, mark: TopicMark::Ordinary },
-    ];
-    Ok(Outline::from_lines(lines, 4)?)
+fn plan() -> R<GraphDraft> {
+    testkit::bot::small(R1)
+}
+
+/// Un graphe prêt qui cite ces réponses, dans ces langues : deux étages de boutons « Sujet » (au plus 81 réponses), un
+/// sujet « équipe » en plus à l'accueil. Textes d'une langue : « Choix » par bloc Boutons, « Sujet » par bouton.
+fn answers(langs: &[Locale], ids: &[String]) -> R<GraphDraft> {
+    let tap = |n: usize| {
+        Ok::<_, Box<dyn std::error::Error>>(Button {
+            label: testkit::bot::label(langs, "Sujet")?,
+            next: Some(BlockId::new(u32::try_from(n)?)?),
+        })
+    };
+    let ask = |buttons| {
+        Ok::<_, Box<dyn std::error::Error>>(BlockKind::Buttons {
+            text: testkit::bot::message(langs, "Choix")?,
+            buttons,
+        })
+    };
+    // Bloc 1 : Début ; 2 : accueil ; 3 : équipe ; puis les groupes ; puis les réponses. Chaque groupe finit par l'équipe.
+    let groups: Vec<_> = ids.chunks(limits::BOT_BUTTONS_MAX - 1).collect();
+    let mut home = (0..groups.len()).map(|g| tap(4 + g)).collect::<R<Vec<_>>>()?;
+    if home.len() < limits::BOT_BUTTONS_MAX {
+        home.push(tap(3)?);
+    }
+    let mut kinds = vec![BlockKind::Start { next: Some(BlockId::new(2)?) }, ask(home)?, BlockKind::Team];
+    let mut next = 4 + groups.len();
+    for group in &groups {
+        let mut buttons = (next..next + group.len()).map(tap).collect::<R<Vec<_>>>()?;
+        buttons.push(tap(3)?);
+        next += group.len();
+        kinds.push(ask(buttons)?);
+    }
+    for id in ids {
+        kinds.push(BlockKind::Answer(ResponseId::parse(id)?));
+    }
+    testkit::bot::single_flow(kinds)
 }
 
 /// Comptes, changements en attente, réponse citée : prêt pour la première version.
@@ -500,7 +522,7 @@ async fn ac_p5_t3_tampered_version_stops_bot() -> R {
     assert_eq!(alerts, [ADMIN]);
     // Empreintes recalculées pour le texte réécrit : seule la comparaison avec le journal le voit.
     sqlx::query(
-        "UPDATE bot_versions SET content_digest = sha256(convert_to('waqf-bot-content/format-1' || chr(10) || 'fr,' || chr(10) || texts, 'UTF8')),
+        "UPDATE bot_versions SET content_digest = sha256(convert_to('waqf-bot-content/format-2' || chr(10) || 'fr,' || chr(10) || texts, 'UTF8')),
                                  record_digest = sha256('x')",
     )
     .execute(&pool)
@@ -629,7 +651,7 @@ async fn ac_p5_t3_resume_rechecks_version() -> R {
     assert_eq!(resume(&pool, &today).await, Err(BotStoreError::LinkRefused));
     sqlx::query(
         "UPDATE bot_versions SET texts = replace(texts, 'Voir', 'Fuir'),
-                content_digest = sha256(convert_to('waqf-bot-content/format-1' || chr(10) || 'fr,' || chr(10) || replace(texts, 'Voir', 'Fuir'), 'UTF8'))",
+                content_digest = sha256(convert_to('waqf-bot-content/format-2' || chr(10) || 'fr,' || chr(10) || replace(texts, 'Voir', 'Fuir'), 'UTF8'))",
     )
     .execute(&pool)
     .await?;
@@ -737,7 +759,7 @@ async fn ac_p5_t3_publish_gives_up_after_bounded_tries() -> R {
 
 /// Relecture de sécurité du 17 déc. 2026 (G1) : un bot dont le fichier des textes dépasse `BOT_FILE_MAX_BYTES` est
 /// refusé comme trop gros dès la relecture et à l'écriture d'une version. Avant, il était mis en ligne puis jugé
-/// illisible au chargement (bot arrêté, retour arrière impossible). Neuf réponses de 1 200 caractères en 26 langues.
+/// illisible au chargement (bot arrêté, retour arrière impossible). Quatre-vingts réponses de 1 200 caractères en 26 langues.
 #[tokio::test]
 async fn ac_p5_t3_oversized_bot_refused_before_live() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -756,25 +778,11 @@ async fn ac_p5_t3_oversized_bot_refused_before_live() -> R {
     .map(|c| (*c).to_owned())
     .collect();
     let served = codes.iter().map(|c| Locale::parse(c)).collect::<Result<Vec<_>, _>>()?;
-    let label = |text: &str| {
-        Ok::<_, Box<dyn std::error::Error>>(Texts::new(
-            served.iter().map(|l| Ok((*l, Label::parse(text)?))).collect::<R<Vec<_>>>()?,
-        )?)
-    };
-    let msg = |text: &str| {
-        Ok::<_, Box<dyn std::error::Error>>(Texts::new(
-            served.iter().map(|l| Ok((*l, Message::parse(text)?))).collect::<R<Vec<_>>>()?,
-        )?)
-    };
-    let mut lines = vec![
-        Line::Welcome { message: msg("Bonjour.")? },
-        Line::Theme { id: TopicId::new(1)?, label: label("Compte")?, message: msg("Quel souci ?")? },
-    ];
     let body = "é".repeat(limits::BOT_ANSWER_MAX_CHARS);
-    for n in 1..=9_u32 {
-        let id = format!("0193b5f0-0000-7000-8000-0000000000b{n}");
-        let (kind, mark) = (TopicKind::Answer(ResponseId::parse(&id)?), TopicMark::Ordinary);
-        lines.push(Line::Topic { id: TopicId::new(n + 1)?, label: label("Sujet")?, kind, mark });
+    let mut ids = Vec::new();
+    for n in 1..=80_u32 {
+        let id = format!("0193b5f0-0000-7000-8000-{n:012}");
+        ids.push(id.clone());
         sqlx::query(
             "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
              VALUES ($1::uuid, 'Sujet', 'public', $2::uuid, now(), now())",
@@ -797,7 +805,7 @@ async fn ac_p5_t3_oversized_bot_refused_before_live() -> R {
         .await?;
     }
     let mut conn = pool.acquire().await?;
-    bot::start(&mut conn, &editor()?, op(1)?, &Outline::from_lines(lines, 20)?, now()?).await?;
+    bot::start(&mut conn, &editor()?, op(1)?, &answers(&served, &ids)?, now()?).await?;
     assert_eq!(bot_review::review(&mut conn, &served, &allowed()?).await.err(), Some(BotStoreError::TooLarge));
     let any = ContentDigest::parse_hex(&"00".repeat(32))?;
     assert_eq!(
@@ -818,25 +826,21 @@ async fn ac_p5_t3_texts_over_table_size_refused() -> R {
         .bind(KB)
         .execute(&pool)
         .await?;
-    let label = |text: &str| Ok::<_, Box<dyn std::error::Error>>(Texts::new(vec![(fr()?, Label::parse(text)?)])?);
-    let msg = |text: &str| Ok::<_, Box<dyn std::error::Error>>(Texts::new(vec![(fr()?, Message::parse(text)?)])?);
-    // Sept thèmes : 54 réponses pleines (caractères de 4 octets), puis une réponse qui complète et un sujet « équipe ».
+    // 54 réponses pleines (caractères de 4 octets), puis une réponse qui complète.
     let (full, rid) =
         ("🕌".repeat(limits::BOT_ANSWER_MAX_CHARS), |n: u32| format!("0193b5f0-0000-7000-8000-{n:012}"));
-    let mut lines = vec![Line::Welcome { message: msg("Bonjour.")? }];
-    let mut left = limits::BOT_TABLE_MAX_BYTES - "Bonjour.".len();
-    let mut next = 1;
-    for n in 0..56_u32 {
-        if n % 9 == 0 {
-            lines.push(Line::Theme { id: TopicId::new(next)?, label: label("Compte")?, message: msg("Choix")? });
-            left -= "Compte".len() + "Choix".len();
-            next += 1;
-        }
-        let kind = if n < 55 { TopicKind::Answer(ResponseId::parse(&rid(n))?) } else { TopicKind::Team };
-        lines.push(Line::Topic { id: TopicId::new(next)?, label: label("Sujet")?, kind, mark: TopicMark::Ordinary });
-        left -= "Sujet".len() + if n < 54 { full.len() } else { 0 };
-        next += 1;
-    }
+    let graph = answers(&[fr()?], &(0..55).map(rid).collect::<Vec<_>>())?;
+    let short: usize = graph
+        .graph()
+        .flows()
+        .iter()
+        .flat_map(|f| &f.blocks)
+        .map(|b| match &b.kind {
+            BlockKind::Buttons { buttons, .. } => "Choix".len() + buttons.len() * "Sujet".len(),
+            _ => 0,
+        })
+        .sum();
+    let left = limits::BOT_TABLE_MAX_BYTES - short - 54 * full.len();
     let last = format!("{}{}", "🕌".repeat(left / 4), "a".repeat(left % 4));
     let revise = async |id: u32, revision: i32, body: &str| -> R {
         sqlx::query(
@@ -863,7 +867,7 @@ async fn ac_p5_t3_texts_over_table_size_refused() -> R {
         revise(n, 1, if n < 54 { &full } else { &last }).await?;
     }
     let mut conn = pool.acquire().await?;
-    bot::start(&mut conn, &editor()?, op(1)?, &Outline::from_lines(lines, next)?, now()?).await?;
+    bot::start(&mut conn, &editor()?, op(1)?, &graph, now()?).await?;
     let fits = bot_review::review(&mut conn, &[fr()?], &allowed()?).await?.digest.ok_or("pas prêt")?;
     revise(54, 2, &format!("{last}a")).await?;
     assert_eq!(bot_review::review(&mut conn, &[fr()?], &allowed()?).await.err(), Some(BotStoreError::TooLarge));
@@ -914,7 +918,7 @@ async fn ac_p5_t3_bot_lifecycle_with_application_rights() -> R {
     let mut conn = pool.acquire().await?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
     let revision = bot::draft(&mut conn).await?.ok_or("brouillon")?.revision();
-    let edit = domain::bot::Edit::SetLabel { id: TopicId::new(3)?, locale: fr()?, label: Label::parse("Équipe")? };
+    let edit = testkit::bot::relabel(&plan()?, 2, 1, "Équipe")?;
     bot::apply(&mut conn, &editor()?, op(10)?, revision, edit, now()?).await?;
     let seen = bot_review::review(&mut conn, &[fr()?], &allowed()?).await?;
     let ask = bot_review::Publish { op: op(11)?, served: vec![fr()?], seen, note: note("Libellé.")? };
