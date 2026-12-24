@@ -358,9 +358,9 @@ demandes ouvertes avant cette version gardent une langue vide. Limites connues :
 
 ## 7. Corpus de tests (`fixtures/mail/`)
 
-**État (15 déc. 2026).** Le corpus compte 37 fichiers `.eml` écrits à la main (aucun email réel), plus les fils de `threads/` et les cas de `quotes/` et `html/` ; l'attendu est dans `expected-parse.txt` et `expected-category.txt` (pas de `expected.json`). L'outil `tools/anonymize-eml` n'existe pas. Ce qui suit est la cible de P1-T17.
+**État (15 déc. 2026).** Le corpus compte 37 fichiers `.eml` écrits à la main (aucun email réel), plus les fils de `threads/` et les cas de `quotes/` et `html/` ; l'attendu est dans `expected-parse.txt` et `expected-category.txt` (pas de `expected.json`). Ce qui suit est la cible de P1-T17.
 
-Au moins 100 fichiers `.eml` **anonymisés** + `expected.json` (conversation attendue, texte nouveau attendu, classification attendue) :
+Au moins 100 fichiers `.eml` **inventés** + `expected.json` (conversation attendue, texte nouveau attendu, classification attendue) :
 Gmail web et mobile, Outlook (desktop, web, mobile), Apple Mail, Thunderbird, Yahoo, clients arabes ; FR, AR, EN, TR, UR, ID, DE ;
 UTF-8, Windows-1256, ISO-8859-6, ISO-8859-1 ; quoted-printable, base64 ; transferts, réponses à des transferts, CC multiples ;
 auto-réponses de 5 fournisseurs ; DSN de 3 fournisseurs ; boucles ; sujet sans jeton, jeton falsifié, MAC invalide ;
@@ -369,8 +369,5 @@ Fils (P1-T5c2b) : `fixtures/mail/threads/NN-*/`, des emails dans l'ordre et `exp
 `prev=<étiquette>` pour une conversation liée, `!close` pour fermer). Les adresses signées et numéros s'écrivent `{{reply:A}}`, `{{reply-old:A}}`
 (clé précédente), `{{reply-forged:A}}` (autre clé) et `{{number:A}}`, remplacés au moment du test.
 
-**Anonymisation** (`tools/anonymize-eml`, sans IA) : règles déterministes (emails, téléphones, IP, IBAN, URLs à jetons, noms repérés dans les en-têtes `From`/`To`
-puis remplacés partout dans le corps), en préservant la structure MIME et les jeux de caractères. Un outil de détection de données personnelles sans LLM
-(ex. Microsoft Presidio, à évaluer comme outil externe, pas comme dépendance de l'application) peut compléter les règles. Si ce n'est pas suffisant, un petit
-modèle local peut servir en dernier recours. **Chaque fichier est relu par un humain** avant d'entrer dans le dépôt. Seul un membre de l'équipe support
-autorisé par l'association extrait et anonymise de vrais emails ; les autres fichiers du corpus sont écrits à la main.
+**Aucun vrai email, même anonymisé** (24 déc. 2026) : le dépôt est public et une anonymisation peut laisser passer un détail. Un cas trouvé sur la vraie boîte est
+**réécrit** : même structure MIME et même encodage, contenu inventé.

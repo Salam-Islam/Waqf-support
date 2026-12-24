@@ -1,7 +1,10 @@
 //! Données personnelles que la forme seule d'un mot ne trahit pas (AI §5) : valeurs du contact déjà connues (nom,
 //! adresse), nom annoncé (« je m'appelle … »), adresse postale (« 12 rue … »), mot de passe ou code secret annoncé.
-//! Règles à mots repères, sans dictionnaire : elles laissent passer un nom ou une adresse écrits autrement (limites
+//! Un nom est aussi annoncé par une civilité ou un mot de parenté (« Mme Benali », « ma sœur Lina »), seule source du genre.
+//! Règles à mots repères, sans dictionnaire de prénoms : elles laissent passer un nom ou une adresse écrits autrement (limites
 //! écrites dans AI §5).
+
+use std::collections::HashSet;
 
 use domain::{limits, parole};
 
@@ -15,6 +18,26 @@ pub enum Known<'a> {
     Name(&'a str),
     /// Valeur entière seulement (adresse postale, référence).
     Exact(&'a str),
+}
+
+/// Genre écrit devant un nom, jamais tiré du prénom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Gender {
+    Unsaid,
+    Woman,
+    Man,
+    /// Indices contraires.
+    Both,
+}
+
+impl Gender {
+    pub(crate) fn with(self, other: Gender) -> Gender {
+        match (self, other) {
+            (Gender::Unsaid, gender) | (gender, Gender::Unsaid) => gender,
+            (a, b) if a == b => a,
+            _ => Gender::Both,
+        }
+    }
 }
 
 /// Listes séparées par `|`. Mots de prière et du métier : jamais masqués seuls, même s'ils sont aussi un nom (Iman,
@@ -34,6 +57,23 @@ const SECRET_LINKS: &[&str] = &["est", "c est", "is", "etait", "was", "هو", "�
 const NAME_CUES: &str = "je m appelle|mon nom est|my name is|my name s|اسمي";
 /// Champs d'un formulaire : repères seulement devant `:`.
 const NAME_LABELS: &str = "nom|prenom|name|الاسم";
+/// Mots écrits juste devant un nom, qui disent un genre : ceux qui annoncent un nom, puis ceux qui ne l'annoncent pas
+/// (« أختي عندها مشكلة »). « M » et « Miss » sont lus avec leur majuscule seulement.
+const WOMAN: &str = "mme|madame|mlle|mademoiselle|mrs|ms|miss|soeur|sœur|mere|epouse|femme|fille|tante|sister|mother|\
+    wife|daughter|aunt|السيدة|سيدة|للسيدة|الانسة|الاخت|للاخت";
+const MAN: &str = "m|mr|monsieur|frere|pere|mari|epoux|fils|oncle|brother|father|husband|uncle|السيد|سيد|للسيد|الاخ|للاخ";
+const WOMAN_ONLY_GENDER: &str = "اختي|امي|زوجتي|ابنتي";
+const MAN_ONLY_GENDER: &str = "اخي|ابي|زوجي|ابني";
+/// Abréviations : un point peut les suivre, et le nom peut venir sans majuscule (« mme benali ») ou à la ligne.
+const SHORT_TITLES: &[&str] = &["m", "mr", "mme", "mlle", "mrs", "ms"];
+/// Tout en majuscules, ils n'annoncent rien (« MA SŒUR A UN PROBLÈME », « MS Word »).
+const NOT_IN_CAPITALS: &[&str] =
+    &["ms", "soeur", "sœur", "frere", "mere", "pere", "femme", "fille", "sister", "brother"];
+/// Mots qui suivent souvent une civilité ou une salutation sans être un nom.
+const NOT_NAMES: &str = "je|j|tu|il|elle|on|nous|vous|mon|ma|mes|notre|votre|un|une|a|est|et|ou|qui|que|pour|avec|pas|\
+    svp|merci|bonjour|bonsoir|salut|salam|comment|pouvez|president|presidente|directeur|directrice|imam|support|contact|\
+    i|my|we|you|he|she|has|is|and|or|the|please|hello|hi|thanks|الكريم|الكريمة|الفاضل|الفاضلة|العزيز|العزيزة|المحترم|\
+    المحترمة|المدير|المديرة|المسؤول|المسؤولة|الرئيس|الامام|الذي|التي|قال|قالت|هو|هي|في|من|على|عن|لم|لا|كان|كانت";
 const NAME_PARTICLES: &[&str] = &["ben", "bin", "ibn", "al", "el", "abu", "abou", "بن", "ابن", "ابو", "عبد"];
 
 const STREETS_BEFORE: &[&str] =
@@ -89,7 +129,10 @@ impl Reader<'_> {
     /// Les mots `word` et `word + 1` se suivent dans une même expression : espace, apostrophe ou trait d'union.
     fn joined(&self, word: usize) -> bool {
         let gap = self.between(word);
-        let short = self.words.get(word).is_some_and(|w| w.is(&["av", "bd", "st"]));
+        let short = self
+            .words
+            .get(word)
+            .is_some_and(|w| w.is(&["av", "bd", "st"]) || (w.end - w.start == 1 && self.capital(word)));
         let link =
             |c: &char| matches!(c, '\'' | '’' | '-') || (short && *c == '.') || (c.is_whitespace() && *c != '\n');
         (1..=3).contains(&gap.len()) && gap.iter().all(link)
@@ -125,12 +168,112 @@ impl Reader<'_> {
         Some((self.words.get(first)?.start, self.words.get(last)?.end, kind))
     }
 
+    /// Sans majuscule ni minuscule : arabe.
+    fn caseless(&self, word: usize) -> bool {
+        let initial = self.initial(word);
+        initial.is_alphabetic() && !initial.is_uppercase() && !initial.is_lowercase()
+    }
+
+    fn particle(&self, word: usize) -> bool {
+        self.words.get(word).is_some_and(|w| w.is(NAME_PARTICLES))
+    }
+
+    /// Genre que dit le mot `at`, et s'il annonce un nom.
+    fn title(&self, at: usize) -> Option<(Gender, bool)> {
+        let word = self.words.get(at)?;
+        if word.is(&["m", "miss"]) && !self.capital(at) {
+            return None;
+        }
+        let bare = word.norm.strip_prefix('و').unwrap_or(&word.norm);
+        let lists = [
+            (WOMAN, Gender::Woman, true),
+            (MAN, Gender::Man, true),
+            (WOMAN_ONLY_GENDER, Gender::Woman, false),
+            (MAN_ONLY_GENDER, Gender::Man, false),
+        ];
+        let found = lists.into_iter().find(|(list, ..)| list.split('|').any(|title| title == bare));
+        found.map(|(_, gender, announces)| (gender, announces))
+    }
+
+    /// Le mot `word`, une civilité, est juste devant le mot suivant : espaces, et un point ou une fin de ligne après une
+    /// abréviation.
+    fn titles_next(&self, word: usize) -> bool {
+        let gap = self.between(word);
+        let short = self.words.get(word).is_some_and(|w| w.is(SHORT_TITLES));
+        let link = |c: &char| (short && matches!(c, '.' | '\n')) || (c.is_whitespace() && *c != '\n');
+        (1..=3).contains(&gap.len()) && gap.iter().all(link) && gap.iter().filter(|c| **c == '\n').count() <= 1
+    }
+
+    /// Genre écrit juste devant le nom qui commence au mot `first` ; « M. ou Mme », « Mr and Mrs » se contredisent.
+    fn gender(&self, first: usize) -> Gender {
+        let Some(at) = first.checked_sub(1).filter(|&at| self.titles_next(at)) else { return Gender::Unsaid };
+        let Some((gender, _)) = self.title(at) else { return Gender::Unsaid };
+        let link = |w: usize| self.words.get(w).is_some_and(|w| w.is(&["et", "ou", "and", "or", "و", "او"]));
+        let near = |w: usize| self.between(w).len() <= 4;
+        let before = at.checked_sub(1).filter(|&w| near(w));
+        let before = if before.is_some_and(link) { at.checked_sub(2).filter(|&w| near(w)) } else { before };
+        gender.with(before.and_then(|w| self.title(w)).map_or(Gender::Unsaid, |(gender, _)| gender))
+    }
+
+    /// Mot qui n'est pas un nom, même après une civilité ; une initiale (« A. Benali ») en est un.
+    fn not_a_name(&self, at: usize) -> bool {
+        let Some(word) = self.words.get(at) else { return true };
+        let listed = |list: &str| list.split('|').any(|other| other == word.norm);
+        let initial = word.end - word.start == 1 && self.between(at).starts_with(&['.']);
+        !initial && (word.is(STREET_LEADS) || listed(NOT_NAMES) || listed(PLACES) || self.title(at).is_some())
+    }
+
+    /// Nom annoncé par la civilité ou le mot de parenté `at` : un mot à majuscule (ou arabe, ou en minuscules après une
+    /// abréviation), puis les mots à majuscule, les particules et, en arabe, un mot qui commence par « ال ».
+    fn titled(&self, at: usize) -> Option<(usize, usize)> {
+        let first = at + 1;
+        let title = self.words.get(at)?;
+        self.title(at).filter(|&(_, announces)| announces && self.titles_next(at) && !self.not_a_name(first))?;
+        if title.is(NOT_IN_CAPITALS) && sign(self.text, title.start + 1).is_uppercase() {
+            return None;
+        }
+        let long = self.words.get(first).is_some_and(|w| w.end - w.start > 2);
+        let small = title.is(SHORT_TITLES) && !title.is(&["m"]) && long && self.initial(first).is_lowercase();
+        if !(self.capital(first) || self.caseless(first) || small || self.particle(first)) {
+            return None;
+        }
+        let last = self.extend(first, 3, |w| {
+            let next = w + 1;
+            let article = self.caseless(next) && self.words.get(next).is_some_and(|w| w.norm.starts_with("ال"));
+            !self.not_a_name(next) && (self.capital(next) || self.particle(next) || self.particle(w) || article)
+        });
+        Some((first, last))
+    }
+
+    /// Nom annoncé au mot `at`, par une phrase (« je m'appelle ») ou une civilité : premier et dernier mots.
+    fn announced(&self, at: usize) -> Option<(usize, usize)> {
+        self.named(at).or_else(|| self.titled(at))
+    }
+
+    fn person(&self, first: usize, last: usize) -> Option<Span> {
+        self.span(first, last, Kind::Person(self.gender(first)))
+    }
+
+    /// Nom annoncé à chercher dans toute la conversation : à majuscule ; en arabe, son premier mot, car le deuxième
+    /// peut être un mot ordinaire.
+    fn learned(&self, at: usize) -> Option<String> {
+        let (first, last) = self.announced(at)?;
+        let last = if self.caseless(first) && !self.particle(first) { first } else { last };
+        if self.initial(first).is_lowercase() || (self.caseless(first) && self.particle(first)) {
+            return None;
+        }
+        let (start, end, _) = self.span(first, last, Kind::Literal)?;
+        Some(self.text.get(start..end)?.iter().collect())
+    }
+
     /// Valeurs connues : le nom entier avant ses mots. Une lettre arabe collée devant (« et », « à ») est admise.
-    fn known(&self, known: &[Known<'_>], spans: &mut Vec<Span>) {
+    /// `learned` : noms annoncés, pris seulement sans minuscule initiale (« M. Petit » laisse « petit écran »).
+    fn known<'a>(&self, known: impl Iterator<Item = Known<'a>>, learned: bool, spans: &mut Vec<Span>) {
+        let shown = |at: usize| !learned || !self.initial(at).is_lowercase();
         for value in known {
-            let (text, kind, name) = match value {
-                Known::Name(text) => (text, Kind::Name, true),
-                Known::Exact(text) => (text, Kind::Address, false),
+            let (text, name) = match value {
+                Known::Name(text) => (text, true),
+                Known::Exact(text) => (text, false),
             };
             let folded: Vec<char> = text.chars().map(domain::response::fold).collect();
             let parts: Vec<String> = words(&folded).into_iter().map(|w| w.norm).collect();
@@ -152,34 +295,34 @@ impl Reader<'_> {
                 continue;
             }
             for at in 0..self.words.len() {
-                if let Some(last) = self.phrase(at, parts.iter().map(String::as_str)) {
-                    spans.extend(self.span(at, last, kind));
+                if let Some(last) = self.phrase(at, parts.iter().map(String::as_str)).filter(|_| shown(at)) {
+                    spans.extend(if name { self.person(at, last) } else { self.span(at, last, Kind::Address) });
                 }
             }
-            for word in &self.words {
+            for (at, word) in self.words.iter().enumerate().filter(|&(at, _)| shown(at)) {
                 let bare = word.norm.strip_prefix(['و', 'ل', 'ب', 'ف']).unwrap_or(&word.norm);
                 if alone.iter().any(|part| **part == word.norm || *part == bare) {
-                    spans.push((word.start, word.end, kind));
+                    spans.extend(self.person(at, at));
                 }
             }
         }
     }
 
     /// Nom annoncé : le mot qui suit le repère, puis les mots à majuscule (deux mots au plus sans majuscules, en arabe).
-    fn name(&self, at: usize) -> Option<Span> {
+    fn named(&self, at: usize) -> Option<(usize, usize)> {
         let label = self.cue(at, NAME_LABELS).filter(|&last| self.between(last).contains(&':'));
         let first = self.cue(at, NAME_CUES).or(label)? + 1;
         let plain = |c: &char| *c == ':' || (c.is_whitespace() && *c != '\n');
-        if !self.between(first - 1).iter().all(plain) || !self.initial(first).is_alphabetic() {
+        // « Je m'appelle Mme Benali » : la civilité annonce le nom et reste lisible.
+        let word = self.initial(first).is_alphabetic() && self.titled(first).is_none();
+        if !self.between(first - 1).iter().all(plain) || !word {
             return None;
         }
-        let particle = |w: usize| self.words.get(w).is_some_and(|w| w.is(NAME_PARTICLES));
         let last = self.extend(first, 3, |w| {
-            let initial = self.initial(w + 1);
-            let caseless = initial.is_alphabetic() && !initial.is_lowercase() && w == first;
-            self.capital(w + 1) || caseless || particle(w + 1) || particle(w)
+            let second = self.caseless(w + 1) && w == first;
+            self.capital(w + 1) || second || self.particle(w + 1) || self.particle(w)
         });
-        self.span(first, last, Kind::Name)
+        Some((first, last))
     }
 
     /// Adresse postale : numéro et voie (« 12 bis rue des Lilas », « 12 Baker Street », « شارع … »), puis code postal et
@@ -277,9 +420,25 @@ impl Reader<'_> {
     }
 }
 
-/// Zones à masquer d'un texte replié ; elles peuvent se recouvrir. Refus au-delà de `AI_REDACT_KNOWN_MAX` valeurs
+/// Forme d'un nom écrit de `start` à `end`, sans casse ni accents ni ponctuation : le genre trouvé pour une forme vaut
+/// partout où elle est écrite.
+pub(crate) fn form(text: &[char], start: usize, end: usize) -> String {
+    let name = parole::fold(&text.get(start..end).unwrap_or_default().iter().collect::<String>());
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Noms annoncés dans les messages repliés d'une conversation, à chercher dans tous : `AI_REDACT_LEARNED_MAX` au plus.
+pub(crate) fn learn(texts: &[Vec<char>]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let readers = texts.iter().map(|text| Reader { text, words: words(text) });
+    let names =
+        readers.flat_map(|reader| (0..reader.words.len()).filter_map(|at| reader.learned(at)).collect::<Vec<_>>());
+    names.filter(|name| seen.insert(name.clone())).take(limits::AI_REDACT_LEARNED_MAX).collect()
+}
+
+/// Zones à masquer d'un texte replié ; elles peuvent se recouvrir. `learned` : noms appris par [`learn`]. Refus au-delà de `AI_REDACT_KNOWN_MAX` valeurs
 /// connues ou si elles dépassent ensemble `AI_REDACT_MAX_CHARS` caractères.
-pub(crate) fn spans(text: &[char], known: &[Known<'_>]) -> Result<Vec<Span>, LlmError> {
+pub(crate) fn spans(text: &[char], known: &[Known<'_>], learned: &[String]) -> Result<Vec<Span>, LlmError> {
     let chars = known.iter().map(|k| match k {
         Known::Name(text) | Known::Exact(text) => text.chars().count(),
     });
@@ -291,9 +450,16 @@ pub(crate) fn spans(text: &[char], known: &[Known<'_>]) -> Result<Vec<Span>, Llm
     for at in 0..reader.words.len() {
         found.extend(reader.secret(at));
     }
-    reader.known(known, &mut found);
+    let mut values = Vec::new();
+    reader.known(known.iter().copied(), false, &mut values);
+    reader.known(learned.iter().map(|name| Known::Name(name)), true, &mut values);
     for at in 0..reader.words.len() {
-        found.extend(reader.name(at));
+        values.extend(reader.announced(at).and_then(|(first, last)| reader.person(first, last)));
+    }
+    // La plus longue d'abord : « Yasmine Haddad » avant « Haddad ».
+    values.sort_by_key(|&(start, end, _)| std::cmp::Reverse(end - start));
+    found.append(&mut values);
+    for at in 0..reader.words.len() {
         found.extend(reader.address(at));
     }
     Ok(found)
@@ -310,7 +476,7 @@ mod tests {
         for (input, expected) in cases {
             let masked = redact(input, known)?;
             assert_eq!(masked.text(), *expected, "{input}");
-            assert_eq!(masked.restore(masked.text()), *input);
+            assert_eq!(masked.original().as_deref(), Ok(*input));
         }
         Ok(())
     }
@@ -321,15 +487,15 @@ mod tests {
         let known =
             [Known::Name("Hélène El Amrani"), Known::Name("أحمد بن علي"), Known::Exact("12 rue des Lilas, Lyon")];
         let cases = [
-            ("Cordialement,\nHélène El Amrani", "Cordialement,\n[NOM_1]"),
-            ("HELENE EL\nAMRANI", "[NOM_1]"),
-            ("ici helene, pour l'écran d'Amrani", "ici [NOM_1], pour l'écran d'[NOM_2]"),
+            ("Cordialement,\nHélène El Amrani", "Cordialement,\n[PERSONNE_1]"),
+            ("HELENE EL\nAMRANI", "[PERSONNE_1]"),
+            ("ici helene, pour l'écran d'Amrani", "ici [PERSONNE_1], pour l'écran d'[PERSONNE_2]"),
             ("Hélènette et el", "Hélènette et el"),
             // Quatre signes au plus entre deux mots d'un même nom.
-            ("Hélène    El Amrani", "[NOM_1]"),
-            ("Hélène     El Amrani", "[NOM_1]     El [NOM_2]"),
-            ("Hélène\n\nEl Amrani", "[NOM_1]\n\nEl [NOM_2]"),
-            ("أنا احمد وأحمد وعلي", "أنا [NOM_1] [NOM_2] [NOM_3]"),
+            ("Hélène    El Amrani", "[PERSONNE_1]"),
+            ("Hélène     El Amrani", "[PERSONNE_1]     El [PERSONNE_2]"),
+            ("Hélène\n\nEl Amrani", "[PERSONNE_1]\n\nEl [PERSONNE_2]"),
+            ("أنا احمد وأحمد وعلي", "أنا [PERSONNE_1] [PERSONNE_2] [PERSONNE_3]"),
             ("au 12, rue des lilas - Lyon ou à Lyon", "au [ADR_1] ou à Lyon"),
         ];
         check(&known, &cases)?;
@@ -338,15 +504,15 @@ mod tests {
         let cases = [
             ("la mosquée de Lille, au centre, li", "la mosquée de Lille, au centre, li"),
             ("À Lyon", "À Lyon"),
-            ("la mosquee de lyon", "la [NOM_1]"),
+            ("la mosquee de lyon", "la [PERSONNE_1]"),
         ];
         check(&known, &cases)?;
         // Relecture (D2) : une personne et sa mosquée dans le même nom affiché.
         let known = [Known::Name("Ahmed Benali - Mosquée Bilal"), Known::Name("Centre culturel des Lilas, Omar")];
         let cases = [
-            ("Ahmed Benali", "[NOM_1] [NOM_2]"),
+            ("Ahmed Benali", "[PERSONNE_1] [PERSONNE_2]"),
             ("la mosquée Bilal, aux Lilas", "la mosquée Bilal, aux Lilas"),
-            ("Merci, Omar", "Merci, [NOM_1]"),
+            ("Merci, Omar", "Merci, [PERSONNE_1]"),
         ];
         check(&known, &cases)?;
         // Ni une prière ni un mot du métier, même quand c'est aussi un nom.
@@ -354,9 +520,9 @@ mod tests {
             [Known::Name("Iman Fajr"), Known::Name("Islam"), Known::Name("إيمان المغرب"), Known::Name("مسجد النور")];
         let cases = [
             ("iman, islam, Fajr à 06:12", "iman, islam, Fajr à 06:12"),
-            ("iman fajr", "[NOM_1]"),
+            ("iman fajr", "[PERSONNE_1]"),
             ("المغرب والإيمان في النور", "المغرب والإيمان في النور"),
-            ("في مسجد النور", "في [NOM_1]"),
+            ("في مسجد النور", "في [PERSONNE_1]"),
         ];
         check(&known, &cases)?;
         // Bornes : refus au lieu d'un masquage partiel.
@@ -371,15 +537,15 @@ mod tests {
     #[test]
     fn ac_p6_t1_redact_announced_names() -> Result<(), LlmError> {
         let cases = [
-            ("Je m'appelle Ahmed Ben Salah et mon écran est noir", "Je m'appelle [NOM_1] et mon écran est noir"),
-            ("Je m'appelle Ahmed ben Salah et", "Je m'appelle [NOM_1] et"),
-            ("je m’appelle ahmed, bonjour", "je m’appelle [NOM_1], bonjour"),
-            ("My name is John Smith.", "My name is [NOM_1]."),
-            ("Nom : Benali\nPrénom : Ahmed", "Nom : [NOM_1]\nPrénom : [NOM_2]"),
-            ("السلام عليكم اسمي أحمد العلوي وعندي مشكلة", "السلام عليكم اسمي [NOM_1] وعندي مشكلة"),
-            ("اسمي أحمد بن علي", "اسمي [NOM_1]"),
-            ("اسمي أحمد ok merci", "اسمي [NOM_1] ok merci"),
-            ("Je m'appelle A B C D E", "Je m'appelle [NOM_1] E"),
+            ("Je m'appelle Ahmed Ben Salah et mon écran est noir", "Je m'appelle [PERSONNE_1] et mon écran est noir"),
+            ("Je m'appelle Ahmed ben Salah et", "Je m'appelle [PERSONNE_1] et"),
+            ("je m’appelle ahmed, bonjour", "je m’appelle [PERSONNE_1], bonjour"),
+            ("My name is John Smith.", "My name is [PERSONNE_1]."),
+            ("Nom : Benali\nPrénom : Ahmed", "Nom : [PERSONNE_1]\nPrénom : [PERSONNE_2]"),
+            ("السلام عليكم اسمي أحمد العلوي وعندي مشكلة", "السلام عليكم اسمي [PERSONNE_1] وعندي مشكلة"),
+            ("اسمي أحمد بن علي", "اسمي [PERSONNE_1]"),
+            ("اسمي أحمد ok merci", "اسمي [PERSONNE_1] ok merci"),
+            ("Je m'appelle A B C D E", "Je m'appelle [PERSONNE_1] E"),
             ("moi c'est pareil", "moi c'est pareil"),
             // Sans nom annoncé, rien n'est touché.
             ("le nom de la mosquée est faux", "le nom de la mosquée est faux"),
