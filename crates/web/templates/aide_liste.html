@@ -24,6 +24,15 @@
 {%- else %}
 <h1 lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">{{ tr.msg("help-name") }}</h1>
 {%- endif %}
+{%- for (code, way, title, message, workaround) in bulletins %}
+<section class="bulletin" lang="{{ code }}" dir="{{ way }}" aria-labelledby="bulletin-{{ loop.index }}">
+<h2 id="bulletin-{{ loop.index }}"><bdi>{{ title }}</bdi></h2>
+<p>{{ message }}</p>
+{%- if let Some(w) = workaround %}
+<p>{{ w }}</p>
+{%- endif %}
+</section>
+{%- endfor %}
 {%- let text = "" %}
 {%- if !single %}
 {% include "aide_champ.html" %}
