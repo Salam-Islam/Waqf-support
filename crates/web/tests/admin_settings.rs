@@ -8,6 +8,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
 use data_encoding::BASE64URL_NOPAD;
 use domain::Timestamp;
 use sqlx::PgPool;
@@ -81,7 +82,10 @@ async fn reauthenticated(pool: &PgPool, email: &str, purpose: ReauthPurpose) -> 
 }
 
 async fn send(app: &Router, req: Request<Body>) -> R<(StatusCode, String)> {
-    let res = app.clone().oneshot(req).await?;
+    read(app.clone().oneshot(req).await?).await
+}
+
+async fn read(res: Response) -> R<(StatusCode, String)> {
     let status = res.status();
     Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
 }
@@ -92,6 +96,10 @@ async fn get(app: &Router, path: &str, session: &str) -> R<(StatusCode, String)>
 
 /// Envoi avec CSRF (JSON si le corps en est) et, si `token`, le jeton de ré-authentification.
 async fn post(app: &Router, path: &str, session: &str, body: &str, token: bool) -> R<(StatusCode, String)> {
+    read(answer(app, path, session, body, token).await?).await
+}
+
+async fn answer(app: &Router, path: &str, session: &str, body: &str, token: bool) -> R<Response> {
     let res = app.clone().oneshot(Request::get("/login").header(header::COOKIE, session).body(Body::empty())?).await?;
     let cookie = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
     let cookie = cookie.split(';').next().ok_or("cookie vide")?.to_owned();
@@ -106,7 +114,7 @@ async fn post(app: &Router, path: &str, session: &str, body: &str, token: bool) 
     if token {
         req = req.header("X-Waqf-Reauth", BASE64URL_NOPAD.encode(&TOKEN));
     }
-    send(app, req.body(Body::from(body.to_owned()))?).await
+    Ok(app.clone().oneshot(req.body(Body::from(body.to_owned()))?).await?)
 }
 
 /// Formulaire du quotidien : résolution automatique, annulation, puis les mêmes objectifs pour chaque priorité.
@@ -435,7 +443,9 @@ async fn ac_p2_t25_team_change_needs_right_and_audited() -> R<()> {
         assert_eq!(post(&app, TEAMS, who, &new, false).await?.0, StatusCode::NOT_FOUND);
     }
     assert_eq!(teams(&pool).await?, [""; 0]);
-    assert_eq!(post(&app, TEAMS, &boss, &new, false).await?.0, StatusCode::OK);
+    let created = answer(&app, TEAMS, &boss, &new, false).await?;
+    let next = created.headers().get("HX-Redirect").ok_or("la page doit se recharger")?;
+    assert_eq!((created.status(), next.to_str()?), (StatusCode::OK, "/admin/routing?saved=1"));
     assert_eq!(teams(&pool).await?, ["Android TV|1|t|admin@example.org+agent@example.org"]);
     let id: String = sqlx::query_scalar("SELECT id::text FROM teams").fetch_one(&pool).await?;
     let page = get(&app, "/admin/routing", &boss).await?.1;
