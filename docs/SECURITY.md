@@ -163,6 +163,9 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   collections et plan du site gardés 10 s en mémoire ; 2 rendus à la
   fois. Au-delà : 429 ou 503, avec `Retry-After`.
 - Avis (P4-T2c) : corps de 8 Kio, 10 par heure et par IP hachée, 100 par réseau ; 100 000 avis et 180 jours au plus ; commentaire jamais au journal.
+- Image envoyée par l'éditeur d'article (P4-T1f3b, `POST /kb/images`) : droit D13, session vérifiée avant de lire le corps ; type jugé par les octets,
+  ni nom ni type du fichier reçus ; 10 Mio au plus, 3 envois à la fois avec les fichiers des réponses ; seule la copie PNG reconstruite par `render`
+  (8 Mio au plus) est servie, jamais l'original ; 1 000 images et 2 Gio en tout ; jamais citée, effacée après 30 jours.
 - CSRF : jeton synchronisé (en-tête `HX-CSRF` envoyé par htmx) **et** vérification d'`Origin`/`Sec-Fetch-Site` sur toute requête qui modifie un état.
 - CORS du widget : liste blanche d'origines de l'association, pas de `credentials`.
 - Askama échappe automatiquement ; `|safe` est interdit sauf sur du HTML sorti d'`ammonia` (règle vérifiée par un test qui scanne les templates).
