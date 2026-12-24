@@ -6,9 +6,11 @@ mod common;
 
 use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role};
 use domain::auth::AuthResults;
-use domain::authz::CanIngest;
+use domain::authz::{CanIngest, can_change_settings};
 use domain::classify::{AutoReplySignal, Category};
 use domain::parsed::{IdempotenceKey, KeyAuth, ParsedEmail, Sender};
+use domain::role::Role;
+use domain::routing::RoutingName;
 use domain::threading::{ConversationState, SenderCheck, ThreadDecision, ThreadVia, TokenCheck};
 use domain::{ConversationId, EmailAddress, Timestamp};
 use sqlx::PgPool;
@@ -971,5 +973,47 @@ async fn ac_p1_t13e_rules_read_in_order_on_arrival() -> TestResult {
     assert_eq!(arrive(three, "3@example.net", Some("ar")).await?, (a.clone(), Some(second.clone())));
     sqlx::query("UPDATE agents SET available = false WHERE id = $1::uuid").bind(&a).execute(&pool).await?;
     assert_eq!(arrive(four, "4@example.net", Some("ar")).await?, (b, None), "personne de la règle : le hasard");
+    Ok(())
+}
+
+/// P2-T25a : une règle vers une équipe donne la demande à l'un de ses membres présents, au hasard ; jamais au membre en
+/// absence, ni à une personne hors de l'équipe. Équipe retirée : la règle est sautée.
+#[tokio::test]
+async fn ac_p2_t25_rule_draws_a_present_member() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let members = [colleague(&pool, "a", "agent", true).await?, colleague(&pool, "b", "agent", true).await?];
+    let away = colleague(&pool, "absent", "agent", false).await?;
+    let boss = colleague(&pool, "dehors", "admin", true).await?;
+    let boss_id = domain::AgentId::parse(&boss)?;
+    let settings = can_change_settings(&testkit::active_principal(boss_id, Role::Admin)?)?;
+    let name = RoutingName::parse("Écrans").ok_or("nom")?;
+    let team = [&members[0], &members[1], &away].map(|id| domain::AgentId::parse(id));
+    let team: Vec<_> = team.into_iter().collect::<Result<_, _>>()?;
+    let mut conn = app.acquire().await?;
+    store::teams::create(&mut conn, &settings, &name, &team).await?;
+    let created = store::teams::list(&mut conn).await?.pop().ok_or("équipe absente")?;
+    let id = rule(&pool, 1, None, &[]).await?;
+    sqlx::query("INSERT INTO routing_shares (rule_id, team_id, percent) VALUES ($1::uuid, $2::uuid, 100)")
+        .bind(&id)
+        .bind(created.id.as_uuid().to_string())
+        .execute(&pool)
+        .await?;
+    let inbound = stored(&pool, "inbox", 41).await?;
+    let (last, first) = inbound.split_last().ok_or("emails")?;
+    let mut seen = std::collections::BTreeSet::new();
+    for (n, p) in first.iter().enumerate() {
+        let mail = email(&format!("m{n}@example.net"), FROM);
+        let given = opened(ingest(&app, p, &mail, Category::Human, ThreadDecision::New).await?)?;
+        seen.insert(assigned(&pool, given).await?.0.ok_or("sans assigné")?);
+    }
+    // 2 chances sur 2^40 que l'un des deux n'ait rien.
+    assert_eq!(seen, std::collections::BTreeSet::from(members));
+    store::teams::retire(&mut conn, &settings, created.id, created.version).await?;
+    let given = opened(ingest(&app, last, &email("z@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    let by_rule =
+        "SELECT payload ? 'rule_id' FROM conversation_events WHERE conversation_id = $1::uuid AND type = 'Assigned'";
+    let by_rule: bool = sqlx::query_scalar(by_rule).bind(given.to_string()).fetch_one(&pool).await?;
+    assert!(!by_rule, "équipe retirée : le hasard");
     Ok(())
 }

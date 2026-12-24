@@ -165,9 +165,15 @@ CREATE TABLE sessions (
 -- dernière vue de chaque compte (dernière activité, page « Équipe ») ; une invitation, utilisée ou non, 30 jours après son expiration.
 -- Une session 'recovery' (code de récupération, 15 min) ne sert qu'à ajouter une passkey : `authn` la refuse ailleurs.
 
--- État : Existe (migration 0001). Destination d'une règle de répartition (P1-T13e) ; rien ne l'écrit avant P2-T25a.
-CREATE TABLE teams (id uuid PRIMARY KEY DEFAULT uuidv7(), name text NOT NULL UNIQUE);
--- État : Existe (migration 0001). Lue à chaque arrivée par `store::routing` (P1-T13e) ; rien ne l'écrit avant P2-T25a.
+-- État : Existe (migrations 0001 et 0124, P2-T25a, `store::teams`). Destinations d'une règle de répartition (F-COLLAB-6).
+CREATE TABLE teams (
+  id         uuid PRIMARY KEY DEFAULT uuidv7(),
+  name       text NOT NULL CHECK (name ~ '^[^[:cntrl:]]{1,60}$'),
+  version    bigint NOT NULL DEFAULT 1,              -- refuse l'enregistrement d'une page périmée
+  retired_at timestamptz                             -- retirée : sans membre, son nom est libre
+);
+CREATE UNIQUE INDEX teams_active_name ON teams (lower(name)) WHERE retired_at IS NULL;
+-- État : Existe (migration 0001). Membres : des agents assignables quand on les choisit ; relus à chaque répartition.
 CREATE TABLE team_members (team_id uuid REFERENCES teams(id) ON DELETE CASCADE,
                            agent_id uuid REFERENCES agents(id) ON DELETE CASCADE,
                            PRIMARY KEY (team_id, agent_id));
@@ -1090,6 +1096,18 @@ emails encore sans issue dans `inbound_outcomes`.
 
 Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`), brouillons, réponses jamais parties, messages d'un autre contact, noms des agents, priorité, suivi et échéances. Refus : contact inconnu, effacé, ou fusionné dans un autre
 (l'erreur dit lequel exporter). Au-delà d'une borne `CONTACT_EXPORT_*`, rien n'est écrit.
+
+## Export complet de portabilité (SPEC F-GDPR-3)
+
+**Existe en partie (P2-T13a)** : `store::full_export::write_database` (capacité `CanExportEverything`, D21) ; rien ne l'appelle encore. Format
+`full-export-v1`, dans un dossier vide :
+- `<table>.jsonl` : une ligne JSON par ligne de la table (`to_jsonb` de PostgreSQL : `bytea` en `\x…`, dates ISO 8601), colonnes calculées comprises ;
+- `manifest.json`, écrit en dernier (absent : export incomplet) : `format`, `exported_at_unix_micros`, `tables` (`table`, `rows`, `sha256` du fichier) et
+  `left_out` (`table`, `reason`).
+
+Toute table du schéma `public` (sauf `_sqlx_migrations`, tenue par sqlx) est dans `TABLES` ou dans `LEFT_OUT` avec sa raison : secrets (sessions, codes de secours, invitations, liens de suivi), clés
+d'accès liées au domaine, et tables éphémères. Le journal d'audit (schéma `audit`) a son propre export signé. Contrairement à l'export d'un contact, celui-ci
+contient tout : notes internes, brouillons, noms des agents. **Prévu** : contenus de `blob_dir` (T13b), import (T13c), écran (T13d).
 
 ## Liste d'effacement RGPD (SPEC F-CONTACT-4)
 

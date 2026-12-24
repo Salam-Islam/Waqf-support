@@ -7,6 +7,7 @@ mod address;
 mod admin_audit;
 mod admin_emails;
 mod admin_organisation;
+mod admin_routing;
 mod admin_settings;
 mod admin_tags;
 mod admin_tags_edit;
@@ -590,6 +591,19 @@ fn build(
         )
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))
+        .route("/admin/routing", get(admin_routing::page))
+        .route(
+            "/admin/routing/teams",
+            post(admin_routing::create_team).layer(DefaultBodyLimit::max(limits::ROUTING_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/routing/teams/{id}",
+            post(admin_routing::update_team).layer(DefaultBodyLimit::max(limits::ROUTING_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/routing/teams/{id}/retire",
+            post(admin_routing::retire_team).layer(DefaultBodyLimit::max(limits::ROUTING_FORM_MAX_BYTES)),
+        )
         .route(
             "/admin/settings/lasting",
             get(admin_settings::confirm)
