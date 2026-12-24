@@ -22,7 +22,7 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 /// Routes servies sans session, et rien d'autre. En ajouter une se décide (SECURITY §3), une par une.
-const PUBLIC: [&str; 23] = [
+const PUBLIC: [&str; 30] = [
     "GET /",
     "GET /healthz",
     "GET /invitation/{token}",
@@ -30,20 +30,30 @@ const PUBLIC: [&str; 23] = [
     // Centre d'aide public (P4-T2a) : 404 tant que `help_center = "off"`, comme ici.
     "GET /media/{id}",
     "GET /readyz",
+    // Toujours servi ; il interdit tout tant que le centre d'aide n'est pas `public` (P4-T2b).
+    "GET /robots.txt",
+    "GET /sitemap.xml",
     "GET /static/{file}",
     "GET /tasksz",
     // Formulaire de contact public (P3-T1d) : 404 sans réglage, comme ici ; ni cookie ni session n'y sont lus.
     "GET /w/v1/challenge",
+    "GET /w/v1/track/{token}",
     "OPTIONS /w/v1/challenge",
     "OPTIONS /w/v1/conversations",
     "POST /w/v1/conversations",
+    "POST /w/v1/track/{token}",
     "GET /{lang}",
     "GET /{lang}/{collection}",
     "GET /{lang}/{collection}/{slug}",
+    // Remerciement après un avis (P4-T2c).
+    "GET /{lang}/{collection}/{slug}/avis",
+    "GET /{lang}/search",
     "POST /invitation/{token}/options",
     "POST /invitation/{token}/passkey",
     "POST /login/finish",
     "POST /login/options",
+    // Avis sur un article (P4-T2c) : ni cookie ni session.
+    "POST /{lang}/{collection}/{slug}/avis",
     "POST /login/recovery",
     "POST /logout",
     "POST /ping",
@@ -54,7 +64,7 @@ const PUBLIC: [&str; 23] = [
 const RECOVERY: [&str; 3] = ["GET /passkeys/new", "POST /passkeys/new/options", "POST /passkeys/new/passkey"];
 
 /// Routes que seule la page appelle d'elle-même : leur refus ne change pas la page.
-const BACKGROUND: [&str; 2] = ["GET /events", "POST /c/{number}/presence"];
+const BACKGROUND: [&str; 3] = ["GET /events", "GET /kb/images/{id}", "POST /c/{number}/presence"];
 
 fn app(pool: &PgPool) -> R<Router> {
     let settings = Settings {

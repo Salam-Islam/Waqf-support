@@ -1,0 +1,23 @@
+{% extends "aide_base.html" %}
+{% block title_lang %} lang="{{ tr.lang() }}" dir="{{ tr.dir() }}"{% endblock %}
+{% block title %}{{ tr.msg("help-search") }}{% endblock %}
+{% block main %}
+<nav aria-label="{{ tr.msg("help-breadcrumb") }}" lang="{{ tr.lang() }}">
+<ol class="fil" role="list">
+<li lang="{{ tr.lang() }}" dir="{{ tr.dir() }}"><a href="/{{ lang }}">{{ tr.msg("help-name") }}</a></li>
+</ol>
+</nav>
+<h1 lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">{{ tr.msg("help-search") }}</h1>
+{% include "aide_champ.html" %}
+{%- if let Some(said) = said %}
+<p lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">{{ said }}</p>
+{%- endif %}
+{%- if !hits.is_empty() %}
+<ul class="articles" role="list">
+{%- for hit in hits %}
+<li><a href="{{ hit.path }}">{{ hit.title }}</a>
+<p>{{ hit.excerpt }}</p></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{% endblock %}

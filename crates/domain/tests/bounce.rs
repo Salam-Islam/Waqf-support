@@ -1,7 +1,7 @@
 //! P2-T4c2 : un avis de non-remise ne compte que s'il cite exactement un Message-ID de la forme des nôtres et nomme
 //! l'adresse de la réponse. Données inventées, domaines `example.*`.
 
-use domain::bounce::{BounceOutcome, CitedReply, bounce_thread, cited_reply, outcome_for};
+use domain::bounce::{BounceOutcome, CitedReply, EnhancedStatus, bounce_thread, cited_reply, outcome_for};
 use domain::parsed::DsnReport;
 use domain::threading::{ConversationState, SenderCheck, ThreadDecision};
 use domain::{ConversationId, MessageId};
@@ -47,7 +47,7 @@ fn ac_p2_t4_bounce_outcome_is_about_the_reply_recipient() {
         (list(&[other]), list(&[other]), None),
         (list(&[]), list(&[]), None),
     ] {
-        let dsn = DsnReport { failed, delayed, original_message_id: None };
+        let dsn = DsnReport { failed, delayed, ..DsnReport::default() };
         assert_eq!(outcome_for(&dsn, CLIENT), want, "{dsn:?}");
     }
 }
@@ -64,4 +64,33 @@ fn ac_p2_t4_bounce_thread_by_request_state() -> TestResult {
     let linked = ThreadDecision::NewLinked { previous: conversation, sender: SenderCheck::Mismatch };
     assert_eq!(thread(ConversationState::Closed), linked);
     Ok(())
+}
+
+/// Seuls les codes `5.1.x` qui parlent de l'adresse du destinataire la disent morte : ni boîte pleine, ni refus de
+/// contenu ou de politique, ni code sur notre propre adresse (5.1.7, 5.1.8), ni code temporaire ou absent.
+#[test]
+fn ac_p2_t27_only_address_codes_say_it_is_gone() {
+    for code in ["5.1.0", "5.1.1", "5.1.2", "5.1.3", "5.1.6", "5.1.10", " 5.1.1 (user unknown)"] {
+        assert!(EnhancedStatus::parse(code).is_some_and(EnhancedStatus::address_gone), "{code}");
+    }
+    for code in ["5.1.5", "5.1.7", "5.1.8", "5.2.1", "5.2.2", "5.7.1", "5.0.0", "4.1.1", "2.1.1"] {
+        assert!(EnhancedStatus::parse(code).is_some_and(|s| !s.address_gone()), "{code}");
+    }
+}
+
+#[test]
+fn ac_p2_t27_status_code_is_bounded_and_validated() {
+    assert!(EnhancedStatus::parse("5.999.999").is_some());
+    for code in ["", "5", "5.1", "5.1.1.1", "3.1.1", "55.1.1", "5.1000.1", "5.1.1000", "5.+1.1", "5..1", "5.1.x", "x"] {
+        assert_eq!(EnhancedStatus::parse(code), None, "{code}");
+    }
+}
+
+#[test]
+fn ac_p2_t27_a_dead_address_outcome_is_about_the_recipient() {
+    let list = |addresses: &[&str]| addresses.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+    let dsn = DsnReport { failed: list(&[CLIENT]), gone: list(&["NADIA@example.net"]), ..DsnReport::default() };
+    assert_eq!(outcome_for(&dsn, CLIENT), Some(BounceOutcome::AddressGone));
+    let other = DsnReport { gone: list(&["autre@example.net"]), ..dsn };
+    assert_eq!(outcome_for(&other, CLIENT), Some(BounceOutcome::Failed));
 }

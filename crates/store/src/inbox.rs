@@ -318,8 +318,13 @@ pub struct ConversationHead {
     /// `contact_email` est marquée vérifiée, ou prouvée par ses emails dans cette demande (`recipient::proven`) ; faux
     /// sans adresse.
     pub contact_email_confirmed: bool,
+    /// Adresses du contact « en échec » (P2-T27), montrées même quand aucune autre ne reste : (adresse, depuis quand en
+    /// microsecondes, 0 si inconnu : désigne cet échec au bouton « Réessayer » ; jour UTC).
+    pub bouncing: Vec<(String, i64, Option<String>)>,
     /// Demande du formulaire de contact : son adresse a été tapée par la personne, ou par une autre.
     pub from_form: bool,
+    /// « Ce n'est pas moi » (P3-T3b) : seul motif qui range une demande du formulaire en indésirable au nom du système.
+    pub disowned: bool,
     /// Version lue, que le formulaire de réponse renvoie (P1-T9a : une réponse par version).
     pub version: i64,
     /// Agent assigné (P1-T11a), et priorité (`conv_priority`).
@@ -391,10 +396,16 @@ pub async fn conversation(
     let before = before.map(ToString::to_string);
     let head: Option<ConversationHead> = sqlx::query_as(
         "SELECT c.id::text AS id, c.subject, c.status::text AS status, ct.display_name AS contact_name,
-                NULL::text AS contact_email, false AS contact_email_confirmed, c.channel = 'widget' AS from_form, c.version,
+                NULL::text AS contact_email, false AS contact_email_confirmed, c.channel = 'widget' AS from_form,
+                c.disowned_at IS NOT NULL AS disowned, c.version,
                 c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority,
                 c.language, to_char(c.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS snoozed_until,
-                coalesce(b.send_mode = 'parallel', false) AS parallel
+                coalesce(b.send_mode = 'parallel', false) AS parallel,
+                ARRAY(SELECT ROW(ce.email::text,
+                                 coalesce((extract(epoch FROM ce.bounced_at) * 1000000)::bigint, 0),
+                                 to_char(ce.bounced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'))
+                      FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status = 'bouncing'
+                      ORDER BY ce.created_at, ce.email) AS bouncing
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id LEFT JOIN agents a ON a.id = c.assignee_id
          LEFT JOIN mailboxes b ON b.id = c.mailbox_id
          WHERE c.number = $1",
@@ -407,6 +418,8 @@ pub async fn conversation(
     if let Some(recipient) = crate::recipient::primary(&mut *conn, &head.id).await? {
         head.contact_email_confirmed =
             recipient.verified || crate::recipient::proven(&mut *conn, &head.id, &recipient.email).await?;
+        // Un email prouvé de cette adresse, venu ensuite, l'emporte.
+        head.disowned = head.disowned && !head.contact_email_confirmed;
         head.contact_email = Some(recipient.email);
     }
     let mut messages: Vec<MessageRow> = sqlx::query_as(

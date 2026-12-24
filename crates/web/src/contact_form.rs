@@ -1,14 +1,19 @@
 //! Formulaire de contact public (P3-T1d, SPEC F-WIDGET-4, 4b et 6), appelé par le widget depuis les sites admis : un défi de
 //! preuve de travail (`GET /w/v1/challenge`), puis la demande (`POST /w/v1/conversations`). Éteint sans réglage : 404.
 //!
-//! Ni cookie ni session. Ordre : origine, débit de l'IP et du réseau, corps, champ piège et preuve, place
-//! restante cette heure, boîte en service, puis la transaction ; seule une demande créée prend une place (`Desk::count`). **Aucune réponse ne dépend de ce que nous savons d'une adresse**, et aucune limite
+//! Le corps : le JSON de la demande, puis, si elle annonce des fichiers (`files`), un retour à la ligne et leurs contenus bout à
+//! bout (P3-T3d) ; en JavaScript, `new Blob([JSON.stringify(demande), "\n", ...fichiers])`. Ni `multipart`, ni base64 : la
+//! preuve est vérifiée avant de recevoir un fichier.
+//!
+//! Ni cookie ni session. Ordre : origine, débit de l'IP et du réseau, corps, champ piège et preuve, fichiers annoncés, place
+//! restante cette heure, boîte en service, fichiers, puis la transaction ; seule une demande créée prend une place (`Desk::count`). **Aucune réponse ne dépend de ce que nous savons d'une adresse**, et aucune limite
 //! n'est propre à une adresse : un tiers pourrait la remplir pour faire taire son titulaire (seul l'accusé en a une). Ni l'adresse, ni son empreinte, ni un motif lié à elle ne va au journal.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use axum::Json;
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, BodyDataStream};
 use axum::extract::connect_info::ConnectInfo;
 use axum::extract::{Extension, State};
 use axum::http::header::{
@@ -18,22 +23,27 @@ use axum::http::header::{
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::audit::IpHash;
-use domain::contact_form::{ContactMessageError, DisposableDomains, IdempotencyKey, Refusal, Submission};
-use domain::ports::SecretRng;
+use domain::contact_files::{AnnouncedFiles, ContactFile, FilesError};
+use domain::contact_form::{
+    AdmittedRequest, ContactMessageError, DisposableDomains, IdempotencyKey, Refusal, Submission,
+};
+use domain::ports::{BlobError, SecretRng};
 use domain::proof_of_work::{Difficulty, issue};
 use domain::{EmailAddress, Timestamp, limits};
 use serde::Deserialize;
 use serde_json::json;
 use store::contact_form::Creation;
+use store::conversation::RepoError;
 
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
 use crate::contact_challenge::ChallengeKey;
+use crate::contact_files::{Uploads, contents, drain, first_line};
 use crate::os_rng::OsSecretRng;
 use crate::rate_limit::{RateLimiter, Verdict};
 use crate::settings::{PublicOrigin, Settings};
 use crate::{AppState, no_store};
 
-type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
+pub(crate) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
 const IDEMPOTENCY_KEY: &str = "idempotency-key";
 
@@ -84,8 +94,11 @@ pub(crate) struct Desk {
     key: ChallengeKey,
     challenges: Gate,
     submissions: Gate,
+    /// Page de suivi (P3-T3b).
+    tracking: Gate,
     admitted: RateLimiter<IpHash>,
     global: RateLimiter<()>,
+    uploads: Uploads,
 }
 
 impl Desk {
@@ -95,9 +108,21 @@ impl Desk {
             key: ChallengeKey::derive(&settings.ip_hash_key)?,
             challenges: Gate::new(limits::WIDGET_RATE_CHALLENGES_PER_IP, limits::WIDGET_RATE_CHALLENGES_PER_NETWORK),
             submissions: Gate::new(limits::WIDGET_RATE_PER_IP, limits::WIDGET_RATE_PER_NETWORK),
+            tracking: Gate::new(limits::TRACKING_RATE_PER_IP, limits::TRACKING_RATE_PER_NETWORK),
             admitted: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_ADMITTED_PER_NETWORK),
             global: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_GLOBAL),
+            uploads: Uploads::new(),
         })
+    }
+
+    /// L'adresse de la boîte du formulaire, où écrire en cas de souci.
+    pub(crate) fn contact(&self) -> &str {
+        self.form.ack_from.as_str()
+    }
+
+    /// Compte une requête de la page de suivi.
+    pub(crate) fn tracking(&self, state: &AppState, headers: &HeaderMap, peer: Peer) -> Result<(), No> {
+        self.tracking.pass(state, headers, peer).map(|_| ())
     }
 
     /// Reste-t-il de la place cette heure, en tout et pour ce réseau ? Ne compte rien.
@@ -145,7 +170,7 @@ impl Gate {
 
 /// Pourquoi une demande n'est pas acceptée : un code pour le widget, un texte pour la personne. Rien de ce qui a été reçu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum No {
+pub(crate) enum No {
     /// Refus sans explication : champ piège, requête mal formée, IP inconnue.
     Refused,
     /// Preuve de travail fausse, échue ou déjà utilisée : demander un nouveau défi.
@@ -154,9 +179,17 @@ enum No {
     DisposableEmail,
     MessageEmpty,
     MessageTooLong,
+    /// Trop de fichiers, ou trop lourds.
+    FilesLimit,
+    /// Fichier vide ou de format refusé.
+    File,
     KeyReused,
     TooMany,
+    /// Plus de place pour des fichiers ; la même demande sans fichier passerait.
+    FilesBusy,
     Unavailable,
+    /// Comme `Unavailable`, après un délai dépassé : la suite de l'envoi n'est plus attendue.
+    Late,
 }
 
 impl No {
@@ -173,9 +206,14 @@ impl No {
             Self::MessageTooLong => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "message_too_long", "contact-form-message-too-long")
             }
+            Self::FilesLimit => (StatusCode::UNPROCESSABLE_ENTITY, "files_limit", "contact-form-files-limit"),
+            Self::File => (StatusCode::UNPROCESSABLE_ENTITY, "file", "contact-form-file"),
             Self::KeyReused => (StatusCode::CONFLICT, "key_reused", "contact-form-key-reused"),
             Self::TooMany => (StatusCode::TOO_MANY_REQUESTS, "too_many", "contact-form-too-many"),
-            Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "unavailable", "contact-form-unavailable"),
+            Self::FilesBusy => (StatusCode::TOO_MANY_REQUESTS, "files_busy", "contact-form-files-busy"),
+            Self::Unavailable | Self::Late => {
+                (StatusCode::SERVICE_UNAVAILABLE, "unavailable", "contact-form-unavailable")
+            }
         }
     }
 }
@@ -189,6 +227,16 @@ impl From<Refusal> for No {
             Refusal::DisposableDomain => Self::DisposableEmail,
             Refusal::Message(ContactMessageError::Empty) => Self::MessageEmpty,
             Refusal::Message(ContactMessageError::TooLong) => Self::MessageTooLong,
+        }
+    }
+}
+
+impl From<FilesError> for No {
+    fn from(error: FilesError) -> Self {
+        match error {
+            FilesError::Limit => Self::FilesLimit,
+            FilesError::Refused => Self::File,
+            FilesError::Mismatch => Self::Refused,
         }
     }
 }
@@ -285,6 +333,46 @@ struct Sent {
     website: String,
     challenge: String,
     solution: String,
+    /// Fichiers dont les contenus suivent, dans cet ordre.
+    #[serde(default)]
+    files: Vec<Announced>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Announced {
+    name: String,
+    size: usize,
+}
+
+/// Une demande dont la preuve est vérifiée et que le formulaire peut prendre ; ses fichiers restent à lire.
+struct Ready {
+    request: AdmittedRequest,
+    key: IdempotencyKey,
+    files: AnnouncedFiles,
+    /// Instant où la preuve a été jugée : un long envoi ne la périme pas.
+    at: Timestamp,
+    /// Début des fichiers, reçu avec la demande.
+    start: Vec<u8>,
+}
+
+/// Une panne ne s'explique pas à la personne : elle va au journal, sans rien de la demande.
+fn failed(error: impl std::fmt::Display) -> No {
+    tracing::error!(%error, "formulaire de contact : demande non enregistrée");
+    No::Unavailable
+}
+
+#[derive(Debug, thiserror::Error)]
+enum SaveError {
+    #[error(transparent)]
+    Store(#[from] RepoError),
+    #[error(transparent)]
+    Blob(#[from] BlobError),
+}
+
+/// Borne une étape à `WIDGET_REQUEST_TIMEOUT` ; au-delà, elle est abandonnée et sa transaction annulée.
+async fn in_time<T>(step: impl Future<Output = Result<T, No>>) -> Result<T, No> {
+    tokio::time::timeout(limits::WIDGET_REQUEST_TIMEOUT, step).await.unwrap_or(Err(No::Late))
 }
 
 /// Envoi d'une demande. 202 et le même texte dans tous les cas acceptés : ni jeton, ni identifiant, ni numéro (AC-WIDGET-5).
@@ -294,14 +382,14 @@ pub(crate) async fn submit(State(state): State<AppState>, peer: Peer, headers: H
     if !matches!(site, Site::Allowed(_)) {
         return answer(&site, StatusCode::FORBIDDEN);
     }
+    let mut parts = body.into_data_stream();
     let done = match desk.submissions.pass(&state, &headers, peer) {
-        Ok(network) => {
-            tokio::time::timeout(limits::WIDGET_REQUEST_TIMEOUT, receive(&state, desk, &headers, network, body))
-                .await
-                .unwrap_or(Err(No::Unavailable))
-        }
+        Ok(network) => receive(&state, desk, &headers, network, &mut parts).await,
         Err(no) => Err(no),
     };
+    if done.as_ref().is_err_and(|no| *no != No::Late) {
+        drain(&mut parts).await;
+    }
     let done = done.map(|()| {
         let message = text(&state, desk, &headers, "contact-form-received");
         (StatusCode::ACCEPTED, Json(json!({ "status": "received", "message": message }))).into_response()
@@ -309,35 +397,99 @@ pub(crate) async fn submit(State(state): State<AppState>, peer: Peer, headers: H
     finish(&state, desk, &headers, &site, done)
 }
 
-async fn receive(state: &AppState, desk: &Desk, headers: &HeaderMap, network: IpHash, body: Body) -> Result<(), No> {
-    let body = to_bytes(body, limits::WIDGET_BODY_MAX_BYTES).await.map_err(|_| No::MessageTooLong)?;
-    let sent: Sent = serde_json::from_slice(&body).map_err(|_| No::Refused)?;
+async fn receive(
+    state: &AppState,
+    desk: &Desk,
+    headers: &HeaderMap,
+    network: IpHash,
+    parts: &mut BodyDataStream,
+) -> Result<(), No> {
+    let ready = in_time(admit(state, desk, headers, &network, parts)).await?;
+    // Gardée jusqu'à la fin : au plus `WIDGET_UPLOADS_MAX` envois en mémoire.
+    let mut _slot = None;
+    let mut files = Vec::new();
+    let total = ready.files.total();
+    if !ready.files.is_empty() {
+        _slot = Some(desk.uploads.enter(&network, state.clock.now()).ok_or(No::FilesBusy)?);
+        let sent = contents(parts, ready.start, total).await?;
+        files = ready.files.read(&sent)?;
+    }
+    let created = || {
+        let now = state.clock.now();
+        desk.count(network, now);
+        desk.uploads.count(&network, total, now);
+    };
+    in_time(save(state, desk, &ready.request, files.into(), &ready.key, ready.at, created)).await
+}
+
+/// Lit la demande et la juge, avant tout fichier. Avec des fichiers, le défi doit aussi être frais et jamais utilisé, sauf relance :
+/// sinon une preuve déjà servie ouvrirait encore des envois.
+async fn admit(
+    state: &AppState,
+    desk: &Desk,
+    headers: &HeaderMap,
+    network: &IpHash,
+    parts: &mut BodyDataStream,
+) -> Result<Ready, No> {
+    let (json, start) = first_line(parts).await?;
+    let sent: Sent = serde_json::from_slice(&json).map_err(|_| No::Refused)?;
     let key = headers.get(IDEMPOTENCY_KEY).and_then(|v| v.to_str().ok()).ok_or(No::Refused)?;
     let key = IdempotencyKey::parse(key).map_err(|_| No::Refused)?;
-    let Sent { email, message, locale, website: trap, challenge, solution } = sent;
+    let Sent { email, message, locale, website: trap, challenge, solution, files } = sent;
     let submission = Submission { email, message, locale, trap, challenge, solution };
     let request = submission.admit(&desk.form.disposable, &desk.key)?;
-
-    let now = state.clock.now();
-    if !desk.has_room(&network, now) {
+    let files = AnnouncedFiles::parse(files.into_iter().map(|Announced { name, size }| (name, size)).collect())?;
+    if files.is_empty() && !start.is_empty() {
+        return Err(No::Refused);
+    }
+    if !files.is_empty() && state.blobs.is_none() {
+        return Err(failed("fichiers joints sans stockage"));
+    }
+    let at = state.clock.now();
+    if !desk.has_room(network, at) {
         return Err(No::TooMany);
     }
-    let failed = |error: String| {
-        tracing::error!(error, "formulaire de contact : demande non enregistrée");
-        No::Unavailable
-    };
     // Boîte coupée ou en marche parallèle : ni accusé, ni lien de suivi ne partirait. Même refus pour toute adresse.
-    let live = store::mailboxes::is_live(&state.pool, &desk.form.ack_from).await.map_err(|e| failed(e.to_string()))?;
-    if !live {
-        return Err(failed("la boîte de form_ack_from n'est pas en service".to_owned()));
+    if !store::mailboxes::is_live(&state.pool, &desk.form.ack_from).await.map_err(failed)? {
+        return Err(failed("la boîte de form_ack_from n'est pas en service"));
     }
-    let created = store::contact_form::create(&state.pool, &request, &key, Some(&desk.form.ack_from), now).await;
-    match created.map_err(|error| failed(error.to_string()))? {
+    if !files.is_empty()
+        && !store::contact_form::may_send_files(&state.pool, request.proof(), &key, at).await.map_err(failed)?
+    {
+        return Err(No::Challenge);
+    }
+    Ok(Ready { request, key, files, at, start })
+}
+
+/// Enregistre la demande. `count` : appelé dès qu'elle est créée, avant tout autre travail qu'une coupure du client abandonnerait.
+async fn save(
+    state: &AppState,
+    desk: &Desk,
+    request: &AdmittedRequest,
+    files: Arc<[ContactFile]>,
+    key: &IdempotencyKey,
+    now: Timestamp,
+    count: impl FnOnce(),
+) -> Result<(), No> {
+    let (blobs, contents) = (state.blobs.clone(), Arc::clone(&files));
+    let put = async || {
+        let blobs = blobs.ok_or(BlobError::Unavailable)?;
+        let put_all = move || {
+            contents.iter().try_for_each(|file| {
+                let same = blobs.put(file.content())? == store::blobs::sha256(file.content());
+                if same { Ok(()) } else { Err(BlobError::Corrupted) }
+            })
+        };
+        Ok::<_, SaveError>(tokio::task::spawn_blocking(put_all).await.unwrap_or(Err(BlobError::Unavailable))?)
+    };
+    let created =
+        store::contact_form::create(&state.pool, request, &files, key, Some(&desk.form.ack_from), now, put).await;
+    match created.map_err(failed)? {
         Creation::Created { ack_dropped, .. } => {
+            count();
             if ack_dropped {
                 tracing::error!("formulaire de contact : accusé abandonné, plus aucune heure libre");
             }
-            desk.count(network, now);
             if let Err(error) = store::contact_form::purge(&state.pool, now).await {
                 tracing::warn!(%error, "formulaire de contact : défis échus non oubliés");
             }

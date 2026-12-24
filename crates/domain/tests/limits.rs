@@ -18,8 +18,7 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::ERASURE_BUSY_ALERT_PASSES, 60);
     // version, body, confirm, 5 étiquettes, assignation, statut (P1-T12e2), 5 fichiers joints (P1-T7d2)
     assert_eq!(limits::REPLY_FORM_MAX_FIELDS, 15);
-    assert_eq!(limits::MAX_MIME_DEPTH, 20);
-    assert_eq!(limits::MAX_MIME_PARTS, 200);
+    assert_eq!((limits::MAX_MIME_DEPTH, limits::MAX_MIME_PARTS), (20, 200));
     assert_eq!(limits::MAX_HEADERS_BYTES, limits::MIB);
     assert_eq!(limits::OUTBOX_MAX_ATTEMPTS, 5);
     assert_eq!(limits::EVENT_PAYLOAD_MAX_BYTES, 16_384); // 16 Kio, DATA_MODEL.md
@@ -297,6 +296,7 @@ fn ac_p4_t1e_image_limits_match_brief() {
     const MIB: usize = 1024 * 1024;
     assert_eq!((limits::ARTICLE_IMAGE_MAX_BYTES, limits::ARTICLE_IMAGE_COPY_MAX_BYTES), (10 * MIB, 8 * MIB));
     assert_eq!((limits::ARTICLE_IMAGES_MAX, limits::ARTICLE_IMAGES_STORED_MAX), (20, 1_000));
+    assert_eq!(limits::ARTICLE_IMAGE_TEXT_MAX_CHARS, 300);
     assert_eq!(limits::ARTICLE_IMAGES_STORED_MAX_BYTES, 2_147_483_648);
     assert_eq!(limits::ARTICLE_IMAGE_UNUSED_AFTER, std::time::Duration::from_hours(720));
     assert_eq!((limits::ARTICLE_IMAGE_PURGE_BATCH_MAX, limits::ARTICLE_DROPPED_MAX), (100, 50));
@@ -325,8 +325,34 @@ fn ac_p4_t2_public_limits_match_brief() {
     assert_eq!(limits::HELP_DESCRIPTION_MAX_CHARS, 160);
 }
 
+/// P4-T2b : recherche, plan du site, places d'envoi des images.
+#[test]
+fn ac_p4_t2b_public_limits_exact() {
+    assert_eq!((limits::HELP_IMAGES_SENT_MAX_PER_PREFIX, limits::HELP_DRAFT_IMAGES_SENT_MAX), (4, 4));
+    assert_eq!(limits::HELP_READ_TIMEOUT, std::time::Duration::from_secs(5));
+    assert_eq!(limits::HELP_LISTS_KEPT, std::time::Duration::from_secs(10));
+    assert_eq!((limits::HELP_SEARCHES_MAX, limits::HELP_SEARCH_RESULTS_MAX), (2, 20));
+    assert_eq!((limits::HELP_EXCERPT_WORDS_BEFORE, limits::HELP_SITEMAP_MAX_BYTES), (6, 8_388_608));
+}
+
 /// P2-T8a : formulaire des réglages.
 #[test]
 fn ac_p2_t8a_settings_form_limit() {
     assert_eq!(limits::SETTINGS_FORM_MAX_BYTES, 1_024);
+}
+
+#[test]
+fn ac_p4_t2c_feedback_limits_match_brief() {
+    let hour = std::time::Duration::from_secs(3_600);
+    assert_eq!((limits::ARTICLE_FEEDBACK_COMMENT_MAX_CHARS, limits::ARTICLE_FEEDBACK_FORM_MAX_BYTES), (500, 8_192));
+    assert_eq!(limits::ARTICLE_FEEDBACK_WINDOW, hour);
+    assert_eq!((limits::ARTICLE_FEEDBACK_MAX_PER_IP, limits::ARTICLE_FEEDBACK_MAX_PER_PREFIX), (10, 100));
+    assert_eq!((limits::ARTICLE_FEEDBACK_MAX, limits::ARTICLE_FEEDBACK_SHOWN), (100_000, 20));
+    assert_eq!(limits::ARTICLE_FEEDBACK_KEEP, hour * 24 * 180);
+}
+
+/// P2-T26a : formulaire de modification d'une étiquette.
+#[test]
+fn ac_p2_t26_tag_form_limit() {
+    assert_eq!(limits::TAG_FORM_MAX_BYTES, 8_192);
 }

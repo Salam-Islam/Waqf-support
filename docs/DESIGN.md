@@ -133,6 +133,13 @@ rester utilisable et ne jamais déborder sur un téléphone.
   Page des collections (P4-T1f2c) : « Monter » et « Descendre » sur chaque ligne, le bouton garde le focus après le déplacement
   (l'autre au bout de la liste) ; un titre par langue dans un panneau replié ; « Créer la collection » est le seul bouton plein.
   Un renommage refusé garde la saisie ; si les titres ont changé, ceux en vigueur sont au-dessus.
+  Traduction (P4-T1f3a) : sous l'en-tête, les autres langues avec leur état et « Traduire en ». L'original se lit de l'autre côté de
+  la saisie, au-dessus de l'aperçu, dans un panneau ouvert qui se replie (dessous sous 48 rem) ; chaque côté a sa langue et son sens
+  d'écriture. S'il a changé, le panneau le dit et mène à la comparaison ; « Traduction à jour », bouton à trait, est sous « Enregistrer ».
+  Langue déjà traduite entre-temps : le refus mène à la traduction existante.
+  Image (P4-T1f3b) : panneau replié sous « Enregistrer », fichier puis texte de remplacement ; Entrée envoie, l'image s'écrit au curseur
+  (à la fin si le champ n'a pas encore servi) et le focus revient au texte. Une ligne par image dit où elle en est, hors du panneau.
+  « Enregistrer » ou un geste pendant l'envoi attend, puis se fait seul ; si l'envoi échoue, il ne se fait pas, et la ligne le dit.
 - Aucune demande choisie : une étoile à huit branches et une phrase. L'autre place du motif est le pied de la navigation,
   jamais sous un texte de la liste.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.
@@ -254,9 +261,10 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 
 ## 7. Règles de construction (liées à la sécurité)
 
-- Une seule feuille de style écrite à la main pour l'outil, `waqf.css`, servie par l'application avec une empreinte SRI. Les pages publiques du
-  centre d'aide (P4-T2a) ont la leur, `waqf-aide.css` : mêmes jetons et polices, une colonne de 740 px au plus, texte de 16 px au moins (interligne
-  1,9 et aucun italique en arabe), sombre selon le système, imprimée en clair ; aucun bouton, aucune carte, aucun ornement.
+- Une seule feuille de style écrite à la main pour l'outil, `waqf.css`, servie par l'application avec une empreinte SRI. Les pages publiques (centre
+  d'aide, P4-T2a ; suivi d'une demande, P3-T3b) ont la leur, `waqf-aide.css` : mêmes jetons et polices, une colonne de 740 px au plus, texte de 16 px au moins (interligne
+  1,9 et aucun italique en arabe), sombre selon le système, imprimée en clair ; aucune carte, aucun ornement ; des
+  boutons pour « Chercher » (P4-T2b), l'avis sur un article (P4-T2c) et la page de suivi (un seul plein).
   **Aucun framework, aucune ressource externe, aucun style ni script dans la page** (CSP `style-src 'self'`,
   `script-src 'self'`, Trusted Types). Pas d'attribut `style` ni `on…`. Jamais `innerHTML`.
 - Propriétés logiques seulement (`inline-start`, `block-end`…) : la page en arabe se retourne sans règle à part.

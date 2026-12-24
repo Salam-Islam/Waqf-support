@@ -10,7 +10,7 @@
 
 use domain::article::{
     ArticleBody, ArticleError, ArticleSlug, ArticleState, ArticleText, ArticleTitle, ArticleVersion, EditStep,
-    PublishStep, may_cite,
+    PublishStep, SEARCH_SLUG, may_cite,
 };
 use domain::article_info::{AppRange, ArticleInfo, Authority, Codes, Validity};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
@@ -133,6 +133,8 @@ pub enum Freshness {
     Late,
     /// L'original n'est plus visible (dépublié ou archivé) ; la traduction, elle, reste en ligne : à une personne de voir.
     OriginalWithdrawn,
+    /// Les deux : le texte de l'original a changé, puis il a été retiré.
+    LateAndWithdrawn,
 }
 
 /// Une version publiée, telle que figée.
@@ -240,6 +242,9 @@ pub async fn create_collection(
     now: Timestamp,
 ) -> Result<CollectionId, ArticlesError> {
     let titles = titles_json(titles)?;
+    if slug.as_str() == SEARCH_SLUG {
+        return Err(ArticlesError::SlugTaken);
+    }
     let mut tx = conn.begin().await?;
     still_publisher(&mut tx, publisher, now).await?;
     room(&mut tx, "SELECT count(*) FROM kb_collections", limits::KB_COLLECTIONS_MAX).await?;
@@ -585,7 +590,8 @@ pub(crate) fn link(
     original_live: bool,
 ) -> Result<Link, ArticlesError> {
     let freshness = match (original_live, late) {
-        (false, _) => Freshness::OriginalWithdrawn,
+        (false, true) => Freshness::LateAndWithdrawn,
+        (false, false) => Freshness::OriginalWithdrawn,
         (true, true) => Freshness::Late,
         (true, false) => Freshness::UpToDate,
     };

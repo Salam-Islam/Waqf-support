@@ -47,9 +47,12 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
   - centre d'aide (P4-T2a), éteint par défaut (404) tant que `help_center` ne vaut pas `preview` ou `public` : `GET /{lang}` (accueil),
     `GET /{lang}/{collection}`, `GET /{lang}/{collection}/{slug}` (article) et `GET /media/{id}` : image servie si une version en ligne la cite,
     sinon droit D13 (aperçu d'un brouillon, même centre d'aide éteint). Seul le contenu en ligne et dans sa période sort ; le reste donne 404 ;
+    `GET /{lang}/search` (P4-T2b ; articles en ligne seulement, `no-store`, `noindex`, mots cherchés jamais au journal) ; `GET /sitemap.xml`
+    (404 sauf si `help_center = "public"`) ; `GET /robots.txt` (toujours servi ; interdit tout sauf en `public` ; ne nomme aucune adresse de
+    l'outil). `GET/POST /{lang}/{collection}/{slug}/avis` (P4-T2c) : avis anonyme sur un article en ligne.
   - sondes : `GET /healthz`, `GET /readyz`, `GET /tasksz`. Caddy répond 404 au public pour les deux dernières (réseau interne seulement).
   Une session ouverte par un code de récupération n'ouvre en plus que l'ajout d'une passkey (`/passkeys/new` et ses deux `POST`).
-  Les routes publiques en `POST` passent aussi le contrôle CSRF (§5).
+  Les routes publiques en `POST` passent aussi le contrôle CSRF (§5). Exception : l'avis du centre d'aide, hors CSRF (ni cookie ni session) ; il exige `Origin` égal à l'origine publique et `Sec-Fetch-Site` absent ou `same-origin`.
 - **Corps borné à 64 Kio** (`AUTH_BODY_MAX_BYTES`) sur les `POST` de connexion, d'invitation, d'ajout de passkey et de ré-authentification,
   en plus de la limite générale de 1 Mio : la plupart sont ouverts à tous.
 - **Fermer les sessions d'un compte** (P2-T21b) : geste de l'écran Équipe (`POST /admin/team/{id}/sessions`), droit D16, ré-authentification,
@@ -155,8 +158,14 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 - `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`,
   `Permissions-Policy` restrictive, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-site`.
 - Pages publiques du centre d'aide (P4-T2a) : ni cookie, ni script exécuté. Limites (`domain::limits`) : 120 pages et 600 images par minute et
-  par IP, 1 200 et 6 000 par réseau ; 4 lectures de la base à la fois ; 8 images envoyées à la fois, chacune en 30 s au plus ; 2 rendus à la
+  par IP, 1 200 et 6 000 par réseau ; 4 lectures de la base à la fois ; 8 images envoyées à la fois au public, dont 4 au plus par réseau, et 4
+  de plus réservées à l'aperçu de l'équipe, chacune en 30 s au plus ; 2 recherches à la fois, 100 caractères et 20 réponses au plus ; accueil,
+  collections et plan du site gardés 10 s en mémoire ; 2 rendus à la
   fois. Au-delà : 429 ou 503, avec `Retry-After`.
+- Avis (P4-T2c) : corps de 8 Kio, 10 par heure et par IP hachée, 100 par réseau ; 100 000 avis et 180 jours au plus ; commentaire jamais au journal.
+- Image envoyée par l'éditeur d'article (P4-T1f3b, `POST /kb/images`) : droit D13, session vérifiée avant de lire le corps ; type jugé par les octets,
+  ni nom ni type du fichier reçus ; 10 Mio au plus, 3 envois à la fois avec les fichiers des réponses ; seule la copie PNG reconstruite par `render`
+  (8 Mio au plus) est servie, jamais l'original ; 1 000 images et 2 Gio en tout ; jamais citée, effacée après 30 jours.
 - CSRF : jeton synchronisé (en-tête `HX-CSRF` envoyé par htmx) **et** vérification d'`Origin`/`Sec-Fetch-Site` sur toute requête qui modifie un état.
 - CORS du widget : liste blanche d'origines de l'association, pas de `credentials`.
 - Askama échappe automatiquement ; `|safe` est interdit sauf sur du HTML sorti d'`ammonia` (règle vérifiée par un test qui scanne les templates).

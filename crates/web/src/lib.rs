@@ -3,9 +3,12 @@
 
 mod access_log;
 mod add_passkey;
+mod address;
+mod admin_audit;
 mod admin_emails;
 mod admin_settings;
 mod admin_tags;
+mod admin_tags_edit;
 mod admin_team;
 mod admin_team_invite;
 mod admin_team_member;
@@ -14,6 +17,7 @@ mod attachment;
 pub mod client_ip;
 mod clock;
 pub mod contact_challenge;
+mod contact_files;
 mod contact_form;
 mod conversation_page;
 mod csrf;
@@ -28,13 +32,18 @@ mod frame;
 mod help_article;
 mod help_center;
 mod help_collections;
+mod help_feedback;
 mod help_history;
+mod help_images;
 mod help_info;
 mod help_media;
 mod help_preview;
 mod help_public;
+mod help_search;
 mod help_shelf;
+mod help_sitemap;
 mod help_steps;
+mod help_translate;
 mod history;
 mod i18n;
 mod inbox;
@@ -67,6 +76,7 @@ mod reports;
 pub mod session;
 mod settings;
 mod timeline;
+mod tracking_page;
 mod triage;
 
 use std::sync::Arc;
@@ -378,6 +388,10 @@ fn build(
         .route("/c/{number}/note", post(note::post).layer(DefaultBodyLimit::max(limits::NOTE_FORM_MAX_BYTES)))
         .route("/c/{number}/assign", post(triage::assign).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route(
+            "/c/{number}/address/retry",
+            post(address::retry).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
+        .route(
             "/c/{number}/status",
             post(triage::set_status).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
@@ -403,6 +417,7 @@ fn build(
         )
         .route("/reports", get(reports::page))
         .route("/reports/csv", get(reports::export))
+        .route("/admin/audit", get(admin_audit::page))
         .route("/admin/emails", get(admin_emails::page))
         .route("/admin/team", get(admin_team::page))
         .route(
@@ -482,6 +497,7 @@ fn build(
         )
         .route("/kb/{id}/history", get(help_history::list))
         .route("/kb/{id}/history/{number}", get(help_history::compare))
+        .route("/kb/images/{id}", get(help_images::progress))
         .route("/kb/preview", post(help_preview::preview).layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)))
         .route(
             "/kb/{id}",
@@ -498,12 +514,28 @@ fn build(
             post(help_info::relocate).layer(DefaultBodyLimit::max(limits::ARTICLE_INFO_FORM_MAX_BYTES)),
         )
         .route(
+            "/kb/{id}/translate",
+            get(help_translate::new)
+                .post(help_translate::create)
+                .layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
+        )
+        .route(
             "/kb/{id}/step/{step}",
             post(help_steps::step).layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
         )
         .route(
             "/admin/tags",
             get(admin_tags::page).post(admin_tags::create).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/tags/{id}",
+            get(admin_tags_edit::page)
+                .post(admin_tags_edit::save)
+                .layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/tags/{id}/merge",
+            post(admin_tags_edit::merge).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
         )
         .route(
             "/admin/tags/{id}/archive",
@@ -531,7 +563,11 @@ fn build(
         .route("/static/{file}", get(assets::serve))
         // Centre d'aide public (P4-T2a). Une adresse écrite en toutes lettres ci-dessus passe toujours avant `{lang}`.
         .route("/media/{id}", get(help_media::image))
+        .route("/robots.txt", get(help_sitemap::robots))
+        .route("/sitemap.xml", get(help_sitemap::sitemap))
         .route("/{lang}", get(help_shelf::home))
+        // `domain::article::SEARCH_SLUG` : aucune collection ne prend cette adresse.
+        .route("/{lang}/search", get(help_search::page))
         .route("/{lang}/{collection}", get(help_shelf::collection))
         .route("/{lang}/{collection}/{slug}", get(help_public::article))
         .route("/healthz", get(|| async { "ok" }))
@@ -541,20 +577,33 @@ fn build(
         // qui ne doit pas rougir pour une boîte mail lente.
         .route("/tasksz", get(tasksz))
         .fallback(|| async { StatusCode::NOT_FOUND })
-        // Corps borné à `HTTP_BODY_MAX_BYTES` pour tout ce qui est au-dessus ; seul l'envoi d'un fichier joint à une
-        // réponse (P1-T7d1), déclaré juste après, a sa propre borne, `REPLY_FILE_MAX_BYTES`.
+        // Corps borné à `HTTP_BODY_MAX_BYTES` pour tout ce qui est au-dessus ; seuls l'envoi d'un fichier joint à une
+        // réponse (P1-T7d1) et celui d'une image d'article (P4-T1f3b), déclarés juste après, ont leur propre borne.
         .layer(RequestBodyLimitLayer::new(limits::HTTP_BODY_MAX_BYTES))
         .route(
             "/c/{number}/files/new",
             post(reply_files::upload).layer(RequestBodyLimitLayer::new(limits::REPLY_FILE_MAX_BYTES)),
         )
+        .route(
+            "/kb/images",
+            post(help_images::upload).layer(RequestBodyLimitLayer::new(limits::ARTICLE_IMAGE_MAX_BYTES)),
+        )
         // `Router::layer` ne protège que ce qui est déclaré au-dessus : toute route (et tout `merge` ou `nest`) doit être
         // ajoutée avant cette ligne. Vérifié par `ac_p0_t7_csrf_covers_every_route`.
         .layer(from_fn_with_state(state.clone(), csrf::guard))
-        // Formulaire de contact public (P3-T1d), les deux seules routes hors CSRF : ni cookie ni session n'y sont lus, donc
-        // rien à usurper ; l'origine est vérifiée par `contact_form`, qui borne aussi le corps. 404 sans réglage.
+        // Avis sur un article (P4-T2c), hors CSRF : ni cookie ni session n'y sont lus, et la page de l'article, gardée en
+        // cache, ne porte aucun jeton. `help_feedback` exige la même origine et borne le corps.
+        .route(
+            "/{lang}/{collection}/{slug}/avis",
+            get(help_feedback::thanks)
+                .post(help_feedback::send)
+                .layer(DefaultBodyLimit::max(limits::ARTICLE_FEEDBACK_FORM_MAX_BYTES)),
+        )
+        // Formulaire de contact public (P3-T1d), et page de suivi (P3-T3b), hors CSRF : ni cookie ni session n'y
+        // sont lus, donc rien à usurper ; chacune vérifie l'origine et borne le corps. 404 sans réglage.
         .route("/w/v1/challenge", get(contact_form::challenge).options(contact_form::preflight))
         .route("/w/v1/conversations", post(contact_form::submit).options(contact_form::preflight))
+        .route("/w/v1/track/{token}", get(tracking_page::page).post(tracking_page::act))
         // Une ligne de journal par requête, de champs fixes (P2-T19) : gabarit de route, jamais l'URL réelle.
         .layer(from_fn(access_log::layer))
         .layer(map_response(security_headers))

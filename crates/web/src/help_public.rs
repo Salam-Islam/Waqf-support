@@ -9,10 +9,12 @@ use std::sync::{Arc, Mutex};
 
 use askama::Template;
 use askama::filters::HtmlSafe;
+use axum::body::Bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
+use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use data_encoding::HEXLOWER;
 use domain::article::{ArticleBody, ArticleSlug, ArticleVersion};
 use domain::article_info::{AppRange, Authority};
@@ -26,36 +28,42 @@ use crate::conversation_page::known_language;
 use crate::help_media::{Help, Peer, cached, come_back, failed, place, robots};
 use crate::{AppState, HelpCenter, assets, i18n, no_store};
 
-type Key = (ArticleId, ArticleVersion);
+pub(crate) type Key = (ArticleId, ArticleVersion);
 
 /// Le rendu d'une version.
-struct Kept {
-    html: ArticleHtml,
+pub(crate) struct Kept {
+    pub(crate) html: ArticleHtml,
     summary: String,
 }
 
 /// Rendus gardés, du plus ancien au plus récent : le plus ancien part quand une borne est dépassée.
-pub(crate) struct Cache {
+pub(crate) struct Cache<K, V> {
     max_pages: usize,
     max_bytes: usize,
-    kept: Mutex<VecDeque<(Key, Arc<Kept>)>>,
+    /// Octets d'un rendu.
+    size: fn(&V) -> usize,
+    kept: Mutex<VecDeque<(K, V)>>,
 }
 
-impl Cache {
-    pub(crate) fn new(max_pages: usize, max_bytes: usize) -> Self {
-        Self { max_pages, max_bytes, kept: Mutex::new(VecDeque::new()) }
+/// Les rendus des versions.
+pub(crate) type Rendered = Cache<Key, Arc<Kept>>;
+
+impl<K: PartialEq, V: Clone> Cache<K, V> {
+    pub(crate) fn new(size: fn(&V) -> usize) -> Self {
+        let (max_pages, max_bytes) = (limits::HELP_CACHE_MAX_PAGES, limits::HELP_CACHE_MAX_BYTES);
+        Self { max_pages, max_bytes, size, kept: Mutex::new(VecDeque::new()) }
     }
 
     /// Un verrou empoisonné (jamais : aucune panique sous le verrou) vaut une mémoire vide.
-    fn get(&self, key: Key) -> Option<Arc<Kept>> {
-        self.kept.lock().ok()?.iter().find(|(k, _)| *k == key).map(|(_, page)| Arc::clone(page))
+    pub(crate) fn get(&self, key: &K) -> Option<V> {
+        self.kept.lock().ok()?.iter().find(|(k, _)| k == key).map(|(_, page)| page.clone())
     }
 
-    fn keep(&self, key: Key, page: &Arc<Kept>) {
+    pub(crate) fn keep(&self, key: K, page: V) {
         let Ok(mut kept) = self.kept.lock() else { return };
         kept.retain(|(k, _)| *k != key);
-        kept.push_back((key, Arc::clone(page)));
-        let bytes = |kept: &VecDeque<(Key, Arc<Kept>)>| kept.iter().map(|(_, p)| p.html.as_str().len()).sum::<usize>();
+        kept.push_back((key, page));
+        let bytes = |kept: &VecDeque<(K, V)>| kept.iter().map(|(_, p)| (self.size)(p)).sum::<usize>();
         while kept.len() > self.max_pages || bytes(&kept) > self.max_bytes {
             kept.pop_front();
         }
@@ -64,12 +72,12 @@ impl Cache {
 
 /// Le rendu de cette version, gardé ou calculé hors du fil des requêtes, `HELP_RENDERS_MAX` à la fois.
 async fn rendered(help: &Help, key: Key, body: ArticleBody, locale: Locale) -> Result<Arc<Kept>, StatusCode> {
-    if let Some(page) = help.cache.get(key) {
+    if let Some(page) = help.cache.get(&key) {
         return Ok(page);
     }
     let place = place(&help.renders).await?;
     // Calculé par un autre pendant l'attente.
-    if let Some(page) = help.cache.get(key) {
+    if let Some(page) = help.cache.get(&key) {
         return Ok(page);
     }
     let cache = Arc::clone(&help.cache);
@@ -80,7 +88,7 @@ async fn rendered(help: &Help, key: Key, body: ArticleBody, locale: Locale) -> R
         let html = article_html::render(&body, locale)?.html;
         let summary = kb::summary::summary(&body, limits::HELP_DESCRIPTION_MAX_CHARS);
         let page = Arc::new(Kept { html, summary });
-        cache.keep(key, &page);
+        cache.keep(key, Arc::clone(&page));
         Ok::<_, article_html::RenderError>(page)
     });
     match done.await {
@@ -192,36 +200,69 @@ pub(crate) async fn article(
     let html = async {
         let locale = language(&lang)?;
         let (collection, slug) = (segment(&collection)?, segment(&slug)?);
-        let mut reading = state.help.read(&state.pool).await?;
-        let found = shelf::article(&mut reading.conn, locale, (&collection, &slug), state.clock.now()).await;
-        drop(reading);
-        let article = found.map_err(|error| failed(&error))?.ok_or(StatusCode::NOT_FOUND)?;
+        let (now, shelf_slug) = (state.clock.now(), collection.clone());
+        let found = state.help.read(&state.pool, move |conn| {
+            Box::pin(async move { shelf::article(conn, locale, (&shelf_slug, &slug), now).await })
+        });
+        let article = found.await?.ok_or(StatusCode::NOT_FOUND)?;
         let kept = rendered(&state.help, (article.id, article.version), article.text.body.clone(), locale).await?;
-        article_page(&state, locale, &collection, article, kept).render().map_err(|error| failed(&error))
+        let page = article_page(&state, locale, &collection, article, kept).render();
+        page.map(Tagged::new).map_err(|error| failed(&error))
     };
     answer(&state, &headers, peer, &lang, html).await
 }
 
-/// Une page publique : 404 vide si le centre d'aide est éteint, limite par IP, `ETag`, refus lisible.
+/// Une page publique gardée par le navigateur, avec son `ETag`.
 pub(crate) async fn answer(
     state: &AppState,
     headers: &HeaderMap,
     peer: Peer,
     lang: &str,
-    html: impl Future<Output = Result<String, StatusCode>>,
+    html: impl Future<Output = Result<Tagged, StatusCode>>,
+) -> Response {
+    let shown = |html| robots(state.help.mode, tagged(headers, html, "text/html; charset=utf-8"));
+    guarded(state, headers, peer, lang, html, shown).await
+}
+
+/// Un corps et l'`ETag` de son contenu.
+#[derive(Clone)]
+pub(crate) struct Tagged {
+    pub(crate) body: Bytes,
+    tag: String,
+}
+
+impl Tagged {
+    pub(crate) fn new(body: String) -> Self {
+        let tag = format!("\"{}\"", HEXLOWER.encode(&Sha256::digest(&body)));
+        Self { body: Bytes::from(body), tag }
+    }
+}
+
+pub(crate) fn tagged(headers: &HeaderMap, page: Tagged, kind: &'static str) -> Response {
+    cached(headers, &page.tag, ([(CONTENT_TYPE, kind)], page.body))
+}
+
+/// `page` telle que `shown` l'envoie, ou le refus : 404 vide si le centre d'aide est éteint, limite par IP, page d'erreur
+/// lisible.
+pub(crate) async fn guarded<T>(
+    state: &AppState,
+    headers: &HeaderMap,
+    peer: Peer,
+    lang: &str,
+    page: impl Future<Output = Result<T, StatusCode>>,
+    shown: impl FnOnce(T) -> Response,
 ) -> Response {
     if state.help.mode == HelpCenter::Off {
         return StatusCode::NOT_FOUND.into_response();
     }
     let served = match state.help.pages.hit(state, headers, peer) {
-        Ok(()) => html.await,
+        Ok(_) => page.await,
         Err(status) => Err(status),
     };
-    let res = match served {
-        Ok(html) => cached(headers, &format!("\"{}\"", HEXLOWER.encode(&Sha256::digest(&html))), Html(html)),
-        Err(status) => refused(state.i18n.of_address(lang), status),
-    };
-    robots(state.help.mode, res)
+    match served {
+        Ok(page) => shown(page),
+        Err(status) => robots(state.help.mode, refused(state.i18n.of_address(lang), status)),
+    }
 }
 
 /// La langue d'une adresse. Une seule écriture : `FR` ou `fr-FR` n'est pas `fr`.
@@ -289,7 +330,7 @@ fn article_page<'a>(
 }
 
 /// Page d'erreur dans la langue de l'adresse ; un article caché ou inconnu, une adresse mal écrite : la même.
-fn refused(tr: i18n::Tr<'_>, status: StatusCode) -> Response {
+pub(crate) fn refused(tr: i18n::Tr<'_>, status: StatusCode) -> Response {
     let (lang, dir) = (tr.lang().to_owned(), tr.dir());
     let missing = status == StatusCode::NOT_FOUND;
     let mut res = no_store(crate::render(&MissingPage { tr, lang, dir, noindex: true, missing }));
@@ -319,14 +360,18 @@ mod tests {
     fn ac_p4_t2_cache_bounded_in_pages_and_bytes() -> R {
         let page = kept("x")?;
         let size = page.html.as_str().len();
-        for cache in [Cache::new(2, 100 * size), Cache::new(100, 2 * size)] {
+        let new = || Rendered::new(|page| page.html.as_str().len());
+        for cache in [
+            Cache { max_pages: 2, max_bytes: 100 * size, ..new() },
+            Cache { max_pages: 100, max_bytes: 2 * size, ..new() },
+        ] {
             for n in [1, 2, 2] {
-                cache.keep(key(n)?, &page);
+                cache.keep(key(n)?, Arc::clone(&page));
             }
-            assert!(cache.get(key(1)?).is_some() && cache.get(key(2)?).is_some(), "deux tiennent");
-            cache.keep(key(3)?, &page);
-            assert!(cache.get(key(1)?).is_none(), "le plus ancien part");
-            assert!(cache.get(key(2)?).is_some() && cache.get(key(3)?).is_some());
+            assert!(cache.get(&key(1)?).is_some() && cache.get(&key(2)?).is_some(), "deux tiennent");
+            cache.keep(key(3)?, Arc::clone(&page));
+            assert!(cache.get(&key(1)?).is_none(), "le plus ancien part");
+            assert!(cache.get(&key(2)?).is_some() && cache.get(&key(3)?).is_some());
         }
         Ok(())
     }
@@ -373,7 +418,7 @@ mod tests {
         }
         let places = u32::try_from(limits::HELP_RENDERS_MAX)?;
         let _finished = Arc::clone(&help.renders).acquire_many_owned(places).await?;
-        assert!(help.cache.get(key(1)?).is_some());
+        assert!(help.cache.get(&key(1)?).is_some());
         Ok(())
     }
 

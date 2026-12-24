@@ -5,6 +5,7 @@
 {%- if single %}{% for shelf in shelves %}{{ shelf.title }}{% endfor %}{% else %}{{ tr.msg("help-home") }}{% endif %}
 {%- endblock %}
 {% block head %}
+<meta name="description" content="{% if single %}{% for shelf in shelves %}{{ tr.with("help-about-collection", shelf.title.as_str()) }}{% endfor %}{% else %}{{ tr.msg("help-about") }}{% endif %}">
 <link rel="canonical" href="{{ origin }}{{ path }}">
 {%- for l in languages %}
 <link rel="alternate" hreflang="{{ l.code }}" href="{{ origin }}{{ l.path }}">
@@ -23,9 +24,14 @@
 {%- else %}
 <h1 lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">{{ tr.msg("help-name") }}</h1>
 {%- endif %}
+{%- let text = "" %}
+{%- if !single %}
+{% include "aide_champ.html" %}
+{%- endif %}
 {%- for shelf in shelves %}
 {%- if single %}
 <h1 lang="{{ shelf.lang }}"><bdi>{{ shelf.title }}</bdi></h1>
+{% include "aide_champ.html" %}
 {%- else %}
 <h2 lang="{{ shelf.lang }}"><a href="{{ shelf.path }}"><bdi>{{ shelf.title }}</bdi></a></h2>
 {%- endif %}

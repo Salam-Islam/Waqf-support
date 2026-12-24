@@ -2,6 +2,7 @@
 
 pub mod ack;
 pub mod article;
+pub mod article_feedback;
 pub mod article_image;
 pub mod article_info;
 pub mod attachment;
@@ -13,6 +14,7 @@ pub mod bot_flow;
 pub mod bounce;
 pub mod canary;
 pub mod classify;
+pub mod contact_files;
 pub mod contact_form;
 pub mod conversation;
 pub mod conversation_number;

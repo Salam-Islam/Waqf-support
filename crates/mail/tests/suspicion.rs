@@ -69,6 +69,7 @@ fn fixture(name: &str) -> Result<String, Error> {
 #[test]
 fn ac_p1_t4_dsn_failed_recipients_extracted() -> TestResult {
     let report = |failed: &[&str], delayed: &[&str], original: &str| DsnReport {
+        gone: failed.iter().map(|a| (*a).to_owned()).collect(),
         failed: failed.iter().map(|s| (*s).to_owned()).collect(),
         delayed: delayed.iter().map(|s| (*s).to_owned()).collect(),
         original_message_id: Some(original.to_owned()),
@@ -172,4 +173,21 @@ proptest! {
             prop_assert!(email.suspicion.len() <= 3);
         }
     }
+}
+
+/// Le code étendu (`Status`) dit seul que l'adresse n'existe pas ; sans lui, l'échec reste un échec ordinaire.
+#[test]
+fn ac_p2_t27_dsn_status_read_per_recipient() -> TestResult {
+    let groups: String =
+        [("a", "Status: 5.1.1\r\n"), ("b", "Status: 5.2.2\r\n"), ("c", ""), ("d", "Status: n'importe\r\n")]
+            .map(|(who, status)| {
+                format!("\r\nFinal-Recipient: rfc822; {who}@example.net\r\nAction: failed\r\n{status}")
+            })
+            .concat();
+    let delayed = "\r\nFinal-Recipient: rfc822; e@example.net\r\nAction: delayed\r\nStatus: 5.1.1\r\n";
+    let raw = dsn(0).replace("mx.example.net\r\n--b--", &format!("mx.example.net\r\n{groups}{delayed}--b--"));
+    let report = parsed(&raw)?.dsn.ok_or("DSN attendu")?;
+    assert_eq!(report.failed.len(), 4);
+    assert_eq!(report.gone, ["a@example.net"]);
+    Ok(())
 }

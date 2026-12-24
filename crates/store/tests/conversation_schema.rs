@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 60] = [
+    let more_objects: [(&str, &str, &str); 61] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "articles", "INSERT SELECT"),
@@ -169,6 +169,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Images d'un article (P4-T1e, 0107) : effacées si aucune version ne les cite ; le lien avec une version est figé.
         ("app_rw", "article_images", "DELETE INSERT SELECT"),
         ("app_rw", "article_version_images", "INSERT SELECT"),
+        // Avis des visiteurs (P4-T2c, 0116) : ajoutés et effacés (plafond, 180 jours), jamais modifiés.
+        ("app_rw", "article_feedback", "DELETE INSERT SELECT"),
         // Droits en plus d'un agent (P5-T14b, 0049) : donnés et retirés, jamais modifiés.
         ("app_rw", "agent_grants", "DELETE INSERT SELECT"),
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
@@ -316,8 +318,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
              sla_normal_first_hours sla_normal_resolution_hours sla_urgent_first_hours sla_urgent_resolution_hours"
                 .to_string(),
         ),
-        // Seul l'archivage d'un tag se modifie : ni l'identifiant, ni le slug, ni les libellés.
-        ("app_rw", "tags", "UPDATE", "archived_at".to_string()),
+        // Un tag s'archive, se modifie et se fusionne (0114) : jamais son identifiant ni son slug.
+        ("app_rw", "tags", "UPDATE", "archived_at color description label merged_into version".to_string()),
         ("app_rw", "attachments", "UPDATE", "purged_at render_attempts rendered_sha256 scan thumbnail".to_string()),
         // Une réponse emporte les fichiers de son auteur (P1-T7d2, 0061) ; une restitution les rend au brouillon et remet
         // leur date à l'instant : seuls `message_id` et `created_at` se modifient.
@@ -371,8 +373,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ),
         ("app_ro", "conversations", "SELECT", reportable.to_string()),
         ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at {mutable}")),
-        // `confirmed_email` : adresse du formulaire confirmée par le lien de suivi (P3-T3a, 0112).
-        ("app_rw", "conversations", "UPDATE", format!("{mutable} confirmed_email")),
+        // `confirmed_email` : adresse du formulaire confirmée par le lien de suivi (P3-T3a, 0112) ; `disowned_at` : reniée par ce lien (0117).
+        ("app_rw", "conversations", "UPDATE", format!("{mutable} confirmed_email disowned_at")),
         ("app_rw", "messages", "UPDATE", "delivery body_text body_new_text body_html_clean language".to_string()),
         ("app_rw", "agent_invitations", "UPDATE", "used_at".to_string()),
         // Effacement d'un contact (P2-T8b, 0091) : chacun limité par `erasure_guard` aux lignes d'un contact effacé.

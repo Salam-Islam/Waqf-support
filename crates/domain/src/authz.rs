@@ -7,6 +7,7 @@ use crate::contact_form::AdmittedRequest;
 use crate::ids::AgentId;
 use crate::rights::{Access, Extras, Right};
 use crate::role::Role;
+use crate::tracking::TrackingToken;
 
 /// Jeton privé : rend les capacités impossibles à écrire littéralement hors de ce module.
 #[derive(Debug, PartialEq, Eq)]
@@ -171,6 +172,12 @@ pub struct CanChangeSensitiveSettings {
     _p: Private,
 }
 
+/// D18 : consulter le journal d'audit (P2-T24).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanReadAudit {
+    _p: Private,
+}
+
 /// D15 : voir les chiffres de l'équipe (P2-T6b), sans ceux de chaque agent.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanSeeReports {
@@ -269,6 +276,12 @@ impl CanIngest {
     /// Ouverture d'une demande par le formulaire de contact (P3-T1b) : exige une demande admise, donc une preuve de travail
     /// vérifiée. Invisible hors de `domain` : seul `AdmittedRequest::open` s'en sert, et n'en rend que des décisions.
     pub(crate) fn for_admitted_request(_admitted: &AdmittedRequest) -> Self {
+        Self { _p: Private }
+    }
+
+    /// Geste de la personne qui tient le lien de suivi (P3-T3). Invisible hors de `domain`, comme `for_admitted_request` :
+    /// seuls `TrackingToken::receive` et `TrackingToken::disown` s'en servent, et n'en rendent que des décisions.
+    pub(crate) fn for_tracking_link(_token: &TrackingToken) -> Self {
         Self { _p: Private }
     }
 }
@@ -451,6 +464,11 @@ pub fn can_change_settings(p: &Principal) -> Result<CanChangeSettings, Denied> {
 /// Propriétaire seulement.
 pub fn can_change_sensitive_settings(p: &Principal) -> Result<CanChangeSensitiveSettings, Denied> {
     allow(p, Right::SensitiveSettings).map(|()| CanChangeSensitiveSettings { agent: p.agent, _p: Private })
+}
+
+/// D18 : administrateur et propriétaire.
+pub fn can_read_audit(p: &Principal) -> Result<CanReadAudit, Denied> {
+    allow(p, Right::AuditLog).map(|()| CanReadAudit { _p: Private })
 }
 
 /// D5 (macros de l'équipe) ou D10 (modifier le bot : ses textes sont des réponses publiques de la bibliothèque, BOT §5).

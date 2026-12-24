@@ -158,9 +158,11 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
 - **Montrer le centre d'aide public** (`help_center`, P4-T2a) : `"off"` sans réglage, et ses adresses répondent 404. `"preview"` dans
   `config.local.toml`, puis recréer `app` : les articles en ligne se lisent à `/{langue}/{collection}/{adresse}`, sans moteur de recherche, mais
   toute personne qui connaît le nom du site les voit (`/fr` les liste toutes). `"public"` : décision du propriétaire seul. Au démarrage, le journal
-  dit le mode (`help_center`), en avertissement pour `public`. **Éteindre** : `"off"`, recréer `app` ; un navigateur
+  dit le mode (`help_center`), en avertissement pour `public`. En `public` seulement, `/sitemap.xml` existe et `/robots.txt` laisse entrer les
+  moteurs de recherche ; sinon `robots.txt` interdit tout. Limite connue : deux réseaux très lents
+  peuvent tenir ensemble les 8 places d'envoi d'images du public (503 pour les autres, le temps qu'ils durent) ; l'équipe garde les siennes. **Éteindre** : `"off"`, recréer `app` ; un navigateur
   peut garder une page 5 min. Avant de revenir à une image plus ancienne, retirer la ligne (clé inconnue : elle refuserait de démarrer).
-- **Formulaire de contact public** (P3-T1d) : éteint par défaut, **à ne pas allumer avant la fin de P3-T1d et sa relecture de sécurité**. Réglages, dans
+- **Formulaire de contact public** (P3-T1d) : éteint par défaut, **à ne pas allumer avant le composant du site (P3-T2) et l'accord du propriétaire**. Réglages, dans
   `config.local.toml` : `widget_enabled = true` (exige `form_ack_from` ; boîte coupée ou en marche parallèle : le formulaire répond « indisponible » et une ligne `ERROR` le dit), `widget_origins = ["https://<site>"]` (20 au plus ; notre adresse est toujours
   admise), `widget_disposable_domains = ["<domaine>"]` (sous-domaines compris) et `widget_pow_bits` (de 8 à 24 ; absent : 16). Éteindre : retirer
   `widget_enabled` et recréer `app` ; ses adresses répondent 404. Avant de revenir à une image plus ancienne, retirer toutes les lignes `widget_*`.

@@ -191,7 +191,10 @@ CREATE TABLE contact_emails (
   email       citext PRIMARY KEY,                 -- [DB] une adresse = un contact
   contact_id  uuid NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
   status      email_status NOT NULL DEFAULT 'unverified',
-  created_at  timestamptz NOT NULL DEFAULT now()
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  bounced_at  timestamptz,                        -- 0115 (P2-T27) : date de l'échec, NULL sinon
+  bounced_was_verified boolean NOT NULL DEFAULT false, -- 0115 : l'état à rendre quand l'échec est levé
+  CHECK (bounced_at IS NULL OR status = 'bouncing')
 );
 CREATE INDEX ON contact_emails (contact_id);        -- 0032 : adresse d'un contact, lue par chaque écran (P2-T20)
 
@@ -439,6 +442,7 @@ CREATE TABLE conversations (
   resolution_due_at     timestamptz,            -- non remplie (idem)
   first_responded_at    timestamptz,            -- non remplie : lue dans messages (réponse publique partie)
   confirmed_email  citext REFERENCES contact_emails(email) ON UPDATE CASCADE ON DELETE SET NULL, -- 0112 : adresse du formulaire confirmée par le lien de suivi ; on y répond
+  disowned_at      timestamptz,                   -- 0117 : « ce n'est pas moi » dit depuis le lien de suivi ; montré à l'agent, même hors des indésirables
   previous_conversation_id uuid REFERENCES conversations(id),
   merged_into      uuid REFERENCES conversations(id),
   bulletin_id      uuid,                          -- FK ajoutée après création de bulletins
@@ -516,7 +520,7 @@ CREATE TABLE attachments (
   message_id      uuid NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   blob_sha256     bytea NOT NULL,
   filename        text NOT NULL,                  -- nettoyé (pas de chemin, longueur bornée)
-  declared_mime   text,
+  declared_mime   text,                           -- vide pour un fichier du formulaire (P3-T3d)
   sniffed_mime    text NOT NULL,
   size_bytes      bigint NOT NULL CHECK (size_bytes BETWEEN 0 AND 26214400),  -- limits::MAX_RAW_EMAIL_BYTES = 25 Mio
   -- blob_sha256 n'est pas unique : un même fichier peut être partagé par deux messages. Le blob n'est supprimé que si plus aucune ligne ne le référence.
@@ -554,13 +558,14 @@ CREATE TABLE tags (id uuid PRIMARY KEY DEFAULT uuidv7(),
                    slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'),
                    label jsonb NOT NULL,  -- {"fr","ar","en"} obligatoires, 1 à 60 caractères sans contrôle, aucune autre clé (CHECK)
                    color text NOT NULL CHECK (color ~ '^#[0-9a-f]{6}$'), archived_at timestamptz,
-                   created_at timestamptz NOT NULL DEFAULT now());
+                   created_at timestamptz NOT NULL DEFAULT now(),
+                   -- 0114 (P2-T26a) : texte d'aide (300 au plus, sans contrôle), numéro de modification, fusion (une archivée seulement).
+                   description text NOT NULL DEFAULT '', version bigint NOT NULL DEFAULT 1, merged_into uuid REFERENCES tags(id));
 -- État : Existe (migration 0019).
 CREATE TABLE conversation_tags (conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
                                 tag_id uuid NOT NULL REFERENCES tags(id), PRIMARY KEY (conversation_id, tag_id));
--- [DB] app_rw : SELECT et INSERT sur tags, UPDATE de `archived_at` seulement (ni slug, ni libellé, ni DELETE : un tag s'archive) ;
+-- [DB] app_rw : SELECT et INSERT sur tags, UPDATE de `archived_at`, `label`, `color`, `description`, `version`, `merged_into` (ni slug ni DELETE) ;
 -- SELECT, INSERT et DELETE sur conversation_tags. app_ro : SELECT. Le catalogue est géré avec `CanManageTags` (D6, P5-T14c2a) et audité par `store::tags` (T11b1b).
--- Pas de colonne `description` : non exigée par une tâche, à ajouter par migration le jour où l'écran la demande.
 
 -- Bibliothèque de réponses (P1-T12b, BOT §5) : remplace la table `macros` prévue jusqu'ici. Les macros et les réponses du
 -- bot y puisent. Textes vérifiés par `domain::response` avant d'entrer, relus par `ResponseText::from_stored`.
@@ -657,7 +662,7 @@ CREATE TABLE reply_files (
 -- État : Existe (migration 0061, P1-T7d2). Contenus de fichiers joints à vérifier par la purge (`jobs::attachments`) :
 -- supprimés du stockage s'ils ne servent plus à rien (sous le verrou de l'empreinte), puis la ligne est effacée. Un
 -- ajout écrit la sienne avant de ranger le contenu, à now + REPLY_FILE_ORPHAN_GRACE (1 h), et l'efface avec sa ligne
--- de reply_files : un contenu rangé dont la ligne n'a jamais été écrite est ainsi retrouvé. Un effacement l'écrit à
+-- de reply_files : un contenu rangé dont la ligne n'a jamais été écrite est ainsi retrouvé ; de même pour un fichier du formulaire et `attachments` (P3-T3d). Un effacement l'écrit à
 -- `-infinity` (tout de suite).
 CREATE TABLE reply_file_cleanups (
   id          uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -807,7 +812,9 @@ CREATE INDEX ON outbound_emails (message_id);
 --   * live_version remplace current_version_id : absente quand l'article n'est pas visible, elle dit ce que voit le public ;
 --   * title et body_md aussi sur articles : la copie de travail ne crée pas de version, seule une publication en crée ;
 --   * body_html absent : figer un HTML nettoyé figerait aussi un défaut du nettoyage ; le rendu se refait à la lecture (`kb::article_html`, P4-T1d) ;
---   * search_text et tsv absents : la recherche est en P4-T2 (l'ADR 0023 a écarté tsvector).
+--   * search_text et tsv absents (l'ADR 0023 a écarté tsvector) : la recherche publique (P4-T2b, `store::help_public::search`)
+--     normalise les textes à la lecture, 0,1 s pour 300 articles dans la langue, 0,3 à 0,5 s pour 1 000 : une colonne au-delà.
+--   * l'adresse de collection « search » est refusée ([DOM], `SEARCH_SLUG`) : c'est celle de la recherche publique.
 
 -- État : Existe (migration 0099, P4-T1c, `store::article_shelf`), sur articles ET article_versions (figées à la publication) :
 --   products, platforms text[] (codes courts triés, ≤ 10 ; vide : tous), app_version_range text (« >=6.2,<7 », forme
@@ -878,11 +885,15 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 --                 base, relevée au démarrage (store::bot_live::check_instance) ; un écart (restauration) arrête le bot.
 --                 app_rw : UPDATE de la colonne.
 
--- État : Prévu (P4-T2). Aucune migration ne la crée.
-CREATE TABLE kb_feedback (
-  id uuid PRIMARY KEY DEFAULT uuidv7(), article_id uuid REFERENCES articles(id),
-  helpful boolean NOT NULL, comment text CHECK (length(comment) <= 1000), at timestamptz NOT NULL DEFAULT now()
-);
+-- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
+-- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),
+--                    locale, useful, comment (≤ 500, facultatif), created_at. Ni IP, ni empreinte, ni navigateur, ni référent.
+--                    app_rw : SELECT, INSERT, DELETE, jamais UPDATE. app_ro : aucun droit.
+-- [DOM] 100 000 avis au plus (le plus ancien part à l'envoi suivant) ; effacés après 180 jours par la purge des traces
+-- d'accès, 1 000 par passage d'une heure.
+-- Le commentaire est en clair, comme les notes et les messages (pas de chiffrement par colonne). Il peut contenir un nom ou
+-- une adresse : il n'entre dans aucun journal, mais l'effacement d'une personne (P2-T8b) ne le retrouve pas, rien ne le
+-- reliant à un contact. D'où la durée de 180 jours. L'export d'un contact ne le contient pas non plus.
 
 -- ===== Widget =====
 -- État : Existe (migration 0097, P3-T1a). Défis de preuve de travail déjà utilisés : la clé primaire garantit l'usage
@@ -909,7 +920,7 @@ CREATE TABLE contact_form_replies (
 -- demande (index unique partiel `tracking_tokens_one_live`) ; révocation définitive (déclencheur
 -- `tracking_tokens_revoked_for_good`). Un contact effacé : jetons révoqués par le déclencheur
 -- `contacts_erased_revoke_tracking`. app_rw : SELECT, INSERT, UPDATE (revoked_at), DELETE (échus ou révoqués
--- depuis 30 jours, `store::access_purge`) ; rien pour app_ro. Lu par `store::tracking` (P3-T3a, aucune page encore) : le
+-- depuis 30 jours, `store::access_purge`) ; rien pour app_ro. Lu par `store::tracking` (P3-T3, page `web::tracking_page`) : le
 -- lien vaut 90 jours après le dernier échange public, `expires_at` n'en est que le minimum.
 CREATE TABLE tracking_tokens (
   token_hash       bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),  -- SHA-256 du jeton de 128 bits

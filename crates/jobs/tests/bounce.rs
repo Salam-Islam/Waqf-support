@@ -360,3 +360,17 @@ async fn ac_p2_t4_bounce_in_a_burst_is_still_linked() -> TestResult {
     assert_eq!(f.request().await?, both("open", "failed"));
     Ok(())
 }
+
+/// De bout en bout : un avis réel au code `5.1.1` met l'adresse du contact « en échec ».
+#[tokio::test]
+async fn ac_p2_t27_a_real_notice_marks_the_address() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "address").await?;
+    f.receive(MailFolder::Inbox, dsn(1, REPLY_ID, CLIENT, "failed")).await?;
+    let status: String = sqlx::query_scalar("SELECT status::text FROM contact_emails WHERE email = $1::citext")
+        .bind(CLIENT)
+        .fetch_one(&f.pool)
+        .await?;
+    assert_eq!(status, "bouncing");
+    Ok(())
+}

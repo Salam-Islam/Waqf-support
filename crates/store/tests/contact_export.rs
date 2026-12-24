@@ -185,7 +185,7 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
             "contacts": [{
                 "id": NADIA, "name": "nadia-nom", "locale": null, "mosque_ref": "nadia-mosquee",
                 "unverified_email": "nadia-pro@example.org", "created_at": "date",
-                "emails": [{"email": "nadia-perso@example.net", "status": "unverified", "created_at": "date"}],
+                "emails": [{"email": "nadia-perso@example.net", "status": "unverified", "bounced_at": null, "created_at": "date"}],
             }],
             "conversations": [{
                 "number": format!("WS-{}", numbers[0]), "subject": "nadia-sujet", "channel": "email", "status": "open",

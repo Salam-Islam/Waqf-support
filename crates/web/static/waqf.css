@@ -524,6 +524,7 @@ bdi { overflow-wrap: anywhere; }
 #onglet-note[aria-selected="true"] { color: var(--prudence); }
 /* Un message attend dans l'onglet « Répondre » pendant qu'on écrit une note (il est aussi annoncé). */
 .onglets [data-attention]::after { content: ""; border: 4px solid var(--alerte); border-radius: 50%; }
+.composer .thread-note { padding: var(--u2) var(--u4) 0; }
 .reply { display: flex; flex-direction: column; }
 /* Champ compact (P1-T20) : il grandit avec le texte jusqu'à 35 % de la hauteur (la ligne d'envoi est dessous), puis défile. */
 .composer textarea { display: block; inline-size: 100%; max-inline-size: none; min-block-size: 4.5rem; max-block-size: 35vh; margin: 0; padding: var(--u2) var(--u4); border: 0; border-radius: var(--angle-bloc); outline: none; background: transparent; resize: none; font-size: var(--t-15); line-height: 1.6; field-sizing: content; overflow-y: auto; }
@@ -836,6 +837,10 @@ main > .warnings { margin-block: 0.75rem; }
 .article-langues { flex: 1 1 18rem; display: flex; flex-direction: column; gap: var(--u2); margin: 0; padding: 0; list-style: none; font-size: var(--t-13); }
 .cles .article-langues li { justify-content: start; padding: 0; border: 0; }
 .face label > input[name="title"] { inline-size: 100%; }
+#kb-image { margin-block-end: var(--u3); }
+#kb-image input { inline-size: 100%; }
+#kb-image-file { padding-block: var(--u1); }
+#kb-image-file::file-selector-button { font: inherit; }
 #kb-preview { overflow-wrap: anywhere; line-height: 1.6; }
 #kb-preview h2 { font-size: var(--t-20); }
 #kb-preview blockquote { margin: var(--u3) 0; padding-inline-start: var(--u4); border-inline-start: 3px solid var(--trait); color: var(--encre-2); }

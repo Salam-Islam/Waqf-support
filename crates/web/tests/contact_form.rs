@@ -1,7 +1,7 @@
 //! P3-T1d : adresses publiques du formulaire de contact (AC-WIDGET-1, AC-WIDGET-5, F-WIDGET-4b et 6), avec la vraie preuve de
 //! travail (au plus facile). Une réponse ne dit jamais rien d'une adresse, et rien d'une demande n'est journalisé.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -11,6 +11,7 @@ use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use domain::contact_form::DisposableDomains;
+use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::proof_of_work::{ChallengeCrypto, Difficulty};
 use domain::{EmailAddress, Timestamp, limits};
 use serde_json::{Value, json};
@@ -85,6 +86,19 @@ impl Desk {
         Ok(Self { app, clock })
     }
 
+    /// Avec un stockage de fichiers.
+    fn with_blobs(pool: PgPool, blobs: Arc<dyn BlobStore + Send + Sync>) -> R<Self> {
+        let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+        let easiest = Difficulty::parse(limits::WIDGET_POW_MIN_BITS).ok_or("difficulté")?;
+        let origins = ContactForm::origins(&[SITE.to_owned()])?;
+        let form = ContactForm::new(origins, DisposableDomains::default(), easiest, EmailAddress::parse(MAILBOX)?);
+        let options = web::Options { blobs: Some(blobs), contact_form: Some(form), ..web::Options::default() };
+        let shared = web::Shared::default();
+        let app =
+            web::router_with_tasks(settings()?, pool, Arc::clone(&clock) as _, Arc::new(Healthy), shared, options)?;
+        Ok(Self { app, clock })
+    }
+
     async fn send(&self, req: Request<Body>) -> R<Got> {
         let (parts, body) = self.app.clone().oneshot(req).await?.into_parts();
         let bytes = to_bytes(body, 1 << 20).await?;
@@ -134,6 +148,69 @@ impl Desk {
             req = req.header("idempotency-key", key);
         }
         self.send(req.body(Body::from(sending.body.to_string()))?).await
+    }
+
+    /// La demande, un retour à la ligne, puis `content`, en petits morceaux comme sur le réseau.
+    async fn submit_with(&self, sending: &Sending, content: &[u8]) -> R<Got> {
+        let whole = [sending.body.to_string().as_bytes(), b"\n", content].concat();
+        let parts: Vec<_> = whole.chunks(7).map(|part| Ok::<_, std::io::Error>(Bytes::copy_from_slice(part))).collect();
+        self.stream(sending, Body::from_stream(futures_util::stream::iter(parts))).await
+    }
+
+    async fn stream(&self, sending: &Sending, body: Body) -> R<Got> {
+        let req = Request::post("/w/v1/conversations")
+            .header("x-waqf-client-ip", &sending.ip)
+            .header(header::ACCEPT_LANGUAGE, "fr")
+            .header(header::ORIGIN, SITE)
+            .header("idempotency-key", sending.key.as_deref().unwrap_or_default());
+        self.send(req.body(body)?).await
+    }
+}
+
+struct Healthy;
+
+impl domain::ports::TaskHealth for Healthy {
+    fn stalled(&self, _: Timestamp) -> Vec<&'static str> {
+        Vec::new()
+    }
+}
+
+/// Stockage en mémoire.
+#[derive(Default)]
+struct Blobs(Mutex<BTreeMap<[u8; 32], Vec<u8>>>);
+
+/// Stockage en panne, ou qui abîme ce qu'il range.
+struct Broken(Option<RawSha256>);
+
+impl BlobStore for Broken {
+    fn put(&self, _: &[u8]) -> Result<RawSha256, BlobError> {
+        self.0.ok_or(BlobError::Unavailable)
+    }
+    fn get(&self, _: RawSha256) -> Result<Option<Vec<u8>>, BlobError> {
+        Err(BlobError::Unavailable)
+    }
+    fn delete(&self, _: RawSha256) -> Result<(), BlobError> {
+        Err(BlobError::Unavailable)
+    }
+}
+
+impl Blobs {
+    fn contents(&self) -> Vec<Vec<u8>> {
+        self.0.lock().map(|kept| kept.values().cloned().collect()).unwrap_or_default()
+    }
+}
+
+impl BlobStore for Blobs {
+    fn put(&self, raw: &[u8]) -> Result<RawSha256, BlobError> {
+        let key = store::blobs::sha256(raw);
+        self.0.lock().map_err(|_| BlobError::Unavailable)?.insert(*key.as_bytes(), raw.to_vec());
+        Ok(key)
+    }
+    fn get(&self, _: RawSha256) -> Result<Option<Vec<u8>>, BlobError> {
+        Err(BlobError::Unavailable)
+    }
+    fn delete(&self, _: RawSha256) -> Result<(), BlobError> {
+        Err(BlobError::Unavailable)
     }
 }
 
@@ -493,6 +570,265 @@ async fn ac_p3_t1d_slow_request_is_dropped() -> R<()> {
     let start = tokio::time::Instant::now();
     assert_eq!(desk.send(req).await?.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(start.elapsed(), limits::WIDGET_REQUEST_TIMEOUT);
+    Ok(())
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nune image\navec des lignes";
+const PDF: &[u8] = b"%PDF-1.7 un papier";
+
+fn announcing(sending: &Sending, files: &[(&str, usize)]) -> Sending {
+    let files: Vec<Value> = files.iter().map(|(name, size)| json!({"name": name, "size": size})).collect();
+    with(sending, "files", files)
+}
+
+/// P3-T3d : les fichiers suivent la demande, bout à bout, et entrent avec elle ; une relance ne les range pas deux fois.
+#[tokio::test]
+async fn ac_p3_t3_files_come_with_the_request() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let blobs = Arc::new(Blobs::default());
+    let desk = Desk::with_blobs(pool.clone(), Arc::clone(&blobs) as _)?;
+    let sending = announcing(&desk.ready(1, "192.0.2.1", EMAIL).await?, &[("a.png", PNG.len()), ("b.pdf", PDF.len())]);
+    let both = [PNG, PDF].concat();
+    for _ in 0..2 {
+        let got = desk.submit_with(&sending, &both).await?;
+        assert_eq!(got.status, StatusCode::ACCEPTED, "{}", got.body);
+        assert_eq!(got.body.as_object().ok_or("objet")?.len(), 2);
+    }
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT filename FROM attachments ORDER BY id").fetch_all(&pool).await?;
+    assert_eq!((requests(&pool).await?, names), (1, vec!["a.png".to_owned(), "b.pdf".to_owned()]));
+    let mut kept = blobs.contents();
+    kept.sort();
+    assert_eq!(kept, [PDF.to_vec(), PNG.to_vec()]);
+    Ok(())
+}
+
+/// Refus d'un fichier : expliqué, sans rien créer ni ranger. Le nombre, le poids et la preuve se jugent avant de lire un octet.
+#[tokio::test]
+async fn ac_p3_t3_refused_files_are_explained() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let blobs = Arc::new(Blobs::default());
+    let desk = Desk::with_blobs(pool.clone(), Arc::clone(&blobs) as _)?;
+    let good = desk.ready(1, "192.0.2.1", EMAIL).await?;
+    let from = |n: usize, sending: Sending| Sending { ip: format!("192.0.2.{n}"), ..sending };
+    let size = PNG.len();
+    let one = [("a.png", size)];
+    let max = limits::WIDGET_MAX_ATTACHMENTS_BYTES;
+    // Jugés sur l'annonce : le contenu, absent, donnerait un autre refus.
+    let early = [
+        (announcing(&good, &[("a", 1); 4]), StatusCode::UNPROCESSABLE_ENTITY, "files_limit"),
+        (announcing(&good, &[("a", max), ("b", 1)]), StatusCode::UNPROCESSABLE_ENTITY, "files_limit"),
+        (announcing(&good, &[("a", 0)]), StatusCode::UNPROCESSABLE_ENTITY, "file"),
+        (with(&announcing(&good, &one), "solution", "x"), StatusCode::BAD_REQUEST, "challenge"),
+    ];
+    for (n, (sending, status, code)) in early.into_iter().enumerate() {
+        let got = desk.submit_with(&from(10 + n, sending), b"").await?;
+        assert_eq!((got.status, got.code()), (status, Some(code)));
+    }
+    let long = [PNG, b"x"].concat();
+    let cases: [(Sending, &[u8], StatusCode, &str); 5] = [
+        (announcing(&good, &[("a.png", 3)]), b"MZ!", StatusCode::UNPROCESSABLE_ENTITY, "file"),
+        (announcing(&good, &one), &PNG[1..], StatusCode::BAD_REQUEST, "refused"),
+        (announcing(&good, &one), &long, StatusCode::BAD_REQUEST, "refused"),
+        (good.clone(), PNG, StatusCode::BAD_REQUEST, "refused"),
+        (with(&good, "files", json!([{"name": "a", "size": -1}])), PNG, StatusCode::BAD_REQUEST, "refused"),
+    ];
+    for (n, (sending, content, status, code)) in cases.into_iter().enumerate() {
+        let got = desk.submit_with(&from(20 + n, sending), content).await?;
+        assert_eq!((got.status, got.code()), (status, Some(code)), "{n}");
+    }
+    assert_eq!((requests(&pool).await?, blobs.contents().len()), (0, 0));
+    // Sans stockage, ou stockage en panne : la personne n'est jamais laissée croire que ses fichiers sont partis.
+    let damaging = Broken(Some(store::blobs::sha256(b"autre chose")));
+    for without in [
+        Desk::open(pool.clone())?,
+        Desk::with_blobs(pool.clone(), Arc::new(Broken(None)))?,
+        Desk::with_blobs(pool.clone(), Arc::new(damaging))?,
+    ] {
+        let got = without.submit_with(&announcing(&good, &one), PNG).await?;
+        assert_eq!((got.status, requests(&pool).await?), (StatusCode::SERVICE_UNAVAILABLE, 0));
+    }
+    // Le même défi sert encore : aucun refus ne l'a consommé.
+    let got = desk.submit_with(&announcing(&good, &one), PNG).await?;
+    assert_eq!((got.status, requests(&pool).await?), (StatusCode::ACCEPTED, 1), "{}", got.body);
+    Ok(())
+}
+
+/// Un envoi figé rend sa place ; un réseau n'en tient que `WIDGET_UPLOADS_PER_NETWORK`, et une demande sans fichier passe
+/// toujours.
+#[tokio::test]
+async fn ac_p3_t3_stalled_uploads_are_bounded() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let desk = Arc::new(Desk::with_blobs(pool.clone(), Arc::new(Blobs::default()))?);
+    let mut stuck = Vec::new();
+    let one = [("a.png", PNG.len())];
+    for n in 0..u32::try_from(limits::WIDGET_UPLOADS_PER_NETWORK)? {
+        let sending = announcing(&desk.ready(n, "192.0.2.1", EMAIL).await?, &one);
+        let mut line = Some(Bytes::from(format!("{}\n", sending.body)));
+        let (started, start) = tokio::sync::oneshot::channel();
+        let mut started = Some(started);
+        // Le second morceau est demandé quand la lecture des fichiers a commencé, donc la place prise.
+        let body = futures_util::stream::poll_fn(move |_| {
+            let Some(line) = line.take() else {
+                let _ = started.take().map(|started| started.send(()));
+                return std::task::Poll::Pending;
+            };
+            std::task::Poll::Ready(Some(Ok::<_, std::io::Error>(line)))
+        });
+        let desk = Arc::clone(&desk);
+        stuck.push(tokio::spawn(async move {
+            desk.stream(&sending, Body::from_stream(body)).await.map(|got| got.status).map_err(|e| e.to_string())
+        }));
+        start.await?;
+    }
+    let late = announcing(&desk.ready(7, "192.0.2.2", EMAIL).await?, &one);
+    let got = desk.submit_with(&late, PNG).await?;
+    assert_eq!((got.status, got.code()), (StatusCode::TOO_MANY_REQUESTS, Some("files_busy")));
+    let elsewhere = announcing(&desk.ready(8, "203.0.113.1", EMAIL).await?, &one);
+    assert_eq!(desk.submit_with(&elsewhere, PNG).await?.status, StatusCode::ACCEPTED);
+    assert_eq!(desk.submit(&desk.ready(9, "192.0.2.2", EMAIL).await?).await?.status, StatusCode::ACCEPTED);
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    for stuck in stuck {
+        assert_eq!(stuck.await??, StatusCode::SERVICE_UNAVAILABLE);
+    }
+    assert!(start.elapsed() <= limits::WIDGET_UPLOAD_STALL_MAX + Duration::from_secs(1), "{:?}", start.elapsed());
+    tokio::time::resume();
+    assert_eq!(desk.submit_with(&late, PNG).await?.status, StatusCode::ACCEPTED, "place rendue");
+    Ok(())
+}
+
+/// Le volume du jour d'un réseau se compte aux demandes créées : au-delà, plus de fichiers, mais toujours des messages.
+#[tokio::test]
+async fn ac_p3_t3_daily_volume_refuses_files_only() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let desk = Desk::with_blobs(pool.clone(), Arc::new(Blobs::default()))?;
+    let mut heavy = PDF.to_vec();
+    heavy.resize(limits::WIDGET_MAX_ATTACHMENTS_BYTES, b' ');
+    let mut last = None;
+    for n in 0..=limits::WIDGET_FILES_MIB_PER_NETWORK / 10 {
+        let sending = announcing(&desk.ready(n, "192.0.2.1", EMAIL).await?, &[("a.pdf", heavy.len())]);
+        let whole = [sending.body.to_string().as_bytes(), b"\n", &heavy].concat();
+        let got = desk.stream(&sending, Body::from(whole)).await?;
+        last = Some((n, got.status, got.code().map(ToOwned::to_owned)));
+        if got.status != StatusCode::ACCEPTED {
+            break;
+        }
+    }
+    let full = limits::WIDGET_FILES_MIB_PER_NETWORK / 10;
+    assert_eq!(last, Some((full, StatusCode::TOO_MANY_REQUESTS, Some("files_busy".to_owned()))));
+    assert_eq!(desk.submit(&desk.ready(20, "192.0.2.1", EMAIL).await?).await?.status, StatusCode::ACCEPTED);
+    Ok(())
+}
+
+/// Un défi déjà utilisé ne fait pas recevoir de fichier : refusé avant (leur contenu, faux ici, donnerait un autre refus). Un
+/// long envoi ne périme pas un défi admis à temps.
+#[tokio::test]
+async fn ac_p3_t3_proof_judged_before_the_files() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let desk = Desk::with_blobs(pool.clone(), Arc::new(Blobs::default()))?;
+    let one = [("a.png", PNG.len())];
+    let used = desk.ready(1, "192.0.2.1", EMAIL).await?;
+    assert_eq!(desk.submit(&used).await?.status, StatusCode::ACCEPTED);
+    let again = announcing(&Sending { key: Some(key(2)), ..used }, &one);
+    let got = desk.submit_with(&again, b"faux").await?;
+    assert_eq!((got.status, got.code()), (StatusCode::BAD_REQUEST, Some("challenge")));
+
+    let slow = announcing(&desk.ready(3, "192.0.2.1", EMAIL).await?, &one);
+    let mut parts = vec![Bytes::from(format!("{}\n", slow.body)), Bytes::from_static(PNG)].into_iter();
+    let clock = Arc::clone(&desk.clock);
+    // Le temps passe entre la demande et ses fichiers.
+    let body = futures_util::stream::poll_fn(move |_| {
+        let part = parts.next();
+        if part.as_ref().is_some_and(|part| part == PNG) {
+            let _ = clock.advance(limits::WIDGET_POW_VALIDITY);
+        }
+        std::task::Poll::Ready(part.map(Ok::<_, std::io::Error>))
+    });
+    assert_eq!(desk.stream(&slow, Body::from_stream(body)).await?.status, StatusCode::ACCEPTED);
+    Ok(())
+}
+
+/// La demande tient sur une ligne d'au plus `WIDGET_BODY_MAX_BYTES`, borne comprise.
+#[tokio::test]
+async fn ac_p3_t3_request_line_is_bounded() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let desk = Desk::open(pool)?;
+    let sending = desk.ready(1, "192.0.2.1", EMAIL).await?;
+    let mut line = sending.body.to_string();
+    line.push_str(&" ".repeat(limits::WIDGET_BODY_MAX_BYTES - line.len()));
+    assert_eq!(desk.stream(&sending, Body::from(line)).await?.status, StatusCode::ACCEPTED);
+    let long = "{".repeat(limits::WIDGET_BODY_MAX_BYTES + 1);
+    assert_eq!(desk.stream(&sending, Body::from(long)).await?.code(), Some("message_too_long"));
+    Ok(())
+}
+
+/// Après un refus, la suite de l'envoi est lue jusqu'au bout, pour que le navigateur reçoive la réponse ; mais ni sans fin, ni
+/// au-delà du poids d'une demande.
+#[tokio::test(start_paused = true)]
+async fn ac_p3_t3_refused_upload_is_drained() -> R<()> {
+    let desk = Desk::open(no_database()?)?;
+    let bad = with(&desk.ready(1, "192.0.2.1", EMAIL).await?, "solution", "x");
+    let piece = Bytes::from(vec![b'x'; 1 << 20]);
+    let most = limits::WIDGET_MAX_ATTACHMENTS_BYTES / piece.len();
+    for (sent, read) in [(3, 3), (100, most + 1)] {
+        let left = Arc::new(Mutex::new(0_usize));
+        let count = Arc::clone(&left);
+        let line = Bytes::from(format!("{}\n", bad.body));
+        let rest = std::iter::repeat_n(piece.clone(), sent).inspect(move |_| {
+            if let Ok(mut count) = count.lock() {
+                *count += 1;
+            }
+        });
+        let body = futures_util::stream::iter(std::iter::once(line).chain(rest).map(Ok::<_, std::io::Error>));
+        assert_eq!(desk.stream(&bad, Body::from_stream(body)).await?.code(), Some("challenge"));
+        assert_eq!(left.lock().map(|count| *count).unwrap_or_default(), read);
+    }
+    let line = futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from(format!("{}\n", bad.body)))]);
+    let endless = futures_util::StreamExt::chain(line, futures_util::stream::pending());
+    let start = tokio::time::Instant::now();
+    assert_eq!(desk.stream(&bad, Body::from_stream(endless)).await?.code(), Some("challenge"));
+    assert_eq!(start.elapsed(), limits::WIDGET_DRAIN_MAX);
+    Ok(())
+}
+
+/// Un envoi goutte à goutte, jamais figé, s'arrête à `WIDGET_UPLOAD_MAX`.
+#[tokio::test]
+async fn ac_p3_t3_endless_upload_is_dropped() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let desk = Desk::with_blobs(pool.clone(), Arc::new(Blobs::default()))?;
+    let max = limits::WIDGET_MAX_ATTACHMENTS_BYTES;
+    let sending = announcing(&desk.ready(1, "192.0.2.1", EMAIL).await?, &[("a.png", max)]);
+    let line = Bytes::from(format!("{}\n", sending.body));
+    let drops = futures_util::stream::unfold((Some(line), false), |(line, paused)| async move {
+        match line {
+            Some(line) => Some((Ok::<_, std::io::Error>(line), (None, false))),
+            None => {
+                // Le temps s'accélère une fois la base interrogée.
+                if !paused {
+                    tokio::time::pause();
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                Some((Ok(Bytes::from_static(b"x")), (None, true)))
+            }
+        }
+    });
+    let start = tokio::time::Instant::now();
+    assert_eq!(desk.stream(&sending, Body::from_stream(drops)).await?.status, StatusCode::SERVICE_UNAVAILABLE);
+    let spent = start.elapsed();
+    tokio::time::resume();
+    assert!(
+        (limits::WIDGET_UPLOAD_MAX..limits::WIDGET_UPLOAD_MAX + Duration::from_secs(5)).contains(&spent),
+        "{spent:?}"
+    );
+    assert_eq!(requests(&pool).await?, 0);
     Ok(())
 }
 

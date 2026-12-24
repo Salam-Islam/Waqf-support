@@ -1,7 +1,8 @@
 //! P4-T2a : résumé d'un article pour les moteurs de recherche.
 
 use domain::article::ArticleBody;
-use kb::summary::summary;
+use domain::search::{SearchText, Words};
+use kb::summary::{excerpt, summary};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -32,5 +33,27 @@ fn ac_p4_t2_summary_cut_between_words() -> R {
     assert_eq!(of("祈祷时间表", 4)?, "祈祷时…", "sans espace, coupé où il faut");
     let long = "mot ".repeat(200);
     assert!((150..=160).contains(&of(&long, 160)?.chars().count()));
+    Ok(())
+}
+
+#[test]
+fn ac_p4_t2b_excerpt_shows_the_words_found() -> R {
+    let of = |body: &str, text: &str, max: usize| -> Result<String, Box<dyn std::error::Error>> {
+        let words = SearchText::parse(text)?.as_ref().and_then(Words::parse).ok_or("mots")?;
+        Ok(excerpt(&ArticleBody::parse(body)?, &words, max))
+    };
+    let body = "un deux trois quatre cinq six sept **L'Écran** s'éteint <b>vite</b>, puis [revient](https://example.org/loin).";
+    assert_eq!(of(body, "ecran", 60)?, "… deux trois quatre cinq six sept L'Écran s'éteint vite,…");
+    assert_eq!(of(body, "absent", 20)?, "un deux trois…", "à défaut, le début");
+    assert_eq!(of(body, "loin", 20)?, "un deux trois…", "l'adresse d'un lien n'est pas montrée");
+    assert_eq!(
+        of("un deux trois quatre cinq six Écran", "ecran", 60)?,
+        "un deux trois quatre cinq six Écran",
+        "rien avant"
+    );
+    assert_eq!(of("واحد أَوْقَات الصلاة", "اوقات", 60)?, "واحد أَوْقَات الصلاة", "le texte garde ses voyelles");
+    for max in 1..80 {
+        assert!(of(body, "ecran", max)?.chars().count() <= max, "{max}");
+    }
     Ok(())
 }

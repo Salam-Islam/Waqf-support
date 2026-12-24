@@ -1,0 +1,7 @@
+{% extends "aide_base.html" %}
+{% block title %}{{ tr.msg(title) }}{% endblock %}
+{% block main %}
+<h1>{{ tr.msg(title) }}</h1>
+<p>{{ tr.msg(body) }}</p>
+<p><a href="{{ back }}">{{ tr.msg("help-feedback-back") }}</a></p>
+{% endblock %}

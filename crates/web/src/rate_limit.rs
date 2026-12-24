@@ -54,6 +54,16 @@ impl RateLimiter<IpHash> {
         Self::new(limits::HELP_WINDOW, limits::HELP_IMAGES_MAX_PER_IP)
     }
 
+    /// Avis sur les articles : `ARTICLE_FEEDBACK_MAX_PER_IP` par `ARTICLE_FEEDBACK_WINDOW`.
+    pub(crate) fn feedback() -> Self {
+        Self::new(limits::ARTICLE_FEEDBACK_WINDOW, limits::ARTICLE_FEEDBACK_MAX_PER_IP)
+    }
+
+    /// Les avis, par réseau.
+    pub(crate) fn feedback_prefix() -> Self {
+        Self::new(limits::ARTICLE_FEEDBACK_WINDOW, limits::ARTICLE_FEEDBACK_MAX_PER_PREFIX)
+    }
+
     /// Les pages, par réseau (`client_ip::ip_prefix_hash`).
     pub(crate) fn help_pages_prefix() -> Self {
         Self::new(limits::HELP_WINDOW, limits::HELP_PAGES_MAX_PER_PREFIX)

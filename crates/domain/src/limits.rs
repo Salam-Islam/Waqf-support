@@ -306,8 +306,22 @@ pub const WIDGET_RATE_ADMITTED_PER_NETWORK: u32 = 30;
 pub const WIDGET_RATE_GLOBAL: u32 = 120;
 /// Corps d'une demande en JSON : le message le plus lourd (`WIDGET_MESSAGE_RAW_MAX_BYTES`), échappements et champs compris.
 pub const WIDGET_BODY_MAX_BYTES: usize = 64 * KIB;
-/// Durée d'une requête du formulaire, lecture du corps comprise : au-delà, elle est abandonnée et sa transaction annulée.
+/// Durée d'une requête du formulaire, lecture du corps comprise (hors fichiers joints) : au-delà, elle est abandonnée et sa transaction annulée.
 pub const WIDGET_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Fichiers joints à une demande (P3-T3d) : envois reçus en même temps, en tout et par réseau (chacun tient en mémoire jusqu'à deux
+/// fois `WIDGET_MAX_ATTACHMENTS_BYTES`, le temps de séparer les fichiers), à part de ceux de l'équipe ; au-delà, 429. Un envoi figé rend sa place après `WIDGET_UPLOAD_STALL_MAX`, un envoi
+/// lent après `WIDGET_UPLOAD_MAX` (10 Mio à 57 Kio/s).
+pub const WIDGET_UPLOADS_MAX: usize = 6;
+pub const WIDGET_UPLOADS_PER_NETWORK: usize = 2;
+pub const WIDGET_UPLOAD_STALL_MAX: Duration = Duration::from_secs(15);
+pub const WIDGET_UPLOAD_MAX: Duration = Duration::from_mins(3);
+/// Volume de fichiers gardés par jour, en Mio commencés, en tout et par réseau : gardés 90 jours, au plus environ 27 Gio.
+/// Au-delà, les fichiers sont refusés, jamais une demande sans fichier.
+pub const WIDGET_FILES_WINDOW: Duration = Duration::from_hours(24);
+pub const WIDGET_FILES_MIB: u32 = 300;
+pub const WIDGET_FILES_MIB_PER_NETWORK: u32 = 60;
+/// Après un refus, la suite de l'envoi est lue sans être gardée pendant ce temps au plus.
+pub const WIDGET_DRAIN_MAX: Duration = Duration::from_secs(5);
 /// Sites admis à montrer le formulaire (`widget_origins`), en plus du nôtre.
 pub const WIDGET_ORIGINS_MAX: usize = 20;
 
@@ -455,6 +469,10 @@ pub const AUDIT_EXPORT_MAX_ROWS: usize = 100_000;
 pub const AUDIT_EXPORT_MAX_BYTES: usize = 32 * MIB;
 /// Lignes lues par requête pendant un export (la mémoire ne dépend pas du nombre de lignes en attente).
 pub const AUDIT_EXPORT_PAGE_ROWS: usize = 1_000;
+/// Entrées du journal par page de `/admin/audit` (P2-T24).
+pub const AUDIT_PAGE_MAX: u16 = 50;
+/// Comptes proposés par le filtre « acteur » du journal (P2-T24).
+pub const AUDIT_ACTORS_MAX: u16 = 200;
 /// Fichier d'un secret lu au démarrage (`$CREDENTIALS_DIRECTORY/<nom>`).
 pub const SECRET_FILE_MAX_BYTES: usize = 4 * KIB;
 
@@ -660,6 +678,10 @@ pub const TAG_SLUG_MAX_CHARS: usize = 40;
 pub const TAG_LABEL_MAX_CHARS: usize = 60;
 /// Catalogue de tags (P1-T11b1b) : nombre de tags au plus, archivés compris.
 pub const TAG_CATALOGUE_MAX: usize = 500;
+/// Description d'une étiquette (P2-T26a) : en caractères ; la même borne est un `CHECK` de la migration 0114.
+pub const TAG_DESCRIPTION_MAX_CHARS: usize = 300;
+/// Fusion d'étiquettes (P2-T26a) : demandes touchées au plus par la transaction ; au-delà la fusion est refusée.
+pub const TAG_MERGE_MAX_CONVERSATIONS: u32 = 5000;
 /// Tri d'une conversation (P1-T11a) : agents proposés à l'assignation, au plus.
 pub const ASSIGNABLE_AGENTS_MAX: usize = 200;
 /// Tri d'une conversation : durée du report par défaut (« Reporter », touche z), en secondes (24 h).
@@ -669,8 +691,8 @@ pub const SNOOZE_PRESET_SECS: u64 = 86_400;
 pub const SNOOZE_CHOICES_SECS: [u64; 5] = [3_600, 14_400, SNOOZE_PRESET_SECS, 259_200, 604_800];
 /// Tri d'une conversation : formulaire de deux champs courts (`version`, `value`).
 pub const TRIAGE_FORM_MAX_BYTES: usize = KIB;
-/// Page `/admin/tags` : formulaire de création (slug, trois libellés de 60 caractères au plus, couleur) ou corps vide.
-pub const TAG_FORM_MAX_BYTES: usize = 4 * KIB;
+/// Page `/admin/tags` : formulaire de création (slug ou description, trois libellés de 60 caractères au plus, couleur) ou corps vide.
+pub const TAG_FORM_MAX_BYTES: usize = 8 * KIB;
 /// Page `/admin/emails` (P1-T2) : emails non traités listés, au plus.
 pub const UNPROCESSED_EMAILS_PAGE_MAX: u16 = 200;
 /// Page `/admin/team` (« Équipe », P5-T14d2a) : comptes actifs listés, au plus.
@@ -968,6 +990,13 @@ pub const TRACKING_TOKEN_BYTES: usize = 16;
 pub const TRACKING_TOKEN_VALIDITY: Duration = Duration::from_hours(90 * 24);
 /// Échanges montrés par la page de suivi, les plus récents (P3-T3).
 pub const TRACKING_MESSAGES_MAX: u32 = 100;
+/// Messages écrits depuis la page de suivi d'une demande, par heure ; et durée pendant laquelle le même texte n'est pris qu'une
+/// fois (double clic, page rechargée).
+pub const TRACKING_REPLIES_PER_HOUR: u32 = 10;
+pub const TRACKING_REPEAT_WINDOW: Duration = Duration::from_mins(10);
+/// Requêtes de la page de suivi, gestes compris, par IP et par réseau, par `WIDGET_RATE_WINDOW`.
+pub const TRACKING_RATE_PER_IP: u32 = 60;
+pub const TRACKING_RATE_PER_NETWORK: u32 = 300;
 
 // Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
@@ -1007,6 +1036,8 @@ pub const ARTICLE_ANCHOR_MAX_CHARS: usize = 80;
 pub const ARTICLE_VIDEO_START_MAX_SECONDS: u32 = 86_400;
 /// Images d'un article (P4-T1e), différentes, au plus.
 pub const ARTICLE_IMAGES_MAX: usize = 20;
+/// Texte de remplacement tapé dans l'éditeur (P4-T1f3b) : deux phrases ; l'article, lui, reste borné par son texte.
+pub const ARTICLE_IMAGE_TEXT_MAX_CHARS: usize = 300;
 /// Une image envoyée : une photo de téléphone entière. Recopiée dans les CHECK de la migration 0107, comme la suivante.
 pub const ARTICLE_IMAGE_MAX_BYTES: usize = 10 * MIB;
 /// Sa copie PNG, la seule servie : une photo de 1600 × 1600 à gros grain y tient ; au-delà, refusée comme trop lourde.
@@ -1041,14 +1072,21 @@ pub const HELP_PAGES_MAX_PER_PREFIX: u32 = 1_200;
 pub const HELP_IMAGES_MAX_PER_PREFIX: u32 = 6_000;
 /// Lectures de la base par le public en même temps : le reste des connexions va à l'équipe.
 pub const HELP_READS_MAX: usize = 4;
+/// Une lecture de la base par le public, au plus : la base la coupe ensuite (`store::help_public::BEGIN`).
+pub const HELP_READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// Images envoyées en même temps, dans tout le processus : chacune garde sa copie en mémoire jusqu'au dernier octet parti.
 pub const HELP_IMAGES_SENT_MAX: usize = 8;
+/// Les mêmes pour un seul réseau : un visiteur lent ne prend pas toutes les places.
+pub const HELP_IMAGES_SENT_MAX_PER_PREFIX: usize = 4;
+/// Images de brouillon envoyées en même temps à l'équipe, en plus : le public ne prend jamais ces places.
+pub const HELP_DRAFT_IMAGES_SENT_MAX: usize = 4;
 /// Envoi complet d'une image, au plus ; une lecture plus lente est coupée.
 pub const HELP_IMAGE_SEND_MAX: Duration = Duration::from_secs(30);
 /// Morceaux d'une image donnés au réseau et pas encore partis : en nombre, puis la taille d'un seul.
 pub const HELP_IMAGE_CHUNKS_MAX: usize = 4;
 pub const HELP_IMAGE_CHUNK_BYTES: usize = 64 * KIB;
-/// Rendus gardés en mémoire, en nombre et en octets de HTML.
+/// Rendus gardés en mémoire, en nombre et en octets : ceux des articles, et autant pour les listes (accueils, collections,
+/// `sitemap.xml`).
 pub const HELP_CACHE_MAX_PAGES: usize = 200;
 pub const HELP_CACHE_MAX_BYTES: usize = 16 * MIB;
 /// Rendus calculés en même temps.
@@ -1056,3 +1094,26 @@ pub const HELP_RENDERS_MAX: usize = 2;
 /// Attente d'une place (lecture, rendu ou image) au plus, puis 503.
 pub const HELP_PLACE_WAIT: Duration = Duration::from_secs(2);
 pub const HELP_DESCRIPTION_MAX_CHARS: usize = 160;
+/// Une liste sert aussi longtemps sans relire la base : un article dépublié en part après ce délai.
+pub const HELP_LISTS_KEPT: Duration = Duration::from_secs(10);
+/// Recherches du public en même temps : chacune relit tous les textes d'une langue (P4-T2b, 0,1 s pour 300 articles).
+pub const HELP_SEARCHES_MAX: usize = 2;
+/// Réponses montrées pour une recherche.
+pub const HELP_SEARCH_RESULTS_MAX: usize = 20;
+/// Mots montrés avant le mot trouvé, dans l'extrait d'une réponse.
+pub const HELP_EXCERPT_WORDS_BEFORE: usize = 6;
+/// `sitemap.xml` : au-delà, les articles suivants n'y sont pas. Un article en trois langues y prend environ 1,5 Kio.
+pub const HELP_SITEMAP_MAX_BYTES: usize = 8 * MIB;
+
+/// « Cette page vous a-t-elle aidé ? » (P4-T2c, F-HC-3) : commentaire facultatif, corps du formulaire, avis par heure et
+/// par IP puis par réseau.
+pub const ARTICLE_FEEDBACK_COMMENT_MAX_CHARS: usize = 500;
+pub const ARTICLE_FEEDBACK_FORM_MAX_BYTES: usize = 8 * KIB;
+pub const ARTICLE_FEEDBACK_WINDOW: Duration = Duration::from_hours(1);
+pub const ARTICLE_FEEDBACK_MAX_PER_IP: u32 = 10;
+pub const ARTICLE_FEEDBACK_MAX_PER_PREFIX: u32 = 100;
+/// Avis gardés en tout (le plus ancien s'efface au-delà), et leur durée : un commentaire peut nommer quelqu'un.
+pub const ARTICLE_FEEDBACK_MAX: i64 = 100_000;
+pub const ARTICLE_FEEDBACK_KEEP: Duration = Duration::from_hours(180 * 24);
+/// Derniers commentaires montrés à l'équipe sur la page d'un article.
+pub const ARTICLE_FEEDBACK_SHOWN: i64 = 20;
