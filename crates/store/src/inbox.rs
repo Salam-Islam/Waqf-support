@@ -378,6 +378,8 @@ pub struct ConversationPage {
     pub messages: Vec<MessageRow>,
     /// Messages plus anciens non affichés.
     pub older: i64,
+    /// Événements de la période affichée (P2-T30), du plus ancien au plus récent.
+    pub events: Vec<crate::timeline::TimelineEvent>,
 }
 
 /// Les derniers messages d'une demande, ou ceux qui précèdent le message `before`. `None` : numéro inconnu, ou rien avant
@@ -458,7 +460,10 @@ pub async fn conversation(
     .bind(messages.first().map(|m| m.id.as_str()))
     .fetch_one(&mut *conn)
     .await?;
-    Ok(Some(ConversationPage { head, messages, older }))
+    // Événements de la même tranche (P2-T30) : de son premier message (s'il en reste avant) au repère `before`.
+    let first = messages.first().filter(|_| older > 0).map(|m| m.id.as_str());
+    let events = crate::timeline::read(conn, &head.id, first, before.as_deref()).await?;
+    Ok(Some(ConversationPage { head, messages, older, events }))
 }
 
 /// Une autre demande de la même personne (P1-T15) : même contact, ou contact qui partage une de ses adresses.

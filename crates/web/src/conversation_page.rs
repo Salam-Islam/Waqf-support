@@ -19,6 +19,7 @@ use store::tags::{CatalogueTag, TagState};
 
 use crate::inbox::{Filters, PaletteAction, Screen, load_screen};
 use crate::session::{Reread, Signed};
+use crate::timeline::{Days, Line, Run};
 use crate::{AppState, assets, i18n, render, with_csrf};
 
 struct Message {
@@ -48,6 +49,8 @@ struct Message {
     initials: String,
     /// Suit un message du même auteur, le même jour : nom masqué par le style, l'heure seule (P1-T19b).
     grouped: bool,
+    /// Événements entre le message précédent et celui-ci (P2-T30).
+    changes: Run,
     from_address: String,
     /// Texte affiché (le texte nouveau, sinon tout le texte), mis en forme par nous : paragraphes, listes, liens.
     blocks: Vec<Block>,
@@ -166,6 +169,7 @@ impl Message {
             at: row.at,
             delivery_failed: matches!(row.delivery.as_str(), "failed" | "unknown"),
             refresh: false,
+            changes: Run::default(),
             inbound: row.kind == "inbound",
             note,
             mentioned: row.mentioned.iter().map(|name| neutralize_bidi(name)).collect(),
@@ -207,6 +211,8 @@ struct ConversationPage<'a> {
     /// Langue de la demande en lecture seule : (code, nom dans sa langue) ; `None` : inconnue.
     language: Option<(String, String)>,
     messages: Vec<Message>,
+    /// Événements après le dernier message affiché (P2-T30).
+    trailing: Run,
     /// Messages plus anciens que ceux de la page ; le premier affiché sert de repère à leur lien.
     older: i64,
     /// La page montre une tranche ancienne : un lien ramène aux derniers messages.
@@ -577,27 +583,32 @@ pub(crate) async fn page(
         .collect();
     let now = state.clock.now();
     let today = utc_day(now.as_unix_micros());
-    let mut previous_day = None;
+    let mut days = Days { previous: None, today };
+    let mut changes = page.events.into_iter().filter_map(|e| Line::of(e, &catalogue)).peekable();
     let mut previous_author = None;
     let plugged = state.blobs.is_some();
     let messages: Vec<Message> = page
         .messages
         .into_iter()
         .map(|row| {
-            let day = utc_day(row.at_us);
             let row_at_us = row.at_us;
+            let between = std::iter::from_fn(|| changes.next_if(|line| line.at_us < row_at_us)).collect();
+            let between = Run::new(between, &mut days);
             // Seul l'auteur d'une réponse peut l'annuler (F-MAIL-OUT-4) : le bouton n'est offert qu'à lui.
             let own = me.is_some() && row.author_agent_id == me;
             let agent = row.author_agent_id.clone();
             let mut message = Message::of(row);
             let of_message = files.files.iter().filter(|f| f.message_id == message.id).cloned();
             message.files = of_message.map(|f| FileChip::of(f, plugged)).collect();
-            let date = || message.at.get(..10).unwrap_or_default().to_owned();
-            message.day = (previous_day != Some(day)).then(|| if day == today { String::new() } else { date() });
+            message.day = days.mark(row_at_us, &message.at);
             // Une note ne se regroupe ni avec une réponse du même agent, ni l'inverse : elle garde son en-tête.
             let author = Some((agent, message.note, message.author.clone(), message.from_address.clone()));
-            message.grouped = previous_day == Some(day) && previous_author == author && message.warnings.is_empty();
-            (previous_day, previous_author) = (Some(day), author);
+            message.grouped = between.lines.is_empty()
+                && message.day.is_none()
+                && previous_author == author
+                && message.warnings.is_empty();
+            previous_author = author;
+            message.changes = between;
             // Marche parallèle (P2-T10a) : le renvoi serait refusé, il n'est pas offert.
             message.resend &= me.is_some() && !head.parallel;
             let window_us =
@@ -610,6 +621,7 @@ pub(crate) async fn page(
             message
         })
         .collect();
+    let trailing = Run::new(changes.collect(), &mut days);
     let earlier = before.is_some();
     let filters = Filters::readable(uri.query().unwrap_or_default());
     let mut screen = match load_screen(&state, &principal, list_view(&uri), None, &filters, Some(&number)).await {
@@ -678,6 +690,7 @@ pub(crate) async fn page(
             email,
             status,
             messages,
+            trailing,
             older,
             earlier,
             files_truncated: files.truncated,
