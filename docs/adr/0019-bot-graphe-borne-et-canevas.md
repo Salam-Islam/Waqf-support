@@ -28,7 +28,7 @@
 6. **Déclencheurs en liste fermée** : canal, préfixe de chemin pris dans la liste des sites autorisés, langue (W3). Le serveur choisit le
    parcours par une fonction pure unique, utilisée aussi par l'outil « Qui voit quoi ? ». Un changement de déclencheur ou de priorité est un
    changement à risque (deuxième personne, V1).
-7. **Canevas sans dépendance** : module TypeScript strict dans `editor/`, construit par esbuild, rendu SVG par le DOM sans `innerHTML` ; toute
+7. *(Remplacée par l'ADR 0024 : SVG rendu par le serveur, script court en JavaScript simple.)* **Canevas sans dépendance** : module TypeScript strict dans `editor/`, construit par esbuild, rendu SVG par le DOM sans `innerHTML` ; toute
    opération est décidée par `domain` sur le serveur.
 
 Le détail est dans `docs/BOT.md` §16.
