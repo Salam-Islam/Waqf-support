@@ -252,6 +252,8 @@ struct ConversationPage<'a> {
     undone: String,
     /// L'adresse du contact est vérifiée ou prouvée par ses emails (P1-T22i) ; sinon « adresse non confirmée » à côté de son nom (P1-T21c).
     email_verified: bool,
+    /// Adresse tapée dans le formulaire et pas encore prouvée (P3-T1d3) : rappel avant un changement sensible.
+    typed_address: bool,
     /// Ligne d'état de l'en-tête (P1-T21c) : la demande m'est assignée ; sa priorité est haute ou urgente.
     mine: bool,
     urgent: bool,
@@ -723,6 +725,7 @@ pub(crate) async fn page(
             undone: done.as_ref().and_then(|d| d.undo.as_ref()).map(|(_, value, _)| value.clone()).unwrap_or_default(),
             done,
             email_verified,
+            typed_address: head.from_form && !email_verified,
             mine: head.assignee_id.as_deref() == Some(principal.agent().to_string().as_str()),
             urgent: matches!(head.priority.as_str(), "high" | "urgent"),
             cancel_secs: state.service.get().cancel.secs(),

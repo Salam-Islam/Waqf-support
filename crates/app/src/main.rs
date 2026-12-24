@@ -689,12 +689,17 @@ async fn send_acks(
     let open = jobs::outbox::smtp_opener(&credentials_dir);
     let stop = pause.clone();
     let links = jobs::ack::TrackingLinks { origin: &origin, tokens: &web::tracking_token };
+    let deferred = jobs::ack::FloodAlert::default();
     jobs::supervise::every(&mut pause, limits::OUTBOX_POLL_INTERVAL, || async {
         let (signer, stopping) = (keys.signer(), || stop.stopping());
         if let Err(error) =
             jobs::ack::run_batch(&pool, signer, &prefix, &links, &open, &web::SystemClock, stopping).await
         {
             tracing::error!(%error, "envoi des accusés de réception : base illisible");
+        }
+        let now = domain::ports::Clock::now(&web::SystemClock);
+        if let Err(error) = jobs::ack::report_deferred(&pool, &deferred, now).await {
+            tracing::error!(%error, "accusés de réception différés non comptés");
         }
     })
     .await;
