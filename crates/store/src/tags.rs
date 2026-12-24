@@ -3,7 +3,7 @@
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget};
 use domain::authz::CanManageTags;
-use domain::tag::{TagColor, TagError, TagLabels, TagSlug};
+use domain::tag::{TagColor, TagDescription, TagError, TagLabels, TagSlug};
 use domain::{IdError, TagId, Timestamp, limits};
 use sqlx::{Connection, PgConnection};
 
@@ -28,6 +28,10 @@ pub enum TagCatalogueError {
     CatalogueFull,
     #[error("tag inconnu")]
     UnknownTag,
+    #[error("tag archivé")]
+    NotActive,
+    #[error("page périmée")]
+    Stale,
     #[error("entrée d'audit invalide")]
     AuditEntry(#[from] AuditError),
     #[error(transparent)]
@@ -59,6 +63,9 @@ impl From<IdError> for TagCatalogueError {
     }
 }
 
+/// Ligne lue du catalogue.
+type ListRow = (String, String, String, String, String, String, bool, String, i64, Option<String>);
+
 /// Résultat d'un archivage ou d'une restauration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogueChange {
@@ -80,6 +87,11 @@ pub struct CatalogueTag {
     pub labels: TagLabels,
     pub color: TagColor,
     pub state: TagState,
+    pub description: TagDescription,
+    /// Numéro de modification : une page qui n'a pas le dernier est refusée.
+    pub version: i64,
+    /// Étiquette qui a reçu les demandes de celle-ci (fusion) ; elle ne se restaure pas.
+    pub merged_into: Option<TagId>,
 }
 
 /// Entrée d'audit d'une action sur un tag : l'admin agit, le tag est la cible, aucun détail.
@@ -166,14 +178,16 @@ async fn set_state(
     let archived = wanted == TagState::Archived;
     let mut tx = conn.begin().await?;
     sqlx::query(LOCK_TIMEOUT).execute(&mut *tx).await?;
-    let current: Option<bool> =
-        sqlx::query_scalar("SELECT archived_at IS NOT NULL FROM tags WHERE id = $1::uuid FOR UPDATE")
-            .bind(tag.as_uuid().to_string())
-            .fetch_optional(&mut *tx)
-            .await?;
+    let current: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT archived_at IS NOT NULL, merged_into IS NOT NULL FROM tags WHERE id = $1::uuid FOR UPDATE",
+    )
+    .bind(tag.as_uuid().to_string())
+    .fetch_optional(&mut *tx)
+    .await?;
     match current {
         None => return Err(TagCatalogueError::UnknownTag),
-        Some(is_archived) if is_archived == archived => return Ok(CatalogueChange::Unchanged),
+        Some((is_archived, _)) if is_archived == archived => return Ok(CatalogueChange::Unchanged),
+        Some((_, true)) => return Err(TagCatalogueError::NotActive),
         Some(_) => {}
     }
     sqlx::query(
@@ -192,23 +206,74 @@ async fn set_state(
     Ok(CatalogueChange::Changed)
 }
 
+/// Verrouille la ligne et vérifie qu'elle est active et à la version lue par la page.
+async fn lock_current(tx: &mut PgConnection, tag: TagId, version: i64) -> Result<(), TagCatalogueError> {
+    let row: Option<(bool, i64)> =
+        sqlx::query_as("SELECT archived_at IS NOT NULL, version FROM tags WHERE id = $1::uuid FOR UPDATE")
+            .bind(tag.as_uuid().to_string())
+            .fetch_optional(tx)
+            .await?;
+    match row {
+        None => Err(TagCatalogueError::UnknownTag),
+        Some((true, _)) => Err(TagCatalogueError::NotActive),
+        Some((false, current)) if current != version => Err(TagCatalogueError::Stale),
+        Some(_) => Ok(()),
+    }
+}
+
+/// Modifie les libellés, la couleur et la description d'un tag actif (`tag.updated`) ; le slug ne change jamais.
+/// `version` est celle de la page : une autre modification entre-temps est `Stale` et rien n'est écrit.
+pub async fn update(
+    conn: &mut PgConnection,
+    admin: &CanManageTags,
+    tag: TagId,
+    version: i64,
+    labels: &TagLabels,
+    color: &TagColor,
+    description: &TagDescription,
+) -> Result<(), TagCatalogueError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query(LOCK_TIMEOUT).execute(&mut *tx).await?;
+    lock_current(&mut tx, tag, version).await?;
+    sqlx::query(
+        "UPDATE tags SET label = jsonb_build_object('fr', $2::text, 'ar', $3::text, 'en', $4::text), color = $5,
+             description = $6, version = version + 1
+         WHERE id = $1::uuid",
+    )
+    .bind(tag.as_uuid().to_string())
+    .bind(labels.fr())
+    .bind(labels.ar())
+    .bind(labels.en())
+    .bind(color.as_str())
+    .bind(description.as_str())
+    .execute(&mut *tx)
+    .await?;
+    audit::append(&mut tx, &entry(admin, "tag.updated", tag)?).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Tout le catalogue, archivés compris, trié par slug, au plus `limits::TAG_CATALOGUE_MAX` lignes.
 pub async fn list(conn: &mut PgConnection) -> Result<Vec<CatalogueTag>, TagCatalogueError> {
-    let rows: Vec<(String, String, String, String, String, String, bool)> = sqlx::query_as(
-        "SELECT id::text, slug, label->>'fr', label->>'ar', label->>'en', color, archived_at IS NOT NULL
+    let rows: Vec<ListRow> = sqlx::query_as(
+        "SELECT id::text, slug, label->>'fr', label->>'ar', label->>'en', color, archived_at IS NOT NULL,
+                description, version, merged_into::text
          FROM tags ORDER BY slug LIMIT $1",
     )
     .bind(catalogue_max())
     .fetch_all(conn)
     .await?;
     rows.into_iter()
-        .map(|(id, slug, fr, ar, en, color, archived)| {
+        .map(|(id, slug, fr, ar, en, color, archived, description, version, merged_into)| {
             Ok(CatalogueTag {
                 id: TagId::parse(&id)?,
                 slug: TagSlug::parse(&slug)?,
                 labels: TagLabels::parse(&fr, &ar, &en)?,
                 color: TagColor::parse(&color)?,
                 state: if archived { TagState::Archived } else { TagState::Active },
+                description: TagDescription::parse(&description)?,
+                version,
+                merged_into: merged_into.map(|id| TagId::parse(&id)).transpose()?,
             })
         })
         .collect()

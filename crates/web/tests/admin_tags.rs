@@ -379,3 +379,92 @@ async fn ac_p5_t14_admin_routes_follow_rights() -> R<()> {
     assert!(by_tagger);
     Ok(())
 }
+
+const SECOND: &str = "slug=ecran&fr=%C3%89cran&ar=%D8%B4%D8%A7%D8%B4%D8%A9&en=Screen&color=%232e7d32";
+const EDIT: &str = "version=1&fr=Panne&ar=%D8%B9%D8%B7%D9%84&en=Failure&color=%23aabbcc&description=Aide+%3Cici%3E";
+
+/// Admin, deux étiquettes (`urgent`, `ecran`) et leurs identifiants.
+async fn two_tags(app: &Router, pool: &PgPool) -> R<(Agent, String, String)> {
+    let admin = signed_in(app, pool, "a@example.org", "admin").await?;
+    post(app, "/admin/tags", &admin, GOOD, true).await?;
+    post(app, "/admin/tags", &admin, SECOND, true).await?;
+    Ok((admin, tag_id(pool, "urgent").await?, tag_id(pool, "ecran").await?))
+}
+
+#[tokio::test]
+async fn ac_p2_t26_admin_edit_tag_then_stale_and_invalid_refused() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (admin, id, _) = two_tags(&app, &pool).await?;
+    let uri = format!("/admin/tags/{id}");
+    let (code, html) = get(&app, &uri, &admin).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains(r#"name="version" value="1""#), "{html}");
+    let (code, location, _) = post(&app, &uri, &admin, EDIT, true).await?;
+    assert_eq!((code, location.as_deref()), (StatusCode::OK, Some("/admin/tags")));
+    let (_, list) = get(&app, "/admin/tags", &admin).await?;
+    assert!(list.contains("Panne") && list.contains("Aide &#60;ici&#62;"), "{list}");
+    assert!(audit_actions(&pool).await?.contains(&"tag.updated".to_owned()));
+    let slug: String =
+        sqlx::query_scalar("SELECT slug FROM tags WHERE id = $1::uuid").bind(&id).fetch_one(&pool).await?;
+    assert_eq!(slug, "urgent");
+
+    let (code, _, html) = post(&app, &uri, &admin, EDIT, true).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("role=\"alert\"") && html.contains(r#"name="version" value="2""#), "{html}");
+    for bad in ["version=2&fr=&ar=x&en=x&color=%23aabbcc", "version=2&fr=x&ar=x&en=x&color=red"] {
+        assert_eq!(post(&app, &uri, &admin, bad, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    let unreadable = "version=abc&fr=x&ar=x&en=x&color=%23aabbcc";
+    assert_eq!(post(&app, &uri, &admin, unreadable, true).await?.0, StatusCode::CONFLICT);
+    for unknown in ["/admin/tags/x", "/admin/tags/0190a8f0-0000-7000-8000-0000000000ff"] {
+        assert_eq!(get(&app, unknown, &admin).await?.0, StatusCode::NOT_FOUND);
+        assert_eq!(post(&app, unknown, &admin, EDIT, true).await?.0, StatusCode::NOT_FOUND);
+    }
+    post(&app, &format!("{uri}/archive"), &admin, "", true).await?;
+    assert_eq!(get(&app, &uri, &admin).await?.0, StatusCode::CONFLICT);
+    assert_eq!(
+        post(&app, &uri, &admin, "version=2&fr=x&ar=x&en=x&color=%23aabbcc", true).await?.0,
+        StatusCode::CONFLICT
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t26_admin_edit_follows_the_catalogue_right() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, id, _) = two_tags(&app, &pool).await?;
+    let uri = format!("/admin/tags/{id}");
+    for (role, allowed) in [("viewer", false), ("agent", false), ("kb_editor", false), ("owner", true)] {
+        let who = signed_in(&app, &pool, &format!("{role}@example.org"), role).await?;
+        let expected = if allowed { StatusCode::OK } else { StatusCode::NOT_FOUND };
+        assert_eq!(get(&app, &uri, &who).await?.0, expected, "{role}");
+        assert_eq!(post(&app, &uri, &who, EDIT, true).await?.0, expected, "{role}");
+    }
+    let who = signed_in(&app, &pool, "tagger@example.org", "agent").await?;
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
+         SELECT t.id, 'tag_catalog', o.id, now() FROM agents t, agents o
+         WHERE t.email = 'tagger@example.org' AND o.email = 'owner@example.org'",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(get(&app, &uri, &who).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+/// La page d'administration et celle de modification en arabe, de droite à gauche.
+#[tokio::test]
+async fn ac_p2_t26_admin_edit_page_in_arabic() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (admin, id, _) = two_tags(&app, &pool).await?;
+    let req = Request::get(format!("/admin/tags/{id}"))
+        .header(header::COOKIE, &admin.cookies)
+        .header(header::ACCEPT_LANGUAGE, "ar");
+    let res = app.clone().oneshot(req.body(Body::empty())?).await?;
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    assert!(html.contains(r#"dir="rtl""#) && html.contains("تعديل الوسم"), "{html}");
+    Ok(())
+}
