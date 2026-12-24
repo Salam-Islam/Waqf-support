@@ -863,17 +863,33 @@
   document.addEventListener("change", (event) => writes(event.target));
   // Refus d'un article (`data-invalid`, P4-T1f) : le champ en cause est marqué et relié au message ; les autres, démarqués.
   document.addEventListener("htmx:after:swap", () => {
-    const problem = document.getElementById("kb-problem");
+    // Un refus par zone : le texte et les gestes (`kb-problem`), les informations (`kb-info-problem`).
+    const problems = Array.from(document.querySelectorAll("[data-invalid]"));
     for (const field of document.querySelectorAll(".corps[data-writer] [data-field]")) {
-      const wrong = Boolean(problem) && problem.dataset.invalid === field.dataset.field;
-      const about = (field.getAttribute("aria-describedby") ?? "").split(" ").filter((id) => id && id !== "kb-problem");
-      if (wrong) about.push("kb-problem");
-      field.toggleAttribute("aria-invalid", wrong);
+      const wrong = problems.find((problem) => problem.dataset.invalid === field.dataset.field);
+      const about = (field.getAttribute("aria-describedby") ?? "").split(" ").filter((id) => id && !/^kb-(info-)?problem$/.test(id));
+      if (wrong) about.push(wrong.id);
+      field.toggleAttribute("aria-invalid", Boolean(wrong));
       if (wrong) field.setAttribute("aria-invalid", "true");
       if (about.length > 0) field.setAttribute("aria-describedby", about.join(" "));
       else field.removeAttribute("aria-describedby");
     }
   });
+  // Informations d'un article enregistrées : le texte gardé, écrit depuis la même révision, passe à la nouvelle. Un texte
+  // plus ancien garde la sienne : son conflit doit encore être dit.
+  const follow = (used, next) => {
+    const form = document.getElementById("kb-expected")?.form;
+    if (!form || !used || !next) return;
+    if (form.dataset.read === used) form.dataset.read = next;
+    try {
+      for (const field of kept(form)) {
+        const found = JSON.parse(window.sessionStorage.getItem(key(field)) ?? "null");
+        if (found?.expected === used) window.sessionStorage.setItem(key(field), JSON.stringify({ ...found, expected: next }));
+      }
+    } catch {
+      // stockage refusé : rien n'était gardé
+    }
+  };
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     // Le formulaire lui-même : l'aperçu d'un article (`/kb/preview`), demandé par un bouton, n'enregistre rien.
@@ -883,6 +899,7 @@
     if (ctx.response.status === 409) form.dataset.read ??= sent?.get?.("expected") ?? "";
     if (ctx.response.status >= 300) return;
     delete form.dataset.read;
+    follow(sent?.get?.("info_expected"), ctx.response.headers?.get("X-Waqf-Revision"));
     try {
       for (const field of kept(form)) {
         // Le champ reste en place : ce qui est enregistré devient sa valeur de départ, et ce qui a été tapé pendant
@@ -905,6 +922,11 @@
           const found = JSON.parse(window.sessionStorage.getItem(key(field)) ?? "null");
           // Un passage dont l'original a changé n'est plus celui que ce texte traduit.
           if (!found || found.source !== source(form)) continue;
+          // Le texte gardé est celui qui est enregistré : plus rien à rendre, ni de révision ancienne.
+          if (found.text === field.value) {
+            window.sessionStorage.removeItem(key(field));
+            continue;
+          }
           // Un choix qui n'est plus dans la liste (collection retirée) n'est pas remis.
           if (field instanceof HTMLSelectElement && !Array.from(field.options).some((o) => o.value === found.text)) continue;
           field.value = found.text;

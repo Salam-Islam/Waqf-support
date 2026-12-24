@@ -64,6 +64,8 @@ pub struct Rendered {
     pub html: ArticleHtml,
     /// Dans l'ordre du texte, `ARTICLE_DROPPED_MAX` au plus.
     pub dropped: Vec<Dropped>,
+    /// D'autres éléments ont été écartés au-delà de cette liste.
+    pub more_dropped: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -118,7 +120,7 @@ pub fn render(body: &ArticleBody, locale: Locale) -> Result<Rendered, RenderErro
     }
     let dir = if locale.is_rtl() { "rtl" } else { "ltr" };
     let html = clean(&format!("<div lang=\"{locale}\" dir=\"{dir}\">{}</div>", page.out)).map(ArticleHtml)?;
-    Ok(Rendered { html, dropped: page.dropped })
+    Ok(Rendered { html, dropped: page.dropped, more_dropped: page.more_dropped })
 }
 
 /// Marques de citation et de liste au début d'une ligne : `> - 1. a` en a trois. Comptées avant la lecture : des
@@ -295,6 +297,7 @@ struct Page {
     /// Libellé du lien refusé en cours (un lien n'en contient pas d'autre).
     refused_link: Option<String>,
     dropped: Vec<Dropped>,
+    more_dropped: bool,
 }
 
 impl Page {
@@ -415,6 +418,8 @@ impl Page {
     fn report(&mut self, dropped: Dropped) {
         if self.dropped.len() < limits::ARTICLE_DROPPED_MAX {
             self.dropped.push(dropped);
+        } else {
+            self.more_dropped = true;
         }
     }
 

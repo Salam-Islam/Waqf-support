@@ -26,8 +26,11 @@ mod events;
 mod frame;
 mod help_article;
 mod help_center;
+mod help_collections;
 mod help_history;
+mod help_info;
 mod help_preview;
+mod help_steps;
 mod history;
 mod i18n;
 mod inbox;
@@ -436,7 +439,17 @@ fn build(
         )
         .route(
             "/kb/collections",
-            post(help_article::collect).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
+            get(help_collections::page)
+                .post(help_collections::create)
+                .layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/collections/{id}/titles",
+            post(help_collections::rename).layer(DefaultBodyLimit::max(limits::COLLECTION_TITLES_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/collections/{id}/move/{way}",
+            post(help_collections::shift).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
         )
         .route("/kb/{id}/history", get(help_history::list))
         .route("/kb/{id}/history/{number}", get(help_history::compare))
@@ -446,6 +459,18 @@ fn build(
             get(help_article::page)
                 .post(help_article::revise)
                 .layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/{id}/info",
+            post(help_info::describe).layer(DefaultBodyLimit::max(limits::ARTICLE_INFO_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/{id}/place",
+            post(help_info::relocate).layer(DefaultBodyLimit::max(limits::ARTICLE_INFO_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/{id}/step/{step}",
+            post(help_steps::step).layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
         )
         .route(
             "/admin/tags",

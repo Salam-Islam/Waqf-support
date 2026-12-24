@@ -240,12 +240,12 @@ pub async fn rename_collection(
     Ok(next)
 }
 
-/// Range les collections dans cet ordre (`kb_collection.ordered`) : toutes, une fois chacune, sinon `Conflict` (une
-/// collection a pu être créée depuis la lecture).
+/// Passe les collections de l'ordre lu `seen` à `order` (`kb_collection.ordered`) : toutes, une fois chacune. `Conflict` si
+/// l'ordre en base n'est plus celui qui a été lu (collection créée ou rangée depuis).
 pub async fn order_collections(
     conn: &mut PgConnection,
     publisher: &CanPublishHelpCenter,
-    order: &[CollectionId],
+    (seen, order): (&[CollectionId], &[CollectionId]),
     now: Timestamp,
 ) -> Result<(), ArticlesError> {
     if order.len() > limits::KB_COLLECTIONS_MAX {
@@ -254,8 +254,13 @@ pub async fn order_collections(
     let mut tx = conn.begin().await?;
     still_publisher(&mut tx, publisher, now).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(CREATE_LOCK).execute(&mut *tx).await?;
-    let mut known: Vec<String> = sqlx::query_scalar("SELECT id::text FROM kb_collections").fetch_all(&mut *tx).await?;
-    let order: Vec<String> = order.iter().map(|id| id.as_uuid().to_string()).collect();
+    let mut known: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM kb_collections ORDER BY position, id").fetch_all(&mut *tx).await?;
+    let text = |ids: &[CollectionId]| ids.iter().map(|id| id.as_uuid().to_string()).collect::<Vec<_>>();
+    if known != text(seen) {
+        return Err(ArticlesError::Conflict);
+    }
+    let order = text(order);
     let mut given = order.clone();
     known.sort();
     given.sort();
