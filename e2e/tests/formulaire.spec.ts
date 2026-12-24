@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import { type FrameLocator, type Page, expect, test } from "@playwright/test";
+import { type FrameLocator, type Page, type TestInfo, expect, test } from "@playwright/test";
 
 const root = path.resolve(__dirname, "../..");
 const psql = ["compose", "-f", "deploy/dev/compose.yaml", "exec", "-T", "postgres", "psql", "-qAtX", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "waqf_e2e_formulaire"];
@@ -34,47 +34,50 @@ async function host(page: Page, port: number) {
   return page.frameLocator("iframe");
 }
 
-for (const [name, lang] of [["ac_p3_t2_rtl_snapshot_fr", "fr"], ["ac_p3_t2_rtl_snapshot_ar", "ar"], ["ac_p3_t2_rtl_snapshot_en", "en"]] as const) {
-  test(name, async ({ page, context }, info) => {
-    const problems: string[] = [];
-    page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
-    page.on("pageerror", (error) => problems.push(String(error)));
-    const checked = async (shot: string) => {
-      const axe = await new AxeBuilder({ page }).analyze();
-      expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      expect(overflow, `${shot} : rien ne déborde`).toBeLessThanOrEqual(0);
-      await page.screenshot({ path: info.outputPath(`formulaire-${shot}.png`), fullPage: true });
-    };
-    const w = words[lang];
-    for (const width of [1440, 360]) {
-      for (const colorScheme of ["light", "dark"] as const) {
-        await page.setViewportSize({ width, height: 800 });
-        await page.emulateMedia({ colorScheme });
-        await page.goto(`/w/v1/form?lang=${lang}`);
-        await expect(page.locator("html")).toHaveAttribute("dir", w.dir);
-        await expect(page.getByRole("heading", { level: 1 })).toHaveText(w.title);
-        await checked(`${lang}-${width}-${colorScheme}`);
-        await page.getByRole("button", { name: w.send }).click();
-        await expect(page.getByLabel(w.email)).toBeFocused();
-        await expect(page.getByRole("alert")).toBeVisible();
-        await checked(`${lang}-${width}-${colorScheme}-refus`);
-      }
+async function looks(page: Page, info: TestInfo, lang: keyof typeof words) {
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  const checked = async (shot: string) => {
+    const axe = await new AxeBuilder({ page }).analyze();
+    expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `${shot} : rien ne déborde`).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: info.outputPath(`formulaire-${shot}.png`), fullPage: true });
+  };
+  const w = words[lang];
+  for (const width of [1440, 360]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.emulateMedia({ colorScheme });
+      await page.goto(`/w/v1/form?lang=${lang}`);
+      await expect(page.locator("html")).toHaveAttribute("dir", w.dir);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(w.title);
+      await checked(`${lang}-${width}-${colorScheme}`);
+      await page.getByRole("button", { name: w.send }).click();
+      await expect(page.getByLabel(w.email)).toBeFocused();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await checked(`${lang}-${width}-${colorScheme}-refus`);
     }
-    const message = `Demande inventée ${lang}`;
-    await fill(page, lang, message);
-    await page.getByLabel(w.files).setInputFiles({ name: "écran.png", mimeType: "image/png", buffer: png });
-    await checked(`${lang}-rempli`);
-    await page.getByRole("button", { name: w.send }).click();
-    await expect(page.getByRole("region", { name: w.done })).toBeFocused();
-    await expect(page.locator("form")).toBeHidden();
-    await checked(`${lang}-envoye`);
-    expect(sql(`SELECT c.channel, a.filename FROM messages m JOIN conversations c ON c.id = m.conversation_id
-                JOIN attachments a ON a.message_id = m.id WHERE m.body_text = '${message}'`)).toBe("widget|écran.png");
-    expect(problems).toEqual([]);
-    expect(await context.cookies()).toEqual([]);
-  });
+  }
+  const message = `Demande inventée ${lang}`;
+  await fill(page, lang, message);
+  await page.getByLabel(w.files).setInputFiles({ name: "écran.png", mimeType: "image/png", buffer: png });
+  await checked(`${lang}-rempli`);
+  await page.getByRole("button", { name: w.send }).click();
+  await expect(page.getByRole("region", { name: w.done })).toBeFocused();
+  await expect(page.locator("form")).toBeHidden();
+  await checked(`${lang}-envoye`);
+  expect(sql(`SELECT c.channel, a.filename FROM messages m JOIN conversations c ON c.id = m.conversation_id
+              JOIN attachments a ON a.message_id = m.id WHERE m.body_text = '${message}'`)).toBe("widget|écran.png");
+  expect(problems).toEqual([]);
+  expect(await page.context().cookies()).toEqual([]);
 }
+
+// Un appel écrit en toutes lettres par langue : la traçabilité cherche ces noms dans le code.
+test("ac_p3_t2_rtl_snapshot_fr", async ({ page }, info) => looks(page, info, "fr"));
+test("ac_p3_t2_rtl_snapshot_ar", async ({ page }, info) => looks(page, info, "ar"));
+test("ac_p3_t2_rtl_snapshot_en", async ({ page }, info) => looks(page, info, "en"));
 
 // AC-WIDGET-5 : rien n'est gardé, ni chez le site hôte, ni dans la page ; un site qui n'est pas admis ne peut pas la montrer.
 test("ac_p3_t1_no_host_storage_e2e", async ({ page, context }) => {
