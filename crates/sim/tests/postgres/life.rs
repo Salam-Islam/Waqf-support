@@ -867,12 +867,23 @@ impl Life {
                     .bind(row)
                     .fetch_one(&self.admin)
                     .await?;
-                let about = key.split(':').nth(1).ok_or("annonce sans demande")?;
-                let (conversation, _) =
-                    real.conversations.get(&ConversationId::parse(about)?).ok_or("annonce d'une demande inconnue")?;
-                let assignee = conversation.assignee().ok_or("annonce sans assigné")?;
+                let (kind, about) = key.split_once(':').ok_or("annonce sans demande")?;
+                // Échec d'une réponse (P2-T31) : à son auteur, que ces vies ne désactivent pas.
+                let reader = if kind == "conversation_reply_failed" {
+                    sqlx::query_scalar("SELECT author_agent_id::text FROM messages WHERE id = $1::uuid")
+                        .bind(about)
+                        .fetch_one(&self.admin)
+                        .await?
+                } else {
+                    let about = about.split(':').next().unwrap_or_default();
+                    let (conversation, _) = real
+                        .conversations
+                        .get(&ConversationId::parse(about)?)
+                        .ok_or("annonce d'une demande inconnue")?;
+                    conversation.assignee().ok_or("annonce sans assigné")?.to_string()
+                };
                 sqlx::query_scalar("SELECT email::text FROM agents WHERE id = $1::uuid")
-                    .bind(assignee.to_string())
+                    .bind(reader)
                     .fetch_one(&self.admin)
                     .await?
             } else {

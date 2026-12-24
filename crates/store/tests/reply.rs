@@ -853,7 +853,7 @@ async fn ac_p2_t4_bounce_settle_needs_the_last_line_still_unknown() -> TestResul
         ("UPDATE outbox SET send_error = 'smtp_permanent'", "UPDATE outbox SET send_error = 'unknown_result'"),
         (
             "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, dead_at, send_error, created_at)
-             SELECT kind, 'send_email:0:2', payload, message_id, recipient, now(), 'unknown_result', created_at + interval '1 minute' FROM outbox",
+             SELECT kind, 'send_email:0:2', payload, message_id, recipient, now(), 'unknown_result', created_at + interval '1 minute' FROM outbox WHERE kind = 'send_email'",
             "DELETE FROM outbox WHERE idempotency_key = 'send_email:0:2'",
         ),
     ] {
@@ -1490,7 +1490,7 @@ async fn ac_p1_t7_failed_reply_returns_files_to_draft() -> TestResult {
     // Renvoi refusé : la première tentative est peut-être arrivée avec eux, ils restent à la réponse.
     let resent =
         "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before, next_attempt_at)
-                  SELECT kind, 'send_email:0:9', payload, message_id, recipient, 'epoch', 'epoch' FROM outbox";
+                  SELECT kind, 'send_email:0:9', payload, message_id, recipient, 'epoch', 'epoch' FROM outbox WHERE kind = 'send_email'";
     sqlx::query(resent).execute(&pool).await?;
     sqlx::query("UPDATE messages SET delivery = 'queued' WHERE kind = 'public_reply'").execute(&pool).await?;
     let claimed = claim_at(&app, T0 + 1_800 * SECOND).await?.ok_or("rien à envoyer")?;
