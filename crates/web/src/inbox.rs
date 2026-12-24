@@ -633,6 +633,7 @@ fn tool_links(principal: &Principal) -> (Vec<ToolLink>, Vec<ToolLink>) {
         (domain::authz::can_reception(principal).is_ok(), ("/admin/emails", "admin-emails-title", "mail")),
         (domain::authz::can_read_audit(principal).is_ok(), ("/admin/audit", "audit-title", "list")),
         (domain::authz::can_change_settings(principal).is_ok(), ("/admin/settings", "settings-title", "settings")),
+        (domain::authz::can_change_settings(principal).is_ok(), ("/admin/organisation", "org-title", "book")),
     ];
     (allowed(&tools), allowed(&settings))
 }

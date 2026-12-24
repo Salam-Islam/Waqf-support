@@ -6160,13 +6160,25 @@ test("ac_p4_t1f_image_added_with_keyboard_e2e", async ({ browser }, info) => {
     // Jamais prête : la relecture s'arrête d'elle-même, et l'écran le dit.
     let looks = 0;
     await tab.route("**/kb/images/*", (route) => { looks += 1; return route.fulfill({ body: "pending" }); });
+    // Chaque pause demandée par la page est comptée : l'heure n'avance qu'une fois la réponse d'avant lue et la pause suivante posée.
+    await tab.evaluate(() => {
+      const page = window as unknown as { pauses: number };
+      const later = window.setTimeout.bind(window);
+      page.pauses = 0;
+      window.setTimeout = ((run: TimerHandler, ms?: number, ...rest: unknown[]) => {
+        if (ms === 5_000) page.pauses += 1;
+        return later(run, ms, ...rest);
+      }) as typeof window.setTimeout;
+    });
+    const pauses = () => tab.evaluate(() => (window as unknown as { pauses: number }).pauses);
     await tab.locator("#kb-image-file").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: png });
     await text.fill("Écran");
     await send.press("Enter");
     await expect(status).toContainText(words.pending);
     for (let look = 1; look <= 24; look++) {
+      await expect.poll(pauses, { intervals: [20] }).toBe(look);
       await tab.clock.runFor(5_000);
-      await expect.poll(() => looks).toBe(look);
+      await expect.poll(() => looks, { intervals: [20] }).toBe(look);
     }
     await expect(status).toContainText(words.later);
     await tab.clock.runFor(60_000);
@@ -6466,6 +6478,71 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   await expect(page.locator('input[name="sent_file_days"]')).toHaveValue("");
   expect(sql("SELECT auto_close_hours, raw_days, sent_file_days, lasting_version FROM service_settings")).toBe("8760|3650|0|2");
   expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
+});
+
+test("ac_p2_t34_organisation_page_e2e", async ({ browser }, info) => {
+  // P2-T34 (F-GDPR-2) : l'association remplie au clavier depuis la navigation, puis la politique lue par un visiteur sans
+  // session. Français et arabe, clair et sombre, large et téléphone, axe sans violation. Association inventée.
+  const words = {
+    fr: { title: "Association et confidentialité", policy: "Politique de confidentialité", missing: "Nom de l'association" },
+    ar: { title: "الجمعية والخصوصية", policy: "سياسة الخصوصية", missing: "اسم الجمعية" },
+  } as const;
+  const typed = [
+    ["name", "Association Exemple"], ["address", "1 rue des Exemples\n75000 Paris, France"], ["contact", "donnees@example.org"],
+    ["host", "Hébergeur Exemple, France"], ["mail_host", "Courrier Exemple, Suisse"],
+  ] as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    sql(`UPDATE service_settings SET org_name = NULL, org_address = NULL, org_contact = NULL, org_host = NULL, org_mail_host = NULL,
+         org_backup_days = NULL, org_outside_eu = NULL`);
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p2-t34-${language}-${colorScheme}-${width}`;
+    const sound = async (on: Page, screen: string) => {
+      await expect(on.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+      expect(await on.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: on }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await on.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/inbox?view=mine");
+    await tab.locator("details.reglages > summary").click();
+    await tab.locator('.rail-menu a[href="/admin/organisation"]').click();
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    await expect(tab.locator("#politique a")).toHaveCount(0);
+    // Un champ oublié est nommé, et la saisie reste.
+    await tab.locator('input[name="backup_days"]').fill("35");
+    await tab.keyboard.press("Enter");
+    await expect(tab.getByRole("alert")).toContainText(w.missing);
+    await expect(tab.locator('input[name="name"]')).toHaveAttribute("aria-invalid", "true");
+    await expect(tab.locator('input[name="backup_days"]')).toHaveValue("35");
+    await sound(tab, "refus");
+    await tab.locator('input[name="name"]').focus();
+    for (const [field, text] of typed) {
+      await expect(tab.locator(`[name="${field}"]`)).toBeFocused();
+      await tab.keyboard.type(text);
+      await tab.keyboard.press("Tab");
+    }
+    await expect(tab.locator('input[name="outside_eu"]')).toBeFocused();
+    await tab.keyboard.press("Space");
+    await tab.keyboard.press("Tab");
+    await tab.keyboard.press("Enter");
+    await expect(tab.getByRole("status").filter({ hasText: /./ }).first()).toBeVisible();
+    await expect(tab.locator("#politique a")).toHaveAttribute("href", new RegExp(`/privacy/${language}$`));
+    await sound(tab, "page");
+    await context.close();
+    // Un visiteur, sans session ni cookie.
+    const visitor = await browser.newContext({ baseURL: info.project.use.baseURL, colorScheme, viewport: { width, height: 900 } });
+    const policy = await visitor.newPage();
+    const answer = await policy.goto(`/privacy/${language}`);
+    expect(answer?.status()).toBe(200);
+    await expect(policy.getByRole("heading", { level: 1, name: w.policy })).toBeVisible();
+    await expect(policy.locator("address")).toContainText("75000 Paris");
+    expect(await visitor.cookies()).toEqual([]);
+    await sound(policy, "politique");
+    await visitor.close();
+  }
 });
 
 test("ac_p1_t13f_rules_screen_with_keyboard_and_arabic", async ({ browser }, info) => {

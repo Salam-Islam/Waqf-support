@@ -224,11 +224,32 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   | `OpenMed/privacy-filter-multilingual` (Apache 2.0) | 66 | non mesuré | 52 / - | 9 / - | 188 ms | 6,7 Go |
   | `openai/privacy-filter` (Apache 2.0) | 61 | non mesuré | 24 / - | 5 / - | 242 ms | 9,5 Go |
 
-  **Candidat retenu pour e3** : nym int8 (français et arabe annoncés, le plus léger et le plus rapide, format ONNX). Révision `0ed0242d`,
+  **Candidat du premier tour, remplacé le jour même (point suivant)** : nym int8 (français et arabe annoncés, le plus léger et le plus rapide, format ONNX). Révision `0ed0242d`,
   empreinte du modèle `07267f60…f876e3`. Ses masquages à tort sont surtout des mots religieux ou translittérés et des noms de mosquées.
   **Limites** : jeux fictifs écrits par une IA ; le biais a été choisi sur le premier jeu, seul le contrôle le juge ; modèle récent, d'un auteur
   peu connu ; mémoire mesurée en Python sur la machine d'essai, pas sur le serveur. L'installer demande l'accord du propriétaire.
-- **Prévu (P6-T9e) : second filet avant un profil externe.** Règles, puis petit détecteur local qui rend des positions, puis une relecture du
+- **Deux détecteurs ensemble, 24 déc. 2026** (demande du propriétaire : 46 sur 48 ne suffit pas). Détecteurs seuls, sans nos règles ni la
+  relecture ; un nom est raté s'il en reste une lettre. Troisième jeu : 600 messages fictifs générés (noms tirés au hasard dans des phrases types,
+  FR, AR, EN, un tiers sans majuscules hors arabe), un nom chacun. GLiNER et GLiNER2 au seuil 0,3 ; nym au biais 4.
+
+  | Détecteur | Noms ratés, 600 générés | jeu (93) | contrôle (48) | Mots ordinaires masqués, 600 générés |
+  |---|---|---|---|---|
+  | nym, biais 0 | 94 | non mesuré ainsi | non mesuré ainsi | 0,1 % |
+  | nym, biais 4 | 28 | 1 | 2 | 2,4 % |
+  | GLiNER2 | 13 | 5 | 3 | 3,5 % |
+  | GLiNER multi | 9 | 2 | 1 | 5,9 % |
+  | **GLiNER2 et GLiNER multi** | **0** | **0** | **1** | 7,3 % |
+
+  L'union oublie 1 nom sur 741 (un prénom en minuscules collé à « cest »). **Candidat pour e3 : cette union** ; nym seul est écarté, le contrôle
+  de 48 noms était trop petit pour voir sa faiblesse. Masquer tout mot absent d'un vocabulaire courant (`wordfreq`) a été essayé : seul, il
+  oublie 262 noms ou plus, les prénoms courants étant dans le vocabulaire. **Prix** : sur les messages sans donnée, 27 sur 46 et 8 sur 19 ont au
+  moins un mot masqué à tort ; environ 5 Go de mémoire si les deux modèles sont chargés sans compression (somme des mesures ci-dessus).
+  **Limites** : phrases types peu variées, une donnée par message, et les deux premiers jeux avaient déjà été regardés.
+- **Vers un profil externe : une fiche, jamais le message (ADR 0026, choix du propriétaire). Prévu, P6-T9c.** Le modèle local lit le message
+  masqué et remplit une fiche à choix fermés (sujet, produit, langue, version, étapes déjà essayées) ; une valeur hors liste, et rien ne part.
+  La fiche n'a aucun champ de texte libre. Prix : un détail absent des listes est perdu ; sujet « autre » : modèle local ou agent.
+  Le second filet ci-dessous n'est donc plus nécessaire pour un profil externe ; e3 est mis de côté.
+- **Mis de côté (P6-T9e3, ADR 0026) : second filet pour du texte masqué.** Règles, puis petit détecteur local qui rend des positions, puis une relecture du
   texte masqué ; doute, panne ou délai : rien ne part. État de l'art lu le 24 déc. 2026 : des règles seules oublient surtout des noms
   (arXiv 2611.07633, anglais) ; petits détecteurs et règles, F1 0,875, 0,943 avec un modèle de 4 milliards de paramètres en vérificateur,
   0,381 pour ce modèle seul (arXiv 2606.18372, anglais) ; les noms restent faibles pour tous les outils sur 25 langues (arXiv 2606.19881).
