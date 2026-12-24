@@ -19,6 +19,7 @@ pub mod bot_review;
 pub mod bot_rollback;
 pub mod bounce;
 pub mod bouncing;
+pub mod bulletins;
 pub mod canary;
 pub mod contact_export;
 pub mod contact_form;

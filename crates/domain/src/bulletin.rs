@@ -89,12 +89,7 @@ pub enum BulletinState {
 }
 
 impl BulletinState {
-    pub fn published(
-        self,
-        phase: Phase,
-        lasts: Option<ExpectedHours>,
-        now: Timestamp,
-    ) -> Result<Self, BulletinError> {
+    pub fn published(self, phase: Phase, lasts: Option<ExpectedHours>, now: Timestamp) -> Result<Self, BulletinError> {
         if self != Self::Draft {
             return Err(BulletinError::State);
         }

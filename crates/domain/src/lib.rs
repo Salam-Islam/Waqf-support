@@ -5,7 +5,6 @@ pub mod article;
 pub mod article_feedback;
 pub mod article_image;
 pub mod article_info;
-pub mod bulletin;
 pub mod attachment;
 pub mod audit;
 pub mod auth;
@@ -13,6 +12,7 @@ pub mod authz;
 pub mod bot;
 pub mod bot_flow;
 pub mod bounce;
+pub mod bulletin;
 pub mod canary;
 pub mod classify;
 pub mod contact_files;
@@ -70,8 +70,8 @@ pub use conversation_number::{
 pub use display_name::{DisplayName, DisplayNameError};
 pub use email::{EmailAddress, EmailError};
 pub use ids::{
-    AgentId, ArticleId, ArticleImageId, BotOpId, CollectionId, ContactId, ConversationId, IdError, MailboxId,
-    MessageId, ResponseId, TagId, TagProposalId,
+    AgentId, ArticleId, ArticleImageId, BotOpId, BulletinId, CollectionId, ContactId, ConversationId, IdError,
+    MailboxId, MessageId, ResponseId, TagId, TagProposalId,
 };
 pub use locale::{Locale, LocaleError};
 pub use role::Role;
