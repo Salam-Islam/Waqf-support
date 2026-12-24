@@ -47,7 +47,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Corpus email | 100 % des fils et classifications attendus | en place (sur 37 fichiers) |
 | Simulation | 0 violation d'invariant sur les graines de CI | en place (200 graines en mémoire, P2-T1b ; 6 sur PostgreSQL, P2-T1c1) |
 | Kani | toutes les preuves `#[kani::proof]` vérifiées | en place |
-| Widget | ≤ 30 Ko gzip | prévu (P3-T2) |
+| Scripts du formulaire du site | ≤ 30 Kio sans compression | prévu (P3-T2) |
 | Lighthouse (centre d'aide) | SEO ≥ 95, accessibilité ≥ 95 | prévu (phase P4) |
 | Vitesse d'un écran (liste, demande) sur une année d'activité inventée, temps du serveur, meilleur de 5 essais | ≤ 200 ms ; requêtes SQL : 6 pour la liste (7 avec un filtre par étiquette), 16 pour une demande (plafonds écrits dans `speed_budget.rs`), le même nombre quelle que soit la taille de la base. Mesuré le 15 déc. 2026 : 4 à 17 ms. Base plus grosse, à la main : `WAQF_SPEED_VOLUME=180000 cargo nextest run -p web ac_p2_t20_screens --no-capture` (cinq ans : 8 à 55 ms) | en place |
 | Durée de `just check` en CI | ≤ 10 min (sinon découper les jobs) | en place |

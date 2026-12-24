@@ -27,7 +27,7 @@
 | 1. Exports | 1 jour | Exports complets d'Intercom, chiffrés et archivés | — |
 | 2. Marche parallèle | 2 à 4 semaines | Copie du flux email de l'association vers le nouvel outil, **envoi désactivé**. Comparaison quotidienne : réception (Message-ID), classification, rendus, délais. Intercom reste la référence. Attention : un transfert ou un BCC casse souvent DKIM/DMARC (faux « suspects ») et les réponses partent d'Intercom, donc le threading ne se compare que sur les messages entrants | Rien à faire |
 | 3. Bascule email | 1 jour | Le nouvel outil lit la boîte support et envoie ; Intercom n'est plus branché sur la boîte | Rebrancher Intercom sur la boîte (moins d'une heure) |
-| 4. Bascule widget | 1 jour | Remplacer le script Intercom par `<waqf-support>` sur les sites (drapeau de fonctionnalité) ; activer les redirections 301 du centre d'aide | Remettre l'ancien script |
+| 4. Bascule widget | 1 jour | Remplacer le script Intercom par le nôtre (P3-T2) sur les sites (drapeau de fonctionnalité) ; activer les redirections 301 du centre d'aide | Remettre l'ancien script |
 | 5. Observation | 30 jours | Intercom sert à terminer les conversations déjà ouvertes (§3 bis) et à consulter l'historique ; aucune nouvelle conversation n'y arrive | — |
 | 6. Fin | — | Résiliation, demande d'effacement des données chez Intercom/Fin | — |
 
