@@ -262,3 +262,57 @@ fn ac_p3_t2_privacy_url_is_a_web_address() {
         assert!(PrivacyUrls::parse(PRIVACY, good, Some(bad)).is_err(), "en : {bad}");
     }
 }
+
+/// L'accueil n'interroge pas les tâches de fond.
+struct Healthy;
+
+impl domain::ports::TaskHealth for Healthy {
+    fn stalled(&self, _: domain::Timestamp) -> Vec<&'static str> {
+        Vec::new()
+    }
+}
+
+const HOME: &str = "/w/v1/home";
+
+fn app_with_help(help: web::HelpCenter) -> R<Router> {
+    let form = ContactForm::new(
+        ContactForm::origins(&["https://www.example.org".to_owned()])?,
+        DisposableDomains::default(),
+        Difficulty::default(),
+        EmailAddress::parse(MAILBOX)?,
+        Some(PrivacyUrls::parse(PRIVACY, None, None)?),
+    );
+    let options = web::Options { contact_form: Some(form), help, ..web::Options::default() };
+    Ok(web::router_with_tasks(
+        settings()?,
+        no_database()?,
+        Arc::new(web::SystemClock),
+        Arc::new(Healthy),
+        web::Shared::default(),
+        options,
+    )?)
+}
+
+#[tokio::test]
+async fn ac_p3_t5_home_hides_disabled_entries() -> R {
+    let (status, _, off) = get(&app(&[])?, HOME, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!off.contains("role=\"search\""), "centre d'aide éteint : pas de recherche");
+    assert!(off.contains("href=\"/w/v1/form?lang=fr\""));
+    let (_, _, on) = get(&app_with_help(web::HelpCenter::Preview)?, HOME, "fr").await?;
+    assert!(on.contains("action=\"/fr/search\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p3_t5_home_keyboard_and_rtl() -> R {
+    let (_, headers, page) = get(&app_with_help(web::HelpCenter::Public)?, "/w/v1/home?lang=ar", "fr").await?;
+    assert!(page.contains("<html lang=\"ar\" dir=\"rtl\">"));
+    // Que des éléments natifs, atteints au clavier : ni `tabindex` ni geste ajouté par script.
+    assert!(!page.contains("tabindex") && !page.contains("<script") && !page.contains("onclick"));
+    assert!(page.contains("<label for=\"q\">"));
+    let policy = headers.get(header::CONTENT_SECURITY_POLICY).ok_or("sans CSP")?.to_str()?;
+    assert!(policy.contains("default-src 'none'"));
+    assert!(policy.ends_with("frame-ancestors 'self' https://www.example.org"));
+    Ok(())
+}

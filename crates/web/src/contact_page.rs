@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use domain::limits;
 
 use crate::frame::OwnPolicy;
-use crate::{AppState, assets, i18n, no_store, render};
+use crate::{AppState, HelpCenter, assets, i18n, no_store, render};
 
 /// CSP de la page, suivie des sites qui peuvent la montrer. Rien ne s'envoie sans le script (`form-action 'none'`).
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data:; connect-src 'self'; \
@@ -19,7 +19,11 @@ const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; f
 
 /// La CSP complète. `sites` : des origines relues par `ContactForm::origins`, sans joker ni séparateur.
 pub(crate) fn policy<'a>(sites: impl Iterator<Item = &'a str>) -> Option<HeaderValue> {
-    let policy = sites.fold(POLICY.to_owned(), |policy, site| policy + " " + site);
+    with_sites(POLICY, sites)
+}
+
+fn with_sites<'a>(base: &str, sites: impl Iterator<Item = &'a str>) -> Option<HeaderValue> {
+    let policy = sites.fold(base.to_owned(), |policy, site| policy + " " + site);
     HeaderValue::from_str(&policy).ok()
 }
 
@@ -46,9 +50,7 @@ impl Page<'_> {
 /// `?lang=` (le site qui montre la page, ou le choix de la personne), sinon la langue du navigateur.
 pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
     let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
-    let query = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes());
-    let asked = query.filter(|(name, _)| name == "lang").find_map(|(_, code)| i18n::shipped(&code));
-    let tr = asked.map_or_else(|| state.i18n.negotiate_browser(&headers), |code| state.i18n.of_address(code));
+    let tr = asked_language(&state, &uri, &headers);
     let privacy = desk.privacy(tr.lang());
     let mut response = no_store(render(&Page { tr, contact: desk.contact(), privacy }));
     let own = response.headers_mut();
@@ -56,6 +58,40 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
     response.extensions_mut().insert(OwnPolicy);
     response
+}
+
+/// Accueil du cadre (P3-T5, F-WIDGET-1) : sans script. La recherche part dans un nouvel onglet, d'où `form-action 'self'`.
+const HOME_POLICY: &str = "default-src 'none'; style-src 'self'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'self'; \
+     upgrade-insecure-requests; frame-ancestors 'self'";
+
+pub(crate) fn home_policy<'a>(sites: impl Iterator<Item = &'a str>) -> Option<HeaderValue> {
+    with_sites(HOME_POLICY, sites)
+}
+
+#[derive(Template)]
+#[template(path = "accueil.html")]
+struct Home<'a> {
+    tr: i18n::Tr<'a>,
+    /// Centre d'aide allumé : une entrée éteinte ne se montre pas.
+    search: bool,
+}
+
+/// `GET /w/v1/home`.
+pub(crate) async fn home(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
+    let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
+    let tr = asked_language(&state, &uri, &headers);
+    let mut response = no_store(render(&Home { tr, search: state.help.mode != HelpCenter::Off }));
+    let own = response.headers_mut();
+    own.insert(CONTENT_SECURITY_POLICY, desk.home_policy());
+    own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
+    response.extensions_mut().insert(OwnPolicy);
+    response
+}
+
+fn asked_language<'a>(state: &'a AppState, uri: &Uri, headers: &HeaderMap) -> i18n::Tr<'a> {
+    let query = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes());
+    let asked = query.filter(|(name, _)| name == "lang").find_map(|(_, code)| i18n::shipped(&code));
+    asked.map_or_else(|| state.i18n.negotiate_browser(headers), |code| state.i18n.of_address(code))
 }
 
 /// Script du bouton à poser sur un site (P3-T2b).
