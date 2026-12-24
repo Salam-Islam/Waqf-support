@@ -399,7 +399,7 @@ async fn ac_p2_t26_admin_edit_tag_then_stale_and_invalid_refused() -> R<()> {
     let uri = format!("/admin/tags/{id}");
     let (code, html) = get(&app, &uri, &admin).await?;
     assert_eq!(code, StatusCode::OK);
-    assert!(html.contains(r#"name="version" value="1""#), "{html}");
+    assert!(html.contains(r#"name="version" value="1""#) && html.contains("Fusionner dans"), "{html}");
     let (code, location, _) = post(&app, &uri, &admin, EDIT, true).await?;
     assert_eq!((code, location.as_deref()), (StatusCode::OK, Some("/admin/tags")));
     let (_, list) = get(&app, "/admin/tags", &admin).await?;
@@ -431,15 +431,53 @@ async fn ac_p2_t26_admin_edit_tag_then_stale_and_invalid_refused() -> R<()> {
 }
 
 #[tokio::test]
-async fn ac_p2_t26_admin_edit_follows_the_catalogue_right() -> R<()> {
+async fn ac_p2_t26_admin_merge_asks_confirmation_then_merges() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
-    let (_, id, _) = two_tags(&app, &pool).await?;
+    let (admin, from, into) = two_tags(&app, &pool).await?;
+    let uri = format!("/admin/tags/{from}/merge");
+    let (code, location, html) = post(&app, &uri, &admin, &format!("version=1&into={into}"), true).await?;
+    assert_eq!((code, location), (StatusCode::OK, None));
+    assert!(html.contains("Demandes touchées : <strong>0</strong>") && html.contains("définitive"), "{html}");
+    assert!(!audit_actions(&pool).await?.contains(&"tag.merged".to_owned()), "rien sans confirmation");
+
+    for (form, why) in [
+        (format!("version=1&into={from}"), "elle-même"),
+        ("version=1&into=x".to_owned(), "cible illisible"),
+        ("version=1&into=0190a8f0-0000-7000-8000-0000000000ff".to_owned(), "cible inconnue"),
+        (format!("version=9&into={into}"), "page périmée"),
+        (format!("version=1&into={into}&into_version=9&confirm=1"), "cible modifiée"),
+        (format!("version=1&into={into}&confirm=1"), "sans version de cible"),
+    ] {
+        assert_eq!(post(&app, &uri, &admin, &form, true).await?.0, StatusCode::CONFLICT, "{why}");
+    }
+    let done = format!("version=1&into={into}&into_version=1&confirm=1");
+    assert_eq!(post(&app, &uri, &admin, &done, false).await?.0, StatusCode::FORBIDDEN);
+    let (code, location, _) = post(&app, &uri, &admin, &done, true).await?;
+    assert_eq!((code, location.as_deref()), (StatusCode::OK, Some("/admin/tags")));
+    let (_, list) = get(&app, "/admin/tags", &admin).await?;
+    assert!(list.contains("Fusionnée dans <bdi>ecran</bdi>"), "{list}");
+    assert!(!list.contains(&format!("/admin/tags/{from}/restore")), "définitif");
+    assert_eq!(post(&app, &format!("/admin/tags/{from}/restore"), &admin, "", true).await?.0, StatusCode::CONFLICT);
+    // Vers une étiquette archivée : refusée dès la confirmation.
+    let back =
+        post(&app, &format!("/admin/tags/{into}/merge"), &admin, &format!("version=1&into={from}"), true).await?;
+    assert_eq!(back.0, StatusCode::CONFLICT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t26_admin_edit_and_merge_follow_the_catalogue_right() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, id, into) = two_tags(&app, &pool).await?;
+    let merge = format!("version=1&into={into}");
     let uri = format!("/admin/tags/{id}");
     for (role, allowed) in [("viewer", false), ("agent", false), ("kb_editor", false), ("owner", true)] {
         let who = signed_in(&app, &pool, &format!("{role}@example.org"), role).await?;
         let expected = if allowed { StatusCode::OK } else { StatusCode::NOT_FOUND };
         assert_eq!(get(&app, &uri, &who).await?.0, expected, "{role}");
+        assert_eq!(post(&app, &format!("{uri}/merge"), &who, &merge, true).await?.0, expected, "{role}");
         assert_eq!(post(&app, &uri, &who, EDIT, true).await?.0, expected, "{role}");
     }
     let who = signed_in(&app, &pool, "tagger@example.org", "agent").await?;
@@ -465,6 +503,6 @@ async fn ac_p2_t26_admin_edit_page_in_arabic() -> R<()> {
         .header(header::ACCEPT_LANGUAGE, "ar");
     let res = app.clone().oneshot(req.body(Body::empty())?).await?;
     let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
-    assert!(html.contains(r#"dir="rtl""#) && html.contains("تعديل الوسم"), "{html}");
+    assert!(html.contains(r#"dir="rtl""#) && html.contains("تعديل الوسم") && html.contains("دمج في"), "{html}");
     Ok(())
 }

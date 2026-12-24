@@ -581,6 +581,9 @@ erDiagram
   tags {
     uuid id PK
     jsonb label
+    text description
+    bigint version
+    uuid merged_into FK
     timestamptz archived_at
   }
   conversation_tags {

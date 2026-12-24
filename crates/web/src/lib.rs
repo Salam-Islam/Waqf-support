@@ -503,6 +503,10 @@ fn build(
                 .layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
         )
         .route(
+            "/admin/tags/{id}/merge",
+            post(admin_tags_edit::merge).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
             "/admin/tags/{id}/archive",
             post(admin_tags::archive).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
         )

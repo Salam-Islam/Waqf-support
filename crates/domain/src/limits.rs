@@ -655,6 +655,8 @@ pub const TAG_LABEL_MAX_CHARS: usize = 60;
 pub const TAG_CATALOGUE_MAX: usize = 500;
 /// Description d'une étiquette (P2-T26a) : en caractères ; la même borne est un `CHECK` de la migration 0111.
 pub const TAG_DESCRIPTION_MAX_CHARS: usize = 300;
+/// Fusion d'étiquettes (P2-T26a) : demandes touchées au plus par la transaction ; au-delà la fusion est refusée.
+pub const TAG_MERGE_MAX_CONVERSATIONS: u32 = 5000;
 /// Tri d'une conversation (P1-T11a) : agents proposés à l'assignation, au plus.
 pub const ASSIGNABLE_AGENTS_MAX: usize = 200;
 /// Tri d'une conversation : durée du report par défaut (« Reporter », touche z), en secondes (24 h).

@@ -337,7 +337,8 @@ pub async fn assigned_since(pool: &PgPool, conversation: ConversationId, reply: 
     .await?)
 }
 
-/// Un collègue a-t-il retiré l'étiquette `tag` depuis la mise en file de la réponse `reply` ? Même ordre que `since_queued`.
+/// Un collègue a-t-il retiré l'étiquette `tag` (ou une étiquette fusionnée en elle) depuis la mise en file de la réponse
+/// `reply` ? Même ordre que `since_queued`. Les retraits écrits par une fusion ne comptent pas.
 pub async fn untagged_since(
     pool: &PgPool,
     conversation: ConversationId,
@@ -346,7 +347,8 @@ pub async fn untagged_since(
 ) -> Result<bool, RepoError> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM conversation_events WHERE conversation_id = $1::uuid AND type = 'Untagged'
-                        AND id > $2::uuid AND payload->>'tag_id' = $3)",
+                        AND id > $2::uuid AND NOT payload ? 'merged'
+                        AND payload->>'tag_id' IN (SELECT id::text FROM tags WHERE id = $3::uuid OR merged_into = $3::uuid))",
     )
     .bind(conversation.to_string())
     .bind(reply.to_string())
@@ -369,7 +371,10 @@ pub async fn take_actions(
          FROM messages m
          WHERE r.message_id = $1::uuid AND m.id = r.message_id AND r.applied_at IS NULL
            AND m.kind = 'public_reply' AND m.delivery = 'sent' AND m.author_agent_id = r.agent_id
-         RETURNING r.agent_id::text, m.conversation_id::text, r.tags::text[], r.assign, r.status",
+         RETURNING r.agent_id::text, m.conversation_id::text,
+             ARRAY(SELECT coalesce(g.merged_into, x.tag)::text FROM unnest(r.tags) WITH ORDINALITY AS x(tag, n)
+                   LEFT JOIN tags g ON g.id = x.tag ORDER BY x.n),
+             r.assign, r.status",
     )
     .bind(message)
     .bind(now.as_unix_micros())

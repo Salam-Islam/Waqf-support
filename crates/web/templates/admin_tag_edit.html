@@ -25,4 +25,17 @@
 <input name="description" maxlength="{{ description_max }}" dir="auto" value="{{ fields.description }}"></label>
 <p><button>{{ tr.msg("admin-tags-save") }}</button></p>
 </form>
+{%- if !targets.is_empty() %}
+<h2>{{ tr.msg("admin-tags-merge-title") }}</h2>
+<form class="tag-form" hx-post="/admin/tags/{{ id }}/merge" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="version" value="{{ version }}" autocomplete="off">
+<label>{{ tr.msg("admin-tags-merge-into") }}
+<select name="into" required>
+{%- for (value, label) in targets %}
+<option value="{{ value }}">{{ label }}</option>
+{%- endfor %}
+</select></label>
+<p><button class="button-neutral">{{ tr.msg("admin-tags-merge-next") }}</button></p>
+</form>
+{%- endif %}
 {% endblock %}
