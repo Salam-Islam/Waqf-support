@@ -454,7 +454,8 @@ async fn ac_p4_t2_lists_only_live_articles() -> R {
         assert!(html.contains(expected), "{expected} : {html}");
     }
     assert!(!html.contains("Langues de cette page") && !html.contains("<script"), "{html}");
-    assert_eq!((home.header("set-cookie"), home.header("cache-control")), (None, Some("public, max-age=300")));
+    // L'accueil porte les bulletins (P4-T4b) : gardé 30 s par le navigateur, et non 5 minutes.
+    assert_eq!((home.header("set-cookie"), home.header("cache-control")), (None, Some("public, max-age=30")));
     let tag = home.header("etag").ok_or("etag")?;
     assert_eq!(get(&on, "/fr", &[("if-none-match", tag)]).await?.status, StatusCode::NOT_MODIFIED);
 
