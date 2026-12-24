@@ -1,7 +1,9 @@
 //! Répartition des nouvelles demandes (P1-T13, F-COLLAB-6) : qui peut en recevoir, et le tirage au hasard.
 
 use crate::classify::Category;
-use crate::ids::{AgentId, ConversationId};
+use crate::ids::{AgentId, ConversationId, RuleId, TagId, TeamId};
+use crate::locale::Locale;
+use crate::report::Channel;
 use crate::{Timestamp, limits};
 
 /// Un agent est présent, ou en absence : il garde alors ses demandes et n'en reçoit plus de nouvelles tout seul.
@@ -66,8 +68,12 @@ impl Draw {
 
     /// Un rang de 0 à `n` exclu ; `None` si `n` vaut 0. L'écart au hasard parfait est de l'ordre de `n` / 2^62.
     fn below(self, n: usize) -> Option<usize> {
-        let rank = self.0.checked_rem(u64::try_from(n).ok()?)?;
-        usize::try_from(rank).ok()
+        self.split(u64::try_from(n).ok()?).and_then(|(rank, _)| usize::try_from(rank).ok())
+    }
+
+    /// Un rang de 0 à `n` exclu, et le hasard qui reste pour un second tirage, indépendant du premier.
+    fn split(self, n: u64) -> Option<(u64, Self)> {
+        Some((self.0.checked_rem(n)?, Self(self.0.checked_div(n)?)))
     }
 }
 
@@ -86,6 +92,167 @@ pub fn email_is_given(category: Category, date: Option<i64>, now: Timestamp) -> 
 #[must_use]
 pub fn pick_assignee(present: &[AgentId], draw: Draw) -> Option<AgentId> {
     present.get(draw.below(present.len())?).copied()
+}
+
+/// À qui une règle donne une demande : une personne, ou l'un des membres présents d'une équipe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Destination {
+    Agent(AgentId),
+    Team(TeamId),
+}
+
+/// Une destination et sa part des demandes de la règle, en pour cent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Share {
+    pub to: Destination,
+    pub percent: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SharesError {
+    #[error("aucune destination")]
+    Empty,
+    #[error("trop de destinations")]
+    TooMany,
+    #[error("destination répétée")]
+    Repeated,
+    #[error("part nulle, ou plus de 100 % en tout")]
+    Percent,
+}
+
+/// Les destinations d'une règle : de 1 à `ROUTING_SHARES_MAX`, distinctes, 100 % au plus en tout. Le reste va au hasard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shares(Vec<Share>);
+
+impl Shares {
+    pub fn new(shares: Vec<Share>) -> Result<Self, SharesError> {
+        if shares.is_empty() {
+            return Err(SharesError::Empty);
+        }
+        if shares.len() > limits::ROUTING_SHARES_MAX {
+            return Err(SharesError::TooMany);
+        }
+        let distinct: std::collections::BTreeSet<_> = shares.iter().map(|s| s.to).collect();
+        if distinct.len() != shares.len() {
+            return Err(SharesError::Repeated);
+        }
+        if shares.iter().any(|s| s.percent == 0) || total(shares.iter().map(|s| s.percent)) > 100 {
+            return Err(SharesError::Percent);
+        }
+        Ok(Self(shares))
+    }
+
+    #[must_use]
+    pub fn as_slice(&self) -> &[Share] {
+        &self.0
+    }
+}
+
+fn total(percents: impl Iterator<Item = u8>) -> u64 {
+    percents.map(u64::from).sum()
+}
+
+/// Ce qu'une règle regarde ; `None` : ce critère ne filtre pas. Tous les critères posés doivent convenir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Filters {
+    pub language: Option<Locale>,
+    pub channel: Option<Channel>,
+    pub tag: Option<TagId>,
+}
+
+/// Une règle allumée. Une étiquette archivée ne sert plus de filtre : la règle est à revoir, et sautée.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rule {
+    pub id: RuleId,
+    pub filters: Filters,
+    pub tag_archived: bool,
+    pub shares: Shares,
+}
+
+/// Ce que l'on sait d'une demande à son arrivée. `tags` : posées par le bot ou l'IA, jamais à la main (F-COLLAB-6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arrival {
+    pub language: Option<Locale>,
+    pub channel: Channel,
+    pub tags: Vec<TagId>,
+}
+
+/// Les agents assignables, présents ou en absence, et les membres des équipes.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Roster {
+    pub agents: Vec<(AgentId, Availability)>,
+    pub members: Vec<(TeamId, AgentId)>,
+}
+
+/// L'agent choisi, et la règle qui l'a choisi (`None` : le hasard).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Given {
+    pub agent: AgentId,
+    pub rule: Option<RuleId>,
+}
+
+impl Roster {
+    fn in_destination(&self, to: Destination, agent: AgentId) -> bool {
+        match to {
+            Destination::Agent(only) => only == agent,
+            Destination::Team(team) => self.members.contains(&(team, agent)),
+        }
+    }
+
+    fn present(&self) -> Vec<AgentId> {
+        self.agents.iter().filter(|(_, a)| *a == Availability::Here).map(|(id, _)| *id).collect()
+    }
+
+    fn present_in(&self, to: Destination) -> Vec<AgentId> {
+        self.present().into_iter().filter(|id| self.in_destination(to, *id)).collect()
+    }
+}
+
+impl Rule {
+    /// À revoir : étiquette archivée, ou plus personne qui puisse traiter une demande, même en absence.
+    #[must_use]
+    pub fn needs_review(&self, roster: &Roster) -> bool {
+        self.tag_archived
+            || !self.shares.0.iter().any(|s| roster.agents.iter().any(|(id, _)| roster.in_destination(s.to, *id)))
+    }
+
+    fn matches(&self, arrival: &Arrival) -> bool {
+        self.filters.language.is_none_or(|l| arrival.language == Some(l))
+            && self.filters.channel.is_none_or(|c| arrival.channel == c)
+            && self.filters.tag.is_none_or(|t| arrival.tags.contains(&t))
+    }
+
+    /// Le tirage des parts, puis celui de la personne. `None` : le reste au hasard, ou personne de la règle n'est présent.
+    /// La part d'une destination sans personne de présent va aux autres destinations de la règle.
+    fn pick(&self, roster: &Roster, draw: Draw) -> Option<AgentId> {
+        let (rank, draw) = draw.split(100)?;
+        if rank >= total(self.shares.0.iter().map(|s| s.percent)) {
+            return None;
+        }
+        let open: Vec<(Share, Vec<AgentId>)> =
+            self.shares.0.iter().map(|s| (*s, roster.present_in(s.to))).filter(|(_, ids)| !ids.is_empty()).collect();
+        let (mut rank, draw) = draw.split(total(open.iter().map(|(s, _)| s.percent)))?;
+        for (share, ids) in &open {
+            match rank.checked_sub(u64::from(share.percent)) {
+                Some(rest) => rank = rest,
+                None => return pick_assignee(ids, draw),
+            }
+        }
+        None
+    }
+}
+
+/// À qui donner une nouvelle demande : la première règle qui convient (celles à revoir sont sautées), sinon le hasard
+/// entre les présents ; `None` si personne n'est présent.
+#[must_use]
+pub fn give(rules: &[Rule], arrival: &Arrival, roster: &Roster, draw: Draw) -> Option<Given> {
+    let rule = rules.iter().find(|r| !r.needs_review(roster) && r.matches(arrival));
+    if let Some((rule, agent)) = rule.and_then(|r| Some((r.id, r.pick(roster, draw)?))) {
+        return Some(Given { agent, rule: Some(rule) });
+    }
+    // Le tirage des parts a pris le premier rang : la personne se tire dans ce qui reste, pas dans le même nombre.
+    let (_, rest) = draw.split(100)?;
+    pick_assignee(&roster.present(), rest).map(|agent| Given { agent, rule: None })
 }
 
 #[cfg(test)]
@@ -134,6 +301,139 @@ mod tests {
     fn conversation(millis: u64, random: u64) -> ConversationId {
         let fixed = (u128::from(millis) << 80) | (0x7 << 76) | (0b10 << 62);
         ConversationId::from_uuid(uuid::Uuid::from_u128(fixed | (u128::from(random) & Draw::RANDOM_BITS))).unwrap()
+    }
+
+    fn arrival(language: &str, tags: &[u128]) -> Arrival {
+        let tags = tags.iter().map(|n| TagId::from_uuid(uuid::Uuid::from_u128(*n)).unwrap()).collect();
+        Arrival { language: Locale::parse(language).ok(), channel: Channel::Email, tags }
+    }
+
+    fn rule(n: u128, filters: Filters, shares: &[(Destination, u8)]) -> Rule {
+        let shares = shares.iter().map(|(to, percent)| Share { to: *to, percent: *percent }).collect();
+        let id = RuleId::parse(&uuid::Uuid::from_u128(n).hyphenated().to_string()).unwrap();
+        Rule { id, filters, tag_archived: false, shares: Shares::new(shares).unwrap() }
+    }
+
+    fn here(ids: &[AgentId]) -> Roster {
+        Roster { agents: ids.iter().map(|id| (*id, Availability::Here)).collect(), members: vec![] }
+    }
+
+    /// Un tirage étalé sur les 62 bits, toujours le même pour un même rang.
+    fn draws(n: u64) -> impl Iterator<Item = Draw> {
+        (1..=n).map(|i| {
+            let mixed = i.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            Draw((mixed ^ (mixed >> 31)).wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 2)
+        })
+    }
+
+    #[test]
+    fn ac_p1_t13e_first_matching_rule_wins() {
+        let ids = agents(3);
+        let [a, b, c] = ids[..] else { panic!("trois agents") };
+        let tag = arrival("fr", &[7]).tags[0];
+        let arabic = Filters { language: Locale::parse("ar").ok(), ..Filters::default() };
+        let tagged = Filters { tag: Some(tag), channel: Some(Channel::Email), ..Filters::default() };
+        let rules = [
+            rule(1, arabic, &[(Destination::Agent(a), 100)]),
+            rule(2, tagged, &[(Destination::Agent(b), 100)]),
+            rule(3, tagged, &[(Destination::Agent(c), 100)]),
+        ];
+        for draw in draws(50) {
+            let given = |arrival| give(&rules, &arrival, &here(&ids), draw).map(|g| (g.agent, g.rule));
+            assert_eq!(given(arrival("ar", &[7])), Some((a, Some(rules[0].id))), "l'ordre décide");
+            assert_eq!(given(arrival("fr", &[7])), Some((b, Some(rules[1].id))));
+            assert_eq!(given(Arrival { channel: Channel::Widget, ..arrival("fr", &[7]) }).unwrap().1, None, "canal");
+            assert_eq!(given(arrival("fr", &[8])).unwrap().1, None, "autre étiquette");
+            assert_eq!(given(arrival("??", &[])).unwrap().1, None, "langue inconnue");
+        }
+    }
+
+    /// « Une fois sur deux à telle personne » : sa part est tenue, le reste va au hasard entre tous les présents.
+    #[test]
+    fn ac_p1_t13e_half_share_respected() {
+        let ids = agents(4);
+        let half = [rule(1, Filters::default(), &[(Destination::Agent(ids[0]), 50)])];
+        let given: Vec<_> = draws(20_000).filter_map(|d| give(&half, &arrival("fr", &[]), &here(&ids), d)).collect();
+        assert_eq!(given.len(), 20_000);
+        let by_rule = given.iter().filter(|g| g.rule.is_some()).count();
+        assert!((9_700..=10_300).contains(&by_rule), "{by_rule}");
+        assert!(given.iter().all(|g| g.rule.is_none() || g.agent == ids[0]));
+        for id in &ids {
+            let by_chance = given.iter().filter(|g| g.rule.is_none() && g.agent == *id).count();
+            assert!((2_300..=2_700).contains(&by_chance), "{by_chance}");
+        }
+    }
+
+    #[test]
+    fn ac_p1_t13e_absent_share_goes_to_the_others_of_the_rule() {
+        let ids = agents(4);
+        let shares =
+            [(Destination::Agent(ids[0]), 60), (Destination::Agent(ids[1]), 20), (Destination::Agent(ids[2]), 20)];
+        let rules = [rule(1, Filters::default(), &shares)];
+        let mut roster = here(&ids);
+        roster.agents[0].1 = Availability::Away;
+        let given: Vec<_> = draws(10_000).filter_map(|d| give(&rules, &arrival("fr", &[]), &roster, d)).collect();
+        assert!(given.iter().all(|g| g.rule.is_some()), "la règle a encore du monde");
+        let second = given.iter().filter(|g| g.agent == ids[1]).count();
+        let third = given.iter().filter(|g| g.agent == ids[2]).count();
+        assert!((4_700..=5_300).contains(&second) && second + third == 10_000, "{second} {third}");
+        roster.agents[1].1 = Availability::Away;
+        roster.agents[2].1 = Availability::Away;
+        let last = Some(Given { agent: ids[3], rule: None });
+        assert!(draws(50).all(|d| give(&rules, &arrival("fr", &[]), &roster, d) == last), "sinon, le hasard");
+    }
+
+    #[test]
+    fn ac_p1_t13e_team_member_present_receives_the_request() {
+        let ids = agents(4);
+        let team = |n| TeamId::parse(&uuid::Uuid::from_u128(n).hyphenated().to_string()).unwrap();
+        let mut roster = here(&ids);
+        roster.members = vec![(team(1), ids[0]), (team(1), ids[1]), (team(1), ids[2]), (team(2), ids[3])];
+        roster.agents[2].1 = Availability::Away;
+        let rules = [rule(1, Filters::default(), &[(Destination::Team(team(1)), 100)])];
+        let mut seen: Vec<_> = draws(100).map(|d| give(&rules, &arrival("fr", &[]), &roster, d).unwrap()).collect();
+        assert!(seen.iter().all(|g| g.rule == Some(rules[0].id)));
+        seen.sort_by_key(|g| g.agent);
+        seen.dedup();
+        assert_eq!(seen.iter().map(|g| g.agent).collect::<Vec<_>>(), ids[..2]);
+    }
+
+    /// Étiquette archivée, compte parti ou équipe vide : la règle est à revoir, et la suivante décide.
+    #[test]
+    fn ac_p1_t13e_rule_to_review_is_skipped() {
+        let ids = agents(3);
+        let [a, b, gone] = ids[..] else { panic!("trois agents") };
+        let empty = TeamId::parse(&uuid::Uuid::from_u128(9).hyphenated().to_string()).unwrap();
+        let roster = here(&[a, b]);
+        let next = rule(2, Filters::default(), &[(Destination::Agent(b), 100)]);
+        let archived = Rule { tag_archived: true, ..rule(1, Filters::default(), &[(Destination::Agent(a), 100)]) };
+        let left = rule(1, Filters::default(), &[(Destination::Agent(gone), 100)]);
+        let nobody = rule(1, Filters::default(), &[(Destination::Team(empty), 100)]);
+        for broken in [archived, left, nobody] {
+            assert!(broken.needs_review(&roster));
+            let given = give(&[broken, next.clone()], &arrival("fr", &[]), &roster, Draw(3));
+            assert_eq!(given, Some(Given { agent: b, rule: Some(next.id) }));
+        }
+        let mut away = roster.clone();
+        away.agents[1].1 = Availability::Away;
+        assert!(!next.needs_review(&away), "une absence passe, la règle reste bonne");
+        assert_eq!(give(&[], &arrival("fr", &[]), &Roster::default(), Draw(3)), None, "personne");
+    }
+
+    #[test]
+    fn ac_p1_t13e_shares_are_bounded() {
+        let ids = agents(limits::ROUTING_SHARES_MAX + 1);
+        let shares = |parts: &[(usize, u8)]| {
+            Shares::new(parts.iter().map(|(n, p)| Share { to: Destination::Agent(ids[*n]), percent: *p }).collect())
+        };
+        assert_eq!(shares(&[(0, 60), (1, 40)]).unwrap().as_slice().len(), 2);
+        assert_eq!(shares(&[]), Err(SharesError::Empty));
+        assert_eq!(shares(&[(0, 60), (1, 41)]), Err(SharesError::Percent));
+        assert_eq!(shares(&[(0, 60), (1, 0)]), Err(SharesError::Percent));
+        assert_eq!(shares(&[(0, 10), (0, 10)]), Err(SharesError::Repeated));
+        let many: Vec<_> = (0..=limits::ROUTING_SHARES_MAX).map(|n| (n, 1)).collect();
+        assert_eq!(shares(&many), Err(SharesError::TooMany));
+        assert!(shares(&many[1..]).is_ok());
     }
 
     proptest::proptest! {

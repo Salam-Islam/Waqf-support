@@ -702,6 +702,11 @@ pub const TAG_PROPOSALS_PER_AGENT: usize = 5;
 pub const TAG_PROPOSALS_MAX: usize = 100;
 /// Tri d'une conversation (P1-T11a) : agents proposés à l'assignation, au plus.
 pub const ASSIGNABLE_AGENTS_MAX: usize = 200;
+/// Répartition des nouvelles demandes (P1-T13e) : règles au plus, et destinations d'une règle au plus.
+pub const ROUTING_RULES_MAX: usize = 50;
+pub const ROUTING_SHARES_MAX: usize = 10;
+/// Équipes lues pour les règles, au plus ; autant d'agents par équipe qu'il y en a d'assignables.
+pub const TEAMS_MAX: usize = 50;
 /// Un email daté de plus longtemps n'est donné à personne (P1-T13d) : c'est une ancienne boîte relevée pour la première
 /// fois, pas une demande qui arrive.
 pub const ROUTING_MAX_AGE: Duration = Duration::from_hours(7 * 24);
