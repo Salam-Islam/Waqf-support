@@ -32,6 +32,8 @@ pub enum FullExportError {
     Blobs,
     #[error("trop de contenus pour un export : rien n'est écrit")]
     TooLarge,
+    #[error("une personne a été effacée pendant l'export : rien n'est écrit, à relancer")]
+    ErasedMeanwhile,
     #[error(transparent)]
     Folder(#[from] ExportError),
     #[error(transparent)]
@@ -317,12 +319,14 @@ pub const FORMAT: &str = "full-export-v1";
 const FETCH: &str = "FETCH 1 FROM export_rows";
 
 /// Contenus encore gardés : la même règle que `erasure::clean_blob`, qui supprime les autres. Un contenu purgé ou effacé,
-/// même encore sur le disque, n'en est pas.
+/// même encore sur le disque, n'en est pas ; ni un brut effacé que la base a retrouvé après une restauration (`erased_raws`).
 const KEPT: &str = "SELECT blob_sha256 FROM attachments WHERE purged_at IS NULL
      UNION SELECT rendered_sha256 FROM attachments WHERE purged_at IS NULL AND rendered_sha256 IS NOT NULL
      UNION SELECT blob_sha256 FROM reply_files WHERE purged_at IS NULL
      UNION SELECT raw_sha256 FROM inbound_emails i WHERE raw_sha256 IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)
+              AND (NOT EXISTS (SELECT 1 FROM erased_raws e WHERE e.raw_sha256 = i.raw_sha256)
+                   OR EXISTS (SELECT 1 FROM messages m WHERE m.raw_blob_sha256 = i.raw_sha256 AND NOT message_of_erased(m.id)))
      ORDER BY 1 LIMIT $1";
 
 /// Exporte tout dans `dir`, qui ne doit pas exister et dont le parent est fermé (0700). Le dossier paraît entier sous son
@@ -336,19 +340,29 @@ pub async fn export<B: BlobStore + ?Sized>(
     now: Timestamp,
 ) -> Result<Exported, FullExportError> {
     let mut folder = Folder::create(Target { dir, bounds: Bounds::default() })?;
-    let (tables, kept) = read_tables(conn, &folder.temp).await?;
+    let Snapshot { tables, kept, erasures } = read_tables(conn, &folder.temp).await?;
     let (files, missing) = copy_files(blobs, &mut folder, &kept)?;
     let done = Exported { tables, files, missing };
     folder.file("manifest.json", format!("{:#}\n", manifest(&done, now)).as_bytes())?;
-    record(conn, cap, &done).await?;
+    record(conn, cap, &done, erasures).await?;
     folder.publish(dir)?;
     Ok(done)
 }
 
+/// L'instantané lu en base.
+struct Snapshot {
+    tables: Vec<Written>,
+    kept: Vec<RawSha256>,
+    /// Personnes déjà effacées : revérifié avant que l'export paraisse.
+    erasures: i64,
+}
+
+const ERASURES: &str = "SELECT count(*) FROM contact_erasures";
+
 /// Écrit `<table>.jsonl` pour chaque table, une ligne JSON par ligne de la base, et rend les empreintes des contenus gardés.
 /// Tout est lu dans une transaction `REPEATABLE READ` en lecture seule, ligne par ligne : la mémoire ne dépend pas de la
 /// taille des tables.
-async fn read_tables(conn: &mut PgConnection, dir: &Path) -> Result<(Vec<Written>, Vec<RawSha256>), FullExportError> {
+async fn read_tables(conn: &mut PgConnection, dir: &Path) -> Result<Snapshot, FullExportError> {
     let mut tx = conn.begin().await?;
     sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
     let mut done = Vec::with_capacity(TABLES.len());
@@ -371,11 +385,13 @@ async fn read_tables(conn: &mut PgConnection, dir: &Path) -> Result<(Vec<Written
     }
     let most = i64::try_from(limits::FULL_EXPORT_FILES_MAX).map_err(|_| FullExportError::TooLarge)?;
     let kept: Vec<Vec<u8>> = sqlx::query_scalar(KEPT).bind(most.saturating_add(1)).fetch_all(&mut *tx).await?;
+    let erasures: i64 = sqlx::query_scalar(ERASURES).fetch_one(&mut *tx).await?;
     tx.rollback().await?;
     if kept.len() > limits::FULL_EXPORT_FILES_MAX {
         return Err(FullExportError::TooLarge);
     }
-    Ok((done, kept.into_iter().map(sha_of).collect::<Result<_, _>>()?))
+    let kept = kept.into_iter().map(sha_of).collect::<Result<_, _>>()?;
+    Ok(Snapshot { tables: done, kept, erasures })
 }
 
 /// Copie chaque contenu dans `files/<empreinte>`, et dit son état dans `files.jsonl`. Un contenu absent ou abîmé n'arrête
@@ -428,8 +444,14 @@ fn manifest(done: &Exported, now: Timestamp) -> Value {
     })
 }
 
-/// La ligne d'audit, validée avant que l'export paraisse : l'auteur et des nombres.
-async fn record(conn: &mut PgConnection, cap: &CanExportEverything, done: &Exported) -> Result<(), FullExportError> {
+/// La ligne d'audit, validée avant que l'export paraisse : l'auteur et des nombres. Une personne effacée depuis l'instantané
+/// fait échouer l'export : ses données y seraient encore.
+async fn record(
+    conn: &mut PgConnection,
+    cap: &CanExportEverything,
+    done: &Exported,
+    erasures: i64,
+) -> Result<(), FullExportError> {
     let corrupt = |_| RepoError::Corrupt;
     let mut details = AuditDetails::new();
     for (name, count) in [("files", done.files), ("missing", done.missing)] {
@@ -444,6 +466,9 @@ async fn record(conn: &mut PgConnection, cap: &CanExportEverything, done: &Expor
         details,
     };
     let mut tx = conn.begin().await?;
+    if sqlx::query_scalar::<_, i64>(ERASURES).fetch_one(&mut *tx).await? != erasures {
+        return Err(FullExportError::ErasedMeanwhile);
+    }
     audit::append(&mut tx, &entry).await?;
     Ok(tx.commit().await?)
 }

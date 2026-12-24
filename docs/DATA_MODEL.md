@@ -1094,11 +1094,12 @@ Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`),
 ## Export complet de portabilité (SPEC F-GDPR-3)
 
 **Existe en partie (P2-T13a, T13b)** : `store::full_export::export` (capacité `CanExportEverything`, D21) ; rien ne l'appelle encore. Le dossier (0700,
-fichiers 0600) paraît entier sous son nom, après la ligne d'audit `data.exported` (auteur et nombres), ou pas du tout. Format `full-export-v1` :
+fichiers 0600) paraît entier sous son nom, après la ligne d'audit `data.exported` (auteur et nombres), ou pas du tout ; si une personne est effacée pendant la copie, l'export est refusé.
+Si le renommage final échoue, la ligne d'audit reste sans dossier. Format `full-export-v1` :
 - `<table>.jsonl` : une ligne JSON par ligne de la table (`to_jsonb` de PostgreSQL : `bytea` en `\x…`, dates ISO 8601), colonnes calculées comprises ;
 - `files/<sha256>` : chaque contenu de `blob_dir` encore gardé (emails bruts, pièces jointes et leur copie, fichiers des réponses), sous son empreinte,
-  celle que citent les tables. Un contenu purgé ou effacé n'y est jamais ;
-- `files.jsonl` : `sha256`, `state` (`present`, `absent` du stockage, `damaged`) et `bytes` de chacun. Un contenu absent ou abîmé n'arrête pas l'export ;
+  celle que citent les tables. Un contenu purgé ou effacé avant l'export n'y est jamais ;
+- `files.jsonl` : `sha256`, `state` (`present`, `absent` du stockage, `damaged`) et `bytes` de chacun. Un contenu absent (perdu, ou purgé pendant la copie) ou abîmé n'arrête pas l'export ;
 - `manifest.json` : `format`, `exported_at_unix_micros`, `schema_version` (dernière migration), `tables` (`table`, `rows`, `sha256` du fichier),
   `left_out` (`table`, `reason`) et `files` (`present`, `missing`).
 

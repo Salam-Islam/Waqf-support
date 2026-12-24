@@ -9,7 +9,8 @@ use domain::authz::can_export_everything;
 use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::{AgentId, Role, Timestamp};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::postgres::PgConnectOptions;
+use sqlx::{Connection, PgConnection, PgPool};
 use store::contact_export::ExportError;
 use store::full_export::{Exported, FullExportError, LEFT_OUT, TABLES, export};
 
@@ -65,6 +66,22 @@ struct Blobs {
     absent: Option<u8>,
     damaged: Option<u8>,
     down: bool,
+    /// Pendant la lecture d'un contenu, une personne est effacée par une autre connexion.
+    erase: Option<PgConnectOptions>,
+}
+
+/// `get` n'est pas asynchrone : l'effacement passe par un fil à lui.
+fn erase_someone(options: PgConnectOptions) -> Result<(), BlobError> {
+    let work = move || -> Result<(), sqlx::Error> {
+        tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
+            let mut conn = PgConnection::connect_with(&options).await?;
+            let sql =
+                "INSERT INTO contact_erasures (contact_id, erased_at) VALUES ($1::uuid, now()) ON CONFLICT DO NOTHING";
+            sqlx::query(sql).bind(testkit::erasure::KARIM).execute(&mut conn).await?;
+            conn.close().await
+        })
+    };
+    std::thread::spawn(work).join().map_err(|_| BlobError::Unavailable)?.map_err(|_| BlobError::Unavailable)
 }
 
 impl BlobStore for Blobs {
@@ -72,6 +89,9 @@ impl BlobStore for Blobs {
         Err(BlobError::Unavailable)
     }
     fn get(&self, key: RawSha256) -> Result<Option<Vec<u8>>, BlobError> {
+        if let Some(options) = &self.erase {
+            erase_someone(options.clone())?;
+        }
         let first = Some(key.as_bytes()[0]);
         match () {
             () if self.down => Err(BlobError::Unavailable),
@@ -131,52 +151,75 @@ async fn ac_p2_t13_tables_written_with_counts_and_digests() -> TestResult {
     Ok(())
 }
 
-/// Chaque contenu encore gardé est copié sous son empreinte ; un contenu purgé ne l'est pas, un absent ou un abîmé est dit.
+/// Premier octet (en hexadécimal) de chaque contenu copié : le jeu de données répète un octet par contenu.
+async fn copied(pool: &PgPool, room: &Room, name: &str) -> TestResult<Vec<String>> {
+    let dir = room.0.join(name);
+    let done = run(pool, &Blobs::default(), &dir).await??;
+    let found = names(&dir.join("files"))?;
+    assert_eq!((done.files, done.missing), (found.len(), 0));
+    for sha in &found {
+        assert_eq!(&fs::read_to_string(dir.join("files").join(sha))?, sha, "rangé sous une autre empreinte");
+    }
+    Ok(found.iter().map(|sha| sha.chars().take(2).collect()).collect())
+}
+
+/// Chaque contenu encore gardé est copié sous son empreinte, et aucun contenu purgé ou effacé, source par source.
 #[tokio::test]
-async fn ac_p2_t13_kept_files_copied_and_the_missing_told() -> TestResult {
+async fn ac_p2_t13_only_kept_files_are_copied() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     testkit::erasure::seed(&pool).await?;
-    let room = Room::new("files")?;
-    let whole = room.0.join("entier");
-    let done = run(&pool, &Blobs::default(), &whole).await??;
-    let all = names(&whole.join("files"))?;
-    assert!(all.len() > 2, "{all:?}");
-    assert_eq!((done.files, done.missing), (all.len(), 0));
-    for name in &all {
-        assert_eq!(&fs::read_to_string(whole.join("files").join(name))?, name);
-    }
-    let raws: Vec<String> =
-        sqlx::query_scalar("SELECT encode(raw_sha256, 'hex') FROM inbound_emails WHERE status = 'stored'")
-            .fetch_all(&pool)
-            .await?;
-    let attached: Vec<String> =
-        sqlx::query_scalar("SELECT encode(blob_sha256, 'hex') FROM attachments WHERE purged_at IS NULL")
-            .fetch_all(&pool)
-            .await?;
-    assert!(!raws.is_empty() && !attached.is_empty());
-    assert!(raws.iter().chain(&attached).all(|sha| all.contains(sha)), "{all:?}");
+    let room = Room::new("gardes")?;
+    assert_eq!(copied(&pool, &room, "tout").await?, ["01", "02", "04", "a1", "a2", "a3", "f1"]);
+    // Deux bruts effacés que la base a retrouvés : 04 porte encore le message d'une personne non effacée.
+    let raws = "INSERT INTO erased_raws (raw_sha256) VALUES (decode(repeat('02', 32), 'hex')), (decode(repeat('04', 32), 'hex'))";
+    sqlx::query(raws).execute(&pool).await?;
+    assert_eq!(copied(&pool, &room, "effaces").await?, ["01", "04", "a1", "a2", "a3", "f1"]);
+    let purge = "INSERT INTO inbound_purges (inbound_id, reason, purged_at)
+                 SELECT id, 'retention', now() FROM inbound_emails WHERE raw_sha256 = decode(repeat('01', 32), 'hex')";
+    sqlx::query(purge).execute(&pool).await?;
+    assert_eq!(copied(&pool, &room, "bruts").await?, ["04", "a1", "a2", "a3", "f1"]);
+    sqlx::query("UPDATE attachments SET purged_at = now() WHERE filename LIKE 'nadia%'").execute(&pool).await?;
+    assert_eq!(copied(&pool, &room, "jointes").await?, ["04", "a3", "f1"], "a3 sert encore à Karim");
+    // Sans le garde-fou de la base, qui exige une demande fermée depuis longtemps.
+    let purge = "SET LOCAL session_replication_role = replica; UPDATE reply_files SET purged_at = now()";
+    sqlx::raw_sql(purge).execute(&pool).await?;
+    assert_eq!(copied(&pool, &room, "envoyes").await?, ["04", "a3"]);
+    Ok(())
+}
 
-    let first = |name: Option<&String>| -> TestResult<u8> { Ok(u8::from_str_radix(&name.ok_or("nom")?[..2], 16)?) };
-    let (absent, damaged) = (first(all.first())?, first(all.last())?);
-    assert_ne!(absent, damaged);
-    let holed = room.0.join("troue");
-    let blobs = Blobs { absent: Some(absent), damaged: Some(damaged), down: false };
-    let done = run(&pool, &blobs, &holed).await??;
-    let listed = lines(&holed.join("files.jsonl"))?;
-    let count = |state: &str| listed.iter().filter(|line| line["state"] == state).count();
-    assert!(count("absent") > 0 && count("damaged") > 0);
-    assert_eq!((done.files, done.missing), (count("present"), count("absent") + count("damaged")));
-    assert_eq!(listed.len(), all.len());
-    assert_eq!(names(&holed.join("files"))?.len(), done.files);
-    let manifest: Value = serde_json::from_slice(&fs::read(holed.join("manifest.json"))?)?;
-    assert_eq!(manifest["files"], serde_json::json!({ "present": done.files, "missing": done.missing }));
+/// Un contenu absent ou abîmé n'arrête pas l'export : `files.jsonl` et le bilan le disent.
+#[tokio::test]
+async fn ac_p2_t13_missing_files_are_told() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    let room = Room::new("manques")?;
+    let dir = room.0.join("export");
+    let blobs = Blobs { absent: Some(0x01), damaged: Some(0xf1), ..Blobs::default() };
+    let done = run(&pool, &blobs, &dir).await??;
+    assert_eq!((done.files, done.missing), (5, 2));
+    let listed = lines(&dir.join("files.jsonl"))?;
+    let states: Vec<_> = listed.iter().filter_map(|line| line["state"].as_str()).collect();
+    assert_eq!(states, ["absent", "present", "present", "present", "present", "present", "damaged"]);
+    assert_eq!(listed[0], serde_json::json!({ "sha256": "01".repeat(32), "state": "absent", "bytes": null }));
+    assert_eq!(listed[1], serde_json::json!({ "sha256": "02".repeat(32), "state": "present", "bytes": 64 }));
+    assert_eq!(names(&dir.join("files"))?.len(), 5);
+    let manifest: Value = serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)?;
+    assert_eq!(manifest["files"], serde_json::json!({ "present": 5, "missing": 2 }));
+    Ok(())
+}
 
-    sqlx::query("UPDATE attachments SET purged_at = now()").execute(&pool).await?;
-    let purged = room.0.join("purge");
-    run(&pool, &Blobs::default(), &purged).await??;
-    let left = names(&purged.join("files"))?;
-    assert!(left.len() < all.len());
-    assert!(raws.iter().all(|sha| left.contains(sha)));
+/// Une personne effacée pendant la copie des fichiers : rien ne paraît, ses données y seraient encore.
+#[tokio::test]
+async fn ac_p2_t13_erasure_during_the_export_refuses_it() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    let room = Room::new("efface")?;
+    let blobs = Blobs { erase: Some(pool.connect_options().as_ref().clone()), ..Blobs::default() };
+    let done = run(&pool, &blobs, &room.0.join("export")).await?;
+    assert!(matches!(done, Err(FullExportError::ErasedMeanwhile)), "{done:?}");
+    assert_eq!(names(&room.0)?, BTreeSet::new());
+    assert_eq!(audited(&pool).await?, Vec::<String>::new());
+    run(&pool, &Blobs::default(), &room.0.join("export")).await??;
     Ok(())
 }
 
@@ -194,8 +237,8 @@ async fn ac_p2_t13_export_is_whole_private_and_audited() -> TestResult {
 
     let done = run(&pool, &Blobs::default(), &dir).await??;
     assert_eq!(names(&room.0)?, BTreeSet::from(["export".to_owned()]));
-    let line = format!("{}|{{\"files\": {}, \"missing\": 0}}", testkit::erasure::ADMIN, done.files);
-    assert_eq!(audited(&pool).await?, [line.clone()]);
+    let line = [format!("{}|{{\"files\": {}, \"missing\": 0}}", testkit::erasure::ADMIN, done.files)];
+    assert_eq!(audited(&pool).await?, line);
     for (path, mode) in [(dir.clone(), 0o700), (dir.join("files"), 0o700), (dir.join("messages.jsonl"), 0o600)] {
         assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, mode, "{}", path.display());
     }
@@ -204,7 +247,7 @@ async fn ac_p2_t13_export_is_whole_private_and_audited() -> TestResult {
     fs::set_permissions(&room.0, fs::Permissions::from_mode(0o755))?;
     let open = run(&pool, &Blobs::default(), &room.0.join("autre")).await?;
     assert!(matches!(open, Err(FullExportError::Folder(ExportError::Parent))), "{open:?}");
-    assert_eq!(audited(&pool).await?, [line]);
+    assert_eq!(audited(&pool).await?, line);
     Ok(())
 }
 
