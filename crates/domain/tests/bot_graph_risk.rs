@@ -10,7 +10,7 @@ fn l(code: &str) -> Locale {
     Locale::parse(code).unwrap()
 }
 
-/// Un message, puis un bloc Boutons d'un seul bouton ; textes en français et en anglais.
+/// Un message, puis un bloc Boutons de deux boutons ; textes en français et en anglais.
 #[cfg(test)]
 fn graph(message: [&str; 2], button: [&str; 2]) -> Graph {
     let b = |n| BlockId::new(n).unwrap();
@@ -24,7 +24,10 @@ fn graph(message: [&str; 2], button: [&str; 2]) -> Graph {
         BlockKind::Message { text: both(message), next: Some(b(3)) },
         BlockKind::Buttons {
             text: both(["Un choix ?", "A choice?"]),
-            buttons: vec![Button { label: label.unwrap(), next: Some(b(4)) }],
+            buttons: vec![
+                Button { label: label.unwrap(), next: Some(b(4)) },
+                Button { label: Texts::new(vec![(l("fr"), Label::parse("Non").unwrap())]).unwrap(), next: Some(b(4)) },
+            ],
         },
         BlockKind::Team,
     ];
