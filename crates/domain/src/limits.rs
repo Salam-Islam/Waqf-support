@@ -299,8 +299,22 @@ pub const WIDGET_RATE_ADMITTED_PER_NETWORK: u32 = 30;
 pub const WIDGET_RATE_GLOBAL: u32 = 120;
 /// Corps d'une demande en JSON : le message le plus lourd (`WIDGET_MESSAGE_RAW_MAX_BYTES`), échappements et champs compris.
 pub const WIDGET_BODY_MAX_BYTES: usize = 64 * KIB;
-/// Durée d'une requête du formulaire, lecture du corps comprise : au-delà, elle est abandonnée et sa transaction annulée.
+/// Durée d'une requête du formulaire, lecture du corps comprise (hors fichiers joints) : au-delà, elle est abandonnée et sa transaction annulée.
 pub const WIDGET_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Fichiers joints à une demande (P3-T3d) : envois reçus en même temps, en tout et par réseau (chacun tient en mémoire jusqu'à deux
+/// fois `WIDGET_MAX_ATTACHMENTS_BYTES`, le temps de séparer les fichiers), à part de ceux de l'équipe ; au-delà, 429. Un envoi figé rend sa place après `WIDGET_UPLOAD_STALL_MAX`, un envoi
+/// lent après `WIDGET_UPLOAD_MAX` (10 Mio à 57 Kio/s).
+pub const WIDGET_UPLOADS_MAX: usize = 6;
+pub const WIDGET_UPLOADS_PER_NETWORK: usize = 2;
+pub const WIDGET_UPLOAD_STALL_MAX: Duration = Duration::from_secs(15);
+pub const WIDGET_UPLOAD_MAX: Duration = Duration::from_mins(3);
+/// Volume de fichiers gardés par jour, en Mio commencés, en tout et par réseau : gardés 90 jours, au plus environ 27 Gio.
+/// Au-delà, les fichiers sont refusés, jamais une demande sans fichier.
+pub const WIDGET_FILES_WINDOW: Duration = Duration::from_hours(24);
+pub const WIDGET_FILES_MIB: u32 = 300;
+pub const WIDGET_FILES_MIB_PER_NETWORK: u32 = 60;
+/// Après un refus, la suite de l'envoi est lue sans être gardée pendant ce temps au plus.
+pub const WIDGET_DRAIN_MAX: Duration = Duration::from_secs(5);
 /// Sites admis à montrer le formulaire (`widget_origins`), en plus du nôtre.
 pub const WIDGET_ORIGINS_MAX: usize = 20;
 
@@ -448,6 +462,10 @@ pub const AUDIT_EXPORT_MAX_ROWS: usize = 100_000;
 pub const AUDIT_EXPORT_MAX_BYTES: usize = 32 * MIB;
 /// Lignes lues par requête pendant un export (la mémoire ne dépend pas du nombre de lignes en attente).
 pub const AUDIT_EXPORT_PAGE_ROWS: usize = 1_000;
+/// Entrées du journal par page de `/admin/audit` (P2-T24).
+pub const AUDIT_PAGE_MAX: u16 = 50;
+/// Comptes proposés par le filtre « acteur » du journal (P2-T24).
+pub const AUDIT_ACTORS_MAX: u16 = 200;
 /// Fichier d'un secret lu au démarrage (`$CREDENTIALS_DIRECTORY/<nom>`).
 pub const SECRET_FILE_MAX_BYTES: usize = 4 * KIB;
 
@@ -653,6 +671,10 @@ pub const TAG_SLUG_MAX_CHARS: usize = 40;
 pub const TAG_LABEL_MAX_CHARS: usize = 60;
 /// Catalogue de tags (P1-T11b1b) : nombre de tags au plus, archivés compris.
 pub const TAG_CATALOGUE_MAX: usize = 500;
+/// Description d'une étiquette (P2-T26a) : en caractères ; la même borne est un `CHECK` de la migration 0114.
+pub const TAG_DESCRIPTION_MAX_CHARS: usize = 300;
+/// Fusion d'étiquettes (P2-T26a) : demandes touchées au plus par la transaction ; au-delà la fusion est refusée.
+pub const TAG_MERGE_MAX_CONVERSATIONS: u32 = 5000;
 /// Tri d'une conversation (P1-T11a) : agents proposés à l'assignation, au plus.
 pub const ASSIGNABLE_AGENTS_MAX: usize = 200;
 /// Tri d'une conversation : durée du report par défaut (« Reporter », touche z), en secondes (24 h).
@@ -662,8 +684,8 @@ pub const SNOOZE_PRESET_SECS: u64 = 86_400;
 pub const SNOOZE_CHOICES_SECS: [u64; 5] = [3_600, 14_400, SNOOZE_PRESET_SECS, 259_200, 604_800];
 /// Tri d'une conversation : formulaire de deux champs courts (`version`, `value`).
 pub const TRIAGE_FORM_MAX_BYTES: usize = KIB;
-/// Page `/admin/tags` : formulaire de création (slug, trois libellés de 60 caractères au plus, couleur) ou corps vide.
-pub const TAG_FORM_MAX_BYTES: usize = 4 * KIB;
+/// Page `/admin/tags` : formulaire de création (slug ou description, trois libellés de 60 caractères au plus, couleur) ou corps vide.
+pub const TAG_FORM_MAX_BYTES: usize = 8 * KIB;
 /// Page `/admin/emails` (P1-T2) : emails non traités listés, au plus.
 pub const UNPROCESSED_EMAILS_PAGE_MAX: u16 = 200;
 /// Page `/admin/team` (« Équipe », P5-T14d2a) : comptes actifs listés, au plus.

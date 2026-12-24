@@ -13,7 +13,7 @@ pub(crate) struct Asset {
 }
 
 /// htmx 4.0.2 (paquet npm `htmx.org`, `dist/htmx.min.js`) puis l'extension maison qui l'adapte à la CSP. L'ordre compte.
-/// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil), `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme, brouillon gardé dans l'onglet et enregistré toutes les 5 s, texte rendu après « Annuler l'envoi », présence « écrit »).
+/// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil) et sur les `time[data-local]` (journal d'audit), `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme, brouillon gardé dans l'onglet et enregistré toutes les 5 s, texte rendu après « Annuler l'envoi », présence « écrit »).
 /// `waqf-keys.js` n'agit que sur les pages qui portent l'aide des raccourcis, `waqf-palette.js` que sur celles qui portent la palette `#palette` (les mêmes : tout l'outil sauf avant la connexion). `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion, `waqf-search.js` que sur la page « Demandes » (`main.recherche`).
 pub(crate) const SCRIPTS: [Asset; 9] = [
     Asset {
@@ -44,7 +44,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-time.js",
-        integrity: "sha384-5nAA93kjwKfy6lw9ET15ZGN1l3RYsnQamyXlyNo1ksbkAf5pSVnl8o1O3ePs6yYs",
+        integrity: "sha384-mNGPaHpRRqaGIAjHojazxXfpS1zxtf9VkdYwhY+de6bkUtDpj/z/Dt8FrmWZdq8Y",
         body: include_bytes!("../static/waqf-time.js"),
     },
     Asset {

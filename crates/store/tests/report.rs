@@ -4,8 +4,9 @@
 use std::time::{Duration, Instant};
 
 use domain::authz::{CanSeeAgentFigures, can_see_agent_figures, can_see_reports};
+use domain::conversation::Priority;
 use domain::report::{Period, WeekFigures};
-use domain::sla::SlaPolicy;
+use domain::sla::{SlaPolicy, SlaTargets};
 use domain::{AgentId, Role, Timestamp};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -561,5 +562,26 @@ async fn ac_p2_t6b_agent_figures_match_dataset() -> R {
     account(&pool, "De trop", "agent", false).await?;
     let refused = report::agents(&ro, &cap(Role::Admin, None)?, &period(1)?).await;
     assert!(matches!(refused, Err(ReportError::TooMany)), "{refused:?}");
+    Ok(())
+}
+
+/// F-REPORT-1 : aucun objectif n'est figé sur la demande ; c'est celui de sa priorité du moment, même changée après sa
+/// résolution, dans la politique donnée à la lecture.
+#[tokio::test]
+async fn ac_p2_t28_target_follows_current_priority() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = conv(&pool, M, "email", false, None).await?;
+    event(&pool, &id, M + 5 * HOUR, "", None).await?;
+    resolve_by_agent(&pool, &id, M + 10 * HOUR).await?;
+    let policy = SlaPolicy::default().with(Priority::Urgent, SlaTargets::from_hours(1, 2)?);
+    let ro = ro(&pool).await?;
+    let within = async || -> R<(u64, u64)> {
+        let weeks = report::weekly(&ro, &period(1)?, &policy).await?;
+        let week = weeks.first().ok_or("une semaine")?;
+        Ok((week.first_response.within_target, week.resolution.within_target))
+    };
+    assert_eq!(within().await?, (1, 1), "priorité normale : 24 h et 72 h");
+    sqlx::query("UPDATE conversations SET priority = 'urgent' WHERE id = $1::uuid").bind(&id).execute(&pool).await?;
+    assert_eq!(within().await?, (0, 0), "devenue urgente : 1 h et 2 h");
     Ok(())
 }

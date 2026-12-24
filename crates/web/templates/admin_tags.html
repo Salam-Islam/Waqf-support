@@ -16,6 +16,7 @@
 <th scope="col">{{ tr.msg("admin-tags-label-ar") }}</th>
 <th scope="col">{{ tr.msg("admin-tags-label-en") }}</th>
 <th scope="col">{{ tr.msg("admin-tags-color") }}</th>
+<th scope="col">{{ tr.msg("admin-tags-description") }}</th>
 <th scope="col">{{ tr.msg("admin-tags-state") }}</th>
 <th scope="col">{{ tr.msg("admin-tags-action") }}</th>
 </tr>
@@ -28,13 +29,16 @@
 <td><bdi>{{ r.ar }}</bdi></td>
 <td><bdi>{{ r.en }}</bdi></td>
 <td><svg class="tag-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="{{ r.color }}"/></svg><span class="visually-hidden">{{ r.color }}</span></td>
-<td>{% if r.archived %}{{ tr.msg("admin-tags-archived") }}{% else %}{{ tr.msg("admin-tags-active") }}{% endif %}</td>
+<td dir="auto">{{ r.description }}</td>
+<td>{% if let Some(into) = r.merged_into %}{{ tr.msg("admin-tags-merged-into") }} <bdi>{{ into }}</bdi>{% elif r.archived %}{{ tr.msg("admin-tags-archived") }}{% else %}{{ tr.msg("admin-tags-active") }}{% endif %}</td>
 <td>
-{%- if r.archived %}
+{%- if r.merged_into.is_some() %}
+{%- elif r.archived %}
 <form hx-post="/admin/tags/{{ r.id }}/restore" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <button class="button-neutral" aria-describedby="tag-{{ r.slug }}">{{ tr.msg("admin-tags-restore") }}</button>
 </form>
 {%- else %}
+<a class="btn-2" href="/admin/tags/{{ r.id }}" aria-describedby="tag-{{ r.slug }}">{{ tr.msg("admin-tags-edit") }}</a>
 <form hx-post="/admin/tags/{{ r.id }}/archive" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <button class="button-neutral" aria-describedby="tag-{{ r.slug }}">{{ tr.msg("admin-tags-archive") }}</button>
 </form>

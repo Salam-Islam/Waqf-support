@@ -368,3 +368,12 @@ fn ac_p2_t6b_who_sees_agent_figures() -> TestResult {
     }
     Ok(())
 }
+
+/// P2-T24 : le journal se lit avec D18 (administrateur et propriétaire), jamais sinon.
+#[test]
+fn ac_p2_t24_audit_reading_follows_d18() -> TestResult {
+    for (role, allowed) in [(Role::Viewer, false), (Role::Agent, false), (Role::Admin, true), (Role::Owner, true)] {
+        assert_eq!(authz::can_read_audit(&active(3, role)?).is_ok(), allowed, "{role:?}");
+    }
+    Ok(())
+}

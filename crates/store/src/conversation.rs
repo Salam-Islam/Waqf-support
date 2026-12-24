@@ -726,7 +726,7 @@ async fn write_tags(tx: &mut PgConnection, conversation: &str, events: &[Event])
             Event::Tagged { tag } => {
                 let added = sqlx::query(
                     "INSERT INTO conversation_tags (conversation_id, tag_id)
-                     SELECT $1::uuid, id FROM tags WHERE id = $2::uuid AND archived_at IS NULL",
+                     SELECT $1::uuid, id FROM tags WHERE id = $2::uuid AND archived_at IS NULL FOR SHARE",
                 )
                 .bind(conversation)
                 .bind(tag.as_uuid().to_string())

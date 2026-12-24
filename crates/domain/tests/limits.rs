@@ -341,3 +341,9 @@ fn ac_p4_t2c_feedback_limits_match_brief() {
     assert_eq!((limits::ARTICLE_FEEDBACK_MAX, limits::ARTICLE_FEEDBACK_SHOWN), (100_000, 20));
     assert_eq!(limits::ARTICLE_FEEDBACK_KEEP, hour * 24 * 180);
 }
+
+/// P2-T26a : formulaire de modification d'une étiquette.
+#[test]
+fn ac_p2_t26_tag_form_limit() {
+    assert_eq!(limits::TAG_FORM_MAX_BYTES, 8_192);
+}

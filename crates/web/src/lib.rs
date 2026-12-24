@@ -3,9 +3,11 @@
 
 mod access_log;
 mod add_passkey;
+mod admin_audit;
 mod admin_emails;
 mod admin_settings;
 mod admin_tags;
+mod admin_tags_edit;
 mod admin_team;
 mod admin_team_invite;
 mod admin_team_member;
@@ -14,6 +16,7 @@ mod attachment;
 pub mod client_ip;
 mod clock;
 pub mod contact_challenge;
+mod contact_files;
 mod contact_form;
 mod conversation_page;
 mod csrf;
@@ -398,6 +401,7 @@ fn build(
         )
         .route("/reports", get(reports::page))
         .route("/reports/csv", get(reports::export))
+        .route("/admin/audit", get(admin_audit::page))
         .route("/admin/emails", get(admin_emails::page))
         .route("/admin/team", get(admin_team::page))
         .route(
@@ -506,6 +510,16 @@ fn build(
         .route(
             "/admin/tags",
             get(admin_tags::page).post(admin_tags::create).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/tags/{id}",
+            get(admin_tags_edit::page)
+                .post(admin_tags_edit::save)
+                .layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/tags/{id}/merge",
+            post(admin_tags_edit::merge).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
         )
         .route(
             "/admin/tags/{id}/archive",

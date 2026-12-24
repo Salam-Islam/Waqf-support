@@ -1,0 +1,69 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("audit-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("audit-title") }}</h1>
+<p id="audit-intro">{{ tr.msg("audit-intro") }}</p>
+</div>
+</header>
+{%- if !served %}
+<div class="warnings"><p>{{ tr.msg("audit-unavailable") }}</p></div>
+{%- else %}
+<form class="reglages-form" action="/admin/audit" method="get">
+<label for="audit-actor">{{ tr.msg("audit-actor") }}</label>
+<select id="audit-actor" name="actor">
+<option value="">{{ tr.msg("audit-all") }}</option>
+{%- for (id, name, selected) in actors %}
+<option value="{{ id }}"{% if *selected %} selected{% endif %}>{{ name }}</option>
+{%- endfor %}
+</select>
+<label for="audit-family">{{ tr.msg("audit-family") }}</label>
+<select id="audit-family" name="family">
+<option value="">{{ tr.msg("audit-all") }}</option>
+{%- for (name, label, selected) in families %}
+<option value="{{ name }}"{% if *selected %} selected{% endif %}>{{ label }}</option>
+{%- endfor %}
+</select>
+<button>{{ tr.msg("audit-filter") }}</button>
+</form>
+{%- if lines.is_empty() %}
+<p>{{ tr.msg("audit-empty") }}</p>
+{%- else %}
+<div class="tableau" role="region" aria-label='{{ tr.msg("audit-title") }}' tabindex="0">
+<table class="tags" aria-describedby="audit-intro">
+<thead>
+<tr>
+<th scope="col">{{ tr.msg("audit-date") }}</th>
+<th scope="col">{{ tr.msg("audit-actor") }}</th>
+<th scope="col">{{ tr.msg("audit-action") }}</th>
+<th scope="col">{{ tr.msg("audit-target") }}</th>
+<th scope="col">{{ tr.msg("audit-details") }}</th>
+</tr>
+</thead>
+<tbody>
+{%- for l in lines %}
+<tr data-action="{{ l.action }}">
+<td><time dir="ltr" data-local{% if let Some(d) = l.datetime %} datetime="{{ d }}"{% endif %}>{{ l.at }} UTC</time></td>
+<td><bdi>{{ l.actor }}</bdi></td>
+<td>{% if let Some(s) = l.sentence %}{{ s }}{% else %}<bdi dir="ltr">{{ l.action }}</bdi>{% endif %}</td>
+<td>{% if !l.target_name.is_empty() %}<bdi>{{ l.target_name }}</bdi>{% else %}<bdi dir="ltr">{{ l.target }}</bdi>{% endif %}</td>
+<td>{% for (key, value) in l.details %}<bdi dir="ltr">{{ key }} = {{ value }}</bdi> {% endfor %}</td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- endif %}
+{%- if newest.is_some() || older.is_some() %}
+<nav aria-label='{{ tr.msg("audit-pages") }}'><p class="list-more">
+{%- if let Some(address) = newest %}
+<a class="button" href="{{ address }}">{{ tr.msg("audit-newest") }}</a>
+{%- endif %}
+{%- if let Some(address) = older %}
+<a class="button" href="{{ address }}">{{ tr.msg("audit-older") }}</a>
+{%- endif %}
+</p></nav>
+{%- endif %}
+{%- endif %}
+{% endblock %}

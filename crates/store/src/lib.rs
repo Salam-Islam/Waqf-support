@@ -11,6 +11,7 @@ pub mod articles;
 pub mod attachments;
 pub mod audit;
 pub mod audit_anchor;
+pub mod audit_read;
 pub mod blobs;
 pub mod bot;
 pub mod bot_live;

@@ -171,6 +171,12 @@ pub struct CanChangeSensitiveSettings {
     _p: Private,
 }
 
+/// D18 : consulter le journal d'audit (P2-T24).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanReadAudit {
+    _p: Private,
+}
+
 /// D15 : voir les chiffres de l'équipe (P2-T6b), sans ceux de chaque agent.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanSeeReports {
@@ -439,6 +445,11 @@ pub fn can_change_settings(p: &Principal) -> Result<CanChangeSettings, Denied> {
 /// Propriétaire seulement.
 pub fn can_change_sensitive_settings(p: &Principal) -> Result<CanChangeSensitiveSettings, Denied> {
     allow(p, Right::SensitiveSettings).map(|()| CanChangeSensitiveSettings { agent: p.agent, _p: Private })
+}
+
+/// D18 : administrateur et propriétaire.
+pub fn can_read_audit(p: &Principal) -> Result<CanReadAudit, Denied> {
+    allow(p, Right::AuditLog).map(|()| CanReadAudit { _p: Private })
 }
 
 /// D5 (macros de l'équipe) ou D10 (modifier le bot : ses textes sont des réponses publiques de la bibliothèque, BOT §5).

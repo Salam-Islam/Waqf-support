@@ -318,8 +318,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
              sla_normal_first_hours sla_normal_resolution_hours sla_urgent_first_hours sla_urgent_resolution_hours"
                 .to_string(),
         ),
-        // Seul l'archivage d'un tag se modifie : ni l'identifiant, ni le slug, ni les libellés.
-        ("app_rw", "tags", "UPDATE", "archived_at".to_string()),
+        // Un tag s'archive, se modifie et se fusionne (0114) : jamais son identifiant ni son slug.
+        ("app_rw", "tags", "UPDATE", "archived_at color description label merged_into version".to_string()),
         ("app_rw", "attachments", "UPDATE", "purged_at render_attempts rendered_sha256 scan thumbnail".to_string()),
         // Une réponse emporte les fichiers de son auteur (P1-T7d2, 0061) ; une restitution les rend au brouillon et remet
         // leur date à l'instant : seuls `message_id` et `created_at` se modifient.
