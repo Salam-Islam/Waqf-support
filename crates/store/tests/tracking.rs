@@ -422,6 +422,31 @@ async fn ac_p3_t3_reply_sets_an_unknown_language_once() -> TestResult {
     Ok(())
 }
 
+/// L'agent lit « reniée » tant que rien ne prouve l'adresse ; une adresse prouvée l'emporte, et le silence ne renie rien.
+#[tokio::test]
+async fn ac_p3_t3_disowned_shown_until_the_address_is_proven() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let id = request(&admin, 1).await?;
+    let number: i64 =
+        sqlx::query_scalar("SELECT number FROM conversations WHERE id = $1::uuid").bind(&id).fetch_one(&admin).await?;
+    let number = ConversationNumber::new(u64::try_from(number)?)?;
+    let mut conn = pool.acquire().await?;
+    const DENY: &str = "UPDATE conversations SET disowned_at = now()";
+    let mut told = Vec::new();
+    for step in 0..3 {
+        match step {
+            1 => assert_eq!(sqlx::query(DENY).execute(&admin).await?.rows_affected(), 1),
+            2 => assert!(confirm(&pool, &token(1), now()?).await?),
+            _ => {}
+        }
+        let head = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?.head;
+        told.push((head.disowned, head.contact_email_confirmed));
+    }
+    assert_eq!(told, [(false, false), (true, false), (false, true)]);
+    Ok(())
+}
+
 /// « Ce n'est pas moi » : la demande passe en indésirable au nom du système et le lien ne vaut plus. Refusé une fois l'adresse
 /// confirmée ; une demande fermée le reste.
 #[tokio::test]
