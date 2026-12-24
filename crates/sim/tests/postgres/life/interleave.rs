@@ -40,7 +40,7 @@ pub enum Pair {
 
 /// Comment les deux se sont croisées à un ordre donné.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Met {
+pub(super) enum Met {
     /// La première a fini sans atteindre cet ordre : en série, la seconde après.
     Never,
     /// La seconde a fini pendant que la première était retenue.
@@ -67,7 +67,7 @@ impl Meetings {
 }
 
 /// Un geste que le modèle ne connaît pas : `true` s'il est accepté.
-type Act<'a> = Pin<Box<dyn Future<Output = Result<bool, Error>> + 'a>>;
+pub(super) type Act<'a> = Pin<Box<dyn Future<Output = Result<bool, Error>> + 'a>>;
 
 /// Attend que PostgreSQL dise le second bloqué par le premier.
 async fn blocked(admin: &PgPool) -> Result<(), Error> {
@@ -256,11 +256,13 @@ pub enum Odd {
     MergeAndUntag,
     /// Remettre une adresse en service pendant qu'un avis de non-remise arrive.
     RetryAndBounce,
+    /// Comptes et jetons (P2-T1c3).
+    Access(Step, Step),
 }
 
 /// Le premier des deux gestes d'une paire hors modèle, ou le second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Held {
+pub(super) enum Held {
     First,
     Second,
 }
@@ -283,6 +285,7 @@ impl Life {
                 self.advance(1).await?;
                 let (met, end) = match pair {
                     Odd::RetryAndBounce => self.retry_and_bounce(&rival, (id, bounced), held, statement).await,
+                    Odd::Access(one, two) => self.cross_access(&rival, id, [one, two], held, statement).await,
                     Odd::MergeAndTag | Odd::MergeAndUntag => self.merge_and_sort(&rival, pair, held, statement).await,
                 }
                 .map_err(at)?;
@@ -321,7 +324,7 @@ impl Life {
     }
 
     /// Croise deux gestes ; rend s'ils ont été acceptés, dans l'ordre de la paire.
-    async fn cross_acts(
+    pub(super) async fn cross_acts(
         &self,
         rival: &Process,
         [first, second]: [Act<'_>; 2],
@@ -335,7 +338,7 @@ impl Life {
     }
 
     /// Le bassin de chaque geste : celui qu'on retient passe par le processus principal.
-    fn pools<'a>(&'a self, rival: &'a Process, held: Held) -> [&'a PgPool; 2] {
+    pub(super) fn pools<'a>(&'a self, rival: &'a Process, held: Held) -> [&'a PgPool; 2] {
         if held == Held::First { [&self.process.pool, &rival.pool] } else { [&rival.pool, &self.process.pool] }
     }
 

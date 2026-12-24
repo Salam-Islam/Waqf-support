@@ -1,5 +1,6 @@
 //! Une vie : le vrai code et le modèle avancent ensemble, un pas à la fois. `interleave` : deux processus à la fois.
 
+mod access;
 mod interleave;
 
 use std::collections::BTreeMap;
@@ -35,6 +36,7 @@ use crate::follow::{Letter, Model, Observed, Op};
 use crate::gate::{Error, Fate, Gate, Kill};
 use crate::snapshot;
 
+pub use access::Step;
 pub use interleave::{Meetings, Odd, Pair};
 
 const START_MICROS: i64 = 1_796_205_600_000_000;
@@ -65,6 +67,8 @@ pub enum Fault {
     /// L'annulation lit « pas encore réservée », puis écrit sans le revérifier : fautive seulement si l'envoi passe entre
     /// les deux.
     BlindCancel,
+    /// Un propriétaire qui part compte les autres, puis écrit sans verrou.
+    BlindLeave,
 }
 
 /// Une opération à tuer à chacun de ses ordres SQL. `Lost` : le passage qui classe une réponse au bail échu.
@@ -337,7 +341,7 @@ impl Life {
             outcome: Outcome::default(),
         };
         for (id, (role, state)) in team {
-            life.account(id, role, state).await?;
+            life.seat(id, role, state).await?;
         }
         life.advance(0).await?;
         Ok(life)
@@ -731,6 +735,16 @@ impl Life {
     }
 
     async fn account(&mut self, id: AgentId, role: Role, state: AgentState) -> Result<(), Error> {
+        if self.team.get(&id) != Some(&(role, state)) {
+            self.team_acts(id, role, state).await?;
+            self.model.repo.add_agent(id, role, state)?;
+            self.team.insert(id, (role, state));
+        }
+        Ok(())
+    }
+
+    /// Un compte de départ, écrit directement : personne n'est encore là pour le créer.
+    async fn seat(&mut self, id: AgentId, role: Role, state: AgentState) -> Result<(), Error> {
         let name = match role {
             Role::Admin => "admin",
             Role::Viewer => "viewer",
@@ -849,7 +863,7 @@ impl Life {
             return Ok(());
         }
         let sql = match fault {
-            Fault::None | Fault::BlindCancel => return Ok(()),
+            Fault::None | Fault::BlindCancel | Fault::BlindLeave => return Ok(()),
             Fault::RequeueAfterCrash => {
                 "UPDATE outbox SET lease_until = NULL, attempts = attempts - 1 WHERE lease_until IS NOT NULL AND dead_at IS NULL"
             }

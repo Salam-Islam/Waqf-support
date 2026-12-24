@@ -212,6 +212,14 @@ pub async fn accept(
     let conn: &mut PgConnection = tx;
     // Attente bornée, comme pour le verrou de la chaîne d'audit (P0-T6a).
     sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *conn).await?;
+    // Le compte du créateur d'abord, comme les gestes de l'équipe (`team::lock`, puis `ACCEPT_LOCK`) : sa désactivation ou sa
+    // rétrogradation attend la fin de l'acceptation, ou celle-ci la voit. Aucun compte ne naît après elle (P2-T1c3).
+    sqlx::query(
+        "SELECT 1 FROM agents a JOIN agent_invitations i ON i.created_by = a.id WHERE i.token_hash = $1 FOR SHARE OF a",
+    )
+    .bind(hash.0.as_slice())
+    .execute(&mut *conn)
+    .await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(ACCEPT_LOCK).execute(&mut *conn).await?;
     let accepted: Option<(String, String)> = sqlx::query_as(
         "UPDATE agent_invitations AS i
