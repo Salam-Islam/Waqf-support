@@ -208,6 +208,26 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   **Limites** : jeu écrit à la main par une IA, pas tiré de vrais messages, et dont les pièges sont surreprésentés : ces chiffres
   comparent des détecteurs entre eux, ils ne sont pas un taux sur le trafic réel. `known` est vide : à la branchée (P6-T5), le nom
   affiché du contact sera donné à `redact`, qui en masquera une partie. Un masque qui déborde sur le texte voisin n'est pas compté.
+- **Détecteurs comparés, 24 déc. 2026** (P6-T9e, hors du dépôt, sans rien brancher) : chaque modèle derrière le vrai chemin (`redact_checked` :
+  règles, détecteur, relecture), un cœur, en Python. Noms entièrement masqués, un refus (« rien ne part ») compté comme masqué.
+  Contrôle : `masking/control.txt`, 60 messages écrits ensuite, jamais utilisés pour régler.
+
+  | Détecteur (licence) | Noms, jeu (93) | Noms, contrôle (48) | À tort, jeu / contrôle | Refus, jeu / contrôle | Temps médian d'une lecture | Mémoire |
+  |---|---|---|---|---|---|---|
+  | Règles seules | 14 | 3 | 2 / 0 | 0 / 0 | - | - |
+  | `Wismut/nym-pii-multilingual` int8, 376 Mo (MIT) | 83 | 46 | 15 / 3 | 3 / 5 | 78 ms | 0,9 Go |
+  | le même, réglé vers le rappel (biais 2,5) | 89 | 46 | 31 / 6 | 9 / 5 | 80 ms | 0,9 Go |
+  | le même, biais 4 | 93 | 47 | 42 / 14 | 6 / 3 | 80 ms | 0,9 Go |
+  | `urchade/gliner_multi_pii-v1` (Apache 2.0) | 90 | 46 | 46 / 6 | 1 / 1 | 291 ms | 2,7 Go |
+  | `fastino/gliner2-privacy-filter-PII-multi` (Apache 2.0) | 87 | 45 | 40 / 7 | 4 / 4 | 353 ms | 2,5 Go |
+  | `Davlan/xlm-roberta-base-ner-hrl` (AFL 3.0) | 80 | 43 | 12 / 4 | 3 / 0 | 102 ms | 1,8 Go |
+  | `OpenMed/privacy-filter-multilingual` (Apache 2.0) | 66 | non mesuré | 52 / - | 9 / - | 188 ms | 6,7 Go |
+  | `openai/privacy-filter` (Apache 2.0) | 61 | non mesuré | 24 / - | 5 / - | 242 ms | 9,5 Go |
+
+  **Candidat retenu pour e3** : nym int8 (français et arabe annoncés, le plus léger et le plus rapide, format ONNX). Révision `0ed0242d`,
+  empreinte du modèle `07267f60…f876e3`. Ses masquages à tort sont surtout des mots religieux ou translittérés et des noms de mosquées.
+  **Limites** : jeux fictifs écrits par une IA ; le biais a été choisi sur le premier jeu, seul le contrôle le juge ; modèle récent, d'un auteur
+  peu connu ; mémoire mesurée en Python sur la machine d'essai, pas sur le serveur. L'installer demande l'accord du propriétaire.
 - **Prévu (P6-T9e) : second filet avant un profil externe.** Règles, puis petit détecteur local qui rend des positions, puis une relecture du
   texte masqué ; doute, panne ou délai : rien ne part. État de l'art lu le 24 déc. 2026 : des règles seules oublient surtout des noms
   (arXiv 2611.07633, anglais) ; petits détecteurs et règles, F1 0,875, 0,943 avec un modèle de 4 milliards de paramètres en vérificateur,
