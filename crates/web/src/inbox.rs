@@ -378,7 +378,7 @@ impl Nav {
         }
     }
 
-    /// En absence : la bande le rappelle sur chaque page.
+    /// En absence : la bande le rappelle, dès qu'elle est dépliée.
     pub(crate) fn away(&self) -> bool {
         self.availability == Some(Availability::Away)
     }
