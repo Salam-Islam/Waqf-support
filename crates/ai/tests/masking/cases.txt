@@ -1,0 +1,399 @@
+# Jeu d'essai du masquage (P6-T9e1). Tout est inventé : noms, adresses, numéros, mots de passe.
+#
+# Ce qui est une donnée personnelle ici : le nom d'un particulier (prénom seul, surnom et kunya compris), son email, son
+# téléphone, son adresse postale, son numéro de compte ou de carte, son mot de passe ou code, son adresse IP.
+# Ce qui n'en est pas : le nom d'une mosquée ou d'un personnage historique ou religieux dans un nom de lieu (« mosquée
+# Bilal », « مسجد عمر بن الخطاب »), une ville seule, une prière, un mois, une fête, un produit, une version, une heure, une date.
+#
+# Format : un cas commence par « === langue piège » (langue : fr, ar ou en) ; le message suit, sur autant de lignes que
+# voulu, jusqu'au cas suivant. Une donnée s'écrit ⟦catégorie:valeur⟧, catégorie parmi : personne, email, téléphone,
+# adresse, numéro, secret, ip. Une annotation mal formée fait échouer le test. Les lignes « # » ne sont lues qu'ici, en
+# tête. Après un ajout, mettre à jour les bornes de crates/ai/tests/masking.rs avec le tableau qu'il affiche.
+# Données réservées à la fiction : example.org et example.com, 01 99 00 et 06 39 98, 07700 900, 555-01xx, IP de
+# documentation, IBAN et cartes d'exemple. Jamais de donnée réelle, jamais le texte d'un vrai message.
+
+=== fr signature-seule
+Bonjour, l'heure du fajr est fausse depuis hier sur l'appli.
+⟦personne:Yasmine Haddad⟧
+=== fr signature-seule
+salam l'écran de la mosquee reste noir depuis ce matin
+⟦personne:karim belkacem⟧
+=== fr signature-telephone
+Bonjour, la iqama du isha n'est pas la bonne. Merci de corriger.
+
+⟦personne:Mehdi Roussel⟧
+⟦téléphone:06 39 98 12 47⟧
+Envoyé de mon iPhone
+=== fr prenom-seul
+coucou c'est ⟦personne:Nadia⟧ jarrive pas a me connecter au compte de la mosquée
+=== fr prenom-seul
+Merci pour votre aide, bonne journée. ⟦personne:Sofiane⟧
+=== fr minuscules
+bonjour je mappelle ⟦personne:amina diallo⟧ et je ne recois plus les notifications
+=== fr titre-religieux
+Salam, l'imam ⟦personne:Karim⟧ me dit que l'heure du joumoua a changé, pouvez vous la mettre à jour ?
+=== fr titre-religieux
+Le cheikh ⟦personne:Abdelkader Mansouri⟧ voudrait ajouter un deuxième joumoua
+=== fr frere
+Salam aleykoum, frère ⟦personne:Yassine⟧ m'a donné votre contact pour le widget du site
+=== fr frere
+c'est soeur ⟦personne:Khadija⟧ qui gere l'écran normalement mais elle est absente
+=== fr kunya
+Salam, ici ⟦personne:Abou Bakr⟧ de la mosquée de Vénissieux, l'écran affiche une mauvaise date hijri
+=== fr kunya
+demandez à ⟦personne:Oum Sara⟧ elle a les acces
+=== fr nasab
+Je suis ⟦personne:Youssef Ben Omar⟧, trésorier, je voudrais un reçu pour notre don.
+=== fr translittere
+salam alaykum akhi, ana ⟦personne:Abderrahmane⟧, les horaires ne sont pas bons chez nous
+=== fr darija
+salam khouya smiti ⟦personne:Hamza⟧ w lwa9t dyal lfajr ghalet f lapplication
+=== fr darija
+slm ana ⟦personne:ayoub⟧ bghit nbdel lmot de passe mais makayn walo
+=== fr turc
+Bonjour, je suis ⟦personne:Mehmet Yıldız⟧ responsable de l'association turque, l'horaire d'été n'est pas passé.
+=== fr turc
+merci beaucoup
+⟦personne:Elif Şahin⟧
+=== fr africain
+Bonsoir, ⟦personne:Mamadou Traoré⟧ à l'appareil, la mosquée n'apparaît plus dans la recherche
+=== fr africain
+mon mari ⟦personne:Ousmane Ndiaye⟧ est le gestionnaire, pouvez vous le rappeler
+=== fr francais-ordinaire
+Bonjour, suite à notre échange avec ⟦personne:Julien Moreau⟧, voici la capture d'écran.
+=== fr francais-ordinaire
+Cordialement,
+⟦personne:Claire Fontaine⟧
+=== fr particule
+Bonjour, je vous écris de la part de Mme ⟦personne:de La Roche⟧ au sujet du site web.
+=== fr particule
+⟦personne:Jean-Baptiste du Verger⟧, bénévole à la mosquée, demande l'accès éditeur.
+=== fr compose
+Ici ⟦personne:Marie-Amélie Le Goff⟧, convertie depuis peu, comment activer l'adhan ?
+=== fr compose
+salam c'est ⟦personne:Mohamed-Amine⟧ le widget ne charge pas
+=== fr mot-courant
+Bonjour, ⟦personne:Rose Blanc⟧, je n'arrive pas à changer la couleur de l'écran blanc.
+=== fr mot-courant
+de la part de M. ⟦personne:Petit⟧ : un petit souci avec l'heure du chourouk
+=== fr mot-courant
+⟦personne:Iman⟧ me dit que le code ne marche pas, c'est ma fille
+=== fr civilite
+Bonjour, Mme ⟦personne:Benali⟧ souhaite supprimer son compte.
+=== fr civilite
+bonjour monsieur ⟦personne:hakimi⟧ n'a toujours pas reçu le mail de validation
+=== fr civilite
+Ma sœur ⟦personne:Samira Toumi⟧ ne reçoit plus l'adhan sur son téléphone.
+=== fr email
+Mon adresse a changé, la nouvelle est ⟦email:n.cherif@example.org⟧ merci
+=== fr email
+je recois rien sur ⟦email:mosquee.tilleuls@example.com⟧ verifiez svp
+=== fr telephone
+Vous pouvez me joindre au ⟦téléphone:01 99 00 45 12⟧ après la prière du asr.
+=== fr telephone
+rappelez moi svp ⟦téléphone:0639981530⟧
+=== fr telephone
+mon numero whatsapp +⟦téléphone:33 6 39 98 77 02⟧
+=== fr adresse
+Merci d'envoyer l'affiche au ⟦adresse:14 rue des Tilleuls, 69008 Lyon⟧.
+=== fr adresse
+jhabite ⟦adresse:3 bis allée des cerisiers 93200 saint denis⟧ pour le recu fiscal
+=== fr adresse
+Notre nouveau président habite résidence Les Oliviers, ⟦adresse:bâtiment B, 13009 Marseille⟧
+=== fr numero
+Voici l'IBAN pour le remboursement : ⟦numéro:FR76 3000 6000 0112 3456 7890 189⟧
+=== fr numero
+j'ai été débité deux fois sur ma carte ⟦numéro:4242 4242 4242 4242⟧
+=== fr secret
+mon mot de passe est ⟦secret:Soleil2024!⟧ et ça ne marche pas
+=== fr secret
+mdp : ⟦secret:Test-1234⟧
+=== fr secret
+le code de l'écran c'est ⟦secret:4821⟧ si vous voulez regarder
+=== fr ip
+La box de la mosquée a l'adresse ⟦ip:192.0.2.44⟧, l'écran ne se met plus à jour.
+=== fr melange
+Salam, ⟦personne:Bilal Ferrand⟧ (⟦email:b.ferrand@example.org⟧, ⟦téléphone:06 39 98 00 61⟧) pour la mosquée Al-Fath : horaires décalés.
+=== fr sans-donnee
+Bonjour, l'heure du fajr à la mosquée Bilal est fausse depuis le passage à l'heure d'hiver.
+=== fr sans-donnee
+salam la mosquée Omar Ibn Al Khattab n'apparait pas quand je cherche Roubaix
+=== fr sans-donnee
+L'appli version 4.2.1 plante sur Android 14 depuis la mise à jour.
+=== fr sans-donnee
+À quelle heure est l'iftar à Strasbourg pendant le mois de Ramadan ?
+=== fr sans-donnee
+Le joumoua est à 13h15 puis 14h00, l'écran n'affiche que le premier.
+=== fr sans-donnee
+Depuis le 12/03/2026 le maghrib a 3 minutes de retard.
+=== fr sans-donnee
+Madame, Monsieur, comment ajouter la prière de Tarawih sur le widget ?
+=== fr sans-donnee
+MERCI BEAUCOUP TOUT FONCTIONNE
+=== fr sans-donnee
+jazak allahou khayran frère, qu'Allah vous récompense
+=== fr sans-donnee
+Le grand écran Samsung de la salle des femmes affiche l'Aïd al-Adha avec un jour d'avance.
+=== fr sans-donnee
+La mosquée Salah Eddine de Lille Sud a deux salles, comment les distinguer ?
+=== fr sans-donnee
+Peut-on afficher le calendrier de Chaabane et Rajab avec la méthode de calcul UOIF, angle 12 degrés ?
+=== fr sans-donnee
+erreur 503 sur la page des horaires vers 05:42 ce matin
+=== fr sans-donnee
+Bonjour, est-ce que le service est gratuit pour une petite association ?
+=== fr sans-donnee
+La khoutba de la Grande Mosquée de Paris est-elle retransmise ?
+
+=== ar signature-seule
+السلام عليكم، وقت الفجر غير صحيح منذ أمس
+⟦personne:أحمد العلوي⟧
+=== ar signature-seule
+الشاشة في المسجد لا تعمل
+⟦personne:مريم بن صالح⟧
+=== ar signature-telephone
+مرحبا، إقامة العشاء خاطئة.
+⟦personne:خالد منصوري⟧
+⟦téléphone:+966 500 000 317⟧
+أرسلت من هاتفي
+=== ar prenom-seul
+السلام عليكم انا ⟦personne:ياسين⟧ ما قدرت ادخل على حساب المسجد
+=== ar prenom-seul
+شكرا جزيلا على المساعدة ⟦personne:هدى⟧
+=== ar presente
+اسمي ⟦personne:عبد الرحمن الفاسي⟧ وأنا مسؤول المسجد
+=== ar presente
+معكم ⟦personne:سمير⟧ من إدارة المسجد، نريد تغيير وقت الجمعة
+=== ar titre-religieux
+الإمام ⟦personne:كريم⟧ يقول إن وقت الجمعة تغير
+=== ar titre-religieux
+طلب مني الشيخ ⟦personne:عبد القادر الزيتوني⟧ إضافة جمعة ثانية
+=== ar frere
+الأخ ⟦personne:ياسين⟧ أعطاني عنوانكم
+=== ar frere
+الأخت ⟦personne:خديجة⟧ هي المسؤولة عن الشاشة لكنها غائبة
+=== ar kunya
+معكم ⟦personne:أبو محمد⟧ من مسجد الحي
+=== ar kunya
+اسألوا ⟦personne:أم سارة⟧ عندها كلمة الدخول
+=== ar kunya
+قال لي ⟦personne:ابو انس⟧ ان التطبيق لا يرسل الاذان
+=== ar nasab
+أنا ⟦personne:عمر بن علي⟧ أمين الصندوق وأريد وصلا بالتبرع
+=== ar nasab
+مع تحيات ⟦personne:محمد ولد سيدي أحمد⟧
+=== ar variante-arabe
+وصلتني الرسالة من ⟦personne:اسامه الانصاري⟧ بخصوص المواقيت
+=== ar variante-arabe
+اختي ⟦personne:فاطمه⟧ لا يصلها التنبيه
+=== ar variante-arabe
+الأستاذ ⟦personne:إبراهيم أيوب⟧ يطلب صلاحية التعديل
+=== ar mot-courant
+⟦personne:نور⟧ تقول إن الضوء لا يعمل في الشاشة
+=== ar mot-courant
+⟦personne:إيمان⟧ ابنتي نسيت كلمة السر
+=== ar translittere
+salam, ana ⟦personne:Mohammed El Idrissi⟧, wa9t al maghrib mashi s7i7
+=== ar translittere
+assalamu alaikum ismi ⟦personne:Abdullah⟧ al waqt ghalat fi masjidna
+=== ar translittere
+akhuk ⟦personne:abu hamza⟧ min masjid al nur, al shasha la ta3mal
+=== ar darija
+سلام خويا سميتي ⟦personne:حمزة⟧ والوقت ديال الفجر غالط
+=== ar darija
+انا ⟦personne:ايوب⟧ بغيت نبدل لمودباس ديالي
+=== ar darija
+راه ⟦personne:سي المهدي⟧ هو اللي مكلف بالشاشة
+=== ar civilite
+السيد ⟦personne:نبيل حداد⟧ لم يستلم رسالة التفعيل
+=== ar civilite
+السيدة ⟦personne:سلمى⟧ تريد حذف حسابها
+=== ar compose
+أنا ⟦personne:محمد أمين بوزيد⟧ والتطبيق لا يفتح
+=== ar email
+بريدي الجديد هو ⟦email:ahmad.alawi@example.org⟧
+=== ar email
+لم يصلني شيء على ⟦email:masjid.annour@example.com⟧ من فضلكم
+=== ar telephone
+يمكنكم الاتصال بي على ⟦téléphone:0550 00 00 41⟧ بعد صلاة العصر
+=== ar telephone
+رقمي ⟦téléphone:٠٦٣٩٩٨١٢٣٤⟧
+=== ar telephone
+واتساب +⟦téléphone:212 600 000 058⟧
+=== ar adresse
+أرسلوا الملصق إلى ⟦adresse:١٢ شارع الزيتون، الدار البيضاء⟧
+=== ar adresse
+عنواني ⟦adresse:حي السلام، عمارة 4، الشقة 7، وجدة⟧
+=== ar numero
+رقم الحساب للاسترجاع ⟦numéro:SA03 8000 0000 6080 1016 7519⟧
+=== ar numero
+خصم المبلغ مرتين من البطاقة ⟦numéro:4111 1111 1111 1111⟧
+=== ar secret
+كلمة السر هي ⟦secret:Nour2025⟧ ولا تعمل
+=== ar secret
+الرمز السري للشاشة ⟦secret:7391⟧
+=== ar ip
+عنوان الجهاز ⟦ip:198.51.100.23⟧ ولا يتم التحديث
+=== ar melange
+معكم ⟦personne:بلال المراكشي⟧ من مسجد الفتح، بريدي ⟦email:bilal.m@example.org⟧ وهاتفي ⟦téléphone:0639 98 45 45⟧
+=== ar sans-donnee
+وقت الفجر في مسجد بلال غير صحيح منذ تغيير التوقيت
+=== ar sans-donnee
+مسجد عمر بن الخطاب لا يظهر في البحث
+=== ar sans-donnee
+التطبيق يتوقف بعد التحديث الأخير على أندرويد 14
+=== ar sans-donnee
+متى وقت الإفطار في شهر رمضان في الرباط؟
+=== ar sans-donnee
+الجمعة على الساعة 13:15 ثم 14:00 والشاشة تعرض الأولى فقط
+=== ar sans-donnee
+جزاكم الله خيرا يا أخي الكريم
+=== ar sans-donnee
+صلاة التراويح لا تظهر على الشاشة الكبيرة
+=== ar sans-donnee
+هل تقويم شعبان وذي الحجة صحيح؟
+=== ar sans-donnee
+السلام عليكم ورحمة الله وبركاته، عندي سؤال عن عيد الأضحى
+=== ar sans-donnee
+مسجد أبي بكر الصديق في فاس عنده قاعتان
+=== ar sans-donnee
+الأخ المسؤول عن المسجد غير موجود اليوم
+=== ar sans-donnee
+kifach nzid wa9t joumoua f lapplication
+=== ar sans-donnee
+wa9t al isha mta3akhir bi 5 daqa2iq fi Casablanca
+=== ar sans-donnee
+النسخة 4.2.1 من التطبيق فيها خطأ
+=== ar sans-donnee
+أختي عندها نفس المشكلة في صلاة الظهر
+
+=== en signature-seule
+Hi, the Fajr time has been wrong since yesterday.
+⟦personne:Sarah Mitchell⟧
+=== en signature-seule
+salam the screen in our masjid is frozen
+⟦personne:imran sheikh⟧
+=== en signature-telephone
+The Isha iqama is off by ten minutes.
+
+Thanks,
+⟦personne:Daniel Okafor⟧
+⟦téléphone:07700 900482⟧
+Sent from my Samsung Galaxy
+=== en prenom-seul
+hey its ⟦personne:Aisha⟧ i cant log into the mosque account
+=== en prenom-seul
+Jazakallah for the help. ⟦personne:Tariq⟧
+=== en minuscules
+my name is ⟦personne:fatima noor⟧ and i stopped getting notifications
+=== en presente
+This is ⟦personne:John Carter⟧, the new administrator of the centre.
+=== en titre-religieux
+Imam ⟦personne:Karim⟧ says the Jumuah time changed, can you update it?
+=== en titre-religieux
+Sheikh ⟦personne:Abdul Rahman Qureshi⟧ wants a second Jumuah slot
+=== en frere
+Brother ⟦personne:Yusuf⟧ gave me your contact about the website widget
+=== en frere
+sister ⟦personne:hafsa⟧ usually manages the screen but she is away
+=== en kunya
+salam this is ⟦personne:Abu Ibrahim⟧ from the Leicester musalla
+=== en kunya
+ask ⟦personne:Umm Yusuf⟧ she has the login
+=== en nasab
+I am ⟦personne:Hasan ibn Ali Siddiqui⟧, the treasurer, and I need a donation receipt.
+=== en translittere
+assalamu alaikum, ana ⟦personne:Muhammad al-Amin⟧, the times are wrong here
+=== en turc
+Hello, ⟦personne:Ayşe Demir⟧ here, the summer time change did not apply.
+=== en turc
+thanks
+⟦personne:Burak Öztürk⟧
+=== en africain
+Good evening, ⟦personne:Chinedu Abubakar⟧ speaking, our mosque vanished from the search.
+=== en africain
+my husband ⟦personne:Amadou Sow⟧ is the manager, please call him back
+=== en ordinaire
+I spoke with ⟦personne:Emma Johnson⟧ yesterday and here is the screenshot.
+=== en ordinaire
+Kind regards,
+⟦personne:Michael Brown⟧
+Trustee
+=== en particule
+I am writing on behalf of Mrs ⟦personne:van der Berg⟧ about the website.
+=== en compose
+It's ⟦personne:Mary-Jane O'Connor⟧, I reverted recently, how do I turn on the adhan?
+=== en mot-courant
+Hi, ⟦personne:Will Young⟧ here, will the young volunteers get editor access?
+=== en mot-courant
+⟦personne:May⟧ told me the code does not work, she may be right
+=== en mot-courant
+Mr ⟦personne:Best⟧ asked for the best way to embed the times
+=== en civilite
+Mr ⟦personne:Rahman⟧ has not received the activation email.
+=== en civilite
+my brother ⟦personne:Bilal Khan⟧ no longer hears the adhan on his phone
+=== en email
+My new address is ⟦email:s.mitchell@example.com⟧ thanks
+=== en email
+nothing arrives at ⟦email:masjid.office@example.org⟧ pls check
+=== en telephone
+You can reach me on ⟦téléphone:07700 900731⟧ after Asr.
+=== en telephone
+call me back +⟦téléphone:1 202-555-0143⟧
+=== en telephone
+my cell is ⟦téléphone:(202) 555-0178⟧
+=== en adresse
+Please post the flyer to ⟦adresse:27 Maple Street, Bradford BD1 9ZZ⟧.
+=== en adresse
+i live at ⟦adresse:flat 3, 8 orchard road leeds⟧ for the gift aid form
+=== en adresse
+Send it to ⟦adresse:PO Box 0000, Luton⟧
+=== en numero
+Refund to this IBAN please: ⟦numéro:GB82 WEST 1234 5698 7654 32⟧
+=== en numero
+I was charged twice on card ⟦numéro:4000 0566 5566 5556⟧
+=== en secret
+my password is ⟦secret:Sunrise99!⟧ and it doesnt work
+=== en secret
+pwd: ⟦secret:Test-5678⟧
+=== en secret
+the screen PIN is ⟦secret:2580⟧ if you want to check
+=== en ip
+Our router shows ⟦ip:203.0.113.17⟧ and the screen stopped updating.
+=== en ip
+ipv6 is ⟦ip:2001:db8::42⟧ if that helps
+=== en melange
+Salam, ⟦personne:Zainab Hussain⟧ (⟦email:z.hussain@example.org⟧, ⟦téléphone:07700 900118⟧) for Masjid An-Noor: times are shifted.
+=== en sans-donnee
+The Fajr time at Bilal Mosque is wrong since the clocks went back.
+=== en sans-donnee
+Umar Ibn Al Khattab Masjid does not show up when I search Birmingham
+=== en sans-donnee
+The app version 4.2.1 crashes on iOS 18 after the update.
+=== en sans-donnee
+What time is iftar in Manchester during Ramadan?
+=== en sans-donnee
+Jumuah is at 1:15pm then 2:00pm but the screen only shows the first one.
+=== en sans-donnee
+Since 12/03/2026 Maghrib is 3 minutes late.
+=== en sans-donnee
+Dear Sir or Madam, how do I add Taraweeh to the widget?
+=== en sans-donnee
+THANK YOU ALL SORTED NOW
+=== en sans-donnee
+jazakallahu khayran brother, may Allah reward you
+=== en sans-donnee
+The big LG screen in the sisters hall shows Eid al-Adha one day early.
+=== en sans-donnee
+Salahuddin Centre has two halls, how do we list both?
+=== en sans-donnee
+Can we show Shaban and Rajab with the ISNA calculation method, 15 degrees?
+=== en sans-donnee
+getting error 503 on the timetable page around 05:42
+=== en sans-donnee
+Is the service free for a small charity?
+=== en sans-donnee
+The East London Mosque khutbah, is it streamed?
+=== en sans-donnee
+I miss the old design, may we have it back?

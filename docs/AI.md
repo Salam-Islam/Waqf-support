@@ -181,8 +181,21 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   modèle local rien ne sort du serveur ; avant une API externe, le texte masqué est à traiter comme une donnée personnelle (registre,
   AIPD, contrat). À l'inverse, un mot ordinaire peut être masqué à tort (« taille M. Ensuite » lu comme « M. Ensuite », un mot à majuscule ou arabe après « frère » ou « الأخ », et ce mot appris est alors masqué ailleurs, « mot de passe : je ne sais plus », une version `2.3.1.45` lue comme une adresse IP, « 12 place » devant une majuscule) : l'agent voit toujours le
   message d'origine.
-- **Mesure du 24 déc. 2026** (20 cas fictifs de masquage, FR, AR, EN) : 2 noms sur 3 passent encore, une signature et « smiti … ». Trop petit pour
-  un taux, et aucun de ces cas n'a de civilité : la vraie mesure reste à faire avant un profil externe (P6-T9d).
+- **Mesure du 24 déc. 2026** (P6-T9e1, `ac_p6_t9_masking_measured_on_the_fixture`) : jeu fictif `crates/ai/tests/masking/cases.txt`,
+  180 messages (FR 62, AR 58, EN 60, dont 46 sans aucune donnée), règles seules, profil local, rien de connu du contact.
+
+  | Langue | Données | Entières | Partielles | Oubliées | Masquages à tort |
+  |---|---|---|---|---|---|
+  | FR | 50 | 20 | 1 | 29 | 1 |
+  | AR (arabe et translittéré) | 46 | 15 | 3 | 28 | 0 |
+  | EN | 47 | 20 | 3 | 24 | 1 |
+
+  Les **noms** sont le point faible : sur 93, 14 entiers, 4 partiels, **75 oubliés** (signature, prénom seul, nom sans civilité, kunya,
+  nasab, « imam », « cheikh »). Sur les 50 autres données : 41 entières, 3 partielles, 6 oubliées (adresse sans voie reconnue, code sans
+  mot repère). Emails, téléphones, numéros et IP du jeu sont tous masqués. Les 2 masquages à tort sont une date.
+  **Limites** : jeu écrit à la main par une IA, pas tiré de vrais messages, et dont les pièges sont surreprésentés : ces chiffres
+  comparent des détecteurs entre eux, ils ne sont pas un taux sur le trafic réel. `known` est vide : à la branchée (P6-T5), le nom
+  affiché du contact sera donné à `redact`, qui en masquera une partie. Un masque qui déborde sur le texte voisin n'est pas compté.
 - **Prévu (P6-T9e) : second filet avant un profil externe.** Règles, puis petit détecteur local qui rend des positions, puis une relecture du
   texte masqué ; doute, panne ou délai : rien ne part. État de l'art lu le 24 déc. 2026 : des règles seules oublient surtout des noms
   (arXiv 2611.07633, anglais) ; petits détecteurs et règles, F1 0,875, 0,943 avec un modèle de 4 milliards de paramètres en vérificateur,
