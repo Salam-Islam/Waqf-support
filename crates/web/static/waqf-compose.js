@@ -165,6 +165,11 @@
     if (event.data === "logout" || (agent && signedIn() && signedIn() !== agent)) cover();
     if (agent) forget(agent);
   });
+  // Présence et langue (menu du profil) rechargent la page : la note en cours est gardée et reprise, comme la réponse.
+  document.addEventListener("submit", (event) => {
+    const note = document.getElementById("note-body")?.value;
+    if (note && event.target.closest('form[hx-post^="/preferences/"]')) store.set(keyOf("note"), note);
+  }, true);
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest('form[hx-post="/logout"]') : null;

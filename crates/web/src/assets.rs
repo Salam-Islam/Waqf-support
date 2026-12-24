@@ -39,7 +39,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-v81+5+pWrG3oigGT9yhEROgWpvGLPtCnchgzzWHmkmeGJFV88x1DV/TQdf9IkYDN",
+        integrity: "sha384-VQbz8O5+Wp1wLzmFKU9d8mPDet98F/B44pfHXg9trt7f+V34RZK4JpasVTfwyVSj",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {

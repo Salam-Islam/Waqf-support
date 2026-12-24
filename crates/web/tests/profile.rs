@@ -135,6 +135,8 @@ async fn ac_p1_t20_agent_chooses_interface_language() -> R<()> {
         (format!("{ORIGIN}//evil.example/inbox"), "/inbox"),
         ("https://evil.example/c/WS-1".to_owned(), "/c/WS-1"),
         (format!("{ORIGIN}/admin/tags"), "/admin/tags"),
+        (format!("{ORIGIN}/search?q=horaire"), "/search?q=horaire"),
+        (format!("{ORIGIN}/responses/new"), "/responses/new"),
         (format!("{ORIGIN}/login?next=/inbox"), "/inbox"),
         ("x".to_owned(), "/inbox"),
     ] {
