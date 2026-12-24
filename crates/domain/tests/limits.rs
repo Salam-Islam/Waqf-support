@@ -362,3 +362,9 @@ fn ac_p2_t26_tag_form_limit() {
 fn ac_p2_t26_proposal_limits() {
     assert_eq!((limits::TAG_PROPOSALS_PER_AGENT, limits::TAG_PROPOSALS_MAX), (5, 100));
 }
+
+/// P1-T13e : règles de répartition des nouvelles demandes.
+#[test]
+fn ac_p1_t13e_routing_limits() {
+    assert_eq!((limits::ROUTING_RULES_MAX, limits::ROUTING_SHARES_MAX, limits::TEAMS_MAX), (50, 10, 50));
+}

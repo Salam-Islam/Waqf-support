@@ -743,6 +743,26 @@ CREATE TABLE service_settings (
   routing_on         boolean NOT NULL DEFAULT true   -- répartition des nouvelles demandes (migration 0121, P1-T13d)
 );
 
+-- État : Existe (migration 0122, P1-T13e, `store::routing`). Règles de répartition des nouvelles demandes, lues dans l'ordre de
+-- `position` (F-COLLAB-6). Pas encore d'écran (P1-T13f). app_rw : SELECT, et UPDATE de `tag_id` (fusion d'étiquettes). app_ro : rien.
+CREATE TABLE routing_rules (
+  id        uuid PRIMARY KEY DEFAULT uuidv7(),
+  name      text NOT NULL,                           -- 1 à 60 caractères, montré dans le fil
+  position  integer NOT NULL,
+  enabled   boolean NOT NULL DEFAULT true,
+  language  text,                                    -- filtres : NULL ne filtre pas
+  channel   conv_channel,
+  tag_id    uuid REFERENCES tags(id)                 -- compte seulement si posée par le système (bot, IA)
+);
+CREATE TABLE routing_shares (
+  id        uuid PRIMARY KEY DEFAULT uuidv7(),
+  rule_id   uuid NOT NULL REFERENCES routing_rules(id) ON DELETE CASCADE,
+  agent_id  uuid REFERENCES agents(id) ON DELETE CASCADE,  -- [DB] agent_id ou team_id, exactement un
+  team_id   uuid REFERENCES teams(id) ON DELETE CASCADE,
+  percent   smallint NOT NULL,                       -- 1 à 100 ; [APP] 100 au plus par règle (`domain::routing::Shares`)
+  UNIQUE NULLS NOT DISTINCT (rule_id, agent_id, team_id)
+);
+
 -- État : Existe (migration 0052, P1-T11c). Purement informative (« X consulte », « X écrit… ») : une ligne par agent et
 -- par demande, remplacée à chaque battement (toutes les 10 s), valable 30 s (`limits::PRESENCE_TTL`, heure de l'application).
 -- Pas de tâche de purge : chaque battement efface au plus 100 lignes expirées (`limits::PRESENCE_PURGE_MAX`).

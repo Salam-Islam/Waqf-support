@@ -299,7 +299,7 @@ impl Tables {
             {
                 return Err(RepoError::StaleVersion);
             }
-            if let Event::Assigned { agent } = event {
+            if let Event::Assigned { agent, .. } = event {
                 if !self.assignable(*agent) {
                     return Err(RepoError::AssigneeUnavailable);
                 }

@@ -515,9 +515,8 @@ async fn open(
     }
     // Seul un email écrit par une personne va à quelqu'un : ni indésirable, ni réponse automatique (F-COLLAB-6).
     if r.category == Category::Human {
-        let route = |opened, agent| {
-            decide(&State::Opened(Box::new(opened)), Command::Route { cap: caps.routing, agent }, r.now)
-        };
+        let route =
+            |opened, to| decide(&State::Opened(Box::new(opened)), Command::Route { cap: caps.routing, to }, r.now);
         routing::give(tx, id, r.now, route).await?;
     }
     Ok(id)

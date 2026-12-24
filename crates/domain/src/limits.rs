@@ -697,6 +697,11 @@ pub const TAG_PROPOSALS_PER_AGENT: usize = 5;
 pub const TAG_PROPOSALS_MAX: usize = 100;
 /// Tri d'une conversation (P1-T11a) : agents proposés à l'assignation, au plus.
 pub const ASSIGNABLE_AGENTS_MAX: usize = 200;
+/// Répartition des nouvelles demandes (P1-T13e) : règles au plus, et destinations d'une règle au plus.
+pub const ROUTING_RULES_MAX: usize = 50;
+pub const ROUTING_SHARES_MAX: usize = 10;
+/// Équipes lues pour les règles, au plus ; autant d'agents par équipe qu'il y en a d'assignables.
+pub const TEAMS_MAX: usize = 50;
 /// Tri d'une conversation : durée du report par défaut (« Reporter », touche z), en secondes (24 h).
 pub const SNOOZE_PRESET_SECS: u64 = 86_400;
 /// Tri d'une conversation (P1-T20b) : délais de report proposés, en secondes (1 h, 4 h, 24 h, 3 jours, 7 jours) ;

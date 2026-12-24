@@ -1,12 +1,15 @@
 //! Répartition des nouvelles demandes (P1-T13, F-COLLAB-6) : à l'ouverture d'une demande, dans la même transaction, un
-//! agent présent la reçoit. Elle ne joue qu'une fois ; personne n'est présent, ou la répartition est coupée : la demande
+//! agent présent la reçoit : d'après une règle, sinon au hasard. Elle ne joue qu'une fois ; personne n'est présent, ou la répartition est coupée : la demande
 //! reste dans « Libres ».
 
 use domain::audit::AuditActor;
 use domain::conversation::DomainError;
 use domain::decide::{Conversation, Decided};
-use domain::routing::{Draw, Routing, pick_assignee};
-use domain::{AgentId, ConversationId, Timestamp, limits};
+use domain::report::Channel;
+use domain::routing::{
+    self, Arrival, Availability, Destination, Draw, Filters, Given, Roster, Routing, Rule, Share, Shares,
+};
+use domain::{AgentId, ConversationId, Locale, RuleId, TagId, TeamId, Timestamp, limits};
 use sqlx::PgConnection;
 
 use crate::conversation::{Change, RepoError, read, write_change};
@@ -17,16 +20,103 @@ pub async fn state(conn: &mut PgConnection) -> Result<Routing, sqlx::Error> {
     Ok(if on { Routing::On } else { Routing::Off })
 }
 
-/// Les agents qui peuvent recevoir une demande : les assignables (`agents::assignable`) présents.
-async fn present(tx: &mut PgConnection) -> Result<Vec<AgentId>, RepoError> {
-    let ids: Vec<String> = sqlx::query_scalar(
-        "SELECT id::text FROM agents WHERE available AND disabled_at IS NULL
+/// Les agents assignables (`agents::assignable`), présents ou en absence, et ceux de chaque équipe.
+async fn roster(tx: &mut PgConnection) -> Result<Roster, RepoError> {
+    let agents: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT id::text, available FROM agents WHERE disabled_at IS NULL
            AND role IN ('owner', 'admin', 'agent', 'kb_editor') ORDER BY id LIMIT $1",
     )
-    .bind(i64::try_from(limits::ASSIGNABLE_AGENTS_MAX).unwrap_or(i64::MAX))
+    .bind(rows_max(limits::ASSIGNABLE_AGENTS_MAX))
+    .fetch_all(&mut *tx)
+    .await?;
+    let members: Vec<(String, String)> = sqlx::query_as(
+        "SELECT team_id::text, agent_id::text FROM team_members
+         WHERE team_id IN (SELECT team_id FROM routing_shares) ORDER BY team_id, agent_id LIMIT $1",
+    )
+    .bind(rows_max(limits::TEAMS_MAX.saturating_mul(limits::ASSIGNABLE_AGENTS_MAX)))
     .fetch_all(tx)
     .await?;
-    ids.iter().map(|id| AgentId::parse(id).map_err(|_| RepoError::Corrupt)).collect()
+    let agent = |id: &str| AgentId::parse(id).map_err(|_| RepoError::Corrupt);
+    let here = |available| if available { Availability::Here } else { Availability::Away };
+    let team = |id: &str| TeamId::parse(id).map_err(|_| RepoError::Corrupt);
+    Ok(Roster {
+        agents: agents.iter().map(|(id, a)| Ok((agent(id)?, here(*a)))).collect::<Result<_, RepoError>>()?,
+        members: members.iter().map(|(t, a)| Ok((team(t)?, agent(a)?))).collect::<Result<_, RepoError>>()?,
+    })
+}
+
+fn rows_max(max: usize) -> i64 {
+    i64::try_from(max).unwrap_or(i64::MAX)
+}
+
+#[derive(sqlx::FromRow)]
+struct RuleRow {
+    id: String,
+    language: Option<String>,
+    channel: Option<String>,
+    tag_id: Option<String>,
+    tag_archived: bool,
+    agents: Vec<Option<String>>,
+    teams: Vec<Option<String>>,
+    percents: Vec<i16>,
+}
+
+impl RuleRow {
+    /// `None` : une règle que le domaine refuse (sans destination, plus de 100 %).
+    fn rule(self) -> Option<Rule> {
+        let shares = self.agents.iter().zip(&self.teams).zip(&self.percents).map(|((agent, team), percent)| {
+            let to = match (agent, team) {
+                (Some(agent), None) => Destination::Agent(AgentId::parse(agent).ok()?),
+                (None, Some(team)) => Destination::Team(TeamId::parse(team).ok()?),
+                _ => return None,
+            };
+            Some(Share { to, percent: u8::try_from(*percent).ok()? })
+        });
+        let shares = Shares::new(shares.collect::<Option<_>>()?).ok()?;
+        let filters = Filters {
+            language: self.language.map(|l| Locale::parse(&l)).transpose().ok()?,
+            channel: self.channel.map(|c| Channel::parse(&c)).transpose().ok()?,
+            tag: self.tag_id.map(|t| TagId::parse(&t)).transpose().ok()?,
+        };
+        Some(Rule { id: RuleId::parse(&self.id).ok()?, filters, tag_archived: self.tag_archived, shares })
+    }
+}
+
+/// Les règles allumées, dans l'ordre. Une règle que le domaine refuse est sautée : elle n'arrête jamais la réception.
+async fn rules(tx: &mut PgConnection) -> Result<Vec<Rule>, RepoError> {
+    let rows: Vec<RuleRow> = sqlx::query_as(
+        "SELECT r.id::text AS id, r.language, r.channel::text AS channel, r.tag_id::text AS tag_id,
+                coalesce(t.archived_at IS NOT NULL, false) AS tag_archived,
+                array(SELECT s.agent_id::text FROM routing_shares s WHERE s.rule_id = r.id ORDER BY s.id) AS agents,
+                array(SELECT s.team_id::text FROM routing_shares s WHERE s.rule_id = r.id ORDER BY s.id) AS teams,
+                array(SELECT s.percent FROM routing_shares s WHERE s.rule_id = r.id ORDER BY s.id) AS percents
+         FROM routing_rules r LEFT JOIN tags t ON t.id = r.tag_id
+         WHERE r.enabled ORDER BY r.position, r.id LIMIT $1",
+    )
+    .bind(rows_max(limits::ROUTING_RULES_MAX))
+    .fetch_all(tx)
+    .await?;
+    Ok(rows.into_iter().filter_map(RuleRow::rule).collect())
+}
+
+/// Ce que les règles regardent. Les étiquettes : seulement celles que le système a posées (bot, IA), jamais un agent.
+pub async fn arrival(tx: &mut PgConnection, id: &str) -> Result<Arrival, RepoError> {
+    let (language, channel, tags): (Option<String>, String, Vec<String>) = sqlx::query_as(
+        "SELECT c.language, c.channel::text, array(
+                  SELECT t.tag_id::text FROM conversation_tags t WHERE t.conversation_id = c.id
+                     AND EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id = c.id AND e.type = 'Tagged'
+                                   AND e.actor_kind IN ('system', 'bot') AND e.payload->>'tag_id' = t.tag_id::text)
+                  ORDER BY t.tag_id)
+         FROM conversations c WHERE c.id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(tx)
+    .await?;
+    Ok(Arrival {
+        language: language.map(|l| Locale::parse(&l)).transpose().map_err(|_| RepoError::Corrupt)?,
+        channel: Channel::parse(&channel).map_err(|_| RepoError::Corrupt)?,
+        tags: tags.iter().map(|t| TagId::parse(t)).collect::<Result<_, _>>().map_err(|_| RepoError::Corrupt)?,
+    })
 }
 
 /// Encore présent et assignable ? Sa ligne est alors verrouillée en partage jusqu'au COMMIT : une absence ou une
@@ -39,29 +129,30 @@ async fn lock_present(tx: &mut PgConnection, agent: AgentId) -> Result<bool, Rep
     Ok(available.bind(agent.to_string()).fetch_one(tx).await?)
 }
 
-/// Donne à un agent présent la demande `id`, que cette transaction vient d'ouvrir. `route` en fait la décision, avec la
-/// capacité de qui l'a ouverte (réception d'un email, formulaire).
+/// Donne à un agent présent la demande `id`, que cette transaction vient d'ouvrir : la première règle qui convient, sinon
+/// le hasard. `route` en fait la décision, avec la capacité de qui l'a ouverte (réception d'un email, formulaire).
 pub(crate) async fn give(
     tx: &mut PgConnection,
     id: ConversationId,
     now: Timestamp,
-    route: impl FnOnce(Conversation, AgentId) -> Result<Decided, DomainError> + Send,
+    route: impl FnOnce(Conversation, Given) -> Result<Decided, DomainError> + Send,
 ) -> Result<(), RepoError> {
     if state(tx).await? == Routing::Off {
         return Ok(());
     }
-    let mut left = present(tx).await?;
-    let agent = loop {
-        let Some(agent) = pick_assignee(&left, Draw::of(id)) else { return Ok(()) };
-        if lock_present(tx, agent).await? {
-            break agent;
+    let (rules, arrival) = (rules(tx).await?, arrival(tx, &id.to_string()).await?);
+    let mut roster = roster(tx).await?;
+    let to = loop {
+        let Some(to) = routing::give(&rules, &arrival, &roster, Draw::of(id)) else { return Ok(()) };
+        if lock_present(tx, to.agent).await? {
+            break to;
         }
-        // Parti entre la lecture et le verrou : on tire parmi les autres.
-        left.retain(|other| *other != agent);
+        // Parti entre la lecture et le verrou : on recommence sans cette personne.
+        roster.agents.retain(|(other, _)| *other != to.agent);
     };
     let opened = read(tx, &id.to_string()).await?.ok_or(RepoError::NotFound)?;
     let version = opened.version();
-    let decided = route(opened, agent)?;
+    let decided = route(opened, to)?;
     let change = Change { decided: &decided, now, outbox: &[], audit: None };
     write_change(tx, change, AuditActor::System, version).await?;
     Ok(())
