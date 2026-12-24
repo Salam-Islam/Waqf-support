@@ -1,4 +1,4 @@
-//! Budget journalier de l'IA (AI §8, F-AI-SAFETY) : appels et jetons de sortie par jour UTC, vérifiés AVANT l'appel.
+//! Budget journalier de l'IA (AI §8, F-AI-SAFETY) : appels, jetons d'entrée et de sortie par jour UTC, vérifiés AVANT l'appel.
 //! Un modèle local ne coûte pas d'argent, mais du temps de calcul sur le serveur partagé : il est borné de même.
 
 use std::sync::Mutex;
@@ -7,11 +7,28 @@ use domain::inbox::utc_day;
 use domain::timestamp::Timestamp;
 
 use crate::llm::{ChatReply, ChatRequest, LlmClient, LlmError};
+use crate::profile::Profile;
 
 /// Plafond d'un jour UTC (configuration).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DailyBudget {
     pub calls: u32,
+    pub input_tokens: u32,
+    pub output_tokens: u32,
+}
+
+impl DailyBudget {
+    /// Plafond d'entrée qui ne refuse rien que `calls` et `output_tokens` admettraient : un contexte entier par appel.
+    pub fn for_profile(profile: &Profile, calls: u32, output_tokens: u32) -> Self {
+        Self { calls, input_tokens: calls.saturating_mul(profile.context_tokens()), output_tokens }
+    }
+}
+
+/// Ce qui a été dépensé dans un jour UTC.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub calls: u32,
+    pub input_tokens: u32,
     pub output_tokens: u32,
 }
 
@@ -27,46 +44,52 @@ pub struct Ledger {
 #[derive(Debug, Clone, Copy)]
 struct Spent {
     day: i64,
-    calls: u32,
-    output_tokens: u32,
+    used: Usage,
 }
 
 /// Jetons réservés pour un appel, au jour de la réservation.
 #[derive(Debug)]
 struct Reservation {
     day: i64,
-    tokens: u32,
+    input: u32,
+    output: u32,
 }
 
 impl Ledger {
-    pub fn new(budget: DailyBudget, now: Timestamp, calls: u32, output_tokens: u32) -> Self {
-        Self { budget, spent: Mutex::new(Spent { day: utc_day(now.as_unix_micros()), calls, output_tokens }) }
+    pub fn new(budget: DailyBudget, now: Timestamp, used: Usage) -> Self {
+        Self { budget, spent: Mutex::new(Spent { day: utc_day(now.as_unix_micros()), used }) }
     }
 
-    /// Réserve un appel et son plafond de sortie, ramené à ce qui reste aujourd'hui. Un appel abandonné ne rend rien.
-    fn reserve(&self, now: Timestamp, wanted: u32) -> Result<Reservation, LlmError> {
+    /// Réserve un appel, son entrée estimée (entière : une requête ne se raccourcit pas) et son plafond de sortie, ramené
+    /// à ce qui reste aujourd'hui. Un appel abandonné ne rend rien.
+    fn reserve(&self, now: Timestamp, input: u32, wanted: u32) -> Result<Reservation, LlmError> {
         // Verrou empoisonné : la dépense n'est plus sûre, plus aucun appel.
         let mut spent = self.spent.lock().map_err(|_| LlmError::BudgetExhausted)?;
         let today = utc_day(now.as_unix_micros());
         // Seulement vers l'avant : une horloge qui recule ne rend jamais la dépense du jour.
         if today > spent.day {
-            *spent = Spent { day: today, calls: 0, output_tokens: 0 };
+            *spent = Spent { day: today, used: Usage::default() };
         }
-        let tokens = self.budget.output_tokens.saturating_sub(spent.output_tokens).min(wanted);
-        if spent.calls >= self.budget.calls || tokens == 0 {
+        let used = &mut spent.used;
+        let output = self.budget.output_tokens.saturating_sub(used.output_tokens).min(wanted);
+        let input_left = self.budget.input_tokens.saturating_sub(used.input_tokens);
+        if used.calls >= self.budget.calls || output == 0 || input > input_left {
             return Err(LlmError::BudgetExhausted);
         }
-        spent.calls += 1;
-        spent.output_tokens += tokens;
-        Ok(Reservation { day: spent.day, tokens })
+        used.calls += 1;
+        used.input_tokens += input;
+        used.output_tokens += output;
+        Ok(Reservation { day: spent.day, input, output })
     }
 
-    /// Remplace la réserve par les jetons réellement écrits (raisonnement compris), si son jour court encore.
-    fn settle(&self, reserved: Reservation, output_tokens: u32) {
+    /// Remplace la réserve par les jetons réellement lus et écrits (raisonnement compris), si son jour court encore.
+    fn settle(&self, reserved: Reservation, input_tokens: u32, output_tokens: u32) {
         if let Ok(mut spent) = self.spent.lock()
             && spent.day == reserved.day
         {
-            spent.output_tokens = spent.output_tokens.saturating_sub(reserved.tokens).saturating_add(output_tokens);
+            let used = &mut spent.used;
+            used.input_tokens = used.input_tokens.saturating_sub(reserved.input).saturating_add(input_tokens);
+            used.output_tokens = used.output_tokens.saturating_sub(reserved.output).saturating_add(output_tokens);
         }
     }
 }
@@ -78,13 +101,17 @@ pub async fn complete<C: LlmClient>(
     now: Timestamp,
     request: ChatRequest,
 ) -> Result<ChatReply, LlmError> {
-    let reserved = ledger.reserve(now, request.max_output_tokens)?;
-    let result = client.complete(&request.capped(reserved.tokens)).await;
+    let reserved = ledger.reserve(now, request.input_tokens(), request.max_output_tokens)?;
+    let result = client.complete(&request.capped(reserved.output)).await;
     match &result {
-        Ok(reply) => ledger.settle(reserved, reply.output_tokens),
-        // Le modèle n'a rien écrit.
-        Err(LlmError::Unavailable | LlmError::Rejected | LlmError::RequestTooLarge) => ledger.settle(reserved, 0),
-        // Il a pu écrire jusqu'au plafond accordé : la réserve reste comptée.
+        // Un serveur qui ne compte pas l'entrée (0) laisse l'estimation.
+        Ok(reply) => {
+            let input = if reply.input_tokens == 0 { reserved.input } else { reply.input_tokens };
+            ledger.settle(reserved, input, reply.output_tokens);
+        }
+        // Le modèle n'a rien lu ni écrit.
+        Err(LlmError::Unavailable | LlmError::Rejected | LlmError::RequestTooLarge) => ledger.settle(reserved, 0, 0),
+        // Il a pu lire la requête et écrire jusqu'au plafond accordé : la réserve reste comptée.
         Err(_) => {}
     }
     result
@@ -108,14 +135,25 @@ mod tests {
         Ok(ChatReply { text: "ok".into(), input_tokens: 10, output_tokens })
     }
 
+    fn used(calls: u32, output_tokens: u32) -> Usage {
+        Usage { calls, input_tokens: 0, output_tokens }
+    }
+
     fn request(max: u32) -> Result<ChatRequest, LlmError> {
-        ChatRequest::new("consignes", &redact("question", &[])?, max, Reasoning::On)
+        ChatRequest::new(
+            &Profile::local(),
+            "consignes",
+            &redact(&Profile::local(), "question", &[])?,
+            max,
+            Reasoning::On,
+        )
     }
 
     #[tokio::test]
     async fn ac_p6_t1_budget_cutoff() -> Result<(), Box<dyn std::error::Error>> {
         let llm = ScriptedLlm::new(vec![reply(60), reply(30), reply(5), reply(5)]);
-        let ledger = Ledger::new(DailyBudget { calls: 3, output_tokens: 100 }, at(20_000 * DAY)?, 0, 0);
+        let ledger =
+            Ledger::new(DailyBudget::for_profile(&Profile::local(), 3, 100), at(20_000 * DAY)?, Usage::default());
         let now = at(20_000 * DAY + 1)?;
         // Premier appel : le plafond de la requête (500) est ramené à ce qui reste du jour (100).
         complete(&llm, &ledger, now, request(500)?).await?;
@@ -131,7 +169,7 @@ mod tests {
         complete(&llm, &ledger, at(20_001 * DAY)?, request(500)?).await?;
         assert_eq!(llm.requests().len(), 4);
         // Une horloge qui recule d'un jour ne remet pas la dépense à zéro.
-        let ledger = Ledger::new(DailyBudget { calls: 1, output_tokens: 100 }, at(20_001 * DAY)?, 1, 0);
+        let ledger = Ledger::new(DailyBudget::for_profile(&Profile::local(), 1, 100), at(20_001 * DAY)?, used(1, 0));
         assert_eq!(complete(&llm, &ledger, at(20_000 * DAY)?, request(500)?).await, Err(LlmError::BudgetExhausted));
         assert_eq!(llm.requests().len(), 4);
         Ok(())
@@ -142,7 +180,7 @@ mod tests {
         // Réponse coupée, délai dépassé : le plafond accordé est compté, le jour s'épuise.
         let llm = ScriptedLlm::new(vec![Err(LlmError::Truncated), Err(LlmError::Timeout), reply(1)]);
         let now = at(20_000 * DAY)?;
-        let ledger = Ledger::new(DailyBudget { calls: 10, output_tokens: 300 }, now, 0, 0);
+        let ledger = Ledger::new(DailyBudget::for_profile(&Profile::local(), 10, 300), now, Usage::default());
         assert_eq!(complete(&llm, &ledger, now, request(150)?).await, Err(LlmError::Truncated));
         assert_eq!(complete(&llm, &ledger, now, request(150)?).await, Err(LlmError::Timeout));
         assert_eq!(complete(&llm, &ledger, now, request(150)?).await, Err(LlmError::BudgetExhausted));
@@ -155,12 +193,12 @@ mod tests {
         let llm = ScriptedLlm::new(vec![reply(5), Err(LlmError::Timeout)]);
         let now = at(20_000 * DAY + 5)?;
         // Reprise au démarrage : 100 jetons déjà dépensés aujourd'hui sur 100 → aucun appel.
-        let spent = Ledger::new(DailyBudget { calls: 10, output_tokens: 100 }, now, 1, 100);
+        let spent = Ledger::new(DailyBudget::for_profile(&Profile::local(), 10, 100), now, used(1, 100));
         assert_eq!(complete(&llm, &spent, now, request(50)?).await, Err(LlmError::BudgetExhausted));
         assert!(llm.requests().is_empty());
         // Un appel déjà fait aujourd'hui sur 3 : deux permis, dont un en échec qui compte quand même (le serveur a
         // travaillé), puis refus sans appel.
-        let ledger = Ledger::new(DailyBudget { calls: 3, output_tokens: 100 }, now, 1, 0);
+        let ledger = Ledger::new(DailyBudget::for_profile(&Profile::local(), 3, 100), now, used(1, 0));
         assert_eq!(complete(&llm, &ledger, now, request(50)?).await?.output_tokens, 5);
         assert_eq!(complete(&llm, &ledger, now, request(50)?).await, Err(LlmError::Timeout));
         assert_eq!(complete(&llm, &ledger, now, request(50)?).await, Err(LlmError::BudgetExhausted));
@@ -181,7 +219,7 @@ mod tests {
     #[tokio::test]
     async fn ac_p6_t1_budget_counts_cancelled_call() -> Result<(), Box<dyn std::error::Error>> {
         let now = at(20_000 * DAY)?;
-        let ledger = Ledger::new(DailyBudget { calls: 10, output_tokens: 100 }, now, 0, 0);
+        let ledger = Ledger::new(DailyBudget::for_profile(&Profile::local(), 10, 100), now, Usage::default());
         {
             let mut call = std::pin::pin!(complete(&Silent, &ledger, now, request(70)?));
             assert!(call.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
@@ -199,7 +237,7 @@ mod tests {
     #[tokio::test]
     async fn ac_p6_t1_budget_shared_by_simultaneous_calls() -> Result<(), Box<dyn std::error::Error>> {
         let now = at(20_000 * DAY)?;
-        let ledger = Ledger::new(DailyBudget { calls: 10, output_tokens: 100 }, now, 0, 0);
+        let ledger = Ledger::new(DailyBudget::for_profile(&Profile::local(), 10, 100), now, Usage::default());
         let mut first = std::pin::pin!(complete(&Silent, &ledger, now, request(100)?));
         assert!(first.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
         let llm = ScriptedLlm::new(vec![reply(1)]);
@@ -216,17 +254,71 @@ mod tests {
     #[tokio::test]
     async fn ac_p6_t1_budget_settles_by_day_and_error() -> Result<(), Box<dyn std::error::Error>> {
         let now = at(20_000 * DAY)?;
-        let ledger = Ledger::new(DailyBudget { calls: 10, output_tokens: 100 }, now, 0, 0);
-        let late = ledger.reserve(now, 60)?;
-        ledger.reserve(at(20_001 * DAY)?, 50)?;
-        ledger.settle(late, 0);
-        assert_eq!(ledger.reserve(at(20_001 * DAY)?, 100)?.tokens, 50);
-        let ledger = Ledger::new(DailyBudget { calls: 10, output_tokens: 100 }, now, 0, 0);
+        let ledger = Ledger::new(DailyBudget::for_profile(&Profile::local(), 10, 100), now, Usage::default());
+        let late = ledger.reserve(now, 1, 60)?;
+        ledger.reserve(at(20_001 * DAY)?, 1, 50)?;
+        ledger.settle(late, 0, 0);
+        assert_eq!(ledger.reserve(at(20_001 * DAY)?, 1, 100)?.output, 50);
+        let ledger = Ledger::new(DailyBudget::for_profile(&Profile::local(), 10, 100), now, Usage::default());
         let llm = ScriptedLlm::new(vec![Err(LlmError::Unavailable), Err(LlmError::Interrupted), reply(1)]);
         assert_eq!(complete(&llm, &ledger, now, request(60)?).await, Err(LlmError::Unavailable));
         assert_eq!(complete(&llm, &ledger, now, request(60)?).await, Err(LlmError::Interrupted));
         complete(&llm, &ledger, now, request(60)?).await?;
         assert_eq!(llm.requests().last().map(|r| r.max_output_tokens), Some(40));
         Ok(())
+    }
+
+    /// L'entrée estimée est réservée avant l'appel, remplacée par le compte du serveur, gardée après un échec où le modèle
+    /// a pu travailler, rendue quand il n'a rien lu ; épuisée, aucun appel. Jamais raccourcie.
+    #[tokio::test]
+    async fn ac_p6_t9_input_budget_exhausted() -> Result<(), Box<dyn std::error::Error>> {
+        let now = at(20_000 * DAY)?;
+        let estimate = request(1)?.input_tokens();
+        assert_eq!(estimate, 6, "« consignes » et « question » : 17 octets, trois par jeton");
+        let budget = |input_tokens| DailyBudget { calls: 10, input_tokens, output_tokens: 100 };
+        let llm = ScriptedLlm::new(vec![reply(1), reply(1), reply(1)]);
+        // Un jeton de moins que l'estimation : refus sans appel ; juste l'estimation : accepté.
+        let short = Ledger::new(budget(estimate - 1), now, Usage::default());
+        assert_eq!(complete(&llm, &short, now, request(1)?).await, Err(LlmError::BudgetExhausted));
+        assert!(llm.requests().is_empty());
+        complete(&llm, &Ledger::new(budget(estimate), now, Usage::default()), now, request(1)?).await?;
+        // Le serveur en compte 10 (et non 6) : la dépense retient 10, et 15 ne laissent plus la place d'une seconde.
+        let ledger = Ledger::new(budget(15), now, Usage::default());
+        complete(&llm, &ledger, now, request(1)?).await?;
+        assert_eq!(complete(&llm, &ledger, now, request(1)?).await, Err(LlmError::BudgetExhausted));
+        // La reprise au démarrage compte aussi l'entrée.
+        let resumed = Ledger::new(budget(15), now, Usage { calls: 1, input_tokens: 10, output_tokens: 0 });
+        assert_eq!(complete(&llm, &resumed, now, request(1)?).await, Err(LlmError::BudgetExhausted));
+        assert_eq!(llm.requests().len(), 2);
+        // Coupée ou en retard : gardée. Jamais jointe ou refusée : rendue.
+        let room_for = |error| async move {
+            let llm = ScriptedLlm::new(vec![Err(error), reply(1)]);
+            let ledger = Ledger::new(budget(estimate * 2 - 1), now, Usage::default());
+            let _ = complete(&llm, &ledger, now, request(1)?).await;
+            Ok::<_, LlmError>(complete(&llm, &ledger, now, request(1)?).await.is_ok())
+        };
+        assert!(!room_for(LlmError::Timeout).await?);
+        assert!(room_for(LlmError::Unavailable).await?);
+        assert!(room_for(LlmError::Rejected).await?);
+        Ok(())
+    }
+
+    /// Un serveur qui ne compte pas l'entrée : l'estimation reste.
+    #[tokio::test]
+    async fn ac_p6_t9_input_estimate_kept_without_a_count() -> Result<(), Box<dyn std::error::Error>> {
+        let now = at(20_000 * DAY)?;
+        let uncounted = Ok(ChatReply { text: "ok".into(), input_tokens: 0, output_tokens: 1 });
+        let llm = ScriptedLlm::new(vec![uncounted, reply(1)]);
+        let budget = DailyBudget { calls: 10, input_tokens: 11, output_tokens: 100 };
+        let ledger = Ledger::new(budget, now, Usage::default());
+        complete(&llm, &ledger, now, request(1)?).await?;
+        assert_eq!(complete(&llm, &ledger, now, request(1)?).await, Err(LlmError::BudgetExhausted));
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p6_t9_input_cap_never_binds_before_the_others() {
+        let budget = DailyBudget::for_profile(&Profile::local(), 3, 100);
+        assert_eq!(budget, DailyBudget { calls: 3, input_tokens: 24_000, output_tokens: 100 });
     }
 }
