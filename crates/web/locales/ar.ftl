@@ -526,7 +526,7 @@ profile-language = لغة الواجهة
 profile-logout = تسجيل الخروج
 away-start = تفعيل وضع الغياب
 away-end = إنهاء وضع الغياب
-away-mark = في وضع الغياب
+away-mark = غياب
 away-help = في وضع الغياب لا تُسند إليك طلبات جديدة تلقائيًا، وتبقى طلباتك الحالية لك.
 signed-out-title = تم تسجيل خروجك
 
