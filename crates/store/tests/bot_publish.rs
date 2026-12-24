@@ -936,3 +936,39 @@ async fn ac_p5_t3_bot_lifecycle_with_application_rights() -> R {
     assert_eq!(back, Ok(3));
     Ok(())
 }
+
+/// X48 : l'alerte porte les codes de risque et les langues touchées, jamais un texte ; rien quand rien n'a changé.
+#[tokio::test]
+async fn ac_p5_t3_alert_carries_risk_codes() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let alert = async |version: &str| -> R<(serde_json::Value, serde_json::Value, String)> {
+        Ok(sqlx::query_as(
+            "SELECT payload->'risks', payload->'languages', payload::text FROM outbox
+             WHERE kind = 'notify_agent' AND payload->>'version' = $1",
+        )
+        .bind(version)
+        .fetch_one(&pool)
+        .await?)
+    };
+    // Contenu inchangé : aucun code.
+    let seen = review(&pool).await?;
+    assert_eq!(publish(&pool, 2, &seen).await, Ok(2));
+    let (risks, languages, _) = alert("2").await?;
+    assert_eq!((risks, languages), (serde_json::json!([]), serde_json::json!([])));
+    // Numéro ajouté, lien gardé.
+    revise(&pool, 2, "Voir [l'aide](lien:1), étape 7.").await?;
+    let seen = review(&pool).await?;
+    assert_eq!(publish(&pool, 3, &seen).await, Ok(3));
+    let (risks, languages, whole) = alert("3").await?;
+    assert_eq!((risks, languages), (serde_json::json!(["digits"]), serde_json::json!(["fr"])));
+    assert!(!whole.contains("étape") && !whole.contains("example.org"));
+    // Version en ligne illisible : la remplacer reste possible, l'alerte le dit.
+    sqlx::query("ALTER TABLE bot_versions DISABLE TRIGGER USER").execute(&pool).await?;
+    sqlx::query("UPDATE bot_versions SET texts = '{}' WHERE number = 3").execute(&pool).await?;
+    let seen = review(&pool).await?;
+    assert_eq!(publish(&pool, 4, &seen).await, Ok(4));
+    let (risks, _, _) = alert("4").await?;
+    assert_eq!(risks, serde_json::json!(["digits", "link", "uncompared"]));
+    Ok(())
+}

@@ -10,6 +10,7 @@ mod compare;
 mod convert;
 pub mod layout;
 mod ops;
+pub mod risk;
 mod table;
 pub mod walk;
 pub use compare::{GraphChange, TextOf, compare};
