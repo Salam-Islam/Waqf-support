@@ -1,0 +1,16 @@
+{#- Avis des visiteurs (P4-T2c) : en lecture seule, rien ne permet de répondre. #}
+<details class="repli" id="kb-feedback"><summary>{{ tr.msg("kb-feedback") }}</summary>
+<p>{{ tr.with("kb-feedback-yes", feedback.yes.to_string().as_str()) }} · {{ tr.with("kb-feedback-no", feedback.no.to_string().as_str()) }}</p>
+<p class="hint">{{ tr.msg("kb-feedback-version") }}</p>
+<h2>{{ tr.msg("kb-feedback-comments") }}</h2>
+{%- if feedback.comments.is_empty() %}
+<p>{{ tr.msg("kb-feedback-none") }}</p>
+{%- else %}
+<ul>
+{%- for c in &feedback.comments %}
+<li><span class="hint">{% if c.useful %}{{ tr.msg("help-feedback-yes") }}{% else %}{{ tr.msg("help-feedback-no") }}{% endif %} · {{ crate::response_list::language_name(&tr, &c.locale) }}</span>
+<div class="response-text" lang="{{ c.locale }}" dir="auto">{{ c.text }}</div></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+</details>

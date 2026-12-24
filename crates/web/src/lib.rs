@@ -31,6 +31,7 @@ mod frame;
 mod help_article;
 mod help_center;
 mod help_collections;
+mod help_feedback;
 mod help_history;
 mod help_images;
 mod help_info;
@@ -579,7 +580,15 @@ fn build(
         // `Router::layer` ne protège que ce qui est déclaré au-dessus : toute route (et tout `merge` ou `nest`) doit être
         // ajoutée avant cette ligne. Vérifié par `ac_p0_t7_csrf_covers_every_route`.
         .layer(from_fn_with_state(state.clone(), csrf::guard))
-        // Formulaire de contact public (P3-T1d), les deux seules routes hors CSRF : ni cookie ni session n'y sont lus, donc
+        // Avis sur un article (P4-T2c), hors CSRF : ni cookie ni session n'y sont lus, et la page de l'article, gardée en
+        // cache, ne porte aucun jeton. `help_feedback` exige la même origine et borne le corps.
+        .route(
+            "/{lang}/{collection}/{slug}/avis",
+            get(help_feedback::thanks)
+                .post(help_feedback::send)
+                .layer(DefaultBodyLimit::max(limits::ARTICLE_FEEDBACK_FORM_MAX_BYTES)),
+        )
+        // Formulaire de contact public (P3-T1d), deux routes hors CSRF : ni cookie ni session n'y sont lus, donc
         // rien à usurper ; l'origine est vérifiée par `contact_form`, qui borne aussi le corps. 404 sans réglage.
         .route("/w/v1/challenge", get(contact_form::challenge).options(contact_form::preflight))
         .route("/w/v1/conversations", post(contact_form::submit).options(contact_form::preflight))

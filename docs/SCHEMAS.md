@@ -958,6 +958,7 @@ erDiagram
   agents ||--o{ article_images : "envoie"
   article_versions ||--o{ article_version_images : "cite"
   article_images ||--o{ article_version_images : "citée par"
+  article_versions ||--o{ article_feedback : "avis des visiteurs"
 
   kb_collections {
     uuid id PK
@@ -997,6 +998,15 @@ erDiagram
     uuid article_id PK
     integer number PK
     uuid image_id PK
+  }
+  article_feedback {
+    bigint id PK
+    uuid article_id FK
+    integer version_number FK
+    text locale
+    boolean useful
+    text comment
+    timestamptz created_at
   }
 ```
 
@@ -1079,7 +1089,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leurs images, `store::article_images`, leur rendu, `kb::article_html`, et un éditeur qui liste, écrit, montre l'aperçu, publie, tient les métadonnées, traduit et envoie des images, P4-T1f3b ; leurs pages publiques, `web::help_public`, et leur recherche, `web::help_search`, sont éteintes par défaut), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leurs images, `store::article_images`, leur rendu, `kb::article_html`, et un éditeur qui liste, écrit, montre l'aperçu, publie, tient les métadonnées, traduit et envoie des images, P4-T1f3b ; leurs pages publiques, `web::help_public`, et leur recherche, `web::help_search`, avec l'avis des visiteurs, `web::help_feedback`, sont éteintes par défaut), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
 antivirus (`clamd`), stockage objet,
 rebond de notre réponse relié à sa demande (P2-T4c2), annonce « SLA proche » (P2-T12), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 
