@@ -908,7 +908,7 @@ mod tests {
             refused_replies: 8,
             cancelled_replies: 1,
             alerts: 2,
-            decisions: 88,
+            decisions: 89,
             elapsed_secs: 701_700,
             trace: 16_192_658_095_155_221_768,
         };
