@@ -238,6 +238,14 @@ fn ac_p2_t8b_erasure_follow_up_limits() {
     assert_eq!(limits::ERASURE_GATE_MAX_FAILURES, 5);
 }
 
+/// P6-T5 (AI §4) : contrat de sortie du modèle.
+#[test]
+fn ac_p6_t5_output_limits_match_doc() {
+    assert_eq!((limits::AI_ANSWER_MAX_CHARS, limits::AI_CLARIFY_MAX_CHARS), (1_200, 500));
+    assert_eq!((limits::AI_QUOTE_MIN_CHARS, limits::AI_QUOTE_MAX_CHARS, limits::AI_CITATIONS_MAX), (12, 200, 10));
+    assert_eq!((limits::AI_CONFIDENCE_MIN_PERCENT, limits::AI_LANGUAGE_SURE_LETTERS), (60, 40));
+}
+
 /// P6-T2a (AI §3) : sources, mots cherchés, et place de la requête dans le contexte de 8 k jetons du modèle local.
 #[test]
 fn ac_p6_t2_context_limits_match_doc() {
@@ -364,12 +372,10 @@ fn ac_p2_t26_proposal_limits() {
     assert_eq!((limits::TAG_PROPOSALS_PER_AGENT, limits::TAG_PROPOSALS_MAX), (5, 100));
 }
 
-/// P6-T5 (AI §4) : contrat de sortie du modèle.
+/// P1-T13e : règles de répartition des nouvelles demandes.
 #[test]
-fn ac_p6_t5_output_limits_match_doc() {
-    assert_eq!((limits::AI_ANSWER_MAX_CHARS, limits::AI_CLARIFY_MAX_CHARS), (1_200, 500));
-    assert_eq!((limits::AI_QUOTE_MIN_CHARS, limits::AI_QUOTE_MAX_CHARS, limits::AI_CITATIONS_MAX), (12, 200, 10));
-    assert_eq!((limits::AI_CONFIDENCE_MIN_PERCENT, limits::AI_LANGUAGE_SURE_LETTERS), (60, 40));
+fn ac_p1_t13e_routing_limits() {
+    assert_eq!((limits::ROUTING_RULES_MAX, limits::ROUTING_SHARES_MAX, limits::TEAMS_MAX), (50, 10, 50));
 }
 
 /// P2-T34 : l'association de la politique de confidentialité.

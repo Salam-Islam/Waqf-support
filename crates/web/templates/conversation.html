@@ -12,7 +12,7 @@
 {%- endif %}
 {%- for c in run.lines %}
 {%- call day_mark(&c.day) %}{% endcall %}
-<p class="change" id="ev-{{ c.id }}"><time dir="ltr"{% if let Some(d) = c.datetime %} datetime="{{ d }}"{% endif %} title="{{ c.at }} UTC">{{ c.time }} UTC</time> <bdi>{{ c.actor(&tr) }}</bdi> · {{ tr.msg(c.key) }}{% if let Some(v) = c.value(&tr) %} <bdi>{% if let Some(d) = c.until() %}<time dir="ltr" datetime="{{ d }}">{{ v }}</time>{% else %}{{ v }}{% endif %}</bdi>{% endif %}</p>
+<p class="change" id="ev-{{ c.id }}"><time dir="ltr"{% if let Some(d) = c.datetime %} datetime="{{ d }}"{% endif %} title="{{ c.at }} UTC">{{ c.time }} UTC</time> <bdi>{{ c.actor(&tr) }}</bdi> · {{ tr.msg(c.key) }}{% if let Some(v) = c.value(&tr) %} <bdi>{% if let Some(d) = c.until() %}<time dir="ltr" datetime="{{ d }}">{{ v }}</time>{% else %}{{ v }}{% endif %}</bdi>{% endif %}{% if let Some(r) = c.rule %} · <bdi>{{ r }}</bdi>{% endif %}</p>
 {%- endfor %}
 {%- if run.folded %}
 </details>
