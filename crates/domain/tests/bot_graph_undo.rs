@@ -2,7 +2,8 @@
 
 use domain::Locale;
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, GraphChange, GraphDraft, GraphOp, compare, undo,
+    Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, GraphChange, GraphDraft, GraphOp, TextOf,
+    compare, undo,
 };
 use domain::bot::{Label, Message, Texts};
 
@@ -68,4 +69,59 @@ fn ac_p5_t3_undo_returns_to_live_value() {
         assert_eq!(draft.graph(), live.graph(), "{op:?}");
     }
     assert_eq!(undo(live.graph(), live.graph(), GraphChange::FlowAdded(FlowId::new(9).unwrap())), None);
+}
+
+/// Le geste rendu est exactement l'inverse du changement : bloc relié là où il l'était, parcours remis à son rang, un
+/// seul texte remplacé.
+#[test]
+fn ac_p5_t3_undo_is_the_exact_inverse() {
+    let live = live();
+    let sub = |t| GraphOp::NewFlow { name: label(t), kind: FlowKind::Sub { exits: vec![label("Fin")] } };
+    let live = live.decide(sub("Un")).unwrap().0.decide(sub("Deux")).unwrap().0;
+    let flow = |n| FlowId::new(n).unwrap();
+    for (op, change) in [
+        (GraphOp::RemoveBlock { id: id(3) }, GraphChange::BlockRemoved(id(3))),
+        (GraphOp::RemoveFlow { id: flow(3) }, GraphChange::FlowRemoved(flow(3))),
+        (GraphOp::MoveFlow { id: flow(3), to: 1 }, GraphChange::FlowMoved(flow(3))),
+    ] {
+        let (draft, inverse) = live.decide(op).unwrap();
+        assert_eq!(undo(live.graph(), draft.graph(), change), Some(inverse));
+    }
+    assert_eq!(undo(live.graph(), live.graph(), GraphChange::BlockOrder(flow(1))), None);
+}
+
+/// Un texte s'annule seul : l'autre langue et les suites changées depuis restent ; une langue absente en ligne repart.
+#[test]
+fn ac_p5_t3_undo_restores_one_text_only() {
+    let live = live();
+    let (fr, en) = (Locale::parse("fr").unwrap(), Locale::parse("en").unwrap());
+    let two = |t| Texts::new(vec![(fr, Message::parse(t).unwrap()), (en, Message::parse("Hi").unwrap())]).unwrap();
+    let edit = |id, kind| live.decide(GraphOp::SetBlock { id, kind }).unwrap().0;
+    let text = |block, locale| GraphChange::Text { block, at: TextOf::Block, locale };
+    let draft = edit(id(3), BlockKind::Message { text: two("Bonjour"), next: None });
+    let kind = BlockKind::Message { text: two("Salut"), next: None };
+    assert_eq!(undo(live.graph(), draft.graph(), text(id(3), fr)), Some(GraphOp::SetBlock { id: id(3), kind }));
+    let kind = BlockKind::Message { text: message("Bonjour"), next: None };
+    assert_eq!(undo(live.graph(), draft.graph(), text(id(3), en)), Some(GraphOp::SetBlock { id: id(3), kind }));
+    let BlockKind::Buttons { buttons: exits, .. } = buttons("Aide") else { panic!("boutons attendus") };
+    let draft = edit(id(2), BlockKind::Buttons { text: message("Autre question ?"), buttons: exits });
+    let back = GraphOp::SetBlock { id: id(2), kind: buttons("Aide") };
+    assert_eq!(undo(live.graph(), draft.graph(), text(id(2), fr)), Some(back));
+}
+
+/// Le bloc remis ne se relie qu'aux sorties qui y menaient et sont encore libres : un lien refait depuis est gardé.
+#[test]
+fn ac_p5_t3_undo_keeps_exits_linked_since() {
+    let live = live();
+    let relink = |exit, to: Option<u32>| {
+        let draft = live.decide(GraphOp::RemoveBlock { id: id(3) }).unwrap().0;
+        let draft = draft.decide(GraphOp::Link { from: id(2), exit, to: to.map(id) }).unwrap().0;
+        match undo(live.graph(), draft.graph(), GraphChange::BlockRemoved(id(3))) {
+            Some(GraphOp::RestoreBlock { relink, .. }) => relink,
+            other => panic!("restauration attendue : {other:?}"),
+        }
+    };
+    assert_eq!(relink(0, Some(4)), []);
+    // Sortie libérée depuis, mais qui menait à un autre bloc.
+    assert_eq!(relink(1, None), [(id(2), 0)]);
 }
