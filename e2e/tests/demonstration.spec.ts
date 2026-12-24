@@ -1,9 +1,10 @@
 // P3-T4 : la page de démonstration du dépôt, telle quelle, servie depuis une autre origine. Aucune demande n'est envoyée.
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 
-const demo = readFileSync(new URL("../../docs/demo/formulaire.html", import.meta.url));
+const demo = readFileSync(join(__dirname, "../../docs/demo/formulaire.html"));
 
 test("ac_p3_t4_demo_page_opens_the_form", async ({ page }) => {
   const problems: string[] = [];
