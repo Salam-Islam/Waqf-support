@@ -159,8 +159,29 @@ async fn ac_p2_t10_gap_board_lists_held_replies() -> R<()> {
         .execute(&pool)
         .await?;
     }
+    // Un écart dans la réception, et un email stocké sans issue (en attente de traitement).
+    sqlx::query(
+        "INSERT INTO reconcile_gaps (report_id, kind, folder, uid_validity, uid)
+         SELECT id, 'missing', 'inbox', 1, 4343 FROM reconcile_reports",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "WITH e AS (INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+           VALUES ($1::uuid, 'inbox', 1, 3, 'stored', decode(repeat('09', 32), 'hex'), 10) RETURNING id)
+         INSERT INTO reconcile_gaps (report_id, kind, inbound_id) SELECT r.id, 'unprocessed', e.id FROM e, reconcile_reports r",
+    )
+    .bind(&mailbox)
+    .execute(&pool)
+    .await?;
     let (code, html) = get(&app, "/admin/gaps", &admin).await?;
     assert_eq!(code, StatusCode::OK);
+    // Sorte et dossier de chaque écart, dans la liste des écarts.
+    for (kind, count) in [("Absents de", 2), ("En attente de traitement", 1), ("Refusés", 2)] {
+        assert_eq!(html.matches(&format!("<td>{kind}")).count(), count, "{kind} : {html}");
+    }
+    assert!(html.contains("Indésirables · <bdi>UID 4242"), "{html}");
+    assert!(html.contains("Réception · <bdi>UID 4343"), "{html}");
     assert_eq!(html.matches(r#"href="/admin/emails#r-"#).count(), 1, "{html}");
     assert!(!html.contains("Sujet") && !html.contains("Contact"), "{html}");
     assert!(html.contains(&format!(r#"href="/c/{number}""#)), "{html}");
