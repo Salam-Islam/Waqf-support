@@ -171,6 +171,8 @@ async fn ac_p1_t19_signature_and_quote_under_one_button() -> R<()> {
     let (n, id) = with_message(&pool, full, Some("Merci."), "<p>Merci.</p>").await?;
     let (_, _, body) = get_full(&app, &format!("/c/WS-{n}"), &cookie).await?;
     let (_, article) = body.split_once("<article ").ok_or("message")?;
+    // Le message seul : le panneau des détails, plus bas, a ses propres liens.
+    let (article, _) = article.split_once("</article>").ok_or("fin du message")?;
     assert!(article.contains("<p dir=\"auto\">Merci.</p>"), "{article}");
     assert_eq!(article.matches("<details class=\"more\">").count(), 1, "{article}");
     let (_, more) = article.split_once("<details class=\"more\">").ok_or("bouton")?;

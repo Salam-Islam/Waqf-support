@@ -26,6 +26,17 @@ pub enum TagCatalogueError {
     SlugTaken,
     #[error("catalogue plein")]
     CatalogueFull,
+    #[error("une étiquette porte déjà ce libellé")]
+    DuplicateTag,
+    #[error("ce libellé est déjà proposé")]
+    DuplicateProposal,
+    #[error("trop de propositions en attente pour cet agent")]
+    TooManyMine,
+    #[error("trop de propositions en attente")]
+    TooMany,
+    /// Acceptée, refusée ou retirée entre-temps.
+    #[error("proposition absente")]
+    ProposalGone,
     #[error("tag inconnu")]
     UnknownTag,
     #[error("tag archivé")]
@@ -128,8 +139,29 @@ pub async fn create(
     now: Timestamp,
 ) -> Result<TagId, TagCatalogueError> {
     let mut tx = conn.begin().await?;
+    lock_catalogue(&mut tx).await?;
+    let id = insert(&mut tx, admin, slug, labels, color, now).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Sérialise, jusqu'à la fin de la transaction, les créations d'étiquettes et de propositions : les plafonds et les
+/// doublons se jugent ensuite sur un état qui ne bouge plus.
+pub(crate) async fn lock_catalogue(tx: &mut PgConnection) -> Result<(), TagCatalogueError> {
     sqlx::query(LOCK_TIMEOUT).execute(&mut *tx).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(CREATE_LOCK).execute(&mut *tx).await?;
+    Ok(())
+}
+
+/// L'étiquette et sa ligne d'audit, dans la transaction de l'appelant, qui tient [`lock_catalogue`].
+pub(crate) async fn insert(
+    tx: &mut PgConnection,
+    admin: &CanManageTags,
+    slug: &TagSlug,
+    labels: &TagLabels,
+    color: &TagColor,
+    now: Timestamp,
+) -> Result<TagId, TagCatalogueError> {
     let total: i64 = sqlx::query_scalar("SELECT count(*) FROM tags").fetch_one(&mut *tx).await?;
     if total >= catalogue_max() {
         return Err(TagCatalogueError::CatalogueFull);
@@ -155,8 +187,7 @@ pub async fn create(
         other => other,
     })?;
     let id = TagId::parse(&id)?;
-    audit::append(&mut tx, &entry(admin, "tag.created", id)?).await?;
-    tx.commit().await?;
+    audit::append(tx, &entry(admin, "tag.created", id)?).await?;
     Ok(id)
 }
 

@@ -4,7 +4,7 @@ use domain::authz::{self, AccountState, CanIngest, Denied, Principal};
 use domain::conversation::{Actor, ConversationStatus};
 use domain::decide::{Command, Event, State, apply, decide};
 use domain::rights::{Access, Extra, Extras, Right};
-use domain::{AgentId, ConversationId, IdError, Role, TagId, Timestamp};
+use domain::{AgentId, ConversationId, IdError, Role, TagId, TagProposalId, Timestamp};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -375,5 +375,31 @@ fn ac_p2_t24_audit_reading_follows_d18() -> TestResult {
     for (role, allowed) in [(Role::Viewer, false), (Role::Agent, false), (Role::Admin, true), (Role::Owner, true)] {
         assert_eq!(authz::can_read_audit(&active(3, role)?).is_ok(), allowed, "{role:?}");
     }
+    Ok(())
+}
+
+/// P2-T26b : propose une étiquette qui peut en poser une (D2) et n'a pas le catalogue (D6), et personne d'autre.
+#[test]
+fn ac_p2_t26_who_proposes_a_tag() -> TestResult {
+    for role in Role::ALL {
+        for bits in 0..=u8::MAX {
+            let extras = extras_of(bits);
+            let Ok(access) = Access::new(role, extras) else { continue };
+            let p = Principal::new(agent(3)?, role, extras, AccountState::Active)?;
+            let expected = access.allows(Right::HandleConversations) && !access.allows(Right::TagCatalog);
+            assert_eq!(authz::can_propose_tags(&p).is_ok(), expected, "{role:?} {bits:#010b}");
+        }
+    }
+    assert_eq!(authz::can_propose_tags(&active(3, Role::Agent)?).map(|c| c.agent()), Ok(agent(3)?));
+    for role in [Role::Viewer, Role::Admin, Role::Owner] {
+        assert_eq!(authz::can_propose_tags(&active(3, role)?).err(), Some(Denied::Role), "{role:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t26_proposal_id_round_trips() -> Result<(), IdError> {
+    let text = "0193b5f0-0000-7000-8000-0000000000b1";
+    assert_eq!(TagProposalId::parse(text)?.as_uuid().hyphenated().to_string(), text);
     Ok(())
 }

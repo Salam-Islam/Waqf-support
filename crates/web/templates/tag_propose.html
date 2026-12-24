@@ -1,0 +1,37 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("tags-propose-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("tags-propose-title") }}</h1>
+<p>{{ tr.msg("tags-propose-intro") }}</p>
+</div>
+</header>
+{%- if let Some(key) = error %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
+<form class="tag-form" hx-post="/tags/propose" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{{ tr.msg("admin-tags-label-fr") }}
+<input name="fr" required maxlength="60" lang="fr" dir="ltr" value="{{ draft.fr }}"></label>
+<label>{{ tr.msg("admin-tags-label-ar") }}
+<input name="ar" required maxlength="60" lang="ar" dir="rtl" value="{{ draft.ar }}"></label>
+<label>{{ tr.msg("admin-tags-label-en") }}
+<input name="en" required maxlength="60" lang="en" dir="ltr" value="{{ draft.en }}"></label>
+<p><button>{{ tr.msg("tags-propose-send") }}</button></p>
+</form>
+<h2 id="mine-title">{{ tr.msg("tags-propose-mine") }}</h2>
+{%- if mine.is_empty() %}
+<p>{{ tr.msg("tags-propose-none") }}</p>
+{%- else %}
+<ul class="proposals" aria-labelledby="mine-title">
+{%- for p in mine %}
+<li>
+<p class="proposal" id="proposal-{{ p.id }}"><bdi lang="fr" dir="ltr">{{ p.fr }}</bdi> · <bdi lang="ar" dir="rtl">{{ p.ar }}</bdi> · <bdi lang="en" dir="ltr">{{ p.en }}</bdi></p>
+<form hx-post="/tags/propose/{{ p.id }}/withdraw" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<button class="button-neutral" aria-describedby="proposal-{{ p.id }}">{{ tr.msg("tags-propose-withdraw") }}</button>
+</form>
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{% endblock %}

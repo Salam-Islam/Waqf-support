@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 61] = [
+    let more_objects: [(&str, &str, &str); 63] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "articles", "INSERT SELECT"),
@@ -196,6 +196,9 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_ro", "tags", "SELECT"),
         ("app_rw", "conversation_tags", "DELETE INSERT SELECT"),
         ("app_ro", "conversation_tags", "SELECT"),
+        // Propositions d'étiquettes (P2-T26b, 0119) : ajoutées, lues, supprimées une fois décidées ; jamais modifiées.
+        ("app_rw", "tag_proposals", "DELETE INSERT SELECT"),
+        ("app_ro", "tag_proposals", "SELECT"),
         // Défis du formulaire de contact déjà utilisés (P3-T1a, 0097) : inscrits, oubliés après échéance, jamais modifiés.
         ("app_rw", "contact_form_challenges", "DELETE INSERT SELECT"),
         // Réponses du formulaire gardées pour une relance (P3-T1b, 0100) : inscrites, lues, oubliées ; jamais modifiées.

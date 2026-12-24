@@ -140,6 +140,13 @@ pub struct CanManageTags {
     _p: Private,
 }
 
+/// P2-T26b : proposer une étiquette au catalogue, pour qui peut en poser une (D2) sans pouvoir en créer (D6).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanProposeTags {
+    agent: AgentId,
+    _p: Private,
+}
+
 /// D23 : réception des emails (sortir une demande des indésirables, page des emails non traités).
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanReception {
@@ -380,6 +387,13 @@ impl CanManageTags {
     }
 }
 
+impl CanProposeTags {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
 impl CanChangeSettings {
     #[must_use]
     pub fn agent(&self) -> AgentId {
@@ -451,6 +465,15 @@ pub fn can_open_attachment(p: &Principal) -> Result<CanOpenAttachment, Denied> {
 
 pub fn can_manage_tags(p: &Principal) -> Result<CanManageTags, Denied> {
     allow(p, Right::TagCatalog).map(|()| CanManageTags { agent: p.agent, _p: Private })
+}
+
+/// Refusé à qui a le catalogue : il crée directement.
+pub fn can_propose_tags(p: &Principal) -> Result<CanProposeTags, Denied> {
+    allow(p, Right::HandleConversations)?;
+    if p.access.allows(Right::TagCatalog) {
+        return Err(Denied::Role);
+    }
+    Ok(CanProposeTags { agent: p.agent, _p: Private })
 }
 
 pub fn can_reception(p: &Principal) -> Result<CanReception, Denied> {

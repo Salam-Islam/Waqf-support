@@ -12,10 +12,12 @@ use domain::TagId;
 use domain::authz::{CanManageTags, Principal, can_manage_tags};
 use domain::limits;
 use domain::tag::{TagColor, TagLabels, TagSlug};
+use store::tag_proposals;
 use store::tags::{self, CatalogueChange, CatalogueTag, TagCatalogueError, TagState};
 
 use crate::inbox::Nav;
 use crate::session::Signed;
+use crate::tag_proposals::{self as tag_proposals_page, Item};
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
 /// Ligne du tableau, déjà prête pour l'affichage.
@@ -42,6 +44,9 @@ struct TagsPage<'a> {
     /// Clé de traduction du message d'erreur du formulaire.
     error: Option<&'static str>,
     draft: Draft,
+    /// Propositions en attente (P2-T26b), et le refus d'une décision sur l'une d'elles.
+    proposals: Vec<Item>,
+    proposal_error: Option<&'static str>,
 }
 
 /// Couleur proposée dans un formulaire vide.
@@ -134,6 +139,17 @@ pub(crate) async fn refused(
     show(state, headers, principal, status, Some(error), Draft::empty()).await
 }
 
+/// La liste avec le refus d'une décision sur une proposition, montré au-dessus des propositions.
+pub(crate) async fn not_decided(
+    state: &AppState,
+    headers: &HeaderMap,
+    principal: &Principal,
+    status: StatusCode,
+    error: &'static str,
+) -> Response {
+    render_list(state, headers, principal, status, (None, Some(error)), Draft::empty()).await
+}
+
 /// La page avec le code `status` ; `error` est la clé du message à montrer au-dessus du formulaire, `draft` la saisie.
 async fn show(
     state: &AppState,
@@ -143,13 +159,29 @@ async fn show(
     error: Option<&'static str>,
     draft: Draft,
 ) -> Response {
-    let listed = async { tags::list(&mut *state.pool.acquire().await.map_err(TagCatalogueError::from)?).await };
-    let rows = match listed.await {
-        Ok(listed) => rows(listed),
+    render_list(state, headers, principal, status, (error, None), draft).await
+}
+
+/// `errors` : refus de la création, puis d'une décision sur une proposition.
+async fn render_list(
+    state: &AppState,
+    headers: &HeaderMap,
+    principal: &Principal,
+    status: StatusCode,
+    (error, proposal_error): (Option<&'static str>, Option<&'static str>),
+    draft: Draft,
+) -> Response {
+    let Ok(cap) = can_manage_tags(principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let listed = async {
+        let mut conn = state.pool.acquire().await.map_err(TagCatalogueError::from)?;
+        Ok::<_, TagCatalogueError>((tags::list(&mut conn).await?, tag_proposals::pending(&mut conn, &cap).await?))
+    };
+    let (rows, proposals) = match listed.await {
+        Ok((listed, pending)) => (rows(listed), pending.into_iter().map(tag_proposals_page::item).collect()),
         Err(error) => return internal(&error),
     };
     let mut res = with_nav(state, headers, principal, "/admin/tags", |tr, csrf_token, nav| {
-        render(&TagsPage { tr, nav, csrf_token, rows, error, draft })
+        render(&TagsPage { tr, nav, csrf_token, rows, error, draft, proposals, proposal_error })
     })
     .await;
     if res.status().is_success() {

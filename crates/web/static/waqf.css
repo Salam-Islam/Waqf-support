@@ -814,6 +814,12 @@ main > .warnings { margin-block: 0.75rem; }
 .tag-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .tag-list form { flex-direction: row; inline-size: auto; }
 .facts .tag-add button { align-self: flex-start; }
+a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13); }
+.proposals { margin: 0 0 var(--u6); padding: 0; list-style: none; }
+.proposals li { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--u2) var(--u4); padding-block: var(--u4); border-block-end: 1px solid var(--trait); }
+.proposals p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.proposal-accept { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--u2) var(--u4); }
+.proposal-accept input[type="color"] { padding-inline: 0.25rem; inline-size: 4rem; }
 
 /* Pages hors des demandes (P1-T22e) : la navigation à gauche, une colonne qui défile à droite ; en tête le titre, une
    phrase, et l'action principale de l'autre côté. */

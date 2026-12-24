@@ -506,7 +506,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 58 tables sont dessinées en huit groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 59 tables sont dessinées en huit groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -521,6 +521,7 @@ erDiagram
   conversations ||--o{ conversation_events : "journal"
   conversations ||--o{ conversation_tags : "porte"
   tags ||--o{ conversation_tags : "étiquette"
+  agents ||--o{ tag_proposals : "propose"
   agents ||--o{ conversations : "assigné"
   agents ||--o{ messages : "auteur"
   agents ||--o{ presence : "consulte ou écrit"
@@ -592,6 +593,11 @@ erDiagram
   conversation_tags {
     uuid conversation_id PK
     uuid tag_id PK
+  }
+  tag_proposals {
+    uuid id PK
+    uuid proposed_by FK
+    timestamptz created_at
   }
   note_mentions {
     uuid message_id PK
