@@ -6,7 +6,7 @@ use std::fmt;
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, IpHash};
 use domain::authz::{AccountState, Principal};
 use domain::rights::Grant;
-use domain::{AgentId, Role, Timestamp, TimestampError, limits};
+use domain::{AgentId, ContactId, Role, Timestamp, TimestampError, limits};
 use sha2::{Digest, Sha256};
 use sqlx::{Acquire, PgConnection, Postgres, Transaction};
 
@@ -305,6 +305,8 @@ pub enum ReauthPurpose {
     ManageTeam,
     /// Effacement d'une personne (P2-T8b, D3).
     ErasePerson,
+    /// Export des données de cette personne, et d'elle seule (P2-T8b6, D3).
+    ExportPerson(ContactId),
     /// Durées de conservation et clôture automatique (P2-T8a, D20).
     SensitiveSettings,
 }
@@ -317,15 +319,20 @@ pub struct ReauthTokenHash([u8; 32]);
 impl ReauthTokenHash {
     #[must_use]
     pub fn of(token: &[u8; 32], purpose: ReauthPurpose) -> Self {
+        let mut person = Vec::new();
         let purpose: &[u8] = match purpose {
             ReauthPurpose::AddPasskey => b"waqf:reauth:add_passkey:",
             ReauthPurpose::RenewCodes => b"waqf:reauth:renew_codes:",
             ReauthPurpose::RemovePasskey => b"waqf:reauth:remove_passkey:",
             ReauthPurpose::ManageTeam => b"waqf:reauth:manage_team:",
             ReauthPurpose::ErasePerson => b"waqf:reauth:erase_person:",
+            ReauthPurpose::ExportPerson(contact) => {
+                person.extend_from_slice(contact.as_uuid().as_bytes());
+                b"waqf:reauth:export_person:"
+            }
             ReauthPurpose::SensitiveSettings => b"waqf:reauth:sensitive_settings:",
         };
-        Self(Sha256::digest([purpose, token.as_slice()].concat()).into())
+        Self(Sha256::digest([purpose, &person, token.as_slice()].concat()).into())
     }
 
     /// Octets de l'empreinte (tests) ; jamais journalisés.

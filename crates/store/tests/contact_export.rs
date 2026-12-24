@@ -7,12 +7,16 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use domain::authz::{CanExportPerson, Exporter, can_export_person};
 use domain::ports::{BlobError, BlobStore, RawSha256};
-use domain::{ContactId, ConversationPrefix, EmailAddress, Timestamp};
+use domain::{AgentId, ContactId, ConversationNumber, ConversationPrefix, EmailAddress, Role, Timestamp};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, PgPool};
-use store::contact_export::{Bounds, ExportError, Exported, Target, Who, export};
-use testkit::erasure::{KARIM, NADIA, export_capability, seed};
+use store::contact_export::{Bounds, ExportError, ExportReauth, Exported, Target, Who, check_key, export, gather};
+use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+use testkit::erasure::{
+    ADMIN, ADMIN_SESSION, ERASE_TOKEN, KARIM, NADIA, export_capability, reauthenticate_admin, seed,
+};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -557,5 +561,167 @@ async fn ac_p2_t8b_export_dropped_if_erased_meanwhile() -> TestResult {
         assert_eq!(room.entries()?, Vec::<String>::new());
         assert_eq!(exports_audited(&pool).await?, Vec::<String>::new());
     }
+    Ok(())
+}
+
+const NOW: i64 = 1_796_205_600_000_000;
+
+fn admin() -> TestResult<CanExportPerson> {
+    Ok(can_export_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?)
+}
+
+/// L'administrateur vient de confirmer avec sa clé, pour `purpose`.
+async fn confirmed(pool: &PgPool, purpose: ReauthPurpose) -> TestResult {
+    reauthenticate_admin(pool, NOW).await?;
+    sqlx::query("UPDATE sessions SET reauth_token_hash = $1 WHERE id_hash = sha256($2)")
+        .bind(ReauthTokenHash::of(&ERASE_TOKEN, purpose).as_bytes().as_slice())
+        .bind(ADMIN_SESSION.as_slice())
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Le parcours de l'écran : clé vérifiée, lecture, archive, puis clé consommée et audit.
+async fn screen<B: BlobStore>(pool: &PgPool, blobs: &B, bounds: Bounds) -> TestResult<Result<Vec<u8>, ExportError>> {
+    let mut conn = pool.acquire().await?;
+    let (prefix, now) = (ConversationPrefix::parse("WS")?, Timestamp::from_unix_micros(NOW)?);
+    let (cap, session) = (admin()?, SessionHash::of_token(&ADMIN_SESSION));
+    let token = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ExportPerson(ContactId::parse(NADIA)?));
+    let reauth = ExportReauth { session: &session, token: &token };
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let done = async {
+        check_key(&mut conn, &cap, reauth, now).await?;
+        let gathered = gather(&mut conn, &cap, &Who::Contact(nadia_id()?), &prefix, bounds).await?;
+        Ok(gathered.pack(blobs, now)?.release(&mut conn, &cap, reauth, now).await?.0)
+    }
+    .await;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    Ok(done)
+}
+
+fn nadia_id() -> Result<ContactId, ExportError> {
+    ContactId::parse(NADIA).map_err(|_| ExportError::NotFound)
+}
+
+fn has(zip: &[u8], text: &str) -> bool {
+    zip.windows(text.len()).any(|part| part == text.as_bytes())
+}
+
+/// Depuis l'écran : la clé vaut pour ce geste et cette personne, une seule fois ; l'archive a tout, l'agent est au journal.
+#[tokio::test]
+async fn ac_p2_t8b_export_archive_needs_the_key_for_this_person() -> TestResult {
+    let (pool, _db) = base().await?;
+    let nadia = ReauthPurpose::ExportPerson(ContactId::parse(NADIA)?);
+    for other in [ReauthPurpose::ErasePerson, ReauthPurpose::ExportPerson(ContactId::parse(KARIM)?)] {
+        confirmed(&pool, other).await?;
+        let refused = screen(&pool, &BLOBS, Bounds::screen()).await?;
+        assert!(matches!(refused, Err(ExportError::Reauth)), "{other:?} : {refused:?}");
+    }
+    confirmed(&pool, nadia).await?;
+    // Un échec ne consomme pas la clé et ne laisse pas de ligne d'audit.
+    let broken = Blobs { absent: None, broken: true };
+    assert!(matches!(screen(&pool, &broken, Bounds::screen()).await?, Err(ExportError::Blob)));
+    assert_eq!(exports_audited(&pool).await?, Vec::<String>::new());
+    let zip = screen(&pool, &BLOBS, Bounds::screen()).await??;
+    for text in ["000001.bin", "000005.eml", "export.json", "contact-export-v1", "nadia-contenu-a1", "nadia-chez-karim"]
+    {
+        assert!(has(&zip, text), "{text}");
+    }
+    assert!(!has(&zip, "karim-chez-nadia") && !has(&zip, "nadia-note"), "message d'un autre ou note interne");
+    let line = format!("agent|{ADMIN}|contact:{NADIA}|{{\"files\": 5, \"missing\": 0, \"messages\": 3}}");
+    assert_eq!(exports_audited(&pool).await?, [line]);
+    let again = screen(&pool, &BLOBS, Bounds::screen()).await?;
+    assert!(matches!(again, Err(ExportError::Reauth)), "clé déjà utilisée : {again:?}");
+    Ok(())
+}
+
+/// La clé est relue à la fin : consommée ou retirée pendant la copie, rien ne sort. La commande du serveur, elle, ne
+/// sert pas de détour à un agent.
+#[tokio::test]
+async fn ac_p2_t8b_export_archive_key_is_checked_again_at_the_end() -> TestResult {
+    let (pool, _db) = base().await?;
+    let mut conn = pool.acquire().await?;
+    let (prefix, now) = (ConversationPrefix::parse("WS")?, Timestamp::from_unix_micros(NOW)?);
+    let (cap, session) = (admin()?, SessionHash::of_token(&ADMIN_SESSION));
+    assert_eq!((cap.by(), export_capability().by()), (Exporter::Agent(AgentId::parse(ADMIN)?), Exporter::Server));
+    let purpose = ReauthPurpose::ExportPerson(ContactId::parse(NADIA)?);
+    let token = ReauthTokenHash::of(&ERASE_TOKEN, purpose);
+    let reauth = ExportReauth { session: &session, token: &token };
+    let early = check_key(&mut conn, &cap, reauth, now).await;
+    assert!(matches!(early, Err(ExportError::Reauth)), "refusé avant toute lecture : {early:?}");
+    confirmed(&pool, purpose).await?;
+    for _ in 0..2 {
+        check_key(&mut conn, &cap, reauth, now).await?; // vérifiée, pas consommée
+    }
+    let packed = gather(&mut conn, &cap, &contact(NADIA)?, &prefix, Bounds::screen()).await?.pack(&BLOBS, now)?;
+    sqlx::query("UPDATE sessions SET revoked_at = now()").execute(&pool).await?;
+    let refused = packed.release(&mut conn, &cap, reauth, now).await.map(drop);
+    assert!(matches!(refused, Err(ExportError::Reauth)), "{refused:?}");
+    let room = Room::new()?;
+    let target = Target { dir: &room.out(), bounds: Bounds::default() };
+    let refused = export(&mut conn, &BLOBS, &cap, &contact(NADIA)?, &prefix, target, now).await;
+    assert!(matches!(refused, Err(ExportError::Reauth)), "{refused:?}");
+    assert_eq!((room.entries()?, exports_audited(&pool).await?), (vec![], vec![]));
+    Ok(())
+}
+
+/// Les bornes de l'écran, plus petites que celles de la commande.
+#[tokio::test]
+async fn ac_p2_t8b_export_archive_is_bounded() -> TestResult {
+    let (pool, _db) = base().await?;
+    confirmed(&pool, ReauthPurpose::ExportPerson(ContactId::parse(NADIA)?)).await?;
+    let (small, large) = (Bounds::screen(), Bounds::default());
+    assert!(small.messages < large.messages && small.files < large.files);
+    assert!(small.text_bytes < large.text_bytes && small.bytes < large.bytes);
+    for bounds in [Bounds { bytes: 100, ..small }, Bounds { files: 4, ..small }, Bounds { messages: 2, ..small }] {
+        assert!(matches!(screen(&pool, &BLOBS, bounds).await?, Err(ExportError::TooLarge)), "{bounds:?}");
+    }
+    screen(&pool, &BLOBS, small).await??;
+    Ok(())
+}
+
+/// Ce que la page annonce est ce que l'archive contient ; une adresse seulement annoncée est dite non confirmée.
+#[tokio::test]
+async fn ac_p2_t8b_export_summary_tells_what_the_file_holds() -> TestResult {
+    let (pool, _db) = base().await?;
+    let mut conn = pool.acquire().await?;
+    let (prefix, now) = (ConversationPrefix::parse("WS")?, Timestamp::from_unix_micros(NOW)?);
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations WHERE contact_id = $1::uuid")
+        .bind(NADIA)
+        .fetch_one(&pool)
+        .await?;
+    let who = Who::Request(ConversationNumber::new(u64::try_from(number)?)?);
+    let gathered = gather(&mut conn, &admin()?, &who, &prefix, Bounds::screen()).await?;
+    let shown = gathered.summary();
+    assert_eq!((gathered.contact(), shown.contact), (ContactId::parse(NADIA)?, ContactId::parse(NADIA)?));
+    assert_eq!(shown.name.as_deref(), Some("nadia-nom"));
+    assert_eq!((shown.requests, shown.messages, shown.files), (1, 3, 5));
+    assert_eq!((shown.notes, shown.replies, shown.returned), (2, 1, 0));
+    let packed = gathered.pack(&BLOBS, now)?;
+    let session = SessionHash::of_token(&ADMIN_SESSION);
+    let token = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson);
+    let server = export_capability();
+    let done = packed.release(&mut conn, &server, ExportReauth { session: &session, token: &token }, now);
+    assert_eq!(done.await?.1.files, shown.files);
+    sqlx::raw_sql(
+        "UPDATE contact_emails SET status = 'verified' WHERE contact_id = '0190a8f0-0000-7000-8000-0000000000c1';
+         INSERT INTO contact_emails (contact_id, email, status) VALUES
+           ('0190a8f0-0000-7000-8000-0000000000c1', 'nadia-revient@example.net', 'bouncing');
+         UPDATE contacts SET unverified_email = 'nadia-autre@example.net';
+         UPDATE email_meta SET from_address = 'Nadia-Msg@example.net' WHERE from_address = 'nadia-perso@example.net';
+         UPDATE attachments SET purged_at = now();
+         INSERT INTO inbound_purges (inbound_id, purged_at, reason) SELECT id, now(), 'retention' FROM inbound_emails",
+    )
+    .execute(&pool)
+    .await?;
+    let shown = gather(&mut conn, &admin()?, &who, &prefix, Bounds::screen()).await?.summary();
+    let expected = [
+        ("nadia-autre@example.net", false),
+        ("nadia-msg@example.net", false),
+        ("nadia-perso@example.net", true),
+        ("nadia-revient@example.net", false),
+    ];
+    assert_eq!(shown.addresses, expected.map(|(address, sure)| (address.to_owned(), sure)));
+    assert_eq!(shown.files, 1, "seul le fichier de notre réponse reste");
     Ok(())
 }

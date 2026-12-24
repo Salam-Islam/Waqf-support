@@ -223,11 +223,19 @@ impl CanErasePerson {
     }
 }
 
-/// D3 : exporter les données d'un contact (SPEC F-CONTACT-5). Une seule voie aujourd'hui : la commande `app
-/// contact-export`, sur le serveur, sans agent derrière (`Actor::System`). Un écran devra ajouter la sienne depuis un
-/// `Principal` qui a D3, avec une ré-authentification (SECURITY §4), comme `CanErasePerson`.
+/// Qui exporte les données d'un contact : un agent qui a D3, depuis l'écran, ou la commande `app contact-export` du
+/// serveur, sans agent derrière (`Actor::System`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exporter {
+    Agent(AgentId),
+    Server,
+}
+
+/// D3 : exporter les données d'un contact (SPEC F-CONTACT-5). Pour un agent, `store::contact_export` exige en plus une
+/// ré-authentification faite pour ce geste et cette personne (SECURITY §4), comme `CanErasePerson`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanExportPerson {
+    by: Exporter,
     _p: Private,
 }
 
@@ -236,7 +244,11 @@ impl CanExportPerson {
     /// (`clippy.toml`) et par la garde textuelle `ac_p2_t8b_export_capability_only_in_server_command`.
     #[must_use]
     pub fn for_server_command() -> Self {
-        Self { _p: Private }
+        Self { by: Exporter::Server, _p: Private }
+    }
+    #[must_use]
+    pub fn by(&self) -> Exporter {
+        self.by
     }
 }
 
@@ -478,6 +490,11 @@ pub fn can_see_agent_figures(p: &Principal, asked: Option<AgentId>) -> Result<Ca
 /// D3 : données d'une personne (administrateur et propriétaire ; jamais un droit en plus).
 pub fn can_erase_person(p: &Principal) -> Result<CanErasePerson, Denied> {
     allow(p, Right::PersonData).map(|()| CanErasePerson { by: Eraser::Agent(p.agent), _p: Private })
+}
+
+/// D3, comme l'effacement.
+pub fn can_export_person(p: &Principal) -> Result<CanExportPerson, Denied> {
+    allow(p, Right::PersonData).map(|()| CanExportPerson { by: Exporter::Agent(p.agent), _p: Private })
 }
 
 pub fn can_edit_bot(p: &Principal) -> Result<CanEditBot, Denied> {
