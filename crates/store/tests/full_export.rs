@@ -56,7 +56,10 @@ async fn ac_p2_t13_tables_written_with_counts_and_digests() -> TestResult {
     let expected: i64 = sqlx::query_scalar("SELECT count(*) FROM messages").fetch_one(&mut *conn).await?;
     assert!(expected > 0);
     assert_eq!(messages.rows, u64::try_from(expected)?);
-    assert!(!dir.join("sessions.jsonl").exists());
+    let mut expected: BTreeSet<String> = TABLES.iter().map(|table| format!("{}.jsonl", table.name)).collect();
+    expected.insert("manifest.json".to_owned());
+    let found = std::fs::read_dir(&dir)?.map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()));
+    assert_eq!(found.collect::<std::io::Result<BTreeSet<_>>>()?, expected, "aucune table laissée de côté");
     let again = write_database(&mut conn, &cap, &dir, Timestamp::from_unix_micros(1)?).await;
     assert!(
         matches!(again, Err(FullExportError::Files(ErrorKind::AlreadyExists))),

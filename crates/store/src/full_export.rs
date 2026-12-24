@@ -1,5 +1,5 @@
 //! Export complet de portabilité (P2-T13a, SPEC F-GDPR-3, D21) : les tables de l'outil, une par fichier JSONL, lues dans un
-//! seul instantané. Les contenus rangés (`blob_dir`), le manifeste, l'audit et l'import viennent dans les lots suivants.
+//! seul instantané, puis un manifeste. Les contenus rangés (`blob_dir`), l'audit et l'import viennent dans les lots suivants.
 //!
 //! Chaque table de la base est soit dans `TABLES`, soit dans `LEFT_OUT` avec sa raison : un test compare ces listes au
 //! catalogue de PostgreSQL, pour qu'une table ajoutée plus tard ne soit jamais oubliée en silence.
@@ -273,11 +273,11 @@ pub struct Written {
 /// Nom du format, dans `manifest.json`.
 pub const FORMAT: &str = "full-export-v1";
 
-/// Lignes lues à la fois.
-const FETCH: &str = "FETCH 200 FROM export_rows";
+/// Une ligne à la fois : une seule image d'article fait jusqu'à 16 Mio une fois écrite en hexadécimal.
+const FETCH: &str = "FETCH 1 FROM export_rows";
 
 /// Écrit `<table>.jsonl` pour chaque table (une ligne JSON par ligne de la base), puis `manifest.json`, dans `dir`, dossier
-/// vide et fermé que l'appelant a créé. Tout est lu dans une transaction `REPEATABLE READ` en lecture seule, par paquets :
+/// vide et fermé que l'appelant a créé. Tout est lu dans une transaction `REPEATABLE READ` en lecture seule, ligne par ligne :
 /// la mémoire ne dépend pas de la taille de la base. Le manifeste vient en dernier : sans lui, l'export est incomplet.
 pub async fn write_database(
     conn: &mut PgConnection,
@@ -293,16 +293,12 @@ pub async fn write_database(
         let (mut hash, mut rows) = (Sha256::new(), 0_u64);
         sqlx::raw_sql(table.open).execute(&mut *tx).await?;
         loop {
-            let batch: Vec<String> = sqlx::query_scalar(FETCH).persistent(false).fetch_all(&mut *tx).await?;
-            if batch.is_empty() {
-                break;
-            }
-            for mut line in batch {
-                line.push('\n');
-                hash.update(line.as_bytes());
-                out.write_all(line.as_bytes())?;
-                rows = rows.saturating_add(1);
-            }
+            let line: Option<String> = sqlx::query_scalar(FETCH).persistent(false).fetch_optional(&mut *tx).await?;
+            let Some(mut line) = line else { break };
+            line.push('\n');
+            hash.update(line.as_bytes());
+            out.write_all(line.as_bytes())?;
+            rows = rows.saturating_add(1);
         }
         sqlx::raw_sql("CLOSE export_rows").execute(&mut *tx).await?;
         out.flush()?;
@@ -321,13 +317,28 @@ pub async fn write_database(
         "tables": tables,
         "left_out": left_out,
     });
-    let mut out = create(dir, "manifest.json")?;
+    let mut out = create(dir, "manifest.json.partiel")?;
     out.write_all(format!("{manifest:#}\n").as_bytes())?;
     out.sync_all()?;
+    std::fs::rename(dir.join("manifest.json.partiel"), dir.join("manifest.json"))?;
     Ok(done)
 }
 
 /// Un fichier neuf en 0600 ; `create_new` refuse ce qui existe et ne suit aucun lien.
 fn create(dir: &Path, name: &str) -> std::io::Result<File> {
     OpenOptions::new().write(true).create_new(true).mode(0o600).open(dir.join(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TABLES;
+
+    /// Chaque fichier porte bien la table de son nom.
+    #[test]
+    fn ac_p2_t13_each_file_reads_its_own_table() {
+        for table in TABLES {
+            let from = format!(" SELECT to_jsonb(t)::text FROM public.{} t", table.name);
+            assert!(table.open.ends_with(&from), "{} : {}", table.name, table.open);
+        }
+    }
 }

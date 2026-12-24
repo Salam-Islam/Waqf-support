@@ -1079,7 +1079,7 @@ Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`),
 - `manifest.json`, écrit en dernier (absent : export incomplet) : `format`, `exported_at_unix_micros`, `tables` (`table`, `rows`, `sha256` du fichier) et
   `left_out` (`table`, `reason`).
 
-Toute table du schéma `public` est dans `TABLES` ou dans `LEFT_OUT` avec sa raison : secrets (sessions, codes de secours, invitations, liens de suivi), clés
+Toute table du schéma `public` (sauf `_sqlx_migrations`, tenue par sqlx) est dans `TABLES` ou dans `LEFT_OUT` avec sa raison : secrets (sessions, codes de secours, invitations, liens de suivi), clés
 d'accès liées au domaine, et tables éphémères. Le journal d'audit (schéma `audit`) a son propre export signé. Contrairement à l'export d'un contact, celui-ci
 contient tout : notes internes, brouillons, noms des agents. **Prévu** : contenus de `blob_dir` (T13b), import (T13c), écran (T13d).
 
