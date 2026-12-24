@@ -657,6 +657,7 @@ async fn ac_p3_t1c_form_acks_capped_per_domain_and_in_total() -> TestResult {
     for n in 0..per_domain {
         assert!(acked(&pool, n, &format!("v{n}@example.net"), now()?).await?);
     }
+    assert_eq!(ack::deferred(&pool, now()?).await?, 0, "rien n'attend tant qu'il reste de la place");
     assert!(acked(&pool, 100, "v100@Example.NET", now()?).await?);
     assert_eq!(departures(&admin).await?, [(0, i64::from(per_domain)), (1, 1)], "domaine");
     for n in per_domain..total {
@@ -664,6 +665,7 @@ async fn ac_p3_t1c_form_acks_capped_per_domain_and_in_total() -> TestResult {
     }
     assert!(acked(&pool, 101, "v@autre.example.com", now()?).await?);
     assert_eq!(departures(&admin).await?, [(0, i64::from(total)), (1, 2)], "total");
+    assert_eq!(ack::deferred(&pool, now()?).await?, 2);
     assert_eq!(count(&admin, "SELECT count(*) FROM conversations").await?, i64::from(total) + 2);
     // L'accusé différé n'est pas réservé avant son heure ; il l'est ensuite, avant l'abandon des trop vieux.
     sqlx::query("UPDATE outbox SET sent_at = created_at WHERE not_before = created_at").execute(&admin).await?;
@@ -672,6 +674,7 @@ async fn ac_p3_t1c_form_acks_capped_per_domain_and_in_total() -> TestResult {
     let before = start.checked_sub(Duration::from_micros(1))?;
     assert!(ack::claim(&pool, &cap(), before).await?.is_none(), "pas avant son heure");
     assert_eq!(ack::sweep(&pool, &cap(), limits::ACK_MAX_AGE, start).await?, 0);
+    assert_eq!(ack::deferred(&pool, start).await?, 0, "leur heure est venue");
     let claimed = ack::claim(&pool, &cap(), start).await?.ok_or("aucun accusé réservé")?;
     assert_eq!(claimed.to, "v100@example.net");
     assert!(acked(&pool, 102, "v102@example.net", after(HOUR)?).await?);
