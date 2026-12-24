@@ -7,6 +7,7 @@ mod address;
 mod admin_audit;
 mod admin_catalogue;
 mod admin_emails;
+mod admin_organisation;
 mod admin_settings;
 mod admin_tags;
 mod admin_tags_edit;
@@ -69,6 +70,7 @@ mod passkeys;
 pub mod pending;
 mod preferences;
 mod presence;
+mod privacy_page;
 pub mod rate_limit;
 mod reauth;
 pub mod recovery_code;
@@ -593,6 +595,12 @@ fn build(
         )
         .route("/admin/catalogue/{id}/retire", post(admin_catalogue::retire))
         .route("/admin/catalogue/{id}/restore", post(admin_catalogue::restore))
+        .route(
+            "/admin/organisation",
+            get(admin_organisation::page)
+                .post(admin_organisation::save)
+                .layer(DefaultBodyLimit::max(limits::ORGANISATION_FORM_MAX_BYTES)),
+        )
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))
         .route(
@@ -614,6 +622,8 @@ fn build(
         .route("/{lang}/search", get(help_search::page))
         .route("/{lang}/{collection}", get(help_shelf::collection))
         .route("/{lang}/{collection}/{slug}", get(help_public::article))
+        // Politique de confidentialité (P2-T34), même centre d'aide éteint : 404 tant que l'association n'est pas renseignée.
+        .route("/privacy/{lang}", get(privacy_page::page))
         .route("/healthz", get(|| async { "ok" }))
         // Prêt à servir : la base répond avec le bon rôle. IMAP et le disque s'ajouteront avec ces composants (P1-T1).
         .route("/readyz", get(readyz))

@@ -888,6 +888,15 @@ erDiagram
     signature_text signature_fr
     signature_text signature_ar
     signature_text signature_en
+    bigint org_version
+    organisation_line org_name
+    signature_text org_address
+    text org_contact
+    organisation_line org_host
+    organisation_line org_mail_host
+    int org_backup_days
+    boolean org_outside_eu
+    timestamptz privacy_updated_at
     boolean routing_on
   }
   drafts {

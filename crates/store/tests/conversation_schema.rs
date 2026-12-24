@@ -316,7 +316,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "app_rw",
             "service_settings",
             "UPDATE",
-            "auto_close_hours auto_resolve_hours everyday_version lasting_version raw_days reply_cancel_secs routing_on sent_file_days \
+            "auto_close_hours auto_resolve_hours everyday_version lasting_version org_address org_backup_days org_contact org_host org_mail_host \
+             org_name org_outside_eu org_version privacy_updated_at raw_days reply_cancel_secs routing_on sent_file_days \
              signature_ar signature_en signature_fr signature_version sla_high_first_hours sla_high_resolution_hours sla_low_first_hours sla_low_resolution_hours \
              sla_normal_first_hours sla_normal_resolution_hours sla_urgent_first_hours sla_urgent_resolution_hours"
                 .to_string(),
