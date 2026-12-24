@@ -1,5 +1,5 @@
-//! Purge des traces d'accès (audit du 22 déc. 2026, C1) : sessions finies et invitations expirées depuis plus de
-//! `ACCESS_TRACE_KEEP`. Une adresse invitée qui n'est jamais venue est une donnée personnelle : elle ne reste pas en base
+//! Purge des traces d'accès (audit du 22 déc. 2026, C1) : sessions finies, invitations expirées et liens de suivi
+//! morts depuis plus de `ACCESS_TRACE_KEEP`. Une adresse invitée qui n'est jamais venue est une donnée personnelle : elle ne reste pas en base
 //! sans limite.
 
 use domain::limits;

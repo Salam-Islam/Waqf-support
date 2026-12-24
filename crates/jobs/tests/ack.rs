@@ -638,6 +638,13 @@ async fn ac_p3_t1c_form_ack_carries_the_only_copy_of_the_token() -> R<()> {
     assert_eq!(f.count("SELECT count(DISTINCT conversation_id) FROM messages").await?, 1);
     let linked = "SELECT count(*) FROM conversations c JOIN contact_emails e ON e.contact_id = c.contact_id";
     assert_eq!(f.count(linked).await?, 0, "la fiche provisoire reste sans adresse confirmée");
+    let doubted = "SELECT count(*) FROM email_meta WHERE sender_mismatch";
+    assert_eq!(f.count(doubted).await?, 0, "l'adresse tapée est bien celle de la demande (P3-T1d3)");
+    // Écrit au nom d'une autre fiche que la provisoire, cet email est quand même celui auquel l'agent répond.
+    let id: String = sqlx::query_scalar("SELECT id::text FROM conversations").fetch_one(&f.pool).await?;
+    let seen =
+        store::send::preview_context(&mut *f.pool.acquire().await?, &domain::ConversationId::parse(&id)?).await?;
+    assert!(seen.is_some_and(|seen| seen.quoted.is_some()), "rien à citer");
     Ok(())
 }
 
@@ -706,5 +713,54 @@ async fn ac_p3_t1c_form_ack_never_echoes_input() -> R<()> {
             assert!(!shown.contains(&window), "{window:?} dans {shown}");
         }
     }
+    Ok(())
+}
+
+/// P3-T1d2 : au plafond, l'accusé est différé, pas perdu ; une alerte par heure en donne le nombre, sans adresse ni domaine,
+/// et il part à son heure.
+#[tokio::test]
+async fn ac_p3_t1d_capped_ack_deferred_and_counted() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let f = Fixture::new(pool, "differe").await?;
+    let (capture, _guard) = support::Capture::install();
+    let max = u8::try_from(limits::WIDGET_ACK_DOMAIN_MAX_PER_HOUR)?;
+    let alert = FloodAlert::default();
+    let report = |at| {
+        let (pool, alert) = (&f.pool, &alert);
+        async move {
+            jobs::ack::report_deferred(pool, alert, Timestamp::from_unix_micros(at)?)
+                .await
+                .map_err(Box::<dyn std::error::Error>::from)
+        }
+    };
+    const TEXT: &str = "accusés de réception du formulaire différés : borne de l'heure atteinte, un abus est possible";
+    for n in 0..max {
+        f.submit(n, &format!("v{n}@example.net"), "Question").await?;
+    }
+    report(T0).await?;
+    assert_eq!(capture.messages(TEXT).len(), 0, "rien de différé");
+    for n in [100, 101] {
+        f.submit(n, &format!("v{n}@example.net"), "Question").await?;
+    }
+    report(T0).await?;
+    report(T0 + MINUTE).await?;
+    let [line] = <[_; 1]>::try_from(capture.messages(TEXT)).map_err(|_| "une alerte attendue")?;
+    assert_eq!(line.keys().map(String::as_str).collect::<Vec<_>>(), ["deferred", "level", "message"]);
+    assert_eq!(
+        (line.get("deferred").map(String::as_str), line.get("level").map(String::as_str)),
+        (Some("2"), Some("ERROR"))
+    );
+    let fake = Fake::default();
+    f.send(&fake, T0).await?;
+    let sent = fake.calls().len();
+    let hour = 60 * MINUTE;
+    f.send(&fake, (T0.div_euclid(hour) + 1) * hour).await?;
+    f.send(&fake, (T0.div_euclid(hour) + 1) * hour).await?;
+    assert_eq!(
+        (sent <= usize::from(max), f.count("SELECT count(*) FROM outbox WHERE sent_at IS NOT NULL").await?),
+        (true, i64::from(max) + 2)
+    );
+    report((T0.div_euclid(hour) + 1) * hour).await?;
+    assert_eq!(capture.messages(TEXT).len(), 0, "plus rien n'attend");
     Ok(())
 }

@@ -187,6 +187,31 @@ impl ReplyFilter {
     }
 }
 
+/// Filtre de la liste par canal d'arrivée (F-INBOX-2, P3-T3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelFilter {
+    Email,
+    /// Le formulaire de contact du site.
+    Widget,
+}
+
+impl ChannelFilter {
+    pub const ALL: [Self; 2] = [Self::Email, Self::Widget];
+
+    /// Nom dans l'URL (`?channel=`) et en base.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Email => "email",
+            Self::Widget => "widget",
+        }
+    }
+
+    pub fn parse(input: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|channel| channel.as_str() == input)
+    }
+}
+
 /// Filtre de la liste par langue de la demande (F-INBOX-2, P1-T14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LanguageFilter {
