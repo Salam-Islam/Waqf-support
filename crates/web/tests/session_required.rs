@@ -37,9 +37,9 @@ const PUBLIC: [&str; 30] = [
     "GET /tasksz",
     // Formulaire de contact public (P3-T1d) : 404 sans réglage, comme ici ; ni cookie ni session n'y sont lus.
     "GET /w/v1/challenge",
+    "GET /w/v1/form",
+    "GET /w/v1/button.js",
     "GET /w/v1/track/{token}",
-    "OPTIONS /w/v1/challenge",
-    "OPTIONS /w/v1/conversations",
     "POST /w/v1/conversations",
     "POST /w/v1/track/{token}",
     "GET /{lang}",

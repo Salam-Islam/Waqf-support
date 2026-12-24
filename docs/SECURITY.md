@@ -50,14 +50,14 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
     `GET /{lang}/search` (P4-T2b ; articles en ligne seulement, `no-store`, `noindex`, mots cherchés jamais au journal) ; `GET /sitemap.xml`
     (404 sauf si `help_center = "public"`) ; `GET /robots.txt` (toujours servi ; interdit tout sauf en `public` ; ne nomme aucune adresse de
     l'outil). `GET/POST /{lang}/{collection}/{slug}/avis` (P4-T2c) : avis anonyme sur un article en ligne.
-  - formulaire de contact (P3-T1d, P3-T3), éteint par défaut (404) sans `widget_enabled` : `GET /w/v1/challenge` (défi de preuve de travail),
-    `POST /w/v1/conversations` (demande et 3 fichiers au plus), leurs `OPTIONS`, et `GET/POST /w/v1/track/{token}` (page de suivi : le lien
+  - formulaire de contact (P3-T1d, P3-T3), éteint par défaut (404) sans `widget_enabled` : `GET /w/v1/form` (la page, P3-T2a), `GET /w/v1/button.js` (le bouton, P3-T2b), `GET /w/v1/challenge` (défi
+    de preuve de travail), `POST /w/v1/conversations` (demande et 3 fichiers au plus), et `GET/POST /w/v1/track/{token}` (page de suivi : le lien
     secret reçu par email tient lieu d'accès, §4). La réponse à un envoi ne donne ni jeton, ni identifiant, ni numéro de demande.
   - sondes : `GET /healthz`, `GET /readyz`, `GET /tasksz`. Caddy répond 404 au public pour les deux dernières (réseau interne seulement).
   Une session ouverte par un code de récupération n'ouvre en plus que l'ajout d'une passkey (`/passkeys/new` et ses deux `POST`).
   Les routes publiques en `POST` passent aussi le contrôle CSRF (§5). Exceptions, hors CSRF car ni cookie ni session n'y sont lus :
-  l'avis du centre d'aide exige `Origin` égal à l'origine publique et `Sec-Fetch-Site` absent ou `same-origin` ; le formulaire exige un
-  `Origin` égal au nôtre ou à un site de `widget_origins` (20 au plus) ; les gestes de la page de suivi, le nôtre seulement.
+  l'avis du centre d'aide exige `Origin` égal à l'origine publique et `Sec-Fetch-Site` absent ou `same-origin` ; l'envoi du
+  formulaire et les gestes de la page de suivi exigent un `Origin` égal au nôtre.
 - **Corps borné à 64 Kio** (`AUTH_BODY_MAX_BYTES`) sur les `POST` de connexion, d'invitation, d'ajout de passkey et de ré-authentification,
   en plus de la limite générale de 1 Mio : la plupart sont ouverts à tous.
 - **Fermer les sessions d'un compte** (P2-T21b) : geste de l'écran Équipe (`POST /admin/team/{id}/sessions`), droit D16, ré-authentification,
@@ -157,11 +157,18 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 - CSP (inbox et centre d'aide) : `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types htmx`
   (seule la politique Trusted Types « htmx » peut être créée ; décision de Bello du 2 décembre 2026).
   htmx 4 n'évalue aucun code : l'extension `waqf-htmx.js` refuse `eval` (`hx-on`, `js:`) et n'exécute jamais un script reçu ; l'extension `hx-csp` n'est pas utilisée (elle exige des nonces).
-- Le widget est servi depuis un sous-domaine dédié, avec une CSP propre. Il ne pose pas de cookie et **ne stocke aucun jeton ni aucune donnée côté site hôte**
-  (ni `localStorage`, ni `sessionStorage`) : tout script du site hôte pourrait les lire, et le Shadow DOM n'est pas une frontière de sécurité.
+- Page du formulaire du site (P3-T2a, ADR 0024), montrée dans un cadre (iframe) : le site hôte ne peut ni lire ce qui est tapé, ni envoyer à sa place.
+  CSP propre : `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types 'none'; frame-ancestors 'self' <sites de widget_origins>`.
+  Seule page de l'outil qu'un autre site peut montrer ; `widget_origins` : 20 origines exactes au plus, joker et séparateurs de CSP refusés au démarrage.
+  Elle est servie par l'origine de l'outil, comme la page de suivi, sans sous-domaine à part : elle ne montre rien de ce qui est reçu, n'insère aucun
+  HTML et ne lit aucun cookie. Elle ne pose pas de cookie et **ne stocke aucun jeton ni aucune donnée**, ni chez elle, ni côté site hôte (ni `localStorage`, ni `sessionStorage`).
   Le lien de suivi n'est envoyé que par email (SPEC F-WIDGET-4), ce qui prouve que le demandeur contrôle l'adresse.
+- Bouton du formulaire (P3-T2b, `GET /w/v1/button.js`) : seul fichier qu'un autre site peut charger (`Cross-Origin-Resource-Policy: cross-origin`, pour lui
+  seul). Il s'exécute dans la page du site hôte, qui nous fait donc confiance ; il n'y lit que la langue, n'insère aucun HTML, ne stocke rien et n'obéit
+  qu'aux trois messages sans donnée de son propre cadre (fenêtre et origine vérifiées). Un script piraté du site hôte peut toujours imiter le bouton ou
+  le remplacer par un faux formulaire : aucun cadre n'en protège.
 - `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`,
-  `Permissions-Policy` restrictive, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-site`.
+  `Permissions-Policy` restrictive, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-site` (sauf le bouton ci-dessus).
 - Pages publiques du centre d'aide (P4-T2a) : ni cookie, ni script exécuté. Limites (`domain::limits`) : 120 pages et 600 images par minute et
   par IP, 1 200 et 6 000 par réseau ; 4 lectures de la base à la fois ; 8 images envoyées à la fois au public, dont 4 au plus par réseau, et 4
   de plus réservées à l'aperçu de l'équipe, chacune en 30 s au plus ; 2 recherches à la fois, 100 caractères et 20 réponses au plus ; accueil,
@@ -179,7 +186,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   modèle de la route, jamais le jeton. Lien inconnu, échu ou révoqué : même 404. Ouvrir le lien ne change rien (les antivirus l'ouvrent) ;
   seul un geste confirme l'adresse, pour cette demande. 60 requêtes par 10 min et par IP, 300 par réseau ; 10 réponses par heure et par demande.
 - CSRF : jeton synchronisé (en-tête `HX-CSRF` envoyé par htmx) **et** vérification d'`Origin`/`Sec-Fetch-Site` sur toute requête qui modifie un état.
-- CORS du widget : liste blanche d'origines de l'association, pas de `credentials`.
+- CORS : aucune route n'en ouvre. Le formulaire envoie à sa propre origine (P3-T2a).
 - Askama échappe automatiquement ; `|safe` est interdit sauf sur du HTML sorti d'`ammonia` (règle vérifiée par un test qui scanne les templates).
 
 ## 6. Fichiers et emails (ASVS V5, V12)

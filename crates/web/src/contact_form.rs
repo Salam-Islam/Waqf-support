@@ -1,5 +1,5 @@
-//! Formulaire de contact public (P3-T1d, SPEC F-WIDGET-4, 4b et 6), appelé par le widget depuis les sites admis : un défi de
-//! preuve de travail (`GET /w/v1/challenge`), puis la demande (`POST /w/v1/conversations`). Éteint sans réglage : 404.
+//! Formulaire de contact public (P3-T1d, SPEC F-WIDGET-4, 4b et 6), appelé par sa page (`contact_page`, P3-T2a) et elle seule :
+//! un défi de preuve de travail (`GET /w/v1/challenge`), puis la demande (`POST /w/v1/conversations`). Éteint sans réglage : 404.
 //!
 //! Le corps : le JSON de la demande, puis, si elle annonce des fichiers (`files`), un retour à la ligne et leurs contenus bout à
 //! bout (P3-T3d) ; en JavaScript, `new Blob([JSON.stringify(demande), "\n", ...fichiers])`. Ni `multipart`, ni base64 : la
@@ -16,10 +16,7 @@ use axum::Json;
 use axum::body::{Body, BodyDataStream};
 use axum::extract::connect_info::ConnectInfo;
 use axum::extract::{Extension, State};
-use axum::http::header::{
-    ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_MAX_AGE,
-    ORIGIN, VARY,
-};
+use axum::http::header::ORIGIN;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::audit::IpHash;
@@ -34,10 +31,12 @@ use serde::Deserialize;
 use serde_json::json;
 use store::contact_form::Creation;
 use store::conversation::RepoError;
+use url::Url;
 
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
 use crate::contact_challenge::ChallengeKey;
 use crate::contact_files::{Uploads, contents, drain, first_line};
+use crate::contact_page::policy;
 use crate::os_rng::OsSecretRng;
 use crate::rate_limit::{RateLimiter, Verdict};
 use crate::settings::{PublicOrigin, Settings};
@@ -54,6 +53,37 @@ pub enum ContactFormError {
     Origin(usize),
     #[error("widget_origins : trop d'origines")]
     TooManyOrigins,
+    #[error("widget_privacy : adresse invalide (https://hôte/chemin)")]
+    Privacy,
+}
+
+/// Adresses web de la politique de confidentialité, montrée sous le formulaire (F-WIDGET-3) : `https`, sans identifiants.
+/// Une langue sans adresse mène à la page en français.
+#[derive(Debug, Clone)]
+pub struct PrivacyUrls {
+    fr: Url,
+    ar: Option<Url>,
+    en: Option<Url>,
+}
+
+impl PrivacyUrls {
+    pub fn parse(fr: &str, ar: Option<&str>, en: Option<&str>) -> Result<Self, ContactFormError> {
+        let read = |input: &str| {
+            let url = Url::parse(input).map_err(|_| ContactFormError::Privacy)?;
+            let bare = url.scheme() == "https" && url.username().is_empty() && url.password().is_none();
+            bare.then_some(url).ok_or(ContactFormError::Privacy)
+        };
+        Ok(Self { fr: read(fr)?, ar: ar.map(read).transpose()?, en: en.map(read).transpose()? })
+    }
+
+    fn of(&self, lang: &str) -> &str {
+        let own = match lang {
+            "ar" => self.ar.as_ref(),
+            "en" => self.en.as_ref(),
+            _ => None,
+        };
+        own.unwrap_or(&self.fr).as_str()
+    }
 }
 
 /// Réglages du formulaire allumé. Il exige une boîte qui accuse réception : sans accusé, le visiteur n'aurait ni preuve que
@@ -64,6 +94,7 @@ pub struct ContactForm {
     disposable: DisposableDomains,
     difficulty: Difficulty,
     ack_from: EmailAddress,
+    privacy: PrivacyUrls,
 }
 
 impl ContactForm {
@@ -72,17 +103,23 @@ impl ContactForm {
         disposable: DisposableDomains,
         difficulty: Difficulty,
         ack_from: EmailAddress,
+        privacy: PrivacyUrls,
     ) -> Self {
-        Self { origins, disposable, difficulty, ack_from }
+        Self { origins, disposable, difficulty, ack_from, privacy }
     }
 
-    /// Lit la liste `widget_origins`.
+    /// Lit la liste `widget_origins` : les sites qui peuvent montrer la page du formulaire dans un cadre.
     pub fn origins(origins: &[String]) -> Result<Vec<PublicOrigin>, ContactFormError> {
         if origins.len() > limits::WIDGET_ORIGINS_MAX {
             return Err(ContactFormError::TooManyOrigins);
         }
+        // Elles vont dans une CSP (`contact_page::policy`) : `Url` admet dans un hôte un joker et des séparateurs.
+        let plain = |origin: &PublicOrigin| {
+            origin.as_str().bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'/'))
+        };
         let parse = |(i, origin): (usize, &String)| {
-            PublicOrigin::parse(origin).map_err(|_| ContactFormError::Origin(i.saturating_add(1)))
+            let read = PublicOrigin::parse(origin).ok().filter(plain);
+            read.ok_or(ContactFormError::Origin(i.saturating_add(1)))
         };
         origins.iter().enumerate().map(parse).collect()
     }
@@ -91,6 +128,8 @@ impl ContactForm {
 /// Le formulaire allumé et ses compteurs. Aucune IP ni adresse en clair : des empreintes à clé, en mémoire.
 pub(crate) struct Desk {
     form: ContactForm,
+    /// CSP de la page du formulaire (P3-T2a).
+    frame_policy: HeaderValue,
     key: ChallengeKey,
     challenges: Gate,
     submissions: Gate,
@@ -104,6 +143,7 @@ pub(crate) struct Desk {
 impl Desk {
     pub(crate) fn new(form: ContactForm, settings: &Settings) -> Option<Self> {
         Some(Self {
+            frame_policy: policy(form.origins.iter().map(PublicOrigin::as_str))?,
             form,
             key: ChallengeKey::derive(&settings.ip_hash_key)?,
             challenges: Gate::new(limits::WIDGET_RATE_CHALLENGES_PER_IP, limits::WIDGET_RATE_CHALLENGES_PER_NETWORK),
@@ -118,6 +158,14 @@ impl Desk {
     /// L'adresse de la boîte du formulaire, où écrire en cas de souci.
     pub(crate) fn contact(&self) -> &str {
         self.form.ack_from.as_str()
+    }
+
+    pub(crate) fn privacy(&self, lang: &str) -> &str {
+        self.form.privacy.of(lang)
+    }
+
+    pub(crate) fn frame_policy(&self) -> HeaderValue {
+        self.frame_policy.clone()
     }
 
     /// Compte une requête de la page de suivi.
@@ -168,7 +216,7 @@ impl Gate {
     }
 }
 
-/// Pourquoi une demande n'est pas acceptée : un code pour le widget, un texte pour la personne. Rien de ce qui a été reçu.
+/// Pourquoi une demande n'est pas acceptée : un code pour la page, un texte pour la personne. Rien de ce qui a été reçu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum No {
     /// Refus sans explication : champ piège, requête mal formée, IP inconnue.
@@ -241,74 +289,29 @@ impl From<FilesError> for No {
     }
 }
 
-/// Origine d'une requête.
-enum Site<'a> {
-    /// Un site admis, ou le nôtre : lui seul peut lire la réponse.
-    Allowed(&'a HeaderValue),
-    /// Aucune : jamais le cas d'un envoi par un navigateur.
-    Unstated,
-    Foreign,
-}
-
-fn site<'a>(state: &AppState, desk: &Desk, headers: &'a HeaderMap) -> Site<'a> {
-    let Some(origin) = headers.get(ORIGIN) else { return Site::Unstated };
-    let own = std::iter::once(&state.settings.public_origin);
-    if own.chain(&desk.form.origins).any(|known| origin == known.as_str()) {
-        Site::Allowed(origin)
-    } else {
-        Site::Foreign
-    }
-}
-
-/// Réponse jamais gardée, lisible par le seul site qui a appelé (CORS, SECURITY §8 ; jamais `Allow-Credentials`).
-fn answer(site: &Site<'_>, response: impl IntoResponse) -> Response {
-    let mut response = no_store(response.into_response());
-    let headers = response.headers_mut();
-    headers.insert(VARY, HeaderValue::from_static("Origin"));
-    if let Site::Allowed(origin) = site {
-        headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, (*origin).clone());
-    }
-    response
-}
-
-/// Le texte, dans la langue demandée par le widget (`Accept-Language`), et l'adresse où écrire en cas de souci.
+/// Le texte, dans la langue de la page (`Accept-Language`), et l'adresse où écrire en cas de souci.
 fn text(state: &AppState, desk: &Desk, headers: &HeaderMap, id: &str) -> String {
     state.i18n.negotiate_browser(headers).with(id, desk.form.ack_from.as_str().to_owned())
 }
 
-fn finish(state: &AppState, desk: &Desk, headers: &HeaderMap, site: &Site<'_>, done: Result<Response, No>) -> Response {
-    match done {
-        Ok(response) => answer(site, response),
-        Err(no) => {
-            let (status, code, id) = no.parts();
-            answer(site, (status, Json(json!({ "error": code, "message": text(state, desk, headers, id) }))))
-        }
-    }
+fn finish(state: &AppState, desk: &Desk, headers: &HeaderMap, done: Result<Response, No>) -> Response {
+    no_store(done.unwrap_or_else(|no| {
+        let (status, code, id) = no.parts();
+        (status, Json(json!({ "error": code, "message": text(state, desk, headers, id) }))).into_response()
+    }))
 }
 
-/// Question préalable du navigateur (CORS) d'un autre site.
-pub(crate) async fn preflight(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
-    let site = site(&state, desk, &headers);
-    if !matches!(site, Site::Allowed(_)) {
-        return answer(&site, StatusCode::FORBIDDEN);
-    }
-    let allowed = [
-        (ACCESS_CONTROL_ALLOW_METHODS, "GET, POST"),
-        (ACCESS_CONTROL_ALLOW_HEADERS, "content-type, idempotency-key"),
-        (ACCESS_CONTROL_MAX_AGE, "600"),
-    ];
-    answer(&site, (StatusCode::NO_CONTENT, allowed))
+fn forbidden() -> Response {
+    no_store(StatusCode::FORBIDDEN.into_response())
 }
 
-/// Nouveau défi. Notre propre page l'appelle sans en-tête `Origin` : admise. Un autre site peut aussi le taire
+/// Nouveau défi, pour notre page seulement : elle l'appelle sans en-tête `Origin`. Un autre site peut aussi le taire
 /// (image, lien) : son navigateur le dit alors par `Sec-Fetch-Site`, et la visite ne compte pas contre la personne.
 pub(crate) async fn challenge(State(state): State<AppState>, peer: Peer, headers: HeaderMap) -> Response {
     let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
-    let site = site(&state, desk, &headers);
-    let elsewhere = headers.get("sec-fetch-site").is_some_and(|from| from != "same-origin");
-    if matches!(site, Site::Foreign) || (matches!(site, Site::Unstated) && elsewhere) {
-        return answer(&site, StatusCode::FORBIDDEN);
+    let foreign = headers.get(ORIGIN).is_some_and(|from| from != state.settings.public_origin.as_str());
+    if foreign || headers.get("sec-fetch-site").is_some_and(|from| from != "same-origin") {
+        return forbidden();
     }
     let done = desk.challenges.pass(&state, &headers, peer).and_then(|_| {
         let mut nonce = [0; 16];
@@ -317,7 +320,7 @@ pub(crate) async fn challenge(State(state): State<AppState>, peer: Peer, headers
         let challenge = issue(nonce, difficulty, state.clock.now(), &desk.key).map_err(|_| No::Unavailable)?;
         Ok(Json(json!({ "challenge": challenge, "bits": difficulty.bits() })).into_response())
     });
-    finish(&state, desk, &headers, &site, done)
+    finish(&state, desk, &headers, done)
 }
 
 /// Corps d'une demande. Pas de `Debug` : contient l'adresse et le message.
@@ -378,9 +381,8 @@ async fn in_time<T>(step: impl Future<Output = Result<T, No>>) -> Result<T, No> 
 /// Envoi d'une demande. 202 et le même texte dans tous les cas acceptés : ni jeton, ni identifiant, ni numéro (AC-WIDGET-5).
 pub(crate) async fn submit(State(state): State<AppState>, peer: Peer, headers: HeaderMap, body: Body) -> Response {
     let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
-    let site = site(&state, desk, &headers);
-    if !matches!(site, Site::Allowed(_)) {
-        return answer(&site, StatusCode::FORBIDDEN);
+    if headers.get(ORIGIN).is_none_or(|from| from != state.settings.public_origin.as_str()) {
+        return forbidden();
     }
     let mut parts = body.into_data_stream();
     let done = match desk.submissions.pass(&state, &headers, peer) {
@@ -394,7 +396,7 @@ pub(crate) async fn submit(State(state): State<AppState>, peer: Peer, headers: H
         let message = text(&state, desk, &headers, "contact-form-received");
         (StatusCode::ACCEPTED, Json(json!({ "status": "received", "message": message }))).into_response()
     });
-    finish(&state, desk, &headers, &site, done)
+    finish(&state, desk, &headers, done)
 }
 
 async fn receive(

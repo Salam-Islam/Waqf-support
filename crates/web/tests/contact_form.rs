@@ -1,5 +1,5 @@
-//! P3-T1d : adresses publiques du formulaire de contact (AC-WIDGET-1, AC-WIDGET-5, F-WIDGET-4b et 6), avec la vraie preuve de
-//! travail (au plus facile). Une réponse ne dit jamais rien d'une adresse, et rien d'une demande n'est journalisé.
+//! P3-T1d : adresses publiques du formulaire de contact (AC-WIDGET-1, AC-WIDGET-5, F-WIDGET-4b et 6), appelées par sa page
+//! (P3-T2a), avec la vraie preuve de travail (au plus facile). Une réponse ne dit jamais rien d'une adresse, et rien d'une demande n'est journalisé.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -20,7 +20,7 @@ use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
 use web::contact_challenge::ChallengeKey;
-use web::{ContactForm, ContactFormError, CsrfKey, IpHashKey, PublicOrigin, Settings};
+use web::{ContactForm, ContactFormError, CsrfKey, IpHashKey, PrivacyUrls, PublicOrigin, Settings};
 
 type R<T> = Result<T, Box<dyn Error>>;
 
@@ -43,6 +43,10 @@ fn settings() -> R<Settings> {
         reply_cancel: domain::reply::CancelWindow::default(),
         sla: domain::sla::SlaPolicy::default(),
     })
+}
+
+fn privacy() -> R<PrivacyUrls> {
+    Ok(PrivacyUrls::parse("https://www.example.org/vie-privee", None, None)?)
 }
 
 struct Desk {
@@ -81,6 +85,7 @@ impl Desk {
             disposable,
             easiest,
             EmailAddress::parse(MAILBOX)?,
+            privacy()?,
         );
         let app = web::router_with_contact_form(settings()?, pool, Arc::clone(&clock) as _, form)?;
         Ok(Self { app, clock })
@@ -91,7 +96,8 @@ impl Desk {
         let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
         let easiest = Difficulty::parse(limits::WIDGET_POW_MIN_BITS).ok_or("difficulté")?;
         let origins = ContactForm::origins(&[SITE.to_owned()])?;
-        let form = ContactForm::new(origins, DisposableDomains::default(), easiest, EmailAddress::parse(MAILBOX)?);
+        let form =
+            ContactForm::new(origins, DisposableDomains::default(), easiest, EmailAddress::parse(MAILBOX)?, privacy()?);
         let options = web::Options { blobs: Some(blobs), contact_form: Some(form), ..web::Options::default() };
         let shared = web::Shared::default();
         let app =
@@ -116,7 +122,7 @@ impl Desk {
 
     /// Défi demandé et résolu depuis une IP à part, pour ne compter que les envois.
     async fn solved(&self, n: u32) -> R<(String, String)> {
-        let got = self.challenge(&format!("10.30.{}.{}", n / 250, n % 250), Some(SITE)).await?;
+        let got = self.challenge(&format!("10.30.{}.{}", n / 250, n % 250), Some(OWN)).await?;
         let challenge = got.body.get("challenge").and_then(Value::as_str).ok_or("défi")?.to_owned();
         let key = ChallengeKey::derive(&IpHashKey::from_hex(&"21".repeat(32))?).ok_or("clé")?;
         for solution in 0_u32.. {
@@ -133,7 +139,7 @@ impl Desk {
         let (challenge, solution) = self.solved(n).await?;
         let body = json!({"email": email, "message": MESSAGE, "locale": "fr", "website": "", "challenge": challenge,
                           "solution": solution});
-        Ok(Sending { ip: ip.to_owned(), origin: Some(SITE), key: Some(key(n)), body })
+        Ok(Sending { ip: ip.to_owned(), origin: Some(OWN), key: Some(key(n)), body })
     }
 
     async fn submit(&self, sending: &Sending) -> R<Got> {
@@ -161,7 +167,7 @@ impl Desk {
         let req = Request::post("/w/v1/conversations")
             .header("x-waqf-client-ip", &sending.ip)
             .header(header::ACCEPT_LANGUAGE, "fr")
-            .header(header::ORIGIN, SITE)
+            .header(header::ORIGIN, OWN)
             .header("idempotency-key", sending.key.as_deref().unwrap_or_default());
         self.send(req.body(body)?).await
     }
@@ -252,12 +258,7 @@ fn no_database() -> R<PgPool> {
 #[tokio::test]
 async fn ac_p3_t1d_routes_are_404_unless_enabled() -> R<()> {
     let app = web::router(settings()?, no_database()?, Arc::new(web::SystemClock))?;
-    for (method, uri) in [
-        ("GET", "/w/v1/challenge"),
-        ("OPTIONS", "/w/v1/challenge"),
-        ("POST", "/w/v1/conversations"),
-        ("OPTIONS", "/w/v1/conversations"),
-    ] {
+    for (method, uri) in [("GET", "/w/v1/challenge"), ("POST", "/w/v1/conversations")] {
         let req = Request::builder().method(method).uri(uri).header(header::ORIGIN, OWN);
         let res = app.clone().oneshot(req.header("x-waqf-client-ip", "192.0.2.1").body(Body::empty())?).await?;
         assert_eq!(res.status(), StatusCode::NOT_FOUND, "{method} {uri}");
@@ -294,32 +295,36 @@ async fn ac_p3_t1_no_token_in_response() -> R<()> {
     Ok(())
 }
 
-/// Seuls les sites admis, et le nôtre, peuvent appeler ; la réponse n'est lisible que par eux, jamais avec des cookies.
+/// Seule notre page envoie (ADR 0024) : un site qui la montre dans un cadre ne peut ni envoyer lui-même, ni lire une réponse,
+/// et aucune réponse n'ouvre l'accès à un autre site (CORS).
 #[tokio::test]
-async fn ac_p3_t1d_only_allowed_sites_can_send() -> R<()> {
+async fn ac_p3_t1d_only_our_page_can_send() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     let desk = Desk::open(pool.clone())?;
     let sending = desk.ready(1, "192.0.2.1", EMAIL).await?;
-    for origin in [None, Some("https://pirate.example"), Some("null"), Some("https://www.example.org.pirate.example")] {
+    for origin in [
+        None,
+        Some(SITE),
+        Some("https://pirate.example"),
+        Some("null"),
+        Some("https://support.example.org.pirate.example"),
+    ] {
         let got = desk.submit(&Sending { origin, ..sending.clone() }).await?;
         assert_eq!(got.status, StatusCode::FORBIDDEN, "{origin:?}");
         assert!(got.headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
     }
     assert_eq!(requests(&pool).await?, 0);
-    for (n, origin) in [(1, SITE), (2, OWN)] {
-        let sending = desk.ready(n, "192.0.2.1", EMAIL).await?;
-        let got = desk.submit(&Sending { origin: Some(origin), ..sending }).await?;
-        assert_eq!(got.status, StatusCode::ACCEPTED);
-        assert_eq!(got.headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).ok_or("CORS")?, origin);
-        assert!(got.headers.get(header::ACCESS_CONTROL_ALLOW_CREDENTIALS).is_none());
-        assert_eq!(got.headers.get(header::VARY).ok_or("Vary")?, "Origin");
-    }
-    // Le défi : lisible par un site admis ; sans `Origin` (notre page), donné sans CORS ; refusé à un autre site.
+    let got = desk.submit(&sending).await?;
+    assert_eq!((got.status, got.headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN)), (StatusCode::ACCEPTED, None));
+    // Le défi : donné à notre page, avec ou sans `Origin` ; refusé à un autre site.
     let got = desk.challenge("192.0.2.9", None).await?;
     assert_eq!((got.status, got.headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN)), (StatusCode::OK, None));
     assert_eq!(got.body.get("bits"), Some(&json!(limits::WIDGET_POW_MIN_BITS)));
-    assert_eq!(desk.challenge("192.0.2.9", Some("https://pirate.example")).await?.status, StatusCode::FORBIDDEN);
+    assert_eq!(desk.challenge("192.0.2.9", Some(OWN)).await?.status, StatusCode::OK);
+    for origin in [SITE, "https://pirate.example"] {
+        assert_eq!(desk.challenge("192.0.2.9", Some(origin)).await?.status, StatusCode::FORBIDDEN);
+    }
     // Un site qui tait son origine (image, lien) est trahi par `Sec-Fetch-Site` ; il n'use pas les défis de la personne.
     for (from, status) in [("cross-site", 403), ("same-site", 403), ("none", 403), ("same-origin", 200)] {
         for _ in 0..=limits::WIDGET_RATE_CHALLENGES_PER_IP * u32::from(status == 403) {
@@ -327,15 +332,6 @@ async fn ac_p3_t1d_only_allowed_sites_can_send() -> R<()> {
             let got = desk.send(req.header("sec-fetch-site", from).body(Body::empty())?).await?;
             assert_eq!(got.status, status, "{from}");
         }
-    }
-    // Question préalable du navigateur.
-    for (origin, status) in [(SITE, StatusCode::NO_CONTENT), ("https://pirate.example", StatusCode::FORBIDDEN)] {
-        let req = Request::builder().method("OPTIONS").uri("/w/v1/conversations").header(header::ORIGIN, origin);
-        let got = desk.send(req.body(Body::empty())?).await?;
-        assert_eq!(got.status, status);
-        let allowed = got.headers.get(header::ACCESS_CONTROL_ALLOW_HEADERS).and_then(|v| v.to_str().ok());
-        assert_eq!(allowed, (origin == SITE).then_some("content-type, idempotency-key"));
-        assert_eq!(got.headers.contains_key(header::ACCESS_CONTROL_ALLOW_METHODS), origin == SITE);
     }
     Ok(())
 }
@@ -353,7 +349,6 @@ async fn ac_p3_t1_rate_limit_429() -> R<()> {
             assert_eq!(got.status, StatusCode::ACCEPTED, "envoi {n}");
         } else {
             assert_eq!((got.status, got.code()), (StatusCode::TOO_MANY_REQUESTS, Some("too_many")), "envoi {n}");
-            assert_eq!(got.headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).ok_or("CORS")?, SITE, "refus lisible");
         }
     }
     assert_eq!(requests(&pool).await?, i64::from(limits::WIDGET_RATE_PER_IP));
@@ -369,7 +364,7 @@ async fn ac_p3_t1_rate_limit_429() -> R<()> {
 #[tokio::test]
 async fn ac_p3_t1d_rate_limited_by_network_and_for_challenges() -> R<()> {
     let desk = Desk::open(no_database()?)?;
-    let empty = Sending { ip: String::new(), origin: Some(SITE), key: None, body: json!({}) };
+    let empty = Sending { ip: String::new(), origin: Some(OWN), key: None, body: json!({}) };
     for n in 0..limits::WIDGET_RATE_PER_NETWORK {
         let got = desk.submit(&Sending { ip: format!("192.0.2.{n}"), ..empty.clone() }).await?;
         assert_eq!(got.status, StatusCode::BAD_REQUEST);
@@ -547,7 +542,7 @@ async fn ac_p3_t1d_no_cookie_is_read() -> R<()> {
     let desk = Desk::open(no_database()?)?;
     let ask = |cookie: Option<&'static str>| {
         let mut req = Request::post("/w/v1/conversations").header("x-waqf-client-ip", "192.0.2.1");
-        req = req.header(header::ORIGIN, SITE).header(header::ACCEPT_LANGUAGE, "ar");
+        req = req.header(header::ORIGIN, OWN).header(header::ACCEPT_LANGUAGE, "ar");
         if let Some(cookie) = cookie {
             req = req.header(header::COOKIE, cookie);
         }
@@ -565,7 +560,7 @@ async fn ac_p3_t1d_slow_request_is_dropped() -> R<()> {
     let never = futures_util::stream::pending::<Result<Bytes, std::io::Error>>();
     let req = Request::post("/w/v1/conversations")
         .header("x-waqf-client-ip", "192.0.2.1")
-        .header(header::ORIGIN, SITE)
+        .header(header::ORIGIN, OWN)
         .body(Body::from_stream(never))?;
     let start = tokio::time::Instant::now();
     assert_eq!(desk.send(req).await?.status, StatusCode::SERVICE_UNAVAILABLE);
@@ -832,12 +827,21 @@ async fn ac_p3_t3_endless_upload_is_dropped() -> R<()> {
     Ok(())
 }
 
-/// Réglages : origines entières seulement, en nombre borné.
+/// Réglages : origines entières seulement, en nombre borné. Elles vont dans une CSP : ni joker, ni séparateur, que `Url` admet
+/// dans un nom d'hôte.
 #[test]
 fn ac_p3_t1d_bad_origin_refused_at_startup() -> R<()> {
     let new = |origins: Vec<String>| ContactForm::origins(&origins);
     assert!(new(vec![]).is_ok());
-    for bad in ["*", "www.example.org", "http://www.example.org", "https://www.example.org/page"] {
+    for bad in [
+        "*",
+        "www.example.org",
+        "http://www.example.org",
+        "https://www.example.org/page",
+        "https://*.example.org",
+        "https://a.example.org;script-src",
+        "https://a,b",
+    ] {
         let refused = new(vec![SITE.to_owned(), bad.to_owned()]).err().ok_or("admise")?;
         assert_eq!(refused, ContactFormError::Origin(2), "{bad}");
     }

@@ -6,6 +6,8 @@ import { defineConfig, devices } from "@playwright/test";
 const TEST_CSRF_KEY = "ab".repeat(32);
 const TEST_IP_HASH_KEY = "ef".repeat(32);
 
+const FORM_SECRETS = "/tmp/waqf_e2e_formulaire-secrets";
+
 const desktop = {
   ...devices["Desktop Chrome"],
   // Assez large pour la liste et le panneau ouverts ensemble (P1-T22c : panneau ouvert d'office dès 1360 px).
@@ -20,11 +22,13 @@ export default defineConfig({
   reporter: "list",
   use: { baseURL: "http://localhost:8080", locale: "fr-FR", trace: "off" },
   projects: [
-    { name: "chromium", testIgnore: "aide.spec.ts", use: desktop },
+    { name: "chromium", testIgnore: ["aide.spec.ts", "formulaire.spec.ts", "bouton.spec.ts"], use: desktop },
     // Après les autres : ses articles ont besoin d'un compte, et l'invitation du premier admin exige une base sans compte.
     { name: "aide", testMatch: "aide.spec.ts", dependencies: ["chromium"], use: desktop },
+    // Son propre serveur : le formulaire du site allumé (P3-T2a).
+    { name: "formulaire", testMatch: ["formulaire.spec.ts", "bouton.spec.ts"], use: { ...desktop, baseURL: "http://localhost:8081" } },
   ],
-  webServer: {
+  webServer: [{
     command: "bash e2e/prepare-db.sh && cargo run --locked -q -p app -- e2e/config.toml",
     cwd: "..",
     // `/readyz` : base joignable et rôle `app_rw` vérifié (P0-T9b), donc prête pour l'enrôlement.
@@ -33,5 +37,12 @@ export default defineConfig({
     env: { WAQF_CSRF_KEY: TEST_CSRF_KEY, WAQF_IP_HASH_KEY: TEST_IP_HASH_KEY, WAQF_DB_RO_PASSWORD: "e2e" },
     reuseExistingServer: false,
     timeout: 300_000,
-  },
+  }, {
+    command: `bash e2e/prepare-form.sh ${FORM_SECRETS} && cargo run --locked -q -p app -- e2e/formulaire.toml`,
+    cwd: "..",
+    url: "http://localhost:8081/readyz",
+    env: { CREDENTIALS_DIRECTORY: FORM_SECRETS },
+    reuseExistingServer: false,
+    timeout: 300_000,
+  }],
 });

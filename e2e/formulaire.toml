@@ -1,0 +1,17 @@
+# Configuration de `app` pour formulaire.spec.ts (P3-T2a) : le formulaire du site allumé, sur sa propre base jetable
+# `waqf_e2e_formulaire` et son propre port, pour ne rien changer aux autres tests. Préparée par prepare-form.sh.
+listen = "127.0.0.1:8081"
+public_origin = "http://localhost:8081"
+client_ip = "peer"
+database_url = "postgres://app_rw@127.0.0.1:5432/waqf_e2e_formulaire?sslmode=disable"
+log_level = "info"
+conversation_prefix = "WS"
+blob_dir = "/tmp/waqf_e2e_formulaire-blobs"
+# La boîte exigée par le formulaire est inventée (127.0.0.1, port 1) : aucun email ne peut partir.
+send_replies = true
+auto_ack = true
+form_ack_from = "aide@example.org"
+widget_enabled = true
+widget_privacy = { fr = "https://www.example.org/vie-privee" }
+# Un port par fichier de test : ils tournent en même temps.
+widget_origins = ["http://localhost:8099", "http://localhost:8097"]
