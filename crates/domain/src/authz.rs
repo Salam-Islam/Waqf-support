@@ -179,6 +179,13 @@ pub struct CanChangeSensitiveSettings {
     _p: Private,
 }
 
+/// D21 : exporter toutes les données de l'association (P2-T13, F-GDPR-3). Geste « clé » : l'écran qui le lancera exigera en
+/// plus une ré-authentification.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanExportEverything {
+    _p: Private,
+}
+
 /// D18 : consulter le journal d'audit (P2-T24).
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanReadAudit {
@@ -531,6 +538,11 @@ pub fn can_see_agent_figures(p: &Principal, asked: Option<AgentId>) -> Result<Ca
 /// D3 : données d'une personne (administrateur et propriétaire ; jamais un droit en plus).
 pub fn can_erase_person(p: &Principal) -> Result<CanErasePerson, Denied> {
     allow(p, Right::PersonData).map(|()| CanErasePerson { by: Eraser::Agent(p.agent), _p: Private })
+}
+
+/// D21 : propriétaire seulement.
+pub fn can_export_everything(p: &Principal) -> Result<CanExportEverything, Denied> {
+    allow(p, Right::DataExport).map(|()| CanExportEverything { _p: Private })
 }
 
 /// D3, comme l'effacement.
