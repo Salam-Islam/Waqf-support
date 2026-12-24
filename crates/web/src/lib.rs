@@ -3,6 +3,7 @@
 
 mod access_log;
 mod add_passkey;
+mod admin_audit;
 mod admin_emails;
 mod admin_settings;
 mod admin_tags;
@@ -397,6 +398,7 @@ fn build(
         )
         .route("/reports", get(reports::page))
         .route("/reports/csv", get(reports::export))
+        .route("/admin/audit", get(admin_audit::page))
         .route("/admin/emails", get(admin_emails::page))
         .route("/admin/team", get(admin_team::page))
         .route(
