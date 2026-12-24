@@ -1492,6 +1492,13 @@ async fn ac_p4_t4_visible_in_widget_within_60s() -> R {
     let reply = get(&app, "/fr", &[]).await?;
     assert!(reply.html()?.contains("Panne en cours"));
     assert_eq!(reply.header("cache-control"), Some("public, max-age=30"));
+    // Une langue sans article montre le bulletin ; une adresse qui n'est pas une langue proposée reste absente.
+    assert_eq!(get(&app, "/de", &[]).await?.status, StatusCode::OK);
+    assert_eq!(get(&app, "/zz", &[]).await?.status, StatusCode::NOT_FOUND);
+    // Échu, il disparaît (mémoire neuve : un autre serveur).
+    sql(&pool, "UPDATE bulletins SET ends_at = now() - interval '10 years'").await?;
+    let fresh = self::app(&pool, HelpCenter::Public)?;
+    assert!(!get(&fresh, "/fr", &[]).await?.html()?.contains("Panne en cours"));
     Ok(())
 }
 

@@ -13,6 +13,7 @@ use domain::{Locale, Timestamp, limits};
 use store::bulletins::{self, Bulletin};
 use store::help_public as shelf;
 
+use crate::conversation_page::known_language;
 use crate::help_media::{Peer, failed, place};
 use crate::help_public::{Cache, Other, Tagged, answer, dir, language, segment};
 use crate::{AppState, HelpCenter, assets, i18n};
@@ -116,15 +117,20 @@ async fn list(state: &AppState, lang: &str, collection: Option<&str>) -> Result<
     let found = state.help.read(&state.pool, move |conn| {
         Box::pin(async move {
             let shelves = shelf::list(conn, locale, only.as_ref(), now).await.map_err(|e| e.to_string())?;
+            // Illisibles, les bulletins manquent à la page : l'accueil reste servi.
             let served = match only {
-                None => bulletins::served(conn, now).await.map_err(|e| e.to_string())?,
+                None => bulletins::served(conn, now).await.unwrap_or_else(|error| {
+                    tracing::error!(%error, "bulletins illisibles");
+                    Vec::new()
+                }),
                 Some(_) => Vec::new(),
             };
             Ok::<_, String>((shelves, served))
         })
     });
     let (found, served) = found.await?;
-    if found.shelves.is_empty() && served.is_empty() {
+    // Sans article, un bulletin n'ouvre que les langues proposées : sinon toute adresse de deux lettres répondrait.
+    if found.shelves.is_empty() && (served.is_empty() || known_language(lang).is_none()) {
         return Err(StatusCode::NOT_FOUND);
     }
     keep(state, list, now, move |state| list_page(state, locale, collection.as_ref(), found, served)).await
