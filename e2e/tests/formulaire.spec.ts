@@ -153,6 +153,7 @@ test("ac_p3_t2_limits_told_before_sending", async ({ page }) => {
   await expect(alert).toHaveText("Votre message est trop long : 5 000 caractères au plus.");
   await expect(message).toBeFocused();
   await expect(message).toHaveAttribute("aria-invalid", "true");
+  await expect(message).toHaveAccessibleDescription(/trop long.*5001/);
   await message.fill("Quatre fichiers");
   // Le refus s'efface dès que le champ en cause change.
   await expect(alert).toBeHidden();
@@ -164,22 +165,45 @@ test("ac_p3_t2_limits_told_before_sending", async ({ page }) => {
   await page.getByRole("button", { name: "Retirer les fichiers" }).click();
   await expect(files).toBeFocused();
   await expect(page.getByRole("button", { name: "Retirer les fichiers" })).toBeHidden();
+  await expect(alert).toBeHidden();
   await send.click();
   await expect(alert).toContainText("Vérifiez votre connexion");
   expect(sent).toBe(1);
 });
 
-// Changer de langue effacerait le message : le navigateur demande d'abord.
+// Changer de langue effacerait le message : la page prévient d'abord ; fermer ou recharger, le navigateur demande.
 test("ac_p3_t2_typed_message_not_lost_by_leaving", async ({ page }) => {
   await page.goto("/w/v1/form?lang=fr");
   await fill(page, "fr", "Ne pas perdre");
   const asked = page.waitForEvent("dialog");
-  const click = page.getByRole("link", { name: "العربية" }).click();
+  const reload = page.reload({ timeout: 2000 }).catch(() => null);
   const dialog = await asked;
   expect(dialog.type()).toBe("beforeunload");
   await dialog.dismiss();
-  await click;
-  await expect(page.getByLabel("Votre message", { exact: true })).toHaveValue("Ne pas perdre");
+  await reload;
+  const [arabic, alert, message] = [page.getByRole("link", { name: "العربية" }), page.getByRole("alert"), page.getByLabel("Votre message", { exact: true })];
+  await arabic.click();
+  await expect(alert).toContainText("effacera votre message");
+  await message.press("End");
+  await message.pressSequentially(" !");
+  await expect(alert).toBeHidden();
+  await arabic.click();
+  await expect(alert).toBeVisible();
+  await expect(message).toHaveValue("Ne pas perdre !");
+  await arabic.click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+});
+
+// Le défi demandé à la première frappe a échoué : un seul clic, une fois le réseau revenu, suffit.
+test("ac_p3_t2_failed_challenge_is_asked_again", async ({ page }) => {
+  await page.goto("/w/v1/form?lang=fr");
+  await page.route("**/w/v1/challenge", (route) => route.abort(), { times: 1 });
+  const lost = page.waitForEvent("requestfailed");
+  await fill(page, "fr", "Défi coupé");
+  await lost;
+  await page.route("**/w/v1/conversations", (route) => route.fulfill({ status: 202, json: { status: "received", message: "Reçu" } }));
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(page.getByRole("heading", { name: "Demande envoyée" })).toBeVisible();
 });
 
 test("ac_p3_t2_without_script_says_where_to_write", async ({ browser }, info) => {

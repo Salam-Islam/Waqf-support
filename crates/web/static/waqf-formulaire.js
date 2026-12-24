@@ -19,15 +19,17 @@
   const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
   let key = newKey();
   let proof = null;
+  // La dernière preuve n'a pas abouti (défi refusé, réseau coupé) : l'envoi en demandera une autre.
+  let failed = false;
   let busy = false;
   let done = false;
 
   // Rend le JSON du serveur, ou { error, message } : jamais d'exception.
-  const call = async (path, options) => {
+  const call = async (path, wait, options) => {
     const headers = { "Accept-Language": lang, ...options.headers };
     let res;
     try {
-      res = await fetch(path, { ...options, headers, credentials: "omit", signal: AbortSignal.timeout?.(Number(text.timeout)) });
+      res = await fetch(path, { ...options, headers, credentials: "omit", signal: AbortSignal.timeout?.(Number(wait)) });
     } catch {
       return { error: "network", message: text.network };
     }
@@ -48,24 +50,25 @@
     return null;
   };
   const prove = async () => {
-    const given = await call("/w/v1/challenge", {});
-    if (given.error) return given;
-    const solution = await solve(given.challenge, given.bits);
-    return solution ? { challenge: given.challenge, solution } : { error: "unavailable", message: text.unavailable };
+    failed = false;
+    const given = await call("/w/v1/challenge", text.challengeTimeout, {});
+    const solution = given.error ? null : await solve(given.challenge, given.bits).catch(() => null);
+    if (solution) return { challenge: given.challenge, solution };
+    failed = true;
+    return given.error ? given : { error: "unavailable", message: text.unavailable };
   };
 
   const attempt = async (request, chosen) => {
-    proof = proof || prove();
+    if (!proof || failed) proof = prove();
     const solved = await proof;
-    if (solved.error) {
-      proof = null;
-      return solved;
-    }
+    if (solved.error) return solved;
     const parts = [JSON.stringify({ ...request, ...solved })];
     if (chosen.length) parts.push("\n", ...chosen);
     const headers = { "Content-Type": "application/json", "Idempotency-Key": key };
-    const got = await call("/w/v1/conversations", { method: "POST", headers, body: new Blob(parts) });
+    const got = await call("/w/v1/conversations", text.timeout, { method: "POST", headers, body: new Blob(parts) });
     if (got.error === "challenge") proof = null;
+    // Un fichier déplacé ou retiré depuis son choix coupe l'envoi, comme le réseau.
+    if (got.error === "network" && chosen.length) got.message = text.networkFiles;
     return got;
   };
 
@@ -81,10 +84,14 @@
   };
 
   // Le refus s'affiche dans le champ en cause, sinon au-dessus du bouton ; rien de ce qui est tapé n'est perdu.
+  const described = new Map([email, message, files].map((input) => [input, input.getAttribute("aria-describedby")]));
   const clear = () => {
     trouble.hidden = true;
     trouble.textContent = "";
-    for (const input of [email, message, files]) input.removeAttribute("aria-invalid");
+    for (const [input, by] of described) {
+      input.removeAttribute("aria-invalid");
+      input.setAttribute("aria-describedby", by);
+    }
   };
   const refuse = ({ error, message: why }) => {
     const at = field[error];
@@ -94,6 +101,7 @@
     trouble.textContent = why;
     if (at) {
       at.setAttribute("aria-invalid", "true");
+      at.setAttribute("aria-describedby", `souci ${described.get(at)}`);
       at.focus();
     }
     trouble.scrollIntoView({ block: "nearest" });
@@ -112,7 +120,8 @@
     remove.hidden = !files.files.length;
   };
   form.addEventListener("input", (event) => {
-    if (event.target.hasAttribute("aria-invalid")) clear();
+    if (warned || event.target.hasAttribute("aria-invalid")) clear();
+    warned = false;
     show();
     // Commencée dès la première frappe, la preuve est prête quand la personne a fini d'écrire.
     proof = proof || prove();
@@ -120,6 +129,7 @@
   remove.addEventListener("click", () => {
     if (busy) return;
     files.value = "";
+    clear();
     show();
     files.focus();
   });
@@ -146,9 +156,27 @@
     byId("fini").hidden = false;
     byId("fini").focus();
   });
-  // Changer de langue ou fermer l'onglet effacerait le message : le navigateur demande d'abord.
+  // Changer de langue effacerait le message : la page prévient, un second appui confirme. Fermer l'onglet : le navigateur
+  // demande, sauf sur certains téléphones.
+  const languages = document.querySelector(".langues");
+  let warned = false;
+  languages.addEventListener("click", (event) => {
+    if (done || !length() || !event.target.closest("a")) return;
+    if (warned) {
+      done = true;
+      return;
+    }
+    event.preventDefault();
+    clear();
+    warned = true;
+    languages.after(trouble);
+    trouble.hidden = false;
+    trouble.textContent = text.leaving;
+  });
   addEventListener("beforeunload", (event) => {
-    if (!done && length()) event.preventDefault();
+    if (done || !length()) return;
+    event.preventDefault();
+    event.returnValue = true;
   });
   byId("sans-script").hidden = true;
   form.hidden = false;

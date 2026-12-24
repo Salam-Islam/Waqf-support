@@ -36,6 +36,11 @@ impl Page<'_> {
     fn timeout(&self) -> u128 {
         (limits::WIDGET_UPLOAD_MAX + 3 * limits::WIDGET_REQUEST_TIMEOUT).as_millis()
     }
+
+    /// La même, pour un défi : une connexion figée se dit vite.
+    fn challenge_timeout(&self) -> u128 {
+        (2 * limits::WIDGET_REQUEST_TIMEOUT).as_millis()
+    }
 }
 
 /// `?lang=` (le site qui montre la page, ou le choix de la personne), sinon la langue du navigateur.

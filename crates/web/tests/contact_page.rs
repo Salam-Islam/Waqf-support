@@ -137,6 +137,7 @@ async fn ac_p3_t2_form_informs_and_carries_no_secret() -> R {
         ("max-files", limits::WIDGET_MAX_ATTACHMENTS),
         ("max-bytes", limits::WIDGET_MAX_ATTACHMENTS_BYTES),
         ("timeout", usize::try_from(wait.as_millis())?),
+        ("challenge-timeout", usize::try_from((2 * limits::WIDGET_REQUEST_TIMEOUT).as_millis())?),
     ] {
         assert!(html.contains(&format!(r#"data-{name}="{value}""#)), "{name} : {html}");
     }
