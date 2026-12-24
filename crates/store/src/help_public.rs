@@ -13,6 +13,10 @@ use sqlx::{PgConnection, Row};
 use crate::articles::{ArticlesError, info, instant, number, text};
 use crate::search::contains_pattern;
 
+/// Ouvre une lecture publique : lecture seule, chaque requête coupée après `limits::HELP_READ_TIMEOUT` (test
+/// `ac_p4_t2b_slow_public_read_is_cut`). Le délai ne vaut que pour la transaction.
+pub const BEGIN: &str = "BEGIN READ ONLY; SET LOCAL statement_timeout = '5s'";
+
 /// Une langue en ligne du même article.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Language {
@@ -195,7 +199,8 @@ pub async fn search(
     now: Timestamp,
 ) -> Result<Option<Answers>, ArticlesError> {
     let patterns = words.map(|words| words.as_slice().iter().map(|w| contains_pattern(w)).collect::<Vec<_>>());
-    // Le retour à la ligne empêche un mot à cheval sur le titre et le texte ; sans mot, `$2` est nul et rien ne va.
+    // Le retour à la ligne empêche un mot à cheval sur le titre et le texte ; sans mot, `$2` est nul et aucun texte n'est
+    // normalisé.
     let rows: Vec<(String, String, String, String)> = sqlx::query_as(
         "WITH live AS (
            SELECT c.slug AS shelf, c.position, c.id AS shelf_id, a.translation_group, a.slug, v.title, v.body_md
@@ -206,7 +211,7 @@ pub async fn search(
              AND (v.valid_until IS NULL OR v.valid_until > 'epoch'::timestamptz + $3 * interval '1 microsecond')),
          hit AS (
            SELECT *, search_normalize(title) LIKE ALL ($2::text[]) AS titled FROM live
-           WHERE search_normalize(title || E'\\n' || body_md) LIKE ALL ($2::text[])
+           WHERE $2::text[] IS NOT NULL AND search_normalize(title || E'\\n' || body_md) LIKE ALL ($2::text[])
            ORDER BY titled DESC, position, shelf_id, translation_group LIMIT $4)
          SELECT coalesce(h.shelf, ''), coalesce(h.slug, ''), coalesce(h.title, ''), coalesce(h.body_md, '')
          FROM (SELECT 1 FROM live LIMIT 1) one LEFT JOIN hit h ON true

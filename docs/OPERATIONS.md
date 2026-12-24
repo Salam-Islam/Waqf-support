@@ -159,7 +159,8 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   `config.local.toml`, puis recréer `app` : les articles en ligne se lisent à `/{langue}/{collection}/{adresse}`, sans moteur de recherche, mais
   toute personne qui connaît le nom du site les voit (`/fr` les liste toutes). `"public"` : décision du propriétaire seul. Au démarrage, le journal
   dit le mode (`help_center`), en avertissement pour `public`. En `public` seulement, `/sitemap.xml` existe et `/robots.txt` laisse entrer les
-  moteurs de recherche ; sinon `robots.txt` interdit tout. **Éteindre** : `"off"`, recréer `app` ; un navigateur
+  moteurs de recherche ; sinon `robots.txt` interdit tout. Limite connue : deux réseaux très lents
+  peuvent tenir ensemble les 8 places d'envoi d'images du public (503 pour les autres, le temps qu'ils durent) ; l'équipe garde les siennes. **Éteindre** : `"off"`, recréer `app` ; un navigateur
   peut garder une page 5 min. Avant de revenir à une image plus ancienne, retirer la ligne (clé inconnue : elle refuserait de démarrer).
 - **Régler les délais et les objectifs SLA** (P2-T4c1), dans `config.local.toml`, puis recréer `app` :
   `auto_resolve_hours` (de 24 à 8 760 ; absent : 168) et `auto_close_hours` (de 168 à 8 760 ; absent : 720, et seulement si `auto_close = true`) ;

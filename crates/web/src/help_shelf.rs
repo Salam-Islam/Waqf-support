@@ -3,7 +3,6 @@
 //! Ces pages, et le plan du site, sont faites hors du fil des requêtes et gardées `HELP_LISTS_KEPT` (P4-T2b).
 
 use askama::Template;
-use axum::body::Bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -13,7 +12,7 @@ use domain::{Locale, Timestamp, limits};
 use store::help_public as shelf;
 
 use crate::help_media::{Peer, failed, place};
-use crate::help_public::{Cache, Other, answer, dir, language, segment};
+use crate::help_public::{Cache, Other, Tagged, answer, dir, language, segment};
 use crate::{AppState, HelpCenter, assets, i18n};
 
 /// Une liste gardée : une collection ou l'accueil d'une langue, ou le plan du site.
@@ -24,10 +23,10 @@ pub(crate) enum List {
 }
 
 /// Les listes gardées, avec l'instant de leur lecture en base.
-pub(crate) type Lists = Cache<List, (Timestamp, Bytes)>;
+pub(crate) type Lists = Cache<List, (Timestamp, Tagged)>;
 
 /// La liste, si la base a été lue il y a moins de `HELP_LISTS_KEPT`.
-pub(crate) fn fresh(state: &AppState, list: &List) -> Option<Bytes> {
+pub(crate) fn fresh(state: &AppState, list: &List) -> Option<Tagged> {
     let (read_at, page) = state.help.lists.get(list)?;
     // Horloge revenue en arrière (`None`) : relue.
     let age = state.clock.now().duration_since(read_at)?;
@@ -40,12 +39,12 @@ pub(crate) async fn keep(
     list: List,
     read_at: Timestamp,
     render: impl FnOnce(&AppState) -> Result<String, StatusCode> + Send + 'static,
-) -> Result<Bytes, StatusCode> {
+) -> Result<Tagged, StatusCode> {
     let place = place(&state.help.renders).await?;
     let state = state.clone();
     let done = tokio::task::spawn_blocking(move || {
         let _place = place;
-        let page = Bytes::from(render(&state)?);
+        let page = Tagged::new(render(&state)?);
         state.help.lists.keep(list, (read_at, page.clone()));
         Ok(page)
     });
@@ -97,18 +96,18 @@ pub(crate) async fn collection(
     answer(&state, &headers, peer, &lang, list(&state, &lang, Some(&collection))).await
 }
 
-async fn list(state: &AppState, lang: &str, collection: Option<&str>) -> Result<Bytes, StatusCode> {
+async fn list(state: &AppState, lang: &str, collection: Option<&str>) -> Result<Tagged, StatusCode> {
     let locale = language(lang)?;
     let collection = collection.map(segment).transpose()?;
     let list = List::Shelves(locale, collection.clone());
     if let Some(page) = fresh(state, &list) {
         return Ok(page);
     }
-    let mut reading = state.help.read(&state.pool).await?;
-    let now = state.clock.now();
-    let found = shelf::list(&mut reading.conn, locale, collection.as_ref(), now).await;
-    drop(reading);
-    let found = found.map_err(|error| failed(&error))?;
+    let (now, only) = (state.clock.now(), collection.clone());
+    let found = state
+        .help
+        .read(&state.pool, move |conn| Box::pin(async move { shelf::list(conn, locale, only.as_ref(), now).await }));
+    let found = found.await?;
     if found.shelves.is_empty() {
         return Err(StatusCode::NOT_FOUND);
     }

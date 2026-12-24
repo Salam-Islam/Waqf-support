@@ -1006,6 +1006,8 @@ pub const HELP_PAGES_MAX_PER_PREFIX: u32 = 1_200;
 pub const HELP_IMAGES_MAX_PER_PREFIX: u32 = 6_000;
 /// Lectures de la base par le public en même temps : le reste des connexions va à l'équipe.
 pub const HELP_READS_MAX: usize = 4;
+/// Une lecture de la base par le public, au plus : la base la coupe ensuite (`store::help_public::BEGIN`).
+pub const HELP_READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// Images envoyées en même temps, dans tout le processus : chacune garde sa copie en mémoire jusqu'au dernier octet parti.
 pub const HELP_IMAGES_SENT_MAX: usize = 8;
 /// Les mêmes pour un seul réseau : un visiteur lent ne prend pas toutes les places.

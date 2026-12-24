@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -12,8 +11,8 @@ use domain::{Locale, limits};
 use store::help_public::{self as shelf, Topic};
 
 use crate::admin_team::day;
-use crate::help_media::{Peer, failed};
-use crate::help_public::{guarded, tagged};
+use crate::help_media::Peer;
+use crate::help_public::{Tagged, guarded, tagged};
 use crate::help_shelf::{List, fresh, keep, shelf_path};
 use crate::{AppState, HelpCenter};
 
@@ -31,7 +30,7 @@ pub(crate) async fn robots(State(state): State<AppState>, headers: HeaderMap) ->
         }
         HelpCenter::Off | HelpCenter::Preview => "User-agent: *\nDisallow: /\n".to_owned(),
     };
-    tagged(&headers, Bytes::from(rules), "text/plain; charset=utf-8")
+    tagged(&headers, Tagged::new(rules), "text/plain; charset=utf-8")
 }
 
 /// `GET /sitemap.xml`.
@@ -42,15 +41,12 @@ pub(crate) async fn sitemap(State(state): State<AppState>, headers: HeaderMap, p
     guarded(&state, &headers, peer, "", read(&state), |map| tagged(&headers, map, "application/xml")).await
 }
 
-async fn read(state: &AppState) -> Result<Bytes, StatusCode> {
+async fn read(state: &AppState) -> Result<Tagged, StatusCode> {
     if let Some(map) = fresh(state, &List::Sitemap) {
         return Ok(map);
     }
-    let mut reading = state.help.read(&state.pool).await?;
     let now = state.clock.now();
-    let topics = shelf::sitemap(&mut reading.conn, now).await;
-    drop(reading);
-    let topics = topics.map_err(|error| failed(&error))?;
+    let topics = state.help.read(&state.pool, move |conn| Box::pin(shelf::sitemap(conn, now))).await?;
     if topics.is_empty() {
         return Err(StatusCode::NOT_FOUND);
     }

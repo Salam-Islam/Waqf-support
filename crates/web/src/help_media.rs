@@ -22,12 +22,16 @@ use domain::attachment::FileKind;
 use domain::audit::IpHash;
 use domain::authz::can_edit_help_center;
 use domain::{ArticleImageId, limits};
+use futures_util::future::BoxFuture;
 use sqlx::pool::PoolConnection;
-use sqlx::{PgPool, Postgres};
+use sqlx::{PgConnection, PgPool, Postgres};
 use store::article_images;
+use store::help_public::BEGIN;
 use store::sessions::Activity;
+use store::tally::carried;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
+use tracing::Instrument;
 
 use crate::attachment::COPY_CSP;
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
@@ -68,7 +72,7 @@ impl Help {
             pages: Gate { ips: RateLimiter::help_pages(), networks: RateLimiter::help_pages_prefix() },
             images: Gate { ips: RateLimiter::help_images(), networks: RateLimiter::help_images_prefix() },
             cache: Arc::new(Cache::new(|page| page.html.as_str().len())),
-            lists: Cache::new(|(_, page)| page.len()),
+            lists: Cache::new(|(_, page)| page.body.len()),
             renders: Arc::new(Semaphore::new(limits::HELP_RENDERS_MAX)),
             reads: Arc::new(Semaphore::new(limits::HELP_READS_MAX)),
             searches: Arc::new(Semaphore::new(limits::HELP_SEARCHES_MAX)),
@@ -77,17 +81,28 @@ impl Help {
         }
     }
 
-    /// Une connexion pour le public, qui ne peut pas prendre toutes celles de l'équipe.
-    pub(crate) async fn read(&self, pool: &PgPool) -> Result<Reading, StatusCode> {
+    /// Une lecture de la base par le public, qui ne peut pas prendre toutes les connexions de l'équipe. Elle tourne dans sa
+    /// propre tâche : la base finit la requête d'un visiteur parti, donc sa place n'est rendue qu'à ce moment.
+    pub(crate) async fn read<T, E>(
+        &self,
+        pool: &PgPool,
+        query: impl for<'a> FnOnce(&'a mut PgConnection) -> BoxFuture<'a, Result<T, E>> + Send + 'static,
+    ) -> Result<T, StatusCode>
+    where
+        T: Send + 'static,
+        E: fmt::Display + Send + 'static,
+    {
         let place = place(&self.reads).await?;
-        Ok(Reading { conn: connection(pool).await?, _place: place })
+        let mut tx = pool.begin_with(BEGIN).await.map_err(|error| unavailable(&error))?;
+        let reading = async move {
+            let found = query(&mut tx).await;
+            // La connexion est rendue avant la place. Une lecture seule : rien à perdre si la fin échoue.
+            drop(tx.rollback().await);
+            drop(place);
+            found.map_err(|error| failed(&error))
+        };
+        tokio::spawn(carried(reading.in_current_span())).await.unwrap_or_else(|error| Err(failed(&error)))
     }
-}
-
-/// Une lecture publique : la connexion est rendue avant la place.
-pub(crate) struct Reading {
-    pub(crate) conn: PoolConnection<Postgres>,
-    _place: OwnedSemaphorePermit,
 }
 
 /// Une place, attendue `HELP_PLACE_WAIT` au plus, puis 503. L'attente évite de refuser les images d'une même page, que
@@ -132,13 +147,15 @@ impl Sending {
 
 /// Aucune connexion libre à temps : 503, à retenter ; toute autre panne : 500.
 async fn connection(pool: &PgPool) -> Result<PoolConnection<Postgres>, StatusCode> {
-    pool.acquire().await.map_err(|error| match error {
-        sqlx::Error::PoolTimedOut => {
-            tracing::warn!("centre d'aide : aucune connexion libre à la base");
-            StatusCode::SERVICE_UNAVAILABLE
-        }
-        error => failed(&error),
-    })
+    pool.acquire().await.map_err(|error| unavailable(&error))
+}
+
+fn unavailable(error: &sqlx::Error) -> StatusCode {
+    if matches!(error, sqlx::Error::PoolTimedOut) {
+        tracing::warn!("centre d'aide : aucune connexion libre à la base");
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
+    failed(error)
 }
 
 /// Limites d'un genre de requête, par IP puis par réseau.
@@ -235,10 +252,8 @@ async fn public_image(
     network: IpHash,
     id: ArticleImageId,
 ) -> Result<Option<Response>, StatusCode> {
-    let mut reading = state.help.read(&state.pool).await?;
-    let shown = article_images::is_public(&mut reading.conn, id, state.clock.now()).await;
-    drop(reading);
-    if !shown.map_err(|error| failed(&error))? {
+    let now = state.clock.now();
+    if !state.help.read(&state.pool, move |conn| Box::pin(article_images::is_public(conn, id, now))).await? {
         return Ok(None);
     }
     let tag = format!("\"{}\"", id.as_uuid());
@@ -246,10 +261,8 @@ async fn public_image(
         return Ok(Some(cached(headers, &tag, ())));
     }
     let place = state.help.sending.place(network).await?;
-    let mut reading = state.help.read(&state.pool).await?;
-    let png = article_images::for_public(&mut reading.conn, id, state.clock.now()).await;
-    drop(reading);
-    let png = png.map_err(|error| failed(&error))?;
+    let now = state.clock.now();
+    let png = state.help.read(&state.pool, move |conn| Box::pin(article_images::for_public(conn, id, now))).await?;
     Ok(png.and_then(|png| picture(png, place)).map(|picture| cached(headers, &tag, picture)))
 }
 

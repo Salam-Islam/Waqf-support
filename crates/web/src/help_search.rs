@@ -62,11 +62,14 @@ async fn results(state: &AppState, lang: &str, uri: &Uri) -> Result<String, Stat
     let words = asked.as_ref().and_then(Words::parse);
 
     let searching = place(&state.help.searches).await?;
-    let mut reading = state.help.read(&state.pool).await?;
-    let answers = shelf::search(&mut reading.conn, locale, words.as_ref(), state.clock.now()).await;
-    drop(reading);
-    drop(searching);
-    let answers = answers.map_err(|error| failed(&error))?.ok_or(StatusCode::NOT_FOUND)?;
+    let (now, asked_words) = (state.clock.now(), words.clone());
+    let answers = state.help.read(&state.pool, move |conn| {
+        Box::pin(async move {
+            let _searching = searching;
+            shelf::search(conn, locale, asked_words.as_ref(), now).await
+        })
+    });
+    let answers = answers.await?.ok_or(StatusCode::NOT_FOUND)?;
 
     let tr = state.i18n.of_address(lang);
     let said = if too_long {

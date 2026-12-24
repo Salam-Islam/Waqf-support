@@ -479,3 +479,28 @@ async fn ac_p4_t2b_sitemap_lists_live_pages() -> R {
     assert_eq!(topics.len(), 1);
     Ok(())
 }
+
+/// Sans mot à chercher, aucun texte n'est normalisé.
+#[tokio::test]
+async fn ac_p4_t2b_nothing_normalized_without_words() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let id = desk.write(Place::Original(desk.shelf), "fr", "a").await?;
+    desk.publish(id, &text("Veille", "x")?, None).await?;
+    let words = SearchText::parse("veille")?.as_ref().and_then(Words::parse);
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET LOCAL track_functions = 'all'").execute(&mut *tx).await?;
+    // Plan sur mesure, puis plan générique.
+    for plan in ["force_custom_plan", "force_generic_plan"] {
+        sqlx::query("SELECT set_config('plan_cache_mode', $1, true)").bind(plan).execute(&mut *tx).await?;
+        for (words, calls) in [(None, false), (words.as_ref(), true)] {
+            let count = "SELECT coalesce(pg_stat_get_xact_function_calls('search_normalize(text)'::regprocedure), 0)";
+            let before: i64 = sqlx::query_scalar(count).fetch_one(&mut *tx).await?;
+            let found = help_public::search(&mut tx, Locale::parse("fr")?, words, at(0)?).await?.ok_or("fr")?;
+            assert_eq!(found.found.len(), usize::from(calls));
+            let after: i64 = sqlx::query_scalar(count).fetch_one(&mut *tx).await?;
+            assert_eq!(after > before, calls, "{plan} : {before} puis {after}");
+        }
+    }
+    Ok(())
+}

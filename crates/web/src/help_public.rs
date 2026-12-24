@@ -200,13 +200,14 @@ pub(crate) async fn article(
     let html = async {
         let locale = language(&lang)?;
         let (collection, slug) = (segment(&collection)?, segment(&slug)?);
-        let mut reading = state.help.read(&state.pool).await?;
-        let found = shelf::article(&mut reading.conn, locale, (&collection, &slug), state.clock.now()).await;
-        drop(reading);
-        let article = found.map_err(|error| failed(&error))?.ok_or(StatusCode::NOT_FOUND)?;
+        let (now, shelf_slug) = (state.clock.now(), collection.clone());
+        let found = state.help.read(&state.pool, move |conn| {
+            Box::pin(async move { shelf::article(conn, locale, (&shelf_slug, &slug), now).await })
+        });
+        let article = found.await?.ok_or(StatusCode::NOT_FOUND)?;
         let kept = rendered(&state.help, (article.id, article.version), article.text.body.clone(), locale).await?;
         let page = article_page(&state, locale, &collection, article, kept).render();
-        page.map(Bytes::from).map_err(|error| failed(&error))
+        page.map(Tagged::new).map_err(|error| failed(&error))
     };
     answer(&state, &headers, peer, &lang, html).await
 }
@@ -217,15 +218,28 @@ pub(crate) async fn answer(
     headers: &HeaderMap,
     peer: Peer,
     lang: &str,
-    html: impl Future<Output = Result<Bytes, StatusCode>>,
+    html: impl Future<Output = Result<Tagged, StatusCode>>,
 ) -> Response {
     let shown = |html| robots(state.help.mode, tagged(headers, html, "text/html; charset=utf-8"));
     guarded(state, headers, peer, lang, html, shown).await
 }
 
-/// Le corps, avec l'`ETag` de son contenu.
-pub(crate) fn tagged(headers: &HeaderMap, body: Bytes, kind: &'static str) -> Response {
-    cached(headers, &format!("\"{}\"", HEXLOWER.encode(&Sha256::digest(&body))), ([(CONTENT_TYPE, kind)], body))
+/// Un corps et l'`ETag` de son contenu.
+#[derive(Clone)]
+pub(crate) struct Tagged {
+    pub(crate) body: Bytes,
+    tag: String,
+}
+
+impl Tagged {
+    pub(crate) fn new(body: String) -> Self {
+        let tag = format!("\"{}\"", HEXLOWER.encode(&Sha256::digest(&body)));
+        Self { body: Bytes::from(body), tag }
+    }
+}
+
+pub(crate) fn tagged(headers: &HeaderMap, page: Tagged, kind: &'static str) -> Response {
+    cached(headers, &page.tag, ([(CONTENT_TYPE, kind)], page.body))
 }
 
 /// `page` telle que `shown` l'envoie, ou le refus : 404 vide si le centre d'aide est éteint, limite par IP, page d'erreur

@@ -583,8 +583,10 @@ async fn ac_p4_t2_public_reads_bounded() -> R {
     }
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let patience = limits::HELP_PLACE_WAIT + std::time::Duration::from_secs(5);
-    for uri in ADDRESSES {
-        let refused = tokio::time::timeout(patience, get(&app, uri, &[])).await??;
+    // Ensemble : les lectures admises sont coupées après `HELP_READ_TIMEOUT`.
+    let asked = futures_util::future::join_all(ADDRESSES.map(|uri| get(&app, uri, &[])));
+    for (uri, refused) in ADDRESSES.into_iter().zip(tokio::time::timeout(patience, asked).await?) {
+        let refused = refused?;
         assert_eq!(
             (refused.status, refused.header("retry-after")),
             (StatusCode::SERVICE_UNAVAILABLE, Some("60")),
@@ -705,11 +707,12 @@ async fn ac_p4_t2b_image_places_per_network_and_for_the_team() -> R {
     .bind(AGENT)
     .execute(&pool)
     .await?;
-    let app = app(&pool, HelpCenter::Public)?;
-    let ask = async |uri: &str, ip: String| -> R<Response> {
+    let (off, app) = (app(&pool, HelpCenter::Off)?, app(&pool, HelpCenter::Public)?);
+    let ask_of = async |app: &Router, uri: &str, ip: String| -> R<Response> {
         let req = Request::get(uri).header("x-waqf-client-ip", ip).header("cookie", &cookie);
         Ok(app.clone().oneshot(req.body(Body::empty())?).await?)
     };
+    let ask = async |uri: &str, ip: String| ask_of(&app, uri, ip).await;
     let refused = |res: &Response| {
         let header = |name: &str| res.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
         (res.status(), header("retry-after"), header("cache-control"))
@@ -736,6 +739,13 @@ async fn ac_p4_t2b_image_places_per_network_and_for_the_team() -> R {
     assert!(drafts.iter().all(|res| res.status() == StatusCode::OK));
     assert_eq!(refused(&ask(&draft, "198.51.100.1".to_owned()).await?), busy, "l'équipe aussi a une borne");
     // Une place rendue sert à la suivante.
+    // Éteint, l'aperçu a la même borne.
+    let mut previews = Vec::new();
+    for _ in 0..limits::HELP_DRAFT_IMAGES_SENT_MAX {
+        previews.push(ask_of(&off, &draft, "198.51.100.1".to_owned()).await?);
+    }
+    assert!(previews.iter().all(|res| res.status() == StatusCode::OK));
+    assert_eq!(refused(&ask_of(&off, &draft, "198.51.100.1".to_owned()).await?), busy, "éteint");
     for (held, uri) in [(&mut sending, &shown), (&mut drafts, &draft)] {
         assert_eq!(read(held.remove(0).into_body()).await?, PNG);
         assert_eq!(ask(uri, "198.51.100.1".to_owned()).await?.status(), StatusCode::OK, "{uri}");
@@ -959,35 +969,104 @@ async fn ac_p4_t2b_search_field_on_lists() -> R {
     Ok(())
 }
 
-/// `HELP_SEARCHES_MAX` recherches à la fois : les autres pages gardent des lectures.
+/// `HELP_SEARCHES_MAX` recherches à la fois : une page et une image sont servies pendant qu'elles durent.
 #[tokio::test]
 async fn ac_p4_t2b_searches_leave_room_for_pages() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    seed_image(&pool, PNG).await?;
+    sql(&pool, "INSERT INTO article_version_images SELECT v.article_id, v.number, i.id FROM article_versions v, article_images i").await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    // Une normalisation qui attend un verrou : seule la recherche s'en sert.
+    sql(
+        &pool,
+        "CREATE OR REPLACE FUNCTION search_normalize(input text) RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS
+         $$ BEGIN PERFORM pg_advisory_xact_lock_shared(7); RETURN lower(input); END $$",
+    )
+    .await?;
+    let mut lock = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(7)").execute(&mut *lock).await?;
+    let waiting = searches(&app);
+    waiting_in_base(&pool, limits::HELP_SEARCHES_MAX).await?;
+    for uri in [PAGE.to_owned(), format!("/media/{IMAGE}")] {
+        assert_eq!(get(&app, &uri, &[]).await?.status, StatusCode::OK, "{uri}");
+    }
+    assert_eq!(get(&app, "/fr/search?q=mot", &[]).await?.status, StatusCode::SERVICE_UNAVAILABLE);
+    lock.rollback().await?;
+    for one in waiting {
+        assert_eq!(one.await??, StatusCode::OK);
+    }
+    Ok(())
+}
+
+/// `HELP_SEARCHES_MAX` recherches lancées ensemble.
+fn searches(app: &Router) -> Vec<tokio::task::JoinHandle<Result<StatusCode, String>>> {
+    let one = |app: Router| async move {
+        get(&app, "/fr/search?q=mot", &[]).await.map(|r| r.status).map_err(|e| e.to_string())
+    };
+    (0..limits::HELP_SEARCHES_MAX).map(|_| tokio::spawn(one(app.clone()))).collect()
+}
+
+/// Attend que `count` connexions exactement soient arrêtées sur un verrou.
+async fn waiting_in_base(pool: &PgPool, count: usize) -> R {
+    let mut used = 0;
+    for _ in 0..100 {
+        used = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await?;
+        if usize::try_from(used)? == count {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    Err(format!("{used} connexions en attente au lieu de {count}").into())
+}
+
+/// Un visiteur parti ne libère pas sa place avant la fin de sa requête : partir et revenir ne contourne pas la borne.
+#[tokio::test]
+async fn ac_p4_t2b_abandoned_searches_keep_their_places() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let app = app(&pool, HelpCenter::Public)?;
     let mut lock = pool.begin().await?;
     sqlx::query("LOCK TABLE article_versions IN ACCESS EXCLUSIVE MODE").execute(&mut *lock).await?;
-    let mut waiting = Vec::new();
-    for _ in 0..limits::HELP_SEARCHES_MAX {
-        let app = app.clone();
-        waiting.push(tokio::spawn(async move {
-            get(&app, "/fr/search?q=mot", &[]).await.map(|r| r.status).map_err(|e| e.to_string())
-        }));
+    let gone = searches(&app);
+    waiting_in_base(&pool, limits::HELP_SEARCHES_MAX).await?;
+    for one in gone {
+        one.abort();
+        assert!(one.await.is_err_and(|error| error.is_cancelled()));
     }
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    let refused = get(&app, "/fr/search?q=mot", &[]).await?;
+    let patience = limits::HELP_PLACE_WAIT + std::time::Duration::from_secs(1);
+    let refused = tokio::time::timeout(patience, get(&app, "/fr/search?q=mot", &[])).await.map_err(|_| "admise")??;
     assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
-    // `/media` lit `article_images` d'abord, sans attendre les textes : une lecture reste libre.
-    let used: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-    )
-    .fetch_one(&pool)
-    .await?;
-    assert_eq!(usize::try_from(used)?, limits::HELP_SEARCHES_MAX);
+    waiting_in_base(&pool, limits::HELP_SEARCHES_MAX).await?;
     lock.rollback().await?;
-    for one in waiting {
-        assert_eq!(one.await??, StatusCode::OK);
-    }
+    assert_eq!(get(&app, "/fr/search?q=mot", &[]).await?.status, StatusCode::OK, "les places sont rendues");
+    Ok(())
+}
+
+/// Une lecture publique trop longue est coupée par la base, bien avant les 30 s de l'outil.
+#[tokio::test]
+async fn ac_p4_t2b_slow_public_read_is_cut() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let mut lock = pool.begin().await?;
+    sqlx::query("LOCK TABLE article_versions IN ACCESS EXCLUSIVE MODE").execute(&mut *lock).await?;
+    let patience = limits::HELP_READ_TIMEOUT + std::time::Duration::from_secs(5);
+    let cut = tokio::time::timeout(patience, get(&app, PAGE, &[])).await.map_err(|_| "jamais coupée")??;
+    assert_eq!((cut.status, cut.header("cache-control")), (StatusCode::INTERNAL_SERVER_ERROR, Some("no-store")));
+    lock.rollback().await?;
+    assert_eq!(get(&app, PAGE, &[]).await?.status, StatusCode::OK);
+    // La connexion rendue garde le délai de l'outil.
+    let kept: Vec<String> =
+        futures_util::future::join_all((0..4).map(|_| sqlx::query_scalar("SHOW statement_timeout").fetch_one(&pool)))
+            .await
+            .into_iter()
+            .collect::<Result<_, _>>()?;
+    assert!(kept.iter().all(|value| value != "5s"), "{kept:?}");
     Ok(())
 }
 
