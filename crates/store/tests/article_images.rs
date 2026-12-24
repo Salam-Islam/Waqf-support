@@ -101,7 +101,7 @@ impl Desk {
         Ok(articles::publish(&mut self.conn, &self.publisher, at, now()?).await.map(|version| version.get()))
     }
     async fn public(&mut self, id: ArticleImageId) -> R<Option<Vec<u8>>> {
-        Ok(article_images::for_public(&mut self.conn, id).await?)
+        Ok(article_images::for_public(&mut self.conn, id, now()?).await?)
     }
 }
 

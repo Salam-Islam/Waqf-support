@@ -12,3 +12,5 @@ log_level = "info"
 # Préfixe des numéros de conversation (1 à 5 lettres majuscules ASCII) : `WS-1234` pour Waqf Support.
 conversation_prefix = "WS"
 allowed_links = ["example.org/aide"]
+# Centre d'aide public (P4-T2a) : "off" sans réglage ; "preview" le montre sans moteur de recherche.
+# help_center = "preview"

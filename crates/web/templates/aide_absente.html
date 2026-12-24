@@ -1,0 +1,11 @@
+{% extends "aide_base.html" %}
+{% block title %}{% if missing %}{{ tr.msg("help-missing-title") }}{% else %}{{ tr.msg("help-busy-title") }}{% endif %}{% endblock %}
+{% block main %}
+{%- if missing %}
+<h1>{{ tr.msg("help-missing-title") }}</h1>
+<p>{{ tr.msg("help-missing") }}</p>
+{%- else %}
+<h1>{{ tr.msg("help-busy-title") }}</h1>
+<p>{{ tr.msg("help-busy") }}</p>
+{%- endif %}
+{% endblock %}

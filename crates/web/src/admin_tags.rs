@@ -137,8 +137,13 @@ pub(crate) async fn page(State(state): State<AppState>, Admin(_, principal): Adm
 
 /// Valeur du champ `name` (la première), vide s'il manque ; au plus `FORM_MAX_FIELDS` champs lus.
 pub(crate) fn field(form: &[u8], name: &str) -> String {
+    field_among(form, name, limits::FORM_MAX_FIELDS)
+}
+
+/// De même, avec la borne propre à ce formulaire.
+pub(crate) fn field_among(form: &[u8], name: &str, max: usize) -> String {
     url::form_urlencoded::parse(form)
-        .take(limits::FORM_MAX_FIELDS)
+        .take(max)
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.into_owned())
         .unwrap_or_default()

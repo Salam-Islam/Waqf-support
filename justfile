@@ -17,11 +17,11 @@ fmt-check:
     cargo fmt --all --check
 
 clippy:
-    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo clippy --workspace --all-targets --locked --quiet -- -D warnings
 
 # Les tests de `store` utilisent une base jetable par test sur le PostgreSQL de dev, démarré au besoin.
 test: db-up db-roles
-    cargo nextest run --workspace --locked
+    cargo nextest run --workspace --locked --cargo-quiet
 
 # Rôles du cluster (0001, 0003) créés une fois, en série, par les vraies migrations sur une base jetable, avant les tests
 # parallèles : sur un PostgreSQL neuf (CI), deux tests qui créent le même rôle en même temps échouaient au hasard
@@ -39,7 +39,7 @@ db-fast: db-up
 
 # Tests d'une seule crate (plus rapide pendant le travail). Pour `store`, lancer `just db-up` avant.
 test-crate name:
-    cargo nextest run -p {{name}} --locked
+    cargo nextest run -p {{name}} --locked --cargo-quiet
 
 deny:
     cargo deny --locked check
@@ -156,7 +156,7 @@ mail-up:
 
 # Contrat d'`InboundMailSource` rejoué sur Dovecot (profil nextest `mail`, exclu de `just test`).
 mail-test: mail-up
-    cargo nextest run --locked -p mail --profile mail
+    cargo nextest run --locked --cargo-quiet -p mail --profile mail
 
 # Exclusions de la mutation (raisons dans le commentaire de `mutants-diff`), communes à la liste et au vrai passage.
 mutants_exclusions := '''--exclude crates/domain/src/proofs.rs --exclude-re 'crates/app/src/main\.rs:\d+:\d+: replace main -> ' --exclude-re 'replace \S*kani_\w+ -> ' '''

@@ -64,6 +64,8 @@ pub struct Rendered {
     pub html: ArticleHtml,
     /// Dans l'ordre du texte, `ARTICLE_DROPPED_MAX` au plus.
     pub dropped: Vec<Dropped>,
+    /// D'autres éléments ont été écartés au-delà de cette liste.
+    pub more_dropped: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -118,7 +120,7 @@ pub fn render(body: &ArticleBody, locale: Locale) -> Result<Rendered, RenderErro
     }
     let dir = if locale.is_rtl() { "rtl" } else { "ltr" };
     let html = clean(&format!("<div lang=\"{locale}\" dir=\"{dir}\">{}</div>", page.out)).map(ArticleHtml)?;
-    Ok(Rendered { html, dropped: page.dropped })
+    Ok(Rendered { html, dropped: page.dropped, more_dropped: page.more_dropped })
 }
 
 /// Marques de citation et de liste au début d'une ligne : `> - 1. a` en a trois. Comptées avant la lecture : des
@@ -284,6 +286,8 @@ struct Page {
     /// Ce qui fermera chaque élément ouvert ; vide pour un élément qui n'écrit rien (lien refusé).
     open: Vec<Cow<'static, str>>,
     heading: Option<Heading>,
+    /// Niveaux écrits des titres au-dessus du titre en cours.
+    above: Vec<HeadingLevel>,
     anchors: HashSet<String>,
     /// Dernier numéro donné à une ancre : mille titres pareils ne se comparent pas deux à deux.
     numbers: HashMap<String, usize>,
@@ -295,6 +299,7 @@ struct Page {
     /// Libellé du lien refusé en cours (un lien n'en contient pas d'autre).
     refused_link: Option<String>,
     dropped: Vec<Dropped>,
+    more_dropped: bool,
 }
 
 impl Page {
@@ -355,7 +360,7 @@ impl Page {
     fn start(&mut self, tag: Tag<'_>) -> Cow<'static, str> {
         let (begin, end) = match tag {
             Tag::Heading { level, .. } => {
-                self.heading = Some(Heading { level: shifted(level), from: self.out.len(), text: String::new() });
+                self.heading = Some(Heading { level: self.level(level), from: self.out.len(), text: String::new() });
                 return Cow::default();
             }
             Tag::Link { link_type, dest_url, .. } => {
@@ -415,6 +420,8 @@ impl Page {
     fn report(&mut self, dropped: Dropped) {
         if self.dropped.len() < limits::ARTICLE_DROPPED_MAX {
             self.dropped.push(dropped);
+        } else {
+            self.more_dropped = true;
         }
     }
 
@@ -429,6 +436,14 @@ impl Page {
                 self.out.push_str(&format!("<img src=\"{}\" alt=\"{}\" loading=\"lazy\">", address(id), escape(&text)));
             }
         }
+    }
+
+    /// Le h1 est le titre de la page : le plus haut titre écrit donne h2, quel que soit son niveau, et un niveau sauté
+    /// dans le texte ne l'est pas ici (un lecteur d'écran annonce les niveaux).
+    fn level(&mut self, written: HeadingLevel) -> u8 {
+        while self.above.pop_if(|above| *above >= written).is_some() {}
+        self.above.push(written);
+        u8::try_from(self.above.len()).map_or(6, |depth| depth.saturating_add(1).min(6))
     }
 
     /// Un titre ne contient ni bloc ni autre titre : sa balise s'écrit quand son texte, donc son ancre, est connu.
@@ -454,17 +469,6 @@ impl Page {
             }
         }
         base
-    }
-}
-
-/// Le h1 est le titre de la page ; h6 n'a pas de suivant.
-fn shifted(level: HeadingLevel) -> u8 {
-    match level {
-        HeadingLevel::H1 => 2,
-        HeadingLevel::H2 => 3,
-        HeadingLevel::H3 => 4,
-        HeadingLevel::H4 => 5,
-        HeadingLevel::H5 | HeadingLevel::H6 => 6,
     }
 }
 
