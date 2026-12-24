@@ -1,0 +1,425 @@
+//! Gardes de l'IA (AI §4, V5 à V7) : heures, avis religieux, compte de mosquée. Pures, à base de listes, en français,
+//! anglais et arabe. Dans le doute elles bloquent : un humain répond, rien n'est perdu.
+//!
+//! Elles servent deux fois : sur la question masquée, avant tout appel au modèle ([`question`]), puis sur le texte rendu
+//! ([`crate::verify`]).
+
+use domain::response::fold;
+use domain::search::normalize;
+
+/// Sujet que l'IA ne traite jamais : une personne répond.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Reserved {
+    #[error("horaire de prière demandé")]
+    PrayerTime,
+    #[error("avis religieux")]
+    Religious,
+    /// Compte ou propriété d'une mosquée (F-SENSITIVE-3).
+    #[error("compte de mosquée")]
+    MosqueAccount,
+}
+
+const PRAYERS: &str = "fajr fadjr sobh subh shuruq chourouk dhuhr dohr duhr zuhr dhohr asr maghrib icha isha jumua joumoua jumuah \
+     iqama iqamah iftar imsak suhoor priere prieres prayer prayers salat salah adhan athan \
+     فجر الفجر شروق الشروق ظهر الظهر عصر العصر مغرب المغرب عشاء العشاء جمعه الجمعه صلاه الصلاه اذان الاذان اقامه الاقامه";
+const ASKS_TIME: [&str; 10] = [
+    "quelle heure",
+    "quelles heures",
+    "what time",
+    "when is",
+    "when does",
+    "quand est",
+    "quand commence",
+    "متي",
+    "اي ساعه",
+    "كم الساعه",
+];
+const RELIGIOUS: [&str; 54] = [
+    "permissible",
+    "il est permis",
+    "illicite",
+    "licite",
+    "sinful",
+    "is a sin",
+    "un peche",
+    "محرم",
+    "fatwa",
+    "fatwas",
+    "fatawa",
+    "haram",
+    "halal",
+    "hallal",
+    "madhhab",
+    "madhab",
+    "madhahib",
+    "hanafi",
+    "hanafite",
+    "maliki",
+    "malikite",
+    "shafii",
+    "chafiite",
+    "hanbali",
+    "hanbalite",
+    "makruh",
+    "makrouh",
+    "bidaa",
+    "bid ah",
+    "fiqh",
+    "charia",
+    "sharia",
+    "avis religieux",
+    "religieusement",
+    "est il permis",
+    "est ce permis",
+    "permis en islam",
+    "priere valable",
+    "priere valide",
+    "prayer valid",
+    "is it permissible",
+    "religious ruling",
+    "religiously",
+    "islamic ruling",
+    "allowed in islam",
+    "حكم",
+    "فتوي",
+    "فتاوي",
+    "حلال",
+    "حرام",
+    "مذهب",
+    "يجوز",
+    "مكروه",
+    "بدعه",
+];
+const MOSQUES: &str = "mosquee mosquees mosque mosques masjid masjids مسجد مساجد جامع";
+const ACCOUNTS: &str = "compte comptes account accounts حساب حسابات";
+const OWNERS: &str =
+    "propriete proprietaire proprietaires revendiquer revendication owner owners ownership claim ملكيه مالك";
+/// Une réponse peut dire « voyez l'administrateur de votre mosquée » ; une question qui en parle va à une personne.
+const ADMINS: &str =
+    "admin admins administrateur administratrice administrateurs administrator gerant responsable مسوول مدير مشرف";
+
+/// Particules collées au début d'un mot arabe.
+const ARABIC_PREFIXES: [&str; 12] = ["وال", "بال", "فال", "كال", "ولل", "لل", "ال", "و", "ف", "ب", "ل", "ك"];
+
+fn listed(list: &str, word: &str) -> bool {
+    list.split_whitespace().any(|one| one == word)
+}
+
+/// Texte normalisé en mots séparés par une espace, une aux deux bouts.
+fn words(text: &str) -> String {
+    let normal = normalize(&text.chars().filter(|c| *c != '*').map(fold).collect::<String>());
+    let words: Vec<&str> = normal.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    format!(" {} ", words.join(" "))
+}
+
+/// Un mot de la liste, tel quel ou derrière une particule arabe.
+fn any_listed(words: &str, list: &str) -> bool {
+    words.split_whitespace().any(|word| {
+        listed(list, word)
+            || ARABIC_PREFIXES.iter().any(|prefix| word.strip_prefix(prefix).is_some_and(|bare| listed(list, bare)))
+    })
+}
+
+fn any_phrase(words: &str, phrases: &[&str]) -> bool {
+    phrases
+        .iter()
+        .any(|phrase| words.contains(&format!(" {phrase} ")) || any_listed(words, phrase) && !phrase.contains(' '))
+}
+
+/// V6 : le texte parle d'un avis religieux.
+#[must_use]
+pub fn religious(text: &str) -> bool {
+    religious_words(&words(text))
+}
+
+fn religious_words(words: &str) -> bool {
+    let valid = any_listed(words, "priere prieres prayer prayers صلاه الصلاه")
+        && any_listed(words, "valable valables valide valides valid invalide invalid باطله صحيحه");
+    valid || any_phrase(words, &RELIGIOUS)
+}
+
+/// Le texte sans « compte à rebours » ni « tenir compte ».
+fn without_idioms(words: &str) -> String {
+    ["compte a rebours", "comptes a rebours", "tenir compte", "tient compte", "tenez compte", "en compte"]
+        .iter()
+        .fold(words.to_owned(), |text, idiom| text.replace(&format!(" {idiom} "), " "))
+}
+
+/// V7 : le texte parle du compte ou de la propriété d'une mosquée.
+#[must_use]
+pub fn mosque_account(text: &str) -> bool {
+    let words = without_idioms(&words(text));
+    // « Connectez-vous à votre compte, puis choisissez votre mosquée » est une réponse ordinaire : le compte et la mosquée
+    // doivent être à trois mots l'un de l'autre au plus.
+    let list: Vec<&str> = words.split_whitespace().collect();
+    let account = |word: &&str| any_listed(word, ACCOUNTS);
+    let close = list
+        .windows(list.len().clamp(1, 4))
+        .any(|near| near.iter().any(account) && near.iter().any(|word| any_listed(word, MOSQUES)));
+    any_listed(&words, MOSQUES) && (close || any_listed(&words, OWNERS))
+}
+
+/// Regarde la question **avant** l'appel : la recherche peut trouver des sources pour elle (AI §3). Le texte est masqué.
+#[must_use]
+pub fn question(masked: &str) -> Option<Reserved> {
+    let words = without_idioms(&words(masked));
+    let claims = [ACCOUNTS, OWNERS, ADMINS].iter().any(|list| any_listed(&words, list));
+    if any_listed(&words, MOSQUES) && claims {
+        Some(Reserved::MosqueAccount)
+    } else if religious_words(&words) {
+        Some(Reserved::Religious)
+    } else if any_listed(&words, PRAYERS) && any_phrase(&words, &ASKS_TIME) {
+        Some(Reserved::PrayerTime)
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Token<'a> {
+    Number(&'a str),
+    Word(&'a str),
+    Sign(char),
+}
+
+/// Nombres écrits en lettres qui peuvent dire une heure.
+const NUMBER_WORDS: &str = "zero un une deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize vingt vingts \
+     trente quarante cinquante one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen \
+     sixteen seventeen eighteen nineteen twenty thirty forty fifty half quarter \
+     واحده اثنان اثنتين ثلاث ثلاثه اربع اربعه خمس خمسه ست سته سبع سبعه ثمان ثماني ثمانيه تسع تسعه عشر عشره احدي \
+     الواحده الثانيه الثالثه الرابعه الخامسه السادسه السابعه الثامنه التاسعه العاشره الحاديه";
+const HOURS: &str = "h hs hr hrs heure heures uhr ساعه ساعات";
+/// Moitiés de journée, y compris en arabe (`ص` matin, `م` soir).
+const HALF_DAYS: &str = "am pm oclock صباحا مساء ظهرا فجرا ليلا عصرا ص م";
+const NOONS: &str = "midi minuit noon midnight";
+/// Ce qui suit une heure et la change : « et demie », « moins le quart », « du soir », « والنصف ».
+const TAILS: &str =
+    "demie demi quart matin soir صباحا مساء ظهرا فجرا ليلا عصرا والنصف والربع والثلث ربعا ثلثا ونصف وربع";
+const GLUE: &str = "et moins le du de l apres الا";
+/// Mots, à partir d'un nom de prière, où un nombre seul est une heure.
+const NEAR_PRAYER: u8 = 4;
+/// Ce qui suit une quantité, pas une heure (« deux écrans », « 10 minutes »).
+const UNITS: &str = "minute minutes min mins mn jour jours day days semaine semaines week weeks mois month months seconde secondes \
+     seconds fois times ecran ecrans screen screens mosquee mosquees mosque mosques prieres prayers دقيقه دقائق يوم ايام مرات شاشات";
+const VERSIONS: &str = "v version versions ver release android ios اصدار الاصدار نسخه النسخه";
+const BEFORE_TIME: &str = "a at vers around until by الساعه ساعه";
+
+fn word_in(token: Option<&Token<'_>>, list: &str) -> bool {
+    matches!(token, Some(Token::Word(word)) if listed(list, word))
+}
+
+fn sign_is(token: Option<&Token<'_>>, sign: char) -> bool {
+    matches!(token, Some(Token::Sign(one)) if *one == sign)
+}
+
+/// Nombre d'un ou deux chiffres.
+fn small(token: Option<&Token<'_>>) -> Option<u32> {
+    match token {
+        Some(Token::Number(digits)) if digits.len() <= 2 => digits.parse().ok(),
+        _ => None,
+    }
+}
+
+/// Heure et minutes collées (`0545`, `545`) ; vrai si elle peut être une année.
+fn glued(token: Option<&Token<'_>>) -> Option<bool> {
+    let Some(Token::Number(digits)) = token else { return None };
+    let value: u32 = digits.parse().ok()?;
+    let clock = (3..=4).contains(&digits.len()) && value / 100 <= 24 && value % 100 < 60;
+    clock.then_some(digits.len() == 4 && (1900..2100).contains(&value))
+}
+
+fn minutes(token: Option<&Token<'_>>) -> bool {
+    matches!(token, Some(Token::Number(digits)) if digits.len() == 2) && small(token).is_some_and(|m| m < 60)
+}
+
+/// Texte replié pour la lecture des heures : `p.m.` et `o'clock` en un mot, virgule décimale arabe en point.
+fn readable(text: &str) -> String {
+    let folded: String = text
+        .chars()
+        .filter(|c| *c != '*')
+        .map(|c| match c {
+            '٫' => '.',
+            '\u{205A}' | '\u{A789}' | '\u{2D0}' => ':',
+            '\u{2010}'..='\u{2015}' => '-',
+            '\u{2027}' | '\u{2219}' => '·',
+            _ => fold(c),
+        })
+        .collect();
+    let normal = normalize(&folded);
+    let normal = normal.replace("a.m", "am").replace("p.m", "pm");
+    normal.replace("o'clock", "oclock").replace("o\u{2019}clock", "oclock").replace("o clock", "oclock")
+}
+
+fn tokens(text: &str) -> Vec<Token<'_>> {
+    // Une boucle bornée par le texte : aucune erreur de calcul ne peut la faire tourner sans fin.
+    let kind = |c: char| (c.is_ascii_digit(), c.is_alphabetic());
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (at, c) in text.char_indices() {
+        let end = at + c.len_utf8();
+        let next = text.get(end..).and_then(|rest| rest.chars().next());
+        let sign = kind(c) == (false, false);
+        if !sign && next.is_some_and(|next| kind(next) == kind(c)) {
+            continue;
+        }
+        let piece = text.get(start..end).unwrap_or_default();
+        match kind(c) {
+            (true, _) => out.push(Token::Number(piece)),
+            (_, true) => out.push(Token::Word(piece)),
+            _ if c.is_whitespace() => {}
+            _ => out.push(Token::Sign(c)),
+        }
+        start = end;
+    }
+    out
+}
+
+/// Où l'on lit : la ligne, la place, et si un nom de prière précède, dans la ligne (`line`) ou de trois mots au plus (`near`).
+struct Place<'a> {
+    tokens: &'a [Token<'a>],
+    at: usize,
+    line: bool,
+    near: bool,
+}
+
+impl<'a> Place<'a> {
+    fn get(&self, n: usize) -> Option<&'a Token<'a>> {
+        self.tokens.get(self.at + n)
+    }
+
+    /// Dernier mot ou nombre avant la place, sans les signes (« الساعة : 5 »).
+    fn before(&self) -> Option<&'a Token<'a>> {
+        self.tokens.iter().take(self.at).rev().find(|token| !matches!(token, Token::Sign(_)))
+    }
+
+    /// Nombre de jetons d'un numéro de version (`6.12.3`, ou `2.30` après « version » ou `v`), ou 0.
+    fn version(&self) -> usize {
+        let number = |at: usize| matches!(self.get(at), Some(Token::Number(_)));
+        if !number(0) {
+            return 0;
+        }
+        let mut len = 1;
+        while sign_is(self.get(len), '.') && number(len + 1) {
+            len += 2;
+        }
+        let hour = sign_is(self.get(len), ':') || word_in(self.get(len), HOURS) || word_in(self.get(len), HALF_DAYS);
+        // `5.45.00` après « à » ou une prière : heure, minutes, secondes.
+        let clock = (self.line || word_in(self.before(), BEFORE_TIME)) && minutes(self.get(2)) && minutes(self.get(4));
+        if !hour && (len >= 5 && !clock || word_in(self.before(), VERSIONS)) { len } else { 0 }
+    }
+
+    /// Nombre de jetons d'une heure, ou 0.
+    fn time(&self) -> usize {
+        let at = |n: usize| self.get(n);
+        let said = matches!(self.before(), Some(Token::Word(word)) if word.ends_with("ساعه"));
+        let expected = self.near || word_in(self.before(), BEFORE_TIME);
+        if word_in(at(0), NOONS) {
+            return usize::from(!word_in(self.before(), "apres"));
+        }
+        if let Some(hour) = small(at(0)).filter(|hour| *hour <= 24) {
+            let two_digits = matches!(at(0), Some(Token::Number(digits)) if digits.len() == 2);
+            let dotted = sign_is(at(1), '.') && (two_digits || self.line || expected || word_in(at(3), HALF_DAYS));
+            let odd_sign = expected && ['-', ',', '،', '·', '/'].iter().any(|sign| sign_is(at(1), *sign));
+            if minutes(at(2)) && (sign_is(at(1), ':') || word_in(at(1), HOURS) || dotted || odd_sign) {
+                let seconds = [':', '.'].iter().any(|sign| sign_is(at(1), *sign) && sign_is(at(3), *sign));
+                return 3 + 2 * usize::from(seconds && minutes(at(4)));
+            }
+            if word_in(at(1), HALF_DAYS) || hour < 24 && word_in(at(1), HOURS) {
+                return 2;
+            }
+            if expected && minutes(at(1)) && !word_in(at(2), UNITS) {
+                return 2;
+            }
+            let past = word_in(at(1), "past") && small(at(2)).is_some();
+            if past || word_in(at(1), "past to") && hour % 5 == 0 && word_in(at(2), NUMBER_WORDS) {
+                return 3;
+            }
+            // « 1. Débranchez » sous « Horaires de prière : » est une liste.
+            let bullet = self.at == 0 && (sign_is(at(1), '.') || sign_is(at(1), ')'));
+            return usize::from((self.near || said) && !bullet && !word_in(at(1), UNITS));
+        }
+        // « 0545 », « 545 ». Loin du nom de prière, un nombre qui se lit comme une année n'en est pas une.
+        if let Some(year) = glued(at(0)) {
+            let named = matches!(self.before(), Some(Token::Word(word)) if any_listed(word, PRAYERS));
+            let known = said || named || (self.line || expected) && !year;
+            return usize::from(known && !word_in(at(1), UNITS));
+        }
+        // En lettres : « dix-sept heures », « five o'clock », « half past five », « الساعة الخامسة ».
+        let linked = |n: usize| n > 0 && (sign_is(at(n), '-') || word_in(at(n), "et and past to"));
+        let run = (0..self.tokens.len()).take_while(|n| word_in(at(*n), NUMBER_WORDS) || linked(*n)).count();
+        let in_run = |list: &str| (0..run).any(|n| word_in(at(n), list));
+        let several = (0..run).filter(|n| word_in(at(*n), NUMBER_WORDS)).count() > 1;
+        // « un écran », « deux écrans » ne sont pas des heures, même près d'une prière.
+        let quantity = word_in(at(run), UNITS) || run == 1 && word_in(at(0), "un une one");
+        let clock = [HOURS, HALF_DAYS, "والنصف والربع والثلث"].iter().any(|list| word_in(at(run), list));
+        if run == 0 {
+            0
+        } else if clock {
+            run + 1
+        } else if !quantity && (said || self.near || several && (expected || in_run("past to half quarter"))) {
+            run
+        } else {
+            0
+        }
+    }
+}
+
+/// Heures écrites dans le texte, chacune sous une forme repliée comparable à celle d'une citation (V5). Un chiffre d'une
+/// autre écriture (ni ASCII, ni arabe) ou un dessin d'horloge compte pour une heure : on ne sait pas le lire. `text` est
+/// ce que l'agent verra (gras et liens déjà retirés).
+#[must_use]
+pub fn times(text: &str) -> Vec<String> {
+    // Un nom de prière vaut aussi pour la ligne suivante (« Fajr : » puis « 5.45 »).
+    let (mut found, mut carried) = (Vec::new(), (false, 0));
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        carried = line_times(line, carried, &mut found);
+    }
+    found
+}
+
+/// Ajoute les heures de la ligne ; `carried` et le retour : portée d'un nom de prière de la ligne d'avant, puis de celle-ci.
+fn line_times(line: &str, carried: (bool, u8), found: &mut Vec<String>) -> (bool, u8) {
+    let text = readable(line);
+    for (n, c) in text.char_indices() {
+        let next = text.get(n + c.len_utf8()..).and_then(|rest| rest.chars().next());
+        let in_clock = next.is_some_and(|c| c == ':' || c.is_numeric());
+        // Puce de liste ou fraction seule (①, ½) : pas une heure.
+        let bullet = matches!(c, '\u{B2}'..='\u{BE}' | '\u{2070}'..='\u{215F}' | '\u{2460}'..='\u{2793}') && !in_clock;
+        if c.is_numeric() && !c.is_ascii_digit() && !bullet || matches!(c, '\u{1F550}'..='\u{1F567}') {
+            found.push(c.to_string());
+        }
+    }
+    let tokens = tokens(&text);
+    let (mut line, mut near) = carried;
+    let (mut next, mut named) = (0, false);
+    for (at, token) in tokens.iter().enumerate() {
+        // Déjà lu avec une heure ou une version.
+        if at < next {
+            continue;
+        }
+        let place = Place { tokens: &tokens, at, line, near: near > 0 };
+        let version = place.version();
+        let time = if version > 0 { 0 } else { place.time() };
+        if time > 0 {
+            // La suite qui change l'heure (« et demie », « pm »), sans le mot de liaison qui la finirait.
+            let tail = |n: &usize| [TAILS, HALF_DAYS, NUMBER_WORDS].iter().any(|list| word_in(place.get(*n), list));
+            let more = (time..tokens.len()).take_while(|n| tail(n) || word_in(place.get(*n), GLUE));
+            let last = more.filter(tail).last().map_or(time, |n| n + 1);
+            let form = tokens.iter().skip(at).take(last).map(|token| match token {
+                Token::Number(piece) | Token::Word(piece) => (*piece).to_owned(),
+                Token::Sign(sign) => sign.to_string(),
+            });
+            found.push(form.collect::<Vec<_>>().join(" "));
+            next = at + last;
+            continue;
+        }
+        match token {
+            Token::Word(word) if any_listed(word, PRAYERS) => (line, near, named) = (true, NEAR_PRAYER, true),
+            Token::Sign(_) => {}
+            _ => near = near.saturating_sub(1),
+        }
+        next = at + version;
+    }
+    // Au-delà du nom, un nombre seul en début de ligne est plutôt une puce ou une quantité.
+    (named, if near == NEAR_PRAYER { near } else { 0 })
+}
