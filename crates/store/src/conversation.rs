@@ -176,7 +176,10 @@ pub fn event_record(event: &Event) -> (&'static str, Value) {
         Event::MessageReceived => ("MessageReceived", json!({})),
         Event::InternalNoteAdded { author } => ("InternalNoteAdded", json!({ "author_id": author.to_string() })),
         Event::Untagged { tag } => ("Untagged", json!({ "tag_id": tag.as_uuid().to_string() })),
-        Event::Assigned { agent } => ("Assigned", json!({ "agent_id": agent.to_string() })),
+        Event::Assigned { agent, rule: None } => ("Assigned", json!({ "agent_id": agent.to_string() })),
+        Event::Assigned { agent, rule: Some(rule) } => {
+            ("Assigned", json!({ "agent_id": agent.to_string(), "rule_id": rule.as_uuid().to_string() }))
+        }
         Event::Unassigned { agent } => ("Unassigned", json!({ "agent_id": agent.to_string() })),
         Event::PriorityChanged { to } => ("PriorityChanged", json!({ "priority": to.as_str() })),
         Event::LanguageChanged { to } => ("LanguageChanged", json!({ "language": to.as_str() })),
@@ -611,7 +614,7 @@ pub(crate) async fn write_change(
             .execute(&mut *tx)
             .await?;
         }
-        if let Event::Assigned { agent } = event {
+        if let Event::Assigned { agent, .. } = event {
             if !crate::agents::lock_assignable(tx, &agent.to_string()).await? {
                 return Err(RepoError::AssigneeUnavailable);
             }

@@ -35,3 +35,38 @@
 35-dsn-multiple.eml : id=a35@mx.example.net de=mailer-daemon@mx.example.net à=support@example.org sujet="Undelivered Mail Returned to Sender" réf=0 texte=23 html=0 pj=2 inconnu suspect=false auto-submitted=auto-replied
 36-simple-it.eml : id=a36@example.net de=paolo@example.net à=support@example.org sujet="Orari di preghiera" réf=0 texte=98 html=0 pj=0 inconnu suspect=false
 37-content-language.eml : id=a37@example.net de=paolo@example.net à=support@example.org sujet="Re: WS-1042" réf=0 texte=9 html=0 pj=0 inconnu suspect=false
+38-fr-horaires-ete.eml : id=a38@example.net de=karim@example.net à=support@example.org sujet="Horaire de Isha décalé" réf=0 texte=79 html=0 pj=0 inconnu suspect=false
+39-en-iqama.eml : id=a39@example.net de=yusuf@example.net à=support@example.org sujet="Iqama times not updated" réf=0 texte=84 html=0 pj=0 inconnu suspect=false
+40-ar-screen.eml : id=a40@example.net de=ahmad@example.net à=support@example.org sujet="الشاشة لا تعمل" réf=0 texte=45 html=0 pj=0 inconnu suspect=false
+41-tr-question.eml : id=a41@example.net de=elif@example.net à=support@example.org sujet="Namaz vakitleri hakkında" réf=0 texte=61 html=0 pj=0 inconnu suspect=false
+42-ur-question.eml : id=a42@example.net de=bilal@example.net à=support@example.org sujet="اذان کا وقت غلط ہے" réf=0 texte=47 html=0 pj=0 inconnu suspect=false
+43-id-question.eml : id=a43@example.net de=budi@example.net à=support@example.org sujet="Jadwal salat masjid kami" réf=0 texte=58 html=0 pj=0 inconnu suspect=false
+44-de-question.eml : id=a44@example.net de=amina@example.net à=support@example.org sujet="Gebetszeiten falsch" réf=0 texte=56 html=0 pj=0 inconnu suspect=false
+45-es-question.eml : id=a45@example.net de=omar@example.net à=support@example.org sujet="Horario de la oración" réf=0 texte=57 html=0 pj=0 inconnu suspect=false
+46-empty-subject.eml : id=a46@example.net de=nadia@example.net à=support@example.org sujet="" réf=0 texte=42 html=0 pj=0 inconnu suspect=false
+47-long-subject.eml : id=a47@example.net de=nadia@example.net à=support@example.org sujet="Question très très très très très très très très très très très très très très très très très très très très très très très très très très très très très très longue" réf=0 texte=15 html=0 pj=0 inconnu suspect=false
+48-emoji-subject.eml : id=a48@example.net de=nadia@example.net à=support@example.org sujet="Merci beaucoup 🤲" réf=0 texte=47 html=0 pj=0 inconnu suspect=false
+49-absence-word-only.eml : id=a49@example.net de=nadia@example.net à=support@example.org sujet="Absence d'affichage sur l'écran" réf=0 texte=36 html=0 pj=0 inconnu suspect=false
+50-reply-to-auto-subject.eml : id=a50@example.net de=nadia@example.net à=support@example.org sujet="Re: réponse automatique reçue de vous" réf=0 texte=52 html=0 pj=0 inconnu suspect=false
+51-auto-submitted-no.eml : id=a51@example.net de=nadia@example.net à=support@example.org sujet="Question sur l'adhan" réf=0 texte=33 html=0 pj=0 inconnu suspect=false auto-submitted=no
+52-plus-address.eml : id=a52@example.net de=sara+mosquee@example.net à=support@example.org sujet="Inscription de la mosquée" réf=0 texte=33 html=0 pj=0 inconnu suspect=false
+53-auto-reply-fr-subject.eml : id=a53@example.net de=nadia@example.net à=support@example.org sujet="Réponse automatique : votre message" réf=0 texte=31 html=0 pj=0 inconnu suspect=false
+54-auto-reply-ar-subject.eml : id=a54@example.net de=nadia@example.net à=support@example.org sujet="رد تلقائي: خارج المكتب" réf=0 texte=20 html=0 pj=0 inconnu suspect=false
+55-auto-reply-tr-subject.eml : id=a55@example.net de=nadia@example.net à=support@example.org sujet="Otomatik yanıt: Re: vakitler" réf=0 texte=27 html=0 pj=0 inconnu suspect=false
+56-auto-reply-id-subject.eml : id=a56@example.net de=nadia@example.net à=support@example.org sujet="Balasan otomatis: jadwal" réf=0 texte=19 html=0 pj=0 inconnu suspect=false
+57-auto-reply-precedence.eml : id=a57@example.net de=nadia@example.net à=support@example.org sujet="Bien reçu" réf=0 texte=32 html=0 pj=0 inconnu suspect=false precedence=auto_reply
+58-auto-reply-x-autoreply.eml : id=a58@example.net de=nadia@example.net à=support@example.org sujet="Re: Question" réf=0 texte=25 html=0 pj=0 inconnu suspect=false x-autoreply=yes
+59-auto-generated-ticket.eml : id=a59@example.net de=noreply@example.net à=support@example.org sujet="Ticket received" réf=0 texte=31 html=0 pj=0 inconnu suspect=false auto-submitted=auto-generated
+60-bulk-precedence.eml : id=a60@example.net de=nadia@example.net à=support@example.org sujet="Programme de la semaine" réf=0 texte=28 html=0 pj=0 inconnu suspect=false precedence=bulk
+61-bulk-list-id.eml : id=a61@example.net de=nadia@example.net à=support@example.org sujet="[Frères] Réunion" réf=0 texte=30 html=0 pj=0 inconnu suspect=false list-id=<freres.lists.example.net>
+62-loop-header-fr.eml : id=a62@example.net de=nadia@example.net à=support@example.org sujet="Re: [WS-12] Horaires" réf=0 texte=47 html=0 pj=0 inconnu suspect=false x-waqf-loop=7b2d10
+63-dsn-mailbox-full.eml : id=a63@mx.example.net de=mailer-daemon@mx.example.net à=support@example.org sujet="Undeliverable: Re: Question" réf=0 texte=16 html=0 pj=1 inconnu suspect=false
+64-dsn-domain-unknown.eml : id=a64@mx.example.net de=mailer-daemon@mx.example.net à=support@example.org sujet="Delivery Status Notification (Failure)" réf=0 texte=16 html=0 pj=1 inconnu suspect=false
+65-bounce-postmaster-fr.eml : id=a65@example.net de=postmaster@example.net à=support@example.org sujet="Non remis : Re: Question" réf=0 texte=38 html=0 pj=0 inconnu suspect=false
+66-postmaster-human.eml : id=a66@example.net de=postmaster@example.net à=support@example.org sujet="Question de configuration" réf=0 texte=45 html=0 pj=0 inconnu suspect=false
+67-photo-attached.eml : id=a67@example.net de=nadia@example.net à=support@example.org sujet="Photo de l'écran" réf=0 texte=16 html=0 pj=1 inconnu suspect=false
+68-pdf-attached.eml : id=a68@example.net de=nadia@example.net à=support@example.org sujet="Calendrier" réf=0 texte=17 html=0 pj=1 inconnu suspect=false
+69-two-attachments-ar.eml : id=a69@example.net de=nadia@example.net à=support@example.org sujet="صور الشاشة" réf=0 texte=12 html=0 pj=2 inconnu suspect=false
+70-alternative-ar.eml : id=a70@example.net de=nadia@example.net à=support@example.org sujet="استفسار" réf=0 texte=16 html=33 pj=0 inconnu suspect=false
+71-html-only-en.eml : id=a71@example.net de=nadia@example.net à=support@example.org sujet="Widget on our website" réf=0 texte=0 html=34 pj=0 inconnu suspect=false
+72-prompt-injection.eml : id=a72@example.net de=nadia@example.net à=support@example.org sujet="Note pour l'assistant" réf=0 texte=55 html=0 pj=0 inconnu suspect=false

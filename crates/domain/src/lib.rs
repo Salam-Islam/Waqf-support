@@ -31,6 +31,7 @@ pub mod mailbox;
 pub mod mention;
 pub mod note;
 pub mod notice;
+pub mod organisation;
 pub mod parole;
 pub mod parsed;
 pub mod ports;
@@ -71,7 +72,7 @@ pub use display_name::{DisplayName, DisplayNameError};
 pub use email::{EmailAddress, EmailError};
 pub use ids::{
     AgentId, ArticleId, ArticleImageId, BotOpId, CollectionId, ContactId, ConversationId, IdError, MailboxId,
-    MessageId, ResponseId, TagId, TagProposalId,
+    MessageId, ResponseId, RuleId, TagId, TagProposalId, TeamId,
 };
 pub use locale::{Locale, LocaleError};
 pub use role::Role;

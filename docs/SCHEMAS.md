@@ -320,7 +320,7 @@ le serveur, sans réponse automatique. Deux cas particuliers : un email pendant 
 (`canary_probes`) et ne crée aucune demande. La langue lue à l'analyse (`domain::language`, EMAIL §5bis) est gardée avec chaque
 message ; celle de la demande est fixée une fois, par le premier message concluant de son contact, par `decide`
 (`SetLanguageFromEmail`, événement `LanguageChanged` au nom du système) ; une langue déjà connue, ou corrigée par un agent, ne change plus.
-Une demande ouverte par un email d'une personne (ou par le formulaire) est ensuite donnée, dans la même transaction, à un agent présent tiré au hasard
+Une demande ouverte par un email d'une personne (ou par le formulaire) est ensuite donnée, dans la même transaction, à un agent présent, choisi par la première règle qui convient (P1-T13e), sinon au hasard
 (`store::routing::give`, commande `Route`, événement `Assigned` au nom du système, P1-T13d) ; personne de présent ou répartition coupée : elle reste sans assigné.
 Un avis de non-remise qui cite exactement une de nos réponses entre dans sa demande ; s'il annonce un échec définitif, la même transaction
 met la réponse en échec et rouvre la demande (`PublicReplyFailed`, P2-T4c2, EMAIL §4.4).
@@ -836,6 +836,10 @@ erDiagram
   response_revisions |o--o{ response_revisions : "traduit"
   agents ||--o{ response_revisions : "auteur"
   agents ||--o{ drafts : "écrit"
+  routing_rules ||--o{ routing_shares : "parts"
+  tags ||--o{ routing_rules : "filtre"
+  agents ||--o{ routing_shares : "destination"
+  teams ||--o{ routing_shares : "destination"
   conversations ||--o{ drafts : "brouillon"
   agents ||--o{ reply_files : "joint"
   conversations ||--o{ reply_files : "fichiers de la réponse"
@@ -882,7 +886,32 @@ erDiagram
     signature_text signature_fr
     signature_text signature_ar
     signature_text signature_en
+    bigint org_version
+    organisation_line org_name
+    signature_text org_address
+    text org_contact
+    organisation_line org_host
+    organisation_line org_mail_host
+    int org_backup_days
+    boolean org_outside_eu
+    timestamptz privacy_updated_at
     boolean routing_on
+  }
+  routing_rules {
+    uuid id PK
+    text name
+    int position
+    boolean enabled
+    text language
+    conv_channel channel
+    uuid tag_id FK
+  }
+  routing_shares {
+    uuid id PK
+    uuid rule_id FK
+    uuid agent_id FK
+    uuid team_id FK
+    smallint percent
   }
   drafts {
     uuid conversation_id PK

@@ -468,6 +468,11 @@ pub const AGENT_DISPLAY_NAME_MAX_CHARS: usize = 80;
 pub const TEAM_SIGNATURE_MAX_CHARS: usize = 300;
 pub const TEAM_SIGNATURE_MAX_LINES: usize = 4;
 
+/// L'association (P2-T34) : son nom, son hébergeur et sa messagerie, sur une ligne ; son adresse a les bornes d'une signature.
+/// Durée des sauvegardes, en jours. Mêmes bornes en base (migration 0122).
+pub const ORGANISATION_LINE_MAX_CHARS: usize = 120;
+pub const BACKUP_DAYS_MAX: u16 = 3_650;
+
 // Journal d'audit (DATA_MODEL.md, `audit_log`) : mêmes bornes que les contraintes SQL de la migration 0003.
 pub const AUDIT_CODE_MAX_SEGMENTS: usize = 4;
 pub const AUDIT_CODE_SEGMENT_MAX_BYTES: usize = 32;
@@ -697,6 +702,11 @@ pub const TAG_PROPOSALS_PER_AGENT: usize = 5;
 pub const TAG_PROPOSALS_MAX: usize = 100;
 /// Tri d'une conversation (P1-T11a) : agents proposés à l'assignation, au plus.
 pub const ASSIGNABLE_AGENTS_MAX: usize = 200;
+/// Répartition des nouvelles demandes (P1-T13e) : règles au plus, et destinations d'une règle au plus.
+pub const ROUTING_RULES_MAX: usize = 50;
+pub const ROUTING_SHARES_MAX: usize = 10;
+/// Équipes lues pour les règles, au plus ; autant d'agents par équipe qu'il y en a d'assignables.
+pub const TEAMS_MAX: usize = 50;
 /// Un email daté de plus longtemps n'est donné à personne (P1-T13d) : c'est une ancienne boîte relevée pour la première
 /// fois, pas une demande qui arrive.
 pub const ROUTING_MAX_AGE: Duration = Duration::from_hours(7 * 24);
@@ -956,6 +966,9 @@ pub const GRANT_MAX_DAYS: u16 = 90;
 pub const TEAM_FORM_MAX_BYTES: usize = KIB;
 /// Formulaire de la page des réglages (P2-T8a) : onze nombres au plus.
 pub const SETTINGS_FORM_MAX_BYTES: usize = KIB;
+
+/// Corps du formulaire de l'association (P2-T34) : ses champs pleins, encodés, en font moins de 10 Kio.
+pub const ORGANISATION_FORM_MAX_BYTES: usize = 16 * KIB;
 /// Page d'invitation (P5-T14d2b4) : liens vivants montrés au plus.
 pub const OPEN_INVITATIONS_MAX: u16 = 100;
 /// Annonces d'équipe par email (P5-T14e1) : une annonce pas encore partie après ce délai est abandonnée (elle
