@@ -574,6 +574,7 @@ fn build(
                 .post(admin_settings::save)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
+        .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route(
             "/admin/settings/lasting",
             get(admin_settings::confirm)

@@ -732,7 +732,14 @@ CREATE TABLE service_settings (
   lasting_version    bigint NOT NULL DEFAULT 0,
   auto_close_hours   integer,                        -- 0 : jamais ; sinon 168 à 8 760
   raw_days           integer,                        -- 0 : jamais ; sinon 45 à 3 650
-  sent_file_days     integer                         -- 0 : jamais ; sinon 90 à 3 650
+  sent_file_days     integer,                        -- 0 : jamais ; sinon 90 à 3 650
+  -- Signature des réponses (migration 0120, P2-T32b), dans le quotidien mais avec sa propre version. Domaine
+  -- `signature_text` : 1 à 300 caractères, 4 lignes au plus, ni ligne vide ni espace aux bords, ni contrôle (hors saut de
+  -- ligne) ni marque bidirectionnelle. NULL : « Waqf Support ». Au journal : le nom du réglage, jamais le texte.
+  signature_version  bigint NOT NULL DEFAULT 0,
+  signature_fr       signature_text,
+  signature_ar       signature_text,
+  signature_en       signature_text
 );
 
 -- État : Existe (migration 0052, P1-T11c). Purement informative (« X consulte », « X écrit… ») : une ligne par agent et
@@ -775,6 +782,7 @@ CREATE TABLE outbox (
   held_at          timestamptz,                   -- 0064 (P2-T10a) : réponse retenue par la marche parallèle ; [DB] outbox_held_check : held_at = cancelled_at, jamais sent_at ni dead_at (arrêtée sans envoi, jamais reprise) ; [DB] déclencheur outbox_frozen_columns : une fois posé, ni held_at ni cancelled_at ne changent, même pour app_rw
   settle_checks    smallint NOT NULL DEFAULT 0 CHECK (settle_checks BETWEEN 0 AND 3),  -- 0018 : contrôles d'« Envoyés » déjà faits après un unknown_result (limits::SETTLE_CHECK_DELAYS_SECS)
   recipient        text CHECK (recipient IS NULL OR (length(recipient) <= 254 AND recipient ~ '^[^@[:space:][:cntrl:]<>]+@[^@[:space:][:cntrl:]<>]+$')),
+  signatures       text[],                        -- (0120) signatures fr, ar, en figées à la mise en file d'un send_email ; ne changent plus
                    -- 0026 (G4) : destinataire figé à la mise en file (adresse du contact à cet instant), recopié par un renvoi ; NULL seulement pour les lignes d'avant 0026 et les autres genres (l'envoi retombe alors sur recipient::primary ; repli à retirer une version plus tard). Déclencheur outbox_frozen_columns : genre, message_id et recipient ne changent plus une fois écrits, et recipient ne revient jamais à NULL. Donnée personnelle
   lease_until      timestamptz,                   -- 0024 : bail d'envoi, posé à la réservation, retiré quand une issue est inscrite ; échu sans issue = fin en unknown_result, jamais de renvoi automatique
   created_at       timestamptz NOT NULL DEFAULT now()

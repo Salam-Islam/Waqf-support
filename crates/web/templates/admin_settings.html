@@ -38,6 +38,16 @@
 </table>
 <p><button>{{ tr.msg("settings-save") }}</button></p>
 </form>
+<h2 id="signature">{{ tr.msg("settings-signature") }}</h2>
+<p class="hint" id="aide-signature">{{ tr.msg("settings-signature-help") }}</p>
+<form class="reglages-form" hx-post="/admin/settings/signature" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="signature_version" value="{{ signature_version }}">
+{%- for s in signatures %}
+<label>{{ tr.msg(s.label) }}
+<textarea name="{{ s.name }}" rows="4" maxlength="{{ signature_max }}" dir="{{ s.dir }}" lang="{{ s.lang }}"{% if s.wrong %} aria-invalid="true"{% endif %} aria-describedby="aide-signature{% if s.wrong %} reglage-erreur{% endif %}">{{ s.value }}</textarea></label>
+{%- endfor %}
+<p><button class="button-neutral">{{ tr.msg("settings-signature-save") }}</button></p>
+</form>
 <h2 id="durable">{{ tr.msg("settings-lasting") }}</h2>
 <p>{{ tr.msg("settings-lasting-help") }}{% if !owner %} {{ tr.msg("settings-owner-only") }}{% endif %}</p>
 <form class="reglages-form" action="/admin/settings/lasting" method="get">

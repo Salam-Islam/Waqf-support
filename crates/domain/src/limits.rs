@@ -464,6 +464,10 @@ pub const DB_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Nom affiché d'un agent (contrainte SQL de `DATA_MODEL.md`).
 pub const AGENT_DISPLAY_NAME_MAX_CHARS: usize = 80;
 
+/// Signature de l'équipe sous le nom de l'agent, par langue (P2-T32b) ; la base tient les mêmes bornes (migration 0120).
+pub const TEAM_SIGNATURE_MAX_CHARS: usize = 300;
+pub const TEAM_SIGNATURE_MAX_LINES: usize = 4;
+
 // Journal d'audit (DATA_MODEL.md, `audit_log`) : mêmes bornes que les contraintes SQL de la migration 0003.
 pub const AUDIT_CODE_MAX_SEGMENTS: usize = 4;
 pub const AUDIT_CODE_SEGMENT_MAX_BYTES: usize = 32;

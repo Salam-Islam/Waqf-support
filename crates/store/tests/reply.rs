@@ -1800,3 +1800,26 @@ async fn ac_p1_t8b_messages_before_a_mark() -> TestResult {
     assert!(inbox::conversation(&mut conn, number, Some(&first)).await?.is_none());
     Ok(())
 }
+
+/// P2-T32b : la signature en vigueur est figée à la mise en file. Un réglage changé ensuite ne change pas la réponse
+/// qui attend, et la base refuse qu'on la retouche.
+#[tokio::test]
+async fn ac_p2_t32_signature_frozen_at_queue() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    sqlx::query("UPDATE service_settings SET signature_fr = 'Équipe du Waqf', signature_en = 'Waqf team'")
+        .execute(&pool)
+        .await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue(&app, &decided, "Salam").await?;
+    sqlx::query("UPDATE service_settings SET signature_fr = 'Autre', signature_en = NULL").execute(&pool).await?;
+    let outbox_id: String = sqlx::query_scalar("SELECT id::text FROM outbox").fetch_one(&pool).await?;
+    let claimed = send::Claimed { outbox_id, message_id: message.to_string(), attempts: 1, due_us: 0 };
+    let context = send::context(&mut *app.acquire().await?, &claimed).await?.ok_or("contexte absent")?;
+    assert_eq!(context.signatures.texts(), [Some("Équipe du Waqf"), None, Some("Waqf team")]);
+    for change in ["UPDATE outbox SET signatures = NULL", "UPDATE outbox SET signatures = ARRAY['x', 'y', 'z']"] {
+        assert!(sqlx::query(change).execute(&app).await.is_err(), "figée par la base : {change}");
+    }
+    Ok(())
+}

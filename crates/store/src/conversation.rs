@@ -681,8 +681,9 @@ pub(crate) async fn write_change(
 pub(crate) async fn insert_outbox(tx: &mut PgConnection, items: &[OutboxItem]) -> Result<(), RepoError> {
     for item in items {
         sqlx::query(
-            "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient)
-             VALUES ($1::outbox_kind, $2, $3::jsonb, $4::uuid, $5)",
+            "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, signatures)
+             VALUES ($1::outbox_kind, $2, $3::jsonb, $4::uuid, $5, CASE WHEN $1::outbox_kind = 'send_email' THEN
+                     (SELECT ARRAY[signature_fr, signature_ar, signature_en]::text[] FROM service_settings) END)",
         )
         .bind(item.kind.as_str())
         .bind(&item.idempotency_key)

@@ -286,3 +286,85 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
     assert!(html.contains("Aucun changement"), "{html}");
     Ok(())
 }
+
+const SIGNATURE: &str = "/admin/settings/signature";
+
+fn signature(version: i64, fr: &str, ar: &str, en: &str) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("signature_version", &version.to_string())
+        .append_pair("signature_fr", fr)
+        .append_pair("signature_ar", ar)
+        .append_pair("signature_en", en)
+        .finish()
+}
+
+/// P2-T32b : la signature se règle avec le quotidien (D17, administrateur), avec le jeton CSRF.
+#[tokio::test]
+async fn ac_p2_t32_signature_needs_the_everyday_right() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    for (seed, role) in [(1, "agent"), (2, "viewer")] {
+        let (_, who) = account(&pool, &format!("{role}@example.org"), role, Some(seed)).await?;
+        let (status, _) = post(&app, SIGNATURE, &who, &signature(0, "x", "", ""), false).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{role}");
+    }
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(3)).await?;
+    let forged = Request::post(SIGNATURE)
+        .header(header::COOKIE, &admin)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, FORM)
+        .body(Body::from(signature(0, "x", "", "")))?;
+    assert_eq!(send(&app, forged).await?.0, StatusCode::FORBIDDEN);
+    let count: i64 = sqlx::query_scalar("SELECT signature_version FROM service_settings").fetch_one(&pool).await?;
+    assert_eq!(count, 0);
+    Ok(())
+}
+
+/// Enregistrée et réaffichée, échappée ; refusée avec la langue en cause et la saisie gardée ; une page périmée est
+/// refusée. Les trois langues de l'interface sont traduites.
+#[tokio::test]
+async fn ac_p2_t32_signature_saved_or_explained() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    let new = signature(0, "<b>Équipe</b>\r\n\r\nexample.org", "دعم الوقف", "");
+    let (status, html) = post(&app, SIGNATURE, &admin, &new, false).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Réglages enregistrés.") && html.contains(r#"name="signature_version" value="1""#), "{html}");
+    assert!(html.contains(">&#60;b&#62;Équipe&#60;/b&#62;\nexample.org</textarea>"), "{html}");
+    assert!(html.contains(r#"dir="rtl" lang="ar""#) && html.contains(">دعم الوقف</textarea>"), "{html}");
+    let stored: (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT signature_ar, signature_en FROM service_settings").fetch_one(&pool).await?;
+    assert_eq!(stored, (Some("دعم الوقف".into()), None));
+
+    let long = "x".repeat(301);
+    for (form, code, message) in [
+        (
+            signature(1, "", "1\n2\n3\n4\n5", ""),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "4 lignes au plus : Signature en arabe",
+        ),
+        (
+            signature(1, "", "", &long),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "300 caractères au plus : Signature en anglais",
+        ),
+        (
+            signature(1, "a\tb", "", ""),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "caractère non permis : Signature en français",
+        ),
+        (signature(0, "autre", "", ""), StatusCode::CONFLICT, "Un collègue a changé"),
+    ] {
+        let (status, html) = post(&app, SIGNATURE, &admin, &form, false).await?;
+        assert_eq!(status, code, "{message}");
+        assert!(html.contains(message), "{message} : {html}");
+    }
+    let (_, html) = post(&app, SIGNATURE, &admin, &signature(1, "", "1\n2\n3\n4\n5", ""), false).await?;
+    assert!(html.contains("1\n2\n3\n4\n5</textarea>"), "saisie gardée : {html}");
+    for language in ["en", "ar"] {
+        let html = get(&app, PAGE, &format!("{admin}; __Host-waqf-lang={language}")).await?.1;
+        assert!(!html.contains("settings-signature") && !html.contains("setting-signature"), "{language}");
+    }
+    Ok(())
+}

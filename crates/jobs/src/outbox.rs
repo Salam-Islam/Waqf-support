@@ -412,6 +412,7 @@ pub(crate) fn prepare(
         reply_address: if context.mailbox.plus_addressing { ReplyAddress::Signed } else { ReplyAddress::Mailbox },
         now,
         files,
+        signature: context.signatures.for_locale(&locale),
     };
     let composed = compose(&reply, signer).map_err(|_| COMPOSE)?;
     Ok(OutgoingMail { from: mailbox, to, raw: composed.raw })

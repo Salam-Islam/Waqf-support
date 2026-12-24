@@ -6,6 +6,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
 use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
+use domain::signature::Signatures;
 use domain::{AgentId, Timestamp};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
 
@@ -236,6 +237,86 @@ pub async fn save_lasting(
     Ok(Saved::Changed)
 }
 
+/// Signatures gardées en base (ou figées sur une ligne d'outbox) : aucune valeur, ou les trois langues.
+pub(crate) fn parsed(texts: Vec<Option<String>>) -> Result<Signatures, RepoError> {
+    if texts.is_empty() {
+        return Ok(Signatures::default());
+    }
+    let texts: [Option<String>; 3] = texts.try_into().map_err(|_| RepoError::Corrupt)?;
+    Signatures::parse(texts.each_ref().map(|text| text.as_deref().unwrap_or_default())).map_err(|_| RepoError::Corrupt)
+}
+
+/// La signature en vigueur (P2-T32b) et la version de ce groupe, que la page renvoie.
+pub async fn signatures(conn: &mut PgConnection) -> Result<(Signatures, i64), RepoError> {
+    let (version, texts): (i64, Vec<Option<String>>) = sqlx::query_as(
+        "SELECT signature_version, ARRAY[signature_fr, signature_ar, signature_en]::text[] FROM service_settings",
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok((parsed(texts)?, version))
+}
+
+/// Enregistre la signature (quotidien, D17), si la page montrait encore la version en vigueur (`seen`). Une ligne
+/// `settings.changed` par langue changée, sans le texte. Les réponses déjà en file gardent la leur.
+pub async fn save_signatures(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    new: &Signatures,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    let (version, texts): (i64, Vec<Option<String>>) = sqlx::query_as(
+        "SELECT signature_version, ARRAY[signature_fr, signature_ar, signature_en]::text[] FROM service_settings
+         FOR UPDATE",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    let old = parsed(texts)?;
+    if old == *new {
+        return Ok(Saved::Unchanged);
+    }
+    let [fr, ar, en] = new.texts();
+    sqlx::query(
+        "UPDATE service_settings SET signature_version = signature_version + 1, signature_fr = $1, signature_ar = $2,
+           signature_en = $3",
+    )
+    .bind(fr)
+    .bind(ar)
+    .bind(en)
+    .execute(&mut *tx)
+    .await?;
+    let names = ["signature_fr", "signature_ar", "signature_en"];
+    for (name, (from, to)) in names.into_iter().zip(old.texts().into_iter().zip(new.texts())) {
+        if from != to {
+            let mut details = AuditDetails::new();
+            details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static(name)?))?;
+            append_change(&mut tx, cap.agent(), details).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(Saved::Changed)
+}
+
+/// Une ligne `settings.changed` au journal.
+async fn append_change(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    details: AuditDetails,
+) -> Result<(), SaveError> {
+    let entry = AuditEntry {
+        actor: AuditActor::Agent(agent),
+        action: AuditCode::from_static("settings.changed")?,
+        target: None,
+        ip_hash: None,
+        details,
+    };
+    audit::append(tx, &entry).await?;
+    Ok(())
+}
+
 /// Une ligne `settings.changed` par réglage dont la valeur change, et par réglage du groupe à son premier
 /// enregistrement (`first` : il ne suit plus la configuration du serveur) ; aucune donnée personnelle.
 async fn audit_changes(
@@ -251,14 +332,7 @@ async fn audit_changes(
         details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static(field.name)?))?;
         details.insert(AuditCode::from_static("from")?, AuditValue::Int(i64::from(*from)))?;
         details.insert(AuditCode::from_static("to")?, AuditValue::Int(i64::from(*to)))?;
-        let entry = AuditEntry {
-            actor: AuditActor::Agent(agent),
-            action: AuditCode::from_static("settings.changed")?,
-            target: None,
-            ip_hash: None,
-            details,
-        };
-        audit::append(tx, &entry).await?;
+        append_change(tx, agent, details).await?;
     }
     Ok(())
 }

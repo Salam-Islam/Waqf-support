@@ -74,6 +74,7 @@ fn build<'a>(f: &'a Fixture, edit: impl FnOnce(&mut OutgoingReply<'a>)) -> R<Com
         reply_address: ReplyAddress::Signed,
         now: Timestamp::from_unix_micros(NOW)?,
         files: &[],
+        signature: None,
     };
     edit(&mut reply);
     Ok(compose(&reply, &FixedSigner)?)
@@ -426,6 +427,7 @@ fn ac_p1_t19c_preview_is_the_html_part_of_the_email() -> R<()> {
         let f = fixture(locale, body)?;
         let email = build(&f, |r| r.quoted = quoted)?;
         let preview = preview_html(&EmailPreview {
+            signature: None,
             locale: &f.locale,
             agent_name: "Aïcha",
             number: "WS-1234",
@@ -633,6 +635,7 @@ fn ac_p1_t6_our_own_email_quoted_by_outlook_is_trimmed() -> R<()> {
     for locale in ["fr", "ar", "en"] {
         let f = fixture(locale, "Bonjour Nadia,\nvotre écran est corrigé.")?;
         let html = preview_html(&EmailPreview {
+            signature: None,
             locale: &f.locale,
             agent_name: "Aïcha",
             number: "WS-1234",
@@ -653,6 +656,85 @@ fn ac_p1_t6_our_own_email_quoted_by_outlook_is_trimmed() -> R<()> {
             domain::quote::NewText::Trimmed("Merci, c'est réglé.".to_owned()),
             "{body}"
         );
+    }
+    Ok(())
+}
+
+/// Le texte du message et sa partie HTML, décodés.
+fn parts(email: &ComposedEmail) -> R<(String, String)> {
+    let parsed = MessageParser::default().parse(&email.raw).ok_or("illisible")?;
+    let plain = parsed.body_text(0).ok_or("sans texte")?.replace("\r\n", "\n");
+    Ok((plain, parsed.body_html(0).ok_or("sans HTML")?.replace("\r\n", "\n")))
+}
+
+/// Sans signature réglée, l'email est à l'octet près celui d'avant ; réglée, elle remplace la ligne sous le nom de
+/// l'agent, et rien d'autre : ni l'expéditeur, ni le sujet, ni l'en-tête de la carte.
+#[test]
+fn ac_p2_t32_signature_replaces_only_the_brand_line() -> R<()> {
+    let f = fixture("fr", "Salam.")?;
+    let before = build(&f, |_| {})?;
+    let after = build(&f, |r| r.signature = Some("Support du Waqf\nexample.org"))?;
+    assert_eq!(header(&after, "From")?, header(&before, "From")?);
+    assert_eq!(header(&after, "Subject")?, header(&before, "Subject")?);
+    let ((plain_before, html_before), (plain, html)) = (parts(&before)?, parts(&after)?);
+    assert!(plain_before.contains("Cordialement,\nAïcha\nWaqf Support\n"), "{plain_before}");
+    assert_eq!(plain, plain_before.replace("Aïcha\nWaqf Support", "Aïcha\nSupport du Waqf\nexample.org"),);
+    let lines = "<span dir=\"auto\">Support du Waqf</span><br><span dir=\"auto\">example.org</span>";
+    assert_eq!(html, html_before.replace("<br>Waqf Support</td>", &format!("<br>{lines}</td>")));
+    assert_ne!(html, html_before);
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t32_signature_is_never_interpreted() -> R<()> {
+    let f = fixture("fr", "Salam.")?;
+    let hostile = "<img src=x onerror=alert(1)>\n**gras** [ici](https://example.net)\n\"'&\nSubject: faux";
+    let email = build(&f, |r| r.signature = Some(hostile))?;
+    let (plain, html) = parts(&email)?;
+    assert!(plain.contains(hostile), "{plain}");
+    assert!(
+        !html.contains("<img") && !html.contains("<strong>gras") && !html.contains("href=\"https://example.net"),
+        "{html}"
+    );
+    assert!(html.contains("&lt;img src=x onerror=alert(1)&gt;") && html.contains("&quot;&#39;&amp;"), "{html}");
+    assert_eq!(header(&email, "Subject")?, header(&build(&f, |_| {})?, "Subject")?);
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t32_arabic_signature_stays_right_to_left() -> R<()> {
+    let f = fixture("ar", "وعليكم السلام.")?;
+    let email = build(&f, |r| r.signature = Some("دعم الوقف"))?;
+    let (plain, html) = parts(&email)?;
+    assert!(plain.contains("مع أطيب التحيات،\nAïcha\nدعم الوقف\n"), "{plain}");
+    assert!(html.contains("<html lang=\"ar\" dir=\"rtl\">"), "{html}");
+    assert!(
+        html.contains("text-align:right\"><strong") && html.contains("<span dir=\"auto\">دعم الوقف</span></td>"),
+        "{html}"
+    );
+    Ok(())
+}
+
+/// L'aperçu montre la partie HTML envoyée, signature comprise, même sans nom d'agent.
+#[test]
+fn ac_p2_t32_preview_is_the_sent_html() -> R<()> {
+    let f = fixture("en", "Hello.")?;
+    for agent_name in ["Aïcha", ""] {
+        let sent = build(&f, |r| {
+            r.agent_name = agent_name;
+            r.signature = Some("Waqf team");
+            r.quoted = None;
+        })?;
+        let shown = preview_html(&EmailPreview {
+            locale: &f.locale,
+            agent_name,
+            number: "WS-1234",
+            body: &f.body,
+            quoted: None,
+            signature: Some("Waqf team"),
+        });
+        assert_eq!(parts(&sent)?.1, shown);
+        assert!(shown.contains("<span dir=\"auto\">Waqf team</span>"), "{shown}");
     }
     Ok(())
 }

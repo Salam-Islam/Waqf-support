@@ -368,3 +368,30 @@ fn ac_p1_t19c_preview_table_never_refuses_when_full() -> R<()> {
     assert_eq!((table.take(&5, at(71)?), table.take(&6, at(71)?)), (Some("cinq"), Some("six")));
     Ok(())
 }
+
+/// P2-T32b : l'aperçu montre la signature réglée, dans la langue de la demande, et c'est celle qui part en file.
+#[tokio::test]
+async fn ac_p2_t32_preview_shows_the_signature_that_is_queued() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (app, _clock) = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "Aïcha", "agent").await?;
+    let n = conversation(&pool, "ar", "السلام عليكم").await?;
+    sqlx::query("UPDATE service_settings SET signature_fr = 'En français', signature_ar = '<دعم>'")
+        .execute(&pool)
+        .await?;
+    assert_eq!(ask(&app, n, &agent, "وعليكم السلام").await?.status, StatusCode::OK);
+    let html = frame(&app, n, &agent).await?.body;
+    assert!(html.contains("<span dir=\"auto\">&lt;دعم&gt;</span></td>"), "{html}");
+    assert!(!html.contains("En français") && !html.contains("<br>Waqf Support</td>"), "{html}");
+    let req = Request::post(format!("/c/WS-{n}/reply"))
+        .header(header::COOKIE, &agent.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header("HX-CSRF", &agent.token)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+        .body(Body::from("version=0&body=Salam"))?;
+    assert!(send(&app, req).await?.status.is_success());
+    let frozen: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT signatures FROM outbox WHERE kind = 'send_email'").fetch_one(&pool).await?;
+    assert_eq!(frozen, [Some("En français".to_owned()), Some("<دعم>".to_owned()), None]);
+    Ok(())
+}

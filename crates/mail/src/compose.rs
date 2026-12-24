@@ -78,6 +78,8 @@ pub struct OutgoingReply<'a> {
     pub now: Timestamp,
     /// Fichiers joints, dans l'ordre d'ajout ; aucun : l'email est exactement celui d'une réponse sans fichier.
     pub files: &'a [ReplyAttachment<'a>],
+    /// Signature de l'équipe (`domain::signature`), sous le nom de l'agent ; aucune : `BRAND`.
+    pub signature: Option<&'a str>,
 }
 
 /// Le message prêt à être remis au serveur SMTP (`DATA`).
@@ -269,13 +271,17 @@ fn body_html(text: &str, rtl: bool) -> String {
 
 /// Le message HTML (EMAIL §4.1) : une carte de 600 px au plus, en tableaux et styles en ligne (seule mise en page lue
 /// partout), sans image, sans script et sans ressource distante. La citation reste du texte échappé.
-fn html_of(t: &Texts, agent: &str, number: &str, body: &str, quote: Option<&str>) -> String {
+fn html_of(t: &Texts, agent: &str, number: &str, body: &str, quote: Option<&str>, signature: Option<&str>) -> String {
     let dir = if t.rtl { "rtl" } else { "ltr" };
     let align = if t.rtl { "right" } else { "left" };
     let initial =
         agent.chars().find(|c| c.is_alphanumeric()).map_or_else(|| "W".to_owned(), |c| c.to_uppercase().collect());
+    // Texte brut, échappé ; `dir="auto"` : un numéro ou une adresse se lit à l'endroit dans un message en arabe.
+    let line = |line: &str| format!("<span dir=\"auto\">{}</span>", escape(line));
+    let under =
+        signature.map_or_else(|| BRAND.to_owned(), |text| text.lines().map(line).collect::<Vec<_>>().join("<br>"));
     let name =
-        if agent.is_empty() { format!("{BRAND}</strong>") } else { format!("{}</strong><br>{BRAND}", escape(agent)) };
+        if agent.is_empty() { format!("{under}</strong>") } else { format!("{}</strong><br>{under}", escape(agent)) };
     let quote = quote.map_or_else(String::new, |q| {
         format!(
             "<p style=\"margin:20px 0 6px;font-size:13px;font-weight:bold;color:#5c5a54\">{}</p>\n<blockquote style=\"margin:0;padding:14px 16px;background:#f5f4f1;border-radius:8px;font-size:14px;line-height:1.55;color:#5c5a54\">{}</blockquote>\n",
@@ -315,6 +321,8 @@ pub struct EmailPreview<'a> {
     pub body: &'a ReplyBody,
     /// Texte nouveau du dernier message du client.
     pub quoted: Option<&'a str>,
+    /// Comme `OutgoingReply::signature`.
+    pub signature: Option<&'a str>,
 }
 
 /// La partie HTML de l'email, telle que `compose` l'envoie : `compose` passe par ici, les deux ne peuvent pas diverger.
@@ -323,7 +331,8 @@ pub fn preview_html(preview: &EmailPreview<'_>) -> String {
     let agent = one_line(preview.agent_name, limits::AGENT_DISPLAY_NAME_MAX_CHARS);
     let number = one_line(preview.number, limits::REPLY_NUMBER_MAX_CHARS);
     let quote = preview.quoted.map(quote_of).filter(|q| !q.is_empty());
-    html_of(&texts(preview.locale), &agent, &number, preview.body.as_str(), quote.as_deref())
+    let t = texts(preview.locale);
+    html_of(&t, &agent, &number, preview.body.as_str(), quote.as_deref(), preview.signature)
 }
 
 /// Identifiant d'une ligne d'outbox, qui fait un `Message-ID` : il vient de la base, mais seul un UUID entre dans l'en-tête.
@@ -374,7 +383,7 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
     let micros = u64::try_from(reply.now.as_unix_micros()).map_err(|_| ComposeError::Time)?;
     let date = UNIX_EPOCH.checked_add(Duration::from_micros(micros)).ok_or(ComposeError::Time)?;
 
-    let signature = format!("{}\n{agent}\n{BRAND}", t.closing);
+    let signature = format!("{}\n{agent}\n{}", t.closing, reply.signature.unwrap_or(BRAND));
     let quote = reply.quoted.map(quote_of).filter(|q| !q.is_empty());
     let mut plain = format!("{}\n\n{signature}", authored_plain(reply.body.as_str()));
     if let Some(quote) = &quote {
@@ -387,6 +396,7 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
         number: reply.number,
         body: reply.body,
         quoted: reply.quoted,
+        signature: reply.signature,
     });
 
     let mut builder = Message::builder().date(date).from(from);
