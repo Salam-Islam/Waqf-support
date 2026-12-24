@@ -286,7 +286,7 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, 
 
 | N° | Décision |
 |---|---|
-| V1 | Une deuxième personne donne son accord pour les seuls changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, sujet délicat touché ou dont la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente |
+| V1 | Une deuxième personne donne son accord pour les seuls changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, réponse marquée « procédure officielle » touchée ou dont la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente |
 | V2 | Paliers 1 et 2 construits ; le palier 3 se décide après l'essai du palier 2 |
 | V3 | Une traduction en retard est un avertissement daté ; un texte manquant bloque |
 | V4 | Tout agent arrête le bot sans clé d'accès ; l'administrateur seul relance ; au moins deux administrateurs (relance délégable par le droit D12 depuis l'ADR 0020, sauf après un arrêt « compte à risque ») |
@@ -354,7 +354,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
 | Glisser-déposer | Oui depuis le 17 déc. 2026, toujours doublé d'un geste au clavier et d'un menu (§16) |
 | Question libre au visiteur | Plus tard, si un sujet exige un identifiant dans une demande sur cinq |
 | Dates de début et de fin par sujet | Plus tard, si deux sujets saisonniers par an le demandent |
-| Commentaires entre rédacteurs, présence en direct | Plus tard, au-delà de trois refus « modifié entre-temps » par mois |
+| Commentaires entre rédacteurs, présence en direct (P5-T12b) | Plus tard, au-delà de trois refus « modifié entre-temps » par mois |
 | Suggestions par l'IA | Plus tard, hors de l'éditeur, après trois mois de chiffres |
 
 ## 15. Réutilisation par d'autres associations
@@ -368,7 +368,10 @@ l'association.
 Le 17 décembre, le propriétaire a validé un éditeur visuel (décisions W1 à W8, `DECISIONS.md`). Il **remplace la règle 1 de la §1** (le plan
 indenté devient une des deux vues d'un graphe borné) et les lignes « Dessin à flèches modifiable » et « Glisser-déposer » de la §14. Tout le
 reste de ce document (versions, mise en ligne, urgence, droits, chiffres, règles de texte) s'applique sans changement. Les §3, §4, §5 et §13
-décrivent le cas d'un seul parcours ; ils seront réécrits sur le graphe avec P5-T1e.
+décrivent encore le plan indenté d'un seul parcours. **En cas d'écart, cette §16 et le code de `domain::bot::graph` l'emportent** ; chaque section
+est réécrite par le lot qui la code (§5 avec P5-T3e, §3 avec P5-T4, §4 et §13 avec P5-T5). La mise en page suit `design/DIRECTION.md`, pas les
+trois zones de la §13. La marque « sujet délicat » n'existe plus (17 déc. 2026) : dans V1, elle est remplacée par la réponse marquée
+« procédure officielle ».
 
 ### Modèle
 
@@ -435,4 +438,4 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 | W5 | Pas de question libre au visiteur (seul l'identifiant numérique reste) |
 | W6 | Sur téléphone, le canevas se lit ; on modifie par la vue Plan |
 | W7 | Profondeur maximale d'un parcours : 12 blocs |
-| W8 | Ordre gardé : voir, corriger, puis canevas modifiable après l'essai du palier 2 |
+| W8 | Remplacé le 24 déc. 2026 : le bot en ligne d'abord, avec la vue Plan ; le canevas (lecture, puis modification) ensuite |

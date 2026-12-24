@@ -74,7 +74,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 - Horloge et aléa injectés (`FakeClock`, `SeededRng`) pour tout ce que le code décide. **Exceptions, à ne pas étendre** : quand la base compare elle-même à son horloge (`now()`), le test part de l'heure réelle
   (`jobs/tests/processing.rs`, `attachments.rs`) ; les budgets de temps mesurent une durée réelle (`speed_budget.rs`, `search_index.rs`) ; `proptest` tire une graine nouvelle à chaque passage et garde celles qui ont échoué (`*.proptest-regressions`).
 - « B attend A » se montre par la base (`testkit::db::wait_for_locks`), jamais par une pause ; un refus se vérifie avec sa cause (code SQLSTATE ou erreur typée), jamais par `is_err()` seul.
-- Aucune donnée réelle : les fixtures d'aujourd'hui sont inventées, écrites à la main. **Prévu (P1-T17)** : un script versionné (`tools/anonymize-eml`) qui remplace noms, emails, téléphones et IP d'emails réels.
+- Aucune donnée réelle : toutes les fixtures sont inventées, écrites à la main, et le restent (P1-T17).
 - Un bug trouvé = d'abord un test qui le reproduit (graine de simulation, cas de fuzzing ou `.eml`), ensuite le correctif.
 
 ## 4. Propriétés de référence à écrire (minimum)

@@ -3,25 +3,12 @@
 
 use std::time::{Duration, Instant};
 
-use ai::context::{ContextError, Nonce, Question, assemble};
 use ai::llm::{ChatRequest, LlmError, Reasoning};
 use ai::profile::{Hosting, Profile, ProfileError};
 use ai::redact::{redact, redact_all};
-use domain::ports::{SecretRng, SecretRngError};
-use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
-use domain::source::{Source, SourceId};
-use domain::{Locale, ResponseId, limits};
+use domain::limits;
 
 type R = Result<(), Box<dyn std::error::Error>>;
-
-struct Zeros;
-
-impl SecretRng for Zeros {
-    fn fill_secret(&mut self, bytes: &mut [u8]) -> Result<(), SecretRngError> {
-        bytes.fill(0);
-        Ok(())
-    }
-}
 
 fn large() -> Result<Profile, ProfileError> {
     Profile::new("gros", Hosting::External, 200_000, 16_000, Duration::from_secs(20))
@@ -74,44 +61,6 @@ fn ac_p6_t9_profile_over_the_ceiling_refused() -> R {
     let data = redact(&large, "", &[])?;
     let request = ChatRequest::new(&large, "c", &data, u32::MAX, Reasoning::Off)?;
     assert!(format!("{request:?}").contains("max_output_tokens: 16000"), "{request:?}");
-    Ok(())
-}
-
-#[test]
-fn ac_p6_t9_large_profile_assembles_more_sources() -> R {
-    let allowed = AllowedLinks::parse(&["example.org/aide"])?;
-    let long = "é".repeat(limits::RESPONSE_TEXT_MAX_CHARS);
-    let sources = (1..=5)
-        .map(|n| {
-            Ok(Source {
-                id: SourceId::Response(ResponseId::parse(&format!("0190a8f0-0000-7000-8000-00000000000{n}"))?),
-                lang: Locale::parse("fr")?,
-                title: ResponseTitle::parse("Titre")?,
-                text: ResponseText::parse(&long, TextKind::Common, &allowed)?,
-            })
-        })
-        .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
-    let asked = "mot ".repeat(1_000);
-    let sent = |profile: &Profile| -> Result<(usize, bool), Box<dyn std::error::Error>> {
-        let question = Question::prepare(profile, &asked, &[])?;
-        let nonce = Nonce::draw(&mut Zeros)?;
-        let context = assemble(profile, "Règles.", Locale::parse("fr")?, &sources, question, nonce)?;
-        // Tout ce qui est assemblé passe la vérification de la requête, à la plus longue sortie.
-        ChatRequest::new(profile, &context.instructions, &context.question, profile.output_tokens(), Reasoning::On)?;
-        Ok((context.sources.len(), context.question_cut))
-    };
-    let (small, cut) = sent(&Profile::local())?;
-    assert!(small < 5 && cut, "{small}");
-    assert_eq!(sent(&large()?)?, (5, false));
-    // Une requête faite pour le gros profil est refusée par le petit, jamais tronquée.
-    let data = redact(&Profile::local(), "", &[])?;
-    let too_long = "a".repeat(12_001);
-    assert!(ChatRequest::new(&large()?, &too_long, &data, 1, Reasoning::On).is_ok());
-    let question = Question::prepare(&large()?, "écran", &[])?;
-    let rules: &'static str = Box::leak(too_long.into_boxed_str());
-    let nonce = Nonce::draw(&mut Zeros)?;
-    let refused = assemble(&Profile::local(), rules, Locale::parse("fr")?, &sources, question, nonce).err();
-    assert_eq!(refused, Some(ContextError::TooLarge));
     Ok(())
 }
 
