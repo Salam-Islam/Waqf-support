@@ -417,6 +417,24 @@ async fn ac_p4_t2_tool_routes_keep_priority() -> R {
     Ok(())
 }
 
+/// P4-T2d : l'accueil et une collection se décrivent aux moteurs de recherche, comme un article.
+#[tokio::test]
+async fn ac_p4_t2d_lists_describe_themselves() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let (on, _) = app_at(&pool, HelpCenter::Public)?;
+    for (uri, described) in [
+        ("/fr", "Les réponses de l&#39;équipe aux questions les plus fréquentes."),
+        ("/fr/ecran", "Les réponses de l&#39;équipe sur ce sujet : L’écran."),
+    ] {
+        let page = get(&on, uri, &[]).await?;
+        let html = page.html()?;
+        assert!(html.contains(&format!(r#"<meta name="description" content="{described}">"#)), "{html}");
+        assert_eq!(html.matches(r#"name="description""#).count(), 1);
+    }
+    Ok(())
+}
+
 /// Accueil et collection : les articles en ligne dans cette langue, et rien d'autre ; vide, la page n'existe pas.
 #[tokio::test]
 async fn ac_p4_t2_lists_only_live_articles() -> R {

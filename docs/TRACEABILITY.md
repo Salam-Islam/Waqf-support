@@ -111,7 +111,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-REPORT-6 | P2-T6c | `ac_p2_t6c_response_use_recorded_without_text` (à écrire) |
 | AC-REPORT-7 | P2-T6a | `ac_p2_t6a_thirteen_weeks_under_2s` |
 | AC-HC-1 | P4-T3 | `ac_p4_t3_intercom_import_59_articles` (à écrire) |
-| AC-HC-2 | P4-T2d | `ac_p4_t2d_lighthouse_fr_ar` (à écrire) |
+| AC-HC-2 | P4-T2d | `ac_p4_t2d_lists_describe_themselves` ; `ac_p4_t2d_lighthouse_fr_ar` (à écrire) |
 | AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden` (à écrire) |
 | AC-AI-1 | P6-T7 | `ac_p6_t7_sandbox_writes_nothing` (à écrire) |
 | AC-AI-2 | P6-T8 | `ac_p6_t8_intentional_handoffs_not_gaps` (à écrire) |
