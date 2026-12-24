@@ -46,6 +46,7 @@ pub mod report;
 pub mod responses;
 pub mod retention;
 pub mod routing;
+pub mod routing_rules;
 pub mod search;
 pub mod send;
 pub mod send_mode;

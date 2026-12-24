@@ -750,7 +750,8 @@ CREATE TABLE service_settings (
 );
 
 -- État : Existe (migration 0122, P1-T13e, `store::routing`). Règles de répartition des nouvelles demandes, lues dans l'ordre de
--- `position` (F-COLLAB-6). Pas encore d'écran (P1-T13f). app_rw : SELECT, et UPDATE de `tag_id` (fusion d'étiquettes). app_ro : rien.
+-- `position` (F-COLLAB-6). `version` (0125, P1-T13f) : une page périmée est refusée.
+-- app_rw : une règle s'ajoute et se modifie, jamais supprimée ; ses parts sont remplacées à chaque enregistrement. app_ro : rien.
 CREATE TABLE routing_rules (
   id        uuid PRIMARY KEY DEFAULT uuidv7(),
   name      text NOT NULL,                           -- 1 à 60 caractères, montré dans le fil
@@ -758,7 +759,8 @@ CREATE TABLE routing_rules (
   enabled   boolean NOT NULL DEFAULT true,
   language  text,                                    -- filtres : NULL ne filtre pas
   channel   conv_channel,
-  tag_id    uuid REFERENCES tags(id)                 -- compte seulement si posée par le système (bot, IA)
+  tag_id    uuid REFERENCES tags(id),                -- compte seulement si posée par le système (bot, IA)
+  version   bigint NOT NULL DEFAULT 1                -- migration 0125 (P1-T13f)
 );
 CREATE TABLE routing_shares (
   id        uuid PRIMARY KEY DEFAULT uuidv7(),
