@@ -22,8 +22,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use domain::audit::AuditActor;
 use domain::conversation::{Actor, ConversationStatus, Outcome, Priority, Trigger, transition};
 use domain::decide::{Conversation, Decided, Event, State, apply};
+use domain::report::Channel;
 use domain::role::Role;
-use domain::routing::{Draw, pick_assignee};
+use domain::routing::{Arrival, Availability, Draw, Given, Roster, give};
 use domain::{AgentId, ConversationId, Locale, MessageId, TagId, Timestamp, Version, limits};
 use store::conversation::{Aging, Change, Committed, Due, OutboxKind, RepoError};
 
@@ -298,9 +299,11 @@ impl Tables {
     /// La répartition (P1-T13d, modèle de `store::routing`) : la demande neuve `id` va au hasard à un agent présent et
     /// assignable ; la simulation n'a pas de règle.
     fn route(&mut self, id: ConversationId, now: Timestamp) -> Result<(), RepoError> {
-        let present: Vec<AgentId> = self.present.iter().copied().filter(|agent| self.assignable(*agent)).collect();
-        let Some(agent) = pick_assignee(&present, Draw::of(id)) else { return Ok(()) };
-        self.system_events(id, vec![Event::Assigned { agent }], now)?;
+        let present = self.present.iter().copied().filter(|agent| self.assignable(*agent));
+        let arrival = Arrival { language: None, channel: Channel::Email, tags: vec![] };
+        let roster = Roster { agents: present.map(|agent| (agent, Availability::Here)).collect(), ..Roster::default() };
+        let Some(Given { agent, .. }) = give(&[], &arrival, &roster, Draw::of(id)) else { return Ok(()) };
+        self.system_events(id, vec![Event::Assigned { agent, rule: None }], now)?;
         let version = self.conversations.get(&id).ok_or(RepoError::NotFound)?.conversation.version();
         let notice = self.assigned_notice(&[], id, agent, version, now)?;
         self.outbox.push(notice);
@@ -327,7 +330,7 @@ impl Tables {
             {
                 return Err(RepoError::StaleVersion);
             }
-            if let Event::Assigned { agent } = event {
+            if let Event::Assigned { agent, .. } = event {
                 if !self.assignable(*agent) {
                     return Err(RepoError::AssigneeUnavailable);
                 }
