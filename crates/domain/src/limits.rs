@@ -1040,6 +1040,19 @@ pub const TRACKING_REPEAT_WINDOW: Duration = Duration::from_mins(10);
 pub const TRACKING_RATE_PER_IP: u32 = 60;
 pub const TRACKING_RATE_PER_NETWORK: u32 = 300;
 
+// Bulletins d'incident (P4-T4). Recopiées dans les CHECK de la migration 0127.
+pub const BULLETIN_TEXT_MAX_CHARS: usize = 2_000;
+pub const BULLETIN_SYMPTOMS_MAX: usize = 10;
+pub const BULLETIN_SYMPTOM_MAX_CHARS: usize = 40;
+/// Plus longue durée prévue : 30 jours.
+pub const BULLETIN_HOURS_MAX: u32 = 720;
+/// Bulletins montrés à l'équipe, les plus récents d'abord ; bulletins gardés au plus.
+pub const BULLETINS_LISTED_MAX: i64 = 50;
+pub const BULLETINS_MAX: i64 = 2_000;
+/// Formulaire d'un bulletin : trois langues de texte, encodées.
+pub const BULLETIN_FORM_MAX_BYTES: usize = 128 * KIB;
+pub const BULLETIN_FORM_MAX_FIELDS: usize = 16;
+
 // Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
 /// Texte Markdown d'un article ; un article arabe de 64 Kio fait environ 30 000 caractères.

@@ -5,6 +5,7 @@ pub mod article;
 pub mod article_feedback;
 pub mod article_image;
 pub mod article_info;
+pub mod bulletin;
 pub mod attachment;
 pub mod audit;
 pub mod auth;
