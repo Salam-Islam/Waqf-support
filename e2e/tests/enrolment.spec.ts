@@ -4488,6 +4488,9 @@ test("ac_p1_t20_panel_saved_without_reload", async ({ browser }, info) => {
     // navigateur (sans « UTC »).
     await expect(tab.locator('#presence input[name="kind"]')).toHaveValue("composing");
     await expect(tab.locator(".message-meta time").first()).not.toContainText("UTC");
+    // Le changement paraît dans le fil, à l'heure du navigateur lui aussi (P2-T30).
+    await expect(tab.locator(".change")).toHaveCount(1);
+    await expect(tab.locator(".change time")).not.toContainText("UTC");
     // Langue ensuite : la version de la page a suivi, le serveur accepte.
     await status.evaluate((element) => (element.textContent = ""));
     await tab.locator("#triage-language").selectOption("ar");

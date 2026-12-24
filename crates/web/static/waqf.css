@@ -404,7 +404,10 @@ bdi { overflow-wrap: anywhere; }
 .menu-choix button:hover { background: var(--lettre); }
 .warnings.history { margin-block-start: var(--u3); }
 .thread { display: flex; flex-direction: column; gap: var(--u4); }
-.thread-note, .day { margin: 0; color: var(--encre-3); font-size: var(--t-12); }
+.thread-note, .day, .change, .changes { margin: 0; color: var(--encre-3); font-size: var(--t-12); }
+.change, .changes { padding-inline-start: calc(var(--u9) + var(--u3)); overflow-wrap: anywhere; }
+.changes > summary { cursor: pointer; }
+.changes .change, .changes .day { padding-inline-start: 0; margin-block-start: var(--u3); }
 /* Message : tous du même côté, initiales puis nom et heure, texte sur un fond : ivoire pour le contact, lapis clair pour
    l'équipe, safran pour une note interne. */
 .message { display: grid; grid-template-columns: var(--u9) minmax(0, 1fr); column-gap: var(--u3); }
