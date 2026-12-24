@@ -131,13 +131,16 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   La borne de 1 200 caractères est celle d'une réponse de la bibliothèque.
 - **V3** : un extrait de moins de 12 caractères se trouve partout ; il est refusé, sauf source plus courte.
 - **V4** : la réponse suit les règles d'une réponse écrite par l'équipe (`ResponseText::parse_input`) : liens nommés vers la liste blanche
-  seulement, aucun signe invisible, aucune variable. Le repère `[URL_n]` est refusé : il remettrait un lien venu du contact.
+  seulement, aucun signe invisible, aucune variable. Un repère qui remettrait un lien du contact est refusé, même masqué en `[EMAIL_n]`.
 - **V5** (`ai::guard::times`) : l'heure doit se lire dans l'extrait **et** dans la source entière, écrite pareil (`7:30` coupé dans `17:30`
-  ne passe pas). `17.30` est une heure, `6.12` une version ; `5.45` est une heure après un nom de prière, « à », « at » ou « الساعة ».
+  ne passe pas). Les gardes lisent le texte affiché (gras et liens retirés, valeurs du contact remises). `17.30` est une heure, `6.12` une
+  version ; `5.45` est une heure plus loin sur la ligne d'un nom de prière, ou après « à », « at », « الساعة ».
   « deux heures » est lu comme une heure même pour une durée. Un chiffre d'une autre écriture que latine ou arabe compte pour une heure.
-- **V6, V7** : listes de mots, en français, anglais et arabe seulement. `ai::guard::question` regarde aussi la question masquée, à appeler avant le
+- **V6, V7** : listes de mots, en français, anglais et arabe seulement. Dans une réponse, « compte » et « mosquée » doivent être à trois mots l'un
+  de l'autre au plus ; dans une question, n'importe où. `ai::guard::question` regarde aussi la question masquée, à appeler avant le
   modèle : avis religieux, compte de mosquée, heure d'une prière (« à quelle heure est… », pas « les horaires sont faux sur mon écran »).
-- **V8** : langue déclarée, langue détectée si le texte est assez long, et écriture (latine ou arabe) toujours.
+- **V8** : langue déclarée, langue détectée, et écriture (latine ou arabe). À partir de 40 lettres, un texte que la détection ne reconnaît pas est
+  refusé si elle connaît la langue demandée ; plus court, il passe.
 - **V9** : une date longue (`16/12/2026`) est lue comme un numéro et bloque aussi.
 - Doute = blocage : ces règles arrêtent des réponses justes ; à mesurer avec le jeu doré (P6-T6).
 

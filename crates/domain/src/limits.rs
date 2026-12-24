@@ -945,6 +945,8 @@ pub const AI_QUOTE_MAX_CHARS: usize = 200;
 pub const AI_QUOTE_MIN_CHARS: usize = 12;
 pub const AI_CITATIONS_MAX: usize = 10;
 pub const AI_CONFIDENCE_MIN_PERCENT: u8 = 60;
+/// IA : lettres à partir desquelles une réponse dont la langue n'est pas reconnue est refusée.
+pub const AI_LANGUAGE_SURE_LETTERS: usize = 40;
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
 pub const AI_SCRIPTED_REQUESTS_MAX: usize = 1_000;
 /// IA : corps de la réponse HTTP du modèle, au plus (un brouillon fait au plus quelques Kio ; le raisonnement est inclus).

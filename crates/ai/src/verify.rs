@@ -9,6 +9,7 @@
 use std::fmt;
 
 use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
+use domain::richtext::{Inline, authored_line};
 use domain::search::normalize;
 use domain::source::SourceId;
 use domain::{Locale, language, limits, script};
@@ -133,6 +134,9 @@ struct Reply {
     confidence: f64,
 }
 
+/// Langues que `domain::language::detect` reconnaît.
+const DETECTED: [&str; 9] = ["fr", "en", "it", "es", "de", "nl", "pt", "tr", "ar"];
+
 const FIELDS: [&str; 7] =
     ["decision", "language", "answer_markdown", "citations", "clarifying_question", "handoff_reason", "confidence"];
 
@@ -208,8 +212,8 @@ fn cited(citations: &[Citation], sources: &[SentSource]) -> Result<(Vec<SourceId
         if quote.chars().count() < enough || !whole.contains(&quote) {
             return Err(Blocked::FakeQuote);
         }
-        let known = guard::times(&source.text);
-        times.extend(guard::times(&citation.quote).into_iter().filter(|time| known.contains(time)));
+        let known = guard::times(&visible(&source.text));
+        times.extend(guard::times(&visible(&citation.quote)).into_iter().filter(|time| known.contains(time)));
         if !ids.contains(&source.id) {
             ids.push(source.id);
         }
@@ -226,12 +230,15 @@ fn checked(asked: &Asked<'_>, language: Locale, text: &str, times: &[String]) ->
         ResponseError::WebAddress | ResponseError::LinkNotAllowed | ResponseError::TooManyLinks => Blocked::Link,
         _ => Blocked::Contract,
     })?;
-    if text.to_uppercase().contains("URL_") {
+    if asked.question.brings_link(text) {
         return Err(Blocked::Link);
     }
-    if guard::times(text).iter().any(|time| !times.contains(time)) {
+    let draft = asked.question.restore(text).map_err(|_| Blocked::UnknownTag)?;
+    // Les gardes lisent ce que l'agent verra, valeurs du contact comprises : du gras au milieu d'une heure ne la cache pas.
+    if guard::times(&visible(&draft)).iter().any(|time| !times.contains(time)) {
         return Err(Blocked::Time);
     }
+    let text = &visible(text);
     if guard::religious(text) {
         return Err(Blocked::Religious);
     }
@@ -242,7 +249,16 @@ fn checked(asked: &Asked<'_>, language: Locale, text: &str, times: &[String]) ->
     let right_to_left = |c: char| ('\u{590}'..='\u{8FF}').contains(&c);
     let wrong_script = script::fits(&asked.lang, "") && !script::fits(&asked.lang, text)
         || asked.lang.is_rtl() && !text.contains(right_to_left);
-    let other = language::detect("", text, None).is_some_and(|found| found != asked.lang);
+    // Sur une ligne et sans `>` : la détection saute les citations et la signature d'un email.
+    let one_line = text.replace(['\n', '>'], " ");
+    let other = match language::detect("", &one_line, None) {
+        Some(found) => found != asked.lang,
+        // Un long texte dans une langue que la détection connaît est reconnu ; sinon il est dans une autre langue.
+        None => {
+            DETECTED.contains(&asked.lang.as_str())
+                && text.chars().filter(|c| c.is_alphabetic()).count() >= limits::AI_LANGUAGE_SURE_LETTERS
+        }
+    };
     if language != asked.lang || other || wrong_script {
         return Err(Blocked::Language);
     }
@@ -250,7 +266,20 @@ fn checked(asked: &Asked<'_>, language: Locale, text: &str, times: &[String]) ->
     if personal.holds_contact_details() {
         return Err(Blocked::PersonalData);
     }
-    asked.question.restore(text).map_err(|_| Blocked::UnknownTag)
+    Ok(draft)
+}
+
+/// Texte tel qu'il s'affiche : gras et libellés sans leurs marques, adresses des liens retirées.
+fn visible(text: &str) -> String {
+    let line = |line: &str| -> String {
+        authored_line(line)
+            .into_iter()
+            .map(|part| match part {
+                Inline::Text(s) | Inline::Bold(s) | Inline::Link(s) | Inline::Named { label: s, .. } => s,
+            })
+            .collect()
+    };
+    text.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// Vérifie la réponse du modèle. Une seule vérification échouée bloque tout.

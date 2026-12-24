@@ -95,7 +95,6 @@ mod tests {
             "example.net",
             "![suivi](https://example.net/p.png)",
             "[URL_1]",
-            "[l'aide]([url_1])",
         ] {
             assert_eq!(blocked(&format!("{GOOD} Voir {link}")), Some(Blocked::Link), "{link}");
         }
@@ -214,9 +213,44 @@ mod tests {
             panic!("refusé")
         };
         assert_eq!(draft.text(), format!("Bonjour Yacine. {GOOD} Email : ali@example.org"));
-        for tag in ["[PERSONNE_2]", "[FEMME_1]", "[personne 1]", "[EMAIL_7]"] {
+        for tag in ["[PERSONNE_2]", "[FEMME_1]", "[personne 1]", "[EMAIL_7]", "[url_1]"] {
             assert_eq!(blocked(&format!("Bonjour {tag}. {GOOD}")), Some(Blocked::UnknownTag), "{tag}");
         }
+    }
+
+    /// Une adresse du contact masquée comme un email ou une IP ne revient pas dans le brouillon.
+    #[test]
+    fn ac_p6_t5_contact_link_never_comes_back() {
+        let text = "https://site.example/@aide puis http://203.0.113.5/x, 192.0.2.7, ali@example.org";
+        let question = redact(&Profile::local(), text, &[]).unwrap();
+        let sources = [SentSource { id: id(ID), text: SOURCE.to_owned() }];
+        let allowed = AllowedLinks::parse(&["example.org/aide"]).unwrap();
+        let lang = Locale::parse("fr").unwrap();
+        let asked =
+            Asked { profile: &Profile::local(), lang, question: &question, sources: &sources, allowed: &allowed };
+        let tags: Vec<&str> = question.text().split_whitespace().map(|word| word.trim_matches(',')).collect();
+        let answer = |tag: &str| verify(&reply(&format!("{GOOD} Voir {tag}")).to_string(), &asked).err();
+        assert_eq!(answer(tags[0]), Some(Blocked::Link), "{tags:?}");
+        assert_eq!(answer(tags[2]), Some(Blocked::Link), "{tags:?}");
+        assert_eq!((answer(tags[3]), answer(tags[4])), (None, None), "{tags:?}");
+    }
+
+    /// Le gras ne cache ni une heure ni un mot.
+    #[test]
+    fn ac_p6_t5_bold_hides_nothing() {
+        assert_eq!(blocked(&format!("{GOOD} La mise à jour est à 17:**30**.")), Some(Blocked::Time));
+        assert_eq!(blocked(&format!("{GOOD} C'est ha**ram**.")), Some(Blocked::Religious));
+    }
+
+    /// Une langue que la détection ne connaît pas, écrite en lettres latines ou citée par `>`, n'est pas du français.
+    #[test]
+    fn ac_p6_t5_long_text_in_an_unknown_language_blocked() {
+        assert_eq!(
+            blocked("Jambo, tafadhali zima skrini yako kisha subiri dakika moja halafu iwashe tena"),
+            Some(Blocked::Language)
+        );
+        let quoted = "> Hello, please unplug your screen and wait for one minute, then plug it in again.";
+        assert_eq!(blocked(quoted), Some(Blocked::Language));
     }
 
     #[test]

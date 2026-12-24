@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
+use domain::EmailAddress;
 use domain::limits;
 use domain::response::{fold, forbidden, web_like};
 
@@ -84,6 +85,20 @@ impl Redacted {
     /// Le texte masqué sans ses repères : ce qui peut servir à une recherche.
     pub(crate) fn without_tags(&self) -> String {
         self.replace_tags(&self.text, |_| Ok(" ")).unwrap_or_default()
+    }
+
+    /// Vrai si une valeur que `draft` ferait revenir est une adresse web, même masquée sous un autre repère (`[EMAIL_1]` pour
+    /// `https://site.example/@nom`).
+    pub(crate) fn brings_link(&self, draft: &str) -> bool {
+        let link = |value: &str| {
+            let value: String = value.chars().map(fold).collect();
+            value.contains("://") || web_like(&value) && EmailAddress::parse(&value).is_err()
+        };
+        let checked = self.replace_tags(draft, |found| match found {
+            Some((_, (kind, value))) if *kind == Kind::Url || link(value) => Err(UnknownTag),
+            _ => Ok(""),
+        });
+        checked.is_err()
     }
 
     /// Les règles y ont reconnu un email, un numéro ou une adresse IP (V9). Une date longue compte pour un numéro.

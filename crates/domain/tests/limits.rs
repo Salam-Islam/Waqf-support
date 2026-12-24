@@ -369,5 +369,5 @@ fn ac_p2_t26_proposal_limits() {
 fn ac_p6_t5_output_limits_match_doc() {
     assert_eq!((limits::AI_ANSWER_MAX_CHARS, limits::AI_CLARIFY_MAX_CHARS), (1_200, 500));
     assert_eq!((limits::AI_QUOTE_MIN_CHARS, limits::AI_QUOTE_MAX_CHARS, limits::AI_CITATIONS_MAX), (12, 200, 10));
-    assert_eq!(limits::AI_CONFIDENCE_MIN_PERCENT, 60);
+    assert_eq!((limits::AI_CONFIDENCE_MIN_PERCENT, limits::AI_LANGUAGE_SURE_LETTERS), (60, 40));
 }

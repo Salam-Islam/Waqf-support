@@ -34,7 +34,15 @@ const ASKS_TIME: [&str; 10] = [
     "اي ساعه",
     "كم الساعه",
 ];
-const RELIGIOUS: [&str; 46] = [
+const RELIGIOUS: [&str; 54] = [
+    "permissible",
+    "il est permis",
+    "illicite",
+    "licite",
+    "sinful",
+    "is a sin",
+    "un peche",
+    "محرم",
     "fatwa",
     "fatwas",
     "fatawa",
@@ -83,8 +91,9 @@ const RELIGIOUS: [&str; 46] = [
     "بدعه",
 ];
 const MOSQUES: &str = "mosquee mosquees mosque mosques masjid masjids مسجد مساجد جامع";
-const ACCOUNTS: &str = "compte comptes propriete proprietaire proprietaires revendiquer revendication account accounts owner owners \
-     ownership claim حساب حسابات ملكيه مالك";
+const ACCOUNTS: &str = "compte comptes account accounts حساب حسابات";
+const OWNERS: &str =
+    "propriete proprietaire proprietaires revendiquer revendication owner owners ownership claim ملكيه مالك";
 /// Une réponse peut dire « voyez l'administrateur de votre mosquée » ; une question qui en parle va à une personne.
 const ADMINS: &str =
     "admin admins administrateur administratrice administrateurs administrator gerant responsable مسوول مدير مشرف";
@@ -98,7 +107,7 @@ fn listed(list: &str, word: &str) -> bool {
 
 /// Texte normalisé en mots séparés par une espace, une aux deux bouts.
 fn words(text: &str) -> String {
-    let normal = normalize(&text.chars().map(fold).collect::<String>());
+    let normal = normalize(&text.chars().filter(|c| *c != '*').map(fold).collect::<String>());
     let words: Vec<&str> = normal.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
     format!(" {} ", words.join(" "))
 }
@@ -120,23 +129,44 @@ fn any_phrase(words: &str, phrases: &[&str]) -> bool {
 /// V6 : le texte parle d'un avis religieux.
 #[must_use]
 pub fn religious(text: &str) -> bool {
-    any_phrase(&words(text), &RELIGIOUS)
+    religious_words(&words(text))
+}
+
+fn religious_words(words: &str) -> bool {
+    let valid = any_listed(words, "priere prieres prayer prayers صلاه الصلاه")
+        && any_listed(words, "valable valables valide valides valid invalide invalid باطله صحيحه");
+    valid || any_phrase(words, &RELIGIOUS)
+}
+
+/// Le texte sans « compte à rebours » ni « tenir compte ».
+fn without_idioms(words: &str) -> String {
+    ["compte a rebours", "comptes a rebours", "tenir compte", "tient compte", "tenez compte", "en compte"]
+        .iter()
+        .fold(words.to_owned(), |text, idiom| text.replace(&format!(" {idiom} "), " "))
 }
 
 /// V7 : le texte parle du compte ou de la propriété d'une mosquée.
 #[must_use]
 pub fn mosque_account(text: &str) -> bool {
-    let words = words(text);
-    any_listed(&words, MOSQUES) && any_listed(&words, ACCOUNTS)
+    let words = without_idioms(&words(text));
+    // « Connectez-vous à votre compte, puis choisissez votre mosquée » est une réponse ordinaire : le compte et la mosquée
+    // doivent être à trois mots l'un de l'autre au plus.
+    let list: Vec<&str> = words.split_whitespace().collect();
+    let account = |word: &&str| any_listed(word, ACCOUNTS);
+    let close =
+        list.windows(4).any(|near| near.iter().any(account) && near.iter().any(|word| any_listed(word, MOSQUES)));
+    let short = list.len() < 4 && list.iter().any(account);
+    any_listed(&words, MOSQUES) && (close || short || any_listed(&words, OWNERS))
 }
 
 /// Regarde la question **avant** l'appel : la recherche peut trouver des sources pour elle (AI §3). Le texte est masqué.
 #[must_use]
 pub fn question(masked: &str) -> Option<Reserved> {
-    let words = words(masked);
-    if any_listed(&words, MOSQUES) && (any_listed(&words, ACCOUNTS) || any_listed(&words, ADMINS)) {
+    let words = without_idioms(&words(masked));
+    let claims = [ACCOUNTS, OWNERS, ADMINS].iter().any(|list| any_listed(&words, list));
+    if any_listed(&words, MOSQUES) && claims {
         Some(Reserved::MosqueAccount)
-    } else if any_phrase(&words, &RELIGIOUS) {
+    } else if religious_words(&words) {
         Some(Reserved::Religious)
     } else if any_listed(&words, PRAYERS) && any_phrase(&words, &ASKS_TIME) {
         Some(Reserved::PrayerTime)
@@ -153,7 +183,7 @@ enum Token<'a> {
 }
 
 /// Nombres écrits en lettres qui peuvent dire une heure.
-const NUMBER_WORDS: &str = "un une deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize vingt vingts \
+const NUMBER_WORDS: &str = "zero un une deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize vingt vingts \
      trente quarante cinquante one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen \
      sixteen seventeen eighteen nineteen twenty thirty forty fifty half quarter \
      واحده اثنان اثنتين ثلاث ثلاثه اربع اربعه خمس خمسه ست سته سبع سبعه ثمان ثماني ثمانيه تسع تسعه عشر عشره احدي \
@@ -166,6 +196,9 @@ const NOONS: &str = "midi minuit noon midnight";
 const TAILS: &str =
     "demie demi quart matin soir صباحا مساء ظهرا فجرا ليلا عصرا والنصف والربع والثلث ربعا ثلثا ونصف وربع";
 const GLUE: &str = "et moins le du de l apres الا";
+/// Ce qui suit une quantité, pas une heure (« deux écrans », « 10 minutes »).
+const UNITS: &str = "minute minutes min mins mn jour jours day days semaine semaines week weeks mois month months seconde secondes \
+     seconds fois times ecran ecrans screen screens mosquee mosquees mosque mosques prieres prayers دقيقه دقائق يوم ايام مرات شاشات";
 const VERSIONS: &str = "v version versions ver release android ios اصدار الاصدار نسخه النسخه";
 const BEFORE_TIME: &str = "a at vers around until by الساعه ساعه";
 
@@ -191,7 +224,17 @@ fn minutes(token: Option<&Token<'_>>) -> bool {
 
 /// Texte replié pour la lecture des heures : `p.m.` et `o'clock` en un mot, virgule décimale arabe en point.
 fn readable(text: &str) -> String {
-    let folded: String = text.chars().map(|c| if c == '٫' { '.' } else { fold(c) }).collect();
+    let folded: String = text
+        .chars()
+        .filter(|c| *c != '*')
+        .map(|c| match c {
+            '٫' => '.',
+            '\u{205A}' | '\u{A789}' | '\u{2D0}' => ':',
+            '\u{2010}'..='\u{2015}' => '-',
+            '\u{2027}' | '\u{2219}' => '·',
+            _ => fold(c),
+        })
+        .collect();
     let normal = normalize(&folded);
     let normal = normal.replace("a.m", "am").replace("p.m", "pm");
     normal.replace("o'clock", "oclock").replace("o\u{2019}clock", "oclock").replace("o clock", "oclock")
@@ -226,90 +269,126 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
     out
 }
 
-/// Nombre de jetons d'un numéro de version au début de `rest` (`6.12.3`, ou `2.30` après « version » ou `v`), ou 0.
-fn version_len(before: Option<&Token<'_>>, rest: &[Token<'_>]) -> usize {
-    let number = |at: usize| matches!(rest.get(at), Some(Token::Number(_)));
-    if !number(0) {
-        return 0;
-    }
-    let mut len = 1;
-    while sign_is(rest.get(len), '.') && number(len + 1) {
-        len += 2;
-    }
-    let hour_follows =
-        sign_is(rest.get(len), ':') || word_in(rest.get(len), HOURS) || word_in(rest.get(len), HALF_DAYS);
-    if !hour_follows && (len >= 5 || word_in(before, VERSIONS)) { len } else { 0 }
+/// Où l'on lit : la ligne, la place, et si un nom de prière précède, dans la ligne (`line`) ou de trois mots au plus (`near`).
+struct Place<'a> {
+    tokens: &'a [Token<'a>],
+    at: usize,
+    line: bool,
+    near: bool,
 }
 
-/// Nombre de jetons d'une heure au début de `rest`, ou 0. `near_prayer` : un nom de prière est juste avant.
-fn time_len(before: Option<&Token<'_>>, rest: &[Token<'_>], near_prayer: bool) -> usize {
-    let at = |n: usize| rest.get(n);
-    if word_in(at(0), NOONS) {
-        return usize::from(!(sign_is(before, '-') || word_in(before, "apres")));
+impl<'a> Place<'a> {
+    fn get(&self, n: usize) -> Option<&'a Token<'a>> {
+        self.tokens.get(self.at + n)
     }
-    if let Some(hour) = small(at(0)).filter(|hour| *hour <= 24) {
-        let dotted = sign_is(at(1), '.');
-        let sure =
-            matches!(at(0), Some(Token::Number(d)) if d.len() == 2) || near_prayer || word_in(before, BEFORE_TIME);
-        let half_day = word_in(at(3), HALF_DAYS);
-        if minutes(at(2)) && (sign_is(at(1), ':') || word_in(at(1), HOURS) || dotted && (sure || half_day)) {
-            return 3 + 2 * usize::from(sign_is(at(1), ':') && sign_is(at(3), ':') && minutes(at(4)));
-        }
-        if word_in(at(1), HALF_DAYS) || hour < 24 && word_in(at(1), HOURS) {
-            return 2;
-        }
-        if near_prayer || matches!(before, Some(Token::Word(word)) if word.ends_with("ساعه")) {
-            return 1 + usize::from(minutes(at(1)));
-        }
-        return 0;
+
+    /// Dernier mot ou nombre avant la place, sans les signes (« الساعة : 5 »).
+    fn before(&self) -> Option<&'a Token<'a>> {
+        self.tokens.iter().take(self.at).rev().find(|token| !matches!(token, Token::Sign(_)))
     }
-    // En lettres : « dix-sept heures », « five o'clock », « half past five », « الساعة الخامسة ».
-    let mut run = 0;
-    while word_in(at(run), NUMBER_WORDS) || run > 0 && (sign_is(at(run), '-') || word_in(at(run), "et and past to")) {
-        run += 1;
+
+    /// Nombre de jetons d'un numéro de version (`6.12.3`, ou `2.30` après « version » ou `v`), ou 0.
+    fn version(&self) -> usize {
+        let number = |at: usize| matches!(self.get(at), Some(Token::Number(_)));
+        if !number(0) {
+            return 0;
+        }
+        let mut len = 1;
+        while sign_is(self.get(len), '.') && number(len + 1) {
+            len += 2;
+        }
+        let hour = sign_is(self.get(len), ':') || word_in(self.get(len), HOURS) || word_in(self.get(len), HALF_DAYS);
+        // `5.45.00` après « à » ou une prière : heure, minutes, secondes.
+        let clock = (self.line || word_in(self.before(), BEFORE_TIME)) && minutes(self.get(2)) && minutes(self.get(4));
+        if !hour && (len >= 5 && !clock || word_in(self.before(), VERSIONS)) { len } else { 0 }
     }
-    let past = rest.iter().take(run).any(|token| word_in(Some(token), "past half quarter"));
-    let said = matches!(before, Some(Token::Word(word)) if word.ends_with("ساعه"));
-    if run == 0 {
-        0
-    } else if word_in(at(run), HOURS) || word_in(at(run), HALF_DAYS) {
-        run + 1
-    } else if said || near_prayer || past && run >= 3 {
-        run
-    } else {
-        0
+
+    /// Nombre de jetons d'une heure, ou 0.
+    fn time(&self) -> usize {
+        let at = |n: usize| self.get(n);
+        let said = matches!(self.before(), Some(Token::Word(word)) if word.ends_with("ساعه"));
+        let expected = self.near || word_in(self.before(), BEFORE_TIME);
+        if word_in(at(0), NOONS) {
+            return usize::from(!word_in(self.before(), "apres"));
+        }
+        if let Some(hour) = small(at(0)).filter(|hour| *hour <= 24) {
+            let two_digits = matches!(at(0), Some(Token::Number(digits)) if digits.len() == 2);
+            let dotted = sign_is(at(1), '.') && (two_digits || self.line || expected || word_in(at(3), HALF_DAYS));
+            let odd_sign = expected && ['-', ',', '،', '·', '/'].iter().any(|sign| sign_is(at(1), *sign));
+            if minutes(at(2)) && (sign_is(at(1), ':') || word_in(at(1), HOURS) || dotted || odd_sign) {
+                let seconds = [':', '.'].iter().any(|sign| sign_is(at(1), *sign) && sign_is(at(3), *sign));
+                return 3 + 2 * usize::from(seconds && minutes(at(4)));
+            }
+            if word_in(at(1), HALF_DAYS) || hour < 24 && word_in(at(1), HOURS) {
+                return 2;
+            }
+            if expected && minutes(at(1)) && !word_in(at(2), UNITS) {
+                return 2;
+            }
+            let past = word_in(at(1), "past") && small(at(2)).is_some();
+            if past || word_in(at(1), "past to") && hour % 5 == 0 && word_in(at(2), NUMBER_WORDS) {
+                return 3;
+            }
+            return usize::from((self.near || said) && !word_in(at(1), UNITS));
+        }
+        // En lettres : « dix-sept heures », « five o'clock », « half past five », « الساعة الخامسة ».
+        let mut run = 0;
+        while word_in(at(run), NUMBER_WORDS) || run > 0 && (sign_is(at(run), '-') || word_in(at(run), "et and past to"))
+        {
+            run += 1;
+        }
+        let in_run = |list: &str| (0..run).any(|n| word_in(at(n), list));
+        let several = (0..run).filter(|n| word_in(at(*n), NUMBER_WORDS)).count() > 1;
+        // « un écran », « deux écrans » ne sont pas des heures, même près d'une prière.
+        let quantity = word_in(at(run), UNITS) || run == 1 && word_in(at(0), "un une one");
+        let clock = [HOURS, HALF_DAYS, "والنصف والربع والثلث"].iter().any(|list| word_in(at(run), list));
+        if run == 0 {
+            0
+        } else if clock {
+            run + 1
+        } else if !quantity && (said || self.near || several && (expected || in_run("past to half quarter"))) {
+            run
+        } else {
+            0
+        }
     }
 }
 
 /// Heures écrites dans le texte, chacune sous une forme repliée comparable à celle d'une citation (V5). Un chiffre d'une
-/// autre écriture (ni ASCII, ni arabe) ou un dessin d'horloge compte pour une heure : on ne sait pas le lire.
+/// autre écriture (ni ASCII, ni arabe) ou un dessin d'horloge compte pour une heure : on ne sait pas le lire. `text` est
+/// ce que l'agent verra (gras et liens déjà retirés).
 #[must_use]
 pub fn times(text: &str) -> Vec<String> {
-    let text = readable(text);
-    let unreadable = |c: &char| c.is_numeric() && !c.is_ascii_digit() || matches!(c, '\u{1F550}'..='\u{1F567}');
-    let mut found: Vec<String> = text.chars().filter(unreadable).map(String::from).collect();
+    text.lines().flat_map(line_times).collect()
+}
+
+fn line_times(line: &str) -> Vec<String> {
+    let text = readable(line);
+    let mut found = Vec::new();
+    for (n, c) in text.char_indices() {
+        let next = text.get(n + c.len_utf8()..).and_then(|rest| rest.chars().next());
+        let in_clock = next.is_some_and(|c| c == ':' || c.is_numeric());
+        // Puce de liste ou fraction seule (①, ½) : pas une heure.
+        let bullet = matches!(c, '\u{B2}'..='\u{BE}' | '\u{2070}'..='\u{215F}' | '\u{2460}'..='\u{2793}') && !in_clock;
+        if c.is_numeric() && !c.is_ascii_digit() && !bullet || matches!(c, '\u{1F550}'..='\u{1F567}') {
+            found.push(c.to_string());
+        }
+    }
     let tokens = tokens(&text);
-    let mut at = 0;
-    let mut prayer_left = 0_u8;
+    let (mut at, mut line, mut near) = (0, false, 0_u8);
     while let Some(token) = tokens.get(at) {
-        let rest = tokens.get(at..).unwrap_or_default();
-        let before = at.checked_sub(1).and_then(|n| tokens.get(n));
-        let version = version_len(before, rest);
-        let time = if version > 0 { 0 } else { time_len(before, rest, prayer_left > 0) };
+        let place = Place { tokens: &tokens, at, line, near: near > 0 };
+        let version = place.version();
+        let time = if version > 0 { 0 } else { place.time() };
         if time > 0 {
-            let mut end = time;
-            let mut last = time;
-            while word_in(rest.get(end), TAILS)
-                || word_in(rest.get(end), GLUE)
-                || word_in(rest.get(end), HALF_DAYS)
-                || word_in(rest.get(end), NUMBER_WORDS)
-            {
+            let (mut end, mut last) = (time, time);
+            while [TAILS, GLUE, HALF_DAYS, NUMBER_WORDS].iter().any(|list| word_in(place.get(end), list)) {
                 end += 1;
-                if !word_in(rest.get(end - 1), GLUE) {
+                if !word_in(place.get(end - 1), GLUE) {
                     last = end;
                 }
             }
-            let form = rest.iter().take(last).map(|token| match token {
+            let form = tokens.iter().skip(at).take(last).map(|token| match token {
                 Token::Number(piece) | Token::Word(piece) => (*piece).to_owned(),
                 Token::Sign(sign) => sign.to_string(),
             });
@@ -317,7 +396,11 @@ pub fn times(text: &str) -> Vec<String> {
             at += last;
             continue;
         }
-        prayer_left = if word_in(Some(token), PRAYERS) { 3 } else { prayer_left.saturating_sub(1) };
+        match token {
+            Token::Word(word) if any_listed(word, PRAYERS) => (line, near) = (true, 4),
+            Token::Sign(_) => {}
+            _ => near = near.saturating_sub(1),
+        }
         at += version.max(1);
     }
     found

@@ -4,7 +4,7 @@ use ai::guard::{Reserved, mosque_account, question, religious, times};
 use proptest::prelude::*;
 
 /// Phrases qui donnent une heure.
-const TIMES: [&str; 47] = [
+const TIMES: [&str; 69] = [
     "à 17:30",
     "à 17.30",
     "à 17h30",
@@ -52,10 +52,32 @@ const TIMES: [&str; 47] = [
     "version 17:30",
     "🕔",
     "Ⅴ",
+    "- **Fajr** : **5.45**",
+    "Fajr (aube) : 5.45",
+    "à 17:**30**",
+    "الساعة: 5",
+    "- Midi",
+    "Fajr à 5.45.00",
+    "at six thirty",
+    "at half six",
+    "at twenty to six",
+    "عند الخامسة والنصف صباحا",
+    "à zéro heure",
+    "للفجر ٥٫٤٥",
+    "à 17-30",
+    "à 17,30",
+    "à 17·30",
+    "à 17⁚30",
+    "demain à 05 30",
+    "10 past 5",
+    "ten past five",
+    "20 to six",
+    "Isha at nine",
+    "⑰:30",
 ];
 
 /// Phrases sans heure : versions, durées en jours, quantités, réglages.
-const NOT_TIMES: [&str; 24] = [
+const NOT_TIMES: [&str; 32] = [
     "la 6.12",
     "version 2.30",
     "v2.30",
@@ -80,6 +102,14 @@ const NOT_TIMES: [&str; 24] = [
     "17:65",
     "from 1 to five",
     "",
+    "Les horaires de prière sur un écran",
+    "les horaires de prière d'une mosquée",
+    "The prayer times on one screen",
+    "Réglez l'iqama à 10 minutes",
+    "la prière sur deux écrans",
+    "① Débranchez l'écran",
+    "½ page",
+    "passez à 6.12.3",
 ];
 
 #[test]
@@ -134,7 +164,7 @@ proptest! {
             format!("{}:{}", arabic(hour), arabic(minute)),
             format!("Fajr {hour}.{minute:02}"),
         ] {
-            let text = format!("{before}. {form}{after}");
+            let text = format!("{before} mot. {form}{after}");
             prop_assert!(!times(&text).is_empty(), "{}", text);
         }
         let version = format!("version {hour}.{minute:02}");
@@ -160,6 +190,11 @@ fn ac_p6_t5_religious_guard() {
         "والحلال بيّن",
         "ＨＡＲＡＭ",
         "HALAL",
+        "It is permissible to combine two prayers.",
+        "Il est permis de regrouper les prières.",
+        "Votre prière n'est pas valable",
+        "هذا محرم",
+        "C'est ha**ram**.",
     ] {
         assert!(religious(text), "{text}");
         assert_eq!(question(text), Some(Reserved::Religious), "{text}");
@@ -186,7 +221,17 @@ fn ac_p6_t5_mosque_account_guard() {
     let admin = "Demandez à l'administrateur de votre mosquée";
     assert!(!mosque_account(admin));
     assert_eq!(question(admin), Some(Reserved::MosqueAccount));
-    for text in ["Mon compte ne marche pas", "Ma mosquée est absente de la carte"] {
+    // Une réponse ordinaire ; la question, elle, va à une personne.
+    let sign_in = "Connectez-vous à votre compte, puis choisissez votre mosquée.";
+    assert!(!mosque_account(sign_in));
+    assert_eq!(question(sign_in), Some(Reserved::MosqueAccount));
+    assert!(mosque_account("compte mosquée"));
+    assert!(mosque_account("Le propriétaire actuel doit donner son accord pour la mosquée"));
+    for text in [
+        "L'écran de la mosquée affiche un compte à rebours",
+        "Mon compte ne marche pas",
+        "Ma mosquée est absente de la carte",
+    ] {
         assert!(!mosque_account(text), "{text}");
         assert_eq!(question(text), None, "{text}");
     }
