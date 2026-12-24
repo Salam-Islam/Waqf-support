@@ -116,7 +116,7 @@ const REQUEST_SQL: u32 = 17;
 /// Les écrans mesurés et leur budget de requêtes SQL. `{page2}` : la demande qui finit la première page de la vue
 /// *Résolues* triée par dernière activité, d'où part la page suivante. `{last}` et `{last_recent}` : la demande d'où
 /// part la dernière page de cette vue, dans chacun des deux tris (la page la plus loin du début).
-const SCREENS: [(&str, u32); 21] = [
+const SCREENS: [(&str, u32); 22] = [
     ("/inbox", LIST_SQL),
     ("/inbox?view=mentions", LIST_SQL),
     ("/inbox?view=open", LIST_SQL),
@@ -134,6 +134,7 @@ const SCREENS: [(&str, u32); 21] = [
     ("/inbox?view=open&reply=awaited", LIST_SQL),
     ("/inbox?view=resolved&language=ar", LIST_SQL),
     ("/inbox?view=open&language=und", LIST_SQL),
+    ("/inbox?view=resolved&channel=email", LIST_SQL),
     ("/inbox?view=resolved&tag=sujet-4", TAGGED_LIST_SQL),
     ("/c/{page2}", REQUEST_SQL),
     ("/c/WS-2", REQUEST_SQL),

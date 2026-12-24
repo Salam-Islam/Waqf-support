@@ -54,6 +54,15 @@
 <option value="{{ value }}" dir="auto"{% if value != "und" %} lang="{{ value }}"{% endif %}{% if *selected %} selected{% endif %}>{{ label }}</option>
 {%- endfor %}
 </select></p>
+{%- if !screen.channel_options.is_empty() %}
+<p><label for="channel-filter">{{ tr.msg("reports-channel") }}</label>
+<select id="channel-filter" name="channel" autocomplete="off">
+<option value="">{{ tr.msg("filter-channel-all") }}</option>
+{%- for (value, key, selected) in screen.channel_options %}
+<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ tr.msg(key) }}</option>
+{%- endfor %}
+</select></p>
+{%- endif %}
 {%- if !screen.tag_options.is_empty() %}
 <p><label for="tag-filter">{{ tr.msg("filter-tag") }}</label>
 <select id="tag-filter" name="tag" autocomplete="off">
