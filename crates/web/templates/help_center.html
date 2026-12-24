@@ -16,6 +16,12 @@
 {%- else if shelves.is_empty() %}
 <p>{{ tr.msg("kb-empty") }}</p>
 {%- endif %}
+{%- if to_review > 0 %}
+<p>{{ tr.with("kb-review-count", to_review) }}</p>
+{%- endif %}
+{%- if late > 0 %}
+<p>{{ tr.with("kb-late-count", late) }}</p>
+{%- endif %}
 {%- for shelf in shelves %}
 <section aria-labelledby="collection-{{ loop.index }}">
 <h2 id="collection-{{ loop.index }}"{% if shelf.name.lang != tr.lang() %} lang="{{ shelf.name.lang }}"{% endif %}><bdi>{{ shelf.name.title }}</bdi></h2>
@@ -24,7 +30,7 @@
 <li class="article"><span class="article-nom"{% if line.name.lang != tr.lang() %} lang="{{ line.name.lang }}"{% endif %}><bdi>{{ line.name.title }}</bdi></span>
 <ul class="article-langues" role="list">
 {%- for page in line.pages %}
-<li><a href="/kb/{{ page.id }}">{{ page.language }} <span class="visually-hidden"><bdi>{{ line.name.title }}</bdi></span></a> <span class="mark mark-status">{{ tr.msg(page.state) }}</span>{% if let Some(note) = page.note %} <span class="mark mark-warn">{{ tr.msg(note) }}</span>{% endif %}</li>
+<li><a href="/kb/{{ page.id }}">{{ page.language }} <span class="visually-hidden"><bdi>{{ line.name.title }}</bdi></span></a> <span class="mark mark-status">{{ tr.msg(page.state) }}</span>{% if let Some(note) = page.note %} <span class="mark mark-warn">{{ tr.msg(note) }}</span>{% endif %}{% if page.review %} <span class="mark mark-warn">{{ tr.msg("kb-review-due") }}</span>{% endif %}</li>
 {%- endfor %}
 </ul></li>
 {%- endfor %}

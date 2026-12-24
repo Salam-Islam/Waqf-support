@@ -738,6 +738,15 @@ kb-state-live = Live
 kb-state-live-draft = Live, with unpublished changes
 kb-state-archived = Archived
 kb-late = Needs updating
+kb-review-due = To review
+kb-review-count = { $v ->
+    [one] 1 article to review: published and not reviewed for six months.
+   *[other] { $v } articles to review: published and not reviewed for six months.
+}
+kb-late-count = { $v ->
+    [one] 1 translation needs updating.
+   *[other] { $v } translations need updating.
+}
 kb-withdrawn = Original withdrawn
 kb-choose = Choose
 kb-field-collection = Collection

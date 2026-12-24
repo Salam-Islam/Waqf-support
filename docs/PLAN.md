@@ -759,7 +759,7 @@ Retirés : l'import des contacts (une fiche se crée au premier message). L'hist
 - **[ ] a — Base et écran de l'équipe** : créer, publier, clore. Tests : AC-BULLETIN-1.
 - **[ ] b — Affichage public** en moins de 60 s : centre d'aide, puis accueil du cadre (P3-T5). Test : `ac_p4_t4_visible_in_widget_within_60s`.
 - **[ ] c — Lier des demandes et réponse groupée** avec aperçu (droit D24, sécurité) : le seul geste qui écrit à beaucoup de personnes d'un coup. Test : `ac_p4_t4_group_reply_one_email_each`.
-**[ ] P4-T5 — Rappels de relecture et traductions à mettre à jour.**
+**[x] P4-T5 — Rappels de relecture et traductions à mettre à jour** (F-KB-3, F-KB-4 ; `domain::article::review_due`, `store::notices::queue_article_reviews`). Un article en ligne non relu depuis 182 jours est marqué « À relire » sur `/kb`, qui compte aussi les traductions à mettre à jour ; les administrateurs et propriétaires actifs reçoivent un email, au plus un par période de 30 jours, tant qu'il en reste. Sans migration. Tests : `ac_p4_t5_*`.
 
 ## P5 — Bot déterministe et éditeur (≈ 27 sessions, plus ≈ 30 pour le canevas depuis le 17 déc. 2026)
 

@@ -7,11 +7,12 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ArticleId;
-use domain::article::{ArticleState, ArticleTitle};
+use domain::article::{ArticleState, ArticleTitle, review_due};
 use domain::authz::{
     CanEditHelpCenter, CanPublishHelpCenter, Principal, can_edit_help_center, can_publish_help_center,
 };
 use domain::locale::Locale;
+use domain::timestamp::Timestamp;
 use store::article_shelf::{self, Collection, Listed, Listing};
 use store::articles::{ArticlesError, Freshness, Link};
 
@@ -61,6 +62,8 @@ pub(crate) struct PageRow {
     pub(crate) language: String,
     pub(crate) state: &'static str,
     pub(crate) note: Option<&'static str>,
+    /// En ligne et à relire (P4-T5) : marqué sur la liste seulement.
+    pub(crate) review: bool,
 }
 
 struct Line {
@@ -81,6 +84,9 @@ struct ListPage<'a> {
     csrf_token: String,
     shelves: Vec<Shelf>,
     may_collect: bool,
+    /// Pages à relire et traductions à mettre à jour parmi celles montrées.
+    to_review: usize,
+    late: usize,
     /// Lignes que la base ne rend pas lisibles, à dire.
     unreadable: usize,
 }
@@ -143,21 +149,25 @@ pub(crate) fn page_row(tr: &i18n::Tr<'_>, id: ArticleId, lang: &str, state: Arti
         language: language_name(tr, lang),
         state: state_key(state),
         note: note_key(state, link),
+        review: false,
     }
 }
 
-fn line(tr: &i18n::Tr<'_>, pages: &[&Listed]) -> Option<Line> {
-    let row = |page: &&Listed| page_row(tr, page.id, page.locale.as_str(), page.state, page.link);
+fn line(tr: &i18n::Tr<'_>, pages: &[&Listed], now: Timestamp) -> Option<Line> {
+    let row = |page: &&Listed| PageRow {
+        review: review_due(page.state, page.last_reviewed_at, now),
+        ..page_row(tr, page.id, page.locale.as_str(), page.state, page.link)
+    };
     let name = title_in(tr, pages.iter().map(|page| (&page.locale, &page.title)))?;
     Some(Line { name, pages: pages.iter().map(row).collect() })
 }
 
 /// Les collections qui ont un article lisible, dans leur ordre ; `articles` arrive groupé par article.
-fn shelves(tr: &i18n::Tr<'_>, collections: &[Collection], articles: &[Listed]) -> Vec<Shelf> {
+fn shelves(tr: &i18n::Tr<'_>, collections: &[Collection], articles: &[Listed], now: Timestamp) -> Vec<Shelf> {
     let shelf = |collection: &Collection| {
         let own: Vec<&Listed> = articles.iter().filter(|a| a.collection == collection.id).collect();
         let lines: Vec<Line> =
-            own.chunk_by(|a, b| original(a) == original(b)).filter_map(|pages| line(tr, pages)).collect();
+            own.chunk_by(|a, b| original(a) == original(b)).filter_map(|pages| line(tr, pages, now)).collect();
         Some(Shelf { name: collection_title(tr, collection)?, lines }).filter(|shelf| !shelf.lines.is_empty())
     };
     collections.iter().filter_map(shelf).collect()
@@ -175,11 +185,15 @@ pub(crate) async fn page(State(state): State<AppState>, editor: Editor, headers:
         Err(error) => return internal(&error),
     };
     with_nav(&state, &headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
-        let shelves = shelves(&tr, &collections, &articles);
+        let shelves = shelves(&tr, &collections, &articles, state.clock.now());
+        let pages = || shelves.iter().flat_map(|shelf| &shelf.lines).flat_map(|line| &line.pages);
+        let to_review = pages().filter(|page| page.review).count();
+        let late = pages().filter(|page| page.note == Some("kb-late")).count();
         // Un article dont la collection manque ou ne se lit pas n'a pas de place : il est compté, jamais tu.
         let placed: usize = shelves.iter().flat_map(|shelf| &shelf.lines).map(|line| line.pages.len()).sum();
         let unreadable = unreadable + articles.len().saturating_sub(placed);
-        render(&ListPage { tr, nav, csrf_token, shelves, may_collect: editor.publish.is_some(), unreadable })
+        let may_collect = editor.publish.is_some();
+        render(&ListPage { tr, nav, csrf_token, shelves, may_collect, to_review, late, unreadable })
     })
     .await
 }
