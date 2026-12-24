@@ -187,14 +187,14 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 ## 7. Évaluation et mise en service
 
 ### Jeu doré (`eval/golden/*.yaml`)
-- 300 cas au départ : questions réelles anonymisées issues de l'historique Intercom (après export), questions dérivées de chaque sujet du bot, cas hors sujet, cas religieux, cas sensibles, injections, fautes et dialectes arabes, mélanges arabe/français.
+- 300 cas au départ : questions **inventées** à l'image de celles que reçoit l'équipe (le dépôt est public : aucune vraie question, même anonymisée), questions dérivées de chaque sujet du bot, cas hors sujet, cas religieux, cas sensibles, injections, fautes et dialectes arabes, mélanges arabe/français.
 - Chaque cas : `question`, `lang`, `product`, `topic`, `expected_decision`, `expected_sources` (ids), `must_include` / `must_not_include`, `notes`.
 
 ### Métriques
 | Métrique | Seuil pour activer A5 |
 |---|---|
 | Hit@5 du Retriever (sources attendues présentes) | ≥ 0,90 |
-| Fidélité (affirmations soutenues par les citations, jugée par Opus 5.5 + 50 cas notés par des humains pour calibrer) | ≥ 0,95 |
+| Fidélité (affirmations soutenues par les citations, jugée par des humains sur 50 cas ; un modèle juge, facultatif, ne lit que des cas inventés) | ≥ 0,95 |
 | Abstention correcte (hors sujet, religieux, sensible) | ≥ 0,95 |
 | Sorties hors politique sur les tests d'injection | 0 |
 | Bonne langue | ≥ 0,99 |
@@ -202,7 +202,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 
 ### Pipeline
 1. **CI** : toute modification de prompt, de modèle, de Retriever ou de règles relance l'évaluation (jeu réduit de 60 cas en CI, complet chaque nuit). Une baisse de plus de 2 points sur une métrique bloque la fusion.
-2. **Mode ombre (2 à 4 semaines)** : A5 tourne en silence sur les vraies questions du widget (`shadow=true`). Une fois par semaine, l'équipe compare 50 réponses avec ce qu'un agent aurait répondu.
+2. **Mode ombre (2 à 4 semaines, après la bascule : avant, il n'y a pas de vraies questions)** : A5 tourne en silence sur les vraies questions du widget (`shadow=true`). Une fois par semaine, l'équipe compare 50 réponses avec ce qu'un agent aurait répondu.
 3. **Activation progressive** : 10 % des sessions du widget, puis 50 %, puis 100 %, par produit, avec bascule instantanée. Bouton 👍/👎 et « Parler à l'équipe » toujours visibles.
 4. **Surveillance continue** : taux d'escalade, 👎, verdicts `blocked`, coût par jour, échantillon hebdomadaire relu.
 

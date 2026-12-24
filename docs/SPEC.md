@@ -201,7 +201,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 
 ## 6. Collaboration (F-COLLAB)
 
-- **F-COLLAB-1 — Assignation** : à un agent ou à une équipe. Il y a au plus un assigné à la fois. Un round-robin optionnel tient compte des agents « disponibles ».
+- **F-COLLAB-1 — Assignation** : à un agent ou à une équipe. Il y a au plus un assigné à la fois. L'assignation à une équipe et le round-robin attendent un besoin réel, après la bascule (PLAN, P2-T25 et P1-T13).
   Un agent peut retirer l'assigné (« Remettre dans Libres », dans « Passer à »). Une demande ouverte, en attente ou reportée dont l'assigné est désactivé ou passé observateur revient dans *Non assignées* dans la minute ; une demande résolue y revient si elle se rouvre.
 - **F-COLLAB-2 — Notes internes** : en Markdown limité, avec mentions `@agent` (qui notifient l'agent). Elles sont visuellement distinctes (fond jaune) et jamais envoyées.
 - **F-COLLAB-3 — Tags** : un catalogue géré par les admins, avec couleurs et descriptions. Un agent ne peut pas créer de tag à la volée (pour éviter les doublons), mais peut en proposer. Une conversation porte au plus `limits::MAX_TAGS_PER_CONVERSATION` = 20 tags.
@@ -273,7 +273,8 @@ une page de l'outil dans un cadre (iframe ; ADR 0024). Rien n'est demandé à l'
   1. bulletins actifs ;
   2. recherche instantanée dans le centre d'aide ;
   3. « Poser une question » (bot, voir F-BOT) ;
-  4. « Suivre ma demande ».
+  4. « Écrire à l'équipe » et « Suivre ma demande » (le lien est dans l'email reçu).
+  Une entrée éteinte ne se montre pas (P3-T5).
 - **F-WIDGET-2** : la langue est détectée (attribut `lang`, navigateur) et modifiable. Le mode RTL est complet en arabe (propriétés CSS logiques).
 - **F-WIDGET-3** : le formulaire de contact demande : email (obligatoire), message (obligatoire, 5 000 caractères maximum), produit (prérempli par le bot), pièces jointes (au plus 3, `limits::WIDGET_MAX_ATTACHMENTS_BYTES` = 10 Mio au total, images JPEG, PNG, GIF ou WebP et PDF, reconnus à leur contenu), et une **mention d'information** (pas de case à cocher) : finalité du traitement, base légale (intérêt légitime : traiter la demande), lien vers la politique de confidentialité.
 - **F-WIDGET-4** : la création **ne renvoie aucun jeton au navigateur**. Le **lien magique** de suivi (jeton aléatoire de 128 bits, haché en base) est envoyé **uniquement par email**, dans l'accusé de réception. Cet email ne contient **aucun contenu fourni par l'utilisateur** (pour ne pas servir de relais de spam). Ainsi, seul le titulaire de l'adresse peut lire les réponses.
@@ -335,7 +336,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **F-KB-2** : versions : brouillon → relecture → publié → archivé. Chaque publication crée une version immuable, avec diff entre versions.
 - **F-KB-3** : métadonnées : produit(s), plateformes, plage de versions de l'application, langue, autorité (`official`, `team`), `valid_from` et `valid_until`, `last_reviewed_at`. Un rappel de relecture est envoyé tous les 6 mois.
 - **F-KB-4** : traductions liées entre elles. Les traductions à mettre à jour sont signalées quand l'original change.
-- **AC-HC-1** : import Intercom de 59/59 articles dans toutes leurs langues, sans perte d'image ni de lien (rapport d'import).
+- **AC-HC-1** : l'import reprend tous les articles d'un jeu d'essai **inventé**, dans toutes leurs langues, sans perte d'image ni de lien ; le rapport nomme ce qui est écarté et une seconde passe ne crée aucun doublon.
 - **AC-HC-2** : Lighthouse SEO ≥ 95 et accessibilité ≥ 95 sur un article FR et un article AR.
 
 ## 13. Bulletins d'incident (F-BULLETIN)
@@ -443,7 +444,7 @@ entières, jamais le jour en cours.
 |---|---|
 | NFR-1 | Disponibilité visée 99,5 % (bénévoles, maintenance annoncée autorisée). Aucune perte de message reçu : **RPO 15 min, RTO 4 h** |
 | NFR-2 | Pages agent en moins de 300 ms p95 côté serveur ; widget interactif en moins de 1 s en 4G |
-| NFR-3 | Fonctionne sur 1 VPS (4 vCPU, 8 Go) jusqu'à au moins 20 000 conversations/mois |
+| NFR-3 | Fonctionne sur 1 VPS (4 vCPU, 8 Go) jusqu'à au moins 20 000 conversations/mois, sans IA locale ni antivirus (taille à mesurer avec eux, P8-T0) |
 | NFR-4 | Démarrage à froid du binaire en moins de 2 s, migrations idempotentes |
 | NFR-5 | Toutes les chaînes d'interface sont externalisées (Fluent `.ftl`) en FR, AR, EN |
 | NFR-6 | Journaux JSON structurés sans donnée personnelle ; métriques Prometheus internes |
