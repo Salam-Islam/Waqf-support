@@ -176,6 +176,8 @@ fn title_in(titles: &str, wanted: Locale) -> Option<(Locale, ArticleTitle)> {
 /// Un article qui contient tous les mots cherchés.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
+    pub id: ArticleId,
+    pub locale: Locale,
     pub collection: ArticleSlug,
     pub slug: ArticleSlug,
     pub text: ArticleText,
@@ -198,29 +200,60 @@ pub async fn search(
     words: Option<&Words>,
     now: Timestamp,
 ) -> Result<Option<Answers>, ArticlesError> {
+    let max = limits::HELP_SEARCH_RESULTS_MAX;
+    let Some(mut found) = matching(conn, Some(locale), words, now, max.saturating_add(1)).await? else {
+        return Ok(None);
+    };
+    let more = found.len() > max;
+    found.truncate(max);
+    Ok(Some(Answers { found, more }))
+}
+
+/// Pour un agent (P2-T29a) : les articles en ligne qui contiennent tous les mots, dans toutes les langues ou dans
+/// `locale` seule, au plus `AGENT_SEARCH_ARTICLES_MAX`, dans le même ordre que `search`.
+pub async fn search_all(
+    conn: &mut PgConnection,
+    locale: Option<Locale>,
+    words: &Words,
+    now: Timestamp,
+) -> Result<Vec<Found>, ArticlesError> {
+    let found = matching(conn, locale, Some(words), now, limits::AGENT_SEARCH_ARTICLES_MAX).await?;
+    Ok(found.unwrap_or_default())
+}
+
+/// `None` : aucun article en ligne (dans `locale`, si donnée).
+async fn matching(
+    conn: &mut PgConnection,
+    locale: Option<Locale>,
+    words: Option<&Words>,
+    now: Timestamp,
+    max: usize,
+) -> Result<Option<Vec<Found>>, ArticlesError> {
     let patterns = words.map(|words| words.as_slice().iter().map(|w| contains_pattern(w)).collect::<Vec<_>>());
     // Le retour à la ligne empêche un mot à cheval sur le titre et le texte ; sans mot, `$2` est nul et aucun texte n'est
     // normalisé.
-    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+    let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(
         "WITH live AS (
-           SELECT c.slug AS shelf, c.position, c.id AS shelf_id, a.translation_group, a.slug, v.title, v.body_md
+           SELECT c.slug AS shelf, c.position, c.id AS shelf_id, a.translation_group, a.slug, v.title, v.body_md,
+                  a.locale, a.id::text AS id
            FROM articles a JOIN article_versions v ON v.article_id = a.id AND v.number = a.live_version
            JOIN kb_collections c ON c.id = a.collection_id
-           WHERE a.locale = $1
+           WHERE ($1::text IS NULL OR a.locale = $1)
              AND (v.valid_from IS NULL OR v.valid_from <= 'epoch'::timestamptz + $3 * interval '1 microsecond')
              AND (v.valid_until IS NULL OR v.valid_until > 'epoch'::timestamptz + $3 * interval '1 microsecond')),
          hit AS (
            SELECT *, search_normalize(title) LIKE ALL ($2::text[]) AS titled FROM live
            WHERE $2::text[] IS NOT NULL AND search_normalize(title || E'\\n' || body_md) LIKE ALL ($2::text[])
-           ORDER BY titled DESC, position, shelf_id, translation_group LIMIT $4)
-         SELECT coalesce(h.shelf, ''), coalesce(h.slug, ''), coalesce(h.title, ''), coalesce(h.body_md, '')
+           ORDER BY titled DESC, position, shelf_id, translation_group, locale LIMIT $4)
+         SELECT coalesce(h.shelf, ''), coalesce(h.slug, ''), coalesce(h.title, ''), coalesce(h.body_md, ''),
+                coalesce(h.locale, ''), coalesce(h.id, '')
          FROM (SELECT 1 FROM live LIMIT 1) one LEFT JOIN hit h ON true
-         ORDER BY h.titled DESC, h.position, h.shelf_id, h.translation_group",
+         ORDER BY h.titled DESC, h.position, h.shelf_id, h.translation_group, h.locale",
     )
-    .bind(locale.as_str())
+    .bind(locale.map(|locale| locale.as_str().to_owned()))
     .bind(patterns)
     .bind(now.as_unix_micros())
-    .bind(i64::try_from(limits::HELP_SEARCH_RESULTS_MAX).unwrap_or(i64::MAX).saturating_add(1))
+    .bind(i64::try_from(max).unwrap_or(i64::MAX))
     .fetch_all(conn)
     .await?;
     if rows.is_empty() {
@@ -228,12 +261,16 @@ pub async fn search(
     }
     let mut found = Vec::new();
     // Rien trouvé : une seule ligne, vide.
-    for (shelf, slug, title, body) in rows.iter().filter(|(shelf, ..)| !shelf.is_empty()) {
-        found.push(Found { collection: slug_of(shelf)?, slug: slug_of(slug)?, text: text(title, body)? });
+    for (shelf, slug, title, body, locale, id) in rows.iter().filter(|(shelf, ..)| !shelf.is_empty()) {
+        found.push(Found {
+            id: ArticleId::parse(id)?,
+            locale: Locale::parse(locale).map_err(|_| ArticlesError::Corrupt)?,
+            collection: slug_of(shelf)?,
+            slug: slug_of(slug)?,
+            text: text(title, body)?,
+        });
     }
-    let more = found.len() > limits::HELP_SEARCH_RESULTS_MAX;
-    found.truncate(limits::HELP_SEARCH_RESULTS_MAX);
-    Ok(Some(Answers { found, more }))
+    Ok(Some(found))
 }
 
 /// Un article en ligne dans une langue au moins.

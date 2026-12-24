@@ -1113,6 +1113,8 @@ pub const HELP_LISTS_KEPT: Duration = Duration::from_secs(10);
 pub const HELP_SEARCHES_MAX: usize = 2;
 /// Réponses montrées pour une recherche.
 pub const HELP_SEARCH_RESULTS_MAX: usize = 20;
+/// Articles montrés à un agent sous sa recherche de demandes (P2-T29a).
+pub const AGENT_SEARCH_ARTICLES_MAX: usize = 5;
 /// Mots montrés avant le mot trouvé, dans l'extrait d'une réponse.
 pub const HELP_EXCERPT_WORDS_BEFORE: usize = 6;
 /// `sitemap.xml` : au-delà, les articles suivants n'y sont pas. Un article en trois langues y prend environ 1,5 Kio.

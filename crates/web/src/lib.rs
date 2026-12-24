@@ -60,6 +60,7 @@ mod response_list;
 mod response_manage;
 mod responses_page;
 mod search;
+mod search_articles;
 mod search_bulk;
 pub use os_rng::{probe_token, tracking_token};
 mod passkeys;

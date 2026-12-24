@@ -694,6 +694,7 @@ search-by-person = personne
 search-by-language = langue
 search-by-status = état
 search-by-none = rien
+search-articles = Articles d’aide
 search-empty = Aucune demande ne correspond.
 search-open = en cours
 search-others = de plus

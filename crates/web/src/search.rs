@@ -20,6 +20,7 @@ use store::tags::{CatalogueTag, TagState};
 use crate::conversation_page::{known_language, tag_label};
 use crate::inbox::Nav;
 use crate::inbox::status_key;
+use crate::search_articles::{self, Article};
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_nav};
 
@@ -83,6 +84,8 @@ struct SearchPage<'a> {
     ways: Vec<(&'static str, String)>,
     hits: Vec<Hit>,
     groups: Vec<Group>,
+    /// Articles d'aide qui contiennent les mots, à part des demandes (`search_articles`).
+    articles: Vec<Article>,
     /// Première ligne affichée : l'aperçu la montre d'abord.
     first: Option<Hit>,
     more: bool,
@@ -259,7 +262,7 @@ pub(crate) async fn page(
     };
     let can_bulk = can_assign(&principal).is_ok();
     let now = state.clock.now();
-    let found = async {
+    let requests = async {
         let mut conn = state.pool.acquire().await?;
         let page = match &query {
             Ok(query) => store::search::find(&mut conn, query, period.since(now)).await?,
@@ -273,7 +276,9 @@ pub(crate) async fn page(
         let people = if can_bulk { store::agents::assignable(&mut conn).await? } else { Vec::new() };
         Ok::<_, store::conversation::RepoError>((page, catalogue, people))
     };
-    let (page, catalogue, people) = match found.await {
+    // En même temps : la lecture des articles ne s'ajoute pas à celle des demandes, et sa panne ne la touche pas.
+    let (found, articles) = tokio::join!(requests, search_articles::find(&state, &principal, query.as_ref().ok(), now));
+    let (page, catalogue, people) = match found {
         Ok(found) => found,
         Err(error) => {
             tracing::error!(%error, "recherche illisible");
@@ -340,6 +345,7 @@ pub(crate) async fn page(
             groups,
             first,
             more: page.more,
+            articles,
             can_bulk,
             shortcuts: SHORTCUTS.into_iter().filter(|(key, _)| can_bulk || *key != "x").collect(),
             bulk_tags,

@@ -504,3 +504,45 @@ async fn ac_p4_t2b_nothing_normalized_without_words() -> R {
     }
     Ok(())
 }
+
+/// Recherche des agents (P2-T29a) : toutes les langues ou une seule, seulement ce qui est en ligne et dans sa période,
+/// titres d'abord, au plus `AGENT_SEARCH_ARTICLES_MAX`.
+#[tokio::test]
+async fn ac_p2_t29_agent_search_reads_live_articles_of_every_language() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let words = SearchText::parse("veille")?.as_ref().and_then(Words::parse).ok_or("mots")?;
+    let mut ids = Vec::new();
+    for (lang, name, title, body) in [
+        ("fr", "corps", "Un", "la veille"),
+        ("en", "title", "Veille", "x"),
+        ("ar", "arabe", "veille عربي", "x"),
+        ("fr", "autre", "Autre", "rien"),
+    ] {
+        let id = desk.write(Place::Original(desk.shelf), lang, name).await?;
+        desk.publish(id, &text(title, body)?, None).await?;
+        ids.push(id);
+    }
+    desk.write(Place::Original(desk.shelf), "fr", "veille-brouillon").await?;
+    let later = desk.write(Place::Original(desk.shelf), "fr", "plus-tard").await?;
+    let soon = ArticleInfo { validity: Validity::new(Some(at(10)?), Some(at(20)?))?, ..ArticleInfo::default() };
+    desk.describe(later, &soon).await?;
+    desk.publish(later, &text("Veille", "x")?, None).await?;
+    let slugs = |found: &[help_public::Found]| {
+        found.iter().map(|f| format!("{}/{}", f.locale, f.slug.as_str())).collect::<Vec<_>>().join(" ")
+    };
+    let found = help_public::search_all(&mut desk.conn, None, &words, at(0)?).await?;
+    assert_eq!(slugs(&found), "en/title ar/arabe fr/corps");
+    assert_eq!(found.first().map(|f| f.id), ids.get(1).copied());
+    for (lang, expected) in [("fr", "fr/corps"), ("ar", "ar/arabe"), ("de", "")] {
+        let found = help_public::search_all(&mut desk.conn, Some(Locale::parse(lang)?), &words, at(0)?).await?;
+        assert_eq!(slugs(&found), expected, "{lang}");
+    }
+    for n in 0..limits::AGENT_SEARCH_ARTICLES_MAX {
+        let id = desk.write(Place::Original(desk.shelf), "fr", &format!("a{n}")).await?;
+        desk.publish(id, &text("Veille", "x")?, None).await?;
+    }
+    let found = help_public::search_all(&mut desk.conn, None, &words, at(0)?).await?;
+    assert_eq!(found.len(), limits::AGENT_SEARCH_ARTICLES_MAX);
+    Ok(())
+}

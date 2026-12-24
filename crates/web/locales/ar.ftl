@@ -702,6 +702,7 @@ search-by-person = الشخص
 search-by-language = اللغة
 search-by-status = الحالة
 search-by-none = بلا تجميع
+search-articles = مقالات المساعدة
 search-empty = لا يوجد طلب مطابق.
 search-open = قيد المعالجة
 search-others = أخرى
