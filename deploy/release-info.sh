@@ -41,7 +41,13 @@ done
 last=$(git ls-tree --name-only "$commit" "$MIGRATIONS/" | sed 's#.*/##' | sort | tail -1)
 pulls=$(gh api "repos/$REPO/pulls?state=open&base=main&per_page=100" --jq '.[].number')
 for pull in $pulls; do
-	files=$(gh api "repos/$REPO/pulls/$pull/files?per_page=100" --jq '.[] | select(.status == "added") | .filename')
+	files=""
+	# GitHub donne 100 fichiers par page, 3 000 au plus.
+	for ((page = 1; page <= 30; page++)); do
+		part=$(gh api "repos/$REPO/pulls/$pull/files?per_page=100&page=$page" --jq '.[] | if .status == "added" or .status == "renamed" then .filename else "-" end')
+		[[ -n $part ]] || break
+		files+=$part$'\n'
+	done
 	while IFS= read -r file; do
 		[[ $file != "$MIGRATIONS"/* || ${file##*/} > $last ]] || die "la PR $pull apporte ${file##*/}, plus petite que $last : la renuméroter d'abord"
 	done <<<"$files"

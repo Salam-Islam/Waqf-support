@@ -48,6 +48,8 @@ impl Sandbox {
             fs::copy(staging.join(f), archive.join(f))?;
         }
         fs::write(archive.join("compose.yaml"), "neuf\n")?;
+        // Comme `tar` sous un umask strict : rien pour les autres.
+        fs::set_permissions(archive.join("compose.yaml"), fs::Permissions::from_mode(0o600))?;
         fs::write(archive.join("config.toml"), "log_level = \"info\"\n")?;
         fs::write(archive.join("initdb/10-waqf.sql"), "neuf\n")?;
         let log = this.0.join("calls.log");
@@ -75,7 +77,7 @@ impl Sandbox {
         fs::write(state.join("current-digest"), format!("{OLD}\n"))?;
 
         let tools = [
-            ("runuser", "while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\""),
+            ("runuser", "[ \"$1 $2 $3\" = '-u deploy --' ] || exit 9; shift 3; exec \"$@\""),
             ("cosign", "[ -z \"${FAKE_COSIGN_FAIL:-}\" ]"),
             ("systemctl", "case \"$*\" in *\"${FAKE_INACTIVE:-aucune}\"*) exit 3;; esac"),
             ("df", "echo Avail; echo \"${FAKE_FREE:-9999999}\""),
@@ -154,8 +156,10 @@ fn ac_p2_t22k_release_copies_deploys_and_proves() -> TestResult {
     assert_eq!(sandbox.compose()?, "neuf\nraccord\n");
     assert_eq!(fs::read_to_string(sandbox.target().join("initdb/10-waqf.sql"))?, "neuf\n");
     assert_eq!(fs::read_to_string(sandbox.target().join("config.local.toml"))?, "local\n");
-    let mode = fs::metadata(sandbox.target().join("deploy.sh"))?.permissions().mode();
-    assert_eq!(mode & 0o777, 0o755, "droits du dépôt gardés malgré l'umask");
+    for (file, expected) in [("deploy.sh", 0o755), ("compose.yaml", 0o644)] {
+        let mode = fs::metadata(sandbox.target().join(file))?.permissions().mode();
+        assert_eq!(mode & 0o777, expected, "{file} : droits posés malgré l'umask");
+    }
     let copies = sandbox.copies()?;
     let copy = copies.first().ok_or("aucune copie d'avant")?;
     assert_eq!(fs::read_to_string(copy.join("compose.yaml"))?, "ancien\n");
@@ -166,7 +170,11 @@ fn ac_p2_t22k_release_copies_deploys_and_proves() -> TestResult {
     assert!(calls.contains(&format!("cosign home={} verify ghcr.io/", home.display())), "{calls}");
     let signed = position(&format!("--certificate-github-workflow-sha {COMMIT}")).ok_or("commit non vérifié")?;
     let deployed = position(&format!("deploy.sh {DIGEST} umask=0022")).ok_or(format!("deploy.sh : {calls}"))?;
-    assert!(signed < deployed, "{calls}");
+    let watched = position("sleep ").ok_or("aucune surveillance")?;
+    assert!(signed < deployed && deployed < watched, "{calls}");
+    assert!(calls.lines().any(|l| l.starts_with("sleep ") && l.ends_with(" 60")), "{calls}");
+    // La sortie reste lisible sur le serveur si la connexion est coupée.
+    assert!(fs::read_to_string(sandbox.0.join("server/srv/waqf/staging.log"))?.contains("LIVRÉ : "));
     // Le journal est compté, jamais recopié ; ce que cette commande n'installe pas est signalé.
     assert!(said.contains("1 ERROR, 1 WARN") && !said.contains("secret-du-journal"), "{said}");
     assert!(said.contains("setup-server.sh : waqf-egress.sh waqf-egress.service waqf-backup.timer"), "{said}");
@@ -225,6 +233,7 @@ fn ac_p2_t22k_release_never_announces_a_failure_as_done() -> TestResult {
     let out = sandbox.run(&[])?;
     assert_eq!(out.status.code(), Some(1));
     assert!(!sandbox.calls().contains("deploy.sh"), "{}", sandbox.calls());
+    assert_eq!(sandbox.compose()?, "ancien\n", "fichiers d'avant remis");
     // Livré, mais une preuve manque : dite, et code 2. Un conteneur qui redémarre tout seul compte comme un échec.
     let cases = [
         ("FAKE_LOOP", "app", "conteneur app stable"),
@@ -265,7 +274,7 @@ fn release_info(name: &str, env: &[(&str, &str)]) -> Result<Output, Box<dyn Erro
     script(
         &dir.join("bin/gh"),
         &format!(
-            "case \"$2\" in *check-runs*) printf 'check\\tcompleted\\t%s\\t1\\nimage\\tcompleted\\tsuccess\\t2\\nmutants\\tcompleted\\tskipped\\t3\\n' \"${{FAKE_CHECK:-success}}\"; [ -n \"${{FAKE_UNPUBLISHED:-}}\" ] || printf 'publish\\tcompleted\\tsuccess\\t4\\n';; */jobs/4/logs) echo '2026   REF: ghcr.io/salam-islam/waqf-support@{DIGEST}';; */pulls\\?*) echo 7;; */pulls/7/files*) echo \"${{FAKE_FILE:-README.md}}\";; *) exit 1;; esac"
+            "case \"$2\" in *check-runs*) printf 'check\\tcompleted\\t%s\\t1\\nimage\\tcompleted\\tsuccess\\t2\\nmutants\\tcompleted\\tskipped\\t3\\n' \"${{FAKE_CHECK:-success}}\"; [ -n \"${{FAKE_UNPUBLISHED:-}}\" ] || printf 'publish\\tcompleted\\tsuccess\\t4\\n';; */jobs/4/logs) echo '2026   REF: ghcr.io/salam-islam/waqf-support@{DIGEST}';; */pulls\\?*) echo 7;; */pulls/7/files*page=1) echo \"${{FAKE_FILE:-README.md}}\";; */pulls/7/files*) ;; *) exit 1;; esac"
         ),
     )?;
     let setup = "set -e

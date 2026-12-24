@@ -10,6 +10,8 @@
 # Arrêt au premier écart. Codes : 0 livré et contrôlé ; 1 pas livré ; 2 livré, mais un contrôle a échoué.
 # WAQF_PREFIX (tests seulement) : dossier mis devant les chemins du serveur.
 set -euo pipefail
+# Droits de création ordinaires, quel que soit l'umask de qui lance : sinon current-digest n'est lisible que par deploy.
+umask 022
 
 readonly IMAGE=ghcr.io/salam-islam/waqf-support
 readonly IDENTITY=https://github.com/Salam-Islam/Waqf-support/.github/workflows/ci.yml@refs/heads/main
@@ -71,25 +73,32 @@ as_deploy cosign verify "$IMAGE@$DIGEST" --certificate-identity "$IDENTITY" --ce
 echo "   commit $COMMIT, en service $previous"
 
 step "2/5 Fichiers de la pile"
+# Une connexion coupée n'arrête pas une livraison entre l'arrêt et le démarrage : la suite continue et reste lisible ici.
+trap '' HUP PIPE
+exec > >(tee -p "$TARGET.log") 2>&1
 copy=$TARGET.avant-$(date -u +%Y%m%dT%H%M%SZ)
 [[ ! -e $copy ]] || die "$copy existe déjà"
 cp -a "$TARGET" "$copy"
 while IFS= read -r -d '' file; do
 	name=${file#"$HERE/"}
 	mkdir -p "$TARGET/$(dirname "$name")"
-	# Copie à côté puis renommage : jamais un fichier à moitié écrit. Propriétaire du dossier de la pile, droits du dépôt.
-	cp --preserve=mode "$file" "$TARGET/$name.nouveau"
-	chown --reference="$TARGET" "$TARGET/$name.nouveau"
+	# Copie à côté puis renommage : jamais un fichier à moitié écrit. Droits posés ici, pas repris de l'archive : extraite
+	# sous un umask strict, elle donnerait un Caddyfile ou un pg_hba.conf illisible par son conteneur.
+	mode=644
+	[[ ! -x $file ]] || mode=755
+	install -m "$mode" "$file" "$TARGET/$name.nouveau"
+	chown --reference="$TARGET" "$(dirname "$TARGET/$name")" "$TARGET/$name.nouveau"
 	mv -f "$TARGET/$name.nouveau" "$TARGET/$name"
 done < <(find "$HERE" -type f -print0)
-[[ ! -f $HOOK ]] || bash "$HOOK" "$TARGET" >/dev/null || die "raccord des sites voisins en échec, rien n'est redémarré ; fichiers d'avant : $copy"
+if [[ -f $HOOK ]] && ! bash "$HOOK" "$TARGET" >/dev/null; then
+	cp -a "$copy/." "$TARGET/"
+	die "raccord des sites voisins en échec : fichiers d'avant remis, rien n'est redémarré"
+fi
 changed=$(diff -rq "$copy" "$TARGET" || true)
 echo "${changed:-   aucun fichier changé}"
 echo "   fichiers d'avant : $copy"
 
 step "3/5 Livraison (l'arrêt de l'ancienne version peut prendre 4 min 30)"
-# Droits de création ordinaires : sous un umask strict, current-digest ne serait plus lisible que par deploy.
-umask 022
 as_deploy "$TARGET/deploy.sh" "$DIGEST" ||
 	die "PAS LIVRÉ (voir le message de deploy.sh) ; fichiers d'avant : $copy"
 
@@ -112,9 +121,9 @@ container() {
 # État et nombre de redémarrages, par exemple « running 0 ».
 service_state() { docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$(container "$1")" 2>/dev/null || true; }
 service_steady() { [[ $(service_state "$1") == "${before[$1]}" && ${before[$1]} == "running "* ]]; }
-healthy() { [[ $(curl --silent --max-time 10 "https://$DOMAIN/healthz") == ok ]]; }
+healthy() { [[ $(curl --silent --max-time 10 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/healthz") == ok ]]; }
 site_up() { [[ $(curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "$1") == 200 ]]; }
-tasks_ok() { [[ $("$TARGET/waqf-compose" exec -T caddy wget -q -T 5 -O- http://app:8080/tasksz 2>/dev/null </dev/null) == ok ]]; }
+tasks_ok() { [[ $(as_deploy "$TARGET/waqf-compose" exec -T caddy wget -q -T 5 -O- http://app:8080/tasksz 2>/dev/null </dev/null) == ok ]]; }
 readonly services=(app caddy postgres render)
 declare -A before
 for service in "${services[@]}"; do before[$service]=$(service_state "$service"); done
@@ -136,7 +145,7 @@ fi
 
 step "5/5 À savoir"
 # Comptes seulement : aucune ligne du journal n'est recopiée.
-if log=$("$TARGET/waqf-compose" logs --no-log-prefix --since 10m app 2>/dev/null </dev/null); then
+if log=$(as_deploy "$TARGET/waqf-compose" logs --no-log-prefix --since 10m app 2>/dev/null </dev/null); then
 	echo "   journal de app, 10 dernières minutes : $(grep -c ERROR <<<"$log" || true) ERROR, $(grep -c WARN <<<"$log" || true) WARN"
 else
 	echo "   non vérifié : journal de app illisible"
