@@ -151,7 +151,7 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   `SELECT count(*) FILTER (WHERE sent_at IS NOT NULL) AS partis, count(*) FILTER (WHERE held_at IS NOT NULL) AS retenus, count(*) FILTER (WHERE dead_at IS NOT NULL) AS en_echec FROM outbox WHERE kind = 'ack_email';`
   **Éteindre** : `auto_ack = false`, recréer `app` ; ce qui attendait est annulé au premier passage de `traitement`. Avant de revenir à une image plus
   ancienne, retirer la ligne `auto_ack` (clé inconnue : elle refuserait de démarrer).
-  Formulaire de contact (P3-T1c, sans effet tant qu'aucune route ne crée de demande) : `form_ack_from = "<adresse d'une boîte activée>"` en plus de
+  Formulaire de contact (P3-T1c, sans effet tant que `widget_enabled` est absent) : `form_ack_from = "<adresse d'une boîte activée>"` en plus de
   `auto_ack` ; `app` refuse de démarrer si la boîte n'existe pas ou est coupée. Même précaution avant de revenir à une image plus ancienne.
   **Avant d'allumer** : chaque accusé porte un lien de suivi. La copie des envois (`sent_copy`, dossier « Envoyés ») le garderait en clair : choisir une
   boîte sans copie des envois, ou dont l'accès est réservé aux personnes qui peuvent déjà lire toutes les demandes.
@@ -162,6 +162,12 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   moteurs de recherche ; sinon `robots.txt` interdit tout. Limite connue : deux réseaux très lents
   peuvent tenir ensemble les 8 places d'envoi d'images du public (503 pour les autres, le temps qu'ils durent) ; l'équipe garde les siennes. **Éteindre** : `"off"`, recréer `app` ; un navigateur
   peut garder une page 5 min. Avant de revenir à une image plus ancienne, retirer la ligne (clé inconnue : elle refuserait de démarrer).
+- **Formulaire de contact public** (P3-T1d) : éteint par défaut, **à ne pas allumer avant la fin de P3-T1d et sa relecture de sécurité**. Réglages, dans
+  `config.local.toml` : `widget_enabled = true` (exige `form_ack_from` ; boîte coupée ou en marche parallèle : le formulaire répond « indisponible » et une ligne `ERROR` le dit), `widget_origins = ["https://<site>"]` (20 au plus ; notre adresse est toujours
+  admise), `widget_disposable_domains = ["<domaine>"]` (sous-domaines compris) et `widget_pow_bits` (de 8 à 24 ; absent : 16). Éteindre : retirer
+  `widget_enabled` et recréer `app` ; ses adresses répondent 404. Avant de revenir à une image plus ancienne, retirer toutes les lignes `widget_*`.
+  Ligne `WARN` « limite globale atteinte » : plus de 120 demandes admises en une heure, sans doute un afflux anormal ; les visiteurs lisent « réessayez
+  plus tard » et l'adresse où écrire. Les compteurs sont en mémoire : un redémarrage les remet à zéro.
 - **Régler les délais et les objectifs SLA** (P2-T4c1), dans `config.local.toml`, puis recréer `app` :
   `auto_resolve_hours` (de 24 à 8 760 ; absent : 168) et `auto_close_hours` (de 168 à 8 760 ; absent : 720, et seulement si `auto_close = true`) ;
   objectifs par priorité dans des tables `[sla.low]`, `[sla.normal]`, `[sla.high]`, `[sla.urgent]`, chacune avec `first_response_hours` et
@@ -355,7 +361,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
     (identifiant et nombres). Coupée net (panne, arrêt du serveur), la commande laisse `<numéro>.partiel` : il peut contenir
     **toutes** les données, même s'il n'a pas paru. Le supprimer et recommencer.
 - **Effacer un contact** (P2-T8b1, migration 0091) : l'effacement complet (fiche, adresses, textes, métadonnées, pièces jointes, outbox, bruts)
-  existe dans le code (`store::erasure::erase`, droit D3) mais **aucun écran ne l'appelle encore** (P2-T8b2). La tâche `effacement` (lancée avec
+  se lance depuis la demande de la personne : « Effacer cette personne » (page `/c/{numéro}/erase`, P2-T8b2, droit D3 et clé ; `store::erasure::erase`). La tâche `effacement` (lancée avec
   `traitement`, donc seulement avec `blob_dir`) copie chaque contact effacé dans `<blob_dir>/erasures.list` (identifiants seuls, 0600),
   supprime les fichiers effacés qui ne servent plus, et **rejoue la liste à chaque passage** : après une restauration de la base, tout contact
   de la liste revenu non effacé est effacé de nouveau (audit `contact.erasure.replayed`). Ce fichier n'est pas dans l'export de la base :
@@ -365,8 +371,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   pleine »), ce qui y est déjà se rejoue toujours, et les effacements suivants ne survivraient pas à une restauration : faire relever
   `ERASURE_LIST_MAX_BYTES`. Ces cas se lisent dans `/tasksz` : `effacement_en_panne` (§4).
   Un contact à rejouer refusé une heure de suite (réponse en file, email en cours dans sa boîte) lève l'erreur « effacement à rejouer
-  bloqué » : laisser partir ou annuler la réponse ; si une autre fiche liée ne peut pas être effacée d'office (adresse vérifiée, ou messages sous d'autres adresses),
-  regarder s'il s'agit de la même personne (un conflit de verrou, lui, passe tout seul). Un contact en échec durable est sauté avec l'erreur
+  bloqué » : laisser partir ou annuler la réponse (un conflit de verrou, lui, passe tout seul). Un contact en échec durable est sauté avec l'erreur
   « effacement à rejouer en échec », et la ligne « passage » de la tâche est en `failed` tant que cela dure : lire la cause juste avant.
   Les autres fiches de la personne partent à la suite, au plus 500 par minute (table `erasure_followups`, vide quand c'est fini) ; en
   échec, elles lèvent « fiches liées à un effacé en échec » et passent derrière les autres.
@@ -390,7 +395,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   (sous `migrator`, `UPDATE mailboxes SET enabled = false`, en notant lesquelles l'étaient) et les réactiver quand `/tasksz` rend `ok`.
   **Boîte IMAP** : l'application ne supprime rien dans la boîte ; à chaque effacement, supprimer
   à la main les emails de la personne dans la boîte : réception, indésirables et « Envoyés » (copies de nos réponses, P1-T9b3), puis la corbeille du fournisseur.
-  En attendant l'écran, la procédure ci-dessous reste celle de l'exploitation pour les traces email.
+  La procédure ci-dessous, d'avant l'écran, ne sert plus que si l'application est arrêtée ou ne peut pas effacer.
 - **Effacer les traces email d'un contact** (demande d'effacement ; procédure de l'exploitation d'avant P2-T8b1) :
   1. Annuler ou laisser partir toute réponse en file pour ce contact, laisser l'application traiter les emails reçus, puis **arrêter
      l'application** (un email reçu ou une réponse mise en file pendant l'appel lui échapperait). La procédure refuse, sans rien changer,

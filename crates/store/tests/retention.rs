@@ -331,7 +331,7 @@ async fn erase_nadia(pool: &PgPool, app: &PgPool) -> TestResult<Result<Erased, E
     let cap = can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
     let (session, token) =
         (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
-    let reauth = Some(ErasureReauth { session: &session, token: &token });
+    let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[] });
     let mut conn = app.acquire().await?;
     Ok(erasure::erase(&mut conn, &cap, reauth, ContactId::parse(NADIA)?, now).await)
 }

@@ -17,7 +17,7 @@ use store::articles::{ArticlesError, Freshness, Link};
 
 use crate::inbox::Nav;
 use crate::response_list::language_name;
-use crate::session::Signed;
+use crate::session::{Background, Signed};
 use crate::{AppState, assets, i18n, render, with_nav};
 
 /// Droit d'écrire le centre d'aide (D13), et peut-être de le publier (D14) ; extrait après la session (`Signed`).
@@ -37,6 +37,18 @@ impl FromRequestParts<AppState> for Editor {
     }
 }
 
+/// Droit d'écrire le centre d'aide (D13), pour une lecture que la page fait seule : elle ne repousse pas la fin de session.
+pub(crate) struct BackgroundEditor(pub(crate) CanEditHelpCenter);
+
+impl FromRequestParts<AppState> for BackgroundEditor {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        let Background(Signed { principal, .. }) = Background::from_request_parts(parts, state).await?;
+        can_edit_help_center(&principal).map(Self).map_err(|_| StatusCode::NOT_FOUND.into_response())
+    }
+}
+
 /// Un titre et sa langue.
 pub(crate) struct Titled {
     pub(crate) lang: String,
@@ -44,11 +56,11 @@ pub(crate) struct Titled {
 }
 
 /// Une langue d'un article ; `state` et `note` : clés de traduction.
-struct PageRow {
-    id: String,
-    language: String,
-    state: &'static str,
-    note: Option<&'static str>,
+pub(crate) struct PageRow {
+    pub(crate) id: String,
+    pub(crate) language: String,
+    pub(crate) state: &'static str,
+    pub(crate) note: Option<&'static str>,
 }
 
 struct Line {
@@ -109,7 +121,10 @@ pub(crate) fn note_key(state: ArticleState, link: Link) -> Option<&'static str> 
     match link {
         _ if state == ArticleState::Archived => None,
         Link::Translation { freshness: Freshness::Late, .. } => Some("kb-late"),
-        Link::Translation { freshness: Freshness::OriginalWithdrawn, .. } => Some("kb-withdrawn"),
+        // Changé aussi : la page de l'article le dit, avec les différences.
+        Link::Translation { freshness: Freshness::OriginalWithdrawn | Freshness::LateAndWithdrawn, .. } => {
+            Some("kb-withdrawn")
+        }
         Link::Translation { freshness: Freshness::UpToDate, .. } | Link::Original => None,
     }
 }
@@ -122,13 +137,17 @@ fn original(article: &Listed) -> ArticleId {
     }
 }
 
+pub(crate) fn page_row(tr: &i18n::Tr<'_>, id: ArticleId, lang: &str, state: ArticleState, link: Link) -> PageRow {
+    PageRow {
+        id: id.as_uuid().hyphenated().to_string(),
+        language: language_name(tr, lang),
+        state: state_key(state),
+        note: note_key(state, link),
+    }
+}
+
 fn line(tr: &i18n::Tr<'_>, pages: &[&Listed]) -> Option<Line> {
-    let row = |page: &&Listed| PageRow {
-        id: page.id.as_uuid().hyphenated().to_string(),
-        language: language_name(tr, page.locale.as_str()),
-        state: state_key(page.state),
-        note: note_key(page.state, page.link),
-    };
+    let row = |page: &&Listed| page_row(tr, page.id, page.locale.as_str(), page.state, page.link);
     let name = title_in(tr, pages.iter().map(|page| (&page.locale, &page.title)))?;
     Some(Line { name, pages: pages.iter().map(row).collect() })
 }

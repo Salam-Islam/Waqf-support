@@ -133,6 +133,8 @@ pub enum Freshness {
     Late,
     /// L'original n'est plus visible (dépublié ou archivé) ; la traduction, elle, reste en ligne : à une personne de voir.
     OriginalWithdrawn,
+    /// Les deux : le texte de l'original a changé, puis il a été retiré.
+    LateAndWithdrawn,
 }
 
 /// Une version publiée, telle que figée.
@@ -588,7 +590,8 @@ pub(crate) fn link(
     original_live: bool,
 ) -> Result<Link, ArticlesError> {
     let freshness = match (original_live, late) {
-        (false, _) => Freshness::OriginalWithdrawn,
+        (false, true) => Freshness::LateAndWithdrawn,
+        (false, false) => Freshness::OriginalWithdrawn,
         (true, true) => Freshness::Late,
         (true, false) => Freshness::UpToDate,
     };
