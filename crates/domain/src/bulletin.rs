@@ -229,6 +229,7 @@ mod tests {
         assert_eq!(BulletinNote::parse("a\u{202E}b"), Err(BulletinError::Text));
         assert_eq!(symptoms("écran noir, ، son")?, ["écran noir", "son"]);
         assert_eq!(symptoms(&"a,".repeat(11)), Err(BulletinError::Symptoms));
+        assert_eq!((ExpectedHours::new(2)?.get(), Severity::new(3)?.get()), (2, 3));
         assert_eq!(Severity::new(5), Err(BulletinError::Severity));
         assert_eq!(ExpectedHours::new(0), Err(BulletinError::Duration));
         assert_eq!(ExpectedHours::new(721), Err(BulletinError::Duration));

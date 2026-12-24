@@ -1872,3 +1872,39 @@ async fn ac_p4_t4_screen_create_publish_close(pool: PgPool) -> R {
     assert_eq!(status, "resolved");
     Ok(())
 }
+
+/// P4-T4a : ce que l'écran montre avant et après la publication, et ce qu'il garde d'une saisie refusée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p4_t4_screen_shows_texts_phase_and_refusals(pool: PgPool) -> R {
+    let publisher = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let (status, html) = publisher.get("/kb/bulletins").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r#"name="message-fr""#), "{html}");
+
+    // Titre manquant : dit à l'écran, et chaque champ garde sa saisie.
+    let sent = [("severity", "2"), ("hours", "6"), ("message-fr", "Sans titre."), ("title-ar", "عطل")];
+    let (status, _, html) = publisher.post("/kb/bulletins", &sent).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(">Sans titre.</textarea>"), "{html}");
+    assert!(html.contains(r#"lang="ar" dir="rtl" value="عطل""#), "{html}");
+
+    let sent = [
+        ("severity", "2"),
+        ("hours", "6"),
+        ("title-fr", "Panne"),
+        ("message-fr", "Texte français."),
+        ("title-ar", "عطل"),
+        ("message-ar", "نص عربي"),
+    ];
+    let (_, _, html) = publisher.post("/kb/bulletins", &sent).await?;
+    assert_eq!(html.matches("Texte français.").count(), 1, "{html}");
+    assert!(html.contains("Autres langues") && html.contains("نص عربي"), "{html}");
+    assert!(html.contains("Durée prévue après publication : 6 heures"), "{html}");
+
+    let id: String = sqlx::query_scalar("SELECT id::text FROM bulletins").fetch_one(&pool).await?;
+    let uri = format!("/kb/bulletins/{id}/publish");
+    let (_, _, html) = publisher.post(&uri, &[("expected", "0"), ("phase", "identified")]).await?;
+    assert!(html.contains(r#"<option value="identified" selected>"#), "{html}");
+    assert!(!html.contains("Durée prévue après publication : 6 heures"), "{html}");
+    Ok(())
+}
