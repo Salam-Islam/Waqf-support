@@ -24,12 +24,13 @@ use crate::session::Signed;
 /// Un an, en secondes.
 const LANGUAGE_COOKIE_MAX_AGE: u32 = 31_536_000;
 
-/// Page de l'application à recharger : chemin et requête de `HX-Current-URL` s'il commence par `/c/`, `/inbox` ou
-/// `/admin/`, sinon la boîte de réception. Jamais une autre origine ni une adresse sans schéma (`//…`).
+/// Page de l'application à recharger : chemin et requête de `HX-Current-URL` si c'est une page qui porte la navigation,
+/// sinon la boîte de réception. Jamais une autre origine ni une adresse sans schéma (`//…`).
 fn back(headers: &HeaderMap) -> String {
     let current = headers.get("HX-Current-URL").and_then(|v| v.to_str().ok()).and_then(|t| url::Url::parse(t).ok());
     let path = current.as_ref().map(url::Url::path).unwrap_or_default();
-    let inside = ["/c/", "/admin/"].iter().any(|start| path.starts_with(start)) || path == "/inbox";
+    let inside = ["/c/", "/admin/", "/kb/", "/responses/", "/passkeys/"].iter().any(|start| path.starts_with(start))
+        || ["/inbox", "/search", "/reports", "/responses", "/kb", "/passkeys", "/recovery-codes"].contains(&path);
     match (inside, current.as_ref().and_then(url::Url::query)) {
         (false, _) => "/inbox".to_owned(),
         (true, Some(query)) => format!("{path}?{query}"),
