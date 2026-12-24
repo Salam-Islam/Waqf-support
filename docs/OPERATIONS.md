@@ -162,8 +162,8 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   moteurs de recherche ; sinon `robots.txt` interdit tout. Limite connue : deux réseaux très lents
   peuvent tenir ensemble les 8 places d'envoi d'images du public (503 pour les autres, le temps qu'ils durent) ; l'équipe garde les siennes. **Éteindre** : `"off"`, recréer `app` ; un navigateur
   peut garder une page 5 min. Avant de revenir à une image plus ancienne, retirer la ligne (clé inconnue : elle refuserait de démarrer).
-- **Formulaire de contact public** (P3-T1d) : éteint par défaut, **à ne pas allumer avant le composant du site (P3-T2) et l'accord du propriétaire**. Réglages, dans
-  `config.local.toml` : `widget_enabled = true` (exige `form_ack_from` ; boîte coupée ou en marche parallèle : le formulaire répond « indisponible » et une ligne `ERROR` le dit), `widget_origins = ["https://<site>"]` (20 au plus ; notre adresse est toujours
+- **Formulaire de contact public** (P3-T1d) : éteint par défaut, **à ne pas allumer avant le bouton du site (P3-T2b) et l'accord du propriétaire**. Réglages, dans
+  `config.local.toml` : `widget_enabled = true` (exige `form_ack_from` ; boîte coupée ou en marche parallèle : le formulaire répond « indisponible » et une ligne `ERROR` le dit), `widget_privacy_url = "https://<site>/<page>"` (politique de confidentialité, exigée), `widget_origins = ["https://<site>"]` (sites qui peuvent montrer la page `/w/v1/form` dans un cadre, 20 au plus ; notre adresse est toujours
   admise), `widget_disposable_domains = ["<domaine>"]` (sous-domaines compris) et `widget_pow_bits` (de 8 à 24 ; absent : 16). Éteindre : retirer
   `widget_enabled` et recréer `app` ; ses adresses répondent 404. Avant de revenir à une image plus ancienne, retirer toutes les lignes `widget_*`.
   Ligne `WARN` « limite globale atteinte » : plus de 120 demandes admises en une heure, sans doute un afflux anormal ; les visiteurs lisent « réessayez

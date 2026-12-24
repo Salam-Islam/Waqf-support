@@ -95,10 +95,22 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .qui { display: flex; flex-wrap: wrap; gap: 0 var(--u3); color: var(--encre-2); }
 .fait { margin-block: 0 var(--u4); font-weight: var(--gras-titre); }
 .suivi label { display: block; font-weight: var(--gras-titre); }
-.suivi textarea { box-sizing: border-box; inline-size: 100%; margin-block: var(--u2) var(--u3); padding: var(--u2) var(--u3); border: var(--trait-l) solid var(--trait); border-radius: var(--angle); background: var(--papier); color: var(--encre); font: inherit; resize: vertical; }
+.suivi :is(textarea, input) { box-sizing: border-box; inline-size: 100%; margin-block: var(--u2) var(--u3); padding: var(--u2) var(--u3); border: var(--trait-l) solid var(--trait); border-radius: var(--angle); background: var(--papier); color: var(--encre); font: inherit; resize: vertical; }
 .gestes { display: flex; flex-wrap: wrap; gap: var(--u3); margin-block-end: var(--u3); }
 .suivi button { min-block-size: 44px; padding: var(--u2) var(--u4); border: var(--trait-l) solid var(--action); border-radius: var(--angle); background: var(--action); color: var(--papier); font: inherit; font-weight: var(--gras-titre); cursor: pointer; }
 .suivi .second { border-color: var(--trait); background: var(--papier); color: var(--encre); }
+/* Page du formulaire du site (P3-T2a). */
+.suivi input { min-block-size: 44px; }
+.suivi [aria-invalid] { border-color: var(--prudence-trait); outline: 1px solid var(--prudence-trait); }
+.suivi [aria-disabled=true] { opacity: .6; cursor: progress; }
+.champ { margin-block: var(--u4); }
+.champ ::file-selector-button { font: inherit; }
+.champ p { margin: 0; color: var(--encre-2); }
+.champ .retard { color: var(--prudence); }
+.mention { color: var(--encre-2); }
+#sans-script { animation: sans-script 1s step-end; }
+@keyframes sans-script { from { visibility: hidden; } }
+.piege { position: absolute; inset-inline-start: -999rem; }
 @media (max-width: 48rem) {
   h1 { font-size: 1.5rem; }
   .langues a { min-block-size: 44px; line-height: 44px; }
