@@ -88,7 +88,7 @@ Sortie : paquet ordonné [ {source_id, type, titre, url, texte, date} ]
   caractères). Avec la sortie la plus longue (3 000), il reste 5 000 jetons d'entrée, estimés à un jeton pour `AI_BYTES_PER_TOKEN` (3)
   octets : environ 12 000 lettres latines ou 7 500 lettres arabes **en tout**. Un long message laisse donc la place d'un ou deux
   articles courts, pas de 25 000 jetons comme l'écrit l'ADR 0006. Un article qui ne tient pas n'est pas coupé : il est écarté, et sans
-  source l'IA s'abstient. **Tranché par l'ADR 0024** : tailles et données selon le profil ; sections entières d'article pour le modèle local (Prévu, P6-T9 et P6-T2b). L'estimation est à mesurer sur le modèle choisi.
+  source l'IA s'abstient. **Tranché par l'ADR 0025** : tailles et données selon le profil ; sections entières d'article pour le modèle local (Prévu, P6-T9 et P6-T2b). L'estimation est à mesurer sur le modèle choisi.
 - **Cache de prompt** : préfixe stable = consignes système + paquet par (produit, langue), mis en cache 1 h ; seule la question varie.
 - **Retriever v2** (ADR à écrire le moment venu) : embeddings + recherche hybride + reranking, **si** plus de 150 documents actifs ou si Hit@5 < 0,90 sur le jeu doré.
 
@@ -126,7 +126,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 
 ## 5. Protection des données envoyées au LLM
 - **Masquage avant envoi** (`ai::redact`) : emails → `[EMAIL_1]`, téléphones → `[TEL_1]`, URLs avec jetons → `[URL_1]`, IBAN et cartes → `[NUM_1]`, IP → `[IP_1]`, noms → `[NOM_1]`, adresses postales → `[ADR_1]`, mots de passe et codes secrets → `[SECRET_1]`. La correspondance reste en mémoire, pour réinjecter dans le brouillon côté agent seulement.
-- **Prévu (ADR 0024, P6-T9)** : les personnes deviennent `[FEMME_1]`, `[HOMME_1]` ou `[PERSONNE_1]`, d'après la civilité écrite, jamais d'après le
+- **Prévu (ADR 0025, P6-T9)** : les personnes deviennent `[FEMME_1]`, `[HOMME_1]` ou `[PERSONNE_1]`, d'après la civilité écrite, jamais d'après le
   prénom ; un repère inconnu ou abîmé dans la réponse bloque le brouillon (V11) ; `[SECRET_n]` n'est jamais remis ; les données envoyées se
   choisissent par profil dans une liste fermée.
 - Contexte minimal : dernier message + résumé (A2) plutôt que tout l'historique.

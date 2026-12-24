@@ -1,4 +1,4 @@
-# ADR 0024 — IA : profils de modèle, données choisies, personnes masquées
+# ADR 0025 — IA : profils de modèle, données choisies, personnes masquées
 
 - Statut : accepté (24 décembre 2026, direction donnée par le propriétaire ; détails par Claude). Aucun code encore.
 - Remplace : dans l'ADR 0006, « articles entiers » comme seule forme et « 25 000 tokens ». Complète l'ADR 0018 (un port, un adaptateur).
