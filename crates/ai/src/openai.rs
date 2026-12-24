@@ -21,6 +21,7 @@ use tokio_rustls::TlsConnector;
 
 use crate::context::neutral;
 use crate::llm::{ChatReply, ChatRequest, LlmClient, LlmError, Reasoning};
+use crate::profile::{Hosting, Profile};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
@@ -32,8 +33,10 @@ pub enum ConfigError {
     Key,
     #[error("nom de modèle invalide")]
     Model,
-    #[error("délai invalide")]
-    Timeout,
+    #[error("profil externe : https et clé d'API exigés")]
+    ExternalNeedsHttpsAndKey,
+    #[error("profil local : adresse de la machine ou du réseau interne de la pile exigée")]
+    LocalNeedsLocalAddress,
     #[error("autorités de certification du système illisibles")]
     Tls,
 }
@@ -66,10 +69,7 @@ impl Endpoint {
         if port == 0 || !host.split('.').all(label_ok) {
             return Err(ConfigError::Endpoint);
         }
-        // En clair : `127.0.0.1`, ou un nom sans point qui commence par une lettre (pas `0x08080808`, que le résolveur
-        // lit comme une adresse). La résolution est aussi contrôlée à chaque appel (`cleartext_target`).
-        let name = !host.contains('.') && host.starts_with(|c: char| c.is_ascii_alphabetic());
-        if !tls && host != "127.0.0.1" && !name {
+        if !tls && !local_host(&host) {
             return Err(ConfigError::CleartextOnNetwork);
         }
         let path_ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.');
@@ -78,6 +78,12 @@ impl Endpoint {
         }
         Ok(Self { tls, host, port, path: path.trim_end_matches('/').to_owned() })
     }
+}
+
+/// La machine ou le réseau interne de la pile : `127.0.0.1`, ou un nom sans point qui commence par une lettre (pas
+/// `0x08080808`, que le résolveur lit comme une adresse). La résolution est aussi contrôlée à chaque appel ([`targets`]).
+fn local_host(host: &str) -> bool {
+    host == "127.0.0.1" || (!host.contains('.') && host.starts_with(|c: char| c.is_ascii_alphabetic()))
 }
 
 /// Comment dire au serveur d'activer ou non le raisonnement : `chat_template_kwargs.enable_thinking` (llama.cpp, vLLM ;
@@ -93,6 +99,7 @@ pub struct OpenAiCompatible {
     model: String,
     api_key: Option<String>,
     timeout: Duration,
+    hosting: Hosting,
     thinking: Thinking,
     tls: Option<Arc<ClientConfig>>,
 }
@@ -109,11 +116,12 @@ impl fmt::Debug for OpenAiCompatible {
 }
 
 impl OpenAiCompatible {
+    /// Le profil donne le délai. Externe : https et clé d'API. Local : adresse locale seulement.
     pub fn new(
+        profile: &Profile,
         endpoint: Endpoint,
         model: &str,
         api_key: Option<String>,
-        timeout: Duration,
         thinking: Thinking,
     ) -> Result<Self, ConfigError> {
         let count = model.chars().count();
@@ -123,11 +131,16 @@ impl OpenAiCompatible {
         if api_key.as_ref().is_some_and(|k| !endpoint.tls || k.is_empty() || !k.chars().all(|c| c.is_ascii_graphic())) {
             return Err(ConfigError::Key);
         }
-        if timeout.is_zero() || timeout > limits::AI_CALL_TIMEOUT_MAX {
-            return Err(ConfigError::Timeout);
+        match profile.hosting() {
+            Hosting::External if !endpoint.tls || api_key.is_none() => {
+                return Err(ConfigError::ExternalNeedsHttpsAndKey);
+            }
+            Hosting::Local if !local_host(&endpoint.host) => return Err(ConfigError::LocalNeedsLocalAddress),
+            _ => {}
         }
         let tls = if endpoint.tls { Some(system_tls()?) } else { None };
-        Ok(Self { endpoint, model: model.to_owned(), api_key, timeout, thinking, tls })
+        let (model, timeout, hosting) = (model.to_owned(), profile.timeout(), profile.hosting());
+        Ok(Self { endpoint, model, api_key, timeout, hosting, thinking, tls })
     }
 
     fn body(&self, request: &ChatRequest) -> Vec<u8> {
@@ -162,12 +175,9 @@ impl OpenAiCompatible {
             builder = builder.header(AUTHORIZATION, value);
         }
         let request = builder.body(Full::new(Bytes::from(body))).map_err(|_| LlmError::Malformed)?;
-        let tcp = if self.endpoint.tls {
-            TcpStream::connect((host.as_str(), *port)).await
-        } else {
-            connect_in_order(&cleartext_targets(host, *port).await?).await
-        };
-        let tcp = tcp.map_err(|_| LlmError::Unavailable)?;
+        // Le clair n'existe qu'avec un profil local : ses adresses sont contrôlées, avec ou sans TLS.
+        let addresses = targets(host, *port, self.hosting).await?;
+        let tcp = connect_in_order(&addresses).await.map_err(|_| LlmError::Unavailable)?;
         match &self.tls {
             Some(config) => {
                 let name = ServerName::try_from(host.clone()).map_err(|_| LlmError::Unavailable)?;
@@ -180,12 +190,12 @@ impl OpenAiCompatible {
     }
 }
 
-/// En clair, le nom doit se résoudre uniquement en adresses de la machine ou d'un réseau privé (le réseau interne de la
-/// pile) ; la connexion se fait aux adresses contrôlées, sans seconde résolution (aucune adresse : échec de connexion).
-async fn cleartext_targets(host: &str, port: u16) -> Result<Vec<SocketAddr>, LlmError> {
+/// Profil local : le nom doit se résoudre uniquement en adresses de la machine ou d'un réseau privé (le réseau interne de
+/// la pile) ; la connexion se fait aux adresses contrôlées, sans seconde résolution (aucune adresse : échec de connexion).
+async fn targets(host: &str, port: u16, hosting: Hosting) -> Result<Vec<SocketAddr>, LlmError> {
     let addresses: Vec<SocketAddr> =
         tokio::net::lookup_host((host, port)).await.map_err(|_| LlmError::Unavailable)?.take(16).collect();
-    if !addresses.iter().all(|a| private(a.ip())) {
+    if hosting == Hosting::Local && !addresses.iter().all(|a| private(a.ip())) {
         return Err(LlmError::Unavailable);
     }
     Ok(addresses)
@@ -280,7 +290,7 @@ impl LlmClient for OpenAiCompatible {
 
 #[cfg(test)]
 mod tests {
-    use super::{connect_in_order, private};
+    use super::{Hosting, LlmError, connect_in_order, private, targets};
     use std::net::{Ipv6Addr, SocketAddr};
 
     #[tokio::test]
@@ -291,6 +301,14 @@ mod tests {
         let v6 = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), v4.port());
         connect_in_order(&[v6, v4]).await?;
         Ok(())
+    }
+
+    /// Adresses écrites en chiffres : aucune résolution sur le réseau.
+    #[tokio::test]
+    async fn ac_p6_t9_local_profile_only_reaches_private_addresses() {
+        assert_eq!(targets("8.8.8.8", 443, Hosting::Local).await, Err(LlmError::Unavailable));
+        assert!(targets("8.8.8.8", 443, Hosting::External).await.is_ok_and(|a| a.len() == 1));
+        assert!(targets("127.0.0.1", 443, Hosting::Local).await.is_ok_and(|a| a.len() == 1));
     }
 
     #[test]
