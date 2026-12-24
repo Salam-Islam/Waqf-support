@@ -1,0 +1,5 @@
+<form action="/{{ lang }}/search" role="search" class="recherche" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
+<label for="q">{{ tr.msg("help-search-label") }}</label>
+<input type="search" id="q" name="q" value="{{ text }}" maxlength="100" lang="{{ lang }}" dir="{{ dir }}">
+<button type="submit">{{ tr.msg("help-search") }}</button>
+</form>

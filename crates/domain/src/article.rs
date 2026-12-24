@@ -231,6 +231,9 @@ impl fmt::Debug for ArticleText {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArticleSlug(String);
 
+/// Adresse de la recherche publique (`/{langue}/search`, P4-T2b) : aucune collection ne la prend, sa page serait cachée.
+pub const SEARCH_SLUG: &str = "search";
+
 impl ArticleSlug {
     pub fn parse(input: &str) -> Result<Self, ArticleError> {
         let word = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());

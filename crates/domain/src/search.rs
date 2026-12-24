@@ -107,6 +107,30 @@ pub fn normalize(text: &str) -> String {
     out
 }
 
+/// Les mots cherchés par le public dans le centre d'aide (P4-T2b) : normalisés, chacun une fois, tous exigés, dans
+/// n'importe quel ordre. Jamais vide. Aucun filtre : `tag:x` est un mot comme un autre.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words(Vec<String>);
+
+impl Words {
+    /// `None` : rien ne reste après normalisation (seulement des voyelles, un tatweel…).
+    #[must_use]
+    pub fn parse(text: &SearchText) -> Option<Self> {
+        let mut words: Vec<String> = Vec::new();
+        for word in normalize(text.as_str()).split(' ') {
+            if !word.is_empty() && !words.iter().any(|known| known == word) {
+                words.push(word.to_owned());
+            }
+        }
+        if words.is_empty() { None } else { Some(Self(words)) }
+    }
+
+    #[must_use]
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+}
+
 /// Filtre de la syntaxe de recherche.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {

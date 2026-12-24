@@ -811,7 +811,9 @@ CREATE INDEX ON outbound_emails (message_id);
 --   * live_version remplace current_version_id : absente quand l'article n'est pas visible, elle dit ce que voit le public ;
 --   * title et body_md aussi sur articles : la copie de travail ne crée pas de version, seule une publication en crée ;
 --   * body_html absent : figer un HTML nettoyé figerait aussi un défaut du nettoyage ; le rendu se refait à la lecture (`kb::article_html`, P4-T1d) ;
---   * search_text et tsv absents : la recherche est en P4-T2 (l'ADR 0023 a écarté tsvector).
+--   * search_text et tsv absents (l'ADR 0023 a écarté tsvector) : la recherche publique (P4-T2b, `store::help_public::search`)
+--     normalise les textes à la lecture, 0,1 s pour 300 articles dans la langue, 0,3 à 0,5 s pour 1 000 : une colonne au-delà.
+--   * l'adresse de collection « search » est refusée ([DOM], `SEARCH_SLUG`) : c'est celle de la recherche publique.
 
 -- État : Existe (migration 0099, P4-T1c, `store::article_shelf`), sur articles ET article_versions (figées à la publication) :
 --   products, platforms text[] (codes courts triés, ≤ 10 ; vide : tous), app_version_range text (« >=6.2,<7 », forme

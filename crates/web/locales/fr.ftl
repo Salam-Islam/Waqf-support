@@ -1050,6 +1050,11 @@ setting-sla_urgent_resolution_hours = résolution, priorité urgente
 settings-warn-sent = Un fichier envoyé perd son contenu ; son nom et sa taille restent dans la demande.
 settings-warn-never-closed = La fermeture automatique est sur « jamais » : les demandes ne se ferment pas, donc leurs fichiers envoyés ne seront pas supprimés.
 settings-pace = La fermeture commence dans la minute, la suppression dans l'heure, puis par petits lots. Remettre « jamais » arrête la suite.
+help-search = Chercher
+help-search-label = Chercher dans le centre d'aide
+help-search-none = Aucune réponse ne contient tous ces mots. Essayez avec un seul mot.
+help-search-long = Écrivez { $v } caractères au plus.
+help-search-more = Voici les { $v } premières réponses. Ajoutez un mot pour préciser.
 
 # Effacement d'une personne (P2-T8b2)
 erase-link = Effacer cette personne
