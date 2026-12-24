@@ -105,6 +105,8 @@ where
         put().await?;
         attachments::insert(&mut tx, &message, &stored, now).await?;
     }
+    // Après les fichiers : l'agent choisi n'attend pas leur rangement pour changer sa présence.
+    routing::give(&mut tx, conversation, now, |opened, agent| request.route(opened, agent, now)).await?;
     let mut acked = Acked::Not;
     if let Some((mailbox, to)) = ack {
         acked = ack::enqueue_form(&mut tx, &to, &message, mailbox, now).await?;
@@ -234,7 +236,6 @@ async fn open(
         let change = Change { decided, now, outbox: &[], audit: None };
         write_change(tx, change, AuditActor::System, opening.version).await?;
     }
-    routing::give(tx, conversation, now, |opened, agent| request.route(opened, agent, now)).await?;
     let message: String = sqlx::query_scalar(
         "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, language, created_at)
          VALUES ($1::uuid, 'inbound', $2::uuid, $3, $4, 'epoch'::timestamptz + $5::bigint * interval '1 microsecond')

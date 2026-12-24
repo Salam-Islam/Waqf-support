@@ -23,6 +23,7 @@ use domain::audit::AuditActor;
 use domain::conversation::{Actor, ConversationStatus, Outcome, Priority, Trigger, transition};
 use domain::decide::{Conversation, Decided, Event, State, apply};
 use domain::role::Role;
+use domain::routing::{Draw, pick_assignee};
 use domain::{AgentId, ConversationId, Locale, MessageId, TagId, Timestamp, Version, limits};
 use store::conversation::{Aging, Change, Committed, Due, OutboxKind, RepoError};
 
@@ -141,9 +142,9 @@ const UNSUPPORTED_ESCAPE: &str = "22P05";
 const KEY_PREFIX_MAX_CHARS: usize = 41;
 const KEY_SEGMENT_MAX_CHARS: usize = 80;
 const KEY_SEGMENTS_MAX: usize = 3;
-/// Lignes qu'une réception ajoute au plus : empreinte et demande (et sa langue), ou empreinte et message (et deux
+/// Lignes qu'une réception ajoute au plus : empreinte et demande (sa langue, son assigné et l'avis à celui-ci), ou empreinte et message (et deux
 /// événements).
-const OPENED_MAX_ROWS: usize = 3;
+const OPENED_MAX_ROWS: usize = 5;
 const ADDED_MAX_ROWS: usize = 4;
 const DISK_FULL: &str = "53100";
 
@@ -279,6 +280,31 @@ impl Tables {
         Ok(Outboxed { kind, key: key.to_owned(), subject, queued_at: now, delivery, refused: None })
     }
 
+    /// L'avis « une demande vous est assignée », pour la demande `id` passée à `version`.
+    fn assigned_notice(
+        &self,
+        pending: &[Outboxed],
+        id: ConversationId,
+        agent: AgentId,
+        version: Version,
+        now: Timestamp,
+    ) -> Result<Outboxed, RepoError> {
+        let key = format!("conversation_assigned:{id}:{}", version.get());
+        self.outbox_row(pending, OutboxKind::NotifyAgent, Subject::Assigned { agent, conversation: id }, &key, now)
+    }
+
+    /// La répartition (P1-T13d, modèle de `store::routing`) : la demande neuve `id` va au hasard à un agent assignable ;
+    /// la simulation n'a ni absence ni règle.
+    fn route(&mut self, id: ConversationId, now: Timestamp) -> Result<(), RepoError> {
+        let present: Vec<AgentId> = self.agents.keys().copied().filter(|agent| self.assignable(*agent)).collect();
+        let Some(agent) = pick_assignee(&present, Draw::of(id)) else { return Ok(()) };
+        self.system_events(id, vec![Event::Assigned { agent }], now)?;
+        let version = self.conversations.get(&id).ok_or(RepoError::NotFound)?.conversation.version();
+        let notice = self.assigned_notice(&[], id, agent, version, now)?;
+        self.outbox.push(notice);
+        Ok(())
+    }
+
     /// Le corps de `write_change` : tout est vérifié d'abord, puis tout est écrit d'un coup (tout ou rien, sans copie).
     fn write(&mut self, change: &Change<'_>, expected: Version) -> Result<Committed, RepoError> {
         let decided = change.decided;
@@ -304,10 +330,7 @@ impl Tables {
                     return Err(RepoError::AssigneeUnavailable);
                 }
                 if audit_actor(decided) != AuditActor::Agent(*agent) {
-                    let key = format!("conversation_assigned:{id}:{}", next.version().get());
-                    let subject = Subject::Assigned { agent: *agent, conversation: id };
-                    let row = self.outbox_row(&added, OutboxKind::NotifyAgent, subject, &key, change.now)?;
-                    added.push(row);
+                    added.push(self.assigned_notice(&added, id, *agent, next.version(), change.now)?);
                 }
             }
         }
@@ -513,6 +536,7 @@ impl MemoryRepo {
                     if let Some(to) = language {
                         tables.system_events(new_id, vec![Event::LanguageChanged { to }], now)?;
                     }
+                    tables.route(new_id, now)?;
                     Ingested::Opened(new_id)
                 }
             };
