@@ -24,7 +24,7 @@ use domain::conversation::{Actor, ConversationStatus, Outcome, Priority, Trigger
 use domain::decide::{Conversation, Decided, Event, State, apply};
 use domain::report::Channel;
 use domain::role::Role;
-use domain::routing::{Arrival, Availability, Draw, Given, Roster, give};
+use domain::routing::{Arrival, Availability, Draw, Given, Roster, Routing, give};
 use domain::{AgentId, ConversationId, Locale, MessageId, TagId, Timestamp, Version, limits};
 use store::conversation::{Aging, Change, Committed, Due, OutboxKind, RepoError};
 
@@ -98,6 +98,7 @@ impl Row {
 struct Tables {
     /// Borne de lignes, toutes tables (`MEMORY_MAX_ROWS` par défaut).
     max_rows: usize,
+    routing: Routing,
     conversations: BTreeMap<ConversationId, Row>,
     agents: BTreeMap<AgentId, (Role, AgentState)>,
     tags: BTreeMap<TagId, TagState>,
@@ -143,8 +144,8 @@ const UNSUPPORTED_ESCAPE: &str = "22P05";
 const KEY_PREFIX_MAX_CHARS: usize = 41;
 const KEY_SEGMENT_MAX_CHARS: usize = 80;
 const KEY_SEGMENTS_MAX: usize = 3;
-/// Lignes qu'une réception ajoute au plus : empreinte et demande (sa langue, son assigné et l'avis à celui-ci), ou empreinte et message (et deux
-/// événements).
+/// Lignes qu'une réception ajoute au plus : empreinte et demande (sa langue, son assigné et l'avis à celui-ci), ou
+/// empreinte et message (et deux événements).
 const OPENED_MAX_ROWS: usize = 5;
 const ADDED_MAX_ROWS: usize = 4;
 const DISK_FULL: &str = "53100";
@@ -297,6 +298,9 @@ impl Tables {
     /// La répartition (P1-T13d, modèle de `store::routing`) : la demande neuve `id` va au hasard à un agent assignable ;
     /// la simulation n'a ni absence ni règle.
     fn route(&mut self, id: ConversationId, now: Timestamp) -> Result<(), RepoError> {
+        if self.routing == Routing::Off {
+            return Ok(());
+        }
         let present = self.agents.keys().copied().filter(|agent| self.assignable(*agent));
         let arrival = Arrival { language: None, channel: Channel::Email, tags: vec![] };
         let roster = Roster { agents: present.map(|agent| (agent, Availability::Here)).collect(), ..Roster::default() };
@@ -445,6 +449,11 @@ impl MemoryRepo {
         })
     }
 
+    /// Allume ou coupe la répartition des nouvelles demandes : coupée au départ, une demande naît alors sans assigné.
+    pub fn set_routing(&self, routing: Routing) {
+        self.lock().routing = routing;
+    }
+
     /// Un tag du catalogue (créé ou modifié). Refusé au-delà de la borne de lignes.
     pub fn add_tag(&self, id: TagId, state: TagState) -> Result<(), RepoError> {
         self.transaction(|tables| {
@@ -485,6 +494,7 @@ impl MemoryRepo {
     pub fn with_max_rows(max_rows: usize) -> Self {
         let tables = Tables {
             max_rows,
+            routing: Routing::Off,
             conversations: BTreeMap::new(),
             agents: BTreeMap::new(),
             tags: BTreeMap::new(),
