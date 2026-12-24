@@ -546,7 +546,8 @@ async fn last_inbound(
     sqlx::query_as(
         // Le fil suit le dernier email du client (EMAIL §4), jamais celui d'un tiers rattaché par jeton : ce tiers est
         // un autre contact. `sender_mismatch` ne suffit pas à l'écarter, il marque aussi le premier email d'une
-        // conversation liée, écrit par son propre contact. Citable : cet
+        // conversation liée, écrit par son propre contact. Demande du formulaire : l'email de l'adresse tapée porte une
+        // autre fiche que la fiche provisoire, il compte quand même. Citable : cet
         // email est aussi le dernier reçu, écrit par un humain et pas « rattaché sans authentification » (usurpation
         // possible). On ne retombe jamais sur un message plus ancien que celui auquel l'agent répond.
         "SELECT e.rfc_message_id, e.references_ids, m.body_new_text, m.body_text,
@@ -555,7 +556,10 @@ async fn last_inbound(
                       AND (n.created_at, n.id) > (m.created_at, m.id) AND ($2::uuid IS NULL OR n.id < $2::uuid)),
                 e.raw_sha256
          FROM messages m JOIN email_meta e ON e.message_id_pk = m.id JOIN conversations c ON c.id = m.conversation_id
-         WHERE m.conversation_id = $1::uuid AND m.kind = 'inbound' AND m.author_contact_id = c.contact_id
+         WHERE m.conversation_id = $1::uuid AND m.kind = 'inbound'
+           AND (m.author_contact_id = c.contact_id
+                OR (c.channel = 'widget' AND EXISTS (SELECT 1 FROM contacts k WHERE k.id = c.contact_id
+                                                       AND k.unverified_email = e.from_address)))
            AND ($2::uuid IS NULL OR m.id < $2::uuid)
          ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
     )

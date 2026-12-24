@@ -161,6 +161,11 @@ async fn ac_p2_t24_filters_by_actor_and_family() -> R {
     assert_eq!(codes(format!("?actor={other}")).await?, ["article.created", "reply.held"]);
     assert_eq!(codes(format!("?actor={id}&family=tags")).await?, ["tag.created"]);
     assert_eq!(codes("?actor=&family=".into()).await?.len(), 4, "filtres vides : tout");
+    let (_, page) = open(&app, &format!("/admin/audit?actor={id}&family=tags"), &cookie, "fr").await?;
+    let kept: Vec<&str> =
+        page.split("<option").filter(|o| o.split('>').next().is_some_and(|t| t.contains("selected"))).collect();
+    assert_eq!(kept.len(), 2, "un compte, une famille : {kept:?}");
+    assert!(kept.iter().any(|o| o.contains(&id)) && kept.iter().any(|o| o.contains("\"tags\"")), "{kept:?}");
     for bad in ["?family=nope", "?actor=1", "?before=x", "?before=0", "?before=-3"] {
         let status = open(&app, &format!("/admin/audit{bad}"), &cookie, "fr").await?.0;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");

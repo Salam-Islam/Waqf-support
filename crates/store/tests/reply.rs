@@ -320,6 +320,54 @@ async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send() -> TestResult {
     Ok(())
 }
 
+/// P3-T1d3 : une demande du formulaire part à l'adresse tapée, montrée non confirmée, la même dans la liste, la page, la
+/// recherche et l'envoi. Une fiche provisoire venue d'ailleurs n'a toujours pas d'adresse où répondre.
+#[tokio::test]
+async fn ac_p3_t1d_form_request_shows_unverified_address() -> TestResult {
+    const TYPED: &str = "nadia@example.net";
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = fixture(&pool, &[], true).await?;
+    sqlx::query("UPDATE contacts SET unverified_email = $1").bind(TYPED).execute(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    assert_eq!(recipient::primary(&mut conn, &id.to_string()).await?, None, "pas une demande du formulaire");
+    sqlx::query("UPDATE conversations SET channel = 'widget'").execute(&pool).await?;
+    let sent = recipient::primary(&mut conn, &id.to_string()).await?.ok_or("sans destinataire")?;
+    assert_eq!((sent.email.as_str(), sent.verified), (TYPED, false));
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
+    let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
+    let head = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?.head;
+    assert_eq!(
+        (head.contact_email.as_deref(), head.contact_email_confirmed, head.from_form),
+        (Some(TYPED), false, true)
+    );
+    let sla = inbox::SlaClock { policy: domain::sla::SlaPolicy::default(), now: domain::Timestamp::EPOCH };
+    let list = inbox::list(&mut conn, InboxView::Open, AgentId::parse(AGENT)?, None, inbox::ListFilter::default(), sla)
+        .await?;
+    assert_eq!(list.rows.first().and_then(|r| r.contact_email.as_deref()), Some(TYPED));
+    for (query, found) in [("from:Nadia@example.net", 1), ("from:omar@example.net", 0)] {
+        let page = store::search::find(
+            &mut conn,
+            &domain::search::Query::parse(&domain::search::SearchText::parse(query)?.ok_or("vide")?)?,
+            None,
+        )
+        .await?;
+        assert_eq!(page.rows.len(), found, "{query}");
+        assert!(page.rows.iter().all(|r| r.contact_email.as_deref() == Some(TYPED)));
+    }
+    let app = app_pool(&pool).await?;
+    let (decided, _) = reply(&app, id).await?;
+    queue(&app, &decided, "Bonjour").await?;
+    let frozen: Option<String> = sqlx::query_scalar("SELECT recipient FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(frozen.as_deref(), Some(TYPED));
+    // Une adresse de la fiche, si elle en a une un jour, passe avant celle qui a été tapée.
+    sqlx::query("INSERT INTO contact_emails (email, contact_id) SELECT 'karim@example.net', id FROM contacts")
+        .execute(&pool)
+        .await?;
+    let sent = recipient::primary(&mut conn, &id.to_string()).await?.ok_or("sans destinataire")?;
+    assert_eq!(sent.email, "karim@example.net");
+    Ok(())
+}
+
 /// P1-T22i (F-INBOX-9) : l'adresse est confirmée quand tous les emails qu'elle a écrits dans cette demande ont un DMARC
 /// `pass` du serveur de confiance pour son domaine exact. Un seul email sans preuve, ou aucun email d'elle, et l'alerte
 /// reste. Les emails d'une autre adresse, ou d'une autre demande, ne comptent ni pour ni contre.

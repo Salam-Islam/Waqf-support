@@ -53,7 +53,6 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::LOCALE_MAX_BYTES, 35);
     assert_eq!(limits::TEAM_PAGE_MAX, 500); // P5-T14d2a
     assert_eq!(limits::LOCALE_SUBTAG_MAX_BYTES, 8);
-    assert_eq!(limits::TAG_FORM_MAX_BYTES, 8_192); // P2-T26a
     assert_eq!(limits::HTTP_BODY_MAX_BYTES, limits::MIB);
     assert_eq!(limits::AUTH_BODY_MAX_BYTES, 65_536); // audit du 22 déc. 2026 (10-W10)
     assert_eq!(limits::REPLY_FORM_MAX_BYTES, 244_096); // PLAN P1-T9a2
@@ -320,4 +319,10 @@ fn ac_p4_t2_public_limits_match_brief() {
 #[test]
 fn ac_p2_t8a_settings_form_limit() {
     assert_eq!(limits::SETTINGS_FORM_MAX_BYTES, 1_024);
+}
+
+/// P2-T26a : formulaire de modification d'une étiquette.
+#[test]
+fn ac_p2_t26_tag_form_limit() {
+    assert_eq!(limits::TAG_FORM_MAX_BYTES, 8_192);
 }

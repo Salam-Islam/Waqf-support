@@ -201,7 +201,9 @@ pub async fn thread_index(
     // Une demande effacée (P2-T8b) n'est candidate à rien : l'email ouvre une demande neuve.
     let rows = sqlx::query(
         "SELECT c.id::text AS id, c.status::text AS status, EXISTS (SELECT 1 FROM contact_emails ce
-                WHERE ce.contact_id = c.contact_id AND ce.email = $2::citext) AS contact
+                WHERE ce.contact_id = c.contact_id AND ce.email = $2::citext)
+                OR (c.channel = 'widget' AND EXISTS (SELECT 1 FROM contacts k
+                    WHERE k.id = c.contact_id AND k.unverified_email = $2::citext)) AS contact
          FROM conversations c WHERE c.id = ANY($1::uuid[])
            AND NOT EXISTS (SELECT 1 FROM contacts k WHERE k.id = c.contact_id AND k.erased_at IS NOT NULL)",
     )

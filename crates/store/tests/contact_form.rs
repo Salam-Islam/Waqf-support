@@ -197,7 +197,7 @@ async fn create(
 
 fn created(done: Creation) -> TestResult<ConversationId> {
     match done {
-        Creation::Created { conversation } => Ok(conversation),
+        Creation::Created { conversation, ack_dropped: false } => Ok(conversation),
         other => Err(format!("création attendue : {other:?}").into()),
     }
 }
@@ -406,6 +406,7 @@ async fn ac_p3_t1_kept_reply_has_no_personal_data_and_expires() -> TestResult {
 const FROM: &str = "support@example.org";
 const HOUR: Duration = Duration::from_hours(1);
 const DAY: Duration = Duration::from_hours(24);
+const DAY_SECS: i64 = 86_400;
 
 /// La boîte d'envoi des accusés du formulaire et un compte d'agent.
 async fn mailbox(admin: &PgPool) -> TestResult<MailboxId> {
@@ -422,6 +423,12 @@ async fn mailbox(admin: &PgPool) -> TestResult<MailboxId> {
 
 /// Demande `n`, accusés allumés : le sien est-il en file ? La création ne le dit pas, seule la base le sait.
 async fn acked(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResult<bool> {
+    let (acked, dropped) = submitted(pool, n, email, at).await?;
+    if dropped { Err("accusé abandonné".into()) } else { Ok(acked) }
+}
+
+/// Un accusé est en file ; il a été abandonné.
+async fn submitted(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResult<(bool, bool)> {
     let submission = Submission {
         email: email.to_owned(),
         message: MESSAGE.to_owned(),
@@ -433,13 +440,16 @@ async fn acked(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResult<b
     let request = submission.admit(&DisposableDomains::default(), &Easy)?;
     let from = EmailAddress::parse(FROM)?;
     match store::contact_form::create(pool, &request, &key(n)?, Some(&from), at).await? {
-        Creation::Created { conversation } => Ok(sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM outbox o JOIN messages m ON m.id = o.message_id
+        Creation::Created { conversation, ack_dropped } => Ok((
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM outbox o JOIN messages m ON m.id = o.message_id
                             WHERE o.kind = 'ack_email' AND m.conversation_id = $1::uuid)",
-        )
-        .bind(conversation.to_string())
-        .fetch_one(pool)
-        .await?),
+            )
+            .bind(conversation.to_string())
+            .fetch_one(pool)
+            .await?,
+            ack_dropped,
+        )),
         other => Err(format!("création attendue : {other:?}").into()),
     }
 }
@@ -503,16 +513,33 @@ async fn ac_p3_t1c_form_ack_one_per_address_and_day() -> TestResult {
     for (n, email) in [(2, "nadia+un@example.net"), (3, "Nadia+deux@example.net"), (4, "nadia@example.net")] {
         assert!(!acked(&pool, n, email, after(DAY - Duration::from_micros(1))?).await?, "{email}");
     }
-    assert!(acked(&pool, 5, "nadia@example.net", after(DAY)?).await?);
+    // Vingt-quatre heures depuis son départ, plus tard que son écriture s'il a été différé.
+    let later = "UPDATE outbox SET not_before = not_before + interval '1 hour'";
+    sqlx::query(later).execute(&admin).await?;
+    assert!(!acked(&pool, 7, "nadia@example.net", after(DAY)?).await?);
+    assert!(acked(&pool, 5, "nadia@example.net", after(DAY + HOUR)?).await?);
     // Un accusé d'email du même jour compte aussi.
     sqlx::query("UPDATE conversations SET channel = 'email'").execute(&admin).await?;
-    assert!(!acked(&pool, 6, "nadia@example.net", after(DAY + HOUR)?).await?);
+    assert!(!acked(&pool, 6, "nadia@example.net", after(DAY + HOUR + HOUR)?).await?);
     assert_eq!(count(&admin, ACKS).await?, 2);
     Ok(())
 }
 
-/// Au-delà de `WIDGET_ACK_DOMAIN_MAX_PER_HOUR` vers un domaine, ou de `WIDGET_ACK_MAX_PER_HOUR` en tout, la demande existe
-/// sans accusé ; une heure plus tard, de nouveau.
+/// Heures pleines de départ prévues pour les accusés, comptées depuis celle de `now()`, avec leur nombre.
+async fn departures(admin: &PgPool) -> TestResult<Vec<(i64, i64)>> {
+    let hour = 3_600_000_000_i64;
+    Ok(sqlx::query_as(
+        "SELECT floor(extract(epoch FROM not_before) * 1000000 / $2)::bigint - $1, count(*) FROM outbox
+         WHERE kind = 'ack_email' AND next_attempt_at = not_before GROUP BY 1 ORDER BY 1",
+    )
+    .bind(now()?.as_unix_micros().div_euclid(hour))
+    .bind(hour)
+    .fetch_all(admin)
+    .await?)
+}
+
+/// P3-T1d2 : au-delà de `WIDGET_ACK_DOMAIN_MAX_PER_HOUR` vers un domaine, ou de `WIDGET_ACK_MAX_PER_HOUR` en tout, l'accusé
+/// attend la première heure pleine où il reste de la place ; un domaine saturé ne retarde pas les autres.
 #[tokio::test]
 async fn ac_p3_t1c_form_acks_capped_per_domain_and_in_total() -> TestResult {
     let (admin, _db) = testkit::db::fresh().await?;
@@ -524,13 +551,103 @@ async fn ac_p3_t1c_form_acks_capped_per_domain_and_in_total() -> TestResult {
     for n in 0..per_domain {
         assert!(acked(&pool, n, &format!("v{n}@example.net"), now()?).await?);
     }
-    assert!(!acked(&pool, 100, "v100@Example.NET", now()?).await?, "domaine");
+    assert_eq!(ack::deferred(&pool, now()?).await?, 0, "rien n'attend tant qu'il reste de la place");
+    assert!(acked(&pool, 100, "v100@Example.NET", now()?).await?);
+    assert_eq!(departures(&admin).await?, [(0, i64::from(per_domain)), (1, 1)], "domaine");
     for n in per_domain..total {
         assert!(acked(&pool, n, &format!("v@d{n}.example.com"), now()?).await?);
     }
-    assert!(!acked(&pool, 101, "v@autre.example.com", now()?).await?, "total");
+    assert!(acked(&pool, 101, "v@autre.example.com", now()?).await?);
+    assert_eq!(departures(&admin).await?, [(0, i64::from(total)), (1, 2)], "total");
+    assert_eq!(ack::deferred(&pool, now()?).await?, 2);
     assert_eq!(count(&admin, "SELECT count(*) FROM conversations").await?, i64::from(total) + 2);
+    // L'accusé différé n'est pas réservé avant son heure ; il l'est ensuite, avant l'abandon des trop vieux.
+    sqlx::query("UPDATE outbox SET sent_at = created_at WHERE not_before = created_at").execute(&admin).await?;
+    let hour = 3_600_000_000_i64;
+    let start = Timestamp::from_unix_micros((now()?.as_unix_micros().div_euclid(hour) + 1) * hour)?;
+    let before = start.checked_sub(Duration::from_micros(1))?;
+    assert!(ack::claim(&pool, &cap(), before).await?.is_none(), "pas avant son heure");
+    assert_eq!(ack::sweep(&pool, &cap(), limits::ACK_MAX_AGE, start).await?, 0);
+    assert_eq!(ack::deferred(&pool, start).await?, 0, "leur heure est venue");
+    let claimed = ack::claim(&pool, &cap(), start).await?.ok_or("aucun accusé réservé")?;
+    assert_eq!(claimed.to, "v100@example.net");
     assert!(acked(&pool, 102, "v102@example.net", after(HOUR)?).await?);
+    assert_eq!(departures(&admin).await?, [(0, i64::from(total)), (1, 3)], "les différés comptent dans leur heure");
+    Ok(())
+}
+
+/// Toutes les heures prises, l'accusé est abandonné, jamais la demande.
+#[tokio::test]
+async fn ac_p3_t1d_ack_dropped_when_every_hour_is_taken() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let from = mailbox(&admin).await?;
+    let hours = i64::from(limits::WIDGET_ACK_DEFER_MAX_HOURS);
+    let taken = "WITH k AS (INSERT INTO contacts DEFAULT VALUES RETURNING id),
+           c AS (INSERT INTO conversations (contact_id, channel, status, status_since, mailbox_id)
+                 SELECT id, 'widget', 'open', now(), $4::uuid FROM k RETURNING id),
+           m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                 SELECT c.id, 'inbound', k.id, 'x' FROM c, k RETURNING id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, created_at, not_before, next_attempt_at)
+         SELECT 'ack_email', 'ack:' || h || ':' || n, '{}', m.id, h || 'x' || n || '@example.net', t.at,
+                t.at + h * interval '1 hour', t.at + h * interval '1 hour'
+         FROM m, generate_series(0, $1) AS h, generate_series(1, $2) AS n,
+              (SELECT 'epoch'::timestamptz + $3::bigint * interval '1 microsecond' AS at) t";
+    sqlx::query(taken)
+        .bind(hours)
+        .bind(i64::from(limits::WIDGET_ACK_DOMAIN_MAX_PER_HOUR))
+        .bind(now()?.as_unix_micros())
+        .bind(from.to_string())
+        .execute(&admin)
+        .await?;
+    let taken = submitted(&pool, 1, "nadia@example.net", now()?).await?;
+    assert_eq!(taken, (false, true), "toutes les heures de ce domaine sont prises");
+    assert_eq!(count(&admin, "SELECT count(*) FROM conversations").await?, 2);
+    assert!(acked(&pool, 2, "nadia@example.com", now()?).await?, "un autre domaine part tout de suite");
+    // La dernière heure se libère : elle sert.
+    let free = "DELETE FROM outbox WHERE ctid = (SELECT ctid FROM outbox ORDER BY not_before DESC LIMIT 1)";
+    sqlx::query(free).execute(&admin).await?;
+    assert!(acked(&pool, 3, "omar@example.net", now()?).await?);
+    assert_eq!(departures(&admin).await?.last(), Some(&(hours, i64::from(limits::WIDGET_ACK_DOMAIN_MAX_PER_HOUR))));
+    Ok(())
+}
+
+/// Les liens de suivi échus ou révoqués depuis plus de `ACCESS_TRACE_KEEP` sont oubliés, par lots ; jamais un lien valable.
+#[tokio::test]
+async fn ac_p3_t1d_expired_tracking_tokens_purged() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    created(create(&pool, &request(1, EMAIL, MESSAGE)?, &key(1)?, now()?).await?)?;
+    let keep = i64::try_from(limits::ACCESS_TRACE_KEEP.as_secs())?;
+    // (octet, échu il y a, révoqué il y a), en secondes ; négatif : à venir.
+    let tokens: [(i32, i64, Option<i64>); 5] = [
+        (1, keep + 1, None),
+        (2, -DAY_SECS, Some(keep + 1)),
+        (3, keep, None),
+        (4, -DAY_SECS, Some(keep)),
+        (5, -DAY_SECS, None),
+    ];
+    for (byte, expired, revoked) in tokens {
+        // Un seul jeton sans révocation par demande : chacun a la sienne.
+        sqlx::query(
+            "WITH t AS (SELECT 'epoch'::timestamptz + $4::bigint * interval '1 microsecond' AS now),
+                  c AS (INSERT INTO conversations (contact_id, channel, status, status_since)
+                        SELECT contact_id, 'widget', 'open', now() FROM conversations LIMIT 1 RETURNING id)
+             INSERT INTO tracking_tokens (token_hash, conversation_id, created_at, expires_at, revoked_at)
+             SELECT sha256($1::text::bytea), c.id, t.now - interval '1 year', t.now - $2 * interval '1 second',
+                    t.now - $3 * interval '1 second' FROM c, t",
+        )
+        .bind(byte)
+        .bind(expired)
+        .bind(revoked)
+        .bind(now()?.as_unix_micros())
+        .execute(&admin)
+        .await?;
+    }
+    assert_eq!(store::access_purge::purge(&pool, now()?).await?, 2);
+    let kept = "SELECT count(*) FROM tracking_tokens WHERE token_hash IN (sha256('3'), sha256('4'), sha256('5'))";
+    assert_eq!((count(&admin, kept).await?, count(&admin, "SELECT count(*) FROM tracking_tokens").await?), (3, 3));
+    assert_eq!(store::access_purge::purge(&pool, now()?).await?, 0);
     Ok(())
 }
 
