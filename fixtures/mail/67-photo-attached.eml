@@ -1,0 +1,19 @@
+From: Nadia <nadia@example.net>
+To: support@example.org
+Subject: =?utf-8?B?UGhvdG8gZGUgbCfDqWNyYW4=?=
+Date: Mon, 07 Dec 2026 09:07:00 +0100
+Message-ID: <a67@example.net>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b67"
+
+--b67
+Content-Type: text/plain; charset=utf-8
+
+Voici une photo.
+--b67
+Content-Type: image/jpeg
+Content-Disposition: attachment; filename="ecran.jpg"
+Content-Transfer-Encoding: base64
+
+/9j/4AAQSkZJRg==
+--b67--
