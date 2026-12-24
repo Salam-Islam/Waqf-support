@@ -5,10 +5,11 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
+use domain::organisation::{Organisation, Typed};
 use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
 use domain::signature::Signatures;
 use domain::{AgentId, Timestamp};
-use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{Connection, PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 
 use crate::audit::{self, AuditStoreError};
 use crate::conversation::RepoError;
@@ -100,14 +101,14 @@ impl Live {
 type Row = (i64, Vec<Option<i32>>, i64, Vec<Option<i32>>);
 
 /// Les réglages en vigueur : ceux de la base, sinon ceux du serveur.
-pub async fn load(pool: &PgPool, server: &ServiceSettings) -> Result<Loaded, RepoError> {
+pub async fn load(db: impl PgExecutor<'_>, server: &ServiceSettings) -> Result<Loaded, RepoError> {
     let row: Row = sqlx::query_as(
         "SELECT everyday_version, ARRAY[auto_resolve_hours, reply_cancel_secs, sla_low_first_hours,
                 sla_low_resolution_hours, sla_normal_first_hours, sla_normal_resolution_hours, sla_high_first_hours,
                 sla_high_resolution_hours, sla_urgent_first_hours, sla_urgent_resolution_hours],
                 lasting_version, ARRAY[auto_close_hours, raw_days, sent_file_days] FROM service_settings",
     )
-    .fetch_one(pool)
+    .fetch_one(db)
     .await?;
     read(row, server)
 }
@@ -226,9 +227,11 @@ pub async fn save_lasting(
     }
     let version: i64 = sqlx::query_scalar(
         "UPDATE service_settings SET lasting_version = lasting_version + 1, auto_close_hours = ($1::int[])[1],
-           raw_days = ($1::int[])[2], sent_file_days = ($1::int[])[3] RETURNING lasting_version",
+           raw_days = ($1::int[])[2], sent_file_days = ($1::int[])[3],
+           privacy_updated_at = to_timestamp($2::bigint / 1000000.0) RETURNING lasting_version",
     )
     .bind(ints(&to)?)
+    .bind(now.as_unix_micros())
     .fetch_one(&mut *tx)
     .await?;
     audit_changes(&mut tx, cap.agent(), &Lasting::FIELDS, seen == 0, &from, &to).await?;
@@ -296,6 +299,90 @@ pub async fn save_signatures(
             append_change(&mut tx, cap.agent(), details).await?;
         }
     }
+    tx.commit().await?;
+    Ok(Saved::Changed)
+}
+
+/// L'association (P2-T34), la version de ce groupe, et le jour (UTC) du dernier changement de la politique.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredOrganisation {
+    pub organisation: Option<Organisation>,
+    pub version: i64,
+    pub updated: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct OrganisationRow {
+    org_version: i64,
+    /// Vides quand il n'y a pas d'association.
+    texts: Vec<String>,
+    org_outside_eu: bool,
+    updated: Option<String>,
+}
+
+/// L'association en base.
+pub async fn organisation(conn: &mut PgConnection) -> Result<StoredOrganisation, RepoError> {
+    let row: OrganisationRow = sqlx::query_as(
+        "SELECT org_version, coalesce(org_outside_eu, false) AS org_outside_eu,
+                to_char(privacy_updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS updated,
+                array_replace(ARRAY[org_name, org_address, org_contact, org_host, org_mail_host, org_backup_days::text]::text[],
+                              NULL, '') AS texts
+         FROM service_settings",
+    )
+    .fetch_one(conn)
+    .await?;
+    let [name, address, contact, host, mail_host, backup_days] =
+        <[String; 6]>::try_from(row.texts).map_err(|_| RepoError::Corrupt)?;
+    let typed = Typed { name, address, contact, host, mail_host, backup_days, outside_eu: row.org_outside_eu };
+    let organisation = Organisation::parse(&typed).map_err(|_| RepoError::Corrupt)?;
+    Ok(StoredOrganisation { organisation, version: row.org_version, updated: row.updated })
+}
+
+/// Ce que montre la politique de confidentialité, lu en base : l'association, et les réglages en vigueur.
+pub async fn privacy(conn: &mut PgConnection, live: &Live) -> Result<(StoredOrganisation, ServiceSettings), RepoError> {
+    let stored = organisation(conn).await?;
+    Ok((stored, load(conn, &live.server).await?.settings))
+}
+
+/// Enregistre l'association (quotidien, D17) ou la retire (`None`), si la page montrait encore la version en vigueur
+/// (`seen`). Une ligne `settings.changed`, sans les textes.
+pub async fn save_organisation(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    new: Option<&Organisation>,
+    seen: i64,
+    now: Timestamp,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let old = organisation(&mut tx).await?;
+    if old.version != seen {
+        return Err(SaveError::Stale);
+    }
+    if old.organisation.as_ref() == new {
+        return Ok(Saved::Unchanged);
+    }
+    let days = new.map(|new| i32::from(new.backup_days()));
+    let typed = new.map(Organisation::typed);
+    let typed = typed.as_ref();
+    sqlx::query(
+        "UPDATE service_settings SET org_version = org_version + 1, org_name = $1, org_address = $2, org_contact = $3,
+           org_host = $4, org_mail_host = $5, org_backup_days = $6, org_outside_eu = $7,
+           privacy_updated_at = to_timestamp($8::bigint / 1000000.0)",
+    )
+    .bind(typed.map(|t| &t.name))
+    .bind(typed.map(|t| &t.address))
+    .bind(typed.map(|t| &t.contact))
+    .bind(typed.map(|t| &t.host))
+    .bind(typed.map(|t| &t.mail_host))
+    .bind(days)
+    .bind(typed.map(|t| t.outside_eu))
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("organisation")?))?;
+    append_change(&mut tx, cap.agent(), details).await?;
     tx.commit().await?;
     Ok(Saved::Changed)
 }

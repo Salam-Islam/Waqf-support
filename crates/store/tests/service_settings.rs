@@ -6,6 +6,7 @@ use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role, sqlstate};
 use domain::authz::{
     CanChangeSensitiveSettings, CanChangeSettings, can_change_sensitive_settings, can_change_settings,
 };
+use domain::organisation::{Organisation, Typed};
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::service_settings::{Everyday, Lasting, ServiceSettings};
 use domain::signature::Signatures;
@@ -368,5 +369,94 @@ async fn ac_p2_t32_database_refuses_bad_signatures() -> R {
     {
         assert_eq!(sqlstate(update(bad.clone()).await)?.as_deref(), Some(CHECK_VIOLATION), "{bad:?}");
     }
+    Ok(())
+}
+
+fn association(name: &str) -> R<Organisation> {
+    let typed = Typed {
+        name: name.into(),
+        address: "1 rue des Exemples\n75000 Paris, France".into(),
+        contact: "donnees@example.org".into(),
+        host: "Hébergeur Exemple, France".into(),
+        mail_host: "Courrier Exemple, Suisse".into(),
+        backup_days: "35".into(),
+        outside_eu: true,
+    };
+    Ok(Organisation::parse(&typed).map_err(|e| format!("{e:?}"))?.ok_or("association absente")?)
+}
+
+/// P2-T34 : l'association s'enregistre et se retire entière, avec sa propre version ; au journal, sans ses textes.
+#[tokio::test]
+async fn ac_p2_t34_organisation_saved_stale_removed_and_audited() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let (cap, new) = (everyday_cap()?, association("Association Exemple")?);
+    let empty = service_settings::organisation(&mut conn).await?;
+    assert_eq!((empty.organisation, empty.version, empty.updated), (None, 0, None));
+    let saved = service_settings::save_organisation(&mut conn, &cap, Some(&new), 0, now()?).await?;
+    assert_eq!(saved, Saved::Changed);
+    let stored = service_settings::organisation(&mut conn).await?;
+    assert_eq!((stored.organisation, stored.version), (Some(new.clone()), 1));
+    assert_eq!(stored.updated.as_deref(), Some("2027-01-15"));
+    let same = service_settings::save_organisation(&mut conn, &cap, Some(&new), 1, now()?).await?;
+    assert_eq!(same, Saved::Unchanged);
+    let stale = service_settings::save_organisation(&mut conn, &cap, None, 0, now()?).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    assert_eq!(service_settings::save_organisation(&mut conn, &cap, None, 1, now()?).await?, Saved::Changed);
+    assert_eq!(service_settings::organisation(&mut conn).await?.organisation, None);
+    let entries: Vec<(String, String)> =
+        sqlx::query_as("SELECT action, details::text FROM audit.audit_log ORDER BY seq").fetch_all(&pool).await?;
+    let entry = ("settings.changed".to_owned(), "{\"setting\": \"organisation\"}".to_owned());
+    assert_eq!(entries, [entry.clone(), entry]);
+    Ok(())
+}
+
+/// Une durée de conservation changée date aussi la politique, et `privacy` rend les durées en vigueur.
+#[tokio::test]
+async fn ac_p2_t34_retention_change_dates_the_policy() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    reauthenticated(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let before = now()?.checked_sub(std::time::Duration::from_secs(10 * 86_400))?;
+    service_settings::save_organisation(&mut conn, &everyday_cap()?, Some(&association("A")?), 0, before).await?;
+    let live = Live::new(ServiceSettings::default());
+    let (stored, settings) = service_settings::privacy(&mut conn, &live).await?;
+    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-05"), [0, 0, 0]));
+    let (session, token) =
+        (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
+    let reauth = SettingsReauth { session: &session, token: &token };
+    let lasting = Lasting::from_values([720, 90, 365])?;
+    service_settings::save_lasting(&mut conn, &lasting_cap()?, reauth, &live, lasting, 0, now()?).await?;
+    let (stored, settings) = service_settings::privacy(&mut conn, &live).await?;
+    assert_eq!((stored.updated.as_deref(), settings.lasting().values()), (Some("2027-01-15"), [720, 90, 365]));
+    Ok(())
+}
+
+/// La base refuse une association incomplète ou hors bornes.
+#[tokio::test]
+async fn ac_p2_t34_database_refuses_a_partial_organisation() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    service_settings::save_organisation(&mut conn, &everyday_cap()?, Some(&association("A")?), 0, now()?).await?;
+    for bad in [
+        "org_name = NULL",
+        "org_outside_eu = NULL",
+        "org_name = repeat('é', 121)",
+        "org_host = E'a\\nb'",
+        "org_mail_host = ' a'",
+        "org_contact = 'a'",
+        "org_backup_days = 0",
+        "org_backup_days = 3651",
+        "privacy_updated_at = NULL",
+    ] {
+        let sql = format!("UPDATE service_settings SET {bad}");
+        let refused = sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await;
+        assert_eq!(sqlstate(refused)?.as_deref(), Some(CHECK_VIOLATION), "{bad}");
+    }
+    sqlx::query("UPDATE service_settings SET org_name = repeat('é', 120)").execute(&pool).await?;
     Ok(())
 }

@@ -50,7 +50,7 @@ personne. « Clé » : la clé d'accès est redemandée au moment du geste (§1,
 | D3 | Données d'une personne | Exporter ou effacer un contact (RGPD, F-CONTACT-4) | non | non | clé | clé | |
 | D22 | Administrer le bot | Importer, exporter, caviarder une version | non | non | clé | clé | |
 | D16 | Gérer l'équipe | Inviter un agent ou un observateur, changer son rôle entre ces deux-là, donner ou retirer ses droits en plus, désactiver ou réactiver son compte, fermer ses sessions | non | non | clé | clé | |
-| D17 | Réglages courants | Délais et objectifs de réponse, signatures, horaires, équipes, widget, bac à sable de l'IA, couper ou relancer l'IA (avec la clé) | non | non | oui | oui | |
+| D17 | Réglages courants | Délais et objectifs de réponse, signatures, association et politique de confidentialité, horaires, équipes, widget, bac à sable de l'IA, couper ou relancer l'IA (avec la clé) | non | non | oui | oui | |
 | D18 | Journal d'audit | Consulter le journal | non | non | oui | oui | |
 | D19 | Gérer les administrateurs | Nommer ou retirer un administrateur, désactiver son compte | non | non | non | clé | |
 | D20 | Réglages sensibles | Boîtes mail connectées, durées de conservation, clôture automatique, modèles et budgets de l'IA | non | non | non | clé | |
@@ -424,7 +424,7 @@ entières, jamais le jour en cours.
   - **AC-ADMIN-1-2** (P2-T8a2) : la page « Délais et conservation » montre chaque réglage avec ses limites et la valeur conseillée ; une saisie refusée nomme le réglage et reste affichée ; ce qui ferme ou supprime passe par une page qui montre avant, après et le nombre d'éléments touchés, puis par la clé du propriétaire ; un administrateur lit ces durées sans les changer ; les écrans suivent un réglage enregistré sans redémarrer.
 - **F-ADMIN-2** : **journal d'audit** consultable et exportable, chaîné par hachage et exporté chaque jour vers un stockage immuable (Object Lock).
 - **F-GDPR-1** : durées de rétention appliquées par un job au moins quotidien (valeurs par défaut dans SECURITY.md §7).
-- **F-GDPR-2** : registre des traitements et politique de confidentialité publiés (textes fournis par l'association).
+- **F-GDPR-2** : registre des traitements (tenu par l'association, hors de l'outil) et politique de confidentialité publiée. L'association saisit ses informations dans l'application (nom, adresse, contact, hébergeur, messagerie, sauvegardes) ; l'outil fournit le texte en FR, AR et EN, avec les durées en vigueur. Rien n'est en ligne tant que tout n'est pas rempli.
 - **F-GDPR-3** : export complet des données de l'association (portabilité, sortie d'outil) : base + fichiers, avec un format documenté. Réservé au propriétaire (D21, SPEC §0).
 
 ## 17. Recherche (F-SEARCH)

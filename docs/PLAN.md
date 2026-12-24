@@ -695,6 +695,9 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
   - **[ ] a — Base et règles** : code stable, libellés FR, AR et EN, ordre, retrait sans effacement (une ancienne demande garde son code), borne dans `domain::limits`. Les codes libres des articles (P4-T1c) y sont rattachés. Tests : `ac_p2_t33_catalogue_starts_empty`, `ac_p2_t33_retired_code_stays_readable`.
   - **[ ] b — Écran** dans les réglages (droit D17), clavier et arabe. Tests : `ac_p2_t33_fields_hidden_while_empty`.
   Débloque : P2-T28 (reste), P2-T29b, P3-T3c2, P4-T4, le bloc « Marquer » du bot (P5) et les filtres de P6-T2b.
+- **[x] P2-T34 — Association et politique de confidentialité** (F-GDPR-2, ajoutée le 24 déc. 2026 ; migration 0121). Page `/admin/organisation` (droit D17) : nom, adresse, contact, hébergeur, messagerie, prestataire hors de l'UE, âge maximal d'une sauvegarde ; vide au départ, rien dans le code. Dès qu'elle est remplie, la politique est en ligne en FR, AR et EN sur `/privacy/{lang}` ; elle n'annonce que les durées en vigueur. `widget_privacy` devient facultatif. Tests : `ac_p2_t34_*`.
+  Le lot complète `docs/SECURITY.md` §3 (route publique). Texte changé par une livraison : avancer aussi sa date (`privacy_updated_at`) par une migration. Avant une mise en ligne réelle : `deploy/staging/backup.sh` garde les 5 dernières sauvegardes `avant-migration` sans limite d'âge, or la politique annonce un âge maximal ; les purger aussi par âge.
+  À changer dans le texte **avant** : d'allumer une IA qui lit les messages (P6-T5 ; `ac_p2_t34_no_ai_while_the_policy_says_so` y veille), et de mettre le bot en ligne (P5-T4, dire ce qu'il garde). Restent hors de l'outil : le registre des traitements, l'avis d'un juriste sur les données religieuses (article 9 du RGPD), la relecture de l'arabe.
 
 ## P3 — Widget (≈ 8 sessions)
 

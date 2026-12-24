@@ -54,7 +54,7 @@ impl Site {
         let easiest = Difficulty::parse(limits::WIDGET_POW_MIN_BITS).ok_or("difficulté")?;
         let privacy = PrivacyUrls::parse("https://www.example.org/vie-privee", None, None)?;
         let mailbox = EmailAddress::parse(MAILBOX)?;
-        let form = ContactForm::new(Vec::new(), DisposableDomains::default(), easiest, mailbox, privacy);
+        let form = ContactForm::new(Vec::new(), DisposableDomains::default(), easiest, mailbox, Some(privacy));
         Ok(Self { app: web::router_with_contact_form(settings, pool, Arc::clone(&clock) as _, form)?, clock })
     }
 

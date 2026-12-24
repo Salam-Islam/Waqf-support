@@ -1,0 +1,317 @@
+//! P2-T34 : page `/admin/organisation` et politique de confidentialité publique `/privacy/{langue}`. Données inventées,
+//! domaines example.*.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use data_encoding::BASE64URL_NOPAD;
+use domain::contact_form::DisposableDomains;
+use domain::proof_of_work::Difficulty;
+use domain::{EmailAddress, Timestamp, limits};
+use sqlx::PgPool;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::{ContactForm, CsrfKey, IpHashKey, PrivacyUrls, PublicOrigin, Settings};
+
+type R<T = ()> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+/// 2026-12-01 12:26:40 UTC.
+const NOW: i64 = 1_796_128_000_000_000;
+const PAGE: &str = "/admin/organisation";
+
+fn settings() -> R<Settings> {
+    Ok(Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
+    })
+}
+
+fn clock() -> R<Arc<FakeClock>> {
+    Ok(Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?)))
+}
+
+fn app(pool: &PgPool) -> R<Router> {
+    Ok(web::router(settings()?, pool.clone(), clock()?)?)
+}
+
+/// Avec le formulaire du site allumé.
+fn app_with_form(pool: &PgPool, privacy: Option<PrivacyUrls>) -> R<Router> {
+    let from = EmailAddress::parse("support@example.org")?;
+    let form = ContactForm::new(Vec::new(), DisposableDomains::default(), Difficulty::default(), from, privacy);
+    Ok(web::router_with_contact_form(settings()?, pool.clone(), clock()?, form)?)
+}
+
+async fn account(pool: &PgPool, role: &str, seed: u8) -> R<String> {
+    sqlx::query(
+        "WITH a AS (INSERT INTO agents (email, display_name, role, created_at)
+                    VALUES ($3 || '@example.org', $3, $3::agent_role, '2026-01-01') RETURNING id)
+         INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at, kind)
+         SELECT sha256($1), id, t, t, t + interval '15 minutes', 'full' FROM a, to_timestamp($2 / 1000000) AS t",
+    )
+    .bind([seed; 32].as_slice())
+    .bind(NOW)
+    .bind(role)
+    .execute(pool)
+    .await?;
+    Ok(format!("__Host-sid={}", BASE64URL_NOPAD.encode(&[seed; 32])))
+}
+
+async fn send(app: &Router, request: Request<Body>) -> R<(StatusCode, HeaderMap, String)> {
+    let (parts, body) = app.clone().oneshot(request).await?.into_parts();
+    Ok((parts.status, parts.headers, String::from_utf8(to_bytes(body, 1 << 20).await?.to_vec())?))
+}
+
+async fn get(app: &Router, path: &str, cookie: &str) -> R<(StatusCode, HeaderMap, String)> {
+    let request = Request::get(path).header("x-waqf-client-ip", "192.0.2.7").header(header::COOKIE, cookie);
+    send(app, request.body(Body::empty())?).await
+}
+
+async fn post(app: &Router, who: &str, fields: &[(&str, &str)]) -> R<(StatusCode, String)> {
+    let (_, headers, html) = get(app, "/login", who).await?;
+    let cookie = headers.get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let cookie = cookie.split(';').next().ok_or("cookie vide")?;
+    let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+    let csrf = after.split('"').next().ok_or("jeton mal formé")?;
+    let form = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish();
+    let request = Request::post(PAGE)
+        .header("x-waqf-client-ip", "192.0.2.7")
+        .header(header::COOKIE, format!("{cookie}; {who}"))
+        .header("HX-CSRF", csrf)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(form))?;
+    let (status, _, html) = send(app, request).await?;
+    Ok((status, html))
+}
+
+const ADDRESS: &str = "1 rue des Exemples\n75000 Paris, France";
+
+fn filled<'a>(version: &'a str, change: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut fields = vec![
+        ("version", version),
+        ("name", "Association <Exemple>"),
+        ("address", ADDRESS),
+        ("contact", "donnees@example.org"),
+        ("host", "Hébergeur Exemple, France"),
+        ("mail_host", "Courrier Exemple, Suisse"),
+        ("backup_days", "35"),
+    ];
+    for (name, value) in change {
+        fields.retain(|(known, _)| known != name);
+        fields.push((name, value));
+    }
+    fields
+}
+
+const EMPTY: [(&str, &str); 6] =
+    [("name", ""), ("address", ""), ("contact", ""), ("host", ""), ("mail_host", ""), ("backup_days", "")];
+
+/// D17 : l'administrateur seulement, avec le lien dans la navigation ; sans jeton CSRF, rien.
+#[tokio::test]
+async fn ac_p2_t34_page_needs_the_everyday_right() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    for (seed, role) in [(1, "agent"), (2, "viewer")] {
+        let who = account(&pool, role, seed).await?;
+        assert_eq!(get(&app, PAGE, &who).await?.0, StatusCode::NOT_FOUND, "{role}");
+        assert!(!get(&app, "/inbox?view=open", &who).await?.2.contains(PAGE), "{role}");
+        assert_eq!(post(&app, &who, &filled("0", &[])).await?.0, StatusCode::NOT_FOUND, "{role}");
+    }
+    let forged = Request::post(PAGE).header(header::ORIGIN, ORIGIN).body(Body::from("version=0"))?;
+    assert_eq!(send(&app, forged).await?.0, StatusCode::FORBIDDEN);
+    let admin = account(&pool, "admin", 3).await?;
+    assert!(get(&app, "/inbox?view=open", &admin).await?.2.contains(r#"href="/admin/organisation""#));
+    let (status, _, html) = get(&app, PAGE, &admin).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("n&#39;est pas en ligne") && !html.contains("/privacy/"), "{html}");
+    Ok(())
+}
+
+/// Remplie, la politique est en ligne pour tous, dans trois langues ; vidée, elle n'y est plus.
+#[tokio::test]
+async fn ac_p2_t34_filled_in_then_public_then_removed() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = account(&pool, "admin", 1).await?;
+    assert_eq!(get(&app, "/privacy/fr", "").await?.0, StatusCode::NOT_FOUND);
+    let (status, html) = post(&app, &admin, &filled("0", &[])).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Réglages enregistrés.") && html.contains(r#"href="/privacy/fr""#), "{html}");
+    assert!(html.contains(r#"name="version" value="1""#), "{html}");
+
+    for (lang, dir, title, updated) in [
+        ("fr", "ltr", "Politique de confidentialité", "1er décembre 2026"),
+        ("ar", "rtl", "سياسة الخصوصية", "2026"),
+        ("en", "ltr", "Privacy policy", "1 December 2026"),
+    ] {
+        let (status, headers, html) = get(&app, &format!("/privacy/{lang}"), "").await?;
+        assert_eq!(status, StatusCode::OK, "{lang}");
+        assert_eq!(headers["cache-control"], "no-store");
+        assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
+        assert!(!headers.contains_key(header::SET_COOKIE) && !html.contains("<script"), "{lang}");
+        assert!(html.contains(&format!(r#"<html lang="{lang}" dir="{dir}">"#)) && html.contains(title), "{html}");
+        assert!(html.contains(updated), "{html}");
+        for shown in ["Association &#60;Exemple&#62;", "75000 Paris, France", "mailto:donnees@example.org", "Suisse"] {
+            assert!(html.contains(shown), "{lang}, {shown} : {html}");
+        }
+        assert!(!html.contains("privacy-") && !html.contains("{ $v }"), "traduction absente ({lang}) : {html}");
+    }
+    let french = get(&app, "/privacy/fr", "").await?.2;
+    assert!(!french.contains("hors de l&#39;Union européenne"), "{french}");
+    for unknown in ["/privacy/de", "/privacy/FR", "/privacy"] {
+        assert_eq!(get(&app, unknown, "").await?.0, StatusCode::NOT_FOUND, "{unknown}");
+    }
+
+    let (_, html) = post(&app, &admin, &filled("1", &[("outside_eu", "1")])).await?;
+    assert!(html.contains(r#"value="1" checked"#), "{html}");
+    assert!(get(&app, "/privacy/fr", "").await?.2.contains("hors de l&#39;Union européenne"));
+
+    let (status, html) = post(&app, &admin, &filled("2", &EMPTY)).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("n&#39;est pas en ligne"), "{html}");
+    assert_eq!(get(&app, "/privacy/fr", "").await?.0, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// Un refus nomme le champ et garde la saisie ; une page périmée est refusée ; la même saisie ne change rien.
+#[tokio::test]
+async fn ac_p2_t34_refusal_names_the_field() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = account(&pool, "admin", 1).await?;
+    assert_eq!(post(&app, &admin, &filled("0", &[])).await?.0, StatusCode::OK);
+    let long = "x".repeat(121);
+    for (change, name, message) in [
+        (("host", ""), "host", "Champ à remplir : Hébergeur et pays"),
+        (("name", long.as_str()), "name", "Texte trop long : Nom de l&#39;association"),
+        (("address", "1\n2\n3\n4\n5"), "address", "4 lignes au plus : Adresse postale"),
+        (("mail_host", "a\tb"), "mail_host", "caractère non permis : Fournisseur de la boîte mail"),
+        (("contact", "non"), "contact", "Adresse email non valable"),
+        (("backup_days", "0"), "backup_days", "Valeur hors des limites : Âge maximal"),
+    ] {
+        let (status, html) = post(&app, &admin, &filled("1", &[change])).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
+        assert!(html.contains(message), "{message} : {html}");
+        assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "{name}");
+        assert!(html.contains("Courrier Exemple") || name == "mail_host", "saisie gardée : {html}");
+    }
+    let (status, html) = post(&app, &admin, &filled("0", &[("name", "Autre")])).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("Un collègue a changé") && !html.contains("Autre"), "{html}");
+    let (status, html) = post(&app, &admin, &filled("1", &[])).await?;
+    assert!(status == StatusCode::OK && html.contains("Aucun changement"), "{html}");
+    for language in ["en", "ar"] {
+        let html = get(&app, PAGE, &format!("{admin}; __Host-waqf-lang={language}")).await?.2;
+        assert!(!html.contains(">org-") && !html.contains("\norg-"), "{language} : {html}");
+    }
+    Ok(())
+}
+
+/// La page ne promet que les durées en vigueur : « rien n'est supprimé » tant que rien n'est réglé.
+#[tokio::test]
+async fn ac_p2_t34_policy_states_the_periods_in_force() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = account(&pool, "admin", 1).await?;
+    post(&app, &admin, &filled("0", &[])).await?;
+    let nothing = "Rien n&#39;est supprimé automatiquement.";
+    let html = get(&app, "/privacy/fr", "").await?.2;
+    assert_eq!(html.matches(nothing).count(), 3, "demande, copie, fichiers envoyés : {html}");
+    for shown in [
+        "reste aussi dans la copie d&#39;origine",
+        "90 jours après la réception. Leur nom",
+        "90 jours après le dernier échange",
+        "180 jours",
+        "35 jours au plus",
+    ] {
+        assert!(html.contains(shown), "{shown} : {html}");
+    }
+    let set = async |close: i32, raw: i32, sent: i32| {
+        sqlx::query("UPDATE service_settings SET auto_close_hours = $1, raw_days = $2, sent_file_days = $3")
+            .bind(close)
+            .bind(raw)
+            .bind(sent)
+            .execute(&pool)
+            .await
+    };
+    set(720, 60, 365).await?;
+    let html = get(&app, "/privacy/fr", "").await?.2;
+    assert!(
+        html.contains("60 jours après la réception, une fois") && html.contains("365 jours après la ferm"),
+        "{html}"
+    );
+    assert_eq!(html.matches(nothing).count(), 1, "{html}");
+    // Clôture éteinte ensuite : les demandes déjà fermées perdent quand même leurs fichiers, la page le dit donc toujours.
+    set(0, 60, 365).await?;
+    let html = get(&app, "/privacy/fr", "").await?.2;
+    assert!(html.contains("365 jours après la ferm") && html.matches(nothing).count() == 1, "{html}");
+    set(720, 60, 0).await?;
+    let html = get(&app, "/privacy/fr", "").await?.2;
+    assert!(!html.contains("0 jours après la ferm") && html.matches(nothing).count() == 2, "{html}");
+    Ok(())
+}
+
+/// Le formulaire du site mène à cette page, qui ne se retire plus ; à une autre adresse si le serveur en donne une.
+#[tokio::test]
+async fn ac_p2_t34_site_form_links_to_our_policy() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let admin = account(&pool, "admin", 1).await?;
+    let ours = app_with_form(&pool, None)?;
+    for lang in ["fr", "ar", "en"] {
+        let html = get(&ours, &format!("/w/v1/form?lang={lang}"), "").await?.2;
+        assert!(html.contains(&format!(r#"<a href="/privacy/{lang}" target="_blank""#)), "{html}");
+    }
+    assert_eq!(post(&ours, &admin, &filled("0", &[])).await?.0, StatusCode::OK);
+    let (status, html) = post(&ours, &admin, &filled("1", &EMPTY)).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("ne peut pas être retirée"), "{html}");
+    assert_eq!(get(&ours, "/privacy/fr", "").await?.0, StatusCode::OK);
+
+    let elsewhere = PrivacyUrls::parse("https://www.example.org/vie-privee", None, None)?;
+    let theirs = app_with_form(&pool, Some(elsewhere))?;
+    assert!(get(&theirs, "/w/v1/form", "").await?.2.contains("https://www.example.org/vie-privee"));
+    assert_eq!(post(&theirs, &admin, &filled("1", &EMPTY)).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+/// Page publique : même limite par IP que le centre d'aide, même quand il est éteint.
+#[tokio::test]
+async fn ac_p2_t34_policy_is_rate_limited() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    for _ in 0..limits::HELP_PAGES_MAX_PER_IP {
+        assert_eq!(get(&app, "/privacy/fr", "").await?.0, StatusCode::NOT_FOUND);
+    }
+    let (status, headers, _) = get(&app, "/privacy/fr", "").await?;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(headers.contains_key(header::RETRY_AFTER));
+    Ok(())
+}
+
+/// La politique dit qu'aucune intelligence artificielle ne lit les messages. Brancher la crate `ai` exige de changer
+/// d'abord ce texte (`privacy-auto`), puis ce test.
+#[test]
+fn ac_p2_t34_no_ai_while_the_policy_says_so() {
+    for manifest in [
+        include_str!("../Cargo.toml"),
+        include_str!("../../app/Cargo.toml"),
+        include_str!("../../jobs/Cargo.toml"),
+        include_str!("../../mail/Cargo.toml"),
+        include_str!("../../store/Cargo.toml"),
+    ] {
+        assert!(!manifest.lines().any(|line| line.trim_start().starts_with("ai ") || line.starts_with("ai.")));
+    }
+    assert!(include_str!("../locales/fr.ftl").contains("aucune intelligence artificielle ne lit vos messages"));
+}

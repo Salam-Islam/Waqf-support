@@ -57,7 +57,7 @@ fn app_with(sites: &[&str], privacy: PrivacyUrls) -> R<Router> {
         DisposableDomains::default(),
         Difficulty::default(),
         EmailAddress::parse(MAILBOX)?,
-        privacy,
+        Some(privacy),
     );
     Ok(web::router_with_contact_form(settings()?, no_database()?, Arc::new(web::SystemClock), form)?)
 }

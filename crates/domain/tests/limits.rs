@@ -362,3 +362,10 @@ fn ac_p2_t26_tag_form_limit() {
 fn ac_p2_t26_proposal_limits() {
     assert_eq!((limits::TAG_PROPOSALS_PER_AGENT, limits::TAG_PROPOSALS_MAX), (5, 100));
 }
+
+/// P2-T34 : l'association de la politique de confidentialité.
+#[test]
+fn ac_p2_t34_organisation_limits() {
+    assert_eq!(limits::ORGANISATION_FORM_MAX_BYTES, 16_384);
+    assert_eq!((limits::ORGANISATION_LINE_MAX_CHARS, limits::BACKUP_DAYS_MAX), (120, 3_650));
+}

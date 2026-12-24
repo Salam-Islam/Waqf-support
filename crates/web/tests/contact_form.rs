@@ -85,7 +85,7 @@ impl Desk {
             disposable,
             easiest,
             EmailAddress::parse(MAILBOX)?,
-            privacy()?,
+            Some(privacy()?),
         );
         let app = web::router_with_contact_form(settings()?, pool, Arc::clone(&clock) as _, form)?;
         Ok(Self { app, clock })
@@ -96,8 +96,13 @@ impl Desk {
         let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
         let easiest = Difficulty::parse(limits::WIDGET_POW_MIN_BITS).ok_or("difficulté")?;
         let origins = ContactForm::origins(&[SITE.to_owned()])?;
-        let form =
-            ContactForm::new(origins, DisposableDomains::default(), easiest, EmailAddress::parse(MAILBOX)?, privacy()?);
+        let form = ContactForm::new(
+            origins,
+            DisposableDomains::default(),
+            easiest,
+            EmailAddress::parse(MAILBOX)?,
+            Some(privacy()?),
+        );
         let options = web::Options { blobs: Some(blobs), contact_form: Some(form), ..web::Options::default() };
         let shared = web::Shared::default();
         let app =

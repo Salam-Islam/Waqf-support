@@ -115,6 +115,7 @@ dependencies = [
  "serde",
  "sqlx",
  "store",
+ "testkit",
  "tokio",
  "toml",
  "tracing",
