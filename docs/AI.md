@@ -88,7 +88,7 @@ Sortie : paquet ordonné [ {source_id, type, titre, url, texte, date} ]
   caractères). Avec la sortie la plus longue (3 000), il reste 5 000 jetons d'entrée, estimés à un jeton pour `AI_BYTES_PER_TOKEN` (3)
   octets : environ 12 000 lettres latines ou 7 500 lettres arabes **en tout**. Un long message laisse donc la place d'un ou deux
   articles courts, pas de 25 000 jetons comme l'écrit l'ADR 0006. Un article qui ne tient pas n'est pas coupé : il est écarté, et sans
-  source l'IA s'abstient. **Tranché par l'ADR 0024** : tailles et données selon le profil ; sections entières d'article pour le modèle local (Prévu, P6-T9 et P6-T2b). L'estimation est à mesurer sur le modèle choisi.
+  source l'IA s'abstient. **Tranché par l'ADR 0025** : tailles et données selon le profil ; sections entières d'article pour le modèle local (Prévu, P6-T9 et P6-T2b). L'estimation est à mesurer sur le modèle choisi.
 - **Cache de prompt** : préfixe stable = consignes système + paquet par (produit, langue), mis en cache 1 h ; seule la question varie.
 - **Retriever v2** (ADR à écrire le moment venu) : embeddings + recherche hybride + reranking, **si** plus de 150 documents actifs ou si Hit@5 < 0,90 sur le jeu doré.
 
