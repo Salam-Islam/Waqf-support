@@ -1,0 +1,41 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("person-export-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/c/{{ number }}">{{ tr.msg("history-back") }} <bdi dir="ltr">{{ number }}</bdi></a></p>
+<h1>{{ tr.msg("person-export-title") }}</h1>
+</div>
+</header>
+{%- match view %}
+{%- when View::Erased %}
+<p role="status">{{ tr.msg("erase-done") }}</p>
+{%- when View::TooLarge %}
+<p role="status">{{ tr.msg("person-export-large") }}</p>
+{%- when View::Ready(who) %}
+<dl class="facts">
+{%- if let Some(name) = who.name %}
+<dt>{{ tr.msg("erase-name") }}</dt><dd><bdi>{{ name }}</bdi></dd>
+{%- endif %}
+<dt>{{ tr.msg("erase-addresses") }}</dt><dd>{% for (address, sure) in who.addresses %}<span><bdi dir="ltr">{{ address }}</bdi>{% if !sure %} ({{ tr.msg("erase-unsure") }}){% endif %}</span>{% endfor %}</dd>
+<dt>{{ tr.msg("erase-requests") }}</dt><dd>{{ who.requests }}</dd>
+<dt>{{ tr.msg("person-export-messages") }}</dt><dd>{{ who.messages }}</dd>
+<dt>{{ tr.msg("erase-files") }}</dt><dd>{{ who.files }}</dd>
+</dl>
+<p class="form-error">{{ tr.msg("person-export-check") }}</p>
+<p>{{ tr.msg("person-export-holds") }}</p>
+<p>{{ tr.msg("person-export-left") }}</p>
+<ul>
+<li>{{ tr.with("person-export-notes", who.notes) }}</li>
+<li>{{ tr.with("person-export-replies", who.replies) }}</li>
+<li>{{ tr.with("person-export-returned", who.returned) }}</li>
+<li>{{ tr.msg("person-export-others") }}</li>
+</ul>
+<p>{{ tr.msg("person-export-after") }}</p>
+{% include "reauth_form.html" %}
+<form id="export-person" data-after-reauth hidden data-contact="{{ who.contact }}" data-file="export-{{ number }}.zip" data-done='{{ tr.msg("person-export-done") }}' data-error='{{ tr.msg("person-export-error") }}' data-conflict='{{ tr.msg("person-export-conflict") }}' data-busy='{{ tr.msg("person-export-busy") }}' data-large='{{ tr.msg("person-export-large") }}'>
+<button>{{ tr.msg("person-export-confirm") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+{%- endmatch %}
+{% endblock %}

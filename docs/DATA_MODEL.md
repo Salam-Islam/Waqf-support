@@ -1015,8 +1015,9 @@ CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qu
 
 ## Export d'un contact (SPEC F-CONTACT-5)
 
-**Existe (P2-T8b3)** : `store::contact_export::export` (capacité `CanExportPerson`), appelé par la commande `app contact-export`. Tout est lu dans une
-transaction `REPEATABLE READ` en lecture seule, puis écrit dans un dossier neuf (0700, fichiers 0600) : `export.json` et des fichiers `000001.bin`,
+**Existe (P2-T8b3)** : `store::contact_export::export` (capacité `CanExportPerson`), appelé par la commande `app contact-export` ; depuis l'écran
+`/c/{numéro}/export` (P2-T8b6), `gather`, `pack` puis `release` mettent les mêmes fichiers dans une archive `.zip` en mémoire. Tout est lu dans une
+transaction `REPEATABLE READ` en lecture seule, puis écrit, pour la commande, dans un dossier neuf (0700, fichiers 0600) : `export.json` et des fichiers `000001.bin`,
 `000002.eml`… dont le nom n'est qu'un numéro. Une table ajoutée à la liste d'effacement ci-dessous se décide aussi ici. Format `contact-export-v1`
 (un champ ajouté garde la version, un champ retiré ou changé de sens la change ; dates en UTC, `AAAA-MM-JJTHH:MM:SSZ`) :
 

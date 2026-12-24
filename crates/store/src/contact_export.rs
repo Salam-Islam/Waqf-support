@@ -8,8 +8,12 @@
 //!
 //! Le dossier paraît entier sous son nom, ou pas du tout : écriture dans `<nom>.partiel`, ligne d'audit validée
 //! (`contact.exported`), puis `rename`. Un export sans ligne d'audit est donc impossible.
+//!
+//! Depuis l'écran (P2-T8b6), les mêmes fichiers vont dans une archive ZIP faite en mémoire, sans rien écrire sur le disque :
+//! `gather`, `Gathered::pack` (bloquant), puis `Packed::release`, seul à rendre l'archive, une fois la clé d'accès de
+//! l'agent consommée et l'audit validé.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -17,15 +21,17 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Path, PathBuf};
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
-use domain::authz::CanExportPerson;
+use domain::authz::{CanExportPerson, Exporter};
 use domain::ports::{BlobStore, RawSha256};
 use domain::{ContactId, ConversationNumber, ConversationPrefix, EmailAddress, Timestamp, limits};
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection};
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::attachments::sha_of;
 use crate::audit;
 use crate::conversation::RepoError;
+use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
+use crate::zip::Archive;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {
@@ -45,6 +51,10 @@ pub enum ExportError {
     Files(ErrorKind),
     #[error("contenu rangé illisible ou abîmé")]
     Blob,
+    #[error("ré-authentification exigée")]
+    Reauth,
+    #[error(transparent)]
+    Session(#[from] SessionError),
     #[error(transparent)]
     Store(#[from] RepoError),
     #[error(transparent)]
@@ -63,11 +73,12 @@ impl From<std::io::Error> for ExportError {
     }
 }
 
-/// Le contact demandé : par son identifiant, ou par une adresse de sa fiche.
+/// Le contact demandé : par son identifiant, par une adresse de sa fiche, ou par une de ses demandes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Who {
     Contact(ContactId),
     Email(EmailAddress),
+    Request(ConversationNumber),
 }
 
 /// Bornes d'un export ; celles de `domain::limits` par défaut.
@@ -86,6 +97,19 @@ impl Default for Bounds {
             text_bytes: limits::CONTACT_EXPORT_TEXT_MAX_BYTES,
             files: limits::CONTACT_EXPORT_FILES_MAX,
             bytes: limits::CONTACT_EXPORT_MAX_BYTES,
+        }
+    }
+}
+
+impl Bounds {
+    /// Celles de l'écran, bien plus petites : l'archive tient en mémoire.
+    #[must_use]
+    pub fn screen() -> Self {
+        Self {
+            messages: limits::CONTACT_EXPORT_SCREEN_MESSAGES_MAX,
+            text_bytes: limits::CONTACT_EXPORT_SCREEN_TEXT_MAX_BYTES,
+            files: limits::CONTACT_EXPORT_SCREEN_FILES_MAX,
+            bytes: limits::CONTACT_EXPORT_SCREEN_MAX_BYTES,
         }
     }
 }
@@ -116,7 +140,7 @@ pub struct Target<'a> {
 pub async fn export<B: BlobStore>(
     conn: &mut PgConnection,
     blobs: &B,
-    _cap: &CanExportPerson,
+    cap: &CanExportPerson,
     who: &Who,
     prefix: &ConversationPrefix,
     target: Target<'_>,
@@ -125,10 +149,147 @@ pub async fn export<B: BlobStore>(
     let mut folder = Folder::create(target)?;
     let data = read(conn, who, prefix, target.bounds).await?;
     let ids = data.ids.clone();
-    let done = folder.fill(blobs, data, now)?;
-    record(conn, &done, &ids).await?;
+    let done = Copier::new(&mut folder, target.bounds).fill(blobs, data, now)?;
+    record(conn, cap, None, &done, &ids, now).await?;
     folder.publish(target.dir)?;
     Ok(done)
+}
+
+/// Preuve de la ré-authentification récente d'un agent : sa session complète, et le jeton rendu pour
+/// `ReauthPurpose::ExportPerson` de cette personne.
+#[derive(Clone, Copy)]
+pub struct ExportReauth<'a> {
+    pub session: &'a SessionHash,
+    pub token: &'a ReauthTokenHash,
+}
+
+/// Ce que la page montre avant l'export. `addresses` : vrai, confirmée ; sinon n'importe qui a pu écrire sous elle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summary {
+    pub contact: ContactId,
+    pub name: Option<String>,
+    pub addresses: Vec<(String, bool)>,
+    pub requests: usize,
+    pub messages: usize,
+    /// Contenus que l'archive aura s'ils sont tous dans le stockage.
+    pub files: usize,
+    pub notes: i64,
+    pub replies: i64,
+    pub returned: i64,
+}
+
+/// Les données lues en base, bornées, avant la copie des fichiers.
+pub struct Gathered {
+    data: Snapshot,
+    bounds: Bounds,
+}
+
+pub async fn gather(
+    conn: &mut PgConnection,
+    _cap: &CanExportPerson,
+    who: &Who,
+    prefix: &ConversationPrefix,
+    bounds: Bounds,
+) -> Result<Gathered, ExportError> {
+    Ok(Gathered { data: read(conn, who, prefix, bounds).await?, bounds })
+}
+
+impl Gathered {
+    #[must_use]
+    pub fn contact(&self) -> ContactId {
+        self.data.contact
+    }
+
+    #[must_use]
+    pub fn summary(&self) -> Summary {
+        let data = &self.data;
+        let text = |json: &Value, key: &str| json.get(key).and_then(Value::as_str).map(str::to_owned);
+        let mut addresses: BTreeMap<String, bool> = BTreeMap::new();
+        for contact in &data.contacts {
+            for email in contact.get("emails").and_then(Value::as_array).into_iter().flatten() {
+                if let Some(address) = text(email, "email") {
+                    addresses.insert(address.to_lowercase(), text(email, "status").as_deref() == Some("verified"));
+                }
+            }
+        }
+        let announced = data.contacts.iter().filter_map(|contact| text(contact, "unverified_email"));
+        for address in announced.chain(data.messages.iter().filter_map(|message| text(&message.json, "address"))) {
+            addresses.entry(address.to_lowercase()).or_insert(false);
+        }
+        let id = data.contact.to_string();
+        let main = data.contacts.iter().find(|contact| text(contact, "id").as_deref() == Some(id.as_str()));
+        let attached = data.files.iter().filter(|file| !file.purged).map(|file| (file.sha, "bin"));
+        let written = data.messages.iter().filter(|message| !message.raw_purged).filter_map(|message| message.raw);
+        let emails = written.chain(data.raws.iter().map(|(_, sha)| *sha)).map(|sha| (sha, "eml"));
+        Summary {
+            contact: data.contact,
+            name: main.and_then(|contact| text(contact, "name")),
+            addresses: addresses.into_iter().collect(),
+            requests: data.conversations.len(),
+            messages: data.messages.len(),
+            files: attached.chain(emails).collect::<HashSet<_>>().len(),
+            notes: data.notes,
+            replies: data.replies,
+            returned: data.returned,
+        }
+    }
+
+    /// Lit les fichiers et fait l'archive, en mémoire. Bloquant : à faire hors de la boucle des requêtes.
+    pub fn pack<B: BlobStore + ?Sized>(self, blobs: &B, now: Timestamp) -> Result<Packed, ExportError> {
+        let (mut archive, ids) = (Archive::default(), self.data.ids.clone());
+        let done = Copier::new(&mut archive, self.bounds).fill(blobs, self.data, now)?;
+        let zip = archive.finish().ok_or(ExportError::TooLarge)?;
+        Ok(Packed { zip, done, ids })
+    }
+}
+
+/// L'archive prête, pas encore accessible.
+pub struct Packed {
+    zip: Vec<u8>,
+    done: Exported,
+    ids: Vec<String>,
+}
+
+impl Packed {
+    /// Consomme la clé d'accès et écrit l'audit dans une transaction ; l'archive n'existe pour l'appelant qu'ensuite.
+    pub async fn release(
+        self,
+        conn: &mut PgConnection,
+        cap: &CanExportPerson,
+        reauth: ExportReauth<'_>,
+        now: Timestamp,
+    ) -> Result<(Vec<u8>, Exported), ExportError> {
+        record(conn, cap, Some(reauth), &self.done, &self.ids, now).await?;
+        Ok((self.zip, self.done))
+    }
+}
+
+/// La clé d'accès vaut-elle pour cet export ? Rien n'est consommé (`release` le fait) : évite de lire toute une
+/// correspondance pour un geste refusé à la fin.
+pub async fn check_key(
+    conn: &mut PgConnection,
+    cap: &CanExportPerson,
+    reauth: ExportReauth<'_>,
+    now: Timestamp,
+) -> Result<(), ExportError> {
+    let mut tx = conn.begin().await?;
+    author(&mut tx, cap, Some(reauth), now).await?;
+    Ok(tx.rollback().await?)
+}
+
+/// L'auteur de l'export ; pour un agent, sa ré-authentification est consommée dans `tx`.
+async fn author(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanExportPerson,
+    reauth: Option<ExportReauth<'_>>,
+    now: Timestamp,
+) -> Result<AuditActor, ExportError> {
+    let Exporter::Agent(agent) = cap.by() else { return Ok(AuditActor::System) };
+    let Some(reauth) = reauth else { return Err(ExportError::Reauth) };
+    if !sessions::consume_reauth_only(tx, reauth.session, agent, reauth.token, now).await? {
+        return Err(ExportError::Reauth);
+    }
+    Ok(AuditActor::Agent(agent))
 }
 
 /// L'instantané lu en base : les parties du JSON, et les contenus que chacune cite.
@@ -248,6 +409,11 @@ async fn find(tx: &mut PgConnection, who: &Who) -> Result<(ContactId, Vec<String
              FROM contact_emails e JOIN contacts c ON c.id = e.contact_id WHERE e.email = $1::citext",
         )
         .bind(email.as_str().to_owned()),
+        Who::Request(number) => sqlx::query_as(
+            "SELECT c.id::text, c.erased_at IS NOT NULL, c.merged_into::text
+             FROM conversations v JOIN contacts c ON c.id = v.contact_id WHERE v.number = $1",
+        )
+        .bind(i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?),
     }
     .fetch_optional(&mut *tx)
     .await?;
@@ -396,13 +562,7 @@ fn same_owner(temp: &Path, owner: u32) -> Result<(), ExportError> {
 /// Dossier de travail `<nom>.partiel`, à côté du dossier demandé ; supprimé s'il n'est pas publié.
 struct Folder {
     temp: PathBuf,
-    bounds: Bounds,
     published: bool,
-    bytes: u64,
-    /// Contenus déjà écrits : un même contenu cité deux fois n'a qu'un fichier.
-    written: HashMap<(RawSha256, &'static str), String>,
-    expired: usize,
-    absent: usize,
 }
 
 impl Drop for Folder {
@@ -435,24 +595,65 @@ impl Folder {
             kind => ExportError::Files(kind),
         })?;
         same_owner(&temp, above.uid())?;
-        let (written, bounds) = (HashMap::new(), target.bounds);
-        Ok(Self { temp, bounds, published: false, bytes: 0, written, expired: 0, absent: 0 })
+        Ok(Self { temp, published: false })
     }
 
+    /// Donne au dossier complet son nom définitif.
+    fn publish(mut self, dir: &Path) -> Result<(), ExportError> {
+        File::open(&self.temp)?.sync_all()?;
+        fs::rename(&self.temp, dir)?;
+        self.published = true;
+        Ok(File::open(dir.parent().ok_or(ExportError::Parent)?)?.sync_all()?)
+    }
+}
+
+/// Où vont les fichiers de l'export : le dossier de la commande, ou l'archive de l'écran.
+trait Output {
+    fn file(&mut self, name: &str, content: &[u8]) -> Result<(), ExportError>;
+}
+
+impl Output for Folder {
     /// Un fichier neuf en 0600. `create_new` (`O_EXCL`) ne suit jamais un lien : `O_NOFOLLOW` n'ajouterait rien.
+    fn file(&mut self, name: &str, content: &[u8]) -> Result<(), ExportError> {
+        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(self.temp.join(name))?;
+        file.write_all(content)?;
+        Ok(file.sync_all()?)
+    }
+}
+
+impl Output for Archive {
+    fn file(&mut self, name: &str, content: &[u8]) -> Result<(), ExportError> {
+        self.add(name, content).ok_or(ExportError::TooLarge)
+    }
+}
+
+/// Copie les contenus vers `out`, dans les bornes, puis le JSON qui les cite.
+struct Copier<'a, O> {
+    out: &'a mut O,
+    bounds: Bounds,
+    bytes: u64,
+    /// Contenus déjà écrits : un même contenu cité deux fois n'a qu'un fichier.
+    written: HashMap<(RawSha256, &'static str), String>,
+    expired: usize,
+    absent: usize,
+}
+
+impl<'a, O: Output> Copier<'a, O> {
+    fn new(out: &'a mut O, bounds: Bounds) -> Self {
+        Self { out, bounds, bytes: 0, written: HashMap::new(), expired: 0, absent: 0 }
+    }
+
     fn write(&mut self, name: &str, content: &[u8]) -> Result<(), ExportError> {
         self.bytes = self.bytes.saturating_add(u64::try_from(content.len()).unwrap_or(u64::MAX));
         if self.bytes > self.bounds.bytes {
             return Err(ExportError::TooLarge);
         }
-        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(self.temp.join(name))?;
-        file.write_all(content)?;
-        Ok(file.sync_all()?)
+        self.out.file(name, content)
     }
 
     /// Copie un contenu rangé sous le numéro suivant, et ajoute à `json` son état et le nom du fichier : `present`,
     /// `expired` (purgé, durée de garde passée) ou `absent` (il devrait être dans le stockage et n'y est pas).
-    fn copy<B: BlobStore>(
+    fn copy<B: BlobStore + ?Sized>(
         &mut self,
         blobs: &B,
         json: Value,
@@ -471,7 +672,7 @@ impl Folder {
         Ok(with(with(json, "state", state.into())?, "file", file)?)
     }
 
-    fn stored<B: BlobStore>(
+    fn stored<B: BlobStore + ?Sized>(
         &mut self,
         blobs: &B,
         (sha, kind): (RawSha256, &'static str),
@@ -490,7 +691,12 @@ impl Folder {
     }
 
     /// Écrit les fichiers, puis `export.json` qui les cite.
-    fn fill<B: BlobStore>(&mut self, blobs: &B, data: Snapshot, now: Timestamp) -> Result<Exported, ExportError> {
+    fn fill<B: BlobStore + ?Sized>(
+        mut self,
+        blobs: &B,
+        data: Snapshot,
+        now: Timestamp,
+    ) -> Result<Exported, ExportError> {
         let mut files: HashMap<String, Vec<Value>> = HashMap::new();
         for file in data.files {
             let json = self.copy(blobs, file.json, (file.sha, "bin"), file.purged)?;
@@ -538,20 +744,20 @@ impl Folder {
         let (notes, replies, returned) = (data.notes, data.replies, data.returned);
         Ok(Exported { contact: data.contact, messages: count, files, missing, notes, replies, returned })
     }
-
-    /// Donne au dossier complet son nom définitif.
-    fn publish(mut self, dir: &Path) -> Result<(), ExportError> {
-        File::open(&self.temp)?.sync_all()?;
-        fs::rename(&self.temp, dir)?;
-        self.published = true;
-        Ok(File::open(dir.parent().ok_or(ExportError::Parent)?)?.sync_all()?)
-    }
 }
 
 /// La ligne d'audit, validée avant que l'export paraisse : l'identifiant et des nombres. Une des fiches lues effacée
 /// pendant la copie des fichiers fait échouer l'export.
-async fn record(conn: &mut PgConnection, done: &Exported, ids: &[String]) -> Result<(), ExportError> {
+async fn record(
+    conn: &mut PgConnection,
+    cap: &CanExportPerson,
+    reauth: Option<ExportReauth<'_>>,
+    done: &Exported,
+    ids: &[String],
+    now: Timestamp,
+) -> Result<(), ExportError> {
     let mut tx = conn.begin().await?;
+    let actor = author(&mut tx, cap, reauth, now).await?;
     let lock = "SELECT erased_at IS NOT NULL FROM contacts WHERE id = ANY ($1::uuid[]) ORDER BY id FOR SHARE";
     let erased: Vec<bool> = sqlx::query_scalar(lock).bind(ids).fetch_all(&mut *tx).await?;
     if erased.contains(&true) {
@@ -564,8 +770,7 @@ async fn record(conn: &mut PgConnection, done: &Exported, ids: &[String]) -> Res
         details.insert(AuditCode::from_static(name).map_err(corrupt)?, AuditValue::Int(count)).map_err(corrupt)?;
     }
     let entry = AuditEntry {
-        // Commande du serveur : aucun agent derrière.
-        actor: AuditActor::System,
+        actor,
         action: AuditCode::from_static("contact.exported").map_err(corrupt)?,
         target: Some(AuditTarget::new("contact", done.contact.as_uuid()).map_err(corrupt)?),
         ip_hash: None,

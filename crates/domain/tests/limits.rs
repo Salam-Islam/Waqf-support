@@ -150,6 +150,16 @@ fn ac_p1_t7_smtp_session_grows_with_message_size() {
     const { assert!(limits::SMTP_SESSION_MAX_SECS + 60 <= limits::OUTBOX_LEASE_SECS) };
 }
 
+/// Export d'une personne depuis l'écran (P2-T8b6), dans un conteneur de 1 Gio.
+#[test]
+fn ac_p2_t8b_export_screen_limits() {
+    let screen = (limits::CONTACT_EXPORT_SCREEN_MESSAGES_MAX, limits::CONTACT_EXPORT_SCREEN_FILES_MAX);
+    assert_eq!(screen, (5_000, 1_000));
+    assert_eq!(limits::CONTACT_EXPORT_SCREEN_TEXT_MAX_BYTES, 8_388_608);
+    assert_eq!(limits::CONTACT_EXPORT_SCREEN_MAX_BYTES, 67_108_864);
+    assert_eq!(limits::CONTACT_EXPORT_SCREENS_AT_ONCE, 1);
+}
+
 /// P2-T10a : la retenue des réponses (marche parallèle) est bornée : par passage du travailleur d'envoi, et pour un
 /// changement de mode (au-delà, la commande refuse sans rien écrire).
 #[test]

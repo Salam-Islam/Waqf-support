@@ -121,6 +121,13 @@ pub const CONTACT_EXPORT_MESSAGES_MAX: usize = 20_000;
 pub const CONTACT_EXPORT_TEXT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const CONTACT_EXPORT_FILES_MAX: usize = 10_000;
 pub const CONTACT_EXPORT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Le même export depuis l'écran (P2-T8b6) : l'archive est faite en mémoire, dans un conteneur plafonné à 1 Gio qui sert
+/// aussi l'équipe. Au-delà, la page renvoie vers la commande du serveur. Un seul à la fois, téléchargement compris.
+pub const CONTACT_EXPORT_SCREEN_MESSAGES_MAX: usize = 5_000;
+pub const CONTACT_EXPORT_SCREEN_TEXT_MAX_BYTES: u64 = 8 * 1024 * 1024;
+pub const CONTACT_EXPORT_SCREEN_FILES_MAX: usize = 1_000;
+pub const CONTACT_EXPORT_SCREEN_MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub const CONTACT_EXPORT_SCREENS_AT_ONCE: usize = 1;
 /// Passages de suite où un contact à effacer de nouveau est refusé (réponse en file, email en cours) avant une alerte
 /// (P2-T8b, relecture de la PR 299) : une heure au rythme de `ERASURE_POLL_INTERVAL`, puis toutes les heures.
 pub const ERASURE_BUSY_ALERT_PASSES: u32 = 60;

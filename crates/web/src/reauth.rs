@@ -13,8 +13,8 @@ use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use data_encoding::BASE64URL_NOPAD;
-use domain::AgentId;
 use domain::ports::SecretRng;
+use domain::{AgentId, ContactId};
 use serde::Deserialize;
 use serde_json::json;
 use store::sessions::{self, Reauth, ReauthPurpose, ReauthTokenHash, SessionError};
@@ -47,11 +47,14 @@ enum Purpose {
     ManageTeam,
     SensitiveSettings,
     ErasePerson,
+    ExportPerson,
 }
 
 #[derive(Deserialize)]
 pub(crate) struct OptionsRequest {
     purpose: Purpose,
+    /// La personne visée, pour un geste qui ne vaut que pour elle (`export_person`).
+    contact: Option<String>,
 }
 
 /// Empreinte du jeton présenté par la requête pour `purpose`, s'il a la bonne forme.
@@ -74,6 +77,10 @@ pub(crate) async fn options(
         Purpose::ManageTeam => ReauthPurpose::ManageTeam,
         Purpose::SensitiveSettings => ReauthPurpose::SensitiveSettings,
         Purpose::ErasePerson => ReauthPurpose::ErasePerson,
+        Purpose::ExportPerson => match req.contact.map(|id| ContactId::parse(&id)) {
+            Some(Ok(contact)) => ReauthPurpose::ExportPerson(contact),
+            _ => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+        },
     };
     let found = async {
         let registrant = store::passkeys::registrant(&mut *state.pool.acquire().await?, principal.agent()).await?;

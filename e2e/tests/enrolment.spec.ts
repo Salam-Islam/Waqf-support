@@ -3761,7 +3761,10 @@ test("ac_p1_t22_other_pages_share_the_navigation_e2e", async ({ browser }, info)
   // seul bouton plein, axe sans violation, menus, palette, aide et Échap au clavier. Français et arabe, clair et sombre.
   const member = sql(`INSERT INTO agents (email, display_name, role) VALUES ('idriss.t22@example.org', 'Idriss Benabdallah', 'agent')
        ON CONFLICT (email) DO UPDATE SET role = 'agent' RETURNING id`).split("\n")[0];
-  const pages = ["/search?period=all", "/admin/team", `/admin/team/${member}`, "/admin/team/invite", "/admin/tags", "/admin/audit", "/admin/emails",
+  const person = `WS-${sql(`WITH c AS (INSERT INTO contacts (unverified_email) VALUES ('amina-t22@example.net') RETURNING id)
+    INSERT INTO conversations (contact_id, channel, subject, status, status_since)
+    SELECT id, 'email', 'Demande de T22', 'closed', now() FROM c RETURNING number`)}`;
+  const pages = [`/c/${person}/export`, "/search?period=all", "/admin/team", `/admin/team/${member}`, "/admin/team/invite", "/admin/tags", "/admin/audit", "/admin/emails",
     "/passkeys", "/passkeys/new", "/recovery-codes"];
   for (const [language, colorScheme, width, height] of [
     ["fr", "light", 1440, 900], ["ar", "dark", 1280, 529], ["fr", "dark", 390, 844], ["ar", "light", 390, 844],
@@ -6438,6 +6441,58 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   await expect(page.locator('input[name="sent_file_days"]')).toHaveValue("");
   expect(sql("SELECT auto_close_hours, raw_days, sent_file_days, lasting_version FROM service_settings")).toBe("8760|3650|0|2");
   expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
+});
+
+test("ac_p2_t8b_export_screen_e2e", async ({ browser }, info) => {
+  // P2-T8b6 (F-CONTACT-5) : du panneau d'une demande à la page d'export, puis le fichier avec la clé. Français et arabe,
+  // clair et sombre, large et téléphone, axe sans violation. Données inventées.
+  const number = `WS-${sql(`WITH c AS (INSERT INTO contacts (display_name, unverified_email) VALUES ('Salma', 'salma-autre@example.net') RETURNING id),
+         e AS (INSERT INTO contact_emails (email, contact_id, status) SELECT 'salma@example.net', id, 'verified' FROM c),
+         v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since)
+               SELECT id, 'email', 'Demande de Salma', 'open', now() FROM c RETURNING id, contact_id, number),
+         m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+               SELECT id, 'inbound', contact_id, 'message-de-salma' FROM v)
+    SELECT number FROM v`)}`;
+  const words = {
+    fr: { link: "Exporter ses données", title: "Exporter les données d'une personne", unsure: "(non confirmée)" },
+    ar: { link: "تصدير بياناته", title: "تصدير بيانات شخص", unsure: "salma-autre@example.net" },
+  } as const;
+  for (const [language, colorScheme, width] of [["fr", "light", 1440], ["ar", "dark", 1440], ["fr", "dark", 390], ["ar", "light", 390]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    if (width > 390) {
+      await tab.goto(`/c/${number}`);
+      await tab.getByRole("link", { name: w.link }).click();
+    } else await tab.goto(`/c/${number}/export`);
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    await expect(tab.locator("#main")).toContainText("salma@example.net");
+    await expect(tab.locator("#main")).toContainText(w.unsure);
+    await expect(tab.locator("#export-person button")).toBeHidden();
+    const name = `p2-t8b-export-${language}-${colorScheme}-${width}`;
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} : rien ne déborde`).toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${name} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
+    await context.close();
+  }
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto(`/c/${number}/export`);
+  await page.locator("#reauth button").click();
+  const button = page.locator("#export-person button");
+  await expect(button).toBeVisible();
+  const shown = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(shown.violations.map((v) => `${v.id} (${v.nodes.length})`)).toEqual([]);
+  const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
+  expect(download.suggestedFilename()).toBe(`export-${number}.zip`);
+  const file = info.outputPath("p2-t8b-export.zip");
+  await download.saveAs(file);
+  const zip = fs.readFileSync(file);
+  expect(zip.subarray(0, 4).toString("latin1")).toBe("PK\x03\x04");
+  expect(zip.includes("export.json") && zip.includes("message-de-salma")).toBe(true);
+  await expect(page.locator("#enrol-status")).toContainText("Le fichier est téléchargé.");
+  await expect(button).toBeHidden();
+  expect(problems).toEqual([]);
 });
 
 test("ac_p2_t8b_erase_screen_e2e", async ({ browser }, info) => {
