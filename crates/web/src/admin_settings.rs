@@ -150,13 +150,13 @@ struct ConfirmPage<'a> {
     never_closed: bool,
 }
 
-fn internal(error: &dyn std::fmt::Display) -> Response {
+pub(crate) fn internal(error: &dyn std::fmt::Display) -> Response {
     tracing::error!(%error, "page des réglages : erreur");
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
 /// La valeur d'un champ. Un champ de plus que le quotidien : la version ; le reste n'est pas lu.
-fn field(form: &[u8], name: &str) -> String {
+pub(crate) fn field(form: &[u8], name: &str) -> String {
     let mut pairs = url::form_urlencoded::parse(form).take(EVERYDAY.len() + 1);
     pairs.find(|(key, _)| key == name).map(|(_, value)| value.into_owned()).unwrap_or_default()
 }
