@@ -7,7 +7,7 @@
 //!
 //! Hors du champ d'ici : les jetons (INV-9 : aucun jeton n'existe en mémoire) ; la gestion des comptes (aucun pas ne
 //! désactive ni ne rétrograde un agent) : INV-8 (un administrateur actif) est contrôlé mais rien ici ne peut le violer
-//! (P2-T1c3). La panne brutale éprouve le modèle de `MemoryRepo` : le vrai code de `store` et de `jobs` n'est appelé que
+//! (éprouvé par `tests/postgres`, P2-T1c3). La panne brutale éprouve le modèle de `MemoryRepo` : le vrai code de `store` et de `jobs` n'est appelé que
 //! par `tests/postgres`, sur un vrai PostgreSQL.
 //!
 //! `testkit` reste une dépendance de test seulement (`ac_p0_t5c_testkit_only_dev_dependency`) : le jeton des agents

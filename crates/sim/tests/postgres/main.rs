@@ -19,7 +19,7 @@ mod gate;
 mod life;
 mod snapshot;
 
-use life::{Fault, Life, Meetings, Odd, Outcome, Pair, Scene};
+use life::{Fault, Life, Meetings, Odd, Outcome, Pair, Scene, Step};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -225,5 +225,55 @@ async fn ac_p2_t1_pg_catches_swallowed_deadlock() -> TestResult {
     let (admin, _db) = testkit::db::fresh().await?;
     let found = Life::start(1, admin, Fault::None).await?.cross_deadlock().await.map_err(|e| e.to_string());
     assert!(found.as_ref().is_err_and(|e| e.contains("40P01")), "{found:?}");
+    Ok(())
+}
+
+/// Comptes et jetons, sur la même base : chaque paire, chacun des deux gestes retenu à son tour.
+async fn accesses(pairs: &[(Step, Step)]) -> TestResult {
+    for (one, two) in pairs {
+        assert!(odd(Odd::Access(*one, *two)).await?.waited > 0, "{one:?}, {two:?}");
+    }
+    Ok(())
+}
+
+/// INV-8 : deux propriétaires partent en même temps, un reste ; un administrateur rétrogradé en plein geste.
+#[tokio::test]
+async fn ac_p2_t1_pg_crossed_owners_one_remains() -> TestResult {
+    accesses(&[(Step::Leave(11), Step::Leave(12)), (Step::DemoteAdmin, Step::DisableWorker)]).await
+}
+
+/// Un compte désactivé (ou lecteur) pendant qu'il reçoit une demande, répond, ou entre par un code.
+#[tokio::test]
+async fn ac_p2_t1_pg_crossed_disabled_account_serial() -> TestResult {
+    accesses(&[
+        (Step::DisableWorker, Step::AssignWorker),
+        (Step::DemoteWorker, Step::AssignWorker),
+        (Step::DisableWorker, Step::WorkerReplies),
+        (Step::DisableWorker, Step::Recover),
+    ])
+    .await
+}
+
+/// INV-9, usage unique et expiration : le même lien ou le même code deux fois à la fois, ou pendant qu'on le retire.
+#[tokio::test]
+async fn ac_p2_t1_pg_crossed_tokens_used_once() -> TestResult {
+    accesses(&[
+        (Step::Accept, Step::Accept),
+        (Step::Accept, Step::AcceptLate),
+        (Step::Accept, Step::RevokeInvitation),
+        (Step::Accept, Step::DisableAdmin),
+        (Step::Recover, Step::Recover),
+        (Step::Recover, Step::ResetWorker),
+    ])
+    .await
+}
+
+/// Le harnais voit deux départs qui comptent les propriétaires sans verrou.
+#[tokio::test]
+async fn ac_p2_t1_pg_catches_blind_owner_leave() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let life = Life::start(1, admin, Fault::BlindLeave).await?;
+    let found = life.cross_odd(Odd::Access(Step::Leave(11), Step::Leave(12))).await.map_err(|e| e.to_string());
+    assert!(found.as_ref().is_err_and(|e| e.contains("ordre 2") && e.contains("INV-8")), "{found:?}");
     Ok(())
 }
