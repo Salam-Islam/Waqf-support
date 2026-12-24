@@ -43,10 +43,12 @@ pub enum Notice {
     Mentioned,
     /// Une demande lui est assignée par quelqu'un d'autre (P1-T10c), à lui seul.
     Assigned,
+    /// Une réponse de la demande a échoué pour de bon (P2-T31) : à son auteur, sinon à l'agent assigné, à lui seul.
+    ReplyFailed,
 }
 
 impl Notice {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -72,11 +74,12 @@ impl Notice {
         Self::BotLoadRefused,
         Self::Mentioned,
         Self::Assigned,
+        Self::ReplyFailed,
     ];
 
-    /// Annonces d'une demande (P1-T10c) : seul l'agent nommé ou assigné les lit, et seulement tant que son compte est
+    /// Annonces d'une demande (P1-T10c, P2-T31) : seul l'agent qu'elles visent les lit, et seulement tant que son compte est
     /// actif. La charge utile porte le numéro de la demande.
-    pub const ABOUT_CONVERSATION: [Self; 2] = [Self::Mentioned, Self::Assigned];
+    pub const ABOUT_CONVERSATION: [Self; 3] = [Self::Mentioned, Self::Assigned, Self::ReplyFailed];
 
     /// Nom dans la charge utile de l'outbox.
     #[must_use]
@@ -107,6 +110,7 @@ impl Notice {
             Self::BotLoadRefused => "bot_load_refused",
             Self::Mentioned => "conversation_mentioned",
             Self::Assigned => "conversation_assigned",
+            Self::ReplyFailed => "conversation_reply_failed",
         }
     }
 
@@ -139,7 +143,7 @@ impl Notice {
     #[must_use]
     pub fn link(self, reader: Reader) -> Link {
         match (self, reader) {
-            (Self::Mentioned | Self::Assigned, _) => Link::Conversation,
+            (Self::Mentioned | Self::Assigned | Self::ReplyFailed, _) => Link::Conversation,
             (Self::AccountDisabled, Reader::Concerned) => Link::None,
             (
                 Self::Login

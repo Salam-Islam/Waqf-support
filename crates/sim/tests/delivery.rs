@@ -8,7 +8,7 @@ use domain::reply::CancelWindow;
 use domain::role::Role;
 use domain::{AgentId, ConversationId, MessageId, Timestamp, limits};
 use sim::memory::{
-    AgentState, Claim, DeadReason, Delivery, EmailKey, Inbound, Ingested, MemoryRepo, ReplyState, Swept,
+    AgentState, Claim, DeadReason, Delivery, EmailKey, Inbound, Ingested, MemoryRepo, Outboxed, ReplyState, Swept,
 };
 use sim::repo::Repo;
 use store::conversation::{Change, OutboxKind, RepoError};
@@ -79,8 +79,13 @@ fn claim(repo: &MemoryRepo, kind: OutboxKind, secs: i64) -> Result<Claim, Error>
     Ok(repo.claim(kind, at(secs)?)?.ok_or_else(|| format!("rien de prêt à {secs} s"))?)
 }
 
+/// Les lignes sans l'annonce d'échec (P2-T31), que chaque échec définitif ajoute.
+fn rows(repo: &MemoryRepo) -> Vec<Outboxed> {
+    repo.outbox().into_iter().filter(|o| !o.key.starts_with("conversation_reply_failed:")).collect()
+}
+
 fn last(repo: &MemoryRepo) -> Result<Delivery, Error> {
-    Ok(repo.outbox().last().ok_or("outbox vide")?.delivery)
+    Ok(rows(repo).last().ok_or("outbox vide")?.delivery)
 }
 
 fn state_of(repo: &MemoryRepo, n: u8) -> Result<ReplyState, Error> {
@@ -154,11 +159,11 @@ async fn ac_p2_t1_memory_reply_resent_only_after_unknown_result() -> TestResult 
         assert_eq!(lost.len(), 1);
         repo.end_lost(&lost[0], at(secs + 300)?)?;
         assert_eq!((last(&repo)?, state_of(&repo, 1)?), (Delivery::Dead(DeadReason::Unknown), ReplyState::Failed));
-        assert_eq!(u32::try_from(repo.outbox().len())?, rows);
+        assert_eq!(u32::try_from(self::rows(&repo).len())?, rows);
         secs += 400;
         assert_eq!(refused(repo.resend_reply(message(1)?, at(secs)?)), rows > limits::REPLY_RESEND_MAX);
     }
-    let keys: Vec<String> = repo.outbox().into_iter().map(|o| o.key).collect();
+    let keys: Vec<String> = self::rows(&repo).into_iter().map(|o| o.key).collect();
     assert_eq!(keys[1], format!("send_email:{}:1", message(1)?));
     // Un refus définitif ne se renvoie pas.
     reply(&repo, 2, secs).await?;
@@ -390,10 +395,10 @@ async fn ac_p2_t1_memory_closed_refusal_holds_mailbox() -> TestResult {
         assert_eq!(repo.claim(OutboxKind::NotifyAgent, at(DAY + 3_609)?)?, None, "la boîte attend encore");
         let notice = claim(&repo, OutboxKind::NotifyAgent, late + 10)?;
         repo.finish(&notice, refused, at(late + 10)?)?;
+        let delivery = repo.outbox().into_iter().find(|o| o.key == notice.key).map(|o| o.delivery);
         assert!(
-            matches!(last(&repo)?, Delivery::Queued { attempts: tries, .. } if tries == attempts),
-            "{:?}",
-            last(&repo)?
+            matches!(delivery, Some(Delivery::Queued { attempts: tries, .. }) if tries == attempts),
+            "{delivery:?}"
         );
     }
     Ok(())

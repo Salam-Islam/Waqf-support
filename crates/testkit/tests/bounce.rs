@@ -76,7 +76,7 @@ async fn enters(
 async fn state(pool: &PgPool) -> TestResult<(String, String, Option<String>)> {
     Ok(sqlx::query_as(
         "SELECT c.status::text, m.delivery::text, o.send_error FROM conversations c
-         JOIN messages m ON m.conversation_id = c.id JOIN outbox o ON o.message_id = m.id WHERE c.id = $1::uuid",
+         JOIN messages m ON m.conversation_id = c.id JOIN outbox o ON o.message_id = m.id AND o.kind = 'send_email' WHERE c.id = $1::uuid",
     )
     .bind(CONVERSATION)
     .fetch_one(pool)
@@ -113,13 +113,18 @@ async fn ac_p2_t4_bounce_failure_recorded_once() -> TestResult {
     assert_eq!(entered, Ingested::Message { conversation: ConversationId::parse(CONVERSATION)?, ack: Acked::Not });
     assert_eq!(state(&pool).await?, want("open", "failed", Some("smtp_permanent")));
     assert_eq!(events(&pool).await?, ["PublicReplyFailed", "StatusChanged"]);
+    let warned = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'conversation_reply_failed'";
+    assert_eq!(sqlx::query_scalar::<_, i64>(warned).fetch_one(&pool).await?, 1, "ac_p2_t31 : non-remise");
     let kept: bool =
-        sqlx::query_scalar("SELECT sent_at = 'epoch' AND dead_at IS NULL FROM outbox").fetch_one(&pool).await?;
+        sqlx::query_scalar("SELECT sent_at = 'epoch' AND dead_at IS NULL FROM outbox WHERE kind = 'send_email'")
+            .fetch_one(&pool)
+            .await?;
     assert!(kept, "l'heure d'envoi reste, la ligne n'est pas « jamais partie »");
     run(&pool, "UPDATE conversations SET status = 'pending'").await?;
     enters(&pool, &app, 2, linked(BounceOutcome::Failed)?).await??;
     assert_eq!(state(&pool).await?.0, "pending");
     assert_eq!(events(&pool).await?.len(), 2);
+    assert_eq!(sqlx::query_scalar::<_, i64>(warned).fetch_one(&pool).await?, 1);
     Ok(())
 }
 
