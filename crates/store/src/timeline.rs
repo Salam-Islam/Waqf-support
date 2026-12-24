@@ -14,7 +14,8 @@ pub enum Actor {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    Assigned(String),
+    /// Agent, et nom de la règle de répartition qui l'a choisi.
+    Assigned(String, Option<String>),
     Unassigned(String),
     Tagged(TagId),
     Untagged(TagId),
@@ -48,6 +49,7 @@ struct Row {
     actor_kind: String,
     actor_name: Option<String>,
     agent_name: Option<String>,
+    rule_name: Option<String>,
     tag_id: Option<String>,
     priority: Option<String>,
     language: Option<String>,
@@ -69,7 +71,7 @@ pub(crate) async fn read(
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT e.id::text AS id, to_char(e.at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at,
                 (extract(epoch FROM e.at) * 1000000)::bigint AS at_us, e.type AS kind, e.actor_kind,
-                a.display_name AS actor_name, t.display_name AS agent_name, e.payload->>'tag_id' AS tag_id,
+                a.display_name AS actor_name, t.display_name AS agent_name, r.name AS rule_name, e.payload->>'tag_id' AS tag_id,
                 e.payload->>'priority' AS priority, e.payload->>'language' AS language,
                 CASE WHEN e.payload->>'status' = 'open'
                      THEN CASE WHEN p.status = 'snoozed' THEN 'woken' ELSE 'reopened' END
@@ -80,6 +82,7 @@ pub(crate) async fn read(
          FROM conversation_events e
          LEFT JOIN agents a ON e.actor_kind = 'agent' AND a.id = e.actor_id
          LEFT JOIN agents t ON t.id::text = e.payload->>'agent_id'
+         LEFT JOIN routing_rules r ON r.id::text = e.payload->>'rule_id'
          LEFT JOIN LATERAL (SELECT q.payload->>'status' AS status FROM conversation_events q
                             WHERE e.type = 'StatusChanged' AND e.payload->>'status' = 'open'
                               AND q.conversation_id = e.conversation_id AND q.type = 'StatusChanged'
@@ -112,7 +115,7 @@ fn event(row: Row) -> Option<TimelineEvent> {
     };
     let tag = || TagId::parse(row.tag_id.as_deref()?).ok();
     let change = match row.kind.as_str() {
-        "Assigned" => Change::Assigned(row.agent_name?),
+        "Assigned" => Change::Assigned(row.agent_name?, row.rule_name),
         "Unassigned" => Change::Unassigned(row.agent_name?),
         "Tagged" => Change::Tagged(tag()?),
         "Untagged" => Change::Untagged(tag()?),

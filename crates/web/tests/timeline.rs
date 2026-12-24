@@ -282,3 +282,26 @@ async fn ac_p2_t30_change_of_the_same_instant_follows_its_message() -> R {
     assert!(at(&html, r#"<article class="message"#)? < at(&html, &format!(r#"id="ev-{id}""#))?);
     Ok(())
 }
+
+/// AC-COLLAB-5 : le fil dit si le hasard ou une règle a donné la demande, et laquelle ; le nom de la règle est échappé.
+#[tokio::test]
+async fn ac_p1_t13e_thread_says_which_rule_or_chance_gave_the_request() -> R {
+    let page = setup("Aïcha").await?;
+    page.message(300).await?;
+    let rule: String =
+        sqlx::query_scalar("INSERT INTO routing_rules (name, position) VALUES ('<i>Arabe</i>', 1) RETURNING id::text")
+            .fetch_one(&page.pool)
+            .await?;
+    let given = |rule: &str| format!(r#"{{"agent_id":"{}"{rule}}}"#, page.agent);
+    let chance = page.event(200, "Assigned", &given("")).await?;
+    let ruled = page.event(100, "Assigned", &given(&format!(r#","rule_id":"{rule}""#))).await?;
+    sqlx::query("UPDATE conversation_events SET actor_kind = 'system', actor_id = NULL WHERE id = ANY($1::uuid[])")
+        .bind([chance, ruled])
+        .execute(&page.pool)
+        .await?;
+    let fr = page.thread(&page.cookie, "fr").await?;
+    assert!(fr.contains("<bdi>Automatique</bdi> · Assignée au hasard à <bdi>Aïcha</bdi></p>"), "{fr}");
+    let by_rule = "Assignée par une règle à <bdi>Aïcha</bdi> · <bdi>&#60;i&#62;Arabe&#60;/i&#62;</bdi></p>";
+    assert!(fr.contains(by_rule), "{fr}");
+    Ok(())
+}

@@ -515,9 +515,8 @@ async fn open(
         set_language(tx, &id.to_string(), *spoken, caps.language, r.now).await?;
     }
     if email_is_given(r.category, r.email.date, r.now) {
-        let route = |opened, agent| {
-            decide(&State::Opened(Box::new(opened)), Command::Route { cap: caps.routing, agent }, r.now)
-        };
+        let route =
+            |opened, to| decide(&State::Opened(Box::new(opened)), Command::Route { cap: caps.routing, to }, r.now);
         routing::give(tx, id, r.now, route).await?;
     }
     Ok(id)

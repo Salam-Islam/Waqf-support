@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 65] = [
+    let more_objects: [(&str, &str, &str); 67] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "articles", "INSERT SELECT"),
@@ -191,6 +191,9 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "team_settings", "SELECT"),
         // Réglages changés depuis l'application (P2-T8a, 0110) : une ligne unique, lue ; tout s'y modifie sauf sa clé.
         ("app_rw", "service_settings", "SELECT"),
+        // Règles de répartition (P1-T13e, 0123) : lues ; seule `tag_id` se modifie (fusion d'étiquettes).
+        ("app_rw", "routing_rules", "SELECT"),
+        ("app_rw", "routing_shares", "SELECT"),
         // Tags (P1-T11b, 0019) : le catalogue s'ajoute et s'archive (jamais de DELETE) ; les tags d'une conversation s'ajoutent et se retirent.
         ("app_rw", "tags", "INSERT SELECT"),
         ("app_ro", "tags", "SELECT"),
@@ -277,7 +280,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 47] = [
+    let columns: [(&str, &str, &str, String); 48] = [
         // Un jeton de suivi (P3-T1c, 0104) ne se modifie que pour être révoqué.
         ("app_rw", "tracking_tokens", "UPDATE", "revoked_at".to_string()),
         // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.
@@ -315,6 +318,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
                 .to_string(),
         ),
         ("app_rw", "team_settings", "UPDATE", "responses_source_lang".to_string()),
+        ("app_rw", "routing_rules", "UPDATE", "tag_id".to_string()),
         (
             "app_rw",
             "service_settings",

@@ -72,7 +72,7 @@ pub use display_name::{DisplayName, DisplayNameError};
 pub use email::{EmailAddress, EmailError};
 pub use ids::{
     AgentId, ArticleId, ArticleImageId, BotOpId, CatalogueItemId, CollectionId, ContactId, ConversationId, IdError,
-    MailboxId, MessageId, ResponseId, TagId, TagProposalId,
+    MailboxId, MessageId, ResponseId, RuleId, TagId, TagProposalId, TeamId,
 };
 pub use locale::{Locale, LocaleError};
 pub use role::Role;
