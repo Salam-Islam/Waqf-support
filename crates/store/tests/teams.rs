@@ -48,11 +48,15 @@ async fn ac_p2_t25_team_saved_changed_and_retired_once() -> R {
 
     let same = [a, b];
     teams::update(&mut conn, &cap, (team.id, 1), &name("Écrans")?, &same).await?;
-    assert_eq!(teams::list(&mut conn).await?, [team.clone()], "rien de changé, rien d'écrit");
+    assert_eq!(teams::list(&mut conn).await?, std::slice::from_ref(&team), "rien de changé, rien d'écrit");
     let taken = teams::create(&mut conn, &cap, &name("écrans")?, &[]).await;
     assert!(matches!(taken, Err(TeamError::NameTaken)), "{taken:?}");
     let refused = teams::update(&mut conn, &cap, (team.id, 1), &name("Écrans")?, &[a, viewer]).await;
     assert!(matches!(refused, Err(TeamError::MemberUnavailable)), "{refused:?}");
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(b.to_string()).execute(&pool).await?;
+    let refused = teams::create(&mut conn, &cap, &name("Autre")?, &[b]).await;
+    assert!(matches!(refused, Err(TeamError::MemberUnavailable)), "désactivé : {refused:?}");
+    sqlx::query("UPDATE agents SET disabled_at = NULL WHERE id = $1::uuid").bind(b.to_string()).execute(&pool).await?;
     // Un seul des trois changements à la fois : nom, retrait, ajout.
     teams::update(&mut conn, &cap, (team.id, 1), &name("Télés")?, &same).await?;
     teams::update(&mut conn, &cap, (team.id, 2), &name("Télés")?, &[a]).await?;
@@ -90,5 +94,25 @@ async fn ac_p2_t25_teams_in_service_are_bounded() -> R {
     assert_eq!(teams::list(&mut conn).await?.len(), max);
     let full = teams::create(&mut conn, &cap, &name("de trop")?, &[]).await;
     assert!(matches!(full, Err(TeamError::Full)), "{full:?}");
+    Ok(())
+}
+
+/// Renommer vers un nom pris est refusé ; deux créations au même moment ne dépassent pas le plafond.
+#[tokio::test]
+async fn ac_p2_t25_name_and_ceiling_hold_against_another_team() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (cap, mut conn) = (cap(agent(&pool, "c", "admin").await?)?, pool.acquire().await?);
+    teams::create(&mut conn, &cap, &name("a")?, &[]).await?;
+    teams::create(&mut conn, &cap, &name("b")?, &[]).await?;
+    let first = teams::list(&mut conn).await?.into_iter().next().ok_or("équipe")?;
+    let taken = teams::update(&mut conn, &cap, (first.id, 1), &name("B")?, &[]).await;
+    assert!(matches!(taken, Err(TeamError::NameTaken)), "{taken:?}");
+    sqlx::query("INSERT INTO teams (name) SELECT 'e' || n FROM generate_series(4, $1) n")
+        .bind(i32::try_from(limits::TEAMS_MAX)?)
+        .execute(&pool)
+        .await?;
+    let (mut other, x, y) = (pool.acquire().await?, name("x")?, name("y")?);
+    let both = tokio::join!(teams::create(&mut conn, &cap, &x, &[]), teams::create(&mut other, &cap, &y, &[]));
+    assert!(matches!(both, (Ok(()), Err(TeamError::Full)) | (Err(TeamError::Full), Ok(()))), "{both:?}");
     Ok(())
 }

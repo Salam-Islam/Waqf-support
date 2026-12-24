@@ -459,6 +459,12 @@ async fn ac_p2_t25_team_change_needs_right_and_audited() -> R<()> {
         assert_eq!(got, status, "{body}");
         assert!(html.contains(text), "{body} : {html}");
     }
+    // Refus sur une équipe qui existe : son formulaire garde la saisie et la version vue, son titre reste le sien.
+    let (_, html) = post(&app, &one, &boss, "version=9&name=+", false).await?;
+    assert!(html.contains(r#"name="version" value="9""#) && html.contains("<bdi>Android TV</bdi></h3>"), "{html}");
+    assert_eq!(html.matches("Il faut un nom d&#39;une seule ligne").count(), 1, "{html}");
+    let gone = format!("{TEAMS}/{admin}");
+    assert!(post(&app, &gone, &boss, "version=1&name=+", false).await?.1.contains("Voici la version actuelle"));
     assert_eq!(post(&app, TEAMS, &boss, "name=x&member=zz", false).await?.0, StatusCode::BAD_REQUEST);
     let same = format!("version=1&{new}");
     assert_eq!(post(&app, &one, &boss, &same, false).await?.0, StatusCode::OK);
