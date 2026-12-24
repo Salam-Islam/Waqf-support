@@ -1,27 +1,35 @@
 //! Masquage réversible (AI §5) : les emails, adresses web, adresses IP, numéros (téléphone, IBAN, carte) d'un texte sont
-//! remplacés par `[EMAIL_1]`, `[URL_1]`, `[IP_1]`, `[TEL_1]`, `[NUM_1]` avant tout envoi au modèle. La correspondance
-//! reste en mémoire, pour réinjecter les valeurs dans le brouillon montré à l'agent, jamais ailleurs.
+//! remplacés par `[EMAIL_1]`, `[URL_1]`, `[IP_1]`, `[TEL_1]`, `[NUM_1]` avant tout envoi au modèle, et les personnes par
+//! `[FEMME_1]`, `[HOMME_1]` ou `[PERSONNE_1]` (ADR 0025 §3). La correspondance reste en mémoire, pour réinjecter les
+//! valeurs dans le brouillon montré à l'agent, jamais ailleurs.
 //!
 //! Règle de complétude (testée par propriétés) : après masquage, le texte ne porte plus aucun `@`, `://` ni `www.`, ni
 //! mot qui ressemble à une adresse web (formes pleine chasse comprises), ni `AI_REDACT_MIN_DIGITS` chiffres séparés
 //! par de petits trous (trois signes au plus et une seule fin de ligne, ni lettre, ni chiffre, ni `:`). Un texte qui ressemble
-//! déjà à un repère (`[TEL_3]`) est masqué lui aussi (`[TXT_1]`) : le retour au texte d'origine est toujours exact.
+//! déjà à un repère (`[TEL_3]`, `tel_3`) est masqué lui aussi (`[TXT_1]`) : le retour au texte d'origine est toujours
+//! exact, secrets exceptés, et une seule règle ([`tag_like`]) dit ce qui ressemble à un repère à l'aller et au retour.
 //! Limites assumées : une date (`16/12/2026`) est masquée comme un numéro ; une heure (`17:30`) reste lisible.
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use domain::limits;
-use domain::response::{fold, web_like};
+use domain::response::{fold, forbidden, web_like};
 
 use crate::llm::LlmError;
-use crate::personal::{self, Known};
+use crate::personal::{self, Gender, Known};
 
-/// Texte masqué et sa correspondance. `Debug` ne montre jamais les valeurs d'origine.
+/// Le brouillon porte un repère inconnu, inventé ou mal recopié : il ne se montre pas (AI §4, V11). Sans contenu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("repère inconnu ou abîmé dans la réponse")]
+pub struct UnknownTag;
+
+/// Texte masqué et la correspondance de toute sa conversation. `Debug` ne montre jamais les valeurs d'origine.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Redacted {
     text: String,
-    originals: HashMap<String, String>,
+    originals: Arc<HashMap<String, (Kind, String)>>,
 }
 
 impl fmt::Debug for Redacted {
@@ -39,36 +47,49 @@ impl Redacted {
         &self.text
     }
 
-    /// Remet les valeurs d'origine dans un texte (le brouillon du modèle) ; un repère inconnu reste tel quel.
-    pub fn restore(&self, text: &str) -> String {
-        self.replace_tags(text, |original| original)
+    /// Remet les valeurs d'origine dans le brouillon du modèle, une seule fois ; `[SECRET_n]` y reste un repère. Tout ce
+    /// qui ressemble à un repère sans en être un de cette conversation est refusé.
+    pub fn restore(&self, draft: &str) -> Result<String, UnknownTag> {
+        self.replace_tags(draft, |found| match found {
+            Some((tag, (Kind::Secret, _))) => Ok(tag),
+            Some((_, (_, original))) => Ok(original),
+            None => Err(UnknownTag),
+        })
     }
 
     /// Le texte masqué sans ses repères : ce qui peut servir à une recherche.
     pub(crate) fn without_tags(&self) -> String {
-        self.replace_tags(&self.text, |_| " ")
+        self.replace_tags(&self.text, |_| Ok(" ")).unwrap_or_default()
     }
 
-    fn replace_tags<'a>(&'a self, text: &str, with: impl Fn(&'a str) -> &'a str) -> String {
+    /// Texte d'origine, secrets compris : preuve que le masquage ne perd rien.
+    #[cfg(test)]
+    pub(crate) fn original(&self) -> Result<String, UnknownTag> {
+        self.replace_tags(&self.text, |found| found.map(|(_, (_, original))| original.as_str()).ok_or(UnknownTag))
+    }
+
+    fn replace_tags<'a>(
+        &'a self,
+        text: &str,
+        with: impl Fn(Option<(&'a String, &'a (Kind, String))>) -> Result<&'a str, UnknownTag>,
+    ) -> Result<String, UnknownTag> {
         let chars: Vec<char> = text.chars().collect();
+        let folded = folded(&chars);
         let mut out = String::with_capacity(text.len());
         let mut next = 0;
         for (i, &c) in chars.iter().enumerate() {
             if i < next {
                 continue;
             }
-            let found = placeholder_end(&chars, i).and_then(|end| {
+            if let Some(end) = tag_like(&folded, i) {
                 let tag: String = chars.get(i..end).unwrap_or_default().iter().collect();
-                self.originals.get(&tag).map(|original| (end, original))
-            });
-            if let Some((end, original)) = found {
-                out.push_str(with(original));
+                out.push_str(with(self.originals.get_key_value(&tag))?);
                 next = end;
             } else {
                 out.push(c);
             }
         }
-        out
+        Ok(out)
     }
 
     /// Début du texte masqué, d'au plus `max_bytes` octets, coupé après un mot entier (dans le mot s'il n'y en a qu'un).
@@ -89,25 +110,13 @@ pub(crate) enum Kind {
     Ip,
     Phone,
     Number,
-    Name,
+    Person(Gender),
     Address,
     Secret,
     Literal,
 }
 
 impl Kind {
-    const ALL: [Kind; 9] = [
-        Kind::Email,
-        Kind::Url,
-        Kind::Ip,
-        Kind::Phone,
-        Kind::Number,
-        Kind::Name,
-        Kind::Address,
-        Kind::Secret,
-        Kind::Literal,
-    ];
-
     fn tag(self) -> &'static str {
         match self {
             Kind::Email => "EMAIL",
@@ -115,30 +124,56 @@ impl Kind {
             Kind::Ip => "IP",
             Kind::Phone => "TEL",
             Kind::Number => "NUM",
-            Kind::Name => "NOM",
+            Kind::Person(Gender::Woman) => "FEMME",
+            Kind::Person(Gender::Man) => "HOMME",
+            Kind::Person(Gender::Unsaid | Gender::Both) => "PERSONNE",
             Kind::Address => "ADR",
             Kind::Secret => "SECRET",
             Kind::Literal => "TXT",
         }
     }
-}
 
-/// Fin (exclue) d'un repère `[GENRE_n]` qui commence en `start`, s'il y en a un.
-fn placeholder_end(chars: &[char], start: usize) -> Option<usize> {
-    if chars.get(start) != Some(&'[') {
-        return None;
-    }
-    let rest = chars.get(start + 1..)?;
-    for kind in Kind::ALL {
-        let name: Vec<char> = kind.tag().chars().chain(['_']).collect();
-        if rest.starts_with(&name) {
-            let digits = rest.get(name.len()..)?.iter().take_while(|c| c.is_ascii_digit()).count();
-            if digits > 0 && rest.get(name.len() + digits) == Some(&']') {
-                return Some(start + 1 + name.len() + digits + 1);
-            }
+    /// Les personnes partagent un seul compteur : `[FEMME_1]` et `[HOMME_1]` n'existent jamais ensemble, et un genre
+    /// changé par le modèle est un repère inconnu, pas le nom d'une autre personne.
+    fn counter(self) -> Kind {
+        match self {
+            Kind::Person(_) => Kind::Person(Gender::Unsaid),
+            kind => kind,
         }
     }
-    None
+}
+
+/// Mots de nos repères, et « NOM », que le modèle peut inventer.
+const TAG_WORDS: [&str; 12] =
+    ["EMAIL", "URL", "IP", "TEL", "NUM", "FEMME", "HOMME", "PERSONNE", "ADR", "SECRET", "TXT", "NOM"];
+
+/// Texte replié signe à signe ; un `\0` du texte est lu comme une espace ([`STOP`]).
+fn folded(chars: &[char]) -> Vec<char> {
+    chars.iter().map(|&c| if c == STOP { ' ' } else { fold(c) }).collect()
+}
+
+/// Fin (exclue) de ce qui commence en `start` et ressemble à un repère, exact, abîmé ou inventé, sans tenir compte de la
+/// casse : entre crochets, un mot suivi de `_` et d'un nombre (`[امرأة_1]`), ou un de nos mots avec un nombre
+/// (`[tel 1`, `[TEL\_1]`) ou seul (`[NOM]`) ; sans crochet ouvrant, un de nos mots, `_` et un nombre (`EMAIL_1`).
+fn tag_like(text: &[char], start: usize) -> Option<usize> {
+    let at = |i: usize| sign(text, i);
+    let blank = |c: char| c != STOP && (c.is_whitespace() || forbidden(c));
+    let open = at(start) == '[';
+    if !open && start.checked_sub(1).is_some_and(|before| at(before).is_alphabetic()) {
+        return None;
+    }
+    let from = if open { run_end(text, start + 1, |i| blank(at(i))) } else { start };
+    let word_end = run_end(text, from, |i| at(i).is_alphabetic());
+    let word = text.get(from..word_end).filter(|word| !word.is_empty())?.iter().collect::<String>().to_uppercase();
+    let ours = TAG_WORDS.contains(&word.as_str());
+    let link_end = run_end(text, word_end, |i| blank(at(i)) || matches!(at(i), '_' | '-' | '\\'));
+    let linked = (word_end..link_end).any(|i| at(i) == '_');
+    let end = run_end(text, link_end, |i| at(i).is_numeric());
+    let numbered = end > link_end;
+    let close = run_end(text, end, |i| blank(at(i)));
+    let closed = open && at(close) == ']';
+    let found = if open { numbered && (linked || ours) || ours && closed } else { ours && linked && numbered };
+    found.then_some(if closed { close + 1 } else { end })
 }
 
 /// Signes retirés au début et à la fin d'un mot avant de le classer (ponctuation qui l'entoure).
@@ -410,13 +445,69 @@ fn take_free(spans: &mut Vec<Span>, taken: &mut [bool], text: &[char], (s, e, ki
 /// Masque un texte (message d'un contact, extrait d'une conversation) d'au plus `AI_REDACT_MAX_CHARS` caractères.
 /// `known` : le nom et l'adresse du contact déjà en base, à donner à chaque appel (liste vide seulement s'il n'y en a pas).
 pub fn redact(input: &str, known: &[Known<'_>]) -> Result<Redacted, LlmError> {
-    let chars: Vec<char> = input.chars().collect();
-    if chars.len() > limits::AI_REDACT_MAX_CHARS {
+    redact_all(&[input], known)?.pop().ok_or(LlmError::RequestTooLarge)
+}
+
+/// Masque ensemble les messages d'une conversation, rendus dans leur ordre : même valeur, même repère partout, un nom
+/// annoncé ou un genre écrit dans l'un vaut pour tous, et chaque texte masqué rend les valeurs de toute la conversation.
+/// Au plus `AI_REDACT_MESSAGES_MAX` messages et `AI_REDACT_MAX_CHARS` caractères en tout.
+pub fn redact_all(inputs: &[&str], known: &[Known<'_>]) -> Result<Vec<Redacted>, LlmError> {
+    let count: usize = inputs.iter().map(|input| input.chars().count()).sum();
+    if inputs.len() > limits::AI_REDACT_MESSAGES_MAX || count > limits::AI_REDACT_MAX_CHARS {
         return Err(LlmError::RequestTooLarge);
     }
-    let folded: Vec<char> = chars.iter().map(|&c| if c == STOP { ' ' } else { fold(c) }).collect();
+    let texts: Vec<Vec<char>> = inputs.iter().map(|input| input.chars().collect()).collect();
+    let folded: Vec<Vec<char>> = texts.iter().map(|chars| folded(chars)).collect();
+    let learned = personal::learn(&folded);
+    let mut found = Vec::new();
+    let mut genders: HashMap<String, Gender> = HashMap::new();
+    for text in &folded {
+        let spans = spans(text, known, &learned)?;
+        for &(s, e, kind) in &spans {
+            if let Kind::Person(written) = kind {
+                let gender = genders.entry(personal::form(text, s, e)).or_insert(Gender::Unsaid);
+                *gender = gender.with(written);
+            }
+        }
+        found.push(spans);
+    }
+    let mut tags: HashMap<(Kind, String), String> = HashMap::new();
+    let mut originals = HashMap::new();
+    let mut counts: HashMap<Kind, usize> = HashMap::new();
+    let mut masked = Vec::new();
+    for ((chars, folded), spans) in texts.iter().zip(&folded).zip(found) {
+        let mut text = String::new();
+        let mut at = 0;
+        for (s, e, kind) in spans {
+            text.extend(chars.get(at..s).unwrap_or_default());
+            let kind = match kind {
+                Kind::Person(_) => {
+                    Kind::Person(genders.get(&personal::form(folded, s, e)).copied().unwrap_or(Gender::Unsaid))
+                }
+                kind => kind,
+            };
+            let original: String = chars.get(s..e).unwrap_or_default().iter().collect();
+            let tag = tags.entry((kind, original.clone())).or_insert_with(|| {
+                let n = counts.entry(kind.counter()).or_insert(0);
+                *n += 1;
+                let tag = format!("[{}_{n}]", kind.tag());
+                originals.insert(tag.clone(), (kind, original));
+                tag
+            });
+            text.push_str(tag);
+            at = e;
+        }
+        text.extend(chars.get(at..).unwrap_or_default());
+        masked.push(text);
+    }
+    let originals = Arc::new(originals);
+    Ok(masked.into_iter().map(|text| Redacted { text, originals: Arc::clone(&originals) }).collect())
+}
+
+/// Zones à masquer d'un texte replié, dans l'ordre, sans recouvrement.
+fn spans(folded: &[char], known: &[Known<'_>], learned: &[String]) -> Result<Vec<Span>, LlmError> {
     let mut spans: Vec<Span> = Vec::new();
-    let mut taken = vec![false; chars.len()];
+    let mut taken = vec![false; folded.len()];
     // 1. Mots : email, adresse IP, adresse web (ponctuation autour retirée, sinon le mot entier).
     let word = |s: usize, e: usize| folded.get(s..e).unwrap_or_default().iter().collect::<String>();
     let mut words = Vec::new();
@@ -451,17 +542,13 @@ pub fn redact(input: &str, known: &[Known<'_>]) -> Result<Redacted, LlmError> {
         url_end = (matches!(found, Some((_, _, Kind::Url))) && !closed).then_some(end);
     }
     // 2. Données annoncées ou connues : nom, adresse, secret.
-    for span in personal::spans(&folded, known)? {
-        take_free(&mut spans, &mut taken, &folded, span);
+    for span in personal::spans(folded, known, learned)? {
+        take_free(&mut spans, &mut taken, folded, span);
     }
-    // 3. Textes déjà en forme de repère (aucun ne peut commencer dans un autre) ; 4. numéros, jamais à travers une zone
-    // prise ni depuis l'intérieur d'un numéro déjà pris.
-    for i in 0..chars.len() {
-        if let Some(end) = placeholder_end(&chars, i) {
-            take(&mut spans, &mut taken, i, end, Kind::Literal);
-        }
-    }
-    let mut open: Vec<char> = folded.iter().zip(&taken).map(|(&c, &t)| if t { STOP } else { c }).collect();
+    // 3. Numéros, jamais à travers une zone prise ni depuis l'intérieur d'un numéro déjà pris.
+    let free =
+        |taken: &[bool]| -> Vec<char> { folded.iter().zip(taken).map(|(&c, &t)| if t { STOP } else { c }).collect() };
+    let mut open = free(&taken);
     separate_times(&mut open);
     for i in 0..open.len() {
         if taken.get(i) == Some(&false)
@@ -470,27 +557,17 @@ pub fn redact(input: &str, known: &[Known<'_>]) -> Result<Redacted, LlmError> {
             take(&mut spans, &mut taken, i, end, kind);
         }
     }
-    spans.sort_by_key(|(s, _, _)| *s);
-    let mut text = String::with_capacity(input.len());
-    let mut tags: HashMap<(Kind, String), String> = HashMap::new();
-    let mut originals = HashMap::new();
-    let mut counts: HashMap<Kind, usize> = HashMap::new();
-    let mut at = 0;
-    for (s, e, kind) in spans {
-        text.extend(chars.get(at..s).unwrap_or_default());
-        let original: String = chars.get(s..e).unwrap_or_default().iter().collect();
-        let tag = tags.entry((kind, original.clone())).or_insert_with(|| {
-            let n = counts.entry(kind).or_insert(0);
-            *n += 1;
-            let tag = format!("[{}_{n}]", kind.tag());
-            originals.insert(tag.clone(), original);
-            tag
-        });
-        text.push_str(tag);
-        at = e;
+    // 4. Textes déjà en forme de repère, lus comme [`Redacted::restore`] les lira (une zone prise y est un crochet).
+    let open = free(&taken);
+    for i in 0..open.len() {
+        if taken.get(i) == Some(&false)
+            && let Some(end) = tag_like(&open, i)
+        {
+            take(&mut spans, &mut taken, i, end, Kind::Literal);
+        }
     }
-    text.extend(chars.get(at..).unwrap_or_default());
-    Ok(Redacted { text, originals })
+    spans.sort_by_key(|(s, _, _)| *s);
+    Ok(spans)
 }
 
 #[cfg(test)]
@@ -548,6 +625,14 @@ mod tests {
         "Yasmine Haddad",
         "yasmine",
     ];
+    /// Civilité et nom fictif : le nom ne se lit plus, la civilité reste.
+    const TITLED: &[(&str, &str)] = &[
+        ("Mme Benali", "Benali"),
+        ("mon frère Karim Exemple", "Karim"),
+        ("Mr. Brown", "Brown"),
+        ("السيدة فاطمة", "فاطمة"),
+        ("M. Haddad", "Haddad"),
+    ];
     const KNOWN: &[Known<'static>] = &[Known::Name("Yasmine Haddad")];
     const PLAIN: &[&str] = &[
         "bonjour",
@@ -571,7 +656,7 @@ mod tests {
         let folded: String = text.replace("\r\n", "\n").chars().map(fold).collect::<String>().to_lowercase();
         let web =
             folded.split_whitespace().any(|w| w.contains("://") || (web_like(w) && !file_name(w.trim_matches(edge))));
-        let marks = Kind::ALL.map(|kind| format!("[{}_", kind.tag().to_lowercase()));
+        let marks = TAG_WORDS.map(|word| format!("[{}_", word.to_lowercase()));
         let bare = marks.iter().fold(folded.clone(), |text, mark| {
             text.split(mark.as_str())
                 .enumerate()
@@ -600,8 +685,9 @@ mod tests {
 
     fn mixed() -> impl Strategy<Value = (String, Vec<&'static str>)> {
         let piece = prop_oneof![
-            proptest::sample::select(SENSITIVE).prop_map(|p| (p, true)),
-            proptest::sample::select(PLAIN).prop_map(|p| (p, false)),
+            proptest::sample::select(SENSITIVE).prop_map(|p| (p, Some(p))),
+            proptest::sample::select(TITLED).prop_map(|(p, name)| (p, Some(name))),
+            proptest::sample::select(PLAIN).prop_map(|p| (p, None)),
         ];
         proptest::collection::vec((piece, proptest::sample::select(SEPARATORS)), 1..12).prop_map(|parts| {
             let mut text = String::new();
@@ -609,22 +695,28 @@ mod tests {
             for ((piece, secret), sep) in parts {
                 text.push_str(piece);
                 text.push_str(sep);
-                if secret {
-                    secrets.push(piece);
-                }
+                secrets.extend(secret);
             }
             (text, secrets)
         })
     }
 
     proptest! {
+        /// Deux messages masqués ensemble : réversible, complet, et le brouillon qui recopie un message masqué rend tout
+        /// sauf les secrets, avec la correspondance de l'un comme de l'autre.
         #[test]
-        fn prop_redact_reversible_and_complete((text, secrets) in mixed()) {
-            let masked = redact(&text, KNOWN).map_err(|e| TestCaseError::fail(e.to_string()))?;
-            prop_assert_eq!(masked.restore(masked.text()), text.clone());
-            prop_assert!(complete(masked.text()), "incomplet : {:?}", masked.text());
-            for secret in secrets {
-                prop_assert!(!masked.text().contains(secret), "{secret} reste dans {:?}", masked.text());
+        fn prop_redact_reversible_and_complete((first, mut secrets) in mixed(), (second, more) in mixed()) {
+            let texts = [first.as_str(), second.as_str()];
+            let masked = redact_all(&texts, KNOWN).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            secrets.extend(more);
+            for (one, text) in masked.iter().zip(texts) {
+                check_masked(one, text)?;
+                for secret in &secrets {
+                    prop_assert!(!one.text().contains(secret), "{secret} reste dans {:?}", one.text());
+                }
+                for other in &masked {
+                    prop_assert_eq!(other.restore(one.text()), one.restore(one.text()));
+                }
             }
         }
 
@@ -632,10 +724,29 @@ mod tests {
         // Alphabet resserré sur les signes qui comptent (chiffres de deux écritures, `@`, `:`, `/`, `[`, `_`, lettres des
         // repères), pour que les cas limites sortent souvent.
         fn prop_redact_reversible_and_complete_on_any_text(text in "[a-zA-Z0-9@:/.w ()+\\-\\[\\]_٣＠\n]{0,60}|\\PC{0,60}") {
-            let masked = redact(&text, KNOWN).map_err(|e| TestCaseError::fail(e.to_string()))?;
-            prop_assert_eq!(masked.restore(masked.text()), text.clone());
-            prop_assert!(complete(masked.text()), "incomplet : {:?}", masked.text());
+            check_masked(&redact(&text, KNOWN).map_err(|e| TestCaseError::fail(e.to_string()))?, &text)?;
         }
+
+        /// Repères entiers, abîmés ou coupés, mêlés à des numéros et à des noms : jamais lus autrement au retour.
+        #[test]
+        fn prop_redact_typed_tags_reversible(
+            text in "([\\[\\] _\\\\\u{0}-]|TEL|tel|FEMME|NOM|mdp :|x|1|0612345|Mme Ab|[\\[]TEL_1[\\]]|[\\[]FEMME_1[\\]]){0,14}"
+        ) {
+            check_masked(&redact(&text, KNOWN).map_err(|e| TestCaseError::fail(e.to_string()))?, &text)?;
+        }
+    }
+
+    fn check_masked(masked: &Redacted, text: &str) -> Result<(), TestCaseError> {
+        prop_assert_eq!(masked.original(), Ok(text.to_owned()));
+        prop_assert!(complete(masked.text()), "incomplet : {:?}", masked.text());
+        let restored = masked.restore(masked.text()).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        for (tag, (kind, secret)) in masked.originals.iter().filter(|(_, (kind, _))| *kind == Kind::Secret) {
+            prop_assert!(!masked.text().contains(tag.as_str()) || restored.contains(tag.as_str()), "{kind:?} {secret}");
+        }
+        if !masked.text().contains("[SECRET_") {
+            prop_assert_eq!(restored, text);
+        }
+        Ok(())
     }
 
     /// Audit du 22 déc. 2026 (A3) : formes réelles d'un email en texte replié, d'un IBAN tapé en minuscules, d'un numéro
@@ -734,7 +845,7 @@ mod tests {
         for (input, expected) in cases {
             let masked = redact(input, &[])?;
             assert_eq!(masked.text(), expected, "{input}");
-            assert_eq!(masked.restore(masked.text()), input);
+            assert_eq!(masked.original().as_deref(), Ok(input));
         }
         Ok(())
     }
@@ -795,15 +906,12 @@ mod tests {
         // Même valeur, même repère ; les heures, versions et petits codes restent lisibles.
         let masked = redact("ali@example.org puis ali@example.org, à 17:30, version 6.12, code 12345", &[])?;
         assert_eq!(masked.text(), "[EMAIL_1] puis [EMAIL_1], à 17:30, version 6.12, code 12345");
-        // Le brouillon du modèle reçoit les valeurs ; un repère inventé par le modèle reste tel quel.
-        assert_eq!(
-            masked.restore("Votre adresse : [EMAIL_1] ([EMAIL_2])."),
-            "Votre adresse : ali@example.org ([EMAIL_2])."
-        );
+        // Le brouillon du modèle reçoit les valeurs (repère inventé : `ac_p6_t9_unknown_tag_blocks_the_draft`).
+        assert_eq!(masked.restore("Votre adresse : [EMAIL_1].").as_deref(), Ok("Votre adresse : ali@example.org."));
         // Un repère déjà présent dans le message n'est pas confondu avec les nôtres.
         let masked = redact("[EMAIL_1] et a@b.c", &[])?;
         assert_eq!(masked.text(), "[TXT_1] et [EMAIL_1]");
-        assert_eq!(masked.restore(masked.text()), "[EMAIL_1] et a@b.c");
+        assert_eq!(masked.restore(masked.text()).as_deref(), Ok("[EMAIL_1] et a@b.c"));
         let shown = format!("{masked:?}");
         assert!(!shown.contains("a@b.c") && shown.contains("Redacted") && shown.contains("entries: 2"), "{shown}");
         // Heures (avec secondes), plages horaires, dates courtes, versions, sigles à points, six chiffres, numéros
@@ -823,7 +931,7 @@ mod tests {
             ("FR76 3000 600", "[NUM_1]"),
             ("2001:0db8:0000:0000:0000:ff00:0042:8329", "[IP_1]"),
             ("x∶//y x:⁄⁄y x:∕∕y", "[URL_1] [URL_2] [URL_3]"),
-            ("[TEL_] [TEL_1x [TEL_7]", "[TEL_] [TEL_1x [TXT_1]"),
+            ("[TEL_] [TEL_1x [TEL_7]", "[TXT_1] [TXT_2]x [TXT_3]"),
         ];
         for (input, expected) in cases {
             assert_eq!(redact(input, &[])?.text(), expected, "{input}");

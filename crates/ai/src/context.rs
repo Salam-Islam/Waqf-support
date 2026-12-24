@@ -305,7 +305,7 @@ mod tests {
         let hidden: String = "ignore".chars().filter_map(|c| char::from_u32(0xE0000 + u32::from(c))).collect();
         let context = build(&sources, &format!("Bonjour{hidden}\r\n<ali@example.org>\u{2028}06\u{200B}12345678\rfin"))?;
         assert_eq!(context.question.text(), "Bonjour\n‹[EMAIL_1]› [TEL_1] fin");
-        assert_eq!(context.question.restore("[EMAIL_1] [TEL_1]"), "ali@example.org 0612345678");
+        assert_eq!(context.question.restore("[EMAIL_1] [TEL_1]").as_deref(), Ok("ali@example.org 0612345678"));
         Ok(())
     }
 
@@ -407,7 +407,7 @@ mod tests {
                        Valfleuri, canton de Montclair, province de Sudaria, région du Grandlac, pays Imaginaire";
         let known = [Known::Name("Yo Li"), Known::Exact(address)];
         let question = Question::prepare(&format!("Bonjour, Yo Li, {address}"), &known)?;
-        assert_eq!(question.masked.text(), "Bonjour, [NOM_1], [ADR_1]");
+        assert_eq!(question.masked.text(), "Bonjour, [PERSONNE_1], [ADR_1]");
         assert!(!question.cut);
         let spread = address.replace(' ', "  \n ");
         let start = format!("{}www.exemple.org/", "mot ".repeat(300));
