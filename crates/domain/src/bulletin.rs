@@ -98,8 +98,10 @@ impl BulletinState {
         Ok(Self::Live { phase, ends_at })
     }
 
-    pub fn advanced(self, phase: Phase) -> Result<Self, BulletinError> {
+    /// Échu, il n'avance plus : le public ne le verrait pas. On le clôt, et un incident qui dure a un nouveau bulletin.
+    pub fn advanced(self, phase: Phase, now: Timestamp) -> Result<Self, BulletinError> {
         match self {
+            _ if !self.served(now) => Err(BulletinError::State),
             Self::Live { ends_at, .. } => Ok(Self::Live { phase, ends_at }),
             _ => Err(BulletinError::State),
         }
@@ -196,6 +198,7 @@ mod tests {
         let live = BulletinState::Draft.published(Phase::Investigating, Some(ExpectedHours::new(2)?), at(0)?)?;
         assert!(live.served(at(1)?));
         assert!(!live.served(at(2)?));
+        assert_eq!(live.advanced(Phase::Monitoring, at(2)?), Err(BulletinError::State));
         let open = BulletinState::Draft.published(Phase::Identified, None, at(0)?)?;
         assert!(open.served(at(10_000)?));
         assert!(!BulletinState::Draft.served(at(0)?));
@@ -206,11 +209,14 @@ mod tests {
     #[test]
     fn ac_p4_t4_state_machine() -> R {
         let live = BulletinState::Draft.published(Phase::Investigating, None, at(0)?)?;
-        assert_eq!(live.advanced(Phase::Monitoring)?, BulletinState::Live { phase: Phase::Monitoring, ends_at: None });
+        assert_eq!(
+            live.advanced(Phase::Monitoring, at(1)?)?,
+            BulletinState::Live { phase: Phase::Monitoring, ends_at: None }
+        );
         assert_eq!(live.published(Phase::Identified, None, at(0)?), Err(BulletinError::State));
-        assert_eq!(BulletinState::Draft.advanced(Phase::Identified), Err(BulletinError::State));
+        assert_eq!(BulletinState::Draft.advanced(Phase::Identified, at(0)?), Err(BulletinError::State));
         assert_eq!(BulletinState::Draft.resolved(), Err(BulletinError::State));
-        assert_eq!(BulletinState::Resolved.advanced(Phase::Identified), Err(BulletinError::State));
+        assert_eq!(BulletinState::Resolved.advanced(Phase::Identified, at(0)?), Err(BulletinError::State));
         assert_eq!(BulletinState::Resolved.published(Phase::Identified, None, at(0)?), Err(BulletinError::State));
         Ok(())
     }

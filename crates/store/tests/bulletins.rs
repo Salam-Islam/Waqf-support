@@ -56,7 +56,7 @@ async fn ac_p4_t4_expired_bulletin_hidden(pool: PgPool) -> R {
     bulletins::step(&mut conn, &publisher, (id, one), Step::Advance(Phase::Monitoring), at(2)?).await?;
     bulletins::step(&mut conn, &publisher, (id, Version::new(2)?), Step::Resolve, at(2)?).await?;
     assert!(bulletins::served(&mut conn, at(2)?).await?.is_empty());
-    let listed = bulletins::list(&mut conn).await?;
+    let listed = bulletins::list(&mut conn, at(2)?).await?;
     assert_eq!(listed.first().map(|b| b.state), Some(BulletinState::Resolved));
 
     // Droit retiré pendant que la page était ouverte.
