@@ -22,12 +22,19 @@ mod done;
 mod draft;
 mod email_preview;
 mod enrolment;
+mod erase_person;
 mod events;
 mod frame;
 mod help_article;
 mod help_center;
+mod help_collections;
 mod help_history;
+mod help_info;
+mod help_media;
 mod help_preview;
+mod help_public;
+mod help_shelf;
+mod help_steps;
 mod history;
 mod i18n;
 mod inbox;
@@ -86,7 +93,7 @@ use crate::inbox::Nav;
 pub use clock::SystemClock;
 pub use contact_form::{ContactForm, ContactFormError};
 pub use i18n::I18nError;
-pub use settings::{CsrfKey, IpHashKey, PublicOrigin, Settings, SettingsError};
+pub use settings::{CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings, SettingsError};
 
 /// En-têtes posés sur **toutes** les réponses, valeurs exactes de SECURITY §5.
 const SECURITY_HEADERS: [(&str, &str); 7] = [
@@ -145,6 +152,8 @@ struct AppState {
     reports: Option<PgPool>,
     /// Exports CSV de ces chiffres, comptés par compte.
     exports: Arc<rate_limit::RateLimiter<domain::AgentId>>,
+    /// Centre d'aide public (P4-T2a) : réglage, limites par IP, rendus gardés.
+    help: Arc<help_media::Help>,
     /// Formulaire de contact public (P3-T1d) ; éteint, ses adresses répondent 404.
     contact_form: Option<Arc<contact_form::Desk>>,
 }
@@ -156,6 +165,8 @@ pub struct Options {
     pub blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
     /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b).
     pub reports: Option<PgPool>,
+    /// Centre d'aide public (P4-T2a), éteint sauf réglage.
+    pub help: HelpCenter,
     /// Formulaire de contact public (P3-T1d), éteint sauf réglage.
     pub contact_form: Option<ContactForm>,
 }
@@ -206,6 +217,16 @@ pub fn router_with_blobs(
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
 ) -> Result<Router, RouterError> {
     build(settings, pool, clock, None, Shared::default(), Options { blobs, ..Options::default() })
+}
+
+/// L'application web seule, avec le centre d'aide public dans l'état donné (tests de P4-T2a).
+pub fn router_with_help(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    help: HelpCenter,
+) -> Result<Router, RouterError> {
+    build(settings, pool, clock, None, Shared::default(), Options { help, ..Options::default() })
 }
 
 /// L'application web seule, avec le formulaire de contact allumé (tests de P3-T1d).
@@ -279,6 +300,7 @@ fn build(
         blobs: options.blobs,
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),
         reports: options.reports,
+        help: Arc::new(help_media::Help::new(options.help)),
         contact_form,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         exports: Arc::new(rate_limit::RateLimiter::report_export()),
@@ -326,6 +348,10 @@ fn build(
         .route("/parole", post(parole::understand).layer(DefaultBodyLimit::max(limits::PAROLE_FORM_MAX_BYTES)))
         .route("/c/{number}", get(conversation_page::page))
         .route("/c/{number}/history", get(history::page))
+        .route(
+            "/c/{number}/erase",
+            post(erase_person::erase).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)).get(erase_person::page),
+        )
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/draft", post(draft::save).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/files", get(reply_files::list))
@@ -433,7 +459,17 @@ fn build(
         )
         .route(
             "/kb/collections",
-            post(help_article::collect).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
+            get(help_collections::page)
+                .post(help_collections::create)
+                .layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/collections/{id}/titles",
+            post(help_collections::rename).layer(DefaultBodyLimit::max(limits::COLLECTION_TITLES_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/collections/{id}/move/{way}",
+            post(help_collections::shift).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
         )
         .route("/kb/{id}/history", get(help_history::list))
         .route("/kb/{id}/history/{number}", get(help_history::compare))
@@ -443,6 +479,18 @@ fn build(
             get(help_article::page)
                 .post(help_article::revise)
                 .layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/{id}/info",
+            post(help_info::describe).layer(DefaultBodyLimit::max(limits::ARTICLE_INFO_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/{id}/place",
+            post(help_info::relocate).layer(DefaultBodyLimit::max(limits::ARTICLE_INFO_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/{id}/step/{step}",
+            post(help_steps::step).layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
         )
         .route(
             "/admin/tags",
@@ -472,6 +520,11 @@ fn build(
         .route("/passkeys/remove", post(passkeys::remove))
         .route("/recovery-codes", get(renew_codes::page).post(renew_codes::renew))
         .route("/static/{file}", get(assets::serve))
+        // Centre d'aide public (P4-T2a). Une adresse écrite en toutes lettres ci-dessus passe toujours avant `{lang}`.
+        .route("/media/{id}", get(help_media::image))
+        .route("/{lang}", get(help_shelf::home))
+        .route("/{lang}/{collection}", get(help_shelf::collection))
+        .route("/{lang}/{collection}/{slug}", get(help_public::article))
         .route("/healthz", get(|| async { "ok" }))
         // Prêt à servir : la base répond avec le bon rôle. IMAP et le disque s'ajouteront avec ces composants (P1-T1).
         .route("/readyz", get(readyz))

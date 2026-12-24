@@ -187,7 +187,17 @@ pub(crate) async fn signed_in(
 ) -> Result<Option<Signed>, SessionError> {
     let Some(session) = session_hash(headers) else { return Ok(None) };
     let mut conn = state.pool.acquire().await?;
-    let principal = authn::authenticate_for(&mut conn, &session, state.clock.now(), activity).await?;
+    signed_in_with(state, &mut conn, session, activity).await
+}
+
+/// La même, sur une connexion déjà prise.
+pub(crate) async fn signed_in_with(
+    state: &AppState,
+    conn: &mut sqlx::PgConnection,
+    session: SessionHash,
+    activity: Activity,
+) -> Result<Option<Signed>, SessionError> {
+    let principal = authn::authenticate_for(conn, &session, state.clock.now(), activity).await?;
     Ok(principal.map(|principal| {
         store::tally::note_role(principal.role());
         Signed { session, principal }

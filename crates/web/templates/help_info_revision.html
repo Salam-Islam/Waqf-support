@@ -1,0 +1,4 @@
+{#- Informations lues : leur révision à part (celle du texte peut être plus ancienne, avec un brouillon rendu par l'onglet) et leur valeur, comparée si le texte est refusé pour conflit. #}
+<input type="hidden" id="kb-info-expected" name="info_expected" value="{{ seal.expected }}"{% if moved %} hx-swap-oob="true"{% endif %}>
+<input type="hidden" id="kb-info-read" name="info_read" value="{{ seal.read }}"{% if moved %} hx-swap-oob="true"{% endif %}>
+<p class="hint" id="kb-info-leaves"{% if moved %} hx-swap-oob="true"{% endif %}{% if !a.leaves_state %} hidden{% endif %}>{{ tr.msg("kb-info-to-draft") }}</p>

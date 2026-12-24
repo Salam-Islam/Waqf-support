@@ -116,13 +116,23 @@ rester utilisable et ne jamais déborder sur un téléphone.
     gardé dans l'onglet jusqu'à son enregistrement ou la déconnexion.
   - Créer : `/responses/new`, dans la même page ; le réglage de la langue d'origine de l'équipe n'est que là, plié.
   - Sous 48 rem : la liste ou la réponse, jamais les deux, avec un lien de retour ; l'original passe au-dessus de sa traduction.
-- Centre d'aide (P4-T1f1), dans la colonne des autres pages : un article par ligne sous le titre de sa collection, chaque langue avec
-  son état en mots. En écriture, le champ d'un côté, l'aperçu de l'autre (dessous sous 48 rem) ; « Enregistrer » est le seul bouton
-  plein. La réponse ne remplace jamais le champ : le message, l'état et la révision changent autour de lui, le curseur et
+- Centre d'aide (P4-T1f1), dans la colonne des autres pages : un article par ligne sous le titre de sa collection, chaque langue
+  avec son état en mots. En écriture, le champ d'un côté, l'aperçu de l'autre (dessous sous 48 rem) ; sur `/kb/new`, « Enregistrer
+  » est le seul bouton plein ; sur un article, c'est le geste suivant (« Proposer à la relecture », « Publier » ou « Restaurer »),
+  les autres gestes sont dans un menu, et ceux qui sont impossibles ou sans droit n'apparaissent pas (P4-T1f2). Une confirmation
+  prend la place du message, dit ce que verra le public et reçoit le focus ; le geste fait, la page revient avec sa phrase, qui le
+  reçoit. La réponse ne remplace jamais le champ : le message, l'état et la révision changent autour de lui, le curseur et
   l'aperçu restent. Message et aperçu s'annoncent (`role="status"`) sans prendre le focus ; le champ refusé est marqué
-  (`aria-invalid`). Un conflit montre le texte en vigueur au-dessus de l'aperçu. Un texte commencé revient, comme pour les réponses
-  types, avec sa collection, sa langue et son adresse. Citation : trait au début de ligne. En arabe, l'italique devient un
-  soulignement pointillé, le gras reste gras.
+  (`aria-invalid`). Un conflit montre le texte en vigueur au-dessus de l'aperçu. Un texte commencé revient, comme pour les
+  réponses types, avec sa collection, sa langue et son adresse. Citation : trait au début de ligne. En arabe, l'italique devient
+  un soulignement pointillé, le gras reste gras. Sous le texte, un panneau replié tient les informations de l'article, puis son
+  adresse tant qu'il n'a jamais été publié ; ses boutons sont à trait, et l'enregistrer ne touche pas au texte commencé (P4-T1f2b).
+  Près de son bouton, il dit s'il remet l'article en brouillon. Changé par un collègue, il revient à jour, ouvert, avec le conflit
+  du texte. Un geste avec des informations pas enregistrées est refusé, comme pour le texte. Chaque zone a son refus
+  (`kb-problem`, `kb-info-problem`) ; une confirmation refusée donne le focus à son message.
+  Page des collections (P4-T1f2c) : « Monter » et « Descendre » sur chaque ligne, le bouton garde le focus après le déplacement
+  (l'autre au bout de la liste) ; un titre par langue dans un panneau replié ; « Créer la collection » est le seul bouton plein.
+  Un renommage refusé garde la saisie ; si les titres ont changé, ceux en vigueur sont au-dessus.
 - Aucune demande choisie : une étoile à huit branches et une phrase. L'autre place du motif est le pied de la navigation,
   jamais sous un texte de la liste.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.
@@ -244,7 +254,10 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 
 ## 7. Règles de construction (liées à la sécurité)
 
-- Une seule feuille de style écrite à la main, `waqf.css`, servie par l'application avec une empreinte SRI.
+- Une seule feuille de style écrite à la main pour l'outil, `waqf.css`, servie par l'application avec une empreinte SRI. Les pages publiques (centre
+  d'aide, P4-T2a ; suivi d'une demande, P3-T3b) ont la leur, `waqf-aide.css` : mêmes jetons et polices, une colonne de 740 px au plus, texte de 16 px au moins (interligne
+  1,9 et aucun italique en arabe), sombre selon le système, imprimée en clair ; aucune carte, aucun ornement ; des
+  boutons sur la seule page de suivi (44 px au moins, un seul plein).
   **Aucun framework, aucune ressource externe, aucun style ni script dans la page** (CSP `style-src 'self'`,
   `script-src 'self'`, Trusted Types). Pas d'attribut `style` ni `on…`. Jamais `innerHTML`.
 - Propriétés logiques seulement (`inline-start`, `block-end`…) : la page en arabe se retourne sans règle à part.

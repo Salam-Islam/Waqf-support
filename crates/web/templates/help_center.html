@@ -6,6 +6,9 @@
 <h1>{{ tr.msg("rail-kb") }}</h1>
 <p>{{ tr.msg("kb-intro") }}</p>
 </div>
+{%- if may_collect %}
+<a class="btn-2" href="/kb/collections">{{ tr.msg("kb-collections") }}</a>
+{%- endif %}
 <a class="button" href="/kb/new">{{ tr.msg("kb-new") }}</a>
 </header>
 {%- if unreadable > 0 %}

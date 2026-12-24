@@ -47,6 +47,13 @@ fn ac_p3_t3_files_split_and_typed_by_content() {
     }
 }
 
+/// Le journal ne montre que le format et le poids, jamais le nom ni le contenu.
+#[test]
+fn ac_p3_t3_files_debug_hides_name_and_content() {
+    let read = announced(&[("nadia.pdf", PDF.len())]).and_then(|files| files.read(PDF)).unwrap();
+    assert_eq!(format!("{read:?}"), format!("[ContactFile({:?}, {} octets)]", FileKind::Pdf, PDF.len()));
+}
+
 proptest! {
     /// Quels que soient l'annonce et le contenu : ni panique, ni octet perdu.
     #[test]
