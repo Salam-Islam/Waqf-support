@@ -448,6 +448,10 @@ pub const AUDIT_EXPORT_MAX_ROWS: usize = 100_000;
 pub const AUDIT_EXPORT_MAX_BYTES: usize = 32 * MIB;
 /// Lignes lues par requête pendant un export (la mémoire ne dépend pas du nombre de lignes en attente).
 pub const AUDIT_EXPORT_PAGE_ROWS: usize = 1_000;
+/// Entrées du journal par page de `/admin/audit` (P2-T24).
+pub const AUDIT_PAGE_MAX: u16 = 50;
+/// Comptes proposés par le filtre « acteur » du journal (P2-T24).
+pub const AUDIT_ACTORS_MAX: u16 = 200;
 /// Fichier d'un secret lu au démarrage (`$CREDENTIALS_DIRECTORY/<nom>`).
 pub const SECRET_FILE_MAX_BYTES: usize = 4 * KIB;
 

@@ -1,0 +1,291 @@
+//! P2-T24 : page `/admin/audit` (droit D18), lue au rôle `app_ro`. Données inventées, domaines example.*.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue, IpHash};
+use domain::{AgentId, Timestamp, limits};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use store::audit;
+use store::sessions;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+const NOW: i64 = 1_790_000_000_000_000;
+
+async fn app(pool: &PgPool, reader: bool) -> R<Router> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    if !reader {
+        return Ok(web::router(settings, pool.clone(), clock)?);
+    }
+    let options = pool.connect_options().as_ref().clone().options([("role", "app_ro")]);
+    let ro = PgPoolOptions::new().max_connections(2).connect_with(options).await?;
+    Ok(web::router_with_reports(settings, pool.clone(), clock, ro)?)
+}
+
+/// Compte `name` de rôle `role` : identifiant et cookie de session.
+async fn signed_in(pool: &PgPool, name: &str, role: &str) -> R<(String, String)> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role)
+         VALUES (gen_random_uuid()::text || '@example.org', $1, $2::agent_role) RETURNING id::text",
+    )
+    .bind(name)
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    sessions::create(&mut tx, &hash, AgentId::parse(&id)?, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    Ok((id, format!("__Host-sid={}", token.as_str())))
+}
+
+async fn open(app: &Router, path: &str, cookie: &str, lang: &str) -> R<(StatusCode, String)> {
+    let req =
+        Request::get(path).header(header::COOKIE, cookie).header(header::ACCEPT_LANGUAGE, lang).body(Body::empty())?;
+    let (parts, body) = app.clone().oneshot(req).await?.into_parts();
+    Ok((parts.status, String::from_utf8(to_bytes(body, 1 << 22).await?.to_vec())?))
+}
+
+async fn write(pool: &PgPool, actor: AuditActor, action: &'static str, details: AuditDetails) -> R {
+    let target = AuditTarget::new("agent", actor.id().unwrap_or(uuid::Uuid::from_u128(7)))?;
+    let entry = AuditEntry {
+        actor,
+        action: AuditCode::from_static(action)?,
+        target: Some(target),
+        ip_hash: Some(IpHash::from_bytes([0xAB; 32])),
+        details,
+    };
+    let mut tx = pool.begin().await?;
+    audit::append(&mut tx, &entry).await?;
+    Ok(tx.commit().await?)
+}
+
+fn detail(key: &'static str, value: AuditValue) -> R<AuditDetails> {
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static(key)?, value)?;
+    Ok(details)
+}
+
+/// Les codes d'action des lignes du tableau, dans l'ordre de la page.
+fn shown(page: &str) -> Vec<&str> {
+    page.split("data-action=\"").skip(1).filter_map(|part| part.split_once('"').map(|p| p.0)).collect()
+}
+
+#[tokio::test]
+async fn ac_p2_t24_only_d18_reads_the_journal() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    for (role, expected) in [
+        ("viewer", StatusCode::NOT_FOUND),
+        ("agent", StatusCode::NOT_FOUND),
+        ("admin", StatusCode::OK),
+        ("owner", StatusCode::OK),
+    ] {
+        let (_, cookie) = signed_in(&pool, role, role).await?;
+        assert_eq!(open(&app, "/admin/audit", &cookie, "fr").await?.0, expected, "{role}");
+        let nav = open(&app, "/inbox", &cookie, "fr").await?.1;
+        assert_eq!(nav.contains("href=\"/admin/audit\""), expected == StatusCode::OK, "lien pour {role}");
+    }
+    let out = open(&app, "/admin/audit", "", "fr").await?.0;
+    assert_eq!(out, StatusCode::SEE_OTHER);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t24_entries_are_readable_and_carry_no_address() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (id, cookie) = signed_in(&pool, "Amina <b>", "admin").await?;
+    let me = AuditActor::Agent(AgentId::parse(&id)?);
+    write(&pool, me, "tag.created", detail("size", AuditValue::Int(42))?).await?;
+    write(&pool, AuditActor::System, "bot.version.first", detail("digest", AuditValue::Digest([0xCD; 32]))?).await?;
+    write(&pool, AuditActor::Bot, "zzz.unknown", AuditDetails::new()).await?;
+    let (status, page) = open(&app, "/admin/audit", &cookie, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(shown(&page), ["zzz.unknown", "bot.version.first", "tag.created"], "les plus récentes d'abord");
+    assert!(page.contains("<bdi dir=\"ltr\">zzz.unknown</bdi>"), "code inconnu montré brut");
+    assert!(page.contains("Étiquette créée"));
+    assert!(page.contains("Amina &#60;b&#62;"), "nom affiché, échappé");
+    assert!(page.contains("size") && page.contains("42"));
+    assert!(page.contains("datetime=\"20"), "heure relisible par le navigateur");
+    assert!(page.contains("cdcdcdcd…") && !page.contains(&"cd".repeat(32)), "empreinte raccourcie");
+    assert!(!page.contains(&"ab".repeat(4)), "l'empreinte d'IP ne sort jamais");
+    let arabic = open(&app, "/admin/audit", &cookie, "ar").await?.1;
+    assert!(arabic.contains("إنشاء وسم") && arabic.contains("dir=\"rtl\""));
+    let english = open(&app, "/admin/audit", &cookie, "en").await?.1;
+    assert!(english.contains("Tag created"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t24_filters_by_actor_and_family() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (id, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    let (other, _) = signed_in(&pool, "Badr", "agent").await?;
+    let (me, other_actor) = (AuditActor::Agent(AgentId::parse(&id)?), AuditActor::Agent(AgentId::parse(&other)?));
+    write(&pool, me, "tag.created", AuditDetails::new()).await?;
+    write(&pool, other_actor, "reply.held", AuditDetails::new()).await?;
+    write(&pool, other_actor, "article.created", AuditDetails::new()).await?;
+    write(&pool, me, "kb_collection.created", AuditDetails::new()).await?;
+    let codes = async |query: String| -> R<Vec<String>> {
+        let (status, page) = open(&app, &format!("/admin/audit{query}"), &cookie, "fr").await?;
+        assert_eq!(status, StatusCode::OK, "{query}");
+        Ok(shown(&page).into_iter().map(str::to_owned).collect())
+    };
+    assert_eq!(codes("?family=help".into()).await?, ["kb_collection.created", "article.created"]);
+    assert_eq!(codes("?family=requests".into()).await?, ["reply.held"]);
+    assert_eq!(codes(format!("?actor={other}")).await?, ["article.created", "reply.held"]);
+    assert_eq!(codes(format!("?actor={id}&family=tags")).await?, ["tag.created"]);
+    assert_eq!(codes("?actor=&family=".into()).await?.len(), 4, "filtres vides : tout");
+    for bad in ["?family=nope", "?actor=1", "?before=x", "?before=0", "?before=-3"] {
+        let status = open(&app, &format!("/admin/audit{bad}"), &cookie, "fr").await?.0;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t24_pages_are_bounded_and_follow_the_cursor() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (_, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    let size = usize::from(limits::AUDIT_PAGE_MAX);
+    for _ in 0..size {
+        write(&pool, AuditActor::System, "tag.created", AuditDetails::new()).await?;
+    }
+    let page = open(&app, "/admin/audit?family=tags", &cookie, "fr").await?.1;
+    assert_eq!(shown(&page).len(), size);
+    assert!(!page.contains("before="), "pile une page : pas de suite");
+    write(&pool, AuditActor::System, "tag.updated", AuditDetails::new()).await?;
+    let page = open(&app, "/admin/audit?family=tags", &cookie, "fr").await?.1;
+    assert_eq!(shown(&page).len(), size);
+    assert_eq!(shown(&page).first(), Some(&"tag.updated"));
+    let (_, next) = page.split_once("href=\"/admin/audit?family=tags&#38;before=").ok_or("suite absente")?;
+    let (before, _) = next.split_once('"').ok_or("lien")?;
+    let last = open(&app, &format!("/admin/audit?family=tags&before={before}"), &cookie, "fr").await?.1;
+    assert_eq!(shown(&last), ["tag.created"]);
+    assert!(!last.contains("before="));
+    assert!(last.contains("href=\"/admin/audit?family=tags\""), "retour aux plus récentes");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t24_without_the_read_role_the_page_says_so() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, false).await?;
+    let (id, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    write(&pool, AuditActor::Agent(AgentId::parse(&id)?), "tag.created", AuditDetails::new()).await?;
+    let (status, page) = open(&app, "/admin/audit", &cookie, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(shown(&page).is_empty());
+    assert!(page.contains("secret de lecture"));
+    Ok(())
+}
+
+/// Littéraux en forme de code (`a.b`) qui ne sont pas des actions du journal.
+const NOT_ACTIONS: [&str; 7] = [
+    "agent.prenom",
+    "contact.prenom",
+    "conversation.numero", // variables de réponse type
+    "agent.recovery_code",
+    "agent.recovery_codes",
+    "agent.sessions_revoked", // clés d'alerte de l'outbox
+    "header.from",            // en-tête d'email
+];
+/// Fins de noms de fichiers et de domaines.
+const NOT_CODES: [&str; 7] = ["html", "toml", "json", "css", "list", "org", "com"];
+
+fn is_code(text: &str) -> bool {
+    let segment = |s: &str| {
+        s.starts_with(|c: char| c.is_ascii_lowercase())
+            && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    text.contains('.')
+        && text.split('.').all(segment)
+        && !text.rsplit('.').next().is_some_and(|e| NOT_CODES.contains(&e))
+}
+
+fn literals(dir: &Path, found: &mut BTreeSet<String>) -> R {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            literals(&path, found)?;
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            let source = std::fs::read_to_string(&path)?;
+            found.extend(
+                source.lines().flat_map(|l| l.split('"').skip(1).step_by(2)).filter(|t| is_code(t)).map(str::to_owned),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Tout littéral en forme de code dans les sources est une action (ou une exception nommée) : chacune a sa phrase dans les
+/// trois langues et une famille du filtre ; aucune phrase ne reste sans code.
+#[tokio::test]
+async fn ac_p2_t24_every_action_written_by_the_code_has_a_sentence() -> R {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut codes = BTreeSet::new();
+    for name in ["app", "authn", "domain", "jobs", "store", "web"] {
+        literals(&crates.join(name).join("src"), &mut codes)?;
+    }
+    codes.retain(|c| !NOT_ACTIONS.contains(&c.as_str()));
+    assert!(codes.len() > 60, "extraction cassée : {}", codes.len());
+
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (_, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    let families =
+        ["account", "team", "requests", "contacts", "settings", "reports", "tags", "responses", "help", "bot"];
+    for code in &codes {
+        let code: &'static str = Box::leak(code.clone().into_boxed_str());
+        write(&pool, AuditActor::System, code, AuditDetails::new()).await?;
+    }
+    let mut grouped = BTreeSet::new();
+    for family in families {
+        let mut path = format!("/admin/audit?family={family}");
+        loop {
+            let page = open(&app, &path, &cookie, "fr").await?.1;
+            grouped.extend(shown(&page).into_iter().map(str::to_owned));
+            let Some((_, next)) = page.split_once("&#38;before=") else { break };
+            let before = next.split_once('"').ok_or("lien")?.0;
+            path = format!("/admin/audit?family={family}&before={before}");
+        }
+    }
+    assert_eq!(grouped, codes, "chaque code a sa famille");
+    for lang in ["fr", "ar", "en"] {
+        let source = std::fs::read_to_string(crates.join(format!("web/locales/{lang}.ftl")))?;
+        let phrases: BTreeSet<&str> = source
+            .lines()
+            .filter_map(|l| l.split_once(" = ").map(|p| p.0))
+            .filter(|id| id.starts_with("audit-a-"))
+            .collect();
+        let wanted: BTreeSet<String> = codes.iter().map(|c| format!("audit-a-{}", c.replace('.', "-"))).collect();
+        assert_eq!(phrases, wanted.iter().map(String::as_str).collect(), "{lang}");
+    }
+    Ok(())
+}
