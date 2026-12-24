@@ -1091,6 +1091,18 @@ emails encore sans issue dans `inbound_outcomes`.
 Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`), brouillons, réponses jamais parties, messages d'un autre contact, noms des agents, priorité, suivi et échéances. Refus : contact inconnu, effacé, ou fusionné dans un autre
 (l'erreur dit lequel exporter). Au-delà d'une borne `CONTACT_EXPORT_*`, rien n'est écrit.
 
+## Export complet de portabilité (SPEC F-GDPR-3)
+
+**Existe en partie (P2-T13a)** : `store::full_export::write_database` (capacité `CanExportEverything`, D21) ; rien ne l'appelle encore. Format
+`full-export-v1`, dans un dossier vide :
+- `<table>.jsonl` : une ligne JSON par ligne de la table (`to_jsonb` de PostgreSQL : `bytea` en `\x…`, dates ISO 8601), colonnes calculées comprises ;
+- `manifest.json`, écrit en dernier (absent : export incomplet) : `format`, `exported_at_unix_micros`, `tables` (`table`, `rows`, `sha256` du fichier) et
+  `left_out` (`table`, `reason`).
+
+Toute table du schéma `public` (sauf `_sqlx_migrations`, tenue par sqlx) est dans `TABLES` ou dans `LEFT_OUT` avec sa raison : secrets (sessions, codes de secours, invitations, liens de suivi), clés
+d'accès liées au domaine, et tables éphémères. Le journal d'audit (schéma `audit`) a son propre export signé. Contrairement à l'export d'un contact, celui-ci
+contient tout : notes internes, brouillons, noms des agents. **Prévu** : contenus de `blob_dir` (T13b), import (T13c), écran (T13d).
+
 ## Liste d'effacement RGPD (SPEC F-CONTACT-4)
 
 L'effacement d'un contact traite **exactement** les éléments suivants, dans une transaction, puis les blobs par un job. Toute nouvelle table ou tout nouveau blob
