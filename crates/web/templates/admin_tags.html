@@ -38,7 +38,7 @@
 <button class="button-neutral" aria-describedby="tag-{{ r.slug }}">{{ tr.msg("admin-tags-restore") }}</button>
 </form>
 {%- else %}
-<a href="/admin/tags/{{ r.id }}" aria-describedby="tag-{{ r.slug }}">{{ tr.msg("admin-tags-edit") }}</a>
+<a class="btn-2" href="/admin/tags/{{ r.id }}" aria-describedby="tag-{{ r.slug }}">{{ tr.msg("admin-tags-edit") }}</a>
 <form hx-post="/admin/tags/{{ r.id }}/archive" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <button class="button-neutral" aria-describedby="tag-{{ r.slug }}">{{ tr.msg("admin-tags-archive") }}</button>
 </form>
