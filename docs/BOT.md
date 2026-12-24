@@ -164,7 +164,7 @@ opaque propre à la version, jamais son numéro.
 5. **Revenir à une version.** Copie du contenu d'une ancienne version sous un nouveau numéro, après revérification des liens et des coordonnées
    avec les listes du jour. Les écarts entre la version quittée et la version remise restent en attente, marqués « écartés par le retour
    arrière » ; la mise en ligne suivante les refuse tant qu'ils ne sont pas confirmés ou annulés un par un (annulé :
-   l'élément a repris exactement la valeur en ligne ; tout autre texte, même corrigé, se confirme). Les macros reviennent aussi.
+   l'élément a repris exactement la valeur en ligne ; tout autre texte, même corrigé, se confirme, et de même quand le bloc a changé de sorte ou de sorties). Les macros reviennent aussi.
    Le retour ne compte pas dans le quota des mises en ligne ; il a le sien, 10 par compte sur 24 heures écoulées.
 6. **Arrêter, relancer.** L'indicateur d'arrêt est posé puis levé ; la version désignée ne change pas. Pendant un arrêt, les rédacteurs peuvent
    mettre en place une version corrigée, servie seulement à la relance. L'écran de relance montre la différence entre la dernière version

@@ -648,7 +648,7 @@ async fn ac_p5_t3_discarded_text_survives_reshaped_block() -> R {
     };
     let say = |t: &str| -> R<BlockKind> { Ok(BlockKind::Message { text: text(t)?, next: Some(BlockId::new(2)?) }) };
     let ask = |t: &str| -> R<BlockKind> {
-        Ok(BlockKind::Buttons { text: text(t)?, buttons: vec![tap("Oui", 3)?, tap("Non", 4)?] })
+        Ok(BlockKind::Buttons { text: text(t)?, buttons: vec![tap("Oui", 2)?, tap("Non", 4)?] })
     };
     let mut n = 100;
     let mut act = async |gestures: Vec<GraphOp>| -> R<u32> {
