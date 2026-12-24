@@ -191,7 +191,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "team_settings", "SELECT"),
         // Réglages changés depuis l'application (P2-T8a, 0110) : une ligne unique, lue ; tout s'y modifie sauf sa clé.
         ("app_rw", "service_settings", "SELECT"),
-        // Règles de répartition (P1-T13e, 0122) : lues ; seule `tag_id` se modifie (fusion d'étiquettes).
+        // Règles de répartition (P1-T13e, 0123) : lues ; seule `tag_id` se modifie (fusion d'étiquettes).
         ("app_rw", "routing_rules", "SELECT"),
         ("app_rw", "routing_shares", "SELECT"),
         // Tags (P1-T11b, 0019) : le catalogue s'ajoute et s'archive (jamais de DELETE) ; les tags d'une conversation s'ajoutent et se retirent.

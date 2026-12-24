@@ -749,7 +749,7 @@ CREATE TABLE service_settings (
   routing_on         boolean NOT NULL DEFAULT true   -- répartition des nouvelles demandes (migration 0121, P1-T13d)
 );
 
--- État : Existe (migration 0122, P1-T13e, `store::routing`). Règles de répartition des nouvelles demandes, lues dans l'ordre de
+-- État : Existe (migration 0123, P1-T13e, `store::routing`). Règles de répartition des nouvelles demandes, lues dans l'ordre de
 -- `position` (F-COLLAB-6). Pas encore d'écran (P1-T13f). app_rw : SELECT, et UPDATE de `tag_id` (fusion d'étiquettes). app_ro : rien.
 CREATE TABLE routing_rules (
   id        uuid PRIMARY KEY DEFAULT uuidv7(),
