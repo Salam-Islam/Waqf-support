@@ -1043,7 +1043,7 @@ change-woken = Reprise après la pause
 
 # Journal d'audit (P2-T24)
 audit-title = Journal d'audit
-audit-intro = Qui a fait quoi, les plus récentes d'abord. Lecture seule.
+audit-intro = Qui a fait quoi, le plus récent d'abord. Lecture seule.
 audit-unavailable = Journal non affiché : la base de lecture n'est pas configurée (secret de lecture manquant).
 audit-actor = Qui
 audit-family = Sujet
@@ -1075,14 +1075,14 @@ audit-a-agent-access-reset = Accès d'un compte réinitialisé
 audit-a-agent-invitation-accepted = Invitation acceptée
 audit-a-agent-invitation-bootstrap = Première invitation créée sur le serveur
 audit-a-agent-login = Connexion
-audit-a-agent-login-counter_regression = Connexion suspecte : compteur de clé d'accès en recul
+audit-a-agent-login-counter_regression = Connexion suspecte : compteur de passkey en recul
 audit-a-agent-login-recovery_code = Connexion avec un code de secours
 audit-a-agent-logout = Déconnexion
 audit-a-agent-owner-named = Propriétaire nommé
 audit-a-agent-owner-removed = Propriétaire retiré
-audit-a-agent-passkey-added = Clé d'accès ajoutée
-audit-a-agent-passkey-removed = Clé d'accès retirée
-audit-a-agent-reauth = Identité confirmée avec la clé d'accès
+audit-a-agent-passkey-added = Passkey ajoutée
+audit-a-agent-passkey-removed = Passkey retirée
+audit-a-agent-reauth = Identité confirmée avec la passkey
 audit-a-agent-recovery_codes-issued = Codes de secours créés
 audit-a-agent-sessions-revoked_others = Autres sessions fermées
 audit-a-article-archived = Article archivé

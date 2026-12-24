@@ -44,7 +44,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-time.js",
-        integrity: "sha384-+9eIWU1uAQE0SYWKuqM2rcbUum2cM0KJ/0rquDAtPPvJ5hPrr9g3Ok9GovO2ovvV",
+        integrity: "sha384-mNGPaHpRRqaGIAjHojazxXfpS1zxtf9VkdYwhY+de6bkUtDpj/z/Dt8FrmWZdq8Y",
         body: include_bytes!("../static/waqf-time.js"),
     },
     Asset {

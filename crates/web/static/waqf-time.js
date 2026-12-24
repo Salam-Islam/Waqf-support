@@ -10,6 +10,7 @@ const localize = () => {
     if (Number.isNaN(at.getTime())) continue;
     const local = `${document.documentElement.lang || "fr"}-u-nu-latn`;
     time.textContent = new Intl.DateTimeFormat(local, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }).format(at);
+    time.removeAttribute("dir"); // la date suit maintenant la langue de la page
   }
   const thread = document.querySelector(".thread");
   if (!thread) return;
