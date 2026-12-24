@@ -80,14 +80,14 @@
 {%- endfor %}
 </ol>
 {%- endif %}
-<p><a href="/admin/routing/rules/new">{{ tr.msg("routing-rule-new") }}</a></p>
+<p><a class="button button-neutral" href="/admin/routing/rules/new">{{ tr.msg("routing-rule-new") }}</a></p>
 <h2 id="essai">{{ tr.msg("routing-trial") }}</h2>
 <p class="hint">{{ tr.msg("routing-trial-help") }}</p>
 <form class="response-form" method="get" action="/admin/routing#essai">
 {% call choices("channel", "routing-filter-channel", "", trial.channels, true) %}{% endcall %}
 {% call choices("language", "routing-filter-language", "routing-trial-unknown", trial.languages, false) %}{% endcall %}
 {% call choices("tag", "routing-filter-tag", "routing-trial-no-tag", trial.tags, false) %}{% endcall %}
-<p><button>{{ tr.msg("routing-trial-run") }}</button></p>
+<p><button class="button-neutral">{{ tr.msg("routing-trial-run") }}</button></p>
 </form>
 {%- if let Some((key, name)) = trial.answer %}
 <p role="status">{{ tr.msg(key) }}{% if let Some(name) = name %}{{ tr.msg("routing-colon") }}<strong><bdi>{{ name }}</bdi></strong>{% endif %}</p>
