@@ -146,7 +146,7 @@ impl Shares {
         if distinct.len() != shares.len() {
             return Err(SharesError::Repeated);
         }
-        if shares.iter().any(|s| s.percent == 0) || total(shares.iter()) > 100 {
+        if shares.iter().any(|s| s.percent == 0) || total(shares.iter().map(|s| s.percent)) > 100 {
             return Err(SharesError::Percent);
         }
         Ok(Self(shares))
@@ -158,8 +158,8 @@ impl Shares {
     }
 }
 
-fn total<'a>(shares: impl Iterator<Item = &'a Share>) -> u64 {
-    shares.map(|s| u64::from(s.percent)).sum()
+fn total(percents: impl Iterator<Item = u8>) -> u64 {
+    percents.map(u64::from).sum()
 }
 
 /// Ce qu'une règle regarde ; `None` : ce critère ne filtre pas. Tous les critères posés doivent convenir.
@@ -236,12 +236,12 @@ impl Rule {
     /// La part d'une destination sans personne de présent va aux autres destinations de la règle.
     fn pick(&self, roster: &Roster, draw: Draw) -> Option<AgentId> {
         let (rank, draw) = draw.split(100)?;
-        if rank >= total(self.shares.0.iter()) {
+        if rank >= total(self.shares.0.iter().map(|s| s.percent)) {
             return None;
         }
         let open: Vec<(Share, Vec<AgentId>)> =
             self.shares.0.iter().map(|s| (*s, roster.present_in(s.to))).filter(|(_, ids)| !ids.is_empty()).collect();
-        let (mut rank, draw) = draw.split(total(open.iter().map(|(s, _)| s)))?;
+        let (mut rank, draw) = draw.split(total(open.iter().map(|(s, _)| s.percent)))?;
         for (share, ids) in &open {
             match rank.checked_sub(u64::from(share.percent)) {
                 Some(rest) => rank = rest,
