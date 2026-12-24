@@ -268,3 +268,14 @@ async fn ac_p2_t30_viewer_sees_the_same_changes() -> R {
     assert_eq!(seen, line(page.thread(&page.cookie, "fr").await?));
     Ok(())
 }
+
+#[tokio::test]
+async fn ac_p2_t30_change_of_the_same_instant_follows_its_message() -> R {
+    // Un message qui rouvre la demande écrit les deux au même instant : la ligne vient après lui.
+    let page = setup("Aïcha").await?;
+    page.message(60).await?;
+    let id = page.priority(60).await?;
+    let html = page.thread(&page.cookie, "fr").await?;
+    assert!(at(&html, r#"<article class="message"#)? < at(&html, &format!(r#"id="ev-{id}""#))?);
+    Ok(())
+}
