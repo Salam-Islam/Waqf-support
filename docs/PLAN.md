@@ -490,9 +490,10 @@ Fiche, historique, fusion ; accusé automatique (EMAIL §4.2). La fusion devra s
 Tests d'abord : `prop_ack_never_echoes_input`, `ac_p1_t16_no_ack_to_autoreply_or_noreply`, `ac_p1_t16_one_ack_per_24h`.
 Ajout du 22 déc. 2026 (P2-T10a, EMAIL §4.6) : boîte en marche parallèle, l'accusé est retenu, jamais envoyé. Test : `ac_p1_t16_no_ack_from_a_parallel_mailbox`.
 
-**[ ] P1-T17 — Corpus email complet** (ancien second « P1-T14 », renuméroté le 13 déc. 2026)
+**[~] P1-T17 — Corpus email complet** (ancien second « P1-T14 », renuméroté le 13 déc. 2026)
 Au moins 100 `.eml` **inventés**, écrits à la main (environ 70 aujourd'hui), avec leur attendu ; test de corpus en CI. Aucun vrai email, même anonymisé : le dépôt est public (l'outil `tools/anonymize-eml` est abandonné, 24 déc. 2026). Un cas trouvé en marche parallèle est **réécrit** avec un contenu inventé.
 Tests d'abord : le test de corpus lui-même (100 %).
+Fait le 24 déc. 2026 : 35 emails ajoutés (103 `.eml`), `ac_p1_t17_corpus_has_at_least_100_emails`, attendus d'analyse et de catégorie à 100 %. Reste : `expected.json` et le test des fils sur tout le corpus (`ac_p1_t17_corpus_threads_match`).
 
 **[x] P1-T18 — Surveillance des tâches de fond** (ajoutée le 13 déc. 2026 ; accord du conseil d'architecture du 9 déc., priorité 1 : « une relève morte = des demandes perdues sans témoin »)
 **[x] T18a** : `jobs::supervise` relance après `TASK_RESTART_DELAY` (30 s) toute tâche de fond morte (panique, erreur), avec une ligne d'erreur au journal ; issue `Exit` (`Stopped`, `Disabled`, `Failed`) rendue par chaque tâche ;
