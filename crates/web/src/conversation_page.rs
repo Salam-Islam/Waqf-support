@@ -7,7 +7,7 @@ use axum::http::Uri;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::attachment::{Shown, SizeUnit, size_label};
-use domain::authz::{can_assign, can_note, can_open_attachment, can_reception, can_reply};
+use domain::authz::{can_assign, can_erase_person, can_note, can_open_attachment, can_reception, can_reply};
 use domain::history::possible_duplicate;
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use domain::richtext::{Block, Inline, authored_blocks, blocks};
@@ -215,6 +215,8 @@ struct ConversationPage<'a> {
     files_truncated: bool,
     /// Champ de note interne : seulement pour qui peut en écrire (P1-T10).
     can_note: bool,
+    /// Effacer la personne (D3) : un lien vers sa page.
+    can_erase: bool,
     /// Collègues qu'une note peut nommer (P1-T10b) : ceux qui traitent les demandes, noms neutralisés.
     note_members: Vec<String>,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
@@ -678,6 +680,7 @@ pub(crate) async fn page(
             reply_version,
             reply_closed,
             can_note: notes,
+            can_erase: can_erase_person(&principal).is_ok(),
             note_members,
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),

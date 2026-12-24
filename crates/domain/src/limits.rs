@@ -284,6 +284,25 @@ pub const IDEMPOTENCY_KEY_MAX_BYTES: usize = 64;
 pub const IDEMPOTENCY_KEEP: Duration = Duration::from_hours(24);
 /// Domaines jetables de la liste configurée.
 pub const WIDGET_DISPOSABLE_DOMAINS_MAX: usize = 10_000;
+/// Débit du formulaire (P3-T1d, F-WIDGET-6), en mémoire et avant toute transaction. Envois et défis demandés, par IP (ou
+/// /64 en IPv6) et par réseau (/24 ou /48 : un opérateur mobile y met beaucoup d'abonnés), par `WIDGET_RATE_WINDOW`.
+pub const WIDGET_RATE_WINDOW: Duration = Duration::from_mins(10);
+pub const WIDGET_RATE_PER_IP: u32 = 10;
+pub const WIDGET_RATE_PER_NETWORK: u32 = 60;
+pub const WIDGET_RATE_CHALLENGES_PER_IP: u32 = 30;
+pub const WIDGET_RATE_CHALLENGES_PER_NETWORK: u32 = 180;
+/// Demandes admises (créées, preuve de travail consommée) par heure, en tout
+/// (environ 100 demandes par **jour** attendues, tous canaux).
+pub const WIDGET_RATE_ADMITTED_WINDOW: Duration = Duration::from_hours(1);
+/// Par réseau : un seul ne peut pas épuiser la limite globale.
+pub const WIDGET_RATE_ADMITTED_PER_NETWORK: u32 = 30;
+pub const WIDGET_RATE_GLOBAL: u32 = 120;
+/// Corps d'une demande en JSON : le message le plus lourd (`WIDGET_MESSAGE_RAW_MAX_BYTES`), échappements et champs compris.
+pub const WIDGET_BODY_MAX_BYTES: usize = 64 * KIB;
+/// Durée d'une requête du formulaire, lecture du corps comprise : au-delà, elle est abandonnée et sa transaction annulée.
+pub const WIDGET_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Sites admis à montrer le formulaire (`widget_origins`), en plus du nôtre.
+pub const WIDGET_ORIGINS_MAX: usize = 20;
 
 /// Texte d'un message stocké (contrainte SQL de `DATA_MODEL.md`).
 pub const MESSAGE_BODY_MAX_CHARS: usize = 200_000;
@@ -972,6 +991,8 @@ pub const ARTICLE_ANCHOR_MAX_CHARS: usize = 80;
 pub const ARTICLE_VIDEO_START_MAX_SECONDS: u32 = 86_400;
 /// Images d'un article (P4-T1e), différentes, au plus.
 pub const ARTICLE_IMAGES_MAX: usize = 20;
+/// Texte de remplacement tapé dans l'éditeur (P4-T1f3b) : deux phrases ; l'article, lui, reste borné par son texte.
+pub const ARTICLE_IMAGE_TEXT_MAX_CHARS: usize = 300;
 /// Une image envoyée : une photo de téléphone entière. Recopiée dans les CHECK de la migration 0107, comme la suivante.
 pub const ARTICLE_IMAGE_MAX_BYTES: usize = 10 * MIB;
 /// Sa copie PNG, la seule servie : une photo de 1600 × 1600 à gros grain y tient ; au-delà, refusée comme trop lourde.

@@ -14,12 +14,14 @@ mod attachment;
 pub mod client_ip;
 mod clock;
 pub mod contact_challenge;
+mod contact_form;
 mod conversation_page;
 mod csrf;
 mod done;
 mod draft;
 mod email_preview;
 mod enrolment;
+mod erase_person;
 mod events;
 mod frame;
 mod help_article;
@@ -27,6 +29,7 @@ mod help_center;
 mod help_collections;
 mod help_feedback;
 mod help_history;
+mod help_images;
 mod help_info;
 mod help_media;
 mod help_preview;
@@ -35,6 +38,7 @@ mod help_search;
 mod help_shelf;
 mod help_sitemap;
 mod help_steps;
+mod help_translate;
 mod history;
 mod i18n;
 mod inbox;
@@ -90,6 +94,7 @@ use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
 use crate::inbox::Nav;
 
 pub use clock::SystemClock;
+pub use contact_form::{ContactForm, ContactFormError};
 pub use i18n::I18nError;
 pub use settings::{CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings, SettingsError};
 
@@ -152,6 +157,8 @@ struct AppState {
     exports: Arc<rate_limit::RateLimiter<domain::AgentId>>,
     /// Centre d'aide public (P4-T2a) : réglage, limites par IP, rendus gardés.
     help: Arc<help_media::Help>,
+    /// Formulaire de contact public (P3-T1d) ; éteint, ses adresses répondent 404.
+    contact_form: Option<Arc<contact_form::Desk>>,
 }
 
 /// Ce que l'application sert en plus ; par défaut, rien de tout cela.
@@ -163,6 +170,8 @@ pub struct Options {
     pub reports: Option<PgPool>,
     /// Centre d'aide public (P4-T2a), éteint sauf réglage.
     pub help: HelpCenter,
+    /// Formulaire de contact public (P3-T1d), éteint sauf réglage.
+    pub contact_form: Option<ContactForm>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -173,6 +182,8 @@ pub enum RouterError {
     Webauthn,
     #[error("csrf_key_previous doit différer de csrf_key")]
     CsrfKeyReused,
+    #[error("clé des défis du formulaire de contact refusée")]
+    ContactForm,
 }
 
 /// Partie WebAuthn (ADR 0008) : l'identifiant de la partie de confiance est le nom d'hôte de l'origine publique.
@@ -197,7 +208,8 @@ pub fn router_with_reports(
     clock: Arc<dyn Clock + Send + Sync>,
     reports: PgPool,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, Shared::default(), Options { reports: Some(reports), ..Options::default() })
+    let options = Options { reports: Some(reports), ..Options::default() };
+    build(settings, pool, clock, None, Shared::default(), options)
 }
 
 /// L'application web seule, avec le stockage des pièces jointes (tests de P1-T7c1).
@@ -218,6 +230,17 @@ pub fn router_with_help(
     help: HelpCenter,
 ) -> Result<Router, RouterError> {
     build(settings, pool, clock, None, Shared::default(), Options { help, ..Options::default() })
+}
+
+/// L'application web seule, avec le formulaire de contact allumé (tests de P3-T1d).
+pub fn router_with_contact_form(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    contact_form: ContactForm,
+) -> Result<Router, RouterError> {
+    let options = Options { contact_form: Some(contact_form), ..Options::default() };
+    build(settings, pool, clock, None, Shared::default(), options)
 }
 
 /// L'application web seule, dont les flux `/events` reçoivent ce qui est publié dans `changes` (tests du temps réel).
@@ -260,6 +283,8 @@ fn build(
     let service = shared.service.unwrap_or_else(|| {
         Live::new(ServiceSettings { sla: settings.sla, cancel: settings.reply_cancel, ..ServiceSettings::default() })
     });
+    let desk = |form| contact_form::Desk::new(form, &settings).map(Arc::new).ok_or(RouterError::ContactForm);
+    let contact_form = options.contact_form.map(desk).transpose()?;
     let state = AppState {
         settings: Arc::new(settings),
         i18n: Arc::new(i18n::I18n::load()?),
@@ -279,6 +304,7 @@ fn build(
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),
         reports: options.reports,
         help: Arc::new(help_media::Help::new(options.help)),
+        contact_form,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         exports: Arc::new(rate_limit::RateLimiter::report_export()),
     };
@@ -325,6 +351,10 @@ fn build(
         .route("/parole", post(parole::understand).layer(DefaultBodyLimit::max(limits::PAROLE_FORM_MAX_BYTES)))
         .route("/c/{number}", get(conversation_page::page))
         .route("/c/{number}/history", get(history::page))
+        .route(
+            "/c/{number}/erase",
+            post(erase_person::erase).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)).get(erase_person::page),
+        )
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/draft", post(draft::save).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/files", get(reply_files::list))
@@ -446,6 +476,7 @@ fn build(
         )
         .route("/kb/{id}/history", get(help_history::list))
         .route("/kb/{id}/history/{number}", get(help_history::compare))
+        .route("/kb/images/{id}", get(help_images::progress))
         .route("/kb/preview", post(help_preview::preview).layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)))
         .route(
             "/kb/{id}",
@@ -460,6 +491,12 @@ fn build(
         .route(
             "/kb/{id}/place",
             post(help_info::relocate).layer(DefaultBodyLimit::max(limits::ARTICLE_INFO_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/{id}/translate",
+            get(help_translate::new)
+                .post(help_translate::create)
+                .layer(DefaultBodyLimit::max(limits::ARTICLE_FORM_MAX_BYTES)),
         )
         .route(
             "/kb/{id}/step/{step}",
@@ -509,12 +546,16 @@ fn build(
         // qui ne doit pas rougir pour une boîte mail lente.
         .route("/tasksz", get(tasksz))
         .fallback(|| async { StatusCode::NOT_FOUND })
-        // Corps borné à `HTTP_BODY_MAX_BYTES` pour tout ce qui est au-dessus ; seul l'envoi d'un fichier joint à une
-        // réponse (P1-T7d1), déclaré juste après, a sa propre borne, `REPLY_FILE_MAX_BYTES`.
+        // Corps borné à `HTTP_BODY_MAX_BYTES` pour tout ce qui est au-dessus ; seuls l'envoi d'un fichier joint à une
+        // réponse (P1-T7d1) et celui d'une image d'article (P4-T1f3b), déclarés juste après, ont leur propre borne.
         .layer(RequestBodyLimitLayer::new(limits::HTTP_BODY_MAX_BYTES))
         .route(
             "/c/{number}/files/new",
             post(reply_files::upload).layer(RequestBodyLimitLayer::new(limits::REPLY_FILE_MAX_BYTES)),
+        )
+        .route(
+            "/kb/images",
+            post(help_images::upload).layer(RequestBodyLimitLayer::new(limits::ARTICLE_IMAGE_MAX_BYTES)),
         )
         // `Router::layer` ne protège que ce qui est déclaré au-dessus : toute route (et tout `merge` ou `nest`) doit être
         // ajoutée avant cette ligne. Vérifié par `ac_p0_t7_csrf_covers_every_route`.
@@ -527,6 +568,10 @@ fn build(
                 .post(help_feedback::send)
                 .layer(DefaultBodyLimit::max(limits::ARTICLE_FEEDBACK_FORM_MAX_BYTES)),
         )
+        // Formulaire de contact public (P3-T1d), deux routes hors CSRF : ni cookie ni session n'y sont lus, donc
+        // rien à usurper ; l'origine est vérifiée par `contact_form`, qui borne aussi le corps. 404 sans réglage.
+        .route("/w/v1/challenge", get(contact_form::challenge).options(contact_form::preflight))
+        .route("/w/v1/conversations", post(contact_form::submit).options(contact_form::preflight))
         // Une ligne de journal par requête, de champs fixes (P2-T19) : gabarit de route, jamais l'URL réelle.
         .layer(from_fn(access_log::layer))
         .layer(map_response(security_headers))

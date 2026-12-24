@@ -323,6 +323,9 @@
 </ul>
 <p class="back"><a href="/c/{{ number }}/history">{{ tr.msg("details-history-all") }}</a></p>
 {%- endif %}
+{%- if can_erase %}
+<p class="back"><a href="/c/{{ number }}/erase">{{ tr.msg("erase-link") }}</a></p>
+{%- endif %}
 </section>
 <section aria-labelledby="sort-title">
 <h2 id="sort-title">{{ tr.msg("details-sort") }} <span class="conv-number" dir="ltr">{{ number }}</span></h2>

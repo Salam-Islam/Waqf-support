@@ -1,0 +1,54 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("erase-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/c/{{ number }}">{{ tr.msg("history-back") }} <bdi dir="ltr">{{ number }}</bdi></a></p>
+<h1>{{ tr.msg("erase-title") }}</h1>
+</div>
+</header>
+{%- if who.erased %}
+<p role="status">{{ tr.msg("erase-done") }}</p>
+<p>{{ tr.msg("erase-done-next") }}</p>
+<p>{{ tr.msg("erase-mailbox") }}</p>
+{%- else %}
+<dl class="facts">
+{%- if let Some(name) = who.name %}
+<dt>{{ tr.msg("erase-name") }}</dt><dd><bdi>{{ name }}</bdi></dd>
+{%- endif %}
+<dt>{{ tr.msg("erase-addresses") }}</dt><dd>{% for (address, sure) in who.addresses %}<bdi dir="ltr">{{ address }}</bdi>{% if !sure %} ({{ tr.msg("erase-unsure") }}){% endif %}{% if !loop.last %}<br>{% endif %}{% endfor %}</dd>
+<dt>{{ tr.msg("erase-requests") }}</dt><dd>{{ who.conversations }}</dd>
+<dt>{{ tr.msg("erase-messages") }}</dt><dd>{{ who.messages }}</dd>
+<dt>{{ tr.msg("erase-files") }}</dt><dd>{{ who.files }}</dd>
+</dl>
+{%- if who.by_others > 0 %}
+<p>{{ tr.with("erase-by-others", who.by_others) }}</p>
+{%- endif %}
+{%- if who.elsewhere > 0 %}
+<p>{{ tr.with("erase-elsewhere", who.elsewhere) }}</p>
+{%- endif %}
+{%- if who.following > 0 %}
+<p>{{ tr.with("erase-following", who.following) }}</p>
+{%- endif %}
+{%- if !proven %}
+<p class="form-error">{{ tr.msg("erase-unproven") }}</p>
+{%- endif %}
+{%- if !apart.is_empty() %}
+<p class="form-error">{{ tr.msg("erase-linked") }}</p>
+<ul>
+{%- for (_, last) in apart %}
+<li>{% if let Some(other) = last %}<a href="/c/{{ other }}" dir="ltr">{{ other }}</a>{% else %}{{ tr.msg("erase-no-request") }}{% endif %}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+<p>{{ tr.msg("erase-gone") }}</p>
+<p>{{ tr.msg("erase-kept") }}</p>
+<p>{{ tr.msg("erase-copies") }}</p>
+<p>{{ tr.msg("erase-mailbox-first") }}</p>
+{% include "reauth_form.html" %}
+<form id="erase-person" data-after-reauth hidden data-contact="{{ who.contact }}" data-apart="{% for (id, _) in apart %}{{ id }} {% endfor %}" data-error='{{ tr.msg("erase-error") }}' data-conflict='{{ tr.msg("erase-conflict") }}' data-busy='{{ tr.msg("erase-busy") }}'>
+<button>{{ tr.msg("erase-confirm") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+{%- endif %}
+{% endblock %}

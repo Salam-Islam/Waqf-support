@@ -606,6 +606,21 @@ fn ac_p2_t22g_hung_test_is_terminated() -> TestResult {
     Ok(())
 }
 
+/// La liste des tests réussis n'est pas affichée : elle pesait plus de 50 Ko pour la seule crate `domain` (P2-T22j).
+#[test]
+fn ac_p2_t22j_passing_tests_not_listed() -> TestResult {
+    let nextest = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.config/nextest.toml"))?;
+    let default = nextest
+        .split("[profile.default]")
+        .nth(1)
+        .and_then(|s| s.split("\n[").next())
+        .ok_or("profil par défaut absent")?;
+    for line in [r#"status-level = "slow""#, r#"final-status-level = "slow""#] {
+        assert!(default.lines().any(|l| l.trim() == line), "{line}");
+    }
+    Ok(())
+}
+
 /// Kani et la mutation ne réservent des runners que si la PR les demande (P2-T22h) : un job `scope` décide une fois,
 /// avant eux. Avant, chaque poussée lançait 10 runners de plus, presque tous vides, et la file d'attente des runners
 /// retardait les jobs utiles (`check`, `e2e`) de 4 à 8 min en médiane. Sur main, Kani tourne toujours.

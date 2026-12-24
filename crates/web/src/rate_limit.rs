@@ -93,8 +93,15 @@ impl RateLimiter<AgentId> {
 }
 
 impl<K: Eq + Hash + Clone> RateLimiter<K> {
-    fn new(window: Duration, max: u32) -> Self {
+    pub(crate) fn new(window: Duration, max: u32) -> Self {
         Self { window, max, table: Mutex::new(Table { entries: HashMap::new(), warned: None }) }
+    }
+
+    /// `ip` a-t-elle atteint sa limite à `now` ? Ne compte rien.
+    pub(crate) fn is_full(&self, ip: &K, now: Timestamp) -> bool {
+        let Ok(table) = self.table.lock() else { return true };
+        let open = |start: Timestamp| now.duration_since(start).is_none_or(|age| age < self.window);
+        table.entries.get(ip).is_some_and(|(start, count)| open(*start) && *count >= self.max)
     }
 
     /// Compte une tentative de `ip` (ou de l'adresse) à `now`.

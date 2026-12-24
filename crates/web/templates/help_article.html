@@ -10,6 +10,7 @@
 {%- if let Some(key) = said %}
 <p role="status" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
 {%- endif %}
+{% include "help_languages.html" %}
 {%- if a.archived %}
 <p>{{ tr.msg("kb-archived-note") }}</p>
 <div class="response-text" lang="{{ draft.lang }}" dir="{{ dir }}">{{ draft.body }}</div>
@@ -28,10 +29,19 @@
 {#- Près du bouton, et toujours là : le lecteur d'écran l'annonce sans que le focus quitte sa place. #}
 <div id="kb-message" role="status"></div>
 {% include "help_buttons.html" %}
+{%- if let Some(o) = beside.original %}
+{%- if o.follows.is_some() %}
+<p class="hint" id="kb-up-to-date-help">{{ tr.msg("kb-up-to-date-help") }}</p>
+<p><button type="button" class="btn-2" aria-describedby="kb-up-to-date-help" hx-post="/kb/{{ a.id }}/step/up-to-date" hx-include="#kb-info [name]" hx-vals='{"original_version":"{{ o.number }}"}' hx-target="#kb-message" hx-swap="innerHTML" hx-sync="this:drop">{{ tr.msg("kb-step-up-to-date") }}</button></p>
+{%- endif %}
+{%- endif %}
 {% include "help_steps.html" %}
 </form>
 <div>
 <div id="kb-other"></div>
+{%- if let Some(o) = beside.original %}
+{% include "help_original.html" %}
+{%- endif %}
 {% include "help_zone.html" %}
 </div>
 </div>

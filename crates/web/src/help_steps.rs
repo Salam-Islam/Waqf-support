@@ -8,7 +8,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::article::{ArticleState, EditStep, PublishStep};
+use domain::article::{ArticleState, ArticleVersion, EditStep, PublishStep};
 use domain::{ArticleId, Version};
 use store::article_shelf;
 use store::articles::{self, Article, ArticlesError};
@@ -17,6 +17,7 @@ use crate::help_article::{Refusal, expected_in, failed, field, revision_in, show
 use crate::help_center::Editor;
 use crate::help_info;
 use crate::help_preview::{Lost, check};
+use crate::help_translate::version_in;
 use crate::{AppState, i18n, no_store, render};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,16 +26,19 @@ pub(crate) enum Step {
     Publish,
     /// Relu, toujours juste : seule la date de relecture change.
     Confirm,
+    /// Traduction à jour : elle suit désormais la version de l'original que la personne a vue. Offert à part, à côté du texte.
+    UpToDate,
     Public(PublishStep),
 }
 
 /// Dans l'ordre de l'écran.
-const STEPS: [Step; 7] = [
+const STEPS: [Step; 8] = [
     Step::Edit(EditStep::Submit),
     Step::Publish,
     Step::Public(PublishStep::Restore),
     Step::Edit(EditStep::SendBack),
     Step::Confirm,
+    Step::UpToDate,
     Step::Public(PublishStep::Unpublish),
     Step::Public(PublishStep::Archive),
 ];
@@ -63,6 +67,7 @@ impl Step {
             Self::Edit(EditStep::SendBack) => ("send-back", "kb-step-send-back", "kb-done-send-back"),
             Self::Publish => ("publish", "kb-step-publish", "kb-done-publish"),
             Self::Confirm => ("confirm", "kb-step-confirm", "kb-done-confirm"),
+            Self::UpToDate => ("up-to-date", "kb-step-up-to-date", "kb-done-up-to-date"),
             Self::Public(PublishStep::Unpublish) => ("unpublish", "kb-step-unpublish", "kb-done-unpublish"),
             Self::Public(PublishStep::Archive) => ("archive", "kb-step-archive", "kb-done-archive"),
             Self::Public(PublishStep::Restore) => ("restore", "kb-step-restore", "kb-done-restore"),
@@ -83,6 +88,7 @@ impl Step {
             Self::Edit(step) => state.edit_step(step).is_ok(),
             Self::Publish => matches!(state, ArticleState::Review { .. }),
             Self::Confirm => matches!(state, ArticleState::Published { .. }),
+            Self::UpToDate => state.revised().is_ok(),
             Self::Public(step) => state.publish_step(step).is_ok(),
         }
     }
@@ -100,6 +106,7 @@ pub(crate) fn offered(state: ArticleState, may_publish: bool) -> Steps {
             }
             Step::Edit(EditStep::SendBack) => steps.beside = Some(offer),
             Step::Confirm | Step::Public(PublishStep::Unpublish | PublishStep::Archive) => steps.menu.push(offer),
+            Step::UpToDate => {}
         }
     }
     steps
@@ -109,6 +116,8 @@ pub(crate) fn offered(state: ArticleState, may_publish: bool) -> Steps {
 pub(crate) fn refusal(error: &ArticlesError) -> Option<Refusal> {
     let (status, key) = match error {
         ArticlesError::Conflict | ArticlesError::Refused(_) => (StatusCode::CONFLICT, "kb-step-conflict"),
+        // La version vue de l'original n'est plus la dernière.
+        ArticlesError::Source => (StatusCode::CONFLICT, "kb-step-original"),
         ArticlesError::Image => (StatusCode::CONFLICT, "kb-step-image"),
         ArticlesError::Busy => (StatusCode::CONFLICT, "kb-step-busy"),
         ArticlesError::TooMany => (StatusCode::CONFLICT, "kb-step-full"),
@@ -164,7 +173,7 @@ async fn ask(state: &AppState, editor: &Editor, article: &Article, step: Step) -
     let (path, label, _) = step.words();
     let none = Vec::new;
     let (warning, go, lost, more) = match step {
-        Step::Edit(_) | Step::Confirm => return Ok(None),
+        Step::Edit(_) | Step::Confirm | Step::UpToDate => return Ok(None),
         Step::Publish => {
             let checked = check(state, &editor.edit, article.text.body.clone(), article.locale).await?;
             if checked.blocked {
@@ -185,12 +194,20 @@ async fn ask(state: &AppState, editor: &Editor, article: &Article, step: Step) -
     Ok(Some(Ask { warning, lost, more, path, go }))
 }
 
-async fn act(state: &AppState, editor: &Editor, at: (ArticleId, Version), step: Step) -> Result<(), ArticlesError> {
+/// `seen` : la version de l'original que la page montrait (`UpToDate`).
+async fn act(
+    state: &AppState,
+    editor: &Editor,
+    (article, expected): (&Article, Version),
+    (step, seen): (Step, Option<ArticleVersion>),
+) -> Result<(), ArticlesError> {
+    let at = (article.id, expected);
     let now = state.clock.now();
     let mut conn = state.pool.acquire().await?;
     match (step, &editor.publish) {
         (Step::Edit(step), _) => articles::edit_step(&mut conn, &editor.edit, at, step, now).await.map(drop),
         (Step::Confirm, _) => article_shelf::confirm(&mut conn, &editor.edit, at, now).await,
+        (Step::UpToDate, _) => articles::revise(&mut conn, &editor.edit, at, &article.text, seen, now).await.map(drop),
         (Step::Publish, Some(publish)) => articles::publish(&mut conn, publish, at, now).await.map(drop),
         (Step::Public(step), Some(publish)) => {
             articles::publish_step(&mut conn, publish, at, step, now).await.map(drop)
@@ -210,6 +227,10 @@ pub(crate) async fn step(
         return StatusCode::NOT_FOUND.into_response();
     };
     let Some(expected) = expected_in(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let seen = version_in(&form, "original_version");
+    if step == Step::UpToDate && seen.is_none() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
     let confirmed = field(&form, "confirmed") == "1";
     let say = |outcome: Result<Ask, Refusal>| {
         let refused = outcome.as_ref().err().copied();
@@ -237,7 +258,7 @@ pub(crate) async fn step(
         Ok(_) => {}
     }
     // La révision est relue sous verrou : le texte contrôlé ci-dessus est celui qui part.
-    if let Err(error) = act(&state, &editor, (id, expected), step).await {
+    if let Err(error) = act(&state, &editor, (&article, expected), (step, seen)).await {
         return stop(&error);
     }
     let mut page = show(&state, &headers, &editor, id, Some(step.words().2)).await;
@@ -289,6 +310,7 @@ mod tests {
         for (error, said) in [
             (ArticlesError::Conflict, Some((409, "kb-step-conflict"))),
             (ArticlesError::Refused(ArticleError::State), Some((409, "kb-step-conflict"))),
+            (ArticlesError::Source, Some((409, "kb-step-original"))),
             (ArticlesError::Image, Some((409, "kb-step-image"))),
             (ArticlesError::Busy, Some((409, "kb-step-busy"))),
             (ArticlesError::TooMany, Some((409, "kb-step-full"))),
