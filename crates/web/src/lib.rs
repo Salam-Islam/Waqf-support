@@ -59,6 +59,7 @@ mod reply_files;
 mod reports;
 pub mod session;
 mod settings;
+mod timeline;
 mod triage;
 
 use std::sync::Arc;

@@ -951,3 +951,22 @@ erase-done-next = تُمحى ملفاته خلال الدقائق التالية
 erase-error = لم يُمحَ شيء. حاول مرة أخرى.
 erase-conflict = لم يُمحَ شيء: تغيّر هذا السجل في هذه الأثناء. أعد تحميل الصفحة.
 erase-busy = لم يُمحَ شيء: هناك رد قيد الإرسال أو رسالة واردة تنتظر المعالجة. ألغِ الرد، أو حاول لاحقًا.
+# Événements dans le fil d’une demande (P2-T30).
+changes-count = { $v ->
+    [few] { $v } تغييرات
+   *[other] { $v } تغييرًا
+}
+change-automatic = تلقائي
+change-contact = جهة الاتصال
+change-assigned = أُسندت إلى
+change-unassigned = أُزيل الإسناد عن
+change-tagged = أُضيف الوسم:
+change-untagged = أُزيل الوسم:
+change-priority = الأولوية:
+change-language = اللغة:
+change-resolved = حُلّ الطلب
+change-snoozed = أُجّل حتى
+change-spam = عُلّم كرسالة مزعجة
+change-closed = أُغلق الطلب
+change-reopened = أُعيد فتحه
+change-woken = انتهى التأجيل

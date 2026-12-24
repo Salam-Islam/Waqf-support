@@ -1,4 +1,23 @@
 {% extends "screen.html" %}
+{% macro day_mark(day) %}{% if let Some(day) = day %}
+<p class="day">{% if day.is_empty() %}{{ tr.msg("day-today") }}{% else %}<time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}</p>{% endif %}{% endmacro %}
+{#- Événements de la demande (P2-T30) : une ligne discrète chacun, repliés à partir de quatre. #}
+{% macro changes(run) %}
+{%- if run.folded %}
+{%- call day_mark(&run.day) %}{% endcall %}
+{%- if let Some(first) = run.lines.first() %}
+<details class="changes" id="evg-{{ first.id }}" data-morph-keep="open">
+<summary>{{ tr.with("changes-count", run.lines.len()) }}</summary>
+{%- endif %}
+{%- endif %}
+{%- for c in run.lines %}
+{%- call day_mark(&c.day) %}{% endcall %}
+<p class="change" id="ev-{{ c.id }}"><time dir="ltr"{% if let Some(d) = c.datetime %} datetime="{{ d }}"{% endif %} title="{{ c.at }} UTC">{{ c.time }} UTC</time> <bdi>{{ c.actor(&tr) }}</bdi> · {{ tr.msg(c.key) }}{% if let Some(v) = c.value(&tr) %} <bdi>{{ v }}</bdi>{% endif %}</p>
+{%- endfor %}
+{%- if run.folded %}
+</details>
+{%- endif %}
+{%- endmacro %}
 {% macro rich_line(line, links) %}{% for part in line %}{% match part %}{% when Inline::Text(text) %}{{ text }}{% when Inline::Link(address) %}{% if links %}<a href="{{ address }}" target="_blank" rel="noopener noreferrer"><bdi dir="ltr">{{ address }}</bdi></a>{% else %}<bdi dir="ltr">{{ address }}</bdi>{% endif %}{% when Inline::Bold(text) %}<strong>{{ text }}</strong>{% when Inline::Named with { label, url } %}{% if links %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ label }}</a>{% else %}{{ label }} (<bdi dir="ltr">{{ url }}</bdi>){% endif %}{% endmatch %}{% endfor %}{% endmacro %}
 {% block screen_class %} demande{% endblock %}
 {% block title %}{{ number }} · {{ subject }} · {% endblock %}
@@ -119,9 +138,8 @@
 <p class="thread-note">{{ tr.msg("attachments-truncated") }}</p>
 {%- endif %}
 {%- for m in messages %}
-{%- if let Some(day) = m.day %}
-<p class="day">{% if day.is_empty() %}{{ tr.msg("day-today") }}{% else %}<time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}</p>
-{%- endif %}
+{%- call changes(&m.changes) %}{% endcall %}
+{%- call day_mark(&m.day) %}{% endcall %}
 <article class="message {% if m.note %}note{% else if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}" id="msg-{{ m.id }}">
 {% if !m.grouped %}<span class="avatar" aria-hidden="true">{{ m.initials }}</span>
 {% endif %}<div class="message-main">
@@ -193,6 +211,7 @@
 </div>
 </article>
 {%- endfor %}
+{%- call changes(&trailing) %}{% endcall %}
 {%- if earlier %}
 <p class="thread-note"><a href="/c/{{ number }}?view={{ screen.view }}{{ screen.filter_query }}">{{ tr.msg("conversation-latest") }}</a></p>
 {%- endif %}
