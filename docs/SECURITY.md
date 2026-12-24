@@ -52,7 +52,7 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
     l'outil). `GET/POST /{lang}/{collection}/{slug}/avis` (P4-T2c) : avis anonyme sur un article en ligne.
   - politique de confidentialité (P2-T34) : `GET /privacy/{lang}`, 404 tant qu'un administrateur n'a pas rempli `/admin/organisation` ; ne montre
     que ces champs, destinés au public, et les durées de conservation en vigueur ; mêmes limites que les pages du centre d'aide, `no-store`.
-  - formulaire de contact (P3-T1d, P3-T3), éteint par défaut (404) sans `widget_enabled` : `GET /w/v1/form` (la page, P3-T2a), `GET /w/v1/button.js` (le bouton, P3-T2b), `GET /w/v1/challenge` (défi
+  - formulaire de contact (P3-T1d, P3-T3), éteint par défaut (404) sans `widget_enabled` : `GET /w/v1/home` (accueil du cadre, P3-T5 : page sans script, ne lit ni la base ni cookie), `GET /w/v1/form` (la page, P3-T2a), `GET /w/v1/button.js` (le bouton, P3-T2b), `GET /w/v1/challenge` (défi
     de preuve de travail), `POST /w/v1/conversations` (demande et 3 fichiers au plus), et `GET/POST /w/v1/track/{token}` (page de suivi : le lien
     secret reçu par email tient lieu d'accès, §4). La réponse à un envoi ne donne ni jeton, ni identifiant, ni numéro de demande.
   - sondes : `GET /healthz`, `GET /readyz`, `GET /tasksz`. Caddy répond 404 au public pour les deux dernières (réseau interne seulement).
