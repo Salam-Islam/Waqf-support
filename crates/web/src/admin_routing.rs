@@ -10,9 +10,10 @@ use axum::response::{IntoResponse, Response};
 use domain::authz::{CanChangeSettings, Principal, can_change_settings};
 use domain::routing::RoutingName;
 use domain::{AgentId, TeamId, limits};
-use store::agents::{Assignable, assignable};
+use store::agents::Assignable;
 use store::teams::{self, Team, TeamError};
 
+use crate::admin_rules::{self, RuleLine, Trial};
 use crate::admin_tags::field_among;
 use crate::inbox::Nav;
 use crate::session::Signed;
@@ -43,13 +44,15 @@ struct RoutingPage<'a> {
     csrf_token: String,
     saved: bool,
     error: Option<&'static str>,
+    rules: Vec<RuleLine>,
+    trial: Trial,
     teams: Vec<TeamForm>,
     new_team: TeamForm,
     name_max: usize,
 }
 
 /// Le droit de changer les réglages, extrait après la session ; 404 sans lui.
-pub(crate) struct Settler(CanChangeSettings, Principal);
+pub(crate) struct Settler(pub(crate) CanChangeSettings, pub(crate) Principal);
 
 impl FromRequestParts<AppState> for Settler {
     type Rejection = Response;
@@ -69,7 +72,7 @@ struct Refusal {
     error: &'static str,
 }
 
-fn internal(error: &dyn std::fmt::Display) -> Response {
+pub(crate) fn internal(error: &dyn std::fmt::Display) -> Response {
     tracing::error!(%error, "page de la répartition : erreur");
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
@@ -87,13 +90,10 @@ async fn show(
     principal: &Principal,
     (status, saved, error): (StatusCode, bool, Option<&'static str>),
     refusal: Option<Refusal>,
+    query: Option<&str>,
 ) -> Response {
-    let read = async {
-        let mut conn = state.pool.acquire().await?;
-        Ok::<_, TeamError>((assignable(&mut conn).await?, teams::list(&mut conn).await?))
-    };
-    let (agents, listed) = match read.await {
-        Ok(read) => read,
+    let facts = match admin_rules::facts(state).await {
+        Ok(facts) => facts,
         Err(error) => return internal(&error),
     };
     let form = |team: Option<Team>| {
@@ -102,16 +102,18 @@ async fn show(
         TeamForm {
             id: team.as_ref().map(|t| t.id.as_uuid().hyphenated().to_string()).unwrap_or_default(),
             version: team.as_ref().map_or(0, |t| t.version),
-            members: members(&agents, refused.map_or(known, |r| &r.members)),
+            members: members(&facts.agents, refused.map_or(known, |r| &r.members)),
             error: refused.map(|r| r.error),
             name: refused.map(|r| r.name.clone()).or(team.map(|t| t.name)).unwrap_or_default(),
         }
     };
-    let teams = listed.into_iter().map(|team| form(Some(team))).collect();
+    let teams = facts.teams.iter().map(|team| form(Some(team.clone()))).collect();
     let new_team = form(None);
     let mut res = with_nav(state, headers, principal, "/admin/settings", |tr, csrf_token, nav| {
         let name_max = limits::ROUTING_NAME_MAX_CHARS;
-        render(&RoutingPage { tr, nav, csrf_token, saved, error, teams, new_team, name_max })
+        let rules = admin_rules::lines(&facts, &tr);
+        let trial = admin_rules::trial(&facts, &tr, query.unwrap_or_default().as_bytes());
+        render(&RoutingPage { tr, nav, csrf_token, saved, error, rules, trial, teams, new_team, name_max })
     })
     .await;
     if res.status().is_success() {
@@ -127,10 +129,10 @@ pub(crate) async fn page(
     RawQuery(query): RawQuery,
 ) -> Response {
     let saved = query.as_deref() == Some("saved=1");
-    show(&state, &headers, &principal, (StatusCode::OK, saved, None), None).await
+    show(&state, &headers, &principal, (StatusCode::OK, saved, None), None, query.as_deref()).await
 }
 
-fn field(form: &[u8], name: &str) -> String {
+pub(crate) fn field(form: &[u8], name: &str) -> String {
     field_among(form, name, limits::ROUTING_FORM_MAX_FIELDS)
 }
 
@@ -177,7 +179,7 @@ async fn write_team(
     let refuse = |error, members| Some(Refusal { team, name: typed.clone(), members, error });
     let Some(name) = RoutingName::parse(&typed) else {
         let refusal = refuse("routing-team-invalid", members);
-        return show(state, headers, principal, (StatusCode::UNPROCESSABLE_ENTITY, false, None), refusal).await;
+        return show(state, headers, principal, (StatusCode::UNPROCESSABLE_ENTITY, false, None), refusal, None).await;
     };
     // Sans version lisible, la page est tenue pour périmée.
     let seen = field(form, "version").parse().unwrap_or(-1);
@@ -197,7 +199,7 @@ async fn write_team(
         Err(error) => return internal(&error),
     };
     let refusal = refuse(error, members);
-    show(state, headers, principal, (StatusCode::CONFLICT, false, None), refusal).await
+    show(state, headers, principal, (StatusCode::CONFLICT, false, None), refusal, None).await
 }
 
 pub(crate) async fn retire_team(
@@ -217,10 +219,10 @@ pub(crate) async fn retire_team(
     }
 }
 
-fn saved() -> Response {
+pub(crate) fn saved() -> Response {
     no_store([("HX-Redirect", "/admin/routing?saved=1")].into_response())
 }
 
-async fn stale(state: &AppState, headers: &HeaderMap, principal: &Principal) -> Response {
-    show(state, headers, principal, (StatusCode::CONFLICT, false, Some("routing-stale")), None).await
+pub(crate) async fn stale(state: &AppState, headers: &HeaderMap, principal: &Principal) -> Response {
+    show(state, headers, principal, (StatusCode::CONFLICT, false, Some("routing-stale")), None, None).await
 }

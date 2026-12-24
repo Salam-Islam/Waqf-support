@@ -500,3 +500,179 @@ async fn ac_p2_t25_teams_are_bounded() -> R<()> {
     assert!(html.contains("Il y a déjà 50 équipes") && html.contains(r#"value="de trop""#), "{html}");
     Ok(())
 }
+
+const RULES: &str = "/admin/routing/rules";
+
+/// Règles dans l'ordre : nom, version, allumée, critères, destinations.
+async fn rules(pool: &PgPool) -> R<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT concat_ws('|', r.name, r.version, r.enabled, coalesce(r.language, '-'), coalesce(r.channel::text, '-'),
+                  (SELECT string_agg(coalesce(a.email::text, t.name) || '=' || s.percent, '+' ORDER BY s.id)
+                   FROM routing_shares s LEFT JOIN agents a ON a.id = s.agent_id LEFT JOIN teams t ON t.id = s.team_id
+                   WHERE s.rule_id = r.id))
+         FROM routing_rules r ORDER BY r.position, r.id",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+async fn rule_id(pool: &PgPool, name: &str) -> R<String> {
+    Ok(sqlx::query_scalar("SELECT id::text FROM routing_rules WHERE name = $1").bind(name).fetch_one(pool).await?)
+}
+
+/// P1-T13f : seul le droit « réglages » voit et change les règles ; chaque changement laisse une ligne d'audit (codes et
+/// identifiants, jamais le nom) ; un envoi périmé ou refusé n'écrit rien et garde la saisie.
+#[tokio::test]
+async fn ac_p1_t13f_rule_change_needs_right_and_audited() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = account(&pool, "agent@example.org", "agent", Some(1)).await?;
+    let (viewer, viewing) = account(&pool, "viewer@example.org", "viewer", Some(2)).await?;
+    let (_, boss) = account(&pool, "admin@example.org", "admin", Some(3)).await?;
+    let team: String =
+        sqlx::query_scalar("INSERT INTO teams (name) VALUES ('Ecrans') RETURNING id::text").fetch_one(&pool).await?;
+    let new = format!("name=Arabe&language=ar&channel=email&tag=&to=a:{agent}&percent=50&to=t:{team}&percent=30&to=&percent=");
+    let new_page = format!("{RULES}/new");
+    for who in [&cookie, &viewing] {
+        assert_eq!(get(&app, &new_page, who).await?.0, StatusCode::NOT_FOUND);
+        assert_eq!(post(&app, RULES, who, &new, false).await?.0, StatusCode::NOT_FOUND);
+    }
+    let page = get(&app, &new_page, &boss).await?.1;
+    assert!(page.contains(&format!("a:{agent}")) && page.contains(&format!("t:{team}")), "{page}");
+    assert!(!page.contains(&viewer), "un lecteur ne reçoit pas de demande : {page}");
+    assert_eq!(rules(&pool).await?, [""; 0]);
+    assert_eq!(post(&app, RULES, &boss, &new, false).await?.0, StatusCode::OK);
+    let first = "Arabe|1|t|ar|email|agent@example.org=50+Ecrans=30";
+    assert_eq!(rules(&pool).await?, [first]);
+
+    let one = format!("{RULES}/{}", rule_id(&pool, "Arabe").await?);
+    let off = format!("{one}/off");
+    for who in [&cookie, &viewing] {
+        assert_eq!(get(&app, &one, who).await?.0, StatusCode::NOT_FOUND);
+        assert_eq!(post(&app, &one, who, &new, false).await?.0, StatusCode::NOT_FOUND);
+        assert_eq!(post(&app, &off, who, "version=1", false).await?.0, StatusCode::NOT_FOUND);
+    }
+    let edit = get(&app, &one, &boss).await?.1;
+    for kept in [format!(r#"value="a:{agent}" selected"#), r#"value="ar" selected"#.into(), r#"value="50""#.into()] {
+        assert!(edit.contains(&kept), "{kept} : {edit}");
+    }
+    let wrong = "Choisissez au moins une destination";
+    let refusals = [
+        (RULES, format!("name=+&to=a:{agent}&percent=5"), StatusCode::UNPROCESSABLE_ENTITY, "Il faut un nom"),
+        (RULES, "name=Saisie".to_owned(), StatusCode::UNPROCESSABLE_ENTITY, wrong),
+        (RULES, format!("name=Saisie&to=a:{agent}&percent=101"), StatusCode::UNPROCESSABLE_ENTITY, wrong),
+        (RULES, format!("name=Saisie&to=a:{agent}&percent=abc"), StatusCode::UNPROCESSABLE_ENTITY, wrong),
+        (RULES, format!("name=Saisie&to=a:{agent}&percent=60&to=t:{team}&percent=60"), StatusCode::UNPROCESSABLE_ENTITY, wrong),
+        (RULES, format!("name=Saisie&to=a:{viewer}&percent=5"), StatusCode::CONFLICT, "plus en service"),
+        (&one, format!("version=9&{new}"), StatusCode::CONFLICT, "Voici la version actuelle"),
+        (&off, "version=9".to_owned(), StatusCode::CONFLICT, "Voici la version actuelle"),
+    ];
+    for (path, body, status, text) in refusals {
+        let (got, html) = post(&app, path, &boss, &body, false).await?;
+        assert_eq!(got, status, "{body}");
+        assert!(html.contains(text), "{body} : {html}");
+        assert_eq!(html.contains(r#"value="Saisie""#), body.contains("Saisie"), "{body} : {html}");
+    }
+    for body in ["language=xx", "channel=xx", "tag=xx"] {
+        assert_eq!(post(&app, RULES, &boss, body, false).await?.0, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert_eq!(post(&app, &format!("{one}/zz"), &boss, "version=1", false).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(rules(&pool).await?, [first], "rien d'écrit");
+
+    let changed = format!("version=1&name=Tout&to=a:{agent}&percent=100");
+    assert_eq!(post(&app, &one, &boss, &changed, false).await?.0, StatusCode::OK);
+    assert_eq!(post(&app, &off, &boss, "version=2", false).await?.0, StatusCode::OK);
+    assert_eq!(rules(&pool).await?, ["Tout|3|f|-|-|agent@example.org=100"]);
+    assert_eq!(post(&app, &format!("{one}/on"), &boss, "version=3", false).await?.0, StatusCode::OK);
+    assert_eq!(rules(&pool).await?, ["Tout|4|t|-|-|agent@example.org=100"]);
+    let journal: Vec<(String, serde_json::Value)> =
+        sqlx::query_as("SELECT action, details FROM audit.audit_log WHERE action LIKE 'settings.rule.%' ORDER BY seq")
+            .fetch_all(&pool)
+            .await?;
+    let expected = [
+        (
+            "settings.rule.created",
+            serde_json::json!({"language": "ar", "channel": "email", "to_a": agent, "to_b": team, "percent": 80}),
+        ),
+        ("settings.rule.updated", serde_json::json!({"to_a": agent, "percent": 100})),
+        ("settings.rule.disabled", serde_json::json!({})),
+        ("settings.rule.enabled", serde_json::json!({})),
+    ];
+    assert_eq!(journal, expected.map(|(action, details)| (action.to_owned(), details)));
+    Ok(())
+}
+
+/// P1-T13f : l'ordre se change d'un cran, d'un bout à l'autre ; « où irait cette demande ? » suit cet ordre, les critères,
+/// les règles coupées, les absents et l'interrupteur ; une règle sans destination en service est « à revoir ».
+#[tokio::test]
+async fn ac_p1_t13f_order_and_trial() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, _) = account(&pool, "agent@example.org", "agent", Some(1)).await?;
+    let (_, boss) = account(&pool, "admin@example.org", "admin", Some(2)).await?;
+    for (name, filter) in [("Arabe", "language=ar"), ("Formulaire", "channel=widget"), ("Tout", "")] {
+        let body = format!("name={name}&{filter}&to=a:{agent}&percent=100");
+        assert_eq!(post(&app, RULES, &boss, &body, false).await?.0, StatusCode::OK, "{name}");
+    }
+    let names = async || -> R<String> {
+        Ok(sqlx::query_scalar("SELECT string_agg(name, ' ' ORDER BY position, id) FROM routing_rules")
+            .fetch_one(&pool)
+            .await?)
+    };
+    let answer = async |query: &str| -> R<String> {
+        let html = get(&app, &format!("/admin/routing?{query}"), &boss).await?.1;
+        let text = html.split(r#"<p role="status">"#).nth(1).and_then(|t| t.split("</p>").next());
+        Ok(text.ok_or("aucune réponse")?.to_owned())
+    };
+    let gesture = async |name: &str, end: &str| -> R<StatusCode> {
+        let (id, version): (String, i64) =
+            sqlx::query_as("SELECT id::text, version FROM routing_rules WHERE name = $1").bind(name).fetch_one(&pool).await?;
+        Ok(post(&app, &format!("{RULES}/{id}/{end}"), &boss, &format!("version={version}"), false).await?.0)
+    };
+    assert_eq!(names().await?, "Arabe Formulaire Tout");
+    assert!(answer("channel=widget&language=ar&tag=").await?.contains("Arabe"));
+    assert!(answer("channel=widget&language=fr&tag=").await?.contains("Formulaire"));
+    assert!(answer("channel=email&language=&tag=").await?.contains("Tout"));
+    assert_eq!(gesture("Formulaire", "up").await?, StatusCode::OK);
+    assert_eq!(names().await?, "Formulaire Arabe Tout");
+    assert!(answer("channel=widget&language=ar&tag=").await?.contains("Formulaire"));
+    assert_eq!(gesture("Formulaire", "down").await?, StatusCode::OK);
+    assert_eq!(gesture("Formulaire", "down").await?, StatusCode::OK);
+    assert_eq!(names().await?, "Arabe Tout Formulaire");
+    for (name, end) in [("Arabe", "up"), ("Formulaire", "down")] {
+        gesture(name, end).await?;
+        assert_eq!(names().await?, "Arabe Tout Formulaire", "déjà au bout");
+    }
+    assert_eq!(gesture("Tout", "off").await?, StatusCode::OK);
+    assert!(answer("channel=email&language=fr&tag=").await?.contains("Aucune règle ne convient"));
+
+    let review = "À revoir";
+    assert!(!get(&app, "/admin/routing", &boss).await?.1.contains(review));
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE email = 'agent@example.org'").execute(&pool).await?;
+    let html = get(&app, "/admin/routing", &boss).await?.1;
+    assert_eq!(html.matches(review).count(), 3, "{html}");
+    assert!(answer("channel=widget&language=ar&tag=").await?.contains("Aucune règle ne convient"));
+    sqlx::query("UPDATE agents SET away_since = now()").execute(&pool).await?;
+    assert!(answer("channel=email&language=&tag=").await?.contains("Personne n&#39;est présent"));
+    assert_eq!(post(&app, ROUTING, &boss, "routing=off", false).await?.0, StatusCode::OK);
+    assert!(answer("channel=email&language=&tag=").await?.contains("La répartition est coupée"));
+    Ok(())
+}
+
+/// Au plus `ROUTING_RULES_MAX` règles.
+#[tokio::test]
+async fn ac_p1_t13f_rules_are_bounded() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (admin, boss) = account(&pool, "admin@example.org", "admin", Some(1)).await?;
+    sqlx::query("INSERT INTO routing_rules (name, position) SELECT 'r' || n, n FROM generate_series(1, $1) n")
+        .bind(i32::try_from(domain::limits::ROUTING_RULES_MAX)? - 1)
+        .execute(&pool)
+        .await?;
+    let body = |name: &str| format!("name={name}&to=a:{admin}&percent=100");
+    assert_eq!(post(&app, RULES, &boss, &body("derniere"), false).await?.0, StatusCode::OK);
+    let (status, html) = post(&app, RULES, &boss, &body("trop"), false).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("Il y a déjà 50 règles") && html.contains(r#"value="trop""#), "{html}");
+    Ok(())
+}

@@ -252,12 +252,17 @@ impl Rule {
     }
 }
 
+/// La première règle qui convient ; celles à revoir sont sautées.
+#[must_use]
+pub fn matching(rules: &[Rule], arrival: &Arrival, roster: &Roster) -> Option<Rule> {
+    rules.iter().find(|r| !r.needs_review(roster) && r.matches(arrival)).cloned()
+}
+
 /// À qui donner une nouvelle demande : la première règle qui convient (celles à revoir sont sautées), sinon le hasard
 /// entre les présents ; `None` si personne n'est présent.
 #[must_use]
 pub fn give(rules: &[Rule], arrival: &Arrival, roster: &Roster, draw: Draw) -> Option<Given> {
-    let rule = rules.iter().find(|r| !r.needs_review(roster) && r.matches(arrival));
-    if let Some((rule, agent)) = rule.and_then(|r| Some((r.id, r.pick(roster, draw)?))) {
+    if let Some((rule, agent)) = matching(rules, arrival, roster).and_then(|r| Some((r.id, r.pick(roster, draw)?))) {
         return Some(Given { agent, rule: Some(rule) });
     }
     // Le tirage des parts a pris le premier rang : la personne se tire dans ce qui reste, pas dans le même nombre.
