@@ -364,6 +364,12 @@ fn ac_p2_t26_proposal_limits() {
     assert_eq!((limits::TAG_PROPOSALS_PER_AGENT, limits::TAG_PROPOSALS_MAX), (5, 100));
 }
 
+/// P1-T13e : règles de répartition des nouvelles demandes.
+#[test]
+fn ac_p1_t13e_routing_limits() {
+    assert_eq!((limits::ROUTING_RULES_MAX, limits::ROUTING_SHARES_MAX, limits::TEAMS_MAX), (50, 10, 50));
+}
+
 /// P2-T34 : l'association de la politique de confidentialité.
 #[test]
 fn ac_p2_t34_organisation_limits() {

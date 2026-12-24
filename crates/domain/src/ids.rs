@@ -4,6 +4,7 @@
 //! identifiant (la base le fait, `uuidv7()`), il ne fait que valider ceux qu'il reçoit.
 
 use std::fmt;
+use std::num::NonZeroU128;
 
 use uuid::Uuid;
 
@@ -55,6 +56,35 @@ pub struct TagId(u128);
 /// Proposition d'étiquette en attente (table `tag_proposals`, P2-T26b).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TagProposalId(u128);
+
+/// Règle de répartition des nouvelles demandes (table `routing_rules`, P1-T13e). Jamais nul, et le type le dit :
+/// `Option<RuleId>` tient dans 16 octets, `decide::Event` ne grossit pas (les preuves Kani y perdaient la mémoire du runner).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RuleId(NonZeroU128);
+
+impl RuleId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        NonZeroU128::new(parse_hyphenated(input)?.as_u128()).map(Self).ok_or(IdError::Nil)
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0.get())
+    }
+}
+
+/// Équipe, destination d'une règle de répartition (table `teams`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TeamId(u128);
+
+impl TeamId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
 
 /// Réponse de la bibliothèque (table `responses`, P1-T12) : identifiant stable, gardé par toutes ses révisions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
