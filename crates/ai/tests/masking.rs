@@ -14,6 +14,8 @@ use ai::redact::{Redacted, redact};
 use ai::scripted::ScriptedDetector;
 
 const FIXTURE: &str = include_str!("masking/cases.txt");
+/// Jamais regardé pour régler un détecteur : il vérifie que le réglage choisi sur l'autre jeu tient ailleurs.
+const CONTROL: &str = include_str!("masking/control.txt");
 const CATEGORIES: [&str; 7] = ["personne", "email", "téléphone", "adresse", "numéro", "secret", "ip"];
 const LANGUAGES: [&str; 3] = ["fr", "ar", "en"];
 
@@ -235,10 +237,15 @@ fn ac_p6_t9_masking_measured_on_the_fixture() -> Result<(), String> {
     for lang in LANGUAGES {
         assert!(cases.iter().filter(|case| case.lang == lang).count() >= 50, "{lang}");
     }
-    let report = measure(&cases, rules)?;
-    println!("{}\n{}", report.details.join("\n"), report.table());
     // Bornes de non-régression, mesurées le 24 déc. 2026 : oubliées, pas entièrement masquées, masquages à tort.
-    for (lang, missed, incomplete, false_alarms) in [("fr", 29, 30, 1), ("ar", 28, 31, 0), ("en", 24, 27, 1)] {
+    within_bounds(&cases, [("fr", 29, 30, 1), ("ar", 28, 31, 0), ("en", 24, 27, 1)])?;
+    within_bounds(&parse(CONTROL)?, [("fr", 18, 18, 0), ("ar", 15, 15, 0), ("en", 11, 13, 0)])
+}
+
+fn within_bounds(cases: &[Case], bounds: [(&str, usize, usize, usize); 3]) -> Result<(), String> {
+    let report = measure(cases, rules)?;
+    println!("{}\n{}", report.details.join("\n"), report.table());
+    for (lang, missed, incomplete, false_alarms) in bounds {
         let t = report.total(lang);
         assert!(t.missed <= missed, "{lang} oubliées {}\n{}", t.missed, report.table());
         assert!(t.missed + t.partial <= incomplete, "{lang} incomplètes {}", t.missed + t.partial);
