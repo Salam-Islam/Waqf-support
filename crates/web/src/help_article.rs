@@ -19,6 +19,7 @@ use crate::conversation_page::{LANGUAGES, known_language};
 use crate::help_center::{Editor, Titled, collection_title, internal, note_key, state_key};
 use crate::help_info::{self, InfoForm, Seal};
 use crate::help_steps::{Steps, offered};
+use crate::help_translate::{self, Beside};
 use crate::inbox::Nav;
 use crate::response_list::language_name;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
@@ -26,14 +27,14 @@ use crate::{AppState, assets, i18n, no_store, render, with_nav};
 /// Statut, champ en cause (vide : toute la page) et message, en clés de traduction.
 pub(crate) type Refusal = (StatusCode, &'static str, &'static str);
 
-/// Saisie de `/kb/new`, réaffichée après un refus.
+/// Saisie de `/kb/new` ou d'une nouvelle traduction, réaffichée après un refus.
 #[derive(Default)]
-struct Draft {
-    collection: String,
-    lang: String,
-    slug: String,
-    title: String,
-    body: String,
+pub(crate) struct Draft {
+    pub(crate) collection: String,
+    pub(crate) lang: String,
+    pub(crate) slug: String,
+    pub(crate) title: String,
+    pub(crate) body: String,
 }
 
 #[derive(Template)]
@@ -65,6 +66,7 @@ struct ArticlePage<'a> {
     /// Le geste qui vient d'être fait, en clé de traduction.
     said: Option<&'static str>,
     a: Opened,
+    beside: Beside,
     info: InfoForm,
     draft: Saved,
     dir: &'static str,
@@ -145,7 +147,7 @@ pub(crate) fn text(title: &str, body: &str) -> Result<ArticleText, Refusal> {
 }
 
 /// Ce qu'un refus de la base dit à la personne ; `None` : une panne.
-fn refusal(error: &ArticlesError) -> Option<Refusal> {
+pub(crate) fn refusal(error: &ArticlesError) -> Option<Refusal> {
     Some(match error {
         ArticlesError::UnknownCollection => invalid("kb-field-collection", "kb-error-collection"),
         ArticlesError::SlugTaken => (StatusCode::CONFLICT, "kb-field-slug", "kb-error-slug-taken"),
@@ -158,7 +160,7 @@ fn refusal(error: &ArticlesError) -> Option<Refusal> {
     })
 }
 
-fn redirect(to: &str) -> Response {
+pub(crate) fn redirect(to: &str) -> Response {
     match HeaderValue::from_str(to) {
         Ok(to) => no_store([("HX-Redirect", to)].into_response()),
         Err(error) => internal(&error),
@@ -323,12 +325,18 @@ pub(crate) async fn show(
         Ok(read) => read,
         Err(error) => return failed(&error),
     };
+    let family = match help_translate::family(state, &article).await {
+        Ok(read) => read,
+        Err(error) => return failed(&error),
+    };
     with_nav(state, headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
         let a = opened(&tr, editor, id, &article, &collections, article.revision);
+        let beside = help_translate::beside(&tr, &article, &family);
         let info = help_info::form(&tr, &article, &collections);
         let draft = stored(&article);
         let dir = direction(&draft.lang);
-        render(&ArticlePage { nav, csrf_token, writer: editor.edit.agent().to_string(), said, a, info, draft, dir, tr })
+        let writer = editor.edit.agent().to_string();
+        render(&ArticlePage { nav, csrf_token, writer, said, a, beside, info, draft, dir, tr })
     })
     .await
 }
