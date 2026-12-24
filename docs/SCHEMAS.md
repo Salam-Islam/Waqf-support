@@ -1077,7 +1077,7 @@ Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit
 
 ## 11. De la PR au serveur
 
-Sources : `.github/workflows/ci.yml`, `deploy/staging/deploy.sh`.
+Sources : `.github/workflows/ci.yml`, `deploy/staging/deploy.sh` (appelé par `deploy/staging/release.sh`, P2-T22k).
 
 ```mermaid
 flowchart TB
