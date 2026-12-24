@@ -80,19 +80,24 @@ fn ac_p1_t16_ack_texts_fr_ar_en() -> R<()> {
             "Nous avons bien reçu votre message [WS-12]",
             "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro WS-12.\r\n\r\n\
              Pour ajouter une précision, répondez simplement à cet email.\r\n\r\n\
+             Les informations envoyées avec cette demande servent à la traiter. \
+             Pour en demander une copie ou leur effacement, répondez à cet email.\r\n\r\n\
              Ceci est un message automatique.\r\nWaqf Support",
         ),
         (
             "ar",
             "لقد وصلتنا رسالتكم [WS-12]",
             "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: WS-12.\r\n\r\n\
-             لإضافة أي توضيح، يكفي الرد على هذه الرسالة.\r\n\r\nهذه رسالة آلية.\r\nWaqf Support",
+             لإضافة أي توضيح، يكفي الرد على هذه الرسالة.\r\n\r\nتُستخدم المعلومات المرسلة مع هذا الطلب لمعالجته. ولطلب نسخة منها أو حذفها، يكفي الرد على هذه الرسالة.\r\n\r\n\
+             هذه رسالة آلية.\r\nWaqf Support",
         ),
         (
             "en",
             "We have received your message [WS-12]",
             "Hello,\r\n\r\nWe have received your message. Your request number is WS-12.\r\n\r\n\
              To add anything, simply reply to this email.\r\n\r\n\
+             The information sent with this request is used to handle it. \
+             To ask for a copy of it or to have it erased, reply to this email.\r\n\r\n\
              This is an automatic message.\r\nWaqf Support",
         ),
     ];
@@ -195,6 +200,8 @@ fn ac_p3_t1c_form_ack_texts_fr_ar_en() -> R<()> {
             "Nous avons bien reçu votre message [WS-12]",
             "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro WS-12.\r\n\r\n\
              Pour suivre votre demande, ouvrez ce lien personnel, à ne pas partager :\r\n{l}\r\n\r\n\
+             Les informations envoyées avec cette demande servent à la traiter. \
+             Pour en demander une copie ou leur effacement, répondez à cet email.\r\n\r\n\
              Si vous n'avez rien demandé, ignorez cet email.\r\n\r\nCeci est un message automatique.\r\nWaqf Support",
         ),
         (
@@ -202,6 +209,7 @@ fn ac_p3_t1c_form_ack_texts_fr_ar_en() -> R<()> {
             "لقد وصلتنا رسالتكم [WS-12]",
             "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: WS-12.\r\n\r\n\
              لمتابعة طلبكم، افتحوا هذا الرابط الشخصي، ويرجى عدم مشاركته:\r\n{l}\r\n\r\n\
+             تُستخدم المعلومات المرسلة مع هذا الطلب لمعالجته. ولطلب نسخة منها أو حذفها، يكفي الرد على هذه الرسالة.\r\n\r\n\
              إذا لم ترسلوا أي طلب، فتجاهلوا هذه الرسالة.\r\n\r\nهذه رسالة آلية.\r\nWaqf Support",
         ),
         (
@@ -209,6 +217,8 @@ fn ac_p3_t1c_form_ack_texts_fr_ar_en() -> R<()> {
             "We have received your message [WS-12]",
             "Hello,\r\n\r\nWe have received your message. Your request number is WS-12.\r\n\r\n\
              To follow your request, open this personal link and do not share it:\r\n{l}\r\n\r\n\
+             The information sent with this request is used to handle it. \
+             To ask for a copy of it or to have it erased, reply to this email.\r\n\r\n\
              If you did not ask for anything, ignore this email.\r\n\r\nThis is an automatic message.\r\nWaqf Support",
         ),
     ];
@@ -229,5 +239,28 @@ fn ac_p1_t16_headers_that_refuse_an_ack_are_read() -> R<()> {
     let expected =
         [("return-path".to_owned(), "<>".to_owned()), ("x-auto-response-suppress".to_owned(), "All".to_owned())];
     assert_eq!(email.classification_headers, expected);
+    Ok(())
+}
+
+/// P2-T32a (SECURITY §7) : chaque accusé, d'un email ou du formulaire, dit à quoi servent les données et comment en
+/// demander une copie ou l'effacement. Une langue sans traduction le reçoit en anglais. Aucun lien n'est ajouté.
+#[test]
+fn ac_p2_t32_every_ack_says_what_the_data_is_for() -> R<()> {
+    let link = "https://support.example.org/w/v1/track/0123456789abcdef0123456789abcdef";
+    let fr = "Les informations envoyées avec cette demande servent à la traiter. \
+              Pour en demander une copie ou leur effacement, répondez à cet email.";
+    let ar = "تُستخدم المعلومات المرسلة مع هذا الطلب لمعالجته. ولطلب نسخة منها أو حذفها، يكفي الرد على هذه الرسالة.";
+    let en = "The information sent with this request is used to handle it. \
+              To ask for a copy of it or to have it erased, reply to this email.";
+    for (locale, notice) in [("fr", fr), ("ar", ar), ("en", en), ("tr", en)] {
+        let email = signed(locale)?.email.text.unwrap_or_default();
+        let form = compose_with(locale, "nadia@example.net", None, &[], ReplyAddress::Signed, Some(link))?;
+        let form = form.email.text.unwrap_or_default();
+        for text in [&email, &form] {
+            assert!(text.contains(&format!("\r\n\r\n{notice}\r\n\r\n")), "{locale} : {text}");
+        }
+        assert!(!email.contains("http"), "{locale} : {email}");
+        assert_eq!(form.matches("http").count(), 1, "{locale} : {form}");
+    }
     Ok(())
 }

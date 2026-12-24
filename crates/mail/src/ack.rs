@@ -35,7 +35,24 @@ pub struct OutgoingAck<'a> {
     pub now: Timestamp,
 }
 
-/// Sujet et corps fixes, où `{n}` est le numéro de la demande. Une langue sans traduction reçoit l'anglais, comme une réponse
+/// La mention sur les données (P2-T32a, SECURITY §7), dans tout accusé : à quoi elles servent, comment en demander une
+/// copie ou l'effacement. Sans lien : aucune adresse de politique de confidentialité n'est encore réglée. « avec cette
+/// demande » : l'accusé du formulaire peut arriver à quelqu'un qui n'a rien envoyé.
+fn data_notice(locale: &Locale) -> &'static str {
+    match locale.as_str() {
+        "fr" => {
+            "Les informations envoyées avec cette demande servent à la traiter. \
+             Pour en demander une copie ou leur effacement, répondez à cet email."
+        }
+        "ar" => "تُستخدم المعلومات المرسلة مع هذا الطلب لمعالجته. ولطلب نسخة منها أو حذفها، يكفي الرد على هذه الرسالة.",
+        _ => {
+            "The information sent with this request is used to handle it. \
+             To ask for a copy of it or to have it erased, reply to this email."
+        }
+    }
+}
+
+/// Sujet et corps fixes, où `{n}` est le numéro de la demande et `{d}` la mention sur les données. Une langue sans traduction reçoit l'anglais, comme une réponse
 /// (`compose`). Aucun délai n'est promis, et aucun lien n'est donné (pas encore de centre d'aide).
 /// Demande du formulaire : `form_texts`.
 fn texts(locale: &Locale) -> (&'static str, &'static str) {
@@ -43,40 +60,40 @@ fn texts(locale: &Locale) -> (&'static str, &'static str) {
         "fr" => (
             "Nous avons bien reçu votre message [{n}]",
             "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro {n}.\r\n\r\n\
-             Pour ajouter une précision, répondez simplement à cet email.\r\n\r\nCeci est un message automatique.",
+             Pour ajouter une précision, répondez simplement à cet email.\r\n\r\n{d}\r\n\r\nCeci est un message automatique.",
         ),
         "ar" => (
             "لقد وصلتنا رسالتكم [{n}]",
             "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: {n}.\r\n\r\n\
-             لإضافة أي توضيح، يكفي الرد على هذه الرسالة.\r\n\r\nهذه رسالة آلية.",
+             لإضافة أي توضيح، يكفي الرد على هذه الرسالة.\r\n\r\n{d}\r\n\r\nهذه رسالة آلية.",
         ),
         _ => (
             "We have received your message [{n}]",
             "Hello,\r\n\r\nWe have received your message. Your request number is {n}.\r\n\r\n\
-             To add anything, simply reply to this email.\r\n\r\nThis is an automatic message.",
+             To add anything, simply reply to this email.\r\n\r\n{d}\r\n\r\nThis is an automatic message.",
         ),
     }
 }
 
 /// Comme `texts`, pour une demande du formulaire : `{l}` est le lien de suivi. L'adresse a pu être tapée par un autre : le
-/// texte le dit, et n'invite à rien d'autre qu'à ouvrir ce lien.
+/// texte le dit ; hors la mention sur les données, il n'invite qu'à ouvrir ce lien.
 fn form_texts(locale: &Locale) -> (&'static str, &'static str) {
     let (subject, _) = texts(locale);
     let body = match locale.as_str() {
         "fr" => {
             "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro {n}.\r\n\r\n\
              Pour suivre votre demande, ouvrez ce lien personnel, à ne pas partager :\r\n{l}\r\n\r\n\
-             Si vous n'avez rien demandé, ignorez cet email.\r\n\r\nCeci est un message automatique."
+             {d}\r\n\r\nSi vous n'avez rien demandé, ignorez cet email.\r\n\r\nCeci est un message automatique."
         }
         "ar" => {
             "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: {n}.\r\n\r\n\
              لمتابعة طلبكم، افتحوا هذا الرابط الشخصي، ويرجى عدم مشاركته:\r\n{l}\r\n\r\n\
-             إذا لم ترسلوا أي طلب، فتجاهلوا هذه الرسالة.\r\n\r\nهذه رسالة آلية."
+             {d}\r\n\r\nإذا لم ترسلوا أي طلب، فتجاهلوا هذه الرسالة.\r\n\r\nهذه رسالة آلية."
         }
         _ => {
             "Hello,\r\n\r\nWe have received your message. Your request number is {n}.\r\n\r\n\
              To follow your request, open this personal link and do not share it:\r\n{l}\r\n\r\n\
-             If you did not ask for anything, ignore this email.\r\n\r\nThis is an automatic message."
+             {d}\r\n\r\nIf you did not ask for anything, ignore this email.\r\n\r\nThis is an automatic message."
         }
     };
     (subject, body)
@@ -115,7 +132,10 @@ pub fn compose(ack: &OutgoingAck<'_>, signer: &dyn ReplySigner) -> Result<Compos
     if !references.is_empty() {
         builder = builder.references(references.join(" "));
     }
-    let body = body.replace("{n}", &number).replace("{l}", ack.tracking_link.unwrap_or_default());
+    let body = body
+        .replace("{d}", data_notice(ack.locale))
+        .replace("{n}", &number)
+        .replace("{l}", ack.tracking_link.unwrap_or_default());
     let body = format!("{body}\r\n{BRAND}\r\n");
     let message = builder.singlepart(SinglePart::plain(body)).map_err(|_| ComposeError::Build)?;
     Ok(ComposedEmail { raw: message.formatted() })
