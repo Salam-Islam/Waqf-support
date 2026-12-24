@@ -226,7 +226,7 @@ fuzz-lock:
     cp target/fuzz.lock fuzz/Cargo.lock
     cd fuzz && cargo metadata --format-version 1 > /dev/null && cargo metadata --locked --format-version 1 > /dev/null
 
-# Fuzzing d'une cible (P2-T3, TESTING §7) : email, html, search ou reply_token, 60 s par défaut. Outil : `cargo install
+# Fuzzing d'une cible (P2-T3, TESTING §7) : email, html, search, reply_token ou article_html, 60 s par défaut. Outil : `cargo install
 # --locked cargo-fuzz@<version de tools.toml>`. Départ : corpus versionné et fixtures, jamais modifiés ; les entrées
 # trouvées vont dans `fuzz/target/corpus`, un échec dans `fuzz/artifacts/<cible>` (non versionnés).
 # Sur GitHub (dépôt public), l'entrée fautive et le message d'échec ne sont PAS montrés : ils livreraient une faille prête à
@@ -237,7 +237,7 @@ fuzz TARGET SECONDS="60": fuzz-lock
     # Cible et durée arrivent en arguments (`$1`, `$2`), jamais collées dans le script.
     set -euo pipefail
     target="$1" seconds="$2"
-    case "$target" in email | html | search | reply_token) ;; *) echo "cible inconnue" >&2; exit 2 ;; esac
+    case "$target" in email | html | search | reply_token | article_html) ;; *) echo "cible inconnue" >&2; exit 2 ;; esac
     [[ "$seconds" =~ ^[1-9][0-9]*$ ]] || { echo "durée attendue : un nombre de secondes" >&2; exit 2; }
     seed="${FUZZ_SEED:-$((RANDOM * 32768 + RANDOM + 1))}"
     seeds=("corpus/$target")

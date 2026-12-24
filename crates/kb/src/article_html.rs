@@ -394,6 +394,12 @@ impl Page {
             Destination::Link(url) => ("", url, None),
             Destination::Video { url, start } => (" class=\"video\"", url, start),
         };
+        // La seconde barrière lit l'adresse plus strictement (`https://y.0` : hôte illisible) et la retirerait en silence,
+        // laissant un lien mort : ce qu'elle ne garderait pas est refusé ici, et dit à l'auteur.
+        let kept = clean(&format!("<a href=\"{}\"></a>", escape(&url))).is_ok_and(|a| a.contains(" href="));
+        if !kept {
+            return None;
+        }
         // Une adresse montrée telle quelle se lit de gauche à droite, même dans une phrase arabe.
         let dir = if matches!(kind, LinkType::Autolink | LinkType::Email) { " dir=\"ltr\"" } else { "" };
         self.out.push_str(&format!("<a{class} href=\"{}\"{dir}>", escape(&url)));
