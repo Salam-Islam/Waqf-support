@@ -33,6 +33,7 @@ fn ac_p0_t9c_scripts_parse_and_use_waqf_names() -> TestResult {
         "setup-server.sh",
         "first-deploy.sh",
         "deploy.sh",
+        "release.sh",
         "set-ro-password.sh",
         "waqf-firewall.sh",
     ] {
