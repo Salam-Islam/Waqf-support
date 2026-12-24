@@ -655,6 +655,8 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 
 **[x] P2-T22i — Kani sans coupure** (change la CI : accord du propriétaire par carte, 22 déc. 2026, PR 308) : 30 min par part au lieu de 20 (des parts normales étaient coupées sur des runners lents, PR 291 et 304 du 22 déc. 2026) et tableau des durées complet, mesuré sur main (3 preuves absentes pesaient 400 s par défaut). Test : `ac_p2_t22i_kani_proofs_all_costed`.
 
+**[x] P2-T22j — Sorties de tests courtes** (demande du propriétaire, 24 déc. 2026 : moins de tokens) : nextest n'affiche que les échecs, les tests lents et le total ; `cargo` silencieux dans les recettes de test et de clippy. Test : `ac_p2_t22j_passing_tests_not_listed`.
+
 **Écarts entre la SPEC et le code** (relecture du 23 déc. 2026) : exigences qu'aucune tâche ne portait. Courtes, une PR chacune, aucune codée.
 - **[ ] P2-T23 — Priorité par règles** (F-CONV-3) : règles pures (ex. panne d'écran le vendredi → High), fuseau de la mosquée ; sans fuseau, pas de règle qui dépend du jour.
 - **[ ] P2-T24 — Lire et exporter le journal d'audit** (F-ADMIN-2) : écran de consultation (D18) et export à la demande (D21, propriétaire, clé), à part de l'envoi quotidien de P2-T14.
@@ -696,10 +698,12 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 - **P4-T1e — Images** (sans écran), en deux lots :
   - **[x] P4-T1e1 — Base et rendu** (`domain::article_image`, `store::article_images`, migration 0107) : adresse unique `/media/{uuid}`, envoi en base borné, publication refusée si une image citée n'est pas prête, copie servie au public seulement si une version en ligne la cite, `<img>` avec texte de remplacement obligatoire, liens et images écartés signalés à l'auteur. Tests : `ac_p4_t1e_*`.
   - **[x] P4-T1e2 — Copie et purge** (`jobs::article_images`) : copie PNG par le service isolé `render` (ni EXIF ni contenu caché, redimensionnée), dans la tâche `copie_images` ; image que rien ne cite effacée 30 jours après son envoi, par `purge_pieces_jointes`. Tests : `ac_p4_t1e_*`.
-- **[~] P4-T1f — Éditeur** (écrans, FR et arabe, clavier), en quatre lots :
+- **[~] P4-T1f — Éditeur** (écrans, FR et arabe, clavier), en six lots :
   - **[x] P4-T1f1 — Liste et nouvel article** (`/kb`, `/kb/new`) : articles par collection avec l'état de chaque langue, nouvel article (et la première collection, D14). D13 et D14 ne sont plus « à venir ». Tests : `ac_p4_t1f_*`.
   - **[x] P4-T1f1b — Modifier et voir l'aperçu** (`/kb/{id}`, `/kb/preview`) : enregistrement depuis la révision lue (conflit dit, saisie gardée), aperçu du texte saisi ; un rendu refusé (`RenderError`) se dit.
-  - **[ ] P4-T1f2 — Relecture et publication** : proposer, renvoyer, publier, dépublier, archiver, restaurer ; métadonnées ; adresse ; gérer les collections (D14) ; dire les liens écartés du rendu.
+  - **[x] P4-T1f2 — Relecture et publication** (`/kb/{id}/step/{geste}`, `web::help_steps`) : proposer, renvoyer, publier, dépublier, archiver, restaurer, « toujours juste » ; chaque geste exige la révision lue et le texte affiché ; contrôle du rendu avant de publier, le même dans l'aperçu (liens et images écartés, image pas prête). Tests : `ac_p4_t1f_*`.
+  - **[x] P4-T1f2b — Métadonnées et adresse** (`web::help_info`) : panneau repliable (qui garantit, produits, plateformes, versions de l'application, période en jours UTC), adresse et collection tant que l'article n'a jamais été publié. Tests : `ac_p4_t1f_*`.
+  - **[x] P4-T1f2c — Collections** (`/kb/collections`, D14, `web::help_collections`) : créer, renommer par langue, monter et descendre au clavier. Tests : `ac_p4_t1f_*`.
   - **[ ] P4-T1f3 — Traduction face à l'original, et images**.
 - **[x] P4-T1g1 — Historique, cœur et lecture** (F-KB-2, sans écran) : différences par lignes (`domain::text_diff`, coût borné, zones identiques repliables) ; versions publiées d'un article, de la plus récente à la plus ancienne, 50 par page (`store::articles::versions`). Tests : `ac_p4_t1g_*`.
 - **[x] P4-T1g2 — Historique, écran** (`/kb/{id}/history`, `/kb/{id}/history/{numéro}`, `?with=` une version ou `draft`) : liste des versions et différences entre deux d'entre elles (FR et arabe, clavier) ; dit les lignes abîmées (`History::unreadable`). Lecture seule : pas de « restaurer ». Tests : `ac_p4_t1g_*` (HTTP et Playwright).
