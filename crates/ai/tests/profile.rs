@@ -3,9 +3,11 @@
 
 use std::time::{Duration, Instant};
 
+use ai::detector::redact_checked;
 use ai::llm::{ChatRequest, LlmError, Reasoning};
 use ai::profile::{Hosting, Profile, ProfileError};
 use ai::redact::{redact, redact_all};
+use ai::scripted::ScriptedDetector;
 use domain::limits;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -34,8 +36,8 @@ fn ac_p6_t9_local_profile_unchanged() -> R {
     Ok(())
 }
 
-#[test]
-fn ac_p6_t9_profile_over_the_ceiling_refused() -> R {
+#[tokio::test]
+async fn ac_p6_t9_profile_over_the_ceiling_refused() -> R {
     let minute = Duration::from_mins(1);
     let new =
         |name: &str, context, output, timeout| Profile::new(name, Hosting::Local, context, output, timeout).map(|_| ());
@@ -58,8 +60,8 @@ fn ac_p6_t9_profile_over_the_ceiling_refused() -> R {
     let large = large()?;
     assert_eq!((large.request_max_chars(), large.question_max_bytes()), (477_000, 79_500));
     assert_eq!(large.redact_max_chars(), 200_000);
-    let data = redact(&large, "", &[])?;
-    let request = ChatRequest::new(&large, "c", &data, u32::MAX, Reasoning::Off)?;
+    let data = redact_checked(&large, &[""], &[], &ScriptedDetector::new(vec![Ok(vec![])])).await?;
+    let request = ChatRequest::new(&large, "c", data.first().ok_or("un texte par message")?, u32::MAX, Reasoning::Off)?;
     assert!(format!("{request:?}").contains("max_output_tokens: 16000"), "{request:?}");
     Ok(())
 }

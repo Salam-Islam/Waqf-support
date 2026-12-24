@@ -8,8 +8,10 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use ai::detector::{Category, Detection, redact_checked};
 use ai::profile::Profile;
-use ai::redact::redact;
+use ai::redact::{Redacted, redact};
+use ai::scripted::ScriptedDetector;
 
 const FIXTURE: &str = include_str!("masking/cases.txt");
 const CATEGORIES: [&str; 7] = ["personne", "email", "téléphone", "adresse", "numéro", "secret", "ip"];
@@ -84,9 +86,13 @@ fn next_tag(masked: &str) -> Option<(&str, &str, &str)> {
     })
 }
 
-/// Places masquées par les règles (profil local, rien de connu), retrouvées en alignant le texte masqué sur l'original.
+/// Places masquées par les règles (profil local, rien de connu).
 fn rules(input: &str) -> Result<Vec<Range<usize>>, String> {
-    let redacted = redact(&Profile::local(), input, &[]).map_err(|error| error.to_string())?;
+    places(input, &redact(&Profile::local(), input, &[]).map_err(|error| error.to_string())?)
+}
+
+/// Places masquées, retrouvées en alignant le texte masqué, par les règles ou avec le second filet, sur l'original.
+fn places(input: &str, redacted: &Redacted) -> Result<Vec<Range<usize>>, String> {
     let lost = || format!("alignement impossible : {input} → {}", redacted.text());
     let value = |tag: &str| redacted.restore(tag).map_err(|_| lost());
     let (mut spans, mut at, mut masked) = (Vec::new(), 0, redacted.text());
@@ -281,6 +287,22 @@ fn ac_p6_t9_masking_counter_on_hand_cases() -> Result<(), String> {
         let found: Vec<String> = found(text)?;
         assert_eq!(found, expected, "{text}");
     }
+    Ok(())
+}
+
+/// Le compteur mesure aussi les règles suivies du second filet (P6-T9e3 y mettra le vrai détecteur).
+#[test]
+fn ac_p6_t9_masking_counter_takes_a_detector() -> Result<(), String> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().map_err(|e| e.to_string())?;
+    let cases = parse("#\n=== fr a\n⟦personne:Karim⟧ a écrit à ⟦email:a@example.org⟧\n")?;
+    let report = measure(&cases, |input| {
+        let found = vec![Detection { category: Category::Person, bytes: 0..5 }];
+        let detector = ScriptedDetector::new(vec![Ok(found), Ok(vec![])]);
+        let masked = runtime.block_on(redact_checked(&Profile::local(), &[input], &[], &detector));
+        places(input, masked.map_err(|error| error.to_string())?.first().ok_or("un texte par message")?)
+    })?;
+    assert_eq!(report.total("fr"), Tally { full: 2, partial: 0, missed: 0 });
+    assert_eq!(measure(&cases, rules)?.total("fr"), Tally { full: 1, partial: 0, missed: 1 });
     Ok(())
 }
 
