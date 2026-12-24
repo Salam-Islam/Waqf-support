@@ -53,23 +53,36 @@ pub enum ContactFormError {
     Origin(usize),
     #[error("widget_origins : trop d'origines")]
     TooManyOrigins,
-    #[error("widget_privacy_url : adresse invalide (https://hôte/chemin)")]
+    #[error("widget_privacy : adresse invalide (https://hôte/chemin)")]
     Privacy,
 }
 
-/// Adresse web de la politique de confidentialité, montrée sous le formulaire (F-WIDGET-3) : `https`, sans identifiants.
+/// Adresses web de la politique de confidentialité, montrée sous le formulaire (F-WIDGET-3) : `https`, sans identifiants.
+/// Une langue sans adresse mène à la page en français.
 #[derive(Debug, Clone)]
-pub struct PrivacyUrl(Url);
+pub struct PrivacyUrls {
+    fr: Url,
+    ar: Option<Url>,
+    en: Option<Url>,
+}
 
-impl PrivacyUrl {
-    pub fn parse(input: &str) -> Result<Self, ContactFormError> {
-        let url = Url::parse(input).map_err(|_| ContactFormError::Privacy)?;
-        let bare = url.scheme() == "https" && url.username().is_empty() && url.password().is_none();
-        bare.then_some(Self(url)).ok_or(ContactFormError::Privacy)
+impl PrivacyUrls {
+    pub fn parse(fr: &str, ar: Option<&str>, en: Option<&str>) -> Result<Self, ContactFormError> {
+        let read = |input: &str| {
+            let url = Url::parse(input).map_err(|_| ContactFormError::Privacy)?;
+            let bare = url.scheme() == "https" && url.username().is_empty() && url.password().is_none();
+            bare.then_some(url).ok_or(ContactFormError::Privacy)
+        };
+        Ok(Self { fr: read(fr)?, ar: ar.map(read).transpose()?, en: en.map(read).transpose()? })
     }
 
-    pub(crate) fn as_str(&self) -> &str {
-        self.0.as_str()
+    fn of(&self, lang: &str) -> &str {
+        let own = match lang {
+            "ar" => self.ar.as_ref(),
+            "en" => self.en.as_ref(),
+            _ => None,
+        };
+        own.unwrap_or(&self.fr).as_str()
     }
 }
 
@@ -81,7 +94,7 @@ pub struct ContactForm {
     disposable: DisposableDomains,
     difficulty: Difficulty,
     ack_from: EmailAddress,
-    privacy: PrivacyUrl,
+    privacy: PrivacyUrls,
 }
 
 impl ContactForm {
@@ -90,7 +103,7 @@ impl ContactForm {
         disposable: DisposableDomains,
         difficulty: Difficulty,
         ack_from: EmailAddress,
-        privacy: PrivacyUrl,
+        privacy: PrivacyUrls,
     ) -> Self {
         Self { origins, disposable, difficulty, ack_from, privacy }
     }
@@ -147,8 +160,8 @@ impl Desk {
         self.form.ack_from.as_str()
     }
 
-    pub(crate) fn privacy(&self) -> &str {
-        self.form.privacy.as_str()
+    pub(crate) fn privacy(&self, lang: &str) -> &str {
+        self.form.privacy.of(lang)
     }
 
     pub(crate) fn frame_policy(&self) -> HeaderValue {

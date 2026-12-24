@@ -122,11 +122,11 @@ pub async fn arrival(tx: &mut PgConnection, id: &str) -> Result<Arrival, RepoErr
 /// Encore présent et assignable ? Sa ligne est alors verrouillée en partage jusqu'au COMMIT : une absence ou une
 /// désactivation concurrente attend.
 async fn lock_present(tx: &mut PgConnection, agent: AgentId) -> Result<bool, RepoError> {
-    if !crate::agents::lock_assignable(tx, &agent.to_string()).await? {
-        return Ok(false);
-    }
-    let available = sqlx::query_scalar("SELECT available FROM agents WHERE id = $1::uuid");
-    Ok(available.bind(agent.to_string()).fetch_one(tx).await?)
+    let found = sqlx::query(
+        "SELECT 1 FROM agents WHERE id = $1::uuid AND available AND disabled_at IS NULL
+           AND role IN ('owner', 'admin', 'agent', 'kb_editor') FOR SHARE",
+    );
+    Ok(found.bind(agent.to_string()).fetch_optional(tx).await?.is_some())
 }
 
 /// Donne à un agent présent la demande `id`, que cette transaction vient d'ouvrir : la première règle qui convient, sinon
@@ -142,14 +142,17 @@ pub(crate) async fn give(
     }
     let (rules, arrival) = (rules(tx).await?, arrival(tx, &id.to_string()).await?);
     let mut roster = roster(tx).await?;
-    let to = loop {
-        let Some(to) = routing::give(&rules, &arrival, &roster, Draw::of(id)) else { return Ok(()) };
+    let mut chosen = None;
+    for _ in 0..roster.agents.len() {
+        let Some(to) = routing::give(&rules, &arrival, &roster, Draw::of(id)) else { break };
         if lock_present(tx, to.agent).await? {
-            break to;
+            chosen = Some(to);
+            break;
         }
         // Parti entre la lecture et le verrou : on recommence sans cette personne.
         roster.agents.retain(|(other, _)| *other != to.agent);
-    };
+    }
+    let Some(to) = chosen else { return Ok(()) };
     let opened = read(tx, &id.to_string()).await?.ok_or(RepoError::NotFound)?;
     let version = opened.version();
     let decided = route(opened, to)?;

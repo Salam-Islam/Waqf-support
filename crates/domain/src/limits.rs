@@ -706,6 +706,9 @@ pub const TEAMS_MAX: usize = 50;
 pub const ROUTING_NAME_MAX_CHARS: usize = 60;
 pub const ROUTING_FORM_MAX_BYTES: usize = 16 * KIB;
 pub const ROUTING_FORM_MAX_FIELDS: usize = 2 + ASSIGNABLE_AGENTS_MAX;
+/// Un email daté de plus longtemps n'est donné à personne (P1-T13d) : c'est une ancienne boîte relevée pour la première
+/// fois, pas une demande qui arrive.
+pub const ROUTING_MAX_AGE: Duration = Duration::from_hours(7 * 24);
 /// Tri d'une conversation : durée du report par défaut (« Reporter », touche z), en secondes (24 h).
 pub const SNOOZE_PRESET_SECS: u64 = 86_400;
 /// Tri d'une conversation (P1-T20b) : délais de report proposés, en secondes (1 h, 4 h, 24 h, 3 jours, 7 jours) ;

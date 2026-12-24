@@ -105,7 +105,7 @@ use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
 use crate::inbox::Nav;
 
 pub use clock::SystemClock;
-pub use contact_form::{ContactForm, ContactFormError, PrivacyUrl};
+pub use contact_form::{ContactForm, ContactFormError, PrivacyUrls};
 pub use i18n::I18nError;
 pub use settings::{CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings, SettingsError};
 
@@ -647,6 +647,7 @@ fn build(
         // Formulaire de contact public (P3-T1d), sa page (P3-T2a) et page de suivi (P3-T3b), hors CSRF : ni cookie ni session n'y
         // sont lus, donc rien à usurper ; chacune vérifie l'origine et borne le corps. 404 sans réglage.
         .route("/w/v1/form", get(contact_page::page))
+        .route("/w/v1/button.js", get(contact_page::button))
         .route("/w/v1/challenge", get(contact_form::challenge))
         .route("/w/v1/conversations", post(contact_form::submit))
         .route("/w/v1/track/{token}", get(tracking_page::page).post(tracking_page::act))
@@ -689,6 +690,10 @@ async fn security_headers(mut res: Response) -> Response {
         if !(own && matches!(name, "content-security-policy" | "referrer-policy")) {
             res.headers_mut().insert(HeaderName::from_static(name), HeaderValue::from_static(value));
         }
+    }
+    // Le script du bouton (P3-T2b) est le seul fichier qu'un autre site peut charger.
+    if res.extensions().get::<contact_page::ForOtherSites>().is_some() {
+        res.headers_mut().insert("cross-origin-resource-policy", HeaderValue::from_static("cross-origin"));
     }
     res
 }

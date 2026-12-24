@@ -14,6 +14,7 @@ use domain::parsed::ParseRefusal;
 use domain::parsed::{ParsedEmail, SuspicionReason};
 use domain::ports::RawSha256;
 use domain::quote::NewText;
+use domain::routing::email_is_given;
 use domain::threading::{
     ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadInput, TokenCheck, attached_unverified,
     claimed_sender,
@@ -513,8 +514,7 @@ async fn open(
     if let Some(spoken) = for_request(r.email.language.as_ref(), r.category, SenderCheck::Contact, false) {
         set_language(tx, &id.to_string(), *spoken, caps.language, r.now).await?;
     }
-    // Seul un email écrit par une personne va à quelqu'un : ni indésirable, ni réponse automatique (F-COLLAB-6).
-    if r.category == Category::Human {
+    if email_is_given(r.category, r.email.date, r.now) {
         let route =
             |opened, to| decide(&State::Opened(Box::new(opened)), Command::Route { cap: caps.routing, to }, r.now);
         routing::give(tx, id, r.now, route).await?;

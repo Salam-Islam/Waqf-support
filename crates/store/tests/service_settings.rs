@@ -7,10 +7,12 @@ use domain::authz::{
     CanChangeSensitiveSettings, CanChangeSettings, can_change_sensitive_settings, can_change_settings,
 };
 use domain::retention::{RetentionMode, RetentionPolicy};
+use domain::routing::Routing;
 use domain::service_settings::{Everyday, Lasting, ServiceSettings};
 use domain::signature::Signatures;
 use domain::{AgentId, Role, Timestamp};
 use sqlx::PgPool;
+use store::routing;
 use store::service_settings::{self, Live, SaveError, Saved, SettingsReauth};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
@@ -368,5 +370,31 @@ async fn ac_p2_t32_database_refuses_bad_signatures() -> R {
     {
         assert_eq!(sqlstate(update(bad.clone()).await)?.as_deref(), Some(CHECK_VIOLATION), "{bad:?}");
     }
+    Ok(())
+}
+
+/// Répartition coupée puis rallumée (P1-T13d) : chaque changement au journal, le même choix n'écrit rien.
+#[tokio::test]
+async fn ac_p1_t13d_routing_off_gives_nothing_and_is_journaled() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    assert_eq!(routing::state(&mut conn).await?, Routing::On, "allumée par défaut");
+    for (to, saved) in [
+        (Routing::On, Saved::Unchanged),
+        (Routing::Off, Saved::Changed),
+        (Routing::Off, Saved::Unchanged),
+        (Routing::On, Saved::Changed),
+    ] {
+        assert_eq!(service_settings::save_routing(&mut conn, &everyday_cap()?, to).await?, saved, "{to:?}");
+        assert_eq!(routing::state(&mut conn).await?, to);
+    }
+    let journal: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' ', details->>'setting', details->>'to') FROM audit.audit_log
+         WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(journal, ["routing off", "routing on"]);
     Ok(())
 }

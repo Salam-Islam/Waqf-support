@@ -13,7 +13,7 @@ use domain::proof_of_work::Difficulty;
 use domain::{EmailAddress, limits};
 use sha2::{Digest, Sha384};
 use web::client_ip::ClientIpSource;
-use web::{ContactForm, CsrfKey, IpHashKey, PrivacyUrl, PublicOrigin, Settings};
+use web::{ContactForm, CsrfKey, IpHashKey, PrivacyUrls, PublicOrigin, Settings};
 
 use tower::ServiceExt;
 
@@ -23,6 +23,7 @@ const OWN: &str = "https://support.example.org";
 const MAILBOX: &str = "aide@example.org";
 const PRIVACY: &str = "https://www.example.org/vie-privee?a=1&b=2";
 const FORM: &str = "/w/v1/form";
+const BUTTON: &str = "/w/v1/button.js";
 
 fn settings() -> R<Settings> {
     let origin = PublicOrigin::parse(OWN)?;
@@ -46,13 +47,17 @@ fn no_database() -> R<sqlx::PgPool> {
 }
 
 fn app(sites: &[&str]) -> R<Router> {
+    app_with(sites, PrivacyUrls::parse(PRIVACY, None, None)?)
+}
+
+fn app_with(sites: &[&str], privacy: PrivacyUrls) -> R<Router> {
     let sites: Vec<String> = sites.iter().map(|site| (*site).to_owned()).collect();
     let form = ContactForm::new(
         ContactForm::origins(&sites)?,
         DisposableDomains::default(),
         Difficulty::default(),
         EmailAddress::parse(MAILBOX)?,
-        PrivacyUrl::parse(PRIVACY)?,
+        privacy,
     );
     Ok(web::router_with_contact_form(settings()?, no_database()?, Arc::new(web::SystemClock), form)?)
 }
@@ -146,22 +151,26 @@ async fn ac_p3_t2_form_informs_and_carries_no_secret() -> R {
     Ok(())
 }
 
-/// AC-WIDGET-2 : les scripts de la page, sous leur empreinte, en tout sous 30 Kio ; ni stockage, ni HTML inséré, ni code
-/// évalué (ADR 0024, règle 6).
+/// AC-WIDGET-2 : le script du bouton (P3-T2b) et ceux de la page, sous leur empreinte, en tout sous 30 Kio ; ni stockage, ni
+/// HTML inséré, ni code évalué (ADR 0024, règle 6).
 #[tokio::test]
 async fn ac_p3_t2_scripts_under_30kib() -> R {
     let app = app(&[])?;
     let (_, _, html) = get(&app, FORM, "fr").await?;
-    let mut total = 0;
+    let mut scripts = vec![(BUTTON.to_owned(), get(&app, BUTTON, "fr").await?)];
     for tag in html.split("<script").skip(1) {
         let path = tag.split("src=\"").nth(1).and_then(|rest| rest.split('"').next()).ok_or("script en ligne")?;
-        let (status, headers, body) = get(&app, path, "fr").await?;
-        assert_eq!(
-            (status, &headers[header::CONTENT_TYPE].to_str()?),
-            (StatusCode::OK, &"text/javascript; charset=utf-8")
-        );
-        let hash = data_encoding::BASE64.encode(&Sha384::digest(&body));
+        let got = get(&app, path, "fr").await?;
+        let hash = data_encoding::BASE64.encode(&Sha384::digest(&got.2));
         assert!(tag.contains(&format!(r#"integrity="sha384-{hash}""#)), "{path} : sha384-{hash}");
+        scripts.push((path.to_owned(), got));
+    }
+    assert_eq!(scripts.len(), 2);
+    let mut total = 0;
+    for (path, (status, headers, body)) in scripts {
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(headers[header::CONTENT_TYPE], "text/javascript; charset=utf-8", "{path}");
+        assert!(!body.is_empty(), "{path}");
         total += body.len();
         for forbidden in [
             "Storage",
@@ -172,19 +181,74 @@ async fn ac_p3_t2_scripts_under_30kib() -> R {
             "insertAdjacentHTML",
             "eval(",
             "Function(",
-            "import",
+            "import(",
+            "import ",
         ] {
             assert!(!body.contains(forbidden), "{path} : {forbidden}");
         }
     }
-    assert!(total > 0 && total < 30 * 1024, "{total} octets");
+    assert!(total < 30 * 1024, "{total} octets");
     Ok(())
 }
 
-/// La politique de confidentialité est une adresse web complète, en https.
+/// Le script du bouton (P3-T2b) suit le formulaire : éteint, il n'existe pas.
+#[tokio::test]
+async fn ac_p3_t2_button_script_is_404_unless_enabled() -> R {
+    let off = web::router(settings()?, no_database()?, Arc::new(web::SystemClock))?;
+    assert_eq!(get(&off, BUTTON, "fr").await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&app(&[])?, BUTTON, "fr").await?.0, StatusCode::OK);
+    Ok(())
+}
+
+/// Un autre site peut charger ce script, et rien d'autre de l'outil ; éteint, un navigateur l'oublie en 5 min.
+#[tokio::test]
+async fn ac_p3_t2_only_the_button_script_loads_elsewhere() -> R {
+    let app = app(&[])?;
+    let (_, headers, _) = get(&app, BUTTON, "fr").await?;
+    assert_eq!(headers["cross-origin-resource-policy"], "cross-origin");
+    assert_eq!(headers[header::CACHE_CONTROL], "public, max-age=300");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert!(headers[header::CONTENT_SECURITY_POLICY].to_str()?.contains("frame-ancestors 'none'"));
+    assert!(headers.get(header::SET_COOKIE).is_none());
+    for other in [FORM, "/static/waqf-formulaire.js", "/login", "/w/v1/challenge"] {
+        assert_eq!(get(&app, other, "fr").await?.1["cross-origin-resource-policy"], "same-site", "{other}");
+    }
+    Ok(())
+}
+
+/// Le bouton porte le titre de la page qu'il ouvre, dans les trois langues.
+#[tokio::test]
+async fn ac_p3_t2_button_says_the_title_of_the_form() -> R {
+    let app = app(&[])?;
+    let (_, _, script) = get(&app, BUTTON, "fr").await?;
+    for lang in ["fr", "ar", "en"] {
+        let (_, _, html) = get(&app, &format!("{FORM}?lang={lang}"), "fr").await?;
+        let title = html.split("<h1>").nth(1).and_then(|rest| rest.split("</h1>").next()).ok_or("titre")?;
+        assert!(script.contains(&format!("{lang}: [\"{title}\"")), "{lang} : {title}");
+    }
+    Ok(())
+}
+
+/// Chaque langue mène à sa page ; sans page à elle, à celle en français.
+#[tokio::test]
+async fn ac_p3_t2_privacy_link_follows_the_language() -> R {
+    let [fr, ar, en] = ["https://a.example.org/fr", "https://a.example.org/ar", "https://b.example.org/en"];
+    let all = app_with(&[], PrivacyUrls::parse(fr, Some(ar), Some(en))?)?;
+    let one = app_with(&[], PrivacyUrls::parse(fr, None, None)?)?;
+    for (app, lang, address) in
+        [(&all, "fr", fr), (&all, "ar", ar), (&all, "en", en), (&one, "fr", fr), (&one, "ar", fr), (&one, "en", fr)]
+    {
+        let (_, _, html) = get(app, &format!("{FORM}?lang={lang}"), "fr").await?;
+        assert!(html.contains(&format!(r#"<a href="{address}" target="_blank" rel="noopener">"#)), "{lang} : {html}");
+    }
+    Ok(())
+}
+
+/// La politique de confidentialité est une adresse web complète, en https, dans chaque langue donnée.
 #[test]
 fn ac_p3_t2_privacy_url_is_a_web_address() {
-    assert!(PrivacyUrl::parse(PRIVACY).is_ok() && PrivacyUrl::parse("https://example.org").is_ok());
+    let good = Some("https://example.org");
+    assert!(PrivacyUrls::parse(PRIVACY, good, good).is_ok());
     for bad in [
         "",
         "/vie-privee",
@@ -193,6 +257,8 @@ fn ac_p3_t2_privacy_url_is_a_web_address() {
         "https://u:p@example.org/",
         "https://u@example.org/",
     ] {
-        assert!(PrivacyUrl::parse(bad).is_err(), "{bad}");
+        assert!(PrivacyUrls::parse(bad, good, good).is_err(), "fr : {bad}");
+        assert!(PrivacyUrls::parse(PRIVACY, Some(bad), good).is_err(), "ar : {bad}");
+        assert!(PrivacyUrls::parse(PRIVACY, good, Some(bad)).is_err(), "en : {bad}");
     }
 }

@@ -15,7 +15,6 @@ use domain::ports::{BlobError, BlobStore, Clock, OutboundMail, OutgoingMail, Raw
 use domain::reply::{CancelWindow, ReplyBody};
 use domain::response_actions::MacroActions;
 use domain::role::Role;
-use domain::routing::Routing;
 use domain::sla::{AutoClose, AutoDelays};
 use domain::{AgentId, ConversationId, ConversationPrefix, Locale, MailboxId, MessageId, TagId, Timestamp, limits};
 use jobs::ack::FloodAlert;
@@ -265,7 +264,10 @@ impl Life {
         .execute(&admin)
         .await?;
         let model = Model::default();
-        model.repo.set_routing(Routing::On);
+        // Un seul présent : PostgreSQL tire l'identifiant d'une demande, donc le choix entre plusieurs changerait d'une
+        // exécution à l'autre pour une même graine. `sim::world` et `testkit` éprouvent le tirage.
+        let present = agent(2)?;
+        model.repo.set_present(vec![present]);
         let (active, disabled) = (AgentState::Active, AgentState::Disabled);
         let roles = [
             (Role::Admin, active),
@@ -276,11 +278,15 @@ impl Life {
         ];
         let mut team = BTreeMap::new();
         for (n, (role, state)) in (1..).zip(roles) {
-            sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $2, 'Agent', 'agent')")
-                .bind(agent(n)?.to_string())
-                .bind(format!("a{n}@example.org"))
-                .execute(&admin)
-                .await?;
+            sqlx::query(
+                "INSERT INTO agents (id, email, display_name, role, available)
+                         VALUES ($1::uuid, $2, 'Agent', 'agent', $3)",
+            )
+            .bind(agent(n)?.to_string())
+            .bind(format!("a{n}@example.org"))
+            .bind(agent(n)? == present)
+            .execute(&admin)
+            .await?;
             team.insert(agent(n)?, (role, state));
         }
         let mut tags = Vec::new();
@@ -625,7 +631,7 @@ impl Life {
         let cited = reference.map(|r| format!("In-Reply-To: <{r}>\r\n")).unwrap_or_default();
         let raw = format!(
             "From: c{from}@example.net\r\nTo: support@example.org\r\nSubject: Horaires\r\nMessage-ID: <{id}>\r\n\
-             Date: Wed, 02 Dec 2026 10:00:00 +0000\r\n{cited}Content-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n"
+             {cited}Content-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n"
         );
         let language = french.then(|| Locale::parse("fr")).transpose()?;
         let letter = Letter { sha: Vec::new(), key: EmailKey(self.next), to, language };
