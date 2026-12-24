@@ -5,8 +5,8 @@
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
 > Tables **Prévues** (5) : `drafts`, `redirects`,
-> `kb_feedback`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
-> (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
+> `kb_feedback`, `ai_runs`, `ai_feedback`. Table **existante mais jamais lue ni écrite par le code** : `settings`
+> (créée par 0001 en avance).
 > L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Le type `kb_authority` **Existe** (0099). Le type `bulletin_status` **Existe** (0127). Les types `ai_task` et `ai_verdict`
 > sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
 
@@ -165,9 +165,9 @@ CREATE TABLE sessions (
 -- dernière vue de chaque compte (dernière activité, page « Équipe ») ; une invitation, utilisée ou non, 30 jours après son expiration.
 -- Une session 'recovery' (code de récupération, 15 min) ne sert qu'à ajouter une passkey : `authn` la refuse ailleurs.
 
--- État : Existe (migration 0001) mais AUCUN code ne la lit ni ne l'écrit (seuls des tests l'utilisent).
+-- État : Existe (migration 0001). Destination d'une règle de répartition (P1-T13e) ; rien ne l'écrit avant P2-T25a.
 CREATE TABLE teams (id uuid PRIMARY KEY DEFAULT uuidv7(), name text NOT NULL UNIQUE);
--- État : Existe (migration 0001) mais AUCUN code ne la lit ni ne l'écrit (seuls des tests l'utilisent).
+-- État : Existe (migration 0001). Lue à chaque arrivée par `store::routing` (P1-T13e) ; rien ne l'écrit avant P2-T25a.
 CREATE TABLE team_members (team_id uuid REFERENCES teams(id) ON DELETE CASCADE,
                            agent_id uuid REFERENCES agents(id) ON DELETE CASCADE,
                            PRIMARY KEY (team_id, agent_id));
@@ -752,6 +752,26 @@ CREATE TABLE service_settings (
   org_backup_days    integer,                        -- 1 à 3 650
   org_outside_eu     boolean,
   privacy_updated_at timestamptz                     -- dernier changement de l'association ou d'une durée de conservation
+);
+
+-- État : Existe (migration 0123, P1-T13e, `store::routing`). Règles de répartition des nouvelles demandes, lues dans l'ordre de
+-- `position` (F-COLLAB-6). Pas encore d'écran (P1-T13f). app_rw : SELECT, et UPDATE de `tag_id` (fusion d'étiquettes). app_ro : rien.
+CREATE TABLE routing_rules (
+  id        uuid PRIMARY KEY DEFAULT uuidv7(),
+  name      text NOT NULL,                           -- 1 à 60 caractères, montré dans le fil
+  position  integer NOT NULL,
+  enabled   boolean NOT NULL DEFAULT true,
+  language  text,                                    -- filtres : NULL ne filtre pas
+  channel   conv_channel,
+  tag_id    uuid REFERENCES tags(id)                 -- compte seulement si posée par le système (bot, IA)
+);
+CREATE TABLE routing_shares (
+  id        uuid PRIMARY KEY DEFAULT uuidv7(),
+  rule_id   uuid NOT NULL REFERENCES routing_rules(id) ON DELETE CASCADE,
+  agent_id  uuid REFERENCES agents(id) ON DELETE CASCADE,  -- [DB] agent_id ou team_id, exactement un
+  team_id   uuid REFERENCES teams(id) ON DELETE CASCADE,
+  percent   smallint NOT NULL,                       -- 1 à 100 ; [APP] 100 au plus par règle (`domain::routing::Shares`)
+  UNIQUE NULLS NOT DISTINCT (rule_id, agent_id, team_id)
 );
 
 -- État : Existe (migration 0052, P1-T11c). Purement informative (« X consulte », « X écrit… ») : une ligne par agent et

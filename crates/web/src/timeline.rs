@@ -48,14 +48,26 @@ pub(crate) struct Line {
     actor_key: &'static str,
     pub key: &'static str,
     value: Value,
+    /// Règle de répartition qui a donné la demande.
+    pub rule: Option<String>,
 }
 
 impl Line {
     /// `None` : étiquette absente du catalogue, la ligne est ignorée.
     pub(crate) fn of(event: TimelineEvent, catalogue: &[CatalogueTag]) -> Option<Self> {
         let tag = |id: TagId| catalogue.iter().find(|t| t.id == id).map(|t| Value::Tag(Box::new(t.clone())));
+        let mut rule = None;
         let (key, value) = match event.change {
-            Change::Assigned(name) => ("change-assigned", Value::Name(neutralize_bidi(&name))),
+            // Le système n'assigne que par la répartition des nouvelles demandes : au hasard, ou par une règle.
+            Change::Assigned(name, by) => {
+                rule = by.map(|name| neutralize_bidi(&name));
+                let key = match (&event.actor, &rule) {
+                    (Actor::Automatic, None) => "change-routed-chance",
+                    (Actor::Automatic, Some(_)) => "change-routed-rule",
+                    _ => "change-assigned",
+                };
+                (key, Value::Name(neutralize_bidi(&name)))
+            }
             Change::Unassigned(name) => ("change-unassigned", Value::Name(neutralize_bidi(&name))),
             Change::Tagged(id) => ("change-tagged", tag(id)?),
             Change::Untagged(id) => ("change-untagged", tag(id)?),
@@ -87,6 +99,7 @@ impl Line {
             actor_key,
             key,
             value,
+            rule,
         })
     }
 

@@ -94,7 +94,7 @@ async fn ac_p0_t5c_stale_version_rejected() -> TestResult {
     let version0 = state(&repo, id).await?;
     let assign = decide(&version0, Command::Assign { cap: handler(agent)?, agent }, now(0)?)?;
     let done = repo.commit(change(&assign, now(0)?)).await?;
-    assert_eq!((done.version.get(), done.events), (1, vec![Event::Assigned { agent }]));
+    assert_eq!((done.version.get(), done.events), (1, vec![Event::Assigned { agent, rule: None }]));
     assert_eq!(count(&pool, since_sql).await?, since_before, "une assignation ne change pas status_since");
     // Une seconde décision prise sur la version 0 est refusée, sans rien écrire.
     let note = decide(&version0, Command::AddNote { cap: noter(agent)? }, now(1)?)?;
@@ -270,7 +270,7 @@ fn ac_p0_t5c_events_have_no_personal_data() -> TestResult {
     let mut events = vec![
         Event::ConversationOpened { id: ConversationId::parse(AGENT)? },
         Event::InternalNoteAdded { author: agent },
-        Event::Assigned { agent },
+        Event::Assigned { agent, rule: None },
         Event::Unassigned { agent },
         Event::Tagged { tag: TagId::from_uuid(agent.as_uuid())? },
         Event::Untagged { tag: TagId::from_uuid(agent.as_uuid())? },
