@@ -108,6 +108,9 @@ struct Config {
     /// lien ne s'enregistre.
     #[serde(default)]
     allowed_links: Vec<String>,
+    /// Centre d'aide public (P4-T2a) : `off` (absent : pareil), `preview` (visible, sans moteur de recherche) ou `public`.
+    #[serde(default)]
+    help_center: Option<String>,
     /// Délai d'annulation d'une réponse, en secondes (P1-T9c5) : de 0 (aucune annulation) à 30. Absent : 10.
     #[serde(default)]
     reply_cancel_secs: Option<u64>,
@@ -193,6 +196,22 @@ fn check_form_ack_from(from: Option<&EmailAddress>, mailboxes: &[MailboxConfig])
 /// La tâche `accuses` est-elle lancée ? Seulement si les accusés sont allumés.
 fn sends_acks(acks: AutoAcks) -> bool {
     acks == AutoAcks::On
+}
+
+/// Dit au démarrage si le public voit le centre d'aide ; `public` se remarque même avec un journal réduit.
+fn log_help_center(mode: web::HelpCenter) {
+    match mode {
+        web::HelpCenter::Off => tracing::info!(help_center = "off", "centre d'aide public éteint"),
+        web::HelpCenter::Preview => {
+            tracing::info!(help_center = "preview", "centre d'aide visible, interdit aux moteurs de recherche");
+        }
+        web::HelpCenter::Public => tracing::warn!(help_center = "public", "centre d'aide en ligne pour tous"),
+    }
+}
+
+/// Le réglage `help_center` de la configuration.
+fn help_center(config: &Config) -> Result<web::HelpCenter> {
+    Ok(config.help_center.as_deref().map(web::HelpCenter::parse).transpose()?.unwrap_or_default())
 }
 
 /// Le réglage `auto_close` de la configuration.
@@ -1374,6 +1393,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         retention,
     });
     let acks = auto_acks(&config)?;
+    let help = help_center(&config)?;
+    log_help_center(help);
     let contact_form = contact_form(&config)?;
     let settings = web::Settings {
         public_origin: web::PublicOrigin::parse(&config.public_origin)?,
@@ -1537,7 +1558,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     }
     let clock = Arc::new(web::SystemClock);
     let shared = web::Shared { changes, service: Some(live) };
-    let options = web::Options { blobs, reports, contact_form };
+    let options = web::Options { blobs, reports, help, contact_form };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
@@ -1567,7 +1588,7 @@ mod tests {
     use super::{
         AutoAcks, Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup,
         audit_check_report, auto_acks, auto_close, auto_delays, check_form_ack_from, check_found, check_mailboxes,
-        check_mailboxes_at_startup, contact_form, finish_tasks, form_ack_from, images_retry, log_filter,
+        check_mailboxes_at_startup, contact_form, finish_tasks, form_ack_from, help_center, images_retry, log_filter,
         log_panics_without_payload, parse_args, parse_config, reply_cancel, retention, run, run_then_quit, secret_from,
         sends_acks, serve_logs, serve_until_stopped, shutdown_grace, sla_policy, spawn_supervised,
     };
@@ -2620,6 +2641,39 @@ mod tests {
         ] {
             assert!(parse_config(&config(origin, client_ip)).is_err(), "{origin} {client_ip}");
         }
+    }
+
+    /// P4-T2a : le journal dit au démarrage ce que voit le public.
+    #[test]
+    fn ac_p4_t2_mode_logged_at_start() {
+        use web::HelpCenter::{Off, Preview, Public};
+        for (mode, level, name) in [(Off, "INFO", "off"), (Preview, "INFO", "preview"), (Public, "WARN", "public")] {
+            let captured = Captured::default();
+            let writer = captured.clone();
+            let logs = tracing_subscriber::fmt().json().with_writer(move || writer.clone()).finish();
+            tracing::subscriber::with_default(logs, || super::log_help_center(mode));
+            let line = String::from_utf8(captured.0.lock().map(|b| b.clone()).unwrap_or_default()).unwrap_or_default();
+            assert_eq!(line.lines().count(), 1, "{line}");
+            assert!(line.contains(&format!(r#""level":"{level}""#)), "{line}");
+            assert!(line.contains(&format!(r#""help_center":"{name}""#)), "{line}");
+        }
+    }
+
+    /// P4-T2a : rien n'est en ligne sans une ligne écrite exprès, ni en staging ni en dev.
+    #[test]
+    fn ac_p4_t2_help_center_off_unless_written() -> anyhow::Result<()> {
+        use web::HelpCenter::{Off, Preview, Public};
+        let dev = include_str!("../../../deploy/dev/config.toml");
+        for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
+            assert_eq!(help_center(&parse_config(shipped)?.0)?, Off);
+        }
+        for (value, expected) in [("off", Off), ("preview", Preview), ("public", Public)] {
+            assert_eq!(help_center(&parse_config(&format!("help_center = \"{value}\"\n{dev}"))?.0)?, expected);
+        }
+        for bad in ["", "on", "Public", "true"] {
+            assert!(help_center(&parse_config(&format!("help_center = \"{bad}\"\n{dev}"))?.0).is_err(), "{bad}");
+        }
+        Ok(())
     }
 
     #[test]

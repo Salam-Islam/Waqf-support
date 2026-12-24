@@ -179,7 +179,8 @@ impl Extra {
     }
 
     /// Une fonction livrée l'utilise-t-elle déjà ? Sinon l'écran Équipe le dit « à venir » : ce droit devient actif le jour
-    /// où sa fonction arrive. D10 agit déjà (textes de la bibliothèque, `authz::can_edit_shared_responses`).
+    /// où sa fonction arrive. D10 agit déjà (textes de la bibliothèque, `authz::can_edit_shared_responses`),
+    /// D13 et D14 aussi (éditeur du centre d'aide, et aperçu d'une image pas encore en ligne).
     #[must_use]
     pub fn in_effect(self) -> bool {
         matches!(

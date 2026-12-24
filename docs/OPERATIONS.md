@@ -155,6 +155,11 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   `auto_ack` ; `app` refuse de démarrer si la boîte n'existe pas ou est coupée. Même précaution avant de revenir à une image plus ancienne.
   **Avant d'allumer** : chaque accusé porte un lien de suivi. La copie des envois (`sent_copy`, dossier « Envoyés ») le garderait en clair : choisir une
   boîte sans copie des envois, ou dont l'accès est réservé aux personnes qui peuvent déjà lire toutes les demandes.
+- **Montrer le centre d'aide public** (`help_center`, P4-T2a) : `"off"` sans réglage, et ses adresses répondent 404. `"preview"` dans
+  `config.local.toml`, puis recréer `app` : les articles en ligne se lisent à `/{langue}/{collection}/{adresse}`, sans moteur de recherche, mais
+  toute personne qui connaît le nom du site les voit (`/fr` les liste toutes). `"public"` : décision du propriétaire seul. Au démarrage, le journal
+  dit le mode (`help_center`), en avertissement pour `public`. **Éteindre** : `"off"`, recréer `app` ; un navigateur
+  peut garder une page 5 min. Avant de revenir à une image plus ancienne, retirer la ligne (clé inconnue : elle refuserait de démarrer).
 - **Formulaire de contact public** (P3-T1d) : éteint par défaut, **à ne pas allumer avant la fin de P3-T1d et sa relecture de sécurité**. Réglages, dans
   `config.local.toml` : `widget_enabled = true` (exige `form_ack_from` ; boîte coupée ou en marche parallèle : le formulaire répond « indisponible » et une ligne `ERROR` le dit), `widget_origins = ["https://<site>"]` (20 au plus ; notre adresse est toujours
   admise), `widget_disposable_domains = ["<domaine>"]` (sous-domaines compris) et `widget_pow_bits` (de 8 à 24 ; absent : 16). Éteindre : retirer

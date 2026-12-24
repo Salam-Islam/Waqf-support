@@ -1,0 +1,38 @@
+{#- L'accueil d'une langue, ou une collection (`single`, une seule entrée dans `shelves`). #}
+{% extends "aide_base.html" %}
+{% block title_lang %}{% if !single %} lang="{{ tr.lang() }}" dir="{{ tr.dir() }}"{% endif %}{% endblock %}
+{% block title %}
+{%- if single %}{% for shelf in shelves %}{{ shelf.title }}{% endfor %}{% else %}{{ tr.msg("help-home") }}{% endif %}
+{%- endblock %}
+{% block head %}
+<link rel="canonical" href="{{ origin }}{{ path }}">
+{%- for l in languages %}
+<link rel="alternate" hreflang="{{ l.code }}" href="{{ origin }}{{ l.path }}">
+{%- endfor %}
+{%- endblock %}
+{% block languages %}
+{% include "aide_langues.html" %}
+{% endblock %}
+{% block main %}
+{%- if single %}
+<nav aria-label="{{ tr.msg("help-breadcrumb") }}" lang="{{ tr.lang() }}">
+<ol class="fil" role="list">
+<li lang="{{ tr.lang() }}" dir="{{ tr.dir() }}"><a href="/{{ lang }}">{{ tr.msg("help-name") }}</a></li>
+</ol>
+</nav>
+{%- else %}
+<h1 lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">{{ tr.msg("help-name") }}</h1>
+{%- endif %}
+{%- for shelf in shelves %}
+{%- if single %}
+<h1 lang="{{ shelf.lang }}"><bdi>{{ shelf.title }}</bdi></h1>
+{%- else %}
+<h2 lang="{{ shelf.lang }}"><a href="{{ shelf.path }}"><bdi>{{ shelf.title }}</bdi></a></h2>
+{%- endif %}
+<ul class="articles" role="list">
+{%- for (path, title) in shelf.articles %}
+<li><a href="{{ path }}">{{ title }}</a></li>
+{%- endfor %}
+</ul>
+{%- endfor %}
+{% endblock %}

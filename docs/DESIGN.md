@@ -254,7 +254,9 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 
 ## 7. Règles de construction (liées à la sécurité)
 
-- Une seule feuille de style écrite à la main, `waqf.css`, servie par l'application avec une empreinte SRI.
+- Une seule feuille de style écrite à la main pour l'outil, `waqf.css`, servie par l'application avec une empreinte SRI. Les pages publiques du
+  centre d'aide (P4-T2a) ont la leur, `waqf-aide.css` : mêmes jetons et polices, une colonne de 740 px au plus, texte de 16 px au moins (interligne
+  1,9 et aucun italique en arabe), sombre selon le système, imprimée en clair ; aucun bouton, aucune carte, aucun ornement.
   **Aucun framework, aucune ressource externe, aucun style ni script dans la page** (CSP `style-src 'self'`,
   `script-src 'self'`, Trusted Types). Pas d'attribut `style` ni `on…`. Jamais `innerHTML`.
 - Propriétés logiques seulement (`inline-start`, `block-end`…) : la page en arabe se retourne sans règle à part.

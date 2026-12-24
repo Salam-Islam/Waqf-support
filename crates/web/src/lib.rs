@@ -29,7 +29,10 @@ mod help_center;
 mod help_collections;
 mod help_history;
 mod help_info;
+mod help_media;
 mod help_preview;
+mod help_public;
+mod help_shelf;
 mod help_steps;
 mod history;
 mod i18n;
@@ -88,7 +91,7 @@ use crate::inbox::Nav;
 pub use clock::SystemClock;
 pub use contact_form::{ContactForm, ContactFormError};
 pub use i18n::I18nError;
-pub use settings::{CsrfKey, IpHashKey, PublicOrigin, Settings, SettingsError};
+pub use settings::{CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings, SettingsError};
 
 /// En-têtes posés sur **toutes** les réponses, valeurs exactes de SECURITY §5.
 const SECURITY_HEADERS: [(&str, &str); 7] = [
@@ -147,6 +150,8 @@ struct AppState {
     reports: Option<PgPool>,
     /// Exports CSV de ces chiffres, comptés par compte.
     exports: Arc<rate_limit::RateLimiter<domain::AgentId>>,
+    /// Centre d'aide public (P4-T2a) : réglage, limites par IP, rendus gardés.
+    help: Arc<help_media::Help>,
     /// Formulaire de contact public (P3-T1d) ; éteint, ses adresses répondent 404.
     contact_form: Option<Arc<contact_form::Desk>>,
 }
@@ -158,6 +163,8 @@ pub struct Options {
     pub blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
     /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b).
     pub reports: Option<PgPool>,
+    /// Centre d'aide public (P4-T2a), éteint sauf réglage.
+    pub help: HelpCenter,
     /// Formulaire de contact public (P3-T1d), éteint sauf réglage.
     pub contact_form: Option<ContactForm>,
 }
@@ -208,6 +215,16 @@ pub fn router_with_blobs(
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
 ) -> Result<Router, RouterError> {
     build(settings, pool, clock, None, Shared::default(), Options { blobs, ..Options::default() })
+}
+
+/// L'application web seule, avec le centre d'aide public dans l'état donné (tests de P4-T2a).
+pub fn router_with_help(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    help: HelpCenter,
+) -> Result<Router, RouterError> {
+    build(settings, pool, clock, None, Shared::default(), Options { help, ..Options::default() })
 }
 
 /// L'application web seule, avec le formulaire de contact allumé (tests de P3-T1d).
@@ -281,6 +298,7 @@ fn build(
         blobs: options.blobs,
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),
         reports: options.reports,
+        help: Arc::new(help_media::Help::new(options.help)),
         contact_form,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         exports: Arc::new(rate_limit::RateLimiter::report_export()),
@@ -500,6 +518,11 @@ fn build(
         .route("/passkeys/remove", post(passkeys::remove))
         .route("/recovery-codes", get(renew_codes::page).post(renew_codes::renew))
         .route("/static/{file}", get(assets::serve))
+        // Centre d'aide public (P4-T2a). Une adresse écrite en toutes lettres ci-dessus passe toujours avant `{lang}`.
+        .route("/media/{id}", get(help_media::image))
+        .route("/{lang}", get(help_shelf::home))
+        .route("/{lang}/{collection}", get(help_shelf::collection))
+        .route("/{lang}/{collection}/{slug}", get(help_public::article))
         .route("/healthz", get(|| async { "ok" }))
         // Prêt à servir : la base répond avec le bon rôle. IMAP et le disque s'ajouteront avec ces composants (P1-T1).
         .route("/readyz", get(readyz))
