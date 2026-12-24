@@ -4,7 +4,7 @@ use ai::guard::{Reserved, mosque_account, question, religious, times};
 use proptest::prelude::*;
 
 /// Phrases qui donnent une heure.
-const TIMES: [&str; 69] = [
+const TIMES: [&str; 71] = [
     "à 17:30",
     "à 17.30",
     "à 17h30",
@@ -68,6 +68,8 @@ const TIMES: [&str; 69] = [
     "à 17,30",
     "à 17·30",
     "à 17⁚30",
+    "à 17–30",
+    "à 17‧30",
     "demain à 05 30",
     "10 past 5",
     "ten past five",
