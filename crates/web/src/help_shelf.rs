@@ -1,18 +1,55 @@
 //! Accueil et collections du centre d'aide public (P4-T2a3, SPEC F-HC-1) : `/{lang}` et `/{lang}/{collection}`, avec les
 //! articles en ligne dans cette langue. Sans aucun article en ligne, la page n'existe pas : même 404 que l'inconnu.
+//! Ces pages, et le plan du site, sont faites hors du fil des requêtes et gardées `HELP_LISTS_KEPT` (P4-T2b).
 
 use askama::Template;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use domain::Locale;
 use domain::article::ArticleSlug;
+use domain::{Locale, Timestamp, limits};
 use store::help_public as shelf;
 
-use crate::help_media::{Peer, failed};
-use crate::help_public::{Other, answer, dir, language, segment};
+use crate::help_media::{Peer, failed, place};
+use crate::help_public::{Cache, Other, Tagged, answer, dir, language, segment};
 use crate::{AppState, HelpCenter, assets, i18n};
+
+/// Une liste gardée : une collection ou l'accueil d'une langue, ou le plan du site.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum List {
+    Shelves(Locale, Option<ArticleSlug>),
+    Sitemap,
+}
+
+/// Les listes gardées, avec l'instant de leur lecture en base.
+pub(crate) type Lists = Cache<List, (Timestamp, Tagged)>;
+
+/// La liste, si la base a été lue il y a moins de `HELP_LISTS_KEPT`.
+pub(crate) fn fresh(state: &AppState, list: &List) -> Option<Tagged> {
+    let (read_at, page) = state.help.lists.get(list)?;
+    // Horloge revenue en arrière (`None`) : relue.
+    let age = state.clock.now().duration_since(read_at)?;
+    (age < limits::HELP_LISTS_KEPT).then_some(page)
+}
+
+/// Fait la liste lue à `read_at` hors du fil des requêtes, `HELP_RENDERS_MAX` rendus à la fois, et la garde.
+pub(crate) async fn keep(
+    state: &AppState,
+    list: List,
+    read_at: Timestamp,
+    render: impl FnOnce(&AppState) -> Result<String, StatusCode> + Send + 'static,
+) -> Result<Tagged, StatusCode> {
+    let place = place(&state.help.renders).await?;
+    let state = state.clone();
+    let done = tokio::task::spawn_blocking(move || {
+        let _place = place;
+        let page = Tagged::new(render(&state)?);
+        state.help.lists.keep(list, (read_at, page.clone()));
+        Ok(page)
+    });
+    done.await.unwrap_or_else(|error| Err(failed(&error)))
+}
 
 /// Une collection et ses articles : (adresse, titre).
 struct Shelf {
@@ -59,17 +96,31 @@ pub(crate) async fn collection(
     answer(&state, &headers, peer, &lang, list(&state, &lang, Some(&collection))).await
 }
 
-async fn list(state: &AppState, lang: &str, collection: Option<&str>) -> Result<String, StatusCode> {
+async fn list(state: &AppState, lang: &str, collection: Option<&str>) -> Result<Tagged, StatusCode> {
     let locale = language(lang)?;
     let collection = collection.map(segment).transpose()?;
-    let mut reading = state.help.read(&state.pool).await?;
-    let found = shelf::list(&mut reading.conn, locale, collection.as_ref(), state.clock.now()).await;
-    drop(reading);
-    let found = found.map_err(|error| failed(&error))?;
+    let list = List::Shelves(locale, collection.clone());
+    if let Some(page) = fresh(state, &list) {
+        return Ok(page);
+    }
+    let (now, only) = (state.clock.now(), collection.clone());
+    let found = state
+        .help
+        .read(&state.pool, move |conn| Box::pin(async move { shelf::list(conn, locale, only.as_ref(), now).await }));
+    let found = found.await?;
     if found.shelves.is_empty() {
         return Err(StatusCode::NOT_FOUND);
     }
-    let path = |locale: Locale| match &collection {
+    keep(state, list, now, move |state| list_page(state, locale, collection.as_ref(), found)).await
+}
+
+fn list_page(
+    state: &AppState,
+    locale: Locale,
+    collection: Option<&ArticleSlug>,
+    found: shelf::Shelves,
+) -> Result<String, StatusCode> {
+    let path = |locale: Locale| match collection {
         None => format!("/{locale}"),
         Some(slug) => shelf_path(locale, slug),
     };
@@ -80,7 +131,7 @@ async fn list(state: &AppState, lang: &str, collection: Option<&str>) -> Result<
         Shelf { lang: shelf.title.0, title: title_text(&shelf.title.1), articles, path }
     });
     let page = ListPage {
-        tr: state.i18n.of_address(lang),
+        tr: state.i18n.of_address(locale.as_str()),
         lang: locale.to_string(),
         dir: dir(locale),
         noindex: state.help.mode != HelpCenter::Public,
@@ -93,7 +144,7 @@ async fn list(state: &AppState, lang: &str, collection: Option<&str>) -> Result<
     page.render().map_err(|error| failed(&error))
 }
 
-fn shelf_path(locale: Locale, collection: &ArticleSlug) -> String {
+pub(crate) fn shelf_path(locale: Locale, collection: &ArticleSlug) -> String {
     format!("/{locale}/{}", collection.as_str())
 }
 

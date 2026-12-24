@@ -47,6 +47,9 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
   - centre d'aide (P4-T2a), éteint par défaut (404) tant que `help_center` ne vaut pas `preview` ou `public` : `GET /{lang}` (accueil),
     `GET /{lang}/{collection}`, `GET /{lang}/{collection}/{slug}` (article) et `GET /media/{id}` : image servie si une version en ligne la cite,
     sinon droit D13 (aperçu d'un brouillon, même centre d'aide éteint). Seul le contenu en ligne et dans sa période sort ; le reste donne 404 ;
+    `GET /{lang}/search` (P4-T2b ; articles en ligne seulement, `no-store`, `noindex`, mots cherchés jamais au journal) ; `GET /sitemap.xml`
+    (404 sauf si `help_center = "public"`) ; `GET /robots.txt` (toujours servi ; interdit tout sauf en `public` ; ne nomme aucune adresse de
+    l'outil).
   - sondes : `GET /healthz`, `GET /readyz`, `GET /tasksz`. Caddy répond 404 au public pour les deux dernières (réseau interne seulement).
   Une session ouverte par un code de récupération n'ouvre en plus que l'ajout d'une passkey (`/passkeys/new` et ses deux `POST`).
   Les routes publiques en `POST` passent aussi le contrôle CSRF (§5).
@@ -155,7 +158,9 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 - `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`,
   `Permissions-Policy` restrictive, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-site`.
 - Pages publiques du centre d'aide (P4-T2a) : ni cookie, ni script exécuté. Limites (`domain::limits`) : 120 pages et 600 images par minute et
-  par IP, 1 200 et 6 000 par réseau ; 4 lectures de la base à la fois ; 8 images envoyées à la fois, chacune en 30 s au plus ; 2 rendus à la
+  par IP, 1 200 et 6 000 par réseau ; 4 lectures de la base à la fois ; 8 images envoyées à la fois au public, dont 4 au plus par réseau, et 4
+  de plus réservées à l'aperçu de l'équipe, chacune en 30 s au plus ; 2 recherches à la fois, 100 caractères et 20 réponses au plus ; accueil,
+  collections et plan du site gardés 10 s en mémoire ; 2 rendus à la
   fois. Au-delà : 429 ou 503, avec `Retry-After`.
 - CSRF : jeton synchronisé (en-tête `HX-CSRF` envoyé par htmx) **et** vérification d'`Origin`/`Sec-Fetch-Site` sur toute requête qui modifie un état.
 - CORS du widget : liste blanche d'origines de l'association, pas de `credentials`.

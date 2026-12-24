@@ -713,7 +713,7 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
   - **[x] P4-T2a1 — Réglage, lecture et images** (`store::help_public`, `web::help_media`) : réglage `help_center` (`off`, `preview`, `public`), lecture de la version en ligne et en période seulement, signal « peut être en retard » jugé sur la version en ligne de la traduction, `/media/{id}`, limites par IP. Tests : `ac_p4_t2_*`.
   - **[x] P4-T2a2 — Page d'un article** (`web::help_public`, `kb::summary`) : `/{lang}/{collection}/{slug}`, `hreflang`, `canonical`, données structurées, rendu gardé en mémoire, feuille `waqf-aide.css`. Tests : `ac_p4_t2_*`.
   - **[x] P4-T2a3 — Accueil et collections** (`web::help_shelf`) : `/{lang}` et `/{lang}/{collection}`, liens du fil d'Ariane. Tests : `ac_p4_t2_*`.
-- **[ ] P4-T2b — Recherche, `sitemap.xml`, `robots.txt`** (F-HC-2).
+- **[x] P4-T2b — Recherche, `sitemap.xml`, `robots.txt`** (F-HC-2, `web::help_search`, `web::help_sitemap`) : `/{lang}/search?q=` sans migration (mesure dans DECISIONS), plan du site en `public` seulement ; places d'envoi d'image par réseau et pour l'équipe ; accueil, collections et plan du site gardés 10 s, faits hors du fil des requêtes. Tests : `ac_p4_t2b_*`.
 - **[ ] P4-T2c — « Cet article vous a-t-il aidé ? »** (F-HC-3).
 - **[ ] P4-T2d — Lighthouse** FR et AR. Tests : AC-HC-2.
 **[ ] P4-T3 — Outils d'export et d'import Intercom** (MIGRATION_INTERCOM §2), rapport, redirections 301. Tests : AC-HC-1 sur un export de test fourni par l'association.

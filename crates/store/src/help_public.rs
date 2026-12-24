@@ -6,10 +6,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use domain::article::{ArticleSlug, ArticleText, ArticleTitle, ArticleVersion};
 use domain::article_info::ArticleInfo;
+use domain::search::Words;
 use domain::{ArticleId, Locale, Timestamp, limits};
 use sqlx::{PgConnection, Row};
 
 use crate::articles::{ArticlesError, info, instant, number, text};
+use crate::search::contains_pattern;
+
+/// Ouvre une lecture publique : lecture seule, chaque requête coupée après `limits::HELP_READ_TIMEOUT` (test
+/// `ac_p4_t2b_slow_public_read_is_cut`). Le délai ne vaut que pour la transaction.
+pub const BEGIN: &str = "BEGIN READ ONLY; SET LOCAL statement_timeout = '5s'";
 
 /// Une langue en ligne du même article.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,12 +115,12 @@ pub struct Shelf {
 pub struct Shelves {
     /// Seulement les collections qui ont un article en ligne dans la langue demandée.
     pub shelves: Vec<Shelf>,
-    /// Les langues qui ont au moins un article en ligne ici, par code.
+    /// Les langues qui ont au moins un article en ligne ici, par code ; aucune si `shelves` est vide.
     pub languages: BTreeSet<Locale>,
 }
 
-/// Langue, adresse et titres de la collection, adresse de l'article, son titre s'il est dans la langue demandée.
-type ShelfRow = (String, String, String, String, Option<String>);
+/// Adresse et titres de la collection, adresse et titre de l'article, langues en ligne ici.
+type ShelfRow = (String, String, String, String, Vec<String>);
 
 /// Les articles en ligne en `locale`, par collection ; une seule si `collection` est donnée.
 pub async fn list(
@@ -124,13 +130,15 @@ pub async fn list(
     now: Timestamp,
 ) -> Result<Shelves, ArticlesError> {
     let rows: Vec<ShelfRow> = sqlx::query_as(
-        "SELECT a.locale, c.slug, c.titles::text, a.slug, CASE WHEN a.locale = $1 THEN v.title END
-         FROM articles a JOIN article_versions v ON v.article_id = a.id AND v.number = a.live_version
-         JOIN kb_collections c ON c.id = a.collection_id
-         WHERE ($2::text IS NULL OR c.slug = $2)
-           AND (v.valid_from IS NULL OR v.valid_from <= 'epoch'::timestamptz + $3 * interval '1 microsecond')
-           AND (v.valid_until IS NULL OR v.valid_until > 'epoch'::timestamptz + $3 * interval '1 microsecond')
-         ORDER BY c.position, c.id, a.translation_group, a.locale LIMIT $4",
+        "WITH live AS (
+           SELECT a.locale, a.translation_group, a.slug, v.title, c.slug AS shelf, c.titles, c.position, c.id AS shelf_id
+           FROM articles a JOIN article_versions v ON v.article_id = a.id AND v.number = a.live_version
+           JOIN kb_collections c ON c.id = a.collection_id
+           WHERE ($2::text IS NULL OR c.slug = $2)
+             AND (v.valid_from IS NULL OR v.valid_from <= 'epoch'::timestamptz + $3 * interval '1 microsecond')
+             AND (v.valid_until IS NULL OR v.valid_until > 'epoch'::timestamptz + $3 * interval '1 microsecond'))
+         SELECT shelf, titles::text, slug, title, ARRAY(SELECT DISTINCT locale FROM live)
+         FROM live WHERE locale = $1 ORDER BY position, shelf_id, translation_group LIMIT $4",
     )
     .bind(locale.as_str())
     .bind(collection.map(ArticleSlug::as_str))
@@ -139,15 +147,16 @@ pub async fn list(
     .fetch_all(conn)
     .await?;
     let mut found = Shelves { shelves: Vec::new(), languages: BTreeSet::new() };
-    for (lang, shelf, titles, slug, title) in &rows {
-        found.languages.insert(Locale::parse(lang).map_err(|_| ArticlesError::Corrupt)?);
-        let Some(title) = title else { continue };
-        let parsed = |slug: &str| ArticleSlug::parse(slug).map_err(|_| ArticlesError::Corrupt);
-        let line = (parsed(slug)?, ArticleTitle::parse(title).map_err(|_| ArticlesError::Corrupt)?);
+    if let Some((.., languages)) = rows.first() {
+        let parsed = languages.iter().map(|lang| Locale::parse(lang)).collect::<Result<_, _>>();
+        found.languages = parsed.map_err(|_| ArticlesError::Corrupt)?;
+    }
+    for (shelf, titles, slug, title, _) in &rows {
+        let line = (slug_of(slug)?, ArticleTitle::parse(title).map_err(|_| ArticlesError::Corrupt)?);
         match found.shelves.last_mut().filter(|last| last.slug.as_str() == shelf) {
             Some(last) => last.articles.push(line),
             None => found.shelves.push(Shelf {
-                slug: parsed(shelf)?,
+                slug: slug_of(shelf)?,
                 title: title_in(titles, locale).ok_or(ArticlesError::Corrupt)?,
                 articles: vec![line],
             }),
@@ -162,4 +171,110 @@ fn title_in(titles: &str, wanted: Locale) -> Option<(Locale, ArticleTitle)> {
     let known = [wanted.as_str(), "en", "fr"].into_iter().find_map(|code| titles.get_key_value(code));
     let (code, title) = known.or_else(|| titles.first_key_value())?;
     Locale::parse(code).ok().zip(ArticleTitle::parse(title).ok())
+}
+
+/// Un article qui contient tous les mots cherchés.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub collection: ArticleSlug,
+    pub slug: ArticleSlug,
+    pub text: ArticleText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answers {
+    pub found: Vec<Found>,
+    /// D'autres articles vont aussi, au-delà de `HELP_SEARCH_RESULTS_MAX`.
+    pub more: bool,
+}
+
+/// Les articles en ligne en `locale` dont le titre et le texte contiennent tous les mots (aucun sans mot) : le titre qui
+/// les a tous d'abord, puis l'ordre de l'outil. `None` : aucun article en ligne dans cette langue.
+/// Les textes sont normalisés à chaque recherche (0,1 à 0,17 s pour 300 articles de 4 à 6 Kio, 25 à 35 ms avec une
+/// colonne calculée) : une colonne viendra si le centre d'aide dépasse ce volume.
+pub async fn search(
+    conn: &mut PgConnection,
+    locale: Locale,
+    words: Option<&Words>,
+    now: Timestamp,
+) -> Result<Option<Answers>, ArticlesError> {
+    let patterns = words.map(|words| words.as_slice().iter().map(|w| contains_pattern(w)).collect::<Vec<_>>());
+    // Le retour à la ligne empêche un mot à cheval sur le titre et le texte ; sans mot, `$2` est nul et aucun texte n'est
+    // normalisé.
+    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+        "WITH live AS (
+           SELECT c.slug AS shelf, c.position, c.id AS shelf_id, a.translation_group, a.slug, v.title, v.body_md
+           FROM articles a JOIN article_versions v ON v.article_id = a.id AND v.number = a.live_version
+           JOIN kb_collections c ON c.id = a.collection_id
+           WHERE a.locale = $1
+             AND (v.valid_from IS NULL OR v.valid_from <= 'epoch'::timestamptz + $3 * interval '1 microsecond')
+             AND (v.valid_until IS NULL OR v.valid_until > 'epoch'::timestamptz + $3 * interval '1 microsecond')),
+         hit AS (
+           SELECT *, search_normalize(title) LIKE ALL ($2::text[]) AS titled FROM live
+           WHERE $2::text[] IS NOT NULL AND search_normalize(title || E'\\n' || body_md) LIKE ALL ($2::text[])
+           ORDER BY titled DESC, position, shelf_id, translation_group LIMIT $4)
+         SELECT coalesce(h.shelf, ''), coalesce(h.slug, ''), coalesce(h.title, ''), coalesce(h.body_md, '')
+         FROM (SELECT 1 FROM live LIMIT 1) one LEFT JOIN hit h ON true
+         ORDER BY h.titled DESC, h.position, h.shelf_id, h.translation_group",
+    )
+    .bind(locale.as_str())
+    .bind(patterns)
+    .bind(now.as_unix_micros())
+    .bind(i64::try_from(limits::HELP_SEARCH_RESULTS_MAX).unwrap_or(i64::MAX).saturating_add(1))
+    .fetch_all(conn)
+    .await?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let mut found = Vec::new();
+    // Rien trouvé : une seule ligne, vide.
+    for (shelf, slug, title, body) in rows.iter().filter(|(shelf, ..)| !shelf.is_empty()) {
+        found.push(Found { collection: slug_of(shelf)?, slug: slug_of(slug)?, text: text(title, body)? });
+    }
+    let more = found.len() > limits::HELP_SEARCH_RESULTS_MAX;
+    found.truncate(limits::HELP_SEARCH_RESULTS_MAX);
+    Ok(Some(Answers { found, more }))
+}
+
+/// Un article en ligne dans une langue au moins.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Topic {
+    pub collection: ArticleSlug,
+    /// Ses pages et la date de leur version : l'original d'abord, puis par code.
+    pub pages: Vec<(Language, Timestamp)>,
+}
+
+/// Groupe, adresse de la collection, langue, adresse, original ou non, date de la version.
+type PageRow = (String, String, String, String, bool, i64);
+
+/// Toutes les pages d'articles en ligne, pour `sitemap.xml`.
+pub async fn sitemap(conn: &mut PgConnection, now: Timestamp) -> Result<Vec<Topic>, ArticlesError> {
+    let rows: Vec<PageRow> = sqlx::query_as(
+        "SELECT a.translation_group::text, c.slug, a.locale, a.slug, a.id = a.translation_group,
+                (extract(epoch FROM v.created_at) * 1000000)::bigint
+         FROM articles a JOIN article_versions v ON v.article_id = a.id AND v.number = a.live_version
+         JOIN kb_collections c ON c.id = a.collection_id
+         WHERE (v.valid_from IS NULL OR v.valid_from <= 'epoch'::timestamptz + $1 * interval '1 microsecond')
+           AND (v.valid_until IS NULL OR v.valid_until > 'epoch'::timestamptz + $1 * interval '1 microsecond')
+         ORDER BY a.translation_group, a.id <> a.translation_group, a.locale LIMIT $2",
+    )
+    .bind(now.as_unix_micros())
+    .bind(i64::try_from(limits::ARTICLES_MAX).unwrap_or(i64::MAX))
+    .fetch_all(conn)
+    .await?;
+    let mut topics: Vec<Topic> = Vec::new();
+    for group in rows.chunk_by(|a, b| a.0 == b.0) {
+        let page = |(_, _, locale, slug, original, updated): &PageRow| {
+            let locale = Locale::parse(locale).map_err(|_| ArticlesError::Corrupt)?;
+            let updated = instant(Some(*updated))?.ok_or(ArticlesError::Corrupt)?;
+            Ok::<_, ArticlesError>((Language { locale, slug: slug_of(slug)?, original: *original }, updated))
+        };
+        let Some((_, shelf, ..)) = group.first() else { continue };
+        topics.push(Topic { collection: slug_of(shelf)?, pages: group.iter().map(page).collect::<Result<_, _>>()? });
+    }
+    Ok(topics)
+}
+
+fn slug_of(slug: &str) -> Result<ArticleSlug, ArticlesError> {
+    ArticleSlug::parse(slug).map_err(|_| ArticlesError::Corrupt)
 }

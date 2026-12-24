@@ -84,6 +84,12 @@ impl<F: Future> Future for Tallied<F> {
     }
 }
 
+/// `work`, à lancer dans une tâche à part, porté au compte du travail en cours sur ce fil.
+pub fn carried<F: Future>(work: F) -> Tallied<F> {
+    let current = CURRENT.try_with(|current| current.borrow().clone()).ok().flatten();
+    Tallied::new(&current.unwrap_or_default(), work)
+}
+
 /// Signale une requête SQL finie, avec sa durée : elle est portée au compte du travail en cours sur ce fil. Hors d'un
 /// travail compté, ne fait rien. Appelée par le journal de `app`, qui ne lit de chaque requête SQL que sa durée.
 pub fn note_query(elapsed: Duration) {

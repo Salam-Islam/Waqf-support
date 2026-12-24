@@ -1,6 +1,6 @@
 //! P2-T5 (lot a) : normalisation des mots cherchés et syntaxe `tag:` `lang:` `from:` (SPEC F-SEARCH-1).
 
-use domain::search::{Filter, Query, QueryError, SearchText, normalize};
+use domain::search::{Filter, Query, QueryError, SearchText, Words, normalize};
 use proptest::prelude::*;
 
 /// `None` : rien à chercher (texte vide ou trop long).
@@ -154,4 +154,16 @@ fn ac_p2_t5_nothing_to_search_refused() {
     assert_eq!(query("َ ُ").unwrap().unwrap_err(), QueryError::Empty);
     assert_eq!(query("tag:panne ـ").unwrap().unwrap_err(), QueryError::Empty);
     assert_eq!(query("\u{200B}x").unwrap().unwrap().words(), Some("x"));
+}
+
+/// P4-T2b : mots cherchés par le public.
+#[test]
+fn ac_p4_t2b_words_normalized_once_each() {
+    let words = |text: &str| SearchText::parse(text).ok().flatten().and_then(|t| Words::parse(&t));
+    let list = |text: &str| words(text).map(|w| w.as_slice().join("|"));
+    assert_eq!(list("  L'ÉCRAN  noir écran l'ecran ").as_deref(), Some("l'ecran|noir|ecran"));
+    assert_eq!(list("أَوْقَاتُ الصَّلاة اوقات").as_deref(), Some("اوقات|الصلاه"));
+    assert_eq!(list("tag:x 100%").as_deref(), Some("tag:x|100%"), "aucun filtre");
+    assert_eq!(list("\u{064E} \u{0640}"), None, "rien ne reste");
+    assert_eq!(list("ecran \u{064E}").as_deref(), Some("ecran"), "un mot vide ne compte pas");
 }
