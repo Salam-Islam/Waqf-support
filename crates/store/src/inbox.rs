@@ -4,7 +4,7 @@
 //! Limite acceptée : une conversation qui change entre deux pages peut y sauter ou s'y répéter.
 
 use domain::conversation::Priority;
-use domain::inbox::{AssigneeFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
+use domain::inbox::{AssigneeFilter, ChannelFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
 use domain::sla::SlaPolicy;
 use domain::{AgentId, ConversationNumber, MessageId, TagId, Timestamp, limits};
 use sqlx::PgConnection;
@@ -119,6 +119,7 @@ pub struct ListFilter {
     pub created_before: Option<Timestamp>,
     pub reply: Option<ReplyFilter>,
     pub language: Option<LanguageFilter>,
+    pub channel: Option<ChannelFilter>,
     /// `None` : le tri par défaut, par priorité puis par ancienneté de la dernière activité.
     pub sort: Option<InboxSort>,
 }
@@ -140,7 +141,7 @@ pub async fn list(
         "WITH cursor AS (SELECT priority, updated_at, id FROM conversations WHERE number = $3),
          sla AS MATERIALIZED (SELECT * FROM conversation_sla($15, $16, $17, $18, $19)),
          page AS (
-           SELECT c.id, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority
+           SELECT c.id, c.channel, c.confirmed_email, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority
            FROM conversations c
            WHERE CASE $1
                    WHEN 'unassigned' THEN c.status = 'open' AND c.assignee_id IS NULL
@@ -170,6 +171,7 @@ pub async fn list(
                     ORDER BY m.created_at DESC, m.id DESC LIMIT 1)))
              AND ($13::text IS NULL OR c.language = $13::text)
              AND (NOT $14 OR c.language IS NULL)
+             AND ($20::text IS NULL OR c.channel = $20::conv_channel)
              AND ($3::bigint IS NULL OR CASE WHEN $12
                   THEN (c.updated_at, c.id) < ((SELECT k.updated_at FROM cursor k), (SELECT k.id FROM cursor k))
                   ELSE EXISTS (SELECT 1 FROM cursor k WHERE c.priority < k.priority
@@ -180,8 +182,9 @@ pub async fn list(
                     c.updated_at, c.id
            LIMIT $4)
          SELECT c.number, c.subject, ct.display_name AS contact_name,
-                (SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
-                 ORDER BY ce.created_at, ce.email LIMIT 1) AS contact_email,
+                coalesce((SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
+                          ORDER BY ce.email = c.confirmed_email DESC NULLS LAST, ce.created_at, ce.email LIMIT 1),
+                         CASE WHEN c.channel = 'widget' THEN ct.unverified_email::text END) AS contact_email,
                 c.status::text AS status, a.display_name AS assignee,
                 to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS updated,
                 (extract(epoch FROM c.updated_at) * 1000000)::bigint AS updated_us,
@@ -234,6 +237,7 @@ pub async fn list(
     .bind(&sla.resolve)
     .bind(sla.now)
     .bind(sla.soon)
+    .bind(filter.channel.map(ChannelFilter::as_str))
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);
@@ -314,6 +318,8 @@ pub struct ConversationHead {
     /// `contact_email` est marquée vérifiée, ou prouvée par ses emails dans cette demande (`recipient::proven`) ; faux
     /// sans adresse.
     pub contact_email_confirmed: bool,
+    /// Demande du formulaire de contact : son adresse a été tapée par la personne, ou par une autre.
+    pub from_form: bool,
     /// Version lue, que le formulaire de réponse renvoie (P1-T9a : une réponse par version).
     pub version: i64,
     /// Agent assigné (P1-T11a), et priorité (`conv_priority`).
@@ -370,6 +376,8 @@ pub struct ConversationPage {
     pub messages: Vec<MessageRow>,
     /// Messages plus anciens non affichés.
     pub older: i64,
+    /// Événements de la période affichée (P2-T30), du plus ancien au plus récent.
+    pub events: Vec<crate::timeline::TimelineEvent>,
 }
 
 /// Les derniers messages d'une demande, ou ceux qui précèdent le message `before`. `None` : numéro inconnu, ou rien avant
@@ -383,7 +391,7 @@ pub async fn conversation(
     let before = before.map(ToString::to_string);
     let head: Option<ConversationHead> = sqlx::query_as(
         "SELECT c.id::text AS id, c.subject, c.status::text AS status, ct.display_name AS contact_name,
-                NULL::text AS contact_email, false AS contact_email_confirmed, c.version,
+                NULL::text AS contact_email, false AS contact_email_confirmed, c.channel = 'widget' AS from_form, c.version,
                 c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority,
                 c.language, to_char(c.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS snoozed_until,
                 coalesce(b.send_mode = 'parallel', false) AS parallel
@@ -404,7 +412,7 @@ pub async fn conversation(
     let mut messages: Vec<MessageRow> = sqlx::query_as(
         "SELECT m.id::text AS id, to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at,
                 (extract(epoch FROM m.created_at) * 1000000)::bigint AS at_us, m.kind::text AS kind,
-                m.body_text AS body, coalesce(a.display_name, ct.display_name) AS author_name, m.author_agent_id::text AS author_agent_id,
+                m.body_text AS body, coalesce(a.display_name, ct.display_name, card.display_name) AS author_name, m.author_agent_id::text AS author_agent_id,
                 e.from_address::text AS from_address, coalesce(e.sender_mismatch, false) AS sender_mismatch,
                 coalesce(e.attached_unverified, false) AS attached_unverified, coalesce(e.suspicion, '{}') AS suspicion, coalesce(e.from_junk, false) AS from_junk,
                 m.body_new_text AS new_text, m.body_html_clean IS NOT NULL AS has_html,
@@ -423,6 +431,7 @@ pub async fn conversation(
          FROM messages m
          LEFT JOIN agents a ON a.id = m.author_agent_id
          LEFT JOIN contacts ct ON ct.id = m.author_contact_id
+         LEFT JOIN contacts card ON card.id = ct.merged_into
          LEFT JOIN email_meta e ON e.message_id_pk = m.id
          WHERE m.conversation_id = $1::uuid
            AND ($3::uuid IS NULL OR (m.created_at, m.id) < (SELECT b.created_at, b.id FROM messages b
@@ -446,7 +455,10 @@ pub async fn conversation(
     .bind(messages.first().map(|m| m.id.as_str()))
     .fetch_one(&mut *conn)
     .await?;
-    Ok(Some(ConversationPage { head, messages, older }))
+    // Événements de la même tranche (P2-T30) : de son premier message (s'il en reste avant) au repère `before`.
+    let first = messages.first().filter(|_| older > 0).map(|m| m.id.as_str());
+    let events = crate::timeline::read(conn, &head.id, first, before.as_deref()).await?;
+    Ok(Some(ConversationPage { head, messages, older, events }))
 }
 
 /// Une autre demande de la même personne (P1-T15) : même contact, ou contact qui partage une de ses adresses.

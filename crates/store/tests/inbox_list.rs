@@ -1,7 +1,7 @@
 //! P1-T14 : filtres de la liste de l'inbox par agent, par ancienneté et par langue, au niveau de la requête.
 //! Données inventées.
 
-use domain::inbox::{AssigneeFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
+use domain::inbox::{AssigneeFilter, ChannelFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
 use domain::{AgentId, Locale, Timestamp};
 use sqlx::PgPool;
 use store::inbox::{self, ListFilter};
@@ -252,5 +252,31 @@ async fn ac_p1_t22_my_tabs_list_and_count_the_same() -> TestResult {
         assert_eq!(listed, expected, "{view:?}");
         assert_eq!(count, i64::try_from(expected.len())?, "{view:?}");
     }
+    Ok(())
+}
+
+/// Filtre par canal (F-INBOX-2, P3-T3), seul puis cumulé avec un autre.
+#[tokio::test]
+async fn ac_p3_t3_list_filters_by_channel() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'moi@example.org', 'Agent', 'agent')",
+    )
+    .bind(ME)
+    .execute(&pool)
+    .await?;
+    let email = conv(&pool, None, 10).await?;
+    let (form, mine) = (conv(&pool, None, 20).await?, conv(&pool, Some(ME), 30).await?);
+    sqlx::query("UPDATE conversations SET channel = 'widget' WHERE number IN ($1, $2)")
+        .bind(form)
+        .bind(mine)
+        .execute(&pool)
+        .await?;
+    let by = |channel| ListFilter { channel: Some(channel), ..ListFilter::default() };
+    assert_eq!(numbers(&pool, ListFilter::default()).await?, [email, form, mine]);
+    assert_eq!(numbers(&pool, by(ChannelFilter::Email)).await?, [email]);
+    assert_eq!(numbers(&pool, by(ChannelFilter::Widget)).await?, [form, mine]);
+    let both = ListFilter { assignee: Some(AssigneeFilter::Me), ..by(ChannelFilter::Widget) };
+    assert_eq!(numbers(&pool, both).await?, [mine]);
     Ok(())
 }

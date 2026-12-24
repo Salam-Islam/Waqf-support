@@ -76,6 +76,19 @@ where
     Ok(())
 }
 
+/// Signale, une fois par heure au plus, combien d'accusés du formulaire attendent une heure moins chargée (P3-T1d2) : un compte,
+/// ni adresse ni domaine.
+pub async fn report_deferred(pool: &PgPool, alert: &FloodAlert, now: Timestamp) -> Result<(), RepoError> {
+    let deferred = ack::deferred(pool, now).await?;
+    if deferred > 0 && alert.due(now) {
+        tracing::error!(
+            deferred,
+            "accusés de réception du formulaire différés : borne de l'heure atteinte, un abus est possible"
+        );
+    }
+    Ok(())
+}
+
 /// Une tentative. `open` ouvre l'expéditeur de la boîte (il lit son secret à chaque fois). Une base gênée juste après
 /// l'envoi laisse la ligne finir en « résultat inconnu » au bail échu : jamais un second accusé.
 pub async fn run_once<S, F>(

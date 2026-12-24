@@ -124,6 +124,7 @@ warn-impersonation = الاسم المعروض ينتحل اسم منظمتنا.
 warn-from-junk = وصلت من مجلد الرسائل غير المرغوب فيها.
 reply-label = الرد على جهة الاتصال
 reply-recipient = إلى
+reply-typed-address = كُتب هذا العنوان في نموذج الاتصال، وربما كتبه شخص آخر. قبل تغيير بريد إلكتروني أو مواقيت، اطلب التأكيد من هنا وانتظر الرد.
 reply-placeholder = ردّك…
 reply-queued = في قائمة الإرسال
 reply-sent = تم الإرسال
@@ -320,6 +321,7 @@ filter-reply-all = كل الطلبات
 filter-reply-awaited = بانتظار ردّنا
 filter-language = اللغة
 filter-language-all = كل اللغات
+filter-channel-all = كل القنوات
 filter-sort = الترتيب
 filter-sort-default = الأولوية ثم الأقدم
 filter-sort-recent = الأحدث أولًا
@@ -328,6 +330,7 @@ palette-filter-assignee = التصفية حسب الإسناد
 palette-filter-older = التصفية حسب تاريخ الاستلام
 palette-filter-reply = تصفية: بانتظار ردّنا
 palette-filter-language = التصفية حسب اللغة
+palette-filter-channel = التصفية حسب القناة
 palette-filter-tag = التصفية حسب الوسم
 palette-filter-sort = ترتيب القائمة
 filter-sort-reset = العودة إلى الترتيب الافتراضي
@@ -1101,3 +1104,22 @@ erase-done-next = تُمحى ملفاته خلال الدقائق التالية
 erase-error = لم يُمحَ شيء. حاول مرة أخرى.
 erase-conflict = لم يُمحَ شيء: تغيّر هذا السجل في هذه الأثناء. أعد تحميل الصفحة.
 erase-busy = لم يُمحَ شيء: هناك رد قيد الإرسال أو رسالة واردة تنتظر المعالجة. ألغِ الرد، أو حاول لاحقًا.
+# Événements dans le fil d’une demande (P2-T30).
+changes-count = { $v ->
+    [few] { $v } تغييرات
+   *[other] { $v } تغييرًا
+}
+change-automatic = تلقائي
+change-contact = جهة الاتصال
+change-assigned = أُسندت إلى
+change-unassigned = أُزيل الإسناد عن
+change-tagged = أُضيف الوسم:
+change-untagged = أُزيل الوسم:
+change-priority = الأولوية:
+change-language = اللغة:
+change-resolved = حُلّ الطلب
+change-snoozed = أُجّل حتى
+change-spam = عُلّم كرسالة مزعجة
+change-closed = أُغلق الطلب
+change-reopened = أُعيد فتحه
+change-woken = انتهى التأجيل
