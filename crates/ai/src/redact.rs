@@ -86,6 +86,11 @@ impl Redacted {
         self.replace_tags(&self.text, |_| Ok(" ")).unwrap_or_default()
     }
 
+    /// Les règles y ont reconnu un email, un numéro ou une adresse IP (V9). Une date longue compte pour un numéro.
+    pub(crate) fn holds_contact_details(&self) -> bool {
+        self.originals.values().any(|(kind, _)| matches!(kind, Kind::Email | Kind::Ip | Kind::Phone | Kind::Number))
+    }
+
     /// Texte d'origine, secrets compris : preuve que le masquage ne perd rien.
     #[cfg(test)]
     pub(crate) fn original(&self) -> Result<String, UnknownTag> {

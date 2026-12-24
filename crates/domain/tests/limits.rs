@@ -363,3 +363,11 @@ fn ac_p2_t26_tag_form_limit() {
 fn ac_p2_t26_proposal_limits() {
     assert_eq!((limits::TAG_PROPOSALS_PER_AGENT, limits::TAG_PROPOSALS_MAX), (5, 100));
 }
+
+/// P6-T5 (AI §4) : contrat de sortie du modèle.
+#[test]
+fn ac_p6_t5_output_limits_match_doc() {
+    assert_eq!((limits::AI_ANSWER_MAX_CHARS, limits::AI_CLARIFY_MAX_CHARS), (1_200, 500));
+    assert_eq!((limits::AI_QUOTE_MIN_CHARS, limits::AI_QUOTE_MAX_CHARS, limits::AI_CITATIONS_MAX), (12, 200, 10));
+    assert_eq!(limits::AI_CONFIDENCE_MIN_PERCENT, 60);
+}
