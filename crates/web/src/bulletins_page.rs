@@ -287,3 +287,25 @@ pub(crate) async fn step(
     };
     show(&state, &headers, &editor, said).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ac_p4_t4_each_state_has_its_words() -> Result<(), Box<dyn std::error::Error>> {
+        let now = Timestamp::from_unix_micros(1_798_000_000_000_000)?;
+        let live = |phase| BulletinState::Live { phase, ends_at: None };
+        for (state, key) in [
+            (BulletinState::Draft, "kb-state-draft"),
+            (BulletinState::Resolved, "kb-bulletin-resolved"),
+            (BulletinState::Live { phase: Phase::Monitoring, ends_at: Some(now) }, "kb-bulletin-expired"),
+            (live(Phase::Investigating), "kb-bulletin-investigating"),
+            (live(Phase::Identified), "kb-bulletin-identified"),
+            (live(Phase::Monitoring), "kb-bulletin-monitoring"),
+        ] {
+            assert_eq!(state_key(state, now), key);
+        }
+        Ok(())
+    }
+}
