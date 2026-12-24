@@ -524,6 +524,10 @@ lang-tr = التركية
 profile-menu = الملف الشخصي واللغة
 profile-language = لغة الواجهة
 profile-logout = تسجيل الخروج
+away-start = تفعيل وضع الغياب
+away-end = إنهاء وضع الغياب
+away-mark = في وضع الغياب
+away-help = في وضع الغياب لا تُسند إليك طلبات جديدة تلقائيًا، وتبقى طلباتك الحالية لك.
 signed-out-title = تم تسجيل خروجك
 
 # Insertion d'une réponse depuis la palette (P1-T12d3)
@@ -1265,6 +1269,7 @@ audit-a-ack-handed = إرسال إشعار الاستلام إلى قائمة ا
 audit-a-tracking-confirmed = تأكيد عنوان صاحب الطلب عبر رابط المتابعة
 audit-a-tracking-disowned = قيل «لستُ أنا» عبر رابط المتابعة
 audit-a-agent-access-reset = إعادة تعيين وصول حساب
+audit-a-agent-availability = تغيير حالة الحضور
 audit-a-agent-invitation-accepted = قبول دعوة
 audit-a-agent-invitation-bootstrap = إنشاء الدعوة الأولى من الخادم
 audit-a-agent-login = تسجيل الدخول

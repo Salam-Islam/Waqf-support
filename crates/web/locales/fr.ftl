@@ -516,6 +516,10 @@ lang-tr = Turc
 profile-menu = Profil et langue
 profile-language = Langue de l'interface
 profile-logout = Se déconnecter
+away-start = Me mettre en absence
+away-end = Je suis de retour
+away-mark = En absence
+away-help = En absence, vous ne recevez plus de nouvelle demande d'office ; les vôtres restent à vous.
 signed-out-title = Vous êtes déconnecté
 
 # Insertion d'une réponse depuis la palette (P1-T12d3)
@@ -1231,6 +1235,7 @@ audit-a-ack-handed = Accusé de réception envoyé à la file
 audit-a-tracking-confirmed = Adresse du demandeur confirmée par le lien de suivi
 audit-a-tracking-disowned = « Ce n’est pas moi » dit depuis le lien de suivi
 audit-a-agent-access-reset = Accès d'un compte réinitialisé
+audit-a-agent-availability = Présence changée
 audit-a-agent-invitation-accepted = Invitation acceptée
 audit-a-agent-invitation-bootstrap = Première invitation créée sur le serveur
 audit-a-agent-login = Connexion

@@ -630,6 +630,7 @@ erDiagram
     uuid id PK
     citext email UK
     agent_role role
+    boolean available
     text[] muted_notices
   }
 ```

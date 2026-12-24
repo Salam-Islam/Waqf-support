@@ -3361,9 +3361,16 @@ test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
   await expect(english).toBeHidden();
   await expect(summary).toBeFocused();
   await tab.keyboard.press("Enter");
+  // P1-T13a : le premier choix met en absence, et la bande le dit ; le même endroit en fait revenir.
   await tab.keyboard.press("Tab");
-  await tab.keyboard.press("Tab");
-  await tab.keyboard.press("Tab");
+  await Promise.all([tab.waitForEvent("load"), tab.keyboard.press("Enter")]);
+  const away = tab.locator(".rail-absent");
+  await expect(away).toBeInViewport({ ratio: 1 });
+  await summary.press("Enter");
+  await Promise.all([tab.waitForEvent("load"), tab.locator(".profile-presence button").press("Enter")]);
+  await expect(away).toHaveCount(0);
+  await summary.press("Enter");
+  for (let i = 0; i < 4; i++) await tab.keyboard.press("Tab");
   await expect(english).toBeFocused();
   await Promise.all([tab.waitForEvent("load"), tab.keyboard.press("Enter")]);
   await expect(tab.locator("html")).toHaveAttribute("lang", "en");

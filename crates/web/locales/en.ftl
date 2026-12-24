@@ -516,6 +516,10 @@ lang-tr = Turkish
 profile-menu = Profile and language
 profile-language = Interface language
 profile-logout = Sign out
+away-start = Set myself as away
+away-end = I'm back
+away-mark = Away
+away-help = While away, no new request is given to you automatically; the ones you have stay yours.
 signed-out-title = You are signed out
 
 # Insertion d'une réponse depuis la palette (P1-T12d3)
@@ -1231,6 +1235,7 @@ audit-a-ack-handed = Acknowledgement queued
 audit-a-tracking-confirmed = Requester's address confirmed by the tracking link
 audit-a-tracking-disowned = “This wasn’t me” said from the tracking link
 audit-a-agent-access-reset = Account access reset
+audit-a-agent-availability = Availability changed
 audit-a-agent-invitation-accepted = Invitation accepted
 audit-a-agent-invitation-bootstrap = First invitation created on the server
 audit-a-agent-login = Signed in

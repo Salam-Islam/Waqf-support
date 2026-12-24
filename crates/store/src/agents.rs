@@ -1,11 +1,12 @@
 //! Agents et passkeys (P0-T8a) : création d'un agent avec sa première passkey.
 
-use domain::audit::{AuditActor, AuditTarget};
-use domain::authz::AccountState;
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
+use domain::authz::{AccountState, CanAssign};
 use domain::rights::{Extra, Grant};
 use domain::role::Role;
+use domain::routing::Availability;
 use domain::{AgentId, DisplayName, Timestamp};
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::audit;
 use crate::conversation::RepoError;
@@ -113,6 +114,48 @@ pub async fn display_name(conn: &mut PgConnection, agent: AgentId) -> Result<Opt
         .bind(agent.to_string())
         .fetch_optional(conn)
         .await
+}
+
+/// Nom affiché d'un agent et sa présence (navigation, à chaque page) ; `None` si le compte n'existe plus.
+pub async fn name_and_availability(
+    conn: &mut PgConnection,
+    agent: AgentId,
+) -> Result<Option<(String, Availability)>, sqlx::Error> {
+    let row: Option<(String, bool)> = sqlx::query_as("SELECT display_name, available FROM agents WHERE id = $1::uuid")
+        .bind(agent.to_string())
+        .fetch_optional(conn)
+        .await?;
+    Ok(row.map(|(name, available)| (name, if available { Availability::Here } else { Availability::Away })))
+}
+
+/// Présence de l'agent de la capacité, et de lui seul (P1-T13a), avec sa ligne de journal dans la même transaction. Le
+/// même choix deux fois n'écrit rien.
+pub async fn set_availability(
+    conn: &mut PgConnection,
+    cap: &CanAssign,
+    to: Availability,
+) -> Result<(), InvitationError> {
+    let mut tx = conn.begin().await?;
+    let changed = sqlx::query("UPDATE agents SET available = $2 WHERE id = $1::uuid AND available <> $2")
+        .bind(cap.agent().to_string())
+        .bind(to == Availability::Here)
+        .execute(&mut *tx)
+        .await?;
+    if changed.rows_affected() == 0 {
+        return Ok(());
+    }
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("to")?, AuditValue::Code(AuditCode::from_static(to.as_str())?))?;
+    let entry = AuditEntry {
+        actor: AuditActor::Agent(cap.agent()),
+        action: AuditCode::from_static("agent.availability")?,
+        target: Some(AuditTarget::new("agent", cap.agent().as_uuid())?),
+        ip_hash: None,
+        details,
+    };
+    audit::append(&mut tx, &entry).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Rôle et état du compte d'un agent, lus en base ; `None` s'il n'existe pas. Seule la couche d'authentification

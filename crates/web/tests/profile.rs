@@ -293,3 +293,71 @@ async fn ac_p2_t12_viewer_has_nothing_to_choose() -> R<()> {
     assert!(muted(&pool, "v@example.org").await?.is_empty());
     Ok(())
 }
+
+fn set_availability(who: &Agent, body: &str) -> R<Request<Body>> {
+    Ok(Request::post("/preferences/availability")
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+        .header("HX-CSRF", &who.token)
+        .header("HX-Request", "true")
+        .header("HX-Current-URL", format!("{ORIGIN}/c/WS-1000"))
+        .body(Body::from(body.to_owned()))?)
+}
+
+async fn available(pool: &PgPool, email: &str) -> R<bool> {
+    Ok(sqlx::query_scalar("SELECT available FROM agents WHERE email = $1").bind(email).fetch_one(pool).await?)
+}
+
+/// Les changements de présence au journal, du plus ancien au plus récent : (l'auteur est la cible, valeur).
+async fn availability_journal(pool: &PgPool) -> R<Vec<(bool, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT target = 'agent:' || actor_id::text, details->>'to' FROM audit.audit_log
+         WHERE action = 'agent.availability' ORDER BY seq",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// P1-T13a : chacun se met en absence et en revient depuis le menu de son profil ; la bande le rappelle, le journal le
+/// garde, et la présence d'un collègue ne bouge pas.
+#[tokio::test]
+async fn ac_p1_t13a_agent_goes_away_and_comes_back() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let (_, _, html) = send(&app, page(&agent.cookies, "fr")?).await?;
+    assert!(html.contains("name=\"value\" value=\"away\"") && !html.contains("class=\"rail-absent\""), "présent");
+    let (code, headers, _) = send(&app, set_availability(&agent, "value=away")?).await?;
+    assert_eq!((code, headers.get("hx-redirect").ok_or("retour")?.to_str()?), (StatusCode::OK, "/c/WS-1000"));
+    assert_eq!((available(&pool, "a@example.org").await?, available(&pool, "b@example.org").await?), (false, true));
+    // Sur les demandes comme sur les autres pages.
+    let (_, _, html) = send(&app, page(&agent.cookies, "fr")?).await?;
+    assert!(html.contains("name=\"value\" value=\"here\"") && html.contains("class=\"rail-absent\""), "en absence");
+    let account = Request::get("/passkeys").header(header::COOKIE, &agent.cookies).body(Body::empty())?;
+    assert!(send(&app, account).await?.2.contains("class=\"rail-absent\""));
+    // Le même geste deux fois (double clic, second onglet) n'écrit qu'une ligne au journal.
+    assert_eq!(send(&app, set_availability(&agent, "value=away")?).await?.0, StatusCode::OK);
+    assert_eq!(send(&app, set_availability(&agent, "value=here")?).await?.0, StatusCode::OK);
+    assert!(available(&pool, "a@example.org").await?);
+    assert_eq!(availability_journal(&pool).await?, [(true, "away".to_owned()), (true, "here".to_owned())]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p1_t13a_bad_value_and_viewer_refused() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    for body in ["", "value=x", "value=away&value=here", "value=away&agent_id=1", "x=away"] {
+        assert_eq!(send(&app, set_availability(&agent, body)?).await?.0, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert_eq!(send(&app, set_availability(&viewer, "value=away")?).await?.0, StatusCode::FORBIDDEN);
+    let (_, _, html) = send(&app, page(&viewer.cookies, "fr")?).await?;
+    assert!(!html.contains("/preferences/availability"), "rien à proposer à un lecteur");
+    assert!(available(&pool, "a@example.org").await? && available(&pool, "v@example.org").await?);
+    assert!(availability_journal(&pool).await?.is_empty());
+    Ok(())
+}

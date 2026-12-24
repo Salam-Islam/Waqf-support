@@ -31,9 +31,13 @@
 <button type="button" id="shortcuts-open" class="icon-button" aria-label='{{ tr.msg("shortcuts-open") }}' title='{{ tr.msg("shortcuts-open") }}'><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#keyboard"/></svg></button>
 </div>
 <details class="profile-menu" data-menu>
-<summary title="{{ nav.agent }}"{% if nav.here == "/passkeys" %} aria-current="true"{% endif %}><span class="avatar avatar-agent" aria-hidden="true">{{ nav.agent_initial }}</span><span class="visually-hidden"><bdi>{{ nav.agent }}</bdi> · {{ tr.msg("profile-menu") }}</span></summary>
+<summary title="{{ nav.agent }}"{% if nav.here == "/passkeys" %} aria-current="true"{% endif %}><span class="avatar avatar-agent" aria-hidden="true">{{ nav.agent_initial }}</span><span class="visually-hidden"><bdi>{{ nav.agent }}</bdi> · {{ tr.msg("profile-menu") }}</span>{% if nav.away() %}<span class="rail-absent">{{ tr.msg("away-mark") }}</span>{% endif %}</summary>
 <div class="profile-choices">
 <p class="profile-nom"><bdi>{{ nav.agent }}</bdi></p>
+{%- if nav.availability.is_some() %}
+<form class="profile-presence" hx-post="/preferences/availability" hx-sync="this:drop"><input type="hidden" name="value" value="{% if nav.away() %}here{% else %}away{% endif %}"><button class="button-link" aria-describedby="profile-presence-aide">{% if nav.away() %}{{ tr.msg("away-end") }}{% else %}{{ tr.msg("away-start") }}{% endif %}</button></form>
+<p id="profile-presence-aide">{{ tr.msg("away-help") }}</p>
+{%- endif %}
 <p id="profile-language">{{ tr.msg("profile-language") }}</p>
 <div role="group" aria-labelledby="profile-language">
 {%- for (code, name) in [("fr", "Français"), ("ar", "العربية"), ("en", "English")] %}
