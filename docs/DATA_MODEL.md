@@ -880,7 +880,7 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 --                 base, relevée au démarrage (store::bot_live::check_instance) ; un écart (restauration) arrête le bot.
 --                 app_rw : UPDATE de la colonne.
 
--- État : Existe (migration 0114, P4-T2c, `store::article_feedback`) :
+-- État : Existe (migration 0115, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),
 --                    locale, useful, comment (≤ 500, facultatif), created_at. Ni IP, ni empreinte, ni navigateur, ni référent.
 --                    app_rw : SELECT, INSERT, DELETE, jamais UPDATE. app_ro : aucun droit.
