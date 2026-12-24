@@ -27,6 +27,9 @@ struct Row {
     en: String,
     color: String,
     archived: bool,
+    description: String,
+    /// Slug de l'étiquette qui a reçu les demandes de celle-ci (fusion).
+    merged_into: Option<String>,
 }
 
 #[derive(Template)]
@@ -80,22 +83,24 @@ fn row(tag: CatalogueTag) -> Row {
         en: tag.labels.en().to_owned(),
         color: tag.color.as_str().to_owned(),
         archived: tag.state == TagState::Archived,
+        description: tag.description.as_str().to_owned(),
+        merged_into: None,
     }
 }
 
 /// Après une écriture réussie, htmx recharge la page du catalogue (comme les actions d'une conversation).
-fn to_list() -> Response {
+pub(crate) fn to_list() -> Response {
     no_store([("HX-Redirect", "/admin/tags")].into_response())
 }
 
-fn internal(error: &dyn std::fmt::Display) -> Response {
+pub(crate) fn internal(error: &dyn std::fmt::Display) -> Response {
     tracing::error!(%error, "catalogue des tags : erreur");
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
 /// Droit de gérer le catalogue, extrait après la session (`Signed`, sans elle : son refus), et qui l'a ; 404 sans ce
 /// droit.
-pub(crate) struct Admin(CanManageTags, Principal);
+pub(crate) struct Admin(pub(crate) CanManageTags, pub(crate) Principal);
 
 impl FromRequestParts<AppState> for Admin {
     type Rejection = Response;
@@ -105,6 +110,28 @@ impl FromRequestParts<AppState> for Admin {
         let can = can_manage_tags(&principal).map_err(|_| StatusCode::NOT_FOUND.into_response())?;
         Ok(Self(can, principal))
     }
+}
+
+fn rows(listed: Vec<CatalogueTag>) -> Vec<Row> {
+    let slugs: Vec<(TagId, String)> = listed.iter().map(|t| (t.id, t.slug.as_str().to_owned())).collect();
+    listed
+        .into_iter()
+        .map(|tag| {
+            let into = tag.merged_into.and_then(|id| slugs.iter().find(|(known, _)| *known == id));
+            Row { merged_into: into.map(|(_, slug)| slug.clone()), ..row(tag) }
+        })
+        .collect()
+}
+
+/// La liste avec un refus venu d'une autre page du catalogue.
+pub(crate) async fn refused(
+    state: &AppState,
+    headers: &HeaderMap,
+    principal: &Principal,
+    status: StatusCode,
+    error: &'static str,
+) -> Response {
+    show(state, headers, principal, status, Some(error), Draft::empty()).await
 }
 
 /// La page avec le code `status` ; `error` est la clé du message à montrer au-dessus du formulaire, `draft` la saisie.
@@ -118,7 +145,7 @@ async fn show(
 ) -> Response {
     let listed = async { tags::list(&mut *state.pool.acquire().await.map_err(TagCatalogueError::from)?).await };
     let rows = match listed.await {
-        Ok(listed) => listed.into_iter().map(row).collect(),
+        Ok(listed) => rows(listed),
         Err(error) => return internal(&error),
     };
     let mut res = with_nav(state, headers, principal, "/admin/tags", |tr, csrf_token, nav| {
@@ -215,6 +242,8 @@ async fn set_state(
     match done.await {
         Ok(CatalogueChange::Changed | CatalogueChange::Unchanged) => to_list(),
         Err(TagCatalogueError::UnknownTag) => StatusCode::NOT_FOUND.into_response(),
+        // Restaurer une étiquette fusionnée : la fusion ne se défait pas.
+        Err(TagCatalogueError::NotActive) => StatusCode::CONFLICT.into_response(),
         Err(error) => internal(&error),
     }
 }

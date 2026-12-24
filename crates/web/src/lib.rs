@@ -6,6 +6,7 @@ mod add_passkey;
 mod admin_emails;
 mod admin_settings;
 mod admin_tags;
+mod admin_tags_edit;
 mod admin_team;
 mod admin_team_invite;
 mod admin_team_member;
@@ -504,6 +505,16 @@ fn build(
         .route(
             "/admin/tags",
             get(admin_tags::page).post(admin_tags::create).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/tags/{id}",
+            get(admin_tags_edit::page)
+                .post(admin_tags_edit::save)
+                .layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/tags/{id}/merge",
+            post(admin_tags_edit::merge).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
         )
         .route(
             "/admin/tags/{id}/archive",

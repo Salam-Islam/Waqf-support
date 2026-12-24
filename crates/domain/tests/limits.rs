@@ -321,3 +321,9 @@ fn ac_p4_t2_public_limits_match_brief() {
 fn ac_p2_t8a_settings_form_limit() {
     assert_eq!(limits::SETTINGS_FORM_MAX_BYTES, 1_024);
 }
+
+/// P2-T26a : formulaire de modification d'une étiquette.
+#[test]
+fn ac_p2_t26_tag_form_limit() {
+    assert_eq!(limits::TAG_FORM_MAX_BYTES, 8_192);
+}

@@ -11,6 +11,8 @@ pub enum TagError {
     Label,
     #[error("couleur de tag invalide")]
     Color,
+    #[error("description de tag invalide")]
+    Description,
 }
 
 /// Identifiant lisible et stable d'un tag : 1 à 40 caractères parmi `a-z`, `0-9` et `-`, jamais de `-` au début ni à la fin.
@@ -73,5 +75,34 @@ impl TagColor {
     }
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// Description d'une étiquette, facultative, dans une langue libre : au plus `TAG_DESCRIPTION_MAX_CHARS` caractères,
+/// sans caractère de contrôle. Vide : aucune.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TagDescription(String);
+
+impl TagDescription {
+    pub fn parse(text: &str) -> Result<Self, TagError> {
+        let ok = text.chars().count() <= limits::TAG_DESCRIPTION_MAX_CHARS && !text.chars().any(char::is_control);
+        if ok { Ok(Self(text.to_owned())) } else { Err(TagError::Description) }
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ac_p2_t26_description_bounded_without_controls() {
+        let max = "é".repeat(limits::TAG_DESCRIPTION_MAX_CHARS);
+        assert_eq!(TagDescription::parse(&max).map(|d| d.as_str().to_owned()), Ok(max.clone()));
+        assert_eq!(TagDescription::parse("").map(|d| d.as_str().to_owned()), Ok(String::new()));
+        assert_eq!(TagDescription::parse(&format!("{max}a")), Err(TagError::Description));
+        assert_eq!(TagDescription::parse("a\nb"), Err(TagError::Description));
     }
 }

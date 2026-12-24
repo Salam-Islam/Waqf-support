@@ -667,6 +667,10 @@ pub const TAG_SLUG_MAX_CHARS: usize = 40;
 pub const TAG_LABEL_MAX_CHARS: usize = 60;
 /// Catalogue de tags (P1-T11b1b) : nombre de tags au plus, archivés compris.
 pub const TAG_CATALOGUE_MAX: usize = 500;
+/// Description d'une étiquette (P2-T26a) : en caractères ; la même borne est un `CHECK` de la migration 0114.
+pub const TAG_DESCRIPTION_MAX_CHARS: usize = 300;
+/// Fusion d'étiquettes (P2-T26a) : demandes touchées au plus par la transaction ; au-delà la fusion est refusée.
+pub const TAG_MERGE_MAX_CONVERSATIONS: u32 = 5000;
 /// Tri d'une conversation (P1-T11a) : agents proposés à l'assignation, au plus.
 pub const ASSIGNABLE_AGENTS_MAX: usize = 200;
 /// Tri d'une conversation : durée du report par défaut (« Reporter », touche z), en secondes (24 h).
@@ -676,8 +680,8 @@ pub const SNOOZE_PRESET_SECS: u64 = 86_400;
 pub const SNOOZE_CHOICES_SECS: [u64; 5] = [3_600, 14_400, SNOOZE_PRESET_SECS, 259_200, 604_800];
 /// Tri d'une conversation : formulaire de deux champs courts (`version`, `value`).
 pub const TRIAGE_FORM_MAX_BYTES: usize = KIB;
-/// Page `/admin/tags` : formulaire de création (slug, trois libellés de 60 caractères au plus, couleur) ou corps vide.
-pub const TAG_FORM_MAX_BYTES: usize = 4 * KIB;
+/// Page `/admin/tags` : formulaire de création (slug ou description, trois libellés de 60 caractères au plus, couleur) ou corps vide.
+pub const TAG_FORM_MAX_BYTES: usize = 8 * KIB;
 /// Page `/admin/emails` (P1-T2) : emails non traités listés, au plus.
 pub const UNPROCESSED_EMAILS_PAGE_MAX: u16 = 200;
 /// Page `/admin/team` (« Équipe », P5-T14d2a) : comptes actifs listés, au plus.

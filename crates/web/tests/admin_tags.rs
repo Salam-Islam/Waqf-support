@@ -6,7 +6,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use domain::Timestamp;
+use domain::{Timestamp, limits};
 use sqlx::PgPool;
 use store::sessions;
 use testkit::FakeClock;
@@ -377,5 +377,179 @@ async fn ac_p5_t14_admin_routes_follow_rights() -> R<()> {
     .fetch_one(&pool)
     .await?;
     assert!(by_tagger);
+    Ok(())
+}
+
+const SECOND: &str = "slug=ecran&fr=%C3%89cran&ar=%D8%B4%D8%A7%D8%B4%D8%A9&en=Screen&color=%232e7d32";
+const EDIT: &str = "version=1&fr=Panne&ar=%D8%B9%D8%B7%D9%84&en=Failure&color=%23aabbcc&description=Aide+%3Cici%3E";
+
+/// Admin, deux étiquettes (`urgent`, `ecran`) et leurs identifiants.
+async fn two_tags(app: &Router, pool: &PgPool) -> R<(Agent, String, String)> {
+    let admin = signed_in(app, pool, "a@example.org", "admin").await?;
+    post(app, "/admin/tags", &admin, GOOD, true).await?;
+    post(app, "/admin/tags", &admin, SECOND, true).await?;
+    Ok((admin, tag_id(pool, "urgent").await?, tag_id(pool, "ecran").await?))
+}
+
+#[tokio::test]
+async fn ac_p2_t26_admin_edit_tag_then_stale_and_invalid_refused() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (admin, id, other) = two_tags(&app, &pool).await?;
+    let uri = format!("/admin/tags/{id}");
+    let (code, html) = get(&app, &uri, &admin).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains(r#"name="version" value="1""#) && html.contains("Fusionner dans"), "{html}");
+    assert!(html.contains(&format!("/admin/tags/{id}")) && html.contains(&other), "identifiants : {html}");
+    // La version vaut 1 : une version illisible ne doit pas passer pour elle.
+    let unreadable = "version=abc&fr=x&ar=x&en=x&color=%23aabbcc";
+    assert_eq!(post(&app, &uri, &admin, unreadable, true).await?.0, StatusCode::CONFLICT);
+    let (code, location, _) = post(&app, &uri, &admin, EDIT, true).await?;
+    assert_eq!((code, location.as_deref()), (StatusCode::OK, Some("/admin/tags")));
+    let (_, list) = get(&app, "/admin/tags", &admin).await?;
+    assert!(list.contains("Panne") && list.contains("Aide &#60;ici&#62;"), "{list}");
+    assert!(audit_actions(&pool).await?.contains(&"tag.updated".to_owned()));
+    let slug: String =
+        sqlx::query_scalar("SELECT slug FROM tags WHERE id = $1::uuid").bind(&id).fetch_one(&pool).await?;
+    assert_eq!(slug, "urgent");
+
+    let (code, _, html) = post(&app, &uri, &admin, EDIT, true).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("role=\"alert\"") && html.contains(r#"name="version" value="2""#), "{html}");
+    for bad in ["version=2&fr=&ar=x&en=x&color=%23aabbcc", "version=2&fr=x&ar=x&en=x&color=red"] {
+        assert_eq!(post(&app, &uri, &admin, bad, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    for unknown in ["/admin/tags/x", "/admin/tags/0190a8f0-0000-7000-8000-0000000000ff"] {
+        assert_eq!(get(&app, unknown, &admin).await?.0, StatusCode::NOT_FOUND);
+        assert_eq!(post(&app, unknown, &admin, EDIT, true).await?.0, StatusCode::NOT_FOUND);
+    }
+    post(&app, &format!("{uri}/archive"), &admin, "", true).await?;
+    assert_eq!(get(&app, &uri, &admin).await?.0, StatusCode::CONFLICT);
+    assert_eq!(
+        post(&app, &uri, &admin, "version=2&fr=x&ar=x&en=x&color=%23aabbcc", true).await?.0,
+        StatusCode::CONFLICT
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t26_admin_merge_asks_confirmation_then_merges() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (admin, from, into) = two_tags(&app, &pool).await?;
+    let uri = format!("/admin/tags/{from}/merge");
+    let (code, location, html) = post(&app, &uri, &admin, &format!("version=1&into={into}"), true).await?;
+    assert_eq!((code, location), (StatusCode::OK, None));
+    assert!(html.contains("Demandes touchées : <strong>0</strong>") && html.contains("définitive"), "{html}");
+    assert!(html.contains("<bdi>Urgent</bdi> → <bdi>Écran</bdi>"), "sens de la fusion : {html}");
+    assert!(!audit_actions(&pool).await?.contains(&"tag.merged".to_owned()), "rien sans confirmation");
+
+    for (form, why) in [
+        (format!("version=1&into={from}"), "elle-même"),
+        ("version=1&into=x".to_owned(), "cible illisible"),
+        ("version=1&into=0190a8f0-0000-7000-8000-0000000000ff".to_owned(), "cible inconnue"),
+        (format!("version=9&into={into}"), "page périmée"),
+        (format!("version=abc&into={into}"), "version illisible"),
+        (format!("version=1&into={into}&into_version=9&confirm=1"), "cible modifiée"),
+        (format!("version=1&into={into}&confirm=1"), "sans version de cible"),
+    ] {
+        assert_eq!(post(&app, &uri, &admin, &form, true).await?.0, StatusCode::CONFLICT, "{why}");
+    }
+    let done = format!("version=1&into={into}&into_version=1&confirm=1");
+    assert_eq!(post(&app, &uri, &admin, &done, false).await?.0, StatusCode::FORBIDDEN);
+    let (code, location, _) = post(&app, &uri, &admin, &done, true).await?;
+    assert_eq!((code, location.as_deref()), (StatusCode::OK, Some("/admin/tags")));
+    let (_, list) = get(&app, "/admin/tags", &admin).await?;
+    assert!(list.contains("Fusionnée dans <bdi>ecran</bdi>"), "{list}");
+    assert!(!list.contains(&format!("/admin/tags/{from}/restore")), "définitif");
+    assert_eq!(post(&app, &format!("/admin/tags/{from}/restore"), &admin, "", true).await?.0, StatusCode::CONFLICT);
+    // Vers une étiquette archivée : refusée dès la confirmation.
+    let back =
+        post(&app, &format!("/admin/tags/{into}/merge"), &admin, &format!("version=1&into={from}"), true).await?;
+    assert_eq!(back.0, StatusCode::CONFLICT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t26_admin_merge_targets_are_other_active_tags() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (admin, from, into) = two_tags(&app, &pool).await?;
+    let third = "slug=ancien&fr=Ancien&ar=x&en=Old&color=%232e7d32";
+    post(&app, "/admin/tags", &admin, third, true).await?;
+    let old = tag_id(&pool, "ancien").await?;
+    post(&app, &format!("/admin/tags/{old}/archive"), &admin, "", true).await?;
+    let (_, html) = get(&app, &format!("/admin/tags/{from}"), &admin).await?;
+    let offered = |id: &str| html.contains(&format!(r#"<option value="{id}">"#));
+    assert_eq!((offered(&into), offered(&from), offered(&old)), (true, false, false), "{html}");
+    Ok(())
+}
+
+/// Au plafond, la fusion est proposée ; une demande de plus, elle ne l'est plus.
+#[tokio::test]
+async fn ac_p2_t26_admin_merge_confirmation_stops_above_the_cap() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (admin, from, into) = two_tags(&app, &pool).await?;
+    let uri = format!("/admin/tags/{from}/merge");
+    let form = format!("version=1&into={into}");
+    let max = i32::try_from(limits::TAG_MERGE_MAX_CONVERSATIONS)?;
+    for (more, proposed) in [(max, true), (1, false)] {
+        sqlx::query(
+            "WITH c AS (INSERT INTO contacts SELECT FROM generate_series(1, $1) RETURNING id),
+             v AS (INSERT INTO conversations (contact_id, channel, status, status_since)
+                   SELECT id, 'email', 'open', '2026-01-01' FROM c RETURNING id)
+             INSERT INTO conversation_tags (conversation_id, tag_id) SELECT id, $2::uuid FROM v",
+        )
+        .bind(more)
+        .bind(&from)
+        .execute(&pool)
+        .await?;
+        let (code, _, html) = post(&app, &uri, &admin, &form, true).await?;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(html.contains(r#"name="confirm""#), proposed, "{html}");
+        assert_eq!(html.contains("form-error"), !proposed, "{html}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t26_admin_edit_and_merge_follow_the_catalogue_right() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, id, into) = two_tags(&app, &pool).await?;
+    let merge = format!("version=1&into={into}");
+    let uri = format!("/admin/tags/{id}");
+    for (role, allowed) in [("viewer", false), ("agent", false), ("kb_editor", false), ("owner", true)] {
+        let who = signed_in(&app, &pool, &format!("{role}@example.org"), role).await?;
+        let expected = if allowed { StatusCode::OK } else { StatusCode::NOT_FOUND };
+        assert_eq!(get(&app, &uri, &who).await?.0, expected, "{role}");
+        assert_eq!(post(&app, &format!("{uri}/merge"), &who, &merge, true).await?.0, expected, "{role}");
+        assert_eq!(post(&app, &uri, &who, EDIT, true).await?.0, expected, "{role}");
+    }
+    let who = signed_in(&app, &pool, "tagger@example.org", "agent").await?;
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
+         SELECT t.id, 'tag_catalog', o.id, now() FROM agents t, agents o
+         WHERE t.email = 'tagger@example.org' AND o.email = 'owner@example.org'",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(get(&app, &uri, &who).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+/// La page d'administration et celle de modification en arabe, de droite à gauche.
+#[tokio::test]
+async fn ac_p2_t26_admin_edit_page_in_arabic() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (admin, id, _) = two_tags(&app, &pool).await?;
+    let req = Request::get(format!("/admin/tags/{id}"))
+        .header(header::COOKIE, &admin.cookies)
+        .header(header::ACCEPT_LANGUAGE, "ar");
+    let res = app.clone().oneshot(req.body(Body::empty())?).await?;
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    assert!(html.contains(r#"dir="rtl""#) && html.contains("تعديل الوسم") && html.contains("دمج في"), "{html}");
     Ok(())
 }

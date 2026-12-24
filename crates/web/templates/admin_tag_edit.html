@@ -1,0 +1,41 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("admin-tags-edit-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/admin/tags">{{ tr.msg("admin-tags-back") }}</a></p>
+<h1>{{ tr.msg("admin-tags-edit-title") }} : <bdi dir="ltr">{{ slug }}</bdi></h1>
+<p>{{ tr.msg("admin-tags-edit-intro") }}</p>
+</div>
+</header>
+{%- if let Some(key) = error %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
+<form class="tag-form" hx-post="/admin/tags/{{ id }}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="version" value="{{ version }}" autocomplete="off">
+<label>{{ tr.msg("admin-tags-label-fr") }}
+<input name="fr" required maxlength="60" lang="fr" value="{{ fields.fr }}"></label>
+<label>{{ tr.msg("admin-tags-label-ar") }}
+<input name="ar" required maxlength="60" lang="ar" dir="rtl" value="{{ fields.ar }}"></label>
+<label>{{ tr.msg("admin-tags-label-en") }}
+<input name="en" required maxlength="60" lang="en" value="{{ fields.en }}"></label>
+<label>{{ tr.msg("admin-tags-color") }}
+<input name="color" type="color" value="{{ fields.color }}" required></label>
+<label>{{ tr.msg("admin-tags-description") }}
+<input name="description" maxlength="{{ description_max }}" dir="auto" value="{{ fields.description }}"></label>
+<p><button>{{ tr.msg("admin-tags-save") }}</button></p>
+</form>
+{%- if !targets.is_empty() %}
+<h2>{{ tr.msg("admin-tags-merge-title") }}</h2>
+<form class="tag-form" hx-post="/admin/tags/{{ id }}/merge" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="version" value="{{ version }}" autocomplete="off">
+<label>{{ tr.msg("admin-tags-merge-into") }}
+<select name="into" required>
+{%- for (value, label) in targets %}
+<option value="{{ value }}">{{ label }}</option>
+{%- endfor %}
+</select></label>
+<p><button class="button-neutral">{{ tr.msg("admin-tags-merge-next") }}</button></p>
+</form>
+{%- endif %}
+{% endblock %}

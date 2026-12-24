@@ -661,7 +661,8 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 - **[ ] P2-T23 — Priorité par règles** (F-CONV-3) : règles pures (ex. panne d'écran le vendredi → High), fuseau de la mosquée ; sans fuseau, pas de règle qui dépend du jour.
 - **[ ] P2-T24 — Lire et exporter le journal d'audit** (F-ADMIN-2) : écran de consultation (D18) et export à la demande (D21, propriétaire, clé), à part de l'envoi quotidien de P2-T14.
 - **[ ] P2-T25 — Assigner à une équipe** (F-COLLAB-1) : les tables `teams` et `team_members` existent, rien ne les utilise ; les équipes se gèrent avec P2-T8a.
-- **[ ] P2-T26 — Étiquettes complètes** (D6, F-COLLAB-3) : renommer, fusionner, description ; un agent peut en proposer une.
+- **[x] P2-T26a — Étiquettes : modifier et fusionner** (D6, F-COLLAB-3, migration 0114) : libellés, couleur, description (slug inchangé) ; fusion confirmée et définitive, au plus `TAG_MERGE_MAX_CONVERSATIONS` demandes. Tests : `ac_p2_t26_*`.
+- **[ ] P2-T26b — Proposer une étiquette** (F-COLLAB-3) : un agent propose (libellés), un titulaire du droit `tag_catalog` accepte ou refuse ; rien n'est créé sans lui.
 - **[ ] P2-T27 — Adresse qui rebondit** (F-MAIL-IN-5) : marquer l'adresse « en échec » (lu aujourd'hui, jamais écrit) et l'écran pour le voir et le lever.
 - **[ ] P2-T28 — Chiffres restants** (F-REPORT-1) : objectif de délai par priorité lu dans la politique réglable, issues du bot (avec P5-T8), produit et thème.
 - **[ ] P2-T29 — Recherche et filtres** (F-SEARCH-1, F-INBOX-2) : chercher aussi les articles ; filtres produit et thème quand ces champs seront remplis.

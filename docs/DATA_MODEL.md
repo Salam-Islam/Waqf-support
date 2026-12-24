@@ -554,13 +554,14 @@ CREATE TABLE tags (id uuid PRIMARY KEY DEFAULT uuidv7(),
                    slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'),
                    label jsonb NOT NULL,  -- {"fr","ar","en"} obligatoires, 1 à 60 caractères sans contrôle, aucune autre clé (CHECK)
                    color text NOT NULL CHECK (color ~ '^#[0-9a-f]{6}$'), archived_at timestamptz,
-                   created_at timestamptz NOT NULL DEFAULT now());
+                   created_at timestamptz NOT NULL DEFAULT now(),
+                   -- 0114 (P2-T26a) : texte d'aide (300 au plus, sans contrôle), numéro de modification, fusion (une archivée seulement).
+                   description text NOT NULL DEFAULT '', version bigint NOT NULL DEFAULT 1, merged_into uuid REFERENCES tags(id));
 -- État : Existe (migration 0019).
 CREATE TABLE conversation_tags (conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
                                 tag_id uuid NOT NULL REFERENCES tags(id), PRIMARY KEY (conversation_id, tag_id));
--- [DB] app_rw : SELECT et INSERT sur tags, UPDATE de `archived_at` seulement (ni slug, ni libellé, ni DELETE : un tag s'archive) ;
+-- [DB] app_rw : SELECT et INSERT sur tags, UPDATE de `archived_at`, `label`, `color`, `description`, `version`, `merged_into` (ni slug ni DELETE) ;
 -- SELECT, INSERT et DELETE sur conversation_tags. app_ro : SELECT. Le catalogue est géré avec `CanManageTags` (D6, P5-T14c2a) et audité par `store::tags` (T11b1b).
--- Pas de colonne `description` : non exigée par une tâche, à ajouter par migration le jour où l'écran la demande.
 
 -- Bibliothèque de réponses (P1-T12b, BOT §5) : remplace la table `macros` prévue jusqu'ici. Les macros et les réponses du
 -- bot y puisent. Textes vérifiés par `domain::response` avant d'entrer, relus par `ResponseText::from_stored`.
