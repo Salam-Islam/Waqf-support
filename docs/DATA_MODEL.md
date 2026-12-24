@@ -439,7 +439,7 @@ CREATE TABLE conversations (
   resolution_due_at     timestamptz,            -- non remplie (idem)
   first_responded_at    timestamptz,            -- non remplie : lue dans messages (réponse publique partie)
   confirmed_email  citext REFERENCES contact_emails(email) ON UPDATE CASCADE ON DELETE SET NULL, -- 0112 : adresse du formulaire confirmée par le lien de suivi ; on y répond
-  disowned_at      timestamptz,                   -- 0113 : « ce n'est pas moi » dit depuis le lien de suivi ; montré à l'agent, même hors des indésirables
+  disowned_at      timestamptz,                   -- 0117 : « ce n'est pas moi » dit depuis le lien de suivi ; montré à l'agent, même hors des indésirables
   previous_conversation_id uuid REFERENCES conversations(id),
   merged_into      uuid REFERENCES conversations(id),
   bulletin_id      uuid,                          -- FK ajoutée après création de bulletins
@@ -555,13 +555,14 @@ CREATE TABLE tags (id uuid PRIMARY KEY DEFAULT uuidv7(),
                    slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'),
                    label jsonb NOT NULL,  -- {"fr","ar","en"} obligatoires, 1 à 60 caractères sans contrôle, aucune autre clé (CHECK)
                    color text NOT NULL CHECK (color ~ '^#[0-9a-f]{6}$'), archived_at timestamptz,
-                   created_at timestamptz NOT NULL DEFAULT now());
+                   created_at timestamptz NOT NULL DEFAULT now(),
+                   -- 0114 (P2-T26a) : texte d'aide (300 au plus, sans contrôle), numéro de modification, fusion (une archivée seulement).
+                   description text NOT NULL DEFAULT '', version bigint NOT NULL DEFAULT 1, merged_into uuid REFERENCES tags(id));
 -- État : Existe (migration 0019).
 CREATE TABLE conversation_tags (conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
                                 tag_id uuid NOT NULL REFERENCES tags(id), PRIMARY KEY (conversation_id, tag_id));
--- [DB] app_rw : SELECT et INSERT sur tags, UPDATE de `archived_at` seulement (ni slug, ni libellé, ni DELETE : un tag s'archive) ;
+-- [DB] app_rw : SELECT et INSERT sur tags, UPDATE de `archived_at`, `label`, `color`, `description`, `version`, `merged_into` (ni slug ni DELETE) ;
 -- SELECT, INSERT et DELETE sur conversation_tags. app_ro : SELECT. Le catalogue est géré avec `CanManageTags` (D6, P5-T14c2a) et audité par `store::tags` (T11b1b).
--- Pas de colonne `description` : non exigée par une tâche, à ajouter par migration le jour où l'écran la demande.
 
 -- Bibliothèque de réponses (P1-T12b, BOT §5) : remplace la table `macros` prévue jusqu'ici. Les macros et les réponses du
 -- bot y puisent. Textes vérifiés par `domain::response` avant d'entrer, relus par `ResponseText::from_stored`.
@@ -808,7 +809,9 @@ CREATE INDEX ON outbound_emails (message_id);
 --   * live_version remplace current_version_id : absente quand l'article n'est pas visible, elle dit ce que voit le public ;
 --   * title et body_md aussi sur articles : la copie de travail ne crée pas de version, seule une publication en crée ;
 --   * body_html absent : figer un HTML nettoyé figerait aussi un défaut du nettoyage ; le rendu se refait à la lecture (`kb::article_html`, P4-T1d) ;
---   * search_text et tsv absents : la recherche est en P4-T2 (l'ADR 0023 a écarté tsvector).
+--   * search_text et tsv absents (l'ADR 0023 a écarté tsvector) : la recherche publique (P4-T2b, `store::help_public::search`)
+--     normalise les textes à la lecture, 0,1 s pour 300 articles dans la langue, 0,3 à 0,5 s pour 1 000 : une colonne au-delà.
+--   * l'adresse de collection « search » est refusée ([DOM], `SEARCH_SLUG`) : c'est celle de la recherche publique.
 
 -- État : Existe (migration 0099, P4-T1c, `store::article_shelf`), sur articles ET article_versions (figées à la publication) :
 --   products, platforms text[] (codes courts triés, ≤ 10 ; vide : tous), app_version_range text (« >=6.2,<7 », forme

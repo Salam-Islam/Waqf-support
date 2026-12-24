@@ -4,6 +4,14 @@
 // `#main` remet le texte du serveur (heures UTC et séparateurs).
 "use strict";
 const localize = () => {
+  // Journal d'audit (P2-T24) : date et heure du navigateur, partout où une page le demande.
+  for (const time of document.querySelectorAll("time[data-local][datetime]")) {
+    const at = new Date(time.dateTime);
+    if (Number.isNaN(at.getTime())) continue;
+    const local = `${document.documentElement.lang || "fr"}-u-nu-latn`;
+    time.textContent = new Intl.DateTimeFormat(local, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }).format(at);
+    time.removeAttribute("dir"); // la date suit maintenant la langue de la page
+  }
   const thread = document.querySelector(".thread");
   if (!thread) return;
   const locale = `${document.documentElement.lang || "fr"}-u-nu-latn`;

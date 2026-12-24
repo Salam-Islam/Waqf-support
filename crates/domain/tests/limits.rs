@@ -316,8 +316,24 @@ fn ac_p4_t2_public_limits_match_brief() {
     assert_eq!(limits::HELP_DESCRIPTION_MAX_CHARS, 160);
 }
 
+/// P4-T2b : recherche, plan du site, places d'envoi des images.
+#[test]
+fn ac_p4_t2b_public_limits_exact() {
+    assert_eq!((limits::HELP_IMAGES_SENT_MAX_PER_PREFIX, limits::HELP_DRAFT_IMAGES_SENT_MAX), (4, 4));
+    assert_eq!(limits::HELP_READ_TIMEOUT, std::time::Duration::from_secs(5));
+    assert_eq!(limits::HELP_LISTS_KEPT, std::time::Duration::from_secs(10));
+    assert_eq!((limits::HELP_SEARCHES_MAX, limits::HELP_SEARCH_RESULTS_MAX), (2, 20));
+    assert_eq!((limits::HELP_EXCERPT_WORDS_BEFORE, limits::HELP_SITEMAP_MAX_BYTES), (6, 8_388_608));
+}
+
 /// P2-T8a : formulaire des réglages.
 #[test]
 fn ac_p2_t8a_settings_form_limit() {
     assert_eq!(limits::SETTINGS_FORM_MAX_BYTES, 1_024);
+}
+
+/// P2-T26a : formulaire de modification d'une étiquette.
+#[test]
+fn ac_p2_t26_tag_form_limit() {
+    assert_eq!(limits::TAG_FORM_MAX_BYTES, 8_192);
 }

@@ -135,3 +135,43 @@ test("ac_p4_t2_public_languages_by_keyboard", async ({ browser, baseURL }) => {
   await expect(page).toHaveURL(/\/ar\/ecran\/sukun$/);
   await page.close();
 });
+
+// P4-T2b : chercher depuis l'accueil, JavaScript coupé, au clavier ; la page passe axe, sans débordement.
+test("ac_p4_t2b_public_search", async ({ browser, baseURL }, info) => {
+  for (const [lang, typed, title, none] of [
+    ["fr", "ECRAN minuteur", "La télévision s'éteint toute seule", "Aucune réponse"],
+    ["ar", "اعدادات التلفاز", "التلفاز ينطفئ وحده", "لا توجد إجابة"],
+  ]) {
+    for (const width of [1440, 390]) {
+      for (const colorScheme of ["light", "dark"] as const) {
+        const context = await browser.newContext({ baseURL, javaScriptEnabled: false, viewport: { width, height: 900 }, colorScheme });
+        const page = await context.newPage();
+        await page.goto(`/${lang}`);
+        await page.screenshot({ path: info.outputPath(`accueil-${lang}-${width}-${colorScheme}.png`), fullPage: true });
+        await page.getByRole("searchbox").fill(typed);
+        await page.keyboard.press("Enter");
+        await expect(page).toHaveURL(new RegExp(`/${lang}/search\\?q=`));
+        await expect(page.getByRole("searchbox")).toHaveValue(typed);
+        await expect(page.getByRole("link", { name: title })).toBeVisible();
+        const found = page.url();
+        await page.screenshot({ path: info.outputPath(`recherche-${lang}-${width}-${colorScheme}.png`), fullPage: true });
+        await page.getByRole("searchbox").fill("zzz");
+        await page.getByRole("search").getByRole("button").click();
+        await expect(page.getByText(none)).toBeVisible();
+        expect(await context.cookies()).toEqual([]);
+        await context.close();
+        // axe a besoin de JavaScript.
+        const scripted = await browser.newContext({ baseURL, viewport: { width, height: 900 }, colorScheme });
+        const checked = await scripted.newPage();
+        for (const address of [found, `/${lang}/search?q=zzz`]) {
+          expect((await checked.goto(address))?.status()).toBe(200);
+          const axe = await new AxeBuilder({ page: checked }).analyze();
+          expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+          const overflow = await checked.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+          expect(overflow, `${address}, ${width} px : rien ne déborde`).toBeLessThanOrEqual(0);
+        }
+        await scripted.close();
+      }
+    }
+  }
+});

@@ -3761,7 +3761,7 @@ test("ac_p1_t22_other_pages_share_the_navigation_e2e", async ({ browser }, info)
   // seul bouton plein, axe sans violation, menus, palette, aide et Échap au clavier. Français et arabe, clair et sombre.
   const member = sql(`INSERT INTO agents (email, display_name, role) VALUES ('idriss.t22@example.org', 'Idriss Benabdallah', 'agent')
        ON CONFLICT (email) DO UPDATE SET role = 'agent' RETURNING id`).split("\n")[0];
-  const pages = ["/search?period=all", "/admin/team", `/admin/team/${member}`, "/admin/team/invite", "/admin/tags", "/admin/emails",
+  const pages = ["/search?period=all", "/admin/team", `/admin/team/${member}`, "/admin/team/invite", "/admin/tags", "/admin/audit", "/admin/emails",
     "/passkeys", "/passkeys/new", "/recovery-codes"];
   for (const [language, colorScheme, width, height] of [
     ["fr", "light", 1440, 900], ["ar", "dark", 1280, 529], ["fr", "dark", 390, 844], ["ar", "light", 390, 844],

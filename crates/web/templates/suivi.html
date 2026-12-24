@@ -27,7 +27,7 @@
 <p class="marque" dir="ltr">{{ number }}</p>
 {%- endif %}
 </header>
-<main id="main">
+<main id="main" class="suivi">
 {%- if let Some((text, error)) = notice %}
 <p id="issue" class="{% if *error %}retard{% else %}fait{% endif %}" role="{% if *error %}alert{% else %}status{% endif %}">{{ text }}</p>
 {%- endif %}

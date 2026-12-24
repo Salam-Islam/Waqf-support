@@ -284,6 +284,8 @@ struct TagChip {
     id: String,
     label: String,
     color: String,
+    /// Texte d'aide de l'étiquette ; vide : aucun.
+    description: String,
 }
 
 /// Libellé de l'étiquette dans la langue de l'agent (français par défaut).
@@ -297,7 +299,12 @@ pub(crate) fn tag_label(tag: &CatalogueTag, lang: &str) -> String {
 }
 
 fn tag_chip(tag: &CatalogueTag, lang: &str) -> TagChip {
-    TagChip { id: tag.id.as_uuid().to_string(), label: tag_label(tag, lang), color: tag.color.as_str().to_owned() }
+    TagChip {
+        id: tag.id.as_uuid().to_string(),
+        label: tag_label(tag, lang),
+        color: tag.color.as_str().to_owned(),
+        description: tag.description.as_str().to_owned(),
+    }
 }
 
 /// Autre demande du contact.

@@ -214,6 +214,22 @@ fn ac_p2_t6b_targets_follow_priority_policy() -> TestResult {
     Ok(())
 }
 
+/// F-REPORT-1 : quatre demandes au même délai, chacune jugée à l'objectif de sa propre priorité.
+#[test]
+fn ac_p2_t28_each_priority_judged_by_its_own_target() -> TestResult {
+    let mut all = Vec::new();
+    for priority in Priority::ALL {
+        all.push(ConversationFacts { priority, ..answered(5)? });
+    }
+    for strict in Priority::ALL {
+        let policy = SlaPolicy::default().with(strict, SlaTargets::from_hours(1, 1)?);
+        let figures = weekly(&one_week()?, &all, &[], &[], &policy);
+        let week = figures.first().ok_or("une semaine")?;
+        assert_eq!((week.first_response.within_target, week.resolution.within_target), (3, 3), "{strict:?}");
+    }
+    Ok(())
+}
+
 /// F-REPORT-4 : résolues par l'agent, réponses envoyées, délais médians des demandes qui lui étaient assignées. Une petite
 /// part d'un collègue ne se déduit pas des résolutions de l'équipe.
 #[test]

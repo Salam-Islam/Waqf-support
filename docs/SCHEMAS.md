@@ -179,7 +179,7 @@ flowchart TD
 | `store` | PostgreSQL (`PgRepo`, sessions, registre des emails, outbox, audit) et blobs sur disque | base, disque |
 | `mail` | IMAP, SMTP, analyse MIME, nettoyage HTML, composition, lecture des secrets des boîtes | réseau |
 | `authn` | Seule à créer un `Principal`, depuis une session utilisable, avec les droits en plus actifs ; exception : l'auteur d'une réponse en file, pour ses actions de macro (P1-T12e3) | via `store` |
-| `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, centre d'aide, recherche, équipe et droits, barre de parole, présence ; pages publiques du centre d'aide, éteintes par défaut (P4-T2a) | HTTP |
+| `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, centre d'aide, recherche, équipe et droits, barre de parole, présence ; pages publiques du centre d'aide, leur recherche et leur plan du site, éteints par défaut (P4-T2a, P4-T2b) | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG, avec sa vignette JPEG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `bot-first-version`, `audit-check`, `images-retry` | tout |
@@ -276,7 +276,7 @@ Surveillance, en trois étages :
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
 lit à la main sur le serveur. L'empreinte d'audit est une option de la pile de staging (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
-monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `audit-check`. Sans ce secret, les chiffres de l'équipe ne sont pas servis (503, P2-T6b1).
+monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `audit-check`. Sans ce secret, les chiffres de l'équipe ne sont pas servis (503, P2-T6b1) et la page du journal d'audit ne lit rien (P2-T24).
 
 ## 5. Réception d'un email
 
@@ -582,6 +582,9 @@ erDiagram
   tags {
     uuid id PK
     jsonb label
+    text description
+    bigint version
+    uuid merged_into FK
     timestamptz archived_at
   }
   conversation_tags {
@@ -1074,7 +1077,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget, recherche du centre d'aide, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leurs images, `store::article_images`, leur rendu, `kb::article_html`, et un éditeur qui liste, écrit, montre l'aperçu, publie, tient les métadonnées, traduit et envoie des images, P4-T1f3b ; leurs pages publiques, `web::help_public`, sont éteintes par défaut), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leurs images, `store::article_images`, leur rendu, `kb::article_html`, et un éditeur qui liste, écrit, montre l'aperçu, publie, tient les métadonnées, traduit et envoie des images, P4-T1f3b ; leurs pages publiques, `web::help_public`, et leur recherche, `web::help_search`, sont éteintes par défaut), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
 antivirus (`clamd`), stockage objet,
 rebond de notre réponse relié à sa demande (P2-T4c2), annonce « SLA proche » (P2-T12), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 
@@ -1084,6 +1087,7 @@ Présent en partie seulement :
 - **Recherche** : la page « Demandes » (`store::search`, P1-T21e1) cherche des mots normalisés (arabe sans tashkil ni tatweel, formes d'alif, de ya et de ta marbuta réunies, latin sans accents : `domain::search::normalize` et la fonction SQL `search_normalize`, P2-T5a) comme une suite dans la forme stockée à l'écriture (colonnes générées `*_search`), avec les filtres `tag:`, `lang:` et `from:`, bornée par la période et 200 résultats ; la liste se filtre par vue, étiquette, priorité, agent, ancienneté, réponse attendue et langue. Depuis P2-T5b, la suite est cherchée par `LIKE '%…%'` (motif échappé, même sens) que servent les index GIN de `pg_trgm` (migration 0065, ADR 0023) ; il n'y a ni lemmatisation par langue ni tolérance aux fautes de frappe. Ses gestes en lot (`/search/bulk`, P1-T21e2) passent par le même chemin que le tri d'une demande (`decide`, `PgRepo::commit`), une demande à la fois.
 - **Effacement d'un contact (RGPD)** : `store::erasure::erase` (capacité `CanErasePerson`, D3, et ré-authentification « clé » consommée dans la transaction) traite toute la liste d'effacement de DATA_MODEL dans une transaction (fonction SQL `erase_contact`, migration 0091), avec la ligne d'audit `contact.erased` ; la tâche `effacement` tient la liste hors base, la rejoue après une restauration et supprime les fichiers. La page `/c/{numéro}/erase` (`web::erase_person`, P2-T8b2) l'appelle depuis une demande.
 - **Durées de conservation** (P2-T8b4) : le brut des emails et les fichiers envoyés ont leur réglage, éteint par défaut : `service_settings` (P2-T8a, `store::service_settings`), sinon `[retention]` ; l'anonymisation des vieilles conversations (P2-T8b5) n'existe pas.
+- **Lecture du journal d'audit** (P2-T24) : `/admin/audit` (capacité `CanReadAudit`, D18), `store::audit_read` au rôle `app_ro`. Lecture seule, sans export.
 - **Export d'un contact (RGPD)** : `store::contact_export` (capacité `CanExportPerson`), par la seule commande du serveur `app contact-export` : `export.json` et fichiers numérotés dans un dossier neuf, audit `contact.exported` (format : DATA_MODEL). Aucun écran.
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
 - **Formulaire de contact** : ses règles (`domain::contact_form`), sa preuve de travail (`domain::proof_of_work`, clé `web::contact_challenge`) et l'usage unique d'un défi (`store::contact_form`, table `contact_form_challenges`, sans lien avec les autres) existent (P3-T1a), ainsi que la création de la demande en une transaction (`store::contact_form::create`, relances dans `contact_form_replies`, P3-T1b ; ses fichiers joints dans `attachments`, `domain::contact_files`, P3-T3d) ; l'accusé de réception et son lien de suivi (`tracking_tokens`, P3-T1c) partent par la tâche `accuses` si `form_ack_from` est réglé ; deux adresses publiques les appellent (`web::contact_form`, P3-T1d1), éteintes sauf `widget_enabled = true`, comme la page de suivi (`web::tracking_page`, `store::tracking`, P3-T3) : confirmer, « ce n'est pas moi » (indésirable au nom du système), répondre.

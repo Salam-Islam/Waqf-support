@@ -6,6 +6,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
+use axum::response::Response;
 use domain::{AgentId, Timestamp, limits};
 use futures_util::StreamExt;
 use sqlx::PgPool;
@@ -26,6 +27,11 @@ const IMAGE: &str = "0190a8f0-0000-7000-8000-0000000000e1";
 const PAGE: &str = "/fr/ecran/veille";
 
 fn app(pool: &PgPool, help: HelpCenter) -> R<Router> {
+    Ok(app_at(pool, help)?.0)
+}
+
+/// La même, avec son horloge.
+fn app_at(pool: &PgPool, help: HelpCenter) -> R<(Router, Arc<FakeClock>)> {
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -38,7 +44,7 @@ fn app(pool: &PgPool, help: HelpCenter) -> R<Router> {
         sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    Ok(web::router_with_help(settings, pool.clone(), clock, help)?)
+    Ok((web::router_with_help(settings, pool.clone(), clock.clone(), help)?, clock))
 }
 
 struct Reply {
@@ -397,7 +403,7 @@ async fn ac_p4_t2_tool_routes_keep_priority() -> R {
         .split(".route(")
         .skip(1)
         .filter_map(|r| r.trim_start().strip_prefix('"')?.split('"').next())
-        .filter(|path| !path.starts_with("/{lang}"))
+        .filter(|path| !path.starts_with("/{lang}") && *path != "/sitemap.xml")
         .map(|path| path.replace("{number}", "WS-1").replace(['{', '}'], ""))
         .collect();
     assert!(paths.len() > 60 && paths.iter().any(|p| p == "/c/WS-1/history"), "{paths:?}");
@@ -416,7 +422,7 @@ async fn ac_p4_t2_tool_routes_keep_priority() -> R {
 async fn ac_p4_t2_lists_only_live_articles() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
-    let on = app(&pool, HelpCenter::Public)?;
+    let (on, clock) = app_at(&pool, HelpCenter::Public)?;
     let home = get(&on, "/fr", &[]).await?;
     let html = home.html()?;
     for expected in [
@@ -460,6 +466,7 @@ async fn ac_p4_t2_lists_only_live_articles() -> R {
     let unknown = get(&on, "/fr/ecran/inconnu", &[]).await?.body;
     sql(&pool, "UPDATE articles SET live_version = NULL, status = 'draft', title = 'SECRET' WHERE locale = 'fr'")
         .await?;
+    clock.advance(limits::HELP_LISTS_KEPT)?;
     for uri in ["/fr", "/fr/ecran", "/fr/autre", "/fr/ECRAN"] {
         let reply = get(&on, uri, &[]).await?;
         assert_eq!((reply.status, &reply.body), (StatusCode::NOT_FOUND, &unknown), "{uri}");
@@ -517,7 +524,8 @@ async fn ac_p4_t2_limited_per_network() -> R {
     Ok(())
 }
 
-const ADDRESSES: [&str; 4] = ["/fr", "/fr/ecran", PAGE, "/media/0190a8f0-0000-7000-8000-0000000000e1"];
+const ADDRESSES: [&str; 6] =
+    ["/fr", "/fr/ecran", PAGE, "/media/0190a8f0-0000-7000-8000-0000000000e1", "/fr/search?q=mot", "/sitemap.xml"];
 
 /// Une base arrêtée est une panne, jamais une page vide ni introuvable, et rien n'en est gardé.
 #[tokio::test]
@@ -575,8 +583,10 @@ async fn ac_p4_t2_public_reads_bounded() -> R {
     }
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let patience = limits::HELP_PLACE_WAIT + std::time::Duration::from_secs(5);
-    for uri in ADDRESSES {
-        let refused = tokio::time::timeout(patience, get(&app, uri, &[])).await??;
+    // Ensemble : les lectures admises sont coupées après `HELP_READ_TIMEOUT`.
+    let asked = futures_util::future::join_all(ADDRESSES.map(|uri| get(&app, uri, &[])));
+    for (uri, refused) in ADDRESSES.into_iter().zip(tokio::time::timeout(patience, asked).await?) {
+        let refused = refused?;
         assert_eq!(
             (refused.status, refused.header("retry-after")),
             (StatusCode::SERVICE_UNAVAILABLE, Some("60")),
@@ -605,6 +615,8 @@ async fn seed_image(pool: &PgPool, png: &[u8]) -> R {
     Ok(())
 }
 
+/// Image qu'aucune version ne cite.
+const DRAFT: &str = "0190a8f0-0000-7000-8000-0000000000e2";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nimage";
 
 /// Cookie de session de l'agent, avec ou sans le droit d'écrire le centre d'aide (D13).
@@ -674,42 +686,69 @@ async fn ac_p4_t2_known_image_not_read_again() -> R {
     Ok(())
 }
 
-/// Une image tient sa place jusqu'à la fin de son envoi, celle d'un brouillon aussi ; au-delà, 503.
+/// Une image tient sa place jusqu'à la fin de son envoi : `HELP_IMAGES_SENT_MAX_PER_PREFIX` pour un réseau, toutes
+/// adresses comprises, `HELP_IMAGES_SENT_MAX` en tout. L'aperçu d'un brouillon a ses propres places. Au-delà, 503.
 #[tokio::test]
-async fn ac_p4_t2_images_sent_bounded() -> R {
+async fn ac_p4_t2b_image_places_per_network_and_for_the_team() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     seed_image(&pool, PNG).await?;
     let cookie = session(&pool).await?;
     sql(&pool, "INSERT INTO agent_grants (agent_id, grant_name, granted_at) SELECT id, 'kb_edit', now() FROM agents")
         .await?;
-    let uri = format!("/media/{IMAGE}");
-    for (help, linked) in [(HelpCenter::Off, false), (HelpCenter::Public, true)] {
-        if linked {
-            sql(&pool, "INSERT INTO article_version_images SELECT v.article_id, v.number, i.id FROM article_versions v, article_images i").await?;
-        }
-        let app = app(&pool, help)?;
-        let mut sending = Vec::new();
-        for _ in 0..limits::HELP_IMAGES_SENT_MAX {
-            let req = Request::get(&uri).header("x-waqf-client-ip", "192.0.2.1").header("cookie", &cookie);
-            let res = app.clone().oneshot(req.body(Body::empty())?).await?;
-            assert_eq!(res.status(), StatusCode::OK);
-            sending.push(res);
-        }
-        let refused = get(&app, &uri, &[("cookie", &cookie)]).await?;
-        assert_eq!(
-            (refused.status, refused.header("retry-after"), refused.header("cache-control")),
-            (StatusCode::SERVICE_UNAVAILABLE, Some("60"), Some("no-store")),
-            "{help:?}"
-        );
-        if linked {
-            let tag = format!("\"{IMAGE}\"");
-            assert_eq!(get(&app, &uri, &[("if-none-match", &tag)]).await?.status, StatusCode::NOT_MODIFIED);
-            assert_eq!(get(&app, PAGE, &[]).await?.status, StatusCode::OK, "les pages n'attendent pas les images");
-        }
-        let last = sending.pop().ok_or("réponse")?;
-        assert_eq!(read(last.into_body()).await?, PNG);
-        assert_eq!(get(&app, &uri, &[("cookie", &cookie)]).await?.status, StatusCode::OK, "place rendue");
+    sql(&pool, "INSERT INTO article_version_images SELECT v.article_id, v.number, i.id FROM article_versions v, article_images i").await?;
+    let (shown, draft) = (format!("/media/{IMAGE}"), format!("/media/{DRAFT}"));
+    sqlx::query(
+        "INSERT INTO article_images (id, state, png, width, height, author_id, created_at, settled_at)
+         VALUES ($1::uuid, 'ready', $2, 1, 1, $3::uuid, now(), now())",
+    )
+    .bind(DRAFT)
+    .bind(PNG)
+    .bind(AGENT)
+    .execute(&pool)
+    .await?;
+    let (off, app) = (app(&pool, HelpCenter::Off)?, app(&pool, HelpCenter::Public)?);
+    let ask_of = async |app: &Router, uri: &str, ip: String| -> R<Response> {
+        let req = Request::get(uri).header("x-waqf-client-ip", ip).header("cookie", &cookie);
+        Ok(app.clone().oneshot(req.body(Body::empty())?).await?)
+    };
+    let ask = async |uri: &str, ip: String| ask_of(&app, uri, ip).await;
+    let refused = |res: &Response| {
+        let header = |name: &str| res.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+        (res.status(), header("retry-after"), header("cache-control"))
+    };
+    let busy = (StatusCode::SERVICE_UNAVAILABLE, Some("60".to_owned()), Some("no-store".to_owned()));
+    let mut sending = Vec::new();
+    for host in 1..=limits::HELP_IMAGES_SENT_MAX_PER_PREFIX {
+        sending.push(ask(&shown, format!("198.51.100.{host}")).await?);
+    }
+    assert_eq!(refused(&ask(&shown, "198.51.100.200".to_owned()).await?), busy, "réseau plein");
+    for n in limits::HELP_IMAGES_SENT_MAX_PER_PREFIX..limits::HELP_IMAGES_SENT_MAX {
+        sending.push(ask(&shown, format!("203.0.113.{n}")).await?);
+    }
+    assert!(sending.iter().all(|res| res.status() == StatusCode::OK));
+    assert_eq!(refused(&ask(&shown, "192.0.2.9".to_owned()).await?), busy, "tout le public servi à la fois");
+    let tag = format!("\"{IMAGE}\"");
+    assert_eq!(get(&app, &shown, &[("if-none-match", &tag)]).await?.status, StatusCode::NOT_MODIFIED);
+    assert_eq!(get(&app, PAGE, &[]).await?.status, StatusCode::OK, "les pages n'attendent pas les images");
+    // L'équipe, depuis le réseau plein, garde ses places.
+    let mut drafts = Vec::new();
+    for _ in 0..limits::HELP_DRAFT_IMAGES_SENT_MAX {
+        drafts.push(ask(&draft, "198.51.100.1".to_owned()).await?);
+    }
+    assert!(drafts.iter().all(|res| res.status() == StatusCode::OK));
+    assert_eq!(refused(&ask(&draft, "198.51.100.1".to_owned()).await?), busy, "l'équipe aussi a une borne");
+    // Une place rendue sert à la suivante.
+    // Éteint, l'aperçu a la même borne.
+    let mut previews = Vec::new();
+    for _ in 0..limits::HELP_DRAFT_IMAGES_SENT_MAX {
+        previews.push(ask_of(&off, &draft, "198.51.100.1".to_owned()).await?);
+    }
+    assert!(previews.iter().all(|res| res.status() == StatusCode::OK));
+    assert_eq!(refused(&ask_of(&off, &draft, "198.51.100.1".to_owned()).await?), busy, "éteint");
+    for (held, uri) in [(&mut sending, &shown), (&mut drafts, &draft)] {
+        assert_eq!(read(held.remove(0).into_body()).await?, PNG);
+        assert_eq!(ask(uri, "198.51.100.1".to_owned()).await?.status(), StatusCode::OK, "{uri}");
     }
     Ok(())
 }
@@ -813,5 +852,306 @@ async fn ac_p4_t2_image_error_when_database_down() -> R {
     pool.close().await;
     let reply = get(&app, &format!("/media/{IMAGE}"), &[]).await?;
     assert_eq!((reply.status, reply.header("cache-control")), (StatusCode::INTERNAL_SERVER_ERROR, Some("no-store")));
+    Ok(())
+}
+
+/// Recherche : seulement ce qui est en ligne dans cette langue, extrait échappé, jamais gardée ni référencée, même en
+/// `public` ; la saisie est rendue échappée.
+#[tokio::test]
+async fn ac_p4_t2b_search_page() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let on = app(&pool, HelpCenter::Public)?;
+    let hit = get(&on, "/fr/search?q=%C3%89CRAN+deux&q=autre", &[]).await?;
+    let html = hit.html()?;
+    for expected in [
+        r#"<html lang="fr" dir="ltr">"#,
+        r#"<title lang="fr" dir="ltr">Chercher | Centre d&#39;aide</title>"#,
+        r#"<meta name="robots" content="noindex, nofollow">"#,
+        r#"<form action="/fr/search" role="search" class="recherche" lang="fr" dir="ltr">"#,
+        r#"<input type="search" id="q" name="q" value="ÉCRAN deux" maxlength="100" lang="fr" dir="ltr">"#,
+        r#"<a href="/fr/ecran/veille">L&#39;écran &#60;s&#39;éteint&#62;</a>"#,
+        "<p>Un &#34;mot&#34; &#38; deux. Fin.</p>",
+        r#"<li lang="fr" dir="ltr"><a href="/fr">Centre d&#39;aide</a></li>"#,
+    ] {
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
+    assert_eq!(html.matches("<h1").count(), 1);
+    for absent in ["canonical", "hreflang", "<script", "csrf", "20 premières", "Aucune réponse"] {
+        assert!(!html.contains(absent), "{absent} : {html}");
+    }
+    assert_eq!(hit.status, StatusCode::OK);
+    assert_eq!(
+        (hit.header("cache-control"), hit.header("x-robots-tag"), hit.header("etag"), hit.header("set-cookie")),
+        (Some("no-store"), Some("noindex, nofollow"), None, None)
+    );
+    let none = "Aucune réponse ne contient tous ces mots";
+    for (uri, shown, message) in [
+        ("/fr/search?q=%22%3E%3Cb%3Eabsent", r#"value="&#34;&#62;&#60;b&#62;absent""#, Some(none)),
+        ("/fr/search?q=%D9%8E", r#"value="&#1614;""#, Some(none)),
+        ("/fr/search", r#"value="""#, None),
+        ("/fr/search?q=+", r#"value="""#, None),
+        ("/fr/search?x=veille", r#"value="""#, None),
+    ] {
+        let reply = get(&on, uri, &[]).await?;
+        let html = reply.html()?.replace('\u{064E}', "&#1614;");
+        assert!(reply.status == StatusCode::OK && html.contains(shown), "{uri} : {html}");
+        assert_eq!((html.contains(none), html.contains("/ecran/")), (message.is_some(), false), "{uri}");
+    }
+    let long = get(&on, &format!("/fr/search?q={}", "a".repeat(5_000)), &[]).await?;
+    assert!(long.html()?.contains("100 caractères au plus"), "{}", long.html()?);
+    assert!(long.body.len() < 5_000, "la saisie trop longue n'est pas renvoyée entière");
+    let whole = "a".repeat(limits::SEARCH_TEXT_MAX_CHARS);
+    let spaced = get(&on, &format!("/fr/search?q={}{whole}", "+".repeat(50)), &[]).await?;
+    assert!(spaced.html()?.contains(&format!(r#"value="{whole}""#)), "les blancs du bord ne comptent pas");
+    let edge = get(&on, &format!("/fr/search?q={}", "a".repeat(limits::SEARCH_TEXT_MAX_CHARS)), &[]).await?;
+    assert!(edge.html()?.contains(none));
+    Ok(())
+}
+
+/// En arabe : sens, et une saisie sans hamza ni voyelles trouve le titre qui en a.
+#[tokio::test]
+async fn ac_p4_t2b_search_page_in_arabic() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    publish(&pool, ARABIC, ("ar", "awqat"), ("أَوقات الصلاة", "نص"), 1, Some(1)).await?;
+    let on = app(&pool, HelpCenter::Preview)?;
+    let q: String = url::form_urlencoded::byte_serialize("اوقات الصلاه".as_bytes()).collect();
+    let reply = get(&on, &format!("/ar/search?q={q}"), &[]).await?;
+    let html = reply.html()?;
+    for expected in [
+        r#"<html lang="ar" dir="rtl">"#,
+        r#"<a href="/ar/ecran/awqat">أَوقات الصلاة</a>"#,
+        r#"action="/ar/search""#,
+        r#"value="اوقات الصلاه""#,
+    ] {
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
+    Ok(())
+}
+
+/// Une langue sans article en ligne n'a pas de recherche ; éteint, rien ; la limite est celle des pages.
+#[tokio::test]
+async fn ac_p4_t2b_search_hidden_and_limited() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let on = app(&pool, HelpCenter::Public)?;
+    for uri in ["/ar/search?q=a", "/FR/search?q=a", "/%FF/search?q=a"] {
+        assert_eq!(get(&on, uri, &[]).await?.status, StatusCode::NOT_FOUND, "{uri}");
+    }
+    let off = get(&app(&pool, HelpCenter::Off)?, "/fr/search?q=a", &[]).await?;
+    assert_eq!((off.status, off.body.len()), (StatusCode::NOT_FOUND, 0));
+    for _ in 3..limits::HELP_PAGES_MAX_PER_IP {
+        get(&on, "/fr/a/A", &[]).await?;
+    }
+    for uri in ["/fr/search?q=a", "/sitemap.xml"] {
+        let limited = get(&on, uri, &[]).await?;
+        assert_eq!(
+            (limited.status, limited.header("retry-after")),
+            (StatusCode::TOO_MANY_REQUESTS, Some("60")),
+            "{uri}"
+        );
+        assert_eq!(limited.header("cache-control"), Some("no-store"), "{uri}");
+    }
+    Ok(())
+}
+
+/// Le champ de recherche est sur l'accueil et sur une collection.
+#[tokio::test]
+async fn ac_p4_t2b_search_field_on_lists() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let on = app(&pool, HelpCenter::Public)?;
+    for uri in ["/fr", "/fr/ecran"] {
+        let page = get(&on, uri, &[]).await?;
+        assert!(page.html()?.contains(r#"<form action="/fr/search" role="search""#), "{uri} : {}", page.html()?);
+    }
+    Ok(())
+}
+
+/// `HELP_SEARCHES_MAX` recherches à la fois : une page et une image sont servies pendant qu'elles durent.
+#[tokio::test]
+async fn ac_p4_t2b_searches_leave_room_for_pages() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    seed_image(&pool, PNG).await?;
+    sql(&pool, "INSERT INTO article_version_images SELECT v.article_id, v.number, i.id FROM article_versions v, article_images i").await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    // Une normalisation qui attend un verrou : seule la recherche s'en sert.
+    sql(
+        &pool,
+        "CREATE OR REPLACE FUNCTION search_normalize(input text) RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS
+         $$ BEGIN PERFORM pg_advisory_xact_lock_shared(7); RETURN lower(input); END $$",
+    )
+    .await?;
+    let mut lock = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(7)").execute(&mut *lock).await?;
+    let waiting = searches(&app);
+    waiting_in_base(&pool, limits::HELP_SEARCHES_MAX).await?;
+    for uri in [PAGE.to_owned(), format!("/media/{IMAGE}")] {
+        assert_eq!(get(&app, &uri, &[]).await?.status, StatusCode::OK, "{uri}");
+    }
+    assert_eq!(get(&app, "/fr/search?q=mot", &[]).await?.status, StatusCode::SERVICE_UNAVAILABLE);
+    lock.rollback().await?;
+    for one in waiting {
+        assert_eq!(one.await??, StatusCode::OK);
+    }
+    Ok(())
+}
+
+/// `HELP_SEARCHES_MAX` recherches lancées ensemble.
+fn searches(app: &Router) -> Vec<tokio::task::JoinHandle<Result<StatusCode, String>>> {
+    let one = |app: Router| async move {
+        get(&app, "/fr/search?q=mot", &[]).await.map(|r| r.status).map_err(|e| e.to_string())
+    };
+    (0..limits::HELP_SEARCHES_MAX).map(|_| tokio::spawn(one(app.clone()))).collect()
+}
+
+/// Attend que `count` connexions exactement soient arrêtées sur un verrou.
+async fn waiting_in_base(pool: &PgPool, count: usize) -> R {
+    let mut used = 0;
+    for _ in 0..100 {
+        used = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await?;
+        if usize::try_from(used)? == count {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    Err(format!("{used} connexions en attente au lieu de {count}").into())
+}
+
+/// Un visiteur parti ne libère pas sa place avant la fin de sa requête : partir et revenir ne contourne pas la borne.
+#[tokio::test]
+async fn ac_p4_t2b_abandoned_searches_keep_their_places() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let mut lock = pool.begin().await?;
+    sqlx::query("LOCK TABLE article_versions IN ACCESS EXCLUSIVE MODE").execute(&mut *lock).await?;
+    let gone = searches(&app);
+    waiting_in_base(&pool, limits::HELP_SEARCHES_MAX).await?;
+    for one in gone {
+        one.abort();
+        assert!(one.await.is_err_and(|error| error.is_cancelled()));
+    }
+    let patience = limits::HELP_PLACE_WAIT + std::time::Duration::from_secs(1);
+    let refused = tokio::time::timeout(patience, get(&app, "/fr/search?q=mot", &[])).await.map_err(|_| "admise")??;
+    assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+    waiting_in_base(&pool, limits::HELP_SEARCHES_MAX).await?;
+    lock.rollback().await?;
+    assert_eq!(get(&app, "/fr/search?q=mot", &[]).await?.status, StatusCode::OK, "les places sont rendues");
+    Ok(())
+}
+
+/// Une lecture publique trop longue est coupée par la base, bien avant les 30 s de l'outil.
+#[tokio::test]
+async fn ac_p4_t2b_slow_public_read_is_cut() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let mut lock = pool.begin().await?;
+    sqlx::query("LOCK TABLE article_versions IN ACCESS EXCLUSIVE MODE").execute(&mut *lock).await?;
+    let patience = limits::HELP_READ_TIMEOUT + std::time::Duration::from_secs(5);
+    let cut = tokio::time::timeout(patience, get(&app, PAGE, &[])).await.map_err(|_| "jamais coupée")??;
+    assert_eq!((cut.status, cut.header("cache-control")), (StatusCode::INTERNAL_SERVER_ERROR, Some("no-store")));
+    lock.rollback().await?;
+    assert_eq!(get(&app, PAGE, &[]).await?.status, StatusCode::OK);
+    // La connexion rendue garde le délai de l'outil.
+    let kept: Vec<String> =
+        futures_util::future::join_all((0..4).map(|_| sqlx::query_scalar("SHOW statement_timeout").fetch_one(&pool)))
+            .await
+            .into_iter()
+            .collect::<Result<_, _>>()?;
+    assert!(kept.iter().all(|value| value != "5s"), "{kept:?}");
+    Ok(())
+}
+
+/// Plan du site : accueils, collections et articles en ligne, chacun avec ses langues ; seulement en `public`.
+#[tokio::test]
+async fn ac_p4_t2b_sitemap_lists_languages() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (on, clock) = app_at(&pool, HelpCenter::Public)?;
+    assert_eq!(get(&on, "/sitemap.xml", &[]).await?.status, StatusCode::NOT_FOUND, "rien en ligne");
+    seed(&pool).await?;
+    publish(&pool, ARABIC, ("ar", "sukun"), ("سكون", "نص"), 1, Some(1)).await?;
+    let map = get(&on, "/sitemap.xml", &[("host", "evil.example")]).await?;
+    assert_eq!((map.status, map.header("content-type")), (StatusCode::OK, Some("application/xml")));
+    assert_eq!(map.header("cache-control"), Some("public, max-age=300"));
+    let xml = map.html()?;
+    let url = |loc: &str, more: &str, links: &[(&str, &str)]| {
+        let link = |(lang, path): &(&str, &str)| {
+            format!("<xhtml:link rel=\"alternate\" hreflang=\"{lang}\" href=\"{ORIGIN}{path}\"/>\n")
+        };
+        format!("<url>\n<loc>{ORIGIN}{loc}</loc>\n{more}{}</url>\n", links.iter().map(link).collect::<String>())
+    };
+    let homes = [("ar", "/ar"), ("fr", "/fr")];
+    let shelves = [("ar", "/ar/ecran"), ("fr", "/fr/ecran")];
+    let pages = [("fr", PAGE), ("ar", "/ar/ecran/sukun"), ("x-default", PAGE)];
+    let day = "<lastmod>2026-12-23</lastmod>\n";
+    let expected = [
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n",
+        &url("/ar", "", &homes),
+        &url("/fr", "", &homes),
+        &url("/ar/ecran", "", &shelves),
+        &url("/fr/ecran", "", &shelves),
+        &url(PAGE, day, &pages),
+        &url("/ar/ecran/sukun", day, &pages),
+        "</urlset>\n",
+    ];
+    assert_eq!(xml, expected.concat());
+    let tag = map.header("etag").ok_or("etag")?;
+    assert_eq!(get(&on, "/sitemap.xml", &[("if-none-match", tag)]).await?.status, StatusCode::NOT_MODIFIED);
+    for help in [HelpCenter::Off, HelpCenter::Preview] {
+        let hidden = get(&app(&pool, help)?, "/sitemap.xml", &[]).await?;
+        assert_eq!((hidden.status, hidden.body.len()), (StatusCode::NOT_FOUND, 0), "{help:?}");
+    }
+    sql(&pool, "UPDATE articles SET live_version = NULL, status = 'draft' WHERE locale = 'fr'").await?;
+    clock.advance(limits::HELP_LISTS_KEPT)?;
+    let left = get(&on, "/sitemap.xml", &[]).await?;
+    assert!(!left.html()?.contains("/fr") && !left.html()?.contains("x-default"), "{}", left.html()?);
+    Ok(())
+}
+
+/// `robots.txt` : tout interdit hors de `public` ; aucune adresse de l'outil n'y est nommée.
+#[tokio::test]
+async fn ac_p4_t2b_robots_closed_unless_public() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let closed = "User-agent: *\nDisallow: /\n";
+    let open = "User-agent: *\nAllow: /\n\nSitemap: https://support.example.org/sitemap.xml\n";
+    for (help, body) in [(HelpCenter::Off, closed), (HelpCenter::Preview, closed), (HelpCenter::Public, open)] {
+        let reply = get(&app(&pool, help)?, "/robots.txt", &[]).await?;
+        assert_eq!((reply.status, reply.html()?), (StatusCode::OK, body), "{help:?}");
+        assert_eq!(reply.header("content-type"), Some("text/plain; charset=utf-8"));
+        assert_eq!(reply.header("cache-control"), Some("public, max-age=300"));
+    }
+    Ok(())
+}
+
+/// Accueil, collection et plan du site sont gardés `HELP_LISTS_KEPT` : la base n'est pas relue avant. Une page
+/// introuvable n'est jamais gardée.
+#[tokio::test]
+async fn ac_p4_t2b_lists_kept_a_few_seconds() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let (on, clock) = app_at(&pool, HelpCenter::Public)?;
+    let lists = ["/fr", "/fr/ecran", "/sitemap.xml"];
+    for uri in lists {
+        assert_eq!(get(&on, uri, &[]).await?.status, StatusCode::OK, "{uri}");
+    }
+    assert_eq!(get(&on, "/ar", &[]).await?.status, StatusCode::NOT_FOUND);
+    publish(&pool, ARABIC, ("ar", "sukun"), ("سكون", "نص"), 1, Some(1)).await?;
+    assert_eq!(get(&on, "/ar", &[]).await?.status, StatusCode::OK, "un refus n'est pas gardé");
+    clock.advance(limits::HELP_LISTS_KEPT - std::time::Duration::from_micros(1))?;
+    for uri in lists {
+        assert!(!get(&on, uri, &[]).await?.html()?.contains("/ar"), "{uri}");
+    }
+    clock.advance(std::time::Duration::from_micros(1))?;
+    for uri in lists {
+        assert!(get(&on, uri, &[]).await?.html()?.contains("/ar"), "{uri}");
+    }
     Ok(())
 }

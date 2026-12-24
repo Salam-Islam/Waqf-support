@@ -201,3 +201,22 @@ async fn ac_p1_t12_macro_status_skipped_after_client_message() -> TestResult {
     }
     Ok(())
 }
+
+/// P2-T26a : l'étiquette fusionnée après la mise en file est posée sous son nouveau nom.
+#[tokio::test]
+async fn ac_p2_t26_queued_macro_tag_follows_merge() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = fixture(&pool).await?;
+    let (old, new) = (tag(&pool, "ancienne", false).await?, tag(&pool, "nouvelle", false).await?);
+    let message = queued(&pool, id, &MacroActions::parse(&[&old], None, None)?).await?;
+    sqlx::query("UPDATE tags SET archived_at = now(), merged_into = $2::uuid WHERE id = $1::uuid")
+        .bind(&old)
+        .bind(&new)
+        .execute(&pool)
+        .await?;
+    let app = app_pool(&pool).await?;
+    jobs::macro_actions::apply(&app, &message.to_string(), Timestamp::from_unix_micros(NOW + 11_000_000)?).await?;
+    let posed: Vec<String> = sqlx::query_scalar("SELECT tag_id::text FROM conversation_tags").fetch_all(&pool).await?;
+    assert_eq!(posed, [new]);
+    Ok(())
+}

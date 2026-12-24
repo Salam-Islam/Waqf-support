@@ -1,0 +1,26 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("admin-tags-merge-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/admin/tags">{{ tr.msg("admin-tags-back") }}</a></p>
+<h1>{{ tr.msg("admin-tags-merge-title") }}</h1>
+<p><bdi>{{ from_name }}</bdi> → <bdi>{{ into_name }}</bdi></p>
+</div>
+</header>
+<p>{{ tr.msg("admin-tags-merge-requests") }} <strong>{{ conversations }}</strong></p>
+<p>{{ tr.msg("admin-tags-merge-responses") }} <strong>{{ responses }}</strong></p>
+{%- if too_large %}
+<p role="alert" class="form-error">{{ tr.msg("admin-tags-merge-too-large") }}</p>
+{%- else %}
+<p>{{ tr.msg("admin-tags-merge-warning") }}</p>
+<form hx-post="/admin/tags/{{ id }}/merge" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="version" value="{{ version }}">
+<input type="hidden" name="into" value="{{ into }}">
+<input type="hidden" name="into_version" value="{{ into_version }}">
+<input type="hidden" name="confirm" value="1">
+<button>{{ tr.msg("admin-tags-merge-confirm") }}</button>
+</form>
+{%- endif %}
+<p><a href="/admin/tags/{{ id }}">{{ tr.msg("admin-tags-merge-cancel") }}</a></p>
+{% endblock %}

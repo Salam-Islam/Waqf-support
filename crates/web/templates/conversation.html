@@ -398,7 +398,7 @@
 {%- else %}
 <ul class="tag-list">
 {%- for tg in tags %}
-<li><span class="tag-name"><svg class="tag-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="{{ tg.color }}"/></svg> <bdi>{{ tg.label }}</bdi></span>
+<li><span class="tag-name"{% if !tg.description.is_empty() %} title="{{ tg.description }}"{% endif %}><svg class="tag-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="{{ tg.color }}"/></svg> <bdi>{{ tg.label }}</bdi></span>
 {%- if let Some(t) = triage %}
 <form hx-post="/c/{{ number }}/untag" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
@@ -418,7 +418,7 @@
 <select id="triage-tag" name="value" required>
 <option value="" disabled selected>{{ tr.msg("triage-tag-choose") }}</option>
 {%- for tg in addable %}
-<option value="{{ tg.id }}">{{ tg.label }}</option>
+<option value="{{ tg.id }}"{% if !tg.description.is_empty() %} title="{{ tg.description }}"{% endif %}>{{ tg.label }}</option>
 {%- endfor %}
 </select>
 <button class="button-neutral">{{ tr.msg("triage-tag-add") }}</button>

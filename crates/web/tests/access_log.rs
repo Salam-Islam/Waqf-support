@@ -15,7 +15,7 @@ use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Metadata, Subscriber};
 use web::client_ip::ClientIpSource;
-use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+use web::{CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings};
 
 type R<T> = Result<T, Box<dyn Error>>;
 type Line = BTreeMap<String, String>;
@@ -68,7 +68,15 @@ impl Subscriber for Capture {
 }
 
 fn app() -> R<Router> {
+    app_with(HelpCenter::Off)
+}
+
+fn app_with(help: HelpCenter) -> R<Router> {
     let options = sqlx::postgres::PgPoolOptions::new().acquire_timeout(std::time::Duration::from_millis(50));
+    app_on(options.connect_lazy("postgres://inutilisee@127.0.0.1:1/aucune")?, help)
+}
+
+fn app_on(pool: sqlx::PgPool, help: HelpCenter) -> R<Router> {
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -80,8 +88,7 @@ fn app() -> R<Router> {
         reply_cancel: domain::reply::CancelWindow::default(),
         sla: domain::sla::SlaPolicy::default(),
     };
-    let pool = options.connect_lazy("postgres://inutilisee@127.0.0.1:1/aucune")?;
-    Ok(web::router(settings, pool, Arc::new(web::SystemClock))?)
+    Ok(web::router_with_help(settings, pool, Arc::new(web::SystemClock), help)?)
 }
 
 /// Joue une requête et rend son statut avec les lignes « requete » qu'elle a écrites.
@@ -332,5 +339,49 @@ fn ac_p4_t2_full_table_warned_once_per_window() -> R<()> {
     let window = i64::try_from(domain::limits::LOGIN_ATTEMPT_WINDOW.as_micros())?;
     flood(domain::Timestamp::from_unix_micros(start.as_unix_micros() + window)?);
     assert_eq!(warnings()?, 2, "fenêtre suivante");
+    Ok(())
+}
+
+/// P4-T2b : ce que le public cherche n'est écrit dans aucune ligne ni aucun span : recherche réussie, trop longue, ou base
+/// injoignable. Ses requêtes SQL, faites dans une tâche à part, comptent quand même dans la ligne.
+#[tokio::test]
+async fn ac_p4_t2b_searched_words_never_logged() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ('0190a8f0-0000-7000-8000-00000000000b', 'z@example.org', 'Z', 'agent');
+         INSERT INTO kb_collections (slug, titles) VALUES ('ecran', '{\"fr\":\"E\"}');
+         INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+           SELECT '0190a8f0-0000-7000-8000-0000000000f1', id, '0190a8f0-0000-7000-8000-0000000000f1', 'fr', 'veille', 'Un motcache',
+                  'x', '0190a8f0-0000-7000-8000-00000000000b', now() FROM kb_collections;
+         INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
+           SELECT id, 1, title, body_md, author_id, now() FROM articles;
+         UPDATE articles SET status = 'published', live_version = 1;",
+    )
+    .execute(&pool)
+    .await?;
+    let (up, down) = (app_on(pool, HelpCenter::Public)?, app_with(HelpCenter::Public)?);
+    let capture = Capture::default();
+    let _guard = tracing::subscriber::set_default(capture.clone());
+    let long = "motcache".repeat(50);
+    for (app, typed, status, shown) in [
+        (&up, "motcache", StatusCode::OK, "/fr/ecran/veille"),
+        (&up, long.as_str(), StatusCode::OK, "100 caractères au plus"),
+        (&down, "motcache", StatusCode::SERVICE_UNAVAILABLE, ""),
+    ] {
+        if let (Ok(mut lines), Ok(mut spans)) = (capture.0.lock(), capture.1.lock()) {
+            lines.clear();
+            spans.clear();
+        }
+        let request = Request::get(format!("/fr/search?q={typed}")).header("x-waqf-client-ip", "192.0.2.1");
+        let reply = app.clone().oneshot(request.body(Body::empty())?).await?;
+        assert_eq!(reply.status(), status);
+        let body = axum::body::to_bytes(reply.into_body(), 1 << 20).await?;
+        assert!(std::str::from_utf8(&body)?.contains(shown), "{shown}");
+        let (lines, spans) = (capture.0.lock().map_err(|_| "verrou")?, capture.1.lock().map_err(|_| "verrou")?);
+        let line = lines.iter().find(|line| line.get("route").is_some_and(|route| route == "\"/{lang}/search\""));
+        let queries: u32 = line.and_then(|line| line.get("queries")).ok_or("ligne")?.parse()?;
+        assert_eq!(queries > 0, status == StatusCode::OK, "{queries}");
+        assert!(!format!("{lines:?}{spans:?}").contains("motcache"), "{lines:?}{spans:?}");
+    }
     Ok(())
 }

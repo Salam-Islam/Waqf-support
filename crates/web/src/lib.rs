@@ -3,9 +3,11 @@
 
 mod access_log;
 mod add_passkey;
+mod admin_audit;
 mod admin_emails;
 mod admin_settings;
 mod admin_tags;
+mod admin_tags_edit;
 mod admin_team;
 mod admin_team_invite;
 mod admin_team_member;
@@ -34,7 +36,9 @@ mod help_info;
 mod help_media;
 mod help_preview;
 mod help_public;
+mod help_search;
 mod help_shelf;
+mod help_sitemap;
 mod help_steps;
 mod help_translate;
 mod history;
@@ -397,6 +401,7 @@ fn build(
         )
         .route("/reports", get(reports::page))
         .route("/reports/csv", get(reports::export))
+        .route("/admin/audit", get(admin_audit::page))
         .route("/admin/emails", get(admin_emails::page))
         .route("/admin/team", get(admin_team::page))
         .route(
@@ -507,6 +512,16 @@ fn build(
             get(admin_tags::page).post(admin_tags::create).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
         )
         .route(
+            "/admin/tags/{id}",
+            get(admin_tags_edit::page)
+                .post(admin_tags_edit::save)
+                .layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/tags/{id}/merge",
+            post(admin_tags_edit::merge).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
             "/admin/tags/{id}/archive",
             post(admin_tags::archive).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
         )
@@ -532,7 +547,11 @@ fn build(
         .route("/static/{file}", get(assets::serve))
         // Centre d'aide public (P4-T2a). Une adresse écrite en toutes lettres ci-dessus passe toujours avant `{lang}`.
         .route("/media/{id}", get(help_media::image))
+        .route("/robots.txt", get(help_sitemap::robots))
+        .route("/sitemap.xml", get(help_sitemap::sitemap))
         .route("/{lang}", get(help_shelf::home))
+        // `domain::article::SEARCH_SLUG` : aucune collection ne prend cette adresse.
+        .route("/{lang}/search", get(help_search::page))
         .route("/{lang}/{collection}", get(help_shelf::collection))
         .route("/{lang}/{collection}/{slug}", get(help_public::article))
         .route("/healthz", get(|| async { "ok" }))

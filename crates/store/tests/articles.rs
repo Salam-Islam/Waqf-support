@@ -348,6 +348,10 @@ async fn ac_p4_t1b_addresses_and_languages_unique() -> R {
     let titles = [(Locale::parse("fr")?, title.clone())];
     let twice = articles::create_collection(&mut desk.conn, &desk.publisher, &slug, &titles, now()?).await;
     assert_eq!(twice, Err(ArticlesError::SlugTaken));
+    // P4-T2b : `/{langue}/search` est la recherche publique.
+    let search = ArticleSlug::parse(domain::article::SEARCH_SLUG)?;
+    let hidden = articles::create_collection(&mut desk.conn, &desk.publisher, &search, &titles, now()?).await;
+    assert_eq!(hidden, Err(ArticlesError::SlugTaken));
     let empty =
         articles::create_collection(&mut desk.conn, &desk.publisher, &ArticleSlug::parse("b")?, &[], now()?).await;
     assert_eq!(empty, Err(ArticlesError::Refused(ArticleError::Title)));
