@@ -53,7 +53,7 @@ fn plan() -> R<GraphDraft> {
     testkit::bot::small(R1)
 }
 
-/// Un graphe prêt qui cite ces réponses, dans ces langues : deux étages de boutons « Sujet » (au plus 81 réponses), un
+/// Un graphe prêt qui cite ces réponses, dans ces langues : deux étages de boutons « Sujet » (au plus 72 réponses), un
 /// sujet « équipe » en plus à l'accueil. Textes d'une langue : « Choix » par bloc Boutons, « Sujet » par bouton.
 fn answers(langs: &[Locale], ids: &[String]) -> R<GraphDraft> {
     let tap = |n: usize| {
@@ -759,7 +759,7 @@ async fn ac_p5_t3_publish_gives_up_after_bounded_tries() -> R {
 
 /// Relecture de sécurité du 17 déc. 2026 (G1) : un bot dont le fichier des textes dépasse `BOT_FILE_MAX_BYTES` est
 /// refusé comme trop gros dès la relecture et à l'écriture d'une version. Avant, il était mis en ligne puis jugé
-/// illisible au chargement (bot arrêté, retour arrière impossible). Quatre-vingts réponses de 1 200 caractères en 26 langues.
+/// illisible au chargement (bot arrêté, retour arrière impossible). Soixante-douze réponses de 1 200 caractères en 26 langues.
 #[tokio::test]
 async fn ac_p5_t3_oversized_bot_refused_before_live() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -780,7 +780,7 @@ async fn ac_p5_t3_oversized_bot_refused_before_live() -> R {
     let served = codes.iter().map(|c| Locale::parse(c)).collect::<Result<Vec<_>, _>>()?;
     let body = "é".repeat(limits::BOT_ANSWER_MAX_CHARS);
     let mut ids = Vec::new();
-    for n in 1..=80_u32 {
+    for n in 1..=72_u32 {
         let id = format!("0193b5f0-0000-7000-8000-{n:012}");
         ids.push(id.clone());
         sqlx::query(

@@ -6,9 +6,9 @@ mod common;
 use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role};
 use domain::authz::{CanEditBot, can_edit_bot};
 use domain::bot::graph::{
-    BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphOp, GraphOpError,
+    Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphOp, GraphOpError,
 };
-use domain::bot::{Label, graph::Block};
+use domain::bot::{Label, Message, Texts};
 use domain::role::Role;
 use domain::{AgentId, BotOpId, Locale, Timestamp, limits};
 use sqlx::PgPool;
@@ -231,8 +231,12 @@ async fn ac_p5_t3_all_authors_kept() -> R {
 /// Un graphe aux limites de forme : 600 blocs en quatre parcours, presque tous à neuf boutons, textes au plus long.
 fn at_limits(langs: &[&str]) -> R<GraphDraft> {
     let langs = langs.iter().map(|l| Locale::parse(l)).collect::<Result<Vec<_>, _>>()?;
-    let text = testkit::bot::message(&langs, &"ع".repeat(limits::BOT_MESSAGE_MAX_CHARS))?;
-    let label = testkit::bot::label(&langs, &"ع".repeat(limits::BOT_LABEL_MAX_CHARS))?;
+    // Chaque langue dans son écriture, en caractères de deux octets.
+    let letter = |l: &Locale| if l.as_str() == "ar" { "ع" } else { "é" };
+    let texts = |l: &Locale| Ok((*l, Message::parse(&letter(l).repeat(limits::BOT_MESSAGE_MAX_CHARS))?));
+    let text = Texts::new(langs.iter().map(texts).collect::<R<Vec<_>>>()?)?;
+    let labels = |l: &Locale| Ok((*l, Label::parse(&letter(l).repeat(limits::BOT_LABEL_MAX_CHARS))?));
+    let label = Texts::new(langs.iter().map(labels).collect::<R<Vec<_>>>()?)?;
     let buttons = vec![Button { label, next: None }; limits::BOT_BUTTONS_MAX];
     let mut flows = Vec::new();
     let per_flow = u32::try_from(limits::BOT_FLOW_BLOCKS_MAX)?;
