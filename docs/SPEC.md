@@ -266,7 +266,8 @@ procédure et une documentation publiques pour ces demandes ; toute l'équipe le
 
 ## 10. Widget web (F-WIDGET)
 
-Le widget s'intègre aux sites de l'association par une balise `<script>` et un élément `<waqf-support>`.
+Le widget s'intègre aux sites de l'association par une seule balise `<script>` : elle pose le bouton et ouvre, au clic,
+une page de l'outil dans un cadre (iframe ; ADR 0024). Rien n'est demandé à l'outil avant le clic, sauf ce script.
 
 - **F-WIDGET-1** : un bouton flottant ouvre un panneau avec, dans l'ordre :
   1. bulletins actifs ;
@@ -280,10 +281,10 @@ Le widget s'intègre aux sites de l'association par une balise `<script>` et un 
 - **F-WIDGET-4b** : tant que le lien n'a pas été confirmé, l'adresse est **non vérifiée** : la demande est rattachée à un contact provisoire, **jamais** à la fiche existante du même email (pas d'historique visible, pas de pollution de la fiche). L'agent voit le bandeau « email non vérifié » et ne mène aucune procédure de compte ou de propriété de mosquée (F-SENSITIVE). L'agent peut répondre : la réponse part à l'adresse tapée, comme à une adresse ordinaire (décision du propriétaire, 23 déc. 2026). Tant qu'elle n'est pas prouvée, la page rappelle de demander une confirmation avant de changer un email ou des horaires. Ouvrir le lien ne change rien (les antivirus l'ouvrent tout seuls) ; « ce n'est pas moi » range la demande en indésirable, révoque le lien et dit pourquoi à l'agent ; le bouton « c'est bien ma demande » rattache le contact provisoire à la fiche existante (ou en fait la fiche), et la réponse part toujours à l'adresse confirmée.
 - **F-WIDGET-5** : la page de suivi montre les échanges publics et permet de répondre, ce qui ajoute un message à la même conversation (adresse confirmée d'abord ; 10 messages par heure ; une demande fermée n'en reçoit plus). Ni compte, ni cookie, ni script.
 - **F-WIDGET-6** : anti-abus sans CAPTCHA tiers : preuve de travail invisible auto-hébergée (type ALTCHA, écrite sans dépendance), champ piège, limites par IP, par réseau et globales (constantes `limits::WIDGET_RATE_*`, valeurs fixées en P3-T1) , et refus des domaines jetables (liste configurable). Par adresse email, seul l'accusé est limité (un par 24 h), jamais la demande : un tiers remplirait la limite d'une autre personne pour la faire taire.
-- **F-WIDGET-7** : moins de 30 Kio gzip, aucune dépendance runtime, aucun cookie tiers, aucun traceur. **Aucun jeton ni donnée de la demande stocké côté site hôte** (ni cookie, ni `localStorage`, ni `sessionStorage`). Isolation visuelle par Shadow DOM (qui n'est pas une frontière de sécurité).
+- **F-WIDGET-7** : scripts de moins de 30 Kio en tout, sans compression, aucune dépendance, aucun cookie, aucun traceur. **Aucun jeton ni donnée de la demande stocké côté site hôte** (ni cookie, ni `localStorage`, ni `sessionStorage`). Le site hôte ne peut pas lire ce qui est tapé : la page vit dans un cadre d'une autre origine, que seuls les sites de `widget_origins` peuvent montrer.
 - **F-WIDGET-8** : mention **« Assistant IA »** visible dès que le bot génère une réponse (AI Act art. 50), et bouton « Parler à l'équipe » toujours accessible.
 - **AC-WIDGET-1** : 100 soumissions par minute depuis une même IP : au-delà de la limite, toutes sont refusées (HTTP 429), sans création de conversation.
-- **AC-WIDGET-2** : la taille gzip est vérifiée en CI (échec au-delà de 30 Ko).
+- **AC-WIDGET-2** : la taille des scripts est vérifiée en CI (échec au-delà de 30 Kio sans compression).
 - **AC-WIDGET-3** : Playwright en FR, AR et EN, avec capture en RTL ; axe-core sans erreur critique.
 - **AC-WIDGET-4** : l'accusé de réception ne contient aucune chaîne fournie par l'utilisateur (propriété).
 - **AC-WIDGET-5** : la réponse HTTP de création ne contient aucun jeton de suivi, et le widget n'écrit rien dans le stockage du site hôte (test E2E).

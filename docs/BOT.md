@@ -102,7 +102,7 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 | Fichier d'échange | `kb::bot_format` | JSON canonique numéroté par format. Tout ancien format reste lisible ; un format futur est refusé en bloc. Le lecteur d'un nouveau format est livré une version avant son écrivain |
 | Stockage | `store::bot`, `store::bot_review` | Changements en attente, versions en ajout seul, pointeur, relecture et empreinte du contenu, compteurs, signalements |
 | Écran | `web::kb_bot` | Gabarits askama, htmx, un script court sans dépendance |
-| Composant de parcours | `widget/` | Suit la table d'écrans reçue ; ne contient aucune règle de parcours |
+| Composant de parcours (prévu) | `web` | Page qui contient tous les écrans de la table, rendus par le serveur, un seul visible, dans le cadre du formulaire (ADR 0024) ; un script court montre l'écran suivant, sans aucune règle de parcours |
 | Bibliothèque | `store::responses` (P1-T12) | Réponses partagées avec les macros |
 
 - Seule la vérification (`domain::bot`) crée un bot « prêt » ; aucun décodage ne le peut (type à champs privés, comme `Decided`).
