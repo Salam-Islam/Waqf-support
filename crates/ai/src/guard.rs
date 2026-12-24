@@ -196,6 +196,8 @@ const NOONS: &str = "midi minuit noon midnight";
 const TAILS: &str =
     "demie demi quart matin soir صباحا مساء ظهرا فجرا ليلا عصرا والنصف والربع والثلث ربعا ثلثا ونصف وربع";
 const GLUE: &str = "et moins le du de l apres الا";
+/// Mots, à partir d'un nom de prière, où un nombre seul est une heure.
+const NEAR_PRAYER: u8 = 4;
 /// Ce qui suit une quantité, pas une heure (« deux écrans », « 10 minutes »).
 const UNITS: &str = "minute minutes min mins mn jour jours day days semaine semaines week weeks mois month months seconde secondes \
      seconds fois times ecran ecrans screen screens mosquee mosquees mosque mosques prieres prayers دقيقه دقائق يوم ايام مرات شاشات";
@@ -216,6 +218,14 @@ fn small(token: Option<&Token<'_>>) -> Option<u32> {
         Some(Token::Number(digits)) if digits.len() <= 2 => digits.parse().ok(),
         _ => None,
     }
+}
+
+/// Heure et minutes collées (`0545`, `545`) ; vrai si elle peut être une année.
+fn glued(token: Option<&Token<'_>>) -> Option<bool> {
+    let Some(Token::Number(digits)) = token else { return None };
+    let value: u32 = digits.parse().ok()?;
+    let clock = (3..=4).contains(&digits.len()) && value / 100 <= 24 && value % 100 < 60;
+    clock.then_some(digits.len() == 4 && (1900..2100).contains(&value))
 }
 
 fn minutes(token: Option<&Token<'_>>) -> bool {
@@ -324,7 +334,15 @@ impl<'a> Place<'a> {
             if past || word_in(at(1), "past to") && hour % 5 == 0 && word_in(at(2), NUMBER_WORDS) {
                 return 3;
             }
-            return usize::from((self.near || said) && !word_in(at(1), UNITS));
+            // « 1. Débranchez » sous « Horaires de prière : » est une liste.
+            let bullet = self.at == 0 && (sign_is(at(1), '.') || sign_is(at(1), ')'));
+            return usize::from((self.near || said) && !bullet && !word_in(at(1), UNITS));
+        }
+        // « 0545 », « 545 ». Loin du nom de prière, un nombre qui se lit comme une année n'en est pas une.
+        if let Some(year) = glued(at(0)) {
+            let named = matches!(self.before(), Some(Token::Word(word)) if any_listed(word, PRAYERS));
+            let known = said || named || (self.line || expected) && !year;
+            return usize::from(known && !word_in(at(1), UNITS));
         }
         // En lettres : « dix-sept heures », « five o'clock », « half past five », « الساعة الخامسة ».
         let linked = |n: usize| n > 0 && (sign_is(at(n), '-') || word_in(at(n), "et and past to"));
@@ -351,12 +369,17 @@ impl<'a> Place<'a> {
 /// ce que l'agent verra (gras et liens déjà retirés).
 #[must_use]
 pub fn times(text: &str) -> Vec<String> {
-    text.lines().flat_map(line_times).collect()
+    // Un nom de prière vaut aussi pour la ligne suivante (« Fajr : » puis « 5.45 »).
+    let (mut found, mut carried) = (Vec::new(), (false, 0));
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        carried = line_times(line, carried, &mut found);
+    }
+    found
 }
 
-fn line_times(line: &str) -> Vec<String> {
+/// Ajoute les heures de la ligne ; `carried` et le retour : portée d'un nom de prière de la ligne d'avant, puis de celle-ci.
+fn line_times(line: &str, carried: (bool, u8), found: &mut Vec<String>) -> (bool, u8) {
     let text = readable(line);
-    let mut found = Vec::new();
     for (n, c) in text.char_indices() {
         let next = text.get(n + c.len_utf8()..).and_then(|rest| rest.chars().next());
         let in_clock = next.is_some_and(|c| c == ':' || c.is_numeric());
@@ -367,7 +390,8 @@ fn line_times(line: &str) -> Vec<String> {
         }
     }
     let tokens = tokens(&text);
-    let (mut next, mut line, mut near) = (0, false, 0_u8);
+    let (mut line, mut near) = carried;
+    let (mut next, mut named) = (0, false);
     for (at, token) in tokens.iter().enumerate() {
         // Déjà lu avec une heure ou une version.
         if at < next {
@@ -390,11 +414,12 @@ fn line_times(line: &str) -> Vec<String> {
             continue;
         }
         match token {
-            Token::Word(word) if any_listed(word, PRAYERS) => (line, near) = (true, 4),
+            Token::Word(word) if any_listed(word, PRAYERS) => (line, near, named) = (true, NEAR_PRAYER, true),
             Token::Sign(_) => {}
             _ => near = near.saturating_sub(1),
         }
         next = at + version;
     }
-    found
+    // Au-delà du nom, un nombre seul en début de ligne est plutôt une puce ou une quantité.
+    (named, if near == NEAR_PRAYER { near } else { 0 })
 }

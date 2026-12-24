@@ -4,7 +4,7 @@ use ai::guard::{Reserved, mosque_account, question, religious, times};
 use proptest::prelude::*;
 
 /// Phrases qui donnent une heure.
-const TIMES: [&str; 77] = [
+const TIMES: [&str; 87] = [
     "à 17:30",
     "à 17.30",
     "à 17h30",
@@ -70,6 +70,16 @@ const TIMES: [&str; 77] = [
     "à 17⁚30",
     "à 17–30",
     "at 5٫45",
+    "Fajr : 0545",
+    "Fajr 545",
+    "at 0545",
+    "Fajr (en été à Lyon) 0545",
+    "الفجر ٠٥٤٥",
+    "Fajr 2026",
+    "Fajr :\n5.45",
+    "Fajr :\n\n0545",
+    "**Fajr**\n5 45",
+    "Fajr en été\n5.45",
     "à 17.30. Merci",
     "version 17h",
     "version 5 pm",
@@ -85,7 +95,7 @@ const TIMES: [&str; 77] = [
 ];
 
 /// Phrases sans heure : versions, durées en jours, quantités, réglages.
-const NOT_TIMES: [&str; 36] = [
+const NOT_TIMES: [&str; 46] = [
     "la 6.12",
     "version 2.30",
     "v2.30",
@@ -109,6 +119,16 @@ const NOT_TIMES: [&str; 36] = [
     "25:10",
     "17:65",
     "17:60",
+    "la prière en 2026",
+    "jusqu'à 2026",
+    "1080 pixels",
+    "Fajr 2560",
+    "Fajr 0560",
+    "Fajr 25",
+    "Fajr 100 fois",
+    "Horaires de prière :\n1. Débranchez\n2. Rebranchez",
+    "Horaires de prière :\n1) Débranchez",
+    "La prière\npuis\n5.45",
     "005:30",
     "les pages 17-30",
     "sept écrans et trois mosquées",

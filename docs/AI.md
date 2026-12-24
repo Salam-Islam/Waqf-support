@@ -134,7 +134,8 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   seulement, aucun signe invisible, aucune variable. Un repère qui remettrait un lien du contact est refusé, même masqué en `[EMAIL_n]`.
 - **V5** (`ai::guard::times`) : l'heure doit se lire dans l'extrait **et** dans la source entière, écrite pareil (`7:30` coupé dans `17:30`
   ne passe pas). Les gardes lisent le texte affiché (gras et liens retirés, valeurs du contact remises). `17.30` est une heure, `6.12` une
-  version ; `5.45` est une heure plus loin sur la ligne d'un nom de prière, ou après « à », « at », « الساعة ».
+  version ; `5.45` est une heure plus loin sur la ligne d'un nom de prière, ou après « à », « at », « الساعة ». `0545` aussi, sauf un nombre qui se lit comme une année. Un nom de prière vaut encore pour la
+  ligne suivante. Les heures en lettres d'une autre langue que ces trois ne sont pas vues.
   « deux heures » est lu comme une heure même pour une durée. Un chiffre d'une autre écriture que latine ou arabe compte pour une heure.
 - **V6, V7** : listes de mots, en français, anglais et arabe seulement. Dans une réponse, « compte » et « mosquée » doivent être à trois mots l'un
   de l'autre au plus ; dans une question, n'importe où. `ai::guard::question` regarde aussi la question masquée, à appeler avant le
