@@ -58,6 +58,7 @@ pub mod tag_proposals;
 pub mod tags;
 pub mod tally;
 pub mod team;
+pub mod teams;
 pub mod timeline;
 pub mod tracking;
 mod zip;

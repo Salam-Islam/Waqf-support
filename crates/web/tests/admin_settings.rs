@@ -406,3 +406,97 @@ async fn ac_p1_t13d_routing_switch_needs_right_and_audited() -> R<()> {
     assert_eq!(journal, ["agent|routing|off", "agent|routing|on"]);
     Ok(())
 }
+
+const TEAMS: &str = "/admin/routing/teams";
+
+/// Équipes : nom, version, membres (par adresse), en service ou non.
+async fn teams(pool: &PgPool) -> R<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT concat_ws('|', t.name, t.version, t.retired_at IS NULL, (SELECT string_agg(a.email::text, '+' ORDER BY a.email)
+                  FROM team_members m JOIN agents a ON a.id = m.agent_id WHERE m.team_id = t.id))
+         FROM teams t ORDER BY t.id",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// P2-T25a : seul le droit « réglages » voit la page et change une équipe ; chaque changement laisse une ligne d'audit
+/// (des nombres, jamais le nom) ; un enregistrement sans changement, périmé ou refusé n'écrit rien.
+#[tokio::test]
+async fn ac_p2_t25_team_change_needs_right_and_audited() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = account(&pool, "agent@example.org", "agent", Some(1)).await?;
+    let (viewer, viewing) = account(&pool, "viewer@example.org", "viewer", Some(2)).await?;
+    let (admin, boss) = account(&pool, "admin@example.org", "admin", Some(3)).await?;
+    let new = format!("name=Android+TV&member={agent}&member={admin}");
+    for who in [&cookie, &viewing] {
+        assert_eq!(get(&app, "/admin/routing", who).await?.0, StatusCode::NOT_FOUND);
+        assert_eq!(post(&app, TEAMS, who, &new, false).await?.0, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(teams(&pool).await?, [""; 0]);
+    assert_eq!(post(&app, TEAMS, &boss, &new, false).await?.0, StatusCode::OK);
+    assert_eq!(teams(&pool).await?, ["Android TV|1|t|admin@example.org+agent@example.org"]);
+    let id: String = sqlx::query_scalar("SELECT id::text FROM teams").fetch_one(&pool).await?;
+    let page = get(&app, "/admin/routing", &boss).await?.1;
+    assert!(page.contains(&format!(r#"value="{agent}" checked"#)) && !page.contains(&viewer), "{page}");
+
+    let one = format!("{TEAMS}/{id}");
+    let retire = format!("{one}/retire");
+    for who in [&cookie, &viewing] {
+        assert_eq!(post(&app, &one, who, "version=1&name=x", false).await?.0, StatusCode::NOT_FOUND);
+        assert_eq!(post(&app, &retire, who, "version=1", false).await?.0, StatusCode::NOT_FOUND);
+    }
+    let refusals = [
+        (TEAMS, "name=android+tv".to_owned(), StatusCode::CONFLICT, "Une équipe porte déjà ce nom."),
+        (TEAMS, "name=+".to_owned(), StatusCode::UNPROCESSABLE_ENTITY, "Il faut un nom d&#39;une seule ligne"),
+        (TEAMS, format!("name=Autre&member={viewer}"), StatusCode::CONFLICT, "ne traite plus de demandes"),
+        (&one, "version=9&name=Autre".to_owned(), StatusCode::CONFLICT, "Voici la version actuelle"),
+        (&retire, "version=9".to_owned(), StatusCode::CONFLICT, "Voici la version actuelle"),
+    ];
+    for (path, body, status, text) in refusals {
+        let (got, html) = post(&app, path, &boss, &body, false).await?;
+        assert_eq!(got, status, "{body}");
+        assert!(html.contains(text), "{body} : {html}");
+    }
+    assert_eq!(post(&app, TEAMS, &boss, "name=x&member=zz", false).await?.0, StatusCode::BAD_REQUEST);
+    let same = format!("version=1&{new}");
+    assert_eq!(post(&app, &one, &boss, &same, false).await?.0, StatusCode::OK);
+    assert_eq!(teams(&pool).await?, ["Android TV|1|t|admin@example.org+agent@example.org"], "rien de changé");
+    let changed = format!("version=1&name=%C3%89crans&member={agent}");
+    assert_eq!(post(&app, &one, &boss, &changed, false).await?.0, StatusCode::OK);
+    assert_eq!(teams(&pool).await?, ["Écrans|2|t|agent@example.org"]);
+    assert_eq!(post(&app, &retire, &boss, "version=2", false).await?.0, StatusCode::OK);
+    assert_eq!(post(&app, TEAMS, &boss, "name=%C3%89crans", false).await?.0, StatusCode::OK, "le nom est libre");
+    assert_eq!(teams(&pool).await?, ["Écrans|3|f", "Écrans|1|t"]);
+    let journal: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' ', action, details::text) FROM audit.audit_log WHERE action LIKE 'team.group.%' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let expected = [
+        r#"team.group.created {"added": 2}"#,
+        r#"team.group.updated {"added": 0, "removed": 1, "renamed": 1}"#,
+        "team.group.retired {}",
+        r#"team.group.created {"added": 0}"#,
+    ];
+    assert_eq!(journal, expected);
+    Ok(())
+}
+
+/// Au plus `TEAMS_MAX` équipes en service.
+#[tokio::test]
+async fn ac_p2_t25_teams_are_bounded() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, boss) = account(&pool, "admin@example.org", "admin", Some(1)).await?;
+    sqlx::query("INSERT INTO teams (name) SELECT 'e' || n FROM generate_series(1, $1) n")
+        .bind(i32::try_from(domain::limits::TEAMS_MAX)? - 1)
+        .execute(&pool)
+        .await?;
+    assert_eq!(post(&app, TEAMS, &boss, "name=derniere", false).await?.0, StatusCode::OK);
+    let (status, html) = post(&app, TEAMS, &boss, "name=de+trop", false).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("Il y a déjà 50 équipes") && html.contains(r#"value="de trop""#), "{html}");
+    Ok(())
+}

@@ -815,6 +815,8 @@ erDiagram
   teams {
     uuid id PK
     text name UK
+    bigint version
+    timestamptz retired_at
   }
   team_members {
     uuid team_id PK

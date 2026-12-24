@@ -24,6 +24,7 @@
 <input type="hidden" name="routing" value="{% if on %}off{% else %}on{% endif %}">
 <p><button class="button-neutral">{% if on %}{{ tr.msg("settings-routing-stop") }}{% else %}{{ tr.msg("settings-routing-start") }}{% endif %}</button></p>
 </form>
+<p><a href="/admin/routing">{{ tr.msg("routing-teams-link") }}</a></p>
 <h2>{{ tr.msg("settings-everyday") }}</h2>
 <form class="reglages-form" hx-post="/admin/settings" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="version" value="{{ version }}">
