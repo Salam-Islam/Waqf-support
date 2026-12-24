@@ -554,7 +554,7 @@ CREATE TABLE tags (id uuid PRIMARY KEY DEFAULT uuidv7(),
                    label jsonb NOT NULL,  -- {"fr","ar","en"} obligatoires, 1 à 60 caractères sans contrôle, aucune autre clé (CHECK)
                    color text NOT NULL CHECK (color ~ '^#[0-9a-f]{6}$'), archived_at timestamptz,
                    created_at timestamptz NOT NULL DEFAULT now(),
-                   -- 0111 (P2-T26a) : texte d'aide (300 au plus, sans contrôle), numéro de modification, fusion (une archivée seulement).
+                   -- 0114 (P2-T26a) : texte d'aide (300 au plus, sans contrôle), numéro de modification, fusion (une archivée seulement).
                    description text NOT NULL DEFAULT '', version bigint NOT NULL DEFAULT 1, merged_into uuid REFERENCES tags(id));
 -- État : Existe (migration 0019).
 CREATE TABLE conversation_tags (conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
