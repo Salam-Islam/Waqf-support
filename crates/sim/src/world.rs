@@ -267,6 +267,7 @@ impl World {
                 actors.push((id, role));
             }
         }
+        repo.set_present((1..=5).map(agent).collect::<Result<_, _>>()?);
         let mut tags = Vec::new();
         for (n, state) in (1..).zip([TagState::Active, TagState::Active, TagState::Archived]) {
             let id = TagId::parse(&format!("0190a8f0-0000-7000-8000-b{n:011x}")).map_err(|e| e.to_string())?;
@@ -398,7 +399,9 @@ impl World {
                 match ingested.map_err(|e| self.fail("réception", e))? {
                     Ingested::Opened(id) => {
                         let State::Opened(born) = self.load(id)? else { return Err(self.fail("réception", id)) };
-                        self.born.insert(id, (*born, 0));
+                        // La répartition a déjà pu la donner : une décision de la réception.
+                        let decisions = born.version().get();
+                        self.born.insert(id, (*born, decisions));
                         self.ingested.insert(mail.key);
                     }
                     Ingested::Added(id) => {
@@ -896,33 +899,33 @@ mod tests {
         let report = |seed| run(seed, Config::default(), testkit::active_principal).map_err(|v| v.to_string());
         let one = Report {
             steps: 300,
-            crashes: 5,
-            conversations: 27,
-            emails: 39,
-            sent: 18,
+            crashes: 6,
+            conversations: 26,
+            emails: 38,
+            sent: 38,
             unknown: 3,
-            replies: 18,
-            refused_replies: 9,
-            cancelled_replies: 2,
-            alerts: 0,
-            decisions: 65,
-            elapsed_secs: 695_520,
-            trace: 17_679_182_313_152_573_139,
+            replies: 16,
+            refused_replies: 8,
+            cancelled_replies: 1,
+            alerts: 2,
+            decisions: 88,
+            elapsed_secs: 701_700,
+            trace: 16_192_658_095_155_221_768,
         };
         let forty_two = Report {
             steps: 300,
-            crashes: 3,
-            conversations: 35,
-            emails: 48,
-            sent: 15,
-            unknown: 2,
-            replies: 13,
-            refused_replies: 7,
+            crashes: 4,
+            conversations: 31,
+            emails: 45,
+            sent: 37,
+            unknown: 3,
+            replies: 11,
+            refused_replies: 5,
             cancelled_replies: 0,
-            alerts: 0,
-            decisions: 59,
-            elapsed_secs: 1_318_800,
-            trace: 9_320_284_546_475_677_122,
+            alerts: 1,
+            decisions: 84,
+            elapsed_secs: 1_263_360,
+            trace: 1_372_159_897_732_591_154,
         };
         assert_eq!(report(1)?, one);
         assert_eq!(report(42)?, forty_two);

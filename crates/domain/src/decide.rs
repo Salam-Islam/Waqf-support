@@ -99,6 +99,12 @@ pub enum Command {
         cap: CanAssign,
         agent: AgentId,
     },
+    /// La répartition donne une nouvelle demande à `agent` (P1-T13d, F-COLLAB-6), au nom du système : seulement ouverte et
+    /// sans assigné. Refusée sans effet si quelqu'un l'a déjà.
+    Route {
+        cap: CanIngest,
+        agent: AgentId,
+    },
     /// Rend la demande à l'équipe : plus d'assigné ; refusée sans effet s'il n'y en a pas.
     Unassign {
         cap: CanAssign,
@@ -284,6 +290,7 @@ fn command_actor(command: &Command) -> Actor {
         | Command::RecordPublicReplyFailed { .. }
         | Command::RecordPublicReplyBounced { .. }
         | Command::SetLanguageFromEmail { .. }
+        | Command::Route { .. }
         | Command::WakeSnoozed
         | Command::ReleaseAssignee
         | Command::AutoResolve { .. }
@@ -356,7 +363,11 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         }
         Command::ReceiveMessage { .. } => return received_events(conversation, now),
         Command::Assign { agent, .. } if conversation.assignee == Some(agent) => return Err(DomainError::NoChange),
-        Command::Assign { agent, .. } => return Ok(vec![Event::Assigned { agent }]),
+        Command::Route { .. } if conversation.assignee.is_some() => return Err(DomainError::NoChange),
+        Command::Route { .. } if conversation.status != ConversationStatus::Open => {
+            return Err(DomainError::InvalidTransition);
+        }
+        Command::Assign { agent, .. } | Command::Route { agent, .. } => return Ok(vec![Event::Assigned { agent }]),
         Command::ReleaseAssignee
             if !matches!(
                 conversation.status,

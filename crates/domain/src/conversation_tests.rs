@@ -387,6 +387,21 @@ fn ac_p1_t11_release_only_live_requests() {
     }
 }
 
+/// P1-T13d : la répartition ne donne qu'une demande ouverte et sans assigné ; elle ne la reprend jamais à quelqu'un.
+#[test]
+fn ac_p1_t13d_routing_only_gives_an_open_unassigned_request() {
+    let route = |n| Command::Route { cap: CanIngest::for_reception_job(), agent: agent(n) };
+    let decided = decide(&opened(), route(2), t(1)).unwrap();
+    assert_eq!((decided.actor(), decided.events()), (Actor::System, &[Event::Assigned { agent: agent(2) }][..]));
+    let (taken, _) = execute(&opened(), Command::Assign { cap: handler(1), agent: agent(1) }, t(1)).unwrap();
+    for n in [1, 2] {
+        assert_eq!(decide_events(&taken, route(n), t(2)), Err(DomainError::NoChange), "déjà prise");
+    }
+    let (spam, _) =
+        execute(&opened(), Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() }, t(1)).unwrap();
+    assert_eq!(decide_events(&spam, route(2), t(2)), Err(DomainError::InvalidTransition), "indésirable");
+}
+
 #[test]
 fn ac_p0_t3_note_assign_tag() {
     let state = opened();
@@ -458,6 +473,7 @@ enum Spec {
     Open,
     AddNote(u128),
     Assign(u128, u128),
+    Route(u128),
     Unassign(u128),
     Release,
     Tag(u128),
@@ -496,6 +512,7 @@ impl Spec {
             Spec::Open => Command::Open { cap: CanIngest::for_reception_job(), id: conv_id() },
             Spec::AddNote(n) => Command::AddNote { cap: noter(n) },
             Spec::Assign(by, n) => Command::Assign { cap: handler(by), agent: agent(n) },
+            Spec::Route(n) => Command::Route { cap: CanIngest::for_reception_job(), agent: agent(n) },
             Spec::Unassign(by) => Command::Unassign { cap: handler(by) },
             Spec::Release => Command::ReleaseAssignee,
             Spec::Tag(n) => Command::Tag { cap: handler(1), tag: tag(n) },
@@ -532,6 +549,7 @@ fn any_command() -> impl Strategy<Value = Spec> {
         Just(Spec::Open),
         (1_u128..4).prop_map(Spec::AddNote),
         (1_u128..4, 1_u128..4).prop_map(|(by, n)| Spec::Assign(by, n)),
+        (1_u128..4).prop_map(Spec::Route),
         (1_u128..4).prop_map(Spec::Unassign),
         Just(Spec::Release),
         (1_u128..4).prop_map(Spec::Tag),
@@ -592,6 +610,7 @@ fn rank(command: &Command) -> usize {
         Command::AutoResolve { .. } => 22,
         Command::AutoClose { .. } => 23,
         Command::RecordPublicReplyBounced { .. } => 24,
+        Command::Route { .. } => 25,
     }
 }
 
@@ -602,7 +621,7 @@ fn ac_p0_t3_any_command_covers_every_command() {
     let state = opened();
     let seen: std::collections::BTreeSet<usize> =
         (0..2_000).map(|_| rank(&any_command().new_tree(&mut runner).unwrap().current().build(&state))).collect();
-    assert_eq!(seen, (0..25).collect());
+    assert_eq!(seen, (0..26).collect());
 }
 
 proptest! {

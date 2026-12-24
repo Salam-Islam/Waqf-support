@@ -469,7 +469,7 @@ pub const TEAM_SIGNATURE_MAX_CHARS: usize = 300;
 pub const TEAM_SIGNATURE_MAX_LINES: usize = 4;
 
 /// L'association (P2-T34) : son nom, son hébergeur et sa messagerie, sur une ligne ; son adresse a les bornes d'une signature.
-/// Durée des sauvegardes, en jours. Mêmes bornes en base (migration 0121).
+/// Durée des sauvegardes, en jours. Mêmes bornes en base (migration 0123).
 pub const ORGANISATION_LINE_MAX_CHARS: usize = 120;
 pub const BACKUP_DAYS_MAX: u16 = 3_650;
 
@@ -702,6 +702,9 @@ pub const TAG_PROPOSALS_PER_AGENT: usize = 5;
 pub const TAG_PROPOSALS_MAX: usize = 100;
 /// Tri d'une conversation (P1-T11a) : agents proposés à l'assignation, au plus.
 pub const ASSIGNABLE_AGENTS_MAX: usize = 200;
+/// Un email daté de plus longtemps n'est donné à personne (P1-T13d) : c'est une ancienne boîte relevée pour la première
+/// fois, pas une demande qui arrive.
+pub const ROUTING_MAX_AGE: Duration = Duration::from_hours(7 * 24);
 /// Tri d'une conversation : durée du report par défaut (« Reporter », touche z), en secondes (24 h).
 pub const SNOOZE_PRESET_SECS: u64 = 86_400;
 /// Tri d'une conversation (P1-T20b) : délais de report proposés, en secondes (1 h, 4 h, 24 h, 3 jours, 7 jours) ;

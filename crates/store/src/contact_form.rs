@@ -17,6 +17,7 @@ use crate::attachments::{self, StoredFile};
 use crate::blobs;
 use crate::conversation::{Change, RepoError, insert_events, notify, write_change};
 use crate::reply_files;
+use crate::routing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use = "un défi déjà utilisé ou échu doit faire refuser la demande"]
@@ -104,6 +105,8 @@ where
         put().await?;
         attachments::insert(&mut tx, &message, &stored, now).await?;
     }
+    // Après les fichiers : l'agent choisi n'attend pas leur rangement pour changer sa présence.
+    routing::give(&mut tx, conversation, now, |opened, agent| request.route(opened, agent, now)).await?;
     let mut acked = Acked::Not;
     if let Some((mailbox, to)) = ack {
         acked = ack::enqueue_form(&mut tx, &to, &message, mailbox, now).await?;

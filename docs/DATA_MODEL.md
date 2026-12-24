@@ -740,7 +740,8 @@ CREATE TABLE service_settings (
   signature_fr       signature_text,
   signature_ar       signature_text,
   signature_en       signature_text,
-  -- Association (migration 0121, P2-T34), imprimée dans la politique publique ; entière ou NULL, avec sa propre version.
+  routing_on         boolean NOT NULL DEFAULT true,  -- répartition des nouvelles demandes (migration 0121, P1-T13d)
+  -- Association (migration 0123, P2-T34), imprimée dans la politique publique ; entière ou NULL, avec sa propre version.
   -- Domaine `organisation_line` : 1 à 120 caractères, une ligne, mêmes refus que `signature_text`. Journal : jamais le texte.
   org_version        bigint NOT NULL DEFAULT 0,
   org_name           organisation_line,

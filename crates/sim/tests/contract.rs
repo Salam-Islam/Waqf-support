@@ -984,7 +984,7 @@ mod memory {
         assert_eq!(sqlstate(&repo.ingest(EmailKey(3), None, id(1)?, None, now(1)?)), Some("23505"));
         assert_eq!(repo.ingest(EmailKey(4), Some(id(1)?), id(3)?, None, now(2)?)?, Ingested::Added(id(1)?));
         assert_eq!(repo.emails().into_iter().collect::<Vec<_>>(), [(EmailKey(1), id(1)?), (EmailKey(4), id(1)?)]);
-        let small = MemoryRepo::with_max_rows(3);
+        let small = MemoryRepo::with_max_rows(5);
         small.ingest(EmailKey(1), None, id(1)?, None, now(0)?)?;
         let full = small.ingest(EmailKey(2), Some(id(1)?), id(2)?, None, now(1)?);
         assert!(matches!(&full, Err(e) if e.is_outage()), "{full:?}");

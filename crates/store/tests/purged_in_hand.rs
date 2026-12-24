@@ -44,7 +44,12 @@ fn email(message_id: &str, from: &str) -> ParsedEmail {
 }
 
 fn caps() -> ReceptionCaps {
-    ReceptionCaps { open: reception_capability(), status: reception_capability(), language: reception_capability() }
+    ReceptionCaps {
+        open: reception_capability(),
+        status: reception_capability(),
+        language: reception_capability(),
+        routing: reception_capability(),
+    }
 }
 
 /// Le pool de l'application : chaque connexion agit en `app_rw`.
