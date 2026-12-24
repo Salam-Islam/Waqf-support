@@ -19,6 +19,7 @@ mod clock;
 pub mod contact_challenge;
 mod contact_files;
 mod contact_form;
+mod contact_page;
 mod conversation_page;
 mod csrf;
 mod done;
@@ -103,7 +104,7 @@ use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
 use crate::inbox::Nav;
 
 pub use clock::SystemClock;
-pub use contact_form::{ContactForm, ContactFormError};
+pub use contact_form::{ContactForm, ContactFormError, PrivacyUrl};
 pub use i18n::I18nError;
 pub use settings::{CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings, SettingsError};
 
@@ -629,10 +630,11 @@ fn build(
                 .post(help_feedback::send)
                 .layer(DefaultBodyLimit::max(limits::ARTICLE_FEEDBACK_FORM_MAX_BYTES)),
         )
-        // Formulaire de contact public (P3-T1d), et page de suivi (P3-T3b), hors CSRF : ni cookie ni session n'y
+        // Formulaire de contact public (P3-T1d), sa page (P3-T2a) et page de suivi (P3-T3b), hors CSRF : ni cookie ni session n'y
         // sont lus, donc rien à usurper ; chacune vérifie l'origine et borne le corps. 404 sans réglage.
-        .route("/w/v1/challenge", get(contact_form::challenge).options(contact_form::preflight))
-        .route("/w/v1/conversations", post(contact_form::submit).options(contact_form::preflight))
+        .route("/w/v1/form", get(contact_page::page))
+        .route("/w/v1/challenge", get(contact_form::challenge))
+        .route("/w/v1/conversations", post(contact_form::submit))
         .route("/w/v1/track/{token}", get(tracking_page::page).post(tracking_page::act))
         // Une ligne de journal par requête, de champs fixes (P2-T19) : gabarit de route, jamais l'URL réelle.
         .layer(from_fn(access_log::layer))
@@ -667,7 +669,7 @@ async fn readyz(State(state): State<AppState>) -> Response {
 }
 
 async fn security_headers(mut res: Response) -> Response {
-    // L'iframe d'un email (P1-T6c) garde sa CSP et sa politique de Referer, plus strictes ; le reste s'applique.
+    // L'iframe d'un email (P1-T6c) et la page du formulaire (P3-T2a) gardent leur CSP et leur politique de Referer ; le reste s'applique.
     let own = res.extensions().get::<frame::OwnPolicy>().is_some();
     for (name, value) in SECURITY_HEADERS {
         if !(own && matches!(name, "content-security-policy" | "referrer-policy")) {

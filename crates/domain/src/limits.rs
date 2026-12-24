@@ -795,6 +795,7 @@ pub const RESPONSE_FORM_MAX_BYTES: usize = 96 * KIB;
 /// l'envoi au modèle (téléphone, IBAN, carte) ; en dessous, une version ou un petit code reste lisible.
 pub const AI_REDACT_MIN_DIGITS: usize = 7;
 /// IA : texte d'un contact masqué en une fois, en caractères au plus (le masquage refuse au-delà, sans rien parcourir).
+/// Valeur du profil local (`ai::profile`), comme la sortie, la requête, le contexte et la question plus bas.
 pub const AI_REDACT_MAX_CHARS: usize = 8_000;
 /// IA : valeurs du contact déjà connues (nom, adresse) cherchées dans son texte, au plus.
 pub const AI_REDACT_KNOWN_MAX: usize = 20;
@@ -918,6 +919,19 @@ pub const BOT_TABLE_ROWS_MAX: usize = 20_000;
 pub const BOT_TABLE_MAX_BYTES: usize = 256 * KIB;
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
+/// IA (ADR 0025 §1) : plafonds d'un profil de modèle, quel que soit le modèle. Contexte en jetons.
+pub const AI_CONTEXT_TOKENS_CEILING: u32 = 200_000;
+/// IA : sortie d'un appel, en jetons, au plus (tient largement sous `AI_REPLY_MAX_BYTES`).
+pub const AI_OUTPUT_TOKENS_CEILING: u32 = 16_000;
+const _: () = assert!(AI_OUTPUT_TOKENS_CEILING as usize * 8 <= AI_REPLY_MAX_BYTES);
+/// IA : texte masqué en une fois, en caractères, au plus pour le plus gros profil (mémoire et temps du masquage).
+pub const AI_REDACT_CHARS_CEILING: usize = 200_000;
+/// IA : jetons d'entrée qu'un profil doit laisser, au moins ; en dessous, sa sortie est trop grande pour son contexte.
+pub const AI_INPUT_TOKENS_MIN: u32 = 1_000;
+/// IA : part du contexte laissée en marge (gabarit de discussion du serveur, écart de l'estimation) : un huitième.
+pub const AI_CONTEXT_MARGIN_DIVISOR: u32 = 8;
+/// IA : nom d'un profil de modèle, en caractères au plus.
+pub const AI_PROFILE_NAME_MAX_CHARS: usize = 40;
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
 pub const AI_SCRIPTED_REQUESTS_MAX: usize = 1_000;
 /// IA : corps de la réponse HTTP du modèle, au plus (un brouillon fait au plus quelques Kio ; le raisonnement est inclus).
