@@ -6066,3 +6066,56 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
   expect(sql("SELECT auto_close_hours, raw_days, sent_file_days, lasting_version FROM service_settings")).toBe("8760|3650|0|2");
   expect(problems.filter((text) => !/409 \(Conflict\)/.test(text))).toEqual([]);
 });
+
+test("ac_p2_t8b_erase_screen_e2e", async ({ browser }, info) => {
+  // P2-T8b2 (F-CONTACT-4) : du panneau d'une demande à la page d'effacement, puis avec la clé. Français et arabe, clair
+  // et sombre, large et téléphone, axe sans violation. Données inventées.
+  const number = `WS-${sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('Safia') RETURNING id),
+         e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'safia@example.net', id FROM c)
+    INSERT INTO conversations (contact_id, channel, subject, status, status_since)
+    SELECT id, 'email', 'Demande de Safia', 'open', now() FROM c RETURNING number`)}`;
+  const words = {
+    fr: { link: "Effacer cette personne", title: "Effacer une personne" },
+    ar: { link: "محو بيانات هذا الشخص", title: "محو بيانات شخص" },
+  } as const;
+  for (const [language, colorScheme, width] of [["fr", "light", 1440], ["ar", "dark", 1440], ["fr", "dark", 390], ["ar", "light", 390]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    if (width > 390) {
+      await tab.goto(`/c/${number}`);
+      await tab.getByRole("link", { name: w.link }).click();
+    } else await tab.goto(`/c/${number}/erase`);
+    await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
+    await expect(tab.locator("#main")).toContainText("safia@example.net");
+    await expect(tab.locator("#erase-person button")).toBeHidden();
+    const name = `p2-t8b-${language}-${colorScheme}-${width}`;
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} : rien ne déborde`).toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${name} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
+    await context.close();
+  }
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto(`/c/${number}/erase`);
+  await page.locator("#reauth button").click();
+  await expect(page.locator("#erase-person button")).toBeVisible();
+  const shown = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(shown.violations.map((v) => `${v.id} (${v.nodes.length})`)).toEqual([]);
+  // Une fiche liée apparue depuis la page fait refuser, sans rien effacer.
+  sql(`WITH c AS (INSERT INTO contacts (unverified_email) VALUES ('safia@example.net') RETURNING id)
+       INSERT INTO contact_emails (email, contact_id) SELECT 'safia-autre@example.net', id FROM c`);
+  await page.locator("#erase-person button").click();
+  await expect(page.locator("#enrol-status")).toContainText("cette fiche a changé");
+  problems.length = 0;
+  await page.goto(`/c/${number}/erase`);
+  await expect(page.getByText("Une autre fiche utilise une de ces adresses.")).toBeVisible();
+  await page.locator("#reauth button").click();
+  await page.locator("#erase-person button").click();
+  await expect(page.getByText("Cette personne est effacée.")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("p2-t8b-fait.png") });
+  expect(sql("SELECT count(*) FROM contact_emails WHERE email = 'safia@example.net'")).toBe("0");
+  await page.goto(`/c/${number}`);
+  await expect(page.locator("#main")).not.toContainText("Safia");
+  expect(problems).toEqual([]);
+});

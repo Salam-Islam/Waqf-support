@@ -913,6 +913,16 @@ help-missing = This page does not exist or is no longer online. Check the addres
 help-busy-title = Page unavailable for now
 help-busy = Reload the page in one minute.
 help-home = All answers
+contact-form-received = Your request has arrived. A confirmation email will come from { $v } (only one a day, even for several requests). If it does not arrive, check the address you typed, as we will reply to it, and your spam folder, or write to us at { $v }.
+contact-form-refused = Your request could not be sent. Reload the page and try again, or write to us at { $v }.
+contact-form-challenge = The automatic check is no longer valid. Try again.
+contact-form-email = This email address is not valid.
+contact-form-email-disposable = Disposable email addresses are not accepted: our answer would not reach you.
+contact-form-message-empty = Write your message before sending.
+contact-form-message-too-long = Your message is too long: 5,000 characters at most.
+contact-form-key-reused = This request has changed since it was first sent. Reload the page and try again.
+contact-form-too-many = Too many requests right now. Try again later, or write to us at { $v }.
+contact-form-unavailable = The form is not responding. Try again, or write to us at { $v }.
 
 # Page des réglages (P2-T8a)
 settings-title = Delays and retention
@@ -967,3 +977,30 @@ setting-sla_urgent_resolution_hours = resolution, urgent priority
 settings-warn-sent = A sent file loses its content; its name and size stay in the request.
 settings-warn-never-closed = Automatic closing is set to “never”: requests do not close, so their sent files will not be deleted.
 settings-pace = Closing starts within a minute, deletion within the hour, then in small batches. Setting “never” again stops the rest.
+
+# Effacement d'une personne (P2-T8b2)
+erase-link = Erase this person
+erase-title = Erase a person
+erase-name = Name
+erase-addresses = Addresses
+erase-requests = Requests
+erase-messages = Messages and notes
+erase-files = Files
+erase-following = Records created with the same unconfirmed address, erased too: { $v }.
+erase-linked = Another record uses one of these addresses. That record and its requests stay. Open it, and erase it too only once you have checked that it is the same person and that the request comes from them.
+erase-unproven = Someone else may have written under one of these addresses: it is not confirmed for every email received. First check that the erasure request really comes from this person.
+erase-no-request = A record without any request
+erase-gone = Their name, addresses, the text of their requests, our replies, our notes, drafts and the files disappear from this tool, with no way back.
+erase-kept = Empty requests remain, with their number and dates, for the team figures.
+erase-mailbox-first = Write down their addresses before erasing: you will then have to delete their emails and our replies by hand in the mailbox itself: inbox, junk, sent and trash.
+erase-mailbox = Their emails and our replies still have to be deleted by hand in the mailbox itself: inbox, junk, sent and trash.
+erase-elsewhere = Messages they wrote in someone else's request, erased too: { $v }.
+erase-by-others = Messages from other senders in their requests, erased too: { $v }.
+erase-unsure = not confirmed
+erase-copies = Existing backups keep this data until they are replaced.
+erase-confirm = Erase forever
+erase-done = This person has been erased.
+erase-done-next = Their files go within the next few minutes, as do the unconfirmed records announced before erasing. Another record pointed out before erasing stays. If this person writes again, a new record is created.
+erase-error = Nothing was erased. Try again.
+erase-conflict = Nothing was erased: this record changed in the meantime. Reload the page.
+erase-busy = Nothing was erased: a reply is being sent or a received email is waiting to be processed. Cancel the reply, or try again later.

@@ -913,6 +913,16 @@ help-missing = Cette page n'existe pas ou n'est plus en ligne. Vérifiez l'adres
 help-busy-title = Page indisponible pour le moment
 help-busy = Rechargez la page dans une minute.
 help-home = Toutes les réponses
+contact-form-received = Votre demande est bien arrivée. Un email de confirmation vous parviendra de { $v } (un seul par jour, même pour plusieurs demandes). S'il manque, vérifiez l'adresse saisie, car nous vous répondrons à celle-ci, et vos indésirables, ou écrivez-nous à { $v }.
+contact-form-refused = Votre demande n'a pas pu être envoyée. Rechargez la page et réessayez, ou écrivez-nous à { $v }.
+contact-form-challenge = La vérification automatique n'est plus valable. Réessayez.
+contact-form-email = Cette adresse email n'est pas valide.
+contact-form-email-disposable = Les adresses email jetables ne sont pas acceptées : notre réponse ne vous parviendrait pas.
+contact-form-message-empty = Écrivez votre message avant d'envoyer.
+contact-form-message-too-long = Votre message est trop long : 5 000 caractères au plus.
+contact-form-key-reused = Cette demande a changé depuis son premier envoi. Rechargez la page et réessayez.
+contact-form-too-many = Trop de demandes en ce moment. Réessayez plus tard, ou écrivez-nous à { $v }.
+contact-form-unavailable = Le formulaire ne répond pas. Réessayez, ou écrivez-nous à { $v }.
 
 # Page des réglages (P2-T8a)
 settings-title = Délais et conservation
@@ -967,3 +977,30 @@ setting-sla_urgent_resolution_hours = résolution, priorité urgente
 settings-warn-sent = Un fichier envoyé perd son contenu ; son nom et sa taille restent dans la demande.
 settings-warn-never-closed = La fermeture automatique est sur « jamais » : les demandes ne se ferment pas, donc leurs fichiers envoyés ne seront pas supprimés.
 settings-pace = La fermeture commence dans la minute, la suppression dans l'heure, puis par petits lots. Remettre « jamais » arrête la suite.
+
+# Effacement d'une personne (P2-T8b2)
+erase-link = Effacer cette personne
+erase-title = Effacer une personne
+erase-name = Nom
+erase-addresses = Adresses
+erase-requests = Demandes
+erase-messages = Messages et notes
+erase-files = Fichiers
+erase-following = Fiches créées avec la même adresse non confirmée, effacées aussi : { $v }.
+erase-linked = Une autre fiche utilise une de ces adresses. La fiche et ses demandes restent. Ouvrez-la, et effacez-la aussi seulement si vous avez vérifié que c'est la même personne et que la demande vient d'elle.
+erase-unproven = Quelqu'un d'autre a pu écrire sous une de ces adresses : elle n'est pas confirmée pour tous les emails reçus. Vérifiez d'abord que la demande d'effacement vient bien de cette personne.
+erase-no-request = Une fiche sans demande
+erase-gone = Son nom, ses adresses, le texte de ses demandes, nos réponses, nos notes, les brouillons et les fichiers disparaissent de cet outil, sans retour possible.
+erase-kept = Il reste les demandes vides, avec leur numéro et leurs dates, pour les chiffres de l'équipe.
+erase-mailbox-first = Notez ses adresses avant d'effacer : il faudra ensuite supprimer à la main ses emails et nos réponses dans la boîte mail elle-même : réception, indésirables, envoyés et corbeille.
+erase-mailbox = Il reste à supprimer à la main ses emails et nos réponses dans la boîte mail elle-même : réception, indésirables, envoyés et corbeille.
+erase-elsewhere = Messages qu'elle a écrits dans la demande de quelqu'un d'autre, effacés aussi : { $v }.
+erase-by-others = Messages d'autres expéditeurs dans ses demandes, effacés aussi : { $v }.
+erase-unsure = non confirmée
+erase-copies = Les sauvegardes déjà faites gardent ces données jusqu'à leur remplacement.
+erase-confirm = Effacer pour toujours
+erase-done = Cette personne est effacée.
+erase-done-next = Ses fichiers partent dans les minutes qui suivent, comme les fiches non confirmées annoncées avant l'effacement. Une autre fiche signalée avant l'effacement reste. Si cette personne écrit de nouveau, une nouvelle fiche est créée.
+erase-error = Rien n'a été effacé. Réessayez.
+erase-conflict = Rien n'a été effacé : cette fiche a changé entre-temps. Rechargez la page.
+erase-busy = Rien n'a été effacé : une réponse est en cours d'envoi ou un email reçu attend son traitement. Annulez la réponse, ou réessayez plus tard.

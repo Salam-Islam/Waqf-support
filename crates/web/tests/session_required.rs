@@ -22,7 +22,7 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 /// Routes servies sans session, et rien d'autre. En ajouter une se décide (SECURITY §3), une par une.
-const PUBLIC: [&str; 19] = [
+const PUBLIC: [&str; 23] = [
     "GET /",
     "GET /healthz",
     "GET /invitation/{token}",
@@ -32,6 +32,11 @@ const PUBLIC: [&str; 19] = [
     "GET /readyz",
     "GET /static/{file}",
     "GET /tasksz",
+    // Formulaire de contact public (P3-T1d) : 404 sans réglage, comme ici ; ni cookie ni session n'y sont lus.
+    "GET /w/v1/challenge",
+    "OPTIONS /w/v1/challenge",
+    "OPTIONS /w/v1/conversations",
+    "POST /w/v1/conversations",
     "GET /{lang}",
     "GET /{lang}/{collection}",
     "GET /{lang}/{collection}/{slug}",
@@ -77,10 +82,13 @@ fn routes() -> R<BTreeSet<String>> {
     let mut found = BTreeSet::new();
     for route in built.split(".route(").skip(1) {
         let path = route.trim_start().strip_prefix('"').and_then(|r| r.split('"').next()).ok_or("chemin")?;
-        let methods: Vec<&str> =
-            [("get(", "GET"), ("post(", "POST")].into_iter().filter(|(c, _)| route.contains(c)).map(|m| m.1).collect();
+        let methods: Vec<&str> = [("get(", "GET"), ("post(", "POST"), (".options(", "OPTIONS")]
+            .into_iter()
+            .filter(|(c, _)| route.contains(c))
+            .map(|m| m.1)
+            .collect();
         assert!(!methods.is_empty(), "méthode non lue : {path}");
-        for other in ["put(", "delete(", "patch(", "any(", "on(", "head(", "options(", "trace(", "connect("] {
+        for other in ["put(", "delete(", "patch(", "any(", "on(", "head(", "trace(", "connect("] {
             // Avec sa parenthèse : un gestionnaire nommé `login::options` n'est pas une méthode.
             assert!(!route.contains(other), "{other} sur {path} : à lire aussi par ce test");
         }
