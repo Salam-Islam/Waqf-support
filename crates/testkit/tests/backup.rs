@@ -204,14 +204,21 @@ fn ac_p2_t34_backups_older_than_the_announced_age_are_removed() -> TestResult {
     Ok(())
 }
 
-/// Un jour au plus : seule la sauvegarde qui vient d'être faite reste.
+/// Un âge annoncé très court (faute de frappe, compte d'administrateur volé) n'efface pas l'historique : la purge
+/// garde au moins 14 jours, et le dit. Un fichier au nom inhabituel n'est jamais touché.
 #[test]
-fn ac_p2_t34_backup_just_made_is_never_removed() -> TestResult {
-    let sandbox = Sandbox::new("age-one")?;
-    aged(&sandbox, "waqf", 2)?;
-    let out = sandbox.run(&[("FAKE_BACKUP_DAYS", "1")])?;
+fn ac_p2_t34_short_announced_age_keeps_two_weeks_of_backups() -> TestResult {
+    let sandbox = Sandbox::new("age-floor")?;
+    let kept = aged(&sandbox, "waqf", 13)?;
+    let gone = aged(&sandbox, "avant-migration", 15)?;
+    fs::write(sandbox.backups().join("waqf-20200101T000000Z-2.dump"), "PGDMP-copie")?;
+    let out = sandbox.run_with(&["--before-migration"], &[("FAKE_BACKUP_DAYS", "1")])?;
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(sandbox.files()?.len(), 2, "la nouvelle et ses rôles");
+    let files = sandbox.files()?;
+    assert!(files.contains(&format!("{kept}.dump")), "13 jours gardés : {files:?}");
+    assert!(!files.contains(&format!("{gone}.dump")), "15 jours partent : {files:?}");
+    assert!(files.contains(&"waqf-20200101T000000Z-2.dump".to_owned()), "nom inhabituel gardé : {files:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("âge"), "le plancher se voit dans le journal");
     Ok(())
 }
 
