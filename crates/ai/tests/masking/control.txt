@@ -1,0 +1,137 @@
+# Jeu de contrôle du masquage (P6-T9e). Même format et mêmes règles que cases.txt, qui les dit en tête. Tout est inventé.
+# Il sert à vérifier un détecteur ou un réglage choisi sur cases.txt : ne jamais régler quoi que ce soit en le regardant.
+
+=== fr long
+Bonjour,
+je me permets de revenir vers vous car l'écran de la salle des femmes affiche toujours l'ancien horaire du maghrib. J'en ai parlé avec ⟦personne:Boubacar⟧ dimanche, il a redémarré le boitier mais rien n'a changé. Vous pouvez m'appeler au ⟦téléphone:06 39 98 45 10⟧ après 18h.
+Cordialement,
+⟦personne:Samira Lahlou⟧
+Secrétaire de l'association
+=== fr court
+bjr cest ⟦personne:mounir⟧ le mdp marche plu
+=== fr long
+Salam alaykoum, je remplace ⟦personne:Tarek Zeroual⟧ comme responsable depuis septembre. Est-ce que vous pouvez enlever son accès et ajouter ⟦personne:Ibrahima Sow⟧ à la place ? barak Allahou fikoum
+=== fr signature
+Merci d'avance pour votre retour
+⟦personne:Jean-Marc Lefèvre⟧
+Service technique, mairie annexe
+=== fr court
+l'imam ⟦personne:Oussama⟧ demande si on peut mettre 20 min entre adhan et iqama
+=== fr minuscules
+bonsoir je suis ⟦personne:leila benmoussa⟧ jai cree un compte hier et jai pas recu le mail
+=== fr mention
+C'est ⟦personne:Hayat⟧ qui m'a dit de vous écrire, elle gère le site.
+=== fr mention
+On a deux administrateurs, ⟦personne:Farid⟧ et ⟦personne:Souleymane⟧, mais un seul reçoit les alertes.
+=== fr turc
+Bonjour, ⟦personne:Hüseyin Kaya⟧ de la mosquée Fatih, le calendrier d'Istanbul ne correspond pas.
+=== fr kunya
+salam, ⟦personne:Abou Ilyes⟧ a changé le fond d'écran et maintenant on voit plus le dohr
+=== fr darija
+khouya ⟦personne:Reda⟧ gali nsift likom message 3la lwa9t dyal l3icha
+=== fr adresse
+Merci d'envoyer le boitier à ⟦personne:Naïma Cherkaoui⟧, ⟦adresse:48 avenue des Tilleuls, 69100 Villeurbanne⟧
+=== fr email
+Mon adresse a changé, c'est maintenant ⟦email:n.fofana@example.org⟧. ⟦personne:Nabil Fofana⟧
+=== fr feminin
+ma soeur ⟦personne:Asma⟧ n'arrive pas à installer l'appli sur sa tablette
+=== fr reponse
+Le 3 mars, ⟦personne:Philippe Nguyen⟧ a écrit :
+> Bonjour, avez-vous redémarré la box ?
+Oui, sans effet.
+=== fr mot-courant
+Bonjour, ici ⟦personne:Claire Fontaine⟧, je travaille avec la mosquée pour les portes ouvertes.
+=== fr sans-donnee
+Bonjour, le décalage d'une heure est revenu après la mise à jour 5.2 sur la Fire TV.
+=== fr sans-donnee
+est ce que je peux mettre deux horaires pour la khoutba du vendredi
+=== fr sans-donnee
+La mosquée Ibn Rochd de Montpellier est en double sur la carte.
+=== fr sans-donnee
+Salam, comment changer la langue de l'écran en turc ou en anglais ? Merci beaucoup
+=== fr sans-donnee
+Nous sommes fermés pendant les vacances de Noël, faut-il laisser l'écran allumé ?
+=== fr sans-donnee
+Le Coran affiché après la prière s'arrête au milieu de la sourate Al Kahf.
+=== fr sans-donnee
+Ramadan commence quand selon vous, le 7 ou le 8 février ? on doit imprimer l'imsakiya
+=== ar long
+السلام عليكم ورحمة الله، أنا ⟦personne:سمير القاسمي⟧ من جمعية المسجد، منذ يوم الجمعة والشاشة تعرض وقت العصر متأخرا بنصف ساعة. اتصلت بالأخ ⟦personne:رضوان⟧ ولم يجد الحل. جزاكم الله خيرا
+=== ar court
+معك ⟦personne:نجلاء⟧ نسيت كلمة السر
+=== ar signature
+شكرا على المساعدة
+⟦personne:عبد الحق بناني⟧
+=== ar titre
+الإمام ⟦personne:ياسر⟧ يريد تغيير وقت الإقامة
+=== ar titre
+الشيخ ⟦personne:فيصل العمري⟧ هو المسؤول الجديد عن الحساب
+=== ar kunya
+⟦personne:أبو أنس⟧ قال إن التطبيق لا يعمل على الآيفون
+=== ar nasab
+أنا ⟦personne:صالح بن ناصر⟧ أريد إضافة مسجد جديد
+=== ar darija
+سلام خويا، أنا ⟦personne:زكرياء⟧ بغيت نبدل التوقيت ديال الجمعة
+=== ar mention
+أرسلت الرسالة إلى ⟦personne:وفاء⟧ و⟦personne:جمال⟧ ولم يصل شيء
+=== ar email
+بريدي هو ⟦email:s.idrissi@example.com⟧ واسمي ⟦personne:سلمى الإدريسي⟧
+=== ar mot-courant
+أختي ⟦personne:أمل⟧ تنتظر رمز التفعيل
+=== ar translittere
+salam, ana ⟦personne:Mustapha⟧ men Tanja, l3adan kayt3etel
+=== ar telephone
+اتصلوا بي على ⟦téléphone:0033639981177⟧، ⟦personne:حسن⟧
+=== ar sans-donnee
+الشاشة لا تعرض وقت الشروق في مسجد النور
+=== ar sans-donnee
+كيف أضيف صلاة العيد إلى البرنامج؟
+=== ar sans-donnee
+هل يمكن استعمال التطبيق بدون إنترنت؟ جزاكم الله خيرا
+=== ar sans-donnee
+التقويم الهجري متأخر بيوم في شهر محرم
+=== ar sans-donnee
+مسجد خالد بن الوليد في الرباط غير موجود في الخريطة
+=== ar sans-donnee
+السلام عليكم، الصوت لا يعمل بعد التحديث الأخير
+=== en long
+Hi team, following up on my earlier message. The screen in the main hall froze again during Fajr and brother ⟦personne:Dawud⟧ had to unplug it. Could someone call me on ⟦téléphone:07700 900456⟧ this week?
+Regards,
+⟦personne:Rukhsana Malik⟧
+=== en court
+hey its ⟦personne:tariq⟧ again, still no email
+=== en signature
+Thanks for the quick fix!
+⟦personne:Peter Okafor⟧
+=== en minuscules
+my name is ⟦personne:nadeem akhtar⟧ i run the masjid page
+=== en mention
+Please remove ⟦personne:Yusuf Demir⟧ from the admins and add ⟦personne:Hana⟧.
+=== en titre
+Imam ⟦personne:Suleiman⟧ asked me to change the Dhuhr iqamah to 1:30
+=== en kunya
+⟦personne:Umm Khalid⟧ looks after the sisters' noticeboard, please send it to her
+=== en somali
+Salaam, ⟦personne:Abdirahman Warsame⟧ here from the community centre, the widget shows yesterday's times
+=== en adresse
+Post it to ⟦personne:Grace Bennett⟧, ⟦adresse:112 Station Road, Leicester LE2 7QA⟧ please
+=== en reponse
+On Monday ⟦personne:Bilal Aziz⟧ wrote:
+> have you tried another browser?
+Yes, same result.
+=== en mot-courant
+This is ⟦personne:Faith Carter⟧ from the council, who should I speak to about the open day?
+=== en feminin
+my wife ⟦personne:Sumaya⟧ can't log in on her phone
+=== en sans-donnee
+The countdown to iqamah disappears after Maghrib on our Android box.
+=== en sans-donnee
+Can I print the monthly timetable for Birmingham Central Mosque?
+=== en sans-donnee
+Is there a way to show the Hijri date in Urdu?
+=== en sans-donnee
+We follow the Hanafi method for Asr, where do I change that?
+=== en sans-donnee
+The Abu Bakr mosque in Southall is listed twice with different times.
+=== en sans-donnee
+After the clocks changed in October everything is one hour late.
