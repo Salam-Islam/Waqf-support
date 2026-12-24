@@ -110,6 +110,8 @@ pub enum SuspicionReason {
 pub struct DsnReport {
     pub failed: Vec<String>,
     pub delayed: Vec<String>,
+    /// Ceux de `failed` dont le code étendu dit l'adresse morte (`EnhancedStatus::address_gone`, P2-T27).
+    pub gone: Vec<String>,
     pub original_message_id: Option<String>,
 }
 

@@ -178,6 +178,7 @@ async fn read(
         "SELECT jsonb_build_object('id', c.id, 'name', c.display_name, 'locale', c.locale, 'mosque_ref', c.mosque_ref,
                   'unverified_email', c.unverified_email, 'created_at', to_char(c.created_at AT TIME ZONE 'UTC', $2),
                   'emails', (SELECT coalesce(jsonb_agg(jsonb_build_object('email', e.email, 'status', e.status,
+                                      'bounced_at', to_char(e.bounced_at AT TIME ZONE 'UTC', $2),
                                       'created_at', to_char(e.created_at AT TIME ZONE 'UTC', $2)) ORDER BY e.email), '[]')
                              FROM contact_emails e WHERE e.contact_id = c.id))::text
          FROM contacts c WHERE c.id = ANY ($1::uuid[]) ORDER BY c.id",

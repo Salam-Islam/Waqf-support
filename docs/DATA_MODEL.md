@@ -191,7 +191,10 @@ CREATE TABLE contact_emails (
   email       citext PRIMARY KEY,                 -- [DB] une adresse = un contact
   contact_id  uuid NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
   status      email_status NOT NULL DEFAULT 'unverified',
-  created_at  timestamptz NOT NULL DEFAULT now()
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  bounced_at  timestamptz,                        -- 0115 (P2-T27) : date de l'échec, NULL sinon
+  bounced_was_verified boolean NOT NULL DEFAULT false, -- 0115 : l'état à rendre quand l'échec est levé
+  CHECK (bounced_at IS NULL OR status = 'bouncing')
 );
 CREATE INDEX ON contact_emails (contact_id);        -- 0032 : adresse d'un contact, lue par chaque écran (P2-T20)
 

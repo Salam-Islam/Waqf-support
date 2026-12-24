@@ -3,6 +3,7 @@
 
 mod access_log;
 mod add_passkey;
+mod address;
 mod admin_audit;
 mod admin_emails;
 mod admin_settings;
@@ -374,6 +375,10 @@ fn build(
         )
         .route("/c/{number}/note", post(note::post).layer(DefaultBodyLimit::max(limits::NOTE_FORM_MAX_BYTES)))
         .route("/c/{number}/assign", post(triage::assign).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
+        .route(
+            "/c/{number}/address/retry",
+            post(address::retry).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
         .route(
             "/c/{number}/status",
             post(triage::set_status).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),

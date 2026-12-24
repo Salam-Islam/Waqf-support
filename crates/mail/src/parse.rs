@@ -5,6 +5,7 @@
 use domain::EmailAddress;
 use domain::attachment::{FileKind, FileName};
 use domain::auth::{AuthResults, AuthservId, dmarc_aligned, impersonates, parse_trusted, suspicious};
+use domain::bounce::EnhancedStatus;
 use domain::classify::ReportKind;
 use domain::limits;
 use domain::parsed::{
@@ -278,7 +279,13 @@ fn dsn_report(message: &Message<'_>) -> Option<DsnReport> {
                 }
                 let recipient = bounded(&recipient, limits::PARSED_MAX_FIELD_CHARS);
                 match action.as_str() {
-                    "failed" => report.failed.push(recipient),
+                    "failed" => {
+                        let status = field("status").and_then(|v| EnhancedStatus::parse(&v));
+                        if status.is_some_and(EnhancedStatus::address_gone) {
+                            report.gone.push(recipient.clone());
+                        }
+                        report.failed.push(recipient);
+                    }
                     "delayed" => report.delayed.push(recipient),
                     _ => {}
                 }

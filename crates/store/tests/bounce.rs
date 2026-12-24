@@ -19,7 +19,7 @@ const REPLY_ID: &str = "0190a8f0-0000-7000-8000-0000000000e1@reply.example.org";
 const CLIENT: &str = "nadia@example.net";
 
 fn failed(original: &str, recipient: &str) -> DsnReport {
-    DsnReport { failed: vec![recipient.into()], delayed: vec![], original_message_id: Some(original.into()) }
+    DsnReport { failed: vec![recipient.into()], original_message_id: Some(original.into()), ..DsnReport::default() }
 }
 
 /// Ce que désigne l'avis `dsn` reçu par `mailbox`.

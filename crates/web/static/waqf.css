@@ -524,6 +524,7 @@ bdi { overflow-wrap: anywhere; }
 #onglet-note[aria-selected="true"] { color: var(--prudence); }
 /* Un message attend dans l'onglet « Répondre » pendant qu'on écrit une note (il est aussi annoncé). */
 .onglets [data-attention]::after { content: ""; border: 4px solid var(--alerte); border-radius: 50%; }
+.composer .thread-note { padding: var(--u2) var(--u4) 0; }
 .reply { display: flex; flex-direction: column; }
 /* Champ compact (P1-T20) : il grandit avec le texte jusqu'à 35 % de la hauteur (la ligne d'envoi est dessous), puis défile. */
 .composer textarea { display: block; inline-size: 100%; max-inline-size: none; min-block-size: 4.5rem; max-block-size: 35vh; margin: 0; padding: var(--u2) var(--u4); border: 0; border-radius: var(--angle-bloc); outline: none; background: transparent; resize: none; font-size: var(--t-15); line-height: 1.6; field-sizing: content; overflow-y: auto; }

@@ -426,6 +426,10 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     if purged(&mut tx, r.pending).await? {
         return Ok(Ingested::AlreadyDone);
     }
+    // Un email prouvé de cette adresse la remet en service (P2-T27) ; un avis de non-remise ne prouve rien.
+    if r.email.dsn.is_none() {
+        crate::bouncing::lift_proven(&mut tx, r.email).await?;
+    }
     let to = ack_to(r.email, r.category, &r.thread, r.now);
     let ack = ack::enqueue(&mut tx, r.acks, to.as_ref(), &message, r.pending.mailbox, r.now).await?;
     notify(&mut tx, &id).await?;
