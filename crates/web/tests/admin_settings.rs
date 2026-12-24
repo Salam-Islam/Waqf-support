@@ -735,6 +735,56 @@ async fn ac_p1_t13f_order_and_trial() -> R<()> {
     Ok(())
 }
 
+/// P1-T13f : une règle se lit en toutes lettres (critères, destinations, parts), et son formulaire la reprend telle
+/// quelle ; l'interrupteur coupé l'emporte sur une règle qui convient.
+#[tokio::test]
+async fn ac_p1_t13f_rule_is_shown_as_saved() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, _) = account(&pool, "agent@example.org", "agent", Some(1)).await?;
+    let (_, boss) = account(&pool, "admin@example.org", "admin", Some(2)).await?;
+    let teams: Vec<String> =
+        sqlx::query_scalar("INSERT INTO teams (name) VALUES ('Autres'), ('Ecrans') RETURNING id::text")
+            .fetch_all(&pool)
+            .await?;
+    let tags: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO tags (slug, label, color)
+         SELECT s, jsonb_build_object('fr', s, 'ar', s, 'en', s), '#2e7d32' FROM unnest(ARRAY['autre', 'tv']) s
+         RETURNING id::text",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let ([_, team], [_, tag]) = (teams.as_slice(), tags.as_slice()) else { return Err("deux de chaque".into()) };
+    let body = format!("name=Tele&language=ar&channel=widget&tag={tag}&to=t:{team}&percent=60&to=a:{agent}&percent=40");
+    assert_eq!(post(&app, RULES, &boss, &body, false).await?.0, StatusCode::OK);
+
+    let list = get(&app, "/admin/routing", &boss).await?.1;
+    let list = list.split(r#"<ol class="regles">"#).nth(1).and_then(|l| l.split("</ol>").next()).ok_or("liste")?;
+    for shown in ["<bdi>العربية</bdi>", "<bdi>Formulaire du site</bdi>", "<bdi>tv</bdi>"] {
+        assert!(list.contains(shown), "{shown} : {list}");
+    }
+    let (first, second) = list.split_once("60 %").ok_or("60 %")?;
+    assert!(first.contains("<bdi>Ecrans</bdi>") && second.contains("<bdi>agent@example.org</bdi>"), "{list}");
+
+    let form = get(&app, &format!("{RULES}/{}", rule_id(&pool, "Tele").await?), &boss).await?.1;
+    let form = form.split(r#"<form class="response-form""#).nth(1).ok_or("formulaire")?;
+    let chosen: Vec<&str> = form
+        .split("<option value=\"")
+        .skip(1)
+        .filter_map(|o| o.split_once("\" selected>").filter(|(v, _)| !v.contains('"')))
+        .map(|(v, _)| v)
+        .collect();
+    assert_eq!(chosen, ["ar", "widget", tag, &format!("t:{team}"), &format!("a:{agent}")], "{form}");
+    assert!(form.contains(r#"<option value="email">Email</option>"#), "les autres canaux : {form}");
+
+    let trial = format!("/admin/routing?channel=widget&language=ar&tag={tag}");
+    assert!(get(&app, &trial, &boss).await?.1.contains("<strong><bdi>Tele</bdi></strong>"));
+    assert_eq!(post(&app, ROUTING, &boss, "routing=off", false).await?.0, StatusCode::OK);
+    let html = get(&app, &trial, &boss).await?.1;
+    assert!(html.contains("La répartition est coupée") && !html.contains("<strong><bdi>Tele"), "{html}");
+    Ok(())
+}
+
 /// Au plus `ROUTING_RULES_MAX` règles.
 #[tokio::test]
 async fn ac_p1_t13f_rules_are_bounded() -> R<()> {
