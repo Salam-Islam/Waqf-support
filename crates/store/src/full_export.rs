@@ -1,27 +1,49 @@
-//! Export complet de portabilité (P2-T13a, SPEC F-GDPR-3, D21) : les tables de l'outil, une par fichier JSONL, lues dans un
-//! seul instantané, puis un manifeste. Les contenus rangés (`blob_dir`), l'audit et l'import viennent dans les lots suivants.
+//! Export complet de portabilité (P2-T13, SPEC F-GDPR-3, D21) : les tables de l'outil, une par fichier JSONL, lues dans un
+//! seul instantané, les contenus rangés (emails bruts, fichiers), puis un manifeste. L'import et l'écran du propriétaire
+//! viennent dans les lots suivants.
 //!
 //! Chaque table de la base est soit dans `TABLES`, soit dans `LEFT_OUT` avec sa raison : un test compare ces listes au
 //! catalogue de PostgreSQL, pour qu'une table ajoutée plus tard ne soit jamais oubliée en silence.
 
-use std::fs::{File, OpenOptions};
+use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{BufWriter, ErrorKind, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
-use domain::Timestamp;
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
 use domain::authz::CanExportEverything;
-use domain::ports::RawSha256;
-use serde_json::json;
+use domain::ports::{BlobError, BlobStore, RawSha256};
+use domain::{Timestamp, limits};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
+
+use crate::attachments::sha_of;
+use crate::audit;
+use crate::contact_export::{Bounds, ExportError, Folder, Output, Target};
+use crate::conversation::RepoError;
+use crate::setup::MIGRATOR;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FullExportError {
     #[error("écriture d'un fichier impossible ({0})")]
     Files(ErrorKind),
-    #[error("lecture de la base impossible")]
-    Database(#[from] sqlx::Error),
+    #[error("stockage des contenus illisible")]
+    Blobs,
+    #[error("trop de contenus pour un export : rien n'est écrit")]
+    TooLarge,
+    #[error(transparent)]
+    Folder(#[from] ExportError),
+    #[error(transparent)]
+    Store(#[from] RepoError),
+    #[error(transparent)]
+    Audit(#[from] audit::AuditStoreError),
+}
+
+impl From<sqlx::Error> for FullExportError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Store(error.into())
+    }
 }
 
 impl From<std::io::Error> for FullExportError {
@@ -278,21 +300,55 @@ pub struct Written {
     pub sha256: RawSha256,
 }
 
+/// Bilan d'un export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exported {
+    pub tables: Vec<Written>,
+    /// Contenus copiés.
+    pub files: usize,
+    /// Contenus que la base cite encore mais que le stockage n'a plus, ou a abîmés : dits dans `files.jsonl`.
+    pub missing: usize,
+}
+
 /// Nom du format, dans `manifest.json`.
 pub const FORMAT: &str = "full-export-v1";
 
 /// Une ligne à la fois : une seule image d'article fait jusqu'à 16 Mio une fois écrite en hexadécimal.
 const FETCH: &str = "FETCH 1 FROM export_rows";
 
-/// Écrit `<table>.jsonl` pour chaque table (une ligne JSON par ligne de la base), puis `manifest.json`, dans `dir`, dossier
-/// vide et fermé que l'appelant a créé. Tout est lu dans une transaction `REPEATABLE READ` en lecture seule, ligne par ligne :
-/// la mémoire ne dépend pas de la taille de la base. Le manifeste vient en dernier : sans lui, l'export est incomplet.
-pub async fn write_database(
+/// Contenus encore gardés : la même règle que `erasure::clean_blob`, qui supprime les autres. Un contenu purgé ou effacé,
+/// même encore sur le disque, n'en est pas.
+const KEPT: &str = "SELECT blob_sha256 FROM attachments WHERE purged_at IS NULL
+     UNION SELECT rendered_sha256 FROM attachments WHERE purged_at IS NULL AND rendered_sha256 IS NOT NULL
+     UNION SELECT blob_sha256 FROM reply_files WHERE purged_at IS NULL
+     UNION SELECT raw_sha256 FROM inbound_emails i WHERE raw_sha256 IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)
+     ORDER BY 1 LIMIT $1";
+
+/// Exporte tout dans `dir`, qui ne doit pas exister et dont le parent est fermé (0700). Le dossier paraît entier sous son
+/// nom, une fois la ligne d'audit validée, ou pas du tout. L'appelant a déjà vérifié la clé d'accès (D21, « clé »).
+/// Les lectures et écritures de fichiers bloquent le fil : à lancer hors de la boucle des requêtes.
+pub async fn export<B: BlobStore + ?Sized>(
     conn: &mut PgConnection,
-    _cap: &CanExportEverything,
+    blobs: &B,
+    cap: &CanExportEverything,
     dir: &Path,
     now: Timestamp,
-) -> Result<Vec<Written>, FullExportError> {
+) -> Result<Exported, FullExportError> {
+    let mut folder = Folder::create(Target { dir, bounds: Bounds::default() })?;
+    let (tables, kept) = read_tables(conn, &folder.temp).await?;
+    let (files, missing) = copy_files(blobs, &mut folder, &kept)?;
+    let done = Exported { tables, files, missing };
+    folder.file("manifest.json", format!("{:#}\n", manifest(&done, now)).as_bytes())?;
+    record(conn, cap, &done).await?;
+    folder.publish(dir)?;
+    Ok(done)
+}
+
+/// Écrit `<table>.jsonl` pour chaque table, une ligne JSON par ligne de la base, et rend les empreintes des contenus gardés.
+/// Tout est lu dans une transaction `REPEATABLE READ` en lecture seule, ligne par ligne : la mémoire ne dépend pas de la
+/// taille des tables.
+async fn read_tables(conn: &mut PgConnection, dir: &Path) -> Result<(Vec<Written>, Vec<RawSha256>), FullExportError> {
     let mut tx = conn.begin().await?;
     sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
     let mut done = Vec::with_capacity(TABLES.len());
@@ -313,23 +369,83 @@ pub async fn write_database(
         out.get_ref().sync_all()?;
         done.push(Written { table: table.name, rows, sha256: RawSha256::from_bytes(hash.finalize().into()) });
     }
+    let most = i64::try_from(limits::FULL_EXPORT_FILES_MAX).map_err(|_| FullExportError::TooLarge)?;
+    let kept: Vec<Vec<u8>> = sqlx::query_scalar(KEPT).bind(most.saturating_add(1)).fetch_all(&mut *tx).await?;
     tx.rollback().await?;
+    if kept.len() > limits::FULL_EXPORT_FILES_MAX {
+        return Err(FullExportError::TooLarge);
+    }
+    Ok((done, kept.into_iter().map(sha_of).collect::<Result<_, _>>()?))
+}
+
+/// Copie chaque contenu dans `files/<empreinte>`, et dit son état dans `files.jsonl`. Un contenu absent ou abîmé n'arrête
+/// pas l'export : il serait impossible de partir à cause d'un seul fichier. Un stockage illisible, si.
+fn copy_files<B: BlobStore + ?Sized>(
+    blobs: &B,
+    folder: &mut Folder,
+    kept: &[RawSha256],
+) -> Result<(usize, usize), FullExportError> {
+    DirBuilder::new().mode(0o700).create(folder.temp.join("files"))?;
+    let mut list = BufWriter::new(create(&folder.temp, "files.jsonl")?);
+    let (mut files, mut missing) = (0_usize, 0_usize);
+    for sha in kept {
+        let name = sha.to_hex();
+        let (state, bytes) = match blobs.get(*sha) {
+            Ok(Some(content)) => {
+                folder.file(&format!("files/{name}"), &content)?;
+                files = files.saturating_add(1);
+                ("present", Some(content.len()))
+            }
+            Ok(None) => ("absent", None),
+            Err(BlobError::Corrupted | BlobError::TooLarge) => ("damaged", None),
+            Err(BlobError::Unavailable) => return Err(FullExportError::Blobs),
+        };
+        if bytes.is_none() {
+            missing = missing.saturating_add(1);
+        }
+        writeln!(list, "{}", json!({ "sha256": name, "state": state, "bytes": bytes }))?;
+    }
+    list.flush()?;
+    list.get_ref().sync_all()?;
+    File::open(folder.temp.join("files"))?.sync_all()?;
+    Ok((files, missing))
+}
+
+fn manifest(done: &Exported, now: Timestamp) -> Value {
     let tables: Vec<_> = done
+        .tables
         .iter()
         .map(|table| json!({ "table": table.table, "rows": table.rows, "sha256": table.sha256.to_hex() }))
         .collect();
     let left_out: Vec<_> = LEFT_OUT.iter().map(|(table, reason)| json!({ "table": table, "reason": reason })).collect();
-    let manifest = json!({
+    json!({
         "format": FORMAT,
         "exported_at_unix_micros": now.as_unix_micros(),
+        "schema_version": MIGRATOR.iter().map(|migration| migration.version).max(),
         "tables": tables,
         "left_out": left_out,
-    });
-    let mut out = create(dir, "partiel-manifest.json")?;
-    out.write_all(format!("{manifest:#}\n").as_bytes())?;
-    out.sync_all()?;
-    std::fs::rename(dir.join("partiel-manifest.json"), dir.join("manifest.json"))?;
-    Ok(done)
+        "files": { "present": done.files, "missing": done.missing },
+    })
+}
+
+/// La ligne d'audit, validée avant que l'export paraisse : l'auteur et des nombres.
+async fn record(conn: &mut PgConnection, cap: &CanExportEverything, done: &Exported) -> Result<(), FullExportError> {
+    let corrupt = |_| RepoError::Corrupt;
+    let mut details = AuditDetails::new();
+    for (name, count) in [("files", done.files), ("missing", done.missing)] {
+        let count = i64::try_from(count).map_err(|_| RepoError::Corrupt)?;
+        details.insert(AuditCode::from_static(name).map_err(corrupt)?, AuditValue::Int(count)).map_err(corrupt)?;
+    }
+    let entry = AuditEntry {
+        actor: AuditActor::Agent(cap.agent()),
+        action: AuditCode::from_static("data.exported").map_err(corrupt)?,
+        target: None,
+        ip_hash: None,
+        details,
+    };
+    let mut tx = conn.begin().await?;
+    audit::append(&mut tx, &entry).await?;
+    Ok(tx.commit().await?)
 }
 
 /// Un fichier neuf en 0600 ; `create_new` refuse ce qui existe et ne suit aucun lien.

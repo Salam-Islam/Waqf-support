@@ -1300,6 +1300,7 @@ audit-a-contact-erased = Contact effacé
 audit-a-contact-erasure-followup = Suite d'un effacement de contact
 audit-a-contact-erasure-replayed = Effacement rejoué après une restauration
 audit-a-contact-exported = Données d'un contact exportées
+audit-a-data-exported = Toutes les données exportées
 audit-a-conversation-language_set = Langue d'une demande choisie
 audit-a-conversation-not_spam = Demande sortie des indésirables
 audit-a-kb_collection-created = Rubrique du centre d'aide créée
