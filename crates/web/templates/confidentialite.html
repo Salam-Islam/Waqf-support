@@ -1,0 +1,60 @@
+{#- Politique de confidentialité (P2-T34). Ce que l'association a saisi est du texte brut, dans sa propre direction. #}
+{% extends "aide_base.html" %}
+{% block title %}{{ tr.msg("privacy-title") }}{% endblock %}
+{% block languages %}
+<nav aria-label="{{ tr.msg("help-languages") }}">
+<ul class="langues" role="list">
+{%- for (code, dir, name) in [("fr", "ltr", "Français"), ("ar", "rtl", "العربية"), ("en", "ltr", "English")] %}
+<li><a href="/privacy/{{ code }}" lang="{{ code }}" hreflang="{{ code }}" dir="{{ dir }}"{% if *code == tr.lang() %} aria-current="page"{% endif %}>{{ name }}</a></li>
+{%- endfor %}
+</ul>
+</nav>
+{% endblock %}
+{% block main %}
+<h1>{{ tr.msg("privacy-title") }}</h1>
+<p class="infos">{{ tr.with("privacy-updated", updated.as_str()) }}</p>
+<p>{{ tr.msg("privacy-intro") }}</p>
+<h2>{{ tr.msg("privacy-who") }}</h2>
+<p><strong><bdi>{{ org.name }}</bdi></strong></p>
+<address>
+{%- for line in org.address.lines() %}
+<bdi>{{ line }}</bdi><br>
+{%- endfor %}
+</address>
+<p>{{ tr.msg("privacy-contact") }} <a href="mailto:{{ org.contact }}" dir="ltr">{{ org.contact }}</a></p>
+<h2>{{ tr.msg("privacy-what") }}</h2>
+<ul>
+{%- for key in ["privacy-what-form", "privacy-what-email", "privacy-what-follow", "privacy-what-ip", "privacy-what-feedback"] %}
+<li>{{ tr.msg(key) }}</li>
+{%- endfor %}
+</ul>
+<p>{{ tr.msg("privacy-needed") }}</p>
+<p>{{ tr.msg("privacy-sensitive") }}</p>
+<h2>{{ tr.msg("privacy-why") }}</h2>
+<p>{{ tr.msg("privacy-basis") }}</p>
+<p>{{ tr.msg("privacy-auto") }}</p>
+<h2>{{ tr.msg("privacy-seen") }}</h2>
+<ul>
+<li>{{ tr.msg("privacy-seen-team") }}</li>
+<li>{{ tr.msg("privacy-seen-host") }} <bdi>{{ org.host }}</bdi></li>
+<li>{{ tr.msg("privacy-seen-mail") }} <bdi>{{ org.mail_host }}</bdi></li>
+</ul>
+<p>{{ tr.msg("privacy-law") }}</p>
+{%- if org.outside_eu %}
+<p>{{ tr.msg("privacy-outside") }}</p>
+{%- endif %}
+<h2>{{ tr.msg("privacy-kept") }}</h2>
+<dl>
+{%- for (what, time) in kept %}
+<dt>{{ tr.msg(what) }}</dt>
+<dd>{{ time }}</dd>
+{%- endfor %}
+</dl>
+<h2>{{ tr.msg("privacy-rights") }}</h2>
+<p>{{ tr.msg("privacy-rights-list") }}</p>
+<p>{{ tr.msg("privacy-rights-how") }}</p>
+<p>{{ tr.msg("privacy-erased") }}</p>
+<p>{{ tr.msg("privacy-authority") }}</p>
+<h2>{{ tr.msg("privacy-cookies") }}</h2>
+<p>{{ tr.msg("privacy-cookies-none") }}</p>
+{% endblock %}
