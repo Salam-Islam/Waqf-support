@@ -50,58 +50,66 @@ pub struct Board {
     pub held_total: i64,
 }
 
-/// Le dernier rapport de chaque boîte et de chaque jour de la période ; `$1` maintenant (µs), `$2` jours.
-const LAST_OF_DAY: &str = "WITH last AS (
+/// Le dernier rapport de chaque boîte et de chaque jour de la période ; `$1` maintenant (µs), `$2` jours, `$3` lignes.
+const REPORTS: &str = "WITH last AS (
     SELECT DISTINCT ON (r.mailbox_id, (r.ran_at AT TIME ZONE 'UTC')::date)
            r.*, to_char(r.ran_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day
       FROM reconcile_reports r
      WHERE r.ran_at > 'epoch'::timestamptz + $1 * interval '1 microsecond' - $2 * interval '1 day'
        AND r.ran_at <= 'epoch'::timestamptz + $1 * interval '1 microsecond'
-     ORDER BY r.mailbox_id, (r.ran_at AT TIME ZONE 'UTC')::date, r.ran_at DESC, r.id DESC)";
+     ORDER BY r.mailbox_id, (r.ran_at AT TIME ZONE 'UTC')::date, r.ran_at DESC, r.id DESC)
+    SELECT l.day, b.address AS mailbox, l.outcome = 'done' AS done, l.partial, l.missing, l.unprocessed, l.refused
+      FROM last l JOIN mailboxes b ON b.id = l.mailbox_id ORDER BY l.day DESC, b.address LIMIT $3";
+
+/// Les écarts de ces mêmes rapports.
+const GAPS: &str = "WITH last AS (
+    SELECT DISTINCT ON (r.mailbox_id, (r.ran_at AT TIME ZONE 'UTC')::date)
+           r.*, to_char(r.ran_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day
+      FROM reconcile_reports r
+     WHERE r.ran_at > 'epoch'::timestamptz + $1 * interval '1 microsecond' - $2 * interval '1 day'
+       AND r.ran_at <= 'epoch'::timestamptz + $1 * interval '1 microsecond'
+     ORDER BY r.mailbox_id, (r.ran_at AT TIME ZONE 'UTC')::date, r.ran_at DESC, r.id DESC)
+    SELECT l.day, b.address AS mailbox, g.kind, g.folder, g.uid, right(g.inbound_id::text, 8) AS id_tail,
+           COALESCE(e.status = 'rejected' OR o.outcome IN ('refused', 'failed'), false) AS listed
+      FROM last l JOIN mailboxes b ON b.id = l.mailbox_id JOIN reconcile_gaps g ON g.report_id = l.id
+      LEFT JOIN inbound_emails e ON e.id = g.inbound_id
+      LEFT JOIN inbound_outcomes o ON o.inbound_id = g.inbound_id
+     ORDER BY l.day DESC, b.address, g.kind, g.id LIMIT $3";
+
+/// Réponses retenues seulement : un accusé de réception retenu n'a pas de message `held`.
+const HELD: &str = "SELECT to_char(o.held_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS held_at,
+           b.address AS mailbox, c.number
+      FROM outbox o JOIN messages m ON m.id = o.message_id
+      JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
+     WHERE o.kind = 'send_email' AND m.delivery = 'held'
+       AND o.held_at > 'epoch'::timestamptz + $1 * interval '1 microsecond' - $2 * interval '1 day'
+     ORDER BY o.held_at DESC, o.id DESC LIMIT $3";
+
+const HELD_TOTAL: &str = "SELECT count(*) FROM outbox o JOIN messages m ON m.id = o.message_id
+      JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
+     WHERE o.kind = 'send_email' AND m.delivery = 'held'
+       AND o.held_at > 'epoch'::timestamptz + $1 * interval '1 microsecond' - $2 * interval '1 day'";
 
 pub async fn read(pool: &PgPool, _reception: &CanReception, now: Timestamp) -> Result<Board, RepoError> {
-    let reports: Vec<Report> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{LAST_OF_DAY}
-         SELECT l.day, b.address AS mailbox, l.outcome = 'done' AS done, l.partial, l.missing, l.unprocessed, l.refused
-           FROM last l JOIN mailboxes b ON b.id = l.mailbox_id ORDER BY l.day DESC, b.address LIMIT $3"
-    )))
-    .bind(now.as_unix_micros())
-    .bind(GAP_BOARD_DAYS)
-    .bind(GAP_BOARD_ROWS)
-    .fetch_all(pool)
-    .await?;
-    let gaps: Vec<Gap> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{LAST_OF_DAY}
-         SELECT l.day, b.address AS mailbox, g.kind, g.folder, g.uid, right(g.inbound_id::text, 8) AS id_tail,
-                COALESCE(e.status = 'rejected' OR o.outcome IN ('refused', 'failed'), false) AS listed
-           FROM last l JOIN mailboxes b ON b.id = l.mailbox_id JOIN reconcile_gaps g ON g.report_id = l.id
-           LEFT JOIN inbound_emails e ON e.id = g.inbound_id
-           LEFT JOIN inbound_outcomes o ON o.inbound_id = g.inbound_id
-          ORDER BY l.day DESC, b.address, g.kind, g.id LIMIT $3"
-    )))
-    .bind(now.as_unix_micros())
-    .bind(GAP_BOARD_DAYS)
-    .bind(GAP_BOARD_ROWS)
-    .fetch_all(pool)
-    .await?;
-    // Réponses retenues seulement : un accusé de réception retenu n'a pas de message `held`.
-    const HELD: &str = "FROM outbox o JOIN messages m ON m.id = o.message_id
-          JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
-         WHERE o.kind = 'send_email' AND m.delivery = 'held'
-           AND o.held_at > 'epoch'::timestamptz + $1 * interval '1 microsecond' - $2 * interval '1 day'";
-    let held: Vec<Held> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT to_char(o.held_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS held_at, b.address AS mailbox, c.number
-         {HELD} ORDER BY o.held_at DESC, o.id DESC LIMIT $3"
-    )))
-    .bind(now.as_unix_micros())
-    .bind(GAP_BOARD_DAYS)
-    .bind(GAP_BOARD_ROWS)
-    .fetch_all(pool)
-    .await?;
-    let held_total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) {HELD}")))
+    let reports: Vec<Report> = sqlx::query_as(REPORTS)
         .bind(now.as_unix_micros())
         .bind(GAP_BOARD_DAYS)
-        .fetch_one(pool)
+        .bind(GAP_BOARD_ROWS)
+        .fetch_all(pool)
         .await?;
+    let gaps: Vec<Gap> = sqlx::query_as(GAPS)
+        .bind(now.as_unix_micros())
+        .bind(GAP_BOARD_DAYS)
+        .bind(GAP_BOARD_ROWS)
+        .fetch_all(pool)
+        .await?;
+    let held: Vec<Held> = sqlx::query_as(HELD)
+        .bind(now.as_unix_micros())
+        .bind(GAP_BOARD_DAYS)
+        .bind(GAP_BOARD_ROWS)
+        .fetch_all(pool)
+        .await?;
+    let held_total: i64 =
+        sqlx::query_scalar(HELD_TOTAL).bind(now.as_unix_micros()).bind(GAP_BOARD_DAYS).fetch_one(pool).await?;
     Ok(Board { reports, gaps, held, held_total })
 }

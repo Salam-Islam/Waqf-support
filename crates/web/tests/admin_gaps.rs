@@ -112,13 +112,13 @@ async fn ac_p2_t10_gap_board_lists_held_replies() -> R<()> {
     .await?;
     let message: String = sqlx::query_scalar(
         "INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
-         SELECT v.id, 'outbound', a.id, 'Salam', 'held' FROM conversations v, agents a RETURNING id::text",
+         SELECT v.id, 'public_reply', a.id, 'Salam', 'held' FROM conversations v, agents a RETURNING id::text",
     )
     .fetch_one(&pool)
     .await?;
     sqlx::query(
-        "INSERT INTO outbox (message_id, kind, idempotency_key, next_attempt_at, cancelled_at, held_at)
-         SELECT $1::uuid, 'send_email', 'k1', t, t, t
+        "INSERT INTO outbox (message_id, kind, idempotency_key, next_attempt_at, cancelled_at, held_at, payload)
+         SELECT $1::uuid, 'send_email', 'send_email:0a', t, t, t, '{}'
          FROM (SELECT 'epoch'::timestamptz + $2 * interval '1 microsecond' AS t) x",
     )
     .bind(&message)
