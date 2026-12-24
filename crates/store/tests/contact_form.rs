@@ -856,3 +856,27 @@ async fn ac_p3_t1c_erasure_ends_form_ack_and_revokes_token() -> TestResult {
     assert_eq!(count(&admin, "SELECT count(*) FROM tracking_tokens").await?, 1);
     Ok(())
 }
+
+/// P1-T13d : une demande du formulaire va, comme un email, à un agent présent, au nom du système.
+#[tokio::test]
+async fn ac_p1_t13d_form_request_given_to_a_present_agent() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let present: String = sqlx::query_scalar(
+        "WITH away AS (INSERT INTO agents (email, display_name, role, available)
+                       VALUES ('b@example.org', 'Bilal', 'agent', false))
+         INSERT INTO agents (email, display_name, role) VALUES ('a@example.org', 'Aïcha', 'agent') RETURNING id::text",
+    )
+    .fetch_one(&admin)
+    .await?;
+    let id = created(create(&pool, &request(1, EMAIL, MESSAGE)?, &key(1)?, now()?).await?)?;
+    let (assignee, event): (Option<String>, String) = sqlx::query_as(
+        "SELECT c.assignee_id::text, e.actor_kind || '|' || (e.payload->>'agent_id') FROM conversations c
+         JOIN conversation_events e ON e.conversation_id = c.id AND e.type = 'Assigned' WHERE c.id = $1::uuid",
+    )
+    .bind(id.to_string())
+    .fetch_one(&admin)
+    .await?;
+    assert_eq!((assignee.as_deref(), event), (Some(present.as_str()), format!("system|{present}")));
+    Ok(())
+}

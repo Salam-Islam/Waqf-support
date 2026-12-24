@@ -5,6 +5,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
+use domain::routing::Routing;
 use domain::service_settings::{Everyday, Field, Lasting, ServiceSettings};
 use domain::signature::Signatures;
 use domain::{AgentId, Timestamp};
@@ -296,6 +297,25 @@ pub async fn save_signatures(
             append_change(&mut tx, cap.agent(), details).await?;
         }
     }
+    tx.commit().await?;
+    Ok(Saved::Changed)
+}
+
+/// Allume ou coupe la répartition des nouvelles demandes (quotidien, D17), avec sa ligne au journal. Le choix est le même
+/// que celui en vigueur : rien n'est écrit. Les demandes déjà données ne bougent pas.
+pub async fn save_routing(conn: &mut PgConnection, cap: &CanChangeSettings, to: Routing) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    let changed = sqlx::query("UPDATE service_settings SET routing_on = $1 WHERE routing_on <> $1")
+        .bind(to == Routing::On)
+        .execute(&mut *tx)
+        .await?;
+    if changed.rows_affected() == 0 {
+        return Ok(Saved::Unchanged);
+    }
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("routing")?))?;
+    details.insert(AuditCode::from_static("to")?, AuditValue::Code(AuditCode::from_static(to.as_str())?))?;
+    append_change(&mut tx, cap.agent(), details).await?;
     tx.commit().await?;
     Ok(Saved::Changed)
 }

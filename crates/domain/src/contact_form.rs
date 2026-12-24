@@ -7,9 +7,9 @@ use std::fmt;
 
 use crate::authz::CanIngest;
 use crate::conversation::DomainError;
-use crate::decide::{Command, Decided, State, apply, decide, language_from_email};
+use crate::decide::{Command, Conversation, Decided, State, apply, decide, language_from_email};
 use crate::email::{EmailAddress, EmailError};
-use crate::ids::ConversationId;
+use crate::ids::{AgentId, ConversationId};
 use crate::language::detect;
 use crate::limits;
 use crate::locale::Locale;
@@ -205,6 +205,12 @@ impl AdmittedRequest {
             None => None,
         };
         Ok(Opening { opened, version, language })
+    }
+
+    /// Donne la demande que celle-ci vient d'ouvrir à `agent`, choisi par la répartition (P1-T13d), au nom du système.
+    pub fn route(&self, opened: Conversation, agent: AgentId, now: Timestamp) -> Result<Decided, DomainError> {
+        let command = Command::Route { cap: CanIngest::for_admitted_request(self), agent };
+        decide(&State::Opened(Box::new(opened)), command, now)
     }
 }
 

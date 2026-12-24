@@ -125,6 +125,7 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         | Command::Open { .. }
         | Command::AddNote { .. }
         | Command::Assign { .. }
+        | Command::Route { .. }
         | Command::Unassign { .. }
         | Command::ReleaseAssignee
         | Command::Tag { .. }

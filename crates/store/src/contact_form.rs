@@ -17,6 +17,7 @@ use crate::attachments::{self, StoredFile};
 use crate::blobs;
 use crate::conversation::{Change, RepoError, insert_events, notify, write_change};
 use crate::reply_files;
+use crate::routing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use = "un défi déjà utilisé ou échu doit faire refuser la demande"]
@@ -233,6 +234,7 @@ async fn open(
         let change = Change { decided, now, outbox: &[], audit: None };
         write_change(tx, change, AuditActor::System, opening.version).await?;
     }
+    routing::give(tx, conversation, now, |opened, agent| request.route(opened, agent, now)).await?;
     let message: String = sqlx::query_scalar(
         "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, language, created_at)
          VALUES ($1::uuid, 'inbound', $2::uuid, $3, $4, 'epoch'::timestamptz + $5::bigint * interval '1 microsecond')

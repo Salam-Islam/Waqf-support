@@ -197,7 +197,8 @@ fn kani_version_monotonic_status() {
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_version_monotonic_note_assign() {
-    let command = match kani::any::<u8>() % 6 {
+    let command = match kani::any::<u8>() % 7 {
+        6 => Command::Route { cap: CanIngest::for_reception_job(), agent: any_agent() },
         4 => Command::Unassign { cap: any_handler() },
         5 => Command::ReleaseAssignee,
         0 => Command::Open { cap: CanIngest::for_reception_job(), id: assumed(ConversationId::from_uuid(any_uuid())) },

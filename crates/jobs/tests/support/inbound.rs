@@ -68,7 +68,7 @@ pub async fn email_enters(
         acks: store::ack::AutoAcks::Off,
     };
     let cap = CanIngest::for_reception_job;
-    let caps = ReceptionCaps { open: cap(), status: cap(), language: cap() };
+    let caps = ReceptionCaps { open: cap(), status: cap(), language: cap(), routing: cap() };
     match commit_inbound(app, received, caps).await? {
         Ingested::Message { .. } => Ok(()),
         other => Err(format!("message attendu, obtenu {other:?}").into()),

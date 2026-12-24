@@ -27,6 +27,7 @@ use crate::ack::{self, Acked, AutoAcks};
 use crate::attachments::{self, StoredFile};
 use crate::bounce;
 use crate::conversation::{Change, RepoError, insert_events, notify, read, write_change};
+use crate::routing;
 use domain::audit::AuditActor;
 
 /// Un email stocké qui n'a pas encore d'issue (file durable du job de réception).
@@ -278,6 +279,8 @@ pub struct ReceptionCaps {
     pub status: CanIngest,
     /// Langue de la demande (P1-T13c), fixée par `decide` : événement `LanguageChanged` au nom du système.
     pub language: CanIngest,
+    /// Répartition (P1-T13d) : la nouvelle demande va à un agent présent, au nom du système.
+    pub routing: CanIngest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -509,6 +512,13 @@ async fn open(
     // Celui qui ouvre une demande en est le contact : sa langue, s'il est une personne, est celle de la demande.
     if let Some(spoken) = for_request(r.email.language.as_ref(), r.category, SenderCheck::Contact, false) {
         set_language(tx, &id.to_string(), *spoken, caps.language, r.now).await?;
+    }
+    // Seul un email écrit par une personne va à quelqu'un : ni indésirable, ni réponse automatique (F-COLLAB-6).
+    if r.category == Category::Human {
+        let route = |opened, agent| {
+            decide(&State::Opened(Box::new(opened)), Command::Route { cap: caps.routing, agent }, r.now)
+        };
+        routing::give(tx, id, r.now, route).await?;
     }
     Ok(id)
 }

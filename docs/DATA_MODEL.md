@@ -739,7 +739,8 @@ CREATE TABLE service_settings (
   signature_version  bigint NOT NULL DEFAULT 0,
   signature_fr       signature_text,
   signature_ar       signature_text,
-  signature_en       signature_text
+  signature_en       signature_text,
+  routing_on         boolean NOT NULL DEFAULT true   -- répartition des nouvelles demandes (migration 0121, P1-T13d)
 );
 
 -- État : Existe (migration 0052, P1-T11c). Purement informative (« X consulte », « X écrit… ») : une ligne par agent et

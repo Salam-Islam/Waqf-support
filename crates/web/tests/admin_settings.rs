@@ -370,3 +370,39 @@ async fn ac_p2_t32_signature_saved_or_explained() -> R<()> {
     }
     Ok(())
 }
+
+const ROUTING: &str = "/admin/settings/routing";
+
+/// P1-T13d : un administrateur coupe et rallume la répartition ; chaque changement laisse une ligne au journal, un double
+/// clic n'en laisse qu'une. Un agent n'y a pas accès, une valeur inconnue est refusée.
+#[tokio::test]
+async fn ac_p1_t13d_routing_switch_needs_right_and_audited() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let on = async || sqlx::query_scalar::<_, bool>("SELECT routing_on FROM service_settings").fetch_one(&pool).await;
+    for (seed, role) in [(1, "agent"), (2, "viewer")] {
+        let (_, who) = account(&pool, &format!("{role}@example.org"), role, Some(seed)).await?;
+        assert_eq!(post(&app, ROUTING, &who, "routing=off", false).await?.0, StatusCode::NOT_FOUND, "{role}");
+    }
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(3)).await?;
+    for body in ["", "routing=x", "x=off"] {
+        assert_eq!(post(&app, ROUTING, &admin, body, false).await?.0, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let (_, html) = get(&app, PAGE, &admin).await?;
+    assert!(on().await? && html.contains(r#"name="routing" value="off""#), "allumée d'office : {html}");
+    let (status, html) = post(&app, ROUTING, &admin, "routing=off", false).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Réglages enregistrés.") && html.contains(r#"name="routing" value="on""#), "{html}");
+    assert!(!on().await?);
+    assert_eq!(post(&app, ROUTING, &admin, "routing=off", false).await?.0, StatusCode::OK);
+    assert_eq!(post(&app, ROUTING, &admin, "routing=on", false).await?.0, StatusCode::OK);
+    assert!(on().await?);
+    let journal: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws('|', actor_kind, details->>'setting', details->>'to') FROM audit.audit_log
+         WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(journal, ["agent|routing|off", "agent|routing|on"]);
+    Ok(())
+}

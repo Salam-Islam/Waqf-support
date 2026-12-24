@@ -272,6 +272,7 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
         open: CanIngest::for_reception_job(),
         status: CanIngest::for_reception_job(),
         language: CanIngest::for_reception_job(),
+        routing: CanIngest::for_reception_job(),
     };
     // HTML nettoyé (P1-T6b) ; trop grand, il n'est pas gardé et seul le texte s'affiche.
     let html = match email.html.clone() {

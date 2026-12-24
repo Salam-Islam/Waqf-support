@@ -13,6 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_sensitive_settings, can_change_settings};
 use domain::limits;
+use domain::routing::Routing;
 use domain::service_settings::{Everyday, Field, Lasting, SettingError};
 use domain::signature::{SignatureError, Signatures};
 use serde::Deserialize;
@@ -112,6 +113,7 @@ struct SettingsPage<'a> {
     nav: Nav,
     csrf_token: String,
     notice: Option<Notice>,
+    routing: Routing,
     version: i64,
     /// Résolution automatique et annulation d'une réponse.
     everyday: Vec<Input>,
@@ -209,11 +211,15 @@ async fn show(
         Err(error) => return internal(&error),
     };
     let version = draft.seen.unwrap_or(version);
-    let signed = async { signatures(&mut *state.pool.acquire().await?).await };
-    let (signed, signature_version) = match signed.await {
-        Ok((signed, current)) => {
+    let read = async {
+        let mut conn = state.pool.acquire().await?;
+        let routing = store::routing::state(&mut conn).await?;
+        Ok::<_, RepoError>((signatures(&mut conn).await?, routing))
+    };
+    let ((signed, signature_version), routing) = match read.await {
+        Ok(((signed, current), routing)) => {
             let typed = draft.signatures.unwrap_or_else(|| (current, signed.texts().map(|t| t.unwrap_or("").into())));
-            (typed.1, typed.0)
+            ((typed.1, typed.0), routing)
         }
         Err(error) => return internal(&error),
     };
@@ -254,6 +260,7 @@ async fn show(
             nav,
             csrf_token,
             notice,
+            routing,
             version,
             everyday,
             targets,
@@ -313,6 +320,24 @@ pub(crate) async fn save(
         Err(error) => return internal(&error),
     };
     show(&state, &headers, &principal, code, Some(notice), Draft::default()).await
+}
+
+/// Répartition des nouvelles demandes (P1-T13d) : un bouton qui l'allume ou la coupe.
+pub(crate) async fn save_routing(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(to) = Routing::parse(&field(&form, "routing")) else { return StatusCode::BAD_REQUEST.into_response() };
+    let saved = async { store::service_settings::save_routing(&mut *state.pool.acquire().await?, &cap, to).await };
+    let notice = match saved.await {
+        Ok(Saved::Changed) => Notice::Saved,
+        Ok(Saved::Unchanged) => Notice::Unchanged,
+        Err(error) => return internal(&error),
+    };
+    show(&state, &headers, &principal, StatusCode::OK, Some(notice), Draft::default()).await
 }
 
 /// La signature des réponses (P2-T32b) : enregistrée d'un geste, comme le reste du quotidien.
