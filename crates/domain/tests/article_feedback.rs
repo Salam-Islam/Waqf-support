@@ -34,6 +34,6 @@ fn ac_p4_t2c_comment_bounded_and_clean() -> Result<(), FeedbackError> {
 #[test]
 fn ac_p4_t2c_comment_never_in_debug() -> Result<(), FeedbackError> {
     let said = FeedbackComment::parse("motcache")?;
-    assert!(!format!("{said:?}").contains("motcache"), "{said:?}");
+    assert_eq!(format!("{said:?}"), "Some(FeedbackComment(<masqué>))");
     Ok(())
 }

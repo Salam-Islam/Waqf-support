@@ -96,7 +96,8 @@ async fn ac_p4_t2c_summary_counts_the_live_version() -> R {
     assert_eq!((found.yes, found.no), (1, 1));
     let said: Vec<_> = found.comments.iter().map(|c| (c.useful, c.text.as_str(), c.locale.as_str())).collect();
     assert_eq!(said, [(false, "vu", "fr")]);
-    assert!(!format!("{found:?}").contains("\"vu\""), "{found:?}");
+    let shown = format!("{found:?}");
+    assert!(shown.contains("Comment { useful: false") && !shown.contains("\"vu\""), "{shown}");
     Ok(())
 }
 
