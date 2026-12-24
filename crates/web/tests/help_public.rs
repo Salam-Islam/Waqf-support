@@ -205,13 +205,13 @@ async fn ac_p4_t2_article_page_is_complete_and_escaped() -> R {
         "waqf.css",
         "evil.example",
         "noindex",
-        "<form",
         "Langues de cette page",
         "en retard",
         "style=",
     ] {
         assert!(!html.contains(absent), "{absent} : {html}");
     }
+    assert_eq!(html.matches("<form").count(), 1, "le seul formulaire : l'avis (P4-T2c)");
     assert_eq!(html.matches("<script").count(), 1);
     let json = html.split(r#"<script type="application/ld+json">"#).nth(1).and_then(|s| s.split("</script>").next());
     let json: serde_json::Value = serde_json::from_str(json.ok_or("données structurées")?)?;
@@ -1153,5 +1153,247 @@ async fn ac_p4_t2b_lists_kept_a_few_seconds() -> R {
     for uri in lists {
         assert!(get(&on, uri, &[]).await?.html()?.contains("/ar"), "{uri}");
     }
+    Ok(())
+}
+
+// P4-T2c : « Cette page vous a-t-elle aidé ? » (F-HC-3).
+
+const VOTE: &str = "/fr/ecran/veille/avis";
+const SENT: [(&str, &str); 2] = [("origin", ORIGIN), ("sec-fetch-site", "same-origin")];
+
+async fn post(app: &Router, uri: &str, ip: &str, extra: &[(&str, &str)], body: &str) -> R<Reply> {
+    let mut req = Request::post(uri).header("content-type", "application/x-www-form-urlencoded");
+    if !ip.is_empty() {
+        req = req.header("x-waqf-client-ip", ip);
+    }
+    for (name, value) in extra {
+        req = req.header(*name, *value);
+    }
+    let (parts, reply) = app.clone().oneshot(req.body(Body::from(body.to_owned()))?).await?.into_parts();
+    Ok(Reply { status: parts.status, headers: parts.headers, body: read(reply).await? })
+}
+
+async fn vote(app: &Router, uri: &str, body: &str) -> R<Reply> {
+    post(app, uri, "192.0.2.1", &SENT, body).await
+}
+
+type Vote = (String, i32, String, bool, Option<String>, i64);
+
+async fn votes(pool: &PgPool) -> R<Vec<Vote>> {
+    Ok(sqlx::query_as(
+        "SELECT article_id::text, version_number, locale, useful, comment,
+                (extract(epoch FROM created_at) * 1000000)::bigint FROM article_feedback ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// La question est sur la page : un formulaire sans jeton, sans cookie, et sans lien de contact (aucune page de contact).
+#[tokio::test]
+async fn ac_p4_t2c_article_asks_if_it_helped() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    publish(&pool, ARABIC, ("ar", "sukun"), ("سكون الشاشة", "نص"), 1, Some(1)).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let page = get(&app, PAGE, &[]).await?;
+    let html = page.html()?;
+    for expected in [
+        r#"<form class="avis" method="post" action="/fr/ecran/veille/avis""#,
+        "Cette page vous a-t-elle aidé ?",
+        r#"<button name="utile" value="oui">Oui</button>"#,
+        r#"<button name="utile" value="non">Non</button>"#,
+        r#"name="commentaire" rows="3" maxlength="500""#,
+        "Nous ne répondons pas ici.",
+    ] {
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
+    for absent in ["csrf", r#"type="hidden""#, "contact"] {
+        assert!(!html.contains(absent), "{absent} : {html}");
+    }
+    assert_eq!(page.header("cache-control"), Some("public, max-age=300"));
+    assert_eq!(page.header("set-cookie"), None);
+    let arabic = get(&app, "/ar/ecran/sukun", &[]).await?;
+    assert!(arabic.html()?.contains(r#"action="/ar/ecran/sukun/avis" lang="ar" dir="rtl""#), "{}", arabic.html()?);
+    Ok(())
+}
+
+/// Un avis est rangé avec la version en ligne, puis redirigé vers un remerciement ni gardé ni référencé.
+#[tokio::test]
+async fn ac_p4_t2c_vote_stored_then_thanks() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    publish(&pool, FRENCH, ("fr", "veille"), ("Titre", "Texte."), 2, None).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let sent = vote(&app, VOTE, "commentaire=++Merci%0D%0Abeaucoup++&utile=oui").await?;
+    assert_eq!((sent.status, sent.header("location")), (StatusCode::SEE_OTHER, Some(VOTE)));
+    assert_eq!((sent.header("cache-control"), sent.header("set-cookie")), (Some("no-store"), None));
+    assert_eq!(vote(&app, VOTE, "utile=non&commentaire=+++").await?.status, StatusCode::SEE_OTHER);
+    let row = |useful, comment: Option<&str>| {
+        (FRENCH.to_owned(), 2, "fr".to_owned(), useful, comment.map(str::to_owned), NOW)
+    };
+    assert_eq!(votes(&pool).await?, [row(true, Some("Merci\nbeaucoup")), row(false, None)]);
+    let thanks = get(&app, VOTE, &[]).await?;
+    assert_eq!(
+        (thanks.status, thanks.header("cache-control"), thanks.header("x-robots-tag"), thanks.header("set-cookie")),
+        (StatusCode::OK, Some("no-store"), Some("noindex, nofollow"), None)
+    );
+    let html = thanks.html()?;
+    for expected in ["Merci pour votre avis", r#"<meta name="robots" content="noindex, nofollow">"#, PAGE] {
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
+    Ok(())
+}
+
+/// Sans cookie ni jeton, seule l'origine protège : la nôtre, exigée.
+#[tokio::test]
+async fn ac_p4_t2c_same_origin_required() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let refused: [&[(&str, &str)]; 5] = [
+        &[],
+        &[("sec-fetch-site", "same-origin")],
+        &[("origin", "https://evil.example.org")],
+        &[("origin", "null")],
+        &[("origin", ORIGIN), ("sec-fetch-site", "same-site")],
+    ];
+    for headers in refused {
+        let reply = post(&app, VOTE, "192.0.2.1", headers, "utile=oui").await?;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{headers:?}");
+    }
+    assert!(votes(&pool).await?.is_empty());
+    let old_browser = post(&app, VOTE, "192.0.2.1", &[("origin", ORIGIN)], "utile=oui").await?;
+    assert_eq!(old_browser.status, StatusCode::SEE_OTHER);
+    Ok(())
+}
+
+/// Seulement un article en ligne, centre d'aide allumé.
+#[tokio::test]
+async fn ac_p4_t2c_only_live_article() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let off = app(&pool, HelpCenter::Off)?;
+    for headers in [&SENT[..], &[]] {
+        assert_eq!(post(&off, VOTE, "192.0.2.1", headers, "utile=oui").await?.status, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(get(&off, VOTE, &[]).await?.status, StatusCode::NOT_FOUND);
+    let app = app(&pool, HelpCenter::Preview)?;
+    for uri in ["/fr/ecran/x/avis", "/fr/autre/veille/avis", "/ar/ecran/veille/avis", "/FR/ecran/veille/avis"] {
+        assert_eq!(vote(&app, uri, "utile=oui").await?.status, StatusCode::NOT_FOUND, "{uri}");
+    }
+    for hide in [
+        "UPDATE article_versions SET valid_until = '2026-01-01T00:00:00Z'",
+        "UPDATE article_versions SET valid_until = NULL, valid_from = '2099-01-01T00:00:00Z'",
+        "UPDATE articles SET status = 'draft', live_version = NULL",
+    ] {
+        sql(&pool, hide).await?;
+        assert_eq!(vote(&app, VOTE, "utile=oui").await?.status, StatusCode::NOT_FOUND, "{hide}");
+    }
+    assert!(votes(&pool).await?.is_empty());
+    Ok(())
+}
+
+/// Champs lus en types du domaine, corps borné.
+#[tokio::test]
+async fn ac_p4_t2c_bad_fields_refused() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let long = format!("utile=oui&commentaire={}", "a".repeat(limits::ARTICLE_FEEDBACK_COMMENT_MAX_CHARS + 1));
+    for body in ["", "commentaire=a", "utile=peut-etre", "utile=oui&commentaire=a%00b", long.as_str()] {
+        let reply = vote(&app, VOTE, body).await?;
+        assert_eq!((reply.status, reply.header("cache-control")), (StatusCode::BAD_REQUEST, Some("no-store")));
+        assert!(reply.html()?.contains("Votre avis n&#39;a pas été enregistré"), "{}", reply.html()?);
+    }
+    let huge = format!("utile=oui&x={}", "a".repeat(limits::ARTICLE_FEEDBACK_FORM_MAX_BYTES));
+    assert_eq!(vote(&app, VOTE, &huge).await?.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(votes(&pool).await?.is_empty());
+    // Le plus long commentaire admis, dans son écriture la plus lourde.
+    let full = format!("utile=oui&commentaire={}", "%F0%9F%8C%99".repeat(limits::ARTICLE_FEEDBACK_COMMENT_MAX_CHARS));
+    assert_eq!(vote(&app, VOTE, &full).await?.status, StatusCode::SEE_OTHER);
+    Ok(())
+}
+
+/// 10 avis par heure et par IP ; la page de refus dit quand revenir.
+#[tokio::test]
+async fn ac_p4_t2c_limited_per_ip() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let (app, clock) = app_at(&pool, HelpCenter::Public)?;
+    for _ in 0..limits::ARTICLE_FEEDBACK_MAX_PER_IP {
+        assert_eq!(vote(&app, VOTE, "utile=oui").await?.status, StatusCode::SEE_OTHER);
+    }
+    let limited = vote(&app, VOTE, "utile=oui").await?;
+    assert_eq!((limited.status, limited.header("retry-after")), (StatusCode::TOO_MANY_REQUESTS, Some("3600")));
+    assert!(limited.html()?.contains("Trop d&#39;avis"), "{}", limited.html()?);
+    assert_eq!(get(&app, PAGE, &[]).await?.status, StatusCode::OK, "lire reste possible");
+    let other = post(&app, VOTE, "192.0.2.2", &SENT, "utile=oui").await?;
+    assert_eq!(other.status, StatusCode::SEE_OTHER);
+    assert_eq!(post(&app, VOTE, "", &SENT, "utile=oui").await?.status, StatusCode::BAD_REQUEST);
+    let odd = vote(&app, "/FR/ecran/veille/avis", "utile=oui").await?;
+    assert!(odd.html()?.contains(r#"<a href="/">"#), "adresse illisible : retour à l'accueil");
+    clock.advance(limits::ARTICLE_FEEDBACK_WINDOW)?;
+    assert_eq!(vote(&app, VOTE, "utile=oui").await?.status, StatusCode::SEE_OTHER);
+    assert_eq!(votes(&pool).await?.len(), usize::try_from(limits::ARTICLE_FEEDBACK_MAX_PER_IP)? + 2);
+    Ok(())
+}
+
+/// 100 par réseau : changer d'adresse ne contourne pas la limite.
+#[tokio::test]
+async fn ac_p4_t2c_limited_per_network() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let status = async |ip: String| -> R<StatusCode> { Ok(post(&app, VOTE, &ip, &SENT, "utile=non").await?.status) };
+    for host in 0..limits::ARTICLE_FEEDBACK_MAX_PER_PREFIX / limits::ARTICLE_FEEDBACK_MAX_PER_IP {
+        for _ in 0..limits::ARTICLE_FEEDBACK_MAX_PER_IP {
+            assert_eq!(status(format!("198.51.100.{host}")).await?, StatusCode::SEE_OTHER);
+        }
+    }
+    assert_eq!(status("198.51.100.200".to_owned()).await?, StatusCode::TOO_MANY_REQUESTS, "même réseau");
+    assert_eq!(status("203.0.113.1".to_owned()).await?, StatusCode::SEE_OTHER, "autre réseau");
+    Ok(())
+}
+
+/// Une base arrêtée ou occupée est une panne, jamais un remerciement.
+#[tokio::test]
+async fn ac_p4_t2c_database_down_is_an_error() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    pool.close().await;
+    let reply = vote(&app, VOTE, "utile=oui").await?;
+    assert!(reply.status.is_server_error(), "{}", reply.status);
+    assert_eq!(reply.header("cache-control"), Some("no-store"));
+    Ok(())
+}
+
+/// Dans l'outil (D13) : les totaux de la version en ligne et les 20 derniers commentaires, échappés.
+#[tokio::test]
+async fn ac_p4_t2c_team_reads_totals_and_comments() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let cookie = session(&pool).await?;
+    sql(&pool, "INSERT INTO agent_grants (agent_id, grant_name, granted_at) SELECT id, 'kb_edit', now() FROM agents")
+        .await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let uri = format!("/kb/{FRENCH}");
+    let none = get(&app, &uri, &[("cookie", &cookie)]).await?;
+    assert!(none.html()?.contains("Aucun commentaire."), "{}", none.html()?);
+    assert_eq!(vote(&app, VOTE, "utile=non&commentaire=ancienne-version").await?.status, StatusCode::SEE_OTHER);
+    publish(&pool, FRENCH, ("fr", "veille"), ("Titre", "Texte."), 2, None).await?;
+    for n in 1..limits::ARTICLE_FEEDBACK_SHOWN {
+        let body = format!("utile=oui&commentaire=mot-{n:02}-%3Cb%3E");
+        assert_eq!(post(&app, VOTE, &format!("203.0.{n}.1"), &SENT, &body).await?.status, StatusCode::SEE_OTHER);
+    }
+    assert_eq!(vote(&app, VOTE, "utile=non&commentaire=dernier").await?.status, StatusCode::SEE_OTHER);
+    let page = get(&app, &uri, &[("cookie", &cookie)]).await?;
+    let html = page.html()?;
+    let last = format!("mot-{:02}-&#60;b&#62;", limits::ARTICLE_FEEDBACK_SHOWN - 1);
+    for expected in ["Oui : 19", "Non : 1", "dernier", "mot-01-", &last, r#"lang="fr""#] {
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
+    assert!(!html.contains("ancienne-version") && !html.contains("-<b>"), "{html}");
+    assert!(html.find("dernier") < html.find(&last), "le plus récent d'abord");
     Ok(())
 }

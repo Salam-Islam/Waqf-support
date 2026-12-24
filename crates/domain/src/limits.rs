@@ -1038,3 +1038,16 @@ pub const HELP_SEARCH_RESULTS_MAX: usize = 20;
 pub const HELP_EXCERPT_WORDS_BEFORE: usize = 6;
 /// `sitemap.xml` : au-delà, les articles suivants n'y sont pas. Un article en trois langues y prend environ 1,5 Kio.
 pub const HELP_SITEMAP_MAX_BYTES: usize = 8 * MIB;
+
+/// « Cette page vous a-t-elle aidé ? » (P4-T2c, F-HC-3) : commentaire facultatif, corps du formulaire, avis par heure et
+/// par IP puis par réseau.
+pub const ARTICLE_FEEDBACK_COMMENT_MAX_CHARS: usize = 500;
+pub const ARTICLE_FEEDBACK_FORM_MAX_BYTES: usize = 8 * KIB;
+pub const ARTICLE_FEEDBACK_WINDOW: Duration = Duration::from_hours(1);
+pub const ARTICLE_FEEDBACK_MAX_PER_IP: u32 = 10;
+pub const ARTICLE_FEEDBACK_MAX_PER_PREFIX: u32 = 100;
+/// Avis gardés en tout (le plus ancien s'efface au-delà), et leur durée : un commentaire peut nommer quelqu'un.
+pub const ARTICLE_FEEDBACK_MAX: i64 = 100_000;
+pub const ARTICLE_FEEDBACK_KEEP: Duration = Duration::from_hours(180 * 24);
+/// Derniers commentaires montrés à l'équipe sur la page d'un article.
+pub const ARTICLE_FEEDBACK_SHOWN: i64 = 20;

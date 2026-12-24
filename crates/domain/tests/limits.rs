@@ -330,3 +330,13 @@ fn ac_p4_t2b_public_limits_exact() {
 fn ac_p2_t8a_settings_form_limit() {
     assert_eq!(limits::SETTINGS_FORM_MAX_BYTES, 1_024);
 }
+
+#[test]
+fn ac_p4_t2c_feedback_limits_match_brief() {
+    let hour = std::time::Duration::from_secs(3_600);
+    assert_eq!((limits::ARTICLE_FEEDBACK_COMMENT_MAX_CHARS, limits::ARTICLE_FEEDBACK_FORM_MAX_BYTES), (500, 8_192));
+    assert_eq!(limits::ARTICLE_FEEDBACK_WINDOW, hour);
+    assert_eq!((limits::ARTICLE_FEEDBACK_MAX_PER_IP, limits::ARTICLE_FEEDBACK_MAX_PER_PREFIX), (10, 100));
+    assert_eq!((limits::ARTICLE_FEEDBACK_MAX, limits::ARTICLE_FEEDBACK_SHOWN), (100_000, 20));
+    assert_eq!(limits::ARTICLE_FEEDBACK_KEEP, hour * 24 * 180);
+}

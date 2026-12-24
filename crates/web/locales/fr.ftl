@@ -913,6 +913,24 @@ help-missing = Cette page n'existe pas ou n'est plus en ligne. Vérifiez l'adres
 help-busy-title = Page indisponible pour le moment
 help-busy = Rechargez la page dans une minute.
 help-home = Toutes les réponses
+help-feedback-question = Cette page vous a-t-elle aidé ?
+help-feedback-comment = Commentaire (facultatif, 500 caractères au plus)
+help-feedback-no-reply = Nous ne répondons pas ici.
+help-feedback-yes = Oui
+help-feedback-no = Non
+help-feedback-thanks-title = Merci pour votre avis
+help-feedback-thanks = Il nous aide à corriger les pages.
+help-feedback-invalid-title = Votre avis n'a pas été enregistré
+help-feedback-invalid = Retirez les signes inhabituels du commentaire, puis réessayez.
+help-feedback-limit-title = Trop d'avis envoyés
+help-feedback-limit = Réessayez dans une heure.
+help-feedback-back = Revenir à la page
+kb-feedback = Avis des visiteurs
+kb-feedback-yes = Oui : { $v }
+kb-feedback-no = Non : { $v }
+kb-feedback-version = Les totaux comptent la version en ligne.
+kb-feedback-none = Aucun commentaire.
+kb-feedback-comments = Derniers commentaires
 
 # Page des réglages (P2-T8a)
 settings-title = Délais et conservation

@@ -1,5 +1,6 @@
 //! Purge des traces d'accès (audit du 22 déc. 2026, C1) : sessions finies et invitations expirées, oubliées après
 //! `ACCESS_TRACE_KEEP`. Rien ici ne ferme un accès : une session finie et une invitation expirée ne servent déjà plus.
+//! La même tâche oublie les avis du centre d'aide après `ARTICLE_FEEDBACK_KEEP` (P4-T2c).
 
 use domain::{Timestamp, limits};
 use sqlx::PgPool;
@@ -33,5 +34,20 @@ pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
     .bind(limits::ACCESS_PURGE_BATCH_MAX)
     .execute(pool)
     .await?;
-    Ok(sessions.rows_affected() + invitations.rows_affected())
+    Ok(sessions.rows_affected() + invitations.rows_affected() + feedback(pool, now).await?)
+}
+
+/// Les avis trop vieux, par lots de `ACCESS_PURGE_BATCH_MAX`.
+async fn feedback(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
+    let Ok(cutoff) = now.checked_sub(limits::ARTICLE_FEEDBACK_KEEP) else { return Ok(0) };
+    let done = sqlx::query(
+        "DELETE FROM article_feedback WHERE id IN (
+           SELECT id FROM article_feedback
+            WHERE created_at < 'epoch'::timestamptz + $1 * interval '1 microsecond' LIMIT $2)",
+    )
+    .bind(cutoff.as_unix_micros())
+    .bind(limits::ACCESS_PURGE_BATCH_MAX)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
 }

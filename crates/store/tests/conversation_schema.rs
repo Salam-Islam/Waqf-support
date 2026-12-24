@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 60] = [
+    let more_objects: [(&str, &str, &str); 61] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "articles", "INSERT SELECT"),
@@ -169,6 +169,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Images d'un article (P4-T1e, 0107) : effacées si aucune version ne les cite ; le lien avec une version est figé.
         ("app_rw", "article_images", "DELETE INSERT SELECT"),
         ("app_rw", "article_version_images", "INSERT SELECT"),
+        // Avis des visiteurs (P4-T2c, 0111) : ajoutés et effacés (plafond, 180 jours), jamais modifiés.
+        ("app_rw", "article_feedback", "DELETE INSERT SELECT"),
         // Droits en plus d'un agent (P5-T14b, 0049) : donnés et retirés, jamais modifiés.
         ("app_rw", "agent_grants", "DELETE INSERT SELECT"),
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,

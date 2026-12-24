@@ -913,6 +913,24 @@ help-missing = This page does not exist or is no longer online. Check the addres
 help-busy-title = Page unavailable for now
 help-busy = Reload the page in one minute.
 help-home = All answers
+help-feedback-question = Did this page help you?
+help-feedback-comment = Comment (optional, 500 characters at most)
+help-feedback-no-reply = We do not reply here.
+help-feedback-yes = Yes
+help-feedback-no = No
+help-feedback-thanks-title = Thank you for your feedback
+help-feedback-thanks = It helps us fix our pages.
+help-feedback-invalid-title = Your feedback was not saved
+help-feedback-invalid = Remove unusual characters from the comment, then try again.
+help-feedback-limit-title = Too much feedback sent
+help-feedback-limit = Try again in an hour.
+help-feedback-back = Back to the page
+kb-feedback = Visitor feedback
+kb-feedback-yes = Yes: { $v }
+kb-feedback-no = No: { $v }
+kb-feedback-version = Totals count the version that is online.
+kb-feedback-none = No comments.
+kb-feedback-comments = Latest comments
 
 # Page des réglages (P2-T8a)
 settings-title = Delays and retention

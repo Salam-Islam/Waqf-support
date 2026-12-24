@@ -170,7 +170,12 @@ async fn ac_p0_t7_csrf_covers_every_route() -> R<()> {
     let (routes, after) =
         source.split_once(".layer(from_fn_with_state(state.clone(), csrf::guard))").ok_or("couche CSRF")?;
     let after = after.split("\n}").next().unwrap_or_default();
-    for mounted in [".route(", ".merge(", ".nest(", ".fallback", ".route_service("] {
+    // Seule exception (P4-T2c) : l'avis sur un article, sans cookie ni session, qui exige lui-même la même origine
+    // (`ac_p4_t2c_same_origin_required`).
+    let exempt: Vec<&str> = after.split(".route(").skip(1).filter_map(|r| r.trim_start().split('"').nth(1)).collect();
+    assert_eq!(exempt, ["/{lang}/{collection}/{slug}/avis"], "routes hors de la couche CSRF");
+    assert_eq!(after.matches(".route(").count(), exempt.len(), "une route n'a pas été lue");
+    for mounted in [".merge(", ".nest(", ".fallback", ".route_service("] {
         assert!(!after.contains(mounted), "{mounted} après la couche CSRF : non protégé");
     }
     // Une route peut tenir sur plusieurs lignes (`.route(` puis le chemin à la ligne suivante) : aucune n'est sautée.

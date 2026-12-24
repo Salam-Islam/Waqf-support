@@ -937,6 +937,24 @@ help-missing = هذه الصفحة غير موجودة أو لم تعد منشو
 help-busy-title = الصفحة غير متاحة الآن
 help-busy = أعد تحميل الصفحة بعد دقيقة.
 help-home = كل الإجابات
+help-feedback-question = هل أفادتك هذه الصفحة؟
+help-feedback-comment = تعليق (اختياري، 500 حرف على الأكثر)
+help-feedback-no-reply = لا نرد على التعليقات هنا.
+help-feedback-yes = نعم
+help-feedback-no = لا
+help-feedback-thanks-title = شكرًا على رأيك
+help-feedback-thanks = يساعدنا على تحسين الصفحات.
+help-feedback-invalid-title = لم يُحفظ رأيك
+help-feedback-invalid = احذف الرموز غير المعتادة من التعليق ثم أعد المحاولة.
+help-feedback-limit-title = أُرسلت آراء كثيرة
+help-feedback-limit = أعد المحاولة بعد ساعة.
+help-feedback-back = العودة إلى الصفحة
+kb-feedback = آراء الزوار
+kb-feedback-yes = نعم: { $v }
+kb-feedback-no = لا: { $v }
+kb-feedback-version = الأعداد تخص النسخة المنشورة حاليًا.
+kb-feedback-none = لا توجد تعليقات.
+kb-feedback-comments = آخر التعليقات
 
 # Page des réglages (P2-T8a)
 settings-title = المُهل ومدد الحفظ

@@ -175,3 +175,38 @@ test("ac_p4_t2b_public_search", async ({ browser, baseURL }, info) => {
     }
   }
 });
+
+// P4-T2c : donner son avis, JavaScript coupé, au clavier ; la page de remerciement passe axe, sans débordement.
+test("ac_p4_t2c_public_feedback", async ({ browser, baseURL }, info) => {
+  for (const [lang, address, yes, thanks] of [
+    ["fr", "/fr/ecran/veille", "Oui", "Merci pour votre avis"],
+    ["ar", "/ar/ecran/sukun", "نعم", "شكرًا على رأيك"],
+  ]) {
+    for (const width of [1440, 390]) {
+      for (const colorScheme of ["light", "dark"] as const) {
+        const options = { baseURL, viewport: { width, height: 900 }, colorScheme };
+        const context = await browser.newContext({ ...options, javaScriptEnabled: false });
+        const page = await context.newPage();
+        await page.goto(address);
+        await page.getByRole("textbox").fill("Commentaire inventé");
+        await page.locator("form.avis").screenshot({ path: info.outputPath(`avis-${lang}-${width}-${colorScheme}.png`) });
+        await page.getByRole("textbox").press("Tab");
+        await expect(page.getByRole("button", { name: yes, exact: true })).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(page).toHaveURL(new RegExp(`${address}/avis$`));
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText(thanks);
+        expect(await context.cookies()).toEqual([]);
+        await context.close();
+        // axe a besoin de JavaScript.
+        const scripted = await browser.newContext(options);
+        const checked = await scripted.newPage();
+        expect((await checked.goto(`${address}/avis`))?.status()).toBe(200);
+        const axe = await new AxeBuilder({ page: checked }).analyze();
+        expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+        const overflow = await checked.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow, `${address}, ${width} px : rien ne déborde`).toBeLessThanOrEqual(0);
+        await scripted.close();
+      }
+    }
+  }
+});
