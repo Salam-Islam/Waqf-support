@@ -24,6 +24,7 @@ impl Sandbox {
             "#!/bin/sh\necho \"docker $*\" >> '{log}'\n\
              case \"$*\" in\n\
              'ps '*) echo cid123 ;;\n\
+             *psql*) [ -z \"${{FAKE_PSQL_FAIL:-}}\" ] || exit 1; printf '%s\\n' \"${{FAKE_BACKUP_DAYS:-}}\" ;;\n\
              *pg_dumpall*) [ -z \"${{FAKE_ROLES_FAIL:-}}\" ] || exit 1; printf 'CREATE ROLE app_rw;' ;;\n\
              *pg_dump*) [ -z \"${{FAKE_DUMP_FAIL:-}}\" ] || exit 1; printf 'PGDMP-fake'; [ -z \"${{FAKE_DUMP_EMPTY:-}}\" ] || true ;;\n\
              *pg_restore*) grep -q PGDMP && [ -z \"${{FAKE_RESTORE_FAIL:-}}\" ] ;;\n\
@@ -168,6 +169,70 @@ fn ac_p0_t9c_backup_before_migration_rotates_apart() -> TestResult {
     let before = files.iter().filter(|f| f.starts_with("avant-migration-") && f.ends_with(".dump")).count();
     assert_eq!((nightly, before), (14, 5), "nocturnes intactes, 5 d'avant migration : {files:?}");
     assert!(!files.contains(&"avant-migration-20260104T000000Z.dump".to_owned()), "les plus anciennes partent");
+    Ok(())
+}
+
+/// Sauvegarde factice datée de `days` jours avant maintenant, avec ses rôles.
+fn aged(sandbox: &Sandbox, prefix: &str, days: u32) -> Result<String, Box<dyn Error>> {
+    let out = Command::new("date").args(["-u", "-d", &format!("{days} days ago"), "+%Y%m%dT%H%M%SZ"]).output()?;
+    let name = format!("{prefix}-{}", String::from_utf8(out.stdout)?.trim());
+    fs::create_dir_all(sandbox.backups())?;
+    fs::write(sandbox.backups().join(format!("{name}.dump")), "PGDMP-old")?;
+    fs::write(sandbox.backups().join(format!("{name}.roles.sql")), "CREATE ROLE app_rw;")?;
+    Ok(name)
+}
+
+/// La politique de confidentialité annonce un âge maximal (`org_backup_days`) : les deux sortes de sauvegarde le
+/// respectent, sans attendre que la rotation par nombre les atteigne.
+#[test]
+fn ac_p2_t34_backups_older_than_the_announced_age_are_removed() -> TestResult {
+    for args in [&[][..], &["--before-migration"][..]] {
+        let sandbox = Sandbox::new(&format!("age-{}", args.len()))?;
+        let gone = [aged(&sandbox, "waqf", 40)?, aged(&sandbox, "avant-migration", 90)?, aged(&sandbox, "waqf", 29)?];
+        let kept = [aged(&sandbox, "waqf", 28)?, aged(&sandbox, "avant-migration", 3)?];
+        let out = sandbox.run_with(args, &[("FAKE_BACKUP_DAYS", "30")])?;
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let files = sandbox.files()?;
+        for name in &gone {
+            assert!(!files.iter().any(|f| f.starts_with(name.as_str())), "{name} trop ancienne : {files:?}");
+        }
+        for name in &kept {
+            assert_eq!(files.iter().filter(|f| f.starts_with(name.as_str())).count(), 2, "{name} gardée : {files:?}");
+        }
+        assert_eq!(files.len(), 6, "les deux gardées et la nouvelle, avec leurs rôles : {files:?}");
+    }
+    Ok(())
+}
+
+/// Un jour au plus : seule la sauvegarde qui vient d'être faite reste.
+#[test]
+fn ac_p2_t34_backup_just_made_is_never_removed() -> TestResult {
+    let sandbox = Sandbox::new("age-one")?;
+    aged(&sandbox, "waqf", 2)?;
+    let out = sandbox.run(&[("FAKE_BACKUP_DAYS", "1")])?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(sandbox.files()?.len(), 2, "la nouvelle et ses rôles");
+    Ok(())
+}
+
+/// Âge non renseigné, illisible (base d'avant la migration 0122) ou hors bornes : la sauvegarde réussit et rien ne
+/// part par âge. Les deux derniers cas le disent.
+#[test]
+fn ac_p2_t34_backup_without_a_readable_age_removes_nothing_by_age() -> TestResult {
+    for (case, var, value, warns) in [
+        ("vide", "FAKE_BACKUP_DAYS", "", false),
+        ("échec", "FAKE_PSQL_FAIL", "1", true),
+        ("zéro", "FAKE_BACKUP_DAYS", "0", true),
+        ("texte", "FAKE_BACKUP_DAYS", "a[0]", true),
+        ("trop grand", "FAKE_BACKUP_DAYS", "3651", true),
+    ] {
+        let sandbox = Sandbox::new(&format!("age-none-{}", value.len() + var.len() + case.len() * 100))?;
+        let old = aged(&sandbox, "avant-migration", 400)?;
+        let out = sandbox.run(&[(var, value)])?;
+        assert!(out.status.success(), "{case} : {}", String::from_utf8_lossy(&out.stderr));
+        assert!(sandbox.files()?.contains(&format!("{old}.dump")), "{case} : rien ne part");
+        assert_eq!(String::from_utf8_lossy(&out.stderr).contains("âge"), warns, "{case}");
+    }
     Ok(())
 }
 
