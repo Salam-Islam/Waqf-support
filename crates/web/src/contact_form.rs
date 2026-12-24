@@ -43,7 +43,7 @@ use crate::rate_limit::{RateLimiter, Verdict};
 use crate::settings::{PublicOrigin, Settings};
 use crate::{AppState, no_store};
 
-type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
+pub(crate) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
 const IDEMPOTENCY_KEY: &str = "idempotency-key";
 
@@ -94,6 +94,8 @@ pub(crate) struct Desk {
     key: ChallengeKey,
     challenges: Gate,
     submissions: Gate,
+    /// Page de suivi (P3-T3b).
+    tracking: Gate,
     admitted: RateLimiter<IpHash>,
     global: RateLimiter<()>,
     uploads: Uploads,
@@ -106,10 +108,21 @@ impl Desk {
             key: ChallengeKey::derive(&settings.ip_hash_key)?,
             challenges: Gate::new(limits::WIDGET_RATE_CHALLENGES_PER_IP, limits::WIDGET_RATE_CHALLENGES_PER_NETWORK),
             submissions: Gate::new(limits::WIDGET_RATE_PER_IP, limits::WIDGET_RATE_PER_NETWORK),
+            tracking: Gate::new(limits::TRACKING_RATE_PER_IP, limits::TRACKING_RATE_PER_NETWORK),
             admitted: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_ADMITTED_PER_NETWORK),
             global: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_GLOBAL),
             uploads: Uploads::new(),
         })
+    }
+
+    /// L'adresse de la boîte du formulaire, où écrire en cas de souci.
+    pub(crate) fn contact(&self) -> &str {
+        self.form.ack_from.as_str()
+    }
+
+    /// Compte une requête de la page de suivi.
+    pub(crate) fn tracking(&self, state: &AppState, headers: &HeaderMap, peer: Peer) -> Result<(), No> {
+        self.tracking.pass(state, headers, peer).map(|_| ())
     }
 
     /// Reste-t-il de la place cette heure, en tout et pour ce réseau ? Ne compte rien.

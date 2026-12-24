@@ -7,6 +7,7 @@ use crate::contact_form::AdmittedRequest;
 use crate::ids::AgentId;
 use crate::rights::{Access, Extras, Right};
 use crate::role::Role;
+use crate::tracking::TrackingToken;
 
 /// Jeton privé : rend les capacités impossibles à écrire littéralement hors de ce module.
 #[derive(Debug, PartialEq, Eq)]
@@ -263,6 +264,12 @@ impl CanIngest {
     /// Ouverture d'une demande par le formulaire de contact (P3-T1b) : exige une demande admise, donc une preuve de travail
     /// vérifiée. Invisible hors de `domain` : seul `AdmittedRequest::open` s'en sert, et n'en rend que des décisions.
     pub(crate) fn for_admitted_request(_admitted: &AdmittedRequest) -> Self {
+        Self { _p: Private }
+    }
+
+    /// Geste de la personne qui tient le lien de suivi (P3-T3). Invisible hors de `domain`, comme `for_admitted_request` :
+    /// seuls `TrackingToken::receive` et `TrackingToken::disown` s'en servent, et n'en rendent que des décisions.
+    pub(crate) fn for_tracking_link(_token: &TrackingToken) -> Self {
         Self { _p: Private }
     }
 }

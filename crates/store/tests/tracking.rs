@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use domain::contact_form::ContactMessage;
 use domain::inbox::InboxView;
 use domain::sla::SlaPolicy;
 use domain::tracking::TrackingToken;
@@ -10,7 +11,7 @@ use domain::{AgentId, ConversationNumber, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::inbox;
-use store::tracking::{Tracked, confirm, read};
+use store::tracking::{Replied, Tracked, confirm, disown, read, reply};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -302,5 +303,181 @@ async fn ac_p3_t3_confirm_waits_for_an_email_of_the_address() -> TestResult {
     assert_eq!(linked, (card, Some("verified".to_owned())), "le lien reçu, l'adresse redevient ce qu'elle était");
     let mut conn = pool.acquire().await?;
     assert_eq!(store::recipient::primary(&mut conn, &id).await?.map(|r| r.email).as_deref(), Some(TYPED));
+    Ok(())
+}
+
+/// Statut, auteur du statut et événements d'une demande.
+async fn life(admin: &PgPool, id: &str) -> TestResult<String> {
+    Ok(sqlx::query_scalar(
+        "SELECT concat_ws(' ', status, status_by_kind, (SELECT string_agg(type, ',' ORDER BY id) FROM conversation_events e
+                                                        WHERE e.conversation_id = c.id)) FROM conversations c WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(admin)
+    .await?)
+}
+
+/// F-WIDGET-5 : une réponse écrite depuis la page entre dans la même demande et la rend à l'équipe. Adresse d'abord confirmée ;
+/// un double clic n'écrit qu'une fois ; une demande fermée ou un lien révoqué n'accepte rien.
+#[tokio::test]
+async fn ac_p3_t3_reply_joins_the_same_request() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let id = request(&admin, 1).await?;
+    let hello = ContactMessage::parse("Bonjour, voici la photo demandée, merci beaucoup pour votre aide")?;
+    assert_eq!(reply(&pool, &token(9), &hello, now()?).await?, Replied::Gone);
+    let before = text(&admin, STATE).await?;
+    assert_eq!(reply(&pool, &token(1), &hello, now()?).await?, Replied::Unconfirmed);
+    assert_eq!(text(&admin, STATE).await?, before);
+    assert!(confirm(&pool, &token(1), now()?).await?);
+    sqlx::query("UPDATE conversations SET status = 'resolved', status_by_kind = 'system'").execute(&admin).await?;
+    let minute = after(Duration::from_mins(1))?;
+    assert_eq!(reply(&pool, &token(1), &hello, minute).await?, Replied::Received);
+    assert_eq!(life(&admin, &id).await?, "open MessageReceived,StatusChanged,LanguageChanged");
+    let written: (String, bool, Option<String>) = sqlx::query_as(
+        "SELECT m.body_text, m.author_contact_id = c.contact_id, m.language FROM messages m JOIN conversations c ON c.id = m.conversation_id
+         ORDER BY m.created_at DESC LIMIT 1",
+    )
+    .fetch_one(&admin)
+    .await?;
+    assert_eq!(written, (hello.as_str().to_owned(), true, Some("fr".to_owned())));
+    let shown_twice = shown(read(&pool, &token(1), minute).await?)?;
+    assert_eq!(shown_twice, [(false, "Bonjour 1".to_owned()), (false, hello.as_str().to_owned())]);
+    // Même texte : une seule fois pendant la fenêtre, puis de nouveau.
+    let window = limits::TRACKING_REPEAT_WINDOW;
+    let once = text(&admin, STATE).await?;
+    assert_eq!(reply(&pool, &token(1), &hello, minute.checked_add(window - US)?).await?, Replied::Received);
+    assert_eq!(text(&admin, STATE).await?, once);
+    // Une réponse de l'équipe entre-temps : le même texte (« Oui ») répond à autre chose, il est gardé.
+    let asked = minute.checked_add(Duration::from_mins(1))?;
+    sqlx::query(
+        "WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('a@example.org', 'Aïcha', 'agent') RETURNING id)
+         INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery, created_at)
+         SELECT $1::uuid, 'public_reply', id, 'Et demain ?', 'sent', 'epoch'::timestamptz + $2::bigint * interval '1 microsecond' FROM a",
+    )
+    .bind(&id)
+    .bind(asked.as_unix_micros())
+    .execute(&admin)
+    .await?;
+    assert_eq!(reply(&pool, &token(1), &hello, asked.checked_add(US)?).await?, Replied::Received);
+    assert_eq!(shown(read(&pool, &token(1), asked.checked_add(US)?).await?)?.len(), 4);
+    let again = asked.checked_add(US)?.checked_add(window)?;
+    assert_eq!(reply(&pool, &token(1), &hello, again).await?, Replied::Received);
+    assert_eq!(shown(read(&pool, &token(1), again).await?)?.len(), 5);
+
+    sqlx::query("UPDATE conversations SET status = 'closed', status_by_kind = NULL").execute(&admin).await?;
+    let closed = text(&admin, STATE).await?;
+    let other = ContactMessage::parse("Autre chose")?;
+    assert_eq!(reply(&pool, &token(1), &other, again).await?, Replied::Closed);
+    assert_eq!(text(&admin, STATE).await?, closed);
+    assert_eq!(read(&pool, &token(1), again).await?.map(|t| t.closed), Some(true));
+    Ok(())
+}
+
+/// Au plus `TRACKING_REPLIES_PER_HOUR` messages de la page par heure ; un email reçu entre-temps ne compte pas.
+#[tokio::test]
+async fn ac_p3_t3_replies_are_bounded_per_hour() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let id = request(&admin, 1).await?;
+    assert!(confirm(&pool, &token(1), now()?).await?);
+    sqlx::query(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+                    SELECT id, 'inbound', contact_id, 'Par email', 'epoch'::timestamptz + $2::bigint * interval '1 microsecond'
+                    FROM conversations WHERE id = $1::uuid RETURNING id)
+         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category)
+         SELECT id, sha256('m'), sha256('r'), 'nadia@example.net', '{}', 'human' FROM m",
+    )
+    .bind(&id)
+    .bind(NOW)
+    .execute(&admin)
+    .await?;
+    // Le message du formulaire, écrit la même heure, ne compte pas.
+    let start = after(US)?;
+    for n in 0..limits::TRACKING_REPLIES_PER_HOUR {
+        let message = ContactMessage::parse(&format!("Message {n}"))?;
+        assert_eq!(reply(&pool, &token(1), &message, start).await?, Replied::Received, "{n}");
+    }
+    let more = ContactMessage::parse("Un de trop")?;
+    let hour = start.checked_add(Duration::from_hours(1))?;
+    assert_eq!(reply(&pool, &token(1), &more, hour.checked_sub(US)?).await?, Replied::TooMany);
+    assert_eq!(reply(&pool, &token(1), &more, hour).await?, Replied::Received);
+    Ok(())
+}
+
+/// Langue de la demande : fixée par le premier message de la page qui la dit, comme par un email, puis gardée.
+#[tokio::test]
+async fn ac_p3_t3_reply_sets_an_unknown_language_once() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    request(&admin, 1).await?;
+    assert!(confirm(&pool, &token(1), now()?).await?);
+    for (text_sent, known) in [
+        ("?", None),
+        ("السلام عليكم، أوقات الصلاة في مسجدنا غير صحيحة منذ أسبوع", Some("ar")),
+        ("Bonjour, voici la photo demandée, merci beaucoup pour votre aide", Some("ar")),
+    ] {
+        assert_eq!(reply(&pool, &token(1), &ContactMessage::parse(text_sent)?, now()?).await?, Replied::Received);
+        assert_eq!(text(&admin, "SELECT language FROM conversations").await?.as_deref(), known, "{text_sent}");
+    }
+    Ok(())
+}
+
+/// L'agent lit « reniée » tant que rien ne prouve l'adresse ; une adresse prouvée l'emporte, et le silence ne renie rien.
+#[tokio::test]
+async fn ac_p3_t3_disowned_shown_until_the_address_is_proven() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let id = request(&admin, 1).await?;
+    let number: i64 =
+        sqlx::query_scalar("SELECT number FROM conversations WHERE id = $1::uuid").bind(&id).fetch_one(&admin).await?;
+    let number = ConversationNumber::new(u64::try_from(number)?)?;
+    let mut conn = pool.acquire().await?;
+    const DENY: &str = "UPDATE conversations SET disowned_at = now()";
+    let mut told = Vec::new();
+    for step in 0..3 {
+        match step {
+            1 => assert_eq!(sqlx::query(DENY).execute(&admin).await?.rows_affected(), 1),
+            2 => assert!(confirm(&pool, &token(1), now()?).await?),
+            _ => {}
+        }
+        let head = inbox::conversation(&mut conn, number, None).await?.ok_or("absente")?.head;
+        told.push((head.disowned, head.contact_email_confirmed));
+    }
+    assert_eq!(told, [(false, false), (true, false), (false, true)]);
+    Ok(())
+}
+
+/// « Ce n'est pas moi » : la demande passe en indésirable au nom du système et le lien ne vaut plus. Refusé une fois l'adresse
+/// confirmée ; une demande fermée le reste.
+#[tokio::test]
+async fn ac_p3_t3_disown_moves_to_spam_and_revokes_the_link() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let (id, kept, closed) = (request(&admin, 1).await?, request(&admin, 2).await?, request(&admin, 3).await?);
+    assert!(disown(&pool, &token(1), now()?).await?);
+    assert_eq!(life(&admin, &id).await?, "spam system StatusChanged");
+    assert!(read(&pool, &token(1), now()?).await?.is_none());
+    assert!(!disown(&pool, &token(1), now()?).await?, "déjà fait");
+    // Même sortie des indésirables par l'équipe, le lien reste révoqué.
+    sqlx::query("UPDATE conversations SET status = 'open', status_by_kind = NULL WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&admin)
+        .await?;
+    assert!(read(&pool, &token(1), now()?).await?.is_none());
+
+    assert!(confirm(&pool, &token(2), now()?).await?);
+    assert!(!disown(&pool, &token(2), now()?).await?, "c'était bien sa demande");
+    assert_eq!(life(&admin, &kept).await?, "open");
+    assert!(read(&pool, &token(2), now()?).await?.is_some());
+
+    sqlx::query("UPDATE conversations SET status = 'closed' WHERE id = $1::uuid").bind(&closed).execute(&admin).await?;
+    assert!(disown(&pool, &token(3), now()?).await?);
+    assert_eq!(life(&admin, &closed).await?, "closed");
+    assert!(read(&pool, &token(3), now()?).await?.is_none());
+    let denied = "SELECT string_agg((disowned_at IS NOT NULL)::text, ',' ORDER BY number) FROM conversations";
+    assert_eq!(text(&admin, denied).await?.as_deref(), Some("true,false,true"));
+    let traced = "SELECT string_agg(action, ',' ORDER BY seq) FROM audit.audit_log";
+    assert_eq!(text(&admin, traced).await?.as_deref(), Some("tracking.disowned,tracking.confirmed,tracking.disowned"));
     Ok(())
 }

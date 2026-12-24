@@ -254,6 +254,8 @@ struct ConversationPage<'a> {
     email_verified: bool,
     /// Adresse tapée dans le formulaire et pas encore prouvée (P3-T1d3) : rappel avant un changement sensible.
     typed_address: bool,
+    /// La personne de cette adresse a répondu « ce n'est pas moi » (P3-T3b).
+    disowned: bool,
     /// Ligne d'état de l'en-tête (P1-T21c) : la demande m'est assignée ; sa priorité est haute ou urgente.
     mine: bool,
     urgent: bool,
@@ -726,6 +728,7 @@ pub(crate) async fn page(
             done,
             email_verified,
             typed_address: head.from_form && !email_verified,
+            disowned: head.disowned,
             mine: head.assignee_id.as_deref() == Some(principal.agent().to_string().as_str()),
             urgent: matches!(head.priority.as_str(), "high" | "urgent"),
             cancel_secs: state.service.get().cancel.secs(),

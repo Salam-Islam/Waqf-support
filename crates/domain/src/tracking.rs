@@ -1,7 +1,12 @@
 //! Jeton de suivi d'une demande du formulaire (P3-T1c, SPEC F-WIDGET-4) : 128 bits d'aléa, envoyés seulement par email, dans
 //! l'accusé de réception. La base n'en garde que l'empreinte (INV-9).
 
+use crate::authz::CanIngest;
+use crate::conversation::DomainError;
+use crate::decide::{Command, Conversation, Decided, State, decide, language_from_email};
 use crate::limits::TRACKING_TOKEN_BYTES;
+use crate::locale::Locale;
+use crate::timestamp::Timestamp;
 
 /// Tiré d'un `SecretRng` au moment de composer l'accusé. Jamais journalisé, jamais rendu par une réponse HTTP.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -28,6 +33,30 @@ impl TrackingToken {
             text.len() == TRACKING_TOKEN_BYTES * 2 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
         let bits = plain.then(|| u128::from_str_radix(text, 16).ok()).flatten()?;
         Some(Self(bits.to_be_bytes()))
+    }
+
+    /// La personne écrit depuis la page de suivi : comme un email reçu, la demande revient à l'équipe. `InvalidTransition` :
+    /// demande fermée. L'appelant a vérifié que ce lien ouvre bien `conversation`.
+    pub fn receive(&self, conversation: Conversation, now: Timestamp) -> Result<Decided, DomainError> {
+        let cap = CanIngest::for_tracking_link(self);
+        decide(&State::Opened(Box::new(conversation)), Command::ReceiveMessage { cap }, now)
+    }
+
+    /// Langue de la demande, fixée par ce message si elle est encore inconnue, comme par un email reçu.
+    pub fn speaks(
+        &self,
+        conversation: Conversation,
+        spoken: Locale,
+        now: Timestamp,
+    ) -> Result<Option<Decided>, DomainError> {
+        language_from_email(conversation, CanIngest::for_tracking_link(self), spoken, now)
+    }
+
+    /// « Ce n'est pas moi » : quelqu'un d'autre a tapé cette adresse. La demande quitte la file, en indésirable au nom du
+    /// système ; l'équipe peut l'en sortir.
+    pub fn disown(&self, conversation: Conversation, now: Timestamp) -> Result<Decided, DomainError> {
+        let cap = CanIngest::for_tracking_link(self);
+        decide(&State::Opened(Box::new(conversation)), Command::MarkSpamBySystem { cap }, now)
     }
 
     /// Le lien de suivi, sur l'origine publique de l'outil (sans `/` final) : jeton en hexadécimal minuscule.

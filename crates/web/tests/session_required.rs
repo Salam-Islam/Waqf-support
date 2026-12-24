@@ -22,7 +22,7 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 /// Routes servies sans session, et rien d'autre. En ajouter une se décide (SECURITY §3), une par une.
-const PUBLIC: [&str; 28] = [
+const PUBLIC: [&str; 30] = [
     "GET /",
     "GET /healthz",
     "GET /invitation/{token}",
@@ -37,9 +37,11 @@ const PUBLIC: [&str; 28] = [
     "GET /tasksz",
     // Formulaire de contact public (P3-T1d) : 404 sans réglage, comme ici ; ni cookie ni session n'y sont lus.
     "GET /w/v1/challenge",
+    "GET /w/v1/track/{token}",
     "OPTIONS /w/v1/challenge",
     "OPTIONS /w/v1/conversations",
     "POST /w/v1/conversations",
+    "POST /w/v1/track/{token}",
     "GET /{lang}",
     "GET /{lang}/{collection}",
     "GET /{lang}/{collection}/{slug}",

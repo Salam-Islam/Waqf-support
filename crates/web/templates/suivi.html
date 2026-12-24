@@ -1,0 +1,72 @@
+{#- Page de suivi d'une demande du formulaire (P3-T3b) : ni script, ni jeton de session, ni lien vers l'outil de l'équipe. Le texte des messages est du texte brut. -#}
+{% macro echanges(messages, author) %}
+<ol class="echanges" role="list">
+{%- for m in messages %}
+<li{% if m.ours %} class="nous"{% endif %}>
+<p class="qui"><span>{% if m.ours %}{{ tr.msg("track-team") }}{% else %}{{ tr.msg(author) }}{% endif %}</span> <time datetime="{{ self.iso(m) }}">{{ tr.day(m.at) }} <span dir="ltr">UTC</span></time></p>
+<p class="texte" dir="auto">{{ m.body }}</p>
+</li>
+{%- endfor %}
+</ol>
+{% endmacro %}
+<!doctype html>
+<html lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="data:,">
+<title>{{ tr.msg("track-title") }}{% if !number.is_empty() %} {{ number }}{% endif %} | {{ tr.msg("app-name") }}</title>
+<link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}">
+<link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}">
+</head>
+<body>
+<header>
+<p class="marque">{{ tr.msg("app-name") }}</p>
+{%- if !number.is_empty() %}
+<p class="marque" dir="ltr">{{ number }}</p>
+{%- endif %}
+</header>
+<main id="main" class="suivi">
+{%- if let Some((text, error)) = notice %}
+<p id="issue" class="{% if *error %}retard{% else %}fait{% endif %}" role="{% if *error %}alert{% else %}status{% endif %}">{{ text }}</p>
+{%- endif %}
+{%- match view %}
+{%- when View::Ask(messages) %}
+<h1>{{ tr.msg("track-ask-title") }}</h1>
+<p>{{ tr.msg("track-ask") }}</p>
+{% call echanges(messages, "track-form") %}{% endcall %}
+<form class="gestes" method="post">
+<button name="do" value="confirm">{{ tr.msg("track-confirm") }}</button>
+<button class="second" name="do" value="disown">{{ tr.msg("track-disown") }}</button>
+</form>
+<p class="infos">{{ tr.msg("track-disown-help") }}</p>
+{%- when View::Talk with { messages, closed, draft } %}
+<h1>{{ tr.msg("track-title") }}</h1>
+{% call echanges(messages, "track-you") %}{% endcall %}
+{%- if *closed %}
+<p>{{ tr.with("track-closed", contact.to_string()) }}</p>
+{%- if !draft.is_empty() %}
+<label for="message">{{ tr.msg("track-unsent") }}</label>
+<textarea id="message" dir="auto" rows="6" readonly>{{ draft }}</textarea>
+{%- endif %}
+{%- else %}
+<form method="post">
+<label for="message">{{ tr.msg("track-reply") }}</label>
+<textarea id="message" name="message" dir="auto" rows="6" required maxlength="5000"{% if self.refused() %} aria-invalid="true" aria-describedby="issue"{% endif %}>{{ draft }}</textarea>
+<div class="gestes"><button name="do" value="reply">{{ tr.msg("track-send") }}</button></div>
+</form>
+{%- endif %}
+{%- when View::Disowned %}
+<h1>{{ tr.msg("track-disowned-title") }}</h1>
+<p>{{ tr.msg("track-disowned") }}</p>
+{%- when View::Gone %}
+<h1>{{ tr.msg("track-gone-title") }}</h1>
+<p>{{ tr.with("track-gone", contact.to_string()) }}</p>
+{%- when View::Later %}
+<h1>{{ tr.msg("track-later-title") }}</h1>
+<p>{{ tr.with("track-later", contact.to_string()) }}</p>
+{%- endmatch %}
+</main>
+</body>
+</html>

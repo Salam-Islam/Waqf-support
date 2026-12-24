@@ -171,11 +171,12 @@ async fn ac_p0_t7_csrf_covers_every_route() -> R<()> {
         source.split_once(".layer(from_fn_with_state(state.clone(), csrf::guard))").ok_or("couche CSRF")?;
     let after = after.split("\n}").next().unwrap_or_default();
     // Seules exceptions, sans cookie ni session et qui vérifient elles-mêmes l'origine : l'avis sur un article (P4-T2c,
-    // `ac_p4_t2c_same_origin_required`) et le formulaire public (P3-T1d, `ac_p3_t1d_only_allowed_sites_can_send`).
+    // `ac_p4_t2c_same_origin_required`) et le formulaire public (P3-T1d, `ac_p3_t1d_only_allowed_sites_can_send`)
+    // avec sa page de suivi (P3-T3b, `ac_p3_t3_gestures_only_from_our_page`).
     let exempt: Vec<&str> = after.split(".route(").skip(1).filter_map(|r| r.trim_start().split('"').nth(1)).collect();
     assert_eq!(
         exempt,
-        ["/{lang}/{collection}/{slug}/avis", "/w/v1/challenge", "/w/v1/conversations"],
+        ["/{lang}/{collection}/{slug}/avis", "/w/v1/challenge", "/w/v1/conversations", "/w/v1/track/{token}"],
         "routes hors de la couche CSRF"
     );
     assert_eq!(after.matches(".route(").count(), exempt.len(), "une route n'a pas été lue");

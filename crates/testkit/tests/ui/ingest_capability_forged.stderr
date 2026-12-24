@@ -18,3 +18,6 @@ help: you might have meant to use an associated function to build this type
 11 -     Command::Open { cap: CanIngest {}, id }
 11 +     Command::Open { cap: CanIngest::for_admitted_request(_), id }
    |
+11 -     Command::Open { cap: CanIngest {}, id }
+11 +     Command::Open { cap: CanIngest::for_tracking_link(_), id }
+   |

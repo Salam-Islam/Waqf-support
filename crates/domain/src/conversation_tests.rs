@@ -908,6 +908,13 @@ fn ac_p1_t13c_language_set_once_by_reception_then_corrected_by_agent() {
     assert_eq!(from_email(&corrected, ar), Ok(None));
     let decided = from_email(&state, ar).unwrap().unwrap();
     assert_eq!(decided.events(), &[Event::LanguageChanged { to: ar }][..]);
+    // Pareil pour une réponse écrite depuis le lien de suivi (P3-T3b).
+    let from_link = |state: &State| {
+        let State::Opened(c) = state else { panic!("ouverte") };
+        crate::tracking::TrackingToken::from_bytes([1; 16]).speaks(c.as_ref().clone(), ar, t(3))
+    };
+    assert_eq!(from_link(&corrected), Ok(None));
+    assert_eq!(from_link(&state).unwrap().unwrap().events(), &[Event::LanguageChanged { to: ar }][..]);
 }
 
 proptest! {

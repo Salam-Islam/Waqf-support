@@ -442,6 +442,7 @@ CREATE TABLE conversations (
   resolution_due_at     timestamptz,            -- non remplie (idem)
   first_responded_at    timestamptz,            -- non remplie : lue dans messages (réponse publique partie)
   confirmed_email  citext REFERENCES contact_emails(email) ON UPDATE CASCADE ON DELETE SET NULL, -- 0112 : adresse du formulaire confirmée par le lien de suivi ; on y répond
+  disowned_at      timestamptz,                   -- 0117 : « ce n'est pas moi » dit depuis le lien de suivi ; montré à l'agent, même hors des indésirables
   previous_conversation_id uuid REFERENCES conversations(id),
   merged_into      uuid REFERENCES conversations(id),
   bulletin_id      uuid,                          -- FK ajoutée après création de bulletins
@@ -919,7 +920,7 @@ CREATE TABLE contact_form_replies (
 -- demande (index unique partiel `tracking_tokens_one_live`) ; révocation définitive (déclencheur
 -- `tracking_tokens_revoked_for_good`). Un contact effacé : jetons révoqués par le déclencheur
 -- `contacts_erased_revoke_tracking`. app_rw : SELECT, INSERT, UPDATE (revoked_at), DELETE (échus ou révoqués
--- depuis 30 jours, `store::access_purge`) ; rien pour app_ro. Lu par `store::tracking` (P3-T3a, aucune page encore) : le
+-- depuis 30 jours, `store::access_purge`) ; rien pour app_ro. Lu par `store::tracking` (P3-T3, page `web::tracking_page`) : le
 -- lien vaut 90 jours après le dernier échange public, `expires_at` n'en est que le minimum.
 CREATE TABLE tracking_tokens (
   token_hash       bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),  -- SHA-256 du jeton de 128 bits

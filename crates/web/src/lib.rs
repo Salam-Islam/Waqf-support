@@ -75,6 +75,7 @@ mod reports;
 pub mod session;
 mod settings;
 mod timeline;
+mod tracking_page;
 mod triage;
 
 use std::sync::Arc;
@@ -588,10 +589,11 @@ fn build(
                 .post(help_feedback::send)
                 .layer(DefaultBodyLimit::max(limits::ARTICLE_FEEDBACK_FORM_MAX_BYTES)),
         )
-        // Formulaire de contact public (P3-T1d), deux routes hors CSRF : ni cookie ni session n'y sont lus, donc
-        // rien à usurper ; l'origine est vérifiée par `contact_form`, qui borne aussi le corps. 404 sans réglage.
+        // Formulaire de contact public (P3-T1d), et page de suivi (P3-T3b), hors CSRF : ni cookie ni session n'y
+        // sont lus, donc rien à usurper ; chacune vérifie l'origine et borne le corps. 404 sans réglage.
         .route("/w/v1/challenge", get(contact_form::challenge).options(contact_form::preflight))
         .route("/w/v1/conversations", post(contact_form::submit).options(contact_form::preflight))
+        .route("/w/v1/track/{token}", get(tracking_page::page).post(tracking_page::act))
         // Une ligne de journal par requête, de champs fixes (P2-T19) : gabarit de route, jamais l'URL réelle.
         .layer(from_fn(access_log::layer))
         .layer(map_response(security_headers))

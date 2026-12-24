@@ -141,6 +141,13 @@ async fn ac_p2_t19_one_line_per_request_with_fixed_fields_only() -> R<()> {
     let (status, lines) = lines_of(&capture, "GET", "/").await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(lines.len(), 1);
+    // Le lien de suivi d'une demande est un secret (P3-T3).
+    for method in ["GET", "POST"] {
+        let (_, lines) = lines_of(&capture, method, "/w/v1/track/01010101010101010101010101010101?sent").await?;
+        let [line] = lines.as_slice() else { return Err("une ligne attendue".into()) };
+        assert_eq!(line.get("route").map(String::as_str), Some("\"/w/v1/track/{token}\""));
+        assert!(!format!("{line:?}").contains("0101"), "{line:?}");
+    }
     let (status, lines) = lines_of(&capture, "POST", "/logout").await?;
     let [line] = lines.as_slice() else { return Err("une ligne attendue".into()) };
     assert_eq!(status, StatusCode::FORBIDDEN, "sans jeton CSRF");

@@ -86,6 +86,19 @@ pre code { padding: 0; }
 em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-underline-offset: .35em; }
 .saut { position: absolute; inset-inline-start: var(--u2); inset-block-start: -5rem; padding: var(--u2) var(--u4); background: var(--papier); }
 .saut:focus { inset-block-start: var(--u2); }
+/* Page de suivi d'une demande (P3-T3b). */
+.echanges { display: grid; gap: var(--u4); margin: var(--u6) 0; padding: 0; list-style: none; }
+.echanges li { padding: var(--u3) var(--u4); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle); }
+.echanges .nous { background: var(--lettre); }
+.echanges p { margin: 0; }
+.echanges .texte { white-space: pre-wrap; }
+.qui { display: flex; flex-wrap: wrap; gap: 0 var(--u3); color: var(--encre-2); }
+.fait { margin-block: 0 var(--u4); font-weight: var(--gras-titre); }
+.suivi label { display: block; font-weight: var(--gras-titre); }
+.suivi textarea { box-sizing: border-box; inline-size: 100%; margin-block: var(--u2) var(--u3); padding: var(--u2) var(--u3); border: var(--trait-l) solid var(--trait); border-radius: var(--angle); background: var(--papier); color: var(--encre); font: inherit; resize: vertical; }
+.gestes { display: flex; flex-wrap: wrap; gap: var(--u3); margin-block-end: var(--u3); }
+.suivi button { min-block-size: 44px; padding: var(--u2) var(--u4); border: var(--trait-l) solid var(--action); border-radius: var(--angle); background: var(--action); color: var(--papier); font: inherit; font-weight: var(--gras-titre); cursor: pointer; }
+.suivi .second { border-color: var(--trait); background: var(--papier); color: var(--encre); }
 @media (max-width: 48rem) {
   h1 { font-size: 1.5rem; }
   .langues a { min-block-size: 44px; line-height: 44px; }
