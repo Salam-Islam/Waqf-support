@@ -3267,17 +3267,18 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
   });
   await tab.goto(`/c/WS-${fresh}`);
   const field = tab.locator("#reply-body");
+  // P2-T6c : le script note chaque insertion (identifiant et langue) ; sans lui, les chiffres resteraient vides.
+  // Attendre la note de l'une avant la suivante : la palette ignore une insertion demandée pendant qu'une autre se lit.
+  const noted = `SELECT count(*) FROM conversation_events e JOIN conversations c ON c.id = e.conversation_id WHERE c.number = ${fresh} AND e.type = 'ResponseInserted'`;
   for (let i = 0; i < 2; i++) {
     await insert(tab);
     await expect(field).toBeFocused();
+    await expect.poll(() => sql(noted)).toBe(String(i + 1));
   }
   const chips = queued(tab).getByRole("listitem");
   await expect(queued(tab).getByText("Après l'envoi")).toBeVisible();
   await expect(chips).toHaveText(["Étiquette Horaires×", "Assigner à moi×", "Résoudre×"]);
   await expect(tab.locator("#reply-insert-note")).toContainText("Actions après l'envoi : 3");
-  // P2-T6c : le script note chaque insertion (identifiant et langue) ; sans lui, les chiffres resteraient vides.
-  const noted = `SELECT count(*) FROM conversation_events e JOIN conversations c ON c.id = e.conversation_id WHERE c.number = ${fresh} AND e.type = 'ResponseInserted'`;
-  await expect.poll(() => sql(noted)).toBe("2");
   // P1-T21d1 : Écarter, après deux insertions, rend le champ et la file d'avant la première (vides) ; Ctrl Z aussi.
   await tab.locator("#prop-discard").click();
   await expect(field).toHaveValue("");
