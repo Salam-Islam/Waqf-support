@@ -961,6 +961,9 @@ pub const AI_CITATIONS_MAX: usize = 10;
 pub const AI_CONFIDENCE_MIN_PERCENT: u8 = 60;
 /// IA : lettres à partir desquelles une réponse dont la langue n'est pas reconnue est refusée.
 pub const AI_LANGUAGE_SURE_LETTERS: usize = 40;
+/// IA, fiche vers un modèle externe (ADR 0026) : choix par liste au plus ; code d'un choix, en octets au plus.
+pub const AI_FORM_CHOICES_MAX: usize = 100;
+pub const AI_FORM_CODE_MAX_BYTES: usize = 40;
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
 pub const AI_SCRIPTED_REQUESTS_MAX: usize = 1_000;
 /// IA : corps de la réponse HTTP du modèle, au plus (un brouillon fait au plus quelques Kio ; le raisonnement est inclus).
