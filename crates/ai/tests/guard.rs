@@ -4,7 +4,7 @@ use ai::guard::{Reserved, mosque_account, question, religious, times};
 use proptest::prelude::*;
 
 /// Phrases qui donnent une heure.
-const TIMES: [&str; 71] = [
+const TIMES: [&str; 77] = [
     "à 17:30",
     "à 17.30",
     "à 17h30",
@@ -69,6 +69,12 @@ const TIMES: [&str; 71] = [
     "à 17·30",
     "à 17⁚30",
     "à 17–30",
+    "at 5٫45",
+    "à 17.30. Merci",
+    "version 17h",
+    "version 5 pm",
+    "à 5.45.30",
+    "Fajr (en été à Lyon) 5.45.30",
     "à 17‧30",
     "demain à 05 30",
     "10 past 5",
@@ -79,7 +85,7 @@ const TIMES: [&str; 71] = [
 ];
 
 /// Phrases sans heure : versions, durées en jours, quantités, réglages.
-const NOT_TIMES: [&str; 32] = [
+const NOT_TIMES: [&str; 36] = [
     "la 6.12",
     "version 2.30",
     "v2.30",
@@ -102,6 +108,10 @@ const NOT_TIMES: [&str; 32] = [
     "17:5",
     "25:10",
     "17:65",
+    "17:60",
+    "005:30",
+    "les pages 17-30",
+    "sept écrans et trois mosquées",
     "from 1 to five",
     "",
     "Les horaires de prière sur un écran",

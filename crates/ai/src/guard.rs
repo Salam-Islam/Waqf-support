@@ -153,10 +153,10 @@ pub fn mosque_account(text: &str) -> bool {
     // doivent être à trois mots l'un de l'autre au plus.
     let list: Vec<&str> = words.split_whitespace().collect();
     let account = |word: &&str| any_listed(word, ACCOUNTS);
-    let close =
-        list.windows(4).any(|near| near.iter().any(account) && near.iter().any(|word| any_listed(word, MOSQUES)));
-    let short = list.len() < 4 && list.iter().any(account);
-    any_listed(&words, MOSQUES) && (close || short || any_listed(&words, OWNERS))
+    let close = list
+        .windows(list.len().clamp(1, 4))
+        .any(|near| near.iter().any(account) && near.iter().any(|word| any_listed(word, MOSQUES)));
+    any_listed(&words, MOSQUES) && (close || any_listed(&words, OWNERS))
 }
 
 /// Regarde la question **avant** l'appel : la recherche peut trouver des sources pour elle (AI §3). Le texte est masqué.
@@ -241,30 +241,25 @@ fn readable(text: &str) -> String {
 }
 
 fn tokens(text: &str) -> Vec<Token<'_>> {
-    let kind = |c: char| {
-        if c.is_ascii_digit() {
-            0
-        } else if c.is_alphabetic() {
-            1
-        } else {
-            2
-        }
-    };
+    // Une boucle bornée par le texte : aucune erreur de calcul ne peut la faire tourner sans fin.
+    let kind = |c: char| (c.is_ascii_digit(), c.is_alphabetic());
     let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        let end = match kind(first) {
-            2 => first.len_utf8(),
-            one => rest.find(|c| kind(c) != one).unwrap_or(rest.len()),
-        };
-        let (piece, tail) = rest.split_at(end);
-        match kind(first) {
-            0 => out.push(Token::Number(piece)),
-            1 => out.push(Token::Word(piece)),
-            _ if first.is_whitespace() => {}
-            _ => out.push(Token::Sign(first)),
+    let mut start = 0;
+    for (at, c) in text.char_indices() {
+        let end = at + c.len_utf8();
+        let next = text.get(end..).and_then(|rest| rest.chars().next());
+        let sign = kind(c) == (false, false);
+        if !sign && next.is_some_and(|next| kind(next) == kind(c)) {
+            continue;
         }
-        rest = tail;
+        let piece = text.get(start..end).unwrap_or_default();
+        match kind(c) {
+            (true, _) => out.push(Token::Number(piece)),
+            (_, true) => out.push(Token::Word(piece)),
+            _ if c.is_whitespace() => {}
+            _ => out.push(Token::Sign(c)),
+        }
+        start = end;
     }
     out
 }
@@ -332,11 +327,8 @@ impl<'a> Place<'a> {
             return usize::from((self.near || said) && !word_in(at(1), UNITS));
         }
         // En lettres : « dix-sept heures », « five o'clock », « half past five », « الساعة الخامسة ».
-        let mut run = 0;
-        while word_in(at(run), NUMBER_WORDS) || run > 0 && (sign_is(at(run), '-') || word_in(at(run), "et and past to"))
-        {
-            run += 1;
-        }
+        let linked = |n: usize| n > 0 && (sign_is(at(n), '-') || word_in(at(n), "et and past to"));
+        let run = (0..self.tokens.len()).take_while(|n| word_in(at(*n), NUMBER_WORDS) || linked(*n)).count();
         let in_run = |list: &str| (0..run).any(|n| word_in(at(n), list));
         let several = (0..run).filter(|n| word_in(at(*n), NUMBER_WORDS)).count() > 1;
         // « un écran », « deux écrans » ne sont pas des heures, même près d'une prière.
@@ -375,25 +367,26 @@ fn line_times(line: &str) -> Vec<String> {
         }
     }
     let tokens = tokens(&text);
-    let (mut at, mut line, mut near) = (0, false, 0_u8);
-    while let Some(token) = tokens.get(at) {
+    let (mut next, mut line, mut near) = (0, false, 0_u8);
+    for (at, token) in tokens.iter().enumerate() {
+        // Déjà lu avec une heure ou une version.
+        if at < next {
+            continue;
+        }
         let place = Place { tokens: &tokens, at, line, near: near > 0 };
         let version = place.version();
         let time = if version > 0 { 0 } else { place.time() };
         if time > 0 {
-            let (mut end, mut last) = (time, time);
-            while [TAILS, GLUE, HALF_DAYS, NUMBER_WORDS].iter().any(|list| word_in(place.get(end), list)) {
-                end += 1;
-                if !word_in(place.get(end - 1), GLUE) {
-                    last = end;
-                }
-            }
+            // La suite qui change l'heure (« et demie », « pm »), sans le mot de liaison qui la finirait.
+            let tail = |n: &usize| [TAILS, HALF_DAYS, NUMBER_WORDS].iter().any(|list| word_in(place.get(*n), list));
+            let more = (time..tokens.len()).take_while(|n| tail(n) || word_in(place.get(*n), GLUE));
+            let last = more.filter(tail).last().map_or(time, |n| n + 1);
             let form = tokens.iter().skip(at).take(last).map(|token| match token {
                 Token::Number(piece) | Token::Word(piece) => (*piece).to_owned(),
                 Token::Sign(sign) => sign.to_string(),
             });
             found.push(form.collect::<Vec<_>>().join(" "));
-            at += last;
+            next = at + last;
             continue;
         }
         match token {
@@ -401,7 +394,7 @@ fn line_times(line: &str) -> Vec<String> {
             Token::Sign(_) => {}
             _ => near = near.saturating_sub(1),
         }
-        at += version.max(1);
+        next = at + version;
     }
     found
 }
