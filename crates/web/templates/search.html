@@ -56,6 +56,16 @@
 {%- endif %}
 </section>
 {%- endfor %}
+{%- if !articles.is_empty() %}
+<section class="aide-articles" aria-labelledby="articles-titre">
+<h2 class="grp" id="articles-titre">{{ tr.msg("search-articles") }}</h2>
+<ul class="res-liste">
+{%- for a in articles %}
+<li><a href="{{ a.lang.path }}"><bdi lang="{{ a.lang.code }}" dir="{{ a.lang.dir }}">{{ a.title }}</bdi></a> <span lang="{{ a.lang.code }}">{{ a.lang.name }}</span></li>
+{%- endfor %}
+</ul>
+</section>
+{%- endif %}
 </div>
 {%- if let Some(first) = first %}
 <aside class="col apercu" aria-labelledby="apercu-title">

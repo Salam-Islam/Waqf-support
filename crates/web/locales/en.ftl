@@ -694,6 +694,7 @@ search-by-person = person
 search-by-language = language
 search-by-status = status
 search-by-none = nothing
+search-articles = Help articles
 search-empty = No request matches.
 search-open = open
 search-others = more

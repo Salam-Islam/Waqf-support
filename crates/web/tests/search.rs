@@ -14,7 +14,7 @@ use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
 use web::session::new_session_token;
-use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+use web::{CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings};
 
 type R<T> = Result<T, Box<dyn Error>>;
 
@@ -22,6 +22,10 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 fn app(pool: &PgPool) -> R<Router> {
+    help_app(pool, HelpCenter::Off)
+}
+
+fn help_app(pool: &PgPool, help: HelpCenter) -> R<Router> {
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -34,7 +38,7 @@ fn app(pool: &PgPool) -> R<Router> {
         sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    Ok(web::router(settings, pool.clone(), clock)?)
+    Ok(web::router_with_help(settings, pool.clone(), clock, help)?)
 }
 
 /// Session d'un agent : cookies de session et de CSRF.
@@ -375,5 +379,116 @@ async fn ac_p2_t5_search_page_nothing_to_search() -> R<()> {
         assert!(html.contains(r#"role="alert""#) && html.contains(message), "{lang} : {html}");
         assert!(groups(&html).is_empty(), "{html}");
     }
+    Ok(())
+}
+
+/// Un article de la collection `ecran` ; publié si `live`. Renvoie son identifiant.
+async fn article(pool: &PgPool, author: &str, (lang, slug): (&str, &str), title: &str, live: bool) -> R<String> {
+    sqlx::query(
+        "INSERT INTO kb_collections (slug, titles) VALUES ('ecran', '{\"fr\":\"Écran\"}') ON CONFLICT DO NOTHING",
+    )
+    .execute(pool)
+    .await?;
+    let id: String = sqlx::query_scalar(
+        "WITH n AS (SELECT gen_random_uuid() AS id)
+         INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+         SELECT n.id, (SELECT id FROM kb_collections), n.id, $1, $2, $3, 'La veille.', $4::uuid, now() FROM n
+         RETURNING id::text",
+    )
+    .bind(lang)
+    .bind(slug)
+    .bind(title)
+    .bind(author)
+    .fetch_one(pool)
+    .await?;
+    if live {
+        sqlx::query(
+            "INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
+             VALUES ($1::uuid, 1, $2, 'La veille.', $3::uuid, now())",
+        )
+        .bind(&id)
+        .bind(title)
+        .bind(author)
+        .execute(pool)
+        .await?;
+        sqlx::query("UPDATE articles SET status = 'published', live_version = 1 WHERE id = $1::uuid")
+            .bind(&id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(id)
+}
+
+/// La section « Articles d'aide » de la page, vide si elle n'y est pas.
+fn help_section(html: &str) -> &str {
+    let after = html.split_once(r#"<section class="aide-articles""#).map(|(_, after)| after);
+    after.and_then(|after| after.split("</section>").next()).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn ac_p2_t29_search_shows_published_help_articles_apart() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = help_app(&pool, HelpCenter::Public)?;
+    let viewer = signed_in(&app, &pool, "lecteur@example.org", "viewer").await?;
+    conv(&pool, "Omar", "veille de l'écran", None, None, 60).await?;
+    article(&pool, &viewer.id, ("fr", "veille"), "Veille <script>x()</script> & \"fin\"", true).await?;
+    article(&pool, &viewer.id, ("ar", "sukun"), "veille السكون", true).await?;
+    article(&pool, &viewer.id, ("fr", "secret"), "Veille secrète", false).await?;
+
+    let html = get(&app, "/search?q=veille", Some(&viewer), "fr").await?.1;
+    let section = help_section(&html);
+    assert!(section.contains("Articles d’aide"), "{html}");
+    assert!(section.contains(r#"href="/fr/ecran/veille""#) && section.contains(r#"href="/ar/ecran/sukun""#), "{html}");
+    assert!(section.contains(r#"<bdi lang="ar" dir="rtl">veille السكون</bdi>"#), "{section}");
+    assert!(section.contains("&#60;script&#62;") && !html.contains("<script>x()"), "{section}");
+    assert!(!html.contains("secr"), "{section}");
+    // La liste des demandes ne change pas : la section n'ajoute aucune ligne au clavier.
+    assert!(!section.contains(r#"class="res""#), "{section}");
+    assert_eq!(groups(&html).iter().map(|g| g.1.len()).sum::<usize>(), 1, "{html}");
+
+    let section = get(&app, "/search?q=veille+lang%3Aar", Some(&viewer), "fr").await?.1;
+    let section = help_section(&section);
+    assert!(section.contains("/ar/ecran/sukun") && !section.contains("/fr/ecran/veille"), "{section}");
+
+    // Sans mot, rien trouvé, filtre de demande, recherche refusée : pas de section.
+    for q in ["", "lang%3Afr", "introuvable", "veille+tag%3Aecran", "veille+from%3Aomar%40example.net", "tag%3A"] {
+        let html = get(&app, &format!("/search?q={q}"), Some(&viewer), "fr").await?.1;
+        assert!(!html.contains("aide-articles"), "{q} : {html}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t29_help_center_off_links_only_editors_inside() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = help_app(&pool, HelpCenter::Off)?;
+    let viewer = signed_in(&app, &pool, "lecteur@example.org", "viewer").await?;
+    let admin = signed_in(&app, &pool, "admin@example.org", "admin").await?;
+    let id = article(&pool, &admin.id, ("fr", "veille"), "Veille", true).await?;
+    let html = get(&app, "/search?q=veille", Some(&viewer), "fr").await?.1;
+    assert!(!html.contains("aide-articles"), "{html}");
+    let html = get(&app, "/search?q=veille", Some(&admin), "fr").await?.1;
+    assert!(help_section(&html).contains(&format!(r#"href="/kb/{id}""#)), "{html}");
+    assert!(!html.contains("/fr/ecran/veille"), "{html}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t29_article_failure_leaves_requests_alone() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = help_app(&pool, HelpCenter::Public)?;
+    let agent = signed_in(&app, &pool, "agent@example.org", "agent").await?;
+    conv(&pool, "Omar", "veille de l'écran", None, None, 60).await?;
+    article(&pool, &agent.id, ("fr", "veille"), "Veille", true).await?;
+    // Table retenue : la lecture des articles est coupée par la base, la page répond quand même.
+    let mut held = pool.begin().await?;
+    sqlx::query("LOCK TABLE kb_collections IN ACCESS EXCLUSIVE MODE").execute(&mut *held).await?;
+    let asked = std::time::Instant::now();
+    let (status, html) = get(&app, "/search?q=veille", Some(&agent), "fr").await?;
+    assert!(asked.elapsed() < domain::limits::HELP_READ_TIMEOUT * 2, "{:?}", asked.elapsed());
+    held.rollback().await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains("aide-articles"), "{html}");
+    assert_eq!(groups(&html).iter().map(|g| g.1.len()).sum::<usize>(), 1, "{html}");
     Ok(())
 }

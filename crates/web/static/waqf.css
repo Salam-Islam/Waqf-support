@@ -885,6 +885,11 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .res .t { inline-size: 120px; flex: none; text-align: end; color: var(--encre-3); font-variant-numeric: tabular-nums; }
 .res-autres summary { padding-block: 8px; font-size: var(--t-13); color: var(--encre-3); cursor: pointer; }
 .res-autres summary:hover { color: var(--encre); }
+/* Articles d'aide sous les demandes (P2-T29a). */
+.aide-articles { margin-block-start: var(--u9); font-size: var(--t-13); }
+.aide-articles li { display: flex; flex-wrap: wrap; gap: 0 var(--u4); align-items: center; padding-block: 2px; }
+.aide-articles a { display: inline-block; padding-block: 6px; overflow-wrap: anywhere; }
+.aide-articles span { color: var(--encre-3); }
 .apercu { position: sticky; inset-block-start: var(--u4); }
 .apercu-titre { margin: 0 0 var(--u2); font-size: var(--t-12); font-weight: var(--gras-texte); color: var(--encre-3); }
 .apercu-texte { margin: 0; padding: 14px 16px; background: var(--lettre); font-size: var(--t-15); line-height: 1.6; overflow-wrap: anywhere; }
