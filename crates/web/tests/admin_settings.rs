@@ -652,7 +652,7 @@ async fn ac_p1_t13f_order_and_trial() -> R<()> {
     let html = get(&app, "/admin/routing", &boss).await?.1;
     assert_eq!(html.matches(review).count(), 3, "{html}");
     assert!(answer("channel=widget&language=ar&tag=").await?.contains("Aucune règle ne convient"));
-    sqlx::query("UPDATE agents SET away_since = now()").execute(&pool).await?;
+    sqlx::query("UPDATE agents SET available = false").execute(&pool).await?;
     assert!(answer("channel=email&language=&tag=").await?.contains("Personne n&#39;est présent"));
     assert_eq!(post(&app, ROUTING, &boss, "routing=off", false).await?.0, StatusCode::OK);
     assert!(answer("channel=email&language=&tag=").await?.contains("La répartition est coupée"));

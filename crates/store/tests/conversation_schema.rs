@@ -316,7 +316,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
                 .to_string(),
         ),
         ("app_rw", "team_settings", "UPDATE", "responses_source_lang".to_string()),
-        ("app_rw", "routing_rules", "UPDATE", "tag_id".to_string()),
+        ("app_rw", "routing_rules", "UPDATE", "channel enabled language name position tag_id version".to_string()),
         (
             "app_rw",
             "service_settings",
