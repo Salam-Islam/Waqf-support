@@ -46,9 +46,6 @@ pub struct Bulletin {
     pub texts: Vec<(Locale, BulletinText)>,
 }
 
-const COLUMNS: &str = "b.id::text AS id, b.severity, b.status::text AS status, b.symptoms, b.lasts_hours,
-    b.published_at IS NOT NULL AS published, (extract(epoch FROM b.ends_at) * 1000000)::bigint AS ends_at, b.revision";
-
 fn corrupt<E>(_: E) -> ArticlesError {
     ArticlesError::Corrupt
 }
@@ -133,8 +130,15 @@ pub async fn step(
 ) -> Result<(), BulletinsError> {
     let mut tx = conn.begin().await?;
     still_publisher(&mut tx, publisher, now).await?;
-    let sql = format!("SELECT {COLUMNS} FROM bulletins b WHERE b.id = $1::uuid FOR UPDATE OF b");
-    let row = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id.as_uuid().to_string()).fetch_optional(&mut *tx).await?;
+    let row = sqlx::query(
+        "SELECT b.id::text AS id, b.severity, b.status::text AS status, b.symptoms, b.lasts_hours,
+                b.published_at IS NOT NULL AS published,
+                (extract(epoch FROM b.ends_at) * 1000000)::bigint AS ends_at, b.revision
+         FROM bulletins b WHERE b.id = $1::uuid FOR UPDATE OF b",
+    )
+    .bind(id.as_uuid().to_string())
+    .fetch_optional(&mut *tx)
+    .await?;
     let row = row.ok_or(ArticlesError::Conflict)?;
     if u64::try_from(row.try_get::<i64, _>("revision")?).ok() != Some(expected.get()) {
         return Err(ArticlesError::Conflict.into());
@@ -176,19 +180,20 @@ pub async fn step(
 
 /// Pour l'équipe : ceux en ligne d'abord (ils ne sortent jamais de la liste), puis les plus récents.
 pub async fn list(conn: &mut PgConnection, now: Timestamp) -> Result<Vec<Bulletin>, BulletinsError> {
-    let sql = format!(
-        "SELECT {COLUMNS}, t.locale, t.title, t.message, t.workaround
+    let rows = sqlx::query(
+        "SELECT b.id::text AS id, b.severity, b.status::text AS status, b.symptoms, b.lasts_hours,
+                b.published_at IS NOT NULL AS published,
+                (extract(epoch FROM b.ends_at) * 1000000)::bigint AS ends_at, b.revision, t.locale, t.title, t.message, t.workaround
          FROM (SELECT *, published_at IS NOT NULL AND status <> 'resolved'
                  AND (ends_at IS NULL OR ends_at > to_timestamp(0) + $2 * interval '1 microsecond') AS live FROM bulletins
                ORDER BY live DESC, created_at DESC, id DESC LIMIT $1) b
          JOIN bulletin_texts t ON t.bulletin_id = b.id
-         ORDER BY b.live DESC, b.created_at DESC, b.id DESC, t.locale"
-    );
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(limits::BULLETINS_LISTED_MAX)
-        .bind(now.as_unix_micros())
-        .fetch_all(conn)
-        .await?;
+         ORDER BY b.live DESC, b.created_at DESC, b.id DESC, t.locale",
+    )
+    .bind(limits::BULLETINS_LISTED_MAX)
+    .bind(now.as_unix_micros())
+    .fetch_all(conn)
+    .await?;
     let mut bulletins: Vec<Bulletin> = Vec::new();
     for row in &rows {
         let id = BulletinId::parse(row.try_get("id")?).map_err(corrupt)?;
