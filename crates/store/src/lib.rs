@@ -53,6 +53,7 @@ pub mod service_settings;
 pub mod sessions;
 pub mod setup;
 pub mod sources;
+pub mod tag_proposals;
 pub mod tags;
 pub mod tally;
 pub mod team;

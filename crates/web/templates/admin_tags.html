@@ -7,6 +7,30 @@
 <p id="tags-intro">{{ tr.msg("admin-tags-caption") }}</p>
 </div>
 </header>
+{%- if let Some(key) = proposal_error %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
+{%- if !proposals.is_empty() %}
+<h2 id="proposals-title">{{ tr.msg("admin-tags-proposals") }}</h2>
+<ul class="proposals" aria-labelledby="proposals-title">
+{%- for p in proposals %}
+<li>
+<p class="proposal" id="proposal-{{ p.id }}"><bdi lang="fr" dir="ltr">{{ p.fr }}</bdi> · <bdi lang="ar" dir="rtl">{{ p.ar }}</bdi> · <bdi lang="en" dir="ltr">{{ p.en }}</bdi></p>
+<p class="hint">{{ tr.msg("admin-tags-proposed-by") }} <bdi>{{ p.author }}</bdi></p>
+<form class="proposal-accept" hx-post="/admin/tags/proposals/{{ p.id }}/accept" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{{ tr.msg("admin-tags-slug") }}
+<input name="slug" required maxlength="40" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" dir="ltr" autocomplete="off" aria-describedby="proposal-{{ p.id }}"></label>
+<label>{{ tr.msg("admin-tags-color") }}
+<input name="color" type="color" value="#2e7d32" required></label>
+<button class="button-neutral" aria-describedby="proposal-{{ p.id }}">{{ tr.msg("admin-tags-accept") }}</button>
+</form>
+<form hx-post="/admin/tags/proposals/{{ p.id }}/refuse" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<button class="button-neutral" aria-describedby="proposal-{{ p.id }}">{{ tr.msg("admin-tags-refuse") }}</button>
+</form>
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
 <div class="tableau" role="region" aria-label='{{ tr.msg("admin-tags-title") }}' tabindex="0">
 <table class="tags" aria-describedby="tags-intro">
 <thead>

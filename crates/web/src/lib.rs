@@ -75,6 +75,7 @@ mod reply_files;
 mod reports;
 pub mod session;
 mod settings;
+mod tag_proposals;
 mod timeline;
 mod tracking_page;
 mod triage;
@@ -530,6 +531,24 @@ fn build(
         .route(
             "/admin/tags",
             get(admin_tags::page).post(admin_tags::create).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/tags/propose",
+            get(tag_proposals::page)
+                .post(tag_proposals::propose)
+                .layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/tags/propose/{id}/withdraw",
+            post(tag_proposals::withdraw).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/tags/proposals/{id}/accept",
+            post(tag_proposals::accept).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/tags/proposals/{id}/refuse",
+            post(tag_proposals::refuse).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
         )
         .route(
             "/admin/tags/{id}",

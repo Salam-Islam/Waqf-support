@@ -571,6 +571,15 @@ CREATE TABLE conversation_tags (conversation_id uuid NOT NULL REFERENCES convers
 -- [DB] app_rw : SELECT et INSERT sur tags, UPDATE de `archived_at`, `label`, `color`, `description`, `version`, `merged_into` (ni slug ni DELETE) ;
 -- SELECT, INSERT et DELETE sur conversation_tags. app_ro : SELECT. Le catalogue est géré avec `CanManageTags` (D6, P5-T14c2a) et audité par `store::tags` (T11b1b).
 
+-- Propositions d'étiquettes EN ATTENTE (P2-T26b) : accepter, refuser ou retirer supprime la ligne, l'audit garde qui a fait quoi.
+-- État : Existe (migration 0119).
+CREATE TABLE tag_proposals (id uuid PRIMARY KEY DEFAULT uuidv7(),
+                            proposed_by uuid NOT NULL REFERENCES agents(id),  -- un agent se désactive, il ne se supprime pas
+                            label_fr text NOT NULL, label_ar text NOT NULL, label_en text NOT NULL,  -- mêmes CHECK que `tags.label`
+                            created_at timestamptz NOT NULL);
+-- [DB] app_rw : SELECT, INSERT, DELETE (jamais UPDATE) ; app_ro : SELECT. Au plus `TAG_PROPOSALS_PER_AGENT` par agent et
+-- `TAG_PROPOSALS_MAX` en tout, vérifiés par `store::tag_proposals` sous le verrou de création du catalogue.
+
 -- Bibliothèque de réponses (P1-T12b, BOT §5) : remplace la table `macros` prévue jusqu'ici. Les macros et les réponses du
 -- bot y puisent. Textes vérifiés par `domain::response` avant d'entrer, relus par `ResponseText::from_stored`.
 -- État : Existe (migrations 0037, 0039, 0053, 0056 : app_rw peut changer `source_lang`, « changer l'original », P1-T21f4b).

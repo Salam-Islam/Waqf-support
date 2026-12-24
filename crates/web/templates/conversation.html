@@ -442,6 +442,9 @@
 <button class="button-neutral">{{ tr.msg("triage-tag-add") }}</button>
 </form>
 {%- endif %}
+{%- if can_propose %}
+<a class="button-link tag-propose" href="/tags/propose">{{ tr.msg("triage-tag-propose") }}</a>
+{%- endif %}
 {%- endif %}
 </dd>
 </dl>

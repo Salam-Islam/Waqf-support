@@ -7,7 +7,9 @@ use axum::http::Uri;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::attachment::{Shown, SizeUnit, size_label};
-use domain::authz::{can_assign, can_erase_person, can_note, can_open_attachment, can_reception, can_reply};
+use domain::authz::{
+    can_assign, can_erase_person, can_note, can_open_attachment, can_propose_tags, can_reception, can_reply,
+};
 use domain::history::possible_duplicate;
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use domain::richtext::{Block, Inline, authored_blocks, blocks};
@@ -268,6 +270,8 @@ struct ConversationPage<'a> {
     /// Étiquettes de la demande, et celles qu'on peut encore ajouter (actives, pas déjà posées ; vide pour un lecteur).
     tags: Vec<TagChip>,
     addable: Vec<TagChip>,
+    /// Lien discret « Proposer une étiquette » (P2-T26b).
+    can_propose: bool,
     /// Autres demandes de la même personne (panneau de détails, P1-T15).
     recent: Vec<Recent>,
     /// Celles qui sont en cours (bandeau au-dessus du fil), et leur nombre exact.
@@ -683,6 +687,7 @@ pub(crate) async fn page(
             conversation_id: head.id.clone(),
             tags,
             addable: if can_triage { addable } else { Vec::new() },
+            can_propose: can_propose_tags(&principal).is_ok(),
             csrf_token,
             screen,
             assignee_name: neutralize_bidi(head.assignee_name.as_deref().unwrap_or_default()),

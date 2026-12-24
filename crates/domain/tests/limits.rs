@@ -356,3 +356,9 @@ fn ac_p4_t2c_feedback_limits_match_brief() {
 fn ac_p2_t26_tag_form_limit() {
     assert_eq!(limits::TAG_FORM_MAX_BYTES, 8_192);
 }
+
+/// P2-T26b : propositions d'étiquettes en attente.
+#[test]
+fn ac_p2_t26_proposal_limits() {
+    assert_eq!((limits::TAG_PROPOSALS_PER_AGENT, limits::TAG_PROPOSALS_MAX), (5, 100));
+}

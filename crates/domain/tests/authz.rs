@@ -377,3 +377,22 @@ fn ac_p2_t24_audit_reading_follows_d18() -> TestResult {
     }
     Ok(())
 }
+
+/// P2-T26b : propose une étiquette qui peut en poser une (D2) et n'a pas le catalogue (D6), et personne d'autre.
+#[test]
+fn ac_p2_t26_who_proposes_a_tag() -> TestResult {
+    for role in Role::ALL {
+        for bits in 0..=u8::MAX {
+            let extras = extras_of(bits);
+            let Ok(access) = Access::new(role, extras) else { continue };
+            let p = Principal::new(agent(3)?, role, extras, AccountState::Active)?;
+            let expected = access.allows(Right::HandleConversations) && !access.allows(Right::TagCatalog);
+            assert_eq!(authz::can_propose_tags(&p).is_ok(), expected, "{role:?} {bits:#010b}");
+        }
+    }
+    assert_eq!(authz::can_propose_tags(&active(3, Role::Agent)?).map(|c| c.agent()), Ok(agent(3)?));
+    for role in [Role::Viewer, Role::Admin, Role::Owner] {
+        assert_eq!(authz::can_propose_tags(&active(3, role)?).err(), Some(Denied::Role), "{role:?}");
+    }
+    Ok(())
+}
