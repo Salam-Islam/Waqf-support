@@ -15,6 +15,7 @@ use domain::ports::{BlobError, BlobStore, Clock, OutboundMail, OutgoingMail, Raw
 use domain::reply::{CancelWindow, ReplyBody};
 use domain::response_actions::MacroActions;
 use domain::role::Role;
+use domain::routing::Routing;
 use domain::sla::{AutoClose, AutoDelays};
 use domain::{AgentId, ConversationId, ConversationPrefix, Locale, MailboxId, MessageId, TagId, Timestamp, limits};
 use jobs::ack::FloodAlert;
@@ -264,6 +265,7 @@ impl Life {
         .execute(&admin)
         .await?;
         let model = Model::default();
+        model.repo.set_routing(Routing::On);
         let (active, disabled) = (AgentState::Active, AgentState::Disabled);
         let roles = [
             (Role::Admin, active),
