@@ -4,19 +4,22 @@
 //! publique, son annulation ou son renvoi, un compte qui change, les échéances, l'envoi des annonces et des réponses, le
 //! temps. Le processus peut mourir à n'importe quel ordre SQL (`gate`), réponse de la base perdue comprise.
 //!
+//! Deux processus à la fois (P2-T1c2, `life::interleave`) : le premier retenu devant chacun de ses ordres SQL pendant que
+//! le second joue son geste ; l'état final est toujours celui d'un ordre en série.
+//!
 //! Un seul fil. L'heure de la base suit l'heure simulée pour les colonnes que l'outbox compare (`sim_now`) ; ailleurs,
 //! l'heure est un paramètre du vrai code. Données inventées, domaines `example.*`.
 //!
 //! L'ordre du journal, des emails et des lignes à égalité d'heure est celui des identifiants : la comparaison suppose que
 //! les `uuidv7()` d'une même base croissent (PostgreSQL le garantit dans une session, pas entre deux ; ici les écritures
-//! se suivent, jamais deux à la fois).
+//! se suivent ; croisées, les écritures d'une même demande s'attendent).
 
 mod follow;
 mod gate;
 mod life;
 mod snapshot;
 
-use life::{Fault, Life, Outcome, Scene};
+use life::{Fault, Life, Meetings, Odd, Outcome, Pair, Scene};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -140,5 +143,87 @@ async fn ac_p2_t1_pg_catches_requeue_after_crash() -> TestResult {
 async fn ac_p2_t1_pg_catches_silent_write() -> TestResult {
     let error = caught(Fault::SilentWrite).await?;
     assert!(error.contains("demande ") && error.contains("Urgent"), "{error}");
+    Ok(())
+}
+
+/// Chaque paire, la première opération retenue devant chacun de ses ordres.
+async fn crossed(pairs: &[Pair], fault: Fault) -> TestResult<Vec<(Pair, Meetings)>> {
+    let mut all = Vec::new();
+    for pair in pairs {
+        let (admin, _db) = testkit::db::fresh().await?;
+        all.push((*pair, Life::start(1, admin, fault).await?.cross_everywhere(*pair).await?));
+    }
+    println!("{all:?}");
+    Ok(all)
+}
+
+/// AC-COLLAB-2, INV-4 : deux réponses de la même version, croisées à chaque ordre SQL ; exactement une en file.
+#[tokio::test]
+async fn ac_p2_t1_pg_crossed_replies_same_version_queue_one() -> TestResult {
+    let all = crossed(&[Pair::TwoReplies], Fault::None).await?;
+    // Avant le verrou de la demande la seconde passe ; après, elle attend.
+    assert!(all.iter().all(|(_, m)| m.passed > 0 && m.waited > 0), "{all:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t1_pg_crossed_reply_and_colleague_serial() -> TestResult {
+    let pairs = [Pair::ReplyThenMail, Pair::MailThenReply, Pair::ReplyThenAssign, Pair::AssignThenReply];
+    let all = crossed(&pairs, Fault::None).await?;
+    assert!(all.iter().all(|(_, m)| m.passed > 0 && m.waited > 0), "{all:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t1_pg_crossed_send_and_mail_serial() -> TestResult {
+    let all = crossed(&[Pair::SendThenMail, Pair::MailThenSend], Fault::None).await?;
+    assert!(all.iter().all(|(_, m)| m.passed > 0 && m.waited > 0), "{all:?}");
+    Ok(())
+}
+
+/// Une réponse n'est jamais envoyée **et** annulée, ni envoyée par deux travailleurs.
+#[tokio::test]
+async fn ac_p2_t1_pg_crossed_cancel_never_sent() -> TestResult {
+    let all = crossed(&[Pair::SendThenCancel, Pair::CancelThenSend, Pair::TwoSenders], Fault::None).await?;
+    assert!(all.iter().all(|(_, m)| m.passed > 0), "{all:?}");
+    Ok(())
+}
+
+async fn odd(pair: Odd) -> TestResult<Meetings> {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let met = Life::start(1, admin, Fault::None).await?.cross_odd(pair).await?;
+    println!("{pair:?} : {met:?}");
+    assert!(met.passed > 0, "{met:?}");
+    Ok(met)
+}
+
+#[tokio::test]
+async fn ac_p2_t1_pg_crossed_tag_merge_serial() -> TestResult {
+    for pair in [Odd::MergeAndTag, Odd::MergeAndUntag] {
+        assert!(odd(pair).await?.waited > 0, "{pair:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t1_pg_crossed_bounce_and_retry_serial() -> TestResult {
+    odd(Odd::RetryAndBounce).await.map(|_| ())
+}
+
+/// Le harnais trouve une course : une annulation qui vérifie puis écrit en deux ordres est juste en série, fautive
+/// seulement quand l'envoi passe entre les deux.
+#[tokio::test]
+async fn ac_p2_t1_pg_catches_blind_cancel() -> TestResult {
+    let found = crossed(&[Pair::CancelThenSend], Fault::BlindCancel).await.map_err(|e| e.to_string());
+    assert!(found.as_ref().is_err_and(|e| e.contains("ordre 2") && e.contains("annulée mais partie")), "{found:?}");
+    Ok(())
+}
+
+/// Un interblocage que le code avalerait est quand même vu.
+#[tokio::test]
+async fn ac_p2_t1_pg_catches_swallowed_deadlock() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let found = Life::start(1, admin, Fault::None).await?.cross_deadlock().await.map_err(|e| e.to_string());
+    assert!(found.as_ref().is_err_and(|e| e.contains("40P01")), "{found:?}");
     Ok(())
 }

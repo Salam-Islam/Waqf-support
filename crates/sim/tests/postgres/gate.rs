@@ -1,7 +1,8 @@
 //! Panne brutale au milieu du vrai code : un relais TCP entre le « processus » simulé et PostgreSQL, qui compte les
 //! ordres SQL exécutés (préparer un ordre ne compte pas : rien ne change en base). Au n-ième, le relais ne répond plus et le dit : l'appelant
 //! abandonne le futur en cours (le processus est mort) puis coupe les connexions. L'ordre fatal est perdu avant
-//! d'arriver (`Lost`), ou exécuté sans que sa réponse revienne (`Unanswered`, le cas délicat d'un COMMIT).
+//! d'arriver (`Lost`), ou exécuté sans que sa réponse revienne (`Unanswered`, le cas délicat d'un COMMIT). Le même relais
+//! sait aussi seulement le retenir (`Held`, P2-T1c2) : le processus est vivant, son ordre part quand l'appelant le dit.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,6 +19,8 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub enum Fate {
     Lost,
     Unanswered,
+    /// Retenu avant d'arriver, transaction ouverte et verrous gardés, jusqu'à `Gate::release`.
+    Held,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -31,6 +34,9 @@ struct Shared {
     kill: Mutex<Option<Kill>>,
     seen: AtomicU32,
     dead: Notify,
+    released: Notify,
+    /// SQLSTATE de chaque erreur rendue par la base.
+    refusals: Mutex<Vec<String>>,
 }
 
 impl Shared {
@@ -89,9 +95,19 @@ impl Gate {
         self.shared.seen.load(Ordering::SeqCst)
     }
 
-    /// Rend la main quand l'ordre fatal est passé.
+    /// Rend la main quand l'ordre fatal est passé, ou retenu.
     pub async fn dead(&self) {
         self.shared.dead.notified().await;
+    }
+
+    /// Laisse partir l'ordre retenu.
+    pub fn release(&self) {
+        self.shared.released.notify_one();
+    }
+
+    /// Les erreurs SQL reçues depuis le dernier appel, même celles que le code testé a avalées.
+    pub fn refusals(&self) -> Vec<String> {
+        self.shared.refusals.lock().map(|mut r| std::mem::take(&mut *r)).unwrap_or_default()
     }
 }
 
@@ -117,7 +133,7 @@ async fn relay(mut client: TcpStream, server: (&str, u16), shared: &Shared) -> R
         vec![0; usize::try_from(u32::from_be_bytes(head))?.checked_sub(4).ok_or("ouverture trop courte")?];
     client.read_exact(&mut startup).await?;
     server.write_all(&[head.as_slice(), &startup].concat()).await?;
-    answer(&mut server, &mut client, true).await?;
+    answer(&mut server, &mut client, true, shared).await?;
     let (mut batch, mut executes) = (Vec::new(), false);
     loop {
         let (kind, content) = message(&mut client).await?;
@@ -128,15 +144,20 @@ async fn relay(mut client: TcpStream, server: (&str, u16), shared: &Shared) -> R
         if !ends && kind != b'X' {
             continue;
         }
-        let fate = if ends && executes { shared.count() } else { None };
+        let mut fate = if ends && executes { shared.count() } else { None };
         executes = false;
         if fate == Some(Fate::Lost) {
             return stay_silent(shared).await;
         }
+        if fate == Some(Fate::Held) {
+            shared.dead.notify_one();
+            shared.released.notified().await;
+            fate = None;
+        }
         server.write_all(&batch).await?;
         batch.clear();
         if ends {
-            answer(&mut server, &mut client, fate.is_none()).await?;
+            answer(&mut server, &mut client, fate.is_none(), shared).await?;
         }
         if fate.is_some() {
             return stay_silent(shared).await;
@@ -146,7 +167,7 @@ async fn relay(mut client: TcpStream, server: (&str, u16), shared: &Shared) -> R
 
 /// Transmet la réponse jusqu'à « prêt pour l'ordre suivant » (`Z`) ; la jette si `deliver` est faux. Pendant l'ouverture,
 /// une demande d'authentification attend la réponse du client.
-async fn answer(server: &mut TcpStream, client: &mut TcpStream, deliver: bool) -> Result<(), Error> {
+async fn answer(server: &mut TcpStream, client: &mut TcpStream, deliver: bool, shared: &Shared) -> Result<(), Error> {
     loop {
         let (kind, content) = message(server).await?;
         if deliver {
@@ -155,12 +176,24 @@ async fn answer(server: &mut TcpStream, client: &mut TcpStream, deliver: bool) -
         if kind == b'Z' {
             return Ok(());
         }
+        if kind == b'E'
+            && let Ok(mut refusals) = shared.refusals.lock()
+        {
+            refusals.push(sqlstate(&content));
+        }
         let asked = content.get(5..9) != Some(&[0, 0, 0, 0]) && content.get(5..9) != Some(&[0, 0, 0, 12]);
         if kind == b'R' && asked {
             let (_, reply) = message(client).await?;
             server.write_all(&reply).await?;
         }
     }
+}
+
+/// Le champ `C` (SQLSTATE) d'un message d'erreur : des champs à une lettre, chacun fini par un octet nul.
+fn sqlstate(content: &[u8]) -> String {
+    let fields = content.get(5..).unwrap_or_default().split(|byte| *byte == 0);
+    let code = fields.filter_map(|field| field.strip_prefix(b"C")).next().unwrap_or(b"inconnue");
+    String::from_utf8_lossy(code).into_owned()
 }
 
 /// Le processus est mort : les connexions restent ouvertes, muettes, jusqu'à ce que l'appelant lâche le relais.

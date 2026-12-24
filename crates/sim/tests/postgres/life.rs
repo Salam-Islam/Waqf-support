@@ -1,4 +1,6 @@
-//! Une vie : le vrai code et le modèle avancent ensemble, un pas à la fois.
+//! Une vie : le vrai code et le modèle avancent ensemble, un pas à la fois. `interleave` : deux processus à la fois.
+
+mod interleave;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -33,6 +35,8 @@ use crate::follow::{Letter, Model, Observed, Op};
 use crate::gate::{Error, Fate, Gate, Kill};
 use crate::snapshot;
 
+pub use interleave::{Meetings, Odd, Pair};
+
 const START_MICROS: i64 = 1_796_205_600_000_000;
 const ORIGIN: &str = "https://support.example.org";
 const REPLY_DOMAIN: &str = "reply.example.org";
@@ -46,6 +50,9 @@ const SCENE_MAX_STATEMENTS: u32 = 120;
 /// Attente au plus (en millisecondes) que PostgreSQL ait fermé les sessions d'un processus mort.
 const FUNERAL_MAX_MS: u32 = 10_000;
 
+/// Nom de session du processus principal.
+const HOST: &str = "sim";
+
 /// Un défaut injecté exprès dans ce que le vrai code voit ou fait, pour montrer que la comparaison l'attrape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
@@ -55,6 +62,9 @@ pub enum Fault {
     RequeueAfterCrash,
     /// Un message reçu change la demande sans faire avancer sa version.
     SilentWrite,
+    /// L'annulation lit « pas encore réservée », puis écrit sans le revérifier : fautive seulement si l'envoi passe entre
+    /// les deux.
+    BlindCancel,
 }
 
 /// Une opération à tuer à chacun de ses ordres SQL. `Lost` : le passage qui classe une réponse au bail échu.
@@ -114,20 +124,31 @@ impl BlobStore for Disk {
 /// Le serveur de courrier : tire sa réponse, et garde ce qui est vraiment parti, par `Message-ID`.
 struct Post {
     rng: SeededRng,
-    answers: Vec<Result<(), SendFailure>>,
+    /// Réponses données par l'opération en cours, avec le processus qui a présenté l'email.
+    answers: Vec<(Who, Result<(), SendFailure>)>,
+    /// Tout est accepté : pour les scènes où seul l'ordre des processus compte.
+    accepts_all: bool,
     /// `Message-ID` et destinataire de chaque email présenté par l'opération en cours, parti ou non.
     handed: Vec<(String, String)>,
     delivered: BTreeMap<String, u32>,
 }
 
+/// Le processus principal, ou le second des opérations entrelacées.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Who {
+    Host,
+    Guest,
+}
+
 #[derive(Clone)]
-struct Sender(Arc<Mutex<Post>>);
+struct Sender(Arc<Mutex<Post>>, Who);
 
 impl OutboundMail for Sender {
     async fn send(&self, mail: &OutgoingMail) -> Result<(), SendFailure> {
         let mut post = self.0.lock().map_err(|_| SendFailure::Network)?;
         let drawn = post.rng.next_u64();
         let (answer, left) = match drawn % 20 {
+            _ if post.accepts_all => (Ok(()), true),
             0..=12 => (Ok(()), true),
             13 => (Err(SendFailure::Transient { code: Some(451) }), false),
             14 => (Err(SendFailure::Transient { code: Some(421) }), false),
@@ -137,7 +158,7 @@ impl OutboundMail for Sender {
             18 => (Err(SendFailure::Auth { code: Some(535) }), false),
             _ => (Err(SendFailure::Unknown), drawn & 0x100 == 0),
         };
-        post.answers.push(answer);
+        post.answers.push((self.1, answer));
         let raw = String::from_utf8_lossy(&mail.raw).into_owned();
         let id = raw.lines().find_map(|l| l.strip_prefix("Message-ID: ")).unwrap_or("absent").trim().to_owned();
         post.handed.push((id.clone(), mail.to.as_str().to_owned()));
@@ -163,10 +184,10 @@ struct Process {
 }
 
 impl Process {
-    async fn start(admin: &PgPool) -> Result<Self, Error> {
+    async fn start(admin: &PgPool, name: &str) -> Result<Self, Error> {
         let server = (*admin.connect_options()).clone();
         let gate = Gate::open(&server).await?;
-        let options = gate.through(&server).application_name("sim");
+        let options = gate.through(&server).application_name(name);
         // Une seule connexion : l'ordre des requêtes ne dépend que du code.
         let pool = PgPoolOptions::new()
             .max_connections(1)
@@ -283,11 +304,16 @@ impl Life {
             reply_domain: REPLY_DOMAIN.into(),
             plus_addressing: false,
         };
-        let post =
-            Post { rng: SeededRng::new(!seed), answers: Vec::new(), handed: Vec::new(), delivered: BTreeMap::new() };
+        let post = Post {
+            rng: SeededRng::new(!seed),
+            answers: Vec::new(),
+            accepts_all: false,
+            handed: Vec::new(),
+            delivered: BTreeMap::new(),
+        };
         let mut life = Self {
             fault,
-            process: Process::start(&admin).await?,
+            process: Process::start(&admin, HOST).await?,
             admin,
             source: MemorySource::new(UidValidity::new(7).ok_or("UIDVALIDITY nulle")?),
             disk: Disk::default(),
@@ -747,13 +773,11 @@ impl Life {
     /// `true` : le processus est mort avant la fin.
     async fn run_killed(&mut self, op: &Op, kill: Option<Kill>) -> Result<bool, Error> {
         self.process.gate.arm(kill);
-        if let Ok(mut post) = self.post.lock() {
-            post.answers.clear();
-            post.handed.clear();
-        }
+        self.clear_post();
         let done = {
-            let Self { process, source, disk, post, keys, mailboxes, prefix, now, .. } = &mut *self;
-            let hands = Hands { pool: &process.pool, disk, post, keys, mailboxes, prefix, now: *now };
+            let Self { process, source, disk, post, keys, mailboxes, prefix, now, fault, .. } = &mut *self;
+            let (pool, who) = (&process.pool, Who::Host);
+            let hands = Hands { pool, disk, post, who, keys, mailboxes, prefix, now: *now, fault: *fault };
             tokio::select! {
                 biased;
                 () = process.gate.dead() => None,
@@ -770,7 +794,7 @@ impl Life {
         }
         self.inject(Fault::SilentWrite).await?;
         let real = snapshot::real(&self.admin, &mut self.known).await?;
-        let answers = self.post.lock().map(|p| p.answers.clone()).unwrap_or_default();
+        let answers = self.answers(Who::Host);
         let before = self.model.snapshot();
         let seen = Observed { real: &real, crashed, answers: &answers };
         let detail = |e: Error| format!("{op:?} (arrêt : {crashed}, {statements} ordres) : {e}");
@@ -779,6 +803,18 @@ impl Life {
         self.check(&real)?;
         self.check_recipients(&real).await?;
         Ok(crashed)
+    }
+
+    fn clear_post(&self) {
+        if let Ok(mut post) = self.post.lock() {
+            post.answers.clear();
+            post.handed.clear();
+        }
+    }
+
+    fn answers(&self, who: Who) -> Vec<Result<(), SendFailure>> {
+        let all = self.post.lock().map(|p| p.answers.clone()).unwrap_or_default();
+        all.into_iter().filter(|(by, _)| *by == who).map(|(_, answer)| answer).collect()
     }
 
     /// Le processus est mort : connexions coupées, puis PostgreSQL les a toutes fermées, puis un processus neuf.
@@ -790,12 +826,13 @@ impl Life {
     }
 
     async fn restart(&mut self) -> Result<(), Error> {
-        let next = Process::start(&self.admin).await?;
+        let next = Process::start(&self.admin, HOST).await?;
         drop(std::mem::replace(&mut self.process, next));
         for _ in 0..FUNERAL_MAX_MS {
             let left: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = 'sim'",
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1",
             )
+            .bind(HOST)
             .fetch_one(&self.admin)
             .await?;
             if left == 0 {
@@ -812,7 +849,7 @@ impl Life {
             return Ok(());
         }
         let sql = match fault {
-            Fault::None => return Ok(()),
+            Fault::None | Fault::BlindCancel => return Ok(()),
             Fault::RequeueAfterCrash => {
                 "UPDATE outbox SET lease_until = NULL, attempts = attempts - 1 WHERE lease_until IS NOT NULL AND dead_at IS NULL"
             }
@@ -824,22 +861,31 @@ impl Life {
 
     /// Ce que la suite du scénario doit savoir : les demandes neuves, leur contact, et les réponses acceptées.
     fn learn(&mut self, op: &Op, unchanged: bool, crashed: bool) -> Result<(), Error> {
+        self.learn_contacts()?;
+        if unchanged && !crashed && matches!(op, Op::Gesture(_) | Op::Queue(..)) {
+            self.outcome.stale += 1;
+        }
+        if let (Op::Queue(decided, _), false) = (op, unchanged) {
+            self.accepted(decided)?;
+        }
+        Ok(())
+    }
+
+    fn learn_contacts(&mut self) -> Result<(), Error> {
         for (key, id) in self.model.repo.emails() {
             let opener = self.model.letters.iter().position(|l| l.key == key).ok_or("email inconnu")?;
             let sender = self.senders.get(opener).ok_or("expéditeur inconnu")?;
             self.contacts.entry(id).or_insert_with(|| sender.clone());
         }
-        if unchanged && !crashed && matches!(op, Op::Gesture(_) | Op::Queue(..)) {
-            self.outcome.stale += 1;
-        }
-        if let (Op::Queue(decided, _), false) = (op, unchanged) {
-            let base = decided.expected_version().ok_or("réponse sans version")?.get();
-            let [domain::decide::Event::PublicReplyQueued { message, .. }] = decided.events() else {
-                return Err("réponse sans événement".into());
-            };
-            if let Some(first) = self.bases.insert((decided.conversation(), base), *message) {
-                return Err(format!("INV-4 : {first} et {message} sur la version {base}").into());
-            }
+        Ok(())
+    }
+
+    /// Une réponse publique acceptée : la seule de sa version de base (INV-4, AC-COLLAB-2).
+    fn accepted(&mut self, decided: &Decided) -> Result<(), Error> {
+        let base = decided.expected_version().ok_or("réponse sans version")?.get();
+        let message = replied(decided)?;
+        if let Some(first) = self.bases.insert((decided.conversation(), base), message) {
+            return Err(format!("INV-4 : {first} et {message} sur la version {base}").into());
         }
         Ok(())
     }
@@ -953,10 +999,8 @@ impl Life {
         Err("pas finie dans la borne".into())
     }
 
-    async fn close(&mut self) -> Result<(), Error> {
-        use crate::snapshot::Settled;
-        let real = snapshot::real(&self.admin, &mut self.known).await?;
-        self.check(&real)?;
+    /// Une réponse notée envoyée est partie ; une réponse annulée, jamais.
+    fn check_ends(&self, real: &snapshot::Snapshot) -> Result<(), Error> {
         let post = self.post.lock().map_err(|_| "serveur de courrier perdu")?;
         for message in self.bases.values() {
             let left = post.delivered.get(&format!("<{message}@{REPLY_DOMAIN}>")).copied().unwrap_or(0);
@@ -968,6 +1012,15 @@ impl Life {
                 return Err(format!("{message} annulée mais partie").into());
             }
         }
+        Ok(())
+    }
+
+    async fn close(&mut self) -> Result<(), Error> {
+        use crate::snapshot::Settled;
+        let real = snapshot::real(&self.admin, &mut self.known).await?;
+        self.check(&real)?;
+        self.check_ends(&real)?;
+        let post = self.post.lock().map_err(|_| "serveur de courrier perdu")?;
         let outcomes = |wanted: fn(&Settled) -> bool| {
             real.registry.iter().filter(|r| r.outcome.as_ref().is_some_and(wanted)).count()
         };
@@ -991,16 +1044,18 @@ struct Hands<'a> {
     pool: &'a PgPool,
     disk: &'a Disk,
     post: &'a Arc<Mutex<Post>>,
+    who: Who,
     keys: &'a ReplyKeys,
     mailboxes: &'a [MailboxConfig],
     prefix: &'a ConversationPrefix,
     now: Timestamp,
+    fault: Fault,
 }
 
 impl Hands<'_> {
     async fn perform(&self, op: &Op, source: &mut MemorySource) -> Result<(), Error> {
         let (pool, now) = (self.pool, self.now);
-        let open = |_: &MailboxSmtp| Ok::<_, SendFailure>(Sender(self.post.clone()));
+        let open = |_: &MailboxSmtp| Ok::<_, SendFailure>(Sender(self.post.clone(), self.who));
         let page = limits::WAKE_BATCH_MAX;
         match op {
             Op::Fetch => {
@@ -1019,6 +1074,7 @@ impl Hands<'_> {
                 let queued = QueuedReply { decided, body: &body, now, actions: &actions, cancel: *cancel, files: &[] };
                 refused(reply::queue_public_reply(pool, queued).await)?;
             }
+            Op::Cancel { message, .. } if self.fault == Fault::BlindCancel => self.cancel_blindly(message).await?,
             Op::Cancel { conversation, author, message } => {
                 let cap = can_reply(&active_principal(*author, Role::Agent)?)?;
                 refused(reply::cancel_queued(pool, &cap, conversation, message, now).await)?;
@@ -1049,9 +1105,38 @@ impl Hands<'_> {
         Ok(())
     }
 
+    /// Le défaut `BlindCancel` : juste, tant que personne ne passe entre ses deux ordres.
+    async fn cancel_blindly(&self, message: &MessageId) -> Result<(), Error> {
+        let free: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM outbox WHERE message_id = $1::uuid AND kind = 'send_email' AND attempts = 0)",
+        )
+        .bind(message.to_string())
+        .fetch_one(self.pool)
+        .await?;
+        if free {
+            sqlx::query(
+                "WITH line AS (UPDATE outbox SET cancelled_at = now() WHERE message_id = $1::uuid AND kind = 'send_email'
+                                 AND sent_at IS NULL)
+                 UPDATE messages SET delivery = 'cancelled' WHERE id = $1::uuid",
+            )
+            .bind(message.to_string())
+            .execute(self.pool)
+            .await?;
+        }
+        Ok(())
+    }
+
     async fn commit(&self, decided: &Decided) -> Result<(), RepoError> {
         let change = Change { decided, now: self.now, outbox: &[], audit: None };
         PgRepo::new(self.pool.clone()).commit(change).await.map(|_| ())
+    }
+}
+
+/// Le message d'une décision de réponse publique.
+fn replied(decided: &Decided) -> Result<MessageId, Error> {
+    match decided.events() {
+        [domain::decide::Event::PublicReplyQueued { message, .. }] => Ok(*message),
+        _ => Err("réponse sans événement".into()),
     }
 }
 

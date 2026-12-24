@@ -39,12 +39,32 @@ pub enum Op {
     Replies,
 }
 
-#[derive(Default)]
+/// Un second processus : son opération passe entière au n-ième point entre deux écritures de la première.
+#[derive(Clone)]
+struct Guest {
+    op: Op,
+    now: Timestamp,
+    answers: Vec<Result<(), SendFailure>>,
+    points: usize,
+}
+
+/// Une des deux opérations entrelacées : l'heure lue par son processus, et ce que le serveur de courrier lui a répondu.
+pub struct Turn<'a> {
+    pub op: &'a Op,
+    pub now: Timestamp,
+    pub answers: &'a [Result<(), SendFailure>],
+}
+
+/// Points d'arrêt au plus d'une opération : une boucle sans fin échouerait ici.
+const POINTS_MAX: usize = 60;
+
+#[derive(Default, Clone)]
 pub struct Model {
     pub repo: MemoryRepo,
     pub letters: Vec<Letter>,
     fetched: usize,
     pub registry: Vec<Registered>,
+    guest: Option<Guest>,
 }
 
 /// Ce qu'on sait de l'opération réelle : l'état de la base après, si le processus est mort, et ce que le faux serveur de
@@ -53,13 +73,6 @@ pub struct Observed<'a> {
     pub real: &'a Snapshot,
     pub crashed: bool,
     pub answers: &'a [Result<(), SendFailure>],
-}
-
-impl Observed<'_> {
-    /// Après un arrêt : la base est-elle exactement ici ?
-    fn stops_here(&self, model: &Model) -> bool {
-        self.crashed && model.snapshot().difference(self.real).is_none()
-    }
 }
 
 impl Model {
@@ -74,12 +87,71 @@ impl Model {
 
     /// Joue `op` sur le modèle, puis exige l'égalité avec la base.
     pub async fn follow(&mut self, op: &Op, now: Timestamp, seen: &Observed<'_>) -> Result<(), Error> {
-        if seen.stops_here(self) {
+        if self.stops(seen).await? {
             return unseen(seen.answers);
         }
+        self.play(op, now, seen).await?;
+        match self.snapshot().difference(seen.real) {
+            None => Ok(()),
+            Some(found) if seen.crashed => Err(format!("état impossible après un arrêt brutal : {found}").into()),
+            Some(found) => Err(found.into()),
+        }
+    }
+
+    /// Deux opérations entrelacées sur la base : l'état réel doit être celui d'un ordre en série, la seconde passant
+    /// entière avant, après, ou entre deux écritures de la première (une transaction chacune). Le modèle prend cet état.
+    pub async fn follow_both(&mut self, host: &Turn<'_>, guest: &Turn<'_>, real: &Snapshot) -> Result<(), Error> {
+        let mut found = Vec::new();
+        for points in 0..POINTS_MAX {
+            let mut order = self.clone();
+            let answers = guest.answers.to_vec();
+            order.guest = Some(Guest { op: guest.op.clone(), now: guest.now, answers, points });
+            let seen = Observed { real, crashed: false, answers: host.answers };
+            let mut played = order.begin(host, &seen).await;
+            let last = order.guest.is_some();
+            if last && played.is_ok() {
+                played = order.guest_plays(&seen).await;
+            }
+            match played.map(|()| order.snapshot().difference(real)) {
+                Ok(None) => {
+                    *self = order;
+                    return Ok(());
+                }
+                Ok(Some(difference)) => found.push(difference),
+                Err(error) => found.push(error.to_string()),
+            }
+            if last {
+                return Err(format!("aucun ordre en série ne donne cet état : {}", found.join("\n")).into());
+            }
+        }
+        Err(format!("plus de {POINTS_MAX} points d'arrêt").into())
+    }
+
+    async fn begin(&mut self, host: &Turn<'_>, seen: &Observed<'_>) -> Result<(), Error> {
+        self.stops(seen).await?;
+        self.play(host.op, host.now, seen).await
+    }
+
+    async fn guest_plays(&mut self, seen: &Observed<'_>) -> Result<(), Error> {
+        let Some(guest) = self.guest.take() else { return Ok(()) };
+        let seen = Observed { real: seen.real, crashed: false, answers: &guest.answers };
+        Box::pin(self.play(&guest.op, guest.now, &seen)).await
+    }
+
+    /// Entre deux écritures : le second processus passe si c'est son tour ; `true` : l'arrêt brutal est ici.
+    async fn stops(&mut self, seen: &Observed<'_>) -> Result<bool, Error> {
+        match &mut self.guest {
+            Some(guest) if guest.points > 0 => guest.points -= 1,
+            Some(_) => self.guest_plays(seen).await?,
+            None => {}
+        }
+        Ok(seen.crashed && self.snapshot().difference(seen.real).is_none())
+    }
+
+    async fn play(&mut self, op: &Op, now: Timestamp, seen: &Observed<'_>) -> Result<(), Error> {
         match op {
             Op::Fetch => self.fetch(),
-            Op::Process => self.process(now, seen)?,
+            Op::Process => self.process(now, seen).await?,
             Op::Gesture(decided) => {
                 accepted(self.repo.commit(Change { decided, now, outbox: &[], audit: None }).await)?;
             }
@@ -87,14 +159,10 @@ impl Model {
             Op::Cancel { author, message, .. } => accepted(self.repo.cancel_reply(*author, *message, now))?,
             Op::Resend { message, .. } => accepted(self.repo.resend_reply(*message, now))?,
             Op::Timers => self.timers(now, seen).await?,
-            Op::Notices => self.send(OutboxKind::NotifyAgent, now, seen)?,
-            Op::Replies => self.send(OutboxKind::SendEmail, now, seen)?,
+            Op::Notices => self.send(OutboxKind::NotifyAgent, now, seen).await?,
+            Op::Replies => self.send(OutboxKind::SendEmail, now, seen).await?,
         }
-        match self.snapshot().difference(seen.real) {
-            None => Ok(()),
-            Some(found) if seen.crashed => Err(format!("état impossible après un arrêt brutal : {found}").into()),
-            Some(found) => Err(found.into()),
-        }
+        Ok(())
     }
 
     fn fetch(&mut self) {
@@ -112,19 +180,19 @@ impl Model {
 
     /// Chaque email en attente : début compté, écriture, début oublié. Mort `PROCESS_MAX_STARTS` fois en chemin, il est
     /// mis en échec sans être relu.
-    fn process(&mut self, now: Timestamp, seen: &Observed<'_>) -> Result<(), Error> {
+    async fn process(&mut self, now: Timestamp, seen: &Observed<'_>) -> Result<(), Error> {
         let waiting: Vec<usize> =
             self.registry.iter().enumerate().filter(|(_, r)| r.outcome.is_none()).map(|(i, _)| i).collect();
         for index in waiting.into_iter().take(usize::from(limits::PROCESS_BATCH_MAX)) {
             let entry = self.entry(index)?;
             entry.starts += 1;
             let (starts, sha) = (u32::try_from(entry.starts)?, entry.sha.clone());
-            if seen.stops_here(self) {
+            if self.stops(seen).await? {
                 return Ok(());
             }
             if starts > limits::PROCESS_MAX_STARTS {
                 self.entry(index)?.outcome = Some(Settled::Failed);
-                if seen.stops_here(self) {
+                if self.stops(seen).await? {
                     return Ok(());
                 }
                 continue;
@@ -141,11 +209,11 @@ impl Model {
                 Ingested::Duplicate => Settled::Duplicate,
             };
             self.entry(index)?.outcome = Some(settled);
-            if seen.stops_here(self) {
+            if self.stops(seen).await? {
                 return Ok(());
             }
             self.entry(index)?.starts -= 1;
-            if seen.stops_here(self) {
+            if self.stops(seen).await? {
                 return Ok(());
             }
         }
@@ -159,25 +227,25 @@ impl Model {
         let before = |delay: Duration| now.checked_sub(delay).unwrap_or(Timestamp::EPOCH);
         for due in self.repo.due_snoozed(now, None, page).await? {
             self.system(due.id, Command::WakeSnoozed, now).await?;
-            if seen.stops_here(self) {
+            if self.stops(seen).await? {
                 return Ok(());
             }
         }
         for id in self.repo.orphaned() {
             self.system(id, Command::ReleaseAssignee, now).await?;
-            if seen.stops_here(self) {
+            if self.stops(seen).await? {
                 return Ok(());
             }
         }
         for due in self.repo.due_aged(Aging::Pending, before(delays.resolve_after()), None, page).await? {
             self.system(due.id, Command::AutoResolve { delays }, now).await?;
-            if seen.stops_here(self) {
+            if self.stops(seen).await? {
                 return Ok(());
             }
         }
         for due in self.repo.due_aged(Aging::Resolved, before(delays.close_after()), None, page).await? {
             self.system(due.id, Command::AutoClose { delays }, now).await?;
-            if seen.stops_here(self) {
+            if self.stops(seen).await? {
                 return Ok(());
             }
         }
@@ -193,23 +261,23 @@ impl Model {
     }
 
     /// Un passage d'envoi : ce qui est perdu d'abord, puis une ligne à la fois (réservée, présentée, issue notée).
-    fn send(&mut self, kind: OutboxKind, now: Timestamp, seen: &Observed<'_>) -> Result<(), Error> {
+    async fn send(&mut self, kind: OutboxKind, now: Timestamp, seen: &Observed<'_>) -> Result<(), Error> {
         if kind == OutboxKind::NotifyAgent {
             self.repo.sweep(now)?;
         }
         for lost in self.repo.lost_replies(now).into_iter().filter(|_| kind == OutboxKind::SendEmail) {
-            if seen.stops_here(self) {
+            if self.stops(seen).await? {
                 return unseen(seen.answers);
             }
             self.repo.end_lost(&lost, now)?;
         }
         let mut answers = seen.answers.iter();
         for _ in 0..limits::OUTBOX_BATCH_MAX {
-            if seen.stops_here(self) {
+            if self.stops(seen).await? {
                 return unseen(answers.as_slice());
             }
             let Some(claim) = self.repo.claim(kind, now)? else { break };
-            if seen.stops_here(self) {
+            if self.stops(seen).await? {
                 // Réservée : elle a pu être présentée, une fois, sans que son issue soit écrite.
                 return unseen(answers.as_slice().get(1..).unwrap_or_default());
             }
@@ -224,11 +292,11 @@ impl Model {
                 Err(SendFailure::Network | SendFailure::Tls | SendFailure::Auth { .. }) => true,
             };
             if matches!(answer, Err(SendFailure::Auth { .. })) {
-                if seen.stops_here(self) {
+                if self.stops(seen).await? {
                     return unseen(answers.as_slice());
                 }
                 for overdue in self.repo.claim_overdue(now)? {
-                    if seen.stops_here(self) {
+                    if self.stops(seen).await? {
                         return unseen(answers.as_slice());
                     }
                     self.repo.give_up(&overdue, now)?;
