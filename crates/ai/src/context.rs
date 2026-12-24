@@ -646,4 +646,55 @@ mod tests {
             prop_assert!(ChatRequest::new(&Profile::local(), text, &context.question, limits::AI_OUTPUT_TOKENS_MAX, Reasoning::On).is_ok());
         }
     }
+
+    #[test]
+    fn ac_p6_t9_large_profile_assembles_more_sources() -> R {
+        let large = Profile::new(
+            "gros",
+            crate::profile::Hosting::External,
+            200_000,
+            16_000,
+            std::time::Duration::from_secs(20),
+        )?;
+        let allowed = AllowedLinks::parse(&["example.org/aide"])?;
+        let long = "é".repeat(limits::RESPONSE_TEXT_MAX_CHARS);
+        let sources = (1..=5)
+            .map(|n| {
+                Ok(Source {
+                    id: SourceId::Response(ResponseId::parse(&format!("0190a8f0-0000-7000-8000-00000000000{n}"))?),
+                    lang: Locale::parse("fr")?,
+                    title: ResponseTitle::parse("Titre")?,
+                    text: ResponseText::parse(&long, TextKind::Common, &allowed)?,
+                })
+            })
+            .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+        let asked = "mot ".repeat(1_000);
+        let sent = |profile: &Profile| -> Result<(usize, bool), Box<dyn std::error::Error>> {
+            let question = Question::prepare(profile, &asked, &[])?;
+            let nonce = Nonce(NONCE);
+            let context = assemble(profile, "Règles.", Locale::parse("fr")?, &sources, question, nonce)?;
+            // Tout ce qui est assemblé passe la vérification de la requête, à la plus longue sortie.
+            ChatRequest::new(
+                profile,
+                &context.instructions,
+                &context.question,
+                profile.output_tokens(),
+                Reasoning::On,
+            )?;
+            Ok((context.sources.len(), context.question_cut))
+        };
+        let (small, cut) = sent(&Profile::local())?;
+        assert!(small < 5 && cut, "{small}");
+        assert_eq!(sent(&large)?, (5, false));
+        // Une requête faite pour le gros profil est refusée par le petit, jamais tronquée.
+        let data = redact(&Profile::local(), "", &[])?;
+        let too_long = "a".repeat(12_001);
+        assert!(ChatRequest::new(&large, &too_long, &data, 1, Reasoning::On).is_ok());
+        let question = Question::prepare(&large, "écran", &[])?;
+        let rules: &'static str = Box::leak(too_long.into_boxed_str());
+        let nonce = Nonce(NONCE);
+        let refused = assemble(&Profile::local(), rules, Locale::parse("fr")?, &sources, question, nonce).err();
+        assert_eq!(refused, Some(ContextError::TooLarge));
+        Ok(())
+    }
 }
