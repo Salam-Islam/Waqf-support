@@ -110,7 +110,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-REPORT-5 | P2-T6b | `ac_p2_t6b_export_has_no_contact_data`, `ac_p2_t6b_export_tells_namesakes_apart_and_is_audited`, `ac_p2_t6b_export_refuses_bad_address_and_missing_read_role`, `ac_p2_t6b_csv_neutralises_formulas`, `ac_p2_t6b_csv_numbers_bare_and_separator_by_language`, `ac_p2_t6b_export_limited_per_agent`, `ac_p2_t6b_export_allowed_again_after_window`, `ac_p2_t6b_export_rate_is_bounded` |
 | AC-REPORT-6 | P2-T6c | `ac_p2_t6c_response_use_recorded_without_text` (à écrire) |
 | AC-REPORT-7 | P2-T6a | `ac_p2_t6a_thirteen_weeks_under_2s` |
-| AC-HC-1 | P4-T3 | `ac_p4_t3_intercom_import_59_articles` (à écrire) |
+| AC-HC-1 | P4-T3 | `ac_p4_t3_import_keeps_every_article` (à écrire) |
 | AC-HC-2 | P4-T2d | `ac_p4_t2d_lists_describe_themselves` ; `ac_p4_t2d_lighthouse_fr_ar` (à écrire) |
 | AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden` (à écrire) |
 | AC-AI-1 | P6-T7 | `ac_p6_t7_sandbox_writes_nothing` (à écrire) |
@@ -145,7 +145,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-GDPR-3 | P2-T13 |
 | F-SENSITIVE-1, F-SENSITIVE-2 | P1-T8a, P1-T11 (étiquettes) ; justificatifs : P1-T7 |
 | F-SENSITIVE-3 | P6-T5, P7-T1 |
-| F-WIDGET-1 à F-WIDGET-7, F-WIDGET-4b | P3-T1 à P3-T4 |
+| F-WIDGET-1 à F-WIDGET-7, F-WIDGET-4b | P3-T1 à P3-T5 |
 | F-WIDGET-8 | P5-T4 |
 | F-BOT-1 à F-BOT-4 | P5-T1, P5-T2, P5-T4 |
 | F-BOT-6, F-BOT-7, F-BOT-9 | P5-T3, P5-T5, P5-T6 |
