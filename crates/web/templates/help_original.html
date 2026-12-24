@@ -1,0 +1,8 @@
+{#- L'original en lecture, à côté de la saisie d'une traduction : du texte échappé, dans sa langue et son sens d'écriture. Il se replie, pour laisser la place à l'aperçu. #}
+<details class="repli" id="kb-original" open><summary>{{ tr.msg("kb-original") }} · {{ o.language }} · {{ tr.msg("kb-history-version") }} {{ o.number }}</summary>
+{%- if let Some(from) = o.follows %}
+<p>{{ tr.with("kb-original-changed", *from) }} <a href="/kb/{{ o.id }}/history/{{ o.number }}?with={{ from }}">{{ tr.msg("kb-original-diff") }}</a></p>
+{%- endif %}
+<p lang="{{ o.lang }}" dir="{{ o.dir }}"><strong>{{ o.title }}</strong></p>
+<div class="response-text" lang="{{ o.lang }}" dir="{{ o.dir }}">{{ o.body }}</div>
+</details>

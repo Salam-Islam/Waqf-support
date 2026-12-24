@@ -13,6 +13,7 @@ pub mod bot_flow;
 pub mod bounce;
 pub mod canary;
 pub mod classify;
+pub mod contact_files;
 pub mod contact_form;
 pub mod conversation;
 pub mod conversation_number;

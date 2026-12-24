@@ -23,6 +23,7 @@ type R<T = ()> = Result<T, Box<dyn Error>>;
 
 const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR-invente";
 const NOBODY: &str = "018f0000-0000-7000-8000-000000000001";
 
 fn now() -> R<Timestamp> {
@@ -118,6 +119,15 @@ impl Agent {
         }));
         sent.extend(confirmed.then_some(("confirmed", "1")));
         self.post(&format!("{}/step/{step}", page_of(id)), &sent).await
+    }
+
+    /// Une image envoyée comme par l'éditeur : corps brut, sans son nom.
+    async fn image(&self, body: Body) -> R<Answer> {
+        let req = Request::post("/kb/images")
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header("HX-CSRF", &self.token);
+        self.send(req, body).await
     }
 
     async fn post(&self, uri: &str, pairs: &[(&str, &str)]) -> R<Answer> {
@@ -853,6 +863,276 @@ async fn ac_p4_t1f_translation_keeps_its_source() -> R {
     Ok(())
 }
 
+/// Un original en français, publié une fois, dont le texte contient du HTML.
+async fn published_original(desk: &Desk<'_>, shelf: CollectionId) -> R<(ArticleId, ArticleVersion)> {
+    let id = desk.create(Place::Original(shelf), "fr", "heure", "L’heure <b>").await?;
+    Ok((id, desk.publish(id).await?))
+}
+
+/// La page d'un article mène à ses autres langues, avec leur état, et propose celles qui manquent.
+#[tokio::test]
+async fn ac_p4_t1f_languages_listed_and_offered() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let id = desk.create(Place::Original(shelf), "fr", "heure", "L’heure").await?;
+    let offer = format!(r#"<form method="get" action="{}/translate""#, page_of(id));
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(html.contains("Publiez d&#39;abord cet article") && !html.contains(&offer), "{html}");
+    assert_eq!(who.get(&format!("{}/translate?lang=ar", page_of(id))).await?.0, StatusCode::NOT_FOUND);
+
+    let source = desk.publish(id).await?;
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(html.contains(&offer) && !html.contains("Publiez d&#39;abord cet article"), "{html}");
+    assert!(html.contains(r#"<option value="ar">"#) && !html.contains(r#"<option value="fr">"#), "{html}");
+
+    let arabic = desk.create(Place::Translation { of: id, source }, "ar", "heure", "الساعة").await?;
+    desk.revise(id, "L’heure exacte").await?;
+    desk.publish(id).await?;
+    let html = who.get(&page_of(id)).await?.1;
+    let others = html.split(r#"id="kb-languages""#).nth(1).ok_or("pas de langues")?;
+    let others = others.split("</section>").next().ok_or("section ouverte")?;
+    assert!(others.contains(&format!(r#"<a href="{}">Arabe</a>"#, page_of(arabic))), "{others}");
+    assert!(others.contains("Brouillon") && others.contains("À mettre à jour"), "{others}");
+    assert!(!others.contains(r#"<option value="ar">"#), "{others}");
+    // Depuis la traduction : l'original d'abord, et la suite se traduit toujours de lui.
+    let html = who.get(&page_of(arabic)).await?.1;
+    assert!(html.contains(&format!(r#"<a href="{}">Français</a>"#, page_of(id))) && html.contains(&offer), "{html}");
+    assert_eq!(who.get(&format!("{}/translate?lang=en", page_of(arabic))).await?.0, StatusCode::NOT_FOUND);
+
+    // Une langue illisible ne ferme pas la page : elle le dit.
+    let title = |t: &'static str| sqlx::query("UPDATE articles SET title = $1 WHERE id = $2::uuid").bind(t);
+    title(" bord ").bind(arabic.as_uuid().to_string()).execute(&pool).await?;
+    let (code, html) = who.get(&page_of(id)).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("Une langue de cet article") && !html.contains(&offer), "{html}");
+    title("الساعة").bind(arabic.as_uuid().to_string()).execute(&pool).await?;
+
+    // Seul le texte publié de l'original ne se lit pas : la page de la traduction le dit et garde sa saisie.
+    sqlx::query("UPDATE article_versions SET title = ' bord ' WHERE number = 2").execute(&pool).await?;
+    let html = who.get(&page_of(arabic)).await?.1;
+    assert!(
+        html.contains("Une langue de cet article") && html.contains("<textarea") && html.contains(&offer),
+        "{html}"
+    );
+    assert!(!who.get(&page_of(id)).await?.1.contains("Une langue de cet article"));
+    sqlx::query("UPDATE article_versions SET title = 'Rétabli' WHERE number = 2").execute(&pool).await?;
+
+    // Original archivé : plus rien à traduire.
+    desk.step(id, PublishStep::Archive).await?;
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(html.contains(&page_of(arabic)) && !html.contains(&offer), "{html}");
+    let never = desk.create(Place::Original(shelf), "fr", "son", "Le son").await?;
+    desk.step(never, PublishStep::Archive).await?;
+    assert!(!who.get(&page_of(never)).await?.1.contains("kb-languages"));
+    for id in [id, never] {
+        assert_eq!(who.get(&format!("{}/translate?lang=en", page_of(id))).await?.0, StatusCode::NOT_FOUND);
+    }
+    Ok(())
+}
+
+/// Une traduction naît face à l'original publié, chaque côté dans sa langue ; un refus garde la saisie.
+#[tokio::test]
+async fn ac_p4_t1f_translation_written_beside_the_original() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let (original, _) = published_original(&desk, shelf).await?;
+    let page = format!("{}/translate", page_of(original));
+    let (code, html) = who.get(&format!("{page}?lang=ar")).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("Nouvelle traduction : Arabe"), "{html}");
+    assert!(html.contains(r#"<div class="response-text" lang="fr" dir="ltr">Texte.</div>"#), "{html}");
+    assert!(html.contains("L’heure &#60;b&#62;") && !html.contains("L’heure <b>"), "jamais du HTML : {html}");
+    assert!(html.contains(r#"rows="18" lang="ar" dir="rtl""#), "{html}");
+    assert!(html.contains(r#"name="source" value="1""#), "{html}");
+    let slug = html.split(r#"<input name="slug""#).nth(1).and_then(|rest| rest.split('>').next()).unwrap_or("");
+    assert!(slug.ends_with(r#"value="heure""#), "adresse de l'original proposée : {slug}");
+    for wrong in ["", "?lang=", "?lang=fr-FR", "?lang=xx"] {
+        assert_eq!(who.get(&format!("{page}{wrong}")).await?.0, StatusCode::NOT_FOUND, "{wrong}");
+    }
+    let send = |lang, source, slug, title| {
+        [("lang", lang), ("source", source), ("slug", slug), ("title", title), ("body", "نص <i>")]
+    };
+    for (sent, status, said) in [
+        (send("ar", "1", "Non !", "الساعة"), 422, "minuscules sans accent"),
+        (send("ar", "1", "heure", ""), 422, "de 1 à 150"),
+        (send("fr", "1", "heure-2", "الساعة"), 409, "existe déjà dans cette langue"),
+        (send("ar", "2", "heure", "الساعة"), 409, "original a changé"),
+    ] {
+        let (code, to, html) = who.post(&page, &sent).await?;
+        assert_eq!((code.as_u16(), to), (status, None), "{said}");
+        assert!(html.contains(said) && html.contains("نص &#60;i&#62;</textarea>"), "{said} : {html}");
+        // Déjà traduit : le refus mène à cette traduction, et à elle seule.
+        let there = format!(r#"<a href="{}">Ouvrir la traduction"#, page_of(original));
+        assert_eq!(html.contains(&there), said.starts_with("existe"), "{said} : {html}");
+        assert!(!html.contains("a changé depuis cette traduction"), "{said} : {html}");
+    }
+    assert_eq!(who.post(&page, &send("xx", "1", "heure", "الساعة")).await?.0, StatusCode::NOT_FOUND);
+    for source in ["", "0", "x"] {
+        let code = who.post(&page, &send("ar", source, "heure", "الساعة")).await?.0;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{source}");
+    }
+    // L'original est publié de nouveau pendant l'écriture : dit, le nouveau texte est montré, le second envoi le suit.
+    desk.revise(original, "L’heure exacte").await?;
+    desk.publish(original).await?;
+    // Un autre refus d'abord : la page garde la version lue, l'envoi suivant ne passe pas pour une traduction de la 2.
+    let (code, _, html) = who.post(&page, &send("ar", "1", "Non !", "الساعة")).await?;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(r#"name="source" value="1""#) && html.contains("qui suit la version 1"), "{html}");
+    let (code, _, html) = who.post(&page, &send("ar", "1", "heure", "الساعة")).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("Corrigé.") && html.contains(r#"name="source" value="2""#), "{html}");
+    // La version lue en écrivant reste connue, même après un autre refus : elle seule donne les différences.
+    let diff = format!(r#"href="{}/history/2?with=1""#, page_of(original));
+    assert!(html.contains(&diff) && html.contains(r#"name="since" value="1""#), "{html}");
+    let mut again = send("ar", "2", "Non !", "الساعة").to_vec();
+    again.push(("since", "1"));
+    let (code, _, html) = who.post(&page, &again).await?;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(&diff) && html.contains(r#"name="since" value="1""#), "{html}");
+    let (code, to, _) = who.post(&page, &send("ar", "2", "heure", "الساعة")).await?;
+    assert_eq!(code, StatusCode::OK);
+    let id = ArticleId::parse(to.ok_or("pas d'adresse")?.trim_start_matches("/kb/"))?;
+    assert_eq!(stored(&pool, id).await?, ("الساعة".to_owned(), "نص <i>".to_owned(), 0, Some(2)));
+    // La langue existe : son adresse d'écriture mène à elle.
+    let res = who.send(Request::get(format!("{page}?lang=ar")), Body::empty()).await?;
+    assert_eq!(res.0, StatusCode::SEE_OTHER);
+    // La page de la traduction garde l'original à côté de la saisie ; celle de l'original n'en a pas.
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(html.contains(r#"<div class="response-text" lang="fr" dir="ltr">Corrigé.</div>"#), "{html}");
+    assert!(html.contains(r#"rows="18" lang="ar" dir="rtl""#), "{html}");
+    assert!(!who.get(&page_of(original)).await?.1.contains(r#"class="response-text""#));
+    // Archivé entre-temps ; puis sans droit ; puis des adresses qui n'existent pas.
+    desk.step(original, PublishStep::Archive).await?;
+    let (code, _, html) = who.post(&page, &send("en", "2", "time", "Time")).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("archivé entre-temps"), "{html}");
+    let viewer = Agent::new(&pool, "v@example.org", "viewer", &[]).await?;
+    assert_eq!(viewer.get(&format!("{page}?lang=en")).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(viewer.post(&page, &send("en", "2", "time", "Time")).await?.0, StatusCode::NOT_FOUND);
+    for place in
+        [format!("/kb/{NOBODY}/translate"), "/kb/abc/translate".to_owned(), format!("{}/translate", page_of(id))]
+    {
+        assert_eq!(who.get(&format!("{place}?lang=en")).await?.0, StatusCode::NOT_FOUND, "{place}");
+        assert_eq!(who.post(&place, &send("en", "2", "time", "Time")).await?.0, StatusCode::NOT_FOUND, "{place}");
+    }
+    Ok(())
+}
+
+/// « Traduction à jour » : dit par une personne, sur la version de l'original qu'elle a vue, jamais par un enregistrement.
+#[tokio::test]
+async fn ac_p4_t1f_translation_declared_up_to_date() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let (original, source) = published_original(&desk, shelf).await?;
+    let id = desk.create(Place::Translation { of: original, source }, "ar", "heure", "الساعة").await?;
+    desk.publish(id).await?;
+    let button = format!("{}/step/up-to-date", page_of(id));
+    assert!(!who.get(&page_of(id)).await?.1.contains(&button));
+    desk.revise(original, "L’heure exacte").await?;
+    desk.publish(original).await?;
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(html.contains(&button) && html.contains(r#"{"original_version":"2"}"#), "{html}");
+    assert!(html.contains("qui suit la version 1"), "{html}");
+    let diff = format!("{}/history/2?with=1", page_of(original));
+    assert!(html.contains(&format!(r#"href="{diff}""#)), "{html}");
+    let (code, html) = who.get(&diff).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("L’heure exacte</ins>") && html.contains("Texte.</del>"), "{html}");
+
+    // Enregistrer ne la déclare pas à jour.
+    let at = stored(&pool, id).await?.2.to_string();
+    let sent = [("expected", at.as_str()), ("title", "الساعة"), ("body", "نص")];
+    assert_eq!(who.post(&page_of(id), &sent).await?.0, StatusCode::OK);
+    assert_eq!(stored(&pool, id).await?.3, Some(1));
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(html.contains(&button));
+
+    let info = panel(&html);
+    let declare = async |expected: i64, body: &str, seen: Option<&str>| {
+        let expected = expected.to_string();
+        let mut sent = vec![("lang", "ar"), ("title", "الساعة"), ("body", body), ("expected", expected.as_str())];
+        sent.extend(info.iter().map(|(name, value)| match name.as_str() {
+            "info_expected" => ("info_expected", expected.as_str()),
+            name => (name, value.as_str()),
+        }));
+        // Comme le navigateur : en dernier, après tous les champs de la page.
+        sent.extend(seen.map(|seen| ("original_version", seen)));
+        who.post(&button, &sent).await
+    };
+    let at = stored(&pool, id).await?.2;
+    assert_eq!(declare(at, "نص", None).await?.0, StatusCode::BAD_REQUEST);
+    let (code, _, html) = declare(at, "نص آخر", Some("2")).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("Enregistrez-le d&#39;abord"), "{html}");
+    assert_eq!(declare(at - 1, "نص", Some("2")).await?.0, StatusCode::CONFLICT);
+    // L'original change encore : la version vue n'est plus la dernière.
+    desk.revise(original, "L’heure juste").await?;
+    desk.publish(original).await?;
+    let (code, _, html) = declare(at, "نص", Some("2")).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("original a encore changé"), "{html}");
+    assert!(html.contains(&format!(r#"<a href="{}">Rouvrir"#, page_of(id))), "{html}");
+    assert_eq!(stored(&pool, id).await?.2, at, "rien n'est écrit");
+
+    let (code, _, html) = declare(at, "نص", Some("3")).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("suit la dernière version de l&#39;original"), "{html}");
+    assert!(!html.contains(&button) && !html.contains("À mettre à jour"), "{html}");
+    assert_eq!(stored(&pool, id).await?, ("الساعة".to_owned(), "نص".to_owned(), at + 1, Some(3)));
+    // La version en ligne ne bouge pas : la copie de travail est à relire.
+    assert_eq!(status(&pool, id).await?, ("draft".to_owned(), Some(1)));
+
+    // Dépublié après avoir changé : les deux se disent, et la traduction peut encore être mise à jour.
+    let withdrawn = async || -> R<bool> { Ok(who.get("/kb").await?.1.contains("Original retiré")) };
+    assert!(!withdrawn().await?);
+    desk.revise(original, "Midi").await?;
+    desk.publish(original).await?;
+    desk.step(original, PublishStep::Unpublish).await?;
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(html.contains("qui suit la version 3") && html.contains(&button), "{html}");
+    assert!(withdrawn().await?);
+    assert_eq!(declare(at + 1, "نص", Some("4")).await?.0, StatusCode::OK);
+    let html = who.get(&page_of(id)).await?.1;
+    assert!(!html.contains("qui suit la version") && !html.contains(&button), "{html}");
+    assert!(withdrawn().await?, "à jour, mais l'original reste retiré");
+
+    // Un article archivé ne se déclare pas à jour, et sa page n'a pas de bouton.
+    desk.revise(original, "Heure").await?;
+    desk.publish(original).await?;
+    desk.step(id, PublishStep::Archive).await?;
+    assert!(!who.get(&page_of(id)).await?.1.contains(&button));
+    assert_eq!(declare(at + 3, "نص", Some("5")).await?.0, StatusCode::CONFLICT);
+    Ok(())
+}
+
+/// Jamais publiée, une traduction porte aussi son adresse : le geste envoie le plus grand nombre de champs, et il passe.
+#[tokio::test]
+async fn ac_p4_t1f_unpublished_translation_declared_up_to_date() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let (original, source) = published_original(&desk, shelf).await?;
+    let id = desk.create(Place::Translation { of: original, source }, "ar", "heure", "الساعة").await?;
+    desk.revise(original, "L’heure exacte").await?;
+    desk.publish(original).await?;
+    let info = panel(&who.get(&page_of(id)).await?.1);
+    let mut sent = vec![("lang", "ar"), ("title", "الساعة"), ("body", "Texte."), ("expected", "0")];
+    sent.extend(info.iter().map(|(name, value)| (name.as_str(), value.as_str())));
+    sent.push(("original_version", "2"));
+    assert_eq!(sent.len(), limits::ARTICLE_FORM_MAX_FIELDS, "{sent:?}");
+    let (code, _, html) = who.post(&format!("{}/step/up-to-date", page_of(id)), &sent).await?;
+    assert_eq!(code, StatusCode::OK, "{html}");
+    assert_eq!(stored(&pool, id).await?.3, Some(2));
+    Ok(())
+}
+
 /// L'aperçu rend la saisie sans rien enregistrer, nettoyée, dans la langue de l'article ; un refus se dit en clair.
 #[tokio::test]
 async fn ac_p4_t1f_preview_of_typed_text() -> R {
@@ -1383,5 +1663,162 @@ async fn ac_p4_t1f_information_says_back_to_draft() -> R {
     let sent = [("expected", at.as_str()), ("title", "Titre"), ("body", "Neuf."), ("info_expected", at.as_str())];
     let html = who.post(&page_of(id), &sent).await?.2;
     assert!(html.contains(r#"id="kb-info-leaves" hx-swap-oob="true" hidden>"#), "{html}");
+    Ok(())
+}
+
+/// Les images gardées : état et poids.
+async fn images(pool: &PgPool) -> R<Vec<(String, Option<i32>)>> {
+    let sql = "SELECT state::text, octet_length(source) FROM article_images ORDER BY id";
+    Ok(sqlx::query_as(sql).fetch_all(pool).await?)
+}
+
+/// Une image envoyée depuis l'éditeur (D13) reçoit son adresse, puis dit où en est sa copie ; un fichier qui n'est pas une
+/// image, quoi qu'en dise l'envoi, une page d'un autre site ou un compte sans droit : refusés, rien n'est gardé.
+#[tokio::test]
+async fn ac_p4_t1f_image_sent_from_the_editor() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::writer(&pool).await?;
+    collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let html = who.get("/kb/new").await?.1;
+    assert!(html.contains(r#"data-upload="/kb/images" data-max-bytes="10485760""#), "{html}");
+
+    // Le type vient des octets, jamais de l'annonce.
+    for content in [&b""[..], b"<svg xmlns='http://www.w3.org/2000/svg'/>", b"%PDF-1.7 invente", b"GIF"] {
+        let req = Request::post("/kb/images")
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "image/png")
+            .header("HX-CSRF", &who.token);
+        assert_eq!(who.send(req, Body::from(content)).await?.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    // Page d'un autre site, puis jeton absent.
+    for (origin, token) in [("https://ailleurs.example.org", who.token.as_str()), (ORIGIN, "")] {
+        let req = Request::post("/kb/images").header(header::ORIGIN, origin).header("HX-CSRF", token);
+        assert_eq!(who.send(req, Body::from(PNG)).await?.0, StatusCode::FORBIDDEN, "{origin}");
+    }
+    let viewer = Agent::new(&pool, "v@example.org", "viewer", &[]).await?;
+    assert_eq!(viewer.image(Body::from(PNG)).await?.0, StatusCode::NOT_FOUND);
+    // Session effacée du serveur, jeton CSRF encore valable : c'est bien la session qui refuse.
+    let nobody = Agent::new(&pool, "n@example.org", "agent", &["kb_edit"]).await?;
+    sqlx::query("DELETE FROM sessions WHERE agent_id = $1::uuid")
+        .bind(nobody.id.as_uuid().to_string())
+        .execute(&pool)
+        .await?;
+    assert_eq!(nobody.image(Body::from(PNG)).await?.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(nobody.get(&format!("/kb/images/{NOBODY}")).await?.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(images(&pool).await?, []);
+
+    let (code, _, address) = who.image(Body::from(PNG)).await?;
+    assert_eq!(code, StatusCode::CREATED);
+    let id = address.strip_prefix("/media/").ok_or_else(|| format!("adresse : {address}"))?.to_owned();
+    assert_eq!(images(&pool).await?, [("pending".to_owned(), Some(i32::try_from(PNG.len())?))]);
+    let state = format!("/kb/images/{id}");
+    assert_eq!(who.get(&state).await?, (StatusCode::OK, "pending".to_owned()));
+    assert_eq!(viewer.get(&state).await?.0, StatusCode::NOT_FOUND);
+    for unknown in [NOBODY, "abc"] {
+        assert_eq!(who.get(&format!("/kb/images/{unknown}")).await?.0, StatusCode::NOT_FOUND, "{unknown}");
+    }
+    sqlx::query("UPDATE article_images SET state = 'ready', source = NULL, png = '\\x01', width = 1, height = 1, settled_at = now()")
+        .execute(&pool)
+        .await?;
+    assert_eq!(who.get(&state).await?.1, "ready");
+    for refusal in ["too_heavy", "unreadable"] {
+        let (_, _, address) = who.image(Body::from(PNG)).await?;
+        sqlx::query("UPDATE article_images SET state = 'refused', source = NULL, refusal = $1::article_image_refusal, settled_at = now() WHERE state = 'pending'")
+            .bind(refusal)
+            .execute(&pool)
+            .await?;
+        assert_eq!(who.get(&address.replace("/media/", "/kb/images/")).await?.1, refusal);
+    }
+    sqlx::query("ALTER TABLE article_images RENAME TO images_hors_service").execute(&pool).await?;
+    assert_eq!(who.get(&state).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(who.image(Body::from(PNG)).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}
+
+/// L'état d'une image est relu par la page seule : ces lectures ne repoussent pas la fin de session pour inactivité.
+#[tokio::test]
+async fn ac_p4_t1f_image_progress_does_not_keep_session_alive() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::writer(&pool).await?;
+    let state = who.image(Body::from(PNG)).await?.2.replace("/media/", "/kb/images/");
+    // Dernière activité il y a une heure, à l'heure de l'application.
+    sqlx::query("UPDATE sessions SET last_seen_at = last_seen_at - interval '1 hour'").execute(&pool).await?;
+    let seen = || {
+        sqlx::query_scalar::<_, i64>("SELECT (extract(epoch FROM last_seen_at) * 1000000)::bigint FROM sessions")
+            .fetch_one(&pool)
+    };
+    let before = seen().await?;
+    assert_eq!(who.get(&state).await?, (StatusCode::OK, "pending".to_owned()));
+    assert_eq!(seen().await?, before, "lecture de fond : pas une activité");
+    assert_eq!(who.get("/kb").await?.0, StatusCode::OK);
+    assert!(seen().await? > before, "ouvrir une page compte");
+    Ok(())
+}
+
+/// Bornes d'un envoi : le poids se compte pendant la lecture, même sans longueur annoncée ; trop d'images gardées, trop
+/// d'envois à la fois ou un verrou tenu se disent chacun par leur code.
+#[tokio::test]
+async fn ac_p4_t1f_image_upload_bounded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::writer(&pool).await?;
+    let max = limits::ARTICLE_IMAGE_MAX_BYTES;
+    let weighing = |bytes: usize| [PNG, &vec![0; bytes - PNG.len()]].concat();
+    // Sans fin : seule une borne tenue pendant l'envoi l'arrête.
+    let endless = futures_util::stream::repeat_with(|| Ok::<_, std::io::Error>(vec![0u8; 1 << 16]));
+    assert_eq!(who.image(Body::from_stream(endless)).await?.0, StatusCode::PAYLOAD_TOO_LARGE);
+    let whole = futures_util::stream::iter([Ok::<_, std::io::Error>(weighing(max + 1))]);
+    assert_eq!(who.image(Body::from_stream(whole)).await?.0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(images(&pool).await?, []);
+    assert_eq!(who.image(Body::from(weighing(max))).await?.0, StatusCode::CREATED);
+
+    // Trois envois commencés prennent les places. Un coupé en route, deux figés : ils les rendent, sans rien ranger.
+    let mut stuck = Vec::new();
+    for _ in 0..limits::REPLY_FILE_UPLOADS_MAX {
+        let (parts, arriving) = tokio::sync::mpsc::channel::<std::io::Result<Vec<u8>>>(1);
+        let body = futures_util::stream::unfold(arriving, |mut arriving| async move {
+            arriving.recv().await.map(|part| (part, arriving))
+        });
+        let req = Request::post("/kb/images")
+            .header(header::COOKIE, &who.cookies)
+            .header(header::ORIGIN, ORIGIN)
+            .header("HX-CSRF", &who.token)
+            .body(Body::from_stream(body))?;
+        let running = tokio::spawn(who.app.clone().oneshot(req));
+        parts.send(Ok(PNG.to_vec())).await?;
+        parts.send(Ok(vec![0])).await?;
+        drop(parts.reserve().await?);
+        stuck.push((parts, running));
+    }
+    // Même application, donc mêmes places.
+    assert_eq!(who.image(Body::from(PNG)).await?.0, StatusCode::TOO_MANY_REQUESTS);
+    let (cut, ended) = stuck.pop().ok_or("aucun envoi")?;
+    cut.send(Err(std::io::ErrorKind::ConnectionReset.into())).await?;
+    assert_ne!(ended.await??.status(), StatusCode::CREATED);
+    assert_eq!(who.image(Body::from(PNG)).await?.0, StatusCode::CREATED, "place de l'envoi coupé rendue");
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(3_600)).await;
+    tokio::time::resume();
+    for (parts, running) in stuck {
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), running).await;
+        assert_eq!(ended.map_err(|_| "envoi figé toujours en cours")???.status(), StatusCode::REQUEST_TIMEOUT);
+        drop(parts);
+    }
+    assert_eq!(images(&pool).await?.len(), 2, "un envoi incomplet n'est jamais rangé");
+
+    // Verrou des créations tenu ailleurs.
+    let mut other = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(x'77735f6b6200'::bigint)").execute(&mut *other).await?;
+    assert_eq!(who.image(Body::from(PNG)).await?.0, StatusCode::TOO_MANY_REQUESTS);
+    drop(other);
+
+    sqlx::query(
+        "INSERT INTO article_images (source, author_id, created_at)
+         SELECT '\\x01', $1::uuid, now() FROM generate_series(1, $2 - (SELECT count(*) FROM article_images))",
+    )
+    .bind(who.id.to_string())
+    .bind(i64::try_from(limits::ARTICLE_IMAGES_STORED_MAX)?)
+    .execute(&pool)
+    .await?;
+    assert_eq!(who.image(Body::from(PNG)).await?.0, StatusCode::CONFLICT);
     Ok(())
 }

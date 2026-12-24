@@ -66,6 +66,27 @@ async fn lock_batch(conn: &mut PgConnection, agent: AgentId, conversation: Conve
     Ok(())
 }
 
+/// Annonce un contenu qui va être rangé : écrite avant le rangement, hors de la transaction. Si la ligne du fichier n'est
+/// jamais écrite (échec, arrêt), la purge vérifiera ce contenu après le délai de grâce. Rend de quoi l'effacer
+/// (`kept`) avec l'écriture de la ligne.
+pub(crate) async fn announce(pool: &PgPool, sha: RawSha256, now: Timestamp) -> Result<String, RepoError> {
+    let grace = now.checked_add(limits::REPLY_FILE_ORPHAN_GRACE).map_err(|_| RepoError::Corrupt)?;
+    Ok(sqlx::query_scalar(
+        "INSERT INTO reply_file_cleanups (blob_sha256, not_before)
+         VALUES ($1, 'epoch'::timestamptz + $2 * interval '1 microsecond') RETURNING id::text",
+    )
+    .bind(&sha.as_bytes()[..])
+    .bind(grace.as_unix_micros())
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Le contenu annoncé a maintenant sa ligne : plus rien à vérifier.
+pub(crate) async fn kept(conn: &mut PgConnection, announced: &str) -> Result<(), RepoError> {
+    sqlx::query("DELETE FROM reply_file_cleanups WHERE id = $1::uuid").bind(announced).execute(conn).await?;
+    Ok(())
+}
+
 /// Joint un fichier : sous les verrous de la demande, du lot puis de l'empreinte (cet ordre partout), vérifie les bornes, range le contenu (`put`),
 /// puis écrit la ligne. `NotFound` si la demande n'existe pas ; `put` échoue ⇒ rien n'est écrit.
 pub async fn add<F, E>(
@@ -81,18 +102,7 @@ where
     E: From<RepoError>,
 {
     let size = i64::try_from(file.size).map_err(|_| RepoError::Corrupt)?;
-    // Écrite avant le rangement, hors de la transaction : si la ligne n'est jamais écrite (échec, arrêt), la purge
-    // vérifiera ce contenu après le délai de grâce. Effacée avec l'écriture de la ligne.
-    let grace = now.checked_add(limits::REPLY_FILE_ORPHAN_GRACE).map_err(|_| RepoError::Corrupt)?;
-    let intent: String = sqlx::query_scalar(
-        "INSERT INTO reply_file_cleanups (blob_sha256, not_before)
-         VALUES ($1, 'epoch'::timestamptz + $2 * interval '1 microsecond') RETURNING id::text",
-    )
-    .bind(&file.sha.as_bytes()[..])
-    .bind(grace.as_unix_micros())
-    .fetch_one(pool)
-    .await
-    .map_err(RepoError::from)?;
+    let announced = announce(pool, file.sha, now).await?;
     let mut tx = pool.begin().await.map_err(RepoError::from)?;
     // La demande avant le lot : la clé étrangère de la ligne la verrouillerait de toute façon, mais après, et un échec
     // d'envoi au même moment (demande puis lot) finirait en interblocage.
@@ -139,11 +149,7 @@ where
     .fetch_one(&mut *tx)
     .await
     .map_err(RepoError::from)?;
-    sqlx::query("DELETE FROM reply_file_cleanups WHERE id = $1::uuid")
-        .bind(&intent)
-        .execute(&mut *tx)
-        .await
-        .map_err(RepoError::from)?;
+    kept(&mut tx, &announced).await?;
     tx.commit().await.map_err(RepoError::from)?;
     Ok(Added::Added { id })
 }

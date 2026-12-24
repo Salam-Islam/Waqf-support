@@ -590,7 +590,10 @@ impl Fixture {
         let request = submission.admit(&DisposableDomains::default(), &Easy)?;
         let key = IdempotencyKey::parse(&format!("cle-de-test-inventee-{n:03}"))?;
         let from = EmailAddress::parse("support@example.org")?;
-        let _ = store::contact_form::create(&self.pool, &request, &key, Some(&from), now).await?;
+        let _ = store::contact_form::create(&self.pool, &request, &[], &key, Some(&from), now, async || {
+            Ok::<_, store::conversation::RepoError>(())
+        })
+        .await?;
         Ok(())
     }
 }

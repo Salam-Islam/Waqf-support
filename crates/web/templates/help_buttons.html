@@ -1,2 +1,3 @@
 {#- « Enregistrer » d'abord : Entrée dans le titre enregistre. L'aperçu envoie la saisie de son formulaire, sans l'enregistrer. #}
 <p><button class="btn{% if !full %}-2{% endif %}">{{ tr.msg("kb-save") }}</button> <button type="button" class="btn-2" hx-post="/kb/preview" hx-target="#kb-preview" hx-swap="innerHTML swapEmpty:true" hx-sync="this:drop">{{ tr.msg("kb-preview-go") }}</button></p>
+{% include "help_image.html" %}
