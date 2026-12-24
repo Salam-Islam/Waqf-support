@@ -24,7 +24,7 @@ use domain::conversation::{Actor, ConversationStatus, Outcome, Priority, Trigger
 use domain::decide::{Conversation, Decided, Event, State, apply};
 use domain::report::Channel;
 use domain::role::Role;
-use domain::routing::{Arrival, Availability, Draw, Given, Roster, Routing, give};
+use domain::routing::{Arrival, Availability, Draw, Given, Roster, give};
 use domain::{AgentId, ConversationId, Locale, MessageId, TagId, Timestamp, Version, limits};
 use store::conversation::{Aging, Change, Committed, Due, OutboxKind, RepoError};
 
@@ -98,7 +98,8 @@ impl Row {
 struct Tables {
     /// Borne de lignes, toutes tables (`MEMORY_MAX_ROWS` par défaut).
     max_rows: usize,
-    routing: Routing,
+    /// Les agents présents ; vide au départ : une demande naît alors sans assigné.
+    present: Vec<AgentId>,
     conversations: BTreeMap<ConversationId, Row>,
     agents: BTreeMap<AgentId, (Role, AgentState)>,
     tags: BTreeMap<TagId, TagState>,
@@ -295,13 +296,10 @@ impl Tables {
         self.outbox_row(pending, OutboxKind::NotifyAgent, Subject::Assigned { agent, conversation: id }, &key, now)
     }
 
-    /// La répartition (P1-T13d, modèle de `store::routing`) : la demande neuve `id` va au hasard à un agent assignable ;
-    /// la simulation n'a ni absence ni règle.
+    /// La répartition (P1-T13d, modèle de `store::routing`) : la demande neuve `id` va au hasard à un agent présent et
+    /// assignable ; la simulation n'a pas de règle.
     fn route(&mut self, id: ConversationId, now: Timestamp) -> Result<(), RepoError> {
-        if self.routing == Routing::Off {
-            return Ok(());
-        }
-        let present = self.agents.keys().copied().filter(|agent| self.assignable(*agent));
+        let present = self.present.iter().copied().filter(|agent| self.assignable(*agent));
         let arrival = Arrival { language: None, channel: Channel::Email, tags: vec![] };
         let roster = Roster { agents: present.map(|agent| (agent, Availability::Here)).collect(), ..Roster::default() };
         let Some(Given { agent, .. }) = give(&[], &arrival, &roster, Draw::of(id)) else { return Ok(()) };
@@ -449,9 +447,9 @@ impl MemoryRepo {
         })
     }
 
-    /// Allume ou coupe la répartition des nouvelles demandes : coupée au départ, une demande naît alors sans assigné.
-    pub fn set_routing(&self, routing: Routing) {
-        self.lock().routing = routing;
+    /// Ceux qui reçoivent les nouvelles demandes, dans l'ordre de leurs identifiants (`store::routing`).
+    pub fn set_present(&self, agents: Vec<AgentId>) {
+        self.lock().present = agents;
     }
 
     /// Un tag du catalogue (créé ou modifié). Refusé au-delà de la borne de lignes.
@@ -494,7 +492,7 @@ impl MemoryRepo {
     pub fn with_max_rows(max_rows: usize) -> Self {
         let tables = Tables {
             max_rows,
-            routing: Routing::Off,
+            present: Vec::new(),
             conversations: BTreeMap::new(),
             agents: BTreeMap::new(),
             tags: BTreeMap::new(),
