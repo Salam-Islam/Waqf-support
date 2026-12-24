@@ -308,4 +308,15 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn ac_p4_t4_each_refusal_is_said() {
+        for (error, said) in [
+            (BulletinsError::Refused(BulletinError::Title), (422, "kb-error-title")),
+            (BulletinsError::Refused(BulletinError::Symptoms), (422, "kb-bulletin-error-symptoms")),
+            (BulletinsError::Articles(ArticlesError::TooMany), (409, "kb-error-full")),
+        ] {
+            assert_eq!(refusal(&error).map(|(status, _, key)| (status.as_u16(), key)), Some(said), "{error}");
+        }
+    }
 }

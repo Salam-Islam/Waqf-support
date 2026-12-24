@@ -1,7 +1,7 @@
 //! P4-T4a : bulletins d'incident en base (SPEC F-BULLETIN, AC-BULLETIN-1).
 
 use domain::authz::{can_edit_help_center, can_publish_help_center};
-use domain::bulletin::{BulletinState, BulletinText, ExpectedHours, Phase, Severity};
+use domain::bulletin::{BulletinError, BulletinState, BulletinText, ExpectedHours, Phase, Severity};
 use domain::rights::{Extra, Extras};
 use domain::{AgentId, Locale, Role, Timestamp, Version};
 use sqlx::PgPool;
@@ -39,6 +39,9 @@ async fn ac_p4_t4_expired_bulletin_hidden(pool: PgPool) -> R {
         lasts: Some(ExpectedHours::new(2)?),
         texts: vec![(Locale::parse("fr")?, BulletinText::parse("Panne", "Nous cherchons.", "Redémarrer.")?)],
     };
+    let empty = NewBulletin { texts: Vec::new(), ..new.clone() };
+    let refused = bulletins::create(&mut conn, &editor, &empty, at(0)?).await;
+    assert_eq!(refused, Err(BulletinsError::Refused(BulletinError::Text)));
     let id = bulletins::create(&mut conn, &editor, &new, at(0)?).await?;
     assert!(bulletins::served(&mut conn, at(0)?).await?.is_empty(), "un brouillon n'est pas servi");
 
