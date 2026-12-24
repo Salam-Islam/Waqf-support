@@ -123,12 +123,23 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 | V8 | Langue de la réponse = langue demandée (détection simple) |
 | V9 | Aucune donnée personnelle reproduite (emails, téléphones, IBAN) |
 | V10 | `confidence` < seuil (défaut 0,6) ⇒ `handoff` (le score du modèle n'est qu'un signal parmi d'autres, jamais suffisant seul) |
+| V11 | Aucun repère de masquage inconnu, inventé ou mal recopié (§5). **Existe** : `Redacted::restore` rend une erreur sans contenu ; branchement avec P6-T5 |
 
 ## 5. Protection des données envoyées au LLM
-- **Masquage avant envoi** (`ai::redact`) : emails → `[EMAIL_1]`, téléphones → `[TEL_1]`, URLs avec jetons → `[URL_1]`, IBAN et cartes → `[NUM_1]`, IP → `[IP_1]`, noms → `[NOM_1]`, adresses postales → `[ADR_1]`, mots de passe et codes secrets → `[SECRET_1]`. La correspondance reste en mémoire, pour réinjecter dans le brouillon côté agent seulement.
-- **Prévu (ADR 0024, P6-T9)** : les personnes deviennent `[FEMME_1]`, `[HOMME_1]` ou `[PERSONNE_1]`, d'après la civilité écrite, jamais d'après le
-  prénom ; un repère inconnu ou abîmé dans la réponse bloque le brouillon (V11) ; `[SECRET_n]` n'est jamais remis ; les données envoyées se
-  choisissent par profil dans une liste fermée.
+- **Masquage avant envoi** (`ai::redact`) : emails → `[EMAIL_1]`, téléphones → `[TEL_1]`, URLs avec jetons → `[URL_1]`, IBAN et cartes → `[NUM_1]`, IP → `[IP_1]`, personnes → `[FEMME_1]`, `[HOMME_1]` ou `[PERSONNE_1]`, adresses postales → `[ADR_1]`, mots de passe et codes secrets → `[SECRET_1]`. La correspondance reste en mémoire, pour réinjecter dans le brouillon côté agent seulement.
+- **Personnes (ADR 0025 §3, P6-T9b). Existe, pas encore branché.** Le genre vient seulement d'une civilité ou d'un mot de parenté écrit
+  **juste devant** le nom (FR, AR, EN : « Mme », « M. », « ma sœur », « Mr », « السيدة », « أختي »…), jamais du prénom ; sans indice, ou avec des
+  indices contraires (« M. et Mme Benali »), `[PERSONNE_n]`. Les personnes partagent un seul compteur : si le modèle change le genre d'un
+  repère, il devient inconnu et ne donne jamais le nom de quelqu'un d'autre.
+  - **Conversation** : `redact_all` masque plusieurs messages ensemble (`AI_REDACT_MESSAGES_MAX`, `AI_REDACT_MAX_CHARS` en tout) avec une seule
+    correspondance. Un genre trouvé dans un message vaut pour toutes les mentions du **même nom écrit** (sans casse ni accents). Un nom annoncé
+    est ensuite cherché partout, entier ou mot par mot (`AI_REDACT_LEARNED_MAX` noms).
+  - **Une forme écrite = un repère** : « Mme Yasmine Haddad », « Yasmine » et « Haddad » reçoivent trois repères, pour que le retour au texte
+    soit exact ; le genre ne passe pas de l'un à l'autre (« Mme Haddad » peut être l'épouse de M. Haddad).
+  - **Retour** : `[SECRET_n]` reste un repère. Un repère inconnu ou abîmé (casse, espaces, crochet perdu, tiret, `\_`, autre numéro, mot
+    traduit entre crochets avec `_` et un nombre) donne `UnknownTag`, sans contenu : le brouillon est bloqué (V11). La même règle masque en
+    `[TXT_n]` ce qu'un contact tape et qui y ressemble : son texte ne fait jamais sortir une autre valeur.
+- **Prévu (P6-T9c)** : les données envoyées se choisissent par profil dans une liste fermée.
 - Contexte minimal : dernier message + résumé (A2) plutôt que tout l'historique.
 - Fournisseur : par défaut **le modèle local** (rien ne sort du serveur, ADR 0018). Une API (Bedrock EU, Anthropic avec DPA, Mistral…)
   reste possible par configuration ; avant de l'activer en production, l'inscrire au registre des traitements et compléter l'AIPD.
@@ -140,13 +151,17 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   (`[TEL_n]`, ou `[NUM_n]` pour un IBAN, majuscules ou minuscules, ou plus de 15 chiffres). Une même valeur garde le même repère. Au plus `AI_REDACT_MAX_CHARS`
   caractères par appel. Limites assumées : une date (`16/12/2026`) est masquée, une heure (`17:30`) reste lisible ; un email écrit
   avec des espaces (`ali @ example.org`) ne garde que son `@` masqué, `ali [at] example.org` n'est pas reconnu.
+- **Nom annoncé par une civilité** (« Mme Benali », « mon frère Ali », « السيد عمر ») : un mot à majuscule ou arabe, puis au plus trois mots à majuscule ou
+  particules (« El », « بن ») ; en minuscules, seulement après `mme`, `mlle`, `mr`, `mrs`. Des mots courants (« Monsieur le président », « frère, Mon
+  écran », « الأخ الكريم ») sont exclus par une courte liste. « أختي », « أخي » donnent un genre mais n'annoncent pas de nom.
 - **Noms, adresses postales et secrets** (`ai::personal`, audit du 22 déc. 2026) : `redact` reçoit à chaque appel les valeurs du contact
   **déjà connues** (son nom affiché, son adresse s'il y en a une ; au plus `AI_REDACT_KNOWN_MAX`), cherchées sans casse ni accents (« mosquée », « centre », « association » et le mot qui les suit, seulement avec le nom entier ; un mot de prière ou du métier, comme Fajr, Iman ou Islam, jamais seul) ; à
   la tâche qui branchera l'IA (P6-T5) de les fournir. S'y ajoutent des mots repères en français, anglais et arabe : un nom annoncé
   (« je m'appelle », « my name is », « اسمي », `Nom :`), une adresse « numéro + voie » (avec le code postal et la ville qui suivent), un
   mot de passe ou un code secret annoncé (`mdp : …`, « mot de passe est … » s'il porte un chiffre ou un signe).
 - **Ce que le masquage laisse passer (limite honnête, à lire avant de choisir une API)** : le nom d'une autre personne cité sans repère
-  (« j'ai vu Karim », une signature différente du nom affiché) ; un nom collé à d'autres lettres ou écrit dans une autre écriture que
+  (« j'ai vu Karim », une signature différente du nom affiché, « smiti Yassine » en darija) ; un nom en minuscules après « madame », « m. » ou « ma
+  sœur », ou après une fonction ou un titre non listé (« l'imam Karim », « Dr ») ; « Mme de Villiers » (particule en minuscules) ; un nom collé à d'autres lettres ou écrit dans une autre écriture que
   le nom connu ; une adresse sans numéro ou sans mot de voie connu, un code postal ou une ville seuls, la fin d'un nom de voie
   en minuscules sans code postal ; un nom annoncé en minuscules au-delà du premier mot (« je m'appelle ahmed benali »), ou en arabe au-delà du
   deuxième ; un numéro écrit seulement comme des heures (`06:12:12 13:14`), les deux
@@ -155,8 +170,10 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   sans repère, en lettres seules après « est », ou en plusieurs mots ; un code court (moins de 7 chiffres) sans repère, une
   date de naissance écrite en lettres ; un IBAN mal groupé peut garder des lettres. Le masquage **réduit** donc les données personnelles, il ne les supprime pas : avec le
   modèle local rien ne sort du serveur ; avant une API externe, le texte masqué est à traiter comme une donnée personnelle (registre,
-  AIPD, contrat). À l'inverse, un mot ordinaire peut être masqué à tort (« mot de passe : je ne sais plus », une version `2.3.1.45` lue comme une adresse IP, « 12 place » devant une majuscule) : l'agent voit toujours le
+  AIPD, contrat). À l'inverse, un mot ordinaire peut être masqué à tort (« taille M. Ensuite » lu comme « M. Ensuite », un mot à majuscule ou arabe après « frère » ou « الأخ », et ce mot appris est alors masqué ailleurs, « mot de passe : je ne sais plus », une version `2.3.1.45` lue comme une adresse IP, « 12 place » devant une majuscule) : l'agent voit toujours le
   message d'origine.
+- **Mesure du 24 déc. 2026** (20 cas fictifs de masquage, FR, AR, EN) : 2 noms sur 3 passent encore, une signature et « smiti … ». Trop petit pour
+  un taux, et aucun de ces cas n'a de civilité : la vraie mesure reste à faire avant un profil externe (P6-T9d).
 - `ai_runs` ne stocke que la sortie masquée et des identifiants, jamais le prompt complet.
 
 ## 6. Défense contre l'injection de prompt
