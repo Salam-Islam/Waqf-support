@@ -68,7 +68,7 @@ async fn catalogue(state: &AppState) -> Result<Vec<CatalogueTag>, TagCatalogueEr
 }
 
 /// La page de modification avec le code `status`. Étiquette inconnue : 404 ; archivée : la liste, avec un message
-/// (409). `draft` garde la saisie d'un formulaire invalide ; sinon les valeurs en base.
+/// (409). `draft` garde la saisie d'un formulaire invalide et la version qu'il avait vue ; sinon les valeurs en base.
 async fn show(
     state: &AppState,
     headers: &HeaderMap,
@@ -76,7 +76,7 @@ async fn show(
     id: TagId,
     status: StatusCode,
     error: Option<&'static str>,
-    draft: Option<Fields>,
+    draft: Option<(i64, Fields)>,
 ) -> Response {
     let all = match catalogue(state).await {
         Ok(all) => all,
@@ -93,12 +93,15 @@ async fn show(
             .filter(|t| t.state == TagState::Active && t.id != id)
             .map(|t| (uuid(t.id), tag_label(t, &lang)))
             .collect();
-        let fields = draft.unwrap_or_else(|| Fields {
-            fr: tag.labels.fr().to_owned(),
-            ar: tag.labels.ar().to_owned(),
-            en: tag.labels.en().to_owned(),
-            color: tag.color.as_str().to_owned(),
-            description: tag.description.as_str().to_owned(),
+        let (version, fields) = draft.unwrap_or_else(|| {
+            let fields = Fields {
+                fr: tag.labels.fr().to_owned(),
+                ar: tag.labels.ar().to_owned(),
+                en: tag.labels.en().to_owned(),
+                color: tag.color.as_str().to_owned(),
+                description: tag.description.as_str().to_owned(),
+            };
+            (tag.version, fields)
         });
         render(&EditPage {
             tr,
@@ -106,7 +109,7 @@ async fn show(
             csrf_token,
             id: uuid(id),
             slug: tag.slug.as_str().to_owned(),
-            version: tag.version,
+            version,
             fields,
             error,
             targets,
@@ -154,7 +157,8 @@ pub(crate) async fn save(
     );
     let (Ok(labels), Ok(color), Ok(description)) = parsed else {
         let status = StatusCode::UNPROCESSABLE_ENTITY;
-        return show(&state, &headers, &principal, id, status, Some("admin-tags-edit-invalid"), Some(draft)).await;
+        return show(&state, &headers, &principal, id, status, Some("admin-tags-edit-invalid"), Some((version, draft)))
+            .await;
     };
     let saved = async {
         let mut conn = state.pool.acquire().await.map_err(TagCatalogueError::from)?;

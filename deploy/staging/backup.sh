@@ -7,6 +7,10 @@
 # que l'export d'une base ne contient pas, sont écrits à côté dans `<nom>.roles.sql`, sans leurs mots de passe : après
 # une restauration sur un serveur neuf, les mots de passe sont remis depuis les secrets. On garde les 14 dernières, et à part
 # les 5 dernières faites avant une migration (`backup.sh --before-migration`, lancé par deploy.sh).
+# Âge maximal (P2-T34) : la politique de confidentialité l'annonce (`/admin/organisation`, lu dans la base). Après une
+# sauvegarde réussie, celles des deux sortes qui le dépasseraient avant le passage de la nuit suivante sont effacées,
+# jamais la nouvelle. Âge non renseigné ou illisible : rien ne part par âge. Plancher : un âge annoncé sous 15 jours ne
+# doit pas effacer l'historique (faute de frappe, réglage changé sans clé) ; 14 jours sont alors gardés, avec un avertissement.
 # `backup.sh --check` (minuterie waqf-backup-check) échoue sans toucher à Docker si la dernière sauvegarde a plus de 36 h
 # ou n'existe pas : l'échec se voit dans `systemctl --failed` (alerte par Uptime Kuma, OPERATIONS §4).
 # Attention : cette copie est sur le même disque que la base. Elle protège d'une erreur, pas de la perte du serveur
@@ -16,6 +20,8 @@ set -euo pipefail
 readonly KEEP=14
 readonly KEEP_BEFORE_MIGRATION=5
 readonly MAX_AGE_MINUTES=2160 # 36 h
+readonly BACKUP_DAYS_MAX=3650 # domain::limits::BACKUP_DAYS_MAX
+readonly BACKUP_DAYS_FLOOR=15
 readonly BACKUPS=${WAQF_BACKUPS:?dossier WAQF_BACKUPS exigé}
 
 die() {
@@ -71,5 +77,30 @@ if ((${#all[@]} > keep)); then
 	for old in "${all[@]:0:${#all[@]}-keep}"; do
 		rm -f -- "$BACKUPS/$old" "$BACKUPS/${old%.dump}.roles.sql"
 	done
+fi
+# Purge par âge, les deux préfixes : une livraison ou une nuit suffit à tenir l'âge annoncé. La base d'avant la
+# migration 0122 n'a pas la colonne : la sauvegarde reste réussie.
+if ! days=$(docker exec "$cid" sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec psql -h /run/waqf-pg -U postgres -d waqf -v ON_ERROR_STOP=1 -tAXc "SELECT org_backup_days FROM public.service_settings"'); then
+	echo "backup.sh : âge maximal illisible, rien n'est effacé par âge" >&2
+elif [[ -n $days ]]; then
+	if [[ $days =~ ^[1-9][0-9]{0,3}$ ]] && ((days <= BACKUP_DAYS_MAX)); then
+		if ((days < BACKUP_DAYS_FLOOR)); then
+			echo "backup.sh : âge maximal annoncé sous $BACKUP_DAYS_FLOOR jours, 14 jours de sauvegardes sont gardés" >&2
+			days=$BACKUP_DAYS_FLOOR
+		fi
+		# Un jour de marge : le passage suivant a lieu 24 h plus tard.
+		cutoff=$(date -u -d "$((days - 1)) days ago" +%Y%m%dT%H%M%SZ)
+		mapfile -t dated < <(find "$BACKUPS" -maxdepth 1 \( -name 'waqf-*.dump' -o -name 'avant-migration-*.dump' \) -printf '%f\n')
+		for old in "${dated[@]}"; do
+			# Seuls les noms écrits par ce script : une copie renommée à la main reste.
+			[[ $old =~ ^(waqf|avant-migration)-([0-9]{8}T[0-9]{6}Z)\.dump$ ]] || continue
+			taken=${BASH_REMATCH[2]}
+			if [[ $BACKUPS/$old != "$final" && ! $taken > $cutoff ]]; then
+				rm -f -- "$BACKUPS/$old" "$BACKUPS/${old%.dump}.roles.sql"
+			fi
+		done
+	else
+		echo "backup.sh : âge maximal hors bornes, rien n'est effacé par âge" >&2
+	fi
 fi
 echo "sauvegarde : $final"

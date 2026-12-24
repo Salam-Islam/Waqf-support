@@ -433,6 +433,22 @@ async fn ac_p2_t26_admin_edit_tag_then_stale_and_invalid_refused() -> R<()> {
 }
 
 #[tokio::test]
+async fn ac_p2_t26_admin_invalid_stale_edit_stays_stale() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (admin, id, _) = two_tags(&app, &pool).await?;
+    let uri = format!("/admin/tags/{id}");
+    post(&app, &uri, &admin, EDIT, true).await?;
+    // Page lue en version 1, devenue périmée, envoyée avec une saisie invalide : le refus garde la version vue.
+    let (code, _, html) = post(&app, &uri, &admin, "version=1&fr=&ar=x&en=x&color=%23aabbcc", true).await?;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(r#"name="version" value="1""#), "{html}");
+    let fixed = "version=1&fr=x&ar=x&en=x&color=%23aabbcc";
+    assert_eq!(post(&app, &uri, &admin, fixed, true).await?.0, StatusCode::CONFLICT);
+    Ok(())
+}
+
+#[tokio::test]
 async fn ac_p2_t26_admin_merge_asks_confirmation_then_merges() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;

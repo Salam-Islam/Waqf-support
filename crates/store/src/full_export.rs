@@ -325,10 +325,10 @@ pub async fn write_database(
         "tables": tables,
         "left_out": left_out,
     });
-    let mut out = create(dir, "manifest.json.partiel")?;
+    let mut out = create(dir, "partiel-manifest.json")?;
     out.write_all(format!("{manifest:#}\n").as_bytes())?;
     out.sync_all()?;
-    std::fs::rename(dir.join("manifest.json.partiel"), dir.join("manifest.json"))?;
+    std::fs::rename(dir.join("partiel-manifest.json"), dir.join("manifest.json"))?;
     Ok(done)
 }
 
