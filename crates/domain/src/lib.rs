@@ -43,6 +43,7 @@ pub mod reconcile;
 pub mod reply;
 pub mod reply_token;
 pub mod report;
+pub mod report_improve;
 pub mod report_mask;
 pub mod response;
 pub mod response_actions;
