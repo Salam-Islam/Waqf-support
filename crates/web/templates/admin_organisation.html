@@ -1,0 +1,40 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("org-title") }} · {% endblock %}
+{% macro marks(name) %}{% if self.wrong(name) %} aria-invalid="true" aria-describedby="reglage-erreur"{% endif %}{% endmacro %}
+{% macro line(name, label, value) %}<label>{{ tr.msg(label) }}
+<input type="text" name="{{ name }}" value="{{ value }}" maxlength="{{ limits::ORGANISATION_LINE_MAX_CHARS }}" dir="auto" autocomplete="off"{% call marks(name) %}{% endcall %}></label>{% endmacro %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("org-title") }}</h1>
+<p>{{ tr.msg("org-intro") }}</p>
+</div>
+</header>
+{%- if let Some(n) = notice %}
+{%- if n.is_error() %}
+<p role="alert" id="reglage-erreur" class="form-error" tabindex="-1" autofocus>{{ n.text(tr) }}</p>
+{%- else %}
+<p role="status" class="fait">{{ n.text(tr) }}</p>
+{%- endif %}
+{%- endif %}
+{%- if let Some(address) = online %}
+<p id="politique">{{ tr.msg("org-online") }} <a href="{{ address }}" target="_blank" rel="noopener">{{ tr.msg("org-read") }}</a></p>
+{%- else %}
+<p id="politique">{{ tr.msg("org-offline") }}</p>
+{%- endif %}
+<form class="reglages-form" hx-post="/admin/organisation" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="version" value="{{ version }}">
+{% call line("name", "org-name", typed.name) %}{% endcall %}
+<label>{{ tr.msg("org-address") }}
+<textarea name="address" rows="4" maxlength="{{ limits::TEAM_SIGNATURE_MAX_CHARS }}" dir="auto"{% call marks("address") %}{% endcall %}>{{ typed.address }}</textarea></label>
+<label>{{ tr.msg("org-contact") }}
+<input type="email" name="contact" value="{{ typed.contact }}" maxlength="{{ limits::EMAIL_MAX_BYTES }}" dir="ltr" autocomplete="off"{% call marks("contact") %}{% endcall %}></label>
+{% call line("host", "org-host", typed.host) %}{% endcall %}
+{% call line("mail_host", "org-mail_host", typed.mail_host) %}{% endcall %}
+<label><input type="checkbox" name="outside_eu" value="1"{% if typed.outside_eu %} checked{% endif %}> {{ tr.msg("org-outside_eu") }}</label>
+<label>{{ tr.msg("org-backup_days") }}
+<input type="number" name="backup_days" value="{{ typed.backup_days }}" min="1" max="{{ limits::BACKUP_DAYS_MAX }}" inputmode="numeric"{% call marks("backup_days") %}{% endcall %}></label>
+<p class="hint">{{ tr.msg("org-help") }}</p>
+<p><button>{{ tr.msg("org-save") }}</button></p>
+</form>
+{% endblock %}
