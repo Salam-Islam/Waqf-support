@@ -6,7 +6,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use domain::Timestamp;
+use domain::{Timestamp, limits};
 use sqlx::PgPool;
 use store::sessions;
 use testkit::FakeClock;
@@ -448,6 +448,7 @@ async fn ac_p2_t26_admin_merge_asks_confirmation_then_merges() -> R<()> {
         ("version=1&into=x".to_owned(), "cible illisible"),
         ("version=1&into=0190a8f0-0000-7000-8000-0000000000ff".to_owned(), "cible inconnue"),
         (format!("version=9&into={into}"), "page périmée"),
+        (format!("version=abc&into={into}"), "version illisible"),
         (format!("version=1&into={into}&into_version=9&confirm=1"), "cible modifiée"),
         (format!("version=1&into={into}&confirm=1"), "sans version de cible"),
     ] {
@@ -465,6 +466,49 @@ async fn ac_p2_t26_admin_merge_asks_confirmation_then_merges() -> R<()> {
     let back =
         post(&app, &format!("/admin/tags/{into}/merge"), &admin, &format!("version=1&into={from}"), true).await?;
     assert_eq!(back.0, StatusCode::CONFLICT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t26_admin_merge_targets_are_other_active_tags() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (admin, from, into) = two_tags(&app, &pool).await?;
+    let third = "slug=ancien&fr=Ancien&ar=x&en=Old&color=%232e7d32";
+    post(&app, "/admin/tags", &admin, third, true).await?;
+    let old = tag_id(&pool, "ancien").await?;
+    post(&app, &format!("/admin/tags/{old}/archive"), &admin, "", true).await?;
+    let (_, html) = get(&app, &format!("/admin/tags/{from}"), &admin).await?;
+    let offered = |id: &str| html.contains(&format!(r#"<option value="{id}">"#));
+    assert_eq!((offered(&into), offered(&from), offered(&old)), (true, false, false), "{html}");
+    Ok(())
+}
+
+/// Au plafond, la fusion est proposée ; une demande de plus, elle ne l'est plus.
+#[tokio::test]
+async fn ac_p2_t26_admin_merge_confirmation_stops_above_the_cap() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (admin, from, into) = two_tags(&app, &pool).await?;
+    let uri = format!("/admin/tags/{from}/merge");
+    let form = format!("version=1&into={into}");
+    let max = i32::try_from(limits::TAG_MERGE_MAX_CONVERSATIONS)?;
+    for (more, proposed) in [(max, true), (1, false)] {
+        sqlx::query(
+            "WITH c AS (INSERT INTO contacts SELECT FROM generate_series(1, $1) RETURNING id),
+             v AS (INSERT INTO conversations (contact_id, channel, status, status_since)
+                   SELECT id, 'email', 'open', '2026-01-01' FROM c RETURNING id)
+             INSERT INTO conversation_tags (conversation_id, tag_id) SELECT id, $2::uuid FROM v",
+        )
+        .bind(more)
+        .bind(&from)
+        .execute(&pool)
+        .await?;
+        let (code, _, html) = post(&app, &uri, &admin, &form, true).await?;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(html.contains(r#"name="confirm""#), proposed, "{html}");
+        assert_eq!(html.contains("form-error"), !proposed, "{html}");
+    }
     Ok(())
 }
 
