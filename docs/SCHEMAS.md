@@ -179,7 +179,7 @@ flowchart TD
 | `store` | PostgreSQL (`PgRepo`, sessions, registre des emails, outbox, audit) et blobs sur disque | base, disque |
 | `mail` | IMAP, SMTP, analyse MIME, nettoyage HTML, composition, lecture des secrets des boîtes | réseau |
 | `authn` | Seule à créer un `Principal`, depuis une session utilisable, avec les droits en plus actifs ; exception : l'auteur d'une réponse en file, pour ses actions de macro (P1-T12e3) | via `store` |
-| `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, centre d'aide, recherche, équipe et droits, barre de parole, présence ; pages publiques du centre d'aide, éteintes par défaut (P4-T2a) | HTTP |
+| `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, centre d'aide, recherche, équipe et droits, barre de parole, présence ; pages publiques du centre d'aide, leur recherche et leur plan du site, éteints par défaut (P4-T2a, P4-T2b) | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG, avec sa vignette JPEG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `bot-first-version`, `audit-check`, `images-retry` | tout |
