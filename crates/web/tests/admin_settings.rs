@@ -607,6 +607,8 @@ async fn ac_p1_t13f_rule_change_needs_right_and_audited() -> R<()> {
         (RULES, format!("name=Saisie&to=a:{viewer}&percent=5"), StatusCode::CONFLICT, "plus en service"),
         (&one, format!("version=9&{new}"), StatusCode::CONFLICT, "Voici la version actuelle"),
         (&off, "version=9".to_owned(), StatusCode::CONFLICT, "Voici la version actuelle"),
+        (&one, new.clone(), StatusCode::CONFLICT, "Voici la version actuelle"),
+        (&off, String::new(), StatusCode::CONFLICT, "Voici la version actuelle"),
     ];
     for (path, body, status, text) in refusals {
         let (got, html) = post(&app, path, &boss, &body, false).await?;
