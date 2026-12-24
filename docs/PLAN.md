@@ -691,6 +691,10 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
   - **[ ] a — Base et règles** : code stable, libellés FR, AR et EN, ordre, retrait sans effacement (une ancienne demande garde son code), borne dans `domain::limits`. Les codes libres des articles (P4-T1c) y sont rattachés. Tests : `ac_p2_t33_catalogue_starts_empty`, `ac_p2_t33_retired_code_stays_readable`.
   - **[ ] b — Écran** dans les réglages (droit D17), clavier et arabe. Tests : `ac_p2_t33_fields_hidden_while_empty`.
   Débloque : P2-T28 (reste), P2-T29b, P3-T3c2, P4-T4, le bloc « Marquer » du bot (P5) et les filtres de P6-T2b.
+- **[ ] P2-T34 — Étiquette qui envoie à une personne** (F-COLLAB-6, demande du propriétaire du 24 déc. 2026 : « sales » à l'un, « Android TV » à un autre, au choix). Avant la bascule, sans dépendance. Ce n'est ni le tour de rôle (P1-T13d) ni les équipes (P2-T25), qui restent après : ici, un agent pose l'étiquette et la règle fait le « Passer à » à sa place. Aucune règle au départ.
+  - **[ ] a — Règle et effet** : une colonne facultative sur `tags` (une personne au plus par étiquette, donc jamais deux règles contraires) ; `Command::Tag` rend `Tagged` et, s'il y a lieu, `Assigned` dans la même décision ; mêmes effets par la page, une réponse type (`jobs::macro_actions` : ne pas prendre l'envoi de la règle pour une assignation faite entre-temps par un collègue) et en lot. Fusion d'étiquettes : la règle de l'étiquette gardée reste, l'autre disparaît, et la page de confirmation le dit. Étiquette archivée : règle sans effet. Tests : `ac_p2_t34_tag_routes_free_or_own_request`, `ac_p2_t34_never_takes_from_a_colleague`, `ac_p2_t34_first_routing_tag_wins`, `ac_p2_t34_closed_request_not_moved`, `ac_p2_t34_macro_assignment_wins`, `ac_p2_t34_unavailable_target_keeps_request`.
+  - **[ ] b — Écran** : « Envoyer à » sur la page de l'étiquette (`/admin/tags`, liste des agents qui peuvent recevoir une demande), la personne montrée dans le catalogue et dans le sélecteur d'une demande avant de poser ; après l'envoi, le bandeau de « Passer à » avec « Reprendre » (F-INBOX-4) ; clavier et arabe. Tests : `ac_p2_t34_rule_needs_tag_catalog_right`, `ac_p2_t34_rule_change_audited`, `ac_p2_t34_picker_names_the_target`.
+  - Hors de cette tâche : poser l'étiquette sans agent. Le produit choisi dans le formulaire (P3-T3c2) ou une proposition de l'IA (P6-T4) pourra s'en servir ensuite.
 
 ## P3 — Widget (≈ 8 sessions)
 
@@ -853,7 +857,7 @@ Ordre décidé le 16 déc. 2026 (propriétaire) : P6 commence avant la bascule, 
 ## Après la bascule (non planifié)
 
 - F-CONV-5 — Fusion de conversations (réversible 24 h).
-- Répartition automatique (P1-T13a, b, d) et équipes (P2-T25), si des demandes restent sans responsable.
+- Répartition automatique (P1-T13a, b, d) et équipes (P2-T25), si des demandes restent sans responsable. L'envoi selon l'étiquette, lui, vient avant (P2-T34).
 - Proxy d'images distantes (P1-T6d), enquête de satisfaction (P2-T15), export d'audit verrouillé (P2-T14, stockage payant ; P2-T18 couvre l'essentiel d'ici là).
 - Captures d'écran dans les réponses types (demande du propriétaire, 21 déc. 2026).
 - Dictée et commandes à la voix, en local (idée du propriétaire, mesurée le 18 déc. 2026).
