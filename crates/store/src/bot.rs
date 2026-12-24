@@ -59,6 +59,9 @@ pub enum BotStoreError {
     /// Des écarts marqués par un retour arrière attendent d'être confirmés ou annulés un par un.
     #[error("changements écartés par un retour arrière à confirmer ou annuler")]
     Discarded,
+    /// Cet écart ne s'annule pas d'un geste (réponse de la bibliothèque, ordre des blocs, élément déjà disparu).
+    #[error("écart à corriger à la main ou à confirmer")]
+    NoUndo,
     /// La chaîne d'audit, le pointeur ou le brouillon ont été changés par d'autres à chaque essai
     /// (`BOT_VERSION_WRITE_TRIES_MAX`) : à refaire.
     #[error("journal d'audit occupé")]
@@ -216,13 +219,28 @@ pub async fn apply(
         return Err(BotStoreError::Restore);
     }
     let mut tx = conn.begin().await?;
+    let after = applied(&mut tx, editor, op, expected, edit, now).await?;
+    tx.commit().await?;
+    Ok(after)
+}
+
+/// Le geste, dans la transaction de l'appelant. Une restauration n'y arrive que décidée par le serveur
+/// (`bot_rollback::undo`).
+pub(crate) async fn applied(
+    tx: &mut PgConnection,
+    editor: &CanEditBot,
+    op: BotOpId,
+    expected: u64,
+    edit: GraphOp,
+    now: Timestamp,
+) -> Result<GraphDraft, BotStoreError> {
     let row: Option<(i32, i64, i64, i64, String)> =
         sqlx::query_as("SELECT format, revision, next_id, next_flow, plan FROM bot_draft WHERE id = 1 FOR UPDATE")
             .fetch_optional(&mut *tx)
             .await?;
     let before = row.map(read).transpose()?.ok_or(BotStoreError::NoDraft)?;
     let (code, target) = (edit.code(), edit.target().map(i64::from));
-    if replayed(&mut tx, op, (code, target, editor.agent())).await? {
+    if replayed(tx, op, (code, target, editor.agent())).await? {
         return Ok(before);
     }
     if before.revision() != expected {
@@ -245,8 +263,7 @@ pub async fn apply(
     .execute(&mut *tx)
     .await?;
     let step = Step { author: editor.agent(), op, revision, code, target, previous: Some(previous), now };
-    record(&mut tx, step).await?;
-    tx.commit().await?;
+    record(tx, step).await?;
     Ok(after)
 }
 

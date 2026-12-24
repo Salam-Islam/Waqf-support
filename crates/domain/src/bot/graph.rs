@@ -12,11 +12,13 @@ pub mod layout;
 mod ops;
 pub mod risk;
 mod table;
+mod undo;
 pub mod walk;
 pub use compare::{GraphChange, TextOf, compare};
 pub use convert::{ConvertError, from_outline};
 pub use ops::{GraphDraft, GraphOp, GraphOpError};
 pub use table::{Entry, Row, TableError, compile, compile_within};
+pub use undo::undo;
 
 use super::{Label, Message, Texts};
 use crate::{Locale, ResponseId, TagId, limits};
