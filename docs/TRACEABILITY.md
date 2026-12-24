@@ -114,7 +114,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-REPORT-7 | P2-T6a | `ac_p2_t6a_thirteen_weeks_under_2s` |
 | AC-HC-1 | P4-T3 | `ac_p4_t3_import_keeps_every_article` (à écrire) |
 | AC-HC-2 | P4-T2d | `ac_p4_t2d_lists_describe_themselves` ; `ac_p4_t2d_lighthouse_fr_ar` (à écrire) |
-| AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden` (à écrire) |
+| AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden`, `ac_p4_t4_expired_bulletin_not_served`, `ac_p4_t4_state_machine`, `ac_p4_t4_fields_are_bounded`, `ac_p4_t4_screen_create_publish_close` |
 | AC-AI-1 | P6-T7 | `ac_p6_t7_sandbox_writes_nothing` (à écrire) |
 | AC-AI-2 | P6-T8 | `ac_p6_t8_intentional_handoffs_not_gaps` (à écrire) |
 | AC-NOTIF-1 | P2-T12 | `ac_p2_t12_push_payload_has_no_content` (à écrire) |

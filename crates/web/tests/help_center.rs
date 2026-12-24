@@ -1837,6 +1837,21 @@ async fn ac_p4_t4_screen_create_publish_close(pool: PgPool) -> R {
     assert!(html.contains("Écran noir"));
     let id: String = sqlx::query_scalar("SELECT id::text FROM bulletins").fetch_one(&pool).await?;
 
+    // Le formulaire tel que le navigateur l'envoie : toutes les langues, puis les trois autres champs.
+    let names: Vec<String> = ["fr", "ar", "en", "es", "de", "tr", "ur", "id", "it"]
+        .iter()
+        .flat_map(|lang| ["title", "message", "workaround"].map(|field| format!("{field}-{lang}")))
+        .collect();
+    let mut full: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "")).collect();
+    full.extend([("severity", "2"), ("hours", "0"), ("symptoms", "son")]);
+    full.iter_mut().filter(|(n, _)| n.ends_with("-it")).for_each(|(_, v)| *v = "Guasto");
+    assert_eq!(writer.post("/kb/bulletins", &full).await?.0, StatusCode::OK);
+    let kept: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM bulletin_texts WHERE locale = 'it'").fetch_one(&pool).await?;
+    assert_eq!(kept, 1);
+    sqlx::query("DELETE FROM bulletin_texts WHERE locale = 'it'").execute(&pool).await?;
+    sqlx::query("DELETE FROM bulletins WHERE lasts_hours IS NULL").execute(&pool).await?;
+
     // Refus : la saisie reste, rien n'est écrit.
     let (status, _, html) =
         writer.post("/kb/bulletins", &[("severity", "3"), ("hours", "24"), ("title-ar", "عطل")]).await?;

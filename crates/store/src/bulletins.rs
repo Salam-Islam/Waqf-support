@@ -41,6 +41,7 @@ pub struct Bulletin {
     pub state: BulletinState,
     pub severity: Severity,
     pub symptoms: Vec<String>,
+    pub lasts: Option<ExpectedHours>,
     pub revision: Version,
     pub texts: Vec<(Locale, BulletinText)>,
 }
@@ -173,13 +174,14 @@ pub async fn step(
     Ok(())
 }
 
-/// Les bulletins les plus récents, pour l'équipe.
+/// Pour l'équipe : ceux en ligne d'abord (ils ne sortent jamais de la liste), puis les plus récents.
 pub async fn list(conn: &mut PgConnection) -> Result<Vec<Bulletin>, BulletinsError> {
     let sql = format!(
         "SELECT {COLUMNS}, t.locale, t.title, t.message, t.workaround
-         FROM (SELECT * FROM bulletins ORDER BY created_at DESC, id DESC LIMIT $1) b
+         FROM (SELECT *, published_at IS NOT NULL AND status <> 'resolved' AS live FROM bulletins
+               ORDER BY live DESC, created_at DESC, id DESC LIMIT $1) b
          JOIN bulletin_texts t ON t.bulletin_id = b.id
-         ORDER BY b.created_at DESC, b.id DESC, t.locale"
+         ORDER BY b.live DESC, b.created_at DESC, b.id DESC, t.locale"
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(limits::BULLETINS_LISTED_MAX).fetch_all(conn).await?;
     let mut bulletins: Vec<Bulletin> = Vec::new();
@@ -194,11 +196,13 @@ pub async fn list(conn: &mut PgConnection) -> Result<Vec<Bulletin>, BulletinsErr
             continue;
         }
         let kept: Vec<String> = row.try_get("symptoms")?;
+        let lasts: Option<i32> = row.try_get("lasts_hours")?;
         bulletins.push(Bulletin {
             id,
             state: state(row)?,
             severity: Severity::new(row.try_get::<i16, _>("severity")?.into()).map_err(corrupt)?,
             symptoms: symptoms(&kept.join(",")).map_err(corrupt)?,
+            lasts: lasts.map(|h| ExpectedHours::new(h.into())).transpose().map_err(corrupt)?,
             revision: Version::new(u64::try_from(row.try_get::<i64, _>("revision")?).map_err(corrupt)?)
                 .map_err(corrupt)?,
             texts: vec![(locale, text)],

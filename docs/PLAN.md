@@ -752,8 +752,8 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 - **[ ] b — Redirections 301** des anciennes adresses (F-HC-4). Test : `ac_p4_t3_old_address_redirects`.
 - **[ ] c — Import des réponses types**, même méthode, en brouillon à relire (aucun lot ne le portait). Test : `ac_p4_t3_responses_import_as_drafts`.
 Retirés : l'import des contacts (une fiche se crée au premier message). L'historique des conversations attend l'accord écrit et une décision du propriétaire ; par défaut, il reste consultable dans l'ancien outil pendant l'observation.
-**[ ] P4-T4 — Bulletins** (F-BULLETIN), en lots (découpage du 24 déc. 2026) :
-- **[ ] a — Base et écran de l'équipe** : créer, publier, clore. Tests : AC-BULLETIN-1.
+**[~] P4-T4 — Bulletins** (F-BULLETIN), en lots (découpage du 24 déc. 2026) :
+- **[~] a — Base et écran de l'équipe** : créer, publier, clore (`domain::bulletin`, `store::bulletins`, migration 0127, page `/kb/bulletins`). Tests : AC-BULLETIN-1, `ac_p4_t4_*`. Pas encore : modifier le texte d'un bulletin créé ; produits et versions (catalogue, P2-T33).
 - **[ ] b — Affichage public** en moins de 60 s : centre d'aide, puis accueil du cadre (P3-T5). Test : `ac_p4_t4_visible_in_widget_within_60s`.
 - **[ ] c — Lier des demandes et réponse groupée** avec aperçu (droit D24, sécurité) : le seul geste qui écrit à beaucoup de personnes d'un coup. Test : `ac_p4_t4_group_reply_one_email_each`.
 **[ ] P4-T5 — Rappels de relecture et traductions à mettre à jour.**

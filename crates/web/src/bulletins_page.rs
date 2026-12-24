@@ -59,16 +59,22 @@ struct Field {
     workaround: String,
 }
 
+/// Un texte du bulletin : qui publie voit tout ce qui partira.
 struct Shown {
     lang: String,
     dir: &'static str,
     title: String,
     message: String,
+    workaround: String,
 }
 
 struct Row {
     id: String,
     name: Shown,
+    others: Vec<Shown>,
+    /// Durée prévue d'un brouillon, avancement d'un bulletin en ligne.
+    lasts: Option<&'static str>,
+    phase: &'static str,
     severity: u8,
     symptoms: String,
     revision: u64,
@@ -103,16 +109,28 @@ fn state_key(state: BulletinState, now: Timestamp) -> &'static str {
     }
 }
 
+fn shown((lang, text): &(Locale, BulletinText)) -> Shown {
+    Shown {
+        lang: lang.as_str().to_owned(),
+        dir: direction(lang.as_str()),
+        title: text.title.as_str().to_owned(),
+        message: text.message.as_str().to_owned(),
+        workaround: text.workaround.as_ref().map(|w| w.as_str().to_owned()).unwrap_or_default(),
+    }
+}
+
 fn row(tr: &i18n::Tr<'_>, bulletin: &Bulletin, now: Timestamp) -> Option<Row> {
     let own = bulletin.texts.iter().find(|(lang, _)| lang.as_str() == tr.lang());
-    let (lang, text) = own.or_else(|| bulletin.texts.first())?;
+    let name = own.or_else(|| bulletin.texts.first())?;
+    let hours = bulletin.lasts.map_or(0, ExpectedHours::get);
     Some(Row {
         id: bulletin.id.as_uuid().to_string(),
-        name: Shown {
-            lang: lang.as_str().to_owned(),
-            dir: direction(lang.as_str()),
-            title: text.title.as_str().to_owned(),
-            message: text.message.as_str().to_owned(),
+        name: shown(name),
+        others: bulletin.texts.iter().filter(|(lang, _)| *lang != name.0).map(shown).collect(),
+        lasts: DURATIONS.iter().find(|(h, _)| *h == hours && bulletin.state == BulletinState::Draft).map(|d| d.1),
+        phase: match bulletin.state {
+            BulletinState::Live { phase, .. } => phase.as_str(),
+            _ => "investigating",
         },
         severity: bulletin.severity.get(),
         symptoms: bulletin.symptoms.join(", "),
@@ -161,6 +179,9 @@ fn refusal(error: &BulletinsError) -> Option<Refusal> {
         BulletinsError::Refused(BulletinError::Title) => invalid("", "kb-error-title"),
         BulletinsError::Refused(BulletinError::Text) => invalid("", "kb-bulletin-error-text"),
         BulletinsError::Refused(BulletinError::Symptoms) => invalid("", "kb-bulletin-error-symptoms"),
+        BulletinsError::Refused(BulletinError::Severity | BulletinError::Duration) => {
+            invalid("", "kb-bulletin-error-text")
+        }
         BulletinsError::Refused(BulletinError::State) | BulletinsError::Articles(ArticlesError::Conflict) => {
             (StatusCode::CONFLICT, "", "kb-bulletin-error-conflict")
         }

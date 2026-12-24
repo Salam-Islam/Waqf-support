@@ -1377,3 +1377,4 @@ kb-bulletin-closed = Bulletin clos.
 kb-bulletin-error-text = Dans chaque langue remplie, il faut un titre et un message (2 000 caractères au plus) ; remplir au moins une langue.
 kb-bulletin-error-symptoms = 10 symptômes au plus, de 40 caractères chacun.
 kb-bulletin-error-conflict = Ce bulletin a changé entre-temps. Voici son état actuel.
+kb-bulletin-others = Autres langues

@@ -4,10 +4,10 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (6) : `drafts`, `redirects`, `bulletins`,
+> Tables **Prévues** (5) : `drafts`, `redirects`,
 > `kb_feedback`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
-> L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Le type `kb_authority` **Existe** (0099). Les types `bulletin_status`, `ai_task` et `ai_verdict`
+> L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Le type `kb_authority` **Existe** (0099). Le type `bulletin_status` **Existe** (0127). Les types `ai_task` et `ai_verdict`
 > sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
 
 Règles :
@@ -859,17 +859,19 @@ ALTER TABLE articles ADD intercom_id text UNIQUE;  -- pour les redirections 301
 -- État : Prévu (P4-T3). Aucune migration ne la crée.
 CREATE TABLE redirects (from_path text PRIMARY KEY, to_path text NOT NULL);
 
+-- État : Existe (P4-T4a, migration 0127 : types, droits et CHECK dans le fichier). Produits et versions : avec P2-T33.
 CREATE TYPE bulletin_status AS ENUM ('investigating','identified','monitoring','resolved');
--- État : Prévu (P4-T4). Aucune migration ne la crée.
 CREATE TABLE bulletins (
-  id           uuid PRIMARY KEY DEFAULT uuidv7(),
-  titles       jsonb NOT NULL, messages jsonb NOT NULL, workarounds jsonb NOT NULL DEFAULT '{}',
-  products     text[] NOT NULL, app_versions text, symptoms text[] NOT NULL DEFAULT '{}',
-  severity     int NOT NULL CHECK (severity BETWEEN 1 AND 4),
-  status       bulletin_status NOT NULL,
-  starts_at    timestamptz NOT NULL, ends_at timestamptz,
-  published_at timestamptz, created_by uuid NOT NULL REFERENCES agents(id)
+  id uuid PRIMARY KEY DEFAULT uuidv7(), severity smallint NOT NULL, status bulletin_status NOT NULL,
+  symptoms text[] NOT NULL DEFAULT '{}', lasts_hours integer,
+  published_at timestamptz, ends_at timestamptz, resolved_at timestamptz,
+  revision bigint NOT NULL DEFAULT 0, created_by uuid NOT NULL REFERENCES agents(id), created_at timestamptz NOT NULL
 );
+CREATE TABLE bulletin_texts (
+  bulletin_id uuid NOT NULL REFERENCES bulletins(id), locale text NOT NULL,
+  title text NOT NULL, message text NOT NULL, workaround text, PRIMARY KEY (bulletin_id, locale)
+);
+-- État : Prévu (P4-T4c). Aucune migration ne la crée.
 ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id);
 
 -- État : jamais créée, REMPLACÉE par les tables bot_* ci-dessous (ADR 0016, BOT §5).

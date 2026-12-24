@@ -1411,3 +1411,4 @@ kb-bulletin-closed = أُغلقت النشرة.
 kb-bulletin-error-text = كل لغة مملوءة تحتاج إلى عنوان ورسالة (2000 حرف على الأكثر)؛ املأ لغة واحدة على الأقل.
 kb-bulletin-error-symptoms = 10 أعراض على الأكثر، 40 حرفًا لكل منها.
 kb-bulletin-error-conflict = تغيّرت هذه النشرة في الأثناء. هذه حالتها الحالية.
+kb-bulletin-others = لغات أخرى

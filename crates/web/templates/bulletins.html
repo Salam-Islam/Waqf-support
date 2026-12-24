@@ -20,15 +20,28 @@
 {%- for r in rows %}
 <li class="article"><span class="article-nom"><span id="name-{{ r.id }}" lang="{{ r.name.lang }}" dir="{{ r.name.dir }}"><bdi>{{ r.name.title }}</bdi></span> <span class="mark mark-status">{{ tr.msg(r.state) }}</span> <span class="hint">{{ tr.with("kb-bulletin-level", r.severity) }}{% if !r.symptoms.is_empty() %} · <bdi>{{ r.symptoms }}</bdi>{% endif %}</span></span>
 <p lang="{{ r.name.lang }}" dir="{{ r.name.dir }}">{{ r.name.message }}</p>
+{%- if !r.name.workaround.is_empty() %}
+<p class="hint">{{ tr.msg("kb-bulletin-workaround") }} : <bdi lang="{{ r.name.lang }}">{{ r.name.workaround }}</bdi></p>
+{%- endif %}
+{%- if let Some(key) = r.lasts %}
+<p class="hint">{{ tr.msg("kb-bulletin-duration") }} : {{ tr.msg(key) }}</p>
+{%- endif %}
+{%- if !r.others.is_empty() %}
+<details class="repli"><summary aria-describedby="name-{{ r.id }}">{{ tr.msg("kb-bulletin-others") }}</summary>
+{%- for t in r.others %}
+<p lang="{{ t.lang }}" dir="{{ t.dir }}"><strong>{{ t.title }}</strong><br>{{ t.message }}{% if !t.workaround.is_empty() %}<br>{{ t.workaround }}{% endif %}</p>
+{%- endfor %}
+</details>
+{%- endif %}
 {%- if may_publish && (r.draft || r.live) %}
 <div class="gestes-article">
 <form method="post" action="/kb/bulletins/{{ r.id }}/{% if r.draft %}publish{% else %}advance{% endif %}" hx-post="/kb/bulletins/{{ r.id }}/{% if r.draft %}publish{% else %}advance{% endif %}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="expected" value="{{ r.revision }}">
 <label>{{ tr.msg("kb-bulletin-phase") }}
 <select name="phase" aria-describedby="name-{{ r.id }}">
-<option value="investigating">{{ tr.msg("kb-bulletin-investigating") }}</option>
-<option value="identified">{{ tr.msg("kb-bulletin-identified") }}</option>
-<option value="monitoring">{{ tr.msg("kb-bulletin-monitoring") }}</option>
+<option value="investigating"{% if r.phase == "investigating" %} selected{% endif %}>{{ tr.msg("kb-bulletin-investigating") }}</option>
+<option value="identified"{% if r.phase == "identified" %} selected{% endif %}>{{ tr.msg("kb-bulletin-identified") }}</option>
+<option value="monitoring"{% if r.phase == "monitoring" %} selected{% endif %}>{{ tr.msg("kb-bulletin-monitoring") }}</option>
 </select></label>
 <button class="btn-2" aria-describedby="name-{{ r.id }}">{% if r.draft %}{{ tr.msg("kb-bulletin-publish") }}{% else %}{{ tr.msg("kb-bulletin-update") }}{% endif %}</button>
 </form>
