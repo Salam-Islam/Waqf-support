@@ -130,8 +130,10 @@ pub async fn confirm(pool: &PgPool, token: &TrackingToken, now: Timestamp) -> Re
     // Le lien vient d'être reçu : une adresse notée « rebondit » sert de nouveau.
     let card: String = sqlx::query_scalar(
         "INSERT INTO contact_emails (email, contact_id) VALUES ($1::citext, $2::uuid)
-         ON CONFLICT (email) DO UPDATE SET status = CASE WHEN contact_emails.status = 'bouncing' THEN 'unverified'
-                                                         ELSE contact_emails.status END
+         ON CONFLICT (email) DO UPDATE SET
+                status = CASE WHEN contact_emails.status <> 'bouncing' THEN contact_emails.status
+                              WHEN contact_emails.bounced_was_verified THEN 'verified' ELSE 'unverified' END,
+                bounced_at = NULL, bounced_was_verified = false
          RETURNING contact_id::text",
     )
     .bind(&typed)

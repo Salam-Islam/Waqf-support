@@ -25,10 +25,10 @@ use domain::{ArticleImageId, limits};
 use futures_util::future::BoxFuture;
 use sqlx::pool::PoolConnection;
 use sqlx::{PgConnection, PgPool, Postgres};
-use store::article_images;
 use store::help_public::BEGIN;
 use store::sessions::Activity;
 use store::tally::carried;
+use store::{article_feedback, article_images};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 use tracing::Instrument;
@@ -51,11 +51,13 @@ pub(crate) struct Help {
     pub(crate) mode: HelpCenter,
     pub(crate) pages: Gate,
     images: Gate,
+    /// Avis envoyés sur les articles.
+    pub(crate) feedback: Gate,
     pub(crate) cache: Arc<Rendered>,
     /// Accueils, collections et plan du site, gardés `HELP_LISTS_KEPT`.
     pub(crate) lists: Lists,
     pub(crate) renders: Arc<Semaphore>,
-    /// Lectures publiques de la base en cours.
+    /// Lectures et écritures publiques de la base en cours.
     reads: Arc<Semaphore>,
     /// Recherches en cours, parmi ces lectures.
     pub(crate) searches: Arc<Semaphore>,
@@ -71,6 +73,7 @@ impl Help {
             mode,
             pages: Gate { ips: RateLimiter::help_pages(), networks: RateLimiter::help_pages_prefix() },
             images: Gate { ips: RateLimiter::help_images(), networks: RateLimiter::help_images_prefix() },
+            feedback: Gate { ips: RateLimiter::feedback(), networks: RateLimiter::feedback_prefix() },
             cache: Arc::new(Cache::new(|page| page.html.as_str().len())),
             lists: Cache::new(|(_, page)| page.body.len()),
             renders: Arc::new(Semaphore::new(limits::HELP_RENDERS_MAX)),
@@ -92,16 +95,42 @@ impl Help {
         T: Send + 'static,
         E: fmt::Display + Send + 'static,
     {
+        self.transaction(pool, BEGIN, query).await
+    }
+
+    /// Une écriture par le public, dans les mêmes places.
+    pub(crate) async fn write<T, E>(
+        &self,
+        pool: &PgPool,
+        query: impl for<'a> FnOnce(&'a mut PgConnection) -> BoxFuture<'a, Result<T, E>> + Send + 'static,
+    ) -> Result<T, StatusCode>
+    where
+        T: Send + 'static,
+        E: fmt::Display + Send + 'static,
+    {
+        self.transaction(pool, article_feedback::BEGIN, query).await
+    }
+
+    async fn transaction<T, E>(
+        &self,
+        pool: &PgPool,
+        begin: &'static str,
+        query: impl for<'a> FnOnce(&'a mut PgConnection) -> BoxFuture<'a, Result<T, E>> + Send + 'static,
+    ) -> Result<T, StatusCode>
+    where
+        T: Send + 'static,
+        E: fmt::Display + Send + 'static,
+    {
         let place = place(&self.reads).await?;
-        let mut tx = pool.begin_with(BEGIN).await.map_err(|error| unavailable(&error))?;
-        let reading = async move {
-            let found = query(&mut tx).await;
-            // La connexion est rendue avant la place. Une lecture seule : rien à perdre si la fin échoue.
-            drop(tx.rollback().await);
+        let mut tx = pool.begin_with(begin).await.map_err(|error| unavailable(&error))?;
+        let running = async move {
+            let found = query(&mut tx).await.map_err(|error| failed(&error));
+            // La connexion est rendue avant la place. Après une requête en échec, `COMMIT` annule tout.
+            let ended = tx.commit().await;
             drop(place);
-            found.map_err(|error| failed(&error))
+            found.and_then(|found| ended.map(|()| found).map_err(|error| failed(&error)))
         };
-        tokio::spawn(carried(reading.in_current_span())).await.unwrap_or_else(|error| Err(failed(&error)))
+        tokio::spawn(carried(running.in_current_span())).await.unwrap_or_else(|error| Err(failed(&error)))
     }
 }
 

@@ -65,10 +65,11 @@ pub(crate) async fn record(
         return Err(RepoError::StaleVersion);
     }
     let version = current.version();
-    match outcome {
+    let gone = match outcome {
         BounceOutcome::Delayed => return Ok(version),
-        BounceOutcome::Failed => {}
-    }
+        BounceOutcome::Failed => false,
+        BounceOutcome::AddressGone => true,
+    };
     // L'avis peut arriver avant que « envoyé » soit inscrit : la ligne se termine alors ici. Mêmes verrous, dans le même
     // ordre que l'envoi (demande, outbox, message). Toutes les lignes du message, pas la dernière seule : après un renvoi,
     // une ligne plus ancienne restée `unknown_result` ferait encore dire « résultat inconnu » à la page (`inbox`).
@@ -91,6 +92,10 @@ pub(crate) async fn record(
     .await?;
     if failed.is_none() {
         return Ok(version);
+    }
+    // Seulement avec l'échec : le même avis relu après une levée ne remet pas l'adresse en échec.
+    if gone {
+        crate::bouncing::mark(tx, conversation, message, now).await?;
     }
     let command = Command::RecordPublicReplyBounced { cap, message };
     let decided = decide(&State::Opened(Box::new(current)), command, now)?;

@@ -203,6 +203,8 @@ struct ConversationPage<'a> {
     number: String,
     subject: String,
     contact: String,
+    /// Adresses en échec (P2-T27) : (adresse, échec désigné au bouton, jour).
+    bouncing: Vec<(String, i64, Option<String>)>,
     email: String,
     status: &'static str,
     /// Assignation et priorité en lecture seule, pour qui ne peut pas les modifier.
@@ -496,7 +498,11 @@ pub(crate) async fn page(
     let subject = neutralize_bidi(&head.subject);
     let email = neutralize_bidi(head.contact_email.as_deref().unwrap_or_default());
     let name = neutralize_bidi(head.contact_name.as_deref().unwrap_or_default());
-    let contact = if name.trim().is_empty() { email.clone() } else { name };
+    let bouncing: Vec<(String, i64, Option<String>)> =
+        head.bouncing.iter().map(|(email, since, day)| (neutralize_bidi(email), *since, day.clone())).collect();
+    // Sans nom ni autre adresse, celle en échec nomme la personne.
+    let unnamed = || bouncing.first().filter(|_| email.is_empty()).map_or_else(|| email.clone(), |b| b.0.clone());
+    let contact = if name.trim().is_empty() { unnamed() } else { name };
     let Some(status) = crate::inbox::status_key(&head.status) else {
         tracing::error!("conversation : statut incohérent en base");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -695,6 +701,7 @@ pub(crate) async fn page(
             subject,
             contact,
             email,
+            bouncing,
             status,
             messages,
             trailing,

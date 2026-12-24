@@ -385,3 +385,44 @@ async fn ac_p4_t2b_searched_words_never_logged() -> R<()> {
     }
     Ok(())
 }
+
+/// P4-T2c : le commentaire d'un avis n'est écrit dans aucune ligne ni aucun span : rangé, refusé (400, 403) ou base
+/// injoignable.
+#[tokio::test]
+async fn ac_p4_t2c_comment_never_logged() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ('0190a8f0-0000-7000-8000-00000000000b', 'z@example.org', 'Z', 'agent');
+         INSERT INTO kb_collections (slug, titles) VALUES ('ecran', '{\"fr\":\"E\"}');
+         INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+           SELECT '0190a8f0-0000-7000-8000-0000000000f1', id, '0190a8f0-0000-7000-8000-0000000000f1', 'fr', 'veille', 'T',
+                  'x', '0190a8f0-0000-7000-8000-00000000000b', now() FROM kb_collections;
+         INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
+           SELECT id, 1, title, body_md, author_id, now() FROM articles;
+         UPDATE articles SET status = 'published', live_version = 1;",
+    )
+    .execute(&pool)
+    .await?;
+    let (up, down) = (app_on(pool, HelpCenter::Public)?, app_with(HelpCenter::Public)?);
+    let capture = Capture::default();
+    let _guard = tracing::subscriber::set_default(capture.clone());
+    for (app, origin, answer, status) in [
+        (&up, ORIGIN, "oui", StatusCode::SEE_OTHER),
+        (&up, ORIGIN, "motcache", StatusCode::BAD_REQUEST),
+        (&up, "https://evil.example.org", "oui", StatusCode::FORBIDDEN),
+        (&down, ORIGIN, "oui", StatusCode::SERVICE_UNAVAILABLE),
+    ] {
+        if let (Ok(mut lines), Ok(mut spans)) = (capture.0.lock(), capture.1.lock()) {
+            lines.clear();
+            spans.clear();
+        }
+        let request =
+            Request::post("/fr/ecran/veille/avis").header("x-waqf-client-ip", "192.0.2.1").header("origin", origin);
+        let body = Body::from(format!("utile={answer}&commentaire=motcache"));
+        assert_eq!(app.clone().oneshot(request.body(body)?).await?.status(), status);
+        let (lines, spans) = (capture.0.lock().map_err(|_| "verrou")?, capture.1.lock().map_err(|_| "verrou")?);
+        assert!(!lines.is_empty());
+        assert!(!format!("{lines:?}{spans:?}").contains("motcache"), "{lines:?}{spans:?}");
+    }
+    Ok(())
+}

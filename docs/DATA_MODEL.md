@@ -191,7 +191,10 @@ CREATE TABLE contact_emails (
   email       citext PRIMARY KEY,                 -- [DB] une adresse = un contact
   contact_id  uuid NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
   status      email_status NOT NULL DEFAULT 'unverified',
-  created_at  timestamptz NOT NULL DEFAULT now()
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  bounced_at  timestamptz,                        -- 0115 (P2-T27) : date de l'échec, NULL sinon
+  bounced_was_verified boolean NOT NULL DEFAULT false, -- 0115 : l'état à rendre quand l'échec est levé
+  CHECK (bounced_at IS NULL OR status = 'bouncing')
 );
 CREATE INDEX ON contact_emails (contact_id);        -- 0032 : adresse d'un contact, lue par chaque écran (P2-T20)
 
@@ -882,11 +885,15 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 --                 base, relevée au démarrage (store::bot_live::check_instance) ; un écart (restauration) arrête le bot.
 --                 app_rw : UPDATE de la colonne.
 
--- État : Prévu (P4-T2). Aucune migration ne la crée.
-CREATE TABLE kb_feedback (
-  id uuid PRIMARY KEY DEFAULT uuidv7(), article_id uuid REFERENCES articles(id),
-  helpful boolean NOT NULL, comment text CHECK (length(comment) <= 1000), at timestamptz NOT NULL DEFAULT now()
-);
+-- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
+-- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),
+--                    locale, useful, comment (≤ 500, facultatif), created_at. Ni IP, ni empreinte, ni navigateur, ni référent.
+--                    app_rw : SELECT, INSERT, DELETE, jamais UPDATE. app_ro : aucun droit.
+-- [DOM] 100 000 avis au plus (le plus ancien part à l'envoi suivant) ; effacés après 180 jours par la purge des traces
+-- d'accès, 1 000 par passage d'une heure.
+-- Le commentaire est en clair, comme les notes et les messages (pas de chiffrement par colonne). Il peut contenir un nom ou
+-- une adresse : il n'entre dans aucun journal, mais l'effacement d'une personne (P2-T8b) ne le retrouve pas, rien ne le
+-- reliant à un contact. D'où la durée de 180 jours. L'export d'un contact ne le contient pas non plus.
 
 -- ===== Widget =====
 -- État : Existe (migration 0097, P3-T1a). Défis de preuve de travail déjà utilisés : la clé primaire garantit l'usage

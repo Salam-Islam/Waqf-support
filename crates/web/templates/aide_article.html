@@ -41,4 +41,14 @@
 <article>
 {{ page }}
 </article>
+<form class="avis" method="post" action="{{ path }}/avis" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
+<h2 id="avis-titre">{{ tr.msg("help-feedback-question") }}</h2>
+<label for="commentaire">{{ tr.msg("help-feedback-comment") }}</label>
+<textarea id="commentaire" name="commentaire" rows="3" maxlength="500" dir="auto" aria-describedby="avis-note"></textarea>
+<p id="avis-note">{{ tr.msg("help-feedback-no-reply") }}</p>
+<div role="group" aria-labelledby="avis-titre">
+<button name="utile" value="oui">{{ tr.msg("help-feedback-yes") }}</button>
+<button name="utile" value="non">{{ tr.msg("help-feedback-no") }}</button>
+</div>
+</form>
 {% endblock %}

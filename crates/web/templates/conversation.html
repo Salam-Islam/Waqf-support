@@ -26,7 +26,7 @@
 <header class="conv-header">
 <h1><bdi>{{ subject }}</bdi></h1>
 <div class="conv-ligne">
-<p class="conv-qui"><bdi class="conv-contact">{{ contact }}</bdi>{% if !email_verified %} <span class="badge-alerte" id="address-alert">{{ tr.msg("contact-unknown-address") }}</span>{% endif %} <span class="statut">{{ tr.msg(status) }}{% if let Some((iso, shown)) = snoozed_until %} · {{ tr.msg("statut-wakes") }} <span class="snoozed-until"><time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span>{% endif %}{% if urgent %} · <span class="pri">{{ tr.msg(priority) }}</span>{% endif %} · {% if mine %}{{ tr.msg("statut-mine") }}{% else if assignee_name.is_empty() %}{{ tr.msg("statut-free") }}{% else %}<bdi>{{ assignee_name }}</bdi>{% endif %}</span></p>
+<p class="conv-qui"><bdi class="conv-contact">{{ contact }}</bdi>{% if !email_verified && (!email.is_empty() || bouncing.is_empty()) %} <span class="badge-alerte" id="address-alert">{{ tr.msg("contact-unknown-address") }}</span>{% endif %}{% if !bouncing.is_empty() %} <span class="badge-alerte">{{ tr.msg("address-bouncing") }}</span>{% endif %} <span class="statut">{{ tr.msg(status) }}{% if let Some((iso, shown)) = snoozed_until %} · {{ tr.msg("statut-wakes") }} <span class="snoozed-until"><time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span>{% endif %}{% if urgent %} · <span class="pri">{{ tr.msg(priority) }}</span>{% endif %} · {% if mine %}{{ tr.msg("statut-mine") }}{% else if assignee_name.is_empty() %}{{ tr.msg("statut-free") }}{% else %}<bdi>{{ assignee_name }}</bdi>{% endif %}</span></p>
 {%- if let Some(t) = triage %}
 <div class="conv-actions">
 {%- if t.assignee.is_none() %}
@@ -281,9 +281,13 @@
 <form class="reply"{% if reply_closed %} hidden{% endif %} data-morph-keep="class" hx-post="/c/{{ number }}/reply" hx-sync="this:drop" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" data-draft-changed="{{ tr.msg("reply-draft-changed") }}" data-draft-newer="{{ tr.msg("reply-draft-newer") }}" data-draft-elsewhere="{{ tr.msg("reply-draft-elsewhere") }}" data-draft-swap="{{ tr.msg("reply-draft-swap") }}" data-draft-swapped="{{ tr.msg("reply-draft-swapped") }}" data-draft-kept="{{ tr.msg("reply-draft-kept") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
 {#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
+{%- if email.is_empty() && !bouncing.is_empty() %}
+<p class="thread-note" id="reply-recipient">{{ tr.msg("address-bouncing-blocked") }}</p>
+{%- else %}
 <p class="reply-recipient{% if email.len() > 54 %} long{% else if email.len() > 30 %} moyen{% endif %}" id="reply-recipient">{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi></p>
 {%- if typed_address %}
 <p class="reply-insert-note" id="typed-address">{{ tr.msg("reply-typed-address") }}</p>
+{%- endif %}
 {%- endif %}
 <label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
 <textarea id="reply-body"{% if let Some(d) = draft %} data-saved="{{ d.body }}" data-saved-at="{{ d.updated_at.as_unix_micros() }}" data-saved-version="{{ d.base_version.get() }}"{% endif %} aria-describedby="reply-recipient{% if !email_verified %} address-alert{% endif %}{% if typed_address %} typed-address{% endif %} reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
@@ -338,7 +342,20 @@
 <details class="fiche" id="fiche" open><summary class="icon-button" title="{{ tr.msg("details-title") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#panel"/></svg><span class="visually-hidden">{{ tr.msg("details-title") }}</span></summary>
 <section aria-labelledby="contact-title">
 <h2 id="contact-title">{{ tr.msg("details-contact") }}</h2>
+{%- if !email.is_empty() %}
 <p><bdi dir="ltr">{{ email }}</bdi></p>
+{%- endif %}
+{%- for (address, since, day) in bouncing %}
+<p><bdi dir="ltr">{{ address }}</bdi> <span class="badge-alerte">{{ tr.msg("address-bouncing") }}</span>{% if let Some(day) = day %} {{ tr.msg("address-bouncing-since") }} <time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}</p>
+<p class="fiche-sous">{{ tr.msg("address-bouncing-why") }}</p>
+{%- if reply_version.is_some() %}
+<form hx-post="/c/{{ number }}/address/retry" hx-sync="this:drop" hx-target="#triage-status">
+<input type="hidden" name="email" value="{{ address }}">
+<input type="hidden" name="since" value="{{ since }}" autocomplete="off">
+<button class="button-neutral">{{ tr.msg("address-retry") }}</button>
+</form>
+{%- endif %}
+{%- endfor %}
 {%- if !recent.is_empty() %}
 <p class="fiche-sous">{{ tr.msg("details-recent") }}</p>
 <ul class="recent">

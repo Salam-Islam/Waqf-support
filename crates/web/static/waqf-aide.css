@@ -63,9 +63,14 @@ h4, h5, h6 { font-size: 1rem; }
 .articles p { margin-block: 0 var(--u3); color: var(--encre-2); }
 .recherche { display: flex; flex-wrap: wrap; gap: var(--u2); margin-block: var(--u4) var(--u6); }
 .recherche label { flex: 1 0 100%; }
-.recherche :is(input, button) { min-block-size: 44px; box-sizing: border-box; border-radius: var(--angle); font: inherit; }
-.recherche input { flex: 1 1 12rem; min-inline-size: 0; padding-inline: var(--u3); border: var(--trait-l) solid var(--trait); background: var(--papier); color: var(--encre); }
-.recherche button { padding-inline: var(--u4); border: 0; background: var(--action); color: var(--papier); font-weight: var(--gras-titre); cursor: pointer; }
+.recherche :is(input, button), .avis :is(textarea, button) { min-block-size: 44px; box-sizing: border-box; border-radius: var(--angle); font: inherit; }
+.recherche input, .avis textarea { flex: 1 1 12rem; min-inline-size: 0; padding-inline: var(--u3); border: var(--trait-l) solid var(--trait); background: var(--papier); color: var(--encre); }
+.avis textarea { display: block; inline-size: 100%; padding-block: var(--u2); }
+.avis { margin-block-start: var(--u8); border-block-start: var(--trait-l) solid var(--trait-doux); }
+.avis p { margin-block: var(--u1) var(--u3); color: var(--encre-2); }
+.avis div { display: flex; flex-wrap: wrap; gap: var(--u2); }
+.avis button { min-inline-size: 6rem; }
+.recherche button, .avis button { padding-inline: var(--u4); border: 0; background: var(--action); color: var(--papier); font-weight: var(--gras-titre); cursor: pointer; }
 .fil, .infos { color: var(--encre-2); }
 .fil { gap: var(--u2); }
 .fil li + li::before { content: "/" / ""; margin-inline-end: var(--u2); }
@@ -99,7 +104,7 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
   .langues a { min-block-size: 44px; line-height: 44px; }
 }
 @media print {
-  header nav, .saut, .recherche { display: none; }
+  header nav, .saut, .recherche, .avis { display: none; }
   h2, h3, h4 { break-after: avoid; }
   img, pre, blockquote { break-inside: avoid; }
 }

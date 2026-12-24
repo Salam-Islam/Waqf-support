@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use domain::article::{ArticleBody, ArticleError, ArticleSlug, ArticleState, ArticleText, ArticleTitle};
 use domain::locale::Locale;
 use domain::{ArticleId, CollectionId, Version, limits};
+use store::article_feedback::{self, Summary};
 use store::article_shelf;
 use store::articles::{self, Article, ArticlesError, Link, NewArticle, Place};
 
@@ -70,6 +71,8 @@ struct ArticlePage<'a> {
     info: InfoForm,
     draft: Saved,
     dir: &'static str,
+    /// Avis des visiteurs (P4-T2c).
+    feedback: Summary,
 }
 
 /// Réponse à un enregistrement : le message, et ce qui change autour du champ (`hx-swap-oob`), jamais le champ.
@@ -325,6 +328,11 @@ pub(crate) async fn show(
         Ok(read) => read,
         Err(error) => return failed(&error),
     };
+    let visitors = async { article_feedback::summary(&mut *state.pool.acquire().await?, &editor.edit, id).await };
+    let feedback = match visitors.await {
+        Ok(feedback) => feedback,
+        Err(error) => return failed(&error),
+    };
     let family = match help_translate::family(state, &article).await {
         Ok(read) => read,
         Err(error) => return failed(&error),
@@ -336,7 +344,7 @@ pub(crate) async fn show(
         let draft = stored(&article);
         let dir = direction(&draft.lang);
         let writer = editor.edit.agent().to_string();
-        render(&ArticlePage { nav, csrf_token, writer, said, a, beside, info, draft, dir, tr })
+        render(&ArticlePage { nav, csrf_token, writer, said, a, beside, info, draft, dir, feedback, tr })
     })
     .await
 }

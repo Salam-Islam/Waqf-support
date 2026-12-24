@@ -287,7 +287,8 @@ async fn ac_p3_t3_confirm_waits_for_an_email_of_the_address() -> TestResult {
     assert!(tokio::time::timeout(Duration::from_millis(300), &mut confirming).await.is_err(), "elle attend");
     let card: String = sqlx::query_scalar(
         "WITH k AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id)
-         INSERT INTO contact_emails (email, contact_id, status) SELECT 'nadia@example.net', id, 'bouncing' FROM k RETURNING contact_id::text",
+         INSERT INTO contact_emails (email, contact_id, status, bounced_at, bounced_was_verified)
+         SELECT 'nadia@example.net', id, 'bouncing', now(), true FROM k RETURNING contact_id::text",
     )
     .fetch_one(&mut *email)
     .await?;
@@ -299,7 +300,7 @@ async fn ac_p3_t3_confirm_waits_for_an_email_of_the_address() -> TestResult {
     .bind(&id)
     .fetch_one(&admin)
     .await?;
-    assert_eq!(linked, (card, Some("unverified".to_owned())), "le lien reçu, l'adresse ne rebondit plus");
+    assert_eq!(linked, (card, Some("verified".to_owned())), "le lien reçu, l'adresse redevient ce qu'elle était");
     let mut conn = pool.acquire().await?;
     assert_eq!(store::recipient::primary(&mut conn, &id).await?.map(|r| r.email).as_deref(), Some(TYPED));
     Ok(())
