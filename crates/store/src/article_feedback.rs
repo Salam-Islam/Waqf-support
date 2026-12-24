@@ -1,6 +1,8 @@
 //! Avis des visiteurs sur un article (P4-T2c, SPEC F-HC-3). L'écriture est publique et ne vaut que pour la version en
 //! ligne ; la lecture demande D13. Aucune erreur ne recopie le commentaire.
 
+use std::fmt;
+
 use domain::article::ArticleSlug;
 use domain::article_feedback::{Answer, Feedback, FeedbackComment};
 use domain::authz::CanEditHelpCenter;
@@ -48,11 +50,18 @@ pub async fn record(
     Ok(true)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `Debug` masque le texte.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Comment {
     pub useful: bool,
     pub text: String,
     pub locale: String,
+}
+
+impl fmt::Debug for Comment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Comment").field("useful", &self.useful).field("locale", &self.locale).finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

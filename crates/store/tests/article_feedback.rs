@@ -96,5 +96,49 @@ async fn ac_p4_t2c_summary_counts_the_live_version() -> R {
     assert_eq!((found.yes, found.no), (1, 1));
     let said: Vec<_> = found.comments.iter().map(|c| (c.useful, c.text.as_str(), c.locale.as_str())).collect();
     assert_eq!(said, [(false, "vu", "fr")]);
+    assert!(!format!("{found:?}").contains("\"vu\""), "{found:?}");
+    Ok(())
+}
+
+/// Deux envois en même temps au plafond : les deux passent, les deux plus anciens partent.
+#[tokio::test]
+async fn ac_p4_t2c_two_sends_at_once_at_the_cap() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    article(&pool).await?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    for _ in 0..3 {
+        assert!(record(&pool, now).await?);
+    }
+    sqlx::query("ALTER TABLE article_feedback ALTER COLUMN id RESTART WITH 100001").execute(&pool).await?;
+    let (collection, slug) = (ArticleSlug::parse("ecran")?, ArticleSlug::parse("veille")?);
+    let feedback = Feedback { answer: Answer::Yes, comment: None };
+    let mut first = pool.begin().await?;
+    let fr = Locale::parse("fr")?;
+    assert!(store::article_feedback::record(&mut first, fr, (&collection, &slug), &feedback, now).await?);
+    let other = pool.clone();
+    let second = tokio::spawn(async move { record(&other, now).await.map_err(|error| error.to_string()) });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!second.is_finished(), "le second attend le premier");
+    first.commit().await?;
+    assert!(second.await??);
+    assert_eq!(ids(&pool).await?, [3, 100_001, 100_002]);
+    Ok(())
+}
+
+/// Une purge en efface `ACCESS_PURGE_BATCH_MAX` au plus ; la suivante finit.
+#[tokio::test]
+async fn ac_p4_t2c_purge_takes_one_batch() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    article(&pool).await?;
+    assert_eq!(limits::ACCESS_PURGE_BATCH_MAX, 1_000);
+    sqlx::query(
+        "INSERT INTO article_feedback (article_id, version_number, locale, useful, created_at)
+         SELECT id, 1, locale, true, '2026-01-01T00:00:00Z' FROM articles, generate_series(1, 1001)",
+    )
+    .execute(&pool)
+    .await?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    assert_eq!(store::access_purge::purge(&pool, now).await?, 1_000);
+    assert_eq!(store::access_purge::purge(&pool, now).await?, 1);
     Ok(())
 }

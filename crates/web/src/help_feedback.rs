@@ -4,7 +4,7 @@
 
 use askama::Template;
 use axum::body::Bytes;
-use axum::extract::rejection::PathRejection;
+use axum::extract::rejection::{BytesRejection, PathRejection};
 use axum::extract::{Path, State};
 use axum::http::header::{LOCATION, RETRY_AFTER};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -65,15 +65,20 @@ pub(crate) async fn send(
     headers: HeaderMap,
     peer: Peer,
     path: Address,
-    form: Bytes,
+    form: Result<Bytes, BytesRejection>,
 ) -> Response {
+    // Avant de juger le corps : éteint, la réponse ne dit rien de la borne.
     if state.help.mode == HelpCenter::Off {
-        return StatusCode::NOT_FOUND.into_response();
+        return no_store(StatusCode::NOT_FOUND.into_response());
     }
     if let Some(reason) = csrf::foreign(&state, &headers) {
         tracing::warn!(reason, "avis refusé : autre origine");
         return no_store(StatusCode::FORBIDDEN.into_response());
     }
+    let form = match form {
+        Ok(form) => form,
+        Err(rejection) => return no_store(rejection.into_response()),
+    };
     let (lang, collection, slug) = path.map(|Path(parts)| parts).unwrap_or_default();
     match kept(&state, &headers, peer, (&lang, &collection, &slug), &form).await {
         Ok(to) => no_store((StatusCode::SEE_OTHER, [(LOCATION, to)]).into_response()),

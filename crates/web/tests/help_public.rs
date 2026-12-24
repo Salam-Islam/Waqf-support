@@ -1300,10 +1300,12 @@ async fn ac_p4_t2c_bad_fields_refused() -> R {
     seed(&pool).await?;
     let app = app(&pool, HelpCenter::Public)?;
     let long = format!("utile=oui&commentaire={}", "a".repeat(limits::ARTICLE_FEEDBACK_COMMENT_MAX_CHARS + 1));
-    for body in ["", "commentaire=a", "utile=peut-etre", "utile=oui&commentaire=a%00b", long.as_str()] {
+    for body in ["", "commentaire=a", "utile=peut-etre", long.as_str()] {
         let reply = vote(&app, VOTE, body).await?;
         assert_eq!((reply.status, reply.header("cache-control")), (StatusCode::BAD_REQUEST, Some("no-store")));
-        assert!(reply.html()?.contains("Votre avis n&#39;a pas été enregistré"), "{}", reply.html()?);
+        let html = reply.html()?;
+        assert!(html.contains("Votre avis n&#39;a pas été enregistré"), "{html}");
+        assert!(html.contains("500 caractères au plus"), "{html}");
     }
     let huge = format!("utile=oui&x={}", "a".repeat(limits::ARTICLE_FEEDBACK_FORM_MAX_BYTES));
     assert_eq!(vote(&app, VOTE, &huge).await?.status, StatusCode::PAYLOAD_TOO_LARGE);
@@ -1311,6 +1313,55 @@ async fn ac_p4_t2c_bad_fields_refused() -> R {
     // Le plus long commentaire admis, dans son écriture la plus lourde.
     let full = format!("utile=oui&commentaire={}", "%F0%9F%8C%99".repeat(limits::ARTICLE_FEEDBACK_COMMENT_MAX_CHARS));
     assert_eq!(vote(&app, VOTE, &full).await?.status, StatusCode::SEE_OTHER);
+    // Rien de visible après nettoyage : le vote reste, sans commentaire.
+    assert_eq!(vote(&app, VOTE, "utile=non&commentaire=%00%E2%80%AE").await?.status, StatusCode::SEE_OTHER);
+    assert_eq!(votes(&pool).await?.last().map(|row| (row.3, row.4.clone())), Some((false, None)));
+    Ok(())
+}
+
+/// Éteint : la même réponse, jamais gardée, même pour un corps trop grand.
+#[tokio::test]
+async fn ac_p4_t2c_off_says_nothing_about_size() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Off)?;
+    for size in [1, limits::ARTICLE_FEEDBACK_FORM_MAX_BYTES + 1] {
+        let reply = vote(&app, VOTE, &"a".repeat(size)).await?;
+        assert_eq!((reply.status, reply.header("cache-control")), (StatusCode::NOT_FOUND, Some("no-store")), "{size}");
+    }
+    Ok(())
+}
+
+/// Un avis que la base ne valide pas, ou qui attend un verrou au-delà de 5 s, est une panne, jamais un remerciement.
+#[tokio::test]
+async fn ac_p4_t2c_failed_commit_and_locked_table_are_errors() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let failed = async |app: &Router| -> R {
+        let reply = vote(app, VOTE, "utile=oui").await?;
+        assert_eq!(
+            (reply.status, reply.header("cache-control"), reply.header("location")),
+            (StatusCode::INTERNAL_SERVER_ERROR, Some("no-store"), None)
+        );
+        Ok(())
+    };
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'non'; END $$;
+         CREATE CONSTRAINT TRIGGER at_commit AFTER INSERT ON article_feedback DEFERRABLE INITIALLY DEFERRED
+           FOR EACH ROW EXECUTE FUNCTION refuse();",
+    )
+    .execute(&pool)
+    .await?;
+    failed(&app).await?;
+    sql(&pool, "DROP TRIGGER at_commit ON article_feedback").await?;
+    let mut lock = pool.begin().await?;
+    sqlx::query("LOCK TABLE article_feedback IN ACCESS EXCLUSIVE MODE").execute(&mut *lock).await?;
+    let started = std::time::Instant::now();
+    tokio::time::timeout(limits::HELP_READ_TIMEOUT * 3, failed(&app)).await??;
+    assert!(started.elapsed() >= limits::HELP_READ_TIMEOUT, "{:?}", started.elapsed());
+    lock.rollback().await?;
+    assert!(votes(&pool).await?.is_empty());
     Ok(())
 }
 
@@ -1378,13 +1429,21 @@ async fn ac_p4_t2c_team_reads_totals_and_comments() -> R {
         .await?;
     let app = app(&pool, HelpCenter::Public)?;
     let uri = format!("/kb/{FRENCH}");
+    sql(&pool, "DELETE FROM agent_grants").await?;
+    assert_eq!(vote(&app, VOTE, "utile=oui&commentaire=motcache").await?.status, StatusCode::SEE_OTHER);
+    let denied = get(&app, &uri, &[("cookie", &cookie)]).await?;
+    assert_eq!(denied.status, StatusCode::NOT_FOUND, "sans D13");
+    assert!(!denied.html()?.contains("motcache"));
+    sql(&pool, "DELETE FROM article_feedback").await?;
+    sql(&pool, "INSERT INTO agent_grants (agent_id, grant_name, granted_at) SELECT id, 'kb_edit', now() FROM agents")
+        .await?;
     let none = get(&app, &uri, &[("cookie", &cookie)]).await?;
     assert!(none.html()?.contains("Aucun commentaire."), "{}", none.html()?);
     assert_eq!(vote(&app, VOTE, "utile=non&commentaire=ancienne-version").await?.status, StatusCode::SEE_OTHER);
     publish(&pool, FRENCH, ("fr", "veille"), ("Titre", "Texte."), 2, None).await?;
     for n in 1..limits::ARTICLE_FEEDBACK_SHOWN {
         let body = format!("utile=oui&commentaire=mot-{n:02}-%3Cb%3E");
-        assert_eq!(post(&app, VOTE, &format!("203.0.{n}.1"), &SENT, &body).await?.status, StatusCode::SEE_OTHER);
+        assert_eq!(post(&app, VOTE, &format!("2001:db8:{n}::1"), &SENT, &body).await?.status, StatusCode::SEE_OTHER);
     }
     assert_eq!(vote(&app, VOTE, "utile=non&commentaire=dernier").await?.status, StatusCode::SEE_OTHER);
     let page = get(&app, &uri, &[("cookie", &cookie)]).await?;
