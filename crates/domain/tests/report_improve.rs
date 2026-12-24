@@ -24,12 +24,14 @@ fn ac_p2_t6c_automation_candidates_listed() {
 
 #[test]
 fn ac_p2_t6c_median_replies_by_topic() {
-    let mut all = many("a", 2, 1, false);
-    all.extend(many("a", 2, 5, false));
+    // Trois demandes dans le désordre : la médiane demande un tri et un rang arrondi au-dessus.
+    let mut all = many("a", 1, 5, false);
+    all.extend(many("a", 1, 1, false));
+    all.extend(many("a", 1, 3, false));
     all.extend(many("b", 1, 0, false));
     let medians = median_replies(&all);
-    assert_eq!(medians.get(&Some("a".to_owned())), Some(&1));
-    assert_eq!(medians.get(&Some("b".to_owned())), Some(&0));
+    assert_eq!(medians.get(&Some("a".to_owned())), Some(&(3, 3)));
+    assert_eq!(medians.get(&Some("b".to_owned())), Some(&(1, 0)));
     assert_eq!(medians.len(), 2);
 }
 
@@ -42,5 +44,6 @@ fn ac_p2_t6c_load_slot_by_day_and_four_hours() -> Result<(), Box<dyn std::error:
     assert_eq!(slot(at(monday - 1)?, 0), Slot { day: 6, band: 5 });
     assert_eq!(slot(at(monday - 1)?, 3600), Slot { day: 0, band: 0 });
     assert_eq!(slot(at(monday + 4 * 3_600_000_000)?, 0), Slot { day: 0, band: 1 });
+    assert_eq!(slot(at(monday)?, -3600), Slot { day: 6, band: 5 });
     Ok(())
 }

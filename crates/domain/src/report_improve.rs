@@ -16,8 +16,9 @@ pub struct Exchange {
     pub from_library: bool,
 }
 
-/// Médiane (rang le plus proche) des réponses par demande, par thème.
-pub fn median_replies(resolved: &[Exchange]) -> BTreeMap<Option<String>, u64> {
+/// Par thème : le nombre de demandes (pour masquer sous `REPORT_SMALL_COUNT`) et la médiane (rang le plus proche) des
+/// réponses par demande.
+pub fn median_replies(resolved: &[Exchange]) -> BTreeMap<Option<String>, (u64, u64)> {
     let mut by_topic: BTreeMap<Option<String>, Vec<u64>> = BTreeMap::new();
     for e in resolved {
         by_topic.entry(e.topic.clone()).or_default().push(e.replies);
@@ -27,7 +28,7 @@ pub fn median_replies(resolved: &[Exchange]) -> BTreeMap<Option<String>, u64> {
         .filter_map(|(topic, mut replies)| {
             replies.sort_unstable();
             let rank = replies.len().div_ceil(2);
-            replies.get(rank.saturating_sub(1)).map(|median| (topic, *median))
+            replies.get(rank.saturating_sub(1)).map(|median| (topic, (replies.len() as u64, *median)))
         })
         .collect()
 }
