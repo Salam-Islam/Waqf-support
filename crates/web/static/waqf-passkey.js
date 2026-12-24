@@ -156,6 +156,38 @@ document.addEventListener("DOMContentLoaded", () => {
       remove: boxes.filter((box) => !box.checked && "held" in box.dataset).map((box) => box.value),
     };
   });
+  // Réglages qui ferment ou suppriment (P2-T8a) : un enregistrement par confirmation, puis retour à la page.
+  const lasting = document.getElementById("settings-lasting");
+  lasting?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const save = lasting.querySelector("button");
+    if (save.disabled) return;
+    save.disabled = true;
+    try {
+      const values = [...new FormData(lasting)].map(([name, value]) => [name, Number(value)]);
+      await post("/admin/settings/lasting", Object.fromEntries(values));
+      location.assign("/admin/settings?saved=1");
+    } catch (error) {
+      explain(error, lasting.dataset);
+      save.disabled = false;
+    }
+  });
+  // Effacement d'une personne (P2-T8b2) : un seul envoi ; la page relue dit que c'est fait.
+  const erase = document.getElementById("erase-person");
+  erase?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const go = erase.querySelector("button");
+    if (go.disabled) return;
+    go.disabled = true;
+    try {
+      await post(location.pathname, { contact: erase.dataset.contact, apart: erase.dataset.apart.split(" ").filter(Boolean) });
+      location.reload();
+    } catch (error) {
+      if (error.message === "423") status.textContent = erase.dataset.busy;
+      else explain(error, erase.dataset);
+      go.disabled = false;
+    }
+  });
   // Invitation (P5-T14d2b3) : le lien est montré une seule fois, à transmettre à la personne.
   invite?.addEventListener("submit", async (event) => {
     event.preventDefault();

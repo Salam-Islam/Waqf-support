@@ -170,7 +170,12 @@ async fn ac_p0_t7_csrf_covers_every_route() -> R<()> {
     let (routes, after) =
         source.split_once(".layer(from_fn_with_state(state.clone(), csrf::guard))").ok_or("couche CSRF")?;
     let after = after.split("\n}").next().unwrap_or_default();
-    for mounted in [".route(", ".merge(", ".nest(", ".fallback", ".route_service("] {
+    // Seules exceptions (P3-T1d) : le formulaire public, sans cookie ni session, qui vérifie lui-même l'origine
+    // (`ac_p3_t1d_only_allowed_sites_can_send`).
+    let exempt: Vec<&str> = after.split(".route(\"").skip(1).filter_map(|r| r.split('"').next()).collect();
+    assert_eq!(exempt, ["/w/v1/challenge", "/w/v1/conversations"], "routes hors de la couche CSRF");
+    assert_eq!(after.matches(".route(").count(), exempt.len(), "une route n'a pas été lue");
+    for mounted in [".merge(", ".nest(", ".fallback", ".route_service("] {
         assert!(!after.contains(mounted), "{mounted} après la couche CSRF : non protégé");
     }
     // Une route peut tenir sur plusieurs lignes (`.route(` puis le chemin à la ligne suivante) : aucune n'est sautée.
@@ -678,7 +683,7 @@ async fn ac_p1_t18_tasks_probe_names_stalled_tasks() -> R<()> {
         let pool = options.connect_lazy("postgres://inutilisee@127.0.0.1:1/aucune")?;
         let clock = std::sync::Arc::new(testkit::FakeClock::new(at(now)?));
         let tasks = std::sync::Arc::new(StalledFrom(at(2_000_000)?, vec!["releve", "envoi"]));
-        Ok(web::router_with_tasks(settings, pool, clock, tasks, web::Shared::default(), None, None)?)
+        Ok(web::router_with_tasks(settings, pool, clock, tasks, web::Shared::default(), web::Options::default())?)
     };
     assert_eq!(tasksz(with(1_999_999)?).await?, (StatusCode::OK, b"ok".to_vec()));
     assert_eq!(tasksz(with(2_000_000)?).await?, (StatusCode::SERVICE_UNAVAILABLE, b"releve,envoi".to_vec()));

@@ -1169,15 +1169,18 @@ async fn ac_p4_t1f_preview_of_typed_text() -> R {
     Ok(())
 }
 
-/// Un seul type entre dans une page sans échappement : le HTML nettoyé par `kb::article_html`.
+/// Seuls entrent dans une page sans échappement le HTML nettoyé par `kb::article_html` (aperçu, page publique) et les
+/// données structurées, dont `<`, `>` et `&` sont codés (`ac_p4_t2_json_ld_cannot_leave_its_tag`).
 #[test]
 fn ac_p4_t1f_only_cleaned_html_unescaped() -> R {
     let mut code = String::new();
     for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))? {
         code.push_str(&std::fs::read_to_string(file?.path())?);
     }
-    assert_eq!(code.matches("HtmlSafe for").count(), 1);
-    assert!(code.contains("struct Shown(ArticleHtml);") && code.contains("HtmlSafe for Shown {}"));
+    assert_eq!(code.matches("HtmlSafe for").count(), 3);
+    assert_eq!(code.matches("HtmlSafe for Shown {}").count(), 2);
+    assert!(code.contains("struct Shown(ArticleHtml);") && code.contains("struct Shown(Arc<Kept>);"));
+    assert!(code.contains("html: ArticleHtml,") && code.contains("HtmlSafe for JsonLd {}"));
     let mut read = 0;
     for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"))? {
         let path = file?.path();

@@ -284,6 +284,25 @@ pub const IDEMPOTENCY_KEY_MAX_BYTES: usize = 64;
 pub const IDEMPOTENCY_KEEP: Duration = Duration::from_hours(24);
 /// Domaines jetables de la liste configurée.
 pub const WIDGET_DISPOSABLE_DOMAINS_MAX: usize = 10_000;
+/// Débit du formulaire (P3-T1d, F-WIDGET-6), en mémoire et avant toute transaction. Envois et défis demandés, par IP (ou
+/// /64 en IPv6) et par réseau (/24 ou /48 : un opérateur mobile y met beaucoup d'abonnés), par `WIDGET_RATE_WINDOW`.
+pub const WIDGET_RATE_WINDOW: Duration = Duration::from_mins(10);
+pub const WIDGET_RATE_PER_IP: u32 = 10;
+pub const WIDGET_RATE_PER_NETWORK: u32 = 60;
+pub const WIDGET_RATE_CHALLENGES_PER_IP: u32 = 30;
+pub const WIDGET_RATE_CHALLENGES_PER_NETWORK: u32 = 180;
+/// Demandes admises (créées, preuve de travail consommée) par heure, en tout
+/// (environ 100 demandes par **jour** attendues, tous canaux).
+pub const WIDGET_RATE_ADMITTED_WINDOW: Duration = Duration::from_hours(1);
+/// Par réseau : un seul ne peut pas épuiser la limite globale.
+pub const WIDGET_RATE_ADMITTED_PER_NETWORK: u32 = 30;
+pub const WIDGET_RATE_GLOBAL: u32 = 120;
+/// Corps d'une demande en JSON : le message le plus lourd (`WIDGET_MESSAGE_RAW_MAX_BYTES`), échappements et champs compris.
+pub const WIDGET_BODY_MAX_BYTES: usize = 64 * KIB;
+/// Durée d'une requête du formulaire, lecture du corps comprise : au-delà, elle est abandonnée et sa transaction annulée.
+pub const WIDGET_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Sites admis à montrer le formulaire (`widget_origins`), en plus du nôtre.
+pub const WIDGET_ORIGINS_MAX: usize = 20;
 
 /// Texte d'un message stocké (contrainte SQL de `DATA_MODEL.md`).
 pub const MESSAGE_BODY_MAX_CHARS: usize = 200_000;
@@ -860,6 +879,8 @@ pub const GRANT_MIN_DAYS: u16 = 1;
 pub const GRANT_MAX_DAYS: u16 = 90;
 /// Écran Équipe (P5-T14d2b) : corps JSON d'un geste sur un compte (rôle, accès, au plus huit droits en plus).
 pub const TEAM_FORM_MAX_BYTES: usize = KIB;
+/// Formulaire de la page des réglages (P2-T8a) : onze nombres au plus.
+pub const SETTINGS_FORM_MAX_BYTES: usize = KIB;
 /// Page d'invitation (P5-T14d2b4) : liens vivants montrés au plus.
 pub const OPEN_INVITATIONS_MAX: u16 = 100;
 /// Annonces d'équipe par email (P5-T14e1) : une annonce pas encore partie après ce délai est abandonnée (elle
@@ -994,3 +1015,30 @@ pub const ARTICLE_DIFF_MAX_CELLS: usize = 4_000_000;
 pub const ARTICLE_DIFF_CONTEXT_LINES: usize = 3;
 /// Lignes d'une différence affichées sur une page ; les suivantes sont seulement comptées.
 pub const ARTICLE_DIFF_ROWS_MAX: usize = 2_000;
+
+/// Centre d'aide public (P4-T2a). Pages, puis images, par minute et par IP : large, car une mosquée partage une seule IP,
+/// et une page montre jusqu'à `ARTICLE_IMAGES_MAX` images.
+pub const HELP_WINDOW: Duration = Duration::from_secs(60);
+pub const HELP_PAGES_MAX_PER_IP: u32 = 120;
+pub const HELP_IMAGES_MAX_PER_IP: u32 = 600;
+/// Les mêmes, par réseau (/48 en IPv6, /24 en IPv4) : dix fois plus, car un opérateur met beaucoup de monde derrière peu
+/// d'adresses.
+pub const HELP_PAGES_MAX_PER_PREFIX: u32 = 1_200;
+pub const HELP_IMAGES_MAX_PER_PREFIX: u32 = 6_000;
+/// Lectures de la base par le public en même temps : le reste des connexions va à l'équipe.
+pub const HELP_READS_MAX: usize = 4;
+/// Images envoyées en même temps, dans tout le processus : chacune garde sa copie en mémoire jusqu'au dernier octet parti.
+pub const HELP_IMAGES_SENT_MAX: usize = 8;
+/// Envoi complet d'une image, au plus ; une lecture plus lente est coupée.
+pub const HELP_IMAGE_SEND_MAX: Duration = Duration::from_secs(30);
+/// Morceaux d'une image donnés au réseau et pas encore partis : en nombre, puis la taille d'un seul.
+pub const HELP_IMAGE_CHUNKS_MAX: usize = 4;
+pub const HELP_IMAGE_CHUNK_BYTES: usize = 64 * KIB;
+/// Rendus gardés en mémoire, en nombre et en octets de HTML.
+pub const HELP_CACHE_MAX_PAGES: usize = 200;
+pub const HELP_CACHE_MAX_BYTES: usize = 16 * MIB;
+/// Rendus calculés en même temps.
+pub const HELP_RENDERS_MAX: usize = 2;
+/// Attente d'une place (lecture, rendu ou image) au plus, puis 503.
+pub const HELP_PLACE_WAIT: Duration = Duration::from_secs(2);
+pub const HELP_DESCRIPTION_MAX_CHARS: usize = 160;

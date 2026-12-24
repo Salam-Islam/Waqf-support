@@ -23,6 +23,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use domain::mailbox::SendMode;
+use domain::proof_of_work::Difficulty;
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::service_settings::ServiceSettings;
 use domain::sla::AutoClose;
@@ -86,6 +87,18 @@ struct Config {
     /// Absente : aucun accusé pour elles. Exige `auto_ack` et une boîte activée.
     #[serde(default)]
     form_ack_from: Option<String>,
+    /// Formulaire de contact public (P3-T1d) : éteint par défaut, ses adresses répondent 404. Exige `form_ack_from`.
+    #[serde(default)]
+    widget_enabled: bool,
+    /// Sites qui peuvent l'appeler, en plus du nôtre : `https://hôte`, 20 au plus.
+    #[serde(default)]
+    widget_origins: Vec<String>,
+    /// Domaines d'adresses jetables refusés, avec leurs sous-domaines.
+    #[serde(default)]
+    widget_disposable_domains: Vec<String>,
+    /// Bits de la preuve de travail, de 8 à 24. Absent : 16.
+    #[serde(default)]
+    widget_pow_bits: Option<u32>,
     /// Empreinte de l'audit hors serveur (P2-T18) : adresse qui reçoit chaque jour le numéro et l'empreinte de la
     /// dernière ligne du journal d'audit. Absente : rien ne part. Exige `$CREDENTIALS_DIRECTORY` (mot de passe d'envoi
     /// de la boîte) ; le journal se lit avec le rôle `app_ro` (secret `db_ro_password`).
@@ -95,6 +108,9 @@ struct Config {
     /// lien ne s'enregistre.
     #[serde(default)]
     allowed_links: Vec<String>,
+    /// Centre d'aide public (P4-T2a) : `off` (absent : pareil), `preview` (visible, sans moteur de recherche) ou `public`.
+    #[serde(default)]
+    help_center: Option<String>,
     /// Délai d'annulation d'une réponse, en secondes (P1-T9c5) : de 0 (aucune annulation) à 30. Absent : 10.
     #[serde(default)]
     reply_cancel_secs: Option<u64>,
@@ -155,6 +171,21 @@ fn form_ack_from(config: &Config) -> Result<Option<EmailAddress>> {
     Ok(Some(EmailAddress::parse(address).map_err(|_| anyhow::anyhow!("form_ack_from : adresse refusée"))?))
 }
 
+/// Les réglages `widget_*`. Une liste ou une difficulté mal écrite se voit au démarrage, formulaire éteint compris.
+fn contact_form(config: &Config) -> Result<Option<web::ContactForm>> {
+    let disposable = domain::contact_form::DisposableDomains::parse(&config.widget_disposable_domains)
+        .context("widget_disposable_domains")?;
+    let difficulty = config.widget_pow_bits.map_or(Some(Difficulty::default()), Difficulty::parse);
+    let difficulty = difficulty.context("widget_pow_bits : de 8 à 24")?;
+    let origins = web::ContactForm::origins(&config.widget_origins)?;
+    let Some(from) = form_ack_from(config)? else {
+        anyhow::ensure!(!config.widget_enabled, "widget_enabled exige form_ack_from");
+        return Ok(None);
+    };
+    let form = web::ContactForm::new(origins, disposable, difficulty, from);
+    Ok(config.widget_enabled.then_some(form))
+}
+
 /// La boîte de `form_ack_from` est l'une des boîtes activées ; sinon aucun accusé ne partirait, sans que rien le dise.
 fn check_form_ack_from(from: Option<&EmailAddress>, mailboxes: &[MailboxConfig]) -> Result<()> {
     let known = |from: &EmailAddress| mailboxes.iter().any(|m| m.login.eq_ignore_ascii_case(from.as_str()));
@@ -165,6 +196,22 @@ fn check_form_ack_from(from: Option<&EmailAddress>, mailboxes: &[MailboxConfig])
 /// La tâche `accuses` est-elle lancée ? Seulement si les accusés sont allumés.
 fn sends_acks(acks: AutoAcks) -> bool {
     acks == AutoAcks::On
+}
+
+/// Dit au démarrage si le public voit le centre d'aide ; `public` se remarque même avec un journal réduit.
+fn log_help_center(mode: web::HelpCenter) {
+    match mode {
+        web::HelpCenter::Off => tracing::info!(help_center = "off", "centre d'aide public éteint"),
+        web::HelpCenter::Preview => {
+            tracing::info!(help_center = "preview", "centre d'aide visible, interdit aux moteurs de recherche");
+        }
+        web::HelpCenter::Public => tracing::warn!(help_center = "public", "centre d'aide en ligne pour tous"),
+    }
+}
+
+/// Le réglage `help_center` de la configuration.
+fn help_center(config: &Config) -> Result<web::HelpCenter> {
+    Ok(config.help_center.as_deref().map(web::HelpCenter::parse).transpose()?.unwrap_or_default())
 }
 
 /// Le réglage `auto_close` de la configuration.
@@ -1346,6 +1393,9 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         retention,
     });
     let acks = auto_acks(&config)?;
+    let help = help_center(&config)?;
+    log_help_center(help);
+    let contact_form = contact_form(&config)?;
     let settings = web::Settings {
         public_origin: web::PublicOrigin::parse(&config.public_origin)?,
         csrf_key: web::CsrfKey::from_hex(&secret("csrf_key")?)?,
@@ -1508,7 +1558,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     }
     let clock = Arc::new(web::SystemClock);
     let shared = web::Shared { changes, service: Some(live) };
-    let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, blobs, reports)?;
+    let options = web::Options { blobs, reports, help, contact_form };
+    let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
     tracing::info!(%listen, "serveur démarré");
@@ -1537,9 +1588,9 @@ mod tests {
     use super::{
         AutoAcks, Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup,
         audit_check_report, auto_acks, auto_close, auto_delays, check_form_ack_from, check_found, check_mailboxes,
-        check_mailboxes_at_startup, finish_tasks, form_ack_from, images_retry, log_filter, log_panics_without_payload,
-        parse_args, parse_config, reply_cancel, retention, run, run_then_quit, secret_from, sends_acks, serve_logs,
-        serve_until_stopped, shutdown_grace, sla_policy, spawn_supervised,
+        check_mailboxes_at_startup, contact_form, finish_tasks, form_ack_from, help_center, images_retry, log_filter,
+        log_panics_without_payload, parse_args, parse_config, reply_cancel, retention, run, run_then_quit, secret_from,
+        sends_acks, serve_logs, serve_until_stopped, shutdown_grace, sla_policy, spawn_supervised,
     };
     use domain::retention::{RetentionMode, RetentionPolicy};
     use domain::sla::AutoClose;
@@ -1836,6 +1887,35 @@ mod tests {
         config.auto_ack = true;
         config.form_ack_from = Some("pas une adresse".into());
         assert!(form_ack_from(&config).is_err());
+        Ok(())
+    }
+
+    /// P3-T1d : rien n'est public sans une ligne écrite exprès, ni en staging ni en dev ; allumé, le formulaire exige la
+    /// boîte qui accuse réception ; une faute de réglage arrête le démarrage.
+    #[test]
+    fn ac_p3_t1d_contact_form_off_unless_written() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        for shipped in [staging, include_str!("../../../deploy/dev/config.toml")] {
+            assert!(contact_form(&parse_config(shipped)?.0)?.is_none());
+        }
+        let acks = "auto_ack = true\nform_ack_from = \"support@example.org\"";
+        let with = |lines: &str| contact_form(&parse_config(&format!("{lines}\n{staging}"))?.0);
+        assert!(with(acks)?.is_none(), "l'accusé réglé n'allume pas le formulaire");
+        assert!(
+            with(&format!("{acks}\nwidget_enabled = false\nwidget_origins = [\"https://www.example.org\"]"))?.is_none()
+        );
+        let on = format!("{acks}\nwidget_enabled = true");
+        assert!(with(&on)?.is_some());
+        assert!(
+            with(&format!("{on}\nwidget_origins = [\"https://www.example.org\"]\nwidget_pow_bits = 20"))?.is_some()
+        );
+        assert!(with("widget_enabled = true").is_err(), "sans boîte qui accuse réception");
+        for bad in
+            ["widget_origins = [\"*\"]", "widget_pow_bits = 7", "widget_disposable_domains = [\"pas un domaine\"]"]
+        {
+            assert!(with(&format!("{on}\n{bad}")).is_err(), "{bad}");
+            assert!(with(bad).is_err(), "formulaire éteint compris : {bad}");
+        }
         Ok(())
     }
 
@@ -2561,6 +2641,39 @@ mod tests {
         ] {
             assert!(parse_config(&config(origin, client_ip)).is_err(), "{origin} {client_ip}");
         }
+    }
+
+    /// P4-T2a : le journal dit au démarrage ce que voit le public.
+    #[test]
+    fn ac_p4_t2_mode_logged_at_start() {
+        use web::HelpCenter::{Off, Preview, Public};
+        for (mode, level, name) in [(Off, "INFO", "off"), (Preview, "INFO", "preview"), (Public, "WARN", "public")] {
+            let captured = Captured::default();
+            let writer = captured.clone();
+            let logs = tracing_subscriber::fmt().json().with_writer(move || writer.clone()).finish();
+            tracing::subscriber::with_default(logs, || super::log_help_center(mode));
+            let line = String::from_utf8(captured.0.lock().map(|b| b.clone()).unwrap_or_default()).unwrap_or_default();
+            assert_eq!(line.lines().count(), 1, "{line}");
+            assert!(line.contains(&format!(r#""level":"{level}""#)), "{line}");
+            assert!(line.contains(&format!(r#""help_center":"{name}""#)), "{line}");
+        }
+    }
+
+    /// P4-T2a : rien n'est en ligne sans une ligne écrite exprès, ni en staging ni en dev.
+    #[test]
+    fn ac_p4_t2_help_center_off_unless_written() -> anyhow::Result<()> {
+        use web::HelpCenter::{Off, Preview, Public};
+        let dev = include_str!("../../../deploy/dev/config.toml");
+        for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
+            assert_eq!(help_center(&parse_config(shipped)?.0)?, Off);
+        }
+        for (value, expected) in [("off", Off), ("preview", Preview), ("public", Public)] {
+            assert_eq!(help_center(&parse_config(&format!("help_center = \"{value}\"\n{dev}"))?.0)?, expected);
+        }
+        for bad in ["", "on", "Public", "true"] {
+            assert!(help_center(&parse_config(&format!("help_center = \"{bad}\"\n{dev}"))?.0).is_err(), "{bad}");
+        }
+        Ok(())
     }
 
     #[test]

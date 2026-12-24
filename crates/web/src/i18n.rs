@@ -50,10 +50,21 @@ impl I18n {
         {
             return Tr(Some(chosen));
         }
+        self.negotiate_browser(headers)
+    }
+
+    /// Comme `negotiate`, sans lire aucun cookie : pour les adresses publiques.
+    pub(crate) fn negotiate_browser(&self, headers: &HeaderMap) -> Tr<'_> {
         let wanted = headers.get(ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).unwrap_or_default();
         let tags = wanted.split(',').filter_map(|item| Locale::parse(item.split(';').next()?.trim()).ok());
         let chosen = tags.filter_map(|locale| self.0.iter().find(|c| c.locale == locale)).next();
         Tr(chosen.or_else(|| self.0.first()))
+    }
+
+    /// La langue d'une adresse publique (P4-T2a), sans rien lire du navigateur ; l'anglais si elle n'est pas livrée.
+    pub(crate) fn of_address(&self, code: &str) -> Tr<'_> {
+        let find = |code: &str| self.0.iter().find(|c| c.locale.as_str() == code);
+        Tr(find(code).or_else(|| find("en")))
     }
 }
 

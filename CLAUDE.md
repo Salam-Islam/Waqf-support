@@ -5,10 +5,11 @@ Le support répond aux mosquées et aux fidèles (FR, AR en RTL, EN, autres lang
 Le propriétaire n'est pas développeur (expert en sécurité) : chaque tâche finit par une explication simple de 5 lignes au plus.
 
 ## Lire avant toute tâche (seulement ce que la tâche touche ; accord du propriétaire du 9 déc. 2026)
+- `docs/PLAN.md`, `docs/TRACEABILITY.md` et `docs/DECISIONS.md` pèsent chacun plus de 250 Ko : **chercher par `grep -n` puis lire les lignes utiles, jamais en entier**.
 - **Toujours** : la tâche dans `docs/PLAN.md` (**une seule par branche et par PR**, identifiant `Px-Ty`) et les `F-…` et `AC-…` de `docs/SPEC.md` qu'elle cite.
 - **Section concernée seulement** : `docs/ARCHITECTURE.md` et `docs/DATA_MODEL.md` (**Existe** = vérifié dans le code, **Prévu** = pas encore), `docs/EMAIL.md`, `docs/AI.md`, `docs/BOT.md` (bot et éditeur), `docs/DESIGN.md` (interface), `docs/SECURITY.md`, `docs/TESTING.md`, `docs/VERIFICATION.md`, `docs/OPERATIONS.md`.
 - `docs/SCHEMAS.md` décrit ce qui existe : à mettre à jour **dans la même PR** que le changement décrit (sa section 12 dit lequel).
-- `docs/TRACEABILITY.md` : tâche et test de chaque `AC-…` (à mettre à jour, pas à relire en entier).
+- `docs/TRACEABILITY.md` : tâche et test de chaque `AC-…` (à mettre à jour).
 - **Avant un changement de direction** : `docs/DECISIONS.md` (une ligne par décision : date, décision, raison, qui, référence) et `docs/adr/` (pas de contradiction sans nouvel ADR).
 - **Pour découper, relire ou fusionner** : `docs/ARCHITECTE.md` (rôle de l'architecte, qui décide quoi, relecture, fusion).
 

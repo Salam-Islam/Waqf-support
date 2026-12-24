@@ -20,7 +20,13 @@ pub enum Verdict {
 pub struct RateLimiter<K> {
     window: Duration,
     max: u32,
-    entries: Mutex<HashMap<K, (Timestamp, u32)>>,
+    table: Mutex<Table<K>>,
+}
+
+struct Table<K> {
+    entries: HashMap<K, (Timestamp, u32)>,
+    /// Dernier avertissement de table pleine : un par fenêtre au plus, sinon chaque requête d'une attaque en écrirait un.
+    warned: Option<Timestamp>,
 }
 
 impl RateLimiter<IpHash> {
@@ -34,6 +40,28 @@ impl RateLimiter<IpHash> {
     #[must_use]
     pub fn login_prefix() -> Self {
         Self::new(limits::LOGIN_ATTEMPT_WINDOW, limits::LOGIN_MAX_ATTEMPTS_PER_PREFIX)
+    }
+
+    /// Pages du centre d'aide public : `HELP_PAGES_MAX_PER_IP` par `HELP_WINDOW`.
+    #[must_use]
+    pub fn help_pages() -> Self {
+        Self::new(limits::HELP_WINDOW, limits::HELP_PAGES_MAX_PER_IP)
+    }
+
+    /// Ses images : `HELP_IMAGES_MAX_PER_IP` par `HELP_WINDOW`.
+    #[must_use]
+    pub fn help_images() -> Self {
+        Self::new(limits::HELP_WINDOW, limits::HELP_IMAGES_MAX_PER_IP)
+    }
+
+    /// Les pages, par réseau (`client_ip::ip_prefix_hash`).
+    pub(crate) fn help_pages_prefix() -> Self {
+        Self::new(limits::HELP_WINDOW, limits::HELP_PAGES_MAX_PER_PREFIX)
+    }
+
+    /// Les images, par réseau.
+    pub(crate) fn help_images_prefix() -> Self {
+        Self::new(limits::HELP_WINDOW, limits::HELP_IMAGES_MAX_PER_PREFIX)
     }
 }
 
@@ -55,14 +83,22 @@ impl RateLimiter<AgentId> {
 }
 
 impl<K: Eq + Hash + Clone> RateLimiter<K> {
-    fn new(window: Duration, max: u32) -> Self {
-        Self { window, max, entries: Mutex::new(HashMap::new()) }
+    pub(crate) fn new(window: Duration, max: u32) -> Self {
+        Self { window, max, table: Mutex::new(Table { entries: HashMap::new(), warned: None }) }
+    }
+
+    /// `ip` a-t-elle atteint sa limite à `now` ? Ne compte rien.
+    pub(crate) fn is_full(&self, ip: &K, now: Timestamp) -> bool {
+        let Ok(table) = self.table.lock() else { return true };
+        let open = |start: Timestamp| now.duration_since(start).is_none_or(|age| age < self.window);
+        table.entries.get(ip).is_some_and(|(start, count)| open(*start) && *count >= self.max)
     }
 
     /// Compte une tentative de `ip` (ou de l'adresse) à `now`.
     pub fn hit(&self, ip: K, now: Timestamp) -> Verdict {
         // Verrou empoisonné (jamais : aucune panique sous le verrou) : refus, par prudence.
-        let Ok(mut entries) = self.entries.lock() else { return Verdict::Limited };
+        let Ok(mut table) = self.table.lock() else { return Verdict::Limited };
+        let Table { entries, warned } = &mut *table;
         // Horloge revenue avant le début d'une fenêtre (`None`) : la fenêtre continue, par prudence.
         let open = |start: Timestamp| now.duration_since(start).is_none_or(|age| age < self.window);
         entries.retain(|_, (start, _)| open(*start));
@@ -74,7 +110,10 @@ impl<K: Eq + Hash + Clone> RateLimiter<K> {
             return Verdict::Allowed;
         }
         if entries.len() >= limits::RATE_LIMIT_ENTRIES_MAX {
-            tracing::warn!("table de limitation pleine : la clé la plus ancienne est évincée");
+            if !warned.is_some_and(open) {
+                *warned = Some(now);
+                tracing::warn!("table de limitation pleine : la clé la plus ancienne est évincée");
+            }
             let oldest = entries.iter().min_by_key(|(_, (start, _))| *start).map(|(key, _)| key.clone());
             if let Some(oldest) = oldest {
                 entries.remove(&oldest);

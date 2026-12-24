@@ -148,7 +148,7 @@ pub struct Published {
     pub reviewed_by: Option<AgentId>,
 }
 
-fn text(title: &str, body: &str) -> Result<ArticleText, ArticlesError> {
+pub(crate) fn text(title: &str, body: &str) -> Result<ArticleText, ArticlesError> {
     let parsed = ArticleTitle::parse(title).ok().zip(ArticleBody::parse(body).ok());
     // Une forme que le domaine corrigerait (espaces de bord, `\r\n`) est une ligne abîmée.
     let same = parsed.filter(|(t, b)| t.as_str() == title && b.as_str() == body);
@@ -562,7 +562,7 @@ pub(crate) fn instant(micros: Option<i64>) -> Result<Option<Timestamp>, Articles
 }
 
 /// Métadonnées d'un article ou d'une version ; une forme non canonique (codes en désordre) est une ligne abîmée.
-fn info(row: &PgRow) -> Result<ArticleInfo, ArticlesError> {
+pub(crate) fn info(row: &PgRow) -> Result<ArticleInfo, ArticlesError> {
     let codes = |column: &str| {
         let stored: Vec<String> = row.try_get(column)?;
         let borrowed: Vec<&str> = stored.iter().map(String::as_str).collect();

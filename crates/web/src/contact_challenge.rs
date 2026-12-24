@@ -1,5 +1,5 @@
 //! Clé des défis de preuve de travail du formulaire de contact (P3-T1a, port `domain::proof_of_work::ChallengeCrypto`) :
-//! HMAC-SHA256 et SHA-256. Aucune route ne l'utilise encore (P3-T1c).
+//! HMAC-SHA256 et SHA-256. Utilisée par `contact_form` (P3-T1d).
 
 use std::fmt;
 

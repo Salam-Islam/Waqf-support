@@ -49,7 +49,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-passkey.js",
-        integrity: "sha384-emxWAEUkVHu8vGpoTW2df/mgHuhQRPoGjR764Jh+TnDWPcNXbIxL3ptc/Rr3z8Af",
+        integrity: "sha384-+9/L59IprcrgY/IPYpY1oL9KHjDCon+KDO/WJc3uSpD9EjIb410KZlXJByDpHq3O",
         body: include_bytes!("../static/waqf-passkey.js"),
     },
     Asset {
@@ -68,7 +68,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-eR4WXydFTYBmsKRn8ss/WsdoTbGKSrWzirdiif65h3TiHHq4QMpNGFSISx6c+w2/",
+    integrity: "sha384-4mbhaCIp4l/37AM9SnY6OQVv4qLV8XD9z11OBhozMCcF289ZuZixWr8fTpls/Ajl",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -78,6 +78,14 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
     name: "waqf-fonts.css",
     integrity: "sha384-c32nj1trmBGH3YY8jWD32JyogIqXCoBtcUwkRy+lZloHE+gr1+/4ILUP3se8VKjk",
     body: include_bytes!("../static/waqf-fonts.css"),
+};
+
+/// Pages publiques du centre d'aide (P4-T2a) : une feuille à part et courte, sans rien de l'outil de l'équipe. Ses jetons
+/// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
+pub(crate) const HELP_STYLESHEET: Asset = Asset {
+    name: "waqf-aide.css",
+    integrity: "sha384-AK1CBkgAbTBxCBMWDPzCffg8AMYjcvBppF7KfyhsqEAW7aBeRvBMPoRZVntoP/yQ",
+    body: include_bytes!("../static/waqf-aide.css"),
 };
 
 /// Fichiers de police (paquets npm de Fontsource `@fontsource-variable/readex-pro` 5.3.1 et
@@ -98,7 +106,8 @@ const ICONS: (&str, &[u8]) = ("waqf-icons.svg", include_bytes!("../static/waqf-i
 const FONT_CACHE: &str = "public, max-age=31536000, immutable";
 
 pub(crate) async fn serve(Path(file): Path<String>) -> Response {
-    if let Some(sheet) = [&STYLESHEET, &FONT_STYLESHEET].into_iter().find(|sheet| sheet.name == file) {
+    if let Some(sheet) = [&STYLESHEET, &FONT_STYLESHEET, &HELP_STYLESHEET].into_iter().find(|sheet| sheet.name == file)
+    {
         return ([(CONTENT_TYPE, "text/css; charset=utf-8")], sheet.body).into_response();
     }
     if let Some((_, body)) = FONTS.iter().find(|(name, _)| *name == file) {

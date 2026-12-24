@@ -10,7 +10,7 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::{CanErasePerson, Eraser};
 use domain::ports::RawSha256;
-use domain::{ContactId, Timestamp, limits};
+use domain::{ContactId, ConversationNumber, Timestamp, limits};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use sqlx::{Connection, PgConnection, PgPool};
@@ -32,7 +32,7 @@ pub enum ErasureError {
     #[error("ré-authentification requise")]
     Reauth,
     /// Une autre fiche annonce une adresse de ce contact, sans qu'on sache si c'est la même personne (elle a aussi une
-    /// adresse vérifiée, ou des messages sous d'autres adresses) : ce contact n'est pas effacé. L'administrateur l'efface à part si c'est la même.
+    /// adresse vérifiée, ou des messages sous d'autres adresses), et l'agent ne l'a pas vue (`ErasureReauth::apart`) : rien n'est effacé.
     #[error("autres fiches liées à ce contact")]
     Linked(Vec<ContactId>),
     #[error(transparent)]
@@ -75,6 +75,101 @@ pub struct Links {
 pub struct ErasureReauth<'a> {
     pub session: &'a SessionHash,
     pub token: &'a ReauthTokenHash,
+    /// Fiches liées que l'écran a montrées à l'agent : elles restent entières, à effacer à part si c'est la même personne.
+    pub apart: &'a [ContactId],
+}
+
+/// Ce que l'écran montre avant un effacement (P2-T8b2). Lecture seule : `erase` relit tout sous verrou.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preview {
+    pub contact: ContactId,
+    pub erased: bool,
+    pub name: Option<String>,
+    /// Toutes ses adresses, y compris celles qu'annoncent ses messages ; vrai : prouvée (`status`, ou un DMARC `pass`
+    /// aligné sur tous les emails de cette fiche, règle DMARC de `recipient::proven`). Sinon, n'importe qui a pu écrire sous cette adresse.
+    pub addresses: Vec<(String, bool)>,
+    pub conversations: i64,
+    pub messages: i64,
+    /// Parmi `messages`, ceux d'autres contacts dans ses demandes, et les siens dans la demande de quelqu'un d'autre.
+    pub by_others: i64,
+    pub elsewhere: i64,
+    pub files: i64,
+    /// Fiches « ombres », effacées à la suite.
+    pub following: usize,
+    /// Fiches qui resteront (`others`), et leur dernière demande s'il y en a une : la même personne, ou une autre.
+    pub apart: Vec<(ContactId, Option<i64>)>,
+}
+
+/// La personne de la demande `number` ; `None` : demande inconnue.
+pub async fn preview(
+    conn: &mut PgConnection,
+    _cap: &CanErasePerson,
+    number: ConversationNumber,
+) -> Result<Option<Preview>, ErasureError> {
+    let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
+    type Row = (String, bool, Option<String>, i64, i64, i64, i64, i64);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT c.id::text, c.erased_at IS NOT NULL, c.display_name,
+                (SELECT count(*) FROM conversations WHERE contact_id = c.id), m.messages, m.by_others, m.elsewhere,
+                m.files + (SELECT count(*) FROM reply_files r JOIN conversations o ON o.id = r.conversation_id
+                            WHERE o.contact_id = c.id AND r.purged_at IS NULL)
+         FROM conversations v JOIN contacts c ON c.id = v.contact_id, LATERAL (
+           SELECT count(*) AS messages, count(*) FILTER (WHERE m.author_contact_id <> c.id) AS by_others,
+                  count(*) FILTER (WHERE o.contact_id <> c.id) AS elsewhere,
+                  coalesce(sum((SELECT count(*) FROM attachments a WHERE a.message_id = m.id AND a.purged_at IS NULL)), 0)::bigint AS files
+             FROM messages m JOIN conversations o ON o.id = m.conversation_id
+            WHERE o.contact_id = c.id OR m.author_contact_id = c.id) AS m
+         WHERE v.number = $1",
+    )
+    .bind(number)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((id, erased, name, conversations, messages, by_others, elsewhere, files)) = row else { return Ok(None) };
+    let contact = ContactId::parse(&id).map_err(|_| RepoError::Corrupt)?;
+    let addresses: Vec<(String, bool)> = sqlx::query_as(
+        "WITH written AS (
+           SELECT e.from_address AS address, bool_and(coalesce(
+                    e.auth_results->>'dmarc' = 'pass'
+                    AND lower(e.auth_results->>'dmarc_from') = split_part(lower(e.from_address::text), '@', 2)
+                    AND 'ambiguous_from' <> ALL (e.suspicion), false)) AS proven
+             FROM messages m JOIN email_meta e ON e.message_id_pk = m.id
+            WHERE m.author_contact_id = $1::uuid AND e.from_address::text <> '' GROUP BY e.from_address)
+         SELECT min(address::text), bool_or(proven) FROM (
+           SELECT address, proven FROM written
+           UNION ALL SELECT email, status = 'verified' FROM contact_emails WHERE contact_id = $1::uuid
+           UNION ALL SELECT unverified_email, false FROM contacts WHERE id = $1::uuid AND unverified_email IS NOT NULL) AS a
+         GROUP BY address ORDER BY 1",
+    )
+    .bind(&id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let linked = if erased { Vec::new() } else { linked(conn, contact).await? };
+    let mut apart: Vec<ContactId> = linked.iter().filter(|(_, shadow)| !shadow).map(|(id, _)| *id).collect();
+    let following = linked.len() - apart.len();
+    if !erased {
+        apart = others(conn, contact, &apart).await?;
+    }
+    let last: Vec<Option<i64>> = sqlx::query_scalar(
+        "SELECT (SELECT max(number) FROM conversations WHERE contact_id = o.id)
+           FROM unnest($1::uuid[]) WITH ORDINALITY AS o(id, rank) ORDER BY rank",
+    )
+    .bind(texts(&apart))
+    .fetch_all(conn)
+    .await?;
+    let apart = apart.into_iter().zip(last).collect();
+    Ok(Some(Preview {
+        contact,
+        erased,
+        name,
+        addresses,
+        conversations,
+        messages,
+        by_others,
+        elsewhere,
+        files,
+        following,
+        apart,
+    }))
 }
 
 /// Efface le contact : ré-authentification consommée (agent), toute la liste, le registre et la ligne d'audit, dans une
@@ -89,6 +184,8 @@ pub async fn erase(
     now: Timestamp,
 ) -> Result<Erased, ErasureError> {
     let mut tx = conn.begin().await?;
+    // Le rejeu refait un effacement déjà décidé : il laisse, lui aussi, les autres fiches entières.
+    let apart = reauth.map(|reauth| reauth.apart);
     let by = match cap.by() {
         Eraser::Agent(agent) => {
             let Some(reauth) = reauth else { return Err(ErasureError::Reauth) };
@@ -105,12 +202,14 @@ pub async fn erase(
         return Err(ErasureError::Busy);
     }
     let linked = linked(&mut tx, contact).await?;
-    let others: Vec<ContactId> = linked.iter().filter(|(_, shadow)| !shadow).map(|(id, _)| *id).collect();
-    if !others.is_empty() {
-        return Err(ErasureError::Linked(others));
+    let separate: Vec<ContactId> = linked.iter().filter(|(_, shadow)| !shadow).map(|(id, _)| *id).collect();
+    // Une fiche annoncée « elle reste » et devenue une ombre depuis fait refuser aussi : la page ne dit plus vrai.
+    if apart.is_some_and(|apart| linked.iter().any(|(id, shadow)| apart.contains(id) == *shadow)) {
+        return Err(ErasureError::Linked(separate));
     }
-    let shadows: Vec<ContactId> = linked.into_iter().map(|(id, _)| id).collect();
-    let links = Links { following: shadows.len(), kept: kept(&mut tx, contact).await? };
+    let shadows: Vec<ContactId> = linked.into_iter().filter(|(_, shadow)| *shadow).map(|(id, _)| id).collect();
+    let kept = others(&mut tx, contact, &separate).await?.len();
+    let links = Links { following: shadows.len(), kept };
     sqlx::query(
         "INSERT INTO erasure_followups (contact_id, queued_at)
          SELECT s, 'epoch'::timestamptz + $2 * interval '1 microsecond' FROM unnest($1::uuid[]) AS s
@@ -197,19 +296,25 @@ async fn linked(tx: &mut PgConnection, contact: ContactId) -> Result<Vec<(Contac
     rows.into_iter().map(parse).collect()
 }
 
-/// Combien d'autres fiches portent une adresse que ce contact annonce sans l'avoir prouvée (écartées par `linked_contacts`).
-async fn kept(tx: &mut PgConnection, contact: ContactId) -> Result<usize, ErasureError> {
-    let count: i64 = sqlx::query_scalar(
-        "SELECT count(DISTINCT o.contact_id) FROM contact_emails o JOIN (
+/// Les autres fiches qui restent : celles qui portent une adresse que ce contact annonce sans l'avoir prouvée (écartées
+/// par `linked_contacts`), et les fiches liées `apart`.
+async fn others(
+    tx: &mut PgConnection,
+    contact: ContactId,
+    apart: &[ContactId],
+) -> Result<Vec<ContactId>, ErasureError> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT contact_id::text FROM (SELECT o.contact_id FROM contact_emails o JOIN (
            SELECT unverified_email AS address FROM contacts WHERE id = $1::uuid
            UNION SELECT e.from_address FROM messages m JOIN email_meta e ON e.message_id_pk = m.id
                   WHERE m.author_contact_id = $1::uuid) AS a ON a.address = o.email
-          WHERE o.contact_id <> $1::uuid",
+          WHERE o.contact_id <> $1::uuid UNION SELECT unnest($2::uuid[])) AS others ORDER BY contact_id",
     )
     .bind(contact.to_string())
-    .fetch_one(tx)
+    .bind(texts(apart))
+    .fetch_all(tx)
     .await?;
-    Ok(usize::try_from(count).map_err(|_| RepoError::Corrupt)?)
+    Ok(contact_ids(ids)?)
 }
 
 /// Verrouille une fiche dans l'ordre de `erase_contact` : ses demandes, puis elle.

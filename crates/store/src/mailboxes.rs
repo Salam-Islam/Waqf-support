@@ -1,5 +1,6 @@
 //! Boîtes mail activées (P1-T2) : lignes de `mailboxes` converties en types du domaine à la lecture. Rôle `app_rw`.
 
+use domain::EmailAddress;
 use domain::auth::AuthservId;
 use domain::ids::MailboxId;
 use domain::limits;
@@ -47,6 +48,12 @@ pub struct MailboxConfig {
     pub reply_domain: String,
     /// Adresses `support+r.<conv>.<mac>@…` acceptées par le fournisseur : le jeton de réponse est lu (P1-T5c2).
     pub plus_addressing: bool,
+}
+
+/// La boîte `address` est-elle activée et en service (ses envois partent, `send_mode = 'live'`) ?
+pub async fn is_live(pool: &PgPool, address: &EmailAddress) -> Result<bool, MailboxError> {
+    let live = "SELECT EXISTS (SELECT 1 FROM mailboxes WHERE address = $1::citext AND enabled AND send_mode = 'live')";
+    Ok(sqlx::query_scalar(live).bind(address.as_str()).fetch_one(pool).await?)
 }
 
 type Row = (String, String, Option<String>, Option<String>, String, i32, String, String, Option<String>, String, bool);

@@ -45,7 +45,7 @@ async fn erase_by_admin(pool: &PgPool) -> TestResult {
     testkit::erasure::reauthenticate_admin(pool, NOW).await?;
     let (session, token) =
         (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
-    let reauth = Some(ErasureReauth { session: &session, token: &token });
+    let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[] });
     let mut conn = pool.acquire().await?;
     store::erasure::erase(&mut conn, &can_erase_person(&principal)?, reauth, ContactId::parse(NADIA)?, now()?).await?;
     Ok(())
@@ -231,7 +231,7 @@ async fn ac_p2_t8b_erasure_replay_busy_alerts() -> TestResult {
     let (pool, _db, blobs) = seeded(&dir).await?;
     let list = signed(&dir)?;
     let clock = testkit::FakeClock::new(now()?);
-    let alert = "effacement à rejouer bloqué : réponse en file, email en cours, autre fiche liée ou conflit de verrou";
+    let alert = "effacement à rejouer bloqué : réponse en file, email en cours ou conflit de verrou";
     let (capture, _guard) = support::Capture::install();
     jobs::erasure::run(
         &pool,
@@ -495,10 +495,10 @@ async fn ac_p2_t8b_fingerprint_after_email_swept() -> TestResult {
     Ok(())
 }
 
-/// Au rejeu, un contact lié à une fiche qui a une adresse vérifiée est sauté comme un refus passager (alerte au bout
-/// d'une heure) : ni lui ni l'autre n'est effacé, les suivants passent.
+/// Au rejeu, un contact lié à une fiche qui a une adresse vérifiée est effacé de nouveau (il l'avait été, P2-T8b2) ;
+/// l'autre fiche, jamais effacée, reste entière.
 #[tokio::test]
-async fn ac_p2_t8b_replay_skips_linked_contact() -> TestResult {
+async fn ac_p2_t8b_replay_spares_linked_contact() -> TestResult {
     let dir = dir("linked")?;
     let (pool, _db, blobs) = seeded(&dir).await?;
     let shadow = "0190a8f0-0000-7000-8000-0000000000c3";
@@ -512,10 +512,12 @@ async fn ac_p2_t8b_replay_skips_linked_contact() -> TestResult {
     let list = signed(&dir)?;
     list.append(&[ListEntry::Contact(ContactId::parse(shadow)?), ListEntry::Contact(ContactId::parse(NADIA)?)])?;
     let done = pass(&pool, &blobs, &list, now()?).await?;
-    assert_eq!((done.busy, done.replayed, done.failed), (1, 1, 0));
+    assert_eq!((done.busy, done.replayed, done.failed), (0, 2, 0));
     let erased: Vec<String> =
-        sqlx::query_scalar("SELECT id::text FROM contacts WHERE erased_at IS NOT NULL").fetch_all(&pool).await?;
-    assert_eq!(erased, [NADIA]);
+        sqlx::query_scalar("SELECT id::text FROM contacts WHERE erased_at IS NOT NULL ORDER BY id")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(erased, [NADIA, shadow]);
     Ok(())
 }
 
