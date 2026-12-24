@@ -655,6 +655,8 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 
 **[x] P2-T22i — Kani sans coupure** (change la CI : accord du propriétaire par carte, 22 déc. 2026, PR 308) : 30 min par part au lieu de 20 (des parts normales étaient coupées sur des runners lents, PR 291 et 304 du 22 déc. 2026) et tableau des durées complet, mesuré sur main (3 preuves absentes pesaient 400 s par défaut). Test : `ac_p2_t22i_kani_proofs_all_costed`.
 
+**[x] P2-T22j — Sorties de tests courtes** (demande du propriétaire, 24 déc. 2026 : moins de tokens) : nextest n'affiche que les échecs, les tests lents et le total ; `cargo` silencieux dans les recettes de test et de clippy. Test : `ac_p2_t22j_passing_tests_not_listed`.
+
 **Écarts entre la SPEC et le code** (relecture du 23 déc. 2026) : exigences qu'aucune tâche ne portait. Courtes, une PR chacune, aucune codée.
 - **[ ] P2-T23 — Priorité par règles** (F-CONV-3) : règles pures (ex. panne d'écran le vendredi → High), fuseau de la mosquée ; sans fuseau, pas de règle qui dépend du jour.
 - **[ ] P2-T24 — Lire et exporter le journal d'audit** (F-ADMIN-2) : écran de consultation (D18) et export à la demande (D21, propriétaire, clé), à part de l'envoi quotidien de P2-T14.
