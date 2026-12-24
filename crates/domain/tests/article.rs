@@ -292,3 +292,10 @@ fn ac_p4_t5_review_due_after_six_months() -> R {
     }
     Ok(())
 }
+
+/// P4-T5 : 182 jours pour relire, un rappel au plus par 30 jours.
+#[test]
+fn ac_p4_t5_review_delays_are_those_decided() {
+    assert_eq!(limits::KB_REVIEW_AFTER.as_secs(), 182 * 86_400);
+    assert_eq!(limits::KB_REVIEW_REMINDER_EVERY.as_secs(), 30 * 86_400);
+}
