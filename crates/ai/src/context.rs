@@ -15,6 +15,7 @@ use domain::response::forbidden;
 use domain::source::{QuestionWords, Source, SourceId};
 use domain::{Locale, limits};
 
+use crate::detector::{Detector, DetectorError, redact_checked};
 use crate::personal::Known;
 use crate::profile::Profile;
 use crate::redact::{Redacted, redact};
@@ -30,6 +31,9 @@ pub enum ContextError {
     /// Même la première source ne tient pas à côté des consignes et de la question.
     #[error("contexte trop long")]
     TooLarge,
+    /// Le second filet refuse la question, ou n'a pas pu la relire.
+    #[error("second filet : {0}")]
+    Check(DetectorError),
 }
 
 /// Aléa des marqueurs d'une seule requête : 8 octets de l'aléa sûr du système, inconnus de qui a écrit la question ou
@@ -56,6 +60,23 @@ impl Question {
     pub fn prepare(profile: &Profile, raw: &str, known: &[Known<'_>]) -> Result<Self, ContextError> {
         let (text, overflow) = clean(raw, profile.redact_max_chars());
         let masked = redact(profile, &text, known).map_err(|_| ContextError::TooLarge)?;
+        Self::cut(profile, masked, overflow, known)
+    }
+
+    /// Comme [`Question::prepare`], relue par le second filet : la seule question qu'un profil externe accepte.
+    pub async fn prepare_checked(
+        profile: &Profile,
+        raw: &str,
+        known: &[Known<'_>],
+        detector: &impl Detector,
+    ) -> Result<Self, ContextError> {
+        let (text, overflow) = clean(raw, profile.redact_max_chars());
+        let mut masked = redact_checked(profile, &[&text], known, detector).await.map_err(ContextError::Check)?;
+        Self::cut(profile, masked.pop().ok_or(ContextError::TooLarge)?, overflow, known)
+    }
+
+    /// Coupe la question masquée à la taille du profil.
+    fn cut(profile: &Profile, masked: Redacted, overflow: bool, known: &[Known<'_>]) -> Result<Self, ContextError> {
         let whole = masked.text().len();
         let sure = if overflow {
             masked.text().char_indices().nth_back(unsure_tail(known) - 1).map_or(0, |(at, _)| at)
@@ -647,8 +668,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn ac_p6_t9_large_profile_assembles_more_sources() -> R {
+    #[tokio::test]
+    async fn ac_p6_t9_large_profile_assembles_more_sources() -> R {
         let large = Profile::new(
             "gros",
             crate::profile::Hosting::External,
@@ -669,8 +690,10 @@ mod tests {
             })
             .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
         let asked = "mot ".repeat(1_000);
-        let sent = |profile: &Profile| -> Result<(usize, bool), Box<dyn std::error::Error>> {
-            let question = Question::prepare(profile, &asked, &[])?;
+        // Relue par un détecteur qui ne trouve rien : le profil externe l'exige.
+        let quiet = || crate::scripted::ScriptedDetector::new(vec![Ok(vec![])]);
+        let checked = Question::prepare_checked(&large, &asked, &[], &quiet()).await?;
+        let sent = |profile: &Profile, question| -> Result<(usize, bool), Box<dyn std::error::Error>> {
             let nonce = Nonce(NONCE);
             let context = assemble(profile, "Règles.", Locale::parse("fr")?, &sources, question, nonce)?;
             // Tout ce qui est assemblé passe la vérification de la requête, à la plus longue sortie.
@@ -683,13 +706,14 @@ mod tests {
             )?;
             Ok((context.sources.len(), context.question_cut))
         };
-        let (small, cut) = sent(&Profile::local())?;
+        let (small, cut) = sent(&Profile::local(), Question::prepare(&Profile::local(), &asked, &[])?)?;
         assert!(small < 5 && cut, "{small}");
-        assert_eq!(sent(&large)?, (5, false));
+        assert_eq!(sent(&large, checked)?, (5, false));
         // Une requête faite pour le gros profil est refusée par le petit, jamais tronquée.
-        let data = redact(&Profile::local(), "", &[])?;
+        let data = crate::detector::redact_checked(&large, &[""], &[], &quiet()).await?;
+        let data = data.first().ok_or("un texte par message")?;
         let too_long = "a".repeat(12_001);
-        assert!(ChatRequest::new(&large, &too_long, &data, 1, Reasoning::On).is_ok());
+        assert!(ChatRequest::new(&large, &too_long, data, 1, Reasoning::On).is_ok());
         let question = Question::prepare(&large, "écran", &[])?;
         let rules: &'static str = Box::leak(too_long.into_boxed_str());
         let nonce = Nonce(NONCE);

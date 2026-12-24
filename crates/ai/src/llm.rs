@@ -5,7 +5,8 @@ use std::future::Future;
 
 use domain::limits;
 
-use crate::profile::Profile;
+use crate::detector::Passed;
+use crate::profile::{Hosting, Profile};
 use crate::redact::Redacted;
 
 /// Raisonnement du modèle avant sa réponse : toujours dit explicitement (certains modèles l'activent par défaut).
@@ -20,6 +21,9 @@ pub enum Reasoning {
 pub enum LlmError {
     #[error("requête trop longue")]
     RequestTooLarge,
+    /// Le texte du contact n'a pas été relu par le second filet ([`crate::detector`]).
+    #[error("texte non contrôlé : interdit vers un modèle externe")]
+    Unchecked,
     #[error("budget du jour épuisé")]
     BudgetExhausted,
     #[error("modèle injoignable")]
@@ -47,10 +51,12 @@ pub struct ChatRequest {
     pub(crate) data: String,
     pub(crate) max_output_tokens: u32,
     pub(crate) reasoning: Reasoning,
+    checked: Option<Passed>,
 }
 
 impl ChatRequest {
     /// `data` n'existe que masqué ([`Redacted`]) ; `max_output_tokens` est ramené entre 1 et la sortie du profil.
+    /// Un profil externe exige un texte relu par le second filet ([`crate::detector::redact_checked`]).
     /// Refus si l'ensemble ne tient pas dans le profil (caractères, et jetons d'entrée estimés à côté de la sortie).
     pub fn new(
         profile: &Profile,
@@ -61,14 +67,29 @@ impl ChatRequest {
     ) -> Result<Self, LlmError> {
         let max_output_tokens = max_output_tokens.clamp(1, profile.output_tokens());
         let room = profile.context_tokens().saturating_sub(max_output_tokens);
-        let request =
-            Self { instructions: instructions.to_owned(), data: data.text().to_owned(), max_output_tokens, reasoning };
+        let request = Self {
+            instructions: instructions.to_owned(),
+            data: data.text().to_owned(),
+            max_output_tokens,
+            reasoning,
+            checked: data.checked(),
+        };
+        request.allowed(profile.hosting())?;
         if instructions.chars().count() + data.text().chars().count() > profile.request_max_chars()
             || request.input_tokens() > room
         {
             return Err(LlmError::RequestTooLarge);
         }
         Ok(request)
+    }
+
+    /// Refus si le modèle est externe et que rien ne prouve la relecture : vérifié ici et par l'adaptateur, car une requête
+    /// faite pour le modèle local peut lui être donnée.
+    pub(crate) fn allowed(&self, hosting: Hosting) -> Result<(), LlmError> {
+        match (hosting, self.checked) {
+            (Hosting::Local, _) | (Hosting::External, Some(_)) => Ok(()),
+            (Hosting::External, None) => Err(LlmError::Unchecked),
+        }
     }
 
     /// Jetons d'entrée, estimés avec prudence (`AI_BYTES_PER_TOKEN`) : ce que le budget réserve avant l'appel.

@@ -149,8 +149,12 @@ pub(crate) async fn give(
             chosen = Some(to);
             break;
         }
-        // Parti entre la lecture et le verrou : on recommence sans cette personne.
-        roster.agents.retain(|(other, _)| *other != to.agent);
+        // Parti entre la lecture et le verrou : on recommence, cette personne en absence (sa règle reste valable).
+        for (other, here) in &mut roster.agents {
+            if *other == to.agent {
+                *here = Availability::Away;
+            }
+        }
     }
     let Some(to) = chosen else { return Ok(()) };
     let opened = read(tx, &id.to_string()).await?.ok_or(RepoError::NotFound)?;
