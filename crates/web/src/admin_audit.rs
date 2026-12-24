@@ -20,7 +20,7 @@ use crate::{AppState, assets, i18n, render, with_nav};
 const FAMILIES: [(&str, &[&str]); 10] = [
     ("account", &["agent"]),
     ("team", &["team"]),
-    ("requests", &["conversation", "reply", "ack"]),
+    ("requests", &["conversation", "reply", "ack", "tracking"]),
     ("contacts", &["contact"]),
     ("settings", &["settings", "mailbox"]),
     ("reports", &["reports"]),
