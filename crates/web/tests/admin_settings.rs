@@ -355,6 +355,8 @@ async fn ac_p2_t32_signature_saved_or_explained() -> R<()> {
             "caractère non permis : Signature en français",
         ),
         (signature(0, "autre", "", ""), StatusCode::CONFLICT, "Un collègue a changé"),
+        // Version absente : jamais prise pour la version 1, en vigueur ici.
+        ("signature_fr=autre".to_owned(), StatusCode::CONFLICT, "Un collègue a changé"),
     ] {
         let (status, html) = post(&app, SIGNATURE, &admin, &form, false).await?;
         assert_eq!(status, code, "{message}");

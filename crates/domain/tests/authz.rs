@@ -4,7 +4,7 @@ use domain::authz::{self, AccountState, CanIngest, Denied, Principal};
 use domain::conversation::{Actor, ConversationStatus};
 use domain::decide::{Command, Event, State, apply, decide};
 use domain::rights::{Access, Extra, Extras, Right};
-use domain::{AgentId, ConversationId, IdError, Role, TagId, Timestamp};
+use domain::{AgentId, ConversationId, IdError, Role, TagId, TagProposalId, Timestamp};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -394,5 +394,12 @@ fn ac_p2_t26_who_proposes_a_tag() -> TestResult {
     for role in [Role::Viewer, Role::Admin, Role::Owner] {
         assert_eq!(authz::can_propose_tags(&active(3, role)?).err(), Some(Denied::Role), "{role:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t26_proposal_id_round_trips() -> Result<(), IdError> {
+    let text = "0193b5f0-0000-7000-8000-0000000000b1";
+    assert_eq!(TagProposalId::parse(text)?.as_uuid().hyphenated().to_string(), text);
     Ok(())
 }

@@ -233,3 +233,21 @@ async fn ac_p2_t26_two_holders_at_once_have_one_effect() -> R {
     assert_eq!(count(&pool, "SELECT count(*) FROM tags").await?, i64::from(accepted.is_ok()));
     Ok(())
 }
+
+/// Le plafond et les doublons se jugent sous le verrou du catalogue : tenu ailleurs, rien ne s'écrit.
+#[tokio::test]
+async fn ac_p2_t26_proposing_waits_for_the_catalogue_lock() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let ahmed = proposer(&pool, "Ahmed").await?;
+    let mut holder = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(0x7773_5f74_6167_i64) // `store::tags::CREATE_LOCK`
+        .execute(&mut *holder)
+        .await?;
+    let mut conn = pool.acquire().await?;
+    assert!(tag_proposals::propose(&mut conn, &ahmed, &labels("Heure")?, now()?).await.is_err());
+    holder.rollback().await?;
+    tag_proposals::propose(&mut conn, &ahmed, &labels("Heure")?, now()?).await?;
+    assert_eq!(count(&pool, "SELECT count(*) FROM tag_proposals").await?, 1);
+    Ok(())
+}
