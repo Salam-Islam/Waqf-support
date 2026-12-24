@@ -348,6 +348,10 @@ fn build(
             post(preferences::language).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
         .route(
+            "/preferences/availability",
+            post(preferences::availability).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
+        .route(
             "/preferences/notices",
             post(preferences::notices).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )

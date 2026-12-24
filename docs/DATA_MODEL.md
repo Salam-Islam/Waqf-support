@@ -64,7 +64,7 @@ CREATE TABLE agents (
   display_name  text   NOT NULL CHECK (length(display_name) BETWEEN 1 AND 80),
   role          agent_role NOT NULL,
   locale        text   NOT NULL DEFAULT 'fr' CHECK (locale IN ('fr','ar','en')),
-  available     boolean NOT NULL DEFAULT true,
+  available     boolean NOT NULL DEFAULT true,   -- P1-T13a : faux = en absence (choix de l'agent, pour lui seul)
   disabled_at   timestamptz,
   created_at    timestamptz NOT NULL DEFAULT now(),
   -- P2-T12f1 (0118) : avis de demande refusés par email (F-NOTIF-2) ; seuls les quatre réglables sont admis.

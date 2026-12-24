@@ -4,6 +4,8 @@
 //!
 //! Emails d'avis (P2-T12f1, F-NOTIF-2) : `POST /preferences/notices`, un champ `notice` par case cochée. Gardé en base,
 //! pour le seul compte de la session.
+//!
+//! Présence (P1-T13a, F-COLLAB-6) : `POST /preferences/availability`, valeur `here` ou `away`.
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -11,7 +13,9 @@ use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::Role;
+use domain::authz::can_assign;
 use domain::notice::{MutedNotices, Notice};
+use domain::routing::Availability;
 
 use crate::AppState;
 use crate::i18n::{LANGUAGE_COOKIE, shipped};
@@ -20,12 +24,13 @@ use crate::session::Signed;
 /// Un an, en secondes.
 const LANGUAGE_COOKIE_MAX_AGE: u32 = 31_536_000;
 
-/// Page de l'application à recharger : chemin et requête de `HX-Current-URL` s'il commence par `/c/`, `/inbox` ou
-/// `/admin/`, sinon la boîte de réception. Jamais une autre origine ni une adresse sans schéma (`//…`).
+/// Page de l'application à recharger : chemin et requête de `HX-Current-URL` si c'est une page qui porte la navigation,
+/// sinon la boîte de réception. Jamais une autre origine ni une adresse sans schéma (`//…`).
 fn back(headers: &HeaderMap) -> String {
     let current = headers.get("HX-Current-URL").and_then(|v| v.to_str().ok()).and_then(|t| url::Url::parse(t).ok());
     let path = current.as_ref().map(url::Url::path).unwrap_or_default();
-    let inside = ["/c/", "/admin/"].iter().any(|start| path.starts_with(start)) || path == "/inbox";
+    let inside = ["/c/", "/admin/", "/kb/", "/responses/", "/passkeys/"].iter().any(|start| path.starts_with(start))
+        || ["/inbox", "/search", "/reports", "/responses", "/kb", "/passkeys", "/recovery-codes"].contains(&path);
     match (inside, current.as_ref().and_then(url::Url::query)) {
         (false, _) => "/inbox".to_owned(),
         (true, Some(query)) => format!("{path}?{query}"),
@@ -33,14 +38,41 @@ fn back(headers: &HeaderMap) -> String {
     }
 }
 
-pub(crate) async fn language(headers: HeaderMap, form: Bytes) -> Response {
-    // Un seul champ attendu : deux suffisent pour refuser un formulaire qui en a plus.
-    let pairs: Vec<_> = url::form_urlencoded::parse(&form).take(2).collect();
-    let code = match pairs.as_slice() {
-        [(key, value)] if key == "value" => shipped(value),
+/// Le seul champ `value` d'un formulaire à un choix ; `None` s'il en manque ou s'il y en a d'autres.
+fn only_value(form: &[u8]) -> Option<String> {
+    // Deux champs suffisent pour refuser un formulaire qui en a trop.
+    let pairs: Vec<_> = url::form_urlencoded::parse(form).take(2).collect();
+    match pairs.as_slice() {
+        [(key, value)] if key == "value" => Some(value.to_string()),
         _ => None,
+    }
+}
+
+/// Présent ou en absence (P1-T13a, F-COLLAB-6) : l'agent ne change que sa propre présence, puis la page se recharge.
+pub(crate) async fn availability(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_assign(&principal) else { return StatusCode::FORBIDDEN.into_response() };
+    let Some(to) = only_value(&form).as_deref().and_then(Availability::parse) else {
+        return StatusCode::BAD_REQUEST.into_response();
     };
-    let Some(code) = code else { return StatusCode::BAD_REQUEST.into_response() };
+    let saved = async { store::agents::set_availability(&mut *state.pool.acquire().await?, &cap, to).await };
+    match saved.await {
+        Ok(()) => (StatusCode::OK, [("hx-redirect", back(&headers))]).into_response(),
+        Err(error) => {
+            tracing::error!(%error, "présence : erreur interne");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+pub(crate) async fn language(headers: HeaderMap, form: Bytes) -> Response {
+    let Some(code) = only_value(&form).as_deref().and_then(shipped) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
     let cookie =
         format!("{LANGUAGE_COOKIE}={code}; Path=/; Max-Age={LANGUAGE_COOKIE_MAX_AGE}; Secure; HttpOnly; SameSite=Lax");
     let Ok(to) = axum::http::HeaderValue::from_str(&back(&headers)) else {

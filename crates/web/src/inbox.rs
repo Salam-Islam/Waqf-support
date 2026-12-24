@@ -12,6 +12,7 @@ use domain::inbox::{
     AgeFilter, AssigneeFilter, ChannelFilter, InboxSort, InboxView, LanguageFilter, RelativeTime, ReplyFilter,
     neutralize_bidi, relative_time,
 };
+use domain::routing::Availability;
 use domain::tag::TagSlug;
 use domain::{AgentId, ConversationNumber, ConversationPrefix, Version};
 use store::agents::Assignable;
@@ -325,11 +326,18 @@ pub(crate) struct Nav {
     pub(crate) agent_id: String,
     pub(crate) agent: String,
     pub(crate) agent_initial: String,
+    /// Présence de l'agent (P1-T13a) ; `None` pour un lecteur, qui ne reçoit pas de demande.
+    pub(crate) availability: Option<Availability>,
 }
 
 impl Nav {
     /// `view` : la vue affichée sur les demandes.
-    fn of(principal: &Principal, counts: &ViewCounts, agent: Option<&str>, view: Option<InboxView>) -> Self {
+    fn of(
+        principal: &Principal,
+        counts: &ViewCounts,
+        agent: Option<(String, Availability)>,
+        view: Option<InboxView>,
+    ) -> Self {
         // Seul qui peut écrire une note peut être nommé : un lecteur n'a pas de vue « Mentions ».
         let mentions = domain::authz::can_note(principal).is_ok().then_some(InboxView::Mentions);
         let rail = [Some(InboxView::Mine), Some(InboxView::Unassigned), mentions, Some(InboxView::Open)];
@@ -351,10 +359,28 @@ impl Nav {
         });
         let rail = rail.collect();
         let (tools, settings) = tool_links(principal);
-        let agent = neutralize_bidi(agent.unwrap_or_default());
+        let (agent, availability) = agent.unzip();
+        let availability = availability.filter(|_| domain::authz::can_assign(principal).is_ok());
+        let agent = neutralize_bidi(agent.as_deref().unwrap_or_default());
         let agent_initial = agent.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
         let agent_id = principal.agent().to_string();
-        Self { rail, views, actions: Vec::new(), here: "", tools, settings, agent_id, agent, agent_initial }
+        Self {
+            rail,
+            views,
+            actions: Vec::new(),
+            here: "",
+            tools,
+            settings,
+            agent_id,
+            agent,
+            agent_initial,
+            availability,
+        }
+    }
+
+    /// En absence : la bande le rappelle, dès qu'elle est dépliée.
+    pub(crate) fn away(&self) -> bool {
+        self.availability == Some(Availability::Away)
     }
 
     /// La page ouverte est dans le menu « Réglages ».
@@ -368,14 +394,14 @@ impl Nav {
             let mut conn = state.pool.acquire().await?;
             let sla = inbox::SlaClock { policy: state.service.get().sla, now: state.clock.now() };
             let counts = inbox::counts(&mut conn, principal.agent(), sla).await?;
-            let agent = store::agents::display_name(&mut conn, principal.agent()).await?;
+            let agent = store::agents::name_and_availability(&mut conn, principal.agent()).await?;
             Ok::<_, RepoError>((counts, agent))
         };
         let (counts, agent) = read.await.map_err(|error| {
             tracing::error!(%error, "navigation illisible");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
-        Ok(Self { here, ..Self::of(principal, &counts, agent.as_deref(), None) })
+        Ok(Self { here, ..Self::of(principal, &counts, agent, None) })
     }
 }
 
@@ -507,7 +533,7 @@ pub(crate) async fn load_screen(
         let sla = inbox::SlaClock { policy: state.service.get().sla, now };
         let page = inbox::list(&mut conn, view, principal.agent(), after, filter, sla).await?;
         let counts = inbox::counts(&mut conn, principal.agent(), sla).await?;
-        let agent = store::agents::display_name(&mut conn, principal.agent()).await?;
+        let agent = store::agents::name_and_availability(&mut conn, principal.agent()).await?;
         // Le choix du filtre n'est offert que sur la liste de l'inbox ; à côté d'une conversation, le catalogue ne sert
         // qu'à nommer l'étiquette de la pastille.
         let catalogue = if current.is_none() || tag_id.is_some() {
@@ -564,7 +590,7 @@ pub(crate) async fn load_screen(
     };
     let me = principal.agent().to_string();
     Ok(Screen {
-        nav: Nav::of(principal, &counts, agent.as_deref(), Some(view)),
+        nav: Nav::of(principal, &counts, agent, Some(view)),
         view: view.as_str(),
         title: format!("view-{}", view.as_str()),
         heading: format!("view-{}", heading.as_str()),

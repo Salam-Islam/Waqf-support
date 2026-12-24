@@ -49,6 +49,7 @@ pub mod retention;
 pub mod richtext;
 pub mod rights;
 pub mod role;
+pub mod routing;
 pub mod script;
 pub mod search;
 pub mod service_settings;

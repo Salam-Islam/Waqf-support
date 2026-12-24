@@ -261,6 +261,8 @@ bdi { overflow-wrap: anywhere; }
 .profile-lien a:hover { background: var(--lettre); }
 .rail .profile-menu { flex: none; }
 .rail .profile-menu > summary { justify-content: center; }
+.rail .profile-menu > summary:has(.rail-absent) { flex-direction: column; gap: var(--u1); }
+.rail-absent { padding-inline: var(--u1); border-radius: var(--angle-signe); background: var(--sur-nuit-2); color: var(--nuit); font-size: var(--t-11); font-weight: var(--gras-titre); text-align: center; }
 .rail .profile-choices { inset-block-end: 0; inset-inline: calc(100% + var(--u2)) auto; min-inline-size: 13rem; color: var(--encre); font-size: var(--t-13); }
 .profile-choices .profile-nom { color: var(--encre); font-size: var(--t-14); font-weight: var(--gras-titre); }
 .liste { position: relative; display: flex; flex-direction: column; box-sizing: border-box; inline-size: var(--liste); min-block-size: 0; border-inline-end: 1px solid var(--trait-doux); background: var(--lettre); color: var(--encre); }
