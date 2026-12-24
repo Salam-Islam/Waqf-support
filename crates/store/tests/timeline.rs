@@ -90,7 +90,7 @@ async fn ac_p2_t30_events_are_typed_ordered_and_named() -> R {
     let t = Timestamp::from_unix_micros(T0 * 1_000_000)?;
     let until = Timestamp::from_unix_micros((T0 + 86_400) * 1_000_000)?;
     let by = By::Agent(agent);
-    event(&pool, &seed, 1, Event::Assigned { agent }, "agent").await?;
+    event(&pool, &seed, 1, Event::Assigned { agent, rule: None }, "agent").await?;
     event(&pool, &seed, 2, Event::Unassigned { agent }, "system").await?;
     event(&pool, &seed, 3, Event::Tagged { tag }, "agent").await?;
     event(&pool, &seed, 4, Event::Untagged { tag }, "agent").await?;
@@ -111,7 +111,7 @@ async fn ac_p2_t30_events_are_typed_ordered_and_named() -> R {
     assert_eq!(
         changes,
         vec![
-            Change::Assigned(name()),
+            Change::Assigned(name(), None),
             Change::Unassigned(name()),
             Change::Tagged(tag),
             Change::Untagged(tag),

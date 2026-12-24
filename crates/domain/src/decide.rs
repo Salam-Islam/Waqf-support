@@ -3,9 +3,10 @@
 
 use crate::authz::{CanAssign, CanIngest, CanNote, CanReception, CanRecordSend, CanReply};
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Priority, Trigger, transition};
-use crate::ids::{AgentId, ConversationId, MessageId, TagId};
+use crate::ids::{AgentId, ConversationId, MessageId, RuleId, TagId};
 use crate::limits;
 use crate::locale::Locale;
+use crate::routing::Given;
 use crate::sla::{AutoDelays, auto_due};
 use crate::timestamp::Timestamp;
 use crate::version::Version;
@@ -99,11 +100,11 @@ pub enum Command {
         cap: CanAssign,
         agent: AgentId,
     },
-    /// La répartition donne une nouvelle demande à `agent` (P1-T13d, F-COLLAB-6), au nom du système : seulement ouverte et
+    /// La répartition donne une nouvelle demande à un agent (P1-T13d, F-COLLAB-6), au nom du système : seulement ouverte et
     /// sans assigné. Refusée sans effet si quelqu'un l'a déjà.
     Route {
         cap: CanIngest,
-        agent: AgentId,
+        to: Given,
     },
     /// Rend la demande à l'équipe : plus d'assigné ; refusée sans effet s'il n'y en a pas.
     Unassign {
@@ -220,8 +221,10 @@ pub enum Event {
     InternalNoteAdded {
         author: AgentId,
     },
+    /// `rule` : la règle de répartition qui a choisi `agent` ; `None` pour le hasard ou le geste d'un agent.
     Assigned {
         agent: AgentId,
+        rule: Option<RuleId>,
     },
     /// `agent` n'est plus l'assigné, et personne ne l'est.
     Unassigned {
@@ -367,7 +370,8 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::Route { .. } if conversation.status != ConversationStatus::Open => {
             return Err(DomainError::InvalidTransition);
         }
-        Command::Assign { agent, .. } | Command::Route { agent, .. } => return Ok(vec![Event::Assigned { agent }]),
+        Command::Assign { agent, .. } => return Ok(vec![Event::Assigned { agent, rule: None }]),
+        Command::Route { to, .. } => return Ok(vec![Event::Assigned { agent: to.agent, rule: to.rule }]),
         Command::ReleaseAssignee
             if !matches!(
                 conversation.status,
@@ -502,7 +506,7 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
             | Event::PublicReplyQueued { .. }
             | Event::PublicReplySent { .. }
             | Event::PublicReplyFailed { .. } => {}
-            Event::Assigned { agent } => conversation.assignee = Some(*agent),
+            Event::Assigned { agent, .. } => conversation.assignee = Some(*agent),
             Event::Unassigned { .. } => conversation.assignee = None,
             Event::PriorityChanged { to } => conversation.priority = *to,
             Event::LanguageChanged { to } => conversation.language = Some(*to),

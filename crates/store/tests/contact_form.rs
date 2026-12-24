@@ -927,3 +927,100 @@ async fn ac_p1_t13d_form_request_skips_an_agent_who_leaves() -> TestResult {
     }
     Err("celui qui part n'a jamais été tiré".into())
 }
+
+/// Une règle de rang `position` et ses destinations : (agent ou équipe, part). Rend son identifiant.
+async fn rule(pool: &PgPool, position: i32, channel: Option<&str>, shares: &[(&str, &str, i16)]) -> TestResult<String> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO routing_rules (name, position, channel) VALUES ('r', $1, $2::conv_channel) RETURNING id::text",
+    )
+    .bind(position)
+    .bind(channel)
+    .fetch_one(pool)
+    .await?;
+    for (kind, to, percent) in shares {
+        sqlx::query(
+            "INSERT INTO routing_shares (rule_id, agent_id, team_id, percent)
+             SELECT $1::uuid, CASE $2 WHEN 'agent' THEN $3::uuid END, CASE $2 WHEN 'team' THEN $3::uuid END, $4",
+        )
+        .bind(&id)
+        .bind(kind)
+        .bind(to)
+        .bind(percent)
+        .execute(pool)
+        .await?;
+    }
+    Ok(id)
+}
+
+/// Les agents `names`, présents, dans cet ordre.
+async fn present_agents(pool: &PgPool, names: &[&str]) -> TestResult<Vec<String>> {
+    let insert = "INSERT INTO agents (email, display_name, role) SELECT n || '@example.org', n, 'agent'
+                  FROM unnest($1::text[]) WITH ORDINALITY t (n, rank) ORDER BY rank RETURNING id::text";
+    Ok(sqlx::query_scalar(insert).bind(names).fetch_all(pool).await?)
+}
+
+/// L'assigné d'une demande, et la règle que son événement garde.
+async fn given(pool: &PgPool, id: ConversationId) -> TestResult<(String, Option<String>)> {
+    let read = "SELECT payload->>'agent_id', payload->>'rule_id' FROM conversation_events
+                WHERE conversation_id = $1::uuid AND type = 'Assigned'";
+    Ok(sqlx::query_as(read).bind(id.to_string()).fetch_one(pool).await?)
+}
+
+/// P1-T13e : une règle de plus de 100 % est sautée, une règle d'un autre canal ne convient pas, une équipe donne la
+/// demande à son seul présent ; plus personne de l'équipe : le hasard, sans règle.
+#[tokio::test]
+async fn ac_p1_t13e_form_request_follows_channel_and_team_rules() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let agents = present_agents(&admin, &["a", "b", "c"]).await?;
+    let [a, b, c] = agents.as_slice() else { return Err("trois agents".into()) };
+    let team: String = sqlx::query_scalar(
+        "WITH t AS (INSERT INTO teams (name) VALUES ('t') RETURNING id),
+              m AS (INSERT INTO team_members (team_id, agent_id) SELECT t.id, unnest(ARRAY[$1, $2]::uuid[]) FROM t)
+         SELECT id::text FROM t",
+    )
+    .bind(b)
+    .bind(c)
+    .fetch_one(&admin)
+    .await?;
+    let away = "UPDATE agents SET available = false WHERE id = $1::uuid";
+    sqlx::query(away).bind(c).execute(&admin).await?;
+    rule(&admin, 1, None, &[("agent", a, 60), ("agent", c, 60)]).await?;
+    rule(&admin, 2, Some("email"), &[("agent", a, 100)]).await?;
+    let to_team = rule(&admin, 3, Some("widget"), &[("team", &team, 100)]).await?;
+    for n in 1..=4 {
+        let id = created(create(&pool, &request(n, &format!("v{n}@example.net"), MESSAGE)?, &key(n)?, now()?).await?)?;
+        assert_eq!(given(&admin, id).await?, (b.clone(), Some(to_team.clone())));
+    }
+    sqlx::query(away).bind(b).execute(&admin).await?;
+    let id = created(create(&pool, &request(5, "v5@example.net", MESSAGE)?, &key(5)?, now()?).await?)?;
+    assert_eq!(given(&admin, id).await?, (a.clone(), None), "personne de l'équipe : le hasard");
+    let to_agent = rule(&admin, 0, None, &[("agent", a, 100)]).await?;
+    let id = created(create(&pool, &request(6, "v6@example.net", MESSAGE)?, &key(6)?, now()?).await?)?;
+    assert_eq!(given(&admin, id).await?, (a.clone(), Some(to_agent)), "une personne");
+    Ok(())
+}
+
+/// P1-T13e : la seule personne d'une règle part pendant l'arrivée. Sa règle reste la bonne : le hasard, pas la suivante.
+#[tokio::test]
+async fn ac_p1_t13e_agent_leaving_never_skips_his_rule() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let agents = present_agents(&admin, &["a", "b"]).await?;
+    let [a, b] = agents.as_slice() else { return Err("deux agents".into()) };
+    rule(&admin, 1, None, &[("agent", a, 100)]).await?;
+    rule(&admin, 2, None, &[("agent", b, 100)]).await?;
+    let mut gesture = admin.begin().await?;
+    let away = "UPDATE agents SET available = false WHERE id = $1::uuid";
+    sqlx::query(away).bind(a).execute(&mut *gesture).await?;
+    let (asked, key, at) = (request(1, EMAIL, MESSAGE)?, key(1)?, now()?);
+    let arriving = tokio::spawn(async move { create(&pool, &asked, &key, at).await.map_err(|e| e.to_string()) });
+    let waiting = "SELECT count(*) FROM pg_stat_activity
+                   WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0";
+    while !arriving.is_finished() && sqlx::query_scalar::<_, i64>(waiting).fetch_one(&admin).await? == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    gesture.commit().await?;
+    assert_eq!(given(&admin, created(arriving.await??)?).await?, (b.clone(), None));
+    Ok(())
+}

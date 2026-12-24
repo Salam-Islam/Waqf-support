@@ -260,7 +260,7 @@ async fn stale_version_rejected<T: Target>(t: &T) -> TestResult {
     let version0 = state(t, id).await?;
     let assign = decide(&version0, Command::Assign { cap: handler(agent)?, agent }, now(0)?)?;
     let done = t.repo().commit(change(&assign, now(0)?)).await?;
-    assert_eq!((done.version.get(), done.events), (1, vec![Event::Assigned { agent }]));
+    assert_eq!((done.version.get(), done.events), (1, vec![Event::Assigned { agent, rule: None }]));
     let note = decide(
         &version0,
         Command::AddNote { cap: can_note(&testkit::active_principal(agent, Role::Agent)?)? },

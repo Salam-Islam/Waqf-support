@@ -134,6 +134,10 @@ async fn ac_p2_t26_merge_moves_requests_and_macros_without_duplicate_or_reorderi
     let order =
         "SELECT string_agg(id::text || updated_at::text || status_since::text, ',' ORDER BY id) FROM conversations";
     let before = text(&pool, order).await?;
+    sqlx::query("INSERT INTO routing_rules (name, position, tag_id) VALUES ('r', 1, $1::uuid)")
+        .bind(a.as_uuid().to_string())
+        .execute(&pool)
+        .await?;
     let app = app_pool(&pool).await?;
     let mut conn = app.acquire().await?;
     assert_eq!(tags::merge_counts(&mut conn, a).await?, MergeCounts { conversations: 2, responses: 2 });
@@ -155,6 +159,8 @@ async fn ac_p2_t26_merge_moves_requests_and_macros_without_duplicate_or_reorderi
     )
     .await?;
     assert_eq!(macros, "deux=b un=c+b");
+    let rule = text(&pool, "SELECT g.slug FROM routing_rules r JOIN tags g ON g.id = r.tag_id").await?;
+    assert_eq!(rule, "b", "la règle de répartition suit l'étiquette gardée (P1-T13e)");
     let events: Vec<(String, String)> = sqlx::query_as(
         "SELECT type, g.slug FROM conversation_events e JOIN tags g ON g.id = (e.payload->>'tag_id')::uuid
          WHERE e.conversation_id = $1::uuid ORDER BY e.id",
