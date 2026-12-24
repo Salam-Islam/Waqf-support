@@ -380,6 +380,12 @@ pub async fn merge(
     .execute(&mut *tx)
     .await?;
     sqlx::query("DELETE FROM conversation_tags WHERE tag_id = $1::uuid").bind(&from_id).execute(&mut *tx).await?;
+    // Les règles de répartition suivent l'étiquette gardée (F-COLLAB-6).
+    sqlx::query("UPDATE routing_rules SET tag_id = $2::uuid WHERE tag_id = $1::uuid")
+        .bind(&from_id)
+        .bind(&into_id)
+        .execute(&mut *tx)
+        .await?;
     // La cible prend la place de l'ancienne, ou disparaît si la réponse la citait déjà.
     sqlx::query(
         "UPDATE responses SET action_tags = CASE WHEN action_tags @> ARRAY[$2::uuid]

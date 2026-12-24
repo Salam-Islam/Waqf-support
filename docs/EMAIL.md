@@ -358,7 +358,7 @@ demandes ouvertes avant cette version gardent une langue vide. Limites connues :
 
 ## 7. Corpus de tests (`fixtures/mail/`)
 
-**État (15 déc. 2026).** Le corpus compte 37 fichiers `.eml` écrits à la main (aucun email réel), plus les fils de `threads/` et les cas de `quotes/` et `html/` ; l'attendu est dans `expected-parse.txt` et `expected-category.txt` (pas de `expected.json`). Ce qui suit est la cible de P1-T17.
+**État (24 déc. 2026).** Le corpus compte 72 fichiers `.eml` écrits à la main à la racine (103 avec les fils et `out/`) (aucun email réel), plus les fils de `threads/` et les cas de `quotes/` et `html/` ; l'attendu est dans `expected-parse.txt` et `expected-category.txt` (pas de `expected.json`). Ce qui suit est la cible de P1-T17.
 
 Au moins 100 fichiers `.eml` **inventés** + `expected.json` (conversation attendue, texte nouveau attendu, classification attendue) :
 Gmail web et mobile, Outlook (desktop, web, mobile), Apple Mail, Thunderbird, Yahoo, clients arabes ; FR, AR, EN, TR, UR, ID, DE ;
