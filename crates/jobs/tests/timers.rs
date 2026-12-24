@@ -582,6 +582,33 @@ async fn ac_p2_t4_auto_status_worker_runs_until_stop() -> TestResult {
     Ok(())
 }
 
+/// P2-T12a : la tâche `echeances` met en file l'avis « délai proche » (objectif par défaut 24 h, avis à 6 h de la fin),
+/// avec les objectifs des réglages, et le compte dans sa ligne de passage.
+#[tokio::test]
+async fn ac_p2_t12_deadline_task_enqueues_the_warning() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let repo = app_repo(&pool).await?;
+    let agent = agent(&pool).await?;
+    sqlx::query(
+        "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, status_since, assignee_id, created_at)
+         SELECT id, 'email', 'open', now(), $1::uuid, 'epoch'::timestamptz + $2 * interval '1 microsecond' FROM c",
+    )
+    .bind(agent.to_string())
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    let live = Live::new(ServiceSettings::default());
+    let clock = testkit::FakeClock::new(at(18 * HOUR_S)?);
+    let (capture, _guard) = support::Capture::install();
+    jobs::timers::run_auto_status(&repo, &pool, &live, &clock, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "echeances")]);
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbox WHERE kind = 'notify_agent'").fetch_one(&pool).await?;
+    assert_eq!(queued, 1);
+    Ok(())
+}
+
 /// P2-T8a : chaque passage relit les réglages. Ceux de l'application remplacent ceux du serveur, et les écrans les
 /// reçoivent ; illisibles, rien n'est fermé ni résolu.
 #[tokio::test]

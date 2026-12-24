@@ -8,8 +8,10 @@
 //! à la recevoir) et en rend le compte ; `claim` ne prend jamais ces lignes.
 
 use domain::authz::CanRecordSend;
+use domain::conversation::Priority;
 use domain::limits;
 use domain::notice::{Notice, Reader};
+use domain::sla::{SlaPolicy, warning_lead};
 use domain::timestamp::Timestamp;
 use sqlx::PgPool;
 
@@ -55,6 +57,54 @@ impl Swept {
     }
 }
 
+/// Met en file, pour l'agent assigné (actif, pas lecteur), les avis « délai de première réponse proche » (P2-T12a) des
+/// demandes ouvertes sans réponse : il reste au plus `domain::sla::warning_lead` du délai, et l'échéance n'est pas
+/// atteinte. La règle de l'échéance reste celle de `conversation_sla` (migration 0090), résolution mise hors de portée :
+/// échues avec le délai raccourci de la marge, moins celles déjà en retard. Au plus `SLA_WARNING_BATCH_MAX` par appel.
+///
+/// Une seule fois par échéance et par agent, même à deux processus : la clé d'idempotence, unique en base, nomme la
+/// demande, l'agent, la dernière résolution (une réouverture donne une nouvelle échéance) et le délai de la priorité.
+pub async fn warn_sla(pool: &PgPool, policy: &SlaPolicy, now: Timestamp) -> Result<u64, RepoError> {
+    let micros = |d: std::time::Duration| i64::try_from(d.as_micros()).map_err(|_| RepoError::Corrupt);
+    let priorities = Priority::ALL.map(Priority::as_str).to_vec();
+    let (mut delays, mut shortened) = (Vec::new(), Vec::new());
+    for priority in Priority::ALL {
+        let delay = policy.targets(priority).first_response();
+        delays.push(micros(delay)?);
+        shortened.push(micros(delay.saturating_sub(warning_lead(delay)))?);
+    }
+    // La résolution n'est pas annoncée : plus loin que le plus grand objectif réglable, elle n'est jamais atteinte.
+    let never = vec![micros(std::time::Duration::from_hours(u64::from(limits::SLA_TARGET_MAX_HOURS) * 100))?; 4];
+    let done = sqlx::query(
+        "WITH due AS (
+             SELECT conversation_id FROM conversation_sla($1, $2, $4, $5, $5) WHERE sla = 'late'
+             EXCEPT SELECT conversation_id FROM conversation_sla($1, $3, $4, $5, $5) WHERE sla = 'late')
+         INSERT INTO outbox (kind, idempotency_key, payload)
+         SELECT 'notify_agent', k.key,
+                jsonb_build_object('template', 'conversation_sla_warning', 'agent_id', a.id::text, 'about', a.id::text,
+                                   'at_us', $5::bigint, 'conversation', c.number)
+         FROM due JOIN conversations c ON c.id = due.conversation_id
+         JOIN agents a ON a.id = c.assignee_id AND a.disabled_at IS NULL AND a.role <> 'viewer'
+         JOIN unnest($1, $3) AS t(priority, delay_us) ON t.priority = c.priority::text
+         CROSS JOIN LATERAL (SELECT 'conversation_sla_warning:' || c.id || ':' || a.id || ':' || t.delay_us || '-' ||
+             coalesce((SELECT (extract(epoch FROM max(e.at)) * 1000000)::bigint FROM conversation_events e
+                       WHERE e.conversation_id = c.id AND e.type = 'StatusChanged'
+                         AND e.payload->>'status' = 'resolved'), 0) AS key) k
+         WHERE NOT EXISTS (SELECT 1 FROM outbox o WHERE o.idempotency_key = k.key)
+         LIMIT $6
+         ON CONFLICT (idempotency_key) DO NOTHING",
+    )
+    .bind(&priorities)
+    .bind(&shortened)
+    .bind(&delays)
+    .bind(&never)
+    .bind(now.as_unix_micros())
+    .bind(i64::from(limits::SLA_WARNING_BATCH_MAX))
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
+}
+
 /// Clôt les annonces perdues ou épuisées et abandonne les trop anciennes ou sans lecteur, au plus
 /// `NOTICE_SWEEP_MAX` de chaque sorte par appel. `claim` ne prend jamais ces lignes, balayées ou non.
 ///
@@ -62,7 +112,8 @@ impl Swept {
 /// encore la lire : c'est lui qu'elle concerne (`about`), ou il est administrateur ou propriétaire actif (annonces de
 /// l'équipe et du bot, sans `about` pour le bot) ; un administrateur désactivé ou rétrogradé après la mise en file ne
 /// la reçoit plus ; une mention ou une assignation (`Notice::ABOUT_CONVERSATION`) ne part qu'à l'agent lui-même, encore
-/// actif et pas lecteur, et une assignation seulement s'il a toujours la demande (sinon elle tromperait).
+/// actif et pas lecteur, et une assignation seulement s'il a toujours la demande (sinon elle tromperait) ; un avis de
+/// délai proche, seulement s'il l'a toujours et qu'elle est encore ouverte.
 /// Mêmes règles dans `claim`.
 pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Swept, RepoError> {
     let known: Vec<&str> = Notice::ALL.iter().map(|notice| notice.as_str()).collect();
@@ -117,8 +168,9 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
              WHERE o.kind = 'notify_agent' AND o.payload->>'template' = ANY($2) AND o.sent_at IS NULL
              AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
              AND (a.id IS NULL OR NOT ((a.id::text IS NOT DISTINCT FROM o.payload->>'about' AND (NOT o.payload->>'template' = ANY($4)
-                  OR (a.disabled_at IS NULL AND a.role <> 'viewer' AND (o.payload->>'template' <> 'conversation_assigned'
-                      OR EXISTS (SELECT 1 FROM conversations c WHERE c.assignee_id = a.id AND c.number::text = o.payload->>'conversation')))))
+                  OR (a.disabled_at IS NULL AND a.role <> 'viewer' AND (o.payload->>'template' NOT IN ('conversation_assigned', 'conversation_sla_warning')
+                      OR EXISTS (SELECT 1 FROM conversations c WHERE c.assignee_id = a.id AND c.number::text = o.payload->>'conversation'
+                          AND (o.payload->>'template' = 'conversation_assigned' OR c.status = 'open'))))))
                  OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner') AND NOT o.payload->>'template' = ANY($4))))
              LIMIT $3 FOR UPDATE OF o SKIP LOCKED)",
     )
@@ -150,8 +202,9 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
              AND coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
                           THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - $5::bigint * interval '1 second'
              AND ((a.id::text IS NOT DISTINCT FROM o.payload->>'about' AND (NOT o.payload->>'template' = ANY($6)
-                  OR (a.disabled_at IS NULL AND a.role <> 'viewer' AND (o.payload->>'template' <> 'conversation_assigned'
-                      OR EXISTS (SELECT 1 FROM conversations c WHERE c.assignee_id = a.id AND c.number::text = o.payload->>'conversation')))))
+                  OR (a.disabled_at IS NULL AND a.role <> 'viewer' AND (o.payload->>'template' NOT IN ('conversation_assigned', 'conversation_sla_warning')
+                      OR EXISTS (SELECT 1 FROM conversations c WHERE c.assignee_id = a.id AND c.number::text = o.payload->>'conversation'
+                          AND (o.payload->>'template' = 'conversation_assigned' OR c.status = 'open'))))))
                   OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner') AND NOT o.payload->>'template' = ANY($6)))
              ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' + $4::bigint * interval '1 second'
