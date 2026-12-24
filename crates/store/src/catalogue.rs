@@ -61,8 +61,8 @@ fn entry(admin: &CanChangeSettings, action: &'static str, id: CatalogueItemId) -
 /// Toutes les entrées, retirées comprises, par sorte, rang puis code. Vide tant que rien n'a été ajouté.
 pub async fn list(conn: &mut PgConnection) -> Result<Vec<CatalogueItem>, CatalogueStoreError> {
     let rows = sqlx::query(
-        "SELECT id::text AS id, kind, code, label_fr, label_ar, label_en, position, retired, version
-         FROM catalogue_items ORDER BY kind, position, code",
+        "SELECT id::text AS id, kind, slug, label_fr, label_ar, label_en, position, retired, version
+         FROM catalogue_items ORDER BY kind, position, slug",
     )
     .fetch_all(conn)
     .await?;
@@ -72,7 +72,7 @@ pub async fn list(conn: &mut PgConnection) -> Result<Vec<CatalogueItem>, Catalog
             Ok(CatalogueItem {
                 id: CatalogueItemId::parse(row.try_get("id")?)?,
                 kind: CatalogueKind::parse(row.try_get("kind")?)?,
-                code: CatalogueCode::parse(row.try_get("code")?)?,
+                code: CatalogueCode::parse(row.try_get("slug")?)?,
                 labels: labels(row.try_get("label_fr")?, row.try_get("label_ar")?, row.try_get("label_en")?)?,
                 position: CataloguePosition::new(position)?,
                 retired: row.try_get("retired")?,
@@ -106,9 +106,9 @@ pub async fn add(
         return Err(CatalogueStoreError::Full);
     }
     let id: String = sqlx::query_scalar(
-        "INSERT INTO catalogue_items (kind, code, label_fr, label_ar, label_en, position)
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position)
          VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (kind, code) DO NOTHING RETURNING id::text",
+         ON CONFLICT (kind, slug) DO NOTHING RETURNING id::text",
     )
     .bind(kind.as_str())
     .bind(code.as_str())

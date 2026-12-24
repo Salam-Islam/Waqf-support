@@ -599,7 +599,7 @@ erDiagram
   catalogue_items {
     uuid id PK
     text kind "product, platform ou theme"
-    text code "unique par sorte, figé"
+    text slug "le code, unique par sorte, figé"
     boolean retired "jamais supprimée"
   }
   tag_proposals {
