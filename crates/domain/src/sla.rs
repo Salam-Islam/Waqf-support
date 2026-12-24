@@ -12,6 +12,12 @@ pub fn deadline(start: Timestamp, delay: Duration) -> Option<Timestamp> {
     start.checked_add(delay).ok()
 }
 
+/// Temps restant à partir duquel on avertit qu'une échéance approche (P2-T12a) : voir `SLA_WARNING_*`.
+#[must_use]
+pub fn warning_lead(delay: Duration) -> Duration {
+    (delay / limits::SLA_WARNING_DIVISOR).max(limits::SLA_WARNING_MIN)
+}
+
 /// Réglage refusé (P2-T4c).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SlaError {
@@ -148,5 +154,20 @@ impl SlaPolicy {
             Priority::High => self.high,
             Priority::Urgent => self.urgent,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ac_p2_t12_warning_lead_is_a_quarter_at_least_fifteen_minutes() {
+        let minutes = |n: u64| Duration::from_secs(n * 60);
+        assert_eq!(warning_lead(Duration::from_hours(24)), Duration::from_hours(6));
+        assert_eq!(warning_lead(Duration::from_hours(1)), minutes(15));
+        assert_eq!(warning_lead(minutes(64)), minutes(16));
+        assert_eq!(warning_lead(minutes(56)), minutes(15));
+        assert_eq!(warning_lead(minutes(20)), minutes(15));
     }
 }

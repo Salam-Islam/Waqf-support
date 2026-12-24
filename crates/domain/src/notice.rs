@@ -45,10 +45,12 @@ pub enum Notice {
     Assigned,
     /// Une réponse de la demande a échoué pour de bon (P2-T31) : à son auteur, sinon à l'agent assigné, à lui seul.
     ReplyFailed,
+    /// Le délai de première réponse d'une demande approche (P2-T12a) : à l'agent assigné, à lui seul.
+    SlaWarning,
 }
 
 impl Notice {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -75,11 +77,12 @@ impl Notice {
         Self::Mentioned,
         Self::Assigned,
         Self::ReplyFailed,
+        Self::SlaWarning,
     ];
 
-    /// Annonces d'une demande (P1-T10c, P2-T31) : seul l'agent qu'elles visent les lit, et seulement tant que son compte est
+    /// Annonces d'une demande (P1-T10c, P2-T31, P2-T12a) : seul l'agent qu'elles visent les lit, et seulement tant que son compte est
     /// actif. La charge utile porte le numéro de la demande.
-    pub const ABOUT_CONVERSATION: [Self; 3] = [Self::Mentioned, Self::Assigned, Self::ReplyFailed];
+    pub const ABOUT_CONVERSATION: [Self; 4] = [Self::Mentioned, Self::Assigned, Self::ReplyFailed, Self::SlaWarning];
 
     /// Nom dans la charge utile de l'outbox.
     #[must_use]
@@ -111,6 +114,7 @@ impl Notice {
             Self::Mentioned => "conversation_mentioned",
             Self::Assigned => "conversation_assigned",
             Self::ReplyFailed => "conversation_reply_failed",
+            Self::SlaWarning => "conversation_sla_warning",
         }
     }
 
@@ -143,7 +147,7 @@ impl Notice {
     #[must_use]
     pub fn link(self, reader: Reader) -> Link {
         match (self, reader) {
-            (Self::Mentioned | Self::Assigned | Self::ReplyFailed, _) => Link::Conversation,
+            (Self::Mentioned | Self::Assigned | Self::ReplyFailed | Self::SlaWarning, _) => Link::Conversation,
             (Self::AccountDisabled, Reader::Concerned) => Link::None,
             (
                 Self::Login

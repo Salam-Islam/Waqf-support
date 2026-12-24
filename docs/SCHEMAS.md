@@ -255,7 +255,7 @@ flowchart TB
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés », puis y dépose la copie des réponses envoyées (`sent_copy = append`) (§6) |
 | `accuses` | si `auto_ack = true` (exige `send_replies`) | envoie les accusés de réception en file (EMAIL §4.2), avec un lien de suivi pour une demande du formulaire (P3-T1c) ; ne touche pas à la demande |
 | `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) ; rend à « Non assignées » celles d'un compte désactivé ou passé observateur |
-| `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si la clôture est allumée (`service_settings`, sinon `auto_close = true`), ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
+| `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si la clôture est allumée (`service_settings`, sinon `auto_close = true`), ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; puis met en file les avis « délai de première réponse proche » (P2-T12a, EMAIL §4.5) ; n'envoie rien elle-même |
 | `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `rapprochement` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | une fois par jour et par boîte, compare la boîte IMAP (lecture seule) au registre des emails reçus ; alerte sur un écart ou un rapport impossible (EMAIL §4.7) |
 | `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu) et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) ; sans annonce pendant 25 s, vérifie que la base répond encore, sinon change de connexion (ligne `WARN`) |
@@ -1091,7 +1091,7 @@ flowchart TB
 
 Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget, base de connaissances (les articles ont leurs règles, `domain::article`, leurs tables, `store::articles`, leurs images, `store::article_images`, leur rendu, `kb::article_html`, et un éditeur qui liste, écrit, montre l'aperçu, publie, tient les métadonnées, traduit et envoie des images, P4-T1f3b ; leurs pages publiques, `web::help_public`, et leur recherche, `web::help_search`, avec l'avis des visiteurs, `web::help_feedback`, sont éteintes par défaut), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage, le budget et l'assemblage du contexte ; `store::sources` cherche les sources, sans appelant),
 antivirus (`clamd`), stockage objet,
-rebond de notre réponse relié à sa demande (P2-T4c2), annonce « SLA proche » (P2-T12), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
+rebond de notre réponse relié à sa demande (P2-T4c2), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 
 Présent en partie seulement :
 

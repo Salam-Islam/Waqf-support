@@ -199,6 +199,12 @@ pub const SLA_RESOLUTION_DEFAULT: Duration = Duration::from_hours(72);
 pub const SLA_TARGET_MAX_HOURS: u32 = 8_760;
 /// Une demande est « bientôt en retard » quand sa prochaine échéance tombe dans cet intervalle.
 pub const SLA_SOON_WITHIN: Duration = Duration::from_hours(4);
+/// Avis « délai proche » à l'agent assigné (P2-T12a) : quand il reste un quart du délai de la politique…
+pub const SLA_WARNING_DIVISOR: u32 = 4;
+/// … et jamais moins de ce temps.
+pub const SLA_WARNING_MIN: Duration = Duration::from_mins(15);
+/// Avis mis en file au plus par passage de la tâche `echeances` ; le reste attend le passage suivant.
+pub const SLA_WARNING_BATCH_MAX: u16 = 100;
 /// IMAP (P1-T1b) : délai de toute commande (connexion comprise), puis repli en scrutation quand IDLE ne dit rien.
 pub const IMAP_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 pub const IMAP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);

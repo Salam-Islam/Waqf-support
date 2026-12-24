@@ -213,21 +213,24 @@ pub async fn run<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, pause: &mut P) {
     .await;
 }
 
-/// Tâche `echeances` : un passage d'auto-résolution (et d'auto-clôture si elle est allumée) par `WAKE_POLL_INTERVAL`,
-/// jusqu'à l'arrêt. Chaque passage relit les réglages (P2-T8a), et de nouveau avant chaque page de clôture ; illisibles, il ne
+/// Tâche `echeances` : un passage d'auto-résolution (et d'auto-clôture si elle est allumée), puis d'avis « délai proche »
+/// (P2-T12a), par `WAKE_POLL_INTERVAL`, jusqu'à l'arrêt. Chaque passage relit les réglages (P2-T8a), et de nouveau avant chaque page de clôture ; illisibles, il ne
 /// ferme rien. Une panne de base est journalisée et le passage suivant réessaie.
 pub async fn run_auto_status<C: Clock, P: Pause>(repo: &PgRepo, pool: &PgPool, live: &Live, clock: &C, pause: &mut P) {
     every(pause, limits::WAKE_POLL_INTERVAL, || async {
         let pass = async {
             let set = live.reload(pool).await?.settings;
             let (now, page) = (clock.now(), limits::WAKE_BATCH_MAX);
-            status_pass(repo, now, page, (set.close, set.delays), Some((live, pool))).await
+            let done = status_pass(repo, now, page, (set.close, set.delays), Some((live, pool))).await?;
+            // P2-T12a : les avis « délai proche », avec les objectifs en vigueur.
+            let warned = store::notices::warn_sla(pool, &set.sla, now).await?;
+            Ok::<_, RepoError>((done, warned))
         };
         let (timed, done) = pass_log::watch(Task::Deadlines, pass).await;
         match done {
-            Ok(done) => timed.done(pass_log::count(done.resolved + done.closed)),
+            Ok((done, warned)) => timed.done(pass_log::count(done.resolved + done.closed).saturating_add(warned)),
             Err(error) => {
-                tracing::warn!(%error, "auto-résolution et auto-clôture interrompues, nouvel essai au prochain passage");
+                tracing::warn!(%error, "échéances interrompues, nouvel essai au prochain passage");
                 timed.failed(0);
             }
         }
