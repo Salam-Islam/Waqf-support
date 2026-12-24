@@ -94,6 +94,11 @@ impl Line {
         self.actor.clone().unwrap_or_else(|| tr.msg(self.actor_key))
     }
 
+    /// Fin d'un report, pour `<time datetime>` : `waqf-time.js` l'écrit dans le fuseau du navigateur.
+    pub(crate) fn until(&self) -> Option<String> {
+        if let Value::Until(at) = &self.value { crate::inbox::iso_minute(at) } else { None }
+    }
+
     pub(crate) fn value(&self, tr: &Tr<'_>) -> Option<String> {
         match &self.value {
             Value::None => None,
