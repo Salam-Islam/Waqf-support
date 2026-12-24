@@ -590,6 +590,25 @@ pub(crate) async fn write_change(
         {
             return Err(RepoError::StaleVersion);
         }
+        // Échec définitif d'une réponse, envoi ou non-remise (P2-T31) : une annonce pour son auteur, sinon pour l'agent
+        // assigné, s'il est actif et pas lecteur. La clé porte le message : une seule fois par réponse, même renvoyée.
+        if let Event::PublicReplyFailed { message } = event {
+            sqlx::query(
+                "INSERT INTO outbox (kind, idempotency_key, payload)
+                 SELECT 'notify_agent', 'conversation_reply_failed:' || m.id,
+                        jsonb_build_object('template', 'conversation_reply_failed', 'agent_id', a.id::text,
+                                           'about', a.id::text, 'at_us', $2::bigint, 'conversation', c.number)
+                 FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                 JOIN agents a ON a.id IN (m.author_agent_id, c.assignee_id) AND a.disabled_at IS NULL AND a.role <> 'viewer'
+                 WHERE m.id = $1::uuid
+                 ORDER BY a.id = m.author_agent_id DESC LIMIT 1
+                 ON CONFLICT (idempotency_key) DO NOTHING",
+            )
+            .bind(message.to_string())
+            .bind(change.now.as_unix_micros())
+            .execute(&mut *tx)
+            .await?;
+        }
         if let Event::Assigned { agent } = event {
             if !crate::agents::lock_assignable(tx, &agent.to_string()).await? {
                 return Err(RepoError::AssigneeUnavailable);

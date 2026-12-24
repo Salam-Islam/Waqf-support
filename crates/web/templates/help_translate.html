@@ -1,0 +1,34 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.with("kb-translate-new", language.as_str()) }} · {{ o.title }} · {% endblock %}
+{% block main_attrs %} class="corps" data-writer="{{ writer }}"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/kb/{{ o.id }}">{{ tr.msg("kb-history-back") }}</a></p>
+<h1>{{ tr.with("kb-translate-new", language.as_str()) }}</h1>
+<p>{{ tr.msg("kb-new-intro") }}</p>
+</div>
+</header>
+{%- if let Some(why) = error %}
+<p role="alert" class="form-error" id="kb-problem" data-invalid="{{ why.1 }}" tabindex="-1" autofocus>{% include "help_refused.html" %}{% if let Some(there) = there %} <a href="/kb/{{ there }}">{{ tr.msg("kb-error-language-open") }}</a>{% endif %}</p>
+{%- endif %}
+<div class="face">
+<form class="response-form" method="post" action="/kb/{{ o.id }}/translate" hx-post="/kb/{{ o.id }}/translate" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="lang" value="{{ draft.lang }}">
+{#- La version de l'original lue en écrivant : `waqf-compose.js` la garde avec le brouillon et la remet. #}
+<input type="hidden" name="source" value="{{ source }}" data-seen>
+{%- if let Some(from) = o.follows %}
+<input type="hidden" name="since" value="{{ from }}">
+{%- endif %}
+<label>{{ tr.msg("kb-field-slug") }}
+<input name="slug" data-kept data-field="kb-field-slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help" value="{{ draft.slug }}"></label>
+<p class="hint" id="slug-help">{{ tr.msg("kb-slug-help") }}</p>
+{% include "help_fields.html" %}
+{% let full = true %}{% include "help_buttons.html" %}
+</form>
+<div>
+{% include "help_original.html" %}
+{% include "help_zone.html" %}
+</div>
+</div>
+{% endblock %}
