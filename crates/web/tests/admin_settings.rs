@@ -467,6 +467,8 @@ async fn ac_p2_t25_team_change_needs_right_and_audited() -> R<()> {
     let (_, html) = post(&app, &one, &boss, "version=9&name=+", false).await?;
     assert!(html.contains(r#"name="version" value="9""#) && html.contains("<bdi>Android TV</bdi></h3>"), "{html}");
     assert_eq!(html.matches("Il faut un nom d&#39;une seule ligne").count(), 1, "{html}");
+    let known = html.split("Nouvelle équipe").next().ok_or("page")?;
+    assert!(known.contains("Il faut un nom d&#39;une seule ligne"), "le refus est dit chez elle : {html}");
     let gone = format!("{TEAMS}/{admin}");
     assert!(post(&app, &gone, &boss, "version=1&name=+", false).await?.1.contains("Voici la version actuelle"));
     assert_eq!(post(&app, TEAMS, &boss, "name=x&member=zz", false).await?.0, StatusCode::BAD_REQUEST);
