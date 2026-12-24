@@ -1494,3 +1494,24 @@ async fn ac_p4_t4_visible_in_widget_within_60s() -> R {
     assert_eq!(reply.header("cache-control"), Some("public, max-age=30"));
     Ok(())
 }
+
+/// P4-T4b : le bulletin se lit dans la langue de la page, sinon en français.
+#[tokio::test]
+async fn ac_p4_t4_bulletin_in_the_language_of_the_page() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    sql(
+        &pool,
+        "WITH b AS (INSERT INTO bulletins (severity, status, published_at, created_by, created_at)
+                    SELECT 2, 'monitoring', now(), id, now() FROM agents LIMIT 1 RETURNING id)
+         INSERT INTO bulletin_texts (bulletin_id, locale, title, message)
+         SELECT b.id, t.l, t.title, 'x' FROM b, (VALUES ('ar', 'عطل'), ('fr', 'Panne')) AS t (l, title)",
+    )
+    .await?;
+    for (uri, shown, hidden) in [("/fr", "Panne", "عطل"), ("/ar", "عطل", "Panne"), ("/en", "Panne", "عطل")] {
+        let html = get(&app, uri, &[]).await?.html()?.to_owned();
+        assert!(html.contains(shown) && !html.contains(hidden), "{uri} : {html}");
+    }
+    Ok(())
+}
