@@ -3275,6 +3275,9 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
   await expect(queued(tab).getByText("Après l'envoi")).toBeVisible();
   await expect(chips).toHaveText(["Étiquette Horaires×", "Assigner à moi×", "Résoudre×"]);
   await expect(tab.locator("#reply-insert-note")).toContainText("Actions après l'envoi : 3");
+  // P2-T6c : le script note chaque insertion (identifiant et langue) ; sans lui, les chiffres resteraient vides.
+  const noted = `SELECT count(*) FROM conversation_events e JOIN conversations c ON c.id = e.conversation_id WHERE c.number = ${fresh} AND e.type = 'ResponseInserted'`;
+  await expect.poll(() => sql(noted)).toBe("2");
   // P1-T21d1 : Écarter, après deux insertions, rend le champ et la file d'avant la première (vides) ; Ctrl Z aussi.
   await tab.locator("#prop-discard").click();
   await expect(field).toHaveValue("");

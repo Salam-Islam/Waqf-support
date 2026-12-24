@@ -1313,3 +1313,38 @@ async fn ac_p1_t21_translation_missing_a_passage_is_late() -> R {
     }
     Ok(())
 }
+
+/// P2-T6c : seules une réponse active et une de ses langues se notent, et le journal d'une demande reste borné.
+#[tokio::test]
+async fn ac_p2_t6c_response_inserts_bounded_per_conversation() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let kb = kb(&pool).await?;
+    let agent = agent(&pool, AGENT).await?;
+    let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, true).await?;
+    let number: i64 = sqlx::query_scalar(
+        "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+                    VALUES ('support@example.org', 'reply.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support')
+                    RETURNING id),
+              c AS (INSERT INTO contacts (display_name) VALUES (NULL) RETURNING id)
+         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT c.id, b.id, 'email', 'Horaires', 'open', now() FROM c, b RETURNING number",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let number = domain::ConversationNumber::parse(&format!("WS-{number}"), &domain::ConversationPrefix::parse("WS")?)?;
+    let mut conn = pool.acquire().await?;
+    let (fr, de) = (locale("fr")?, locale("de")?);
+    assert!(!responses::record_insert(&mut conn, &agent, number, id, &de, now()?).await?);
+    for _ in 0..limits::RESPONSE_INSERTS_PER_CONVERSATION_MAX {
+        assert!(responses::record_insert(&mut conn, &agent, number, id, &fr, now()?).await?);
+    }
+    assert!(!responses::record_insert(&mut conn, &agent, number, id, &fr, now()?).await?);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM conversation_events WHERE type = 'ResponseInserted'")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(kept, i64::from(limits::RESPONSE_INSERTS_PER_CONVERSATION_MAX));
+    // Archivée, la réponse ne se note plus.
+    responses::set_state(&mut conn, Editor::Kb(&kb), id, ResponseState::Archived, now()?).await?;
+    assert!(!responses::record_insert(&mut conn, &agent, number, id, &fr, now()?).await?);
+    Ok(())
+}

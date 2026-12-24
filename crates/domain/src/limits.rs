@@ -791,6 +791,11 @@ pub const RESPONSE_LANGUAGES_MAX: usize = 30;
 /// Actions d'une macro (P1-T12e) : étiquettes posées à l'envoi, au plus. Recopiée dans le CHECK de la migration 0039 ;
 /// ne la baisser (comme `SNOOZE_CHOICES_SECS`) qu'avec une migration qui réécrit les actions stockées (DECISIONS).
 pub const RESPONSE_ACTION_TAGS_MAX: usize = 5;
+/// Insertions de réponses notées par demande (P2-T6c) : au-delà, plus rien n'est noté, le journal reste borné (deux
+/// envois simultanés peuvent la dépasser de peu).
+pub const RESPONSE_INSERTS_PER_CONVERSATION_MAX: u16 = 100;
+/// Corps de `POST /c/{number}/responses/{id}/inserted` : un code de langue.
+pub const RESPONSE_INSERTED_FORM_MAX_BYTES: usize = KIB;
 /// Formulaire de réponse (P1-T12e2) : `version`, `body`, `confirm`, puis les actions d'une macro (étiquettes,
 /// assignation, statut) et les fichiers joints vus (`file`, P1-T7d2) ; au-delà, refusé.
 pub const REPLY_FORM_MAX_FIELDS: usize = 3 + RESPONSE_ACTION_TAGS_MAX + 2 + REPLY_FILES_MAX;

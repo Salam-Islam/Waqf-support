@@ -371,7 +371,8 @@
       const at = fromField ? caret : [field.value.length, field.value.length];
       note.textContent = "";
       const chosen = lang ? `?lang=${encodeURIComponent(lang)}` : "";
-      read(`${responses.dataset.list}/${encodeURIComponent(id)}${chosen}`)
+      const address = `${responses.dataset.list}/${encodeURIComponent(id)}`;
+      read(`${address}${chosen}`)
         .then((data) => {
           // L'agent a continué d'écrire pendant la lecture : la sélection retenue ne désigne plus le même texte.
           const [start, end] =
@@ -398,6 +399,14 @@
           if (data.fallback) lines.push(`${responses.dataset.fallback} ${language(String(data.lang))}`);
           if (data.late) lines.push(`${responses.dataset.late} ${language(String(data.lang))}`);
           if (empty.length > 0) lines.push(`${responses.dataset.missing} ${list(empty)}`);
+          // Pour les chiffres de l'équipe : quelle réponse, dans quelle langue, jamais le texte. Un échec ne gêne rien.
+          fetch(`${address}/inserted`, {
+            method: "POST",
+            headers: { "HX-CSRF": document.querySelector('meta[name="csrf-token"]')?.content ?? "" },
+            body: new URLSearchParams({ lang: String(data.lang) }),
+            credentials: "same-origin",
+            redirect: "error",
+          }).catch(() => {});
           const count = queue(data.actions);
           propose(snapshot);
           if (gestures?.dataset.note) lines.unshift(gestures.dataset.note);

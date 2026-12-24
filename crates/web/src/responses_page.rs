@@ -77,6 +77,10 @@ impl Rights {
         self.reply.agent()
     }
 
+    pub(crate) fn reply(&self) -> &CanReply {
+        &self.reply
+    }
+
     pub(crate) fn editor(&self) -> Editor<'_> {
         self.kb.as_ref().map_or(Editor::Agent(&self.reply), Editor::Kb)
     }

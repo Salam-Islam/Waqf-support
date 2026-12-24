@@ -1106,6 +1106,40 @@ pub struct InsertContext {
     pub email: bool,
 }
 
+/// Note que la réponse `id`, dans la langue `lang`, a été insérée dans la demande `number` (F-REPORT-3.2) : événement
+/// `ResponseInserted`, identifiant et langue seulement, jamais de texte. La demande ne change pas (ni statut ni version).
+/// `false` : rien de noté (demande, réponse active ou langue inconnue, ou
+/// `limits::RESPONSE_INSERTS_PER_CONVERSATION_MAX` atteint).
+pub async fn record_insert(
+    conn: &mut PgConnection,
+    agent: &CanReply,
+    number: ConversationNumber,
+    id: ResponseId,
+    lang: &Locale,
+    now: Timestamp,
+) -> Result<bool, ResponsesError> {
+    let number = i64::try_from(number.get()).map_err(|_| ResponsesError::Corrupt)?;
+    let done = sqlx::query(
+        "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, actor_id, at)
+         SELECT c.id, 'ResponseInserted', jsonb_build_object('response_id', r.id::text, 'language', $3::text), 'agent',
+                $4::uuid, 'epoch'::timestamptz + $5 * interval '1 microsecond'
+         FROM conversations c, responses r
+         WHERE c.number = $1 AND r.id = $2::uuid AND r.archived_at IS NULL
+           AND EXISTS (SELECT 1 FROM response_revisions v WHERE v.response_id = r.id AND v.lang = $3)
+           AND (SELECT count(*) FROM conversation_events e
+                WHERE e.conversation_id = c.id AND e.type = 'ResponseInserted') < $6",
+    )
+    .bind(number)
+    .bind(id.as_uuid().to_string())
+    .bind(lang.as_str())
+    .bind(agent.agent().to_string())
+    .bind(now.as_unix_micros())
+    .bind(i64::from(limits::RESPONSE_INSERTS_PER_CONVERSATION_MAX))
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 /// `None` : aucune demande de ce numéro.
 pub async fn insert_context(
     conn: &mut PgConnection,
