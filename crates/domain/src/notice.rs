@@ -198,6 +198,42 @@ impl Notice {
     }
 }
 
+/// Les avis qu'un agent refuse par email (F-NOTIF-2) : parmi `Notice::ABOUT_CONVERSATION` seulement, les alertes de
+/// sécurité ne se règlent pas. On garde les refus : un futur type d'avis est reçu tant qu'on ne le décoche pas.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MutedNotices(Vec<Notice>);
+
+impl MutedNotices {
+    /// Les refus tels qu'ils sont gardés. `None` : un nom inconnu, ou d'une annonce qui ne se refuse pas.
+    #[must_use]
+    pub fn parse<'a>(muted: impl IntoIterator<Item = &'a str>) -> Option<Self> {
+        let named = Self::requests(muted)?;
+        Some(Self(Notice::ABOUT_CONVERSATION.into_iter().filter(|notice| named.contains(notice)).collect()))
+    }
+
+    /// Les refus d'après les cases restées cochées : tout avis de demande absent de `received`. Même refus que `parse`.
+    #[must_use]
+    pub fn all_but<'a>(received: impl IntoIterator<Item = &'a str>) -> Option<Self> {
+        let named = Self::requests(received)?;
+        Some(Self(Notice::ABOUT_CONVERSATION.into_iter().filter(|notice| !named.contains(notice)).collect()))
+    }
+
+    fn requests<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Vec<Notice>> {
+        names.into_iter().map(|name| Notice::ABOUT_CONVERSATION.into_iter().find(|n| n.as_str() == name)).collect()
+    }
+
+    #[must_use]
+    pub fn contains(&self, notice: Notice) -> bool {
+        self.0.contains(&notice)
+    }
+
+    /// Les noms à garder, sans doublon, dans l'ordre de `ABOUT_CONVERSATION`.
+    #[must_use]
+    pub fn names(&self) -> Vec<&'static str> {
+        self.0.iter().map(|notice| notice.as_str()).collect()
+    }
+}
+
 /// À qui parle l'annonce : à la personne concernée (« votre rôle »), ou à un autre membre (« le rôle d'un membre »).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reader {
@@ -225,6 +261,24 @@ mod tests {
         }
         assert_eq!(Notice::parse("bot_deleted"), None);
         assert_eq!(Notice::parse(""), None);
+    }
+
+    #[test]
+    fn ac_p2_t12_only_request_notices_can_be_muted() {
+        let all = Notice::ABOUT_CONVERSATION.map(Notice::as_str);
+        assert_eq!(MutedNotices::parse([]), Some(MutedNotices::default()));
+        assert_eq!(MutedNotices::all_but(all), Some(MutedNotices::default()));
+        assert_eq!(MutedNotices::all_but([]).map(|m| m.names()), Some(all.to_vec()));
+        let muted = MutedNotices::parse(["conversation_sla_warning", "conversation_assigned", "conversation_assigned"]);
+        let muted = muted.unwrap_or_default();
+        assert_eq!(muted.names(), ["conversation_assigned", "conversation_sla_warning"]);
+        assert!(muted.contains(Notice::Assigned) && !muted.contains(Notice::Mentioned));
+        let kept = MutedNotices::all_but(["conversation_mentioned", "conversation_reply_failed"]);
+        assert_eq!(kept, Some(muted));
+        for refused in ["agent_login", "team_role_changed", "bot_stopped", "inconnu", ""] {
+            assert_eq!(MutedNotices::parse([refused]), None, "{refused}");
+            assert_eq!(MutedNotices::all_but(["conversation_assigned", refused]), None, "{refused}");
+        }
     }
 
     #[test]

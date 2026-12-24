@@ -64,6 +64,16 @@ account-codes = Recovery codes
 account-codes-help = They let you back in if you lose your passkeys. A new set replaces the old one.
 account-sessions = Other sessions
 account-sessions-help = Lost or lent a device? Sign it out from here. This device stays signed in.
+notices-title = Notification emails
+notices-help = Email me when:
+notices-mentioned = someone mentions me in a note
+notices-assigned = a request is assigned to me
+notices-reply-failed = one of my replies fails to send
+notices-sla-warning = the first-reply deadline of one of my requests is near
+notices-save = Save my notifications
+notices-saved = Choice saved.
+notices-viewer = You have read-only access: no notification emails about requests are sent to you.
+notices-security = Account security alerts (sign-in, keys, roles, team) cannot be turned off: they are always sent.
 # Mois séparés par une espace, de janvier à décembre.
 months = January February March April May June July August September October November December
 add-passkey-remove-others = Remove all my other passkeys (lost or stolen device)

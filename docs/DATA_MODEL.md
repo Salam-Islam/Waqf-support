@@ -66,7 +66,11 @@ CREATE TABLE agents (
   locale        text   NOT NULL DEFAULT 'fr' CHECK (locale IN ('fr','ar','en')),
   available     boolean NOT NULL DEFAULT true,
   disabled_at   timestamptz,
-  created_at    timestamptz NOT NULL DEFAULT now()
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  -- P2-T12f1 (0118) : avis de demande refusés par email (F-NOTIF-2) ; seuls les quatre réglables sont admis.
+  muted_notices text[] NOT NULL DEFAULT '{}'
+    CHECK (cardinality(muted_notices) <= 4 AND muted_notices <@ ARRAY['conversation_mentioned',
+      'conversation_assigned', 'conversation_reply_failed', 'conversation_sla_warning'])
 );
 -- [DOM] au moins un admin actif : vérifié dans la commande DisableAgent/ChangeRole + test.
 

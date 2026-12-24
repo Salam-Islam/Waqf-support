@@ -328,3 +328,30 @@ async fn ac_p1_t10_mention_and_assignment_notices_queued() -> TestResult {
     assert_eq!(swept.ineligible, 1, "l'annonce de l'assignation est annulée");
     Ok(())
 }
+
+/// F-NOTIF-2 : qui refuse les mentions et les assignations n'a rien en file ; la mention reste enregistrée.
+#[tokio::test]
+async fn ac_p2_t12_muted_mention_and_assignment_not_queued() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let b: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role, muted_notices)
+         VALUES ('b@example.org', 'Bilal', 'agent', '{conversation_mentioned,conversation_assigned}') RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let b = AgentId::parse(&b)?;
+    let me = AgentId::parse(AGENT)?;
+    let principal = testkit::active_principal(me, Role::Agent)?;
+    let body = NoteBody::parse("@Bilal pouvez-vous voir ?")?;
+    note::add(&app, can_note(&principal)?, id, &body, &[b], Timestamp::from_unix_micros(NOW)?).await?;
+    assert_eq!(count(&pool, "SELECT count(*) FROM note_mentions").await?, 1);
+    let repo = PgRepo::new(app.clone());
+    let state = State::Opened(Box::new(repo.load(id).await?.ok_or("absente")?));
+    let at = Timestamp::from_unix_micros(NOW + 2)?;
+    let assign = decide(&state, Command::Assign { cap: can_assign(&principal)?, agent: b }, at)?;
+    repo.commit(Change { decided: &assign, now: at, outbox: &[], audit: None }).await?;
+    assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 0);
+    Ok(())
+}

@@ -1,4 +1,4 @@
-//! P1-T20d : menu du profil (langue de l'interface choisie par l'agent, déconnexion). Données inventées, domaines example.*.
+//! P1-T20d : menu du profil (langue de l'interface choisie par l'agent, déconnexion). P2-T12f1 : choix des emails d'avis. Données inventées, domaines example.*.
 
 use std::error::Error;
 use std::sync::Arc;
@@ -188,5 +188,108 @@ async fn ac_p1_t20_language_choice_without_session() -> R<()> {
     let mut forged = choose(&visitor, "en", &format!("{ORIGIN}/inbox"))?;
     forged.headers_mut().remove("HX-CSRF");
     assert_eq!(send(&app, forged).await?.0, StatusCode::FORBIDDEN, "garde CSRF");
+    Ok(())
+}
+
+fn save(who: &Agent, body: &str) -> R<Request<Body>> {
+    Ok(Request::post("/preferences/notices")
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+        .header("HX-CSRF", &who.token)
+        .header("HX-Request", "true")
+        .body(Body::from(body.to_owned()))?)
+}
+
+async fn account(app: &Router, who: &Agent) -> R<String> {
+    let req = Request::get("/passkeys")
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ACCEPT_LANGUAGE, "fr")
+        .body(Body::empty())?;
+    let (status, _, html) = send(app, req).await?;
+    assert_eq!(status, StatusCode::OK);
+    Ok(html
+        .split("aria-labelledby=\"account-notices\"")
+        .nth(1)
+        .ok_or("section")?
+        .split("</section>")
+        .next()
+        .ok_or("fin")?
+        .to_owned())
+}
+
+/// Les cases cochées de la section, dans l'ordre de la page.
+fn checked(section: &str) -> Vec<&str> {
+    section
+        .split("name=\"notice\" value=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split_once('"'))
+        .filter_map(|(value, rest)| rest.split('>').next()?.contains("checked").then_some(value))
+        .collect()
+}
+
+async fn muted(pool: &PgPool, email: &str) -> R<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT muted_notices FROM agents WHERE email = $1").bind(email).fetch_one(pool).await?)
+}
+
+const EVERY: [&str; 4] =
+    ["conversation_mentioned", "conversation_assigned", "conversation_reply_failed", "conversation_sla_warning"];
+
+#[tokio::test]
+async fn ac_p2_t12_agent_chooses_notice_emails() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let section = account(&app, &agent).await?;
+    assert_eq!(checked(&section), EVERY, "tout est coché par défaut");
+    assert!(section.contains("hx-post=\"/preferences/notices\""));
+    assert!(section.contains("ne se règlent pas"), "les alertes de sécurité sont dites non réglables : {section}");
+    let body = "notice=conversation_mentioned&notice=conversation_reply_failed";
+    let (status, _, said) = send(&app, save(&agent, body)?).await?;
+    assert_eq!((status, said.contains("enregistré") || said.contains("saved")), (StatusCode::OK, true), "{said}");
+    assert_eq!(muted(&pool, "a@example.org").await?, ["conversation_assigned", "conversation_sla_warning"]);
+    assert!(muted(&pool, "b@example.org").await?.is_empty(), "les choix d'un autre ne bougent pas");
+    let section = account(&app, &agent).await?;
+    assert_eq!(checked(&section), ["conversation_mentioned", "conversation_reply_failed"]);
+    // Plus aucune case : un formulaire vide.
+    assert_eq!(send(&app, save(&agent, "")?).await?.0, StatusCode::OK);
+    assert_eq!(muted(&pool, "a@example.org").await?, EVERY);
+    // Tout recoché.
+    let body = EVERY.map(|name| format!("notice={name}")).join("&");
+    assert_eq!(send(&app, save(&agent, &body)?).await?.0, StatusCode::OK);
+    assert!(muted(&pool, "a@example.org").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t12_bad_choice_refused_and_csrf_required() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let too_many = ["notice=conversation_assigned"; 5].join("&");
+    for body in ["notice=agent_login", "notice=x", "agent_id=1", "notice=conversation_assigned&agent_id=1", &too_many] {
+        assert_eq!(send(&app, save(&agent, body)?).await?.0, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let mut forged = save(&agent, "")?;
+    forged.headers_mut().remove("HX-CSRF");
+    assert_eq!(send(&app, forged).await?.0, StatusCode::FORBIDDEN);
+    let mut unsigned = save(&agent, "")?;
+    unsigned.headers_mut().remove(header::COOKIE);
+    assert_ne!(send(&app, unsigned).await?.0, StatusCode::OK);
+    assert!(muted(&pool, "a@example.org").await?.is_empty(), "rien n'a été écrit");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t12_viewer_has_nothing_to_choose() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let section = account(&app, &viewer).await?;
+    assert!(!section.contains("<input") && !section.contains("<form"), "{section}");
+    assert!(section.contains("lecture seule"), "{section}");
+    assert_eq!(send(&app, save(&viewer, "")?).await?.0, StatusCode::FORBIDDEN);
+    assert!(muted(&pool, "v@example.org").await?.is_empty());
     Ok(())
 }

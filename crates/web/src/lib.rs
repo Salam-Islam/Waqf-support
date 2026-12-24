@@ -344,6 +344,10 @@ fn build(
             "/preferences/language",
             post(preferences::language).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
+        .route(
+            "/preferences/notices",
+            post(preferences::notices).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
         .route("/passkeys/new", get(add_passkey::page))
         .route(
             "/passkeys/new/options",
