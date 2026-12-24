@@ -6159,13 +6159,25 @@ test("ac_p4_t1f_image_added_with_keyboard_e2e", async ({ browser }, info) => {
     // Jamais prête : la relecture s'arrête d'elle-même, et l'écran le dit.
     let looks = 0;
     await tab.route("**/kb/images/*", (route) => { looks += 1; return route.fulfill({ body: "pending" }); });
+    // Chaque pause demandée par la page est comptée : l'heure n'avance qu'une fois la réponse d'avant lue et la pause suivante posée.
+    await tab.evaluate(() => {
+      const page = window as unknown as { pauses: number };
+      const later = window.setTimeout.bind(window);
+      page.pauses = 0;
+      window.setTimeout = ((run: TimerHandler, ms?: number, ...rest: unknown[]) => {
+        if (ms === 5_000) page.pauses += 1;
+        return later(run, ms, ...rest);
+      }) as typeof window.setTimeout;
+    });
+    const pauses = () => tab.evaluate(() => (window as unknown as { pauses: number }).pauses);
     await tab.locator("#kb-image-file").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: png });
     await text.fill("Écran");
     await send.press("Enter");
     await expect(status).toContainText(words.pending);
     for (let look = 1; look <= 24; look++) {
+      await expect.poll(pauses, { intervals: [20] }).toBe(look);
       await tab.clock.runFor(5_000);
-      await expect.poll(() => looks).toBe(look);
+      await expect.poll(() => looks, { intervals: [20] }).toBe(look);
     }
     await expect(status).toContainText(words.later);
     await tab.clock.runFor(60_000);

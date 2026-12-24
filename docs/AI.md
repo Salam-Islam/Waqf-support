@@ -245,11 +245,11 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   oublie 262 noms ou plus, les prénoms courants étant dans le vocabulaire. **Prix** : sur les messages sans donnée, 27 sur 46 et 8 sur 19 ont au
   moins un mot masqué à tort ; environ 5 Go de mémoire si les deux modèles sont chargés sans compression (somme des mesures ci-dessus).
   **Limites** : phrases types peu variées, une donnée par message, et les deux premiers jeux avaient déjà été regardés.
-- **Proposé, choix du propriétaire attendu : aucun texte libre vers un profil externe.** Un détecteur n'atteindra jamais 100 %. Le modèle local
-  lirait donc le message et remplirait une fiche à choix fermés (sujet, produit, langue, étapes déjà essayées) ; le code refuse toute valeur hors
-  liste, et seule la fiche part, avec nos articles. Un nom oublié n'a alors aucun champ où passer. Prix : un détail absent des listes est perdu,
-  la demande va alors à un agent ou au modèle local. Envoyer le texte masqué resterait une option séparée, éteinte par défaut.
-- **Prévu (P6-T9e) : second filet avant un profil externe.** Règles, puis petit détecteur local qui rend des positions, puis une relecture du
+- **Vers un profil externe : une fiche, jamais le message (ADR 0026, choix du propriétaire). Prévu, P6-T9c.** Le modèle local lit le message
+  masqué et remplit une fiche à choix fermés (sujet, produit, langue, version, étapes déjà essayées) ; une valeur hors liste, et rien ne part.
+  La fiche n'a aucun champ de texte libre. Prix : un détail absent des listes est perdu ; sujet « autre » : modèle local ou agent.
+  Le second filet ci-dessous n'est donc plus nécessaire pour un profil externe ; e3 est mis de côté.
+- **Mis de côté (P6-T9e3, ADR 0026) : second filet pour du texte masqué.** Règles, puis petit détecteur local qui rend des positions, puis une relecture du
   texte masqué ; doute, panne ou délai : rien ne part. État de l'art lu le 24 déc. 2026 : des règles seules oublient surtout des noms
   (arXiv 2611.07633, anglais) ; petits détecteurs et règles, F1 0,875, 0,943 avec un modèle de 4 milliards de paramètres en vérificateur,
   0,381 pour ce modèle seul (arXiv 2606.18372, anglais) ; les noms restent faibles pour tous les outils sur 25 langues (arXiv 2606.19881).
