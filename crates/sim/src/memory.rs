@@ -111,6 +111,13 @@ pub struct MemoryRepo {
     tables: Mutex<Tables>,
 }
 
+/// Une copie indépendante, pour essayer plusieurs ordres à partir du même état (P2-T1c2).
+impl Clone for MemoryRepo {
+    fn clone(&self) -> Self {
+        Self { tables: Mutex::new(self.lock().clone()) }
+    }
+}
+
 impl Default for MemoryRepo {
     fn default() -> Self {
         Self::with_max_rows(MEMORY_MAX_ROWS)

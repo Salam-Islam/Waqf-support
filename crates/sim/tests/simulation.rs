@@ -10,15 +10,22 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 fn ac_p2_t1_sim_200_seeds_hold_invariants() -> TestResult {
     let mut crashes = 0;
     let mut sent = 0;
+    let (mut replies, mut refused, mut cancelled) = (0, 0, 0);
     for seed in 1..=200 {
         let report = run(seed, Config::default(), active_principal).map_err(|v| v.to_string())?;
         assert_eq!(report.steps, SIM_STEPS);
         crashes += report.crashes;
         sent += report.sent;
+        replies += report.replies;
+        refused += report.refused_replies;
+        cancelled += report.cancelled_replies;
     }
     // Le scénario fait vraiment ce qu'il prétend : des arrêts, des emails, des envois.
     assert!(crashes > 200, "{crashes} arrêts brutaux seulement");
     assert!(sent > 100, "{sent} envois seulement");
+    // INV-4 (AC-COLLAB-2) : des réponses acceptées, et d'autres refusées sur la même version.
+    assert!(replies > 500 && refused > 200, "{replies} réponses acceptées, {refused} refusées");
+    assert!(cancelled > 20, "{cancelled} réponses annulées seulement");
     Ok(())
 }
 

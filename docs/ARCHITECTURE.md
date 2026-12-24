@@ -126,7 +126,7 @@ domain ──► (rien d'externe sauf std, thiserror, unicode-normalization, uui
 **Existe (P2-T1a)** — **Exception pour la simulation** : la crate `sim` utilise un `MemoryRepo`, qui passe **exactement la même batterie de tests de contrat**
 que `PgRepo` (`crates/sim/tests/contract.rs` : un seul jeu de tests, exécuté sur les deux implémentations, une base neuve par test côté PostgreSQL).
 `MemoryRepo` écrit sur une copie de ses tables et ne la garde que si tout a réussi (tout ou rien, comme la transaction) ; il reprend les refus de la base par leur SQLSTATE (clé d'outbox en double ou mal formée, destinataire mal formé, lien de message, auteur de statut inconnu) et relit les tags triés comme `load`. Ses limites (aucun message, donc tout lien refusé ; audit non écrit) sont écrites en tête de `sim/src/memory.rs` ; il refuse d'écrire au-delà de `MEMORY_MAX_ROWS` lignes.
-**Existe (P2-T1b)** : le simulateur `sim::world` joue dessus 200 graines à chaque `just check`. **Existe (P2-T1c1)** : quelques graines jouées par le vrai code (`store`, `jobs`) sur PostgreSQL et comparées au modèle (`sim/tests/postgres`). **Prévu** : 1 000 graines chaque nuit (P2-T1c4, CI à décider).
+**Existe (P2-T1b)** : le simulateur `sim::world` joue dessus 200 graines à chaque `just check`. **Existe (P2-T1c1)** : quelques graines jouées par le vrai code (`store`, `jobs`) sur PostgreSQL et comparées au modèle (`sim/tests/postgres`), et deux processus croisés à chaque ordre SQL (P2-T1c2). **Prévu** : 1 000 graines chaque nuit (P2-T1c4, CI à décider).
 Partout ailleurs (tests d'intégration, `app`), seul `PgRepo` est utilisé.
 
 ## 4. Autorisation par capacités typées
