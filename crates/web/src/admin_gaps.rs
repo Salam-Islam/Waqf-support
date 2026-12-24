@@ -11,7 +11,7 @@ use store::gap_board::{self, Board, Gap};
 
 use crate::inbox::Nav;
 use crate::session::Signed;
-use crate::{AppState, i18n, render, with_nav};
+use crate::{AppState, assets, i18n, render, with_nav};
 
 #[derive(Template)]
 #[template(path = "admin_gaps.html")]
