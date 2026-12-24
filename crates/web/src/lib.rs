@@ -30,7 +30,9 @@ mod help_info;
 mod help_media;
 mod help_preview;
 mod help_public;
+mod help_search;
 mod help_shelf;
+mod help_sitemap;
 mod help_steps;
 mod history;
 mod i18n;
@@ -492,7 +494,11 @@ fn build(
         .route("/static/{file}", get(assets::serve))
         // Centre d'aide public (P4-T2a). Une adresse écrite en toutes lettres ci-dessus passe toujours avant `{lang}`.
         .route("/media/{id}", get(help_media::image))
+        .route("/robots.txt", get(help_sitemap::robots))
+        .route("/sitemap.xml", get(help_sitemap::sitemap))
         .route("/{lang}", get(help_shelf::home))
+        // `domain::article::SEARCH_SLUG` : aucune collection ne prend cette adresse.
+        .route("/{lang}/search", get(help_search::page))
         .route("/{lang}/{collection}", get(help_shelf::collection))
         .route("/{lang}/{collection}/{slug}", get(help_public::article))
         .route("/healthz", get(|| async { "ok" }))

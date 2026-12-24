@@ -15,7 +15,7 @@ use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Metadata, Subscriber};
 use web::client_ip::ClientIpSource;
-use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+use web::{CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings};
 
 type R<T> = Result<T, Box<dyn Error>>;
 type Line = BTreeMap<String, String>;
@@ -68,6 +68,10 @@ impl Subscriber for Capture {
 }
 
 fn app() -> R<Router> {
+    app_with(HelpCenter::Off)
+}
+
+fn app_with(help: HelpCenter) -> R<Router> {
     let options = sqlx::postgres::PgPoolOptions::new().acquire_timeout(std::time::Duration::from_millis(50));
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
@@ -81,7 +85,7 @@ fn app() -> R<Router> {
         sla: domain::sla::SlaPolicy::default(),
     };
     let pool = options.connect_lazy("postgres://inutilisee@127.0.0.1:1/aucune")?;
-    Ok(web::router(settings, pool, Arc::new(web::SystemClock))?)
+    Ok(web::router_with_help(settings, pool, Arc::new(web::SystemClock), help)?)
 }
 
 /// Joue une requête et rend son statut avec les lignes « requete » qu'elle a écrites.
@@ -325,5 +329,19 @@ fn ac_p4_t2_full_table_warned_once_per_window() -> R<()> {
     let window = i64::try_from(domain::limits::LOGIN_ATTEMPT_WINDOW.as_micros())?;
     flood(domain::Timestamp::from_unix_micros(start.as_unix_micros() + window)?);
     assert_eq!(warnings()?, 2, "fenêtre suivante");
+    Ok(())
+}
+
+/// P4-T2b : ce que le public cherche n'est écrit dans aucune ligne ni aucun span, même quand la recherche échoue.
+#[tokio::test]
+async fn ac_p4_t2b_searched_words_never_logged() -> R<()> {
+    let capture = Capture::default();
+    let _guard = tracing::subscriber::set_default(capture.clone());
+    let request = Request::get("/fr/search?q=motcache").header("x-waqf-client-ip", "192.0.2.1").body(Body::empty())?;
+    let reply = app_with(HelpCenter::Public)?.oneshot(request).await?;
+    assert_eq!(reply.status(), StatusCode::SERVICE_UNAVAILABLE, "base injoignable");
+    let (lines, spans) = (capture.0.lock().map_err(|_| "verrou")?, capture.1.lock().map_err(|_| "verrou")?);
+    assert!(lines.iter().any(|line| line.get("route").is_some_and(|route| route == "\"/{lang}/search\"")), "{lines:?}");
+    assert!(!format!("{lines:?}{spans:?}").contains("motcache"), "{lines:?}{spans:?}");
     Ok(())
 }

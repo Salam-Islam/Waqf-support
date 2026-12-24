@@ -1008,12 +1008,17 @@ pub const HELP_IMAGES_MAX_PER_PREFIX: u32 = 6_000;
 pub const HELP_READS_MAX: usize = 4;
 /// Images envoyées en même temps, dans tout le processus : chacune garde sa copie en mémoire jusqu'au dernier octet parti.
 pub const HELP_IMAGES_SENT_MAX: usize = 8;
+/// Les mêmes pour un seul réseau : un visiteur lent ne prend pas toutes les places.
+pub const HELP_IMAGES_SENT_MAX_PER_PREFIX: usize = 4;
+/// Images de brouillon envoyées en même temps à l'équipe, en plus : le public ne prend jamais ces places.
+pub const HELP_DRAFT_IMAGES_SENT_MAX: usize = 4;
 /// Envoi complet d'une image, au plus ; une lecture plus lente est coupée.
 pub const HELP_IMAGE_SEND_MAX: Duration = Duration::from_secs(30);
 /// Morceaux d'une image donnés au réseau et pas encore partis : en nombre, puis la taille d'un seul.
 pub const HELP_IMAGE_CHUNKS_MAX: usize = 4;
 pub const HELP_IMAGE_CHUNK_BYTES: usize = 64 * KIB;
-/// Rendus gardés en mémoire, en nombre et en octets de HTML.
+/// Rendus gardés en mémoire, en nombre et en octets : ceux des articles, et autant pour les listes (accueils, collections,
+/// `sitemap.xml`).
 pub const HELP_CACHE_MAX_PAGES: usize = 200;
 pub const HELP_CACHE_MAX_BYTES: usize = 16 * MIB;
 /// Rendus calculés en même temps.
@@ -1021,3 +1026,13 @@ pub const HELP_RENDERS_MAX: usize = 2;
 /// Attente d'une place (lecture, rendu ou image) au plus, puis 503.
 pub const HELP_PLACE_WAIT: Duration = Duration::from_secs(2);
 pub const HELP_DESCRIPTION_MAX_CHARS: usize = 160;
+/// Une liste sert aussi longtemps sans relire la base : un article dépublié en part après ce délai.
+pub const HELP_LISTS_KEPT: Duration = Duration::from_secs(10);
+/// Recherches du public en même temps : chacune relit tous les textes d'une langue (P4-T2b, 0,1 s pour 300 articles).
+pub const HELP_SEARCHES_MAX: usize = 2;
+/// Réponses montrées pour une recherche.
+pub const HELP_SEARCH_RESULTS_MAX: usize = 20;
+/// Mots montrés avant le mot trouvé, dans l'extrait d'une réponse.
+pub const HELP_EXCERPT_WORDS_BEFORE: usize = 6;
+/// `sitemap.xml` : au-delà, les articles suivants n'y sont pas. Un article en trois langues y prend environ 1,5 Kio.
+pub const HELP_SITEMAP_MAX_BYTES: usize = 8 * MIB;

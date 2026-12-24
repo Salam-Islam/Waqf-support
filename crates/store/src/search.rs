@@ -107,7 +107,7 @@ pub async fn find(conn: &mut PgConnection, query: &Query, since: Option<Timestam
 
 /// Motif `LIKE` qui trouve `words` n'importe où : `\`, `%` et `_` échappés (caractère d'échappement par défaut, `\`),
 /// pour que `LIKE` dise exactement ce que disait `strpos` ; une valeur liée, jamais du SQL construit.
-fn contains_pattern(words: &str) -> String {
+pub(crate) fn contains_pattern(words: &str) -> String {
     let mut pattern = String::with_capacity(words.len() + 2);
     pattern.push('%');
     for c in words.chars() {

@@ -23,9 +23,14 @@
 {%- else %}
 <h1 lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">{{ tr.msg("help-name") }}</h1>
 {%- endif %}
+{%- let text = "" %}
+{%- if !single %}
+{% include "aide_champ.html" %}
+{%- endif %}
 {%- for shelf in shelves %}
 {%- if single %}
 <h1 lang="{{ shelf.lang }}"><bdi>{{ shelf.title }}</bdi></h1>
+{% include "aide_champ.html" %}
 {%- else %}
 <h2 lang="{{ shelf.lang }}"><a href="{{ shelf.path }}"><bdi>{{ shelf.title }}</bdi></a></h2>
 {%- endif %}

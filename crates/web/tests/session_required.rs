@@ -22,7 +22,7 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 /// Routes servies sans session, et rien d'autre. En ajouter une se décide (SECURITY §3), une par une.
-const PUBLIC: [&str; 19] = [
+const PUBLIC: [&str; 22] = [
     "GET /",
     "GET /healthz",
     "GET /invitation/{token}",
@@ -30,11 +30,15 @@ const PUBLIC: [&str; 19] = [
     // Centre d'aide public (P4-T2a) : 404 tant que `help_center = "off"`, comme ici.
     "GET /media/{id}",
     "GET /readyz",
+    // Toujours servi ; il interdit tout tant que le centre d'aide n'est pas `public` (P4-T2b).
+    "GET /robots.txt",
+    "GET /sitemap.xml",
     "GET /static/{file}",
     "GET /tasksz",
     "GET /{lang}",
     "GET /{lang}/{collection}",
     "GET /{lang}/{collection}/{slug}",
+    "GET /{lang}/search",
     "POST /invitation/{token}/options",
     "POST /invitation/{token}/passkey",
     "POST /login/finish",

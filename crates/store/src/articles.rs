@@ -10,7 +10,7 @@
 
 use domain::article::{
     ArticleBody, ArticleError, ArticleSlug, ArticleState, ArticleText, ArticleTitle, ArticleVersion, EditStep,
-    PublishStep, may_cite,
+    PublishStep, SEARCH_SLUG, may_cite,
 };
 use domain::article_info::{AppRange, ArticleInfo, Authority, Codes, Validity};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
@@ -240,6 +240,9 @@ pub async fn create_collection(
     now: Timestamp,
 ) -> Result<CollectionId, ArticlesError> {
     let titles = titles_json(titles)?;
+    if slug.as_str() == SEARCH_SLUG {
+        return Err(ArticlesError::SlugTaken);
+    }
     let mut tx = conn.begin().await?;
     still_publisher(&mut tx, publisher, now).await?;
     room(&mut tx, "SELECT count(*) FROM kb_collections", limits::KB_COLLECTIONS_MAX).await?;

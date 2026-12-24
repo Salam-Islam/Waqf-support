@@ -1,9 +1,10 @@
 //! Images du centre d'aide public (P4-T2a, SPEC F-KB-1) à `/media/{id}`, et ce que toutes ses adresses partagent : le
 //! réglage, la limite par IP, l'`ETag`. Le public ne lit aucune session ; seul l'aperçu d'une image de brouillon la lit.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Extension;
@@ -31,7 +32,8 @@ use tokio::time::Instant;
 use crate::attachment::COPY_CSP;
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
 use crate::frame::OwnPolicy;
-use crate::help_public::Cache;
+use crate::help_public::{Cache, Rendered};
+use crate::help_shelf::Lists;
 use crate::rate_limit::{RateLimiter, Verdict};
 use crate::{AppState, HelpCenter, no_store, session};
 
@@ -45,12 +47,18 @@ pub(crate) struct Help {
     pub(crate) mode: HelpCenter,
     pub(crate) pages: Gate,
     images: Gate,
-    pub(crate) cache: Arc<Cache>,
+    pub(crate) cache: Arc<Rendered>,
+    /// Accueils, collections et plan du site, gardés `HELP_LISTS_KEPT`.
+    pub(crate) lists: Lists,
     pub(crate) renders: Arc<Semaphore>,
     /// Lectures publiques de la base en cours.
     reads: Arc<Semaphore>,
-    /// Images en cours d'envoi.
-    sending: Arc<Semaphore>,
+    /// Recherches en cours, parmi ces lectures.
+    pub(crate) searches: Arc<Semaphore>,
+    /// Images en cours d'envoi au public.
+    sending: Sending,
+    /// Images de brouillon en cours d'envoi à l'équipe.
+    drafts: Arc<Semaphore>,
 }
 
 impl Help {
@@ -59,10 +67,13 @@ impl Help {
             mode,
             pages: Gate { ips: RateLimiter::help_pages(), networks: RateLimiter::help_pages_prefix() },
             images: Gate { ips: RateLimiter::help_images(), networks: RateLimiter::help_images_prefix() },
-            cache: Arc::new(Cache::new(limits::HELP_CACHE_MAX_PAGES, limits::HELP_CACHE_MAX_BYTES)),
+            cache: Arc::new(Cache::new(|page| page.html.as_str().len())),
+            lists: Cache::new(|(_, page)| page.len()),
             renders: Arc::new(Semaphore::new(limits::HELP_RENDERS_MAX)),
             reads: Arc::new(Semaphore::new(limits::HELP_READS_MAX)),
-            sending: Arc::new(Semaphore::new(limits::HELP_IMAGES_SENT_MAX)),
+            searches: Arc::new(Semaphore::new(limits::HELP_SEARCHES_MAX)),
+            sending: Sending::new(),
+            drafts: Arc::new(Semaphore::new(limits::HELP_DRAFT_IMAGES_SENT_MAX)),
         }
     }
 
@@ -88,6 +99,37 @@ pub(crate) async fn place(places: &Arc<Semaphore>) -> Result<OwnedSemaphorePermi
     }
 }
 
+/// Les places d'envoi du public : `HELP_IMAGES_SENT_MAX` en tout, `HELP_IMAGES_SENT_MAX_PER_PREFIX` par réseau.
+struct Sending {
+    all: Arc<Semaphore>,
+    /// Seulement les réseaux qui tiennent ou attendent une place.
+    networks: Mutex<HashMap<IpHash, Arc<Semaphore>>>,
+}
+
+impl Sending {
+    fn new() -> Self {
+        Self { all: Arc::new(Semaphore::new(limits::HELP_IMAGES_SENT_MAX)), networks: Mutex::default() }
+    }
+
+    /// Une place du réseau, puis une place commune : un réseau qui attend la sienne n'en prend aucune aux autres.
+    async fn place(&self, network: IpHash) -> Result<[OwnedSemaphorePermit; 2], StatusCode> {
+        let own = place(&self.network(network)?).await?;
+        Ok([own, place(&self.all).await?])
+    }
+
+    fn network(&self, network: IpHash) -> Result<Arc<Semaphore>, StatusCode> {
+        // Verrou empoisonné (jamais : aucune panique sous le verrou) : refus, par prudence.
+        let mut networks = self.networks.lock().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        // Une place tenue ou attendue garde son sémaphore ; seul ici, il ne sert plus.
+        networks.retain(|_, places| Arc::strong_count(places) > 1);
+        if networks.len() >= limits::RATE_LIMIT_ENTRIES_MAX && !networks.contains_key(&network) {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        let places = networks.entry(network);
+        Ok(Arc::clone(places.or_insert_with(|| Arc::new(Semaphore::new(limits::HELP_IMAGES_SENT_MAX_PER_PREFIX)))))
+    }
+}
+
 /// Aucune connexion libre à temps : 503, à retenter ; toute autre panne : 500.
 async fn connection(pool: &PgPool) -> Result<PoolConnection<Postgres>, StatusCode> {
     pool.acquire().await.map_err(|error| match error {
@@ -106,8 +148,8 @@ pub(crate) struct Gate {
 }
 
 impl Gate {
-    /// Une requête de plus pour l'IP du client et son réseau : 400 sans IP sûre, 429 au-delà d'une limite.
-    pub(crate) fn hit(&self, state: &AppState, headers: &HeaderMap, peer: Peer) -> Result<(), StatusCode> {
+    /// Une requête de plus pour l'IP du client et son réseau, rendu : 400 sans IP sûre, 429 au-delà d'une limite.
+    pub(crate) fn hit(&self, state: &AppState, headers: &HeaderMap, peer: Peer) -> Result<IpHash, StatusCode> {
         let peer = peer.map(|Extension(ConnectInfo(addr))| addr);
         let ip = client_ip(&state.settings.client_ip, headers, peer).ok_or(StatusCode::BAD_REQUEST)?;
         let key = &state.settings.ip_hash_key;
@@ -117,7 +159,7 @@ impl Gate {
         let now = state.clock.now();
         // Comme la connexion : une IP déjà bloquée n'use pas la limite de son réseau.
         if self.ips.hit(hash, now) == Verdict::Allowed && self.networks.hit(prefix, now) == Verdict::Allowed {
-            Ok(())
+            Ok(prefix)
         } else {
             Err(StatusCode::TOO_MANY_REQUESTS)
         }
@@ -138,10 +180,12 @@ pub(crate) fn failed(error: &dyn fmt::Display) -> StatusCode {
 }
 
 /// Hors du mode `public`, aucun moteur de recherche.
-pub(crate) fn robots(mode: HelpCenter, mut res: Response) -> Response {
-    if mode != HelpCenter::Public {
-        res.headers_mut().insert("x-robots-tag", HeaderValue::from_static("noindex, nofollow"));
-    }
+pub(crate) fn robots(mode: HelpCenter, res: Response) -> Response {
+    if mode == HelpCenter::Public { res } else { noindex(res) }
+}
+
+pub(crate) fn noindex(mut res: Response) -> Response {
+    res.headers_mut().insert("x-robots-tag", HeaderValue::from_static("noindex, nofollow"));
     res
 }
 
@@ -169,8 +213,8 @@ pub(crate) async fn image(
     let mode = state.help.mode;
     let served = async {
         if mode != HelpCenter::Off {
-            state.help.images.hit(&state, &headers, peer)?;
-            if let Some(shown) = public_image(&state, &headers, id).await? {
+            let network = state.help.images.hit(&state, &headers, peer)?;
+            if let Some(shown) = public_image(&state, &headers, network, id).await? {
                 return Ok(Some(robots(mode, shown)));
             }
         }
@@ -188,6 +232,7 @@ pub(crate) async fn image(
 async fn public_image(
     state: &AppState,
     headers: &HeaderMap,
+    network: IpHash,
     id: ArticleImageId,
 ) -> Result<Option<Response>, StatusCode> {
     let mut reading = state.help.read(&state.pool).await?;
@@ -200,7 +245,7 @@ async fn public_image(
     if known(headers, &tag) {
         return Ok(Some(cached(headers, &tag, ())));
     }
-    let place = place(&state.help.sending).await?;
+    let place = state.help.sending.place(network).await?;
     let mut reading = state.help.read(&state.pool).await?;
     let png = article_images::for_public(&mut reading.conn, id, state.clock.now()).await;
     drop(reading);
@@ -219,14 +264,14 @@ async fn draft_image(
     drop(conn);
     let signed = signed.map_err(|error| failed(&error))?;
     let Some(Ok(editor)) = signed.map(|signed| can_edit_help_center(&signed.principal)) else { return Ok(None) };
-    let place = place(&state.help.sending).await?;
+    let place = place(&state.help.drafts).await?;
     let mut conn = connection(&state.pool).await?;
     let png = article_images::for_editor(&mut conn, &editor, id).await.map_err(|error| failed(&error))?;
     Ok(png.and_then(|png| picture(png, place)))
 }
 
 /// Une image enfermée, comme la copie d'une pièce jointe (`attachment`) ; seul un PNG part.
-fn picture(png: Vec<u8>, place: OwnedSemaphorePermit) -> Option<Response> {
+fn picture(png: Vec<u8>, place: impl Send + 'static) -> Option<Response> {
     if FileKind::sniff(&png) != FileKind::Png {
         failed(&"la copie rangée n'est pas un PNG");
         return None;
@@ -260,7 +305,7 @@ impl AsRef<[u8]> for Chunk {
 /// l'ait mis dans sa file : peu de morceaux y sont à la fois, et la fin n'est dite que quand tous sont partis. Au-delà de
 /// `within`, le corps finit en erreur et la connexion est coupée. Pas de `Content-Length` : le serveur web cesserait de
 /// lire le corps dès le dernier morceau, avant son départ.
-fn sent(png: Vec<u8>, place: OwnedSemaphorePermit, within: Duration) -> Body {
+fn sent(png: Vec<u8>, place: impl Send + 'static, within: Duration) -> Body {
     let end = Instant::now() + within;
     let rooms = Arc::new(Semaphore::new(limits::HELP_IMAGE_CHUNKS_MAX));
     let start = Some((Bytes::from(png), place));
@@ -299,6 +344,37 @@ mod tests {
             assert_eq!(res.headers()[ETAG], "\"a\"");
             assert_eq!(res.headers()[CACHE_CONTROL], "public, max-age=300");
         }
+        Ok(())
+    }
+
+    /// Un réseau ne tient que ses places, une image finie les rend, et un réseau absent n'est plus retenu.
+    #[tokio::test(start_paused = true)]
+    async fn ac_p4_t2b_network_places_returned_and_forgotten() -> R {
+        let sending = Sending::new();
+        let network =
+            |n: usize| u32::try_from(n).map(|n| IpHash::from_bytes([n.to_be_bytes(); 8].concat().try_into().unwrap()));
+        let mut held = Vec::new();
+        for _ in 0..limits::HELP_IMAGES_SENT_MAX_PER_PREFIX {
+            held.push(sending.place(network(1)?).await.map_err(|s| s.to_string())?);
+        }
+        assert_eq!(sending.place(network(1)?).await.err(), Some(StatusCode::SERVICE_UNAVAILABLE));
+        assert_eq!(
+            sending.all.available_permits(),
+            limits::HELP_IMAGES_SENT_MAX - held.len(),
+            "un refus ne garde rien"
+        );
+        held.pop();
+        held.push(sending.place(network(1)?).await.map_err(|s| s.to_string())?);
+        drop(held);
+        let _other = sending.place(network(2)?).await.map_err(|s| s.to_string())?;
+        assert_eq!(sending.networks.lock().map_err(|_| "verrou")?.len(), 1, "le réseau 1 est oublié");
+        // Table pleine de réseaux servis : un nouveau attend son tour, un connu passe.
+        let mut all = Vec::new();
+        for n in 3..limits::RATE_LIMIT_ENTRIES_MAX + 2 {
+            all.push(sending.network(network(n)?).map_err(|s| s.to_string())?);
+        }
+        assert_eq!(sending.network(network(1)?).err(), Some(StatusCode::SERVICE_UNAVAILABLE));
+        assert!(sending.network(network(2)?).is_ok());
         Ok(())
     }
 
