@@ -3781,6 +3781,7 @@ test("ac_p1_t22_menus_stay_on_a_phone_screen", async ({ browser }, info) => {
 });
 
 test("ac_p1_t22_other_pages_share_the_navigation_e2e", async ({ browser }, info) => {
+  test.setTimeout(60_000); // une douzaine de pages, dans quatre rendus chacune
   // P1-T22e : les pages hors des demandes gardent la navigation, au même endroit que sur les demandes ; rien ne déborde, un
   // seul bouton plein, axe sans violation, menus, palette, aide et Échap au clavier. Français et arabe, clair et sombre.
   const member = sql(`INSERT INTO agents (email, display_name, role) VALUES ('idriss.t22@example.org', 'Idriss Benabdallah', 'agent')
