@@ -10,7 +10,8 @@
 
 use domain::audit::{AuditActor, AuditCode, AuditValue};
 use domain::authz::CanPublishBot;
-use domain::bot::{Change, Message, TextAt, diff};
+use domain::bot::Message;
+use domain::bot::graph::{BlockId, FlowId, GraphChange, TextOf, compare};
 use domain::response::{AllowedLinks, ResponseError};
 use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
 use kb::bot_format::{self, FormatError};
@@ -65,8 +66,8 @@ pub async fn rollback(
     Err(BotStoreError::Busy)
 }
 
-/// origine, langues, plan, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur.
-type Row = (String, Vec<String>, String, String, Vec<u8>, Vec<u8>, String, Option<String>);
+/// origine, langues, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur.
+type Row = (String, Vec<String>, String, Vec<u8>, Vec<u8>, String, Option<String>);
 
 /// Empreintes (contenu, enregistrement, en hexadécimal) et auteur notés à l'audit ; `None` si l'audit n'en a pas une seule.
 type Audited = Option<(String, String, Option<String>)>;
@@ -97,7 +98,7 @@ async fn once(
         return Err(if (1..live).contains(&target) { BotStoreError::NeedsApproval } else { BotStoreError::NoVersion });
     }
     let row: Row = sqlx::query_as(
-        "SELECT origin, languages, plan, texts, content_digest, record_digest, note, author_id::text FROM bot_versions
+        "SELECT origin, languages, texts, content_digest, record_digest, note, author_id::text FROM bot_versions
          WHERE number = $1",
     )
     .bind(target)
@@ -109,7 +110,7 @@ async fn once(
     )
     .fetch_one(&mut *tx)
     .await?;
-    let (origin, languages, plan, texts, content, record, note, author) = row;
+    let (origin, languages, texts, content, record, note, author) = row;
     // L'ancienne version telle que sa mise en ligne l'a enregistrée : une ligne réécrite en base n'est pas remise.
     let codes: Vec<&str> = languages.iter().map(String::as_str).collect();
     let digest = content_of(&codes, texts.as_bytes());
@@ -126,7 +127,7 @@ async fn once(
     if digest != ask.seen {
         return Err(BotStoreError::Changed);
     }
-    match bot_format::read(texts.as_bytes(), allowed) {
+    match bot_format::read_graph_file(texts.as_bytes(), allowed) {
         Ok(_) => {}
         Err(FormatError::Response(ResponseError::LinkNotAllowed)) => return Err(BotStoreError::LinkRefused),
         Err(_) => return Err(BotStoreError::Corrupt),
@@ -134,19 +135,21 @@ async fn once(
     quota(&mut tx, editor.agent(), "rollback", limits::BOT_ROLLBACK_PER_DAY_MAX, now).await?;
     let marks = marks(texts.as_bytes(), pending.as_bytes())?;
     let new = NewVersion { origin: "rollback", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
-    let number = write_version(&mut tx, new, &Stored { languages, plan, texts }, &digest, now).await?;
+    let number = write_version(&mut tx, new, &Stored { languages, texts }, &digest, now).await?;
     sqlx::query("DELETE FROM bot_discarded").execute(&mut *tx).await?;
     sqlx::query(
-        "INSERT INTO bot_discarded (version, change, topic, place, response_id, lang)
-         SELECT $1, change, topic, place, response_id::uuid, lang
-         FROM unnest($2::text[], $3::bigint[], $4::text[], $5::text[], $6::text[])
-              WITH ORDINALITY AS m(change, topic, place, response_id, lang, i)
+        "INSERT INTO bot_discarded (version, change, flow, block, place, button, response_id, lang)
+         SELECT $1, change, flow, block, place, button, response_id::uuid, lang
+         FROM unnest($2::text[], $3::bigint[], $4::bigint[], $5::text[], $6::smallint[], $7::text[], $8::text[])
+              WITH ORDINALITY AS m(change, flow, block, place, button, response_id, lang, i)
          ORDER BY i",
     )
     .bind(number)
     .bind(marks.iter().map(|m| m.change).collect::<Vec<_>>())
-    .bind(marks.iter().map(|m| m.topic).collect::<Vec<_>>())
+    .bind(marks.iter().map(|m| m.flow).collect::<Vec<_>>())
+    .bind(marks.iter().map(|m| m.block).collect::<Vec<_>>())
     .bind(marks.iter().map(|m| m.place).collect::<Vec<_>>())
+    .bind(marks.iter().map(|m| m.button).collect::<Vec<_>>())
     .bind(marks.iter().map(|m| m.response.clone()).collect::<Vec<_>>())
     .bind(marks.iter().map(|m| m.lang.clone()).collect::<Vec<_>>())
     .execute(&mut *tx)
@@ -162,15 +165,31 @@ pub struct Discarded {
     /// La version créée par le retour.
     pub version: i64,
     pub change: String,
-    pub topic: Option<i64>,
+    pub flow: Option<i64>,
+    pub block: Option<i64>,
     pub place: Option<String>,
+    /// Rang du bouton dont le libellé diffère, à partir de 0.
+    pub button: Option<i16>,
     pub response: Option<String>,
     pub lang: Option<String>,
 }
 
-/// Sortes d'écart et places d'un texte : les listes des CHECK de la migration 0046.
-const CHANGES: [&str; 7] = ["added", "removed", "moved", "text", "kind", "mark", "response"];
-const PLACES: [&str; 3] = ["welcome", "label", "message"];
+/// Sortes d'écart et places d'un texte : les listes des CHECK de la migration 0128.
+const CHANGES: [&str; 12] = [
+    "flow_added",
+    "flow_removed",
+    "flow_moved",
+    "flow_name",
+    "flow_kind",
+    "block_order",
+    "block_added",
+    "block_removed",
+    "kind",
+    "links",
+    "text",
+    "response",
+];
+const PLACES: [&str; 2] = ["block", "button"];
 
 impl Discarded {
     /// Ce que l'audit garde de l'écart : codes et identifiants.
@@ -184,10 +203,12 @@ impl Discarded {
             ("mark", AuditValue::Int(self.id)),
             ("change", code(&CHANGES, &self.change)?),
         ];
-        out.extend(self.topic.map(|topic| ("topic", AuditValue::Int(topic))));
+        out.extend(self.flow.map(|flow| ("flow", AuditValue::Int(flow))));
+        out.extend(self.block.map(|block| ("block", AuditValue::Int(block))));
         if let Some(place) = &self.place {
             out.push(("place", code(&PLACES, place)?));
         }
+        out.extend(self.button.map(|button| ("button", AuditValue::Int(i64::from(button)))));
         if let Some(response) = &self.response {
             let id = ResponseId::parse(response).map_err(|_| BotStoreError::Corrupt)?;
             out.push(("response", AuditValue::Id(id.as_uuid())));
@@ -203,7 +224,7 @@ impl Discarded {
 /// jusqu'à la mise en ligne, qui ne le compte pas.
 pub async fn discarded(conn: &mut PgConnection) -> Result<Vec<Discarded>, BotStoreError> {
     Ok(sqlx::query_as(
-        "SELECT id, version, change, topic, place, response_id::text AS response, lang FROM bot_discarded ORDER BY id",
+        "SELECT id, version, change, flow, block, place, button, response_id::text AS response, lang FROM bot_discarded ORDER BY id",
     )
     .fetch_all(conn)
     .await?)
@@ -221,7 +242,7 @@ pub async fn confirm(conn: &mut PgConnection, editor: &CanPublishBot, id: i64, s
     }
     let gone: Discarded = sqlx::query_as(
         "DELETE FROM bot_discarded WHERE id = $1
-         RETURNING id, version, change, topic, place, response_id::text AS response, lang",
+         RETURNING id, version, change, flow, block, place, button, response_id::text AS response, lang",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
@@ -248,7 +269,7 @@ pub(crate) async fn blocked(tx: &mut Transaction<'_, Postgres>, next: &[u8]) -> 
     Ok(left.iter().any(|d| {
         changes.iter().any(|m| {
             m.change == d.change
-                && m.topic == d.topic
+                && (m.flow, m.block, m.button) == (d.flow, d.block, d.button)
                 && m.place == d.place.as_deref()
                 && m.response == d.response
                 && m.lang == d.lang
@@ -257,45 +278,24 @@ pub(crate) async fn blocked(tx: &mut Transaction<'_, Postgres>, next: &[u8]) -> 
 }
 
 /// Un écart écarté par le retour : codes et identifiants, jamais de texte.
+#[derive(Default)]
 struct Mark {
     change: &'static str,
-    topic: Option<i64>,
+    flow: Option<i64>,
+    block: Option<i64>,
     place: Option<&'static str>,
+    button: Option<i16>,
     response: Option<String>,
     lang: Option<String>,
 }
 
 /// Les écarts de la version remise (`restored`) au contenu des changements en attente sans leurs gestes (`pending`) :
-/// ceux du plan, puis chaque texte de réponse citée par les deux qui diffère dans une langue. Les liens ne sont pas
+/// ceux du graphe, puis chaque texte de réponse citée par les deux qui diffère dans une langue. Les liens ne sont pas
 /// relus : ce contenu peut en citer un sorti de la liste, et c'est souvent la raison du retour.
 fn marks(restored: &[u8], pending: &[u8]) -> Result<Vec<Mark>, BotStoreError> {
-    let (before, old) = bot_format::read_for_compare(restored).map_err(|_| BotStoreError::Corrupt)?;
-    let (after, new) = bot_format::read_for_compare(pending).map_err(|_| BotStoreError::Corrupt)?;
-    let mark = |change, topic: Option<domain::bot::TopicId>, place, lang: Option<String>| Mark {
-        change,
-        topic: topic.map(|t| i64::from(t.get())),
-        place,
-        response: None,
-        lang,
-    };
-    let mut out: Vec<Mark> = diff(&before, &after)
-        .into_iter()
-        .map(|change| match change {
-            Change::Added(id) => mark("added", Some(id), None, None),
-            Change::Removed(id) => mark("removed", Some(id), None, None),
-            Change::Moved(id) => mark("moved", Some(id), None, None),
-            Change::Kind(id) => mark("kind", Some(id), None, None),
-            Change::Mark(id) => mark("mark", Some(id), None, None),
-            Change::Text { at, locale } => {
-                let (topic, place) = match at {
-                    TextAt::Welcome => (None, "welcome"),
-                    TextAt::Label(id) => (Some(id), "label"),
-                    TextAt::Message(id) => (Some(id), "message"),
-                };
-                mark("text", topic, Some(place), Some(locale.as_str().to_owned()))
-            }
-        })
-        .collect();
+    let (before, old) = bot_format::read_graph_for_compare(restored).map_err(|_| BotStoreError::Corrupt)?;
+    let (after, new) = bot_format::read_graph_for_compare(pending).map_err(|_| BotStoreError::Corrupt)?;
+    let mut out: Vec<Mark> = compare(&before, &after).into_iter().map(mark).collect::<Result<_, _>>()?;
     for (id, texts) in &new {
         let Some((_, kept)) = old.iter().find(|(o, _)| o == id) else { continue };
         let mut langs: Vec<&String> = texts.iter().chain(kept).map(|(l, _)| l).collect();
@@ -306,12 +306,43 @@ fn marks(restored: &[u8], pending: &[u8]) -> Result<Vec<Mark>, BotStoreError> {
         for lang in langs.into_iter().filter(|l| text(texts, l) != text(kept, l)) {
             out.push(Mark {
                 change: "response",
-                topic: None,
-                place: None,
                 response: Some(id.as_uuid().to_string()),
                 lang: Some(lang.clone()),
+                ..Mark::default()
             });
         }
     }
     Ok(out)
+}
+
+/// Un écart de graphe en code et identifiants.
+fn mark(change: GraphChange) -> Result<Mark, BotStoreError> {
+    let flow = |change, id: FlowId| Ok(Mark { change, flow: Some(i64::from(id.get())), ..Mark::default() });
+    let block = |change, id: BlockId| Ok(Mark { change, block: Some(i64::from(id.get())), ..Mark::default() });
+    match change {
+        GraphChange::FlowAdded(id) => flow("flow_added", id),
+        GraphChange::FlowRemoved(id) => flow("flow_removed", id),
+        GraphChange::FlowMoved(id) => flow("flow_moved", id),
+        GraphChange::FlowName(id) => flow("flow_name", id),
+        GraphChange::FlowKind(id) => flow("flow_kind", id),
+        GraphChange::BlockOrder(id) => flow("block_order", id),
+        GraphChange::BlockAdded(id) => block("block_added", id),
+        GraphChange::BlockRemoved(id) => block("block_removed", id),
+        GraphChange::Kind(id) => block("kind", id),
+        GraphChange::Links(id) => block("links", id),
+        GraphChange::Text { block, at, locale } => {
+            let (place, button) = match at {
+                TextOf::Block => ("block", None),
+                TextOf::Button(rank) => ("button", Some(i16::try_from(rank).map_err(|_| BotStoreError::Corrupt)?)),
+            };
+            Ok(Mark {
+                change: "text",
+                block: Some(i64::from(block.get())),
+                place: Some(place),
+                button,
+                lang: Some(locale.as_str().to_owned()),
+                ..Mark::default()
+            })
+        }
+    }
 }
