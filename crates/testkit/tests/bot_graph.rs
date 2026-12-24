@@ -27,6 +27,6 @@ fn ac_p5_t3_test_relabel_targets_named_button() -> TestResult {
     assert_eq!(id.get(), 2);
     let fr = Locale::parse("fr")?;
     let labels: Vec<_> = buttons.iter().map(|b| b.label.entries().to_vec()).collect();
-    assert_eq!(labels, [vec![(fr.clone(), Label::parse("Connexion")?)], vec![(fr, Label::parse("Autre sujet")?)]]);
+    assert_eq!(labels, [vec![(fr, Label::parse("Connexion")?)], vec![(fr, Label::parse("Autre sujet")?)]]);
     Ok(())
 }
