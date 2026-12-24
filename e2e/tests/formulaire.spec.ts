@@ -34,17 +34,17 @@ async function host(page: Page, port: number) {
   return page.frameLocator("iframe");
 }
 
-for (const lang of ["fr", "ar", "en"] as const) {
-  test(`ac_p3_t2_rtl_snapshot_${lang}`, async ({ page, context }, info) => {
+for (const [name, lang] of [["ac_p3_t2_rtl_snapshot_fr", "fr"], ["ac_p3_t2_rtl_snapshot_ar", "ar"], ["ac_p3_t2_rtl_snapshot_en", "en"]] as const) {
+  test(name, async ({ page, context }, info) => {
     const problems: string[] = [];
     page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
     page.on("pageerror", (error) => problems.push(String(error)));
-    const checked = async (name: string) => {
+    const checked = async (shot: string) => {
       const axe = await new AxeBuilder({ page }).analyze();
       expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      expect(overflow, `${name} : rien ne déborde`).toBeLessThanOrEqual(0);
-      await page.screenshot({ path: info.outputPath(`formulaire-${name}.png`), fullPage: true });
+      expect(overflow, `${shot} : rien ne déborde`).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: info.outputPath(`formulaire-${shot}.png`), fullPage: true });
     };
     const w = words[lang];
     for (const width of [1440, 360]) {
