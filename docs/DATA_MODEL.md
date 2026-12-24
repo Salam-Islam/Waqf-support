@@ -5,8 +5,8 @@
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
 > Tables **Prévues** (6) : `drafts`, `redirects`, `bulletins`,
-> `kb_feedback`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
-> (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
+> `kb_feedback`, `ai_runs`, `ai_feedback`. Table **existante mais jamais lue ni écrite par le code** : `settings`
+> (créée par 0001 en avance).
 > L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Le type `kb_status` **Existe** (0096). Le type `kb_authority` **Existe** (0099). Les types `bulletin_status`, `ai_task` et `ai_verdict`
 > sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
 
