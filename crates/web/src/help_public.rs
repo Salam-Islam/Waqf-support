@@ -330,7 +330,7 @@ fn article_page<'a>(
 }
 
 /// Page d'erreur dans la langue de l'adresse ; un article caché ou inconnu, une adresse mal écrite : la même.
-fn refused(tr: i18n::Tr<'_>, status: StatusCode) -> Response {
+pub(crate) fn refused(tr: i18n::Tr<'_>, status: StatusCode) -> Response {
     let (lang, dir) = (tr.lang().to_owned(), tr.dir());
     let missing = status == StatusCode::NOT_FOUND;
     let mut res = no_store(crate::render(&MissingPage { tr, lang, dir, noindex: true, missing }));

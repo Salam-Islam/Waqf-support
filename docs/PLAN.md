@@ -714,8 +714,8 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
   - **[x] P4-T2a2 — Page d'un article** (`web::help_public`, `kb::summary`) : `/{lang}/{collection}/{slug}`, `hreflang`, `canonical`, données structurées, rendu gardé en mémoire, feuille `waqf-aide.css`. Tests : `ac_p4_t2_*`.
   - **[x] P4-T2a3 — Accueil et collections** (`web::help_shelf`) : `/{lang}` et `/{lang}/{collection}`, liens du fil d'Ariane. Tests : `ac_p4_t2_*`.
 - **[x] P4-T2b — Recherche, `sitemap.xml`, `robots.txt`** (F-HC-2, `web::help_search`, `web::help_sitemap`) : `/{lang}/search?q=` sans migration (mesure dans DECISIONS), plan du site en `public` seulement ; places d'envoi d'image par réseau et pour l'équipe ; accueil, collections et plan du site gardés 10 s, faits hors du fil des requêtes. Tests : `ac_p4_t2b_*`.
-- **[ ] P4-T2c — « Cet article vous a-t-il aidé ? »** (F-HC-3).
-- **[ ] P4-T2d — Lighthouse** FR et AR. Tests : AC-HC-2.
+- **[x] P4-T2c — « Cet article vous a-t-il aidé ? »** (F-HC-3, `web::help_feedback`, `store::article_feedback`, migration 0116) : Oui ou Non et commentaire facultatif sous l'article, sans script ni cookie, 10 par heure et par IP ; totaux et 20 derniers commentaires sur la page de l'article dans l'outil (D13) ; 180 jours, 100 000 au plus. Tests : `ac_p4_t2c_*`.
+- **[~] P4-T2d — Lighthouse** FR et AR (AC-HC-2). Mesuré à la main le 24 déc. 2026 (Lighthouse 13.9.1, mobile et bureau) : article FR et AR à 100 en SEO et en accessibilité ; accueil et collections à 92 en SEO faute de description, ajoutée depuis (`ac_p4_t2d_lists_describe_themselves`). Reste : la même mesure en CI, qui demande l'accord du propriétaire (outil de plus et changement de la CI).
 **[ ] P4-T3 — Outils d'export et d'import Intercom** (MIGRATION_INTERCOM §2), rapport, redirections 301. Tests : AC-HC-1 sur un export de test fourni par l'association.
 **[ ] P4-T4 — Bulletins** (F-BULLETIN), affichage en moins de 60 s, liaison et réponse groupée avec aperçu. Tests : AC-BULLETIN-1, `ac_p4_t4_visible_in_widget_within_60s`.
 **[ ] P4-T5 — Rappels de relecture et traductions à mettre à jour.**

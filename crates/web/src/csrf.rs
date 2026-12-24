@@ -71,13 +71,22 @@ pub(crate) fn issue(key: &CsrfKey, headers: &HeaderMap, rng: &mut impl SecretRng
     Some(Issued { token: BASE64URL_NOPAD.encode(&tag), set_cookie })
 }
 
-/// Raison d'un refus, journalisée sans aucune donnée de la requête.
-fn refusal(state: &AppState, headers: &HeaderMap) -> Option<&'static str> {
+/// La requête vient-elle d'une autre origine que la nôtre ? Seule protection d'une route publique sans cookie ni
+/// session (P4-T2c).
+pub(crate) fn foreign(state: &AppState, headers: &HeaderMap) -> Option<&'static str> {
     if headers.get("sec-fetch-site").is_some_and(|v| v != "same-origin") {
         return Some("sec-fetch-site");
     }
     if headers.get(ORIGIN).is_none_or(|v| v != state.settings.public_origin.as_str()) {
         return Some("origin");
+    }
+    None
+}
+
+/// Raison d'un refus, journalisée sans aucune donnée de la requête.
+fn refusal(state: &AppState, headers: &HeaderMap) -> Option<&'static str> {
+    if let Some(reason) = foreign(state, headers) {
+        return Some(reason);
     }
     let Some(nonce) = cookie_nonce(headers) else { return Some("cookie") };
     let token = headers.get("hx-csrf").and_then(|v| BASE64URL_NOPAD.decode(v.as_bytes()).ok());

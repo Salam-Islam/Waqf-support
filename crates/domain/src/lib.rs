@@ -2,6 +2,7 @@
 
 pub mod ack;
 pub mod article;
+pub mod article_feedback;
 pub mod article_image;
 pub mod article_info;
 pub mod attachment;

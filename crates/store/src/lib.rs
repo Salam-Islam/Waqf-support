@@ -4,6 +4,7 @@ pub mod access_purge;
 pub mod access_reset;
 pub mod ack;
 pub mod agents;
+pub mod article_feedback;
 pub mod article_images;
 pub mod article_shelf;
 pub mod articles;
