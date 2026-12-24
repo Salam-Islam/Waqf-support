@@ -1044,6 +1044,11 @@ setting-sla_urgent_resolution_hours = resolution, urgent priority
 settings-warn-sent = A sent file loses its content; its name and size stay in the request.
 settings-warn-never-closed = Automatic closing is set to “never”: requests do not close, so their sent files will not be deleted.
 settings-pace = Closing starts within a minute, deletion within the hour, then in small batches. Setting “never” again stops the rest.
+help-search = Search
+help-search-label = Search the help centre
+help-search-none = No answer contains all these words. Try a single word.
+help-search-long = Write { $v } characters at most.
+help-search-more = These are the first { $v } answers. Add a word to narrow the search.
 
 # Effacement d'une personne (P2-T8b2)
 erase-link = Erase this person

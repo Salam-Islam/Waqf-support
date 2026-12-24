@@ -1075,6 +1075,11 @@ setting-sla_urgent_resolution_hours = الحل، أولوية عاجلة
 settings-warn-sent = يفقد الملف المُرسل محتواه، ويبقى اسمه وحجمه في الطلب.
 settings-warn-never-closed = الإغلاق التلقائي مضبوط على «أبدًا»: لا تُغلق الطلبات، ولذلك لن تُحذف ملفاتها المُرسلة.
 settings-pace = يبدأ الإغلاق خلال دقيقة والحذف خلال ساعة، ثم على دفعات صغيرة. وإعادة الضبط على «أبدًا» توقف الباقي.
+help-search = بحث
+help-search-label = ابحث في مركز المساعدة
+help-search-none = لا توجد إجابة تحتوي على كل هذه الكلمات. جرّب كلمة واحدة.
+help-search-long = اكتب { $v } حرف على الأكثر.
+help-search-more = هذه أول { $v } إجابة. أضف كلمة لتضييق البحث.
 
 # Effacement d'une personne (P2-T8b2)
 erase-link = محو بيانات هذا الشخص
