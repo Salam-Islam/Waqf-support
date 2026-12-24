@@ -125,6 +125,10 @@ fn french(notice: Notice) -> Lines {
             same("Mention dans la demande {n}", "Un collègue vous a nommé dans une note interne de la demande {n}.")
         }
         Notice::Assigned => same("Demande assignée : {n}", "La demande {n} vous a été assignée."),
+        Notice::ReplyFailed => same(
+            "Réponse à vérifier : demande {n}",
+            "Une réponse sur la demande {n} n'a pas pu être envoyée ou remise : elle n'est peut-être pas arrivée. Ouvrez la demande avant de la renvoyer.",
+        ),
     }
 }
 
@@ -182,6 +186,10 @@ fn arabic(notice: Notice) -> Lines {
         }
         Notice::Mentioned => same("إشارة إليك في الطلب {n}", "أشار إليك أحد الزملاء في ملاحظة داخلية على الطلب {n}."),
         Notice::Assigned => same("طلب مُسند إليك: {n}", "أُسند إليك الطلب {n}."),
+        Notice::ReplyFailed => same(
+            "ردّ يحتاج إلى التحقق: الطلب {n}",
+            "تعذّر إرسال أحد الردود على الطلب {n} أو تسليمه، وقد لا يكون قد وصل. يُرجى فتح الطلب قبل إعادة الإرسال.",
+        ),
     }
 }
 
@@ -262,6 +270,10 @@ fn english(notice: Notice) -> Lines {
             same("Mentioned in request {n}", "A teammate mentioned you in an internal note on request {n}.")
         }
         Notice::Assigned => same("Request assigned to you: {n}", "Request {n} has been assigned to you."),
+        Notice::ReplyFailed => same(
+            "Reply to check: request {n}",
+            "A reply on request {n} could not be sent or delivered: it may not have arrived. Open the request before sending it again.",
+        ),
     }
 }
 
@@ -411,6 +423,17 @@ mod tests {
         let (_, body) = text(Notice::Login, Reader::Concerned, &fr, "https://x.example", None).ok_or("vide")?;
         assert!(body.contains("propriétaire"), "{body}");
         assert_eq!(text(Notice::Assigned, Reader::Concerned, &fr, "https://x.example", None), None);
+        for (code, subject) in [
+            ("fr", "Réponse à vérifier : demande WS-12"),
+            ("ar", "ردّ يحتاج إلى التحقق: الطلب WS-12"),
+            ("en", "Reply to check: request WS-12"),
+        ] {
+            let locale = Locale::parse(code)?;
+            let (got, body) = text(Notice::ReplyFailed, Reader::Concerned, &locale, "https://x.example", Some("WS-12"))
+                .ok_or("vide")?;
+            assert_eq!(got, subject);
+            assert!(body.contains("https://x.example/c/WS-12\r\n"), "ac_p2_t31 : {body}");
+        }
         Ok(())
     }
 
