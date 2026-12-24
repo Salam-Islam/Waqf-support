@@ -165,9 +165,15 @@ CREATE TABLE sessions (
 -- dernière vue de chaque compte (dernière activité, page « Équipe ») ; une invitation, utilisée ou non, 30 jours après son expiration.
 -- Une session 'recovery' (code de récupération, 15 min) ne sert qu'à ajouter une passkey : `authn` la refuse ailleurs.
 
--- État : Existe (migration 0001). Destination d'une règle de répartition (P1-T13e) ; rien ne l'écrit avant P2-T25a.
-CREATE TABLE teams (id uuid PRIMARY KEY DEFAULT uuidv7(), name text NOT NULL UNIQUE);
--- État : Existe (migration 0001). Lue à chaque arrivée par `store::routing` (P1-T13e) ; rien ne l'écrit avant P2-T25a.
+-- État : Existe (migrations 0001 et 0124, P2-T25a, `store::teams`). Destinations d'une règle de répartition (F-COLLAB-6).
+CREATE TABLE teams (
+  id         uuid PRIMARY KEY DEFAULT uuidv7(),
+  name       text NOT NULL CHECK (name ~ '^[^[:cntrl:]]{1,60}$'),
+  version    bigint NOT NULL DEFAULT 1,              -- refuse l'enregistrement d'une page périmée
+  retired_at timestamptz                             -- retirée : sans membre, son nom est libre
+);
+CREATE UNIQUE INDEX teams_active_name ON teams (lower(name)) WHERE retired_at IS NULL;
+-- État : Existe (migration 0001). Membres : des agents assignables quand on les choisit ; relus à chaque répartition.
 CREATE TABLE team_members (team_id uuid REFERENCES teams(id) ON DELETE CASCADE,
                            agent_id uuid REFERENCES agents(id) ON DELETE CASCADE,
                            PRIMARY KEY (team_id, agent_id));
