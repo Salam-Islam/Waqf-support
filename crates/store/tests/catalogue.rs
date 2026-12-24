@@ -70,6 +70,8 @@ async fn ac_p2_t33_retired_code_stays_readable(pool: PgPool) -> R {
     let stale = catalogue::update(&mut conn, &admin, id, &labels("x", "y", "z")?, first, 1).await;
     assert!(matches!(stale, Err(CatalogueStoreError::Stale)));
     catalogue::set_retired(&mut conn, &admin, id, false).await?;
+    let ranks: Vec<u16> = catalogue::list(&mut conn).await?.iter().map(|i| i.position.get()).collect();
+    assert_eq!(ranks, vec![2, 1]);
     assert_eq!(audits(&pool, "catalogue.added").await?, 2);
     assert_eq!(audits(&pool, "catalogue.retired").await?, 1);
     assert_eq!(audits(&pool, "catalogue.updated").await?, 1);

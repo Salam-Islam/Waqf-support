@@ -83,6 +83,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ac_p2_t33_item_id_keeps_its_value() {
+        let text = "018f0000-0000-7000-8000-000000000001";
+        let id = crate::CatalogueItemId::parse(text).map(|id| id.as_uuid().hyphenated().to_string());
+        assert_eq!(id, Ok(text.to_owned()));
+    }
+
+    #[test]
     fn ac_p2_t33_code_and_position_are_bounded() {
         assert!(CatalogueCode::parse("tv-mosquee").is_ok());
         assert_eq!(CatalogueCode::parse("Télé"), Err(CatalogueError::Code));

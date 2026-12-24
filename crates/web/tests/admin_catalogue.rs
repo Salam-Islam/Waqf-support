@@ -64,6 +64,10 @@ async fn account(pool: &PgPool, email: &str, role: &str, session: Option<u8>) ->
 async fn send(app: &Router, req: Request<Body>) -> R<(StatusCode, String)> {
     let res = app.clone().oneshot(req).await?;
     let status = res.status();
+    // Après une écriture, la réponse n'a pas de corps : la redirection htmx en tient lieu.
+    if let Some(to) = res.headers().get("HX-Redirect") {
+        return Ok((status, to.to_str()?.to_owned()));
+    }
     Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
 }
 
@@ -98,7 +102,11 @@ async fn ac_p2_t33_catalogue_screen_needs_right_and_edits() -> R<()> {
     assert_eq!(post(&app, PAGE, &agent, ITEM).await?.0, StatusCode::NOT_FOUND);
     let (_, admin) = account(&pool, "a@example.org", "admin", Some(2)).await?;
     assert!(get(&app, "/admin/settings", &admin).await?.1.contains(r#"href="/admin/catalogue""#));
-    assert_eq!(post(&app, PAGE, &admin, ITEM).await?.0, StatusCode::OK);
+    assert_eq!(post(&app, PAGE, &admin, ITEM).await?, (StatusCode::OK, PAGE.to_owned()));
+    let shown = get(&app, PAGE, &admin).await?.1;
+    for title in ["Produits", "Plateformes", "Thèmes"] {
+        assert!(shown.contains(&format!(">{title}</h2>")), "{title} : {shown}");
+    }
     assert_eq!(post(&app, PAGE, &admin, ITEM).await?.0, StatusCode::CONFLICT);
     assert_eq!(post(&app, PAGE, &admin, "kind=product&code=X").await?.0, StatusCode::UNPROCESSABLE_ENTITY);
     let id: String = sqlx::query_scalar("SELECT id::text FROM catalogue_items").fetch_one(&pool).await?;
