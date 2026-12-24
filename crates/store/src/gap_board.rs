@@ -29,8 +29,10 @@ pub struct Gap {
     pub folder: Option<String>,
     pub uid: Option<i64>,
     pub id_tail: Option<String>,
-    /// La ligne du registre figure dans `/admin/emails` (rejetée, refusée ou en échec).
+    /// La ligne du registre figure dans `/admin/emails` (rejetée, refusée ou en échec, pas purgée).
     pub listed: bool,
+    /// Demande de l'email, s'il a été traité depuis le rapport.
+    pub number: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -70,10 +72,14 @@ const GAPS: &str = "WITH last AS (
        AND r.ran_at <= 'epoch'::timestamptz + $1 * interval '1 microsecond'
      ORDER BY r.mailbox_id, (r.ran_at AT TIME ZONE 'UTC')::date, r.ran_at DESC, r.id DESC)
     SELECT l.day, b.address AS mailbox, g.kind, g.folder, g.uid, right(g.inbound_id::text, 8) AS id_tail,
-           COALESCE(e.status = 'rejected' OR o.outcome IN ('refused', 'failed'), false) AS listed
+           COALESCE(e.status = 'rejected' OR o.outcome IN ('refused', 'failed'), false)
+             AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = g.inbound_id) AS listed,
+           c.number
       FROM last l JOIN mailboxes b ON b.id = l.mailbox_id JOIN reconcile_gaps g ON g.report_id = l.id
       LEFT JOIN inbound_emails e ON e.id = g.inbound_id
       LEFT JOIN inbound_outcomes o ON o.inbound_id = g.inbound_id
+      LEFT JOIN messages m ON m.id = o.message_id
+      LEFT JOIN conversations c ON c.id = m.conversation_id
      ORDER BY l.day DESC, b.address, g.kind, g.id LIMIT $3";
 
 /// Réponses retenues seulement : un accusé de réception retenu n'a pas de message `held`.

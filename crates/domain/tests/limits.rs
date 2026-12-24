@@ -175,6 +175,8 @@ fn ac_p2_t10_reconcile_limits() {
     assert_eq!(limits::RECONCILE_POLL_INTERVAL, std::time::Duration::from_hours(1));
     assert_eq!(limits::RECONCILE_MAX_UIDS, 2_000);
     assert_eq!(limits::RECONCILE_MAX_GAPS, 200);
+    assert_eq!(limits::GAP_BOARD_DAYS, 14);
+    assert_eq!(limits::GAP_BOARD_ROWS, 200);
     assert_eq!(limits::RECONCILE_UNPROCESSED_GRACE, std::time::Duration::from_hours(1));
     assert_eq!(limits::RECONCILE_KEEP, std::time::Duration::from_hours(90 * 24));
     assert_eq!(limits::RECONCILE_OVERLAP, std::time::Duration::from_hours(2));

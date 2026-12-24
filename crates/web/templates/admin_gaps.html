@@ -4,7 +4,7 @@
 <header class="page-tete">
 <div>
 <h1>{{ tr.msg("gaps-title") }}</h1>
-<p>{{ tr.msg("gaps-caption") }} <bdi>{{ days }}</bdi></p>
+<p>{{ tr.msg("gaps-caption") }} <bdi>{{ days }}</bdi> (UTC)</p>
 </div>
 </header>
 <h2 id="gaps-held">{{ tr.msg("gaps-held") }} : <bdi>{{ board.held_total }}</bdi></h2>
@@ -30,7 +30,7 @@
 <thead><tr><th scope="col">{{ tr.msg("gaps-day") }}</th><th scope="col">{{ tr.msg("admin-emails-mailbox") }}</th><th scope="col">{{ tr.msg("gaps-missing") }}</th><th scope="col">{{ tr.msg("gaps-unprocessed") }}</th><th scope="col">{{ tr.msg("gaps-refused") }}</th><th scope="col">{{ tr.msg("admin-emails-issue") }}</th></tr></thead>
 <tbody>
 {%- for r in board.reports %}
-<tr><td><bdi>{{ r.day }}</bdi></td><td><bdi>{{ r.mailbox }}</bdi></td>
+<tr><td><time datetime="{{ r.day }}">{{ tr.day(r.day) }}</time></td><td><bdi>{{ r.mailbox }}</bdi></td>
 {%- if r.done %}
 <td>{{ r.missing }}</td><td>{{ r.unprocessed }}</td><td>{{ r.refused }}</td><td>{% if r.partial %}{{ tr.msg("gaps-partial") }}{% else %}{{ tr.msg("gaps-done") }}{% endif %}</td>
 {%- else %}
@@ -49,10 +49,11 @@
 <thead><tr><th scope="col">{{ tr.msg("gaps-day") }}</th><th scope="col">{{ tr.msg("admin-emails-mailbox") }}</th><th scope="col">{{ tr.msg("admin-emails-issue") }}</th><th scope="col">{{ tr.msg("gaps-email") }}</th></tr></thead>
 <tbody>
 {%- for g in board.gaps %}
-<tr><td><bdi>{{ g.day }}</bdi></td><td><bdi>{{ g.mailbox }}</bdi></td><td>{{ tr.msg(crate::admin_gaps::kind_key(g)) }}</td>
+<tr><td><time datetime="{{ g.day }}">{{ tr.day(g.day) }}</time></td><td><bdi>{{ g.mailbox }}</bdi></td><td>{{ tr.msg(crate::admin_gaps::kind_key(g)) }}</td>
 <td>
 {%- if let Some(tail) = g.id_tail %}
-{%- if g.listed %}<a href="/admin/emails#r-{{ tail }}"><code dir="ltr">{{ tail }}</code></a>{% else %}<code dir="ltr">{{ tail }}</code>{% endif %}
+{%- if let Some(number) = g.number %}<a href="/c/{{ number }}"><bdi>{{ prefix }}-{{ number }}</bdi></a>
+{%- elif g.listed %}<a href="/admin/emails#r-{{ tail }}"><code dir="ltr">{{ tail }}</code></a>{% else %}<code dir="ltr">{{ tail }}</code>{% endif %}
 {%- else %}
 {{ tr.msg(crate::admin_gaps::folder_key(g)) }}{% if let Some(uid) = g.uid %} · <bdi>UID {{ uid }}</bdi>{% endif %}
 {%- endif %}

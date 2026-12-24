@@ -83,6 +83,8 @@ async fn ac_p2_t10_gap_board_admin_only() -> R<()> {
         let (code, _) = get(&app, "/admin/gaps", &who).await?;
         assert_eq!(code, StatusCode::NOT_FOUND, "{role}");
     }
+    let res = app.clone().oneshot(Request::get("/admin/gaps").body(Body::empty())?).await?;
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     let (code, _) = get(&app, "/admin/gaps", &admin).await?;
     assert_eq!(code, StatusCode::OK);
@@ -134,8 +136,33 @@ async fn ac_p2_t10_gap_board_lists_held_replies() -> R<()> {
     .bind(NOW)
     .execute(&pool)
     .await?;
+    // Un email refusé (lien vers la liste), un refusé puis purgé (pas de lien).
+    for (uid, purged) in [(1_i64, false), (2, true)] {
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, reject_reason, size_bytes)
+             VALUES ($1::uuid, 'inbox', 1, $2, 'rejected', 'too_large', 31457280) RETURNING id::text",
+        )
+        .bind(&mailbox)
+        .bind(uid)
+        .fetch_one(&pool)
+        .await?;
+        if purged {
+            sqlx::query("INSERT INTO inbound_purges (inbound_id, reason) VALUES ($1::uuid, 'retention')")
+                .bind(&id)
+                .execute(&pool)
+                .await?;
+        }
+        sqlx::query(
+            "INSERT INTO reconcile_gaps (report_id, kind, inbound_id) SELECT id, 'refused', $1::uuid FROM reconcile_reports",
+        )
+        .bind(&id)
+        .execute(&pool)
+        .await?;
+    }
     let (code, html) = get(&app, "/admin/gaps", &admin).await?;
     assert_eq!(code, StatusCode::OK);
+    assert_eq!(html.matches(r#"href="/admin/emails#r-"#).count(), 1, "{html}");
+    assert!(!html.contains("Sujet") && !html.contains("Contact"), "{html}");
     assert!(html.contains(&format!(r#"href="/c/{number}""#)), "{html}");
     assert!(html.contains("UID 4242"), "{html}");
     Ok(())
