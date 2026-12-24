@@ -306,8 +306,8 @@ mod tests {
     /// Adresses écrites en chiffres : aucune résolution sur le réseau.
     #[tokio::test]
     async fn ac_p6_t9_local_profile_only_reaches_private_addresses() {
-        assert_eq!(targets("8.8.8.8", 443, Hosting::Local).await, Err(LlmError::Unavailable));
-        assert!(targets("8.8.8.8", 443, Hosting::External).await.is_ok_and(|a| a.len() == 1));
+        assert_eq!(targets("203.0.113.5", 443, Hosting::Local).await, Err(LlmError::Unavailable));
+        assert!(targets("203.0.113.5", 443, Hosting::External).await.is_ok_and(|a| a.len() == 1));
         assert!(targets("127.0.0.1", 443, Hosting::Local).await.is_ok_and(|a| a.len() == 1));
     }
 
@@ -316,7 +316,7 @@ mod tests {
         for ok in ["127.0.0.1", "10.0.0.5", "172.18.0.3", "192.168.1.2", "::1", "fd00::2"] {
             assert!(ok.parse().is_ok_and(private), "{ok}");
         }
-        for refused in ["8.8.8.8", "172.32.0.1", "100.64.0.1", "2001:db8::1", "0.0.0.0"] {
+        for refused in ["203.0.113.5", "172.32.0.1", "100.64.0.1", "2001:db8::1", "0.0.0.0"] {
             assert!(refused.parse().is_ok_and(|ip| !private(ip)), "{refused}");
         }
     }
