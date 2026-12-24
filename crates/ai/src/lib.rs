@@ -1,5 +1,6 @@
 //! IA des agents (P6, AI.md, ADR 0005 et 0018) : un port unique vers le modèle, sans aucun outil qui agit.
 //!
+//! - [`profile`] : tailles, délai et hébergement du modèle choisi (ADR 0025), dont les autres modules prennent leurs bornes ;
 //! - [`llm`] : le port [`llm::LlmClient`] (format compatible OpenAI derrière l'adaptateur), la requête et ses bornes ;
 //! - [`redact`] : masquage réversible des données personnelles, seul chemin pour faire entrer un texte dans une requête ;
 //! - [`context`] : sources validées et question du contact assemblées en une requête bornée ;
@@ -13,5 +14,6 @@ pub mod context;
 pub mod llm;
 pub mod openai;
 pub mod personal;
+pub mod profile;
 pub mod redact;
 pub mod scripted;
