@@ -5,7 +5,7 @@
 mod bounced_reply;
 
 use bounced_reply::{CONVERSATION, MAILBOX, MESSAGE, TestResult, fixture, linked, run};
-use domain::auth::AuthResults;
+use domain::auth::{AuthResults, AuthVerdict, Verified};
 use domain::authz::CanIngest;
 use domain::bounce::BounceOutcome;
 use domain::classify::Category;
@@ -28,6 +28,18 @@ async fn enters(
     raw: u8,
     thread: ThreadDecision,
 ) -> TestResult<Result<Ingested, RepoError>> {
+    let from = "mailer-daemon@mx.example.net";
+    receives(pool, app, raw, thread, (from, AuthResults::Unknown)).await
+}
+
+/// Le même, de l'expéditeur et avec le verdict `sender`.
+async fn receives(
+    pool: &PgPool,
+    app: &PgPool,
+    raw: u8,
+    thread: ThreadDecision,
+    sender: (&str, AuthResults),
+) -> TestResult<Result<Ingested, RepoError>> {
     sqlx::query(
         "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes, received_at)
          VALUES ($1::uuid, 'inbox', 1, $2, 'stored', $3, 100, now())",
@@ -38,7 +50,7 @@ async fn enters(
     .execute(pool)
     .await?;
     let waiting = pending(&mut *app.acquire().await?, &[MailboxId::parse(MAILBOX)?], 1).await?;
-    let from = "mailer-daemon@mx.example.net";
+    let (from, auth) = sender;
     let email = ParsedEmail {
         message_id: None,
         key: IdempotenceKey::Raw,
@@ -53,7 +65,7 @@ async fn enters(
         text: Some("Non remis.".into()),
         html: None,
         attachments: vec![],
-        auth: AuthResults::Unknown,
+        auth,
         suspicion: vec![],
         dsn: None,
         language: None,
@@ -248,5 +260,66 @@ async fn ac_p2_t4_bounce_after_a_resend_is_a_known_failure() -> TestResult {
     let shown: Vec<&str> =
         page.messages.iter().filter(|m| m.kind == "public_reply").map(|m| m.delivery.as_str()).collect();
     assert_eq!(shown, ["failed"]);
+    Ok(())
+}
+
+/// La fixture, avec l'adresse du contact de la demande.
+async fn with_address(pool: &PgPool) -> TestResult<PgPool> {
+    let app = fixture(pool).await?;
+    run(pool, "INSERT INTO contact_emails (email, contact_id) VALUES ('nadia@example.net', '0190a8f0-0000-7000-8000-0000000000d1')")
+        .await?;
+    Ok(app)
+}
+
+async fn address(pool: &PgPool) -> TestResult<String> {
+    Ok(sqlx::query_scalar("SELECT status::text FROM contact_emails WHERE email = 'nadia@example.net'")
+        .fetch_one(pool)
+        .await?)
+}
+
+/// Un retard ou un échec ordinaire ne touche pas l'adresse ; un code « adresse inexistante » la met en échec. Le même
+/// échec relu après une levée ne la remet pas en échec.
+#[tokio::test]
+async fn ac_p2_t27_reception_marks_only_a_dead_address() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = with_address(&pool).await?;
+    enters(&pool, &app, 1, linked(BounceOutcome::Delayed)?).await??;
+    assert_eq!(address(&pool).await?, "unverified");
+    enters(&pool, &app, 2, linked(BounceOutcome::AddressGone)?).await??;
+    assert_eq!(address(&pool).await?, "bouncing");
+    assert_eq!(state(&pool).await?.1, "failed", "le même effet qu'un échec ordinaire");
+    run(&pool, "UPDATE contact_emails SET status = 'unverified', bounced_at = NULL").await?;
+    enters(&pool, &app, 3, linked(BounceOutcome::AddressGone)?).await??;
+    assert_eq!(address(&pool).await?, "unverified");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t27_an_ordinary_failure_leaves_the_address() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = with_address(&pool).await?;
+    enters(&pool, &app, 1, linked(BounceOutcome::Failed)?).await??;
+    assert_eq!(state(&pool).await?.1, "failed");
+    assert_eq!(address(&pool).await?, "unverified");
+    Ok(())
+}
+
+/// La réception elle-même lève l'échec, pour un email prouvé de cette adresse seulement : un faux ne lève rien.
+#[tokio::test]
+async fn ac_p2_t27_reception_lifts_for_a_proven_sender_only() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = with_address(&pool).await?;
+    enters(&pool, &app, 1, linked(BounceOutcome::AddressGone)?).await??;
+    let verdict = |dmarc| {
+        let dmarc_from = Some("example.net".to_owned());
+        AuthResults::Trusted(Verified { dmarc: Some(dmarc), dmarc_from, ..Verified::default() })
+    };
+    let from = "nadia@example.net";
+    for (raw, auth) in [(2, AuthResults::Unknown), (3, verdict(AuthVerdict::Fail))] {
+        receives(&pool, &app, raw, ThreadDecision::New, (from, auth)).await??;
+        assert_eq!(address(&pool).await?, "bouncing", "{raw}");
+    }
+    receives(&pool, &app, 4, ThreadDecision::New, (from, verdict(AuthVerdict::Pass))).await??;
+    assert_eq!(address(&pool).await?, "unverified");
     Ok(())
 }

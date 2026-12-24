@@ -555,6 +555,8 @@ erDiagram
     citext email PK
     uuid contact_id FK
     email_status status
+    timestamptz bounced_at
+    bool bounced_was_verified
   }
   conversations {
     uuid id PK

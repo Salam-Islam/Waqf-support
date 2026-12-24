@@ -11,8 +11,43 @@ use crate::threading::{ConversationState, SenderCheck, ThreadDecision};
 pub enum BounceOutcome {
     /// Échec définitif (`Action: failed`).
     Failed,
+    /// Échec définitif dont le code dit que l'adresse n'existe pas : elle passe aussi « en échec » (P2-T27).
+    AddressGone,
     /// Retard (`Action: delayed`) : le serveur essaie encore, rien n'est décidé.
     Delayed,
+}
+
+/// Code étendu d'un DSN (`Status: 5.1.1`, RFC 3463) : classe 2, 4 ou 5, sujet et détail de trois chiffres au plus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnhancedStatus {
+    class: u8,
+    subject: u16,
+    detail: u16,
+}
+
+impl EnhancedStatus {
+    /// Un commentaire après le code est ignoré ; `None` pour toute autre forme.
+    pub fn parse(value: &str) -> Option<Self> {
+        let number = |text: &str| {
+            let digits = (1..=3).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
+            text.parse::<u16>().ok().filter(|_| digits)
+        };
+        let mut parts = value.split_whitespace().next()?.split('.');
+        let class = match parts.next()? {
+            "2" => 2,
+            "4" => 4,
+            "5" => 5,
+            _ => return None,
+        };
+        let (subject, detail) = (number(parts.next()?)?, number(parts.next()?)?);
+        parts.next().is_none().then_some(Self { class, subject, detail })
+    }
+
+    /// Le destinataire n'existe pas ou n'accepte plus rien : `5.1.x`, sauf `5.1.5` (adresse valide) et `5.1.7`, `5.1.8`,
+    /// qui parlent de l'adresse de l'expéditeur. Boîte pleine (`5.2.2`) et refus de politique (`5.7.x`) n'en sont pas.
+    pub fn address_gone(self) -> bool {
+        self.class == 5 && self.subject == 1 && !matches!(self.detail, 5 | 7 | 8)
+    }
 }
 
 /// La réponse que l'avis dit citer : son identifiant, et le domaine écrit après le `@` de son Message-ID.
@@ -33,7 +68,9 @@ pub fn cited_reply(dsn: &DsnReport) -> Option<CitedReply> {
 /// dit les deux est un échec : mieux vaut montrer un échec de trop que le cacher.
 pub fn outcome_for(dsn: &DsnReport, recipient: &str) -> Option<BounceOutcome> {
     let names = |list: &[String]| list.iter().any(|address| address.eq_ignore_ascii_case(recipient));
-    if names(&dsn.failed) {
+    if names(&dsn.gone) {
+        Some(BounceOutcome::AddressGone)
+    } else if names(&dsn.failed) {
         Some(BounceOutcome::Failed)
     } else if names(&dsn.delayed) {
         Some(BounceOutcome::Delayed)

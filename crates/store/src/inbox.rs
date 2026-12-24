@@ -314,6 +314,9 @@ pub struct ConversationHead {
     /// `contact_email` est marquée vérifiée, ou prouvée par ses emails dans cette demande (`recipient::proven`) ; faux
     /// sans adresse.
     pub contact_email_confirmed: bool,
+    /// Adresses du contact « en échec » (P2-T27), montrées même quand aucune autre ne reste : (adresse, depuis quand en
+    /// microsecondes, 0 si inconnu : désigne cet échec au bouton « Réessayer » ; jour UTC).
+    pub bouncing: Vec<(String, i64, Option<String>)>,
     /// Version lue, que le formulaire de réponse renvoie (P1-T9a : une réponse par version).
     pub version: i64,
     /// Agent assigné (P1-T11a), et priorité (`conv_priority`).
@@ -388,7 +391,12 @@ pub async fn conversation(
                 NULL::text AS contact_email, false AS contact_email_confirmed, c.version,
                 c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority,
                 c.language, to_char(c.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS snoozed_until,
-                coalesce(b.send_mode = 'parallel', false) AS parallel
+                coalesce(b.send_mode = 'parallel', false) AS parallel,
+                ARRAY(SELECT ROW(ce.email::text,
+                                 coalesce((extract(epoch FROM ce.bounced_at) * 1000000)::bigint, 0),
+                                 to_char(ce.bounced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'))
+                      FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status = 'bouncing'
+                      ORDER BY ce.created_at, ce.email) AS bouncing
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id LEFT JOIN agents a ON a.id = c.assignee_id
          LEFT JOIN mailboxes b ON b.id = c.mailbox_id
          WHERE c.number = $1",
