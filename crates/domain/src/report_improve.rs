@@ -1,0 +1,67 @@
+//! Chiffres de priorité 2 (P2-T6c, SPEC F-REPORT-3) : calcul pur. Aucun texte ni donnée de contact. Chiffres bruts :
+//! rien ne se montre sans passer par `report_mask`.
+
+use std::collections::BTreeMap;
+
+use crate::{Timestamp, limits};
+
+/// Une demande résolue par l'équipe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exchange {
+    /// Code du thème ; `None` : sans thème.
+    pub topic: Option<String>,
+    /// Réponses publiques parties avant la résolution.
+    pub replies: u64,
+    /// L'une d'elles vient de la bibliothèque de réponses.
+    pub from_library: bool,
+}
+
+/// Médiane (rang le plus proche) des réponses par demande, par thème.
+pub fn median_replies(resolved: &[Exchange]) -> BTreeMap<Option<String>, u64> {
+    let mut by_topic: BTreeMap<Option<String>, Vec<u64>> = BTreeMap::new();
+    for e in resolved {
+        by_topic.entry(e.topic.clone()).or_default().push(e.replies);
+    }
+    by_topic
+        .into_iter()
+        .filter_map(|(topic, mut replies)| {
+            replies.sort_unstable();
+            let rank = replies.len().div_ceil(2);
+            replies.get(rank.saturating_sub(1)).map(|median| (topic, *median))
+        })
+        .collect()
+}
+
+/// Sujets à proposer au bot (F-REPORT-3.3), par code : au moins `limits::REPORT_PERCENT_MIN` demandes résolues, dont
+/// la majorité stricte en une seule réponse tirée de la bibliothèque. La décision reste humaine.
+pub fn automation_candidates(resolved: &[Exchange]) -> Vec<String> {
+    let mut by_topic: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+    for e in resolved {
+        if let Some(topic) = &e.topic {
+            let (total, single) = by_topic.entry(topic).or_default();
+            *total += 1;
+            *single += u64::from(e.replies == 1 && e.from_library);
+        }
+    }
+    by_topic
+        .into_iter()
+        .filter(|(_, (total, single))| *total >= limits::REPORT_PERCENT_MIN && single * 2 > *total)
+        .map(|(topic, _)| topic.to_owned())
+        .collect()
+}
+
+/// Case de la charge : jour (0 = lundi) et tranche de 4 heures (0 à 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Slot {
+    pub day: u8,
+    pub band: u8,
+}
+
+/// Case d'un instant, à `offset_secs` d'UTC (le décalage du fuseau de l'association à cet instant, donné par l'appelant).
+pub fn slot(at: Timestamp, offset_secs: i32) -> Slot {
+    let local = at.as_unix_micros().div_euclid(1_000_000) + i64::from(offset_secs);
+    // Le 1ᵉʳ janvier 1970 est un jeudi (rang 3 depuis le lundi).
+    let day = (local.div_euclid(86_400) + 3).rem_euclid(7);
+    let band = local.rem_euclid(86_400) / (4 * 3600);
+    Slot { day: u8::try_from(day).unwrap_or_default(), band: u8::try_from(band).unwrap_or_default() }
+}

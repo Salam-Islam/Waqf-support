@@ -1,0 +1,46 @@
+//! P2-T6c : chiffres de priorité 2 (SPEC F-REPORT-3), calcul pur. Faits inventés.
+
+use domain::Timestamp;
+use domain::report_improve::{Exchange, Slot, automation_candidates, median_replies, slot};
+
+fn many(topic: &str, n: usize, replies: u64, from_library: bool) -> Vec<Exchange> {
+    vec![Exchange { topic: Some(topic.to_owned()), replies, from_library }; n]
+}
+
+#[test]
+fn ac_p2_t6c_automation_candidates_listed() {
+    let mut all = many("horaires", 11, 1, true);
+    all.extend(many("horaires", 9, 3, false));
+    // La moitié pile n'est pas une majorité.
+    all.extend(many("compte", 10, 1, true));
+    all.extend(many("compte", 10, 1, false));
+    // Une réponse de la bibliothèque suivie d'autres ne compte pas.
+    all.extend(many("adresse", 20, 2, true));
+    // Trop rare.
+    all.extend(many("rare", 19, 1, true));
+    all.extend(vec![Exchange { topic: None, replies: 1, from_library: true }; 30]);
+    assert_eq!(automation_candidates(&all), vec!["horaires".to_owned()]);
+}
+
+#[test]
+fn ac_p2_t6c_median_replies_by_topic() {
+    let mut all = many("a", 2, 1, false);
+    all.extend(many("a", 2, 5, false));
+    all.extend(many("b", 1, 0, false));
+    let medians = median_replies(&all);
+    assert_eq!(medians.get(&Some("a".to_owned())), Some(&1));
+    assert_eq!(medians.get(&Some("b".to_owned())), Some(&0));
+    assert_eq!(medians.len(), 2);
+}
+
+#[test]
+fn ac_p2_t6c_load_slot_by_day_and_four_hours() -> Result<(), Box<dyn std::error::Error>> {
+    // Lundi 7 décembre 2026, 0 h UTC.
+    let monday = 1_796_601_600_000_000;
+    let at = Timestamp::from_unix_micros;
+    assert_eq!(slot(at(monday)?, 0), Slot { day: 0, band: 0 });
+    assert_eq!(slot(at(monday - 1)?, 0), Slot { day: 6, band: 5 });
+    assert_eq!(slot(at(monday - 1)?, 3600), Slot { day: 0, band: 0 });
+    assert_eq!(slot(at(monday + 4 * 3_600_000_000)?, 0), Slot { day: 0, band: 1 });
+    Ok(())
+}
