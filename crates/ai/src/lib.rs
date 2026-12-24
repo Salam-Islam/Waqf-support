@@ -5,6 +5,8 @@
 //! - [`redact`] : masquage réversible des données personnelles, seul chemin pour faire entrer un texte dans une requête ;
 //! - [`detector`] : second filet, un détecteur local relit le texte masqué, preuve exigée par un profil externe ;
 //! - [`context`] : sources validées et question du contact assemblées en une requête bornée ;
+//! - [`guard`] : heures, avis religieux et compte de mosquée, que l'IA ne traite jamais ;
+//! - [`verify`] : contrat de sortie du modèle et ses vérifications, avant de montrer quoi que ce soit ;
 //! - [`personal`] : noms, adresses et secrets annoncés ou déjà connus, pour le masquage ;
 //! - [`budget`] : plafond journalier d'appels et de jetons, vérifié avant chaque appel ;
 //! - [`scripted`] : faux modèle aux réponses écrites d'avance (tests, simulation) ;
@@ -13,9 +15,11 @@
 pub mod budget;
 pub mod context;
 pub mod detector;
+pub mod guard;
 pub mod llm;
 pub mod openai;
 pub mod personal;
 pub mod profile;
 pub mod redact;
 pub mod scripted;
+pub mod verify;

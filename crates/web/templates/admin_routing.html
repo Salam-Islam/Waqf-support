@@ -1,0 +1,55 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("routing-title") }} · {% endblock %}
+{% macro team(t, action, submit, style) %}
+{%- if let Some(key) = t.error %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
+<form class="response-form" hx-post="{{ action }}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<label>{{ tr.msg("routing-team-name") }}
+<input name="name" required maxlength="{{ name_max }}" dir="auto" autocomplete="off" value="{{ t.name }}"></label>
+<fieldset>
+<legend>{{ tr.msg("routing-team-members") }}</legend>
+{%- for m in t.members %}
+<label><input type="checkbox" name="member" value="{{ m.id }}"{% if m.chosen %} checked{% endif %}> <bdi>{{ m.name }}</bdi></label>
+{%- endfor %}
+</fieldset>
+<p><button class="{{ style }}">{{ tr.msg(submit) }}</button></p>
+</form>
+{% endmacro %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/admin/settings">{{ tr.msg("routing-back") }}</a></p>
+<h1>{{ tr.msg("routing-title") }}</h1>
+<p>{{ tr.msg("routing-intro") }}</p>
+</div>
+</header>
+{%- if let Some(key) = error %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
+{%- if saved %}
+<p role="status" class="fait">{{ tr.msg("routing-saved") }}</p>
+{%- endif %}
+<h2 id="equipes">{{ tr.msg("routing-teams") }}</h2>
+<p class="hint">{{ tr.msg("routing-teams-help") }}</p>
+{%- if teams.is_empty() %}
+<p>{{ tr.msg("routing-teams-none") }}</p>
+{%- endif %}
+{%- for t in teams %}
+<section aria-labelledby="equipe-{{ t.id }}">
+<h3 id="equipe-{{ t.id }}"><bdi>{{ t.title }}</bdi></h3>
+{% call team(t, "/admin/routing/teams/" ~ t.id, "routing-team-save", "button-neutral") %}{% endcall %}
+<details class="repli">
+<summary aria-describedby="equipe-{{ t.id }}">{{ tr.msg("routing-team-retire") }}</summary>
+<form hx-post="/admin/routing/teams/{{ t.id }}/retire" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<p>{{ tr.msg("routing-team-retire-help") }}</p>
+<p><button class="button-neutral" aria-describedby="equipe-{{ t.id }}">{{ tr.msg("routing-team-retire-confirm") }}</button></p>
+</form>
+</details>
+</section>
+{%- endfor %}
+<h3>{{ tr.msg("routing-team-new") }}</h3>
+{% call team(new_team, "/admin/routing/teams", "routing-team-create", "button") %}{% endcall %}
+{% endblock %}
