@@ -282,7 +282,7 @@ async fn ac_p5_t14_notice_reader_rechecked() -> R {
     let swept = notices::sweep(&pool, &cap(), at(NOW + 1)?).await?;
     // L'admin rétrogradé et le compte inconnu : annulées ; l'annonce sans `at_us`, mise en file il y a 25 heures :
     // trop ancienne ; les tentatives épuisées : close.
-    assert_eq!(swept, Swept { lost: 0, exhausted: 1, stale: 1, ineligible: 2 });
+    assert_eq!(swept, Swept { exhausted: 1, stale: 1, ineligible: 2, ..Swept::default() });
     assert!(swept.alert());
     Ok(())
 }

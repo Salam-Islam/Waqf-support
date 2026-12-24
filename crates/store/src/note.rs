@@ -78,7 +78,8 @@ pub async fn add(
          SELECT 'notify_agent', 'conversation_mentioned:' || $1 || ':' || a.id,
                 jsonb_build_object('template', 'conversation_mentioned', 'agent_id', a.id::text, 'about', a.id::text,
                                    'at_us', $3::bigint, 'conversation', c.number)
-         FROM unnest($2::uuid[]) AS a(id), conversations c WHERE c.id = $4::uuid",
+         FROM unnest($2::uuid[]) AS a(id) JOIN agents g ON g.id = a.id AND NOT 'conversation_mentioned' = ANY(g.muted_notices)
+         CROSS JOIN conversations c WHERE c.id = $4::uuid",
     )
     .bind(&message)
     .bind(&kept)

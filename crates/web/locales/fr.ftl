@@ -64,6 +64,16 @@ account-codes = Codes de récupération
 account-codes-help = Ils vous reconnectent si vous perdez vos passkeys. Une nouvelle série remplace l'ancienne.
 account-sessions = Autres sessions
 account-sessions-help = Un appareil perdu ou prêté ? Déconnectez-le d'ici. Cet appareil reste connecté.
+notices-title = Emails d'avis
+notices-help = Recevoir un email quand :
+notices-mentioned = quelqu'un me mentionne dans une note
+notices-assigned = une demande m'est assignée
+notices-reply-failed = l'envoi d'une de mes réponses échoue
+notices-sla-warning = le délai de première réponse d'une de mes demandes approche
+notices-save = Enregistrer mes avis
+notices-saved = Choix enregistré.
+notices-viewer = Vous êtes en lecture seule : aucun email d'avis sur les demandes ne vous est envoyé.
+notices-security = Les alertes de sécurité du compte (connexion, clés, rôles, équipe) ne se règlent pas : elles partent toujours.
 # Mois séparés par une espace, de janvier à décembre.
 months = janvier février mars avril mai juin juillet août septembre octobre novembre décembre
 add-passkey-remove-others = Retirer toutes mes autres passkeys (appareil perdu ou volé)

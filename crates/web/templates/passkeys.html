@@ -31,6 +31,24 @@
 <p>{{ tr.msg("account-codes-help") }}</p>
 <p><a class="button button-neutral" href="/recovery-codes">{{ tr.msg("codes-renew-title") }}</a></p>
 </section>
+<section aria-labelledby="account-notices">
+<h2 id="account-notices">{{ tr.msg("notices-title") }}</h2>
+{%- if notices.is_empty() %}
+<p>{{ tr.msg("notices-viewer") }}</p>
+{%- else %}
+<form class="avis-form" hx-post="/preferences/notices" hx-sync="this:drop" hx-target="#notices-status">
+<fieldset>
+<legend>{{ tr.msg("notices-help") }}</legend>
+{%- for c in notices %}
+<p><label><input type="checkbox" name="notice" value="{{ c.value }}"{% if c.on %} checked{% endif %}> {{ tr.msg(c.key) }}</label></p>
+{%- endfor %}
+</fieldset>
+<p><button type="submit" class="button-neutral">{{ tr.msg("notices-save") }}</button></p>
+</form>
+<p id="notices-status" aria-live="polite"></p>
+{%- endif %}
+<p class="hint">{{ tr.msg("notices-security") }}</p>
+</section>
 <section aria-labelledby="account-sessions">
 <h2 id="account-sessions">{{ tr.msg("account-sessions") }}</h2>
 <p>{{ tr.msg("account-sessions-help") }}</p>

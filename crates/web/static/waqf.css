@@ -707,6 +707,12 @@ main > .warnings { margin-block: 0.75rem; }
 .response-form fieldset { border: 0; padding: 0; margin-block: 0.75rem; }
 .response-form fieldset label { display: inline-flex; align-items: center; gap: 0.375rem; margin-inline-end: 1.5rem; }
 .response-form label > select { display: block; margin-block-start: 0.25rem; }
+/* Mon compte, emails d'avis (P2-T12f1) : une case par ligne. */
+.avis-form fieldset { border: 0; padding: 0; margin-block: 0.75rem; }
+.avis-form legend { padding: 0; }
+.avis-form fieldset p { margin-block: 0.25rem; }
+.avis-form label { display: inline-flex; align-items: center; gap: 0.375rem; min-block-size: 24px; }
+.avis-form input { accent-color: var(--action); }
 /* Écran Équipe, droits en plus (P5-T14d2b2) : une case par ligne, la durée sur la même ligne. */
 #team-extras fieldset { border: 0; padding: 0; margin-block: 0.75rem; }
 #team-extras legend { font-weight: 600; padding: 0; }

@@ -7,10 +7,11 @@
 //! `sweep` clôt ou abandonne ce qui ne partira pas (bail échu, tentatives épuisées, trop ancienne, lecteur qui n'a plus
 //! à la recevoir) et en rend le compte ; `claim` ne prend jamais ces lignes.
 
+use domain::AgentId;
 use domain::authz::CanRecordSend;
 use domain::conversation::Priority;
 use domain::limits;
-use domain::notice::{Notice, Reader};
+use domain::notice::{MutedNotices, Notice, Reader};
 use domain::sla::{SlaPolicy, warning_lead};
 use domain::timestamp::Timestamp;
 use sqlx::PgPool;
@@ -47,6 +48,8 @@ pub struct Swept {
     pub stale: u64,
     /// Le compte qui la lit n'a plus à la recevoir (ni concerné, ni administrateur ou propriétaire actif) : annulée.
     pub ineligible: u64,
+    /// Le compte a décoché ce type d'avis (F-NOTIF-2) : annulée, sans alerte.
+    pub muted: u64,
 }
 
 impl Swept {
@@ -85,6 +88,7 @@ pub async fn warn_sla(pool: &PgPool, policy: &SlaPolicy, now: Timestamp) -> Resu
                                    'at_us', $5::bigint, 'conversation', c.number)
          FROM due JOIN conversations c ON c.id = due.conversation_id
          JOIN agents a ON a.id = c.assignee_id AND a.disabled_at IS NULL AND a.role <> 'viewer'
+             AND NOT 'conversation_sla_warning' = ANY(a.muted_notices)
          JOIN unnest($1, $3) AS t(priority, delay_us) ON t.priority = c.priority::text
          CROSS JOIN LATERAL (SELECT 'conversation_sla_warning:' || c.id || ':' || a.id || ':' || t.delay_us || '-' ||
              coalesce((SELECT (extract(epoch FROM max(e.at)) * 1000000)::bigint FROM conversation_events e
@@ -105,6 +109,25 @@ pub async fn warn_sla(pool: &PgPool, policy: &SlaPolicy, now: Timestamp) -> Resu
     Ok(done.rows_affected())
 }
 
+/// Les avis que cet agent refuse par email (F-NOTIF-2).
+pub async fn muted(pool: &PgPool, agent: AgentId) -> Result<MutedNotices, RepoError> {
+    let names: Vec<String> = sqlx::query_scalar("SELECT muted_notices FROM agents WHERE id = $1::uuid")
+        .bind(agent.to_string())
+        .fetch_one(pool)
+        .await?;
+    MutedNotices::parse(names.iter().map(String::as_str)).ok_or(RepoError::Corrupt)
+}
+
+/// Remplace d'un bloc les refus de cet agent ; la ligne d'un autre n'est jamais touchée.
+pub async fn set_muted(pool: &PgPool, agent: AgentId, muted: &MutedNotices) -> Result<(), RepoError> {
+    sqlx::query("UPDATE agents SET muted_notices = $2 WHERE id = $1::uuid")
+        .bind(agent.to_string())
+        .bind(muted.names())
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// Clôt les annonces perdues ou épuisées et abandonne les trop anciennes ou sans lecteur, au plus
 /// `NOTICE_SWEEP_MAX` de chaque sorte par appel. `claim` ne prend jamais ces lignes, balayées ou non.
 ///
@@ -113,7 +136,8 @@ pub async fn warn_sla(pool: &PgPool, policy: &SlaPolicy, now: Timestamp) -> Resu
 /// l'équipe et du bot, sans `about` pour le bot) ; un administrateur désactivé ou rétrogradé après la mise en file ne
 /// la reçoit plus ; une mention ou une assignation (`Notice::ABOUT_CONVERSATION`) ne part qu'à l'agent lui-même, encore
 /// actif et pas lecteur, et une assignation seulement s'il a toujours la demande (sinon elle tromperait) ; un avis de
-/// délai proche, seulement s'il l'a toujours et qu'elle est encore ouverte.
+/// délai proche, seulement s'il l'a toujours et qu'elle est encore ouverte. Un avis que le compte a décoché
+/// (`agents.muted_notices`, F-NOTIF-2) est annulé et compté à part, sans alerte.
 /// Mêmes règles dans `claim`.
 pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Swept, RepoError> {
     let known: Vec<&str> = Notice::ALL.iter().map(|notice| notice.as_str()).collect();
@@ -162,6 +186,19 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .execute(&mut *tx)
     .await?
     .rows_affected();
+    // Avant les autres lecteurs écartés : un refus n'est pas une panne, il est compté à part.
+    let muted = sqlx::query(
+        "UPDATE outbox SET cancelled_at = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond'
+         WHERE id IN (SELECT o.id FROM outbox o JOIN agents a ON a.id::text = o.payload->>'agent_id'
+             WHERE o.kind = 'notify_agent' AND o.payload->>'template' = ANY(a.muted_notices) AND o.sent_at IS NULL
+             AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
+             LIMIT $2 FOR UPDATE OF o SKIP LOCKED)",
+    )
+    .bind(now.as_unix_micros())
+    .bind(bound)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
     let ineligible = sqlx::query(
         "UPDATE outbox SET cancelled_at = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond'
          WHERE id IN (SELECT o.id FROM outbox o LEFT JOIN agents a ON a.id::text = o.payload->>'agent_id'
@@ -182,7 +219,7 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .await?
     .rows_affected();
     tx.commit().await?;
-    Ok(Swept { lost, exhausted, stale, ineligible })
+    Ok(Swept { lost, exhausted, stale, ineligible, muted })
 }
 
 /// Réserve la prochaine annonce à envoyer : de la liste fermée, ni trop ancienne, pour un compte qui doit encore la
@@ -201,6 +238,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
              AND ((o.attempts = 0 AND o.send_error IS NULL) OR o.next_attempt_at <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond')
              AND coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
                           THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - $5::bigint * interval '1 second'
+             AND NOT o.payload->>'template' = ANY(a.muted_notices)
              AND ((a.id::text IS NOT DISTINCT FROM o.payload->>'about' AND (NOT o.payload->>'template' = ANY($6)
                   OR (a.disabled_at IS NULL AND a.role <> 'viewer' AND (o.payload->>'template' NOT IN ('conversation_assigned', 'conversation_sla_warning')
                       OR EXISTS (SELECT 1 FROM conversations c WHERE c.assignee_id = a.id AND c.number::text = o.payload->>'conversation'

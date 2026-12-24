@@ -1,13 +1,21 @@
 //! Choix de la langue de l'interface par l'agent (P1-T20d) : `POST /preferences/language`, valeur `fr`, `ar` ou `en`.
 //! Le choix vit dans un cookie du navigateur (`__Host-waqf-lang`, un an), lu avant `Accept-Language` ; aucune donnée
 //! personnelle, rien en base. Le retour se fait sur la page de l'application d'où vient la demande.
+//!
+//! Emails d'avis (P2-T12f1, F-NOTIF-2) : `POST /preferences/notices`, un champ `notice` par case cochée. Gardé en base,
+//! pour le seul compte de la session.
 
 use axum::body::Bytes;
+use axum::extract::State;
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use domain::Role;
+use domain::notice::{MutedNotices, Notice};
 
+use crate::AppState;
 use crate::i18n::{LANGUAGE_COOKIE, shipped};
+use crate::session::Signed;
 
 /// Un an, en secondes.
 const LANGUAGE_COOKIE_MAX_AGE: u32 = 31_536_000;
@@ -42,4 +50,54 @@ pub(crate) async fn language(headers: HeaderMap, form: Bytes) -> Response {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     (StatusCode::OK, [(axum::http::HeaderName::from_static("hx-redirect"), to), (SET_COOKIE, cookie)]).into_response()
+}
+
+/// Une case de la section « Emails d'avis » de « Mon compte et sécurité ».
+pub(crate) struct NoticeChoice {
+    pub(crate) value: &'static str,
+    pub(crate) key: &'static str,
+    pub(crate) on: bool,
+}
+
+/// Les cases, dans l'ordre de `Notice::ABOUT_CONVERSATION`.
+pub(crate) fn notice_choices(muted: &MutedNotices) -> Vec<NoticeChoice> {
+    Notice::ABOUT_CONVERSATION
+        .into_iter()
+        .filter_map(|notice| {
+            let key = match notice {
+                Notice::Mentioned => "notices-mentioned",
+                Notice::Assigned => "notices-assigned",
+                Notice::ReplyFailed => "notices-reply-failed",
+                Notice::SlaWarning => "notices-sla-warning",
+                _ => return None,
+            };
+            Some(NoticeChoice { value: notice.as_str(), key, on: !muted.contains(notice) })
+        })
+        .collect()
+}
+
+pub(crate) async fn notices(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    // Un lecteur ne reçoit aucun de ces avis : la page ne lui propose rien.
+    if principal.role() == Role::Viewer {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    // Une case de plus que la liste suffit pour refuser un formulaire trop long.
+    let pairs: Vec<_> = url::form_urlencoded::parse(&form).take(Notice::ABOUT_CONVERSATION.len() + 1).collect();
+    let fits = pairs.len() <= Notice::ABOUT_CONVERSATION.len() && pairs.iter().all(|(key, _)| key == "notice");
+    let Some(muted) = fits.then(|| MutedNotices::all_but(pairs.iter().map(|(_, value)| value.as_ref()))).flatten()
+    else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    match store::notices::set_muted(&state.pool, principal.agent(), &muted).await {
+        Ok(()) => (StatusCode::OK, state.i18n.negotiate(&headers).msg("notices-saved")).into_response(),
+        Err(error) => {
+            tracing::error!(%error, "emails d'avis : erreur interne");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }

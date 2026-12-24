@@ -8,6 +8,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use data_encoding::BASE64URL_NOPAD;
+use domain::Role;
 use serde::Deserialize;
 use serde_json::json;
 use store::passkeys::{self, Removal};
@@ -15,6 +16,7 @@ use store::sessions::{self, ReauthPurpose, SessionError};
 
 use crate::inbox::Nav;
 use crate::login::{failure, refused};
+use crate::preferences::{NoticeChoice, notice_choices};
 use crate::reauth::presented;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
@@ -35,6 +37,8 @@ struct PasskeysPage<'a> {
     csrf_token: String,
     purpose: &'static str,
     items: Vec<Item>,
+    /// Vide pour un lecteur, qui ne reçoit aucun avis de demande.
+    notices: Vec<NoticeChoice>,
 }
 
 pub(crate) async fn page(
@@ -47,6 +51,16 @@ pub(crate) async fn page(
         Ok(listed) => listed,
         Err(error) => return failure(&error),
     };
+    let notices = match principal.role() {
+        Role::Viewer => Vec::new(),
+        _ => match store::notices::muted(&state.pool, principal.agent()).await {
+            Ok(muted) => notice_choices(&muted),
+            Err(error) => {
+                tracing::error!(%error, "mon compte : avis illisibles");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        },
+    };
     let items = listed
         .into_iter()
         .map(|p| Item {
@@ -57,7 +71,7 @@ pub(crate) async fn page(
         })
         .collect();
     with_nav(&state, &headers, &principal, "/passkeys", |tr, csrf_token, nav| {
-        render(&PasskeysPage { nav, tr, csrf_token, purpose: "remove_passkey", items })
+        render(&PasskeysPage { nav, tr, csrf_token, purpose: "remove_passkey", items, notices })
     })
     .await
 }

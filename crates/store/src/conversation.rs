@@ -591,7 +591,8 @@ pub(crate) async fn write_change(
             return Err(RepoError::StaleVersion);
         }
         // Échec définitif d'une réponse, envoi ou non-remise (P2-T31) : une annonce pour son auteur, sinon pour l'agent
-        // assigné, s'il est actif et pas lecteur. La clé porte le message : une seule fois par réponse, même renvoyée.
+        // assigné, s'il est actif, pas lecteur et n'a pas décoché cet avis. La clé porte le message : une seule fois par
+        // réponse, même renvoyée.
         if let Event::PublicReplyFailed { message } = event {
             sqlx::query(
                 "INSERT INTO outbox (kind, idempotency_key, payload)
@@ -600,6 +601,7 @@ pub(crate) async fn write_change(
                                            'about', a.id::text, 'at_us', $2::bigint, 'conversation', c.number)
                  FROM messages m JOIN conversations c ON c.id = m.conversation_id
                  JOIN agents a ON a.id IN (m.author_agent_id, c.assignee_id) AND a.disabled_at IS NULL AND a.role <> 'viewer'
+                     AND NOT 'conversation_reply_failed' = ANY(a.muted_notices)
                  WHERE m.id = $1::uuid
                  ORDER BY a.id = m.author_agent_id DESC LIMIT 1
                  ON CONFLICT (idempotency_key) DO NOTHING",
@@ -620,7 +622,8 @@ pub(crate) async fn write_change(
                      SELECT 'notify_agent', 'conversation_assigned:' || id || ':' || $3::bigint,
                             jsonb_build_object('template', 'conversation_assigned', 'agent_id', $2::text,
                                                'about', $2::text, 'at_us', $4::bigint, 'conversation', number)
-                     FROM conversations WHERE id = $1::uuid",
+                     FROM conversations WHERE id = $1::uuid AND NOT EXISTS
+                         (SELECT 1 FROM agents WHERE id = $2::uuid AND 'conversation_assigned' = ANY(muted_notices))",
                 )
                 .bind(&id)
                 .bind(agent.to_string())

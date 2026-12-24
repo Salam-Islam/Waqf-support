@@ -166,3 +166,20 @@ async fn ac_p2_t31_nobody_to_warn() -> R {
     }
     Ok(())
 }
+
+/// F-NOTIF-2 : l'auteur qui refuse cet avis laisse sa place à l'agent assigné ; si tous deux refusent, rien.
+#[tokio::test]
+async fn ac_p2_t12_muted_reply_failure_goes_to_who_still_wants_it() -> R {
+    for (both, expected) in [(false, vec![OTHER]), (true, vec![])] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let app = fixture(&pool).await?;
+        sqlx::query("UPDATE agents SET muted_notices = '{conversation_reply_failed}' WHERE id = $1::uuid OR $2")
+            .bind(AUTHOR)
+            .bind(both)
+            .execute(&pool)
+            .await?;
+        fail(&app, None).await?;
+        assert_eq!(told(&pool).await?, expected, "{both}");
+    }
+    Ok(())
+}

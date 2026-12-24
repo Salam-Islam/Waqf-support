@@ -64,6 +64,16 @@ account-codes = رموز الاسترداد
 account-codes-help = تعيدك إلى حسابك إذا فقدت مفاتيح المرور. كل مجموعة جديدة تلغي القديمة.
 account-sessions = الجلسات الأخرى
 account-sessions-help = فقدت جهازًا أو أعرته؟ سجّل خروجه من هنا. يبقى هذا الجهاز متصلًا.
+notices-title = رسائل التنبيه بالبريد
+notices-help = أرسل لي رسالة عندما:
+notices-mentioned = يذكرني أحدهم في ملاحظة
+notices-assigned = يُسند إليّ طلب
+notices-reply-failed = يفشل إرسال أحد ردودي
+notices-sla-warning = يقترب موعد الرد الأول على أحد طلباتي
+notices-save = حفظ خياراتي
+notices-saved = تم حفظ اختيارك.
+notices-viewer = صلاحيتك للقراءة فقط: لا تصلك أي رسائل تنبيه عن الطلبات.
+notices-security = تنبيهات أمان الحساب (تسجيل الدخول، المفاتيح، الأدوار، الفريق) لا يمكن إيقافها: تُرسل دائمًا.
 # Mois séparés par une espace, de janvier à décembre.
 months = يناير فبراير مارس أبريل مايو يونيو يوليو أغسطس سبتمبر أكتوبر نوفمبر ديسمبر
 add-passkey-remove-others = إزالة جميع مفاتيح المرور الأخرى (جهاز مفقود أو مسروق)
