@@ -395,11 +395,15 @@ async fn two_tags(app: &Router, pool: &PgPool) -> R<(Agent, String, String)> {
 async fn ac_p2_t26_admin_edit_tag_then_stale_and_invalid_refused() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
-    let (admin, id, _) = two_tags(&app, &pool).await?;
+    let (admin, id, other) = two_tags(&app, &pool).await?;
     let uri = format!("/admin/tags/{id}");
     let (code, html) = get(&app, &uri, &admin).await?;
     assert_eq!(code, StatusCode::OK);
     assert!(html.contains(r#"name="version" value="1""#) && html.contains("Fusionner dans"), "{html}");
+    assert!(html.contains(&format!("/admin/tags/{id}")) && html.contains(&other), "identifiants : {html}");
+    // La version vaut 1 : une version illisible ne doit pas passer pour elle.
+    let unreadable = "version=abc&fr=x&ar=x&en=x&color=%23aabbcc";
+    assert_eq!(post(&app, &uri, &admin, unreadable, true).await?.0, StatusCode::CONFLICT);
     let (code, location, _) = post(&app, &uri, &admin, EDIT, true).await?;
     assert_eq!((code, location.as_deref()), (StatusCode::OK, Some("/admin/tags")));
     let (_, list) = get(&app, "/admin/tags", &admin).await?;
@@ -415,8 +419,6 @@ async fn ac_p2_t26_admin_edit_tag_then_stale_and_invalid_refused() -> R<()> {
     for bad in ["version=2&fr=&ar=x&en=x&color=%23aabbcc", "version=2&fr=x&ar=x&en=x&color=red"] {
         assert_eq!(post(&app, &uri, &admin, bad, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
     }
-    let unreadable = "version=abc&fr=x&ar=x&en=x&color=%23aabbcc";
-    assert_eq!(post(&app, &uri, &admin, unreadable, true).await?.0, StatusCode::CONFLICT);
     for unknown in ["/admin/tags/x", "/admin/tags/0190a8f0-0000-7000-8000-0000000000ff"] {
         assert_eq!(get(&app, unknown, &admin).await?.0, StatusCode::NOT_FOUND);
         assert_eq!(post(&app, unknown, &admin, EDIT, true).await?.0, StatusCode::NOT_FOUND);
