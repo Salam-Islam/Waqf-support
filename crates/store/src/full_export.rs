@@ -387,11 +387,13 @@ async fn read_tables(conn: &mut PgConnection, dir: &Path) -> Result<Snapshot, Fu
     let kept: Vec<Vec<u8>> = sqlx::query_scalar(KEPT).bind(most.saturating_add(1)).fetch_all(&mut *tx).await?;
     let erasures: i64 = sqlx::query_scalar(ERASURES).fetch_one(&mut *tx).await?;
     tx.rollback().await?;
-    if kept.len() > limits::FULL_EXPORT_FILES_MAX {
-        return Err(FullExportError::TooLarge);
-    }
+    within_bounds(kept.len())?;
     let kept = kept.into_iter().map(sha_of).collect::<Result<_, _>>()?;
     Ok(Snapshot { tables: done, kept, erasures })
+}
+
+fn within_bounds(files: usize) -> Result<(), FullExportError> {
+    if files > limits::FULL_EXPORT_FILES_MAX { Err(FullExportError::TooLarge) } else { Ok(()) }
 }
 
 /// Copie chaque contenu dans `files/<empreinte>`, et dit son état dans `files.jsonl`. Un contenu absent ou abîmé n'arrête
@@ -480,7 +482,9 @@ fn create(dir: &Path, name: &str) -> std::io::Result<File> {
 
 #[cfg(test)]
 mod tests {
-    use super::TABLES;
+    use domain::limits::FULL_EXPORT_FILES_MAX;
+
+    use super::{FullExportError, TABLES, within_bounds};
 
     /// Chaque fichier porte bien la table de son nom.
     #[test]
@@ -489,5 +493,11 @@ mod tests {
             let from = format!(" SELECT to_jsonb(t)::text FROM public.{} t", table.name);
             assert!(table.open.ends_with(&from), "{} : {}", table.name, table.open);
         }
+    }
+
+    #[test]
+    fn ac_p2_t13_files_bound_is_exact() {
+        assert!(within_bounds(FULL_EXPORT_FILES_MAX).is_ok());
+        assert!(matches!(within_bounds(FULL_EXPORT_FILES_MAX + 1), Err(FullExportError::TooLarge)));
     }
 }
