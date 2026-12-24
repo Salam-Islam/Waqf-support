@@ -280,6 +280,7 @@ fn parse(status: StatusCode, body: &[u8], max_output_tokens: u32) -> Result<Chat
 
 impl LlmClient for OpenAiCompatible {
     async fn complete(&self, request: &ChatRequest) -> Result<ChatReply, LlmError> {
+        request.allowed(self.hosting)?;
         match tokio::time::timeout(self.timeout, self.exchange(self.body(request))).await {
             Ok(Ok((status, body))) => parse(status, &body, request.max_output_tokens),
             Ok(Err(error)) => Err(error),

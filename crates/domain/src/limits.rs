@@ -799,6 +799,13 @@ pub const AI_REDACT_MESSAGES_MAX: usize = 100;
 /// IA : noms annoncés dans une conversation puis cherchés partout ailleurs, au plus ; les suivants ne sont masqués que là
 /// où ils sont annoncés.
 pub const AI_REDACT_LEARNED_MAX: usize = 50;
+/// IA (P6-T9e) : places que le second filet peut donner en une lecture d'une conversation, au plus ; au-delà, sa réponse est
+/// invalide et rien ne part.
+pub const AI_DETECTIONS_MAX: usize = 200;
+/// IA : longueur d'une donnée trouvée par le second filet, en caractères, au plus (une adresse complète tient largement).
+pub const AI_DETECTION_MAX_CHARS: usize = 200;
+/// IA : délai du second filet pour une conversation entière, relecture comprise.
+pub const AI_DETECTOR_TIMEOUT: Duration = Duration::from_secs(30);
 /// IA (AI §8) : jetons de sortie d'un appel au modèle, raisonnement compris, au plus (le banc d'essai de Gemma 4 E4B
 /// avec raisonnement tenait en 2 500).
 pub const AI_OUTPUT_TOKENS_MAX: u32 = 3_000;

@@ -17,6 +17,7 @@ use std::sync::Arc;
 use domain::limits;
 use domain::response::{fold, forbidden, web_like};
 
+use crate::detector::Passed;
 use crate::llm::LlmError;
 use crate::personal::{self, Gender, Known};
 use crate::profile::Profile;
@@ -31,6 +32,20 @@ pub struct UnknownTag;
 pub struct Redacted {
     text: String,
     originals: Arc<HashMap<String, (Kind, String)>>,
+    checked: Option<Passed>,
+}
+
+/// Un texte masqué et, pour chacun de ses caractères, sa place dans l'original (`None` : dans un repère).
+pub(crate) struct Masked {
+    pub(crate) redacted: Redacted,
+    pub(crate) origins: Vec<Option<usize>>,
+}
+
+/// Ce que le second filet ajoute aux règles : ses places dans chaque message, et leurs valeurs à chercher partout.
+#[derive(Default)]
+pub(crate) struct Extra {
+    pub(crate) zones: Vec<Vec<Span>>,
+    pub(crate) values: Vec<(Kind, String)>,
 }
 
 impl fmt::Debug for Redacted {
@@ -46,6 +61,14 @@ impl Redacted {
     /// Le texte masqué, seul texte du contact admis dans une requête au modèle.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    pub(crate) fn passed(self, proof: Passed) -> Self {
+        Self { checked: Some(proof), ..self }
+    }
+
+    pub(crate) fn checked(&self) -> Option<Passed> {
+        self.checked
     }
 
     /// Remet les valeurs d'origine dans le brouillon du modèle, une seule fois ; `[SECRET_n]` y reste un repère. Tout ce
@@ -453,6 +476,16 @@ pub fn redact(profile: &Profile, input: &str, known: &[Known<'_>]) -> Result<Red
 /// annoncé ou un genre écrit dans l'un vaut pour tous, et chaque texte masqué rend les valeurs de toute la conversation.
 /// Au plus `AI_REDACT_MESSAGES_MAX` messages et `Profile::redact_max_chars` caractères en tout.
 pub fn redact_all(profile: &Profile, inputs: &[&str], known: &[Known<'_>]) -> Result<Vec<Redacted>, LlmError> {
+    Ok(mask(profile, inputs, known, &Extra::default())?.into_iter().map(|one| one.redacted).collect())
+}
+
+/// [`redact_all`], avec ce que le second filet a trouvé (rien au premier passage).
+pub(crate) fn mask(
+    profile: &Profile,
+    inputs: &[&str],
+    known: &[Known<'_>],
+    extra: &Extra,
+) -> Result<Vec<Masked>, LlmError> {
     let count: usize = inputs.iter().map(|input| input.chars().count()).sum();
     if inputs.len() > limits::AI_REDACT_MESSAGES_MAX || count > profile.redact_max_chars() {
         return Err(LlmError::RequestTooLarge);
@@ -462,8 +495,9 @@ pub fn redact_all(profile: &Profile, inputs: &[&str], known: &[Known<'_>]) -> Re
     let learned = personal::learn(&folded);
     let mut found = Vec::new();
     let mut genders: HashMap<String, Gender> = HashMap::new();
-    for text in &folded {
-        let spans = spans(text, known, &learned)?;
+    for (n, text) in folded.iter().enumerate() {
+        let zones = extra.zones.get(n).map_or(&[][..], Vec::as_slice);
+        let spans = spans(text, known, &learned, zones, &extra.values)?;
         for &(s, e, kind) in &spans {
             if let Kind::Person(written) = kind {
                 let gender = genders.entry(personal::form(text, s, e)).or_insert(Gender::Unsaid);
@@ -478,9 +512,11 @@ pub fn redact_all(profile: &Profile, inputs: &[&str], known: &[Known<'_>]) -> Re
     let mut masked = Vec::new();
     for ((chars, folded), spans) in texts.iter().zip(&folded).zip(found) {
         let mut text = String::new();
+        let mut origins = Vec::new();
         let mut at = 0;
         for (s, e, kind) in spans {
             text.extend(chars.get(at..s).unwrap_or_default());
+            origins.extend((at..s).map(Some));
             let kind = match kind {
                 Kind::Person(_) => {
                     Kind::Person(genders.get(&personal::form(folded, s, e)).copied().unwrap_or(Gender::Unsaid))
@@ -496,17 +532,27 @@ pub fn redact_all(profile: &Profile, inputs: &[&str], known: &[Known<'_>]) -> Re
                 tag
             });
             text.push_str(tag);
+            origins.extend(tag.chars().map(|_| None));
             at = e;
         }
         text.extend(chars.get(at..).unwrap_or_default());
-        masked.push(text);
+        origins.extend((at..chars.len()).map(Some));
+        masked.push((text, origins));
     }
     let originals = Arc::new(originals);
-    Ok(masked.into_iter().map(|text| Redacted { text, originals: Arc::clone(&originals) }).collect())
+    let redacted = |text| Redacted { text, originals: Arc::clone(&originals), checked: None };
+    Ok(masked.into_iter().map(|(text, origins)| Masked { redacted: redacted(text), origins }).collect())
 }
 
-/// Zones à masquer d'un texte replié, dans l'ordre, sans recouvrement.
-fn spans(folded: &[char], known: &[Known<'_>], learned: &[String]) -> Result<Vec<Span>, LlmError> {
+/// Zones à masquer d'un texte replié, dans l'ordre, sans recouvrement. `zones` et `values` : ce que le second filet y a
+/// trouvé, et partout dans la conversation.
+fn spans(
+    folded: &[char],
+    known: &[Known<'_>],
+    learned: &[String],
+    zones: &[Span],
+    values: &[(Kind, String)],
+) -> Result<Vec<Span>, LlmError> {
     let mut spans: Vec<Span> = Vec::new();
     let mut taken = vec![false; folded.len()];
     // 1. Mots : email, adresse IP, adresse web (ponctuation autour retirée, sinon le mot entier).
@@ -558,7 +604,15 @@ fn spans(folded: &[char], known: &[Known<'_>], learned: &[String]) -> Result<Vec
             take(&mut spans, &mut taken, i, end, kind);
         }
     }
-    // 4. Textes déjà en forme de repère, lus comme [`Redacted::restore`] les lira (une zone prise y est un crochet).
+    // 4. Second filet, après les règles pour ne rien leur retirer : la plus longue zone d'abord et, à longueur égale, celle
+    // qui porte un genre.
+    let mut found = personal::detected(folded, values);
+    found.extend(zones);
+    found.sort_by_key(|&(start, end, _)| std::cmp::Reverse(end - start));
+    for span in found {
+        take_free(&mut spans, &mut taken, folded, span);
+    }
+    // 5. Textes déjà en forme de repère, lus comme [`Redacted::restore`] les lira (une zone prise y est un crochet).
     let open = free(&taken);
     for i in 0..open.len() {
         if taken.get(i) == Some(&false)
