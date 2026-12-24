@@ -1000,6 +1000,8 @@ pub const ARTICLE_ANCHOR_MAX_CHARS: usize = 80;
 pub const ARTICLE_VIDEO_START_MAX_SECONDS: u32 = 86_400;
 /// Images d'un article (P4-T1e), différentes, au plus.
 pub const ARTICLE_IMAGES_MAX: usize = 20;
+/// Texte de remplacement tapé dans l'éditeur (P4-T1f3b) : deux phrases ; l'article, lui, reste borné par son texte.
+pub const ARTICLE_IMAGE_TEXT_MAX_CHARS: usize = 300;
 /// Une image envoyée : une photo de téléphone entière. Recopiée dans les CHECK de la migration 0107, comme la suivante.
 pub const ARTICLE_IMAGE_MAX_BYTES: usize = 10 * MIB;
 /// Sa copie PNG, la seule servie : une photo de 1600 × 1600 à gros grain y tient ; au-delà, refusée comme trop lourde.

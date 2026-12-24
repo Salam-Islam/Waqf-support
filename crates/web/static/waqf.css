@@ -836,6 +836,10 @@ main > .warnings { margin-block: 0.75rem; }
 .article-langues { flex: 1 1 18rem; display: flex; flex-direction: column; gap: var(--u2); margin: 0; padding: 0; list-style: none; font-size: var(--t-13); }
 .cles .article-langues li { justify-content: start; padding: 0; border: 0; }
 .face label > input[name="title"] { inline-size: 100%; }
+#kb-image { margin-block-end: var(--u3); }
+#kb-image input { inline-size: 100%; }
+#kb-image-file { padding-block: var(--u1); }
+#kb-image-file::file-selector-button { font: inherit; }
 #kb-preview { overflow-wrap: anywhere; line-height: 1.6; }
 #kb-preview h2 { font-size: var(--t-20); }
 #kb-preview blockquote { margin: var(--u3) 0; padding-inline-start: var(--u4); border-inline-start: 3px solid var(--trait); color: var(--encre-2); }

@@ -153,7 +153,7 @@ async fn delete(blobs: Blobs, sha: RawSha256) -> Result<(), FileError> {
 /// tout, pour qu'une connexion figée rende sa place. La taille est bornée par la couche de la route
 /// (`REPLY_FILE_MAX_BYTES`), qui coupe la lecture à l'octet de trop : 413. L'autre erreur de lecture, une connexion
 /// perdue, n'a plus personne à qui répondre.
-async fn received(body: Body) -> Result<Vec<u8>, StatusCode> {
+pub(crate) async fn received(body: Body) -> Result<Vec<u8>, StatusCode> {
     let end = tokio::time::Instant::now() + limits::REPLY_FILE_UPLOAD_MAX;
     let mut parts = body.into_data_stream();
     let mut content = Vec::new();
