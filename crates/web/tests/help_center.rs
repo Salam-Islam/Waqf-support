@@ -1900,6 +1900,8 @@ async fn ac_p4_t4_screen_shows_texts_phase_and_refusals(pool: PgPool) -> R {
     let (_, _, html) = publisher.post("/kb/bulletins", &sent).await?;
     assert_eq!(html.matches("Texte français.").count(), 1, "{html}");
     assert!(html.contains("Autres langues") && html.contains("نص عربي"), "{html}");
+    assert!(html.contains(r#"lang="fr" dir="ltr"><bdi>Panne</bdi></span>"#), "{html}");
+    assert!(html.contains(r#"/publish" hx-post"#) && !html.contains(r#"/advance" hx-post"#), "{html}");
     assert!(html.contains("Durée prévue après publication : 6 heures"), "{html}");
 
     let id: String = sqlx::query_scalar("SELECT id::text FROM bulletins").fetch_one(&pool).await?;
@@ -1907,5 +1909,13 @@ async fn ac_p4_t4_screen_shows_texts_phase_and_refusals(pool: PgPool) -> R {
     let (_, _, html) = publisher.post(&uri, &[("expected", "0"), ("phase", "identified")]).await?;
     assert!(html.contains(r#"<option value="identified" selected>"#), "{html}");
     assert!(!html.contains("Durée prévue après publication : 6 heures"), "{html}");
+    assert!(html.contains(r#"/advance" hx-post"#) && !html.contains(r#"/publish" hx-post"#), "{html}");
+    let uri = format!("/kb/bulletins/{id}/advance");
+    let (status, _, html) = publisher.post(&uri, &[("expected", "1"), ("phase", "monitoring")]).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        html.contains("Bulletin mis à jour.") && html.contains(r#"<option value="monitoring" selected>"#),
+        "{html}"
+    );
     Ok(())
 }

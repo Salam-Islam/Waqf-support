@@ -315,6 +315,10 @@ mod tests {
             (BulletinsError::Refused(BulletinError::Title), (422, "kb-error-title")),
             (BulletinsError::Refused(BulletinError::Symptoms), (422, "kb-bulletin-error-symptoms")),
             (BulletinsError::Articles(ArticlesError::TooMany), (409, "kb-error-full")),
+            (BulletinsError::Refused(BulletinError::Severity), (422, "kb-bulletin-error-text")),
+            (BulletinsError::Refused(BulletinError::Duration), (422, "kb-bulletin-error-text")),
+            (BulletinsError::Articles(ArticlesError::Busy), (409, "kb-error-busy")),
+            (BulletinsError::Articles(ArticlesError::Denied), (403, "kb-error-denied-publish")),
         ] {
             assert_eq!(refusal(&error).map(|(status, _, key)| (status.as_u16(), key)), Some(said), "{error}");
         }

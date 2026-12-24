@@ -197,6 +197,7 @@ mod tests {
     fn ac_p4_t4_expired_bulletin_not_served() -> R {
         let live = BulletinState::Draft.published(Phase::Investigating, Some(ExpectedHours::new(2)?), at(0)?)?;
         assert!(live.served(at(1)?));
+        assert_eq!(live, BulletinState::Live { phase: Phase::Investigating, ends_at: Some(at(2)?) });
         assert!(!live.served(at(2)?));
         assert_eq!(live.advanced(Phase::Monitoring, at(2)?), Err(BulletinError::State));
         let open = BulletinState::Draft.published(Phase::Identified, None, at(0)?)?;
@@ -225,6 +226,9 @@ mod tests {
     fn ac_p4_t4_fields_are_bounded() -> R {
         assert_eq!(BulletinText::parse("Panne", " a\r\nb ", " ")?.workaround, None);
         assert_eq!(BulletinNote::parse(" a\r\nb ")?.as_str(), "a\nb");
+        assert_eq!(format!("{:?}", BulletinNote::parse("x")?), "BulletinNote(1 octets)");
+        let id = "01900000-0000-7000-8000-000000000001";
+        assert_eq!(crate::BulletinId::parse(id)?.as_uuid().to_string(), id);
         for phase in [Phase::Investigating, Phase::Identified, Phase::Monitoring] {
             assert_eq!(Phase::parse(phase.as_str())?, phase);
         }

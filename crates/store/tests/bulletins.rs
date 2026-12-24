@@ -3,7 +3,7 @@
 use domain::authz::{can_edit_help_center, can_publish_help_center};
 use domain::bulletin::{BulletinError, BulletinState, BulletinText, ExpectedHours, Phase, Severity};
 use domain::rights::{Extra, Extras};
-use domain::{AgentId, Locale, Role, Timestamp, Version};
+use domain::{AgentId, Locale, Role, Timestamp, Version, limits};
 use sqlx::PgPool;
 use store::articles::ArticlesError;
 use store::bulletins::{self, BulletinsError, NewBulletin, Step};
@@ -59,6 +59,23 @@ async fn ac_p4_t4_expired_bulletin_hidden(pool: PgPool) -> R {
     bulletins::step(&mut conn, &publisher, (id, one), Step::Advance(Phase::Monitoring), at(2)?).await?;
     bulletins::step(&mut conn, &publisher, (id, Version::new(2)?), Step::Resolve, at(2)?).await?;
     assert!(bulletins::served(&mut conn, at(2)?).await?.is_empty());
+    // Autant de langues que la borne, pas une de plus ; la liste rend chaque bulletin une fois, avec tous ses textes.
+    let text = BulletinText::parse("T", "m", "")?;
+    let codes: Vec<String> = ('a'..='z').flat_map(|a| ['a', 'b'].map(|b| format!("{a}{b}"))).collect();
+    let mut texts = Vec::new();
+    for code in codes.iter().take(limits::ARTICLE_LANGUAGES_MAX + 1) {
+        texts.push((Locale::parse(code)?, text.clone()));
+    }
+    let over = NewBulletin { texts: texts.clone(), ..new.clone() };
+    let refused = bulletins::create(&mut conn, &editor, &over, at(2)?).await;
+    assert_eq!(refused, Err(BulletinsError::Refused(BulletinError::Text)));
+    texts.truncate(limits::ARTICLE_LANGUAGES_MAX);
+    bulletins::create(&mut conn, &editor, &NewBulletin { texts, ..new.clone() }, at(2)?).await?;
+    let both = bulletins::list(&mut conn, at(2)?).await?;
+    let counts: Vec<usize> = both.iter().map(|b| b.texts.len()).collect();
+    assert_eq!(counts, [limits::ARTICLE_LANGUAGES_MAX, 1]);
+    sqlx::query("DELETE FROM bulletin_texts WHERE locale <> 'fr'").execute(&pool).await?;
+    sqlx::query("DELETE FROM bulletins WHERE published_at IS NULL").execute(&pool).await?;
     let listed = bulletins::list(&mut conn, at(2)?).await?;
     assert_eq!(listed.first().map(|b| b.state), Some(BulletinState::Resolved));
 
@@ -73,6 +90,7 @@ async fn ac_p4_t4_expired_bulletin_hidden(pool: PgPool) -> R {
         sqlx::query_scalar("SELECT action FROM audit.audit_log WHERE action LIKE 'bulletin.%' ORDER BY seq")
             .fetch_all(&pool)
             .await?;
-    assert_eq!(audited, ["bulletin.created", "bulletin.published", "bulletin.advanced", "bulletin.resolved"]);
+    let once = ["bulletin.created", "bulletin.published", "bulletin.advanced", "bulletin.resolved", "bulletin.created"];
+    assert_eq!(audited, once);
     Ok(())
 }
