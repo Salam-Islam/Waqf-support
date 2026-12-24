@@ -934,7 +934,7 @@ async fn ac_p3_t3_filter_by_channel() -> R<()> {
         domain::contact_form::DisposableDomains::default(),
         domain::proof_of_work::Difficulty::default(),
         domain::EmailAddress::parse("support@example.org")?,
-        web::PrivacyUrl::parse("https://www.example.org/vie-privee")?,
+        web::PrivacyUrls::parse("https://www.example.org/vie-privee", None, None)?,
     );
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     let lit = web::router_with_contact_form(settings()?, pool.clone(), clock, form_on)?;
