@@ -9,6 +9,7 @@ use domain::authz::CanRecordSend;
 use domain::decide::{Command, State, decide};
 use domain::limits;
 use domain::ports::RawSha256;
+use domain::signature::Signatures;
 use domain::timestamp::Timestamp;
 use domain::{ConversationId, MessageId};
 use sqlx::{PgConnection, PgExecutor, PgPool};
@@ -520,6 +521,8 @@ pub struct SendContext {
     pub quoted: Option<String>,
     /// Fichiers joints à la réponse (P1-T7d2), dans l'ordre d'ajout.
     pub files: Vec<SentFile>,
+    /// Signatures figées à la mise en file (`outbox.signatures`) ; aucune pour une ligne d'avant.
+    pub signatures: Signatures,
 }
 
 /// Un fichier joint à une réponse en file, tel que rangé : empreinte du contenu, nom nettoyé, type lu à l'ajout.
@@ -533,8 +536,22 @@ pub struct SentFile {
 /// Dernier message du client : `Message-ID`, `References`, texte nouveau, texte complet, citable, empreinte du brut.
 type LastInbound = (Option<String>, Vec<String>, Option<String>, String, bool, Option<Vec<u8>>);
 
-type ContextRow =
-    (String, i64, String, Option<String>, String, String, String, String, String, i32, String, bool, Option<String>);
+type ContextRow = (
+    String,
+    i64,
+    String,
+    Option<String>,
+    String,
+    String,
+    String,
+    String,
+    String,
+    i32,
+    String,
+    bool,
+    Option<String>,
+    Option<Vec<Option<String>>>,
+);
 
 /// Le dernier message du client dans la conversation, s'il y en a un. `reply` : la réponse en file ; ce qui est entré après
 /// elle (ordre des écritures, comme `since_queued`) ne compte pas, son auteur ne l'a pas lu.
@@ -615,7 +632,8 @@ async fn context_of(
     let row: Option<ContextRow> = sqlx::query_as(
         "SELECT c.id::text, c.number, c.subject, c.language, m.body_text, a.display_name,
                 b.address::text, b.reply_domain, b.smtp_host, b.smtp_port, b.secret_ref, b.plus_addressing,
-                (SELECT o.recipient FROM outbox o WHERE o.id = $2::uuid)
+                (SELECT o.recipient FROM outbox o WHERE o.id = $2::uuid),
+                (SELECT o.signatures FROM outbox o WHERE o.id = $2::uuid)
          FROM messages m JOIN conversations c ON c.id = m.conversation_id
          JOIN agents a ON a.id = m.author_agent_id JOIN mailboxes b ON b.id = c.mailbox_id
          WHERE m.id = $1::uuid AND m.kind = 'public_reply' AND m.delivery::text = ANY($3)",
@@ -639,6 +657,7 @@ async fn context_of(
         secret_ref,
         plus_addressing,
         frozen,
+        signatures,
     )) = row
     else {
         return Ok(None);
@@ -671,6 +690,7 @@ async fn context_of(
         in_reply_to_raw: raw.map(crate::attachments::sha_of).transpose()?,
         quoted: quoted(citable && rfc_id.is_some(), new_text, body_text),
         files: files(conn, &claimed.message_id).await?,
+        signatures: crate::service_settings::parsed(signatures.unwrap_or_default())?,
     }))
 }
 

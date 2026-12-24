@@ -746,6 +746,7 @@ erDiagram
     text idempotency_key UK
     uuid message_id FK
     text recipient
+    text_array signatures
     timestamptz not_before
     timestamptz lease_until
     timestamptz held_at
@@ -874,6 +875,10 @@ erDiagram
     int auto_close_hours
     int raw_days
     int sent_file_days
+    bigint signature_version
+    signature_text signature_fr
+    signature_text signature_ar
+    signature_text signature_en
   }
   drafts {
     uuid conversation_id PK

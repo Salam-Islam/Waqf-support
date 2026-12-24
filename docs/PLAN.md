@@ -670,8 +670,10 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 - **[ ] P2-T29 — Recherche et filtres** (F-SEARCH-1, F-INBOX-2) : chercher aussi les articles ; filtres produit et thème quand ces champs seront remplis.
 - **[x] P2-T30 — Événements sur la demande** (F-CONV-2) : montrer qui a assigné, résolu, rouvert ou étiqueté, et quand. Lignes dans le fil, sans migration (`store::timeline`, `web::timeline`). Tests : `ac_p2_t30_*`.
 - **[x] P2-T31 — Alerte sur réponse en échec définitif** (F-MAIL-OUT-1) : la surveillance (`envoi_bloque`) ne voyait que l'attente ; avis par email à l'auteur, sinon à l'agent assigné (EMAIL §4.5). Tests : `ac_p2_t31_*`.
-- **[~] P2-T32 — Réglages et exploitation restants** (F-ADMIN-1, SECURITY §7, NFR-6, NFR-8) : signatures et horaires, mention sur les données dans l'accusé (**avant d'allumer `auto_ack`**), métriques Prometheus, image ARM64 (change la CI : accord du propriétaire). Découpée en lots ; restent signatures et horaires, métriques Prometheus, image ARM64 (accord du propriétaire).
+- **[~] P2-T32 — Réglages et exploitation restants** (F-ADMIN-1, SECURITY §7, NFR-6, NFR-8) : signatures et horaires, mention sur les données dans l'accusé (**avant d'allumer `auto_ack`**), métriques Prometheus, image ARM64 (change la CI : accord du propriétaire). Découpée en lots ; restent les horaires (à définir avec le propriétaire), les métriques Prometheus, image ARM64 (accord du propriétaire).
   - **[x] P2-T32a — Mention sur les données dans l'accusé de réception** (SECURITY §7) : finalité, copie ou effacement en répondant à l'email, FR, AR, EN ; sans lien ni responsable nommé, faute de réglage. Tests : `ac_p2_t32_*`.
+  - **[x] P2-T32b — La signature de l'équipe se règle à l'écran** (F-ADMIN-1, F-MAIL-OUT-3, D17) : `/admin/settings`, un texte brut par langue (FR, AR, EN), 4 lignes et 300 caractères, à la place de « Waqf Support » sous le nom de l'agent ; figé à la mise en file (migration 0120). Tests : `ac_p2_t32_*`.
+  - **[ ] Horaires — à définir avec le propriétaire** : la SPEC ne dit pas à quoi ils serviraient (les délais courent en continu). Rien n'est codé.
 
 ## P3 — Widget (≈ 8 sessions)
 

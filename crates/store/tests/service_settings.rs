@@ -8,6 +8,7 @@ use domain::authz::{
 };
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::service_settings::{Everyday, Lasting, ServiceSettings};
+use domain::signature::Signatures;
 use domain::{AgentId, Role, Timestamp};
 use sqlx::PgPool;
 use store::service_settings::{self, Live, SaveError, Saved, SettingsReauth};
@@ -292,5 +293,80 @@ async fn ac_p2_t8a_database_keeps_the_limits() -> R {
     // Un groupe est entier ou absent.
     assert!(sqlx::query("UPDATE service_settings SET raw_days = NULL").execute(&pool).await.is_err());
     assert!(sqlx::query("UPDATE service_settings SET auto_resolve_hours = 48").execute(&pool).await.is_err());
+    Ok(())
+}
+
+async fn stored(pool: &PgPool) -> R<(i64, Option<String>, Option<String>, Option<String>)> {
+    Ok(sqlx::query_as("SELECT signature_version, signature_fr, signature_ar, signature_en FROM service_settings")
+        .fetch_one(pool)
+        .await?)
+}
+
+/// La signature : sa propre version, une ligne de journal par langue changée, sans son texte.
+#[tokio::test]
+async fn ac_p2_t32_signatures_saved_stale_and_audited_without_text() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let new = Signatures::parse(["Support du Waqf", "دعم الوقف", ""]).map_err(|e| format!("{e:?}"))?;
+    let saved = service_settings::save_signatures(&mut conn, &everyday_cap()?, &new, 0).await?;
+    assert_eq!(saved, Saved::Changed);
+    assert_eq!(service_settings::signatures(&mut conn).await?, (new.clone(), 1));
+    assert_eq!(stored(&pool).await?, (1, Some("Support du Waqf".into()), Some("دعم الوقف".into()), None));
+    assert_eq!(service_settings::save_signatures(&mut conn, &everyday_cap()?, &new, 1).await?, Saved::Unchanged);
+    let stale = service_settings::save_signatures(&mut conn, &everyday_cap()?, &Signatures::default(), 0).await;
+    assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
+    let entries: Vec<(String, String)> =
+        sqlx::query_as("SELECT action, details::text FROM audit.audit_log ORDER BY seq").fetch_all(&pool).await?;
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    for ((action, details), setting) in entries.iter().zip(["signature_fr", "signature_ar"]) {
+        assert_eq!(action, "settings.changed");
+        assert_eq!(details, &format!("{{\"setting\": \"{setting}\"}}"));
+    }
+    // Vidée : la colonne redevient NULL.
+    service_settings::save_signatures(&mut conn, &everyday_cap()?, &Signatures::default(), 1).await?;
+    assert_eq!(stored(&pool).await?, (2, None, None, None));
+    // Les autres groupes ne bougent pas.
+    let versions = Live::new(ServiceSettings::default()).reload(&pool).await?.versions;
+    assert_eq!(versions, (0, 0));
+    Ok(())
+}
+
+/// La base tient les mêmes règles que le domaine.
+#[tokio::test]
+async fn ac_p2_t32_database_refuses_bad_signatures() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let update = async |value: String| {
+        sqlx::query("UPDATE service_settings SET signature_fr = $1").bind(value).execute(&pool).await
+    };
+    for good in ["a\nb\nc\nd".to_owned(), "é".repeat(300), "a b\n<b>".to_owned()] {
+        update(good.clone()).await.map_err(|e| format!("{good:?} : {e}"))?;
+    }
+    for bad in [
+        "",
+        " a",
+        "a ",
+        "a\n b",
+        "a \nb",
+        "a\n",
+        "\na",
+        "a\n\nb",
+        "a\nb\nc\nd\ne",
+        "a\tb",
+        "a\rb",
+        "a\u{85}b",
+        "a\u{2028}b",
+        "a\u{202E}b",
+        "a\u{2066}b",
+        "\u{a0}a",
+        "a\u{3000}",
+    ]
+    .map(str::to_owned)
+    .into_iter()
+    .chain(["é".repeat(301)])
+    {
+        assert_eq!(sqlstate(update(bad.clone()).await)?.as_deref(), Some(CHECK_VIOLATION), "{bad:?}");
+    }
     Ok(())
 }

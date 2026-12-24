@@ -1,6 +1,7 @@
 //! Page `/admin/settings` (P2-T8a, SPEC F-ADMIN-1) : les réglages que l'équipe change sans toucher au serveur. Le
 //! quotidien (D17) s'enregistre d'un geste. Ce qui ferme ou supprime pour toujours (D20, propriétaire) passe par une page
 //! de confirmation, qui dit combien d'éléments partiraient tout de suite, puis par une ré-authentification.
+//! La signature des réponses (P2-T32b) a son formulaire dans le quotidien : même droit, sa propre version.
 
 use std::time::Duration;
 
@@ -11,11 +12,15 @@ use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{Principal, can_change_sensitive_settings, can_change_settings};
+use domain::limits;
 use domain::service_settings::{Everyday, Field, Lasting, SettingError};
+use domain::signature::{SignatureError, Signatures};
 use serde::Deserialize;
 use store::conversation::{Aging, PgRepo, RepoError};
 use store::retention;
-use store::service_settings::{SaveError, Saved, SettingsReauth, save_everyday, save_lasting as store_lasting};
+use store::service_settings::{
+    SaveError, Saved, SettingsReauth, save_everyday, save_lasting as store_lasting, save_signatures, signatures,
+};
 use store::sessions::ReauthPurpose;
 
 use crate::inbox::Nav;
@@ -35,6 +40,19 @@ struct Input {
     wrong: bool,
 }
 
+/// Champs des signatures, dans l'ordre de `Signatures` : nom, langue, sens d'écriture.
+const SIGNATURES: [(&str, &str, &str); 3] =
+    [("signature_fr", "fr", "ltr"), ("signature_ar", "ar", "rtl"), ("signature_en", "en", "ltr")];
+
+struct Sign {
+    name: &'static str,
+    lang: &'static str,
+    dir: &'static str,
+    label: String,
+    value: String,
+    wrong: bool,
+}
+
 /// Clé de traduction du libellé d'un réglage.
 fn label(name: &str) -> String {
     format!("setting-{name}")
@@ -47,6 +65,8 @@ enum Notice {
     Unchanged,
     Stale,
     Wrong(SettingError),
+    /// Signature refusée : le nom de son champ, et pourquoi.
+    Signature(&'static str, SignatureError),
 }
 
 impl Notice {
@@ -60,17 +80,26 @@ impl Notice {
                 tr.with("settings-first-late", tr.msg(&label(name)))
             }
             Notice::Wrong(SettingError::Refused) => tr.msg("settings-refused"),
+            Notice::Signature(name, error) => {
+                let why = match error {
+                    SignatureError::TooLong => "settings-signature-long",
+                    SignatureError::TooManyLines => "settings-signature-lines",
+                    SignatureError::Forbidden => "settings-signature-forbidden",
+                };
+                tr.with(why, tr.msg(&label(name)))
+            }
         }
     }
 
     fn is_error(self) -> bool {
-        matches!(self, Notice::Stale | Notice::Wrong(_))
+        matches!(self, Notice::Stale | Notice::Wrong(_) | Notice::Signature(..))
     }
 
     /// Le champ à corriger.
     fn wrong(self) -> Option<&'static str> {
         match self {
-            Notice::Wrong(SettingError::OutOfRange(name) | SettingError::FirstAfterResolution(name)) => Some(name),
+            Notice::Wrong(SettingError::OutOfRange(name) | SettingError::FirstAfterResolution(name))
+            | Notice::Signature(name, _) => Some(name),
             _ => None,
         }
     }
@@ -89,6 +118,9 @@ struct SettingsPage<'a> {
     /// Objectifs par priorité, la plus pressée d'abord : libellé, première réponse, résolution.
     targets: Vec<(&'static str, Input, Input)>,
     lasting: Vec<Input>,
+    signature_version: i64,
+    signatures: Vec<Sign>,
+    signature_max: usize,
     /// La personne peut changer ce qui ferme ou supprime (D20).
     owner: bool,
 }
@@ -160,6 +192,8 @@ struct Draft {
     seen: Option<i64>,
     everyday: Option<[String; 10]>,
     lasting: Option<[String; 3]>,
+    /// Version vue et saisie des signatures.
+    signatures: Option<(i64, [String; 3])>,
 }
 
 async fn show(
@@ -175,6 +209,14 @@ async fn show(
         Err(error) => return internal(&error),
     };
     let version = draft.seen.unwrap_or(version);
+    let signed = async { signatures(&mut *state.pool.acquire().await?).await };
+    let (signed, signature_version) = match signed.await {
+        Ok((signed, current)) => {
+            let typed = draft.signatures.unwrap_or_else(|| (current, signed.texts().map(|t| t.unwrap_or("").into())));
+            (typed.1, typed.0)
+        }
+        Err(error) => return internal(&error),
+    };
     let wrong = notice.and_then(Notice::wrong);
     let input = |(field, value): (&'static Field, String)| Input {
         field,
@@ -193,9 +235,34 @@ async fn show(
     }
     let lasting = draft.lasting.unwrap_or_else(|| shown(LASTING, set.lasting().values()));
     let lasting = LASTING.iter().zip(lasting).map(input).collect();
+    let signatures: Vec<Sign> = SIGNATURES
+        .into_iter()
+        .zip(signed)
+        .map(|((name, lang, dir), value)| Sign {
+            name,
+            lang,
+            dir,
+            label: label(name),
+            value,
+            wrong: wrong == Some(name),
+        })
+        .collect();
     let owner = can_change_sensitive_settings(principal).is_ok();
     let mut res = with_nav(state, headers, principal, "/admin/settings", |tr, csrf_token, nav| {
-        render(&SettingsPage { tr, nav, csrf_token, notice, version, everyday, targets, lasting, owner })
+        render(&SettingsPage {
+            tr,
+            nav,
+            csrf_token,
+            notice,
+            version,
+            everyday,
+            targets,
+            lasting,
+            signature_version,
+            signatures,
+            signature_max: limits::TEAM_SIGNATURE_MAX_CHARS,
+            owner,
+        })
     })
     .await;
     if res.status().is_success() {
@@ -238,6 +305,38 @@ pub(crate) async fn save(
     let saved = async {
         let mut conn = state.pool.acquire().await?;
         save_everyday(&mut conn, &cap, &state.service, new, seen).await
+    };
+    let (code, notice) = match saved.await {
+        Ok(Saved::Changed) => (StatusCode::OK, Notice::Saved),
+        Ok(Saved::Unchanged) => (StatusCode::OK, Notice::Unchanged),
+        Err(SaveError::Stale) => (StatusCode::CONFLICT, Notice::Stale),
+        Err(error) => return internal(&error),
+    };
+    show(&state, &headers, &principal, code, Some(notice), Draft::default()).await
+}
+
+/// La signature des réponses (P2-T32b) : enregistrée d'un geste, comme le reste du quotidien.
+pub(crate) async fn save_signature(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let seen = field(&form, "signature_version").parse().unwrap_or(-1);
+    let typed = SIGNATURES.map(|(name, ..)| field(&form, name));
+    let new = match Signatures::parse(typed.each_ref().map(String::as_str)) {
+        Ok(new) => new,
+        Err((rank, error)) => {
+            let name = SIGNATURES.get(rank).map_or("signature_fr", |(name, ..)| name);
+            let draft = Draft { signatures: Some((seen, typed)), ..Draft::default() };
+            let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Notice::Signature(name, error)));
+            return show(&state, &headers, &principal, code, notice, draft).await;
+        }
+    };
+    let saved = async {
+        let mut conn = state.pool.acquire().await?;
+        save_signatures(&mut conn, &cap, &new, seen).await
     };
     let (code, notice) = match saved.await {
         Ok(Saved::Changed) => (StatusCode::OK, Notice::Saved),
