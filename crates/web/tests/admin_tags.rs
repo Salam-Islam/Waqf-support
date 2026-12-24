@@ -441,6 +441,7 @@ async fn ac_p2_t26_admin_merge_asks_confirmation_then_merges() -> R<()> {
     let (code, location, html) = post(&app, &uri, &admin, &format!("version=1&into={into}"), true).await?;
     assert_eq!((code, location), (StatusCode::OK, None));
     assert!(html.contains("Demandes touchées : <strong>0</strong>") && html.contains("définitive"), "{html}");
+    assert!(html.contains("<bdi>Urgent</bdi> → <bdi>Écran</bdi>"), "sens de la fusion : {html}");
     assert!(!audit_actions(&pool).await?.contains(&"tag.merged".to_owned()), "rien sans confirmation");
 
     for (form, why) in [
