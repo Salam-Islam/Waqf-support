@@ -183,6 +183,12 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   message d'origine.
 - **Mesure du 24 déc. 2026** (20 cas fictifs de masquage, FR, AR, EN) : 2 noms sur 3 passent encore, une signature et « smiti … ». Trop petit pour
   un taux, et aucun de ces cas n'a de civilité : la vraie mesure reste à faire avant un profil externe (P6-T9d).
+- **Prévu (P6-T9e) : second filet avant un profil externe.** Règles, puis petit détecteur local qui rend des positions, puis une relecture du
+  texte masqué ; doute, panne ou délai : rien ne part. État de l'art lu le 24 déc. 2026 : des règles seules oublient surtout des noms
+  (arXiv 2611.07633, anglais) ; petits détecteurs et règles, F1 0,875, 0,943 avec un modèle de 4 milliards de paramètres en vérificateur,
+  0,381 pour ce modèle seul (arXiv 2606.18372, anglais) ; les noms restent faibles pour tous les outils sur 25 langues (arXiv 2606.19881).
+  Aucun de ces travaux ne porte sur des emails de support en français ou en arabe : seule notre mesure décidera. Aucun outil ne garantit
+  de tout trouver : le texte masqué reste une donnée personnelle.
 - `ai_runs` ne stocke que la sortie masquée et des identifiants, jamais le prompt complet.
 
 ## 6. Défense contre l'injection de prompt
