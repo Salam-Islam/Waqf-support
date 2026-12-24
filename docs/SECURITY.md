@@ -50,7 +50,7 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
     `GET /{lang}/search` (P4-T2b ; articles en ligne seulement, `no-store`, `noindex`, mots cherchés jamais au journal) ; `GET /sitemap.xml`
     (404 sauf si `help_center = "public"`) ; `GET /robots.txt` (toujours servi ; interdit tout sauf en `public` ; ne nomme aucune adresse de
     l'outil). `GET/POST /{lang}/{collection}/{slug}/avis` (P4-T2c) : avis anonyme sur un article en ligne.
-  - formulaire de contact (P3-T1d, P3-T3), éteint par défaut (404) sans `widget_enabled` : `GET /w/v1/form` (la page, P3-T2a), `GET /w/v1/challenge` (défi
+  - formulaire de contact (P3-T1d, P3-T3), éteint par défaut (404) sans `widget_enabled` : `GET /w/v1/form` (la page, P3-T2a), `GET /w/v1/button.js` (le bouton, P3-T2b), `GET /w/v1/challenge` (défi
     de preuve de travail), `POST /w/v1/conversations` (demande et 3 fichiers au plus), et `GET/POST /w/v1/track/{token}` (page de suivi : le lien
     secret reçu par email tient lieu d'accès, §4). La réponse à un envoi ne donne ni jeton, ni identifiant, ni numéro de demande.
   - sondes : `GET /healthz`, `GET /readyz`, `GET /tasksz`. Caddy répond 404 au public pour les deux dernières (réseau interne seulement).
@@ -163,8 +163,12 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   Elle est servie par l'origine de l'outil, comme la page de suivi, sans sous-domaine à part : elle ne montre rien de ce qui est reçu, n'insère aucun
   HTML et ne lit aucun cookie. Elle ne pose pas de cookie et **ne stocke aucun jeton ni aucune donnée**, ni chez elle, ni côté site hôte (ni `localStorage`, ni `sessionStorage`).
   Le lien de suivi n'est envoyé que par email (SPEC F-WIDGET-4), ce qui prouve que le demandeur contrôle l'adresse.
+- Bouton du formulaire (P3-T2b, `GET /w/v1/button.js`) : seul fichier qu'un autre site peut charger (`Cross-Origin-Resource-Policy: cross-origin`, pour lui
+  seul). Il s'exécute dans la page du site hôte, qui nous fait donc confiance ; il n'y lit que la langue, n'insère aucun HTML, ne stocke rien et n'obéit
+  qu'aux trois messages sans donnée de son propre cadre (fenêtre et origine vérifiées). Un script piraté du site hôte peut toujours imiter le bouton ou
+  le remplacer par un faux formulaire : aucun cadre n'en protège.
 - `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`,
-  `Permissions-Policy` restrictive, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-site`.
+  `Permissions-Policy` restrictive, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-site` (sauf le bouton ci-dessus).
 - Pages publiques du centre d'aide (P4-T2a) : ni cookie, ni script exécuté. Limites (`domain::limits`) : 120 pages et 600 images par minute et
   par IP, 1 200 et 6 000 par réseau ; 4 lectures de la base à la fois ; 8 images envoyées à la fois au public, dont 4 au plus par réseau, et 4
   de plus réservées à l'aperçu de l'équipe, chacune en 30 s au plus ; 2 recherches à la fois, 100 caractères et 20 réponses au plus ; accueil,
