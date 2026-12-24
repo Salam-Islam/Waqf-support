@@ -469,7 +469,7 @@ pub const TEAM_SIGNATURE_MAX_CHARS: usize = 300;
 pub const TEAM_SIGNATURE_MAX_LINES: usize = 4;
 
 /// L'association (P2-T34) : son nom, son hébergeur et sa messagerie, sur une ligne ; son adresse a les bornes d'une signature.
-/// Durée des sauvegardes, en jours. Mêmes bornes en base (migration 0123).
+/// Durée des sauvegardes, en jours. Mêmes bornes en base (migration 0122).
 pub const ORGANISATION_LINE_MAX_CHARS: usize = 120;
 pub const BACKUP_DAYS_MAX: u16 = 3_650;
 
