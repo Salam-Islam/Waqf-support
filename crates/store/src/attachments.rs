@@ -17,7 +17,7 @@ use crate::conversation::RepoError;
 pub struct StoredFile {
     pub name: FileName,
     pub kind: FileKind,
-    /// Type annoncé par l'expéditeur : gardé pour mémoire, jamais servi.
+    /// Type annoncé par l'expéditeur (vide pour un fichier du formulaire) : gardé pour mémoire, jamais servi.
     pub declared_mime: String,
     pub size: usize,
     pub sha: RawSha256,
@@ -43,20 +43,26 @@ pub(crate) fn sha_of(bytes: Vec<u8>) -> Result<RawSha256, RepoError> {
     Ok(RawSha256::from_bytes(bytes.try_into().map_err(|_| RepoError::Corrupt)?))
 }
 
-pub(crate) async fn insert(
-    tx: &mut PgConnection,
-    message: &str,
-    files: &[StoredFile],
-    received: Timestamp,
-) -> Result<(), RepoError> {
-    // Verrou par contenu, pris dans l'ordre des empreintes (pas d'interblocage), tenu jusqu'au COMMIT : la purge
-    // (`purge_one`) prend le même verrou, donc ne peut pas supprimer un contenu entre sa vérification et notre ligne.
+/// Verrou de chaque contenu, pris dans l'ordre des empreintes (pas d'interblocage) et tenu jusqu'au COMMIT : la purge
+/// (`purge_one`) prend le même verrou, donc ne peut pas supprimer un contenu entre sa vérification et nos lignes.
+pub(crate) async fn lock_all(tx: &mut PgConnection, files: &[StoredFile]) -> Result<(), RepoError> {
     let mut shas: Vec<[u8; 32]> = files.iter().map(|f| *f.sha.as_bytes()).collect();
     shas.sort_unstable();
     shas.dedup();
     for sha in &shas {
         lock(&mut *tx, sha).await?;
     }
+    Ok(())
+}
+
+/// Écrit les lignes des fichiers de `message`, sous le verrou de chaque contenu.
+pub(crate) async fn insert(
+    tx: &mut PgConnection,
+    message: &str,
+    files: &[StoredFile],
+    received: Timestamp,
+) -> Result<(), RepoError> {
+    lock_all(&mut *tx, files).await?;
     let expires = received.checked_add(limits::ATTACHMENT_RETENTION).map_err(|_| RepoError::Corrupt)?;
     for file in files.iter().take(limits::MAX_MIME_PARTS) {
         let size = i64::try_from(file.size).map_err(|_| RepoError::Corrupt)?;

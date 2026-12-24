@@ -14,6 +14,7 @@ mod attachment;
 pub mod client_ip;
 mod clock;
 pub mod contact_challenge;
+mod contact_files;
 mod contact_form;
 mod conversation_page;
 mod csrf;

@@ -1,10 +1,11 @@
 //! Formulaire de contact (P3-T1, SPEC F-WIDGET-4b et 6) : usage unique des défis de preuve de travail, puis création de la
 //! demande, **en une transaction** (contact provisoire, demande ouverte par `domain::decide`, événements, message, accusé
-//! de réception à envoyer s'il est allumé, réponse gardée pour une relance). Aucune route ne l'appelle encore (P3-T1d). L'heure vient de
+//! de réception à envoyer s'il est allumé, fichiers joints, réponse gardée pour une relance). L'heure vient de
 //! l'horloge injectée (`now`), jamais de celle de la base.
 
-use domain::ack::form_ack_to;
+use domain::ack::{AckTo, form_ack_to};
 use domain::audit::AuditActor;
+use domain::contact_files::ContactFile;
 use domain::contact_form::{AdmittedRequest, IdempotencyKey};
 use domain::proof_of_work::SolvedChallenge;
 use domain::{ConversationId, EmailAddress, Locale, MailboxId, Timestamp, limits};
@@ -12,7 +13,10 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
 use crate::ack::{self, Acked};
+use crate::attachments::{self, StoredFile};
+use crate::blobs;
 use crate::conversation::{Change, RepoError, insert_events, notify, write_change};
+use crate::reply_files;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use = "un défi déjà utilisé ou échu doit faire refuser la demande"]
@@ -22,7 +26,7 @@ pub enum Spend {
     Expired,
 }
 
-/// Issue d'une création. Aucune ne dit si l'adresse était connue, ni si un accusé part (il dépend de l'adresse tapée). Hors `Created`, rien n'est écrit.
+/// Issue d'une création. Aucune ne dit si l'adresse était connue, ni si un accusé part (il dépend de l'adresse tapée). Hors `Created`, rien de la demande n'est écrit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub enum Creation {
@@ -46,32 +50,65 @@ pub enum Creation {
 /// une relance honnête réussit même si son défi a servi ou expiré. Un défi trop vieux pour toute relance est refusé avant la
 /// première requête. L'appelant a déjà appliqué les limites de débit.
 /// `ack_from` : la boîte qui accuse réception (réglage `form_ack_from`) ; `None`, le réglage par défaut : aucun accusé.
-pub async fn create(
+/// `put` range le contenu des `files`, appelé seulement si une demande est créée et qu'elle en a ; son échec annule tout.
+/// Chaque contenu est d'abord annoncé (`reply_files::announce`) : rangé sans ligne au bout du compte, il est retrouvé et supprimé.
+pub async fn create<F, E>(
     pool: &PgPool,
     request: &AdmittedRequest,
+    files: &[ContactFile],
     key: &IdempotencyKey,
     ack_from: Option<&EmailAddress>,
     now: Timestamp,
-) -> Result<Creation, RepoError> {
+    put: F,
+) -> Result<Creation, E>
+where
+    F: AsyncFnOnce() -> Result<(), E>,
+    E: From<RepoError>,
+{
     if !request.proof().may_be_replayed(now) {
         return Ok(Creation::ProofExpired);
     }
-    let (key_sha, request_sha) = (key_digest(key), request_digest(key, request));
-    let mut tx = pool.begin().await?;
+    let (key_sha, request_sha) = (key_digest(key), request_digest(key, request, files));
+    let stored: Vec<StoredFile> = files.iter().map(stored).collect();
+    let mut announced = Vec::new();
+    for file in &stored {
+        announced.push(reply_files::announce(pool, file.sha, now).await?);
+    }
+    let mut tx = pool.begin().await.map_err(RepoError::from)?;
     // Deux envois de même clé s'attendent : le second retrouve la réponse du premier.
     sqlx::query("SELECT pg_advisory_xact_lock(('x' || encode(substr($1, 1, 8), 'hex'))::bit(64)::bigint)")
         .bind(&key_sha[..])
         .execute(&mut *tx)
-        .await?;
-    if let Some(done) = replay(&mut tx, key_sha, request_sha, now).await? {
+        .await
+        .map_err(RepoError::from)?;
+    let already = match replay(&mut tx, key_sha, request_sha, now).await? {
+        Some(done) => Some(done),
+        None => match spend(&mut tx, request.proof(), now).await? {
+            Spend::First => None,
+            Spend::AlreadySpent => Some(Creation::ProofSpent),
+            Spend::Expired => Some(Creation::ProofExpired),
+        },
+    };
+    // Rien ne sera rangé, ou tout l'est dans cette transaction : dans les deux cas, plus rien à vérifier.
+    for id in &announced {
+        reply_files::kept(&mut tx, id).await?;
+    }
+    if let Some(done) = already {
+        tx.commit().await.map_err(RepoError::from)?;
         return Ok(done);
     }
-    match spend(&mut tx, request.proof(), now).await? {
-        Spend::First => {}
-        Spend::AlreadySpent => return Ok(Creation::ProofSpent),
-        Spend::Expired => return Ok(Creation::ProofExpired),
+    let Opened { conversation, message, ack } = open(&mut tx, request, ack_from, now).await?;
+    if !stored.is_empty() {
+        // Avant l'accusé, comme à la réception d'un email : son verrou, commun à tous les accusés, se prend en dernier.
+        attachments::lock_all(&mut tx, &stored).await?;
+        put().await?;
+        attachments::insert(&mut tx, &message, &stored, now).await?;
     }
-    let (conversation, ack) = open(&mut tx, request, ack_from, now).await?;
+    let mut acked = Acked::Not;
+    if let Some((mailbox, to)) = ack {
+        acked = ack::enqueue_form(&mut tx, &to, &message, mailbox, now).await?;
+    }
+    notify(&mut tx, &conversation.to_string()).await?;
     let expires = now.checked_add(limits::IDEMPOTENCY_KEEP).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(
         "INSERT INTO contact_form_replies (key_sha256, request_sha256, conversation_id, expires_at)
@@ -82,9 +119,41 @@ pub async fn create(
     .bind(conversation.to_string())
     .bind(expires.as_unix_micros())
     .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(Creation::Created { conversation, ack_dropped: ack == Acked::Capped })
+    .await
+    .map_err(RepoError::from)?;
+    tx.commit().await.map_err(RepoError::from)?;
+    Ok(Creation::Created { conversation, ack_dropped: acked == Acked::Capped })
+}
+
+/// Avant de recevoir des fichiers : le défi peut-il encore créer une demande, ou est-ce la relance d'une demande déjà créée ? Un
+/// premier tri sans verrou ; `create` juge de nouveau.
+pub async fn may_send_files(
+    pool: &PgPool,
+    proof: &SolvedChallenge,
+    key: &IdempotencyKey,
+    now: Timestamp,
+) -> Result<bool, RepoError> {
+    Ok(sqlx::query_scalar(
+        "SELECT ($1 AND NOT EXISTS (SELECT 1 FROM contact_form_challenges WHERE nonce = $2))
+             OR EXISTS (SELECT 1 FROM contact_form_replies WHERE key_sha256 = $3
+                          AND expires_at > 'epoch'::timestamptz + $4::bigint * interval '1 microsecond')",
+    )
+    .bind(proof.is_fresh(now))
+    .bind(proof.nonce().as_slice())
+    .bind(&key_digest(key)[..])
+    .bind(now.as_unix_micros())
+    .fetch_one(pool)
+    .await?)
+}
+
+fn stored(file: &ContactFile) -> StoredFile {
+    StoredFile {
+        name: file.name().clone(),
+        kind: file.kind(),
+        declared_mime: String::new(),
+        size: file.content().len(),
+        sha: blobs::sha256(file.content()),
+    }
 }
 
 /// La réponse déjà donnée sous cette clé, si elle vaut encore ; une réponse échue s'oublie et la clé redevient libre.
@@ -115,15 +184,23 @@ async fn replay(
     Ok(Some(Creation::Replayed { conversation }))
 }
 
+/// Demande ouverte dans la transaction ; reste à y joindre les fichiers, puis l'accusé.
+struct Opened {
+    conversation: ConversationId,
+    message: String,
+    /// Boîte et destinataire de l'accusé, s'il en faut un.
+    ack: Option<(MailboxId, AckTo)>,
+}
+
 /// Contact provisoire **neuf**, sans jamais regarder si l'adresse est connue (F-WIDGET-4b) : ni rattachement, ni ligne
-/// `contact_emails`. Puis la demande, ses événements, le message et l'accusé de réception à envoyer. La demande appartient à
+/// `contact_emails`. Puis la demande, ses événements et le message. La demande appartient à
 /// la boîte `ack_from`, si elle est activée ; sinon elle existe quand même, sans boîte ni accusé.
 async fn open(
     tx: &mut PgConnection,
     request: &AdmittedRequest,
     ack_from: Option<&EmailAddress>,
     now: Timestamp,
-) -> Result<(ConversationId, Acked), RepoError> {
+) -> Result<Opened, RepoError> {
     // Verrou partagé pris en premier : un changement de mode de la boîte en cours est vu (`send::lock_mailboxes`).
     let mailbox: Option<String> =
         sqlx::query_scalar("SELECT id::text FROM mailboxes WHERE address = $1::citext AND enabled FOR KEY SHARE")
@@ -170,13 +247,8 @@ async fn open(
     .await?;
     // L'accusé part à l'adresse de la fiche provisoire, jamais à une ligne de `contact_emails`.
     let to = form_ack_to(&EmailAddress::parse(&address).map_err(|_| RepoError::Corrupt)?);
-    let mut acked = Acked::Not;
-    if let (Some(mailbox), Some(to)) = (mailbox, to) {
-        let mailbox = MailboxId::parse(&mailbox).map_err(|_| RepoError::Corrupt)?;
-        acked = ack::enqueue_form(tx, &to, &message, mailbox, now).await?;
-    }
-    notify(tx, &id).await?;
-    Ok((conversation, acked))
+    let mailbox = mailbox.map(|id| MailboxId::parse(&id).map_err(|_| RepoError::Corrupt)).transpose()?;
+    Ok(Opened { conversation, message, ack: mailbox.zip(to) })
 }
 
 fn key_digest(key: &IdempotencyKey) -> [u8; 32] {
@@ -185,8 +257,8 @@ fn key_digest(key: &IdempotencyKey) -> [u8; 32] {
 
 /// Empreinte de la demande, salée par la clé (préfixes de longueur : deux découpages différents ne se confondent pas).
 /// Sans la clé, que la base ne garde pas, on ne peut pas essayer des adresses. Le défi n'y entre pas : une relance peut
-/// en porter un neuf.
-fn request_digest(key: &IdempotencyKey, request: &AdmittedRequest) -> [u8; 32] {
+/// en porter un neuf. Les fichiers comptent, nom et contenu.
+fn request_digest(key: &IdempotencyKey, request: &AdmittedRequest, files: &[ContactFile]) -> [u8; 32] {
     let locale = request.locale();
     let page = locale.as_ref().map_or("", Locale::as_str);
     let mut hash = Sha256::new();
@@ -194,6 +266,11 @@ fn request_digest(key: &IdempotencyKey, request: &AdmittedRequest) -> [u8; 32] {
     {
         hash.update(part.len().to_be_bytes());
         hash.update(part);
+    }
+    for file in files {
+        hash.update(file.name().as_str().len().to_be_bytes());
+        hash.update(file.name().as_str());
+        hash.update(blobs::sha256(file.content()).as_bytes());
     }
     hash.finalize().into()
 }
