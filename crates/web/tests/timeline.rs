@@ -199,6 +199,9 @@ async fn ac_p2_t30_every_change_has_its_sentence() -> R {
     }
     assert_eq!(fr.matches(r#"class="change""#).count(), 10);
     assert!(fr.contains("10 changements"));
+    assert_eq!(fr.matches("<bdi>Aïcha</bdi> · ").count(), 10, "auteur de chaque ligne");
+    sqlx::query("UPDATE conversation_events SET actor_kind = 'system', actor_id = NULL").execute(&page.pool).await?;
+    assert_eq!(page.thread(&page.cookie, "fr").await?.matches("<bdi>Automatique</bdi> · ").count(), 10);
     Ok(())
 }
 
