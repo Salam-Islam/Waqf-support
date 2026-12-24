@@ -1,0 +1,265 @@
+//! Page `/kb/bulletins` (P4-T4a, SPEC F-BULLETIN-1) : préparer un bulletin d'incident (D13), le publier, dire où il en
+//! est et le clore (D14). 404 sans D13, comme le reste du centre d'aide.
+
+use askama::Template;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use domain::BulletinId;
+use domain::bulletin::{
+    BulletinError, BulletinState, BulletinText, ExpectedHours, Phase, Severity, symptoms as parse_symptoms,
+};
+use domain::locale::Locale;
+use domain::{Timestamp, limits};
+use store::articles::ArticlesError;
+use store::bulletins::{self, Bulletin, BulletinsError, NewBulletin, Step};
+
+use crate::admin_tags::field_among;
+use crate::conversation_page::LANGUAGES;
+use crate::help_article::{Refusal, direction, expected_in, invalid, with_status};
+use crate::help_center::{Editor, internal};
+use crate::inbox::Nav;
+use crate::response_list::language_name;
+use crate::{AppState, assets, i18n, render, with_nav};
+
+/// Durées proposées, en heures ; 0 : sans fin prévue.
+const DURATIONS: [(u32, &str); 6] = [
+    (0, "kb-bulletin-open-end"),
+    (2, "kb-bulletin-2h"),
+    (6, "kb-bulletin-6h"),
+    (24, "kb-bulletin-1d"),
+    (72, "kb-bulletin-3d"),
+    (168, "kb-bulletin-7d"),
+];
+
+/// La saisie d'une création, réaffichée après un refus.
+#[derive(Default)]
+struct Typed {
+    severity: String,
+    hours: String,
+    symptoms: String,
+    /// Langue, titre, message, contournement.
+    texts: Vec<(&'static str, [String; 3])>,
+}
+
+#[derive(Default)]
+struct Said {
+    done: Option<&'static str>,
+    error: Option<Refusal>,
+    typed: Typed,
+}
+
+struct Field {
+    code: &'static str,
+    dir: &'static str,
+    language: String,
+    title: String,
+    message: String,
+    workaround: String,
+}
+
+struct Shown {
+    lang: String,
+    dir: &'static str,
+    title: String,
+    message: String,
+}
+
+struct Row {
+    id: String,
+    name: Shown,
+    severity: u8,
+    symptoms: String,
+    revision: u64,
+    /// Clé de l'état.
+    state: &'static str,
+    draft: bool,
+    live: bool,
+}
+
+#[derive(Template)]
+#[template(path = "bulletins.html")]
+struct BulletinsPage<'a> {
+    tr: i18n::Tr<'a>,
+    nav: Nav,
+    csrf_token: String,
+    may_publish: bool,
+    rows: Vec<Row>,
+    fields: Vec<Field>,
+    severities: [(u8, bool); 4],
+    durations: Vec<(u32, &'static str, bool)>,
+    said: Said,
+}
+
+fn state_key(state: BulletinState, now: Timestamp) -> &'static str {
+    match state {
+        BulletinState::Draft => "kb-state-draft",
+        BulletinState::Resolved => "kb-bulletin-resolved",
+        BulletinState::Live { .. } if !state.served(now) => "kb-bulletin-expired",
+        BulletinState::Live { phase: Phase::Investigating, .. } => "kb-bulletin-investigating",
+        BulletinState::Live { phase: Phase::Identified, .. } => "kb-bulletin-identified",
+        BulletinState::Live { phase: Phase::Monitoring, .. } => "kb-bulletin-monitoring",
+    }
+}
+
+fn row(tr: &i18n::Tr<'_>, bulletin: &Bulletin, now: Timestamp) -> Option<Row> {
+    let own = bulletin.texts.iter().find(|(lang, _)| lang.as_str() == tr.lang());
+    let (lang, text) = own.or_else(|| bulletin.texts.first())?;
+    Some(Row {
+        id: bulletin.id.as_uuid().to_string(),
+        name: Shown {
+            lang: lang.as_str().to_owned(),
+            dir: direction(lang.as_str()),
+            title: text.title.as_str().to_owned(),
+            message: text.message.as_str().to_owned(),
+        },
+        severity: bulletin.severity.get(),
+        symptoms: bulletin.symptoms.join(", "),
+        revision: bulletin.revision.get(),
+        state: state_key(bulletin.state, now),
+        draft: bulletin.state == BulletinState::Draft,
+        live: matches!(bulletin.state, BulletinState::Live { .. }),
+    })
+}
+
+async fn show(state: &AppState, headers: &HeaderMap, editor: &Editor, said: Said) -> Response {
+    let read = async {
+        let mut conn = state.pool.acquire().await.map_err(BulletinsError::from)?;
+        bulletins::list(&mut conn).await
+    };
+    let listed = match read.await {
+        Ok(listed) => listed,
+        Err(error) => return internal(&error),
+    };
+    let now = state.clock.now();
+    let refused = said.error;
+    let page = with_nav(state, headers, &editor.principal, "/kb", |tr, csrf_token, nav| {
+        let rows = listed.iter().filter_map(|b| row(&tr, b, now)).collect();
+        let typed = &said.typed;
+        let fields = LANGUAGES
+            .into_iter()
+            .map(|(code, _)| {
+                let kept = typed.texts.iter().find(|(lang, _)| *lang == code).map(|(_, t)| t.clone());
+                let [title, message, workaround] = kept.unwrap_or_default();
+                let language = language_name(&tr, code);
+                Field { code, dir: direction(code), language, title, message, workaround }
+            })
+            .collect();
+        let severity = typed.severity.parse().unwrap_or(2);
+        let severities = [1, 2, 3, 4].map(|level| (level, level == severity));
+        let hours = typed.hours.parse().unwrap_or(24);
+        let durations = DURATIONS.map(|(h, key)| (h, key, h == hours)).to_vec();
+        let may_publish = editor.publish.is_some();
+        render(&BulletinsPage { tr, nav, csrf_token, may_publish, rows, fields, severities, durations, said })
+    });
+    with_status(page.await, refused)
+}
+
+fn refusal(error: &BulletinsError) -> Option<Refusal> {
+    Some(match error {
+        BulletinsError::Refused(BulletinError::Title) => invalid("", "kb-error-title"),
+        BulletinsError::Refused(BulletinError::Text) => invalid("", "kb-bulletin-error-text"),
+        BulletinsError::Refused(BulletinError::Symptoms) => invalid("", "kb-bulletin-error-symptoms"),
+        BulletinsError::Refused(BulletinError::State) | BulletinsError::Articles(ArticlesError::Conflict) => {
+            (StatusCode::CONFLICT, "", "kb-bulletin-error-conflict")
+        }
+        BulletinsError::Articles(ArticlesError::Busy) => (StatusCode::CONFLICT, "", "kb-error-busy"),
+        BulletinsError::Articles(ArticlesError::TooMany) => (StatusCode::CONFLICT, "", "kb-error-full"),
+        BulletinsError::Articles(ArticlesError::Denied) => (StatusCode::FORBIDDEN, "", "kb-error-denied-publish"),
+        _ => return None,
+    })
+}
+
+pub(crate) async fn page(State(state): State<AppState>, editor: Editor, headers: HeaderMap) -> Response {
+    show(&state, &headers, &editor, Said::default()).await
+}
+
+fn value(form: &[u8], name: &str) -> String {
+    field_among(form, name, limits::BULLETIN_FORM_MAX_FIELDS)
+}
+
+fn typed(form: &[u8]) -> Typed {
+    let text = |code: &str| ["title", "message", "workaround"].map(|name| value(form, &format!("{name}-{code}")));
+    Typed {
+        severity: value(form, "severity"),
+        hours: value(form, "hours"),
+        symptoms: value(form, "symptoms"),
+        texts: LANGUAGES.into_iter().map(|(code, _)| (code, text(code))).collect(),
+    }
+}
+
+/// Une langue entièrement vide est laissée de côté ; il en faut au moins une.
+fn parsed(typed: &Typed) -> Result<NewBulletin, BulletinError> {
+    let mut texts = Vec::new();
+    for (code, [title, message, workaround]) in &typed.texts {
+        if [title, message, workaround].iter().all(|v| v.trim().is_empty()) {
+            continue;
+        }
+        let locale = Locale::parse(code).map_err(|_| BulletinError::Text)?;
+        texts.push((locale, BulletinText::parse(title, message, workaround)?));
+    }
+    if texts.is_empty() {
+        return Err(BulletinError::Text);
+    }
+    let number = |v: &str| v.parse::<i64>().ok();
+    let lasts = match number(&typed.hours).ok_or(BulletinError::Duration)? {
+        0 => None,
+        hours => Some(ExpectedHours::new(hours)?),
+    };
+    Ok(NewBulletin {
+        severity: Severity::new(number(&typed.severity).ok_or(BulletinError::Severity)?)?,
+        symptoms: parse_symptoms(&typed.symptoms)?,
+        lasts,
+        texts,
+    })
+}
+
+pub(crate) async fn create(State(state): State<AppState>, editor: Editor, headers: HeaderMap, form: Bytes) -> Response {
+    let typed = typed(&form);
+    let write = async {
+        let new = parsed(&typed)?;
+        let mut conn = state.pool.acquire().await?;
+        bulletins::create(&mut conn, &editor.edit, &new, state.clock.now()).await
+    };
+    let said = match write.await {
+        Ok(_) => Said { done: Some("kb-bulletin-created"), ..Said::default() },
+        Err(error) => match refusal(&error) {
+            Some(why) => Said { error: Some(why), typed, ..Said::default() },
+            None => return internal(&error),
+        },
+    };
+    show(&state, &headers, &editor, said).await
+}
+
+/// `publish`, `advance` (avec l'avancement choisi) ou `resolve`.
+pub(crate) async fn step(
+    State(state): State<AppState>,
+    editor: Editor,
+    headers: HeaderMap,
+    Path((id, step)): Path<(String, String)>,
+    form: Bytes,
+) -> Response {
+    let Some(publish) = &editor.publish else { return StatusCode::FORBIDDEN.into_response() };
+    let Ok(id) = BulletinId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(expected) = expected_in(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let phase = Phase::parse(&value(&form, "phase"));
+    let (step, done) = match (step.as_str(), phase) {
+        ("publish", Ok(phase)) => (Step::Publish(phase), "kb-bulletin-published"),
+        ("advance", Ok(phase)) => (Step::Advance(phase), "kb-bulletin-advanced"),
+        ("resolve", _) => (Step::Resolve, "kb-bulletin-closed"),
+        _ => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    let write = async {
+        let mut conn = state.pool.acquire().await?;
+        bulletins::step(&mut conn, publish, (id, expected), step, state.clock.now()).await
+    };
+    let said = match write.await {
+        Ok(()) => Said { done: Some(done), ..Said::default() },
+        Err(error) => match refusal(&error) {
+            Some(why) => Said { error: Some(why), ..Said::default() },
+            None => return internal(&error),
+        },
+    };
+    show(&state, &headers, &editor, said).await
+}

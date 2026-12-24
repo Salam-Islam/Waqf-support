@@ -1822,3 +1822,38 @@ async fn ac_p4_t1f_image_upload_bounded() -> R {
     assert_eq!(who.image(Body::from(PNG)).await?.0, StatusCode::CONFLICT);
     Ok(())
 }
+
+/// P4-T4a : préparer (D13), publier et clore (D14) un bulletin depuis l'écran ; 404 sans droit.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p4_t4_screen_create_publish_close(pool: PgPool) -> R {
+    let plain = Agent::new(&pool, "a@example.org", "agent", &[]).await?;
+    assert_eq!(plain.get("/kb/bulletins").await?.0, StatusCode::NOT_FOUND);
+    let writer = Agent::writer(&pool).await?;
+    let publisher = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+
+    let sent = [("severity", "3"), ("hours", "24"), ("title-fr", "Écran noir"), ("message-fr", "Nous cherchons.")];
+    let (status, _, html) = writer.post("/kb/bulletins", &sent).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Écran noir"));
+    let id: String = sqlx::query_scalar("SELECT id::text FROM bulletins").fetch_one(&pool).await?;
+
+    // Refus : la saisie reste, rien n'est écrit.
+    let (status, _, html) =
+        writer.post("/kb/bulletins", &[("severity", "3"), ("hours", "24"), ("title-ar", "عطل")]).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("عطل"));
+
+    // D13 sans D14 : ni bouton ni geste.
+    let publish = format!("/kb/bulletins/{id}/publish");
+    let step = [("expected", "0"), ("phase", "investigating")];
+    assert!(!writer.get("/kb/bulletins").await?.1.contains(&publish));
+    assert_eq!(writer.post(&publish, &step).await?.0, StatusCode::FORBIDDEN);
+
+    assert_eq!(publisher.post(&publish, &step).await?.0, StatusCode::OK);
+    assert_eq!(publisher.post(&publish, &step).await?.0, StatusCode::CONFLICT);
+    let close = format!("/kb/bulletins/{id}/resolve");
+    assert_eq!(publisher.post(&close, &[("expected", "1")]).await?.0, StatusCode::OK);
+    let status: String = sqlx::query_scalar("SELECT status::text FROM bulletins").fetch_one(&pool).await?;
+    assert_eq!(status, "resolved");
+    Ok(())
+}
