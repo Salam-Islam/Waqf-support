@@ -205,13 +205,17 @@ async fn ac_p2_t34_refusal_names_the_field() -> R {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
         assert!(html.contains(message), "{message} : {html}");
         assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "{name}");
+        assert!(html.contains(r#"role="alert" id="reglage-erreur""#), "refus annoncé, champ relié : {html}");
         assert!(html.contains("Courrier Exemple") || name == "mail_host", "saisie gardée : {html}");
     }
     let (status, html) = post(&app, &admin, &filled("0", &[("name", "Autre")])).await?;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(html.contains("Un collègue a changé") && !html.contains("Autre"), "{html}");
+    let unreadable = post(&app, &admin, &filled("x", &[("name", "Autre")])).await?.0;
+    assert_eq!(unreadable, StatusCode::CONFLICT, "version illisible : page périmée");
     let (status, html) = post(&app, &admin, &filled("1", &[])).await?;
     assert!(status == StatusCode::OK && html.contains("Aucun changement"), "{html}");
+    assert!(!html.contains(r#"role="alert""#), "pas une erreur : {html}");
     for language in ["en", "ar"] {
         let html = get(&app, PAGE, &format!("{admin}; __Host-waqf-lang={language}")).await?.2;
         assert!(!html.contains(">org-") && !html.contains("\norg-"), "{language} : {html}");
