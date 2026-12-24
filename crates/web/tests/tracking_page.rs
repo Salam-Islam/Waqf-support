@@ -15,7 +15,7 @@ use sqlx::PgPool;
 use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
-use web::{ContactForm, CsrfKey, IpHashKey, PrivacyUrl, PublicOrigin, Settings};
+use web::{ContactForm, CsrfKey, IpHashKey, PrivacyUrls, PublicOrigin, Settings};
 
 type R<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -52,7 +52,7 @@ impl Site {
         };
         let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
         let easiest = Difficulty::parse(limits::WIDGET_POW_MIN_BITS).ok_or("difficulté")?;
-        let privacy = PrivacyUrl::parse("https://www.example.org/vie-privee")?;
+        let privacy = PrivacyUrls::parse("https://www.example.org/vie-privee", None, None)?;
         let mailbox = EmailAddress::parse(MAILBOX)?;
         let form = ContactForm::new(Vec::new(), DisposableDomains::default(), easiest, mailbox, privacy);
         Ok(Self { app: web::router_with_contact_form(settings, pool, Arc::clone(&clock) as _, form)?, clock })

@@ -884,3 +884,46 @@ async fn ac_p1_t13d_form_request_given_to_a_present_agent() -> TestResult {
     assert_eq!((assignee.as_deref(), event), (Some(present.as_str()), format!("system|{present}")));
     Ok(())
 }
+
+/// Le présent tiré se met en absence pendant l'arrivée de la demande : elle attend la fin de son geste, puis va à l'autre.
+#[tokio::test]
+async fn ac_p1_t13d_form_request_skips_an_agent_who_leaves() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let ids: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) SELECT n || '@example.org', n, 'agent'
+         FROM unnest(ARRAY['a', 'b']) n RETURNING id::text",
+    )
+    .fetch_all(&admin)
+    .await?;
+    let [leaving, staying] = ids.as_slice() else { return Err("deux agents".into()) };
+    let mut skipped = false;
+    // Une chance sur deux à chaque demande de tirer celui qui part ; 2^-20 de ne jamais le tirer.
+    for n in 1..=20 {
+        let mut gesture = admin.begin().await?;
+        let away = "UPDATE agents SET available = false WHERE id = $1::uuid";
+        sqlx::query(away).bind(leaving).execute(&mut *gesture).await?;
+        let (pool, asked) = (pool.clone(), request(n, &format!("v{n}@example.net"), MESSAGE)?);
+        let (key, at) = (key(n)?, now()?);
+        let arriving = tokio::spawn(async move { create(&pool, &asked, &key, at).await.map_err(|e| e.to_string()) });
+        let waiting = "SELECT count(*) FROM pg_stat_activity
+                       WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0";
+        while !arriving.is_finished() && !skipped {
+            skipped = sqlx::query_scalar::<_, i64>(waiting).fetch_one(&admin).await? > 0;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        gesture.commit().await?;
+        let id = created(arriving.await??)?;
+        let assignee: Option<String> =
+            sqlx::query_scalar("SELECT assignee_id::text FROM conversations WHERE id = $1::uuid")
+                .bind(id.to_string())
+                .fetch_one(&admin)
+                .await?;
+        assert_eq!(assignee.as_ref(), Some(staying));
+        if skipped {
+            return Ok(());
+        }
+        sqlx::query("UPDATE agents SET available = true").execute(&admin).await?;
+    }
+    Err("celui qui part n'a jamais été tiré".into())
+}

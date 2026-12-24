@@ -880,30 +880,54 @@ async fn ac_p1_t13d_automatic_mail_not_routed() -> TestResult {
     Ok(())
 }
 
-/// Un collègue se met en absence pendant l'arrivée d'une demande : elle attend la fin de son geste, puis va à un autre.
+/// Un collègue se met en absence pendant l'arrivée de demandes : celles qui l'ont tiré attendent la fin de son geste, puis
+/// vont à l'autre présent.
 #[tokio::test]
 async fn ac_p1_t13d_agent_leaving_meanwhile_is_skipped() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app_pool(&pool).await?;
     let leaving = colleague(&pool, "a", "agent", true).await?;
-    let inbound = stored(&pool, "inbox", 1).await?;
-    let p = inbound.first().ok_or("email stocké")?.clone();
+    let staying = colleague(&pool, "b", "agent", true).await?;
     let mut gesture = pool.begin().await?;
     sqlx::query("UPDATE agents SET available = false WHERE id = $1::uuid")
         .bind(&leaving)
         .execute(&mut *gesture)
         .await?;
-    let arriving = tokio::spawn(async move {
-        ingest(&app, &p, &email("a@example.net", FROM), Category::Human, ThreadDecision::New).await
-    });
+    // Une chance sur 2^16 qu'aucune ne tire le partant.
+    let mut arriving = tokio::task::JoinSet::new();
+    for (n, p) in stored(&pool, "inbox", 16).await?.into_iter().enumerate() {
+        let app = app.clone();
+        arriving.spawn(async move {
+            let mail = email(&format!("m{n}@example.net"), &format!("fidele{n}@example.net"));
+            ingest(&app, &p, &mail, Category::Human, ThreadDecision::New).await
+        });
+    }
     let waiting = "SELECT count(*) FROM pg_stat_activity
                    WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0";
-    while !arriving.is_finished() && count(&pool, waiting).await? == 0 {
+    while count(&pool, waiting).await? == 0 {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     gesture.commit().await?;
-    let id = opened(arriving.await??)?;
-    assert_eq!(assigned(&pool, id).await?, (None, vec![]), "plus personne de présent");
+    while let Some(done) = arriving.join_next().await {
+        let id = opened(done??)?;
+        assert_eq!(assigned(&pool, id).await?.0.as_ref(), Some(&staying));
+    }
+    Ok(())
+}
+
+/// Une ancienne boîte relevée pour la première fois : ses vieux emails ouvrent des demandes que personne ne reçoit d'office.
+#[tokio::test]
+async fn ac_p1_t13d_old_mail_not_routed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let here = colleague(&pool, "a", "agent", true).await?;
+    let inbound = stored(&pool, "inbox", 2).await?;
+    for (p, days, expected) in inbound.iter().zip([(8, None), (6, Some(here))]).map(|(p, (d, e))| (p, d, e)) {
+        let mut mail = email(&format!("m{days}@example.net"), FROM);
+        mail.date = Some(NOW / 1_000_000 - days * 24 * 3600);
+        let id = opened(ingest(&app, p, &mail, Category::Human, ThreadDecision::New).await?)?;
+        assert_eq!(assigned(&pool, id).await?.0, expected, "{days} jours");
+    }
     Ok(())
 }
 

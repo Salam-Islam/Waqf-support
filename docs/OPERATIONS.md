@@ -167,10 +167,15 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   moteurs de recherche ; sinon `robots.txt` interdit tout. Limite connue : deux réseaux très lents
   peuvent tenir ensemble les 8 places d'envoi d'images du public (503 pour les autres, le temps qu'ils durent) ; l'équipe garde les siennes. **Éteindre** : `"off"`, recréer `app` ; un navigateur
   peut garder une page 5 min. Avant de revenir à une image plus ancienne, retirer la ligne (clé inconnue : elle refuserait de démarrer).
-- **Formulaire de contact public** (P3-T1d) : éteint par défaut, **à ne pas allumer avant le bouton du site (P3-T2b) et l'accord du propriétaire**. Réglages, dans
-  `config.local.toml` : `widget_enabled = true` (exige `form_ack_from` ; boîte coupée ou en marche parallèle : le formulaire répond « indisponible » et une ligne `ERROR` le dit), `widget_privacy_url = "https://<site>/<page>"` (politique de confidentialité, exigée), `widget_origins = ["https://<site>"]` (sites qui peuvent montrer la page `/w/v1/form` dans un cadre, 20 au plus ; notre adresse est toujours
+- **Formulaire de contact public** (P3-T1d) : éteint par défaut, **à ne pas allumer sans l'accord du propriétaire**, ni avant d'avoir mesuré la preuve de travail sur un vrai téléphone et essayé le bouton dans Safari et Firefox. Réglages, dans
+  `config.local.toml` : `widget_enabled = true` (exige `form_ack_from` ; boîte coupée ou en marche parallèle : le formulaire répond « indisponible » et une ligne `ERROR` le dit), `widget_privacy = { fr = "https://<site>/<page>", ar = "…", en = "…" }` (politique de confidentialité, exigée ; `ar` et `en` facultatives, sinon la page en français ; chez nous, dans le centre d'aide, elle exige `help_center` à `preview` ou `public`), `widget_origins = ["https://<site>"]` (sites qui peuvent montrer la page `/w/v1/form` dans un cadre, 20 au plus ; notre adresse est toujours
   admise), `widget_disposable_domains = ["<domaine>"]` (sous-domaines compris) et `widget_pow_bits` (de 8 à 24 ; absent : 16). Éteindre : retirer
   `widget_enabled` et recréer `app` ; ses adresses répondent 404. Avant de revenir à une image plus ancienne, retirer toutes les lignes `widget_*`.
+  **Poser le bouton sur un site** de `widget_origins` : `<script src="https://<outil>/w/v1/button.js" defer></script>`, sans `type="module"` ni attribut
+  `integrity` (le script peut être corrigé ; gardé 5 min). Langue : `data-lang="ar"` sur la balise, sinon `<html lang>`, sinon le navigateur. Si le site a une
+  CSP : ajouter `https://<outil>` à `script-src` et `frame-src`. Formulaire éteint : aucun bouton n'apparaît.
+  Limites : un message commencé puis caché fait encore demander « quitter la page ? » par le navigateur, et se perd sans question sur iPhone ; sur un site
+  dont la CSP refuse les styles en ligne, un navigateur d'avant 2023 (Safari 16.3, Firefox 100) montre le bouton sans mise en forme.
   Ligne `WARN` « limite globale atteinte » : plus de 120 demandes admises en une heure, sans doute un afflux anormal ; les visiteurs lisent « réessayez
   plus tard » et l'adresse où écrire. Les compteurs sont en mémoire : un redémarrage les remet à zéro.
 - **Régler les délais et les objectifs SLA** (P2-T4c1), dans `config.local.toml`, puis recréer `app` :

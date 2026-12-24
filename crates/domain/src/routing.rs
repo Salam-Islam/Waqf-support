@@ -1,10 +1,11 @@
 //! Répartition des nouvelles demandes (P1-T13, F-COLLAB-6) : qui peut en recevoir, et le tirage au hasard.
 
+use crate::classify::Category;
 use crate::ids::{AgentId, ConversationId, RuleId, TagId, TeamId};
-use crate::limits;
 use crate::locale::Locale;
 use crate::report::Channel;
 use crate::response::forbidden;
+use crate::{Timestamp, limits};
 
 /// Un agent est présent, ou en absence : il garde alors ses demandes et n'en reçoit plus de nouvelles tout seul.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +76,16 @@ impl Draw {
     fn split(self, n: u64) -> Option<(u64, Self)> {
         Some((self.0.checked_rem(n)?, Self(self.0.checked_div(n)?)))
     }
+}
+
+/// La demande ouverte par cet email est-elle donnée à quelqu'un ? Seulement si une personne l'a écrit (ni indésirable, ni
+/// réponse automatique), et pas il y a longtemps : `date` (secondes Unix, l'heure de l'expéditeur) de plus de
+/// `ROUTING_MAX_AGE` reste dans « Libres ». Sans date lisible : donnée, une personne attend peut-être.
+#[must_use]
+pub fn email_is_given(category: Category, date: Option<i64>, now: Timestamp) -> bool {
+    let max = i64::try_from(limits::ROUTING_MAX_AGE.as_secs()).unwrap_or(i64::MAX);
+    let oldest = now.as_unix_micros().div_euclid(1_000_000).saturating_sub(max);
+    category == Category::Human && date.is_none_or(|date| date >= oldest)
 }
 
 /// À qui donner une nouvelle demande, au hasard parmi les agents présents, chacun avec la même chance ; `None` si personne
@@ -292,6 +303,19 @@ mod tests {
         assert_eq!((Routing::On.as_str(), Routing::Off.as_str()), ("on", "off"));
         for text in ["", "On", "true"] {
             assert_eq!(Routing::parse(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn ac_p1_t13d_old_or_automatic_email_is_not_given() {
+        let now = Timestamp::from_unix_micros(1_796_205_600_000_000).unwrap();
+        let week = 7 * 24 * 3600;
+        let given = |date| email_is_given(Category::Human, date, now);
+        assert!(given(None) && given(Some(1_796_205_600 - week)));
+        assert!(given(Some(1_796_205_600 + week)), "horloge de l'expéditeur en avance");
+        assert!(!given(Some(1_796_205_600 - week - 1)));
+        for category in [Category::Spam, Category::Bulk, Category::Loop] {
+            assert!(!email_is_given(category, None, now), "{category:?}");
         }
     }
 
