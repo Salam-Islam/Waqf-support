@@ -436,6 +436,27 @@ pub(crate) fn learn(texts: &[Vec<char>]) -> Vec<String> {
     names.filter(|name| seen.insert(name.clone())).take(limits::AI_REDACT_LEARNED_MAX).collect()
 }
 
+/// Valeurs trouvées par le second filet ([`crate::detector`]), cherchées dans un texte replié : entières, sans tenir compte
+/// de la casse ; les mots d'un nom sont aussi cherchés seuls, comme ceux d'un nom annoncé.
+pub(crate) fn detected(text: &[char], values: &[(Kind, String)]) -> Vec<Span> {
+    let reader = Reader { text, words: words(text) };
+    let mut spans = Vec::new();
+    for (kind, value) in values {
+        let folded: Vec<char> = value.chars().map(domain::response::fold).collect();
+        let parts: Vec<String> = words(&folded).into_iter().map(|w| w.norm).collect();
+        let person = matches!(kind, Kind::Person(_));
+        for at in 0..reader.words.len() {
+            if let Some(last) = reader.phrase(at, parts.iter().map(String::as_str)) {
+                spans.extend(if person { reader.person(at, last) } else { reader.span(at, last, *kind) });
+            }
+        }
+        if person {
+            reader.known([Known::Name(value)].into_iter(), true, &mut spans);
+        }
+    }
+    spans
+}
+
 /// Zones à masquer d'un texte replié ; elles peuvent se recouvrir. `learned` : noms appris par [`learn`]. Refus au-delà de `AI_REDACT_KNOWN_MAX` valeurs
 /// connues ou si elles dépassent ensemble `AI_REDACT_MAX_CHARS` caractères.
 pub(crate) fn spans(text: &[char], known: &[Known<'_>], learned: &[String]) -> Result<Vec<Span>, LlmError> {

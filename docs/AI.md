@@ -148,6 +148,18 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   au-delà, `ProfileError`. L'adaptateur refuse un profil externe sans https ou sans clé, et un profil local vers une adresse qui n'est ni
   `127.0.0.1` ni un nom sans point (résolu en adresses privées, contrôlé à chaque appel, en TLS aussi). Une requête ou un texte préparé
   pour un gros profil est refusé par un petit, jamais tronqué. Le nombre de sources reste 5 : c'est un choix de données (P6-T9c).
+- **Second filet (ADR 0025 §3, P6-T9e2). Existe, pas encore branché, sans vrai détecteur** (`ai::detector`). `redact_checked`, ou
+  `Question::prepare_checked` pour la question, applique les règles, puis donne chaque texte masqué à un `Detector` local, qui rend des
+  places (en octets) et une catégorie : personne `[PERSONNE_n]` (ou le genre écrit devant), adresse `[ADR_n]`, autre `[TXT_n]`.
+  - Chaque place est élargie aux mots entiers, et sa valeur cherchée dans toute la conversation, sans tenir compte de la casse ; les mots à
+    majuscule d'un nom sont aussi cherchés seuls. La part d'une place qui couvre un repère est ignorée. Le masque obtenu est relu **une fois**
+    (pas du tout si rien n'a été trouvé : le texte n'a pas changé).
+  - **Rien ne part** (`DetectorError`, sans contenu) si la relecture trouve encore, si le détecteur est en panne, s'il dépasse
+    `AI_DETECTOR_TIMEOUT` (30 s, toutes lectures comprises) ou si sa réponse est invalide : place hors du texte, vide, inversée, au milieu d'un
+    caractère, de plus de `AI_DETECTION_MAX_CHARS` (200) caractères, ou plus de `AI_DETECTIONS_MAX` (200) places en une lecture.
+  - **Preuve** : le texte relu porte un jeton (`Passed`) que ce module seul fabrique ; la requête le reprend. Sans lui, `ChatRequest::new` refuse
+    un profil externe et l'adaptateur externe refuse la requête avant tout réseau (`LlmError::Unchecked`). Le profil local s'en passe.
+  - Limites : la preuve dit que le détecteur n'a plus rien trouvé, pas qu'il ne reste rien ; elle ne couvre pas les consignes, qui sont nos textes.
 - **Prévu (P6-T9c)** : les données envoyées se choisissent par profil dans une liste fermée.
 - Contexte minimal : dernier message + résumé (A2) plutôt que tout l'historique.
 - Fournisseur : par défaut **le modèle local** (rien ne sort du serveur, ADR 0018). Une API (Bedrock EU, Anthropic avec DPA, Mistral…)
