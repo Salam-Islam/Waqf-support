@@ -31,6 +31,7 @@ pub mod mailbox;
 pub mod mention;
 pub mod note;
 pub mod notice;
+pub mod organisation;
 pub mod parole;
 pub mod parsed;
 pub mod ports;

@@ -40,7 +40,7 @@ use crate::contact_page::policy;
 use crate::os_rng::OsSecretRng;
 use crate::rate_limit::{RateLimiter, Verdict};
 use crate::settings::{PublicOrigin, Settings};
-use crate::{AppState, no_store};
+use crate::{AppState, no_store, privacy_page};
 
 pub(crate) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
@@ -94,7 +94,8 @@ pub struct ContactForm {
     disposable: DisposableDomains,
     difficulty: Difficulty,
     ack_from: EmailAddress,
-    privacy: PrivacyUrls,
+    /// `None` : la politique que l'outil publie lui-même (`privacy_page`, P2-T34).
+    privacy: Option<PrivacyUrls>,
 }
 
 impl ContactForm {
@@ -103,7 +104,7 @@ impl ContactForm {
         disposable: DisposableDomains,
         difficulty: Difficulty,
         ack_from: EmailAddress,
-        privacy: PrivacyUrls,
+        privacy: Option<PrivacyUrls>,
     ) -> Self {
         Self { origins, disposable, difficulty, ack_from, privacy }
     }
@@ -160,8 +161,13 @@ impl Desk {
         self.form.ack_from.as_str()
     }
 
-    pub(crate) fn privacy(&self, lang: &str) -> &str {
-        self.form.privacy.of(lang)
+    pub(crate) fn privacy(&self, lang: &str) -> String {
+        self.form.privacy.as_ref().map_or_else(|| privacy_page::address(lang), |urls| urls.of(lang).to_owned())
+    }
+
+    /// Le formulaire mène-t-il à la politique que l'outil publie ? Elle ne peut alors pas être retirée.
+    pub(crate) fn needs_our_notice(&self) -> bool {
+        self.form.privacy.is_none()
     }
 
     pub(crate) fn frame_policy(&self) -> HeaderValue {

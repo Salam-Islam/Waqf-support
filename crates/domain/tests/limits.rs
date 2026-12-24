@@ -371,3 +371,10 @@ fn ac_p6_t5_output_limits_match_doc() {
     assert_eq!((limits::AI_QUOTE_MIN_CHARS, limits::AI_QUOTE_MAX_CHARS, limits::AI_CITATIONS_MAX), (12, 200, 10));
     assert_eq!((limits::AI_CONFIDENCE_MIN_PERCENT, limits::AI_LANGUAGE_SURE_LETTERS), (60, 40));
 }
+
+/// P2-T34 : l'association de la politique de confidentialité.
+#[test]
+fn ac_p2_t34_organisation_limits() {
+    assert_eq!(limits::ORGANISATION_FORM_MAX_BYTES, 16_384);
+    assert_eq!((limits::ORGANISATION_LINE_MAX_CHARS, limits::BACKUP_DAYS_MAX), (120, 3_650));
+}

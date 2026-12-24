@@ -198,7 +198,6 @@ fn contact_form(config: &Config) -> Result<Option<web::ContactForm>> {
         return Ok(None);
     }
     let from = from.context("widget_enabled exige form_ack_from")?;
-    let privacy = privacy.context("widget_enabled exige widget_privacy")?;
     Ok(Some(web::ContactForm::new(origins, disposable, difficulty, from, privacy)))
 }
 
@@ -483,6 +482,29 @@ async fn check_mailboxes_at_startup(pool: &sqlx::PgPool, config: &Config) -> Res
         check_form_ack_from(from.as_ref(), mailboxes).context("démarrage refusé")?;
     }
     check_found(found, credentials_dir().as_deref(), config.blob_dir.as_deref()).context("démarrage refusé")
+}
+
+/// Le formulaire allumé sans `widget_privacy` mène à la politique que l'outil publie (P2-T34) : elle doit exister. Une base
+/// injoignable n'empêche pas de démarrer, comme pour les boîtes.
+async fn check_privacy_at_startup(pool: &sqlx::PgPool, config: &Config) -> Result<()> {
+    if !config.widget_enabled || config.widget_privacy.is_some() {
+        return Ok(());
+    }
+    let read = async { store::service_settings::organisation(&mut *pool.acquire().await?).await };
+    privacy_ready(read.await.map(|stored| stored.organisation.is_some()))
+}
+
+/// Association absente ou incohérente : refus. Base injoignable : avertissement, comme les autres contrôles du démarrage.
+fn privacy_ready(filled: std::result::Result<bool, store::conversation::RepoError>) -> Result<()> {
+    match filled {
+        Ok(filled) => anyhow::ensure!(
+            filled,
+            "widget_enabled exige widget_privacy, ou la page « Association et confidentialité » remplie"
+        ),
+        Err(store::conversation::RepoError::Corrupt) => anyhow::bail!("association illisible en base"),
+        Err(error) => tracing::warn!(%error, "politique de confidentialité non vérifiée au démarrage"),
+    }
+    Ok(())
 }
 
 fn credentials_dir() -> Option<PathBuf> {
@@ -1435,6 +1457,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     let jobs_pool = store::setup::jobs_pool_options().connect_lazy_with(options.clone());
     let pool = store::setup::app_pool_options().connect_lazy_with(options);
     check_mailboxes_at_startup(&pool, &config).await?;
+    check_privacy_at_startup(&pool, &config).await?;
     // Version du bot contrôlée au démarrage (BOT §8, X38) : réécrite en base ou lien sorti de la liste, le bot est arrêté
     // avec une alerte. Le journal d'audit se lit avec `app_ro` quand son secret est là ; sinon, empreintes seules. Comme
     // le contrôle du rôle, une base injoignable n'empêche pas le service de démarrer : avertissement seulement.
@@ -1609,9 +1632,10 @@ mod tests {
     use super::{
         AutoAcks, Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup,
         audit_check_report, auto_acks, auto_close, auto_delays, check_form_ack_from, check_found, check_mailboxes,
-        check_mailboxes_at_startup, contact_form, finish_tasks, form_ack_from, help_center, images_retry, log_filter,
-        log_panics_without_payload, parse_args, parse_config, reply_cancel, retention, run, run_then_quit, secret_from,
-        sends_acks, serve_logs, serve_until_stopped, shutdown_grace, sla_policy, spawn_supervised,
+        check_mailboxes_at_startup, check_privacy_at_startup, contact_form, finish_tasks, form_ack_from, help_center,
+        images_retry, log_filter, log_panics_without_payload, parse_args, parse_config, privacy_ready, reply_cancel,
+        retention, run, run_then_quit, secret_from, sends_acks, serve_logs, serve_until_stopped, shutdown_grace,
+        sla_policy, spawn_supervised,
     };
     use domain::retention::{RetentionMode, RetentionPolicy};
     use domain::sla::AutoClose;
@@ -1926,7 +1950,7 @@ mod tests {
             with(&format!("{acks}\nwidget_enabled = false\nwidget_origins = [\"https://www.example.org\"]"))?.is_none()
         );
         let lit = format!("{acks}\nwidget_enabled = true");
-        assert!(with(&lit).is_err(), "sans politique de confidentialité (P3-T2a)");
+        assert!(with(&lit)?.is_some(), "sans adresse : la politique de l'outil, contrôlée au démarrage (P2-T34)");
         let on = format!("{lit}\nwidget_privacy = {{ fr = \"https://www.example.org/vie-privee\" }}");
         assert!(with(&on)?.is_some());
         assert!(
@@ -1948,6 +1972,32 @@ mod tests {
             assert!(with(bad).is_err(), "formulaire éteint compris : {bad}");
         }
         Ok(())
+    }
+
+    /// P2-T34 : formulaire allumé sans adresse de politique : l'association doit être renseignée. Une base injoignable
+    /// n'empêche pas le démarrage.
+    #[tokio::test]
+    async fn ac_p2_t34_form_needs_a_policy_to_start() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let config = |lines: &str| anyhow::Ok(parse_config(&format!("{lines}\n{staging}"))?.0);
+        let ours = config("widget_enabled = true")?;
+        let theirs = config("widget_enabled = true\nwidget_privacy = { fr = \"https://www.example.org/vie-privee\" }")?;
+        let (pool, _db) = testkit::db::fresh().await.map_err(|error| anyhow::anyhow!("{error}"))?;
+        assert!(check_privacy_at_startup(&pool, &ours).await.is_err());
+        check_privacy_at_startup(&pool, &theirs).await?;
+        check_privacy_at_startup(&pool, &config("widget_enabled = false")?).await?;
+        sqlx::query(
+            "UPDATE service_settings SET org_name = 'A', org_address = 'B', org_contact = 'a@example.org', org_host = 'C',
+               org_mail_host = 'D', org_backup_days = 35, org_outside_eu = false, privacy_updated_at = now()",
+        )
+        .execute(&pool)
+        .await?;
+        check_privacy_at_startup(&pool, &ours).await?;
+        assert!(privacy_ready(Err(store::conversation::RepoError::Corrupt)).is_err());
+        let gone = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_millis(200))
+            .connect_lazy("postgres://127.0.0.1:1/absente")?;
+        check_privacy_at_startup(&gone, &ours).await
     }
 
     /// P3-T1c : le démarrage lui-même refuse le mauvais réglage, avant toute lecture en base.
