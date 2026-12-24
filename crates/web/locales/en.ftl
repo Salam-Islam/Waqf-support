@@ -1175,6 +1175,7 @@ routing-rule-name-wrong = The name must be a single line of 60 characters at mos
 routing-rule-shares-wrong = Choose at least one destination, each only once, with a share from 1 to 100 and a total of 100 at most.
 routing-rule-full = There are already 50 rules. Change one instead of adding another.
 routing-rule-gone = The chosen tag or a destination is no longer in service. Check and save again.
+routing-rule-lost = A tag or destination of this rule is no longer in use, so it is no longer in this form. Check before you save.
 routing-colon = {": "}
 routing-filter-none = All requests
 routing-filter-any = Any

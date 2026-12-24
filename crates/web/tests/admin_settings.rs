@@ -556,6 +556,13 @@ async fn ac_p1_t13f_rule_change_needs_right_and_audited() -> R<()> {
     for kept in [format!(r#"value="a:{agent}" selected"#), r#"value="ar" selected"#.into(), r#"value="50""#.into()] {
         assert!(edit.contains(&kept), "{kept} : {edit}");
     }
+    // Une équipe retirée sort du formulaire, qui le dit.
+    let lost = "n&#39;est donc plus dans ce formulaire";
+    assert!(!edit.contains(lost), "{edit}");
+    sqlx::query("UPDATE teams SET retired_at = now()").execute(&pool).await?;
+    let page = get(&app, &one, &boss).await?.1;
+    assert!(page.contains(lost) && !page.contains(&format!("t:{team}")), "{page}");
+    sqlx::query("UPDATE teams SET retired_at = NULL").execute(&pool).await?;
     let wrong = "Choisissez au moins une destination";
     let refusals = [
         (RULES, format!("name=+&to=a:{agent}&percent=5"), StatusCode::UNPROCESSABLE_ENTITY, "Il faut un nom"),

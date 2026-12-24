@@ -273,7 +273,7 @@ async fn show(
     principal: &Principal,
     facts: &Facts,
     shown: Shown,
-    refusal: Option<(StatusCode, &'static str)>,
+    notice: Option<(StatusCode, &'static str)>,
 ) -> Response {
     let mut res = with_nav(state, headers, principal, "/admin/settings", |tr, csrf_token, nav| {
         let page = RulePage {
@@ -285,7 +285,7 @@ async fn show(
             version: shown.rule.map_or(0, |(_, version)| version),
             name: shown.name,
             name_max: limits::ROUTING_NAME_MAX_CHARS,
-            error: refusal.map(|(_, key)| key),
+            error: notice.map(|(_, key)| key),
             tr,
             nav,
             csrf_token,
@@ -293,7 +293,7 @@ async fn show(
         render(&page)
     })
     .await;
-    if let Some((status, _)) = refusal.filter(|_| res.status().is_success()) {
+    if let Some((status, _)) = notice.filter(|_| res.status().is_success()) {
         *res.status_mut() = status;
     }
     res
@@ -323,18 +323,21 @@ pub(crate) async fn edit_page(
     let known = RuleId::parse(&id).ok().and_then(|id| facts.rules.iter().find(|r| r.id == id));
     let Some(rule) = known else { return StatusCode::NOT_FOUND.into_response() };
     let shares = rule.shares.as_ref().map(Shares::as_slice).unwrap_or_default();
+    // Une étiquette ou une destination plus en service n'est plus proposée : le dire, enregistrer tel quel élargirait la règle.
+    let active = |id| facts.tags.iter().any(|t| t.id == id && t.state == TagState::Active);
+    let lost = rule.filters.tag.is_some_and(|id| !active(id)) || shares.iter().any(|s| facts.name(s.to).is_none());
     let shown = Shown {
         rule: Some((rule.id, rule.version)),
         name: rule.name.clone(),
         filters: rule.filters,
-        // Une destination plus en service n'est plus proposée : elle disparaît du formulaire.
         shares: shares
             .iter()
             .filter(|s| facts.name(s.to).is_some())
             .map(|s| (destination_value(s.to), s.percent.to_string()))
             .collect(),
     };
-    show(&state, &headers, &principal, &facts, shown, None).await
+    let notice = lost.then_some((StatusCode::OK, "routing-rule-lost"));
+    show(&state, &headers, &principal, &facts, shown, notice).await
 }
 
 pub(crate) async fn create(state: State<AppState>, cap: Settler, headers: HeaderMap, form: Bytes) -> Response {

@@ -1175,6 +1175,7 @@ routing-rule-name-wrong = Il faut un nom d'une seule ligne, de 60 caractères au
 routing-rule-shares-wrong = Choisissez au moins une destination, chacune une seule fois, avec une part de 1 à 100 et un total de 100 au plus.
 routing-rule-full = Il y a déjà 50 règles. Modifiez-en une au lieu d'en ajouter.
 routing-rule-gone = L'étiquette ou une destination choisie n'est plus en service. Vérifiez et enregistrez de nouveau.
+routing-rule-lost = Une étiquette ou une destination de cette règle n'est plus en service, elle n'est donc plus dans ce formulaire. Vérifiez avant d'enregistrer.
 routing-colon = {" : "}
 routing-filter-none = Toutes les demandes
 routing-filter-any = Peu importe
