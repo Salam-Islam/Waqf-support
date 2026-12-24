@@ -20,7 +20,7 @@ use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
 use web::contact_challenge::ChallengeKey;
-use web::{ContactForm, ContactFormError, CsrfKey, IpHashKey, PrivacyUrl, PublicOrigin, Settings};
+use web::{ContactForm, ContactFormError, CsrfKey, IpHashKey, PrivacyUrls, PublicOrigin, Settings};
 
 type R<T> = Result<T, Box<dyn Error>>;
 
@@ -45,8 +45,8 @@ fn settings() -> R<Settings> {
     })
 }
 
-fn privacy() -> R<PrivacyUrl> {
-    Ok(PrivacyUrl::parse("https://www.example.org/vie-privee")?)
+fn privacy() -> R<PrivacyUrls> {
+    Ok(PrivacyUrls::parse("https://www.example.org/vie-privee", None, None)?)
 }
 
 struct Desk {
