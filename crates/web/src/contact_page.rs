@@ -28,7 +28,7 @@ pub(crate) fn policy<'a>(sites: impl Iterator<Item = &'a str>) -> Option<HeaderV
 struct Page<'a> {
     tr: i18n::Tr<'a>,
     contact: &'a str,
-    privacy: &'a str,
+    privacy: String,
 }
 
 impl Page<'_> {
