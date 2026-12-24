@@ -711,7 +711,8 @@ async fn ac_p3_t1d_ack_dropped_when_every_hour_is_taken() -> TestResult {
     assert_eq!(count(&admin, "SELECT count(*) FROM conversations").await?, 2);
     assert!(acked(&pool, 2, "nadia@example.com", now()?).await?, "un autre domaine part tout de suite");
     // La dernière heure se libère : elle sert.
-    let free = "DELETE FROM outbox WHERE ctid = (SELECT ctid FROM outbox ORDER BY not_before DESC LIMIT 1)";
+    let free = "DELETE FROM outbox WHERE ctid = (SELECT ctid FROM outbox WHERE kind = 'ack_email'
+                                                  ORDER BY not_before DESC LIMIT 1)";
     sqlx::query(free).execute(&admin).await?;
     assert!(acked(&pool, 3, "omar@example.net", now()?).await?);
     assert_eq!(departures(&admin).await?.last(), Some(&(hours, i64::from(limits::WIDGET_ACK_DOMAIN_MAX_PER_HOUR))));

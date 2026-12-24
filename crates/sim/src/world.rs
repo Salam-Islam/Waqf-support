@@ -398,7 +398,9 @@ impl World {
                 match ingested.map_err(|e| self.fail("réception", e))? {
                     Ingested::Opened(id) => {
                         let State::Opened(born) = self.load(id)? else { return Err(self.fail("réception", id)) };
-                        self.born.insert(id, (*born, 0));
+                        // La répartition a déjà pu la donner : une décision de la réception.
+                        let decisions = born.version().get();
+                        self.born.insert(id, (*born, decisions));
                         self.ingested.insert(mail.key);
                     }
                     Ingested::Added(id) => {
