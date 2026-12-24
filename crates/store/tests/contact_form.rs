@@ -459,7 +459,10 @@ async fn ac_p3_t3_files_are_kept_before_the_ack_is_queued() -> TestResult {
     };
     let (asked, file) = (request(1, EMAIL, MESSAGE)?, files(&["a.pdf"])?);
     let _ = created(store::contact_form::create(&pool, &asked, &file, &key(1)?, Some(&from), now()?, put).await?)?;
-    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM outbox").fetch_one(&admin).await?, 1);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM outbox WHERE kind = 'ack_email'").fetch_one(&admin).await?,
+        1
+    );
     Ok(())
 }
 
