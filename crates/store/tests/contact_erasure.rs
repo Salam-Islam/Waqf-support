@@ -1528,3 +1528,38 @@ async fn ac_p1_t16_erased_contact_gets_no_ack() -> TestResult {
     assert_eq!(acks, [("erased@invalid".to_owned(), true), ("karim@example.net".to_owned(), false)]);
     Ok(())
 }
+
+/// P3-T3 : une demande du formulaire de la personne effacée part avec elle, que son lien soit confirmé avant ou entre
+/// l'effacement et sa suite (la confirmation est alors refusée). Rien ne reste d'elle.
+#[tokio::test]
+async fn ac_p3_t3_confirm_never_escapes_an_erasure() -> TestResult {
+    for confirmed_first in [true, false] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        seed(&pool).await?;
+        sqlx::query(
+            "WITH k AS (INSERT INTO contacts (unverified_email) VALUES ('nadia-perso@example.net') RETURNING id),
+                  c AS (INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'widget', 'open', now() FROM k RETURNING id),
+                  m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) SELECT c.id, 'inbound', k.id, 'nadia-formulaire' FROM c, k)
+             INSERT INTO tracking_tokens (token_hash, conversation_id, created_at, expires_at)
+             SELECT sha256(decode(repeat('01', 16), 'hex')), id, now(), now() + interval '90 days' FROM c",
+        )
+        .execute(&pool)
+        .await?;
+        let link = domain::tracking::TrackingToken::from_bytes([1; 16]);
+        if confirmed_first {
+            assert!(store::tracking::confirm(&pool, &link, at()?).await?);
+            assert_eq!(erase(&pool, NADIA).await??, ALONE);
+        } else {
+            assert_eq!(erase(&pool, NADIA).await??, followed_by(1));
+            assert!(store::tracking::read(&pool, &link, at()?).await?.is_none());
+            assert!(!store::tracking::confirm(&pool, &link, at()?).await?, "l'effacement est en cours");
+            follow_up(&pool).await?;
+        }
+        assert_eq!(
+            personal_data_left(&pool, None, "nadia").await?,
+            Vec::<String>::new(),
+            "confirmée d'abord : {confirmed_first}"
+        );
+    }
+    Ok(())
+}

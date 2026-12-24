@@ -198,8 +198,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "contact_form_challenges", "DELETE INSERT SELECT"),
         // Réponses du formulaire gardées pour une relance (P3-T1b, 0100) : inscrites, lues, oubliées ; jamais modifiées.
         ("app_rw", "contact_form_replies", "DELETE INSERT SELECT"),
-        // Jetons de suivi (P3-T1c, 0104) : inscrits et lus ; révoqués, jamais supprimés par l'application.
-        ("app_rw", "tracking_tokens", "INSERT SELECT"),
+        // Jetons de suivi (P3-T1c, 0104) : inscrits et lus ; révoqués ; oubliés une fois échus ou révoqués (P3-T1d2, 0111).
+        ("app_rw", "tracking_tokens", "DELETE INSERT SELECT"),
         // Présence (P1-T11c, 0052) : battement (ajout ou remplacement de `kind` et `expires_at`), effacement des expirées.
         ("app_rw", "presence", "DELETE INSERT SELECT"),
         ("app_ro", "presence", "SELECT"),
@@ -371,7 +371,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ),
         ("app_ro", "conversations", "SELECT", reportable.to_string()),
         ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at {mutable}")),
-        ("app_rw", "conversations", "UPDATE", mutable.to_string()),
+        // `confirmed_email` : adresse du formulaire confirmée par le lien de suivi (P3-T3a, 0112).
+        ("app_rw", "conversations", "UPDATE", format!("{mutable} confirmed_email")),
         ("app_rw", "messages", "UPDATE", "delivery body_text body_new_text body_html_clean language".to_string()),
         ("app_rw", "agent_invitations", "UPDATE", "used_at".to_string()),
         // Effacement d'un contact (P2-T8b, 0091) : chacun limité par `erasure_guard` aux lignes d'un contact effacé.

@@ -107,15 +107,16 @@ const YEAR: u32 = 36_000;
 /// filtre par étiquette, et de la page d'une demande (la liste à côté, plus la demande, ses détails et le brouillon de
 /// l'agent, P1-T12f2, les mentions marquées lues, P1-T10c, et les pièces jointes des messages affichés, P1-T7c1, en
 /// une seule requête avec les fichiers partis avec nos réponses, P1-T7d3, et les fichiers joints à la réponse de
-/// l'agent, P1-T7d1).
+/// l'agent, P1-T7d1, et les événements de la tranche de messages affichée, P2-T30 : une lecture à part, car leur période
+/// dépend des messages lus et ils n'ont ni les mêmes colonnes ni la même borne).
 const LIST_SQL: u32 = 6;
 const TAGGED_LIST_SQL: u32 = 7;
-const REQUEST_SQL: u32 = 16;
+const REQUEST_SQL: u32 = 17;
 
 /// Les écrans mesurés et leur budget de requêtes SQL. `{page2}` : la demande qui finit la première page de la vue
 /// *Résolues* triée par dernière activité, d'où part la page suivante. `{last}` et `{last_recent}` : la demande d'où
 /// part la dernière page de cette vue, dans chacun des deux tris (la page la plus loin du début).
-const SCREENS: [(&str, u32); 21] = [
+const SCREENS: [(&str, u32); 22] = [
     ("/inbox", LIST_SQL),
     ("/inbox?view=mentions", LIST_SQL),
     ("/inbox?view=open", LIST_SQL),
@@ -133,6 +134,7 @@ const SCREENS: [(&str, u32); 21] = [
     ("/inbox?view=open&reply=awaited", LIST_SQL),
     ("/inbox?view=resolved&language=ar", LIST_SQL),
     ("/inbox?view=open&language=und", LIST_SQL),
+    ("/inbox?view=resolved&channel=email", LIST_SQL),
     ("/inbox?view=resolved&tag=sujet-4", TAGGED_LIST_SQL),
     ("/c/{page2}", REQUEST_SQL),
     ("/c/WS-2", REQUEST_SQL),

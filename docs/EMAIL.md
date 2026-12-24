@@ -102,14 +102,16 @@ Règles de sécurité :
 - Seul le **jeton signé** (étape 1) rattache un expéditeur qui n'est pas un email connu du contact (un collègue en copie) : on rattache, on marque `sender_mismatch`,
   on affiche un bandeau à l'agent, **aucun envoi automatique** (accusé, IA) n'a lieu, et les réponses de l'agent partent toujours vers le contact.
 - Étape 2 (Message-ID entrant ou sortant) sans jeton : rattachement **seulement** si l'expéditeur est le contact du fil (un fil cité dont il est le contact
-  l'emporte). Sinon, nouvelle conversation liée à l'ancienne pour l'agent, marquée `sender_mismatch` : un Message-ID se devine ou se recopie (copie,
+  l'emporte). Demande du formulaire : l'adresse tapée, même non confirmée, vaut celle du contact (P3-T1d3). Sinon, nouvelle conversation liée à l'ancienne pour l'agent, marquée `sender_mismatch` : un Message-ID se devine ou se recopie (copie,
   transfert), et le message d'un tiers ne doit jamais entrer dans le fil, ni plus tard dans le widget, d'un autre client (décision D6 de P1-T5).
 - Rattaché par les en-têtes (étape 2) ou le sujet (étape 3) **sans DMARC `pass` du serveur de confiance pour le domaine exact du `From`** (ou sans serveur de
   confiance réglé) : le message reste dans le fil, marqué `attached_unverified` (migration 0021), et l'agent voit « Cet expéditeur n'est pas authentifié ». Un `From`
   usurpé peut en effet citer un `[WS-n]` ou un Message-ID. Le jeton signé n'est pas concerné. Décision de Bello du 7 déc. 2026 (relecture de sécurité).
 - **Adresse confirmée** (P1-T22i, `store::recipient::proven`) : à côté du nom du contact, « adresse non confirmée » disparaît quand l'adresse à qui
   l'on répondra a écrit dans cette demande et que **tous** ses emails y ont un DMARC `pass` du serveur de confiance pour son domaine exact, avec un
-  seul expéditeur. Un seul email sans preuve, ou une boîte sans `authserv_id` : l'alerte reste. C'est un affichage : aucun droit n'en dépend.
+  seul expéditeur, et qu'au moins un vient d'une personne (une réponse automatique ne confirme rien). Un seul email sans preuve, ou une boîte sans `authserv_id` : l'alerte reste. C'est un affichage : aucun droit n'en dépend.
+  Demande du formulaire : le lien de suivi reçu à cette adresse et confirmé (`store::tracking::confirm`, P3-T3a) vaut un email d'une personne ;
+  la réponse part alors à cette adresse, même si la fiche rejointe en a de plus anciennes.
   Limites : DMARC prouve le domaine, pas la boîte (sur un domaine partagé mal tenu, un autre utilisateur peut écrire à la place du contact) ; un email
   reçu avant le réglage d'`authserv_id` reste sans preuve, donc sa demande garde l'alerte ; de même pour un domaine sans DMARC.
 - Si la conversation trouvée est `Closed` : nouvelle conversation avec `previous_conversation_id`.
@@ -155,8 +157,8 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 - Boîte en marche parallèle (§4.6) : l'accusé est retenu dès son écriture, jamais envoyé, même au rallumage.
 - **Demande du formulaire** (P3-T1c et d, F-WIDGET-4 ; créée par `POST /w/v1/conversations`, éteinte sauf `widget_enabled`) : même file, même tâche, mêmes règles d'envoi et d'abandon. **Éteint par défaut** : il faut `auto_ack = true` et `form_ack_from`, l'adresse d'une boîte activée, qui envoie l'accusé et devient la boîte de la demande. Différences :
   - adresse lue dans `contacts.unverified_email`, que n'importe qui a pu taper : le texte (fixe, trois langues) dit d'ignorer l'email si l'on n'a rien demandé ;
-  - bornes à part de celle des emails : `limits::WIDGET_ACK_MAX_PER_HOUR` (30) en tout et `WIDGET_ACK_DOMAIN_MAX_PER_HOUR` (15) vers un même domaine. « Un par adresse et par 24 h », accusés d'emails compris, ignore ici l'étiquette `+…`. Au-delà, la demande existe, rien ne part et rien ne le dit au visiteur ;
-  - il porte le **lien de suivi** `<origine publique>/w/v1/track/<jeton>` : 128 bits tirés à chaque essai, dont la base ne garde que l'empreinte (`tracking_tokens`, 90 jours) ; un nouvel essai révoque le jeton du précédent. Ce lien n'existe que dans l'email (et dans la copie des envois de la boîte, si elle en garde une : OPERATIONS §2) : ni journal, ni réponse HTTP.
+  - bornes à part de celle des emails : `limits::WIDGET_ACK_MAX_PER_HOUR` (30) en tout et `WIDGET_ACK_DOMAIN_MAX_PER_HOUR` (15) vers un même domaine, par heure pleine (UTC). « Un par adresse et par 24 h », accusés d'emails compris, ignore ici l'étiquette `+…`. Au-delà, l'accusé attend la première heure pleine où il reste de la place, dans les `WIDGET_ACK_DEFER_MAX_HOURS` (3) suivantes ; un domaine saturé ne retarde pas les autres. Une ligne `ERROR`, une fois par heure au plus, dit combien attendent, sans adresse ni domaine. Toutes ces heures prises, l'accusé est abandonné, jamais la demande : une ligne `ERROR` le dit au journal, rien ne le dit au visiteur. Une demande résolue ou déjà répondue pendant l'attente ne reçoit plus d'accusé, donc pas de lien : la réponse suffit ;
+  - il porte le **lien de suivi** `<origine publique>/w/v1/track/<jeton>` : 128 bits tirés à chaque essai, dont la base ne garde que l'empreinte (`tracking_tokens`, 90 jours ; échue ou révoquée, elle est supprimée 30 jours après, `store::access_purge`) ; un nouvel essai révoque le jeton du précédent. Ce lien n'existe que dans l'email (et dans la copie des envois de la boîte, si elle en garde une : OPERATIONS §2) : ni journal, ni réponse HTTP.
   - Abus restants, acceptés : taper l'adresse d'un autre lui fait recevoir un email par jour au plus, sans rien que le tiers ait écrit, et le prive ce jour-là d'un accusé pour un vrai email.
 
 ### 4.3 Délivrabilité (production)

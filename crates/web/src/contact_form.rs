@@ -333,7 +333,10 @@ async fn receive(state: &AppState, desk: &Desk, headers: &HeaderMap, network: Ip
     }
     let created = store::contact_form::create(&state.pool, &request, &key, Some(&desk.form.ack_from), now).await;
     match created.map_err(|error| failed(error.to_string()))? {
-        Creation::Created { .. } => {
+        Creation::Created { ack_dropped, .. } => {
+            if ack_dropped {
+                tracing::error!("formulaire de contact : accusé abandonné, plus aucune heure libre");
+            }
             desk.count(network, now);
             if let Err(error) = store::contact_form::purge(&state.pool, now).await {
                 tracing::warn!(%error, "formulaire de contact : défis échus non oubliés");

@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use domain::inbox::{AgeFilter, AssigneeFilter, InboxSort, LanguageFilter, ReplyFilter};
+use domain::inbox::{AgeFilter, AssigneeFilter, ChannelFilter, InboxSort, LanguageFilter, ReplyFilter};
 use domain::{AgentId, Locale, Timestamp};
 
 #[test]
@@ -75,4 +75,15 @@ fn ac_p1_t14_language_filter_names() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(LanguageFilter::parse(other), None, "{other:?}");
     }
     Ok(())
+}
+
+/// Filtre par canal (`?channel=`) : l'email et le formulaire du site, écritures exactes ; pas le bot, qui n'existe pas encore.
+#[test]
+fn ac_p3_t3_channel_filter_names() {
+    for (name, channel) in [("email", ChannelFilter::Email), ("widget", ChannelFilter::Widget)] {
+        assert_eq!((channel.as_str(), ChannelFilter::parse(name)), (name, Some(channel)));
+    }
+    for other in ["", "Email", "widget ", "bot", "form"] {
+        assert_eq!(ChannelFilter::parse(other), None, "{other:?}");
+    }
 }
