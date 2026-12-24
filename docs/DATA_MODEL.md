@@ -438,6 +438,7 @@ CREATE TABLE conversations (
                                                 --   figé, EXECUTE pour app_rw seul (migration 0090), lue par la liste et les compteurs
   resolution_due_at     timestamptz,            -- non remplie (idem)
   first_responded_at    timestamptz,            -- non remplie : lue dans messages (réponse publique partie)
+  confirmed_email  citext REFERENCES contact_emails(email) ON UPDATE CASCADE ON DELETE SET NULL, -- 0112 : adresse du formulaire confirmée par le lien de suivi ; on y répond
   previous_conversation_id uuid REFERENCES conversations(id),
   merged_into      uuid REFERENCES conversations(id),
   bulletin_id      uuid,                          -- FK ajoutée après création de bulletins
@@ -904,12 +905,13 @@ CREATE TABLE contact_form_replies (
   expires_at      timestamptz NOT NULL                 -- index contact_form_replies_expires_at_idx
 );
 
--- État : Existe (migration 0104, P3-T1c). Jetons de suivi du formulaire, envoyés seulement dans l'accusé de réception. La ligne
+-- État : Existe (migrations 0104 et 0111, P3-T1c et d). Jetons de suivi du formulaire, envoyés seulement dans l'accusé de réception. La ligne
 -- s'écrit avec la trace de la remise, avant l'envoi ; un nouvel essai révoque le jeton du précédent. [DB] un seul jeton valable par
 -- demande (index unique partiel `tracking_tokens_one_live`) ; révocation définitive (déclencheur
 -- `tracking_tokens_revoked_for_good`). Un contact effacé : jetons révoqués par le déclencheur
--- `contacts_erased_revoke_tracking`. app_rw : SELECT, INSERT, UPDATE (revoked_at) ; rien pour app_ro. Aucune page ne le lit encore ;
--- `first_used_at` (première ouverture du lien = email vérifié, SPEC F-WIDGET-4b) viendra avec P3-T3.
+-- `contacts_erased_revoke_tracking`. app_rw : SELECT, INSERT, UPDATE (revoked_at), DELETE (échus ou révoqués
+-- depuis 30 jours, `store::access_purge`) ; rien pour app_ro. Lu par `store::tracking` (P3-T3a, aucune page encore) : le
+-- lien vaut 90 jours après le dernier échange public, `expires_at` n'en est que le minimum.
 CREATE TABLE tracking_tokens (
   token_hash       bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),  -- SHA-256 du jeton de 128 bits
   conversation_id  uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, -- index tracking_tokens_conversation_idx
@@ -1057,7 +1059,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures`. **Fiches liées (P2-T8b1-suite, 0094, `linked_contacts`)** : le lien part des adresses de la fiche effacée (vérifiées, non vérifiée, et `email_meta.from_address` de ses messages, seule trace d'un email dont DMARC échoue). Les fiches « ombres » (aucune adresse vérifiée, et rien que des adresses de la personne) sont effacées à sa suite, chacune avec sa ligne d'audit. Une adresse que la personne n'a pas prouvée et qui est celle d'une autre fiche ne relie personne : l'effacement aboutit, l'autre fiche et ses demandes restent, l'écran la montre, et l'audit garde le nombre de fiches laissées (`kept`), sans adresse. Une fiche liée qui a aussi une adresse à elle, ou qui a écrit sous une autre adresse, n'est **jamais** effacée d'office ; l'écran la montre (P2-T8b2), elle et ses demandes restent (sauf ce qu'elle a écrit dans une demande effacée, lignes `messages`), comptée dans `kept`, à effacer à part si c'est la même personne ; pas encore montrée à l'agent, elle fait refuser (`ErasureError::Linked`). Le rejeu de la liste la laisse entière aussi. Deux fiches sans adresse vérifiée qui annoncent la même adresse, que personne n'a vérifiée, partent ensemble : c'est l'adresse que l'on efface. Les ombres sont notées dans la transaction de l'effacement (`erasure_followups`, nombre `linked` à l'audit), puis effacées à la suite par la tâche `effacement`, au plus 500 par passage (audit `contact.erasure.followup`), relues sous verrou ; une fiche refusée passe derrière les autres : une inondation d'emails usurpés ne retarde pas l'effacement. Limites : un `From` illisible qui contient l'adresse parmi d'autres mots n'est pas relié |
 | `contact_emails` | lignes supprimées (l'adresse non vérifiée y est d'abord ajoutée le temps de la transaction, pour retrouver ses bruts) |
 | `messages` (toutes celles de ses conversations, notes comprises, et celles qu'il a écrites ailleurs) | `body_text` remplacé par un texte fixe « [effacé] », `body_new_text` et `body_html_clean` à NULL |
-| `conversations` | `subject` vidé, `attributes` vidés (`{}` : aucune clé n'est sûre d'être non personnelle) |
+| `conversations` | `subject` vidé, `attributes` vidés (`{}` : aucune clé n'est sûre d'être non personnelle), `confirmed_email` vidé avec l'adresse (clé étrangère) |
 | `email_meta` | `from_address`, `to_addresses`, `rfc_message_id`, `in_reply_to`, `references_ids`, `auth_results` vidés ; `message_id_hash` et `raw_sha256` conservés (idempotence, valeurs non réversibles) |
 | `attachments` | lignes supprimées ; contenu et copie supprimés par la tâche `effacement` si plus aucune référence |
 | `drafts` | lignes des conversations du contact supprimées |
