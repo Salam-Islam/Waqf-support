@@ -15,26 +15,39 @@ const localize = () => {
   const today = dayOf(new Date());
   const separators = Array.from(thread.querySelectorAll(".day"));
   const model = separators[0];
-  const entries = Array.from(thread.querySelectorAll(".message"), (message) => {
-    const time = message.querySelector(".message-meta time[datetime]");
+  // Messages et événements (P2-T30), dans l'ordre de la page.
+  const entries = Array.from(thread.querySelectorAll(".message, .change"), (message) => {
+    const time = message.querySelector(".message-meta time[datetime], :scope > time[datetime]");
     return { message, time, at: new Date(time ? time.dateTime : NaN) };
   });
   // Une heure illisible : on garde tout l'affichage du serveur.
   if (entries.some((entry) => Number.isNaN(entry.at.getTime()))) return;
   let previous = "";
+  let group = null;
+  let groupDay = "";
   for (const { message, time, at } of entries) {
     time.textContent = hour.format(at);
     time.title = full.format(at);
     const day = dayOf(at);
+    // Groupe replié : son premier jour se lit au-dessus de lui, et ce qui le suit redonne le sien s'il diffère.
+    const fold = message.closest(".changes");
+    if (group && fold !== group) previous = groupDay;
+    const opens = fold && fold !== group;
+    if (opens) groupDay = day;
+    group = fold;
     if (day !== previous && model) {
       const separator = model.cloneNode(true);
       separator.textContent = day === today ? thread.dataset.today : date.format(at);
-      message.before(separator);
+      (opens ? fold : message).before(separator);
       message.classList.remove("message-grouped"); // premier message de son jour : il montre son auteur
     }
     previous = day;
   }
   for (const separator of separators) separator.remove();
+  for (const time of thread.querySelectorAll(".change bdi time[datetime]")) {
+    const at = new Date(time.dateTime);
+    if (!Number.isNaN(at.getTime())) time.textContent = brief.format(at);
+  }
   // Fin de la pause d'une demande reportée (P1-T20b) : date et heure du navigateur.
   const until = document.querySelector(".snoozed-until time[datetime]");
   const end = new Date(until ? until.dateTime : NaN);

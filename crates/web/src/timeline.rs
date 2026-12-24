@@ -1,0 +1,136 @@
+//! P2-T30 (F-CONV-2) : les lignes d'événements du fil d'une demande, et les repères de jour qu'elles partagent avec les
+//! messages.
+
+use domain::inbox::{neutralize_bidi, utc_day};
+use domain::{TagId, limits};
+use store::tags::CatalogueTag;
+use store::timeline::{Actor, Change, TimelineEvent};
+
+use crate::conversation_page::{known_language, priority_key, tag_label};
+use crate::i18n::Tr;
+
+/// Repères de jour (UTC) du fil : un à chaque changement de jour.
+#[derive(Clone, Copy)]
+pub(crate) struct Days {
+    pub previous: Option<i64>,
+    pub today: i64,
+}
+
+impl Days {
+    /// Repère à afficher avant l'instant `at_us` (`at` : « AAAA-MM-JJ HH:MI ») : aucun, vide (aujourd'hui) ou la date.
+    pub(crate) fn mark(&mut self, at_us: i64, at: &str) -> Option<String> {
+        let day = utc_day(at_us);
+        let changed = self.previous.replace(day) != Some(day);
+        changed.then(|| if day == self.today { String::new() } else { at.get(..10).unwrap_or_default().to_owned() })
+    }
+}
+
+/// Ce que la phrase d'un événement nomme.
+enum Value {
+    None,
+    Name(String),
+    Key(&'static str),
+    /// Fin d'un report, « AAAA-MM-JJ HH:MI ».
+    Until(String),
+    Tag(Box<CatalogueTag>),
+}
+
+pub(crate) struct Line {
+    pub id: String,
+    pub day: Option<String>,
+    pub at_us: i64,
+    pub at: String,
+    pub datetime: Option<String>,
+    /// Heure seule (UTC).
+    pub time: String,
+    /// `None` : clé `actor_key`.
+    actor: Option<String>,
+    actor_key: &'static str,
+    pub key: &'static str,
+    value: Value,
+}
+
+impl Line {
+    /// `None` : étiquette absente du catalogue, la ligne est ignorée.
+    pub(crate) fn of(event: TimelineEvent, catalogue: &[CatalogueTag]) -> Option<Self> {
+        let tag = |id: TagId| catalogue.iter().find(|t| t.id == id).map(|t| Value::Tag(Box::new(t.clone())));
+        let (key, value) = match event.change {
+            Change::Assigned(name) => ("change-assigned", Value::Name(neutralize_bidi(&name))),
+            Change::Unassigned(name) => ("change-unassigned", Value::Name(neutralize_bidi(&name))),
+            Change::Tagged(id) => ("change-tagged", tag(id)?),
+            Change::Untagged(id) => ("change-untagged", tag(id)?),
+            Change::Priority(priority) => ("change-priority", Value::Key(priority_key(priority.as_str())?)),
+            Change::Language(code) => {
+                let name = known_language(&code).map_or(code.as_str(), |(_, name)| name);
+                ("change-language", Value::Name(name.to_owned()))
+            }
+            Change::Resolved => ("change-resolved", Value::None),
+            Change::Snoozed(until) => ("change-snoozed", Value::Until(until)),
+            Change::Spam => ("change-spam", Value::None),
+            Change::Closed => ("change-closed", Value::None),
+            Change::Reopened => ("change-reopened", Value::None),
+            Change::Woken => ("change-woken", Value::None),
+        };
+        let (actor, actor_key) = match event.actor {
+            Actor::Agent(name) => (Some(neutralize_bidi(&name)), ""),
+            Actor::Contact => (None, "change-contact"),
+            Actor::Automatic => (None, "change-automatic"),
+        };
+        Some(Self {
+            id: event.id,
+            day: None,
+            at_us: event.at_us,
+            datetime: crate::inbox::iso_minute(&event.at),
+            time: event.at.get(11..).unwrap_or_default().to_owned(),
+            at: event.at,
+            actor,
+            actor_key,
+            key,
+            value,
+        })
+    }
+
+    pub(crate) fn actor(&self, tr: &Tr<'_>) -> String {
+        self.actor.clone().unwrap_or_else(|| tr.msg(self.actor_key))
+    }
+
+    /// Fin d'un report, pour `<time datetime>` : `waqf-time.js` l'écrit dans le fuseau du navigateur.
+    pub(crate) fn until(&self) -> Option<String> {
+        if let Value::Until(at) = &self.value { crate::inbox::iso_minute(at) } else { None }
+    }
+
+    pub(crate) fn value(&self, tr: &Tr<'_>) -> Option<String> {
+        match &self.value {
+            Value::None => None,
+            Value::Name(name) => Some(name.clone()),
+            Value::Key(key) => Some(tr.msg(key)),
+            Value::Until(at) => Some(format!("{} UTC", tr.day(at))),
+            Value::Tag(tag) => Some(neutralize_bidi(&tag_label(tag, tr.lang()))),
+        }
+    }
+}
+
+/// Les événements de suite entre deux messages ; repliés à partir de `CONVERSATION_CHANGES_FOLD`.
+#[derive(Default)]
+pub(crate) struct Run {
+    pub lines: Vec<Line>,
+    pub folded: bool,
+    /// Repère de jour placé avant le groupe replié.
+    pub day: Option<String>,
+}
+
+impl Run {
+    pub(crate) fn new(mut lines: Vec<Line>, days: &mut Days) -> Self {
+        let folded = lines.len() >= limits::CONVERSATION_CHANGES_FOLD;
+        // Replié, le groupe ne montre que son premier jour : ce qui suit redonne le sien s'il diffère.
+        let day = if folded { lines.first().and_then(|l| days.mark(l.at_us, &l.at)) } else { None };
+        let mut inner = *days;
+        for line in &mut lines {
+            line.day = inner.mark(line.at_us, &line.at);
+        }
+        if !folded {
+            *days = inner;
+        }
+        Self { lines, folded, day }
+    }
+}

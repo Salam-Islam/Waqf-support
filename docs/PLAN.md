@@ -665,7 +665,7 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 - **[ ] P2-T27 — Adresse qui rebondit** (F-MAIL-IN-5) : marquer l'adresse « en échec » (lu aujourd'hui, jamais écrit) et l'écran pour le voir et le lever.
 - **[ ] P2-T28 — Chiffres restants** (F-REPORT-1) : objectif de délai par priorité lu dans la politique réglable, issues du bot (avec P5-T8), produit et thème.
 - **[ ] P2-T29 — Recherche et filtres** (F-SEARCH-1, F-INBOX-2) : chercher aussi les articles ; filtres produit et thème quand ces champs seront remplis.
-- **[ ] P2-T30 — Événements sur la demande** (F-CONV-2) : montrer qui a assigné, résolu, rouvert ou étiqueté, et quand.
+- **[x] P2-T30 — Événements sur la demande** (F-CONV-2) : montrer qui a assigné, résolu, rouvert ou étiqueté, et quand. Lignes dans le fil, sans migration (`store::timeline`, `web::timeline`). Tests : `ac_p2_t30_*`.
 - **[ ] P2-T31 — Alerte sur réponse en échec définitif** (F-MAIL-OUT-1) : vérifier d'abord ce que la surveillance voit déjà, puis ajouter ce qui manque.
 - **[ ] P2-T32 — Réglages et exploitation restants** (F-ADMIN-1, SECURITY §7, NFR-6, NFR-8) : signatures et horaires, mention sur les données dans l'accusé (**avant d'allumer `auto_ack`**), métriques Prometheus, image ARM64 (change la CI : accord du propriétaire). À découper en lots.
 

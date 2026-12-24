@@ -499,6 +499,10 @@ pub const RECENT_REQUESTS_MAX: u8 = 5;
 pub const HISTORY_PAGE_MAX: u16 = 25;
 /// Page d'une conversation (P1-T8b) : derniers messages affichés.
 pub const CONVERSATION_PAGE_MAX_MESSAGES: u16 = 200;
+/// Page d'une conversation (P2-T30) : événements montrés dans le fil, les plus récents gardés.
+pub const CONVERSATION_PAGE_MAX_EVENTS: u16 = 200;
+/// À partir de ce nombre d'événements de suite entre deux messages, ils sont repliés (P2-T30).
+pub const CONVERSATION_CHANGES_FOLD: usize = 4;
 /// Texte nouveau (P1-T6a) : longueur au plus d'un en-tête de citation (« Le … a écrit : »), sur une ou deux lignes.
 pub const QUOTE_HEADER_MAX_CHARS: usize = 300;
 /// Bloc d'en-têtes d'Outlook : lignes lues après `De :` pour trouver `Envoyé :`.
