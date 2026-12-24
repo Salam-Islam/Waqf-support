@@ -7,17 +7,17 @@
 
 | Donnée | Méthode | Limites connues |
 |---|---|---|
-| Articles et collections du centre d'aide (toutes langues) | API Articles + Help Center Collections (lecture, pagination) → fichiers JSON → `just import-intercom-articles <dossier>` | Pas d'export dans l'interface ; images à télécharger et réhéberger ; garder `intercom_id` pour les redirections 301 |
-| Contacts | Export CSV ou API Contacts (pagination par curseur) → `just import-intercom-contacts` | Contacts fusionnés absents |
-| Conversations (historique) | Export de données vers stockage S3 (JSON/JSONL), ou API Conversations | L'API renvoie au plus les 500 dernières parties d'une conversation ; vérifier un échantillon. Pièces jointes à rapatrier |
+| Articles et collections du centre d'aide (toutes langues) | API Articles + Help Center Collections (lecture, pagination) → fichiers convertis hors du dépôt → import (P4-T3a) | Pas d'export dans l'interface ; images à télécharger et réhéberger ; garder `intercom_id` pour les redirections 301 |
+| Contacts | Pas d'import (24 déc. 2026) : une fiche se crée au premier message reçu | — |
+| Conversations (historique) | Par défaut, pas d'import : consultation dans l'ancien outil pendant l'observation. Sinon, accord écrit et décision du propriétaire d'abord | L'API renvoie au plus les 500 dernières parties d'une conversation ; pièces jointes à rapatrier |
 | Workflow du bot | Export JSON d'un workflow par identifiant (API récente) **ou** recopie manuelle | Conversion **hors du dépôt**, sur le poste qui détient l'export, vers le format JSON du bot (BOT §8), puis import en production bot arrêté (P5-T9) ; `docs/bot-exemple.json` n'est qu'un exemple neutre |
-| Macros (réponses enregistrées) | API ou copie manuelle | À relire : beaucoup sont obsolètes |
+| Macros (réponses enregistrées) | Conversion hors du dépôt, puis import en brouillon (P4-T3c) | À relire : beaucoup sont obsolètes |
 | Tags, équipes, attributs | Recopie manuelle (petit volume) | |
 
 ## 2. Outils à écrire (phase P4)
-- `tools/intercom-export` : script **hors application** (binaire séparé de `xtask`), lancé par un humain avec un jeton en variable d'environnement, qui écrit des fichiers JSON locaux. Lecture seule, avec limites de débit respectées.
-- `import` (dans l'application, admin) : lit ces fichiers, **valide** chaque objet (parse, don't validate), produit un **rapport** (importés, ignorés, erreurs) et est **idempotent** (relançable sans doublon grâce à `intercom_id`).
-- Historique des conversations : importé en lecture seule (statut `closed`, canal d'origine, tag `import-intercom`), sur 24 mois au plus ; le reste est archivé chiffré hors ligne puis supprimé selon la politique de rétention.
+- **Export et conversion** : hors du dépôt, sur le poste qui détient le contenu, lancés par une personne de l'association. Lecture seule ; le jeton est lu dans un fichier protégé, jamais dans une variable d'environnement ni en argument.
+- **Import** (commande du serveur) : lit le fichier converti, **valide** chaque objet (parse, don't validate), produit un **rapport** (importés, ignorés, erreurs) et est **idempotent** (relançable sans doublon grâce à l'ancien identifiant). Tout arrive en brouillon. Essayé sur un jeu inventé.
+- **Historique des conversations** : aucun outil prévu. S'il est décidé un jour : lecture seule, 24 mois au plus.
 
 ## 3. Plan de bascule
 
@@ -34,7 +34,7 @@
 ## 3 bis. Conversations en cours au moment de la bascule
 - Les conversations **ouvertes dans Intercom** le jour de la bascule email y **restent pendant 30 jours** : les agents les terminent dans Intercom (en lecture et réponse), sans migration.
 - Une réponse d'un client à un **ancien email envoyé par Intercom** arrive dans le nouvel outil sans en-tête ni jeton reconnu : elle devient une **nouvelle conversation** (EMAIL §3, étape 4). L'agent peut consulter l'historique dans Intercom pendant la période d'observation.
-- Au-delà de 30 jours, l'historique utile est celui importé en lecture seule (§2).
+- Au-delà de 30 jours, l'historique reste dans l'archive chiffrée de l'étape 1, sauf décision d'import (§2).
 
 ## 4. Critères de passage (go/no-go) de l'étape 2 à 3
 - 0 email perdu sur 14 jours consécutifs (comparaison des `Message-ID`).
