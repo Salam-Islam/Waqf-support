@@ -55,6 +55,7 @@ fn caps() -> ReceptionCaps {
         open: CanIngest::for_reception_job(),
         status: CanIngest::for_reception_job(),
         language: CanIngest::for_reception_job(),
+        routing: CanIngest::for_reception_job(),
     }
 }
 
@@ -782,5 +783,148 @@ async fn ac_p1_t13c_reception_records_the_language_event() -> TestResult {
     ingest(&app, d, &email_in("4@example.net", Some("en")), Category::Human, proven).await?;
     assert_eq!(journal(id).await?, vec![(serde_json::json!({ "language": "fr" }), "system".to_owned(), 3)]);
     assert_eq!(languages(&pool, id).await?.0, Some("fr".into()));
+    Ok(())
+}
+
+/// Un agent, présent ou en absence.
+async fn colleague(pool: &PgPool, name: &str, role: &str, available: bool) -> TestResult<String> {
+    let insert = "INSERT INTO agents (email, display_name, role, available)
+                  VALUES ($1 || '@example.org', $1, $2::agent_role, $3) RETURNING id::text";
+    Ok(sqlx::query_scalar(insert).bind(name).bind(role).bind(available).fetch_one(pool).await?)
+}
+
+/// L'assigné d'une demande, et les événements d'assignation du fil : (auteur, agent).
+async fn assigned(pool: &PgPool, id: ConversationId) -> TestResult<(Option<String>, Vec<(String, String)>)> {
+    let assignee = "SELECT assignee_id::text FROM conversations WHERE id = $1::uuid";
+    let events = "SELECT actor_kind, payload->>'agent_id' FROM conversation_events
+                  WHERE conversation_id = $1::uuid AND type = 'Assigned'";
+    Ok((
+        sqlx::query_scalar(assignee).bind(id.to_string()).fetch_one(pool).await?,
+        sqlx::query_as(events).bind(id.to_string()).fetch_all(pool).await?,
+    ))
+}
+
+/// P1-T13d : chaque nouvelle demande va à un agent présent, au nom du système, avec son avis par email ; jamais à une
+/// personne en absence, désactivée ou en lecture seule.
+#[tokio::test]
+async fn ac_p1_t13d_away_agent_never_picked() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let here = [colleague(&pool, "a", "agent", true).await?, colleague(&pool, "b", "admin", true).await?];
+    colleague(&pool, "absent", "agent", false).await?;
+    colleague(&pool, "lecteur", "viewer", true).await?;
+    let gone = colleague(&pool, "parti", "agent", true).await?;
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(&gone).execute(&pool).await?;
+    let mut seen = std::collections::BTreeSet::new();
+    for (n, p) in stored(&pool, "inbox", 40).await?.iter().enumerate() {
+        let mail = email(&format!("m{n}@example.net"), FROM);
+        let id = opened(ingest(&app, p, &mail, Category::Human, ThreadDecision::New).await?)?;
+        let (assignee, events) = assigned(&pool, id).await?;
+        let assignee = assignee.ok_or("sans assigné")?;
+        assert!(here.contains(&assignee), "{assignee}");
+        assert_eq!(events, [("system".to_owned(), assignee.clone())]);
+        seen.insert(assignee);
+    }
+    // 2 chances sur 2^40 que l'un des deux n'ait rien.
+    assert_eq!(seen.len(), 2, "le hasard sert les deux présents");
+    let notices = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'conversation_assigned'";
+    assert_eq!(count(&pool, notices).await?, 40);
+    Ok(())
+}
+
+/// Personne de présent, ou répartition coupée : la demande reste dans « Libres ». La suite d'une demande ne la donne pas
+/// non plus : la répartition ne joue qu'à l'arrivée.
+#[tokio::test]
+async fn ac_p1_t13d_nobody_present_stays_free() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let away = colleague(&pool, "a", "agent", false).await?;
+    let inbound = stored(&pool, "inbox", 4).await?;
+    let [first, second, third, last] = inbound.as_slice() else { return Err("quatre emails".into()) };
+    let free = opened(ingest(&app, first, &email("a@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    assert_eq!(assigned(&pool, free).await?, (None, vec![]), "personne de présent");
+    sqlx::query("UPDATE agents SET available = true").execute(&pool).await?;
+    let follow = ThreadDecision::Attach { conversation: free, via: ThreadVia::Headers, sender: SenderCheck::Contact };
+    opened(ingest(&app, second, &email("b@example.net", FROM), Category::Human, follow).await?)?;
+    assert_eq!(assigned(&pool, free).await?, (None, vec![]), "un second message ne la donne pas");
+    sqlx::query("UPDATE service_settings SET routing_on = false").execute(&pool).await?;
+    let off = opened(ingest(&app, third, &email("c@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    assert_eq!(assigned(&pool, off).await?, (None, vec![]), "répartition coupée");
+    sqlx::query("UPDATE service_settings SET routing_on = true").execute(&pool).await?;
+    let on = opened(ingest(&app, last, &email("d@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    assert_eq!(assigned(&pool, on).await?.0, Some(away));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p1_t13d_automatic_mail_not_routed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    colleague(&pool, "a", "agent", true).await?;
+    let inbound = stored(&pool, "inbox", 6).await?;
+    let automatic = [
+        Category::AutoReply(AutoReplySignal::Header),
+        Category::AutoReply(AutoReplySignal::Subject),
+        Category::Bulk,
+        Category::ReadReceipt,
+        Category::Loop,
+        Category::Spam,
+    ];
+    for (n, (p, category)) in inbound.iter().zip(automatic).enumerate() {
+        let mail = email(&format!("m{n}@example.net"), FROM);
+        let id = opened(ingest(&app, p, &mail, category, ThreadDecision::New).await?)?;
+        assert_eq!(assigned(&pool, id).await?, (None, vec![]), "{category:?}");
+    }
+    Ok(())
+}
+
+/// Un collègue se met en absence pendant l'arrivée de demandes : celles qui l'ont tiré attendent la fin de son geste, puis
+/// vont à l'autre présent.
+#[tokio::test]
+async fn ac_p1_t13d_agent_leaving_meanwhile_is_skipped() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let leaving = colleague(&pool, "a", "agent", true).await?;
+    let staying = colleague(&pool, "b", "agent", true).await?;
+    let mut gesture = pool.begin().await?;
+    sqlx::query("UPDATE agents SET available = false WHERE id = $1::uuid")
+        .bind(&leaving)
+        .execute(&mut *gesture)
+        .await?;
+    // Une chance sur 2^16 qu'aucune ne tire le partant.
+    let mut arriving = tokio::task::JoinSet::new();
+    for (n, p) in stored(&pool, "inbox", 16).await?.into_iter().enumerate() {
+        let app = app.clone();
+        arriving.spawn(async move {
+            let mail = email(&format!("m{n}@example.net"), &format!("fidele{n}@example.net"));
+            ingest(&app, &p, &mail, Category::Human, ThreadDecision::New).await
+        });
+    }
+    let waiting = "SELECT count(*) FROM pg_stat_activity
+                   WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0";
+    while count(&pool, waiting).await? == 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    gesture.commit().await?;
+    while let Some(done) = arriving.join_next().await {
+        let id = opened(done??)?;
+        assert_eq!(assigned(&pool, id).await?.0.as_ref(), Some(&staying));
+    }
+    Ok(())
+}
+
+/// Une ancienne boîte relevée pour la première fois : ses vieux emails ouvrent des demandes que personne ne reçoit d'office.
+#[tokio::test]
+async fn ac_p1_t13d_old_mail_not_routed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let here = colleague(&pool, "a", "agent", true).await?;
+    let inbound = stored(&pool, "inbox", 2).await?;
+    for (p, days, expected) in inbound.iter().zip([(8, None), (6, Some(here))]).map(|(p, (d, e))| (p, d, e)) {
+        let mut mail = email(&format!("m{days}@example.net"), FROM);
+        mail.date = Some(NOW / 1_000_000 - days * 24 * 3600);
+        let id = opened(ingest(&app, p, &mail, Category::Human, ThreadDecision::New).await?)?;
+        assert_eq!(assigned(&pool, id).await?.0, expected, "{days} jours");
+    }
     Ok(())
 }

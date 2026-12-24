@@ -581,6 +581,7 @@ fn build(
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
         .route("/admin/settings/signature", post(admin_settings::save_signature))
+        .route("/admin/settings/routing", post(admin_settings::save_routing))
         .route(
             "/admin/settings/lasting",
             get(admin_settings::confirm)

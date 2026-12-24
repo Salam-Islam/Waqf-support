@@ -459,7 +459,10 @@ async fn ac_p3_t3_files_are_kept_before_the_ack_is_queued() -> TestResult {
     };
     let (asked, file) = (request(1, EMAIL, MESSAGE)?, files(&["a.pdf"])?);
     let _ = created(store::contact_form::create(&pool, &asked, &file, &key(1)?, Some(&from), now()?, put).await?)?;
-    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM outbox").fetch_one(&admin).await?, 1);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM outbox WHERE kind = 'ack_email'").fetch_one(&admin).await?,
+        1
+    );
     Ok(())
 }
 
@@ -711,7 +714,8 @@ async fn ac_p3_t1d_ack_dropped_when_every_hour_is_taken() -> TestResult {
     assert_eq!(count(&admin, "SELECT count(*) FROM conversations").await?, 2);
     assert!(acked(&pool, 2, "nadia@example.com", now()?).await?, "un autre domaine part tout de suite");
     // La dernière heure se libère : elle sert.
-    let free = "DELETE FROM outbox WHERE ctid = (SELECT ctid FROM outbox ORDER BY not_before DESC LIMIT 1)";
+    let free = "DELETE FROM outbox WHERE ctid = (SELECT ctid FROM outbox WHERE kind = 'ack_email'
+                                                  ORDER BY not_before DESC LIMIT 1)";
     sqlx::query(free).execute(&admin).await?;
     assert!(acked(&pool, 3, "omar@example.net", now()?).await?);
     assert_eq!(departures(&admin).await?.last(), Some(&(hours, i64::from(limits::WIDGET_ACK_DOMAIN_MAX_PER_HOUR))));
@@ -855,4 +859,71 @@ async fn ac_p3_t1c_erasure_ends_form_ack_and_revokes_token() -> TestResult {
     assert!(ack::handed(&pool, &cap(), &claimed, Some(&late), &raw, 9, now()?).await.is_err());
     assert_eq!(count(&admin, "SELECT count(*) FROM tracking_tokens").await?, 1);
     Ok(())
+}
+
+/// P1-T13d : une demande du formulaire va, comme un email, à un agent présent, au nom du système.
+#[tokio::test]
+async fn ac_p1_t13d_form_request_given_to_a_present_agent() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let present: String = sqlx::query_scalar(
+        "WITH away AS (INSERT INTO agents (email, display_name, role, available)
+                       VALUES ('b@example.org', 'Bilal', 'agent', false))
+         INSERT INTO agents (email, display_name, role) VALUES ('a@example.org', 'Aïcha', 'agent') RETURNING id::text",
+    )
+    .fetch_one(&admin)
+    .await?;
+    let id = created(create(&pool, &request(1, EMAIL, MESSAGE)?, &key(1)?, now()?).await?)?;
+    let (assignee, event): (Option<String>, String) = sqlx::query_as(
+        "SELECT c.assignee_id::text, e.actor_kind || '|' || (e.payload->>'agent_id') FROM conversations c
+         JOIN conversation_events e ON e.conversation_id = c.id AND e.type = 'Assigned' WHERE c.id = $1::uuid",
+    )
+    .bind(id.to_string())
+    .fetch_one(&admin)
+    .await?;
+    assert_eq!((assignee.as_deref(), event), (Some(present.as_str()), format!("system|{present}")));
+    Ok(())
+}
+
+/// Le présent tiré se met en absence pendant l'arrivée de la demande : elle attend la fin de son geste, puis va à l'autre.
+#[tokio::test]
+async fn ac_p1_t13d_form_request_skips_an_agent_who_leaves() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let ids: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) SELECT n || '@example.org', n, 'agent'
+         FROM unnest(ARRAY['a', 'b']) n RETURNING id::text",
+    )
+    .fetch_all(&admin)
+    .await?;
+    let [leaving, staying] = ids.as_slice() else { return Err("deux agents".into()) };
+    let mut skipped = false;
+    // Une chance sur deux à chaque demande de tirer celui qui part ; 2^-20 de ne jamais le tirer.
+    for n in 1..=20 {
+        let mut gesture = admin.begin().await?;
+        let away = "UPDATE agents SET available = false WHERE id = $1::uuid";
+        sqlx::query(away).bind(leaving).execute(&mut *gesture).await?;
+        let (pool, asked) = (pool.clone(), request(n, &format!("v{n}@example.net"), MESSAGE)?);
+        let (key, at) = (key(n)?, now()?);
+        let arriving = tokio::spawn(async move { create(&pool, &asked, &key, at).await.map_err(|e| e.to_string()) });
+        let waiting = "SELECT count(*) FROM pg_stat_activity
+                       WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0";
+        while !arriving.is_finished() && !skipped {
+            skipped = sqlx::query_scalar::<_, i64>(waiting).fetch_one(&admin).await? > 0;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        gesture.commit().await?;
+        let id = created(arriving.await??)?;
+        let assignee: Option<String> =
+            sqlx::query_scalar("SELECT assignee_id::text FROM conversations WHERE id = $1::uuid")
+                .bind(id.to_string())
+                .fetch_one(&admin)
+                .await?;
+        assert_eq!(assignee.as_ref(), Some(staying));
+        if skipped {
+            return Ok(());
+        }
+        sqlx::query("UPDATE agents SET available = true").execute(&admin).await?;
+    }
+    Err("celui qui part n'a jamais été tiré".into())
 }

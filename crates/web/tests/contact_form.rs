@@ -447,7 +447,7 @@ async fn ac_p3_t1d_same_answer_for_known_or_unknown_address() -> R<()> {
         answers.insert(format!("{} {:?} {}", got.status, got.headers, got.body));
     }
     assert_eq!(answers.len(), 1, "{answers:?}");
-    let acks: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
+    let acks: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox WHERE kind = 'ack_email'").fetch_one(&pool).await?;
     assert_eq!(acks, 2, "un accusé pour la fiche connue et pour l'adresse neuve seulement");
     Ok(())
 }

@@ -16,6 +16,14 @@
 <p role="status" class="fait">{{ n.text(tr) }}</p>
 {%- endif %}
 {%- endif %}
+<h2 id="repartition">{{ tr.msg("settings-routing") }}</h2>
+{%- let on = routing == domain::routing::Routing::On %}
+<p>{% if on %}{{ tr.msg("settings-routing-on") }}{% else %}{{ tr.msg("settings-routing-off") }}{% endif %}</p>
+<p class="hint">{{ tr.msg("settings-routing-help") }}</p>
+<form class="reglages-form" hx-post="/admin/settings/routing" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="routing" value="{% if on %}off{% else %}on{% endif %}">
+<p><button class="button-neutral">{% if on %}{{ tr.msg("settings-routing-stop") }}{% else %}{{ tr.msg("settings-routing-start") }}{% endif %}</button></p>
+</form>
 <h2>{{ tr.msg("settings-everyday") }}</h2>
 <form class="reglages-form" hx-post="/admin/settings" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="version" value="{{ version }}">
