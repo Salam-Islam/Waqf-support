@@ -1,0 +1,68 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("gaps-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("gaps-title") }}</h1>
+<p>{{ tr.msg("gaps-caption") }} <bdi>{{ days }}</bdi></p>
+</div>
+</header>
+<h2 id="gaps-held">{{ tr.msg("gaps-held") }} : <bdi>{{ board.held_total }}</bdi></h2>
+{%- if !board.held.is_empty() %}
+<div class="tableau" role="region" aria-labelledby="gaps-held" tabindex="0">
+<table class="tags">
+<thead><tr><th scope="col">{{ tr.msg("gaps-held-at") }}</th><th scope="col">{{ tr.msg("admin-emails-mailbox") }}</th><th scope="col">{{ tr.msg("gaps-request") }}</th></tr></thead>
+<tbody>
+{%- for h in board.held %}
+<tr><td><time datetime="{{ h.held_at }}Z">{{ tr.day(h.held_at) }} UTC</time></td><td><bdi>{{ h.mailbox }}</bdi></td>
+<td><a href="/c/{{ h.number }}"><bdi>{{ prefix }}-{{ h.number }}</bdi></a></td></tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- endif %}
+<h2 id="gaps-days">{{ tr.msg("gaps-days") }}</h2>
+{%- if board.reports.is_empty() %}
+<p>{{ tr.msg("gaps-no-report") }}</p>
+{%- else %}
+<div class="tableau" role="region" aria-labelledby="gaps-days" tabindex="0">
+<table class="tags">
+<thead><tr><th scope="col">{{ tr.msg("gaps-day") }}</th><th scope="col">{{ tr.msg("admin-emails-mailbox") }}</th><th scope="col">{{ tr.msg("gaps-missing") }}</th><th scope="col">{{ tr.msg("gaps-unprocessed") }}</th><th scope="col">{{ tr.msg("gaps-refused") }}</th><th scope="col">{{ tr.msg("admin-emails-issue") }}</th></tr></thead>
+<tbody>
+{%- for r in board.reports %}
+<tr><td><bdi>{{ r.day }}</bdi></td><td><bdi>{{ r.mailbox }}</bdi></td>
+{%- if r.done %}
+<td>{{ r.missing }}</td><td>{{ r.unprocessed }}</td><td>{{ r.refused }}</td><td>{% if r.partial %}{{ tr.msg("gaps-partial") }}{% else %}{{ tr.msg("gaps-done") }}{% endif %}</td>
+{%- else %}
+<td>—</td><td>—</td><td>—</td><td>{{ tr.msg("gaps-failed") }}</td>
+{%- endif %}
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- endif %}
+{%- if !board.gaps.is_empty() %}
+<h2 id="gaps-list">{{ tr.msg("gaps-list") }}</h2>
+<div class="tableau" role="region" aria-labelledby="gaps-list" tabindex="0">
+<table class="tags">
+<thead><tr><th scope="col">{{ tr.msg("gaps-day") }}</th><th scope="col">{{ tr.msg("admin-emails-mailbox") }}</th><th scope="col">{{ tr.msg("admin-emails-issue") }}</th><th scope="col">{{ tr.msg("gaps-email") }}</th></tr></thead>
+<tbody>
+{%- for g in board.gaps %}
+<tr><td><bdi>{{ g.day }}</bdi></td><td><bdi>{{ g.mailbox }}</bdi></td><td>{{ tr.msg(crate::admin_gaps::kind_key(g)) }}</td>
+<td>
+{%- if let Some(tail) = g.id_tail %}
+{%- if g.listed %}<a href="/admin/emails#r-{{ tail }}"><code dir="ltr">{{ tail }}</code></a>{% else %}<code dir="ltr">{{ tail }}</code>{% endif %}
+{%- else %}
+{{ tr.msg(crate::admin_gaps::folder_key(g)) }}{% if let Some(uid) = g.uid %} · <bdi>UID {{ uid }}</bdi>{% endif %}
+{%- endif %}
+</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- endif %}
+{%- if board.reports.len() >= max as usize || board.gaps.len() >= max as usize || board.held.len() >= max as usize %}
+<p class="hint">{{ tr.msg("admin-emails-intro") }} {{ max }}</p>
+{%- endif %}
+{% endblock %}

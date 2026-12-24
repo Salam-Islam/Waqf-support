@@ -25,6 +25,7 @@ pub mod contact_form;
 pub mod conversation;
 pub mod drafts;
 pub mod erasure;
+pub mod gap_board;
 pub mod help_public;
 pub mod inbound;
 pub mod inbox;

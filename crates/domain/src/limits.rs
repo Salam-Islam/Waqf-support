@@ -716,6 +716,10 @@ pub const TRIAGE_FORM_MAX_BYTES: usize = KIB;
 pub const TAG_FORM_MAX_BYTES: usize = 8 * KIB;
 /// Page `/admin/emails` (P1-T2) : emails non traités listés, au plus.
 pub const UNPROCESSED_EMAILS_PAGE_MAX: u16 = 200;
+/// Tableau d'écarts `/admin/gaps` (P2-T10c) : période montrée.
+pub const GAP_BOARD_DAYS: i64 = 14;
+/// Tableau d'écarts : lignes montrées au plus par liste (rapports, écarts, réponses retenues).
+pub const GAP_BOARD_ROWS: i64 = 200;
 /// Page `/admin/team` (« Équipe », P5-T14d2a) : comptes actifs listés, au plus.
 pub const TEAM_PAGE_MAX: u16 = 500;
 /// Envoi SMTP : durée maximale d'une session entière (connexion, chiffrement, identification, message), en secondes.
