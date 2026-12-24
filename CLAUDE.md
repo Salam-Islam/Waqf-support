@@ -15,7 +15,7 @@ Le propriétaire n'est pas développeur (expert en sécurité) : chaque tâche f
 
 ## Stack (figée par ADR)
 Rust stable, édition 2024, workspace ; axum, tokio, sqlx (PostgreSQL 18), askama, htmx 4 (SSE prévu, P1-T8c).
-Widget : TypeScript strict, web component sans framework, esbuild, zéro dépendance runtime.
+Navigateur : JavaScript simple et court, servi tel quel (ni TypeScript, ni construction, ni paquet npm ; ADR 0024). Formulaire du site : page rendue par Rust dans un cadre (iframe), ouverte par un petit script.
 Crates : `domain` (pur, sans I/O) · `mail` · `store` · `authn` (connexion, sessions) · `web` · `jobs` (tâches de fond) · `render` (copie sûre des images, processus isolé) · `ai` (port du modèle et masquage, pas encore branché) · `app` (binaire) · `testkit` · `kb` (fichier d'échange du bot ; base de connaissances prévue) · `sim` (simulation déterministe : `MemoryRepo`, simulateur à graine).
 
 ## Commandes (`just`)
