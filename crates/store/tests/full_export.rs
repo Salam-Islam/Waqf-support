@@ -75,9 +75,10 @@ fn erase_someone(options: PgConnectOptions) -> Result<(), BlobError> {
     let work = move || -> Result<(), sqlx::Error> {
         tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
             let mut conn = PgConnection::connect_with(&options).await?;
-            let sql =
-                "INSERT INTO contact_erasures (contact_id, erased_at) VALUES ($1::uuid, now()) ON CONFLICT DO NOTHING";
-            sqlx::query(sql).bind(testkit::erasure::KARIM).execute(&mut conn).await?;
+            sqlx::query("SELECT erase_contact($1::uuid, now())")
+                .bind(testkit::erasure::KARIM)
+                .execute(&mut conn)
+                .await?;
             conn.close().await
         })
     };
