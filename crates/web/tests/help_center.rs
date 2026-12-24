@@ -1834,7 +1834,7 @@ async fn ac_p4_t4_screen_create_publish_close(pool: PgPool) -> R {
     let sent = [("severity", "3"), ("hours", "24"), ("title-fr", "Écran noir"), ("message-fr", "Nous cherchons.")];
     let (status, _, html) = writer.post("/kb/bulletins", &sent).await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Écran noir"));
+    assert!(html.contains("Écran noir") && html.contains("Brouillon créé."), "{html}");
     let id: String = sqlx::query_scalar("SELECT id::text FROM bulletins").fetch_one(&pool).await?;
 
     // Le formulaire tel que le navigateur l'envoie : toutes les langues, puis les trois autres champs.

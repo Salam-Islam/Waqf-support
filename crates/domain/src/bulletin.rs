@@ -224,6 +224,11 @@ mod tests {
     #[test]
     fn ac_p4_t4_fields_are_bounded() -> R {
         assert_eq!(BulletinText::parse("Panne", " a\r\nb ", " ")?.workaround, None);
+        assert_eq!(BulletinNote::parse(" a\r\nb ")?.as_str(), "a\nb");
+        for phase in [Phase::Investigating, Phase::Identified, Phase::Monitoring] {
+            assert_eq!(Phase::parse(phase.as_str())?, phase);
+        }
+        assert_eq!(limits::BULLETIN_FORM_MAX_BYTES, 262_144);
         assert_eq!(BulletinText::parse(" ", "m", ""), Err(BulletinError::Title));
         assert_eq!(BulletinNote::parse(&"a".repeat(2_001)), Err(BulletinError::Text));
         assert_eq!(BulletinNote::parse("a\u{202E}b"), Err(BulletinError::Text));
