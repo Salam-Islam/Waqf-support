@@ -928,3 +928,48 @@ async fn ac_p1_t13d_old_mail_not_routed() -> TestResult {
     }
     Ok(())
 }
+
+/// Une règle et ses parts : (agent, pour cent).
+async fn rule(pool: &PgPool, position: i32, language: Option<&str>, shares: &[(&str, i16)]) -> TestResult<String> {
+    let insert = "INSERT INTO routing_rules (name, position, language) VALUES ('Règle', $1, $2) RETURNING id::text";
+    let id: String = sqlx::query_scalar(insert).bind(position).bind(language).fetch_one(pool).await?;
+    for (agent, percent) in shares {
+        sqlx::query("INSERT INTO routing_shares (rule_id, agent_id, percent) VALUES ($1::uuid, $2::uuid, $3)")
+            .bind(&id)
+            .bind(agent)
+            .bind(percent)
+            .execute(pool)
+            .await?;
+    }
+    Ok(id)
+}
+
+/// P1-T13e : les règles se lisent dans leur ordre, l'événement garde celle qui a décidé ; sans règle qui convient, le
+/// hasard. Une règle coupée ou que le domaine refuse (sans destination) est sautée et n'arrête pas la réception.
+#[tokio::test]
+async fn ac_p1_t13e_rules_read_in_order_on_arrival() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let (a, b) = (colleague(&pool, "a", "agent", true).await?, colleague(&pool, "b", "agent", true).await?);
+    let second = rule(&pool, 3, Some("ar"), &[(&a, 100)]).await?;
+    let first = rule(&pool, 2, Some("ar"), &[(&b, 100)]).await?;
+    rule(&pool, 1, None, &[]).await?;
+    let cut = rule(&pool, 0, None, &[(&a, 100)]).await?;
+    let enable = "UPDATE routing_rules SET enabled = $2 WHERE id = $1::uuid";
+    sqlx::query(enable).bind(&cut).bind(false).execute(&pool).await?;
+    let given = "SELECT payload->>'agent_id', payload->>'rule_id' FROM conversation_events
+                 WHERE conversation_id = $1::uuid AND type = 'Assigned'";
+    let arrive = async |p: &_, message: &str, language| -> TestResult<(String, Option<String>)> {
+        let id = opened(ingest(&app, p, &email_in(message, language), Category::Human, ThreadDecision::New).await?)?;
+        Ok(sqlx::query_as(given).bind(id.to_string()).fetch_one(&pool).await?)
+    };
+    let inbound = stored(&pool, "inbox", 4).await?;
+    let [one, two, three, four] = inbound.as_slice() else { return Err("quatre emails".into()) };
+    assert_eq!(arrive(one, "1@example.net", Some("ar")).await?, (b.clone(), Some(first.clone())));
+    assert_eq!(arrive(two, "2@example.net", Some("fr")).await?.1, None, "aucune règle : le hasard");
+    sqlx::query(enable).bind(&first).bind(false).execute(&pool).await?;
+    assert_eq!(arrive(three, "3@example.net", Some("ar")).await?, (a.clone(), Some(second.clone())));
+    sqlx::query("UPDATE agents SET available = false WHERE id = $1::uuid").bind(&a).execute(&pool).await?;
+    assert_eq!(arrive(four, "4@example.net", Some("ar")).await?, (b, None), "personne de la règle : le hasard");
+    Ok(())
+}

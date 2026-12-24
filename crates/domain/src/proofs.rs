@@ -15,6 +15,7 @@ use crate::limits;
 use crate::reference::expected;
 use crate::reply_token::{CONV_CHARS, base32_into, decode_base32, same};
 use crate::role::Role;
+use crate::routing::Given;
 use crate::sla::{AutoDelays, auto_due, deadline};
 use crate::threading::{
     ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadVia, TokenCheck, resolve,
@@ -198,7 +199,7 @@ fn kani_version_monotonic_status() {
 #[kani::unwind(21)]
 fn kani_version_monotonic_note_assign() {
     let command = match kani::any::<u8>() % 7 {
-        6 => Command::Route { cap: CanIngest::for_reception_job(), agent: any_agent() },
+        6 => Command::Route { cap: CanIngest::for_reception_job(), to: Given { agent: any_agent(), rule: None } },
         4 => Command::Unassign { cap: any_handler() },
         5 => Command::ReleaseAssignee,
         0 => Command::Open { cap: CanIngest::for_reception_job(), id: assumed(ConversationId::from_uuid(any_uuid())) },

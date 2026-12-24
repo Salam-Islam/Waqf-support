@@ -22,7 +22,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Intégration base | `sqlx` (base jetable par test, copie de la base modèle migrée : `testkit::db::fresh`, §3 ; `sqlx::test` pour les seuls tests qui jouent les migrations eux-mêmes) sur un vrai PostgreSQL 18 | `store`, `web`, `jobs`, `testkit` | `just check` (`just test` démarre le PostgreSQL 18 de `deploy/dev/compose.yaml`) | en place |
 | Image Docker | `docker` piloté par les tests `ac_p0_t9a_*` (profil nextest `image`) | `testkit` (`tests/image.rs`) | CI (job `image`) + `just image` | en place |
 | Intégration email | Dovecot (IMAP réel, profil nextest `mail`), via `mail-test` | `mail` | CI (job `image`) + `just mail-test` | en place |
-| Corpus email | `fixtures/mail/*.eml` (37 fichiers synthétiques) | `mail` | `just check` | en place ; corpus complet de 100 `.eml` : prévu (P1-T17) |
+| Corpus email | `fixtures/mail/*.eml` (103 fichiers synthétiques) | `mail` | `just check` | en place, 100 `.eml` atteints ; `expected.json` des fils : prévu (P1-T17) |
 | Test de mutation sur le diff | `cargo-mutants` (`--in-diff`, §6) | code Rust modifié par la PR | CI (job `mutants`, sur PR) + `just mutants-diff` | en place |
 | Mutation complète avec seuils | `cargo-mutants` | `domain`, `mail::thread`, `ai::verify` | chaque semaine | prévu (P2-T2b) |
 | Simulation déterministe | crate `sim` (`MemoryRepo` et sa batterie de contrat commune avec `PgRepo`, P2-T1a ; simulateur `sim::world`, graines rejouées de `crates/sim/regressions.txt`, `just sim SEED=…`, P2-T1b) | domaine, `MemoryRepo`, réception, réponses et envoi modélisés ; et le vrai code de `store` et `jobs` sur PostgreSQL, comparé au modèle (demandes, journal, outbox, réponses, destinataires) et arrêté à un ordre SQL choisi, ou croisé avec un second processus à chaque ordre (`sim/tests/postgres`, `just sim-pg`, P2-T1c1 et c2) | 200 graines en mémoire et 6 sur PostgreSQL (plancher d'activité exigé) à chaque `just check` ; la nuit de 1 000 graines n'est pas branchée (P2-T1c4, change la CI) | en place |
@@ -44,7 +44,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Mutation sur le diff d'une PR | aucun mutant manqué ; une exclusion se justifie dans la recette `mutants-diff` du `justfile` (`--exclude`), relue comme du code | en place |
 | Mutation complète (mutants survivants non justifiés) | `domain` ≥ 90 % tués ; `mail::thread`, `ai::verify` ≥ 85 % | prévu (P2-T2b) |
 | Couverture de lignes (indicative, `cargo-llvm-cov`) | `domain` ≥ 95 %, global ≥ 80 % | non planifié (la mutation la remplace) |
-| Corpus email | 100 % des fils et classifications attendus | en place (sur 37 fichiers) |
+| Corpus email | 100 % des fils et classifications attendus | en place (analyse et catégorie sur les 72 de la racine, fils sur `threads/`) |
 | Simulation | 0 violation d'invariant sur les graines de CI | en place (200 graines en mémoire, P2-T1b ; 6 sur PostgreSQL, P2-T1c1) |
 | Kani | toutes les preuves `#[kani::proof]` vérifiées | en place |
 | Scripts du formulaire du site | ≤ 30 Kio sans compression | prévu (P3-T2) |
