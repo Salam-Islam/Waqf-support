@@ -440,6 +440,8 @@ async fn ac_p2_t25_team_change_needs_right_and_audited() -> R<()> {
     let id: String = sqlx::query_scalar("SELECT id::text FROM teams").fetch_one(&pool).await?;
     let page = get(&app, "/admin/routing", &boss).await?.1;
     assert!(page.contains(&format!(r#"value="{agent}" checked"#)) && !page.contains(&viewer), "{page}");
+    let saved = "C&#39;est enregistré.";
+    assert!(!page.contains(saved) && get(&app, "/admin/routing?saved=1", &boss).await?.1.contains(saved), "{page}");
 
     let one = format!("{TEAMS}/{id}");
     let retire = format!("{one}/retire");
@@ -453,6 +455,8 @@ async fn ac_p2_t25_team_change_needs_right_and_audited() -> R<()> {
         (TEAMS, format!("name=Autre&member={viewer}"), StatusCode::CONFLICT, "ne traite plus de demandes"),
         (&one, "version=9&name=Autre".to_owned(), StatusCode::CONFLICT, "Voici la version actuelle"),
         (&retire, "version=9".to_owned(), StatusCode::CONFLICT, "Voici la version actuelle"),
+        (&one, "name=Autre".to_owned(), StatusCode::CONFLICT, "Voici la version actuelle"),
+        (&retire, String::new(), StatusCode::CONFLICT, "Voici la version actuelle"),
     ];
     for (path, body, status, text) in refusals {
         let (got, html) = post(&app, path, &boss, &body, false).await?;
@@ -504,6 +508,9 @@ async fn ac_p2_t25_teams_are_bounded() -> R<()> {
     let (status, html) = post(&app, TEAMS, &boss, "name=de+trop", false).await?;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(html.contains("Il y a déjà 50 équipes") && html.contains(r#"value="de trop""#), "{html}");
+    sqlx::query("ALTER TABLE teams RENAME TO ailleurs").execute(&pool).await?;
+    let broken = get(&app, "/admin/routing", &boss).await?.0;
+    assert_eq!(broken, StatusCode::INTERNAL_SERVER_ERROR, "jamais une page vide");
     Ok(())
 }
 

@@ -995,6 +995,9 @@ async fn ac_p1_t13e_form_request_follows_channel_and_team_rules() -> TestResult 
     sqlx::query(away).bind(b).execute(&admin).await?;
     let id = created(create(&pool, &request(5, "v5@example.net", MESSAGE)?, &key(5)?, now()?).await?)?;
     assert_eq!(given(&admin, id).await?, (a.clone(), None), "personne de l'équipe : le hasard");
+    let to_agent = rule(&admin, 0, None, &[("agent", a, 100)]).await?;
+    let id = created(create(&pool, &request(6, "v6@example.net", MESSAGE)?, &key(6)?, now()?).await?)?;
+    assert_eq!(given(&admin, id).await?, (a.clone(), Some(to_agent)), "une personne");
     Ok(())
 }
 
