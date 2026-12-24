@@ -370,6 +370,13 @@ fn ac_p1_t13e_routing_limits() {
     assert_eq!((limits::ROUTING_RULES_MAX, limits::ROUTING_SHARES_MAX, limits::TEAMS_MAX), (50, 10, 50));
 }
 
+/// P2-T25a : formulaires de la page « Répartition ».
+#[test]
+fn ac_p2_t25_team_form_limits() {
+    assert_eq!((limits::ROUTING_NAME_MAX_CHARS, limits::ROUTING_FORM_MAX_FIELDS), (60, 202));
+    assert_eq!(limits::ROUTING_FORM_MAX_BYTES, 16_384);
+}
+
 /// P2-T34 : l'association de la politique de confidentialité.
 #[test]
 fn ac_p2_t34_organisation_limits() {
