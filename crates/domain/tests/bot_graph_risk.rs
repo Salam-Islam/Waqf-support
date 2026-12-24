@@ -76,8 +76,8 @@ fn ac_p5_t3_risk_digits_added_or_moved() {
     assert_eq!(fr("Appelez", "Appelez le 12"), ["digits"]);
     assert_eq!(fr("Le 12 34", "Le 34 12"), ["digits"]);
     assert_eq!(fr("Le 12", "Le 13"), ["digits"]);
-    assert!(fr("Le 12 34", "Le 34").is_empty());
-    assert!(fr("Le 12", "Au 12").is_empty());
+    assert_eq!(fr("Le 12 34", "Le 34"), [""; 0]);
+    assert_eq!(fr("Le 12", "Au 12"), [""; 0]);
 }
 
 #[test]

@@ -99,7 +99,7 @@ fn links(text: &str) -> Vec<&str> {
 /// Les risques de `after` par rapport à la version en ligne `before` ; sans elle, tous les textes sont neufs.
 #[must_use]
 pub fn risks(before: Option<&Shown<'_>>, after: &Shown<'_>, french: Locale) -> Risks {
-    let (old, new) = (before.map(texts).unwrap_or_default(), texts(after));
+    let (old, new) = (before.map_or_default(texts), texts(after));
     let mut out = Risks::default();
     let served = before.map_or(&[][..], |b| b.languages);
     out.languages.extend(served.iter().filter(|l| !after.languages.contains(l)));
