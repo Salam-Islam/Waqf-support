@@ -438,4 +438,4 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 | W5 | Pas de question libre au visiteur (seul l'identifiant numérique reste) |
 | W6 | Sur téléphone, le canevas se lit ; on modifie par la vue Plan |
 | W7 | Profondeur maximale d'un parcours : 12 blocs |
-| W8 | Ordre gardé : voir, corriger, puis canevas modifiable après l'essai du palier 2 |
+| W8 | Remplacé le 24 déc. 2026 : le bot en ligne d'abord, avec la vue Plan ; le canevas (lecture, puis modification) ensuite |
