@@ -25,7 +25,6 @@ use domain::decide::{Command, Conversation, Decided, Event, State, apply, decide
 use domain::ports::{Rng, SendFailure};
 use domain::reply::CancelWindow;
 use domain::role::Role;
-use domain::routing::Routing;
 use domain::sla::AutoDelays;
 use domain::{AgentId, ConversationId, Locale, MessageId, TagId, Timestamp, Version, limits};
 use store::conversation::{Aging, Change, OutboxKind, RepoError, event_record};
@@ -252,7 +251,6 @@ impl World {
         // Trois agents agissent ; une assignation peut aussi viser un compte désactivé, un observateur ou un inconnu
         // (le sixième, jamais créé) : la base les refuse.
         let (active, disabled) = (AgentState::Active, AgentState::Disabled);
-        repo.set_routing(Routing::On);
         let team = [
             (Role::Admin, active),
             (Role::Agent, active),
@@ -269,6 +267,7 @@ impl World {
                 actors.push((id, role));
             }
         }
+        repo.set_present((1..=5).map(agent).collect::<Result<_, _>>()?);
         let mut tags = Vec::new();
         for (n, state) in (1..).zip([TagState::Active, TagState::Active, TagState::Archived]) {
             let id = TagId::parse(&format!("0190a8f0-0000-7000-8000-b{n:011x}")).map_err(|e| e.to_string())?;
