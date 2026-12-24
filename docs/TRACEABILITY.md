@@ -176,6 +176,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-REPORT-3 | P2-T6c |
 | F-REPORT-4, F-REPORT-5 | P2-T6b1, P2-T6b2 |
 | F-ADMIN-1 | P2-T8a (réglages : P2-T8a1, AC-ADMIN-1-1) |
+| F-ADMIN-1 (catalogue) | P2-T33 (`ac_p2_t33_catalogue_starts_empty`, `ac_p2_t33_retired_code_stays_readable`, `ac_p2_t33_catalogue_is_bounded_per_kind`, `ac_p2_t33_code_and_position_are_bounded`, `ac_p2_t33_catalogue_screen_needs_right_and_edits`) |
 | F-ADMIN-2 | P0-T6a (chaîne), P0-T6b (API typée), P0-T6c (export signé), P2-T14 (Object Lock), P2-T24 (lecture ; export à la demande à venir) |
 | F-SEARCH-1 | P2-T5 (lots T5a et T5b faits) |
 | F-SEARCH-2 | P1-T21 (lot T21e1), P2-T29 (lot T29a) |

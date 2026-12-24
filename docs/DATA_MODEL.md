@@ -573,6 +573,9 @@ CREATE TABLE conversation_tags (conversation_id uuid NOT NULL REFERENCES convers
 
 -- Propositions d'étiquettes EN ATTENTE (P2-T26b) : accepter, refuser ou retirer supprime la ligne, l'audit garde qui a fait quoi.
 -- État : Existe (migration 0119).
+-- Catalogue des produits, plateformes et thèmes (P2-T33, migration 0126) : **Existe**. Vide au départ, jamais de DELETE.
+CREATE TABLE catalogue_items (id uuid PRIMARY KEY DEFAULT uuidv7(), kind text, code text,  -- UNIQUE (kind, code), figés
+  label_fr text, label_ar text, label_en text, position smallint, retired boolean);      -- 100 par sorte, rang 0 à 999
 CREATE TABLE tag_proposals (id uuid PRIMARY KEY DEFAULT uuidv7(),
                             proposed_by uuid NOT NULL REFERENCES agents(id),  -- un agent se désactive, il ne se supprime pas
                             label_fr text NOT NULL, label_ar text NOT NULL, label_en text NOT NULL,  -- mêmes CHECK que `tags.label`
