@@ -64,6 +64,13 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
 ];
 
+/// Script de la page du formulaire du site (P3-T2a), seul script de cette page ; l'interface de l'équipe ne le charge pas.
+pub(crate) const FORM_SCRIPT: Asset = Asset {
+    name: "waqf-formulaire.js",
+    integrity: "sha384-tJxWKKj0KMo4GbUZKF8v5c7NkN0ikFF7n4ep9aS4W8zpz/2uP96FU2vBBE2t+plM",
+    body: include_bytes!("../static/waqf-formulaire.js"),
+};
+
 /// Feuille de style unique de l'interface (P1-T8d) : propriétés logiques seulement (le RTL n'a pas de règle à part),
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
@@ -80,11 +87,11 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
     body: include_bytes!("../static/waqf-fonts.css"),
 };
 
-/// Pages publiques du centre d'aide (P4-T2a) : une feuille à part et courte, sans rien de l'outil de l'équipe. Ses jetons
+/// Pages publiques du centre d'aide (P4-T2a), de suivi et du formulaire (P3) : une feuille à part et courte, sans rien de l'outil de l'équipe. Ses jetons
 /// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
 pub(crate) const HELP_STYLESHEET: Asset = Asset {
     name: "waqf-aide.css",
-    integrity: "sha384-o623V+06FUZ/wAAVhf0izGxeyFIs+T4GEqg8z2t3Q0fmUphluV0JEs8/Ci20nelN",
+    integrity: "sha384-aIhxRtRovLyqvwZM+YLmp9rskVv1o+FOoLgs7FJV4LvgyQMOqJUGVNDj6+B+8HQp",
     body: include_bytes!("../static/waqf-aide.css"),
 };
 
@@ -119,7 +126,7 @@ pub(crate) async fn serve(Path(file): Path<String>) -> Response {
     if file == FONT_LICENCE.0 {
         return ([(CONTENT_TYPE, "text/plain; charset=utf-8")], FONT_LICENCE.1).into_response();
     }
-    match SCRIPTS.iter().find(|asset| asset.name == file) {
+    match SCRIPTS.iter().chain([&FORM_SCRIPT]).find(|asset| asset.name == file) {
         Some(asset) => ([(CONTENT_TYPE, "text/javascript; charset=utf-8")], asset.body).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
