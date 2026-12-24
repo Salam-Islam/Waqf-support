@@ -265,6 +265,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   d'aide, P4-T2a ; suivi d'une demande, P3-T3b) ont la leur, `waqf-aide.css` : mêmes jetons et polices, une colonne de 740 px au plus, texte de 16 px au moins (interligne
   1,9 et aucun italique en arabe), sombre selon le système, imprimée en clair ; aucune carte, aucun ornement ; des
   boutons pour « Chercher » (P4-T2b), l'avis sur un article (P4-T2c) la page de suivi et la page du formulaire du site (P3-T2a ; un seul plein, refus sur fond de prudence au-dessus du champ en cause).
+  Le bouton posé sur un autre site (P3-T2b) porte ses couleurs dans son script, recopiées des jetons, et la police du système : rien ne se charge avant le clic.
   **Aucun framework, aucune ressource externe, aucun style ni script dans la page** (CSP `style-src 'self'`,
   `script-src 'self'`, Trusted Types). Pas d'attribut `style` ni `on…`. Jamais `innerHTML`.
 - Propriétés logiques seulement (`inline-start`, `block-end`…) : la page en arabe se retourne sans règle à part.
