@@ -4,8 +4,16 @@
 //! Chaque table de la base est soit dans `TABLES`, soit dans `LEFT_OUT` avec sa raison : un test compare ces listes au
 //! catalogue de PostgreSQL, pour qu'une table ajoutée plus tard ne soit jamais oubliée en silence.
 
-use std::io::{ErrorKind, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{BufWriter, ErrorKind, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 
+use domain::Timestamp;
+use domain::authz::CanExportEverything;
+use domain::ports::RawSha256;
+use serde_json::json;
+use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 
 #[derive(Debug, thiserror::Error)]
@@ -254,45 +262,72 @@ pub const TABLES: &[Table] = &[
     },
 ];
 
-/// Nombre de lignes écrites pour une table.
+/// Ce qui a été écrit pour une table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Count {
+pub struct Written {
     pub table: &'static str,
     pub rows: u64,
+    pub sha256: RawSha256,
 }
 
-/// Écrit chaque table dans la sortie que `open` donne pour elle, une ligne JSON par ligne de la base. Tout est lu dans une
-/// transaction `REPEATABLE READ` en lecture seule, par paquets : la mémoire ne dépend pas de la taille de la base.
-pub(crate) async fn write_tables<W, F>(conn: &mut PgConnection, mut open: F) -> Result<Vec<Count>, FullExportError>
-where
-    W: Write,
-    F: FnMut(&'static str) -> std::io::Result<W>,
-{
+/// Nom du format, dans `manifest.json`.
+pub const FORMAT: &str = "full-export-v1";
+
+/// Lignes lues à la fois.
+const FETCH: &str = "FETCH 200 FROM export_rows";
+
+/// Écrit `<table>.jsonl` pour chaque table (une ligne JSON par ligne de la base), puis `manifest.json`, dans `dir`, dossier
+/// vide et fermé que l'appelant a créé. Tout est lu dans une transaction `REPEATABLE READ` en lecture seule, par paquets :
+/// la mémoire ne dépend pas de la taille de la base. Le manifeste vient en dernier : sans lui, l'export est incomplet.
+pub async fn write_database(
+    conn: &mut PgConnection,
+    _cap: &CanExportEverything,
+    dir: &Path,
+    now: Timestamp,
+) -> Result<Vec<Written>, FullExportError> {
     let mut tx = conn.begin().await?;
-    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY").execute(&mut *tx).await?;
-    let mut counts = Vec::with_capacity(TABLES.len());
+    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let mut done = Vec::with_capacity(TABLES.len());
     for table in TABLES {
-        let mut out = open(table.name)?;
+        let mut out = BufWriter::new(create(dir, &format!("{}.jsonl", table.name))?);
+        let (mut hash, mut rows) = (Sha256::new(), 0_u64);
         sqlx::raw_sql(table.open).execute(&mut *tx).await?;
-        let mut rows = 0_u64;
         loop {
             let batch: Vec<String> = sqlx::query_scalar(FETCH).persistent(false).fetch_all(&mut *tx).await?;
             if batch.is_empty() {
                 break;
             }
-            for line in &batch {
+            for mut line in batch {
+                line.push('\n');
+                hash.update(line.as_bytes());
                 out.write_all(line.as_bytes())?;
-                out.write_all(b"\n")?;
                 rows = rows.saturating_add(1);
             }
         }
-        out.flush()?;
         sqlx::raw_sql("CLOSE export_rows").execute(&mut *tx).await?;
-        counts.push(Count { table: table.name, rows });
+        out.flush()?;
+        out.get_ref().sync_all()?;
+        done.push(Written { table: table.name, rows, sha256: RawSha256::from_bytes(hash.finalize().into()) });
     }
     tx.rollback().await?;
-    Ok(counts)
+    let tables: Vec<_> = done
+        .iter()
+        .map(|table| json!({ "table": table.table, "rows": table.rows, "sha256": table.sha256.to_hex() }))
+        .collect();
+    let left_out: Vec<_> = LEFT_OUT.iter().map(|(table, reason)| json!({ "table": table, "reason": reason })).collect();
+    let manifest = json!({
+        "format": FORMAT,
+        "exported_at_unix_micros": now.unix_micros(),
+        "tables": tables,
+        "left_out": left_out,
+    });
+    let mut out = create(dir, "manifest.json")?;
+    out.write_all(format!("{manifest:#}\n").as_bytes())?;
+    out.sync_all()?;
+    Ok(done)
 }
 
-/// Lignes lues à la fois.
-const FETCH: &str = "FETCH 200 FROM export_rows";
+/// Un fichier neuf en 0600 ; `create_new` refuse ce qui existe et ne suit aucun lien.
+fn create(dir: &Path, name: &str) -> std::io::Result<File> {
+    OpenOptions::new().write(true).create_new(true).mode(0o600).open(dir.join(name))
+}
