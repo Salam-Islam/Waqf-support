@@ -1108,6 +1108,7 @@ audit-family-responses = الردود الجاهزة
 audit-family-help = مركز المساعدة
 audit-family-bot = البوت
 audit-a-ack-handed = إرسال إشعار الاستلام إلى قائمة الإرسال
+audit-a-tracking-confirmed = تأكيد عنوان صاحب الطلب عبر رابط المتابعة
 audit-a-agent-access-reset = إعادة تعيين وصول حساب
 audit-a-agent-invitation-accepted = قبول دعوة
 audit-a-agent-invitation-bootstrap = إنشاء الدعوة الأولى من الخادم

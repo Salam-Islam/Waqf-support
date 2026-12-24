@@ -1074,6 +1074,7 @@ audit-family-responses = Saved replies
 audit-family-help = Help center
 audit-family-bot = Bot
 audit-a-ack-handed = Acknowledgement queued
+audit-a-tracking-confirmed = Requester’s address confirmed by the tracking link
 audit-a-agent-access-reset = Account access reset
 audit-a-agent-invitation-accepted = Invitation accepted
 audit-a-agent-invitation-bootstrap = First invitation created on the server
