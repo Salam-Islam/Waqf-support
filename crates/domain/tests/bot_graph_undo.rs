@@ -125,3 +125,46 @@ fn ac_p5_t3_undo_keeps_exits_linked_since() {
     // Sortie libérée depuis, mais qui menait à un autre bloc.
     assert_eq!(relink(1, None), [(id(2), 0)]);
 }
+
+/// Un parcours déplacé ou retiré retrouve son rang parmi ceux qui restent : l'écart visé disparaît toujours, même quand
+/// d'autres parcours ont été ajoutés, retirés ou déplacés.
+#[test]
+fn ac_p5_t3_undo_flow_rank_among_shared() {
+    let sub = |t| GraphOp::NewFlow { name: label(t), kind: FlowKind::Sub { exits: vec![label("Fin")] } };
+    let run =
+        |from: &GraphDraft, ops: &[GraphOp]| ops.iter().fold(from.clone(), |d, op| d.decide(op.clone()).unwrap().0);
+    let flow = |n| FlowId::new(n).unwrap();
+    let live = run(&live(), &[sub("Un"), sub("Deux"), sub("Trois")]);
+    let moves = |id, to| GraphOp::MoveFlow { id: flow(id), to };
+    for ops in [
+        vec![sub("Neuf"), moves(5, 1), moves(3, 2)],
+        vec![GraphOp::RemoveFlow { id: flow(2) }, moves(4, 1)],
+        vec![GraphOp::RemoveFlow { id: flow(2) }, GraphOp::RemoveFlow { id: flow(3) }],
+        vec![moves(4, 1), moves(3, 2)],
+    ] {
+        let draft = run(&live, &ops);
+        for change in compare(live.graph(), draft.graph()) {
+            if matches!(change, GraphChange::FlowMoved(_) | GraphChange::FlowRemoved(_)) {
+                let back = undo(live.graph(), draft.graph(), change).unwrap();
+                let after = draft.decide(back).unwrap().0;
+                assert!(!compare(live.graph(), after.graph()).contains(&change), "{change:?} après {ops:?}");
+            }
+        }
+    }
+}
+
+/// Annuler des suites garde les textes corrigés depuis ; un bouton de plus oblige à reprendre tout le bloc.
+#[test]
+fn ac_p5_t3_undo_links_keeps_texts() {
+    let live = live();
+    let BlockKind::Buttons { text, buttons: mut list } = buttons("Corrigé") else { panic!("boutons attendus") };
+    list[0].next = None;
+    let edit = |buttons| {
+        let kind = BlockKind::Buttons { text: text.clone(), buttons };
+        live.decide(GraphOp::SetBlock { id: id(2), kind }).unwrap().0
+    };
+    let back = |draft: &GraphDraft| undo(live.graph(), draft.graph(), GraphChange::Links(id(2)));
+    assert_eq!(back(&edit(list.clone())), Some(GraphOp::SetBlock { id: id(2), kind: buttons("Corrigé") }));
+    list.push(list[1].clone());
+    assert_eq!(back(&edit(list)), Some(GraphOp::SetBlock { id: id(2), kind: buttons("Aide") }));
+}

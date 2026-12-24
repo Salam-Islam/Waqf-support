@@ -156,8 +156,8 @@ opaque propre à la version, jamais son numéro.
    vérification complète, comparaison avec l'empreinte affichée, contrôle de la clé d'accès liée à cette empreinte, contrôle de l'accord si le
    changement est à risque, création de la version, déplacement du pointeur, audit, alerte (outbox). Tout réussit ou rien. Un texte de la
    bibliothèque changé après la relecture fait donc échouer la mise en ligne. L'alerte porte, face à la version qui était en ligne, les
-   langues touchées et des codes de risque (X48) : traduction changée sans le français, chiffres ajoutés ou déplacés, lien touché, ancienne
-   version illisible ; jamais un texte. L'email d'alerte ne les écrit pas encore.
+   langues touchées et des codes de risque (X48) : traduction changée sans le français, chiffres ajoutés ou déplacés, lien touché,
+   parcours public changé, ancienne version illisible ; jamais un texte. Aucun code ne veut pas dire aucun risque. L'email d'alerte ne les écrit pas encore.
 2. **Mettre en ligne une correction.** Même transaction. La nouvelle version part de la version en ligne et remplace un seul élément, toutes
    langues : une réponse, ou les textes courts d'un sujet. Le dialogue montre l'avant et l'après de chaque langue et demande la note. Le reste
    demeure en attente.

@@ -365,6 +365,9 @@ async fn ac_p5_t3_discarded_change_undone_by_one_gesture() -> R {
     assert_eq!(undo(&mut conn, 20, text + 1000, seen).await?, Err(BotStoreError::Conflict));
     assert_eq!(undo(&mut conn, 20, response, seen).await?, Err(BotStoreError::NoUndo));
     assert_eq!(undo(&mut conn, 20, text, seen).await?, Ok(seen + 1));
+    // Rejoué : l'état actuel, sans second effet ; le même identifiant pour une autre demande est refusé.
+    assert_eq!(undo(&mut conn, 20, text, seen).await?, Ok(seen + 1));
+    assert_eq!(undo(&mut conn, 20, text, seen + 1).await?, Err(BotStoreError::Conflict));
     // Déjà revenu à la valeur en ligne : plus rien à annuler.
     assert_eq!(undo(&mut conn, 21, text, seen + 1).await?, Err(BotStoreError::NoUndo));
     sqlx::query("RESET ROLE").execute(&mut *conn).await?;

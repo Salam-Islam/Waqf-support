@@ -255,7 +255,8 @@ pub async fn confirm(conn: &mut PgConnection, editor: &CanPublishBot, id: i64, s
 
 /// Annule un écart : l'élément reprend, dans les changements en attente lus à la révision `seen`, la valeur de la version
 /// en ligne. Un seul geste, journalisé comme les autres ; la marque reste jusqu'à la mise en ligne, qui ne la compte
-/// plus. `NoUndo` pour le texte d'une réponse, qui se corrige dans la bibliothèque.
+/// plus. Une sorte de bloc ou un nombre de sorties changés reprennent tout le bloc, textes compris. `NoUndo` pour le
+/// texte d'une réponse, qui se corrige dans la bibliothèque, ou si un autre écart est à annuler d'abord.
 pub async fn undo(
     conn: &mut PgConnection,
     editor: &CanEditBot,
@@ -268,6 +269,16 @@ pub async fn undo(
     // Mêmes verrous que `confirm`, dans le même ordre.
     locked(&mut tx).await?;
     let draft = draft_locked(&mut tx).await?;
+    // Rejeu (réponse perdue) : le même auteur a déjà fait ce geste depuis cette révision.
+    let done: Option<(i64, String)> =
+        sqlx::query_as("SELECT revision, author_id::text FROM bot_draft_ops WHERE op_id = $1::uuid")
+            .bind(op.as_uuid().to_string())
+            .fetch_optional(&mut *tx)
+            .await?;
+    if let Some((revision, author)) = done {
+        let same = number_u64(revision)?.checked_sub(1) == Some(seen) && author == editor.agent().as_uuid().to_string();
+        return if same { Ok(draft) } else { Err(BotStoreError::Conflict) };
+    }
     if draft.revision() != seen {
         return Err(BotStoreError::Conflict);
     }
@@ -283,7 +294,11 @@ pub async fn undo(
         .find(|c| mark(*c).is_ok_and(|m| same(&gone, &m)))
         .ok_or(BotStoreError::NoUndo)?;
     let back = graph::undo(&live, draft.graph(), change).ok_or(BotStoreError::NoUndo)?;
-    let after = applied(&mut tx, editor, op, seen, back, now).await?;
+    // Refusé par le domaine : un autre écart est à annuler d'abord.
+    let after = applied(&mut tx, editor, op, seen, back, now).await.map_err(|e| match e {
+        BotStoreError::Edit(_) => BotStoreError::NoUndo,
+        other => other,
+    })?;
     tx.commit().await?;
     Ok(after)
 }

@@ -2,23 +2,27 @@
 //! attente, la valeur de la version en ligne pour ce seul élément. Le geste passe ensuite par `GraphDraft::decide`, qui
 //! refuse un graphe mal formé. Les restaurations viennent ici du serveur (version en ligne), jamais d'une requête.
 
+use super::ops::set_exit;
 use super::{Block, BlockId, BlockKind, Flow, FlowId, Graph, GraphChange, GraphOp, TextOf};
+use std::mem::discriminant;
+
 use crate::Locale;
 use crate::bot::Texts;
 
-/// Le geste qui annule `change` dans `draft` d'après `live`. `None` si l'élément manque, si l'annulation demande un
-/// autre écart d'abord, ou si aucun geste n'existe (ordre des blocs, sans effet pour le visiteur) : reste à confirmer.
+/// Le geste qui annule `change` dans `draft` d'après `live`. `None` si l'élément manque ou si aucun geste n'existe (ordre
+/// des blocs, sans effet pour le visiteur). `decide` peut refuser le geste rendu quand un autre écart doit être annulé
+/// d'abord (suite vers un bloc encore retiré). Une sorte de bloc ou un nombre de sorties changés reprennent tout le
+/// bloc, textes compris ; des suites changées seules laissent les textes.
 #[must_use]
 pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp> {
     match change {
         GraphChange::FlowAdded(id) => flow(draft, id).map(|_| GraphOp::RemoveFlow { id }),
         GraphChange::FlowRemoved(id) => {
-            let at = rank(live, id)?.min(draft.flows().len());
-            Some(GraphOp::RestoreFlow { at, flow: flow(live, id)?.clone() })
+            Some(GraphOp::RestoreFlow { at: place(live, draft, id)?, flow: flow(live, id)?.clone() })
         }
         GraphChange::FlowMoved(id) => {
             flow(draft, id)?;
-            Some(GraphOp::MoveFlow { id, to: rank(live, id)?.min(draft.flows().len().checked_sub(1)?) })
+            Some(GraphOp::MoveFlow { id, to: place(live, draft, id)? })
         }
         GraphChange::FlowName(id) => {
             let (was, is) = (flow(live, id)?, flow(draft, id)?);
@@ -31,7 +35,18 @@ pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp>
         GraphChange::BlockOrder(_) => None,
         GraphChange::BlockAdded(id) => block(draft, id).map(|_| GraphOp::RemoveBlock { id }),
         GraphChange::BlockRemoved(id) => restore(live, draft, id),
-        GraphChange::Kind(id) | GraphChange::Links(id) => {
+        GraphChange::Links(id) => {
+            let (was, mut kind) = (&block(live, id)?.1.kind, block(draft, id)?.1.kind.clone());
+            let exits = was.exits();
+            if discriminant(was) != discriminant(&kind) || exits.len() != kind.exits().len() {
+                return Some(GraphOp::SetBlock { id, kind: was.clone() });
+            }
+            for (exit, target) in exits.into_iter().enumerate() {
+                set_exit(&mut kind, exit, target).ok()?;
+            }
+            Some(GraphOp::SetBlock { id, kind })
+        }
+        GraphChange::Kind(id) => {
             block(draft, id)?;
             Some(GraphOp::SetBlock { id, kind: block(live, id)?.1.kind.clone() })
         }
@@ -47,8 +62,13 @@ fn flow(graph: &Graph, id: FlowId) -> Option<&Flow> {
     graph.flows().iter().find(|f| f.id == id)
 }
 
-fn rank(graph: &Graph, id: FlowId) -> Option<usize> {
-    graph.flows().iter().position(|f| f.id == id)
+/// Place à donner au parcours dans `draft`, lui-même mis à part, pour qu'il retrouve son rang de `live` parmi les
+/// parcours présents des deux côtés : c'est ce rang que `compare` regarde.
+fn place(live: &Graph, draft: &Graph, id: FlowId) -> Option<usize> {
+    let others: Vec<FlowId> = draft.flows().iter().map(|f| f.id).filter(|f| *f != id).collect();
+    let rank = live.flows().iter().filter(|f| f.id == id || others.contains(&f.id)).position(|f| f.id == id)?;
+    let mut shared = (0..others.len()).filter(|i| others.get(*i).is_some_and(|f| flow(live, *f).is_some()));
+    Some(shared.nth(rank).unwrap_or(others.len()))
 }
 
 fn block(graph: &Graph, id: BlockId) -> Option<(&Flow, &Block)> {

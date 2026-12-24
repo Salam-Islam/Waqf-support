@@ -59,8 +59,9 @@ pub enum BotStoreError {
     /// Des écarts marqués par un retour arrière attendent d'être confirmés ou annulés un par un.
     #[error("changements écartés par un retour arrière à confirmer ou annuler")]
     Discarded,
-    /// Cet écart ne s'annule pas d'un geste (réponse de la bibliothèque, ordre des blocs, élément déjà disparu).
-    #[error("écart à corriger à la main ou à confirmer")]
+    /// Cet écart ne s'annule pas d'un geste (réponse de la bibliothèque, ordre des blocs, élément déjà revenu),
+    /// ou pas avant un autre.
+    #[error("écart à corriger à la main, à confirmer, ou à annuler après un autre")]
     NoUndo,
     /// La chaîne d'audit, le pointeur ou le brouillon ont été changés par d'autres à chaque essai
     /// (`BOT_VERSION_WRITE_TRIES_MAX`) : à refaire.

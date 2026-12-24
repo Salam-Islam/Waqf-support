@@ -1,7 +1,7 @@
 //! P5-T3b4c (X48) : codes de risque de l'alerte d'une mise en ligne. Textes inventés.
 
 use domain::bot::graph::risk::{Risk, Shown, risks};
-use domain::bot::graph::{Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph};
+use domain::bot::graph::{Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphOp};
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId};
 
@@ -98,6 +98,25 @@ fn ac_p5_t3_risk_link_and_languages() {
     // Langue servie ajoutée ou retirée, puis première version : tout y est neuf.
     assert_eq!(found(Some(&shown(&one, &a)), &shown(&two, &a)), (vec![], list(&["en"])));
     assert_eq!(found(Some(&shown(&two, &a)), &shown(&one, &a)), (vec![], list(&["en"])));
-    assert_eq!(found(None, &shown(&one, &a)), (vec!["link"], list(&["fr"])));
+    assert_eq!(found(None, &shown(&one, &a)), (vec!["link", "structure"], list(&["fr"])));
+    // Français non servi : une traduction changée ne dit rien de lui.
+    let en = [l("en")];
+    let said = |t: &str| vec![(id, vec![(l("en"), t.to_owned())])];
+    let (read, see) = (said("Read"), said("See"));
+    assert_eq!(found(Some(&shown(&en, &read)), &shown(&en, &see)), (vec![], list(&["en"])));
     assert_eq!(Risk::Uncompared.as_str(), "uncompared");
+}
+
+/// Une suite changée sans aucun texte se signale ; un nom interne de parcours, non.
+#[test]
+fn ac_p5_t3_risk_structure_without_text() {
+    let draft = GraphDraft::new(graph(["Bonjour", "Hello"], ["Oui", "Yes"]), 0, 5, 2).unwrap();
+    let languages = [l("fr")];
+    let shown = |graph| Shown { graph, languages: &languages, responses: &[] };
+    let id = BlockId::new(2).unwrap();
+    let moved = draft.decide(GraphOp::Link { from: id, exit: 0, to: BlockId::new(4).ok() }).unwrap().0;
+    assert_eq!(found(Some(&shown(draft.graph())), &shown(moved.graph())), (vec!["structure"], vec![]));
+    let (flow, name) = (FlowId::new(1).unwrap(), Label::parse("Autre nom").unwrap());
+    let named = draft.decide(GraphOp::SetFlow { id: flow, name, kind: FlowKind::Default }).unwrap().0;
+    assert_eq!(found(Some(&shown(draft.graph())), &shown(named.graph())), (vec![], vec![]));
 }

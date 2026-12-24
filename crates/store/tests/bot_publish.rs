@@ -969,6 +969,6 @@ async fn ac_p5_t3_alert_carries_risk_codes() -> R {
     let seen = review(&pool).await?;
     assert_eq!(publish(&pool, 4, &seen).await, Ok(4));
     let (risks, _, _) = alert("4").await?;
-    assert_eq!(risks, serde_json::json!(["digits", "link", "uncompared"]));
+    assert_eq!(risks, serde_json::json!(["digits", "link", "structure", "uncompared"]));
     Ok(())
 }
