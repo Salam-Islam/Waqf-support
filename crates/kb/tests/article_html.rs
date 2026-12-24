@@ -572,3 +572,20 @@ proptest! {
         check(&parts.concat(), if rtl { "ar" } else { "fr" })?;
     }
 }
+
+/// P2-T3b, trouvé par le fuzzing : une adresse que la seconde barrière ne sait pas lire donnait un lien sans adresse, sans
+/// le dire à l'auteur. C'est un lien refusé comme un autre.
+#[test]
+fn ac_p2_t3_link_the_cleaner_refuses_is_reported() -> TestResult {
+    for url in ["https://y.0", "https://999.999.999.999/a", "https://example.org:99999", "https://xn--a.org"] {
+        for markdown in [format!("[ici]({url})"), format!("<{url}>")] {
+            let rendered = render(&ArticleBody::parse(&markdown)?, Locale::parse("fr")?)?;
+            let page = rendered.html.as_str();
+            assert!(!page.contains("<a"), "{markdown} : {page}");
+            let label = if markdown.starts_with('<') { url } else { "ici" };
+            assert!(page.contains(label), "{markdown} : {page}");
+            assert_eq!(rendered.dropped, [Dropped::Link(label.to_owned())], "{markdown}");
+        }
+    }
+    Ok(())
+}

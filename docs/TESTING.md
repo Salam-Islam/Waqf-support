@@ -144,6 +144,7 @@ modifie encore. Chaque cible vérifie des **propriétés**, écrites une fois da
 | `html` | `mail::html`, `mail::html_text` | sortie lue balise par balise : seulement des balises, attributs, styles et adresses permis (ni script, ni `on…`, ni image) ; liens protégés ; sous la limite ; un second nettoyage ne change rien |
 | `search` | `domain::search` | normaliser deux fois = une fois ; jamais plus long ; ni voyelle brève, ni tatweel, ni variante d'alif, ni chiffre arabe ; un texte vocalisé se cherche comme le même texte nu |
 | `reply_token` | `domain::reply_token`, `mail::reply` | aller-retour exact ; un caractère changé, une autre clé ou aucune clé : refusé ; un jeton accepté est toujours un jeton que nous avons signé |
+| `article_html` | `kb::article_html` | page lue balise par balise : seulement les balises et attributs permis, bien emboîtés ; liens `https`, `mailto`, chemin du site ou ancre ; vidéo sous sa seule écriture ; images envoyées et citées seulement ; un second nettoyage ne change rien. Propriété dans `fuzz/src/article.rs`, rejouée et tirée au hasard à chaque PR par `crates/kb/tests/fuzz_corpus.rs`. **Pas encore lancée la nuit** (`fuzz.yml` à compléter, changement de CI) |
 
 - **Lancer** : `cargo install --locked cargo-fuzz@<version de tools.toml>`, puis `just fuzz html 600`. Le Rust nightly daté de
   `fuzz/rust-toolchain.toml` ne sert qu'ici. `fuzz/` est hors du workspace : rien n'en entre dans l'image ni dans `Cargo.lock`.

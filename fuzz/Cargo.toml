@@ -14,6 +14,7 @@ cargo-fuzz = true
 
 [dependencies]
 domain = { path = "../crates/domain" }
+kb = { path = "../crates/kb" }
 mail = { path = "../crates/mail" }
 # Seule dépendance propre au fuzzing (accord du propriétaire du 23 déc. 2026).
 libfuzzer-sys = "=0.4.13"
@@ -42,6 +43,13 @@ bench = false
 [[bin]]
 name = "reply_token"
 path = "fuzz_targets/reply_token.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "article_html"
+path = "fuzz_targets/article_html.rs"
 test = false
 doc = false
 bench = false
