@@ -273,6 +273,14 @@ mod tests {
         assert_eq!((draft.text(), draft.sources().len()), ("Quel modèle d'écran avez-vous ?", 0));
         assert_eq!(clarify("Est-ce à 17:30 ?"), Err(Blocked::Time));
         assert_eq!(clarify(""), Err(Blocked::Contract));
+        // Trop court pour que la langue se détecte : la langue déclarée suffit.
+        assert!(clarify("Quelle version utilisez-vous ?").is_ok());
+        let both = with(
+            with(reply(GOOD), "decision", json!("ask_clarification")),
+            "clarifying_question",
+            json!("Quel écran ?"),
+        );
+        assert_eq!(check(&both), Err(Blocked::Contract));
         for (name, reason) in [
             ("not_covered", HandoffReason::NotCovered),
             ("sensitive", HandoffReason::Sensitive),

@@ -4,7 +4,7 @@ use ai::guard::{Reserved, mosque_account, question, religious, times};
 use proptest::prelude::*;
 
 /// Phrases qui donnent une heure.
-const TIMES: [&str; 87] = [
+const TIMES: [&str; 90] = [
     "à 17:30",
     "à 17.30",
     "à 17h30",
@@ -73,6 +73,9 @@ const TIMES: [&str; 87] = [
     "Fajr : 0545",
     "Fajr 545",
     "at 0545",
+    "Fajr 5. Merci",
+    "à 17:10 h",
+    "Fajr ...... 5 45",
     "Fajr (en été à Lyon) 0545",
     "الفجر ٠٥٤٥",
     "Fajr 2026",
@@ -95,7 +98,7 @@ const TIMES: [&str; 87] = [
 ];
 
 /// Phrases sans heure : versions, durées en jours, quantités, réglages.
-const NOT_TIMES: [&str; 46] = [
+const NOT_TIMES: [&str; 51] = [
     "la 6.12",
     "version 2.30",
     "v2.30",
@@ -119,6 +122,11 @@ const NOT_TIMES: [&str; 46] = [
     "25:10",
     "17:65",
     "17:60",
+    "sous 24 h",
+    "la prière et une panne",
+    "la prière sur un mur",
+    "at two places",
+    "version 1.2.10 past five",
     "la prière en 2026",
     "jusqu'à 2026",
     "1080 pixels",
@@ -176,6 +184,8 @@ fn ac_p6_t5_times_compared_as_written() {
     assert_eq!(times("17 h 30"), times("17h30"));
     assert_eq!(times("de 17h et 18h").len(), 2);
     assert_eq!(times("17h et ensuite"), times("17h"));
+    assert_eq!(times("17:30. 15 écrans"), times("17:30"));
+    assert_eq!(times("17:30:5"), times("17:30"));
 }
 
 proptest! {
