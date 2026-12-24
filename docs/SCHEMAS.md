@@ -895,6 +895,7 @@ erDiagram
     text name
     int position
     boolean enabled
+    bigint version
     text language
     conv_channel channel
     uuid tag_id FK

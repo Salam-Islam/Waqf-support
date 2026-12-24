@@ -7,6 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::Principal;
+use domain::inbox::neutralize_bidi;
 use domain::report::Channel;
 use domain::routing::{
     Arrival, Availability, Destination, Filters, Roster, Routing, RoutingName, Rule, Share, Shares, matching,
@@ -135,19 +136,20 @@ pub(crate) fn lines(facts: &Facts, tr: &Tr<'_>) -> Vec<RuleLine> {
         });
         let tag = tag.and_then(|id| facts.tags.iter().find(|t| t.id == id)).map(|t| tag_label(t, tr.lang()));
         let shares = listed.shares.as_ref().map(Shares::as_slice).unwrap_or_default();
+        let rule = listed.rule();
         RuleLine {
             id: hyphenated(listed.id.as_uuid()),
             version: listed.version,
             name: listed.name.clone(),
             enabled: listed.enabled,
-            review: listed.rule().is_none_or(|rule| rule.needs_review(&facts.roster)),
+            review: rule.as_ref().is_none_or(|rule| rule.needs_review(&facts.roster)),
             filters: language
                 .into_iter()
                 .chain(channel.map(|c| ("routing-filter-channel", tr.msg(channel_key(c)))))
                 .chain(tag.map(|name| ("routing-filter-tag", name)))
                 .collect(),
             shares: shares.iter().map(|s| (facts.name(s.to).map(ToOwned::to_owned), s.percent)).collect(),
-            rest: shares.iter().map(|s| u32::from(s.percent)).sum::<u32>() < 100,
+            rest: rule.as_ref().is_some_and(Rule::leaves_a_rest),
             first: rank == 0,
             last: rank == last,
         }
@@ -168,15 +170,22 @@ pub(crate) fn trial(facts: &Facts, tr: &Tr<'_>, query: &[u8]) -> Trial {
     let filters = filters(query).unwrap_or_default();
     let answer = filters.channel.map(|channel| {
         let arrival = Arrival { language: filters.language, channel, tags: filters.tag.into_iter().collect() };
-        let rule: Option<Rule> = matching(&playing(&facts.rules), &arrival, &facts.roster);
-        let name = rule.and_then(|rule| facts.rules.iter().find(|r| r.id == rule.id)).map(|r| r.name.clone());
         let present = facts.roster.agents.iter().any(|(_, a)| *a == Availability::Here);
-        match (facts.routing, present, name) {
-            (Routing::Off, ..) => ("routing-trial-off", None),
-            (Routing::On, false, _) => ("routing-trial-nobody", None),
-            (Routing::On, true, None) => ("routing-trial-chance", None),
-            (Routing::On, true, name) => ("routing-trial-rule", name),
-        }
+        let Some(rule) = matching(&playing(&facts.rules), &arrival, &facts.roster)
+            .filter(|_| facts.routing == Routing::On && present)
+        else {
+            return match (facts.routing, present) {
+                (Routing::Off, _) => ("routing-trial-off", None),
+                (Routing::On, false) => ("routing-trial-nobody", None),
+                (Routing::On, true) => ("routing-trial-chance", None),
+            };
+        };
+        let key = match (rule.has_present(&facts.roster), rule.leaves_a_rest()) {
+            (false, _) => "routing-trial-absent",
+            (true, true) => "routing-trial-part",
+            (true, false) => "routing-trial-rule",
+        };
+        (key, facts.rules.iter().find(|r| r.id == rule.id).map(|r| r.name.clone()))
     });
     Trial {
         languages: Facts::languages(filters.language),
@@ -225,7 +234,7 @@ fn share_rows(facts: &Facts, typed: &[(String, String)]) -> Vec<ShareRow> {
     (0..count)
         .map(|index| {
             let (to, percent) = typed.get(index).cloned().unwrap_or_default();
-            let choice = |value: String, name: &str| (value.clone(), name.to_owned(), value == to);
+            let choice = |value: String, name: &str| (value.clone(), neutralize_bidi(name), value == to);
             ShareRow {
                 rank: index.saturating_add(1),
                 people: facts.agents.iter().map(|a| choice(format!("a:{}", a.id), &a.display_name)).collect(),

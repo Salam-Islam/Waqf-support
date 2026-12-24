@@ -545,7 +545,16 @@ async fn ac_p1_t13f_rule_change_needs_right_and_audited() -> R<()> {
         assert_eq!(get(&app, &new_page, who).await?.0, StatusCode::NOT_FOUND);
         assert_eq!(post(&app, RULES, who, &new, false).await?.0, StatusCode::NOT_FOUND);
     }
+    let tags: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO tags (slug, label, color, archived_at)
+         SELECT s, jsonb_build_object('fr', s, 'ar', s, 'en', s), '#2e7d32', CASE s WHEN 'ancienne' THEN now() END
+         FROM unnest(ARRAY['ecrans', 'ancienne']) WITH ORDINALITY u (s, n) ORDER BY n RETURNING id::text",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let [tag, archived] = tags.as_slice() else { return Err("deux étiquettes".into()) };
     let page = get(&app, &new_page, &boss).await?.1;
+    assert!(page.contains(tag.as_str()) && !page.contains(archived.as_str()), "étiquettes en service : {page}");
     assert!(page.contains(&format!("a:{agent}")) && page.contains(&format!("t:{team}")), "{page}");
     assert!(!page.contains(&viewer), "un lecteur ne reçoit pas de demande : {page}");
     assert_eq!(rules(&pool).await?, [""; 0]);
@@ -564,9 +573,14 @@ async fn ac_p1_t13f_rule_change_needs_right_and_audited() -> R<()> {
     for kept in [format!(r#"value="a:{agent}" selected"#), r#"value="ar" selected"#.into(), r#"value="50""#.into()] {
         assert!(edit.contains(&kept), "{kept} : {edit}");
     }
-    // Une équipe retirée sort du formulaire, qui le dit.
+    // Une étiquette archivée, ou une équipe retirée, sort du formulaire, qui le dit.
     let lost = "n&#39;est donc plus dans ce formulaire";
     assert!(!edit.contains(lost), "{edit}");
+    for (id, gone) in [(tag, false), (archived, true)] {
+        sqlx::query("UPDATE routing_rules SET tag_id = $1::uuid").bind(id).execute(&pool).await?;
+        assert_eq!(get(&app, &one, &boss).await?.1.contains(lost), gone, "{id}");
+    }
+    sqlx::query("UPDATE routing_rules SET tag_id = NULL").execute(&pool).await?;
     sqlx::query("UPDATE teams SET retired_at = now()").execute(&pool).await?;
     let page = get(&app, &one, &boss).await?.1;
     assert!(page.contains(lost) && !page.contains(&format!("t:{team}")), "{page}");
@@ -666,6 +680,24 @@ async fn ac_p1_t13f_order_and_trial() -> R<()> {
         gesture(name, end).await?;
         assert_eq!(names().await?, "Arabe Tout Formulaire", "déjà au bout");
     }
+    // Rangs : la première ne monte pas, la dernière ne descend pas. Des parts de moins de 100 % laissent un reste.
+    let html = get(&app, "/admin/routing", &boss).await?.1;
+    assert_eq!((html.matches(">Monter<").count(), html.matches(">Descendre<").count()), (2, 2), "{html}");
+    let first = html
+        .split(r#"<ol class="regles">"#)
+        .nth(1)
+        .and_then(|list| list.split("</li>\n<li>").next())
+        .ok_or("première règle")?;
+    assert!(first.contains("Arabe") && !first.contains(">Monter<"), "{first}");
+    assert!(!html.contains("Le reste : au hasard"), "{html}");
+    sqlx::query("UPDATE routing_shares SET percent = 50").execute(&pool).await?;
+    assert_eq!(get(&app, "/admin/routing", &boss).await?.1.matches("Le reste : au hasard").count(), 3);
+    assert!(answer("channel=email&language=ar&tag=").await?.contains("le reste allant au hasard"));
+    // La personne de la règle est en absence, une autre est là : la règle ne décide pas.
+    sqlx::query("UPDATE agents SET available = false WHERE email = 'agent@example.org'").execute(&pool).await?;
+    let absent = answer("channel=email&language=ar&tag=").await?;
+    assert!(absent.contains("Au hasard, car personne") && absent.contains("Arabe"), "{absent}");
+    sqlx::query("UPDATE agents SET available = true").execute(&pool).await?;
     assert_eq!(gesture("Tout", "off").await?, StatusCode::OK);
     assert!(answer("channel=email&language=fr&tag=").await?.contains("Aucune règle ne convient"));
 
