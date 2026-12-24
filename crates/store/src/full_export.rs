@@ -1,0 +1,298 @@
+//! Export complet de portabilité (P2-T13a, SPEC F-GDPR-3, D21) : les tables de l'outil, une par fichier JSONL, lues dans un
+//! seul instantané. Les contenus rangés (`blob_dir`), le manifeste, l'audit et l'import viennent dans les lots suivants.
+//!
+//! Chaque table de la base est soit dans `TABLES`, soit dans `LEFT_OUT` avec sa raison : un test compare ces listes au
+//! catalogue de PostgreSQL, pour qu'une table ajoutée plus tard ne soit jamais oubliée en silence.
+
+use std::io::{ErrorKind, Write};
+
+use sqlx::{Connection, PgConnection};
+
+#[derive(Debug, thiserror::Error)]
+pub enum FullExportError {
+    #[error("écriture d'un fichier impossible ({0})")]
+    Files(ErrorKind),
+    #[error("lecture de la base impossible")]
+    Database(#[from] sqlx::Error),
+}
+
+impl From<std::io::Error> for FullExportError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Files(error.kind())
+    }
+}
+
+/// Une table exportée. La requête est écrite en entier ici : aucun nom n'est jamais collé dans du SQL.
+#[derive(Debug, Clone, Copy)]
+pub struct Table {
+    pub name: &'static str,
+    open: &'static str,
+}
+
+/// Tables laissées de côté, et pourquoi.
+pub const LEFT_OUT: &[(&str, &str)] = &[
+    ("agent_invitations", "secret : lien d'invitation, propre à cette adresse du service"),
+    ("agent_passkeys", "clé d'accès liée au domaine du service : à refaire après un déménagement"),
+    ("agent_recovery_codes", "secret : codes de secours"),
+    ("canary_probes", "éphémère : sondes de l'email canari"),
+    ("contact_form_challenges", "éphémère : défis du formulaire"),
+    ("contact_form_replies", "éphémère : anti-doublon du formulaire"),
+    ("presence", "éphémère : qui regarde quelle demande"),
+    ("sessions", "secret : sessions ouvertes"),
+    ("tracking_tokens", "secret : liens de suivi, propres à cette adresse du service"),
+];
+
+/// Ordre : une table vient après celles qu'elle cite, autant que possible.
+pub const TABLES: &[Table] = &[
+    Table {
+        name: "agents",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.agents t",
+    },
+    Table {
+        name: "agent_grants",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.agent_grants t",
+    },
+    Table {
+        name: "teams",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.teams t",
+    },
+    Table {
+        name: "team_members",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.team_members t",
+    },
+    Table {
+        name: "team_settings",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.team_settings t",
+    },
+    Table {
+        name: "service_settings",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.service_settings t",
+    },
+    Table {
+        name: "settings",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.settings t",
+    },
+    Table {
+        name: "mailboxes",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.mailboxes t",
+    },
+    Table {
+        name: "contacts",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.contacts t",
+    },
+    Table {
+        name: "contact_emails",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.contact_emails t",
+    },
+    Table {
+        name: "contact_erasures",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.contact_erasures t",
+    },
+    Table {
+        name: "erased_raws",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.erased_raws t",
+    },
+    Table {
+        name: "erasure_blobs",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.erasure_blobs t",
+    },
+    Table {
+        name: "erasure_followups",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.erasure_followups t",
+    },
+    Table {
+        name: "conversations",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.conversations t",
+    },
+    Table {
+        name: "tags",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.tags t",
+    },
+    Table {
+        name: "conversation_tags",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.conversation_tags t",
+    },
+    Table {
+        name: "tag_proposals",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.tag_proposals t",
+    },
+    Table {
+        name: "messages",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.messages t",
+    },
+    Table {
+        name: "note_mentions",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.note_mentions t",
+    },
+    Table {
+        name: "conversation_events",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.conversation_events t",
+    },
+    Table {
+        name: "email_meta",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.email_meta t",
+    },
+    Table {
+        name: "attachments",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.attachments t",
+    },
+    Table {
+        name: "drafts",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.drafts t",
+    },
+    Table {
+        name: "responses",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.responses t",
+    },
+    Table {
+        name: "response_revisions",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.response_revisions t",
+    },
+    Table {
+        name: "reply_files",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.reply_files t",
+    },
+    Table {
+        name: "reply_file_cleanups",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.reply_file_cleanups t",
+    },
+    Table {
+        name: "reply_actions",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.reply_actions t",
+    },
+    Table {
+        name: "outbox",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.outbox t",
+    },
+    Table {
+        name: "outbound_emails",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.outbound_emails t",
+    },
+    Table {
+        name: "inbound_emails",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.inbound_emails t",
+    },
+    Table {
+        name: "inbound_copies",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.inbound_copies t",
+    },
+    Table {
+        name: "inbound_outcomes",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.inbound_outcomes t",
+    },
+    Table {
+        name: "inbound_purges",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.inbound_purges t",
+    },
+    Table {
+        name: "inbound_queue",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.inbound_queue t",
+    },
+    Table {
+        name: "inbound_starts",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.inbound_starts t",
+    },
+    Table {
+        name: "kb_collections",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.kb_collections t",
+    },
+    Table {
+        name: "articles",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.articles t",
+    },
+    Table {
+        name: "article_versions",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.article_versions t",
+    },
+    Table {
+        name: "article_images",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.article_images t",
+    },
+    Table {
+        name: "article_version_images",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.article_version_images t",
+    },
+    Table {
+        name: "article_feedback",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.article_feedback t",
+    },
+    Table {
+        name: "bot_versions",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.bot_versions t",
+    },
+    Table {
+        name: "bot_draft",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.bot_draft t",
+    },
+    Table {
+        name: "bot_draft_ops",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.bot_draft_ops t",
+    },
+    Table {
+        name: "bot_discarded",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.bot_discarded t",
+    },
+    Table {
+        name: "bot_live",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.bot_live t",
+    },
+    Table {
+        name: "reconcile_reports",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.reconcile_reports t",
+    },
+    Table {
+        name: "reconcile_gaps",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.reconcile_gaps t",
+    },
+    Table {
+        name: "reconcile_pending",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.reconcile_pending t",
+    },
+    Table {
+        name: "audit_anchors",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.audit_anchors t",
+    },
+];
+
+/// Nombre de lignes écrites pour une table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Count {
+    pub table: &'static str,
+    pub rows: u64,
+}
+
+/// Écrit chaque table dans la sortie que `open` donne pour elle, une ligne JSON par ligne de la base. Tout est lu dans une
+/// transaction `REPEATABLE READ` en lecture seule, par paquets : la mémoire ne dépend pas de la taille de la base.
+pub(crate) async fn write_tables<W, F>(conn: &mut PgConnection, mut open: F) -> Result<Vec<Count>, FullExportError>
+where
+    W: Write,
+    F: FnMut(&'static str) -> std::io::Result<W>,
+{
+    let mut tx = conn.begin().await?;
+    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY").execute(&mut *tx).await?;
+    let mut counts = Vec::with_capacity(TABLES.len());
+    for table in TABLES {
+        let mut out = open(table.name)?;
+        sqlx::raw_sql(table.open).execute(&mut *tx).await?;
+        let mut rows = 0_u64;
+        loop {
+            let batch: Vec<String> = sqlx::query_scalar(FETCH).persistent(false).fetch_all(&mut *tx).await?;
+            if batch.is_empty() {
+                break;
+            }
+            for line in &batch {
+                out.write_all(line.as_bytes())?;
+                out.write_all(b"\n")?;
+                rows = rows.saturating_add(1);
+            }
+        }
+        out.flush()?;
+        sqlx::raw_sql("CLOSE export_rows").execute(&mut *tx).await?;
+        counts.push(Count { table: table.name, rows });
+    }
+    tx.rollback().await?;
+    Ok(counts)
+}
+
+/// Lignes lues à la fois.
+const FETCH: &str = "FETCH 200 FROM export_rows";
