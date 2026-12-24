@@ -35,7 +35,14 @@ pub struct Refused {
 /// Ce dont parle une ligne d'outbox. `Other` : ligne sans règle de lecteur (tests du dépôt), toujours à envoyer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Subject {
-    Assigned { agent: AgentId, conversation: ConversationId },
+    Assigned {
+        agent: AgentId,
+        conversation: ConversationId,
+    },
+    /// Annonce d'une réponse en échec définitif, à `agent` (P2-T31).
+    ReplyFailed {
+        agent: AgentId,
+    },
     Reply(MessageId),
     Other,
 }
@@ -177,13 +184,32 @@ impl Tables {
     fn wanted(&self, subject: Subject) -> bool {
         match subject {
             Subject::Assigned { agent, conversation } => {
-                let active =
-                    matches!(self.agents.get(&agent), Some((role, AgentState::Active)) if *role != Role::Viewer);
+                let active = self.can_warn(agent);
                 let row = self.conversations.get(&conversation);
                 active && row.is_some_and(|row| row.conversation.assignee() == Some(agent))
             }
+            Subject::ReplyFailed { agent } => self.can_warn(agent),
             Subject::Reply(_) | Subject::Other => true,
         }
+    }
+
+    fn can_warn(&self, agent: AgentId) -> bool {
+        matches!(self.agents.get(&agent), Some((role, AgentState::Active)) if *role != Role::Viewer)
+    }
+
+    /// Une seule annonce par réponse en échec : à son auteur, sinon à l'agent assigné (`store::conversation`).
+    fn warn_failed(&mut self, reply: Reply, message: MessageId, now: Timestamp) -> Result<(), RepoError> {
+        let assignee = self.conversations.get(&reply.conversation).and_then(|row| row.conversation.assignee());
+        let Some(agent) = [Some(reply.author), assignee].into_iter().flatten().find(|a| self.can_warn(*a)) else {
+            return Ok(());
+        };
+        let key = format!("conversation_reply_failed:{message}");
+        if self.outbox.iter().all(|o| o.key != key) {
+            let subject = Subject::ReplyFailed { agent };
+            let row = self.outbox_row(&[], OutboxKind::NotifyAgent, subject, &key, now)?;
+            self.outbox.push(row);
+        }
+        Ok(())
     }
 
     /// Le refus en cours du mot de passe de la boîte : essais de la ligne qui en compte le plus, et s'il faut encore
@@ -249,6 +275,7 @@ impl Tables {
             ReplyState::Sent => self.fact(id, Event::PublicReplySent { message }, Trigger::PublicReplySent, now)?,
             ReplyState::Failed => {
                 self.fact(id, Event::PublicReplyFailed { message }, Trigger::PublicReplyFailed, now)?;
+                self.warn_failed(reply, message, now)?;
             }
             ReplyState::Queued | ReplyState::Cancelled => {}
         }
@@ -403,7 +430,7 @@ impl MemoryRepo {
             item.delivery = Delivery::Dead(reason);
             match item.subject {
                 Subject::Reply(message) => tables.reply_ends(message, ReplyState::Failed, now),
-                Subject::Assigned { .. } | Subject::Other => Ok(()),
+                Subject::Assigned { .. } | Subject::ReplyFailed { .. } | Subject::Other => Ok(()),
             }
         })
     }
