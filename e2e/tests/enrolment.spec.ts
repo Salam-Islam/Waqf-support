@@ -3378,6 +3378,23 @@ test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
   await context.close();
 });
 
+test("ac_p1_t13a_note_kept_when_going_away_e2e", async ({ browser }, info) => {
+  // Se mettre en absence recharge la page : une note en cours de saisie revient dans son champ.
+  const number = replyableConversation("Note gardée");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const note = tab.locator("#note-body");
+  await tab.locator("#onglet-note").click();
+  await note.fill("à rappeler demain");
+  for (const away of [1, 0]) {
+    await tab.locator(".profile-menu > summary").press("Enter");
+    await Promise.all([tab.waitForEvent("load"), tab.locator(".profile-presence button").press("Enter")]);
+    await expect(tab.locator(".rail-absent")).toHaveCount(away);
+    await expect(note).toHaveValue("à rappeler demain");
+  }
+  await context.close();
+});
+
 test("ac_p1_t20_delivery_badge_updates_without_reload", async ({ browser }, info) => {
   // Retest du 16 déc. : la pastille restait « en file d'envoi » tant qu'on ne rechargeait pas la page. Elle se relit seule,
   // sans recharger la page ni toucher au texte en cours de saisie.

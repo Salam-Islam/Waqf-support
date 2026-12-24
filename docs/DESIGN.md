@@ -353,8 +353,8 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   s'annule, « Demande suivante » est aussi à côté de « Annuler l'envoi ».
 - Résoudre sans avoir répondu (P1-T22f) : une phrase sous les gestes et « Résoudre sans répondre », qui a le focus ; pas de
   fenêtre.
-- Menu du profil (P1-T20d) : les initiales de l'agent, au pied de la navigation, ouvrent un menu avec son nom, « Langue de
-  l'interface » (Français, العربية, English, chacun écrit dans sa langue, le choix courant en gras) et « Se déconnecter ».
+- Menu du profil (P1-T20d) : les initiales de l'agent, au pied de la navigation, ouvrent un menu avec son nom, sa présence (P1-T13a : « en
+  absence » ou « de retour » ; l'absence est rappelée sous les initiales), « Langue de l'interface » (Français, العربية, English, chacun écrit dans sa langue, le choix courant en gras) et « Se déconnecter ».
   Échap ou un clic à côté le ferme.
 - Collision à l'envoi (P1-T11d) : si la demande a changé pendant la saisie, le message d'état dit « La demande a
   changé pendant que vous écriviez… » et offre un lien-bouton « Recharger en gardant ma réponse » ; après le
