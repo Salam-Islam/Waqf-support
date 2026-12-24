@@ -65,7 +65,10 @@ async fn ac_p2_t33_retired_code_stays_readable(pool: PgPool) -> R {
     assert!(matches!(again, Err(CatalogueStoreError::CodeTaken)));
     // Le même code sert une autre sorte.
     catalogue::add(&mut conn, &admin, CatalogueKind::Theme, &code, &labels("a", "b", "c")?, first).await?;
-    catalogue::update(&mut conn, &admin, id, &labels("Écran", "شاشة", "Screen")?, CataloguePosition::new(2)?).await?;
+    catalogue::update(&mut conn, &admin, id, &labels("Écran", "شاشة", "Screen")?, CataloguePosition::new(2)?, 1)
+        .await?;
+    let stale = catalogue::update(&mut conn, &admin, id, &labels("x", "y", "z")?, first, 1).await;
+    assert!(matches!(stale, Err(CatalogueStoreError::Stale)));
     catalogue::set_retired(&mut conn, &admin, id, false).await?;
     assert_eq!(audits(&pool, "catalogue.added").await?, 2);
     assert_eq!(audits(&pool, "catalogue.retired").await?, 1);

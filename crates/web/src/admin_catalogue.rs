@@ -23,8 +23,9 @@ struct Item {
     fr: String,
     ar: String,
     en: String,
-    position: u16,
+    position: String,
     retired: bool,
+    version: i64,
 }
 
 struct Section {
@@ -38,6 +39,15 @@ struct Section {
 struct Draft {
     kind: String,
     code: String,
+    fr: String,
+    ar: String,
+    en: String,
+    position: String,
+}
+
+/// Correction refusée, réaffichée dans le formulaire de son entrée.
+struct Typed {
+    id: String,
     fr: String,
     ar: String,
     en: String,
@@ -83,8 +93,9 @@ fn item(found: &CatalogueItem) -> Item {
         fr: found.labels.fr().to_owned(),
         ar: found.labels.ar().to_owned(),
         en: found.labels.en().to_owned(),
-        position: found.position.get(),
+        position: found.position.get().to_string(),
         retired: found.retired,
+        version: found.version,
     }
 }
 
@@ -104,14 +115,14 @@ async fn show(
     principal: &Principal,
     status: StatusCode,
     error: Option<&'static str>,
-    draft: Draft,
+    (draft, typed): (Draft, Option<Typed>),
 ) -> Response {
     let listed = async { catalogue::list(&mut *state.pool.acquire().await?).await };
     let listed = match listed.await {
         Ok(listed) => listed,
         Err(error) => return internal(&error),
     };
-    let sections = CatalogueKind::ALL
+    let mut sections: Vec<Section> = CatalogueKind::ALL
         .into_iter()
         .map(|kind| Section {
             kind: kind.as_str(),
@@ -119,6 +130,14 @@ async fn show(
             items: listed.iter().filter(|found| found.kind == kind).map(item).collect(),
         })
         .collect();
+    if let Some(typed) = typed {
+        // La saisie refusée revient dans le formulaire de son entrée.
+        for item in sections.iter_mut().flat_map(|section| section.items.iter_mut()).filter(|item| item.id == typed.id)
+        {
+            (item.fr, item.ar, item.en) = (typed.fr.clone(), typed.ar.clone(), typed.en.clone());
+            item.position.clone_from(&typed.position);
+        }
+    }
     let mut res = with_nav(state, headers, principal, "/admin/settings", |tr, csrf_token, nav| {
         render(&CataloguePage { tr, nav, csrf_token, sections, error, draft })
     })
@@ -130,7 +149,7 @@ async fn show(
 }
 
 pub(crate) async fn page(State(state): State<AppState>, Admin(_, principal): Admin, headers: HeaderMap) -> Response {
-    show(&state, &headers, &principal, StatusCode::OK, None, Draft::default()).await
+    show(&state, &headers, &principal, StatusCode::OK, None, (Draft::default(), None)).await
 }
 
 pub(crate) async fn add(
@@ -155,7 +174,7 @@ pub(crate) async fn add(
     );
     let (Ok(kind), Ok(code), Ok(names), Ok(position)) = parsed else {
         let error = Some("catalogue-invalid");
-        return show(&state, &headers, &principal, StatusCode::UNPROCESSABLE_ENTITY, error, draft).await;
+        return show(&state, &headers, &principal, StatusCode::UNPROCESSABLE_ENTITY, error, (draft, None)).await;
     };
     let added = async { catalogue::add(&mut *state.pool.acquire().await?, &cap, kind, &code, &names, position).await };
     let refused = match added.await {
@@ -164,7 +183,7 @@ pub(crate) async fn add(
         Err(CatalogueStoreError::Full) => "catalogue-full",
         Err(error) => return internal(&error),
     };
-    show(&state, &headers, &principal, StatusCode::CONFLICT, Some(refused), draft).await
+    show(&state, &headers, &principal, StatusCode::CONFLICT, Some(refused), (draft, None)).await
 }
 
 fn written(done: Result<(), CatalogueStoreError>) -> Response {
@@ -183,15 +202,27 @@ pub(crate) async fn save(
     form: Bytes,
 ) -> Response {
     let Ok(id) = CatalogueItemId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
-    let parsed = (
-        labels(&field(&form, "fr"), &field(&form, "ar"), &field(&form, "en")),
-        CataloguePosition::parse(&field(&form, "position")),
-    );
-    let (Ok(names), Ok(position)) = parsed else {
-        let error = Some("catalogue-invalid");
-        return show(&state, &headers, &principal, StatusCode::UNPROCESSABLE_ENTITY, error, Draft::default()).await;
+    let typed = Typed {
+        id: id.as_uuid().hyphenated().to_string(),
+        fr: field(&form, "fr"),
+        ar: field(&form, "ar"),
+        en: field(&form, "en"),
+        position: field(&form, "position"),
     };
-    written(async { catalogue::update(&mut *state.pool.acquire().await?, &cap, id, &names, position).await }.await)
+    let parsed = (labels(&typed.fr, &typed.ar, &typed.en), CataloguePosition::parse(&typed.position));
+    let (Ok(names), Ok(position), Ok(seen)) = (parsed.0, parsed.1, field(&form, "version").parse()) else {
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        let again = (Draft::default(), Some(typed));
+        return show(&state, &headers, &principal, status, Some("catalogue-invalid"), again).await;
+    };
+    let done =
+        async { catalogue::update(&mut *state.pool.acquire().await?, &cap, id, &names, position, seen).await }.await;
+    if matches!(done, Err(CatalogueStoreError::Stale)) {
+        // Les valeurs en base sont réaffichées : la personne voit ce que l'autre a enregistré.
+        let again = (Draft::default(), None);
+        return show(&state, &headers, &principal, StatusCode::CONFLICT, Some("catalogue-stale"), again).await;
+    }
+    written(done)
 }
 
 async fn set(state: AppState, cap: CanChangeSettings, id: &str, retired: bool) -> Response {

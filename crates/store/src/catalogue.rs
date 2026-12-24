@@ -19,6 +19,8 @@ pub enum CatalogueStoreError {
     CodeTaken,
     #[error("catalogue plein")]
     Full,
+    #[error("page périmée")]
+    Stale,
     #[error("entrée inconnue")]
     Unknown,
     /// Une valeur lue en base ne passe pas les constructeurs du domaine.
@@ -43,6 +45,7 @@ pub struct CatalogueItem {
     pub labels: TagLabels,
     pub position: CataloguePosition,
     pub retired: bool,
+    pub version: i64,
 }
 
 fn entry(admin: &CanChangeSettings, action: &'static str, id: CatalogueItemId) -> Result<AuditEntry, AuditError> {
@@ -58,7 +61,7 @@ fn entry(admin: &CanChangeSettings, action: &'static str, id: CatalogueItemId) -
 /// Toutes les entrées, retirées comprises, par sorte, rang puis code. Vide tant que rien n'a été ajouté.
 pub async fn list(conn: &mut PgConnection) -> Result<Vec<CatalogueItem>, CatalogueStoreError> {
     let rows = sqlx::query(
-        "SELECT id::text AS id, kind, code, label_fr, label_ar, label_en, position, retired
+        "SELECT id::text AS id, kind, code, label_fr, label_ar, label_en, position, retired, version
          FROM catalogue_items ORDER BY kind, position, code",
     )
     .fetch_all(conn)
@@ -73,6 +76,7 @@ pub async fn list(conn: &mut PgConnection) -> Result<Vec<CatalogueItem>, Catalog
                 labels: labels(row.try_get("label_fr")?, row.try_get("label_ar")?, row.try_get("label_en")?)?,
                 position: CataloguePosition::new(position)?,
                 retired: row.try_get("retired")?,
+                version: row.try_get("version")?,
             })
         })
         .collect()
@@ -121,27 +125,35 @@ pub async fn add(
     Ok(id)
 }
 
-/// Corrige les libellés et le rang (`catalogue.updated`) ; la sorte et le code restent.
+/// Corrige les libellés et le rang (`catalogue.updated`) ; la sorte et le code restent. `seen` : la version lue par
+/// la page ; une autre correction passée entre-temps fait refuser.
 pub async fn update(
     conn: &mut PgConnection,
     admin: &CanChangeSettings,
     id: CatalogueItemId,
     names: &TagLabels,
     position: CataloguePosition,
+    seen: i64,
 ) -> Result<(), CatalogueStoreError> {
     let mut tx = conn.begin().await?;
     let done = sqlx::query(
-        "UPDATE catalogue_items SET label_fr = $2, label_ar = $3, label_en = $4, position = $5 WHERE id = $1::uuid",
+        "UPDATE catalogue_items SET label_fr = $2, label_ar = $3, label_en = $4, position = $5, version = version + 1
+         WHERE id = $1::uuid AND version = $6",
     )
     .bind(id.as_uuid().hyphenated().to_string())
     .bind(names.fr())
     .bind(names.ar())
     .bind(names.en())
     .bind(smallint(position))
+    .bind(seen)
     .execute(&mut *tx)
     .await?;
     if done.rows_affected() == 0 {
-        return Err(CatalogueStoreError::Unknown);
+        let known: Option<i32> = sqlx::query_scalar("SELECT 1 FROM catalogue_items WHERE id = $1::uuid")
+            .bind(id.as_uuid().hyphenated().to_string())
+            .fetch_optional(&mut *tx)
+            .await?;
+        return Err(if known.is_some() { CatalogueStoreError::Stale } else { CatalogueStoreError::Unknown });
     }
     audit::append(&mut tx, &entry(admin, "catalogue.updated", id)?).await?;
     tx.commit().await?;

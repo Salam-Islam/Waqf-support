@@ -17,8 +17,9 @@
 <p class="hint">{{ tr.msg("catalogue-empty") }}</p>
 {%- endif %}
 {%- for i in s.items %}
-<form class="tag-form" hx-post="/admin/catalogue/{{ i.id }}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<form class="tag-form" role="group" aria-labelledby="item-{{ i.id }}" hx-post="/admin/catalogue/{{ i.id }}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <p id="item-{{ i.id }}"><bdi dir="ltr">{{ i.code }}</bdi>{% if i.retired %} · {{ tr.msg("catalogue-retired") }}{% endif %}</p>
+<input type="hidden" name="version" value="{{ i.version }}">
 <label>{{ tr.msg("admin-tags-label-fr") }}
 <input name="fr" required maxlength="60" lang="fr" value="{{ i.fr }}"></label>
 <label>{{ tr.msg("admin-tags-label-ar") }}
@@ -43,7 +44,7 @@
 {%- endfor %}
 </select></label>
 <label>{{ tr.msg("catalogue-code") }}
-<input name="code" required maxlength="40" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" dir="ltr" autocomplete="off" aria-describedby="code-help" value="{{ draft.code }}"></label>
+<input name="code" required maxlength="40" pattern="[a-z0-9]+(\-[a-z0-9]+)*" dir="ltr" autocomplete="off" aria-describedby="code-help" value="{{ draft.code }}"></label>
 <p class="hint" id="code-help">{{ tr.msg("catalogue-code-help") }}</p>
 <label>{{ tr.msg("admin-tags-label-fr") }}
 <input name="fr" required maxlength="60" lang="fr" value="{{ draft.fr }}"></label>

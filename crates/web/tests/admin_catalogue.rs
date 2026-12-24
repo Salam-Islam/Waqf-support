@@ -105,7 +105,11 @@ async fn ac_p2_t33_catalogue_screen_needs_right_and_edits() -> R<()> {
     let one = format!("{PAGE}/{id}");
     assert_eq!(post(&app, &one, &agent, "").await?.0, StatusCode::NOT_FOUND);
     assert_eq!(post(&app, &format!("{one}/retire"), &agent, "").await?.0, StatusCode::NOT_FOUND);
-    assert_eq!(post(&app, &one, &admin, "fr=Ecran&ar=y&en=Screen&position=2").await?.0, StatusCode::OK);
+    assert_eq!(post(&app, &one, &admin, "version=1&fr=Ecran&ar=y&en=Screen&position=2").await?.0, StatusCode::OK);
+    let stale = post(&app, &one, &admin, "version=1&fr=z&ar=z&en=z&position=2").await?;
+    assert_eq!(stale.0, StatusCode::CONFLICT);
+    let bad = post(&app, &one, &admin, "version=2&fr=Gardé&ar=y&en=Screen&position=x").await?;
+    assert!(bad.0 == StatusCode::UNPROCESSABLE_ENTITY && bad.1.contains("Gard"), "{}", bad.1);
     assert_eq!(post(&app, &format!("{one}/retire"), &admin, "").await?.0, StatusCode::OK);
     let html = get(&app, PAGE, &admin).await?.1;
     assert!(html.contains(r#"value="Ecran""#) && html.contains("/restore\""), "{html}");
