@@ -24,7 +24,7 @@
 <main id="main" class="suivi">
 <h1>{{ tr.msg("home-title") }}</h1>
 {%- if search %}
-<form class="champ" role="search" method="get" action="/{{ tr.lang() }}/search" target="_blank">
+<form class="champ" role="search" method="get" action="/{{ tr.lang() }}/search" target="_blank" rel="noopener">
 <label for="q">{{ tr.msg("home-search") }}</label>
 <input id="q" name="q" type="search" maxlength="100" dir="auto">
 <div class="gestes"><button type="submit">{{ tr.msg("help-search") }}</button></div>

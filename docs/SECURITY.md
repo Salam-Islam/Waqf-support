@@ -161,7 +161,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   htmx 4 n'évalue aucun code : l'extension `waqf-htmx.js` refuse `eval` (`hx-on`, `js:`) et n'exécute jamais un script reçu ; l'extension `hx-csp` n'est pas utilisée (elle exige des nonces).
 - Page du formulaire du site (P3-T2a, ADR 0024), montrée dans un cadre (iframe) : le site hôte ne peut ni lire ce qui est tapé, ni envoyer à sa place.
   CSP propre : `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types 'none'; frame-ancestors 'self' <sites de widget_origins>`.
-  Seule page de l'outil qu'un autre site peut montrer ; `widget_origins` : 20 origines exactes au plus, joker et séparateurs de CSP refusés au démarrage.
+  Avec l'accueil du cadre (`GET /w/v1/home`, P3-T5 ; sans script : `default-src 'none'; style-src 'self'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'self'; upgrade-insecure-requests; frame-ancestors 'self' <sites de widget_origins>`), seules pages de l'outil qu'un autre site peut montrer ; `widget_origins` : 20 origines exactes au plus, joker et séparateurs de CSP refusés au démarrage.
   Elle est servie par l'origine de l'outil, comme la page de suivi, sans sous-domaine à part : elle ne montre rien de ce qui est reçu, n'insère aucun
   HTML et ne lit aucun cookie. Elle ne pose pas de cookie et **ne stocke aucun jeton ni aucune donnée**, ni chez elle, ni côté site hôte (ni `localStorage`, ni `sessionStorage`).
   Le lien de suivi n'est envoyé que par email (SPEC F-WIDGET-4), ce qui prouve que le demandeur contrôle l'adresse.

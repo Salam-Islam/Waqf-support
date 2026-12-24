@@ -313,6 +313,7 @@ async fn ac_p3_t5_home_keyboard_and_rtl() -> R {
     assert!(page.contains("<label for=\"q\">"));
     let policy = headers.get(header::CONTENT_SECURITY_POLICY).ok_or("sans CSP")?.to_str()?;
     assert!(policy.contains("default-src 'none'"));
+    assert!(policy.contains("form-action 'self'") && !policy.contains("script-src"));
     assert!(policy.ends_with("frame-ancestors 'self' https://www.example.org"));
     Ok(())
 }
