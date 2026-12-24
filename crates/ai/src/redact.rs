@@ -19,6 +19,7 @@ use domain::response::{fold, forbidden, web_like};
 
 use crate::llm::LlmError;
 use crate::personal::{self, Gender, Known};
+use crate::profile::Profile;
 
 /// Le brouillon porte un repère inconnu, inventé ou mal recopié : il ne se montre pas (AI §4, V11). Sans contenu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -442,18 +443,18 @@ fn take_free(spans: &mut Vec<Span>, taken: &mut [bool], text: &[char], (s, e, ki
     }
 }
 
-/// Masque un texte (message d'un contact, extrait d'une conversation) d'au plus `AI_REDACT_MAX_CHARS` caractères.
+/// Masque un texte (message d'un contact, extrait d'une conversation), de la taille que le profil admet au plus.
 /// `known` : le nom et l'adresse du contact déjà en base, à donner à chaque appel (liste vide seulement s'il n'y en a pas).
-pub fn redact(input: &str, known: &[Known<'_>]) -> Result<Redacted, LlmError> {
-    redact_all(&[input], known)?.pop().ok_or(LlmError::RequestTooLarge)
+pub fn redact(profile: &Profile, input: &str, known: &[Known<'_>]) -> Result<Redacted, LlmError> {
+    redact_all(profile, &[input], known)?.pop().ok_or(LlmError::RequestTooLarge)
 }
 
 /// Masque ensemble les messages d'une conversation, rendus dans leur ordre : même valeur, même repère partout, un nom
 /// annoncé ou un genre écrit dans l'un vaut pour tous, et chaque texte masqué rend les valeurs de toute la conversation.
-/// Au plus `AI_REDACT_MESSAGES_MAX` messages et `AI_REDACT_MAX_CHARS` caractères en tout.
-pub fn redact_all(inputs: &[&str], known: &[Known<'_>]) -> Result<Vec<Redacted>, LlmError> {
+/// Au plus `AI_REDACT_MESSAGES_MAX` messages et `Profile::redact_max_chars` caractères en tout.
+pub fn redact_all(profile: &Profile, inputs: &[&str], known: &[Known<'_>]) -> Result<Vec<Redacted>, LlmError> {
     let count: usize = inputs.iter().map(|input| input.chars().count()).sum();
-    if inputs.len() > limits::AI_REDACT_MESSAGES_MAX || count > limits::AI_REDACT_MAX_CHARS {
+    if inputs.len() > limits::AI_REDACT_MESSAGES_MAX || count > profile.redact_max_chars() {
         return Err(LlmError::RequestTooLarge);
     }
     let texts: Vec<Vec<char>> = inputs.iter().map(|input| input.chars().collect()).collect();
@@ -707,7 +708,7 @@ mod tests {
         #[test]
         fn prop_redact_reversible_and_complete((first, mut secrets) in mixed(), (second, more) in mixed()) {
             let texts = [first.as_str(), second.as_str()];
-            let masked = redact_all(&texts, KNOWN).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            let masked = redact_all(&Profile::local(), &texts, KNOWN).map_err(|e| TestCaseError::fail(e.to_string()))?;
             secrets.extend(more);
             for (one, text) in masked.iter().zip(texts) {
                 check_masked(one, text)?;
@@ -724,7 +725,7 @@ mod tests {
         // Alphabet resserré sur les signes qui comptent (chiffres de deux écritures, `@`, `:`, `/`, `[`, `_`, lettres des
         // repères), pour que les cas limites sortent souvent.
         fn prop_redact_reversible_and_complete_on_any_text(text in "[a-zA-Z0-9@:/.w ()+\\-\\[\\]_٣＠\n]{0,60}|\\PC{0,60}") {
-            check_masked(&redact(&text, KNOWN).map_err(|e| TestCaseError::fail(e.to_string()))?, &text)?;
+            check_masked(&redact(&Profile::local(), &text, KNOWN).map_err(|e| TestCaseError::fail(e.to_string()))?, &text)?;
         }
 
         /// Repères entiers, abîmés ou coupés, mêlés à des numéros et à des noms : jamais lus autrement au retour.
@@ -732,7 +733,7 @@ mod tests {
         fn prop_redact_typed_tags_reversible(
             text in "([\\[\\] _\\\\\u{0}-]|TEL|tel|FEMME|NOM|mdp :|x|1|0612345|Mme Ab|[\\[]TEL_1[\\]]|[\\[]FEMME_1[\\]]){0,14}"
         ) {
-            check_masked(&redact(&text, KNOWN).map_err(|e| TestCaseError::fail(e.to_string()))?, &text)?;
+            check_masked(&redact(&Profile::local(), &text, KNOWN).map_err(|e| TestCaseError::fail(e.to_string()))?, &text)?;
         }
     }
 
@@ -843,7 +844,7 @@ mod tests {
             (&format!("{long}\n\nabcd4567efgh"), "[URL_1]\n\nabcd4567efgh"),
         ];
         for (input, expected) in cases {
-            let masked = redact(input, &[])?;
+            let masked = redact(&Profile::local(), input, &[])?;
             assert_eq!(masked.text(), expected, "{input}");
             assert_eq!(masked.original().as_deref(), Ok(input));
         }
@@ -891,7 +892,7 @@ mod tests {
                     && parts.iter().enumerate().all(|(i, p)| p.parse::<u8>().is_ok_and(|n| n < if i == 0 { 24 } else { 60 }))
             };
             prop_assume!(!text.split([' ', '-']).all(time));
-            let masked = redact(&text, &[]).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            let masked = redact(&Profile::local(), &text, &[]).map_err(|e| TestCaseError::fail(e.to_string()))?;
             let left = masked.text().replace("_1]", "").chars().filter(char::is_ascii_digit).count();
             let allowed = if masked.text().contains("[IP_1]") { 6 } else { 0 };
             prop_assert!(left <= allowed, "{} : {}", text, masked.text());
@@ -900,16 +901,20 @@ mod tests {
 
     #[test]
     fn ac_p6_t1_redact_examples() -> Result<(), LlmError> {
-        let masked =
-            redact("Écrivez à ali@example.org ou au 06 12 34 56 78, IBAN FR76 3000 6000 0112 3456 7890 189.", &[])?;
+        let masked = redact(
+            &Profile::local(),
+            "Écrivez à ali@example.org ou au 06 12 34 56 78, IBAN FR76 3000 6000 0112 3456 7890 189.",
+            &[],
+        )?;
         assert_eq!(masked.text(), "Écrivez à [EMAIL_1] ou au [TEL_1], IBAN [NUM_1].");
         // Même valeur, même repère ; les heures, versions et petits codes restent lisibles.
-        let masked = redact("ali@example.org puis ali@example.org, à 17:30, version 6.12, code 12345", &[])?;
+        let masked =
+            redact(&Profile::local(), "ali@example.org puis ali@example.org, à 17:30, version 6.12, code 12345", &[])?;
         assert_eq!(masked.text(), "[EMAIL_1] puis [EMAIL_1], à 17:30, version 6.12, code 12345");
         // Le brouillon du modèle reçoit les valeurs (repère inventé : `ac_p6_t9_unknown_tag_blocks_the_draft`).
         assert_eq!(masked.restore("Votre adresse : [EMAIL_1].").as_deref(), Ok("Votre adresse : ali@example.org."));
         // Un repère déjà présent dans le message n'est pas confondu avec les nôtres.
-        let masked = redact("[EMAIL_1] et a@b.c", &[])?;
+        let masked = redact(&Profile::local(), "[EMAIL_1] et a@b.c", &[])?;
         assert_eq!(masked.text(), "[TXT_1] et [EMAIL_1]");
         assert_eq!(masked.restore(masked.text()).as_deref(), Ok("[EMAIL_1] et a@b.c"));
         let shown = format!("{masked:?}");
@@ -919,7 +924,7 @@ mod tests {
         for plain in
             ["de 17:30 à 18:45 le 16/12, version 6.12.3", "à 17:30:00", "voir a.b.c.d", "123456", "123    4567"]
         {
-            assert_eq!(redact(plain, &[])?.text(), plain);
+            assert_eq!(redact(&Profile::local(), plain, &[])?.text(), plain);
         }
         // Bornes exactes : sept chiffres, quinze (téléphone) et seize (carte) ; `+` compris ; début d'IBAN exact.
         let cases = [
@@ -934,14 +939,17 @@ mod tests {
             ("[TEL_] [TEL_1x [TEL_7]", "[TXT_1] [TXT_2]x [TXT_3]"),
         ];
         for (input, expected) in cases {
-            assert_eq!(redact(input, &[])?.text(), expected, "{input}");
+            assert_eq!(redact(&Profile::local(), input, &[])?.text(), expected, "{input}");
         }
         // Au-delà de la borne, refus sans rien parcourir.
-        assert_eq!(redact(&"@ ".repeat(domain::limits::AI_REDACT_MAX_CHARS), &[]), Err(LlmError::RequestTooLarge));
+        assert_eq!(
+            redact(&Profile::local(), &"@ ".repeat(domain::limits::AI_REDACT_MAX_CHARS), &[]),
+            Err(LlmError::RequestTooLarge)
+        );
         // À la borne, le pire cas reste linéaire (un repère par mot) : borne de temps large, pour un build de debug.
         let start = std::time::Instant::now();
-        redact(&"@ ".repeat(domain::limits::AI_REDACT_MAX_CHARS / 2), &[])?;
-        redact(&"1 a ".repeat(domain::limits::AI_REDACT_MAX_CHARS / 4), &[])?;
+        redact(&Profile::local(), &"@ ".repeat(domain::limits::AI_REDACT_MAX_CHARS / 2), &[])?;
+        redact(&Profile::local(), &"1 a ".repeat(domain::limits::AI_REDACT_MAX_CHARS / 4), &[])?;
         assert!(start.elapsed() < std::time::Duration::from_secs(2));
         Ok(())
     }

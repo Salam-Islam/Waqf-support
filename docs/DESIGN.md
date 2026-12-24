@@ -264,7 +264,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 - Une seule feuille de style écrite à la main pour l'outil, `waqf.css`, servie par l'application avec une empreinte SRI. Les pages publiques (centre
   d'aide, P4-T2a ; suivi d'une demande, P3-T3b) ont la leur, `waqf-aide.css` : mêmes jetons et polices, une colonne de 740 px au plus, texte de 16 px au moins (interligne
   1,9 et aucun italique en arabe), sombre selon le système, imprimée en clair ; aucune carte, aucun ornement ; des
-  boutons pour « Chercher » (P4-T2b), l'avis sur un article (P4-T2c) et la page de suivi (un seul plein).
+  boutons pour « Chercher » (P4-T2b), l'avis sur un article (P4-T2c) la page de suivi et la page du formulaire du site (P3-T2a ; un seul plein, refus sur fond de prudence au-dessus du champ en cause).
   **Aucun framework, aucune ressource externe, aucun style ni script dans la page** (CSP `style-src 'self'`,
   `script-src 'self'`, Trusted Types). Pas d'attribut `style` ni `on…`. Jamais `innerHTML`.
 - Propriétés logiques seulement (`inline-start`, `block-end`…) : la page en arabe se retourne sans règle à part.

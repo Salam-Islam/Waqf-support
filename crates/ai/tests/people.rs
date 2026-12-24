@@ -3,6 +3,7 @@
 
 use ai::llm::LlmError;
 use ai::personal::Known;
+use ai::profile::Profile;
 use ai::redact::{UnknownTag, redact, redact_all};
 use domain::limits::{AI_REDACT_LEARNED_MAX, AI_REDACT_MAX_CHARS, AI_REDACT_MESSAGES_MAX};
 
@@ -10,7 +11,7 @@ type R = Result<(), LlmError>;
 
 fn check(known: &[Known<'_>], cases: &[(&str, &str)]) -> R {
     for (input, expected) in cases {
-        let masked = redact(input, known)?;
+        let masked = redact(&Profile::local(), input, known)?;
         assert_eq!(masked.text(), *expected, "{input}");
         assert_eq!(masked.restore(masked.text()).as_deref(), Ok(*input));
     }
@@ -111,7 +112,7 @@ fn ac_p6_t9_same_person_same_tag() -> R {
     // Le genre trouvé dans le dernier message vaut pour les premiers ; tout message rend les valeurs de tous.
     let texts =
         ["Benali vous écrit, a@example.org", "Karim et Benali, b@example.org", "Mme Benali et M. Karim, a@example.org"];
-    let masked = redact_all(&texts, &[])?;
+    let masked = redact_all(&Profile::local(), &texts, &[])?;
     let shown: Vec<&str> = masked.iter().map(|m| m.text()).collect();
     assert_eq!(
         shown,
@@ -153,7 +154,7 @@ fn ac_p6_t9_same_person_same_tag() -> R {
 
 #[test]
 fn ac_p6_t9_unknown_tag_blocks_the_draft() -> R {
-    let masked = redact("Mme Benali, a@example.org, mdp : Soleil42", &[])?;
+    let masked = redact(&Profile::local(), "Mme Benali, a@example.org, mdp : Soleil42", &[])?;
     assert_eq!(masked.text(), "Mme [FEMME_1], [EMAIL_1], mdp : [SECRET_1]");
     assert_eq!(
         masked.restore("Bonjour Mme [FEMME_1], **[EMAIL_1]** ([note], femme 1, WS-1000).").as_deref(),
@@ -209,7 +210,7 @@ fn ac_p6_t9_unknown_tag_blocks_the_draft() -> R {
 
 #[test]
 fn ac_p6_t9_secret_never_restored() -> R {
-    let masked = redact("mdp : Soleil42, code pin 4821", &[])?;
+    let masked = redact(&Profile::local(), "mdp : Soleil42, code pin 4821", &[])?;
     assert_eq!(masked.restore(masked.text()).as_deref(), Ok("mdp : [SECRET_1], code pin [SECRET_2]"));
     assert!(!format!("{masked:?}").contains("Soleil42"));
     Ok(())
@@ -233,11 +234,11 @@ fn ac_p6_t9_typed_tag_never_reveals_a_value() -> R {
 #[test]
 fn ac_p6_t9_conversation_is_bounded() -> R {
     let (whole, half) = ("a".repeat(AI_REDACT_MAX_CHARS), "a".repeat(AI_REDACT_MAX_CHARS / 2));
-    assert_eq!(redact_all(&[&half, &half], &[])?.len(), 2);
-    assert_eq!(redact_all(&[&whole, "a"], &[]), Err(LlmError::RequestTooLarge));
-    assert_eq!(redact_all(&[""; AI_REDACT_MESSAGES_MAX], &[])?.len(), AI_REDACT_MESSAGES_MAX);
-    assert_eq!(redact_all(&[""; AI_REDACT_MESSAGES_MAX + 1], &[]), Err(LlmError::RequestTooLarge));
-    assert_eq!(redact_all(&[], &[])?, []);
+    assert_eq!(redact_all(&Profile::local(), &[&half, &half], &[])?.len(), 2);
+    assert_eq!(redact_all(&Profile::local(), &[&whole, "a"], &[]), Err(LlmError::RequestTooLarge));
+    assert_eq!(redact_all(&Profile::local(), &[""; AI_REDACT_MESSAGES_MAX], &[])?.len(), AI_REDACT_MESSAGES_MAX);
+    assert_eq!(redact_all(&Profile::local(), &[""; AI_REDACT_MESSAGES_MAX + 1], &[]), Err(LlmError::RequestTooLarge));
+    assert_eq!(redact_all(&Profile::local(), &[], &[])?, []);
 
     // Noms appris : les premiers seulement ; les suivants restent masqués là où ils sont annoncés.
     let name = |n: usize| {
@@ -246,7 +247,7 @@ fn ac_p6_t9_conversation_is_bounded() -> R {
     };
     let mut text: String = (0..=AI_REDACT_LEARNED_MAX).map(|n| format!("Mme {}, ", name(n))).collect();
     text.push_str(&format!("{} {}", name(AI_REDACT_LEARNED_MAX - 1), name(AI_REDACT_LEARNED_MAX)));
-    let masked = redact(&text, &[])?;
+    let masked = redact(&Profile::local(), &text, &[])?;
     let end = format!(
         "[FEMME_{}], [FEMME_{AI_REDACT_LEARNED_MAX}] {}",
         AI_REDACT_LEARNED_MAX + 1,
@@ -257,10 +258,10 @@ fn ac_p6_t9_conversation_is_bounded() -> R {
     // Pires cas linéaires : borne de temps large, pour un build de debug.
     let start = std::time::Instant::now();
     for piece in ["Mme Ab ", "[ ", "TEL_", "[TEL ", "Mme "] {
-        redact(&piece.repeat(AI_REDACT_MAX_CHARS / piece.len()), &[])?;
+        redact(&Profile::local(), &piece.repeat(AI_REDACT_MAX_CHARS / piece.len()), &[])?;
     }
     let many: String = (0..800).map(|n| format!("Mme {} ", name(n))).collect();
-    let masked = redact(&many, &[])?;
+    let masked = redact(&Profile::local(), &many, &[])?;
     let draft = "[ TEL ".repeat(40_000);
     assert_eq!(masked.restore(&draft).as_deref(), Ok(draft.as_str()));
     assert!(start.elapsed() < std::time::Duration::from_secs(3), "{:?}", start.elapsed());
