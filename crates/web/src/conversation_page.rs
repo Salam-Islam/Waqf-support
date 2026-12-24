@@ -221,7 +221,7 @@ struct ConversationPage<'a> {
     files_truncated: bool,
     /// Champ de note interne : seulement pour qui peut en écrire (P1-T10).
     can_note: bool,
-    /// Effacer la personne (D3) : un lien vers sa page.
+    /// Exporter ou effacer les données de la personne (D3) : un lien vers chaque page.
     can_erase: bool,
     /// Collègues qu'une note peut nommer (P1-T10b) : ceux qui traitent les demandes, noms neutralisés.
     note_members: Vec<String>,

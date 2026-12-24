@@ -215,6 +215,16 @@ async fn ac_p0_t8b_reauth_challenge_bound_to_session() -> R<()> {
     let challenge: Value = serde_json::from_str(&body)?;
     assert_eq!(challenge["publicKey"]["allowCredentials"][0]["id"], CRED_ID, "passkeys de l'agent de la session");
 
+    // L'export d'une personne (P2-T8b6) dit laquelle : le jeton ne vaudra que pour elle.
+    for (contact, expected) in [
+        ("", StatusCode::UNPROCESSABLE_ENTITY),
+        (r#","contact":"x""#, StatusCode::UNPROCESSABLE_ENTITY),
+        (r#","contact":"0190a8f0-0000-7000-8000-0000000000c1""#, StatusCode::OK),
+    ] {
+        let asked = format!(r#"{{"purpose":"export_person"{contact}}}"#);
+        assert_eq!(reauth(&app, "/reauth/options", &session, &asked).await?.0, expected, "{asked}");
+    }
+
     // Seconde session du même agent : pas de défi en cours pour elle.
     sqlx::query(
         "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at)

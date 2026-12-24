@@ -23,6 +23,7 @@ mod email_preview;
 mod enrolment;
 mod erase_person;
 mod events;
+mod export_person;
 mod frame;
 mod help_article;
 mod help_center;
@@ -145,6 +146,8 @@ struct AppState {
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
     /// Envois de fichiers joints en cours (P1-T7d1), au plus `REPLY_FILE_UPLOADS_MAX`.
     uploads: Arc<tokio::sync::Semaphore>,
+    /// Export des données d'une personne en cours (P2-T8b6), au plus `CONTACT_EXPORT_SCREENS_AT_ONCE`.
+    person_exports: Arc<tokio::sync::Semaphore>,
     /// Aperçus d'articles en cours (P4-T1f), au plus `ARTICLE_PREVIEWS_MAX`.
     kb_previews: Arc<tokio::sync::Semaphore>,
     /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b) ; sans elle, ils disent qu'ils ne sont pas servis.
@@ -298,6 +301,7 @@ fn build(
         streams: Arc::new(events::Streams::default()),
         blobs: options.blobs,
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),
+        person_exports: Arc::new(tokio::sync::Semaphore::new(limits::CONTACT_EXPORT_SCREENS_AT_ONCE)),
         reports: options.reports,
         help: Arc::new(help_media::Help::new(options.help)),
         contact_form,
@@ -350,6 +354,12 @@ fn build(
         .route(
             "/c/{number}/erase",
             post(erase_person::erase).layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES)).get(erase_person::page),
+        )
+        .route(
+            "/c/{number}/export",
+            post(export_person::export)
+                .layer(DefaultBodyLimit::max(limits::AUTH_BODY_MAX_BYTES))
+                .get(export_person::page),
         )
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/draft", post(draft::save).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))

@@ -982,6 +982,23 @@ settings-warn-never-closed = Automatic closing is set to “never”: requests d
 settings-pace = Closing starts within a minute, deletion within the hour, then in small batches. Setting “never” again stops the rest.
 
 # Effacement d'une personne (P2-T8b2)
+person-export-link = Export their data
+person-export-title = Export a person's data
+person-export-messages = Messages
+person-export-check = First check that the request really comes from this person: they must reply from a confirmed address. Send the file to that address only.
+person-export-holds = The .zip file holds their record, requests, messages, the replies they received, their original emails and the attached files still kept. Do not open these attached files: they are exactly as received.
+person-export-left = Not in the file:
+person-export-notes = our internal notes: { $v };
+person-export-replies = our replies that did not go to them alone: { $v };
+person-export-returned = our replies returned or refused by their mail service: { $v };
+person-export-others = drafts, agent names, messages from other people, our replies in someone else's request and emails not processed yet.
+person-export-after = Once the file is sent, delete it from your computer, including the downloads folder and the bin.
+person-export-confirm = Download the file
+person-export-done = The file has been downloaded. Delete it from your computer once it is sent.
+person-export-error = Nothing was downloaded. Try again.
+person-export-conflict = Nothing was downloaded: this record changed in the meantime. Reload the page.
+person-export-busy = Nothing was downloaded: another export is in progress. Try again in a few minutes.
+person-export-large = Nothing is exported: there are too many messages or files for this page. The person who runs the server can do this export with the command “app contact-export”.
 erase-link = Erase this person
 erase-title = Erase a person
 erase-name = Name

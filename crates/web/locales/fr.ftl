@@ -982,6 +982,23 @@ settings-warn-never-closed = La fermeture automatique est sur « jamais » : les
 settings-pace = La fermeture commence dans la minute, la suppression dans l'heure, puis par petits lots. Remettre « jamais » arrête la suite.
 
 # Effacement d'une personne (P2-T8b2)
+person-export-link = Exporter ses données
+person-export-title = Exporter les données d'une personne
+person-export-messages = Messages
+person-export-check = Vérifiez d'abord que la demande vient bien de cette personne : elle doit répondre depuis une adresse confirmée. N'envoyez le fichier qu'à cette adresse.
+person-export-holds = Le fichier .zip contient sa fiche, ses demandes, ses messages, les réponses qu'elle a reçues, ses emails d'origine et les fichiers joints encore gardés. N'ouvrez pas ces fichiers joints : ils sont tels que reçus.
+person-export-left = Ne sont pas dans le fichier :
+person-export-notes = nos notes internes : { $v } ;
+person-export-replies = nos réponses qui ne sont pas parties à elle seule : { $v } ;
+person-export-returned = nos réponses revenues ou refusées par sa messagerie : { $v } ;
+person-export-others = les brouillons, le nom des agents, les messages d'autres personnes, nos réponses dans la demande de quelqu'un d'autre et les emails pas encore traités.
+person-export-after = Une fois le fichier envoyé, supprimez-le de votre poste, y compris du dossier des téléchargements et de la corbeille.
+person-export-confirm = Télécharger le fichier
+person-export-done = Le fichier est téléchargé. Supprimez-le de votre poste après l'envoi.
+person-export-error = Rien n'a été téléchargé. Réessayez.
+person-export-conflict = Rien n'a été téléchargé : cette fiche a changé entre-temps. Rechargez la page.
+person-export-busy = Rien n'a été téléchargé : un autre export est en cours. Réessayez dans quelques minutes.
+person-export-large = Rien n'est exporté : il y a trop de messages ou de fichiers pour cette page. La personne qui gère le serveur peut faire cet export avec la commande « app contact-export ».
 erase-link = Effacer cette personne
 erase-title = Effacer une personne
 erase-name = Nom

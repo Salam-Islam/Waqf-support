@@ -336,7 +336,8 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   restent.** Les pièces jointes **reçues** ont leur propre règle, inchangée et toujours active : 90 jours après la réception. Une image plus ancienne refuse cette
   table : l'ajouter après une livraison réussie, et la retirer avant un retour arrière. Une image d'avant la migration 0110 ignore les durées de l'application et reprend celles du fichier :
   avant ce retour arrière, retirer aussi `auto_close` et `[retention]` du fichier si le propriétaire a enregistré les siennes. Rejouer l'essai après tout raccourcissement d'une durée.
-- **Exporter les données d'un contact** (droit d'accès, P2-T8b3) : pas encore d'écran, une commande sur le serveur.
+- **Exporter les données d'un contact** (droit d'accès) : depuis une demande de la personne, « Exporter ses données » (page `/c/{numéro}/export`, P2-T8b6, droit D3 et
+  clé), qui télécharge un `.zip`. Si la page dit que c'est trop gros (plus de 64 Mio de fichiers, 5 000 messages ou 1 000 fichiers), la commande sur le serveur (P2-T8b3) :
   1. **Vérifier d'abord que la demande vient bien de la personne** (réponse depuis son adresse connue) : l'export contient toute sa correspondance.
   2. Préparer un dossier fermé à tous les autres (0700 exigé), à l'utilisateur de l'image : `install -d -m 700 -o 65532 -g 65532 /srv/waqf/exports`.
   3. `./waqf-compose run --rm -v /srv/waqf/exports:/exports app contact-export --email - --out /exports/<numéro> /etc/waqf/config.toml`,

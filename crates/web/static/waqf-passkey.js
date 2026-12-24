@@ -17,6 +17,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const owned = document.getElementById("passkeys");
   const member = document.getElementById("team-member");
   const invite = document.getElementById("team-invite");
+  const take = document.getElementById("export-person");
   const invited = document.getElementById("team-invitations");
   if (!form && !reauth && !renew && !owned && !member && !invite && !invited) return;
   const status = document.getElementById("enrol-status");
@@ -64,7 +65,7 @@ document.addEventListener("DOMContentLoaded", () => {
   reauth?.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
-      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose })).json();
+      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: take?.dataset.contact })).json();
       publicKey.challenge = decode(publicKey.challenge);
       for (const c of publicKey.allowCredentials ?? []) c.id = decode(c.id);
       const cred = await navigator.credentials.get({ publicKey });
@@ -185,6 +186,28 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (error) {
       if (error.message === "423") status.textContent = erase.dataset.busy;
       else explain(error, erase.dataset);
+      go.disabled = false;
+    }
+  });
+  // Export des données d'une personne (P2-T8b6) : le fichier est remis au navigateur, un par confirmation.
+  take?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const go = take.querySelector("button");
+    if (go.disabled) return;
+    go.disabled = true;
+    try {
+      const file = URL.createObjectURL(await (await post(location.pathname, { contact: take.dataset.contact })).blob());
+      const link = document.createElement("a");
+      link.href = file;
+      link.download = take.dataset.file;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(file), 60_000);
+      take.hidden = true;
+      status.textContent = take.dataset.done;
+    } catch (error) {
+      const own = { 413: take.dataset.large, 423: take.dataset.busy }[error.message];
+      if (own) status.textContent = own;
+      else explain(error, take.dataset);
       go.disabled = false;
     }
   });
