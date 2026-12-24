@@ -80,7 +80,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-CONTACT-1 | P2-T8b | `ac_p2_t8b_erasure_*` (une par ligne de la liste d'effacement de DATA_MODEL : `ac_p2_t8b_erasure_contacts`, `ac_p2_t8b_erasure_contact_emails`, `ac_p2_t8b_erasure_messages`, `ac_p2_t8b_erasure_conversations`, `ac_p2_t8b_erasure_email_meta`, `ac_p2_t8b_erasure_attachments`, `ac_p2_t8b_erasure_drafts`, `ac_p2_t8b_erasure_reply_files`, `ac_p2_t8b_erasure_outbox_and_outbound_emails`, `ac_p2_t8b_erasure_inbound_emails`, `ac_p2_t8b_erasure_raw_blobs`, `ac_p2_t8b_erasure_planned_tables_absent`, `ac_p2_t8b_erasure_audit_without_personal_data`, `ac_p2_t8b_erasure_replayed_after_restore`), `ac_p2_t8b_search_finds_nothing_after_erasure`, `ac_p2_t8b_inv7_no_personal_data_left` (INV-7), `ac_p2_t8b_inv7_detector_finds_every_trace` et `ac_p2_t8b_inv7_stored_files_carry_their_owner` (témoin positif du détecteur) ; lot 1 (P2-T8b1), écran au lot 2 |
 | AC-SENSITIVE-1 | P1-T8a, P1-T11 | `ac_p1_t8a_every_role_sees_every_request`, `ac_p1_t8a_agent_reassigns_any_request`, `ac_p1_t8a_spam_on_normal_request_stays_open_to_agents_and_unaudited`, `ac_p1_t8a_views_match_status`, `ac_p1_t11_filter_same_for_every_role` |
 | AC-WIDGET-1 | P3-T1 | `ac_p3_t1_rate_limit_429` |
-| AC-WIDGET-2 | P3-T2 | `ac_p3_t2_bundle_under_30kib` (à écrire) |
+| AC-WIDGET-2 | P3-T2 | `ac_p3_t2_scripts_under_30kib` (à écrire) |
 | AC-WIDGET-3 | P3-T2, P3-T3 | `ac_p3_t2_rtl_snapshot` (à écrire), `ac_p3_t3_widget_e2e_fr_ar_en` (à écrire) |
 | AC-WIDGET-4 | P3-T1c | `prop_ack_never_echoes_input` (emails et formulaire), `ac_p3_t1c_form_ack_never_echoes_input` (de la demande à l'email remis) |
 | AC-WIDGET-5 | P3-T1 | `ac_p3_t1_no_token_in_response`, `ac_p3_t1_no_host_storage_e2e` (à écrire) |
