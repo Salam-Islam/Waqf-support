@@ -266,15 +266,21 @@ pub(crate) async fn blocked(tx: &mut Transaction<'_, Postgres>, next: &[u8]) -> 
             .fetch_one(&mut **tx)
             .await?;
     let changes = marks(live.as_bytes(), next)?;
-    Ok(left.iter().any(|d| {
-        changes.iter().any(|m| {
-            m.change == d.change
-                && (m.flow, m.block, m.button) == (d.flow, d.block, d.button)
-                && m.place == d.place.as_deref()
-                && m.response == d.response
-                && m.lang == d.lang
-        })
-    }))
+    Ok(left.iter().any(|d| changes.iter().any(|m| still(d, m))))
+}
+
+/// Vrai si l'écart `m` du futur contenu garde active la marque `d` : le même écart, ou, sur le même bloc, un changement
+/// de sorte ou de sorties d'un côté ou de l'autre. Un texte se compare par sorte de bloc et par rang de bouton : quand
+/// ils changent, le texte fautif peut rester sans que le même écart se voie. Retirer le bloc, lui, suffit.
+fn still(d: &Discarded, m: &Mark) -> bool {
+    let reshaped = |change: &str| matches!(change, "kind" | "links");
+    let same = m.change == d.change
+        && (m.flow, m.block, m.button) == (d.flow, d.block, d.button)
+        && m.place == d.place.as_deref()
+        && m.response == d.response
+        && m.lang == d.lang;
+    let same_block = d.block.is_some() && m.block == d.block && m.change != "block_removed";
+    same || same_block && (reshaped(m.change) || reshaped(&d.change))
 }
 
 /// Un écart écarté par le retour : codes et identifiants, jamais de texte.

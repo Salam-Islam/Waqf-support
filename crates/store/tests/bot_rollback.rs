@@ -5,7 +5,7 @@
 
 use domain::authz::{CanEditBot, CanPublishBot, can_edit_bot, can_publish_bot};
 use domain::bot::Message;
-use domain::bot::graph::{BlockId, BlockKind, FlowId, FlowKind, GraphDraft, GraphOp};
+use domain::bot::graph::{BlockId, BlockKind, Button, FlowId, FlowKind, GraphDraft, GraphOp};
 use domain::response::AllowedLinks;
 use domain::role::Role;
 use domain::{AgentId, BotOpId, Locale, Timestamp, limits};
@@ -631,5 +631,67 @@ async fn ac_p5_t3_graph_publish_and_rollback() -> R {
     }
     assert_eq!(publish(&pool, 202).await, Ok(6));
     assert_eq!(copy_of(&pool, 6).await?, copy_of(&pool, 4).await?);
+    Ok(())
+}
+
+/// Relecture de sécurité de P5-T3e : un texte fautif ne repart pas en ligne parce que le bloc a changé de sorte ou que
+/// le bouton a changé de rang depuis le retour ; retirer le bloc fautif, lui, lève la marque.
+#[tokio::test]
+async fn ac_p5_t3_discarded_text_survives_reshaped_block() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let id = BlockId::new;
+    let text = |t: &str| testkit::bot::message(&[fr()?], t);
+    let tap = |t: &str, to: u32| -> R<Button> {
+        Ok(Button { label: testkit::bot::label(&[fr()?], t)?, next: Some(BlockId::new(to)?) })
+    };
+    let say = |t: &str| -> R<BlockKind> { Ok(BlockKind::Message { text: text(t)?, next: Some(BlockId::new(2)?) }) };
+    let ask = |t: &str| -> R<BlockKind> {
+        Ok(BlockKind::Buttons { text: text(t)?, buttons: vec![tap("Oui", 3)?, tap("Non", 4)?] })
+    };
+    let mut n = 100;
+    let mut act = async |gestures: Vec<GraphOp>| -> R<u32> {
+        for gesture in gestures {
+            let revision = bot::draft(&mut conn).await?.ok_or("aucun changement")?.revision();
+            bot::apply(&mut conn, &editor()?, op(n)?, revision, gesture, now()?).await?;
+            n += 1;
+        }
+        n += 1;
+        Ok(n - 1)
+    };
+    let set = |block: u32, kind: BlockKind| -> R<Vec<GraphOp>> { Ok(vec![GraphOp::SetBlock { id: id(block)?, kind }]) };
+    // Version 3 : un message (bloc 5) avant les boutons. Version 4 : son texte est fautif, puis retour à la 3.
+    let link = |to: u32| -> R<GraphOp> { Ok(GraphOp::Link { from: id(1)?, exit: 0, to: Some(id(to)?) }) };
+    let added = vec![GraphOp::NewBlock { flow: FlowId::new(1)?, kind: say("Bon.")? }, link(5)?];
+    assert_eq!(publish(&pool, act(added).await?).await, Ok(3));
+    assert_eq!(publish(&pool, act(set(5, say("Fautif.")?)?).await?).await, Ok(4));
+    assert_eq!(rollback(&pool, 10, 3).await, Ok(5));
+    // Le bloc devient des boutons et garde le texte fautif (`kind` et `links`, sans `text`) : toujours bloqué.
+    let refused = Err(BotStoreError::Discarded);
+    assert_eq!(publish(&pool, act(set(5, ask("Fautif.")?)?).await?).await, refused);
+    // Le bloc fautif retiré : la mise en ligne reprend.
+    let removed = vec![link(2)?, GraphOp::RemoveBlock { id: id(5)? }];
+    assert_eq!(publish(&pool, act(removed).await?).await, Ok(6));
+
+    // Sens inverse : la sorte est marquée, puis le bloc reprend sa sorte avec un autre texte.
+    let added = vec![GraphOp::NewBlock { flow: FlowId::new(1)?, kind: say("Bon.")? }, link(6)?];
+    assert_eq!(publish(&pool, act(added).await?).await, Ok(7));
+    assert_eq!(publish(&pool, act(set(6, ask("Bon.")?)?).await?).await, Ok(8));
+    assert_eq!(rollback(&pool, 11, 7).await, Ok(9));
+    assert_eq!(publish(&pool, act(set(6, say("Autre faute.")?)?).await?).await, refused);
+    assert_eq!(publish(&pool, act(set(6, say("Bon.")?)?).await?).await, Ok(10));
+
+    // Rang : le libellé fautif, marqué au rang 1, passe au rang 2 derrière le bon.
+    let menu = |labels: &[&str]| -> R<BlockKind> {
+        let buttons = labels.iter().map(|l| tap(l, 4)).collect::<R<_>>()?;
+        Ok(BlockKind::Buttons { text: text("Quel souci ?")?, buttons })
+    };
+    let answer = vec![GraphOp::RemoveBlock { id: id(3)? }, set(2, menu(&["Compte", "Bon"])?)?.remove(0)];
+    assert_eq!(publish(&pool, act(answer).await?).await, Ok(11));
+    assert_eq!(publish(&pool, act(set(2, menu(&["Compte", "Fautif"])?)?).await?).await, Ok(12));
+    assert_eq!(rollback(&pool, 12, 11).await, Ok(13));
+    assert_eq!(publish(&pool, act(set(2, menu(&["Compte", "Bon", "Fautif"])?)?).await?).await, refused);
+    assert_eq!(publish(&pool, act(set(2, menu(&["Compte", "Bon"])?)?).await?).await, Ok(14));
     Ok(())
 }
