@@ -82,6 +82,8 @@ struct Row {
     state: &'static str,
     draft: bool,
     live: bool,
+    /// En ligne et non échu : son avancement peut changer.
+    running: bool,
 }
 
 #[derive(Template)]
@@ -138,13 +140,14 @@ fn row(tr: &i18n::Tr<'_>, bulletin: &Bulletin, now: Timestamp) -> Option<Row> {
         state: state_key(bulletin.state, now),
         draft: bulletin.state == BulletinState::Draft,
         live: matches!(bulletin.state, BulletinState::Live { .. }),
+        running: bulletin.state.served(now),
     })
 }
 
 async fn show(state: &AppState, headers: &HeaderMap, editor: &Editor, said: Said) -> Response {
     let read = async {
         let mut conn = state.pool.acquire().await.map_err(BulletinsError::from)?;
-        bulletins::list(&mut conn).await
+        bulletins::list(&mut conn, state.clock.now()).await
     };
     let listed = match read.await {
         Ok(listed) => listed,

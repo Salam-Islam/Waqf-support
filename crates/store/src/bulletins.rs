@@ -146,7 +146,7 @@ pub async fn step(
             let lasts = lasts.map(|h| ExpectedHours::new(h.into())).transpose().map_err(corrupt)?;
             (before.published(phase, lasts, now)?, "bulletin.published")
         }
-        Step::Advance(phase) => (before.advanced(phase)?, "bulletin.advanced"),
+        Step::Advance(phase) => (before.advanced(phase, now)?, "bulletin.advanced"),
         Step::Resolve => (before.resolved()?, "bulletin.resolved"),
     };
     let (status, ends_at) = match after {
@@ -175,15 +175,20 @@ pub async fn step(
 }
 
 /// Pour l'équipe : ceux en ligne d'abord (ils ne sortent jamais de la liste), puis les plus récents.
-pub async fn list(conn: &mut PgConnection) -> Result<Vec<Bulletin>, BulletinsError> {
+pub async fn list(conn: &mut PgConnection, now: Timestamp) -> Result<Vec<Bulletin>, BulletinsError> {
     let sql = format!(
         "SELECT {COLUMNS}, t.locale, t.title, t.message, t.workaround
-         FROM (SELECT *, published_at IS NOT NULL AND status <> 'resolved' AS live FROM bulletins
+         FROM (SELECT *, published_at IS NOT NULL AND status <> 'resolved'
+                 AND (ends_at IS NULL OR ends_at > to_timestamp(0) + $2 * interval '1 microsecond') AS live FROM bulletins
                ORDER BY live DESC, created_at DESC, id DESC LIMIT $1) b
          JOIN bulletin_texts t ON t.bulletin_id = b.id
          ORDER BY b.live DESC, b.created_at DESC, b.id DESC, t.locale"
     );
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(limits::BULLETINS_LISTED_MAX).fetch_all(conn).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(limits::BULLETINS_LISTED_MAX)
+        .bind(now.as_unix_micros())
+        .fetch_all(conn)
+        .await?;
     let mut bulletins: Vec<Bulletin> = Vec::new();
     for row in &rows {
         let id = BulletinId::parse(row.try_get("id")?).map_err(corrupt)?;
@@ -213,7 +218,7 @@ pub async fn list(conn: &mut PgConnection) -> Result<Vec<Bulletin>, BulletinsErr
 
 /// Ceux que le public voit à `now`, les plus graves d'abord (AC-BULLETIN-1) ; l'affichage vient avec le lot b.
 pub async fn served(conn: &mut PgConnection, now: Timestamp) -> Result<Vec<Bulletin>, BulletinsError> {
-    let mut served = list(conn).await?;
+    let mut served = list(conn, now).await?;
     served.retain(|b| b.state.served(now));
     served.sort_by_key(|b| std::cmp::Reverse(b.severity.get()));
     Ok(served)

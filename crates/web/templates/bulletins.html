@@ -35,6 +35,7 @@
 {%- endif %}
 {%- if may_publish && (r.draft || r.live) %}
 <div class="gestes-article">
+{%- if r.draft || r.running %}
 <form method="post" action="/kb/bulletins/{{ r.id }}/{% if r.draft %}publish{% else %}advance{% endif %}" hx-post="/kb/bulletins/{{ r.id }}/{% if r.draft %}publish{% else %}advance{% endif %}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="expected" value="{{ r.revision }}">
 <label>{{ tr.msg("kb-bulletin-phase") }}
@@ -45,6 +46,7 @@
 </select></label>
 <button class="btn-2" aria-describedby="name-{{ r.id }}">{% if r.draft %}{{ tr.msg("kb-bulletin-publish") }}{% else %}{{ tr.msg("kb-bulletin-update") }}{% endif %}</button>
 </form>
+{%- endif %}
 {%- if r.live %}
 <form method="post" action="/kb/bulletins/{{ r.id }}/resolve" hx-post="/kb/bulletins/{{ r.id }}/resolve" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="expected" value="{{ r.revision }}">
