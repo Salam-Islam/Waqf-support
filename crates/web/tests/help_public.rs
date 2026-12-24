@@ -1,0 +1,817 @@
+//! P4-T2a : le centre d'aide public par HTTP. Surtout ce que le public ne doit pas voir. Données inventées.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Request, StatusCode};
+use domain::{AgentId, Timestamp, limits};
+use futures_util::StreamExt;
+use sqlx::PgPool;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings};
+
+type R<T = ()> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+const NOW: i64 = 1_798_000_000_000_000;
+const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000b";
+const FRENCH: &str = "0190a8f0-0000-7000-8000-0000000000f1";
+const ARABIC: &str = "0190a8f0-0000-7000-8000-0000000000a1";
+const IMAGE: &str = "0190a8f0-0000-7000-8000-0000000000e1";
+const PAGE: &str = "/fr/ecran/veille";
+
+fn app(pool: &PgPool, help: HelpCenter) -> R<Router> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router_with_help(settings, pool.clone(), clock, help)?)
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|v| v.to_str().ok())
+    }
+    fn html(&self) -> R<&str> {
+        Ok(std::str::from_utf8(&self.body)?)
+    }
+}
+
+async fn get(app: &Router, uri: &str, extra: &[(&str, &str)]) -> R<Reply> {
+    let mut req = Request::get(uri).header("x-waqf-client-ip", "192.0.2.1");
+    for (name, value) in extra {
+        req = req.header(*name, *value);
+    }
+    let (parts, body) = app.clone().oneshot(req.body(Body::empty())?).await?.into_parts();
+    Ok(Reply { status: parts.status, headers: parts.headers, body: read(body).await? })
+}
+
+/// Le corps, morceau par morceau : comme sur une connexion, un morceau lu est rendu avant de demander le suivant.
+async fn read(body: Body) -> R<Vec<u8>> {
+    let (mut stream, mut all) = (body.into_data_stream(), Vec::new());
+    while let Some(bytes) = stream.next().await {
+        all.extend_from_slice(&bytes?);
+    }
+    Ok(all)
+}
+
+/// Un article et sa version `number`, mise en ligne. `source` : version de l'original pour une traduction.
+async fn publish(
+    pool: &PgPool,
+    id: &str,
+    place: (&str, &str),
+    text: (&str, &str),
+    number: i32,
+    source: Option<i32>,
+) -> R {
+    let (title, body) = text;
+    sqlx::query(
+        "INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, source_version, author_id, updated_at)
+         SELECT $1::uuid, (SELECT id FROM kb_collections), CASE WHEN $6::int IS NULL THEN $1::uuid ELSE $7::uuid END,
+                $2, $3, $4, $5, $6, $8::uuid, now() ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(id)
+    .bind(place.0)
+    .bind(place.1)
+    .bind(title)
+    .bind(body)
+    .bind(source)
+    .bind(FRENCH)
+    .bind(AGENT)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO article_versions (article_id, number, title, body_md, source_version, author_id, created_at,
+                                       products, platforms, app_version_range, authority)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6::uuid, '2026-12-23T23:30:00Z', '{tv}', '{android}', '>=6.2,<7', 'official')",
+    )
+    .bind(id)
+    .bind(number)
+    .bind(title)
+    .bind(body)
+    .bind(source)
+    .bind(AGENT)
+    .execute(pool)
+    .await?;
+    sqlx::query("UPDATE articles SET status = 'published', live_version = $2 WHERE id = $1::uuid")
+        .bind(id)
+        .bind(number)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+async fn seed(pool: &PgPool) -> R {
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'z@example.org', 'Zaynab', 'agent')",
+    )
+    .bind(AGENT)
+    .execute(pool)
+    .await?;
+    sqlx::query(r#"INSERT INTO kb_collections (slug, titles) VALUES ('ecran', '{"fr":"L’écran","ar":"الشاشة"}')"#)
+        .execute(pool)
+        .await?;
+    publish(
+        pool,
+        FRENCH,
+        ("fr", "veille"),
+        ("L'écran <s'éteint>", "Un \"mot\" & <b>deux</b>.\n\n## Régler\n\nFin."),
+        1,
+        None,
+    )
+    .await
+}
+
+async fn sql(pool: &PgPool, query: &'static str) -> R {
+    sqlx::query(query).execute(pool).await?;
+    Ok(())
+}
+
+/// Éteint (le défaut) : la même réponse que n'importe quelle adresse absente.
+#[tokio::test]
+async fn ac_p4_t2_off_answers_nothing() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::default())?;
+    for uri in [PAGE, "/fr/ecran/inconnu", "/ZZZZ/a/b", "/fr/ecran/%FF"] {
+        let reply = get(&app, uri, &[]).await?;
+        assert_eq!((reply.status, reply.body.len()), (StatusCode::NOT_FOUND, 0), "{uri}");
+        assert_eq!(reply.header("x-robots-tag"), None, "{uri}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p4_t2_article_page_is_complete_and_escaped() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let reply = get(&app, PAGE, &[("host", "evil.example"), ("accept-language", "ar")]).await?;
+    let html = reply.html()?;
+    assert_eq!(reply.status, StatusCode::OK, "{html}");
+    for expected in [
+        r#"<html lang="fr" dir="ltr">"#,
+        "<h1>L&#39;écran &#60;s&#39;éteint&#62;</h1>",
+        r#"<link rel="canonical" href="https://support.example.org/fr/ecran/veille">"#,
+        r#"<link rel="alternate" hreflang="fr" href="https://support.example.org/fr/ecran/veille">"#,
+        r#"<link rel="alternate" hreflang="x-default" href="https://support.example.org/fr/ecran/veille">"#,
+        r#"<meta name="description" content="Un &#34;mot&#34; &#38; deux. Fin.">"#,
+        "<bdi>L’écran</bdi>",
+        "Mis à jour le 23 décembre 2026",
+        r#"<time datetime="2026-12-23">"#,
+        "Information officielle",
+        "<bdi>tv, android</bdi>",
+        "À partir de la version 6.2",
+        "Avant la version 7",
+        r#"<h2 id="s-régler">Régler</h2>"#,
+    ] {
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
+    assert_eq!(html.matches("<h1").count(), 1);
+    // Ni nom ni identifiant d'agent, ni outil de l'équipe, ni jeton, ni script qui s'exécute, ni autre origine.
+    for absent in [
+        "Zaynab",
+        AGENT,
+        FRENCH,
+        "csrf",
+        "/login",
+        "/inbox",
+        ".js",
+        "waqf.css",
+        "evil.example",
+        "noindex",
+        "<form",
+        "Langues de cette page",
+        "en retard",
+        "style=",
+    ] {
+        assert!(!html.contains(absent), "{absent} : {html}");
+    }
+    assert_eq!(html.matches("<script").count(), 1);
+    let json = html.split(r#"<script type="application/ld+json">"#).nth(1).and_then(|s| s.split("</script>").next());
+    let json: serde_json::Value = serde_json::from_str(json.ok_or("données structurées")?)?;
+    assert_eq!(json["@type"], "Article");
+    assert_eq!(json["headline"], "L'écran <s'éteint>");
+    assert_eq!(json["inLanguage"], "fr");
+    assert_eq!(json["dateModified"], "2026-12-23");
+    assert_eq!(json["mainEntityOfPage"], "https://support.example.org/fr/ecran/veille");
+    // Aucun cookie ; en cache cinq minutes ; relisible par son ETag ; en-têtes de sécurité de tout l'outil.
+    assert_eq!((reply.header("set-cookie"), reply.header("x-robots-tag")), (None, None));
+    assert_eq!(reply.header("cache-control"), Some("public, max-age=300"));
+    assert!(reply.header("content-security-policy").is_some_and(|csp| csp.contains("script-src 'self'")));
+    let tag = reply.header("etag").ok_or("etag")?;
+    let again = get(&app, PAGE, &[("if-none-match", tag)]).await?;
+    assert_eq!((again.status, again.body.len()), (StatusCode::NOT_MODIFIED, 0));
+    // Un cookie, même de session, ne change rien à la page.
+    let with_cookie = get(&app, PAGE, &[("cookie", "__Host-sid=x; __Host-waqf-lang=ar")]).await?;
+    assert_eq!(with_cookie.body, reply.body);
+    // La feuille de style de la page est servie sous son empreinte (`ac_p4_t2_stylesheet_small_and_on_tokens`).
+    sql(
+        &pool,
+        "UPDATE article_versions SET app_version_range = NULL, products = '{}', platforms = '{}', authority = 'team'",
+    )
+    .await?;
+    let plain = get(&app, PAGE, &[]).await?;
+    let html = plain.html()?;
+    assert!(html.contains("Rédigé par l&#39;équipe du support"), "{html}");
+    for absent in ["Information officielle", "Concerne", "version"] {
+        assert!(!html.contains(absent), "{absent} : {html}");
+    }
+    assert_ne!(plain.header("etag"), reply.header("etag"));
+    Ok(())
+}
+
+/// Traduction arabe : sens, liens entre langues, note de retard ; elle reste en ligne si l'original est retiré.
+#[tokio::test]
+async fn ac_p4_t2_arabic_page_and_language_links() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    publish(&pool, ARABIC, ("ar", "sukun"), ("سكون الشاشة", "نص"), 1, Some(1)).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let arabic = get(&app, "/ar/ecran/sukun", &[]).await?;
+    let html = arabic.html()?;
+    for expected in [
+        r#"<html lang="ar" dir="rtl">"#,
+        r#"<link rel="canonical" href="https://support.example.org/ar/ecran/sukun">"#,
+        r#"<link rel="alternate" hreflang="fr" href="https://support.example.org/fr/ecran/veille">"#,
+        r#"<link rel="alternate" hreflang="ar" href="https://support.example.org/ar/ecran/sukun">"#,
+        r#"<link rel="alternate" hreflang="x-default" href="https://support.example.org/fr/ecran/veille">"#,
+        r#"<a href="/fr/ecran/veille" lang="fr" hreflang="fr" dir="ltr">Français</a>"#,
+        r#"<a href="/ar/ecran/sukun" lang="ar" hreflang="ar" dir="rtl" aria-current="page">العربية</a>"#,
+        "<bdi>الشاشة</bdi>",
+        "آخر تحديث: 23 ديسمبر 2026",
+    ] {
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
+    let late = "قد تكون هذه الترجمة أقدم";
+    assert!(!html.contains(late), "{html}");
+    publish(&pool, FRENCH, ("fr", "veille"), ("Autre", "autre"), 2, None).await?;
+    assert!(get(&app, "/ar/ecran/sukun", &[]).await?.html()?.contains(late));
+    sql(&pool, "UPDATE articles SET live_version = NULL, status = 'draft' WHERE locale = 'fr'").await?;
+    let alone = get(&app, "/ar/ecran/sukun", &[]).await?;
+    assert_eq!(alone.status, StatusCode::OK);
+    assert!(
+        !alone.html()?.contains("x-default") && !alone.html()?.contains("/fr/"),
+        "l'original retiré n'est pas cité"
+    );
+    Ok(())
+}
+
+/// Une langue où l'outil n'est pas traduit : l'article dans sa langue, les mots autour en anglais, et ils le disent.
+#[tokio::test]
+async fn ac_p4_t2_language_without_interface() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    publish(&pool, ARABIC, ("fa", "saat"), ("ساعت", "متن"), 1, Some(1)).await?;
+    let reply = get(&app(&pool, HelpCenter::Public)?, "/fa/ecran/saat", &[]).await?;
+    let html = reply.html()?;
+    for expected in [
+        r#"<html lang="fa" dir="rtl">"#,
+        r#"<ul class="infos" role="list" lang="en" dir="ltr">"#,
+        "Updated 23 December 2026",
+        r#"dir="rtl" aria-current="page">fa</a>"#,
+        r#"<li lang="fr"><a href="/fa/ecran"><bdi>L’écran</bdi></a></li>"#,
+        r##"<a class="saut" href="#main" lang="en" dir="ltr">Skip"##,
+        r#"<p class="marque" lang="en" dir="ltr">"#,
+        r#"<nav aria-label="You are here" lang="en">"#,
+        r#"<nav aria-label="Languages of this page" lang="en">"#,
+        r#"<li lang="en" dir="ltr"><a href="/fa">Help centre</a></li>"#,
+    ] {
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
+    let app = app(&pool, HelpCenter::Public)?;
+    let home = get(&app, "/fa", &[]).await?;
+    for expected in [r#"<html lang="fa" dir="rtl">"#, r#"<title lang="en" dir="ltr">"#, r#"<h1 lang="en" dir="ltr">"#] {
+        assert!(home.html()?.contains(expected), "{expected} : {}", home.html()?);
+    }
+    let shelf = get(&app, "/fa/ecran", &[]).await?;
+    for expected in [r#"<nav aria-label="You are here" lang="en">"#, r#"<li lang="en" dir="ltr"><a href="/fa">"#] {
+        assert!(shelf.html()?.contains(expected), "{expected} : {}", shelf.html()?);
+    }
+    Ok(())
+}
+
+/// Une seule borne de version : l'autre ne s'affiche pas.
+#[tokio::test]
+async fn ac_p4_t2_one_sided_version_ranges() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let (since, before) = ("À partir de la version 6.2", "Avant la version 7");
+    for (range, shown, hidden) in [(">=6.2", since, "Avant la version"), ("<7", before, "À partir de la version")] {
+        sqlx::query("UPDATE article_versions SET app_version_range = $1").bind(range).execute(&pool).await?;
+        let page = get(&app, PAGE, &[]).await?;
+        assert!(page.html()?.contains(shown) && !page.html()?.contains(hidden), "{range} : {}", page.html()?);
+    }
+    Ok(())
+}
+
+/// Brouillon, archivé, hors période, inconnu, adresse mal écrite : exactement la même réponse, et rien du brouillon.
+#[tokio::test]
+async fn ac_p4_t2_hidden_and_unknown_answer_the_same() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    assert_eq!(get(&app, PAGE, &[]).await?.status, StatusCode::OK, "rendu gardé en mémoire");
+    let unknown = get(&app, "/fr/ecran/inconnu", &[]).await?;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_eq!(unknown.header("cache-control"), Some("no-store"));
+    let html = unknown.html()?;
+    assert!(html.contains(r#"<html lang="fr" dir="ltr">"#) && html.contains("<h1>Page introuvable</h1>"), "{html}");
+    assert!(html.contains("noindex") && !html.contains("canonical") && !html.contains("<script"), "{html}");
+    let unknown_body = unknown.body.clone();
+    for uri in ["/fr/autre/veille", "/fr/ecran/VEILLE", "/fr/ecran/..veille", "/fr/%3Cb%3E/veille"] {
+        let reply = get(&app, uri, &[]).await?;
+        assert_eq!((reply.status, &reply.body), (StatusCode::NOT_FOUND, &unknown_body), "{uri}");
+    }
+    for hidden in [
+        "UPDATE articles SET live_version = NULL, status = 'draft', title = 'SECRET', body_md = 'SECRET'",
+        "UPDATE articles SET status = 'review'",
+        "UPDATE articles SET status = 'archived'",
+        "UPDATE articles SET status = 'published', live_version = 1",
+    ] {
+        sql(&pool, hidden).await?;
+        if hidden.ends_with("live_version = 1") {
+            sql(&pool, "UPDATE article_versions SET valid_until = '2020-01-01Z'").await?;
+        }
+        let reply = get(&app, PAGE, &[]).await?;
+        assert_eq!((reply.status, &reply.body), (StatusCode::NOT_FOUND, &unknown_body), "{hidden}");
+    }
+    // Une langue inconnue de l'outil, ou qui n'en est pas une : la page en anglais ; l'arabe en arabe.
+    for (uri, tag) in [
+        ("/ar/ecran/x", r#"<html lang="ar" dir="rtl">"#),
+        ("/zz/ecran/x", r#"<html lang="en" dir="ltr">"#),
+        ("/FR/ecran/veille", r#"<html lang="en" dir="ltr">"#),
+        ("/fr-FR/ecran/veille", r#"<html lang="en" dir="ltr">"#),
+        ("/toolong/ecran/x", r#"<html lang="en" dir="ltr">"#),
+        ("/fr/ecran/%FF", r#"<html lang="en" dir="ltr">"#),
+    ] {
+        let reply = get(&app, uri, &[]).await?;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
+        assert!(reply.html()?.contains(tag), "{uri} : {}", reply.html()?);
+    }
+    Ok(())
+}
+
+/// `preview` : la même page, interdite aux moteurs de recherche par l'en-tête et par la balise.
+#[tokio::test]
+async fn ac_p4_t2_preview_not_indexed() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Preview)?;
+    for (uri, status) in [(PAGE, StatusCode::OK), ("/fr/ecran/x", StatusCode::NOT_FOUND)] {
+        let reply = get(&app, uri, &[]).await?;
+        assert_eq!((reply.status, reply.header("x-robots-tag")), (status, Some("noindex, nofollow")), "{uri}");
+        assert!(reply.html()?.contains(r#"<meta name="robots" content="noindex, nofollow">"#), "{uri}");
+    }
+    Ok(())
+}
+
+/// Aucune adresse de l'outil n'est cachée par une langue : allumer le centre d'aide ne change la réponse d'aucune route.
+#[tokio::test]
+async fn ac_p4_t2_tool_routes_keep_priority() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let (off, on) = (app(&pool, HelpCenter::Off)?, app(&pool, HelpCenter::Public)?);
+    let source = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"))?;
+    let paths: Vec<String> = source
+        .split(".route(")
+        .skip(1)
+        .filter_map(|r| r.trim_start().strip_prefix('"')?.split('"').next())
+        .filter(|path| !path.starts_with("/{lang}"))
+        .map(|path| path.replace("{number}", "WS-1").replace(['{', '}'], ""))
+        .collect();
+    assert!(paths.len() > 60 && paths.iter().any(|p| p == "/c/WS-1/history"), "{paths:?}");
+    for path in &paths {
+        let (before, after) = (get(&off, path, &[]).await?, get(&on, path, &[]).await?);
+        assert_eq!((before.status, before.header("location")), (after.status, after.header("location")), "{path}");
+        assert!(!after.html()?.contains("waqf-aide.css"), "{path}");
+    }
+    // Une langue tient en 2 ou 3 lettres : aucun article ne peut se ranger sous `/c/…`.
+    assert!(domain::Locale::parse("c").is_err());
+    Ok(())
+}
+
+/// Accueil et collection : les articles en ligne dans cette langue, et rien d'autre ; vide, la page n'existe pas.
+#[tokio::test]
+async fn ac_p4_t2_lists_only_live_articles() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let on = app(&pool, HelpCenter::Public)?;
+    let home = get(&on, "/fr", &[]).await?;
+    let html = home.html()?;
+    for expected in [
+        r#"<html lang="fr" dir="ltr">"#,
+        r#"<title lang="fr" dir="ltr">Toutes les réponses | Centre d&#39;aide</title>"#,
+        r#"<link rel="canonical" href="https://support.example.org/fr">"#,
+        r#"<h1 lang="fr" dir="ltr">Centre d&#39;aide</h1>"#,
+        r#"<h2 lang="fr"><a href="/fr/ecran"><bdi>L’écran</bdi></a></h2>"#,
+        r#"<li><a href="/fr/ecran/veille">L&#39;écran &#60;s&#39;éteint&#62;</a></li>"#,
+    ] {
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
+    assert!(!html.contains("Langues de cette page") && !html.contains("<script"), "{html}");
+    assert_eq!((home.header("set-cookie"), home.header("cache-control")), (None, Some("public, max-age=300")));
+    let tag = home.header("etag").ok_or("etag")?;
+    assert_eq!(get(&on, "/fr", &[("if-none-match", tag)]).await?.status, StatusCode::NOT_MODIFIED);
+
+    publish(&pool, ARABIC, ("ar", "sukun"), ("سكون", "نص"), 1, Some(1)).await?;
+    let shelf = get(&on, "/ar/ecran", &[]).await?;
+    let html = shelf.html()?;
+    for expected in [
+        r#"<html lang="ar" dir="rtl">"#,
+        "<title>الشاشة | مركز المساعدة</title>",
+        r#"<h1 lang="ar"><bdi>الشاشة</bdi></h1>"#,
+        r#"<li lang="ar" dir="rtl"><a href="/ar">مركز المساعدة</a></li>"#,
+        r#"<link rel="canonical" href="https://support.example.org/ar/ecran">"#,
+        r#"<link rel="alternate" hreflang="fr" href="https://support.example.org/fr/ecran">"#,
+        r#"<a href="/fr/ecran" lang="fr" hreflang="fr" dir="ltr">Français</a>"#,
+        r#"<li><a href="/ar/ecran/sukun">سكون</a></li>"#,
+    ] {
+        assert!(html.contains(expected), "{expected} : {html}");
+    }
+    assert!(!html.contains("éteint"), "le titre d'une autre langue : {html}");
+    assert_eq!(html.matches("<h1").count(), 1);
+    // Le fil d'Ariane d'un article y mène.
+    let article = get(&on, "/ar/ecran/sukun", &[]).await?;
+    for link in [r#"<a href="/ar">"#, r#"<a href="/ar/ecran">"#] {
+        assert!(article.html()?.contains(link), "{link}");
+    }
+
+    let unknown = get(&on, "/fr/ecran/inconnu", &[]).await?.body;
+    sql(&pool, "UPDATE articles SET live_version = NULL, status = 'draft', title = 'SECRET' WHERE locale = 'fr'")
+        .await?;
+    for uri in ["/fr", "/fr/ecran", "/fr/autre", "/fr/ECRAN"] {
+        let reply = get(&on, uri, &[]).await?;
+        assert_eq!((reply.status, &reply.body), (StatusCode::NOT_FOUND, &unknown), "{uri}");
+    }
+    for uri in ["/FR", "/toolong", "/%FF", "/de/%FF", "/favicon.ico"] {
+        assert_eq!(get(&on, uri, &[]).await?.status, StatusCode::NOT_FOUND, "{uri}");
+    }
+    let preview = get(&app(&pool, HelpCenter::Preview)?, "/ar", &[]).await?;
+    assert!(preview.html()?.contains(r#"content="noindex, nofollow""#) && preview.header("x-robots-tag").is_some());
+    for uri in ["/ar", "/ar/ecran"] {
+        let off = get(&app(&pool, HelpCenter::Off)?, uri, &[]).await?;
+        assert_eq!((off.status, off.body.len()), (StatusCode::NOT_FOUND, 0), "{uri}");
+    }
+    Ok(())
+}
+
+/// Au-delà de la limite par IP : 429 lisible ; une autre IP n'est pas touchée ; sans IP sûre, 400.
+#[tokio::test]
+async fn ac_p4_t2_pages_limited_per_ip() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    for _ in 0..limits::HELP_PAGES_MAX_PER_IP {
+        assert_eq!(get(&app, "/fr/a/A", &[]).await?.status, StatusCode::NOT_FOUND);
+    }
+    let limited = get(&app, PAGE, &[]).await?;
+    assert_eq!((limited.status, limited.header("retry-after")), (StatusCode::TOO_MANY_REQUESTS, Some("60")));
+    assert!(limited.html()?.contains("Page indisponible pour le moment"), "{}", limited.html()?);
+    let other = Request::get(PAGE).header("x-waqf-client-ip", "192.0.2.2").body(Body::empty())?;
+    assert_eq!(app.clone().oneshot(other).await?.status(), StatusCode::OK);
+    let unknown = Request::get(PAGE).body(Body::empty())?;
+    assert_eq!(app.clone().oneshot(unknown).await?.status(), StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+/// Une limite de plus par réseau : changer d'adresse dans le même réseau ne la contourne pas.
+#[tokio::test]
+async fn ac_p4_t2_limited_per_network() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let ask = async |uri: &str, ip: String| -> R<StatusCode> {
+        let req = Request::get(uri).header("x-waqf-client-ip", ip).body(Body::empty())?;
+        Ok(app.clone().oneshot(req).await?.status())
+    };
+    for host in 0..limits::HELP_PAGES_MAX_PER_PREFIX / limits::HELP_PAGES_MAX_PER_IP {
+        for _ in 0..limits::HELP_PAGES_MAX_PER_IP {
+            assert_eq!(ask("/fr/a/A", format!("198.51.100.{host}")).await?, StatusCode::NOT_FOUND);
+        }
+    }
+    assert_eq!(ask(PAGE, "198.51.100.200".to_owned()).await?, StatusCode::TOO_MANY_REQUESTS, "même réseau");
+    assert_eq!(ask(PAGE, "203.0.113.1".to_owned()).await?, StatusCode::OK, "autre réseau");
+    let image = format!("/media/{IMAGE}");
+    assert_eq!(ask(&image, "198.51.100.200".to_owned()).await?, StatusCode::NOT_FOUND, "les images comptent à part");
+    Ok(())
+}
+
+const ADDRESSES: [&str; 4] = ["/fr", "/fr/ecran", PAGE, "/media/0190a8f0-0000-7000-8000-0000000000e1"];
+
+/// Une base arrêtée est une panne, jamais une page vide ni introuvable, et rien n'en est gardé.
+#[tokio::test]
+async fn ac_p4_t2_database_down_is_an_error() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    pool.close().await;
+    for uri in ADDRESSES {
+        let reply = get(&app, uri, &[]).await?;
+        assert!(reply.status.is_server_error(), "{uri} : {}", reply.status);
+        assert_eq!(reply.header("cache-control"), Some("no-store"), "{uri}");
+    }
+    Ok(())
+}
+
+/// Aucune connexion libre à temps : 503, et quand revenir. L'aperçu d'un brouillon aussi, centre d'aide éteint.
+#[tokio::test]
+async fn ac_p4_t2_busy_database_says_when_to_come_back() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let cookie = session(&pool).await?;
+    let one = sqlx::postgres::PgPoolOptions::new().max_connections(1);
+    let one = one.acquire_timeout(std::time::Duration::from_millis(50));
+    let one = one.connect_with(pool.connect_options().as_ref().clone()).await?;
+    let _taken = one.acquire().await?;
+    let (on, off) = (app(&one, HelpCenter::Public)?, app(&one, HelpCenter::Off)?);
+    for (app, uri) in ADDRESSES.map(|uri| (&on, uri)).into_iter().chain([(&off, ADDRESSES[3])]) {
+        let reply = get(app, uri, &[("cookie", &cookie)]).await?;
+        assert_eq!(
+            (reply.status, reply.header("retry-after"), reply.header("cache-control")),
+            (StatusCode::SERVICE_UNAVAILABLE, Some("60"), Some("no-store")),
+            "{uri}"
+        );
+    }
+    Ok(())
+}
+
+/// Le public n'occupe que `HELP_READS_MAX` connexions, même si la base tarde : le reste va à l'équipe.
+#[tokio::test]
+async fn ac_p4_t2_public_reads_bounded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let connections = u32::try_from(limits::HELP_READS_MAX + 3)?;
+    let wide = sqlx::postgres::PgPoolOptions::new().max_connections(connections);
+    let wide = wide.connect_with(pool.connect_options().as_ref().clone()).await?;
+    let app = app(&wide, HelpCenter::Public)?;
+    let mut lock = pool.begin().await?;
+    sqlx::query("LOCK TABLE articles IN ACCESS EXCLUSIVE MODE").execute(&mut *lock).await?;
+    let mut waiting = Vec::new();
+    for _ in 0..limits::HELP_READS_MAX {
+        let app = app.clone();
+        waiting
+            .push(tokio::spawn(async move { get(&app, PAGE, &[]).await.map(|r| r.status).map_err(|e| e.to_string()) }));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let patience = limits::HELP_PLACE_WAIT + std::time::Duration::from_secs(5);
+    for uri in ADDRESSES {
+        let refused = tokio::time::timeout(patience, get(&app, uri, &[])).await??;
+        assert_eq!(
+            (refused.status, refused.header("retry-after")),
+            (StatusCode::SERVICE_UNAVAILABLE, Some("60")),
+            "{uri}"
+        );
+    }
+    assert!(wide.size() - u32::try_from(wide.num_idle())? <= u32::try_from(limits::HELP_READS_MAX)?);
+    lock.rollback().await?;
+    for one in waiting {
+        assert_eq!(one.await??, StatusCode::OK, "les lectures admises finissent");
+    }
+    assert_eq!(get(&app, PAGE, &[]).await?.status, StatusCode::OK, "les places sont rendues");
+    Ok(())
+}
+
+async fn seed_image(pool: &PgPool, png: &[u8]) -> R {
+    sqlx::query(
+        "INSERT INTO article_images (id, state, png, width, height, author_id, created_at, settled_at)
+         VALUES ($1::uuid, 'ready', $2, 1, 1, $3::uuid, now(), now())",
+    )
+    .bind(IMAGE)
+    .bind(png)
+    .bind(AGENT)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nimage";
+
+/// Cookie de session de l'agent, avec ou sans le droit d'écrire le centre d'aide (D13).
+async fn session(pool: &PgPool) -> R<String> {
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    store::sessions::create(&mut tx, &hash, AgentId::parse(AGENT)?, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    Ok(format!("__Host-sid={}", token.as_str()))
+}
+
+/// L'image d'une page en ligne est servie à tous, enfermée et peu gardée ; elle disparaît avec la page.
+#[tokio::test]
+async fn ac_p4_t2_image_public_only_with_its_page() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    seed_image(&pool, PNG).await?;
+    let uri = format!("/media/{IMAGE}");
+    let public = app(&pool, HelpCenter::Public)?;
+    let hidden = get(&public, &uri, &[]).await?;
+    assert_eq!((hidden.status, hidden.header("cache-control")), (StatusCode::NOT_FOUND, Some("no-store")));
+    sqlx::query("INSERT INTO article_version_images (article_id, number, image_id) VALUES ($1::uuid, 1, $2::uuid)")
+        .bind(FRENCH)
+        .bind(IMAGE)
+        .execute(&pool)
+        .await?;
+    let shown = get(&public, &uri, &[]).await?;
+    assert_eq!((shown.status, shown.body.as_slice()), (StatusCode::OK, PNG));
+    for (name, value) in [
+        ("content-type", "image/png"),
+        ("content-disposition", "inline"),
+        ("content-security-policy", "sandbox; default-src 'none'; frame-ancestors 'none'"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        ("cache-control", "public, max-age=300"),
+    ] {
+        assert_eq!(shown.header(name), Some(value), "{name}");
+    }
+    assert_eq!((shown.header("x-robots-tag"), shown.header("set-cookie")), (None, None));
+    let tag = shown.header("etag").ok_or("etag")?;
+    assert_eq!(get(&public, &uri, &[("if-none-match", tag)]).await?.status, StatusCode::NOT_MODIFIED);
+    let preview = get(&app(&pool, HelpCenter::Preview)?, &uri, &[]).await?;
+    assert_eq!((preview.status, preview.header("x-robots-tag")), (StatusCode::OK, Some("noindex, nofollow")));
+    assert_eq!(get(&app(&pool, HelpCenter::Off)?, &uri, &[]).await?.status, StatusCode::NOT_FOUND, "éteint");
+    for odd in [uri.to_uppercase().replace("/MEDIA/", "/media/"), "/media/x".to_owned(), "/media/%FF".to_owned()] {
+        assert_eq!(get(&public, &odd, &[]).await?.status, StatusCode::NOT_FOUND, "{odd}");
+    }
+    sql(&pool, "UPDATE articles SET live_version = NULL, status = 'draft'").await?;
+    assert_eq!(get(&public, &uri, &[("if-none-match", tag)]).await?.status, StatusCode::NOT_FOUND, "dépubliée");
+    Ok(())
+}
+
+/// Un navigateur qui a déjà l'image ne la fait pas relire : 304 même si la copie rangée n'est plus servable.
+#[tokio::test]
+async fn ac_p4_t2_known_image_not_read_again() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    seed_image(&pool, b"<svg>").await?;
+    let uri = format!("/media/{IMAGE}");
+    let tag = format!("\"{IMAGE}\"");
+    let app = app(&pool, HelpCenter::Preview)?;
+    assert_eq!(get(&app, &uri, &[("if-none-match", &tag)]).await?.status, StatusCode::NOT_FOUND, "pas en ligne");
+    sql(&pool, "INSERT INTO article_version_images SELECT v.article_id, v.number, i.id FROM article_versions v, article_images i").await?;
+    let known = get(&app, &uri, &[("if-none-match", &tag)]).await?;
+    assert_eq!((known.status, known.body.len()), (StatusCode::NOT_MODIFIED, 0));
+    assert_eq!((known.header("etag"), known.header("x-robots-tag")), (Some(tag.as_str()), Some("noindex, nofollow")));
+    Ok(())
+}
+
+/// Une image tient sa place jusqu'à la fin de son envoi, celle d'un brouillon aussi ; au-delà, 503.
+#[tokio::test]
+async fn ac_p4_t2_images_sent_bounded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    seed_image(&pool, PNG).await?;
+    let cookie = session(&pool).await?;
+    sql(&pool, "INSERT INTO agent_grants (agent_id, grant_name, granted_at) SELECT id, 'kb_edit', now() FROM agents")
+        .await?;
+    let uri = format!("/media/{IMAGE}");
+    for (help, linked) in [(HelpCenter::Off, false), (HelpCenter::Public, true)] {
+        if linked {
+            sql(&pool, "INSERT INTO article_version_images SELECT v.article_id, v.number, i.id FROM article_versions v, article_images i").await?;
+        }
+        let app = app(&pool, help)?;
+        let mut sending = Vec::new();
+        for _ in 0..limits::HELP_IMAGES_SENT_MAX {
+            let req = Request::get(&uri).header("x-waqf-client-ip", "192.0.2.1").header("cookie", &cookie);
+            let res = app.clone().oneshot(req.body(Body::empty())?).await?;
+            assert_eq!(res.status(), StatusCode::OK);
+            sending.push(res);
+        }
+        let refused = get(&app, &uri, &[("cookie", &cookie)]).await?;
+        assert_eq!(
+            (refused.status, refused.header("retry-after"), refused.header("cache-control")),
+            (StatusCode::SERVICE_UNAVAILABLE, Some("60"), Some("no-store")),
+            "{help:?}"
+        );
+        if linked {
+            let tag = format!("\"{IMAGE}\"");
+            assert_eq!(get(&app, &uri, &[("if-none-match", &tag)]).await?.status, StatusCode::NOT_MODIFIED);
+            assert_eq!(get(&app, PAGE, &[]).await?.status, StatusCode::OK, "les pages n'attendent pas les images");
+        }
+        let last = sending.pop().ok_or("réponse")?;
+        assert_eq!(read(last.into_body()).await?, PNG);
+        assert_eq!(get(&app, &uri, &[("cookie", &cookie)]).await?.status, StatusCode::OK, "place rendue");
+    }
+    Ok(())
+}
+
+/// L'image d'un brouillon : pour une session avec D13 seulement, jamais gardée, même centre d'aide éteint.
+#[tokio::test]
+async fn ac_p4_t2_draft_image_for_editors_only() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    seed_image(&pool, PNG).await?;
+    let uri = format!("/media/{IMAGE}");
+    let cookie = session(&pool).await?;
+    for help in [HelpCenter::Off, HelpCenter::Public] {
+        let app = app(&pool, help)?;
+        assert_eq!(get(&app, &uri, &[]).await?.status, StatusCode::NOT_FOUND, "sans session");
+        assert_eq!(get(&app, &uri, &[("cookie", &cookie)]).await?.status, StatusCode::NOT_FOUND, "sans D13");
+    }
+    sql(&pool, "INSERT INTO agent_grants (agent_id, grant_name, granted_at) SELECT id, 'kb_edit', now() FROM agents")
+        .await?;
+    for help in [HelpCenter::Off, HelpCenter::Public] {
+        let reply = get(&app(&pool, help)?, &uri, &[("cookie", &cookie)]).await?;
+        assert_eq!((reply.status, reply.body.as_slice()), (StatusCode::OK, PNG), "{help:?}");
+        assert_eq!(reply.header("cache-control"), Some("no-store"));
+        assert_eq!(reply.header("content-type"), Some("image/png"));
+        assert_eq!(reply.header("etag"), None);
+    }
+    Ok(())
+}
+
+/// Une copie rangée qui n'est pas un PNG ne part jamais ; les images ont leur propre limite par IP.
+#[tokio::test]
+async fn ac_p4_t2_image_checked_and_limited() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    seed_image(&pool, b"<svg>").await?;
+    sql(&pool, "INSERT INTO article_version_images SELECT v.article_id, v.number, i.id FROM article_versions v, article_images i").await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let uri = format!("/media/{IMAGE}");
+    let odd = get(&app, &uri, &[]).await?;
+    assert_eq!((odd.status, odd.body.len(), odd.header("cache-control")), (StatusCode::NOT_FOUND, 0, Some("no-store")));
+    for _ in 1..limits::HELP_IMAGES_MAX_PER_IP {
+        get(&app, &uri, &[]).await?;
+    }
+    assert_eq!(get(&app, &uri, &[]).await?.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(get(&app, PAGE, &[]).await?.status, StatusCode::OK, "les pages comptent à part");
+    Ok(())
+}
+
+/// Feuille des pages publiques : sous son empreinte, courte, sans adresse ni côté physique, et ses jetons sont ceux de
+/// `docs/design/jetons.json`, en clair comme en sombre.
+#[tokio::test]
+async fn ac_p4_t2_stylesheet_small_and_on_tokens() -> R {
+    use sha2::Digest;
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let sheet = get(&app, "/static/waqf-aide.css", &[]).await?;
+    assert_eq!((sheet.status, sheet.header("content-type")), (StatusCode::OK, Some("text/css; charset=utf-8")));
+    let hash = data_encoding::BASE64.encode(&sha2::Sha384::digest(&sheet.body));
+    let tag = format!(r#"<link rel="stylesheet" href="/static/waqf-aide.css" integrity="sha384-{hash}">"#);
+    assert!(get(&app, "/fr/a/b", &[]).await?.html()?.contains(&tag), "{tag}");
+    let css = sheet.html()?;
+    assert!(css.len() < 8 * 1024, "{} octets", css.len());
+    for forbidden in ["left", "right", "!important", "url(", "@import", "http", "letter-spacing", "box-shadow", "999px"]
+    {
+        assert!(!css.contains(forbidden), "{forbidden}");
+    }
+    let reference = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/jetons.json");
+    let reference: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(reference)?)?;
+    let blocks: Vec<&str> = css.split(":root {").skip(1).filter_map(|rest| rest.split('}').next()).collect();
+    assert_eq!(blocks.len(), 2);
+    for (theme, block) in ["clair", "sombre"].into_iter().zip(blocks) {
+        let declared: Vec<(&str, &str)> =
+            block.split(';').filter_map(|line| line.trim().strip_prefix("--")?.split_once(": ")).collect();
+        assert!(declared.len() > 8, "{theme}");
+        for (name, value) in declared {
+            assert_eq!(reference[theme][name].as_str(), Some(value), "{theme} --{name}");
+        }
+    }
+    // Hors des jetons, aucune couleur écrite en dur.
+    assert!(!css.rsplit("}\n}\n").next().ok_or("règles")?.contains('#'));
+    Ok(())
+}
+
+/// Les trois valeurs du réglage, et aucune autre.
+#[test]
+fn ac_p4_t2_help_center_values() -> R {
+    for (value, mode) in [("off", HelpCenter::Off), ("preview", HelpCenter::Preview), ("public", HelpCenter::Public)] {
+        assert_eq!(HelpCenter::parse(value)?, mode);
+    }
+    for bad in ["", "Public", "on"] {
+        assert!(HelpCenter::parse(bad).is_err(), "{bad}");
+    }
+    Ok(())
+}
+
+/// Une base arrêtée est une panne : jamais une image vide ni introuvable.
+#[tokio::test]
+async fn ac_p4_t2_image_error_when_database_down() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    pool.close().await;
+    let reply = get(&app, &format!("/media/{IMAGE}"), &[]).await?;
+    assert_eq!((reply.status, reply.header("cache-control")), (StatusCode::INTERNAL_SERVER_ERROR, Some("no-store")));
+    Ok(())
+}

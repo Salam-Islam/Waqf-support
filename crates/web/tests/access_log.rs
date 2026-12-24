@@ -148,7 +148,7 @@ async fn ac_p2_t19_one_line_per_request_with_fixed_fields_only() -> R<()> {
     assert_eq!(line.get("level").map(String::as_str), Some("ERROR"), "une panne se voit même à log_level = error");
 
     // Rien de ce que le client choisit n'entre dans la ligne : chemin inconnu, paramètres, méthode inventée.
-    let (status, lines) = lines_of(&capture, "FOUILLE-secret.abc", "/zzz/a@example.org?token=secret-abc").await?;
+    let (status, lines) = lines_of(&capture, "FOUILLE-secret.abc", "/zzz/a@example.org/b/c?token=secret-abc").await?;
     let [line] = lines.as_slice() else { return Err("une ligne attendue".into()) };
     assert_eq!(status, StatusCode::FORBIDDEN, "méthode qui écrit, sans jeton CSRF");
     assert_eq!(
@@ -301,5 +301,29 @@ async fn ac_p2_t19_long_stream_writes_one_line_when_it_opens() -> R<()> {
     tokio::time::sleep(Duration::from_millis(50)).await;
     drop(response);
     assert_eq!(written()?, opened, "ni pendant le flux, ni à sa fermeture");
+    Ok(())
+}
+
+/// P4-T2a : une attaque qui remplit la table de limitation n'écrit qu'un avertissement par fenêtre.
+#[test]
+fn ac_p4_t2_full_table_warned_once_per_window() -> R<()> {
+    let capture = Capture::default();
+    let _guard = tracing::subscriber::set_default(capture.clone());
+    let warnings = || capture.0.lock().map(|lines| lines.len()).map_err(|_| "verrou");
+    let limiter = web::rate_limit::RateLimiter::login();
+    let start = domain::Timestamp::from_unix_micros(1_798_000_000_000_000)?;
+    let full = u16::try_from(domain::limits::RATE_LIMIT_ENTRIES_MAX)?;
+    let flood = |at: domain::Timestamp| {
+        for n in 0..full + 20 {
+            let mut key = [0_u8; 32];
+            key[..2].copy_from_slice(&n.to_be_bytes());
+            limiter.hit(domain::audit::IpHash::from_bytes(key), at);
+        }
+    };
+    flood(start);
+    assert_eq!(warnings()?, 1);
+    let window = i64::try_from(domain::limits::LOGIN_ATTEMPT_WINDOW.as_micros())?;
+    flood(domain::Timestamp::from_unix_micros(start.as_unix_micros() + window)?);
+    assert_eq!(warnings()?, 2, "fenêtre suivante");
     Ok(())
 }
