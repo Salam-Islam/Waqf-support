@@ -22,11 +22,11 @@ export default defineConfig({
   reporter: "list",
   use: { baseURL: "http://localhost:8080", locale: "fr-FR", trace: "off" },
   projects: [
-    { name: "chromium", testIgnore: ["aide.spec.ts", "formulaire.spec.ts"], use: desktop },
+    { name: "chromium", testIgnore: ["aide.spec.ts", "formulaire.spec.ts", "bouton.spec.ts"], use: desktop },
     // Après les autres : ses articles ont besoin d'un compte, et l'invitation du premier admin exige une base sans compte.
     { name: "aide", testMatch: "aide.spec.ts", dependencies: ["chromium"], use: desktop },
     // Son propre serveur : le formulaire du site allumé (P3-T2a).
-    { name: "formulaire", testMatch: "formulaire.spec.ts", use: { ...desktop, baseURL: "http://localhost:8081" } },
+    { name: "formulaire", testMatch: ["formulaire.spec.ts", "bouton.spec.ts"], use: { ...desktop, baseURL: "http://localhost:8081" } },
   ],
   webServer: [{
     command: "bash e2e/prepare-db.sh && cargo run --locked -q -p app -- e2e/config.toml",

@@ -4,7 +4,7 @@
 
 use askama::Template;
 use axum::extract::State;
-use axum::http::header::{CONTENT_SECURITY_POLICY, REFERRER_POLICY};
+use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::limits;
@@ -49,10 +49,30 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     let query = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes());
     let asked = query.filter(|(name, _)| name == "lang").find_map(|(_, code)| i18n::shipped(&code));
     let tr = asked.map_or_else(|| state.i18n.negotiate_browser(&headers), |code| state.i18n.of_address(code));
-    let mut response = no_store(render(&Page { tr, contact: desk.contact(), privacy: desk.privacy() }));
+    let privacy = desk.privacy(tr.lang());
+    let mut response = no_store(render(&Page { tr, contact: desk.contact(), privacy }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, desk.frame_policy());
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
     response.extensions_mut().insert(OwnPolicy);
+    response
+}
+
+/// Script du bouton à poser sur un site (P3-T2b).
+const BUTTON: &str = include_str!("../static/waqf-bouton.js");
+
+/// Marque la seule réponse qu'un autre site peut charger : `security_headers` y ouvre `Cross-Origin-Resource-Policy`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ForOtherSites;
+
+/// 404 quand le formulaire est éteint : le site hôte ne montre alors aucun bouton. Gardé 5 min, sans empreinte chez l'hôte,
+/// pour qu'une correction arrive sans toucher aux sites.
+pub(crate) async fn button(State(state): State<AppState>) -> Response {
+    if state.contact_form.is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let headers = [(CONTENT_TYPE, "text/javascript; charset=utf-8"), (CACHE_CONTROL, "public, max-age=300")];
+    let mut response = (headers, BUTTON).into_response();
+    response.extensions_mut().insert(ForOtherSites);
     response
 }

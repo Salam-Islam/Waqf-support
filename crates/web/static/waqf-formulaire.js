@@ -24,6 +24,9 @@
   let busy = false;
   let done = false;
 
+  // Dans un cadre, trois mots sans aucune donnée pour le bouton du site (`waqf-bouton.js`) : prête, envoyée, fermer.
+  const tell = (word) => parent !== window && parent.postMessage(word, "*");
+
   // Rend le JSON du serveur, ou { error, message } : jamais d'exception.
   const call = async (path, wait, options) => {
     const headers = { "Accept-Language": lang, ...options.headers };
@@ -151,6 +154,7 @@
     working(false);
     if (got.error) return refuse(got);
     done = true;
+    tell("waqf-envoyee");
     form.hidden = true;
     byId("recu").textContent = got.message;
     byId("fini").hidden = false;
@@ -178,7 +182,9 @@
     event.preventDefault();
     event.returnValue = true;
   });
+  addEventListener("keydown", (event) => event.key === "Escape" && !event.isComposing && tell("waqf-fermer"));
   byId("sans-script").hidden = true;
   form.hidden = false;
+  tell("waqf-prete");
   show();
 })();
