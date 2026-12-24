@@ -450,6 +450,33 @@ async fn ac_p2_t6b_small_counts_masked_screen_and_csv() -> R {
     Ok(())
 }
 
+/// F-REPORT-1 : l'écran et l'export disent quel objectif s'applique, dans les trois langues.
+#[tokio::test]
+async fn ac_p2_t28_screen_and_csv_name_the_applied_target() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (_, cookie) = signed_in(&pool, "Aïcha", "agent").await?;
+    for (lang, first, resolution) in [
+        ("fr", "Premières réponses", "Résolutions"),
+        ("en", "First replies", "Resolutions"),
+        ("ar", "الردود الأولى", "الحلول"),
+    ] {
+        let target = match lang {
+            "fr" => "dans l'objectif (priorité et réglage actuels)",
+            "en" => "within target (current priority and settings)",
+            _ => "ضمن الهدف (الأولوية والإعداد الحاليان)",
+        };
+        let (_, _, page) = open(&app, "/reports", &cookie, lang).await?;
+        let (_, _, sheet) = get(&app, "?table=weeks&weeks=4", &cookie, lang).await?;
+        let labels = screen(&page, "weeks")?;
+        for label in [format!("{first} {target}"), format!("{resolution} {target}")] {
+            assert!(labels.iter().any(|line| line.first() == Some(&label)), "écran {lang} : {label}");
+            assert!(sheet.lines().next().is_some_and(|head| head.contains(&label)), "CSV {lang} : {label}");
+        }
+    }
+    Ok(())
+}
+
 /// F-REPORT-4 à l'écran : les siens pour un agent, chacun pour un administrateur, aucun pour un observateur ; la page est
 /// dans la navigation de tous. Sans la base `app_ro`, elle le dit.
 #[tokio::test]

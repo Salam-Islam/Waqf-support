@@ -167,7 +167,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-INBOX-6 | P2-T12 (lots a et b) |
 | F-AI-SANDBOX | P6-T7 |
 | F-AI-GAPS | P6-T8 |
-| F-REPORT-1, F-REPORT-2 | P2-T6a, P2-T6b1 (objectifs de la politique SLA : `ac_p2_t6b_targets_follow_priority_policy`), P2-T6b2 (CSAT : P2-T15, facultatif) |
+| F-REPORT-1, F-REPORT-2 | P2-T6a, P2-T6b1 (objectifs de la politique SLA : `ac_p2_t6b_targets_follow_priority_policy`), P2-T6b2, P2-T28a (`ac_p2_t28_each_priority_judged_by_its_own_target`, `ac_p2_t28_target_follows_current_priority`, `ac_p2_t28_screen_and_csv_name_the_applied_target`) (CSAT : P2-T15, facultatif) |
 | F-REPORT-3 | P2-T6c |
 | F-REPORT-4, F-REPORT-5 | P2-T6b1, P2-T6b2 |
 | F-ADMIN-1 | P2-T8a (réglages : P2-T8a1, AC-ADMIN-1-1) |
