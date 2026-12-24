@@ -317,7 +317,7 @@ pub async fn write_database(
     let left_out: Vec<_> = LEFT_OUT.iter().map(|(table, reason)| json!({ "table": table, "reason": reason })).collect();
     let manifest = json!({
         "format": FORMAT,
-        "exported_at_unix_micros": now.unix_micros(),
+        "exported_at_unix_micros": now.as_unix_micros(),
         "tables": tables,
         "left_out": left_out,
     });
