@@ -26,7 +26,7 @@
 <header class="conv-header">
 <h1><bdi>{{ subject }}</bdi></h1>
 <div class="conv-ligne">
-<p class="conv-qui"><bdi class="conv-contact">{{ contact }}</bdi>{% if !email_verified %} <span class="badge-alerte" id="address-alert">{{ tr.msg("contact-unknown-address") }}</span>{% endif %}{% if !bouncing.is_empty() %} <span class="badge-alerte">{{ tr.msg("address-bouncing") }}</span>{% endif %} <span class="statut">{{ tr.msg(status) }}{% if let Some((iso, shown)) = snoozed_until %} · {{ tr.msg("statut-wakes") }} <span class="snoozed-until"><time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span>{% endif %}{% if urgent %} · <span class="pri">{{ tr.msg(priority) }}</span>{% endif %} · {% if mine %}{{ tr.msg("statut-mine") }}{% else if assignee_name.is_empty() %}{{ tr.msg("statut-free") }}{% else %}<bdi>{{ assignee_name }}</bdi>{% endif %}</span></p>
+<p class="conv-qui"><bdi class="conv-contact">{{ contact }}</bdi>{% if !email_verified && (!email.is_empty() || bouncing.is_empty()) %} <span class="badge-alerte" id="address-alert">{{ tr.msg("contact-unknown-address") }}</span>{% endif %}{% if !bouncing.is_empty() %} <span class="badge-alerte">{{ tr.msg("address-bouncing") }}</span>{% endif %} <span class="statut">{{ tr.msg(status) }}{% if let Some((iso, shown)) = snoozed_until %} · {{ tr.msg("statut-wakes") }} <span class="snoozed-until"><time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span>{% endif %}{% if urgent %} · <span class="pri">{{ tr.msg(priority) }}</span>{% endif %} · {% if mine %}{{ tr.msg("statut-mine") }}{% else if assignee_name.is_empty() %}{{ tr.msg("statut-free") }}{% else %}<bdi>{{ assignee_name }}</bdi>{% endif %}</span></p>
 {%- if let Some(t) = triage %}
 <div class="conv-actions">
 {%- if t.assignee.is_none() %}

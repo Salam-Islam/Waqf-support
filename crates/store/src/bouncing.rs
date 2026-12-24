@@ -10,14 +10,6 @@ use sqlx::{PgConnection, PgPool};
 use crate::audit;
 use crate::conversation::RepoError;
 
-/// Ce que lever écrit : l'état d'avant, sans la date.
-macro_rules! lifted {
-    () => {
-        "UPDATE contact_emails e SET status = CASE WHEN e.bounced_was_verified THEN 'verified'::email_status
-                ELSE 'unverified'::email_status END, bounced_at = NULL, bounced_was_verified = false"
-    };
-}
-
 /// L'adresse à laquelle la réponse `message` a été remise en dernier passe « en échec », si c'est toujours une adresse du
 /// contact de la demande. Déjà en échec : rien ne change. Un contact effacé n'est jamais touché.
 pub async fn mark(
@@ -48,10 +40,14 @@ pub async fn lift_proven(conn: &mut PgConnection, email: &ParsedEmail) -> Result
     let aligned = domain::auth::dmarc_aligned(&email.auth, email.from.domain().as_deref());
     let ambiguous = email.suspicion.contains(&SuspicionReason::AmbiguousFrom);
     let Some(from) = email.from.address.as_ref().filter(|_| aligned && !ambiguous) else { return Ok(()) };
-    sqlx::query(concat!(lifted!(), " WHERE e.email = $1::citext AND e.status = 'bouncing'"))
-        .bind(from.as_str())
-        .execute(conn)
-        .await?;
+    sqlx::query(
+        "UPDATE contact_emails e SET status = CASE WHEN e.bounced_was_verified THEN 'verified'::email_status
+             ELSE 'unverified'::email_status END, bounced_at = NULL, bounced_was_verified = false
+         WHERE e.email = $1::citext AND e.status = 'bouncing'",
+    )
+    .bind(from.as_str())
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
@@ -65,13 +61,14 @@ pub async fn retry(
     since: i64,
 ) -> Result<bool, RepoError> {
     let mut tx = pool.begin().await?;
-    let contact: Option<String> = sqlx::query_scalar(concat!(
-        lifted!(),
-        " FROM conversations c JOIN contacts k ON k.id = c.contact_id
+    let contact: Option<String> = sqlx::query_scalar(
+        "UPDATE contact_emails e SET status = CASE WHEN e.bounced_was_verified THEN 'verified'::email_status
+             ELSE 'unverified'::email_status END, bounced_at = NULL, bounced_was_verified = false
+         FROM conversations c JOIN contacts k ON k.id = c.contact_id
           WHERE c.id = $1::uuid AND e.contact_id = k.id AND k.erased_at IS NULL AND e.status = 'bouncing'
             AND e.email = $2::citext AND coalesce((extract(epoch FROM e.bounced_at) * 1000000)::bigint, 0) = $3
-          RETURNING k.id::text"
-    ))
+          RETURNING k.id::text",
+    )
     .bind(conversation_id)
     .bind(email)
     .bind(since)
