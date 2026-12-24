@@ -9,8 +9,8 @@ use axum::response::{IntoResponse, Response};
 use domain::authz::Principal;
 use domain::conversation::Priority;
 use domain::inbox::{
-    AgeFilter, AssigneeFilter, InboxSort, InboxView, LanguageFilter, RelativeTime, ReplyFilter, neutralize_bidi,
-    relative_time,
+    AgeFilter, AssigneeFilter, ChannelFilter, InboxSort, InboxView, LanguageFilter, RelativeTime, ReplyFilter,
+    neutralize_bidi, relative_time,
 };
 use domain::tag::TagSlug;
 use domain::{AgentId, ConversationNumber, ConversationPrefix, Version};
@@ -162,6 +162,7 @@ pub(crate) struct Filters {
     pub(crate) age: Option<AgeFilter>,
     pub(crate) reply: Option<ReplyFilter>,
     pub(crate) language: Option<LanguageFilter>,
+    pub(crate) channel: Option<ChannelFilter>,
     /// Le tri voyage avec les filtres : même lecture, mêmes liens, même pastille.
     pub(crate) sort: Option<InboxSort>,
 }
@@ -175,6 +176,7 @@ pub(crate) struct FiltersRead {
     age: Option<Option<AgeFilter>>,
     reply: Option<Option<ReplyFilter>>,
     language: Option<Option<LanguageFilter>>,
+    channel: Option<Option<ChannelFilter>>,
     sort: Option<Option<InboxSort>>,
 }
 
@@ -187,6 +189,7 @@ impl FiltersRead {
             age: Some(None),
             reply: Some(None),
             language: Some(None),
+            channel: Some(None),
             sort: Some(None),
         };
         for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
@@ -198,6 +201,7 @@ impl FiltersRead {
                 "older" => read.age = read.age.and(filter_value(&value, AgeFilter::parse)),
                 "reply" => read.reply = read.reply.and(filter_value(&value, ReplyFilter::parse)),
                 "language" => read.language = read.language.and(filter_value(&value, LanguageFilter::parse)),
+                "channel" => read.channel = read.channel.and(filter_value(&value, ChannelFilter::parse)),
                 "sort" => read.sort = read.sort.and(filter_value(&value, InboxSort::parse)),
                 _ => {}
             }
@@ -218,11 +222,12 @@ impl Filters {
             age: read.age.flatten(),
             reply: read.reply.flatten(),
             language: read.language.flatten(),
+            channel: read.channel.flatten(),
             sort: read.sort.flatten(),
         }
     }
 
-    /// Suite d'une adresse, `&priority=…&assignee=…&older=…&reply=…&language=…&tag=…&sort=…` : seules des formes
+    /// Suite d'une adresse, `&priority=…&assignee=…&older=…&reply=…&language=…&channel=…&tag=…&sort=…` : seules des formes
     /// canoniques (énumérations, identifiant d'agent réécrit, code de langue et identifiant court d'étiquette déjà
     /// validés), jamais la valeur reçue.
     pub(crate) fn query(&self) -> String {
@@ -232,6 +237,7 @@ impl Filters {
             ("older", self.age.map(|age| age.as_str().to_owned())),
             ("reply", self.reply.map(|reply| reply.as_str().to_owned())),
             ("language", self.language.map(|language| language.as_str().to_owned())),
+            ("channel", self.channel.map(|channel| channel.as_str().to_owned())),
             ("tag", self.tag.as_ref().map(|slug| slug.as_str().to_owned())),
             ("sort", self.sort.map(|sort| sort.as_str().to_owned())),
         ];
@@ -254,6 +260,13 @@ fn assignee_label(assignee: AssigneeFilter) -> Option<&'static str> {
         AssigneeFilter::Me => Some("filter-assignee-me"),
         AssigneeFilter::Unassigned => Some("details-unassigned"),
         AssigneeFilter::Agent(_) => None,
+    }
+}
+
+fn channel_label(channel: ChannelFilter) -> &'static str {
+    match channel {
+        ChannelFilter::Email => "reports-channel-email",
+        ChannelFilter::Widget => "reports-channel-widget",
     }
 }
 
@@ -425,6 +438,8 @@ pub(crate) struct Screen {
     pub(crate) age_options: Vec<FilterOption>,
     pub(crate) reply_options: Vec<FilterOption>,
     pub(crate) sort_options: Vec<FilterOption>,
+    /// Vide aussi quand le formulaire du site est éteint et le filtre absent : un seul canal, rien à choisir.
+    pub(crate) channel_options: Vec<FilterOption>,
     /// Choix du filtre par langue : (code, nom, choisi), remplis par `localise`.
     pub(crate) language_options: Vec<(String, String, bool)>,
     /// Choix du filtre par agent : (valeur, libellé, choisi), remplis par `localise` à partir de `agents`.
@@ -485,6 +500,7 @@ pub(crate) async fn load_screen(
             created_before,
             reply: filters.reply,
             language: filters.language,
+            channel: filters.channel,
             sort: filters.sort,
         };
         let agents = if current.is_none() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
@@ -541,6 +557,11 @@ pub(crate) async fn load_screen(
     } else {
         (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     };
+    let channel_options = if current.is_none() && (state.contact_form.is_some() || filters.channel.is_some()) {
+        ChannelFilter::ALL.iter().map(|c| (c.as_str(), channel_label(*c), filters.channel == Some(*c))).collect()
+    } else {
+        Vec::new()
+    };
     let me = principal.agent().to_string();
     Ok(Screen {
         nav: Nav::of(principal, &counts, agent.as_deref(), Some(view)),
@@ -561,6 +582,7 @@ pub(crate) async fn load_screen(
         age_options,
         reply_options,
         sort_options,
+        channel_options,
         language_options: Vec::new(),
         assignee_options: Vec::new(),
         // « À moi » me désigne déjà.
@@ -660,6 +682,11 @@ impl Screen {
             ("filter-older", all.age.map(|a| tr.msg(age_label(a))), Filters { age: None, ..all.clone() }),
             ("filter-reply", all.reply.map(|_| tr.msg("filter-reply-awaited")), Filters { reply: None, ..all.clone() }),
             ("filter-language", language, Filters { language: None, ..all.clone() }),
+            (
+                "reports-channel",
+                all.channel.map(|c| tr.msg(channel_label(c))),
+                Filters { channel: None, ..all.clone() },
+            ),
             ("filter-tag", tag, Filters { tag: None, ..all.clone() }),
             ("filter-sort", all.sort.map(|_| tr.msg("filter-sort-recent")), Filters { sort: None, ..all.clone() }),
         ];
@@ -689,6 +716,13 @@ impl Screen {
                 (true, "filter-older", "palette-filter-older", "focus", "#older-filter"),
                 (true, "filter-reply", "palette-filter-reply", "focus", "#reply-filter"),
                 (true, "filter-language", "palette-filter-language", "focus", "#language-filter"),
+                (
+                    !self.channel_options.is_empty(),
+                    "filter-channel",
+                    "palette-filter-channel",
+                    "focus",
+                    "#channel-filter",
+                ),
                 (true, "filter-sort", "palette-filter-sort", "focus", "#sort-filter"),
                 (!self.tag_options.is_empty(), "filter-tag", "palette-filter-tag", "focus", "#tag-filter"),
                 (!self.chips.is_empty(), "filter-clear", "filter-clear", "click", "#filter-clear"),
@@ -783,8 +817,8 @@ pub(crate) async fn page(
         return StatusCode::NOT_FOUND.into_response();
     };
     // Un filtre illisible est refusé : l'ignorer montrerait une liste non filtrée que l'agent croirait filtrée.
-    let (Some(priority), Some(assignee), Some(age), Some(reply), Some(language), Some(sort)) =
-        (read.priority, read.assignee, read.age, read.reply, read.language, read.sort)
+    let (Some(priority), Some(assignee), Some(age), Some(reply), Some(language), Some(channel), Some(sort)) =
+        (read.priority, read.assignee, read.age, read.reply, read.language, read.channel, read.sort)
     else {
         return StatusCode::BAD_REQUEST.into_response();
     };
@@ -793,7 +827,7 @@ pub(crate) async fn page(
         &principal,
         view,
         after,
-        &Filters { tag, priority, assignee, age, reply, language, sort },
+        &Filters { tag, priority, assignee, age, reply, language, channel, sort },
         None,
     )
     .await

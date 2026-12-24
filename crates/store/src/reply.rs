@@ -209,7 +209,9 @@ pub async fn resend_unknown(
         Some(frozen) => {
             let usable: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM contact_emails e JOIN conversations c ON c.contact_id = e.contact_id
-                                WHERE c.id = $1::uuid AND e.email = $2::citext AND e.status <> 'bouncing')",
+                                WHERE c.id = $1::uuid AND e.email = $2::citext AND e.status <> 'bouncing')
+                     OR EXISTS (SELECT 1 FROM contacts k JOIN conversations c ON c.contact_id = k.id
+                                WHERE c.id = $1::uuid AND c.channel = 'widget' AND k.unverified_email = $2::citext)",
             )
             .bind(&conversation)
             .bind(&frozen)

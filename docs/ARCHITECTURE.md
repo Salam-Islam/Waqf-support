@@ -351,7 +351,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | POST | `/login/options` · `/login/finish` | public (limité par IP) | Connexion par passkey (P0-T8b2b) : défi factice pour une adresse inconnue, nouvelle session et ancienne révoquée | **Existe** |
 | POST | `/logout` | public | Déconnexion (htmx : `HX-Redirect: /`) | **Existe** |
 | POST | `/preferences/language` | public (garde CSRF) | Langue de l'interface (`fr`, `ar`, `en`) dans le cookie `__Host-waqf-lang` ; retour sur la page de l'application | **Existe** (P1-T20d) |
-| GET | `/inbox?view=&filters` | viewer | Liste | **Existe** (`view`, filtres et tri, P1-T14 ; filtre par canal : **Prévu**, P3-T3) |
+| GET | `/inbox?view=&filters` | viewer | Liste | **Existe** (`view`, filtres et tri, P1-T14 ; filtre par canal, P3-T3) |
 | GET | `/search?q=&by=&period=` | viewer | Page « Demandes » : recherche normalisée (index `pg_trgm`), filtres `tag:` `lang:` `from:` dans `q` (mal formé ou répété : message), regroupement unique, aperçu (valeur inconnue ou répétée : 400) | **Existe** (P1-T21e1, P2-T5a, P2-T5b) |
 | POST | `/search/bulk` | agent (`can_assign`) | Gestes en lot « Étiqueter » et « Passer à » sur au plus 50 demandes cochées (`WS-n:version`), un commit par demande par `decide`, puis `HX-Redirect` vers la même recherche avec le compte rendu | **Existe** (P1-T21e2) |
 | GET | `/c/{number}` | viewer | Conversation (numéro inconnu : 404) | **Existe** |

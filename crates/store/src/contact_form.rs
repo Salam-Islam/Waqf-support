@@ -11,7 +11,7 @@ use domain::{ConversationId, EmailAddress, Locale, MailboxId, Timestamp, limits}
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
-use crate::ack;
+use crate::ack::{self, Acked};
 use crate::conversation::{Change, RepoError, insert_events, notify, write_change};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,8 @@ pub enum Spend {
 pub enum Creation {
     Created {
         conversation: ConversationId,
+        /// Accusé perdu, plus aucune heure libre : pour le journal seulement, jamais pour la réponse.
+        ack_dropped: bool,
     },
     /// Relance d'une demande déjà créée (même clé, même contenu) : à répondre comme `Created`.
     Replayed {
@@ -69,7 +71,7 @@ pub async fn create(
         Spend::AlreadySpent => return Ok(Creation::ProofSpent),
         Spend::Expired => return Ok(Creation::ProofExpired),
     }
-    let conversation = open(&mut tx, request, ack_from, now).await?;
+    let (conversation, ack) = open(&mut tx, request, ack_from, now).await?;
     let expires = now.checked_add(limits::IDEMPOTENCY_KEEP).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(
         "INSERT INTO contact_form_replies (key_sha256, request_sha256, conversation_id, expires_at)
@@ -82,7 +84,7 @@ pub async fn create(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Creation::Created { conversation })
+    Ok(Creation::Created { conversation, ack_dropped: ack == Acked::Capped })
 }
 
 /// La réponse déjà donnée sous cette clé, si elle vaut encore ; une réponse échue s'oublie et la clé redevient libre.
@@ -121,7 +123,7 @@ async fn open(
     request: &AdmittedRequest,
     ack_from: Option<&EmailAddress>,
     now: Timestamp,
-) -> Result<ConversationId, RepoError> {
+) -> Result<(ConversationId, Acked), RepoError> {
     // Verrou partagé pris en premier : un changement de mode de la boîte en cours est vu (`send::lock_mailboxes`).
     let mailbox: Option<String> =
         sqlx::query_scalar("SELECT id::text FROM mailboxes WHERE address = $1::citext AND enabled FOR KEY SHARE")
@@ -168,12 +170,13 @@ async fn open(
     .await?;
     // L'accusé part à l'adresse de la fiche provisoire, jamais à une ligne de `contact_emails`.
     let to = form_ack_to(&EmailAddress::parse(&address).map_err(|_| RepoError::Corrupt)?);
+    let mut acked = Acked::Not;
     if let (Some(mailbox), Some(to)) = (mailbox, to) {
         let mailbox = MailboxId::parse(&mailbox).map_err(|_| RepoError::Corrupt)?;
-        ack::enqueue_form(tx, &to, &message, mailbox, now).await?;
+        acked = ack::enqueue_form(tx, &to, &message, mailbox, now).await?;
     }
     notify(tx, &id).await?;
-    Ok(conversation)
+    Ok((conversation, acked))
 }
 
 fn key_digest(key: &IdempotencyKey) -> [u8; 32] {
