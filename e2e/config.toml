@@ -9,6 +9,6 @@ log_level = "info"
 conversation_prefix = "WS"
 allowed_links = ["example.org/aide"]
 # Pièces jointes (P1-T7c1) : stockage jetable, recréé vide par prepare-db.sh ; aucune boîte mail n'est relevée.
-blob_dir = "/tmp/waqf-e2e-blobs"
+blob_dir = "/tmp/waqf_e2e-blobs"
 # Centre d'aide public (P4-T2a) : allumé ici seulement, pour aide.spec.ts.
 help_center = "public"

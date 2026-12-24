@@ -1,0 +1,184 @@
+// Page du formulaire du site (P3-T2a, ADR 0024) : calcule la preuve de travail, envoie la demande et ses fichiers, montre la
+// réponse du serveur. Rien n'est inséré en HTML, rien n'est gardé dans le navigateur ; limites et textes viennent de la page,
+// et le serveur juge tout de nouveau.
+(() => {
+  const form = document.getElementById("formulaire");
+  if (!form) return;
+  const byId = (id) => document.getElementById(id);
+  const { email, message, files, website } = form.elements;
+  const [send, state, trouble, count, remove] = [form.querySelector("[type=submit]"), byId("etat"), byId("souci"), byId("compte"), byId("retirer")];
+  const text = form.dataset;
+  const lang = document.documentElement.lang;
+  const field = {
+    email, email_disposable: email, message_empty: message, message_too_long: message,
+    files_limit: files, file: files, files_busy: files,
+  };
+  const BATCH = 256;
+
+  // 128 bits d'aléa par demande : la renvoyer après une coupure n'en crée pas une seconde.
+  const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  let key = newKey();
+  let proof = null;
+  // La dernière preuve n'a pas abouti (défi refusé, réseau coupé) : l'envoi en demandera une autre.
+  let failed = false;
+  let busy = false;
+  let done = false;
+
+  // Rend le JSON du serveur, ou { error, message } : jamais d'exception.
+  const call = async (path, wait, options) => {
+    const headers = { "Accept-Language": lang, ...options.headers };
+    let res;
+    try {
+      res = await fetch(path, { ...options, headers, credentials: "omit", signal: AbortSignal.timeout?.(Number(wait)) });
+    } catch {
+      return { error: "network", message: text.network };
+    }
+    const body = await res.json().catch(() => null);
+    if (res.ok && body) return body;
+    return { error: body?.error ?? "unavailable", message: body?.message ?? text.unavailable };
+  };
+
+  // Un nombre tel que SHA-256("<défi>.<nombre>") commence par `bits` bits nuls. Borné : au-delà de 32 fois l'effort moyen,
+  // une chance sur 10^13, on abandonne.
+  const solve = async (challenge, bits) => {
+    const bytes = new TextEncoder();
+    for (let from = 0; from < 2 ** (bits + 5); from += BATCH) {
+      const tries = Array.from({ length: BATCH }, (_, i) => crypto.subtle.digest("SHA-256", bytes.encode(`${challenge}.${from + i}`)));
+      const found = (await Promise.all(tries)).findIndex((hash) => Math.clz32(new DataView(hash).getUint32(0)) >= bits);
+      if (found >= 0) return String(from + found);
+    }
+    return null;
+  };
+  const prove = async () => {
+    failed = false;
+    const given = await call("/w/v1/challenge", text.challengeTimeout, {});
+    const solution = given.error ? null : await solve(given.challenge, given.bits).catch(() => null);
+    if (solution) return { challenge: given.challenge, solution };
+    failed = true;
+    return given.error ? given : { error: "unavailable", message: text.unavailable };
+  };
+
+  const attempt = async (request, chosen) => {
+    if (!proof || failed) proof = prove();
+    const solved = await proof;
+    if (solved.error) return solved;
+    const parts = [JSON.stringify({ ...request, ...solved })];
+    if (chosen.length) parts.push("\n", ...chosen);
+    const headers = { "Content-Type": "application/json", "Idempotency-Key": key };
+    const got = await call("/w/v1/conversations", text.timeout, { method: "POST", headers, body: new Blob(parts) });
+    if (got.error === "challenge") proof = null;
+    // Un fichier déplacé ou retiré depuis son choix coupe l'envoi, comme le réseau.
+    if (got.error === "network" && chosen.length) got.message = text.networkFiles;
+    return got;
+  };
+
+  // Comme le serveur : en caractères (points de code), sans les blancs autour.
+  const length = () => [...message.value.trim()].length;
+  const wrong = (chosen) => {
+    if (!email.value.trim()) return { error: "email", message: text.email };
+    if (!length()) return { error: "message_empty", message: text.messageEmpty };
+    if (length() > Number(text.maxChars)) return { error: "message_too_long", message: text.messageTooLong };
+    const weight = chosen.reduce((sum, file) => sum + file.size, 0);
+    const over = chosen.length > Number(text.maxFiles) || weight > Number(text.maxBytes);
+    return over ? { error: "files_limit", message: text.filesLimit } : null;
+  };
+
+  // Le refus s'affiche dans le champ en cause, sinon au-dessus du bouton ; rien de ce qui est tapé n'est perdu.
+  const described = new Map([email, message, files].map((input) => [input, input.getAttribute("aria-describedby")]));
+  const clear = () => {
+    trouble.hidden = true;
+    trouble.textContent = "";
+    for (const [input, by] of described) {
+      input.removeAttribute("aria-invalid");
+      input.setAttribute("aria-describedby", by);
+    }
+  };
+  const refuse = ({ error, message: why }) => {
+    const at = field[error];
+    if (at) at.before(trouble);
+    else send.parentNode.before(trouble);
+    trouble.hidden = false;
+    trouble.textContent = why;
+    if (at) {
+      at.setAttribute("aria-invalid", "true");
+      at.setAttribute("aria-describedby", `souci ${described.get(at)}`);
+      at.focus();
+    }
+    trouble.scrollIntoView({ block: "nearest" });
+    // La demande d'origine est peut-être arrivée : la nouvelle version partira comme une autre demande.
+    if (error === "key_reused") key = newKey();
+  };
+  const working = (on) => {
+    busy = on;
+    email.readOnly = message.readOnly = on;
+    send.setAttribute("aria-disabled", String(on));
+    state.textContent = on ? text.sending : "";
+  };
+
+  const show = () => {
+    count.textContent = `${length()} / ${text.maxChars}`;
+    remove.hidden = !files.files.length;
+  };
+  form.addEventListener("input", (event) => {
+    if (warned || event.target.hasAttribute("aria-invalid")) clear();
+    warned = false;
+    show();
+    // Commencée dès la première frappe, la preuve est prête quand la personne a fini d'écrire.
+    proof = proof || prove();
+  });
+  remove.addEventListener("click", () => {
+    if (busy) return;
+    files.value = "";
+    clear();
+    show();
+    files.focus();
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    clear();
+    const chosen = [...files.files];
+    const no = wrong(chosen);
+    if (no) return refuse(no);
+    working(true);
+    const request = {
+      email: email.value.trim(), message: message.value, locale: lang, website: website.value,
+      files: chosen.map(({ name, size }) => ({ name, size })),
+    };
+    let got = await attempt(request, chosen);
+    // Défi périmé pendant la frappe : un neuf, une fois.
+    if (got.error === "challenge") got = await attempt(request, chosen);
+    working(false);
+    if (got.error) return refuse(got);
+    done = true;
+    form.hidden = true;
+    byId("recu").textContent = got.message;
+    byId("fini").hidden = false;
+    byId("fini").focus();
+  });
+  // Changer de langue effacerait le message : la page prévient, un second appui confirme. Fermer l'onglet : le navigateur
+  // demande, sauf sur certains téléphones.
+  const languages = document.querySelector(".langues");
+  let warned = false;
+  languages.addEventListener("click", (event) => {
+    if (done || !length() || !event.target.closest("a")) return;
+    if (warned) {
+      done = true;
+      return;
+    }
+    event.preventDefault();
+    clear();
+    warned = true;
+    languages.after(trouble);
+    trouble.hidden = false;
+    trouble.textContent = text.leaving;
+  });
+  addEventListener("beforeunload", (event) => {
+    if (done || !length()) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
+  byId("sans-script").hidden = true;
+  form.hidden = false;
+  show();
+})();
