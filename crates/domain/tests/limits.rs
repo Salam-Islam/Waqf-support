@@ -376,3 +376,10 @@ fn ac_p2_t25_team_form_limits() {
     assert_eq!((limits::ROUTING_NAME_MAX_CHARS, limits::ROUTING_FORM_MAX_FIELDS), (60, 202));
     assert_eq!(limits::ROUTING_FORM_MAX_BYTES, 16_384);
 }
+
+/// P2-T34 : l'association de la politique de confidentialité.
+#[test]
+fn ac_p2_t34_organisation_limits() {
+    assert_eq!(limits::ORGANISATION_FORM_MAX_BYTES, 16_384);
+    assert_eq!((limits::ORGANISATION_LINE_MAX_CHARS, limits::BACKUP_DAYS_MAX), (120, 3_650));
+}

@@ -23,3 +23,6 @@ toml = { version = "1.2.3", default-features = false, features = ["std", "serde"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json", "std"] }
 web = { path = "../web", version = "0.0.0" }
+
+[dev-dependencies]
+testkit = { path = "../testkit", version = "0.0.0" }
