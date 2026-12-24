@@ -2,7 +2,7 @@
 
 use domain::{
     AgentId, BotOpId, ContactId, ConversationId, ConversationNumber, ConversationNumberError, ConversationPrefix,
-    ConversationPrefixError, IdError, limits,
+    ConversationPrefixError, IdError, RuleId, TeamId, limits,
 };
 use proptest::prelude::*;
 use uuid::Uuid;
@@ -26,6 +26,17 @@ fn ac_p0_t2_ids_roundtrip_in_lowercase() {
     assert_eq!(ConversationId::from_uuid(uuid).map(|i| i.as_uuid()), Ok(uuid));
     assert_eq!(AgentId::from_uuid(uuid).map(|i| i.as_uuid()), Ok(uuid));
     assert_eq!(ContactId::from_uuid(uuid).map(|i| i.as_uuid()), Ok(uuid));
+}
+
+/// La taille d'un événement est celle d'avant les règles : plus gros, les preuves Kani dépassent la mémoire de la CI.
+#[test]
+fn ac_p1_t13e_rule_and_team_ids_roundtrip_and_stay_small() {
+    let uuid = Uuid::parse_str(SAMPLE).expect("uuid de test");
+    assert_eq!(RuleId::parse(SAMPLE).map(|i| i.as_uuid()), Ok(uuid));
+    assert_eq!(TeamId::parse(SAMPLE).map(|i| i.as_uuid()), Ok(uuid));
+    assert_eq!(RuleId::parse("00000000-0000-0000-0000-000000000000"), Err(IdError::Nil));
+    assert_eq!(size_of::<Option<RuleId>>(), 16);
+    assert_eq!(size_of::<domain::decide::Event>(), 48);
 }
 
 #[test]

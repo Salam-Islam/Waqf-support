@@ -475,3 +475,21 @@ fn ac_p1_t9b_thread_ids_kept_as_sent() -> TestResult {
     assert_eq!((read(max), read(max + 1)), (Some(max), None));
     Ok(())
 }
+
+/// P1-T17 (AC-MAIL-IN-1, volume) : au moins 100 `.eml` inventés, fils compris. Les attendus de chacun sont vérifiés
+/// par les tests de corpus (`expected-parse.txt`, `expected-category.txt`, `threads/`).
+#[test]
+fn ac_p1_t17_corpus_has_at_least_100_emails() -> TestResult {
+    fn count(dir: &Path) -> Result<usize, Error> {
+        let mut found = 0;
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            found +=
+                if path.is_dir() { count(&path)? } else { usize::from(path.extension().is_some_and(|e| e == "eml")) };
+        }
+        Ok(found)
+    }
+    let found = count(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mail"))?;
+    assert!(found >= 100, "{found} emails seulement");
+    Ok(())
+}
