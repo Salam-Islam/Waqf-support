@@ -133,7 +133,7 @@ fn answer(page: &ComparePage<'_>) -> Response {
 }
 
 /// La valeur du paramètre `name` de l'adresse, s'il y est.
-fn parameter(query: Option<&str>, name: &str) -> Option<String> {
+pub(crate) fn parameter(query: Option<&str>, name: &str) -> Option<String> {
     let pairs = url::form_urlencoded::parse(query.unwrap_or_default().as_bytes());
     pairs.into_iter().find(|(key, _)| key == name).map(|(_, value)| value.into_owned())
 }

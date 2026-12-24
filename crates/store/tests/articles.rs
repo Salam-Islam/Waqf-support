@@ -314,9 +314,13 @@ async fn ac_p4_t1b_translations_flagged_when_original_changes() -> R {
     for step in [PublishStep::Unpublish, PublishStep::Archive] {
         desk.publish_step(fr, step).await??;
         let article = desk.get(ar).await?;
-        let freshness = Freshness::OriginalWithdrawn;
+        // Son texte avait changé aussi : les deux sont dits.
+        let freshness = Freshness::LateAndWithdrawn;
         assert_eq!((article.state, article.link), (online, Link::Translation { of: fr, source: v(2)?, freshness }));
     }
+    desk.write(ar, "mise à jour", Some(3)).await??;
+    let withdrawn = Link::Translation { of: fr, source: v(3)?, freshness: Freshness::OriginalWithdrawn };
+    assert_eq!(desk.get(ar).await?.link, withdrawn, "texte repris");
     let late = Place::Translation { of: fr, source: v(3)? };
     assert_eq!(desk.create(late, "de", "zeit").await?, Err(ArticlesError::Refused(ArticleError::State)));
     Ok(())
