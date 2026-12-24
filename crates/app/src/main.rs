@@ -90,9 +90,12 @@ struct Config {
     /// Formulaire de contact public (P3-T1d) : éteint par défaut, ses adresses répondent 404. Exige `form_ack_from`.
     #[serde(default)]
     widget_enabled: bool,
-    /// Sites qui peuvent l'appeler, en plus du nôtre : `https://hôte`, 20 au plus.
+    /// Sites qui peuvent montrer sa page dans un cadre, en plus du nôtre (P3-T2a) : `https://hôte`, 20 au plus.
     #[serde(default)]
     widget_origins: Vec<String>,
+    /// Politique de confidentialité, liée sous le formulaire (P3-T2a) : `https://…`. Exigée pour l'allumer.
+    #[serde(default)]
+    widget_privacy_url: Option<String>,
     /// Domaines d'adresses jetables refusés, avec leurs sous-domaines.
     #[serde(default)]
     widget_disposable_domains: Vec<String>,
@@ -178,12 +181,14 @@ fn contact_form(config: &Config) -> Result<Option<web::ContactForm>> {
     let difficulty = config.widget_pow_bits.map_or(Some(Difficulty::default()), Difficulty::parse);
     let difficulty = difficulty.context("widget_pow_bits : de 8 à 24")?;
     let origins = web::ContactForm::origins(&config.widget_origins)?;
-    let Some(from) = form_ack_from(config)? else {
-        anyhow::ensure!(!config.widget_enabled, "widget_enabled exige form_ack_from");
+    let privacy = config.widget_privacy_url.as_deref().map(web::PrivacyUrl::parse).transpose()?;
+    let from = form_ack_from(config)?;
+    if !config.widget_enabled {
         return Ok(None);
-    };
-    let form = web::ContactForm::new(origins, disposable, difficulty, from);
-    Ok(config.widget_enabled.then_some(form))
+    }
+    let from = from.context("widget_enabled exige form_ack_from")?;
+    let privacy = privacy.context("widget_enabled exige widget_privacy_url")?;
+    Ok(Some(web::ContactForm::new(origins, disposable, difficulty, from, privacy)))
 }
 
 /// La boîte de `form_ack_from` est l'une des boîtes activées ; sinon aucun accusé ne partirait, sans que rien le dise.
@@ -1909,12 +1914,16 @@ mod tests {
         assert!(
             with(&format!("{acks}\nwidget_enabled = false\nwidget_origins = [\"https://www.example.org\"]"))?.is_none()
         );
-        let on = format!("{acks}\nwidget_enabled = true");
+        let lit = format!("{acks}\nwidget_enabled = true");
+        assert!(with(&lit).is_err(), "sans politique de confidentialité (P3-T2a)");
+        let on = format!("{lit}\nwidget_privacy_url = \"https://www.example.org/vie-privee\"");
         assert!(with(&on)?.is_some());
         assert!(
             with(&format!("{on}\nwidget_origins = [\"https://www.example.org\"]\nwidget_pow_bits = 20"))?.is_some()
         );
-        assert!(with("widget_enabled = true").is_err(), "sans boîte qui accuse réception");
+        let alone = "widget_enabled = true\nwidget_privacy_url = \"https://www.example.org/vie-privee\"";
+        assert!(with(alone).is_err(), "sans boîte qui accuse réception");
+        assert!(with("widget_privacy_url = \"vie-privee\"").is_err(), "formulaire éteint compris");
         for bad in
             ["widget_origins = [\"*\"]", "widget_pow_bits = 7", "widget_disposable_domains = [\"pas un domaine\"]"]
         {

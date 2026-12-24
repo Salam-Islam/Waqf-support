@@ -88,7 +88,7 @@ Sortie : paquet ordonné [ {source_id, type, titre, url, texte, date} ]
   caractères). Avec la sortie la plus longue (3 000), il reste 5 000 jetons d'entrée, estimés à un jeton pour `AI_BYTES_PER_TOKEN` (3)
   octets : environ 12 000 lettres latines ou 7 500 lettres arabes **en tout**. Un long message laisse donc la place d'un ou deux
   articles courts, pas de 25 000 jetons comme l'écrit l'ADR 0006. Un article qui ne tient pas n'est pas coupé : il est écarté, et sans
-  source l'IA s'abstient. **Tranché par l'ADR 0025** : tailles et données selon le profil ; sections entières d'article pour le modèle local (Prévu, P6-T9 et P6-T2b). L'estimation est à mesurer sur le modèle choisi.
+  source l'IA s'abstient. **Tranché par l'ADR 0025** : tailles et données selon le profil ; profils Existe (P6-T9a, plus bas en §5), sections entières d'article pour le modèle local (Prévu, P6-T2b). L'estimation est à mesurer sur le modèle choisi.
 - **Cache de prompt** : préfixe stable = consignes système + paquet par (produit, langue), mis en cache 1 h ; seule la question varie.
 - **Retriever v2** (ADR à écrire le moment venu) : embeddings + recherche hybride + reranking, **si** plus de 150 documents actifs ou si Hit@5 < 0,90 sur le jeu doré.
 
@@ -139,6 +139,15 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   - **Retour** : `[SECRET_n]` reste un repère. Un repère inconnu ou abîmé (casse, espaces, crochet perdu, tiret, `\_`, autre numéro, mot
     traduit entre crochets avec `_` et un nombre) donne `UnknownTag`, sans contenu : le brouillon est bloqué (V11). La même règle masque en
     `[TXT_n]` ce qu'un contact tape et qui y ressemble : son texte ne fait jamais sortir une autre valeur.
+- **Profils de modèle (ADR 0025 §1, P6-T9a). Existe, pas encore branché** (`ai::profile::Profile`). Un profil porte un nom court, `Local` ou
+  `External`, le contexte en jetons, la sortie et le délai au plus ; l'adresse, le modèle et la clé restent dans l'adaptateur.
+  `Profile::local()` vaut les anciennes constantes : 8 000 jetons, 3 000 de sortie, 10 min. Le reste se déduit : marge = contexte / 8 ;
+  entrée = contexte − marge − sortie ; requête = 3 caractères par jeton d'entrée ; question = requête / 6 en octets ; texte masqué en une
+  fois = 2/3 de la requête (local : 4 000, 12 000, 2 000, 8 000). Plafonds (`domain::limits`) : contexte 200 000 jetons, sortie 16 000,
+  masquage 200 000 caractères (mesuré à 0,23 s au plus en release, 1,6 s en debug), délai 10 min, et au moins 1 000 jetons d'entrée ;
+  au-delà, `ProfileError`. L'adaptateur refuse un profil externe sans https ou sans clé, et un profil local vers une adresse qui n'est ni
+  `127.0.0.1` ni un nom sans point (résolu en adresses privées, contrôlé à chaque appel, en TLS aussi). Une requête ou un texte préparé
+  pour un gros profil est refusé par un petit, jamais tronqué. Le nombre de sources reste 5 : c'est un choix de données (P6-T9c).
 - **Prévu (P6-T9c)** : les données envoyées se choisissent par profil dans une liste fermée.
 - Contexte minimal : dernier message + résumé (A2) plutôt que tout l'historique.
 - Fournisseur : par défaut **le modèle local** (rien ne sort du serveur, ADR 0018). Une API (Bedrock EU, Anthropic avec DPA, Mistral…)
@@ -148,7 +157,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   ou en forme `nom.extension` (extension `xn--…` comprise) une adresse web, et la suite d'une adresse coupée par la fin de ligne si elle
   en a l'allure (8 signes au moins, avec un signe d'adresse ou des lettres et des chiffres mêlés) ; au moins `AI_REDACT_MIN_DIGITS` (7) chiffres séparés par des trous d'au plus trois
   signes et une seule fin de ligne (ni lettre, ni chiffre, ni `:` hors d'un numéro ; une suite de groupes proches faite **seulement** d'heures, `17:30` ou `17.30`, et de dates garde ses heures lisibles, mais un seul autre groupe en fait un numéro entier, `06:12 34 56 78` ou « 17:30 0612345678 » : espaces fines, tirets, barres, virgule arabe, signes invisibles) un numéro
-  (`[TEL_n]`, ou `[NUM_n]` pour un IBAN, majuscules ou minuscules, ou plus de 15 chiffres). Une même valeur garde le même repère. Au plus `AI_REDACT_MAX_CHARS`
+  (`[TEL_n]`, ou `[NUM_n]` pour un IBAN, majuscules ou minuscules, ou plus de 15 chiffres). Une même valeur garde le même repère. Au plus `Profile::redact_max_chars`
   caractères par appel. Limites assumées : une date (`16/12/2026`) est masquée, une heure (`17:30`) reste lisible ; un email écrit
   avec des espaces (`ali @ example.org`) ne garde que son `@` masqué, `ali [at] example.org` n'est pas reconnu.
 - **Nom annoncé par une civilité** (« Mme Benali », « mon frère Ali », « السيد عمر ») : un mot à majuscule ou arabe, puis au plus trois mots à majuscule ou
@@ -172,8 +181,27 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   modèle local rien ne sort du serveur ; avant une API externe, le texte masqué est à traiter comme une donnée personnelle (registre,
   AIPD, contrat). À l'inverse, un mot ordinaire peut être masqué à tort (« taille M. Ensuite » lu comme « M. Ensuite », un mot à majuscule ou arabe après « frère » ou « الأخ », et ce mot appris est alors masqué ailleurs, « mot de passe : je ne sais plus », une version `2.3.1.45` lue comme une adresse IP, « 12 place » devant une majuscule) : l'agent voit toujours le
   message d'origine.
-- **Mesure du 24 déc. 2026** (20 cas fictifs de masquage, FR, AR, EN) : 2 noms sur 3 passent encore, une signature et « smiti … ». Trop petit pour
-  un taux, et aucun de ces cas n'a de civilité : la vraie mesure reste à faire avant un profil externe (P6-T9d).
+- **Mesure du 24 déc. 2026** (P6-T9e1, `ac_p6_t9_masking_measured_on_the_fixture`) : jeu fictif `crates/ai/tests/masking/cases.txt`,
+  180 messages (FR 62, AR 58, EN 60, dont 46 sans aucune donnée), règles seules, profil local, rien de connu du contact.
+
+  | Langue | Données | Entières | Partielles | Oubliées | Masquages à tort |
+  |---|---|---|---|---|---|
+  | FR | 50 | 20 | 1 | 29 | 1 |
+  | AR (arabe et translittéré) | 46 | 15 | 3 | 28 | 0 |
+  | EN | 47 | 20 | 3 | 24 | 1 |
+
+  Les **noms** sont le point faible : sur 93, 14 entiers, 4 partiels, **75 oubliés** (signature, prénom seul, nom sans civilité, kunya,
+  nasab, « imam », « cheikh »). Sur les 50 autres données : 41 entières, 3 partielles, 6 oubliées (adresse sans voie reconnue, code sans
+  mot repère). Emails, téléphones, numéros et IP du jeu sont tous masqués. Les 2 masquages à tort sont une date.
+  **Limites** : jeu écrit à la main par une IA, pas tiré de vrais messages, et dont les pièges sont surreprésentés : ces chiffres
+  comparent des détecteurs entre eux, ils ne sont pas un taux sur le trafic réel. `known` est vide : à la branchée (P6-T5), le nom
+  affiché du contact sera donné à `redact`, qui en masquera une partie. Un masque qui déborde sur le texte voisin n'est pas compté.
+- **Prévu (P6-T9e) : second filet avant un profil externe.** Règles, puis petit détecteur local qui rend des positions, puis une relecture du
+  texte masqué ; doute, panne ou délai : rien ne part. État de l'art lu le 24 déc. 2026 : des règles seules oublient surtout des noms
+  (arXiv 2611.07633, anglais) ; petits détecteurs et règles, F1 0,875, 0,943 avec un modèle de 4 milliards de paramètres en vérificateur,
+  0,381 pour ce modèle seul (arXiv 2606.18372, anglais) ; les noms restent faibles pour tous les outils sur 25 langues (arXiv 2606.19881).
+  Aucun de ces travaux ne porte sur des emails de support en français ou en arabe : seule notre mesure décidera. Aucun outil ne garantit
+  de tout trouver : le texte masqué reste une donnée personnelle.
 - `ai_runs` ne stocke que la sortie masquée et des identifiants, jamais le prompt complet.
 
 ## 6. Défense contre l'injection de prompt
@@ -211,7 +239,10 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 - Au plus 3 réponses IA par session de widget ; au plus 3 000 tokens de sortie par appel (`AI_OUTPUT_TOKENS_MAX`, raisonnement compris) ;
   délai maximal de 20 s pour une API. Le modèle local met 1 à 3 minutes : ses brouillons sont préparés par une tâche de fond, jamais
   attendus en direct.
-- Budget journalier (`ai::budget`) : appels et jetons de sortie par jour UTC, réservés avant l'appel ; un appel en échec compte. Le plafond
+- Budget journalier (`ai::budget`) : appels, jetons d'entrée et de sortie par jour UTC, réservés avant l'appel ; un appel en échec compte.
+  L'entrée réservée est l'estimation (3 octets par jeton), remplacée par le compte du serveur (l'estimation reste s'il n'en donne pas) ;
+  elle n'est jamais raccourcie : s'il n'en reste pas assez, pas d'appel. `DailyBudget::for_profile` donne un plafond d'entrée d'un
+  contexte par appel, qui ne refuse rien de plus au profil local ; un profil payant pourra le baisser (P6-T5). Le plafond
   de sortie entier est réservé, puis remplacé par les jetons réellement écrits ; un appel abandonné, coupé ou en délai dépassé garde sa
   réserve ; un modèle jamais joint (`Unavailable`) ou une requête refusée (`Rejected`, statut 3xx ou 4xx) la rend. Deux appels simultanés ne
   dépassent jamais ensemble le budget. Au

@@ -474,7 +474,7 @@ mod tests {
 
     fn check(known: &[Known<'_>], cases: &[(&str, &str)]) -> Result<(), LlmError> {
         for (input, expected) in cases {
-            let masked = redact(input, known)?;
+            let masked = redact(&crate::profile::Profile::local(), input, known)?;
             assert_eq!(masked.text(), *expected, "{input}");
             assert_eq!(masked.original().as_deref(), Ok(*input));
         }
@@ -526,11 +526,19 @@ mod tests {
         ];
         check(&known, &cases)?;
         // Bornes : refus au lieu d'un masquage partiel.
-        assert!(redact("a", &[Known::Name("Ali"); AI_REDACT_KNOWN_MAX]).is_ok());
-        assert_eq!(redact("a", &[Known::Name("Ali"); AI_REDACT_KNOWN_MAX + 1]), Err(LlmError::RequestTooLarge));
-        assert!(redact("a", &[Known::Exact(&"a".repeat(AI_REDACT_MAX_CHARS))]).is_ok());
+        assert!(redact(&crate::profile::Profile::local(), "a", &[Known::Name("Ali"); AI_REDACT_KNOWN_MAX]).is_ok());
+        assert_eq!(
+            redact(&crate::profile::Profile::local(), "a", &[Known::Name("Ali"); AI_REDACT_KNOWN_MAX + 1]),
+            Err(LlmError::RequestTooLarge)
+        );
+        assert!(
+            redact(&crate::profile::Profile::local(), "a", &[Known::Exact(&"a".repeat(AI_REDACT_MAX_CHARS))]).is_ok()
+        );
         let long = "a".repeat(AI_REDACT_MAX_CHARS + 1);
-        assert_eq!(redact("a", &[Known::Exact(&long)]), Err(LlmError::RequestTooLarge));
+        assert_eq!(
+            redact(&crate::profile::Profile::local(), "a", &[Known::Exact(&long)]),
+            Err(LlmError::RequestTooLarge)
+        );
         Ok(())
     }
 

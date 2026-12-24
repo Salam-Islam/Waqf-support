@@ -5,6 +5,7 @@ use std::future::Future;
 
 use domain::limits;
 
+use crate::profile::Profile;
 use crate::redact::Redacted;
 
 /// Raisonnement du modèle avant sa réponse : toujours dit explicitement (certains modèles l'activent par défaut).
@@ -49,23 +50,31 @@ pub struct ChatRequest {
 }
 
 impl ChatRequest {
-    /// `data` n'existe que masqué ([`Redacted`]) ; `max_output_tokens` est ramené entre 1 et `AI_OUTPUT_TOKENS_MAX`.
-    /// Refus si l'ensemble ne tient pas dans `AI_CONTEXT_TOKENS` (jetons d'entrée estimés).
+    /// `data` n'existe que masqué ([`Redacted`]) ; `max_output_tokens` est ramené entre 1 et la sortie du profil.
+    /// Refus si l'ensemble ne tient pas dans le profil (caractères, et jetons d'entrée estimés à côté de la sortie).
     pub fn new(
+        profile: &Profile,
         instructions: &str,
         data: &Redacted,
         max_output_tokens: u32,
         reasoning: Reasoning,
     ) -> Result<Self, LlmError> {
-        let max_output_tokens = max_output_tokens.clamp(1, limits::AI_OUTPUT_TOKENS_MAX);
-        let input_tokens = (instructions.len() + data.text().len()).div_ceil(limits::AI_BYTES_PER_TOKEN);
-        let room = limits::AI_CONTEXT_TOKENS.saturating_sub(max_output_tokens);
-        if instructions.chars().count() + data.text().chars().count() > limits::AI_REQUEST_MAX_CHARS
-            || !u32::try_from(input_tokens).is_ok_and(|n| n <= room)
+        let max_output_tokens = max_output_tokens.clamp(1, profile.output_tokens());
+        let room = profile.context_tokens().saturating_sub(max_output_tokens);
+        let request =
+            Self { instructions: instructions.to_owned(), data: data.text().to_owned(), max_output_tokens, reasoning };
+        if instructions.chars().count() + data.text().chars().count() > profile.request_max_chars()
+            || request.input_tokens() > room
         {
             return Err(LlmError::RequestTooLarge);
         }
-        Ok(Self { instructions: instructions.to_owned(), data: data.text().to_owned(), max_output_tokens, reasoning })
+        Ok(request)
+    }
+
+    /// Jetons d'entrée, estimés avec prudence (`AI_BYTES_PER_TOKEN`) : ce que le budget réserve avant l'appel.
+    pub(crate) fn input_tokens(&self) -> u32 {
+        let bytes = self.instructions.len() + self.data.len();
+        u32::try_from(bytes.div_ceil(limits::AI_BYTES_PER_TOKEN)).unwrap_or(u32::MAX)
     }
 
     /// Même requête, plafond de sortie abaissé (jamais relevé, au moins 1) : le budget du jour peut le réduire.
@@ -114,14 +123,16 @@ pub trait LlmClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::Profile;
     use crate::redact::redact;
 
     /// Audit du 22 déc. 2026 (A1) : consignes, données et sortie tiennent ensemble dans le contexte du modèle, sinon la
     /// requête est refusée ici, avec la vraie raison, au lieu d'un refus du serveur.
     #[test]
     fn ac_p6_t1_request_fits_model_context() -> Result<(), LlmError> {
-        let data = redact("", &[])?;
-        let new = |text: &str, output| ChatRequest::new(text, &data, output, Reasoning::On).map(|_| ());
+        let data = redact(&Profile::local(), "", &[])?;
+        let new =
+            |text: &str, output| ChatRequest::new(&Profile::local(), text, &data, output, Reasoning::On).map(|_| ());
         // En lettres latines, la borne en caractères suffit, avec la sortie la plus longue.
         assert_eq!(new(&"a".repeat(limits::AI_REQUEST_MAX_CHARS), limits::AI_OUTPUT_TOKENS_MAX), Ok(()));
         // En arabe (deux octets par lettre), la place manque plus tôt ; une sortie plus courte en rend.
@@ -130,18 +141,19 @@ mod tests {
         assert_eq!(new(&"م".repeat(room + 1), limits::AI_OUTPUT_TOKENS_MAX), Err(LlmError::RequestTooLarge));
         assert_eq!(new(&"م".repeat(room + 1), limits::AI_OUTPUT_TOKENS_MAX - 1), Ok(()));
         // Les données comptent comme les consignes.
-        let data = redact("مم", &[])?;
-        let full = ChatRequest::new(&"م".repeat(room), &data, limits::AI_OUTPUT_TOKENS_MAX, Reasoning::On);
+        let data = redact(&Profile::local(), "مم", &[])?;
+        let full =
+            ChatRequest::new(&Profile::local(), &"م".repeat(room), &data, limits::AI_OUTPUT_TOKENS_MAX, Reasoning::On);
         assert_eq!(full, Err(LlmError::RequestTooLarge));
         Ok(())
     }
 
     #[test]
     fn ac_p6_t1_request_bounded_and_debug_without_content() -> Result<(), LlmError> {
-        let data = redact("Bonjour, mon écran est noir", &[])?;
-        let request = ChatRequest::new("consignes", &data, 0, Reasoning::On)?;
+        let data = redact(&Profile::local(), "Bonjour, mon écran est noir", &[])?;
+        let request = ChatRequest::new(&Profile::local(), "consignes", &data, 0, Reasoning::On)?;
         assert_eq!(request.max_output_tokens, 1);
-        let request = ChatRequest::new("consignes", &data, u32::MAX, Reasoning::Off)?;
+        let request = ChatRequest::new(&Profile::local(), "consignes", &data, u32::MAX, Reasoning::Off)?;
         assert_eq!(request.max_output_tokens, limits::AI_OUTPUT_TOKENS_MAX);
         let shown = format!("{request:?}");
         assert!(
@@ -152,7 +164,10 @@ mod tests {
         let shown = format!("{reply:?}");
         assert!(!shown.contains("secrète") && shown.contains("text_chars: 15"), "{shown}");
         let long = "a".repeat(limits::AI_REQUEST_MAX_CHARS);
-        assert_eq!(ChatRequest::new(&long, &data, 10, Reasoning::On), Err(LlmError::RequestTooLarge));
+        assert_eq!(
+            ChatRequest::new(&Profile::local(), &long, &data, 10, Reasoning::On),
+            Err(LlmError::RequestTooLarge)
+        );
         Ok(())
     }
 }
