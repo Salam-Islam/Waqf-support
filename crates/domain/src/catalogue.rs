@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn ac_p2_t33_code_and_position_are_bounded() {
-        assert!(CatalogueCode::parse("tv-mosquee").is_ok());
+        assert_eq!(CatalogueCode::parse("tv-mosquee").as_ref().map(CatalogueCode::as_str), Ok("tv-mosquee"));
         assert_eq!(CatalogueCode::parse("Télé"), Err(CatalogueError::Code));
         assert_eq!(CatalogueCode::parse(&"a".repeat(41)), Err(CatalogueError::Code));
         assert_eq!(CataloguePosition::parse("999").map(CataloguePosition::get), Ok(999));

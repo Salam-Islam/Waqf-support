@@ -118,13 +118,24 @@ async fn ac_p2_t33_catalogue_screen_needs_right_and_edits() -> R<()> {
     assert_eq!(stale.0, StatusCode::CONFLICT);
     let bad = post(&app, &one, &admin, "version=2&fr=Gardé&ar=y&en=Screen&position=x").await?;
     assert!(bad.0 == StatusCode::UNPROCESSABLE_ENTITY && bad.1.contains("Gard"), "{}", bad.1);
-    assert_eq!(post(&app, &format!("{one}/retire"), &admin, "").await?.0, StatusCode::OK);
+    let done = (StatusCode::OK, PAGE.to_owned());
+    assert_eq!(post(&app, &format!("{one}/retire"), &admin, "").await?, done);
     let html = get(&app, PAGE, &admin).await?.1;
     assert!(html.contains(r#"value="Ecran""#) && html.contains("/restore\""), "{html}");
-    assert_eq!(post(&app, &format!("{one}/restore"), &admin, "").await?.0, StatusCode::OK);
+    assert_eq!(post(&app, &format!("{one}/restore"), &admin, "").await?, done);
+    assert!(!get(&app, PAGE, &admin).await?.1.contains("/restore\""));
+    // Une correction refusée ne réécrit que le formulaire de son entrée.
+    let other = "kind=theme&code=son&fr=Son&ar=x&en=Sound&position=1";
+    assert_eq!(post(&app, PAGE, &admin, other).await?, done);
+    let bad = post(&app, &one, &admin, "version=2&fr=Refus%C3%A9&ar=y&en=Screen&position=x").await?.1;
+    assert_eq!(bad.matches(r#"value="Refusé""#).count(), 1, "{bad}");
+    assert!(bad.contains(r#"value="Son""#), "{bad}");
     for language in ["fr", "en", "ar"] {
         let html = get(&app, PAGE, &format!("{admin}; __Host-waqf-lang={language}")).await?.1;
         assert!(!html.contains(">catalogue-"), "clé non traduite, {language}");
     }
+    // Base illisible : une erreur, jamais une page vide qui ferait croire le catalogue vide.
+    sqlx::query("ALTER TABLE catalogue_items RENAME TO catalogue_gone").execute(&pool).await?;
+    assert_eq!(get(&app, PAGE, &admin).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }
