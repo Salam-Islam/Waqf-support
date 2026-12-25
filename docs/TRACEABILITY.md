@@ -87,6 +87,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-WIDGET-4 | P3-T1c | `prop_ack_never_echoes_input` (emails et formulaire), `ac_p3_t1c_form_ack_never_echoes_input` (de la demande à l'email remis) |
 | AC-WIDGET-5 | P3-T1 | `ac_p3_t1_no_token_in_response`, `ac_p3_t1_no_host_storage_e2e` |
 | AC-WIDGET-6 | P3-T1, P3-T3 | `ac_p3_t1_unverified_not_linked_to_contact`, `ac_p3_t3_confirm_links_provisional_contact` |
+| F-WIDGET-1 (accueil) | P3-T5 | `ac_p3_t5_home_hides_disabled_entries`, `ac_p3_t5_home_keyboard_and_rtl` |
 | AC-BOT-1 | P5-T1 | `prop_bot_tree_human_exit`, `prop_bot_every_screen_has_fixed_buttons`, preuve K10 (`kani_bot_outline_human_exit` ; graphe : `kani_bot_graph_human_exit`, `kani_bot_graph_step_stays_human`) |
 | AC-BOT-2 | P5-T1 | `prop_bot_outline_always_well_formed`, `ac_p5_t1_malformed_outline_rejected`, `ac_p5_t1_findings_complete_and_ordered`, `ac_p5_t1_findings_carry_no_text` |
 | AC-BOT-3 | P5-T3, P5-T6 | `ac_p5_t3_response_edit_not_live_until_published` (à écrire), `ac_p5_t3_macro_of_cited_response_uses_live_text` (à écrire), `ac_p5_t6_save_has_no_public_effect` (à écrire) |
