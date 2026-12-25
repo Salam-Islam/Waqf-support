@@ -10,6 +10,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use domain::article::ArticleSlug;
 use domain::{Locale, Timestamp, limits};
+use sqlx::PgConnection;
 use store::bulletins::{self, Bulletin};
 use store::help_public as shelf;
 
@@ -18,10 +19,11 @@ use crate::help_media::{Peer, failed, place};
 use crate::help_public::{Cache, Other, Tagged, answer, dir, language, segment};
 use crate::{AppState, HelpCenter, assets, i18n};
 
-/// Une liste gardée : une collection ou l'accueil d'une langue, ou le plan du site.
+/// Une liste gardée : une collection ou l'accueil d'une langue, l'accueil du cadre (P3-T5), ou le plan du site.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum List {
     Shelves(Locale, Option<ArticleSlug>),
+    Widget(Locale),
     Sitemap,
 }
 
@@ -54,6 +56,9 @@ pub(crate) async fn keep(
     done.await.unwrap_or_else(|error| Err(failed(&error)))
 }
 
+/// Un bulletin servi : (langue, sens, titre, message, contournement).
+pub(crate) type Shown = (Locale, &'static str, String, String, Option<String>);
+
 /// Une collection et ses articles : (adresse, titre).
 struct Shelf {
     path: String,
@@ -75,8 +80,8 @@ struct ListPage<'a> {
     /// La page d'une seule collection, et non l'accueil.
     single: bool,
     shelves: Vec<Shelf>,
-    /// Bulletins servis, en tête de l'accueil (P4-T4b, F-BULLETIN-2) : (langue, sens, titre, message, contournement).
-    bulletins: Vec<(Locale, &'static str, String, String, Option<String>)>,
+    /// En tête de l'accueil (P4-T4b, F-BULLETIN-2).
+    bulletins: Vec<Shown>,
 }
 
 /// `GET /{lang}`.
@@ -117,12 +122,8 @@ async fn list(state: &AppState, lang: &str, collection: Option<&str>) -> Result<
     let found = state.help.read(&state.pool, move |conn| {
         Box::pin(async move {
             let shelves = shelf::list(conn, locale, only.as_ref(), now).await.map_err(|e| e.to_string())?;
-            // Illisibles, les bulletins manquent à la page : l'accueil reste servi.
             let served = match only {
-                None => bulletins::served(conn, now).await.unwrap_or_else(|error| {
-                    tracing::error!(%error, "bulletins illisibles");
-                    Vec::new()
-                }),
+                None => served_or_none(conn, now).await,
                 Some(_) => Vec::new(),
             };
             Ok::<_, String>((shelves, served))
@@ -134,6 +135,33 @@ async fn list(state: &AppState, lang: &str, collection: Option<&str>) -> Result<
         return Err(StatusCode::NOT_FOUND);
     }
     keep(state, list, now, move |state| list_page(state, locale, collection.as_ref(), found, served)).await
+}
+
+/// Illisibles, les bulletins manquent à la page, qui reste servie.
+async fn served_or_none(conn: &mut PgConnection, now: Timestamp) -> Vec<Bulletin> {
+    bulletins::served(conn, now).await.unwrap_or_else(|error| {
+        tracing::error!(%error, "bulletins illisibles");
+        Vec::new()
+    })
+}
+
+/// Ce que l'accueil du cadre lit en base (P3-T5) : la langue a-t-elle un article en ligne à chercher (jamais si le centre
+/// d'aide est éteint), et les bulletins servis, montrés même alors.
+pub(crate) async fn for_widget(
+    state: &AppState,
+    locale: Locale,
+    now: Timestamp,
+) -> Result<(bool, Vec<Shown>), StatusCode> {
+    let help = state.help.mode != HelpCenter::Off;
+    let found = state.help.read(&state.pool, move |conn| {
+        Box::pin(async move {
+            let search =
+                help && !shelf::list(conn, locale, None, now).await.map_err(|e| e.to_string())?.shelves.is_empty();
+            Ok::<_, String>((search, served_or_none(conn, now).await))
+        })
+    });
+    let (search, served) = found.await?;
+    Ok((search, served.iter().filter_map(|b| in_language(b, locale)).collect()))
 }
 
 fn list_page(
@@ -173,7 +201,7 @@ pub(crate) fn shelf_path(locale: Locale, collection: &ArticleSlug) -> String {
 }
 
 /// Le texte dans la langue de la page, sinon le français, sinon le premier.
-fn in_language(bulletin: &Bulletin, wanted: Locale) -> Option<(Locale, &'static str, String, String, Option<String>)> {
+fn in_language(bulletin: &Bulletin, wanted: Locale) -> Option<Shown> {
     let find = |code: &str| bulletin.texts.iter().find(|(lang, _)| lang.as_str() == code);
     let (lang, text) = find(wanted.as_str()).or_else(|| find("fr")).or_else(|| bulletin.texts.first())?;
     let workaround = text.workaround.as_ref().map(|w| w.as_str().to_owned());

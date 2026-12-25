@@ -7,9 +7,9 @@ import { type Page, type TestInfo, expect, test } from "@playwright/test";
 const tool = "http://localhost:8081";
 const script = `${tool}/w/v1/button.js`;
 const words = {
-  fr: { dir: "ltr", title: "Écrire au support", close: "Fermer", apart: "Ouvrir dans un nouvel onglet", message: "Votre message", email: "Votre adresse email", send: "Envoyer" },
-  ar: { dir: "rtl", title: "راسل فريق الدعم", close: "إغلاق", apart: "فتح في علامة تبويب جديدة", message: "رسالتك", email: "عنوان بريدك الإلكتروني", send: "إرسال" },
-  en: { dir: "ltr", title: "Write to support", close: "Close", apart: "Open in a new tab", message: "Your message", email: "Your email address", send: "Send" },
+  fr: { dir: "ltr", title: "Aide", write: "Écrire à l’équipe", form: "Écrire au support", back: "Retour à l’aide", close: "Fermer", apart: "Ouvrir dans un nouvel onglet", message: "Votre message", email: "Votre adresse email", send: "Envoyer" },
+  ar: { dir: "rtl", title: "المساعدة", write: "راسل الفريق", form: "راسل فريق الدعم", back: "العودة إلى المساعدة", close: "إغلاق", apart: "فتح في علامة تبويب جديدة", message: "رسالتك", email: "عنوان بريدك الإلكتروني", send: "إرسال" },
+  en: { dir: "ltr", title: "Help", write: "Write to the team", form: "Write to support", back: "Back to help", close: "Close", apart: "Open in a new tab", message: "Your message", email: "Your email address", send: "Send" },
 } as const;
 type Lang = keyof typeof words;
 
@@ -21,9 +21,13 @@ async function site(page: Page, { lang = "fr", tag = `<script src="${script}" de
   await page.goto(`http://localhost:${port}/`);
   server.close();
 }
-const opener = (page: Page, lang: Lang = "fr") => page.getByRole("button", { name: words[lang].title });
+const opener = (page: Page, lang: Lang = "fr") => page.getByRole("button", { name: words[lang].title, exact: true });
 const inside = (page: Page) => page.frameLocator("iframe");
 const field = (page: Page, lang: Lang = "fr") => inside(page).getByLabel(words[lang].message, { exact: true });
+
+// De l'accueil (P3-T5) au formulaire.
+const write = (page: Page, lang: Lang = "fr") => inside(page).getByRole("link", { name: words[lang].write }).click();
+const home = (page: Page, lang: Lang = "fr") => inside(page).getByRole("heading", { name: words[lang].title, exact: true });
 
 async function looks(page: Page, info: TestInfo, lang: Lang) {
   const w = words[lang];
@@ -42,7 +46,7 @@ async function looks(page: Page, info: TestInfo, lang: Lang) {
       expect(Math.round(w.dir === "rtl" ? box!.x : width - box!.x - box!.width)).toBe(16);
       await shot("ferme");
       await opener(page, lang).click();
-      await expect(inside(page).getByRole("heading", { name: w.title })).toBeVisible();
+      await expect(home(page, lang)).toBeVisible();
       await expect(inside(page).locator("html")).toHaveAttribute("lang", lang);
       const panel = await page.getByRole("dialog", { name: w.title }).boundingBox();
       if (width < 480 || height < 480) expect(panel).toEqual({ x: 0, y: 0, width, height });
@@ -52,6 +56,13 @@ async function looks(page: Page, info: TestInfo, lang: Lang) {
       expect(axe.passes.length).toBeGreaterThan(5);
       expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
       await shot("ouvert");
+      await write(page, lang);
+      await expect(field(page, lang)).toBeVisible();
+      const form = await new AxeBuilder({ page }).include("waqf-aide").analyze();
+      expect(form.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+      await shot("formulaire");
+      await inside(page).getByRole("link", { name: w.back }).click();
+      await expect(home(page, lang)).toBeVisible();
     }
   }
   expect(problems).toEqual([]);
@@ -68,8 +79,8 @@ test("ac_p3_t2_nothing_loaded_before_the_click", async ({ page }) => {
   await expect(page.locator("iframe")).toHaveCount(0);
   expect(asked).toEqual([script]);
   await opener(page).click();
-  await expect(field(page)).toBeVisible();
-  expect(asked).toContain(`${tool}/w/v1/form?lang=fr`);
+  await expect(home(page)).toBeVisible();
+  expect(asked).toContain(`${tool}/w/v1/home?lang=fr`);
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, ""]);
 });
 
@@ -78,6 +89,8 @@ test("ac_p3_t2_escape_returns_to_the_button_and_keeps_the_message", async ({ pag
   await site(page);
   const button = opener(page);
   await button.focus();
+  await page.keyboard.press("Enter");
+  await inside(page).getByRole("link", { name: words.fr.write }).focus();
   await page.keyboard.press("Enter");
   await field(page).fill("Pas encore fini");
   await page.keyboard.press("Escape");
@@ -98,11 +111,11 @@ test("ac_p3_t2_escape_returns_to_the_button_and_keeps_the_message", async ({ pag
   await expect(field(page)).toHaveValue("Pas encore fini");
 });
 
-// Dès l'ouverture, le clavier est dans le formulaire : la première tabulation atteint son contenu.
-test("ac_p3_t2_focus_enters_the_form", async ({ page }) => {
+// Dès l'ouverture, le clavier est dans le cadre : la première tabulation atteint son contenu.
+test("ac_p3_t2_focus_enters_the_frame", async ({ page }) => {
   await site(page);
   await opener(page).click();
-  await expect(field(page)).toBeVisible();
+  await expect(home(page)).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.querySelector("waqf-aide")?.shadowRoot?.activeElement?.tagName)).toBe("IFRAME");
   await page.keyboard.press("Tab");
   await expect(inside(page).getByRole("link", { name: "Français" })).toBeFocused();
@@ -119,10 +132,12 @@ test("ac_p3_t2_sent_form_is_fresh_next_time", async ({ page }) => {
     await expect(inside(page).getByRole("heading", { name: "Demande envoyée" })).toBeVisible();
   };
   await opener(page).click();
+  await write(page);
   await send();
   await page.keyboard.press("Escape");
   await expect(page.locator("iframe")).toHaveCount(0);
   await opener(page).click();
+  await write(page);
   await expect(field(page)).toHaveValue("");
   await send();
   await inside(page).getByRole("link", { name: "Écrire une autre demande" }).click();
@@ -155,7 +170,7 @@ test("ac_p3_t2_blocked_frame_offers_the_page", async ({ page, context }) => {
   await opener(page).click();
   const other = context.waitForEvent("page");
   await page.getByRole("link", { name: "Ouvrir dans un nouvel onglet" }).click();
-  await expect((await other).getByRole("heading", { name: "Écrire au support" })).toBeVisible();
+  await expect((await other).getByRole("heading", { name: "Aide", exact: true })).toBeVisible();
 });
 
 // Un site que l'outil n'admet pas : le cadre reste vide, le lien marche.
@@ -166,17 +181,40 @@ test("ac_p3_t2_unknown_site_offers_the_page", async ({ page, context }) => {
   await refused;
   const other = context.waitForEvent("page");
   await page.getByRole("link", { name: "Ouvrir dans un nouvel onglet" }).click();
-  await expect((await other).getByRole("heading", { name: "Écrire au support" })).toBeVisible();
+  await expect((await other).getByRole("heading", { name: "Aide", exact: true })).toBeVisible();
 });
 
 // Une coupure au premier clic : fermer puis rouvrir charge la page de nouveau.
 test("ac_p3_t2_failed_frame_is_loaded_again", async ({ page }) => {
-  await page.route("**/w/v1/form?*", (route) => route.abort(), { times: 1 });
+  await page.route("**/w/v1/home?*", (route) => route.abort(), { times: 1 });
   await site(page);
   await opener(page).click();
   await page.getByRole("button", { name: "Fermer" }).click();
   await opener(page).click();
-  await expect(field(page)).toBeVisible();
+  await expect(home(page)).toBeVisible();
+});
+
+// Sur l'accueil : Échap tapé dans le cadre ferme, et l'accueil repart à neuf (bulletins à jour). Revenir du formulaire
+// prévient d'abord si un message est commencé.
+test("ac_p3_t5_home_closes_on_escape_and_starts_fresh", async ({ page }) => {
+  await site(page);
+  await opener(page).click();
+  await inside(page).getByRole("link", { name: words.fr.write }).focus();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(opener(page)).toBeFocused();
+  await expect(page.locator("iframe")).toHaveCount(0);
+  await opener(page).click();
+  await write(page);
+  await field(page).fill("À ne pas perdre");
+  const back = inside(page).getByRole("link", { name: words.fr.back });
+  await back.click();
+  await expect(inside(page).getByRole("alert")).toContainText("effacera votre message");
+  await expect(field(page)).toHaveValue("À ne pas perdre");
+  await back.click();
+  await expect(home(page)).toBeVisible();
+  await page.getByRole("button", { name: "Fermer" }).click();
+  await expect(page.locator("iframe")).toHaveCount(0);
 });
 
 // Les styles du site ne cachent pas le bouton et ne le déplacent pas.
@@ -197,6 +235,7 @@ test("ac_p3_t2_site_styles_do_not_hide_the_button", async ({ page }) => {
 test("ac_p3_t2_only_the_frame_can_close", async ({ page }) => {
   await site(page);
   await opener(page).click();
+  await write(page);
   await expect(field(page)).toBeVisible();
   await page.evaluate((address) => {
     addEventListener("message", (event) => (document.title = `${event.data} ${event.origin}`));

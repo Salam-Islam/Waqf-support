@@ -342,6 +342,7 @@ fn ac_p4_t2b_public_limits_exact() {
     assert_eq!((limits::HELP_IMAGES_SENT_MAX_PER_PREFIX, limits::HELP_DRAFT_IMAGES_SENT_MAX), (4, 4));
     assert_eq!(limits::HELP_READ_TIMEOUT, std::time::Duration::from_secs(5));
     assert_eq!(limits::HELP_LISTS_KEPT, std::time::Duration::from_secs(10));
+    assert_eq!(limits::WIDGET_HOME_WAIT, std::time::Duration::from_secs(2));
     assert_eq!((limits::HELP_SEARCHES_MAX, limits::HELP_SEARCH_RESULTS_MAX), (2, 20));
     assert_eq!((limits::HELP_EXCERPT_WORDS_BEFORE, limits::HELP_SITEMAP_MAX_BYTES), (6, 8_388_608));
 }
