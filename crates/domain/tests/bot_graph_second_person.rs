@@ -7,6 +7,10 @@ use domain::bot::graph::{Block, BlockId, BlockKind, Flow, FlowId, FlowKind, Grap
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId};
 
+/// Langues servies, réponses citées, réponses officielles.
+#[cfg(test)]
+type Side<'a> = (&'a [Locale], &'a [(ResponseId, Vec<(Locale, String)>)], &'a [ResponseId]);
+
 /// Une personne suffit.
 #[cfg(test)]
 const NONE: [&str; 0] = [];
@@ -129,7 +133,6 @@ fn ac_p5_t3_risky_links_languages_and_official() {
     let id = |n: u8| ResponseId::parse(&format!("00000000-0000-4000-8000-00000000000{n}")).unwrap();
     let texts = |fr: &str, en: &str| vec![(id(1), vec![(l("fr"), fr.to_owned()), (l("en"), en.to_owned())])];
     let (fr, both, one) = ([l("fr")], [l("en"), l("fr")], [id(1)]);
-    type Side<'a> = (&'a [Locale], &'a [(ResponseId, Vec<(Locale, String)>)], &'a [ResponseId]);
     let found = |a: Side<'_>, z: Side<'_>| -> Vec<&'static str> {
         let shown = |(languages, responses, official)| Shown { graph: &g, languages, responses, official };
         second_person(&shown(a), &shown(z)).into_iter().map(SecondPerson::as_str).collect()

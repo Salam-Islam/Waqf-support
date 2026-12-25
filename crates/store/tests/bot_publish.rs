@@ -11,9 +11,10 @@ use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
+use store::bot_approval::SecondPersonPolicy;
 use store::bot_key::BotKey;
 use store::bot_live::{self, LoadCause, Loaded};
-use store::bot_review::{self, ContentDigest, Review};
+use store::bot_review::{self, ContentDigest, Review, Rules};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -174,6 +175,11 @@ async fn review(pool: &PgPool) -> R<Review> {
     Ok(bot_review::review(&mut conn, &[fr()?], &allowed()?).await?)
 }
 
+/// Sans deuxième personne : ces tests portent sur le reste (voir `bot_approval.rs`).
+fn rules(allowed: &AllowedLinks) -> Rules<'_> {
+    Rules { allowed, second: SecondPersonPolicy::Never }
+}
+
 /// Empreinte relue ; quelconque quand la relecture n'est pas prête.
 fn content_of(seen: &Review) -> Result<ContentDigest, BotStoreError> {
     Ok(seen.digest.unwrap_or(ContentDigest::parse_hex(&"00".repeat(32))?))
@@ -193,7 +199,7 @@ async fn publish(pool: &PgPool, n: u32, seen: &Review) -> Result<u64, BotStoreEr
         &publisher().map_err(|_| BotStoreError::Corrupt)?,
         BotKey { session: &session, token: &TOKEN },
         ask,
-        &allowed().map_err(|_| BotStoreError::Corrupt)?,
+        rules(&allowed().map_err(|_| BotStoreError::Corrupt)?),
         now().map_err(|_| BotStoreError::Corrupt)?,
     )
     .await
@@ -293,7 +299,10 @@ async fn ac_p5_t3_publish_revalidates() -> R {
         let ask = bot_review::Publish { op: op(n)?, served: served.clone(), seen: seen.clone(), note: note("Essai.")? };
         let session = sign(&pool, KB, ReauthPurpose::BotPublish(content_of(&seen)?)).await?;
         let key = BotKey { session: &session, token: &TOKEN };
-        assert_eq!(bot_review::publish(&mut conn, &publisher()?, key, ask, &allowed()?, now()?).await, Err(expected));
+        assert_eq!(
+            bot_review::publish(&mut conn, &publisher()?, key, ask, rules(&allowed()?), now()?).await,
+            Err(expected)
+        );
         served.pop();
     }
     let versions: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_versions").fetch_one(&pool).await?;
@@ -967,7 +976,7 @@ async fn ac_p5_t3_bot_lifecycle_with_application_rights() -> R {
     let ask = bot_review::Publish { op: op(11)?, served: vec![fr()?], seen, note: note("Libellé.")? };
     let session = sign(&pool, KB, ReauthPurpose::BotPublish(content_of(&ask.seen)?)).await?;
     let key = BotKey { session: &session, token: &TOKEN };
-    assert_eq!(bot_review::publish(&mut conn, &publisher()?, key, ask, &allowed()?, now()?).await, Ok(2));
+    assert_eq!(bot_review::publish(&mut conn, &publisher()?, key, ask, rules(&allowed()?), now()?).await, Ok(2));
     let first: String = sqlx::query_scalar("SELECT encode(content_digest, 'hex') FROM bot_versions WHERE number = 1")
         .fetch_one(&pool)
         .await?;
@@ -979,7 +988,8 @@ async fn ac_p5_t3_bot_lifecycle_with_application_rights() -> R {
     };
     let session = sign(&pool, KB, ReauthPurpose::BotRollback(ask.seen)).await?;
     let key = BotKey { session: &session, token: &TOKEN };
-    let back = store::bot_rollback::rollback(&mut conn, None, &publisher()?, key, ask, &allowed()?, now()?).await;
+    let back =
+        store::bot_rollback::rollback(&mut conn, None, &publisher()?, key, ask, rules(&allowed()?), now()?).await;
     assert_eq!(back, Ok(3));
     Ok(())
 }

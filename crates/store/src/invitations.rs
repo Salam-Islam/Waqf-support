@@ -37,9 +37,15 @@ impl fmt::Debug for TokenHash {
 pub struct AcceptedInvitation {
     email: EmailAddress,
     role: Role,
+    created_by: Option<AgentId>,
 }
 
 impl AcceptedInvitation {
+    /// Qui a invité ; `None` pour une invitation du serveur.
+    pub(crate) fn created_by(&self) -> Option<AgentId> {
+        self.created_by
+    }
+
     #[must_use]
     pub fn email(&self) -> &EmailAddress {
         &self.email
@@ -221,12 +227,12 @@ pub async fn accept(
     .execute(&mut *conn)
     .await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(ACCEPT_LOCK).execute(&mut *conn).await?;
-    let accepted: Option<(String, String)> = sqlx::query_as(
+    let accepted: Option<(String, String, Option<String>)> = sqlx::query_as(
         "UPDATE agent_invitations AS i
          SET used_at = to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
          WHERE i.token_hash = $1
            AND agent_invitation_acceptable(i, to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond')
-         RETURNING i.email::text, i.role::text",
+         RETURNING i.email::text, i.role::text, i.created_by::text",
     )
     .bind(hash.0.as_slice())
     .bind(now.as_unix_micros())
@@ -237,8 +243,9 @@ pub async fn accept(
         InvitationError::Database { code: Some(code) } if code == "23505" => InvitationError::Revoked,
         other => other,
     })?;
-    if let Some((email, role)) = accepted {
-        return parse_row(&email, &role).map(|(email, role)| AcceptedInvitation { email, role });
+    if let Some((email, role, created_by)) = accepted {
+        let created_by = created_by.map(|id| AgentId::parse(&id)).transpose().map_err(|_| InvitationError::Corrupt)?;
+        return parse_row(&email, &role).map(|(email, role)| AcceptedInvitation { email, role, created_by });
     }
     // Refus : on cherche seulement pourquoi, sans rien modifier.
     let state: Option<(bool, bool)> = sqlx::query_as(

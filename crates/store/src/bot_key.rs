@@ -30,19 +30,16 @@ pub(crate) async fn require(
     now: Timestamp,
 ) -> Result<(), BotStoreError> {
     let since = now.checked_sub(limits::BOT_KEY_LOCKOUT).map_err(|_| BotStoreError::Corrupt)?;
-    let account: Option<(String, bool)> = sqlx::query_as(
-        "SELECT role::text, security_changed_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
+    let account: Option<bool> = sqlx::query_scalar(
+        "SELECT security_changed_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
          FROM agents WHERE id = $1::uuid AND disabled_at IS NULL FOR SHARE",
     )
     .bind(agent.to_string())
     .bind(since.as_unix_micros())
     .fetch_optional(&mut **tx)
     .await?;
-    let (role, locked) = account.ok_or(BotStoreError::Denied)?;
-    let role = Role::parse(&role).ok_or(BotStoreError::Corrupt)?;
-    let grants = agents::grants(tx, agent).await.map_err(|_| BotStoreError::Corrupt)?;
-    let access = Access::new(role, active_extras(&grants, now)).map_err(|_| BotStoreError::Denied)?;
-    if !access.allows(right) {
+    let locked = account.ok_or(BotStoreError::Denied)?;
+    if !still_allowed(tx, agent, right, now).await? {
         return Err(BotStoreError::Denied);
     }
     let token = ReauthTokenHash::of(key.token, purpose);
@@ -57,4 +54,20 @@ pub(crate) async fn require(
         (true, true) => Err(BotStoreError::KeyLocked),
         (true, false) => Ok(()),
     }
+}
+
+/// Ce compte a-t-il ce droit aujourd'hui, par son rôle ou un droit en plus encore actif ? L'appelant tient sa ligne.
+pub(crate) async fn still_allowed(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    right: Right,
+    now: Timestamp,
+) -> Result<bool, BotStoreError> {
+    let role: String = sqlx::query_scalar("SELECT role::text FROM agents WHERE id = $1::uuid")
+        .bind(agent.to_string())
+        .fetch_one(&mut **tx)
+        .await?;
+    let role = Role::parse(&role).ok_or(BotStoreError::Corrupt)?;
+    let grants = agents::grants(tx, agent).await.map_err(|_| BotStoreError::Corrupt)?;
+    Ok(Access::new(role, active_extras(&grants, now)).is_ok_and(|access| access.allows(right)))
 }

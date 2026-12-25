@@ -255,6 +255,7 @@ async fn set_role_in(
         .execute(&mut **tx)
         .await?;
     agents::security_changed(tx, target, now).await?;
+    agents::sponsored(tx, target, cap.agent()).await?;
     let mut details = revoked(&drop_grants(tx, target, &Extra::ALL).await?)?;
     details.extend([("from", code(from.as_str())?), ("to", code(to.as_str())?)]);
     // Nommer un administrateur a son annonce à part (demande du propriétaire, 19 déc. 2026).
@@ -302,6 +303,7 @@ async fn grant_in(
         return Ok(());
     }
     agents::security_changed(tx, target, now).await?;
+    agents::sponsored(tx, target, cap.agent()).await?;
     let extras: Vec<Extra> = new.iter().map(Grant::extra).collect();
     drop_grants(tx, target, &extras).await?;
     let mut details = Vec::new();

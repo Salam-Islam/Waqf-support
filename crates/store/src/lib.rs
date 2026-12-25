@@ -14,6 +14,7 @@ pub mod audit_anchor;
 pub mod audit_read;
 pub mod blobs;
 pub mod bot;
+pub mod bot_approval;
 pub mod bot_key;
 pub mod bot_live;
 pub mod bot_review;

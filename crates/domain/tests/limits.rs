@@ -404,5 +404,6 @@ fn ac_p6_t9_form_limits_match_doc() {
 #[test]
 fn ac_p5_t3_key_lockout_is_24_hours() {
     assert_eq!(limits::BOT_KEY_LOCKOUT, Duration::from_hours(24));
+    assert_eq!(limits::BOT_APPROVAL_VALIDITY, Duration::from_hours(7 * 24));
     assert_eq!(limits::BOT_STOP_WITHOUT_KEY_EVERY, Duration::from_hours(24));
 }

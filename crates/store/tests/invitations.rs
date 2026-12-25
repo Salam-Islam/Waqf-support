@@ -360,6 +360,12 @@ async fn ac_p0_t8a_acceptance_creates_agent_and_audits() -> R<()> {
             .fetch_one(&pool)
             .await?;
     assert_eq!(agent, ("invitee@example.org".to_owned(), "agent".to_owned()));
+    // Qui a invité est gardé : ses propres changements du bot ne pourront pas être approuvés par ce compte (P5-T3c).
+    let host: String = sqlx::query_scalar("SELECT sponsor_id::text FROM agent_sponsors WHERE agent_id = $1::uuid")
+        .bind(id.to_string())
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(host, created_by.to_string());
     let line: (String, Option<String>, String, Option<String>, String) = sqlx::query_as(
         "SELECT actor_kind, actor_id::text, action, target, details::text FROM audit.audit_log ORDER BY seq DESC LIMIT 1",
     )

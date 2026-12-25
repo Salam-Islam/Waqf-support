@@ -310,6 +310,8 @@ pub enum ReauthPurpose {
     ExportPerson(ContactId),
     /// Mettre en ligne ce contenu du bot, et lui seul (P5-T3c, AC-BOT-4) : l'empreinte montrée à la relecture.
     BotPublish(ContentDigest),
+    /// Donner son accord à ce contenu, mis en ligne par une autre personne (V1).
+    BotApprove(ContentDigest),
     /// Remettre en ligne le contenu de cette empreinte.
     BotRollback(ContentDigest),
     /// Relancer le bot sur la version de cette empreinte.
@@ -355,6 +357,10 @@ impl ReauthTokenHash {
             ReauthPurpose::BotResume(content) => {
                 aim.extend_from_slice(content.as_bytes());
                 b"waqf:reauth:bot_resume:"
+            }
+            ReauthPurpose::BotApprove(content) => {
+                aim.extend_from_slice(content.as_bytes());
+                b"waqf:reauth:bot_approve:"
             }
             ReauthPurpose::BotStop(content) => {
                 aim.extend_from_slice(content.as_bytes());
