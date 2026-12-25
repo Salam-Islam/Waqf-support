@@ -3,18 +3,19 @@
 //! version quittée et la version remise restent en attente, marqués, et bloquent la mise en ligne suivante. Hors quota.
 //! Une autre version que la précédente attend l'accord d'une deuxième personne (V1, P5-T3c). Textes inventés.
 
-use domain::authz::{CanEditBot, CanPublishBot, can_edit_bot, can_publish_bot};
+use domain::authz::{CanEditBot, CanPublishBot, can_edit_bot, can_edit_shared_responses, can_publish_bot};
 use domain::bot::Message;
 use domain::bot::graph::{BlockId, BlockKind, Button, FlowId, FlowKind, GraphDraft, GraphOp};
 use domain::response::AllowedLinks;
 use domain::role::Role;
-use domain::{AgentId, BotOpId, Locale, Timestamp, limits};
+use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
 use store::bot_live::{self, Loaded};
 use store::bot_review::{self, ContentDigest};
 use store::bot_rollback::{self, Rollback};
+use store::responses::Editor;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -79,13 +80,18 @@ async fn rename(pool: &PgPool, n: u32, rank: usize, text: &str) -> R {
 }
 
 async fn publish(pool: &PgPool, n: u32) -> Result<u64, BotStoreError> {
+    publish_in(pool, n, &[fr().map_err(|_| BotStoreError::Corrupt)?]).await
+}
+
+/// Met en ligne les changements en attente dans ces langues.
+async fn publish_in(pool: &PgPool, n: u32, served: &[Locale]) -> Result<u64, BotStoreError> {
     let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
     let fail = |_| BotStoreError::Corrupt;
-    let (fr, allowed) = (fr().map_err(fail)?, allowed().map_err(fail)?);
-    let seen = bot_review::review(&mut conn, &[fr], &allowed).await?;
+    let allowed = allowed().map_err(fail)?;
+    let seen = bot_review::review(&mut conn, served, &allowed).await?;
     let ask = bot_review::Publish {
         op: op(n).map_err(fail)?,
-        served: vec![fr],
+        served: served.to_vec(),
         seen,
         note: Message::parse("Mise en ligne.").map_err(|_| BotStoreError::Corrupt)?,
     };
@@ -375,6 +381,138 @@ async fn ac_p5_t3_discarded_change_undone_by_one_gesture() -> R {
     assert_eq!(publish(&pool, 22).await, Err(BotStoreError::Discarded));
     revise(&pool, 3, "Voir [l'aide](lien:1).").await?;
     assert_eq!(publish(&pool, 23).await, Ok(4));
+    Ok(())
+}
+
+/// Un geste sur les changements en attente lus à l'instant.
+async fn edit(pool: &PgPool, n: u32, id: u32, kind: BlockKind) -> R {
+    let mut conn = pool.acquire().await?;
+    let seen = bot::draft(&mut conn).await?.ok_or("aucun changement")?.revision();
+    let edit = GraphOp::SetBlock { id: BlockId::new(id)?, kind };
+    bot::apply(&mut conn, &editor()?, op(n)?, seen, edit, now()?).await?;
+    Ok(())
+}
+
+/// Annule l'écart d'une réponse, avec les droits SQL de l'application.
+async fn undo_response(pool: &PgPool, id: i64, allowed: &AllowedLinks) -> R<Result<u32, BotStoreError>> {
+    let kb = can_edit_shared_responses(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let done = bot_rollback::undo_response(&mut conn, Editor::Kb(&kb), id, allowed, now()?).await;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    Ok(done)
+}
+
+/// Numéro du seul écart de cette sorte.
+async fn mark_of(pool: &PgPool, change: &str) -> R<i64> {
+    let sql = "SELECT id FROM bot_discarded WHERE change = $1";
+    Ok(sqlx::query_scalar(sql).bind(change).fetch_one(pool).await?)
+}
+
+/// « Annuler » le texte d'une réponse remet celui de la version en ligne dans la bibliothèque, par une nouvelle révision.
+#[tokio::test]
+async fn ac_p5_t3_discarded_response_undone_in_library() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(rollback(&pool, 4, 1).await?, 3);
+    let (label, response) = (mark_of(&pool, "text").await?, mark_of(&pool, "response").await?);
+    let allowed = allowed()?;
+    assert_eq!(undo_response(&pool, label, &allowed).await?, Err(BotStoreError::NoUndo));
+    assert_eq!(undo_response(&pool, response + 1000, &allowed).await?, Err(BotStoreError::Conflict));
+    let none = AllowedLinks::default();
+    assert_eq!(undo_response(&pool, response, &none).await?, Err(BotStoreError::LinkRefused));
+    assert_eq!(undo_response(&pool, response, &allowed).await?, Ok(3));
+    // Rejoué : le texte y est déjà, aucune révision de plus.
+    assert_eq!(undo_response(&pool, response, &allowed).await?, Err(BotStoreError::NoUndo));
+    let body: String = sqlx::query_scalar("SELECT body FROM response_revisions ORDER BY revision DESC LIMIT 1")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(body, "Voir [l'aide](lien:1).");
+    assert_eq!(confirm(&pool, label).await, Ok(()));
+    assert_eq!(publish(&pool, 5).await, Ok(4));
+    assert_eq!(marked(&pool).await?, Vec::<i64>::new());
+    Ok(())
+}
+
+/// Une réponse déliée puis publiée garde sa marque : reliée, son texte fautif ne repart pas sans confirmation. Remis à la
+/// valeur de la version du retour, il passe.
+#[tokio::test]
+async fn ac_p5_t3_discarded_response_waits_for_relink() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(rollback(&pool, 4, 1).await?, 3);
+    let response = mark_of(&pool, "response").await?;
+    assert_eq!(confirm(&pool, mark_of(&pool, "text").await?).await, Ok(()));
+    let message =
+        BlockKind::Message { text: testkit::bot::message(&[fr()?], "Bientôt.")?, next: BlockId::new(4).ok() };
+    edit(&pool, 5, 3, message).await?;
+    assert_eq!(publish(&pool, 6).await, Ok(4));
+    assert_eq!(marked(&pool).await?, [response]);
+    edit(&pool, 7, 3, BlockKind::Answer(ResponseId::parse(R1)?)).await?;
+    assert_eq!(publish(&pool, 8).await, Err(BotStoreError::Discarded));
+    assert_eq!(undo_response(&pool, response, &allowed()?).await?, Ok(3));
+    assert_eq!(publish(&pool, 9).await, Ok(5));
+    assert_eq!(marked(&pool).await?, Vec::<i64>::new());
+    Ok(())
+}
+
+/// Une langue ajoutée par la version quittée est marquée : elle ne repart que confirmée, et ne plus la servir l'annule.
+/// Le texte d'une réponse dans cette langue attend de même.
+#[tokio::test]
+async fn ac_p5_t3_discarded_language_marked() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let (fr, en) = (fr()?, Locale::parse("en")?);
+    let both = [fr, en];
+    let button = |text, next| {
+        Ok::<_, Box<dyn std::error::Error>>(Button {
+            label: testkit::bot::label(&both, text)?,
+            next: Some(BlockId::new(next)?),
+        })
+    };
+    let buttons = vec![button("Mot de passe", 3)?, button("Autre", 4)?];
+    edit(&pool, 4, 2, BlockKind::Buttons { text: testkit::bot::message(&both, "Quel souci ?")?, buttons }).await?;
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, source_fr_revision, author_id, created_at)
+         VALUES ($1::uuid, 'en', 1, 'Read the page.', '[]', 2, $2::uuid, now())",
+    )
+    .bind(R1)
+    .bind(KB)
+    .execute(&pool)
+    .await?;
+    assert_eq!(publish_in(&pool, 5, &both).await, Ok(3));
+    assert_eq!(rollback(&pool, 6, 2).await?, 4);
+    let mut conn = pool.acquire().await?;
+    let marks = bot_rollback::discarded(&mut conn).await?;
+    let language = marks.iter().find(|d| d.change == "language").ok_or("langue non marquée")?;
+    assert_eq!((language.lang.as_deref(), language.block, language.flow), (Some("en"), None, None));
+    for d in marks.iter().filter(|d| d.change == "text") {
+        assert_eq!(confirm(&pool, d.id).await, Ok(()));
+    }
+    let response = mark_of(&pool, "response").await?;
+    assert_eq!(marked(&pool).await?, [language.id, response]);
+    // Sans l'anglais : l'écart de langue est annulé ; le texte anglais, pas montré, attend.
+    assert_eq!(publish(&pool, 7).await, Ok(5));
+    assert_eq!(marked(&pool).await?, [response]);
+    assert_eq!(publish_in(&pool, 8, &both).await, Err(BotStoreError::Discarded));
+    assert_eq!(undo_response(&pool, response, &allowed()?).await?, Err(BotStoreError::NoUndo));
+    assert_eq!(confirm(&pool, response).await, Ok(()));
+    assert_eq!(publish_in(&pool, 9, &both).await, Ok(6));
+    // Retour de nouveau : la langue seule suffit à bloquer, puis se confirme avec une ligne d'audit.
+    assert_eq!(rollback(&pool, 10, 5).await?, 7);
+    let language = mark_of(&pool, "language").await?;
+    for id in marked(&pool).await?.into_iter().filter(|id| *id != language) {
+        assert_eq!(confirm(&pool, id).await, Ok(()));
+    }
+    assert_eq!(publish_in(&pool, 11, &both).await, Err(BotStoreError::Discarded));
+    assert_eq!(confirm(&pool, language).await, Ok(()));
+    let details: serde_json::Value = sqlx::query_scalar(
+        "SELECT details FROM audit.audit_log WHERE action = 'bot.discarded.confirmed' ORDER BY seq DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(details, serde_json::json!({ "version": 7, "mark": language, "change": "language", "lang": "en" }));
+    assert_eq!(publish_in(&pool, 12, &both).await, Ok(8));
     Ok(())
 }
 
