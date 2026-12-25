@@ -461,12 +461,18 @@ pub async fn improve(
     // Demandes dont la première résolution par un agent tombe dans la période. Une réponse compte si elle a été mise en
     // file avant cette résolution et qu'elle est partie, même après (« répondre et résoudre »).
     let rows: Vec<(i64, Option<String>, i64, bool)> = sqlx::query_as(
-        "WITH r AS (SELECT conversation_id AS id, min(at) AS at FROM conversation_events
-                    WHERE type = 'StatusChanged' AND payload->>'status' = 'resolved' AND payload->>'by_kind' = 'agent'
-                      AND at < 'epoch'::timestamptz + $2 * interval '1 microsecond'
-                    GROUP BY conversation_id
-                    HAVING min(at) >= 'epoch'::timestamptz + $1 * interval '1 microsecond')
-         SELECT (extract(epoch FROM r.at) * 1000000)::bigint, c.topic,
+        // Parties des demandes qui ont changé de statut depuis le début (index sur `status_since`), jamais de tout le
+        // journal : le coût ne grandit pas avec l'ancienneté de la base.
+        "WITH r AS (SELECT c.id, c.topic, f.at FROM conversations c
+                    CROSS JOIN LATERAL (
+                      SELECT min(e.at) AS at FROM conversation_events e
+                      WHERE e.conversation_id = c.id AND e.type = 'StatusChanged' AND e.payload->>'status' = 'resolved'
+                        AND e.payload->>'by_kind' = 'agent') f
+                    WHERE c.status_since >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
+                      AND c.created_at < 'epoch'::timestamptz + $2 * interval '1 microsecond'
+                      AND f.at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
+                      AND f.at < 'epoch'::timestamptz + $2 * interval '1 microsecond')
+         SELECT (extract(epoch FROM r.at) * 1000000)::bigint, r.topic,
                 (SELECT count(*) FROM conversation_events q
                  WHERE q.conversation_id = r.id AND q.type = 'PublicReplyQueued' AND q.at <= r.at
                    AND EXISTS (SELECT 1 FROM conversation_events s
@@ -474,7 +480,7 @@ pub async fn improve(
                                  AND s.payload->>'message_id' = q.payload->>'message_id')),
                 EXISTS (SELECT 1 FROM conversation_events i
                         WHERE i.conversation_id = r.id AND i.type = 'ResponseInserted' AND i.at <= r.at)
-         FROM r JOIN conversations c ON c.id = r.id
+         FROM r
          LIMIT $3",
     )
     .bind(period.start_micros())

@@ -441,12 +441,23 @@ async fn ac_p2_t6a_thirteen_weeks_under_2s() -> R {
     .await?;
     sqlx::query("ANALYZE").execute(&pool).await?;
     let ro = ro(&pool).await?;
-    let (mut times, mut by_agent) = (Vec::new(), Vec::new());
+    let (mut times, mut by_agent, mut improved) = (Vec::new(), Vec::new(), Vec::new());
     let mut received = 0;
     for _ in 0..5 {
         let began = Instant::now();
         let weeks = report::weekly(&ro, &period(13)?, &SlaPolicy::default()).await?;
         times.push(began.elapsed());
+        let began = Instant::now();
+        report::improve(
+            &ro,
+            &can_see_reports(&testkit::active_principal(
+                AgentId::parse("0190a8f0-0000-7000-8000-0000000000aa")?,
+                Role::Viewer,
+            )?)?,
+            &period(13)?,
+        )
+        .await?;
+        improved.push(began.elapsed());
         let began = Instant::now();
         let team = report::agents(&ro, &cap(Role::Admin, None)?, &period(13)?).await?;
         by_agent.push(began.elapsed());
@@ -455,6 +466,9 @@ async fn ac_p2_t6a_thirteen_weeks_under_2s() -> R {
     }
     times.sort();
     by_agent.sort();
+    improved.sort();
+    let median = improved.get(2).copied().unwrap_or_default();
+    assert!(median < Duration::from_secs(2), "priorité 2 : médiane {median:?} pour une borne de 2 s ({improved:?})");
     eprintln!("13 semaines : {times:?} ; par agent : {by_agent:?}");
     assert!(received == 25_000, "un huitième des demandes tombe dans les 13 semaines : {received}");
     let median = times.get(2).copied().unwrap_or_default();
@@ -665,6 +679,37 @@ async fn ac_p2_t6c_exchanges_candidates_and_load() -> R {
         .execute(&pool)
         .await?;
     }
+    // Ne comptent pas : 20 demandes résolues avant la période (rouvertes depuis), 20 résolues par le système, et, sur
+    // un autre thème, une réponse jamais partie et une insertion après la résolution.
+    for (topic, resolved_at, by, inserted_after) in [
+        ("ancien", M - 30 * DAY, "agent", "1 hour"),
+        ("systeme", M + HOUR, "system", "1 hour"),
+        ("apres", M + HOUR, "agent", "3 hours"),
+    ] {
+        for _ in 0..20 {
+            let id = conv(&pool, resolved_at - 3 * HOUR, "email", false, None).await?;
+            sqlx::query("UPDATE conversations SET topic = $2, status_since = 'epoch'::timestamptz + $3 * interval '1 microsecond' WHERE id = $1::uuid")
+                .bind(&id)
+                .bind(topic)
+                .bind(M + HOUR)
+                .execute(&pool)
+                .await?;
+            sqlx::query(
+                "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+                 SELECT $1::uuid, v.type, v.payload, 'agent', 'epoch'::timestamptz + $2 * interval '1 microsecond' + v.after
+                 FROM (VALUES ('PublicReplyQueued', jsonb_build_object('message_id', 'm1'), -interval '1 hour'),
+                              ('StatusChanged', jsonb_build_object('status', 'resolved', 'by_kind', $3::text), interval '0'),
+                              ('ResponseInserted', '{}'::jsonb, $4::interval - interval '2 hours'))
+                      AS v(type, payload, after)",
+            )
+            .bind(&id)
+            .bind(resolved_at)
+            .bind(by)
+            .bind(inserted_after)
+            .execute(&pool)
+            .await?;
+        }
+    }
     let cap = can_see_reports(&testkit::active_principal(
         AgentId::parse("0190a8f0-0000-7000-8000-0000000000aa")?,
         Role::Viewer,
@@ -672,8 +717,13 @@ async fn ac_p2_t6c_exchanges_candidates_and_load() -> R {
     let (weeks, candidates) = report::improve(&ro(&pool).await?, &cap, &period(2)?).await?;
     assert_eq!(candidates, vec!["horaires".to_owned()]);
     let [before, last] = weeks.as_slice() else { return Err("deux semaines".into()) };
-    assert!(before.medians.is_empty() && before.load.is_empty());
+    assert_eq!(last.medians.get(&Some("apres".to_owned())), Some(&Some(0)), "réponse jamais partie");
+    assert!(
+        !last.medians.contains_key(&Some("systeme".to_owned()))
+            && !last.medians.contains_key(&Some("ancien".to_owned()))
+    );
+    assert!(before.medians.is_empty());
     assert_eq!(last.medians.get(&Some("horaires".to_owned())), Some(&Some(1)));
-    assert_eq!(last.load.iter().collect::<Vec<_>>(), [(&Slot { day: 0, band: 1 }, &20)]);
+    assert_eq!(last.load.get(&Slot { day: 0, band: 1 }), Some(&20));
     Ok(())
 }

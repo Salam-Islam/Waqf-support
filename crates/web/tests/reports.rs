@@ -585,6 +585,7 @@ async fn ac_p2_t6c_priority_two_tables_shown_and_exported() -> R {
     requests(&pool, 6, M + HOUR, "email", None, Some(&id)).await?;
     let load = rows(&app, "?table=load&weeks=4", &viewer).await?;
     assert_eq!((load.len(), load[1][0].as_str(), load[1][4].as_str()), (43, "lundi 00-04 h UTC", "6"));
+    assert_eq!(load[2][0], "lundi 04-08 h UTC");
     let exchanges = rows(&app, "?table=exchanges&weeks=4", &viewer).await?;
     assert_eq!((exchanges[1][4].as_str(), exchanges[1][3].as_str()), ("0", "moins de 5"));
     assert_eq!(rows(&app, "?table=automation&weeks=4", &viewer).await?.len(), 1);
