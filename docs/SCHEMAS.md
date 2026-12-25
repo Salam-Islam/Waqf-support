@@ -938,8 +938,8 @@ erDiagram
   }
 ```
 
-**Bot** (P5-T3a) : versions en ajout seul, un pointeur (une ligne, créée arrêtée et sans version), les changements en attente
-(une ligne, plan au format du fichier d'échange) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte) ;
+**Bot** (P5-T3a, format 2 depuis P5-T3e) : versions en ajout seul, un pointeur (une ligne, créée arrêtée et sans version), les changements en attente
+(une ligne, graphe au format du fichier d'échange, prochains identifiants de bloc `next_id` et de parcours `next_flow`) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte) ;
 les écarts marqués par le dernier retour arrière (P5-T3b4b), qui bloquent la mise en ligne tant qu'il en reste.
 
 ```mermaid
@@ -953,7 +953,6 @@ erDiagram
   bot_versions {
     bigint number PK
     text origin
-    text plan
     text texts
     bytea content_digest
     uuid author_id FK
@@ -970,6 +969,7 @@ erDiagram
     smallint id PK
     bigint revision
     bigint next_id
+    bigint next_flow
     text plan
     bigint base_version FK
   }
@@ -985,7 +985,10 @@ erDiagram
     bigint id PK
     bigint version FK
     text change
-    bigint topic
+    bigint flow
+    bigint block
+    text place
+    smallint button
     uuid response_id
     text lang
   }
