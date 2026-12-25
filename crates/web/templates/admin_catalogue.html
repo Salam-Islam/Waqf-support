@@ -1,0 +1,59 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("catalogue-title") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("catalogue-title") }}</h1>
+<p>{{ tr.msg("catalogue-intro") }}</p>
+</div>
+</header>
+<p class="back"><a href="/admin/settings">{{ tr.msg("settings-title") }}</a></p>
+{%- if let Some(key) = error %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
+{%- for s in sections %}
+<h2 id="kind-{{ s.kind }}">{{ tr.msg(s.title) }}</h2>
+{%- if s.items.is_empty() %}
+<p class="hint">{{ tr.msg("catalogue-empty") }}</p>
+{%- endif %}
+{%- for i in s.items %}
+<form class="tag-form" role="group" aria-labelledby="item-{{ i.id }}" hx-post="/admin/catalogue/{{ i.id }}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<p id="item-{{ i.id }}"><bdi dir="ltr">{{ i.code }}</bdi>{% if i.retired %} · {{ tr.msg("catalogue-retired") }}{% endif %}</p>
+<input type="hidden" name="version" value="{{ i.version }}">
+<label>{{ tr.msg("admin-tags-label-fr") }}
+<input name="fr" required maxlength="60" lang="fr" value="{{ i.fr }}"></label>
+<label>{{ tr.msg("admin-tags-label-ar") }}
+<input name="ar" required maxlength="60" lang="ar" dir="rtl" value="{{ i.ar }}"></label>
+<label>{{ tr.msg("admin-tags-label-en") }}
+<input name="en" required maxlength="60" lang="en" value="{{ i.en }}"></label>
+<label>{{ tr.msg("catalogue-position") }}
+<input name="position" type="number" required min="0" max="999" inputmode="numeric" value="{{ i.position }}"></label>
+<p><button class="button-neutral" aria-describedby="item-{{ i.id }}">{{ tr.msg("catalogue-save") }}</button></p>
+</form>
+<form hx-post="/admin/catalogue/{{ i.id }}/{% if i.retired %}restore{% else %}retire{% endif %}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<button class="button-neutral" aria-describedby="item-{{ i.id }}">{% if i.retired %}{{ tr.msg("admin-tags-restore") }}{% else %}{{ tr.msg("catalogue-retire") }}{% endif %}</button>
+</form>
+{%- endfor %}
+{%- endfor %}
+<h2>{{ tr.msg("catalogue-new") }}</h2>
+<form class="tag-form" hx-post="/admin/catalogue" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{{ tr.msg("catalogue-kind") }}
+<select name="kind">
+{%- for s in sections %}
+<option value="{{ s.kind }}"{% if s.kind == draft.kind %} selected{% endif %}>{{ tr.msg(s.title) }}</option>
+{%- endfor %}
+</select></label>
+<label>{{ tr.msg("catalogue-code") }}
+<input name="code" required maxlength="40" pattern="[a-z0-9]+(\-[a-z0-9]+)*" dir="ltr" autocomplete="off" aria-describedby="code-help" value="{{ draft.code }}"></label>
+<p class="hint" id="code-help">{{ tr.msg("catalogue-code-help") }}</p>
+<label>{{ tr.msg("admin-tags-label-fr") }}
+<input name="fr" required maxlength="60" lang="fr" value="{{ draft.fr }}"></label>
+<label>{{ tr.msg("admin-tags-label-ar") }}
+<input name="ar" required maxlength="60" lang="ar" dir="rtl" value="{{ draft.ar }}"></label>
+<label>{{ tr.msg("admin-tags-label-en") }}
+<input name="en" required maxlength="60" lang="en" value="{{ draft.en }}"></label>
+<label>{{ tr.msg("catalogue-position") }}
+<input name="position" type="number" required min="0" max="999" inputmode="numeric" value="{{ draft.position }}"></label>
+<p><button>{{ tr.msg("catalogue-add") }}</button></p>
+</form>
+{% endblock %}

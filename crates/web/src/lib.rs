@@ -5,10 +5,12 @@ mod access_log;
 mod add_passkey;
 mod address;
 mod admin_audit;
+mod admin_catalogue;
 mod admin_emails;
 mod admin_gaps;
 mod admin_organisation;
 mod admin_routing;
+mod admin_rules;
 mod admin_settings;
 mod admin_tags;
 mod admin_tags_edit;
@@ -474,6 +476,10 @@ fn build(
         .route("/responses/new", get(responses_page::new))
         .route("/c/{number}/responses", get(response_insert::list))
         .route("/c/{number}/responses/{id}", get(response_insert::insert))
+        .route(
+            "/c/{number}/responses/{id}/inserted",
+            post(response_insert::inserted).layer(DefaultBodyLimit::max(limits::RESPONSE_INSERTED_FORM_MAX_BYTES)),
+        )
         .route("/responses/{id}", get(response_edit::page))
         .route(
             "/responses/{id}/revise",
@@ -597,6 +603,18 @@ fn build(
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
         .route(
+            "/admin/catalogue",
+            get(admin_catalogue::page)
+                .post(admin_catalogue::add)
+                .layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/catalogue/{id}",
+            post(admin_catalogue::save).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route("/admin/catalogue/{id}/retire", post(admin_catalogue::retire))
+        .route("/admin/catalogue/{id}/restore", post(admin_catalogue::restore))
+        .route(
             "/admin/organisation",
             get(admin_organisation::page)
                 .post(admin_organisation::save)
@@ -605,6 +623,21 @@ fn build(
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))
         .route("/admin/routing", get(admin_routing::page))
+        .route("/admin/routing/rules/new", get(admin_rules::new_page))
+        .route(
+            "/admin/routing/rules",
+            post(admin_rules::create).layer(DefaultBodyLimit::max(limits::ROUTING_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/routing/rules/{id}",
+            get(admin_rules::edit_page)
+                .post(admin_rules::update)
+                .layer(DefaultBodyLimit::max(limits::ROUTING_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/routing/rules/{id}/{gesture}",
+            post(admin_rules::gesture).layer(DefaultBodyLimit::max(limits::ROUTING_FORM_MAX_BYTES)),
+        )
         .route(
             "/admin/routing/teams",
             post(admin_routing::create_team).layer(DefaultBodyLimit::max(limits::ROUTING_FORM_MAX_BYTES)),

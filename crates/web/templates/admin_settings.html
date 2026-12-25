@@ -16,6 +16,7 @@
 <p role="status" class="fait">{{ n.text(tr) }}</p>
 {%- endif %}
 {%- endif %}
+<p><a href="/admin/catalogue">{{ tr.msg("catalogue-title") }}</a></p>
 <h2 id="repartition">{{ tr.msg("settings-routing") }}</h2>
 {%- let on = routing == domain::routing::Routing::On %}
 <p>{% if on %}{{ tr.msg("settings-routing-on") }}{% else %}{{ tr.msg("settings-routing-off") }}{% endif %}</p>

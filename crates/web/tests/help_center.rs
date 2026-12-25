@@ -1823,6 +1823,44 @@ async fn ac_p4_t1f_image_upload_bounded() -> R {
     Ok(())
 }
 
+/// P4-T5 (F-KB-3, F-KB-4) : la liste signale les articles en ligne à relire et compte ce qui attend.
+#[tokio::test]
+async fn ac_p4_t5_list_flags_what_waits_for_review() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let writer = Agent::writer(&pool).await?;
+    let publisher = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: publisher.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let (clock, source) = published_original(&desk, shelf).await?;
+    let arabic = desk.create(Place::Translation { of: clock, source }, "ar", "heure", "تغيير الساعة").await?;
+    desk.publish(arabic).await?;
+
+    let html = writer.get("/kb").await?.1;
+    assert!(!html.contains("À relire") && !html.contains("à relire"), "{html}");
+    // Sept mois plus tôt pour la traduction seule : une relecture attendue.
+    sqlx::query(
+        "UPDATE articles SET last_reviewed_at = to_timestamp(0) + $2 * interval '1 microsecond' WHERE id = $1::uuid",
+    )
+    .bind(arabic.as_uuid().to_string())
+    .bind(NOW - 213 * 86_400_000_000)
+    .execute(&pool)
+    .await?;
+    let html = writer.get("/kb").await?.1;
+    assert!(html.contains(">À relire<") && html.contains("1 article à relire"), "{html}");
+    assert!(!html.contains("à mettre à jour"), "{html}");
+    let in_arabic = writer.get_in("/kb", "ar").await?;
+    assert!(in_arabic.contains(">للمراجعة<"), "{in_arabic}");
+    // L'original republié : la traduction est aussi en retard, les deux comptes sont dits.
+    desk.revise(clock, "L’heure (2)").await?;
+    desk.submit(clock).await?;
+    let mut conn = pool.acquire().await?;
+    let seen = (clock, articles::get(&mut conn, clock).await?.revision);
+    articles::publish(&mut conn, &can_publish_help_center(&desk.principal()?)?, seen, now()?).await?;
+    let html = writer.get("/kb").await?.1;
+    assert!(html.contains("1 traduction à mettre à jour"), "{html}");
+    Ok(())
+}
+
 /// P4-T4a : préparer (D13), publier et clore (D14) un bulletin depuis l'écran ; 404 sans droit.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p4_t4_screen_create_publish_close(pool: PgPool) -> R {

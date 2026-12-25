@@ -22,7 +22,7 @@ const FAMILIES: [(&str, &[&str]); 10] = [
     ("team", &["team"]),
     ("requests", &["conversation", "reply", "ack", "tracking"]),
     ("contacts", &["contact"]),
-    ("settings", &["settings", "mailbox", "data"]),
+    ("settings", &["settings", "mailbox", "catalogue", "data"]),
     ("reports", &["reports"]),
     ("tags", &["tag"]),
     ("responses", &["response", "responses"]),

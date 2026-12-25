@@ -802,6 +802,11 @@ pub const RESPONSE_LANGUAGES_MAX: usize = 30;
 /// Actions d'une macro (P1-T12e) : étiquettes posées à l'envoi, au plus. Recopiée dans le CHECK de la migration 0039 ;
 /// ne la baisser (comme `SNOOZE_CHOICES_SECS`) qu'avec une migration qui réécrit les actions stockées (DECISIONS).
 pub const RESPONSE_ACTION_TAGS_MAX: usize = 5;
+/// Insertions de réponses notées par demande (P2-T6c) : au-delà, plus rien n'est noté, le journal reste borné (deux
+/// envois simultanés peuvent la dépasser de peu).
+pub const RESPONSE_INSERTS_PER_CONVERSATION_MAX: u16 = 100;
+/// Corps de `POST /c/{number}/responses/{id}/inserted` : un code de langue.
+pub const RESPONSE_INSERTED_FORM_MAX_BYTES: usize = KIB;
 /// Formulaire de réponse (P1-T12e2) : `version`, `body`, `confirm`, puis les actions d'une macro (étiquettes,
 /// assignation, statut) et les fichiers joints vus (`file`, P1-T7d2) ; au-delà, refusé.
 pub const REPLY_FORM_MAX_FIELDS: usize = 3 + RESPONSE_ACTION_TAGS_MAX + 2 + REPLY_FILES_MAX;
@@ -998,6 +1003,11 @@ pub const OPEN_INVITATIONS_MAX: u16 = 100;
 /// Annonces d'équipe par email (P5-T14e1) : une annonce pas encore partie après ce délai est abandonnée (elle
 /// tromperait, arrivée trop tard). Compté depuis l'instant du changement (`at_us`), sinon depuis la mise en file.
 pub const NOTICE_MAX_AGE: Duration = Duration::from_hours(24);
+/// Rappel de relecture des articles (P4-T5, F-KB-3) : un article en ligne est à relire 182 jours après sa dernière
+/// relecture …
+pub const KB_REVIEW_AFTER: Duration = Duration::from_hours(182 * 24);
+/// … et tant qu'il en reste, chaque administrateur est prévenu au plus une fois par période de 30 jours.
+pub const KB_REVIEW_REMINDER_EVERY: Duration = Duration::from_hours(30 * 24);
 /// Annonces d'équipe (P5-T14e1a) : lignes closes ou abandonnées au plus, de chaque sorte, par balayage.
 pub const NOTICE_SWEEP_MAX: u32 = 100;
 
@@ -1212,3 +1222,8 @@ pub const ARTICLE_FEEDBACK_MAX: i64 = 100_000;
 pub const ARTICLE_FEEDBACK_KEEP: Duration = Duration::from_hours(180 * 24);
 /// Derniers commentaires montrés à l'équipe sur la page d'un article.
 pub const ARTICLE_FEEDBACK_SHOWN: i64 = 20;
+
+/// Catalogue (P2-T33) : entrées d'une même sorte, retirées comprises, et rang d'affichage au plus. Recopiées dans les
+/// `CHECK` de la migration 0126 (le plafond par sorte est tenu par `store::catalogue`).
+pub const CATALOGUE_ITEMS_MAX: usize = 100;
+pub const CATALOGUE_POSITION_MAX: u16 = 999;

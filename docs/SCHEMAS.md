@@ -596,6 +596,12 @@ erDiagram
     uuid conversation_id PK
     uuid tag_id PK
   }
+  catalogue_items {
+    uuid id PK
+    text kind "product, platform ou theme"
+    text slug "le code, unique par sorte, figé"
+    boolean retired "jamais supprimée"
+  }
   tag_proposals {
     uuid id PK
     uuid proposed_by FK

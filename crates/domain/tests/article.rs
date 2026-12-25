@@ -269,3 +269,33 @@ fn ac_p4_t1d_web_address_is_whole() {
         assert!(!is_web_address(url), "{url}");
     }
 }
+
+/// P4-T5 (F-KB-3) : en ligne et pas relu depuis `KB_REVIEW_AFTER`, à la microseconde près. Hors ligne ou jamais daté,
+/// rien à rappeler.
+#[test]
+fn ac_p4_t5_review_due_after_six_months() -> R {
+    use domain::Timestamp;
+    use domain::article::review_due;
+    const SEEN: i64 = 1_796_000_000_000_000;
+    let after = i64::try_from(limits::KB_REVIEW_AFTER.as_micros())?;
+    let at = Timestamp::from_unix_micros;
+    let live = Some(v(1)?);
+    let seen = Some(at(SEEN)?);
+    for state in [ArticleState::Published { live: v(1)? }, ArticleState::Draft { live }, ArticleState::Review { live }]
+    {
+        assert!(!review_due(state, seen, at(SEEN + after - 1)?), "{state:?}");
+        assert!(review_due(state, seen, at(SEEN + after)?), "{state:?}");
+        assert!(!review_due(state, None, at(SEEN + after)?), "{state:?}");
+    }
+    for state in [ArticleState::Draft { live: None }, ArticleState::Review { live: None }, ArticleState::Archived] {
+        assert!(!review_due(state, seen, at(SEEN + after)?), "{state:?}");
+    }
+    Ok(())
+}
+
+/// P4-T5 : 182 jours pour relire, un rappel au plus par 30 jours.
+#[test]
+fn ac_p4_t5_review_delays_are_those_decided() {
+    assert_eq!(limits::KB_REVIEW_AFTER.as_secs(), 182 * 86_400);
+    assert_eq!(limits::KB_REVIEW_REMINDER_EVERY.as_secs(), 30 * 86_400);
+}

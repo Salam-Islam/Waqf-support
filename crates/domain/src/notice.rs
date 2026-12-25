@@ -47,10 +47,12 @@ pub enum Notice {
     ReplyFailed,
     /// Le délai de première réponse d'une demande approche (P2-T12a) : à l'agent assigné, à lui seul.
     SlaWarning,
+    /// Des articles du centre d'aide attendent leur relecture (P4-T5, F-KB-3), aux administrateurs et propriétaires.
+    ArticlesToReview,
 }
 
 impl Notice {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -78,6 +80,7 @@ impl Notice {
         Self::Assigned,
         Self::ReplyFailed,
         Self::SlaWarning,
+        Self::ArticlesToReview,
     ];
 
     /// Annonces d'une demande (P1-T10c, P2-T31, P2-T12a) : seul l'agent qu'elles visent les lit, et seulement tant que son compte est
@@ -115,6 +118,7 @@ impl Notice {
             Self::Assigned => "conversation_assigned",
             Self::ReplyFailed => "conversation_reply_failed",
             Self::SlaWarning => "conversation_sla_warning",
+            Self::ArticlesToReview => "kb_review_due",
         }
     }
 
@@ -138,6 +142,8 @@ pub enum Link {
     None,
     /// La page de la demande (`/c/<numéro>`), numéro tiré de la charge utile.
     Conversation,
+    /// Les articles du centre d'aide (`/kb`).
+    HelpCenter,
 }
 
 impl Notice {
@@ -148,6 +154,7 @@ impl Notice {
     pub fn link(self, reader: Reader) -> Link {
         match (self, reader) {
             (Self::Mentioned | Self::Assigned | Self::ReplyFailed | Self::SlaWarning, _) => Link::Conversation,
+            (Self::ArticlesToReview, _) => Link::HelpCenter,
             (Self::AccountDisabled, Reader::Concerned) => Link::None,
             (
                 Self::Login

@@ -8,6 +8,7 @@ use std::fmt;
 
 use crate::limits;
 use crate::response::{check_chars, forbidden};
+use crate::timestamp::Timestamp;
 
 /// Aucune variante ne recopie le texte refusé : une erreur peut être journalisée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -224,6 +225,13 @@ impl fmt::Debug for ArticleText {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ArticleText").finish_non_exhaustive()
     }
+}
+
+/// L'article est à relire (F-KB-3) : le public le lit et sa dernière relecture a `limits::KB_REVIEW_AFTER` ou plus.
+#[must_use]
+pub fn review_due(state: ArticleState, last_reviewed_at: Option<Timestamp>, now: Timestamp) -> bool {
+    let old = |seen| now.duration_since(seen).is_some_and(|age| age >= limits::KB_REVIEW_AFTER);
+    state.live().is_some() && last_reviewed_at.is_some_and(old)
 }
 
 /// Morceau d'adresse d'un article ou d'une collection (`/{lang}/{collection}/{slug}`, F-HC-1) : minuscules ASCII,

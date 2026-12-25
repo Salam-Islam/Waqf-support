@@ -109,6 +109,30 @@ pub async fn warn_sla(pool: &PgPool, policy: &SlaPolicy, now: Timestamp) -> Resu
     Ok(done.rows_affected())
 }
 
+/// Met en file le rappel « articles à relire » (P4-T5, F-KB-3) pour les administrateurs et propriétaires actifs, quand
+/// un article en ligne n'a pas été relu depuis `KB_REVIEW_AFTER` (règle de `domain::article::review_due`). La clé
+/// d'idempotence nomme la personne et la période : un rappel au plus par `KB_REVIEW_REMINDER_EVERY`, même à deux
+/// processus. L'email ne nomme aucun article : la liste les marque.
+pub async fn queue_article_reviews(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
+    let micros = |d: std::time::Duration| i64::try_from(d.as_micros()).map_err(|_| RepoError::Corrupt);
+    let done = sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload)
+         SELECT 'notify_agent', 'kb_review_due:' || a.id || ':' || ($1::bigint / $3::bigint),
+                jsonb_build_object('template', 'kb_review_due', 'agent_id', a.id::text, 'at_us', $1::bigint)
+         FROM agents a
+         WHERE a.disabled_at IS NULL AND a.role IN ('admin', 'owner')
+           AND EXISTS (SELECT 1 FROM articles k WHERE k.live_version IS NOT NULL
+                 AND k.last_reviewed_at <= 'epoch'::timestamptz + ($1::bigint - $2::bigint) * interval '1 microsecond')
+         ON CONFLICT (idempotency_key) DO NOTHING",
+    )
+    .bind(now.as_unix_micros())
+    .bind(micros(limits::KB_REVIEW_AFTER)?)
+    .bind(micros(limits::KB_REVIEW_REMINDER_EVERY)?)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
+}
+
 /// Les avis que cet agent refuse par email (F-NOTIF-2).
 pub async fn muted(pool: &PgPool, agent: AgentId) -> Result<MutedNotices, RepoError> {
     let names: Vec<String> = sqlx::query_scalar("SELECT muted_notices FROM agents WHERE id = $1::uuid")
