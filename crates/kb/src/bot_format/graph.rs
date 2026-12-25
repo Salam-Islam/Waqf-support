@@ -5,16 +5,16 @@
 
 use domain::bot::graph::{
     Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError, PathPrefix,
-    PromptCode, Trigger, from_outline,
+    PromptCode, Screens, ScreensError, Trigger, from_outline, screens,
 };
-use domain::bot::{Label, Message, Texts};
+use domain::bot::{Label, Message};
 use domain::response::AllowedLinks;
 use domain::{Locale, ResponseId, TagId, limits};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CitedResponse, FormatError, Head, Pairs, RawVersion, ResponseFile, bounded, cited, cited_bytes, json_error, locale,
-    pairs, response_file, response_id, sorted, texts,
+    CitedResponse, FormatError, Head, Pairs, RawVersion, ResponseFile, bounded, cited, json_error, locale, pairs,
+    response_file, response_id, sorted, texts,
 };
 
 /// Format du graphe, celui de tout ce qui s'écrit.
@@ -41,17 +41,12 @@ impl GraphExchange {
         &self.responses
     }
 
-    /// Octets des textes que le visiteur reçoit dans cette langue (messages, boutons, réponses et leurs liens, une fois
-    /// chacun) : la table d'écrans de cette langue ne peut pas être plus petite.
-    pub fn text_bytes(&self, locale: &Locale) -> usize {
-        let message = |t: &Texts<Message>| t.get(locale).map_or(0, |m| m.as_str().len());
-        let label = |b: &Button| b.label.get(locale).map_or(0, |l| l.as_str().len());
-        let blocks = self.draft.graph().flows().iter().flat_map(|f| &f.blocks).map(|b| match &b.kind {
-            BlockKind::Message { text, .. } => message(text),
-            BlockKind::Buttons { text, buttons } => message(text) + buttons.iter().map(label).sum::<usize>(),
-            _ => 0,
-        });
-        blocks.sum::<usize>() + cited_bytes(&self.responses, locale)
+    /// Les écrans d'un parcours dans une langue, avec les textes des réponses (P5-T4a).
+    pub fn screens(&self, flow: FlowId, locale: &Locale) -> Result<Screens, ScreensError> {
+        screens(self.draft.graph(), flow, locale, |id| {
+            let cited = self.responses.iter().find(|r| r.id == id)?;
+            cited.texts.iter().find(|(l, _)| l == locale).map(|(_, text)| text)
+        })
     }
 }
 

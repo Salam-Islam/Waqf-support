@@ -9,7 +9,7 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue}
 use domain::authz::CanPublishBot;
 use domain::bot::graph::risk::{self, Risk, Risks, Shown};
 use domain::bot::graph::second_person::second_person;
-use domain::bot::graph::{BlockKind, Graph, GraphDraft};
+use domain::bot::graph::{BlockKind, FlowKind, Graph, GraphDraft, ScreensError};
 use domain::bot::graph_ready::{GraphFinding, Served, check_graph, ready_graph};
 use domain::bot::{Message, ResponseUse};
 use domain::response::{AllowedLinks, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind};
@@ -100,8 +100,8 @@ pub async fn review(
 /// page change l'étiquette, et l'ancien encodage reste disponible pour recalculer l'empreinte des versions existantes.
 const ENCODING: &[u8] = b"waqf-bot-content/format-2\n";
 
-/// Ce qu'une version garde de ce graphe prêt (`NotReady` sinon) et son empreinte ; une langue dont les textes seuls dépassent déjà `BOT_TABLE_MAX_BYTES` est refusée ici, à la
-/// relecture comme à la mise en ligne. La taille exacte de la table se vérifie avec son format (P5-T4a).
+/// Ce qu'une version garde de ce graphe prêt (`NotReady` sinon) et son empreinte ; un parcours dont la page dépasse
+/// `BOT_TABLE_MAX_BYTES` dans une langue servie est refusé ici, à la relecture comme à la mise en ligne.
 fn content(
     draft: &GraphDraft,
     state: &Served,
@@ -110,8 +110,13 @@ fn content(
     let done = ready_graph(draft.graph(), state).map_err(|_| BotStoreError::NotReady)?;
     let served = done.served();
     let exchange = GraphExchange::new(draft.clone(), cited).map_err(|_| BotStoreError::Corrupt)?;
-    if served.iter().any(|l| exchange.text_bytes(l) > limits::BOT_TABLE_MAX_BYTES) {
-        return Err(BotStoreError::TooLarge);
+    for flow in draft.graph().flows().iter().filter(|f| !matches!(f.kind, FlowKind::Sub { .. })) {
+        for locale in served {
+            exchange.screens(flow.id, locale).map_err(|e| match e {
+                ScreensError::TooLarge => BotStoreError::TooLarge,
+                ScreensError::NoFlow | ScreensError::Unshowable(_) => BotStoreError::NotReady,
+            })?;
+        }
     }
     // Un bot trop gros pour être relu est refusé ici, avant toute écriture.
     let bytes = bot_format::write_graph(&exchange).map_err(|e| match e {

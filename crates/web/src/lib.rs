@@ -19,6 +19,7 @@ mod admin_team_invite;
 mod admin_team_member;
 mod assets;
 mod attachment;
+mod bot_page;
 mod bulletin_reply;
 mod bulletins_page;
 pub mod client_ip;
@@ -114,7 +115,7 @@ use crate::inbox::Nav;
 pub use clock::SystemClock;
 pub use contact_form::{ContactForm, ContactFormError, PrivacyUrls};
 pub use i18n::I18nError;
-pub use settings::{CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings, SettingsError};
+pub use settings::{BotSource, CsrfKey, HelpCenter, IpHashKey, PublicOrigin, Settings, SettingsError};
 
 /// En-têtes posés sur **toutes** les réponses, valeurs exactes de SECURITY §5.
 const SECURITY_HEADERS: [(&str, &str); 7] = [
@@ -179,6 +180,8 @@ struct AppState {
     help: Arc<help_media::Help>,
     /// Formulaire de contact public (P3-T1d) ; éteint, ses adresses répondent 404.
     contact_form: Option<Arc<contact_form::Desk>>,
+    /// Bot public (P5-T4) ; sans lui, son adresse mène au formulaire.
+    bot: Option<Arc<bot_page::Bot>>,
 }
 
 /// Ce que l'application sert en plus ; par défaut, rien de tout cela.
@@ -192,6 +195,8 @@ pub struct Options {
     pub help: HelpCenter,
     /// Formulaire de contact public (P3-T1d), éteint sauf réglage.
     pub contact_form: Option<ContactForm>,
+    /// Bot public (P5-T4), éteint sauf réglage ; il n'est servi qu'avec le formulaire.
+    pub bot: BotSource,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -204,6 +209,8 @@ pub enum RouterError {
     CsrfKeyReused,
     #[error("clé des défis du formulaire de contact refusée")]
     ContactForm,
+    #[error("bot d'exemple illisible")]
+    ExampleBot,
 }
 
 /// Partie WebAuthn (ADR 0008) : l'identifiant de la partie de confiance est le nom d'hôte de l'origine publique.
@@ -263,6 +270,17 @@ pub fn router_with_contact_form(
     build(settings, pool, clock, None, Shared::default(), options)
 }
 
+/// L'application web seule, avec le formulaire de contact et le bot public (tests de P5-T4).
+pub fn router_with_bot(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    contact_form: Option<ContactForm>,
+    bot: BotSource,
+) -> Result<Router, RouterError> {
+    build(settings, pool, clock, None, Shared::default(), Options { contact_form, bot, ..Options::default() })
+}
+
 /// L'application web seule, dont les flux `/events` reçoivent ce qui est publié dans `changes` (tests du temps réel).
 pub fn router_with_changes(
     settings: Settings,
@@ -305,6 +323,10 @@ fn build(
     });
     let desk = |form| contact_form::Desk::new(form, &settings).map(Arc::new).ok_or(RouterError::ContactForm);
     let contact_form = options.contact_form.map(desk).transpose()?;
+    let bot = match options.bot {
+        BotSource::Off => None,
+        BotSource::Example => Some(Arc::new(bot_page::Bot::example().ok_or(RouterError::ExampleBot)?)),
+    };
     let state = AppState {
         settings: Arc::new(settings),
         i18n: Arc::new(i18n::I18n::load()?),
@@ -326,6 +348,7 @@ fn build(
         reports: options.reports,
         help: Arc::new(help_media::Help::new(options.help)),
         contact_form,
+        bot,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         exports: Arc::new(rate_limit::RateLimiter::report_export()),
     };
@@ -711,6 +734,7 @@ fn build(
         // sont lus, donc rien à usurper ; chacune vérifie l'origine et borne le corps. 404 sans réglage.
         .route("/w/v1/home", get(contact_page::home))
         .route("/w/v1/form", get(contact_page::page))
+        .route("/w/v1/bot", get(bot_page::page))
         .route("/w/v1/button.js", get(contact_page::button))
         .route("/w/v1/challenge", get(contact_form::challenge))
         .route("/w/v1/conversations", post(contact_form::submit))

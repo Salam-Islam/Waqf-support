@@ -155,7 +155,7 @@ async fn kept_home(state: &AppState, lang: &str) -> Result<Tagged, StatusCode> {
     keep(state, list, now, render).await
 }
 
-fn asked_language<'a>(state: &'a AppState, uri: &Uri, headers: &HeaderMap) -> i18n::Tr<'a> {
+pub(crate) fn asked_language<'a>(state: &'a AppState, uri: &Uri, headers: &HeaderMap) -> i18n::Tr<'a> {
     let query = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes());
     let asked = query.filter(|(name, _)| name == "lang").find_map(|(_, code)| i18n::shipped(&code));
     asked.map_or_else(|| state.i18n.negotiate_browser(headers), |code| state.i18n.of_address(code))

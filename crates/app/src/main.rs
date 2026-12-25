@@ -124,6 +124,9 @@ struct Config {
     /// Centre d'aide public (P4-T2a) : `off` (absent : pareil), `preview` (visible, sans moteur de recherche) ou `public`.
     #[serde(default)]
     help_center: Option<String>,
+    /// Bot public (P5-T4) : `off` (absent : pareil) ou `example` (bot d'exemple du dépôt). Sans effet sans `widget_enabled`.
+    #[serde(default)]
+    bot_source: Option<String>,
     /// Délai d'annulation d'une réponse, en secondes (P1-T9c5) : de 0 (aucune annulation) à 30. Absent : 10.
     #[serde(default)]
     reply_cancel_secs: Option<u64>,
@@ -227,6 +230,11 @@ fn log_help_center(mode: web::HelpCenter) {
 /// Le réglage `help_center` de la configuration.
 fn help_center(config: &Config) -> Result<web::HelpCenter> {
     Ok(config.help_center.as_deref().map(web::HelpCenter::parse).transpose()?.unwrap_or_default())
+}
+
+/// Le réglage `bot_source` de la configuration.
+fn bot_source(config: &Config) -> Result<web::BotSource> {
+    Ok(config.bot_source.as_deref().map(web::BotSource::parse).transpose()?.unwrap_or_default())
 }
 
 /// Le réglage `auto_close` de la configuration.
@@ -1439,6 +1447,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     let help = help_center(&config)?;
     log_help_center(help);
     let contact_form = contact_form(&config)?;
+    let bot = bot_source(&config)?;
     let settings = web::Settings {
         public_origin: web::PublicOrigin::parse(&config.public_origin)?,
         csrf_key: web::CsrfKey::from_hex(&secret("csrf_key")?)?,
@@ -1602,7 +1611,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     }
     let clock = Arc::new(web::SystemClock);
     let shared = web::Shared { changes, service: Some(live) };
-    let options = web::Options { blobs, reports, help, contact_form };
+    let options = web::Options { blobs, reports, help, contact_form, bot };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
@@ -1631,11 +1640,11 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
 mod tests {
     use super::{
         AutoAcks, Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup,
-        audit_check_report, auto_acks, auto_close, auto_delays, check_form_ack_from, check_found, check_mailboxes,
-        check_mailboxes_at_startup, check_privacy_at_startup, contact_form, finish_tasks, form_ack_from, help_center,
-        images_retry, log_filter, log_panics_without_payload, parse_args, parse_config, privacy_ready, reply_cancel,
-        retention, run, run_then_quit, secret_from, sends_acks, serve_logs, serve_until_stopped, shutdown_grace,
-        sla_policy, spawn_supervised,
+        audit_check_report, auto_acks, auto_close, auto_delays, bot_source, check_form_ack_from, check_found,
+        check_mailboxes, check_mailboxes_at_startup, check_privacy_at_startup, contact_form, finish_tasks,
+        form_ack_from, help_center, images_retry, log_filter, log_panics_without_payload, parse_args, parse_config,
+        privacy_ready, reply_cancel, retention, run, run_then_quit, secret_from, sends_acks, serve_logs,
+        serve_until_stopped, shutdown_grace, sla_policy, spawn_supervised,
     };
     use domain::retention::{RetentionMode, RetentionPolicy};
     use domain::sla::AutoClose;
@@ -2753,6 +2762,23 @@ mod tests {
         }
         for bad in ["", "on", "Public", "true"] {
             assert!(help_center(&parse_config(&format!("help_center = \"{bad}\"\n{dev}"))?.0).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    /// P5-T4a : le bot public est éteint sans une ligne écrite exprès, ni en staging ni en dev.
+    #[test]
+    fn ac_p5_t4_bot_off_unless_written() -> anyhow::Result<()> {
+        use web::BotSource::{Example, Off};
+        let dev = include_str!("../../../deploy/dev/config.toml");
+        for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
+            assert_eq!(bot_source(&parse_config(shipped)?.0)?, Off);
+        }
+        for (value, expected) in [("off", Off), ("example", Example)] {
+            assert_eq!(bot_source(&parse_config(&format!("bot_source = \"{value}\"\n{dev}"))?.0)?, expected);
+        }
+        for bad in ["", "on", "live", "Example"] {
+            assert!(bot_source(&parse_config(&format!("bot_source = \"{bad}\"\n{dev}"))?.0).is_err(), "{bad}");
         }
         Ok(())
     }

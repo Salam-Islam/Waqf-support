@@ -1,7 +1,9 @@
 # Contexte de construction de l'image : liste blanche. Seuls les fichiers nécessaires à `cargo build -p app` entrent ;
-# jamais `.git`, `target`, `e2e`, `docs` ni aucun secret.
+# jamais `.git`, `target`, `e2e`, le reste de `docs` ni aucun secret.
 *
 !Cargo.toml
 !Cargo.lock
 !rust-toolchain.toml
 !crates/
+# Écrit dans le binaire (`web::bot_page`) : bot d'exemple neutre, public.
+!docs/bot-exemple.json
