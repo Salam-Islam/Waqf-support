@@ -551,6 +551,32 @@ async fn ac_p5_t3_load_accepts_untouched_version() -> R {
     Ok(())
 }
 
+/// P5-T4b : ce que le public reçoit est la version en marche, intacte et au journal ; arrêtée, réécrite ou base restaurée : rien.
+#[tokio::test]
+async fn ac_p5_t4_only_a_sound_running_version_is_served() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let served = async || {
+        let (mut conn, mut reader) = (pool.acquire().await?, pool.acquire().await?);
+        R::Ok(bot_live::load_running(&mut conn, &mut reader, &allowed()?, now()?).await?)
+    };
+    bot_live::check_instance(&mut *pool.acquire().await?, now()?).await?;
+    assert!(served().await?.is_none(), "arrêté");
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
+    let found = served().await?.ok_or("rien de servi")?;
+    assert_eq!(found.languages, [fr()?]);
+    assert_eq!(found.exchange.draft().graph().flows().len(), 1);
+    assert_eq!(bot_live::pointer(&mut *pool.acquire().await?).await?, Some(found.pointer));
+    sqlx::query("UPDATE bot_live SET instance = '1/1/1'").execute(&pool).await?;
+    assert!(served().await?.is_none(), "base restaurée");
+    bot_live::check_instance(&mut *pool.acquire().await?, now()?).await?;
+    sqlx::query("UPDATE bot_live SET state = 'running', stop_reason = NULL").execute(&pool).await?;
+    sqlx::query("UPDATE bot_versions SET texts = replace(texts, 'Voir', 'Fuir')").execute(&pool).await?;
+    assert!(served().await?.is_none(), "réécrite");
+    assert_eq!(bot::live(&mut *pool.acquire().await?).await?, Live::Stopped { version: Some(1) });
+    Ok(())
+}
+
 /// Une version réécrite en base arrête le bot avec une alerte, même si ses empreintes ont été recalculées : le journal
 /// d'audit garde celles de la mise en ligne. Rien n'est retiré en silence.
 #[tokio::test]
