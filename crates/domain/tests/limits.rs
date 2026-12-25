@@ -175,6 +175,8 @@ fn ac_p2_t10_reconcile_limits() {
     assert_eq!(limits::RECONCILE_POLL_INTERVAL, std::time::Duration::from_hours(1));
     assert_eq!(limits::RECONCILE_MAX_UIDS, 2_000);
     assert_eq!(limits::RECONCILE_MAX_GAPS, 200);
+    assert_eq!(limits::GAP_BOARD_DAYS, 14);
+    assert_eq!(limits::GAP_BOARD_ROWS, 200);
     assert_eq!(limits::RECONCILE_UNPROCESSED_GRACE, std::time::Duration::from_hours(1));
     assert_eq!(limits::RECONCILE_KEEP, std::time::Duration::from_hours(90 * 24));
     assert_eq!(limits::RECONCILE_OVERLAP, std::time::Duration::from_hours(2));
@@ -390,4 +392,10 @@ fn ac_p2_t25_team_form_limits() {
 fn ac_p2_t34_organisation_limits() {
     assert_eq!(limits::ORGANISATION_FORM_MAX_BYTES, 16_384);
     assert_eq!((limits::ORGANISATION_LINE_MAX_CHARS, limits::BACKUP_DAYS_MAX), (120, 3_650));
+}
+
+/// P6-T9c (ADR 0026) : fiche à choix fermés.
+#[test]
+fn ac_p6_t9_form_limits_match_doc() {
+    assert_eq!((limits::AI_FORM_CHOICES_MAX, limits::AI_FORM_CODE_MAX_BYTES), (100, 40));
 }

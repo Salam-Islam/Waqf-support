@@ -1,0 +1,38 @@
+{#- Accueil du cadre (P3-T5, F-WIDGET-1) : sans script ni jeton. Les bulletins (P4-T4) et le bot (P5-T4) s'ajouteront ici. -#}
+<!doctype html>
+<html lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="data:,">
+<title>{{ tr.msg("home-title") }} | {{ tr.msg("app-name") }}</title>
+<link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}">
+<link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}">
+</head>
+<body>
+<header>
+<p class="marque">{{ tr.msg("app-name") }}</p>
+<nav aria-label="{{ tr.msg("help-languages") }}">
+<ul class="langues" role="list">
+{%- for (code, dir, name) in [("fr", "ltr", "Français"), ("ar", "rtl", "العربية"), ("en", "ltr", "English")] %}
+<li><a href="?lang={{ code }}" lang="{{ code }}" hreflang="{{ code }}" dir="{{ dir }}"{% if *code == tr.lang() %} aria-current="page"{% endif %}>{{ name }}</a></li>
+{%- endfor %}
+</ul>
+</nav>
+</header>
+<main id="main" class="suivi">
+<h1>{{ tr.msg("home-title") }}</h1>
+{%- if search %}
+<form class="champ" role="search" method="get" action="/{{ tr.lang() }}/search" target="_blank" rel="noopener">
+<label for="q">{{ tr.msg("home-search") }}</label>
+<input id="q" name="q" type="search" maxlength="100" dir="auto">
+<div class="gestes"><button type="submit">{{ tr.msg("help-search") }}</button></div>
+</form>
+{%- endif %}
+<p><a href="/w/v1/form?lang={{ tr.lang() }}">{{ tr.msg("home-write") }}</a></p>
+<h2>{{ tr.msg("home-track") }}</h2>
+<p>{{ tr.msg("home-track-help") }}</p>
+</main>
+</body>
+</html>

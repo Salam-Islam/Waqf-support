@@ -36,7 +36,7 @@ use url::Url;
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
 use crate::contact_challenge::ChallengeKey;
 use crate::contact_files::{Uploads, contents, drain, first_line};
-use crate::contact_page::policy;
+use crate::contact_page::{home_policy, policy};
 use crate::os_rng::OsSecretRng;
 use crate::rate_limit::{RateLimiter, Verdict};
 use crate::settings::{PublicOrigin, Settings};
@@ -131,6 +131,8 @@ pub(crate) struct Desk {
     form: ContactForm,
     /// CSP de la page du formulaire (P3-T2a).
     frame_policy: HeaderValue,
+    /// CSP de l'accueil du cadre (P3-T5).
+    home_policy: HeaderValue,
     key: ChallengeKey,
     challenges: Gate,
     submissions: Gate,
@@ -145,6 +147,7 @@ impl Desk {
     pub(crate) fn new(form: ContactForm, settings: &Settings) -> Option<Self> {
         Some(Self {
             frame_policy: policy(form.origins.iter().map(PublicOrigin::as_str))?,
+            home_policy: home_policy(form.origins.iter().map(PublicOrigin::as_str))?,
             form,
             key: ChallengeKey::derive(&settings.ip_hash_key)?,
             challenges: Gate::new(limits::WIDGET_RATE_CHALLENGES_PER_IP, limits::WIDGET_RATE_CHALLENGES_PER_NETWORK),
@@ -172,6 +175,10 @@ impl Desk {
 
     pub(crate) fn frame_policy(&self) -> HeaderValue {
         self.frame_policy.clone()
+    }
+
+    pub(crate) fn home_policy(&self) -> HeaderValue {
+        self.home_policy.clone()
     }
 
     /// Compte une requête de la page de suivi.

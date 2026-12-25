@@ -21,7 +21,7 @@ pub async fn state(conn: &mut PgConnection) -> Result<Routing, sqlx::Error> {
 }
 
 /// Les agents assignables (`agents::assignable`), présents ou en absence, et ceux de chaque équipe.
-async fn roster(tx: &mut PgConnection) -> Result<Roster, RepoError> {
+pub async fn roster(tx: &mut PgConnection) -> Result<Roster, RepoError> {
     let agents: Vec<(String, bool)> = sqlx::query_as(
         "SELECT id::text, available FROM agents WHERE disabled_at IS NULL
            AND role IN ('owner', 'admin', 'agent', 'kb_editor') ORDER BY id LIMIT $1",
@@ -52,6 +52,9 @@ fn rows_max(max: usize) -> i64 {
 #[derive(sqlx::FromRow)]
 struct RuleRow {
     id: String,
+    name: String,
+    version: i64,
+    enabled: bool,
     language: Option<String>,
     channel: Option<String>,
     tag_id: Option<String>,
@@ -61,9 +64,30 @@ struct RuleRow {
     percents: Vec<i16>,
 }
 
+/// Une règle telle qu'enregistrée, allumée ou non.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub id: RuleId,
+    pub name: String,
+    pub version: i64,
+    pub enabled: bool,
+    pub filters: Filters,
+    pub tag_archived: bool,
+    /// `None` : destinations que le domaine refuse (aucune, plus de 100 %).
+    pub shares: Option<Shares>,
+}
+
+impl Listed {
+    /// La règle, si le domaine l'accepte.
+    #[must_use]
+    pub fn rule(&self) -> Option<Rule> {
+        let shares = self.shares.clone()?;
+        Some(Rule { id: self.id, filters: self.filters, tag_archived: self.tag_archived, shares })
+    }
+}
+
 impl RuleRow {
-    /// `None` : une règle que le domaine refuse (sans destination, plus de 100 %).
-    fn rule(self) -> Option<Rule> {
+    fn listed(self) -> Option<Listed> {
         let shares = self.agents.iter().zip(&self.teams).zip(&self.percents).map(|((agent, team), percent)| {
             let to = match (agent, team) {
                 (Some(agent), None) => Destination::Agent(AgentId::parse(agent).ok()?),
@@ -72,31 +96,44 @@ impl RuleRow {
             };
             Some(Share { to, percent: u8::try_from(*percent).ok()? })
         });
-        let shares = Shares::new(shares.collect::<Option<_>>()?).ok()?;
+        let shares = shares.collect::<Option<_>>().and_then(|shares| Shares::new(shares).ok());
         let filters = Filters {
             language: self.language.map(|l| Locale::parse(&l)).transpose().ok()?,
             channel: self.channel.map(|c| Channel::parse(&c)).transpose().ok()?,
             tag: self.tag_id.map(|t| TagId::parse(&t)).transpose().ok()?,
         };
-        Some(Rule { id: RuleId::parse(&self.id).ok()?, filters, tag_archived: self.tag_archived, shares })
+        Some(Listed {
+            id: RuleId::parse(&self.id).ok()?,
+            name: self.name,
+            version: self.version,
+            enabled: self.enabled,
+            filters,
+            tag_archived: self.tag_archived,
+            shares,
+        })
     }
 }
 
-/// Les règles allumées, dans l'ordre. Une règle que le domaine refuse est sautée : elle n'arrête jamais la réception.
-async fn rules(tx: &mut PgConnection) -> Result<Vec<Rule>, RepoError> {
+/// Toutes les règles, dans l'ordre. Une ligne illisible (la base l'interdit) est sautée : elle n'arrête jamais la réception.
+pub async fn listed(conn: &mut PgConnection) -> Result<Vec<Listed>, RepoError> {
     let rows: Vec<RuleRow> = sqlx::query_as(
-        "SELECT r.id::text AS id, r.language, r.channel::text AS channel, r.tag_id::text AS tag_id,
-                coalesce(t.archived_at IS NOT NULL, false) AS tag_archived,
+        "SELECT r.id::text AS id, r.name, r.version, r.enabled, r.language, r.channel::text AS channel,
+                r.tag_id::text AS tag_id, coalesce(t.archived_at IS NOT NULL, false) AS tag_archived,
                 array(SELECT s.agent_id::text FROM routing_shares s WHERE s.rule_id = r.id ORDER BY s.id) AS agents,
                 array(SELECT s.team_id::text FROM routing_shares s WHERE s.rule_id = r.id ORDER BY s.id) AS teams,
                 array(SELECT s.percent FROM routing_shares s WHERE s.rule_id = r.id ORDER BY s.id) AS percents
-         FROM routing_rules r LEFT JOIN tags t ON t.id = r.tag_id
-         WHERE r.enabled ORDER BY r.position, r.id LIMIT $1",
+         FROM routing_rules r LEFT JOIN tags t ON t.id = r.tag_id ORDER BY r.position, r.id LIMIT $1",
     )
     .bind(rows_max(limits::ROUTING_RULES_MAX))
-    .fetch_all(tx)
+    .fetch_all(conn)
     .await?;
-    Ok(rows.into_iter().filter_map(RuleRow::rule).collect())
+    Ok(rows.into_iter().filter_map(RuleRow::listed).collect())
+}
+
+/// Les règles qui jouent : allumées, et acceptées par le domaine.
+#[must_use]
+pub fn playing(listed: &[Listed]) -> Vec<Rule> {
+    listed.iter().filter(|r| r.enabled).filter_map(Listed::rule).collect()
 }
 
 /// Ce que les règles regardent. Les étiquettes : seulement celles que le système a posées (bot, IA), jamais un agent.
@@ -140,7 +177,7 @@ pub(crate) async fn give(
     if state(tx).await? == Routing::Off {
         return Ok(());
     }
-    let (rules, arrival) = (rules(tx).await?, arrival(tx, &id.to_string()).await?);
+    let (rules, arrival) = (playing(&listed(tx).await?), arrival(tx, &id.to_string()).await?);
     let mut roster = roster(tx).await?;
     let mut chosen = None;
     for _ in 0..roster.agents.len() {

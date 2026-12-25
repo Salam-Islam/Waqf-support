@@ -5,7 +5,7 @@ use std::future::Future;
 
 use domain::limits;
 
-use crate::detector::Passed;
+use crate::form::Form;
 use crate::profile::{Hosting, Profile};
 use crate::redact::Redacted;
 
@@ -21,9 +21,9 @@ pub enum Reasoning {
 pub enum LlmError {
     #[error("requête trop longue")]
     RequestTooLarge,
-    /// Le texte du contact n'a pas été relu par le second filet ([`crate::detector`]).
-    #[error("texte non contrôlé : interdit vers un modèle externe")]
-    Unchecked,
+    /// La requête porte un message, même masqué : seule une fiche part ([`crate::form`], ADR 0026).
+    #[error("message interdit vers un modèle externe")]
+    MessageNotAllowed,
     #[error("budget du jour épuisé")]
     BudgetExhausted,
     #[error("modèle injoignable")]
@@ -43,6 +43,14 @@ pub enum LlmError {
     Truncated,
 }
 
+/// D'où viennent les données d'une requête.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// Message d'un contact, masqué : modèle local seulement, relu ou non par le second filet.
+    Message,
+    Form,
+}
+
 /// Requête au modèle : nos consignes (gabarit versionné et sources validées), puis le texte du contact, qui n'entre que
 /// masqué (AI §5). Champs lus par les adaptateurs de la crate ; `Debug` ne montre que des longueurs.
 #[derive(Clone, PartialEq, Eq)]
@@ -51,12 +59,12 @@ pub struct ChatRequest {
     pub(crate) data: String,
     pub(crate) max_output_tokens: u32,
     pub(crate) reasoning: Reasoning,
-    checked: Option<Passed>,
+    origin: Origin,
 }
 
 impl ChatRequest {
     /// `data` n'existe que masqué ([`Redacted`]) ; `max_output_tokens` est ramené entre 1 et la sortie du profil.
-    /// Un profil externe exige un texte relu par le second filet ([`crate::detector::redact_checked`]).
+    /// Refusé pour un profil externe, qui n'accepte que [`ChatRequest::from_form`] (ADR 0026).
     /// Refus si l'ensemble ne tient pas dans le profil (caractères, et jetons d'entrée estimés à côté de la sortie).
     pub fn new(
         profile: &Profile,
@@ -65,17 +73,33 @@ impl ChatRequest {
         max_output_tokens: u32,
         reasoning: Reasoning,
     ) -> Result<Self, LlmError> {
+        Self::build(profile, instructions, data.text().to_owned(), Origin::Message, max_output_tokens, reasoning)
+    }
+
+    /// Requête dont les données sont une fiche relue : la seule qu'un profil externe accepte.
+    pub fn from_form(
+        profile: &Profile,
+        instructions: &str,
+        form: &Form,
+        max_output_tokens: u32,
+        reasoning: Reasoning,
+    ) -> Result<Self, LlmError> {
+        Self::build(profile, instructions, form.text(), Origin::Form, max_output_tokens, reasoning)
+    }
+
+    fn build(
+        profile: &Profile,
+        instructions: &str,
+        data: String,
+        origin: Origin,
+        max_output_tokens: u32,
+        reasoning: Reasoning,
+    ) -> Result<Self, LlmError> {
         let max_output_tokens = max_output_tokens.clamp(1, profile.output_tokens());
         let room = profile.context_tokens().saturating_sub(max_output_tokens);
-        let request = Self {
-            instructions: instructions.to_owned(),
-            data: data.text().to_owned(),
-            max_output_tokens,
-            reasoning,
-            checked: data.checked(),
-        };
+        let request = Self { instructions: instructions.to_owned(), data, max_output_tokens, reasoning, origin };
         request.allowed(profile.hosting())?;
-        if instructions.chars().count() + data.text().chars().count() > profile.request_max_chars()
+        if request.instructions.chars().count() + request.data.chars().count() > profile.request_max_chars()
             || request.input_tokens() > room
         {
             return Err(LlmError::RequestTooLarge);
@@ -83,12 +107,12 @@ impl ChatRequest {
         Ok(request)
     }
 
-    /// Refus si le modèle est externe et que rien ne prouve la relecture : vérifié ici et par l'adaptateur, car une requête
+    /// Refus si le modèle est externe et que la requête porte un message : vérifié ici et par l'adaptateur, car une requête
     /// faite pour le modèle local peut lui être donnée.
     pub(crate) fn allowed(&self, hosting: Hosting) -> Result<(), LlmError> {
-        match (hosting, self.checked) {
-            (Hosting::Local, _) | (Hosting::External, Some(_)) => Ok(()),
-            (Hosting::External, None) => Err(LlmError::Unchecked),
+        match (hosting, self.origin) {
+            (Hosting::Local, _) | (Hosting::External, Origin::Form) => Ok(()),
+            (Hosting::External, Origin::Message) => Err(LlmError::MessageNotAllowed),
         }
     }
 

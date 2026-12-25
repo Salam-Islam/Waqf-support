@@ -68,8 +68,9 @@ impl Redacted {
         Self { checked: Some(proof), ..self }
     }
 
-    pub(crate) fn checked(&self) -> Option<Passed> {
-        self.checked
+    /// Relu par le second filet ([`crate::detector`]). Ne suffit pas à partir vers un modèle externe (ADR 0026).
+    pub fn is_checked(&self) -> bool {
+        self.checked.is_some()
     }
 
     /// Remet les valeurs d'origine dans le brouillon du modèle, une seule fois ; `[SECRET_n]` y reste un repère. Tout ce

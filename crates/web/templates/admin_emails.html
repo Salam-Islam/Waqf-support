@@ -24,7 +24,7 @@
 </thead>
 <tbody>
 {%- for r in rows %}
-<tr>
+<tr id="r-{{ r.id_tail }}">
 <td><time datetime="{{ r.received_at }}Z">{{ tr.day(r.received_at) }} UTC</time></td>
 <td><bdi>{{ r.mailbox }}</bdi></td>
 <td>{{ tr.msg(r.folder) }}</td>

@@ -110,7 +110,7 @@ pub async fn complete<C: LlmClient>(
             ledger.settle(reserved, input, reply.output_tokens);
         }
         // Le modèle n'a rien lu ni écrit.
-        Err(LlmError::Unavailable | LlmError::Rejected | LlmError::RequestTooLarge | LlmError::Unchecked) => {
+        Err(LlmError::Unavailable | LlmError::Rejected | LlmError::RequestTooLarge | LlmError::MessageNotAllowed) => {
             ledger.settle(reserved, 0, 0);
         }
         // Il a pu lire la requête et écrire jusqu'au plafond accordé : la réserve reste comptée.
@@ -302,7 +302,7 @@ mod tests {
         assert!(!room_for(LlmError::Timeout).await?);
         assert!(room_for(LlmError::Unavailable).await?);
         assert!(room_for(LlmError::Rejected).await?);
-        assert!(room_for(LlmError::Unchecked).await?);
+        assert!(room_for(LlmError::MessageNotAllowed).await?);
         Ok(())
     }
 

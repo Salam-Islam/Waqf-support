@@ -1,12 +1,18 @@
-//! P2-T13a : export complet de portabilité (SPEC F-GDPR-3). Aucune table oubliée.
+//! P2-T13 : export complet de portabilité (SPEC F-GDPR-3). Aucune table oubliée.
 
 use std::collections::BTreeSet;
-use std::io::ErrorKind;
+use std::fs;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 
 use domain::authz::can_export_everything;
+use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::{AgentId, Role, Timestamp};
 use serde_json::Value;
-use store::full_export::{FullExportError, LEFT_OUT, TABLES, write_database};
+use sqlx::postgres::PgConnectOptions;
+use sqlx::{Connection, PgConnection, PgPool};
+use store::contact_export::ExportError;
+use store::full_export::{Exported, FullExportError, LEFT_OUT, TABLES, export};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -29,43 +35,221 @@ async fn ac_p2_t13_every_table_is_exported_or_left_out_with_a_reason() -> TestRe
     Ok(())
 }
 
+/// Un dossier parent fermé, effacé à la fin.
+struct Room(PathBuf);
+
+impl Room {
+    fn new(name: &str) -> TestResult<Self> {
+        let dir = std::env::temp_dir().join(format!("waqf-full-{name}-{}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn names(dir: &Path) -> std::io::Result<BTreeSet<String>> {
+    fs::read_dir(dir)?.map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned())).collect()
+}
+
+fn lines(path: &Path) -> TestResult<Vec<Value>> {
+    Ok(fs::read_to_string(path)?.lines().map(serde_json::from_str).collect::<Result<_, _>>()?)
+}
+
+/// Stockage inventé : un contenu par empreinte, sauf ceux dont le premier octet est cité.
+#[derive(Default)]
+struct Blobs {
+    absent: Option<u8>,
+    damaged: Option<u8>,
+    down: bool,
+    /// Pendant la lecture d'un contenu, une personne est effacée par une autre connexion.
+    erase: Option<PgConnectOptions>,
+}
+
+/// `get` n'est pas asynchrone : l'effacement passe par un fil à lui.
+fn erase_someone(options: PgConnectOptions) -> Result<(), BlobError> {
+    let work = move || -> Result<(), sqlx::Error> {
+        tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
+            let mut conn = PgConnection::connect_with(&options).await?;
+            sqlx::query("SELECT erase_contact($1::uuid, now())")
+                .bind(testkit::erasure::KARIM)
+                .execute(&mut conn)
+                .await?;
+            conn.close().await
+        })
+    };
+    std::thread::spawn(work).join().map_err(|_| BlobError::Unavailable)?.map_err(|_| BlobError::Unavailable)
+}
+
+impl BlobStore for Blobs {
+    fn put(&self, _: &[u8]) -> Result<RawSha256, BlobError> {
+        Err(BlobError::Unavailable)
+    }
+    fn get(&self, key: RawSha256) -> Result<Option<Vec<u8>>, BlobError> {
+        if let Some(options) = &self.erase {
+            erase_someone(options.clone())?;
+        }
+        let first = Some(key.as_bytes()[0]);
+        match () {
+            () if self.down => Err(BlobError::Unavailable),
+            () if self.damaged == first => Err(BlobError::Corrupted),
+            () if self.absent == first => Ok(None),
+            () => Ok(Some(key.to_hex().into_bytes())),
+        }
+    }
+    fn delete(&self, _: RawSha256) -> Result<(), BlobError> {
+        Err(BlobError::Unavailable)
+    }
+}
+
+/// L'export comme le ferait le propriétaire, sous le rôle de l'application.
+async fn run(pool: &PgPool, blobs: &Blobs, dir: &Path) -> TestResult<Result<Exported, FullExportError>> {
+    let owner = testkit::active_principal(AgentId::parse(testkit::erasure::ADMIN)?, Role::Owner)?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let now = Timestamp::from_unix_micros(1_796_205_600_000_000)?;
+    let done = export(&mut conn, blobs, &can_export_everything(&owner)?, dir, now).await;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    Ok(done)
+}
+
+async fn audited(pool: &PgPool) -> TestResult<Vec<String>> {
+    let sql =
+        "SELECT concat_ws('|', actor_id, details) FROM audit.audit_log WHERE action = 'data.exported' ORDER BY seq";
+    Ok(sqlx::query_scalar(sql).fetch_all(pool).await?)
+}
+
 /// Les fichiers écrits portent toutes les lignes, avec leur nombre et leur empreinte dans le manifeste ; aucun secret.
 #[tokio::test]
 async fn ac_p2_t13_tables_written_with_counts_and_digests() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     testkit::erasure::seed(&pool).await?;
-    let dir = std::env::temp_dir().join(format!("waqf-full-export-{}", std::process::id()));
-    std::fs::create_dir(&dir)?;
-    let owner = testkit::active_principal(AgentId::parse(testkit::erasure::ADMIN)?, Role::Owner)?;
-    let cap = can_export_everything(&owner)?;
-    let mut conn = pool.acquire().await?;
-    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
-    let done = write_database(&mut conn, &cap, &dir, Timestamp::from_unix_micros(1_796_205_600_000_000)?).await?;
-    let manifest: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json"))?)?;
+    let room = Room::new("tables")?;
+    let dir = room.0.join("export");
+    let done = run(&pool, &Blobs::default(), &dir).await??;
+    let manifest: Value = serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)?;
     assert_eq!(manifest["format"], "full-export-v1");
-    assert_eq!(done.len(), TABLES.len());
-    for (table, noted) in done.iter().zip(manifest["tables"].as_array().ok_or("tables")?) {
-        let text = std::fs::read(dir.join(format!("{}.jsonl", table.table)))?;
-        let lines = text.split(|byte| *byte == b'\n').filter(|line| !line.is_empty());
-        let rows = lines.map(serde_json::from_slice::<Value>).collect::<Result<Vec<_>, _>>()?;
-        assert_eq!(u64::try_from(rows.len())?, table.rows, "{}", table.table);
+    let latest: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations").fetch_one(&pool).await?;
+    assert_eq!(manifest["schema_version"], latest);
+    assert_eq!(done.tables.len(), TABLES.len());
+    for (table, noted) in done.tables.iter().zip(manifest["tables"].as_array().ok_or("tables")?) {
+        let path = dir.join(format!("{}.jsonl", table.table));
+        assert_eq!(u64::try_from(lines(&path)?.len())?, table.rows, "{}", table.table);
         assert_eq!(noted["rows"], table.rows);
-        assert_eq!(noted["sha256"], store::blobs::sha256(&text).to_hex());
+        assert_eq!(noted["sha256"], store::blobs::sha256(&fs::read(&path)?).to_hex());
     }
-    let messages = done.iter().find(|table| table.table == "messages").ok_or("messages")?;
-    let expected: i64 = sqlx::query_scalar("SELECT count(*) FROM messages").fetch_one(&mut *conn).await?;
+    let messages = done.tables.iter().find(|table| table.table == "messages").ok_or("messages")?;
+    let expected: i64 = sqlx::query_scalar("SELECT count(*) FROM messages").fetch_one(&pool).await?;
     assert!(expected > 0);
     assert_eq!(messages.rows, u64::try_from(expected)?);
     let mut expected: BTreeSet<String> = TABLES.iter().map(|table| format!("{}.jsonl", table.name)).collect();
-    expected.insert("manifest.json".to_owned());
-    let found = std::fs::read_dir(&dir)?.map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()));
-    assert_eq!(found.collect::<std::io::Result<BTreeSet<_>>>()?, expected, "aucune table laissée de côté");
-    let again = write_database(&mut conn, &cap, &dir, Timestamp::from_unix_micros(1)?).await;
-    assert!(
-        matches!(again, Err(FullExportError::Files(ErrorKind::AlreadyExists))),
-        "jamais par-dessus un autre export"
-    );
-    Ok(std::fs::remove_dir_all(&dir)?)
+    expected.extend(["manifest.json", "files.jsonl", "files"].map(str::to_owned));
+    assert_eq!(names(&dir)?, expected, "aucune table laissée de côté");
+    Ok(())
+}
+
+/// Premier octet (en hexadécimal) de chaque contenu copié : le jeu de données répète un octet par contenu.
+async fn copied(pool: &PgPool, room: &Room, name: &str) -> TestResult<Vec<String>> {
+    let dir = room.0.join(name);
+    let done = run(pool, &Blobs::default(), &dir).await??;
+    let found = names(&dir.join("files"))?;
+    assert_eq!((done.files, done.missing), (found.len(), 0));
+    for sha in &found {
+        assert_eq!(&fs::read_to_string(dir.join("files").join(sha))?, sha, "rangé sous une autre empreinte");
+    }
+    Ok(found.iter().map(|sha| sha.chars().take(2).collect()).collect())
+}
+
+/// Chaque contenu encore gardé est copié sous son empreinte, et aucun contenu purgé ou effacé, source par source.
+#[tokio::test]
+async fn ac_p2_t13_only_kept_files_are_copied() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    let room = Room::new("gardes")?;
+    assert_eq!(copied(&pool, &room, "tout").await?, ["01", "02", "04", "a1", "a2", "a3", "f1"]);
+    // Deux bruts effacés que la base a retrouvés : 04 porte encore le message d'une personne non effacée.
+    let raws = "INSERT INTO erased_raws (raw_sha256) VALUES (decode(repeat('02', 32), 'hex')), (decode(repeat('04', 32), 'hex'))";
+    sqlx::query(raws).execute(&pool).await?;
+    assert_eq!(copied(&pool, &room, "effaces").await?, ["01", "04", "a1", "a2", "a3", "f1"]);
+    let purge = "INSERT INTO inbound_purges (inbound_id, reason, purged_at)
+                 SELECT id, 'retention', now() FROM inbound_emails WHERE raw_sha256 = decode(repeat('01', 32), 'hex')";
+    sqlx::query(purge).execute(&pool).await?;
+    assert_eq!(copied(&pool, &room, "bruts").await?, ["04", "a1", "a2", "a3", "f1"]);
+    sqlx::query("UPDATE attachments SET purged_at = now() WHERE filename LIKE 'nadia%'").execute(&pool).await?;
+    assert_eq!(copied(&pool, &room, "jointes").await?, ["04", "a3", "f1"], "a3 sert encore à Karim");
+    // Sans le garde-fou de la base, qui exige une demande fermée depuis longtemps.
+    let purge = "SET LOCAL session_replication_role = replica; UPDATE reply_files SET purged_at = now()";
+    sqlx::raw_sql(purge).execute(&pool).await?;
+    assert_eq!(copied(&pool, &room, "envoyes").await?, ["04", "a3"]);
+    Ok(())
+}
+
+/// Un contenu absent ou abîmé n'arrête pas l'export : `files.jsonl` et le bilan le disent.
+#[tokio::test]
+async fn ac_p2_t13_missing_files_are_told() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    let room = Room::new("manques")?;
+    let dir = room.0.join("export");
+    let blobs = Blobs { absent: Some(0x01), damaged: Some(0xf1), ..Blobs::default() };
+    let done = run(&pool, &blobs, &dir).await??;
+    assert_eq!((done.files, done.missing), (5, 2));
+    let listed = lines(&dir.join("files.jsonl"))?;
+    let states: Vec<_> = listed.iter().filter_map(|line| line["state"].as_str()).collect();
+    assert_eq!(states, ["absent", "present", "present", "present", "present", "present", "damaged"]);
+    assert_eq!(listed[0], serde_json::json!({ "sha256": "01".repeat(32), "state": "absent", "bytes": null }));
+    assert_eq!(listed[1], serde_json::json!({ "sha256": "02".repeat(32), "state": "present", "bytes": 64 }));
+    assert_eq!(names(&dir.join("files"))?.len(), 5);
+    let manifest: Value = serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)?;
+    assert_eq!(manifest["files"], serde_json::json!({ "present": 5, "missing": 2 }));
+    Ok(())
+}
+
+/// Une personne effacée pendant la copie des fichiers : rien ne paraît, ses données y seraient encore.
+#[tokio::test]
+async fn ac_p2_t13_erasure_during_the_export_refuses_it() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    let room = Room::new("efface")?;
+    let blobs = Blobs { erase: Some(pool.connect_options().as_ref().clone()), ..Blobs::default() };
+    let done = run(&pool, &blobs, &room.0.join("export")).await?;
+    assert!(matches!(done, Err(FullExportError::ErasedMeanwhile)), "{done:?}");
+    assert_eq!(names(&room.0)?, BTreeSet::new());
+    assert_eq!(audited(&pool).await?, Vec::<String>::new());
+    run(&pool, &Blobs::default(), &room.0.join("export")).await??;
+    Ok(())
+}
+
+/// Le dossier paraît entier avec sa ligne d'audit, ou pas du tout ; jamais par-dessus un autre, jamais dans un dossier ouvert.
+#[tokio::test]
+async fn ac_p2_t13_export_is_whole_private_and_audited() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    let room = Room::new("dossier")?;
+    let dir = room.0.join("export");
+    let down = run(&pool, &Blobs { down: true, ..Blobs::default() }, &dir).await?;
+    assert!(matches!(down, Err(FullExportError::Blobs)), "{down:?}");
+    assert_eq!(names(&room.0)?, BTreeSet::new(), "rien ne reste d'un échec");
+    assert_eq!(audited(&pool).await?, Vec::<String>::new());
+
+    let done = run(&pool, &Blobs::default(), &dir).await??;
+    assert_eq!(names(&room.0)?, BTreeSet::from(["export".to_owned()]));
+    let line = [format!("{}|{{\"files\": {}, \"missing\": 0}}", testkit::erasure::ADMIN, done.files)];
+    assert_eq!(audited(&pool).await?, line);
+    for (path, mode) in [(dir.clone(), 0o700), (dir.join("files"), 0o700), (dir.join("messages.jsonl"), 0o600)] {
+        assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, mode, "{}", path.display());
+    }
+    let again = run(&pool, &Blobs::default(), &dir).await?;
+    assert!(matches!(again, Err(FullExportError::Folder(ExportError::Exists))), "{again:?}");
+    fs::set_permissions(&room.0, fs::Permissions::from_mode(0o755))?;
+    let open = run(&pool, &Blobs::default(), &room.0.join("autre")).await?;
+    assert!(matches!(open, Err(FullExportError::Folder(ExportError::Parent))), "{open:?}");
+    assert_eq!(audited(&pool).await?, line);
+    Ok(())
 }
 
 /// D21 : ni un agent ni un administrateur n'exporte toutes les données.

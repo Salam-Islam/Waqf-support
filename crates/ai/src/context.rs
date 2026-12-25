@@ -16,6 +16,7 @@ use domain::source::{QuestionWords, Source, SourceId};
 use domain::{Locale, limits};
 
 use crate::detector::{Detector, DetectorError, redact_checked};
+use crate::guard::{self, Reserved};
 use crate::personal::Known;
 use crate::profile::Profile;
 use crate::redact::{Redacted, redact};
@@ -46,6 +47,12 @@ impl Nonce {
         rng.fill_secret(&mut bytes)?;
         Ok(Self(bytes))
     }
+
+    /// Marqueur connu d'avance, pour les tests de cette crate seulement : aucun faux aléa secret n'existe (P0-T2c).
+    #[cfg(test)]
+    pub(crate) fn fixed() -> Self {
+        Self([7; 8])
+    }
 }
 
 /// Question du contact, nettoyée, masquée et bornée : la seule forme que la recherche et l'assemblage acceptent. Pas de
@@ -53,6 +60,7 @@ impl Nonce {
 pub struct Question {
     masked: Redacted,
     cut: bool,
+    reserved: Option<Reserved>,
 }
 
 impl Question {
@@ -60,10 +68,10 @@ impl Question {
     pub fn prepare(profile: &Profile, raw: &str, known: &[Known<'_>]) -> Result<Self, ContextError> {
         let (text, overflow) = clean(raw, profile.redact_max_chars());
         let masked = redact(profile, &text, known).map_err(|_| ContextError::TooLarge)?;
-        Self::cut(profile, masked, overflow, known)
+        Self::cut(profile, masked, overflow, known, guard::question(&text))
     }
 
-    /// Comme [`Question::prepare`], relue par le second filet : la seule question qu'un profil externe accepte.
+    /// Comme [`Question::prepare`], relue par le second filet.
     pub async fn prepare_checked(
         profile: &Profile,
         raw: &str,
@@ -72,11 +80,17 @@ impl Question {
     ) -> Result<Self, ContextError> {
         let (text, overflow) = clean(raw, profile.redact_max_chars());
         let mut masked = redact_checked(profile, &[&text], known, detector).await.map_err(ContextError::Check)?;
-        Self::cut(profile, masked.pop().ok_or(ContextError::TooLarge)?, overflow, known)
+        Self::cut(profile, masked.pop().ok_or(ContextError::TooLarge)?, overflow, known, guard::question(&text))
     }
 
     /// Coupe la question masquée à la taille du profil.
-    fn cut(profile: &Profile, masked: Redacted, overflow: bool, known: &[Known<'_>]) -> Result<Self, ContextError> {
+    fn cut(
+        profile: &Profile,
+        masked: Redacted,
+        overflow: bool,
+        known: &[Known<'_>],
+        reserved: Option<Reserved>,
+    ) -> Result<Self, ContextError> {
         let whole = masked.text().len();
         let sure = if overflow {
             masked.text().char_indices().nth_back(unsure_tail(known) - 1).map_or(0, |(at, _)| at)
@@ -88,7 +102,14 @@ impl Question {
             return Err(ContextError::EmptyQuestion);
         }
         let cut = overflow || masked.text().len() < whole;
-        Ok(Self { masked, cut })
+        Ok(Self { masked, cut, reserved })
+    }
+
+    /// Sujet que l'IA ne traite pas ([`guard::question`]), à regarder avant toute recherche. Lu **avant** le
+    /// masquage et la coupe : « Mosquée An-Nour » devenue `[PERSONNE_1]` compte encore, et la fin d'un long message aussi
+    /// (jusqu'à [`Profile::redact_max_chars`]).
+    pub fn reserved(&self) -> Option<Reserved> {
+        self.reserved
     }
 
     /// Mots à chercher, tirés du texte masqué sans ses repères : aucune adresse ni aucun numéro n'y entre.
@@ -197,7 +218,7 @@ pub fn assemble(
     if sources.is_empty() {
         return Err(ContextError::NoSource);
     }
-    let Question { masked: question, cut: question_cut } = question;
+    let Question { masked: question, cut: question_cut, reserved: _ } = question;
     let tag = letters(&nonce);
     let (open, close) = (format!("<<<SOURCES {tag}>>>"), format!("<<<FIN SOURCES {tag}>>>"));
     let intro = format!(
@@ -670,13 +691,8 @@ mod tests {
 
     #[tokio::test]
     async fn ac_p6_t9_large_profile_assembles_more_sources() -> R {
-        let large = Profile::new(
-            "gros",
-            crate::profile::Hosting::External,
-            200_000,
-            16_000,
-            std::time::Duration::from_secs(20),
-        )?;
+        let large =
+            Profile::new("gros", crate::profile::Hosting::Local, 200_000, 16_000, std::time::Duration::from_secs(20))?;
         let allowed = AllowedLinks::parse(&["example.org/aide"])?;
         let long = "é".repeat(limits::RESPONSE_TEXT_MAX_CHARS);
         let sources = (1..=5)
@@ -690,7 +706,7 @@ mod tests {
             })
             .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
         let asked = "mot ".repeat(1_000);
-        // Relue par un détecteur qui ne trouve rien : le profil externe l'exige.
+        // Un gros modèle chez nous : vers un modèle externe, aucun message ne part (ADR 0026).
         let quiet = || crate::scripted::ScriptedDetector::new(vec![Ok(vec![])]);
         let checked = Question::prepare_checked(&large, &asked, &[], &quiet()).await?;
         let sent = |profile: &Profile, question| -> Result<(usize, bool), Box<dyn std::error::Error>> {
