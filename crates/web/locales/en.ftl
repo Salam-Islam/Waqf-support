@@ -202,6 +202,7 @@ details-unassigned = Unassigned
 details-language = Language
 details-language-unknown = Unknown
 details-product = Product
+details-bot = Bot journey (declared by the visitor)
 details-more-actions = Other actions
 details-contact = Contact
 details-recent = Recent requests

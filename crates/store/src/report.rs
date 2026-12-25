@@ -222,7 +222,7 @@ fn duration_micros(d: std::time::Duration) -> Result<i64, ReportError> {
 pub async fn read_capped(ro: &PgPool, period: &Period, cap: usize) -> Result<Dataset, ReportError> {
     let query = sqlx::query(
         "WITH c AS (
-           SELECT id, created_at, channel::text AS channel, priority::text AS priority, language, product, topic, cardinality(bot_path) > 0 AS via_bot
+           SELECT id, created_at, channel::text AS channel, priority::text AS priority, language, product, topic, bot_version IS NOT NULL AS via_bot
            FROM conversations
            WHERE created_at < 'epoch'::timestamptz + $2 * interval '1 microsecond'
              AND (created_at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'

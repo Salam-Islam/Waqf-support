@@ -265,7 +265,7 @@
       "title": "Appareil qui ne répond plus",
       "official": false,
       "texts": {
-        "ar": "افصلوا الجهاز عن الكهرباء لمدة دقيقة، ثم أعيدوا توصيله. إن بقي لا يستجيب، تحققوا من اتصاله بالشبكة.",
+        "ar": "افصلوا الجهاز عن الكهرباء لمدة دقيقة، ثم أعيدوا توصيله. إن بقي لا يستجيب، تحققوا من اتصاله بشبكة Wi-Fi.",
         "en": "Unplug the device for one minute, then plug it back in. If it still does not respond, check its network connection.",
         "fr": "Débranchez l'appareil pendant une minute, puis rebranchez-le. S'il ne répond toujours pas, vérifiez sa connexion au réseau."
       }

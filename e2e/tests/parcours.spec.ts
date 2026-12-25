@@ -73,3 +73,31 @@ test("ac_p5_t4_journey_keyboard_moves_focus_to_the_screen", async ({ page }) => 
   await page.goto("/w/v1/bot?lang=fr#e999");
   await expect(page.locator(".ecran:visible")).toContainText("Bonjour et bienvenue.");
 });
+
+// Un texte arabe qui contient un mot latin : la phrase se lit de droite à gauche, le mot de gauche à droite, le point à la fin.
+test("ac_p5_t4_rtl_mixed_text_journey", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 740 });
+  await page.goto("/w/v1/bot?lang=ar");
+  const shown = page.locator(".ecran:visible");
+  await shown.getByRole("link", { name: "جهاز متصل", exact: true }).click();
+  await shown.getByRole("link", { name: "الجهاز لا يستجيب", exact: true }).click();
+  const answer = shown.locator("p").filter({ hasText: "Wi-Fi" });
+  const at = await answer.evaluate((paragraph) => {
+    const node = [...paragraph.childNodes].find((n) => n.textContent!.includes("Wi-Fi"))!;
+    const from = node.textContent!.indexOf("Wi-Fi");
+    const box = (start: number, length: number) => {
+      const range = document.createRange();
+      range.setStart(node, start);
+      range.setEnd(node, start + length);
+      const { left, right, top } = range.getBoundingClientRect();
+      return { left, right, top };
+    };
+    return { first: box(from, 1), last: box(from + 4, 1), dot: box(from + 5, 1) };
+  });
+  expect(at.first.right).toBeLessThanOrEqual(at.last.left);
+  expect(at.dot.right).toBeLessThanOrEqual(at.first.left + 1);
+  expect(at.dot.top).toBeCloseTo(at.first.top, 0);
+  await page.screenshot({ path: info.outputPath("parcours-ar-mixte.png"), fullPage: true });
+  await shown.getByRole("link", { name: "راسل الفريق", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "راسل فريق الدعم" })).toBeVisible();
+});

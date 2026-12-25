@@ -1219,6 +1219,8 @@ pub const WIDGET_HOME_WAIT: Duration = Duration::from_secs(2);
 /// Chargement de la version en marche du bot (P5-T4b), en tout ; après un échec, le formulaire sert `BOT_LOAD_RETRY` avant un nouvel essai.
 pub const BOT_LOAD_TIMEOUT: Duration = Duration::from_secs(10);
 pub const BOT_LOAD_RETRY: Duration = Duration::from_secs(30);
+/// Une version remplacée du bot : le parcours commencé avant se joint encore à une demande (BOT §9).
+pub const BOT_TRAIL_KEPT: Duration = Duration::from_hours(24);
 /// Recherches du public en même temps : chacune relit tous les textes d'une langue (P4-T2b, 0,1 s pour 300 articles).
 pub const HELP_SEARCHES_MAX: usize = 2;
 /// Réponses montrées pour une recherche.

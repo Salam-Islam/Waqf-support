@@ -3,6 +3,7 @@
 use domain::bot::graph::{Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphOp};
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId};
+use sqlx::PgPool;
 
 type Fail = Box<dyn std::error::Error>;
 
@@ -40,6 +41,26 @@ pub fn small(answer: &str) -> Result<GraphDraft, Fail> {
         BlockKind::Answer(ResponseId::parse(answer)?),
         BlockKind::Team,
     ])
+}
+
+/// Une version écrite telle quelle en base et désignée en marche, sans passer par la mise en ligne (ses empreintes sont
+/// fausses) : accueil (2) « Mon <compte> » vers une liste (3), « Autre » vers l'équipe (4) ; la liste mène à l'équipe.
+/// Rend le début de l'empreinte qui la désigne, comme le lien vers le formulaire l'écrit.
+pub async fn raw_running(pool: &PgPool) -> Result<String, Fail> {
+    let texts = r#"{"format":2,"flows":[{"id":1,"name":"Accueil","kind":"default","blocks":[
+        {"id":1,"type":"start","next":2},
+        {"id":2,"type":"buttons","text":{"fr":"Quel souci ?"},"buttons":[{"label":{"fr":"Mon <compte>"},"next":3},{"label":{"fr":"Autre"},"next":4}]},
+        {"id":3,"type":"buttons","text":{"fr":"Lequel ?"},"buttons":[{"label":{"fr":"Accès"},"next":4},{"label":{"fr":"Fermer"},"next":4}]},
+        {"id":4,"type":"team"}]}],"responses":[]}"#;
+    sqlx::query(
+        "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, created_at)
+         VALUES (1, 'first', '{fr}', $1, sha256('contenu'), sha256('version'), to_timestamp(0))",
+    )
+    .bind(texts)
+    .execute(pool)
+    .await?;
+    sqlx::query("UPDATE bot_live SET version = 1, state = 'running'").execute(pool).await?;
+    Ok(sqlx::query_scalar("SELECT left(encode(record_digest, 'hex'), 16) FROM bot_versions").fetch_one(pool).await?)
 }
 
 /// Geste qui change le libellé français du bouton de rang `rank` du bloc `id`, le reste gardé.

@@ -32,7 +32,7 @@ pub enum TableError {
 }
 
 /// Tous les boutons possibles, dans l'ordre d'affichage : ceux du bloc, puis les boutons fixes.
-fn taps() -> impl Iterator<Item = Tap> {
+pub(super) fn taps() -> impl Iterator<Item = Tap> {
     (0..limits::BOT_BUTTONS_MAX).map(Tap::Choice).chain([
         Tap::Received,
         Tap::Skipped,

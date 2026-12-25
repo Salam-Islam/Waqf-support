@@ -327,6 +327,34 @@ async fn ac_p3_t3_product_comes_with_the_request() -> R<()> {
     Ok(())
 }
 
+/// BOT §9 : un parcours du bot forgé, périmé ou mal écrit s'écarte ; la demande est créée et la réponse est la même.
+#[tokio::test]
+async fn ac_p5_t4_stale_or_forged_path_dropped_same_reply() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let mark = testkit::bot::raw_running(&pool).await?;
+    let desk = Desk::open(pool.clone())?;
+    let plain = desk.submit(&desk.ready(1, "192.0.2.1", EMAIL).await?).await?;
+    let sent = [
+        (format!("{mark}.1.2.0.d"), Some("1.2.0.d")),
+        (format!("{mark}.1.99.0.d"), None),
+        ("0123456789abcdef.1.2.0.d".to_owned(), None),
+        ("<b>".to_owned(), None),
+        (String::new(), None),
+    ];
+    for (n, (from, kept)) in (2..).zip(sent) {
+        let got = desk.submit(&with(&desk.ready(n, "192.0.2.1", EMAIL).await?, "from", from.as_str())).await?;
+        assert_eq!((got.status, &got.body), (StatusCode::ACCEPTED, &plain.body), "{from}");
+        let row: (Option<i64>, Option<String>) =
+            sqlx::query_as("SELECT bot_version, bot_from FROM conversations ORDER BY number DESC LIMIT 1")
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!((row.0, row.1.as_deref()), (kept.map(|_| 1), kept), "{from}");
+    }
+    assert_eq!(requests(&pool).await?, 6);
+    Ok(())
+}
+
 /// Seule notre page envoie (ADR 0024) : un site qui la montre dans un cadre ne peut ni envoyer lui-même, ni lire une réponse,
 /// et aucune réponse n'ouvre l'accès à un autre site (CORS).
 #[tokio::test]

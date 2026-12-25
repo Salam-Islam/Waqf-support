@@ -912,14 +912,14 @@ async fn ac_p5_t4_page_over_limit_never_published() -> R {
         .bind(KB)
         .execute(&pool)
         .await?;
-    // 42 réponses pleines (caractères de 4 octets), une demie, puis une réponse qui complète.
+    // 39 réponses pleines (caractères de 4 octets), quatre demies, puis une réponse qui complète.
     let (full, rid) =
         ("🕌".repeat(limits::BOT_ANSWER_MAX_CHARS), |n: u32| format!("0193b5f0-0000-7000-8000-{n:012}"));
     let graph = answers(&[fr()?], &(0..44).map(rid).collect::<Vec<_>>())?;
     let half = "🕌".repeat(limits::BOT_ANSWER_MAX_CHARS / 2);
     let body = |n: u32| match n {
-        0..42 => full.as_str(),
-        42 => half.as_str(),
+        0..39 => full.as_str(),
+        39..43 => half.as_str(),
         _ => "a",
     };
     let cited = |n: u32| {

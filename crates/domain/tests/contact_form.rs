@@ -224,6 +224,7 @@ fn proven(challenge: &str) -> Submission {
         message: "Salam,\r\nl'écran est noir.".to_owned(),
         locale: Some("ar-MA".to_owned()),
         product: None,
+        from: None,
         trap: String::new(),
         challenge: challenge.to_owned(),
         solution: String::new(),

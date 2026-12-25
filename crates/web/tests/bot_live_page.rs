@@ -142,6 +142,19 @@ async fn ac_p5_t4_public_never_serves_pending() -> R {
     Ok(())
 }
 
+/// F-BOT-4 : chaque lien vers le formulaire dit la version suivie, par une empreinte, et le dernier bloc ; jamais le numéro.
+#[tokio::test]
+async fn ac_p5_t4_form_link_carries_the_trail() -> R {
+    let (pool, _db) = running().await?;
+    let mark: String =
+        sqlx::query_scalar("SELECT left(encode(record_digest, 'hex'), 16) FROM bot_versions").fetch_one(&pool).await?;
+    let (_, page) = get(&in_service(&pool).await?, BOT).await?;
+    for from in ["1.3.0.b", "1.2.0.d", "1.2.0.w"] {
+        assert!(page.contains(&format!(r#"href="/w/v1/form?lang=fr&amp;from={mark}.{from}""#)), "{from} : {page}");
+    }
+    Ok(())
+}
+
 /// Un arrêt se voit à la visite suivante, malgré la version gardée en mémoire ; une relance aussi.
 #[tokio::test]
 async fn ac_p5_t4_stopped_bot_leads_to_the_form() -> R {

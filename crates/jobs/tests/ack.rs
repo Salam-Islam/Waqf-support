@@ -584,6 +584,7 @@ impl Fixture {
             message: message.to_owned(),
             locale: Some("fr".to_owned()),
             product: None,
+            from: None,
             trap: String::new(),
             challenge: issue([n; 16], Difficulty::default(), now, &Easy)?,
             solution: "0".to_owned(),

@@ -13,6 +13,7 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
 use domain::authz::{CanNote, CanResumeBot};
 use domain::bot::StopReason;
+use domain::bot::graph::trail::VersionMark;
 use domain::response::{AllowedLinks, ResponseError};
 use domain::rights::Right;
 use domain::{AgentId, Locale, Timestamp, limits};
@@ -361,6 +362,8 @@ pub struct Served {
     pub pointer: Pointer,
     pub languages: Vec<Locale>,
     pub exchange: GraphExchange,
+    /// Désigne la version au public sans son numéro.
+    pub mark: VersionMark,
 }
 
 /// La version en marche, après le même contrôle que [`check_on_load`], journal d'audit exigé : un écart arrête le bot avec
@@ -373,8 +376,8 @@ pub async fn load_running(
 ) -> Result<Option<Served>, BotStoreError> {
     for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
         let Some(before) = pointer(conn).await? else { return Ok(None) };
-        let (languages, exchange) = match check_once(conn, Some(&mut *audit_reader), allowed, now).await {
-            Ok(Checked::Sound { languages, exchange, .. }) => (languages, exchange),
+        let (languages, exchange, mark) = match check_once(conn, Some(&mut *audit_reader), allowed, now).await {
+            Ok(Checked::Sound { languages, exchange, mark, .. }) => (languages, exchange, mark),
             Ok(Checked::Other(_)) => return Ok(None),
             Err(BotStoreError::Conflict) => continue,
             Err(error) => return Err(error),
@@ -383,14 +386,14 @@ pub async fn load_running(
         if pointer(conn).await?.as_ref() == Some(&before) {
             let languages = languages.iter().map(|code| Locale::parse(code)).collect::<Result<_, _>>();
             let languages = languages.map_err(|_| BotStoreError::Corrupt)?;
-            return Ok(Some(Served { pointer: before, languages, exchange }));
+            return Ok(Some(Served { pointer: before, languages, exchange, mark }));
         }
     }
     Err(BotStoreError::Conflict)
 }
 
 enum Checked {
-    Sound { version: u64, languages: Vec<String>, exchange: GraphExchange },
+    Sound { version: u64, languages: Vec<String>, exchange: GraphExchange, mark: VersionMark },
     Other(Loaded),
 }
 
@@ -411,7 +414,10 @@ async fn check_once(
         None => None,
     };
     let cause = match verdict(&row, number, allowed, audit) {
-        Ok(exchange) => return Ok(Checked::Sound { version, languages: row.1, exchange }),
+        Ok(exchange) => {
+            let mark = VersionMark::of(&row.4).ok_or(BotStoreError::Corrupt)?;
+            return Ok(Checked::Sound { version, languages: row.1, exchange, mark });
+        }
         Err(cause) => cause,
     };
     let mut tx = conn.begin().await?;

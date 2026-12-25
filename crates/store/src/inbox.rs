@@ -336,6 +336,8 @@ pub struct ConversationHead {
     pub language: Option<String>,
     /// Produit de la demande, en français, arabe et anglais ; son code s'il n'est pas au catalogue. `None` : non précisé.
     pub product: Option<(String, String, String)>,
+    /// Parcours du bot déclaré par le visiteur (P5-T4c2) : version et dernier bloc, à lire par `bot_trail::read`.
+    pub bot: Option<(i64, String)>,
     /// Fin de la pause d'une demande reportée (P1-T20b), UTC, `AAAA-MM-JJ HH:MI`.
     pub snoozed_until: Option<String>,
     /// Boîte en marche parallèle (P2-T10a) : aucune réponse ne partira.
@@ -403,6 +405,7 @@ pub async fn conversation(
                 c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority,
                 c.language, CASE WHEN c.product IS NOT NULL THEN ROW(coalesce(p.label_fr, c.product),
                     coalesce(p.label_ar, c.product), coalesce(p.label_en, c.product)) END AS product,
+                CASE WHEN c.bot_version IS NOT NULL THEN ROW(c.bot_version, c.bot_from) END AS bot,
                 to_char(c.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS snoozed_until,
                 coalesce(b.send_mode = 'parallel', false) AS parallel,
                 ARRAY(SELECT ROW(ce.email::text,

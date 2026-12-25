@@ -20,7 +20,7 @@ const BOLD: usize = 17;
 const LINK: usize = 64;
 const OWN: usize = 48;
 const FIXED: usize = 96;
-const FORM: usize = 32;
+const FORM: usize = 96;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {

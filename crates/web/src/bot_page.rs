@@ -13,7 +13,8 @@ use axum::http::header::{CONTENT_SECURITY_POLICY, REFERRER_POLICY};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use domain::bot::Label;
-use domain::bot::graph::walk::{Visit, choose};
+use domain::bot::graph::trail::{Trail, VersionMark};
+use domain::bot::graph::walk::{Origin, Visit, choose};
 use domain::bot::graph::{Body, Channel, Choice, FlowId, FlowKind, Go, Graph, Screens, ScreensError, View, VisitPage};
 use domain::response::AllowedLinks;
 use domain::richtext::{Block, Inline};
@@ -41,11 +42,13 @@ pub(crate) struct Bot {
     graph: Graph,
     languages: Vec<Locale>,
     pages: Vec<(FlowId, Locale, Screens)>,
+    /// Désigne la version en marche dans le lien vers le formulaire ; `None` : bot d'exemple.
+    mark: Option<VersionMark>,
 }
 
 impl Bot {
     /// Tout ou rien : un seul parcours impossible à montrer refuse le bot.
-    fn new(exchange: &GraphExchange, served: &[Locale]) -> Result<Self, ScreensError> {
+    fn new(exchange: &GraphExchange, served: &[Locale], mark: Option<VersionMark>) -> Result<Self, ScreensError> {
         let graph = exchange.draft().graph().clone();
         let spoken = |l: &&Locale| LANGUAGES.iter().any(|(code, ..)| *code == l.as_str());
         let languages: Vec<Locale> = served.iter().filter(spoken).copied().collect();
@@ -55,7 +58,7 @@ impl Bot {
                 pages.push((flow.id, *locale, exchange.screens(flow.id, locale)?));
             }
         }
-        Ok(Self { graph, languages, pages })
+        Ok(Self { graph, languages, pages, mark })
     }
 
     fn speaks(&self, code: &str) -> bool {
@@ -87,7 +90,7 @@ impl Source {
     pub(crate) fn example() -> Option<Self> {
         let exchange = read_graph(EXAMPLE, &AllowedLinks::default(), &Label::parse("Exemple").ok()?).ok()?;
         let served: Vec<Locale> = LANGUAGES.iter().filter_map(|(code, ..)| Locale::parse(code).ok()).collect();
-        Some(Self::Example(Arc::new(Bot::new(&exchange, &served).ok()?)))
+        Some(Self::Example(Arc::new(Bot::new(&exchange, &served, None).ok()?)))
     }
 
     pub(crate) fn live() -> Self {
@@ -144,7 +147,8 @@ async fn loaded(
     let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
     let running = bot_live::load_running(&mut conn, &mut reader, links, now).await.map_err(|e| e.to_string())?;
     let Some(running) = running else { return Ok(None) };
-    let made = move || Bot::new(&running.exchange, &running.languages).map(|bot| (running.pointer, bot));
+    let made =
+        move || Bot::new(&running.exchange, &running.languages, Some(running.mark)).map(|bot| (running.pointer, bot));
     let made = tokio::task::spawn_blocking(made).await.map_err(|_| "écrans non calculés")?;
     made.map(Some).map_err(|e| e.to_string())
 }
@@ -158,9 +162,15 @@ struct Page<'a> {
     asked: &'a Asked,
     /// `None` : langue non servie, la personne en choisit une autre.
     screens: Option<&'a Screens>,
+    mark: Option<VersionMark>,
 }
 
 impl Page<'_> {
+    /// Ce que le lien vers le formulaire dit du parcours suivi (P5-T4c2).
+    fn from(&self, origin: &Origin) -> Option<String> {
+        self.mark.map(|version| Trail { version, origin: *origin }.encode())
+    }
+
     /// Le premier écran en dernier (voir le gabarit).
     fn ordered<'s>(&self, screens: &'s Screens) -> impl Iterator<Item = (usize, &'s View)> {
         screens.views().iter().enumerate().skip(1).chain(screens.views().iter().enumerate().take(1))
@@ -224,7 +234,7 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     } else {
         None
     };
-    let mut response = no_store(render(&Page { tr, languages, asked: &asked, screens }));
+    let mut response = no_store(render(&Page { tr, languages, asked: &asked, screens, mark: bot.mark }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, desk.home_policy());
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
@@ -252,7 +262,7 @@ mod tests {
             let exchange = read_graph(&bytes, &links, &Label::parse("Essai")?).map_err(|e| format!("{e:?}"))?;
             for (code, ..) in LANGUAGES {
                 let locale = Locale::parse(code)?;
-                let bot = Bot::new(&exchange, &[locale])?;
+                let bot = Bot::new(&exchange, &[locale], VersionMark::of(&[0xff; 32]))?;
                 let screens =
                     bot.screens(&Visit { channel: Channel::Site, page: None, locale }).ok_or("aucun parcours")?;
                 let asked = Asked { page: None, channel: Channel::Site };
@@ -261,6 +271,7 @@ mod tests {
                     languages: Vec::new(),
                     asked: &asked,
                     screens: Some(screens),
+                    mark: bot.mark,
                 }
                 .render()?;
                 let written = page.split_once("<section").ok_or("aucun écran")?.1.len();

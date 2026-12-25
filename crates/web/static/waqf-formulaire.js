@@ -13,6 +13,9 @@
     email, email_disposable: email, message_empty: message, message_too_long: message,
     files_limit: files, file: files, files_busy: files,
   };
+  // Parcours du bot suivi avant d'écrire, dit par le lien qui mène ici ; gardé en changeant de langue.
+  const from = new URLSearchParams(location.search).get("from") ?? undefined;
+  if (from) for (const link of document.querySelectorAll(".langues a")) link.search += `&from=${encodeURIComponent(from)}`;
   const BATCH = 256;
 
   // 128 bits d'aléa par demande : la renvoyer après une coupure n'en crée pas une seconde.
@@ -148,6 +151,7 @@
       email: email.value.trim(), message: message.value, locale: lang, website: website.value,
       // Absent tant que le catalogue est vide ; « je ne sais pas » ne s'envoie pas.
       product: form.elements.product?.value || undefined,
+      from,
       files: chosen.map(({ name, size }) => ({ name, size })),
     };
     let got = await attempt(request, chosen);
