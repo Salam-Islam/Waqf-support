@@ -381,12 +381,13 @@ impl ReauthTokenHash {
                 b"waqf:reauth:bot_import:"
             }
             ReauthPurpose::BotExport(of) => {
-                // Les versions commencent à 1 : zéro désigne les changements en attente.
-                let number = match of {
-                    ExportOf::Pending => 0,
-                    ExportOf::Version(number) => number,
-                };
-                aim.extend_from_slice(&number.to_be_bytes());
+                match of {
+                    ExportOf::Pending => aim.push(0),
+                    ExportOf::Version(number) => {
+                        aim.push(1);
+                        aim.extend_from_slice(&number.to_be_bytes());
+                    }
+                }
                 b"waqf:reauth:bot_export:"
             }
             ReauthPurpose::SensitiveSettings => b"waqf:reauth:sensitive_settings:",

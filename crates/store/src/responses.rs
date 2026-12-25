@@ -863,42 +863,90 @@ pub async fn restore_common(
     now: Timestamp,
 ) -> Result<Option<u32>, ResponsesError> {
     let response = get(conn, id).await?;
-    if !response.revisions.iter().any(|r| r.lang == lang) {
-        return Err(ResponsesError::Conflict);
-    }
-    set_common(conn, editor, &response, lang, Some(seen), common, now).await
-}
-
-/// Écrit `common` comme texte commun d'une langue de `response`, lue par l'appelant, sur la révision `expected` de cette
-/// langue (`None` : langue nouvelle) : règles de [`restore_common`]. L'original, s'il change aussi, s'écrit d'abord et
-/// `response` se relit : une traduction cite sa dernière révision.
-pub(crate) async fn set_common(
-    conn: &mut PgConnection,
-    editor: Editor<'_>,
-    response: &Response,
-    lang: Locale,
-    expected: Option<u32>,
-    common: ResponseText,
-    now: Timestamp,
-) -> Result<Option<u32>, ResponsesError> {
-    let current = response.revisions.iter().find(|r| r.lang == lang);
-    if current.is_some_and(|r| r.translation.common() == &common) {
+    let current = response.revisions.iter().find(|r| r.lang == lang).ok_or(ResponsesError::Conflict)?;
+    if current.translation.common() == &common {
         return Ok(None);
     }
     let unknown = vec![String::new(); response_passage::split(&common.authored()).len()];
-    let email_sources = current.map(|r| response.passage_sources(r).email).unwrap_or_default();
-    let sources = PassageSources { common: unknown, email: email_sources };
+    let sources = PassageSources { common: unknown, email: response.passage_sources(current).email };
     let translated = lang != response.source_lang;
     let change = Revise {
         lang,
-        expected,
-        translation: Translation::new(common, current.and_then(|r| r.translation.email().cloned()))
+        expected: Some(seen),
+        translation: Translation::new(common, current.translation.email().cloned())
             .map_err(|_| ResponsesError::Corrupt)?,
         source_revision: if translated { response.original().map(|o| o.revision) } else { None },
         passage_sources: translated.then_some(sources),
-        title: current.and_then(|r| r.title.clone()),
+        title: current.title.clone(),
     };
-    revise(conn, editor, response.id, &change, now).await.map(Some)
+    revise(conn, editor, id, &change, now).await.map(Some)
+}
+
+/// Écrit d'un coup les textes communs `texts` (langue, texte), tous différents de ceux en vigueur, dans la réponse
+/// `held`, lue sous [`lock_all`] : une révision par langue, texte d'email et titre gardés, les traductions « à revoir »
+/// comme dans [`restore_common`] ; une seule ligne d'audit (`response.revised`, nombre de langues), pour ne pas tenir la
+/// chaîne d'audit le temps d'un gros fichier.
+pub(crate) async fn revise_cited(
+    tx: &mut PgConnection,
+    editor: Editor<'_>,
+    held: &Response,
+    texts: &[(Locale, &ResponseText)],
+    now: Timestamp,
+) -> Result<(), ResponsesError> {
+    let current = |lang: Locale| held.revisions.iter().find(|r| r.lang == lang);
+    let new = texts.iter().filter(|(lang, _)| current(*lang).is_none()).count();
+    if held.revisions.len() + new > limits::RESPONSE_LANGUAGES_MAX {
+        return Err(ResponsesError::TooManyLanguages);
+    }
+    let rows: Vec<serde_json::Value> = texts
+        .iter()
+        .map(|(lang, text)| {
+            let translated = *lang != held.source_lang;
+            let email = current(*lang).map(|r| held.passage_sources(r).email).unwrap_or_default();
+            serde_json::json!({
+                "lang": lang.as_str(),
+                "body": text.template(),
+                "links": links_json(text.links()),
+                "sources": translated.then(|| vec![""; response_passage::split(&text.authored()).len()]),
+                "email_sources": translated.then_some(email),
+            })
+        })
+        .collect();
+    sqlx::query(
+        "WITH new AS (
+           SELECT r.id, r.source_lang, t.*, coalesce(c.revision, 0) + 1 AS revision, c.email_body, c.email_links, c.title
+           FROM responses r, jsonb_to_recordset($2::jsonb)
+                AS t(lang text, body text, links text, sources text[], email_sources text[])
+           LEFT JOIN LATERAL (SELECT * FROM response_revisions v WHERE v.response_id = $1::uuid AND v.lang = t.lang
+                              ORDER BY v.revision DESC LIMIT 1) c ON true
+           WHERE r.id = $1::uuid),
+         origin AS (
+           SELECT max(revision) AS revision FROM (
+             SELECT revision FROM new WHERE lang = source_lang
+             UNION ALL SELECT v.revision FROM response_revisions v JOIN responses r ON r.id = v.response_id
+                       WHERE r.id = $1::uuid AND v.lang = r.source_lang) o)
+         INSERT INTO response_revisions (response_id, lang, revision, body, body_links, email_body, email_links, title,
+                                         body_sources, email_sources, source_fr_revision, origin_lang, origin_revision,
+                                         author_id, created_at)
+         SELECT n.id, n.lang, n.revision, n.body, n.links::jsonb, n.email_body, n.email_links, n.title,
+                n.sources, n.email_sources,
+                CASE WHEN n.lang <> n.source_lang AND n.source_lang = 'fr' THEN o.revision END,
+                CASE WHEN n.lang <> n.source_lang AND n.source_lang <> 'fr' THEN n.source_lang END,
+                CASE WHEN n.lang <> n.source_lang AND n.source_lang <> 'fr' THEN o.revision END,
+                $3::uuid,
+                to_timestamp(0) + ($4 / 1000000) * interval '1 second' + ($4 % 1000000) * interval '1 microsecond'
+         FROM new n, origin o",
+    )
+    .bind(held.id.as_uuid().to_string())
+    .bind(serde_json::Value::Array(rows).to_string())
+    .bind(editor.agent().as_uuid().to_string())
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
+    let count = i64::try_from(texts.len()).unwrap_or(i64::MAX);
+    audit::append(tx, &entry_with(editor, "response.revised", held.id, &[("languages", AuditValue::Int(count))])?)
+        .await?;
+    Ok(())
 }
 
 /// Changer l'original : la langue choisie, les dernières révisions lues de l'original et d'elle, le titre de la réponse

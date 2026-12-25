@@ -932,6 +932,8 @@ pub const BOT_VERSION_WRITE_TRIES_MAX: usize = 3;
 pub const BOT_CITED_TEXTS_MAX: usize = BOT_BLOCKS_MAX * BOT_LANGUAGES_MAX;
 /// Fichier d'échange du bot (BOT §8), au plus ; au-delà, refusé en bloc avant lecture.
 pub const BOT_FILE_MAX_BYTES: usize = 4 * MIB;
+/// Plus grand prochain numéro de bloc ou de parcours qu'un fichier importé peut imposer : les compteurs ne reculent jamais.
+pub const BOT_FILE_ID_MAX: u32 = 1_000_000;
 // Graphe du bot (P5-T1e, ADR 0019, BOT §16) : règles « bien formé », non réglables (la preuve K10 les suppose) :
 // parcours et sous-parcours d'un bot, blocs d'un parcours, blocs du bot, blocs d'une marche du Début à une fin
 // (sous-parcours dépliés, W7), sorties d'un bloc Boutons, sorties nommées d'un sous-parcours, préfixes de chemin d'un

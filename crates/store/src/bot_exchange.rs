@@ -11,9 +11,9 @@ use domain::audit::{AuditActor, AuditValue};
 use domain::authz::CanAdministerBot;
 use domain::bot::Label;
 use domain::bot::graph::BlockKind;
-use domain::response::{AllowedLinks, ResponseScope};
+use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle};
 use domain::rights::Right;
-use domain::{BotOpId, Locale, ResponseId, Timestamp};
+use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
 use kb::bot_format::{self, CitedResponse, FormatError, GraphExchange};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
@@ -46,9 +46,12 @@ pub struct Import<'a> {
     pub op: BotOpId,
     pub expected: Option<u64>,
     pub file: &'a [u8],
-    /// Nom de l'unique parcours d'un fichier au format 1.
-    pub flow_name: &'a Label,
 }
+
+/// Nom interne de l'unique parcours d'un fichier au format 1, qui n'en porte pas.
+const FLOW_NAME: &str = "Parcours principal";
+/// Titre, dans un export, d'une réponse que le bot ne peut pas montrer : le sien est interne, comme son texte.
+const HIDDEN_TITLE: &str = "Réponse non exportée";
 
 /// Réglages du serveur, hors de portée de l'écran.
 #[derive(Debug, Clone, Copy)]
@@ -68,7 +71,7 @@ pub enum Gap {
     AgentsOnly,
     /// Un texte diffère, ou la bibliothèque a une langue que le fichier n'a pas.
     Texts,
-    /// Son texte d'email distinct n'a pas suivi le nouveau texte.
+    /// Elle a un texte d'email distinct, que le fichier ne porte pas : à relire face au texte du fichier.
     Email,
     Title,
     /// La marque « procédure officielle » diffère.
@@ -98,7 +101,14 @@ pub async fn import(
     if rules.only.is_some_and(|example| example != ask.file) {
         return Err(BotStoreError::NotExample);
     }
-    let file = bot_format::read_graph(ask.file, rules.allowed, ask.flow_name).map_err(BotStoreError::File)?;
+    let file = {
+        let name = Label::parse(FLOW_NAME).map_err(|_| BotStoreError::Corrupt)?;
+        bot_format::read_graph(ask.file, rules.allowed, &name).map_err(BotStoreError::File)?
+    };
+    // Les compteurs ne reculent jamais : un numéro énorme les épuiserait pour toujours.
+    if file.draft().next_block().max(file.draft().next_flow()) > limits::BOT_FILE_ID_MAX {
+        return Err(BotStoreError::File(FormatError::Ids));
+    }
     let digest = FileDigest::of(ask.file);
     let ids: Vec<ResponseId> = file.responses().iter().map(|r| r.id).collect();
     let mut tx = conn.begin().await?;
@@ -168,9 +178,7 @@ async fn store_responses(
         };
         let writable = mine.state == ResponseState::Active && mine.scope == ResponseScope::Public;
         if writable && live.contains(&r.id) {
-            let (changed, email_left) = revise(tx, editor, r, mine, now).await?;
-            done.revised += usize::from(changed);
-            done.gaps.extend(email_left.then_some((r.id, Gap::Email)));
+            done.revised += usize::from(revise(tx, editor, r, mine, now).await?);
         }
         done.gaps.extend(gaps(r, Some(mine)));
     }
@@ -178,36 +186,30 @@ async fn store_responses(
     Ok(())
 }
 
-/// Écrit les textes du fichier et la marque « procédure officielle » dans une réponse, l'original d'abord ; `held` est
-/// relue. Dit si quelque chose a changé, puis si un texte réécrit laisse derrière lui un texte d'email distinct.
+/// Écrit les textes du fichier et la marque « procédure officielle » dans une réponse ; `held` est relue. Dit si quelque
+/// chose a changé.
 async fn revise(
     tx: &mut PgConnection,
     editor: Editor<'_>,
     cited: &CitedResponse,
     held: &mut Response,
     now: Timestamp,
-) -> Result<(bool, bool), ResponsesError> {
-    let (mut changed, mut email_left) = (cited.official && !held.official, false);
-    if changed {
+) -> Result<bool, ResponsesError> {
+    let kept = |lang: &Locale| held.revisions.iter().find(|r| r.lang == *lang).map(|r| r.translation.common());
+    let texts: Vec<(Locale, &ResponseText)> =
+        cited.texts.iter().filter(|(lang, text)| kept(lang) != Some(text)).map(|(lang, text)| (*lang, text)).collect();
+    let marked = cited.official && !held.official;
+    if marked {
         responses::mark_official(tx, editor, held.id).await?;
     }
-    let origin = held.source_lang;
-    for original in [true, false] {
-        let mut wrote = false;
-        for (lang, text) in cited.texts.iter().filter(|(l, _)| (*l == origin) == original) {
-            let current = held.revisions.iter().find(|r| r.lang == *lang);
-            let seen = current.map(|r| r.revision);
-            if responses::set_common(tx, editor, held, *lang, seen, text.clone(), now).await?.is_some() {
-                wrote = true;
-                email_left |= current.is_some_and(|r| r.translation.email().is_some());
-            }
-        }
-        changed |= wrote;
-        if wrote || (!original && changed) {
-            *held = responses::read(tx, &[held.id]).await?.pop().ok_or(ResponsesError::UnknownResponse)?;
-        }
+    if !texts.is_empty() {
+        responses::revise_cited(tx, editor, held, &texts, now).await?;
     }
-    Ok((changed, email_left))
+    if !marked && texts.is_empty() {
+        return Ok(false);
+    }
+    *held = responses::read(tx, &[held.id]).await?.pop().ok_or(ResponsesError::UnknownResponse)?;
+    Ok(true)
 }
 
 /// Ce qui diffère entre le fichier et la bibliothèque, dans l'ordre des codes.
@@ -223,6 +225,7 @@ fn gaps(cited: &CitedResponse, held: Option<&Response>) -> Vec<(ResponseId, Gap)
                 && held.revisions.iter().all(|r| text(&r.lang) == Some(r.translation.common()));
             let differs = [
                 (Gap::Texts, !same),
+                (Gap::Email, held.revisions.iter().any(|r| r.translation.email().is_some())),
                 (Gap::Title, held.title != cited.title),
                 (Gap::Official, held.official != cited.official),
             ];
@@ -242,7 +245,7 @@ pub enum ExportOf {
 }
 
 /// Le fichier d'échange (format 2), noté à l'audit. Dans l'export des changements en attente, une réponse que le bot ne
-/// peut pas montrer (réservée aux agents, archivée) figure sans texte : importé ailleurs, le fichier la rendrait
+/// peut pas montrer (réservée aux agents, archivée) figure sans titre ni texte : importé ailleurs, le fichier la rendrait
 /// publique. L'appelant ne met rien en cache.
 pub async fn export(
     conn: &mut PgConnection,
@@ -281,14 +284,17 @@ async fn pending(tx: &mut PgConnection) -> Result<Vec<u8>, BotStoreError> {
         .collect();
     ids.sort_unstable();
     ids.dedup();
+    // Portée et textes lus dans le même état : une réponse devenue interne entre les deux ne sort pas.
+    responses::lock_all(tx, &ids).await.map_err(BotStoreError::Response)?;
     let held = responses::read(tx, &ids).await.map_err(BotStoreError::Response)?;
+    let hidden = ResponseTitle::parse(HIDDEN_TITLE).map_err(|_| BotStoreError::Corrupt)?;
     if held.len() != ids.len() {
         return Err(BotStoreError::UnknownResponse);
     }
     let cited = held.into_iter().map(|r| {
         let shown = r.scope == ResponseScope::Public && r.state == ResponseState::Active;
         let texts = r.revisions.iter().filter(|_| shown).map(|t| (t.lang, t.translation.common().clone())).collect();
-        CitedResponse { id: r.id, title: r.title, official: r.official, texts }
+        CitedResponse { id: r.id, title: if shown { r.title } else { hidden.clone() }, official: r.official, texts }
     });
     let exchange = GraphExchange::new(draft, cited.collect()).map_err(|_| BotStoreError::Corrupt)?;
     bot_format::write_graph(&exchange).map_err(|e| match e {

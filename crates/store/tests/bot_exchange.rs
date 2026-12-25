@@ -2,8 +2,8 @@
 //! que les réponses absentes ou citées par la version désignée ; tout ou rien ; clé d'accès pour ce fichier précis.
 
 use domain::authz::{CanAdministerBot, can_administer_bot, can_edit_bot, can_publish_bot};
+use domain::bot::Message;
 use domain::bot::graph::{BlockKind, GraphDraft};
-use domain::bot::{Label, Message};
 use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
 use domain::{AgentId, BotOpId, Locale, ResponseId, Role, Timestamp, limits};
 use kb::bot_format::{self, CitedResponse, FormatError, GraphExchange};
@@ -162,7 +162,7 @@ async fn unsigned(
 ) -> R<Result<Imported, BotStoreError>> {
     let session = SessionHash::of_token(&SESSION);
     let key = BotKey { session: &session, token: &TOKEN };
-    let ask = Import { op: op(n)?, expected, file, flow_name: &Label::parse("Accueil")? };
+    let ask = Import { op: op(n)?, expected, file };
     let rules = ImportRules { allowed: &allowed()?, only };
     let mut conn = pool.acquire().await?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
@@ -323,15 +323,17 @@ async fn ac_p5_t3_import_lists_gaps() -> R {
     let gaps = [(R1, Gap::Empty), (R3, Gap::Empty)];
     assert_eq!(send(&pool, 4, Some(2), &empty).await?, done(3, 0, 0, &gaps)?);
     assert_eq!(count(&pool, "SELECT count(*) FROM responses").await?, 1);
-    // Texte d'email distinct gardé, et signalé seulement quand le texte commun a changé.
+    // Texte d'email distinct gardé, et signalé : le fichier ne le porte pas.
     run(&pool, "UPDATE response_revisions SET email_body = 'Bonjour.', email_links = '[]' WHERE lang = 'fr'").await?;
     run(&pool, "UPDATE responses SET official = false").await?;
-    assert_eq!(send(&pool, 5, Some(3), &one(true, &same)?).await?, done(4, 0, 1, &[])?);
+    assert_eq!(send(&pool, 5, Some(3), &one(true, &same)?).await?, done(4, 0, 1, &[(R1, Gap::Email)])?);
     let changed = one(true, &[("fr", "Neuf."), ("ar", "نص.")])?;
     assert_eq!(send(&pool, 6, Some(4), &changed).await?, done(4, 0, 1, &[(R1, Gap::Email)])?);
     let first = responses::get(&mut *pool.acquire().await?, id(R1)?).await?;
     let french = first.original().ok_or("original")?;
     assert_eq!(french.translation.email().map(ResponseText::authored).as_deref(), Some("Bonjour."));
+    // Rejoué : l'écart est redit.
+    assert_eq!(unsigned(&pool, 6, Some(4), &changed, None).await?, done(4, 0, 0, &[(R1, Gap::Email)])?);
     // Archivée ou réservée aux agents : pas touchée.
     for (sql, gap) in [
         ("UPDATE responses SET archived_at = now()", Gap::Archived),
@@ -342,6 +344,34 @@ async fn ac_p5_t3_import_lists_gaps() -> R {
         assert_eq!(send(&pool, n, Some(4), &bytes).await?, done(4, 0, 0, &[(R1, gap)])?);
     }
     assert_eq!(text(&pool, R1, "fr").await?.as_deref(), Some("Neuf."));
+    Ok(())
+}
+
+/// Original dans une autre langue que le français : une traduction réécrite cite sa dernière révision, neuve ou non.
+#[tokio::test]
+async fn ac_p5_t3_import_revises_from_arabic_original() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    online(&pool).await?;
+    run(&pool, "UPDATE response_revisions SET source_fr_revision = NULL WHERE lang = 'ar'").await?;
+    run(&pool, "UPDATE response_revisions SET origin_lang = 'ar', origin_revision = 1 WHERE lang = 'fr'").await?;
+    run(&pool, "UPDATE responses SET source_lang = 'ar'").await?;
+    for (n, texts, french) in [
+        (2, [("ar", "نص جديد."), ("fr", "Neuf.")], (2, Some((lang("ar")?, 2)))),
+        (3, [("ar", "نص جديد."), ("fr", "Encore.")], (3, Some((lang("ar")?, 2)))),
+    ] {
+        let bytes = file(vec![cited(R1, "Connexion", false, &texts)?])?;
+        let expected = if n == 2 { 1 } else { 2 };
+        assert_eq!(send(&pool, n, Some(expected), &bytes).await?, done(2, 0, 1, &[])?);
+        let found = responses::get(&mut *pool.acquire().await?, id(R1)?).await?;
+        let seen: Vec<_> = found.revisions.iter().map(|r| (r.revision, r.source)).collect();
+        assert_eq!(seen, [(2, None), french]);
+        assert!(found.revisions.iter().all(|r| found.late(r) == (r.lang == lang("fr").unwrap_or(r.lang))));
+    }
+    // Une ligne d'audit par réponse, avec le nombre de langues.
+    let sql = "SELECT string_agg(details->>'languages', ',' ORDER BY seq) FROM audit.audit_log
+               WHERE action = 'response.revised'";
+    let kept: String = sqlx::query_scalar(sql).fetch_one(&pool).await?;
+    assert_eq!(kept, "2,1");
     Ok(())
 }
 
@@ -386,6 +416,14 @@ async fn ac_p5_t3_import_refused_whole() -> R {
     assert!(matches!(sent, Err(BotStoreError::File(FormatError::Response(_)))), "{sent:?}");
     let sent = send(&pool, 2, Some(1), b"{").await?;
     assert!(matches!(sent, Err(BotStoreError::File(FormatError::Syntax { .. }))), "{sent:?}");
+    // Un numéro énorme épuiserait les compteurs, qui ne reculent jamais.
+    let max = limits::BOT_FILE_ID_MAX;
+    for (id, sent) in [(max, Err(BotStoreError::File(FormatError::Ids))), (max - 1, done(2, 0, 0, &[])?)] {
+        let far = String::from_utf8(file(vec![cited(R1, "Connexion", false, &[("fr", "Texte."), ("ar", "نص.")])?])?)?;
+        let far =
+            far.replace("\"id\": 4,", &format!("\"id\": {id},")).replace("\"next\": 4", &format!("\"next\": {id}"));
+        assert_eq!(send(&pool, 9, Some(1), far.as_bytes()).await?, sent, "{id}");
+    }
     // La dernière langue de trop annule aussi la réponse déjà créée.
     run(
         &pool,
@@ -398,40 +436,61 @@ async fn ac_p5_t3_import_refused_whole() -> R {
     )
     .await?;
     assert_eq!(
-        send(&pool, 2, Some(1), &good).await?,
+        send(&pool, 2, Some(2), &good).await?,
         Err(BotStoreError::Response(responses::ResponsesError::TooManyLanguages))
     );
-    assert_eq!(draft(&pool).await?.revision(), 1);
+    assert_eq!(draft(&pool).await?.revision(), 2);
     assert_eq!(count(&pool, "SELECT count(*) FROM responses").await?, 1);
 
     let example = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/bot-exemple.json"))?;
     sign(&pool, ReauthPurpose::BotImport(FileDigest::of(&good))).await?;
-    assert_eq!(unsigned(&pool, 2, Some(1), &good, Some(&example)).await?, Err(BotStoreError::NotExample));
+    assert_eq!(unsigned(&pool, 2, Some(2), &good, Some(&example)).await?, Err(BotStoreError::NotExample));
     sign(&pool, ReauthPurpose::BotImport(FileDigest::of(&example))).await?;
-    let sent = unsigned(&pool, 2, Some(1), &example, Some(&example)).await??;
-    assert!(sent.revision == 2 && sent.created > 0 && sent.gaps.is_empty(), "{sent:?}");
+    let sent = unsigned(&pool, 2, Some(2), &example, Some(&example)).await??;
+    assert!(sent.revision == 3 && sent.created > 0 && sent.gaps.is_empty(), "{sent:?}");
     Ok(())
 }
 
 /// V1 : un import ne dispense pas de la deuxième personne. Une réponse que le fichier marque « procédure officielle »,
-/// créée ou déjà en ligne, demande l'accord à la mise en ligne.
+/// créée ou déjà en ligne, demande l'accord à la mise en ligne ; une réponse neuve sans marque, non.
 #[tokio::test]
 async fn ac_p5_t3_imported_official_needs_second_person() -> R {
+    let same: &[(&str, &str)] = &[("fr", "Texte."), ("ar", "نص.")];
+    let new: &[(&str, &str)] = &[("fr", "Neuve.")];
+    for (cites, sent, needed) in [
+        (vec![cited(R1, "Connexion", true, same)?], (0, 1), true),
+        (vec![cited(R1, "Connexion", false, same)?, cited(R3, "Neuve", true, new)?], (1, 0), true),
+        (vec![cited(R1, "Connexion", false, same)?, cited(R3, "Neuve", false, new)?], (1, 0), false),
+    ] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        online(&pool).await?;
+        assert_eq!(send(&pool, 2, Some(1), &file(cites)?).await?, done(2, sent.0, sent.1, &[])?);
+        let by = can_publish_bot(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+        let mut conn = pool.acquire().await?;
+        let served = vec![lang("fr")?];
+        let seen = bot_review::review(&mut conn, &served, &allowed()?).await?;
+        sign(&pool, ReauthPurpose::BotPublish(seen.digest.ok_or("pas prêt")?)).await?;
+        let session = SessionHash::of_token(&SESSION);
+        let key = BotKey { session: &session, token: &TOKEN };
+        let ask = Publish { op: op(3)?, served, seen, note: Message::parse("Essai.")? };
+        let rules = Rules { allowed: &allowed()?, second: SecondPersonPolicy::Risky };
+        let published = bot_review::publish(&mut conn, &by, key, ask, rules, at(NOW)?).await;
+        assert_eq!(published, if needed { Err(BotStoreError::NeedsApproval) } else { Ok(2) });
+    }
+    Ok(())
+}
+
+/// Double envoi simultané du même import : un seul effet, et les deux réponses disent le succès.
+#[tokio::test]
+async fn ac_p5_t3_import_sent_twice_at_once() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
-    online(&pool).await?;
-    let bytes = file(vec![cited(R1, "Connexion", true, &[("fr", "Texte."), ("ar", "نص.")])?])?;
-    assert_eq!(send(&pool, 2, Some(1), &bytes).await?, done(2, 0, 1, &[])?);
-    let by = can_publish_bot(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
-    let mut conn = pool.acquire().await?;
-    let served = vec![lang("fr")?];
-    let seen = bot_review::review(&mut conn, &served, &allowed()?).await?;
-    sign(&pool, ReauthPurpose::BotPublish(seen.digest.ok_or("pas prêt")?)).await?;
-    let session = SessionHash::of_token(&SESSION);
-    let key = BotKey { session: &session, token: &TOKEN };
-    let ask = Publish { op: op(3)?, served, seen, note: Message::parse("Essai.")? };
-    let rules = Rules { allowed: &allowed()?, second: SecondPersonPolicy::Risky };
-    let sent = bot_review::publish(&mut conn, &by, key, ask, rules, at(NOW)?).await;
-    assert_eq!(sent, Err(BotStoreError::NeedsApproval));
+    accounts(&pool).await?;
+    let bytes = file(vec![cited(R1, "Connexion", false, &[("fr", "Texte.")])?])?;
+    sign(&pool, ReauthPurpose::BotImport(FileDigest::of(&bytes))).await?;
+    let (one, two) = tokio::join!(unsigned(&pool, 1, None, &bytes, None), unsigned(&pool, 1, None, &bytes, None));
+    let created: Vec<usize> = [one??, two??].iter().map(|i| i.created).collect();
+    assert!(created == [1, 0] || created == [0, 1], "{created:?}");
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_draft_ops").await?, 1);
     Ok(())
 }
 
@@ -449,7 +508,8 @@ async fn ac_p5_t3_export_pending_reimports() -> R {
         run(&pool, sql).await?;
         let hidden = exported(&pool, ExportOf::Pending, ExportOf::Pending).await??;
         let read = bot_format::read_graph_file(&hidden, &allowed()?)?;
-        assert_eq!(read.responses(), [cited(R1, "Connexion", false, &[])?], "{sql}");
+        // Ni texte ni titre : tous deux sont internes.
+        assert_eq!(read.responses(), [cited(R1, "Réponse non exportée", false, &[])?], "{sql}");
     }
     let sql = "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.exported' AND details = '{}'";
     assert_eq!(count(&pool, sql).await?, 3);

@@ -207,8 +207,8 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   des changements en attente : le plan remplace celui en attente ; une réponse absente de la bibliothèque est créée, sous l'identifiant du
   fichier ; une réponse déjà citée par la version désignée reçoit une nouvelle révision, sans effet avant la mise en ligne ; une réponse
   existante qui sert de macro sans être citée par cette version n'est pas modifiée et figure dans la liste des écarts à régler à la main. Rejouer
-  le même import ne change rien. Tout est écrit ou rien ; les prochains numéros de bloc et de parcours ne reculent jamais.
-- **Écarts d'un import**, en codes : texte ou langue différents, titre, marque « procédure officielle », texte d'email distinct resté en arrière,
+  le même import ne change rien. Un fichier dont un numéro de bloc ou de parcours atteint un million (`BOT_FILE_ID_MAX`) est refusé. Tout est écrit ou rien ; les prochains numéros de bloc et de parcours ne reculent jamais.
+- **Écarts d'un import**, en codes : texte ou langue différents, titre, marque « procédure officielle », texte d'email distinct que le fichier ne porte pas,
   réponse archivée, réservée aux agents, ou sans aucun texte dans le fichier. L'import **pose** la marque « procédure officielle » sur une réponse
   citée par la version désignée, il ne la **retire** jamais. Une traduction réécrite par un import est « à revoir » : le fichier ne dit pas quel
   original elle traduit ; celles d'une réponse neuve sont tenues pour à jour.
@@ -221,7 +221,7 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 - « Partir du modèle » n'est offert que s'il n'existe ni version ni changement en attente ; le modèle passe la vérification.
 - **Export** (`store::bot_exchange::export`, écran prévu) : administrateur seul, avec clé d'accès, tracé, jamais mis en cache. Il porte soit les
   changements en attente, avec toutes les langues de la bibliothèque, soit une version, à l'octet près. Une réponse réservée aux agents ou
-  archivée y figure sans texte : importé ailleurs, le fichier la rendrait publique.
+  archivée y figure sans titre ni texte : importé ailleurs, le fichier la rendrait publique.
 - **Format 2** (graphe, ADR 0019) : `flows` (identifiant, nom, sorte `main` avec `trigger`, `default`, ou `sub` avec `exits`) et leurs `blocks` (identifiant, `type`, et seulement les champs de ce type : `next`, `text`, `buttons` avec `label` et `next`, `response`, `prompt`, `received`, `skipped`, `tag`, `flow`, `exits`, `exit`), puis `responses` comme au format 1. Le lecteur lit les formats 1 et 2 ; le stockage et l'export écrivent le format 2 (P5-T3e, P5-T3d). La disposition sur le canevas n'est pas dans le fichier.
 - La conversion de l'export privé d'un ancien outil vers ce format se fait **hors du dépôt**, sur le poste qui détient le contenu (P5-T9) : un
   convertisseur public décrirait la forme du contenu privé.
