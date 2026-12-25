@@ -1,5 +1,6 @@
 -- P5-T3b4b2 — Un retour arrière marque aussi chaque langue servie d'un côté et pas de l'autre : `change = 'language'`,
--- la langue dans `lang`, sans autre cible. Le code précédent n'écrit jamais ce code et sait encore lire la table.
+-- la langue dans `lang`, sans autre cible. Le code précédent n'écrit jamais ce code et sait encore lire la table ; pendant le
+-- déploiement, il ne bloque pas sur cette marque et refuse seulement de la confirmer.
 ALTER TABLE public.bot_discarded
   DROP CONSTRAINT bot_discarded_change_check,
   DROP CONSTRAINT bot_discarded_one_target,

@@ -16,6 +16,8 @@ use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
 use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
 use kb::bot_format::{self, FormatError, RawResponse};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 use crate::bot::{BotStoreError, applied, draft_locked};
 use crate::bot_live::{audited, locked, record};
@@ -135,10 +137,23 @@ async fn once(
     }
     quota(&mut tx, editor.agent(), "rollback", limits::BOT_ROLLBACK_PER_DAY_MAX, now).await?;
     let restored = Content::read(languages.clone(), texts.as_bytes())?;
-    let marks = marks(&restored, &Content::read(served, pending.as_bytes())?)?;
+    let pending = Content::read(served, pending.as_bytes())?;
+    let marks = marks(&restored, &pending)?;
     let new = NewVersion { origin: "rollback", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
     let number = write_version(&mut tx, new, &Stored { languages, texts }, &digest, now).await?;
-    sqlx::query("DELETE FROM bot_discarded").execute(&mut *tx).await?;
+    // Les nouvelles marques remplacent les anciennes, sauf celle d'une réponse que l'un des deux contenus ne montre pas :
+    // elle n'a pas pu être comparée, et reste avec son retour.
+    let hidden = |response: &str, lang: &str| [&restored, &pending].iter().any(|c| c.text(response, lang).is_none());
+    let again = |d: &Discarded| marks.iter().any(|m| m.response == d.response && m.lang == d.lang);
+    let kept: Vec<i64> = discarded(&mut tx)
+        .await?
+        .iter()
+        .filter(
+            |d| matches!((&d.response, &d.lang), (Some(response), Some(lang)) if hidden(response, lang) && !again(d)),
+        )
+        .map(|d| d.id)
+        .collect();
+    sqlx::query("DELETE FROM bot_discarded WHERE id <> ALL($1)").bind(kept).execute(&mut *tx).await?;
     sqlx::query(
         "INSERT INTO bot_discarded (version, change, flow, block, place, button, response_id, lang)
          SELECT $1, change, flow, block, place, button, response_id::uuid, lang
@@ -313,11 +328,13 @@ fn same(d: &Discarded, m: &Mark) -> bool {
 
 /// Annule l'écart d'une réponse : son texte de la version en ligne (de la version du retour si elle ne le cite plus)
 /// revient dans la bibliothèque, par une nouvelle révision (texte d'email gardé), avec les droits et l'audit de la bibliothèque. `NoUndo` pour un autre écart, ou si le texte y est
-/// déjà (rejeu compris) ; `Conflict` si l'écart n'est plus marqué ; `LinkRefused` si un lien est sorti de la liste.
+/// déjà (rejeu compris) ; `Conflict` si l'écart n'est plus marqué ; refus de la
+/// bibliothèque si la révision `seen` montrée n'est plus la dernière dans cette langue ; `LinkRefused` si un lien est sorti de la liste.
 pub async fn undo_response(
     conn: &mut PgConnection,
     editor: Editor<'_>,
     id: i64,
+    seen: u32,
     allowed: &AllowedLinks,
     now: Timestamp,
 ) -> Result<u32, BotStoreError> {
@@ -331,7 +348,8 @@ pub async fn undo_response(
     })?;
     let id = ResponseId::parse(response).map_err(|_| BotStoreError::Corrupt)?;
     let lang = Locale::parse(lang).map_err(|_| BotStoreError::Corrupt)?;
-    let done = responses::restore_common(conn, editor, id, lang, text, now).await.map_err(BotStoreError::Response)?;
+    let done =
+        responses::restore_common(conn, editor, id, lang, seen, text, now).await.map_err(BotStoreError::Response)?;
     done.ok_or(BotStoreError::NoUndo)
 }
 
@@ -371,15 +389,24 @@ async fn content_at(conn: &mut PgConnection, number: Option<i64>) -> Result<Cont
 /// exactement la valeur de la version en ligne est annulé ; toute autre valeur, même corrigée, attend une confirmation :
 /// elle a pu être écrite avant le retour, à partir du texte fautif. Rend les marques à garder après la mise en ligne :
 /// celles d'un texte de réponse que ce contenu ne montre pas, et qui reviendrait sinon sans confirmation le jour où la
-/// réponse est citée de nouveau ; il se compare alors à la version du retour.
+/// réponse est citée de nouveau ; il se compare alors à la version de son retour.
 pub(crate) async fn kept_marks(
     tx: &mut Transaction<'_, Postgres>,
     languages: &[String],
     next: &[u8],
 ) -> Result<Vec<i64>, BotStoreError> {
     let left = discarded(tx).await?;
-    let Some(back) = left.first().map(|d| d.version) else { return Ok(Vec::new()) };
-    let (live, back) = (content_at(tx, None).await?, content_at(tx, Some(back)).await?);
+    if left.is_empty() {
+        return Ok(Vec::new());
+    }
+    let live = content_at(tx, None).await?;
+    // Presque toujours un seul retour ; une marque gardée peut venir d'un retour plus ancien.
+    let mut backs: BTreeMap<i64, Content> = BTreeMap::new();
+    for d in left.iter().filter(|d| d.response.is_some()) {
+        if let Entry::Vacant(slot) = backs.entry(d.version) {
+            slot.insert(content_at(tx, Some(d.version)).await?);
+        }
+    }
     let next = Content::read(languages.to_vec(), next)?;
     let changes = marks(&live, &next)?;
     let mut kept = Vec::new();
@@ -389,7 +416,7 @@ pub(crate) async fn kept_marks(
             if text.is_none() {
                 kept.push(d.id);
             }
-            text.is_some() && text != live.text(response, lang).or_else(|| back.text(response, lang))
+            text.is_some() && text != live.text(response, lang).or_else(|| backs.get(&d.version)?.text(response, lang))
         } else {
             changes.iter().any(|m| still(d, m))
         };

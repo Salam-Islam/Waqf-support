@@ -776,13 +776,14 @@ pub async fn revise(
 }
 
 /// Remet `common` comme texte commun d'une langue déjà écrite (annulation d'un retour arrière du bot), par une nouvelle
-/// révision : texte d'email et titre gardés. `None` si ce texte est déjà en vigueur. Pour une traduction, nul ne sait quel
+/// révision : texte d'email et titre gardés. `Conflict` si `seen`, la révision montrée, n'est plus la dernière. `None` si ce texte est déjà en vigueur. Pour une traduction, nul ne sait quel
 /// original ce texte traduit : ses passages restent « à revoir ».
 pub async fn restore_common(
     conn: &mut PgConnection,
     editor: Editor<'_>,
     id: ResponseId,
     lang: Locale,
+    seen: u32,
     common: ResponseText,
     now: Timestamp,
 ) -> Result<Option<u32>, ResponsesError> {
@@ -796,7 +797,7 @@ pub async fn restore_common(
     let translated = lang != response.source_lang;
     let change = Revise {
         lang,
-        expected: Some(current.revision),
+        expected: Some(seen),
         translation: Translation::new(common, current.translation.email().cloned())
             .map_err(|_| ResponsesError::Corrupt)?,
         source_revision: if translated { response.original().map(|o| o.revision) } else { None },

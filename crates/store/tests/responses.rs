@@ -1334,13 +1334,13 @@ async fn ac_p5_t3_restore_common_keeps_email() -> R {
     };
     assert_eq!(responses::revise(&mut conn, editor, id, &change, now()?).await, Ok(1));
     let text = |t: &str| ResponseText::parse(t, TextKind::Common, &allowed());
-    let same = responses::restore_common(&mut conn, editor, id, en, text("See the help.")?, now()?).await;
+    let same = responses::restore_common(&mut conn, editor, id, en, 1, text("See the help.")?, now()?).await;
     assert_eq!(same, Ok(None));
-    let back = responses::restore_common(&mut conn, editor, id, en, text("Read this.")?, now()?).await;
+    let back = responses::restore_common(&mut conn, editor, id, en, 1, text("Read this.")?, now()?).await;
     assert_eq!(back, Ok(Some(2)));
-    let back = responses::restore_common(&mut conn, editor, id, fr, text("Lire ceci.")?, now()?).await;
+    let back = responses::restore_common(&mut conn, editor, id, fr, 1, text("Lire ceci.")?, now()?).await;
     assert_eq!(back, Ok(Some(2)));
-    let unknown = responses::restore_common(&mut conn, editor, id, locale("ar")?, text("Lire")?, now()?).await;
+    let unknown = responses::restore_common(&mut conn, editor, id, locale("ar")?, 1, text("Lire")?, now()?).await;
     assert_eq!(unknown, Err(ResponsesError::Conflict));
     let now = responses::get(&mut conn, id).await?;
     let of = |lang| now.revisions.iter().find(|r| r.lang == lang).ok_or("langue absente");
