@@ -393,3 +393,9 @@ fn ac_p2_t34_organisation_limits() {
     assert_eq!(limits::ORGANISATION_FORM_MAX_BYTES, 16_384);
     assert_eq!((limits::ORGANISATION_LINE_MAX_CHARS, limits::BACKUP_DAYS_MAX), (120, 3_650));
 }
+
+/// P6-T9c (ADR 0026) : fiche à choix fermés.
+#[test]
+fn ac_p6_t9_form_limits_match_doc() {
+    assert_eq!((limits::AI_FORM_CHOICES_MAX, limits::AI_FORM_CODE_MAX_BYTES), (100, 40));
+}

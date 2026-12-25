@@ -237,6 +237,18 @@ impl Rule {
             || !self.shares.0.iter().any(|s| roster.agents.iter().any(|(id, _)| roster.in_destination(s.to, *id)))
     }
 
+    /// L'une de ses destinations a quelqu'un de présent ; sinon la règle laisse place au hasard.
+    #[must_use]
+    pub fn has_present(&self, roster: &Roster) -> bool {
+        self.shares.0.iter().any(|s| !roster.present_in(s.to).is_empty())
+    }
+
+    /// Ses parts font moins de 100 % : le reste va au hasard.
+    #[must_use]
+    pub fn leaves_a_rest(&self) -> bool {
+        total(self.shares.0.iter().map(|s| s.percent)) < 100
+    }
+
     fn matches(&self, arrival: &Arrival) -> bool {
         self.filters.language.is_none_or(|l| arrival.language == Some(l))
             && self.filters.channel.is_none_or(|c| arrival.channel == c)
@@ -263,12 +275,17 @@ impl Rule {
     }
 }
 
+/// La première règle qui convient ; celles à revoir sont sautées.
+#[must_use]
+pub fn matching(rules: &[Rule], arrival: &Arrival, roster: &Roster) -> Option<Rule> {
+    rules.iter().find(|r| !r.needs_review(roster) && r.matches(arrival)).cloned()
+}
+
 /// À qui donner une nouvelle demande : la première règle qui convient (celles à revoir sont sautées), sinon le hasard
 /// entre les présents ; `None` si personne n'est présent.
 #[must_use]
 pub fn give(rules: &[Rule], arrival: &Arrival, roster: &Roster, draw: Draw) -> Option<Given> {
-    let rule = rules.iter().find(|r| !r.needs_review(roster) && r.matches(arrival));
-    if let Some((rule, agent)) = rule.and_then(|r| Some((r.id, r.pick(roster, draw)?))) {
+    if let Some((rule, agent)) = matching(rules, arrival, roster).and_then(|r| Some((r.id, r.pick(roster, draw)?))) {
         return Some(Given { agent, rule: Some(rule) });
     }
     // Le tirage des parts a pris le premier rang : la personne se tire dans ce qui reste, pas dans le même nombre.
@@ -367,6 +384,18 @@ mod tests {
             assert_eq!(given(arrival("fr", &[8])).unwrap().1, None, "autre étiquette");
             assert_eq!(given(arrival("??", &[])).unwrap().1, None, "langue inconnue");
         }
+    }
+
+    #[test]
+    fn ac_p1_t13f_rule_says_who_is_there_and_what_is_left() {
+        let ids = agents(2);
+        let [a, b] = ids[..] else { panic!("deux agents") };
+        let roster = Roster { agents: vec![(a, Availability::Away), (b, Availability::Here)], members: vec![] };
+        let of = |shares: &[(Destination, u8)]| rule(1, Filters::default(), shares);
+        assert!(!of(&[(Destination::Agent(a), 100)]).has_present(&roster));
+        assert!(of(&[(Destination::Agent(a), 50), (Destination::Agent(b), 50)]).has_present(&roster));
+        assert!(!of(&[(Destination::Agent(a), 50), (Destination::Agent(b), 50)]).leaves_a_rest());
+        assert!(of(&[(Destination::Agent(a), 99)]).leaves_a_rest());
     }
 
     /// « Une fois sur deux à telle personne » : sa part est tenue, le reste va au hasard entre tous les présents.
