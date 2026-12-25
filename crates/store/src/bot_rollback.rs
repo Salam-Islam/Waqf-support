@@ -5,8 +5,8 @@
 //! plus les gestes. Les écarts entre ce contenu et la version remise y sont marqués (`bot_discarded`) : la mise en
 //! ligne suivante est refusée tant qu'il en reste un qui n'est ni annulé (l'élément a repris la valeur en ligne) ni
 //! confirmé ([`confirm`]). Hors du quota des mises en ligne, avec son propre quota par compte
-//! (`BOT_ROLLBACK_PER_DAY_MAX`). Seule la version précédente se remet ainsi : une autre attend l'accord d'une
-//! deuxième personne (V1, P5-T3c). Exige `CanPublishBot` (D11), comme la mise en ligne, et la clé d'accès
+//! (`BOT_ROLLBACK_PER_DAY_MAX`). Une version plus ancienne que la précédente attend l'accord
+//! d'une deuxième personne (V1, [`bot_approval`]). Exige `CanPublishBot` (D11), comme la mise en ligne, et la clé d'accès
 //! signée pour le contenu remis ou pour l'écart confirmé ([`bot_key`]).
 
 use domain::audit::{AuditActor, AuditCode, AuditValue};
@@ -22,10 +22,11 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
 use crate::bot::{BotStoreError, applied, draft_locked};
+use crate::bot_approval::{self, SecondPersonPolicy};
 use crate::bot_key::{self, BotKey};
 use crate::bot_live::{audited, locked, record};
 use crate::bot_review::{
-    ContentDigest, NewVersion, Stored, content_of, has_version, number_u64, quota, record_digest, replayed,
+    ContentDigest, NewVersion, Rules, Stored, content_of, has_version, number_u64, quota, record_digest, replayed,
     write_version,
 };
 use crate::responses::{self, Editor};
@@ -40,7 +41,7 @@ pub struct Rollback {
     pub note: Message,
 }
 
-/// Remet le contenu de la version précédente sous un nouveau numéro, dans une seule transaction. Rend ce numéro ; une
+/// Remet le contenu d'une version passée sous un nouveau numéro, dans une seule transaction. Rend ce numéro ; une
 /// opération rejouée par le même auteur pour le même contenu rend le numéro déjà créé, sans second effet.
 /// Sans `audit_reader` (secret de `app_ro` absent), une ancienne ligne réécrite avec des empreintes recalculées n'est
 /// pas détectée ici ; le contrôle au chargement, lui, la verra dès que le secret existe.
@@ -50,7 +51,7 @@ pub async fn rollback(
     editor: &CanPublishBot,
     key: BotKey<'_>,
     ask: Rollback,
-    allowed: &AllowedLinks,
+    rules: Rules<'_>,
     now: Timestamp,
 ) -> Result<u64, BotStoreError> {
     let (op, seen) = (ask.op, ask.seen);
@@ -59,7 +60,7 @@ pub async fn rollback(
         None => None,
     };
     for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
-        match once(conn, editor, key, ask.clone(), audit.clone(), allowed, now).await {
+        match once(conn, editor, key, ask.clone(), audit.clone(), rules, now).await {
             // Chaîne d'audit allongée par une autre transaction depuis l'instantané : tout est rejoué.
             Err(BotStoreError::Busy) => {}
             Err(BotStoreError::Conflict) => {
@@ -86,7 +87,7 @@ async fn once(
     key: BotKey<'_>,
     ask: Rollback,
     audit: Option<Audited>,
-    allowed: &AllowedLinks,
+    rules: Rules<'_>,
     now: Timestamp,
 ) -> Result<u64, BotStoreError> {
     let op = ask.op.as_uuid().to_string();
@@ -103,8 +104,8 @@ async fn once(
     }
     let (Some(live), true) = (live, has_version(&mut tx).await?) else { return Err(BotStoreError::NoVersion) };
     let target = i64::try_from(ask.target).map_err(|_| BotStoreError::NoVersion)?;
-    if target != live - 1 {
-        return Err(if (1..live).contains(&target) { BotStoreError::NeedsApproval } else { BotStoreError::NoVersion });
+    if !(1..live).contains(&target) {
+        return Err(BotStoreError::NoVersion);
     }
     let row: Row = sqlx::query_as(
         "SELECT origin, languages, texts, content_digest, record_digest, note, author_id::text FROM bot_versions
@@ -136,9 +137,15 @@ async fn once(
     if digest != ask.seen {
         return Err(BotStoreError::Changed);
     }
+    // La version précédente se remet seul (urgence, BOT §7), sauf si le serveur demande toujours l'accord.
+    let approver = match rules.second {
+        SecondPersonPolicy::Never => None,
+        SecondPersonPolicy::Risky if target == live - 1 => None,
+        _ => Some(bot_approval::second_person(&mut tx, editor.agent(), &digest, now).await?),
+    };
     bot_key::require(&mut tx, editor.agent(), key, (Right::PublishBot, ReauthPurpose::BotRollback(digest)), now)
         .await?;
-    match bot_format::read_graph_file(texts.as_bytes(), allowed) {
+    match bot_format::read_graph_file(texts.as_bytes(), rules.allowed) {
         Ok(_) => {}
         Err(FormatError::Response(ResponseError::LinkNotAllowed)) => return Err(BotStoreError::LinkRefused),
         Err(_) => return Err(BotStoreError::Corrupt),
@@ -147,7 +154,13 @@ async fn once(
     let restored = Content::read(languages.clone(), texts.as_bytes())?;
     let pending = Content::read(served, pending.as_bytes())?;
     let marks = marks(&restored, &pending)?;
-    let new = NewVersion { origin: "rollback", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
+    let new = NewVersion {
+        origin: "rollback",
+        author: Some(editor.agent()),
+        op: Some(op),
+        approver,
+        note: ask.note.as_str(),
+    };
     let number = write_version(&mut tx, new, &Stored { languages, texts }, &digest, now).await?;
     // Les nouvelles marques remplacent les anciennes, sauf celle d'une réponse que l'un des deux contenus ne montre pas :
     // elle n'a pas pu être comparée, et reste avec son retour.
@@ -379,7 +392,7 @@ struct Content {
 
 impl Content {
     fn read(languages: Vec<String>, texts: &[u8]) -> Result<Self, BotStoreError> {
-        let (graph, responses) = bot_format::read_graph_for_compare(texts).map_err(|_| BotStoreError::Corrupt)?;
+        let (graph, responses, _) = bot_format::read_graph_for_compare(texts).map_err(|_| BotStoreError::Corrupt)?;
         Ok(Self { languages, graph, responses })
     }
 

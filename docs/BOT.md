@@ -135,7 +135,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_draft_ops` | Opérations depuis la version en ligne : code, cible, auteur, date, valeur précédente | Annuler son dernier geste ; nommer tous les auteurs d'un changement. Vidée à la mise en ligne |
 | `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, graphe avec **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application (droits SQL : ni UPDATE ni DELETE) |
 | `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt (motif ajouté en P5-T3b) | Au plus une version en ligne. État initial : aucune version, bot arrêté |
-| `bot_approvals` | Demandes d'accord en cours : empreinte visée, demandeur, approbateur | Un accord vaut pour une empreinte ; toute modification l'annule |
+| `bot_approvals` | Dernier accord de chaque approbateur : empreinte approuvée, date (migration 0135) | Un accord vaut pour une empreinte, 7 jours au plus ; vidée à chaque nouvelle version |
 | `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
 | `bot_reviews` | Revues mensuelles closes | |
 | `conversations` | Dernier sujet et version suivie (remplacent `bot_path`) | |

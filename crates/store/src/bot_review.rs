@@ -8,6 +8,7 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
 use domain::authz::CanPublishBot;
 use domain::bot::graph::risk::{self, Risk, Risks, Shown};
+use domain::bot::graph::second_person::second_person;
 use domain::bot::graph::{BlockKind, Graph, GraphDraft};
 use domain::bot::graph_ready::{GraphFinding, Served, check_graph, ready_graph};
 use domain::bot::{Message, ResponseUse};
@@ -20,6 +21,7 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::audit;
 use crate::bot::{self, BotStoreError};
+use crate::bot_approval::{self, SecondPersonPolicy};
 use crate::bot_key::{self, BotKey};
 use crate::bot_rollback;
 use crate::responses::{self, LateTranslation, ResponsesError};
@@ -221,6 +223,13 @@ async fn library(
     Ok((state, cited))
 }
 
+/// Règles du serveur pour un contenu qui part en ligne, relues à chaque geste.
+#[derive(Debug, Clone, Copy)]
+pub struct Rules<'a> {
+    pub allowed: &'a AllowedLinks,
+    pub second: SecondPersonPolicy,
+}
+
 /// Une demande de mise en ligne : la relecture montrée à la personne, les langues servies et la note.
 #[derive(Debug, Clone)]
 pub struct Publish {
@@ -238,12 +247,12 @@ pub async fn publish(
     editor: &CanPublishBot,
     key: BotKey<'_>,
     ask: Publish,
-    allowed: &AllowedLinks,
+    rules: Rules<'_>,
     now: Timestamp,
 ) -> Result<u64, BotStoreError> {
     let (op, seen) = (ask.op, ask.seen.digest);
     for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
-        match publish_once(conn, editor, key, ask.clone(), allowed, now).await {
+        match publish_once(conn, editor, key, ask.clone(), rules, now).await {
             // Chaîne d'audit, pointeur ou brouillon changés par une autre transaction depuis l'instantané : tout est rejoué.
             Err(BotStoreError::Busy) => {}
             // Même opération envoyée deux fois en même temps : la seconde a attendu le verrou, puis trouvé la version écrite.
@@ -280,7 +289,7 @@ async fn publish_once(
     editor: &CanPublishBot,
     key: BotKey<'_>,
     ask: Publish,
-    allowed: &AllowedLinks,
+    rules: Rules<'_>,
     now: Timestamp,
 ) -> Result<u64, BotStoreError> {
     let seen = ask.seen.digest.ok_or(BotStoreError::NotReady)?;
@@ -311,18 +320,24 @@ async fn publish_once(
     if draft.revision() != ask.seen.revision {
         return Err(BotStoreError::Conflict);
     }
-    let (state, cited) = library(&mut tx, draft.graph(), &ask.served, allowed).await?;
+    let (state, cited) = library(&mut tx, draft.graph(), &ask.served, rules.allowed).await?;
     let (copy, content) = content(&draft, &state, cited)?;
     if content != seen {
         return Err(BotStoreError::Changed);
     }
+    let approver = match rules.second {
+        SecondPersonPolicy::Never => None,
+        SecondPersonPolicy::Risky if !needs_second_person(&mut tx, &copy).await? => None,
+        _ => Some(bot_approval::second_person(&mut tx, editor.agent(), &content, now).await?),
+    };
     // Signature liée à l'empreinte recalculée ici, pas à celle de la requête.
     bot_key::require(&mut tx, editor.agent(), key, (Right::PublishBot, ReauthPurpose::BotPublish(content)), now)
         .await?;
     // Écarts d'un retour arrière ni annulés ni confirmés : ils seraient remis en ligne sans que personne l'ait voulu.
     let kept = bot_rollback::kept_marks(&mut tx, &copy.languages, copy.texts.as_bytes()).await?;
     quota(&mut tx, editor.agent(), "publish", limits::BOT_PUBLISH_PER_DAY_MAX, now).await?;
-    let new = NewVersion { origin: "publish", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
+    let new =
+        NewVersion { origin: "publish", author: Some(editor.agent()), approver, op: Some(op), note: ask.note.as_str() };
     let number = write_version(&mut tx, new, &copy, &content, now).await?;
     // Ce qui part en ligne est désormais voulu : les écarts annulés ne doivent pas bloquer les corrections suivantes.
     // Restent ceux d'une réponse que cette version ne cite plus : ils attendent son retour.
@@ -374,7 +389,7 @@ async fn first_once(
     if &content != seen {
         return Err(BotStoreError::Changed);
     }
-    let new = NewVersion { origin: "first", author: None, op: None, note: "" };
+    let new = NewVersion { origin: "first", author: None, approver: None, op: None, note: "" };
     let number = write_version(&mut tx, new, &copy, &content, now).await?;
     tx.commit().await?;
     number_u64(number)
@@ -408,6 +423,8 @@ pub(crate) async fn has_version(tx: &mut Transaction<'_, Postgres>) -> Result<bo
 pub(crate) struct NewVersion<'a> {
     pub(crate) origin: &'static str,
     pub(crate) author: Option<AgentId>,
+    /// Deuxième personne dont l'accord a été exigé (V1).
+    pub(crate) approver: Option<AgentId>,
     pub(crate) op: Option<String>,
     pub(crate) note: &'a str,
 }
@@ -437,9 +454,9 @@ pub(crate) async fn write_version(
     let risks = risks_of(tx, copy).await?;
     sqlx::query(
         "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, note,
-                                   author_id, op_id, created_at)
+                                   author_id, op_id, created_at, approver_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid, $9::uuid,
-                 to_timestamp(0) + ($10 / 1000000) * interval '1 second' + ($10 % 1000000) * interval '1 microsecond')",
+                 to_timestamp(0) + ($10 / 1000000) * interval '1 second' + ($10 % 1000000) * interval '1 microsecond', $11::uuid)",
     )
     .bind(number)
     .bind(new.origin)
@@ -451,6 +468,7 @@ pub(crate) async fn write_version(
     .bind(&author)
     .bind(&new.op)
     .bind(now.as_unix_micros())
+    .bind(new.approver.map(|a| a.to_string()))
     .execute(&mut **tx)
     .await?;
     sqlx::query(
@@ -467,6 +485,8 @@ pub(crate) async fn write_version(
         .bind(number)
         .execute(&mut **tx)
         .await?;
+    // Un accord valait pour passer de l'ancienne version à celle-ci.
+    sqlx::query("DELETE FROM bot_approvals").execute(&mut **tx).await?;
     if new.origin != "rollback" {
         sqlx::query("DELETE FROM bot_draft_ops").execute(&mut **tx).await?;
     }
@@ -488,38 +508,54 @@ pub(crate) async fn write_version(
     // La version s'écrit en lecture répétable : si une autre transaction a ajouté une ligne d'audit depuis l'instantané,
     // la fin de chaîne lue est périmée et l'ajout heurte l'unicité de l'empreinte précédente (23505). Rien n'est écrit :
     // l'appelant rejoue toute la transaction, un nombre borné de fois ; une chaîne durablement refusée rend `Busy`.
-    audit::append(tx, &published(actor, new.origin, number, content, record)?).await.map_err(|e| match e {
-        audit::AuditStoreError::Database { sqlstate } if sqlstate.as_deref() == Some("23505") => BotStoreError::Busy,
-        audit::AuditStoreError::Database { sqlstate } => BotStoreError::Database { code: sqlstate },
-        _ => BotStoreError::Corrupt,
-    })?;
+    audit::append(tx, &published(actor, new.approver, new.origin, number, content, record)?).await.map_err(
+        |e| match e {
+            audit::AuditStoreError::Database { sqlstate } if sqlstate.as_deref() == Some("23505") => {
+                BotStoreError::Busy
+            }
+            audit::AuditStoreError::Database { sqlstate } => BotStoreError::Database { code: sqlstate },
+            _ => BotStoreError::Corrupt,
+        },
+    )?;
     Ok(number)
 }
 
-/// Graphe, langues servies et textes des réponses d'une version, sans relire les liens.
-type Read = (Graph, Vec<Locale>, Vec<(ResponseId, Vec<(Locale, String)>)>);
+/// Graphe, langues servies, textes des réponses et réponses officielles d'une version, sans relire les liens.
+type Read = (Graph, Vec<Locale>, Vec<(ResponseId, Vec<(Locale, String)>)>, Vec<ResponseId>);
 
 fn read_shown(copy: &Stored) -> Result<Read, BotStoreError> {
     let locale = |code: &String| Locale::parse(code).map_err(|_| BotStoreError::Corrupt);
-    let (graph, raw) = bot_format::read_graph_for_compare(copy.texts.as_bytes()).map_err(|_| BotStoreError::Corrupt)?;
+    let (graph, raw, official) =
+        bot_format::read_graph_for_compare(copy.texts.as_bytes()).map_err(|_| BotStoreError::Corrupt)?;
     let languages = copy.languages.iter().map(locale).collect::<Result<_, _>>()?;
     let mut responses = Vec::new();
     for (id, texts) in raw {
         let texts = texts.into_iter().map(|(l, t)| Ok((locale(&l)?, t))).collect::<Result<_, BotStoreError>>()?;
         responses.push((id, texts));
     }
-    Ok((graph, languages, responses))
+    Ok((graph, languages, responses, official))
 }
 
-/// Codes de risque du contenu `copy` face à la version en ligne. Une version en ligne illisible n'empêche pas de la
-/// remplacer : tout compte alors comme neuf, avec le code `Uncompared`.
-async fn risks_of(tx: &mut Transaction<'_, Postgres>, copy: &Stored) -> Result<Risks, BotStoreError> {
+/// La version en ligne, s'il y en a une ; l'erreur intérieure la dit illisible.
+async fn live_shown(tx: &mut Transaction<'_, Postgres>) -> Result<Option<Result<Read, BotStoreError>>, BotStoreError> {
     let live: Option<(Vec<String>, String)> = sqlx::query_as(
         "SELECT v.languages, v.texts FROM bot_live l JOIN bot_versions v ON v.number = l.version WHERE l.id = 1",
     )
     .fetch_optional(&mut **tx)
     .await?;
-    let before = live.map(|(languages, texts)| read_shown(&Stored { languages, texts }));
+    Ok(live.map(|(languages, texts)| read_shown(&Stored { languages, texts })))
+}
+
+/// Ce contenu demande-t-il l'accord d'une deuxième personne (V1) ? Oui aussi quand la version en ligne est illisible.
+async fn needs_second_person(tx: &mut Transaction<'_, Postgres>, copy: &Stored) -> Result<bool, BotStoreError> {
+    let Some(Ok(before)) = live_shown(tx).await? else { return Ok(true) };
+    Ok(!second_person(&shown(&before), &shown(&read_shown(copy)?)).is_empty())
+}
+
+/// Codes de risque du contenu `copy` face à la version en ligne. Une version en ligne illisible n'empêche pas de la
+/// remplacer : tout compte alors comme neuf, avec le code `Uncompared`.
+async fn risks_of(tx: &mut Transaction<'_, Postgres>, copy: &Stored) -> Result<Risks, BotStoreError> {
+    let before = live_shown(tx).await?;
     let unreadable = matches!(before, Some(Err(_)));
     let before = before.and_then(Result::ok);
     let after = read_shown(copy)?;
@@ -531,8 +567,8 @@ async fn risks_of(tx: &mut Transaction<'_, Postgres>, copy: &Stored) -> Result<R
     Ok(out)
 }
 
-fn shown((graph, languages, responses): &Read) -> Shown<'_> {
-    Shown { graph, languages, responses }
+fn shown((graph, languages, responses, official): &Read) -> Shown<'_> {
+    Shown { graph, languages, responses, official }
 }
 
 pub(crate) fn number_u64(number: i64) -> Result<u64, BotStoreError> {
@@ -551,6 +587,7 @@ pub(crate) fn record_digest(number: i64, origin: &str, content: &ContentDigest, 
 /// Audit d'une mise en ligne : numéro, empreinte du contenu et empreinte de l'enregistrement, jamais de texte.
 fn published(
     actor: AuditActor,
+    approver: Option<AgentId>,
     origin: &str,
     number: i64,
     content: &ContentDigest,
@@ -564,6 +601,9 @@ fn published(
         ("record", AuditValue::Digest(record)),
     ] {
         details.insert(code(key)?, value).map_err(|_| BotStoreError::Corrupt)?;
+    }
+    if let Some(approver) = approver {
+        details.insert(code("approver")?, AuditValue::Id(approver.as_uuid())).map_err(|_| BotStoreError::Corrupt)?;
     }
     Ok(AuditEntry {
         actor,

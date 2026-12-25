@@ -66,6 +66,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("agent_invitations", "secret : lien d'invitation, propre à cette adresse du service"),
     ("agent_passkeys", "clé d'accès liée au domaine du service : à refaire après un déménagement"),
     ("agent_recovery_codes", "secret : codes de secours"),
+    ("bot_approvals", "éphémère : accords en attente de la version suivante"),
     ("canary_probes", "éphémère : sondes de l'email canari"),
     ("contact_form_challenges", "éphémère : défis du formulaire"),
     ("contact_form_replies", "éphémère : anti-doublon du formulaire"),
@@ -79,6 +80,10 @@ pub const TABLES: &[Table] = &[
     Table {
         name: "agents",
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.agents t",
+    },
+    Table {
+        name: "agent_sponsors",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.agent_sponsors t",
     },
     Table {
         name: "agent_grants",

@@ -9,8 +9,9 @@ use domain::rights::{Extra, GrantLength};
 use domain::{AgentId, BotOpId, EmailAddress, Locale, Role, Timestamp, limits};
 use sqlx::{Connection, PgPool};
 use store::bot::{self, BotStoreError, Live};
+use store::bot_approval::SecondPersonPolicy;
 use store::bot_key::BotKey;
-use store::bot_review::{self, ContentDigest, Publish};
+use store::bot_review::{self, ContentDigest, Publish, Rules};
 use store::bot_rollback::{self, Rollback};
 use store::passkeys::PasskeyCap;
 use store::recovery::{self, RecoveryCodeHash, RecoveryLogin};
@@ -115,7 +116,15 @@ async fn publish(pool: &PgPool, n: u32) -> R<Result<u64, BotStoreError>> {
     let seen = bot_review::review(&mut conn, &[fr()?], &allowed()?).await?;
     let ask = Publish { op: op(n)?, served: vec![fr()?], seen, note: Message::parse("Essai.")? };
     let key = BotKey { session: &session, token: &TOKEN };
-    Ok(bot_review::publish(&mut conn, &by, key, ask, &allowed()?, at(NOW)?).await)
+    Ok(bot_review::publish(
+        &mut conn,
+        &by,
+        key,
+        ask,
+        Rules { allowed: &allowed()?, second: SecondPersonPolicy::Risky },
+        at(NOW)?,
+    )
+    .await)
 }
 
 async fn rollback(pool: &PgPool, n: u32, seen: ContentDigest) -> R<Result<u64, BotStoreError>> {
@@ -124,7 +133,16 @@ async fn rollback(pool: &PgPool, n: u32, seen: ContentDigest) -> R<Result<u64, B
     let ask = Rollback { op: op(n)?, target: 1, seen, note: Message::parse("Retour.")? };
     let key = BotKey { session: &session, token: &TOKEN };
     let mut conn = pool.acquire().await?;
-    Ok(bot_rollback::rollback(&mut conn, None, &by, key, ask, &allowed()?, at(NOW)?).await)
+    Ok(bot_rollback::rollback(
+        &mut conn,
+        None,
+        &by,
+        key,
+        ask,
+        Rules { allowed: &allowed()?, second: SecondPersonPolicy::Risky },
+        at(NOW)?,
+    )
+    .await)
 }
 
 async fn resume(pool: &PgPool) -> R<Result<Live, BotStoreError>> {

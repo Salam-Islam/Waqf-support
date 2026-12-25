@@ -255,6 +255,7 @@ async fn set_role_in(
         .execute(&mut **tx)
         .await?;
     agents::security_changed(tx, target, now).await?;
+    agents::sponsored(tx, target, cap.agent()).await?;
     let mut details = revoked(&drop_grants(tx, target, &Extra::ALL).await?)?;
     details.extend([("from", code(from.as_str())?), ("to", code(to.as_str())?)]);
     // Nommer un administrateur a son annonce à part (demande du propriétaire, 19 déc. 2026).
@@ -302,6 +303,7 @@ async fn grant_in(
         return Ok(());
     }
     agents::security_changed(tx, target, now).await?;
+    agents::sponsored(tx, target, cap.agent()).await?;
     let extras: Vec<Extra> = new.iter().map(Grant::extra).collect();
     drop_grants(tx, target, &extras).await?;
     let mut details = Vec::new();
@@ -420,6 +422,11 @@ async fn set_disabled_in(
     revoke_sessions(tx, target, now).await?;
     let (action, template, details) = if disabled {
         crate::recovery::drop_reset(tx, target).await?;
+        // Un accord donné avant la désactivation ne revit pas à la réactivation (P5-T3c).
+        sqlx::query("DELETE FROM bot_approvals WHERE approver_id = $1::uuid")
+            .bind(target.to_string())
+            .execute(&mut **tx)
+            .await?;
         let gone = drop_grants(tx, target, &Extra::ALL).await?;
         ("team.account.disabled", "team_account_disabled", revoked(&gone)?)
     } else {

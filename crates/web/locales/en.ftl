@@ -1367,6 +1367,7 @@ audit-a-article-sent_back = Article sent back to its writer
 audit-a-article-submitted = Article submitted for review
 audit-a-article-unpublished = Article unpublished
 audit-a-article_image-added = Image added to an article
+audit-a-bot-approval-given = Approval given to bot content
 audit-a-bot-discarded-confirmed = Bot discrepancy confirmed
 audit-a-bot-load-refused = Bot loading refused
 audit-a-bot-restore-detected = Database restore detected, bot stopped

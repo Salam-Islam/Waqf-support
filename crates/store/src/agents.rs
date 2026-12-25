@@ -50,6 +50,16 @@ pub(crate) async fn security_changed(
     Ok(())
 }
 
+/// Garde qui a fait entrer ou monter ce compte (V1) : ses accords ne comptent pas pour les changements de `sponsor`.
+pub(crate) async fn sponsored(conn: &mut PgConnection, agent: AgentId, sponsor: AgentId) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO agent_sponsors (agent_id, sponsor_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING")
+        .bind(agent.to_string())
+        .bind(sponsor.to_string())
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 pub async fn create_with_passkey(
     tx: &mut Transaction<'_, Postgres>,
     invitation: AcceptedInvitation,
@@ -77,6 +87,9 @@ pub async fn create_with_passkey(
     .bind(passkey_json)
     .execute(&mut *conn)
     .await?;
+    if let Some(host) = invitation.created_by() {
+        sponsored(conn, id, host).await?;
+    }
     let target = AuditTarget::new("agent", id.as_uuid())?;
     let entry = role_entry(AuditActor::Agent(id), "agent.invitation.accepted", Some(target), role)?;
     let seq = audit::append(conn, &entry).await?;

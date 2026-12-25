@@ -786,6 +786,7 @@ erDiagram
   agents ||--o{ sessions : "ouvre"
   agents ||--o{ agent_invitations : "invite"
   agents ||--o{ agent_grants : "reçoit"
+  agents ||--o{ agent_sponsors : "invité ou promu par"
   agents ||--o{ team_members : "membre"
   teams ||--o{ team_members : "compose"
   agents ||--o{ settings : "modifie"
@@ -805,6 +806,10 @@ erDiagram
     text kind
     timestamptz expires_at
     timestamptz revoked_at
+  }
+  agent_sponsors {
+    uuid agent_id PK
+    uuid sponsor_id PK
   }
   agent_grants {
     uuid agent_id PK
@@ -958,6 +963,7 @@ erDiagram
   agents ||--o{ bot_versions : "auteur, accord"
   agents ||--o{ bot_draft_ops : "auteur"
   bot_versions ||--o{ bot_discarded : "retour qui les marque"
+  agents ||--o| bot_approvals : "accord en attente"
 
   bot_versions {
     bigint number PK
@@ -965,6 +971,7 @@ erDiagram
     text texts
     bytea content_digest
     uuid author_id FK
+    uuid approver_id FK
     uuid op_id UK
   }
   bot_live {
@@ -989,6 +996,11 @@ erDiagram
     bigint target
     uuid author_id FK
     text previous
+  }
+  bot_approvals {
+    uuid approver_id PK
+    bytea content_digest
+    timestamptz approved_at
   }
   bot_discarded {
     bigint id PK

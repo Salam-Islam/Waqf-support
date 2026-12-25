@@ -11,6 +11,7 @@ mod convert;
 pub mod layout;
 mod ops;
 pub mod risk;
+pub mod second_person;
 mod table;
 mod undo;
 pub mod walk;

@@ -61,8 +61,8 @@ pub enum BotStoreError {
     /// Moins de `BOT_KEY_LOCKOUT` depuis un changement de sécurité du compte (G6, AC-BOT-7).
     #[error("gestes du bot bloqués 24 heures après un changement du compte")]
     KeyLocked,
-    /// Retour à une autre version que la précédente : accord d'une deuxième personne (V1), pas encore possible (P5-T3c).
-    #[error("seule la version précédente se remet sans accord")]
+    /// Changement à risque, ou retour à une autre version que la précédente : l'accord d'une deuxième personne manque (V1).
+    #[error("accord d'une deuxième personne demandé")]
     NeedsApproval,
     /// La version à remettre cite un lien sorti de la liste du jour.
     #[error("un lien n'est plus autorisé")]

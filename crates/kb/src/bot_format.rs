@@ -308,6 +308,9 @@ fn cited(
 /// Une réponse citée et ses textes par code de langue, tels qu'écrits.
 pub type RawResponse = (ResponseId, Vec<(String, String)>);
 
+/// Une version relue pour être comparée : graphe, textes des réponses citées, réponses marquées « procédure officielle ».
+pub type RawVersion = (domain::bot::graph::Graph, Vec<RawResponse>, Vec<ResponseId>);
+
 /// Le plan et les réponses du fichier, encore à vérifier.
 fn parse(bytes: &[u8]) -> Result<(Outline, Vec<ResponseFile>), FormatError> {
     if bytes.len() > limits::BOT_FILE_MAX_BYTES {

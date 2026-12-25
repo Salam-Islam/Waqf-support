@@ -12,9 +12,10 @@ use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
+use store::bot_approval::SecondPersonPolicy;
 use store::bot_key::BotKey;
 use store::bot_live::{self, Loaded};
-use store::bot_review::{self, ContentDigest};
+use store::bot_review::{self, ContentDigest, Rules};
 use store::bot_rollback::{self, Rollback};
 use store::responses::{Editor, ResponsesError};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
@@ -96,6 +97,11 @@ async fn publish(pool: &PgPool, n: u32) -> Result<u64, BotStoreError> {
     publish_in(pool, n, &[fr().map_err(|_| BotStoreError::Corrupt)?]).await
 }
 
+/// Sans deuxième personne : ces tests portent sur le reste (voir `bot_approval.rs`).
+fn rules(allowed: &AllowedLinks) -> Rules<'_> {
+    Rules { allowed, second: SecondPersonPolicy::Never }
+}
+
 /// Met en ligne les changements en attente dans ces langues.
 async fn publish_in(pool: &PgPool, n: u32, served: &[Locale]) -> Result<u64, BotStoreError> {
     let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
@@ -111,7 +117,7 @@ async fn publish_in(pool: &PgPool, n: u32, served: &[Locale]) -> Result<u64, Bot
     let content = ask.seen.digest.unwrap_or(ContentDigest::parse_hex(&"00".repeat(32))?);
     let session = sign(pool, KB, ReauthPurpose::BotPublish(content)).await?;
     let key = BotKey { session: &session, token: &TOKEN };
-    bot_review::publish(&mut conn, &publisher().map_err(fail)?, key, ask, &allowed, now().map_err(fail)?).await
+    bot_review::publish(&mut conn, &publisher().map_err(fail)?, key, ask, rules(&allowed), now().map_err(fail)?).await
 }
 
 /// Comptes, réponse citée, version 1 (commande du serveur), puis version 2 : sujet 2 renommé et texte de R1 changé.
@@ -185,7 +191,7 @@ async fn rollback_with(
         &publisher().map_err(fail)?,
         BotKey { session: &session, token: &TOKEN },
         ask,
-        allowed,
+        Rules { allowed, second: SecondPersonPolicy::Risky },
         now().map_err(fail)?,
     )
     .await

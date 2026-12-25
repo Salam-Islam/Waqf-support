@@ -1395,6 +1395,7 @@ audit-a-article-sent_back = إعادة المقال إلى كاتبه
 audit-a-article-submitted = إرسال مقال للمراجعة
 audit-a-article-unpublished = سحب مقال من النشر
 audit-a-article_image-added = إضافة صورة إلى مقال
+audit-a-bot-approval-given = الموافقة على محتوى للبوت
 audit-a-bot-discarded-confirmed = تأكيد اختلاف في البوت
 audit-a-bot-load-refused = رفض تحميل البوت
 audit-a-bot-restore-detected = اكتشاف استعادة قاعدة البيانات وإيقاف البوت

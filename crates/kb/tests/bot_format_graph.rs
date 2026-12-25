@@ -367,14 +367,15 @@ fn ac_p5_t3_rollback_compares_without_link_list() {
     let body = "Voir [l'article](https://aide.example.org/articles/connexion).";
     let text = ResponseText::parse(body, TextKind::Common, &allowed()).unwrap();
     let texts = vec![(Locale::parse("fr").unwrap(), text)];
-    let answer = CitedResponse { id, title: ResponseTitle::parse("Titre").unwrap(), official: false, texts };
+    let answer = CitedResponse { id, title: ResponseTitle::parse("Titre").unwrap(), official: true, texts };
     let draft = GraphDraft::new(lone(vec![BlockKind::Answer(id)]), 0, 9, 2).unwrap();
     let exchange = GraphExchange::new(draft, vec![answer]).unwrap();
     let file = write_graph(&exchange).unwrap();
     let other = AllowedLinks::parse(&["autre.example.org/page"]).unwrap();
     assert!(read_graph_file(&file, &other).is_err());
-    let (graph, responses) = read_graph_for_compare(&file).unwrap();
+    let (graph, responses, official) = read_graph_for_compare(&file).unwrap();
     assert_eq!(&graph, exchange.draft().graph());
+    assert_eq!(official, [id]);
     assert_eq!(responses, [(id, vec![("fr".to_owned(), body.to_owned())])]);
     assert!(read_graph_for_compare(b"{\"format\": 2}").is_err());
 }
