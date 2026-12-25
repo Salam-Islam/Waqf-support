@@ -83,7 +83,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-SENSITIVE-1 | P1-T8a, P1-T11 | `ac_p1_t8a_every_role_sees_every_request`, `ac_p1_t8a_agent_reassigns_any_request`, `ac_p1_t8a_spam_on_normal_request_stays_open_to_agents_and_unaudited`, `ac_p1_t8a_views_match_status`, `ac_p1_t11_filter_same_for_every_role` |
 | AC-WIDGET-1 | P3-T1 | `ac_p3_t1_rate_limit_429` |
 | AC-WIDGET-2 | P3-T2 | `ac_p3_t2_scripts_under_30kib` |
-| AC-WIDGET-3 | P3-T2, P3-T3 | `ac_p3_t2_rtl_snapshot_fr`, `ac_p3_t2_rtl_snapshot_ar`, `ac_p3_t2_rtl_snapshot_en`, `ac_p3_t3_widget_e2e_fr_ar_en` (à écrire) |
+| AC-WIDGET-3 | P3-T2, P3-T3 | `ac_p3_t2_rtl_snapshot_fr`, `ac_p3_t2_rtl_snapshot_ar`, `ac_p3_t2_rtl_snapshot_en`, `ac_p3_t3_widget_e2e_fr_ar_en` |
 | AC-WIDGET-4 | P3-T1c | `prop_ack_never_echoes_input` (emails et formulaire), `ac_p3_t1c_form_ack_never_echoes_input` (de la demande à l'email remis) |
 | AC-WIDGET-5 | P3-T1 | `ac_p3_t1_no_token_in_response`, `ac_p3_t1_no_host_storage_e2e` |
 | AC-WIDGET-6 | P3-T1, P3-T3 | `ac_p3_t1_unverified_not_linked_to_contact`, `ac_p3_t3_confirm_links_provisional_contact` |
