@@ -995,6 +995,29 @@ erDiagram
   }
 ```
 
+**Bulletins** (P4-T4a, `store::bulletins`, page `/kb/bulletins`) : brouillon, puis en ligne avec son avancement, puis clos.
+
+```mermaid
+erDiagram
+  agents ||--o{ bulletins : "crée"
+  bulletins ||--o{ bulletin_texts : "une par langue"
+
+  bulletins {
+    uuid id PK
+    smallint severity
+    bulletin_status status
+    timestamptz published_at
+    timestamptz ends_at
+    bigint revision
+  }
+  bulletin_texts {
+    uuid bulletin_id PK
+    text locale PK
+    text title
+    text message
+  }
+```
+
 **Centre d'aide** (P4-T1b) : une page par langue avec sa copie de travail ; versions publiées en ajout seul ; une traduction pointe son
 original et la version de l'original qu'elle traduit. Une version garde le lien vers ses images (P4-T1e). L'éditeur (`/kb`, P4-T1f) écrit la copie de travail et ses métadonnées, la fait relire et la publie ; il range aussi les collections, crée les traductions d'un original publié (P4-T1f3a) et envoie des images (P4-T1f3b).
 
