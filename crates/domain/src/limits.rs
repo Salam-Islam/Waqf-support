@@ -115,6 +115,9 @@ pub const RETENTION_BATCH_MAX: u16 = 40;
 /// une durée changée dans l'application s'applique dans l'heure (P2-T8a).
 pub const RETENTION_BATCH_PAUSE: Duration = Duration::from_secs(60);
 pub const RETENTION_PERIOD: Duration = Duration::from_hours(1);
+/// Export complet (P2-T13b) : contenus (emails bruts, fichiers) au plus. Seules leurs empreintes, 32 octets chacune, sont
+/// tenues en mémoire ; au-delà, l'export est refusé en entier, jamais tronqué.
+pub const FULL_EXPORT_FILES_MAX: usize = 1_000_000;
 /// Export des données d'un contact (P2-T8b3) : au-delà d'une borne, l'export est refusé en entier, jamais tronqué. Messages
 /// (et demandes), texte des messages gardé en mémoire, fichiers copiés, et taille totale du dossier.
 pub const CONTACT_EXPORT_MESSAGES_MAX: usize = 20_000;
@@ -725,6 +728,10 @@ pub const TRIAGE_FORM_MAX_BYTES: usize = KIB;
 pub const TAG_FORM_MAX_BYTES: usize = 8 * KIB;
 /// Page `/admin/emails` (P1-T2) : emails non traités listés, au plus.
 pub const UNPROCESSED_EMAILS_PAGE_MAX: u16 = 200;
+/// Tableau d'écarts `/admin/gaps` (P2-T10c) : période montrée.
+pub const GAP_BOARD_DAYS: i64 = 14;
+/// Tableau d'écarts : lignes montrées au plus par liste (rapports, écarts, réponses retenues).
+pub const GAP_BOARD_ROWS: i64 = 200;
 /// Page `/admin/team` (« Équipe », P5-T14d2a) : comptes actifs listés, au plus.
 pub const TEAM_PAGE_MAX: u16 = 500;
 /// Envoi SMTP : durée maximale d'une session entière (connexion, chiffrement, identification, message), en secondes.

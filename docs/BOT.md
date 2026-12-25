@@ -155,7 +155,9 @@ opaque propre à la version, jamais son numéro.
    confirmation, **dans une seule transaction** : verrou, reconstruction de la version (plan en attente et dernières révisions des réponses),
    vérification complète, comparaison avec l'empreinte affichée, contrôle de la clé d'accès liée à cette empreinte, contrôle de l'accord si le
    changement est à risque, création de la version, déplacement du pointeur, audit, alerte (outbox). Tout réussit ou rien. Un texte de la
-   bibliothèque changé après la relecture fait donc échouer la mise en ligne.
+   bibliothèque changé après la relecture fait donc échouer la mise en ligne. L'alerte porte, face à la version qui était en ligne, les
+   langues touchées et des codes de risque (X48) : traduction changée sans le français, chiffres ajoutés ou déplacés, lien touché,
+   parcours public changé, ancienne version illisible ; jamais un texte. Aucun code ne veut pas dire aucun risque. L'email d'alerte ne les écrit pas encore.
 2. **Mettre en ligne une correction.** Même transaction. La nouvelle version part de la version en ligne et remplace un seul élément, toutes
    langues : une réponse, ou les textes courts d'un sujet. Le dialogue montre l'avant et l'après de chaque langue et demande la note. Le reste
    demeure en attente.
@@ -164,7 +166,9 @@ opaque propre à la version, jamais son numéro.
 5. **Revenir à une version.** Copie du contenu d'une ancienne version sous un nouveau numéro, après revérification des liens et des coordonnées
    avec les listes du jour. Les écarts entre la version quittée et la version remise restent en attente, marqués « écartés par le retour
    arrière » ; la mise en ligne suivante les refuse tant qu'ils ne sont pas confirmés ou annulés un par un (annulé :
-   l'élément a repris exactement la valeur en ligne ; tout autre texte, même corrigé, se confirme, et de même quand le bloc a changé de sorte ou de sorties). Les macros reviennent aussi.
+   l'élément a repris exactement la valeur en ligne ; tout autre texte, même corrigé, se confirme, et de même quand le bloc a changé de sorte ou de sorties).
+   Une langue servie d'un seul côté est marquée aussi. Le texte d'une réponse s'annule par une nouvelle révision de la bibliothèque ; une
+   traduction remise ainsi est « à revoir ». La marque d'une réponse que la version en ligne ne montre plus attend qu'elle soit citée de nouveau. Les macros reviennent aussi.
    Le retour ne compte pas dans le quota des mises en ligne ; il a le sien, 10 par compte sur 24 heures écoulées.
 6. **Arrêter, relancer.** L'indicateur d'arrêt est posé puis levé ; la version désignée ne change pas. Pendant un arrêt, les rédacteurs peuvent
    mettre en place une version corrigée, servie seulement à la relance. L'écran de relance montre la différence entre la dernière version

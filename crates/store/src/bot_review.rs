@@ -7,6 +7,7 @@
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
 use domain::authz::CanPublishBot;
+use domain::bot::graph::risk::{self, Risk, Risks, Shown};
 use domain::bot::graph::{BlockKind, Graph, GraphDraft};
 use domain::bot::graph_ready::{GraphFinding, Served, check_graph, ready_graph};
 use domain::bot::{Message, ResponseUse};
@@ -307,14 +308,13 @@ async fn publish_once(
         return Err(BotStoreError::Changed);
     }
     // Écarts d'un retour arrière ni annulés ni confirmés : ils seraient remis en ligne sans que personne l'ait voulu.
-    if bot_rollback::blocked(&mut tx, copy.texts.as_bytes()).await? {
-        return Err(BotStoreError::Discarded);
-    }
+    let kept = bot_rollback::kept_marks(&mut tx, &copy.languages, copy.texts.as_bytes()).await?;
     quota(&mut tx, editor.agent(), "publish", limits::BOT_PUBLISH_PER_DAY_MAX, now).await?;
     let new = NewVersion { origin: "publish", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
     let number = write_version(&mut tx, new, &copy, &content, now).await?;
     // Ce qui part en ligne est désormais voulu : les écarts annulés ne doivent pas bloquer les corrections suivantes.
-    sqlx::query("DELETE FROM bot_discarded").execute(&mut *tx).await?;
+    // Restent ceux d'une réponse que cette version ne cite plus : ils attendent son retour.
+    sqlx::query("DELETE FROM bot_discarded WHERE id <> ALL($1)").bind(&kept).execute(&mut *tx).await?;
     tx.commit().await?;
     number_u64(number)
 }
@@ -421,6 +421,8 @@ pub(crate) async fn write_version(
     let number: i64 =
         sqlx::query_scalar("SELECT coalesce(max(number), 0) + 1 FROM bot_versions").fetch_one(&mut **tx).await?;
     let record = record_digest(number, new.origin, content, new.note);
+    // Avant de déplacer le pointeur : la version encore en ligne, pour les codes de risque de l'alerte (X48).
+    let risks = risks_of(tx, copy).await?;
     sqlx::query(
         "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, note,
                                    author_id, op_id, created_at)
@@ -460,11 +462,14 @@ pub(crate) async fn write_version(
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
          SELECT 'notify_agent', 'bot.published:' || $1 || ':' || id,
-                jsonb_build_object('template', $2::text, 'agent_id', id::text, 'version', $1)
+                jsonb_build_object('template', $2::text, 'agent_id', id::text, 'version', $1,
+                                   'risks', to_jsonb($3::text[]), 'languages', to_jsonb($4::text[]))
          FROM agents WHERE role IN ('admin', 'owner') AND disabled_at IS NULL",
     )
     .bind(number)
     .bind(template)
+    .bind(risks.codes.iter().map(|r| r.as_str()).collect::<Vec<_>>())
+    .bind(risks.languages.iter().map(Locale::as_str).collect::<Vec<_>>())
     .execute(&mut **tx)
     .await?;
     let actor = new.author.map_or(AuditActor::System, AuditActor::Agent);
@@ -477,6 +482,45 @@ pub(crate) async fn write_version(
         _ => BotStoreError::Corrupt,
     })?;
     Ok(number)
+}
+
+/// Graphe, langues servies et textes des réponses d'une version, sans relire les liens.
+type Read = (Graph, Vec<Locale>, Vec<(ResponseId, Vec<(Locale, String)>)>);
+
+fn read_shown(copy: &Stored) -> Result<Read, BotStoreError> {
+    let locale = |code: &String| Locale::parse(code).map_err(|_| BotStoreError::Corrupt);
+    let (graph, raw) = bot_format::read_graph_for_compare(copy.texts.as_bytes()).map_err(|_| BotStoreError::Corrupt)?;
+    let languages = copy.languages.iter().map(locale).collect::<Result<_, _>>()?;
+    let mut responses = Vec::new();
+    for (id, texts) in raw {
+        let texts = texts.into_iter().map(|(l, t)| Ok((locale(&l)?, t))).collect::<Result<_, BotStoreError>>()?;
+        responses.push((id, texts));
+    }
+    Ok((graph, languages, responses))
+}
+
+/// Codes de risque du contenu `copy` face à la version en ligne. Une version en ligne illisible n'empêche pas de la
+/// remplacer : tout compte alors comme neuf, avec le code `Uncompared`.
+async fn risks_of(tx: &mut Transaction<'_, Postgres>, copy: &Stored) -> Result<Risks, BotStoreError> {
+    let live: Option<(Vec<String>, String)> = sqlx::query_as(
+        "SELECT v.languages, v.texts FROM bot_live l JOIN bot_versions v ON v.number = l.version WHERE l.id = 1",
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    let before = live.map(|(languages, texts)| read_shown(&Stored { languages, texts }));
+    let unreadable = matches!(before, Some(Err(_)));
+    let before = before.and_then(Result::ok);
+    let after = read_shown(copy)?;
+    let french = Locale::parse("fr").map_err(|_| BotStoreError::Corrupt)?;
+    let mut out = risk::risks(before.as_ref().map(shown).as_ref(), &shown(&after), french);
+    if unreadable {
+        out.codes.insert(Risk::Uncompared);
+    }
+    Ok(out)
+}
+
+fn shown((graph, languages, responses): &Read) -> Shown<'_> {
+    Shown { graph, languages, responses }
 }
 
 pub(crate) fn number_u64(number: i64) -> Result<u64, BotStoreError> {

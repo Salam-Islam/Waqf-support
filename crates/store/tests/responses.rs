@@ -1348,3 +1348,43 @@ async fn ac_p2_t6c_response_inserts_bounded_per_conversation() -> R {
     assert!(!responses::record_insert(&mut conn, &agent, number, id, &fr, now()?).await?);
     Ok(())
 }
+
+/// Remettre un ancien texte commun (annulation d'un retour arrière du bot) garde le texte d'email ; une traduction remise
+/// est à revoir, l'original jamais ; le même texte n'ajoute rien.
+#[tokio::test]
+async fn ac_p5_t3_restore_common_keeps_email() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let kb = kb(&pool).await?;
+    let editor = Editor::Kb(&kb);
+    let id = create(&pool, editor, ResponseScope::Public, false).await?;
+    let mut conn = pool.acquire().await?;
+    let (fr, en) = (locale("fr")?, locale("en")?);
+    let change = Revise {
+        lang: en,
+        expected: None,
+        translation: translation("See the help.", Some("Hello {{contact.prenom}},"))?,
+        source_revision: Some(1),
+        passage_sources: None,
+        title: Some(ResponseTitle::parse("Change the time")?),
+    };
+    assert_eq!(responses::revise(&mut conn, editor, id, &change, now()?).await, Ok(1));
+    let text = |t: &str| ResponseText::parse(t, TextKind::Common, &allowed());
+    let same = responses::restore_common(&mut conn, editor, id, en, 1, text("See the help.")?, now()?).await;
+    assert_eq!(same, Ok(None));
+    let back = responses::restore_common(&mut conn, editor, id, en, 1, text("Read this.")?, now()?).await;
+    assert_eq!(back, Ok(Some(2)));
+    let back = responses::restore_common(&mut conn, editor, id, fr, 1, text("Lire ceci.")?, now()?).await;
+    assert_eq!(back, Ok(Some(2)));
+    let unknown = responses::restore_common(&mut conn, editor, id, locale("ar")?, 1, text("Lire")?, now()?).await;
+    assert_eq!(unknown, Err(ResponsesError::Conflict));
+    let now = responses::get(&mut conn, id).await?;
+    let of = |lang| now.revisions.iter().find(|r| r.lang == lang).ok_or("langue absente");
+    let shown = |lang| {
+        let r = of(lang)?;
+        let email = r.translation.email().map(ResponseText::authored);
+        Ok::<_, &str>((r.translation.common().authored(), email, r.title.is_some(), now.late(r)))
+    };
+    assert_eq!(shown(en)?, ("Read this.".to_owned(), Some("Hello {{contact.prenom}},".to_owned()), true, true));
+    assert_eq!(shown(fr)?, ("Lire ceci.".to_owned(), Some("Bonjour {{contact.prenom}},".to_owned()), false, false));
+    Ok(())
+}

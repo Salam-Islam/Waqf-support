@@ -9,20 +9,23 @@
 //! deuxième personne (V1, P5-T3c). Exige `CanPublishBot` (D11), comme la mise en ligne.
 
 use domain::audit::{AuditActor, AuditCode, AuditValue};
-use domain::authz::CanPublishBot;
+use domain::authz::{CanEditBot, CanPublishBot};
 use domain::bot::Message;
-use domain::bot::graph::{BlockId, FlowId, GraphChange, TextOf, compare};
-use domain::response::{AllowedLinks, ResponseError};
+use domain::bot::graph::{self, BlockId, FlowId, Graph, GraphChange, GraphDraft, TextOf, compare};
+use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
 use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
-use kb::bot_format::{self, FormatError};
+use kb::bot_format::{self, FormatError, RawResponse};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
-use crate::bot::{BotStoreError, draft_locked};
+use crate::bot::{BotStoreError, applied, draft_locked};
 use crate::bot_live::{audited, locked, record};
 use crate::bot_review::{
     ContentDigest, NewVersion, Stored, content_of, has_version, number_u64, quota, record_digest, replayed,
     write_version,
 };
+use crate::responses::{self, Editor};
 
 /// Une demande de retour : la version visée, l'empreinte de son contenu montrée à la personne, et la note.
 #[derive(Debug, Clone)]
@@ -105,8 +108,8 @@ async fn once(
     .fetch_one(&mut *tx)
     .await?;
     // Ce que valent les changements en attente sans leurs gestes : la dernière version qui n'est pas un retour.
-    let pending: String = sqlx::query_scalar(
-        "SELECT texts FROM bot_versions WHERE origin IN ('first', 'publish') ORDER BY number DESC LIMIT 1",
+    let (served, pending): (Vec<String>, String) = sqlx::query_as(
+        "SELECT languages, texts FROM bot_versions WHERE origin IN ('first', 'publish') ORDER BY number DESC LIMIT 1",
     )
     .fetch_one(&mut *tx)
     .await?;
@@ -133,10 +136,24 @@ async fn once(
         Err(_) => return Err(BotStoreError::Corrupt),
     }
     quota(&mut tx, editor.agent(), "rollback", limits::BOT_ROLLBACK_PER_DAY_MAX, now).await?;
-    let marks = marks(texts.as_bytes(), pending.as_bytes())?;
+    let restored = Content::read(languages.clone(), texts.as_bytes())?;
+    let pending = Content::read(served, pending.as_bytes())?;
+    let marks = marks(&restored, &pending)?;
     let new = NewVersion { origin: "rollback", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
     let number = write_version(&mut tx, new, &Stored { languages, texts }, &digest, now).await?;
-    sqlx::query("DELETE FROM bot_discarded").execute(&mut *tx).await?;
+    // Les nouvelles marques remplacent les anciennes, sauf celle d'une réponse que l'un des deux contenus ne montre pas :
+    // elle n'a pas pu être comparée, et reste avec son retour.
+    let hidden = |response: &str, lang: &str| [&restored, &pending].iter().any(|c| c.text(response, lang).is_none());
+    let again = |d: &Discarded| marks.iter().any(|m| m.response == d.response && m.lang == d.lang);
+    let kept: Vec<i64> = discarded(&mut tx)
+        .await?
+        .iter()
+        .filter(
+            |d| matches!((&d.response, &d.lang), (Some(response), Some(lang)) if hidden(response, lang) && !again(d)),
+        )
+        .map(|d| d.id)
+        .collect();
+    sqlx::query("DELETE FROM bot_discarded WHERE id <> ALL($1)").bind(kept).execute(&mut *tx).await?;
     sqlx::query(
         "INSERT INTO bot_discarded (version, change, flow, block, place, button, response_id, lang)
          SELECT $1, change, flow, block, place, button, response_id::uuid, lang
@@ -174,8 +191,8 @@ pub struct Discarded {
     pub lang: Option<String>,
 }
 
-/// Sortes d'écart et places d'un texte : les listes des CHECK de la migration 0128.
-const CHANGES: [&str; 12] = [
+/// Sortes d'écart et places d'un texte : les listes des CHECK de la migration 0132.
+const CHANGES: [&str; 13] = [
     "flow_added",
     "flow_removed",
     "flow_moved",
@@ -188,6 +205,7 @@ const CHANGES: [&str; 12] = [
     "links",
     "text",
     "response",
+    "language",
 ];
 const PLACES: [&str; 2] = ["block", "button"];
 
@@ -253,20 +271,160 @@ pub async fn confirm(conn: &mut PgConnection, editor: &CanPublishBot, id: i64, s
     Ok(())
 }
 
-/// Vrai si le contenu `next` (fichier des textes de la future version) remettrait en ligne un écart encore marqué. Un
-/// écart dont l'élément a exactement la valeur de la version en ligne est annulé ; toute autre valeur, même corrigée,
-/// attend une confirmation : elle a pu être écrite avant le retour, à partir du texte fautif.
-pub(crate) async fn blocked(tx: &mut Transaction<'_, Postgres>, next: &[u8]) -> Result<bool, BotStoreError> {
+/// Annule un écart : l'élément reprend, dans les changements en attente lus à la révision `seen`, la valeur de la version
+/// en ligne. Un seul geste, journalisé comme les autres ; la marque reste jusqu'à la mise en ligne, qui ne la compte
+/// plus. Une sorte de bloc ou un nombre de sorties changés reprennent tout le bloc, textes compris. `NoUndo` pour le
+/// texte d'une réponse ([`undo_response`]), pour une langue (la servir ou non à la mise en ligne l'annule), ou si un autre écart est à annuler d'abord.
+pub async fn undo(
+    conn: &mut PgConnection,
+    editor: &CanEditBot,
+    op: BotOpId,
+    id: i64,
+    seen: u64,
+    now: Timestamp,
+) -> Result<GraphDraft, BotStoreError> {
+    let mut tx = conn.begin().await?;
+    // Mêmes verrous que `confirm`, dans le même ordre.
+    locked(&mut tx).await?;
+    let draft = draft_locked(&mut tx).await?;
+    // Rejeu (réponse perdue) : le même auteur a déjà fait ce geste depuis cette révision.
+    let done: Option<(i64, String)> =
+        sqlx::query_as("SELECT revision, author_id::text FROM bot_draft_ops WHERE op_id = $1::uuid")
+            .bind(op.as_uuid().to_string())
+            .fetch_optional(&mut *tx)
+            .await?;
+    if let Some((revision, author)) = done {
+        let same = number_u64(revision)?.checked_sub(1) == Some(seen) && author == editor.agent().as_uuid().to_string();
+        return if same { Ok(draft) } else { Err(BotStoreError::Conflict) };
+    }
+    if draft.revision() != seen {
+        return Err(BotStoreError::Conflict);
+    }
+    let gone = discarded(&mut tx).await?.into_iter().find(|d| d.id == id).ok_or(BotStoreError::Conflict)?;
+    let live = content_at(&mut tx, None).await?.graph;
+    // L'écart tel qu'il est aujourd'hui : déjà revenu à la valeur en ligne, il n'y a rien à faire.
+    let change = compare(&live, draft.graph())
+        .into_iter()
+        .find(|c| mark(*c).is_ok_and(|m| same(&gone, &m)))
+        .ok_or(BotStoreError::NoUndo)?;
+    let back = graph::undo(&live, draft.graph(), change).ok_or(BotStoreError::NoUndo)?;
+    // Refusé par le domaine : un autre écart est à annuler d'abord.
+    let after = applied(&mut tx, editor, op, seen, back, now).await.map_err(|e| match e {
+        BotStoreError::Edit(_) => BotStoreError::NoUndo,
+        other => other,
+    })?;
+    tx.commit().await?;
+    Ok(after)
+}
+
+/// Vrai si l'écart `m` vise le même élément que la marque `d`.
+fn same(d: &Discarded, m: &Mark) -> bool {
+    m.change == d.change
+        && (m.flow, m.block, m.button) == (d.flow, d.block, d.button)
+        && m.place == d.place.as_deref()
+        && m.response == d.response
+        && m.lang == d.lang
+}
+
+/// Annule l'écart d'une réponse : son texte de la version en ligne (de la version du retour si elle ne le cite plus)
+/// revient dans la bibliothèque, par une nouvelle révision (texte d'email gardé), avec les droits et l'audit de la bibliothèque. `NoUndo` pour un autre écart, ou si le texte y est
+/// déjà (rejeu compris) ; `Conflict` si l'écart n'est plus marqué ; refus de la
+/// bibliothèque si la révision `seen` montrée n'est plus la dernière dans cette langue ; `LinkRefused` si un lien est sorti de la liste.
+pub async fn undo_response(
+    conn: &mut PgConnection,
+    editor: Editor<'_>,
+    id: i64,
+    seen: u32,
+    allowed: &AllowedLinks,
+    now: Timestamp,
+) -> Result<u32, BotStoreError> {
+    let gone = discarded(conn).await?.into_iter().find(|d| d.id == id).ok_or(BotStoreError::Conflict)?;
+    let (Some(response), Some(lang)) = (&gone.response, &gone.lang) else { return Err(BotStoreError::NoUndo) };
+    let (live, back) = (content_at(conn, None).await?, content_at(conn, Some(gone.version)).await?);
+    let text = live.text(response, lang).or_else(|| back.text(response, lang)).ok_or(BotStoreError::NoUndo)?;
+    let text = ResponseText::parse(text, TextKind::Common, allowed).map_err(|e| match e {
+        ResponseError::LinkNotAllowed => BotStoreError::LinkRefused,
+        _ => BotStoreError::Corrupt,
+    })?;
+    let id = ResponseId::parse(response).map_err(|_| BotStoreError::Corrupt)?;
+    let lang = Locale::parse(lang).map_err(|_| BotStoreError::Corrupt)?;
+    let done =
+        responses::restore_common(conn, editor, id, lang, seen, text, now).await.map_err(BotStoreError::Response)?;
+    done.ok_or(BotStoreError::NoUndo)
+}
+
+/// Une version relue pour être comparée : langues servies, graphe, textes des réponses.
+struct Content {
+    languages: Vec<String>,
+    graph: Graph,
+    responses: Vec<RawResponse>,
+}
+
+impl Content {
+    fn read(languages: Vec<String>, texts: &[u8]) -> Result<Self, BotStoreError> {
+        let (graph, responses) = bot_format::read_graph_for_compare(texts).map_err(|_| BotStoreError::Corrupt)?;
+        Ok(Self { languages, graph, responses })
+    }
+
+    /// Texte d'une réponse citée dans une langue.
+    fn text(&self, response: &str, lang: &str) -> Option<&str> {
+        let (_, texts) = self.responses.iter().find(|(id, _)| id.as_uuid().to_string() == response)?;
+        texts.iter().find(|(l, _)| l == lang).map(|(_, text)| text.as_str())
+    }
+}
+
+/// Le contenu de la version `number`, ou de celle en ligne.
+async fn content_at(conn: &mut PgConnection, number: Option<i64>) -> Result<Content, BotStoreError> {
+    let (languages, texts): (Vec<String>, String) = sqlx::query_as(
+        "SELECT languages, texts FROM bot_versions
+         WHERE number = coalesce($1, (SELECT version FROM bot_live WHERE id = 1))",
+    )
+    .bind(number)
+    .fetch_one(conn)
+    .await?;
+    Content::read(languages, texts.as_bytes())
+}
+
+/// Refuse (`Discarded`) si le futur contenu remettrait en ligne un écart encore marqué. Un écart dont l'élément a
+/// exactement la valeur de la version en ligne est annulé ; toute autre valeur, même corrigée, attend une confirmation :
+/// elle a pu être écrite avant le retour, à partir du texte fautif. Rend les marques à garder après la mise en ligne :
+/// celles d'un texte de réponse que ce contenu ne montre pas, et qui reviendrait sinon sans confirmation le jour où la
+/// réponse est citée de nouveau ; il se compare alors à la version de son retour.
+pub(crate) async fn kept_marks(
+    tx: &mut Transaction<'_, Postgres>,
+    languages: &[String],
+    next: &[u8],
+) -> Result<Vec<i64>, BotStoreError> {
     let left = discarded(tx).await?;
     if left.is_empty() {
-        return Ok(false);
+        return Ok(Vec::new());
     }
-    let live: String =
-        sqlx::query_scalar("SELECT v.texts FROM bot_live l JOIN bot_versions v ON v.number = l.version WHERE l.id = 1")
-            .fetch_one(&mut **tx)
-            .await?;
-    let changes = marks(live.as_bytes(), next)?;
-    Ok(left.iter().any(|d| changes.iter().any(|m| still(d, m))))
+    let live = content_at(tx, None).await?;
+    // Presque toujours un seul retour ; une marque gardée peut venir d'un retour plus ancien.
+    let mut backs: BTreeMap<i64, Content> = BTreeMap::new();
+    for d in left.iter().filter(|d| d.response.is_some()) {
+        if let Entry::Vacant(slot) = backs.entry(d.version) {
+            slot.insert(content_at(tx, Some(d.version)).await?);
+        }
+    }
+    let next = Content::read(languages.to_vec(), next)?;
+    let changes = marks(&live, &next)?;
+    let mut kept = Vec::new();
+    for d in &left {
+        let blocks = if let (Some(response), Some(lang)) = (&d.response, &d.lang) {
+            let text = next.text(response, lang);
+            if text.is_none() {
+                kept.push(d.id);
+            }
+            text.is_some() && text != live.text(response, lang).or_else(|| backs.get(&d.version)?.text(response, lang))
+        } else {
+            changes.iter().any(|m| still(d, m))
+        };
+        if blocks {
+            return Err(BotStoreError::Discarded);
+        }
+    }
+    Ok(kept)
 }
 
 /// Vrai si l'écart `m` du futur contenu garde active la marque `d` : le même écart, ou, sur le même bloc, un changement
@@ -274,13 +432,8 @@ pub(crate) async fn blocked(tx: &mut Transaction<'_, Postgres>, next: &[u8]) -> 
 /// ils changent, le texte fautif peut rester sans que le même écart se voie. Retirer le bloc, lui, suffit.
 fn still(d: &Discarded, m: &Mark) -> bool {
     let reshaped = |change: &str| matches!(change, "kind" | "links");
-    let same = m.change == d.change
-        && (m.flow, m.block, m.button) == (d.flow, d.block, d.button)
-        && m.place == d.place.as_deref()
-        && m.response == d.response
-        && m.lang == d.lang;
     let same_block = d.block.is_some() && m.block == d.block && m.change != "block_removed";
-    same || same_block && (reshaped(m.change) || reshaped(&d.change))
+    same(d, m) || same_block && (reshaped(m.change) || reshaped(&d.change))
 }
 
 /// Un écart écarté par le retour : codes et identifiants, jamais de texte.
@@ -296,13 +449,20 @@ struct Mark {
 }
 
 /// Les écarts de la version remise (`restored`) au contenu des changements en attente sans leurs gestes (`pending`) :
-/// ceux du graphe, puis chaque texte de réponse citée par les deux qui diffère dans une langue. Les liens ne sont pas
-/// relus : ce contenu peut en citer un sorti de la liste, et c'est souvent la raison du retour.
-fn marks(restored: &[u8], pending: &[u8]) -> Result<Vec<Mark>, BotStoreError> {
-    let (before, old) = bot_format::read_graph_for_compare(restored).map_err(|_| BotStoreError::Corrupt)?;
-    let (after, new) = bot_format::read_graph_for_compare(pending).map_err(|_| BotStoreError::Corrupt)?;
-    let mut out: Vec<Mark> = compare(&before, &after).into_iter().map(mark).collect::<Result<_, _>>()?;
-    for (id, texts) in &new {
+/// ceux du graphe, chaque langue servie d'un seul côté, puis chaque texte de réponse citée par les deux qui diffère dans
+/// une langue. Les liens ne sont pas relus : ce contenu peut en citer un sorti de la liste, et c'est souvent la raison du
+/// retour.
+fn marks(restored: &Content, pending: &Content) -> Result<Vec<Mark>, BotStoreError> {
+    let (old, new) = (&restored.responses, &pending.responses);
+    let mut out: Vec<Mark> =
+        compare(&restored.graph, &pending.graph).into_iter().map(mark).collect::<Result<_, _>>()?;
+    let only = |a: &Content, b: &Content| -> Vec<String> {
+        a.languages.iter().filter(|l| !b.languages.contains(l)).cloned().collect()
+    };
+    for lang in only(pending, restored).into_iter().chain(only(restored, pending)) {
+        out.push(Mark { change: "language", lang: Some(lang), ..Mark::default() });
+    }
+    for (id, texts) in new {
         let Some((_, kept)) = old.iter().find(|(o, _)| o == id) else { continue };
         let mut langs: Vec<&String> = texts.iter().chain(kept).map(|(l, _)| l).collect();
         langs.sort();

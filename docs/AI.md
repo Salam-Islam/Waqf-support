@@ -138,12 +138,19 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   ligne suivante. Les heures en lettres d'une autre langue que ces trois ne sont pas vues.
   « deux heures » est lu comme une heure même pour une durée. Un chiffre d'une autre écriture que latine ou arabe compte pour une heure.
 - **V6, V7** : listes de mots, en français, anglais et arabe seulement. Dans une réponse, « compte » et « mosquée » doivent être à trois mots l'un
-  de l'autre au plus ; dans une question, n'importe où. `ai::guard::question` regarde aussi la question masquée, à appeler avant le
-  modèle : avis religieux, compte de mosquée, heure d'une prière (« à quelle heure est… », pas « les horaires sont faux sur mon écran »).
+  de l'autre au plus ; dans une question, n'importe où. `ai::guard::question` regarde aussi la question, **non masquée** (un contact
+  nommé « Mosquée … » serait caché par son repère), avant le modèle ; la réponse est lue avec et sans ses repères : avis religieux, compte de mosquée, heure d'une prière (« à quelle heure est… », pas « les horaires sont faux sur mon écran »).
 - **V8** : langue déclarée, langue détectée, et écriture (latine ou arabe). À partir de 40 lettres, un texte que la détection ne reconnaît pas est
   refusé si elle connaît la langue demandée ; plus court, il passe.
 - **V9** : une date longue (`16/12/2026`) est lue comme un numéro et bloque aussi.
 - Doute = blocage : ces règles arrêtent des réponses justes ; à mesurer avec le jeu doré (P6-T6).
+
+**Chemin d'un brouillon : existe (P6-T5b1), rien ne l'appelle encore** (`ai::draft`). `screen` nettoie et masque la question, puis écarte un sujet
+réservé **avant** la recherche des sources ; la garde lit aussi la partie que le modèle ne recevra pas (jusqu'à `AI_REDACT_MAX_CHARS`),
+et `write` la vérifie encore.
+`write` assemble le contexte avec le gabarit `RULES` (version `RULES_VERSION`, à garder avec le brouillon), appelle le modèle **une seule fois** sous
+budget, puis `verify`. Pas de second essai : sans source, réponse refusée, panne ou budget épuisé donnent `NoDraft`, qui nomme la cause sans contenu,
+et l'agent écrit lui-même. `Written::question_cut` dit à l'agent que la fin de la question n'a pas été lue par le modèle.
 
 ## 5. Protection des données envoyées au LLM
 - **Masquage avant envoi** (`ai::redact`) : emails → `[EMAIL_1]`, téléphones → `[TEL_1]`, URLs avec jetons → `[URL_1]`, IBAN et cartes → `[NUM_1]`, IP → `[IP_1]`, personnes → `[FEMME_1]`, `[HOMME_1]` ou `[PERSONNE_1]`, adresses postales → `[ADR_1]`, mots de passe et codes secrets → `[SECRET_1]`. La correspondance reste en mémoire, pour réinjecter dans le brouillon côté agent seulement.
