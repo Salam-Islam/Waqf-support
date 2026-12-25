@@ -451,6 +451,30 @@ async fn ac_p5_t3_import_refused_whole() -> R {
     Ok(())
 }
 
+/// Une réponse peut atteindre exactement le nombre de langues permis.
+#[tokio::test]
+async fn ac_p5_t3_import_fills_last_language() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    online(&pool).await?;
+    run(
+        &pool,
+        &format!(
+            "INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at, source_fr_revision)
+             SELECT '{R1}', chr(113 + n / 26) || chr(97 + n % 26), 1, 'x', '{OTHER}', now(), 1
+             FROM generate_series(1, {}) n",
+            limits::RESPONSE_LANGUAGES_MAX - 3
+        ),
+    )
+    .await?;
+    let last = file(vec![cited(R1, "Connexion", false, &[("fr", "Texte."), ("en", "Text.")])?])?;
+    let sent = send(&pool, 2, Some(1), &last).await??;
+    assert_eq!((sent.created, sent.revised), (0, 1));
+    assert_eq!(text(&pool, R1, "en").await?.as_deref(), Some("Text."));
+    let langs = count(&pool, "SELECT count(DISTINCT lang) FROM response_revisions").await?;
+    assert_eq!(langs, i64::try_from(limits::RESPONSE_LANGUAGES_MAX)?);
+    Ok(())
+}
+
 /// V1 : un import ne dispense pas de la deuxième personne. Une réponse que le fichier marque « procédure officielle »,
 /// créée ou déjà en ligne, demande l'accord à la mise en ligne ; une réponse neuve sans marque, non.
 #[tokio::test]
