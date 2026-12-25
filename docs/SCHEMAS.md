@@ -183,7 +183,7 @@ flowchart TD
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG, avec sa vignette JPEG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `bot-first-version`, `audit-check`, `images-retry` | tout |
-| `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, assemblage du contexte (sources entre marqueurs, P6-T2a), faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
+| `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, assemblage du contexte (sources entre marqueurs, P6-T2a), contrat de sortie et vérifications (P6-T5a), faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
 | `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; rendu d'un article en HTML sûr (`article_html`) ; reste de la base de connaissances prévu (P4) | aucun |
 | `sim` | Simulation (P2-T1, de développement seulement, jamais dans `app`) : trait `Repo` (le seul du dépôt) et `MemoryRepo`, qui passe la même batterie de contrat que `PgRepo` (`sim/tests/contract.rs`) ; simulateur à graine `sim::world` (P2-T1b, `just sim SEED=…`) ; rejeu du vrai code de `store` et `jobs` sur PostgreSQL, comparé au modèle (P2-T1c1, `just sim-pg`), et croisé avec un second processus (P2-T1c2) | aucun |
@@ -939,8 +939,8 @@ erDiagram
   }
 ```
 
-**Bot** (P5-T3a) : versions en ajout seul, un pointeur (une ligne, créée arrêtée et sans version), les changements en attente
-(une ligne, plan au format du fichier d'échange) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte) ;
+**Bot** (P5-T3a, format 2 depuis P5-T3e) : versions en ajout seul, un pointeur (une ligne, créée arrêtée et sans version), les changements en attente
+(une ligne, graphe au format du fichier d'échange, prochains identifiants de bloc `next_id` et de parcours `next_flow`) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte) ;
 les écarts marqués par le dernier retour arrière (P5-T3b4b), qui bloquent la mise en ligne tant qu'il en reste.
 
 ```mermaid
@@ -954,7 +954,6 @@ erDiagram
   bot_versions {
     bigint number PK
     text origin
-    text plan
     text texts
     bytea content_digest
     uuid author_id FK
@@ -971,6 +970,7 @@ erDiagram
     smallint id PK
     bigint revision
     bigint next_id
+    bigint next_flow
     text plan
     bigint base_version FK
   }
@@ -986,7 +986,10 @@ erDiagram
     bigint id PK
     bigint version FK
     text change
-    bigint topic
+    bigint flow
+    bigint block
+    text place
+    smallint button
     uuid response_id
     text lang
   }

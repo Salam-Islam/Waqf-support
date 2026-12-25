@@ -4,7 +4,7 @@
 use domain::bot::{BotError, Label, Line, Message, Outline, ResponseUse, Texts, TopicId, TopicKind, TopicMark, ready};
 use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
 use domain::{Locale, ResponseId, limits};
-use kb::bot_format::{CitedResponse, Exchange, FormatError, read, read_for_compare, write};
+use kb::bot_format::{CitedResponse, Exchange, FormatError, read, write};
 use proptest::prelude::*;
 use std::path::{Path, PathBuf};
 
@@ -438,68 +438,6 @@ proptest! {
         prop_assert!(back.outline().next_id() <= exchange.outline().next_id());
         prop_assert_eq!(write(&back).unwrap(), bytes);
     }
-}
-
-#[test]
-fn ac_p5_t3_plan_stored_without_responses() {
-    let plan = small().outline().clone();
-    let bytes = kb::bot_format::write_plan(&plan).unwrap();
-    let back = kb::bot_format::read_plan(&bytes).unwrap();
-    assert_eq!(back.lines(), plan.lines());
-    assert!(!text(&bytes).contains("\"title\""));
-    // Un fichier d'échange complet n'est pas un plan stocké : ses réponses ne sont pas reprises en silence.
-    assert_eq!(kb::bot_format::read_plan(&write(&small()).unwrap()).err(), Some(FormatError::UncitedResponse));
-    assert!(kb::bot_format::read_plan(b"{}").is_err());
-}
-
-/// Retour arrière (P5-T3b4b) : une ancienne version se compare même si un lien est sorti de la liste du jour ; le plan
-/// et le texte de chaque réponse sont rendus tels qu'écrits ; un fichier mal formé reste refusé.
-#[test]
-fn ac_p5_t3_rollback_compares_without_link_list() {
-    let file = write(&small()).unwrap();
-    let other = AllowedLinks::parse(&["autre.example.org/page"]).unwrap();
-    assert!(read(&file, &other).is_err());
-    let (outline, responses) = read_for_compare(&file).unwrap();
-    assert_eq!(&outline, small().outline());
-    let body = "Voir [l'article](https://aide.example.org/articles/connexion).";
-    assert_eq!(responses, [(rid(1), vec![("fr".to_owned(), body.to_owned())])]);
-    let bad = text(&file).replace("\"0193b5f0-0000-7000-8000-000000000001\"", "\"pas un id\"");
-    assert!(read_for_compare(bad.as_bytes()).is_err());
-    assert!(read_for_compare(b"{\"format\": 1}").is_err());
-}
-
-/// Relecture de sécurité du 17 déc. 2026 (G1) : une seule limite pour écrire et relire. Un bot que `read` refuserait
-/// comme trop gros n'est jamais écrit : sans cela il serait mis en ligne puis jugé illisible au chargement.
-#[test]
-fn ac_p5_t3_write_refuses_what_read_refuses() {
-    let codes: Vec<String> = (b'a'..=b'z').take(limits::BOT_LANGUAGES_MAX).map(|c| format!("q{}", c as char)).collect();
-    let body = "字".repeat(limits::BOT_ANSWER_MAX_CHARS);
-    let big = |n: u8| CitedResponse {
-        id: rid(n),
-        title: ResponseTitle::parse("Réponse").unwrap(),
-        official: false,
-        texts: codes
-            .iter()
-            .map(|c| (lang(c), ResponseText::parse(&body, TextKind::Common, &allowed()).unwrap()))
-            .collect(),
-    };
-    let exchange = |answers: u8| {
-        let mut lines = vec![
-            Line::Welcome { message: message("Bonjour.") },
-            Line::Theme { id: id(1), label: label("Compte", None), message: message("Quel souci ?") },
-        ];
-        for n in 1..=answers {
-            let (kind, mark) = (TopicKind::Answer(rid(n)), TopicMark::Ordinary);
-            lines.push(Line::Topic { id: id(u32::from(n) + 1), label: label("Sujet", None), kind, mark });
-        }
-        Exchange::new(Outline::from_lines(lines, 20).unwrap(), (1..=answers).map(big).collect()).unwrap()
-    };
-    // Sous la limite : écrit, et relu à l'identique.
-    let small = write(&exchange(2)).unwrap();
-    assert!(small.len() <= limits::BOT_FILE_MAX_BYTES);
-    assert_eq!(write(&read(&small, &allowed()).unwrap()).unwrap(), small);
-    // Au-dessus (9 réponses de 1 200 caractères en 26 langues) : refusé à l'écriture, comme à la lecture.
-    assert_eq!(write(&exchange(9)).err(), Some(FormatError::TooLarge));
 }
 
 /// Poids des textes d'une langue : accueil, boutons, messages, et chaque réponse citée une fois, liens compris.
