@@ -71,11 +71,11 @@ async fn setup(pool: &PgPool, version: bool) -> R {
              SELECT 2, 'publish', '{fr}', '{}', t, c,
                     sha256(convert_to('waqf-bot-version/1' || chr(10) || '2' || chr(10) || 'publish' || chr(10), 'UTF8') || c),
                     $1::uuid, now()
-             FROM (SELECT t, sha256(convert_to('waqf-bot-content/format-1' || chr(10) || 'fr,' || chr(10) || t, 'UTF8')) AS c
+             FROM (SELECT t, sha256(convert_to('waqf-bot-content/format-2' || chr(10) || 'fr,' || chr(10) || t, 'UTF8')) AS c
                    FROM (SELECT $2::text AS t) AS texts) AS content",
         )
         .bind(AGENT)
-        .bind(r#"{"format":1,"welcome":{"fr":"Bonjour."},"themes":[],"responses":[]}"#)
+        .bind(r#"{"format":2,"flows":[{"id":1,"name":"Accueil","kind":"default","blocks":[{"id":1,"type":"start","next":2},{"id":2,"type":"team"}]}],"responses":[]}"#)
         .execute(pool)
         .await?;
         sqlx::query("UPDATE bot_live SET version = 2, state = 'running'").execute(pool).await?;

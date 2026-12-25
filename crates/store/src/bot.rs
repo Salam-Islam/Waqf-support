@@ -1,13 +1,13 @@
-//! Stockage du bot (P5-T3a, BOT §5) : changements en attente (une ligne, plan au format du fichier d'échange sans
-//! réponses), gestes depuis la version en ligne, pointeur. Chaque geste est décidé par `domain::bot::Draft::decide`,
+//! Stockage du bot (P5-T3a et P5-T3e, BOT §5) : changements en attente (une ligne, graphe au format 2 du fichier
+//! d'échange sans réponses), gestes depuis la version en ligne, pointeur. Chaque geste est décidé par `GraphDraft::decide`,
 //! puis écrit avec son code et sa cible dans la même transaction ; un geste rejoué (même identifiant) n'a pas de second
 //! effet ; une révision périmée est refusée sans rien écraser. Chaque geste exige `CanEditBot` (D10) ; la clé d'accès
-//! s'ajoute aux gestes qui en demandent une en P5-T3c. Le plan relu passe toujours par le domaine.
+//! s'ajoute aux gestes qui en demandent une en P5-T3c. Le graphe relu passe toujours par le domaine.
 
 use domain::authz::CanEditBot;
-use domain::bot::{BotError, Draft, Edit, Outline};
+use domain::bot::graph::{Graph, GraphDraft, GraphOp, GraphOpError};
 use domain::{AgentId, BotOpId, Timestamp, limits};
-use kb::bot_format::{self, FORMAT, FormatError};
+use kb::bot_format::{self, FormatError, GRAPH_FORMAT};
 use sqlx::{Connection, PgConnection};
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -20,8 +20,11 @@ pub enum BotStoreError {
     #[error("révision périmée")]
     Conflict,
     #[error("geste refusé : {0}")]
-    Edit(BotError),
-    /// Plan, ou fichier des textes d'une version, au-delà de `BOT_FILE_MAX_BYTES` ; ou trop de langues servies.
+    Edit(GraphOpError),
+    /// Restauration demandée hors de la pile d'annulation du serveur (P5-T6).
+    #[error("une restauration ne vient que de l'annulation")]
+    Restore,
+    /// Graphe, ou fichier des textes d'une version, au-delà de `BOT_FILE_MAX_BYTES` ; ou trop de langues servies.
     #[error("bot trop gros")]
     TooLarge,
     /// `BOT_DRAFT_OPS_MAX` gestes depuis la version en ligne : il faut mettre en ligne ou repartir de la version.
@@ -101,36 +104,39 @@ pub async fn live(conn: &mut PgConnection) -> Result<Live, BotStoreError> {
 }
 
 /// Les changements en attente, relus par le domaine ; `None` avant le premier import ou le départ du modèle.
-pub async fn draft(conn: &mut PgConnection) -> Result<Option<Draft>, BotStoreError> {
-    let row: Option<(i32, i64, i64, String)> =
-        sqlx::query_as("SELECT format, revision, next_id, plan FROM bot_draft WHERE id = 1")
+pub async fn draft(conn: &mut PgConnection) -> Result<Option<GraphDraft>, BotStoreError> {
+    let row: Option<(i32, i64, i64, i64, String)> =
+        sqlx::query_as("SELECT format, revision, next_id, next_flow, plan FROM bot_draft WHERE id = 1")
             .fetch_optional(&mut *conn)
             .await?;
     row.map(read).transpose()
 }
 
 /// Les changements en attente, verrouillés jusqu'à la fin de la transaction (mise en ligne).
-pub(crate) async fn draft_locked(conn: &mut PgConnection) -> Result<Draft, BotStoreError> {
-    let row: Option<(i32, i64, i64, String)> =
-        sqlx::query_as("SELECT format, revision, next_id, plan FROM bot_draft WHERE id = 1 FOR UPDATE")
+pub(crate) async fn draft_locked(conn: &mut PgConnection) -> Result<GraphDraft, BotStoreError> {
+    let row: Option<(i32, i64, i64, i64, String)> =
+        sqlx::query_as("SELECT format, revision, next_id, next_flow, plan FROM bot_draft WHERE id = 1 FOR UPDATE")
             .fetch_optional(&mut *conn)
             .await?;
     row.map(read).transpose()?.ok_or(BotStoreError::NoDraft)
 }
 
-fn read((format, revision, next_id, plan): (i32, i64, i64, String)) -> Result<Draft, BotStoreError> {
-    if u32::try_from(format).ok() != Some(FORMAT) {
+/// Les compteurs viennent de la base, jamais du graphe : un identifiant retiré n'est jamais rendu.
+fn read(
+    (format, revision, next_block, next_flow, plan): (i32, i64, i64, i64, String),
+) -> Result<GraphDraft, BotStoreError> {
+    if u32::try_from(format).ok() != Some(GRAPH_FORMAT) {
         return Err(BotStoreError::Corrupt);
     }
-    let outline = bot_format::read_plan(plan.as_bytes()).map_err(|_| BotStoreError::Corrupt)?;
-    let next_id = u32::try_from(next_id).map_err(|_| BotStoreError::Corrupt)?;
-    let outline = Outline::from_lines(outline.lines(), next_id).map_err(|_| BotStoreError::Corrupt)?;
-    Ok(Draft::new(outline, u64::try_from(revision).map_err(|_| BotStoreError::Corrupt)?))
+    let graph = bot_format::read_graph_plan(plan.as_bytes()).map_err(|_| BotStoreError::Corrupt)?;
+    let next = |n: i64| u32::try_from(n).map_err(|_| BotStoreError::Corrupt);
+    let revision = u64::try_from(revision).map_err(|_| BotStoreError::Corrupt)?;
+    GraphDraft::new(graph, revision, next(next_block)?, next(next_flow)?).map_err(|_| BotStoreError::Corrupt)
 }
 
-/// Le plan au format du stockage, refusé au-delà de `BOT_FILE_MAX_BYTES`.
-fn plan_json(outline: &Outline) -> Result<String, BotStoreError> {
-    let bytes = bot_format::write_plan(outline).map_err(|e| match e {
+/// Le graphe au format du stockage, refusé au-delà de `BOT_FILE_MAX_BYTES`.
+fn plan_json(graph: &Graph) -> Result<String, BotStoreError> {
+    let bytes = bot_format::write_graph_plan(graph).map_err(|e| match e {
         FormatError::TooLarge => BotStoreError::TooLarge,
         _ => BotStoreError::Corrupt,
     })?;
@@ -160,10 +166,10 @@ pub async fn start(
     conn: &mut PgConnection,
     editor: &CanEditBot,
     op: BotOpId,
-    outline: &Outline,
+    first: &GraphDraft,
     now: Timestamp,
-) -> Result<Draft, BotStoreError> {
-    let plan = plan_json(outline)?;
+) -> Result<GraphDraft, BotStoreError> {
+    let plan = plan_json(first.graph())?;
     let mut tx = conn.begin().await?;
     // Le pointeur sert de verrou : deux départs simultanés passent l'un après l'autre.
     sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut *tx).await?;
@@ -178,12 +184,13 @@ pub async fn start(
         return Err(BotStoreError::Started);
     }
     sqlx::query(
-        "INSERT INTO bot_draft (id, format, revision, next_id, plan, updated_by, updated_at)
-         VALUES (1, $1, 0, $2, $3, $4::uuid,
-                 to_timestamp(0) + ($5 / 1000000) * interval '1 second' + ($5 % 1000000) * interval '1 microsecond')",
+        "INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at)
+         VALUES (1, $1, 0, $2, $3, $4, $5::uuid,
+                 to_timestamp(0) + ($6 / 1000000) * interval '1 second' + ($6 % 1000000) * interval '1 microsecond')",
     )
-    .bind(i32::try_from(FORMAT).map_err(|_| BotStoreError::Corrupt)?)
-    .bind(i64::from(outline.next_id()))
+    .bind(i32::try_from(GRAPH_FORMAT).map_err(|_| BotStoreError::Corrupt)?)
+    .bind(i64::from(first.next_block()))
+    .bind(i64::from(first.next_flow()))
     .bind(&plan)
     .bind(editor.agent().as_uuid().to_string())
     .bind(now.as_unix_micros())
@@ -192,7 +199,8 @@ pub async fn start(
     let step = Step { author: editor.agent(), op, revision: 0, code: "start", target: None, previous: None, now };
     record(&mut tx, step).await?;
     tx.commit().await?;
-    Ok(Draft::new(outline.clone(), 0))
+    // Révision 0, quelle que soit celle donnée : c'est ce que la base relira.
+    GraphDraft::new(first.graph().clone(), 0, first.next_block(), first.next_flow()).map_err(BotStoreError::Edit)
 }
 
 /// Applique un geste aux changements en attente lus à la révision `expected`.
@@ -201,33 +209,37 @@ pub async fn apply(
     editor: &CanEditBot,
     op: BotOpId,
     expected: u64,
-    edit: Edit,
+    edit: GraphOp,
     now: Timestamp,
-) -> Result<Draft, BotStoreError> {
+) -> Result<GraphDraft, BotStoreError> {
+    if edit.is_restore() {
+        return Err(BotStoreError::Restore);
+    }
     let mut tx = conn.begin().await?;
-    let row: Option<(i32, i64, i64, String)> =
-        sqlx::query_as("SELECT format, revision, next_id, plan FROM bot_draft WHERE id = 1 FOR UPDATE")
+    let row: Option<(i32, i64, i64, i64, String)> =
+        sqlx::query_as("SELECT format, revision, next_id, next_flow, plan FROM bot_draft WHERE id = 1 FOR UPDATE")
             .fetch_optional(&mut *tx)
             .await?;
     let before = row.map(read).transpose()?.ok_or(BotStoreError::NoDraft)?;
-    let (code, target) = (edit.code(), edit.target().map(|t| i64::from(t.get())));
+    let (code, target) = (edit.code(), edit.target().map(i64::from));
     if replayed(&mut tx, op, (code, target, editor.agent())).await? {
         return Ok(before);
     }
     if before.revision() != expected {
         return Err(BotStoreError::Conflict);
     }
-    let after = before.decide(edit).map_err(BotStoreError::Edit)?;
-    let previous = plan_json(before.outline())?;
-    let revision = i64::try_from(after.revision()).map_err(|_| BotStoreError::Edit(BotError::Exhausted))?;
+    let (after, _) = before.decide(edit).map_err(BotStoreError::Edit)?;
+    let previous = plan_json(before.graph())?;
+    let revision = i64::try_from(after.revision()).map_err(|_| BotStoreError::Edit(GraphOpError::Exhausted))?;
     sqlx::query(
-        "UPDATE bot_draft SET revision = $1, next_id = $2, plan = $3, updated_by = $4::uuid,
-                updated_at = to_timestamp(0) + ($5 / 1000000) * interval '1 second' + ($5 % 1000000) * interval '1 microsecond'
+        "UPDATE bot_draft SET revision = $1, next_id = $2, next_flow = $3, plan = $4, updated_by = $5::uuid,
+                updated_at = to_timestamp(0) + ($6 / 1000000) * interval '1 second' + ($6 % 1000000) * interval '1 microsecond'
          WHERE id = 1",
     )
     .bind(revision)
-    .bind(i64::from(after.outline().next_id()))
-    .bind(plan_json(after.outline())?)
+    .bind(i64::from(after.next_block()))
+    .bind(i64::from(after.next_flow()))
+    .bind(plan_json(after.graph())?)
     .bind(editor.agent().as_uuid().to_string())
     .bind(now.as_unix_micros())
     .execute(&mut *tx)
@@ -249,7 +261,7 @@ struct Step {
     now: Timestamp,
 }
 
-/// Écrit un geste, puis n'y garde le plan d'avant que pour les `BOT_UNDO_MAX` derniers.
+/// Écrit un geste, puis n'y garde le graphe d'avant que pour les `BOT_UNDO_MAX` derniers.
 async fn record(conn: &mut PgConnection, step: Step) -> Result<(), BotStoreError> {
     let Step { author, op, revision, code, target, previous, now } = step;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_draft_ops").fetch_one(&mut *conn).await?;

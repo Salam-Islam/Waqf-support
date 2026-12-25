@@ -165,9 +165,15 @@ CREATE TABLE sessions (
 -- dernière vue de chaque compte (dernière activité, page « Équipe ») ; une invitation, utilisée ou non, 30 jours après son expiration.
 -- Une session 'recovery' (code de récupération, 15 min) ne sert qu'à ajouter une passkey : `authn` la refuse ailleurs.
 
--- État : Existe (migration 0001). Destination d'une règle de répartition (P1-T13e) ; rien ne l'écrit avant P2-T25a.
-CREATE TABLE teams (id uuid PRIMARY KEY DEFAULT uuidv7(), name text NOT NULL UNIQUE);
--- État : Existe (migration 0001). Lue à chaque arrivée par `store::routing` (P1-T13e) ; rien ne l'écrit avant P2-T25a.
+-- État : Existe (migrations 0001 et 0124, P2-T25a, `store::teams`). Destinations d'une règle de répartition (F-COLLAB-6).
+CREATE TABLE teams (
+  id         uuid PRIMARY KEY DEFAULT uuidv7(),
+  name       text NOT NULL CHECK (name ~ '^[^[:cntrl:]]{1,60}$'),
+  version    bigint NOT NULL DEFAULT 1,              -- refuse l'enregistrement d'une page périmée
+  retired_at timestamptz                             -- retirée : sans membre, son nom est libre
+);
+CREATE UNIQUE INDEX teams_active_name ON teams (lower(name)) WHERE retired_at IS NULL;
+-- État : Existe (migration 0001). Membres : des agents assignables quand on les choisit ; relus à chaque répartition.
 CREATE TABLE team_members (team_id uuid REFERENCES teams(id) ON DELETE CASCADE,
                            agent_id uuid REFERENCES agents(id) ON DELETE CASCADE,
                            PRIMARY KEY (team_id, agent_id));
@@ -905,7 +911,7 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 
 -- État : jamais créée, REMPLACÉE par les tables bot_* ci-dessous (ADR 0016, BOT §5).
 
--- État : Prévu (ADR 0019, BOT §16, P5-T3) : bot_draft et bot_versions passent au format 2 (graphe de parcours et de blocs) ;
+-- État : Prévu (ADR 0019, BOT §16) :
 --   bot_layout (positions logiques et notes par parcours, hors empreinte, sans audit, JSON ≤ 64 Kio),
 --   bot_flow_stops (arrêt d'un parcours, motif en liste fermée) ; compteurs par bloc (P5-T8). La délégation
 --   (ancienne P5-T13) devient les droits en plus bot_publish et bot_resume de agent_grants (P5-T14b).
@@ -917,8 +923,7 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 -- bot_live      : une ligne (id = 1), version → bot_versions, state (running|stopped), jamais en marche sans version ;
 --                 insérée « stopped » sans version par la migration. app_rw : SELECT, UPDATE de version et d'état.
 -- bot_draft     : une ligne (id = 1), format, revision, next_id, base_version, plan (format du fichier d'échange sans
---                 réponses, en text octet pour octet, ≤ 512 Kio), updated_by, updated_at.
---                 Relue par kb::bot_format::read_plan puis le domaine.
+--                 réponses, en text octet pour octet, ≤ 4 Mio depuis 0128), updated_by, updated_at.
 -- bot_draft_ops : un geste par ligne, op_id UNIQUE (rejeu sans effet), revision, gesture, target, author_id, created_at,
 --                 previous (plan d'avant, gardé pour les 50 derniers gestes seulement). Vidée à la mise en ligne (P5-T3b).
 -- 0041 (P5-T3b2) : bot_versions.op_id uuid UNIQUE, identifiant de l'opération de mise en ligne (rejeu sans seconde version),
@@ -937,6 +942,12 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 -- 0047 (P5-T3, X39) : bot_live.instance, empreinte « système/ligne de temps/base » de l'instance PostgreSQL qui sert la
 --                 base, relevée au démarrage (store::bot_live::check_instance) ; un écart (restauration) arrête le bot.
 --                 app_rw : UPDATE de la colonne.
+-- 0128 (P5-T3e) : format 2, le graphe (ADR 0019). bot_draft : format ≥ 2, next_id = prochain bloc, next_flow = prochain
+--                 parcours (jamais reculés), plan ≤ 4 Mio, relu par kb::bot_format::read_graph_plan puis le domaine.
+--                 bot_versions.texts = fichier au format 2 ; plan n'est plus écrit (vide), à retirer une version plus tard.
+--                 bot_discarded : change (flow_added|flow_removed|flow_moved|flow_name|flow_kind|block_order|block_added|
+--                 block_removed|kind|links|text|response), une seule cible parmi flow, block et response_id, place
+--                 (block|button) et button (rang) pour « text » ; topic n'est plus écrit, à retirer une version plus tard.
 
 -- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),
@@ -1090,6 +1101,18 @@ emails encore sans issue dans `inbound_outcomes`.
 
 Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`), brouillons, réponses jamais parties, messages d'un autre contact, noms des agents, priorité, suivi et échéances. Refus : contact inconnu, effacé, ou fusionné dans un autre
 (l'erreur dit lequel exporter). Au-delà d'une borne `CONTACT_EXPORT_*`, rien n'est écrit.
+
+## Export complet de portabilité (SPEC F-GDPR-3)
+
+**Existe en partie (P2-T13a)** : `store::full_export::write_database` (capacité `CanExportEverything`, D21) ; rien ne l'appelle encore. Format
+`full-export-v1`, dans un dossier vide :
+- `<table>.jsonl` : une ligne JSON par ligne de la table (`to_jsonb` de PostgreSQL : `bytea` en `\x…`, dates ISO 8601), colonnes calculées comprises ;
+- `manifest.json`, écrit en dernier (absent : export incomplet) : `format`, `exported_at_unix_micros`, `tables` (`table`, `rows`, `sha256` du fichier) et
+  `left_out` (`table`, `reason`).
+
+Toute table du schéma `public` (sauf `_sqlx_migrations`, tenue par sqlx) est dans `TABLES` ou dans `LEFT_OUT` avec sa raison : secrets (sessions, codes de secours, invitations, liens de suivi), clés
+d'accès liées au domaine, et tables éphémères. Le journal d'audit (schéma `audit`) a son propre export signé. Contrairement à l'export d'un contact, celui-ci
+contient tout : notes internes, brouillons, noms des agents. **Prévu** : contenus de `blob_dir` (T13b), import (T13c), écran (T13d).
 
 ## Liste d'effacement RGPD (SPEC F-CONTACT-4)
 

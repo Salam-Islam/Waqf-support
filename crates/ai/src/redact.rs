@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
+use domain::EmailAddress;
 use domain::limits;
 use domain::response::{fold, forbidden, web_like};
 
@@ -67,8 +68,9 @@ impl Redacted {
         Self { checked: Some(proof), ..self }
     }
 
-    pub(crate) fn checked(&self) -> Option<Passed> {
-        self.checked
+    /// Relu par le second filet ([`crate::detector`]). Ne suffit pas à partir vers un modèle externe (ADR 0026).
+    pub fn is_checked(&self) -> bool {
+        self.checked.is_some()
     }
 
     /// Remet les valeurs d'origine dans le brouillon du modèle, une seule fois ; `[SECRET_n]` y reste un repère. Tout ce
@@ -84,6 +86,25 @@ impl Redacted {
     /// Le texte masqué sans ses repères : ce qui peut servir à une recherche.
     pub(crate) fn without_tags(&self) -> String {
         self.replace_tags(&self.text, |_| Ok(" ")).unwrap_or_default()
+    }
+
+    /// Vrai si une valeur que `draft` ferait revenir est une adresse web, même masquée sous un autre repère (`[EMAIL_1]` pour
+    /// `https://site.example/@nom`).
+    pub(crate) fn brings_link(&self, draft: &str) -> bool {
+        let link = |value: &str| {
+            let value: String = value.chars().map(fold).collect();
+            value.contains("://") || web_like(&value) && EmailAddress::parse(&value).is_err()
+        };
+        let checked = self.replace_tags(draft, |found| match found {
+            Some((_, (kind, value))) if *kind == Kind::Url || link(value) => Err(UnknownTag),
+            _ => Ok(""),
+        });
+        checked.is_err()
+    }
+
+    /// Les règles y ont reconnu un email, un numéro ou une adresse IP (V9). Une date longue compte pour un numéro.
+    pub(crate) fn holds_contact_details(&self) -> bool {
+        self.originals.values().any(|(kind, _)| matches!(kind, Kind::Email | Kind::Ip | Kind::Phone | Kind::Number))
     }
 
     /// Texte d'origine, secrets compris : preuve que le masquage ne perd rien.
