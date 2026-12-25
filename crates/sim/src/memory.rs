@@ -89,7 +89,8 @@ impl Row {
         let (language, version) = (next.language().cloned(), next.version());
         let (status, assignee, priority) = (next.status(), next.assignee(), next.priority());
         let conversation = Conversation::restore(id, status, assignee, priority, &tags, language, version)
-            .map_err(|_| RepoError::Corrupt)?;
+            .map_err(|_| RepoError::Corrupt)?
+            .in_bulletin(next.bulletin());
         Ok(Self { conversation, since })
     }
 }

@@ -121,9 +121,24 @@ fn shown((lang, text): &(Locale, BulletinText)) -> Shown {
     }
 }
 
+/// Le texte dans la langue de l'écran, sinon le premier.
+fn own<'b>(tr: &i18n::Tr<'_>, bulletin: &'b Bulletin) -> Option<&'b (Locale, BulletinText)> {
+    bulletin.texts.iter().find(|(lang, _)| lang.as_str() == tr.lang()).or_else(|| bulletin.texts.first())
+}
+
+fn title(tr: &i18n::Tr<'_>, bulletin: &Bulletin) -> String {
+    own(tr, bulletin).map(|(_, text)| text.title.as_str().to_owned()).unwrap_or_default()
+}
+
+/// Les bulletins à proposer pour y lier une demande : publiés, en ligne ou clos ; titre et état.
+pub(crate) fn choices(tr: &i18n::Tr<'_>, listed: &[Bulletin], now: Timestamp) -> Vec<(String, String)> {
+    let published = listed.iter().filter(|b| b.state != BulletinState::Draft);
+    let label = |b: &Bulletin| format!("{} ({})", title(tr, b), tr.msg(state_key(b.state, now)));
+    published.map(|b| (b.id.as_uuid().to_string(), label(b))).collect()
+}
+
 fn row(tr: &i18n::Tr<'_>, bulletin: &Bulletin, now: Timestamp) -> Option<Row> {
-    let own = bulletin.texts.iter().find(|(lang, _)| lang.as_str() == tr.lang());
-    let name = own.or_else(|| bulletin.texts.first())?;
+    let name = own(tr, bulletin)?;
     let hours = bulletin.lasts.map_or(0, ExpectedHours::get);
     Some(Row {
         id: bulletin.id.as_uuid().to_string(),

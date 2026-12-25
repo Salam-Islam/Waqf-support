@@ -1,5 +1,5 @@
-//! Gestes en lot de la page « Demandes » (P1-T21e2, SPEC F-SEARCH-3) : « Étiqueter » et « Passer à » sur les lignes
-//! cochées, pour qui peut traiter les demandes (`can_assign`, sinon 403). Chaque demande passe seule par
+//! Gestes en lot de la page « Demandes » (P1-T21e2, SPEC F-SEARCH-3) : « Étiqueter », « Passer à » et « Lier au
+//! bulletin » (P4-T4c) sur les lignes cochées, pour qui peut traiter les demandes (`can_assign`, sinon 403). Chaque demande passe seule par
 //! `domain::decide` et `PgRepo::commit`, avec la version que la page montrait : une demande modifiée entre-temps, déjà
 //! dans cet état ou disparue reste telle quelle sans bloquer les autres. La réponse renvoie (`HX-Redirect`) sur la même
 //! recherche, avec le compte rendu (`did`, `changed`, `same`) que la page affiche.
@@ -9,10 +9,11 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::can_assign;
+use domain::bulletin::BulletinState;
 use domain::conversation::DomainError;
 use domain::decide::{Command, State as Conversation, decide};
 use domain::search::{GroupBy, Period, Pick, PicksError, SearchText, picks};
-use domain::{AgentId, TagId, Timestamp, limits};
+use domain::{AgentId, BulletinId, TagId, Timestamp, limits};
 use store::conversation::{Change, PgRepo, RepoError};
 use store::tags::TagState;
 
@@ -24,6 +25,8 @@ use crate::{AppState, no_store};
 enum Gesture {
     Tag(TagId),
     Assign(AgentId),
+    /// Lier à un bulletin publié (P4-T4c) ; `None` : retirer du bulletin.
+    Bulletin(Option<BulletinId>),
 }
 
 impl Gesture {
@@ -32,6 +35,8 @@ impl Gesture {
         match self {
             Self::Tag(_) => "tag",
             Self::Assign(_) => "assign",
+            Self::Bulletin(Some(_)) => "bulletin",
+            Self::Bulletin(None) => "bulletin-none",
         }
     }
 }
@@ -50,13 +55,14 @@ enum Refusal {
     TooMany,
 }
 
-/// Chaque champ au plus une fois (sauf `pick`), rien d'inconnu ; `do` dit lequel de `tag` ou `agent` est attendu.
+/// Chaque champ au plus une fois (sauf `pick`), rien d'inconnu ; `do` dit lequel de `tag`, `agent` ou `bulletin` est attendu.
 fn fields(body: &[u8]) -> Result<Form, Refusal> {
     let pairs: Vec<_> = url::form_urlencoded::parse(body).take(limits::BULK_FORM_MAX_FIELDS + 1).collect();
     if pairs.len() > limits::BULK_FORM_MAX_FIELDS {
         return Err(Refusal::TooMany);
     }
-    let (mut text, mut by, mut period, mut gesture, mut tag, mut agent) = (None, None, None, None, None, None);
+    let (mut text, mut by, mut period, mut gesture) = (None, None, None, None);
+    let (mut tag, mut agent, mut bulletin) = (None, None, None);
     let mut picks = Vec::new();
     for (key, value) in pairs {
         let value = value.into_owned();
@@ -71,15 +77,22 @@ fn fields(body: &[u8]) -> Result<Form, Refusal> {
             "do" => gesture.replace(value).is_none(),
             "tag" => tag.replace(value).is_none(),
             "agent" => agent.replace(value).is_none(),
+            "bulletin" => bulletin.replace(value).is_none(),
             _ => false,
         };
         if !slot_was_empty {
             return Err(Refusal::Malformed);
         }
     }
-    let gesture = match (gesture.as_deref(), tag, agent) {
-        (Some("tag"), Some(tag), None) => Gesture::Tag(TagId::parse(&tag).map_err(|_| Refusal::Malformed)?),
-        (Some("assign"), None, Some(agent)) => Gesture::Assign(AgentId::parse(&agent).map_err(|_| Refusal::Malformed)?),
+    let gesture = match (gesture.as_deref(), tag, agent, bulletin) {
+        (Some("tag"), Some(tag), None, None) => Gesture::Tag(TagId::parse(&tag).map_err(|_| Refusal::Malformed)?),
+        (Some("assign"), None, Some(agent), None) => {
+            Gesture::Assign(AgentId::parse(&agent).map_err(|_| Refusal::Malformed)?)
+        }
+        (Some("bulletin"), None, None, Some(id)) if id.is_empty() => Gesture::Bulletin(None),
+        (Some("bulletin"), None, None, Some(id)) => {
+            Gesture::Bulletin(Some(BulletinId::parse(&id).map_err(|_| Refusal::Malformed)?))
+        }
         _ => return Err(Refusal::Malformed),
     };
     Ok(Form {
@@ -95,7 +108,8 @@ fn message(state: &AppState, headers: &HeaderMap, code: StatusCode, id: &str) ->
     no_store((code, state.i18n.negotiate(headers).msg(id)).into_response())
 }
 
-/// La cible existe et peut servir : une étiquette active du catalogue, une personne qui peut recevoir des demandes.
+/// La cible existe et peut servir : une étiquette active du catalogue, une personne qui peut recevoir des
+/// demandes, un bulletin publié.
 async fn target_available(state: &AppState, gesture: Gesture) -> Result<bool, RepoError> {
     let mut conn = state.pool.acquire().await?;
     Ok(match gesture {
@@ -108,6 +122,11 @@ async fn target_available(state: &AppState, gesture: Gesture) -> Result<bool, Re
             let wanted = agent.to_string();
             store::agents::assignable(&mut conn).await?.iter().any(|a| a.id == wanted)
         }
+        Gesture::Bulletin(None) => true,
+        Gesture::Bulletin(Some(id)) => store::bulletins::get(&mut conn, id)
+            .await
+            .map_err(|_| RepoError::Corrupt)?
+            .is_some_and(|b| b.state != BulletinState::Draft),
     })
 }
 
@@ -130,6 +149,7 @@ async fn one(
     let command = match gesture {
         Gesture::Tag(tag) => Command::Tag { cap, tag },
         Gesture::Assign(agent) => Command::Assign { cap, agent },
+        Gesture::Bulletin(bulletin) => Command::LinkBulletin { cap, bulletin },
     };
     let decided = match decide(&Conversation::Opened(Box::new(conversation)), command, now) {
         Ok(decided) => decided,
@@ -175,6 +195,7 @@ pub(crate) async fn post(
             let id = match form.gesture {
                 Gesture::Tag(_) => "triage-tag-unavailable",
                 Gesture::Assign(_) => "triage-unknown-agent",
+                Gesture::Bulletin(_) => "search-bulk-bulletin-gone",
             };
             return message(&state, &headers, StatusCode::CONFLICT, id);
         }

@@ -21,6 +21,8 @@ pub enum Change {
     Untagged(TagId),
     Priority(Priority),
     Language(String),
+    /// Liée à un bulletin (`true`), ou plus liée.
+    Bulletin(bool),
     Resolved,
     /// Fin du report, UTC, `AAAA-MM-JJ HH:MI`.
     Snoozed(String),
@@ -53,6 +55,7 @@ struct Row {
     tag_id: Option<String>,
     priority: Option<String>,
     language: Option<String>,
+    linked: bool,
     status: Option<String>,
     until: Option<String>,
 }
@@ -73,6 +76,7 @@ pub(crate) async fn read(
                 (extract(epoch FROM e.at) * 1000000)::bigint AS at_us, e.type AS kind, e.actor_kind,
                 a.display_name AS actor_name, t.display_name AS agent_name, r.name AS rule_name, e.payload->>'tag_id' AS tag_id,
                 e.payload->>'priority' AS priority, e.payload->>'language' AS language,
+                e.payload->>'bulletin_id' IS NOT NULL AS linked,
                 CASE WHEN e.payload->>'status' = 'open'
                      THEN CASE WHEN p.status = 'snoozed' THEN 'woken' ELSE 'reopened' END
                      ELSE e.payload->>'status' END AS status,
@@ -90,7 +94,7 @@ pub(crate) async fn read(
                             ORDER BY q.at DESC, q.id DESC LIMIT 1) p ON true
          WHERE e.conversation_id = $1::uuid
            AND e.type IN ('Assigned', 'Unassigned', 'Tagged', 'Untagged', 'PriorityChanged', 'LanguageChanged',
-                          'StatusChanged')
+                          'LinkedToBulletin', 'StatusChanged')
            AND ($2::uuid IS NULL OR e.at >= (SELECT m.created_at FROM messages m WHERE m.id = $2::uuid))
            AND ($3::uuid IS NULL OR e.at < (SELECT m.created_at FROM messages m
                                             WHERE m.id = $3::uuid AND m.conversation_id = $1::uuid))
@@ -121,6 +125,7 @@ fn event(row: Row) -> Option<TimelineEvent> {
         "Untagged" => Change::Untagged(tag()?),
         "PriorityChanged" => Change::Priority(Priority::parse(row.priority.as_deref()?)?),
         "LanguageChanged" => Change::Language(Locale::parse(row.language.as_deref()?).ok()?.as_str().to_owned()),
+        "LinkedToBulletin" => Change::Bulletin(row.linked),
         "StatusChanged" => match row.status.as_deref()? {
             "resolved" => Change::Resolved,
             "snoozed" => Change::Snoozed(row.until?),

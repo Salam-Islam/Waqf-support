@@ -127,6 +127,7 @@ fn any_conversation(tags: [Option<TagId>; limits::MAX_TAGS_PER_CONVERSATION]) ->
         tags,
         // Sans allocation (Kani) : la langue ne joue sur aucun invariant prouvé ici, testée dans `conversation_tests`.
         language: None,
+        bulletin: None,
         version: assumed(Version::new(kani::any())),
     }
 }
@@ -146,8 +147,8 @@ fn check_step(before: Conversation, command: Command) {
 
 // K3 par récurrence (VERIFICATION §2), découpée par famille de commandes. Hors du harnais des tags, ils sont vides :
 // seuls `Command::Tag`, `Command::Untag` et leurs événements les lisent, les autres chemins les recopient tels quels.
-// Pas dans ces harnais : la réponse mise en file (`SendPublicReply`) et la langue (`SetLanguage`, `SetLanguageFromEmail`),
-// couvertes par la propriété `prop_version_strictly_increments`, qui tire toutes les commandes.
+// Pas dans ces harnais : la réponse mise en file (`SendPublicReply`), la langue (`SetLanguage`, `SetLanguageFromEmail`)
+// et le bulletin (`LinkBulletin`), couvertes par la propriété `prop_version_strictly_increments`, qui tire toutes les commandes.
 
 fn any_message() -> MessageId {
     assumed(MessageId::from_uuid(any_uuid()))

@@ -3,7 +3,7 @@
 
 use crate::authz::{CanAssign, CanIngest, CanNote, CanReception, CanRecordSend, CanReply};
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Priority, Trigger, transition};
-use crate::ids::{AgentId, ConversationId, MessageId, RuleId, TagId};
+use crate::ids::{AgentId, BulletinId, ConversationId, MessageId, RuleId, TagId};
 use crate::limits;
 use crate::locale::Locale;
 use crate::routing::Given;
@@ -21,6 +21,8 @@ pub struct Conversation {
     pub(crate) tags: [Option<TagId>; limits::MAX_TAGS_PER_CONVERSATION],
     /// Langue de la demande (P1-T13c) : inconnue tant que la réception ou un agent ne l'a pas fixée.
     pub(crate) language: Option<Locale>,
+    /// Bulletin d'incident auquel un agent l'a liée (P4-T4c).
+    pub(crate) bulletin: Option<BulletinId>,
     pub(crate) version: Version,
 }
 
@@ -43,7 +45,15 @@ impl Conversation {
         for (slot, tag) in slots.iter_mut().zip(tags) {
             *slot = Some(*tag);
         }
-        Ok(Self { id, status, assignee, priority, tags: slots, language, version })
+        Ok(Self { id, status, assignee, priority, tags: slots, language, bulletin: None, version })
+    }
+    /// Le bulletin lu en base, à la suite de `restore`.
+    #[must_use]
+    pub fn in_bulletin(self, bulletin: Option<BulletinId>) -> Self {
+        Self { bulletin, ..self }
+    }
+    pub fn bulletin(&self) -> Option<BulletinId> {
+        self.bulletin
     }
     pub fn assignee(&self) -> Option<AgentId> {
         self.assignee
@@ -128,6 +138,11 @@ pub enum Command {
     SetLanguage {
         cap: CanAssign,
         language: Locale,
+    },
+    /// Lie la demande à un bulletin, ou l'en retire (`None`) (P4-T4c, F-BULLETIN-3) ; refusée sans effet si rien ne change.
+    LinkBulletin {
+        cap: CanAssign,
+        bulletin: Option<BulletinId>,
     },
     /// La réception fixe la langue lue dans l'email (P1-T13c2) : une seule fois, refusée sans effet si elle est connue.
     SetLanguageFromEmail {
@@ -242,6 +257,10 @@ pub enum Event {
     LanguageChanged {
         to: Locale,
     },
+    /// `None` : la demande n'est plus liée à un bulletin.
+    LinkedToBulletin {
+        bulletin: Option<BulletinId>,
+    },
     StatusChanged {
         to: ConversationStatus,
     },
@@ -305,6 +324,7 @@ fn command_actor(command: &Command) -> Actor {
         | Command::Tag { cap, .. }
         | Command::SetPriority { cap, .. }
         | Command::SetLanguage { cap, .. }
+        | Command::LinkBulletin { cap, .. }
         | Command::Untag { cap, .. }
         | Command::Snooze { cap, .. }
         | Command::Unassign { cap }
@@ -394,6 +414,10 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::SetLanguage { language, .. } if conversation.language.as_ref() == Some(&language) => {
             return Err(DomainError::NoChange);
         }
+        Command::LinkBulletin { bulletin, .. } if conversation.bulletin == bulletin => {
+            return Err(DomainError::NoChange);
+        }
+        Command::LinkBulletin { bulletin, .. } => return Ok(vec![Event::LinkedToBulletin { bulletin }]),
         Command::SetLanguageFromEmail { .. } if conversation.language.is_some() => return Err(DomainError::NoChange),
         Command::SetLanguage { language, .. } | Command::SetLanguageFromEmail { language, .. } => {
             return Ok(vec![Event::LanguageChanged { to: language }]);
@@ -490,6 +514,7 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
                 priority: Priority::Normal,
                 tags: [None; limits::MAX_TAGS_PER_CONVERSATION],
                 language: None,
+                bulletin: None,
                 version: Version::INITIAL,
             })));
         }
@@ -510,6 +535,7 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
             Event::Unassigned { .. } => conversation.assignee = None,
             Event::PriorityChanged { to } => conversation.priority = *to,
             Event::LanguageChanged { to } => conversation.language = Some(*to),
+            Event::LinkedToBulletin { bulletin } => conversation.bulletin = *bulletin,
             Event::Tagged { tag } => {
                 tag_event(&conversation, *tag)?;
                 if let Some(slot) = conversation.tags.iter_mut().find(|slot| slot.is_none()) {

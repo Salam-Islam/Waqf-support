@@ -17,6 +17,7 @@ use domain::{ConversationNumber, limits};
 use store::search::SearchRow;
 use store::tags::{CatalogueTag, TagState};
 
+use crate::bulletins_page::choices;
 use crate::conversation_page::{known_language, tag_label};
 use crate::inbox::Nav;
 use crate::inbox::status_key;
@@ -96,6 +97,8 @@ struct SearchPage<'a> {
     /// Étiquettes actives et personnes qui peuvent recevoir des demandes : (identifiant, nom).
     bulk_tags: Vec<(String, String)>,
     bulk_people: Vec<(String, String)>,
+    /// Bulletins publiés (P4-T4c).
+    bulk_bulletins: Vec<(String, String)>,
     /// Compte rendu d'un geste en lot : (clé de traduction, demandes changées, restées telles quelles).
     report: Option<Done>,
 }
@@ -141,6 +144,8 @@ fn parameters(uri: &Uri) -> Option<(String, GroupBy, Period, Option<Done>)> {
                 let key = match value.as_ref() {
                     "tag" => "search-bulk-tagged",
                     "assign" => "search-bulk-assigned",
+                    "bulletin" => "search-bulk-linked",
+                    "bulletin-none" => "search-bulk-unlinked",
                     _ => return None,
                 };
                 report.did.replace(key).is_none()
@@ -274,11 +279,20 @@ pub(crate) async fn page(
             Vec::new()
         };
         let people = if can_bulk { store::agents::assignable(&mut conn).await? } else { Vec::new() };
-        Ok::<_, store::conversation::RepoError>((page, catalogue, people))
+        let bulletins = if can_bulk {
+            // Un bulletin illisible n'empêche pas de chercher.
+            store::bulletins::list(&mut conn, now).await.unwrap_or_else(|error| {
+                tracing::error!(%error, "recherche : bulletins illisibles");
+                Vec::new()
+            })
+        } else {
+            Vec::new()
+        };
+        Ok::<_, store::conversation::RepoError>((page, catalogue, people, bulletins))
     };
     // En même temps : la lecture des articles ne s'ajoute pas à celle des demandes, et sa panne ne la touche pas.
     let (found, articles) = tokio::join!(requests, search_articles::find(&state, &principal, query.as_ref().ok(), now));
-    let (page, catalogue, people) = match found {
+    let (page, catalogue, people, bulletins) = match found {
         Ok(found) => found,
         Err(error) => {
             tracing::error!(%error, "recherche illisible");
@@ -330,6 +344,7 @@ pub(crate) async fn page(
             .map(|t| (t.id.as_uuid().to_string(), tag_label(t, tr.lang())))
             .collect();
         let bulk_people = people.iter().map(|a| (a.id.clone(), neutralize_bidi(&a.display_name))).collect();
+        let bulk_bulletins = choices(&tr, &bulletins, now);
         let ways = GroupBy::ALL.iter().map(|w| (w.as_str(), format!("search-by-{}", w.as_str()))).collect();
         render(&SearchPage {
             nav,
@@ -350,6 +365,7 @@ pub(crate) async fn page(
             shortcuts: SHORTCUTS.into_iter().filter(|(key, _)| can_bulk || *key != "x").collect(),
             bulk_tags,
             bulk_people,
+            bulk_bulletins,
             report,
         })
     })
