@@ -14,6 +14,8 @@ pub struct Shown<'a> {
     pub graph: &'a Graph,
     pub languages: &'a [Locale],
     pub responses: &'a [(ResponseId, Vec<(Locale, String)>)],
+    /// Réponses citées marquées « procédure officielle ».
+    pub official: &'a [ResponseId],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -51,15 +53,15 @@ pub struct Risks {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Place {
+pub(super) enum Place {
     Block(BlockId),
     Button(BlockId, usize),
     Response(ResponseId),
 }
 
-type Texts<'a> = BTreeMap<(Place, Locale), &'a str>;
+pub(super) type Texts<'a> = BTreeMap<(Place, Locale), &'a str>;
 
-fn texts<'a>(shown: &Shown<'a>) -> Texts<'a> {
+pub(super) fn texts<'a>(shown: &Shown<'a>) -> Texts<'a> {
     let mut out = Texts::new();
     for block in shown.graph.flows().iter().flat_map(|f| &f.blocks) {
         match &block.kind {
@@ -95,12 +97,13 @@ fn digits_added(before: &str, after: &str) -> bool {
 }
 
 /// Adresses des liens `](adresse)`, dans l'ordre du texte.
-fn links(text: &str) -> Vec<&str> {
+pub(super) fn links(text: &str) -> Vec<&str> {
     text.split("](").skip(1).map(|rest| rest.split(')').next().unwrap_or(rest)).collect()
 }
 
 /// Les risques de `after` par rapport à la version en ligne `before` ; sans elle, tout est neuf. Aucun code
-/// ne veut pas dire aucun risque : la marque « procédure officielle » d'une réponse, par exemple, n'est pas comparée.
+/// ne veut pas dire aucun risque : la marque « procédure officielle » d'une réponse, par exemple, n'est comparée
+/// que par [`super::second_person`].
 #[must_use]
 pub fn risks(before: Option<&Shown<'_>>, after: &Shown<'_>, french: Locale) -> Risks {
     let (old, new) = (before.map_or_default(texts), texts(after));

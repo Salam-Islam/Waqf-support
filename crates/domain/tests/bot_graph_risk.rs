@@ -47,7 +47,7 @@ fn found(before: Option<&Shown<'_>>, after: &Shown<'_>) -> (Vec<&'static str>, V
 fn of_messages(before: [&str; 2], after: [&str; 2]) -> (Vec<&'static str>, Vec<String>) {
     let (a, b) = (graph(before, ["Oui", "Yes"]), graph(after, ["Oui", "Yes"]));
     let languages = [l("fr"), l("en")];
-    let shown = |graph| Shown { graph, languages: &languages, responses: &[] };
+    let shown = |graph| Shown { graph, languages: &languages, responses: &[], official: &[] };
     found(Some(&shown(&a)), &shown(&b))
 }
 
@@ -66,7 +66,7 @@ fn ac_p5_t3_risk_translation_without_french() {
     // Un bouton compte comme un message.
     let (a, b) = (graph(base, ["Oui", "Yes"]), graph(base, ["Oui", "Yeah"]));
     let languages = [l("fr"), l("en")];
-    let shown = |graph| Shown { graph, languages: &languages, responses: &[] };
+    let shown = |graph| Shown { graph, languages: &languages, responses: &[], official: &[] };
     assert_eq!(found(Some(&shown(&a)), &shown(&b)), (vec!["translation_only"], list(&["en"])));
 }
 
@@ -91,7 +91,7 @@ fn ac_p5_t3_risk_link_and_languages() {
         texts("Voir [aide](https://b.example/x)."),
         texts("Lire [aide](https://a.example/x)."),
     );
-    let shown = |languages, responses| Shown { graph: &g, languages, responses };
+    let shown = |languages, responses| Shown { graph: &g, languages, responses, official: &[] };
     assert_eq!(found(Some(&shown(&one, &a)), &shown(&one, &b)), (vec!["link"], list(&["fr"])));
     assert_eq!(found(Some(&shown(&one, &a)), &shown(&one, &c)), (vec![], list(&["fr"])));
     assert_eq!(found(Some(&shown(&one, &a)), &shown(&one, &[])), (vec!["link"], list(&["fr"])));
@@ -112,7 +112,7 @@ fn ac_p5_t3_risk_link_and_languages() {
 fn ac_p5_t3_risk_structure_without_text() {
     let draft = GraphDraft::new(graph(["Bonjour", "Hello"], ["Oui", "Yes"]), 0, 5, 2).unwrap();
     let languages = [l("fr")];
-    let shown = |graph| Shown { graph, languages: &languages, responses: &[] };
+    let shown = |graph| Shown { graph, languages: &languages, responses: &[], official: &[] };
     let id = BlockId::new(2).unwrap();
     let moved = draft.decide(GraphOp::Link { from: id, exit: 0, to: BlockId::new(4).ok() }).unwrap().0;
     assert_eq!(found(Some(&shown(draft.graph())), &shown(moved.graph())), (vec!["structure"], vec![]));

@@ -379,7 +379,7 @@ struct Content {
 
 impl Content {
     fn read(languages: Vec<String>, texts: &[u8]) -> Result<Self, BotStoreError> {
-        let (graph, responses) = bot_format::read_graph_for_compare(texts).map_err(|_| BotStoreError::Corrupt)?;
+        let (graph, responses, _) = bot_format::read_graph_for_compare(texts).map_err(|_| BotStoreError::Corrupt)?;
         Ok(Self { languages, graph, responses })
     }
 

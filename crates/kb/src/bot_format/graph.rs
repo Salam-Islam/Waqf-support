@@ -13,8 +13,8 @@ use domain::{Locale, ResponseId, TagId, limits};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CitedResponse, FormatError, Head, Pairs, RawResponse, ResponseFile, bounded, cited, cited_bytes, json_error,
-    locale, pairs, response_file, response_id, sorted, texts,
+    CitedResponse, FormatError, Head, Pairs, RawVersion, ResponseFile, bounded, cited, cited_bytes, json_error, locale,
+    pairs, response_file, response_id, sorted, texts,
 };
 
 /// Format du graphe, lu par cette version.
@@ -192,11 +192,17 @@ pub fn read_graph_plan(bytes: &[u8]) -> Result<Graph, FormatError> {
 
 /// Le graphe et le texte de chaque réponse par code de langue, tels qu'écrits, sans relire les liens : pour comparer
 /// deux versions (retour arrière), jamais pour servir ni mettre en ligne.
-pub fn read_graph_for_compare(bytes: &[u8]) -> Result<(Graph, Vec<RawResponse>), FormatError> {
+pub fn read_graph_for_compare(bytes: &[u8]) -> Result<RawVersion, FormatError> {
     let (draft, files) = parse(bytes)?;
-    let responses =
-        files.into_iter().map(|r| Ok((response_id(&r.id)?, r.texts.0))).collect::<Result<_, FormatError>>()?;
-    Ok((draft.graph().clone(), responses))
+    let (mut responses, mut official) = (Vec::new(), Vec::new());
+    for file in files {
+        let id = response_id(&file.id)?;
+        if file.official {
+            official.push(id);
+        }
+        responses.push((id, file.texts.0));
+    }
+    Ok((draft.graph().clone(), responses, official))
 }
 
 /// Le graphe d'un fichier au format 2 et ses réponses, encore à vérifier.

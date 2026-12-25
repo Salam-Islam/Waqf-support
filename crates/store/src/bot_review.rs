@@ -496,19 +496,20 @@ pub(crate) async fn write_version(
     Ok(number)
 }
 
-/// Graphe, langues servies et textes des réponses d'une version, sans relire les liens.
-type Read = (Graph, Vec<Locale>, Vec<(ResponseId, Vec<(Locale, String)>)>);
+/// Graphe, langues servies, textes des réponses et réponses officielles d'une version, sans relire les liens.
+type Read = (Graph, Vec<Locale>, Vec<(ResponseId, Vec<(Locale, String)>)>, Vec<ResponseId>);
 
 fn read_shown(copy: &Stored) -> Result<Read, BotStoreError> {
     let locale = |code: &String| Locale::parse(code).map_err(|_| BotStoreError::Corrupt);
-    let (graph, raw) = bot_format::read_graph_for_compare(copy.texts.as_bytes()).map_err(|_| BotStoreError::Corrupt)?;
+    let (graph, raw, official) =
+        bot_format::read_graph_for_compare(copy.texts.as_bytes()).map_err(|_| BotStoreError::Corrupt)?;
     let languages = copy.languages.iter().map(locale).collect::<Result<_, _>>()?;
     let mut responses = Vec::new();
     for (id, texts) in raw {
         let texts = texts.into_iter().map(|(l, t)| Ok((locale(&l)?, t))).collect::<Result<_, BotStoreError>>()?;
         responses.push((id, texts));
     }
-    Ok((graph, languages, responses))
+    Ok((graph, languages, responses, official))
 }
 
 /// Codes de risque du contenu `copy` face à la version en ligne. Une version en ligne illisible n'empêche pas de la
@@ -531,8 +532,8 @@ async fn risks_of(tx: &mut Transaction<'_, Postgres>, copy: &Stored) -> Result<R
     Ok(out)
 }
 
-fn shown((graph, languages, responses): &Read) -> Shown<'_> {
-    Shown { graph, languages, responses }
+fn shown((graph, languages, responses, official): &Read) -> Shown<'_> {
+    Shown { graph, languages, responses, official }
 }
 
 pub(crate) fn number_u64(number: i64) -> Result<u64, BotStoreError> {
