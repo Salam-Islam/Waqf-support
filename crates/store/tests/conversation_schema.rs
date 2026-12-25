@@ -303,7 +303,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "app_rw",
             "bot_draft",
             "UPDATE",
-            "format revision next_id base_version plan updated_by updated_at".to_string(),
+            "format revision next_id next_flow base_version plan updated_by updated_at".to_string(),
         ),
         ("app_rw", "bot_draft_ops", "UPDATE", "previous".to_string()),
         ("app_rw", "drafts", "UPDATE", "body base_version updated_at".to_string()),

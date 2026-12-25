@@ -115,6 +115,9 @@ pub const RETENTION_BATCH_MAX: u16 = 40;
 /// une durée changée dans l'application s'applique dans l'heure (P2-T8a).
 pub const RETENTION_BATCH_PAUSE: Duration = Duration::from_secs(60);
 pub const RETENTION_PERIOD: Duration = Duration::from_hours(1);
+/// Export complet (P2-T13b) : contenus (emails bruts, fichiers) au plus. Seules leurs empreintes, 32 octets chacune, sont
+/// tenues en mémoire ; au-delà, l'export est refusé en entier, jamais tronqué.
+pub const FULL_EXPORT_FILES_MAX: usize = 1_000_000;
 /// Export des données d'un contact (P2-T8b3) : au-delà d'une borne, l'export est refusé en entier, jamais tronqué. Messages
 /// (et demandes), texte des messages gardé en mémoire, fichiers copiés, et taille totale du dossier.
 pub const CONTACT_EXPORT_MESSAGES_MAX: usize = 20_000;
@@ -910,9 +913,9 @@ pub const BOT_ROLLBACK_PER_DAY_MAX: usize = 10;
 /// Essais d'une écriture de version du bot quand une autre transaction a allongé la chaîne d'audit entre-temps.
 pub const BOT_VERSION_WRITE_TRIES_MAX: usize = 3;
 /// Textes de réponse lus pour une relecture du bot : un par sujet et par langue servie, au plus.
-pub const BOT_CITED_TEXTS_MAX: usize = BOT_THEMES_MAX * BOT_TOPICS_PER_THEME_MAX * BOT_LANGUAGES_MAX;
+pub const BOT_CITED_TEXTS_MAX: usize = BOT_BLOCKS_MAX * BOT_LANGUAGES_MAX;
 /// Fichier d'échange du bot (BOT §8), au plus ; au-delà, refusé en bloc avant lecture.
-pub const BOT_FILE_MAX_BYTES: usize = 512 * KIB;
+pub const BOT_FILE_MAX_BYTES: usize = 4 * MIB;
 // Graphe du bot (P5-T1e, ADR 0019, BOT §16) : règles « bien formé », non réglables (la preuve K10 les suppose) :
 // parcours et sous-parcours d'un bot, blocs d'un parcours, blocs du bot, blocs d'une marche du Début à une fin
 // (sous-parcours dépliés, W7), sorties d'un bloc Boutons, sorties nommées d'un sous-parcours, préfixes de chemin d'un
@@ -951,6 +954,19 @@ pub const AI_INPUT_TOKENS_MIN: u32 = 1_000;
 pub const AI_CONTEXT_MARGIN_DIVISOR: u32 = 8;
 /// IA : nom d'un profil de modèle, en caractères au plus.
 pub const AI_PROFILE_NAME_MAX_CHARS: usize = 40;
+/// IA, contrat de sortie (AI §4) : réponse, question au contact et extrait cité, en caractères au plus ; extrait, au moins
+/// (plus court, il se trouve partout) ; citations au plus ; confiance déclarée par le modèle, en %, au moins.
+pub const AI_ANSWER_MAX_CHARS: usize = RESPONSE_TEXT_MAX_CHARS;
+pub const AI_CLARIFY_MAX_CHARS: usize = 500;
+pub const AI_QUOTE_MAX_CHARS: usize = 200;
+pub const AI_QUOTE_MIN_CHARS: usize = 12;
+pub const AI_CITATIONS_MAX: usize = 10;
+pub const AI_CONFIDENCE_MIN_PERCENT: u8 = 60;
+/// IA : lettres à partir desquelles une réponse dont la langue n'est pas reconnue est refusée.
+pub const AI_LANGUAGE_SURE_LETTERS: usize = 40;
+/// IA, fiche vers un modèle externe (ADR 0026) : choix par liste au plus ; code d'un choix, en octets au plus.
+pub const AI_FORM_CHOICES_MAX: usize = 100;
+pub const AI_FORM_CODE_MAX_BYTES: usize = 40;
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
 pub const AI_SCRIPTED_REQUESTS_MAX: usize = 1_000;
 /// IA : corps de la réponse HTTP du modèle, au plus (un brouillon fait au plus quelques Kio ; le raisonnement est inclus).

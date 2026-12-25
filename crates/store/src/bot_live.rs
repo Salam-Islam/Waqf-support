@@ -373,7 +373,7 @@ fn verdict(
             return Some(LoadCause::Tampered);
         }
     }
-    match bot_format::read(texts.as_bytes(), allowed) {
+    match bot_format::read_graph_file(texts.as_bytes(), allowed) {
         Ok(_) => None,
         Err(FormatError::Response(ResponseError::LinkNotAllowed)) => Some(LoadCause::LinkRefused),
         Err(_) => Some(LoadCause::Unreadable),

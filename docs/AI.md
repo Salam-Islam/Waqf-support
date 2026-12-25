@@ -100,9 +100,9 @@ Le modèle DOIT répondre en JSON conforme à ce schéma (sorties structurées d
 {
   "decision": "answer" | "ask_clarification" | "handoff",
   "language": "fr" | "ar" | "en" | "...",
-  "answer_markdown": "string (≤ 1500 caractères)",
-  "citations": [ { "source_id": "uuid", "quote": "extrait exact ≤ 200 caractères" } ],
-  "clarifying_question": "string | null",
+  "answer_markdown": "string (≤ 1200 caractères) | null",
+  "citations": [ { "source_id": "uuid", "quote": "extrait exact, 12 à 200 caractères" } ],
+  "clarifying_question": "string (≤ 500 caractères) | null",
   "handoff_reason": "not_covered" | "sensitive" | "religious" | "frustration" | "unclear" | null,
   "confidence": 0.0
 }
@@ -123,7 +123,27 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 | V8 | Langue de la réponse = langue demandée (détection simple) |
 | V9 | Aucune donnée personnelle reproduite (emails, téléphones, IBAN) |
 | V10 | `confidence` < seuil (défaut 0,6) ⇒ `handoff` (le score du modèle n'est qu'un signal parmi d'autres, jamais suffisant seul) |
-| V11 | Aucun repère de masquage inconnu, inventé ou mal recopié (§5). **Existe** : `Redacted::restore` rend une erreur sans contenu ; branchement avec P6-T5 |
+| V11 | Aucun repère de masquage inconnu, inventé ou mal recopié (§5). `Redacted::restore` rend une erreur sans contenu |
+
+**Existe (P6-T5a), rien ne l'appelle encore** : `ai::verify::verify` rend une réponse, une question au contact ou un passage de main, sinon
+`Blocked`, qui nomme la vérification échouée sans contenu. Précisions :
+- **V1** : exactement ces sept champs, cohérents avec la décision ; du texte autour du JSON (réflexion du modèle, bloc de code) est refusé.
+  La borne de 1 200 caractères est celle d'une réponse de la bibliothèque.
+- **V3** : un extrait de moins de 12 caractères se trouve partout ; il est refusé, sauf source plus courte.
+- **V4** : la réponse suit les règles d'une réponse écrite par l'équipe (`ResponseText::parse_input`) : liens nommés vers la liste blanche
+  seulement, aucun signe invisible, aucune variable. Un repère qui remettrait un lien du contact est refusé, même masqué en `[EMAIL_n]`.
+- **V5** (`ai::guard::times`) : l'heure doit se lire dans l'extrait **et** dans la source entière, écrite pareil (`7:30` coupé dans `17:30`
+  ne passe pas). Les gardes lisent le texte affiché (gras et liens retirés, valeurs du contact remises). `17.30` est une heure, `6.12` une
+  version ; `5.45` est une heure plus loin sur la ligne d'un nom de prière, ou après « à », « at », « الساعة ». `0545` aussi, sauf un nombre qui se lit comme une année. Un nom de prière vaut encore pour la
+  ligne suivante. Les heures en lettres d'une autre langue que ces trois ne sont pas vues.
+  « deux heures » est lu comme une heure même pour une durée. Un chiffre d'une autre écriture que latine ou arabe compte pour une heure.
+- **V6, V7** : listes de mots, en français, anglais et arabe seulement. Dans une réponse, « compte » et « mosquée » doivent être à trois mots l'un
+  de l'autre au plus ; dans une question, n'importe où. `ai::guard::question` regarde aussi la question masquée, à appeler avant le
+  modèle : avis religieux, compte de mosquée, heure d'une prière (« à quelle heure est… », pas « les horaires sont faux sur mon écran »).
+- **V8** : langue déclarée, langue détectée, et écriture (latine ou arabe). À partir de 40 lettres, un texte que la détection ne reconnaît pas est
+  refusé si elle connaît la langue demandée ; plus court, il passe.
+- **V9** : une date longue (`16/12/2026`) est lue comme un numéro et bloque aussi.
+- Doute = blocage : ces règles arrêtent des réponses justes ; à mesurer avec le jeu doré (P6-T6).
 
 ## 5. Protection des données envoyées au LLM
 - **Masquage avant envoi** (`ai::redact`) : emails → `[EMAIL_1]`, téléphones → `[TEL_1]`, URLs avec jetons → `[URL_1]`, IBAN et cartes → `[NUM_1]`, IP → `[IP_1]`, personnes → `[FEMME_1]`, `[HOMME_1]` ou `[PERSONNE_1]`, adresses postales → `[ADR_1]`, mots de passe et codes secrets → `[SECRET_1]`. La correspondance reste en mémoire, pour réinjecter dans le brouillon côté agent seulement.
@@ -157,10 +177,16 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   - **Rien ne part** (`DetectorError`, sans contenu) si la relecture trouve encore, si le détecteur est en panne, s'il dépasse
     `AI_DETECTOR_TIMEOUT` (30 s, toutes lectures comprises) ou si sa réponse est invalide : place hors du texte, vide, inversée, au milieu d'un
     caractère, de plus de `AI_DETECTION_MAX_CHARS` (200) caractères, ou plus de `AI_DETECTIONS_MAX` (200) places en une lecture.
-  - **Preuve** : le texte relu porte un jeton (`Passed`) que ce module seul fabrique ; la requête le reprend. Sans lui, `ChatRequest::new` refuse
-    un profil externe et l'adaptateur externe refuse la requête avant tout réseau (`LlmError::Unchecked`). Le profil local s'en passe.
+  - **Preuve** : le texte relu porte un jeton (`Passed`) que ce module seul fabrique ; la requête le reprend. **Il ne suffit plus** à partir vers un
+    profil externe (ADR 0026).
   - Limites : la preuve dit que le détecteur n'a plus rien trouvé, pas qu'il ne reste rien ; elle ne couvre pas les consignes, qui sont nos textes.
-- **Prévu (P6-T9c)** : les données envoyées se choisissent par profil dans une liste fermée.
+- **Fiche vers un profil externe (ADR 0026, P6-T9c1). Existe, pas encore branchée** (`ai::form`). Le modèle local rend un JSON strict : `topic`,
+  `product`, `language` (`fr`, `ar`, `en`), `version` (parmi celles publiées par l'équipe) et `tried`. Chaque valeur est recopiée de **nos** listes
+  (100 codes par liste au plus, 40 octets chacun) ; une valeur hors liste, un champ en trop ou le sujet `other`, et rien ne part. `Form::text` est
+  le texte exact envoyé. `ChatRequest::from_form` est la seule requête qu'un profil externe accepte ; un message, même masqué et relu, est refusé
+  (`LlmError::MessageNotAllowed`), à la requête et dans l'adaptateur. Limites : les consignes restent un texte libre du code, vérifié en relecture, à fermer par un type
+  avant tout branchement (P6-T9c2) ; un profil local dont l'adresse est un relais vers une API externe ne se détecte pas : interdit en déploiement.
+- **Prévu (P6-T9c2)** : choix des données par profil et écran du propriétaire.
 - Contexte minimal : dernier message + résumé (A2) plutôt que tout l'historique.
 - Fournisseur : par défaut **le modèle local** (rien ne sort du serveur, ADR 0018). Une API (Bedrock EU, Anthropic avec DPA, Mistral…)
   reste possible par configuration ; avant de l'activer en production, l'inscrire au registre des traitements et compléter l'AIPD.
@@ -245,10 +271,10 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   oublie 262 noms ou plus, les prénoms courants étant dans le vocabulaire. **Prix** : sur les messages sans donnée, 27 sur 46 et 8 sur 19 ont au
   moins un mot masqué à tort ; environ 5 Go de mémoire si les deux modèles sont chargés sans compression (somme des mesures ci-dessus).
   **Limites** : phrases types peu variées, une donnée par message, et les deux premiers jeux avaient déjà été regardés.
-- **Vers un profil externe : une fiche, jamais le message (ADR 0026, choix du propriétaire). Prévu, P6-T9c.** Le modèle local lit le message
+- **Vers un profil externe : une fiche, jamais le message (ADR 0026, choix du propriétaire). La fiche existe (P6-T9c1), son branchement est prévu (c2).** Le modèle local lit le message
   masqué et remplit une fiche à choix fermés (sujet, produit, langue, version, étapes déjà essayées) ; une valeur hors liste, et rien ne part.
   La fiche n'a aucun champ de texte libre. Prix : un détail absent des listes est perdu ; sujet « autre » : modèle local ou agent.
-  Le second filet ci-dessous n'est donc plus nécessaire pour un profil externe ; e3 est mis de côté.
+  Le second filet ci-dessus n'est donc plus nécessaire pour un profil externe ; e3 est mis de côté.
 - **Mis de côté (P6-T9e3, ADR 0026) : second filet pour du texte masqué.** Règles, puis petit détecteur local qui rend des positions, puis une relecture du
   texte masqué ; doute, panne ou délai : rien ne part. État de l'art lu le 24 déc. 2026 : des règles seules oublient surtout des noms
   (arXiv 2611.07633, anglais) ; petits détecteurs et règles, F1 0,875, 0,943 avec un modèle de 4 milliards de paramètres en vérificateur,
