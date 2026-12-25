@@ -47,6 +47,12 @@ impl Nonce {
         rng.fill_secret(&mut bytes)?;
         Ok(Self(bytes))
     }
+
+    /// Marqueur connu d'avance, pour les tests de cette crate seulement : aucun faux aléa secret n'existe (P0-T2c).
+    #[cfg(test)]
+    pub(crate) fn fixed() -> Self {
+        Self([7; 8])
+    }
 }
 
 /// Question du contact, nettoyée, masquée et bornée : la seule forme que la recherche et l'assemblage acceptent. Pas de
