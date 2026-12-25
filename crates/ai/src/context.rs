@@ -63,7 +63,7 @@ impl Question {
         Self::cut(profile, masked, overflow, known)
     }
 
-    /// Comme [`Question::prepare`], relue par le second filet : la seule question qu'un profil externe accepte.
+    /// Comme [`Question::prepare`], relue par le second filet.
     pub async fn prepare_checked(
         profile: &Profile,
         raw: &str,
@@ -670,13 +670,8 @@ mod tests {
 
     #[tokio::test]
     async fn ac_p6_t9_large_profile_assembles_more_sources() -> R {
-        let large = Profile::new(
-            "gros",
-            crate::profile::Hosting::External,
-            200_000,
-            16_000,
-            std::time::Duration::from_secs(20),
-        )?;
+        let large =
+            Profile::new("gros", crate::profile::Hosting::Local, 200_000, 16_000, std::time::Duration::from_secs(20))?;
         let allowed = AllowedLinks::parse(&["example.org/aide"])?;
         let long = "é".repeat(limits::RESPONSE_TEXT_MAX_CHARS);
         let sources = (1..=5)
@@ -690,7 +685,7 @@ mod tests {
             })
             .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
         let asked = "mot ".repeat(1_000);
-        // Relue par un détecteur qui ne trouve rien : le profil externe l'exige.
+        // Un gros modèle chez nous : vers un modèle externe, aucun message ne part (ADR 0026).
         let quiet = || crate::scripted::ScriptedDetector::new(vec![Ok(vec![])]);
         let checked = Question::prepare_checked(&large, &asked, &[], &quiet()).await?;
         let sent = |profile: &Profile, question| -> Result<(usize, bool), Box<dyn std::error::Error>> {
