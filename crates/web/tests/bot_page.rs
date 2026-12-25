@@ -210,3 +210,48 @@ async fn ac_p5_t4_page_weight_bounded() -> R {
     }
     Ok(())
 }
+
+/// BOT §9 : la démonstration n'existe qu'avec le bot d'exemple. De là, chaque chemin vers le formulaire, repli compris, mène à
+/// une page sans champ ni script d'envoi ; un vrai site, lui, garde le vrai formulaire.
+#[tokio::test]
+async fn ac_p5_t4_demo_never_creates_conversation() -> R {
+    let app_on = app(true, BotSource::Example)?;
+    for (lang, title) in [("fr", "Mosquée d’exemple"), ("ar", "مسجد تجريبي"), ("en", "Example mosque")] {
+        let (status, headers, site) = get(&app_on, &format!("/demo?lang={lang}"), "").await?;
+        assert_eq!(status, StatusCode::OK);
+        assert!(site.contains(title) && site.contains(r#"<script src="/w/v1/button.js" defer>"#), "{site}");
+        assert!(headers[header::CONTENT_SECURITY_POLICY].to_str()?.contains("frame-ancestors 'none'"));
+        let visit = format!("?lang={lang}&#38;page=%2Fdemo");
+        for from in ["/w/v1/home", BOT] {
+            let (status, _, html) = get(&app_on, &format!("{from}?lang={lang}&page=/demo"), "").await?;
+            assert_eq!(status, StatusCode::OK, "{from}");
+            let forms: Vec<&str> =
+                values(&html, "href").into_iter().filter(|href| href.starts_with("/w/v1/form")).collect();
+            assert!(!forms.is_empty(), "{from}");
+            assert!(forms.iter().all(|href| href.ends_with("page=/demo")), "{from} : {forms:?}");
+            assert!(html.contains(&visit), "{from} : la visite reste une démonstration");
+        }
+        let (_, _, form) = get(&app_on, &format!("/w/v1/form?lang={lang}&page=/demo"), "").await?;
+        assert!(!form.contains("<form") && !form.contains("<input") && !form.contains("waqf-formulaire.js"), "{form}");
+        assert!(form.contains(&format!("/w/v1/home{visit}")));
+    }
+    let (_, _, real) = get(&app_on, "/w/v1/form?lang=fr&page=/demo/autre", "").await?;
+    assert!(real.contains("<form"), "un vrai site garde le formulaire");
+    for (form, bot) in [(true, BotSource::Off), (true, BotSource::Live), (false, BotSource::Example)] {
+        assert_eq!(get(&app(form, bot)?, "/demo", "").await?.0, StatusCode::NOT_FOUND, "{form} {bot:?}");
+    }
+    let (_, _, off) = get(&app(true, BotSource::Off)?, "/w/v1/form?lang=fr&page=/demo", "").await?;
+    assert!(off.contains("<form"), "sans démonstration, `/demo` est une page comme une autre");
+    // Repli du bot, limite de visites atteinte : la démonstration reste une démonstration.
+    let mut last = StatusCode::OK;
+    for _ in 0..200 {
+        let (status, headers, _) = get(&app_on, &format!("{BOT}?lang=fr&page=/demo"), "").await?;
+        last = status;
+        if status == StatusCode::SEE_OTHER {
+            assert_eq!(headers[header::LOCATION], "/w/v1/form?lang=fr&page=/demo");
+            break;
+        }
+    }
+    assert_eq!(last, StatusCode::SEE_OTHER);
+    Ok(())
+}

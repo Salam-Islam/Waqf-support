@@ -38,7 +38,7 @@
 {%- for (code, dir, name, href) in languages %}
 <li><a href="{{ href }}" lang="{{ code }}" hreflang="{{ code }}" dir="{{ dir }}">{{ name }}</a></li>
 {%- endfor %}
-<li><a href="/w/v1/form?lang={{ tr.lang() }}" class="fixe">{{ tr.msg("home-write") }}</a></li>
+<li><a href="{{ asked.form(tr.lang()) }}" class="fixe">{{ tr.msg("home-write") }}</a></li>
 </ul>
 {%- endmatch %}
 </main>
@@ -60,7 +60,7 @@
 {%- endmatch -%}
 <ul class="choix" role="list">
 {%- for (choice, go) in view.choices %}<li><a href="
-{%- match go %}{% when Go::Screen(to) %}#e{{ to }}{% when Go::Form(origin) %}/w/v1/form?lang={{ tr.lang() }}{% if let Some(from) = self.from(origin) %}&amp;from={{ from }}{% endif %}{% endmatch %}"{% if !matches!(choice, Choice::Own(_)) %} class="fixe"{% endif %}>
+{%- match go %}{% when Go::Screen(to) %}#e{{ to }}{% when Go::Form(origin) %}{{ asked.form(tr.lang()) }}{% if let Some(from) = self.from(origin) %}&amp;from={{ from }}{% endif %}{% endmatch %}"{% if !matches!(choice, Choice::Own(_)) %} class="fixe"{% endif %}>
 {%- match choice %}{% when Choice::Own(label) %}{{ label }}{% when Choice::DontKnow %}{{ tr.msg("bot-unknown") }}{% when Choice::Solved %}{{ tr.msg("bot-solved") }}{% when Choice::WriteTeam %}{{ tr.msg("home-write") }}{% when Choice::Restart %}{{ tr.msg("bot-restart") }}{% endmatch %}</a></li>
 {%- endfor %}</ul></section>
 {%- endmacro %}

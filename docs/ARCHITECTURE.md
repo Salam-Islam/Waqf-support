@@ -392,6 +392,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | GET | `/w/v1/bulletins?lang&product` | public | Widget | **Prévu** (P3-T1, P4-T4) |
 | GET | `/w/v1/search?q&lang` | public | Widget | **Prévu** (P3-T1) |
 | GET | `/w/v1/bot?lang&page&channel` | public ; cadre permis à `widget_origins` seulement | Parcours du bot (BOT §3 et §9) : tous ses écrans dans une page, un seul visible ; ni session, ni paramètre de version ; `no-store`, CSP de l'accueil. Sans bot à montrer (arrêt, erreur, version refusée, trop de visites) : vers `/w/v1/form` ; 404 sans `widget_enabled` | **Existe**, éteint : bot d'exemple (P5-T4a) ou version en marche (P5-T4b) |
+| GET | `/demo?lang` | public | Démonstration du site d'essai (P5-T4d, BOT §9) : un site fictif et le bouton d'aide ; aucun autre site ne la montre dans un cadre. Ouvert depuis elle, `/w/v1/form` rend une page sans champ ni envoi. 404 sans `widget_enabled` et `bot_source = "example"` | **Existe**, éteint |
 | POST | `/w/v1/bot/step` | public | Pas suivant calculé par le serveur, pour l'IA seulement (le bot à boutons suit la table) | **Prévu** (P7-T1) |
 | GET/POST | `/w/v1/track/{token}` | public, le jeton du lien pour seul secret ; `POST` depuis notre origine seulement | Suivi : lire ne change rien ; `do=confirm`, `do=disown`, `do=reply` ; lien inconnu, échu ou révoqué : même 404 | **Existe**, éteint (P3-T3b) |
 

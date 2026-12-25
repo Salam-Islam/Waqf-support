@@ -35,7 +35,7 @@
 {%- if bot %}
 <p><a href="/w/v1/bot{{ asked.address(tr.lang()) }}">{{ tr.msg("bot-title") }}</a></p>
 {%- endif %}
-<p><a href="/w/v1/form?lang={{ tr.lang() }}">{{ tr.msg("home-write") }}</a></p>
+<p><a href="{{ asked.form(tr.lang()) }}">{{ tr.msg("home-write") }}</a></p>
 <h2>{{ tr.msg("home-track") }}</h2>
 <p>{{ tr.msg("home-track-help") }}</p>
 </main>

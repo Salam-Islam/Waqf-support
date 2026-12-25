@@ -15,7 +15,7 @@ use domain::inbox::neutralize_bidi;
 use domain::limits;
 use store::catalogue;
 
-use crate::bot_page::Asked;
+use crate::bot_page::{Asked, Source};
 use crate::conversation_page::label_in;
 use crate::frame::OwnPolicy;
 use crate::help_media::failed;
@@ -60,12 +60,44 @@ impl Page<'_> {
     }
 }
 
+/// CSP du site fictif : le bouton et son cadre, rien d'autre ; aucun site ne le montre dans un cadre.
+const DEMO_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; frame-src 'self'; img-src data:; \
+     base-uri 'none'; form-action 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types 'none'; frame-ancestors 'none'";
+
+#[derive(Template)]
+#[template(path = "demo.html")]
+struct Demo<'a> {
+    tr: i18n::Tr<'a>,
+    asked: Asked,
+    /// Ce qui remplace le formulaire dans le cadre, au lieu du site fictif.
+    form: bool,
+}
+
+/// `GET /demo` (P5-T4d) : 404 sans le formulaire et le bot d'exemple.
+pub(crate) async fn demo(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
+    if state.contact_form.is_none() || !matches!(state.bot, Some(Source::Example(_))) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let tr = asked_language(&state, &uri, &headers);
+    let mut response = no_store(render(&Demo { tr, asked: Asked::read(&state, &uri), form: false }));
+    response.headers_mut().insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(DEMO_POLICY));
+    response.extensions_mut().insert(OwnPolicy);
+    response
+}
+
 /// La page gardée `HELP_LISTS_KEPT`. Base muette ou serveur occupé : la page sans le champ produit, jamais une erreur.
 /// `?lang=` (le site qui montre la page, ou le choix de la personne), sinon la langue du navigateur.
 pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
     let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
     let tr = asked_language(&state, &uri, &headers);
     // La lecture abandonnée finit dans sa propre tâche, et rend sa place alors.
+    let asked = Asked::read(&state, &uri);
+    if asked.demo {
+        let mut response = no_store(render(&Demo { tr, asked, form: true }));
+        response.headers_mut().insert(CONTENT_SECURITY_POLICY, desk.home_policy());
+        response.extensions_mut().insert(OwnPolicy);
+        return response;
+    }
     let kept = tokio::time::timeout(limits::WIDGET_HOME_WAIT, kept_form(&state, tr.lang())).await;
     let page = match kept.unwrap_or(Err(StatusCode::SERVICE_UNAVAILABLE)) {
         Ok(page) => Html(page.body).into_response(),
@@ -149,7 +181,7 @@ pub(crate) async fn home(State(state): State<AppState>, uri: Uri, headers: Heade
         search: entries.search,
         bulletins: &entries.bulletins,
         bot: entries.bot,
-        asked: Asked::read(&uri),
+        asked: Asked::read(&state, &uri),
     }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, desk.home_policy());

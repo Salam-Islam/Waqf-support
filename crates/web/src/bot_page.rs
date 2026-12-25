@@ -30,6 +30,9 @@ use crate::frame::OwnPolicy;
 use crate::help_media::Peer;
 use crate::{AppState, assets, i18n, no_store, render};
 
+/// La page de démonstration (P5-T4d), que le bouton nomme à l'outil comme toute page visitée.
+pub(crate) const DEMO: &str = "/demo";
+
 /// Le bot d'exemple, neutre, seul bot du dépôt (F-BOT-1).
 const EXAMPLE: &[u8] = include_bytes!("../../../docs/bot-exemple.json");
 
@@ -181,14 +184,19 @@ impl Page<'_> {
 pub(crate) struct Asked {
     page: Option<VisitPage>,
     channel: Channel,
+    /// Ouvert depuis la démonstration, avec le bot d'exemple seulement.
+    pub(crate) demo: bool,
 }
 
 impl Asked {
-    pub(crate) fn read(uri: &Uri) -> Self {
+    pub(crate) fn read(state: &AppState, uri: &Uri) -> Self {
         let query = uri.query().unwrap_or_default().as_bytes();
         let find = |wanted: &str| url::form_urlencoded::parse(query).find(|(name, _)| name == wanted).map(|(_, v)| v);
         let channel = if find("channel").as_deref() == Some("app") { Channel::App } else { Channel::Site };
-        Self { page: find("page").and_then(|page| VisitPage::read(&page)), channel }
+        let page = find("page").and_then(|page| VisitPage::read(&page));
+        let demo = matches!(state.bot, Some(Source::Example(_)))
+            && page.as_ref().is_some_and(|page| page.as_prefix().as_str() == DEMO);
+        Self { page, channel, demo }
     }
 
     /// La même visite, dans cette langue : la requête d'une page du cadre.
@@ -203,12 +211,18 @@ impl Asked {
         }
         format!("?{}", query.finish())
     }
+
+    /// L'adresse du formulaire. Venu de la démonstration, il le reste : rien ne s'y envoie.
+    pub(crate) fn form(&self, lang: &str) -> String {
+        if self.demo { format!("/w/v1/form?lang={lang}&page={DEMO}") } else { format!("/w/v1/form?lang={lang}") }
+    }
 }
 
 pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: HeaderMap, peer: Peer) -> Response {
     let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
     let tr = asked_language(&state, &uri, &headers);
-    let form = no_store(Redirect::to(&format!("/w/v1/form?lang={}", tr.lang())).into_response());
+    let asked = Asked::read(&state, &uri);
+    let form = no_store(Redirect::to(&asked.form(tr.lang())).into_response());
     let Some(source) = &state.bot else { return form };
     // Mêmes limites que les pages du centre d'aide, comptées à part.
     if state.help.bot.hit(&state, &headers, peer).is_err() {
@@ -216,7 +230,6 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     }
     let bot = tokio::time::timeout(limits::WIDGET_HOME_WAIT, source.bot(&state)).await;
     let Ok(Some(bot)) = bot else { return form };
-    let asked = Asked::read(&uri);
     let languages: Vec<_> = LANGUAGES
         .iter()
         .filter(|(code, ..)| bot.speaks(code))
@@ -265,7 +278,7 @@ mod tests {
                 let bot = Bot::new(&exchange, &[locale], VersionMark::of(&[0xff; 32]))?;
                 let screens =
                     bot.screens(&Visit { channel: Channel::Site, page: None, locale }).ok_or("aucun parcours")?;
-                let asked = Asked { page: None, channel: Channel::Site };
+                let asked = Asked { page: None, channel: Channel::Site, demo: false };
                 let page = Page {
                     tr: i18n::I18n::load()?.of_address(code),
                     languages: Vec::new(),

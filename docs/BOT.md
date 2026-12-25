@@ -265,7 +265,8 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   script du composant. Un essai technique au début du palier 1 confirme ce montage sous la CSP actuelle ; en cas d'échec, l'aperçu est rendu
   par le serveur à partir de la même table et un test compare les deux rendus.
 - La page publique `/demo` du site d'essai montre un site fictif avec le bouton, dans trois langues ; elle ne charge que le bot d'exemple et ne
-  crée aucune demande.
+  crée aucune demande. **Existe** (P5-T4d, `web::contact_page::demo`) : 404 sans `bot_source = "example"` et `widget_enabled`. Le cadre ouvert
+  depuis elle remplace le formulaire par une page sans champ ni script d'envoi.
 
 ## 10. Droits
 
