@@ -203,6 +203,7 @@ details-language = Language
 details-language-unknown = Unknown
 details-product = Product
 details-bot = Bot journey (declared by the visitor)
+details-bot-start = Start of the journey
 details-more-actions = Other actions
 details-contact = Contact
 details-recent = Recent requests

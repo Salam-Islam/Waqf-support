@@ -1,7 +1,6 @@
 //! Parcours du bot joint à une demande du formulaire (P5-T4c2, F-BOT-4, BOT §9) : jugé à la création, relu pour l'agent. La base
 //! garde la version et le dernier bloc, jamais un texte.
 
-use domain::bot::graph::Graph;
 use domain::bot::graph::trail::{Trail, way};
 use domain::bot::graph::walk::Origin;
 use domain::bot::{Label, Texts};
@@ -26,7 +25,8 @@ pub(crate) async fn followed(conn: &mut PgConnection, trail: &Trail, now: Timest
     .bind(since.as_unix_micros())
     .fetch_optional(conn)
     .await?;
-    Ok(found.filter(|(_, texts)| graph(texts).is_some_and(|g| way(&g, trail.origin).is_some())).map(|(n, _)| n))
+    let Some((number, texts)) = found else { return Ok(None) };
+    Ok(choices(texts, trail.origin).await.map(|_| number))
 }
 
 /// Boutons choisis par le visiteur, dans l'ordre et dans chaque langue servie, et d'où il est venu écrire. `None` : version
@@ -41,11 +41,15 @@ pub async fn read(
             .bind(version)
             .fetch_optional(conn)
             .await?;
-    let Some((graph, origin)) = texts.as_deref().and_then(graph).zip(Origin::parse(from)) else { return Ok(None) };
-    Ok(way(&graph, origin).map(|labels| (labels.into_iter().cloned().collect(), origin)))
+    let Some((texts, origin)) = texts.zip(Origin::parse(from)) else { return Ok(None) };
+    Ok(choices(texts, origin).await.map(|labels| (labels, origin)))
 }
 
-/// Le graphe seul : les liens des réponses ne servent pas ici.
-fn graph(texts: &str) -> Option<Graph> {
-    bot_format::read_graph_for_compare(texts.as_bytes()).ok().map(|(graph, ..)| graph)
+/// [`way`] dans le graphe d'une version (jusqu'à 4 Mio à lire), hors du fil des requêtes ; les liens des réponses ne servent pas.
+async fn choices(texts: String, origin: Origin) -> Option<Vec<Texts<Label>>> {
+    let read = move || {
+        let (graph, ..) = bot_format::read_graph_for_compare(texts.as_bytes()).ok()?;
+        way(&graph, origin).map(|labels| labels.into_iter().cloned().collect())
+    };
+    tokio::task::spawn_blocking(read).await.ok().flatten()
 }

@@ -203,6 +203,7 @@ details-language = اللغة
 details-language-unknown = غير معروفة
 details-product = المنتج
 details-bot = مسار الروبوت (كما صرّح به الزائر)
+details-bot-start = بداية المسار
 details-more-actions = إجراءات أخرى
 details-contact = جهة الاتصال
 details-recent = طلبات حديثة

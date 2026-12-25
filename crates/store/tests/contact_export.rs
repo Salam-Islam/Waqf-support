@@ -189,7 +189,7 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
             }],
             "conversations": [{
                 "number": format!("WS-{}", numbers[0]), "subject": "nadia-sujet", "channel": "email", "status": "open",
-                "language": null, "attributes": {"ville": "nadia-ville"}, "tags": ["horaires"], "created_at": "date",
+                "language": null, "attributes": {"ville": "nadia-ville"}, "bot_version": null, "bot_from": null, "tags": ["horaires"], "created_at": "date",
                 "messages": [
                     {"from": "contact", "address": "nadia-perso@example.net", "at": "date", "language": null,
                      "text": "nadia-texte", "raw_email": {"state": "present", "file": "000004.eml"}, "files": [

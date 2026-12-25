@@ -77,6 +77,11 @@ where
     for file in &stored {
         announced.push(reply_files::announce(pool, file.sha, now).await?);
     }
+    // Avant la transaction : lire une version ne doit retenir aucun verrou.
+    let followed = match request.trail() {
+        Some(trail) => bot_trail::followed(&mut *pool.acquire().await.map_err(RepoError::from)?, trail, now).await?,
+        None => None,
+    };
     let mut tx = pool.begin().await.map_err(RepoError::from)?;
     // Deux envois de même clé s'attendent : le second retrouve la réponse du premier.
     sqlx::query("SELECT pg_advisory_xact_lock(('x' || encode(substr($1, 1, 8), 'hex'))::bit(64)::bigint)")
@@ -100,7 +105,7 @@ where
         tx.commit().await.map_err(RepoError::from)?;
         return Ok(done);
     }
-    let Opened { conversation, message, ack } = open(&mut tx, request, ack_from, now).await?;
+    let Opened { conversation, message, ack } = open(&mut tx, request, followed, ack_from, now).await?;
     if !stored.is_empty() {
         // Avant l'accusé, comme à la réception d'un email : son verrou, commun à tous les accusés, se prend en dernier.
         attachments::lock_all(&mut tx, &stored).await?;
@@ -205,6 +210,7 @@ struct Opened {
 async fn open(
     tx: &mut PgConnection,
     request: &AdmittedRequest,
+    followed: Option<i64>,
     ack_from: Option<&EmailAddress>,
     now: Timestamp,
 ) -> Result<Opened, RepoError> {
@@ -220,10 +226,6 @@ async fn open(
     .bind(request.email().as_str())
     .fetch_one(&mut *tx)
     .await?;
-    let followed = match request.trail() {
-        Some(trail) => bot_trail::followed(&mut *tx, trail, now).await?,
-        None => None,
-    };
     let id: String = sqlx::query_scalar("SELECT uuidv7()::text").fetch_one(&mut *tx).await?;
     let conversation = ConversationId::parse(&id).map_err(|_| RepoError::Corrupt)?;
     let opening = request.open(conversation, now)?;

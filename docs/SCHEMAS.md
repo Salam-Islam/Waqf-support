@@ -963,6 +963,7 @@ erDiagram
   agents ||--o{ bot_versions : "auteur, accord"
   agents ||--o{ bot_draft_ops : "auteur"
   bot_versions ||--o{ bot_discarded : "retour qui les marque"
+  bot_versions ||--o{ conversations : "parcours suivi"
   agents ||--o| bot_approvals : "accord en attente"
 
   bot_versions {

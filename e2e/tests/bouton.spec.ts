@@ -271,3 +271,11 @@ test("ac_p5_t4_bot_opens_from_the_button", async ({ page }) => {
   await shown.getByRole("link", { name: words.fr.write, exact: true }).click();
   await expect(field(page)).toBeVisible();
 });
+
+// Un site qui change de page sans se recharger : le bot reçoit la page affichée au clic, sans ses paramètres.
+test("ac_p5_t4_button_says_the_page_shown_at_the_click", async ({ page }) => {
+  await site(page);
+  await page.evaluate(() => history.pushState(null, "", "/aide/compte?secret=1#ancre"));
+  await opener(page).click();
+  await expect(page.locator("iframe")).toHaveAttribute("src", `${tool}/w/v1/home?lang=fr&page=%2Faide%2Fcompte`);
+});

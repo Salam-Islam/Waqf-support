@@ -351,7 +351,23 @@ async fn ac_p5_t4_stale_or_forged_path_dropped_same_reply() -> R<()> {
                 .await?;
         assert_eq!((row.0, row.1.as_deref()), (kept.map(|_| 1), kept), "{from}");
     }
-    assert_eq!(requests(&pool).await?, 6);
+    // Remplacée depuis plus de 24 h.
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, email, display_name, role)
+         VALUES ('0190a8f0-0000-7000-8000-00000000000a', 'kb@example.org', 'A', 'agent');
+         INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, author_id, created_at)
+         SELECT 2, 'publish', languages, texts, content_digest, sha256('deux'), '0190a8f0-0000-7000-8000-00000000000a',
+                to_timestamp(0) FROM bot_versions;
+         UPDATE bot_live SET version = 2",
+    )
+    .execute(&pool)
+    .await?;
+    let stale = with(&desk.ready(7, "192.0.2.1", EMAIL).await?, "from", format!("{mark}.1.2.0.d"));
+    let got = desk.submit(&stale).await?;
+    assert_eq!((got.status, &got.body), (StatusCode::ACCEPTED, &plain.body), "périmé");
+    let kept: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM conversations WHERE bot_version IS NOT NULL").fetch_one(&pool).await?;
+    assert_eq!((requests(&pool).await?, kept), (7, 1));
     Ok(())
 }
 

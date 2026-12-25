@@ -343,6 +343,7 @@ fn ac_p4_t2b_public_limits_exact() {
     assert_eq!(limits::HELP_READ_TIMEOUT, std::time::Duration::from_secs(5));
     assert_eq!(limits::HELP_LISTS_KEPT, std::time::Duration::from_secs(10));
     assert_eq!(limits::WIDGET_HOME_WAIT, std::time::Duration::from_secs(2));
+    assert_eq!(limits::WIDGET_HOME_BOT_WAIT.as_millis(), 500);
     assert_eq!(limits::BOT_TRAIL_KEPT.as_secs(), 86_400);
     assert_eq!((limits::BOT_LOAD_TIMEOUT.as_secs(), limits::BOT_LOAD_RETRY.as_secs()), (10, 30));
     assert_eq!((limits::HELP_SEARCHES_MAX, limits::HELP_SEARCH_RESULTS_MAX), (2, 20));

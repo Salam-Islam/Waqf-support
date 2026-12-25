@@ -169,7 +169,10 @@ async fn home_entries(state: &AppState, lang: &str) -> Result<Arc<HomeEntries>, 
     }
     let (search, bulletins) = for_widget(state, locale, now).await?;
     let bot = match &state.bot {
-        Some(source) => source.bot(state).await.is_some(),
+        // Un chargement qui traîne ne fait perdre ni les bulletins ni la recherche.
+        Some(source) => {
+            matches!(tokio::time::timeout(limits::WIDGET_HOME_BOT_WAIT, source.bot(state)).await, Ok(Some(_)))
+        }
         None => false,
     };
     let entries = Arc::new(HomeEntries { search, bulletins, bot });

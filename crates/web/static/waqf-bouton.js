@@ -51,12 +51,13 @@
     const wanted = [tag.dataset.lang, document.documentElement.lang, ...(navigator.languages ?? [])];
     const lang = wanted.map((code) => code?.toLowerCase().split("-")[0]).find((code) => Object.keys(texts).includes(code)) ?? "fr";
     const [title, close, apart] = texts[lang];
-    const address = `${origin}/w/v1/home?lang=${lang}${saysPage ? `&page=${encodeURIComponent(location.pathname)}` : ""}`;
+    // Relue à chaque ouverture : un site peut changer de page sans se recharger.
+    const address = () => `${origin}/w/v1/home?lang=${lang}${saysPage ? `&page=${encodeURIComponent(location.pathname)}` : ""}`;
 
     const open = make("button", { type: "button", className: "ouvrir", textContent: title });
     const shut = make("button", { type: "button", textContent: close });
     // Repli si le site interdit les cadres, ou n'est pas admis par l'outil : la même page, seule.
-    const alone = make("a", { href: address, target: "_blank", rel: "noopener", textContent: apart });
+    const alone = make("a", { href: address(), target: "_blank", rel: "noopener", textContent: apart });
     const panel = make("dialog", {}, make("div", { className: "barre" }, alone, shut));
     panel.setAttribute("aria-label", title);
     const host = make(name, { lang, dir: lang === "ar" ? "rtl" : "ltr" });
@@ -82,9 +83,10 @@
       frame = null;
     };
     open.addEventListener("click", () => {
-      if (!panel.showModal) return void window.open(address, "_blank", "noopener");
+      alone.href = address();
+      if (!panel.showModal) return void window.open(alone.href, "_blank", "noopener");
       if (!frame) {
-        frame = make("iframe", { src: address, title });
+        frame = make("iframe", { src: alone.href, title });
         frame.addEventListener("load", () => {
           if (panel.open && !panel.querySelector(".barre :focus")) frame.focus();
         });

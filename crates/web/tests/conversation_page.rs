@@ -528,9 +528,12 @@ async fn ac_p5_t4_agent_reads_the_bot_journey() -> R<()> {
         let (_, cookie) = signed_in(&pool, email, role).await?;
         for (from, steps) in [
             (None, None),
-            (Some("1.3.0.d"), Some("<bdi>Mon &#60;compte&#62;</bdi> / <bdi>Je ne sais pas</bdi>")),
-            (Some("1.4.0.b"), Some("<bdi>Autre</bdi>")),
-            (Some("1.2.0.w"), Some("<bdi>Écrire à l’équipe</bdi>")),
+            (
+                Some("1.3.0.d"),
+                Some("<bdi lang=\"fr\">Mon &#60;compte&#62;</bdi> / <bdi lang=\"fr\">Je ne sais pas</bdi>"),
+            ),
+            (Some("1.4.0.b"), Some("<bdi lang=\"fr\">Autre</bdi>")),
+            (Some("1.2.0.w"), Some("<bdi lang=\"fr\">Écrire à l’équipe</bdi>")),
             (Some("1.9.0.w"), None),
         ] {
             sqlx::query(

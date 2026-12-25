@@ -220,7 +220,7 @@ struct ConversationPage<'a> {
     /// Produit choisi dans le formulaire, dans la langue de l'agent (P3-T3c2) ; `None` : rien à montrer.
     product: Option<String>,
     /// Parcours du bot déclaré par le visiteur (P5-T4c2) : les boutons choisis, puis le bouton fixe par lequel il est venu écrire.
-    bot: Option<Vec<String>>,
+    bot: Option<Vec<(String, String)>>,
     messages: Vec<Message>,
     /// Événements après le dernier message affiché (P2-T30).
     trailing: Run,
@@ -306,19 +306,23 @@ pub(crate) fn tag_label(tag: &CatalogueTag, lang: &str) -> String {
     label_in(&tag.labels, lang).to_owned()
 }
 
-/// Les boutons choisis, dans la langue de l'agent si la version la sert, puis le bouton fixe s'il y en a un.
-fn bot_way(tr: &i18n::Tr<'_>, labels: &[Texts<Label>], origin: Origin) -> Vec<String> {
+/// Les boutons choisis, dans la langue de l'agent si la version la sert, puis le bouton fixe s'il y en a un : (langue, texte).
+fn bot_way(tr: &i18n::Tr<'_>, labels: &[Texts<Label>], origin: Origin) -> Vec<(String, String)> {
     let shown = |label: &Texts<Label>| {
         let own = label.entries().iter().find(|(locale, _)| locale.as_str() == tr.lang());
-        own.or(label.entries().first()).map(|(_, text)| neutralize_bidi(text.as_str()))
+        let (locale, text) = own.or(label.entries().first())?;
+        Some((locale.as_str().to_owned(), neutralize_bidi(text.as_str())))
     };
     let fixed = match origin {
         Origin::DontKnow(_) => Some("bot-unknown"),
         Origin::Solved(_) => Some("bot-solved"),
         Origin::WriteTeam(_) => Some("home-write"),
+        // Un parcours qui mène droit à l'équipe.
+        Origin::Block(_) | Origin::Gap(_) if labels.is_empty() => Some("details-bot-start"),
         Origin::Block(_) | Origin::Gap(_) => None,
     };
-    labels.iter().filter_map(shown).chain(fixed.map(|key| tr.msg(key).to_string())).collect()
+    let fixed = fixed.map(|key| (tr.lang().to_owned(), tr.msg(key).to_string()));
+    labels.iter().filter_map(shown).chain(fixed).collect()
 }
 
 /// Libellé dans la langue de la page (français par défaut).

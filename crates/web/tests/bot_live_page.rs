@@ -272,6 +272,34 @@ async fn ac_p5_t4_home_offers_the_running_bot() -> R {
     Ok(())
 }
 
+/// Un bot lent à charger ne fait perdre ni les bulletins ni le formulaire : l'accueil part sans son entrée.
+#[tokio::test]
+async fn ac_p5_t4_slow_bot_keeps_the_home() -> R {
+    let (pool, _db) = running().await?;
+    sqlx::query(
+        "WITH b AS (INSERT INTO bulletins (severity, status, published_at, ends_at, created_by, created_at)
+                    VALUES (3, 'identified', to_timestamp($1), to_timestamp($1 + 3600), $2::uuid, to_timestamp($1)) RETURNING id)
+         INSERT INTO bulletin_texts (bulletin_id, locale, title, message) SELECT id, 'fr', 'Coupure du service', 'Ce soir.' FROM b",
+    )
+    .bind(NOW / 1_000_000)
+    .bind(KB)
+    .execute(&pool)
+    .await?;
+    // Le lecteur du journal n'a plus de connexion : le chargement attend.
+    let options = pool.connect_options().as_ref().clone();
+    let reader = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect_with(options).await?;
+    let held = reader.acquire().await?;
+    let app = app_at(&pool, Some(reader.clone()), Arc::new(FakeClock::new(now()?)))?;
+    let (status, page) = get(&app, "/w/v1/home?lang=fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        page.contains("Coupure du service") && page.contains("/w/v1/form") && !page.contains("/w/v1/bot"),
+        "{page}"
+    );
+    drop(held);
+    Ok(())
+}
+
 /// Le bouton du site ne dit la page visitée que si un bot est réglé, et seulement son chemin.
 #[tokio::test]
 async fn ac_p5_t4_button_says_the_page_only_with_a_bot() -> R {
