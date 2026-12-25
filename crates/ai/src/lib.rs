@@ -8,6 +8,7 @@
 //! - [`form`] : fiche à choix fermés, seule chose tirée d'un message qui part vers un modèle externe ;
 //! - [`guard`] : heures, avis religieux et compte de mosquée, que l'IA ne traite jamais ;
 //! - [`verify`] : contrat de sortie du modèle et ses vérifications, avant de montrer quoi que ce soit ;
+//! - [`draft`] : un brouillon, de la question à la réponse vérifiée ;
 //! - [`personal`] : noms, adresses et secrets annoncés ou déjà connus, pour le masquage ;
 //! - [`budget`] : plafond journalier d'appels et de jetons, vérifié avant chaque appel ;
 //! - [`scripted`] : faux modèle aux réponses écrites d'avance (tests, simulation) ;
@@ -16,6 +17,7 @@
 pub mod budget;
 pub mod context;
 pub mod detector;
+pub mod draft;
 pub mod form;
 pub mod guard;
 pub mod llm;
