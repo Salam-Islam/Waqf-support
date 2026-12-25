@@ -916,6 +916,12 @@ CREATE TABLE bulletin_texts (
 );
 -- État : Existe (P4-T4c, 0137).
 ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id);
+-- Réponse groupée (P4-T4c, 0138, Existe) : le bulletin d'où vient un message public ; une seule réponse en file ou partie
+-- par demande et par bulletin. Deux vues, lues par app_rw : bulletin_answered (réponse donnée, ou peut-être arrivée) et
+-- bulletin_waiting (demandes liées qui attendent ; `ready` : la réponse peut partir).
+ALTER TABLE messages ADD bulletin_id uuid REFERENCES bulletins(id) CHECK (bulletin_id IS NULL OR kind = 'public_reply');
+CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conversation_id)
+  WHERE bulletin_id IS NOT NULL AND delivery IN ('queued', 'sent');
 
 -- État : jamais créée, REMPLACÉE par les tables bot_* ci-dessous (ADR 0016, BOT §5).
 

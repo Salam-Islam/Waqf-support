@@ -1,18 +1,19 @@
 //! P1-T9a : réponse publique mise en file, en une transaction (état, événement, message, outbox), au nom de l'agent de
 //! la capacité, en `app_rw`. Données inventées, domaines `example.*`.
 
-use domain::authz::can_reply;
+use domain::authz::{CanBulkReply, can_bulk_reply, can_reply};
 use domain::decide::{Command, Decided, State, decide};
 use domain::inbox::InboxView;
 use domain::ports::SendFailure;
 use domain::reply::ReplyBody;
+use domain::rights::{Extra, Extras};
 use domain::role::Role;
-use domain::{AgentId, ConversationId, MessageId, Timestamp, Version, limits};
+use domain::{AgentId, BulletinId, ConversationId, MessageId, Timestamp, Version, limits};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::conversation::{Change, PgRepo, RepoError};
-use store::reply::{QueuedReply, new_message_id, queue_public_reply};
+use store::reply::{QueuedReply, new_message_id, queue_bulletin_reply, queue_public_reply};
 use store::{inbox, recipient, send};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -1821,5 +1822,136 @@ async fn ac_p2_t32_signature_frozen_at_queue() -> TestResult {
     for change in ["UPDATE outbox SET signatures = NULL", "UPDATE outbox SET signatures = ARRAY['x', 'y', 'z']"] {
         assert!(sqlx::query(change).execute(&app).await.is_err(), "figée par la base : {change}");
     }
+    Ok(())
+}
+
+/// Réponse groupée (P4-T4c) sur la demande `id`, telle que l'écran la met en file.
+async fn announce(app: &PgPool, id: ConversationId, cap: &CanBulkReply, to: BulletinId) -> TestResult<MessageId> {
+    let (decided, message) = reply(app, id).await?;
+    let body = ReplyBody::parse("C'est réglé.")?;
+    let actions = domain::response_actions::MacroActions::none();
+    let cancel = domain::reply::CancelWindow::default();
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let queued = QueuedReply { decided: &decided, body: &body, now, cancel, actions: &actions, files: &[] };
+    queue_bulletin_reply(app, queued, cap, to).await?;
+    Ok(message)
+}
+
+/// F-BULLETIN-3 : sous le verrou, le droit D24 est relu, le bulletin est clos, la demande lui est liée et n'a pas déjà eu
+/// sa réponse (une réponse annulée ne compte pas). Le brouillon de l'auteur reste ; une ligne d'audit par réponse.
+#[tokio::test]
+async fn ac_p4_t4_group_reply_checked_under_lock() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let app = app_pool(&pool).await?;
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let text: String = sqlx::query_scalar(
+            "INSERT INTO bulletins (severity, created_by, created_at, published_at) VALUES (1, $1::uuid, now(), now())
+             RETURNING id::text",
+        )
+        .bind(AGENT)
+        .fetch_one(&pool)
+        .await?;
+        sqlx::query("INSERT INTO bulletin_texts VALUES ($1::uuid, 'fr', 'Panne', 'Message', NULL)")
+            .bind(&text)
+            .execute(&pool)
+            .await?;
+        ids.push(BulletinId::parse(&text)?);
+    }
+    let [ours, other] = ids[..] else { return Err("deux bulletins".into()) };
+    sqlx::query("UPDATE conversations SET bulletin_id = $1::uuid")
+        .bind(ours.as_uuid().to_string())
+        .execute(&pool)
+        .await?;
+    let who = |n| testkit::active_principal_with(n, Role::Agent, Extras::from_list(&[Extra::BulkReply]));
+    let cap = can_bulk_reply(&who(AgentId::parse(AGENT)?)?)?;
+    let mut conn = app.acquire().await?;
+    let refused = async |cap: &CanBulkReply, to: BulletinId, why: &str| -> TestResult {
+        let error = announce(&app, id, cap, to).await.err().ok_or("acceptée")?;
+        assert!(error.to_string().contains(why), "{error}");
+        assert_eq!(count(&pool, "SELECT count(*) FROM messages").await?, 0, "{why}");
+        Ok(())
+    };
+
+    refused(&cap, ours, "droit de répondre en groupe perdu").await?;
+    sqlx::query("WITH chief AS (INSERT INTO agents (email, display_name, role) VALUES ('chief@example.org', 'C', 'owner') RETURNING id)
+         INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
+         SELECT $1::uuid, 'bulk_reply', id, now() FROM chief",)
+        .bind(AGENT)
+        .execute(&pool)
+        .await?;
+    refused(&cap, ours, "sans réponse de bulletin").await?;
+    assert!(store::bulletin_reply::to_answer(&mut conn).await?.is_empty(), "pas encore clos");
+    sqlx::query("UPDATE bulletins SET status = 'resolved', resolved_at = now()").execute(&pool).await?;
+    assert_eq!(store::bulletin_reply::to_answer(&mut conn).await?, [ours]);
+    refused(&cap, other, "sans réponse de bulletin").await?;
+    let stranger = can_bulk_reply(&who(AgentId::parse("0190a8f0-0000-7000-8000-00000000000c")?)?)?;
+    refused(&stranger, ours, "auteur").await?;
+    let waiting = store::bulletin_reply::waiting(&mut conn, ours).await?;
+    assert_eq!((waiting.rows.len(), waiting.total, waiting.left_out), (1, 1, 0));
+    let shown = waiting.rows.first().map(|r| (r.email.as_str(), r.twin, r.busy));
+    assert_eq!(shown, Some(("nadia@example.net", false, false)));
+    // Une boîte qui n'envoie pas (marche parallèle) ou une adresse qui rebondit : rien n'est mis en file.
+    for (breaks, mends) in [
+        ("UPDATE mailboxes SET send_mode = 'parallel'", "UPDATE mailboxes SET send_mode = 'live'"),
+        ("UPDATE contact_emails SET status = 'bouncing'", "UPDATE contact_emails SET status = 'unverified'"),
+    ] {
+        sqlx::query(breaks).execute(&pool).await?;
+        refused(&cap, ours, "sans réponse de bulletin").await?;
+        let waiting = store::bulletin_reply::waiting(&mut conn, ours).await?;
+        assert_eq!((waiting.rows.len(), waiting.total, waiting.left_out), (0, 0, 1), "{breaks}");
+        assert!(store::bulletin_reply::to_answer(&mut conn).await?.is_empty(), "{breaks}");
+        sqlx::query(mends).execute(&pool).await?;
+    }
+    assert_eq!(store::bulletin_reply::waiting(&mut conn, other).await?.total, 0);
+
+    sqlx::query("INSERT INTO drafts (conversation_id, agent_id, body, base_version, updated_at) VALUES ($1::uuid, $2::uuid, 'À moi', 0, now())")
+        .bind(id.to_string())
+        .bind(AGENT)
+        .execute(&pool)
+        .await?;
+    let message = announce(&app, id, &cap, ours).await?;
+    assert_eq!(count(&pool, "SELECT count(*) FROM drafts WHERE body = 'À moi'").await?, 1);
+    let row: (Option<String>, String, String) = sqlx::query_as(
+        "SELECT m.bulletin_id::text, o.recipient, o.idempotency_key FROM messages m JOIN outbox o ON o.message_id = m.id",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(row, (Some(ours.as_uuid().to_string()), "nadia@example.net".into(), format!("send_email:{message}")));
+    let audited = "SELECT count(*) FROM audit.audit_log WHERE action = 'bulletin.replied'";
+    assert_eq!(count(&pool, audited).await?, 1);
+    let again = announce(&app, id, &cap, ours).await.err().ok_or("deux réponses")?;
+    assert!(again.to_string().contains("sans réponse de bulletin"), "{again}");
+    assert!(store::bulletin_reply::to_answer(&mut conn).await?.is_empty());
+    // La base refuse aussi une deuxième réponse, sans passer par ce code.
+    let twice = sqlx::query(
+        "INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, bulletin_id, delivery)
+         SELECT conversation_id, kind, author_agent_id, body_text, bulletin_id, delivery FROM messages",
+    );
+    assert!(twice.execute(&pool).await.is_err());
+
+    // Annulée dans le délai : la demande attend de nouveau, et peut recevoir la réponse.
+    let agent = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    store::reply::cancel_queued(&app, &agent, &id, &message, Timestamp::from_unix_micros(NOW)?).await?;
+    assert_eq!(store::bulletin_reply::waiting(&mut conn, ours).await?.total, 1);
+    announce(&app, id, &cap, ours).await?;
+    // Peut-être arrivée (résultat inconnu) : jamais deux fois. Échec certain ou retenue : rien n'est arrivé, on peut refaire.
+    for (delivery, error, waits) in [
+        ("failed", Some("unknown_result"), 0),
+        ("failed", Some("smtp_permanent"), 1),
+        ("sent", None, 0),
+        ("held", None, 1),
+    ] {
+        sqlx::query("UPDATE messages SET delivery = $1::message_delivery WHERE delivery <> 'cancelled'")
+            .bind(delivery)
+            .execute(&pool)
+            .await?;
+        sqlx::query("UPDATE outbox SET send_error = $1").bind(error).execute(&pool).await?;
+        assert_eq!(store::bulletin_reply::waiting(&mut conn, ours).await?.total, waits, "{delivery} {error:?}");
+    }
+    sqlx::query("UPDATE conversations SET status = 'closed'").execute(&pool).await?;
+    let waiting = store::bulletin_reply::waiting(&mut conn, ours).await?;
+    assert_eq!((waiting.rows.len(), waiting.total, waiting.left_out), (0, 0, 1));
     Ok(())
 }

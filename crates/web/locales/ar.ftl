@@ -1439,6 +1439,7 @@ audit-a-bulletin-created = إنشاء نشرة
 audit-a-bulletin-published = نشر نشرة
 audit-a-bulletin-advanced = تحديث نشرة
 audit-a-bulletin-resolved = إغلاق نشرة
+audit-a-bulletin-replied = إرسال رد جماعي
 audit-a-contact-erasure-followup = متابعة محو جهة اتصال
 audit-a-contact-erasure-replayed = إعادة تنفيذ المحو بعد استعادة
 audit-a-contact-exported = تصدير بيانات جهة اتصال

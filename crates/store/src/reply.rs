@@ -4,14 +4,17 @@
 //! `Reply-To` d'un message reçu). L'outbox ne porte que des identifiants : ni adresse, ni corps.
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
-use domain::authz::CanReply;
+use domain::authz::{CanBulkReply, CanReply};
 use domain::decide::{Decided, Event};
 use domain::reply::{CancelWindow, ReplyBody};
 use domain::response_actions::MacroActions;
-use domain::{AgentId, ConversationId, ConversationNumber, EmailAddress, MessageId, TagId, Timestamp, Version, limits};
+use domain::{
+    AgentId, BulletinId, ConversationId, ConversationNumber, EmailAddress, MessageId, TagId, Timestamp, Version, limits,
+};
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 
+use crate::bulletin_reply;
 use crate::conversation::{Change, Committed, OutboxItem, OutboxKind, RepoError, notify, write_change};
 
 /// La conversation `number` (`None` : numéro inconnu).
@@ -62,10 +65,34 @@ pub struct QueuedReply<'a> {
 
 /// Refusée sans boîte (`NoMailbox`) ou sans email utilisable du contact (`NoRecipient`), avant toute écriture.
 pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result<Committed, RepoError> {
+    queue(pool, reply, None).await
+}
+
+/// La même réponse, envoyée à toutes les demandes d'un bulletin clos (P4-T4c), une demande par appel : `bulletin_reply`
+/// revérifie sous le verrou le droit D24, le lien et l'absence d'une réponse déjà donnée. Le brouillon et les fichiers que
+/// l'auteur préparait sur cette demande restent : ils ne partent pas avec elle.
+pub async fn queue_bulletin_reply(
+    pool: &PgPool,
+    reply: QueuedReply<'_>,
+    cap: &CanBulkReply,
+    bulletin: BulletinId,
+) -> Result<Committed, RepoError> {
+    queue(pool, reply, Some((cap, bulletin))).await
+}
+
+async fn queue(
+    pool: &PgPool,
+    reply: QueuedReply<'_>,
+    group: Option<(&CanBulkReply, BulletinId)>,
+) -> Result<Committed, RepoError> {
     let [Event::PublicReplyQueued { author, message }] = reply.decided.events() else {
         return Err(RepoError::Unsupported);
     };
     let expected = reply.decided.expected_version().ok_or(RepoError::Unsupported)?;
+    if group.is_some_and(|(cap, _)| cap.agent() != *author) {
+        return Err(RepoError::ActorMismatch);
+    }
+    let audit = group.map(|(cap, bulletin)| bulletin_reply::audit_entry(cap, bulletin)).transpose()?;
     let id = reply.decided.conversation().to_string();
     let mut tx = pool.begin().await?;
     let found: Option<(Option<String>,)> = sqlx::query_as(
@@ -85,6 +112,9 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
     .bind(&id)
     .execute(&mut *tx)
     .await?;
+    if let Some((cap, bulletin)) = group {
+        bulletin_reply::check(&mut tx, cap, bulletin, &id, reply.now).await?;
+    }
     // Le destinataire est celui que la page affiche ; une adresse que l'envoi refuserait ne met rien en file. Il est
     // figé dans la ligne d'outbox : la réponse part à l'adresse que l'agent a vue, même si le contact change ensuite.
     let recipient = crate::recipient::primary(&mut tx, &id).await?.map(|r| r.email);
@@ -101,18 +131,20 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
         message_id: Some(*message),
         recipient: Some(recipient),
     };
-    let change = Change { decided: reply.decided, now: reply.now, outbox: std::slice::from_ref(&item), audit: None };
+    let outbox = std::slice::from_ref(&item);
+    let change = Change { decided: reply.decided, now: reply.now, outbox, audit: audit.as_ref() };
     let committed = write_change(&mut tx, change, AuditActor::Agent(*author), expected).await?;
     sqlx::query(
-        "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery, created_at)
+        "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery, created_at, bulletin_id)
          VALUES ($1::uuid, $2::uuid, 'public_reply', $3::uuid, $4, 'queued',
-                 'epoch'::timestamptz + $5 * interval '1 microsecond')",
+                 'epoch'::timestamptz + $5 * interval '1 microsecond', $6::uuid)",
     )
     .bind(message.to_string())
     .bind(&id)
     .bind(author.to_string())
     .bind(reply.body.as_str())
     .bind(reply.now.as_unix_micros())
+    .bind(group.map(|(_, bulletin)| bulletin.as_uuid().to_string()))
     .execute(&mut *tx)
     .await?;
     // Délai d'annulation (F-MAIL-OUT-4) : la ligne ne part pas avant sa fin.
@@ -139,10 +171,12 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
         .execute(&mut *tx)
         .await?;
     }
-    // Les fichiers joints par l'auteur partent avec elle (P1-T7d2).
-    crate::reply_files::attach(&mut tx, *author, reply.decided.conversation(), *message, reply.files).await?;
-    // Le brouillon de l'auteur est parti avec la réponse (P1-T12f).
-    crate::drafts::sent(&mut tx, *author, reply.decided.conversation(), committed.version, reply.now).await?;
+    if group.is_none() {
+        // Les fichiers joints par l'auteur partent avec elle (P1-T7d2).
+        crate::reply_files::attach(&mut tx, *author, reply.decided.conversation(), *message, reply.files).await?;
+        // Le brouillon de l'auteur est parti avec la réponse (P1-T12f).
+        crate::drafts::sent(&mut tx, *author, reply.decided.conversation(), committed.version, reply.now).await?;
+    }
     tx.commit().await?;
     Ok(committed)
 }

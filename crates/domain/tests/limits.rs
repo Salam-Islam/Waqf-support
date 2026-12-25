@@ -408,3 +408,9 @@ fn ac_p5_t3_key_lockout_is_24_hours() {
     assert_eq!(limits::BOT_APPROVAL_VALIDITY, Duration::from_hours(7 * 24));
     assert_eq!(limits::BOT_STOP_WITHOUT_KEY_EVERY, Duration::from_hours(24));
 }
+
+/// P4-T4c : réponse groupée d'un bulletin.
+#[test]
+fn ac_p4_t4_group_reply_limits() {
+    assert_eq!(limits::BULLETIN_REPLY_BATCH_MAX, 50);
+}

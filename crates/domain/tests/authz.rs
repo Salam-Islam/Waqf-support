@@ -280,6 +280,23 @@ fn ac_p5_t14_capabilities_by_gesture() -> TestResult {
     Ok(())
 }
 
+/// P4-T4c, SPEC §0 : la réponse groupée (D24) est à l'administrateur et au propriétaire, ou à l'agent à qui elle est
+/// cochée ; aucun autre droit en plus ne la donne.
+#[test]
+fn ac_p4_t4_bulk_reply_needs_its_right() -> TestResult {
+    for role in Role::ALL {
+        let expected = matches!(role, Role::Admin | Role::Owner);
+        assert_eq!(authz::can_bulk_reply(&active(3, role)?).is_ok(), expected, "{role:?}");
+    }
+    for bits in 0..=u8::MAX {
+        let extras = extras_of(bits);
+        let Ok(p) = Principal::new(agent(3)?, Role::Agent, extras, AccountState::Active) else { continue };
+        let expected = if extras.contains(Extra::BulkReply) { Ok(agent(3)?) } else { Err(Denied::Role) };
+        assert_eq!(authz::can_bulk_reply(&p).map(|c| c.agent()), expected, "{bits:#010b}");
+    }
+    Ok(())
+}
+
 /// Décision du 23 déc. 2026 : la capacité dit si l'auteur administre ; D5 ou D10 coché sur un agent n'y suffit pas.
 #[test]
 fn ac_p1_t12_shared_responses_cap_says_who_administers() -> TestResult {
