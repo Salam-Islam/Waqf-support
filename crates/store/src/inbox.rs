@@ -334,6 +334,8 @@ pub struct ConversationHead {
     pub priority: String,
     /// Langue de la demande (P1-T13c), code en minuscules ; `None` : inconnue.
     pub language: Option<String>,
+    /// Produit de la demande, en français, arabe et anglais ; son code s'il n'est pas au catalogue. `None` : non précisé.
+    pub product: Option<(String, String, String)>,
     /// Fin de la pause d'une demande reportée (P1-T20b), UTC, `AAAA-MM-JJ HH:MI`.
     pub snoozed_until: Option<String>,
     /// Boîte en marche parallèle (P2-T10a) : aucune réponse ne partira.
@@ -399,7 +401,9 @@ pub async fn conversation(
                 NULL::text AS contact_email, false AS contact_email_confirmed, c.channel = 'widget' AS from_form,
                 c.disowned_at IS NOT NULL AS disowned, c.version,
                 c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority,
-                c.language, to_char(c.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS snoozed_until,
+                c.language, CASE WHEN c.product IS NOT NULL THEN ROW(coalesce(p.label_fr, c.product),
+                    coalesce(p.label_ar, c.product), coalesce(p.label_en, c.product)) END AS product,
+                to_char(c.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS snoozed_until,
                 coalesce(b.send_mode = 'parallel', false) AS parallel,
                 ARRAY(SELECT ROW(ce.email::text,
                                  coalesce((extract(epoch FROM ce.bounced_at) * 1000000)::bigint, 0),
@@ -408,6 +412,7 @@ pub async fn conversation(
                       ORDER BY ce.created_at, ce.email) AS bouncing
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id LEFT JOIN agents a ON a.id = c.assignee_id
          LEFT JOIN mailboxes b ON b.id = c.mailbox_id
+         LEFT JOIN catalogue_items p ON p.kind = 'product' AND p.slug = c.product
          WHERE c.number = $1",
     )
     .bind(number)

@@ -5,6 +5,7 @@
 
 use domain::ack::{AckTo, form_ack_to};
 use domain::audit::AuditActor;
+use domain::catalogue::CatalogueCode;
 use domain::contact_files::ContactFile;
 use domain::contact_form::{AdmittedRequest, IdempotencyKey};
 use domain::proof_of_work::SolvedChallenge;
@@ -197,7 +198,8 @@ struct Opened {
 
 /// Contact provisoire **neuf**, sans jamais regarder si l'adresse est connue (F-WIDGET-4b) : ni rattachement, ni ligne
 /// `contact_emails`. Puis la demande, ses événements et le message. La demande appartient à
-/// la boîte `ack_from`, si elle est activée ; sinon elle existe quand même, sans boîte ni accusé.
+/// la boîte `ack_from`, si elle est activée ; sinon elle existe quand même, sans boîte ni accusé. Un produit que le
+/// catalogue ne connaît pas s'oublie ; retiré depuis l'ouverture de la page, il reste.
 async fn open(
     tx: &mut PgConnection,
     request: &AdmittedRequest,
@@ -220,15 +222,16 @@ async fn open(
     let conversation = ConversationId::parse(&id).map_err(|_| RepoError::Corrupt)?;
     let opening = request.open(conversation, now)?;
     sqlx::query(
-        "INSERT INTO conversations (id, contact_id, channel, status, status_since, version, mailbox_id)
+        "INSERT INTO conversations (id, contact_id, channel, status, status_since, version, mailbox_id, product)
          VALUES ($1::uuid, $2::uuid, 'widget', 'open', 'epoch'::timestamptz + $3::bigint * interval '1 microsecond', $4,
-                 $5::uuid)",
+                 $5::uuid, (SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $6))",
     )
     .bind(&id)
     .bind(&contact)
     .bind(now.as_unix_micros())
     .bind(i64::try_from(opening.version.get()).map_err(|_| RepoError::Corrupt)?)
     .bind(&mailbox)
+    .bind(request.product().map(CatalogueCode::as_str))
     .execute(&mut *tx)
     .await?;
     insert_events(tx, &id, opening.opened.events(), AuditActor::System, now).await?;
@@ -265,8 +268,9 @@ fn request_digest(key: &IdempotencyKey, request: &AdmittedRequest, files: &[Cont
     let locale = request.locale();
     let page = locale.as_ref().map_or("", Locale::as_str);
     let mut hash = Sha256::new();
-    for part in ["waqf:contact-form-request", key.as_str(), request.email().as_str(), request.message().as_str(), page]
-    {
+    let product = request.product().map_or("", CatalogueCode::as_str);
+    let (email, message) = (request.email().as_str(), request.message().as_str());
+    for part in ["waqf:contact-form-request", key.as_str(), email, message, page, product] {
         hash.update(part.len().to_be_bytes());
         hash.update(part);
     }

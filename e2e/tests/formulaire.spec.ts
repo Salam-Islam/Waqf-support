@@ -14,9 +14,9 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const [allowed, stranger] = [8099, 8098];
 
 const words = {
-  fr: { dir: "ltr", title: "Écrire au support", email: "Votre adresse email", message: "Votre message", files: "Fichiers (facultatif)", send: "Envoyer", done: "Demande envoyée" },
-  ar: { dir: "rtl", title: "راسل فريق الدعم", email: "عنوان بريدك الإلكتروني", message: "رسالتك", files: "ملفات (اختياري)", send: "إرسال", done: "أُرسل طلبك" },
-  en: { dir: "ltr", title: "Write to support", email: "Your email address", message: "Your message", files: "Files (optional)", send: "Send", done: "Request sent" },
+  fr: { dir: "ltr", title: "Écrire au support", email: "Votre adresse email", message: "Votre message", files: "Fichiers (facultatif)", product: "Produit concerné (facultatif)", tv: "Télé de la mosquée", send: "Envoyer", done: "Demande envoyée" },
+  ar: { dir: "rtl", title: "راسل فريق الدعم", email: "عنوان بريدك الإلكتروني", message: "رسالتك", files: "ملفات (اختياري)", product: "المنتج المعني (اختياري)", tv: "تلفاز المسجد", send: "إرسال", done: "أُرسل طلبك" },
+  en: { dir: "ltr", title: "Write to support", email: "Your email address", message: "Your message", files: "Files (optional)", product: "Product concerned (optional)", tv: "Mosque TV", send: "Send", done: "Request sent" },
 } as const;
 type Lang = keyof typeof words;
 
@@ -33,6 +33,16 @@ async function host(page: Page, port: number) {
   server.close();
   return page.frameLocator("iframe");
 }
+
+// Un produit au catalogue : la page, gardée quelques secondes, montre alors le champ, dans chaque langue.
+test.beforeAll(async ({ request }) => {
+  sql(`INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position)
+       VALUES ('product', 'tv', '${words.fr.tv}', '${words.ar.tv}', '${words.en.tv}', 1) ON CONFLICT DO NOTHING`);
+  for (const lang of ["fr", "ar", "en"] as const) {
+    const shown = async () => (await request.get(`/w/v1/form?lang=${lang}`)).text();
+    await expect.poll(shown, { timeout: 20_000 }).toContain(words[lang].tv);
+  }
+});
 
 async function looks(page: Page, info: TestInfo, lang: keyof typeof words) {
   const problems: string[] = [];
@@ -62,14 +72,15 @@ async function looks(page: Page, info: TestInfo, lang: keyof typeof words) {
   }
   const message = `Demande inventée ${lang}`;
   await fill(page, lang, message);
+  await page.getByLabel(w.product).selectOption({ label: w.tv });
   await page.getByLabel(w.files).setInputFiles({ name: "écran.png", mimeType: "image/png", buffer: png });
   await checked(`${lang}-rempli`);
   await page.getByRole("button", { name: w.send }).click();
   await expect(page.getByRole("region", { name: w.done })).toBeFocused();
   await expect(page.locator("form")).toBeHidden();
   await checked(`${lang}-envoye`);
-  expect(sql(`SELECT c.channel, a.filename FROM messages m JOIN conversations c ON c.id = m.conversation_id
-              JOIN attachments a ON a.message_id = m.id WHERE m.body_text = '${message}'`)).toBe("widget|écran.png");
+  expect(sql(`SELECT c.channel, c.product, a.filename FROM messages m JOIN conversations c ON c.id = m.conversation_id
+              JOIN attachments a ON a.message_id = m.id WHERE m.body_text = '${message}'`)).toBe("widget|tv|écran.png");
   expect(problems).toEqual([]);
   expect(await page.context().cookies()).toEqual([]);
 }
@@ -129,6 +140,9 @@ test("ac_p3_t2_stale_challenge_is_replaced", async ({ page }) => {
   page.on("request", (request) => { if (request.method() === "POST") seen.push(request.headers()["idempotency-key"] ?? ""); });
   await page.route("**/w/v1/conversations", (route) => route.fulfill({ status: 400, json: { error: "challenge", message: "périmé" } }), { times: 1 });
   await fill(page, "fr", "Défi périmé");
+  // Le produit, les fichiers, la politique de confidentialité, puis l'envoi.
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel(words.fr.product)).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");

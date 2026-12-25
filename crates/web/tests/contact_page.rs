@@ -421,3 +421,67 @@ async fn ac_p3_t5_home_keyboard_and_rtl() -> R {
     assert!(policy.ends_with("frame-ancestors 'self' https://www.example.org"));
     Ok(())
 }
+
+/// Une entrée du catalogue, écrite sans passer par l'écran.
+async fn seed_item(pool: &sqlx::PgPool, kind: &str, code: &str, position: i16, retired: bool) -> R {
+    sqlx::query(
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired)
+         VALUES ($1, $2, $2 || ' <fr>', $2 || ' عربي', $2 || ' en', $3, $4)",
+    )
+    .bind(kind)
+    .bind(code)
+    .bind(position)
+    .bind(retired)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+const PRODUCT: &str = "<select id=\"product\"";
+
+/// Tant que le catalogue n'a aucun produit en service, le champ n'existe pas ; ensuite, ses produits dans l'ordre choisi et
+/// dans la langue de la page, sans ceux qui sont retirés ni les autres sortes. La page est gardée quelques secondes.
+#[tokio::test]
+async fn ac_p2_t33_fields_hidden_while_empty() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed_item(&pool, "theme", "horaires", 1, false).await?;
+    seed_item(&pool, "product", "ancien", 1, true).await?;
+    let clock = clock()?;
+    let app = app_with_help(pool.clone(), web::HelpCenter::Off, clock.clone())?;
+    let (_, _, empty) = get(&app, FORM, "fr").await?;
+    assert!(empty.contains("id=\"message\"") && !empty.contains(PRODUCT), "{empty}");
+    seed_item(&pool, "product", "tv", 2, false).await?;
+    seed_item(&pool, "product", "appli", 1, false).await?;
+    assert!(!get(&app, FORM, "fr").await?.2.contains(PRODUCT));
+    clock.advance(limits::HELP_LISTS_KEPT)?;
+    for (lang, first, second) in
+        [("fr", "appli &#60;fr&#62;", "tv &#60;fr&#62;"), ("ar", "appli عربي", "tv عربي"), ("en", "appli en", "tv en")]
+    {
+        let (_, headers, html) = get(&app, &format!("{FORM}?lang={lang}"), "fr").await?;
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        let field =
+            html.split(PRODUCT).nth(1).and_then(|rest| rest.split("</select>").next()).ok_or("champ produit")?;
+        let options: Vec<&str> = field.split("<option value=\"").skip(1).collect();
+        assert!(
+            matches!(options.as_slice(), [none, a, b] if none.starts_with("\"")
+            && *a == format!("appli\">{first}</option>\n") && *b == format!("tv\">{second}</option>\n")),
+            "{options:?}"
+        );
+        assert!(!html.contains(">form-"), "message sans traduction : {html}");
+    }
+    Ok(())
+}
+
+/// Base absente ou muette : le formulaire sans le champ produit, jamais une erreur.
+#[tokio::test]
+async fn ac_p3_t3_form_survives_a_silent_database() -> R {
+    let frozen = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = format!("postgres://inutilisee@127.0.0.1:{}/aucune", frozen.local_addr()?.port());
+    for pool in [no_database()?, sqlx::postgres::PgPoolOptions::new().connect_lazy(&address)?] {
+        let app = app_with_help(pool, web::HelpCenter::Off, clock()?)?;
+        let (status, _, html) = tokio::time::timeout(2 * limits::WIDGET_HOME_WAIT, get(&app, FORM, "fr")).await??;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains("id=\"formulaire\"") && !html.contains(PRODUCT));
+    }
+    Ok(())
+}

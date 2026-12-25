@@ -475,3 +475,40 @@ async fn ac_p1_t8c_page_names_the_list_it_shows() -> R<()> {
     }
     Ok(())
 }
+
+/// Le produit choisi dans le formulaire se lit dans les détails, dans la langue de l'agent, même retiré du catalogue ; un code
+/// inconnu se lit tel quel, sans signe qui retourne le texte. Sans produit, aucune ligne vide.
+#[tokio::test]
+async fn ac_p3_t3_agent_reads_the_product() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    sqlx::raw_sql(
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired)
+         VALUES ('product', 'tv', 'Télé <b>', 'تلفاز', 'TV set', 1, true), ('theme', 'son', 'Thème', 'x', 'Theme', 1, false)",
+    )
+    .execute(&pool)
+    .await?;
+    let number = conversation(&pool, "Écran", "open", None).await?;
+    inbound(&pool, number, "Bonjour", false, &[], false).await?;
+    let page = format!("/c/WS-{number}");
+    for (role, email) in [("agent", "a@example.org"), ("viewer", "v@example.org")] {
+        let (_, cookie) = signed_in(&pool, email, role).await?;
+        for (code, lang, shown) in [
+            (None, "fr", None),
+            (Some("tv"), "fr", Some("<dt>Produit</dt>\n<dd><bdi>Télé &#60;b&#62;</bdi></dd>")),
+            (Some("tv"), "ar", Some("<dt>المنتج</dt>\n<dd><bdi>تلفاز</bdi></dd>")),
+            (Some("tv"), "en", Some("<dt>Product</dt>\n<dd><bdi>TV set</bdi></dd>")),
+            (Some("son"), "fr", Some("<dd><bdi>son</bdi></dd>")),
+            (Some("\u{202e}x"), "fr", Some("<dd><bdi>x</bdi></dd>")),
+        ] {
+            sqlx::query("UPDATE conversations SET product = $1").bind(code).execute(&pool).await?;
+            let (status, html) = get(&app, &page, &format!("{cookie}; __Host-waqf-lang={lang}")).await?;
+            assert_eq!(status, StatusCode::OK);
+            match shown {
+                Some(line) => assert!(html.contains(line), "{role} {code:?} {lang} : {html}"),
+                None => assert!(!html.contains("<dt>Produit</dt>")),
+            }
+        }
+    }
+    Ok(())
+}

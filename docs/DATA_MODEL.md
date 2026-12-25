@@ -446,7 +446,7 @@ CREATE TABLE conversations (
   assignee_id      uuid REFERENCES agents(id),
   team_id          uuid REFERENCES teams(id),
   language         text,
-  product          text,                          -- valeurs du catalogue (kb)
+  product          text,                          -- code d'un produit de `catalogue_items` (P3-T3c2 : choisi dans le formulaire)
   topic            text,
   attributes       jsonb NOT NULL DEFAULT '{}',    -- plateforme, versions… (schéma validé dans domain)
   bot_path         text[] NOT NULL DEFAULT '{}',

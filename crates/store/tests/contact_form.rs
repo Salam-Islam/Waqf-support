@@ -157,10 +157,16 @@ const TABLES: [&str; 8] = [
 
 /// Demande admise, avec le défi `n` donné à `now()`.
 fn request(n: u8, email: &str, message: &str) -> TestResult<AdmittedRequest> {
+    about(n, email, message, None)
+}
+
+/// La même, au sujet d'un produit.
+fn about(n: u8, email: &str, message: &str, product: Option<&str>) -> TestResult<AdmittedRequest> {
     let submission = Submission {
         email: email.to_owned(),
         message: message.to_owned(),
         locale: Some("fr".to_owned()),
+        product: product.map(str::to_owned),
         trap: String::new(),
         challenge: issue([n; 16], Difficulty::default(), now()?, &Easy)?,
         solution: "0".to_owned(),
@@ -201,6 +207,36 @@ fn created(done: Creation) -> TestResult<ConversationId> {
         Creation::Created { conversation, ack_dropped: false } => Ok(conversation),
         other => Err(format!("création attendue : {other:?}").into()),
     }
+}
+
+/// Le produit est rangé si le catalogue le connaît, même retiré depuis l'ouverture de la page. Il fait partie de la demande :
+/// la même clé avec un autre produit n'est pas une relance.
+#[tokio::test]
+async fn ac_p3_t3_product_kept_when_the_catalogue_knows_it() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    sqlx::raw_sql(
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired)
+         VALUES ('product', 'tv', 'Télé', 'تلفاز', 'TV', 1, false), ('product', 'ancien', 'Ancien', 'قديم', 'Old', 2, true),
+                ('platform', 'android', 'Android', 'أندرويد', 'Android', 1, false)",
+    )
+    .execute(&admin)
+    .await?;
+    for (n, sent, expected) in
+        [(1, "tv", Some("tv")), (2, "ancien", Some("ancien")), (3, "android", None), (4, "x", None)]
+    {
+        let id = created(create(&pool, &about(n, EMAIL, MESSAGE, Some(sent))?, &key(n)?, now()?).await?)?;
+        let kept: Option<String> = sqlx::query_scalar("SELECT product FROM conversations WHERE id = $1::uuid")
+            .bind(id.to_string())
+            .fetch_one(&admin)
+            .await?;
+        assert_eq!(kept.as_deref(), expected, "{sent}");
+    }
+    let again = create(&pool, &about(5, EMAIL, MESSAGE, Some("tv"))?, &key(1)?, now()?).await?;
+    assert!(matches!(again, Creation::Replayed { .. }), "{again:?}");
+    let other = create(&pool, &about(6, EMAIL, MESSAGE, Some("ancien"))?, &key(1)?, now()?).await?;
+    assert_eq!(other, Creation::KeyReused);
+    Ok(())
 }
 
 /// Une transaction écrit tout : demande ouverte, événements au nom du système, message. Une seule ligne de
@@ -540,6 +576,7 @@ async fn submitted(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResu
         email: email.to_owned(),
         message: MESSAGE.to_owned(),
         locale: Some("fr".to_owned()),
+        product: None,
         trap: String::new(),
         challenge: issue([n; 16], Difficulty::default(), at, &Easy)?,
         solution: "0".to_owned(),

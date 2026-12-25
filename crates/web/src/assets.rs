@@ -67,7 +67,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// Script de la page du formulaire du site (P3-T2a), seul script de cette page ; l'interface de l'équipe ne le charge pas.
 pub(crate) const FORM_SCRIPT: Asset = Asset {
     name: "waqf-formulaire.js",
-    integrity: "sha384-9/nGNDVuZuehUVdZip04pcIpn54btZbO8SnwEU3xJ+NUtSPge0k6RShlvkVfL7Ii",
+    integrity: "sha384-8Jv9rQOHIa+/t64yCfLP1wktZo8jA+VGEEF5G6uBQlNqCrNAsH1pvbph5UuMYFaj",
     body: include_bytes!("../static/waqf-formulaire.js"),
 };
 
@@ -98,7 +98,7 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
 /// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
 pub(crate) const HELP_STYLESHEET: Asset = Asset {
     name: "waqf-aide.css",
-    integrity: "sha384-6mHH1sOKsnoB5fsuyVeZrRaQpiHJ+xGqFMJo7bLR9354VPJGMgRMu4iuFR13l4+k",
+    integrity: "sha384-p7rT/0OEVirAW0R3l6Kg4c5ZsR54exn+ue9NSjTRu35udTc3z3wf9xOt7X8Wulx1",
     body: include_bytes!("../static/waqf-aide.css"),
 };
 

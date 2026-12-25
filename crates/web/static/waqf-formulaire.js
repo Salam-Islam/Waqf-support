@@ -146,6 +146,8 @@
     working(true);
     const request = {
       email: email.value.trim(), message: message.value, locale: lang, website: website.value,
+      // Absent tant que le catalogue est vide ; « je ne sais pas » ne s'envoie pas.
+      product: form.elements.product?.value || undefined,
       files: chosen.map(({ name, size }) => ({ name, size })),
     };
     let got = await attempt(request, chosen);

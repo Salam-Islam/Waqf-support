@@ -98,12 +98,12 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .qui { display: flex; flex-wrap: wrap; gap: 0 var(--u3); color: var(--encre-2); }
 .fait { margin-block: 0 var(--u4); font-weight: var(--gras-titre); }
 .suivi label { display: block; font-weight: var(--gras-titre); }
-.suivi :is(textarea, input) { box-sizing: border-box; inline-size: 100%; margin-block: var(--u2) var(--u3); padding: var(--u2) var(--u3); border: var(--trait-l) solid var(--trait); border-radius: var(--angle); background: var(--papier); color: var(--encre); font: inherit; resize: vertical; }
+.suivi :is(textarea, input, select) { box-sizing: border-box; inline-size: 100%; margin-block: var(--u2) var(--u3); padding: var(--u2) var(--u3); border: var(--trait-l) solid var(--trait); border-radius: var(--angle); background: var(--papier); color: var(--encre); font: inherit; resize: vertical; }
 .gestes { display: flex; flex-wrap: wrap; gap: var(--u3); margin-block-end: var(--u3); }
 .suivi button { min-block-size: 44px; padding: var(--u2) var(--u4); border: var(--trait-l) solid var(--action); border-radius: var(--angle); background: var(--action); color: var(--papier); font: inherit; font-weight: var(--gras-titre); cursor: pointer; }
 .suivi .second { border-color: var(--trait); background: var(--papier); color: var(--encre); }
 /* Page du formulaire du site (P3-T2a). */
-.suivi input { min-block-size: 44px; }
+.suivi :is(input, select) { min-block-size: 44px; }
 .suivi [aria-invalid] { border-color: var(--prudence-trait); outline: 1px solid var(--prudence-trait); }
 .suivi [aria-disabled=true] { opacity: .6; cursor: progress; }
 .champ { margin-block: var(--u4); }
