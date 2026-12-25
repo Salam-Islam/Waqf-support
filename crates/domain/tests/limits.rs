@@ -403,6 +403,11 @@ fn ac_p6_t9_form_limits_match_doc() {
 
 /// G6, AC-BOT-7 : blocage des gestes du bot à clé d'accès.
 #[test]
+fn ac_p5_t3_file_ids_leave_room() {
+    assert_eq!(limits::BOT_FILE_ID_MAX, 1_000_000);
+}
+
+#[test]
 fn ac_p5_t3_key_lockout_is_24_hours() {
     assert_eq!(limits::BOT_KEY_LOCKOUT, Duration::from_hours(24));
     assert_eq!(limits::BOT_APPROVAL_VALIDITY, Duration::from_hours(7 * 24));

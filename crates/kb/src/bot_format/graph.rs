@@ -1,5 +1,5 @@
-//! Lecture du fichier d'échange au format 2 : le graphe du bot (ADR 0019, BOT §8 et §16). Le lecteur est livré une
-//! version avant l'écrivain (ADR 0019) : cette version écrit encore le format 1. Mêmes règles que le format 1 : lu en
+//! Lecture du fichier d'échange au format 2 : le graphe du bot (ADR 0019, BOT §8 et §16). Versions et
+//! exports s'écrivent dans ce format (P5-T3d). Mêmes règles que le format 1 : lu en
 //! bloc ou refusé en bloc, erreurs sans valeur du fichier, prochains identifiants jamais lus du fichier (ils suivent
 //! les plus grands du graphe). Le format 1 se lit aussi, converti par `domain::bot::graph::from_outline`.
 
@@ -17,7 +17,7 @@ use super::{
     pairs, response_file, response_id, sorted, texts,
 };
 
-/// Format du graphe, lu par cette version.
+/// Format du graphe, celui de tout ce qui s'écrit.
 pub const GRAPH_FORMAT: u32 = 2;
 
 /// Un graphe en attente (révision 0) et exactement les réponses qu'il cite, chacune une fois, triées par identifiant.
@@ -363,7 +363,7 @@ fn answers(graph: &Graph) -> Vec<ResponseId> {
 /// le même graphe et les mêmes réponses, pas le même brouillon : révision remise à zéro et compteurs d'identifiants
 /// recalculés depuis le plus grand présent ; un identifiant retiré peut donc resservir, et le stockage (P5-T3e) garde ses
 /// propres compteurs sans jamais les reculer à l'import. Refusé au-delà de `BOT_FILE_MAX_BYTES`, la limite
-/// de lecture. Les exports écrivent encore le format 1 (ADR 0019 : le lecteur d'abord).
+/// de lecture.
 pub fn write_graph(exchange: &GraphExchange) -> Result<Vec<u8>, FormatError> {
     write_file(exchange.draft().graph(), exchange.responses().iter().map(response_file).collect())
 }

@@ -10,7 +10,11 @@ use domain::{AgentId, BotOpId, Timestamp, limits};
 use kb::bot_format::{self, FormatError, GRAPH_FORMAT};
 use sqlx::{Connection, PgConnection};
 
+use crate::bot_exchange::FileDigest;
 use crate::responses::ResponsesError;
+
+/// Code du geste d'import dans `bot_draft_ops`.
+const IMPORT: &str = "import";
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BotStoreError {
@@ -81,6 +85,15 @@ pub enum BotStoreError {
     /// (`BOT_VERSION_WRITE_TRIES_MAX`) : à refaire.
     #[error("journal d'audit occupé")]
     Busy,
+    /// Fichier d'import refusé en bloc ; l'erreur ne répète aucune valeur du fichier.
+    #[error("fichier refusé : {0}")]
+    File(FormatError),
+    /// Le site d'essai n'importe que le bot d'exemple.
+    #[error("seul le bot d'exemple s'importe ici")]
+    NotExample,
+    /// Une réponse citée n'existe pas dans la bibliothèque : rien à écrire dans le fichier à sa place.
+    #[error("une réponse citée est inconnue")]
+    UnknownResponse,
     /// Une valeur lue en base ne passe pas le domaine.
     #[error("bot illisible en base")]
     Corrupt,
@@ -179,7 +192,7 @@ async fn replayed(
     if (gesture.as_str(), target, author) == step { Ok(true) } else { Err(BotStoreError::Conflict) }
 }
 
-/// Premiers changements en attente (départ du modèle, ou import en P5-T3d) : refusé s'il en existe déjà, ou une version.
+/// Premiers changements en attente (départ du modèle ; un import passe par [`import`]) : refusé s'il en existe déjà, ou une version.
 pub async fn start(
     conn: &mut PgConnection,
     editor: &CanEditBot,
@@ -214,7 +227,8 @@ pub async fn start(
     .bind(now.as_unix_micros())
     .execute(&mut *tx)
     .await?;
-    let step = Step { author: editor.agent(), op, revision: 0, code: "start", target: None, previous: None, now };
+    let step =
+        Step { author: editor.agent(), op, revision: 0, code: "start", target: None, file: None, previous: None, now };
     record(&mut tx, step).await?;
     tx.commit().await?;
     // Révision 0, quelle que soit celle donnée : c'est ce que la base relira.
@@ -277,9 +291,93 @@ pub(crate) async fn applied(
     .bind(now.as_unix_micros())
     .execute(&mut *tx)
     .await?;
-    let step = Step { author: editor.agent(), op, revision, code, target, previous: Some(previous), now };
+    let step = Step { author: editor.agent(), op, revision, code, target, file: None, previous: Some(previous), now };
     record(tx, step).await?;
     Ok(after)
+}
+
+/// Cet import (même identifiant, même auteur) est-il déjà écrit ? `Conflict` si l'identifiant a servi à autre chose, ou
+/// à un autre fichier.
+pub(crate) async fn imported(
+    tx: &mut PgConnection,
+    author: AgentId,
+    op: BotOpId,
+    file: &FileDigest,
+) -> Result<bool, BotStoreError> {
+    if !replayed(tx, op, (IMPORT, None, author)).await? {
+        return Ok(false);
+    }
+    let kept: Option<Vec<u8>> = sqlx::query_scalar("SELECT file_digest FROM bot_draft_ops WHERE op_id = $1::uuid")
+        .bind(op.as_uuid().to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+    if kept.as_deref() == Some(file.as_bytes().as_slice()) { Ok(true) } else { Err(BotStoreError::Conflict) }
+}
+
+/// Une demande d'import, le fichier déjà lu : `expected` est la révision des changements en attente montrée à la personne.
+pub(crate) struct Import<'a> {
+    pub author: AgentId,
+    pub op: BotOpId,
+    pub expected: Option<u64>,
+    pub file: &'a GraphDraft,
+    pub digest: FileDigest,
+}
+
+/// Le graphe du fichier remplace celui en attente, dans la transaction de l'appelant, qui tient `bot_live`. Les
+/// prochains identifiants ne reculent jamais : le plus grand de la base et du fichier. Un graphe déjà en attente à
+/// l'identique garde sa révision. Rend la révision.
+pub(crate) async fn import(tx: &mut PgConnection, ask: &Import<'_>, now: Timestamp) -> Result<u64, BotStoreError> {
+    let before = match draft_locked(tx).await {
+        Ok(draft) => Some(draft),
+        Err(BotStoreError::NoDraft) => None,
+        Err(error) => return Err(error),
+    };
+    if before.as_ref().map(GraphDraft::revision) != ask.expected {
+        return Err(BotStoreError::Conflict);
+    }
+    let next_block = before.as_ref().map_or(0, GraphDraft::next_block).max(ask.file.next_block());
+    let next_flow = before.as_ref().map_or(0, GraphDraft::next_flow).max(ask.file.next_flow());
+    let same = before
+        .as_ref()
+        .is_some_and(|b| b.graph() == ask.file.graph() && (b.next_block(), b.next_flow()) == (next_block, next_flow));
+    let revision = match &before {
+        None => 0,
+        Some(before) if same => before.revision(),
+        Some(before) => before.revision().checked_add(1).ok_or(BotStoreError::Edit(GraphOpError::Exhausted))?,
+    };
+    let stored = i64::try_from(revision).map_err(|_| BotStoreError::Edit(GraphOpError::Exhausted))?;
+    if !same {
+        sqlx::query(
+            "INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at)
+             VALUES (1, $1, $2, $3, $4, $5, $6::uuid,
+                     to_timestamp(0) + ($7 / 1000000) * interval '1 second' + ($7 % 1000000) * interval '1 microsecond')
+             ON CONFLICT (id) DO UPDATE SET revision = excluded.revision, next_id = excluded.next_id,
+               next_flow = excluded.next_flow, plan = excluded.plan, updated_by = excluded.updated_by,
+               updated_at = excluded.updated_at",
+        )
+        .bind(i32::try_from(GRAPH_FORMAT).map_err(|_| BotStoreError::Corrupt)?)
+        .bind(stored)
+        .bind(i64::from(next_block))
+        .bind(i64::from(next_flow))
+        .bind(plan_json(ask.file.graph())?)
+        .bind(ask.author.as_uuid().to_string())
+        .bind(now.as_unix_micros())
+        .execute(&mut *tx)
+        .await?;
+    }
+    let previous = before.map(|b| plan_json(b.graph())).transpose()?;
+    let step = Step {
+        author: ask.author,
+        op: ask.op,
+        revision: stored,
+        code: IMPORT,
+        target: None,
+        file: Some(ask.digest),
+        previous,
+        now,
+    };
+    record(tx, step).await?;
+    Ok(revision)
 }
 
 /// Une ligne de `bot_draft_ops` : code et cible, jamais de texte.
@@ -289,21 +387,23 @@ struct Step {
     revision: i64,
     code: &'static str,
     target: Option<i64>,
+    /// Import seulement : empreinte du fichier.
+    file: Option<FileDigest>,
     previous: Option<String>,
     now: Timestamp,
 }
 
 /// Écrit un geste, puis n'y garde le graphe d'avant que pour les `BOT_UNDO_MAX` derniers.
 async fn record(conn: &mut PgConnection, step: Step) -> Result<(), BotStoreError> {
-    let Step { author, op, revision, code, target, previous, now } = step;
+    let Step { author, op, revision, code, target, file, previous, now } = step;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_draft_ops").fetch_one(&mut *conn).await?;
     if usize::try_from(count).map_err(|_| BotStoreError::Corrupt)? >= limits::BOT_DRAFT_OPS_MAX {
         return Err(BotStoreError::TooManyGestures);
     }
     sqlx::query(
-        "INSERT INTO bot_draft_ops (op_id, revision, gesture, target, author_id, created_at, previous)
+        "INSERT INTO bot_draft_ops (op_id, revision, gesture, target, author_id, created_at, previous, file_digest)
          VALUES ($1::uuid, $2, $3, $4, $5::uuid,
-                 to_timestamp(0) + ($6 / 1000000) * interval '1 second' + ($6 % 1000000) * interval '1 microsecond', $7)",
+                 to_timestamp(0) + ($6 / 1000000) * interval '1 second' + ($6 % 1000000) * interval '1 microsecond', $7, $8)",
     )
     .bind(op.as_uuid().to_string())
     .bind(revision)
@@ -312,6 +412,7 @@ async fn record(conn: &mut PgConnection, step: Step) -> Result<(), BotStoreError
     .bind(author.as_uuid().to_string())
     .bind(now.as_unix_micros())
     .bind(previous)
+    .bind(file.map(|f| f.as_bytes().to_vec()))
     .execute(&mut *conn)
     .await?;
     sqlx::query(

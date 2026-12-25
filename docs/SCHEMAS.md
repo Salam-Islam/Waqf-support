@@ -996,6 +996,7 @@ erDiagram
     bigint target
     uuid author_id FK
     text previous
+    bytea file_digest
   }
   bot_approvals {
     uuid approver_id PK

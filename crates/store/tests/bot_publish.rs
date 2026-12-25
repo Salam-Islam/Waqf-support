@@ -2,7 +2,7 @@
 //! copie des textes, pointeur, gestes vidés, audit, alerte), quota par compte, rejeu sans second effet, une seule de
 //! deux mises en ligne simultanées. Textes inventés.
 
-use domain::authz::{CanEditBot, CanPublishBot, can_edit_bot, can_publish_bot, can_resume_bot};
+use domain::authz::{CanEditBot, CanPublishBot, can_administer_bot, can_edit_bot, can_publish_bot, can_resume_bot};
 use domain::bot::Message;
 use domain::bot::graph::{BlockId, BlockKind, Button, GraphDraft};
 use domain::response::AllowedLinks;
@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
 use store::bot_approval::SecondPersonPolicy;
+use store::bot_exchange::{self, ExportOf};
 use store::bot_key::BotKey;
 use store::bot_live::{self, LoadCause, Loaded};
 use store::bot_review::{self, ContentDigest, Review, Rules};
@@ -864,6 +865,12 @@ async fn ac_p5_t3_oversized_bot_refused_before_live() -> R {
         bot_review::first_version(&mut conn, &served, &any, &allowed()?, now()?).await,
         Err(BotStoreError::TooLarge)
     );
+    // L'export des changements en attente le dit aussi, au lieu de les croire abîmés.
+    let of = ExportOf::Pending;
+    let session = sign(&pool, ADMIN, ReauthPurpose::BotExport(of)).await?;
+    let admin = can_administer_bot(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let sent = bot_exchange::export(&mut conn, &admin, BotKey { session: &session, token: &TOKEN }, of, now()?).await;
+    assert_eq!(sent, Err(BotStoreError::TooLarge));
     conn.close().await?;
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 0);
     Ok(())
