@@ -1406,6 +1406,7 @@ audit-a-bot-resumed = Bot relancé
 audit-a-bot-stopped = Bot arrêté
 audit-a-bot-version-first = Première version du bot mise en ligne
 audit-a-bot-version-published = Nouvelle version du bot mise en ligne
+audit-a-bot-version-redacted = Version du bot caviardée
 audit-a-bot-version-rollback = Retour à une version précédente du bot
 audit-a-contact-address_retried = Adresse en échec remise en service
 audit-a-contact-erased = Contact effacé

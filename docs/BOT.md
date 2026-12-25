@@ -133,7 +133,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 |---|---|---|
 | `bot_draft` | Une seule ligne : graphe et textes courts en attente (format 2), numéro de révision, prochains identifiants, version de départ | Bien formé à tout instant ; 4 Mio au plus |
 | `bot_draft_ops` | Opérations depuis la version en ligne : code, cible, auteur, date, valeur précédente | Annuler son dernier geste ; nommer tous les auteurs d'un changement. Vidée à la mise en ligne |
-| `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, graphe avec **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application (droits SQL : ni UPDATE ni DELETE) |
+| `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, graphe avec **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application, sauf le caviardage d'une version qui n'est plus désignée (droits SQL et déclencheur, migration 0140) |
 | `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt (motif ajouté en P5-T3b) | Au plus une version en ligne. État initial : aucune version, bot arrêté |
 | `bot_approvals` | Dernier accord de chaque approbateur : empreinte approuvée, date (migration 0135) | Un accord vaut pour une empreinte, 7 jours au plus ; vidée à chaque nouvelle version |
 | `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
@@ -177,8 +177,12 @@ opaque propre à la version, jamais son numéro.
    `db_ro_password`), illisible ou qui cite un lien sorti de la liste du jour ne se relance pas ; le refus est
    noté à l'audit (`bot.resume.refused`) et le bot reste arrêté.
 7. **Caviarder.** Un administrateur, avec sa clé d'accès, peut effacer les textes d'une version qui n'est plus en ligne (donnée personnelle ou
-   contenu illicite publiés par erreur). L'empreinte d'origine et une ligne d'audit restent ; la version ne peut plus être remise en ligne. C'est
-   la seule exception à l'ajout seul, faite par une fonction SQL réservée.
+   contenu illicite publiés par erreur). La note part aussi. L'empreinte d'origine et une ligne d'audit restent ; la version ne peut plus être remise
+   en ligne ni exportée. C'est la seule exception à l'ajout seul : un déclencheur de la base n'admet que ce changement (P5-T3d,
+   `store::bot_redact`). La version désignée ne se caviarde pas, même bot arrêté : en mettre d'abord une autre en ligne. **Le même texte peut
+   rester ailleurs**, à effacer à part : une autre version (un retour arrière est une copie), les changements en attente et leurs gestes, la
+   bibliothèque, un fichier exporté, les sauvegardes et, un temps, les fichiers de la base (journal, lignes pas encore nettoyées). L'empreinte de
+   l'enregistrement, gardée, couvre la note : qui a accès à la base peut retrouver une note très courte par essais. L'écran devra le dire.
 
 - **Première mise en service** : le contenu entre par import dans les changements en attente ; la première version est créée par une commande
   d'administration lancée sur le serveur, après vérification. Le bot démarre arrêté ; l'administrateur le relance quand l'équipe a relu.

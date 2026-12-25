@@ -973,6 +973,7 @@ erDiagram
     uuid author_id FK
     uuid approver_id FK
     uuid op_id UK
+    timestamptz redacted_at
   }
   bot_live {
     smallint id PK

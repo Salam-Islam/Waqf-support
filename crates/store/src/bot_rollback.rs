@@ -21,7 +21,7 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
-use crate::bot::{BotStoreError, applied, draft_locked};
+use crate::bot::{self, BotStoreError, applied, draft_locked};
 use crate::bot_approval::{self, SecondPersonPolicy};
 use crate::bot_key::{self, BotKey};
 use crate::bot_live::{audited, locked, record};
@@ -75,8 +75,8 @@ pub async fn rollback(
     Err(BotStoreError::Busy)
 }
 
-/// origine, langues, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur.
-type Row = (String, Vec<String>, String, Vec<u8>, Vec<u8>, String, Option<String>);
+/// origine, langues, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur, caviardée.
+type Row = (String, Vec<String>, String, Vec<u8>, Vec<u8>, String, Option<String>, bool);
 
 /// Empreintes (contenu, enregistrement, en hexadécimal) et auteur notés à l'audit ; `None` si l'audit n'en a pas une seule.
 type Audited = Option<(String, String, Option<String>)>;
@@ -108,19 +108,22 @@ async fn once(
         return Err(BotStoreError::NoVersion);
     }
     let row: Row = sqlx::query_as(
-        "SELECT origin, languages, texts, content_digest, record_digest, note, author_id::text FROM bot_versions
-         WHERE number = $1",
+        "SELECT origin, languages, texts, content_digest, record_digest, note, author_id::text,
+                redacted_at IS NOT NULL FROM bot_versions WHERE number = $1",
     )
     .bind(target)
     .fetch_one(&mut *tx)
     .await?;
     // Ce que valent les changements en attente sans leurs gestes : la dernière version qui n'est pas un retour.
-    let (served, pending): (Vec<String>, String) = sqlx::query_as(
-        "SELECT languages, texts FROM bot_versions WHERE origin IN ('first', 'publish') ORDER BY number DESC LIMIT 1",
+    let (served, pending, gone): (Vec<String>, String, bool) = sqlx::query_as(
+        "SELECT languages, texts, redacted_at IS NOT NULL FROM bot_versions WHERE origin IN ('first', 'publish') ORDER BY number DESC LIMIT 1",
     )
     .fetch_one(&mut *tx)
     .await?;
-    let (origin, languages, texts, content, record, note, author) = row;
+    let (origin, languages, texts, content, record, note, author, redacted) = row;
+    if redacted {
+        return Err(BotStoreError::Redacted);
+    }
     // L'ancienne version telle que sa mise en ligne l'a enregistrée : une ligne réécrite en base n'est pas remise.
     let codes: Vec<&str> = languages.iter().map(String::as_str).collect();
     let digest = content_of(&codes, texts.as_bytes());
@@ -152,7 +155,10 @@ async fn once(
     }
     quota(&mut tx, editor.agent(), "rollback", limits::BOT_ROLLBACK_PER_DAY_MAX, now).await?;
     let restored = Content::read(languages.clone(), texts.as_bytes())?;
-    let pending = Content::read(served, pending.as_bytes())?;
+    // Dernière mise en ligne caviardée : les changements en attente la remplacent, gestes compris. Un geste voulu est
+    // alors marqué lui aussi et se confirme ; rien de ce qu'elle a laissé en attente ne repart sans être vu.
+    let pending =
+        if gone { waiting(&mut tx, served, &restored).await? } else { Content::read(served, pending.as_bytes())? };
     let marks = marks(&restored, &pending)?;
     let new = NewVersion {
         origin: "rollback",
@@ -370,8 +376,9 @@ pub async fn undo_response(
 ) -> Result<u32, BotStoreError> {
     let gone = discarded(conn).await?.into_iter().find(|d| d.id == id).ok_or(BotStoreError::Conflict)?;
     let (Some(response), Some(lang)) = (&gone.response, &gone.lang) else { return Err(BotStoreError::NoUndo) };
-    let (live, back) = (content_at(conn, None).await?, content_at(conn, Some(gone.version)).await?);
-    let text = live.text(response, lang).or_else(|| back.text(response, lang)).ok_or(BotStoreError::NoUndo)?;
+    let (live, back) = (content_at(conn, None).await?, back_at(conn, gone.version).await?);
+    let back = back.as_ref().and_then(|c| c.text(response, lang));
+    let text = live.text(response, lang).or(back).ok_or(BotStoreError::NoUndo)?;
     let text = ResponseText::parse(text, TextKind::Common, allowed).map_err(|e| match e {
         ResponseError::LinkNotAllowed => BotStoreError::LinkRefused,
         _ => BotStoreError::Corrupt,
@@ -403,16 +410,42 @@ impl Content {
     }
 }
 
-/// Le contenu de la version `number`, ou de celle en ligne.
+/// Les changements en attente comme un contenu : leur graphe et les derniers textes de la bibliothèque, dans les langues
+/// `served`. Une réponse que seule la version remise cite compte aussi : reliée plus tard, elle repartirait sans marque.
+async fn waiting(tx: &mut PgConnection, served: Vec<String>, restored: &Content) -> Result<Content, BotStoreError> {
+    let draft = bot::draft(tx).await?.ok_or(BotStoreError::NoDraft)?;
+    let mut ids = bot::cited(draft.graph());
+    ids.extend(restored.responses.iter().map(|(id, _)| *id));
+    ids.sort_unstable();
+    ids.dedup();
+    let held = responses::read(tx, &ids).await.map_err(BotStoreError::Response)?;
+    let texts = |r: &responses::Response| -> Vec<(String, String)> {
+        let kept = r.revisions.iter().filter(|t| served.iter().any(|l| l == t.lang.as_str()));
+        kept.map(|t| (t.lang.as_str().to_owned(), t.translation.common().authored())).collect()
+    };
+    let responses = held.iter().map(|r| (r.id, texts(r))).collect();
+    Ok(Content { languages: served, graph: draft.graph().clone(), responses })
+}
+
+/// Le contenu de la version d'un retour ; `None` si elle est caviardée depuis.
+async fn back_at(conn: &mut PgConnection, number: i64) -> Result<Option<Content>, BotStoreError> {
+    match content_at(conn, Some(number)).await {
+        Ok(content) => Ok(Some(content)),
+        Err(BotStoreError::Redacted) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Le contenu de la version `number`, ou de celle en ligne ; `Redacted` si elle est caviardée.
 async fn content_at(conn: &mut PgConnection, number: Option<i64>) -> Result<Content, BotStoreError> {
-    let (languages, texts): (Vec<String>, String) = sqlx::query_as(
-        "SELECT languages, texts FROM bot_versions
+    let (languages, texts, redacted): (Vec<String>, String, bool) = sqlx::query_as(
+        "SELECT languages, texts, redacted_at IS NOT NULL FROM bot_versions
          WHERE number = coalesce($1, (SELECT version FROM bot_live WHERE id = 1))",
     )
     .bind(number)
     .fetch_one(conn)
     .await?;
-    Content::read(languages, texts.as_bytes())
+    if redacted { Err(BotStoreError::Redacted) } else { Content::read(languages, texts.as_bytes()) }
 }
 
 /// Refuse (`Discarded`) si le futur contenu remettrait en ligne un écart encore marqué. Un écart dont l'élément a
@@ -431,10 +464,10 @@ pub(crate) async fn kept_marks(
     }
     let live = content_at(tx, None).await?;
     // Presque toujours un seul retour ; une marque gardée peut venir d'un retour plus ancien.
-    let mut backs: BTreeMap<i64, Content> = BTreeMap::new();
+    let mut backs: BTreeMap<i64, Option<Content>> = BTreeMap::new();
     for d in left.iter().filter(|d| d.response.is_some()) {
         if let Entry::Vacant(slot) = backs.entry(d.version) {
-            slot.insert(content_at(tx, Some(d.version)).await?);
+            slot.insert(back_at(tx, d.version).await?);
         }
     }
     let next = Content::read(languages.to_vec(), next)?;
@@ -446,7 +479,8 @@ pub(crate) async fn kept_marks(
             if text.is_none() {
                 kept.push(d.id);
             }
-            text.is_some() && text != live.text(response, lang).or_else(|| backs.get(&d.version)?.text(response, lang))
+            text.is_some()
+                && text != live.text(response, lang).or_else(|| backs.get(&d.version)?.as_ref()?.text(response, lang))
         } else {
             changes.iter().any(|m| still(d, m))
         };

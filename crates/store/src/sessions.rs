@@ -328,6 +328,8 @@ pub enum ReauthPurpose {
     BotImport(FileDigest),
     /// Exporter les changements en attente, ou cette version.
     BotExport(ExportOf),
+    /// Caviarder cette version.
+    BotRedact(u64),
     /// Durées de conservation et clôture automatique (P2-T8a, D20).
     SensitiveSettings,
 }
@@ -389,6 +391,10 @@ impl ReauthTokenHash {
                     }
                 }
                 b"waqf:reauth:bot_export:"
+            }
+            ReauthPurpose::BotRedact(version) => {
+                aim.extend_from_slice(&version.to_be_bytes());
+                b"waqf:reauth:bot_redact:"
             }
             ReauthPurpose::SensitiveSettings => b"waqf:reauth:sensitive_settings:",
         };

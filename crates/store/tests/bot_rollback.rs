@@ -1,9 +1,15 @@
 //! P5-T3b4b1 : retour à la version précédente (BOT §6.5, X40) : copie à l'identique sous un nouveau numéro, liens et
 //! coordonnées relus avec la liste du jour, pointeur déplacé sans changer l'état, audit et alerte ; les écarts entre la
 //! version quittée et la version remise restent en attente, marqués, et bloquent la mise en ligne suivante. Hors quota.
+//! P5-T3d2 : caviarder une version (BOT §6.7), et ce que deviennent alors retours, écarts marqués et mises en ligne.
 //! Une autre version que la précédente attend l'accord d'une deuxième personne (V1, P5-T3c). Textes inventés.
 
-use domain::authz::{CanEditBot, CanPublishBot, can_edit_bot, can_edit_shared_responses, can_publish_bot};
+mod common;
+
+use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role};
+use domain::authz::{
+    CanEditBot, CanPublishBot, can_administer_bot, can_edit_bot, can_edit_shared_responses, can_publish_bot,
+};
 use domain::bot::Message;
 use domain::bot::graph::{BlockId, BlockKind, Button, FlowId, FlowKind, GraphDraft, GraphOp};
 use domain::response::AllowedLinks;
@@ -13,8 +19,10 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
 use store::bot_approval::SecondPersonPolicy;
+use store::bot_exchange::{self, ExportOf};
 use store::bot_key::BotKey;
 use store::bot_live::{self, Loaded};
+use store::bot_redact;
 use store::bot_review::{self, ContentDigest, Rules};
 use store::bot_rollback::{self, Rollback};
 use store::responses::{Editor, ResponsesError};
@@ -960,5 +968,246 @@ async fn ac_p5_t3_discarded_text_survives_reshaped_block() -> R {
     assert_eq!(rollback(&pool, 12, 11).await, Ok(13));
     assert_eq!(publish(&pool, act(set(2, menu(&["Compte", "Bon", "Fautif"])?)?).await?).await, refused);
     assert_eq!(publish(&pool, act(set(2, menu(&["Compte", "Bon"])?)?).await?).await, Ok(14));
+    Ok(())
+}
+
+/// Caviarde `version` comme l'application (`app_rw`), avec la signature donnée ; `None` : la session n'a rien signé.
+async fn redact_as(pool: &PgPool, signed: Option<ReauthPurpose>, version: u64) -> R<Result<(), BotStoreError>> {
+    let admin = can_administer_bot(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let session = match signed {
+        Some(purpose) => sign(pool, ADMIN, purpose).await?,
+        None => SessionHash::of_token(&[0; 32]),
+    };
+    let key = BotKey { session: &session, token: &TOKEN };
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let done = bot_redact::redact(&mut conn, &admin, key, version, now()?).await;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    Ok(done)
+}
+
+async fn redact(pool: &PgPool, version: u64) -> R<Result<(), BotStoreError>> {
+    redact_as(pool, Some(ReauthPurpose::BotRedact(version)), version).await
+}
+
+/// Toute la ligne d'une version sauf ce que le caviardage change.
+async fn rest_of(pool: &PgPool, number: i64) -> R<String> {
+    let sql =
+        "SELECT (to_jsonb(v) - '{texts,plan,note,redacted_at}'::text[])::text FROM bot_versions v WHERE number = $1";
+    Ok(sqlx::query_scalar(sql).bind(number).fetch_one(pool).await?)
+}
+
+const REDACTED: &str = "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.version.redacted'";
+
+/// AC-BOT-5 : le texte et la note partent pour de bon ; numéro, langues, auteur, date et empreintes restent, avec une
+/// ligne d'audit. La version ne revient plus en ligne et ne s'exporte plus. Rejoué : sans effet, sans clé.
+#[tokio::test]
+async fn ac_p5_t3_redaction_keeps_digest_blocks_restore() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(rollback(&pool, 4, 1).await?, 3);
+    let (rest, others) = (rest_of(&pool, 2).await?, (copy_of(&pool, 1).await?, copy_of(&pool, 3).await?));
+    assert_eq!(redact(&pool, 2).await?, Ok(()));
+    let (texts, plan, note, at): (String, String, String, i64) = sqlx::query_as(
+        "SELECT texts, plan, note, (extract(epoch FROM redacted_at) * 1000000)::bigint FROM bot_versions WHERE number = 2",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((texts.as_str(), plan.as_str(), note.as_str(), at), ("", "", "", NOW));
+    assert_eq!(rest_of(&pool, 2).await?, rest);
+    assert_eq!((copy_of(&pool, 1).await?, copy_of(&pool, 3).await?), others);
+    let sql = "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.version.redacted' AND actor_id = $1::uuid
+               AND details = jsonb_build_object('version', 2, 'content',
+                   (SELECT encode(content_digest, 'hex') FROM bot_versions WHERE number = 2))";
+    assert_eq!(sqlx::query_scalar::<_, i64>(sql).bind(ADMIN).fetch_one(&pool).await?, 1);
+
+    assert_eq!(rollback(&pool, 5, 2).await, Err(BotStoreError::Redacted));
+    let of = ExportOf::Version(2);
+    let session = sign(&pool, ADMIN, ReauthPurpose::BotExport(of)).await?;
+    let admin = can_administer_bot(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let key = BotKey { session: &session, token: &TOKEN };
+    let sent = bot_exchange::export(&mut *pool.acquire().await?, &admin, key, of, now()?).await;
+    assert_eq!(sent, Err(BotStoreError::Redacted));
+
+    assert_eq!(redact_as(&pool, None, 2).await?, Ok(()));
+    assert_eq!(count(&pool, REDACTED).await?, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 3);
+    Ok(())
+}
+
+/// Refus sans rien effacer : version désignée (en marche ou arrêtée), version inconnue, clé absente ou signée pour une
+/// autre version, compte qui n'est plus administrateur.
+#[tokio::test]
+async fn ac_p5_t3_redaction_refused() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let kept = (copy_of(&pool, 1).await?, copy_of(&pool, 2).await?);
+    for state in ["running", "stopped"] {
+        sqlx::query("UPDATE bot_live SET state = $1").bind(state).execute(&pool).await?;
+        assert_eq!(redact(&pool, 2).await?, Err(BotStoreError::StillLive), "{state}");
+    }
+    for unknown in [0, 3, u64::MAX] {
+        assert_eq!(redact(&pool, unknown).await?, Err(BotStoreError::NoVersion), "{unknown}");
+    }
+    let other = Some(ReauthPurpose::BotRedact(2));
+    let export = Some(ReauthPurpose::BotExport(ExportOf::Version(1)));
+    for signed in [None, other, export] {
+        assert_eq!(redact_as(&pool, signed, 1).await?, Err(BotStoreError::KeyRequired), "{signed:?}");
+    }
+    sqlx::query("UPDATE agents SET role = 'agent' WHERE id = $1::uuid").bind(ADMIN).execute(&pool).await?;
+    assert_eq!(redact(&pool, 1).await?, Err(BotStoreError::Denied));
+    assert_eq!((copy_of(&pool, 1).await?, copy_of(&pool, 2).await?), kept);
+    assert_eq!(count(&pool, REDACTED).await?, 0);
+    Ok(())
+}
+
+/// AC-BOT-5 : le rôle SQL de l'application n'a que le caviardage. Ni un autre texte, ni la version désignée, ni une
+/// version déjà caviardée, ni un retour en arrière du caviardage, ni une autre colonne.
+#[tokio::test]
+async fn ac_p5_t3_version_changes_only_by_redaction() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let refused = Some(INSUFFICIENT_PRIVILEGE.to_owned());
+    for sql in [
+        "UPDATE bot_versions SET texts = '{}' WHERE number = 1",
+        "UPDATE bot_versions SET note = '' WHERE number = 1",
+        "UPDATE bot_versions SET texts = '', plan = '', note = '' WHERE number = 1",
+        "UPDATE bot_versions SET texts = '', plan = '', note = '', redacted_at = now() WHERE number = 2",
+        "UPDATE bot_versions SET content_digest = sha256('x') WHERE number = 1",
+        "UPDATE bot_versions SET created_at = now() WHERE number = 1",
+        "DELETE FROM bot_versions WHERE number = 1",
+    ] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, refused, "{sql}");
+    }
+    // Une date de caviardage sans effacer chaque texte : la table la refuse, quel que soit le rôle.
+    for sql in [
+        "UPDATE bot_versions SET plan = '', note = '', redacted_at = now() WHERE number = 1",
+        "UPDATE bot_versions SET texts = '', plan = 'x', note = '', redacted_at = now() WHERE number = 1",
+        "UPDATE bot_versions SET texts = '', plan = '', note = 'x', redacted_at = now() WHERE number = 1",
+    ] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, Some(CHECK_VIOLATION.to_owned()), "{sql}");
+    }
+    drop(conn);
+    assert_eq!(redact(&pool, 1).await?, Ok(()));
+    let mut conn = pool.acquire().await?;
+    for sql in [
+        "UPDATE bot_versions SET redacted_at = now() + interval '1 day' WHERE number = 1",
+        "UPDATE bot_versions SET texts = '{}', redacted_at = NULL WHERE number = 1",
+    ] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, refused, "{sql}");
+    }
+    Ok(())
+}
+
+/// La dernière mise en ligne caviardée ne bloque ni le retour ni ses marques : les changements en attente la remplacent,
+/// et un geste fait depuis est marqué lui aussi, rien ne repart sans être vu.
+#[tokio::test]
+async fn ac_p5_t3_rollback_after_last_publication_redacted() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(rollback(&pool, 4, 1).await?, 3);
+    assert_eq!(rollback(&pool, 5, 2).await?, 4);
+    assert_eq!(marked(&pool).await?, Vec::<i64>::new());
+    rename(&pool, 6, 1, "Divers").await?;
+    assert_eq!(redact(&pool, 2).await?, Ok(()));
+    assert_eq!(rollback(&pool, 7, 3).await?, 5);
+    let marks: Vec<(i64, String, Option<i16>)> =
+        sqlx::query_as("SELECT version, change, button FROM bot_discarded ORDER BY id").fetch_all(&pool).await?;
+    let button = |rank| (5, "text".to_owned(), Some(rank));
+    assert_eq!(marks, [button(0), button(1), (5, "response".to_owned(), None)]);
+    assert_eq!(publish(&pool, 8).await, Err(BotStoreError::Discarded));
+    for id in marked(&pool).await? {
+        assert_eq!(confirm(&pool, id).await, Ok(()));
+    }
+    assert_eq!(publish(&pool, 9).await, Ok(6));
+    Ok(())
+}
+
+/// La version d'un retour caviardée depuis : son texte ne sert plus à « annuler », la marque se confirme et la mise en
+/// ligne reprend.
+#[tokio::test]
+async fn ac_p5_t3_marks_survive_redacted_return() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(rollback(&pool, 4, 1).await?, 3);
+    let response = mark_of(&pool, "response").await?;
+    assert_eq!(confirm(&pool, mark_of(&pool, "text").await?).await, Ok(()));
+    let soon = BlockKind::Message { text: testkit::bot::message(&[fr()?], "Bientôt.")?, next: BlockId::new(4).ok() };
+    edit(&pool, 5, 3, soon).await?;
+    assert_eq!(publish(&pool, 6).await, Ok(4));
+    assert_eq!(redact(&pool, 3).await?, Ok(()));
+    edit(&pool, 7, 3, BlockKind::Answer(ResponseId::parse(R1)?)).await?;
+    assert_eq!(publish(&pool, 8).await, Err(BotStoreError::Discarded));
+    assert_eq!(undo_response(&pool, response, 2, &allowed()?).await?, Err(BotStoreError::NoUndo));
+    assert_eq!(confirm(&pool, response).await, Ok(()));
+    assert_eq!(publish(&pool, 9).await, Ok(5));
+    Ok(())
+}
+
+/// Une réponse retirée des changements en attente, mais citée par la version remise, reste marquée quand la dernière mise
+/// en ligne est caviardée : la relier ne remet pas en ligne son texte de la bibliothèque sans qu'on le voie.
+#[tokio::test]
+async fn ac_p5_t3_unlinked_response_marked_after_redaction() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(rollback(&pool, 4, 1).await?, 3);
+    assert_eq!(rollback(&pool, 5, 2).await?, 4);
+    let soon = BlockKind::Message { text: testkit::bot::message(&[fr()?], "Bientôt.")?, next: BlockId::new(4).ok() };
+    edit(&pool, 6, 3, soon).await?;
+    assert_eq!(redact(&pool, 2).await?, Ok(()));
+    assert_eq!(rollback(&pool, 7, 3).await?, 5);
+    let response = mark_of(&pool, "response").await?;
+    for id in marked(&pool).await?.into_iter().filter(|id| *id != response) {
+        assert_eq!(confirm(&pool, id).await, Ok(()));
+    }
+    edit(&pool, 8, 3, BlockKind::Answer(ResponseId::parse(R1)?)).await?;
+    assert_eq!(publish(&pool, 9).await, Err(BotStoreError::Discarded));
+    Ok(())
+}
+
+/// Un retour arrière en attente pendant le caviardage de sa version la voit caviardée : il ne recopie pas les textes
+/// lus avant.
+#[tokio::test]
+async fn ac_p5_t3_rollback_waits_for_redaction() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let admin = can_administer_bot(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let session = sign(&pool, ADMIN, ReauthPurpose::BotRedact(1)).await?;
+    let mut hold = pool.begin().await?;
+    sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut *hold).await?;
+    let p = pool.clone();
+    let returning = tokio::spawn(async move { rollback(&p, 4, 1).await });
+    testkit::db::wait_for_locks(&pool, 1).await?;
+    let key = BotKey { session: &session, token: &TOKEN };
+    assert_eq!(bot_redact::redact(&mut hold, &admin, key, 1, now()?).await, Ok(()));
+    hold.commit().await?;
+    assert_eq!(returning.await?, Err(BotStoreError::Redacted));
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 2);
+    Ok(())
+}
+
+/// Dernière mise en ligne caviardée : une réponse dont la bibliothèque a déjà le texte remis n'est pas marquée, ni sa
+/// traduction dans une langue que le bot ne sert pas.
+#[tokio::test]
+async fn ac_p5_t3_redacted_publication_marks_served_languages() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(rollback(&pool, 4, 1).await?, 3);
+    assert_eq!(rollback(&pool, 5, 2).await?, 4);
+    revise(&pool, 3, "Voir [l'aide](lien:1).").await?;
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, author_id, created_at,
+                                         source_fr_revision)
+         VALUES ($1::uuid, 'ar', 1, 'نص.', '[]', $2::uuid, now(), 3)",
+    )
+    .bind(R1)
+    .bind(KB)
+    .execute(&pool)
+    .await?;
+    assert_eq!(redact(&pool, 2).await?, Ok(()));
+    assert_eq!(rollback(&pool, 6, 3).await?, 5);
+    let changes: Vec<String> = sqlx::query_scalar("SELECT change FROM bot_discarded").fetch_all(&pool).await?;
+    assert_eq!(changes, ["text"]);
     Ok(())
 }
