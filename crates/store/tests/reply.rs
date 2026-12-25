@@ -1888,6 +1888,18 @@ async fn ac_p4_t4_group_reply_checked_under_lock() -> TestResult {
     refused(&cap, other, "sans réponse de bulletin").await?;
     let stranger = can_bulk_reply(&who(AgentId::parse("0190a8f0-0000-7000-8000-00000000000c")?)?)?;
     refused(&stranger, ours, "auteur").await?;
+    // Relire le droit échoue : compte verrouillé ailleurs (une gêne, les autres demandes passent) ou base qui refuse (une
+    // panne, l'envoi s'arrête). Le code de la base reste, rien n'est mis en file.
+    let mut elsewhere = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM agents WHERE id = $1::uuid FOR UPDATE").bind(AGENT).execute(&mut *elsewhere).await?;
+    let error = announce(&app, id, &cap, ours).await.err().ok_or("acceptée")?;
+    assert!(error.to_string().contains("55P03"), "{error}");
+    elsewhere.rollback().await?;
+    sqlx::query("REVOKE SELECT ON agents FROM app_rw").execute(&pool).await?;
+    let error = announce(&app, id, &cap, ours).await.err().ok_or("acceptée")?;
+    assert!(error.to_string().contains("42501"), "{error}");
+    sqlx::query("GRANT SELECT ON agents TO app_rw").execute(&pool).await?;
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages").await?, 0);
     let waiting = store::bulletin_reply::waiting(&mut conn, ours).await?;
     assert_eq!((waiting.rows.len(), waiting.total, waiting.left_out), (1, 1, 0));
     let shown = waiting.rows.first().map(|r| (r.email.as_str(), r.twin, r.busy));
