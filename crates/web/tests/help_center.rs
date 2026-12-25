@@ -1887,6 +1887,7 @@ async fn ac_p4_t4_screen_shows_texts_phase_and_refusals(pool: PgPool) -> R {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains(">Sans titre.</textarea>"), "{html}");
     assert!(html.contains(r#"<option value="6" selected>"#) && !html.contains(r#"<option value="24" selected>"#));
+    assert!(html.contains(r#"<option value="2" selected>"#) && !html.contains(r#"<option value="1" selected>"#));
     assert!(html.contains(r#"lang="ar" dir="rtl" value="عطل""#), "{html}");
 
     let sent = [
