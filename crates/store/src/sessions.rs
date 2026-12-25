@@ -314,6 +314,8 @@ pub enum ReauthPurpose {
     BotRollback(ContentDigest),
     /// Relancer le bot sur la version de cette empreinte.
     BotResume(ContentDigest),
+    /// Arrêter une deuxième fois en 24 heures le bot, sur la version de cette empreinte (V4).
+    BotStop(ContentDigest),
     /// Confirmer cet écart d'un retour arrière, vu à cette révision des changements en attente.
     BotConfirm {
         mark: i64,
@@ -353,6 +355,10 @@ impl ReauthTokenHash {
             ReauthPurpose::BotResume(content) => {
                 aim.extend_from_slice(content.as_bytes());
                 b"waqf:reauth:bot_resume:"
+            }
+            ReauthPurpose::BotStop(content) => {
+                aim.extend_from_slice(content.as_bytes());
+                b"waqf:reauth:bot_stop:"
             }
             ReauthPurpose::BotConfirm { mark, revision } => {
                 aim.extend_from_slice(&mark.to_be_bytes());

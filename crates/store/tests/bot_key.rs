@@ -192,7 +192,7 @@ async fn ac_p5_t3_each_reauth_gesture_refused_without_token() -> R {
     assert_eq!(resume(&pool).await?, Ok(Live::Running { version: 3 }));
     // Arrêter reste possible sans clé (V4).
     let note = domain::authz::can_note(&testkit::active_principal(AgentId::parse(KB)?, Role::Agent)?)?;
-    let stopped = bot_live::stop(&mut *pool.acquire().await?, &note, StopReason::Other, at(NOW)?).await;
+    let stopped = bot_live::stop(&mut *pool.acquire().await?, &note, None, StopReason::Other, at(NOW)?).await;
     assert_eq!(stopped, Ok(Live::Stopped { version: Some(3) }));
     Ok(())
 }
@@ -209,6 +209,7 @@ async fn ac_p5_t3_token_bound_to_gesture_and_digest() -> R {
         ReauthPurpose::BotPublish(one),
         ReauthPurpose::BotRollback(two),
         ReauthPurpose::BotResume(two),
+        ReauthPurpose::BotStop(two),
         ReauthPurpose::ManageTeam,
         confirming,
     ] {

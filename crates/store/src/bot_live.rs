@@ -28,15 +28,22 @@ use crate::sessions::ReauthPurpose;
 /// Administrateurs actifs exigés pour relancer (V4).
 const ADMINS_TO_RESUME: usize = 2;
 
+/// Arrête le bot. Sans clé d'accès, sauf un deuxième arrêt par le même compte en moins de `BOT_STOP_WITHOUT_KEY_EVERY` :
+/// `KeyRequired` sans signature pour la version désignée (V4 : une session volée n'arrête pas le bot à chaque relance).
+/// Aggraver le motif d'un arrêt ne coupe rien de plus : ni clé, ni compte.
 pub async fn stop(
     conn: &mut PgConnection,
     agent: &CanNote,
+    key: Option<BotKey<'_>>,
     reason: StopReason,
     now: Timestamp,
 ) -> Result<Live, BotStoreError> {
     let mut tx = conn.begin().await?;
     let version = match locked(&mut tx).await? {
-        Live::Running { version } => version,
+        Live::Running { version } => {
+            sign_second_stop(&mut tx, agent.agent(), key, as_i64(version)?, now).await?;
+            version
+        }
         Live::Stopped { version: Some(version) }
             if reason == StopReason::AccountAtRisk && stop_reason(&mut tx).await? != Some(reason) =>
         {
@@ -51,6 +58,40 @@ pub async fn stop(
     alert(&mut tx, "bot_stopped", event).await?;
     tx.commit().await?;
     Ok(Live::Stopped { version: Some(version) })
+}
+
+/// Note l'arrêt sur le compte ; s'il en a déjà fait un trop récent, exige d'abord la clé.
+async fn sign_second_stop(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    key: Option<BotKey<'_>>,
+    version: i64,
+    now: Timestamp,
+) -> Result<(), BotStoreError> {
+    let since = now.checked_sub(limits::BOT_STOP_WITHOUT_KEY_EVERY).map_err(|_| BotStoreError::Corrupt)?;
+    let again: bool = sqlx::query_scalar(
+        "SELECT coalesce(bot_stopped_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond', false)
+         FROM agents WHERE id = $1::uuid AND disabled_at IS NULL FOR NO KEY UPDATE",
+    )
+    .bind(agent.to_string())
+    .bind(since.as_unix_micros())
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(BotStoreError::Denied)?;
+    if again {
+        let content = ContentDigest::from_stored(&version_row(tx, version).await?.3)?;
+        let key = key.ok_or(BotStoreError::KeyRequired)?;
+        bot_key::require(tx, agent, key, (Right::StopBot, ReauthPurpose::BotStop(content)), now).await?;
+    }
+    sqlx::query(
+        "UPDATE agents SET bot_stopped_at = to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
+         WHERE id = $1::uuid",
+    )
+    .bind(agent.to_string())
+    .bind(now.as_unix_micros())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 pub async fn resume(

@@ -73,7 +73,8 @@ CREATE TABLE agents (
       'conversation_assigned', 'conversation_reply_failed', 'conversation_sla_warning']),
   -- P5-T3c (0133, G6) : création, clé d'accès ajoutée, code de secours utilisé, rôle changé ou droit en plus coché ;
   -- bloque 24 heures les gestes du bot à clé d'accès (store::bot_key). N'avance que vers l'avant.
-  security_changed_at timestamptz NOT NULL DEFAULT now()
+  security_changed_at timestamptz NOT NULL DEFAULT now(),
+  bot_stopped_at timestamptz   -- P5-T3c (0134, V4) : dernier arrêt du bot par ce compte ; le suivant en 24 h exige sa clé
 );
 -- [DOM] au moins un admin actif : vérifié dans la commande DisableAgent/ChangeRole + test.
 

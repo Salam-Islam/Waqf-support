@@ -922,6 +922,8 @@ pub const BOT_ROLLBACK_PER_DAY_MAX: usize = 10;
 /// Aucun geste du bot à clé d'accès pendant cette durée après la création du compte, une clé ajoutée, un code de secours
 /// utilisé, un rôle changé ou un droit en plus coché (G6, AC-BOT-7).
 pub const BOT_KEY_LOCKOUT: Duration = Duration::from_hours(24);
+/// Un compte arrête le bot sans clé d'accès une fois sur cette durée ; ensuite il la présente (V4).
+pub const BOT_STOP_WITHOUT_KEY_EVERY: Duration = Duration::from_hours(24);
 /// Essais d'une écriture de version du bot quand une autre transaction a allongé la chaîne d'audit entre-temps.
 pub const BOT_VERSION_WRITE_TRIES_MAX: usize = 3;
 /// Textes de réponse lus pour une relecture du bot : un par sujet et par langue servie, au plus.
