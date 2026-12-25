@@ -286,7 +286,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 50] = [
+    let columns: [(&str, &str, &str, String); 51] = [
         // Un jeton de suivi (P3-T1c, 0104) ne se modifie que pour être révoqué.
         ("app_rw", "tracking_tokens", "UPDATE", "revoked_at".to_string()),
         // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.
@@ -391,6 +391,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "last_uid uid_validity junk_last_uid junk_uid_validity send_mode".to_string(),
         ),
         ("app_ro", "conversations", "SELECT", reportable.to_string()),
+        // Chiffres (P2-T6c, 0136) : le titre d'une réponse type, écrit par l'équipe ; jamais son texte.
+        ("app_ro", "responses", "SELECT", "id title archived_at".to_string()),
         ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at {mutable}")),
         // `confirmed_email` : adresse du formulaire confirmée par le lien de suivi (P3-T3a, 0112) ; `disowned_at` : reniée par ce lien (0117).
         ("app_rw", "conversations", "UPDATE", format!("{mutable} confirmed_email disowned_at")),
