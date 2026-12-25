@@ -30,3 +30,23 @@ fn ac_p5_t3_test_relabel_targets_named_button() -> TestResult {
     assert_eq!(labels, [vec![(fr, Label::parse("Connexion")?)], vec![(fr, Label::parse("Autre sujet")?)]]);
     Ok(())
 }
+
+/// `signed` pose la session et sa signature ; signer de nouveau la même session remplace le jeton.
+#[tokio::test]
+async fn ac_p5_t3_signed_session_written() -> Result<(), Box<dyn std::error::Error>> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let agent = "0190a8f0-0000-7000-8000-00000000000a";
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'a@example.org', 'A', 'agent')")
+        .bind(agent)
+        .execute(&pool)
+        .await?;
+    for token in [[1_u8; 32], [2; 32]] {
+        testkit::bot::signed(&pool, agent, &[9; 32], &token, 1_796_205_600_000_000).await?;
+        let found: Vec<Vec<u8>> =
+            sqlx::query_scalar("SELECT reauth_token_hash FROM sessions WHERE reauth_at = created_at")
+                .fetch_all(&pool)
+                .await?;
+        assert_eq!(found, [token.to_vec()]);
+    }
+    Ok(())
+}

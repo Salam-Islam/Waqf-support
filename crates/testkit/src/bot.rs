@@ -55,3 +55,27 @@ pub fn relabel(draft: &GraphDraft, id: u32, rank: usize, text: &str) -> Result<G
     }
     Ok(GraphOp::SetBlock { id, kind })
 }
+
+/// Session complète de cet agent, ré-authentifiée à `at` (microsecondes) pour le jeton d'empreinte `token`. Écrit en base
+/// comme la cérémonie le ferait ; `session` et `token` sont des empreintes SHA-256.
+pub async fn signed(
+    pool: &sqlx::PgPool,
+    agent: &str,
+    session: &[u8],
+    token: &[u8],
+    at: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at, reauth_at, reauth_token_hash)
+         SELECT $1, $2::uuid, t, t, t + interval '1 hour', t, $3
+         FROM (SELECT to_timestamp(0) + $4 * interval '1 microsecond' AS t) AS at
+         ON CONFLICT (id_hash) DO UPDATE SET reauth_at = excluded.reauth_at, reauth_token_hash = excluded.reauth_token_hash",
+    )
+    .bind(session)
+    .bind(agent)
+    .bind(token)
+    .bind(at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}

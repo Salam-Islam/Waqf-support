@@ -10,6 +10,7 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget
 use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
+use crate::agents;
 use crate::audit;
 
 #[derive(Debug, thiserror::Error)]
@@ -51,7 +52,7 @@ pub async fn name(conn: &mut PgConnection, email: &EmailAddress, now: Timestamp)
     if role == "owner" {
         return Err(OwnerError::AlreadyOwner);
     }
-    set_role(&mut tx, agent, "owner").await?;
+    set_role(&mut tx, agent, "owner", now).await?;
     sqlx::query("DELETE FROM agent_grants WHERE agent_id = $1::uuid").bind(agent.to_string()).execute(&mut *tx).await?;
     announce(&mut tx, agent, "agent.owner.named", "owner_named", ("from", &role), now).await?;
     tx.commit().await?;
@@ -78,7 +79,7 @@ pub async fn remove(conn: &mut PgConnection, email: &EmailAddress, now: Timestam
     if !owners.iter().any(|(id, active)| *active && *id != agent.to_string()) {
         return Err(OwnerError::LastOwner);
     }
-    set_role(&mut tx, agent, "admin").await?;
+    set_role(&mut tx, agent, "admin", now).await?;
     announce(&mut tx, agent, "agent.owner.removed", "owner_removed", ("from", &role), now).await?;
     tx.commit().await?;
     Ok(agent)
@@ -99,12 +100,18 @@ pub(crate) async fn locked_account(
     Ok((AgentId::parse(&id).map_err(|_| OwnerError::Corrupt)?, role, disabled))
 }
 
-async fn set_role(tx: &mut Transaction<'_, Postgres>, agent: AgentId, role: &str) -> Result<(), OwnerError> {
+async fn set_role(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    role: &str,
+    now: Timestamp,
+) -> Result<(), OwnerError> {
     sqlx::query("UPDATE agents SET role = $2::agent_role WHERE id = $1::uuid")
         .bind(agent.to_string())
         .bind(role)
         .execute(&mut **tx)
         .await?;
+    agents::security_changed(tx, agent, now).await?;
     Ok(())
 }
 

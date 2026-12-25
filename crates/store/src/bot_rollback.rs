@@ -6,13 +6,15 @@
 //! ligne suivante est refusée tant qu'il en reste un qui n'est ni annulé (l'élément a repris la valeur en ligne) ni
 //! confirmé ([`confirm`]). Hors du quota des mises en ligne, avec son propre quota par compte
 //! (`BOT_ROLLBACK_PER_DAY_MAX`). Seule la version précédente se remet ainsi : une autre attend l'accord d'une
-//! deuxième personne (V1, P5-T3c). Exige `CanPublishBot` (D11), comme la mise en ligne.
+//! deuxième personne (V1, P5-T3c). Exige `CanPublishBot` (D11), comme la mise en ligne, et la clé d'accès
+//! signée pour le contenu remis ou pour l'écart confirmé ([`bot_key`]).
 
 use domain::audit::{AuditActor, AuditCode, AuditValue};
 use domain::authz::{CanEditBot, CanPublishBot};
 use domain::bot::Message;
 use domain::bot::graph::{self, BlockId, FlowId, Graph, GraphChange, GraphDraft, TextOf, compare};
 use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
+use domain::rights::Right;
 use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
 use kb::bot_format::{self, FormatError, RawResponse};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
@@ -20,12 +22,14 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
 use crate::bot::{BotStoreError, applied, draft_locked};
+use crate::bot_key::{self, BotKey};
 use crate::bot_live::{audited, locked, record};
 use crate::bot_review::{
     ContentDigest, NewVersion, Stored, content_of, has_version, number_u64, quota, record_digest, replayed,
     write_version,
 };
 use crate::responses::{self, Editor};
+use crate::sessions::ReauthPurpose;
 
 /// Une demande de retour : la version visée, l'empreinte de son contenu montrée à la personne, et la note.
 #[derive(Debug, Clone)]
@@ -44,6 +48,7 @@ pub async fn rollback(
     conn: &mut PgConnection,
     audit_reader: Option<&mut PgConnection>,
     editor: &CanPublishBot,
+    key: BotKey<'_>,
     ask: Rollback,
     allowed: &AllowedLinks,
     now: Timestamp,
@@ -54,7 +59,7 @@ pub async fn rollback(
         None => None,
     };
     for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
-        match once(conn, editor, ask.clone(), audit.clone(), allowed, now).await {
+        match once(conn, editor, key, ask.clone(), audit.clone(), allowed, now).await {
             // Chaîne d'audit allongée par une autre transaction depuis l'instantané : tout est rejoué.
             Err(BotStoreError::Busy) => {}
             Err(BotStoreError::Conflict) => {
@@ -78,6 +83,7 @@ type Audited = Option<(String, String, Option<String>)>;
 async fn once(
     conn: &mut PgConnection,
     editor: &CanPublishBot,
+    key: BotKey<'_>,
     ask: Rollback,
     audit: Option<Audited>,
     allowed: &AllowedLinks,
@@ -130,6 +136,8 @@ async fn once(
     if digest != ask.seen {
         return Err(BotStoreError::Changed);
     }
+    bot_key::require(&mut tx, editor.agent(), key, (Right::PublishBot, ReauthPurpose::BotRollback(digest)), now)
+        .await?;
     match bot_format::read_graph_file(texts.as_bytes(), allowed) {
         Ok(_) => {}
         Err(FormatError::Response(ResponseError::LinkNotAllowed)) => return Err(BotStoreError::LinkRefused),
@@ -251,13 +259,22 @@ pub async fn discarded(conn: &mut PgConnection) -> Result<Vec<Discarded>, BotSto
 /// Confirme un écart vu avec les changements en attente à la révision `seen` : il pourra repartir en ligne malgré le
 /// retour. Un par un, avec une ligne d'audit qui le nomme. `Conflict` si un geste a eu lieu depuis, ou si l'écart n'est
 /// plus marqué (déjà confirmé, ou remplacé par un autre retour, qui donne d'autres numéros).
-pub async fn confirm(conn: &mut PgConnection, editor: &CanPublishBot, id: i64, seen: u64) -> Result<(), BotStoreError> {
+pub async fn confirm(
+    conn: &mut PgConnection,
+    editor: &CanPublishBot,
+    key: BotKey<'_>,
+    id: i64,
+    seen: u64,
+    now: Timestamp,
+) -> Result<(), BotStoreError> {
     let mut tx = conn.begin().await?;
     // Mêmes verrous que la mise en ligne, dans le même ordre : ni elle, ni un retour, ni un geste ne passe pendant.
     locked(&mut tx).await?;
     if draft_locked(&mut tx).await?.revision() != seen {
         return Err(BotStoreError::Conflict);
     }
+    let purpose = (Right::PublishBot, ReauthPurpose::BotConfirm { mark: id, revision: seen });
+    bot_key::require(&mut tx, editor.agent(), key, purpose, now).await?;
     let gone: Discarded = sqlx::query_as(
         "DELETE FROM bot_discarded WHERE id = $1
          RETURNING id, version, change, flow, block, place, button, response_id::text AS response, lang",

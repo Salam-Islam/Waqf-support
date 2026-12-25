@@ -13,7 +13,7 @@ use domain::rights::{self, Access, Extra, Extras, Grant, GrantError, GrantLength
 use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
-use crate::agents::stored_grant;
+use crate::agents::{self, stored_grant};
 use crate::audit;
 use crate::invitations::{self, ACCEPT_LOCK, InvitationError, TokenHash, role_entry};
 
@@ -254,6 +254,7 @@ async fn set_role_in(
         .bind(to.as_str())
         .execute(&mut **tx)
         .await?;
+    agents::security_changed(tx, target, now).await?;
     let mut details = revoked(&drop_grants(tx, target, &Extra::ALL).await?)?;
     details.extend([("from", code(from.as_str())?), ("to", code(to.as_str())?)]);
     // Nommer un administrateur a son annonce à part (demande du propriétaire, 19 déc. 2026).
@@ -300,6 +301,7 @@ async fn grant_in(
     if new.is_empty() {
         return Ok(());
     }
+    agents::security_changed(tx, target, now).await?;
     let extras: Vec<Extra> = new.iter().map(Grant::extra).collect();
     drop_grants(tx, target, &extras).await?;
     let mut details = Vec::new();

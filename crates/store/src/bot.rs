@@ -2,7 +2,7 @@
 //! d'échange sans réponses), gestes depuis la version en ligne, pointeur. Chaque geste est décidé par `GraphDraft::decide`,
 //! puis écrit avec son code et sa cible dans la même transaction ; un geste rejoué (même identifiant) n'a pas de second
 //! effet ; une révision périmée est refusée sans rien écraser. Chaque geste exige `CanEditBot` (D10) ; la clé d'accès
-//! s'ajoute aux gestes qui en demandent une en P5-T3c. Le graphe relu passe toujours par le domaine.
+//! ne s'ajoute qu'aux gestes qui touchent le public ([`crate::bot_key`]). Le graphe relu passe toujours par le domaine.
 
 use domain::authz::CanEditBot;
 use domain::bot::graph::{Graph, GraphDraft, GraphOp, GraphOpError};
@@ -52,6 +52,15 @@ pub enum BotStoreError {
     /// Arrêt pour « compte peut-être volé » : le droit D12 donné à un agent ne suffit pas (G11).
     #[error("après un arrêt pour compte à risque, seul un administrateur relance le bot")]
     AdminOnly,
+    /// Droit retiré ou compte désactivé depuis l'ouverture de la requête.
+    #[error("ce compte n'a plus le droit de faire ce geste")]
+    Denied,
+    /// Pas de signature récente de la clé d'accès pour ce geste et ce contenu précis (AC-BOT-4).
+    #[error("clé d'accès demandée pour ce geste")]
+    KeyRequired,
+    /// Moins de `BOT_KEY_LOCKOUT` depuis un changement de sécurité du compte (G6, AC-BOT-7).
+    #[error("gestes du bot bloqués 24 heures après un changement du compte")]
+    KeyLocked,
     /// Retour à une autre version que la précédente : accord d'une deuxième personne (V1), pas encore possible (P5-T3c).
     #[error("seule la version précédente se remet sans accord")]
     NeedsApproval,

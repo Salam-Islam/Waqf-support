@@ -11,10 +11,23 @@ use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
+use store::bot_key::BotKey;
 use store::bot_live::{self, LoadCause, Loaded};
 use store::bot_review::{self, ContentDigest, Review};
+use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Jeton brut des signatures de ces tests.
+const TOKEN: [u8; 32] = [7; 32];
+
+/// Session de `agent`, dont la clé d'accès vient de signer pour `purpose`.
+async fn sign(pool: &PgPool, agent: &str, purpose: ReauthPurpose) -> Result<SessionHash, BotStoreError> {
+    let session = SessionHash::of_token(&Sha256::digest(agent).into());
+    let token = ReauthTokenHash::of(&TOKEN, purpose);
+    testkit::bot::signed(pool, agent, session.as_bytes(), token.as_bytes(), NOW).await?;
+    Ok(session)
+}
 
 const KB: &str = "0190a8f0-0000-7000-8000-00000000000a";
 const ADMIN: &str = "0190a8f0-0000-7000-8000-00000000000c";
@@ -91,12 +104,24 @@ fn answers(langs: &[Locale], ids: &[String]) -> R<GraphDraft> {
 /// Comptes, changements en attente, réponse citée : prêt pour la première version.
 async fn prepare(pool: &PgPool) -> R {
     for (id, role) in [(KB, "agent"), (ADMIN, "admin")] {
-        sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
-            .bind(id)
-            .bind(role)
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            "INSERT INTO agents (id, email, display_name, role, security_changed_at)
+             VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role, to_timestamp(0))",
+        )
+        .bind(id)
+        .bind(role)
+        .execute(pool)
+        .await?;
     }
+    // Droits en plus relus en base à chaque geste à clé.
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
+         SELECT $1::uuid, g::agent_grant, $2::uuid, to_timestamp(0) FROM unnest(ARRAY['bot_edit', 'bot_publish']) AS g",
+    )
+    .bind(KB)
+    .bind(ADMIN)
+    .execute(pool)
+    .await?;
     let mut conn = pool.acquire().await?;
     bot::start(&mut conn, &editor()?, op(1)?, &plan()?, now()?).await?;
     sqlx::query(
@@ -149,6 +174,11 @@ async fn review(pool: &PgPool) -> R<Review> {
     Ok(bot_review::review(&mut conn, &[fr()?], &allowed()?).await?)
 }
 
+/// Empreinte relue ; quelconque quand la relecture n'est pas prête.
+fn content_of(seen: &Review) -> Result<ContentDigest, BotStoreError> {
+    Ok(seen.digest.unwrap_or(ContentDigest::parse_hex(&"00".repeat(32))?))
+}
+
 async fn publish(pool: &PgPool, n: u32, seen: &Review) -> Result<u64, BotStoreError> {
     let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
     let ask = bot_review::Publish {
@@ -157,9 +187,11 @@ async fn publish(pool: &PgPool, n: u32, seen: &Review) -> Result<u64, BotStoreEr
         seen: seen.clone(),
         note: note("Première mise en ligne.").map_err(|_| BotStoreError::Corrupt)?,
     };
+    let session = sign(pool, KB, ReauthPurpose::BotPublish(content_of(seen)?)).await?;
     bot_review::publish(
         &mut conn,
         &publisher().map_err(|_| BotStoreError::Corrupt)?,
+        BotKey { session: &session, token: &TOKEN },
         ask,
         &allowed().map_err(|_| BotStoreError::Corrupt)?,
         now().map_err(|_| BotStoreError::Corrupt)?,
@@ -259,7 +291,9 @@ async fn ac_p5_t3_publish_revalidates() -> R {
     let mut conn = pool.acquire().await?;
     for (n, expected) in [(3, BotStoreError::TooLarge), (4, BotStoreError::NotReady)] {
         let ask = bot_review::Publish { op: op(n)?, served: served.clone(), seen: seen.clone(), note: note("Essai.")? };
-        assert_eq!(bot_review::publish(&mut conn, &publisher()?, ask, &allowed()?, now()?).await, Err(expected));
+        let session = sign(&pool, KB, ReauthPurpose::BotPublish(content_of(&seen)?)).await?;
+        let key = BotKey { session: &session, token: &TOKEN };
+        assert_eq!(bot_review::publish(&mut conn, &publisher()?, key, ask, &allowed()?, now()?).await, Err(expected));
         served.pop();
     }
     let versions: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_versions").fetch_one(&pool).await?;
@@ -631,7 +665,13 @@ async fn resume_with(pool: &PgPool, allowed: &AllowedLinks, audit: bool) -> Resu
     let mut reader = pool.acquire().await.map_err(BotStoreError::from)?;
     let now = now().map_err(|_| BotStoreError::Corrupt)?;
     let reader = if audit { Some(&mut *reader) } else { None };
-    bot_live::resume(&mut conn, reader, &admin, allowed, now).await
+    let content: Vec<u8> =
+        sqlx::query_scalar("SELECT v.content_digest FROM bot_live l JOIN bot_versions v ON v.number = l.version")
+            .fetch_one(pool)
+            .await?;
+    let content = ContentDigest::parse_hex(&data_encoding::HEXLOWER.encode(&content))?;
+    let session = sign(pool, ADMIN, ReauthPurpose::BotResume(content)).await?;
+    bot_live::resume(&mut conn, reader, &admin, BotKey { session: &session, token: &TOKEN }, allowed, now).await
 }
 
 /// La relance refait le contrôle du chargement (relecture de sécurité du 17 déc. 2026, G2) : une version dont un lien
@@ -764,11 +804,14 @@ async fn ac_p5_t3_publish_gives_up_after_bounded_tries() -> R {
 async fn ac_p5_t3_oversized_bot_refused_before_live() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     for (id, role) in [(KB, "agent"), (ADMIN, "admin")] {
-        sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
-            .bind(id)
-            .bind(role)
-            .execute(&pool)
-            .await?;
+        sqlx::query(
+            "INSERT INTO agents (id, email, display_name, role, security_changed_at)
+             VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role, to_timestamp(0))",
+        )
+        .bind(id)
+        .bind(role)
+        .execute(&pool)
+        .await?;
     }
     let codes: Vec<String> = [
         "fr", "en", "es", "de", "it", "pt", "nl", "tr", "id", "ms", "sq", "bs", "sw", "ha", "so", "wo", "ff", "ro",
@@ -922,7 +965,9 @@ async fn ac_p5_t3_bot_lifecycle_with_application_rights() -> R {
     bot::apply(&mut conn, &editor()?, op(10)?, revision, edit, now()?).await?;
     let seen = bot_review::review(&mut conn, &[fr()?], &allowed()?).await?;
     let ask = bot_review::Publish { op: op(11)?, served: vec![fr()?], seen, note: note("Libellé.")? };
-    assert_eq!(bot_review::publish(&mut conn, &publisher()?, ask, &allowed()?, now()?).await, Ok(2));
+    let session = sign(&pool, KB, ReauthPurpose::BotPublish(content_of(&ask.seen)?)).await?;
+    let key = BotKey { session: &session, token: &TOKEN };
+    assert_eq!(bot_review::publish(&mut conn, &publisher()?, key, ask, &allowed()?, now()?).await, Ok(2));
     let first: String = sqlx::query_scalar("SELECT encode(content_digest, 'hex') FROM bot_versions WHERE number = 1")
         .fetch_one(&pool)
         .await?;
@@ -932,7 +977,9 @@ async fn ac_p5_t3_bot_lifecycle_with_application_rights() -> R {
         seen: ContentDigest::parse_hex(&first)?,
         note: note("Retour.")?,
     };
-    let back = store::bot_rollback::rollback(&mut conn, None, &publisher()?, ask, &allowed()?, now()?).await;
+    let session = sign(&pool, KB, ReauthPurpose::BotRollback(ask.seen)).await?;
+    let key = BotKey { session: &session, token: &TOKEN };
+    let back = store::bot_rollback::rollback(&mut conn, None, &publisher()?, key, ask, &allowed()?, now()?).await;
     assert_eq!(back, Ok(3));
     Ok(())
 }

@@ -7,33 +7,43 @@
 //! un bot en marche ne fait rien (double clic), sauf un arrêt pour « compte à risque » sur un bot arrêté pour un autre
 //! motif : le motif est aggravé (jamais l'inverse), avec audit et alerte, pour que G11 ne se contourne pas en arrêtant
 //! d'abord avec un motif bénin.
-//! Arrêter exige provisoirement `CanNote` (D9 dans SPEC §0, même population aujourd'hui) ; la clé d'accès de la
-//! relance vient en P5-T3c.
+//! Arrêter exige provisoirement `CanNote` (D9 dans SPEC §0, même population aujourd'hui) ; la relance
+//! exige la clé d'accès, signée pour l'empreinte de la version désignée ([`bot_key`]).
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
 use domain::authz::{CanNote, CanResumeBot};
 use domain::bot::StopReason;
 use domain::response::{AllowedLinks, ResponseError};
+use domain::rights::Right;
 use domain::{AgentId, Timestamp, limits};
 use kb::bot_format::{self, FormatError};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::audit;
 use crate::bot::{BotStoreError, Live, live};
-use crate::bot_review::{content_of, record_digest};
+use crate::bot_key::{self, BotKey};
+use crate::bot_review::{ContentDigest, content_of, record_digest};
+use crate::sessions::ReauthPurpose;
 
 /// Administrateurs actifs exigés pour relancer (V4).
 const ADMINS_TO_RESUME: usize = 2;
 
+/// Arrête le bot. Sans clé d'accès, sauf un deuxième arrêt par le même compte en moins de `BOT_STOP_WITHOUT_KEY_EVERY` :
+/// `KeyRequired` sans signature pour la version désignée (V4 : une session volée n'arrête pas le bot à chaque relance).
+/// Aggraver le motif d'un arrêt ne coupe rien de plus : ni clé, ni compte.
 pub async fn stop(
     conn: &mut PgConnection,
     agent: &CanNote,
+    key: Option<BotKey<'_>>,
     reason: StopReason,
     now: Timestamp,
 ) -> Result<Live, BotStoreError> {
     let mut tx = conn.begin().await?;
     let version = match locked(&mut tx).await? {
-        Live::Running { version } => version,
+        Live::Running { version } => {
+            sign_second_stop(&mut tx, agent.agent(), key, as_i64(version)?, now).await?;
+            version
+        }
         Live::Stopped { version: Some(version) }
             if reason == StopReason::AccountAtRisk && stop_reason(&mut tx).await? != Some(reason) =>
         {
@@ -50,10 +60,45 @@ pub async fn stop(
     Ok(Live::Stopped { version: Some(version) })
 }
 
+/// Note l'arrêt sur le compte ; s'il en a déjà fait un trop récent, exige d'abord la clé.
+async fn sign_second_stop(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    key: Option<BotKey<'_>>,
+    version: i64,
+    now: Timestamp,
+) -> Result<(), BotStoreError> {
+    let since = now.checked_sub(limits::BOT_STOP_WITHOUT_KEY_EVERY).map_err(|_| BotStoreError::Corrupt)?;
+    let again: bool = sqlx::query_scalar(
+        "SELECT coalesce(bot_stopped_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond', false)
+         FROM agents WHERE id = $1::uuid AND disabled_at IS NULL FOR NO KEY UPDATE",
+    )
+    .bind(agent.to_string())
+    .bind(since.as_unix_micros())
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(BotStoreError::Denied)?;
+    if again {
+        let content = ContentDigest::from_stored(&version_row(tx, version).await?.3)?;
+        let key = key.ok_or(BotStoreError::KeyRequired)?;
+        bot_key::require(tx, agent, key, (Right::StopBot, ReauthPurpose::BotStop(content)), now).await?;
+    }
+    sqlx::query(
+        "UPDATE agents SET bot_stopped_at = to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
+         WHERE id = $1::uuid",
+    )
+    .bind(agent.to_string())
+    .bind(now.as_unix_micros())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 pub async fn resume(
     conn: &mut PgConnection,
     audit_reader: Option<&mut PgConnection>,
     resumer: &CanResumeBot,
+    key: BotKey<'_>,
     allowed: &AllowedLinks,
     now: Timestamp,
 ) -> Result<Live, BotStoreError> {
@@ -72,24 +117,29 @@ pub async fn resume(
         tx.commit().await?;
         return Err(BotStoreError::AdminOnly);
     }
-    // Verrou partagé sur deux administrateurs actifs : leur désactivation ou leur rétrogradation simultanée attend la
-    // fin de la relance, le compte reste juste jusqu'au COMMIT.
-    let admins: Vec<String> = sqlx::query_scalar(
-        "SELECT id::text FROM agents WHERE role IN ('admin', 'owner') AND disabled_at IS NULL ORDER BY id LIMIT 2
-         FOR SHARE",
+    // Verrou partagé sur les administrateurs actifs et sur l'auteur, dans l'ordre des identifiants comme l'écran Équipe :
+    // une désactivation ou une rétrogradation simultanée attend la fin de la relance, le compte reste juste jusqu'au COMMIT.
+    let admins: Vec<bool> = sqlx::query_scalar(
+        "SELECT role IN ('admin', 'owner') AND disabled_at IS NULL FROM agents
+         WHERE (role IN ('admin', 'owner') AND disabled_at IS NULL) OR id = $1::uuid ORDER BY id FOR SHARE",
     )
+    .bind(resumer.agent().to_string())
     .fetch_all(&mut *tx)
     .await?;
-    if admins.len() < ADMINS_TO_RESUME {
+    if admins.iter().filter(|admin| **admin).count() < ADMINS_TO_RESUME {
         return Err(BotStoreError::TooFewAdmins);
     }
     // Même contrôle qu'au chargement : une version refusée (réécrite en base, lien sorti de la liste, illisible) ne se
     // relance pas. Le refus est noté à l'audit ; le bot reste arrêté, motif gardé.
     let row = version_row(&mut tx, number).await?;
+    // L'empreinte signée est celle de la version désignée ; `verdict` la compare ensuite au contenu et à l'audit.
+    let signed = (Right::ResumeBot, ReauthPurpose::BotResume(ContentDigest::from_stored(&row.3)?));
+    bot_key::require(&mut tx, resumer.agent(), key, signed, now).await?;
     let audit = match audit_reader {
         Some(reader) => Some(audited(reader, number).await?),
         None => None,
     };
+    // Refus écrit à l'audit et validé : la signature a servi.
     if let Some(cause) = verdict(&row, number, allowed, audit) {
         let details = vec![("version", AuditValue::Int(number)), ("cause", AuditValue::Code(code(cause.code())?))];
         record(&mut tx, actor, "bot.resume.refused", details).await?;

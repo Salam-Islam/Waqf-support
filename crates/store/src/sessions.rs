@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{Acquire, PgConnection, Postgres, Transaction};
 
 use crate::audit::{self, AuditStoreError};
+use crate::bot_review::ContentDigest;
 use crate::passkeys;
 
 /// Empreinte SHA-256 du jeton de session : on ne peut la construire qu'en hachant un jeton.
@@ -307,6 +308,19 @@ pub enum ReauthPurpose {
     ErasePerson,
     /// Export des données de cette personne, et d'elle seule (P2-T8b6, D3).
     ExportPerson(ContactId),
+    /// Mettre en ligne ce contenu du bot, et lui seul (P5-T3c, AC-BOT-4) : l'empreinte montrée à la relecture.
+    BotPublish(ContentDigest),
+    /// Remettre en ligne le contenu de cette empreinte.
+    BotRollback(ContentDigest),
+    /// Relancer le bot sur la version de cette empreinte.
+    BotResume(ContentDigest),
+    /// Arrêter une deuxième fois en 24 heures le bot, sur la version de cette empreinte (V4).
+    BotStop(ContentDigest),
+    /// Confirmer cet écart d'un retour arrière, vu à cette révision des changements en attente.
+    BotConfirm {
+        mark: i64,
+        revision: u64,
+    },
     /// Durées de conservation et clôture automatique (P2-T8a, D20).
     SensitiveSettings,
 }
@@ -319,7 +333,7 @@ pub struct ReauthTokenHash([u8; 32]);
 impl ReauthTokenHash {
     #[must_use]
     pub fn of(token: &[u8; 32], purpose: ReauthPurpose) -> Self {
-        let mut person = Vec::new();
+        let mut aim = Vec::new();
         let purpose: &[u8] = match purpose {
             ReauthPurpose::AddPasskey => b"waqf:reauth:add_passkey:",
             ReauthPurpose::RenewCodes => b"waqf:reauth:renew_codes:",
@@ -327,12 +341,33 @@ impl ReauthTokenHash {
             ReauthPurpose::ManageTeam => b"waqf:reauth:manage_team:",
             ReauthPurpose::ErasePerson => b"waqf:reauth:erase_person:",
             ReauthPurpose::ExportPerson(contact) => {
-                person.extend_from_slice(contact.as_uuid().as_bytes());
+                aim.extend_from_slice(contact.as_uuid().as_bytes());
                 b"waqf:reauth:export_person:"
+            }
+            ReauthPurpose::BotPublish(content) => {
+                aim.extend_from_slice(content.as_bytes());
+                b"waqf:reauth:bot_publish:"
+            }
+            ReauthPurpose::BotRollback(content) => {
+                aim.extend_from_slice(content.as_bytes());
+                b"waqf:reauth:bot_rollback:"
+            }
+            ReauthPurpose::BotResume(content) => {
+                aim.extend_from_slice(content.as_bytes());
+                b"waqf:reauth:bot_resume:"
+            }
+            ReauthPurpose::BotStop(content) => {
+                aim.extend_from_slice(content.as_bytes());
+                b"waqf:reauth:bot_stop:"
+            }
+            ReauthPurpose::BotConfirm { mark, revision } => {
+                aim.extend_from_slice(&mark.to_be_bytes());
+                aim.extend_from_slice(&revision.to_be_bytes());
+                b"waqf:reauth:bot_confirm:"
             }
             ReauthPurpose::SensitiveSettings => b"waqf:reauth:sensitive_settings:",
         };
-        Self(Sha256::digest([purpose, &person, token.as_slice()].concat()).into())
+        Self(Sha256::digest([purpose, &aim, token.as_slice()].concat()).into())
     }
 
     /// Octets de l'empreinte (tests) ; jamais journalisés.
