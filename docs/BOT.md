@@ -74,7 +74,7 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 | Coordonnées dans un texte | Aucune adresse web, adresse email, suite de 7 chiffres ou plus, ni numéro de compte hors liste officielle | Revérifiées | |
 | Réponse liée | | Existante, publique, non archivée, sans variable d'email | |
 | Sujet « demande délicate » | | Mène à l'équipe ou à une réponse marquée « procédure officielle » (F-SENSITIVE-3 ; plan indenté seulement : le graphe n'a pas de marque délicate, choix du 17 déc. 2026) | |
-| Table d'écrans d'une langue | | 256 Kio au plus (la page entière d'un parcours, balises comprises, majorée par `Screens::weight`) ; un retour arrière ne le revérifie pas, son contenu a déjà été servi | |
+| Table d'écrans d'une langue | | 256 Kio au plus (tous les écrans d'un parcours, balises comprises, majorés par `Screens::weight` ; s'y ajoute le cadre fixe de la page, moins de 4 Kio) ; un retour arrière ne le revérifie pas, son contenu a déjà été servi | |
 | Traduction en retard sur le français | | | Signalée avec son âge (V3 ; réponses seulement, les textes courts du plan n'ont pas de date par langue) ; un texte **manquant** est une erreur |
 
 - Ces limites sont des constantes de `domain::limits` (préfixe `BOT_`), créées par P5-T1a. Elles ne sont pas réglables : une limite réglable ne
@@ -106,7 +106,7 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 | Fichier d'échange | `kb::bot_format` | JSON canonique numéroté par format. Tout ancien format reste lisible ; un format futur est refusé en bloc. Le lecteur d'un nouveau format est livré une version avant son écrivain |
 | Stockage | `store::bot`, `store::bot_review` | Changements en attente, versions en ajout seul, pointeur, relecture et empreinte du contenu, compteurs, signalements |
 | Écran | `web::kb_bot` | Gabarits askama, htmx, un script court sans dépendance |
-| Composant de parcours (prévu) | `web` | Page qui contient tous les écrans de la table, rendus par le serveur, un seul visible, dans le cadre du formulaire (ADR 0024) ; un script court montre l'écran suivant, sans aucune règle de parcours |
+| Composant de parcours (**existe**, P5-T4a) | `web::bot_page` | Page qui contient tous les écrans d'un parcours, rendus par le serveur, un seul visible, dans le cadre du formulaire (ADR 0024) ; des liens dans la page mènent à l'écran suivant, sans aucun script |
 | Bibliothèque | `store::responses` (P1-T12) | Réponses partagées avec les macros |
 
 - Seule la vérification (`domain::bot`) crée un bot « prêt » ; aucun décodage ne le peut (type à champs privés, comme `Decided`).

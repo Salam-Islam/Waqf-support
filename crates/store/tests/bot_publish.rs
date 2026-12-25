@@ -886,26 +886,22 @@ async fn ac_p5_t4_page_over_limit_never_published() -> R {
         .bind(KB)
         .execute(&pool)
         .await?;
-    // 40 réponses pleines (caractères de 4 octets), une demie, puis une réponse qui complète.
+    // 42 réponses pleines (caractères de 4 octets), une demie, puis une réponse qui complète.
     let (full, rid) =
         ("🕌".repeat(limits::BOT_ANSWER_MAX_CHARS), |n: u32| format!("0193b5f0-0000-7000-8000-{n:012}"));
-    let graph = answers(&[fr()?], &(0..42).map(rid).collect::<Vec<_>>())?;
+    let graph = answers(&[fr()?], &(0..44).map(rid).collect::<Vec<_>>())?;
     let half = "🕌".repeat(limits::BOT_ANSWER_MAX_CHARS / 2);
-    let body = |n: u32| {
-        if n < 40 {
-            full.as_str()
-        } else if n == 40 {
-            half.as_str()
-        } else {
-            "a"
-        }
+    let body = |n: u32| match n {
+        0..42 => full.as_str(),
+        42 => half.as_str(),
+        _ => "a",
     };
     let cited = |n: u32| {
         let text = ResponseText::parse(body(n), TextKind::Common, &allowed()?)?;
         let title = ResponseTitle::parse("Sujet")?;
         R::Ok(CitedResponse { id: ResponseId::parse(&rid(n))?, title, official: false, texts: vec![(fr()?, text)] })
     };
-    let exchange = GraphExchange::new(graph.clone(), (0..42).map(cited).collect::<R<_>>()?)?;
+    let exchange = GraphExchange::new(graph.clone(), (0..44).map(cited).collect::<R<_>>()?)?;
     let left = 1 + limits::BOT_TABLE_MAX_BYTES - exchange.screens(FlowId::new(1)?, &fr()?)?.weight();
     let last = format!("{}{}", "🕌".repeat(left / 4), "a".repeat(left % 4));
     let revise = async |id: u32, revision: i32, body: &str| -> R {
@@ -921,7 +917,7 @@ async fn ac_p5_t4_page_over_limit_never_published() -> R {
         .await?;
         Ok(())
     };
-    for n in 0..42_u32 {
+    for n in 0..44_u32 {
         sqlx::query(
             "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
              VALUES ($1::uuid, 'Sujet', 'public', $2::uuid, now(), now())",
@@ -930,18 +926,18 @@ async fn ac_p5_t4_page_over_limit_never_published() -> R {
         .bind(KB)
         .execute(&pool)
         .await?;
-        revise(n, 1, if n < 41 { body(n) } else { &last }).await?;
+        revise(n, 1, if n < 43 { body(n) } else { &last }).await?;
     }
     let mut conn = pool.acquire().await?;
     bot::start(&mut conn, &editor()?, op(1)?, &graph, now()?).await?;
     let fits = bot_review::review(&mut conn, &[fr()?], &allowed()?).await?.digest.ok_or("pas prêt")?;
-    revise(41, 2, &format!("{last}a")).await?;
+    revise(43, 2, &format!("{last}a")).await?;
     assert_eq!(bot_review::review(&mut conn, &[fr()?], &allowed()?).await.err(), Some(BotStoreError::TooLarge));
     assert_eq!(
         bot_review::first_version(&mut conn, &[fr()?], &fits, &allowed()?, now()?).await,
         Err(BotStoreError::TooLarge)
     );
-    revise(41, 3, &last).await?;
+    revise(43, 3, &last).await?;
     assert_eq!(bot_review::first_version(&mut conn, &[fr()?], &fits, &allowed()?, now()?).await, Ok(1));
     Ok(())
 }

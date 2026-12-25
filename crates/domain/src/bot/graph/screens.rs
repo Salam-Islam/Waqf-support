@@ -14,13 +14,13 @@ use crate::{Locale, ResponseId, limits};
 
 // Balises écrites autour des textes, en octets au plus : un écran, un paragraphe ou une ligne, un gras, un lien (adresse
 // à part), un bouton du parcours, un bouton fixe, un bouton vers le formulaire et son adresse.
-const VIEW: usize = 224;
+const VIEW: usize = 272;
 const LINE: usize = 16;
 const BOLD: usize = 17;
 const LINK: usize = 64;
 const OWN: usize = 48;
 const FIXED: usize = 96;
-const FORM: usize = 192;
+const FORM: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {

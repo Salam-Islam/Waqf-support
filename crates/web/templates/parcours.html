@@ -35,8 +35,8 @@
 {%- macro rich(line) %}{% for part in line %}{% match part %}{% when Inline::Text(text) %}{{ text }}{% when Inline::Bold(text) %}<strong>{{ text }}</strong>{% when Inline::Link(url) %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ url }}</a>{% when Inline::Named with { label, url } %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ label }}</a>{% endmatch %}{% endfor %}{% endmacro %}
 {%- macro list(lines) %}{% for line in lines %}<li>{% call rich(line) %}{% endcall %}</li>{% endfor %}{% endmacro %}
 {%- macro screen(rank, view) -%}
-<section class="ecran" id="e{{ rank }}" tabindex="-1" aria-labelledby="t{{ rank }}">
-{%- for text in view.said %}<p>{% call words(text) %}{% endcall %}</p>{% endfor -%}
+<section class="ecran" id="e{{ rank }}" tabindex="-1" aria-labelledby="t{{ rank }}"{% if !view.said.is_empty() %} aria-describedby="s{{ rank }}"{% endif %}>
+{%- if !view.said.is_empty() %}<div id="s{{ rank }}">{% for text in view.said %}<p>{% call words(text) %}{% endcall %}</p>{% endfor %}</div>{% endif -%}
 <h2 id="t{{ rank }}">
 {%- match view.body %}
 {%- when Body::Question(text) %}{% call words(text) %}{% endcall %}</h2>

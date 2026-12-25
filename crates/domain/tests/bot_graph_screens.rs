@@ -196,7 +196,7 @@ fn ac_p5_t4_weight_counts_what_is_written() {
 fn ac_p5_t4_page_weight_bounded() {
     let graph = |fill: usize| {
         let mut blocks = vec![block(1, BlockKind::Start { next: Some(b(2)) })];
-        // Huit listes de neuf réponses, puis la dernière suite va à l'équipe.
+        // Neuf listes de neuf réponses.
         let lists: Vec<Button> = (0..9).map(|k| tap("Liste", Some(10 + k))).collect();
         blocks.push(block(2, BlockKind::Buttons { text: say(&"m".repeat(fill)), buttons: lists }));
         for k in 0..9_u32 {
