@@ -68,6 +68,12 @@ fn values<'a>(html: &'a str, attribute: &str) -> Vec<&'a str> {
 #[tokio::test]
 async fn ac_p5_t4_fail_closed_to_form() -> R {
     assert_eq!(BotSource::default(), BotSource::Off);
+    for (value, source) in [("off", BotSource::Off), ("example", BotSource::Example)] {
+        assert_eq!(BotSource::parse(value)?, source);
+    }
+    for bad in ["", "live ", "Example"] {
+        assert!(BotSource::parse(bad).is_err(), "{bad}");
+    }
     let off = app(true, BotSource::Off)?;
     for (uri, form) in [("", "fr"), ("?lang=ar&page=/aide", "ar"), ("?lang=xx", "fr")] {
         let (status, headers, body) = get(&off, &format!("{BOT}{uri}"), "").await?;

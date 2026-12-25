@@ -235,3 +235,39 @@ fn weigh(view: &View) -> usize {
         + body
         + view.choices.iter().map(choice).sum::<usize>()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Le poids à l'octet près : une borne trop basse laisserait passer une page trop lourde.
+    #[test]
+    fn ac_p5_t4_weight_is_exact() {
+        let one = |body: Body| weigh(&View { said: Vec::new(), body, choices: Vec::new() });
+        assert_eq!(one(Body::Team), 272);
+        assert_eq!(one(Body::Question("a\n&".to_owned())), 272 + 1 + 16 + 5);
+        let line = vec![
+            Inline::Text("abc".to_owned()),
+            Inline::Bold("de".to_owned()),
+            Inline::Link("https://a.b".to_owned()),
+            Inline::Named { label: "aide".to_owned(), url: "https://a.b/c".to_owned() },
+        ];
+        let written = 16 + 3 + (17 + 2) + (64 + 2 * 11) + (64 + 4 + 13);
+        assert_eq!(one(Body::Answer(vec![richtext::Block::Paragraph(vec![line.clone()])])), 272 + 16 + written);
+        assert_eq!(one(Body::Answer(vec![richtext::Block::Bullets(vec![line.clone(), line])])), 272 + 16 + 2 * written);
+
+        let at = At { flow: FlowId::new(1).unwrap(), block: BlockId::new(2).unwrap(), call: None };
+        let view = View {
+            said: vec!["Bien".to_owned(), "Oui".to_owned()],
+            body: Body::Question("Quoi".to_owned()),
+            choices: vec![
+                (Choice::Own("Non".to_owned()), Go::Screen(0)),
+                (Choice::Own("Si".to_owned()), Go::Form(Origin::DontKnow(at))),
+                (Choice::Restart, Go::Screen(0)),
+                (Choice::WriteTeam, Go::Form(Origin::WriteTeam(at))),
+            ],
+        };
+        let choices = (48 + 3) + (48 + 2 + 32) + 96 + (96 + 32);
+        assert_eq!(weigh(&view), 272 + (16 + 4) + (16 + 3) + 4 + choices);
+    }
+}
