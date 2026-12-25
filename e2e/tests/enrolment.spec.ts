@@ -3267,9 +3267,13 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
   });
   await tab.goto(`/c/WS-${fresh}`);
   const field = tab.locator("#reply-body");
+  // P2-T6c : le script note chaque insertion (identifiant et langue) ; sans lui, les chiffres resteraient vides.
+  // Attendre la note de l'une avant la suivante : la palette ignore une insertion demandée pendant qu'une autre se lit.
+  const noted = `SELECT count(*) FROM conversation_events e JOIN conversations c ON c.id = e.conversation_id WHERE c.number = ${fresh} AND e.type = 'ResponseInserted'`;
   for (let i = 0; i < 2; i++) {
     await insert(tab);
     await expect(field).toBeFocused();
+    await expect.poll(() => sql(noted)).toBe(String(i + 1));
   }
   const chips = queued(tab).getByRole("listitem");
   await expect(queued(tab).getByText("Après l'envoi")).toBeVisible();
@@ -3789,7 +3793,7 @@ test("ac_p1_t22_other_pages_share_the_navigation_e2e", async ({ browser }, info)
   const person = `WS-${sql(`WITH c AS (INSERT INTO contacts (unverified_email) VALUES ('amina-t22@example.net') RETURNING id)
     INSERT INTO conversations (contact_id, channel, subject, status, status_since)
     SELECT id, 'email', 'Demande de T22', 'closed', now() FROM c RETURNING number`)}`;
-  const pages = [`/c/${person}/export`, "/search?period=all", "/admin/team", `/admin/team/${member}`, "/admin/team/invite", "/admin/tags", "/admin/audit", "/admin/gaps", "/admin/emails",
+  const pages = [`/c/${person}/export`, "/search?period=all", "/admin/team", `/admin/team/${member}`, "/admin/team/invite", "/admin/tags", "/admin/catalogue", "/admin/audit", "/admin/gaps", "/admin/emails",
     "/admin/routing", "/admin/routing/rules/new", "/passkeys", "/passkeys/new", "/recovery-codes"];
   for (const [language, colorScheme, width, height] of [
     ["fr", "light", 1440, 900], ["ar", "dark", 1280, 529], ["fr", "dark", 390, 844], ["ar", "light", 390, 844],

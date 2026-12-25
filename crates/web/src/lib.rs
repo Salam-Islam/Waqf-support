@@ -5,6 +5,7 @@ mod access_log;
 mod add_passkey;
 mod address;
 mod admin_audit;
+mod admin_catalogue;
 mod admin_emails;
 mod admin_gaps;
 mod admin_organisation;
@@ -18,6 +19,7 @@ mod admin_team_invite;
 mod admin_team_member;
 mod assets;
 mod attachment;
+mod bulletins_page;
 pub mod client_ip;
 mod clock;
 pub mod contact_challenge;
@@ -474,6 +476,10 @@ fn build(
         .route("/responses/new", get(responses_page::new))
         .route("/c/{number}/responses", get(response_insert::list))
         .route("/c/{number}/responses/{id}", get(response_insert::insert))
+        .route(
+            "/c/{number}/responses/{id}/inserted",
+            post(response_insert::inserted).layer(DefaultBodyLimit::max(limits::RESPONSE_INSERTED_FORM_MAX_BYTES)),
+        )
         .route("/responses/{id}", get(response_edit::page))
         .route(
             "/responses/{id}/revise",
@@ -492,6 +498,16 @@ fn build(
             post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
         .route("/kb", get(help_center::page))
+        .route(
+            "/kb/bulletins",
+            get(bulletins_page::page)
+                .post(bulletins_page::create)
+                .layer(DefaultBodyLimit::max(limits::BULLETIN_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/bulletins/{id}/{step}",
+            post(bulletins_page::step).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
+        )
         .route(
             "/kb/new",
             get(help_article::new)
@@ -586,6 +602,18 @@ fn build(
                 .post(admin_settings::save)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
+        .route(
+            "/admin/catalogue",
+            get(admin_catalogue::page)
+                .post(admin_catalogue::add)
+                .layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/catalogue/{id}",
+            post(admin_catalogue::save).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route("/admin/catalogue/{id}/retire", post(admin_catalogue::retire))
+        .route("/admin/catalogue/{id}/restore", post(admin_catalogue::restore))
         .route(
             "/admin/organisation",
             get(admin_organisation::page)

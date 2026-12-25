@@ -161,9 +161,11 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 65] = [
+    let more_objects: [(&str, &str, &str); 69] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
+        ("app_rw", "bulletins", "INSERT SELECT"),
+        ("app_rw", "bulletin_texts", "INSERT SELECT"),
         ("app_rw", "articles", "INSERT SELECT"),
         ("app_rw", "article_versions", "INSERT SELECT"),
         // Images d'un article (P4-T1e, 0107) : effacées si aucune version ne les cite ; le lien avec une version est figé.
@@ -203,6 +205,9 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Propositions d'étiquettes (P2-T26b, 0119) : ajoutées, lues, supprimées une fois décidées ; jamais modifiées.
         ("app_rw", "tag_proposals", "DELETE INSERT SELECT"),
         ("app_ro", "tag_proposals", "SELECT"),
+        // Catalogue (P2-T33, 0126) : jamais de DELETE ; la sorte et le code ne changent pas.
+        ("app_rw", "catalogue_items", "INSERT SELECT"),
+        ("app_ro", "catalogue_items", "SELECT"),
         // Défis du formulaire de contact déjà utilisés (P3-T1a, 0097) : inscrits, oubliés après échéance, jamais modifiés.
         ("app_rw", "contact_form_challenges", "DELETE INSERT SELECT"),
         // Réponses du formulaire gardées pour une relance (P3-T1b, 0100) : inscrites, lues, oubliées ; jamais modifiées.
@@ -278,11 +283,12 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 47] = [
+    let columns: [(&str, &str, &str, String); 49] = [
         // Un jeton de suivi (P3-T1c, 0104) ne se modifie que pour être révoqué.
         ("app_rw", "tracking_tokens", "UPDATE", "revoked_at".to_string()),
         // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.
         ("app_rw", "kb_collections", "UPDATE", "titles position revision".to_string()),
+        ("app_rw", "bulletins", "UPDATE", "status published_at ends_at resolved_at revision".to_string()),
         // Copie de travail d'un article (P4-T1b, 0096 ; métadonnées et adresse, 0099) : ni la langue ni le groupe.
         (
             "app_rw",
@@ -401,6 +407,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "sessions", "UPDATE", "last_seen_at reauth_at reauth_token_hash revoked_at".to_string()),
         ("app_rw", "agent_passkeys", "UPDATE", "last_used_at passkey_json".to_string()),
         ("app_rw", "agent_recovery_codes", "UPDATE", "used_at".to_string()),
+        ("app_rw", "catalogue_items", "UPDATE", "label_fr label_ar label_en position retired version".to_string()),
     ];
 
     let mut expected = BTreeSet::new();

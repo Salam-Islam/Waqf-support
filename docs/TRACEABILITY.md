@@ -111,12 +111,12 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-REPORT-3 | P2-T6b | `ac_p2_t6b_csv_masks_small_counts`, `ac_p2_t6b_shown_weeks_are_the_masked_ones`, `ac_p2_t6b_no_others_line_when_nothing_is_hidden`, `ac_p2_t6b_counts_under_five_hidden`, `ac_p2_t6b_no_percentage_under_twenty_nor_small_part_deduced`, `ac_p2_t6b_hidden_part_never_deduced_from_total`, `ac_p2_t6b_neighbour_hidden_when_subtraction_would_tell`, `ac_p2_t6b_same_mask_whatever_the_period`, `ac_p2_t6b_trend_only_from_shown_weeks`, `ac_p2_t6b_delays_hidden_under_five`, `ac_p2_t6b_small_counts_masked_screen_and_csv`, `ac_p2_t6b_delay_in_days_and_hours`, `ac_p2_t6b_team_figures_e2e` |
 | AC-REPORT-4 | P2-T6b | `ac_p2_t6b_agent_sees_only_own_figures`, `ac_p2_t6b_admin_sees_each_agent`, `ac_p2_t6b_screen_follows_role`, `ac_p2_t6b_who_sees_agent_figures`, `ac_p2_t6b_agent_figures_match_dataset`, `ac_p2_t6b_figures_by_agent` |
 | AC-REPORT-5 | P2-T6b | `ac_p2_t6b_export_has_no_contact_data`, `ac_p2_t6b_export_tells_namesakes_apart_and_is_audited`, `ac_p2_t6b_export_refuses_bad_address_and_missing_read_role`, `ac_p2_t6b_csv_neutralises_formulas`, `ac_p2_t6b_csv_numbers_bare_and_separator_by_language`, `ac_p2_t6b_export_limited_per_agent`, `ac_p2_t6b_export_allowed_again_after_window`, `ac_p2_t6b_export_rate_is_bounded` |
-| AC-REPORT-6 | P2-T6c | `ac_p2_t6c_response_use_recorded_without_text` (à écrire) |
+| AC-REPORT-6 | P2-T6c | `ac_p2_t6c_response_use_recorded_without_text`, `ac_p2_t6c_response_inserts_bounded_per_conversation` (événement écrit ; le compte à l'écran reste à montrer) |
 | AC-REPORT-7 | P2-T6a | `ac_p2_t6a_thirteen_weeks_under_2s` |
 | F-REPORT-3 (calcul pur : médiane des échanges, sujets à automatiser, case de charge) | P2-T6c | `ac_p2_t6c_automation_candidates_listed`, `ac_p2_t6c_median_replies_by_topic`, `ac_p2_t6c_load_slot_by_day_and_four_hours` (pas encore lu en base ni montré) |
 | AC-HC-1 | P4-T3 | `ac_p4_t3_import_keeps_every_article` (à écrire) |
 | AC-HC-2 | P4-T2d | `ac_p4_t2d_lists_describe_themselves` ; `ac_p4_t2d_lighthouse_fr_ar` (à écrire) |
-| AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden` (à écrire) |
+| AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden`, `ac_p4_t4_expired_bulletin_not_served`, `ac_p4_t4_state_machine`, `ac_p4_t4_fields_are_bounded`, `ac_p4_t4_screen_create_publish_close` |
 | AC-AI-1 | P6-T7 | `ac_p6_t7_sandbox_writes_nothing` (à écrire) |
 | AC-AI-2 | P6-T8 | `ac_p6_t8_intentional_handoffs_not_gaps` (à écrire) |
 | AC-NOTIF-1 | P2-T12 | `ac_p2_t12_push_payload_has_no_content` (à écrire) |
@@ -178,6 +178,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-REPORT-3 | P2-T6c |
 | F-REPORT-4, F-REPORT-5 | P2-T6b1, P2-T6b2 |
 | F-ADMIN-1 | P2-T8a (réglages : P2-T8a1, AC-ADMIN-1-1) |
+| F-ADMIN-1 (catalogue) | P2-T33 (`ac_p2_t33_catalogue_starts_empty`, `ac_p2_t33_retired_code_stays_readable`, `ac_p2_t33_catalogue_is_bounded_per_kind`, `ac_p2_t33_code_and_position_are_bounded`, `ac_p2_t33_item_id_keeps_its_value`, `ac_p2_t33_catalogue_screen_needs_right_and_edits`) |
 | F-ADMIN-2 | P0-T6a (chaîne), P0-T6b (API typée), P0-T6c (export signé), P2-T14 (Object Lock), P2-T24 (lecture ; export à la demande à venir) |
 | F-SEARCH-1 | P2-T5 (lots T5a et T5b faits) |
 | F-SEARCH-2 | P1-T21 (lot T21e1), P2-T29 (lot T29a) |

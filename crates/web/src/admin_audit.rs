@@ -22,11 +22,11 @@ const FAMILIES: [(&str, &[&str]); 10] = [
     ("team", &["team"]),
     ("requests", &["conversation", "reply", "ack", "tracking"]),
     ("contacts", &["contact"]),
-    ("settings", &["settings", "mailbox", "data"]),
+    ("settings", &["settings", "mailbox", "catalogue", "data"]),
     ("reports", &["reports"]),
     ("tags", &["tag"]),
     ("responses", &["response", "responses"]),
-    ("help", &["article", "article_image", "kb_collection"]),
+    ("help", &["article", "article_image", "kb_collection", "bulletin"]),
     ("bot", &["bot"]),
 ];
 /// Caractères gardés d'une empreinte de contenu (64 en hexadécimal).
