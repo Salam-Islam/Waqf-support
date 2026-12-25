@@ -300,6 +300,33 @@ async fn ac_p3_t1_no_token_in_response() -> R<()> {
     Ok(())
 }
 
+/// Le produit choisi est rangé avec la demande ; un code inconnu, mal écrit ou d'une autre sorte s'oublie, sans jamais
+/// faire refuser la demande.
+#[tokio::test]
+async fn ac_p3_t3_product_comes_with_the_request() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    sqlx::raw_sql(
+        "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position)
+         VALUES ('product', 'tv', 'Télé', 'تلفاز', 'TV', 1), ('theme', 'horaires', 'Horaires', 'أوقات', 'Times', 1)",
+    )
+    .execute(&pool)
+    .await?;
+    let desk = Desk::open(pool.clone())?;
+    for (n, sent, kept) in [(1, "tv", Some("tv")), (2, "inconnu", None), (3, "Télé <b>", None), (4, "horaires", None)]
+    {
+        let sending = with(&desk.ready(n, "192.0.2.1", EMAIL).await?, "product", sent);
+        assert_eq!(desk.submit(&sending).await?.status, StatusCode::ACCEPTED, "{sent}");
+        let product: Option<String> =
+            sqlx::query_scalar("SELECT product FROM conversations ORDER BY number DESC LIMIT 1")
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(product.as_deref(), kept, "{sent}");
+    }
+    assert_eq!(requests(&pool).await?, 4);
+    Ok(())
+}
+
 /// Seule notre page envoie (ADR 0024) : un site qui la montre dans un cadre ne peut ni envoyer lui-même, ni lire une réponse,
 /// et aucune réponse n'ouvre l'accès à un autre site (CORS).
 #[tokio::test]

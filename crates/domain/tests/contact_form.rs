@@ -223,6 +223,7 @@ fn proven(challenge: &str) -> Submission {
         email: " Amina@Example.net ".to_owned(),
         message: "Salam,\r\nl'écran est noir.".to_owned(),
         locale: Some("ar-MA".to_owned()),
+        product: None,
         trap: String::new(),
         challenge: challenge.to_owned(),
         solution: String::new(),
@@ -245,6 +246,19 @@ fn ac_p3_t1_valid_request_admitted() {
     assert_eq!(request.message().as_str(), "Salam,\nl'écran est noir.");
     assert_eq!(request.locale().map(|l| l.to_string()), Some("ar".to_owned()));
     assert_eq!(request.proof().nonce(), &NONCE);
+}
+
+/// Un produit mal écrit s'oublie : il ne fait jamais refuser une demande.
+#[test]
+fn ac_p3_t3_product_never_refuses_a_request() {
+    let product = |sent: Option<&str>| {
+        let request = admit(|s| s.product = sent.map(str::to_owned)).unwrap();
+        request.product().map(|code| code.as_str().to_owned())
+    };
+    assert_eq!(product(Some("tv-mosquee")), Some("tv-mosquee".to_owned()));
+    for ignored in [None, Some(""), Some("Télé <b>"), Some(&*"a".repeat(41))] {
+        assert_eq!(product(ignored), None);
+    }
 }
 
 /// Sans preuve juste, rien n'est admis, et rien d'autre n'est dit de la demande.

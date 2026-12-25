@@ -344,6 +344,9 @@ struct Sent {
     message: String,
     #[serde(default)]
     locale: Option<String>,
+    /// Code du catalogue (P3-T3c2), absent si la personne n'a rien choisi.
+    #[serde(default)]
+    product: Option<String>,
     /// Champ caché du formulaire : vide chez une vraie personne.
     #[serde(default)]
     website: String,
@@ -450,8 +453,8 @@ async fn admit(
     let sent: Sent = serde_json::from_slice(&json).map_err(|_| No::Refused)?;
     let key = headers.get(IDEMPOTENCY_KEY).and_then(|v| v.to_str().ok()).ok_or(No::Refused)?;
     let key = IdempotencyKey::parse(key).map_err(|_| No::Refused)?;
-    let Sent { email, message, locale, website: trap, challenge, solution, files } = sent;
-    let submission = Submission { email, message, locale, trap, challenge, solution };
+    let Sent { email, message, locale, product, website: trap, challenge, solution, files } = sent;
+    let submission = Submission { email, message, locale, product, trap, challenge, solution };
     let request = submission.admit(&desk.form.disposable, &desk.key)?;
     let files = AnnouncedFiles::parse(files.into_iter().map(|Announced { name, size }| (name, size)).collect())?;
     if files.is_empty() && !start.is_empty() {

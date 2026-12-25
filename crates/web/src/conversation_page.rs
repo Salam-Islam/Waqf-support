@@ -13,6 +13,7 @@ use domain::authz::{
 use domain::history::possible_duplicate;
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use domain::richtext::{Block, Inline, authored_blocks, blocks};
+use domain::tag::TagLabels;
 use domain::{ConversationNumber, MessageId, Timestamp, limits};
 use store::conversation::RepoError;
 use store::inbox::{self, AddressRequests, MessageRow, OtherRequest};
@@ -214,6 +215,8 @@ struct ConversationPage<'a> {
     priority: &'static str,
     /// Langue de la demande en lecture seule : (code, nom dans sa langue) ; `None` : inconnue.
     language: Option<(String, String)>,
+    /// Produit choisi dans le formulaire, dans la langue de l'agent (P3-T3c2) ; `None` : rien à montrer.
+    product: Option<String>,
     messages: Vec<Message>,
     /// Événements après le dernier message affiché (P2-T30).
     trailing: Run,
@@ -296,12 +299,16 @@ struct TagChip {
 
 /// Libellé de l'étiquette dans la langue de l'agent (français par défaut).
 pub(crate) fn tag_label(tag: &CatalogueTag, lang: &str) -> String {
+    label_in(&tag.labels, lang).to_owned()
+}
+
+/// Libellé dans la langue de la page (français par défaut).
+pub(crate) fn label_in<'a>(labels: &'a TagLabels, lang: &str) -> &'a str {
     match lang {
-        "ar" => tag.labels.ar(),
-        "en" => tag.labels.en(),
-        _ => tag.labels.fr(),
+        "ar" => labels.ar(),
+        "en" => labels.en(),
+        _ => labels.fr(),
     }
-    .to_owned()
 }
 
 fn tag_chip(tag: &CatalogueTag, lang: &str) -> TagChip {
@@ -673,6 +680,13 @@ pub(crate) async fn page(
     let others_open: Vec<Recent> = recent.iter().filter(|r: &&Recent| r.open && !r.unconfirmed).cloned().collect();
     let others_duplicate = others_open.iter().any(|r| r.duplicate);
     with_csrf(&state, &headers, |tr, csrf_token| {
+        let product = head.product.as_ref().map(|(fr, ar, en)| {
+            neutralize_bidi(match tr.lang() {
+                "ar" => ar,
+                "en" => en,
+                _ => fr,
+            })
+        });
         let mut screen = screen;
         screen.localise(&tr);
         let lang = tr.lang().to_owned();
@@ -697,6 +711,7 @@ pub(crate) async fn page(
                 let name = known_language(code).map_or(code, |(_, name)| name);
                 (code.to_owned(), name.to_owned())
             }),
+            product,
             recent,
             others_open,
             others_open_total,

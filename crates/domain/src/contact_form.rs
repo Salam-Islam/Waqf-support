@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 use crate::authz::CanIngest;
+use crate::catalogue::CatalogueCode;
 use crate::conversation::DomainError;
 use crate::decide::{Command, Conversation, Decided, State, apply, decide, language_from_email};
 use crate::email::{EmailAddress, EmailError};
@@ -133,6 +134,8 @@ pub struct Submission {
     pub message: String,
     /// Langue de la page ; illisible, elle est inconnue.
     pub locale: Option<String>,
+    /// Code du produit choisi ; mal écrit, il est inconnu.
+    pub product: Option<String>,
     /// Champ caché du formulaire, vide chez une vraie personne.
     pub trap: String,
     pub challenge: String,
@@ -156,7 +159,8 @@ impl Submission {
         }
         let message = ContactMessage::parse(&self.message)?;
         let locale = self.locale.as_deref().and_then(|l| Locale::parse(l).ok());
-        Ok(AdmittedRequest { email, message, locale, proof })
+        let product = self.product.as_deref().and_then(|p| CatalogueCode::parse(p).ok());
+        Ok(AdmittedRequest { email, message, locale, product, proof })
     }
 }
 
@@ -167,6 +171,7 @@ pub struct AdmittedRequest {
     email: EmailAddress,
     message: ContactMessage,
     locale: Option<Locale>,
+    product: Option<CatalogueCode>,
     proof: SolvedChallenge,
 }
 
@@ -182,6 +187,11 @@ impl AdmittedRequest {
 
     pub fn locale(&self) -> Option<Locale> {
         self.locale
+    }
+
+    /// Produit déclaré par la personne ; le catalogue peut ne pas le connaître.
+    pub fn product(&self) -> Option<&CatalogueCode> {
+        self.product.as_ref()
     }
 
     pub fn proof(&self) -> &SolvedChallenge {

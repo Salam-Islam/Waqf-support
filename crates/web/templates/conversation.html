@@ -409,6 +409,10 @@
 <dt>{{ tr.msg("details-language") }}</dt>
 <dd>{% if let Some((code, name)) = language %}<bdi lang="{{ code }}">{{ name }}</bdi>{% else %}{{ tr.msg("details-language-unknown") }}{% endif %}</dd>
 {%- endif %}
+{%- if let Some(name) = product %}
+<dt>{{ tr.msg("details-product") }}</dt>
+<dd><bdi>{{ name }}</bdi></dd>
+{%- endif %}
 <dt>{{ tr.msg("details-tags") }}</dt>
 <dd>
 {%- if tags.is_empty() %}

@@ -37,6 +37,17 @@
 <textarea id="message" name="message" dir="auto" rows="6" required aria-describedby="compte"></textarea>
 <p><span id="compte" dir="ltr"></span></p>
 </div>
+{%- if !products.is_empty() %}
+<div class="champ">
+<label for="product">{{ tr.msg("form-product") }}</label>
+<select id="product" name="product" autocomplete="off">
+<option value="">{{ tr.msg("form-product-none") }}</option>
+{%- for (code, name) in products %}
+<option value="{{ code }}">{{ name }}</option>
+{%- endfor %}
+</select>
+</div>
+{%- endif %}
 <div class="champ">
 <label for="files">{{ tr.msg("form-files") }}</label>
 <p id="files-aide">{{ tr.msg("form-files-help") }}</p>
