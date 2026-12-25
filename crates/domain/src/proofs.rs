@@ -303,21 +303,22 @@ fn kani_pending_only_after_send() {
 #[kani::unwind(21)]
 fn kani_send_outcome_status() {
     let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
-    let state = State::Opened(Box::new(before.clone()));
-    let closed = matches!(before.status, ConversationStatus::Spam { .. } | ConversationStatus::Closed { .. });
+    let status = before.status;
+    let state = State::Opened(Box::new(before));
+    let closed = matches!(status, ConversationStatus::Spam { .. } | ConversationStatus::Closed { .. });
     let since = any_since();
     if let Ok(decided) = decide(&state, any_sent(since), any_time())
         && let Ok(State::Opened(after)) = apply(&state, decided.events())
     {
         match since {
             SinceQueued::Nothing => assert!(closed || matches!(after.status, ConversationStatus::Pending { .. })),
-            SinceQueued::Superseded => assert!(after.status == before.status),
+            SinceQueued::Superseded => assert!(after.status == status),
         }
     }
     if let Ok(decided) = decide(&state, any_failed(), any_time())
         && let Ok(State::Opened(after)) = apply(&state, decided.events())
     {
-        assert!(if closed { after.status == before.status } else { after.status == ConversationStatus::Open });
+        assert!(if closed { after.status == status } else { after.status == ConversationStatus::Open });
     }
 }
 

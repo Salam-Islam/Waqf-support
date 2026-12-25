@@ -159,17 +159,17 @@ impl CollectionId {
     }
 }
 
-/// Bulletin d'incident (table `bulletins`, P4-T4).
+/// Bulletin d'incident (table `bulletins`, P4-T4). Jamais nul, comme `RuleId` et pour la même raison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct BulletinId(u128);
+pub struct BulletinId(NonZeroU128);
 
 impl BulletinId {
     pub fn parse(input: &str) -> Result<Self, IdError> {
-        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+        NonZeroU128::new(parse_hyphenated(input)?.as_u128()).map(Self).ok_or(IdError::Nil)
     }
     #[must_use]
     pub fn as_uuid(&self) -> Uuid {
-        Uuid::from_u128(self.0)
+        Uuid::from_u128(self.0.get())
     }
 }
 
