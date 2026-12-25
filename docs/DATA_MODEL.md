@@ -1106,15 +1106,20 @@ Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`),
 
 ## Export complet de portabilité (SPEC F-GDPR-3)
 
-**Existe en partie (P2-T13a)** : `store::full_export::write_database` (capacité `CanExportEverything`, D21) ; rien ne l'appelle encore. Format
-`full-export-v1`, dans un dossier vide :
+**Existe en partie (P2-T13a, T13b)** : `store::full_export::export` (capacité `CanExportEverything`, D21) ; rien ne l'appelle encore. Le dossier (0700,
+fichiers 0600) paraît entier sous son nom, après la ligne d'audit `data.exported` (auteur et nombres), ou pas du tout ; si une personne est effacée pendant la copie, l'export est refusé.
+Si le renommage final échoue, la ligne d'audit reste sans dossier. Format `full-export-v1` :
 - `<table>.jsonl` : une ligne JSON par ligne de la table (`to_jsonb` de PostgreSQL : `bytea` en `\x…`, dates ISO 8601), colonnes calculées comprises ;
-- `manifest.json`, écrit en dernier (absent : export incomplet) : `format`, `exported_at_unix_micros`, `tables` (`table`, `rows`, `sha256` du fichier) et
-  `left_out` (`table`, `reason`).
+- `files/<sha256>` : chaque contenu de `blob_dir` encore gardé (emails bruts, pièces jointes et leur copie, fichiers des réponses), sous son empreinte,
+  celle que citent les tables. Un contenu purgé ou effacé avant l'export n'y est jamais ;
+- `files.jsonl` : `sha256`, `state` (`present`, `absent` du stockage, `damaged`) et `bytes` de chacun. Un contenu absent (perdu, ou purgé pendant la copie) ou abîmé n'arrête pas l'export ;
+- `manifest.json` : `format`, `exported_at_unix_micros`, `schema_version` (dernière migration), `tables` (`table`, `rows`, `sha256` du fichier),
+  `left_out` (`table`, `reason`) et `files` (`present`, `missing`).
 
 Toute table du schéma `public` (sauf `_sqlx_migrations`, tenue par sqlx) est dans `TABLES` ou dans `LEFT_OUT` avec sa raison : secrets (sessions, codes de secours, invitations, liens de suivi), clés
 d'accès liées au domaine, et tables éphémères. Le journal d'audit (schéma `audit`) a son propre export signé. Contrairement à l'export d'un contact, celui-ci
-contient tout : notes internes, brouillons, noms des agents. **Prévu** : contenus de `blob_dir` (T13b), import (T13c), écran (T13d).
+contient tout : notes internes, brouillons, noms des agents. Comme une sauvegarde, il garde
+les données de qui serait effacé après lui. **Prévu** : import (T13c), écran et journal d'audit signé (T13d).
 
 ## Liste d'effacement RGPD (SPEC F-CONTACT-4)
 

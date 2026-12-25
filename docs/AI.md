@@ -177,10 +177,16 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   - **Rien ne part** (`DetectorError`, sans contenu) si la relecture trouve encore, si le détecteur est en panne, s'il dépasse
     `AI_DETECTOR_TIMEOUT` (30 s, toutes lectures comprises) ou si sa réponse est invalide : place hors du texte, vide, inversée, au milieu d'un
     caractère, de plus de `AI_DETECTION_MAX_CHARS` (200) caractères, ou plus de `AI_DETECTIONS_MAX` (200) places en une lecture.
-  - **Preuve** : le texte relu porte un jeton (`Passed`) que ce module seul fabrique ; la requête le reprend. Sans lui, `ChatRequest::new` refuse
-    un profil externe et l'adaptateur externe refuse la requête avant tout réseau (`LlmError::Unchecked`). Le profil local s'en passe.
+  - **Preuve** : le texte relu porte un jeton (`Passed`) que ce module seul fabrique ; la requête le reprend. **Il ne suffit plus** à partir vers un
+    profil externe (ADR 0026).
   - Limites : la preuve dit que le détecteur n'a plus rien trouvé, pas qu'il ne reste rien ; elle ne couvre pas les consignes, qui sont nos textes.
-- **Prévu (P6-T9c)** : les données envoyées se choisissent par profil dans une liste fermée.
+- **Fiche vers un profil externe (ADR 0026, P6-T9c1). Existe, pas encore branchée** (`ai::form`). Le modèle local rend un JSON strict : `topic`,
+  `product`, `language` (`fr`, `ar`, `en`), `version` (parmi celles publiées par l'équipe) et `tried`. Chaque valeur est recopiée de **nos** listes
+  (100 codes par liste au plus, 40 octets chacun) ; une valeur hors liste, un champ en trop ou le sujet `other`, et rien ne part. `Form::text` est
+  le texte exact envoyé. `ChatRequest::from_form` est la seule requête qu'un profil externe accepte ; un message, même masqué et relu, est refusé
+  (`LlmError::MessageNotAllowed`), à la requête et dans l'adaptateur. Limites : les consignes restent un texte libre du code, vérifié en relecture, à fermer par un type
+  avant tout branchement (P6-T9c2) ; un profil local dont l'adresse est un relais vers une API externe ne se détecte pas : interdit en déploiement.
+- **Prévu (P6-T9c2)** : choix des données par profil et écran du propriétaire.
 - Contexte minimal : dernier message + résumé (A2) plutôt que tout l'historique.
 - Fournisseur : par défaut **le modèle local** (rien ne sort du serveur, ADR 0018). Une API (Bedrock EU, Anthropic avec DPA, Mistral…)
   reste possible par configuration ; avant de l'activer en production, l'inscrire au registre des traitements et compléter l'AIPD.
@@ -265,10 +271,10 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   oublie 262 noms ou plus, les prénoms courants étant dans le vocabulaire. **Prix** : sur les messages sans donnée, 27 sur 46 et 8 sur 19 ont au
   moins un mot masqué à tort ; environ 5 Go de mémoire si les deux modèles sont chargés sans compression (somme des mesures ci-dessus).
   **Limites** : phrases types peu variées, une donnée par message, et les deux premiers jeux avaient déjà été regardés.
-- **Vers un profil externe : une fiche, jamais le message (ADR 0026, choix du propriétaire). Prévu, P6-T9c.** Le modèle local lit le message
+- **Vers un profil externe : une fiche, jamais le message (ADR 0026, choix du propriétaire). La fiche existe (P6-T9c1), son branchement est prévu (c2).** Le modèle local lit le message
   masqué et remplit une fiche à choix fermés (sujet, produit, langue, version, étapes déjà essayées) ; une valeur hors liste, et rien ne part.
   La fiche n'a aucun champ de texte libre. Prix : un détail absent des listes est perdu ; sujet « autre » : modèle local ou agent.
-  Le second filet ci-dessous n'est donc plus nécessaire pour un profil externe ; e3 est mis de côté.
+  Le second filet ci-dessus n'est donc plus nécessaire pour un profil externe ; e3 est mis de côté.
 - **Mis de côté (P6-T9e3, ADR 0026) : second filet pour du texte masqué.** Règles, puis petit détecteur local qui rend des positions, puis une relecture du
   texte masqué ; doute, panne ou délai : rien ne part. État de l'art lu le 24 déc. 2026 : des règles seules oublient surtout des noms
   (arXiv 2611.07633, anglais) ; petits détecteurs et règles, F1 0,875, 0,943 avec un modèle de 4 milliards de paramètres en vérificateur,
