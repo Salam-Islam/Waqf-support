@@ -237,6 +237,14 @@ pub const TABLES: &[Table] = &[
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.inbound_starts t",
     },
     Table {
+        name: "bulletins",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.bulletins t",
+    },
+    Table {
+        name: "bulletin_texts",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.bulletin_texts t",
+    },
+    Table {
         name: "kb_collections",
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.kb_collections t",
     },

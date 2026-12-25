@@ -1822,3 +1822,101 @@ async fn ac_p4_t1f_image_upload_bounded() -> R {
     assert_eq!(who.image(Body::from(PNG)).await?.0, StatusCode::CONFLICT);
     Ok(())
 }
+
+/// P4-T4a : préparer (D13), publier et clore (D14) un bulletin depuis l'écran ; 404 sans droit.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p4_t4_screen_create_publish_close(pool: PgPool) -> R {
+    let plain = Agent::new(&pool, "a@example.org", "agent", &[]).await?;
+    assert_eq!(plain.get("/kb/bulletins").await?.0, StatusCode::NOT_FOUND);
+    let writer = Agent::writer(&pool).await?;
+    let publisher = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+
+    let sent = [("severity", "3"), ("hours", "24"), ("title-fr", "Écran noir"), ("message-fr", "Nous cherchons.")];
+    let (status, _, html) = writer.post("/kb/bulletins", &sent).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Écran noir") && html.contains("Brouillon créé."), "{html}");
+    let id: String = sqlx::query_scalar("SELECT id::text FROM bulletins").fetch_one(&pool).await?;
+
+    // Le formulaire tel que le navigateur l'envoie : toutes les langues, puis les trois autres champs.
+    let names: Vec<String> = ["fr", "ar", "en", "es", "de", "tr", "ur", "id", "it"]
+        .iter()
+        .flat_map(|lang| ["title", "message", "workaround"].map(|field| format!("{field}-{lang}")))
+        .collect();
+    let mut full: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "")).collect();
+    full.extend([("severity", "2"), ("hours", "0"), ("symptoms", "son")]);
+    full.iter_mut().filter(|(n, _)| n.ends_with("-it")).for_each(|(_, v)| *v = "Guasto");
+    assert_eq!(writer.post("/kb/bulletins", &full).await?.0, StatusCode::OK);
+    let kept: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM bulletin_texts WHERE locale = 'it'").fetch_one(&pool).await?;
+    assert_eq!(kept, 1);
+    sqlx::query("DELETE FROM bulletin_texts WHERE locale = 'it'").execute(&pool).await?;
+    sqlx::query("DELETE FROM bulletins WHERE lasts_hours IS NULL").execute(&pool).await?;
+
+    // Refus : la saisie reste, rien n'est écrit.
+    let (status, _, html) =
+        writer.post("/kb/bulletins", &[("severity", "3"), ("hours", "24"), ("title-ar", "عطل")]).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("عطل"));
+
+    // D13 sans D14 : ni bouton ni geste.
+    let publish = format!("/kb/bulletins/{id}/publish");
+    let step = [("expected", "0"), ("phase", "investigating")];
+    assert!(!writer.get("/kb/bulletins").await?.1.contains(&publish));
+    assert_eq!(writer.post(&publish, &step).await?.0, StatusCode::FORBIDDEN);
+
+    assert_eq!(publisher.post(&publish, &step).await?.0, StatusCode::OK);
+    assert_eq!(publisher.post(&publish, &step).await?.0, StatusCode::CONFLICT);
+    let close = format!("/kb/bulletins/{id}/resolve");
+    assert_eq!(publisher.post(&close, &[("expected", "1")]).await?.0, StatusCode::OK);
+    let status: String = sqlx::query_scalar("SELECT status::text FROM bulletins").fetch_one(&pool).await?;
+    assert_eq!(status, "resolved");
+    Ok(())
+}
+
+/// P4-T4a : ce que l'écran montre avant et après la publication, et ce qu'il garde d'une saisie refusée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p4_t4_screen_shows_texts_phase_and_refusals(pool: PgPool) -> R {
+    let publisher = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let (status, html) = publisher.get("/kb/bulletins").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r#"name="message-fr""#), "{html}");
+
+    // Titre manquant : dit à l'écran, et chaque champ garde sa saisie.
+    let sent = [("severity", "2"), ("hours", "6"), ("message-fr", "Sans titre."), ("title-ar", "عطل")];
+    let (status, _, html) = publisher.post("/kb/bulletins", &sent).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(">Sans titre.</textarea>"), "{html}");
+    assert!(html.contains(r#"<option value="6" selected>"#) && !html.contains(r#"<option value="24" selected>"#));
+    assert!(html.contains(r#"<option value="2" selected>"#) && !html.contains(r#"<option value="1" selected>"#));
+    assert!(html.contains(r#"lang="ar" dir="rtl" value="عطل""#), "{html}");
+
+    let sent = [
+        ("severity", "2"),
+        ("hours", "6"),
+        ("title-fr", "Panne"),
+        ("message-fr", "Texte français."),
+        ("title-ar", "عطل"),
+        ("message-ar", "نص عربي"),
+    ];
+    let (_, _, html) = publisher.post("/kb/bulletins", &sent).await?;
+    assert_eq!(html.matches("Texte français.").count(), 1, "{html}");
+    assert!(html.contains("Autres langues") && html.contains("نص عربي"), "{html}");
+    assert!(html.contains(r#"lang="fr" dir="ltr"><bdi>Panne</bdi></span>"#), "{html}");
+    assert!(html.contains(r#"/publish" hx-post"#) && !html.contains(r#"/advance" hx-post"#), "{html}");
+    assert!(html.contains("Durée prévue après publication : 6 heures"), "{html}");
+
+    let id: String = sqlx::query_scalar("SELECT id::text FROM bulletins").fetch_one(&pool).await?;
+    let uri = format!("/kb/bulletins/{id}/publish");
+    let (_, _, html) = publisher.post(&uri, &[("expected", "0"), ("phase", "identified")]).await?;
+    assert!(html.contains(r#"<option value="identified" selected>"#), "{html}");
+    assert!(!html.contains("Durée prévue après publication : 6 heures"), "{html}");
+    assert!(html.contains(r#"/advance" hx-post"#) && !html.contains(r#"/publish" hx-post"#), "{html}");
+    let uri = format!("/kb/bulletins/{id}/advance");
+    let (status, _, html) = publisher.post(&uri, &[("expected", "1"), ("phase", "monitoring")]).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        html.contains("Bulletin mis à jour.") && html.contains(r#"<option value="monitoring" selected>"#),
+        "{html}"
+    );
+    Ok(())
+}

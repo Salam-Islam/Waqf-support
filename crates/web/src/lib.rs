@@ -18,6 +18,7 @@ mod admin_team_invite;
 mod admin_team_member;
 mod assets;
 mod attachment;
+mod bulletins_page;
 pub mod client_ip;
 mod clock;
 pub mod contact_challenge;
@@ -492,6 +493,16 @@ fn build(
             post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
         .route("/kb", get(help_center::page))
+        .route(
+            "/kb/bulletins",
+            get(bulletins_page::page)
+                .post(bulletins_page::create)
+                .layer(DefaultBodyLimit::max(limits::BULLETIN_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/bulletins/{id}/{step}",
+            post(bulletins_page::step).layer(DefaultBodyLimit::max(limits::COLLECTION_FORM_MAX_BYTES)),
+        )
         .route(
             "/kb/new",
             get(help_article::new)

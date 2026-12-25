@@ -10,6 +10,8 @@ use domain::{AgentId, BotOpId, Timestamp, limits};
 use kb::bot_format::{self, FormatError, GRAPH_FORMAT};
 use sqlx::{Connection, PgConnection};
 
+use crate::responses::ResponsesError;
+
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BotStoreError {
     #[error("aucun changement en attente")]
@@ -59,7 +61,10 @@ pub enum BotStoreError {
     /// Des écarts marqués par un retour arrière attendent d'être confirmés ou annulés un par un.
     #[error("changements écartés par un retour arrière à confirmer ou annuler")]
     Discarded,
-    /// Cet écart ne s'annule pas d'un geste (réponse de la bibliothèque, ordre des blocs, élément déjà revenu),
+    /// Annulation du texte d'une réponse refusée par la bibliothèque.
+    #[error("réponse : {0}")]
+    Response(ResponsesError),
+    /// Cet écart ne s'annule pas d'un geste (réponse de la bibliothèque, langue servie, ordre des blocs, élément déjà revenu),
     /// ou pas avant un autre.
     #[error("écart à corriger à la main, à confirmer, ou à annuler après un autre")]
     NoUndo,

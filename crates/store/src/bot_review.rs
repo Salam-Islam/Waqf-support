@@ -308,14 +308,13 @@ async fn publish_once(
         return Err(BotStoreError::Changed);
     }
     // Écarts d'un retour arrière ni annulés ni confirmés : ils seraient remis en ligne sans que personne l'ait voulu.
-    if bot_rollback::blocked(&mut tx, copy.texts.as_bytes()).await? {
-        return Err(BotStoreError::Discarded);
-    }
+    let kept = bot_rollback::kept_marks(&mut tx, &copy.languages, copy.texts.as_bytes()).await?;
     quota(&mut tx, editor.agent(), "publish", limits::BOT_PUBLISH_PER_DAY_MAX, now).await?;
     let new = NewVersion { origin: "publish", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
     let number = write_version(&mut tx, new, &copy, &content, now).await?;
     // Ce qui part en ligne est désormais voulu : les écarts annulés ne doivent pas bloquer les corrections suivantes.
-    sqlx::query("DELETE FROM bot_discarded").execute(&mut *tx).await?;
+    // Restent ceux d'une réponse que cette version ne cite plus : ils attendent son retour.
+    sqlx::query("DELETE FROM bot_discarded WHERE id <> ALL($1)").bind(&kept).execute(&mut *tx).await?;
     tx.commit().await?;
     number_u64(number)
 }

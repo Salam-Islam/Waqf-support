@@ -159,6 +159,20 @@ impl CollectionId {
     }
 }
 
+/// Bulletin d'incident (table `bulletins`, P4-T4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BulletinId(u128);
+
+impl BulletinId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+
 /// Identifiant d'une opération sur le bot, choisi par le navigateur : une opération rejouée (double clic, renvoi après
 /// coupure) n'a pas de second effet (BOT §6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
