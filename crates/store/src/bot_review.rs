@@ -1,17 +1,18 @@
-//! Relecture avant mise en ligne (P5-T3b1, BOT §6.1) : le plan en attente et la dernière révision de chaque réponse
+//! Relecture avant mise en ligne (P5-T3b1, BOT §6.1) : le graphe en attente et la dernière révision de chaque réponse
 //! citée, lus dans un même état de la base ; les liens sont revérifiés avec la liste du jour ; la vérification du domaine
-//! rend tous les constats ; l'empreinte du contenu n'existe que pour un plan prêt. La mise en ligne (P5-T3b2) refait le
+//! rend tous les constats ; l'empreinte du contenu n'existe que pour un graphe prêt. La mise en ligne (P5-T3b2) refait le
 //! même calcul dans sa transaction et refuse si l'empreinte diffère de celle montrée ici. Le texte commun d'une réponse
 //! ne porte jamais de variable d'email (refusée à l'écriture) : `ResponseUse::EmailVariables` n'est donc pas produit ici.
 //! Un texte stocké qui ne passe plus les règles du jour, autres que la liste des liens, rend le bot illisible (`Corrupt`).
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
 use domain::authz::CanPublishBot;
-use domain::bot::Message;
-use domain::bot::{Finding, Outline, Ready, ResponseUse, TopicKind, check, ready};
+use domain::bot::graph::{BlockKind, Graph, GraphDraft};
+use domain::bot::graph_ready::{GraphFinding, Served, check_graph, ready_graph};
+use domain::bot::{Message, ResponseUse};
 use domain::response::{AllowedLinks, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind};
-use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
-use kb::bot_format::{self, CitedResponse, Exchange, FormatError};
+use domain::{AgentId, BotOpId, Locale, ResponseId, TagId, Timestamp, limits};
+use kb::bot_format::{self, CitedResponse, FormatError, GraphExchange};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
@@ -20,7 +21,7 @@ use crate::bot::{self, BotStoreError};
 use crate::bot_rollback;
 use crate::responses::{self, LateTranslation, ResponsesError};
 
-/// Empreinte du contenu d'une future version : langues servies, plan et textes des réponses citées dans ces langues.
+/// Empreinte du contenu d'une future version : langues servies, graphe et textes des réponses citées dans ces langues.
 /// Elle se répète pour un même contenu (retour arrière, BOT §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContentDigest([u8; 32]);
@@ -47,11 +48,11 @@ impl ContentDigest {
 pub struct Review {
     /// Révision des changements en attente relue : la mise en ligne la redemande (une seule de deux simultanées).
     pub revision: u64,
-    pub findings: Vec<Finding>,
+    pub findings: Vec<GraphFinding>,
     /// `None` tant qu'une erreur bloque la mise en ligne.
     pub digest: Option<ContentDigest>,
     /// Réponses dont la traduction est en retard (V3) : un conseil, jamais un blocage ; `None` si l'âge n'a pas pu être
-    /// lu (texte stocké abîmé hors de ce que montre le bot). Les textes courts du plan n'ont pas de date par langue.
+    /// lu (texte stocké abîmé hors de ce que montre le bot). Les textes courts du graphe n'ont pas de date par langue.
     pub late: Option<Vec<LateTranslation>>,
 }
 
@@ -68,7 +69,7 @@ pub async fn review(
     let mut tx = conn.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
     let draft = bot::draft(&mut tx).await?.ok_or(BotStoreError::NoDraft)?;
-    let (uses, cited) = library(&mut tx, draft.outline(), served, allowed).await?;
+    let (state, cited) = library(&mut tx, draft.graph(), served, allowed).await?;
     let shown: Vec<String> = cited.iter().filter(|c| !c.texts.is_empty()).map(|c| c.id.as_uuid().to_string()).collect();
     let late = match responses::late_common(&mut tx, &shown, served).await {
         Ok(late) => Some(late),
@@ -76,37 +77,41 @@ pub async fn review(
         Err(_) => None,
     };
     tx.commit().await?;
-    let findings = check(draft.outline(), served, &uses);
-    let digest = match ready(draft.outline(), served, &uses) {
-        Ok(done) => Some(digest(
-            done.served(),
-            &Exchange::new(done.outline().clone(), cited).map_err(|_| BotStoreError::Corrupt)?,
-        )?),
-        Err(_) => None,
+    let findings = check_graph(draft.graph(), &state);
+    let digest = match content(&draft, &state, cited) {
+        Ok((_, digest)) => Some(digest),
+        Err(BotStoreError::NotReady) => None,
+        Err(error) => return Err(error),
     };
     Ok(Review { revision: draft.revision(), findings, digest, late })
 }
 
-/// Étiquette de l'encodage de l'empreinte : le fichier d'échange canonique du format 1. Changer de format ou de mise en
+/// Étiquette de l'encodage de l'empreinte : le fichier d'échange canonique du format 2. Changer de format ou de mise en
 /// page change l'étiquette, et l'ancien encodage reste disponible pour recalculer l'empreinte des versions existantes.
-const ENCODING: &[u8] = b"waqf-bot-content/format-1\n";
+const ENCODING: &[u8] = b"waqf-bot-content/format-2\n";
 
-/// Empreinte du contenu ; une langue dont les textes seuls dépassent déjà `BOT_TABLE_MAX_BYTES` est refusée ici, à la
+/// Ce qu'une version garde de ce graphe prêt (`NotReady` sinon) et son empreinte ; une langue dont les textes seuls dépassent déjà `BOT_TABLE_MAX_BYTES` est refusée ici, à la
 /// relecture comme à la mise en ligne. La taille exacte de la table se vérifie avec son format (P5-T4a).
-fn digest(served: &[Locale], exchange: &Exchange) -> Result<ContentDigest, BotStoreError> {
+fn content(
+    draft: &GraphDraft,
+    state: &Served,
+    cited: Vec<CitedResponse>,
+) -> Result<(Stored, ContentDigest), BotStoreError> {
+    let done = ready_graph(draft.graph(), state).map_err(|_| BotStoreError::NotReady)?;
+    let served = done.served();
+    let exchange = GraphExchange::new(draft.clone(), cited).map_err(|_| BotStoreError::Corrupt)?;
     if served.iter().any(|l| exchange.text_bytes(l) > limits::BOT_TABLE_MAX_BYTES) {
         return Err(BotStoreError::TooLarge);
     }
-    let codes: Vec<&str> = served.iter().map(Locale::as_str).collect();
-    Ok(content_of(&codes, &file(exchange)?))
-}
-
-/// Le fichier des textes d'une version ; un bot trop gros pour être relu est refusé ici, avant toute écriture.
-fn file(exchange: &Exchange) -> Result<Vec<u8>, BotStoreError> {
-    bot_format::write(exchange).map_err(|e| match e {
+    // Un bot trop gros pour être relu est refusé ici, avant toute écriture.
+    let bytes = bot_format::write_graph(&exchange).map_err(|e| match e {
         FormatError::TooLarge => BotStoreError::TooLarge,
         _ => BotStoreError::Corrupt,
-    })
+    })?;
+    let codes: Vec<&str> = served.iter().map(Locale::as_str).collect();
+    let digest = content_of(&codes, &bytes);
+    let texts = String::from_utf8(bytes).map_err(|_| BotStoreError::Corrupt)?;
+    Ok((Stored { languages: codes.into_iter().map(str::to_owned).collect(), texts }, digest))
 }
 
 /// Empreinte du contenu à partir des langues servies et des octets du fichier d'échange (ceux de `bot_versions.texts`).
@@ -125,24 +130,32 @@ pub(crate) fn content_of(served: &[&str], texts: &[u8]) -> ContentDigest {
 type Meta = (String, String, String, bool, bool);
 type Text = (String, String, String, Vec<String>, Vec<String>);
 
-/// État de chaque réponse citée et, pour celles que le bot peut montrer, leur texte commun dans les langues servies.
+/// Ce que « prêt » lit à côté du graphe : langues servies, état de chaque réponse citée, étiquettes actives posées par
+/// un bloc Marquer ; avec, pour les réponses que le bot peut montrer, leur texte commun dans les langues servies. Les
+/// demandes d'identifiant et les pages autorisées viendront de la configuration du serveur (P5-T10) : aucune d'ici là,
+/// un graphe qui en cite n'est donc pas prêt.
 async fn library(
     conn: &mut PgConnection,
-    outline: &Outline,
+    graph: &Graph,
     served: &[Locale],
     allowed: &AllowedLinks,
-) -> Result<(Vec<(ResponseId, ResponseUse)>, Vec<CitedResponse>), BotStoreError> {
-    let mut ids: Vec<String> = outline
-        .themes()
-        .iter()
-        .flat_map(|theme| theme.topics())
-        .filter_map(|topic| match topic.kind {
-            TopicKind::Answer(id) => Some(id.as_uuid().to_string()),
-            TopicKind::Unanswered | TopicKind::Team => None,
-        })
-        .collect();
+) -> Result<(Served, Vec<CitedResponse>), BotStoreError> {
+    let (mut ids, mut marked) = (Vec::new(), Vec::new());
+    for block in graph.flows().iter().flat_map(|flow| &flow.blocks) {
+        match &block.kind {
+            BlockKind::Answer(id) => ids.push(id.as_uuid().to_string()),
+            BlockKind::Mark { tag, .. } => marked.push(tag.as_uuid().to_string()),
+            _ => {}
+        }
+    }
     ids.sort();
     ids.dedup();
+    let tags: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM tags WHERE id = ANY($1::uuid[]) AND archived_at IS NULL")
+            .bind(&marked)
+            .fetch_all(&mut *conn)
+            .await?;
+    let tags = tags.iter().map(|t| TagId::parse(t)).collect::<Result<_, _>>().map_err(|_| BotStoreError::Corrupt)?;
     let langs: Vec<&str> = served.iter().map(Locale::as_str).collect();
     let metas: Vec<Meta> = sqlx::query_as(
         "SELECT id::text, title, scope, official, archived_at IS NOT NULL FROM responses WHERE id = ANY($1::uuid[])",
@@ -196,7 +209,8 @@ async fn library(
         uses.push((id, state));
         cited.push(CitedResponse { id, title, official, texts: kept });
     }
-    Ok((uses, cited))
+    let state = Served { locales: served.to_vec(), responses: uses, prompts: Vec::new(), pages: Vec::new(), tags };
+    Ok((state, cited))
 }
 
 /// Une demande de mise en ligne : la relecture montrée à la personne, les langues servies et la note.
@@ -287,14 +301,11 @@ async fn publish_once(
     if draft.revision() != ask.seen.revision {
         return Err(BotStoreError::Conflict);
     }
-    let (uses, cited) = library(&mut tx, draft.outline(), &ask.served, allowed).await?;
-    let done = ready(draft.outline(), &ask.served, &uses).map_err(|_| BotStoreError::NotReady)?;
-    let exchange = Exchange::new(done.outline().clone(), cited).map_err(|_| BotStoreError::Corrupt)?;
-    let content = digest(done.served(), &exchange)?;
+    let (state, cited) = library(&mut tx, draft.graph(), &ask.served, allowed).await?;
+    let (copy, content) = content(&draft, &state, cited)?;
     if content != seen {
         return Err(BotStoreError::Changed);
     }
-    let copy = Stored::of(&done, &exchange)?;
     // Écarts d'un retour arrière ni annulés ni confirmés : ils seraient remis en ligne sans que personne l'ait voulu.
     if bot_rollback::blocked(&mut tx, copy.texts.as_bytes()).await? {
         return Err(BotStoreError::Discarded);
@@ -345,16 +356,14 @@ async fn first_once(
         return Err(BotStoreError::HasVersion);
     }
     let draft = bot::draft_locked(&mut tx).await?;
-    let (uses, cited) = library(&mut tx, draft.outline(), served, allowed).await?;
-    let done = ready(draft.outline(), served, &uses).map_err(|_| BotStoreError::NotReady)?;
-    let exchange = Exchange::new(done.outline().clone(), cited).map_err(|_| BotStoreError::Corrupt)?;
-    let content = digest(done.served(), &exchange)?;
+    let (state, cited) = library(&mut tx, draft.graph(), served, allowed).await?;
+    let (copy, content) = content(&draft, &state, cited)?;
     // Le contenu relu par l'équipe, rien d'autre : un geste ou un texte changé depuis est refusé.
     if &content != seen {
         return Err(BotStoreError::Changed);
     }
     let new = NewVersion { origin: "first", author: None, op: None, note: "" };
-    let number = write_version(&mut tx, new, &Stored::of(&done, &exchange)?, &content, now).await?;
+    let number = write_version(&mut tx, new, &copy, &content, now).await?;
     tx.commit().await?;
     number_u64(number)
 }
@@ -391,21 +400,11 @@ pub(crate) struct NewVersion<'a> {
     pub(crate) note: &'a str,
 }
 
-/// Ce que la version garde, octet pour octet : langues servies, plan et fichier d'échange (copie des textes).
+/// Ce que la version garde, octet pour octet : langues servies et fichier d'échange au format 2 (graphe et
+/// copie des textes).
 pub(crate) struct Stored {
     pub(crate) languages: Vec<String>,
-    pub(crate) plan: String,
     pub(crate) texts: String,
-}
-
-impl Stored {
-    fn of(done: &Ready, exchange: &Exchange) -> Result<Self, BotStoreError> {
-        let texts = String::from_utf8(file(exchange)?).map_err(|_| BotStoreError::Corrupt)?;
-        let plan = String::from_utf8(bot_format::write_plan(done.outline()).map_err(|_| BotStoreError::TooLarge)?)
-            .map_err(|_| BotStoreError::Corrupt)?;
-        let languages = done.served().iter().map(|l| l.as_str().to_owned()).collect();
-        Ok(Self { languages, plan, texts })
-    }
 }
 
 /// Écrit la version et ses suites, dans la transaction de l'appelant : version, pointeur (état inchangé), changements
@@ -423,15 +422,14 @@ pub(crate) async fn write_version(
         sqlx::query_scalar("SELECT coalesce(max(number), 0) + 1 FROM bot_versions").fetch_one(&mut **tx).await?;
     let record = record_digest(number, new.origin, content, new.note);
     sqlx::query(
-        "INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, note,
+        "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, note,
                                    author_id, op_id, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid, $10::uuid,
-                 to_timestamp(0) + ($11 / 1000000) * interval '1 second' + ($11 % 1000000) * interval '1 microsecond')",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid, $9::uuid,
+                 to_timestamp(0) + ($10 / 1000000) * interval '1 second' + ($10 % 1000000) * interval '1 microsecond')",
     )
     .bind(number)
     .bind(new.origin)
     .bind(&copy.languages)
-    .bind(&copy.plan)
     .bind(&copy.texts)
     .bind(content.0.to_vec())
     .bind(record.to_vec())
