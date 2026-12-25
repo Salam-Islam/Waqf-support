@@ -193,12 +193,27 @@ pub struct CanChangeSensitiveSettings {
     _p: Private,
 }
 
+/// D22 : importer, exporter le bot, caviarder une version (P5-T3d). Geste « clé » (SPEC §0) : `store` exige en plus une
+/// ré-authentification faite pour ce geste et ce contenu.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanAdministerBot {
+    agent: AgentId,
+    _p: Private,
+}
+
 /// D21 : exporter toutes les données de l'association (P2-T13, F-GDPR-3). Geste « clé » : l'écran qui le lancera exigera en
 /// plus une ré-authentification.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanExportEverything {
     agent: AgentId,
     _p: Private,
+}
+
+impl CanAdministerBot {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
 }
 
 impl CanExportEverything {
@@ -591,6 +606,11 @@ pub fn can_publish_help_center(p: &Principal) -> Result<CanPublishHelpCenter, De
 /// D24, et D2 : chaque message du lot est une réponse publique.
 pub fn can_bulk_reply(p: &Principal) -> Result<CanBulkReply, Denied> {
     allow_all(p, &[Right::BulkReply, Right::HandleConversations]).map(|()| CanBulkReply { agent: p.agent, _p: Private })
+}
+
+/// D22 : administrateur et propriétaire ; jamais un droit en plus.
+pub fn can_administer_bot(p: &Principal) -> Result<CanAdministerBot, Denied> {
+    allow(p, Right::AdministerBot).map(|()| CanAdministerBot { agent: p.agent, _p: Private })
 }
 
 pub fn can_resume_bot(p: &Principal) -> Result<CanResumeBot, Denied> {

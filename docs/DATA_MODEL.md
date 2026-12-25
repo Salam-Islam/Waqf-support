@@ -969,6 +969,8 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 dans bot_versions.approver_id et à l'audit. agent_sponsors (agent_id, sponsor_id) : qui a invité ce compte,
 --                 changé son rôle ou coché un de ses droits en plus ; ajout seul. Reprise incomplète pour les comptes d'avant 0135
 --                 (invitations purgées, rôles : auteur à l'audit seulement), à compléter avant P5-T9.
+-- 0139 (P5-T3d) : bot_draft_ops.file_digest, empreinte SHA-256 du fichier d'un geste « import », et de lui seul : le même
+--                 identifiant avec un autre fichier est refusé. Import et export : store::bot_exchange.
 
 -- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),

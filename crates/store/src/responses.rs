@@ -6,12 +6,13 @@
 //! réponse archivée ne change plus, sauf pour être restaurée.
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
-use domain::authz::{CanEditSharedResponses, CanReply};
+use domain::authz::{CanAdministerBot, CanEditSharedResponses, CanReply};
 use domain::response::{LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::response_actions::{MacroActions, MacroAssign};
 use domain::response_passage::{self, PassageRow, Rewritten};
 use domain::source::{Source, SourceId};
 use domain::{AgentId, ConversationNumber, IdError, Locale, ResponseId, Timestamp, limits};
+use kb::bot_format::CitedResponse;
 use sqlx::{Connection, PgConnection};
 
 use crate::audit::{self, AuditStoreError};
@@ -22,6 +23,8 @@ use crate::audit::{self, AuditStoreError};
 pub enum Editor<'a> {
     Kb(&'a CanEditSharedResponses),
     Agent(&'a CanReply),
+    /// Import du bot (P5-T3d) : réponses publiques seulement.
+    BotImport(&'a CanAdministerBot),
 }
 
 impl Editor<'_> {
@@ -29,6 +32,7 @@ impl Editor<'_> {
         match self {
             Self::Kb(cap) => cap.agent(),
             Self::Agent(cap) => cap.agent(),
+            Self::BotImport(cap) => cap.agent(),
         }
     }
     /// Une réponse publique ou une procédure officielle demande un rédacteur ; une réponse réservée aux agents, son
@@ -37,6 +41,7 @@ impl Editor<'_> {
         match self {
             Self::Kb(cap) => cap.administers() || official || scope == ResponseScope::Public || cap.agent() == owner,
             Self::Agent(cap) => scope == ResponseScope::Agents && !official && cap.agent() == owner,
+            Self::BotImport(_) => scope == ResponseScope::Public,
         }
     }
 }
@@ -306,22 +311,7 @@ pub async fn create(
         return Err(ResponsesError::Denied);
     }
     let mut tx = conn.begin().await?;
-    let id: String = sqlx::query_scalar(
-        "INSERT INTO responses (title, scope, official, owner_id, source_lang, verified_at, created_at)
-         VALUES ($2, $3, $4, $5::uuid, $6,
-                 to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond',
-                 to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond')
-         RETURNING id::text",
-    )
-    .bind(now.as_unix_micros())
-    .bind(title.as_str())
-    .bind(scope.as_str())
-    .bind(official)
-    .bind(editor.agent().as_uuid().to_string())
-    .bind(origin.as_str())
-    .fetch_one(&mut *tx)
-    .await?;
-    let id = ResponseId::parse(&id)?;
+    let id = insert(&mut tx, editor.agent(), None, (title, scope, official, *origin), now).await?;
     sqlx::query(
         "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, email_body, email_links, author_id,
                                          created_at)
@@ -337,6 +327,69 @@ pub async fn create(
     audit::append(&mut tx, &entry(editor, "response.created", id)?).await?;
     tx.commit().await?;
     Ok(id)
+}
+
+/// Écrit la ligne d'une réponse neuve (titre, portée, officielle, langue de l'original), sans texte. `id` : celui d'un
+/// fichier importé ; sinon la base en donne un.
+async fn insert(
+    tx: &mut PgConnection,
+    owner: AgentId,
+    id: Option<ResponseId>,
+    (title, scope, official, origin): (&ResponseTitle, ResponseScope, bool, Locale),
+    now: Timestamp,
+) -> Result<ResponseId, ResponsesError> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO responses (id, title, scope, official, owner_id, source_lang, verified_at, created_at)
+         VALUES (coalesce($7::uuid, uuidv7()), $2, $3, $4, $5::uuid, $6,
+                 to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond',
+                 to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond')
+         RETURNING id::text",
+    )
+    .bind(now.as_unix_micros())
+    .bind(title.as_str())
+    .bind(scope.as_str())
+    .bind(official)
+    .bind(owner.as_uuid().to_string())
+    .bind(origin.as_str())
+    .bind(id.map(|id| id.as_uuid().to_string()))
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(ResponseId::parse(&id)?)
+}
+
+/// Crée la réponse publique `cited` d'un fichier du bot, sous son identifiant (`response.created`) : l'original dans la
+/// langue `origin`, qui doit être une de ses langues, et les autres langues, chacune sa première révision, qui le traduit.
+pub(crate) async fn create_cited(
+    tx: &mut PgConnection,
+    editor: Editor<'_>,
+    cited: &CitedResponse,
+    origin: Locale,
+    now: Timestamp,
+) -> Result<(), ResponsesError> {
+    let meta = (&cited.title, ResponseScope::Public, cited.official, origin);
+    insert(tx, editor.agent(), Some(cited.id), meta, now).await?;
+    let langs: Vec<&str> = cited.texts.iter().map(|(l, _)| l.as_str()).collect();
+    let bodies: Vec<&str> = cited.texts.iter().map(|(_, t)| t.template()).collect();
+    let links: Vec<String> = cited.texts.iter().map(|(_, t)| links_json(t.links())).collect();
+    // Source d'une traduction : même colonne que [`revise`] selon la langue de l'original.
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, source_fr_revision, origin_lang,
+                                         origin_revision, author_id, created_at)
+         SELECT r.id, t.lang, 1, t.body, t.links::jsonb,
+                CASE WHEN t.lang <> r.source_lang AND r.source_lang = 'fr' THEN 1 END,
+                CASE WHEN t.lang <> r.source_lang AND r.source_lang <> 'fr' THEN r.source_lang END,
+                CASE WHEN t.lang <> r.source_lang AND r.source_lang <> 'fr' THEN 1 END,
+                r.owner_id, r.created_at
+         FROM responses r, unnest($2::text[], $3::text[], $4::text[]) AS t(lang, body, links) WHERE r.id = $1::uuid",
+    )
+    .bind(cited.id.as_uuid().to_string())
+    .bind(&langs)
+    .bind(&bodies)
+    .bind(&links)
+    .execute(&mut *tx)
+    .await?;
+    audit::append(tx, &entry(editor, "response.created", cited.id)?).await?;
+    Ok(())
 }
 
 /// Réponse, langue, révision, texte commun et ses liens, texte d'email et ses liens, source (langue, révision), auteur,
@@ -564,38 +617,60 @@ fn stored_title(title: &str) -> Result<ResponseTitle, ResponsesError> {
 pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, ResponsesError> {
     let mut tx = conn.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
-    let meta: Option<(String, String, bool, String, String, i64, bool)> = sqlx::query_as(
-        "SELECT title, scope, official, owner_id::text, source_lang, (extract(epoch FROM verified_at) * 1000000)::bigint,
-                archived_at IS NOT NULL
-         FROM responses WHERE id = $1::uuid",
-    )
-    .bind(id.as_uuid().to_string())
-    .fetch_optional(&mut *tx)
-    .await?;
-    let (title, scope, official, owner, source_lang, verified_at, archived) =
-        meta.ok_or(ResponsesError::UnknownResponse)?;
-    let revisions = latest(&mut tx, &[id.as_uuid().to_string()]).await?;
-    let (tags, assign, status): (Vec<String>, Option<String>, Option<String>) =
-        sqlx::query_as("SELECT action_tags::text[], action_assign, action_status FROM responses WHERE id = $1::uuid")
-            .bind(id.as_uuid().to_string())
-            .fetch_one(&mut *tx)
-            .await?;
+    let found = read(&mut tx, &[id]).await?.pop();
     tx.commit().await?;
-    let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-    let actions =
-        MacroActions::parse(&tags, assign.as_deref(), status.as_deref()).map_err(|_| ResponsesError::Corrupt)?;
-    Ok(Response {
-        id,
-        title: stored_title(&title)?,
-        scope: ResponseScope::parse(&scope).map_err(|_| ResponsesError::Corrupt)?,
-        official,
-        owner: AgentId::parse(&owner)?,
-        source_lang: Locale::parse(&source_lang).map_err(|_| ResponsesError::Corrupt)?,
-        verified_at: Timestamp::from_unix_micros(verified_at).map_err(|_| ResponsesError::Corrupt)?,
-        state: if archived { ResponseState::Archived } else { ResponseState::Active },
-        revisions: revisions.into_iter().map(|(_, r)| r).collect(),
-        actions,
-    })
+    found.ok_or(ResponsesError::UnknownResponse)
+}
+
+/// Identifiant, titre, portée, officielle, responsable, langue d'origine, vérifiée le, archivée, actions (étiquettes,
+/// agent, statut).
+type MetaRow = (String, String, String, bool, String, String, i64, bool, Vec<String>, Option<String>, Option<String>);
+
+/// Les réponses de `ids` qui existent, comme [`get`], triées par identifiant, dans la transaction de l'appelant.
+pub(crate) async fn read(tx: &mut PgConnection, ids: &[ResponseId]) -> Result<Vec<Response>, ResponsesError> {
+    let ids: Vec<String> = ids.iter().map(|id| id.as_uuid().to_string()).collect();
+    let metas: Vec<MetaRow> = sqlx::query_as(
+        "SELECT id::text, title, scope, official, owner_id::text, source_lang,
+                (extract(epoch FROM verified_at) * 1000000)::bigint, archived_at IS NOT NULL,
+                action_tags::text[], action_assign, action_status
+         FROM responses WHERE id = ANY($1::uuid[]) ORDER BY id",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut revisions = latest(tx, &ids).await?;
+    let mut out = Vec::new();
+    for (id, title, scope, official, owner, source_lang, verified_at, archived, tags, assign, status) in metas {
+        let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+        let actions =
+            MacroActions::parse(&tags, assign.as_deref(), status.as_deref()).map_err(|_| ResponsesError::Corrupt)?;
+        let own = revisions.extract_if(.., |(of, _)| *of == id).map(|(_, r)| r).collect();
+        out.push(Response {
+            id: ResponseId::parse(&id)?,
+            title: stored_title(&title)?,
+            scope: ResponseScope::parse(&scope).map_err(|_| ResponsesError::Corrupt)?,
+            official,
+            owner: AgentId::parse(&owner)?,
+            source_lang: Locale::parse(&source_lang).map_err(|_| ResponsesError::Corrupt)?,
+            verified_at: Timestamp::from_unix_micros(verified_at).map_err(|_| ResponsesError::Corrupt)?,
+            state: if archived { ResponseState::Archived } else { ResponseState::Active },
+            revisions: own,
+            actions,
+        });
+    }
+    Ok(out)
+}
+
+/// Verrouille les réponses de `ids` qui existent, dans l'ordre des identifiants : à faire avant le premier audit d'une
+/// transaction qui en écrit plusieurs, car chaque autre écriture prend sa réponse, puis l'audit.
+pub(crate) async fn lock_all(tx: &mut PgConnection, ids: &[ResponseId]) -> Result<(), ResponsesError> {
+    let ids: Vec<String> = ids.iter().map(|id| id.as_uuid().to_string()).collect();
+    sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *tx).await?;
+    sqlx::query("SELECT FROM responses WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE")
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
 }
 
 /// Remplace les actions de la macro (`response.actions_changed`) : qui peut modifier la réponse, pas sur une réponse
@@ -788,23 +863,42 @@ pub async fn restore_common(
     now: Timestamp,
 ) -> Result<Option<u32>, ResponsesError> {
     let response = get(conn, id).await?;
-    let current = response.revisions.iter().find(|r| r.lang == lang).ok_or(ResponsesError::Conflict)?;
-    if current.translation.common() == &common {
+    if !response.revisions.iter().any(|r| r.lang == lang) {
+        return Err(ResponsesError::Conflict);
+    }
+    set_common(conn, editor, &response, lang, Some(seen), common, now).await
+}
+
+/// Écrit `common` comme texte commun d'une langue de `response`, lue par l'appelant, sur la révision `expected` de cette
+/// langue (`None` : langue nouvelle) : règles de [`restore_common`]. L'original, s'il change aussi, s'écrit d'abord et
+/// `response` se relit : une traduction cite sa dernière révision.
+pub(crate) async fn set_common(
+    conn: &mut PgConnection,
+    editor: Editor<'_>,
+    response: &Response,
+    lang: Locale,
+    expected: Option<u32>,
+    common: ResponseText,
+    now: Timestamp,
+) -> Result<Option<u32>, ResponsesError> {
+    let current = response.revisions.iter().find(|r| r.lang == lang);
+    if current.is_some_and(|r| r.translation.common() == &common) {
         return Ok(None);
     }
     let unknown = vec![String::new(); response_passage::split(&common.authored()).len()];
-    let sources = PassageSources { common: unknown, email: response.passage_sources(current).email };
+    let email_sources = current.map(|r| response.passage_sources(r).email).unwrap_or_default();
+    let sources = PassageSources { common: unknown, email: email_sources };
     let translated = lang != response.source_lang;
     let change = Revise {
         lang,
-        expected: Some(seen),
-        translation: Translation::new(common, current.translation.email().cloned())
+        expected,
+        translation: Translation::new(common, current.and_then(|r| r.translation.email().cloned()))
             .map_err(|_| ResponsesError::Corrupt)?,
         source_revision: if translated { response.original().map(|o| o.revision) } else { None },
         passage_sources: translated.then_some(sources),
-        title: current.title.clone(),
+        title: current.and_then(|r| r.title.clone()),
     };
-    revise(conn, editor, id, &change, now).await.map(Some)
+    revise(conn, editor, response.id, &change, now).await.map(Some)
 }
 
 /// Changer l'original : la langue choisie, les dernières révisions lues de l'original et d'elle, le titre de la réponse
@@ -1003,6 +1097,25 @@ pub async fn set_scope(
     scope: ResponseScope,
     official: bool,
 ) -> Result<(), ResponsesError> {
+    write_scope(conn, Editor::Kb(kb), id, scope, official).await
+}
+
+/// Pose la marque « procédure officielle » sur une réponse publique, comme [`set_scope`].
+pub(crate) async fn mark_official(
+    conn: &mut PgConnection,
+    editor: Editor<'_>,
+    id: ResponseId,
+) -> Result<(), ResponsesError> {
+    write_scope(conn, editor, id, ResponseScope::Public, true).await
+}
+
+async fn write_scope(
+    conn: &mut PgConnection,
+    editor: Editor<'_>,
+    id: ResponseId,
+    scope: ResponseScope,
+    official: bool,
+) -> Result<(), ResponsesError> {
     let query = sqlx::query("UPDATE responses SET scope = $2, official = $3 WHERE id = $1::uuid")
         .bind(id.as_uuid().to_string())
         .bind(scope.as_str())
@@ -1011,7 +1124,7 @@ pub async fn set_scope(
         ("scope", AuditValue::Code(AuditCode::from_static(scope.as_str())?)),
         ("official", AuditValue::Bool(official)),
     ];
-    update(conn, Editor::Kb(kb), id, ("response.scope_changed", &changes), query).await
+    update(conn, editor, id, ("response.scope_changed", &changes), query).await
 }
 
 /// Langue d'origine des nouvelles réponses, réglée pour l'équipe (ADR 0022).

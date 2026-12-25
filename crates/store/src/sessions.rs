@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{Acquire, PgConnection, Postgres, Transaction};
 
 use crate::audit::{self, AuditStoreError};
+use crate::bot_exchange::{ExportOf, FileDigest};
 use crate::bot_review::ContentDigest;
 use crate::passkeys;
 
@@ -323,6 +324,10 @@ pub enum ReauthPurpose {
         mark: i64,
         revision: u64,
     },
+    /// Importer ce fichier du bot, et lui seul (P5-T3d).
+    BotImport(FileDigest),
+    /// Exporter les changements en attente, ou cette version.
+    BotExport(ExportOf),
     /// Durées de conservation et clôture automatique (P2-T8a, D20).
     SensitiveSettings,
 }
@@ -370,6 +375,19 @@ impl ReauthTokenHash {
                 aim.extend_from_slice(&mark.to_be_bytes());
                 aim.extend_from_slice(&revision.to_be_bytes());
                 b"waqf:reauth:bot_confirm:"
+            }
+            ReauthPurpose::BotImport(file) => {
+                aim.extend_from_slice(file.as_bytes());
+                b"waqf:reauth:bot_import:"
+            }
+            ReauthPurpose::BotExport(of) => {
+                // Les versions commencent à 1 : zéro désigne les changements en attente.
+                let number = match of {
+                    ExportOf::Pending => 0,
+                    ExportOf::Version(number) => number,
+                };
+                aim.extend_from_slice(&number.to_be_bytes());
+                b"waqf:reauth:bot_export:"
             }
             ReauthPurpose::SensitiveSettings => b"waqf:reauth:sensitive_settings:",
         };

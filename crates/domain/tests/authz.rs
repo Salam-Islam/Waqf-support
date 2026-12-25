@@ -308,6 +308,23 @@ fn ac_p1_t12_shared_responses_cap_says_who_administers() -> TestResult {
     Ok(())
 }
 
+/// P5-T3d (SPEC §0, D22) : importer, exporter le bot et caviarder une version ; aucun droit en plus ne les donne.
+#[test]
+fn ac_p5_t3_administer_bot_admin_only() -> TestResult {
+    for role in Role::ALL {
+        for bits in 0..=u8::MAX {
+            let extras = extras_of(bits);
+            if Access::new(role, extras).is_err() {
+                continue;
+            }
+            let p = Principal::new(agent(4)?, role, extras, AccountState::Active)?;
+            let expected = if matches!(role, Role::Admin | Role::Owner) { Some(agent(4)?) } else { None };
+            assert_eq!(authz::can_administer_bot(&p).map(|c| c.agent()).ok(), expected, "{role:?} {bits:#010b}");
+        }
+    }
+    Ok(())
+}
+
 /// P5-T14c2b : capacités du bot, recopiées à la main de SPEC §0 : modifier (D10), mettre en ligne et revenir à une
 /// version (D11), relancer (D12). La relance dit aussi si l'auteur administre (G11 : après un arrêt « compte peut-être
 /// volé », seul un administrateur ou un propriétaire relance).

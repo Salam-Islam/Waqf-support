@@ -17,7 +17,7 @@ pub use graph::{
     write_graph_plan,
 };
 
-/// Format du plan indenté, encore lu et écrit pour les échanges ; le stockage n'écrit que [`GRAPH_FORMAT`]. Chaque format garde un fichier doré dans `crates/kb/tests/fixtures/`.
+/// Format du plan indenté, encore lu à l'import ; le stockage et l'export n'écrivent que [`GRAPH_FORMAT`]. Chaque format garde un fichier doré dans `crates/kb/tests/fixtures/`.
 pub const FORMAT: u32 = 1;
 
 /// Pourquoi un fichier est refusé. Ligne et colonne seulement : aucune valeur du fichier.
