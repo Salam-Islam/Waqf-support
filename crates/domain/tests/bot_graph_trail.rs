@@ -54,7 +54,8 @@ fn sample() -> Graph {
         (92, BlockKind::SubEnd { exit: 0 }),
     ];
     let exits = vec![Label::parse("Suite").unwrap()];
-    Graph::new(vec![flow(1, FlowKind::Default, main), flow(9, FlowKind::Sub { exits }, sub)]).unwrap()
+    // Le sous-parcours d'abord : le parcours de départ se trouve par son bloc, pas par son rang.
+    Graph::new(vec![flow(9, FlowKind::Sub { exits }, sub), flow(1, FlowKind::Default, main)]).unwrap()
 }
 
 #[cfg(test)]
