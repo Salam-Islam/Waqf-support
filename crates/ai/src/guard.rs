@@ -159,10 +159,11 @@ pub fn mosque_account(text: &str) -> bool {
     any_listed(&words, MOSQUES) && (close || any_listed(&words, OWNERS))
 }
 
-/// Regarde la question **avant** l'appel : la recherche peut trouver des sources pour elle (AI §3). Le texte est masqué.
+/// Regarde la question **avant** l'appel : la recherche peut trouver des sources pour elle (AI §3). Texte
+/// **non masqué** : un repère cacherait la mosquée qui sert de nom au contact. Rien de ce texte n'est rendu.
 #[must_use]
-pub fn question(masked: &str) -> Option<Reserved> {
-    let words = without_idioms(&words(masked));
+pub fn question(text: &str) -> Option<Reserved> {
+    let words = without_idioms(&words(text));
     let claims = [ACCOUNTS, OWNERS, ADMINS].iter().any(|list| any_listed(&words, list));
     if any_listed(&words, MOSQUES) && claims {
         Some(Reserved::MosqueAccount)

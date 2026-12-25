@@ -656,6 +656,7 @@ fn build(
         )
         // Formulaire de contact public (P3-T1d), sa page (P3-T2a) et page de suivi (P3-T3b), hors CSRF : ni cookie ni session n'y
         // sont lus, donc rien à usurper ; chacune vérifie l'origine et borne le corps. 404 sans réglage.
+        .route("/w/v1/home", get(contact_page::home))
         .route("/w/v1/form", get(contact_page::page))
         .route("/w/v1/button.js", get(contact_page::button))
         .route("/w/v1/challenge", get(contact_form::challenge))
