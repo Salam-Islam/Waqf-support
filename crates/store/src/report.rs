@@ -18,6 +18,7 @@ use domain::report::{
     AgeBand, AgentFacts, AgentReplies, AgentWeek, AssignedAt, Channel, ConversationFacts, Period, Resolution,
     StockCount, StockStatus, Week, WeekCount, WeekFigures,
 };
+use domain::report_improve::{self, Exchange, ImproveWeek};
 use domain::report_mask::{self, ShownWeek};
 use domain::sla::SlaPolicy;
 use domain::{AgentId, Timestamp, limits};
@@ -446,4 +447,69 @@ pub async fn responses(ro: &PgPool, _cap: &CanSeeReports, period: &Period) -> Re
         }
     }
     Ok(found.into_iter().map(|(_, response)| response).collect())
+}
+
+/// Chiffres de priorité 2 (F-REPORT-3.1, 3.3 et 3.4), déjà masqués : par semaine, et les thèmes à proposer au bot sur
+/// toute la période.
+pub async fn improve(
+    ro: &PgPool,
+    _cap: &CanSeeReports,
+    period: &Period,
+) -> Result<(Vec<ImproveWeek>, Vec<String>), ReportError> {
+    let max = limits::REPORT_CONVERSATIONS_MAX;
+    let mut tx = plain(ro).await?;
+    // Demandes dont la première résolution par un agent tombe dans la période. Une réponse compte si elle a été mise en
+    // file avant cette résolution et qu'elle est partie, même après (« répondre et résoudre »).
+    let rows: Vec<(i64, Option<String>, i64, bool)> = sqlx::query_as(
+        // Parties des demandes qui ont changé de statut depuis le début (index sur `status_since`), jamais de tout le
+        // journal : le coût ne grandit pas avec l'ancienneté de la base.
+        "WITH r AS (SELECT c.id, c.topic, f.at FROM conversations c
+                    CROSS JOIN LATERAL (
+                      SELECT min(e.at) AS at FROM conversation_events e
+                      WHERE e.conversation_id = c.id AND e.type = 'StatusChanged' AND e.payload->>'status' = 'resolved'
+                        AND e.payload->>'by_kind' = 'agent') f
+                    WHERE c.status_since >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
+                      AND c.created_at < 'epoch'::timestamptz + $2 * interval '1 microsecond'
+                      AND f.at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
+                      AND f.at < 'epoch'::timestamptz + $2 * interval '1 microsecond')
+         SELECT (extract(epoch FROM r.at) * 1000000)::bigint, r.topic,
+                (SELECT count(*) FROM conversation_events q
+                 WHERE q.conversation_id = r.id AND q.type = 'PublicReplyQueued' AND q.at <= r.at
+                   AND EXISTS (SELECT 1 FROM conversation_events s
+                               WHERE s.conversation_id = r.id AND s.type = 'PublicReplySent'
+                                 AND s.payload->>'message_id' = q.payload->>'message_id')),
+                EXISTS (SELECT 1 FROM conversation_events i
+                        WHERE i.conversation_id = r.id AND i.type = 'ResponseInserted' AND i.at <= r.at)
+         FROM r
+         LIMIT $3",
+    )
+    .bind(period.start_micros())
+    .bind(period.end_micros())
+    .bind(one_more(max)?)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut resolved = Vec::with_capacity(rows.len());
+    for (at, topic, replies, from_library) in bounded(rows, max)? {
+        let at = micros(Some(at))?.ok_or(ReportError::Corrupt)?;
+        let replies = u64::try_from(replies).map_err(|_| ReportError::Corrupt)?;
+        resolved.push((at, Exchange { topic, replies, from_library }));
+    }
+    let rows: Vec<i64> = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM created_at) * 1000000)::bigint FROM conversations
+         WHERE created_at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
+           AND created_at < 'epoch'::timestamptz + $2 * interval '1 microsecond'
+         LIMIT $3",
+    )
+    .bind(period.start_micros())
+    .bind(period.end_micros())
+    .bind(one_more(max)?)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut opened = Vec::with_capacity(rows.len());
+    for at in bounded(rows, max)? {
+        opened.push(micros(Some(at))?.ok_or(ReportError::Corrupt)?);
+    }
+    let exchanges: Vec<Exchange> = resolved.iter().map(|(_, e)| e.clone()).collect();
+    let candidates = report_improve::automation_candidates(&exchanges);
+    Ok((report_improve::weekly(period, &resolved, &opened), candidates))
 }

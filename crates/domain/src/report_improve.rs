@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::report::{Period, Week};
+use crate::report_mask;
 use crate::{Timestamp, limits};
 
 /// Une demande résolue par l'équipe.
@@ -65,4 +67,35 @@ pub fn slot(at: Timestamp, offset_secs: i32) -> Slot {
     let day = (local.div_euclid(86_400) + 3).rem_euclid(7);
     let band = local.rem_euclid(86_400) / (4 * 3600);
     Slot { day: u8::try_from(day).unwrap_or_default(), band: u8::try_from(band).unwrap_or_default() }
+}
+
+/// Une semaine, déjà masquée : ce que montrent l'écran et l'export.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImproveWeek {
+    /// Médiane des réponses par demande résolue, par thème ; `None` : moins de `limits::REPORT_SMALL_COUNT` demandes.
+    pub medians: BTreeMap<Option<String>, Option<u64>>,
+    /// Demandes reçues par case ; une case absente vaut « moins de 5 ou masqué » (`report_mask::parts`).
+    pub load: BTreeMap<Slot, u64>,
+}
+
+/// Les semaines de `period`, dans l'ordre. `resolved` : chaque demande et l'instant de sa résolution ; `opened` :
+/// l'arrivée de chaque demande. Cases de charge en UTC. Ce qui tombe hors de la période est ignoré.
+pub fn weekly(period: &Period, resolved: &[(Timestamp, Exchange)], opened: &[Timestamp]) -> Vec<ImproveWeek> {
+    period
+        .each()
+        .map(|week| {
+            let during = |at: Timestamp| Week::containing(at) == week;
+            let exchanges: Vec<Exchange> =
+                resolved.iter().filter(|(at, _)| during(*at)).map(|(_, e)| e.clone()).collect();
+            let medians = median_replies(&exchanges)
+                .into_iter()
+                .map(|(topic, (n, median))| (topic, report_mask::count(n).map(|_| median)))
+                .collect();
+            let mut load: BTreeMap<Slot, u64> = BTreeMap::new();
+            for at in opened.iter().filter(|at| during(**at)) {
+                *load.entry(slot(*at, 0)).or_default() += 1;
+            }
+            ImproveWeek { medians, load: report_mask::parts(&load) }
+        })
+        .collect()
 }
