@@ -21,6 +21,28 @@ pub enum SettingsError {
     InvalidClientIp,
     #[error("help_center doit valoir \"off\", \"preview\" ou \"public\"")]
     InvalidHelpCenter,
+    #[error("bot_source doit valoir \"off\" ou \"example\"")]
+    InvalidBotSource,
+}
+
+/// Ce que l'adresse publique du bot sert (P5-T4, réglage `bot_source`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BotSource {
+    /// Rien : elle mène au formulaire.
+    #[default]
+    Off,
+    /// Le bot d'exemple du dépôt, quelle que soit la base : pour un site d'essai.
+    Example,
+}
+
+impl BotSource {
+    pub fn parse(value: &str) -> Result<Self, SettingsError> {
+        match value {
+            "off" => Ok(Self::Off),
+            "example" => Ok(Self::Example),
+            _ => Err(SettingsError::InvalidBotSource),
+        }
+    }
 }
 
 /// Le centre d'aide public (P4-T2a, réglage `help_center`). Seul le propriétaire choisit `public`.

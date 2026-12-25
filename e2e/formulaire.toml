@@ -12,6 +12,7 @@ send_replies = true
 auto_ack = true
 form_ack_from = "aide@example.org"
 widget_enabled = true
+bot_source = "example"
 widget_privacy = { fr = "https://www.example.org/vie-privee" }
 # Un port par fichier de test : ils tournent en même temps.
 widget_origins = ["http://localhost:8099", "http://localhost:8097", "http://localhost:8095"]

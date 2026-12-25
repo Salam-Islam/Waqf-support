@@ -3,7 +3,7 @@
 
 use domain::bot::graph::{
     Block, BlockId, BlockKind, Button, Channel, ConvertError, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError,
-    GraphOp, PromptCode, from_outline,
+    GraphOp, PromptCode, ScreensError, from_outline,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
@@ -413,23 +413,37 @@ fn ac_p5_t3_write_refuses_what_read_refuses() {
     assert_eq!(write_graph(&exchange(60)), Err(FormatError::TooLarge));
 }
 
-/// Poids des textes d'une langue : textes des blocs, boutons, et chaque réponse citée une fois, liens compris.
+/// Les écrans d'une langue prennent le texte de chaque réponse dans cette langue, et refusent une langue absente.
 #[test]
-fn ac_p5_t3_graph_text_bytes_counts_every_text() {
+fn ac_p5_t4_screens_use_the_cited_texts() {
     let fr = Locale::parse("fr").unwrap();
-    let say = |t: &str| Texts::new(vec![(fr, Message::parse(t).unwrap())]).unwrap();
-    let tap = |t: &str| Button { label: Texts::new(vec![(fr, Label::parse(t).unwrap())]).unwrap(), next: None };
-    let id = ResponseId::parse("0193b5f0-0000-7000-8000-000000000001").unwrap();
-    let graph = lone(vec![
-        BlockKind::Message { text: say("été"), next: None },
-        BlockKind::Buttons { text: say("abcd"), buttons: vec![tap("xy"), tap("z")] },
-        BlockKind::Answer(id),
-    ]);
-    let text = ResponseText::parse("[a](https://aide.example.org/articles/b)", TextKind::Common, &allowed()).unwrap();
-    let expected = 5 + 4 + 3 + text.template().len() + "aide.example.org".len() + "/articles/b".len();
-    let answer =
-        CitedResponse { id, title: ResponseTitle::parse("T").unwrap(), official: false, texts: vec![(fr, text)] };
-    let exchange = GraphExchange::new(GraphDraft::new(graph, 0, 9, 2).unwrap(), vec![answer]).unwrap();
-    assert_eq!(exchange.text_bytes(&fr), expected);
-    assert_eq!(exchange.text_bytes(&Locale::parse("en").unwrap()), 0);
+    let en = Locale::parse("en").unwrap();
+    let ids = ["0193b5f0-0000-7000-8000-000000000001", "0193b5f0-0000-7000-8000-000000000002"];
+    let [one, two] = ids.map(|id| ResponseId::parse(id).unwrap());
+    let tap = |t: &str, next: u32| Button {
+        label: Texts::new([fr, en].map(|l| (l, Label::parse(t).unwrap())).to_vec()).unwrap(),
+        next: Some(BlockId::new(next).unwrap()),
+    };
+    let ask = Texts::new([fr, en].map(|l| (l, Message::parse("?").unwrap())).to_vec()).unwrap();
+    let blocks = [
+        BlockKind::Start { next: Some(BlockId::new(2).unwrap()) },
+        BlockKind::Buttons { text: ask, buttons: vec![tap("A", 3), tap("B", 4)] },
+        BlockKind::Answer(one),
+        BlockKind::Answer(two),
+    ];
+    let blocks = (1..).zip(blocks).map(|(id, kind)| Block { id: BlockId::new(id).unwrap(), kind }).collect();
+    let flow = FlowId::new(1).unwrap();
+    let main = Flow { id: flow, name: Label::parse("P").unwrap(), kind: FlowKind::Default, blocks };
+    let say = |t: &str| ResponseText::parse(t, TextKind::Common, &allowed()).unwrap();
+    let cited =
+        |id, texts| CitedResponse { id, title: ResponseTitle::parse("Titre interne").unwrap(), official: false, texts };
+    let responses = vec![cited(two, vec![(fr, say("Deux"))]), cited(one, vec![(en, say("One")), (fr, say("Un"))])];
+    let graph = Graph::new(vec![main]).unwrap();
+    let exchange = GraphExchange::new(GraphDraft::new(graph, 0, 9, 2).unwrap(), responses).unwrap();
+    let screens = exchange.screens(flow, &fr).unwrap();
+    let said = format!("{:?}", screens.views());
+    assert!(said.contains("Un") && said.contains("Deux"), "{said}");
+    assert!(!said.contains("One") && !said.contains("Titre interne"), "{said}");
+    let four = ScreensError::Unshowable(BlockId::new(4).unwrap());
+    assert_eq!(exchange.screens(flow, &en), Err(four));
 }

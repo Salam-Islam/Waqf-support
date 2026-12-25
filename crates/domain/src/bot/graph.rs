@@ -11,6 +11,7 @@ mod convert;
 pub mod layout;
 mod ops;
 pub mod risk;
+mod screens;
 pub mod second_person;
 mod table;
 mod undo;
@@ -18,6 +19,7 @@ pub mod walk;
 pub use compare::{GraphChange, TextOf, compare};
 pub use convert::{ConvertError, from_outline};
 pub use ops::{GraphDraft, GraphOp, GraphOpError};
+pub use screens::{Body, Choice, Go, Screens, ScreensError, View, screens};
 pub use table::{Entry, Row, TableError, compile, compile_within};
 pub use undo::undo;
 

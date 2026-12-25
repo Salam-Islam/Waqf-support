@@ -113,6 +113,12 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .mention { color: var(--encre-2); }
 #sans-script { animation: sans-script 1s step-end; }
 @keyframes sans-script { from { visibility: hidden; } }
+/* Bot (P5-T4) : le premier écran, écrit en dernier, cède la place à celui que l'adresse désigne. */
+.ecran:not(:last-child, :target), .ecran:target ~ .ecran { display: none; }
+.ecran h2 { font-size: 1.125rem; }
+.choix { display: grid; gap: var(--u2); padding: 0; list-style: none; }
+.choix a { display: block; padding: var(--u2) var(--u4); border: 1px solid var(--trait); border-radius: var(--angle); }
+.choix .fixe { border-color: transparent; }
 .piege { position: absolute; inset-inline-start: -999rem; }
 @media (max-width: 48rem) {
   h1 { font-size: 1.5rem; }

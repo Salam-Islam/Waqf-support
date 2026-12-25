@@ -37,13 +37,17 @@ dans `DECISIONS.md`.
 | Écran | Boutons, dans l'ordre |
 |---|---|
 | Accueil | Les thèmes · « Je ne sais pas » · « Écrire à l'équipe » |
-| Thème | Les sujets · « Je ne sais pas » · « Retour » · « Écrire à l'équipe » |
+| Thème | Les sujets · « Je ne sais pas » · « Écrire à l'équipe » · « Retour au début » |
 | Réponse | « C'est réglé » · « Écrire à l'équipe » · « Retour au début » |
 | Fin (après « C'est réglé ») | « Écrire à l'équipe » · « Retour au début » |
 | Équipe | Le formulaire de contact, thème et produit déjà remplis ; au besoin un identifiant numérique de 10 chiffres au plus |
 
-- Le moteur (`domain::bot_flow`) calcule l'écran suivant et compile la table d'écrans sur la forme du plan, sans texte ; un sujet dont
-  la réponse n'est pas encore choisie mène au formulaire. Les textes de chaque langue s'ajoutent à la table avec la version (P5-T3, P5-T4a).
+- **Existe** (P5-T4a, `web::bot_page`, `/w/v1/bot`) avec le bot d'exemple seulement, éteint par défaut (`bot_source`). Le serveur choisit le
+  parcours, puis écrit tous ses écrans dans une page (`domain::bot::graph::screens`) : chaque bouton est un lien vers un écran de la même
+  page ou vers le formulaire, et la feuille de style n'en montre qu'un. Aucun script ne suit le parcours ; le bouton Retour du navigateur
+  revient à l'écran précédent, il n'y a donc pas de bouton « Retour » par écran. Un bouton « équipe » sans message mène droit au formulaire.
+- Un graphe qui demande un identifiant (« ask ») n'a pas encore d'écran : `screens` le refuse, donc il ne se met pas en ligne (écran de
+  saisie avec la configuration des identifiants, P5-T4c).
 - Trois sortes de sujets : **thème** (ouvre une liste de sujets), **réponse**, **équipe** (qui peut demander un identifiant numérique). Pas de
   question libre : elle ouvrirait la collecte de données personnelles.
 - Les boutons fixes sont ajoutés par le moteur : personne ne peut les oublier ni les retirer. « Je ne sais pas » mène au formulaire en gardant
@@ -70,7 +74,7 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 | Coordonnées dans un texte | Aucune adresse web, adresse email, suite de 7 chiffres ou plus, ni numéro de compte hors liste officielle | Revérifiées | |
 | Réponse liée | | Existante, publique, non archivée, sans variable d'email | |
 | Sujet « demande délicate » | | Mène à l'équipe ou à une réponse marquée « procédure officielle » (F-SENSITIVE-3 ; plan indenté seulement : le graphe n'a pas de marque délicate, choix du 17 déc. 2026) | |
-| Table d'écrans d'une langue | | 256 Kio au plus (aujourd'hui, le poids de ses textes seuls ; la table entière avec P5-T4a) ; un retour arrière ne le revérifie pas, son contenu a déjà été servi | |
+| Table d'écrans d'une langue | | 256 Kio au plus (la page entière d'un parcours, balises comprises, majorée par `Screens::weight`) ; un retour arrière ne le revérifie pas, son contenu a déjà été servi | |
 | Traduction en retard sur le français | | | Signalée avec son âge (V3 ; réponses seulement, les textes courts du plan n'ont pas de date par langue) ; un texte **manquant** est une erreur |
 
 - Ces limites sont des constantes de `domain::limits` (préfixe `BOT_`), créées par P5-T1a. Elles ne sont pas réglables : une limite réglable ne
@@ -232,8 +236,8 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 
 ## 9. Service au public et aperçu
 
-- Le serveur compile, pour chaque langue servie, une **table d'écrans** (écran, boutons, écran suivant, boutons fixes compris), une fois par
-  changement du pointeur. Le composant de parcours la reçoit en une fois et la suit.
+- Le serveur compile, pour chaque parcours et chaque langue servie, ses **écrans** (textes, boutons, écran suivant, boutons fixes compris),
+  une fois par changement du pointeur. Le visiteur les reçoit en une page et les suit par des liens (§3).
 - L'adresse publique ne sert que la version désignée et non arrêtée, n'accepte aucun paramètre de version et ignore tout cookie. Réponse à
   revalider à chaque ouverture, sans copie périmée ; débit borné.
 - Toute réponse autre qu'une table fraîche (arrêt, absence, erreur, réseau coupé) fait afficher le formulaire de contact ; le composant ne suit
@@ -246,7 +250,7 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   la demande est créée et la réponse publique est la même. Le serveur ne garde que le dernier sujet et la version (ils remplacent `conversations.bot_path`, P5-T4c) et en déduit le chemin ; l'agent le voit
   « déclaré par le visiteur ».
 - La **source publique** se règle par environnement : « exemple » sur le site d'essai, quelle que soit la base ; « version en ligne » en
-  production. Le vrai contenu ne va jamais sur le site d'essai : il se relit en production, dans l'aperçu réservé à l'équipe, bot arrêté.
+  production. Réglage `bot_source` : `off` (absent : pareil) ou `example` ; la version en ligne vient avec P5-T4b. Le vrai contenu ne va jamais sur le site d'essai : il se relit en production, dans l'aperçu réservé à l'équipe, bot arrêté.
 - **Aperçu** : même composant et même compilation que le bouton public, dans un cadre isolé, sans accès à la page de l'éditeur ni à la session,
   sans droit d'appeler le réseau ; la table lui est fournie au rendu. Il ne compte rien et ne crée rien. La page de relecture ne charge aucun
   script du composant. Un essai technique au début du palier 1 confirme ce montage sous la CSP actuelle ; en cas d'échec, l'aperçu est rendu

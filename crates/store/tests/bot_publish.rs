@@ -4,10 +4,11 @@
 
 use domain::authz::{CanEditBot, CanPublishBot, can_administer_bot, can_edit_bot, can_publish_bot, can_resume_bot};
 use domain::bot::Message;
-use domain::bot::graph::{BlockId, BlockKind, Button, GraphDraft};
-use domain::response::AllowedLinks;
+use domain::bot::graph::{BlockId, BlockKind, Button, FlowId, GraphDraft};
+use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
 use domain::role::Role;
 use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
+use kb::bot_format::{CitedResponse, GraphExchange};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
@@ -876,30 +877,36 @@ async fn ac_p5_t3_oversized_bot_refused_before_live() -> R {
     Ok(())
 }
 
-/// Une langue dont les textes seuls dépassent la taille d'une table d'écrans (256 Kio) est refusée à la relecture et à
-/// la première version, alors que le fichier tient sous sa limite ; à la limite exacte, elle passe.
+/// Un parcours dont la page dépasse 256 Kio dans une langue est refusé à la relecture et à la première version, alors que le
+/// fichier tient sous sa limite ; à la limite exacte, il passe.
 #[tokio::test]
-async fn ac_p5_t3_texts_over_table_size_refused() -> R {
+async fn ac_p5_t4_page_over_limit_never_published() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'kb@example.org', 'A', 'agent')")
         .bind(KB)
         .execute(&pool)
         .await?;
-    // 54 réponses pleines (caractères de 4 octets), puis une réponse qui complète.
+    // 40 réponses pleines (caractères de 4 octets), une demie, puis une réponse qui complète.
     let (full, rid) =
         ("🕌".repeat(limits::BOT_ANSWER_MAX_CHARS), |n: u32| format!("0193b5f0-0000-7000-8000-{n:012}"));
-    let graph = answers(&[fr()?], &(0..55).map(rid).collect::<Vec<_>>())?;
-    let short: usize = graph
-        .graph()
-        .flows()
-        .iter()
-        .flat_map(|f| &f.blocks)
-        .map(|b| match &b.kind {
-            BlockKind::Buttons { buttons, .. } => "Choix".len() + buttons.len() * "Sujet".len(),
-            _ => 0,
-        })
-        .sum();
-    let left = limits::BOT_TABLE_MAX_BYTES - short - 54 * full.len();
+    let graph = answers(&[fr()?], &(0..42).map(rid).collect::<Vec<_>>())?;
+    let half = "🕌".repeat(limits::BOT_ANSWER_MAX_CHARS / 2);
+    let body = |n: u32| {
+        if n < 40 {
+            full.as_str()
+        } else if n == 40 {
+            half.as_str()
+        } else {
+            "a"
+        }
+    };
+    let cited = |n: u32| {
+        let text = ResponseText::parse(body(n), TextKind::Common, &allowed()?)?;
+        let title = ResponseTitle::parse("Sujet")?;
+        R::Ok(CitedResponse { id: ResponseId::parse(&rid(n))?, title, official: false, texts: vec![(fr()?, text)] })
+    };
+    let exchange = GraphExchange::new(graph.clone(), (0..42).map(cited).collect::<R<_>>()?)?;
+    let left = 1 + limits::BOT_TABLE_MAX_BYTES - exchange.screens(FlowId::new(1)?, &fr()?)?.weight();
     let last = format!("{}{}", "🕌".repeat(left / 4), "a".repeat(left % 4));
     let revise = async |id: u32, revision: i32, body: &str| -> R {
         sqlx::query(
@@ -914,7 +921,7 @@ async fn ac_p5_t3_texts_over_table_size_refused() -> R {
         .await?;
         Ok(())
     };
-    for n in 0..55_u32 {
+    for n in 0..42_u32 {
         sqlx::query(
             "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
              VALUES ($1::uuid, 'Sujet', 'public', $2::uuid, now(), now())",
@@ -923,18 +930,18 @@ async fn ac_p5_t3_texts_over_table_size_refused() -> R {
         .bind(KB)
         .execute(&pool)
         .await?;
-        revise(n, 1, if n < 54 { &full } else { &last }).await?;
+        revise(n, 1, if n < 41 { body(n) } else { &last }).await?;
     }
     let mut conn = pool.acquire().await?;
     bot::start(&mut conn, &editor()?, op(1)?, &graph, now()?).await?;
     let fits = bot_review::review(&mut conn, &[fr()?], &allowed()?).await?.digest.ok_or("pas prêt")?;
-    revise(54, 2, &format!("{last}a")).await?;
+    revise(41, 2, &format!("{last}a")).await?;
     assert_eq!(bot_review::review(&mut conn, &[fr()?], &allowed()?).await.err(), Some(BotStoreError::TooLarge));
     assert_eq!(
         bot_review::first_version(&mut conn, &[fr()?], &fits, &allowed()?, now()?).await,
         Err(BotStoreError::TooLarge)
     );
-    revise(54, 3, &last).await?;
+    revise(41, 3, &last).await?;
     assert_eq!(bot_review::first_version(&mut conn, &[fr()?], &fits, &allowed()?, now()?).await, Ok(1));
     Ok(())
 }

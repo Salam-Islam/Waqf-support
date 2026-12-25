@@ -172,7 +172,7 @@ async fn ac_p0_t7_csrf_covers_every_route() -> R<()> {
     let after = after.split("\n}").next().unwrap_or_default();
     // Seules exceptions, sans cookie ni session et qui vérifient elles-mêmes l'origine : l'avis sur un article (P4-T2c,
     // `ac_p4_t2c_same_origin_required`) et le formulaire public (P3-T1d, `ac_p3_t1d_only_our_page_can_send`)
-    // avec sa page de suivi (P3-T3b, `ac_p3_t3_gestures_only_from_our_page`) la page qui le montre (P3-T2) et l'accueil du cadre (P3-T5), en lecture seule.
+    // avec sa page de suivi (P3-T3b, `ac_p3_t3_gestures_only_from_our_page`) la page qui le montre (P3-T2), l'accueil du cadre (P3-T5) et le parcours du bot (P5-T4), en lecture seule.
     let exempt: Vec<&str> = after.split(".route(").skip(1).filter_map(|r| r.trim_start().split('"').nth(1)).collect();
     assert_eq!(
         exempt,
@@ -180,6 +180,7 @@ async fn ac_p0_t7_csrf_covers_every_route() -> R<()> {
             "/{lang}/{collection}/{slug}/avis",
             "/w/v1/home",
             "/w/v1/form",
+            "/w/v1/bot",
             "/w/v1/button.js",
             "/w/v1/challenge",
             "/w/v1/conversations",
