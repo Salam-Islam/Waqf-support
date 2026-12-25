@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use domain::authz::{CanSeeAgentFigures, can_see_agent_figures, can_see_reports};
 use domain::conversation::Priority;
 use domain::report::{Period, WeekFigures};
+use domain::report_improve::Slot;
 use domain::sla::{SlaPolicy, SlaTargets};
 use domain::{AgentId, Role, Timestamp};
 use sqlx::PgPool;
@@ -635,5 +636,44 @@ async fn ac_p2_t6c_response_use_by_week() -> R {
             ("D perdue", none, false),
         ]
     );
+    Ok(())
+}
+
+/// P2-T6c (F-REPORT-3) : échanges avant la résolution par un agent, sujet à automatiser et charge, en UTC.
+#[tokio::test]
+async fn ac_p2_t6c_exchanges_candidates_and_load() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    // 20 demandes du même thème, reçues lundi à M + 5 h, résolues en une réponse tirée de la bibliothèque : la
+    // réponse est mise en file avant la résolution et part après. Une deuxième réponse, après, ne compte pas.
+    for _ in 0..20 {
+        let id = conv(&pool, M + 5 * HOUR, "email", false, None).await?;
+        sqlx::query("UPDATE conversations SET topic = 'horaires' WHERE id = $1::uuid").bind(&id).execute(&pool).await?;
+        sqlx::query(
+            "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+             SELECT $1::uuid, v.type, v.payload::jsonb, 'agent',
+                    'epoch'::timestamptz + $2 * interval '1 microsecond' + v.after
+             FROM (VALUES ('ResponseInserted', '{}', interval '1 hour'),
+                          ('PublicReplyQueued', '{\"message_id\": \"m1\"}', interval '1 hour'),
+                          ('StatusChanged', '{\"status\": \"resolved\", \"by_kind\": \"agent\"}', interval '2 hours'),
+                          ('PublicReplySent', '{\"message_id\": \"m1\"}', interval '3 hours'),
+                          ('PublicReplyQueued', '{\"message_id\": \"m2\"}', interval '4 hours'),
+                          ('PublicReplySent', '{\"message_id\": \"m2\"}', interval '5 hours'))
+                  AS v(type, payload, after)",
+        )
+        .bind(&id)
+        .bind(M + 5 * HOUR)
+        .execute(&pool)
+        .await?;
+    }
+    let cap = can_see_reports(&testkit::active_principal(
+        AgentId::parse("0190a8f0-0000-7000-8000-0000000000aa")?,
+        Role::Viewer,
+    )?)?;
+    let (weeks, candidates) = report::improve(&ro(&pool).await?, &cap, &period(2)?).await?;
+    assert_eq!(candidates, vec!["horaires".to_owned()]);
+    let [before, last] = weeks.as_slice() else { return Err("deux semaines".into()) };
+    assert!(before.medians.is_empty() && before.load.is_empty());
+    assert_eq!(last.medians.get(&Some("horaires".to_owned())), Some(&Some(1)));
+    assert_eq!(last.load.iter().collect::<Vec<_>>(), [(&Slot { day: 0, band: 1 }, &20)]);
     Ok(())
 }

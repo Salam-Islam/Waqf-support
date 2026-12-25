@@ -1,7 +1,8 @@
 //! P2-T6c : chiffres de priorité 2 (SPEC F-REPORT-3), calcul pur. Faits inventés.
 
 use domain::Timestamp;
-use domain::report_improve::{Exchange, Slot, automation_candidates, median_replies, slot};
+use domain::report::Period;
+use domain::report_improve::{Exchange, Slot, automation_candidates, median_replies, slot, weekly};
 
 fn many(topic: &str, n: usize, replies: u64, from_library: bool) -> Vec<Exchange> {
     vec![Exchange { topic: Some(topic.to_owned()), replies, from_library }; n]
@@ -45,5 +46,23 @@ fn ac_p2_t6c_load_slot_by_day_and_four_hours() -> Result<(), Box<dyn std::error:
     assert_eq!(slot(at(monday - 1)?, 3600), Slot { day: 0, band: 0 });
     assert_eq!(slot(at(monday + 4 * 3_600_000_000)?, 0), Slot { day: 0, band: 1 });
     assert_eq!(slot(at(monday)?, -3600), Slot { day: 6, band: 5 });
+    Ok(())
+}
+
+/// Sous 5 demandes, la médiane d'un thème ne se montre pas ; chaque fait reste dans sa semaine.
+#[test]
+fn ac_p2_t6c_weekly_masks_small_topics() -> Result<(), Box<dyn std::error::Error>> {
+    let monday = 1_796_601_600_000_000;
+    let at = Timestamp::from_unix_micros;
+    let period = Period::ending_before(at(monday + 7 * 86_400_000_000)?, 1)?;
+    let mut resolved: Vec<_> = many("a", 5, 2, false).into_iter().map(|e| (monday, e)).collect();
+    resolved.extend(many("b", 4, 2, false).into_iter().map(|e| (monday, e)));
+    resolved.extend(many("a", 9, 7, false).into_iter().map(|e| (monday - 1, e)));
+    let resolved = resolved.into_iter().map(|(t, e)| at(t).map(|t| (t, e))).collect::<Result<Vec<_>, _>>()?;
+    let weeks = weekly(&period, &resolved, &[at(monday - 1)?]);
+    let [week] = weeks.as_slice() else { return Err("une semaine".into()) };
+    let medians: Vec<_> = week.medians.values().copied().collect();
+    assert_eq!(medians, [Some(2), None]);
+    assert!(week.load.is_empty());
     Ok(())
 }

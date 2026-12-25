@@ -15,6 +15,7 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError,
 use domain::authz::{can_manage_team, can_reply, can_see_agent_figures, can_see_reports};
 use domain::inbox::neutralize_bidi;
 use domain::report::{Channel, Period};
+use domain::report_improve::{ImproveWeek, Slot};
 use domain::report_mask::{Share, ShownWeek};
 use domain::{AgentId, Timestamp, limits};
 use sqlx::PgPool;
@@ -37,10 +38,13 @@ enum Table {
     Topics,
     Agents,
     Responses,
+    Exchanges,
+    Automation,
+    Load,
 }
 
 impl Table {
-    const ALL: [(Table, &'static str); 7] = [
+    const ALL: [(Table, &'static str); 10] = [
         (Table::Weeks, "weeks"),
         (Table::Channels, "channels"),
         (Table::Languages, "languages"),
@@ -48,6 +52,9 @@ impl Table {
         (Table::Topics, "topics"),
         (Table::Agents, "agents"),
         (Table::Responses, "responses"),
+        (Table::Exchanges, "exchanges"),
+        (Table::Automation, "automation"),
+        (Table::Load, "load"),
     ];
 }
 
@@ -279,6 +286,49 @@ fn by_response(tr: &i18n::Tr<'_>, used: &[ResponseUse], period: &Period, newest_
     Sheet { head, rows: used.iter().map(row).collect() }
 }
 
+fn code(tr: &i18n::Tr<'_>, value: Option<&str>) -> String {
+    value.map_or_else(|| tr.msg("reports-none"), neutralize_bidi)
+}
+
+/// Les tableaux de priorité 2 (F-REPORT-3) : échanges par thème, sujets à automatiser, charge par jour et 4 heures.
+/// `newest_first` : l'ordre des semaines à l'écran.
+fn improved(
+    tr: &i18n::Tr<'_>,
+    table: Table,
+    (weeks, candidates): &(Vec<ImproveWeek>, Vec<String>),
+    period: &Period,
+    newest_first: bool,
+) -> Sheet {
+    let c = Cells(tr);
+    if table == Table::Automation {
+        let rows = candidates.iter().map(|topic| vec![Cell::Text(code(tr, Some(topic)))]).collect();
+        return Sheet { head: vec![Head::Text(tr.msg("reports-topic"))], rows };
+    }
+    let mut columns: Vec<_> = period.each().zip(weeks).collect();
+    if newest_first {
+        columns.reverse();
+    }
+    let title = if table == Table::Load { "reports-slot" } else { "reports-topic" };
+    let mut head = vec![Head::Text(tr.msg(title))];
+    head.extend(columns.iter().map(|(week, _)| Head::Day(date(week.start_micros()))));
+    let row = |label: String, cell: &dyn Fn(&ImproveWeek) -> Cell| {
+        std::iter::once(Cell::Text(label)).chain(columns.iter().map(|(_, week)| cell(week))).collect()
+    };
+    let rows = if table == Table::Load {
+        let slots = (0..7_u8).flat_map(|day| (0..6_u8).map(move |band| Slot { day, band }));
+        let label = |slot: Slot| {
+            let from = slot.band * 4;
+            format!("{} {from:02}-{:02} h UTC", tr.msg(&format!("reports-day-{}", slot.day)), from + 4)
+        };
+        slots.map(|slot| row(label(slot), &|week| c.part(week.load.get(&slot).copied()))).collect()
+    } else {
+        let topics: BTreeSet<_> = weeks.iter().flat_map(|week| week.medians.keys()).collect();
+        let median = |topic, week: &ImproveWeek| c.count(week.medians.get(topic).copied().flatten());
+        topics.into_iter().map(|topic| row(code(tr, topic.as_deref()), &|week| median(topic, week))).collect()
+    };
+    Sheet { head, rows }
+}
+
 /// Le tableau demandé, sauf ceux des agents et des réponses types : ils se lisent autrement.
 fn by_week(tr: &i18n::Tr<'_>, table: Table, weeks: &[ShownWeek]) -> Sheet {
     let code = |value: &Option<String>| value.as_deref().map_or_else(|| tr.msg("reports-none"), neutralize_bidi);
@@ -289,7 +339,7 @@ fn by_week(tr: &i18n::Tr<'_>, table: Table, weeks: &[ShownWeek]) -> Sheet {
         Table::Languages => breakdown(tr, "reports-language", weeks, |w| &w.by_language, language),
         Table::Products => breakdown(tr, "reports-product", weeks, |w| &w.by_product, code),
         Table::Topics => breakdown(tr, "reports-topic", weeks, |w| &w.by_topic, code),
-        Table::Weeks | Table::Agents | Table::Responses => weekly(tr, weeks),
+        _ => weekly(tr, weeks),
     }
 }
 
@@ -377,6 +427,10 @@ pub(crate) async fn export(
         }
         if asked.table == Table::Responses {
             return Ok(by_response(&tr, &report::responses(ro, &cap, &period).await?, &period, false));
+        }
+        if matches!(asked.table, Table::Exchanges | Table::Automation | Table::Load) {
+            let found = report::improve(ro, &cap, &period).await?;
+            return Ok(improved(&tr, asked.table, &found, &period, false));
         }
         let weeks = report::shown(ro, &cap, &period, &state.service.get().sla).await?;
         let mut sheet = by_week(&tr, asked.table, &weeks);
@@ -521,18 +575,19 @@ pub(crate) async fn page(
             Ok(_) => Some(report::responses(ro, &cap, &period).await?),
             Err(_) => None,
         };
-        Ok(Some((report::shown(ro, &cap, &period, &state.service.get().sla).await?, agents, used)))
+        let better = report::improve(ro, &cap, &period).await?;
+        Ok(Some((report::shown(ro, &cap, &period, &state.service.get().sla).await?, agents, used, Some(better))))
     };
     let (found, refused) = match read.await {
         Ok(Some(found)) => (found, None),
-        Ok(None) => ((Vec::new(), None, None), Some("reports-unavailable")),
-        Err(ReportError::TooMany) => ((Vec::new(), None, None), Some("reports-too-many")),
+        Ok(None) => ((Vec::new(), None, None, None), Some("reports-unavailable")),
+        Err(ReportError::TooMany) => ((Vec::new(), None, None, None), Some("reports-too-many")),
         Err(error) => {
             tracing::error!(%error, "chiffres de l'équipe : erreur");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let (mut weeks, agents, used) = found;
+    let (mut weeks, agents, used, better) = found;
     // La dernière semaine d'abord : c'est elle qu'on vient lire, et sur un téléphone les autres défilent.
     weeks.reverse();
     let agents_title = if can_manage_team(&principal).is_ok() { "reports-by-agent" } else { "reports-mine" };
@@ -548,6 +603,10 @@ pub(crate) async fn page(
             Table::Responses => {
                 let sheet = by_response(tr, used.as_ref()?, &period, true);
                 (tr.msg("reports-by-response"), straight(tr, &sheet, None))
+            }
+            Table::Exchanges | Table::Automation | Table::Load => {
+                let sheet = improved(tr, table, better.as_ref()?, &period, true);
+                (tr.msg(&format!("reports-by-{name}")), straight(tr, &sheet, None))
             }
             _ => {
                 let (head, lines) = straight(tr, &by_week(tr, table, &weeks), None);

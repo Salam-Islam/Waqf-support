@@ -574,3 +574,22 @@ async fn ac_p2_t6c_response_use_shown_and_exported() -> R {
     assert!(!open(&app, "/reports", &viewer, "fr").await?.2.contains("id=\"responses\""));
     Ok(())
 }
+
+/// P2-T6c (F-REPORT-3.1, 3.3, 3.4) : les trois tableaux à l'écran et à l'export, observateur compris.
+#[tokio::test]
+async fn ac_p2_t6c_priority_two_tables_shown_and_exported() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (id, _) = signed_in(&pool, "Aicha", "agent").await?;
+    let (_, viewer) = signed_in(&pool, "Lina", "viewer").await?;
+    requests(&pool, 6, M + HOUR, "email", None, Some(&id)).await?;
+    let load = rows(&app, "?table=load&weeks=4", &viewer).await?;
+    assert_eq!((load.len(), load[1][0].as_str(), load[1][4].as_str()), (43, "lundi 00-04 h UTC", "6"));
+    let exchanges = rows(&app, "?table=exchanges&weeks=4", &viewer).await?;
+    assert_eq!((exchanges[1][4].as_str(), exchanges[1][3].as_str()), ("0", "moins de 5"));
+    assert_eq!(rows(&app, "?table=automation&weeks=4", &viewer).await?.len(), 1);
+    let page = open(&app, "/reports", &viewer, "fr").await?.2;
+    assert_eq!(screen(&page, "load")?[1][..2], ["lundi 00-04 h UTC".to_owned(), "6".to_owned()]);
+    assert!(page.contains("id=\"exchanges\"") && page.contains("id=\"automation\""));
+    Ok(())
+}
