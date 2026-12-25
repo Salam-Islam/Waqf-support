@@ -5,6 +5,7 @@ mod access_log;
 mod add_passkey;
 mod address;
 mod admin_audit;
+mod admin_catalogue;
 mod admin_emails;
 mod admin_gaps;
 mod admin_organisation;
@@ -600,6 +601,18 @@ fn build(
                 .post(admin_settings::save)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
+        .route(
+            "/admin/catalogue",
+            get(admin_catalogue::page)
+                .post(admin_catalogue::add)
+                .layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/catalogue/{id}",
+            post(admin_catalogue::save).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route("/admin/catalogue/{id}/retire", post(admin_catalogue::retire))
+        .route("/admin/catalogue/{id}/restore", post(admin_catalogue::restore))
         .route(
             "/admin/organisation",
             get(admin_organisation::page)

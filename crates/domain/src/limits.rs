@@ -1217,3 +1217,8 @@ pub const ARTICLE_FEEDBACK_MAX: i64 = 100_000;
 pub const ARTICLE_FEEDBACK_KEEP: Duration = Duration::from_hours(180 * 24);
 /// Derniers commentaires montrés à l'équipe sur la page d'un article.
 pub const ARTICLE_FEEDBACK_SHOWN: i64 = 20;
+
+/// Catalogue (P2-T33) : entrées d'une même sorte, retirées comprises, et rang d'affichage au plus. Recopiées dans les
+/// `CHECK` de la migration 0126 (le plafond par sorte est tenu par `store::catalogue`).
+pub const CATALOGUE_ITEMS_MAX: usize = 100;
+pub const CATALOGUE_POSITION_MAX: u16 = 999;

@@ -1065,6 +1065,10 @@ CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qu
 --   4. {"signature":"hmac-sha256:<hex>"} = HMAC-SHA-256(clé d'export, "audit-export-v1\n" || lignes 1 à 3).
 -- La vérification exige l'ancre attendue (last_hash du dernier export vérifié) : un export, même vide, se raccroche au précédent.
 -- Bornes de domain::limits : codes de 4 segments de 32 octets au plus, 16 détails à clé d'un segment, 100 000 lignes et 32 Mio par export.
+-- Catalogue des produits, plateformes et thèmes (P2-T33, migration 0126) : **Existe**. Vide au départ, jamais de DELETE.
+CREATE TABLE catalogue_items (id uuid PRIMARY KEY DEFAULT uuidv7(), kind text, slug text,  -- le code ; UNIQUE (kind, slug), figés
+  label_fr text, label_ar text, label_en text, position smallint, retired boolean, version bigint);  -- 100 par sorte, rang 0 à 999
+-- [DB] app_rw : SELECT, INSERT, UPDATE des libellés, du rang, du retrait et de la version ; app_ro : SELECT.
 ```
 
 ## Invariants de domaine (résumé, testés et en partie prouvés)
