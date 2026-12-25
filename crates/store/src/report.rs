@@ -398,3 +398,52 @@ async fn stock(ro: &PgPool, period: &Period) -> Result<Vec<StockCount>, ReportEr
     }
     Ok(stock)
 }
+
+/// Une réponse type active et ses insertions (F-REPORT-3.2), déjà masquées.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResponseUse {
+    pub title: String,
+    /// Une valeur par semaine de la période, dans l'ordre ; `None` : moins de `limits::REPORT_SMALL_COUNT`.
+    pub weeks: Vec<Option<u64>>,
+    /// Insérée au moins une fois pendant les `limits::REPORT_WEEKS_MAX` semaines qui finissent avec la période.
+    pub used_recently: bool,
+}
+
+/// Les réponses actives par titre (au plus `limits::RESPONSE_LIST_MAX`), avec leurs insertions par semaine.
+pub async fn responses(ro: &PgPool, _cap: &CanSeeReports, period: &Period) -> Result<Vec<ResponseUse>, ReportError> {
+    let weeks = i64::from(limits::REPORT_WEEKS_MAX);
+    let week = period.last().end_micros() - period.last().start_micros();
+    let start = period.end_micros() - weeks * week;
+    let rows: Vec<(String, String, Option<i64>, i64)> = sqlx::query_as(
+        "WITH r AS (SELECT id::text AS id, title FROM responses WHERE archived_at IS NULL
+                    ORDER BY lower(title), title, id LIMIT $4),
+              u AS (SELECT payload->>'response_id' AS id,
+                           div((extract(epoch FROM at) * 1000000)::numeric - $1, $3)::bigint AS slot
+                    FROM conversation_events WHERE type = 'ResponseInserted'
+                      AND at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
+                      AND at < 'epoch'::timestamptz + $2 * interval '1 microsecond')
+         SELECT r.id, r.title, u.slot, count(u.id) FROM r LEFT JOIN u ON u.id = r.id
+         GROUP BY r.id, r.title, u.slot ORDER BY lower(r.title), r.title, r.id",
+    )
+    .bind(start)
+    .bind(period.end_micros())
+    .bind(week)
+    .bind(i64::try_from(limits::RESPONSE_LIST_MAX).map_err(|_| ReportError::Corrupt)?)
+    .fetch_all(ro)
+    .await?;
+    let first = weeks - i64::from(period.weeks());
+    let mut found: Vec<(String, ResponseUse)> = Vec::new();
+    for (id, title, slot, count) in rows {
+        if found.last().is_none_or(|(last, _)| *last != id) {
+            let empty = vec![None; usize::from(period.weeks())];
+            found.push((id, ResponseUse { title, weeks: empty, used_recently: false }));
+        }
+        let (Some((_, response)), Some(slot)) = (found.last_mut(), slot) else { continue };
+        response.used_recently = true;
+        let count = u64::try_from(count).map_err(|_| ReportError::Corrupt)?;
+        if let Some(cell) = usize::try_from(slot - first).ok().and_then(|i| response.weeks.get_mut(i)) {
+            *cell = report_mask::count(count);
+        }
+    }
+    Ok(found.into_iter().map(|(_, response)| response).collect())
+}

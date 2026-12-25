@@ -508,3 +508,48 @@ async fn ac_p2_t6b_screen_follows_role() -> R {
     assert!(page.contains("ne sont pas disponibles") && !page.contains("<table"));
     Ok(())
 }
+
+/// P2-T6c (F-REPORT-3.2) : chaque réponse type active, ses insertions masquées sous 5, et celles jamais insérées ; un
+/// observateur, qui n'a pas la bibliothèque, ne les voit pas.
+#[tokio::test]
+async fn ac_p2_t6c_response_use_shown_and_exported() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (id, agent) = signed_in(&pool, "Aicha", "agent").await?;
+    let (_, viewer) = signed_in(&pool, "Lina", "viewer").await?;
+    requests(&pool, 1, M, "email", None, None).await?;
+    for (title, inserted, archived) in
+        [("Adhan", 6, false), ("Iqama", 2, false), ("Jamais", 0, false), ("Vieille", 7, true)]
+    {
+        sqlx::query(
+            "WITH r AS (INSERT INTO responses (title, scope, owner_id, verified_at, created_at, source_lang, archived_at)
+                        VALUES ($1, 'public', $2::uuid, now(), now(), 'fr', CASE WHEN $4 THEN now() END) RETURNING id)
+             INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+             SELECT c.id, 'ResponseInserted', jsonb_build_object('response_id', r.id::text, 'language', 'fr'), 'agent',
+                    'epoch'::timestamptz + $5 * interval '1 microsecond'
+             FROM r, conversations c, generate_series(1, $3)",
+        )
+        .bind(title)
+        .bind(&id)
+        .bind(inserted)
+        .bind(archived)
+        .bind(M + HOUR)
+        .execute(&pool)
+        .await?;
+    }
+    let got = rows(&app, "?table=responses&weeks=4", &agent).await?;
+    let head = &got[0];
+    assert_eq!((head.len(), head[0].as_str(), head[4].as_str()), (6, "Réponse type", "2026-12-07"));
+    let line = |title: &str| got.iter().find(|r| r[0] == title).map(|r| (r[4].clone(), r[5].clone()));
+    assert_eq!(line("Adhan"), Some(("6".into(), "oui".into())));
+    assert_eq!(line("Iqama"), Some(("moins de 5".into(), "oui".into())));
+    assert_eq!(line("Jamais"), Some(("moins de 5".into(), "non".into())));
+    assert_eq!(line("Vieille"), None);
+    let page = open(&app, "/reports", &agent, "fr").await?.2;
+    let shown = screen(&page, "responses")?;
+    // À l'écran, la dernière semaine d'abord.
+    assert_eq!(shown[1][..2], ["Adhan".to_owned(), "6".to_owned()]);
+    assert_eq!(status(&app, "?table=responses", &viewer).await?, StatusCode::FORBIDDEN);
+    assert!(!open(&app, "/reports", &viewer, "fr").await?.2.contains("id=\"responses\""));
+    Ok(())
+}
