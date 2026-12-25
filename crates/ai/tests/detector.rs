@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use ai::context::{ContextError, Question};
 use ai::detector::{Category, Detection, Detector, DetectorError, redact_checked};
+use ai::form::{Choices, Form};
 use ai::llm::{ChatRequest, LlmClient, LlmError, Reasoning};
 use ai::openai::{Endpoint, OpenAiCompatible, Thinking};
 use ai::personal::Known;
@@ -166,27 +167,32 @@ async fn ac_p6_t9_doubt_or_failure_sends_nothing() -> R {
     Ok(())
 }
 
+/// La relecture laisse une preuve ; même avec elle, un message ne part jamais vers un modèle externe (ADR 0026).
 #[tokio::test]
-async fn ac_p6_t9_external_profile_needs_the_check() -> R {
+async fn ac_p6_t9_external_profile_gets_only_the_form() -> R {
     let external = external()?;
     let new = |profile: &Profile, data| ChatRequest::new(profile, "consignes", data, 100, Reasoning::Off);
-    // Règles seules, même préparées pour le profil externe : refus. Le profil local s'en passe, comme avant.
     let rules = redact(&external, "Karim", &[])?;
-    assert_eq!(new(&external, &rules).err(), Some(LlmError::Unchecked));
     assert_eq!(redact_all(&external, &["Karim"], &[])?.first(), Some(&rules));
-    let unchecked = new(&Profile::local(), &rules)?;
-    // Contrôlé, même par un détecteur qui ne trouve rien : admis partout.
     let checked = redact_checked(&external, &["Karim"], &[], &Finder(&[])).await?;
     let checked = checked.first().ok_or("un texte par message")?;
-    assert_eq!(checked.text(), rules.text());
-    assert!(new(&Profile::local(), checked).is_ok());
-    let sendable = new(&external, checked)?;
+    assert_eq!((rules.is_checked(), checked.is_checked()), (false, true));
+    for data in [&rules, checked] {
+        assert_eq!(new(&external, data).err(), Some(LlmError::MessageNotAllowed));
+    }
+    let message = new(&Profile::local(), checked)?;
+    let form = Form::parse(
+        r#"{"topic":"ecran-noir","product":null,"language":"fr","version":null,"tried":[]}"#,
+        &Choices::new(&["ecran-noir"], &[], &[], &[])?,
+    )?;
+    let sendable = ChatRequest::from_form(&external, "consignes", &form, 100, Reasoning::Off)?;
+    assert!(ChatRequest::from_form(&Profile::local(), "consignes", &form, 100, Reasoning::Off).is_ok());
     // Une requête faite pour le modèle local ne part pas non plus par l'adaptateur externe : refus avant tout réseau
     // (port 1 : une connexion serait refusée).
     let endpoint = Endpoint::parse("https://127.0.0.1:1/v1")?;
     let client = OpenAiCompatible::new(&external, endpoint, "m", Some("cle-de-test".to_owned()), Thinking::NotSent)?;
-    assert_eq!(client.complete(&unchecked).await.err(), Some(LlmError::Unchecked));
-    assert_eq!(client.complete(&unchecked.capped(1)).await.err(), Some(LlmError::Unchecked));
+    assert_eq!(client.complete(&message).await.err(), Some(LlmError::MessageNotAllowed));
+    assert_eq!(client.complete(&message.capped(1)).await.err(), Some(LlmError::MessageNotAllowed));
     assert_eq!(client.complete(&sendable).await.err(), Some(LlmError::Unavailable));
     assert_eq!(client.complete(&sendable.capped(1)).await.err(), Some(LlmError::Unavailable));
     Ok(())

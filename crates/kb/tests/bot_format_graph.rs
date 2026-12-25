@@ -2,12 +2,16 @@
 //! sans valeur du fichier ; le format 1 se lit aussi, converti en graphe. Textes inventés.
 
 use domain::bot::graph::{
-    BlockId, BlockKind, Button, Channel, ConvertError, FlowId, FlowKind, GraphError, GraphOp, PromptCode, from_outline,
+    Block, BlockId, BlockKind, Button, Channel, ConvertError, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError,
+    GraphOp, PromptCode, from_outline,
 };
 use domain::bot::{Label, Message, Texts};
-use domain::response::AllowedLinks;
+use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
 use domain::{Locale, ResponseId, TagId};
-use kb::bot_format::{FormatError, GRAPH_FORMAT, GraphExchange, read, read_graph, write_graph};
+use kb::bot_format::{
+    CitedResponse, FormatError, GRAPH_FORMAT, GraphExchange, read, read_graph, read_graph_file, read_graph_for_compare,
+    read_graph_plan, write_graph, write_graph_plan,
+};
 use std::path::Path;
 
 #[cfg(test)]
@@ -340,4 +344,91 @@ proptest::proptest! {
         proptest::prop_assert_eq!(again.responses(), exchange.responses());
         proptest::prop_assert_eq!(write_graph(&again).unwrap(), written);
     }
+}
+
+#[test]
+fn ac_p5_t3_graph_plan_stored_without_responses() {
+    let exchange = read_graph(fixture(2).as_bytes(), &allowed(), &name()).unwrap();
+    let plan = write_graph_plan(exchange.draft().graph()).unwrap();
+    assert_eq!(&read_graph_plan(&plan).unwrap(), exchange.draft().graph());
+    assert!(!String::from_utf8(plan).unwrap().contains("\"title\""));
+    // Un fichier complet n'est pas un plan stocké, et le stockage ne lit que le format 2.
+    assert_eq!(read_graph_plan(fixture(2).as_bytes()), Err(FormatError::UncitedResponse));
+    assert_eq!(read_graph_plan(fixture(1).as_bytes()), Err(FormatError::UnknownFormat));
+    assert_eq!(read_graph_file(fixture(1).as_bytes(), &allowed()), Err(FormatError::UnknownFormat));
+    assert_eq!(read_graph_file(fixture(2).as_bytes(), &allowed()).as_ref(), Ok(&exchange));
+}
+
+/// Retour arrière : une ancienne version se compare même si un lien est sorti de la liste du jour ; graphe et textes
+/// rendus tels qu'écrits ; un fichier mal formé reste refusé.
+#[test]
+fn ac_p5_t3_rollback_compares_without_link_list() {
+    let id = ResponseId::parse("0193b5f0-0000-7000-8000-000000000001").unwrap();
+    let body = "Voir [l'article](https://aide.example.org/articles/connexion).";
+    let text = ResponseText::parse(body, TextKind::Common, &allowed()).unwrap();
+    let texts = vec![(Locale::parse("fr").unwrap(), text)];
+    let answer = CitedResponse { id, title: ResponseTitle::parse("Titre").unwrap(), official: false, texts };
+    let draft = GraphDraft::new(lone(vec![BlockKind::Answer(id)]), 0, 9, 2).unwrap();
+    let exchange = GraphExchange::new(draft, vec![answer]).unwrap();
+    let file = write_graph(&exchange).unwrap();
+    let other = AllowedLinks::parse(&["autre.example.org/page"]).unwrap();
+    assert!(read_graph_file(&file, &other).is_err());
+    let (graph, responses) = read_graph_for_compare(&file).unwrap();
+    assert_eq!(&graph, exchange.draft().graph());
+    assert_eq!(responses, [(id, vec![("fr".to_owned(), body.to_owned())])]);
+    assert!(read_graph_for_compare(b"{\"format\": 2}").is_err());
+}
+
+#[cfg(test)]
+fn lone(extra: Vec<BlockKind>) -> Graph {
+    let mut kinds = vec![BlockKind::Start { next: None }];
+    kinds.extend(extra);
+    let blocks = (1..).zip(kinds).map(|(n, kind)| Block { id: b(n), kind }).collect();
+    Graph::new(vec![Flow { id: FlowId::new(1).unwrap(), name: name(), kind: FlowKind::Default, blocks }]).unwrap()
+}
+
+/// Une seule limite pour écrire et relire (relecture de sécurité du 17 déc. 2026, G1) : ce que la lecture refuserait
+/// comme trop gros n'est jamais écrit.
+#[test]
+fn ac_p5_t3_write_refuses_what_read_refuses() {
+    let body = "字".repeat(domain::limits::BOT_ANSWER_MAX_CHARS);
+    let rid = |n: u32| ResponseId::parse(&format!("0193b5f0-0000-7000-8000-{n:012}")).unwrap();
+    let exchange = |answers: u32| {
+        let graph = lone((1..=answers).map(|n| BlockKind::Answer(rid(n))).collect());
+        let responses = (1..=answers).map(|n| CitedResponse {
+            id: rid(n),
+            title: ResponseTitle::parse("Réponse").unwrap(),
+            official: false,
+            texts: (b'a'..=b'z')
+                .map(|c| Locale::parse(&format!("q{}", c as char)).unwrap())
+                .map(|l| (l, ResponseText::parse(&body, TextKind::Common, &allowed()).unwrap()))
+                .collect(),
+        });
+        GraphExchange::new(GraphDraft::new(graph, 0, 200, 2).unwrap(), responses.collect()).unwrap()
+    };
+    let small = write_graph(&exchange(40)).unwrap();
+    assert_eq!(write_graph(&read_graph_file(&small, &allowed()).unwrap()).unwrap(), small);
+    // 60 réponses de 1 200 caractères en 26 langues : plus de 4 Mio.
+    assert_eq!(write_graph(&exchange(60)), Err(FormatError::TooLarge));
+}
+
+/// Poids des textes d'une langue : textes des blocs, boutons, et chaque réponse citée une fois, liens compris.
+#[test]
+fn ac_p5_t3_graph_text_bytes_counts_every_text() {
+    let fr = Locale::parse("fr").unwrap();
+    let say = |t: &str| Texts::new(vec![(fr, Message::parse(t).unwrap())]).unwrap();
+    let tap = |t: &str| Button { label: Texts::new(vec![(fr, Label::parse(t).unwrap())]).unwrap(), next: None };
+    let id = ResponseId::parse("0193b5f0-0000-7000-8000-000000000001").unwrap();
+    let graph = lone(vec![
+        BlockKind::Message { text: say("été"), next: None },
+        BlockKind::Buttons { text: say("abcd"), buttons: vec![tap("xy"), tap("z")] },
+        BlockKind::Answer(id),
+    ]);
+    let text = ResponseText::parse("[a](https://aide.example.org/articles/b)", TextKind::Common, &allowed()).unwrap();
+    let expected = 5 + 4 + 3 + text.template().len() + "aide.example.org".len() + "/articles/b".len();
+    let answer =
+        CitedResponse { id, title: ResponseTitle::parse("T").unwrap(), official: false, texts: vec![(fr, text)] };
+    let exchange = GraphExchange::new(GraphDraft::new(graph, 0, 9, 2).unwrap(), vec![answer]).unwrap();
+    assert_eq!(exchange.text_bytes(&fr), expected);
+    assert_eq!(exchange.text_bytes(&Locale::parse("en").unwrap()), 0);
 }

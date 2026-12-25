@@ -1,5 +1,6 @@
 //! Outils de test partagés : horloge et aléa simulés, base de test modèle (jamais utilisés en production).
 
+pub mod bot;
 pub mod db;
 pub mod erasure;
 

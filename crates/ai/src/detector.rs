@@ -3,7 +3,7 @@
 //! une panne, un délai dépassé ou une réponse invalide : une erreur, et rien ne part. Pas encore branché.
 //!
 //! [`Passed`] est la preuve de cette relecture : ce module seul la fabrique, le texte masqué puis la requête la portent, et
-//! ni [`crate::llm::ChatRequest::new`] ni l'adaptateur d'un profil externe n'acceptent une requête sans elle.
+//! elle ne suffit pas : vers un modèle externe, seule une fiche part ([`crate::form`], ADR 0026).
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -66,7 +66,7 @@ pub trait Detector {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Passed(());
 
-/// Comme [`crate::redact::redact_all`], avec le détecteur en second filet : le seul chemin vers un profil externe.
+/// Comme [`crate::redact::redact_all`], avec le détecteur en second filet.
 pub async fn redact_checked(
     profile: &Profile,
     inputs: &[&str],

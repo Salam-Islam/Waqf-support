@@ -115,6 +115,17 @@ pub enum Channel {
 }
 
 impl Channel {
+    pub const ALL: [Self; 3] = [Self::Email, Self::Widget, Self::Bot];
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Email => "email",
+            Self::Widget => "widget",
+            Self::Bot => "bot",
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Channel, ReportError> {
         match text {
             "email" => Ok(Channel::Email),

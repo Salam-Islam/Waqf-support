@@ -131,9 +131,9 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 
 | Table | Contenu | Garanties |
 |---|---|---|
-| `bot_draft` | Une seule ligne : plan et textes courts en attente, numéro de révision, format, version de départ | Bien formé à tout instant ; 512 Kio au plus |
+| `bot_draft` | Une seule ligne : graphe et textes courts en attente (format 2), numéro de révision, prochains identifiants, version de départ | Bien formé à tout instant ; 4 Mio au plus |
 | `bot_draft_ops` | Opérations depuis la version en ligne : code, cible, auteur, date, valeur précédente | Annuler son dernier geste ; nommer tous les auteurs d'un changement. Vidée à la mise en ligne |
-| `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, plan, **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application (droits SQL : ni UPDATE ni DELETE) |
+| `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, graphe avec **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application (droits SQL : ni UPDATE ni DELETE) |
 | `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt (motif ajouté en P5-T3b) | Au plus une version en ligne. État initial : aucune version, bot arrêté |
 | `bot_approvals` | Demandes d'accord en cours : empreinte visée, demandeur, approbateur | Un accord vaut pour une empreinte ; toute modification l'annule |
 | `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
@@ -164,7 +164,7 @@ opaque propre à la version, jamais son numéro.
 5. **Revenir à une version.** Copie du contenu d'une ancienne version sous un nouveau numéro, après revérification des liens et des coordonnées
    avec les listes du jour. Les écarts entre la version quittée et la version remise restent en attente, marqués « écartés par le retour
    arrière » ; la mise en ligne suivante les refuse tant qu'ils ne sont pas confirmés ou annulés un par un (annulé :
-   l'élément a repris exactement la valeur en ligne ; tout autre texte, même corrigé, se confirme). Les macros reviennent aussi.
+   l'élément a repris exactement la valeur en ligne ; tout autre texte, même corrigé, se confirme, et de même quand le bloc a changé de sorte ou de sorties). Les macros reviennent aussi.
    Le retour ne compte pas dans le quota des mises en ligne ; il a le sien, 10 par compte sur 24 heures écoulées.
 6. **Arrêter, relancer.** L'indicateur d'arrêt est posé puis levé ; la version désignée ne change pas. Pendant un arrêt, les rédacteurs peuvent
    mettre en place une version corrigée, servie seulement à la relance. L'écran de relance montre la différence entre la dernière version
@@ -203,14 +203,15 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   réponse absente de la bibliothèque est créée ; une réponse déjà citée par la version en ligne reçoit une nouvelle révision, sans effet avant
   la mise en ligne ; une réponse existante qui sert de macro sans être citée par le bot n'est pas modifiée et figure dans la liste des écarts à
   régler à la main. Rejouer le même import ne change rien.
-- La même limite de 512 Kio vaut à l'écriture : un bot dont le fichier des textes la dépasse est refusé comme trop gros dès la relecture,
+- La même limite de 4 Mio (`BOT_FILE_MAX_BYTES`) vaut à l'écriture, pour les changements en attente comme pour une version : le plus grand
+  graphe permis (600 blocs de neuf boutons) s'enregistre en français, arabe et anglais ; un geste qui la dépasse est refusé sans rien perdre ; un bot dont le fichier des textes la dépasse est refusé comme trop gros dès la relecture,
   puis à la mise en ligne et à la première version ; il n'est jamais mis en ligne pour être jugé illisible ensuite.
-- Un fichier de plus de 512 Kio, d'un format futur, avec une clé inconnue ou en double, ou mal formé, est refusé en bloc ; l'erreur ne répète
+- Un fichier de plus de 4 Mio, d'un format futur, avec une clé inconnue ou en double, ou mal formé, est refusé en bloc ; l'erreur ne répète
   aucune valeur du fichier.
 - Quand la source publique est réglée sur « exemple » (site d'essai), l'import refuse tout fichier qui n'est pas l'exemple.
 - « Partir du modèle » n'est offert que s'il n'existe ni version ni changement en attente ; le modèle passe la vérification.
 - **Export** : administrateur seul, avec clé d'accès, tracé, jamais mis en cache.
-- **Format 2** (graphe, ADR 0019) : `flows` (identifiant, nom, sorte `main` avec `trigger`, `default`, ou `sub` avec `exits`) et leurs `blocks` (identifiant, `type`, et seulement les champs de ce type : `next`, `text`, `buttons` avec `label` et `next`, `response`, `prompt`, `received`, `skipped`, `tag`, `flow`, `exits`, `exit`), puis `responses` comme au format 1. Le lecteur lit les formats 1 et 2 ; l'écrivain du format 2 vient une version après lui. La disposition sur le canevas n'est pas dans le fichier.
+- **Format 2** (graphe, ADR 0019) : `flows` (identifiant, nom, sorte `main` avec `trigger`, `default`, ou `sub` avec `exits`) et leurs `blocks` (identifiant, `type`, et seulement les champs de ce type : `next`, `text`, `buttons` avec `label` et `next`, `response`, `prompt`, `received`, `skipped`, `tag`, `flow`, `exits`, `exit`), puis `responses` comme au format 1. Le lecteur lit les formats 1 et 2 ; le stockage garde le format 2 (P5-T3e), l'export écrit encore le format 1. La disposition sur le canevas n'est pas dans le fichier.
 - La conversion de l'export privé d'un ancien outil vers ce format se fait **hors du dépôt**, sur le poste qui détient le contenu (P5-T9) : un
   convertisseur public décrirait la forme du contenu privé.
 

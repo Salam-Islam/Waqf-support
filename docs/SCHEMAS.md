@@ -910,6 +910,7 @@ erDiagram
     text name
     int position
     boolean enabled
+    bigint version
     text language
     conv_channel channel
     uuid tag_id FK
@@ -944,8 +945,8 @@ erDiagram
   }
 ```
 
-**Bot** (P5-T3a) : versions en ajout seul, un pointeur (une ligne, créée arrêtée et sans version), les changements en attente
-(une ligne, plan au format du fichier d'échange) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte) ;
+**Bot** (P5-T3a, format 2 depuis P5-T3e) : versions en ajout seul, un pointeur (une ligne, créée arrêtée et sans version), les changements en attente
+(une ligne, graphe au format du fichier d'échange, prochains identifiants de bloc `next_id` et de parcours `next_flow`) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte) ;
 les écarts marqués par le dernier retour arrière (P5-T3b4b), qui bloquent la mise en ligne tant qu'il en reste.
 
 ```mermaid
@@ -959,7 +960,6 @@ erDiagram
   bot_versions {
     bigint number PK
     text origin
-    text plan
     text texts
     bytea content_digest
     uuid author_id FK
@@ -976,6 +976,7 @@ erDiagram
     smallint id PK
     bigint revision
     bigint next_id
+    bigint next_flow
     text plan
     bigint base_version FK
   }
@@ -991,7 +992,10 @@ erDiagram
     bigint id PK
     bigint version FK
     text change
-    bigint topic
+    bigint flow
+    bigint block
+    text place
+    smallint button
     uuid response_id
     text lang
   }
@@ -1154,7 +1158,7 @@ Présent en partie seulement :
 - **Durées de conservation** (P2-T8b4) : le brut des emails et les fichiers envoyés ont leur réglage, éteint par défaut : `service_settings` (P2-T8a, `store::service_settings`), sinon `[retention]` ; l'anonymisation des vieilles conversations (P2-T8b5) n'existe pas.
 - **Lecture du journal d'audit** (P2-T24) : `/admin/audit` (capacité `CanReadAudit`, D18), `store::audit_read` au rôle `app_ro`. Lecture seule, sans export.
 - **Export d'un contact (RGPD)** : `store::contact_export` (capacité `CanExportPerson`), `export.json` et fichiers numérotés, audit `contact.exported` (format : DATA_MODEL). Deux voies : la commande du serveur `app contact-export`, dans un dossier neuf ; la page `/c/{numéro}/export` (D3 et ré-authentification « clé » pour cette personne, consommée avec l'audit), dans une archive `.zip` faite en mémoire (`store::zip`), bornée plus bas, une à la fois.
-- **Export complet de portabilité** (P2-T13a) : `store::full_export` (capacité `CanExportEverything`, D21) écrit les tables et le manifeste dans un dossier ; rien ne l'appelle encore, ni fichiers, ni import, ni écran.
+- **Export complet de portabilité** (P2-T13a, T13b) : `store::full_export` (capacité `CanExportEverything`, D21) écrit les tables, les contenus gardés et le manifeste dans un dossier privé, avec l'audit `data.exported` ; rien ne l'appelle encore, ni import, ni écran.
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
 - **Formulaire de contact** : ses règles (`domain::contact_form`), sa preuve de travail (`domain::proof_of_work`, clé `web::contact_challenge`) et l'usage unique d'un défi (`store::contact_form`, table `contact_form_challenges`, sans lien avec les autres) existent (P3-T1a), ainsi que la création de la demande en une transaction (`store::contact_form::create`, relances dans `contact_form_replies`, P3-T1b ; ses fichiers joints dans `attachments`, `domain::contact_files`, P3-T3d) ; l'accusé de réception et son lien de suivi (`tracking_tokens`, P3-T1c) partent par la tâche `accuses` si `form_ack_from` est réglé ; deux adresses publiques les appellent (`web::contact_form`, P3-T1d1), éteintes sauf `widget_enabled = true`, comme la page du formulaire qui les appelle (`web::contact_page`, P3-T2a), que le bouton posé sur un site ouvre dans un cadre (`waqf-bouton.js`, P3-T2b) et la page de suivi (`web::tracking_page`, `store::tracking`, P3-T3) : confirmer, « ce n'est pas moi » (indésirable au nom du système), répondre.
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
