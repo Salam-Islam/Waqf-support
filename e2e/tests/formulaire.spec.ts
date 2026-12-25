@@ -1,6 +1,7 @@
 // P3-T2a : la page du formulaire du site, sur un serveur où il est allumé (e2e/formulaire.toml), seule et dans le cadre d'un
 // site admis. La preuve de travail est la vraie, à sa difficulté normale. Au plus 10 envois : la limite du serveur par IP.
 import { execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
@@ -14,14 +15,14 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const [allowed, stranger] = [8099, 8098];
 
 const words = {
-  fr: { dir: "ltr", title: "Écrire au support", email: "Votre adresse email", message: "Votre message", files: "Fichiers (facultatif)", product: "Produit concerné (facultatif)", tv: "Télé de la mosquée", send: "Envoyer", done: "Demande envoyée" },
-  ar: { dir: "rtl", title: "راسل فريق الدعم", email: "عنوان بريدك الإلكتروني", message: "رسالتك", files: "ملفات (اختياري)", product: "المنتج المعني (اختياري)", tv: "تلفاز المسجد", send: "إرسال", done: "أُرسل طلبك" },
-  en: { dir: "ltr", title: "Write to support", email: "Your email address", message: "Your message", files: "Files (optional)", product: "Product concerned (optional)", tv: "Mosque TV", send: "Send", done: "Request sent" },
+  fr: { dir: "ltr", title: "Écrire au support", email: "Votre adresse email", message: "Votre message", files: "Fichiers (facultatif)", product: "Produit concerné (facultatif)", tv: "Télé de la mosquée", send: "Envoyer", done: "Demande envoyée", ask: "Est-ce bien votre demande ?", confirm: "Oui, c'est ma demande", confirmed: "C'est confirmé. Nous répondrons à votre adresse email, et ici.", team: "L'équipe du support", reply: "Ajouter un message", sent: "Votre message est bien arrivé." },
+  ar: { dir: "rtl", title: "راسل فريق الدعم", email: "عنوان بريدك الإلكتروني", message: "رسالتك", files: "ملفات (اختياري)", product: "المنتج المعني (اختياري)", tv: "تلفاز المسجد", send: "إرسال", done: "أُرسل طلبك", ask: "هل هذا طلبك؟", confirm: "نعم، هذا طلبي", confirmed: "تم التأكيد. سنرد عليك على بريدك الإلكتروني وهنا.", team: "فريق الدعم", reply: "أضف رسالة", sent: "وصلتنا رسالتك." },
+  en: { dir: "ltr", title: "Write to support", email: "Your email address", message: "Your message", files: "Files (optional)", product: "Product concerned (optional)", tv: "Mosque TV", send: "Send", done: "Request sent", ask: "Is this your request?", confirm: "Yes, this is my request", confirmed: "Confirmed. We will reply to your email address, and here.", team: "The support team", reply: "Add a message", sent: "Your message has arrived." },
 } as const;
 type Lang = keyof typeof words;
 
-async function fill(at: Page | FrameLocator, lang: Lang, message: string) {
-  await at.getByLabel(words[lang].email).fill("nadia@example.net");
+async function fill(at: Page | FrameLocator, lang: Lang, message: string, email = "nadia@example.net") {
+  await at.getByLabel(words[lang].email).fill(email);
   await at.getByLabel(words[lang].message, { exact: true }).fill(message);
 }
 
@@ -44,7 +45,8 @@ test.beforeAll(async ({ request }) => {
   }
 });
 
-async function looks(page: Page, info: TestInfo, lang: keyof typeof words) {
+// Contrôle d'une page à l'écran : ni défaut d'accessibilité, ni débordement, et une capture ; `problems` : la console.
+function watch(page: Page, info: TestInfo) {
   const problems: string[] = [];
   page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
   page.on("pageerror", (error) => problems.push(String(error)));
@@ -55,6 +57,11 @@ async function looks(page: Page, info: TestInfo, lang: keyof typeof words) {
     expect(overflow, `${shot} : rien ne déborde`).toBeLessThanOrEqual(0);
     await page.screenshot({ path: info.outputPath(`formulaire-${shot}.png`), fullPage: true });
   };
+  return { problems, checked };
+}
+
+async function looks(page: Page, info: TestInfo, lang: Lang) {
+  const { problems, checked } = watch(page, info);
   const w = words[lang];
   for (const width of [1440, 360]) {
     for (const colorScheme of ["light", "dark"] as const) {
@@ -70,17 +77,6 @@ async function looks(page: Page, info: TestInfo, lang: keyof typeof words) {
       await checked(`${lang}-${width}-${colorScheme}-refus`);
     }
   }
-  const message = `Demande inventée ${lang}`;
-  await fill(page, lang, message);
-  await page.getByLabel(w.product).selectOption({ label: w.tv });
-  await page.getByLabel(w.files).setInputFiles({ name: "écran.png", mimeType: "image/png", buffer: png });
-  await checked(`${lang}-rempli`);
-  await page.getByRole("button", { name: w.send }).click();
-  await expect(page.getByRole("region", { name: w.done })).toBeFocused();
-  await expect(page.locator("form")).toBeHidden();
-  await checked(`${lang}-envoye`);
-  expect(sql(`SELECT c.channel, c.product, a.filename FROM messages m JOIN conversations c ON c.id = m.conversation_id
-              JOIN attachments a ON a.message_id = m.id WHERE m.body_text = '${message}'`)).toBe("widget|tv|écran.png");
   expect(problems).toEqual([]);
   expect(await page.context().cookies()).toEqual([]);
 }
@@ -89,6 +85,81 @@ async function looks(page: Page, info: TestInfo, lang: keyof typeof words) {
 test("ac_p3_t2_rtl_snapshot_fr", async ({ page }, info) => looks(page, info, "fr"));
 test("ac_p3_t2_rtl_snapshot_ar", async ({ page }, info) => looks(page, info, "ar"));
 test("ac_p3_t2_rtl_snapshot_en", async ({ page }, info) => looks(page, info, "en"));
+
+// Ce que l'accusé de réception et l'équipe font hors de la page, écrit en base car aucun email ne part ici : le lien de suivi
+// (la base ne garde que son empreinte), puis une réponse déjà partie, qui met la demande en attente de la personne.
+// `noAck` : l'adresse a déjà eu son accusé du jour ; la tâche de fond n'en écrit pas un autre, qui révoquerait ce lien.
+const noAck = (email: string) =>
+  sql(`INSERT INTO outbox (kind, idempotency_key, payload, recipient, sent_at) VALUES ('ack_email', 'ack:${randomBytes(16).toString("hex")}', '{}', '${email}', now())`);
+function track(conversation: string) {
+  const token = randomBytes(16);
+  sql(`INSERT INTO tracking_tokens (token_hash, conversation_id, created_at, expires_at)
+       VALUES ('\\x${createHash("sha256").update(token).digest("hex")}', '${conversation}', now(), now() + interval '90 days')`);
+  return `/w/v1/track/${token.toString("hex")}`;
+}
+function answer(conversation: string, text: string) {
+  // Compte en lecture seule : la répartition ne lui donne aucune des demandes des autres essais.
+  sql(`INSERT INTO agents (email, display_name, role) VALUES ('amina@example.org', 'Amina', 'viewer') ON CONFLICT DO NOTHING;
+       INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+       SELECT '${conversation}', 'public_reply', id, '${text}', 'sent' FROM agents WHERE email = 'amina@example.org';
+       UPDATE conversations SET status = 'pending', status_since = now() WHERE id = '${conversation}'`);
+}
+
+// De l'envoi à la réponse, dans chaque langue : la demande, son produit et son fichier ; le lien, l'adresse confirmée ; la
+// réponse de l'équipe, puis celle de la personne, dans la même demande.
+test("ac_p3_t3_widget_e2e_fr_ar_en", async ({ browser }, info) => {
+  test.slow();
+  for (const lang of ["fr", "ar", "en"] as const) {
+    await test.step(lang, async () => {
+      const w = words[lang];
+      const context = await browser.newContext({ baseURL: "http://localhost:8081", locale: lang, colorScheme: "dark", viewport: { width: 360, height: 800 } });
+      const page = await context.newPage();
+      const { problems, checked } = watch(page, info);
+      const [message, theirs, more] = ["Demande", "Réponse", "Suite"].map((what) => `${what} inventée ${lang}`) as [string, string, string];
+
+      const email = `suivi-${lang}@example.net`;
+      noAck(email);
+      await page.goto(`/w/v1/form?lang=${lang}`);
+      await fill(page, lang, message, email);
+      await page.getByLabel(w.product).selectOption({ label: w.tv });
+      await page.getByLabel(w.files).setInputFiles({ name: "écran.png", mimeType: "image/png", buffer: png });
+      await checked(`${lang}-rempli`);
+      await page.getByRole("button", { name: w.send }).click();
+      await expect(page.getByRole("region", { name: w.done })).toBeFocused();
+      await expect(page.locator("form")).toBeHidden();
+      await checked(`${lang}-envoye`);
+      const [id, ...kept] = sql(`SELECT c.id, c.channel, c.product, a.filename FROM messages m
+        JOIN conversations c ON c.id = m.conversation_id JOIN attachments a ON a.message_id = m.id WHERE m.body_text = '${message}'`).split("|");
+      expect(kept).toEqual(["widget", "tv", "écran.png"]);
+      const conversation = id as string;
+
+      const link = track(conversation);
+      await page.goto(link);
+      await expect(page.locator("html")).toHaveAttribute("dir", w.dir);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(w.ask);
+      await expect(page.getByRole("listitem")).toContainText(message);
+      await checked(`${lang}-lien`);
+      await page.getByRole("button", { name: w.confirm }).click();
+      await expect(page.getByRole("status")).toHaveText(w.confirmed);
+
+      answer(conversation, theirs);
+      await page.goto(link);
+      await expect(page.getByRole("listitem")).toContainText([message, theirs]);
+      await expect(page.getByRole("listitem").nth(1)).toContainText(w.team);
+      await page.getByLabel(w.reply).fill(more);
+      await page.getByRole("button", { name: w.send }).click();
+      await expect(page.getByRole("status")).toHaveText(w.sent);
+      await expect(page.getByRole("listitem")).toContainText([message, theirs, more]);
+      await checked(`${lang}-suivi`);
+      expect(sql(`SELECT c.status, c.confirmed_email, count(*) FROM conversations c JOIN messages m ON m.conversation_id = c.id
+                  WHERE c.id = '${conversation}' GROUP BY c.id`)).toBe(`open|${email}|3`);
+
+      expect(problems).toEqual([]);
+      expect(await context.cookies()).toEqual([]);
+      await context.close();
+    });
+  }
+});
 
 // AC-WIDGET-5 : rien n'est gardé, ni chez le site hôte, ni dans la page ; un site qui n'est pas admis ne peut pas la montrer.
 test("ac_p3_t1_no_host_storage_e2e", async ({ page, context }) => {
