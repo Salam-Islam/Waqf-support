@@ -7,6 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::BulletinId;
+use domain::authz::can_bulk_reply;
 use domain::bulletin::{
     BulletinError, BulletinState, BulletinText, ExpectedHours, Phase, Severity, symptoms as parse_symptoms,
 };
@@ -82,6 +83,7 @@ struct Row {
     state: &'static str,
     draft: bool,
     live: bool,
+    closed: bool,
     /// En ligne et non échu : son avancement peut changer.
     running: bool,
 }
@@ -93,6 +95,8 @@ struct BulletinsPage<'a> {
     nav: Nav,
     csrf_token: String,
     may_publish: bool,
+    /// Répondre aux demandes liées à un bulletin clos (D24).
+    may_reply: bool,
     rows: Vec<Row>,
     fields: Vec<Field>,
     severities: [(u8, bool); 4],
@@ -126,7 +130,7 @@ fn own<'b>(tr: &i18n::Tr<'_>, bulletin: &'b Bulletin) -> Option<&'b (Locale, Bul
     bulletin.texts.iter().find(|(lang, _)| lang.as_str() == tr.lang()).or_else(|| bulletin.texts.first())
 }
 
-fn title(tr: &i18n::Tr<'_>, bulletin: &Bulletin) -> String {
+pub(crate) fn title(tr: &i18n::Tr<'_>, bulletin: &Bulletin) -> String {
     own(tr, bulletin).map(|(_, text)| text.title.as_str().to_owned()).unwrap_or_default()
 }
 
@@ -155,6 +159,7 @@ fn row(tr: &i18n::Tr<'_>, bulletin: &Bulletin, now: Timestamp) -> Option<Row> {
         state: state_key(bulletin.state, now),
         draft: bulletin.state == BulletinState::Draft,
         live: matches!(bulletin.state, BulletinState::Live { .. }),
+        closed: bulletin.state == BulletinState::Resolved,
         running: bulletin.state.served(now),
     })
 }
@@ -187,7 +192,19 @@ async fn show(state: &AppState, headers: &HeaderMap, editor: &Editor, said: Said
         let hours = typed.hours.parse().unwrap_or(24);
         let durations = DURATIONS.map(|(h, key)| (h, key, h == hours)).to_vec();
         let may_publish = editor.publish.is_some();
-        render(&BulletinsPage { tr, nav, csrf_token, may_publish, rows, fields, severities, durations, said })
+        let may_reply = can_bulk_reply(&editor.principal).is_ok();
+        render(&BulletinsPage {
+            tr,
+            nav,
+            csrf_token,
+            may_publish,
+            may_reply,
+            rows,
+            fields,
+            severities,
+            durations,
+            said,
+        })
     });
     with_status(page.await, refused)
 }

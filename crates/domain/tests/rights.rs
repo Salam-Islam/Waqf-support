@@ -280,6 +280,13 @@ fn ac_p5_t14_extras_in_effect_list() {
     let acting: Vec<Extra> = Extra::ALL.into_iter().filter(|extra| extra.in_effect()).collect();
     assert_eq!(
         acting,
-        [Extra::EditBot, Extra::EditHelpCenter, Extra::PublishHelpCenter, Extra::SharedMacros, Extra::TagCatalog]
+        [
+            Extra::EditBot,
+            Extra::EditHelpCenter,
+            Extra::PublishHelpCenter,
+            Extra::SharedMacros,
+            Extra::TagCatalog,
+            Extra::BulkReply
+        ]
     );
 }

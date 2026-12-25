@@ -1109,6 +1109,10 @@ pub const BULLETIN_FORM_MAX_BYTES: usize = 256 * KIB;
 pub const BULLETIN_FORM_MAX_FIELDS: usize = 64;
 /// Réponse groupée (P4-T4c) : demandes montrées et envoyées par geste au plus ; le reste vient au geste suivant.
 pub const BULLETIN_REPLY_BATCH_MAX: usize = BULK_PICKS_MAX;
+/// Une case par demande, au plus autant de langues, le geste et le compte montré.
+pub const BULLETIN_REPLY_FORM_MAX_FIELDS: usize = 2 * BULLETIN_REPLY_BATCH_MAX + 4;
+/// Un texte de `REPLY_MAX_CHARS` dans chacune de quatre langues, encodé (l'arabe prend 6 octets par lettre).
+pub const BULLETIN_REPLY_FORM_MAX_BYTES: usize = 512 * KIB;
 
 // Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;

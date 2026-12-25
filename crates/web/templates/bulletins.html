@@ -33,6 +33,9 @@
 {%- endfor %}
 </details>
 {%- endif %}
+{%- if may_reply && r.closed %}
+<p><a href="/kb/bulletins/{{ r.id }}/reply" aria-describedby="name-{{ r.id }}">{{ tr.msg("kb-bulletin-reply") }}</a></p>
+{%- endif %}
 {%- if may_publish && (r.draft || r.live) %}
 <div class="gestes-article">
 {%- if r.draft || r.running %}

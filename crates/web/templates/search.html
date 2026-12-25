@@ -34,6 +34,9 @@
 {%- if let Some((did, changed, same)) = report %}
 <p id="bulk-result" role="status">{{ tr.msg(did) }} {{ changed }} · {{ tr.msg("search-bulk-same") }} {{ same }}</p>
 {%- endif %}
+{%- for (id, name) in to_answer %}
+<p class="hint"><a href="/kb/bulletins/{{ id }}/reply">{{ tr.msg("kb-bulletin-reply") }}</a> : <bdi>{{ name }}</bdi></p>
+{%- endfor %}
 <div class="colonnes">
 <div class="col resultats">
 {%- if groups.is_empty() && error.is_none() %}

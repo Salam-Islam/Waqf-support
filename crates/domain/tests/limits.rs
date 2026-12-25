@@ -412,5 +412,6 @@ fn ac_p5_t3_key_lockout_is_24_hours() {
 /// P4-T4c : réponse groupée d'un bulletin.
 #[test]
 fn ac_p4_t4_group_reply_limits() {
-    assert_eq!(limits::BULLETIN_REPLY_BATCH_MAX, 50);
+    assert_eq!((limits::BULLETIN_REPLY_BATCH_MAX, limits::BULLETIN_REPLY_FORM_MAX_FIELDS), (50, 104));
+    assert_eq!(limits::BULLETIN_REPLY_FORM_MAX_BYTES, 524_288);
 }
