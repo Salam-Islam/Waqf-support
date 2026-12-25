@@ -12,9 +12,12 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
 mod graph;
-pub use graph::{GRAPH_FORMAT, GraphExchange, read_graph, write_graph};
+pub use graph::{
+    GRAPH_FORMAT, GraphExchange, read_graph, read_graph_file, read_graph_for_compare, read_graph_plan, write_graph,
+    write_graph_plan,
+};
 
-/// Format écrit par cette version. Chaque format garde un fichier doré dans `crates/kb/tests/fixtures/`.
+/// Format du plan indenté, encore lu et écrit pour les échanges ; le stockage n'écrit que [`GRAPH_FORMAT`]. Chaque format garde un fichier doré dans `crates/kb/tests/fixtures/`.
 pub const FORMAT: u32 = 1;
 
 /// Pourquoi un fichier est refusé. Ligne et colonne seulement : aucune valeur du fichier.
@@ -123,12 +126,17 @@ impl Exchange {
             let topics: usize = theme.topics().iter().map(|topic| label(&topic.label)).sum();
             label(&theme.label) + message(&theme.message) + topics
         });
-        let texts = self.responses.iter().flat_map(|r| &r.texts).filter(|(l, _)| l == locale).map(|(_, text)| {
-            let links: usize = text.links().iter().map(|link| link.host().len() + link.path().len()).sum();
-            text.template().len() + links
-        });
-        message(self.outline.welcome()) + themes.sum::<usize>() + texts.sum::<usize>()
+        message(self.outline.welcome()) + themes.sum::<usize>() + cited_bytes(&self.responses, locale)
     }
+}
+
+/// Octets des textes de ces réponses dans cette langue, liens compris.
+fn cited_bytes(responses: &[CitedResponse], locale: &Locale) -> usize {
+    let texts = responses.iter().flat_map(|r| &r.texts).filter(|(l, _)| l == locale).map(|(_, text)| {
+        let links: usize = text.links().iter().map(|link| link.host().len() + link.path().len()).sum();
+        text.template().len() + links
+    });
+    texts.sum()
 }
 
 /// Les réponses triées par identifiant, leurs textes triés par langue ; une langue en double, plus de
@@ -259,22 +267,8 @@ fn json_error(e: &serde_json::Error) -> FormatError {
     }
 }
 
-/// Écrit le plan seul (sans réponses), compact, pour le stockage des changements en attente (P5-T3a) ; refusé
-/// au-delà de `BOT_FILE_MAX_BYTES` pour rester relisible par [`read_plan`].
-pub fn write_plan(outline: &Outline) -> Result<Vec<u8>, FormatError> {
-    let mut file = file(outline);
-    file.responses.clear();
-    bounded(serde_json::to_vec(&file).map_err(|_| FormatError::Write)?)
-}
-
 fn bounded(bytes: Vec<u8>) -> Result<Vec<u8>, FormatError> {
     if bytes.len() > limits::BOT_FILE_MAX_BYTES { Err(FormatError::TooLarge) } else { Ok(bytes) }
-}
-
-/// Relit un plan écrit par [`write_plan`] ; son prochain identifiant suit le plus grand du plan (un plancher).
-pub fn read_plan(bytes: &[u8]) -> Result<Outline, FormatError> {
-    let (outline, responses) = parse(bytes)?;
-    if responses.is_empty() { Ok(outline) } else { Err(FormatError::UncitedResponse) }
 }
 
 /// Lit un fichier d'échange ; les liens des réponses sont relus avec la liste autorisée du jour. Le prochain
@@ -313,15 +307,6 @@ fn cited(
 
 /// Une réponse citée et ses textes par code de langue, tels qu'écrits.
 pub type RawResponse = (ResponseId, Vec<(String, String)>);
-
-/// Le plan et le texte de chaque réponse par code de langue, tels qu'écrits, sans relire les liens : pour comparer deux
-/// versions (retour arrière, P5-T3b4b), jamais pour servir ni mettre en ligne.
-pub fn read_for_compare(bytes: &[u8]) -> Result<(Outline, Vec<RawResponse>), FormatError> {
-    let (outline, files) = parse(bytes)?;
-    let responses =
-        files.into_iter().map(|r| Ok((response_id(&r.id)?, r.texts.0))).collect::<Result<_, FormatError>>()?;
-    Ok((outline, responses))
-}
 
 /// Le plan et les réponses du fichier, encore à vérifier.
 fn parse(bytes: &[u8]) -> Result<(Outline, Vec<ResponseFile>), FormatError> {
@@ -448,7 +433,7 @@ mod tests {
     use domain::limits::BOT_FILE_MAX_BYTES;
 
     #[test]
-    fn ac_p5_t3_plan_written_within_file_limit() {
+    fn ac_p5_t3_file_written_within_limit() {
         assert_eq!(bounded(vec![b' '; BOT_FILE_MAX_BYTES]).map(|b| b.len()), Ok(BOT_FILE_MAX_BYTES));
         assert_eq!(bounded(vec![b' '; BOT_FILE_MAX_BYTES + 1]), Err(FormatError::TooLarge));
     }

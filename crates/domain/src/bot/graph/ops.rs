@@ -122,6 +122,28 @@ impl GraphOp {
             Self::RestoreExit { .. } => "restore_exit",
         }
     }
+
+    /// Bloc ou parcours visé, pour le journal des gestes ; le code dit lequel des deux. Rien pour un nouveau parcours.
+    pub fn target(&self) -> Option<u32> {
+        match self {
+            Self::NewFlow { .. } => None,
+            Self::RemoveBlock { id } | Self::SetBlock { id, .. } | Self::Link { from: id, .. } => Some(id.0),
+            Self::RestoreBlock { block, .. } => Some(block.id.0),
+            Self::RestoreFlow { flow, .. } => Some(flow.id.0),
+            Self::NewBlock { flow, .. }
+            | Self::RemoveFlow { id: flow }
+            | Self::SetFlow { id: flow, .. }
+            | Self::MoveFlow { id: flow, .. }
+            | Self::NewExit { flow, .. }
+            | Self::RemoveExit { flow, .. }
+            | Self::RestoreExit { flow, .. } => Some(flow.0),
+        }
+    }
+
+    /// Inverse d'un retrait : ne vient que de la pile d'annulation du serveur, jamais d'une requête.
+    pub fn is_restore(&self) -> bool {
+        matches!(self, Self::RestoreBlock { .. } | Self::RestoreFlow { .. } | Self::RestoreExit { .. })
+    }
 }
 
 /// Graphe en attente, son numéro de révision et les prochains identifiants : un geste accepté avance la révision d'un,
