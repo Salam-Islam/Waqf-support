@@ -19,8 +19,10 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::audit;
 use crate::bot::{self, BotStoreError};
+use crate::bot_key::{self, BotKey};
 use crate::bot_rollback;
 use crate::responses::{self, LateTranslation, ResponsesError};
+use crate::sessions::ReauthPurpose;
 
 /// Empreinte du contenu d'une future version : langues servies, graphe et textes des réponses citées dans ces langues.
 /// Elle se répète pour un même contenu (retour arrière, BOT §5).
@@ -35,7 +37,11 @@ impl ContentDigest {
 
     /// Empreinte écrite en 64 caractères hexadécimaux minuscules (celle que montre la relecture).
     pub fn parse_hex(text: &str) -> Result<Self, BotStoreError> {
-        let bytes = data_encoding::HEXLOWER.decode(text.as_bytes()).map_err(|_| BotStoreError::Corrupt)?;
+        Self::from_stored(&data_encoding::HEXLOWER.decode(text.as_bytes()).map_err(|_| BotStoreError::Corrupt)?)
+    }
+
+    /// Empreinte lue dans `bot_versions.content_digest`.
+    pub(crate) fn from_stored(bytes: &[u8]) -> Result<Self, BotStoreError> {
         Ok(Self(<[u8; 32]>::try_from(bytes).map_err(|_| BotStoreError::Corrupt)?))
     }
 
@@ -224,18 +230,19 @@ pub struct Publish {
 }
 
 /// Met en ligne les changements en attente, dans une seule transaction : verrou sur le pointeur, rejeu, révision lue,
-/// relecture refaite, empreinte comparée à celle montrée, quota, version avec copie des textes, pointeur déplacé sans
+/// relecture refaite, empreinte comparée à celle montrée, clé d'accès signée pour elle ([`bot_key`]), quota, version avec copie des textes, pointeur déplacé sans
 /// changer l'état (arrêté le reste), gestes vidés, alerte à chaque administrateur, audit. Rend le numéro de la version.
 pub async fn publish(
     conn: &mut PgConnection,
     editor: &CanPublishBot,
+    key: BotKey<'_>,
     ask: Publish,
     allowed: &AllowedLinks,
     now: Timestamp,
 ) -> Result<u64, BotStoreError> {
     let (op, seen) = (ask.op, ask.seen.digest);
     for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
-        match publish_once(conn, editor, ask.clone(), allowed, now).await {
+        match publish_once(conn, editor, key, ask.clone(), allowed, now).await {
             // Chaîne d'audit, pointeur ou brouillon changés par une autre transaction depuis l'instantané : tout est rejoué.
             Err(BotStoreError::Busy) => {}
             // Même opération envoyée deux fois en même temps : la seconde a attendu le verrou, puis trouvé la version écrite.
@@ -270,6 +277,7 @@ pub(crate) async fn replayed(
 async fn publish_once(
     conn: &mut PgConnection,
     editor: &CanPublishBot,
+    key: BotKey<'_>,
     ask: Publish,
     allowed: &AllowedLinks,
     now: Timestamp,
@@ -307,6 +315,8 @@ async fn publish_once(
     if content != seen {
         return Err(BotStoreError::Changed);
     }
+    // Signature liée à l'empreinte recalculée ici, pas à celle de la requête.
+    bot_key::require(&mut tx, editor.agent(), key, ReauthPurpose::BotPublish(content), now).await?;
     // Écarts d'un retour arrière ni annulés ni confirmés : ils seraient remis en ligne sans que personne l'ait voulu.
     let kept = bot_rollback::kept_marks(&mut tx, &copy.languages, copy.texts.as_bytes()).await?;
     quota(&mut tx, editor.agent(), "publish", limits::BOT_PUBLISH_PER_DAY_MAX, now).await?;

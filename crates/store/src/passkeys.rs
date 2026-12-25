@@ -6,6 +6,7 @@ use domain::{AgentId, EmailAddress, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Postgres, Transaction};
 
+use crate::agents;
 use crate::audit;
 use crate::sessions::{self, SessionError};
 
@@ -105,6 +106,7 @@ pub async fn add(
     .bind(now.as_unix_micros())
     .execute(&mut *conn)
     .await?;
+    agents::security_changed(conn, agent, now).await?;
     let key =
         data_encoding::HEXLOWER.encode(&Sha256::digest([b"agent.passkey_added:".as_slice(), credential_id].concat()));
     sqlx::query(

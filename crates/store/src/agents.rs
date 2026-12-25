@@ -30,6 +30,26 @@ impl NewAgent {
     }
 }
 
+/// Note un changement de sécurité du compte : clé d'accès ajoutée, code de secours utilisé, rôle changé, droit en plus
+/// coché. Il bloque les gestes du bot à clé d'accès pendant `limits::BOT_KEY_LOCKOUT` (G6). La création compte par la
+/// valeur par défaut de la colonne. La date n'avance que vers l'avant.
+pub(crate) async fn security_changed(
+    conn: &mut PgConnection,
+    agent: AgentId,
+    now: Timestamp,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE agents SET security_changed_at = greatest(security_changed_at,
+                to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond')
+         WHERE id = $1::uuid",
+    )
+    .bind(agent.to_string())
+    .bind(now.as_unix_micros())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 pub async fn create_with_passkey(
     tx: &mut Transaction<'_, Postgres>,
     invitation: AcceptedInvitation,

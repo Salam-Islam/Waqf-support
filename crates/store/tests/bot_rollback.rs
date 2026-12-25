@@ -12,12 +12,25 @@ use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
+use store::bot_key::BotKey;
 use store::bot_live::{self, Loaded};
 use store::bot_review::{self, ContentDigest};
 use store::bot_rollback::{self, Rollback};
 use store::responses::{Editor, ResponsesError};
+use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Jeton brut des signatures de ces tests.
+const TOKEN: [u8; 32] = [7; 32];
+
+/// Session de `agent`, dont la clé d'accès vient de signer pour `purpose`.
+async fn sign(pool: &PgPool, agent: &str, purpose: ReauthPurpose) -> Result<SessionHash, BotStoreError> {
+    let session = SessionHash::of_token(&Sha256::digest(agent).into());
+    let token = ReauthTokenHash::of(&TOKEN, purpose);
+    testkit::bot::signed(pool, agent, session.as_bytes(), token.as_bytes(), NOW).await?;
+    Ok(session)
+}
 
 const KB: &str = "0190a8f0-0000-7000-8000-00000000000a";
 const ADMIN: &str = "0190a8f0-0000-7000-8000-00000000000c";
@@ -95,17 +108,23 @@ async fn publish_in(pool: &PgPool, n: u32, served: &[Locale]) -> Result<u64, Bot
         seen,
         note: Message::parse("Mise en ligne.").map_err(|_| BotStoreError::Corrupt)?,
     };
-    bot_review::publish(&mut conn, &publisher().map_err(fail)?, ask, &allowed, now().map_err(fail)?).await
+    let content = ask.seen.digest.unwrap_or(ContentDigest::parse_hex(&"00".repeat(32))?);
+    let session = sign(pool, KB, ReauthPurpose::BotPublish(content)).await?;
+    let key = BotKey { session: &session, token: &TOKEN };
+    bot_review::publish(&mut conn, &publisher().map_err(fail)?, key, ask, &allowed, now().map_err(fail)?).await
 }
 
 /// Comptes, réponse citée, version 1 (commande du serveur), puis version 2 : sujet 2 renommé et texte de R1 changé.
 async fn setup(pool: &PgPool) -> R {
     for (id, role) in [(KB, "agent"), (ADMIN, "admin")] {
-        sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
-            .bind(id)
-            .bind(role)
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            "INSERT INTO agents (id, email, display_name, role, security_changed_at)
+             VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role, to_timestamp(0))",
+        )
+        .bind(id)
+        .bind(role)
+        .execute(pool)
+        .await?;
     }
     let mut conn = pool.acquire().await?;
     bot::start(&mut conn, &editor()?, op(1)?, &plan()?, now()?).await?;
@@ -150,10 +169,12 @@ async fn rollback_with(
         seen,
         note: Message::parse("Retour.").map_err(|_| BotStoreError::Corrupt)?,
     };
+    let session = sign(pool, KB, ReauthPurpose::BotRollback(seen)).await?;
     bot_rollback::rollback(
         &mut conn,
         Some(&mut reader),
         &publisher().map_err(fail)?,
+        BotKey { session: &session, token: &TOKEN },
         ask,
         allowed,
         now().map_err(fail)?,
@@ -321,7 +342,10 @@ async fn confirm(pool: &PgPool, id: i64) -> Result<(), BotStoreError> {
 async fn confirm_seen(pool: &PgPool, id: i64, seen: u64) -> Result<(), BotStoreError> {
     let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await.map_err(BotStoreError::from)?;
-    let done = bot_rollback::confirm(&mut conn, &publisher().map_err(|_| BotStoreError::Corrupt)?, id, seen).await;
+    let session = sign(pool, KB, ReauthPurpose::BotConfirm { mark: id, revision: seen }).await?;
+    let (by, at) = (publisher().map_err(|_| BotStoreError::Corrupt)?, now().map_err(|_| BotStoreError::Corrupt)?);
+    let key = BotKey { session: &session, token: &TOKEN };
+    let done = bot_rollback::confirm(&mut conn, &by, key, id, seen, at).await;
     sqlx::query("RESET ROLE").execute(&mut *conn).await.map_err(BotStoreError::from)?;
     done
 }
@@ -682,11 +706,14 @@ async fn ac_p5_t3_rollback_only_to_previous_version() -> R {
 async fn ac_p5_t3_rollback_needs_a_version() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     for (id, role) in [(KB, "agent")] {
-        sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
-            .bind(id)
-            .bind(role)
-            .execute(&pool)
-            .await?;
+        sqlx::query(
+            "INSERT INTO agents (id, email, display_name, role, security_changed_at)
+             VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role, to_timestamp(0))",
+        )
+        .bind(id)
+        .bind(role)
+        .execute(&pool)
+        .await?;
     }
     assert_eq!(rollback(&pool, 1, 1).await, Err(BotStoreError::NoVersion));
     Ok(())

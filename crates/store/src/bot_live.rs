@@ -7,8 +7,8 @@
 //! un bot en marche ne fait rien (double clic), sauf un arrêt pour « compte à risque » sur un bot arrêté pour un autre
 //! motif : le motif est aggravé (jamais l'inverse), avec audit et alerte, pour que G11 ne se contourne pas en arrêtant
 //! d'abord avec un motif bénin.
-//! Arrêter exige provisoirement `CanNote` (D9 dans SPEC §0, même population aujourd'hui) ; la clé d'accès de la
-//! relance vient en P5-T3c.
+//! Arrêter exige provisoirement `CanNote` (D9 dans SPEC §0, même population aujourd'hui) ; la relance
+//! exige la clé d'accès, signée pour l'empreinte de la version désignée ([`bot_key`]).
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
 use domain::authz::{CanNote, CanResumeBot};
@@ -20,7 +20,9 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::audit;
 use crate::bot::{BotStoreError, Live, live};
-use crate::bot_review::{content_of, record_digest};
+use crate::bot_key::{self, BotKey};
+use crate::bot_review::{ContentDigest, content_of, record_digest};
+use crate::sessions::ReauthPurpose;
 
 /// Administrateurs actifs exigés pour relancer (V4).
 const ADMINS_TO_RESUME: usize = 2;
@@ -54,6 +56,7 @@ pub async fn resume(
     conn: &mut PgConnection,
     audit_reader: Option<&mut PgConnection>,
     resumer: &CanResumeBot,
+    key: BotKey<'_>,
     allowed: &AllowedLinks,
     now: Timestamp,
 ) -> Result<Live, BotStoreError> {
@@ -72,20 +75,24 @@ pub async fn resume(
         tx.commit().await?;
         return Err(BotStoreError::AdminOnly);
     }
-    // Verrou partagé sur deux administrateurs actifs : leur désactivation ou leur rétrogradation simultanée attend la
-    // fin de la relance, le compte reste juste jusqu'au COMMIT.
-    let admins: Vec<String> = sqlx::query_scalar(
-        "SELECT id::text FROM agents WHERE role IN ('admin', 'owner') AND disabled_at IS NULL ORDER BY id LIMIT 2
-         FOR SHARE",
+    // Verrou partagé sur les administrateurs actifs et sur l'auteur, dans l'ordre des identifiants comme l'écran Équipe :
+    // une désactivation ou une rétrogradation simultanée attend la fin de la relance, le compte reste juste jusqu'au COMMIT.
+    let admins: Vec<bool> = sqlx::query_scalar(
+        "SELECT role IN ('admin', 'owner') AND disabled_at IS NULL FROM agents
+         WHERE (role IN ('admin', 'owner') AND disabled_at IS NULL) OR id = $1::uuid ORDER BY id FOR SHARE",
     )
+    .bind(resumer.agent().to_string())
     .fetch_all(&mut *tx)
     .await?;
-    if admins.len() < ADMINS_TO_RESUME {
+    if admins.iter().filter(|admin| **admin).count() < ADMINS_TO_RESUME {
         return Err(BotStoreError::TooFewAdmins);
     }
     // Même contrôle qu'au chargement : une version refusée (réécrite en base, lien sorti de la liste, illisible) ne se
     // relance pas. Le refus est noté à l'audit ; le bot reste arrêté, motif gardé.
     let row = version_row(&mut tx, number).await?;
+    // L'empreinte signée est celle de la version désignée ; `verdict` la compare ensuite au contenu et à l'audit.
+    let signed = ReauthPurpose::BotResume(ContentDigest::from_stored(&row.3)?);
+    bot_key::require(&mut tx, resumer.agent(), key, signed, now).await?;
     let audit = match audit_reader {
         Some(reader) => Some(audited(reader, number).await?),
         None => None,

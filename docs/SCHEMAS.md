@@ -640,6 +640,7 @@ erDiagram
     agent_role role
     boolean available
     text[] muted_notices
+    timestamptz security_changed_at
   }
 ```
 

@@ -919,6 +919,9 @@ pub const BOT_PUBLISH_PER_DAY_MAX: usize = 20;
 /// Retours à la version d'avant d'un compte sur 24 heures écoulées : hors du quota des mises en ligne, mais bornés
 /// (chaque retour écrit une version entière et alerte chaque administrateur).
 pub const BOT_ROLLBACK_PER_DAY_MAX: usize = 10;
+/// Aucun geste du bot à clé d'accès pendant cette durée après la création du compte, une clé ajoutée, un code de secours
+/// utilisé, un rôle changé ou un droit en plus coché (G6, AC-BOT-7).
+pub const BOT_KEY_LOCKOUT: Duration = Duration::from_hours(24);
 /// Essais d'une écriture de version du bot quand une autre transaction a allongé la chaîne d'audit entre-temps.
 pub const BOT_VERSION_WRITE_TRIES_MAX: usize = 3;
 /// Textes de réponse lus pour une relecture du bot : un par sujet et par langue servie, au plus.

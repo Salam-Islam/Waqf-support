@@ -8,11 +8,26 @@ use domain::response::AllowedLinks;
 use domain::rights::{Extra, Extras};
 use domain::role::Role;
 use domain::{AgentId, Timestamp};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
+use store::bot_key::BotKey;
 use store::bot_live::{self, Instance};
+use store::bot_review::ContentDigest;
+use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Jeton brut des signatures de ces tests.
+const TOKEN: [u8; 32] = [7; 32];
+
+/// Session de `agent`, dont la clé d'accès vient de signer pour `purpose`.
+async fn sign(pool: &PgPool, agent: &str, purpose: ReauthPurpose) -> Result<SessionHash, BotStoreError> {
+    let session = SessionHash::of_token(&Sha256::digest(agent).into());
+    let token = ReauthTokenHash::of(&TOKEN, purpose);
+    testkit::bot::signed(pool, agent, session.as_bytes(), token.as_bytes(), NOW).await?;
+    Ok(session)
+}
 
 const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000a";
 const ADMIN: &str = "0190a8f0-0000-7000-8000-00000000000c";
@@ -33,16 +48,30 @@ async fn stop(pool: &PgPool, reason: StopReason) -> Result<Live, BotStoreError> 
 
 async fn resume(pool: &PgPool) -> Result<Live, BotStoreError> {
     let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
-    resume_as(&mut conn, ADMIN, Role::Admin, Extras::EMPTY).await
+    resume_as(pool, &mut conn, ADMIN, Role::Admin, Extras::EMPTY).await
 }
 
 /// Relance par `id`, avec le rôle et les droits en plus donnés.
-async fn resume_as(conn: &mut sqlx::PgConnection, id: &str, role: Role, extras: Extras) -> Result<Live, BotStoreError> {
+async fn resume_as(
+    pool: &PgPool,
+    conn: &mut sqlx::PgConnection,
+    id: &str,
+    role: Role,
+    extras: Extras,
+) -> Result<Live, BotStoreError> {
     let agent = AgentId::parse(id).map_err(|_| BotStoreError::Corrupt)?;
     let principal = testkit::active_principal_with(agent, role, extras).map_err(|_| BotStoreError::Corrupt)?;
     let cap = can_resume_bot(&principal).map_err(|_| BotStoreError::Corrupt)?;
     let allowed = AllowedLinks::parse(&["aide.example.org/articles"]).map_err(|_| BotStoreError::Corrupt)?;
-    bot_live::resume(conn, None, &cap, &allowed, now().map_err(|_| BotStoreError::Corrupt)?).await
+    let content: Option<String> = sqlx::query_scalar(
+        "SELECT encode(v.content_digest, 'hex') FROM bot_live l JOIN bot_versions v ON v.number = l.version",
+    )
+    .fetch_optional(pool)
+    .await?;
+    let content = ContentDigest::parse_hex(&content.unwrap_or("00".repeat(32)))?;
+    let session = sign(pool, id, ReauthPurpose::BotResume(content)).await?;
+    let key = BotKey { session: &session, token: &TOKEN };
+    bot_live::resume(conn, None, &cap, key, &allowed, now().map_err(|_| BotStoreError::Corrupt)?).await
 }
 
 async fn count(pool: &PgPool, sql: &'static str) -> R<i64> {
@@ -52,11 +81,14 @@ async fn count(pool: &PgPool, sql: &'static str) -> R<i64> {
 /// Trois comptes ; avec `version`, une version 2 désignée, en marche.
 async fn setup(pool: &PgPool, version: bool) -> R {
     for (id, role) in [(AGENT, "agent"), (ADMIN, "admin"), (ADMIN2, "admin")] {
-        sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
-            .bind(id)
-            .bind(role)
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            "INSERT INTO agents (id, email, display_name, role, security_changed_at)
+             VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role, to_timestamp(0))",
+        )
+        .bind(id)
+        .bind(role)
+        .execute(pool)
+        .await?;
     }
     if version {
         sqlx::query(
@@ -287,7 +319,7 @@ async fn ac_p5_t14_account_at_risk_resume_admin_only() -> R {
     // Sous le rôle de l'application : le verrou partagé sur `agents` et l'audit du refus lui sont permis.
     let mut conn = pool.acquire().await?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
-    assert_eq!(resume_as(&mut conn, AGENT, Role::Agent, delegated).await, Err(BotStoreError::AdminOnly));
+    assert_eq!(resume_as(&pool, &mut conn, AGENT, Role::Agent, delegated).await, Err(BotStoreError::AdminOnly));
     let reason: Option<String> = sqlx::query_scalar("SELECT stop_reason FROM bot_live").fetch_one(&pool).await?;
     assert_eq!(reason.as_deref(), Some("account_at_risk"));
     // Le refus, signe possible d'un compte volé, est gardé à l'audit.
@@ -297,10 +329,10 @@ async fn ac_p5_t14_account_at_risk_resume_admin_only() -> R {
             .await?;
     assert_eq!(actor.as_deref(), Some(AGENT));
     assert_eq!(details, serde_json::json!({"version": 2, "cause": "admin_only"}));
-    assert_eq!(resume_as(&mut conn, ADMIN2, Role::Owner, Extras::EMPTY).await, Ok(Live::Running { version: 2 }));
+    assert_eq!(resume_as(&pool, &mut conn, ADMIN2, Role::Owner, Extras::EMPTY).await, Ok(Live::Running { version: 2 }));
     // Autre motif : l'agent qui a reçu D12 relance, et c'est lui qui est noté.
     stop(&pool, StopReason::WrongAnswer).await?;
-    assert_eq!(resume_as(&mut conn, AGENT, Role::Agent, delegated).await, Ok(Live::Running { version: 2 }));
+    assert_eq!(resume_as(&pool, &mut conn, AGENT, Role::Agent, delegated).await, Ok(Live::Running { version: 2 }));
     let by: Option<String> = sqlx::query_scalar("SELECT changed_by::text FROM bot_live").fetch_one(&pool).await?;
     assert_eq!(by.as_deref(), Some(AGENT));
     Ok(())
@@ -331,7 +363,7 @@ async fn ac_p5_t14_account_at_risk_stop_escalates() -> R {
     assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.stopped'").await?, 2);
     let mut conn = pool.acquire().await?;
     let delegated = Extras::from_list(&[Extra::ResumeBot]);
-    assert_eq!(resume_as(&mut conn, AGENT, Role::Agent, delegated).await, Err(BotStoreError::AdminOnly));
+    assert_eq!(resume_as(&pool, &mut conn, AGENT, Role::Agent, delegated).await, Err(BotStoreError::AdminOnly));
     Ok(())
 }
 
@@ -349,9 +381,9 @@ async fn ac_p5_t14_resume_counts_admins_under_lock() -> R {
         .await?;
     let mut conn = pool.acquire().await?;
     sqlx::query("SET lock_timeout = '200ms'").execute(&mut *conn).await?;
-    let waited = resume_as(&mut conn, ADMIN, Role::Admin, Extras::EMPTY).await;
+    let waited = resume_as(&pool, &mut conn, ADMIN, Role::Admin, Extras::EMPTY).await;
     assert_eq!(waited, Err(BotStoreError::Database { code: Some("55P03".to_owned()) }));
     leaving.commit().await?;
-    assert_eq!(resume_as(&mut conn, ADMIN, Role::Admin, Extras::EMPTY).await, Err(BotStoreError::TooFewAdmins));
+    assert_eq!(resume_as(&pool, &mut conn, ADMIN, Role::Admin, Extras::EMPTY).await, Err(BotStoreError::TooFewAdmins));
     Ok(())
 }

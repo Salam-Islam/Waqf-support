@@ -10,7 +10,7 @@ use domain::{AgentId, EmailAddress, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Postgres, Transaction};
 
-use crate::agents::NewAgent;
+use crate::agents::{self, NewAgent};
 use crate::audit;
 use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
 
@@ -188,6 +188,7 @@ pub async fn consume(
     .await?;
     let Some(agent) = found else { return Ok(None) };
     let agent = AgentId::parse(&agent).map_err(|_| SessionError::Corrupt)?;
+    agents::security_changed(tx, agent, now).await?;
     sessions::revoke_browser_session(tx, login.old_session, now).await?;
     sessions::create_recovery(tx, login.new_session, agent, now).await?;
     let conn: &mut PgConnection = tx;

@@ -23,7 +23,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-RBAC-4-2 | P5-T14 | `ac_p5_t14_admin_cannot_touch_admin_or_owner`, `ac_p5_t14_team_changes_exhaustive`, `ac_p5_t14_owner_invitation_only_without_creator`, `ac_p5_t14_owner_only_by_server_command`, `ac_p5_t14_store_refuses_forbidden_change`, `ac_p5_t14_disable_closes_sessions`, `ac_p5_t14_team_database_error_keeps_code`, `ac_p5_t14_team_gestures_need_reauth`, `ac_p5_t14_team_gestures_follow_rules`, `ac_p5_t14_invite_follows_rules`, `ac_p5_t14_team_invitation`, `ac_p5_t14_team_invitation_refused`, `ac_p5_t14_open_invitations_revoked`, `ac_p5_t14_team_open_invitations` |
 | AC-RBAC-4-3 | P5-T14 | `ac_p5_t14_last_owner_kept`, `ac_p5_t14_owner_only_by_server_command`, `ac_p5_t14_concurrent_removals_keep_one_owner`, `ac_p5_t14_disabled_owner_not_counted`, `ac_p5_t14_owner_command_line`, `ac_p5_t14_owner_command_refuses_bad_address`, `ac_p5_t14_owner_database_error_keeps_code` |
 | AC-RBAC-5-1 | P5-T14 | `ac_p5_t14_change_audited_and_announced`, `ac_p5_t14_admin_named_and_member_joined_announced`, `ac_p5_t14_notice_claimed_for_its_reader`, `ac_p5_t14_notice_sender_is_first_enabled_mailbox`, `ac_p5_t14_notice_stale_or_lost_not_resent`, `ac_p5_t14_notice_reader_rechecked`, `ac_p5_t14_team_notice_emailed`, `ac_p5_t14_team_notice_failures`, `ac_p5_t14_team_notice_unknown_not_resent` ; alertes du compte (F-AUTH-6) et du bot, P5-T14e2 : `ac_p5_t14_security_and_bot_notices_claimed`, `ac_p5_t14_security_and_bot_notices_emailed`, `ac_p5_t14_sessions_revoked_alert_for_the_account` |
-| AC-RBAC-5-2 | P5-T14 | `ac_p5_t14_lockout_after_grant_and_role_change` (à écrire) |
+| AC-RBAC-5-2 | P5-T14 | `ac_p5_t14_lockout_after_grant_and_role_change` |
 | AC-RBAC-5-3 | P5-T14 | `ac_p5_t14_account_at_risk_resume_admin_only`, `ac_p5_t14_account_at_risk_stop_escalates`, `ac_p5_t14_resume_counts_admins_under_lock` |
 | AC-RBAC-5-4 | P5-T14 | `ac_p5_t14_who_can_what_page`, `ac_p5_t14_who_can_what_page_bounded`, `ac_p5_t14_single_owner_warning` |
 | AC-AUTH-1 | P0-T8a, P0-T8b | `ac_p0_t8a_invitation_to_passkey_e2e` (Chromium, enrôlement) ; `ac_p0_t8b_invite_to_login_e2e` (Chromium, jusqu'à la connexion, P0-T8b2b2) |
@@ -91,10 +91,10 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-BOT-1 | P5-T1 | `prop_bot_tree_human_exit`, `prop_bot_every_screen_has_fixed_buttons`, preuve K10 (`kani_bot_outline_human_exit` ; graphe : `kani_bot_graph_human_exit`, `kani_bot_graph_step_stays_human`) |
 | AC-BOT-2 | P5-T1 | `prop_bot_outline_always_well_formed`, `ac_p5_t1_malformed_outline_rejected`, `ac_p5_t1_findings_complete_and_ordered`, `ac_p5_t1_findings_carry_no_text` |
 | AC-BOT-3 | P5-T3, P5-T6 | `ac_p5_t3_response_edit_not_live_until_published` (à écrire), `ac_p5_t3_macro_of_cited_response_uses_live_text` (à écrire), `ac_p5_t6_save_has_no_public_effect` (à écrire) |
-| AC-BOT-4 | P5-T3 | `ac_p5_t3_library_edit_after_review_refuses_publish`, `ac_p5_t3_publish_revalidates`, `ac_p5_t3_each_reauth_gesture_refused_without_token` (à écrire), `ac_p5_t3_token_bound_to_gesture_and_digest` (à écrire) |
+| AC-BOT-4 | P5-T3 | `ac_p5_t3_library_edit_after_review_refuses_publish`, `ac_p5_t3_publish_revalidates`, `ac_p5_t3_each_reauth_gesture_refused_without_token`, `ac_p5_t3_token_bound_to_gesture_and_digest` |
 | AC-BOT-5 | P5-T3 | `ac_p5_t3_version_append_only`, `ac_p5_t3_tampered_version_stops_bot` |
 | AC-BOT-6 | P5-T4 | `ac_p5_t4_public_never_serves_pending` (à écrire), `ac_p5_t4_public_ignores_session` (à écrire), `ac_p5_t4_fail_closed_to_form` (à écrire) |
-| AC-BOT-7 | P5-T3, P5-T14 | `ac_p5_t3_quarantine_all_triggers` (à écrire), `ac_p5_t3_quarantine_boundaries` (à écrire), `ac_p5_t14_lockout_after_grant_and_role_change` (à écrire) |
+| AC-BOT-7 | P5-T3, P5-T14 | `ac_p5_t3_quarantine_all_triggers`, `ac_p5_t3_quarantine_boundaries`, `ac_p5_t14_lockout_after_grant_and_role_change` |
 | AC-BOT-8 | P5-T8 | `ac_p5_t8_stats_no_personal_column` (à écrire), `ac_p5_t8_bad_event_ignored_same_reply` (à écrire), `ac_p5_t8_stats_purged_after_retention` (à écrire) |
 | AC-BOT-9 | P5-T1 | `ac_p5_t1_graph_cycle_refused`, `ac_p5_t1_graph_cross_flow_link_refused`, `ac_p5_t1_graph_depth_refused` |
 | AC-BOT-10 | P5-T7 | `ac_p5_t7_layout_outside_digest` (à écrire) |

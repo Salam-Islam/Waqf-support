@@ -1,0 +1,347 @@
+//! P5-T3c : clé d'accès des gestes du bot (SECURITY §4bis, AC-BOT-4) et blocage de 24 heures (G6, AC-BOT-7,
+//! AC-RBAC-5-2). Le jeton ne vaut que pour un geste et un contenu, une fois ; chacun des cinq événements bloque.
+
+use domain::audit::IpHash;
+use domain::authz::{can_edit_bot, can_manage_team, can_publish_bot, can_resume_bot};
+use domain::bot::{Message, StopReason};
+use domain::response::AllowedLinks;
+use domain::rights::{Extra, GrantLength};
+use domain::{AgentId, BotOpId, EmailAddress, Locale, Role, Timestamp, limits};
+use sqlx::{Connection, PgPool};
+use store::bot::{self, BotStoreError, Live};
+use store::bot_key::BotKey;
+use store::bot_review::{self, ContentDigest, Publish};
+use store::bot_rollback::{self, Rollback};
+use store::passkeys::PasskeyCap;
+use store::recovery::{self, RecoveryCodeHash, RecoveryLogin};
+use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+use store::{bot_live, owners, passkeys, team};
+
+type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Rédacteur du bot, administrateur, propriétaire.
+const KB: &str = "0190a8f0-0000-7000-8000-00000000000a";
+const ADMIN: &str = "0190a8f0-0000-7000-8000-00000000000c";
+const OWNER: &str = "0190a8f0-0000-7000-8000-00000000000d";
+const R1: &str = "0193b5f0-0000-7000-8000-0000000000a1";
+const NOW: i64 = 1_796_205_600_000_000;
+/// `BOT_KEY_LOCKOUT` en microsecondes.
+const DAY: i64 = 86_400_000_000;
+const TOKEN: [u8; 32] = [7; 32];
+const SESSION: [u8; 32] = [9; 32];
+
+fn at(micros: i64) -> R<Timestamp> {
+    Ok(Timestamp::from_unix_micros(micros)?)
+}
+
+fn op(n: u32) -> R<BotOpId> {
+    Ok(BotOpId::parse(&format!("0193b5f0-0000-7000-8000-{n:012}"))?)
+}
+
+fn fr() -> R<Locale> {
+    Ok(Locale::parse("fr")?)
+}
+
+fn allowed() -> R<AllowedLinks> {
+    Ok(AllowedLinks::parse(&["aide.example.org/compte"])?)
+}
+
+async fn accounts(pool: &PgPool) -> R {
+    for (id, role) in [(KB, "agent"), (ADMIN, "admin"), (OWNER, "owner")] {
+        sqlx::query(
+            "INSERT INTO agents (id, email, display_name, role, security_changed_at)
+             VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role, to_timestamp(0))",
+        )
+        .bind(id)
+        .bind(role)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Comptes et première version ; le bouton « Connexion » renommé attend la mise en ligne.
+async fn setup(pool: &PgPool) -> R {
+    accounts(pool).await?;
+    let editor = can_edit_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?;
+    let mut conn = pool.acquire().await?;
+    let small = testkit::bot::small(R1)?;
+    bot::start(&mut conn, &editor, op(1)?, &small, at(NOW)?).await?;
+    sqlx::query(
+        "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
+         VALUES ($1::uuid, 'Connexion', 'public', $2::uuid, now(), now())",
+    )
+    .bind(R1)
+    .bind(KB)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, author_id, created_at)
+         VALUES ($1::uuid, 'fr', 1, 'Texte.', '[]', $2::uuid, now())",
+    )
+    .bind(R1)
+    .bind(KB)
+    .execute(pool)
+    .await?;
+    let seen = bot_review::review(&mut conn, &[fr()?], &allowed()?).await?.digest.ok_or("pas prêt")?;
+    bot_review::first_version(&mut conn, &[fr()?], &seen, &allowed()?, at(NOW)?).await?;
+    let draft = bot::draft(&mut conn).await?.ok_or("aucun changement")?;
+    let edit = testkit::bot::relabel(&draft, 2, 0, "Mot de passe")?;
+    bot::apply(&mut conn, &editor, op(2)?, draft.revision(), edit, at(NOW)?).await?;
+    Ok(())
+}
+
+/// La clé d'accès de `agent` vient de signer pour `purpose`, à `when`.
+async fn sign(pool: &PgPool, agent: &str, purpose: ReauthPurpose, when: i64) -> R {
+    let token = ReauthTokenHash::of(&TOKEN, purpose);
+    sqlx::query("DELETE FROM sessions").execute(pool).await?;
+    testkit::bot::signed(pool, agent, SessionHash::of_token(&SESSION).as_bytes(), token.as_bytes(), when).await?;
+    Ok(())
+}
+
+async fn publish(pool: &PgPool, n: u32) -> R<Result<u64, BotStoreError>> {
+    let by = can_publish_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?;
+    let session = SessionHash::of_token(&SESSION);
+    let mut conn = pool.acquire().await?;
+    let seen = bot_review::review(&mut conn, &[fr()?], &allowed()?).await?;
+    let ask = Publish { op: op(n)?, served: vec![fr()?], seen, note: Message::parse("Essai.")? };
+    let key = BotKey { session: &session, token: &TOKEN };
+    Ok(bot_review::publish(&mut conn, &by, key, ask, &allowed()?, at(NOW)?).await)
+}
+
+async fn rollback(pool: &PgPool, n: u32, seen: ContentDigest) -> R<Result<u64, BotStoreError>> {
+    let by = can_publish_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?;
+    let session = SessionHash::of_token(&SESSION);
+    let ask = Rollback { op: op(n)?, target: 1, seen, note: Message::parse("Retour.")? };
+    let key = BotKey { session: &session, token: &TOKEN };
+    let mut conn = pool.acquire().await?;
+    Ok(bot_rollback::rollback(&mut conn, None, &by, key, ask, &allowed()?, at(NOW)?).await)
+}
+
+async fn resume(pool: &PgPool) -> R<Result<Live, BotStoreError>> {
+    let by = can_resume_bot(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let session = SessionHash::of_token(&SESSION);
+    let key = BotKey { session: &session, token: &TOKEN };
+    let mut conn = pool.acquire().await?;
+    Ok(bot_live::resume(&mut conn, None, &by, key, &allowed()?, at(NOW)?).await)
+}
+
+async fn confirm(pool: &PgPool, agent: &str, mark: i64, seen: u64, when: i64) -> R<Result<(), BotStoreError>> {
+    let by = can_publish_bot(&testkit::active_principal(AgentId::parse(agent)?, Role::KbEditor)?)?;
+    let session = SessionHash::of_token(&SESSION);
+    let key = BotKey { session: &session, token: &TOKEN };
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let done = bot_rollback::confirm(&mut conn, &by, key, mark, seen, at(when)?).await;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    Ok(done)
+}
+
+async fn digest(pool: &PgPool, number: i64) -> R<ContentDigest> {
+    let hex: String = sqlx::query_scalar("SELECT encode(content_digest, 'hex') FROM bot_versions WHERE number = $1")
+        .bind(number)
+        .fetch_one(pool)
+        .await?;
+    Ok(ContentDigest::parse_hex(&hex)?)
+}
+
+async fn reviewed(pool: &PgPool) -> R<ContentDigest> {
+    let mut conn = pool.acquire().await?;
+    Ok(bot_review::review(&mut conn, &[fr()?], &allowed()?).await?.digest.ok_or("pas prêt")?)
+}
+
+async fn revision(pool: &PgPool) -> R<u64> {
+    Ok(bot::draft(&mut *pool.acquire().await?).await?.ok_or("aucun changement")?.revision())
+}
+
+/// Chaque geste à clé est refusé sans jeton, puis passe avec le sien ; le jeton ne sert qu'une fois.
+#[tokio::test]
+async fn ac_p5_t3_each_reauth_gesture_refused_without_token() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let (one, two) = (digest(&pool, 1).await?, reviewed(&pool).await?);
+    assert_eq!(publish(&pool, 10).await?, Err(BotStoreError::KeyRequired));
+    sign(&pool, KB, ReauthPurpose::BotPublish(two), NOW).await?;
+    assert_eq!(publish(&pool, 10).await?, Ok(2));
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions WHERE reauth_token_hash IS NOT NULL")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(left, 0, "jeton consommé");
+    // Réponse perdue : le rejeu de la même opération rend son numéro, sans nouvelle signature ni second effet.
+    assert_eq!(rollback(&pool, 11, one).await?, Err(BotStoreError::KeyRequired));
+    sign(&pool, KB, ReauthPurpose::BotRollback(one), NOW).await?;
+    assert_eq!(rollback(&pool, 11, one).await?, Ok(3));
+    assert_eq!(rollback(&pool, 11, one).await?, Ok(3));
+    let mark = bot_rollback::discarded(&mut *pool.acquire().await?).await?.first().ok_or("aucun écart")?.id;
+    let seen = revision(&pool).await?;
+    assert_eq!(confirm(&pool, KB, mark, seen, NOW).await?, Err(BotStoreError::KeyRequired));
+    sign(&pool, KB, ReauthPurpose::BotConfirm { mark, revision: seen }, NOW).await?;
+    assert_eq!(confirm(&pool, KB, mark, seen, NOW).await?, Ok(()));
+    assert_eq!(resume(&pool).await?, Err(BotStoreError::KeyRequired));
+    assert_eq!(bot::live(&mut *pool.acquire().await?).await?, Live::Stopped { version: Some(3) });
+    sign(&pool, ADMIN, ReauthPurpose::BotResume(one), NOW).await?;
+    assert_eq!(resume(&pool).await?, Ok(Live::Running { version: 3 }));
+    // Arrêter reste possible sans clé (V4).
+    let note = domain::authz::can_note(&testkit::active_principal(AgentId::parse(KB)?, Role::Agent)?)?;
+    let stopped = bot_live::stop(&mut *pool.acquire().await?, &note, StopReason::Other, at(NOW)?).await;
+    assert_eq!(stopped, Ok(Live::Stopped { version: Some(3) }));
+    Ok(())
+}
+
+/// Un jeton signé pour un autre geste, un autre contenu, un autre écart, une autre révision ou par un autre compte est
+/// refusé ; périmé aussi.
+#[tokio::test]
+async fn ac_p5_t3_token_bound_to_gesture_and_digest() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let (one, two) = (digest(&pool, 1).await?, reviewed(&pool).await?);
+    let confirming = ReauthPurpose::BotConfirm { mark: 1, revision: 1 };
+    for wrong in [
+        ReauthPurpose::BotPublish(one),
+        ReauthPurpose::BotRollback(two),
+        ReauthPurpose::BotResume(two),
+        ReauthPurpose::ManageTeam,
+        confirming,
+    ] {
+        sign(&pool, KB, wrong, NOW).await?;
+        assert_eq!(publish(&pool, 10).await?, Err(BotStoreError::KeyRequired), "{wrong:?}");
+    }
+    let old = NOW - i64::try_from(limits::REAUTH_VALIDITY.as_micros())?;
+    sign(&pool, KB, ReauthPurpose::BotPublish(two), old).await?;
+    assert_eq!(publish(&pool, 10).await?, Err(BotStoreError::KeyRequired), "périmé");
+    sign(&pool, ADMIN, ReauthPurpose::BotPublish(two), NOW).await?;
+    assert_eq!(publish(&pool, 10).await?, Err(BotStoreError::KeyRequired), "autre compte");
+    sign(&pool, KB, ReauthPurpose::BotPublish(two), NOW).await?;
+    assert_eq!(publish(&pool, 10).await?, Ok(2));
+    for wrong in
+        [ReauthPurpose::BotRollback(two), ReauthPurpose::BotPublish(one), ReauthPurpose::BotResume(one), confirming]
+    {
+        sign(&pool, KB, wrong, NOW).await?;
+        assert_eq!(rollback(&pool, 11, one).await?, Err(BotStoreError::KeyRequired), "{wrong:?}");
+        sign(&pool, ADMIN, wrong, NOW).await?;
+        assert_eq!(resume(&pool).await?, Err(BotStoreError::KeyRequired), "{wrong:?}");
+    }
+    let seen = revision(&pool).await?;
+    for (mark, revision) in [(7, seen), (8, seen + 1)] {
+        sign(&pool, KB, ReauthPurpose::BotConfirm { mark, revision }, NOW).await?;
+        assert_eq!(confirm(&pool, KB, 8, seen, NOW).await?, Err(BotStoreError::KeyRequired));
+    }
+    // Le bon jeton passe la clé : l'écart 8 n'existe pas, et c'est cela qui est dit.
+    sign(&pool, KB, ReauthPurpose::BotConfirm { mark: 8, revision: seen }, NOW).await?;
+    assert_eq!(confirm(&pool, KB, 8, seen, NOW).await?, Err(BotStoreError::Conflict));
+    Ok(())
+}
+
+/// Résultat d'un geste à clé, signé à `when`, sans autre effet : `Conflict` (écart absent) veut dire que la clé passe.
+async fn probe(pool: &PgPool, agent: &str, when: i64) -> R<BotStoreError> {
+    let seen = revision(pool).await?;
+    sign(pool, agent, ReauthPurpose::BotConfirm { mark: 99, revision: seen }, when).await?;
+    Ok(confirm(pool, agent, 99, seen, when).await?.err().ok_or("écart absent confirmé")?)
+}
+
+async fn lift(pool: &PgPool) -> R {
+    sqlx::query("UPDATE agents SET security_changed_at = to_timestamp(0)").execute(pool).await?;
+    Ok(())
+}
+
+/// AC-BOT-7 : création, clé ajoutée et code de secours utilisé bloquent les gestes à clé, même si leur trace disparaît.
+#[tokio::test]
+async fn ac_p5_t3_quarantine_all_triggers() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let agent = AgentId::parse(KB)?;
+    assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::Conflict);
+
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let mut tx = conn.begin().await?;
+    assert!(passkeys::add(&mut tx, agent, &[1; 16], "{}", at(NOW)?, PasskeyCap::Enforced).await?);
+    tx.commit().await?;
+    sqlx::query("DELETE FROM agent_passkeys").execute(&mut *pool.acquire().await?).await?;
+    assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::KeyLocked);
+    assert_eq!(probe(&pool, ADMIN, NOW).await?, BotStoreError::Conflict, "les autres comptes ne sont pas bloqués");
+    lift(&pool).await?;
+
+    let code = RecoveryCodeHash::of_code(&[3; 16]);
+    sqlx::query("INSERT INTO agent_recovery_codes (agent_id, code_hash) VALUES ($1::uuid, sha256($2))")
+        .bind(KB)
+        .bind([3_u8; 16].as_slice())
+        .execute(&pool)
+        .await?;
+    let email = EmailAddress::parse(&format!("{KB}@example.org"))?;
+    let new_session = SessionHash::of_token(&[4; 32]);
+    let login = RecoveryLogin {
+        email: &email,
+        code: &code,
+        new_session: &new_session,
+        old_session: None,
+        ip_hash: IpHash::from_bytes([0; 32]),
+    };
+    let mut tx = conn.begin().await?;
+    assert_eq!(recovery::consume(&mut tx, login, at(NOW)?).await?, Some(agent));
+    tx.commit().await?;
+    sqlx::query("DELETE FROM agent_recovery_codes").execute(&mut *pool.acquire().await?).await?;
+    assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::KeyLocked);
+
+    // Compte neuf : la colonne prend l'heure de sa création.
+    let new = "0190a8f0-0000-7000-8000-0000000000ff";
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'n@example.org', 'N', 'agent')")
+        .bind(new)
+        .execute(&pool)
+        .await?;
+    let created: i64 =
+        sqlx::query_scalar("SELECT (extract(epoch FROM created_at) * 1000000)::bigint FROM agents WHERE id = $1::uuid")
+            .bind(new)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(probe(&pool, new, created).await?, BotStoreError::KeyLocked);
+    assert_eq!(probe(&pool, new, created + DAY).await?, BotStoreError::Conflict);
+    Ok(())
+}
+
+/// AC-RBAC-5-2 : un rôle changé (écran Équipe, commande du serveur) ou un droit en plus coché bloque aussi.
+#[tokio::test]
+async fn ac_p5_t14_lockout_after_grant_and_role_change() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let agent = AgentId::parse(KB)?;
+    let manager = can_manage_team(&testkit::active_principal(AgentId::parse(OWNER)?, Role::Owner)?)?;
+    let email = EmailAddress::parse(&format!("{KB}@example.org"))?;
+    let mut conn = pool.acquire().await?;
+    let give = [(Extra::EditBot, GrantLength::FOREVER)];
+    // Rien de coché : rien ne change, pas de blocage.
+    team::grant(&mut conn, &manager, agent, &[], at(NOW)?).await?;
+    assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::Conflict);
+    team::grant(&mut conn, &manager, agent, &give, at(NOW)?).await?;
+    team::revoke(&mut conn, &manager, agent, Extra::EditBot, at(NOW)?).await?;
+    assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::KeyLocked);
+    lift(&pool).await?;
+    team::set_role(&mut conn, &manager, agent, Role::Admin, at(NOW)?).await?;
+    assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::KeyLocked);
+    lift(&pool).await?;
+    owners::name(&mut conn, &email, at(NOW)?).await?;
+    assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::KeyLocked);
+    lift(&pool).await?;
+    owners::remove(&mut conn, &email, at(NOW)?).await?;
+    assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::KeyLocked);
+    Ok(())
+}
+
+/// Bloqué jusqu'à la dernière microseconde des 24 heures écoulées ; un événement plus ancien n'avance pas la fin ; un
+/// compte désactivé ne signe rien.
+#[tokio::test]
+async fn ac_p5_t3_quarantine_boundaries() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let agent = AgentId::parse(KB)?;
+    for (n, when) in [(1, NOW), (2, NOW - DAY)] {
+        let mut tx = pool.begin().await?;
+        assert!(passkeys::add(&mut tx, agent, &[n; 16], "{}", at(when)?, PasskeyCap::Enforced).await?);
+        tx.commit().await?;
+        assert_eq!(probe(&pool, KB, NOW + DAY - 1).await?, BotStoreError::KeyLocked);
+        assert_eq!(probe(&pool, KB, NOW + DAY).await?, BotStoreError::Conflict);
+    }
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(KB).execute(&pool).await?;
+    assert_eq!(probe(&pool, KB, NOW + DAY).await?, BotStoreError::KeyRequired);
+    Ok(())
+}
