@@ -124,7 +124,7 @@ struct Config {
     /// Centre d'aide public (P4-T2a) : `off` (absent : pareil), `preview` (visible, sans moteur de recherche) ou `public`.
     #[serde(default)]
     help_center: Option<String>,
-    /// Bot public (P5-T4) : `off` (absent : pareil) ou `example` (bot d'exemple du dépôt). Sans effet sans `widget_enabled`.
+    /// Bot public (P5-T4) : `off` (absent : pareil), `example` (bot d'exemple du dépôt) ou `live` (version en ligne). Sans effet sans `widget_enabled`.
     #[serde(default)]
     bot_source: Option<String>,
     /// Délai d'annulation d'une réponse, en secondes (P1-T9c5) : de 0 (aucune annulation) à 30. Absent : 10.
@@ -235,6 +235,12 @@ fn help_center(config: &Config) -> Result<web::HelpCenter> {
 /// Le réglage `bot_source` de la configuration.
 fn bot_source(config: &Config) -> Result<web::BotSource> {
     Ok(config.bot_source.as_deref().map(web::BotSource::parse).transpose()?.unwrap_or_default())
+}
+
+/// La version en ligne ne se montre qu'après comparaison avec le journal d'audit, lu au rôle `app_ro`.
+fn check_bot_reader(bot: web::BotSource, reader: bool) -> Result<()> {
+    anyhow::ensure!(bot != web::BotSource::Live || reader, "bot_source = \"live\" exige le secret db_ro_password");
+    Ok(())
 }
 
 /// Le réglage `auto_close` de la configuration.
@@ -1609,6 +1615,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     if reports.is_none() {
         tracing::warn!("chiffres de l'équipe non servis : secret db_ro_password absent");
     }
+    check_bot_reader(bot, reports.is_some())?;
     let clock = Arc::new(web::SystemClock);
     let shared = web::Shared { changes, service: Some(live) };
     let options = web::Options { blobs, reports, help, contact_form, bot };
@@ -2769,15 +2776,20 @@ mod tests {
     /// P5-T4a : le bot public est éteint sans une ligne écrite exprès, ni en staging ni en dev.
     #[test]
     fn ac_p5_t4_bot_off_unless_written() -> anyhow::Result<()> {
-        use web::BotSource::{Example, Off};
+        use web::BotSource::{Example, Live, Off};
         let dev = include_str!("../../../deploy/dev/config.toml");
         for shipped in [dev, include_str!("../../../deploy/staging/config.toml")] {
             assert_eq!(bot_source(&parse_config(shipped)?.0)?, Off);
         }
-        for (value, expected) in [("off", Off), ("example", Example)] {
+        for (value, expected) in [("off", Off), ("example", Example), ("live", Live)] {
             assert_eq!(bot_source(&parse_config(&format!("bot_source = \"{value}\"\n{dev}"))?.0)?, expected);
         }
-        for bad in ["", "on", "live", "Example"] {
+        for (source, reader, starts) in
+            [(Off, false, true), (Example, false, true), (Live, false, false), (Live, true, true)]
+        {
+            assert_eq!(super::check_bot_reader(source, reader).is_ok(), starts, "{source:?} {reader}");
+        }
+        for bad in ["", "on", "true", "Example"] {
             assert!(bot_source(&parse_config(&format!("bot_source = \"{bad}\"\n{dev}"))?.0).is_err(), "{bad}");
         }
         Ok(())

@@ -42,7 +42,7 @@ dans `DECISIONS.md`.
 | Fin (après « C'est réglé ») | « Écrire à l'équipe » · « Retour au début » |
 | Équipe | Le formulaire de contact, thème et produit déjà remplis ; au besoin un identifiant numérique de 10 chiffres au plus |
 
-- **Existe** (P5-T4a, `web::bot_page`, `/w/v1/bot`) avec le bot d'exemple seulement, éteint par défaut (`bot_source`). Le serveur choisit le
+- **Existe** (P5-T4a, `web::bot_page`, `/w/v1/bot`) éteint par défaut (`bot_source`). Le serveur choisit le
   parcours, puis écrit tous ses écrans dans une page (`domain::bot::graph::screens`) : chaque bouton est un lien vers un écran de la même
   page ou vers le formulaire, et la feuille de style n'en montre qu'un. Aucun script ne suit le parcours ; le bouton Retour du navigateur
   revient à l'écran précédent, il n'y a donc pas de bouton « Retour » par écran. Un bouton « équipe » sans message mène droit au formulaire.
@@ -53,7 +53,8 @@ dans `DECISIONS.md`.
 - Les boutons fixes sont ajoutés par le moteur : personne ne peut les oublier ni les retirer. « Je ne sais pas » mène au formulaire en gardant
   le thème, et il est compté à part. Le libellé de la demande d'identifiant vient d'une liste fermée de la configuration.
 - Un sujet peut être marqué « pour tout le reste » ; la vérification conseille de le placer en dernier.
-- Un visiteur dont la langue n'est pas servie choisit parmi les langues servies.
+- Un visiteur dont la langue n'est pas servie choisit parmi les langues servies que la page parle (français, arabe, anglais). Une version sans
+  aucune de ces langues mène au formulaire.
 
 ## 4. Règles du bot
 
@@ -239,7 +240,9 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 - Le serveur compile, pour chaque parcours et chaque langue servie, ses **écrans** (textes, boutons, écran suivant, boutons fixes compris),
   une fois par changement du pointeur. Le visiteur les reçoit en une page et les suit par des liens (§3).
 - L'adresse publique ne sert que la version désignée et non arrêtée, n'accepte aucun paramètre de version et ignore tout cookie. Réponse à
-  revalider à chaque ouverture, sans copie périmée ; débit borné.
+  revalider à chaque ouverture, sans copie périmée ; débit borné (limites par IP des pages du centre d'aide). **Existe** (P5-T4b) : le
+  pointeur est relu à chaque visite ; le contenu, gardé en mémoire, est rechargé et recontrôlé avec le journal d'audit dès que le pointeur
+  change (`bot_live::load_running`).
 - Toute réponse autre qu'une table fraîche (arrêt, absence, erreur, réseau coupé) fait afficher le formulaire de contact ; le composant ne suit
   jamais une table gardée en mémoire après un refus. Une erreur publique ne révèle ni libellé, ni numéro de version, ni message interne.
 - Si, au chargement, la version désignée cite un site ou une coordonnée sortis des listes, ou si son empreinte ne correspond pas à l'audit, le
@@ -250,7 +253,8 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   la demande est créée et la réponse publique est la même. Le serveur ne garde que le dernier sujet et la version (ils remplacent `conversations.bot_path`, P5-T4c) et en déduit le chemin ; l'agent le voit
   « déclaré par le visiteur ».
 - La **source publique** se règle par environnement : « exemple » sur le site d'essai, quelle que soit la base ; « version en ligne » en
-  production. Réglage `bot_source` : `off` (absent : pareil) ou `example` ; la version en ligne vient avec P5-T4b. Le vrai contenu ne va jamais sur le site d'essai : il se relit en production, dans l'aperçu réservé à l'équipe, bot arrêté.
+  production. Réglage `bot_source` : `off` (absent : pareil), `example` ou `live`
+  (P5-T4b ; exige `db_ro_password`, à n'allumer qu'une fois P5-T3c4 en service). Le vrai contenu ne va jamais sur le site d'essai : il se relit en production, dans l'aperçu réservé à l'équipe, bot arrêté.
 - **Aperçu** : même composant et même compilation que le bouton public, dans un cadre isolé, sans accès à la page de l'éditeur ni à la session,
   sans droit d'appeler le réseau ; la table lui est fournie au rendu. Il ne compte rien et ne crée rien. La page de relecture ne charge aucun
   script du composant. Un essai technique au début du palier 1 confirme ce montage sous la CSP actuelle ; en cas d'échec, l'aperçu est rendu

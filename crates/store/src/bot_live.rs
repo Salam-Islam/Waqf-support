@@ -15,8 +15,8 @@ use domain::authz::{CanNote, CanResumeBot};
 use domain::bot::StopReason;
 use domain::response::{AllowedLinks, ResponseError};
 use domain::rights::Right;
-use domain::{AgentId, Timestamp, limits};
-use kb::bot_format::{self, FormatError};
+use domain::{AgentId, Locale, Timestamp, limits};
+use kb::bot_format::{self, FormatError, GraphExchange};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::audit;
@@ -140,7 +140,7 @@ pub async fn resume(
         None => None,
     };
     // Refus écrit à l'audit et validé : la signature a servi.
-    if let Some(cause) = verdict(&row, number, allowed, audit) {
+    if let Err(cause) = verdict(&row, number, allowed, audit) {
         let details = vec![("version", AuditValue::Int(number)), ("cause", AuditValue::Code(code(cause.code())?))];
         record(&mut tx, actor, "bot.resume.refused", details).await?;
         tx.commit().await?;
@@ -326,10 +326,68 @@ pub async fn check_on_load(
     for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
         match check_once(conn, audit_reader.as_deref_mut(), allowed, now).await {
             Err(BotStoreError::Conflict) => {}
-            other => return other,
+            Ok(Checked::Sound { version, .. }) => return Ok(Loaded::Fine { version }),
+            Ok(Checked::Other(loaded)) => return Ok(loaded),
+            Err(error) => return Err(error),
         }
     }
     Err(BotStoreError::Conflict)
+}
+
+/// Le pointeur d'un bot en marche : change à chaque mise en ligne, retour arrière, arrêt ou relance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pointer {
+    version: i64,
+    changed_at: Option<String>,
+}
+
+/// `None` : bot arrêté, ou sans version.
+pub async fn pointer(conn: &mut PgConnection) -> Result<Option<Pointer>, BotStoreError> {
+    let row: Option<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT version, changed_at::text FROM bot_live WHERE id = 1 AND state = 'running' AND version IS NOT NULL",
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(|(version, changed_at)| Pointer { version, changed_at }))
+}
+
+/// Une version en marche et contrôlée, à montrer au public : ses textes copiés, jamais les changements en attente.
+#[derive(Debug)]
+pub struct Served {
+    pub pointer: Pointer,
+    pub languages: Vec<Locale>,
+    pub exchange: GraphExchange,
+}
+
+/// La version en marche, après le même contrôle que [`check_on_load`], journal d'audit exigé : un écart arrête le bot avec
+/// une alerte. `None` : rien à montrer.
+pub async fn load_running(
+    conn: &mut PgConnection,
+    audit_reader: &mut PgConnection,
+    allowed: &AllowedLinks,
+    now: Timestamp,
+) -> Result<Option<Served>, BotStoreError> {
+    for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
+        let Some(before) = pointer(conn).await? else { return Ok(None) };
+        let (languages, exchange) = match check_once(conn, Some(&mut *audit_reader), allowed, now).await {
+            Ok(Checked::Sound { languages, exchange, .. }) => (languages, exchange),
+            Ok(Checked::Other(_)) => return Ok(None),
+            Err(BotStoreError::Conflict) => continue,
+            Err(error) => return Err(error),
+        };
+        // Le pointeur a bougé pendant le contrôle : la version contrôlée n'est peut-être plus celle en marche.
+        if pointer(conn).await?.as_ref() == Some(&before) {
+            let languages = languages.iter().map(|code| Locale::parse(code)).collect::<Result<_, _>>();
+            let languages = languages.map_err(|_| BotStoreError::Corrupt)?;
+            return Ok(Some(Served { pointer: before, languages, exchange }));
+        }
+    }
+    Err(BotStoreError::Conflict)
+}
+
+enum Checked {
+    Sound { version: u64, languages: Vec<String>, exchange: GraphExchange },
+    Other(Loaded),
 }
 
 async fn check_once(
@@ -337,18 +395,21 @@ async fn check_once(
     audit_reader: Option<&mut PgConnection>,
     allowed: &AllowedLinks,
     now: Timestamp,
-) -> Result<Loaded, BotStoreError> {
+) -> Result<Checked, BotStoreError> {
     let version = match live(conn).await? {
         Live::Running { version } | Live::Stopped { version: Some(version) } => version,
-        Live::Stopped { version: None } => return Ok(Loaded::NoVersion),
+        Live::Stopped { version: None } => return Ok(Checked::Other(Loaded::NoVersion)),
     };
     let number = as_i64(version)?;
     let row = version_row(conn, number).await?;
-    let cause = match audit_reader {
-        Some(reader) => verdict(&row, number, allowed, Some(audited(reader, number).await?)),
-        None => verdict(&row, number, allowed, None),
+    let audit = match audit_reader {
+        Some(reader) => Some(audited(reader, number).await?),
+        None => None,
     };
-    let Some(cause) = cause else { return Ok(Loaded::Fine { version }) };
+    let cause = match verdict(&row, number, allowed, audit) {
+        Ok(exchange) => return Ok(Checked::Sound { version, languages: row.1, exchange }),
+        Err(cause) => cause,
+    };
     let mut tx = conn.begin().await?;
     // Le pointeur a pu bouger depuis la lecture (mise en ligne, arrêt) : on ne touche qu'à la version contrôlée.
     let running = match locked(&mut tx).await? {
@@ -365,7 +426,7 @@ async fn check_once(
         alert(&mut tx, "bot_load_refused", event).await?;
     }
     tx.commit().await?;
-    Ok(Loaded::Refused { version, cause })
+    Ok(Checked::Other(Loaded::Refused { version, cause }))
 }
 
 /// origine, langues, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur.
@@ -402,30 +463,30 @@ pub(crate) async fn audited(
     })
 }
 
-/// `None` : la version est saine. `audit` : `Some(None)` quand le journal n'a pas exactement une mise en ligne lisible.
+/// Le contenu d'une version saine, sinon la cause du refus. `audit` : `Some(None)` quand le journal n'a pas exactement une mise en ligne lisible.
 fn verdict(
     row: &VersionRow,
     number: i64,
     allowed: &AllowedLinks,
     audit: Option<Option<(String, String, Option<String>)>>,
-) -> Option<LoadCause> {
+) -> Result<GraphExchange, LoadCause> {
     let (origin, languages, texts, content, record, note, author) = row;
     let codes: Vec<&str> = languages.iter().map(String::as_str).collect();
     let recomputed = content_of(&codes, texts.as_bytes());
     let record_now = record_digest(number, origin, &recomputed, note);
     if recomputed.as_bytes().as_slice() != content.as_slice() || record_now.as_slice() != record.as_slice() {
-        return Some(LoadCause::Tampered);
+        return Err(LoadCause::Tampered);
     }
     if let Some(audit) = audit {
         let hex = |bytes: &[u8]| data_encoding::HEXLOWER.encode(bytes);
         let expected = (hex(content), hex(record), author.clone());
         if audit.as_ref() != Some(&expected) {
-            return Some(LoadCause::Tampered);
+            return Err(LoadCause::Tampered);
         }
     }
     match bot_format::read_graph_file(texts.as_bytes(), allowed) {
-        Ok(_) => None,
-        Err(FormatError::Response(ResponseError::LinkNotAllowed)) => Some(LoadCause::LinkRefused),
-        Err(_) => Some(LoadCause::Unreadable),
+        Ok(exchange) => Ok(exchange),
+        Err(FormatError::Response(ResponseError::LinkNotAllowed)) => Err(LoadCause::LinkRefused),
+        Err(_) => Err(LoadCause::Unreadable),
     }
 }

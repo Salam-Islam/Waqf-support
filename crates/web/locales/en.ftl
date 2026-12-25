@@ -1114,6 +1114,7 @@ bot-restart = Back to the start
 bot-answer = Answer
 bot-done = Glad to hear it! We are here if you need us.
 bot-team = For this question, write to the team
+bot-language = These answers are not available in your language yet. Choose another one, or write to the team.
 track-title = Your request
 track-team = The support team
 track-you = You

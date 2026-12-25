@@ -14,6 +14,7 @@
 <body>
 <header>
 <p class="marque">{{ tr.msg("app-name") }}</p>
+{%- if screens.is_some() %}
 <nav aria-label="{{ tr.msg("help-languages") }}">
 <ul class="langues" role="list">
 {%- for (code, dir, name, href) in languages %}
@@ -21,13 +22,25 @@
 {%- endfor %}
 </ul>
 </nav>
+{%- endif %}
 </header>
 <main id="main">
 <p class="retour"><a href="/w/v1/home?lang={{ tr.lang() }}">{{ tr.msg("form-home") }}</a></p>
 <h1>{{ tr.msg("bot-title") }}</h1>
-{%- for (rank, view) in self.ordered() %}
+{%- match screens %}
+{%- when Some(screens) %}
+{%- for (rank, view) in self.ordered(screens) %}
 {% call screen(rank, view) %}{% endcall %}
 {%- endfor %}
+{%- when None %}
+<p>{{ tr.msg("bot-language") }}</p>
+<ul class="choix" role="list">
+{%- for (code, dir, name, href) in languages %}
+<li><a href="{{ href }}" lang="{{ code }}" hreflang="{{ code }}" dir="{{ dir }}">{{ name }}</a></li>
+{%- endfor %}
+<li><a href="/w/v1/form?lang={{ tr.lang() }}" class="fixe">{{ tr.msg("home-write") }}</a></li>
+</ul>
+{%- endmatch %}
 </main>
 </body>
 </html>
