@@ -933,7 +933,7 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 -- État : Existe (migration 0040, P5-T3a). Colonnes exactes dans la migration ; résumé :
 -- bot_versions  : number PK, origin (first|publish|fix|withdraw|rollback), languages, plan, texts (copie des textes),
 --                 content_digest, record_digest, note ≤ 300, author_id (absent pour « first »), approver_id ≠ auteur,
---                 created_at. app_rw : SELECT, INSERT seulement (ajout seul).
+--                 created_at. app_rw : SELECT, INSERT (ajout seul), et le caviardage (0140).
 -- bot_live      : une ligne (id = 1), version → bot_versions, state (running|stopped), jamais en marche sans version ;
 --                 insérée « stopped » sans version par la migration. app_rw : SELECT, UPDATE de version et d'état.
 -- bot_draft     : une ligne (id = 1), format, revision, next_id, base_version, plan (format du fichier d'échange sans
@@ -971,6 +971,9 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 (invitations purgées, rôles : auteur à l'audit seulement), à compléter avant P5-T9.
 -- 0139 (P5-T3d) : bot_draft_ops.file_digest, empreinte SHA-256 du fichier d'un geste « import », et de lui seul : le même
 --                 identifiant avec un autre fichier est refusé. Import et export : store::bot_exchange.
+-- 0140 (P5-T3d) : bot_versions.redacted_at ; CHECK : texts, plan et note vides si renseigné. app_rw reçoit UPDATE sur ces
+--                 quatre colonnes ; le déclencheur bot_versions_redaction n'admet que le premier caviardage d'une version
+--                 qui n'est pas désignée par bot_live (tout rôle sauf migrator et superutilisateur). store::bot_redact.
 
 -- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),

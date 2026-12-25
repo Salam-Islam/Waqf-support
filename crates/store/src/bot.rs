@@ -5,8 +5,8 @@
 //! ne s'ajoute qu'aux gestes qui touchent le public ([`crate::bot_key`]). Le graphe relu passe toujours par le domaine.
 
 use domain::authz::CanEditBot;
-use domain::bot::graph::{Graph, GraphDraft, GraphOp, GraphOpError};
-use domain::{AgentId, BotOpId, Timestamp, limits};
+use domain::bot::graph::{BlockKind, Graph, GraphDraft, GraphOp, GraphOpError};
+use domain::{AgentId, BotOpId, ResponseId, Timestamp, limits};
 use kb::bot_format::{self, FormatError, GRAPH_FORMAT};
 use sqlx::{Connection, PgConnection};
 
@@ -91,6 +91,10 @@ pub enum BotStoreError {
     /// Le site d'essai n'importe que le bot d'exemple.
     #[error("seul le bot d'exemple s'importe ici")]
     NotExample,
+    #[error("version caviardée : ses textes sont effacés")]
+    Redacted,
+    #[error("la version désignée ne se caviarde pas")]
+    StillLive,
     /// Une réponse citée n'existe pas dans la bibliothèque : rien à écrire dans le fichier à sa place.
     #[error("une réponse citée est inconnue")]
     UnknownResponse,
@@ -163,6 +167,20 @@ fn read(
     let next = |n: i64| u32::try_from(n).map_err(|_| BotStoreError::Corrupt);
     let revision = u64::try_from(revision).map_err(|_| BotStoreError::Corrupt)?;
     GraphDraft::new(graph, revision, next(next_block)?, next(next_flow)?).map_err(|_| BotStoreError::Corrupt)
+}
+
+/// Réponses que cite ce graphe, chacune une fois, triées.
+pub(crate) fn cited(graph: &Graph) -> Vec<ResponseId> {
+    let blocks = graph.flows().iter().flat_map(|f| &f.blocks);
+    let mut ids: Vec<ResponseId> = blocks
+        .filter_map(|b| match b.kind {
+            BlockKind::Answer(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 /// Le graphe au format du stockage, refusé au-delà de `BOT_FILE_MAX_BYTES`.

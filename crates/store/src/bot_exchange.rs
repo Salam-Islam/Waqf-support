@@ -10,7 +10,6 @@
 use domain::audit::{AuditActor, AuditValue};
 use domain::authz::CanAdministerBot;
 use domain::bot::Label;
-use domain::bot::graph::BlockKind;
 use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle};
 use domain::rights::Right;
 use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
@@ -275,15 +274,7 @@ pub async fn export(
 
 async fn pending(tx: &mut PgConnection) -> Result<Vec<u8>, BotStoreError> {
     let draft = bot::draft(tx).await?.ok_or(BotStoreError::NoDraft)?;
-    let blocks = draft.graph().flows().iter().flat_map(|f| &f.blocks);
-    let mut ids: Vec<ResponseId> = blocks
-        .filter_map(|b| match b.kind {
-            BlockKind::Answer(id) => Some(id),
-            _ => None,
-        })
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
+    let ids = bot::cited(draft.graph());
     // Portée et textes lus dans le même état : une réponse devenue interne entre les deux ne sort pas.
     responses::lock_all(tx, &ids).await.map_err(BotStoreError::Response)?;
     let held = responses::read(tx, &ids).await.map_err(BotStoreError::Response)?;
@@ -303,14 +294,20 @@ async fn pending(tx: &mut PgConnection) -> Result<Vec<u8>, BotStoreError> {
     })
 }
 
-/// Langues, textes et empreinte du contenu d'une version.
+/// Langues, textes et empreinte du contenu d'une version ; `Redacted` si elle est caviardée.
 async fn version_at(
     tx: &mut PgConnection,
     version: u64,
 ) -> Result<Option<(Vec<String>, String, Vec<u8>)>, BotStoreError> {
     let number = i64::try_from(version).map_err(|_| BotStoreError::NoVersion)?;
-    Ok(sqlx::query_as("SELECT languages, texts, content_digest FROM bot_versions WHERE number = $1")
-        .bind(number)
-        .fetch_optional(tx)
-        .await?)
+    let row: Option<(Vec<String>, String, Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT languages, texts, content_digest, redacted_at IS NOT NULL FROM bot_versions WHERE number = $1",
+    )
+    .bind(number)
+    .fetch_optional(tx)
+    .await?;
+    match row {
+        Some((.., true)) => Err(BotStoreError::Redacted),
+        row => Ok(row.map(|(languages, texts, content, _)| (languages, texts, content))),
+    }
 }

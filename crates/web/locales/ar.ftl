@@ -1434,6 +1434,7 @@ audit-a-bot-resumed = إعادة تشغيل البوت
 audit-a-bot-stopped = إيقاف البوت
 audit-a-bot-version-first = نشر النسخة الأولى من البوت
 audit-a-bot-version-published = نشر نسخة جديدة من البوت
+audit-a-bot-version-redacted = حجب نصوص نسخة من البوت
 audit-a-bot-version-rollback = العودة إلى نسخة سابقة من البوت
 audit-a-contact-address_retried = إعادة عنوان متعطل إلى الخدمة
 audit-a-contact-erased = محو جهة اتصال
