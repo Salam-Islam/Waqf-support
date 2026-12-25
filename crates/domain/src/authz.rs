@@ -117,6 +117,20 @@ pub struct CanPublishHelpCenter {
     _p: Private,
 }
 
+/// D24 (`bulk_reply`) : la même réponse à toutes les demandes liées à un bulletin clos (P4-T4c, F-BULLETIN-3).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanBulkReply {
+    agent: AgentId,
+    _p: Private,
+}
+
+impl CanBulkReply {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
 /// D12 : relancer le bot après un arrêt. Dit aussi si l'auteur administre l'équipe (D16) : après un arrêt « compte
 /// peut-être volé », seul un administrateur ou un propriétaire relance (G11).
 #[derive(Debug, PartialEq, Eq)]
@@ -572,6 +586,11 @@ pub fn can_edit_help_center(p: &Principal) -> Result<CanEditHelpCenter, Denied> 
 
 pub fn can_publish_help_center(p: &Principal) -> Result<CanPublishHelpCenter, Denied> {
     allow(p, Right::PublishHelpCenter).map(|()| CanPublishHelpCenter { agent: p.agent, _p: Private })
+}
+
+/// D24, et D2 : chaque message du lot est une réponse publique.
+pub fn can_bulk_reply(p: &Principal) -> Result<CanBulkReply, Denied> {
+    allow_all(p, &[Right::BulkReply, Right::HandleConversations]).map(|()| CanBulkReply { agent: p.agent, _p: Private })
 }
 
 pub fn can_resume_bot(p: &Principal) -> Result<CanResumeBot, Denied> {

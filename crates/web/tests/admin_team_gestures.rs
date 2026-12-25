@@ -357,7 +357,6 @@ fn ac_p5_t14_extras_in_effect_follow_the_code() -> R<()> {
     for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))? {
         code.push_str(&std::fs::read_to_string(file?.path())?);
     }
-    let authz = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../domain/src/authz.rs"))?;
     for (extra, used) in [
         (Extra::EditBot, code.contains("can_edit_shared_responses(")),
         (Extra::SharedMacros, code.contains("can_edit_shared_responses(")),
@@ -366,7 +365,7 @@ fn ac_p5_t14_extras_in_effect_follow_the_code() -> R<()> {
         (Extra::ResumeBot, code.contains("can_resume_bot(")),
         (Extra::EditHelpCenter, code.contains("can_edit_help_center(")),
         (Extra::PublishHelpCenter, code.contains("can_publish_help_center(")),
-        (Extra::BulkReply, authz.contains("Right::BulkReply")),
+        (Extra::BulkReply, code.contains("can_bulk_reply(")),
     ] {
         assert_eq!(extra.in_effect(), used, "{extra:?}");
     }

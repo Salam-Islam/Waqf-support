@@ -161,11 +161,13 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 71] = [
+    let more_objects: [(&str, &str, &str); 73] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "bulletins", "INSERT SELECT"),
         ("app_rw", "bulletin_texts", "INSERT SELECT"),
+        ("app_rw", "bulletin_answered", "SELECT"),
+        ("app_rw", "bulletin_waiting", "SELECT"),
         ("app_rw", "articles", "INSERT SELECT"),
         ("app_rw", "article_versions", "INSERT SELECT"),
         // Images d'un article (P4-T1e, 0107) : effacées si aucune version ne les cite ; le lien avec une version est figé.

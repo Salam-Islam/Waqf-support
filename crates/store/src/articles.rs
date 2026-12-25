@@ -209,16 +209,26 @@ pub(crate) async fn still_publisher(
     publisher: &CanPublishHelpCenter,
     now: Timestamp,
 ) -> Result<(), ArticlesError> {
+    still_allowed(tx, publisher.agent(), Right::PublishHelpCenter, now).await
+}
+
+/// `still_publisher` pour un droit quelconque.
+pub(crate) async fn still_allowed(
+    tx: &mut PgConnection,
+    agent: AgentId,
+    right: Right,
+    now: Timestamp,
+) -> Result<(), ArticlesError> {
     sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *tx).await?;
     let role: Option<String> =
         sqlx::query_scalar("SELECT role::text FROM agents WHERE id = $1::uuid AND disabled_at IS NULL FOR SHARE")
-            .bind(publisher.agent().to_string())
+            .bind(agent.to_string())
             .fetch_optional(&mut *tx)
             .await?;
     let role = Role::parse(&role.ok_or(ArticlesError::Denied)?).ok_or(ArticlesError::Corrupt)?;
-    let grants = agents::grants(tx, publisher.agent()).await.map_err(|_| ArticlesError::Corrupt)?;
+    let grants = agents::grants(tx, agent).await.map_err(|_| ArticlesError::Corrupt)?;
     let access = Access::new(role, active_extras(&grants, now)).map_err(|_| ArticlesError::Denied)?;
-    if access.allows(Right::PublishHelpCenter) { Ok(()) } else { Err(ArticlesError::Denied) }
+    if access.allows(right) { Ok(()) } else { Err(ArticlesError::Denied) }
 }
 
 /// Titres d'une collection en jsonb (langue → titre) : une langue au moins, `ARTICLE_LANGUAGES_MAX` au plus.

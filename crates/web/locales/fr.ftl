@@ -1411,6 +1411,7 @@ audit-a-bulletin-created = Bulletin créé
 audit-a-bulletin-published = Bulletin publié
 audit-a-bulletin-advanced = Bulletin mis à jour
 audit-a-bulletin-resolved = Bulletin clos
+audit-a-bulletin-replied = Réponse groupée envoyée
 audit-a-contact-erasure-followup = Suite d'un effacement de contact
 audit-a-contact-erasure-replayed = Effacement rejoué après une restauration
 audit-a-contact-exported = Données d'un contact exportées

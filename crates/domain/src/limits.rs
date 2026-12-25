@@ -1107,6 +1107,8 @@ pub const BULLETINS_MAX: i64 = 2_000;
 pub const BULLETIN_FORM_MAX_BYTES: usize = 256 * KIB;
 /// Trois champs par langue, trois autres et ceux du protocole.
 pub const BULLETIN_FORM_MAX_FIELDS: usize = 64;
+/// Réponse groupée (P4-T4c) : demandes montrées et envoyées par geste au plus ; le reste vient au geste suivant.
+pub const BULLETIN_REPLY_BATCH_MAX: usize = BULK_PICKS_MAX;
 
 // Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;

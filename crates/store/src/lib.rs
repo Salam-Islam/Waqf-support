@@ -21,6 +21,7 @@ pub mod bot_review;
 pub mod bot_rollback;
 pub mod bounce;
 pub mod bouncing;
+pub mod bulletin_reply;
 pub mod bulletins;
 pub mod canary;
 pub mod catalogue;
