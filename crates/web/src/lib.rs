@@ -181,7 +181,7 @@ struct AppState {
     /// Formulaire de contact public (P3-T1d) ; éteint, ses adresses répondent 404.
     contact_form: Option<Arc<contact_form::Desk>>,
     /// Bot public (P5-T4) ; sans lui, son adresse mène au formulaire.
-    bot: Option<Arc<bot_page::Bot>>,
+    bot: Option<bot_page::Source>,
 }
 
 /// Ce que l'application sert en plus ; par défaut, rien de tout cela.
@@ -276,9 +276,10 @@ pub fn router_with_bot(
     pool: PgPool,
     clock: Arc<dyn Clock + Send + Sync>,
     contact_form: Option<ContactForm>,
-    bot: BotSource,
+    (bot, reports): (BotSource, Option<PgPool>),
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, Shared::default(), Options { contact_form, bot, ..Options::default() })
+    let options = Options { contact_form, bot, reports, ..Options::default() };
+    build(settings, pool, clock, None, Shared::default(), options)
 }
 
 /// L'application web seule, dont les flux `/events` reçoivent ce qui est publié dans `changes` (tests du temps réel).
@@ -325,7 +326,8 @@ fn build(
     let contact_form = options.contact_form.map(desk).transpose()?;
     let bot = match options.bot {
         BotSource::Off => None,
-        BotSource::Example => Some(Arc::new(bot_page::Bot::example().ok_or(RouterError::ExampleBot)?)),
+        BotSource::Example => Some(bot_page::Source::example().ok_or(RouterError::ExampleBot)?),
+        BotSource::Live => Some(bot_page::Source::live()),
     };
     let state = AppState {
         settings: Arc::new(settings),

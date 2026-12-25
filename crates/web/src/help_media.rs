@@ -51,6 +51,8 @@ pub(crate) struct Help {
     pub(crate) mode: HelpCenter,
     pub(crate) pages: Gate,
     images: Gate,
+    /// Visites du parcours du bot (P5-T4) : elles n'usent pas la limite des articles.
+    pub(crate) bot: Gate,
     /// Avis envoyés sur les articles.
     pub(crate) feedback: Gate,
     pub(crate) cache: Arc<Rendered>,
@@ -73,6 +75,7 @@ impl Help {
             mode,
             pages: Gate { ips: RateLimiter::help_pages(), networks: RateLimiter::help_pages_prefix() },
             images: Gate { ips: RateLimiter::help_images(), networks: RateLimiter::help_images_prefix() },
+            bot: Gate { ips: RateLimiter::help_pages(), networks: RateLimiter::help_pages_prefix() },
             feedback: Gate { ips: RateLimiter::feedback(), networks: RateLimiter::feedback_prefix() },
             cache: Arc::new(Cache::new(|page| page.html.as_str().len())),
             lists: Cache::new(|(_, page)| page.body.len()),

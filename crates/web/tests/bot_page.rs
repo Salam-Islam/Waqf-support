@@ -43,11 +43,14 @@ fn app(form: bool, bot: BotSource) -> R<Router> {
         EmailAddress::parse("aide@example.org")?,
         Some(PrivacyUrls::parse("https://www.example.org/vie-privee", None, None)?),
     );
-    Ok(web::router_with_bot(settings, pool, Arc::new(web::SystemClock), form.then_some(desk), bot)?)
+    Ok(web::router_with_bot(settings, pool, Arc::new(web::SystemClock), form.then_some(desk), (bot, None))?)
 }
 
 async fn get(app: &Router, uri: &str, cookie: &str) -> R<(StatusCode, HeaderMap, String)> {
-    let req = Request::get(uri).header(header::ACCEPT_LANGUAGE, "fr").header(header::COOKIE, cookie);
+    let req = Request::get(uri)
+        .header(header::ACCEPT_LANGUAGE, "fr")
+        .header(header::COOKIE, cookie)
+        .header("x-waqf-client-ip", "192.0.2.7");
     let (parts, body) = app.clone().oneshot(req.body(Body::empty())?).await?.into_parts();
     Ok((parts.status, parts.headers, String::from_utf8(to_bytes(body, 1 << 20).await?.to_vec())?))
 }
@@ -68,7 +71,7 @@ fn values<'a>(html: &'a str, attribute: &str) -> Vec<&'a str> {
 #[tokio::test]
 async fn ac_p5_t4_fail_closed_to_form() -> R {
     assert_eq!(BotSource::default(), BotSource::Off);
-    for (value, source) in [("off", BotSource::Off), ("example", BotSource::Example)] {
+    for (value, source) in [("off", BotSource::Off), ("example", BotSource::Example), ("live", BotSource::Live)] {
         assert_eq!(BotSource::parse(value)?, source);
     }
     for bad in ["", "live ", "Example"] {

@@ -21,7 +21,7 @@ pub enum SettingsError {
     InvalidClientIp,
     #[error("help_center doit valoir \"off\", \"preview\" ou \"public\"")]
     InvalidHelpCenter,
-    #[error("bot_source doit valoir \"off\" ou \"example\"")]
+    #[error("bot_source doit valoir \"off\", \"example\" ou \"live\"")]
     InvalidBotSource,
 }
 
@@ -33,6 +33,8 @@ pub enum BotSource {
     Off,
     /// Le bot d'exemple du dépôt, quelle que soit la base : pour un site d'essai.
     Example,
+    /// La version en marche, contrôlée avec le journal d'audit (rôle `app_ro`).
+    Live,
 }
 
 impl BotSource {
@@ -40,6 +42,7 @@ impl BotSource {
         match value {
             "off" => Ok(Self::Off),
             "example" => Ok(Self::Example),
+            "live" => Ok(Self::Live),
             _ => Err(SettingsError::InvalidBotSource),
         }
     }
