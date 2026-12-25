@@ -763,7 +763,9 @@ Retirés : l'import des contacts (une fiche se crée au premier message). L'hist
 **[~] P4-T4 — Bulletins** (F-BULLETIN), en lots (découpage du 24 déc. 2026) :
 - **[~] a — Base et écran de l'équipe** : créer, publier, clore (`domain::bulletin`, `store::bulletins`, migration 0127, page `/kb/bulletins`). Tests : AC-BULLETIN-1, `ac_p4_t4_*`. Pas encore : modifier le texte d'un bulletin créé ; produits et versions (catalogue, P2-T33).
 - **[~] b — Affichage public** en moins de 60 s : centre d'aide (fait : accueil `/{lang}`), et accueil du cadre (fait, P3-T5). Test : `ac_p4_t4_visible_in_widget_within_60s`. Style du bandeau fait (P3-T5). Reste : vue agent (F-BULLETIN-2).
-- **[ ] c — Lier des demandes et réponse groupée** avec aperçu (droit D24, sécurité) : le seul geste qui écrit à beaucoup de personnes d'un coup. Test : `ac_p4_t4_group_reply_one_email_each`.
+- **[x] c1 — Lier des demandes à un bulletin** depuis la page « Demandes » (`/search/bulk`, migration 0137). Tests : `ac_p4_t4_requests_linked_from_the_list`, `ac_p4_t4_request_is_linked_then_unlinked`, `ac_p4_t4_link_is_stored_and_read_back`.
+- **[ ] c2 — Réponse groupée, côté base** (droit D24, sécurité) : une réponse par demande liée à un bulletin clos, revérifiée sous verrou. Test : `ac_p4_t4_group_reply_checked_under_lock`.
+- **[ ] c3 — Réponse groupée, la page** : un texte par langue, aperçu, confirmation ; le seul geste qui écrit à beaucoup de personnes d'un coup. Test : `ac_p4_t4_group_reply_one_email_each`.
 **[x] P4-T5 — Rappels de relecture et traductions à mettre à jour** (F-KB-3, F-KB-4 ; `domain::article::review_due`, `store::notices::queue_article_reviews`). Un article en ligne non relu depuis 182 jours est marqué « À relire » sur `/kb`, qui compte aussi les traductions à mettre à jour ; les administrateurs et propriétaires actifs reçoivent un email, au plus un par période de 30 jours, tant qu'il en reste. Sans migration. Tests : `ac_p4_t5_*`.
 
 ## P5 — Bot déterministe et éditeur (≈ 27 sessions, plus ≈ 30 pour le canevas depuis le 17 déc. 2026)

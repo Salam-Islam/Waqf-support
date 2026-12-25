@@ -180,18 +180,32 @@ pub async fn step(
 
 /// Pour l'équipe : ceux en ligne d'abord (ils ne sortent jamais de la liste), puis les plus récents.
 pub async fn list(conn: &mut PgConnection, now: Timestamp) -> Result<Vec<Bulletin>, BulletinsError> {
+    read(conn, None, now).await
+}
+
+pub async fn get(conn: &mut PgConnection, id: BulletinId) -> Result<Option<Bulletin>, BulletinsError> {
+    Ok(read(conn, Some(id), Timestamp::EPOCH).await?.pop())
+}
+
+async fn read(
+    conn: &mut PgConnection,
+    only: Option<BulletinId>,
+    now: Timestamp,
+) -> Result<Vec<Bulletin>, BulletinsError> {
     let rows = sqlx::query(
         "SELECT b.id::text AS id, b.severity, b.status::text AS status, b.symptoms, b.lasts_hours,
                 b.published_at IS NOT NULL AS published,
                 (extract(epoch FROM b.ends_at) * 1000000)::bigint AS ends_at, b.revision, t.locale, t.title, t.message, t.workaround
          FROM (SELECT *, published_at IS NOT NULL AND status <> 'resolved'
                  AND (ends_at IS NULL OR ends_at > to_timestamp(0) + $2 * interval '1 microsecond') AS live FROM bulletins
+               WHERE $3::uuid IS NULL OR id = $3::uuid
                ORDER BY live DESC, created_at DESC, id DESC LIMIT $1) b
          JOIN bulletin_texts t ON t.bulletin_id = b.id
          ORDER BY b.live DESC, b.created_at DESC, b.id DESC, t.locale",
     )
     .bind(limits::BULLETINS_LISTED_MAX)
     .bind(now.as_unix_micros())
+    .bind(only.map(|id| id.as_uuid().to_string()))
     .fetch_all(conn)
     .await?;
     let mut bulletins: Vec<Bulletin> = Vec::new();

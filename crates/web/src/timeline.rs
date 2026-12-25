@@ -76,6 +76,8 @@ impl Line {
                 let name = known_language(&code).map_or(code.as_str(), |(_, name)| name);
                 ("change-language", Value::Name(name.to_owned()))
             }
+            Change::Bulletin(true) => ("change-bulletin", Value::None),
+            Change::Bulletin(false) => ("change-bulletin-none", Value::None),
             Change::Resolved => ("change-resolved", Value::None),
             Change::Snoozed(until) => ("change-snoozed", Value::Until(until)),
             Change::Spam => ("change-spam", Value::None),

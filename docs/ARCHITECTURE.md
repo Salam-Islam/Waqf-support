@@ -354,7 +354,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | POST | `/preferences/availability` | session, D2 (`CanAssign`) | Présent ou en absence (`here`, `away`) : l'agent ne change que sa propre présence ; audit ; retour sur la page de l'application | **Existe** (P1-T13a) |
 | GET | `/inbox?view=&filters` | viewer | Liste | **Existe** (`view`, filtres et tri, P1-T14 ; filtre par canal, P3-T3) |
 | GET | `/search?q=&by=&period=` | viewer | Page « Demandes » : recherche normalisée (index `pg_trgm`), filtres `tag:` `lang:` `from:` dans `q` (mal formé ou répété : message), regroupement unique, aperçu (valeur inconnue ou répétée : 400) | **Existe** (P1-T21e1, P2-T5a, P2-T5b) |
-| POST | `/search/bulk` | agent (`can_assign`) | Gestes en lot « Étiqueter » et « Passer à » sur au plus 50 demandes cochées (`WS-n:version`), un commit par demande par `decide`, puis `HX-Redirect` vers la même recherche avec le compte rendu | **Existe** (P1-T21e2) |
+| POST | `/search/bulk` | agent (`can_assign`) | Gestes en lot « Étiqueter », « Passer à » et « Lier au bulletin » (P4-T4c) sur au plus 50 demandes cochées (`WS-n:version`), un commit par demande par `decide`, puis `HX-Redirect` vers la même recherche avec le compte rendu | **Existe** (P1-T21e2) |
 | GET | `/c/{number}` | viewer | Conversation (numéro inconnu : 404) | **Existe** |
 | GET | `/c/{number}/history` | viewer | Historique de la même adresse, par pages (`?before=` ; adresse non confirmée : nombre seul) | **Existe** (P1-T15b) |
 | POST | `/c/{number}/reply` | agent | Réponse publique (version attendue obligatoire), puis `HX-Location` : la page est relue sans rechargement (P1-T20) | **Existe** |

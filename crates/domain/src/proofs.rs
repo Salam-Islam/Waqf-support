@@ -127,6 +127,7 @@ fn any_conversation(tags: [Option<TagId>; limits::MAX_TAGS_PER_CONVERSATION]) ->
         tags,
         // Sans allocation (Kani) : la langue ne joue sur aucun invariant prouvé ici, testée dans `conversation_tests`.
         language: None,
+        bulletin: None,
         version: assumed(Version::new(kani::any())),
     }
 }
@@ -146,8 +147,8 @@ fn check_step(before: Conversation, command: Command) {
 
 // K3 par récurrence (VERIFICATION §2), découpée par famille de commandes. Hors du harnais des tags, ils sont vides :
 // seuls `Command::Tag`, `Command::Untag` et leurs événements les lisent, les autres chemins les recopient tels quels.
-// Pas dans ces harnais : la réponse mise en file (`SendPublicReply`) et la langue (`SetLanguage`, `SetLanguageFromEmail`),
-// couvertes par la propriété `prop_version_strictly_increments`, qui tire toutes les commandes.
+// Pas dans ces harnais : la réponse mise en file (`SendPublicReply`), la langue (`SetLanguage`, `SetLanguageFromEmail`)
+// et le bulletin (`LinkBulletin`), couvertes par la propriété `prop_version_strictly_increments`, qui tire toutes les commandes.
 
 fn any_message() -> MessageId {
     assumed(MessageId::from_uuid(any_uuid()))
@@ -302,21 +303,22 @@ fn kani_pending_only_after_send() {
 #[kani::unwind(21)]
 fn kani_send_outcome_status() {
     let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
-    let state = State::Opened(Box::new(before.clone()));
-    let closed = matches!(before.status, ConversationStatus::Spam { .. } | ConversationStatus::Closed { .. });
+    let status = before.status;
+    let state = State::Opened(Box::new(before));
+    let closed = matches!(status, ConversationStatus::Spam { .. } | ConversationStatus::Closed { .. });
     let since = any_since();
     if let Ok(decided) = decide(&state, any_sent(since), any_time())
         && let Ok(State::Opened(after)) = apply(&state, decided.events())
     {
         match since {
             SinceQueued::Nothing => assert!(closed || matches!(after.status, ConversationStatus::Pending { .. })),
-            SinceQueued::Superseded => assert!(after.status == before.status),
+            SinceQueued::Superseded => assert!(after.status == status),
         }
     }
     if let Ok(decided) = decide(&state, any_failed(), any_time())
         && let Ok(State::Opened(after)) = apply(&state, decided.events())
     {
-        assert!(if closed { after.status == before.status } else { after.status == ConversationStatus::Open });
+        assert!(if closed { after.status == status } else { after.status == ConversationStatus::Open });
     }
 }
 

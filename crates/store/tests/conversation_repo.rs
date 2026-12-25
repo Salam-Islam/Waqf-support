@@ -4,15 +4,17 @@
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry};
 use domain::authz::{CanAssign, CanNote, can_assign, can_note};
+use domain::bulletin::BulletinState;
 use domain::conversation::Priority;
 use domain::conversation::{Actor, ConversationStatus, DomainError};
 use domain::decide::{Command, Decided, Event, State, decide};
 use domain::role::Role;
-use domain::{AgentId, ConversationId, Locale, TagId, Timestamp};
+use domain::{AgentId, BulletinId, ConversationId, Locale, TagId, Timestamp};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgListener, PgPoolOptions};
 use store::conversation::{Aging, Change, Due, OutboxItem, OutboxKind, PgRepo, RepoError, event_record};
+use store::timeline::Change as Shown;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -329,6 +331,48 @@ async fn ac_p1_t14_filing_keeps_queue_place() -> TestResult {
     let resolve = decided(&repo, id, Command::Resolve { cap: handler(agent)? }, now(2)?).await?;
     repo.commit(change(&resolve, now(2)?)).await?;
     assert!(count(&pool, place).await? > 0, "résoudre est une activité");
+    Ok(())
+}
+
+/// F-BULLETIN-3 : le lien avec un bulletin est écrit, relu et montré dans l'historique ; il ne change pas la place de la
+/// demande. Un bulletin inconnu est refusé par la base.
+#[tokio::test]
+async fn ac_p4_t4_link_is_stored_and_read_back() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, agent) = fixture(&pool).await?;
+    let repo = app_repo(&pool).await?;
+    let bulletin: String = sqlx::query_scalar(
+        "WITH b AS (INSERT INTO bulletins (severity, created_by, created_at) VALUES (1, $1::uuid, now()) RETURNING id)
+         INSERT INTO bulletin_texts SELECT id, 'fr', 'Panne', 'Message', NULL FROM b RETURNING bulletin_id::text",
+    )
+    .bind(agent.to_string())
+    .fetch_one(&pool)
+    .await?;
+    let bulletin = BulletinId::parse(&bulletin)?;
+    let mut conn = pool.acquire().await?;
+    let found = store::bulletins::get(&mut conn, bulletin).await?.map(|b| (b.id, b.state));
+    assert_eq!(found, Some((bulletin, BulletinState::Draft)));
+    let unknown = BulletinId::parse(&agent.to_string())?;
+    assert!(store::bulletins::get(&mut conn, unknown).await?.is_none());
+
+    sqlx::query("UPDATE conversations SET updated_at = 'epoch'").execute(&pool).await?;
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
+    let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
+    for (to, shown) in [(Some(bulletin), Shown::Bulletin(true)), (None, Shown::Bulletin(false))] {
+        let link = decided(&repo, id, Command::LinkBulletin { cap: handler(agent)?, bulletin: to }, now(1)?).await?;
+        repo.commit(change(&link, now(1)?)).await?;
+        assert_eq!(repo.load(id).await?.ok_or("demande absente")?.bulletin(), to);
+        assert_eq!(count(&pool, "SELECT extract(epoch FROM updated_at)::bigint FROM conversations").await?, 0);
+        let page = store::inbox::conversation(&mut conn, number, None).await?.ok_or("demande absente")?;
+        assert!(page.events.iter().any(|e| e.change == shown), "{shown:?}");
+    }
+    let link = Command::LinkBulletin { cap: handler(agent)?, bulletin: Some(unknown) };
+    let link = decided(&repo, id, link, now(2)?).await?;
+    let refused = repo.commit(change(&link, now(2)?)).await;
+    assert!(
+        matches!(&refused, Err(RepoError::Database { sqlstate }) if sqlstate.as_deref() == Some("23503")),
+        "{refused:?}"
+    );
     Ok(())
 }
 

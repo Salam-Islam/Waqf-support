@@ -1015,12 +1015,13 @@ erDiagram
   }
 ```
 
-**Bulletins** (P4-T4a, `store::bulletins`, page `/kb/bulletins`) : brouillon, puis en ligne avec son avancement, puis clos.
+**Bulletins** (P4-T4a, `store::bulletins`, page `/kb/bulletins`) : brouillon, puis en ligne avec son avancement, puis clos. Une demande se lie à un bulletin (P4-T4c).
 
 ```mermaid
 erDiagram
   agents ||--o{ bulletins : "crée"
   bulletins ||--o{ bulletin_texts : "une par langue"
+  bulletins |o--o{ conversations : "liées"
 
   bulletins {
     uuid id PK

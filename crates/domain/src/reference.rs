@@ -131,6 +131,7 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         | Command::Tag { .. }
         | Command::SetPriority { .. }
         | Command::SetLanguage { .. }
+        | Command::LinkBulletin { .. }
         | Command::SetLanguageFromEmail { .. }
         | Command::Untag { .. }
         | Command::SendPublicReply { .. } => None,

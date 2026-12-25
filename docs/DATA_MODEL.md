@@ -914,7 +914,7 @@ CREATE TABLE bulletin_texts (
   bulletin_id uuid NOT NULL REFERENCES bulletins(id), locale text NOT NULL,
   title text NOT NULL, message text NOT NULL, workaround text, PRIMARY KEY (bulletin_id, locale)
 );
--- État : Prévu (P4-T4c). Aucune migration ne la crée.
+-- État : Existe (P4-T4c, 0137).
 ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id);
 
 -- État : jamais créée, REMPLACÉE par les tables bot_* ci-dessous (ADR 0016, BOT §5).

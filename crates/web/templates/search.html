@@ -95,6 +95,17 @@
 </select>
 <button type="submit" class="btn-2">{{ tr.msg("search-bulk-assign") }}</button>
 </form>
+{%- if !bulk_bulletins.is_empty() %}
+<form class="lot-geste" method="post" action="/search/bulk" hx-post="/search/bulk" hx-sync="this:drop" hx-include="input[name=pick]" hx-target="#lot-erreur">
+<input type="hidden" name="q" value="{{ text }}"><input type="hidden" name="by" value="{{ by }}"><input type="hidden" name="period" value="{{ period }}"><input type="hidden" name="do" value="bulletin">
+<label class="visually-hidden" for="lot-bulletin">{{ tr.msg("search-bulk-bulletin-label") }}</label>
+<select id="lot-bulletin" name="bulletin">
+{%- for (id, name) in bulk_bulletins %}<option value="{{ id }}">{{ name }}</option>{% endfor -%}
+<option value="">{{ tr.msg("search-bulk-bulletin-none") }}</option>
+</select>
+<button type="submit" class="btn-2">{{ tr.msg("search-bulk-bulletin") }}</button>
+</form>
+{%- endif %}
 <p id="lot-erreur" class="alerte" role="status"></p>
 <p class="lot-touche"><kbd class="touche" dir="ltr">x</kbd> {{ tr.msg("search-bulk-key") }}</p>
 </section>

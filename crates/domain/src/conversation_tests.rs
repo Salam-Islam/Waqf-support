@@ -11,7 +11,7 @@ use crate::authz::{
 };
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Priority, Trigger, transition};
 use crate::decide::{Command, Conversation, Event, SinceQueued, State, apply, decide, language_from_email};
-use crate::ids::{AgentId, ConversationId, MessageId, TagId};
+use crate::ids::{AgentId, BulletinId, ConversationId, MessageId, TagId};
 use crate::limits;
 use crate::locale::Locale;
 use crate::reference::{Cell, Kind, TABLE, cell, execute, expected, trigger_of};
@@ -500,6 +500,7 @@ enum Spec {
     Priority(usize),
     Language(usize),
     LanguageFromEmail(usize),
+    Bulletin(Option<u128>),
     Reply { stale: bool },
 }
 impl Spec {
@@ -539,12 +540,16 @@ impl Spec {
             Spec::LanguageFromEmail(n) => {
                 Command::SetLanguageFromEmail { cap: CanIngest::for_reception_job(), language: language(n) }
             }
+            Spec::Bulletin(n) => Command::LinkBulletin { cap: handler(1), bulletin: n.map(bulletin) },
             Spec::Sent => recorded(),
             Spec::SentCrossed => recorded_since(SinceQueued::Superseded),
             Spec::Failed => failed(),
             Spec::Bounced => bounced(),
         }
     }
+}
+fn bulletin(n: u128) -> BulletinId {
+    BulletinId::parse(&agent(n).to_string()).unwrap()
 }
 fn language(n: usize) -> Locale {
     Locale::parse(["fr", "ar", "en"][n % 3]).unwrap()
@@ -574,6 +579,7 @@ fn any_command() -> impl Strategy<Value = Spec> {
         Just(Spec::Receive),
         (0_usize..3).prop_map(Spec::Language),
         (0_usize..3).prop_map(Spec::LanguageFromEmail),
+        prop::option::of(1_u128..4).prop_map(Spec::Bulletin),
         Just(Spec::Sent),
         Just(Spec::SentCrossed),
         Just(Spec::Failed),
@@ -617,6 +623,7 @@ fn rank(command: &Command) -> usize {
         Command::AutoClose { .. } => 23,
         Command::RecordPublicReplyBounced { .. } => 24,
         Command::Route { .. } => 25,
+        Command::LinkBulletin { .. } => 26,
     }
 }
 
@@ -627,7 +634,7 @@ fn ac_p0_t3_any_command_covers_every_command() {
     let state = opened();
     let seen: std::collections::BTreeSet<usize> =
         (0..2_000).map(|_| rank(&any_command().new_tree(&mut runner).unwrap().current().build(&state))).collect();
-    assert_eq!(seen, (0..26).collect());
+    assert_eq!(seen, (0..27).collect());
 }
 
 proptest! {
@@ -892,6 +899,27 @@ fn ac_p1_t11_priority_changes_only_priority() {
     for other in ["", "URGENT", "urgent ", "5", "medium", "normal\n"] {
         assert_eq!(Priority::parse(other), None, "{other:?}");
     }
+}
+
+/// P4-T4c : un agent lie une demande à un bulletin, change de bulletin ou l'en retire, à son nom ; le refaire ne change
+/// rien, et seul le lien bouge.
+#[test]
+fn ac_p4_t4_request_is_linked_then_unlinked() {
+    let link = |n: Option<u128>| Command::LinkBulletin { cap: handler(1), bulletin: n.map(bulletin) };
+    let state = opened();
+    assert_eq!(decide_events(&state, link(None), t(1)), Err(DomainError::NoChange));
+    let decided = decide(&state, link(Some(1)), t(1)).unwrap();
+    assert_eq!(decided.actor(), Actor::Agent(agent(1)));
+    let linked = apply(&state, decided.events()).unwrap();
+    let c = conversation(&linked);
+    assert_eq!((c.bulletin(), c.status()), (Some(bulletin(1)), ConversationStatus::Open));
+    let restored = Conversation::restore(conv_id(), c.status(), None, c.priority(), &[], None, c.version()).unwrap();
+    assert_eq!(&restored.in_bulletin(Some(bulletin(1))), c);
+    assert_eq!(decide_events(&linked, link(Some(1)), t(2)), Err(DomainError::NoChange));
+    let (other, _) = execute(&linked, link(Some(2)), t(2)).unwrap();
+    assert_eq!(conversation(&other).bulletin(), Some(bulletin(2)));
+    let (none, _) = execute(&other, link(None), t(3)).unwrap();
+    assert_eq!(conversation(&none).bulletin(), None);
 }
 
 /// P1-T13c3 : la réception fixe la langue d'une demande une seule fois, au nom du système ; l'agent la corrige, à son nom.

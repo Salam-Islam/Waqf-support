@@ -5,7 +5,7 @@
 use domain::audit::{AuditActor, AuditEntry};
 use domain::conversation::{Actor, ConversationStatus, DomainError, Priority};
 use domain::decide::{Conversation, Decided, Event, SinceQueued, State, apply};
-use domain::{AgentId, ConversationId, Locale, MessageId, TagId, Timestamp, Version, limits};
+use domain::{AgentId, BulletinId, ConversationId, Locale, MessageId, TagId, Timestamp, Version, limits};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -183,6 +183,9 @@ pub fn event_record(event: &Event) -> (&'static str, Value) {
         Event::Unassigned { agent } => ("Unassigned", json!({ "agent_id": agent.to_string() })),
         Event::PriorityChanged { to } => ("PriorityChanged", json!({ "priority": to.as_str() })),
         Event::LanguageChanged { to } => ("LanguageChanged", json!({ "language": to.as_str() })),
+        Event::LinkedToBulletin { bulletin } => {
+            ("LinkedToBulletin", json!({ "bulletin_id": bulletin.map(|b| b.as_uuid().to_string()) }))
+        }
         Event::Tagged { tag } => ("Tagged", json!({ "tag_id": tag.as_uuid().to_string() })),
         Event::PublicReplyQueued { author, message } => {
             ("PublicReplyQueued", json!({ "author_id": author.to_string(), "message_id": message.to_string() }))
@@ -239,7 +242,7 @@ pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Con
         "SELECT id::text AS id, status::text AS status, (extract(epoch FROM status_since) * 1000000)::bigint AS since_us,
                 (extract(epoch FROM snoozed_until) * 1000000)::bigint AS until_us, status_by_kind,
                 status_by_agent::text AS by_agent, assignee_id::text AS assignee, priority::text AS priority, version,
-                language
+                language, bulletin_id::text AS bulletin
          FROM conversations WHERE id = $1::uuid",
     )
     .bind(id)
@@ -274,6 +277,8 @@ pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Con
     let priority = Priority::parse(&row.try_get::<String, _>("priority")?).ok_or(RepoError::Corrupt)?;
     let language = row.try_get::<Option<String>, _>("language")?;
     let language = language.map(|l| Locale::parse(&l).map_err(|_| RepoError::Corrupt)).transpose()?;
+    let bulletin = row.try_get::<Option<String>, _>("bulletin")?;
+    let bulletin = bulletin.map(|b| BulletinId::parse(&b).map_err(|_| RepoError::Corrupt)).transpose()?;
     let tags: Vec<String> = sqlx::query_scalar(
         "SELECT tag_id::text FROM conversation_tags WHERE conversation_id = $1::uuid ORDER BY tag_id LIMIT $2",
     )
@@ -283,7 +288,7 @@ pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Con
     .await?;
     let tags = tags.iter().map(|t| TagId::parse(t).map_err(|_| RepoError::Corrupt)).collect::<Result<Vec<_>, _>>()?;
     let conversation = Conversation::restore(id, status, agent("assignee")?, priority, &tags, language, version);
-    Ok(Some(conversation.map_err(|_| RepoError::Corrupt)?))
+    Ok(Some(conversation.map_err(|_| RepoError::Corrupt)?.in_bulletin(bulletin)))
 }
 
 /// Une demande et l'instant qui la classe : l'échéance de son report (`PgRepo::due_snoozed`), ou le début de son statut
@@ -544,7 +549,7 @@ fn writable(change: &Change<'_>) -> Result<(AuditActor, Version), RepoError> {
 }
 
 /// L'événement compte-t-il comme activité (`updated_at`, qui range la file, F-INBOX-2) ? Ranger une demande (note,
-/// assignation, étiquette, priorité, langue) n'en est pas une pour le contact : la demande garde sa place. Sans `_` :
+/// assignation, étiquette, priorité, langue, bulletin) n'en est pas une pour le contact : la demande garde sa place. Sans `_` :
 /// un nouvel événement oblige à choisir.
 fn is_activity(event: &Event) -> bool {
     match event {
@@ -560,7 +565,8 @@ fn is_activity(event: &Event) -> bool {
         | Event::Tagged { .. }
         | Event::Untagged { .. }
         | Event::PriorityChanged { .. }
-        | Event::LanguageChanged { .. } => false,
+        | Event::LanguageChanged { .. }
+        | Event::LinkedToBulletin { .. } => false,
     }
 }
 
@@ -639,7 +645,7 @@ pub(crate) async fn write_change(
     }
     sqlx::query(
         "UPDATE conversations SET assignee_id = $2::uuid, priority = $4::conv_priority, language = $5, version = $3,
-                updated_at = CASE WHEN $6 THEN updated_at ELSE now() END
+                bulletin_id = $7::uuid, updated_at = CASE WHEN $6 THEN updated_at ELSE now() END
          WHERE id = $1::uuid",
     )
     .bind(&id)
@@ -648,6 +654,7 @@ pub(crate) async fn write_change(
     .bind(next.priority().as_str())
     .bind(next.language().map(Locale::as_str))
     .bind(!decided.events().iter().any(is_activity))
+    .bind(next.bulletin().map(|b| b.as_uuid().to_string()))
     .execute(&mut *tx)
     .await?;
     // `status_since` ne bouge que si le statut change (une assignation ne remet pas l'horloge des SLA à zéro).
