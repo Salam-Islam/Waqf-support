@@ -343,6 +343,41 @@ async fn ac_p5_t3_discarded_change_undone_unblocks_publish() -> R {
     Ok(())
 }
 
+/// « Annuler » remet la valeur en ligne d'un geste et débloque la mise en ligne, avec les droits de l'application ; le
+/// texte d'une réponse, un écart inconnu et une révision périmée sont refusés sans rien changer.
+#[tokio::test]
+async fn ac_p5_t3_discarded_change_undone_by_one_gesture() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(rollback(&pool, 4, 1).await?, 3);
+    let mut conn = pool.acquire().await?;
+    let marks = bot_rollback::discarded(&mut conn).await?;
+    let find = |change: &str| marks.iter().find(|d| d.change == change).map(|d| d.id).ok_or("écart absent");
+    let (text, response) = (find("text")?, find("response")?);
+    let seen = bot::draft(&mut conn).await?.ok_or("aucun brouillon")?.revision();
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let undo = async |conn: &mut sqlx::PgConnection, n, id, seen| {
+        Ok::<_, Box<dyn std::error::Error>>(
+            bot_rollback::undo(conn, &editor()?, op(n)?, id, seen, now()?).await.map(|d| d.revision()),
+        )
+    };
+    assert_eq!(undo(&mut conn, 20, text, seen + 1).await?, Err(BotStoreError::Conflict));
+    assert_eq!(undo(&mut conn, 20, text + 1000, seen).await?, Err(BotStoreError::Conflict));
+    assert_eq!(undo(&mut conn, 20, response, seen).await?, Err(BotStoreError::NoUndo));
+    assert_eq!(undo(&mut conn, 20, text, seen).await?, Ok(seen + 1));
+    // Rejoué : l'état actuel, sans second effet ; le même identifiant pour une autre demande est refusé.
+    assert_eq!(undo(&mut conn, 20, text, seen).await?, Ok(seen + 1));
+    assert_eq!(undo(&mut conn, 20, text, seen + 1).await?, Err(BotStoreError::Conflict));
+    // Déjà revenu à la valeur en ligne : plus rien à annuler.
+    assert_eq!(undo(&mut conn, 21, text, seen + 1).await?, Err(BotStoreError::NoUndo));
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    drop(conn);
+    assert_eq!(publish(&pool, 22).await, Err(BotStoreError::Discarded));
+    revise(&pool, 3, "Voir [l'aide](lien:1).").await?;
+    assert_eq!(publish(&pool, 23).await, Ok(4));
+    Ok(())
+}
+
 /// Chaque écart se confirme un par un, une seule fois, avec une ligne d'audit sans texte ; la mise en ligne reprend
 /// quand il n'en reste plus. Un nouveau retour redemande tout.
 #[tokio::test]
