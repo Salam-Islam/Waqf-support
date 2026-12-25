@@ -843,6 +843,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .tags th[scope="rowgroup"] { vertical-align: top; }
 @media (max-width: 47.9375rem) { .tableau :is(th, td) { padding-inline: var(--u1); font-size: var(--t-13); } .tableau time { white-space: normal; } }
 :where(.seule) h2 { font-size: var(--t-15); }
+:where(.seule) h3 { font-size: var(--t-14); }
 .seule > main > section + section { margin-block-start: var(--u9); }
 .cles { margin: 0 0 var(--u4); padding: 0; list-style: none; }
 .cles li { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); align-items: center; justify-content: space-between; padding-block: var(--u3); border-block-end: 1px solid var(--hairline); }

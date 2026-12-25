@@ -4,6 +4,7 @@ use crate::classify::Category;
 use crate::ids::{AgentId, ConversationId, RuleId, TagId, TeamId};
 use crate::locale::Locale;
 use crate::report::Channel;
+use crate::response::forbidden;
 use crate::{Timestamp, limits};
 
 /// Un agent est présent, ou en absence : il garde alors ses demandes et n'en reçoit plus de nouvelles tout seul.
@@ -92,6 +93,26 @@ pub fn email_is_given(category: Category, date: Option<i64>, now: Timestamp) -> 
 #[must_use]
 pub fn pick_assignee(present: &[AgentId], draw: Draw) -> Option<AgentId> {
     present.get(draw.below(present.len())?).copied()
+}
+
+/// Nom d'une équipe ou d'une règle : une ligne de 1 à `ROUTING_NAME_MAX_CHARS` caractères, sans caractère invisible.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoutingName(String);
+
+impl RoutingName {
+    /// Les blancs autour sont retirés ; `None` si le nom est vide, trop long ou porte un caractère interdit.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let name = text.trim();
+        let fits = (1..=limits::ROUTING_NAME_MAX_CHARS).contains(&name.chars().count());
+        let clean = !name.chars().any(|c| c.is_control() || forbidden(c));
+        (fits && clean).then(|| Self(name.to_owned()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// À qui une règle donne une demande : une personne, ou l'un des membres présents d'une équipe.
@@ -418,6 +439,16 @@ mod tests {
         away.agents[1].1 = Availability::Away;
         assert!(!next.needs_review(&away), "une absence passe, la règle reste bonne");
         assert_eq!(give(&[], &arrival("fr", &[]), &Roster::default(), Draw(3)), None, "personne");
+    }
+
+    #[test]
+    fn ac_p2_t25_team_name_is_one_clean_line() {
+        let longest = "é".repeat(limits::ROUTING_NAME_MAX_CHARS);
+        assert_eq!(RoutingName::parse(" Android TV ").unwrap().as_str(), "Android TV");
+        assert!(RoutingName::parse(&longest).is_some() && RoutingName::parse("فريق الشاشات").is_some());
+        for text in ["", "  ", "a\nb", "a\u{202E}b", &format!("{longest}x")] {
+            assert_eq!(RoutingName::parse(text), None, "{text:?}");
+        }
     }
 
     #[test]

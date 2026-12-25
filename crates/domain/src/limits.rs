@@ -707,6 +707,10 @@ pub const ROUTING_RULES_MAX: usize = 50;
 pub const ROUTING_SHARES_MAX: usize = 10;
 /// Équipes lues pour les règles, au plus ; autant d'agents par équipe qu'il y en a d'assignables.
 pub const TEAMS_MAX: usize = 50;
+/// Nom d'une équipe ou d'une règle, et formulaires de la page « Répartition » (un nom et une case par agent assignable).
+pub const ROUTING_NAME_MAX_CHARS: usize = 60;
+pub const ROUTING_FORM_MAX_BYTES: usize = 16 * KIB;
+pub const ROUTING_FORM_MAX_FIELDS: usize = 2 + ASSIGNABLE_AGENTS_MAX;
 /// Un email daté de plus longtemps n'est donné à personne (P1-T13d) : c'est une ancienne boîte relevée pour la première
 /// fois, pas une demande qui arrive.
 pub const ROUTING_MAX_AGE: Duration = Duration::from_hours(7 * 24);
@@ -947,6 +951,16 @@ pub const AI_INPUT_TOKENS_MIN: u32 = 1_000;
 pub const AI_CONTEXT_MARGIN_DIVISOR: u32 = 8;
 /// IA : nom d'un profil de modèle, en caractères au plus.
 pub const AI_PROFILE_NAME_MAX_CHARS: usize = 40;
+/// IA, contrat de sortie (AI §4) : réponse, question au contact et extrait cité, en caractères au plus ; extrait, au moins
+/// (plus court, il se trouve partout) ; citations au plus ; confiance déclarée par le modèle, en %, au moins.
+pub const AI_ANSWER_MAX_CHARS: usize = RESPONSE_TEXT_MAX_CHARS;
+pub const AI_CLARIFY_MAX_CHARS: usize = 500;
+pub const AI_QUOTE_MAX_CHARS: usize = 200;
+pub const AI_QUOTE_MIN_CHARS: usize = 12;
+pub const AI_CITATIONS_MAX: usize = 10;
+pub const AI_CONFIDENCE_MIN_PERCENT: u8 = 60;
+/// IA : lettres à partir desquelles une réponse dont la langue n'est pas reconnue est refusée.
+pub const AI_LANGUAGE_SURE_LETTERS: usize = 40;
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
 pub const AI_SCRIPTED_REQUESTS_MAX: usize = 1_000;
 /// IA : corps de la réponse HTTP du modèle, au plus (un brouillon fait au plus quelques Kio ; le raisonnement est inclus).
