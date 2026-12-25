@@ -406,3 +406,13 @@ async fn ac_p5_t3_right_revoked_meanwhile_refused() -> R {
     assert_eq!(versions, 1);
     Ok(())
 }
+
+/// Une erreur de la base pendant la lecture de la clé garde son code : ni « clé absente », ni un rejeu.
+#[tokio::test]
+async fn ac_p5_t3_key_database_error_keeps_code() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    sqlx::query("REVOKE UPDATE ON sessions FROM app_rw").execute(&pool).await?;
+    assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::Database { code: Some("42501".to_owned()) });
+    Ok(())
+}
