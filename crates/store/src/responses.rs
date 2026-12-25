@@ -775,6 +775,38 @@ pub async fn revise(
     Ok(revision)
 }
 
+/// Remet `common` comme texte commun d'une langue déjà écrite (annulation d'un retour arrière du bot), par une nouvelle
+/// révision : texte d'email et titre gardés. `Conflict` si `seen`, la révision montrée, n'est plus la dernière. `None` si ce texte est déjà en vigueur. Pour une traduction, nul ne sait quel
+/// original ce texte traduit : ses passages restent « à revoir ».
+pub async fn restore_common(
+    conn: &mut PgConnection,
+    editor: Editor<'_>,
+    id: ResponseId,
+    lang: Locale,
+    seen: u32,
+    common: ResponseText,
+    now: Timestamp,
+) -> Result<Option<u32>, ResponsesError> {
+    let response = get(conn, id).await?;
+    let current = response.revisions.iter().find(|r| r.lang == lang).ok_or(ResponsesError::Conflict)?;
+    if current.translation.common() == &common {
+        return Ok(None);
+    }
+    let unknown = vec![String::new(); response_passage::split(&common.authored()).len()];
+    let sources = PassageSources { common: unknown, email: response.passage_sources(current).email };
+    let translated = lang != response.source_lang;
+    let change = Revise {
+        lang,
+        expected: Some(seen),
+        translation: Translation::new(common, current.translation.email().cloned())
+            .map_err(|_| ResponsesError::Corrupt)?,
+        source_revision: if translated { response.original().map(|o| o.revision) } else { None },
+        passage_sources: translated.then_some(sources),
+        title: current.title.clone(),
+    };
+    revise(conn, editor, id, &change, now).await.map(Some)
+}
+
 /// Changer l'original : la langue choisie, les dernières révisions lues de l'original et d'elle, le titre de la réponse
 /// dans cette langue.
 pub struct NewOrigin {

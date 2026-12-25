@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod tests {
     use ai::context::SentSource;
+    use ai::personal::Known;
     use ai::profile::Profile;
     use ai::redact::{Redacted, redact};
     use ai::verify::{Asked, Blocked, HandoffReason, Outcome, verify};
@@ -66,6 +67,26 @@ mod tests {
 
     fn blocked(text: &str) -> Option<Blocked> {
         check(&reply(text)).err()
+    }
+
+    /// Le nom du contact, remis à la place de son repère, compte aussi pour les gardes.
+    #[test]
+    fn ac_p6_t5_guards_read_the_restored_name() {
+        let profile = Profile::local();
+        let known = [Known::Name("Mosquée An-Nour"), Known::Exact("Fatwa Conseil")];
+        let raw = "Ici la Mosquée An-Nour, mon écran est noir. Fatwa Conseil";
+        let question = redact(&profile, raw, &known).unwrap();
+        assert!(question.text().contains("[PERSONNE_1]"), "{}", question.text());
+        let allowed = AllowedLinks::parse(&["example.org/aide"]).unwrap();
+        let sources = [SentSource { id: id(ID), text: SOURCE.to_owned() }];
+        let lang = Locale::parse("fr").unwrap();
+        let asked = Asked { profile: &profile, lang, question: &question, sources: &sources, allowed: &allowed };
+        let check = |text: &str| verify(&reply(text).to_string(), &asked).err();
+        assert_eq!(check("Bonjour, le compte de [PERSONNE_1] vous sera rendu demain."), Some(Blocked::MosqueAccount));
+        let tag = question.text().rsplit(' ').next().unwrap();
+        assert!(tag.starts_with('['), "{tag}");
+        assert_eq!(check(&format!("Bonjour, voyez avec {tag} pour votre écran.")), Some(Blocked::Religious));
+        assert_eq!(check("Bonjour [PERSONNE_1], débranchez votre écran, puis attendez une minute."), None);
     }
 
     #[test]

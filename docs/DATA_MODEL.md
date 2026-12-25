@@ -829,7 +829,7 @@ CREATE TABLE outbox (
 );
 CREATE INDEX ON outbox (next_attempt_at) WHERE sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL;
 -- notify_agent (annonces, EMAIL §4.5) : payload = {template, agent_id (qui lit), about (compte concerné, absent pour le bot), at_us (instant du
--- changement, absent hors équipe), conversation (numéro de la demande, mention et assignation, P1-T10c)}, jamais d'adresse, de nom ni de texte ; l'adresse et la langue sont relues dans agents à l'envoi (store::notices).
+-- changement, absent hors équipe), conversation (numéro de la demande, mention et assignation, P1-T10c), risks et languages (codes, nouvelle version du bot, P5-T3b4c)}, jamais d'adresse, de nom ni de texte ; l'adresse et la langue sont relues dans agents à l'envoi (store::notices).
 CREATE INDEX ON outbox (message_id);                -- 0025
 CREATE INDEX outbox_acks ON outbox (created_at) WHERE kind = 'ack_email';   -- 0101
 
@@ -950,6 +950,8 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 --                 bot_discarded : change (flow_added|flow_removed|flow_moved|flow_name|flow_kind|block_order|block_added|
 --                 block_removed|kind|links|text|response), une seule cible parmi flow, block et response_id, place
 --                 (block|button) et button (rang) pour « text » ; topic n'est plus écrit, à retirer une version plus tard.
+-- 0132 (P5-T3b4b2) : bot_discarded.change admet « language » (langue servie d'un seul côté, dans lang, sans autre cible).
+--                 La mise en ligne garde la marque d'une réponse qu'elle ne montre pas.
 
 -- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),

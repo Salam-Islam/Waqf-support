@@ -238,11 +238,11 @@ fn checked(asked: &Asked<'_>, language: Locale, text: &str, times: &[String]) ->
     if guard::times(&visible(&draft)).iter().any(|time| !times.contains(time)) {
         return Err(Blocked::Time);
     }
-    let text = &visible(text);
-    if guard::religious(text) {
+    let (text, shown) = (&visible(text), &visible(&draft));
+    if guard::religious(text) || guard::religious(shown) {
         return Err(Blocked::Religious);
     }
-    if guard::mosque_account(text) {
+    if guard::mosque_account(text) || guard::mosque_account(shown) {
         return Err(Blocked::MosqueAccount);
     }
     // Un texte court ne se détecte pas : son écriture, au moins, doit être celle de la langue (si on la connaît).
