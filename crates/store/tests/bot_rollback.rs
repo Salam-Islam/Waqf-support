@@ -470,6 +470,44 @@ async fn ac_p5_t3_discarded_response_waits_for_relink() -> R {
     Ok(())
 }
 
+/// Un texte gardé en attente parce que sa langue n'est plus servie est remarqué par un second retour : une seule marque.
+#[tokio::test]
+async fn ac_p5_t3_discarded_response_marked_once() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let both = [fr()?, Locale::parse("en")?];
+    let button = |text, next| {
+        Ok::<_, Box<dyn std::error::Error>>(Button {
+            label: testkit::bot::label(&both, text)?,
+            next: Some(BlockId::new(next)?),
+        })
+    };
+    let buttons = vec![button("Mot de passe", 3)?, button("Autre", 4)?];
+    edit(&pool, 4, 2, BlockKind::Buttons { text: testkit::bot::message(&both, "Quel souci ?")?, buttons }).await?;
+    for (revision, version) in [(1_i16, 3), (2, 4)] {
+        sqlx::query(
+            "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, source_fr_revision, author_id, created_at)
+             VALUES ($1::uuid, 'en', $3, 'Read page ' || $3, '[]', 2, $2::uuid, now())",
+        )
+        .bind(R1)
+        .bind(KB)
+        .bind(revision)
+        .execute(&pool)
+        .await?;
+        assert_eq!(publish_in(&pool, 4 + u32::try_from(revision)?, &both).await, Ok(version));
+    }
+    assert_eq!(rollback(&pool, 7, 3).await?, 5);
+    let old = mark_of(&pool, "response").await?;
+    assert_eq!(marked(&pool).await?, [old]);
+    // Sans l'anglais, la marque attend ; le second retour remet un contenu anglais et la remplace.
+    assert_eq!(publish(&pool, 8).await, Ok(6));
+    assert_eq!(marked(&pool).await?, [old]);
+    assert_eq!(rollback(&pool, 9, 5).await?, 7);
+    assert_eq!(marked(&pool).await?, [mark_of(&pool, "language").await?, mark_of(&pool, "response").await?]);
+    assert!(!marked(&pool).await?.contains(&old));
+    Ok(())
+}
+
 /// Une langue ajoutée par la version quittée est marquée : elle ne repart que confirmée, et ne plus la servir l'annule.
 /// Le texte d'une réponse dans cette langue attend de même.
 #[tokio::test]
