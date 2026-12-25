@@ -545,6 +545,24 @@ async fn ac_p5_t3_export_pending_reimports() -> R {
     Ok(())
 }
 
+/// Une réponse que quelqu'un rend interne pendant l'export : l'export attend, puis sort sans son texte ni son titre.
+#[tokio::test]
+async fn ac_p5_t3_export_waits_for_response_change() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    online(&pool).await?;
+    let mut hold = pool.begin().await?;
+    sqlx::query("UPDATE responses SET scope = 'agents'").execute(&mut *hold).await?;
+    let commit = async {
+        testkit::db::wait_for_locks(&pool, 1).await?;
+        hold.commit().await
+    };
+    let (sent, held) = tokio::join!(exported(&pool, ExportOf::Pending, ExportOf::Pending), commit);
+    held?;
+    let read = bot_format::read_graph_file(&sent??, &allowed()?)?;
+    assert_eq!(read.responses(), [cited(R1, "Réponse non exportée", false, &[])?]);
+    Ok(())
+}
+
 /// Export d'une version : les octets mis en ligne, avec sa propre signature ; une ligne réécrite en base est refusée.
 #[tokio::test]
 async fn ac_p5_t3_export_version_exact() -> R {
