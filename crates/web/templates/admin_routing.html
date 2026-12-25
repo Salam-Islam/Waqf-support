@@ -17,6 +17,23 @@
 <p><button class="{{ style }}">{{ tr.msg(submit) }}</button></p>
 </form>
 {% endmacro %}
+{% macro gesture(r, end, label, style) %}
+<form hx-post="/admin/routing/rules/{{ r.id }}/{{ end }}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="version" value="{{ r.version }}" autocomplete="off">
+<button class="{{ style }}" aria-describedby="regle-{{ r.id }}">{{ tr.msg(label) }}</button>
+</form>
+{% endmacro %}
+{% macro choices(name, label, any, list, required) %}
+<label>{{ tr.msg(label) }}
+<select name="{{ name }}"{% if required %} required{% endif %}>
+{%- if !required %}
+<option value="">{{ tr.msg(any) }}</option>
+{%- endif %}
+{%- for (value, text, chosen) in list %}
+<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ text }}</option>
+{%- endfor %}
+</select></label>
+{% endmacro %}
 {% block main %}
 <header class="page-tete">
 <div>
@@ -30,6 +47,50 @@
 {%- endif %}
 {%- if saved %}
 <p role="status" class="fait">{{ tr.msg("routing-saved") }}</p>
+{%- endif %}
+<h2 id="regles">{{ tr.msg("routing-rules") }}</h2>
+<p class="hint">{{ tr.msg("routing-rules-help") }}</p>
+{%- if rules.is_empty() %}
+<p>{{ tr.msg("routing-rules-none") }}</p>
+{%- else %}
+<ol class="regles">
+{%- for r in rules %}
+<li>
+<h3 id="regle-{{ r.id }}"><bdi>{{ r.name }}</bdi>{% if !r.enabled %} · {{ tr.msg("routing-rule-is-off") }}{% endif %}</h3>
+{%- if r.review %}
+<p class="form-error">{{ tr.msg("routing-rule-review") }}</p>
+{%- endif %}
+<p>{% if r.filters.is_empty() %}{{ tr.msg("routing-filter-none") }}{% endif %}
+{%- for (key, value) in r.filters %}{% if !loop.first %} · {% endif %}{{ tr.msg(key) }}{{ tr.msg("routing-colon") }}<bdi>{{ value }}</bdi>{% endfor %}</p>
+<ul>
+{%- for (name, percent) in r.shares %}
+<li>{% if let Some(name) = name %}<bdi>{{ name }}</bdi>{% else %}{{ tr.msg("routing-share-gone") }}{% endif %}{{ tr.msg("routing-colon") }}<bdi dir="ltr">{{ percent }} %</bdi></li>
+{%- endfor %}
+{%- if r.rest %}
+<li>{{ tr.msg("routing-share-rest") }}</li>
+{%- endif %}
+</ul>
+<div class="regle-gestes">
+<a href="/admin/routing/rules/{{ r.id }}" aria-describedby="regle-{{ r.id }}">{{ tr.msg("routing-rule-edit") }}</a>
+{%- if !r.first %}{% call gesture(r, "up", "routing-rule-up", "button-neutral") %}{% endcall %}{% endif %}
+{%- if !r.last %}{% call gesture(r, "down", "routing-rule-down", "button-neutral") %}{% endcall %}{% endif %}
+{%- if r.enabled %}{% call gesture(r, "off", "routing-rule-off", "button-neutral") %}{% endcall %}{% else %}{% call gesture(r, "on", "routing-rule-on", "button-neutral") %}{% endcall %}{% endif %}
+</div>
+</li>
+{%- endfor %}
+</ol>
+{%- endif %}
+<p><a class="button button-neutral" href="/admin/routing/rules/new">{{ tr.msg("routing-rule-new") }}</a></p>
+<h2 id="essai">{{ tr.msg("routing-trial") }}</h2>
+<p class="hint">{{ tr.msg("routing-trial-help") }}</p>
+<form class="response-form" method="get" action="/admin/routing#essai">
+{% call choices("channel", "routing-filter-channel", "", trial.channels, true) %}{% endcall %}
+{% call choices("language", "routing-filter-language", "routing-trial-unknown", trial.languages, false) %}{% endcall %}
+{% call choices("tag", "routing-filter-tag", "routing-trial-no-tag", trial.tags, false) %}{% endcall %}
+<p><button class="button-neutral">{{ tr.msg("routing-trial-run") }}</button></p>
+</form>
+{%- if let Some((key, name)) = trial.answer %}
+<p role="status">{{ tr.msg(key) }}{% if let Some(name) = name %}{{ tr.msg("routing-colon") }}<strong><bdi>{{ name }}</bdi></strong>{% endif %}</p>
 {%- endif %}
 <h2 id="equipes">{{ tr.msg("routing-teams") }}</h2>
 <p class="hint">{{ tr.msg("routing-teams-help") }}</p>

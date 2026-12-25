@@ -6,6 +6,7 @@
 //! libellés dans la langue de l'agent, montrés sous le champ et retirables avant l'envoi.
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -232,5 +233,32 @@ pub(crate) async fn insert(
             tracing::error!(%error, "réponse : rendu impossible");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
+    }
+}
+
+/// `POST /c/{number}/responses/{id}/inserted` (`lang=`) : le script l'appelle une fois le texte écrit dans le champ
+/// (P2-T6c). La lecture seule, elle, n'écrit rien.
+pub(crate) async fn inserted(
+    State(state): State<AppState>,
+    rights: Rights,
+    Path((number, id)): Path<(String, String)>,
+    form: Bytes,
+) -> Response {
+    let prefix = &state.settings.conversation_prefix;
+    let (Ok(number), Ok(id)) = (ConversationNumber::parse(&number, prefix), ResponseId::parse(&id)) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let lang = url::form_urlencoded::parse(&form).find(|(key, _)| key == "lang");
+    let Some(lang) = lang.and_then(|(_, value)| Locale::parse(&value).ok()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let write = async {
+        let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
+        responses::record_insert(&mut conn, rights.reply(), number, id, &lang, state.clock.now()).await
+    };
+    match write.await {
+        Ok(true) => no_store(StatusCode::NO_CONTENT.into_response()),
+        Ok(false) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => internal(&error),
     }
 }

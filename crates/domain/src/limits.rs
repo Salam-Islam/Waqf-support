@@ -802,6 +802,11 @@ pub const RESPONSE_LANGUAGES_MAX: usize = 30;
 /// Actions d'une macro (P1-T12e) : étiquettes posées à l'envoi, au plus. Recopiée dans le CHECK de la migration 0039 ;
 /// ne la baisser (comme `SNOOZE_CHOICES_SECS`) qu'avec une migration qui réécrit les actions stockées (DECISIONS).
 pub const RESPONSE_ACTION_TAGS_MAX: usize = 5;
+/// Insertions de réponses notées par demande (P2-T6c) : au-delà, plus rien n'est noté, le journal reste borné (deux
+/// envois simultanés peuvent la dépasser de peu).
+pub const RESPONSE_INSERTS_PER_CONVERSATION_MAX: u16 = 100;
+/// Corps de `POST /c/{number}/responses/{id}/inserted` : un code de langue.
+pub const RESPONSE_INSERTED_FORM_MAX_BYTES: usize = KIB;
 /// Formulaire de réponse (P1-T12e2) : `version`, `body`, `confirm`, puis les actions d'une macro (étiquettes,
 /// assignation, statut) et les fichiers joints vus (`file`, P1-T7d2) ; au-delà, refusé.
 pub const REPLY_FORM_MAX_FIELDS: usize = 3 + RESPONSE_ACTION_TAGS_MAX + 2 + REPLY_FILES_MAX;
@@ -1082,6 +1087,20 @@ pub const TRACKING_REPEAT_WINDOW: Duration = Duration::from_mins(10);
 pub const TRACKING_RATE_PER_IP: u32 = 60;
 pub const TRACKING_RATE_PER_NETWORK: u32 = 300;
 
+// Bulletins d'incident (P4-T4). Le nombre de symptômes, les textes et la durée sont aussi des CHECK (migration 0127).
+pub const BULLETIN_TEXT_MAX_CHARS: usize = 2_000;
+pub const BULLETIN_SYMPTOMS_MAX: usize = 10;
+pub const BULLETIN_SYMPTOM_MAX_CHARS: usize = 40;
+/// Plus longue durée prévue : 30 jours.
+pub const BULLETIN_HOURS_MAX: u32 = 720;
+/// Bulletins montrés à l'équipe, les plus récents d'abord ; bulletins gardés au plus.
+pub const BULLETINS_LISTED_MAX: i64 = 50;
+pub const BULLETINS_MAX: i64 = 2_000;
+/// Formulaire d'un bulletin : toutes les langues de l'écran, encodées (l'arabe prend 6 octets par lettre).
+pub const BULLETIN_FORM_MAX_BYTES: usize = 256 * KIB;
+/// Trois champs par langue, trois autres et ceux du protocole.
+pub const BULLETIN_FORM_MAX_FIELDS: usize = 64;
+
 // Centre d'aide (P4-T1a). Recopiées dans les CHECK de la migration 0096 (P4-T1b) : ne les baisser qu'avec une migration.
 pub const ARTICLE_TITLE_MAX_CHARS: usize = 150;
 /// Texte Markdown d'un article ; un article arabe de 64 Kio fait environ 30 000 caractères.
@@ -1203,3 +1222,8 @@ pub const ARTICLE_FEEDBACK_MAX: i64 = 100_000;
 pub const ARTICLE_FEEDBACK_KEEP: Duration = Duration::from_hours(180 * 24);
 /// Derniers commentaires montrés à l'équipe sur la page d'un article.
 pub const ARTICLE_FEEDBACK_SHOWN: i64 = 20;
+
+/// Catalogue (P2-T33) : entrées d'une même sorte, retirées comprises, et rang d'affichage au plus. Recopiées dans les
+/// `CHECK` de la migration 0126 (le plafond par sorte est tenu par `store::catalogue`).
+pub const CATALOGUE_ITEMS_MAX: usize = 100;
+pub const CATALOGUE_POSITION_MAX: u16 = 999;

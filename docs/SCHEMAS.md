@@ -596,6 +596,12 @@ erDiagram
     uuid conversation_id PK
     uuid tag_id PK
   }
+  catalogue_items {
+    uuid id PK
+    text kind "product, platform ou theme"
+    text slug "le code, unique par sorte, figé"
+    boolean retired "jamais supprimée"
+  }
   tag_proposals {
     uuid id PK
     uuid proposed_by FK
@@ -992,6 +998,29 @@ erDiagram
     smallint button
     uuid response_id
     text lang
+  }
+```
+
+**Bulletins** (P4-T4a, `store::bulletins`, page `/kb/bulletins`) : brouillon, puis en ligne avec son avancement, puis clos.
+
+```mermaid
+erDiagram
+  agents ||--o{ bulletins : "crée"
+  bulletins ||--o{ bulletin_texts : "une par langue"
+
+  bulletins {
+    uuid id PK
+    smallint severity
+    bulletin_status status
+    timestamptz published_at
+    timestamptz ends_at
+    bigint revision
+  }
+  bulletin_texts {
+    uuid bulletin_id PK
+    text locale PK
+    text title
+    text message
   }
 ```
 
