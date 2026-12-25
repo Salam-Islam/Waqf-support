@@ -275,25 +275,31 @@ fn ac_p5_t1_graph_ops_refused_without_effect() {
 #[test]
 fn ac_p5_t1_graph_ops_codes_without_text() {
     let ops = [
-        (GraphOp::NewBlock { flow: f(1), kind: BlockKind::Team }, "new_block"),
-        (GraphOp::RemoveBlock { id: b(3) }, "remove_block"),
+        (GraphOp::NewBlock { flow: f(1), kind: BlockKind::Team }, "new_block", Some(1)),
+        (GraphOp::RemoveBlock { id: b(3) }, "remove_block", Some(3)),
         (
             GraphOp::RestoreBlock { flow: f(1), at: 0, block: block(3, BlockKind::Team), relink: vec![] },
             "restore_block",
+            Some(3),
         ),
-        (GraphOp::SetBlock { id: b(3), kind: BlockKind::Team }, "set_block"),
-        (GraphOp::Link { from: b(1), exit: 0, to: None }, "link"),
-        (GraphOp::NewFlow { name: name("X"), kind: FlowKind::Default }, "new_flow"),
-        (GraphOp::RemoveFlow { id: f(1) }, "remove_flow"),
-        (GraphOp::RestoreFlow { at: 0, flow: sample().graph().flows().first().unwrap().clone() }, "restore_flow"),
-        (GraphOp::SetFlow { id: f(1), name: name("X"), kind: FlowKind::Default }, "set_flow"),
-        (GraphOp::MoveFlow { id: f(1), to: 0 }, "move_flow"),
-        (GraphOp::NewExit { flow: f(3), name: name("X") }, "new_exit"),
-        (GraphOp::RemoveExit { flow: f(3), exit: 0 }, "remove_exit"),
-        (GraphOp::RestoreExit { flow: f(3), at: 0, name: name("X"), relink: vec![] }, "restore_exit"),
+        (GraphOp::SetBlock { id: b(3), kind: BlockKind::Team }, "set_block", Some(3)),
+        (GraphOp::Link { from: b(1), exit: 0, to: None }, "link", Some(1)),
+        (GraphOp::NewFlow { name: name("X"), kind: FlowKind::Default }, "new_flow", None),
+        (GraphOp::RemoveFlow { id: f(1) }, "remove_flow", Some(1)),
+        (
+            GraphOp::RestoreFlow { at: 0, flow: sample().graph().flows().first().unwrap().clone() },
+            "restore_flow",
+            Some(1),
+        ),
+        (GraphOp::SetFlow { id: f(1), name: name("X"), kind: FlowKind::Default }, "set_flow", Some(1)),
+        (GraphOp::MoveFlow { id: f(1), to: 0 }, "move_flow", Some(1)),
+        (GraphOp::NewExit { flow: f(3), name: name("X") }, "new_exit", Some(3)),
+        (GraphOp::RemoveExit { flow: f(3), exit: 0 }, "remove_exit", Some(3)),
+        (GraphOp::RestoreExit { flow: f(3), at: 0, name: name("X"), relink: vec![] }, "restore_exit", Some(3)),
     ];
-    for (op, code) in ops {
-        assert_eq!(op.code(), code);
+    for (op, code, target) in ops {
+        assert_eq!((op.code(), op.target()), (code, target));
+        assert_eq!(op.is_restore(), code.starts_with("restore_"), "{code}");
     }
 }
 

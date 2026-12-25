@@ -761,7 +761,8 @@ CREATE TABLE service_settings (
 );
 
 -- État : Existe (migration 0123, P1-T13e, `store::routing`). Règles de répartition des nouvelles demandes, lues dans l'ordre de
--- `position` (F-COLLAB-6). Pas encore d'écran (P1-T13f). app_rw : SELECT, et UPDATE de `tag_id` (fusion d'étiquettes). app_ro : rien.
+-- `position` (F-COLLAB-6). `version` (0125, P1-T13f) : une page périmée est refusée.
+-- app_rw : une règle s'ajoute et se modifie, jamais supprimée ; ses parts sont remplacées à chaque enregistrement. app_ro : rien.
 CREATE TABLE routing_rules (
   id        uuid PRIMARY KEY DEFAULT uuidv7(),
   name      text NOT NULL,                           -- 1 à 60 caractères, montré dans le fil
@@ -769,7 +770,8 @@ CREATE TABLE routing_rules (
   enabled   boolean NOT NULL DEFAULT true,
   language  text,                                    -- filtres : NULL ne filtre pas
   channel   conv_channel,
-  tag_id    uuid REFERENCES tags(id)                 -- compte seulement si posée par le système (bot, IA)
+  tag_id    uuid REFERENCES tags(id),                -- compte seulement si posée par le système (bot, IA)
+  version   bigint NOT NULL DEFAULT 1                -- migration 0125 (P1-T13f)
 );
 CREATE TABLE routing_shares (
   id        uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -913,7 +915,7 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 
 -- État : jamais créée, REMPLACÉE par les tables bot_* ci-dessous (ADR 0016, BOT §5).
 
--- État : Prévu (ADR 0019, BOT §16, P5-T3) : bot_draft et bot_versions passent au format 2 (graphe de parcours et de blocs) ;
+-- État : Prévu (ADR 0019, BOT §16) :
 --   bot_layout (positions logiques et notes par parcours, hors empreinte, sans audit, JSON ≤ 64 Kio),
 --   bot_flow_stops (arrêt d'un parcours, motif en liste fermée) ; compteurs par bloc (P5-T8). La délégation
 --   (ancienne P5-T13) devient les droits en plus bot_publish et bot_resume de agent_grants (P5-T14b).
@@ -925,8 +927,7 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 -- bot_live      : une ligne (id = 1), version → bot_versions, state (running|stopped), jamais en marche sans version ;
 --                 insérée « stopped » sans version par la migration. app_rw : SELECT, UPDATE de version et d'état.
 -- bot_draft     : une ligne (id = 1), format, revision, next_id, base_version, plan (format du fichier d'échange sans
---                 réponses, en text octet pour octet, ≤ 512 Kio), updated_by, updated_at.
---                 Relue par kb::bot_format::read_plan puis le domaine.
+--                 réponses, en text octet pour octet, ≤ 4 Mio depuis 0128), updated_by, updated_at.
 -- bot_draft_ops : un geste par ligne, op_id UNIQUE (rejeu sans effet), revision, gesture, target, author_id, created_at,
 --                 previous (plan d'avant, gardé pour les 50 derniers gestes seulement). Vidée à la mise en ligne (P5-T3b).
 -- 0041 (P5-T3b2) : bot_versions.op_id uuid UNIQUE, identifiant de l'opération de mise en ligne (rejeu sans seconde version),
@@ -945,6 +946,12 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 -- 0047 (P5-T3, X39) : bot_live.instance, empreinte « système/ligne de temps/base » de l'instance PostgreSQL qui sert la
 --                 base, relevée au démarrage (store::bot_live::check_instance) ; un écart (restauration) arrête le bot.
 --                 app_rw : UPDATE de la colonne.
+-- 0128 (P5-T3e) : format 2, le graphe (ADR 0019). bot_draft : format ≥ 2, next_id = prochain bloc, next_flow = prochain
+--                 parcours (jamais reculés), plan ≤ 4 Mio, relu par kb::bot_format::read_graph_plan puis le domaine.
+--                 bot_versions.texts = fichier au format 2 ; plan n'est plus écrit (vide), à retirer une version plus tard.
+--                 bot_discarded : change (flow_added|flow_removed|flow_moved|flow_name|flow_kind|block_order|block_added|
+--                 block_removed|kind|links|text|response), une seule cible parmi flow, block et response_id, place
+--                 (block|button) et button (rang) pour « text » ; topic n'est plus écrit, à retirer une version plus tard.
 
 -- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),
@@ -1101,15 +1108,20 @@ Jamais dans l'export : notes internes (celles des demandes et `contacts.notes`),
 
 ## Export complet de portabilité (SPEC F-GDPR-3)
 
-**Existe en partie (P2-T13a)** : `store::full_export::write_database` (capacité `CanExportEverything`, D21) ; rien ne l'appelle encore. Format
-`full-export-v1`, dans un dossier vide :
+**Existe en partie (P2-T13a, T13b)** : `store::full_export::export` (capacité `CanExportEverything`, D21) ; rien ne l'appelle encore. Le dossier (0700,
+fichiers 0600) paraît entier sous son nom, après la ligne d'audit `data.exported` (auteur et nombres), ou pas du tout ; si une personne est effacée pendant la copie, l'export est refusé.
+Si le renommage final échoue, la ligne d'audit reste sans dossier. Format `full-export-v1` :
 - `<table>.jsonl` : une ligne JSON par ligne de la table (`to_jsonb` de PostgreSQL : `bytea` en `\x…`, dates ISO 8601), colonnes calculées comprises ;
-- `manifest.json`, écrit en dernier (absent : export incomplet) : `format`, `exported_at_unix_micros`, `tables` (`table`, `rows`, `sha256` du fichier) et
-  `left_out` (`table`, `reason`).
+- `files/<sha256>` : chaque contenu de `blob_dir` encore gardé (emails bruts, pièces jointes et leur copie, fichiers des réponses), sous son empreinte,
+  celle que citent les tables. Un contenu purgé ou effacé avant l'export n'y est jamais ;
+- `files.jsonl` : `sha256`, `state` (`present`, `absent` du stockage, `damaged`) et `bytes` de chacun. Un contenu absent (perdu, ou purgé pendant la copie) ou abîmé n'arrête pas l'export ;
+- `manifest.json` : `format`, `exported_at_unix_micros`, `schema_version` (dernière migration), `tables` (`table`, `rows`, `sha256` du fichier),
+  `left_out` (`table`, `reason`) et `files` (`present`, `missing`).
 
 Toute table du schéma `public` (sauf `_sqlx_migrations`, tenue par sqlx) est dans `TABLES` ou dans `LEFT_OUT` avec sa raison : secrets (sessions, codes de secours, invitations, liens de suivi), clés
 d'accès liées au domaine, et tables éphémères. Le journal d'audit (schéma `audit`) a son propre export signé. Contrairement à l'export d'un contact, celui-ci
-contient tout : notes internes, brouillons, noms des agents. **Prévu** : contenus de `blob_dir` (T13b), import (T13c), écran (T13d).
+contient tout : notes internes, brouillons, noms des agents. Comme une sauvegarde, il garde
+les données de qui serait effacé après lui. **Prévu** : import (T13c), écran et journal d'audit signé (T13d).
 
 ## Liste d'effacement RGPD (SPEC F-CONTACT-4)
 
