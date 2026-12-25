@@ -950,6 +950,8 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 --                 bot_discarded : change (flow_added|flow_removed|flow_moved|flow_name|flow_kind|block_order|block_added|
 --                 block_removed|kind|links|text|response), une seule cible parmi flow, block et response_id, place
 --                 (block|button) et button (rang) pour « text » ; topic n'est plus écrit, à retirer une version plus tard.
+-- 0132 (P5-T3b4b2) : bot_discarded.change admet « language » (langue servie d'un seul côté, dans lang, sans autre cible).
+--                 La mise en ligne garde la marque d'une réponse qu'elle ne montre pas.
 
 -- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),
