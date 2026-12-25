@@ -115,6 +115,9 @@ pub const RETENTION_BATCH_MAX: u16 = 40;
 /// une durée changée dans l'application s'applique dans l'heure (P2-T8a).
 pub const RETENTION_BATCH_PAUSE: Duration = Duration::from_secs(60);
 pub const RETENTION_PERIOD: Duration = Duration::from_hours(1);
+/// Export complet (P2-T13b) : contenus (emails bruts, fichiers) au plus. Seules leurs empreintes, 32 octets chacune, sont
+/// tenues en mémoire ; au-delà, l'export est refusé en entier, jamais tronqué.
+pub const FULL_EXPORT_FILES_MAX: usize = 1_000_000;
 /// Export des données d'un contact (P2-T8b3) : au-delà d'une borne, l'export est refusé en entier, jamais tronqué. Messages
 /// (et demandes), texte des messages gardé en mémoire, fichiers copiés, et taille totale du dossier.
 pub const CONTACT_EXPORT_MESSAGES_MAX: usize = 20_000;

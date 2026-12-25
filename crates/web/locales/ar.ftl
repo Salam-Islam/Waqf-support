@@ -1355,6 +1355,7 @@ audit-a-contact-erased = محو جهة اتصال
 audit-a-contact-erasure-followup = متابعة محو جهة اتصال
 audit-a-contact-erasure-replayed = إعادة تنفيذ المحو بعد استعادة
 audit-a-contact-exported = تصدير بيانات جهة اتصال
+audit-a-data-exported = تصدير جميع البيانات
 audit-a-conversation-language_set = تحديد لغة طلب
 audit-a-conversation-not_spam = إخراج طلب من البريد غير المرغوب
 audit-a-kb_collection-created = إنشاء قسم في مركز المساعدة
