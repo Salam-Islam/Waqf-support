@@ -454,7 +454,8 @@ async fn ac_p4_t2_lists_only_live_articles() -> R {
         assert!(html.contains(expected), "{expected} : {html}");
     }
     assert!(!html.contains("Langues de cette page") && !html.contains("<script"), "{html}");
-    assert_eq!((home.header("set-cookie"), home.header("cache-control")), (None, Some("public, max-age=300")));
+    // L'accueil porte les bulletins (P4-T4b) : gardé 30 s par le navigateur, et non 5 minutes.
+    assert_eq!((home.header("set-cookie"), home.header("cache-control")), (None, Some("public, max-age=30")));
     let tag = home.header("etag").ok_or("etag")?;
     assert_eq!(get(&on, "/fr", &[("if-none-match", tag)]).await?.status, StatusCode::NOT_MODIFIED);
 
@@ -1472,5 +1473,52 @@ async fn ac_p4_t2c_team_reads_totals_and_comments() -> R {
     }
     assert!(!html.contains("ancienne-version") && !html.contains("-<b>"), "{html}");
     assert!(html.find("dernier") < html.find(&last), "le plus récent d'abord");
+    Ok(())
+}
+
+/// P4-T4b : un bulletin publié est en tête de l'accueil, gardé 30 s au plus par le navigateur ; échu, il disparaît.
+#[tokio::test]
+async fn ac_p4_t4_visible_in_widget_within_60s() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    sql(
+        &pool,
+        "WITH b AS (INSERT INTO bulletins (severity, status, published_at, created_by, created_at)
+                    SELECT 3, 'identified', now(), id, now() FROM agents LIMIT 1 RETURNING id)
+         INSERT INTO bulletin_texts (bulletin_id, locale, title, message) SELECT id, 'fr', 'Panne en cours', 'Patientez.' FROM b",
+    )
+    .await?;
+    let reply = get(&app, "/fr", &[]).await?;
+    assert!(reply.html()?.contains("Panne en cours"));
+    assert_eq!(reply.header("cache-control"), Some("public, max-age=30"));
+    // Une langue sans article montre le bulletin ; une adresse qui n'est pas une langue proposée reste absente.
+    assert_eq!(get(&app, "/de", &[]).await?.status, StatusCode::OK);
+    assert_eq!(get(&app, "/zz", &[]).await?.status, StatusCode::NOT_FOUND);
+    // Échu, il disparaît (mémoire neuve : un autre serveur).
+    sql(&pool, "UPDATE bulletins SET ends_at = now() - interval '10 years'").await?;
+    let fresh = self::app(&pool, HelpCenter::Public)?;
+    assert!(!get(&fresh, "/fr", &[]).await?.html()?.contains("Panne en cours"));
+    Ok(())
+}
+
+/// P4-T4b : le bulletin se lit dans la langue de la page, sinon en français.
+#[tokio::test]
+async fn ac_p4_t4_bulletin_in_the_language_of_the_page() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    sql(
+        &pool,
+        "WITH b AS (INSERT INTO bulletins (severity, status, published_at, created_by, created_at)
+                    SELECT 2, 'monitoring', now(), id, now() FROM agents LIMIT 1 RETURNING id)
+         INSERT INTO bulletin_texts (bulletin_id, locale, title, message)
+         SELECT b.id, t.l, t.title, 'x' FROM b, (VALUES ('ar', 'عطل'), ('fr', 'Panne')) AS t (l, title)",
+    )
+    .await?;
+    for (uri, shown, hidden) in [("/fr", "Panne", "عطل"), ("/ar", "عطل", "Panne"), ("/en", "Panne", "عطل")] {
+        let html = get(&app, uri, &[]).await?.html()?.to_owned();
+        assert!(html.contains(shown) && !html.contains(hidden), "{uri} : {html}");
+    }
     Ok(())
 }

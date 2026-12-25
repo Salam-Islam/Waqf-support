@@ -116,7 +116,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-REPORT-3 (calcul pur : médiane des échanges, sujets à automatiser, case de charge) | P2-T6c | `ac_p2_t6c_automation_candidates_listed`, `ac_p2_t6c_median_replies_by_topic`, `ac_p2_t6c_load_slot_by_day_and_four_hours` (pas encore lu en base ni montré) |
 | AC-HC-1 | P4-T3 | `ac_p4_t3_import_keeps_every_article` (à écrire) |
 | AC-HC-2 | P4-T2d | `ac_p4_t2d_lists_describe_themselves` ; `ac_p4_t2d_lighthouse_fr_ar` (à écrire) |
-| AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden`, `ac_p4_t4_expired_bulletin_not_served`, `ac_p4_t4_state_machine`, `ac_p4_t4_fields_are_bounded`, `ac_p4_t4_screen_create_publish_close` |
+| AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden`, `ac_p4_t4_expired_bulletin_not_served`, `ac_p4_t4_state_machine`, `ac_p4_t4_fields_are_bounded`, `ac_p4_t4_screen_create_publish_close`, `ac_p4_t4_visible_in_widget_within_60s` (centre d'aide) |
 | AC-AI-1 | P6-T7 | `ac_p6_t7_sandbox_writes_nothing` (à écrire) |
 | AC-AI-2 | P6-T8 | `ac_p6_t8_intentional_handoffs_not_gaps` (à écrire) |
 | AC-NOTIF-1 | P2-T12 | `ac_p2_t12_push_payload_has_no_content` (à écrire) |
