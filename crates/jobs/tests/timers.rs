@@ -770,3 +770,32 @@ async fn ac_p2_t4_auto_status_uses_configured_delays() -> TestResult {
     assert_eq!(status(&pool, resolved).await?, "closed");
     Ok(())
 }
+
+/// P4-T5 (F-KB-3) : le passage met en file le rappel des articles à relire et le compte.
+#[tokio::test]
+async fn ac_p4_t5_deadlines_pass_queues_the_review_reminder() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let repo = app_repo(&pool).await?;
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, email, display_name, role) VALUES
+           ('0190a8f0-0000-7000-8000-00000000000b', 'admin@example.org', 'Admin', 'admin'),
+           ('0190a8f0-0000-7000-8000-00000000000c', 'owner@example.org', 'Owner', 'owner');
+         INSERT INTO kb_collections (id, slug, titles, position)
+           VALUES ('018f0000-0000-7000-8000-0000000000c1', 'debuter', '{\"fr\": \"Débuter\"}', 1);
+         INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+           VALUES ('018f0000-0000-7000-8000-0000000000a1', '018f0000-0000-7000-8000-0000000000c1',
+                   '018f0000-0000-7000-8000-0000000000a1', 'fr', 'heure', 'Heure', 'Texte',
+                   '0190a8f0-0000-7000-8000-00000000000b', now());
+         INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
+           VALUES ('018f0000-0000-7000-8000-0000000000a1', 1, 'Heure', 'Texte', '0190a8f0-0000-7000-8000-00000000000b', now());
+         UPDATE articles SET live_version = 1, last_reviewed_at = to_timestamp(0);",
+    )
+    .execute(&pool)
+    .await?;
+    let clock = testkit::FakeClock::new(at(0)?);
+    let live = Live::new(ServiceSettings::default());
+    let (capture, _guard) = support::Capture::install();
+    jobs::timers::run_auto_status(&repo, &pool, &live, &clock, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 2, "echeances")]);
+    Ok(())
+}

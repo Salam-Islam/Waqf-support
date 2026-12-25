@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use domain::authz::{CanRecordSend, can_manage_team};
 use domain::notice::{Notice, Reader};
-use domain::{AgentId, DisplayName, EmailAddress, Role, Timestamp};
+use domain::{AgentId, DisplayName, EmailAddress, Role, Timestamp, limits};
 use sqlx::PgPool;
 use store::invitations::{self, TokenHash};
 use store::notices::{self, ClaimedNotice, Swept};
@@ -331,5 +331,56 @@ async fn ac_p5_t14_security_and_bot_notices_claimed() -> R {
     let old = drain(&pool, NOW).await?;
     let old: Vec<(&str, Notice, Reader)> = old.iter().map(|c| (c.to.as_str(), c.notice, c.reader)).collect();
     assert_eq!(old, [("admin@example.org", Notice::Login, Reader::Team)]);
+    Ok(())
+}
+
+/// P4-T5 (F-KB-3) : quand un article en ligne n'a pas été relu depuis `KB_REVIEW_AFTER`, les administrateurs et
+/// propriétaires actifs reçoivent un rappel, au plus un par `KB_REVIEW_REMINDER_EVERY`.
+#[tokio::test]
+async fn ac_p4_t5_review_reminder_once_per_period() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let every = i64::try_from(limits::KB_REVIEW_REMINDER_EVERY.as_micros())?;
+    let after = i64::try_from(limits::KB_REVIEW_AFTER.as_micros())?;
+    // Début d'une fenêtre de rappel : les instants qui suivent restent dedans.
+    let now = (NOW / every + 1) * every;
+    sqlx::raw_sql(
+        "INSERT INTO kb_collections (id, slug, titles, position)
+           VALUES ('018f0000-0000-7000-8000-0000000000c1', 'debuter', '{\"fr\": \"Débuter\"}', 1);
+         INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+           VALUES ('018f0000-0000-7000-8000-0000000000a1', '018f0000-0000-7000-8000-0000000000c1',
+                   '018f0000-0000-7000-8000-0000000000a1', 'fr', 'heure', 'Heure', 'Texte',
+                   '0190a8f0-0000-7000-8000-00000000000b', now());
+         INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
+           VALUES ('018f0000-0000-7000-8000-0000000000a1', 1, 'Heure', 'Texte', '0190a8f0-0000-7000-8000-00000000000b', now());",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE articles SET live_version = 1, last_reviewed_at = to_timestamp(0) + $1 * interval '1 microsecond'",
+    )
+    .bind(now - after + 1)
+    .execute(&pool)
+    .await?;
+    // Une microseconde avant l'échéance : rien.
+    assert_eq!(notices::queue_article_reviews(&pool, at(now)?).await?, 0);
+    assert_eq!(notices::queue_article_reviews(&pool, at(now + 1)?).await?, 2);
+    assert_eq!(templates_to(&pool, "kb_review_due").await?, [ADMIN, OWNER]);
+    // Même fenêtre : pas de second rappel ; fenêtre suivante : un de plus.
+    assert_eq!(notices::queue_article_reviews(&pool, at(now + HOUR)?).await?, 0);
+    let mut claimed: Vec<(String, Notice, Reader)> =
+        drain(&pool, now + HOUR).await?.into_iter().map(|c| (c.to, c.notice, c.reader)).collect();
+    claimed.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        claimed,
+        [
+            ("admin@example.org".to_owned(), Notice::ArticlesToReview, Reader::Team),
+            ("owner@example.org".to_owned(), Notice::ArticlesToReview, Reader::Team)
+        ]
+    );
+    assert_eq!(notices::queue_article_reviews(&pool, at(now + every)?).await?, 2);
+    // Archivé : plus rien à rappeler.
+    sqlx::query("UPDATE articles SET status = 'archived', live_version = NULL").execute(&pool).await?;
+    assert_eq!(notices::queue_article_reviews(&pool, at(now + 2 * every)?).await?, 0);
     Ok(())
 }

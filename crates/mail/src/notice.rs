@@ -133,6 +133,10 @@ fn french(notice: Notice) -> Lines {
             "Délai de réponse proche : demande {n}",
             "La demande {n}, qui vous est assignée, attend encore une première réponse et son délai arrive bientôt à échéance.",
         ),
+        Notice::ArticlesToReview => same(
+            "Articles d'aide à relire",
+            "Des articles en ligne du centre d'aide n'ont pas été relus depuis six mois. Ouvrez la liste : ils y sont marqués « À relire ».",
+        ),
     }
 }
 
@@ -197,6 +201,10 @@ fn arabic(notice: Notice) -> Lines {
         Notice::SlaWarning => {
             same("اقتراب مهلة الرد: الطلب {n}", "الطلب {n} المُسند إليك لم يتلقَّ ردًّا أول بعد، ومهلته توشك على الانتهاء.")
         }
+        Notice::ArticlesToReview => same(
+            "مقالات مساعدة تحتاج إلى مراجعة",
+            "هناك مقالات منشورة في مركز المساعدة لم تُراجَع منذ ستة أشهر. افتح القائمة، فهي معلَّمة فيها بعبارة «للمراجعة».",
+        ),
     }
 }
 
@@ -285,26 +293,30 @@ fn english(notice: Notice) -> Lines {
             "Reply deadline approaching: request {n}",
             "Request {n}, assigned to you, is still waiting for a first reply and its deadline is approaching.",
         ),
+        Notice::ArticlesToReview => same(
+            "Help articles to review",
+            "Some published help centre articles have not been reviewed for six months. Open the list: they are marked “To review”.",
+        ),
     }
 }
 
-/// Libellés des liens (outil, équipe, passkeys, demande), conseil, mention « automatique ».
-type Footer = ([&'static str; 4], &'static str, &'static str);
+/// Libellés des liens (outil, équipe, passkeys, demande, articles), conseil, mention « automatique ».
+type Footer = ([&'static str; 5], &'static str, &'static str);
 
 fn footer(lang: &str) -> Footer {
     match lang {
         "ar" => (
-            ["فتح الأداة", "عرض الفريق", "عرض مفاتيح المرور", "فتح الطلب"],
+            ["فتح الأداة", "عرض الفريق", "عرض مفاتيح المرور", "فتح الطلب", "عرض المقالات"],
             "إذا لم تكن تتوقع هذه الرسالة، يُرجى إبلاغ أحد مالكي الأداة فورًا.",
             "رسالة آلية، يُرجى عدم الرد عليها.",
         ),
         "en" => (
-            ["Open the tool", "See the team", "See your passkeys", "Open the request"],
+            ["Open the tool", "See the team", "See your passkeys", "Open the request", "See the articles"],
             "If you did not expect this message, tell an owner of the tool right away.",
             "This is an automated message. Please do not reply.",
         ),
         _ => (
-            ["Ouvrir l'outil", "Voir l'équipe", "Voir vos passkeys", "Ouvrir la demande"],
+            ["Ouvrir l'outil", "Voir l'équipe", "Voir vos passkeys", "Ouvrir la demande", "Voir les articles"],
             "Si vous n'attendiez pas ce message, prévenez tout de suite un propriétaire de l'outil.",
             "Message automatique : ne pas répondre.",
         ),
@@ -327,7 +339,7 @@ pub fn text(
         "en" => english(notice),
         _ => french(notice),
     };
-    let ([open, see_team, see_keys, open_request], advice, automatic) = footer(lang);
+    let ([open, see_team, see_keys, open_request, see_articles], advice, automatic) = footer(lang);
     let line = match reader {
         Reader::Concerned => concerned,
         Reader::Team => team,
@@ -338,12 +350,17 @@ pub fn text(
         Link::Team => format!("{see_team}\r\n{origin}/admin/team\r\n\r\n"),
         Link::Keys => format!("{see_keys}\r\n{origin}/passkeys\r\n\r\n"),
         Link::None => String::new(),
+        Link::HelpCenter => format!("{see_articles}\r\n{origin}/kb\r\n\r\n"),
         Link::Conversation => format!("{open_request}\r\n{origin}/c/{}\r\n\r\n", conversation?),
     };
     let number = conversation.unwrap_or_default();
     let (subject, line) = (subject.replace("{n}", number), line.replace("{n}", number));
-    // Le conseil de sécurité vaut pour un changement de compte ou d'équipe, pas pour le travail d'une demande.
-    let advice = if notice.link(reader) == Link::Conversation { String::new() } else { format!("{advice}\r\n\r\n") };
+    // Le conseil de sécurité vaut pour un changement de compte ou d'équipe, pas pour le travail à faire.
+    let advice = if matches!(notice.link(reader), Link::Conversation | Link::HelpCenter) {
+        String::new()
+    } else {
+        format!("{advice}\r\n\r\n")
+    };
     Some((subject, format!("{line}\r\n\r\n{link}{advice}{automatic}\r\n{BRAND}\r\n")))
 }
 
@@ -391,6 +408,7 @@ mod tests {
                     Link::Team => Some("\r\nhttps://x.example/admin/team\r\n"),
                     Link::Keys => Some("\r\nhttps://x.example/passkeys\r\n"),
                     Link::None => None,
+                    Link::HelpCenter => Some("\r\nhttps://x.example/kb\r\n"),
                     Link::Conversation => Some("\r\nhttps://x.example/c/WS-12\r\n"),
                 };
                 for (reader, body) in [(Reader::Concerned, &concerned), (Reader::Team, &team)] {

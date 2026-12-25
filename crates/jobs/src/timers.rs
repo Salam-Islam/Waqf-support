@@ -214,7 +214,7 @@ pub async fn run<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, pause: &mut P) {
 }
 
 /// Tâche `echeances` : un passage d'auto-résolution (et d'auto-clôture si elle est allumée), puis d'avis « délai proche »
-/// (P2-T12a), par `WAKE_POLL_INTERVAL`, jusqu'à l'arrêt. Chaque passage relit les réglages (P2-T8a), et de nouveau avant chaque page de clôture ; illisibles, il ne
+/// (P2-T12a) et de rappels de relecture d'articles (P4-T5), par `WAKE_POLL_INTERVAL`, jusqu'à l'arrêt. Chaque passage relit les réglages (P2-T8a), et de nouveau avant chaque page de clôture ; illisibles, il ne
 /// ferme rien. Une panne de base est journalisée et le passage suivant réessaie.
 pub async fn run_auto_status<C: Clock, P: Pause>(repo: &PgRepo, pool: &PgPool, live: &Live, clock: &C, pause: &mut P) {
     every(pause, limits::WAKE_POLL_INTERVAL, || async {
@@ -224,7 +224,9 @@ pub async fn run_auto_status<C: Clock, P: Pause>(repo: &PgRepo, pool: &PgPool, l
             let done = status_pass(repo, now, page, (set.close, set.delays), Some((live, pool))).await?;
             // P2-T12a : les avis « délai proche », avec les objectifs en vigueur.
             let warned = store::notices::warn_sla(pool, &set.sla, now).await?;
-            Ok::<_, RepoError>((done, warned))
+            // P4-T5 : le rappel des articles à relire.
+            let reminded = store::notices::queue_article_reviews(pool, now).await?;
+            Ok::<_, RepoError>((done, warned + reminded))
         };
         let (timed, done) = pass_log::watch(Task::Deadlines, pass).await;
         match done {

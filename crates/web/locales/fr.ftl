@@ -738,6 +738,15 @@ kb-state-live = En ligne
 kb-state-live-draft = En ligne avec modifications non publiées
 kb-state-archived = Archivé
 kb-late = À mettre à jour
+kb-review-due = À relire
+kb-review-count = { $v ->
+    [one] 1 article à relire : en ligne et pas relu depuis six mois.
+   *[other] { $v } articles à relire : en ligne et pas relus depuis six mois.
+}
+kb-late-count = { $v ->
+    [one] 1 traduction à mettre à jour.
+   *[other] { $v } traductions à mettre à jour.
+}
 kb-withdrawn = Original retiré
 kb-choose = Choisissez
 kb-field-collection = Collection
