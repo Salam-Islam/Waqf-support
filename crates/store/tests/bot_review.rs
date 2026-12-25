@@ -3,12 +3,12 @@
 //! inventés.
 
 use domain::authz::{CanEditBot, can_edit_bot};
-use domain::bot::{
-    Code, Edit, Finding, Label, Level, Line, Message, Outline, Place, Texts, TopicId, TopicKind, TopicMark,
-};
+use domain::bot::graph::{BlockId, BlockKind, Button, FlowId, GraphDraft, GraphOp};
+use domain::bot::graph_ready::{GraphCode as Code, GraphFinding as Finding, GraphPlace as Place};
+use domain::bot::{Label, Level, Message, Texts};
 use domain::response::AllowedLinks;
 use domain::role::Role;
-use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp};
+use domain::{AgentId, BotOpId, Locale, ResponseId, TagId, Timestamp};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError};
 use store::bot_review::{self, Review};
@@ -28,45 +28,30 @@ fn texts<T: AsRef<str>>(make: fn(&str) -> Result<T, domain::bot::BotError>, fr: 
     Ok(Texts::new(vec![(loc("fr")?, make(fr)?), (loc("en")?, make(en)?)])?)
 }
 
-/// Accueil ; thème 1 avec les sujets 2 (réponse R1), 3 (demande délicate, réponse `second`) et 4 (équipe).
-fn plan(second: &str, label: &str) -> R<Outline> {
-    let id = TopicId::new;
-    let lines = vec![
-        Line::Welcome { message: texts(Message::parse, "Bonjour.", "Hello.")? },
-        Line::Theme {
-            id: id(1)?,
-            label: texts(Label::parse, "Compte", "Account")?,
-            message: texts(Message::parse, "Quel souci ?", "Which issue?")?,
+/// Début (1), boutons (2) vers la réponse R1 (3), la réponse `second` (4) et l'équipe (5), en français et anglais.
+fn plan(second: &str, label: &str) -> R<GraphDraft> {
+    let to = |n| BlockId::new(n).map(Some);
+    let tap =
+        |fr, en, n| Ok::<_, Box<dyn std::error::Error>>(Button { label: texts(Label::parse, fr, en)?, next: to(n)? });
+    testkit::bot::single_flow(vec![
+        BlockKind::Start { next: to(2)? },
+        BlockKind::Buttons {
+            text: texts(Message::parse, "Quel souci ?", "Which issue?")?,
+            buttons: vec![tap(label, "Login", 3)?, tap("Adresse", "Address", 4)?, tap("Autre", "Other", 5)?],
         },
-        Line::Topic {
-            id: id(2)?,
-            label: texts(Label::parse, label, "Login")?,
-            kind: TopicKind::Answer(ResponseId::parse(R1)?),
-            mark: TopicMark::Ordinary,
-        },
-        Line::Topic {
-            id: id(3)?,
-            label: texts(Label::parse, "Adresse", "Address")?,
-            kind: TopicKind::Answer(ResponseId::parse(second)?),
-            mark: TopicMark::Sensitive,
-        },
-        Line::Topic {
-            id: id(4)?,
-            label: texts(Label::parse, "Autre", "Other")?,
-            kind: TopicKind::Team,
-            mark: TopicMark::Ordinary,
-        },
-    ];
-    Ok(Outline::from_lines(lines, 5)?)
+        BlockKind::Answer(ResponseId::parse(R1)?),
+        BlockKind::Answer(ResponseId::parse(second)?),
+        BlockKind::Team,
+    ])
 }
 
-async fn setup(pool: &PgPool, outline: &Outline) -> R {
+async fn setup(pool: &PgPool, graph: &GraphDraft) -> R {
     sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'kb@example.org', 'A', 'agent')")
         .bind(KB)
         .execute(pool)
         .await?;
     let mut conn = pool.acquire().await?;
-    bot::start(&mut conn, &editor()?, op(1)?, outline, now()?).await?;
+    bot::start(&mut conn, &editor()?, op(1)?, graph, now()?).await?;
     for (id, title) in [(R1, "Connexion"), (R2, "Adresse")] {
         sqlx::query(
             "INSERT INTO responses (id, title, scope, official, owner_id, verified_at, created_at)
@@ -141,40 +126,34 @@ fn errors(review: &Review) -> Vec<(Code, Place)> {
 async fn ac_p5_t3_review_reads_library_state() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, &plan(R2, "Connexion")?).await?;
-    let topic = |n| Ok::<_, Box<dyn std::error::Error>>(Place::Line(TopicId::new(n)?));
+    let topic = |n| Ok::<_, Box<dyn std::error::Error>>(Place::Block(BlockId::new(n)?));
     let ok = review(&pool, &["fr", "en"], &allowed()?).await?;
     assert_eq!(errors(&ok), []);
     assert!(ok.digest.is_some());
     // Réponse archivée, puis réservée aux agents : erreur sur le sujet qui la cite, pas d'empreinte.
     sqlx::query("UPDATE responses SET archived_at = now() WHERE id = $1::uuid").bind(R2).execute(&pool).await?;
     let archived = review(&pool, &["fr", "en"], &allowed()?).await?;
-    assert_eq!(errors(&archived), [(Code::ResponseArchived, topic(3)?)]);
+    assert_eq!(errors(&archived), [(Code::ResponseArchived, topic(4)?)]);
     assert_eq!(archived.digest, None);
     sqlx::query("UPDATE responses SET archived_at = NULL, scope = 'agents' WHERE id = $1::uuid")
         .bind(R2)
         .execute(&pool)
         .await?;
-    assert_eq!(errors(&review(&pool, &["fr", "en"], &allowed()?).await?), [(Code::ResponseAgentsOnly, topic(3)?)]);
-    // Un sujet délicat ne cite qu'une procédure officielle (F-SENSITIVE-3).
-    sqlx::query("UPDATE responses SET scope = 'public', official = false WHERE id = $1::uuid")
-        .bind(R2)
-        .execute(&pool)
-        .await?;
-    assert_eq!(errors(&review(&pool, &["fr", "en"], &allowed()?).await?), [(Code::SensitiveNotOfficial, topic(3)?)]);
-    sqlx::query("UPDATE responses SET official = true WHERE id = $1::uuid").bind(R2).execute(&pool).await?;
+    assert_eq!(errors(&review(&pool, &["fr", "en"], &allowed()?).await?), [(Code::ResponseAgentsOnly, topic(4)?)]);
+    sqlx::query("UPDATE responses SET scope = 'public' WHERE id = $1::uuid").bind(R2).execute(&pool).await?;
     // Lien qui n'est plus dans la liste du jour.
     let other = AllowedLinks::parse(&["ailleurs.example.org/"])?;
     let refused = review(&pool, &["fr", "en"], &other).await?;
-    assert_eq!(errors(&refused), [(Code::ResponseLinkRefused, topic(2)?)]);
+    assert_eq!(errors(&refused), [(Code::ResponseLinkRefused, topic(3)?)]);
     assert_eq!(refused.digest, None);
     // Langue servie sans texte de réponse.
     let missing = review(&pool, &["fr", "en", "ar"], &allowed()?).await?;
-    assert!(errors(&missing).contains(&(Code::MissingAnswerText, topic(2)?)));
+    assert!(errors(&missing).contains(&(Code::MissingAnswerText, topic(3)?)));
     assert_eq!(missing.digest, None);
     // Le texte d'une réponse que le bot ne montre pas n'est pas relu : un ancien texte hors règles ne bloque pas tout.
     revise(&pool, R2, "fr", 2, "Texte \u{202e}piégé.", None).await?;
     sqlx::query("UPDATE responses SET archived_at = now() WHERE id = $1::uuid").bind(R2).execute(&pool).await?;
-    assert_eq!(errors(&review(&pool, &["fr", "en"], &allowed()?).await?), [(Code::ResponseArchived, topic(3)?)]);
+    assert_eq!(errors(&review(&pool, &["fr", "en"], &allowed()?).await?), [(Code::ResponseArchived, topic(4)?)]);
     // Trop de langues servies : refusé avant toute lecture bornée.
     let many: Vec<String> =
         (b'a'..=b'z').flat_map(|a| [format!("{}a", a as char), format!("{}b", a as char)]).collect();
@@ -192,7 +171,7 @@ async fn ac_p5_t3_review_unknown_response_not_ready() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, &plan(GHOST, "Connexion")?).await?;
     let ghost = review(&pool, &["fr", "en"], &allowed()?).await?;
-    assert_eq!(errors(&ghost), [(Code::ResponseMissing, Place::Line(TopicId::new(3)?))]);
+    assert_eq!(errors(&ghost), [(Code::ResponseMissing, Place::Block(BlockId::new(4)?))]);
     assert_eq!(ghost.digest, None);
     Ok(())
 }
@@ -218,7 +197,7 @@ async fn ac_p5_t3_review_digest_follows_content() -> R {
     // Le même contenu revient à la même empreinte (retour arrière, BOT §5).
     revise(&pool, R2, "en", 3, "Write to us.", Some(1)).await?;
     assert_eq!(review(&pool, &["fr", "en"], &allowed()?).await?.digest, first);
-    // Chacun de ces changements change l'empreinte : lien seul, marque officielle, bouton, marque d'un sujet.
+    // Chacun de ces changements change l'empreinte : lien seul, marque officielle, bouton, lien.
     let mut seen = vec![first];
     let mut changed = async |pool: &PgPool| -> R {
         let digest = review(pool, &["fr", "en"], &allowed()?).await?.digest;
@@ -231,14 +210,16 @@ async fn ac_p5_t3_review_digest_follows_content() -> R {
     sqlx::query("UPDATE responses SET official = true WHERE id = $1::uuid").bind(R1).execute(&pool).await?;
     changed(&pool).await?;
     let mut conn = pool.acquire().await?;
-    let label = Edit::SetLabel { id: TopicId::new(2)?, locale: loc("fr")?, label: Label::parse("Accès")? };
+    let label = testkit::bot::relabel(&plan(R2, "Connexion")?, 2, 0, "Accès")?;
     bot::apply(&mut conn, &editor()?, op(2)?, 0, label, now()?).await?;
     changed(&pool).await?;
-    let mark = Edit::SetMark { id: TopicId::new(2)?, mark: TopicMark::Sensitive };
-    bot::apply(&mut conn, &editor()?, op(3)?, 1, mark, now()?).await?;
+    let link = GraphOp::Link { from: BlockId::new(2)?, exit: 2, to: Some(BlockId::new(4)?) };
+    bot::apply(&mut conn, &editor()?, op(3)?, 1, link, now()?).await?;
+    let removed = GraphOp::RemoveBlock { id: BlockId::new(5)? };
+    bot::apply(&mut conn, &editor()?, op(4)?, 2, removed, now()?).await?;
     changed(&pool).await?;
-    // L'empreinte suit le format 1 du fichier d'échange : un nouveau format change aussi l'étiquette de l'encodage.
-    assert_eq!(kb::bot_format::FORMAT, 1);
+    // L'empreinte suit le format 2 du fichier d'échange : un nouveau format change aussi l'étiquette de l'encodage.
+    assert_eq!(kb::bot_format::GRAPH_FORMAT, 2);
     Ok(())
 }
 
@@ -304,5 +285,37 @@ async fn ac_p5_t3_review_dates_late_translations() -> R {
         bot_review::review(&mut conn, &[loc("fr")?], &allowed()?).await.err(),
         Some(BotStoreError::Database { code: Some("42703".to_owned()) })
     );
+    Ok(())
+}
+
+/// Un bloc Marquer n'est prêt qu'avec une étiquette active du catalogue ; une demande d'identifiant attend la liste de
+/// la configuration du serveur (P5-T10), vide jusque-là.
+#[tokio::test]
+async fn ac_p5_t3_review_checks_tags_and_prompts() -> R {
+    const TAG: &str = "0193b5f0-0000-7000-8000-0000000000b1";
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool, &plan(R2, "Connexion")?).await?;
+    let mut conn = pool.acquire().await?;
+    let id = BlockId::new;
+    let mark = BlockKind::Mark { tag: TagId::parse(TAG)?, next: Some(id(2)?) };
+    let link = GraphOp::Link { from: id(1)?, exit: 0, to: Some(id(6)?) };
+    for (n, gesture) in [(2, GraphOp::NewBlock { flow: FlowId::new(1)?, kind: mark }), (3, link)] {
+        bot::apply(&mut conn, &editor()?, op(n)?, u64::from(n) - 2, gesture, now()?).await?;
+    }
+    let refused = [(Code::TagUnavailable, Place::Block(id(6)?))];
+    assert_eq!(errors(&review(&pool, &["fr", "en"], &allowed()?).await?), refused);
+    sqlx::query("INSERT INTO tags (id, slug, label, color) VALUES ($1::uuid, 'compte-bot', '{\"fr\":\"C\",\"ar\":\"C\",\"en\":\"C\"}', '#112233')")
+        .bind(TAG)
+        .execute(&pool)
+        .await?;
+    let active = review(&pool, &["fr", "en"], &allowed()?).await?;
+    assert_eq!((errors(&active), active.digest.is_some()), (vec![], true));
+    sqlx::query("UPDATE tags SET archived_at = now() WHERE id = $1::uuid").bind(TAG).execute(&pool).await?;
+    assert_eq!(errors(&review(&pool, &["fr", "en"], &allowed()?).await?), refused);
+    let prompt = domain::bot::graph::PromptCode::parse("numero")?;
+    let ask = BlockKind::AskId { prompt, received: Some(id(2)?), skipped: Some(id(2)?) };
+    bot::apply(&mut conn, &editor()?, op(4)?, 2, GraphOp::SetBlock { id: id(6)?, kind: ask }, now()?).await?;
+    let unknown = review(&pool, &["fr", "en"], &allowed()?).await?;
+    assert_eq!((errors(&unknown), unknown.digest), (vec![(Code::UnknownPrompt, Place::Block(id(6)?))], None));
     Ok(())
 }

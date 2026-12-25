@@ -560,8 +560,8 @@ fn same_owner(temp: &Path, owner: u32) -> Result<(), ExportError> {
 }
 
 /// Dossier de travail `<nom>.partiel`, à côté du dossier demandé ; supprimé s'il n'est pas publié.
-struct Folder {
-    temp: PathBuf,
+pub(crate) struct Folder {
+    pub(crate) temp: PathBuf,
     published: bool,
 }
 
@@ -574,7 +574,7 @@ impl Drop for Folder {
 }
 
 impl Folder {
-    fn create(target: Target<'_>) -> Result<Self, ExportError> {
+    pub(crate) fn create(target: Target<'_>) -> Result<Self, ExportError> {
         let above = target.dir.parent().ok_or(ExportError::Parent)?;
         let above = fs::symlink_metadata(above).map_err(|_| ExportError::Parent)?;
         // Avant toute création : dans un parent ouvert, un autre compte pourrait glisser un dossier à la place du nôtre, que
@@ -599,7 +599,7 @@ impl Folder {
     }
 
     /// Donne au dossier complet son nom définitif.
-    fn publish(mut self, dir: &Path) -> Result<(), ExportError> {
+    pub(crate) fn publish(mut self, dir: &Path) -> Result<(), ExportError> {
         File::open(&self.temp)?.sync_all()?;
         fs::rename(&self.temp, dir)?;
         self.published = true;
@@ -608,7 +608,7 @@ impl Folder {
 }
 
 /// Où vont les fichiers de l'export : le dossier de la commande, ou l'archive de l'écran.
-trait Output {
+pub(crate) trait Output {
     fn file(&mut self, name: &str, content: &[u8]) -> Result<(), ExportError>;
 }
 

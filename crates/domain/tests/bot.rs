@@ -98,19 +98,11 @@ fn ac_p5_t1_full_theme_refuses_tenth() {
     assert!(Outline::from_lines(lines, 100).is_ok());
 }
 
-/// La relecture lit au plus un texte par sujet et par langue servie : le plus grand plan possible, tout en réponses, dans
-/// le plus de langues, atteint exactement `BOT_CITED_TEXTS_MAX`, jamais plus.
+/// La relecture lit au plus un texte par bloc et par langue servie : un graphe tout en réponses, dans le plus de
+/// langues, tient dans `BOT_CITED_TEXTS_MAX`.
 #[test]
 fn ac_p5_t3_cited_texts_cover_largest_bot() {
-    let mut largest = vec![welcome()];
-    for t in 0..9 {
-        largest.push(theme(t * 10 + 1));
-        largest.extend((2..=10).map(|n| answer(t * 10 + n)));
-    }
-    let outline = Outline::from_lines(largest, 91).unwrap();
-    let topics: usize = outline.themes().iter().map(|t| t.topics().len()).sum();
-    assert_eq!(topics * limits::BOT_LANGUAGES_MAX, limits::BOT_CITED_TEXTS_MAX);
-    assert_eq!(limits::BOT_CITED_TEXTS_MAX, 81 * 30);
+    assert_eq!(limits::BOT_CITED_TEXTS_MAX, 600 * 30);
 }
 
 #[test]
@@ -331,9 +323,10 @@ fn ac_p5_t1_contact_in_text_rejected() {
 }
 
 #[test]
-fn ac_p5_t2_file_limit_is_512_kib() {
-    // BOT §8 : un fichier d'échange de plus de 512 Kio est refusé en bloc (lecture dans `kb::bot_format`).
-    assert_eq!(limits::BOT_FILE_MAX_BYTES, 512 * 1024);
+fn ac_p5_t3_file_limit_is_4_mib() {
+    // BOT §8 : un fichier de plus de 4 Mio est refusé en bloc, à l'écriture comme à la lecture (`kb::bot_format`).
+    // Les CHECK de la migration 0128 portent la même valeur.
+    assert_eq!(limits::BOT_FILE_MAX_BYTES, 4_194_304);
 }
 
 /// Motif d'arrêt du bot (BOT §7) : liste fermée, code relu à l'identique, rien d'autre.

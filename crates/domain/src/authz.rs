@@ -183,7 +183,15 @@ pub struct CanChangeSensitiveSettings {
 /// plus une ré-authentification.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanExportEverything {
+    agent: AgentId,
     _p: Private,
+}
+
+impl CanExportEverything {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
 }
 
 /// D18 : consulter le journal d'audit (P2-T24).
@@ -542,7 +550,7 @@ pub fn can_erase_person(p: &Principal) -> Result<CanErasePerson, Denied> {
 
 /// D21 : propriétaire seulement.
 pub fn can_export_everything(p: &Principal) -> Result<CanExportEverything, Denied> {
-    allow(p, Right::DataExport).map(|()| CanExportEverything { _p: Private })
+    allow(p, Right::DataExport).map(|()| CanExportEverything { agent: p.agent, _p: Private })
 }
 
 /// D3, comme l'effacement.

@@ -3,8 +3,9 @@
 //! - [`profile`] : tailles, délai et hébergement du modèle choisi (ADR 0025), dont les autres modules prennent leurs bornes ;
 //! - [`llm`] : le port [`llm::LlmClient`] (format compatible OpenAI derrière l'adaptateur), la requête et ses bornes ;
 //! - [`redact`] : masquage réversible des données personnelles, seul chemin pour faire entrer un texte dans une requête ;
-//! - [`detector`] : second filet, un détecteur local relit le texte masqué, preuve exigée par un profil externe ;
+//! - [`detector`] : second filet, un détecteur local relit le texte masqué ;
 //! - [`context`] : sources validées et question du contact assemblées en une requête bornée ;
+//! - [`form`] : fiche à choix fermés, seule chose tirée d'un message qui part vers un modèle externe ;
 //! - [`guard`] : heures, avis religieux et compte de mosquée, que l'IA ne traite jamais ;
 //! - [`verify`] : contrat de sortie du modèle et ses vérifications, avant de montrer quoi que ce soit ;
 //! - [`personal`] : noms, adresses et secrets annoncés ou déjà connus, pour le masquage ;
@@ -15,6 +16,7 @@
 pub mod budget;
 pub mod context;
 pub mod detector;
+pub mod form;
 pub mod guard;
 pub mod llm;
 pub mod openai;

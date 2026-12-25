@@ -193,9 +193,10 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "team_settings", "SELECT"),
         // Réglages changés depuis l'application (P2-T8a, 0110) : une ligne unique, lue ; tout s'y modifie sauf sa clé.
         ("app_rw", "service_settings", "SELECT"),
-        // Règles de répartition (P1-T13e, 0123) : lues ; seule `tag_id` se modifie (fusion d'étiquettes).
-        ("app_rw", "routing_rules", "SELECT"),
-        ("app_rw", "routing_shares", "SELECT"),
+        // Règles de répartition (P1-T13e, 0123 ; P1-T13f, 0125) : une règle s'ajoute et se coupe, jamais supprimée ; ses parts
+        // sont remplacées à chaque enregistrement.
+        ("app_rw", "routing_rules", "INSERT SELECT"),
+        ("app_rw", "routing_shares", "DELETE INSERT SELECT"),
         // Tags (P1-T11b, 0019) : le catalogue s'ajoute et s'archive (jamais de DELETE) ; les tags d'une conversation s'ajoutent et se retirent.
         ("app_rw", "tags", "INSERT SELECT"),
         ("app_ro", "tags", "SELECT"),
@@ -305,7 +306,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "app_rw",
             "bot_draft",
             "UPDATE",
-            "format revision next_id base_version plan updated_by updated_at".to_string(),
+            "format revision next_id next_flow base_version plan updated_by updated_at".to_string(),
         ),
         ("app_rw", "bot_draft_ops", "UPDATE", "previous".to_string()),
         ("app_rw", "drafts", "UPDATE", "body base_version updated_at".to_string()),
@@ -318,7 +319,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
                 .to_string(),
         ),
         ("app_rw", "team_settings", "UPDATE", "responses_source_lang".to_string()),
-        ("app_rw", "routing_rules", "UPDATE", "tag_id".to_string()),
+        ("app_rw", "routing_rules", "UPDATE", "channel enabled language name position tag_id version".to_string()),
         (
             "app_rw",
             "service_settings",

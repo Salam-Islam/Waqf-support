@@ -280,3 +280,12 @@ fn ac_p2_t6a_return_within_window_counted_once() -> TestResult {
     assert_eq!((week.resolution.count, week.reopened), (5, 3));
     Ok(())
 }
+
+/// P1-T13f : le canal écrit dans un formulaire ou au journal est celui que l'on relit.
+#[test]
+fn ac_p1_t13f_channel_reads_back_what_it_writes() {
+    assert_eq!(Channel::ALL.map(Channel::as_str), ["email", "widget", "bot"]);
+    for channel in Channel::ALL {
+        assert_eq!(Channel::parse(channel.as_str()), Ok(channel));
+    }
+}
