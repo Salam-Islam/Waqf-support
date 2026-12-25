@@ -180,12 +180,17 @@ impl Extra {
 
     /// Une fonction livrée l'utilise-t-elle déjà ? Sinon l'écran Équipe le dit « à venir » : ce droit devient actif le jour
     /// où sa fonction arrive. D10 agit déjà (textes de la bibliothèque, `authz::can_edit_shared_responses`),
-    /// D13 et D14 aussi (éditeur du centre d'aide, et aperçu d'une image pas encore en ligne).
+    /// D13 et D14 aussi (éditeur du centre d'aide, et aperçu d'une image pas encore en ligne), et D24 (réponse groupée).
     #[must_use]
     pub fn in_effect(self) -> bool {
         matches!(
             self,
-            Extra::EditBot | Extra::EditHelpCenter | Extra::PublishHelpCenter | Extra::SharedMacros | Extra::TagCatalog
+            Extra::EditBot
+                | Extra::EditHelpCenter
+                | Extra::PublishHelpCenter
+                | Extra::SharedMacros
+                | Extra::TagCatalog
+                | Extra::BulkReply
         )
     }
 

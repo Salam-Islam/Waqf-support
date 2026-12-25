@@ -1,0 +1,70 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("kb-bulletin-reply") }} · {% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="{{ back }}">{% if back == "/search" %}{{ tr.msg("search-title") }}{% else %}{{ tr.msg("kb-bulletins") }}{% endif %}</a></p>
+<h1>{{ tr.msg("kb-bulletin-reply") }}</h1>
+<p><bdi>{{ name }}</bdi></p>
+</div>
+</header>
+{%- if let Some(why) = said.error %}
+<p role="alert" class="form-error" id="kb-problem" tabindex="-1" autofocus>{% include "help_refused.html" %}</p>
+{%- else if let Some(done) = said.done %}
+<p role="status" id="reply-result" tabindex="-1" autofocus>{% if done.stopped %}{{ tr.msg("kb-bulletin-reply-stopped") }} {% endif %}{{ tr.msg("kb-bulletin-reply-sent") }} {{ done.sent }} · {{ tr.msg("search-bulk-same") }} {{ done.left }}</p>
+{%- endif %}
+{%- if !closed %}
+<p>{{ tr.msg("kb-bulletin-reply-not-closed") }} {{ total }}</p>
+{%- else if groups.is_empty() %}
+<p>{{ tr.msg("kb-bulletin-reply-none") }}</p>
+{%- else if preview %}
+<h2 tabindex="-1" autofocus>{{ tr.msg("kb-bulletin-reply-check") }} {{ recipients }}</h2>
+{%- if skipped > 0 %}
+<p class="hint">{{ tr.msg("kb-bulletin-reply-skipped") }} {{ skipped }}</p>
+{%- endif %}
+<form class="response-form" method="post" action="/kb/bulletins/{{ id }}/reply" hx-post="/kb/bulletins/{{ id }}/reply" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+{%- for g in groups %}
+<section aria-labelledby="langue-{{ g.key }}">
+<h3 id="langue-{{ g.key }}">{% if g.language.is_empty() %}{{ tr.msg("search-no-language") }}{% else %}{{ g.language }}{% endif %} · {{ g.rows.len() }}</h3>
+<p class="response-text" dir="auto">{{ g.text }}</p>
+<ul class="cles" role="list">
+{%- for r in g.rows %}
+<li><span>{% if !r.contact.is_empty() %}<bdi>{{ r.contact }}</bdi> · {% endif %}<bdi>{{ r.email }}</bdi> · <bdi>{{ r.subject }}</bdi>{% if let Some(key) = r.note %} <span class="mark mark-status">{{ tr.msg(key) }}</span>{% endif %}</span> <a href="/c/{{ r.number }}"><bdi>{{ r.number }}</bdi></a><input type="hidden" name="pick" value="{{ r.pick }}"></li>
+{%- endfor %}
+</ul>
+</section>
+{%- endfor %}
+{%- for pick in kept %}
+<input type="hidden" name="pick" value="{{ pick }}">
+{%- endfor %}
+{%- for (lang, text) in said.texts %}
+<textarea name="text-{{ lang }}" hidden>
+{{ text }}</textarea>
+{%- endfor %}
+<p class="hint">{{ tr.msg("kb-bulletin-reply-each") }}</p>
+<p><button class="btn-2" name="do" value="edit">{{ tr.msg("kb-bulletin-reply-edit") }}</button> <button class="btn" name="do" value="send">{{ tr.msg("kb-bulletin-reply-send") }} ({{ recipients }})</button></p>
+</form>
+{%- else %}
+<p>{{ tr.msg("kb-bulletin-reply-intro") }}</p>
+{%- if more %}
+<p class="hint">{{ tr.msg("kb-bulletin-reply-more") }} {{ total }}</p>
+{%- endif %}
+<form class="response-form" method="post" action="/kb/bulletins/{{ id }}/reply" hx-post="/kb/bulletins/{{ id }}/reply" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+{%- for g in groups %}
+<fieldset><legend>{% if g.language.is_empty() %}{{ tr.msg("search-no-language") }}{% else %}{{ g.language }}{% endif %} · {{ g.rows.len() }}</legend>
+<textarea name="text-{{ g.key }}" rows="6" maxlength="20000" dir="{{ g.dir }}"{% if !g.language.is_empty() %} lang="{{ g.key }}"{% endif %} aria-label='{{ tr.msg("kb-bulletin-reply-text") }}'>
+{{ g.text }}</textarea>
+<ul class="cles" role="list">
+{%- for r in g.rows %}
+<li><label><input type="checkbox" name="pick" value="{{ r.pick }}"{% if r.checked %} checked{% endif %}> <span>{% if !r.contact.is_empty() %}<bdi>{{ r.contact }}</bdi> · {% endif %}<bdi>{{ r.email }}</bdi> · <bdi>{{ r.subject }}</bdi>{% if let Some(key) = r.note %} <span class="mark mark-status">{{ tr.msg(key) }}</span>{% endif %}</span></label> <a href="/c/{{ r.number }}"><bdi>{{ r.number }}</bdi></a></li>
+{%- endfor %}
+</ul>
+</fieldset>
+{%- endfor %}
+<p><button class="btn" name="do" value="preview">{{ tr.msg("kb-bulletin-reply-preview") }}</button></p>
+</form>
+{%- endif %}
+{%- if left_out > 0 %}
+<p class="hint">{{ tr.msg("kb-bulletin-reply-left-out") }} {{ left_out }}</p>
+{%- endif %}
+{% endblock %}

@@ -10,14 +10,14 @@ use askama::Template;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use domain::authz::can_assign;
+use domain::authz::{can_assign, can_bulk_reply};
 use domain::inbox::neutralize_bidi;
 use domain::search::{self, Filter, GroupBy, Period, Query, QueryError, SearchText};
 use domain::{ConversationNumber, limits};
 use store::search::SearchRow;
 use store::tags::{CatalogueTag, TagState};
 
-use crate::bulletins_page::choices;
+use crate::bulletins_page::{choices, title as bulletin_title};
 use crate::conversation_page::{known_language, tag_label};
 use crate::inbox::Nav;
 use crate::inbox::status_key;
@@ -97,8 +97,9 @@ struct SearchPage<'a> {
     /// Étiquettes actives et personnes qui peuvent recevoir des demandes : (identifiant, nom).
     bulk_tags: Vec<(String, String)>,
     bulk_people: Vec<(String, String)>,
-    /// Bulletins publiés (P4-T4c).
+    /// Bulletins publiés, et ceux qui sont clos avec des demandes qui attendent la réponse groupée (D24, P4-T4c).
     bulk_bulletins: Vec<(String, String)>,
+    to_answer: Vec<(String, String)>,
     /// Compte rendu d'un geste en lot : (clé de traduction, demandes changées, restées telles quelles).
     report: Option<Done>,
 }
@@ -288,11 +289,16 @@ pub(crate) async fn page(
         } else {
             Vec::new()
         };
-        Ok::<_, store::conversation::RepoError>((page, catalogue, people, bulletins))
+        let to_answer = if can_bulk_reply(&principal).is_ok() {
+            store::bulletin_reply::to_answer(&mut conn).await?
+        } else {
+            Vec::new()
+        };
+        Ok::<_, store::conversation::RepoError>((page, catalogue, people, bulletins, to_answer))
     };
     // En même temps : la lecture des articles ne s'ajoute pas à celle des demandes, et sa panne ne la touche pas.
     let (found, articles) = tokio::join!(requests, search_articles::find(&state, &principal, query.as_ref().ok(), now));
-    let (page, catalogue, people, bulletins) = match found {
+    let (page, catalogue, people, bulletins, to_answer) = match found {
         Ok(found) => found,
         Err(error) => {
             tracing::error!(%error, "recherche illisible");
@@ -345,6 +351,8 @@ pub(crate) async fn page(
             .collect();
         let bulk_people = people.iter().map(|a| (a.id.clone(), neutralize_bidi(&a.display_name))).collect();
         let bulk_bulletins = choices(&tr, &bulletins, now);
+        let to_answer = bulletins.iter().filter(|b| to_answer.contains(&b.id));
+        let to_answer = to_answer.map(|b| (b.id.as_uuid().to_string(), bulletin_title(&tr, b))).collect();
         let ways = GroupBy::ALL.iter().map(|w| (w.as_str(), format!("search-by-{}", w.as_str()))).collect();
         render(&SearchPage {
             nav,
@@ -366,6 +374,7 @@ pub(crate) async fn page(
             bulk_tags,
             bulk_people,
             bulk_bulletins,
+            to_answer,
             report,
         })
     })

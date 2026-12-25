@@ -19,6 +19,7 @@ mod admin_team_invite;
 mod admin_team_member;
 mod assets;
 mod attachment;
+mod bulletin_reply;
 mod bulletins_page;
 pub mod client_ip;
 mod clock;
@@ -503,6 +504,12 @@ fn build(
             get(bulletins_page::page)
                 .post(bulletins_page::create)
                 .layer(DefaultBodyLimit::max(limits::BULLETIN_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/kb/bulletins/{id}/reply",
+            get(bulletin_reply::page)
+                .post(bulletin_reply::post)
+                .layer(DefaultBodyLimit::max(limits::BULLETIN_REPLY_FORM_MAX_BYTES)),
         )
         .route(
             "/kb/bulletins/{id}/{step}",
