@@ -10,11 +10,13 @@ use axum::http::{Request, StatusCode, header};
 use domain::authz::can_edit_bot;
 use domain::bot::graph::{BlockId, BlockKind, Button, GraphDraft, GraphOp};
 use domain::contact_form::DisposableDomains;
+use domain::ports::Clock;
 use domain::proof_of_work::Difficulty;
 use domain::response::AllowedLinks;
 use domain::{AgentId, BotOpId, EmailAddress, Locale, Role, Timestamp, limits};
 use sqlx::PgPool;
-use store::{bot, bot_review};
+use store::{bot, bot_live, bot_review};
+use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
 use web::{BotSource, ContactForm, CsrfKey, IpHashKey, PrivacyUrls, PublicOrigin, Settings};
@@ -26,6 +28,10 @@ const KB: &str = "0190a8f0-0000-7000-8000-00000000000a";
 const NOW: i64 = 1_796_205_600_000_000;
 
 fn app(pool: &PgPool, reports: Option<PgPool>) -> R<Router> {
+    app_at(pool, reports, Arc::new(web::SystemClock))
+}
+
+fn app_at(pool: &PgPool, reports: Option<PgPool>, clock: Arc<dyn Clock + Send + Sync>) -> R<Router> {
     let origin = PublicOrigin::parse("https://support.example.org")?;
     let settings = Settings {
         client_ip: ClientIpSource::parse("proxy", &origin)?,
@@ -46,7 +52,7 @@ fn app(pool: &PgPool, reports: Option<PgPool>) -> R<Router> {
         Some(PrivacyUrls::parse("https://www.example.org/vie-privee", None, None)?),
     );
     let source = (BotSource::Live, reports);
-    Ok(web::router_with_bot(settings, pool.clone(), Arc::new(web::SystemClock), Some(desk), source)?)
+    Ok(web::router_with_bot(settings, pool.clone(), clock, Some(desk), source)?)
 }
 
 /// L'application telle qu'en service : `app_rw`, et `app_ro` pour le journal d'audit.
@@ -100,6 +106,7 @@ async fn running() -> R<(PgPool, testkit::db::TestDb)> {
     let (fr, links) = ([Locale::parse("fr")?], AllowedLinks::default());
     let seen = bot_review::review(&mut conn, &fr, &links).await?.digest.ok_or("pas prêt")?;
     bot_review::first_version(&mut conn, &fr, &seen, &links, now()?).await?;
+    bot_live::check_instance(&mut conn, now()?).await?;
     drop(conn);
     state(&pool, "running").await?;
     Ok((pool, db))
@@ -166,7 +173,52 @@ async fn ac_p5_t4_tampered_version_never_shown() -> R {
     Ok(())
 }
 
-/// Sans journal d'audit, base muette, pointeur illisible ou trop de visites : le formulaire, sans rien arrêter.
+/// Empreintes justes, mais journal d'audit qui ne concorde pas (deux premières mises en ligne) : jamais montrée non plus.
+#[tokio::test]
+async fn ac_p5_t4_version_compared_to_the_audit_log() -> R {
+    let (pool, _db) = running().await?;
+    sqlx::query(
+        "SELECT audit.audit_append('system', NULL, 'bot.version.first', NULL, NULL,
+                (SELECT details FROM audit.audit_log WHERE action = 'bot.version.first'))",
+    )
+    .execute(&pool)
+    .await?;
+    assert_form(&in_service(&pool).await?, "journal ambigu").await?;
+    let now: String = sqlx::query_scalar("SELECT state FROM bot_live").fetch_one(&pool).await?;
+    assert_eq!(now, "stopped");
+    Ok(())
+}
+
+/// X39 : une base servie par une autre instance (restaurée) ne montre rien, même la version déjà en mémoire.
+#[tokio::test]
+async fn ac_p5_t4_restored_database_shows_nothing() -> R {
+    let (pool, _db) = running().await?;
+    let app = in_service(&pool).await?;
+    assert_eq!(get(&app, BOT).await?.0, StatusCode::OK);
+    for instance in [Some("1/1/1"), None] {
+        sqlx::query("UPDATE bot_live SET instance = $1").bind(instance).execute(&pool).await?;
+        assert_form(&app, "restaurée").await?;
+    }
+    Ok(())
+}
+
+/// Un échec de chargement ne se retente pas à chaque visite : le formulaire sert `BOT_LOAD_RETRY`.
+#[tokio::test]
+async fn ac_p5_t4_failed_load_not_retried_at_once() -> R {
+    let (pool, _db) = running().await?;
+    let clock = Arc::new(FakeClock::new(now()?));
+    let locked = app_at(&pool, Some(pool.clone()), clock.clone())?;
+    sqlx::query("ALTER TABLE audit.audit_log RENAME TO parti").execute(&pool).await?;
+    assert_form(&locked, "journal illisible").await?;
+    sqlx::query("ALTER TABLE audit.parti RENAME TO audit_log").execute(&pool).await?;
+    clock.advance(limits::BOT_LOAD_RETRY - std::time::Duration::from_micros(1))?;
+    assert_form(&locked, "trop tôt").await?;
+    clock.advance(std::time::Duration::from_micros(1))?;
+    assert_eq!(get(&locked, BOT).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+/// Sans journal d'audit, base muette ou trop de visites : le formulaire, sans rien arrêter.
 #[tokio::test]
 async fn ac_p5_t4_live_fails_closed_to_form() -> R {
     let (pool, _db) = running().await?;

@@ -240,9 +240,10 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 - Le serveur compile, pour chaque parcours et chaque langue servie, ses **écrans** (textes, boutons, écran suivant, boutons fixes compris),
   une fois par changement du pointeur. Le visiteur les reçoit en une page et les suit par des liens (§3).
 - L'adresse publique ne sert que la version désignée et non arrêtée, n'accepte aucun paramètre de version et ignore tout cookie. Réponse à
-  revalider à chaque ouverture, sans copie périmée ; débit borné (limites par IP des pages du centre d'aide). **Existe** (P5-T4b) : le
+  revalider à chaque ouverture, sans copie périmée ; débit borné (120 visites par minute et par IP, 1 200 par réseau). **Existe** (P5-T4b) : le
   pointeur est relu à chaque visite ; le contenu, gardé en mémoire, est rechargé et recontrôlé avec le journal d'audit dès que le pointeur
-  change (`bot_live::load_running`).
+  change (`bot_live::load_running`), et un chargement en échec ne se retente qu'après 30 s. Une base servie par une autre instance que celle
+  du dernier démarrage (restauration) ne montre rien.
 - Toute réponse autre qu'une table fraîche (arrêt, absence, erreur, réseau coupé) fait afficher le formulaire de contact ; le composant ne suit
   jamais une table gardée en mémoire après un refus. Une erreur publique ne révèle ni libellé, ni numéro de version, ni message interne.
 - Si, au chargement, la version désignée cite un site ou une coordonnée sortis des listes, ou si son empreinte ne correspond pas à l'audit, le

@@ -341,10 +341,14 @@ pub struct Pointer {
     changed_at: Option<String>,
 }
 
-/// `None` : bot arrêté, ou sans version.
+/// `None` : bot arrêté, sans version, ou base servie par une autre instance que celle du dernier démarrage (X39) : une
+/// restauration ne remet jamais en ligne ce qui a été arrêté depuis.
 pub async fn pointer(conn: &mut PgConnection) -> Result<Option<Pointer>, BotStoreError> {
     let row: Option<(i64, Option<String>)> = sqlx::query_as(
-        "SELECT version, changed_at::text FROM bot_live WHERE id = 1 AND state = 'running' AND version IS NOT NULL",
+        "SELECT version, changed_at::text FROM bot_live
+         WHERE id = 1 AND state = 'running' AND version IS NOT NULL
+           AND instance = format('%s/%s/%s', (pg_control_system()).system_identifier,
+                (pg_control_checkpoint()).timeline_id, (SELECT oid FROM pg_database WHERE datname = current_database()))",
     )
     .fetch_optional(conn)
     .await?;

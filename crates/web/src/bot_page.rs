@@ -14,18 +14,19 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use domain::bot::Label;
 use domain::bot::graph::walk::{Visit, choose};
-use domain::bot::graph::{Body, Channel, Choice, Go, Screens, View, VisitPage};
+use domain::bot::graph::{Body, Channel, Choice, FlowId, FlowKind, Go, Graph, Screens, ScreensError, View, VisitPage};
 use domain::response::AllowedLinks;
 use domain::richtext::{Block, Inline};
-use domain::{Locale, limits};
+use domain::{Locale, Timestamp, limits};
 use kb::bot_format::{GraphExchange, read_graph};
+use sqlx::PgPool;
 use store::bot_live::{self, Pointer};
 use tokio::sync::Mutex;
 use tracing::Instrument;
 
 use crate::contact_page::asked_language;
 use crate::frame::OwnPolicy;
-use crate::help_media::{Peer, failed};
+use crate::help_media::Peer;
 use crate::{AppState, assets, i18n, no_store, render};
 
 /// Le bot d'exemple, neutre, seul bot du dépôt (F-BOT-1).
@@ -35,37 +36,50 @@ const EXAMPLE: &[u8] = include_bytes!("../../../docs/bot-exemple.json");
 const LANGUAGES: [(&str, &str, &str); 3] =
     [("fr", "ltr", "Français"), ("ar", "rtl", "العربية"), ("en", "ltr", "English")];
 
-/// Un bot prêt à servir. Les écrans se calculent à la demande : une page à la fois, d'un poids vérifié à la mise en ligne.
+/// Un bot prêt à servir : les écrans de chaque parcours, dans chaque langue servie que la page parle.
 pub(crate) struct Bot {
-    exchange: GraphExchange,
-    /// Langues servies que la page parle.
+    graph: Graph,
     languages: Vec<Locale>,
+    pages: Vec<(FlowId, Locale, Screens)>,
 }
 
 impl Bot {
-    fn new(exchange: GraphExchange, served: &[Locale]) -> Self {
+    /// Tout ou rien : un seul parcours impossible à montrer refuse le bot.
+    fn new(exchange: &GraphExchange, served: &[Locale]) -> Result<Self, ScreensError> {
+        let graph = exchange.draft().graph().clone();
         let spoken = |l: &&Locale| LANGUAGES.iter().any(|(code, ..)| *code == l.as_str());
-        Self { exchange, languages: served.iter().filter(spoken).copied().collect() }
+        let languages: Vec<Locale> = served.iter().filter(spoken).copied().collect();
+        let mut pages = Vec::new();
+        for flow in graph.flows().iter().filter(|flow| !matches!(flow.kind, FlowKind::Sub { .. })) {
+            for locale in &languages {
+                pages.push((flow.id, *locale, exchange.screens(flow.id, locale)?));
+            }
+        }
+        Ok(Self { graph, languages, pages })
     }
 
     fn speaks(&self, code: &str) -> bool {
         self.languages.iter().any(|l| l.as_str() == code)
     }
 
-    fn screens(&self, visit: &Visit) -> Option<Screens> {
-        let flow = choose(self.exchange.draft().graph(), &[], visit)?;
-        self.exchange.screens(flow, &visit.locale).ok()
+    fn screens(&self, visit: &Visit) -> Option<&Screens> {
+        let flow = choose(&self.graph, &[], visit)?;
+        self.pages.iter().find(|(id, locale, _)| *id == flow && *locale == visit.locale).map(|(.., screens)| screens)
     }
 }
 
-/// La dernière version chargée, et le pointeur qui la désignait.
-type Kept = Option<(Pointer, Arc<Bot>)>;
+/// Le dernier chargement de la version en marche : quand, pour quel pointeur, et le bot s'il a réussi.
+pub(crate) struct Kept {
+    read_at: Timestamp,
+    pointer: Pointer,
+    bot: Option<Arc<Bot>>,
+}
 
 /// D'où vient le bot montré au public (réglage `bot_source`).
 #[derive(Clone)]
 pub(crate) enum Source {
     Example(Arc<Bot>),
-    Live(Arc<Mutex<Kept>>),
+    Live(Arc<Mutex<Option<Kept>>>),
 }
 
 impl Source {
@@ -73,7 +87,7 @@ impl Source {
     pub(crate) fn example() -> Option<Self> {
         let exchange = read_graph(EXAMPLE, &AllowedLinks::default(), &Label::parse("Exemple").ok()?).ok()?;
         let served: Vec<Locale> = LANGUAGES.iter().filter_map(|(code, ..)| Locale::parse(code).ok()).collect();
-        Some(Self::Example(Arc::new(Bot::new(exchange, &served))))
+        Some(Self::Example(Arc::new(Bot::new(&exchange, &served).ok()?)))
     }
 
     pub(crate) fn live() -> Self {
@@ -81,33 +95,58 @@ impl Source {
     }
 
     /// `None` : rien à montrer. La version en marche se relit à chaque visite par son pointeur ; son contenu, gardé en
-    /// mémoire, seulement quand le pointeur a changé.
-    async fn bot(&self, state: &AppState) -> Result<Option<Arc<Bot>>, StatusCode> {
+    /// mémoire, seulement quand le pointeur a changé, ou `BOT_LOAD_RETRY` après un échec.
+    async fn bot(&self, state: &AppState) -> Option<Arc<Bot>> {
         let kept = match self {
-            Self::Example(bot) => return Ok(Some(Arc::clone(bot))),
+            Self::Example(bot) => return Some(Arc::clone(bot)),
             Self::Live(kept) => kept,
         };
-        let Some(pointer) = state.help.read(&state.pool, |conn| Box::pin(bot_live::pointer(conn))).await? else {
-            return Ok(None);
-        };
+        let pointer = state.help.read(&state.pool, |conn| Box::pin(bot_live::pointer(conn))).await.ok()??;
         // Un seul chargement à la fois : les autres visites attendent le sien.
         let mut kept = Arc::clone(kept).lock_owned().await;
-        if let Some((_, bot)) = kept.as_ref().filter(|(of, _)| *of == pointer) {
-            return Ok(Some(Arc::clone(bot)));
+        let now = state.clock.now();
+        if let Some(last) = kept.as_ref().filter(|last| last.pointer == pointer) {
+            // Horloge revenue en arrière (`None`) : nouvel essai.
+            let waits = now.duration_since(last.read_at).is_some_and(|age| age < limits::BOT_LOAD_RETRY);
+            if last.bot.is_some() || waits {
+                return last.bot.clone();
+            }
         }
-        let audit = state.reports.clone().ok_or_else(|| failed(&"journal d'audit non réglé"))?;
-        let (pool, links, now) = (state.pool.clone(), state.settings.allowed_links.clone(), state.clock.now());
+        let (pool, audit, links) = (state.pool.clone(), state.reports.clone(), state.settings.allowed_links.clone());
         // Dans sa propre tâche : un visiteur parti n'interrompt pas un chargement que les suivants attendent.
         let load = async move {
-            let mut conn = pool.acquire().await.map_err(|error| failed(&error))?;
-            let mut reader = audit.acquire().await.map_err(|error| failed(&error))?;
-            let loaded = bot_live::load_running(&mut conn, &mut reader, &links, now).await;
-            let loaded = loaded.map_err(|error| failed(&error))?;
-            *kept = loaded.map(|v| (v.pointer, Arc::new(Bot::new(v.exchange, &v.languages))));
-            Ok(kept.as_ref().map(|(_, bot)| Arc::clone(bot)))
+            let loaded =
+                tokio::time::timeout(limits::BOT_LOAD_TIMEOUT, loaded(&pool, audit.as_ref(), &links, now)).await;
+            let (pointer, bot) = match loaded.unwrap_or_else(|_| Err("délai dépassé".to_owned())) {
+                Ok(Some((pointer, bot))) => (pointer, Some(Arc::new(bot))),
+                Ok(None) => (pointer, None),
+                Err(error) => {
+                    tracing::error!(%error, "bot public : version en marche impossible à charger");
+                    (pointer, None)
+                }
+            };
+            *kept = Some(Kept { read_at: now, pointer, bot: bot.clone() });
+            bot
         };
-        tokio::spawn(load.in_current_span()).await.unwrap_or_else(|error| Err(failed(&error)))
+        tokio::spawn(load.in_current_span()).await.ok().flatten()
     }
+}
+
+/// La version en marche, contrôlée, et ses écrans. L'erreur ne porte aucun texte du bot.
+async fn loaded(
+    pool: &PgPool,
+    audit: Option<&PgPool>,
+    links: &AllowedLinks,
+    now: Timestamp,
+) -> Result<Option<(Pointer, Bot)>, String> {
+    // Le lecteur d'abord : en panne, il ne retient aucune connexion de l'équipe.
+    let mut reader = audit.ok_or("journal d'audit non réglé")?.acquire().await.map_err(|e| e.to_string())?;
+    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
+    let running = bot_live::load_running(&mut conn, &mut reader, links, now).await.map_err(|e| e.to_string())?;
+    let Some(running) = running else { return Ok(None) };
+    let made = move || Bot::new(&running.exchange, &running.languages).map(|bot| (running.pointer, bot));
+    let made = tokio::task::spawn_blocking(made).await.map_err(|_| "écrans non calculés")?;
+    made.map(Some).map_err(|e| e.to_string())
 }
 
 #[derive(Template)]
@@ -160,12 +199,12 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     let tr = asked_language(&state, &uri, &headers);
     let form = no_store(Redirect::to(&format!("/w/v1/form?lang={}", tr.lang())).into_response());
     let Some(source) = &state.bot else { return form };
-    // Mêmes limites par IP que les pages du centre d'aide.
-    if state.help.pages.hit(&state, &headers, peer).is_err() {
+    // Mêmes limites que les pages du centre d'aide, comptées à part.
+    if state.help.bot.hit(&state, &headers, peer).is_err() {
         return form;
     }
     let bot = tokio::time::timeout(limits::WIDGET_HOME_WAIT, source.bot(&state)).await;
-    let Ok(Ok(Some(bot))) = bot else { return form };
+    let Ok(Some(bot)) = bot else { return form };
     let asked = Asked::read(&uri);
     let languages: Vec<_> = LANGUAGES
         .iter()
@@ -184,7 +223,7 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     } else {
         None
     };
-    let mut response = no_store(render(&Page { tr, languages, screens: screens.as_ref() }));
+    let mut response = no_store(render(&Page { tr, languages, screens }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, desk.home_policy());
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
@@ -212,11 +251,11 @@ mod tests {
             let exchange = read_graph(&bytes, &links, &Label::parse("Essai")?).map_err(|e| format!("{e:?}"))?;
             for (code, ..) in LANGUAGES {
                 let locale = Locale::parse(code)?;
-                let bot = Bot::new(exchange.clone(), &[locale]);
+                let bot = Bot::new(&exchange, &[locale])?;
                 let screens =
                     bot.screens(&Visit { channel: Channel::Site, page: None, locale }).ok_or("aucun parcours")?;
                 let page =
-                    Page { tr: i18n::I18n::load()?.of_address(code), languages: Vec::new(), screens: Some(&screens) }
+                    Page { tr: i18n::I18n::load()?.of_address(code), languages: Vec::new(), screens: Some(screens) }
                         .render()?;
                 let written = page.split_once("<section").ok_or("aucun écran")?.1.len();
                 assert!(written <= screens.weight(), "{code} : {written} > {}", screens.weight());
