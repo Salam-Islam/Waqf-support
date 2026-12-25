@@ -46,8 +46,10 @@ dans `DECISIONS.md`.
   parcours, puis écrit tous ses écrans dans une page (`domain::bot::graph::screens`) : chaque bouton est un lien vers un écran de la même
   page ou vers le formulaire, et la feuille de style n'en montre qu'un. Aucun script ne suit le parcours ; le bouton Retour du navigateur
   revient à l'écran précédent, il n'y a donc pas de bouton « Retour » par écran. Un bouton « équipe » sans message mène droit au formulaire.
+- On y vient par « Poser une question », sur l'accueil du cadre (P5-T4c1), montré seulement quand un bot est en marche. Le bouton du site dit
+  alors le chemin de la page visitée, jamais ce qui suit « ? » ou « # », pour choisir le parcours ; sans bot, il ne dit rien.
 - Un graphe qui demande un identifiant (« ask ») n'a pas encore d'écran : `screens` le refuse, donc il ne se met pas en ligne (écran de
-  saisie avec la configuration des identifiants, P5-T4c).
+  saisie avec la configuration des identifiants, P5-T4e).
 - Trois sortes de sujets : **thème** (ouvre une liste de sujets), **réponse**, **équipe** (qui peut demander un identifiant numérique). Pas de
   question libre : elle ouvrirait la collecte de données personnelles.
 - Les boutons fixes sont ajoutés par le moteur : personne ne peut les oublier ni les retirer. « Je ne sais pas » mène au formulaire en gardant

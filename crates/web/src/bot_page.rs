@@ -96,7 +96,7 @@ impl Source {
 
     /// `None` : rien à montrer. La version en marche se relit à chaque visite par son pointeur ; son contenu, gardé en
     /// mémoire, seulement quand le pointeur a changé, ou `BOT_LOAD_RETRY` après un échec.
-    async fn bot(&self, state: &AppState) -> Option<Arc<Bot>> {
+    pub(crate) async fn bot(&self, state: &AppState) -> Option<Arc<Bot>> {
         let kept = match self {
             Self::Example(bot) => return Some(Arc::clone(bot)),
             Self::Live(kept) => kept,
@@ -155,6 +155,7 @@ struct Page<'a> {
     tr: i18n::Tr<'a>,
     /// Langues servies : code, sens, nom, adresse.
     languages: Vec<(&'static str, &'static str, &'static str, String)>,
+    asked: &'a Asked,
     /// `None` : langue non servie, la personne en choisit une autre.
     screens: Option<&'a Screens>,
 }
@@ -167,21 +168,21 @@ impl Page<'_> {
 }
 
 /// Ce que l'adresse dit de la visite, déclaré par le visiteur : il choisit un parcours, jamais un droit.
-struct Asked {
+pub(crate) struct Asked {
     page: Option<VisitPage>,
     channel: Channel,
 }
 
 impl Asked {
-    fn read(uri: &Uri) -> Self {
+    pub(crate) fn read(uri: &Uri) -> Self {
         let query = uri.query().unwrap_or_default().as_bytes();
         let find = |wanted: &str| url::form_urlencoded::parse(query).find(|(name, _)| name == wanted).map(|(_, v)| v);
         let channel = if find("channel").as_deref() == Some("app") { Channel::App } else { Channel::Site };
         Self { page: find("page").and_then(|page| VisitPage::read(&page)), channel }
     }
 
-    /// La même visite dans une autre langue.
-    fn address(&self, lang: &str) -> String {
+    /// La même visite, dans cette langue : la requête d'une page du cadre.
+    pub(crate) fn address(&self, lang: &str) -> String {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         query.append_pair("lang", lang);
         if let Some(page) = &self.page {
@@ -213,7 +214,7 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
         .collect();
     let screens = if bot.speaks(tr.lang()) {
         let Ok(locale) = Locale::parse(tr.lang()) else { return form };
-        let found = bot.screens(&Visit { channel: asked.channel, page: asked.page, locale });
+        let found = bot.screens(&Visit { channel: asked.channel, page: asked.page.clone(), locale });
         if found.is_none() {
             return form;
         }
@@ -223,7 +224,7 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     } else {
         None
     };
-    let mut response = no_store(render(&Page { tr, languages, screens }));
+    let mut response = no_store(render(&Page { tr, languages, asked: &asked, screens }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, desk.home_policy());
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
@@ -254,9 +255,14 @@ mod tests {
                 let bot = Bot::new(&exchange, &[locale])?;
                 let screens =
                     bot.screens(&Visit { channel: Channel::Site, page: None, locale }).ok_or("aucun parcours")?;
-                let page =
-                    Page { tr: i18n::I18n::load()?.of_address(code), languages: Vec::new(), screens: Some(screens) }
-                        .render()?;
+                let asked = Asked { page: None, channel: Channel::Site };
+                let page = Page {
+                    tr: i18n::I18n::load()?.of_address(code),
+                    languages: Vec::new(),
+                    asked: &asked,
+                    screens: Some(screens),
+                }
+                .render()?;
                 let written = page.split_once("<section").ok_or("aucun écran")?.1.len();
                 assert!(written <= screens.weight(), "{code} : {written} > {}", screens.weight());
                 assert!(!page.contains("\"'<"), "tout est échappé");

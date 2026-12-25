@@ -25,7 +25,7 @@
 {%- endif %}
 </header>
 <main id="main">
-<p class="retour"><a href="/w/v1/home?lang={{ tr.lang() }}">{{ tr.msg("form-home") }}</a></p>
+<p class="retour"><a href="/w/v1/home{{ asked.address(tr.lang()) }}">{{ tr.msg("form-home") }}</a></p>
 <h1>{{ tr.msg("bot-title") }}</h1>
 {%- match screens %}
 {%- when Some(screens) %}

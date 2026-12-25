@@ -223,6 +223,7 @@ async fn ac_p3_t5_button_says_the_title_of_the_home() -> R {
     let app = app(&[])?;
     let (_, _, script) = get(&app, BUTTON, "fr").await?;
     assert!(script.contains("/w/v1/home?lang=") && !script.contains("/w/v1/form"));
+    assert!(script.contains("const saysPage = false;"), "sans bot, la page visitée ne se dit pas");
     for lang in ["fr", "ar", "en"] {
         let (_, _, html) = get(&app, &format!("{HOME}?lang={lang}"), "fr").await?;
         let title = html.split("<h1>").nth(1).and_then(|rest| rest.split("</h1>").next()).ok_or("titre")?;

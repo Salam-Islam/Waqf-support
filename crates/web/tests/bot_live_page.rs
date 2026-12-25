@@ -237,6 +237,40 @@ async fn ac_p5_t4_live_fails_closed_to_form() -> R {
     Ok(())
 }
 
+/// L'accueil du cadre montre l'entrée du bot seulement quand il est en marche, et lui passe la page et le canal déclarés.
+#[tokio::test]
+async fn ac_p5_t4_home_offers_the_running_bot() -> R {
+    let (pool, _db) = running().await?;
+    let clock = Arc::new(FakeClock::new(now()?));
+    let app = app_at(&pool, Some(pool.clone()), clock.clone())?;
+    let home = "/w/v1/home?lang=fr&page=/aide/app&channel=app";
+    let entry = r#"<a href="/w/v1/bot?lang=fr&#38;page=%2Faide%2Fapp&#38;channel=app">Poser une question</a>"#;
+    let (_, page) = get(&app, home).await?;
+    assert!(
+        page.contains(entry) && page.contains(r#"href="?lang=ar&#38;page=%2Faide%2Fapp&#38;channel=app""#),
+        "{page}"
+    );
+    assert!(page.contains(r#"href="/w/v1/form?lang=fr""#));
+    let (_, bot) = get(&app, &format!("{BOT}?lang=fr&page=/aide/app&channel=app")).await?;
+    assert!(bot.contains(r#"href="/w/v1/home?lang=fr&#38;page=%2Faide%2Fapp&#38;channel=app""#), "{bot}");
+    state(&pool, "stopped").await?;
+    clock.advance(limits::HELP_LISTS_KEPT)?;
+    assert!(!get(&app, home).await?.1.contains("/w/v1/bot"));
+    Ok(())
+}
+
+/// Le bouton du site ne dit la page visitée que si un bot est réglé, et seulement son chemin.
+#[tokio::test]
+async fn ac_p5_t4_button_says_the_page_only_with_a_bot() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, with) = get(&app(&pool, None)?, "/w/v1/button.js").await?;
+    assert!(with.contains("const saysPage = true;") && with.contains("encodeURIComponent(location.pathname)"));
+    assert!(!with.contains("location.href") && !with.contains("location.search") && !with.contains("document.title"));
+    let without = include_str!("../static/waqf-bouton.js");
+    assert_eq!(with.replace("const saysPage = true;", "const saysPage = false;"), without);
+    Ok(())
+}
+
 /// Langue non servie : la personne choisit parmi les langues servies, ou écrit à l'équipe ; le menu ne montre qu'elles.
 #[tokio::test]
 async fn ac_p5_t4_language_not_served_offers_the_others() -> R {
