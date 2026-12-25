@@ -347,7 +347,10 @@ async fn ac_p4_t4_group_reply_warns_before_sending() -> R<()> {
     let form = format!("do=preview&{both}&text-fr=a%E2%80%AEb&text-ar=%E2%80%AE");
     let html = ask(&app, &admin, &uri, Some(&form)).await?.1;
     assert!(html.contains("recevront ce message : 1") && html.contains(">ab</p>"), "{html}");
-    assert_eq!(html.matches(r#"type="hidden" name="pick""#).count(), 2, "la demande sans texte reste cochée : {html}");
+    for n in [first, busy] {
+        let kept = format!(r#"type="hidden" name="pick" value="WS-{n}:0""#);
+        assert_eq!(html.matches(&kept).count(), 1, "WS-{n} reste cochée, avec ou sans texte : {html}");
+    }
 
     let send = format!("do=send&{}&text-fr=ab", pick(first, 0));
     sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
@@ -409,10 +412,30 @@ async fn ac_p4_t4_group_reply_says_where_it_stopped() -> R<()> {
     assert!(html.contains("arrêté avant la fin"), "{html}");
     assert!(html.contains("mises en envoi : 1 · restées telles quelles : 2"), "{html}");
     assert_eq!(queued(&pool).await?.len(), 1, "la troisième n'a pas été tentée");
+    assert!(html.contains("Bonjour</textarea>"), "le texte reste, pour reprendre : {html}");
     trigger(second, "55P03").await?;
     let html = ask(&app, &admin, &uri, Some(&send)).await?.1;
     assert!(!html.contains("arrêté avant la fin"), "{html}");
     assert!(html.contains("mises en envoi : 1 · restées telles quelles : 2"), "{html}");
     assert_eq!(queued(&pool).await?.len(), 2, "la gêne de la deuxième n'empêche pas la troisième");
+    Ok(())
+}
+
+/// Au-delà de 50 demandes en attente, la page montre les plus anciennes et dit combien attendent en tout.
+#[tokio::test]
+async fn ac_p4_t4_group_reply_shows_fifty_and_the_total() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "ines@example.org", "admin").await?;
+    let closed = bulletin(&pool, &admin, "resolved").await?;
+    let mut last = 0;
+    for n in 0..=domain::limits::BULLETIN_REPLY_BATCH_MAX {
+        last = conv(&pool, &format!("Client{n}"), Some("fr")).await?;
+        link(&pool, last, &closed).await?;
+    }
+    let html = ask(&app, &admin, &format!("/kb/bulletins/{closed}/reply"), None).await?.1;
+    assert!(html.contains("Les 50 premières demandes sont montrées. En attente en tout : 51"), "{html}");
+    assert_eq!(html.matches(r#"0" checked>"#).count(), 50);
+    assert!(!html.contains(&format!("WS-{last}:")), "la plus récente attend le geste suivant");
     Ok(())
 }
