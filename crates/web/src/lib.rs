@@ -6,6 +6,7 @@ mod add_passkey;
 mod address;
 mod admin_audit;
 mod admin_emails;
+mod admin_gaps;
 mod admin_organisation;
 mod admin_routing;
 mod admin_settings;
@@ -433,6 +434,7 @@ fn build(
         .route("/reports/csv", get(reports::export))
         .route("/admin/audit", get(admin_audit::page))
         .route("/admin/emails", get(admin_emails::page))
+        .route("/admin/gaps", get(admin_gaps::page))
         .route("/admin/team", get(admin_team::page))
         .route(
             "/admin/team/invite/revoke",
