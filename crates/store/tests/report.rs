@@ -585,3 +585,55 @@ async fn ac_p2_t28_target_follows_current_priority() -> R {
     assert_eq!(within().await?, (0, 0), "devenue urgente : 1 h et 2 h");
     Ok(())
 }
+
+/// P2-T6c (F-REPORT-3.2) : chaque insertion tombe dans sa semaine ; hors des semaines montrées mais dans les 13, la
+/// réponse a servi ; au-delà, non ; une réponse archivée n'est pas listée.
+#[tokio::test]
+async fn ac_p2_t6c_response_use_by_week() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let owner: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('a@example.org', 'A', 'agent') RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let conversation = conv(&pool, M, "email", false, None).await?;
+    // Semaine montrée de rang 0 à 3 (la 3 commence à M) ; insertions au lundi 0 h de la semaine.
+    for (title, weeks_before, inserted, archived) in [
+        ("A premiere", 3, 5, false),
+        ("B derniere", 0, 6, false),
+        ("C treizieme", 12, 5, false),
+        ("D perdue", 13, 5, false),
+        ("E archivee", 0, 5, true),
+    ] {
+        sqlx::query(
+            "WITH r AS (INSERT INTO responses (title, scope, owner_id, verified_at, created_at, source_lang, archived_at)
+                        VALUES ($1, 'public', $2::uuid, now(), now(), 'fr', CASE WHEN $5 THEN now() END) RETURNING id)
+             INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+             SELECT $6::uuid, 'ResponseInserted', jsonb_build_object('response_id', r.id::text, 'language', 'fr'),
+                    'agent', 'epoch'::timestamptz + $3 * interval '1 microsecond'
+             FROM r, generate_series(1, $4)",
+        )
+        .bind(title)
+        .bind(&owner)
+        .bind(M - weeks_before * 7 * DAY)
+        .bind(inserted)
+        .bind(archived)
+        .bind(&conversation)
+        .execute(&pool)
+        .await?;
+    }
+    let cap = can_see_reports(&testkit::active_principal(AgentId::parse(&owner)?, Role::Agent)?)?;
+    let used = report::responses(&ro(&pool).await?, &cap, &period(4)?).await?;
+    let got: Vec<_> = used.iter().map(|r| (r.title.as_str(), r.weeks.clone(), r.used_recently)).collect();
+    let none = vec![None; 4];
+    assert_eq!(
+        got,
+        vec![
+            ("A premiere", vec![Some(5), None, None, None], true),
+            ("B derniere", vec![None, None, None, Some(6)], true),
+            ("C treizieme", none.clone(), true),
+            ("D perdue", none, false),
+        ]
+    );
+    Ok(())
+}
