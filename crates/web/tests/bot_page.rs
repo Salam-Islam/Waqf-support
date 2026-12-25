@@ -219,7 +219,7 @@ async fn ac_p5_t4_demo_never_creates_conversation() -> R {
     for (lang, title) in [("fr", "Mosquée d’exemple"), ("ar", "مسجد تجريبي"), ("en", "Example mosque")] {
         let (status, headers, site) = get(&app_on, &format!("/demo?lang={lang}"), "").await?;
         assert_eq!(status, StatusCode::OK);
-        assert!(site.contains(title) && site.contains(r#"<script src="/w/v1/button.js" defer>"#), "{site}");
+        assert!(site.contains(title) && site.contains(r#"<script src="/w/v1/button.js?demo" defer>"#), "{site}");
         assert!(headers[header::CONTENT_SECURITY_POLICY].to_str()?.contains("frame-ancestors 'none'"));
         let visit = format!("?lang={lang}&#38;page=%2Fdemo");
         for from in ["/w/v1/home", BOT] {

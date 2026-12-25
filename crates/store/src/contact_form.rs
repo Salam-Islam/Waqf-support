@@ -77,9 +77,9 @@ where
     for file in &stored {
         announced.push(reply_files::announce(pool, file.sha, now).await?);
     }
-    // Avant la transaction : lire une version ne doit retenir aucun verrou.
+    // Avant la transaction : lire une version ne retient ni verrou ni connexion.
     let followed = match request.trail() {
-        Some(trail) => bot_trail::followed(&mut *pool.acquire().await.map_err(RepoError::from)?, trail, now).await?,
+        Some(trail) => bot_trail::followed(pool, trail, now).await?,
         None => None,
     };
     let mut tx = pool.begin().await.map_err(RepoError::from)?;

@@ -199,14 +199,17 @@ async fn home_entries(state: &AppState, lang: &str) -> Result<Arc<HomeEntries>, 
     {
         return Ok(entries);
     }
-    let (search, bulletins) = for_widget(state, locale, now).await?;
-    let bot = match &state.bot {
-        // Un chargement qui traîne ne fait perdre ni les bulletins ni la recherche.
-        Some(source) => {
-            matches!(tokio::time::timeout(limits::WIDGET_HOME_BOT_WAIT, source.bot(state)).await, Ok(Some(_)))
+    let bot = async {
+        match &state.bot {
+            Some(source) => {
+                matches!(tokio::time::timeout(limits::WIDGET_HOME_BOT_WAIT, source.bot(state)).await, Ok(Some(_)))
+            }
+            None => false,
         }
-        None => false,
     };
+    // Ensemble : un bot qui traîne ne fait perdre ni les bulletins ni la recherche.
+    let (lists, bot) = tokio::join!(for_widget(state, locale, now), bot);
+    let (search, bulletins) = lists?;
     let entries = Arc::new(HomeEntries { search, bulletins, bot });
     state.help.homes.keep(locale, (now, Arc::clone(&entries)));
     Ok(entries)

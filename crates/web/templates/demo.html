@@ -1,4 +1,4 @@
-{#- Démonstration du site d'essai (P5-T4d, BOT §9), avec le bot d'exemple seulement : un site fictif et son bouton (`/demo`), ou, dans le cadre, ce qui remplace le formulaire (`form`) : ni champ, ni envoi. -#}
+{#- Démonstration du site d'essai (P5-T4d, BOT §9), avec le bot d'exemple seulement : un site fictif et son bouton (`/demo`), ou, dans le cadre, ce qui remplace le formulaire (`form`) : ni champ, ni envoi. `?demo` : une copie du bouton gardée par le navigateur avant que le bot soit réglé mènerait au vrai formulaire. -#}
 <!doctype html>
 <html lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
 <head>
@@ -12,7 +12,7 @@
 {%- if form %}
 <script src="/static/{{ assets::HOME_SCRIPT.name }}" integrity="{{ assets::HOME_SCRIPT.integrity }}" defer></script>
 {%- else %}
-<script src="/w/v1/button.js" defer></script>
+<script src="/w/v1/button.js?demo" defer></script>
 {%- endif %}
 </head>
 <body>

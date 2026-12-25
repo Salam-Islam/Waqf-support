@@ -6,13 +6,13 @@ use domain::bot::graph::walk::Origin;
 use domain::bot::{Label, Texts};
 use domain::{Timestamp, limits};
 use kb::bot_format;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 
 use crate::conversation::RepoError;
 
 /// Le numéro de la version suivie, si le bot est en marche, si c'est sa version ou une version remplacée depuis moins de
 /// `BOT_TRAIL_KEPT`, et si un visiteur a pu y écrire depuis ce bloc. `None` : forgé ou périmé, la demande s'en passe.
-pub(crate) async fn followed(conn: &mut PgConnection, trail: &Trail, now: Timestamp) -> Result<Option<i64>, RepoError> {
+pub(crate) async fn followed(pool: &PgPool, trail: &Trail, now: Timestamp) -> Result<Option<i64>, RepoError> {
     let since = now.checked_sub(limits::BOT_TRAIL_KEPT).map_err(|_| RepoError::Corrupt)?;
     // Une version est remplacée quand la suivante est créée : retour arrière compris, les numéros se suivent.
     let found: Option<(i64, String)> = sqlx::query_as(
@@ -23,7 +23,7 @@ pub(crate) async fn followed(conn: &mut PgConnection, trail: &Trail, now: Timest
     )
     .bind(trail.version.as_bytes())
     .bind(since.as_unix_micros())
-    .fetch_optional(conn)
+    .fetch_optional(pool)
     .await?;
     let Some((number, texts)) = found else { return Ok(None) };
     Ok(choices(texts, trail.origin).await.map(|_| number))
