@@ -537,6 +537,22 @@ async fn ac_p2_t6c_response_use_shown_and_exported() -> R {
         .execute(&pool)
         .await?;
     }
+    // Bords : au lundi 0 h UTC de la première des 4 semaines ; il y a 8 semaines (hors des 4, dans les 13) ; il y a 14.
+    for (title, at) in [("Bord", M - 21 * DAY), ("Ancienne", M - 56 * DAY), ("Perdue", M - 98 * DAY)] {
+        sqlx::query(
+            "WITH r AS (INSERT INTO responses (title, scope, owner_id, verified_at, created_at, source_lang)
+                        VALUES ($1, 'public', $2::uuid, now(), now(), 'fr') RETURNING id)
+             INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+             SELECT c.id, 'ResponseInserted', jsonb_build_object('response_id', r.id::text, 'language', 'fr'), 'agent',
+                    'epoch'::timestamptz + $3 * interval '1 microsecond'
+             FROM r, conversations c, generate_series(1, 5)",
+        )
+        .bind(title)
+        .bind(&id)
+        .bind(at)
+        .execute(&pool)
+        .await?;
+    }
     let got = rows(&app, "?table=responses&weeks=4", &agent).await?;
     let head = &got[0];
     assert_eq!((head.len(), head[0].as_str(), head[4].as_str()), (6, "Réponse type", "2026-12-07"));
@@ -545,10 +561,15 @@ async fn ac_p2_t6c_response_use_shown_and_exported() -> R {
     assert_eq!(line("Iqama"), Some(("moins de 5".into(), "oui".into())));
     assert_eq!(line("Jamais"), Some(("moins de 5".into(), "non".into())));
     assert_eq!(line("Vieille"), None);
+    let cells = |title: &str| got.iter().find(|r| r[0] == title).map(|r| r[1..].join("|"));
+    let few = "moins de 5";
+    assert_eq!(cells("Bord"), Some(format!("5|{few}|{few}|{few}|oui")));
+    assert_eq!(cells("Ancienne"), Some(format!("{few}|{few}|{few}|{few}|oui")));
+    assert_eq!(cells("Perdue"), Some(format!("{few}|{few}|{few}|{few}|non")));
     let page = open(&app, "/reports", &agent, "fr").await?.2;
     let shown = screen(&page, "responses")?;
     // À l'écran, la dernière semaine d'abord.
-    assert_eq!(shown[1][..2], ["Adhan".to_owned(), "6".to_owned()]);
+    assert_eq!(shown[1][..2], ["Adhan".to_owned(), "6".to_owned()], "{shown:?}");
     assert_eq!(status(&app, "?table=responses", &viewer).await?, StatusCode::FORBIDDEN);
     assert!(!open(&app, "/reports", &viewer, "fr").await?.2.contains("id=\"responses\""));
     Ok(())
