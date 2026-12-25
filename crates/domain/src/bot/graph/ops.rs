@@ -394,7 +394,11 @@ fn block_mut(flows: &mut [Flow], id: BlockId) -> Result<&mut Block, GraphOpError
 }
 
 /// Pose la suite de la sortie `exit` et rend l'ancienne ; refus si le bloc n'a pas cette sortie.
-fn set_exit(kind: &mut BlockKind, exit: usize, to: Option<BlockId>) -> Result<Option<BlockId>, GraphOpError> {
+pub(super) fn set_exit(
+    kind: &mut BlockKind,
+    exit: usize,
+    to: Option<BlockId>,
+) -> Result<Option<BlockId>, GraphOpError> {
     match kind {
         BlockKind::Start { next } | BlockKind::Message { next, .. } | BlockKind::Mark { next, .. } if exit == 0 => {
             Ok(replace(next, to))

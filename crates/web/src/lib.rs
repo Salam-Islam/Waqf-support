@@ -6,6 +6,7 @@ mod add_passkey;
 mod address;
 mod admin_audit;
 mod admin_emails;
+mod admin_gaps;
 mod admin_organisation;
 mod admin_routing;
 mod admin_settings;
@@ -434,6 +435,7 @@ fn build(
         .route("/reports/csv", get(reports::export))
         .route("/admin/audit", get(admin_audit::page))
         .route("/admin/emails", get(admin_emails::page))
+        .route("/admin/gaps", get(admin_gaps::page))
         .route("/admin/team", get(admin_team::page))
         .route(
             "/admin/team/invite/revoke",
@@ -667,6 +669,7 @@ fn build(
         )
         // Formulaire de contact public (P3-T1d), sa page (P3-T2a) et page de suivi (P3-T3b), hors CSRF : ni cookie ni session n'y
         // sont lus, donc rien à usurper ; chacune vérifie l'origine et borne le corps. 404 sans réglage.
+        .route("/w/v1/home", get(contact_page::home))
         .route("/w/v1/form", get(contact_page::page))
         .route("/w/v1/button.js", get(contact_page::button))
         .route("/w/v1/challenge", get(contact_form::challenge))

@@ -94,6 +94,7 @@ async fn ac_p1_t22_other_pages_share_the_navigation() -> R<()> {
         ("/admin/team/invite", "/admin/team"),
         ("/admin/tags", "/admin/tags"),
         ("/admin/emails", "/admin/emails"),
+        ("/admin/gaps", "/admin/gaps"),
         ("/passkeys", "/passkeys"),
         ("/passkeys/new", "/passkeys"),
         ("/recovery-codes", "/passkeys"),

@@ -9,15 +9,15 @@
 //! deuxième personne (V1, P5-T3c). Exige `CanPublishBot` (D11), comme la mise en ligne.
 
 use domain::audit::{AuditActor, AuditCode, AuditValue};
-use domain::authz::CanPublishBot;
+use domain::authz::{CanEditBot, CanPublishBot};
 use domain::bot::Message;
-use domain::bot::graph::{BlockId, FlowId, GraphChange, TextOf, compare};
+use domain::bot::graph::{self, BlockId, FlowId, GraphChange, GraphDraft, TextOf, compare};
 use domain::response::{AllowedLinks, ResponseError};
 use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
 use kb::bot_format::{self, FormatError};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
-use crate::bot::{BotStoreError, draft_locked};
+use crate::bot::{BotStoreError, applied, draft_locked};
 use crate::bot_live::{audited, locked, record};
 use crate::bot_review::{
     ContentDigest, NewVersion, Stored, content_of, has_version, number_u64, quota, record_digest, replayed,
@@ -253,6 +253,65 @@ pub async fn confirm(conn: &mut PgConnection, editor: &CanPublishBot, id: i64, s
     Ok(())
 }
 
+/// Annule un écart : l'élément reprend, dans les changements en attente lus à la révision `seen`, la valeur de la version
+/// en ligne. Un seul geste, journalisé comme les autres ; la marque reste jusqu'à la mise en ligne, qui ne la compte
+/// plus. Une sorte de bloc ou un nombre de sorties changés reprennent tout le bloc, textes compris. `NoUndo` pour le
+/// texte d'une réponse, qui se corrige dans la bibliothèque, ou si un autre écart est à annuler d'abord.
+pub async fn undo(
+    conn: &mut PgConnection,
+    editor: &CanEditBot,
+    op: BotOpId,
+    id: i64,
+    seen: u64,
+    now: Timestamp,
+) -> Result<GraphDraft, BotStoreError> {
+    let mut tx = conn.begin().await?;
+    // Mêmes verrous que `confirm`, dans le même ordre.
+    locked(&mut tx).await?;
+    let draft = draft_locked(&mut tx).await?;
+    // Rejeu (réponse perdue) : le même auteur a déjà fait ce geste depuis cette révision.
+    let done: Option<(i64, String)> =
+        sqlx::query_as("SELECT revision, author_id::text FROM bot_draft_ops WHERE op_id = $1::uuid")
+            .bind(op.as_uuid().to_string())
+            .fetch_optional(&mut *tx)
+            .await?;
+    if let Some((revision, author)) = done {
+        let same = number_u64(revision)?.checked_sub(1) == Some(seen) && author == editor.agent().as_uuid().to_string();
+        return if same { Ok(draft) } else { Err(BotStoreError::Conflict) };
+    }
+    if draft.revision() != seen {
+        return Err(BotStoreError::Conflict);
+    }
+    let gone = discarded(&mut tx).await?.into_iter().find(|d| d.id == id).ok_or(BotStoreError::Conflict)?;
+    let live: String =
+        sqlx::query_scalar("SELECT v.texts FROM bot_live l JOIN bot_versions v ON v.number = l.version WHERE l.id = 1")
+            .fetch_one(&mut *tx)
+            .await?;
+    let (live, _) = bot_format::read_graph_for_compare(live.as_bytes()).map_err(|_| BotStoreError::Corrupt)?;
+    // L'écart tel qu'il est aujourd'hui : déjà revenu à la valeur en ligne, il n'y a rien à faire.
+    let change = compare(&live, draft.graph())
+        .into_iter()
+        .find(|c| mark(*c).is_ok_and(|m| same(&gone, &m)))
+        .ok_or(BotStoreError::NoUndo)?;
+    let back = graph::undo(&live, draft.graph(), change).ok_or(BotStoreError::NoUndo)?;
+    // Refusé par le domaine : un autre écart est à annuler d'abord.
+    let after = applied(&mut tx, editor, op, seen, back, now).await.map_err(|e| match e {
+        BotStoreError::Edit(_) => BotStoreError::NoUndo,
+        other => other,
+    })?;
+    tx.commit().await?;
+    Ok(after)
+}
+
+/// Vrai si l'écart `m` vise le même élément que la marque `d`.
+fn same(d: &Discarded, m: &Mark) -> bool {
+    m.change == d.change
+        && (m.flow, m.block, m.button) == (d.flow, d.block, d.button)
+        && m.place == d.place.as_deref()
+        && m.response == d.response
+        && m.lang == d.lang
+}
+
 /// Vrai si le contenu `next` (fichier des textes de la future version) remettrait en ligne un écart encore marqué. Un
 /// écart dont l'élément a exactement la valeur de la version en ligne est annulé ; toute autre valeur, même corrigée,
 /// attend une confirmation : elle a pu être écrite avant le retour, à partir du texte fautif.
@@ -274,13 +333,8 @@ pub(crate) async fn blocked(tx: &mut Transaction<'_, Postgres>, next: &[u8]) -> 
 /// ils changent, le texte fautif peut rester sans que le même écart se voie. Retirer le bloc, lui, suffit.
 fn still(d: &Discarded, m: &Mark) -> bool {
     let reshaped = |change: &str| matches!(change, "kind" | "links");
-    let same = m.change == d.change
-        && (m.flow, m.block, m.button) == (d.flow, d.block, d.button)
-        && m.place == d.place.as_deref()
-        && m.response == d.response
-        && m.lang == d.lang;
     let same_block = d.block.is_some() && m.block == d.block && m.change != "block_removed";
-    same || same_block && (reshaped(m.change) || reshaped(&d.change))
+    same(d, m) || same_block && (reshaped(m.change) || reshaped(&d.change))
 }
 
 /// Un écart écarté par le retour : codes et identifiants, jamais de texte.
