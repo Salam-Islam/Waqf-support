@@ -911,7 +911,7 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 
 -- État : jamais créée, REMPLACÉE par les tables bot_* ci-dessous (ADR 0016, BOT §5).
 
--- État : Prévu (ADR 0019, BOT §16, P5-T3) : bot_draft et bot_versions passent au format 2 (graphe de parcours et de blocs) ;
+-- État : Prévu (ADR 0019, BOT §16) :
 --   bot_layout (positions logiques et notes par parcours, hors empreinte, sans audit, JSON ≤ 64 Kio),
 --   bot_flow_stops (arrêt d'un parcours, motif en liste fermée) ; compteurs par bloc (P5-T8). La délégation
 --   (ancienne P5-T13) devient les droits en plus bot_publish et bot_resume de agent_grants (P5-T14b).
@@ -923,8 +923,7 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 -- bot_live      : une ligne (id = 1), version → bot_versions, state (running|stopped), jamais en marche sans version ;
 --                 insérée « stopped » sans version par la migration. app_rw : SELECT, UPDATE de version et d'état.
 -- bot_draft     : une ligne (id = 1), format, revision, next_id, base_version, plan (format du fichier d'échange sans
---                 réponses, en text octet pour octet, ≤ 512 Kio), updated_by, updated_at.
---                 Relue par kb::bot_format::read_plan puis le domaine.
+--                 réponses, en text octet pour octet, ≤ 4 Mio depuis 0128), updated_by, updated_at.
 -- bot_draft_ops : un geste par ligne, op_id UNIQUE (rejeu sans effet), revision, gesture, target, author_id, created_at,
 --                 previous (plan d'avant, gardé pour les 50 derniers gestes seulement). Vidée à la mise en ligne (P5-T3b).
 -- 0041 (P5-T3b2) : bot_versions.op_id uuid UNIQUE, identifiant de l'opération de mise en ligne (rejeu sans seconde version),
@@ -943,6 +942,12 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 -- 0047 (P5-T3, X39) : bot_live.instance, empreinte « système/ligne de temps/base » de l'instance PostgreSQL qui sert la
 --                 base, relevée au démarrage (store::bot_live::check_instance) ; un écart (restauration) arrête le bot.
 --                 app_rw : UPDATE de la colonne.
+-- 0128 (P5-T3e) : format 2, le graphe (ADR 0019). bot_draft : format ≥ 2, next_id = prochain bloc, next_flow = prochain
+--                 parcours (jamais reculés), plan ≤ 4 Mio, relu par kb::bot_format::read_graph_plan puis le domaine.
+--                 bot_versions.texts = fichier au format 2 ; plan n'est plus écrit (vide), à retirer une version plus tard.
+--                 bot_discarded : change (flow_added|flow_removed|flow_moved|flow_name|flow_kind|block_order|block_added|
+--                 block_removed|kind|links|text|response), une seule cible parmi flow, block et response_id, place
+--                 (block|button) et button (rang) pour « text » ; topic n'est plus écrit, à retirer une version plus tard.
 
 -- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),

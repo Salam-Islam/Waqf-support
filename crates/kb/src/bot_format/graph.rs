@@ -7,14 +7,14 @@ use domain::bot::graph::{
     Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError, PathPrefix,
     PromptCode, Trigger, from_outline,
 };
-use domain::bot::{Label, Message};
+use domain::bot::{Label, Message, Texts};
 use domain::response::AllowedLinks;
-use domain::{ResponseId, TagId, limits};
+use domain::{Locale, ResponseId, TagId, limits};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CitedResponse, FormatError, Head, Pairs, ResponseFile, bounded, cited, json_error, locale, pairs, response_file,
-    response_id, sorted, texts,
+    CitedResponse, FormatError, Head, Pairs, RawResponse, ResponseFile, bounded, cited, cited_bytes, json_error,
+    locale, pairs, response_file, response_id, sorted, texts,
 };
 
 /// Format du graphe, lu par cette version.
@@ -39,6 +39,19 @@ impl GraphExchange {
     }
     pub fn responses(&self) -> &[CitedResponse] {
         &self.responses
+    }
+
+    /// Octets des textes que le visiteur reçoit dans cette langue (messages, boutons, réponses et leurs liens, une fois
+    /// chacun) : la table d'écrans de cette langue ne peut pas être plus petite.
+    pub fn text_bytes(&self, locale: &Locale) -> usize {
+        let message = |t: &Texts<Message>| t.get(locale).map_or(0, |m| m.as_str().len());
+        let label = |b: &Button| b.label.get(locale).map_or(0, |l| l.as_str().len());
+        let blocks = self.draft.graph().flows().iter().flat_map(|f| &f.blocks).map(|b| match &b.kind {
+            BlockKind::Message { text, .. } => message(text),
+            BlockKind::Buttons { text, buttons } => message(text) + buttons.iter().map(label).sum::<usize>(),
+            _ => 0,
+        });
+        blocks.sum::<usize>() + cited_bytes(&self.responses, locale)
     }
 }
 
@@ -155,22 +168,52 @@ pub fn read_graph(bytes: &[u8], allowed: &AllowedLinks, name: &Label) -> Result<
         return Err(FormatError::TooLarge);
     }
     let head: Head = serde_json::from_slice(bytes).map_err(|e| json_error(&e))?;
+    if head.format == u64::from(super::FORMAT) {
+        let old = super::read(bytes, allowed)?;
+        let draft = from_outline(old.outline(), name.clone()).map_err(FormatError::Convert)?;
+        return Ok(GraphExchange { draft, responses: old.responses().to_vec() });
+    }
+    read_graph_file(bytes, allowed)
+}
+
+/// Comme [`read_graph`], au format 2 seulement : le fichier des textes d'une version gardée en base.
+pub fn read_graph_file(bytes: &[u8], allowed: &AllowedLinks) -> Result<GraphExchange, FormatError> {
+    let (draft, files) = parse(bytes)?;
+    let responses = cited(answers(draft.graph()), files, allowed)?;
+    Ok(GraphExchange { draft, responses })
+}
+
+/// Relit un graphe écrit par [`write_graph_plan`] : révision 0, prochains identifiants au plancher (ceux de la base
+/// font foi).
+pub fn read_graph_plan(bytes: &[u8]) -> Result<Graph, FormatError> {
+    let (draft, files) = parse(bytes)?;
+    if files.is_empty() { Ok(draft.graph().clone()) } else { Err(FormatError::UncitedResponse) }
+}
+
+/// Le graphe et le texte de chaque réponse par code de langue, tels qu'écrits, sans relire les liens : pour comparer
+/// deux versions (retour arrière), jamais pour servir ni mettre en ligne.
+pub fn read_graph_for_compare(bytes: &[u8]) -> Result<(Graph, Vec<RawResponse>), FormatError> {
+    let (draft, files) = parse(bytes)?;
+    let responses =
+        files.into_iter().map(|r| Ok((response_id(&r.id)?, r.texts.0))).collect::<Result<_, FormatError>>()?;
+    Ok((draft.graph().clone(), responses))
+}
+
+/// Le graphe d'un fichier au format 2 et ses réponses, encore à vérifier.
+fn parse(bytes: &[u8]) -> Result<(GraphDraft, Vec<ResponseFile>), FormatError> {
+    if bytes.len() > limits::BOT_FILE_MAX_BYTES {
+        return Err(FormatError::TooLarge);
+    }
+    let head: Head = serde_json::from_slice(bytes).map_err(|e| json_error(&e))?;
     if head.format > u64::from(GRAPH_FORMAT) {
         return Err(FormatError::FutureFormat);
     }
-    match head.format {
-        1 => {
-            let old = super::read(bytes, allowed)?;
-            let draft = from_outline(old.outline(), name.clone()).map_err(FormatError::Convert)?;
-            return Ok(GraphExchange { draft, responses: old.responses().to_vec() });
-        }
-        2 => {}
-        _ => return Err(FormatError::UnknownFormat),
+    if head.format != u64::from(GRAPH_FORMAT) {
+        return Err(FormatError::UnknownFormat);
     }
     let file: GraphFile = serde_json::from_slice(bytes).map_err(|e| json_error(&e))?;
     let flows = file.flows.into_iter().map(flow).collect::<Result<Vec<_>, _>>()?;
     let graph = Graph::new(flows).map_err(FormatError::Graph)?;
-    let responses = cited(answers(&graph), file.responses, allowed)?;
     let after = |n: Option<u32>| n.unwrap_or(0).checked_add(1).ok_or(FormatError::Ids);
     let blocks = || graph.flows().iter().flat_map(|f| &f.blocks);
     let next_block = after(blocks().map(|b| b.id.get()).max())?;
@@ -181,7 +224,7 @@ pub fn read_graph(bytes: &[u8], allowed: &AllowedLinks, name: &Label) -> Result<
     });
     let next_flow = after(graph.flows().iter().map(|f| f.id.get()).chain(called).max())?;
     let draft = GraphDraft::new(graph, 0, next_block, next_flow).map_err(|_| FormatError::Ids)?;
-    Ok(GraphExchange { draft, responses })
+    Ok((draft, file.responses))
 }
 
 fn invalid<E>(_: E) -> FormatError {
@@ -313,14 +356,19 @@ fn answers(graph: &Graph) -> Vec<ResponseId> {
 /// égal, mêmes octets (l'ordre des canaux, chemins et langues d'un déclencheur est celui du graphe). [`read_graph`] rend
 /// le même graphe et les mêmes réponses, pas le même brouillon : révision remise à zéro et compteurs d'identifiants
 /// recalculés depuis le plus grand présent ; un identifiant retiré peut donc resservir, et le stockage (P5-T3e) garde ses
-/// propres compteurs sans jamais les reculer à l'import. Refusé au-delà de `BOT_FILE_MAX_BYTES`. Les exports écrivent
-/// encore le format 1 (ADR 0019 : le lecteur d'abord).
+/// propres compteurs sans jamais les reculer à l'import. Refusé au-delà de `BOT_FILE_MAX_BYTES`, la limite
+/// de lecture. Les exports écrivent encore le format 1 (ADR 0019 : le lecteur d'abord).
 pub fn write_graph(exchange: &GraphExchange) -> Result<Vec<u8>, FormatError> {
-    let file = GraphFile {
-        _format: GRAPH_FORMAT,
-        flows: exchange.draft().graph().flows().iter().map(flow_file).collect(),
-        responses: exchange.responses().iter().map(response_file).collect(),
-    };
+    write_file(exchange.draft().graph(), exchange.responses().iter().map(response_file).collect())
+}
+
+/// Écrit le graphe seul (sans réponses), pour les changements en attente : même écriture et même limite.
+pub fn write_graph_plan(graph: &Graph) -> Result<Vec<u8>, FormatError> {
+    write_file(graph, Vec::new())
+}
+
+fn write_file(graph: &Graph, responses: Vec<ResponseFile>) -> Result<Vec<u8>, FormatError> {
+    let file = GraphFile { _format: GRAPH_FORMAT, flows: graph.flows().iter().map(flow_file).collect(), responses };
     let mut out = serde_json::to_vec_pretty(&file).map_err(|_| FormatError::Write)?;
     out.push(b'\n');
     bounded(out)
