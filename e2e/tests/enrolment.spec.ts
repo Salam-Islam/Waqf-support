@@ -3794,7 +3794,7 @@ test("ac_p1_t22_other_pages_share_the_navigation_e2e", async ({ browser }, info)
     INSERT INTO conversations (contact_id, channel, subject, status, status_since)
     SELECT id, 'email', 'Demande de T22', 'closed', now() FROM c RETURNING number`)}`;
   const pages = [`/c/${person}/export`, "/search?period=all", "/admin/team", `/admin/team/${member}`, "/admin/team/invite", "/admin/tags", "/admin/catalogue", "/admin/audit", "/admin/gaps", "/admin/emails",
-    "/admin/routing", "/passkeys", "/passkeys/new", "/recovery-codes"];
+    "/admin/routing", "/admin/routing/rules/new", "/passkeys", "/passkeys/new", "/recovery-codes"];
   for (const [language, colorScheme, width, height] of [
     ["fr", "light", 1440, 900], ["ar", "dark", 1280, 529], ["fr", "dark", 390, 844], ["ar", "light", 390, 844],
   ] as const) {
@@ -6547,6 +6547,58 @@ test("ac_p2_t34_organisation_page_e2e", async ({ browser }, info) => {
     await sound(policy, "politique");
     await visitor.close();
   }
+});
+
+test("ac_p1_t13f_rules_screen_with_keyboard_and_arabic", async ({ browser }, info) => {
+  // P1-T13f : ajouter deux règles, les ordonner, en couper une et essayer une demande, au clavier seul ; français puis arabe.
+  const words = {
+    fr: { save: "Enregistrer", up: "Monter", off: "Couper", trial: "Essayer", rule: "Règle qui décide", chance: "Aucune règle ne convient" },
+    ar: { save: "حفظ", up: "رفع", off: "إيقاف", trial: "تجربة", rule: "القاعدة التي تقرر", chance: "لا قاعدة مناسبة" },
+  } as const;
+  for (const [language, colorScheme, width] of [["fr", "light", 1280], ["ar", "dark", 390]] as const) {
+    sql("DELETE FROM routing_rules");
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const errors: string[] = [];
+    tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) errors.push(msg.text()); });
+    const press = async (target: Locator) => {
+      await target.focus();
+      await Promise.all([tab.waitForEvent("load"), tab.keyboard.press("Enter")]);
+    };
+    for (const [name, channel] of [["Emails", "email"], ["Tout", ""]]) {
+      await tab.goto("/admin/routing");
+      await press(tab.locator('a[href="/admin/routing/rules/new"]'));
+      await tab.locator('input[name="name"]').fill(name);
+      await tab.locator('select[name="channel"]').selectOption(channel);
+      await tab.locator('select[name="to"]').first().selectOption({ index: 1 });
+      await tab.locator('input[name="percent"]').first().fill("50");
+      await press(tab.locator("#main").getByRole("button", { name: w.save, exact: true }));
+      await expect(tab).toHaveURL(/\/admin\/routing\?saved=1$/);
+    }
+    const names = tab.locator(".regles h3 bdi");
+    await expect(names).toHaveText(["Emails", "Tout"]);
+    await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+    const ask = async () => {
+      await tab.locator('select[name="channel"]').selectOption("email");
+      await press(tab.getByRole("button", { name: w.trial, exact: true }));
+      return tab.locator('#main p[role="status"]');
+    };
+    await expect(await ask()).toContainText("Emails");
+    await press(tab.locator(".regles > li").nth(1).getByRole("button", { name: w.up, exact: true }));
+    await expect(names).toHaveText(["Tout", "Emails"]);
+    await expect(await ask()).toHaveText(new RegExp(`${w.rule}.*Tout`));
+    for (const rank of [0, 1]) await press(tab.locator(".regles > li").nth(rank).getByRole("button", { name: w.off, exact: true }));
+    await expect(await ask()).toContainText(w.chance);
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "rien ne déborde").toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.screenshot({ path: info.outputPath(`p1-t13f-${language}.png`), fullPage: true });
+    await tab.goto("/admin/routing/rules/new");
+    await tab.screenshot({ path: info.outputPath(`p1-t13f-${language}-regle.png`), fullPage: true });
+    expect(errors).toEqual([]);
+    await context.close();
+  }
+  sql("DELETE FROM routing_rules");
 });
 
 test("ac_p2_t8b_export_screen_e2e", async ({ browser }, info) => {
