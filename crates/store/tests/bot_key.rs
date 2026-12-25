@@ -417,3 +417,23 @@ async fn ac_p5_t3_key_database_error_keeps_code() -> R {
     assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::Database { code: Some("42501".to_owned()) });
     Ok(())
 }
+
+/// La session touchée par une autre requête pendant que la mise en ligne attend : tout est rejoué, la clé reste bonne.
+#[tokio::test]
+async fn ac_p5_t3_session_touched_meanwhile_replayed() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    sign(&pool, KB, ReauthPurpose::BotPublish(reviewed(&pool).await?), NOW).await?;
+    let mut hold = pool.begin().await?;
+    sqlx::query("SELECT id FROM bot_draft FOR UPDATE").execute(&mut *hold).await?;
+    let touch = async {
+        testkit::db::wait_for_locks(&pool, 1).await?;
+        sqlx::query("UPDATE sessions SET last_seen_at = last_seen_at").execute(&pool).await?;
+        hold.commit().await?;
+        R::Ok(())
+    };
+    let (published, touched) = tokio::join!(publish(&pool, 10), touch);
+    touched?;
+    assert_eq!(published?, Ok(2));
+    Ok(())
+}
