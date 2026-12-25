@@ -75,6 +75,9 @@ h4, h5, h6 { font-size: 1rem; }
 .fil { gap: var(--u2); }
 .fil li + li::before { content: "/" / ""; margin-inline-end: var(--u2); }
 .retard { margin-block: var(--u4) 0; padding: var(--u2) var(--u3); border-inline-start: 3px solid var(--prudence-trait); background: var(--prudence-fond); color: var(--prudence); }
+.bulletin { margin-block: var(--u4); padding: var(--u3) var(--u4); border-inline-start: 3px solid var(--prudence-trait); background: var(--prudence-fond); color: var(--prudence); overflow-wrap: anywhere; }
+.bulletin > * { margin-block: 0 var(--u2); }
+.bulletin > :last-child { margin-block-end: 0; }
 article { margin-block-start: var(--u6); }
 article img { max-inline-size: 100%; block-size: auto; border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle); }
 article li { margin-block: var(--u1); }

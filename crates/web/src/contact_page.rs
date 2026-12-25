@@ -6,11 +6,14 @@ use askama::Template;
 use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Response};
 use domain::limits;
 
 use crate::frame::OwnPolicy;
-use crate::{AppState, HelpCenter, assets, i18n, no_store, render};
+use crate::help_media::failed;
+use crate::help_public::{Tagged, language};
+use crate::help_shelf::{List, Shown, for_widget, fresh, keep};
+use crate::{AppState, assets, i18n, no_store, render};
 
 /// CSP de la page, suivie des sites qui peuvent la montrer. Rien ne s'envoie sans le script (`form-action 'none'`).
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data:; connect-src 'self'; \
@@ -60,9 +63,9 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     response
 }
 
-/// Accueil du cadre (P3-T5, F-WIDGET-1) : sans script. La recherche part dans un nouvel onglet, d'où `form-action 'self'`.
-const HOME_POLICY: &str = "default-src 'none'; style-src 'self'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'self'; \
-     upgrade-insecure-requests; frame-ancestors 'self'";
+/// Accueil du cadre (P3-T5, F-WIDGET-1) : son seul script transmet Échap au bouton. La recherche part dans un nouvel onglet, d'où `form-action 'self'`.
+const HOME_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data:; base-uri 'none'; \
+     form-action 'self'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types 'none'; frame-ancestors 'self'";
 
 pub(crate) fn home_policy<'a>(sites: impl Iterator<Item = &'a str>) -> Option<HeaderValue> {
     with_sites(HOME_POLICY, sites)
@@ -72,20 +75,44 @@ pub(crate) fn home_policy<'a>(sites: impl Iterator<Item = &'a str>) -> Option<He
 #[template(path = "accueil.html")]
 struct Home<'a> {
     tr: i18n::Tr<'a>,
-    /// Centre d'aide allumé : une entrée éteinte ne se montre pas.
+    /// Centre d'aide allumé, avec un article en ligne dans cette langue : une entrée éteinte ne se montre pas.
     search: bool,
+    bulletins: Vec<Shown>,
 }
 
-/// `GET /w/v1/home`.
+/// `GET /w/v1/home` : la même page pour tous, gardée `HELP_LISTS_KEPT`. Base muette ou serveur occupé : la page sans recherche
+/// ni bulletin, jamais une erreur, car elle mène au formulaire.
 pub(crate) async fn home(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
     let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
     let tr = asked_language(&state, &uri, &headers);
-    let mut response = no_store(render(&Home { tr, search: state.help.mode != HelpCenter::Off }));
+    let page = match kept_home(&state, tr.lang()).await {
+        Ok(page) => Html(page.body).into_response(),
+        Err(status) => {
+            tracing::warn!(%status, "accueil du cadre servi sans la base");
+            render(&Home { tr, search: false, bulletins: Vec::new() })
+        }
+    };
+    let mut response = no_store(page);
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, desk.home_policy());
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
     response.extensions_mut().insert(OwnPolicy);
     response
+}
+
+async fn kept_home(state: &AppState, lang: &str) -> Result<Tagged, StatusCode> {
+    let locale = language(lang)?;
+    let list = List::Widget(locale);
+    if let Some(page) = fresh(state, &list) {
+        return Ok(page);
+    }
+    let now = state.clock.now();
+    let (search, bulletins) = for_widget(state, locale, now).await?;
+    let render = move |state: &AppState| {
+        let page = Home { tr: state.i18n.of_address(locale.as_str()), search, bulletins };
+        page.render().map_err(|error| failed(&error))
+    };
+    keep(state, list, now, render).await
 }
 
 fn asked_language<'a>(state: &'a AppState, uri: &Uri, headers: &HeaderMap) -> i18n::Tr<'a> {

@@ -23,6 +23,7 @@
 </nav>
 </header>
 <main id="main" class="suivi">
+<p class="retour"><a href="/w/v1/home?lang={{ tr.lang() }}">{{ tr.msg("form-home") }}</a></p>
 <h1>{{ tr.msg("form-title") }}</h1>
 <p id="sans-script" class="retard">{{ tr.with("form-no-script", contact.to_string()) }}</p>
 <form id="formulaire" novalidate hidden data-max-chars="{{ limits::WIDGET_MAX_MESSAGE_CHARS }}" data-max-files="{{ limits::WIDGET_MAX_ATTACHMENTS }}" data-max-bytes="{{ limits::WIDGET_MAX_ATTACHMENTS_BYTES }}" data-timeout="{{ self.timeout() }}" data-challenge-timeout="{{ self.challenge_timeout() }}" data-email="{{ tr.msg("contact-form-email") }}" data-message-empty="{{ tr.msg("contact-form-message-empty") }}" data-message-too-long="{{ tr.msg("contact-form-message-too-long") }}" data-files-limit="{{ tr.msg("contact-form-files-limit") }}" data-unavailable="{{ tr.with("contact-form-unavailable", contact.to_string()) }}" data-network="{{ tr.msg("form-network") }}" data-network-files="{{ tr.msg("form-network-files") }}" data-leaving="{{ tr.msg("form-leaving") }}" data-sending="{{ tr.msg("form-sending") }}">

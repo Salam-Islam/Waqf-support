@@ -160,11 +160,10 @@
     byId("fini").hidden = false;
     byId("fini").focus();
   });
-  // Changer de langue effacerait le message : la page prévient, un second appui confirme. Fermer l'onglet : le navigateur
+  // Changer de langue ou revenir à l'accueil effacerait le message : la page prévient, un second appui confirme. Fermer l'onglet : le navigateur
   // demande, sauf sur certains téléphones.
-  const languages = document.querySelector(".langues");
   let warned = false;
-  languages.addEventListener("click", (event) => {
+  const leave = (event) => {
     if (done || !length() || !event.target.closest("a")) return;
     if (warned) {
       done = true;
@@ -173,10 +172,11 @@
     event.preventDefault();
     clear();
     warned = true;
-    languages.after(trouble);
+    event.currentTarget.after(trouble);
     trouble.hidden = false;
     trouble.textContent = text.leaving;
-  });
+  };
+  for (const links of document.querySelectorAll(".langues, .retour")) links.addEventListener("click", leave);
   addEventListener("beforeunload", (event) => {
     if (done || !length()) return;
     event.preventDefault();

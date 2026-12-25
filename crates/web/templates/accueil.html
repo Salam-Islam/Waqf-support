@@ -1,4 +1,4 @@
-{#- Accueil du cadre (P3-T5, F-WIDGET-1) : sans script ni jeton. Les bulletins (P4-T4) et le bot (P5-T4) s'ajouteront ici. -#}
+{#- Accueil du cadre (P3-T5, F-WIDGET-1), ouvert par le bouton du site : sans jeton ; son seul script transmet Échap au bouton. Le bot (P5-T4) s'ajoutera ici. -#}
 <!doctype html>
 <html lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
 <head>
@@ -9,6 +9,7 @@
 <title>{{ tr.msg("home-title") }} | {{ tr.msg("app-name") }}</title>
 <link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}">
 <link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}">
+<script src="/static/{{ assets::HOME_SCRIPT.name }}" integrity="{{ assets::HOME_SCRIPT.integrity }}" defer></script>
 </head>
 <body>
 <header>
@@ -23,6 +24,7 @@
 </header>
 <main id="main" class="suivi">
 <h1>{{ tr.msg("home-title") }}</h1>
+{% include "aide_bulletins.html" %}
 {%- if search %}
 <form class="champ" role="search" method="get" action="/{{ tr.lang() }}/search" target="_blank" rel="noopener">
 <label for="q">{{ tr.msg("home-search") }}</label>

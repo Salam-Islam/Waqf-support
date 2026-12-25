@@ -12,7 +12,8 @@ test("ac_p3_t4_demo_page_opens_the_form", async ({ page }) => {
   const server = createServer((_, answer) => answer.setHeader("content-type", "text/html; charset=utf-8").end(demo)).listen(8095, "127.0.0.1");
   await page.goto("http://localhost:8095/formulaire.html");
   server.close();
-  await page.getByRole("button", { name: "Écrire au support" }).click();
+  await page.getByRole("button", { name: "Aide" }).click();
+  await page.frameLocator("iframe").getByRole("link", { name: "Écrire à l’équipe" }).click();
   await expect(page.frameLocator("iframe").getByRole("heading", { name: "Écrire au support" })).toBeVisible();
   await expect(page.frameLocator("iframe").getByLabel("Votre message", { exact: true })).toBeVisible();
   expect(problems).toEqual([]);

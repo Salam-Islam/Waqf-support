@@ -11,6 +11,7 @@ Dans ce qui suit, `https://<outil>` est l'adresse de l'outil de support.
 <script src="https://<outil>/w/v1/button.js" defer></script>
 ```
 
+- Le bouton « Aide » ouvre un accueil court : bulletins en cours, recherche du centre d'aide, « Écrire à l'équipe ».
 - Le site doit figurer dans `widget_origins` (origine exacte, sans chemin).
 - Sans `type="module"` ni attribut `integrity`.
 - Langue : `data-lang="ar"` sur la balise, sinon `<html lang>`, sinon le navigateur (français, arabe, anglais).

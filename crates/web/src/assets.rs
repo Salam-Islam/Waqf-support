@@ -67,8 +67,15 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// Script de la page du formulaire du site (P3-T2a), seul script de cette page ; l'interface de l'équipe ne le charge pas.
 pub(crate) const FORM_SCRIPT: Asset = Asset {
     name: "waqf-formulaire.js",
-    integrity: "sha384-aH4zSYViqfSCxHlz2otknxFqIdelhK8cEHhjzDJwkA+2IHr19AtOhBOYcADn/Nrp",
+    integrity: "sha384-OrDiPoZ5uhVNCJyk568I03VnVHRhUi+Eju0jP6OI2Zw8tT3aqhfJE20MhvbtQj50",
     body: include_bytes!("../static/waqf-formulaire.js"),
+};
+
+/// Script de l'accueil du cadre (P3-T5) : transmet Échap au bouton du site, rien d'autre.
+pub(crate) const HOME_SCRIPT: Asset = Asset {
+    name: "waqf-accueil.js",
+    integrity: "sha384-k+HOXOyy30+tTgdd9MMqapnnBIi5Kw9Tfjr+xgFbd4ptQiYvGkbV3LuQYJvhXBoB",
+    body: include_bytes!("../static/waqf-accueil.js"),
 };
 
 /// Feuille de style unique de l'interface (P1-T8d) : propriétés logiques seulement (le RTL n'a pas de règle à part),
@@ -91,7 +98,7 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
 /// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
 pub(crate) const HELP_STYLESHEET: Asset = Asset {
     name: "waqf-aide.css",
-    integrity: "sha384-aIhxRtRovLyqvwZM+YLmp9rskVv1o+FOoLgs7FJV4LvgyQMOqJUGVNDj6+B+8HQp",
+    integrity: "sha384-6mHH1sOKsnoB5fsuyVeZrRaQpiHJ+xGqFMJo7bLR9354VPJGMgRMu4iuFR13l4+k",
     body: include_bytes!("../static/waqf-aide.css"),
 };
 
@@ -126,7 +133,7 @@ pub(crate) async fn serve(Path(file): Path<String>) -> Response {
     if file == FONT_LICENCE.0 {
         return ([(CONTENT_TYPE, "text/plain; charset=utf-8")], FONT_LICENCE.1).into_response();
     }
-    match SCRIPTS.iter().chain([&FORM_SCRIPT]).find(|asset| asset.name == file) {
+    match SCRIPTS.iter().chain([&FORM_SCRIPT, &HOME_SCRIPT]).find(|asset| asset.name == file) {
         Some(asset) => ([(CONTENT_TYPE, "text/javascript; charset=utf-8")], asset.body).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }

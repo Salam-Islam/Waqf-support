@@ -10,11 +10,12 @@ use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use domain::contact_form::DisposableDomains;
 use domain::proof_of_work::Difficulty;
-use domain::{EmailAddress, limits};
+use domain::{EmailAddress, Timestamp, limits};
 use sha2::{Digest, Sha384};
 use web::client_ip::ClientIpSource;
 use web::{ContactForm, CsrfKey, IpHashKey, PrivacyUrls, PublicOrigin, Settings};
 
+use testkit::FakeClock;
 use tower::ServiceExt;
 
 type R<T = ()> = Result<T, Box<dyn Error>>;
@@ -156,7 +157,7 @@ async fn ac_p3_t2_form_informs_and_carries_no_secret() -> R {
 #[tokio::test]
 async fn ac_p3_t2_scripts_under_30kib() -> R {
     let app = app(&[])?;
-    let (_, _, html) = get(&app, FORM, "fr").await?;
+    let html = get(&app, FORM, "fr").await?.2 + &get(&app, HOME, "fr").await?.2;
     let mut scripts = vec![(BUTTON.to_owned(), get(&app, BUTTON, "fr").await?)];
     for tag in html.split("<script").skip(1) {
         let path = tag.split("src=\"").nth(1).and_then(|rest| rest.split('"').next()).ok_or("script en ligne")?;
@@ -165,7 +166,7 @@ async fn ac_p3_t2_scripts_under_30kib() -> R {
         assert!(tag.contains(&format!(r#"integrity="sha384-{hash}""#)), "{path} : sha384-{hash}");
         scripts.push((path.to_owned(), got));
     }
-    assert_eq!(scripts.len(), 2);
+    assert_eq!(scripts.len(), 3);
     let mut total = 0;
     for (path, (status, headers, body)) in scripts {
         assert_eq!(status, StatusCode::OK, "{path}");
@@ -216,15 +217,19 @@ async fn ac_p3_t2_only_the_button_script_loads_elsewhere() -> R {
     Ok(())
 }
 
-/// Le bouton porte le titre de la page qu'il ouvre, dans les trois langues.
+/// Le bouton porte le titre de la page qu'il ouvre, l'accueil, dans les trois langues.
 #[tokio::test]
-async fn ac_p3_t2_button_says_the_title_of_the_form() -> R {
+async fn ac_p3_t5_button_says_the_title_of_the_home() -> R {
     let app = app(&[])?;
     let (_, _, script) = get(&app, BUTTON, "fr").await?;
+    assert!(script.contains("/w/v1/home?lang=") && !script.contains("/w/v1/form"));
     for lang in ["fr", "ar", "en"] {
-        let (_, _, html) = get(&app, &format!("{FORM}?lang={lang}"), "fr").await?;
+        let (_, _, html) = get(&app, &format!("{HOME}?lang={lang}"), "fr").await?;
         let title = html.split("<h1>").nth(1).and_then(|rest| rest.split("</h1>").next()).ok_or("titre")?;
         assert!(script.contains(&format!("{lang}: [\"{title}\"")), "{lang} : {title}");
+        // Du formulaire, on revient à l'accueil dans la même langue.
+        let (_, _, form) = get(&app, &format!("{FORM}?lang={lang}"), "fr").await?;
+        assert!(form.contains(&format!("<p class=\"retour\"><a href=\"{HOME}?lang={lang}\">")), "{lang}");
     }
     Ok(())
 }
@@ -274,7 +279,7 @@ impl domain::ports::TaskHealth for Healthy {
 
 const HOME: &str = "/w/v1/home";
 
-fn app_with_help(help: web::HelpCenter) -> R<Router> {
+fn app_with_help(pool: sqlx::PgPool, help: web::HelpCenter, clock: Arc<FakeClock>) -> R<Router> {
     let form = ContactForm::new(
         ContactForm::origins(&["https://www.example.org".to_owned()])?,
         DisposableDomains::default(),
@@ -283,37 +288,130 @@ fn app_with_help(help: web::HelpCenter) -> R<Router> {
         Some(PrivacyUrls::parse(PRIVACY, None, None)?),
     );
     let options = web::Options { contact_form: Some(form), help, ..web::Options::default() };
-    Ok(web::router_with_tasks(
-        settings()?,
-        no_database()?,
-        Arc::new(web::SystemClock),
-        Arc::new(Healthy),
-        web::Shared::default(),
-        options,
-    )?)
+    Ok(web::router_with_tasks(settings()?, pool, clock, Arc::new(Healthy), web::Shared::default(), options)?)
 }
 
+fn clock() -> R<Arc<FakeClock>> {
+    Ok(Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?)))
+}
+
+/// 24 déc. 2026, 12 h UTC.
+const NOW: i64 = 1_798_113_600_000_000;
+const SEED: &str = "INSERT INTO agents (id, email, display_name, role)
+         VALUES ('0190a8f0-0000-7000-8000-00000000000b', 'z@example.org', 'Zaynab', 'agent');
+    INSERT INTO kb_collections (slug, titles) VALUES ('ecran', '{\"fr\":\"Écran\"}');
+    INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+         SELECT x, (SELECT id FROM kb_collections), x, 'fr', 'veille', 'Veille', 'Fin.', a.id, now()
+         FROM agents a, (VALUES (uuid '0190a8f0-0000-7000-8000-0000000000f1')) AS v (x);
+    INSERT INTO article_versions (article_id, number, title, body_md, author_id, created_at)
+         SELECT id, 1, title, body_md, author_id, '2026-12-23T12:00:00Z' FROM articles;
+    UPDATE articles SET status = 'published', live_version = 1;";
+const SEARCH: &str = "role=\"search\"";
+
+/// Un compte, et un article en ligne en français seulement.
+async fn seed(pool: &sqlx::PgPool) -> R {
+    sqlx::raw_sql(SEED).execute(pool).await?;
+    Ok(())
+}
+
+/// Un bulletin publié à `NOW` et servi une heure.
+async fn seed_bulletin(pool: &sqlx::PgPool) -> R {
+    sqlx::raw_sql(
+        "WITH b AS (INSERT INTO bulletins (severity, status, published_at, ends_at, created_by, created_at)
+                    SELECT 3, 'identified', t, t + interval '1 hour', id, t
+                    FROM agents, (VALUES (timestamptz '2026-12-24 12:00Z')) AS at (t) LIMIT 1 RETURNING id)
+         INSERT INTO bulletin_texts (bulletin_id, locale, title, message)
+         SELECT b.id, x.l, x.t, x.m FROM b, (VALUES ('fr', 'Panne <b>', 'Ligne 1' || chr(10) || 'Ligne 2'), ('ar', 'عطل', 'انتظروا')) AS x (l, t, m)",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Une entrée éteinte ne se montre pas : ni la recherche d'un centre d'aide éteint, ni celle d'une langue sans article.
 #[tokio::test]
 async fn ac_p3_t5_home_hides_disabled_entries() -> R {
-    let (status, _, off) = get(&app(&[])?, HOME, "fr").await?;
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    for (help, lang, search) in [
+        (web::HelpCenter::Off, "fr", false),
+        (web::HelpCenter::Preview, "fr", true),
+        (web::HelpCenter::Public, "fr", true),
+        (web::HelpCenter::Public, "ar", false),
+    ] {
+        let app = app_with_help(pool.clone(), help, clock()?)?;
+        let (status, headers, html) = get(&app, &format!("{HOME}?lang={lang}"), "fr").await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(html.contains(SEARCH), search, "{help:?} {lang}");
+        assert_eq!(html.contains(&format!("action=\"/{lang}/search\"")), search);
+        assert!(html.contains(&format!("href=\"/w/v1/form?lang={lang}\"")));
+        assert!(!html.contains("class=\"bulletin\""));
+    }
+    Ok(())
+}
+
+/// Les bulletins actifs en tête, dans la langue de la page, échappés ; même quand le centre d'aide est éteint. Échus, ils
+/// partent dès que la page gardée est relue.
+#[tokio::test]
+async fn ac_p3_t5_home_shows_active_bulletins() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    seed_bulletin(&pool).await?;
+    let clock = clock()?;
+    let app = app_with_help(pool.clone(), web::HelpCenter::Off, clock.clone())?;
+    let (_, _, fr) = get(&app, HOME, "fr").await?;
+    assert!(fr.contains("Panne &#60;b&#62;") && fr.contains("Ligne 1<br>Ligne 2"), "{fr}");
+    assert!(fr.find("class=\"bulletin\"") < fr.find("/w/v1/form"));
+    let (_, _, ar) = get(&app, &format!("{HOME}?lang=ar"), "fr").await?;
+    assert!(ar.contains("عطل") && !ar.contains("Panne"));
+    let (_, _, en) = get(&app, &format!("{HOME}?lang=en"), "fr").await?;
+    assert!(en.contains("<section class=\"bulletin\" lang=\"fr\" dir=\"ltr\""), "sans anglais, le français : {en}");
+    clock.advance(Duration::from_secs(3600))?;
+    assert!(!get(&app, HOME, "fr").await?.2.contains("class=\"bulletin\""));
+    Ok(())
+}
+
+/// La page est gardée quelques secondes : une foule ne relit pas la base à chaque ouverture.
+#[tokio::test]
+async fn ac_p3_t5_home_is_kept_a_few_seconds() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let clock = clock()?;
+    let app = app_with_help(pool.clone(), web::HelpCenter::Off, clock.clone())?;
+    assert!(!get(&app, HOME, "fr").await?.2.contains("Panne"));
+    seed_bulletin(&pool).await?;
+    assert!(!get(&app, HOME, "fr").await?.2.contains("Panne"));
+    clock.advance(limits::HELP_LISTS_KEPT)?;
+    assert!(get(&app, HOME, "fr").await?.2.contains("Panne"));
+    Ok(())
+}
+
+/// Base muette : ni recherche ni bulletin, mais la personne peut toujours écrire à l'équipe.
+#[tokio::test]
+async fn ac_p3_t5_home_survives_a_silent_database() -> R {
+    let app = app_with_help(no_database()?, web::HelpCenter::Public, clock()?)?;
+    let (status, _, html) = get(&app, HOME, "fr").await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(!off.contains("role=\"search\""), "centre d'aide éteint : pas de recherche");
-    assert!(off.contains("href=\"/w/v1/form?lang=fr\""));
-    let (_, _, on) = get(&app_with_help(web::HelpCenter::Preview)?, HOME, "fr").await?;
-    assert!(on.contains("action=\"/fr/search\""));
+    assert!(html.contains("href=\"/w/v1/form?lang=fr\"") && !html.contains(SEARCH));
     Ok(())
 }
 
 #[tokio::test]
 async fn ac_p3_t5_home_keyboard_and_rtl() -> R {
-    let (_, headers, page) = get(&app_with_help(web::HelpCenter::Public)?, "/w/v1/home?lang=ar", "fr").await?;
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app_with_help(pool, web::HelpCenter::Public, clock()?)?;
+    let (_, headers, page) = get(&app, "/w/v1/home?lang=ar", "fr").await?;
     assert!(page.contains("<html lang=\"ar\" dir=\"rtl\">"));
-    // Que des éléments natifs, atteints au clavier : ni `tabindex` ni geste ajouté par script.
-    assert!(!page.contains("tabindex") && !page.contains("<script") && !page.contains("onclick"));
-    assert!(page.contains("<label for=\"q\">"));
+    // Que des éléments natifs, atteints au clavier. Le seul script transmet Échap au bouton du site.
+    assert!(!page.contains("tabindex") && !page.contains("onclick"));
+    assert_eq!(page.matches("<script").count(), 1);
+    assert!(page.contains("src=\"/static/waqf-accueil.js\""));
+    assert!(get(&app, HOME, "fr").await?.2.contains("<label for=\"q\">"));
     let policy = headers.get(header::CONTENT_SECURITY_POLICY).ok_or("sans CSP")?.to_str()?;
-    assert!(policy.contains("default-src 'none'"));
-    assert!(policy.contains("form-action 'self'") && !policy.contains("script-src"));
+    assert!(policy.starts_with("default-src 'none'; script-src 'self'; style-src 'self';"), "{policy}");
+    assert!(policy.contains("form-action 'self'") && policy.contains("trusted-types 'none'"));
     assert!(policy.ends_with("frame-ancestors 'self' https://www.example.org"));
     Ok(())
 }

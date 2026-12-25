@@ -1,16 +1,16 @@
-// Bouton du formulaire, à poser sur un site par une seule ligne : <script src="https://<outil>/w/v1/button.js" defer></script>
-// (P3-T2b, ADR 0024). Il ouvre la page du formulaire dans un cadre. Rien d'autre n'est demandé à l'outil avant le clic, et rien
+// Bouton d'aide, à poser sur un site par une seule ligne : <script src="https://<outil>/w/v1/button.js" defer></script>
+// (P3-T2b, ADR 0024). Il ouvre l'accueil (P3-T5), qui mène au formulaire, dans un cadre. Rien d'autre n'est demandé à l'outil avant le clic, et rien
 // n'est gardé dans le navigateur. Langue : attribut `data-lang` de la balise, sinon celle de la page, sinon celle du navigateur.
 (() => {
   const tag = document.currentScript;
   const name = "waqf-aide";
   if (!tag?.src) return;
   const { origin } = new URL(tag.src);
-  // Titre de la page du formulaire, « Fermer », « Ouvrir dans un nouvel onglet ».
+  // Titre de l'accueil, « Fermer », « Ouvrir dans un nouvel onglet ».
   const texts = {
-    fr: ["Écrire au support", "Fermer", "Ouvrir dans un nouvel onglet"],
-    ar: ["راسل فريق الدعم", "إغلاق", "فتح في علامة تبويب جديدة"],
-    en: ["Write to support", "Close", "Open in a new tab"],
+    fr: ["Aide", "Fermer", "Ouvrir dans un nouvel onglet"],
+    ar: ["المساعدة", "إغلاق", "فتح في علامة تبويب جديدة"],
+    en: ["Help", "Close", "Open in a new tab"],
   };
   const css = `
     :host { all: initial !important; }
@@ -49,7 +49,7 @@
     const wanted = [tag.dataset.lang, document.documentElement.lang, ...(navigator.languages ?? [])];
     const lang = wanted.map((code) => code?.toLowerCase().split("-")[0]).find((code) => Object.keys(texts).includes(code)) ?? "fr";
     const [title, close, apart] = texts[lang];
-    const address = `${origin}/w/v1/form?lang=${lang}`;
+    const address = `${origin}/w/v1/home?lang=${lang}`;
 
     const open = make("button", { type: "button", className: "ouvrir", textContent: title });
     const shut = make("button", { type: "button", textContent: close });
@@ -70,8 +70,8 @@
     root.append(open, panel);
     document.body.append(host);
 
-    // Créé au premier clic, puis caché et non détruit : un message commencé reste là. Repart à neuf une demande envoyée, ou une
-    // page dont le formulaire ne s'est jamais affiché (coupure).
+    // Créé au premier clic, puis caché et non détruit : un message commencé reste là. Repart à neuf l'accueil, une demande
+    // envoyée, ou une page qui ne s'est jamais affichée (coupure).
     let frame = null;
     let keep = false;
     open.addEventListener("click", () => {
@@ -95,12 +95,12 @@
       }
       open.focus();
     });
-    // La page du formulaire ne dit que trois mots, sans aucune donnée : formulaire affiché, demande envoyée, Échap tapé dans le cadre.
+    // Les pages du cadre ne disent que quatre mots, sans aucune donnée : accueil ou formulaire affiché, demande envoyée, Échap tapé.
     addEventListener("message", (event) => {
       if (!frame || event.source !== frame.contentWindow || event.origin !== origin) return;
       if (event.data === "waqf-fermer") panel.close();
       if (event.data === "waqf-prete") keep = true;
-      if (event.data === "waqf-envoyee") keep = false;
+      if (event.data === "waqf-envoyee" || event.data === "waqf-accueil") keep = false;
     });
   };
   if (document.body) start();
