@@ -126,6 +126,15 @@ async fn setup(pool: &PgPool) -> R {
         .execute(pool)
         .await?;
     }
+    // Droits en plus relus en base à chaque geste à clé.
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
+         SELECT $1::uuid, g::agent_grant, $2::uuid, to_timestamp(0) FROM unnest(ARRAY['bot_edit', 'bot_publish']) AS g",
+    )
+    .bind(KB)
+    .bind(ADMIN)
+    .execute(pool)
+    .await?;
     let mut conn = pool.acquire().await?;
     bot::start(&mut conn, &editor()?, op(1)?, &plan()?, now()?).await?;
     sqlx::query(

@@ -94,7 +94,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-BOT-4 | P5-T3 | `ac_p5_t3_library_edit_after_review_refuses_publish`, `ac_p5_t3_publish_revalidates`, `ac_p5_t3_each_reauth_gesture_refused_without_token`, `ac_p5_t3_token_bound_to_gesture_and_digest` |
 | AC-BOT-5 | P5-T3 | `ac_p5_t3_version_append_only`, `ac_p5_t3_tampered_version_stops_bot` |
 | AC-BOT-6 | P5-T4 | `ac_p5_t4_public_never_serves_pending` (à écrire), `ac_p5_t4_public_ignores_session` (à écrire), `ac_p5_t4_fail_closed_to_form` (à écrire) |
-| AC-BOT-7 | P5-T3, P5-T14 | `ac_p5_t3_quarantine_all_triggers`, `ac_p5_t3_quarantine_boundaries`, `ac_p5_t14_lockout_after_grant_and_role_change` |
+| AC-BOT-7 | P5-T3, P5-T14 | `ac_p5_t3_quarantine_all_triggers`, `ac_p5_t3_quarantine_boundaries`, `ac_p5_t3_quarantine_covers_every_gesture`, `ac_p5_t3_right_revoked_meanwhile_refused`, `ac_p5_t14_lockout_after_grant_and_role_change` |
 | AC-BOT-8 | P5-T8 | `ac_p5_t8_stats_no_personal_column` (à écrire), `ac_p5_t8_bad_event_ignored_same_reply` (à écrire), `ac_p5_t8_stats_purged_after_retention` (à écrire) |
 | AC-BOT-9 | P5-T1 | `ac_p5_t1_graph_cycle_refused`, `ac_p5_t1_graph_cross_flow_link_refused`, `ac_p5_t1_graph_depth_refused` |
 | AC-BOT-10 | P5-T7 | `ac_p5_t7_layout_outside_digest` (à écrire) |

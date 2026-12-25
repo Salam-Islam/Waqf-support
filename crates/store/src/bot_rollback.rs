@@ -14,6 +14,7 @@ use domain::authz::{CanEditBot, CanPublishBot};
 use domain::bot::Message;
 use domain::bot::graph::{self, BlockId, FlowId, Graph, GraphChange, GraphDraft, TextOf, compare};
 use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
+use domain::rights::Right;
 use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
 use kb::bot_format::{self, FormatError, RawResponse};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
@@ -135,7 +136,8 @@ async fn once(
     if digest != ask.seen {
         return Err(BotStoreError::Changed);
     }
-    bot_key::require(&mut tx, editor.agent(), key, ReauthPurpose::BotRollback(digest), now).await?;
+    bot_key::require(&mut tx, editor.agent(), key, (Right::PublishBot, ReauthPurpose::BotRollback(digest)), now)
+        .await?;
     match bot_format::read_graph_file(texts.as_bytes(), allowed) {
         Ok(_) => {}
         Err(FormatError::Response(ResponseError::LinkNotAllowed)) => return Err(BotStoreError::LinkRefused),
@@ -271,7 +273,7 @@ pub async fn confirm(
     if draft_locked(&mut tx).await?.revision() != seen {
         return Err(BotStoreError::Conflict);
     }
-    let purpose = ReauthPurpose::BotConfirm { mark: id, revision: seen };
+    let purpose = (Right::PublishBot, ReauthPurpose::BotConfirm { mark: id, revision: seen });
     bot_key::require(&mut tx, editor.agent(), key, purpose, now).await?;
     let gone: Discarded = sqlx::query_as(
         "DELETE FROM bot_discarded WHERE id = $1

@@ -57,6 +57,15 @@ async fn accounts(pool: &PgPool) -> R {
         .execute(pool)
         .await?;
     }
+    // Droits en plus relus en base à chaque geste à clé.
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
+         SELECT $1::uuid, g::agent_grant, $2::uuid, to_timestamp(0) FROM unnest(ARRAY['bot_edit', 'bot_publish']) AS g",
+    )
+    .bind(KB)
+    .bind(ADMIN)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -289,6 +298,13 @@ async fn ac_p5_t3_quarantine_all_triggers() -> R {
         .bind(new)
         .execute(&pool)
         .await?;
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_at)
+         VALUES ($1::uuid, 'bot_edit', now()), ($1::uuid, 'bot_publish', now())",
+    )
+    .bind(new)
+    .execute(&pool)
+    .await?;
     let created: i64 =
         sqlx::query_scalar("SELECT (extract(epoch FROM created_at) * 1000000)::bigint FROM agents WHERE id = $1::uuid")
             .bind(new)
@@ -313,7 +329,6 @@ async fn ac_p5_t14_lockout_after_grant_and_role_change() -> R {
     team::grant(&mut conn, &manager, agent, &[], at(NOW)?).await?;
     assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::Conflict);
     team::grant(&mut conn, &manager, agent, &give, at(NOW)?).await?;
-    team::revoke(&mut conn, &manager, agent, Extra::EditBot, at(NOW)?).await?;
     assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::KeyLocked);
     lift(&pool).await?;
     team::set_role(&mut conn, &manager, agent, Role::Admin, at(NOW)?).await?;
@@ -328,7 +343,7 @@ async fn ac_p5_t14_lockout_after_grant_and_role_change() -> R {
 }
 
 /// Bloqué jusqu'à la dernière microseconde des 24 heures écoulées ; un événement plus ancien n'avance pas la fin ; un
-/// compte désactivé ne signe rien.
+/// compte désactivé n'a plus aucun geste.
 #[tokio::test]
 async fn ac_p5_t3_quarantine_boundaries() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -342,6 +357,52 @@ async fn ac_p5_t3_quarantine_boundaries() -> R {
         assert_eq!(probe(&pool, KB, NOW + DAY).await?, BotStoreError::Conflict);
     }
     sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(KB).execute(&pool).await?;
-    assert_eq!(probe(&pool, KB, NOW + DAY).await?, BotStoreError::KeyRequired);
+    assert_eq!(probe(&pool, KB, NOW + DAY).await?, BotStoreError::Denied);
+    Ok(())
+}
+
+/// Le blocage vaut pour la mise en ligne, le retour et la relance ; un refus garde la signature.
+#[tokio::test]
+async fn ac_p5_t3_quarantine_covers_every_gesture() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let (one, two) = (digest(&pool, 1).await?, reviewed(&pool).await?);
+    let block = "UPDATE agents SET security_changed_at = to_timestamp(0) + $1 * interval '1 microsecond'";
+    sqlx::query(block).bind(NOW).execute(&pool).await?;
+    sign(&pool, KB, ReauthPurpose::BotPublish(two), NOW).await?;
+    assert_eq!(publish(&pool, 10).await?, Err(BotStoreError::KeyLocked));
+    lift(&pool).await?;
+    assert_eq!(publish(&pool, 10).await?, Ok(2));
+    sqlx::query(block).bind(NOW).execute(&pool).await?;
+    sign(&pool, KB, ReauthPurpose::BotRollback(one), NOW).await?;
+    assert_eq!(rollback(&pool, 11, one).await?, Err(BotStoreError::KeyLocked));
+    sign(&pool, ADMIN, ReauthPurpose::BotResume(two), NOW).await?;
+    assert_eq!(resume(&pool).await?, Err(BotStoreError::KeyLocked));
+    assert_eq!(bot::live(&mut *pool.acquire().await?).await?, Live::Stopped { version: Some(2) });
+    Ok(())
+}
+
+/// Un droit retiré pendant que la mise en ligne attend est vu : elle est refusée, rien n'est écrit.
+#[tokio::test]
+async fn ac_p5_t3_right_revoked_meanwhile_refused() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    sign(&pool, KB, ReauthPurpose::BotPublish(reviewed(&pool).await?), NOW).await?;
+    let manager = can_manage_team(&testkit::active_principal(AgentId::parse(OWNER)?, Role::Owner)?)?;
+    // La mise en ligne prend son instantané puis attend le brouillon ; le retrait est validé pendant ce temps.
+    let mut hold = pool.begin().await?;
+    sqlx::query("SELECT id FROM bot_draft FOR UPDATE").execute(&mut *hold).await?;
+    let withdraw = async {
+        testkit::db::wait_for_locks(&pool, 1).await?;
+        let mut conn = pool.acquire().await?;
+        team::revoke(&mut conn, &manager, AgentId::parse(KB)?, Extra::PublishBot, at(NOW)?).await?;
+        hold.commit().await?;
+        R::Ok(())
+    };
+    let (published, withdrawn) = tokio::join!(publish(&pool, 10), withdraw);
+    withdrawn?;
+    assert_eq!(published?, Err(BotStoreError::Denied));
+    let versions: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_versions").fetch_one(&pool).await?;
+    assert_eq!(versions, 1);
     Ok(())
 }

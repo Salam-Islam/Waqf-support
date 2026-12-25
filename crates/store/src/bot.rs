@@ -52,6 +52,9 @@ pub enum BotStoreError {
     /// Arrêt pour « compte peut-être volé » : le droit D12 donné à un agent ne suffit pas (G11).
     #[error("après un arrêt pour compte à risque, seul un administrateur relance le bot")]
     AdminOnly,
+    /// Droit retiré ou compte désactivé depuis l'ouverture de la requête.
+    #[error("ce compte n'a plus le droit de faire ce geste")]
+    Denied,
     /// Pas de signature récente de la clé d'accès pour ce geste et ce contenu précis (AC-BOT-4).
     #[error("clé d'accès demandée pour ce geste")]
     KeyRequired,

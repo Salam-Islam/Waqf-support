@@ -12,6 +12,7 @@ use domain::bot::graph::{BlockKind, Graph, GraphDraft};
 use domain::bot::graph_ready::{GraphFinding, Served, check_graph, ready_graph};
 use domain::bot::{Message, ResponseUse};
 use domain::response::{AllowedLinks, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind};
+use domain::rights::Right;
 use domain::{AgentId, BotOpId, Locale, ResponseId, TagId, Timestamp, limits};
 use kb::bot_format::{self, CitedResponse, FormatError, GraphExchange};
 use sha2::{Digest, Sha256};
@@ -316,7 +317,8 @@ async fn publish_once(
         return Err(BotStoreError::Changed);
     }
     // Signature liée à l'empreinte recalculée ici, pas à celle de la requête.
-    bot_key::require(&mut tx, editor.agent(), key, ReauthPurpose::BotPublish(content), now).await?;
+    bot_key::require(&mut tx, editor.agent(), key, (Right::PublishBot, ReauthPurpose::BotPublish(content)), now)
+        .await?;
     // Écarts d'un retour arrière ni annulés ni confirmés : ils seraient remis en ligne sans que personne l'ait voulu.
     let kept = bot_rollback::kept_marks(&mut tx, &copy.languages, copy.texts.as_bytes()).await?;
     quota(&mut tx, editor.agent(), "publish", limits::BOT_PUBLISH_PER_DAY_MAX, now).await?;

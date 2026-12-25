@@ -14,6 +14,7 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue}
 use domain::authz::{CanNote, CanResumeBot};
 use domain::bot::StopReason;
 use domain::response::{AllowedLinks, ResponseError};
+use domain::rights::Right;
 use domain::{AgentId, Timestamp, limits};
 use kb::bot_format::{self, FormatError};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
@@ -91,12 +92,13 @@ pub async fn resume(
     // relance pas. Le refus est noté à l'audit ; le bot reste arrêté, motif gardé.
     let row = version_row(&mut tx, number).await?;
     // L'empreinte signée est celle de la version désignée ; `verdict` la compare ensuite au contenu et à l'audit.
-    let signed = ReauthPurpose::BotResume(ContentDigest::from_stored(&row.3)?);
+    let signed = (Right::ResumeBot, ReauthPurpose::BotResume(ContentDigest::from_stored(&row.3)?));
     bot_key::require(&mut tx, resumer.agent(), key, signed, now).await?;
     let audit = match audit_reader {
         Some(reader) => Some(audited(reader, number).await?),
         None => None,
     };
+    // Refus écrit à l'audit et validé : la signature a servi.
     if let Some(cause) = verdict(&row, number, allowed, audit) {
         let details = vec![("version", AuditValue::Int(number)), ("cause", AuditValue::Code(code(cause.code())?))];
         record(&mut tx, actor, "bot.resume.refused", details).await?;

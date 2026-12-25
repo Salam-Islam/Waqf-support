@@ -90,6 +90,15 @@ async fn setup(pool: &PgPool, version: bool) -> R {
         .execute(pool)
         .await?;
     }
+    // Droits en plus relus en base à chaque geste à clé.
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
+         SELECT $1::uuid, g::agent_grant, $2::uuid, to_timestamp(0) FROM unnest(ARRAY['bot_edit', 'bot_resume']) AS g",
+    )
+    .bind(AGENT)
+    .bind(ADMIN)
+    .execute(pool)
+    .await?;
     if version {
         sqlx::query(
             "INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, created_at)
