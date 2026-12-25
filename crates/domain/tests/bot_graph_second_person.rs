@@ -3,7 +3,7 @@
 
 use domain::bot::graph::risk::Shown;
 use domain::bot::graph::second_person::{SecondPerson, second_person};
-use domain::bot::graph::{Block, BlockId, BlockKind, Flow, FlowId, FlowKind, Graph, PromptCode, Trigger};
+use domain::bot::graph::{Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, PromptCode, Trigger};
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId};
 
@@ -141,6 +141,8 @@ fn ac_p5_t3_risky_links_languages_and_official() {
     let moved = texts("Voir [aide](https://b.example/x).", "Read");
     let more = texts("Voir [aide](https://a.example/x) et [don](https://a.example/y).", "Read");
     let reworded = texts("Lire [aide](https://a.example/x).", "Read");
+    let relabelled = texts("Voir [don](https://a.example/x).", "Read");
+    assert_eq!(found((&fr, &old, &[]), (&fr, &relabelled, &[])), ["link"]);
     let bare = texts("Voir.", "Read");
     assert_eq!(found((&fr, &old, &[]), (&fr, &moved, &[])), ["link"]);
     assert_eq!(found((&fr, &old, &[]), (&fr, &more, &[])), ["link"]);
@@ -158,4 +160,122 @@ fn ac_p5_t3_risky_links_languages_and_official() {
     assert_eq!(found((&fr, &old, &one), (&fr, &[], &[])), ["official"]);
     let unserved = texts("Voir [aide](https://a.example/x).", "See");
     assert_eq!(found((&fr, &old, &one), (&fr, &unserved, &one)), NONE);
+}
+
+/// Parcours par défaut : boutons (2) vers les blocs de `exits`, réponses (3) officielle, (4) et (5) ordinaires ;
+/// `sub` : un sous-parcours en plus, appelé ou non, qui montre la réponse officielle.
+#[cfg(test)]
+fn menu(exits: [u32; 2], third: u8, sub: bool) -> Vec<Flow> {
+    let r = |n: u8| ResponseId::parse(&format!("00000000-0000-4000-8000-00000000000{n}")).unwrap();
+    let label = || Texts::new(vec![(l("fr"), Label::parse("Choix").unwrap())]).unwrap();
+    let buttons = exits.map(|to| Button { label: label(), next: b(to) }).to_vec();
+    let text = Texts::new(vec![(l("fr"), Message::parse("Quoi ?").unwrap())]).unwrap();
+    let blocks = vec![
+        (1, BlockKind::Start { next: b(6) }),
+        (6, say("Bonjour", 2)),
+        (2, BlockKind::Buttons { text, buttons }),
+        (3, BlockKind::Answer(r(third))),
+        (4, BlockKind::Answer(r(2))),
+        (5, BlockKind::Answer(r(2))),
+    ];
+    let mut flows = vec![flow(1, FlowKind::Default, blocks)];
+    if sub {
+        let exits = vec![Label::parse("Suite").unwrap()];
+        let blocks = vec![(20, BlockKind::Start { next: b(21) }), (21, BlockKind::Answer(r(1)))];
+        flows.push(flow(2, FlowKind::Sub { exits }, blocks));
+    }
+    flows
+}
+
+/// La réponse officielle (1) garde son texte : c'est le chemin du visiteur qui change.
+#[test]
+fn ac_p5_t3_official_answer_rerouted() {
+    let one = [ResponseId::parse("00000000-0000-4000-8000-000000000001").unwrap()];
+    let of = |before: Vec<Flow>, after: Vec<Flow>| -> Vec<&'static str> {
+        let (before, after, languages) = (graph(before), graph(after), [l("fr")]);
+        let shown = |graph| Shown { graph, languages: &languages, responses: &[], official: &one };
+        second_person(&shown(&before), &shown(&after)).into_iter().map(SecondPerson::as_str).collect()
+    };
+    let live = || menu([3, 4], 1, false);
+    assert_eq!(of(live(), live()), NONE);
+    // Bouton d'à côté : la procédure officielle garde son chemin.
+    assert_eq!(of(live(), menu([3, 5], 1, false)), NONE);
+    // Remplacée, et gardée dans un sous-parcours que rien n'appelle ; détournée ; boutons échangés.
+    assert_eq!(of(live(), menu([3, 4], 2, true)), ["official"]);
+    assert_eq!(of(live(), menu([4, 4], 1, false)), ["official"]);
+    assert_eq!(of(live(), menu([4, 3], 1, false)), ["official"]);
+    // Citée deux fois, un seul chemin changé ; premier pas détourné, loin d'elle.
+    assert_eq!(of(menu([3, 3], 1, false), live()), ["official"]);
+    let mut around = live();
+    for block in around.iter_mut().flat_map(|f| &mut f.blocks) {
+        if block.id.get() == 1 {
+            block.kind = BlockKind::Start { next: b(4) };
+        }
+    }
+    assert_eq!(of(live(), around), ["official"]);
+    // Un sous-parcours que rien n'appelle ne montre rien au public.
+    assert_eq!(of(live(), menu([3, 4], 1, true)), NONE);
+}
+
+/// La procédure officielle dans un sous-parcours : ne plus l'appeler change son chemin.
+#[test]
+fn ac_p5_t3_official_answer_behind_sub_flow() {
+    let r = |n: u8| ResponseId::parse(&format!("00000000-0000-4000-8000-00000000000{n}")).unwrap();
+    let official = [r(1)];
+    let calling = |target: u32, shown: u8| {
+        let sub = |id: u32, response| {
+            let exits = vec![Label::parse("Suite").unwrap()];
+            let blocks = vec![
+                (id * 10, BlockKind::Start { next: b(id * 10 + 1) }),
+                (id * 10 + 1, BlockKind::Answer(r(response))),
+            ];
+            flow(id, FlowKind::Sub { exits }, blocks)
+        };
+        let go = BlockKind::GoTo { flow: FlowId::new(target).unwrap(), exits: vec![b(3)] };
+        let main = vec![(1, BlockKind::Start { next: b(2) }), (2, go), (3, BlockKind::Team)];
+        graph(vec![flow(1, FlowKind::Default, main), sub(2, 1), sub(3, shown)])
+    };
+    let of = |before: &Graph, after: &Graph| -> Vec<&'static str> {
+        let languages = [l("fr")];
+        let shown = |graph| Shown { graph, languages: &languages, responses: &[], official: &official };
+        second_person(&shown(before), &shown(after)).into_iter().map(SecondPerson::as_str).collect()
+    };
+    assert_eq!(of(&calling(2, 2), &calling(3, 2)), ["official"]);
+    assert_eq!(of(&calling(2, 2), &calling(2, 3)), NONE);
+}
+
+/// Un sous-parcours partagé remplacé par une copie, ou qui perd un appel, compte comme modifié ; un nouveau chemin vers
+/// une demande d'identifiant compte comme une demande.
+#[test]
+fn ac_p5_t3_shared_flow_copied_and_prompt_reached() {
+    let live = || flows(say("Un", 3), "Deux", true);
+    let mut copied = live();
+    let two = FlowId::new(2).unwrap();
+    let mut copy = copied.iter().find(|f| f.id == two).unwrap().clone();
+    copy.id = FlowId::new(9).unwrap();
+    for block in &mut copy.blocks {
+        block.id = b(block.id.get() + 70).unwrap();
+        match &mut block.kind {
+            BlockKind::Start { next } | BlockKind::Message { next, .. } => *next = b(next.unwrap().get() + 70),
+            _ => {}
+        }
+    }
+    copied.push(copy);
+    for block in copied.iter_mut().flat_map(|f| &mut f.blocks) {
+        if let BlockKind::GoTo { flow, .. } = &mut block.kind {
+            *flow = FlowId::new(9).unwrap();
+        }
+    }
+    assert_eq!(of_graphs(live(), copied), ["shared_flow"]);
+    assert_eq!(of_graphs(live(), flows(say("Un", 3), "Deux", false)), ["shared_flow"]);
+
+    let ask = BlockKind::AskId { prompt: PromptCode::parse("mosque_id").unwrap(), received: b(4), skipped: b(4) };
+    let asking = |first: u32| {
+        let blocks =
+            vec![(1, BlockKind::Start { next: b(first) }), (2, say("Un", 3)), (3, ask.clone()), (4, BlockKind::Team)];
+        vec![flow(1, FlowKind::Default, blocks)]
+    };
+    assert_eq!(of_graphs(asking(2), asking(3)), ["identifier"]);
+    assert_eq!(of_graphs(asking(4), asking(2)), ["identifier"]);
+    assert_eq!(of_graphs(asking(2), asking(4)), NONE);
 }

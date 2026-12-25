@@ -101,6 +101,12 @@ pub(super) fn links(text: &str) -> Vec<&str> {
     text.split("](").skip(1).map(|rest| rest.split(')').next().unwrap_or(rest)).collect()
 }
 
+/// Libellé et adresse de chaque lien, dans l'ordre du texte.
+pub(super) fn labelled(text: &str) -> Vec<(&str, &str)> {
+    let labels = text.split("](").map(|part| part.rsplit('[').next().unwrap_or(part));
+    labels.zip(links(text)).collect()
+}
+
 /// Les risques de `after` par rapport à la version en ligne `before` ; sans elle, tout est neuf. Aucun code
 /// ne veut pas dire aucun risque : la marque « procédure officielle » d'une réponse, par exemple, n'est comparée
 /// que par [`super::second_person`].

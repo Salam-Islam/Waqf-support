@@ -422,6 +422,11 @@ async fn set_disabled_in(
     revoke_sessions(tx, target, now).await?;
     let (action, template, details) = if disabled {
         crate::recovery::drop_reset(tx, target).await?;
+        // Un accord donné avant la désactivation ne revit pas à la réactivation (P5-T3c).
+        sqlx::query("DELETE FROM bot_approvals WHERE approver_id = $1::uuid")
+            .bind(target.to_string())
+            .execute(&mut **tx)
+            .await?;
         let gone = drop_grants(tx, target, &Extra::ALL).await?;
         ("team.account.disabled", "team_account_disabled", revoked(&gone)?)
     } else {

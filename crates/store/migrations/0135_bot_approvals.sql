@@ -1,7 +1,8 @@
 -- P5-T3c (V1) : accord d'une deuxième personne pour les changements du bot à risque.
 -- Qui a fait entrer ou monter qui dans l'équipe : invitation acceptée, rôle changé, droit en plus coché. Ajout seul. Un
--- accord donné par quelqu'un que le demandeur a invité ou promu ne compte pas. Les changements de rôle d'avant cette
--- migration n'ont pas gardé leur auteur en base : ils manquent ici.
+-- accord donné par quelqu'un que le demandeur a invité ou promu ne compte pas. Reprise
+-- incomplète : les invitations acceptées sont purgées après 30 jours, et l'auteur d'un ancien changement de rôle n'est
+-- qu'au journal d'audit, que `migrator` ne lit pas. À compléter par le propriétaire avant la mise en ligne du bot (P5-T9).
 CREATE TABLE public.agent_sponsors (
   agent_id    uuid NOT NULL REFERENCES public.agents(id),
   sponsor_id  uuid NOT NULL REFERENCES public.agents(id),

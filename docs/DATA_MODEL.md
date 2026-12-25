@@ -961,8 +961,8 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 -- 0135 (P5-T3c3, V1) : bot_approvals, dernier accord de chaque compte : approver_id PK, content_digest (32 octets),
 --                 approved_at ; vidée à chaque nouvelle version, valable 7 jours (BOT_APPROVAL_VALIDITY). L'accord retenu va
 --                 dans bot_versions.approver_id et à l'audit. agent_sponsors (agent_id, sponsor_id) : qui a invité ce compte,
---                 changé son rôle ou coché un de ses droits en plus ; ajout seul ; les changements de rôle d'avant 0135 n'y
---                 sont pas (leur auteur n'est qu'à l'audit).
+--                 changé son rôle ou coché un de ses droits en plus ; ajout seul. Reprise incomplète pour les comptes d'avant 0135
+--                 (invitations purgées, rôles : auteur à l'audit seulement), à compléter avant P5-T9.
 
 -- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),

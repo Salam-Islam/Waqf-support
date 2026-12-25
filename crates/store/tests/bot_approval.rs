@@ -241,8 +241,8 @@ async fn ac_p5_t3_approver_checked_when_publishing() -> R {
         (only("role = 'viewer'"), only("role = 'agent'")),
         (ends(NOW), ends(NOW + DAY)),
         (
-            only(&format!("security_changed_at = {}", since(NOW - DAY + 1))),
-            only(&format!("security_changed_at = {}", since(NOW - DAY))),
+            only(&format!("security_changed_at = {}", since(NOW))),
+            only(&format!("security_changed_at = {}", since(NOW - 1))),
         ),
         (given(NOW - 7 * DAY), given(NOW - 7 * DAY + 1)),
         (sponsored, "DELETE FROM agent_sponsors".to_owned()),
@@ -255,6 +255,15 @@ async fn ac_p5_t3_approver_checked_when_publishing() -> R {
     run(&pool, &only("disabled_at = now()")).await?;
     approve(&pool, THIRD, seen, NOW).await?;
     assert_eq!(publish(&pool, 10, SecondPersonPolicy::Risky).await?, Ok(2));
+    // Désactivé puis réactivé par l'écran Équipe : l'accord d'avant ne revit pas.
+    approve(&pool, THIRD, seen, NOW).await?;
+    let manager = can_manage_team(&testkit::active_principal(AgentId::parse(OWNER)?, Role::Owner)?)?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    for disabled in [true, false] {
+        team::set_disabled(&mut conn, &manager, AgentId::parse(THIRD)?, disabled, at(NOW)?).await?;
+    }
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_approvals").await?, 0);
     Ok(())
 }
 

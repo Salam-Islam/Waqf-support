@@ -1,7 +1,7 @@
 //! Accord d'une deuxième personne (P5-T3c, décision V1, SECURITY §4bis) : un compte qui peut mettre en ligne (D11) signe
 //! avec sa clé d'accès l'empreinte d'un contenu. L'accord ne vaut que pour ce contenu, pendant `BOT_APPROVAL_VALIDITY`,
-//! et jusqu'à la version suivante. Il ne compte que si, au moment de la mise en ligne, son auteur a toujours D11, n'est
-//! pas bloqué (G6), et n'est ni le demandeur, ni quelqu'un que le demandeur a invité ou promu (`agent_sponsors`).
+//! et jusqu'à la version suivante. Il ne compte que si, au moment de la mise en ligne, son auteur a toujours D11, n'a
+//! connu aucun changement de sécurité depuis (G6 : l'accord d'un voleur ne revit pas après la remise à zéro du compte), et n'est ni le demandeur, ni quelqu'un que le demandeur a invité ou promu (`agent_sponsors`).
 
 use domain::audit::{AuditActor, AuditValue};
 use domain::authz::CanPublishBot;
@@ -63,20 +63,18 @@ pub(crate) async fn second_person(
     content: &ContentDigest,
     now: Timestamp,
 ) -> Result<AgentId, BotStoreError> {
-    let before = |d| now.checked_sub(d).map(|t| t.as_unix_micros()).map_err(|_| BotStoreError::Corrupt);
-    let (since, calm) = (before(limits::BOT_APPROVAL_VALIDITY)?, before(limits::BOT_KEY_LOCKOUT)?);
+    let since = now.checked_sub(limits::BOT_APPROVAL_VALIDITY).map_err(|_| BotStoreError::Corrupt)?;
     let candidates: Vec<(String, bool)> = sqlx::query_as(
         "SELECT g.id::text, coalesce(g.id <> $1::uuid AND g.disabled_at IS NULL
                 AND a.approved_at > to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond'
-                AND g.security_changed_at <= to_timestamp(0) + ($4 / 1000000) * interval '1 second' + ($4 % 1000000) * interval '1 microsecond'
+                AND a.approved_at > g.security_changed_at
                 AND NOT EXISTS (SELECT 1 FROM agent_sponsors s WHERE s.agent_id = g.id AND s.sponsor_id = $1::uuid), false)
          FROM agents g LEFT JOIN bot_approvals a ON a.approver_id = g.id AND a.content_digest = $2
          WHERE g.id = $1::uuid OR a.approver_id IS NOT NULL ORDER BY g.id FOR SHARE OF g",
     )
     .bind(author.to_string())
     .bind(content.as_bytes().as_slice())
-    .bind(since)
-    .bind(calm)
+    .bind(since.as_unix_micros())
     .fetch_all(&mut **tx)
     .await?;
     for (id, counts) in candidates {
