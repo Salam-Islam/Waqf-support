@@ -160,8 +160,8 @@
     byId("fini").hidden = false;
     byId("fini").focus();
   });
-  // Changer de langue ou revenir à l'accueil effacerait le message : la page prévient, un second appui confirme. Fermer l'onglet : le navigateur
-  // demande, sauf sur certains téléphones.
+  // Changer de langue ou revenir à l'accueil effacerait le message : la page prévient, un second appui
+  // confirme. Fermer l'onglet : le navigateur demande, sauf sur certains téléphones.
   let warned = false;
   const leave = (event) => {
     if (done || !length() || !event.target.closest("a")) return;

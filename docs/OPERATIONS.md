@@ -174,7 +174,7 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   **Poser le bouton sur un site** de `widget_origins` : `<script src="https://<outil>/w/v1/button.js" defer></script>`, sans `type="module"` ni attribut
   `integrity` (le script peut être corrigé ; gardé 5 min). Langue : `data-lang="ar"` sur la balise, sinon `<html lang>`, sinon le navigateur. Si le site a une
   CSP : ajouter `https://<outil>` à `script-src` et `frame-src`. Formulaire éteint : aucun bouton n'apparaît.
-  Limites : un message commencé puis caché fait encore demander « quitter la page ? » par le navigateur, et se perd sans question sur iPhone ; sur un site
+  Limites : si le réseau coupe pendant le retour du formulaire à l'accueil, l'erreur reste dans le cadre jusqu'au rechargement du site ; un message commencé puis caché fait encore demander « quitter la page ? » par le navigateur, et se perd sans question sur iPhone ; sur un site
   dont la CSP refuse les styles en ligne, un navigateur d'avant 2023 (Safari 16.3, Firefox 100) montre le bouton sans mise en forme.
   Ligne `WARN` « limite globale atteinte » : plus de 120 demandes admises en une heure, sans doute un afflux anormal ; les visiteurs lisent « réessayez
   plus tard » et l'adresse où écrire. Les compteurs sont en mémoire : un redémarrage les remet à zéro.

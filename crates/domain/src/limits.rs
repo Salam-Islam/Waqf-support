@@ -1206,6 +1206,8 @@ pub const HELP_PLACE_WAIT: Duration = Duration::from_secs(2);
 pub const HELP_DESCRIPTION_MAX_CHARS: usize = 160;
 /// Une liste sert aussi longtemps sans relire la base : un article dépublié en part après ce délai.
 pub const HELP_LISTS_KEPT: Duration = Duration::from_secs(10);
+/// Attente de la base par l'accueil du cadre (P3-T5), en tout : au-delà, la page part sans bulletin ni recherche.
+pub const WIDGET_HOME_WAIT: Duration = Duration::from_secs(2);
 /// Recherches du public en même temps : chacune relit tous les textes d'une langue (P4-T2b, 0,1 s pour 300 articles).
 pub const HELP_SEARCHES_MAX: usize = 2;
 /// Réponses montrées pour une recherche.

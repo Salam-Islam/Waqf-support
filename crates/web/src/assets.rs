@@ -67,14 +67,14 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// Script de la page du formulaire du site (P3-T2a), seul script de cette page ; l'interface de l'équipe ne le charge pas.
 pub(crate) const FORM_SCRIPT: Asset = Asset {
     name: "waqf-formulaire.js",
-    integrity: "sha384-OrDiPoZ5uhVNCJyk568I03VnVHRhUi+Eju0jP6OI2Zw8tT3aqhfJE20MhvbtQj50",
+    integrity: "sha384-9/nGNDVuZuehUVdZip04pcIpn54btZbO8SnwEU3xJ+NUtSPge0k6RShlvkVfL7Ii",
     body: include_bytes!("../static/waqf-formulaire.js"),
 };
 
 /// Script de l'accueil du cadre (P3-T5) : transmet Échap au bouton du site, rien d'autre.
 pub(crate) const HOME_SCRIPT: Asset = Asset {
     name: "waqf-accueil.js",
-    integrity: "sha384-k+HOXOyy30+tTgdd9MMqapnnBIi5Kw9Tfjr+xgFbd4ptQiYvGkbV3LuQYJvhXBoB",
+    integrity: "sha384-ctRaZLEC/6P2j2eksJjx4bXpv9w19JlW8Wdfwayc+2WY3fgY8xDkLOnN069PpzoY",
     body: include_bytes!("../static/waqf-accueil.js"),
 };
 

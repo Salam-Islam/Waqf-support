@@ -390,10 +390,16 @@ async fn ac_p3_t5_home_is_kept_a_few_seconds() -> R {
 /// Base muette : ni recherche ni bulletin, mais la personne peut toujours écrire à l'équipe.
 #[tokio::test]
 async fn ac_p3_t5_home_survives_a_silent_database() -> R {
-    let app = app_with_help(no_database()?, web::HelpCenter::Public, clock()?)?;
-    let (status, _, html) = get(&app, HOME, "fr").await?;
-    assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("href=\"/w/v1/form?lang=fr\"") && !html.contains(SEARCH));
+    // Une base absente, puis une base qui accepte la connexion et ne répond jamais.
+    let frozen = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = format!("postgres://inutilisee@127.0.0.1:{}/aucune", frozen.local_addr()?.port());
+    for pool in [no_database()?, sqlx::postgres::PgPoolOptions::new().connect_lazy(&address)?] {
+        let app = app_with_help(pool, web::HelpCenter::Public, clock()?)?;
+        let answer = tokio::time::timeout(2 * limits::WIDGET_HOME_WAIT, get(&app, HOME, "fr"));
+        let (status, _, html) = answer.await??;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains("href=\"/w/v1/form?lang=fr\"") && !html.contains(SEARCH));
+    }
     Ok(())
 }
 

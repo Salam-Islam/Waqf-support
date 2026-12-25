@@ -74,6 +74,11 @@
     // envoyée, ou une page qui ne s'est jamais affichée (coupure).
     let frame = null;
     let keep = false;
+    const drop = () => {
+      if (keep || panel.open) return;
+      frame?.remove();
+      frame = null;
+    };
     open.addEventListener("click", () => {
       if (!panel.showModal) return void window.open(address, "_blank", "noopener");
       if (!frame) {
@@ -89,10 +94,7 @@
     shut.addEventListener("click", () => panel.close());
     panel.addEventListener("click", (event) => event.target === panel && panel.close());
     panel.addEventListener("close", () => {
-      if (!keep) {
-        frame?.remove();
-        frame = null;
-      }
+      drop();
       open.focus();
     });
     // Les pages du cadre ne disent que quatre mots, sans aucune donnée : accueil ou formulaire affiché, demande envoyée, Échap tapé.
@@ -100,7 +102,11 @@
       if (!frame || event.source !== frame.contentWindow || event.origin !== origin) return;
       if (event.data === "waqf-fermer") panel.close();
       if (event.data === "waqf-prete") keep = true;
-      if (event.data === "waqf-envoyee" || event.data === "waqf-accueil") keep = false;
+      if (event.data === "waqf-envoyee" || event.data === "waqf-accueil") {
+        keep = false;
+        // Mot arrivé juste après la fermeture.
+        drop();
+      }
     });
   };
   if (document.body) start();

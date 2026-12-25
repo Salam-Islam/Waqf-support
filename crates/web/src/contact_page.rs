@@ -85,7 +85,9 @@ struct Home<'a> {
 pub(crate) async fn home(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
     let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
     let tr = asked_language(&state, &uri, &headers);
-    let page = match kept_home(&state, tr.lang()).await {
+    // La lecture abandonnée finit dans sa propre tâche, et rend sa place alors.
+    let kept = tokio::time::timeout(limits::WIDGET_HOME_WAIT, kept_home(&state, tr.lang())).await;
+    let page = match kept.unwrap_or(Err(StatusCode::SERVICE_UNAVAILABLE)) {
         Ok(page) => Html(page.body).into_response(),
         Err(status) => {
             tracing::warn!(%status, "accueil du cadre servi sans la base");

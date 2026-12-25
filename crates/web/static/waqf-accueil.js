@@ -3,7 +3,6 @@
 (() => {
   if (parent === window) return;
   const tell = (word) => parent.postMessage(word, "*");
-  // Dans un champ rempli, Échap l'efface d'abord, comme partout.
-  addEventListener("keydown", (event) => event.key === "Escape" && !event.isComposing && !event.target.value && tell("waqf-fermer"));
+  addEventListener("keydown", (event) => event.key === "Escape" && !event.isComposing && tell("waqf-fermer"));
   tell("waqf-accueil");
 })();
