@@ -3267,9 +3267,13 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
   });
   await tab.goto(`/c/WS-${fresh}`);
   const field = tab.locator("#reply-body");
+  // P2-T6c : le script note chaque insertion (identifiant et langue) ; sans lui, les chiffres resteraient vides.
+  // Attendre la note de l'une avant la suivante : la palette ignore une insertion demandée pendant qu'une autre se lit.
+  const noted = `SELECT count(*) FROM conversation_events e JOIN conversations c ON c.id = e.conversation_id WHERE c.number = ${fresh} AND e.type = 'ResponseInserted'`;
   for (let i = 0; i < 2; i++) {
     await insert(tab);
     await expect(field).toBeFocused();
+    await expect.poll(() => sql(noted)).toBe(String(i + 1));
   }
   const chips = queued(tab).getByRole("listitem");
   await expect(queued(tab).getByText("Après l'envoi")).toBeVisible();

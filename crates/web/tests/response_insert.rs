@@ -568,3 +568,44 @@ async fn ac_p1_t21_titles_per_language_in_list() -> R<()> {
     );
     Ok(())
 }
+
+/// P2-T6c (F-REPORT-3.2, AC-REPORT-6) : l'insertion dit quelle réponse et quelle langue, jamais le texte.
+#[tokio::test]
+async fn ac_p2_t6c_response_use_recorded_without_text() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
+    let viewer = signed_in(&app, &pool, "lina@example.org", "viewer").await?;
+    create(&app, &editor, "Horaires", "public").await?;
+    let id = id_of(&pool, "Horaires").await?;
+    let number = conversation(&pool, Some("Yusuf"), Some("fr")).await?;
+    let target = format!("/c/{number}/responses/{id}/inserted");
+    let recorded = || async {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT payload::text, actor_kind FROM conversation_events WHERE type = 'ResponseInserted' ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+    };
+    // Lire le texte pour le relire n'écrit rien ; sans jeton CSRF, sans droit ou dans une langue absente non plus.
+    assert_eq!(get(&app, &format!("/c/{number}/responses/{id}"), &editor).await?.0, StatusCode::OK);
+    assert_eq!(post(&app, &target, &editor, "lang=fr", false).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(post(&app, &target, &viewer, "lang=fr", true).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(post(&app, &target, &editor, "lang=de", true).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(post(&app, &target, &editor, "", true).await?.0, StatusCode::BAD_REQUEST);
+    assert_eq!(recorded().await?, vec![]);
+    let version = || sqlx::query_scalar::<_, i64>("SELECT version::bigint FROM conversations").fetch_one(&pool);
+    let before = version().await?;
+    for _ in 0..2 {
+        assert_eq!(post(&app, &target, &editor, "lang=fr", true).await?.0, StatusCode::NO_CONTENT);
+    }
+    let rows = recorded().await?;
+    assert_eq!(rows.len(), 2);
+    for (payload, actor) in rows {
+        assert_eq!(json(&payload)?, serde_json::json!({ "response_id": id, "language": "fr" }));
+        assert_eq!(actor, "agent");
+    }
+    // La demande ne change pas : une réponse en cours d'écriture ne devient pas périmée.
+    assert_eq!(version().await?, before);
+    Ok(())
+}

@@ -474,6 +474,10 @@ fn build(
         .route("/responses/new", get(responses_page::new))
         .route("/c/{number}/responses", get(response_insert::list))
         .route("/c/{number}/responses/{id}", get(response_insert::insert))
+        .route(
+            "/c/{number}/responses/{id}/inserted",
+            post(response_insert::inserted).layer(DefaultBodyLimit::max(limits::RESPONSE_INSERTED_FORM_MAX_BYTES)),
+        )
         .route("/responses/{id}", get(response_edit::page))
         .route(
             "/responses/{id}/revise",
