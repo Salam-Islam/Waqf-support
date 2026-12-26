@@ -1909,3 +1909,25 @@ panel-paths = الصفحات
 panel-languages = اللغات
 panel-channel-site = زر الموقع
 panel-channel-app = التطبيق
+
+# قوائم بلا طلب (P5-T16c)
+lists-title = القوائم
+lists-intro = ما يرسله الزوار إلى الروبوت دون انتظار رد: فكرة أو تصحيح أو عرض مساعدة.
+lists-none = لا توجد قوائم بعد. يمكن لمن له حق تعديل الروبوت إنشاء قائمة.
+lists-all = الكل
+lists-archived = مؤرشفة
+lists-unread = الجديدة: { $v }
+lists-search = ابحث عن كلمة أو اسم أو عنوان بريد
+lists-status = الحالة
+lists-any = كل الحالات
+lists-new = جديدة
+lists-selected = مقبولة
+lists-done = منجزة
+lists-discarded = مستبعدة
+lists-empty = لم يرسل أحد شيئًا هنا بعد.
+lists-nothing = لا توجد مشاركة مطابقة.
+lists-duplicate = مكررة لمشاركة أخرى
+lists-pages = صفحات القوائم
+lists-asked-by = عدد مرات الإرسال: { $v }
+lists-emptied = مُحي عنوان البريد بعد سنتين، وكان الإجابة الوحيدة في هذه المشاركة.
+lists-note = ملاحظة الفريق

@@ -11,9 +11,11 @@ use domain::contact_form::IdempotencyKey;
 use domain::note::NoteBody;
 use domain::proof_of_work::{ChallengeCrypto, Difficulty, issue};
 use domain::role::Role;
+use domain::search::SearchText;
 use domain::{AgentId, BotListId, ListEntryId, Locale, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use store::bot_entries::{self, Asked, Entry, Place};
 use store::bot_lists::{self, ListError, NewEntry, Seen, Sent};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -407,6 +409,130 @@ async fn ac_p5_t16_who_handles_lists() -> R {
     assert_eq!(can_handle_lists(&agent)?.agent(), id);
     assert!(can_edit_bot(&agent).is_err());
     assert!(can_handle_lists(&testkit::active_principal(id, Role::Viewer)?).is_err());
+    Ok(())
+}
+
+impl Room {
+    async fn page(&self, asked: &Asked) -> R<(Vec<Entry>, bool)> {
+        let page = bot_entries::page(&mut *self.app.acquire().await?, &self.handle, asked).await?;
+        Ok((page.entries, page.more))
+    }
+
+    /// Les premières réponses de cette page.
+    async fn ideas(&self, asked: &Asked) -> R<Vec<String>> {
+        Ok(self.page(asked).await?.0.iter().map(idea).collect())
+    }
+}
+
+fn idea(entry: &Entry) -> String {
+    entry.answers.first().map(|answer| answer.value.clone()).unwrap_or_default()
+}
+
+/// L'écran lit une liste, ou toutes, de la plus récente à la plus ancienne ; un doublon rangé se lit sous l'entrée gardée.
+#[tokio::test]
+async fn ac_p5_t16_entries_read_newest_first() -> R {
+    let room = room().await?;
+    let (ideas, words) = (room.list("Idées").await?, room.list("Mots").await?);
+    let day = Duration::from_hours(24);
+    let kept = room.entry(ideas, "Un thème sombre", Some("samira@example.net"), now()?).await?;
+    let twin = room.entry(ideas, "Mode nuit", None, at(day)?).await?;
+    room.entry(words, "« Asr » mal écrit", None, at(day * 2)?).await?;
+    room.status(kept, 0, EntryStatus::Selected, at(day)?).await??;
+    room.group((twin, 0), (kept, 1)).await??;
+
+    assert_eq!(room.ideas(&Asked::default()).await?, ["« Asr » mal écrit", "Un thème sombre"]);
+    let one = |status| Asked { list: Some(ideas), status, ..Asked::default() };
+    assert_eq!(room.ideas(&one(None)).await?, ["Un thème sombre"]);
+    assert_eq!(room.ideas(&one(Some(EntryStatus::Selected))).await?, ["Un thème sombre"]);
+    assert!(room.ideas(&one(Some(EntryStatus::New))).await?.is_empty());
+
+    let mut conn = room.app.acquire().await?;
+    let read = bot_entries::one(&mut conn, &room.handle, kept).await?.ok_or("gardée")?;
+    assert_eq!(read.seen, Seen { id: kept, revision: 1 });
+    assert_eq!((read.list, read.list_name.as_str(), read.locale.as_str()), (ideas, "Idées", "fr"));
+    assert_eq!((read.at.as_str(), read.status, read.duplicates), ("2026-12-02 10:00", EntryStatus::Selected, 1));
+    assert!(read.note.is_none() && read.under.is_none());
+    let answers: Vec<_> = read.answers.iter().map(|a| (a.titles.len(), a.value.as_str())).collect();
+    assert_eq!(answers, [(1, "Un thème sombre"), (2, "samira@example.net")]);
+    let title = read.answers.first().and_then(|a| a.titles.first()).map(|(_, title)| title.as_str());
+    assert_eq!(title, Some("Votre <prénom> ?"));
+    let under = bot_entries::duplicates(&mut conn, &room.handle, kept).await?.entries;
+    assert_eq!(under.iter().map(|e| (e.seen.id, e.under)).collect::<Vec<_>>(), [(twin, Some(kept))]);
+    assert!(bot_entries::duplicates(&mut conn, &room.handle, twin).await?.entries.is_empty());
+    assert!(bot_entries::one(&mut conn, &room.handle, twin).await?.is_some());
+    let gone = ListEntryId::parse("0190a8f0-0000-7000-8000-000000000999")?;
+    assert!(bot_entries::one(&mut conn, &room.handle, gone).await?.is_none());
+    // Version caviardée depuis : les réponses restent, sans leur intitulé.
+    sqlx::query("UPDATE bot_versions SET texts = '', redacted_at = now()").execute(&room.admin).await?;
+    let read = bot_entries::one(&mut conn, &room.handle, kept).await?.ok_or("gardée")?;
+    assert!(read.answers.len() == 2 && read.answers.iter().all(|answer| answer.titles.is_empty()));
+    Ok(())
+}
+
+/// Chercher une personne (adresse, prénom écrit autrement) trouve tout ce qu'elle a envoyé, dans toutes les listes, doublons rangés
+/// et listes archivées compris ; la note aussi se cherche. Un signe spécial vaut pour lui-même.
+#[tokio::test]
+async fn ac_p5_t16_search_finds_every_entry_of_a_person() -> R {
+    let room = room().await?;
+    let (ideas, words) = (room.list("Idées").await?, room.list("Mots").await?);
+    let kept = room.entry(ideas, "Un thème sombre", None, now()?).await?;
+    let twin = room.entry(ideas, "Aïcha : mode nuit", Some("aicha@example.net"), now()?).await?;
+    let other =
+        room.entry(words, "Corriger 100 % des mots", Some("aicha@example.net"), at(Duration::from_secs(1))?).await?;
+    room.group((twin, 0), (kept, 0)).await??;
+    let note = NoteBody::parse("Demandé à la mosquée")?;
+    let mut conn = room.app.acquire().await?;
+    bot_lists::set_note(&mut conn, &room.handle, Seen { id: other, revision: 0 }, Some(&note)).await?;
+    bot_lists::archive(&mut conn, &room.edit, words, true, now()?).await?;
+    let corrected = other;
+    let (twin, other) = ("Aïcha : mode nuit", "Corriger 100 % des mots");
+    for (words, found) in [
+        ("AICHA@example.net", vec![other, twin]),
+        ("aicha :", vec![twin]),
+        ("0 %", vec![other]),
+        ("mosquee", vec![other]),
+        ("_", vec![]),
+        ("ـ", vec![]),
+        ("nuit ـ", vec![twin]),
+    ] {
+        let asked = Asked { words: SearchText::parse(words)?, ..Asked::default() };
+        assert_eq!(room.ideas(&asked).await?, found, "{words}");
+    }
+    let asked = Asked { words: SearchText::parse("aicha")?, list: Some(ideas), ..Asked::default() };
+    assert_eq!(room.ideas(&asked).await?, [twin]);
+    // Où ranger « other » : ni elle, ni un doublon.
+    for (words, list, found) in [("aicha", None, vec![]), ("sombre", None, vec!["Un thème sombre"])] {
+        let asked = Asked { words: SearchText::parse(words)?, list, beside: Some(corrected), ..Asked::default() };
+        assert_eq!(room.ideas(&asked).await?, found, "{words}");
+    }
+    Ok(())
+}
+
+/// Aucune entrée sautée ni répétée d'une page à l'autre, même envoyées au même instant.
+#[tokio::test]
+async fn ac_p5_t16_entries_by_pages() -> R {
+    let room = room().await?;
+    let list = room.list("Idées").await?;
+    for n in 0..=limits::BOT_LIST_PAGE {
+        room.entry(list, &format!("idée {n}"), None, now()?).await?;
+    }
+    let (first, more) = room.page(&Asked::default()).await?;
+    assert_eq!((first.len(), more), (limits::BOT_LIST_PAGE, true));
+    let after = first.last().map(|entry| entry.place).ok_or("dernière")?;
+    assert_eq!(Place::parse(&after.code()), Some(after));
+    let (rest, more) = room.page(&Asked { after: Some(after), ..Asked::default() }).await?;
+    assert_eq!((rest.iter().map(idea).collect::<Vec<_>>(), more), (vec!["idée 0".to_owned()], false));
+    room.delete(rest.first().ok_or("reste")?.seen.id, 0).await??;
+    assert!(!room.page(&Asked::default()).await?.1, "une page pile n'a pas de suite");
+    for bad in [
+        "",
+        "1",
+        "x.0190a8f0-0000-7000-8000-000000000999",
+        "1.x",
+        "9223372036854775807.0190a8f0-0000-7000-8000-000000000999",
+    ] {
+        assert_eq!(Place::parse(bad), None, "{bad}");
+    }
     Ok(())
 }
 

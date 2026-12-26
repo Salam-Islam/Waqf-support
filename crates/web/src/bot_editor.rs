@@ -8,7 +8,7 @@ use askama::Template;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{can_follow_bot, can_see_bot};
+use domain::authz::{can_follow_bot, can_handle_lists, can_see_bot};
 use domain::bot::Label;
 use domain::bot::graph::{FlowId, FlowKind, Graph};
 use domain::response::AllowedLinks;
@@ -80,6 +80,8 @@ struct Page<'a> {
     /// La version en ligne plutôt que les changements en attente ; seul qui suit le bot (`follows`) choisit.
     live: bool,
     follows: bool,
+    /// Qui traite les demandes lit aussi les listes sans demande.
+    lists: bool,
     /// Une réponse s'ouvre dans la bibliothèque : ni celle de l'exemple, ni pour un observateur.
     opens: bool,
     flows: Vec<FlowLink>,
@@ -155,6 +157,7 @@ pub(crate) async fn page(
     let Ok(sees) = can_see_bot(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let query = || url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes());
     let follows = can_follow_bot(&principal).is_ok();
+    let lists = can_handle_lists(&principal).is_ok();
     let live = !follows || query().any(|(name, value)| name == "version" && value == "live");
     let read = match read(&state, live.then_some(sees)).await {
         Ok(read) => read,
@@ -180,7 +183,7 @@ pub(crate) async fn page(
         });
         let (flows, says) = (flows.collect(), tr.msg(shown.says()));
         let opens = follows && shown != Shown::Example;
-        render(&Page { tr, nav, csrf_token, says, live, follows, opens, flows, drawn, preview })
+        render(&Page { tr, nav, csrf_token, says, live, follows, lists, opens, flows, drawn, preview })
     })
     .await
 }

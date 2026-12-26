@@ -1876,3 +1876,28 @@ panel-paths = Pages
 panel-languages = Langues
 panel-channel-site = le bouton du site
 panel-channel-app = l’application
+
+# Listes sans demande (P5-T16c)
+lists-title = Listes
+lists-intro = Ce que les visiteurs envoient au bot sans attendre de réponse : une idée, une correction, une offre d’aide.
+lists-none = Aucune liste pour l’instant. Une personne qui peut modifier le bot peut en créer une.
+lists-all = Toutes
+lists-archived = archivée
+lists-unread = { $v ->
+        [one] 1 nouvelle
+       *[other] { $v } nouvelles
+    }
+lists-search = Chercher un mot, un nom ou une adresse
+lists-status = État
+lists-any = Tous les états
+lists-new = Nouvelle
+lists-selected = Retenue
+lists-done = Faite
+lists-discarded = Écartée
+lists-empty = Personne n’a encore rien envoyé ici.
+lists-nothing = Aucune entrée ne correspond.
+lists-duplicate = Doublon d’une autre entrée
+lists-pages = Pages des listes
+lists-asked-by = envoyée { $v } fois
+lists-emptied = L’adresse, seule réponse de cette entrée, a été effacée après deux ans.
+lists-note = Note de l’équipe
