@@ -557,6 +557,7 @@ mod tests {
             (vec![12, 12], 0, 24, vec![12, 18]),
             (vec![12, 12, 12], 0, 24, vec![6, 12, 18]),
             (vec![112, 112, 112, 112, 112], 100, 124, vec![104, 108, 112, 116, 120]),
+            (vec![12, 12, 12, 12], 0, 24, vec![8, 12, 16, 20]),
             (vec![40, 41, 90], 0, 100, vec![40, 46, 90]),
             (vec![2, 99], 0, 100, vec![6, 94]),
         ] {
@@ -569,8 +570,8 @@ mod tests {
     #[test]
     fn ac_p5_t11_long_link_takes_the_nearest_gap() -> R {
         let target = BlockId::new(9)?;
-        for (y, told) in [(110, 88), (135, 152)] {
-            let link = Link { from: 0, to: 2, target, y, end: y, path: String::new() };
+        for (y, end, told) in [(110, 110, 88), (135, 135, 152), (110, 300, 152)] {
+            let link = Link { from: 0, to: 2, target, y, end, path: String::new() };
             assert_eq!(lanes(&[&link], &[(0, 100), (140, 300)]).get(&target), Some(&told));
         }
         let fr = [domain::Locale::parse("fr")?];
