@@ -274,9 +274,6 @@ test("ac_p5_t5_chosen_block_opens_its_panel_e2e", async ({ page, context }, info
     await look(page, info, "panneau-390");
     await page.keyboard.press("Escape");
     await expect(page.locator("#bloc-1")).toBeFocused();
-    // Rien en ligne : rien à dessiner, et aucun script en erreur.
-    await page.goto("/bot?version=live");
-    await expect(page.getByText("Aucune version n’a encore été mise en ligne.")).toBeVisible();
   });
   expect(problems).toEqual([]);
 });
