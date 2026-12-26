@@ -1,10 +1,12 @@
 //! Purge des traces d'accès (audit du 22 déc. 2026, C1) : sessions finies, invitations expirées et liens de suivi
 //! échus (P3-T3 : `TRACKING_TOKEN_VALIDITY` après la dernière activité) ou révoqués (P3-T1d2), oubliés après `ACCESS_TRACE_KEEP`. Rien ici ne ferme un accès : ils ne servent déjà plus.
-//! La même tâche oublie les avis du centre d'aide après `ARTICLE_FEEDBACK_KEEP` (P4-T2c).
+//! La même tâche oublie les avis du centre d'aide après `ARTICLE_FEEDBACK_KEEP` (P4-T2c), et ce que gardent trop longtemps les listes
+//! sans demande (`bot_lists::purge`, P5-T16a).
 
 use domain::{Timestamp, limits};
 use sqlx::PgPool;
 
+use crate::bot_lists;
 use crate::conversation::RepoError;
 
 /// Oublie au plus `ACCESS_PURGE_BATCH_MAX` sessions, autant d'invitations et autant de liens de suivi ; rend leur nombre.
@@ -49,7 +51,11 @@ pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
     .bind(crate::tracking::validity()?)
     .execute(pool)
     .await?;
-    Ok(sessions.rows_affected() + invitations.rows_affected() + links.rows_affected() + feedback(pool, now).await?)
+    Ok(sessions.rows_affected()
+        + invitations.rows_affected()
+        + links.rows_affected()
+        + feedback(pool, now).await?
+        + bot_lists::purge(pool, now).await?)
 }
 
 /// Les avis trop vieux, par lots de `ACCESS_PURGE_BATCH_MAX`.

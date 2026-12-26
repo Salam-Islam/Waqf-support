@@ -218,6 +218,30 @@ async fn ac_p5_t15_answers_erased_with_request() -> TestResult {
     Ok(())
 }
 
+/// Ligne ajoutée à la liste par P5-T16a : ce qu'elle a laissé dans les listes sans demande avec une de ses adresses, en entier, même
+/// l'adresse qu'elle avait seulement déclarée. Un doublon rangé sous son entrée reste, et redevient une entrée.
+#[tokio::test]
+async fn ac_p5_t16_erasure_takes_her_list_entries() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::raw_sql(
+        "UPDATE bot_list_entries SET merged_into = '0190a8f0-0000-7000-8000-000000000411'
+          WHERE id = '0190a8f0-0000-7000-8000-000000000412';
+         INSERT INTO bot_list_entries (id, list_id, bot_version, bot_at, locale, created_at, status_since) VALUES
+          ('0190a8f0-0000-7000-8000-000000000413', '0190a8f0-0000-7000-8000-000000000401', 7, '1.3.0', 'fr', now(), now()),
+          ('0190a8f0-0000-7000-8000-000000000414', '0190a8f0-0000-7000-8000-000000000401', 7, '1.3.0', 'fr', now(), now());
+         INSERT INTO bot_list_answers (entry_id, rank, question, is_email, value) VALUES
+          ('0190a8f0-0000-7000-8000-000000000413', 1, 3, true, 'nadia-pro@example.org'),
+          ('0190a8f0-0000-7000-8000-000000000414', 1, 2, false, 'nadia-perso@example.net, écrit par un autre')",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(erase(&pool, NADIA).await??, followed_by(0));
+    let left = "SELECT right(id::text, 2) || coalesce(merged_into::text, '') FROM bot_list_entries ORDER BY id";
+    assert_eq!(texts(&pool, left).await?, ["12", "14"], "14 : son adresse dans un texte libre, à chercher à la main");
+    Ok(())
+}
+
 /// Ligne ajoutée à la liste par P2-T8b : les fichiers joints aux réponses de ses demandes (nom de fichier, contenu).
 #[tokio::test]
 async fn ac_p2_t8b_erasure_reply_files() -> TestResult {

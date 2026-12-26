@@ -113,22 +113,26 @@ pub async fn answers(conn: &mut PgConnection, conversation: &str) -> Result<Vec<
     let given: Vec<(BlockId, String)> =
         rows.iter().map(|(_, id, _, value)| Ok((question(*id)?, value.clone()))).collect::<Result<_, RepoError>>()?;
     // Écrites ensemble : une seule version pour toutes.
-    let texts = match rows.first() {
-        Some((Some(version), ..)) => texts(conn, *version).await?,
-        _ => None,
-    };
-    let titles = match texts {
-        Some(texts) => {
-            let titled = move |graph: &Graph| {
-                given.iter().map(|(id, _)| asked_as(graph, *id, &given).unwrap_or_default()).collect::<Vec<_>>()
-            };
-            in_graph(texts, titled).await.unwrap_or_default()
-        }
-        None => Vec::new(),
+    let titles = match rows.first() {
+        Some((Some(version), ..)) => titles(conn, *version, given).await?,
+        _ => Vec::new(),
     };
     let mut titles = titles.into_iter();
     let shown = |(_, _, verified, value)| GivenAnswer { titles: titles.next().unwrap_or_default(), value, verified };
     Ok(rows.into_iter().map(shown).collect())
+}
+
+/// L'intitulé de chaque question de `given`, tel que le visiteur l'a lu dans cette version. Vide : version caviardée ou illisible.
+pub(crate) async fn titles(
+    conn: &mut PgConnection,
+    version: i64,
+    given: Vec<(BlockId, String)>,
+) -> Result<Vec<Vec<(Locale, String)>>, RepoError> {
+    let Some(texts) = texts(conn, version).await? else { return Ok(Vec::new()) };
+    let titled = move |graph: &Graph| {
+        given.iter().map(|(id, _)| asked_as(graph, *id, &given).unwrap_or_default()).collect::<Vec<_>>()
+    };
+    Ok(in_graph(texts, titled).await.unwrap_or_default())
 }
 
 /// Les textes d'une version, sauf caviardée.

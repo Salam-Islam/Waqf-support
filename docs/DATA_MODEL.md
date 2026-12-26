@@ -986,6 +986,15 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 -- 0143 (P5-T15f, `store::bot_review`) : bot_version_images, (version, image_id) PK, écrites avec la version ; image_id →
 --                 article_images [DB] : l'image d'une version ne s'efface pas. app_rw : SELECT, INSERT, DELETE (déclencheur
 --                 bot_version_images_kept : version caviardée seulement ; tout rôle sauf migrator et superutilisateur). app_ro : rien.
+-- 0144 (P5-T16a, `store::bot_lists`) : listes sans demande.
+-- bot_lists : id, name (≤ 60, unique sans égard à la casse parmi celles en service), created_at, archived_at. Jamais supprimée.
+-- bot_list_entries : id, list_id, bot_version → bot_versions, bot_at (« parcours.bloc.appel »), locale, created_at, status
+--                 (new, selected, done, discarded), status_since, note (≤ 5 000), revision (une page périmée est refusée),
+--                 merged_into (doublon rangé sous une entrée de la même liste, dont il suit l'état ; NULL si elle disparaît).
+-- bot_list_answers : (entry_id, rank 1 à 5) PK, question (une fois par entrée), is_email, value (≤ 1000). Jamais modifiées.
+-- [DOM] 20 listes en service, 200 en tout ; jamais de chaîne de doublons (verrou de la liste). Conservation (`bot_lists::purge`,
+-- tâche `purge_acces`, 1 000 par passage) : réponse « email » effacée 731 jours après l'envoi, entrée faite ou écartée supprimée
+-- 1 096 jours après ce geste ; une entrée ouverte reste. app_rw : pas de DELETE sur bot_lists. app_ro : aucun droit.
 
 -- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),
@@ -1132,6 +1141,7 @@ transaction `REPEATABLE READ` en lecture seule, puis écrit, pour la commande, d
 - un **contenu** est toujours `state` + `file` : `present` (nom du fichier), `expired` (purgé, durée de garde passée, `file` à `null`) ou `absent` (il devrait être dans le stockage et n'y est pas, `file` à `null`) ;
 - `contacts` : la fiche (`id`, `name`, `locale`, `mosque_ref`, `unverified_email`, `created_at`, `emails` avec `email`, `status`, `created_at`), et celles des contacts fusionnés en lui ;
 - `conversations` : `number` (`WS-12`), `subject`, `channel`, `status`, `language`, `attributes`, `tags`, `created_at`, `bot_answers` (P5-T15d : `question`, l'intitulé par langue, vide si la version est effacée ou inconnue ; `answer` ; `verified`), et `messages` : `from` (`contact`, `support` ou `bot`, jamais le nom d'un agent), `address` (expéditeur déclaré), `at`, `language`, `text`, `raw_email` (un contenu, ou `null` si le message n'est pas un email reçu), `files` (`name`, `mime`, `size_bytes`, `scan`, et un contenu) ;
+- `list_entries` (P5-T16a) : ce qu'il a envoyé dans une liste sans demande en laissant une adresse de sa fiche : `list`, `language`, `created_at`, `answers` (`question` par langue, `answer`) ; ni l'état ni la note de l'équipe, ni une entrée trouvée par une adresse seulement déclarée ;
 - `messages_in_other_conversations` : ce qu'il a écrit dans la demande de quelqu'un d'autre (son message et le numéro de la demande, rien d'autre) ;
 - `emails_without_message` : ses emails refusés, en double ou en échec, dont le brut est encore là (`outcome`, `received_at`, `raw_email`).
 
@@ -1201,6 +1211,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `outbox`, `outbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application)** : refus tant qu'une réponse au contact est en file (un accusé de réception en file est annulé d'abord, P1-T16a ; de même une copie à déposer dans « Envoyés », P1-T9b3, et l'effacement attend la fin d'un dépôt en cours ; la copie déjà déposée est dans la boîte IMAP, que l'application ne vide pas : OPERATIONS §3) ; puis `recipient` remplacé par `erased@invalid` (jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) et `payload` de l'outbox vidé, pour les messages des conversations du contact et ceux qu'il a écrits ailleurs. Seul `migrator` peut écrire cette valeur dans une adresse figée |
 | `tracking_tokens` | **Fait (0104)** : révoqués, dans la transaction qui marque le contact effacé (empreinte seule en base, aucune donnée personnelle) |
 | `bot_answers` | **Fait (0142)** : lignes de ses conversations supprimées, dans la transaction qui marque le contact effacé ; aucune ligne neuve ensuite |
+| `bot_list_entries`, `bot_list_answers` | **Fait (0144)** : toute entrée dont une réponse « email » est une adresse du contact, supprimée en entier dans la transaction qui marque le contact effacé (même règle qu'ailleurs pour une adresse annoncée qui est celle d'une autre fiche : elle reste). Une adresse ou un nom écrits dans un texte libre ne se retrouvent pas seuls : recherche par un administrateur (P5-T16c). Sans contact, une entrée se supprime à la main ; restaurer une sauvegarde d'avant la ferait revenir |
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
 | `articles`, `article_versions` | non concernés : textes de l'équipe, sans donnée d'un contact (règle d'écriture, aucun contrôle automatique) |

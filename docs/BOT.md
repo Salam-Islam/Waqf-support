@@ -146,6 +146,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
 | `bot_reviews` | Revues mensuelles closes | |
 | `conversations` | Dernier bloc et version suivie (`bot_from`, `bot_version`, migration 0141 ; remplacent `bot_path`) ; `bot_answers_lost` : une réponse n'a pas pu être lue (0142) | Écrits à la création, jamais modifiés |
+| `bot_lists`, `bot_list_entries`, `bot_list_answers` | Listes sans demande, leurs entrées et les réponses des visiteurs (migration 0144, §17) | Une liste s'archive ; une entrée se supprime ; une réponse ne se modifie pas |
 | `bot_version_images` | Images que montre chaque version (migration 0143, §17) | Écrites avec la version, retirées à son caviardage seulement |
 | `bot_answers` | Réponses données au bot avant d'écrire : question, valeur, version, vérifiée ou non (migration 0142, §17) | Écrites à la création de la demande, jamais modifiées ; supprimées avec l'effacement du contact |
 | `bot_stats_daily` | Jour, version, langue, canal, sujet, événement, nombre | Ni heure, ni adresse, ni identifiant ; purge à 25 mois |
@@ -603,6 +604,10 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
   chercher un nom dans les textes pour répondre à une demande d'effacement.
   La politique de confidentialité le dit avant la mise en ligne.
 - Droits : D2 pour lire et traiter, le droit de modifier le bot pour créer ou archiver une liste.
+- **Existe** (P5-T16a, `domain::bot::list`, `store::bot_lists`, migration 0144, sans écran ni envoi) : listes, entrées, états, note, doublons,
+  suppression, effacement, conservation, exports. Un doublon suit l'état de l'entrée gardée ; sorti de dessous, ou l'entrée gardée supprimée, il
+  redevient une entrée. Une page périmée est refusée. Tout geste s'inscrit à l'audit, sans nom de liste ni texte. 200 listes en tout, archivées
+  comprises ; une liste archivée garde ses entrées, et son nom redevient libre. 24 et 36 mois se comptent 731 et 1 096 jours.
 
 ### Rien de perdu depuis Intercom
 

@@ -22,8 +22,9 @@ use std::path::{Path, PathBuf};
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::{CanExportPerson, Exporter};
+use domain::bot::graph::BlockId;
 use domain::ports::{BlobStore, RawSha256};
-use domain::{ContactId, ConversationNumber, ConversationPrefix, EmailAddress, Timestamp, limits};
+use domain::{ContactId, ConversationNumber, ConversationPrefix, EmailAddress, Locale, Timestamp, limits};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
@@ -300,6 +301,7 @@ struct Snapshot {
     ids: Vec<String>,
     contacts: Vec<Value>,
     conversations: Vec<(String, Value)>,
+    list_entries: Vec<Value>,
     messages: Vec<Message>,
     files: Vec<Attached>,
     raws: Vec<(Value, RawSha256)>,
@@ -369,14 +371,13 @@ async fn read(
     let mut conversations = Vec::with_capacity(rows.len());
     for (id, number, row) in rows {
         let given = bot_trail::answers(&mut tx, &id).await?;
-        let given = given.into_iter().map(|answer| {
-            let asked: serde_json::Map<String, Value> =
-                answer.titles.into_iter().map(|(locale, title)| (locale.to_string(), title.into())).collect();
-            json!({ "question": asked, "answer": answer.value, "verified": answer.verified })
-        });
+        let given = given.into_iter().map(
+            |answer| json!({ "question": asked(answer.titles), "answer": answer.value, "verified": answer.verified }),
+        );
         let json = with(parse(&row)?, "number", number_text(number, prefix)?)?;
         conversations.push((id, with(json, "bot_answers", given.collect())?));
     }
+    let list_entries = list_entries(&mut tx, &ids, bounds).await?;
     let messages = messages(&mut tx, &ids, prefix, bounds).await?;
     let files = attached(&mut tx, &messages, bounds).await?;
     let raws = unlinked(&mut tx, &ids, bounds).await?;
@@ -402,7 +403,67 @@ async fn read(
     tx.commit().await?;
     let kept = messages.iter().filter(|message| message.json.get("from").is_some_and(|from| from == "support")).count();
     let replies = sent.saturating_sub(i64::try_from(kept).unwrap_or(i64::MAX));
-    Ok(Snapshot { contact, ids, contacts, conversations, messages, files, raws, notes, replies, returned })
+    Ok(Snapshot {
+        contact,
+        ids,
+        contacts,
+        conversations,
+        list_entries,
+        messages,
+        files,
+        raws,
+        notes,
+        replies,
+        returned,
+    })
+}
+
+/// L'intitulé d'une question dans chaque langue de la version.
+fn asked(titles: Vec<(Locale, String)>) -> Value {
+    titles
+        .into_iter()
+        .map(|(locale, title)| (locale.to_string(), title.into()))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// Ce qu'il a envoyé dans les listes sans demande (P5-T16a) en laissant une adresse de sa fiche, avec toutes ses réponses. Ni la
+/// note interne, ni l'état : ce n'est pas sa correspondance. Pas d'après une adresse seulement déclarée, comme `unlinked`.
+async fn list_entries(tx: &mut PgConnection, ids: &[String], bounds: Bounds) -> Result<Vec<Value>, ExportError> {
+    let rows: Vec<(i64, String, Vec<i64>, Vec<String>)> = sqlx::query_as(
+        "SELECT e.bot_version, jsonb_build_object('list', l.name, 'language', e.locale,
+                  'created_at', to_char(e.created_at AT TIME ZONE 'UTC', $2))::text,
+                array_agg(a.question ORDER BY a.rank), array_agg(a.value ORDER BY a.rank)
+         FROM bot_list_entries e JOIN bot_lists l ON l.id = e.list_id JOIN bot_list_answers a ON a.entry_id = e.id
+         WHERE e.id IN (SELECT m.entry_id FROM bot_list_answers m
+                          JOIN contact_emails c ON lower(m.value) = lower(c.email::text)
+                         WHERE m.is_email AND c.contact_id = ANY ($1::uuid[]))
+         GROUP BY e.id, l.id ORDER BY e.created_at, e.id LIMIT $3",
+    )
+    .bind(ids)
+    .bind(DATE)
+    .bind(i64::try_from(bounds.messages).unwrap_or(i64::MAX).saturating_add(1))
+    .fetch_all(&mut *tx)
+    .await?;
+    if rows.len() > bounds.messages {
+        return Err(ExportError::TooLarge);
+    }
+    let mut entries = Vec::with_capacity(rows.len());
+    for (version, row, questions, values) in rows {
+        let given: Vec<(BlockId, String)> = questions
+            .into_iter()
+            .map(|id| u32::try_from(id).ok().and_then(|id| BlockId::new(id).ok()).ok_or(RepoError::Corrupt))
+            .zip(values)
+            .map(|(id, value)| Ok((id?, value)))
+            .collect::<Result<_, RepoError>>()?;
+        let mut titles = bot_trail::titles(tx, version, given.clone()).await?.into_iter();
+        let answers = given
+            .into_iter()
+            .map(|(_, value)| json!({ "question": asked(titles.next().unwrap_or_default()), "answer": value }))
+            .collect();
+        entries.push(with(parse(&row)?, "answers", answers)?);
+    }
+    Ok(entries)
 }
 
 /// Le contact demandé, et les identifiants à lire : lui et ceux qui ont été fusionnés en lui (une seule personne).
@@ -743,6 +804,7 @@ impl<'a, O: Output> Copier<'a, O> {
                          "replies_returned": data.returned},
             "contacts": data.contacts,
             "conversations": conversations,
+            "list_entries": data.list_entries,
             "messages_in_other_conversations": elsewhere,
             "emails_without_message": raws,
         });

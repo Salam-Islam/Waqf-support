@@ -168,6 +168,7 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
         .bind(numbers[0])
         .execute(&pool)
         .await?;
+    sqlx::query("UPDATE bot_list_entries SET bot_version = 1").execute(&pool).await?;
     // Sa réponse au bot (P5-T15d), avec l'intitulé lu dans la version.
     sqlx::query("UPDATE bot_answers SET version = 1, verified = true WHERE value = 'nadia-prenom'")
         .execute(&pool)
@@ -210,6 +211,9 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
                         {"name": "nadia-facture.pdf", "mime": "application/pdf", "size_bytes": 10, "scan": null, "state": "present", "file": "000003.bin"}]},
                 ],
             }],
+            "list_entries": [{"list": "Idées", "language": "fr", "created_at": "date", "answers": [
+                {"question": {"fr": "Votre <prénom> ?"}, "answer": "nadia-idee"},
+                {"question": {"ar": "منذ متى يا nadia-idee؟", "fr": "Depuis quel jour, nadia-idee ?"}, "answer": "nadia-perso@example.net"}]}],
             "messages_in_other_conversations": [
                 {"conversation": format!("WS-{}", numbers[1]), "from": "contact", "address": null, "at": "date",
                  "language": null, "text": "nadia-chez-karim", "raw_email": null, "files": []},
@@ -225,6 +229,56 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
     let who = Who::Email(EmailAddress::parse("NADIA-perso@example.net")?);
     run(&pool, &BLOBS, &who, &other.out(), Bounds::default()).await??;
     assert_eq!(read(&other.out())?, export);
+    Ok(())
+}
+
+/// Ses entrées des listes sans demande, retrouvées par une adresse de sa fiche ; pas celles d'une adresse qu'elle a seulement
+/// déclarée, ni celles d'un autre. Version effacée : les réponses restent, sans intitulé. Au-delà des bornes, rien n'est écrit.
+#[tokio::test]
+async fn ac_p5_t16_export_has_her_list_entries_only() -> TestResult {
+    let (pool, _db) = base().await?;
+    sqlx::raw_sql(
+        "INSERT INTO bot_list_entries (id, list_id, bot_version, bot_at, locale, created_at, status_since, note)
+         SELECT v.id::uuid, '0190a8f0-0000-7000-8000-000000000401', 7, '1.3.0', 'ar', to_timestamp(0), now(), 'note-equipe'
+         FROM (VALUES ('0190a8f0-0000-7000-8000-000000000421'), ('0190a8f0-0000-7000-8000-000000000422')) AS v (id);
+         INSERT INTO bot_list_answers (entry_id, rank, question, is_email, value) VALUES
+          ('0190a8f0-0000-7000-8000-000000000421', 1, 3, true, 'nadia-perso@example.net'),
+          ('0190a8f0-0000-7000-8000-000000000422', 1, 3, true, 'nadia-pro@example.org')",
+    )
+    .execute(&pool)
+    .await?;
+    let room = Room::new()?;
+    run(&pool, &BLOBS, &contact(NADIA)?, &room.out(), Bounds::default()).await??;
+    let entries = undated(read(&room.out())?.get("list_entries").ok_or("listes")?);
+    let email = json!({"question": {}, "answer": "nadia-perso@example.net"});
+    let idea = json!({"question": {}, "answer": "nadia-idee"});
+    assert_eq!(
+        entries,
+        json!([
+            {"list": "Idées", "language": "ar", "created_at": "date", "answers": [email]},
+            {"list": "Idées", "language": "fr", "created_at": "date", "answers": [idea, email]},
+        ])
+    );
+    sqlx::raw_sql(
+        "WITH e AS (INSERT INTO bot_list_entries (list_id, bot_version, bot_at, locale, created_at, status_since)
+                    SELECT '0190a8f0-0000-7000-8000-000000000401', 7, '1.3.0', 'fr', now(), now() RETURNING id)
+         INSERT INTO bot_list_answers (entry_id, rank, question, is_email, value)
+         SELECT id, 1, 3, true, 'nadia-perso@example.net' FROM e",
+    )
+    .execute(&pool)
+    .await?;
+    // Trois messages et trois entrées tiennent dans trois ; pas quatre entrées.
+    let bounds = Bounds { messages: 3, ..Bounds::default() };
+    let other = Room::new()?;
+    run(&pool, &BLOBS, &contact(NADIA)?, &other.out(), bounds).await??;
+    sqlx::raw_sql(
+        "UPDATE bot_list_answers SET value = 'nadia-perso@example.net' WHERE value = 'nadia-pro@example.org'",
+    )
+    .execute(&pool)
+    .await?;
+    let last = Room::new()?;
+    let refused = run(&pool, &BLOBS, &contact(NADIA)?, &last.out(), bounds).await?;
+    assert!(matches!(refused, Err(ExportError::TooLarge)), "{refused:?}");
     Ok(())
 }
 
