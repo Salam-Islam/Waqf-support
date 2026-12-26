@@ -166,7 +166,7 @@ fn identity(kind: &BlockKind) -> String {
         BlockKind::Mark { set: Filing::Tag(tag), .. } => tag.as_uuid().to_string(),
         BlockKind::Mark { set: Filing::Product(product), .. } => product.as_str().to_owned(),
         BlockKind::Mark { set: Filing::Priority(priority), .. } => priority.as_str().to_owned(),
-        BlockKind::SubEnd { exit } => (exit + 1).to_string(),
+        BlockKind::SubEnd { exit } => exit.to_string(),
         _ => String::new(),
     }
 }
@@ -681,6 +681,20 @@ mod tests {
         let team = r#""type":"team""#;
         let found = flat(&said(&of(team, 0)?, &of(team, 1)?)?);
         assert!(found.iter().any(|line| line.ends_with("/ Contenu : Oui > Non")), "{found:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p5_t5_changes_of_a_button() -> R {
+        let of = |second: &str| {
+            let buttons = format!(r#"{{"label":{{"fr":"Oui"}},"next":3}},{{"label":{{"fr":"{second}"}},"next":3}}"#);
+            let blocks = format!(
+                r#"{{"id":1,"type":"start","next":2}},{{"id":2,"type":"buttons","text":{{"fr":"Encore ?"}},"buttons":[{buttons}]}},{{"id":3,"type":"team"}}"#
+            );
+            content(&flow(1, "Accueil", DEFAULT, &blocks), "")
+        };
+        let found = flat(&said(&of("Non")?, &of("Plus tard")?)?);
+        assert_eq!(found, ["Boutons « Encore ? » / bot-log-changed / Bouton 2 (fr) : Non > Plus tard"]);
         Ok(())
     }
 
