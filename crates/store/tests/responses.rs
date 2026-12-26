@@ -1403,8 +1403,9 @@ async fn ac_p5_t11_titles_of_cited_responses() -> R {
         .execute(&pool)
         .await?;
     let mut conn = pool.acquire().await?;
-    let found = responses::titles(&mut conn, &[ResponseId::parse(KB_UNKNOWN)?, cited, cited]).await?;
-    assert_eq!(found, [(cited, title()?.as_str().to_owned())]);
-    assert_eq!(responses::titles(&mut conn, &[]).await?, []);
+    let found = responses::read(&mut conn, &[ResponseId::parse(KB_UNKNOWN)?, cited, cited]).await?;
+    let found: Vec<_> = found.into_iter().map(|r| (r.id, r.title, r.revisions.len())).collect();
+    assert_eq!(found, [(cited, title()?, 1)]);
+    assert_eq!(responses::read(&mut conn, &[]).await?, []);
     Ok(())
 }
