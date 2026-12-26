@@ -266,10 +266,10 @@ jobs:
       - if: steps.part.outputs.count != '0'
         run: just db-fast
       - if: steps.part.outputs.count != '0'
-        run: just mutants-witness
+        run: just mutants-witness "origin/$BASE_REF" $SHARD
       # Pas de passage à blanc (P2-T22m) : `check` joue déjà tous les tests sans mutant sur la même PR, et chaque part y perdait
-      # 3 à 6 min. Un `check` rouge rend donc ce job sans valeur. Le délai, fixe faute de mesure, est cinq fois le plus long passage
-      # vu ici (366 s) : trop court, il ferait compter comme détecté un mutant que les tests laissent passer.
+      # 3 à 6 min. Un `check` rouge rend donc ce job sans valeur. Le délai des tests, fixe faute de mesure, est près de cinq fois le plus
+      # long passage vu ici (366 s) : trop court, il ferait compter comme détecté un mutant que les tests laissent passer.
       - if: steps.part.outputs.count != '0'
         run: just mutants-diff "origin/$BASE_REF" --in-place --baseline=skip --timeout 1800 $SHARD
 

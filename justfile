@@ -171,9 +171,20 @@ mutants-list BASE="origin/main" *ARGS="":
     if [ ! -s target/mutants.diff ]; then exit 0; fi
     cargo mutants --in-diff target/mutants.diff {{mutants_exclusions}} --list {{ARGS}}
 
-# Essai témoin avant une mutation sans passage à blanc (P2-T22m, job CI `mutants`) : un test qui crée sa base et rejoue les
-# migrations doit passer ici. Base en panne : tous les tests échoueraient, et chaque mutant passerait pour détecté.
-mutants-witness:
+# Témoin avant une mutation sans passage à blanc (P2-T22m, job CI `mutants`), mêmes arguments que `mutants-list`. Le code non
+# muté de chaque crate à muter doit compiler seul (`-p`, comme pour ses mutants ; `check` compile tout ensemble), sinon chaque
+# mutant serait « non viable » et le job vert. Puis un test sur une base neuve doit passer : base en panne, tout échouerait,
+# et chaque mutant passerait pour détecté.
+mutants-witness BASE="origin/main" *ARGS="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    list="$({{just_executable()}} mutants-list "{{BASE}}" {{ARGS}})"
+    crates="$(sed -nE 's|^crates/([^/]+)/.*|\1|p' <<<"$list" | sort -u)"
+    if [ -z "$crates" ]; then echo "mutants-witness : aucune crate à muter" >&2; exit 1; fi
+    for crate in $crates; do
+        echo "témoin : $crate compile seule"
+        cargo nextest run --locked --cargo-quiet --no-run -p "$crate"
+    done
     cargo nextest run --locked --cargo-quiet -p store --test database
 
 # Test de mutation sur le seul code Rust modifié depuis BASE (P2-T2a, job CI `mutants`) : cargo-mutants change le code

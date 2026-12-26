@@ -678,8 +678,9 @@ fn ac_p2_t22l_mutation_parts_follow_diff_size() -> TestResult {
     Ok(())
 }
 
-/// P2-T22m : une part ne rejoue plus tous les tests sans mutant (`check` le fait sur la même PR), mais garde deux
-/// protections : un essai témoin sur la base avant les mutants (base en panne = tous les tests échouent = tous les mutants
+/// P2-T22m : une part ne rejoue plus tous les tests sans mutant (`check` le fait sur la même PR), mais garde trois
+/// protections : chaque crate à muter compile seule sans mutant (sinon tous seraient « non viables », et le job vert), un
+/// essai témoin sur la base (base en panne = tous les tests échouent = tous les mutants
 /// « détectés » à tort) et un délai fixe très large (un mutant arrêté par le délai compte comme détecté).
 #[test]
 fn ac_p2_t22m_mutation_without_baseline_keeps_a_witness() -> TestResult {
@@ -689,14 +690,18 @@ fn ac_p2_t22m_mutation_without_baseline_keeps_a_witness() -> TestResult {
     let run = mutants
         .find("run: just mutants-diff \"origin/$BASE_REF\" --in-place --baseline=skip --timeout 1800 $SHARD\n")
         .ok_or("mutants : sans passage à blanc, délai fixe de 30 min")?;
-    let witness = "      - if: steps.part.outputs.count != '0'\n        run: just mutants-witness\n";
+    let witness =
+        "      - if: steps.part.outputs.count != '0'\n        run: just mutants-witness \"origin/$BASE_REF\" $SHARD\n";
     assert!(mutants.find(witness).ok_or("essai témoin absent")? < run, "essai témoin avant les mutants");
     assert!(job(&ci, "check").ok_or("job check absent")?.contains("- run: just test\n"), "`check` joue tous les tests");
     let justfile = fs::read_to_string(root.join("justfile"))?;
+    let recipe =
+        justfile.split("\nmutants-witness BASE").nth(1).and_then(|r| r.split("\n\n").next()).unwrap_or_default();
     assert!(
-        justfile
-            .contains("\nmutants-witness:\n    cargo nextest run --locked --cargo-quiet -p store --test database\n")
+        recipe.contains("cargo nextest run --locked --cargo-quiet --no-run -p \"$crate\"\n"),
+        "chaque crate compile seule"
     );
+    assert!(recipe.ends_with("cargo nextest run --locked --cargo-quiet -p store --test database"), "essai sur la base");
     Ok(())
 }
 

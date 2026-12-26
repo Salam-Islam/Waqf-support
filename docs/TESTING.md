@@ -113,7 +113,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 - `check` : origine des actions → fmt → clippy → nextest (unitaires, propriétés, intégration sur PostgreSQL 18, dont la traçabilité) → cargo-deny ;
 - `gitleaks` ; `kani` (si `domain` ou l'outillage change, 6 runners, preuves réparties selon leur durée mesurée) ; `e2e` (Playwright, Chromium) ; `image` (image Docker et ses tests, puis contrat IMAP sur Dovecot) ;
 - `mutants` (**sur PR seulement**, 8 runners qui se partagent les mutants, 4 si la PR ajoute au plus 100 lignes de Rust hors `tests/`) : `just mutants-diff` mute le seul code Rust modifié par la PR et rejoue les tests des crates touchées.
-  Les tests sans mutant ne sont pas rejoués avant (`check` les joue sur la même PR : s'il est rouge, `mutants` ne prouve rien) ; un essai témoin vérifie d'abord la base (`just mutants-witness`).
+  Les tests sans mutant ne sont pas rejoués avant (`check` les joue sur la même PR : s'il est rouge, `mutants` ne prouve rien) ; `just mutants-witness` vérifie d'abord que chaque crate à muter compile seule et que la base répond.
   Un mutant manqué fait échouer le job, même si un autre mutant a dépassé le délai (la recette lit la liste des manqués, pas le seul code de sortie).
   Chaque mutant n'est confronté qu'aux tests de **sa** crate : un test rangé dans une autre crate ne compte pas. Le correctif est un test qui le détecte. Si le mutant ne change rien d'observable
   (par exemple un message de journal), on l'exclut dans la recette `mutants-diff` du `justfile` (`--exclude` ou `--exclude-re`), avec une ligne de commentaire qui dit pourquoi ;
