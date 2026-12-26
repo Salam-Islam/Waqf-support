@@ -280,7 +280,7 @@ mod tests {
     use domain::bot::graph::{BlockId, BlockKind, FlowId, GraphDraft};
     use domain::response::AllowedLinks;
 
-    use super::{Canvas, EXIT, HEAD, Names, WIDTH, draw};
+    use super::{Canvas, EXIT, HEAD, Names, Reader, WIDTH, draw};
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -327,6 +327,17 @@ mod tests {
             assert_eq!((a.id, a.y, a.x + WIDTH), (b.id, b.y, fr.width - b.x));
         }
         assert_eq!(ar.links.first().map(String::as_str), Some("M680 113C636 113 636 59 592 59"));
+        Ok(())
+    }
+
+    /// Une sortie sans nom connu garde son numéro, compté à partir de 1.
+    #[test]
+    fn ac_p5_t11_unnamed_exit_is_numbered() -> R {
+        let draft = testkit::bot::small("0190a8f0-0000-7000-8000-00000000000a")?;
+        let (i18n, names, id) = (crate::i18n::I18n::load()?, Names::default(), FlowId::new(1)?);
+        let flow = draft.graph().flows().first().ok_or("parcours")?;
+        let reader = Reader { graph: draft.graph(), flow, names: &names, tr: &i18n.of_address("fr") };
+        assert_eq!(reader.sub_exit(id, 1), "Sortie 2");
         Ok(())
     }
 
