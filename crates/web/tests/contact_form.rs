@@ -403,6 +403,17 @@ async fn ac_p5_t15_answers_never_block_the_request() -> R<()> {
         assert_eq!(row, (kept.into_iter().map(str::to_owned).collect(), lost), "{n}");
     }
     assert_eq!(requests(&pool).await?, 8);
+    // Ce que JSON admet et que la lecture refuse : demi-caractère, nombre immense, imbrication sans fin.
+    let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    for (n, raw) in (20..).zip([r#"[{"question":2,"value":"\ud83d"}]"#, r#"[1e999]"#, deep.as_str()]) {
+        let ready = desk.ready(n, &format!("192.0.2.{n}"), EMAIL).await?;
+        let body = with(&ready, "answers", "ICI").body.to_string().replace("\"ICI\"", raw);
+        let got = desk.stream(&ready, Body::from(body)).await?;
+        assert_eq!((got.status, &got.body), (StatusCode::ACCEPTED, &plain.body), "{n}");
+        let lost = sqlx::query_scalar("SELECT bot_answers_lost FROM conversations ORDER BY number DESC LIMIT 1");
+        assert!(lost.fetch_one(&pool).await?, "{n}");
+    }
+    assert_eq!(requests(&pool).await?, 11);
     Ok(())
 }
 

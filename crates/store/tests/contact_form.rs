@@ -1110,18 +1110,7 @@ async fn ac_p5_t4_trail_kept_with_the_request() -> TestResult {
     assert_eq!(bot_trail::read(&mut conn, 1, "1.9.0.w").await?, None);
 
     // Une version suivante, à l'instant donné ; l'ancienne reste acceptée 24 h, bornes comprises dans un seul sens.
-    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'a@example.org', 'A', 'admin')")
-        .bind(ADMIN)
-        .execute(&admin)
-        .await?;
-    sqlx::query(
-        "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, author_id, created_at)
-         SELECT 2, 'publish', languages, texts, content_digest, sha256('deux'), $1::uuid, to_timestamp(0) FROM bot_versions",
-    )
-    .bind(ADMIN)
-    .execute(&admin)
-    .await?;
-    sqlx::query("UPDATE bot_live SET version = 2").execute(&admin).await?;
+    replace_version(&admin, 0).await?;
     let day = i64::try_from(limits::BOT_TRAIL_KEPT.as_micros())?;
     for (n, ago, expected) in [(3, day - 1, known.clone()), (4, day, None)] {
         sqlx::query("UPDATE bot_versions SET created_at = 'epoch'::timestamptz + $1 * interval '1 microsecond' WHERE number = 2")
@@ -1229,9 +1218,15 @@ async fn ac_p5_t15_answers_kept_when_bot_stops() -> TestResult {
     assert_eq!(sent(1, from()).await?, titled, "bot arrêté");
     sqlx::query("UPDATE bot_live SET state = 'running'").execute(&admin).await?;
     assert_eq!(sent(2, None).await?, kept(None, None), "aucune version dite");
+    // Remplacée depuis un jour, puis à l'instant.
+    replace_version(&admin, now()?.as_unix_micros() - i64::try_from(limits::BOT_TRAIL_KEPT.as_micros())?).await?;
+    assert_eq!(sent(7, from()).await?, titled, "version périmée");
+    sqlx::query("UPDATE bot_versions SET created_at = to_timestamp(4000000000) WHERE number = 2")
+        .execute(&admin)
+        .await?;
     assert_eq!(sent(3, Some("0123456789abcdef.1.4.0.b".to_owned())).await?, kept(None, None), "version inconnue");
     // Illisible : même issue, jamais un refus.
-    let texts: String = sqlx::query_scalar("SELECT texts FROM bot_versions").fetch_one(&admin).await?;
+    let texts: String = sqlx::query_scalar("SELECT texts FROM bot_versions WHERE number = 1").fetch_one(&admin).await?;
     sqlx::query("UPDATE bot_versions SET texts = '{}'").execute(&admin).await?;
     assert_eq!(sent(4, from()).await?, kept(None, None), "version illisible");
     sqlx::query("UPDATE bot_versions SET texts = $1").bind(texts).execute(&admin).await?;
@@ -1244,7 +1239,7 @@ async fn ac_p5_t15_answers_kept_when_bot_stops() -> TestResult {
     assert_eq!(shown(&pool, before).await?, (vec![(None, "Amina".to_owned(), true)], false));
     let followed: i64 =
         sqlx::query_scalar("SELECT count(*) FROM bot_answers WHERE version = 1").fetch_one(&admin).await?;
-    assert_eq!(followed, 7, "la version connue reste dite, même hors service");
+    assert_eq!(followed, 9, "la version connue reste dite, même hors service");
     Ok(())
 }
 
@@ -1264,5 +1259,23 @@ async fn ac_p5_t15_answers_tell_a_resend() -> TestResult {
     }
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_answers").fetch_one(&admin).await?;
     assert_eq!(count, 1);
+    Ok(())
+}
+
+/// Met en service une version 2, copie de la première, créée à l'instant donné (microsecondes).
+async fn replace_version(admin: &PgPool, at: i64) -> TestResult {
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'a@example.org', 'A', 'admin')")
+        .bind(ADMIN)
+        .execute(admin)
+        .await?;
+    sqlx::query(
+        "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, author_id, created_at)
+         SELECT 2, 'publish', languages, texts, content_digest, sha256('deux'), $1::uuid, 'epoch'::timestamptz + $2 * interval '1 microsecond' FROM bot_versions",
+    )
+    .bind(ADMIN)
+    .bind(at)
+    .execute(admin)
+    .await?;
+    sqlx::query("UPDATE bot_live SET version = 2").execute(admin).await?;
     Ok(())
 }

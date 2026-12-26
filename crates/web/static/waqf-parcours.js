@@ -39,7 +39,7 @@
   // La réponse, ou `null` si le serveur la refuserait.
   const read = (field) => {
     const kind = field.dataset.sorte;
-    let text = field.value.replace(/[\u2028\u2029]/g, "\n").replace(/(?![\n\t])\p{Cc}|[\u202A-\u202E\u2066-\u2069]/gu, "").trim();
+    let text = field.value.replace(/[\u2028\u2029]/g, "\n").replace(/(?![\n\t])\p{Cc}|[\p{Cs}\u202A-\u202E\u2066-\u2069]/gu, "").trim();
     if (kind !== "court" && kind !== "long") text = text.replace(/[\u200E\u200F\u061C]/g, "").trim();
     return /[^\s\p{C}\p{DI}\u2800]/u.test(text) && fits[kind](text) ? text : null;
   };

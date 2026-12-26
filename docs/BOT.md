@@ -552,7 +552,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
   branche quittée ne partent pas.
 - Quitter la page ou changer de langue avec des réponses tapées avertit, comme le formulaire le fait pour le message.
 - À l'envoi, le formulaire les montre ; la personne peut en retirer une. Elles comptent dans l'empreinte qui reconnaît un renvoi.
-- L'agent les voit en tête de la demande, « déclarées par le visiteur », comme du texte. Elles suivent la demande : anonymisation, effacement
+- L'agent les voit en tête de la demande, « déclarées par le visiteur », comme du texte. Elles suivent la demande : anonymisation (**Prévu**, P2-T8b5), effacement
   d'un contact, export d'une personne, export complet. La base garde le numéro de la question, jamais son intitulé, lu dans la version.
 - Jamais dans un journal, un compteur, une adresse, un email d'alerte ni l'objet de la demande.
 - Une réponse refusée par le serveur ne bloque pas la demande : elle est écartée, et l'agent voit « une réponse n'a pas pu être lue ».

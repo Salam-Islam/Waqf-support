@@ -110,7 +110,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-BOT-20 | P5-T15 | `ac_p5_t15_answer_markup_inert` (`e2e/`, parcours et formulaire) ; chez l'agent : `ac_p5_t15_agent_reads_the_answers` |
 | AC-BOT-21 | P5-T15 | `ac_p5_t15_forged_answer_dropped_request_kept`, `ac_p5_t15_forged_answers_dropped` |
 | AC-BOT-22 | P5-T5 | `ac_p5_t5_preview_same_screens_as_public` (à écrire) |
-| AC-BOT-23 | P5-T15 | `ac_p5_t15_answers_erased_with_request` |
+| AC-BOT-23 | P5-T15 | `ac_p5_t15_answers_erased_with_request` (contact effacé) ; demande anonymisée : avec P2-T8b5 |
 | AC-BOT-24 | P5-T7 | `ac_p5_t7_undo_all_restores_graph` (à écrire) |
 | AC-BOT-25 | P5-T16 | `ac_p5_t16_list_entry_once_no_conversation` (à écrire) |
 | AC-BOT-26 | P5-T7 | `ac_p5_t7_offline_gestures_applied_once` (à écrire) |

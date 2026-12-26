@@ -29,6 +29,7 @@ use domain::ports::{BlobError, SecretRng};
 use domain::proof_of_work::{Difficulty, issue};
 use domain::{EmailAddress, Timestamp, limits};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 use store::contact_form::Creation;
 use store::conversation::RepoError;
@@ -351,11 +352,11 @@ struct Sent {
     /// Parcours du bot suivi avant d'écrire (P5-T4c2), absent si la personne n'en vient pas.
     #[serde(default)]
     from: Option<String>,
-    /// Sorties prises dans le parcours et réponses du visiteur (P5-T15c), de toute forme : mal écrites, elles s'écartent.
-    #[serde(default)]
-    path: Value,
-    #[serde(default)]
-    answers: Value,
+    /// Lus à part, par `joined` : mal écrits, même en JSON, ils ne font pas refuser la demande.
+    #[serde(default, rename = "path")]
+    _path: IgnoredAny,
+    #[serde(default, rename = "answers")]
+    _answers: IgnoredAny,
     /// Champ caché du formulaire : vide chez une vraie personne.
     #[serde(default)]
     website: String,
@@ -366,6 +367,15 @@ struct Sent {
     files: Vec<Announced>,
 }
 
+/// Sorties prises dans le parcours et réponses du visiteur (P5-T15), de toute forme.
+#[derive(Deserialize)]
+struct Journey {
+    #[serde(default)]
+    path: Value,
+    #[serde(default)]
+    answers: Value,
+}
+
 /// Une réponse au bot : numéro de la question, et saisie.
 #[derive(Deserialize)]
 struct Answered {
@@ -373,7 +383,9 @@ struct Answered {
     value: String,
 }
 
-fn joined(path: &Value, answers: Value) -> Joined {
+fn joined(json: &[u8]) -> Joined {
+    // `IgnoredAny` saute ce que `Value` refuse (demi-caractère, nombre immense, imbrication) : une réponse perdue, pas la demande.
+    let Ok(Journey { path, answers }) = serde_json::from_slice(json) else { return Joined::parse(None, [None]) };
     let answers = match answers {
         Value::Null => Vec::new(),
         Value::Array(answers) => answers,
@@ -479,8 +491,8 @@ async fn admit(
     let sent: Sent = serde_json::from_slice(&json).map_err(|_| No::Refused)?;
     let key = headers.get(IDEMPOTENCY_KEY).and_then(|v| v.to_str().ok()).ok_or(No::Refused)?;
     let key = IdempotencyKey::parse(key).map_err(|_| No::Refused)?;
-    let Sent { email, message, locale, product, from, path, answers, website: trap, challenge, solution, files } = sent;
-    let joined = joined(&path, answers);
+    let Sent { email, message, locale, product, from, website: trap, challenge, solution, files, .. } = sent;
+    let joined = joined(&json);
     let submission = Submission { email, message, locale, product, from, joined, trap, challenge, solution };
     let request = submission.admit(&desk.form.disposable, &desk.key)?;
     let files = AnnouncedFiles::parse(files.into_iter().map(|Announced { name, size }| (name, size)).collect())?;
