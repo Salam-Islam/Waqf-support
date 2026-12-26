@@ -975,6 +975,8 @@ pub const BOT_LIST_EXPORT_BATCH: usize = 500;
 pub const BOT_LIST_EXPORTS_AT_ONCE: usize = 1;
 /// Entrées d'une liste : bien au-delà d'un usage normal, pour qu'un robot patient ne remplisse pas le disque. Pleine, elle refuse.
 pub const BOT_LIST_ENTRIES_MAX: usize = 50_000;
+/// À partir d'ici, l'écran « Listes » prévient l'équipe : 90 %, le temps de supprimer ou de changer de liste.
+pub const BOT_LIST_NEARLY_FULL: usize = 45_000;
 /// Email d'une entrée, gardé 24 mois après l'envoi ; entrée faite ou écartée, 36 mois après ce geste (BOT §17). En jours pleins,
 /// années bissextiles comprises : jamais effacé avant l'heure.
 pub const BOT_LIST_EMAIL_KEEP: Duration = Duration::from_hours(731 * 24);

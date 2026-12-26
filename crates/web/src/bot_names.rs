@@ -1,13 +1,14 @@
-//! Ce que le bot cite sans le porter (titres des réponses et des articles, libellés des étiquettes et des produits), lu en base une fois
+//! Ce que le bot cite sans le porter (titres des réponses et des articles, libellés des étiquettes et des produits, noms des listes), lu en base une fois
 //! puis nommé dans la langue de l'écran.
 
 use std::collections::BTreeMap;
 
 use domain::bot::graph::{BlockKind, Graph};
-use domain::{ArticleId, Locale, ResponseId};
+use domain::bot::list::ListName;
+use domain::{ArticleId, BotListId, Locale, ResponseId};
 use kb::bot_format::CitedResponse;
 use sqlx::PgConnection;
-use store::{articles, catalogue, responses, tags};
+use store::{articles, bot_lists, catalogue, responses, tags};
 
 use crate::bot_canvas::Names;
 use crate::conversation_page::label_in;
@@ -19,6 +20,7 @@ pub(crate) struct Cited {
     pub(crate) tags: Vec<tags::CatalogueTag>,
     pub(crate) products: Vec<catalogue::CatalogueItem>,
     pub(crate) articles: Vec<(ArticleId, Locale, String)>,
+    pub(crate) lists: Vec<(BotListId, ListName)>,
 }
 
 /// Le titre de chaque article dans la langue de l'écran, sinon en français, sinon dans la première.
@@ -75,7 +77,8 @@ impl Cited {
         let blocks = graphs.iter().flat_map(|graph| graph.flows()).flat_map(|flow| &flow.blocks);
         let cited: Vec<ArticleId> = blocks.filter_map(|block| article(&block.kind)).collect();
         let articles = articles::live_titles(conn, &cited).await?;
-        Ok(Self { responses, tags, products, articles })
+        let lists = bot_lists::names(conn).await?;
+        Ok(Self { responses, tags, products, articles, lists })
     }
 
     pub(crate) fn names(self, tr: &Tr<'_>) -> Names {
@@ -94,6 +97,7 @@ impl Cited {
                 .map(|p| (p.code.as_str().to_owned(), label_in(&p.labels, tr.lang()).to_owned()))
                 .collect(),
             articles: titles(self.articles, tr.lang()),
+            lists: self.lists.into_iter().map(|(id, name)| (id, name.as_str().to_owned())).collect(),
         }
     }
 }

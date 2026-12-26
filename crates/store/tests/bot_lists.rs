@@ -687,6 +687,44 @@ async fn ac_p5_t16_unlisted_entry_refused_whole() -> R {
     Ok(())
 }
 
+/// La liste où range la version en ligne se signale, même le bot arrêté ; une liste presque pleine aussi, doublons compris.
+#[tokio::test]
+async fn ac_p5_t16_lists_say_online_and_nearly_full() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
+    testkit::bot::raw_listing(&admin).await?;
+    let app = as_app(&admin).await?;
+    let other = "0193b5f0-0000-7000-8000-0000000000d2";
+    sqlx::query("INSERT INTO bot_lists (id, name, created_at) VALUES ($1::uuid, 'Mots', to_timestamp(0))")
+        .bind(other)
+        .execute(&admin)
+        .await?;
+    let fill = "INSERT INTO bot_list_entries (list_id, bot_version, bot_at, locale, created_at, status_since)
+                SELECT $1::uuid, 1, '1.4.0', 'fr', to_timestamp(0), to_timestamp(0) FROM generate_series(1, $2)";
+    let nearly = i32::try_from(limits::BOT_LIST_NEARLY_FULL)?;
+    sqlx::query(fill).bind(other).bind(nearly - 1).execute(&admin).await?;
+    let read = async || -> R<Vec<(String, bool, i64, bool)>> {
+        let lists = bot_lists::lists(&mut *app.acquire().await?).await?;
+        Ok(lists.iter().map(|l| (l.name.as_str().to_owned(), l.online, l.entries, l.nearly_full())).collect())
+    };
+    let before = [("Idées".to_owned(), true, 0, false), ("Mots".to_owned(), false, i64::from(nearly) - 1, false)];
+    assert_eq!(read().await?, before);
+    sqlx::query(fill).bind(other).bind(1).execute(&admin).await?;
+    sqlx::query("UPDATE bot_live SET state = 'stopped'").execute(&admin).await?;
+    let after = [("Idées".to_owned(), true, 0, false), ("Mots".to_owned(), false, i64::from(nearly), true)];
+    assert_eq!(read().await?, after);
+    // Archivée, elle refuse déjà. Une version illisible ne ferme pas l'écran.
+    sqlx::query("UPDATE bot_lists SET archived_at = now() WHERE id = $1::uuid").bind(other).execute(&admin).await?;
+    sqlx::query("ALTER TABLE bot_versions DISABLE TRIGGER USER").execute(&admin).await?;
+    sqlx::query("UPDATE bot_versions SET texts = 'abîmé'").execute(&admin).await?;
+    let after = [("Idées".to_owned(), false, 0, false), ("Mots".to_owned(), false, i64::from(nearly), false)];
+    assert_eq!(read().await?, after);
+    let names = bot_lists::names(&mut *app.acquire().await?).await?;
+    let mut names: Vec<_> = names.iter().map(|(id, name)| (id.as_uuid().to_string(), name.as_str())).collect();
+    names.sort_unstable();
+    assert_eq!(names, [(testkit::bot::LIST.to_owned(), "Idées"), (other.to_owned(), "Mots")]);
+    Ok(())
+}
+
 /// Une liste pleine refuse, l'autre reçoit encore.
 #[tokio::test]
 async fn ac_p5_t16_full_list_refuses() -> R {

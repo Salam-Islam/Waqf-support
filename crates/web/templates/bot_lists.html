@@ -18,6 +18,11 @@
 <a href="{{ l.href }}"{% if l.here %} class="ici" aria-current="page"{% endif %}><bdi>{{ l.name }}</bdi>{% if l.archived %} ({{ tr.msg("lists-archived") }}){% endif %}{% if l.unread > 0 %} · {{ tr.with("lists-unread", l.unread) }}{% endif %}</a>
 {%- endif %}{% endfor %}
 </nav>
+{%- for l in lines %}{% if let Some(entries) = l.nearly_full %}
+<div class="warnings"><p><bdi>{{ l.name }}</bdi> : {{ tr.with("lists-nearly-full", *entries) }}</p></div>
+{%- endif %}{% if l.online && l.archived %}
+<div class="warnings"><p><bdi>{{ l.name }}</bdi> : {{ tr.msg("lists-online-archived") }}</p></div>
+{%- endif %}{% endfor %}
 <form class="entrees-cherche" role="search" method="get" action="/bot/lists">
 {%- if let Some(id) = here %}
 <input type="hidden" name="list" value="{{ id }}">
@@ -76,12 +81,15 @@
 <button class="btn-2">{{ tr.msg("lists-rename") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></button>
 </form>
 <form hx-post="/bot/lists/{{ l.id }}/{% if l.archived %}restore{% else %}archive{% endif %}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
-<button class="btn-3">{% if l.archived %}{{ tr.msg("lists-restore") }}{% else %}{{ tr.msg("lists-archive") }}{% endif %} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></button>
+<button class="btn-3"{% if l.online && !l.archived %} aria-describedby="en-ligne-{{ l.id }}"{% endif %}>{% if l.archived %}{{ tr.msg("lists-restore") }}{% else %}{{ tr.msg("lists-archive") }}{% endif %} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></button>
 </form>
 {%- if l.archived %}
 <a href="/bot/lists?list={{ l.id }}">{{ tr.msg("lists-see") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></a>
 {%- endif %}
 </div>
+{%- if l.online && !l.archived %}
+<p class="hint" id="en-ligne-{{ l.id }}">{{ tr.msg("lists-online") }}</p>
+{%- endif %}
 {%- endfor %}
 <p class="hint">{{ tr.msg("lists-manage-help") }}</p>
 </div>

@@ -223,6 +223,24 @@ async fn ac_p2_t34_refusal_names_the_field() -> R {
     Ok(())
 }
 
+/// Avant qu'un visiteur laisse une idée au bot, la politique dit ce qui en est gardé, dans les trois langues.
+#[tokio::test]
+async fn ac_p5_t16_policy_covers_the_lists() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = account(&pool, "admin", 1).await?;
+    post(&app, &admin, &filled("0", &[])).await?;
+    for (lang, shown) in [
+        ("fr", ["Une idée ou une correction envoyée par le bot", "24 mois", "36 mois"]),
+        ("en", ["An idea or a correction sent through the bot", "24 months", "36 months"]),
+        ("ar", ["فكرة أو تصحيح ترسلونه عبر الروبوت", "24 شهرا", "36 شهرا"]),
+    ] {
+        let html = get(&app, &format!("/privacy/{lang}"), "").await?.2;
+        assert!(shown.iter().all(|said| html.contains(said)), "{lang} : {html}");
+    }
+    Ok(())
+}
+
 /// La page ne promet que les durées en vigueur : « rien n'est supprimé » tant que rien n'est réglé.
 #[tokio::test]
 async fn ac_p2_t34_policy_states_the_periods_in_force() -> R {
@@ -239,6 +257,8 @@ async fn ac_p2_t34_policy_states_the_periods_in_force() -> R {
         "90 jours après le dernier échange",
         "180 jours",
         "35 jours au plus",
+        "24 mois après l&#39;envoi",
+        "36 mois après que nous l&#39;avons traitée",
     ] {
         assert!(html.contains(shown), "{shown} : {html}");
     }

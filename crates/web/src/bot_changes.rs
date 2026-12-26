@@ -164,6 +164,7 @@ fn identity(kind: &BlockKind) -> String {
     }
     match kind {
         BlockKind::Article { article, .. } => article.as_uuid().to_string(),
+        BlockKind::List { list, .. } => list.as_uuid().to_string(),
         BlockKind::Mark { set: Filing::Tag(tag), .. } => tag.as_uuid().to_string(),
         BlockKind::Mark { set: Filing::Product(product), .. } => product.as_str().to_owned(),
         BlockKind::Mark { set: Filing::Priority(priority), .. } => priority.as_str().to_owned(),
@@ -240,6 +241,9 @@ impl Side<'_> {
             facts.push(self.fact(About::Name, "bot-log-name", name.as_str().to_owned()));
             facts.push(self.fact(About::Asked, "bot-log-asked", tr.msg(asked)));
             facts.extend(each(About::Fallback, &tr.msg("bot-log-fallback"), fallback, |t| t.as_str().to_owned()));
+        }
+        if let (BlockKind::List { .. }, Some(name)) = (kind, reader.name(block)) {
+            facts.push(self.keyed(About::Held, "bot-log-list", name, identity(kind)));
         }
         let text = tr.msg("bot-log-text");
         if let Some(texts) = kind.text() {
@@ -481,6 +485,31 @@ mod tests {
         let (before, after) = (with("0193b5f0-0000-7000-8000-0000000000a2")?, with(KNOWN)?);
         let found = flat(&changes(Some(before.shown()), after.shown(), &names, &i18n.of_address("fr")));
         assert_eq!(found, ["Article « Créer un compte » / bot-log-changed / Contenu : Introuvable > Créer un compte"]);
+        Ok(())
+    }
+
+    /// Deux listes de même nom restent deux listes, et le bloc dit laquelle il remplit.
+    #[test]
+    fn ac_p5_t16_history_names_the_list() -> R {
+        const KNOWN: &str = "0193b5f0-0000-7000-8000-0000000000b1";
+        let with = |list: &str| {
+            let blocks = format!(
+                r#"{{"id":1,"type":"start","next":2}},{{"id":2,"type":"list","list":"{list}","text":{{"fr":"Merci."}}}}"#
+            );
+            content(&flow(1, "Un", DEFAULT, &blocks), "")
+        };
+        let i18n = crate::i18n::I18n::load()?;
+        let mut names = Names::default();
+        names.lists.insert(domain::BotListId::parse(KNOWN)?, "Idées".to_owned());
+        let (before, after) = (with("0193b5f0-0000-7000-8000-0000000000b2")?, with(KNOWN)?);
+        let found = flat(&changes(Some(before.shown()), after.shown(), &names, &i18n.of_address("fr")));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found.iter().all(|line| line.ends_with("Liste : Introuvable > Idées")), "{found:?}");
+        names.lists.insert(domain::BotListId::parse("0193b5f0-0000-7000-8000-0000000000b2")?, "Idées".to_owned());
+        let same = flat(&changes(Some(before.shown()), after.shown(), &names, &i18n.of_address("fr")));
+        let [line] = same.as_slice() else { return Err(format!("{same:?}").into()) };
+        let (old, new) = line.split_once("Liste : ").and_then(|(_, said)| said.split_once(" > ")).ok_or("écart")?;
+        assert!(old != new && old.contains("Idées") && new.contains("Idées"), "{line}");
         Ok(())
     }
 

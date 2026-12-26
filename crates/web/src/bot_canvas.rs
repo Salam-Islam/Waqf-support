@@ -11,7 +11,7 @@ use domain::bot::graph::layout::layout;
 use domain::bot::graph::{Block, BlockId, BlockKind, Filing, Flow, FlowId, FlowKind, Graph};
 use domain::bot::{Message, Piece, Texts};
 use domain::conversation::Priority;
-use domain::{ArticleId, Locale, ResponseId, TagId};
+use domain::{ArticleId, BotListId, Locale, ResponseId, TagId};
 
 use crate::bot_faults::{Faults, Told};
 use crate::bot_layers::{Mark, Shades};
@@ -53,6 +53,7 @@ pub(crate) struct Names {
     pub(crate) articles: BTreeMap<ArticleId, String>,
     /// Langues où il a une page en ligne.
     pub(crate) pages: BTreeMap<ArticleId, Vec<Locale>>,
+    pub(crate) lists: BTreeMap<BotListId, String>,
 }
 
 /// Morceau d'un texte.
@@ -97,7 +98,7 @@ pub(crate) struct Card {
     pub(crate) height: usize,
     pub(crate) icon: &'static str,
     pub(crate) kind: String,
-    /// Nom de la réponse que demande une question.
+    /// Nom de la réponse que demande une question, ou de la liste où le bloc range.
     pub(crate) name: Option<String>,
     /// Vide avec `has_body` : texte à écrire.
     pub(crate) body: Vec<Part>,
@@ -200,6 +201,14 @@ impl<'a> Reader<'a> {
         self.tr.msg("canvas-lost")
     }
 
+    /// Le nom que porte un bloc en plus de ce qu'il dit : la réponse que demande une question, la liste où ranger.
+    pub(crate) fn name(&self, block: &Block) -> Option<String> {
+        match &block.kind {
+            BlockKind::List { list, .. } => Some(self.names.lists.get(list).cloned().unwrap_or_else(|| self.lost())),
+            kind => kind.asks().then(|| self.question(block.id)),
+        }
+    }
+
     fn filing(&self, set: &Filing) -> String {
         let (key, value) = match set {
             Filing::Tag(id) => ("canvas-tag", self.names.tags.get(id).cloned()),
@@ -263,8 +272,8 @@ impl<'a> Reader<'a> {
     /// Un bloc en une ligne : sa sorte, puis le début de ce qu'il dit.
     pub(crate) fn title(&self, block: &Block) -> String {
         let kind = self.face(&block.kind).1;
-        let said = if block.kind.asks() {
-            self.question(block.id)
+        let said = if let Some(name) = self.name(block) {
+            name
         } else {
             match self.body(&block.kind) {
                 None => return kind,
@@ -306,7 +315,7 @@ impl<'a> Reader<'a> {
     fn card(&self, block: &Block, told: Option<&Told>, mark: Option<&Mark>) -> Card {
         let kind = &block.kind;
         let (icon, kind_name) = self.face(kind);
-        let name = if kind.asks() { Some(self.question(block.id)) } else { None };
+        let name = self.name(block);
         let (body, targets) = (self.body(kind), kind.exits());
         let exits: Vec<Exit> = self
             .exits(kind)

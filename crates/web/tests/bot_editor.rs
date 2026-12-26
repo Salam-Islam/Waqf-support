@@ -272,6 +272,34 @@ async fn ac_p5_t15_article_block_shows_its_live_title() -> R {
     Ok(())
 }
 
+/// Un bloc « Ajouter à une liste » nomme sa liste, archivée ou non, dans le parcours et dans sa fiche.
+#[tokio::test]
+async fn ac_p5_t16_list_block_names_its_list() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    seed(&pool, agent).await?;
+    let to_list = r#"{"id":10,"type":"list","text":{"fr":"Merci."},"list":"0193b5f0-0000-7000-8000-0000000000d1"}"#;
+    sqlx::query("UPDATE bot_draft SET plan = $1")
+        .bind(PLAN.replace(r#"{"id":10,"type":"team"}"#, to_list))
+        .execute(&pool)
+        .await?;
+    let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
+    assert!(block(&html, 10)?.contains("Introuvable") && sheet(&html, 10)?.contains("Introuvable"), "{html}");
+    sqlx::query(
+        "INSERT INTO bot_lists (id, name, created_at, archived_at)
+         VALUES ('0193b5f0-0000-7000-8000-0000000000d1', 'Idées <b>', now(), now())",
+    )
+    .execute(&pool)
+    .await?;
+    let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
+    let named = "<bdi>Idées &#60;b&#62;</bdi>";
+    assert!(block(&html, 10)?.contains(named), "{html}");
+    let sheet = sheet(&html, 10)?;
+    assert!(sheet.contains("Range les réponses dans") && sheet.contains("Idées &#60;b&#62;"), "{sheet}");
+    Ok(())
+}
+
 /// AC-BOT-15 : un texte, un nom ou un libellé qui contient du balisage se lit tel quel.
 #[tokio::test]
 async fn ac_p5_t11_block_text_never_markup() -> R {
