@@ -14,6 +14,7 @@ use domain::conversation::Priority;
 use domain::{ArticleId, Locale, ResponseId, TagId};
 
 use crate::bot_faults::{Faults, Told};
+use crate::bot_layers::{Mark, Shades};
 use crate::i18n::Tr;
 
 /// Largeur d'un bloc, puis vide entre deux colonnes, entre deux blocs d'une colonne, et autour du dessin.
@@ -25,8 +26,8 @@ const EDGE: usize = 40;
 const HEAD: usize = 33;
 const BODY: usize = 52;
 const EXIT: usize = 28;
-/// Ce qui est à corriger, sous le texte.
-const FAULT: usize = 28;
+/// Ce que dit la couche choisie, puis ce qui est à corriger, sous le texte.
+const NOTE: usize = 28;
 const FOOT: usize = 5;
 /// D'une colonne à la suivante ; les deux marges ; bloc sans texte ni sortie nommée.
 const STEP: usize = WIDTH + GAP;
@@ -50,6 +51,8 @@ pub(crate) struct Names {
     pub(crate) products: BTreeMap<String, String>,
     /// Par original ; un article sans page en ligne manque.
     pub(crate) articles: BTreeMap<ArticleId, String>,
+    /// Langues où il a une page en ligne.
+    pub(crate) pages: BTreeMap<ArticleId, Vec<Locale>>,
 }
 
 /// Morceau d'un texte ; `cited` : le nom d'une réponse du visiteur, à la place de sa valeur.
@@ -84,6 +87,8 @@ pub(crate) struct Card {
     pub(crate) address: Option<String>,
     /// Première chose à corriger dans ce bloc, et combien d'autres.
     pub(crate) fault: Option<(String, usize)>,
+    /// Ce que dit la couche choisie.
+    pub(crate) mark: Option<Mark>,
     /// Sorties nommées ; un bloc à une seule suite n'en a pas.
     pub(crate) exits: Vec<Exit>,
     /// Où mène la suite d'un bloc qui n'en a qu'une, sans nom.
@@ -279,7 +284,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Le bloc sans sa place.
-    fn card(&self, block: &Block, told: Option<&Told>) -> Card {
+    fn card(&self, block: &Block, told: Option<&Told>, mark: Option<&Mark>) -> Card {
         let kind = &block.kind;
         let (icon, kind_name) = self.face(kind);
         let name = if kind.asks() { Some(self.question(block.id)) } else { None };
@@ -295,8 +300,8 @@ impl<'a> Reader<'a> {
         let has_body = body.is_some();
         let errors = told.map_or(&[][..], |told| told.errors.as_slice());
         let fault = errors.first().map(|first| (first.clone(), errors.len() - 1));
-        let height =
-            BARE + if has_body { BODY } else { 0 } + if fault.is_some() { FAULT } else { 0 } + exits.len() * EXIT;
+        let notes = usize::from(fault.is_some()) + usize::from(mark.is_some());
+        let height = BARE + if has_body { BODY } else { 0 } + notes * NOTE + exits.len() * EXIT;
         Card {
             id: block.id.get(),
             x: 0,
@@ -309,6 +314,7 @@ impl<'a> Reader<'a> {
             has_body,
             address: kind.outside().map(|(_, url)| url.trim_start_matches("https://").to_owned()),
             fault,
+            mark: mark.cloned(),
             exits,
             leads,
             next: next.join(" "),
@@ -372,12 +378,14 @@ fn lanes(links: &[&Link], gaps: &[(usize, usize)]) -> BTreeMap<BlockId, usize> {
 }
 
 /// Le parcours dessiné : une colonne par étape, chaque colonne centrée.
-pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults) -> Option<Canvas> {
+pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades) -> Option<Canvas> {
     let Reader { graph, flow, tr, .. } = reader;
     let mut placed: Vec<_> = layout(graph, flow.id)?
         .into_iter()
         .zip(&flow.blocks)
-        .map(|((_, cell), block)| (cell, reader.card(block, faults.blocks.get(&block.id)), block))
+        .map(|((_, cell), block)| {
+            (cell, reader.card(block, faults.blocks.get(&block.id), shades.marks.get(&block.id)), block)
+        })
         .collect();
     placed.sort_by_key(|(cell, ..)| *cell);
     // Bas de chaque colonne, avant de la centrer.
@@ -463,7 +471,7 @@ mod tests {
         let i18n = crate::i18n::I18n::load()?;
         let (names, tr) = (Names::default(), i18n.of_address(lang));
         let reader = Reader::new(draft.graph(), FlowId::new(1)?, &names, &tr).ok_or("parcours inconnu")?;
-        Ok(draw(&reader, faults).ok_or("sans dessin")?)
+        Ok(draw(&reader, faults, &crate::bot_layers::Shades::default()).ok_or("sans dessin")?)
     }
 
     /// Un lien passe derrière un bloc : points de chaque trait, un tous les vingtièmes. Un bout de lien touche le bord, sans entrer.

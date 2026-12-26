@@ -1924,6 +1924,27 @@ fault-sub-called-once = Ce sous-parcours ne sert qu’une fois
 fault-sub-unused = Ce sous-parcours ne sert pas
 fault-sub-exit-unused = Une sortie de ce sous-parcours ne sert pas
 
+# Couches du dessin : traductions, changements (P5-T11d).
+layer-title = Montrer
+layer-texts = Textes
+layer-translations = Traductions
+layer-changes = Changements
+layer-translated = Traduit
+layer-missing = Manque : { $v }
+layer-late = À revoir : { $v }
+layer-missing-count = Blocs à traduire : { $v }.
+layer-late-count = Traductions à revoir, le texte d’origine a changé : { $v }.
+layer-all-translated = Tous les textes de ce parcours sont traduits.
+layer-age-unknown = On ne sait pas si les traductions des réponses suivent encore l’original.
+layer-never-online = Rien n’est encore en ligne : tout est nouveau.
+layer-not-comparable = Comparaison impossible : un des textes de la bibliothèque ne se lit plus.
+layer-no-change = Aucun changement depuis la dernière mise en ligne.
+layer-change-count = Changements depuis la dernière mise en ligne : { $v }.
+layer-elsewhere = Ailleurs que sur ces blocs : { $v }
+layer-added = Ajouté
+layer-changed = Modifié
+layer-changed-what = Modifié : { $v }
+
 # Listes sans demande (P5-T16c)
 lists-title = Listes
 lists-intro = Ce que les visiteurs envoient au bot sans attendre de réponse : une idée, une correction, une offre d’aide.

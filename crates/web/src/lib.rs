@@ -27,6 +27,7 @@ mod bot_entries;
 mod bot_entry;
 mod bot_faults;
 mod bot_history;
+mod bot_layers;
 mod bot_lists;
 mod bot_names;
 mod bot_page;

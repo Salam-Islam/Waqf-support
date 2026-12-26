@@ -11,7 +11,7 @@ const token = randomBytes(32);
 
 function sql(input: string) {
   const args = ["compose", "-f", "deploy/dev/compose.yaml", "exec", "-T", "postgres", "psql", "-qAtX", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "waqf_e2e_formulaire"];
-  execFileSync("docker", args, { cwd: path.resolve(__dirname, "../.."), input });
+  return execFileSync("docker", args, { cwd: path.resolve(__dirname, "../.."), input }).toString().trim();
 }
 
 test.describe.configure({ mode: "serial" });
@@ -450,6 +450,64 @@ test("ac_p5_t11_errors_and_long_links_e2e", async ({ page, context }, info) => {
       await expect(page.locator("#fiche-3")).toBeFocused();
     }
   });
+  expect(problems).toEqual([]);
+});
+
+test("ac_p5_t11_layers_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const said = (text: string) => ({ fr: text, ar: "نص" });
+  const choices = (next: number) => [{ label: said("Accès"), next: 3 }, { label: said("Autre"), next }];
+  const start = { id: 1, type: "start", next: 2 };
+  const rest = [{ id: 3, type: "message", text: said("Un instant."), next: 4 }, { id: 4, type: "team" }];
+  const before = [start, { id: 2, type: "buttons", text: said("Quel souci ?"), buttons: choices(4) }, ...rest];
+  const after = [
+    start,
+    { id: 2, type: "buttons", text: said("Quel est votre besoin ?"), buttons: choices(5) },
+    ...rest,
+    { id: 5, type: "message", text: { fr: "Une personne vous répond." }, next: 4 },
+  ];
+  const live = sql("SELECT coalesce(version::text, 'NULL') FROM bot_live;");
+  // Numéro à part, comme dans `historique.spec.ts` : la base est commune.
+  const texts = JSON.stringify({ format: 3, flows: [{ id: 1, name: "Essai", kind: "default", blocks: before }], responses: [] });
+  sql(`INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, note, author_id, created_at)
+    SELECT 31, 'publish', '{fr,ar}', '', t, c, sha256(convert_to('waqf-bot-version/1' || chr(10) || '31' || chr(10) || 'publish' || chr(10), 'UTF8') || c), '', '${agent}'::uuid, '2026-12-20 10:05:00Z'
+    FROM (SELECT t, sha256(convert_to('waqf-bot-content/format-3' || chr(10) || 'fr,ar,' || chr(10) || t, 'UTF8')) AS c FROM (SELECT '${texts}'::text AS t) AS a) AS b;
+    UPDATE bot_live SET version = 31;`);
+  try {
+    await withFlow(after, async () => {
+      for (const [lang, translations, changes] of [["fr", "Traductions", "Changements"], ["ar", "الترجمات", "التغييرات"]] as const) {
+        await speak(context, lang);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto("/bot");
+        await expect(page.locator(".bloc-couche")).toHaveCount(0);
+        await page.getByRole("link", { name: translations, exact: true }).click();
+        await expect(page.locator(".bloc-couche")).toHaveCount(3);
+        await expect(page.locator(".bloc-couche[data-reste]")).toHaveCount(1);
+        await expect(page.locator("#bloc-5 .bloc-couche[data-reste]")).toBeVisible();
+        expect(await loose(page)).toBe(0);
+        expect(await behind(page)).toBe(0);
+        await look(page, info, `traductions-${lang}`);
+        await page.getByRole("link", { name: changes, exact: true }).click();
+        await expect(page.locator(".bloc-couche")).toHaveCount(2);
+        await expect(page.locator("#bloc-3 .bloc-couche")).toHaveCount(0);
+        expect(await loose(page)).toBe(0);
+        await page.locator("#bloc-2").click();
+        await expect(page.locator("#fiche-2 ins").first()).toContainText("est votre besoin");
+        await look(page, info, `changements-${lang}`);
+        while (await page.locator("#zoom-out").isEnabled()) await page.locator("#zoom-out").click();
+        await expect(page.locator("#dessin")).toHaveAttribute("data-loin");
+        await look(page, info, `changements-loin-${lang}`);
+        await page.setViewportSize({ width: 320, height: 700 });
+        for (const layer of ["translations", "changes"]) {
+          await page.goto(`/bot?layer=${layer}`);
+          await expect(page.locator("#plan li small").first()).toBeVisible();
+          await look(page, info, `${layer}-${lang}-320`);
+        }
+      }
+    });
+  } finally {
+    sql(`UPDATE bot_live SET version = ${live};`);
+  }
   expect(problems).toEqual([]);
 });
 

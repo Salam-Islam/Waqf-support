@@ -1924,6 +1924,27 @@ fault-sub-called-once = This sub-path is used only once
 fault-sub-unused = This sub-path is not used
 fault-sub-exit-unused = An exit of this sub-path is not used
 
+# Layers of the drawing: translations, changes (P5-T11d).
+layer-title = Show
+layer-texts = Texts
+layer-translations = Translations
+layer-changes = Changes
+layer-translated = Translated
+layer-missing = Missing: { $v }
+layer-late = To review: { $v }
+layer-missing-count = Blocks to translate: { $v }.
+layer-late-count = Translations to review, the original has changed: { $v }.
+layer-all-translated = All texts of this path are translated.
+layer-age-unknown = It is not known whether the translations of answers still follow the original.
+layer-never-online = Nothing is online yet: everything is new.
+layer-not-comparable = Cannot compare: one of the library texts can no longer be read.
+layer-no-change = No change since the last publication.
+layer-change-count = Changes since the last publication: { $v }.
+layer-elsewhere = Not on these blocks: { $v }
+layer-added = Added
+layer-changed = Changed
+layer-changed-what = Changed: { $v }
+
 # Request-free lists (P5-T16c)
 lists-title = Lists
 lists-intro = What visitors send to the bot without expecting a reply: an idea, a correction, an offer to help.
