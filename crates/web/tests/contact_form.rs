@@ -371,6 +371,31 @@ async fn ac_p5_t4_stale_or_forged_path_dropped_same_reply() -> R<()> {
     Ok(())
 }
 
+/// F-BOT-14 : les sorties et les réponses jointes par la page ne bloquent jamais la demande, même forgées. Elles ne sont pas
+/// encore gardées (P5-T15d) : rien n'en reste en base.
+#[tokio::test]
+async fn ac_p5_t15_answers_never_block_the_request() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    testkit::bot::raw_running(&pool).await?;
+    let desk = Desk::open(pool.clone())?;
+    let plain = desk.submit(&desk.ready(1, "192.0.2.1", EMAIL).await?).await?;
+    let sent = [
+        (json!("4.1.r.p"), json!([{"question": 20, "value": "Réponse témoin"}])),
+        (json!({"a": [[]]}), json!("Réponse témoin")),
+        (json!(null), json!([{"question": "x"}, 3, null])),
+    ];
+    for (n, (path, answers)) in (2..).zip(sent) {
+        let ready = desk.ready(n, "192.0.2.1", EMAIL).await?;
+        let got = desk.submit(&with(&with(&ready, "path", path), "answers", answers)).await?;
+        assert_eq!((got.status, &got.body), (StatusCode::ACCEPTED, &plain.body), "{n}");
+    }
+    let left: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM messages m WHERE m::text LIKE '%témoin%'").fetch_one(&pool).await?;
+    assert_eq!((requests(&pool).await?, left), (4, 0));
+    Ok(())
+}
+
 /// Seule notre page envoie (ADR 0024) : un site qui la montre dans un cadre ne peut ni envoyer lui-même, ni lire une réponse,
 /// et aucune réponse n'ouvre l'accès à un autre site (CORS).
 #[tokio::test]

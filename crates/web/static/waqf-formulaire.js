@@ -1,4 +1,4 @@
-// Page du formulaire du site (P3-T2a, ADR 0024) : calcule la preuve de travail, envoie la demande et ses fichiers, montre la
+// Formulaire du site (P3-T2a, ADR 0024), seul sur sa page ou dernier écran du parcours du bot (P5-T15c) : calcule la preuve de travail, envoie la demande et ses fichiers, montre la
 // réponse du serveur. Rien n'est inséré en HTML, rien n'est gardé dans le navigateur ; limites et textes viennent de la page,
 // et le serveur juge tout de nouveau.
 (() => {
@@ -29,6 +29,13 @@
 
   // Dans un cadre, trois mots sans aucune donnée pour le bouton du site (`waqf-bouton.js`) : prête, envoyée, fermer.
   const tell = (word) => parent !== window && parent.postMessage(word, "*");
+
+  // Ce que le parcours du bot joint à la demande (`waqf-parcours.js`), demandé au moment même : il n'en garde pas de copie.
+  const journey = () => {
+    const detail = {};
+    form.dispatchEvent(new CustomEvent("waqf-joindre", { detail }));
+    return detail;
+  };
 
   // Rend le JSON du serveur, ou { error, message } : jamais d'exception.
   const call = async (path, wait, options) => {
@@ -116,6 +123,7 @@
   };
   const working = (on) => {
     busy = on;
+    form.setAttribute("aria-busy", String(on));
     email.readOnly = message.readOnly = on;
     send.setAttribute("aria-disabled", String(on));
     state.textContent = on ? text.sending : "";
@@ -125,9 +133,10 @@
     count.textContent = `${length()} / ${text.maxChars}`;
     remove.hidden = !files.files.length;
   };
+  // Dans le parcours, la page vaut d'être gardée dès la première frappe, réponse à une question comprise.
+  document.addEventListener("input", () => done || tell("waqf-prete"));
   form.addEventListener("input", (event) => {
-    if (warned || event.target.hasAttribute("aria-invalid")) clear();
-    warned = false;
+    if (event.target.hasAttribute("aria-invalid")) clear();
     show();
     // Commencée dès la première frappe, la preuve est prête quand la personne a fini d'écrire.
     proof = proof || prove();
@@ -153,6 +162,7 @@
       product: form.elements.product?.value || undefined,
       from,
       files: chosen.map(({ name, size }) => ({ name, size })),
+      ...journey().request,
     };
     let got = await attempt(request, chosen);
     // Défi périmé pendant la frappe : un neuf, une fois.
@@ -166,11 +176,12 @@
     byId("fini").hidden = false;
     byId("fini").focus();
   });
-  // Changer de langue ou revenir à l'accueil effacerait le message : la page prévient, un second appui
+  // Changer de langue ou revenir à l'accueil effacerait le message et les réponses au bot : la page prévient, un second appui
   // confirme. Fermer l'onglet : le navigateur demande, sauf sur certains téléphones.
   let warned = false;
+  const typed = () => length() > 0 || journey().typed;
   const leave = (event) => {
-    if (done || !length() || !event.target.closest("a")) return;
+    if (done || !typed() || !event.target.closest("a")) return;
     if (warned) {
       done = true;
       return;
@@ -183,14 +194,22 @@
     trouble.textContent = text.leaving;
   };
   for (const links of document.querySelectorAll(".langues, .retour")) links.addEventListener("click", leave);
+  // Reprendre la page annule le premier appui.
+  const back = (event) => {
+    if (!warned || event.target.closest(".langues a, .retour a")) return;
+    warned = false;
+    clear();
+  };
+  for (const kind of ["input", "click"]) document.addEventListener(kind, back);
   addEventListener("beforeunload", (event) => {
-    if (done || !length()) return;
+    if (done || !typed()) return;
     event.preventDefault();
     event.returnValue = true;
   });
   addEventListener("keydown", (event) => event.key === "Escape" && !event.isComposing && tell("waqf-fermer"));
   byId("sans-script").hidden = true;
   form.hidden = false;
-  tell("waqf-prete");
+  // Dans le parcours, rien n'est encore à garder.
+  tell(form.closest(".ecran") ? "waqf-accueil" : "waqf-prete");
   show();
 })();

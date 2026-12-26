@@ -1,4 +1,4 @@
-{#- Parcours du bot (P5-T4a, ADR 0024) : tous les écrans, un seul visible. Le bouton d'un écran est un lien vers le suivant dans la page (`:target`) : aucun script ne suit le parcours. Le premier écran est écrit en dernier, pour que la feuille de style le cache quand un autre est choisi. Le seul script transmet Échap au bouton du site. -#}
+{#- Parcours du bot (P5-T4a, ADR 0024) : tous les écrans, un seul visible. Le bouton d'un écran est un lien vers le suivant dans la page (`:target`) : aucun script ne choisit la suite. Le premier écran est écrit en dernier, pour que la feuille de style le cache quand un autre est choisi. Le formulaire est un écran de plus (P5-T15c, ADR 0027), donc les réponses du visiteur ne quittent la page qu'avec sa demande ; depuis la démonstration, une phrase le remplace. Les champs des questions sont hors de tout formulaire et sans nom : rien ne peut les mettre dans une adresse. -#}
 <!doctype html>
 <html lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
 <head>
@@ -9,7 +9,14 @@
 <title>{{ tr.msg("bot-title") }} | {{ tr.msg("app-name") }}</title>
 <link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}">
 <link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}">
+{%- if screens.is_some() %}
+<script src="/static/{{ assets::JOURNEY_SCRIPT.name }}" integrity="{{ assets::JOURNEY_SCRIPT.integrity }}" defer></script>
+{%- endif %}
+{%- if form.is_some() %}
+<script src="/static/{{ assets::FORM_SCRIPT.name }}" integrity="{{ assets::FORM_SCRIPT.integrity }}" defer></script>
+{%- else %}
 <script src="/static/{{ assets::HOME_SCRIPT.name }}" integrity="{{ assets::HOME_SCRIPT.integrity }}" defer></script>
+{%- endif %}
 </head>
 <body>
 <header>
@@ -24,11 +31,22 @@
 </nav>
 {%- endif %}
 </header>
-<main id="main">
+<main id="main" class="suivi" data-chiffres="{{ self.zeros() }}" data-refus="{{ tr.msg("bot-refused") }}">
 <p class="retour"><a href="/w/v1/home{{ asked.address(tr.lang()) }}">{{ tr.msg("form-home") }}</a></p>
 <h1>{{ tr.msg("bot-title") }}</h1>
 {%- match screens %}
 {%- when Some(screens) %}
+<section class="ecran" id="ecrire" tabindex="-1" aria-labelledby="ecrire-titre">
+<h2 id="ecrire-titre">{{ tr.msg("form-title") }}</h2>
+{%- match form %}
+{%- when Some(form) %}
+{% include "formulaire_champs.html" %}
+{%- when None %}
+<p>{{ tr.msg("demo-form") }}</p>
+{%- endmatch %}
+<ul class="choix" role="list"><li><a href="#e0" class="fixe">{{ tr.msg("bot-restart") }}</a></li></ul>
+</section>
+<p id="refus" class="retard" role="alert" hidden></p>
 {%- for (rank, view) in self.ordered(screens) %}
 {% call screen(rank, view) %}{% endcall %}
 {%- endfor %}
@@ -44,7 +62,14 @@
 </main>
 </body>
 </html>
-{%- macro words(text) %}{% for line in text.split('\n') %}{% if !loop.first %}<br>{% endif %}{{ line }}{% endfor %}{% endmacro %}
+{%- macro words(text) %}{% for word in text %}{% match word %}{% when Word::Text(text) %}{% for line in text.split('\n') %}{% if !loop.first %}<br>{% endif %}{{ line }}{% endfor %}{% when Word::Answer with { ask, answer: _, fallback } %}<bdi data-reponse="{{ ask.get() }}">{{ fallback }}</bdi>{% endmatch %}{% endfor %}{% endmacro %}
+{%- macro field(rank, id, answer) -%}
+{%- let (sort, help) = self.field(answer) -%}
+<div class="champ saisie" hidden>
+{%- if sort == "long" %}<textarea rows="4" dir="auto"{% else %}<input {% if sort == "date" %}type="date"{% elif sort == "email" %}type="email" dir="ltr"{% elif sort == "chiffres" %}type="text" inputmode="numeric" dir="ltr"{% else %}type="text" dir="auto"{% endif %}{% endif %} id="q{{ rank }}" data-question="{{ id.get() }}" data-sorte="{{ sort }}" autocomplete="off" aria-labelledby="t{{ rank }}" aria-describedby="a{{ rank }}">{% if sort == "long" %}</textarea>{% endif -%}
+<p id="a{{ rank }}">{{ tr.msg(help) }} {{ tr.msg("bot-private") }}</p></div>
+<p class="sans-script retard">{{ tr.msg("bot-no-script") }}</p>
+{%- endmacro %}
 {%- macro rich(line) %}{% for part in line %}{% match part %}{% when Inline::Text(text) %}{{ text }}{% when Inline::Bold(text) %}<strong>{{ text }}</strong>{% when Inline::Link(url) %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ url }}</a>{% when Inline::Named with { label, url } %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ label }}</a>{% endmatch %}{% endfor %}{% endmacro %}
 {%- macro list(lines) %}{% for line in lines %}<li>{% call rich(line) %}{% endcall %}</li>{% endfor %}{% endmacro %}
 {%- macro screen(rank, view) -%}
@@ -52,7 +77,8 @@
 {%- if !view.said.is_empty() %}<div id="s{{ rank }}">{% for text in view.said %}<p>{% call words(text) %}{% endcall %}</p>{% endfor %}</div>{% endif -%}
 <h2 id="t{{ rank }}">
 {%- match view.body %}
-{%- when Body::Question(text) %}{% call words(text) %}{% endcall %}</h2>
+{%- when Body::Buttons(text) %}{% call words(text) %}{% endcall %}</h2>
+{%- when Body::Question with { id, answer, text } %}{% call words(text) %}{% endcall %}</h2>{% call field(rank, id, answer) %}{% endcall %}
 {%- when Body::Answer(blocks) %}{{ tr.msg("bot-answer") }}</h2>
 {%- for block in blocks %}{% match block %}{% when Block::Paragraph(lines) %}<p>{% for line in lines %}{% if !loop.first %}<br>{% endif %}{% call rich(line) %}{% endcall %}{% endfor %}</p>{% when Block::Bullets(lines) %}<ul>{% call list(lines) %}{% endcall %}</ul>{% when Block::Numbered(lines) %}<ol>{% call list(lines) %}{% endcall %}</ol>{% endmatch %}{% endfor %}
 {%- when Body::Solved %}{{ tr.msg("bot-done") }}</h2>
@@ -60,7 +86,7 @@
 {%- endmatch -%}
 <ul class="choix" role="list">
 {%- for (choice, go) in view.choices %}<li><a href="
-{%- match go %}{% when Go::Screen(to) %}#e{{ to }}{% when Go::Form(origin) %}{{ asked.form(tr.lang()) }}{% if let Some(from) = self.from(origin) %}&amp;from={{ from }}{% endif %}{% endmatch %}"{% if !matches!(choice, Choice::Own(_)) %} class="fixe"{% endif %}>
-{%- match choice %}{% when Choice::Own(label) %}{{ label }}{% when Choice::DontKnow %}{{ tr.msg("bot-unknown") }}{% when Choice::Solved %}{{ tr.msg("bot-solved") }}{% when Choice::WriteTeam %}{{ tr.msg("home-write") }}{% when Choice::Restart %}{{ tr.msg("bot-restart") }}{% endmatch %}</a></li>
+{%- match go %}{% when Go::Screen(to) %}#e{{ to }}{% when Go::Form(origin) %}#ecrire{% if let Some(from) = self.from(origin) %}" data-from="{{ from }}{% endif %}{% endmatch %}"{% if let Some(tap) = choice.code() %} data-tap="{{ tap }}"{% endif %}{% if !matches!(choice, Choice::Own(..) | Choice::Received) %} class="fixe"{% endif %}>
+{%- match choice %}{% when Choice::Own(_, label) %}{{ label }}{% when Choice::Received %}{{ tr.msg("bot-continue") }}{% when Choice::Skipped %}{{ tr.msg("bot-skip") }}{% when Choice::DontKnow %}{{ tr.msg("bot-unknown") }}{% when Choice::Solved %}{{ tr.msg("bot-solved") }}{% when Choice::WriteTeam or Choice::Form %}{{ tr.msg("home-write") }}{% when Choice::Restart %}{{ tr.msg("bot-restart") }}{% endmatch %}</a></li>
 {%- endfor %}</ul></section>
 {%- endmacro %}

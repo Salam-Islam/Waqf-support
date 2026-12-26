@@ -28,6 +28,7 @@ use domain::ports::{BlobError, SecretRng};
 use domain::proof_of_work::{Difficulty, issue};
 use domain::{EmailAddress, Timestamp, limits};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::json;
 use store::contact_form::Creation;
 use store::conversation::RepoError;
@@ -350,6 +351,11 @@ struct Sent {
     /// Parcours du bot suivi avant d'écrire (P5-T4c2), absent si la personne n'en vient pas.
     #[serde(default)]
     from: Option<String>,
+    /// Sorties prises dans le parcours et réponses du visiteur (P5-T15c). Admises, pas encore gardées : P5-T15d les lira.
+    #[serde(default, rename = "path")]
+    _path: IgnoredAny,
+    #[serde(default, rename = "answers")]
+    _answers: IgnoredAny,
     /// Champ caché du formulaire : vide chez une vraie personne.
     #[serde(default)]
     website: String,
@@ -456,7 +462,7 @@ async fn admit(
     let sent: Sent = serde_json::from_slice(&json).map_err(|_| No::Refused)?;
     let key = headers.get(IDEMPOTENCY_KEY).and_then(|v| v.to_str().ok()).ok_or(No::Refused)?;
     let key = IdempotencyKey::parse(key).map_err(|_| No::Refused)?;
-    let Sent { email, message, locale, product, from, website: trap, challenge, solution, files } = sent;
+    let Sent { email, message, locale, product, from, website: trap, challenge, solution, files, .. } = sent;
     let submission = Submission { email, message, locale, product, from, trap, challenge, solution };
     let request = submission.admit(&desk.form.disposable, &desk.key)?;
     let files = AnnouncedFiles::parse(files.into_iter().map(|Announced { name, size }| (name, size)).collect())?;

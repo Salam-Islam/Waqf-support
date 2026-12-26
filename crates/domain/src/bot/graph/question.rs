@@ -70,6 +70,18 @@ impl fmt::Debug for Answer {
 }
 
 impl AnswerKind {
+    /// Octets d'une réponse lue, au plus.
+    pub fn max_bytes(self) -> usize {
+        match self {
+            // Quatre octets par caractère en UTF-8, au plus.
+            Self::ShortText => 4 * limits::BOT_SHORT_ANSWER_MAX_CHARS,
+            Self::LongText => 4 * limits::BOT_LONG_ANSWER_MAX_CHARS,
+            Self::Number | Self::Identifier => limits::BOT_DIGITS_ANSWER_MAX_CHARS,
+            Self::Date => "AAAA-MM-JJ".len(),
+            Self::Email => limits::EMAIL_MAX_BYTES,
+        }
+    }
+
     /// Lit une saisie : nettoyée comme le message du formulaire, puis vérifiée selon le type. Les chiffres d'un nombre
     /// ou d'un identifiant deviennent des chiffres ordinaires, quelle que soit leur écriture.
     pub fn read(self, input: &str) -> Result<Answer, AnswerError> {
@@ -127,8 +139,8 @@ fn is_day(text: &str) -> bool {
 }
 
 /// Zéro de chaque écriture dont les dix chiffres se suivent dans Unicode : celles du plan de base, plus le peul (adlam)
-/// et le rohingya.
-const ZEROS: [char; 39] = [
+/// et le rohingya. La page publique lit les mêmes.
+pub const DIGIT_ZEROS: [char; 39] = [
     '0',
     '\u{660}',
     '\u{6F0}',
@@ -172,7 +184,7 @@ const ZEROS: [char; 39] = [
 
 /// Le chiffre ordinaire de même valeur ; `None` pour tout autre signe, fractions et exposants compris.
 fn digit(c: char) -> Option<char> {
-    ZEROS.iter().find_map(|zero| char::from_digit(u32::from(c).checked_sub(u32::from(*zero))?, 10))
+    DIGIT_ZEROS.iter().find_map(|zero| char::from_digit(u32::from(c).checked_sub(u32::from(*zero))?, 10))
 }
 
 #[cfg(test)]
@@ -182,7 +194,7 @@ mod tests {
     /// Chaque écriture donne ses dix chiffres dans l'ordre, et rien juste avant ni juste après n'en est un.
     #[test]
     fn ac_p5_t15_every_script_digit() {
-        for zero in ZEROS {
+        for zero in DIGIT_ZEROS {
             let at = |offset: u32| char::from_u32(u32::from(zero) + offset).unwrap();
             for value in 0..10 {
                 assert!(at(value).is_numeric(), "{zero:?} + {value}");
@@ -191,7 +203,7 @@ mod tests {
             for beside in [char::from_u32(u32::from(zero) - 1), char::from_u32(u32::from(zero) + 10)] {
                 let beside = beside.unwrap();
                 // Deux écritures se suivent parfois (thaï lü) : leur zéro est alors un chiffre à part entière.
-                assert_eq!(digit(beside).is_some(), ZEROS.contains(&beside), "{beside:?}");
+                assert_eq!(digit(beside).is_some(), DIGIT_ZEROS.contains(&beside), "{beside:?}");
             }
         }
     }

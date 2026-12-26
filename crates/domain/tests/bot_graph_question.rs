@@ -4,12 +4,12 @@
 use domain::bot::graph::walk::{Tap, offers, start, step};
 use domain::bot::graph::{
     AnswerError, AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, GraphChange,
-    GraphDraft, GraphError, GraphOp, GraphOpError, ScreensError, Skip, compare, screens, undo,
+    GraphDraft, GraphError, GraphOp, GraphOpError, Skip, compare, undo,
 };
 use domain::bot::graph_ready::{GraphCode, GraphPlace, Served, check_graph};
 use domain::bot::{BotError, Label, Level, Message, Piece, Texts};
 use domain::response::ResponseError;
-use domain::{Locale, ResponseId, limits};
+use domain::{Locale, limits};
 use proptest::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -402,13 +402,6 @@ fn ac_p5_t15_question_walk() {
     assert_eq!(passed(&strict, Tap::Skipped), None);
     // Obligatoire ou non, l'équipe reste joignable.
     assert!(offers(&strict, f(1), screen, Tap::WriteTeam) && offers(&strict, f(1), screen, Tap::Received));
-    // La page ne sait pas encore poser une question ni insérer une réponse (P5-T15c) : rien n'est montré à moitié.
-    let shown = |graph: &Graph| screens(graph, f(1), &l("fr"), |_: ResponseId| None).err();
-    assert_eq!(shown(&strict), Some(ScreensError::Unshowable(b(2))));
-    let citing = alone(vec![go(1, 3), say(3, "Merci {{2}}", 4), (4, BlockKind::Team)]).unwrap();
-    assert_eq!(shown(&citing), Some(ScreensError::Unshowable(b(3))));
-    let citing = alone(vec![go(1, 3), choose(3, "Bien, {{2}} ?", [4, 4]), (4, BlockKind::Team)]).unwrap();
-    assert_eq!(shown(&citing), Some(ScreensError::Unshowable(b(3))));
 }
 
 /// Nom, type et mot de remplacement forment un seul écart ; l'annuler garde l'intitulé et les suites d'aujourd'hui.

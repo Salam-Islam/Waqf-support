@@ -45,6 +45,23 @@ impl Trail {
     }
 }
 
+impl Tap {
+    /// Une sortie prise, telle que la page l'écrit dans la suite qu'elle envoie avec la demande : le rang d'un bouton, ou une
+    /// lettre. `None` : « Retour au début », qui n'y figure jamais (voir [`replay`]).
+    pub fn code(self) -> Option<String> {
+        let letter = match self {
+            Self::Choice(rank) => return Some(rank.to_string()),
+            Self::Received => "r",
+            Self::Skipped => "p",
+            Self::DontKnow => "d",
+            Self::WriteTeam => "w",
+            Self::Solved => "s",
+            Self::Restart => return None,
+        };
+        Some(letter.to_owned())
+    }
+}
+
 impl Origin {
     pub fn at(self) -> At {
         match self {

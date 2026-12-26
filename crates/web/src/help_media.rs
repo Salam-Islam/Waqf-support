@@ -35,7 +35,7 @@ use tracing::Instrument;
 
 use crate::attachment::COPY_CSP;
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
-use crate::contact_page::HomeEntries;
+use crate::contact_page::{HomeEntries, Products};
 use crate::frame::OwnPolicy;
 use crate::help_public::{Cache, Rendered};
 use crate::help_shelf::Lists;
@@ -61,6 +61,8 @@ pub(crate) struct Help {
     pub(crate) lists: Lists,
     /// Ce que montre l'accueil du cadre, dans chaque langue, gardé autant.
     pub(crate) homes: Cache<Locale, (Timestamp, Arc<HomeEntries>)>,
+    /// Produits que propose le formulaire, dans chaque langue, gardés autant.
+    pub(crate) products: Cache<Locale, (Timestamp, Products)>,
     pub(crate) renders: Arc<Semaphore>,
     /// Lectures et écritures publiques de la base en cours.
     reads: Arc<Semaphore>,
@@ -84,6 +86,7 @@ impl Help {
             lists: Cache::new(|(_, page)| page.body.len()),
             // Une entrée par langue de l'outil : le nombre suffit.
             homes: Cache::new(|_| 0),
+            products: Cache::new(|_| 0),
             renders: Arc::new(Semaphore::new(limits::HELP_RENDERS_MAX)),
             reads: Arc::new(Semaphore::new(limits::HELP_READS_MAX)),
             searches: Arc::new(Semaphore::new(limits::HELP_SEARCHES_MAX)),

@@ -1,210 +1,345 @@
 {
-  "format": 1,
-  "welcome": {
-    "ar": "أهلًا وسهلًا. اختاروا موضوعًا؛ ويمكن أيضًا أن يجيبكم أحد أعضاء الفريق.",
-    "en": "Hello and welcome. Choose a topic; a team member can also reply to you.",
-    "fr": "Bonjour et bienvenue. Choisissez un sujet ; un membre de l'équipe peut aussi vous répondre."
-  },
-  "themes": [
+  "format": 3,
+  "flows": [
     {
       "id": 1,
-      "label": {
-        "ar": "حسابي",
-        "en": "My account",
-        "fr": "Mon compte"
-      },
-      "message": {
-        "ar": "ماذا تريدون أن تفعلوا بحسابكم؟",
-        "en": "What would you like to do with your account?",
-        "fr": "Que voulez-vous faire avec votre compte ?"
-      },
-      "topics": [
+      "name": "Exemple",
+      "kind": "default",
+      "blocks": [
+        {
+          "id": 1,
+          "type": "start",
+          "next": 2
+        },
         {
           "id": 2,
-          "label": {
-            "ar": "فتح حساب",
-            "en": "Open an account",
-            "fr": "Ouvrir un compte"
+          "type": "buttons",
+          "text": {
+            "ar": "أهلًا وسهلًا. اختاروا موضوعًا؛ ويمكن أيضًا أن يجيبكم أحد أعضاء الفريق.",
+            "en": "Hello and welcome. Choose a topic; a team member can also reply to you.",
+            "fr": "Bonjour et bienvenue. Choisissez un sujet ; un membre de l'équipe peut aussi vous répondre."
           },
-          "kind": "answer",
-          "response": "0193b5f0-0000-7000-8000-000000000001",
-          "mark": "ordinary"
+          "buttons": [
+            {
+              "label": {
+                "ar": "حسابي",
+                "en": "My account",
+                "fr": "Mon compte"
+              },
+              "next": 3
+            },
+            {
+              "label": {
+                "ar": "الإعدادات",
+                "en": "Settings",
+                "fr": "Paramètres"
+              },
+              "next": 7
+            },
+            {
+              "label": {
+                "ar": "على الهاتف",
+                "en": "On a phone",
+                "fr": "Sur téléphone"
+              },
+              "next": 10
+            },
+            {
+              "label": {
+                "ar": "جهاز متصل",
+                "en": "Connected device",
+                "fr": "Appareil connecté"
+              },
+              "next": 13
+            },
+            {
+              "label": {
+                "ar": "شيء آخر",
+                "en": "Something else",
+                "fr": "Autre chose"
+              },
+              "next": 16
+            }
+          ]
         },
         {
           "id": 3,
-          "label": {
-            "ar": "نقل إدارة الحساب",
-            "en": "Hand over the account",
-            "fr": "Transmettre la gestion du compte"
+          "type": "buttons",
+          "text": {
+            "ar": "ماذا تريدون أن تفعلوا بحسابكم؟",
+            "en": "What would you like to do with your account?",
+            "fr": "Que voulez-vous faire avec votre compte ?"
           },
-          "kind": "team",
-          "mark": "sensitive"
+          "buttons": [
+            {
+              "label": {
+                "ar": "فتح حساب",
+                "en": "Open an account",
+                "fr": "Ouvrir un compte"
+              },
+              "next": 4
+            },
+            {
+              "label": {
+                "ar": "نقل إدارة الحساب",
+                "en": "Hand over the account",
+                "fr": "Transmettre la gestion du compte"
+              },
+              "next": 5
+            },
+            {
+              "label": {
+                "ar": "لا أستطيع تسجيل الدخول",
+                "en": "I cannot sign in",
+                "fr": "Je n'arrive pas à me connecter"
+              },
+              "next": 6
+            }
+          ]
         },
         {
           "id": 4,
-          "label": {
-            "ar": "لا أستطيع تسجيل الدخول",
-            "en": "I cannot sign in",
-            "fr": "Je n'arrive pas à me connecter"
-          },
-          "kind": "answer",
-          "response": "0193b5f0-0000-7000-8000-000000000002",
-          "mark": "sensitive"
-        }
-      ]
-    },
-    {
-      "id": 5,
-      "label": {
-        "ar": "الإعدادات",
-        "en": "Settings",
-        "fr": "Paramètres"
-      },
-      "message": {
-        "ar": "أي إعداد يطرح عليكم سؤالًا؟",
-        "en": "Which setting is your question about?",
-        "fr": "Quel réglage vous pose question ?"
-      },
-      "topics": [
+          "type": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000001"
+        },
+        {
+          "id": 5,
+          "type": "team"
+        },
         {
           "id": 6,
-          "label": {
-            "ar": "لغة الواجهة",
-            "en": "Interface language",
-            "fr": "Langue de l'interface"
-          },
-          "kind": "answer",
-          "response": "0193b5f0-0000-7000-8000-000000000003",
-          "mark": "ordinary"
+          "type": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000002"
         },
         {
           "id": 7,
-          "label": {
-            "ar": "الإشعارات",
-            "en": "Notifications",
-            "fr": "Notifications"
+          "type": "buttons",
+          "text": {
+            "ar": "أي إعداد يطرح عليكم سؤالًا؟",
+            "en": "Which setting is your question about?",
+            "fr": "Quel réglage vous pose question ?"
           },
-          "kind": "answer",
-          "response": "0193b5f0-0000-7000-8000-000000000004",
-          "mark": "ordinary"
-        }
-      ]
-    },
-    {
-      "id": 8,
-      "label": {
-        "ar": "على الهاتف",
-        "en": "On a phone",
-        "fr": "Sur téléphone"
-      },
-      "message": {
-        "ar": "ماذا يحدث على هاتفكم؟",
-        "en": "What is happening on your phone?",
-        "fr": "Que se passe-t-il sur votre téléphone ?"
-      },
-      "topics": [
+          "buttons": [
+            {
+              "label": {
+                "ar": "لغة الواجهة",
+                "en": "Interface language",
+                "fr": "Langue de l'interface"
+              },
+              "next": 8
+            },
+            {
+              "label": {
+                "ar": "الإشعارات",
+                "en": "Notifications",
+                "fr": "Notifications"
+              },
+              "next": 9
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "type": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000003"
+        },
         {
           "id": 9,
-          "label": {
-            "ar": "تثبيت التطبيق",
-            "en": "Install the app",
-            "fr": "Installer l'application"
-          },
-          "kind": "answer",
-          "response": "0193b5f0-0000-7000-8000-000000000005",
-          "mark": "ordinary"
+          "type": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000004"
         },
         {
           "id": 10,
-          "label": {
-            "ar": "التطبيق لا يفتح",
-            "en": "The app does not open",
-            "fr": "L'application ne s'ouvre pas"
+          "type": "buttons",
+          "text": {
+            "ar": "ماذا يحدث على هاتفكم؟",
+            "en": "What is happening on your phone?",
+            "fr": "Que se passe-t-il sur votre téléphone ?"
           },
-          "kind": "team",
-          "mark": "ordinary"
-        }
-      ]
-    },
-    {
-      "id": 11,
-      "label": {
-        "ar": "جهاز متصل",
-        "en": "Connected device",
-        "fr": "Appareil connecté"
-      },
-      "message": {
-        "ar": "ماذا يفعل الجهاز؟",
-        "en": "What is the device doing?",
-        "fr": "Que fait l'appareil ?"
-      },
-      "topics": [
+          "buttons": [
+            {
+              "label": {
+                "ar": "تثبيت التطبيق",
+                "en": "Install the app",
+                "fr": "Installer l'application"
+              },
+              "next": 11
+            },
+            {
+              "label": {
+                "ar": "التطبيق لا يفتح",
+                "en": "The app does not open",
+                "fr": "L'application ne s'ouvre pas"
+              },
+              "next": 12
+            }
+          ]
+        },
+        {
+          "id": 11,
+          "type": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000005"
+        },
         {
           "id": 12,
-          "label": {
-            "ar": "الجهاز لا يستجيب",
-            "en": "The device does not respond",
-            "fr": "L'appareil ne répond plus"
-          },
-          "kind": "answer",
-          "response": "0193b5f0-0000-7000-8000-000000000006",
-          "mark": "ordinary"
+          "type": "team"
         },
         {
           "id": 13,
-          "label": {
-            "ar": "العرض غير مقروء",
-            "en": "The display is unreadable",
-            "fr": "L'affichage est illisible"
+          "type": "buttons",
+          "text": {
+            "ar": "ماذا يفعل الجهاز؟",
+            "en": "What is the device doing?",
+            "fr": "Que fait l'appareil ?"
           },
-          "kind": "team",
-          "mark": "ordinary"
-        }
-      ]
-    },
-    {
-      "id": 14,
-      "label": {
-        "ar": "شيء آخر",
-        "en": "Something else",
-        "fr": "Autre chose"
-      },
-      "message": {
-        "ar": "كيف يمكننا مساعدتكم؟",
-        "en": "How can we help you?",
-        "fr": "Comment pouvons-nous vous aider ?"
-      },
-      "topics": [
+          "buttons": [
+            {
+              "label": {
+                "ar": "الجهاز لا يستجيب",
+                "en": "The device does not respond",
+                "fr": "L'appareil ne répond plus"
+              },
+              "next": 14
+            },
+            {
+              "label": {
+                "ar": "العرض غير مقروء",
+                "en": "The display is unreadable",
+                "fr": "L'affichage est illisible"
+              },
+              "next": 22
+            }
+          ]
+        },
+        {
+          "id": 14,
+          "type": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000006"
+        },
         {
           "id": 15,
-          "label": {
-            "ar": "عرض المساعدة",
-            "en": "Offer my help",
-            "fr": "Proposer mon aide"
-          },
-          "kind": "answer",
-          "response": "0193b5f0-0000-7000-8000-000000000007",
-          "mark": "ordinary"
+          "type": "team"
         },
         {
           "id": 16,
-          "label": {
-            "ar": "اقتراح فكرة",
-            "en": "Suggest an idea",
-            "fr": "Proposer une idée"
+          "type": "buttons",
+          "text": {
+            "ar": "كيف يمكننا مساعدتكم؟",
+            "en": "How can we help you?",
+            "fr": "Comment pouvons-nous vous aider ?"
           },
-          "kind": "team",
-          "mark": "ordinary"
+          "buttons": [
+            {
+              "label": {
+                "ar": "عرض المساعدة",
+                "en": "Offer my help",
+                "fr": "Proposer mon aide"
+              },
+              "next": 17
+            },
+            {
+              "label": {
+                "ar": "اقتراح فكرة",
+                "en": "Suggest an idea",
+                "fr": "Proposer une idée"
+              },
+              "next": 20
+            },
+            {
+              "label": {
+                "ar": "التحدث إلى الفريق",
+                "en": "Talk to the team",
+                "fr": "Parler à l'équipe"
+              },
+              "next": 19
+            }
+          ]
         },
         {
           "id": 17,
-          "label": {
-            "ar": "التحدث إلى الفريق",
-            "en": "Talk to the team",
-            "fr": "Parler à l'équipe"
+          "type": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000007"
+        },
+        {
+          "id": 18,
+          "type": "team"
+        },
+        {
+          "id": 19,
+          "type": "team"
+        },
+        {
+          "id": 20,
+          "type": "question",
+          "text": {
+            "ar": "ما اسمكم الأول؟",
+            "en": "What is your first name?",
+            "fr": "Quel est votre prénom ?"
           },
-          "kind": "team",
-          "mark": "catch_all"
+          "name": "Prénom",
+          "answer": "short_text",
+          "fallback": {
+            "ar": "ضيفنا الكريم",
+            "en": "friend",
+            "fr": "cher visiteur"
+          },
+          "received": 21,
+          "skipped": 21
+        },
+        {
+          "id": 21,
+          "type": "question",
+          "text": {
+            "ar": "مرحبًا، {{20}}. ما فكرتكم؟",
+            "en": "Welcome, {{20}}. What is your idea?",
+            "fr": "Bienvenue, {{20}}. Quelle est votre idée ?"
+          },
+          "name": "Idée",
+          "answer": "long_text",
+          "fallback": {},
+          "received": 18
+        },
+        {
+          "id": 22,
+          "type": "question",
+          "text": {
+            "ar": "ما الرقم المكتوب أسفل الجهاز؟",
+            "en": "Which number is written under the device?",
+            "fr": "Quel numéro est écrit sous l'appareil ?"
+          },
+          "name": "Numéro",
+          "answer": "identifier",
+          "fallback": {
+            "ar": "بدون رقم",
+            "en": "without a number",
+            "fr": "sans numéro"
+          },
+          "received": 23,
+          "skipped": 23
+        },
+        {
+          "id": 23,
+          "type": "question",
+          "text": {
+            "ar": "منذ أي يوم أصبح العرض غير مقروء؟",
+            "en": "Since which day has the display been unreadable?",
+            "fr": "Depuis quel jour l'affichage est-il illisible ?"
+          },
+          "name": "Depuis",
+          "answer": "date",
+          "fallback": {},
+          "received": 24,
+          "skipped": 24
+        },
+        {
+          "id": 24,
+          "type": "message",
+          "next": 15,
+          "text": {
+            "ar": "شكرًا. سينظر الفريق في الجهاز {{22}}.",
+            "en": "Thank you. The team will look at the device {{22}}.",
+            "fr": "Merci. L'équipe regardera l'appareil {{22}}."
+          }
         }
       ]
     }

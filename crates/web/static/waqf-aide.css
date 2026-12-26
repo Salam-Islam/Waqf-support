@@ -111,7 +111,7 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .champ p { margin: 0; color: var(--encre-2); }
 .champ .retard { color: var(--prudence); }
 .mention { color: var(--encre-2); }
-#sans-script { animation: sans-script 1s step-end; }
+#sans-script, .sans-script { animation: sans-script 1s step-end; }
 @keyframes sans-script { from { visibility: hidden; } }
 /* Bot (P5-T4) : le premier écran, écrit en dernier, cède la place à celui que l'adresse désigne. */
 .ecran:not(:last-child, :target), .ecran:target ~ .ecran { display: none; }
@@ -119,6 +119,10 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .choix { display: grid; gap: var(--u2); padding: 0; list-style: none; }
 .choix a { display: block; padding: var(--u2) var(--u4); border: 1px solid var(--trait); border-radius: var(--angle); }
 .choix .fixe { border-color: transparent; }
+.joint ul { display: grid; gap: var(--u3); margin: 0; padding: 0; list-style: none; }
+.joint li { padding-inline-start: var(--u3); border-inline-start: 3px solid var(--trait-doux); }
+.joint p { margin: 0; color: var(--encre-2); }
+.joint .texte { color: var(--encre); white-space: pre-wrap; }
 .piege { position: absolute; inset-inline-start: -999rem; }
 @media (max-width: 48rem) {
   h1 { font-size: 1.5rem; }

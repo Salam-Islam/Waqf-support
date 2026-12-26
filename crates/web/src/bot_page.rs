@@ -1,6 +1,6 @@
 //! Parcours public du bot (P5-T4a, BOT §3 et §9, ADR 0024) : `GET /w/v1/bot`, dans le cadre du formulaire. Le serveur choisit le
-//! parcours et rend tous ses écrans d'un coup ; un clic suit un lien dans la page, sans script ni requête. Ni cookie, ni
-//! session, ni paramètre de version. Tout ce qui n'est pas un parcours à montrer mène au formulaire, sans dire pourquoi.
+//! parcours et rend tous ses écrans d'un coup, le formulaire en dernier (P5-T15c, ADR 0027) ; un clic suit un lien dans la page, sans
+//! requête. Les réponses du visiteur ne partent qu'avec sa demande. Ni cookie, ni session, ni paramètre de version. Tout ce qui n'est pas un parcours à montrer mène au formulaire, sans dire pourquoi.
 //!
 //! Deux sources : le bot d'exemple du dépôt, écrit dans le binaire et servi sans base, ou la version en marche (P5-T4b),
 //! contrôlée comme au démarrage.
@@ -15,7 +15,10 @@ use axum::response::{IntoResponse, Redirect, Response};
 use domain::bot::Label;
 use domain::bot::graph::trail::{Trail, VersionMark};
 use domain::bot::graph::walk::{Origin, Visit, choose};
-use domain::bot::graph::{Body, Channel, Choice, FlowId, FlowKind, Go, Graph, Screens, ScreensError, View, VisitPage};
+use domain::bot::graph::{
+    AnswerKind, Body, Channel, Choice, DIGIT_ZEROS, FlowId, FlowKind, Go, Graph, Screens, ScreensError, View,
+    VisitPage, Word,
+};
 use domain::response::AllowedLinks;
 use domain::richtext::{Block, Inline};
 use domain::{Locale, Timestamp, limits};
@@ -25,7 +28,7 @@ use store::bot_live::{self, Pointer};
 use tokio::sync::Mutex;
 use tracing::Instrument;
 
-use crate::contact_page::asked_language;
+use crate::contact_page::{Form, asked_language};
 use crate::frame::OwnPolicy;
 use crate::help_media::Peer;
 use crate::{AppState, assets, i18n, no_store, render};
@@ -166,9 +169,27 @@ struct Page<'a> {
     /// `None` : langue non servie, la personne en choisit une autre.
     screens: Option<&'a Screens>,
     mark: Option<VersionMark>,
+    /// `None` : démonstration, ou langue non servie.
+    form: Option<Form<'a>>,
 }
 
 impl Page<'_> {
+    /// La sorte de champ que lit `waqf-parcours.js`, et le texte qui dit ce qu'on y écrit.
+    fn field(&self, answer: &AnswerKind) -> (&'static str, &'static str) {
+        match answer {
+            AnswerKind::ShortText => ("court", "bot-field-short"),
+            AnswerKind::LongText => ("long", "bot-field-long"),
+            AnswerKind::Number | AnswerKind::Identifier => ("chiffres", "bot-field-digits"),
+            AnswerKind::Date => ("date", "bot-field-date"),
+            AnswerKind::Email => ("email", "bot-field-email"),
+        }
+    }
+
+    /// Le zéro de chaque écriture de chiffres que le domaine lit.
+    fn zeros(&self) -> String {
+        DIGIT_ZEROS.iter().collect()
+    }
+
     /// Ce que le lien vers le formulaire dit du parcours suivi (P5-T4c2).
     fn from(&self, origin: &Origin) -> Option<String> {
         self.mark.map(|version| Trail { version, origin: *origin }.encode())
@@ -247,9 +268,16 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     } else {
         None
     };
-    let mut response = no_store(render(&Page { tr, languages, asked: &asked, screens, mark: bot.mark }));
+    let form = if screens.is_some() && !asked.demo {
+        Some(Form::after_bot(&state, desk, tr.lang(), asked.address(tr.lang())).await)
+    } else {
+        None
+    };
+    // Le formulaire appelle l'outil ; sans lui, la page n'appelle rien.
+    let policy = if form.is_some() { desk.frame_policy() } else { desk.home_policy() };
+    let mut response = no_store(render(&Page { tr, languages, asked: &asked, screens, mark: bot.mark, form }));
     let own = response.headers_mut();
-    own.insert(CONTENT_SECURITY_POLICY, desk.home_policy());
+    own.insert(CONTENT_SECURITY_POLICY, policy);
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
     response.extensions_mut().insert(OwnPolicy);
     response
@@ -266,9 +294,22 @@ mod tests {
         let rich =
             "**\"<\"**\n\n- a\n- [a](https://example.org/aide/a)\n\n1. b\n2. [c](https://example.org/aide/b)\n\na\nb";
         let mut json: serde_json::Value = serde_json::from_slice(EXAMPLE)?;
-        *json.pointer_mut("/welcome/fr").ok_or("accueil")? = format!("{nasty}\n\n{nasty}").into();
-        *json.pointer_mut("/themes/0/message/fr").ok_or("thème")? = nasty.clone().into();
-        *json.pointer_mut("/themes/0/topics/0/label/fr").ok_or("bouton")? = "\"'<&>".repeat(4).into();
+        let blocks = json.pointer_mut("/flows/0/blocks").and_then(|b| b.as_array_mut()).ok_or("blocs")?;
+        let short = "\"'<&>".repeat(4);
+        for block in blocks {
+            match block["type"].as_str() {
+                Some("buttons") => {
+                    block["text"]["fr"] = format!("{nasty}\n\n{nasty}").into();
+                    block["buttons"][0]["label"]["fr"] = short.clone().into();
+                }
+                Some("question") => {
+                    // Le mot de remplacement, à échapper, pèse plus que la réponse la plus longue : dix chiffres.
+                    (block["answer"], block["fallback"]["fr"]) = ("number".into(), short.clone().into());
+                }
+                Some("message") => block["text"]["fr"] = format!("{nasty}{{{{22}}}}{{{{22}}}}{nasty}").into(),
+                _ => {}
+            }
+        }
         *json.pointer_mut("/responses/0/texts/fr").ok_or("réponse")? = rich.into();
         let links = AllowedLinks::parse(&["example.org/aide"])?;
         for bytes in [EXAMPLE.to_vec(), serde_json::to_vec(&json)?] {
@@ -285,11 +326,37 @@ mod tests {
                     asked: &asked,
                     screens: Some(screens),
                     mark: bot.mark,
+                    form: None,
                 }
                 .render()?;
-                let written = page.split_once("<section").ok_or("aucun écran")?.1.len();
+                let written = page.split_once(r#"id="refus""#).ok_or("aucun écran")?.1.len();
                 assert!(written <= screens.weight(), "{code} : {written} > {}", screens.weight());
                 assert!(!page.contains("\"'<"), "tout est échappé");
+            }
+        }
+        // Chaque sorte de champ, dans chaque langue, tient dans ce que compte le domaine.
+        for (kind, sort) in [("short_text", "court"), ("long_text", "long"), ("date", "date"), ("email", "email")] {
+            let mut json: serde_json::Value = serde_json::from_slice(EXAMPLE)?;
+            *json.pointer_mut("/flows/0/blocks/19/answer").ok_or("question")? = kind.into();
+            let exchange = read_graph(&serde_json::to_vec(&json)?, &links, &Label::parse("Essai")?)
+                .map_err(|e| format!("{e:?}"))?;
+            for (code, ..) in LANGUAGES {
+                let locale = Locale::parse(code)?;
+                let bot = Bot::new(&exchange, &[locale], VersionMark::of(&[0xff; 32]))?;
+                let screens =
+                    bot.screens(&Visit { channel: Channel::Site, page: None, locale }).ok_or("aucun parcours")?;
+                let asked = Asked { page: None, channel: Channel::Site, demo: false };
+                let tr = i18n::I18n::load()?;
+                let tr = tr.of_address(code);
+                let html =
+                    Page { tr, languages: vec![], asked: &asked, screens: Some(screens), mark: None, form: None }
+                        .render()?;
+                let field = html
+                    .split(r#"<div class="champ saisie" hidden>"#)
+                    .skip(1)
+                    .find(|f| f.contains(&format!(r#"data-sorte="{sort}""#)));
+                let field = field.and_then(|f| f.split("<ul").next()).ok_or("champ")?;
+                assert!(field.len() + 40 <= 900, "{code} {kind} : {}", field.len());
             }
         }
         Ok(())

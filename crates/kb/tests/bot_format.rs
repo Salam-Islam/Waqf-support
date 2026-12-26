@@ -152,6 +152,8 @@ fn ac_p5_t2_export_carries_cited_responses() {
 fn ac_p5_t2_old_format_still_reads() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut golden: Vec<PathBuf> = std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()).collect();
+    // L'ancien exemple, au format 1, sert à `ac_p5_t2_example_is_ready`.
+    golden.retain(|p| p.file_name().unwrap() != "bot-outline-1.json");
     golden.sort();
     let names: Vec<String> = golden.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
     // Un fichier doré par format, de 1 au dernier format lu (les formats du graphe sont relus par `bot_format_graph.rs`).
@@ -334,13 +336,15 @@ fn ac_p5_t2_repository_has_only_example() {
     let mut expected = vec!["docs/bot-exemple.json".to_owned()];
     expected
         .extend((1..=kb::bot_format::GRAPH_FORMAT).map(|n| format!("crates/kb/tests/fixtures/bot-format-{n}.json")));
+    // L'ancien exemple, au format 1 : il a plusieurs thèmes, donc se convertit.
+    expected.push("crates/kb/tests/fixtures/bot-outline-1.json".to_owned());
     expected.sort();
     assert_eq!(bots, expected);
 }
 
 #[test]
 fn ac_p5_t2_example_is_ready() {
-    let bytes = std::fs::read(root().join("docs/bot-exemple.json")).unwrap();
+    let bytes = std::fs::read(root().join("crates/kb/tests/fixtures/bot-outline-1.json")).unwrap();
     let example = read(&bytes, &AllowedLinks::parse(&[]).unwrap()).unwrap();
     // Canonique : relu puis réécrit à l'identique.
     assert_eq!(write(&example).unwrap(), bytes);

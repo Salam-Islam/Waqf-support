@@ -1,5 +1,7 @@
-// P5-T4a : le parcours du bot d'exemple dans un vrai navigateur, sans aucun script qui le suit : la feuille de style montre un
-// écran à la fois, le bouton Retour revient au précédent. Les textes viennent de docs/bot-exemple.json.
+// P5-T4a, P5-T15c : le parcours du bot d'exemple dans un vrai navigateur : la feuille de style montre un écran à la fois, le
+// bouton Retour revient au précédent, les réponses du visiteur restent dans la page jusqu'à l'envoi. Les textes viennent de docs/bot-exemple.json.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { type Page, type TestInfo, expect, test } from "@playwright/test";
 
@@ -55,7 +57,8 @@ async function journey(page: Page, info: TestInfo, lang: Lang) {
   await link(w.theme).click();
   await link(w.topic).click();
   await link(w.write).click();
-  await expect(page.getByRole("heading", { level: 1, name: w.form })).toBeVisible();
+  await expect(shown.getByRole("heading", { name: w.form })).toBeVisible();
+  await expect(shown.locator("form")).toBeVisible();
   expect(problems).toEqual([]);
 }
 
@@ -99,5 +102,287 @@ test("ac_p5_t4_rtl_mixed_text_journey", async ({ page }, info) => {
   expect(at.dot.top).toBeCloseTo(at.first.top, 0);
   await page.screenshot({ path: info.outputPath("parcours-ar-mixte.png"), fullPage: true });
   await shown.getByRole("link", { name: "راسل الفريق", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "راسل فريق الدعم" })).toBeVisible();
+  await expect(shown.getByRole("heading", { name: "راسل فريق الدعم" })).toBeVisible();
+});
+
+const asked = {
+  fr: { other: "Autre chose", idea: "Proposer une idée", first: "Quel est votre prénom ?", hello: (name: string) => `Bienvenue, ${name}. Quelle est votre idée ?`, nobody: "cher visiteur", next: "Continuer", skip: "Passer", write: "Écrire à l’équipe", form: "Écrire au support", joined: "Vos réponses, jointes à la demande", remove: "Retirer", restart: "Retour au début", device: "Appareil connecté", unread: "L'affichage est illisible", number: "Quel numéro est écrit sous l'appareil ?", since: "Depuis quel jour l'affichage est-il illisible ?", look: (n: string) => `Merci. L'équipe regardera l'appareil ${n}.`, none: "sans numéro", email: "Votre adresse email", message: "Votre message", send: "Envoyer", sent: "Demande envoyée" },
+  ar: { other: "شيء آخر", idea: "اقتراح فكرة", first: "ما اسمكم الأول؟", hello: (name: string) => `مرحبًا، ${name}. ما فكرتكم؟`, nobody: "ضيفنا الكريم", next: "متابعة", skip: "تخطٍّ", write: "راسل الفريق", form: "راسل فريق الدعم", joined: "أجوبتك المرفقة بالطلب", remove: "إزالة", restart: "العودة إلى البداية", device: "جهاز متصل", unread: "العرض غير مقروء", number: "ما الرقم المكتوب أسفل الجهاز؟", since: "منذ أي يوم أصبح العرض غير مقروء؟", look: (n: string) => `شكرًا. سينظر الفريق في الجهاز ${n}.`, none: "بدون رقم", email: "عنوان بريدك الإلكتروني", message: "رسالتك", send: "إرسال", sent: "أُرسل طلبك" },
+} as const;
+
+// La page, ses requêtes, et le corps de la demande : c'est un `Blob`, que Playwright ne lit pas, donc la page le dit elle-même.
+// La réponse du serveur est jouée : la limite d'envois par adresse est prise par formulaire.spec.ts.
+async function bot(page: Page, lang: Lang = "fr", query = "") {
+  const w = asked[lang];
+  const urls: string[] = [];
+  const sent: Record<string, unknown>[] = [];
+  const problems: string[] = [];
+  page.on("request", (request) => urls.push(request.url()));
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  await page.exposeFunction("told", (body: string) => sent.push(JSON.parse(body)));
+  await page.addInitScript(() => {
+    const real = window.fetch;
+    window.fetch = async (path, options) => {
+      if (options?.body instanceof Blob) await (window as unknown as { told: (body: string) => Promise<void> }).told(await options.body.text());
+      return real(path, options);
+    };
+  });
+  await page.route("**/w/v1/conversations", (route) => route.fulfill({ status: 202, json: { status: "received", message: "Reçu" } }));
+  await page.goto(`/w/v1/bot?lang=${lang}${query}`);
+  const shown = page.locator(".ecran:visible");
+  return {
+    w, urls, sent, problems, shown,
+    field: shown.locator("[data-question]"),
+    title: shown.locator("h2").first(),
+    link: (name: string) => shown.getByRole("link", { name, exact: true }).click(),
+    submit: async () => {
+      await shown.getByLabel(w.email).fill("nadia@example.net");
+      await shown.getByLabel(w.message, { exact: true }).fill("Voir mes réponses");
+      await shown.getByRole("button", { name: w.send, exact: true }).click();
+      await expect(page.getByRole("heading", { name: w.sent })).toBeVisible();
+    },
+  };
+}
+
+async function answers(page: Page, info: TestInfo, lang: Lang) {
+  const { w, urls, sent, problems, shown, field, title, link, submit } = await bot(page, lang);
+  const look = async (name: string) => {
+    for (const [width, colorScheme] of [[1440, "light"], [390, "dark"]] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.emulateMedia({ colorScheme });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+      await page.screenshot({ path: info.outputPath(`question-${lang}-${width}-${name}.png`), fullPage: true });
+    }
+  };
+  await link(w.other);
+  await link(w.idea);
+  await expect(title).toHaveText(w.first);
+  await look("vide");
+  await link(w.next);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(field).toBeFocused();
+  await look("refus");
+  await field.fill("  Amina ");
+  await field.press("Enter");
+  await expect(title).toHaveText(w.hello("Amina"));
+  await expect(shown).toBeFocused();
+  await field.fill("Un rappel\navant la prière");
+  await look("texte");
+  await link(w.next);
+  await expect(title).toHaveText(w.form);
+  await expect(shown.getByRole("listitem").filter({ hasText: "Amina" }).first()).toBeVisible();
+  await expect(shown.getByRole("heading", { name: w.joined })).toBeVisible();
+  await look("formulaire");
+  // Rien n'a quitté la page : ni requête, ni adresse, ni mémoire du navigateur.
+  expect(urls.filter((url) => !url.includes("/static/"))).toHaveLength(1);
+  expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie, JSON.stringify(history.state).includes("Amina")])).toEqual([0, 0, "", false]);
+  await submit();
+  expect(urls.join(" ") + page.url()).not.toContain("Amina");
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ path: "4.1.r.r", answers: [{ question: 20, value: "Amina" }, { question: 21, value: "Un rappel\navant la prière" }] });
+  expect(problems).toEqual([]);
+}
+
+test("ac_p5_t15_answers_never_leave_before_submit_fr", ({ page }, info) => answers(page, info, "fr"));
+test("ac_p5_t15_answers_never_leave_before_submit_ar", ({ page }, info) => answers(page, info, "ar"));
+
+// Entrée vaut « Continuer » : une saisie fausse ne passe pas, et rien de ce qui est tapé ne va dans une adresse.
+test("ac_p5_t15_enter_key_never_in_address", async ({ page }) => {
+  const { w, urls, field, title, link } = await bot(page);
+  await link(w.device);
+  await link(w.unread);
+  const before = page.url();
+  await field.fill("12a");
+  await field.press("Enter");
+  await expect(page.getByRole("alert")).toHaveText("Cette réponse est vide, ou n’a pas la forme demandée sous le champ.");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  expect(page.url()).toBe(before);
+  await field.fill("٠٤٢");
+  await expect(page.getByRole("alert")).toBeHidden();
+  await field.press("Enter");
+  await expect(title).toHaveText(w.since);
+  expect(page.url()).toMatch(/\/w\/v1\/bot\?lang=fr#e\d+$/);
+  expect(urls.filter((url) => !url.includes("/static/"))).toHaveLength(1);
+});
+
+// Retour au début, bouton Retour, « Passer » : seules les réponses du chemin suivi se montrent et partent.
+test("ac_p5_t15_abandoned_branch_not_sent", async ({ page }) => {
+  const { w, sent, shown, field, title, link, submit } = await bot(page);
+  await link(w.other);
+  await link(w.idea);
+  await field.fill("Amina");
+  await link(w.next);
+  await link(w.restart);
+  await link(w.device);
+  await link(w.unread);
+  await field.fill("42");
+  await link(w.next);
+  await field.fill("2026-12-01");
+  await link(w.next);
+  await expect(shown).toContainText(w.look("42"));
+  await link(w.write);
+  await expect(shown.getByText("2026-12-01")).toBeVisible();
+  await expect(shown.getByText("Amina")).toHaveCount(0);
+  for (const back of [w.look("42"), w.since, w.number]) {
+    await page.goBack();
+    await expect(shown).toContainText(back);
+  }
+  await expect(field).toHaveValue("42");
+  // Suivant rend le même chemin ; revenu à la question, la passer en change.
+  await page.goForward();
+  await expect(title).toHaveText(w.since);
+  await page.goBack();
+  await link(w.skip);
+  await expect(field).toHaveValue("2026-12-01");
+  await link(w.next);
+  await expect(shown).toContainText(w.look(w.none));
+  await link(w.write);
+  await expect(shown.getByText("42", { exact: true })).toHaveCount(0);
+  await submit();
+  expect(sent[0]).toMatchObject({ path: "3.1.p.r", answers: [{ question: 23, value: "2026-12-01" }] });
+});
+
+// Une réponse retirée ne part pas, et les textes qui la citaient reprennent leur mot.
+test("ac_p5_t15_removed_answer_not_sent", async ({ page }) => {
+  const { w, sent, shown, field, title, link, submit } = await bot(page);
+  await link(w.other);
+  await link(w.idea);
+  await field.fill("Amina");
+  await link(w.next);
+  await field.fill("Une idée");
+  await link(w.next);
+  await shown.getByRole("button", { name: `${w.remove} : ${w.first}` }).click();
+  await expect(shown.getByRole("button", { name: `${w.remove} : ${w.hello("Amina")}` })).toBeFocused();
+  await page.goBack();
+  await expect(title).toHaveText(w.hello(w.nobody));
+  await page.goForward();
+  await shown.getByRole("button", { name: w.remove }).click();
+  await expect(shown.getByLabel(w.email)).toBeFocused();
+  await expect(shown.getByRole("heading", { name: w.joined })).toBeHidden();
+  await submit();
+  expect(sent[0].path).toBe("4.1.r.r");
+  expect(sent[0]).not.toHaveProperty("answers");
+});
+
+// Une réponse n'est que du texte : ni balise, ni citation, ni script.
+test("ac_p5_t15_answer_markup_inert", async ({ page }) => {
+  const { w, problems, shown, field, title, link } = await bot(page);
+  const nasty = `<img src=x onerror=alert(1)>{{21}}&amp;`;
+  await link(w.other);
+  await link(w.idea);
+  await field.fill(nasty);
+  await link(w.next);
+  await expect(title).toHaveText(w.hello(nasty));
+  await field.fill("<script>alert(1)</script>");
+  await link(w.next);
+  await expect(shown.getByText("<script>alert(1)</script>", { exact: true })).toBeVisible();
+  await expect(page.locator("main img, main script")).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
+// Changer de langue ou revenir à l'accueil avec une réponse, même pas encore validée : la page prévient d'abord.
+test("ac_p5_t15_typed_answer_not_lost_by_leaving", async ({ page }) => {
+  const { w, field, title, link } = await bot(page);
+  const [english, notice] = [page.getByRole("link", { name: "English" }), page.getByText("Quitter cette page effacera ce que vous avez écrit.")];
+  await link(w.other);
+  await link(w.idea);
+  await field.fill("Ami");
+  await english.click();
+  await expect(notice).toBeVisible();
+  // Reprendre annule le premier appui.
+  await field.fill("Amina");
+  await expect(notice).toBeHidden();
+  await link(w.next);
+  await english.click();
+  await expect(notice).toBeVisible();
+  await expect(title).toHaveText(w.hello("Amina"));
+  await english.click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+});
+
+// Page rechargée, ou adresse d'un écran ouverte telle quelle : le chemin est inconnu, donc retour au début, sans réponse.
+test("ac_p5_t15_unknown_path_starts_again", async ({ page }) => {
+  const { w, sent, shown, field, link, submit } = await bot(page);
+  page.on("dialog", (dialog) => dialog.accept());
+  await link(w.other);
+  await link(w.idea);
+  await field.fill("Amina");
+  await link(w.next);
+  await page.reload();
+  await expect(shown).toContainText("Bonjour et bienvenue.");
+  await page.goBack();
+  await expect(shown).toContainText("Bonjour et bienvenue.");
+  await page.evaluate(() => { location.hash = "#ecrire"; });
+  await expect(shown).toContainText("Bonjour et bienvenue.");
+  await link(w.write);
+  await submit();
+  expect(sent[0].path).toBe("w");
+  expect(sent[0]).not.toHaveProperty("answers");
+});
+
+// Les mêmes saisies que `ac_p5_t15_page_and_server_read_the_same_answers`, jugées par la page.
+test("ac_p5_t15_page_reads_like_the_server", async ({ page }) => {
+  const cases: Record<string, Record<"oui" | "non", string[]>> = JSON.parse(readFileSync(join(__dirname, "../../crates/web/tests/fixtures/saisies.json"), "utf8"));
+  const { w, link, field } = await bot(page);
+  await link(w.other);
+  await link(w.idea);
+  await expect(field).toBeVisible();
+  const wrong = await page.evaluate((cases) => {
+    const input = document.querySelector<HTMLInputElement>(".ecran:target [data-question]")!;
+    const screen = input.closest(".ecran")!;
+    const here = location.hash;
+    // Un champ de texte brut : la page doit juger ce qu'un navigateur laisserait passer.
+    const area = document.createElement("textarea");
+    Object.assign(area.dataset, input.dataset);
+    area.setAttribute("aria-describedby", input.getAttribute("aria-describedby")!);
+    input.replaceWith(area);
+    const wrong: string[] = [];
+    for (const [sort, verdicts] of Object.entries(cases))
+      for (const [verdict, inputs] of Object.entries(verdicts))
+        for (const text of inputs) {
+          area.dataset.sorte = sort;
+          area.value = text;
+          screen.querySelector<HTMLElement>("[data-tap=r]")!.click();
+          const passed = location.hash !== here;
+          if (passed !== (verdict === "oui")) wrong.push(`${sort} ${JSON.stringify(text)}`);
+          if (passed) (document.querySelector(".ecran:target [href='#e0']") as HTMLElement).click();
+          if (passed) {
+            const [other, idea] = [4, 1];
+            document.querySelector<HTMLElement>(`#e0 [data-tap='${other}']`)!.click();
+            document.querySelector<HTMLElement>(`.ecran:target [data-tap='${idea}']`)!.click();
+          }
+        }
+    return wrong;
+  }, cases);
+  expect(wrong).toEqual([]);
+});
+
+// Sans script, une question se passe, son mot de remplacement s'affiche, et le dernier écran dit où écrire.
+test("ac_p5_t15_question_passes_without_script", async ({ browser }, info) => {
+  const page = await browser.newPage({ javaScriptEnabled: false });
+  await page.goto("http://localhost:8081/w/v1/bot?lang=fr");
+  const shown = page.locator(".ecran:visible");
+  for (const name of [asked.fr.other, asked.fr.idea]) await shown.getByRole("link", { name, exact: true }).click();
+  await expect(shown.getByText("Sans JavaScript, vous ne pouvez pas répondre ici")).toBeVisible();
+  await expect(shown.locator("[data-question]")).toBeHidden();
+  await page.screenshot({ path: info.outputPath("question-sans-script.png") });
+  await shown.getByRole("link", { name: asked.fr.next, exact: true }).click();
+  await expect(shown.getByRole("heading")).toHaveText(asked.fr.hello(asked.fr.nobody));
+  await shown.getByRole("link", { name: asked.fr.next, exact: true }).click();
+  await expect(shown.getByText("Écrivez-nous plutôt à aide@example.org")).toBeVisible();
+  await expect(shown.locator("form")).toBeHidden();
+  await page.close();
+});
+
+// Une autre demande repart du début du parcours, avec la page visitée.
+test("ac_p5_t15_another_request_starts_again", async ({ page }) => {
+  const { w, sent, shown, link, submit } = await bot(page, "fr", "&page=/aide");
+  await link(w.write);
+  await submit();
+  await page.getByRole("link", { name: "Écrire une autre demande" }).click();
+  await expect(shown).toContainText("Bonjour et bienvenue.");
+  expect(page.url()).toContain("page=%2Faide");
+  expect(sent).toHaveLength(1);
 });
