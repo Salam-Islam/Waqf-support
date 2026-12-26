@@ -40,6 +40,9 @@
 <div role="group" aria-label="{{ tr.msg("plan-view") }}" class="vues">
 <button type="button" class="button-neutral" data-vue="dessin" aria-pressed="true">{{ tr.msg("plan-drawing") }}</button>
 <button type="button" class="button-neutral" data-vue="plan" aria-pressed="false">{{ tr.msg("plan-list") }}</button>
+{%- if preview.is_some() %}
+<button type="button" class="button-neutral" data-vue="visiteur" aria-pressed="false">{{ tr.msg("bot-preview-title") }}</button>
+{%- endif %}
 </div>
 </div>
 {%- endif %}
@@ -168,6 +171,9 @@
 </section>
 {%- endfor %}
 </aside>
+{%- if let Some((flow, spoken)) = preview %}
+{% include "bot_preview_panel.html" %}
+{%- endif %}
 </div>
 {%- endif %}
 {% endblock %}

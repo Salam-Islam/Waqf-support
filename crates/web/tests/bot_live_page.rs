@@ -179,6 +179,57 @@ async fn ac_p5_t4_public_never_serves_pending() -> R {
     Ok(())
 }
 
+/// AC-BOT-22 : une version mise en ligne et les mêmes changements en attente donnent les mêmes écrans, image et article compris.
+/// Seuls diffèrent, exprès, l'adresse de l'image (écrite dans l'aperçu) et la marque de version du lien vers le formulaire.
+#[tokio::test]
+async fn ac_p5_t5_preview_same_as_the_running_version() -> R {
+    let fr = [Locale::parse("fr")?];
+    let to = |n| BlockId::new(n).map(Some);
+    let plan = testkit::bot::single_flow(vec![
+        BlockKind::Start { next: to(2)? },
+        testkit::bot::image(&fr, IMAGE, "Écran d'accueil", 3)?,
+        BlockKind::Article { article: ArticleId::parse(ARTICLE)?, next: to(4)? },
+        BlockKind::Buttons {
+            text: testkit::bot::message(&fr, "Quel <b>souci</b> ?")?,
+            buttons: ["Compte", "Autre"]
+                .into_iter()
+                .map(|text| R::Ok(Button { label: testkit::bot::label(&fr, text)?, next: to(5)? }))
+                .collect::<R<_>>()?,
+        },
+        BlockKind::Team,
+    ])?;
+    let (pool, _db) = running_with(&plan).await?;
+    let app = in_service(&pool).await?;
+    let (token, hash) = web::session::new_session_token()?;
+    let mut tx = pool.begin().await?;
+    let at = Timestamp::from_unix_micros(i64::try_from(std::time::UNIX_EPOCH.elapsed()?.as_micros())?)?;
+    store::sessions::create(&mut tx, &hash, AgentId::parse(KB)?, at).await?;
+    tx.commit().await?;
+    let flow = plan.graph().flows().first().ok_or("parcours")?.id.get();
+    let request = Request::get(format!("/bot/preview?flow={flow}&lang=fr"))
+        .header(header::COOKIE, format!("__Host-sid={}", token.as_str()))
+        .header("x-waqf-client-ip", "192.0.2.7");
+    let preview = app.clone().oneshot(request.body(Body::empty())?).await?;
+    assert_eq!(preview.status(), StatusCode::OK);
+    let preview = String::from_utf8(to_bytes(preview.into_body(), 1 << 20).await?.to_vec())?;
+    let (_, public) = get(&app, BOT).await?;
+    let without = |html: &str, attribute: &str| -> String {
+        let mut parts = html.split(attribute);
+        let first = parts.next().unwrap_or_default().to_owned();
+        parts.fold(first, |kept, part| kept + part.split_once('"').map_or("", |(_, rest)| rest))
+    };
+    let screens = |html: &str| -> Vec<String> {
+        let screens =
+            html.split(r#"<section class="ecran" id=""#).skip(1).filter(|screen| !screen.starts_with("ecrire"));
+        let screens = screens.map(|screen| screen.split("</section>").next().unwrap_or_default());
+        screens.map(|screen| without(&without(screen, r#"<img src=""#), r#" data-from=""#)).collect()
+    };
+    assert!(public.contains(" data-from=") && !preview.contains(" data-from="));
+    assert!(screens(&preview).iter().any(|screen| screen.contains("Quel &#60;b&#62;souci")), "{preview}");
+    assert_eq!(screens(&public), screens(&preview));
+    Ok(())
+}
+
 /// F-BOT-4 : chaque lien vers le formulaire dit la version suivie, par une empreinte, et le dernier bloc ; jamais le numéro.
 #[tokio::test]
 async fn ac_p5_t4_form_link_carries_the_trail() -> R {

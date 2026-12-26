@@ -10,6 +10,7 @@
 use domain::audit::{AuditActor, AuditValue};
 use domain::authz::CanAdministerBot;
 use domain::bot::Label;
+use domain::bot::graph::GraphDraft;
 use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle};
 use domain::rights::Right;
 use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
@@ -256,7 +257,13 @@ pub async fn export(
     let mut tx = conn.begin().await?;
     bot_key::require(&mut tx, admin.agent(), key, (Right::AdministerBot, ReauthPurpose::BotExport(of)), now).await?;
     let (bytes, details) = match of {
-        ExportOf::Pending => (pending(&mut tx).await?, Vec::new()),
+        ExportOf::Pending => {
+            let bytes = bot_format::write_graph(&pending(&mut tx).await?).map_err(|e| match e {
+                FormatError::TooLarge => BotStoreError::TooLarge,
+                _ => BotStoreError::Corrupt,
+            })?;
+            (bytes, Vec::new())
+        }
         ExportOf::Version(version) => {
             let (languages, texts, content) = version_at(&mut tx, version).await?.ok_or(BotStoreError::NoVersion)?;
             let codes: Vec<&str> = languages.iter().map(String::as_str).collect();
@@ -272,11 +279,17 @@ pub async fn export(
     Ok(bytes)
 }
 
-async fn pending(tx: &mut PgConnection) -> Result<Vec<u8>, BotStoreError> {
+/// Les changements en attente avec les derniers textes de la bibliothèque ; les réponses citées restent verrouillées.
+async fn pending(tx: &mut PgConnection) -> Result<GraphExchange, BotStoreError> {
     let draft = bot::draft(tx).await?.ok_or(BotStoreError::NoDraft)?;
+    responses::lock_all(tx, &bot::cited(draft.graph())).await.map_err(BotStoreError::Response)?;
+    with_library(tx, draft).await
+}
+
+/// `draft` avec les derniers textes de la bibliothèque. Portée et textes doivent être lus dans le même état, sinon une réponse
+/// devenue interne entre les deux sortirait : réponses verrouillées, ou transaction en lecture répétable.
+pub(crate) async fn with_library(tx: &mut PgConnection, draft: GraphDraft) -> Result<GraphExchange, BotStoreError> {
     let ids = bot::cited(draft.graph());
-    // Portée et textes lus dans le même état : une réponse devenue interne entre les deux ne sort pas.
-    responses::lock_all(tx, &ids).await.map_err(BotStoreError::Response)?;
     let held = responses::read(tx, &ids).await.map_err(BotStoreError::Response)?;
     let hidden = ResponseTitle::parse(HIDDEN_TITLE).map_err(|_| BotStoreError::Corrupt)?;
     if held.len() != ids.len() {
@@ -287,11 +300,7 @@ async fn pending(tx: &mut PgConnection) -> Result<Vec<u8>, BotStoreError> {
         let texts = r.revisions.iter().filter(|_| shown).map(|t| (t.lang, t.translation.common().clone())).collect();
         CitedResponse { id: r.id, title: if shown { r.title } else { hidden.clone() }, official: r.official, texts }
     });
-    let exchange = GraphExchange::new(draft, cited.collect()).map_err(|_| BotStoreError::Corrupt)?;
-    bot_format::write_graph(&exchange).map_err(|e| match e {
-        FormatError::TooLarge => BotStoreError::TooLarge,
-        _ => BotStoreError::Corrupt,
-    })
+    GraphExchange::new(draft, cited.collect()).map_err(|_| BotStoreError::Corrupt)
 }
 
 /// Langues, textes et empreinte du contenu d'une version ; `Redacted` si elle est caviardée.
