@@ -7,9 +7,12 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use domain::{AgentId, Timestamp};
+use domain::authz::can_edit_bot;
+
+use domain::response::AllowedLinks;
+use domain::{AgentId, BotOpId, Locale, Role, Timestamp};
 use sqlx::PgPool;
-use store::sessions;
+use store::{bot, bot_review, sessions};
 use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
@@ -21,6 +24,10 @@ type R<T = ()> = Result<T, Box<dyn Error>>;
 const NOW: i64 = 1_796_000_000_000_000;
 
 fn app(pool: &PgPool) -> R<Router> {
+    app_serving(pool, web::BotSource::Off, None)
+}
+
+fn app_serving(pool: &PgPool, bot: web::BotSource, reports: Option<PgPool>) -> R<Router> {
     let origin = PublicOrigin::parse("https://support.example.org")?;
     let settings = Settings {
         client_ip: ClientIpSource::parse("proxy", &origin)?,
@@ -33,7 +40,8 @@ fn app(pool: &PgPool) -> R<Router> {
         reply_cancel: domain::reply::CancelWindow::default(),
         sla: domain::sla::SlaPolicy::default(),
     };
-    Ok(web::router(settings, pool.clone(), Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?)))?)
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router_with_bot(settings, pool.clone(), clock, None, (bot, reports))?)
 }
 
 async fn signed_in(pool: &PgPool, role: &str) -> R<(AgentId, String)> {
@@ -61,7 +69,7 @@ async fn get(app: &Router, uri: &str, cookie: &str, lang: &str) -> R<(StatusCode
 /// Le bloc `id`, de sa balise à celle du bloc suivant.
 fn block(html: &str, id: u32) -> R<&str> {
     let from = html.split(&format!(r#"id="bloc-{id}""#)).nth(1).ok_or_else(|| format!("bloc {id} absent : {html}"))?;
-    Ok(from.split(r#"<li class="bloc""#).next().unwrap_or_default())
+    Ok(from.split(r#"<li class="bloc""#).next().and_then(|rest| rest.split("</ol>").next()).unwrap_or_default())
 }
 
 /// Un parcours où chaque sorte de bloc paraît, et un sous-parcours. Textes inventés.
@@ -91,6 +99,13 @@ async fn seed(pool: &PgPool, author: AgentId) -> R {
     sqlx::query(
         "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
          VALUES ('0190a8f0-0000-7000-8000-00000000000a', 'Retrouver son accès', 'public', $1::uuid, now(), now())",
+    )
+    .bind(&author)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at)
+         VALUES ('0190a8f0-0000-7000-8000-00000000000a', 'fr', 1, 'Ouvrez **Mon compte**.', $1::uuid, now())",
     )
     .bind(&author)
     .execute(pool)
@@ -247,6 +262,7 @@ async fn ac_p5_t15_article_block_shows_its_live_title() -> R {
     {
         let (_, html) = get(&app, "/bot", &cookie, lang).await?;
         assert!(block(&html, 16)?.contains(one) && block(&html, 17)?.contains(two), "{lang} : {html}");
+        assert!(sheet(&html, 16)?.contains(one) && sheet(&html, 17)?.contains(two), "{lang} : {html}");
     }
     // Le titre d'une page dépubliée ne se montre plus.
     sqlx::query("UPDATE articles SET status = 'draft', live_version = NULL").execute(&pool).await?;
@@ -284,14 +300,202 @@ async fn ac_p5_t11_block_text_never_markup() -> R {
     Ok(())
 }
 
+/// Le panneau du bloc `id`.
+fn sheet(html: &str, id: u32) -> R<&str> {
+    let from = html.split(&format!(r#"<section id="fiche-{id}""#)).nth(1).ok_or_else(|| format!("panneau {id}"))?;
+    Ok(from.split("</section>").next().unwrap_or_default())
+}
+
+/// Le panneau dit tout du bloc, dans chaque langue, avec les blocs voisins.
+#[tokio::test]
+async fn ac_p5_t5_panel_says_everything_of_a_block() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    seed(&pool, agent).await?;
+    let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
+    let fr = r#"lang="fr" dir="ltr" data-dit>"#;
+    for (id, wanted) in [
+        (1, vec!["Quand aucun autre parcours ne convient", r#"data-vers="2"><bdi>Question : Prénom</bdi>"#]),
+        (
+            2,
+            vec![
+                "Nom de la réponse",
+                r#"lang="ar" dir="rtl" data-dit>ما اسمكم؟</p>"#,
+                "<p class=\"reglage-langue\">Arabe</p>",
+                "Texte court",
+                r#"dir="auto">Oui</p>"#,
+                "Mot de remplacement si la réponse manque</h3>\n<p class=\"reglage-texte\" dir=\"auto\">Aucun<",
+                "dir=\"auto\">Répondu</p>\n<button type=\"button\" class=\"button-link\" data-vers=\"3\">",
+                r#"data-vers="1"><bdi>Début</bdi>"#,
+            ],
+        ),
+        (3, vec!["Merci <b>Prénom</b>, &#60;i&#62;bienvenue&#60;/i&#62;."]),
+        (4, vec!["data-dit>Connexion</p>", "<li>\n<p class=\"reglage-vide\">à relier</p>"]),
+        (
+            5,
+            vec![
+                "Retrouver son accès",
+                "Ouvrez **Mon compte**.",
+                r#"<a href="/responses/0190a8f0-0000-7000-8000-00000000000a">"#,
+            ],
+        ),
+        (6, vec!["Introuvable", "aucun bloc n’y mène"]),
+        (7, vec!["Vérifier", r#"<a href="/bot?flow=2">Voir ce sous-parcours</a>"#, "Réglé"]),
+        (8, vec!["data-dit>Étiquette : Accès"]),
+        (9, vec!["Voir la page", "data-dit>https://aide.example.org/p"]),
+        (15, vec!["Description de l’image", "Écran noir"]),
+        (16, vec!["Ce que fait ce bloc", "Introuvable"]),
+    ] {
+        let sheet = sheet(&html, id)?;
+        for text in wanted {
+            assert!(sheet.contains(text), "panneau {id}, « {text} » : {sheet}");
+        }
+    }
+    assert!(sheet(&html, 9)?.contains(&format!("{fr}Voir la page")), "{html}");
+    assert!(!sheet(&html, 1)?.contains("D’où l’on vient"), "rien ne mène au Début");
+    // La vue Plan : le même parcours, un niveau par sortie nommée.
+    for line in [
+        r#"aria-level="1" data-bloc="2" data-montre>"#,
+        r#"class="plan-sortie" data-niveau="2" aria-level="2" data-bloc="2"><bdi>Répondu</bdi></li>"#,
+        "<bdi>À écrire</bdi> <small>(à relier)</small></li>",
+        "<small>(déjà montré plus haut)</small></li>",
+    ] {
+        assert!(html.contains(line), "{line} : {html}");
+    }
+    let lost = sheet(&html, 6)?;
+    assert!(!lost.contains("/responses/") && !lost.contains("À écrire"), "réponse introuvable : {lost}");
+    sqlx::query("UPDATE bot_draft SET plan = $1").bind(PLAN.replace(r#","skipped":4"#, "")).execute(&pool).await?;
+    let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
+    assert!(sheet(&html, 2)?.contains("Non, il faut répondre"), "{html}");
+    Ok(())
+}
+
+/// Ce qui ouvre un parcours, et ce qui ouvre un sous-parcours.
+#[tokio::test]
+async fn ac_p5_t5_panel_says_when_a_flow_opens() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    seed(&pool, agent).await?;
+    let start = r#""blocks":[{"id":1,"type":"start","next":null}]"#;
+    let rest = r#"{"id":2,"name":"Reste","kind":"default","blocks":[{"id":3,"type":"start","next":null}]}"#;
+    for (trigger, wanted) in [
+        (
+            r#"{"channels":["site","app"],"paths":["/fr/"],"locales":["ar","sw"]}"#,
+            vec!["Depuis : le bouton du site, l’application<", "Pages : /fr/<", "Langues : Arabe, SW<"],
+        ),
+        (r#"{"channels":[],"paths":[],"locales":[]}"#, vec!["Toujours<"]),
+    ] {
+        let plan = format!(
+            r#"{{"format":3,"flows":[{{"id":1,"name":"Site","kind":"main","trigger":{trigger},{start}}},{rest}],"responses":[]}}"#
+        );
+        sqlx::query("UPDATE bot_draft SET plan = $1").bind(plan).execute(&pool).await?;
+        let (status, html) = get(&app, "/bot", &cookie, "fr").await?;
+        assert_eq!(status, StatusCode::OK);
+        for text in wanted {
+            assert!(sheet(&html, 1)?.contains(text), "{text} : {html}");
+        }
+    }
+    sqlx::query("UPDATE bot_draft SET plan = $1").bind(PLAN).execute(&pool).await?;
+    let (_, sub) = get(&app, "/bot?flow=2", &cookie, "fr").await?;
+    assert!(sheet(&sub, 11)?.contains("Quand un autre parcours l’appelle"), "{sub}");
+    Ok(())
+}
+
+/// Une première version en ligne (D7) : boutons, réponse, équipe ; puis le brouillon change.
+async fn online(pool: &PgPool, author: AgentId) -> R {
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let plan = testkit::bot::small("0190a8f0-0000-7000-8000-00000000000a")?;
+    let mut conn = pool.acquire().await?;
+    let editor = can_edit_bot(&testkit::active_principal(author, Role::KbEditor)?)?;
+    bot::start(&mut conn, &editor, BotOpId::parse("0193b5f0-0000-7000-8000-000000000001")?, &plan, now).await?;
+    let (fr, links) = ([Locale::parse("fr")?], AllowedLinks::default());
+    let seen = bot_review::review(&mut conn, &fr, &links).await?.digest.ok_or("pas prêt")?;
+    bot_review::first_version(&mut conn, &fr, &seen, &links, now).await?;
+    sqlx::query("UPDATE bot_draft SET plan = replace(plan, 'Quel souci ?', 'Pas encore en ligne')")
+        .execute(pool)
+        .await?;
+    sqlx::query("UPDATE responses SET title = 'Titre changé depuis'").execute(pool).await?;
+    Ok(())
+}
+
+/// D7 (BOT §10) : l'observateur voit la version en ligne, jamais les changements en attente, même en les demandant.
+#[tokio::test]
+async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    let (_, viewer) = signed_in(&pool, "viewer").await?;
+    let (status, none) = get(&app, "/bot", &viewer, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(none.contains("Aucune version n’a encore été mise en ligne.") && !none.contains("bloc-1"), "{none}");
+    assert!(!none.contains("waqf-canevas.js") && !none.contains("waqf-editeur.js"), "rien à dessiner : {none}");
+    seed(&pool, agent).await?;
+    sqlx::query("DELETE FROM bot_draft").execute(&pool).await?;
+    online(&pool, agent).await?;
+    for asked in ["/bot", "/bot?version=draft", "/bot?version=live"] {
+        let (_, html) = get(&app, asked, &viewer, "fr").await?;
+        assert!(html.contains("Le bot est arrêté"), "{html}");
+        assert!(block(&html, 2)?.contains("Quel souci ?"), "{html}");
+        assert!(
+            sheet(&html, 3)?.contains("Ouvrez **Mon compte**.") && block(&html, 3)?.contains("Retrouver"),
+            "{html}"
+        );
+        for hidden in
+            ["Pas encore en ligne", "Titre changé depuis", r#"href="/responses/"#, "En préparation", "/bot/history"]
+        {
+            assert!(!html.contains(hidden), "{asked}, {hidden} : {html}");
+        }
+    }
+    // Qui suit le bot choisit ; un parcours choisi garde la version.
+    let (_, other) = get(&app, "/bot?version=draft", &cookie, "fr").await?;
+    assert!(block(&other, 2)?.contains("Pas encore en ligne"), "{other}");
+    let (_, pending) = get(&app, "/bot", &cookie, "fr").await?;
+    assert!(block(&pending, 2)?.contains("Pas encore en ligne"), "{pending}");
+    assert!(pending.contains(r#"<a href="/bot?version=live">En ligne</a>"#), "{pending}");
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
+    let (_, live) = get(&app, "/bot?version=live", &cookie, "fr").await?;
+    assert!(live.contains("n’est pas ouvert sur le site") && live.contains(r#"<a href="/bot">En préparation</a>"#));
+    assert!(block(&live, 2)?.contains("Quel souci ?"), "{live}");
+    // Servie au public, et contrôlée comme pour lui : ses empreintes sont aussi celles du journal d'audit.
+    let app = app_serving(&pool, web::BotSource::Live, Some(pool.clone()))?;
+    let (_, live) = get(&app, "/bot", &viewer, "fr").await?;
+    assert!(live.contains("ce que voient les visiteurs") && block(&live, 2)?.contains("Quel souci ?"), "{live}");
+    sqlx::query("ALTER TABLE audit.audit_log DISABLE TRIGGER USER").execute(&pool).await?;
+    sqlx::query("UPDATE audit.audit_log SET details = details - 'content' WHERE action = 'bot.version.first'")
+        .execute(&pool)
+        .await?;
+    let (_, live) = get(&app, "/bot", &viewer, "fr").await?;
+    assert!(live.contains("ne passe plus les contrôles") && !live.contains("Quel souci ?"), "{live}");
+    Ok(())
+}
+
+/// Une version que les contrôles refusent n'est pas montrée.
+#[tokio::test]
+async fn ac_p5_t5_refused_version_is_not_shown() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, viewer) = signed_in(&pool, "viewer").await?;
+    testkit::bot::raw_running(&pool).await?;
+    let (status, html) = get(&app, "/bot", &viewer, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("ne passe plus les contrôles") && !html.contains("Quel souci"), "{html}");
+    Ok(())
+}
+
 /// Les changements en attente ne se montrent qu'à qui suit le bot (D8, BOT §10).
 #[tokio::test]
 async fn ac_p5_t11_only_for_who_follows_the_bot() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, viewer) = signed_in(&pool, "viewer").await?;
-    assert_eq!(get(&app, "/bot", &viewer, "fr").await?.0, StatusCode::NOT_FOUND);
-    assert!(!get(&app, "/inbox", &viewer, "fr").await?.1.contains(r#"href="/bot""#));
+    let (agent, _) = signed_in(&pool, "agent").await?;
+    seed(&pool, agent).await?;
+    let (status, html) = get(&app, "/bot", &viewer, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains("Votre prénom ?"), "{html}");
+    assert!(get(&app, "/inbox", &viewer, "fr").await?.1.contains(r#"href="/bot""#));
     assert_ne!(get(&app, "/bot", "", "fr").await?.0, StatusCode::OK);
     Ok(())
 }

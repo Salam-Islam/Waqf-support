@@ -627,7 +627,7 @@ pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, Re
 type MetaRow = (String, String, String, bool, String, String, i64, bool, Vec<String>, Option<String>, Option<String>);
 
 /// Les réponses de `ids` qui existent, comme [`get`], triées par identifiant, dans la transaction de l'appelant.
-pub(crate) async fn read(tx: &mut PgConnection, ids: &[ResponseId]) -> Result<Vec<Response>, ResponsesError> {
+pub async fn read(tx: &mut PgConnection, ids: &[ResponseId]) -> Result<Vec<Response>, ResponsesError> {
     let ids: Vec<String> = ids.iter().map(|id| id.as_uuid().to_string()).collect();
     let metas: Vec<MetaRow> = sqlx::query_as(
         "SELECT id::text, title, scope, official, owner_id::text, source_lang,
@@ -1287,17 +1287,6 @@ fn summary(row: SummaryRow, revisions: &[(String, Revision)]) -> Result<Summary,
         late,
         titles,
     })
-}
-
-/// Titre de chacune de ces réponses, archivées comprises (éditeur du bot, P5-T11) ; une réponse inconnue est absente.
-pub async fn titles(conn: &mut PgConnection, ids: &[ResponseId]) -> Result<Vec<(ResponseId, String)>, ResponsesError> {
-    let ids: Vec<String> = ids.iter().map(|id| id.as_uuid().to_string()).collect();
-    let rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT id::text, title FROM responses WHERE id = ANY($1::uuid[]) ORDER BY id")
-            .bind(ids)
-            .fetch_all(conn)
-            .await?;
-    rows.into_iter().map(|(id, title)| Ok((ResponseId::parse(&id)?, title))).collect()
 }
 
 /// Ce qu'il faut savoir d'une demande pour y insérer une réponse : nom du contact et langue de la demande.

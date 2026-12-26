@@ -150,6 +150,8 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Éditeur du bot (P5-T11, `.atelier`) : l'en-tête de page, puis le dessin sur toute la place qui reste, sur `--cote`. Un bloc est blanc, à trait, en 13 px :
   icône et sorte, deux lignes de texte, une ligne par sortie ; ses hauteurs sont fixes et partagées avec `web::bot_canvas`. Une réponse citée est en
   lapis. Zoom dans une barre sous le dessin ; mini-carte du côté où finit la lecture (cachée au téléphone, quand tout est visible et au clavier).
+  Bloc choisi (P5-T5a) : contour lapis ; son panneau de 22 rem du côté où finit la lecture, une langue par paragraphe ; sous 60 rem, une zone à la fois.
+  Un bloc hors de la recherche pâlit sans disparaître. Vue « Liste » : 12 px par niveau, une sortie en gras, ce qui manque entre parenthèses.
 
 ## 3. Densité et typographie
 
