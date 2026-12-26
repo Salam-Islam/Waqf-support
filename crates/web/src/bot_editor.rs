@@ -152,8 +152,9 @@ async fn pending(
     };
     let graph = checked.draft.graph().clone();
     let ids: Vec<_> = graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| b.kind.response()).collect();
-    let found = (checked.languages, checked.findings);
-    Ok((Shown::Pending, graph, cited_responses(conn, &ids).await?, Some(found)))
+    // Un texte de la bibliothèque ne se lit plus : le reste du bot se montre.
+    let responses = if checked.findings.is_some() { cited_responses(conn, &ids).await? } else { Vec::new() };
+    Ok((Shown::Pending, graph, responses, Some((checked.languages, checked.findings))))
 }
 
 fn version(exchange: &GraphExchange, running: bool, served: bool) -> (Shown, Option<Graph>, Vec<CitedResponse>) {
