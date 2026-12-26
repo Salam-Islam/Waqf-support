@@ -537,7 +537,8 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 
 - **Existe** (P5-T15c, `web::bot_page`, `waqf-parcours.js`) : les champs, « Continuer » et « Passer », la recopie dans les textes, la suite des
   sorties, la liste au-dessus du formulaire avec « Retirer », l'avertissement de sortie, l'envoi avec la demande. **Prévu** (P5-T15d) : tout ce que
-  le serveur en fait ; d'ici là, il admet ces champs et n'en garde rien.
+  le serveur en fait ; d'ici là, il admet ces champs et n'en garde rien, et un bot
+  qui pose une question ne se met pas en ligne (`store::bot_review` : relu sans erreur, mais sans empreinte).
 - Avant l'envoi, elles n'existent que dans la page. Une ligne le dit sous chaque question.
 - Une question a **une seule valeur**, recopiée dans tous les écrans dépliés où elle paraît ; l'`id` d'un champ vient du rang de l'écran.
 - Champs hors de tout formulaire, `autocomplete` éteint : Entrée vaut « Continuer », et rien ne peut finir dans une adresse. « Continuer » refuse un
@@ -545,7 +546,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 - Chemin rejoué : **Existe** (P5-T15a, `domain::bot::graph::trail::replay`) ; une suite que la page ne pouvait pas envoyer ne donne aucun chemin.
 - Page rechargée, ou adresse d'un écran ouverte telle quelle : le chemin est inconnu, donc retour au début. L'historique du navigateur ne
   garde qu'un numéro, ni réponse ni sortie.
-- La page tient la suite des sorties prises (un écran n'y paraît qu'une fois, donc 12 au plus). « Retour au début » et le retour du navigateur la raccourcissent ; les réponses d'une
+- La page tient la suite des sorties prises (un écran n'y paraît qu'une fois, donc 12 au plus, et la sortie du dernier vers le formulaire : 13). « Retour au début » et le retour du navigateur la raccourcissent ; les réponses d'une
   branche quittée ne partent pas.
 - Quitter la page ou changer de langue avec des réponses tapées avertit, comme le formulaire le fait pour le message.
 - À l'envoi, le formulaire les montre ; la personne peut en retirer une. Elles comptent dans l'empreinte qui reconnaît un renvoi.

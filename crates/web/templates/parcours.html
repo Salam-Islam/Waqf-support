@@ -31,7 +31,7 @@
 </nav>
 {%- endif %}
 </header>
-<main id="main" class="suivi" data-chiffres="{{ self.zeros() }}" data-refus="{{ tr.msg("bot-refused") }}">
+<main id="main" class="suivi" data-chiffres="{{ self.zeros() }}" data-refus="{{ tr.msg("bot-refused") }}" data-oubli="{{ tr.msg("bot-unsaved") }}">
 <p class="retour"><a href="/w/v1/home{{ asked.address(tr.lang()) }}">{{ tr.msg("form-home") }}</a></p>
 <h1>{{ tr.msg("bot-title") }}</h1>
 {%- match screens %}

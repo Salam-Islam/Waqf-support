@@ -362,6 +362,43 @@ fn ac_p5_t15_every_exit_has_its_code() {
     // L'écran de l'équipe y est déjà : son bouton n'ajoute rien à la suite.
     assert_eq!(codes(&page.views()[2]), some(&["-", "-"]));
     assert_eq!(Tap::Restart.code(), None);
-    let way = replay(&asking, f(1), &[Tap::Received, Tap::Skipped, Tap::Choice(1)]).unwrap();
-    assert!(matches!(way.screen, Screen::Team(Origin::Block(_))));
+}
+
+/// Chaque lien de la page, suivi jusqu'au bout : la suite rejouée par le serveur mène au même écran, ou au même départ vers
+/// le formulaire.
+#[test]
+fn ac_p5_t15_page_links_replay_to_the_same_place() {
+    let words = text("Voici");
+    for graph in [asking(), sample()] {
+        let page = screens(&graph, f(1), &fr(), |_| Some(&words)).unwrap();
+        let reach = |taps: &[Tap]| replay(&graph, f(1), taps).unwrap().screen;
+        let mut known = std::collections::BTreeMap::from([(0, reach(&[]))]);
+        let mut todo = vec![(0, vec![])];
+        while let Some((rank, taps)) = todo.pop() {
+            for (choice, go) in &page.views()[rank].choices {
+                let Some(tap) = choice.tap() else {
+                    let here = known[&rank];
+                    assert!(match go {
+                        Go::Screen(to) => *to == 0,
+                        Go::Form(origin) => here == Screen::Team(*origin),
+                    });
+                    continue;
+                };
+                let next = [taps.clone(), vec![tap]].concat();
+                match go {
+                    Go::Screen(0) if tap == Tap::Restart => assert_eq!(choice.code(), None),
+                    Go::Screen(to) => {
+                        let at = reach(&next);
+                        if *known.entry(*to).or_insert(at) == at && next.len() <= page.views().len() {
+                            todo.push((*to, next));
+                        } else {
+                            panic!("écran {to} : {at:?} au lieu de {:?}", known[to]);
+                        }
+                    }
+                    Go::Form(origin) => assert_eq!(reach(&next), Screen::Team(*origin)),
+                }
+            }
+        }
+        assert_eq!(known.len(), page.views().len());
+    }
 }

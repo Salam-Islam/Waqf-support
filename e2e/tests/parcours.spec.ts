@@ -254,7 +254,9 @@ test("ac_p5_t15_removed_answer_not_sent", async ({ page }) => {
   await field.fill("Une idée");
   await link(w.next);
   await shown.getByRole("button", { name: `${w.remove} : ${w.first}` }).click();
-  await expect(shown.getByRole("button", { name: `${w.remove} : ${w.hello("Amina")}` })).toBeFocused();
+  // L'intitulé suivant ne montre plus la réponse retirée.
+  await expect(shown.getByRole("button", { name: `${w.remove} : ${w.hello(w.nobody)}` })).toBeFocused();
+  await expect(shown.getByText("Amina")).toHaveCount(0);
   await page.goBack();
   await expect(title).toHaveText(w.hello(w.nobody));
   await page.goForward();
@@ -385,4 +387,74 @@ test("ac_p5_t15_another_request_starts_again", async ({ page }) => {
   await expect(shown).toContainText("Bonjour et bienvenue.");
   expect(page.url()).toContain("page=%2Faide");
   expect(sent).toHaveLength(1);
+});
+
+// Pendant l'envoi, le parcours ne bouge pas ; une fois la demande partie, reprendre le parcours en commence une autre.
+test("ac_p5_t15_nothing_new_after_sending", async ({ page }) => {
+  const { w, sent, shown, title, link, submit } = await bot(page);
+  let answer = () => {};
+  const wait = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/w/v1/conversations", async (route) => {
+    await wait;
+    await route.fulfill({ status: 202, json: { status: "received", message: "Reçu" } });
+  });
+  await link(w.write);
+  const sending = submit();
+  await expect(shown.getByRole("status")).not.toBeEmpty();
+  await link(w.restart);
+  await expect(title).toHaveText(w.form);
+  await page.goBack();
+  await expect(title).toHaveText(w.form);
+  answer();
+  await sending;
+  await link(w.restart);
+  await expect(shown).toContainText("Bonjour et bienvenue.");
+  await link(w.write);
+  await expect(shown.locator("form")).toBeVisible();
+  await expect(page.getByRole("heading", { name: w.sent })).toBeHidden();
+  await submit();
+  expect(sent).toHaveLength(2);
+});
+
+// Une réponse écrite sans « Continuer » ne se perd pas sans un mot : le premier appui prévient, le second passe.
+test("ac_p5_t15_unkept_answer_warns_before_going_on", async ({ page }) => {
+  const { w, shown, field, title, link } = await bot(page);
+  const notice = page.getByText("Votre réponse n’est pas encore gardée.");
+  await link(w.other);
+  await link(w.idea);
+  await field.fill("Amina");
+  await link(w.write);
+  await expect(notice).toBeVisible();
+  await expect(field).toBeFocused();
+  await field.fill("Amina B");
+  await expect(notice).toBeHidden();
+  await link(w.write);
+  await expect(notice).toBeVisible();
+  await link(w.restart);
+  await expect(notice).toBeVisible();
+  await expect(field).toHaveValue("Amina B");
+  await link(w.write);
+  await link(w.write);
+  await expect(title).toHaveText(w.form);
+  await expect(shown.getByText("Amina")).toHaveCount(0);
+});
+
+// Un double clic ne choisit pas aussi dans l'écran suivant.
+test("ac_p5_t15_double_click_takes_one_exit", async ({ page }) => {
+  const { shown } = await bot(page);
+  await shown.getByRole("link", { name: "Mon compte", exact: true }).dblclick();
+  await expect(shown.getByRole("heading", { name: "Que voulez-vous faire avec votre compte ?" })).toBeVisible();
+});
+
+// Le site qui affiche la page n'apprend qu'un mot, une fois : ni le texte, ni le nombre de frappes.
+test("ac_p5_t15_host_cannot_count_keystrokes", async ({ page }) => {
+  await page.route("**/hote", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><title>Hôte</title><script>window.words = []; addEventListener("message", (e) => words.push(e.data));</script><iframe src="/w/v1/bot?lang=fr" width="400" height="700"></iframe>` }));
+  await page.goto("/hote");
+  const frame = page.frameLocator("iframe");
+  const shown = frame.locator(".ecran:visible");
+  for (const name of [asked.fr.other, asked.fr.idea]) await shown.getByRole("link", { name, exact: true }).click();
+  await shown.locator("[data-question]").pressSequentially("Amina");
+  await shown.getByRole("link", { name: asked.fr.next, exact: true }).click();
+  await shown.locator("[data-question]").pressSequentially("Idée");
+  expect(await page.evaluate(() => (window as unknown as { words: string[] }).words)).toEqual(["waqf-accueil", "waqf-prete"]);
 });

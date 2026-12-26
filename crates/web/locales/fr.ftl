@@ -1125,6 +1125,7 @@ bot-field-digits = Des chiffres seulement, 10 au plus.
 bot-field-date = Une date complète.
 bot-field-email = Une adresse email complète, comme nom@exemple.org.
 bot-refused = Cette réponse est vide, ou n’a pas la forme demandée sous le champ.
+bot-unsaved = Votre réponse n’est pas encore gardée. Touchez « Continuer » pour la garder, ou touchez de nouveau votre choix pour partir sans elle.
 bot-private = Votre réponse reste sur cette page tant que vous n’envoyez pas de demande.
 bot-no-script = Sans JavaScript, vous ne pouvez pas répondre ici : passez à la suite, puis écrivez-nous.
 bot-joined = Vos réponses, jointes à la demande

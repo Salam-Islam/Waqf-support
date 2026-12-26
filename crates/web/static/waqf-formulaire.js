@@ -123,7 +123,7 @@
   };
   const working = (on) => {
     busy = on;
-    form.setAttribute("aria-busy", String(on));
+    form.dataset.envoi = on ? "oui" : "non";
     email.readOnly = message.readOnly = on;
     send.setAttribute("aria-disabled", String(on));
     state.textContent = on ? text.sending : "";
@@ -133,8 +133,6 @@
     count.textContent = `${length()} / ${text.maxChars}`;
     remove.hidden = !files.files.length;
   };
-  // Dans le parcours, la page vaut d'être gardée dès la première frappe, réponse à une question comprise.
-  document.addEventListener("input", () => done || tell("waqf-prete"));
   form.addEventListener("input", (event) => {
     if (event.target.hasAttribute("aria-invalid")) clear();
     show();
@@ -209,7 +207,10 @@
   addEventListener("keydown", (event) => event.key === "Escape" && !event.isComposing && tell("waqf-fermer"));
   byId("sans-script").hidden = true;
   form.hidden = false;
-  // Dans le parcours, rien n'est encore à garder.
-  tell(form.closest(".ecran") ? "waqf-accueil" : "waqf-prete");
+  // Dans le parcours, la page ne vaut d'être gardée qu'à la première frappe, réponse à une question comprise. Dit une seule fois :
+  // le site ne doit pas pouvoir compter les frappes.
+  const asking = form.closest(".ecran");
+  tell(asking ? "waqf-accueil" : "waqf-prete");
+  if (asking) document.addEventListener("input", () => tell("waqf-prete"), { once: true });
   show();
 })();

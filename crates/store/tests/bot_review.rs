@@ -312,7 +312,8 @@ async fn ac_p5_t3_review_checks_tags_and_questions() -> R {
     assert_eq!((errors(&active), active.digest.is_some()), (vec![], true));
     sqlx::query("UPDATE tags SET archived_at = now() WHERE id = $1::uuid").bind(TAG).execute(&pool).await?;
     assert_eq!(errors(&review(&pool, &["fr", "en"], &allowed()?).await?), refused);
-    // Une question sans intitulé n'est pas prête ; écrite, elle a son écran et le bot son empreinte.
+    // Une question sans intitulé est une erreur ; écrite, plus d'erreur, mais pas d'empreinte tant que ses réponses
+    // ne sont pas gardées (P5-T15d).
     let ask = |text: Texts<Message>| {
         let kind = BlockKind::Question {
             name: AnswerName::parse("Numéro")?,
@@ -330,6 +331,6 @@ async fn ac_p5_t3_review_checks_tags_and_questions() -> R {
     let title = testkit::bot::message(&[loc("fr")?], "Quel numéro ?")?;
     bot::apply(&mut conn, &editor()?, op(5)?, 3, ask(title)?, now()?).await?;
     let asked = review(&pool, &["fr"], &allowed()?).await?;
-    assert_eq!((errors(&asked), asked.digest.is_some()), (vec![], true));
+    assert_eq!((errors(&asked), asked.digest.is_some()), (vec![], false));
     Ok(())
 }
