@@ -322,6 +322,7 @@ async fn ac_p5_t16_duplicates_grouped_from_the_screen() -> R {
     let list = site.get(PAGE, &site.agent).await?.1;
     assert!(list.contains("envoyée 2 fois") && !list.contains(NIGHT), "{list}");
     let kept = site.get(&entry(DARK), &site.agent).await?.1;
+    assert!(!kept.contains(&format!(r#"href="{}""#, entry(DARK))), "pas de lien vers elle-même : {kept}");
     assert!(kept.contains("Mode nuit") && kept.contains(&format!("{}/ungroup", entry(NIGHT))), "{kept}");
     let night = site.get(&entry(NIGHT), &site.agent).await?.1;
     assert!(night.contains(&format!(r#"href="{}""#, entry(DARK))) && !night.contains("/status\""), "{night}");
@@ -329,6 +330,7 @@ async fn ac_p5_t16_duplicates_grouped_from_the_screen() -> R {
     assert!(!offered(&site.get(&search(DARK, "nuit"), &site.agent).await?.1, NIGHT));
     let (status, html) = site.on(NIGHT, "ungroup", &format!("revision=0&back={DARK}")).await?;
     assert!(status == StatusCode::CONFLICT && html.contains(&format!(r#"id="entree-{DARK}""#)), "{html}");
+    assert!(!html.contains("l’une de ces deux entrées"), "une seule entrée a changé : {html}");
     let back = format!("revision=1&back={DARK}");
     assert_eq!(site.on(NIGHT, "ungroup", &back).await?, (StatusCode::OK, entry(DARK)));
     assert_eq!(site.on(NIGHT, "delete", "revision=0").await?.0, StatusCode::CONFLICT);
