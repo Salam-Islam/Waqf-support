@@ -2,8 +2,6 @@
 //! suit le bot (`CanFollowBot`, D8) ; 404 pour les autres. Tant que le bot est vide, le bot d'exemple, dit comme tel.
 //! `waqf-canevas.js` place les blocs aux coordonnées écrites ici ; sans lui, la page est une liste.
 
-use std::fmt::Display;
-
 use askama::Template;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
@@ -52,15 +50,12 @@ struct Read {
 }
 
 /// L'erreur ne porte aucun texte du bot.
-async fn read(state: &AppState) -> Result<Read, String> {
-    fn said(error: impl Display) -> String {
-        error.to_string()
-    }
-    let mut conn = state.pool.acquire().await.map_err(said)?;
+async fn read(state: &AppState) -> Result<Read, Box<dyn std::error::Error + Send + Sync>> {
+    let mut conn = state.pool.acquire().await?;
     // Pas de brouillon, ou plus aucun parcours : l'exemple.
-    let Some(draft) = bot::draft(&mut conn).await.map_err(said)?.filter(|d| !d.graph().flows().is_empty()) else {
-        let name = Label::parse("Exemple").map_err(said)?;
-        let example = read_graph(EXAMPLE, &AllowedLinks::default(), &name).map_err(said)?;
+    let Some(draft) = bot::draft(&mut conn).await?.filter(|d| !d.graph().flows().is_empty()) else {
+        let name = Label::parse("Exemple")?;
+        let example = read_graph(EXAMPLE, &AllowedLinks::default(), &name)?;
         let responses = example.responses().iter().map(|r| (r.id, r.title.as_str().to_owned())).collect();
         let graph = example.draft().graph().clone();
         return Ok(Read { graph, example: true, responses, tags: Vec::new(), products: Vec::new() });
@@ -68,9 +63,9 @@ async fn read(state: &AppState) -> Result<Read, String> {
     let graph = draft.graph().clone();
     let cited: Vec<ResponseId> =
         graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| b.kind.response()).collect();
-    let responses = responses::titles(&mut conn, &cited).await.map_err(said)?;
-    let tags = tags::list(&mut conn).await.map_err(said)?;
-    let products = catalogue::list(&mut conn).await.map_err(said)?;
+    let responses = responses::titles(&mut conn, &cited).await?;
+    let tags = tags::list(&mut conn).await?;
+    let products = catalogue::list(&mut conn).await?;
     Ok(Read { graph, example: false, responses, tags, products })
 }
 
