@@ -25,6 +25,13 @@ const HEAD: usize = 33;
 const BODY: usize = 52;
 const EXIT: usize = 28;
 const FOOT: usize = 5;
+/// D'une colonne à la suivante ; les deux marges ; bloc sans texte ni sortie nommée.
+const STEP: usize = WIDTH + GAP;
+const MARGINS: usize = 2 * EDGE;
+const BARE: usize = HEAD + FOOT;
+/// Où un lien touche un bloc : milieu de l'en-tête depuis le haut, et, sous le bas du bloc, d'où compter les sorties.
+const HEAD_MIDDLE: usize = HEAD / 2;
+const EXIT_BASE: usize = EXIT / 2 - FOOT;
 
 /// Ce que le graphe ne porte pas : les titres et libellés de ce qu'il cite, dans la langue de l'écran.
 #[derive(Default)]
@@ -185,22 +192,18 @@ impl Reader<'_> {
 
     /// Nom de chaque sortie, dans l'ordre de `BlockKind::exits`.
     fn exits(&self, kind: &BlockKind) -> Vec<String> {
-        let count = kind.exits().len();
         if !kind.buttons().is_empty() {
             let label = |text: Option<&str>| text.map_or_else(|| self.tr.msg("canvas-to-write"), str::to_owned);
             let labels = kind.buttons().iter().map(|b| spoken(&b.label, self.tr.lang()).map(|text| text.as_str()));
             return labels.map(label).collect();
         }
         if let Some(flow) = kind.called() {
-            return (0..count).map(|exit| self.sub_exit(flow, exit)).collect();
-        }
-        if count < 2 {
-            return Vec::new();
+            return (0..kind.exits().len()).map(|exit| self.sub_exit(flow, exit)).collect();
         }
         if kind.asks() {
             return ["canvas-exit-answered", "canvas-exit-skipped"].map(|key| self.tr.msg(key)).to_vec();
         }
-        (0..count).map(|exit| self.numbered(exit)).collect()
+        Vec::new()
     }
 
     /// Le bloc sans sa place.
@@ -210,7 +213,7 @@ impl Reader<'_> {
         let name = if kind.asks() { Some(self.question(block.id)) } else { None };
         let (body, exits) = (self.body(kind), self.exits(kind));
         let has_body = body.is_some();
-        let height = HEAD + if has_body { BODY } else { 0 } + exits.len() * EXIT + FOOT;
+        let height = BARE + if has_body { BODY } else { 0 } + exits.len() * EXIT;
         Card {
             id: block.id.get(),
             x: 0,
@@ -241,7 +244,7 @@ pub(crate) fn draw(graph: &Graph, id: FlowId, names: &Names, tr: &Tr<'_>) -> Opt
     let mut bottoms: BTreeMap<usize, usize> = BTreeMap::new();
     for (cell, card, _) in &mut placed {
         let bottom = bottoms.entry(cell.column).or_insert(0);
-        card.x = EDGE + cell.column * (WIDTH + GAP);
+        card.x = EDGE + cell.column * STEP;
         card.y = if *bottom == 0 { 0 } else { *bottom + STACK };
         *bottom = card.y + card.height;
     }
@@ -250,20 +253,20 @@ pub(crate) fn draw(graph: &Graph, id: FlowId, names: &Names, tr: &Tr<'_>) -> Opt
         let bottom = bottoms.get(&cell.column).copied().unwrap_or(tallest);
         card.y += EDGE + (tallest - bottom) / 2;
     }
-    let width = 2 * EDGE + bottoms.len() * (WIDTH + GAP) - GAP;
+    let width = MARGINS + bottoms.len() * STEP - GAP;
     // En arabe, tout se lit de droite à gauche : le dessin se retourne d'un bloc.
     let mirror = |x: usize| if tr.dir() == "rtl" { width - x } else { x };
     let entry: BTreeMap<BlockId, (usize, usize)> =
-        placed.iter().map(|(_, card, block)| (block.id, (card.x, card.y + HEAD / 2))).collect();
+        placed.iter().map(|(_, card, block)| (block.id, (card.x, card.y + HEAD_MIDDLE))).collect();
     let mut links = Vec::new();
     for (_, card, block) in &placed {
         for (rank, target) in block.kind.exits().into_iter().enumerate() {
             let Some(&(to_x, to_y)) = target.and_then(|target| entry.get(&target)) else { continue };
             let from_x = card.x + WIDTH;
             let from_y = if card.exits.is_empty() {
-                card.y + HEAD / 2
+                card.y + HEAD_MIDDLE
             } else {
-                card.y + card.height - FOOT - (card.exits.len() - rank) * EXIT + EXIT / 2
+                card.y + card.height + EXIT_BASE - (card.exits.len() - rank) * EXIT
             };
             // Un lien va toujours vers une colonne suivante (`layout`).
             let bend = (to_x - from_x) / 2;
@@ -272,7 +275,7 @@ pub(crate) fn draw(graph: &Graph, id: FlowId, names: &Names, tr: &Tr<'_>) -> Opt
         }
     }
     let cards = placed.into_iter().map(|(_, card, _)| Card { x: mirror(card.x).min(mirror(card.x + WIDTH)), ..card });
-    Some(Canvas { width, height: tallest + 2 * EDGE, card_width: WIDTH, cards: cards.collect(), links })
+    Some(Canvas { width, height: tallest + MARGINS, card_width: WIDTH, cards: cards.collect(), links })
 }
 
 #[cfg(test)]
