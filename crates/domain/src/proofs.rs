@@ -606,7 +606,8 @@ fn k10g_next(from: u32) -> Option<BlockId> {
 }
 
 /// Un graphe d'un parcours par défaut : Début, puis des blocs de sortes et de liens quelconques vers l'avant. Les
-/// sortes traversées (Message, Lien, Vidéo, Image, Classer) se comportent de même : Message les représente.
+/// sortes traversées (Message, Lien, Vidéo, Image, Classer) se comportent de même : Message les représente. Chaque preuve
+/// l'oublie (`forget`) au lieu de le détruire : libérer les textes de toutes les sortes n'est pas ce qu'elle prouve, et coûte la mémoire de la machine.
 fn k10g_graph() -> Graph {
     let mut blocks = vec![Block { id: k10g_block(1), kind: BlockKind::Start { next: k10g_next(1) } }];
     for n in 2..=K10G_BLOCKS {
@@ -685,6 +686,7 @@ fn kani_bot_graph_human_exit() {
         let stops = kind.is_some_and(|k| k.is_screen() && !matches!(k, BlockKind::Team));
         assert!(goffers(&graph, root, screen, Tap::WriteTeam) == stops);
     }
+    std::mem::forget(graph);
 }
 
 /// K10 sur le graphe, seconde partie : sur le même modèle, tout bouton « en avant » montré (un bouton du bloc, « reçu »,
@@ -721,4 +723,5 @@ fn kani_bot_graph_step_stays_human() {
             }
         }
     }
+    std::mem::forget(graph);
 }
