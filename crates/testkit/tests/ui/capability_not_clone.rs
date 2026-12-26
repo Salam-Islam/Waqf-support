@@ -2,7 +2,7 @@
 // survivre à une désactivation, ni resservir pour une autre commande.
 use domain::authz::{
     CanAssign, CanEditBot, CanEditHelpCenter, CanEditSharedResponses, CanManageTeam, CanManageTags, CanNote, CanPublishBot,
-    CanPublishHelpCenter, CanReception, CanReply, CanResumeBot, Principal,
+    CanPublishHelpCenter, CanReception, CanReply, CanResumeBot, CanStopBot, Principal,
 };
 use domain::decide::Command;
 
@@ -16,6 +16,7 @@ fn main() {
     need::<CanEditBot>();
     need::<CanPublishBot>();
     need::<CanResumeBot>();
+    need::<CanStopBot>();
     need::<CanManageTags>();
     need::<CanReception>();
     need::<CanEditSharedResponses>();

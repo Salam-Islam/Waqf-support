@@ -987,6 +987,9 @@ erDiagram
     text state
     text stop_reason
     text instance
+    bigint stopped_version FK
+    uuid stopped_by FK
+    timestamptz stopped_at
   }
   bot_draft {
     smallint id PK

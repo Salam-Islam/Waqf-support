@@ -345,8 +345,9 @@ fn ac_p5_t3_administer_bot_admin_only() -> TestResult {
 /// P5-T14c2b : capacités du bot, recopiées à la main de SPEC §0 : modifier (D10), mettre en ligne et revenir à une
 /// version (D11), relancer (D12). La relance dit aussi si l'auteur administre (G11 : après un arrêt « compte peut-être
 /// volé », seul un administrateur ou un propriétaire relance).
-fn bot_gestures(p: &Principal) -> [bool; 4] {
+fn bot_gestures(p: &Principal) -> [bool; 5] {
     [
+        authz::can_stop_bot(p).is_ok(),
         authz::can_edit_bot(p).is_ok(),
         authz::can_publish_bot(p).is_ok(),
         authz::can_resume_bot(p).is_ok(),
@@ -362,6 +363,7 @@ fn ac_p5_t14_bot_capabilities_follow_rights() -> TestResult {
             let Ok(access) = Access::new(role, extras) else { continue };
             let p = Principal::new(agent(4)?, role, extras, AccountState::Active)?;
             let expected = [
+                access.allows(Right::StopBot),
                 access.allows(Right::EditBot),
                 access.allows(Right::PublishBot),
                 access.allows(Right::ResumeBot),
@@ -371,16 +373,17 @@ fn ac_p5_t14_bot_capabilities_follow_rights() -> TestResult {
         }
     }
     for (role, expected) in [
-        (Role::Admin, [true; 4]),
-        (Role::Owner, [true; 4]),
-        (Role::KbEditor, [true, true, false, false]),
-        (Role::Agent, [false; 4]),
-        (Role::Viewer, [false; 4]),
+        (Role::Admin, [true; 5]),
+        (Role::Owner, [true; 5]),
+        (Role::KbEditor, [true, true, true, false, false]),
+        (Role::Agent, [true, false, false, false, false]),
+        (Role::Viewer, [false; 5]),
     ] {
         assert_eq!(bot_gestures(&active(4, role)?), expected, "{role:?}");
     }
     let resume = Principal::new(agent(4)?, Role::Agent, Extras::from_list(&[Extra::ResumeBot]), AccountState::Active)?;
-    assert_eq!(bot_gestures(&resume), [false, false, true, false]);
+    assert_eq!(bot_gestures(&resume), [true, false, false, true, false]);
+    assert_eq!(authz::can_stop_bot(&resume).map(|c| c.agent()), Ok(agent(4)?));
     assert_eq!(authz::can_resume_bot(&resume).map(|c| c.agent()), Ok(agent(4)?));
     assert_eq!(authz::can_edit_bot(&active(4, Role::Admin)?).map(|c| c.agent()), Ok(agent(4)?));
     assert_eq!(authz::can_publish_bot(&active(4, Role::Admin)?).map(|c| c.agent()), Ok(agent(4)?));

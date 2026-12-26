@@ -7,13 +7,13 @@
 //! un bot en marche ne fait rien (double clic), sauf un arrêt pour « compte à risque » sur un bot arrêté pour un autre
 //! motif : le motif est aggravé (jamais l'inverse), avec audit et alerte, pour que G11 ne se contourne pas en arrêtant
 //! d'abord avec un motif bénin.
-//! Arrêter exige provisoirement `CanNote` (D9 dans SPEC §0, même population aujourd'hui) ; la relance
-//! exige la clé d'accès, signée pour l'empreinte de la version désignée ([`bot_key`]).
+//! Arrêter exige `CanStopBot` (D9), relancer `CanResumeBot` (D12) ; la relance exige aussi la clé d'accès, signée pour
+//! l'empreinte de la version désignée ([`bot_key`]).
 
 use std::collections::BTreeMap;
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
-use domain::authz::{CanNote, CanResumeBot};
+use domain::authz::{CanFollowBot, CanResumeBot, CanStopBot};
 use domain::bot::StopReason;
 use domain::bot::graph::trail::VersionMark;
 use domain::response::{AllowedLinks, ResponseError};
@@ -23,9 +23,9 @@ use kb::bot_format::{self, FormatError, GraphExchange};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::audit;
-use crate::bot::{BotStoreError, Live, live};
+use crate::bot::{BotStoreError, Live, live, live_of};
 use crate::bot_key::{self, BotKey};
-use crate::bot_review::{ContentDigest, content_of, record_digest};
+use crate::bot_review::{ContentDigest, content_of, number_u64, record_digest};
 use crate::sessions::ReauthPurpose;
 
 /// Administrateurs actifs exigés pour relancer (V4).
@@ -36,7 +36,7 @@ const ADMINS_TO_RESUME: usize = 2;
 /// Aggraver le motif d'un arrêt ne coupe rien de plus : ni clé, ni compte.
 pub async fn stop(
     conn: &mut PgConnection,
-    agent: &CanNote,
+    agent: &CanStopBot,
     key: Option<BotKey<'_>>,
     reason: StopReason,
     now: Timestamp,
@@ -63,6 +63,70 @@ pub async fn stop(
     Ok(Live::Stopped { version: Some(version) })
 }
 
+/// Ce compte a-t-il arrêté le bot il y a moins de `BOT_STOP_WITHOUT_KEY_EVERY` ? Son prochain arrêt exige alors sa clé.
+/// `Denied` pour un compte désactivé.
+async fn stopped_lately(conn: &mut PgConnection, agent: AgentId, now: Timestamp) -> Result<bool, BotStoreError> {
+    let since = now.checked_sub(limits::BOT_STOP_WITHOUT_KEY_EVERY).map_err(|_| BotStoreError::Corrupt)?;
+    sqlx::query_scalar(
+        "SELECT coalesce(bot_stopped_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond', false)
+         FROM agents WHERE id = $1::uuid AND disabled_at IS NULL",
+    )
+    .bind(agent.to_string())
+    .bind(since.as_unix_micros())
+    .fetch_optional(conn)
+    .await?
+    .ok_or(BotStoreError::Denied)
+}
+
+/// Ce que l'écran dit du bot (P5-T5c2) : en marche ou arrêté, sur quelle version, et l'arrêt en cours.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub live: Live,
+    /// Empreinte de la version désignée : la clé d'accès signe pour elle.
+    pub content: Option<ContentDigest>,
+    pub reason: Option<StopReason>,
+    /// `None` : arrêté par l'outil, ou jamais mis en marche.
+    pub stopped_by: Option<String>,
+    /// `AAAA-MM-JJ HH:MI`, UTC.
+    pub stopped_at: Option<String>,
+    /// Version en marche au moment de cet arrêt.
+    pub last_served: Option<u64>,
+    /// Dernier changement de cette ligne (microsecondes) : la relance ne vaut que pour l'arrêt montré ([`resume`]).
+    pub changed: i64,
+}
+
+pub async fn status(conn: &mut PgConnection, _: &CanFollowBot) -> Result<Status, BotStoreError> {
+    type Row = (Option<i64>, String, Option<Vec<u8>>, Option<String>, Option<String>, Option<String>, Option<i64>, i64);
+    let (version, state, content, reason, stopped_by, stopped_at, last_served, changed): Row = sqlx::query_as(
+        "SELECT l.version, l.state, v.content_digest, l.stop_reason, a.display_name,
+                to_char(l.stopped_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), l.stopped_version,
+                coalesce((extract(epoch FROM l.changed_at) * 1000000)::bigint, 0)
+         FROM bot_live l LEFT JOIN bot_versions v ON v.number = l.version LEFT JOIN agents a ON a.id = l.stopped_by
+         WHERE l.id = 1",
+    )
+    .fetch_one(conn)
+    .await?;
+    let number = |n: Option<i64>| n.map(number_u64).transpose();
+    Ok(Status {
+        live: live_of(number(version)?, &state)?,
+        content: content.map(|bytes| ContentDigest::from_stored(&bytes)).transpose()?,
+        reason: reason.map(|code| StopReason::parse(&code).ok_or(BotStoreError::Corrupt)).transpose()?,
+        stopped_by,
+        stopped_at,
+        last_served: number(last_served)?,
+        changed,
+    })
+}
+
+/// Le prochain arrêt par ce compte demandera-t-il sa clé d'accès ? Seulement pour l'écran : [`stop`] le revérifie.
+pub async fn stop_needs_key(
+    conn: &mut PgConnection,
+    agent: &CanStopBot,
+    now: Timestamp,
+) -> Result<bool, BotStoreError> {
+    stopped_lately(conn, agent.agent(), now).await
+}
+
 /// Note l'arrêt sur le compte ; s'il en a déjà fait un trop récent, exige d'abord la clé.
 async fn sign_second_stop(
     tx: &mut Transaction<'_, Postgres>,
@@ -71,17 +135,12 @@ async fn sign_second_stop(
     version: i64,
     now: Timestamp,
 ) -> Result<(), BotStoreError> {
-    let since = now.checked_sub(limits::BOT_STOP_WITHOUT_KEY_EVERY).map_err(|_| BotStoreError::Corrupt)?;
-    let again: bool = sqlx::query_scalar(
-        "SELECT coalesce(bot_stopped_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond', false)
-         FROM agents WHERE id = $1::uuid AND disabled_at IS NULL FOR NO KEY UPDATE",
-    )
-    .bind(agent.to_string())
-    .bind(since.as_unix_micros())
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or(BotStoreError::Denied)?;
-    if again {
+    // Le compte est tenu jusqu'au COMMIT : deux arrêts simultanés ne passent pas tous les deux sans clé.
+    sqlx::query("SELECT id FROM agents WHERE id = $1::uuid FOR NO KEY UPDATE")
+        .bind(agent.to_string())
+        .execute(&mut **tx)
+        .await?;
+    if stopped_lately(tx, agent, now).await? {
         let content = ContentDigest::from_stored(&version_row(tx, version).await?.3)?;
         let key = key.ok_or(BotStoreError::KeyRequired)?;
         bot_key::require(tx, agent, key, (Right::StopBot, ReauthPurpose::BotStop(content)), now).await?;
@@ -97,11 +156,13 @@ async fn sign_second_stop(
     Ok(())
 }
 
+/// `seen` : le [`Status::changed`] que la personne a lu. Un autre arrêt, un motif aggravé ou une autre version depuis :
+/// `Conflict`, la page est à relire (la clé d'accès, elle, ne signe que le contenu).
 pub async fn resume(
     conn: &mut PgConnection,
     audit_reader: Option<&mut PgConnection>,
     resumer: &CanResumeBot,
-    key: BotKey<'_>,
+    (key, seen): (BotKey<'_>, i64),
     allowed: &AllowedLinks,
     now: Timestamp,
 ) -> Result<Live, BotStoreError> {
@@ -111,6 +172,14 @@ pub async fn resume(
         Live::Stopped { version: None } => return Err(BotStoreError::NoVersion),
         running => return Ok(running),
     };
+    let changed: i64 = sqlx::query_scalar(
+        "SELECT coalesce((extract(epoch FROM changed_at) * 1000000)::bigint, 0) FROM bot_live WHERE id = 1",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if changed != seen {
+        return Err(BotStoreError::Conflict);
+    }
     let number = as_i64(version)?;
     let actor = AuditActor::Agent(resumer.agent());
     if stop_reason(&mut tx).await? == Some(StopReason::AccountAtRisk) && !resumer.administers() {
@@ -228,9 +297,13 @@ async fn change(
     by: Option<AgentId>,
     now: Timestamp,
 ) -> Result<(), BotStoreError> {
+    // À droite, les valeurs d'avant : un motif aggravé garde la version que le public voyait à l'arrêt.
     sqlx::query(
-        "UPDATE bot_live SET state = $1, stop_reason = $2, changed_by = $3::uuid,
-                changed_at = to_timestamp(0) + ($4 / 1000000) * interval '1 second' + ($4 % 1000000) * interval '1 microsecond'
+        "UPDATE bot_live SET state = $1, stop_reason = $2, changed_by = $3::uuid, changed_at = at.now,
+                stopped_version = CASE WHEN $1 = 'running' THEN NULL WHEN state = 'running' THEN version ELSE stopped_version END,
+                stopped_by = CASE WHEN $1 = 'stopped' THEN $3::uuid END,
+                stopped_at = CASE WHEN $1 = 'stopped' THEN at.now END
+         FROM (SELECT to_timestamp(0) + ($4 / 1000000) * interval '1 second' + ($4 % 1000000) * interval '1 microsecond' AS now) AS at
          WHERE id = 1",
     )
     .bind(state)

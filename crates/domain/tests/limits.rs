@@ -11,7 +11,7 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::MAX_RAW_EMAIL_BYTES, 26_214_400); // 25 Mio, DATA_MODEL.md
     assert_eq!(limits::ERASURE_LIST_MAX_BYTES, 4_194_304); // 4 Mio, P2-T8b
     assert_eq!(limits::ERASURE_BATCH_MAX, 100);
-    assert_eq!(limits::BOT_HISTORY_PAGE, 50); // P5-T5c
+    assert_eq!((limits::BOT_HISTORY_PAGE, limits::BOT_GESTURE_MAX_BYTES), (50, 1_024)); // P5-T5c
     // Export d'un contact (P2-T8b3) : 20 000 messages, 64 Mio de texte, 10 000 fichiers, 2 Gio en tout.
     assert_eq!((limits::CONTACT_EXPORT_MESSAGES_MAX, limits::CONTACT_EXPORT_FILES_MAX), (20_000, 10_000));
     assert_eq!(limits::CONTACT_EXPORT_TEXT_MAX_BYTES, 67_108_864);

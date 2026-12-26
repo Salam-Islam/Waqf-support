@@ -110,6 +110,10 @@ impl Source {
         Self::Live(Arc::default())
     }
 
+    pub(crate) fn is_live(&self) -> bool {
+        matches!(self, Self::Live(_))
+    }
+
     /// `None` : rien à montrer. La version en marche se relit à chaque visite par son pointeur ; son contenu, gardé en
     /// mémoire, seulement quand le pointeur a changé, ou `BOT_LOAD_RETRY` après un échec.
     pub(crate) async fn bot(&self, state: &AppState) -> Option<Arc<Bot>> {

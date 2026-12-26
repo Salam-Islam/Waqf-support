@@ -1721,6 +1721,43 @@ bot-log-seen-languages = Langues : { $v }
 bot-log-site = le site
 bot-log-app = l’application
 
+# Arrêter et relancer le bot (P5-T5c).
+bot-state = État du bot
+bot-on = Le bot est en marche.
+bot-on-version = Version en place : { $v }.
+bot-off = Le bot est arrêté.
+bot-off-form = Les visiteurs ne voient que le formulaire.
+bot-off-by = Arrêté par
+bot-off-tool = Arrêté par l’outil
+bot-not-public = Ce site ne montre pas encore cette version aux visiteurs, même en marche.
+bot-stop-open = Arrêter le bot…
+bot-stop = Arrêter le bot
+bot-stop-help = Les visiteurs ne verront plus que le formulaire, tout de suite.
+bot-stop-again = Vous avez déjà arrêté le bot il y a moins de 24 heures : cette fois, il faut une confirmation.
+bot-stop-why = Pourquoi ?
+bot-stop-answer = Une réponse est fausse
+bot-stop-broken = Le bot ne marche pas comme prévu
+bot-stop-account = Un compte de l’équipe est peut-être volé
+bot-stop-other = Autre raison
+bot-stop-worse = Un compte est peut-être volé ?
+bot-stop-worse-help = Le bot est déjà arrêté. Si un compte de l’équipe est peut-être volé, dites-le ici : seul un administrateur pourra alors le relancer.
+bot-stop-worse-confirm = Signaler un compte peut-être volé
+bot-resume-open = Relancer le bot…
+bot-resume = Relancer le bot
+bot-resume-read = La version { $v } sera remise en marche. Lisez ce qui suit avant de confirmer.
+bot-stop-told = Les administrateurs sont prévenus par email.
+bot-off-told-by = Signalé par
+bot-resume-help = Les visiteurs verront de nouveau le bot.
+bot-resume-same = Rien n’a changé depuis l’arrêt : c’est la version qui était en marche.
+bot-resume-since = Ce qui change depuis la version { $v }, en marche au moment de l’arrêt
+bot-resume-whole = Aucune version en marche avant l’arrêt ne peut servir de comparaison : voici tout le contenu.
+bot-resume-admin = Le bot a été arrêté parce qu’un compte est peut-être volé : seul un administrateur peut le relancer.
+bot-resume-admins = Il faut au moins deux administrateurs actifs pour relancer le bot. Demandez à un administrateur d’en ajouter un.
+bot-resume-link = Cette version contient un lien qui n’est plus dans la liste des sites autorisés : elle ne peut pas être relancée.
+bot-gesture-error = Rien n’a changé. Réessayez.
+bot-gesture-stale = L’état du bot a changé depuis l’ouverture de cette page : rechargez-la, puis recommencez.
+bot-gesture-locked = Votre compte a changé il y a moins de 24 heures (passkey, rôle ou droit) : ce geste attend la fin de ce délai. Demandez à une autre personne.
+
 # Éditeur du bot : dessin du parcours (P5-T11).
 rail-bot = Bot
 canvas-title = Bot

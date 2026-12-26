@@ -708,7 +708,12 @@ async fn resume_with(pool: &PgPool, allowed: &AllowedLinks, audit: bool) -> Resu
             .await?;
     let content = ContentDigest::parse_hex(&data_encoding::HEXLOWER.encode(&content))?;
     let session = sign(pool, ADMIN, ReauthPurpose::BotResume(content)).await?;
-    bot_live::resume(&mut conn, reader, &admin, BotKey { session: &session, token: &TOKEN }, allowed, now).await
+    let seen: i64 =
+        sqlx::query_scalar("SELECT coalesce((extract(epoch FROM changed_at) * 1000000)::bigint, 0) FROM bot_live")
+            .fetch_one(pool)
+            .await?;
+    let key = BotKey { session: &session, token: &TOKEN };
+    bot_live::resume(&mut conn, reader, &admin, (key, seen), allowed, now).await
 }
 
 /// Une version écrite au format 2 garde l'empreinte de son format et se relit ; l'étiquette de l'autre format est refusée.

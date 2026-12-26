@@ -930,6 +930,8 @@ pub const BOT_STOP_WITHOUT_KEY_EVERY: Duration = Duration::from_hours(24);
 pub const BOT_VERSION_WRITE_TRIES_MAX: usize = 3;
 /// Versions montrées par page de l'historique du bot (P5-T5c).
 pub const BOT_HISTORY_PAGE: usize = 50;
+/// Corps d'un arrêt ou d'une relance du bot (P5-T5c) : un motif et une empreinte.
+pub const BOT_GESTURE_MAX_BYTES: usize = KIB;
 /// Textes de réponse lus pour une relecture du bot : un par sujet et par langue servie, au plus.
 pub const BOT_CITED_TEXTS_MAX: usize = BOT_BLOCKS_MAX * BOT_LANGUAGES_MAX;
 /// Fichier d'échange du bot (BOT §8), au plus ; au-delà, refusé en bloc avant lecture.
