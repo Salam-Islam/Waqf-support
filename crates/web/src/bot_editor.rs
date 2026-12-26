@@ -1,7 +1,8 @@
-//! Page `/bot` (P5-T11, P5-T5a, BOT §16 et §17) : un parcours du bot, dessiné, et le panneau du bloc choisi. En
+//! Page `/bot` (P5-T11, P5-T5a, BOT §16 et §17) : un parcours du bot, dessiné et en liste, et le panneau du bloc choisi. En
 //! lecture seule : la version en ligne pour qui voit le bot (`CanSeeBot`, D7), les changements en attente pour qui le suit
 //! (`CanFollowBot`, D8). Tant que le bot est vide, le bot d'exemple, dit comme tel.
-//! `waqf-canevas.js` place les blocs aux coordonnées écrites ici, `waqf-editeur.js` montre le panneau ; sans eux, la page est une liste.
+//! `waqf-canevas.js` place les blocs aux coordonnées écrites ici, `waqf-editeur.js` montre le panneau, la liste et la
+//! recherche ; sans eux, la page est une liste.
 
 use askama::Template;
 use axum::extract::State;
@@ -20,6 +21,7 @@ use crate::bot_canvas::{Canvas, Names, Reader, draw};
 use crate::bot_names::{Cited, ReadError, cited_responses};
 use crate::bot_page::{EXAMPLE, Source};
 use crate::bot_panel::Sheet;
+use crate::bot_plan::{Line, Row};
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_nav};
@@ -60,9 +62,10 @@ struct FlowLink {
     here: bool,
 }
 
-/// Le parcours choisi, et le panneau de ses blocs.
+/// Le parcours choisi, sous ses trois formes.
 struct Drawn {
     canvas: Canvas,
+    plan: Vec<Line>,
     sheets: Vec<Sheet>,
 }
 
@@ -137,7 +140,7 @@ async fn read(state: &AppState, live: Option<domain::authz::CanSeeBot>) -> Resul
 
 fn drawn(graph: &Graph, flow: FlowId, names: &Names, tr: &i18n::Tr<'_>) -> Option<Drawn> {
     let reader = Reader::new(graph, flow, names, tr)?;
-    Some(Drawn { canvas: draw(&reader)?, sheets: reader.sheets() })
+    Some(Drawn { canvas: draw(&reader)?, plan: reader.plan(), sheets: reader.sheets() })
 }
 
 pub(crate) async fn page(

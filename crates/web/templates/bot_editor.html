@@ -1,4 +1,4 @@
-{#- Éditeur du bot (P5-T11, P5-T5a) : un parcours dessiné, le panneau du bloc choisi, en lecture. Les places sont dans `data-` : la CSP refuse `style=`, `waqf-canevas.js` les pose. Sans lui, une liste. #}
+{#- Éditeur du bot (P5-T11, P5-T5a) : un parcours dessiné et en liste, le panneau du bloc choisi, en lecture. Les places sont dans `data-` : la CSP refuse `style=`, `waqf-canevas.js` les pose. Sans lui, une liste. #}
 {% extends "page.html" %}
 {% block title %}{{ tr.msg("canvas-title") }} · {% endblock %}
 {% block head %}
@@ -31,6 +31,17 @@
 </div>
 {%- if follows %}
 <p><a href="/bot/history">{{ tr.msg("bot-log-title") }}</a></p>
+{%- endif %}
+{%- if drawn.is_some() %}
+<div class="atelier-gestes" hidden>
+<label class="visually-hidden" for="bot-cherche">{{ tr.msg("plan-search") }}</label>
+<input id="bot-cherche" type="search" maxlength="100" dir="auto" autocomplete="off" spellcheck="false" placeholder="{{ tr.msg("plan-search") }}" aria-describedby="bot-trouve">
+<output id="bot-trouve" data-none="{{ tr.msg("plan-found-none") }}" data-some="{{ tr.msg("plan-found") }}"></output>
+<div role="group" aria-label="{{ tr.msg("plan-view") }}" class="vues">
+<button type="button" class="button-neutral" data-vue="dessin" aria-pressed="true">{{ tr.msg("plan-drawing") }}</button>
+<button type="button" class="button-neutral" data-vue="plan" aria-pressed="false">{{ tr.msg("plan-list") }}</button>
+</div>
+</div>
 {%- endif %}
 </header>
 {%- if let Some(drawn) = drawn %}
@@ -84,11 +95,23 @@
 <rect id="mini-vue"/>
 </svg>
 </div>
+<div id="plan" class="plan" hidden>
+<ul role="tree" aria-label="{{ tr.msg("plan-tree") }}">
+{%- for line in drawn.plan %}
+{%- match line.row %}
+{%- when Row::Exit { of, name, linked } %}
+<li role="treeitem" class="plan-sortie" data-niveau="{{ line.level }}" aria-level="{{ line.level }}" data-bloc="{{ of }}"><bdi>{{ name }}</bdi>{% if !linked %} <small>({{ tr.msg("canvas-unlinked") }})</small>{% endif %}</li>
+{%- when Row::Block { id, title, icon, note } %}
+<li role="treeitem" data-niveau="{{ line.level }}" aria-level="{{ line.level }}" data-bloc="{{ id }}" data-montre><svg class="icon{% if *icon == "block-start" || *icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><bdi>{{ title }}</bdi>{% if let Some(note) = note %} <small>({{ tr.msg(note.key()) }})</small>{% endif %}</li>
+{%- endmatch %}
+{%- endfor %}
+</ul>
+</div>
 <aside id="reglage" class="reglage" aria-label="{{ tr.msg("panel-title-chosen") }}" hidden>
 <button type="button" id="reglage-ferme" class="button-link">{{ tr.msg("panel-close") }}</button>
 {%- for sheet in drawn.sheets %}
 <section id="fiche-{{ sheet.id }}" tabindex="-1" aria-labelledby="fiche-{{ sheet.id }}-nom" hidden>
-<h2 id="fiche-{{ sheet.id }}-nom"><svg class="icon{% if sheet.icon == "block-start" || sheet.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ sheet.icon }}"/></svg><bdi>{{ sheet.title }}</bdi></h2>
+<h2 id="fiche-{{ sheet.id }}-nom"><svg class="icon{% if sheet.icon == "block-start" || sheet.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ sheet.icon }}"/></svg><bdi data-dit>{{ sheet.title }}</bdi></h2>
 {%- for fact in sheet.facts %}
 <div>
 <h3>{{ fact.label }}</h3>
@@ -99,7 +122,7 @@
 {%- if let Some(lang) = text.lang %}
 <p class="reglage-langue">{{ lang.name }}</p>
 {%- endif %}
-<p class="reglage-texte"{% if let Some(lang) = text.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %} data-dit>{% for part in text.parts %}{% if part.cited %}<b>{{ part.text }}</b>{% else %}{{ part.text }}{% endif %}{% endfor %}</p>
+<p class="reglage-texte"{% if let Some(lang) = text.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %}{% if text.own %} data-dit{% endif %}>{% for part in text.parts %}{% if part.cited %}<b>{{ part.text }}</b>{% else %}{{ part.text }}{% endif %}{% endfor %}</p>
 {%- endfor %}
 </div>
 {%- endfor %}
@@ -116,7 +139,7 @@
 {%- for way in sheet.ways %}
 <li>
 {%- for text in way.said %}
-<p{% if let Some(lang) = text.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %} data-dit>{% for part in text.parts %}{{ part.text }}{% endfor %}</p>
+<p{% if let Some(lang) = text.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %}{% if text.own %} data-dit{% endif %}>{% for part in text.parts %}{{ part.text }}{% endfor %}</p>
 {%- endfor %}
 {%- if let Some(to) = way.to %}
 <button type="button" class="button-link" data-vers="{{ to.id }}"><bdi>{{ to.title }}</bdi></button>

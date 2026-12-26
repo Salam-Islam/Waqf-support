@@ -945,6 +945,13 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .seule > main.atelier > * { max-inline-size: none; }
 .atelier > .page-tete { margin: 0; padding: var(--u4) var(--u6); border-block-end: var(--trait-l) solid var(--trait-doux); }
 .atelier .segments { margin-block-start: var(--u2); }
+.page-tete > .atelier-gestes { flex: 0 1 auto; }
+.atelier-gestes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2); margin-inline-start: auto; font-size: var(--t-13); }
+.atelier-gestes input { inline-size: 15rem; }
+.atelier-gestes output { order: -1; color: var(--encre-2); }
+.atelier-gestes output:empty { margin-inline-end: calc(-1 * var(--u2)); }
+.vues { display: flex; gap: var(--u1); }
+.vues [aria-pressed="true"] { border-color: var(--action); background: var(--action-fond); color: var(--action); }
 .etabli { flex: 1; display: flex; min-block-size: 0; }
 .canevas { position: relative; display: flex; flex-direction: column; flex: 1; min-inline-size: 0; min-block-size: 0; }
 .toile { display: flex; box-sizing: border-box; flex: 1; min-block-size: 0; overflow: auto; background: var(--cote); cursor: grab; user-select: none; scrollbar-width: thin; }
@@ -971,6 +978,18 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bloc li { box-sizing: border-box; block-size: 28px; padding: 3px 10px; border-block-start: var(--trait-l) solid var(--trait-doux); }
 .bloc[role="option"] { cursor: pointer; }
 .bloc[aria-selected="true"] { border-color: var(--action); box-shadow: 0 0 0 1px var(--action); }
+.bloc[data-hors], .bloc[data-hors] * { color: var(--encre-3); }
+.bloc[data-hors]:not([aria-selected="true"]) { border-color: var(--trait-doux); background: var(--cote); }
+.plan { flex: 1; min-inline-size: 0; overflow: auto; padding: var(--u4) var(--u6); }
+.plan ul { margin: 0; padding: 0; list-style: none; }
+.plan li { display: flex; gap: 6px; align-items: baseline; padding: 6px var(--u2); padding-inline-start: calc(var(--u2) + min(var(--niveau, 0), 16) * var(--u3)); border-radius: var(--angle-ligne); font-size: var(--t-14); cursor: pointer; }
+.plan li:hover { background: var(--cote); }
+.plan li:focus-visible { outline-offset: -2px; }
+.plan li[aria-selected="true"] { background: var(--action-fond); }
+.plan bdi { min-inline-size: 0; overflow-wrap: anywhere; }
+.plan .icon { align-self: flex-start; margin-block-start: 3px; color: var(--encre-2); }
+.plan small { color: var(--encre-3); font-size: var(--t-12); }
+.plan-sortie { color: var(--encre-2); font-weight: var(--gras-nom); }
 .reglage { flex: none; box-sizing: border-box; inline-size: 22rem; overflow-y: auto; padding: var(--u4); border-inline-start: var(--trait-l) solid var(--trait-doux); background: var(--papier); font-size: var(--t-13); }
 .reglage > button { float: inline-end; }
 .reglage section:focus-visible { outline-offset: 2px; }
@@ -989,7 +1008,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 /* Une zone à la fois : le bloc choisi prend la place, « Fermer » y ramène. */
 @media (max-width: 59.9375rem) {
   .reglage { flex: 1; inline-size: auto; border: 0; }
-  .etabli:has(> .reglage:not([hidden])) > .canevas { display: none; }
+  .etabli:has(> .reglage:not([hidden])) > :is(.canevas, .plan) { display: none; }
+  .atelier-gestes { margin-inline-start: 0; }
 }
 /* De loin : le texte du bloc seul, en grand ; le reste est encore lu par un lecteur d'écran. */
 [data-loin] .bloc:has(.bloc-texte) .bloc-tete, [data-loin] .bloc :is(li, .bloc-adresse) { opacity: 0; }
@@ -997,7 +1017,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 [data-loin] .bloc-texte { position: absolute; inset: 0; block-size: auto; padding: 8px 12px; font-size: 22px; line-height: 30px; }
 [data-loin] .liens path { stroke-width: 3; }
 .outils { display: flex; align-items: center; gap: var(--u1); box-sizing: border-box; block-size: 48px; padding-inline: var(--u4); border-block-start: var(--trait-l) solid var(--trait-doux); background: var(--papier); }
-.outils[hidden], .mini-carte[hidden], .reglage[hidden] { display: none; }
+.outils[hidden], .mini-carte[hidden], .canevas[hidden], .plan[hidden], .atelier-gestes[hidden], .reglage[hidden], .plan li[hidden] { display: none; }
 .outils output { min-inline-size: 3.25rem; text-align: center; font-size: var(--t-13); color: var(--encre-2); }
 .outils .button-link { margin-inline-start: var(--u2); font-size: var(--t-14); }
 .outils [aria-disabled="true"] { opacity: 0.45; cursor: default; }

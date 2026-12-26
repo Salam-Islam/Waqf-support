@@ -660,7 +660,9 @@ autorisés se remplit avant l'import.
   un bloc que rien n'atteint est à côté du Début ; avant et arrière s'inversent en arabe. Un lecteur d'écran lit tout le bloc et où mène chaque
   sortie. Pas encore : positions enregistrées.
 - **Existe** (P5-T5a) : **panneau du bloc choisi** (clic, Entrée, Espace ou F2) : ce qu'il dit dans chaque langue, ses réglages, où mène chaque
-  sortie et d'où l'on vient, chaque voisin étant un bouton ; « Fermer » ou Échap ramène au bloc. Sous 60 rem, le panneau prend toute la place.
+  sortie et d'où l'on vient, chaque voisin étant un bouton ; « Fermer » ou Échap ramène au bloc. **Vue Plan** (« Liste ») : les blocs qui se
+  suivent restent au même niveau, chaque sortie nommée en ouvre un ; toujours dépliée. **Recherche** dans tous les textes du parcours affiché ;
+  Entrée passe au bloc suivant. Sous 60 rem, la liste s'ouvre d'office et le panneau prend toute la place.
   **Version en ligne** pour qui a D7 : l'observateur ne voit qu'elle ; qui a D8 passe de « En préparation » à « En ligne ». D'un bot arrêté, la
   dernière version, dite comme telle ; si `bot_source` ne sert pas la version en ligne, la page le dit. Elle passe les contrôles du public
   (empreintes, liens, et journal d'audit quand le serveur sait le lire) ; refusée, elle n'est pas montrée.

@@ -1,27 +1,44 @@
-// Éditeur du bot (P5-T5a), en lecture : le bloc choisi et son panneau. Le serveur a déjà tout écrit dans la page (`#fiche-N`) ;
-// ce script montre et cache. Le dessin est à `waqf-canevas.js`.
+// Éditeur du bot (P5-T5a), en lecture : le bloc choisi et son panneau, la vue Plan au clavier, la recherche. Le serveur a déjà
+// tout écrit dans la page (`#fiche-N`, `#plan`) ; ce script montre et cache. Le dessin est à `waqf-canevas.js`.
 "use strict";
 {
   const byId = (id) => document.getElementById(id);
-  const panel = byId("reglage");
+  const [canvas, plan, panel, field, found] = [document.querySelector(".canevas"), byId("plan"), byId("reglage"), byId("bot-cherche"), byId("bot-trouve")];
   const blocks = [...document.querySelectorAll(".bloc")];
+  const rows = [...plan.querySelectorAll("[role=treeitem]")];
   const sheets = [...panel.querySelectorAll("section")];
+  const views = [...document.querySelectorAll("[data-vue]")];
   const idOf = (block) => block.id.slice("bloc-".length);
+  // La ligne d'un bloc : celle où il est montré avec sa suite, la première.
+  const first = new Map(rows.filter((row) => "montre" in row.dataset).reverse().map((row) => [row.dataset.bloc, row]));
+  const rowOf = (id) => first.get(id);
   let chosen = null;
 
+  // Le bloc choisi ou trouvé vient sous les yeux, dans la vue ouverte.
+  const reveal = (id, where) => {
+    const place = plan.hidden ? byId(`bloc-${id}`) : rowOf(id);
+    place.scrollIntoView({ block: where, inline: plan.hidden ? where : "nearest" });
+    return place.getClientRects().length > 0;
+  };
   const choose = (id, read) => {
     chosen = id;
     for (const block of blocks) block.setAttribute("aria-selected", idOf(block) === id);
+    for (const row of rows) row.setAttribute("aria-selected", row === rowOf(id));
     for (const sheet of sheets) sheet.hidden = sheet.id !== `fiche-${id}`;
     panel.hidden = false;
     panel.scrollTop = 0;
-    // Le panneau vient de prendre de la place au dessin ; sur un petit écran, il le remplace, et le clavier y va aussi.
-    byId(`bloc-${id}`).scrollIntoView({ block: "nearest", inline: "nearest" });
-    if (read || !byId(`bloc-${id}`).getClientRects().length) byId(`fiche-${id}`).focus();
+    // Sur un petit écran, le panneau vient de remplacer le dessin et la liste : le clavier y va aussi.
+    const shown = reveal(id, "nearest");
+    if (read || !shown) byId(`fiche-${id}`).focus();
+  };
+  const stopAt = (row) => {
+    for (const other of rows) other.tabIndex = other === row ? 0 : -1;
   };
   const close = () => {
     panel.hidden = true;
-    byId(`bloc-${chosen}`).focus();
+    const back = plan.hidden ? byId(`bloc-${chosen}`) : rowOf(chosen);
+    // La recherche cache peut-être sa ligne.
+    (back.hidden ? field : back).focus();
   };
 
   // Entrée, Espace ou F2 mène dans le panneau ; à la souris, le clavier reste sur le bloc.
@@ -42,4 +59,102 @@
     const to = target.closest("[data-vers]");
     if (to) choose(to.dataset.vers, true);
   });
+
+  // Vue Plan : modèle « Tree View » (WAI-ARIA), toujours déplié ; un seul arrêt de tabulation.
+  const level = (row) => Number(row.dataset.niveau);
+  for (const row of rows) row.style.setProperty("--niveau", level(row) - 1);
+  stopAt(rows[0]);
+  const [ahead, behind] = document.documentElement.dir === "rtl" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+  plan.addEventListener("keydown", (event) => {
+    const row = event.target;
+    if (opens(event)) {
+      event.preventDefault();
+      choose(row.dataset.bloc, true);
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const open = rows.filter((other) => !other.hidden);
+    const at = open.indexOf(row);
+    const next = open[at + 1];
+    const to = {
+      ArrowDown: () => next,
+      ArrowUp: () => open[at - 1],
+      [ahead]: () => (next && level(next) > level(row) ? next : null),
+      [behind]: () => open.slice(0, at).findLast((other) => level(other) < level(row)),
+      Home: () => open[0],
+      End: () => open.at(-1),
+    }[event.key];
+    if (!to) return;
+    event.preventDefault();
+    to()?.focus();
+  });
+  plan.addEventListener("focusin", ({ target }) => stopAt(target));
+  plan.addEventListener("click", ({ target }) => {
+    const row = target.closest("[role=treeitem]");
+    if (row) choose(row.dataset.bloc, false);
+  });
+
+  // Sur un petit écran, le panneau couvre la vue : chercher ou changer de vue le ferme, sans quoi rien ne se verrait.
+  const uncover = () => {
+    if (![canvas, plan].some((view) => view.getClientRects().length)) panel.hidden = true;
+  };
+
+  // Dessin ou liste ; la liste d'abord sur un petit écran (BOT §16). Le choix est gardé dans le navigateur.
+  const KEY = "waqf.bot-vue";
+  const show = (view) => {
+    plan.hidden = view !== "plan";
+    canvas.hidden = !plan.hidden;
+    for (const button of views) button.setAttribute("aria-pressed", button.dataset.vue === view);
+    if (chosen) reveal(chosen, "nearest");
+  };
+  let kept = null;
+  try {
+    kept = window.localStorage.getItem(KEY);
+  } catch {
+    // stockage refusé : la vue par défaut
+  }
+  for (const button of views) {
+    button.addEventListener("click", () => {
+      uncover();
+      show(button.dataset.vue);
+      try {
+        window.localStorage.setItem(KEY, button.dataset.vue);
+      } catch {
+        // stockage refusé : le choix vaut pour cette page
+      }
+    });
+  }
+  show(["plan", "dessin"].includes(kept) ? kept : window.matchMedia("(max-width: 59.9375rem)").matches ? "plan" : "dessin");
+
+  // Recherche dans les textes du parcours, toutes langues, sans casse ni accents ni voyelles brèves (le repli de `waqf-palette.js`).
+  const fold = (text) => text.normalize("NFD").replace(/[\p{M}\u0640]/gu, "").replace(/\u0671/g, "\u0627").toLowerCase();
+  const texts = new Map(sheets.map((sheet) => [sheet.id.slice("fiche-".length), fold([...sheet.querySelectorAll("[data-dit]")].map((text) => text.textContent).join("\n"))]));
+  let hits = [];
+  let at = -1;
+  field.addEventListener("input", () => {
+    uncover();
+    const words = fold(field.value).split(/\s+/).filter(Boolean);
+    const matches = (id) => words.every((word) => texts.get(id).includes(word));
+    hits = words.length ? blocks.map(idOf).filter(matches) : [];
+    at = -1;
+    for (const block of blocks) block.toggleAttribute("data-hors", words.length > 0 && !hits.includes(idOf(block)));
+    // En liste, chaque bloc trouvé une fois, sans ses renvois ni les sorties.
+    for (const row of rows) row.hidden = words.length > 0 && !(row === rowOf(row.dataset.bloc) && hits.includes(row.dataset.bloc));
+    stopAt(rows.find((row) => !row.hidden));
+    found.textContent = !words.length ? "" : hits.length ? `${found.dataset.some} : ${hits.length}` : found.dataset.none;
+  });
+  // Entrée va d'un bloc trouvé au suivant, en gardant le clavier dans le champ ; Échap vide le champ (`type="search"`).
+  field.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing || !hits.length) return;
+    event.preventDefault();
+    at = (at + 1) % hits.length;
+    choose(hits[at], false);
+    reveal(hits[at], "center");
+    const title = document.createElement("span");
+    title.className = "visually-hidden";
+    title.textContent = `, ${byId(`fiche-${hits[at]}-nom`).textContent}`;
+    found.replaceChildren(`${found.dataset.some} : ${at + 1}/${hits.length}`, title);
+    field.focus();
+  });
+  document.querySelector(".atelier-gestes").hidden = false;
 }

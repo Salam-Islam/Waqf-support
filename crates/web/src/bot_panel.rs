@@ -12,6 +12,8 @@ use crate::response_list::language_name;
 pub(crate) struct Said {
     pub(crate) lang: Option<Lang>,
     pub(crate) parts: Vec<Part>,
+    /// Écrit par l'équipe : la recherche le lit ; faux pour un mot de l'écran (« Texte court », « Oui »).
+    pub(crate) own: bool,
 }
 
 pub(crate) struct Lang {
@@ -52,7 +54,11 @@ pub(crate) struct Sheet {
 }
 
 fn value(text: String) -> Vec<Said> {
-    vec![Said { lang: None, parts: vec![Part { text, cited: false }] }]
+    vec![Said { lang: None, parts: vec![Part { text, cited: false }], own: false }]
+}
+
+fn wrote(text: String) -> Vec<Said> {
+    vec![Said { lang: None, parts: vec![Part { text, cited: false }], own: true }]
 }
 
 impl Reader<'_> {
@@ -69,7 +75,11 @@ impl Reader<'_> {
     }
 
     fn each<T: AsRef<str>>(&self, texts: &Texts<T>, parts: impl Fn(&T) -> Vec<Part>) -> Vec<Said> {
-        texts.entries().iter().map(|(l, text)| Said { lang: Some(self.lang(l)), parts: parts(text) }).collect()
+        texts
+            .entries()
+            .iter()
+            .map(|(l, text)| Said { lang: Some(self.lang(l)), parts: parts(text), own: true })
+            .collect()
     }
 
     fn plain<T: AsRef<str>>(&self, texts: &Texts<T>) -> Vec<Said> {
@@ -105,7 +115,7 @@ impl Reader<'_> {
         let mut fact = |key: &str, said: Vec<Said>| facts.push(Fact { label: self.tr.msg(key), said });
         let kind = &block.kind;
         if kind.asks() {
-            fact("panel-name", value(self.question(block.id)));
+            fact("panel-name", wrote(self.question(block.id)));
         }
         if let Some(texts) = kind.text() {
             fact("panel-text", self.each(texts, |text| self.parts(text)));
@@ -133,11 +143,12 @@ impl Reader<'_> {
                     fact("panel-title", value(self.lost()));
                     return facts;
                 };
-                fact("panel-title", value(title.clone()));
+                fact("panel-title", wrote(title.clone()));
                 let texts = self.names.texts.get(id).map_or(&[][..], Vec::as_slice).iter();
                 let said = |(l, text): &(Locale, String)| Said {
                     lang: Some(self.lang(l)),
                     parts: vec![Part { text: text.clone(), cited: false }],
+                    own: true,
                 };
                 fact("panel-text", texts.map(said).collect());
             }
@@ -145,7 +156,7 @@ impl Reader<'_> {
             BlockKind::Link { .. } | BlockKind::Video { .. } | BlockKind::Image { .. } => {
                 if let Some((label, address)) = kind.outside() {
                     fact("panel-label", self.plain(label));
-                    fact("panel-address", value(address));
+                    fact("panel-address", wrote(address));
                 }
                 if let Some((_, described)) = kind.picture() {
                     fact("panel-described", self.plain(described));
@@ -153,7 +164,7 @@ impl Reader<'_> {
             }
             BlockKind::Mark { .. } | BlockKind::Article { .. } | BlockKind::GoTo { .. } | BlockKind::SubEnd { .. } => {
                 let parts = self.body(kind).unwrap_or_default();
-                fact("panel-what", vec![Said { lang: None, parts }]);
+                fact("panel-what", vec![Said { lang: None, parts, own: true }]);
             }
             BlockKind::Message { .. } | BlockKind::Buttons { .. } | BlockKind::Team => {}
         }
