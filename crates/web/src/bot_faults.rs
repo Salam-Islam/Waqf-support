@@ -70,8 +70,8 @@ pub(crate) fn languages(locales: &[Locale], tr: &Tr<'_>) -> String {
 }
 
 impl Faults {
-    /// Un même constat dans plusieurs langues ne fait qu'une phrase.
-    pub(crate) fn new(findings: &[GraphFinding], tr: &Tr<'_>) -> Self {
+    /// Un même constat dans plusieurs langues ne fait qu'une phrase, langues dans l'ordre de `checked`.
+    pub(crate) fn new(findings: &[GraphFinding], checked: &[Locale], tr: &Tr<'_>) -> Self {
         let mut faults = Self::default();
         let mut told: Vec<(&GraphFinding, Vec<Locale>)> = Vec::new();
         for finding in findings {
@@ -80,7 +80,8 @@ impl Faults {
                 None => told.push((finding, finding.locale.into_iter().collect())),
             }
         }
-        for (finding, locales) in told {
+        for (finding, mut locales) in told {
+            locales.sort_by_key(|locale| checked.iter().position(|known| known == locale));
             let place = match finding.place {
                 GraphPlace::Bot => &mut faults.bot,
                 GraphPlace::Flow(id) => faults.flows.entry(id).or_default(),
@@ -177,12 +178,13 @@ mod tests {
         let findings = [
             found(Level::Error, GraphCode::NoDefault, GraphPlace::Bot, None)?,
             found(Level::Advice, GraphCode::ManyBlocks, GraphPlace::Flow(FlowId::new(1)?), None)?,
-            found(Level::Error, GraphCode::MissingText, block, Some("ar"))?,
-            found(Level::Error, GraphCode::Unlinked, block, None)?,
             found(Level::Error, GraphCode::MissingText, block, Some("en"))?,
+            found(Level::Error, GraphCode::Unlinked, block, None)?,
+            found(Level::Error, GraphCode::MissingText, block, Some("ar"))?,
             found(Level::Advice, GraphCode::LongLabel, block, Some("fr"))?,
         ];
-        let faults = Faults::new(&findings, &i18n.of_address("fr"));
+        let checked = [Locale::parse("fr")?, Locale::parse("ar")?, Locale::parse("en")?];
+        let faults = Faults::new(&findings, &checked, &i18n.of_address("fr"));
         assert_eq!(faults.bot.errors, ["Aucun parcours par défaut : rien pour les autres visiteurs"]);
         let flow = faults.flows.get(&FlowId::new(1)?).ok_or("parcours")?;
         assert_eq!(
@@ -199,7 +201,7 @@ mod tests {
         let flow = draft.graph().flows().first().ok_or("parcours")?;
         assert_eq!((faults.count(flow), faults.wrong(flow).len()), (1, 1));
         let own = [found(Level::Error, GraphCode::PathNotAllowed, GraphPlace::Flow(flow.id), None)?];
-        let faults = Faults::new(&own, &i18n.of_address("fr"));
+        let faults = Faults::new(&own, &checked, &i18n.of_address("fr"));
         assert_eq!((faults.count(flow), faults.wrong(flow).len()), (1, 0));
         Ok(())
     }

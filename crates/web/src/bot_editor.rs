@@ -234,7 +234,8 @@ pub(crate) async fn page(
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
         let names = cited.names(&tr);
         let findings = found.as_ref().and_then(|(_, findings)| findings.as_deref());
-        let faults = Faults::new(findings.unwrap_or_default(), &tr);
+        let checked = found.as_ref().map(|(languages, _)| languages.as_slice()).unwrap_or_default();
+        let faults = Faults::new(findings.unwrap_or_default(), checked, &tr);
         let drawn = graph.as_ref().zip(flow).and_then(|(graph, flow)| drawn(graph, flow, &names, &faults, &tr));
         let check = check(found.as_ref(), &faults, chosen, &tr);
         let preview =
