@@ -311,12 +311,12 @@ bdi { overflow-wrap: anywhere; }
 .plie .liste { display: none; }
 @media (max-height: 40rem) {
   .rail { gap: 2px; padding-block: var(--u1); }
-  .rail-lien { min-block-size: 40px; gap: 1px; padding-block: 2px; line-height: 1.1; }
+  .rail-lien { min-block-size: 36px; gap: 1px; padding-block: 2px; line-height: 1.1; }
   .rail-lien .icon { inline-size: 17px; block-size: 17px; }
   .rail-pages { margin-block-start: 2px; padding-block-start: 2px; }
 }
 @media (max-height: 28rem) {
-  .rail-lien { min-block-size: 32px; padding-block: 0; }
+  .rail-lien { min-block-size: 28px; gap: 0; padding-block: 0; }
   .rail-lien .icon { inline-size: 16px; block-size: 16px; }
   .rail-clavier { display: none; }
 }
@@ -958,8 +958,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bloc-texte b { font-weight: var(--gras-nom); color: var(--action); }
 .bloc-adresse { color: var(--encre-3); }
 .bloc li { box-sizing: border-box; block-size: 28px; padding: 3px 10px; border-block-start: var(--trait-l) solid var(--trait-doux); }
-/* De loin : le texte du bloc seul, en grand. */
-[data-loin] .bloc:has(.bloc-texte) .bloc-tete, [data-loin] .bloc :is(li, .bloc-adresse) { visibility: hidden; }
+/* De loin : le texte du bloc seul, en grand ; le reste est encore lu par un lecteur d'écran. */
+[data-loin] .bloc:has(.bloc-texte) .bloc-tete, [data-loin] .bloc :is(li, .bloc-adresse) { opacity: 0; }
 [data-loin] .bloc-tete { font-size: 22px; }
 [data-loin] .bloc-texte { position: absolute; inset: 0; block-size: auto; padding: 8px 12px; font-size: 22px; line-height: 30px; }
 [data-loin] .liens path { stroke-width: 3; }

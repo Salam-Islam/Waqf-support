@@ -49,24 +49,26 @@
     const now = seen();
     stage.scrollBy((x - now.x - now.w / 2) * zoom, (y - now.y - now.h / 2) * zoom);
   };
+  const fitting = () => Math.min(1, stage.clientWidth / width, stage.clientHeight / height);
   // Le point du dessin sous (`atX`, `atY`) dans la fenêtre ne bouge pas ; par défaut, le milieu.
   const setZoom = (wanted, atX, atY) => {
     const outer = stage.getBoundingClientRect();
     const [px, py] = [atX ?? outer.x + stage.clientWidth / 2, atY ?? outer.y + stage.clientHeight / 2];
     const before = drawing.getBoundingClientRect();
     const [x, y] = [(px - before.x) / zoom, (py - before.y) / zoom];
-    zoom = Math.min(MAX, Math.max(MIN, wanted));
+    // Un parcours trop grand pour 25 % descend plus bas, juste assez pour être vu en entier.
+    const least = Math.min(MIN, fitting());
+    zoom = Math.min(MAX, Math.max(least, wanted));
     drawing.style.transform = `scale(${zoom})`;
     size(world, width * zoom, height * zoom);
     drawing.toggleAttribute("data-loin", zoom < FAR);
     const after = drawing.getBoundingClientRect();
     stage.scrollBy(after.x + x * zoom - px, after.y + y * zoom - py);
     byId("zoom").textContent = `${Math.round(zoom * 100)} %`;
-    byId("zoom-out").disabled = zoom <= MIN;
+    byId("zoom-out").disabled = zoom <= least;
     byId("zoom-in").disabled = zoom >= MAX;
     showMap();
   };
-  const fitting = () => Math.min(1, stage.clientWidth / width, stage.clientHeight / height);
   const toStart = () => {
     const start = drawing.querySelector(".bloc");
     const half = seen().w / 2;

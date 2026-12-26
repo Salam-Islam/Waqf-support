@@ -30,7 +30,7 @@
 <ol role="list">
 {%- for card in canvas.cards %}
 <li class="bloc" id="bloc-{{ card.id }}" data-x="{{ card.x }}" data-y="{{ card.y }}" data-height="{{ card.height }}">
-<p class="bloc-tete"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ card.icon }}"/></svg><span>{{ card.kind }}{% if let Some(name) = card.name %} : <bdi>{{ name }}</bdi>{% endif %}</span></p>
+<p class="bloc-tete"><svg class="icon{% if card.icon == "block-start" || card.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ card.icon }}"/></svg><span>{{ card.kind }}{% if let Some(name) = card.name %} : <bdi>{{ name }}</bdi>{% endif %}</span></p>
 {%- if card.has_body %}
 <div class="bloc-texte">
 <p dir="auto">{% for part in card.body %}{% if part.cited %}<b>{{ part.text }}</b>{% else %}{{ part.text }}{% endif %}{% endfor %}{% if card.body.is_empty() %}{{ tr.msg("canvas-to-write") }}{% endif %}</p>

@@ -57,7 +57,8 @@ async fn read(state: &AppState) -> Result<Read, String> {
         error.to_string()
     }
     let mut conn = state.pool.acquire().await.map_err(said)?;
-    let Some(draft) = bot::draft(&mut conn).await.map_err(said)? else {
+    // Pas de brouillon, ou plus aucun parcours : l'exemple.
+    let Some(draft) = bot::draft(&mut conn).await.map_err(said)?.filter(|d| !d.graph().flows().is_empty()) else {
         let name = Label::parse("Exemple").map_err(said)?;
         let example = read_graph(EXAMPLE, &AllowedLinks::default(), &name).map_err(said)?;
         let responses = example.responses().iter().map(|r| (r.id, r.title.as_str().to_owned())).collect();

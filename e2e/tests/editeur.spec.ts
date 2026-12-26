@@ -62,27 +62,28 @@ async function look(page: Page, info: TestInfo, name: string) {
   await page.screenshot({ path: info.outputPath(`editeur-${name}.png`) });
 }
 
-for (const lang of ["fr", "ar"] as const) {
-  test(`ac_p5_t11_example_drawn_${lang}_e2e`, async ({ page, context }, info) => {
-    const problems = listen(page);
-    await speak(context, lang);
-    for (const [width, height] of [[1440, 900], [390, 740]] as const) {
-      for (const colorScheme of ["light", "dark"] as const) {
-        await page.setViewportSize({ width, height });
-        await page.emulateMedia({ colorScheme });
-        await page.goto("/bot");
-        await expect(page.locator("html")).toHaveAttribute("dir", lang === "ar" ? "rtl" : "ltr");
-        expect(await inside(page, "#bloc-1"), "le Début est visible à l'ouverture").toBe(true);
-        expect(await zoom(page)).toBeGreaterThanOrEqual(0.75);
-        expect(await loose(page)).toBe(0);
-        const [start, next] = [await box(page, "#bloc-1"), await box(page, "#bloc-2")];
-        expect(next.x > start.x).toBe(lang === "fr");
-        await look(page, info, `${lang}-${width}-${colorScheme}`);
-      }
+async function drawn(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
+  const problems = listen(page);
+  await speak(context, lang);
+  for (const [width, height] of [[1440, 900], [390, 740]] as const) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme });
+      await page.goto("/bot");
+      await expect(page.locator("html")).toHaveAttribute("dir", lang === "ar" ? "rtl" : "ltr");
+      expect(await inside(page, "#bloc-1"), "le Début est visible à l'ouverture").toBe(true);
+      expect(await zoom(page)).toBeGreaterThanOrEqual(0.75);
+      expect(await loose(page)).toBe(0);
+      const [start, next] = [await box(page, "#bloc-1"), await box(page, "#bloc-2")];
+      expect(next.x > start.x).toBe(lang === "fr");
+      await look(page, info, `${lang}-${width}-${colorScheme}`);
     }
-    expect(problems).toEqual([]);
-  });
+  }
+  expect(problems).toEqual([]);
 }
+
+test("ac_p5_t11_example_drawn_fr_e2e", ({ page, context }, info) => drawn(page, context, info, "fr"));
+test("ac_p5_t11_example_drawn_ar_e2e", ({ page, context }, info) => drawn(page, context, info, "ar"));
 
 test("ac_p5_t11_zoom_move_and_map_e2e", async ({ page }, info) => {
   const problems = listen(page);
@@ -163,6 +164,12 @@ test("ac_p5_t11_150_blocks_stay_fluid_e2e", async ({ page }, info) => {
     expect(await loose(page)).toBe(0);
     expect(await inside(page, "#bloc-1")).toBe(true);
     await look(page, info, "150");
+    // Trop grand pour 25 % : « Tout voir » descend plus bas, et montre vraiment tout.
+    await page.getByRole("button", { name: "Tout voir" }).click();
+    expect(await zoom(page)).toBeLessThan(0.25);
+    for (const id of ["#bloc-1", "#bloc-20", "#bloc-150"]) expect(await inside(page, id)).toBe(true);
+    await look(page, info, "150-tout");
+    await page.reload();
     // Temps entre deux images pendant un déplacement puis un zoom ; borne large, pour une machine de CI chargée.
     const median = await page.evaluate(async () => {
       const stage = document.querySelector("#toile")!;

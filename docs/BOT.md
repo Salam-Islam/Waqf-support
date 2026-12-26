@@ -445,7 +445,7 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 
 - **Liste des parcours** : nom, déclencheur en une phrase, état écrit, changements en attente, chiffres sur 4 semaines ; priorité changée par
   glisser-déposer ou Alt ↑ / Alt ↓ ; parcours masqués et sous-parcours inutilisés signalés ; arrêt d'un seul parcours par tout agent.
-- **Canevas** : blocs et liens dessinés, déplacer (glisser, Espace, deux doigts, flèches), zoom 25 à 200 % avec détail selon le zoom,
+- **Canevas** : blocs et liens dessinés, déplacer (glisser, Espace, deux doigts, flèches), zoom 25 à 200 % (moins si « Tout voir » en a besoin) avec détail selon le zoom,
   « Ajuster », mini-carte, grille de 8 px, « Ranger » (disposition en couches déterministe), sélection multiple, copier-coller, notes internes,
   couches « Traductions », « Changements », « Chiffres », erreurs marquées par un texte et une forme, jamais par la couleur seule.
 - **Vue Plan** : le même graphe en Tree View, un bloc à plusieurs entrées montré une fois puis en renvoi ; tous les gestes logiques y existent.

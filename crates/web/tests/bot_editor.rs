@@ -195,7 +195,9 @@ async fn ac_p5_t11_block_text_never_markup() -> R {
     let plan = ["Votre prénom ?", "Quel souci ?", "Connexion", "Prénom", "Vérifier", "Réglé", "Voir la page"]
         .iter()
         .enumerate()
-        .fold(PLAN.to_owned(), |plan, (n, text)| plan.replace(&format!("\"{text}\""), &format!("\"<u>{n}</u>\"")));
+        .fold(PLAN.replace(r#","ar":"ما اسمكم؟""#, ""), |plan, (n, text)| {
+            plan.replace(&format!("\"{text}\""), &format!("\"<u>{n}</u>\""))
+        });
     sqlx::query("UPDATE bot_draft SET plan = $1").bind(plan).execute(&pool).await?;
     for lang in ["fr", "ar", "en"] {
         let (status, html) = get(&app, "/bot", &cookie, lang).await?;
@@ -229,7 +231,9 @@ async fn ac_p5_t11_unreadable_draft_is_an_error() -> R {
     let (agent, cookie) = signed_in(&pool, "admin").await?;
     seed(&pool, agent).await?;
     sqlx::query("UPDATE bot_draft SET plan = '{\"format\":3,\"flows\":[],\"responses\":[]}'").execute(&pool).await?;
-    assert_eq!(get(&app, "/bot", &cookie, "fr").await?.0, StatusCode::NOT_FOUND, "aucun parcours");
+    let (status, page) = get(&app, "/bot", &cookie, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("Voici un exemple"), "aucun parcours");
     sqlx::query("UPDATE bot_draft SET plan = '{}'").execute(&pool).await?;
     assert_eq!(get(&app, "/bot", &cookie, "fr").await?.0, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
