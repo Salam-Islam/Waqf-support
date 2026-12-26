@@ -16,7 +16,7 @@ use crate::{ArticleId, ArticleImageId, Locale, ResponseId, limits};
 
 // Balises écrites autour des textes, en octets au plus : un écran, un paragraphe ou une ligne, un gras, un lien (adresse
 // à part), un bouton du parcours, un bouton fixe, un bouton vers le formulaire et ce qu'il dit du parcours, la place d'une
-// réponse du visiteur, le champ d'une question et ses aides,
+// réponse du visiteur, le champ d'une question et ses aides, l'envoi vers une liste et ses phrases,
 // un bloc Lien ou Vidéo, une image (adresse comprise), une carte d'article (langue comprise).
 const VIEW: usize = 272;
 const LINE: usize = 16;
@@ -27,6 +27,7 @@ const FIXED: usize = 96;
 const FORM: usize = 96;
 const CITE: usize = 40;
 const ASK: usize = 900;
+const LIST: usize = 1600;
 const OUTSIDE: usize = 128;
 const IMAGE: usize = 160;
 const ARTICLE: usize = 128;
@@ -102,6 +103,8 @@ pub enum Body {
         text: Vec<Word>,
     },
     Answer(Vec<richtext::Block>),
+    /// Les réponses à relire et à envoyer vers une liste, puis ce remerciement.
+    List(Vec<Word>),
     /// Après « C'est réglé ».
     Solved,
     /// Le formulaire attend derrière un message, ou dès le début du parcours.
@@ -270,6 +273,7 @@ fn shows(kind: &BlockKind) -> bool {
         | BlockKind::Question { .. }
         | BlockKind::Team
         | BlockKind::Mark { .. }
+        | BlockKind::List { .. }
         | BlockKind::GoTo { .. }
         | BlockKind::SubEnd { .. } => false,
     }
@@ -290,6 +294,7 @@ fn said(blocks: &BTreeMap<BlockId, &Block>, id: BlockId, locale: Locale) -> Opti
         | BlockKind::Question { .. }
         | BlockKind::Team
         | BlockKind::Mark { .. }
+        | BlockKind::List { .. }
         | BlockKind::GoTo { .. }
         | BlockKind::SubEnd { .. } => None,
     }
@@ -312,6 +317,7 @@ fn body<'a>(
         BlockKind::Question { answer, text, .. } => {
             Some(Body::Question { id, answer: *answer, text: phrase(blocks, text, locale)? })
         }
+        BlockKind::List { thanks, .. } => phrase(blocks, thanks, locale).map(Body::List),
         BlockKind::Answer(id) => Some(Body::Answer(authored_blocks(&answer(*id)?.authored()))),
         BlockKind::Start { .. }
         | BlockKind::Message { .. }
@@ -358,6 +364,7 @@ fn weigh(view: &View) -> usize {
     let body = match &view.body {
         Body::Buttons(text) => phrase_weight(text),
         Body::Question { text, .. } => ASK + phrase_weight(text),
+        Body::List(thanks) => LIST + phrase_weight(thanks),
         Body::Answer(blocks) => blocks
             .iter()
             .map(|block| match block {

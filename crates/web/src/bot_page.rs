@@ -228,6 +228,11 @@ impl Page<'_> {
         self.mark.map(|version| Trail { version, origin: *origin }.encode())
     }
 
+    /// Le formulaire dont une liste emprunte la preuve de travail. `None` : rien ne peut y partir (démonstration, bot d'exemple).
+    fn sends(&self) -> Option<&Form<'_>> {
+        self.form.as_ref().filter(|_| self.mark.is_some())
+    }
+
     /// Le premier écran en dernier (voir le gabarit).
     fn ordered<'s>(&self, screens: &'s Screens) -> impl Iterator<Item = (usize, &'s View)> {
         screens.views().iter().enumerate().skip(1).chain(screens.views().iter().enumerate().take(1))
@@ -424,6 +429,84 @@ mod tests {
         assert!(html.contains(&lines.concat()), "{html}");
         for (line, (url, text, _)) in lines.iter().zip(shown) {
             assert!(line.len() - url.len() - text.len() <= 128, "{line}");
+        }
+        Ok(())
+    }
+
+    /// P5-T16b : l'écran d'une liste dit ce qui part, à qui et pourquoi, et tient dans ce que compte le domaine ; en démonstration, il
+    /// n'a rien à envoyer.
+    #[test]
+    fn ac_p5_t16_list_screen_written_before_any_send() -> Result<(), Box<dyn std::error::Error>> {
+        let file = r#"{"format":3,"flows":[{"id":1,"name":"A","kind":"default","blocks":[{"id":1,"type":"start","next":20},
+            {"id":20,"type":"question","text":{"fr":"Prénom ?","ar":"الاسم؟","en":"Name?"},"name":"P","answer":"short_text",
+             "fallback":{"fr":"ami","ar":"صديقنا","en":"friend"},"received":90,"skipped":90},
+            {"id":90,"type":"list","text":{"fr":"{{20}}, <merci>","ar":"{{20}}, <merci>","en":"{{20}}, <merci>"},
+             "list":"0193b5f0-0000-7000-8000-0000000000d1"}]}],"responses":[]}"#;
+        let exchange = read_graph(file.as_bytes(), &AllowedLinks::default(), &Label::parse("Essai")?)
+            .map_err(|e| format!("{e:?}"))?;
+        let i18n = i18n::I18n::load()?;
+        let asked = Asked { page: None, channel: Channel::Site, demo: false };
+        for (code, ..) in LANGUAGES {
+            let locale = Locale::parse(code)?;
+            let mark = VersionMark::of(&[0xff; 32]);
+            let bot = Bot::new(&exchange, &[locale], mark)?;
+            let screens = bot.screens(&Visit { channel: Channel::Site, page: None, locale }).ok_or("aucun parcours")?;
+            let tr = i18n.of_address(code);
+            let shown = |mark: Option<VersionMark>, form: bool| {
+                let tr = i18n.of_address(code);
+                let form = form.then(|| Form {
+                    contact: "aide@example.org",
+                    privacy: "https://www.example.org/vie-privee?l=<fr>".to_owned(),
+                    products: Arc::default(),
+                    again: String::new(),
+                    leaving: "bot-leaving",
+                    after_bot: true,
+                });
+                let (languages, sizes, cards) = (vec![], &bot.sizes, &Cards::new());
+                Page { tr, languages, asked: &asked, screens: Some(screens), mark, sizes, cards, form }.render()
+            };
+            let html = shown(mark, true)?;
+            let screen =
+                html.split_once(r#"<h2 id="t1">"#).and_then(|(_, rest)| rest.split_once("<ul class=\"choix\""));
+            let (screen, links) = screen.ok_or("écran de la liste")?;
+            assert!(screen.len() - "{{20}}, <merci>".len() <= 1_600, "{code} : {}", screen.len());
+            let thanks = r#"<div tabindex="-1" hidden><p><bdi data-reponse="20">"#;
+            for wanted in [
+                "data-liste ",
+                &format!(r#"<button type="button">{}</button>"#, tr.msg("track-send")),
+                &tr.msg("bot-list-notice"),
+                r#"href="https://www.example.org/vie-privee?l=&#60;fr&#62;""#,
+                thanks,
+                "</bdi>, &#60;merci&#62;</p>",
+            ] {
+                assert!(screen.contains(wanted), "{code} {wanted} : {screen}");
+            }
+            // Le même écran sert à l'essai dans un vrai navigateur (`e2e/tests/listes.spec.ts`).
+            let whole = html
+                .split_once(r#"<section class="ecran" id="e1""#)
+                .and_then(|(_, rest)| rest.split_once("</section>"));
+            let whole = format!(r#"<section class="ecran" id="e1"{}</section>"#, whole.ok_or("écran")?.0);
+            let kept = [
+                ("fr", include_str!("../tests/fixtures/liste.fr.html")),
+                ("ar", include_str!("../tests/fixtures/liste.ar.html")),
+            ];
+            for (_, kept) in kept.iter().filter(|(lang, _)| *lang == code) {
+                assert_eq!(
+                    whole,
+                    kept.trim_end(),
+                    "écran changé : recopier celui-ci dans tests/fixtures/liste.{code}.html"
+                );
+            }
+            // D'où part l'envoi, et par où écrire si l'on attend une réponse.
+            assert!(
+                links.contains(r##"href="#ecrire" data-from="ffffffffffffffff.1.90.0.w" data-tap="w""##),
+                "{links}"
+            );
+            // Démonstration, ou bot d'exemple que rien ne désigne : aucun bouton qui échouerait.
+            for (mark, form) in [(mark, false), (None, true)] {
+                let html = shown(mark, form)?;
+                assert!(html.contains(&*tr.msg("bot-list-demo")) && !html.contains("data-liste"), "{html}");
+            }
         }
         Ok(())
     }

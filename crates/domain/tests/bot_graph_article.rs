@@ -77,6 +77,7 @@ fn ac_p5_t15_ready_checks_articles() {
         responses: vec![],
         pages: vec![],
         tags: vec![],
+        lists: vec![],
         products: vec![],
         links: AllowedLinks::default(),
         images: vec![],

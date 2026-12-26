@@ -1,7 +1,7 @@
 //! Choix du parcours et marche du visiteur dans le graphe (P5-T1e4a, BOT §3 et §16), sans texte. Une seule fonction de
 //! choix, utilisée par le bouton public comme par l'outil « Qui voit quoi ? » (AC-BOT-11).
 //!
-//! Un écran est un bloc Boutons, Question ou Réponse, l'écran de fin après « C'est réglé », ou le formulaire. Le
+//! Un écran est un bloc Boutons, Question, Réponse ou Liste, l'écran de fin après « C'est réglé », ou le formulaire. Le
 //! Début, les messages, liens, vidéos, classements, « Aller à » et fins de sous-parcours sont traversés ; ceux qui montrent ou
 //! classent sont rendus avec l'écran d'arrivée (textes et étiquettes lus avec la version). Les boutons fixes sont
 //! ajoutés ici : personne ne peut les oublier. Une sortie sans suite ou un sous-parcours absent mène au formulaire.
@@ -60,7 +60,7 @@ pub enum Origin {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Screen {
-    /// Bloc Boutons, Question ou Réponse.
+    /// Bloc Boutons, Question, Réponse ou Liste.
     Block(At),
     /// Après « C'est réglé » sur une réponse.
     Solved(At),
@@ -126,7 +126,7 @@ pub fn start(graph: &Graph, flow: FlowId) -> Option<Arrival> {
 
 /// Vrai si l'écran montre ce bouton (BOT §3), dans le parcours choisi `root` : Boutons → ses boutons, « Je ne sais
 /// pas », « Écrire à l'équipe », « Retour au début » ; Question → « reçu », « passer » si c'est permis, « Écrire à l'équipe »,
-/// « Retour au début » ; Réponse → « C'est réglé », « Écrire à l'équipe », « Retour au début » ; fin → « Écrire à
+/// « Retour au début » ; Liste → « Écrire à l'équipe », « Retour au début » ; Réponse → « C'est réglé », « Écrire à l'équipe », « Retour au début » ; fin → « Écrire à
 /// l'équipe », « Retour au début » ; formulaire → rien.
 pub fn offers(graph: &Graph, root: FlowId, screen: Screen, tap: Tap) -> bool {
     let (at, solved) = match screen {
@@ -142,12 +142,13 @@ pub fn offers(graph: &Graph, root: FlowId, screen: Screen, tap: Tap) -> bool {
             Tap::Choice(_) | Tap::Received | Tap::Skipped | Tap::DontKnow => false,
         },
         // Seule une réponse a une fin après « C'est réglé ».
-        BlockKind::Buttons { .. } | BlockKind::Question { .. } if solved => false,
+        BlockKind::Buttons { .. } | BlockKind::Question { .. } | BlockKind::List { .. } if solved => false,
         BlockKind::Buttons { buttons, .. } => match tap {
             Tap::Choice(i) => i < buttons.len(),
             Tap::DontKnow | Tap::WriteTeam | Tap::Restart => true,
             Tap::Received | Tap::Skipped | Tap::Solved => false,
         },
+        BlockKind::List { .. } => matches!(tap, Tap::WriteTeam | Tap::Restart),
         BlockKind::Question { skipped, .. } => match tap {
             Tap::Skipped => *skipped != Skip::Never,
             Tap::Received | Tap::WriteTeam | Tap::Restart => true,
@@ -199,6 +200,7 @@ pub fn step(graph: &Graph, root: FlowId, screen: Screen, tap: Tap) -> Option<Arr
             | BlockKind::Video { .. }
             | BlockKind::Image { .. }
             | BlockKind::Article { .. }
+            | BlockKind::List { .. }
             | BlockKind::GoTo { .. }
             | BlockKind::SubEnd { .. },
             Tap::Choice(_) | Tap::Received | Tap::Skipped,
@@ -244,7 +246,7 @@ fn walk(graph: &Graph, at: At, from: Option<BlockId>) -> Arrival {
                 next = exits.get(*exit).copied().flatten();
             }
             BlockKind::Team => return Arrival { screen: Screen::Team(Origin::Block(here)), passed },
-            BlockKind::Buttons { .. } | BlockKind::Question { .. } | BlockKind::Answer(_) => {
+            BlockKind::Buttons { .. } | BlockKind::Question { .. } | BlockKind::Answer(_) | BlockKind::List { .. } => {
                 return Arrival { screen: Screen::Block(here), passed };
             }
         }

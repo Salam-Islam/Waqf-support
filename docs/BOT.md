@@ -246,6 +246,7 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   refusé. L'empreinte du contenu porte le format du fichier : une version écrite au format 2 garde la sienne.
   Depuis P5-T15e, il porte aussi `link` (`text`, `url`), `video` (`text`, `url`) et, dans un bloc `mark`, un seul champ parmi `tag`, `product` et `priority` ;
   aucune version n'étant en ligne, le numéro du format ne change pas. Une adresse y est sous sa seule écriture admise ; le format 2 refuse ces ajouts.
+  Depuis P5-T16b, `list` (`text`, le remerciement ; `list`, le numéro de la liste), sans suite : il finit le chemin.
 - La conversion de l'export privé d'un ancien outil vers ce format se fait **hors du dépôt**, sur le poste qui détient le contenu (P5-T9) : un
   convertisseur public décrirait la forme du contenu privé.
 
@@ -529,7 +530,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 - **Bien formé** : 12 écrans et 40 blocs au plus sur un chemin (remplace les 12 blocs de la §16) ; 5 questions au plus sur un chemin, chacune
   posée une seule fois, sous-parcours dépliés ; nom de réponse de 30 caractères, unique dans le bot ; texte court de 120 caractères,
   texte long de 1 000, email comme au formulaire, nombre et identifiant de 10 chiffres, dans toutes les écritures de chiffres.
-- **Prêt** : un bloc « Ajouter à une liste » vient après une question au moins, et sa liste n'est pas archivée ; une réponse n'est insérée que dans un bloc placé après sa question ; image copiée et saine, décrite dans chaque langue servie ;
+- **Prêt** : un bloc « Ajouter à une liste » vient après une question sur un de ses chemins au moins (sur un autre, la page dit qu'il n'y a rien à envoyer), et sa liste n'est pas archivée ; une réponse n'est insérée que dans un bloc placé après sa question ; image copiée et saine, décrite dans chaque langue servie ;
   article publié dans chaque langue servie ; lien dans la liste du jour.
 - Un texte cite une réponse par le numéro de sa question, jamais par son nom : renommer ne casse rien. En base et dans le fichier, la citation
   s'écrit `{{12}}` ; l'éditeur montre « Prénom ». Toute autre double accolade ouvrante est refusée, comme un texte fait de citations seules. Un
@@ -615,11 +616,23 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
   chercher un nom dans les textes pour répondre à une demande d'effacement.
   La politique de confidentialité le dit avant la mise en ligne.
 - Droits : D2 pour lire et traiter, le droit de modifier le bot pour créer ou archiver une liste.
-- **Existe** (P5-T16a, `domain::bot::list`, `store::bot_lists`, migration 0145, sans écran ni envoi) : listes, entrées, états, note, doublons,
+- **Existe** (P5-T16a, `domain::bot::list`, `store::bot_lists`, migration 0145, sans écran pour l'équipe) : listes, entrées, états, note, doublons,
   suppression, effacement, conservation, exports. Un doublon suit l'état de l'entrée gardée ; sorti de dessous, ou l'entrée gardée supprimée, il
   redevient une entrée. Une page périmée est refusée, pour l'état, la note, un rangement ou une suppression. Tout geste s'inscrit à l'audit, avec le
   nombre d'entrées changées, sans nom de liste ni texte. 200 listes en tout, archivées
   comprises ; une liste archivée garde ses entrées, et son nom redevient libre. 24 et 36 mois se comptent 731 et 1 096 jours.
+- **Existe** (P5-T16b, `BlockKind::List`, `domain::bot::graph::joined`, `store::bot_lists::send`, `web::bot_entry`) : le bloc et l'envoi. Le bloc
+  finit le chemin : la page montre ce qui partira, chaque réponse avec « Retirer », dit à quoi cela sert, puis remercie ; le remerciement peut
+  citer une réponse. « Écrire à l'équipe » et « Retour au début » restent là, avant et après l'envoi. Sans script, ou en démonstration, rien ne
+  part et la page le dit. L'éditeur montre la carte du bloc, sans encore permettre de la créer (P5-T5a).
+  - Le serveur rejoue le chemin sur la version suivie : la liste vient de lui, jamais du navigateur. Tout ou rien, à l'inverse d'une demande :
+    bot arrêté, version remplacée depuis plus de 24 heures ou réponse que le chemin n'explique pas, rien n'est gardé ; la page garde le texte et
+    propose d'écrire à l'équipe. Une liste archivée reçoit encore 24 heures, pour les pages déjà ouvertes, puis refuse ; la prévenance avant
+    d'archiver une liste que le bot en ligne utilise vient au lot c. La langue gardée est celle que la page déclare.
+  - Le numéro d'une entrée se calcule sur la clé du navigateur et le contenu : un renvoi retrouve la même, sans table de plus.
+  - Mêmes limites que le formulaire, comptées à part : 10 essais par IP et 60 par réseau en 10 minutes, 30 envois gardés par réseau et 120 en
+    tout par heure. 50 000 entrées par liste ; au-delà, l'envoi est refusé, la page le dit, et une ligne `ERROR` aussi.
+  - Ajouter ou modifier le bloc demande une deuxième personne, comme une question : la page y envoie des réponses.
 
 ### Rien de perdu depuis Intercom
 

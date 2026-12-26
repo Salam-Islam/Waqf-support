@@ -1,5 +1,5 @@
 //! Listes sans demande (P5-T16a, F-BOT-17, BOT §17, migration 0145) : les listes de l'équipe (`CanEditBot`) et leurs entrées
-//! (`CanHandleLists`). Chaque geste de l'équipe est inscrit à l'audit dans la même transaction, sans aucun texte.
+//! (`CanHandleLists`), et l'envoi public d'une entrée (P5-T16b). Chaque geste de l'équipe est inscrit à l'audit dans la même transaction, sans aucun texte.
 //!
 //! Un geste sur une entrée prend d'abord le verrou de sa liste : deux regroupements simultanés ne peuvent pas faire de chaîne. Une
 //! entrée neuve ne l'attend pas.
@@ -8,12 +8,16 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError,
 use domain::authz::{CanEditBot, CanHandleLists};
 use domain::bot::graph::walk::At;
 use domain::bot::graph::{Answer, AnswerKind, BlockId};
-use domain::bot::list::{EntryStatus, ListName};
+use domain::bot::list::{AdmittedEntry, EntryStatus, ListName};
+use domain::contact_form::IdempotencyKey;
 use domain::note::NoteBody;
 use domain::{AgentId, BotListId, ListEntryId, Locale, Timestamp, limits};
+use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, PgPool};
 
 use crate::audit::{self, AuditStoreError};
+use crate::bot_trail;
+use crate::contact_form::{self, Spend};
 use crate::conversation::RepoError;
 
 /// Attente bornée d'un verrou, comme pour le catalogue d'étiquettes.
@@ -186,6 +190,7 @@ async fn room(tx: &mut PgConnection, created: usize) -> Result<(), ListError> {
 
 /// Ce qu'un visiteur envoie vers une liste : ses réponses, dans l'ordre du parcours rejoué par le serveur.
 pub struct NewEntry<'a> {
+    pub id: ListEntryId,
     pub list: BotListId,
     pub version: i64,
     pub at: At,
@@ -193,20 +198,25 @@ pub struct NewEntry<'a> {
     pub answers: &'a [(BlockId, AnswerKind, Answer)],
 }
 
-/// Range une entrée, dans la transaction de l'appelant. Une liste archivée depuis reçoit encore : la page était ouverte.
-pub async fn insert(tx: &mut PgConnection, entry: &NewEntry<'_>, now: Timestamp) -> Result<ListEntryId, RepoError> {
-    let id: String = sqlx::query_scalar(
-        "INSERT INTO bot_list_entries (list_id, bot_version, bot_at, locale, created_at, status_since)
-         SELECT $1::uuid, $2, $3, $4, t, t FROM (SELECT 'epoch'::timestamptz + $5 * interval '1 microsecond' AS t) AS now
-         RETURNING id::text",
+/// Range une entrée, dans la transaction de l'appelant ; faux : elle y est déjà.
+pub async fn insert(tx: &mut PgConnection, entry: &NewEntry<'_>, now: Timestamp) -> Result<bool, RepoError> {
+    let id = entry.id.as_uuid().to_string();
+    let done = sqlx::query(
+        "INSERT INTO bot_list_entries (id, list_id, bot_version, bot_at, locale, created_at, status_since)
+         SELECT $1::uuid, $2::uuid, $3, $4, $5, t, t FROM (SELECT 'epoch'::timestamptz + $6 * interval '1 microsecond' AS t) AS now
+         ON CONFLICT (id) DO NOTHING",
     )
+    .bind(&id)
     .bind(entry.list.as_uuid().to_string())
     .bind(entry.version)
     .bind(entry.at.code())
     .bind(entry.locale.as_str())
     .bind(now.as_unix_micros())
-    .fetch_one(&mut *tx)
+    .execute(&mut *tx)
     .await?;
+    if done.rows_affected() == 0 {
+        return Ok(false);
+    }
     let answers = entry.answers.iter();
     let questions: Vec<i64> = answers.clone().map(|(question, ..)| i64::from(question.get())).collect();
     let emails: Vec<bool> = answers.clone().map(|(_, kind, _)| *kind == AnswerKind::Email).collect();
@@ -222,7 +232,123 @@ pub async fn insert(tx: &mut PgConnection, entry: &NewEntry<'_>, now: Timestamp)
     .bind(values)
     .execute(tx)
     .await?;
-    ListEntryId::parse(&id).map_err(|_| RepoError::Corrupt)
+    Ok(true)
+}
+
+/// Issue d'un envoi public. Hors `Created`, rien n'est écrit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub enum Sent {
+    Created,
+    /// Déjà rangé par un envoi précédent, de même clé et de même contenu : à répondre comme `Created`.
+    Replayed,
+    /// Bot arrêté ou changé depuis l'ouverture de la page, liste archivée depuis plus de `BOT_TRAIL_KEPT`, ou parcours forgé.
+    Unlisted,
+    /// La liste a atteint `BOT_LIST_ENTRIES_MAX`.
+    Full,
+    /// Le navigateur doit demander un nouveau défi.
+    ProofSpent,
+    ProofExpired,
+}
+
+/// Range l'envoi d'un visiteur (P5-T16b), une seule fois, même renvoyé : le numéro de l'entrée se calcule sur la clé et le contenu.
+/// La liste vient du parcours rejoué par le serveur, jamais du navigateur. Ni demande, ni contact, ni email, ni alerte. L'appelant a
+/// déjà appliqué les limites de débit.
+pub async fn send(
+    pool: &PgPool,
+    entry: &AdmittedEntry,
+    key: &IdempotencyKey,
+    now: Timestamp,
+) -> Result<Sent, RepoError> {
+    if !entry.proof().may_be_replayed(now) {
+        return Ok(Sent::ProofExpired);
+    }
+    let id = entry_id(key, entry);
+    // Avant de juger : une relance honnête réussit même si la version ou le défi ne servent plus.
+    let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bot_list_entries WHERE id = $1::uuid)")
+        .bind(id.as_uuid().to_string())
+        .fetch_one(pool)
+        .await?;
+    if known {
+        return Ok(Sent::Replayed);
+    }
+    // Une preuve échue ne fait ni relire ni rejouer le parcours.
+    if !entry.proof().is_fresh(now) {
+        return Ok(Sent::ProofExpired);
+    }
+    let Some((version, listed)) = bot_trail::listed(pool, entry, now).await? else { return Ok(Sent::Unlisted) };
+    if !receives(pool, listed.list, now).await? {
+        return Ok(Sent::Unlisted);
+    }
+    let mut tx = pool.begin().await?;
+    let new = NewEntry {
+        id,
+        list: listed.list,
+        version,
+        at: entry.trail().origin.at(),
+        locale: entry.locale(),
+        answers: &listed.answers,
+    };
+    // Deux envois simultanés de même clé : le second attend ici, puis retrouve l'entrée du premier.
+    let sent = if !insert(&mut tx, &new, now).await? {
+        Sent::Replayed
+    } else {
+        match contact_form::spend(&mut tx, entry.proof(), now).await? {
+            Spend::First if over(&mut tx, listed.list).await? => Sent::Full,
+            Spend::First => Sent::Created,
+            Spend::AlreadySpent => Sent::ProofSpent,
+            Spend::Expired => Sent::ProofExpired,
+        }
+    };
+    if sent == Sent::Created {
+        tx.commit().await?
+    } else {
+        tx.rollback().await?
+    }
+    Ok(sent)
+}
+
+/// En service, ou archivée depuis moins de `BOT_TRAIL_KEPT` : comme une version remplacée, elle reçoit encore des pages ouvertes.
+async fn receives(pool: &PgPool, list: BotListId, now: Timestamp) -> Result<bool, RepoError> {
+    let since = now.checked_sub(limits::BOT_TRAIL_KEPT).map_err(|_| RepoError::Corrupt)?;
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM bot_lists WHERE id = $1::uuid
+           AND (archived_at IS NULL OR archived_at > 'epoch'::timestamptz + $2 * interval '1 microsecond'))",
+    )
+    .bind(list.as_uuid().to_string())
+    .bind(since.as_unix_micros())
+    .fetch_one(pool)
+    .await?)
+}
+
+/// La liste dépasse-t-elle `BOT_LIST_ENTRIES_MAX` avec l'entrée qui vient d'y entrer ?
+async fn over(tx: &mut PgConnection, list: BotListId) -> Result<bool, RepoError> {
+    let max = i64::try_from(limits::BOT_LIST_ENTRIES_MAX).map_err(|_| RepoError::Corrupt)?;
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bot_list_entries WHERE list_id = $1::uuid OFFSET $2)")
+        .bind(list.as_uuid().to_string())
+        .bind(max)
+        .fetch_one(tx)
+        .await?)
+}
+
+/// Le même numéro pour la même clé et le même contenu, et lui seul (préfixes de longueur : deux découpages différents ne se
+/// confondent pas). La clé, tirée au hasard par le navigateur, le rend imprévisible.
+fn entry_id(key: &IdempotencyKey, entry: &AdmittedEntry) -> ListEntryId {
+    let mut hash = Sha256::new();
+    for part in ["waqf:bot-list-entry", key.as_str(), entry.locale().as_str(), &entry.trail().encode()] {
+        hash.update(part.len().to_be_bytes());
+        hash.update(part);
+    }
+    for (question, value) in entry.joined().answers() {
+        hash.update(question.get().to_be_bytes());
+        hash.update(value.len().to_be_bytes());
+        hash.update(value);
+    }
+    let mut digest = [0; 16];
+    for (to, from) in digest.iter_mut().zip(hash.finalize()) {
+        *to = from;
+    }
+    ListEntryId::from_digest(digest)
 }
 
 /// Une entrée telle que la page l'a montrée.

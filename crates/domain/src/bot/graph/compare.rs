@@ -14,7 +14,7 @@ use crate::bot::Texts;
 /// Quel texte d'un bloc a changé.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextOf {
-    /// Texte d'un Message, d'un bloc Boutons ou d'un Lien, titre d'une Vidéo, description d'une Image, intitulé d'une Question.
+    /// Texte d'un Message, d'un bloc Boutons ou d'un Lien, titre d'une Vidéo, description d'une Image, intitulé d'une Question, remerciement d'une Liste.
     Block,
     /// Libellé du bouton de ce rang.
     Button(usize),
@@ -33,7 +33,7 @@ pub enum GraphChange {
     BlockOrder(FlowId),
     BlockAdded(BlockId),
     BlockRemoved(BlockId),
-    /// Autre sorte de bloc, ou autre réponse, classement, adresse, image, article, sous-parcours ou sortie de fin ; pour une question, autre nom, type
+    /// Autre sorte de bloc, ou autre réponse, classement, adresse, image, article, liste, sous-parcours ou sortie de fin ; pour une question, autre nom, type
     /// ou mot de remplacement.
     Kind(BlockId),
     /// Suites des sorties, ou nombre de boutons.
@@ -81,6 +81,7 @@ fn same_kind(before: &BlockKind, after: &BlockKind) -> bool {
         }
         BlockKind::Image { image: a, text: _, next: _ } => matches!(after, BlockKind::Image { image: b, .. } if a == b),
         BlockKind::Article { article: a, next: _ } => matches!(after, BlockKind::Article { article: b, .. } if a == b),
+        BlockKind::List { list: a, thanks: _ } => matches!(after, BlockKind::List { list: b, .. } if a == b),
         BlockKind::GoTo { flow: a, exits: _ } => matches!(after, BlockKind::GoTo { flow: b, .. } if a == b),
         BlockKind::SubEnd { exit: a } => matches!(after, BlockKind::SubEnd { exit: b } if a == b),
     }
@@ -103,7 +104,8 @@ fn block(before: &Block, after: &Block, out: &mut Vec<GraphChange>) {
             out.extend(texts(a, b, id, TextOf::Block));
         }
         (BlockKind::Message { text: a, .. }, BlockKind::Message { text: b, .. })
-        | (BlockKind::Question { text: a, .. }, BlockKind::Question { text: b, .. }) => {
+        | (BlockKind::Question { text: a, .. }, BlockKind::Question { text: b, .. })
+        | (BlockKind::List { thanks: a, .. }, BlockKind::List { thanks: b, .. }) => {
             out.extend(texts(a, b, id, TextOf::Block));
         }
         (BlockKind::Buttons { text: a, buttons: x }, BlockKind::Buttons { text: b, buttons: y }) => {
@@ -124,6 +126,7 @@ fn block(before: &Block, after: &Block, out: &mut Vec<GraphChange>) {
             | BlockKind::Link { .. }
             | BlockKind::Video { .. }
             | BlockKind::Image { .. }
+            | BlockKind::List { .. }
             | BlockKind::Article { .. }
             | BlockKind::GoTo { .. }
             | BlockKind::SubEnd { .. },

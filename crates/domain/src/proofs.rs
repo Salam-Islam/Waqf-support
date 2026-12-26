@@ -612,7 +612,7 @@ fn k10g_graph() -> Graph {
     let mut blocks = vec![Block { id: k10g_block(1), kind: BlockKind::Start { next: k10g_next(1) } }];
     for n in 2..=K10G_BLOCKS {
         let text = assumed(Texts::new(Vec::new()));
-        let kind = match kani::any::<u8>() % 5 {
+        let kind = match kani::any::<u8>() % 6 {
             0 => BlockKind::Message { text, next: k10g_next(n) },
             1 => {
                 let label = assumed(Texts::new(Vec::new()));
@@ -628,6 +628,7 @@ fn k10g_graph() -> Graph {
                 received: k10g_next(n),
                 skipped: if kani::any() { Skip::Never } else { Skip::To(k10g_next(n)) },
             },
+            4 => BlockKind::List { list: assumed(crate::BotListId::from_uuid(Uuid::from_u128(1))), thanks: text },
             _ => BlockKind::Team,
         };
         blocks.push(Block { id: k10g_block(n), kind });
@@ -691,7 +692,7 @@ fn kani_bot_graph_human_exit() {
 
 /// K10 sur le graphe, seconde partie : sur le même modèle, tout bouton « en avant » montré (un bouton du bloc, « reçu »,
 /// « passer ») mène, après au plus autant de blocs traversés que le parcours en a, au formulaire ou à un écran de
-/// bloc Boutons, Question ou Réponse du parcours choisi, écrans qui montrent « Écrire à l'équipe » (première
+/// bloc Boutons, Question, Réponse ou Liste du parcours choisi, écrans qui montrent « Écrire à l'équipe » (première
 /// partie). Les autres boutons ne traversent rien : formulaire, même écran, ou premier écran (première partie).
 #[kani::proof]
 #[kani::unwind(4)]

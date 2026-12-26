@@ -113,6 +113,7 @@ fn served() -> Served {
         responses: vec![(rid(1), ResponseUse::Usable { lengths: vec![(fr(), 40)] })],
         pages: vec![PathPrefix::parse("/aide").unwrap()],
         tags: vec![tag()],
+        lists: vec![],
         products: vec![],
         links: AllowedLinks::parse(&["aide.example.org/articles"]).unwrap(),
         images: vec![],

@@ -162,13 +162,17 @@ pub fn replay(graph: &Graph, root: FlowId, taps: &[Tap]) -> Option<Path> {
 
 /// Le chemin `taps`. `None` : il ne mène pas au formulaire par `origin`.
 pub(super) fn followed(graph: &Graph, origin: Origin, taps: &[Tap]) -> Option<Path> {
-    let path = replay(graph, root(graph, origin)?, taps)?;
-    (path.screen == Screen::Team(origin)).then_some(path)
+    reached(graph, origin.at(), Screen::Team(origin), taps)
 }
 
-/// Le parcours choisi : celui de l'origine ou, dans un sous-parcours, celui du bloc qui l'appelle.
-fn root(graph: &Graph, origin: Origin) -> Option<FlowId> {
-    let at = origin.at();
+/// Le chemin `taps` jusqu'à `screen`, montré en `at`. `None` : il ne s'y arrête pas.
+pub(super) fn reached(graph: &Graph, at: At, screen: Screen, taps: &[Tap]) -> Option<Path> {
+    let path = replay(graph, root(graph, at)?, taps)?;
+    (path.screen == screen).then_some(path)
+}
+
+/// Le parcours choisi : celui du bloc ou, dans un sous-parcours, celui du bloc qui l'appelle.
+fn root(graph: &Graph, at: At) -> Option<FlowId> {
     match at.call {
         None => Some(at.flow),
         Some(call) => Some(graph.flows().iter().find(|f| f.blocks.iter().any(|b| b.id == call))?.id),
@@ -179,7 +183,7 @@ fn root(graph: &Graph, origin: Origin) -> Option<FlowId> {
 /// venir (origine forgée, ou d'une autre version). Finit : chaque écran n'entre qu'une fois, et une version mise en ligne a
 /// peu d'écrans (`BOT_TABLE_MAX_BYTES`).
 pub fn way(graph: &Graph, origin: Origin) -> Option<Vec<&Texts<Label>>> {
-    let root = root(graph, origin)?;
+    let root = root(graph, origin.at())?;
     let first = start(graph, root)?.screen;
     let mut before: BTreeMap<Screen, Option<(Screen, Tap)>> = BTreeMap::from([(first, None)]);
     let mut todo = vec![first];

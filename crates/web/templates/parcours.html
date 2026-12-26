@@ -1,4 +1,4 @@
-{#- Parcours du bot (P5-T4a, ADR 0024) : tous les écrans, un seul visible. Le bouton d'un écran est un lien vers le suivant dans la page (`:target`) : aucun script ne choisit la suite. Le premier écran est écrit en dernier, pour que la feuille de style le cache quand un autre est choisi. Le formulaire est un écran de plus (P5-T15c, ADR 0027), donc les réponses du visiteur ne quittent la page qu'avec sa demande ; depuis la démonstration, une phrase le remplace. Les champs des questions sont hors de tout formulaire et sans nom : rien ne peut les mettre dans une adresse. -#}
+{#- Parcours du bot (P5-T4a, ADR 0024) : tous les écrans, un seul visible. Le bouton d'un écran est un lien vers le suivant dans la page (`:target`) : aucun script ne choisit la suite. Le premier écran est écrit en dernier, pour que la feuille de style le cache quand un autre est choisi. Le formulaire est un écran de plus (P5-T15c, ADR 0027), donc les réponses du visiteur ne quittent la page qu'avec sa demande, ou avec le bouton d'un écran « liste » (P5-T16b) qui les montre avant ; depuis la démonstration, une phrase remplace les deux. Les champs des questions sont hors de tout formulaire et sans nom : rien ne peut les mettre dans une adresse. -#}
 <!doctype html>
 <html lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
 <head>
@@ -70,6 +70,21 @@
 <p id="a{{ rank }}">{{ tr.msg(help) }} {{ tr.msg("bot-private") }}</p></div>
 <p class="sans-script retard">{{ tr.msg("bot-no-script") }}</p>
 {%- endmacro %}
+{%- macro collected(thanks) -%}
+{%- match self.sends() -%}
+{%- when Some(form) -%}
+{{ tr.msg("bot-list-title") }}</h2>
+<p class="sans-script retard">{{ tr.msg("bot-no-script") }}</p>
+<div class="saisie" data-liste data-retirer="{{ tr.msg("bot-remove") }}" data-titre="{{ tr.msg("bot-list-title") }}" data-fait="{{ tr.msg("bot-list-done") }}" hidden>
+<p hidden>{{ tr.msg("bot-list-empty") }}</p>
+<div><div class="joint"><ul role="list"></ul></div>
+<p class="mention">{{ tr.msg("bot-list-notice") }} <a href="{{ form.privacy }}" target="_blank" rel="noopener">{{ tr.msg("form-privacy") }}</a></p>
+<div class="gestes"><button type="button">{{ tr.msg("track-send") }}</button> <span role="status"></span></div></div></div>
+<div tabindex="-1" hidden><p>{% call words(thanks) %}{% endcall %}</p><p class="mention">{{ tr.msg("bot-list-reminder") }}</p></div>
+{%- when None -%}
+{{ tr.msg("bot-list-title") }}</h2><p>{{ tr.msg("bot-list-demo") }}</p>
+{%- endmatch -%}
+{%- endmacro %}
 {%- macro rich(line) %}{% for part in line %}{% match part %}{% when Inline::Text(text) %}{{ text }}{% when Inline::Bold(text) %}<strong>{{ text }}</strong>{% when Inline::Link(url) %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ url }}</a>{% when Inline::Named with { label, url } %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ label }}</a>{% endmatch %}{% endfor %}{% endmacro %}
 {%- macro list(lines) %}{% for line in lines %}<li>{% call rich(line) %}{% endcall %}</li>{% endfor %}{% endmacro %}
 {%- macro screen(rank, view) -%}
@@ -80,6 +95,7 @@
 {%- match view.body %}
 {%- when Body::Buttons(text) %}{% call words(text) %}{% endcall %}</h2>
 {%- when Body::Question with { id, answer, text } %}{% call words(text) %}{% endcall %}</h2>{% call field(rank, id, answer) %}{% endcall %}
+{%- when Body::List(thanks) %}{% call collected(thanks) %}{% endcall %}
 {%- when Body::Answer(blocks) %}{{ tr.msg("bot-answer") }}</h2>
 {%- for block in blocks %}{% match block %}{% when Block::Paragraph(lines) %}<p>{% for line in lines %}{% if !loop.first %}<br>{% endif %}{% call rich(line) %}{% endcall %}{% endfor %}</p>{% when Block::Bullets(lines) %}<ul>{% call list(lines) %}{% endcall %}</ul>{% when Block::Numbered(lines) %}<ol>{% call list(lines) %}{% endcall %}</ol>{% endmatch %}{% endfor %}
 {%- when Body::Solved %}{{ tr.msg("bot-done") }}</h2>
