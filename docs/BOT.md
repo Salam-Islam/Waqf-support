@@ -48,12 +48,12 @@ dans `DECISIONS.md`.
   revient à l'écran précédent, il n'y a donc pas de bouton « Retour » par écran. Un bouton « équipe » sans message mène droit au formulaire.
 - On y vient par « Poser une question », sur l'accueil du cadre (P5-T4c1), montré seulement quand un bot est en marche. Le bouton du site dit
   alors le chemin de la page visitée, jamais ce qui suit « ? » ou « # », pour choisir le parcours ; sans bot, il ne dit rien.
-- Un graphe qui demande un identifiant (« ask ») n'a pas encore d'écran : `screens` le refuse, donc il ne se met pas en ligne (écran de
-  saisie avec la configuration des identifiants, P5-T4e).
+- Un graphe qui pose une question, ou dont un texte cite une réponse, n'a pas encore d'écran : `screens` le refuse, donc il ne se met pas en
+  ligne (champs et réponses insérées : P5-T15c).
 - Trois sortes de sujets : **thème** (ouvre une liste de sujets), **réponse**, **équipe** (qui peut demander un identifiant numérique). Pas de
   question libre : elle ouvrirait la collecte de données personnelles.
 - Les boutons fixes sont ajoutés par le moteur : personne ne peut les oublier ni les retirer. « Je ne sais pas » mène au formulaire en gardant
-  le thème, et il est compté à part. Le libellé de la demande d'identifiant vient d'une liste fermée de la configuration.
+  le thème, et il est compté à part. La demande d'identifiant est devenue une question (§17).
 - Un sujet peut être marqué « pour tout le reste » ; la vérification conseille de le placer en dernier.
 - Un visiteur dont la langue n'est pas servie choisit parmi les langues servies que la page parle (français, arabe, anglais). Une version sans
   aucune de ces langues mène au formulaire.
@@ -138,7 +138,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 
 | Table | Contenu | Garanties |
 |---|---|---|
-| `bot_draft` | Une seule ligne : graphe et textes courts en attente (format 2), numéro de révision, prochains identifiants, version de départ | Bien formé à tout instant ; 4 Mio au plus |
+| `bot_draft` | Une seule ligne : graphe et textes courts en attente (format 3 ; un brouillon au format 2 se relit et son prochain geste l'écrit au format 3), numéro de révision, prochains identifiants, version de départ | Bien formé à tout instant ; 4 Mio au plus |
 | `bot_draft_ops` | Opérations depuis la version en ligne : code, cible, auteur, date, valeur précédente | Annuler son dernier geste ; nommer tous les auteurs d'un changement. Vidée à la mise en ligne |
 | `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, graphe avec **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application, sauf le caviardage d'une version qui n'est plus désignée (droits SQL et déclencheur, migration 0140) |
 | `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt (motif ajouté en P5-T3b) | Au plus une version en ligne. État initial : aucune version, bot arrêté |
@@ -233,7 +233,12 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 - **Export** (`store::bot_exchange::export`, écran prévu) : administrateur seul, avec clé d'accès, tracé, jamais mis en cache. Il porte soit les
   changements en attente, avec toutes les langues de la bibliothèque, soit une version, à l'octet près. Une réponse réservée aux agents ou
   archivée y figure sans titre ni texte : importé ailleurs, le fichier la rendrait publique.
-- **Format 2** (graphe, ADR 0019) : `flows` (identifiant, nom, sorte `main` avec `trigger`, `default`, ou `sub` avec `exits`) et leurs `blocks` (identifiant, `type`, et seulement les champs de ce type : `next`, `text`, `buttons` avec `label` et `next`, `response`, `prompt`, `received`, `skipped`, `tag`, `flow`, `exits`, `exit`), puis `responses` comme au format 1. Le lecteur lit les formats 1 et 2 ; le stockage et l'export écrivent le format 2 (P5-T3e, P5-T3d). La disposition sur le canevas n'est pas dans le fichier.
+- **Format 2** (graphe, ADR 0019) : `flows` (identifiant, nom, sorte `main` avec `trigger`, `default`, ou `sub` avec `exits`) et leurs `blocks` (identifiant, `type`, et seulement les champs de ce type : `next`, `text`, `buttons` avec `label` et `next`, `response`, `prompt`, `received`, `skipped`, `tag`, `flow`, `exits`, `exit`), puis `responses` comme au format 1. La disposition sur le canevas n'est pas dans le fichier.
+- **Format 3** (P5-T15b, ADR 0027) : le format 2 où le bloc `question` remplace `ask_id`. Ses champs : `name`, `answer` (`short_text`, `long_text`,
+  `number`, `date`, `email` ou `identifier`), `text` et `fallback` par langue, `received`, `skipped` (absent : on ne peut pas passer ; `null` : sortie
+  à relier). Le lecteur lit les formats 1 à 3 ; le stockage et l'export écrivent le format 3. Un ancien `ask_id` devient une question
+  « Réponse 12 » (12 : son numéro) de type identifiant, qu'on peut passer, dont l'intitulé reste à écrire. Un fichier qui mêle les deux est
+  refusé. L'empreinte du contenu porte le format du fichier : une version écrite au format 2 garde la sienne.
 - La conversion de l'export privé d'un ancien outil vers ce format se fait **hors du dépôt**, sur le poste qui détient le contenu (P5-T9) : un
   convertisseur public décrirait la forme du contenu privé.
 
@@ -409,8 +414,8 @@ trois zones de la §13. La marque « sujet délicat » n'existe plus (17 déc. 2
 
 - Un **bot** = des **parcours** ordonnés par priorité (un déclencheur chacun ; le parcours par défaut, « tout le reste », toujours en dernier) et
   des **sous-parcours** (sans déclencheur, sorties nommées, appelés par un bloc « Aller à », un seul niveau).
-- **Blocs** (catalogue fermé) : Début (porte le déclencheur), Message, Boutons (2 à 9 sorties), Réponse (bibliothèque), Identifiant (liste fermée,
-  sorties « reçu » et « passer »), Équipe (fin), Marquer (thème, produit ou étiquette sur la demande), Aller à, Fin de sous-parcours. Lot 2 :
+- **Blocs** (catalogue fermé) : Début (porte le déclencheur), Message, Boutons (2 à 9 sorties), Réponse (bibliothèque), Identifiant (remplacé par
+  Question, §17), Équipe (fin), Marquer (thème, produit ou étiquette sur la demande), Aller à, Fin de sous-parcours. Lot 2 :
   Condition (langue, page, canal, heures d'ouverture, « Sinon » obligatoire, 6 branches). Refusés : question libre, appel d'un service, IA.
 - Chaque **sortie** porte un lien au plus, vers un bloc du même parcours. Les boutons fixes restent ajoutés par le moteur (§3).
 - **Déclencheur** : conjonction de critères en liste fermée : canal (bouton du site, application), préfixes de chemin pris dans la liste des
@@ -511,7 +516,12 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
   texte long de 1 000, email comme au formulaire, nombre et identifiant de 10 chiffres, dans toutes les écritures de chiffres.
 - **Prêt** : un bloc « Ajouter à une liste » vient après une question au moins, et sa liste n'est pas archivée ; une réponse n'est insérée que dans un bloc placé après sa question ; image copiée et saine, décrite dans chaque langue servie ;
   article publié dans chaque langue servie ; lien dans la liste du jour.
-- Un texte cite une réponse par le numéro de sa question, jamais par son nom : renommer ne casse rien.
+- Un texte cite une réponse par le numéro de sa question, jamais par son nom : renommer ne casse rien. En base et dans le fichier, la citation
+  s'écrit `{{12}}` ; l'éditeur montre « Prénom ». Toute autre double accolade ouvrante est refusée, comme un texte fait de citations seules. Un
+  bouton ne cite rien. Les coordonnées se cherchent dans le texte sans ses citations : une citation ne peut pas cacher un numéro.
+- **Existe** (P5-T15b, `domain::bot::graph`, sans écran) : le bloc `Question` et ses bornes, les types et leur lecture (`AnswerKind::read`), la
+  citation, « posée avant » (`asked`), le mot de remplacement. Une réponse citée est une erreur « prêt » si **aucun** chemin ne pose la question
+  avant le texte, et un mot de remplacement écrit dans une langue mais pas dans une autre langue servie est un conseil.
 - Si un chemin arrive au texte sans passer par la question, ou si la question est passée, le mot de remplacement s'affiche ; vide est permis.
 - **Article** : seul bloc dont le contenu n'est pas figé. Titre et résumé sont relus à part du bot gardé en mémoire (10 s au plus), et comptés à
   leur longueur maximale dans le poids de la page : corriger un article ne peut jamais éteindre le bot. Le dépublier prévient la personne que le bot le
@@ -583,7 +593,8 @@ fonction utilisée n'a ni équivalent ni abandon décidé.
 - **Un bloc se décrit à un seul endroit** (`BlockKind`) : le compilateur refuse un nouveau type tant que chaque règle, écran, comparaison, export et
   réglage ne le traite pas. **Existe** (P5-T15a) : une règle qui regarde toutes les sortes les nomme, et une règle de style vérifiée par la CI
   refuse un cas « le reste » dans `domain::bot::graph`.
-- **Changements à risque** (deuxième personne, V1) : question, lien, vidéo, image et liste d'arrivée ajoutés ou modifiés.
+- **Changements à risque** (deuxième personne, V1) : question, lien, vidéo, image et liste d'arrivée ajoutés ou modifiés. **Existe** pour la
+  question (P5-T15b) : intitulé, nom, type, mot de remplacement et « on peut passer ».
 - **Insérer** un bloc entre deux autres et **retirer** un bloc en raccordant sont un seul geste chacun, avec son inverse exact. Si une collègue a
   changé un bloc touché depuis, « Annuler » est refusé en la nommant, sans rien perdre. **Existe** (P5-T15a, `GraphOp`) : `InsertBlock` pose le
   bloc sur une sortie, et sa première sortie mène là où elle menait (s'il finit la marche, l'ancienne suite reste, à relier) ;

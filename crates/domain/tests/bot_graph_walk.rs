@@ -4,12 +4,25 @@
 
 use domain::bot::graph::walk::{Arrival, At, Origin, Screen, Tap, Visit, choose, offers, start, step};
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger,
-    VisitPage,
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix,
+    Skip, Trigger, VisitPage,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId, TagId, limits};
 use proptest::prelude::*;
+
+/// Question d'un texte court, sans intitulé ni mot de remplacement.
+#[cfg(test)]
+fn question(name: &str, received: Option<BlockId>, skipped: Option<BlockId>) -> BlockKind {
+    BlockKind::Question {
+        name: AnswerName::parse(name).unwrap(),
+        answer: AnswerKind::ShortText,
+        text: Texts::new(vec![]).unwrap(),
+        fallback: Texts::new(vec![]).unwrap(),
+        received,
+        skipped: Skip::To(skipped),
+    }
+}
 
 #[cfg(test)]
 fn fr() -> Locale {
@@ -80,7 +93,6 @@ fn flow(id: u32, kind: FlowKind, blocks: Vec<Block>) -> Flow {
 /// sans suite). Sous-parcours 9 : Début 90 → Identifiant 91 → (reçu : Fin 0 en 92 | passer : Fin 1 en 93).
 fn sample() -> Graph {
     let tag = TagId::parse("0193b5f0-0000-7000-8000-0000000000b1").unwrap();
-    let prompt = PromptCode::parse("numero").unwrap();
     Graph::new(vec![
         flow(
             1,
@@ -111,7 +123,7 @@ fn sample() -> Graph {
             FlowKind::Sub { exits: vec![name("Reçu"), name("Passé")] },
             vec![
                 begin(90, Some(91)),
-                block(91, BlockKind::AskId { prompt, received: Some(b(92)), skipped: Some(b(93)) }),
+                block(91, question("Numéro", Some(b(92)), Some(b(93)))),
                 block(92, BlockKind::SubEnd { exit: 0 }),
                 block(93, BlockKind::SubEnd { exit: 1 }),
             ],

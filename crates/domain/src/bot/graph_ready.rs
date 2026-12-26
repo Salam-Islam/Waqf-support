@@ -7,9 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::graph::compile;
-use super::graph::{
-    Block, BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger,
-};
+use super::graph::{Block, BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, Trigger};
 use super::{Label, Level, ResponseUse, Texts, length};
 use crate::{Locale, ResponseId, TagId, limits};
 
@@ -26,7 +24,7 @@ pub enum GraphCode {
     Unreached,
     /// « Aller à » vers un sous-parcours absent.
     MissingSub,
-    /// Le texte d'un Message ou d'un bloc Boutons manque dans une langue servie.
+    /// Le texte d'un Message ou d'un bloc Boutons, ou l'intitulé d'une Question, manque dans une langue servie.
     MissingText,
     /// Le texte d'au moins un bouton manque dans une langue servie.
     MissingLabel,
@@ -36,14 +34,16 @@ pub enum GraphCode {
     ResponseArchived,
     ResponseEmailVariables,
     ResponseLinkRefused,
-    /// Demande d'identifiant absente de la configuration du serveur.
-    UnknownPrompt,
+    /// Un texte du bloc cite la réponse à une question qu'aucun chemin ne pose avant lui.
+    AnswerNotAsked,
     /// Préfixe de chemin hors des pages autorisées par la configuration du serveur.
     PathNotAllowed,
     /// Bloc Marquer dont l'étiquette est archivée ou supprimée.
     TagUnavailable,
     /// Table d'écrans de plus de `BOT_TABLE_ROWS_MAX` lignes.
     TableTooLarge,
+    /// Mot de remplacement d'une question écrit dans une langue, absent d'une langue servie.
+    MissingFallback,
     LongLabel,
     LongAnswer,
     /// Plus de `BOT_TOPICS_PER_THEME_ADVICE` boutons dans un bloc.
@@ -76,13 +76,11 @@ pub struct GraphFinding {
     pub locale: Option<Locale>,
 }
 
-/// Ce que la mise en ligne lit à côté du graphe : langues servies, état des réponses citées, demandes d'identifiant et
-/// pages autorisées par la configuration du serveur.
+/// Ce que la mise en ligne lit à côté du graphe : langues servies, état des réponses citées, pages autorisées par la configuration du serveur.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Served {
     pub locales: Vec<Locale>,
     pub responses: Vec<(ResponseId, ResponseUse)>,
-    pub prompts: Vec<PromptCode>,
     pub pages: Vec<PathPrefix>,
     /// Étiquettes actives (ni archivées ni supprimées) qu'un bloc Marquer peut poser.
     pub tags: Vec<TagId>,
@@ -133,6 +131,7 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
     if compile(graph).is_err() {
         out.push(Level::Error, GraphCode::TableTooLarge, GraphPlace::Bot, None);
     }
+    let asked = graph.asked_before();
     let returned = returned(graph);
     let reached: Vec<BTreeSet<BlockId>> = graph.flows().iter().map(|f| reach(f, &returned)).collect();
     // (parcours appelant, sous-parcours appelé), une fois chacun ; un appel depuis un bloc non atteint ne compte pas.
@@ -187,6 +186,10 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
             if block.kind.exits().contains(&None) {
                 out.push(Level::Error, GraphCode::Unlinked, place, None);
             }
+            let asked = asked.get(&block.id);
+            if block.kind.cited().iter().any(|id| !asked.is_some_and(|asked| asked.contains(id))) {
+                out.push(Level::Error, GraphCode::AnswerNotAsked, place, None);
+            }
             check_block(&mut out, graph, served, block);
         }
     }
@@ -204,7 +207,8 @@ fn check_block(out: &mut Out, graph: &Graph, served: &Served, block: &Block) {
             out.missing(GraphCode::MissingText, place, |l| text.get(l).is_some());
             let labels: Vec<&Texts<Label>> = buttons.iter().map(|b| &b.label).collect();
             out.missing(GraphCode::MissingLabel, place, |l| labels.iter().all(|t| t.get(l).is_some()));
-            out.long_labels(place, &labels);
+            let long = |l: &Label| length(l.as_str()) > limits::BOT_LABEL_ADVICE_CHARS;
+            out.advise(GraphCode::LongLabel, place, |l| labels.iter().any(|t| t.get(l).is_some_and(long)));
             if buttons.len() > limits::BOT_TOPICS_PER_THEME_ADVICE {
                 out.push(Level::Advice, GraphCode::ManyButtons, place, None);
             }
@@ -212,8 +216,11 @@ fn check_block(out: &mut Out, graph: &Graph, served: &Served, block: &Block) {
         BlockKind::Answer(id) => {
             out.answer(place, served.responses.iter().find(|(r, _)| r == id).map(|(_, u)| u));
         }
-        BlockKind::AskId { prompt, .. } if !served.prompts.contains(prompt) => {
-            out.push(Level::Error, GraphCode::UnknownPrompt, place, None);
+        BlockKind::Question { text, fallback, .. } => {
+            out.missing(GraphCode::MissingText, place, |l| text.get(l).is_some());
+            if !fallback.entries().is_empty() {
+                out.advise(GraphCode::MissingFallback, place, |l| fallback.get(l).is_none());
+            }
         }
         BlockKind::Mark { tag, .. } if !served.tags.contains(tag) => {
             out.push(Level::Error, GraphCode::TagUnavailable, place, None);
@@ -221,8 +228,7 @@ fn check_block(out: &mut Out, graph: &Graph, served: &Served, block: &Block) {
         BlockKind::GoTo { flow: target, .. } if !graph.flows().iter().any(|f| f.id == *target) => {
             out.push(Level::Error, GraphCode::MissingSub, place, None);
         }
-        BlockKind::AskId { .. }
-        | BlockKind::Mark { .. }
+        BlockKind::Mark { .. }
         | BlockKind::GoTo { .. }
         | BlockKind::Start { .. }
         | BlockKind::Team
@@ -299,15 +305,10 @@ impl Out {
         }
     }
 
-    /// Un conseil par langue servie où au moins un bouton est long.
-    fn long_labels(&mut self, place: GraphPlace, labels: &[&Texts<Label>]) {
-        for locale in self.1.clone() {
-            if labels
-                .iter()
-                .any(|t| t.get(&locale).is_some_and(|l| length(l.as_str()) > limits::BOT_LABEL_ADVICE_CHARS))
-            {
-                self.push(Level::Advice, GraphCode::LongLabel, place, Some(locale));
-            }
+    /// Un conseil par langue servie où `doubtful` est vrai.
+    fn advise(&mut self, code: GraphCode, place: GraphPlace, doubtful: impl Fn(&Locale) -> bool) {
+        for locale in self.1.clone().iter().filter(|l| doubtful(l)) {
+            self.push(Level::Advice, code, place, Some(*locale));
         }
     }
 

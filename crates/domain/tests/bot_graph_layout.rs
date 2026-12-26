@@ -3,11 +3,25 @@
 
 use domain::bot::graph::layout::{Cell, layout};
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphOp, PromptCode, Trigger,
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft,
+    GraphOp, Skip, Trigger,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId};
 use proptest::prelude::*;
+
+/// Question d'un texte court, sans intitulé ni mot de remplacement.
+#[cfg(test)]
+fn question(name: &str, received: Option<BlockId>, skipped: Option<BlockId>) -> BlockKind {
+    BlockKind::Question {
+        name: AnswerName::parse(name).unwrap(),
+        answer: AnswerKind::ShortText,
+        text: Texts::new(vec![]).unwrap(),
+        fallback: Texts::new(vec![]).unwrap(),
+        received,
+        skipped: Skip::To(skipped),
+    }
+}
 
 #[cfg(test)]
 fn fr() -> Locale {
@@ -63,7 +77,6 @@ fn flow(id: u32, kind: FlowKind, blocks: Vec<Block>) -> Flow {
 /// Identifiant 91 → (Fin 92 | Fin 92).
 #[cfg(test)]
 fn sample() -> Graph {
-    let prompt = PromptCode::parse("numero").unwrap();
     Graph::new(vec![
         flow(
             1,
@@ -91,7 +104,7 @@ fn sample() -> Graph {
             FlowKind::Sub { exits: vec![name("Fin")] },
             vec![
                 block(90, BlockKind::Start { next: Some(b(91)) }),
-                block(91, BlockKind::AskId { prompt, received: Some(b(92)), skipped: Some(b(92)) }),
+                block(91, question("Numéro", Some(b(92)), Some(b(92)))),
                 block(92, BlockKind::SubEnd { exit: 0 }),
             ],
         ),
@@ -108,7 +121,7 @@ fn any_op() -> impl Strategy<Value = GraphOp> {
         2 => buttons(&[x, y]),
         3 => answer(),
         4 => BlockKind::GoTo { flow: f(9), exits: vec![x.map(b)] },
-        _ => BlockKind::AskId { prompt: PromptCode::parse("numero").unwrap(), received: x.map(b), skipped: y.map(b) },
+        _ => question(&format!("Réponse {x:?} {y:?}"), x.map(b), y.map(b)),
     });
     prop_oneof![
         (prop_oneof![Just(1u32), Just(2), Just(9)], kind.clone())

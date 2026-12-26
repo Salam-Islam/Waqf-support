@@ -2,12 +2,25 @@
 //! `domain`, rend le graphe suivant (relu par `Graph::new`, donc bien formé) et son inverse exact. Textes inventés.
 
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError, GraphOp,
-    GraphOpError, PromptCode, Trigger,
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft,
+    GraphError, GraphOp, GraphOpError, Skip, Trigger,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId, limits};
 use proptest::prelude::*;
+
+/// Question d'un texte court, sans intitulé ni mot de remplacement.
+#[cfg(test)]
+fn question(name: &str, received: Option<BlockId>, skipped: Option<BlockId>) -> BlockKind {
+    BlockKind::Question {
+        name: AnswerName::parse(name).unwrap(),
+        answer: AnswerKind::ShortText,
+        text: Texts::new(vec![]).unwrap(),
+        fallback: Texts::new(vec![]).unwrap(),
+        received,
+        skipped: Skip::To(skipped),
+    }
+}
 
 #[cfg(test)]
 fn fr() -> Locale {
@@ -151,7 +164,7 @@ fn ac_p5_t1_graph_ops_remove_unlinks_and_restores() {
     round_trip(&calling, GraphOp::Link { from: b(6), exit: 0, to: Some(b(9)) });
     assert_eq!(calling.decide(GraphOp::Link { from: b(6), exit: 1, to: None }), Err(GraphOpError::Exit));
     // Demande d'identifiant : deux sorties, « reçu » (0) et « passer » (1).
-    let ask = BlockKind::AskId { prompt: PromptCode::parse("numero").unwrap(), received: Some(b(4)), skipped: None };
+    let ask = question("Numéro", Some(b(4)), None);
     let asking = round_trip(&draft, GraphOp::SetBlock { id: b(2), kind: ask });
     round_trip(&asking, GraphOp::Link { from: b(2), exit: 1, to: Some(b(3)) });
     round_trip(&asking, GraphOp::Link { from: b(2), exit: 0, to: Some(b(3)) });

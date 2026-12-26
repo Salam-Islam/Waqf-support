@@ -3,12 +3,25 @@
 
 use domain::bot::graph::walk::Origin;
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Body, Button, Choice, Flow, FlowId, FlowKind, Go, Graph, PromptCode, ScreensError, View,
-    screens,
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Body, Button, Choice, Flow, FlowId, FlowKind, Go, Graph,
+    ScreensError, Skip, View, screens,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::response::{AllowedLinks, ResponseText, TextKind};
 use domain::{Locale, ResponseId, limits};
+
+/// Question d'un texte court, sans intitulé ni mot de remplacement.
+#[cfg(test)]
+fn question(name: &str, received: Option<BlockId>, skipped: Option<BlockId>) -> BlockKind {
+    BlockKind::Question {
+        name: AnswerName::parse(name).unwrap(),
+        answer: AnswerKind::ShortText,
+        text: Texts::new(vec![]).unwrap(),
+        fallback: Texts::new(vec![]).unwrap(),
+        received,
+        skipped: Skip::To(skipped),
+    }
+}
 
 #[cfg(test)]
 fn fr() -> Locale {
@@ -155,8 +168,7 @@ fn ac_p5_t4_screens_all_or_nothing() {
     assert_eq!(screens(&graph, f(1), &fr(), |_| None).err(), Some(ScreensError::Unshowable(b(4))));
     assert_eq!(screens(&graph, f(9), &fr(), |_| Some(&words)).err(), Some(ScreensError::NoFlow));
     assert_eq!(screens(&graph, f(8), &fr(), |_| Some(&words)).err(), Some(ScreensError::NoFlow));
-    let ask =
-        BlockKind::AskId { prompt: PromptCode::parse("numero").unwrap(), received: Some(b(3)), skipped: Some(b(3)) };
+    let ask = question("Numéro", Some(b(3)), Some(b(3)));
     let blocks = vec![block(1, BlockKind::Start { next: Some(b(2)) }), block(2, ask), block(3, BlockKind::Team)];
     let graph = Graph::new(vec![flow(1, FlowKind::Default, blocks)]).unwrap();
     assert_eq!(screens(&graph, f(1), &fr(), |_| None).err(), Some(ScreensError::Unshowable(b(2))));

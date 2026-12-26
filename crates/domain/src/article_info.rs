@@ -138,7 +138,7 @@ impl Authority {
 const DAY: Duration = Duration::from_hours(24);
 
 /// Début du jour UTC `AAAA-MM-JJ`, tel que l'envoie un champ de date.
-fn day_start(input: &str) -> Option<Timestamp> {
+pub(crate) fn day_start(input: &str) -> Option<Timestamp> {
     let digits = |from: usize, to: usize| input.get(from..to)?.parse::<u32>().ok().map(i64::from);
     let (year, month, day) = (digits(0, 4)?, digits(5, 7)?, digits(8, 10)?);
     // Inverse de `utc_date` (Howard Hinnant, « days_from_civil »), qui refuse ensuite un jour hors du calendrier.

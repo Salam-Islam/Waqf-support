@@ -13,8 +13,8 @@ use std::fmt;
 
 mod graph;
 pub use graph::{
-    GRAPH_FORMAT, GraphExchange, read_graph, read_graph_file, read_graph_for_compare, read_graph_plan, write_graph,
-    write_graph_plan,
+    GRAPH_FORMAT, GraphExchange, OLD_GRAPH_FORMAT, graph_format, read_graph, read_graph_file, read_graph_for_compare,
+    read_graph_plan, write_graph, write_graph_plan,
 };
 
 /// Format du plan indenté, encore lu à l'import ; le stockage et l'export n'écrivent que [`GRAPH_FORMAT`]. Chaque format garde un fichier doré dans `crates/kb/tests/fixtures/`.
@@ -58,10 +58,10 @@ pub enum FormatError {
     Convert(domain::bot::graph::ConvertError),
     #[error("étiquette invalide")]
     Tag,
-    /// Format 2 : champ absent, ou présent alors qu'il n'est pas de cette sorte de bloc ou de parcours.
+    /// Graphe : champ absent, ou présent alors qu'il n'est pas de cette sorte de bloc ou de parcours.
     #[error("champs incohérents avec la sorte du bloc ou du parcours")]
     Fields,
-    /// Format 2 : identifiant trop grand pour qu'un suivant existe.
+    /// Graphe : identifiant trop grand pour qu'un suivant existe.
     #[error("identifiant hors limites")]
     Ids,
 }

@@ -814,8 +814,8 @@ Tests d'abord : `ac_p5_t12_trigger_change_needs_second_person`, `ac_p5_t12_plan_
 
 **[ ] P5-T15 — Blocs modulaires** (F-BOT-14, F-BOT-15 ; ajoutée le 26 déc. 2026, ADR 0027, BOT §17 ; architecture relue le même jour). Une famille de blocs par lot, avec ses règles, ses risques, sa comparaison, son annulation et son format d'échange :
 - **a — Préparer le graphe** (pur) : retirer les bras `_` sur `BlockKind`, profondeur en écrans et en blocs, gestes composés `InsertBlock` et `BypassBlock`, chemin rejoué (`step` sur la suite des sorties). Preuve K10 revue. (fait)
-- **b — Question, cœur** (pur) : remplace `AskId`, insertion dans les textes, format 3.
-- **c — Page du parcours** (sécurité) : formulaire comme dernier écran, CSP propre, champs, insertion, suite des sorties, avertissement de sortie.
+- **b — Question, cœur** (pur) : remplace `AskId`, insertion dans les textes, format 3. (fait : `BlockKind::Question`, citation `{{12}}`, `AnswerKind::read`, `graph/asked.rs`, format 3 écrit, formats 1 et 2 relus ; choix dans BOT §17 et DECISIONS)
+- **c — Page du parcours** (sécurité) : formulaire comme dernier écran, CSP propre, champs, insertion, suite des sorties, avertissement de sortie. Retire le refus `ScreensError::Unshowable` posé par b : jusque-là, un bot avec une question ou une réponse citée est relu sans erreur mais sans empreinte, donc ne se met pas en ligne. Le poids de la page (`Screens::weight`) doit compter chaque réponse insérée à sa longueur maximale.
 - **d — Réponses en base** (sécurité) : chemin rejoué à la réception, table, fiche de la demande, effacement, exports, version non vérifiable.
 - **e — Lien, Vidéo, Classer la demande** : liste de sites, même lecture d'adresse YouTube que `kb::article_html`, étiquettes et priorité appliquées à la demande.
 - **f — Image** : envoi, copie, service public, garde.

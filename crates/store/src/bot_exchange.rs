@@ -243,7 +243,7 @@ pub enum ExportOf {
     Version(u64),
 }
 
-/// Le fichier d'échange (format 2), noté à l'audit. Dans l'export des changements en attente, une réponse que le bot ne
+/// Le fichier d'échange (format du jour), noté à l'audit. Dans l'export des changements en attente, une réponse que le bot ne
 /// peut pas montrer (réservée aux agents, archivée) figure sans titre ni texte : importé ailleurs, le fichier la rendrait
 /// publique. L'appelant ne met rien en cache.
 pub async fn export(

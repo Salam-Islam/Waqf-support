@@ -593,7 +593,7 @@ async fn ac_p5_t3_tampered_version_stops_bot() -> R {
     assert_eq!(alerts, [ADMIN]);
     // Empreintes recalculées pour le texte réécrit : seule la comparaison avec le journal le voit.
     sqlx::query(
-        "UPDATE bot_versions SET content_digest = sha256(convert_to('waqf-bot-content/format-2' || chr(10) || 'fr,' || chr(10) || texts, 'UTF8')),
+        "UPDATE bot_versions SET content_digest = sha256(convert_to('waqf-bot-content/format-3' || chr(10) || 'fr,' || chr(10) || texts, 'UTF8')),
                                  record_digest = sha256('x')",
     )
     .execute(&pool)
@@ -711,6 +711,35 @@ async fn resume_with(pool: &PgPool, allowed: &AllowedLinks, audit: bool) -> Resu
     bot_live::resume(&mut conn, reader, &admin, BotKey { session: &session, token: &TOKEN }, allowed, now).await
 }
 
+/// Une version écrite au format 2 garde l'empreinte de son format et se relit ; l'étiquette de l'autre format est refusée.
+#[tokio::test]
+async fn ac_p5_t15_version_of_format_2_still_verifies() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
+    sqlx::query("UPDATE bot_versions SET texts = replace(texts, '\"format\": 3', '\"format\": 2')")
+        .execute(&pool)
+        .await?;
+    let fine = Ok(Loaded::Fine { version: 1 });
+    let tampered = Ok(Loaded::Refused { version: 1, cause: LoadCause::Tampered });
+    for (label, expected) in [("2", fine), ("3", tampered)] {
+        sqlx::query(
+            "UPDATE bot_versions SET content_digest = sha256(convert_to('waqf-bot-content/format-' || $1 || chr(10) || 'fr,' || chr(10) || texts, 'UTF8'))",
+        )
+        .bind(label)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "UPDATE bot_versions SET record_digest = sha256(convert_to('waqf-bot-version/1' || chr(10) || '1' || chr(10) || 'first' || chr(10), 'UTF8') || content_digest)",
+        )
+        .execute(&pool)
+        .await?;
+        let mut conn = pool.acquire().await?;
+        assert_eq!(bot_live::check_on_load(&mut conn, None, &allowed()?, now()?).await, expected, "format {label}");
+    }
+    Ok(())
+}
+
 /// La relance refait le contrôle du chargement (relecture de sécurité du 17 déc. 2026, G2) : une version dont un lien
 /// est sorti de la liste, ou réécrite en base même avec des empreintes recalculées, ne se relance pas ; le refus est
 /// noté à l'audit, le bot reste arrêté avec son motif.
@@ -728,7 +757,7 @@ async fn ac_p5_t3_resume_rechecks_version() -> R {
     assert_eq!(resume(&pool, &today).await, Err(BotStoreError::LinkRefused));
     sqlx::query(
         "UPDATE bot_versions SET texts = replace(texts, 'Voir', 'Fuir'),
-                content_digest = sha256(convert_to('waqf-bot-content/format-2' || chr(10) || 'fr,' || chr(10) || replace(texts, 'Voir', 'Fuir'), 'UTF8'))",
+                content_digest = sha256(convert_to('waqf-bot-content/format-3' || chr(10) || 'fr,' || chr(10) || replace(texts, 'Voir', 'Fuir'), 'UTF8'))",
     )
     .execute(&pool)
     .await?;

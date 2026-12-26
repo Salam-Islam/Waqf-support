@@ -3,7 +3,9 @@
 
 use domain::bot::graph::risk::Shown;
 use domain::bot::graph::second_person::{SecondPerson, second_person};
-use domain::bot::graph::{Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, PromptCode, Trigger};
+use domain::bot::graph::{
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, Skip, Trigger,
+};
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId};
 
@@ -14,6 +16,19 @@ type Side<'a> = (&'a [Locale], &'a [(ResponseId, Vec<(Locale, String)>)], &'a [R
 /// Une personne suffit.
 #[cfg(test)]
 const NONE: [&str; 0] = [];
+
+/// Question d'un texte court, sans intitulé ni mot de remplacement.
+#[cfg(test)]
+fn question(name: &str, received: Option<BlockId>, skipped: Option<BlockId>) -> BlockKind {
+    BlockKind::Question {
+        name: AnswerName::parse(name).unwrap(),
+        answer: AnswerKind::ShortText,
+        text: Texts::new(vec![]).unwrap(),
+        fallback: Texts::new(vec![]).unwrap(),
+        received,
+        skipped: Skip::To(skipped),
+    }
+}
 
 #[cfg(test)]
 fn l(code: &str) -> Locale {
@@ -82,18 +97,14 @@ fn ac_p5_t3_ordinary_change_needs_one_person() {
 
 #[test]
 fn ac_p5_t3_risky_identifier_and_triggers() {
-    let ask = |code: &str, skipped| BlockKind::AskId {
-        prompt: PromptCode::parse(code).unwrap(),
-        received: b(3),
-        skipped: b(skipped),
-    };
+    let ask = |name: &str, skipped| question(name, b(3), b(skipped));
     let plain = || flows(say("Un", 3), "Deux", false);
     let asking = |code: &str, skipped| flows(ask(code, skipped), "Deux", false);
-    assert_eq!(of_graphs(plain(), asking("mosque_id", 3)), ["identifier"]);
-    assert_eq!(of_graphs(asking("mosque_id", 3), asking("order_id", 3)), ["identifier"]);
-    assert_eq!(of_graphs(asking("mosque_id", 3), asking("mosque_id", 4)), ["identifier"]);
+    assert_eq!(of_graphs(plain(), asking("Un", 3)), ["question"]);
+    assert_eq!(of_graphs(asking("Un", 3), asking("Deux", 3)), ["question"]);
+    assert_eq!(of_graphs(asking("Un", 3), asking("Un", 4)), ["question"]);
     // La retirer ne demande rien de plus au visiteur.
-    assert_eq!(of_graphs(asking("mosque_id", 3), plain()), NONE);
+    assert_eq!(of_graphs(asking("Un", 3), plain()), NONE);
 
     let main = |id, block, lang: &str| {
         flow(id, on(lang), vec![(block, BlockKind::Start { next: b(block + 1) }), (block + 1, BlockKind::Team)])
@@ -269,13 +280,13 @@ fn ac_p5_t3_shared_flow_copied_and_prompt_reached() {
     assert_eq!(of_graphs(live(), copied), ["shared_flow"]);
     assert_eq!(of_graphs(live(), flows(say("Un", 3), "Deux", false)), ["shared_flow"]);
 
-    let ask = BlockKind::AskId { prompt: PromptCode::parse("mosque_id").unwrap(), received: b(4), skipped: b(4) };
+    let ask = question("Numéro", b(4), b(4));
     let asking = |first: u32| {
         let blocks =
             vec![(1, BlockKind::Start { next: b(first) }), (2, say("Un", 3)), (3, ask.clone()), (4, BlockKind::Team)];
         vec![flow(1, FlowKind::Default, blocks)]
     };
-    assert_eq!(of_graphs(asking(2), asking(3)), ["identifier"]);
-    assert_eq!(of_graphs(asking(4), asking(2)), ["identifier"]);
+    assert_eq!(of_graphs(asking(2), asking(3)), ["question"]);
+    assert_eq!(of_graphs(asking(4), asking(2)), ["question"]);
     assert_eq!(of_graphs(asking(2), asking(4)), NONE);
 }

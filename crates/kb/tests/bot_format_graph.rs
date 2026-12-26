@@ -1,16 +1,16 @@
-//! P5-T2 (format 2, ADR 0019) : lecture du fichier d'échange du graphe du bot, relu en bloc ou refusé en bloc, erreurs
+//! P5-T2 et P5-T15b (formats 2 et 3, ADR 0019 et 0027) : lecture du fichier d'échange du graphe du bot, relu en bloc ou refusé en bloc, erreurs
 //! sans valeur du fichier ; le format 1 se lit aussi, converti en graphe. Textes inventés.
 
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, Channel, ConvertError, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError,
-    GraphOp, PromptCode, ScreensError, from_outline,
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, ConvertError, Flow, FlowId, FlowKind, Graph,
+    GraphDraft, GraphError, GraphOp, ScreensError, Skip, from_outline,
 };
-use domain::bot::{Label, Message, Texts};
+use domain::bot::{BotError, Label, Message, Texts};
 use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
 use domain::{Locale, ResponseId, TagId};
 use kb::bot_format::{
-    CitedResponse, FormatError, GRAPH_FORMAT, GraphExchange, read, read_graph, read_graph_file, read_graph_for_compare,
-    read_graph_plan, write_graph, write_graph_plan,
+    CitedResponse, FormatError, GRAPH_FORMAT, GraphExchange, OLD_GRAPH_FORMAT, graph_format, read, read_graph,
+    read_graph_file, read_graph_for_compare, read_graph_plan, write_graph, write_graph_plan,
 };
 use std::path::Path;
 
@@ -32,7 +32,7 @@ fn name() -> Label {
 
 #[cfg(test)]
 fn edited(edit: impl Fn(String) -> String) -> Result<kb::bot_format::GraphExchange, FormatError> {
-    let text = edit(fixture(2));
+    let text = edit(fixture(3));
     read_graph(text.as_bytes(), &allowed(), &name())
 }
 
@@ -43,8 +43,8 @@ fn b(n: u32) -> BlockId {
 
 #[test]
 fn ac_p5_t2_graph_file_read() {
-    assert_eq!(GRAPH_FORMAT, 2);
-    let exchange = read_graph(fixture(2).as_bytes(), &allowed(), &name()).unwrap();
+    assert_eq!(GRAPH_FORMAT, 3);
+    let exchange = read_graph(fixture(3).as_bytes(), &allowed(), &name()).unwrap();
     let draft = exchange.draft();
     assert_eq!((draft.revision(), draft.next_block(), draft.next_flow()), (0, 23, 4));
     let flows = draft.graph().flows();
@@ -66,16 +66,19 @@ fn ac_p5_t2_graph_file_read() {
             BlockKind::Start { .. } => "start",
             BlockKind::Message { text, .. } if text.entries().len() == 2 => "message",
             BlockKind::Mark { .. } => "mark",
-            BlockKind::AskId { prompt, received, skipped: None }
-                if prompt.as_str() == "numero" && *received == Some(b(14)) =>
+            BlockKind::Question { name, answer, text, fallback, received, skipped }
+                if name.as_str() == "Numéro"
+                    && *answer == AnswerKind::Identifier
+                    && (text.entries().len(), fallback.entries().len()) == (2, 1)
+                    && (*received, *skipped) == (Some(b(14)), Skip::To(None)) =>
             {
-                "ask_id"
+                "question"
             }
             BlockKind::Team => "team",
             _ => "?",
         })
         .collect();
-    assert_eq!(kinds, ["start", "message", "mark", "ask_id", "team"]);
+    assert_eq!(kinds, ["start", "message", "mark", "question", "team"]);
     let sub = flows.get(2).unwrap();
     assert!(matches!(&sub.kind, FlowKind::Sub { exits } if exits.len() == 1));
     assert!(matches!(sub.blocks.last().unwrap().kind, BlockKind::SubEnd { exit: 0 }));
@@ -97,6 +100,61 @@ fn ac_p5_t2_graph_reads_format_1() {
     assert_eq!(single.map(|_| ()), Err(FormatError::Convert(ConvertError::SingleTheme)));
 }
 
+/// Un fichier au format 2 se lit encore : l'identifiant demandé devient une question sans intitulé, qui garde ses suites ;
+/// réécrit, il passe au format 3.
+#[test]
+fn ac_p5_t15_old_identifier_becomes_a_question() {
+    let old = fixture(2);
+    assert_eq!((graph_format(old.as_bytes()), OLD_GRAPH_FORMAT), (Some(2), 2));
+    assert_eq!(graph_format(b"{}"), None);
+    let exchange = read_graph(old.as_bytes(), &allowed(), &name()).unwrap();
+    assert_eq!(read_graph_file(old.as_bytes(), &allowed()).as_ref(), Ok(&exchange));
+    let block = exchange.draft().graph().flows()[1].blocks[3].clone();
+    let expected = BlockKind::Question {
+        name: AnswerName::parse("Réponse 13").unwrap(),
+        answer: AnswerKind::Identifier,
+        text: Texts::new(vec![]).unwrap(),
+        fallback: Texts::new(vec![]).unwrap(),
+        received: Some(b(14)),
+        skipped: Skip::To(None),
+    };
+    assert_eq!(block, Block { id: b(13), kind: expected });
+    let written = write_graph(&exchange).unwrap();
+    assert_eq!(graph_format(&written), Some(GRAPH_FORMAT));
+    assert_eq!(read_graph(&written, &allowed(), &name()).unwrap(), exchange);
+    // Code du format 2 : 1 à 32 lettres sans accent ou « _ ».
+    let coded =
+        |code: &str| read_graph(old.replace("\"numero\"", &format!("\"{code}\"")).as_bytes(), &allowed(), &name());
+    for good in ["a_b", &"a".repeat(32)] {
+        assert!(coded(good).is_ok(), "{good}");
+    }
+    for bad in ["", "Numero", "a1", &"a".repeat(33)] {
+        assert_eq!(coded(bad).map(|_| ()), Err(FormatError::Graph(GraphError::Invalid)), "{bad}");
+    }
+}
+
+/// Chaque type s'écrit sous son nom ; « on ne peut pas passer » s'écrit en taisant la sortie.
+#[test]
+fn ac_p5_t15_question_written() {
+    let types = ["short_text", "long_text", "number", "date", "email", "identifier"];
+    for (kind, code) in ANSWERS.into_iter().zip(types) {
+        let question = BlockKind::Question {
+            name: AnswerName::parse("Nom").unwrap(),
+            answer: kind,
+            text: Texts::new(vec![(Locale::parse("fr").unwrap(), Message::parse("Bien, {{7}} ?").unwrap())]).unwrap(),
+            fallback: Texts::new(vec![]).unwrap(),
+            received: None,
+            skipped: Skip::Never,
+        };
+        let graph = lone(vec![question]);
+        let written = write_graph_plan(&graph).unwrap();
+        assert_eq!(read_graph_plan(&written).as_ref(), Ok(&graph));
+        let text = String::from_utf8(written).unwrap();
+        assert!(text.contains(&format!("\"answer\": \"{code}\"")) && text.contains("Bien, {{7}} ?"), "{text}");
+        assert!(text.contains("\"received\": null\n") && !text.contains("skipped"), "{text}");
+    }
+}
+
 /// Plus de codes de langue que permis, tous distincts.
 #[cfg(test)]
 fn many_locales() -> String {
@@ -108,14 +166,14 @@ fn many_locales() -> String {
 #[test]
 fn ac_p5_t2_graph_limits_exact() {
     // Un fichier de 512 Kio tout juste est lu ; un octet de plus est refusé.
-    let mut exact = fixture(2);
+    let mut exact = fixture(3);
     exact.push_str(&" ".repeat(domain::limits::BOT_FILE_MAX_BYTES - exact.len()));
     assert!(read_graph(exact.as_bytes(), &allowed(), &name()).is_ok());
     exact.push(' ');
     assert_eq!(read_graph(exact.as_bytes(), &allowed(), &name()).map(|_| ()), Err(FormatError::TooLarge));
-    // Format 0 inconnu, format 2 lu (le format futur est refusé plus haut).
+    // Format 0 inconnu, format 3 lu (le format futur est refusé plus haut).
     assert_eq!(
-        edited(|f| f.replacen("\"format\": 2", "\"format\": 0", 1)).map(|_| ()),
+        edited(|f| f.replacen("\"format\": 3", "\"format\": 0", 1)).map(|_| ()),
         Err(FormatError::UnknownFormat)
     );
 }
@@ -130,9 +188,9 @@ fn ac_p5_t2_graph_counters_cover_called_flows() {
 
 #[cfg(test)]
 fn hostile() -> Vec<(&'static str, Result<kb::bot_format::GraphExchange, FormatError>)> {
-    let big = format!("{{\"format\": 2, \"x\": \"{}\"}}", "a".repeat(domain::limits::BOT_FILE_MAX_BYTES));
+    let big = format!("{{\"format\": 3, \"x\": \"{}\"}}", "a".repeat(domain::limits::BOT_FILE_MAX_BYTES));
     vec![
-        ("future", edited(|f| f.replacen("\"format\": 2", "\"format\": 3", 1))),
+        ("future", edited(|f| f.replacen("\"format\": 3", "\"format\": 4", 1))),
         ("unknown key", edited(|f| f.replacen("\"type\": \"team\"", "\"type\": \"team\", \"secret\": 1", 1))),
         ("duplicate key", edited(|f| f.replacen("\"type\": \"team\"", "\"type\": \"team\", \"id\": 9", 1))),
         ("unknown type", edited(|f| f.replacen("\"type\": \"team\"", "\"type\": \"secret\"", 1))),
@@ -157,7 +215,13 @@ fn hostile() -> Vec<(&'static str, Result<kb::bot_format::GraphExchange, FormatE
         ("cycle", edited(|f| f.replacen("\"received\": 14", "\"received\": 11", 1))),
         ("missing response", edited(|f| f.replacen("000000000001\" }", "000000000002\" }", 1))),
         ("bad path", edited(|f| f.replacen("\"/aide\"", "\"/../secret\"", 1))),
-        ("bad prompt", edited(|f| f.replacen("\"numero\"", "\"Secret\"", 1))),
+        ("bad prompt", read_graph(fixture(2).replace("\"numero\"", "\"Secret\"").as_bytes(), &allowed(), &name())),
+        ("old block", edited(|f| f.replacen("\"team\"", "\"ask_id\", \"prompt\": \"secret\"", 1))),
+        ("new block in old file", edited(|f| f.replacen("\"format\": 3", "\"format\": 2", 1))),
+        ("bad answer type", edited(|f| f.replacen("\"identifier\"", "\"secret\"", 1))),
+        ("bad answer name", edited(|f| f.replacen("\"Numéro\"", "\"un\\nsecret\"", 1))),
+        ("no fallback", edited(|f| f.replacen("\"fallback\": { \"fr\": \"inconnu\" },", "", 1))),
+        ("bad citation", edited(|f| f.replacen("Bonjour.", "Bonjour {{secret}}.", 1))),
         ("bad tag", edited(|f| f.replacen("0000000000b1", "secret", 1))),
         ("bad locale", edited(|f| f.replacen("[\"fr\"]", "[\"secret\"]", 1))),
         ("contact in text", edited(|f| f.replacen("Bonjour.", "Écrivez à secret@example.org", 1))),
@@ -212,7 +276,7 @@ fn ac_p5_t2_graph_hostile_file_rejected() {
     let code = |name: &str| codes.iter().find(|(n, _)| *n == name).map(|(_, e)| e.clone()).unwrap();
     assert_eq!(code("future"), Err(FormatError::FutureFormat));
     assert_eq!(code("too large"), Err(FormatError::TooLarge));
-    for name in ["unknown key", "duplicate key", "unknown type", "bad channel", "button mark"] {
+    for name in ["unknown key", "duplicate key", "unknown type", "bad channel", "button mark", "bad answer type"] {
         assert!(matches!(code(name), Err(FormatError::Shape { .. })), "{name}");
     }
     for name in [
@@ -223,6 +287,9 @@ fn ac_p5_t2_graph_hostile_file_rejected() {
         "null trigger on default",
         "null text",
         "message without text",
+        "old block",
+        "new block in old file",
+        "no fallback",
     ] {
         assert_eq!(code(name), Err(FormatError::Fields), "{name}");
     }
@@ -244,6 +311,8 @@ fn ac_p5_t2_graph_hostile_file_rejected() {
     }
     assert_eq!(code("bad tag"), Err(FormatError::Tag));
     assert_eq!(code("bad locale"), Err(FormatError::Locale));
+    assert_eq!(code("bad answer name"), Err(FormatError::Plan(BotError::NotOneLine)));
+    assert_eq!(code("bad citation"), Err(FormatError::Plan(BotError::Reference)));
     assert!(matches!(code("contact in text"), Err(FormatError::Plan(_))));
     assert!(matches!(code("link not allowed"), Err(FormatError::Response(_))));
 }
@@ -265,13 +334,13 @@ fn ac_p5_t2_graph_errors_carry_no_value() {
 fn ac_p5_t2_graph_written_canonical() {
     // Écrit puis relu : même contenu, mêmes octets à la réécriture ; seuls les champs de chaque sorte, sorties sans
     // suite écrites `null`.
-    let exchange = read_graph(fixture(2).as_bytes(), &allowed(), &name()).unwrap();
+    let exchange = read_graph(fixture(3).as_bytes(), &allowed(), &name()).unwrap();
     let written = write_graph(&exchange).unwrap();
     let again = read_graph(&written, &allowed(), &name()).unwrap();
     assert_eq!(again, exchange);
     assert_eq!(write_graph(&again).unwrap(), written);
     let text = String::from_utf8(written).unwrap();
-    assert!(text.starts_with("{\n  \"format\": 2,\n  \"flows\": [\n") && text.ends_with("}\n"));
+    assert!(text.starts_with("{\n  \"format\": 3,\n  \"flows\": [\n") && text.ends_with("}\n"));
     assert!(text.contains("\"type\": \"team\"\n        }"));
     assert!(text.contains("\"received\": 14,\n          \"skipped\": null\n"));
     // Un graphe et des réponses qui ne correspondent pas sont refusés, comme à la lecture.
@@ -280,6 +349,15 @@ fn ac_p5_t2_graph_written_canonical() {
     assert_eq!(GraphExchange::new(exchange.draft().clone(), extra).map(|_| ()), Err(FormatError::DuplicateResponse));
     assert_eq!(GraphExchange::new(exchange.draft().clone(), vec![]).map(|_| ()), Err(FormatError::MissingResponse));
 }
+
+const ANSWERS: [AnswerKind; 6] = [
+    AnswerKind::ShortText,
+    AnswerKind::LongText,
+    AnswerKind::Number,
+    AnswerKind::Date,
+    AnswerKind::Email,
+    AnswerKind::Identifier,
+];
 
 #[cfg(test)]
 fn any_op() -> impl proptest::strategy::Strategy<Value = GraphOp> {
@@ -302,10 +380,13 @@ fn any_op() -> impl proptest::strategy::Strategy<Value = GraphOp> {
                     next: x.map(b),
                 },
                 6 => BlockKind::SubEnd { exit: 0 },
-                _ => BlockKind::AskId {
-                    prompt: PromptCode::parse("numero").unwrap(),
+                _ => BlockKind::Question {
+                    name: AnswerName::parse(&format!("Réponse {x:?}")).unwrap(),
+                    answer: ANSWERS[usize::try_from(y.unwrap_or(0)).unwrap() % ANSWERS.len()],
+                    text: text(),
+                    fallback: if swap { label() } else { Texts::new(vec![]).unwrap() },
                     received: x.map(b),
-                    skipped: y.map(b),
+                    skipped: if swap { Skip::Never } else { Skip::To(y.map(b)) },
                 },
             }
         },
@@ -328,7 +409,7 @@ proptest::proptest! {
     /// octets.
     #[test]
     fn prop_bot_graph_file_roundtrip(ops in proptest::collection::vec(any_op(), 0..30)) {
-        let golden = read_graph(fixture(2).as_bytes(), &allowed(), &name()).unwrap();
+        let golden = read_graph(fixture(3).as_bytes(), &allowed(), &name()).unwrap();
         let mut draft = golden.draft().clone();
         for op in ops {
             if let Ok((next, _)) = draft.decide(op) {
@@ -348,15 +429,15 @@ proptest::proptest! {
 
 #[test]
 fn ac_p5_t3_graph_plan_stored_without_responses() {
-    let exchange = read_graph(fixture(2).as_bytes(), &allowed(), &name()).unwrap();
+    let exchange = read_graph(fixture(3).as_bytes(), &allowed(), &name()).unwrap();
     let plan = write_graph_plan(exchange.draft().graph()).unwrap();
     assert_eq!(&read_graph_plan(&plan).unwrap(), exchange.draft().graph());
     assert!(!String::from_utf8(plan).unwrap().contains("\"title\""));
-    // Un fichier complet n'est pas un plan stocké, et le stockage ne lit que le format 2.
-    assert_eq!(read_graph_plan(fixture(2).as_bytes()), Err(FormatError::UncitedResponse));
+    // Un fichier complet n'est pas un plan stocké, et le stockage ne lit pas le format 1.
+    assert_eq!(read_graph_plan(fixture(3).as_bytes()), Err(FormatError::UncitedResponse));
     assert_eq!(read_graph_plan(fixture(1).as_bytes()), Err(FormatError::UnknownFormat));
     assert_eq!(read_graph_file(fixture(1).as_bytes(), &allowed()), Err(FormatError::UnknownFormat));
-    assert_eq!(read_graph_file(fixture(2).as_bytes(), &allowed()).as_ref(), Ok(&exchange));
+    assert_eq!(read_graph_file(fixture(3).as_bytes(), &allowed()).as_ref(), Ok(&exchange));
 }
 
 /// Retour arrière : une ancienne version se compare même si un lien est sorti de la liste du jour ; graphe et textes
@@ -377,7 +458,7 @@ fn ac_p5_t3_rollback_compares_without_link_list() {
     assert_eq!(&graph, exchange.draft().graph());
     assert_eq!(official, [id]);
     assert_eq!(responses, [(id, vec![("fr".to_owned(), body.to_owned())])]);
-    assert!(read_graph_for_compare(b"{\"format\": 2}").is_err());
+    assert!(read_graph_for_compare(b"{\"format\": 3}").is_err());
 }
 
 #[cfg(test)]

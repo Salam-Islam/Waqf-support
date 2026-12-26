@@ -583,7 +583,9 @@ fn kani_bot_outline_human_exit() {
 use crate::bot::graph::walk::{
     At, Origin as GOrigin, Screen as GScreen, Tap, offers as goffers, start as gstart, step as gstep,
 };
-use crate::bot::graph::{Block, BlockId, BlockKind, Button as GButton, Flow, FlowId, FlowKind, Graph, PromptCode};
+use crate::bot::graph::{
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button as GButton, Flow, FlowId, FlowKind, Graph, Skip,
+};
 use crate::bot::{Label, Texts};
 
 /// Nombre de blocs du modèle de la preuve K10 sur le graphe (Début compris).
@@ -615,10 +617,13 @@ fn k10g_graph() -> Graph {
                 BlockKind::Buttons { text, buttons: vec![button(k10g_next(n)), button(k10g_next(n))] }
             }
             2 => BlockKind::Answer(assumed(crate::ResponseId::from_uuid(Uuid::from_u128(1)))),
-            3 => BlockKind::AskId {
-                prompt: assumed(PromptCode::parse("n")),
+            3 => BlockKind::Question {
+                name: AnswerName::kani_blank(),
+                answer: AnswerKind::Identifier,
+                text,
+                fallback: assumed(Texts::new(Vec::new())),
                 received: k10g_next(n),
-                skipped: k10g_next(n),
+                skipped: if kani::any() { Skip::Never } else { Skip::To(k10g_next(n)) },
             },
             _ => BlockKind::Team,
         };
@@ -682,7 +687,7 @@ fn kani_bot_graph_human_exit() {
 
 /// K10 sur le graphe, seconde partie : sur le même modèle, tout bouton « en avant » montré (un bouton du bloc, « reçu »,
 /// « passer ») mène, après au plus autant de blocs traversés que le parcours en a, au formulaire ou à un écran de
-/// bloc Boutons, Identifiant ou Réponse du parcours choisi, écrans qui montrent « Écrire à l'équipe » (première
+/// bloc Boutons, Question ou Réponse du parcours choisi, écrans qui montrent « Écrire à l'équipe » (première
 /// partie). Les autres boutons ne traversent rien : formulaire, même écran, ou premier écran (première partie).
 #[kani::proof]
 #[kani::unwind(4)]

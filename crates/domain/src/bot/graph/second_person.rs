@@ -13,8 +13,8 @@ use crate::{Locale, ResponseId};
 pub enum SecondPerson {
     /// Lien ajouté, ou modifié dans son adresse ou son libellé, dans un texte servi.
     Link,
-    /// Demande d'identifiant ajoutée ou modifiée, suites comprises, ou nouveau chemin qui y mène.
-    Identifier,
+    /// Question au visiteur ajoutée ou modifiée, suites comprises, ou nouveau chemin qui y mène.
+    Question,
     /// Réponse « procédure officielle » touchée, ajoutée, retirée, dont la marque change, ou dont un chemin change.
     Official,
     /// Langue servie ajoutée ou retirée.
@@ -32,7 +32,7 @@ impl SecondPerson {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Link => "link",
-            Self::Identifier => "identifier",
+            Self::Question => "question",
             Self::Official => "official",
             Self::Language => "language",
             Self::Trigger => "trigger",
@@ -42,23 +42,8 @@ impl SecondPerson {
     }
 }
 
-/// Demande une donnée au visiteur.
-fn asks(kind: &BlockKind) -> bool {
-    match kind {
-        BlockKind::AskId { .. } => true,
-        BlockKind::Start { .. }
-        | BlockKind::Message { .. }
-        | BlockKind::Buttons { .. }
-        | BlockKind::Answer(_)
-        | BlockKind::Team
-        | BlockKind::Mark { .. }
-        | BlockKind::GoTo { .. }
-        | BlockKind::SubEnd { .. } => false,
-    }
-}
-
-fn prompts(graph: &Graph) -> Vec<&Block> {
-    graph.flows().iter().flat_map(|f| &f.blocks).filter(|b| asks(&b.kind)).collect()
+fn questions(graph: &Graph) -> Vec<&Block> {
+    graph.flows().iter().flat_map(|f| &f.blocks).filter(|b| b.kind.asks()).collect()
 }
 
 /// Parcours que le serveur peut choisir, dans leur ordre de priorité, avec leur déclencheur.
@@ -133,8 +118,8 @@ fn official_routes(shown: &Shown<'_>) -> BTreeSet<(BlockId, Step)> {
     routes(shown.graph, |kind| kind.response().is_some_and(|id| shown.official.contains(&id)))
 }
 
-fn prompt_routes(graph: &Graph) -> BTreeSet<(BlockId, Step)> {
-    routes(graph, asks)
+fn question_routes(graph: &Graph) -> BTreeSet<(BlockId, Step)> {
+    routes(graph, BlockKind::asks)
 }
 
 /// Textes servis de chaque réponse officielle.
@@ -158,10 +143,10 @@ pub fn second_person(before: &Shown<'_>, after: &Shown<'_>) -> BTreeSet<SecondPe
     if texts(after).iter().any(new_link) {
         out.insert(SecondPerson::Link);
     }
-    let asked = prompts(before.graph);
-    let new_prompt = prompts(after.graph).iter().any(|block| !asked.contains(block));
-    if new_prompt || !prompt_routes(after.graph).is_subset(&prompt_routes(before.graph)) {
-        out.insert(SecondPerson::Identifier);
+    let asked = questions(before.graph);
+    let new_question = questions(after.graph).iter().any(|block| !asked.contains(block));
+    if new_question || !question_routes(after.graph).is_subset(&question_routes(before.graph)) {
+        out.insert(SecondPerson::Question);
     }
     if official(before) != official(after) || official_routes(before) != official_routes(after) {
         out.insert(SecondPerson::Official);

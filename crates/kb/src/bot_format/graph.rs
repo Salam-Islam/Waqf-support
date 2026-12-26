@@ -1,13 +1,13 @@
-//! Lecture du fichier d'échange au format 2 : le graphe du bot (ADR 0019, BOT §8 et §16). Versions et
-//! exports s'écrivent dans ce format (P5-T3d). Mêmes règles que le format 1 : lu en
+//! Fichier d'échange au format 3 : le graphe du bot et ses questions (ADR 0019, ADR 0027, BOT §8 et §17). Versions et
+//! exports s'écrivent dans ce format ; le format 2, sans question mais avec une demande d'identifiant, se lit encore. Mêmes règles que le format 1 : lu en
 //! bloc ou refusé en bloc, erreurs sans valeur du fichier, prochains identifiants jamais lus du fichier (ils suivent
 //! les plus grands du graphe). Le format 1 se lit aussi, converti par `domain::bot::graph::from_outline`.
 
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError, PathPrefix,
-    PromptCode, Screens, ScreensError, Trigger, from_outline, screens,
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft,
+    GraphError, PathPrefix, Screens, ScreensError, Skip, Trigger, from_outline, screens,
 };
-use domain::bot::{Label, Message};
+use domain::bot::{Label, Message, Texts};
 use domain::response::AllowedLinks;
 use domain::{Locale, ResponseId, TagId, limits};
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,10 @@ use super::{
 };
 
 /// Format du graphe, celui de tout ce qui s'écrit.
-pub const GRAPH_FORMAT: u32 = 2;
+pub const GRAPH_FORMAT: u32 = 3;
+
+/// Le graphe d'avant les questions, encore lu : brouillon, version ou fichier gardés.
+pub const OLD_GRAPH_FORMAT: u32 = 2;
 
 /// Un graphe en attente (révision 0) et exactement les réponses qu'il cite, chacune une fois, triées par identifiant.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +125,12 @@ struct BlockFile {
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     prompt: Given<String>,
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    name: Given<String>,
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    answer: Given<AnswerFile>,
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    fallback: Given<Pairs>,
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     received: Given<u32>,
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     skipped: Given<u32>,
@@ -142,11 +151,24 @@ enum Sort {
     Message,
     Buttons,
     Answer,
+    /// Identifiant demandé, au format 2 seulement : devient une question.
     AskId,
+    Question,
     Team,
     Mark,
     GoTo,
     SubEnd,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AnswerFile {
+    ShortText,
+    LongText,
+    Number,
+    Date,
+    Email,
+    Identifier,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -156,7 +178,7 @@ struct ButtonFile {
     next: Option<u32>,
 }
 
-/// Lit un fichier d'échange au format 1 ou 2 ; `name` nomme l'unique parcours d'un fichier au format 1. Les liens des
+/// Lit un fichier d'échange au format 1, 2 ou 3 ; `name` nomme l'unique parcours d'un fichier au format 1. Les liens des
 /// réponses sont relus avec la liste autorisée du jour.
 pub fn read_graph(bytes: &[u8], allowed: &AllowedLinks, name: &Label) -> Result<GraphExchange, FormatError> {
     if bytes.len() > limits::BOT_FILE_MAX_BYTES {
@@ -171,7 +193,7 @@ pub fn read_graph(bytes: &[u8], allowed: &AllowedLinks, name: &Label) -> Result<
     read_graph_file(bytes, allowed)
 }
 
-/// Comme [`read_graph`], au format 2 seulement : le fichier des textes d'une version gardée en base.
+/// Comme [`read_graph`], sans le format 1 : le fichier des textes d'une version gardée en base.
 pub fn read_graph_file(bytes: &[u8], allowed: &AllowedLinks) -> Result<GraphExchange, FormatError> {
     let (draft, files) = parse(bytes)?;
     let responses = cited(answers(draft.graph()), files, allowed)?;
@@ -200,7 +222,13 @@ pub fn read_graph_for_compare(bytes: &[u8]) -> Result<RawVersion, FormatError> {
     Ok((draft.graph().clone(), responses, official))
 }
 
-/// Le graphe d'un fichier au format 2 et ses réponses, encore à vérifier.
+/// Format déclaré par un fichier gardé en base, sans le lire en entier ; `None` s'il n'en dit pas de lisible.
+pub fn graph_format(bytes: &[u8]) -> Option<u32> {
+    let head: Head = serde_json::from_slice(bytes).ok()?;
+    u32::try_from(head.format).ok()
+}
+
+/// Le graphe d'un fichier au format 2 ou 3 et ses réponses, encore à vérifier.
 fn parse(bytes: &[u8]) -> Result<(GraphDraft, Vec<ResponseFile>), FormatError> {
     if bytes.len() > limits::BOT_FILE_MAX_BYTES {
         return Err(FormatError::TooLarge);
@@ -209,11 +237,12 @@ fn parse(bytes: &[u8]) -> Result<(GraphDraft, Vec<ResponseFile>), FormatError> {
     if head.format > u64::from(GRAPH_FORMAT) {
         return Err(FormatError::FutureFormat);
     }
-    if head.format != u64::from(GRAPH_FORMAT) {
+    let old = head.format == u64::from(OLD_GRAPH_FORMAT);
+    if !old && head.format != u64::from(GRAPH_FORMAT) {
         return Err(FormatError::UnknownFormat);
     }
     let file: GraphFile = serde_json::from_slice(bytes).map_err(|e| json_error(&e))?;
-    let flows = file.flows.into_iter().map(flow).collect::<Result<Vec<_>, _>>()?;
+    let flows = file.flows.into_iter().map(|f| flow(f, old)).collect::<Result<Vec<_>, _>>()?;
     let graph = Graph::new(flows).map_err(FormatError::Graph)?;
     let after = |n: Option<u32>| n.unwrap_or(0).checked_add(1).ok_or(FormatError::Ids);
     let blocks = || graph.flows().iter().flat_map(|f| &f.blocks);
@@ -229,7 +258,7 @@ fn invalid<E>(_: E) -> FormatError {
     FormatError::Graph(GraphError::Invalid)
 }
 
-fn flow(file: FlowFile) -> Result<Flow, FormatError> {
+fn flow(file: FlowFile, old: bool) -> Result<Flow, FormatError> {
     let kind = match (file.kind, file.trigger, file.exits) {
         // Tailles et doublons du déclencheur : `Graph::new`, qui borne les listes avant de chercher les doublons.
         (FlowKindFile::Main, Some(Some(t)), None) => trigger(t)?,
@@ -243,7 +272,7 @@ fn flow(file: FlowFile) -> Result<Flow, FormatError> {
         id: FlowId::new(file.id).map_err(invalid)?,
         name: Label::parse(&file.name)?,
         kind,
-        blocks: file.blocks.into_iter().map(block).collect::<Result<_, _>>()?,
+        blocks: file.blocks.into_iter().map(|b| block(b, old)).collect::<Result<_, _>>()?,
     })
 }
 
@@ -274,7 +303,8 @@ fn need<T>(field: Given<T>) -> Result<T, FormatError> {
     field.flatten().ok_or(FormatError::Fields)
 }
 
-fn block(file: BlockFile) -> Result<Block, FormatError> {
+/// `old` : fichier au format 2, qui a l'identifiant demandé mais pas encore la question.
+fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
     // Champs présents, dans l'ordre de `BlockFile` ; une sorte n'admet que les siens.
     let present = [
         ("next", file.next.is_some()),
@@ -282,6 +312,9 @@ fn block(file: BlockFile) -> Result<Block, FormatError> {
         ("buttons", file.buttons.is_some()),
         ("response", file.response.is_some()),
         ("prompt", file.prompt.is_some()),
+        ("name", file.name.is_some()),
+        ("answer", file.answer.is_some()),
+        ("fallback", file.fallback.is_some()),
         ("received", file.received.is_some()),
         ("skipped", file.skipped.is_some()),
         ("tag", file.tag.is_some()),
@@ -294,7 +327,9 @@ fn block(file: BlockFile) -> Result<Block, FormatError> {
         Sort::Message => &["next", "text"],
         Sort::Buttons => &["text", "buttons"],
         Sort::Answer => &["response"],
-        Sort::AskId => &["prompt", "received", "skipped"],
+        Sort::AskId if old => &["prompt", "received", "skipped"],
+        Sort::Question if !old => &["name", "answer", "text", "fallback", "received", "skipped"],
+        Sort::AskId | Sort::Question => return Err(FormatError::Fields),
         Sort::Team => &[],
         Sort::Mark => &["next", "tag"],
         Sort::GoTo => &["flow", "exits"],
@@ -312,10 +347,24 @@ fn block(file: BlockFile) -> Result<Block, FormatError> {
             buttons: need(file.buttons)?.into_iter().map(button).collect::<Result<_, _>>()?,
         },
         Sort::Answer => BlockKind::Answer(response_id(&need(file.response)?)?),
-        Sort::AskId => BlockKind::AskId {
-            prompt: PromptCode::parse(&need(file.prompt)?).map_err(invalid)?,
+        Sort::AskId => {
+            prompt_code(&need(file.prompt)?)?;
+            BlockKind::Question {
+                name: AnswerName::numbered(block_id(file.id)?),
+                answer: AnswerKind::Identifier,
+                text: Texts::new(Vec::new())?,
+                fallback: Texts::new(Vec::new())?,
+                received: link(file.received.flatten())?,
+                skipped: Skip::To(link(file.skipped.flatten())?),
+            }
+        }
+        Sort::Question => BlockKind::Question {
+            name: AnswerName::parse(&need(file.name)?)?,
+            answer: answer_kind(&need(file.answer)?),
+            text: texts(need(file.text)?, Message::parse)?,
+            fallback: texts(need(file.fallback)?, Label::parse)?,
             received: link(file.received.flatten())?,
-            skipped: link(file.skipped.flatten())?,
+            skipped: file.skipped.map_or(Ok(Skip::Never), |to| link(to).map(Skip::To))?,
         },
         Sort::Team => BlockKind::Team,
         Sort::Mark => {
@@ -332,6 +381,35 @@ fn block(file: BlockFile) -> Result<Block, FormatError> {
     Ok(Block { id: block_id(file.id)?, kind })
 }
 
+fn answer_kind(file: &AnswerFile) -> AnswerKind {
+    match file {
+        AnswerFile::ShortText => AnswerKind::ShortText,
+        AnswerFile::LongText => AnswerKind::LongText,
+        AnswerFile::Number => AnswerKind::Number,
+        AnswerFile::Date => AnswerKind::Date,
+        AnswerFile::Email => AnswerKind::Email,
+        AnswerFile::Identifier => AnswerKind::Identifier,
+    }
+}
+
+fn answer_file(kind: AnswerKind) -> AnswerFile {
+    match kind {
+        AnswerKind::ShortText => AnswerFile::ShortText,
+        AnswerKind::LongText => AnswerFile::LongText,
+        AnswerKind::Number => AnswerFile::Number,
+        AnswerKind::Date => AnswerFile::Date,
+        AnswerKind::Email => AnswerFile::Email,
+        AnswerKind::Identifier => AnswerFile::Identifier,
+    }
+}
+
+/// Code d'une demande d'identifiant du format 2, vérifié puis oublié : l'intitulé de la question reste à écrire.
+fn prompt_code(code: &str) -> Result<(), FormatError> {
+    let fits = !code.is_empty() && code.len() <= limits::BOT_PROMPT_CODE_MAX_CHARS;
+    let known = |c: char| c.is_ascii_lowercase() || c == '_';
+    if fits && code.chars().all(known) { Ok(()) } else { Err(FormatError::Graph(GraphError::Invalid)) }
+}
+
 fn button(file: ButtonFile) -> Result<Button, FormatError> {
     Ok(Button { label: texts(file.label, Label::parse)?, next: link(file.next)? })
 }
@@ -341,7 +419,7 @@ fn answers(graph: &Graph) -> Vec<ResponseId> {
     graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| b.kind.response()).collect()
 }
 
-/// Écrit le fichier canonique au format 2 : clés dans un ordre fixe (celui des structures), seuls les champs de la
+/// Écrit le fichier canonique au format 3 : clés dans un ordre fixe (celui des structures), seuls les champs de la
 /// sorte de chaque bloc, sorties sans suite écrites `null`, langues et réponses triées, retrait de deux espaces ; à graphe
 /// égal, mêmes octets (l'ordre des canaux, chemins et langues d'un déclencheur est celui du graphe). [`read_graph`] rend
 /// le même graphe et les mêmes réponses, pas le même brouillon : révision remise à zéro et compteurs d'identifiants
@@ -407,6 +485,9 @@ fn block_file(block: &Block) -> BlockFile {
         buttons: None,
         response: None,
         prompt: None,
+        name: None,
+        answer: None,
+        fallback: None,
         received: None,
         skipped: None,
         tag: None,
@@ -425,10 +506,16 @@ fn block_file(block: &Block) -> BlockFile {
             (file.sort, file.text, file.buttons) = (Sort::Buttons, Some(Some(pairs(text))), Some(Some(buttons)));
         }
         BlockKind::Answer(r) => (file.sort, file.response) = (Sort::Answer, some(r.as_uuid().hyphenated().to_string())),
-        BlockKind::AskId { prompt, received, skipped } => {
-            file.sort = Sort::AskId;
-            file.prompt = Some(Some(prompt.as_str().to_owned()));
-            (file.received, file.skipped) = (id(*received), id(*skipped));
+        BlockKind::Question { name, answer, text, fallback, received, skipped } => {
+            file.sort = Sort::Question;
+            (file.name, file.answer) = (some(name.as_str().to_owned()), Some(Some(answer_file(*answer))));
+            (file.text, file.fallback) = (Some(Some(pairs(text))), Some(Some(pairs(fallback))));
+            file.received = id(*received);
+            // Champ absent : on ne peut pas passer la question.
+            file.skipped = match skipped {
+                Skip::Never => None,
+                Skip::To(to) => id(*to),
+            };
         }
         BlockKind::Team => file.sort = Sort::Team,
         BlockKind::Mark { tag, next } => {
