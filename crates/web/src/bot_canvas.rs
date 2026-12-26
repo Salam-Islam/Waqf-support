@@ -450,7 +450,7 @@ mod tests {
     use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, FlowId, GraphDraft, Skip};
     use domain::response::AllowedLinks;
 
-    use super::{Canvas, EXIT, HEAD, Names, Reader, WIDTH, draw, spread};
+    use super::{Canvas, EXIT, HEAD, Link, Names, Reader, STACK, WIDTH, draw, lanes, spread};
     use crate::bot_faults::Faults;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -563,6 +563,34 @@ mod tests {
             spread(&mut wanted, top, bottom);
             assert_eq!(wanted, told);
         }
+    }
+
+    /// Un lien entre deux blocs prend le vide le plus proche, à mi-écart du bloc ; ceux qui partent de la colonne ne le poussent pas.
+    #[test]
+    fn ac_p5_t11_long_link_takes_the_nearest_gap() -> R {
+        let target = BlockId::new(9)?;
+        for (y, told) in [(110, 88), (135, 152)] {
+            let link = Link { from: 0, to: 2, target, y, end: y, path: String::new() };
+            assert_eq!(lanes(&[&link], &[(0, 100), (140, 300)]).get(&target), Some(&told));
+        }
+        let fr = [domain::Locale::parse("fr")?];
+        let to = |id: u32| -> R<_> { Ok(Some(BlockId::new(id)?)) };
+        let button =
+            |id| -> R<_> { Ok(domain::bot::graph::Button { label: testkit::bot::label(&fr, "Oui")?, next: to(id)? }) };
+        let text = || testkit::bot::message(&fr, "Quoi ?");
+        let draft = testkit::bot::single_flow(vec![
+            BlockKind::Start { next: to(2)? },
+            BlockKind::Buttons { text: text()?, buttons: vec![button(3)?, button(6)?] },
+            BlockKind::Buttons { text: text()?, buttons: vec![button(4)?, button(5)?] },
+            BlockKind::Message { text: text()?, next: to(5)? },
+            BlockKind::Message { text: text()?, next: to(6)? },
+            BlockKind::Team,
+        ])?;
+        let canvas = drawn(&draft, "fr")?;
+        let third = canvas.cards.iter().find(|card| card.id == 3).ok_or("bloc 3")?;
+        let below = format!(" {}H{}", third.y + third.height + STACK / 2, third.x + WIDTH);
+        assert!(canvas.links.iter().any(|link| link.contains(&below)), "{below} : {:?}", canvas.links);
+        Ok(())
     }
 
     /// Aucun bloc sur un autre, tous dans le dessin.
