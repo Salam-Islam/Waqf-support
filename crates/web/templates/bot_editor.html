@@ -24,10 +24,32 @@
 {%- if flows.len() > 1 %}
 <nav class="segments" aria-label="{{ tr.msg("canvas-flows") }}">
 {%- for flow in flows %}
-{% if flow.here %}<span class="ici" aria-current="page"><bdi>{{ flow.name }}</bdi>{% else %}<span><a href="/bot?flow={{ flow.id }}{% if live %}&#38;version=live{% endif %}"><bdi>{{ flow.name }}</bdi></a>{% endif %}{% if flow.sub %} ({{ tr.msg("canvas-sub") }}){% endif %}</span>
+{% if flow.here %}<span class="ici" aria-current="page"><bdi>{{ flow.name }}</bdi>{% else %}<span><a href="/bot?flow={{ flow.id }}{% if live %}&#38;version=live{% endif %}"><bdi>{{ flow.name }}</bdi></a>{% endif %}{% if flow.sub %} ({{ tr.msg("canvas-sub") }}){% endif %}{% if flow.wrong > 0 %} <small class="fautes-nombre">({{ tr.with("fault-flow", flow.wrong) }})</small>{% endif %}</span>
 {%- endfor %}
 </nav>
 {%- endif %}
+{%- match check %}
+{%- when Check::No %}
+{%- when Check::Failed %}
+<p>{{ tr.msg("fault-unchecked") }}</p>
+{%- when Check::Done { count, told, languages } %}
+<details id="a-corriger" class="a-corriger">
+<summary>{% if *count > 0 %}<svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg> {{ tr.with("fault-count", *count) }}{% else %}{{ tr.msg("fault-none") }}{% endif %}</summary>
+<div>
+{%- for told in told %}
+{% include "bot_faults.html" %}
+{%- endfor %}
+{%- if let Some(drawn) = drawn && !drawn.wrong.is_empty() %}
+<ul>
+{%- for block in drawn.wrong %}
+<li><button type="button" class="button-link" data-vers="{{ block.id }}"><bdi>{{ block.title }}</bdi></button></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+<p>{{ tr.with("fault-languages", languages.as_str()) }}</p>
+</div>
+</details>
+{%- endmatch %}
 </div>
 {%- if follows %}
 <p><a href="/bot/history">{{ tr.msg("bot-log-title") }}</a></p>
@@ -70,6 +92,9 @@
 {%- endif %}
 </div>
 {%- endif %}
+{%- if let Some((first, more)) = card.fault %}
+<p class="bloc-faute"><svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg><span><span class="visually-hidden">{{ tr.msg("fault-title") }} : </span>{{ first }}</span>{% if *more > 0 %}<b>+{{ more }}</b>{% endif %}</p>
+{%- endif %}
 {%- if !card.exits.is_empty() %}
 <ul role="list">
 {%- for exit in card.exits %}
@@ -105,7 +130,7 @@
 {%- when Row::Exit { of, name, linked } %}
 <li role="treeitem" class="plan-sortie" data-niveau="{{ line.level }}" aria-level="{{ line.level }}" data-bloc="{{ of }}"><bdi>{{ name }}</bdi>{% if !linked %} <small>({{ tr.msg("canvas-unlinked") }})</small>{% endif %}</li>
 {%- when Row::Block { id, title, icon, note } %}
-<li role="treeitem" data-niveau="{{ line.level }}" aria-level="{{ line.level }}" data-bloc="{{ id }}" data-montre><svg class="icon{% if *icon == "block-start" || *icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><bdi>{{ title }}</bdi>{% if let Some(note) = note %} <small>({{ tr.msg(note.key()) }})</small>{% endif %}</li>
+<li role="treeitem" data-niveau="{{ line.level }}" aria-level="{{ line.level }}" data-bloc="{{ id }}" data-montre><svg class="icon{% if *icon == "block-start" || *icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><bdi>{{ title }}</bdi>{% if let Some(note) = note %} <small>({{ tr.msg(note.key()) }})</small>{% endif %}{% if drawn.is_wrong(id, note) %} <small class="plan-faute"><svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg>{{ tr.msg("fault-title") }}</small>{% endif %}</li>
 {%- endmatch %}
 {%- endfor %}
 </ul>
@@ -115,6 +140,8 @@
 {%- for sheet in drawn.sheets %}
 <section id="fiche-{{ sheet.id }}" tabindex="-1" aria-labelledby="fiche-{{ sheet.id }}-nom" hidden>
 <h2 id="fiche-{{ sheet.id }}-nom"><svg class="icon{% if sheet.icon == "block-start" || sheet.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ sheet.icon }}"/></svg><bdi data-dit>{{ sheet.title }}</bdi></h2>
+{%- let told = &sheet.told %}
+{% include "bot_faults.html" %}
 {%- for fact in sheet.facts %}
 <div>
 <h3>{{ fact.label }}</h3>

@@ -940,7 +940,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
   .res .q { inline-size: auto; }
 }
 /* Éditeur du bot (P5-T11) : un parcours dessiné. `waqf-canevas.js` pose les blocs (`data-pose`) ; sans lui, une liste. Les hauteurs
-   d'un bloc sont celles de `web::bot_canvas` : 33 px d'en-tête, 52 de texte, 28 par sortie, 5 en bas. */
+   d'un bloc sont celles de `web::bot_canvas` : 33 px d'en-tête, 52 de texte, 28 à corriger, 28 par sortie, 5 en bas. */
 .seule > main.atelier { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .seule > main.atelier > * { max-inline-size: none; }
 .atelier > .page-tete { margin: 0; padding: var(--u4) var(--u6); border-block-end: var(--trait-l) solid var(--trait-doux); }
@@ -969,13 +969,15 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 /* Le contour garde son épaisseur à l'écran quel que soit le zoom (`--zoom`, posé par le script). */
 .bloc:focus-visible { outline-width: min(24px, 3px / var(--zoom, 1)); outline-offset: 0; scroll-margin: 32px; z-index: 1; }
 .bloc-tete { display: flex; gap: 6px; align-items: center; block-size: 32px; padding-inline: 10px; color: var(--encre-2); font-weight: var(--gras-nom); }
-.bloc-tete span, .bloc li, .bloc-adresse { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bloc-tete span, .bloc-faute > span, .bloc li, .bloc-adresse { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bloc-texte { box-sizing: border-box; block-size: 52px; padding: 2px 10px 10px; overflow-wrap: anywhere; }
 .bloc-texte p:only-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .bloc-texte p:not(:only-child) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bloc-texte b { font-weight: var(--gras-nom); color: var(--action); }
 .bloc-adresse { color: var(--encre-3); }
 .bloc li { box-sizing: border-box; block-size: 28px; padding: 3px 10px; border-block-start: var(--trait-l) solid var(--trait-doux); }
+.bloc-faute { display: flex; gap: 6px; align-items: center; box-sizing: border-box; block-size: 28px; padding-inline: 10px; border-block-start: var(--trait-l) solid var(--trait-doux); background: var(--prudence-fond); color: var(--prudence); }
+.bloc-faute b { flex: none; font-weight: var(--gras-nom); }
 .bloc[role="option"] { cursor: pointer; }
 .bloc[aria-selected="true"] { border-color: var(--action); box-shadow: 0 0 0 1px var(--action); }
 .bloc[data-hors], .bloc[data-hors] * { color: var(--encre-3); }
@@ -989,6 +991,18 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .plan bdi { min-inline-size: 0; overflow-wrap: anywhere; }
 .plan .icon { align-self: flex-start; margin-block-start: 3px; color: var(--encre-2); }
 .plan small { color: var(--encre-3); font-size: var(--t-12); }
+:is(.a-corriger summary, .fautes h3) .icon { vertical-align: -3px; }
+.plan small.plan-faute { display: inline-flex; flex: none; white-space: nowrap; gap: var(--u1); align-items: center; color: var(--prudence); }
+.plan .plan-faute .icon { align-self: center; margin: 0; color: inherit; }
+.fautes-nombre { color: var(--prudence); font-weight: 400; }
+.a-corriger { margin-block-start: var(--u2); font-size: var(--t-13); }
+.a-corriger summary { inline-size: fit-content; min-block-size: 0; padding: 2px 0; color: var(--encre-2); cursor: pointer; }
+.a-corriger > div { max-block-size: 30dvh; overflow-y: auto; padding-block-start: var(--u2); }
+.a-corriger :is(h3, ul, p) { margin: 0; }
+.a-corriger :is(ul, p) { margin-block-end: var(--u2); }
+.a-corriger ul { padding: 0; list-style: none; }
+.a-corriger h3 { font-size: var(--t-12); }
+.a-corriger li button { block-size: auto; min-block-size: 1.5rem; padding-block: 0; text-align: start; white-space: normal; font-size: var(--t-13); }
 .plan-sortie { color: var(--encre-2); font-weight: var(--gras-nom); }
 .reglage { flex: none; box-sizing: border-box; inline-size: 22rem; overflow-y: auto; padding: var(--u4); border-inline-start: var(--trait-l) solid var(--trait-doux); background: var(--papier); font-size: var(--t-13); }
 .reglage > button { float: inline-end; }
@@ -1025,6 +1039,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 [data-loin] .bloc:has(.bloc-texte) .bloc-tete, [data-loin] .bloc :is(li, .bloc-adresse) { opacity: 0; }
 [data-loin] .bloc-tete { font-size: 22px; }
 [data-loin] .bloc-texte { position: absolute; inset: 0; block-size: auto; padding: 8px 12px; font-size: 22px; line-height: 30px; }
+[data-loin] .bloc-faute { position: absolute; inset: auto 0 0; font-size: 20px; }
+[data-loin] .bloc:has(.bloc-faute) .bloc-texte { inset-block-end: 28px; }
 [data-loin] .liens path { stroke-width: 3; }
 .outils { display: flex; align-items: center; gap: var(--u1); box-sizing: border-box; block-size: 48px; padding-inline: var(--u4); border-block-start: var(--trait-l) solid var(--trait-doux); background: var(--papier); }
 .outils[hidden], .mini-carte[hidden], .canevas[hidden], .plan[hidden], .atelier-gestes[hidden], .reglage[hidden], .plan li[hidden] { display: none; }

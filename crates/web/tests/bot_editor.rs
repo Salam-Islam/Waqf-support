@@ -221,8 +221,8 @@ async fn ac_p5_t11_flows_and_languages() -> R {
     let (agent, cookie) = signed_in(&pool, "agent").await?;
     seed(&pool, agent).await?;
     let (_, sub) = get(&app, "/bot?flow=2", &cookie, "fr").await?;
-    assert!(sub.contains(r#"aria-current="page"><bdi>Vérifier</bdi> (sous-parcours)</span>"#), "{sub}");
-    assert!(sub.contains(r#"<a href="/bot?flow=1"><bdi>Accueil &#60;b&#62;</bdi></a></span>"#), "{sub}");
+    assert!(sub.contains(r#"aria-current="page"><bdi>Vérifier</bdi> (sous-parcours)"#), "{sub}");
+    assert!(sub.contains(r#"<a href="/bot?flow=1"><bdi>Accueil &#60;b&#62;</bdi></a>"#), "{sub}");
     assert!(sub.contains(r#"id="bloc-14""#) && !sub.contains(r#"id="bloc-2""#), "{sub}");
     assert!(block(&sub, 14)?.contains("Pas réglé"), "{sub}");
     // Parcours inconnu ou illisible : le premier.
@@ -513,5 +513,65 @@ async fn ac_p5_t11_unreadable_draft_is_an_error() -> R {
     assert!(page.contains("Voici un exemple"), "aucun parcours");
     sqlx::query("UPDATE bot_draft SET plan = '{}'").execute(&pool).await?;
     assert_eq!(get(&app, "/bot", &cookie, "fr").await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}
+
+/// Ce qui empêche la mise en ligne est écrit sur le bloc, dans la liste, dans le panneau et en tête de page ; rien n'est dit de
+/// l'exemple ni de la version en ligne.
+#[tokio::test]
+async fn ac_p5_t11_errors_told_on_the_block() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    let (_, example) = get(&app, "/bot", &cookie, "fr").await?;
+    assert!(!example.contains("a-corriger") && !example.contains("À corriger"), "{example}");
+    seed(&pool, agent).await?;
+    let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
+    // Jamais mis en ligne : les trois langues de la page publique.
+    assert!(html.contains("Langues vérifiées : Français, Arabe, Anglais."), "{html}");
+    let four = block(&html, 4)?;
+    assert!(four.contains("Une sortie ne mène nulle part</span><b>+2</b>"), "{four}");
+    assert!(four.contains(r#"data-height="202""#), "{four}");
+    let told = sheet(&html, 4)?;
+    for text in ["Texte manquant : Arabe, Anglais", "Texte de bouton manquant : Français, Arabe, Anglais"] {
+        assert!(told.contains(&format!("<li>{text}</li>")), "{text} : {told}");
+    }
+    assert!(!block(&html, 10)?.contains("bloc-faute") && !sheet(&html, 10)?.contains("fautes"), "{html}");
+    assert!(sheet(&html, 6)?.contains("Aucun chemin n’arrive ici"), "{html}");
+    // 2, 3, 4, 5, 6, 9, 15, 16 et 17 ; l'autre parcours : 12.
+    assert!(html.contains("À corriger avant la mise en ligne : 9"), "{html}");
+    assert!(html.contains("(1 à corriger)") && html.contains("(9 à corriger)"), "{html}");
+    let list =
+        html.split(r#"id="a-corriger""#).nth(1).and_then(|rest| rest.split("</details>").next()).ok_or("liste")?;
+    assert_eq!(list.matches("data-vers=").count(), 9, "{list}");
+    let plan = html.split(r#"<div id="plan""#).nth(1).and_then(|rest| rest.split("<aside").next()).ok_or("plan")?;
+    assert_eq!(plan.matches("plan-faute").count(), 9, "un renvoi ne se répète pas : {plan}");
+    let (_, sub) = get(&app, "/bot?flow=2", &cookie, "fr").await?;
+    assert!(sub.contains("mise en ligne : 1<") && sub.contains("Ce sous-parcours ne sert qu’une fois"), "{sub}");
+    // Un texte de la bibliothèque qui ne se lit plus : le bot se montre, et la page dit qu'elle ne sait pas.
+    sqlx::query("UPDATE response_revisions SET body = E'\\x01'").execute(&pool).await?;
+    let (status, html) = get(&app, "/bot", &cookie, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Les erreurs n’ont pas pu être cherchées") && !html.contains("a-corriger"), "{html}");
+    Ok(())
+}
+
+/// Après une mise en ligne, seules les langues de cette version comptent.
+#[tokio::test]
+async fn ac_p5_t11_errors_follow_the_served_languages() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    seed(&pool, agent).await?;
+    sqlx::query("DELETE FROM bot_draft").execute(&pool).await?;
+    online(&pool, agent).await?;
+    let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
+    assert!(html.contains("Rien à corriger dans ce parcours.") && html.contains("vérifiées : Français."), "{html}");
+    assert!(!html.contains("bloc-faute") && !html.contains("plan-faute"), "{html}");
+    sqlx::query("UPDATE responses SET archived_at = now()").execute(&pool).await?;
+    let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
+    assert!(block(&html, 3)?.contains("Réponse archivée</span></p>"), "une seule erreur : {html}");
+    let (_, live) = get(&app, "/bot?version=live", &cookie, "fr").await?;
+    assert!(!live.contains("a-corriger") && !live.contains("Réponse archivée"), "{live}");
     Ok(())
 }

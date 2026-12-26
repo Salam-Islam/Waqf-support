@@ -23,6 +23,7 @@ mod bot_canvas;
 mod bot_cards;
 mod bot_changes;
 mod bot_editor;
+mod bot_faults;
 mod bot_history;
 mod bot_names;
 mod bot_page;

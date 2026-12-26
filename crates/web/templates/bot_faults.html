@@ -1,0 +1,13 @@
+{#- Ce qui est à corriger, puis les conseils, d'un bloc, d'un parcours ou du bot (`told`, P5-T11d). -#}
+{%- if !told.errors.is_empty() %}
+<div class="fautes">
+<h3><svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg> {{ tr.msg("fault-title") }}</h3>
+<ul>{% for text in told.errors %}<li>{{ text }}</li>{% endfor %}</ul>
+</div>
+{%- endif %}
+{%- if !told.advice.is_empty() %}
+<div class="fautes">
+<h3>{{ tr.msg("fault-advice") }}</h3>
+<ul>{% for text in told.advice %}<li>{{ text }}</li>{% endfor %}</ul>
+</div>
+{%- endif %}
