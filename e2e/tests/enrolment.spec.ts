@@ -1912,9 +1912,15 @@ test("ac_p1_t7_reply_waits_for_the_upload_e2e", async ({ browser }, info) => {
     const number = replyableConversation(`Fichier lent ${language}`);
     const { context, tab } = await signedInTab(browser, info, { language, width: 1440 });
     const errors = consoleErrors(tab);
-    let open = () => {};
+    // L'écran annonce l'envoi avant que la requête n'arrive ici : l'attendre, sinon c'est la porte d'avant qui s'ouvre.
+    let held: (() => void) | undefined;
+    const open = async () => {
+      await expect.poll(() => held !== undefined).toBe(true);
+      held?.();
+      held = undefined;
+    };
     await tab.route("**/files/new", async (route) => {
-      await new Promise<void>((resolve) => (open = resolve));
+      await new Promise<void>((resolve) => (held = resolve));
       await route.continue();
     });
     await tab.goto(`/c/WS-${number}`);
@@ -1940,7 +1946,7 @@ test("ac_p1_t7_reply_waits_for_the_upload_e2e", async ({ browser }, info) => {
     expect(axe.violations.map((v) => `${language} : ${v.id}`)).toEqual([]);
     await tab.locator("form.reply").scrollIntoViewIfNeeded();
     await tab.screenshot({ path: info.outputPath(`fichier-en-cours-${language}.png`) });
-    open();
+    await open();
     await expect(tab.locator("form[data-hide-after-ms]")).toHaveCount(1);
     expect(sql(sent)).toBe("1");
     expect(sql(replies)).toBe("1");
@@ -1954,7 +1960,7 @@ test("ac_p1_t7_reply_waits_for_the_upload_e2e", async ({ browser }, info) => {
     await expect(status).toHaveText(waiting);
     await field.pressSequentially(", suite");
     await expect(status).toContainText(resumed);
-    open();
+    await open();
     await expect(tab.locator("#reply-files li")).toHaveCount(1);
     await expect(files).not.toContainText(sending);
     expect(sql(replies)).toBe("1");
@@ -1963,7 +1969,7 @@ test("ac_p1_t7_reply_waits_for_the_upload_e2e", async ({ browser }, info) => {
     await expect(files).toContainText(sending);
     await send.click();
     await expect(status).toHaveText(waiting);
-    open();
+    await open();
     await expect(status).toContainText(notSent);
     await expect(files).toContainText("programme.png");
     await readable(files);
