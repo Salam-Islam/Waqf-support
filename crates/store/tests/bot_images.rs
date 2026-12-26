@@ -139,6 +139,10 @@ async fn ac_p5_t15_image_public_with_the_running_version() -> R {
     bot_live::check_instance(&mut conn, now()?).await?;
     assert!(!sees(&mut conn, shown, both).await?, "arrêté");
     sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
+    let mut reader = pool.acquire().await?;
+    let served = bot_live::load_running(&mut conn, &mut reader, &AllowedLinks::default(), now()?).await?;
+    let sizes: Vec<_> = served.ok_or("rien de servi")?.sizes.into_iter().collect();
+    assert_eq!(sizes, [(shown, (3, 2))], "place réservée dans la page");
     for (id, open, seen) in [
         (shown, both, true),
         (shown, bot, true),
