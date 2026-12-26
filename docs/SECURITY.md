@@ -148,8 +148,8 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   empreinte de chaque version inscrite à l'audit chaîné et comparée au chargement ; en cas d'écart, ou d'un site sorti des listes, le bot
   s'arrête avec une alerte, rien n'est retiré en silence ; après une restauration de la base, le bot démarre arrêté.
 - **Quota** : 20 mises en ligne par compte sur 24 heures écoulées (retour à la version précédente et retrait d'un sujet hors quota).
-- **Confidentialité** : adresse publique aveugle à la session ; le site d'essai ne sert que le bot d'exemple et son import refuse tout autre
-  fichier ; le dépôt public ne contient que le bot d'exemple (test) ; aucun texte du bot, aucune note ni saisie dans les journaux, l'audit, les
+- **Confidentialité** : adresse publique aveugle à la session ; la page publique du site d'essai ne sert que le bot d'exemple, et un vrai bot
+  importé là (décision du propriétaire, 26 déc. 2026) ne se lit qu'après connexion ; le dépôt public ne contient que le bot d'exemple (test) ; aucun texte du bot, aucune note ni saisie dans les journaux, l'audit, les
   erreurs publiques ou les emails ; export réservé à l'administrateur, tracé, jamais mis en cache.
 - Limite connue : un site autorisé peut lui-même héberger une redirection ou une page écrite par un tiers ; la liste ne doit contenir que des
   adresses tenues par l'association.
@@ -181,6 +181,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   collections et plan du site gardés 10 s en mémoire ; 2 rendus à la
   fois. Au-delà : 429 ou 503, avec `Retry-After`.
 - Avis (P4-T2c) : corps de 8 Kio, 10 par heure et par IP hachée, 100 par réseau ; 100 000 avis et 180 jours au plus ; commentaire jamais au journal.
+- Fichier du bot importé (P5-T3f, `POST /bot/import`) : droit D22 vérifié avant de lire le corps, clé d'accès pour l'empreinte des octets reçus ; 4 Mio au plus, mêmes places et mêmes délais que les fichiers d'une réponse ; refus en bloc, sans valeur du fichier dans la réponse ni le journal.
 - Image envoyée par l'éditeur d'article (P4-T1f3b, `POST /kb/images`) : droit D13 ou, pour le bot, D10 (P5-T15f), session vérifiée avant de lire le corps ; type jugé par les octets,
   ni nom ni type du fichier reçus ; 10 Mio au plus, 3 envois à la fois avec les fichiers des réponses ; seule la copie PNG reconstruite par `render`
   (8 Mio au plus) est servie, jamais l'original ; 1 000 images et 2 Gio en tout ; jamais citée, effacée après 30 jours.

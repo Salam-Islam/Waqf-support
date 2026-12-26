@@ -756,6 +756,7 @@ main > .warnings { margin-block: 0.75rem; }
 .corps > * { box-sizing: border-box; max-inline-size: 60rem; }
 .corps > .response-form { max-inline-size: 44rem; }
 .corps .response-form { font-size: var(--t-14); }
+#bot-file { display: block; max-inline-size: 100%; margin-block-start: 0.25rem; }
 .corps .btn { font-size: var(--t-13); }
 /* Gestes d'un article (P4-T1f2) : le menu, en bas de page, s'ouvre vers le haut et du côté du texte. */
 .gestes-article { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2); }
@@ -1020,6 +1021,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .reglage-langue { color: var(--encre-3); font-size: var(--t-12); }
 .reglage-texte { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .reglage-texte + .reglage-langue { margin-block-start: var(--u2); }
+.reglage-texte small { color: var(--encre-3); font-size: var(--t-12); }
 .reglage-texte b { font-weight: var(--gras-nom); color: var(--action); }
 .reglage-vide { color: var(--encre-3); }
 /* Aperçu visiteur (P5-T5b), dans la colonne du panneau : le bloc choisi passe devant, « Fermer » rend l'aperçu. */

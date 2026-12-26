@@ -8,7 +8,7 @@ use askama::Template;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{CanFollowBot, CanSeeBot, can_follow_bot, can_handle_lists, can_see_bot};
+use domain::authz::{CanFollowBot, CanSeeBot, can_administer_bot, can_follow_bot, can_handle_lists, can_see_bot};
 use domain::bot::Label;
 use domain::bot::graph::risk::Shown as Side;
 use domain::bot::graph::{Flow, FlowId, FlowKind, Graph};
@@ -22,7 +22,7 @@ use store::bot_live::{Online, online};
 use store::bot_review::{check_draft, late};
 use store::responses::{LateTranslation, ResponsesError};
 
-use crate::bot_canvas::{Canvas, Names, Reader, draw};
+use crate::bot_canvas::{Canvas, Look, Names, Reader, draw};
 use crate::bot_changes::Change;
 use crate::bot_faults::{Faults, Told, languages};
 use crate::bot_layers::{Before, Layer, Mark, Shades};
@@ -199,6 +199,8 @@ struct Page<'a> {
     drawn: Option<Drawn>,
     /// Parcours et langue de l'aperçu : les changements en attente seulement.
     preview: Option<(u32, &'static str)>,
+    /// La personne peut importer un fichier (D22).
+    can_import: bool,
 }
 
 /// Ce que la page lit en base ; les libellés attendent la langue de l'écran.
@@ -376,6 +378,7 @@ pub(crate) async fn page(
         let layers = if found.is_some() { &Layer::ALL[..] } else { &[] };
         let keep = keep(live, layer);
         let opens = follows && shown != Shown::Example;
+        let can_import = can_administer_bot(&principal).is_ok();
         render(&Page {
             tr,
             nav,
@@ -392,6 +395,7 @@ pub(crate) async fn page(
             check,
             drawn,
             preview,
+            can_import,
         })
     })
     .await

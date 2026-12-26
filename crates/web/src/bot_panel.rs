@@ -3,9 +3,10 @@
 
 use domain::bot::Texts;
 use domain::bot::graph::{AnswerKind, Block, BlockId, BlockKind, Channel, FlowId, FlowKind, Skip};
+use domain::richtext::{Inline, authored_line};
 use domain::{Locale, ResponseId};
 
-use crate::bot_canvas::{Part, Reader};
+use crate::bot_canvas::{Look, Part, Reader};
 use crate::bot_faults::{Faults, Told};
 use crate::response_list::language_name;
 
@@ -56,11 +57,31 @@ pub(crate) struct Sheet {
 }
 
 fn value(text: String) -> Vec<Said> {
-    vec![Said { lang: None, parts: vec![Part { text, cited: false }], own: false }]
+    vec![Said { lang: None, parts: vec![Part::plain(text)], own: false }]
 }
 
 fn wrote(text: String) -> Vec<Said> {
-    vec![Said { lang: None, parts: vec![Part { text, cited: false }], own: true }]
+    vec![Said { lang: None, parts: vec![Part::plain(text)], own: true }]
+}
+
+/// Texte d'une réponse tel que le visiteur le lit : un lien montre son libellé, et le site où il mène.
+fn written(text: &str) -> Vec<Part> {
+    let mut parts: Vec<Part> = Vec::new();
+    for (rank, line) in text.split('\n').enumerate() {
+        if rank > 0 {
+            parts.push(Part::plain("\n".to_owned()));
+        }
+        parts.extend(authored_line(line).into_iter().map(|piece| match piece {
+            // Une adresse nue n'entre pas dans une réponse (`ResponseText`).
+            Inline::Text(text) | Inline::Link(text) => Part::plain(text),
+            Inline::Bold(text) => Part { text, look: Look::Bold },
+            Inline::Named { label, url } => {
+                let site = url.split('/').nth(2).unwrap_or_default().to_owned();
+                Part { text: label, look: Look::Link { url, site } }
+            }
+        }));
+    }
+    parts
 }
 
 impl Reader<'_> {
@@ -77,15 +98,18 @@ impl Reader<'_> {
     }
 
     fn each<T: AsRef<str>>(&self, texts: &Texts<T>, parts: impl Fn(&T) -> Vec<Part>) -> Vec<Said> {
-        texts
-            .entries()
-            .iter()
-            .map(|(l, text)| Said { lang: Some(self.lang(l)), parts: parts(text), own: true })
-            .collect()
+        let said = |(l, text): &(Locale, T)| Said { lang: Some(self.lang(l)), parts: parts(text), own: true };
+        self.mine_first(texts.entries().iter().map(said).collect())
+    }
+
+    /// La langue de l'écran d'abord, les autres dans leur ordre.
+    fn mine_first(&self, mut said: Vec<Said>) -> Vec<Said> {
+        said.sort_by_key(|said| said.lang.as_ref().is_none_or(|lang| lang.code != self.tr.lang()));
+        said
     }
 
     fn plain<T: AsRef<str>>(&self, texts: &Texts<T>) -> Vec<Said> {
-        self.each(texts, |text| vec![Part { text: text.as_ref().to_owned(), cited: false }])
+        self.each(texts, |text| vec![Part::plain(text.as_ref().to_owned())])
     }
 
     /// Quand le parcours s'ouvre : chaque critère sur sa ligne.
@@ -147,12 +171,9 @@ impl Reader<'_> {
                 };
                 fact("panel-title", wrote(title.clone()));
                 let texts = self.names.texts.get(id).map_or(&[][..], Vec::as_slice).iter();
-                let said = |(l, text): &(Locale, String)| Said {
-                    lang: Some(self.lang(l)),
-                    parts: vec![Part { text: text.clone(), cited: false }],
-                    own: true,
-                };
-                fact("panel-text", texts.map(said).collect());
+                let said =
+                    |(l, text): &(Locale, String)| Said { lang: Some(self.lang(l)), parts: written(text), own: true };
+                fact("panel-text", self.mine_first(texts.map(said).collect()));
             }
             // Le reste se dit d'un trait : libellé et adresse, image décrite, classement, article, sous-parcours, sortie.
             BlockKind::Link { .. } | BlockKind::Video { .. } | BlockKind::Image { .. } => {

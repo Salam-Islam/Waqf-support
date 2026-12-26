@@ -1881,6 +1881,33 @@ panel-languages = Langues
 panel-channel-site = le bouton du site
 panel-channel-app = l’application
 
+# Import d'un bot (P5-T3f)
+bot-import-link = Importer un fichier
+bot-import-title = Importer un bot
+bot-import-help = Choisissez un fichier du bot (.json). Il devient les changements en attente : l’équipe le voit dans l’éditeur, les visiteurs ne voient rien tant qu’il n’est pas mis en ligne. Les réponses qu’il cite et qui manquent sont ajoutées à la bibliothèque.
+bot-import-replaces = Attention : il remplace tous les changements en attente du bot.
+bot-import-file = Fichier du bot
+bot-import-do = Importer ce fichier
+bot-import-done = Le bot est importé.
+bot-import-see = Le voir dans l’éditeur
+bot-import-gaps = À régler à la main dans la bibliothèque
+bot-import-error = Rien n’a été importé. Réessayez.
+bot-import-stale = Rien n’a été importé : le bot a changé depuis l’ouverture de cette page. Rechargez-la, puis recommencez.
+bot-import-large = Rien n’a été importé : le fichier est trop gros.
+bot-import-format = Rien n’a été importé : ce n’est pas un fichier de bot que cette version sait lire.
+bot-import-link-refused = Rien n’a été importé : le fichier contient un lien vers un site qui n’est pas dans la liste des sites autorisés du serveur.
+bot-import-content = Rien n’a été importé : un bloc ou une réponse du fichier ne respecte pas les règles du bot.
+bot-gap-unnamed = Réponse absente de la bibliothèque
+bot-gap-empty = aucun texte dans le fichier
+bot-gap-archived = réponse archivée
+bot-gap-agents = réponse réservée aux agents
+bot-gap-texts = textes ou langues différents
+bot-gap-email = texte d’email distinct à relire
+bot-gap-title = titre différent
+bot-gap-official = marque « procédure officielle » différente
+bot-import-ready = Fichier lu. Confirmez que c’est bien vous pour l’importer.
+bot-import-full = Rien n’a été importé : trop de changements en attente depuis la dernière mise en ligne.
+
 # Ce qui est à corriger dans le bot (P5-T11d).
 fault-title = À corriger
 fault-advice = Conseils
@@ -1933,7 +1960,7 @@ layer-translated = Traduit
 layer-missing = Manque : { $v }
 layer-late = À revoir : { $v }
 layer-missing-count = Blocs à traduire : { $v }.
-layer-late-count = Traductions à revoir, le texte d’origine a changé : { $v }.
+layer-late-count = Traductions qui ne suivent plus le texte d’origine, passage par passage, à revoir : { $v }.
 layer-all-translated = Tous les textes de ce parcours sont traduits.
 layer-age-unknown = On ne sait pas si les traductions des réponses suivent encore l’original.
 layer-never-online = Rien n’est encore en ligne : tout est nouveau.

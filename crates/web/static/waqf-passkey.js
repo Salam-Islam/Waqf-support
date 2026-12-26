@@ -1,7 +1,7 @@
 // Enrôlement d'une passkey depuis la page d'invitation (P0-T8a), puis codes de récupération (P0-T8b3b) ; ajout d'une
 // passkey à son compte (page `/passkeys/new`, même formulaire `#enrol`, sans nom), précédé si besoin d'une
 // ré-authentification (formulaire `#reauth`, P0-T8b4c) ; nouveaux codes de récupération (formulaire `#codes`) ;
-// retrait d'une passkey depuis `/passkeys` (liste `#passkeys`) ; gestes de l'écran Équipe (`#team-member`) ; arrêt et relance du bot (`#bot-gesture`). Rien n'est injecté en HTML : `textContent` seulement.
+// retrait d'une passkey depuis `/passkeys` (liste `#passkeys`) ; gestes de l'écran Équipe (`#team-member`) ; arrêt et relance du bot (`#bot-gesture`), import d'un bot (`#bot-import`). Rien n'est injecté en HTML : `textContent` seulement.
 // Chargé dans <head> : on attend que la page soit lue, sinon `#enrol` n'existe pas encore.
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("enrol");
@@ -20,7 +20,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const take = document.getElementById("export-person");
   const invited = document.getElementById("team-invitations");
   const bot = document.getElementById("bot-gesture");
-  if (!bot && !form && !reauth && !renew && !owned && !member && !invite && !invited) return;
+  const load = document.getElementById("bot-import");
+  if (!bot && !load && !form && !reauth && !renew && !owned && !member && !invite && !invited) return;
   const status = document.getElementById("enrol-status");
   let csrf = document.querySelector('meta[name="csrf-token"]').content;
   // Jeton de ré-authentification : remis à cette page seulement, gardé en mémoire, jamais stocké (H1).
@@ -35,11 +36,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const res = await fetch(path, {
       method: "POST",
       headers: {
-        "Content-Type": "application/json",
+        "Content-Type": body instanceof Uint8Array ? "application/octet-stream" : "application/json",
         "HX-CSRF": csrf,
         ...(reauthToken ? { "X-Waqf-Reauth": reauthToken } : {}),
       },
-      body: JSON.stringify(body),
+      body: body instanceof Uint8Array ? body : JSON.stringify(body),
     }).catch(() => {
       throw new Error("network");
     });
@@ -63,10 +64,74 @@ document.addEventListener("DOMContentLoaded", () => {
     const key = known ?? (/^5\d\d$/.test(why) ? "failed" : null);
     status.textContent = (why === "409" && own.conflict) || shared[key] || own.error;
   };
+  // Import d'un bot (P5-T3f) : le fichier choisi est lu une fois ; la clé d'accès signe son empreinte, et ce sont ces octets-là
+  // qui partent. Un autre choix demande une autre signature ; un renvoi après une coupure garde le même identifiant.
+  let file = null;
+  const chosen = document.getElementById("bot-file");
+  const key = document.getElementById("bot-import-key");
+  const forget = () => {
+    file = null;
+    reauthToken = null;
+    load.hidden = key.hidden = true;
+    status.textContent = "";
+  };
+  // Un fichier corrigé puis rechoisi sous le même nom doit être relu : sans cela, le navigateur n'annonce aucun changement.
+  chosen?.addEventListener("click", () => {
+    chosen.value = "";
+    forget();
+  });
+  chosen?.addEventListener("change", async () => {
+    const [picked] = chosen.files;
+    forget();
+    if (!picked) return;
+    if (picked.size > Number(chosen.dataset.max)) {
+      status.textContent = load.dataset.large;
+      return;
+    }
+    try {
+      const bytes = new Uint8Array(await picked.arrayBuffer());
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      // Un autre fichier choisi pendant la lecture : c'est lui qui compte.
+      if (chosen.files[0] !== picked) return;
+      file = { bytes, digest: Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join(""), op: crypto.randomUUID() };
+      key.hidden = reauth.hidden = false;
+      status.textContent = load.dataset.ready;
+    } catch {
+      status.textContent = load.dataset.error;
+    }
+  });
+  load?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const go = load.querySelector("button");
+    if (go.disabled || !file) return;
+    go.disabled = chosen.disabled = true;
+    const { bytes, op } = file;
+    try {
+      const { gaps } = await (await post(`/bot/import?op=${op}&expected=${load.dataset.expected}`, bytes)).json();
+      load.hidden = chosen.form.hidden = key.hidden = true;
+      const list = document.getElementById("bot-gaps");
+      for (const [title, gap] of gaps) {
+        const name = document.createElement("bdi");
+        name.textContent = title;
+        list.appendChild(document.createElement("li")).append(name, ` (${gap})`);
+      }
+      document.getElementById("bot-gaps-title").hidden = gaps.length === 0;
+      const done = document.getElementById("bot-imported");
+      done.hidden = false;
+      done.focus();
+      status.textContent = "";
+    } catch (error) {
+      const own = { 413: load.dataset.large }[error.message] ?? load.dataset[error.message];
+      if (own) status.textContent = own;
+      else explain(error, load.dataset);
+      go.disabled = chosen.disabled = false;
+    }
+  });
   reauth?.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const signing = file;
     try {
-      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: take?.dataset.contact, content: bot?.elements.content?.value })).json();
+      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: take?.dataset.contact, content: file?.digest ?? bot?.elements.content?.value })).json();
       publicKey.challenge = decode(publicKey.challenge);
       for (const c of publicKey.allowCredentials ?? []) c.id = decode(c.id);
       const cred = await navigator.credentials.get({ publicKey });
@@ -87,11 +152,14 @@ document.addEventListener("DOMContentLoaded", () => {
       csrf = done.csrf_token;
       // Les gestes htmx de la page (autres sessions, langue, déconnexion) lisent le leur ici.
       document.querySelector('meta[name="csrf-token"]').content = csrf;
+      // Un autre fichier choisi pendant la signature : elle ne vaut pas pour lui.
+      if (file !== signing) return;
       reauthToken = done.reauth_token;
       reauth.hidden = true;
       if (form ?? renew) (form ?? renew).hidden = false;
       for (const button of document.querySelectorAll("[data-after-reauth]")) button.hidden = false;
       status.textContent = "";
+      if (file) load.querySelector("button").focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);

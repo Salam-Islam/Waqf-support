@@ -1881,6 +1881,33 @@ panel-languages = Languages
 panel-channel-site = the site button
 panel-channel-app = the app
 
+# Import d'un bot (P5-T3f)
+bot-import-link = Import a file
+bot-import-title = Import a bot
+bot-import-help = Choose a bot file (.json). It becomes the pending changes: the team sees it in the editor, visitors see nothing until it is published. Answers it cites that are missing are added to the library.
+bot-import-replaces = Warning: it replaces all pending changes to the bot.
+bot-import-file = Bot file
+bot-import-do = Import this file
+bot-import-done = The bot has been imported.
+bot-import-see = See it in the editor
+bot-import-gaps = To fix by hand in the library
+bot-import-error = Nothing was imported. Try again.
+bot-import-stale = Nothing was imported: the bot has changed since this page was opened. Reload it, then try again.
+bot-import-large = Nothing was imported: the file is too large.
+bot-import-format = Nothing was imported: this is not a bot file that this version can read.
+bot-import-link-refused = Nothing was imported: the file contains a link to a site that is not in the server’s list of allowed sites.
+bot-import-content = Nothing was imported: a block or an answer in the file breaks the rules of the bot.
+bot-gap-unnamed = Answer missing from the library
+bot-gap-empty = no text in the file
+bot-gap-archived = archived answer
+bot-gap-agents = answer reserved for agents
+bot-gap-texts = different texts or languages
+bot-gap-email = separate email text to review
+bot-gap-title = different title
+bot-gap-official = different “official procedure” mark
+bot-import-ready = File read. Confirm that it is you to import it.
+bot-import-full = Nothing was imported: too many pending changes since the last publication.
+
 # What is to fix in the bot (P5-T11d).
 fault-title = To fix
 fault-advice = Advice
@@ -1933,7 +1960,7 @@ layer-translated = Translated
 layer-missing = Missing: { $v }
 layer-late = To review: { $v }
 layer-missing-count = Blocks to translate: { $v }.
-layer-late-count = Translations to review, the original has changed: { $v }.
+layer-late-count = Translations that no longer follow the original, passage by passage, to review: { $v }.
 layer-all-translated = All texts of this path are translated.
 layer-age-unknown = It is not known whether the translations of answers still follow the original.
 layer-never-online = Nothing is online yet: everything is new.

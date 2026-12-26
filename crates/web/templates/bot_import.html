@@ -1,0 +1,29 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("bot-import-title") }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/bot">{{ tr.msg("canvas-title") }}</a></p>
+<h1>{{ tr.msg("bot-import-title") }}</h1>
+</div>
+</header>
+<p>{{ tr.msg("bot-import-help") }}</p>
+{%- if expected.is_some() %}
+<p>{{ tr.msg("bot-import-replaces") }}</p>
+{%- endif %}
+<form class="response-form">
+<label for="bot-file">{{ tr.msg("bot-import-file") }}</label>
+<input id="bot-file" type="file" accept=".json,application/json" data-max="{{ max }}">
+</form>
+<div id="bot-import-key" hidden>{% include "reauth_form.html" %}</div>
+<form id="bot-import" method="post" data-after-reauth hidden data-expected="{% if let Some(n) = expected %}{{ n }}{% endif %}" data-ready='{{ tr.msg("bot-import-ready") }}' data-full='{{ tr.msg("bot-import-full") }}' data-error='{{ tr.msg("bot-import-error") }}' data-conflict='{{ tr.msg("bot-import-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-large='{{ tr.msg("bot-import-large") }}' data-format='{{ tr.msg("bot-import-format") }}' data-link='{{ tr.msg("bot-import-link-refused") }}' data-content='{{ tr.msg("bot-import-content") }}'>
+<button class="btn">{{ tr.msg("bot-import-do") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+<section id="bot-imported" tabindex="-1" hidden>
+<p>{{ tr.msg("bot-import-done") }} <a href="/bot">{{ tr.msg("bot-import-see") }}</a></p>
+<h2 id="bot-gaps-title" hidden>{{ tr.msg("bot-import-gaps") }}</h2>
+<ul id="bot-gaps"></ul>
+</section>
+{% endblock %}

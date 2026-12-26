@@ -1914,6 +1914,33 @@ panel-languages = اللغات
 panel-channel-site = زر الموقع
 panel-channel-app = التطبيق
 
+# Import d'un bot (P5-T3f)
+bot-import-link = استيراد ملف
+bot-import-title = استيراد روبوت
+bot-import-help = اختاروا ملف الروبوت (.json). يصبح هو التغييرات المعلّقة: يراه الفريق في المحرّر، ولا يرى الزوار شيئًا ما دام لم يُنشر. تُضاف إلى المكتبة الردود التي يذكرها الملف وليست فيها.
+bot-import-replaces = تنبيه: يحلّ الملف محلّ كل التغييرات المعلّقة في الروبوت.
+bot-import-file = ملف الروبوت
+bot-import-do = استيراد هذا الملف
+bot-import-done = تم استيراد الروبوت.
+bot-import-see = عرضه في المحرّر
+bot-import-gaps = للتصحيح يدويًا في المكتبة
+bot-import-error = لم يُستورد شيء. أعيدوا المحاولة.
+bot-import-stale = لم يُستورد شيء: تغيّر الروبوت منذ فتح هذه الصفحة. أعيدوا تحميلها ثم أعيدوا المحاولة.
+bot-import-large = لم يُستورد شيء: الملف كبير جدًا.
+bot-import-format = لم يُستورد شيء: هذا ليس ملف روبوت تستطيع هذه النسخة قراءته.
+bot-import-link-refused = لم يُستورد شيء: يحتوي الملف على رابط إلى موقع ليس ضمن المواقع المسموح بها على الخادم.
+bot-import-content = لم يُستورد شيء: جزء أو رد في الملف لا يحترم قواعد الروبوت.
+bot-gap-unnamed = رد غير موجود في المكتبة
+bot-gap-empty = لا نص في الملف
+bot-gap-archived = رد مؤرشف
+bot-gap-agents = رد مخصص للموظفين
+bot-gap-texts = نصوص أو لغات مختلفة
+bot-gap-email = نص بريد منفصل يحتاج إلى مراجعة
+bot-gap-title = عنوان مختلف
+bot-gap-official = علامة « إجراء رسمي » مختلفة
+bot-import-ready = تمت قراءة الملف. أكّدوا هويتكم لاستيراده.
+bot-import-full = لم يُستورد شيء: التغييرات المعلّقة منذ آخر نشر كثيرة جدًا.
+
 # ما يجب تصحيحه في الروبوت (P5-T11d).
 fault-title = للتصحيح
 fault-advice = نصائح
@@ -1966,7 +1993,7 @@ layer-translated = مترجم
 layer-missing = ينقص: { $v }
 layer-late = للمراجعة: { $v }
 layer-missing-count = كتل تحتاج إلى ترجمة: { $v }.
-layer-late-count = ترجمات للمراجعة لأن النص الأصلي تغيّر: { $v }.
+layer-late-count = ترجمات للمراجعة لأن مقاطعها لا تطابق مقاطع النص الأصلي: { $v }.
 layer-all-translated = كل نصوص هذا المسار مترجمة.
 layer-age-unknown = لا يُعرف إن كانت ترجمات الردود ما زالت مطابقة للأصل.
 layer-never-online = لم يُنشر شيء بعد: كل شيء جديد.

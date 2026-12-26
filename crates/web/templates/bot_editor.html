@@ -71,7 +71,7 @@
 {%- endmatch %}
 </div>
 {%- if follows %}
-<p><a href="/bot/history">{{ tr.msg("bot-log-title") }}</a>{% if lists %}<br><a href="/bot/lists">{{ tr.msg("lists-title") }}</a>{% endif %}</p>
+<p><a href="/bot/history">{{ tr.msg("bot-log-title") }}</a>{% if lists %}<br><a href="/bot/lists">{{ tr.msg("lists-title") }}</a>{% endif %}{% if can_import %}<br><a href="/bot/import">{{ tr.msg("bot-import-link") }}</a>{% endif %}</p>
 {%- endif %}
 {%- if drawn.is_some() %}
 <div class="atelier-gestes" hidden>
@@ -105,7 +105,7 @@
 <p class="bloc-tete"><svg class="icon{% if card.icon == "block-start" || card.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ card.icon }}"/></svg><span>{{ card.kind }}{% if let Some(name) = card.name %} : <bdi>{{ name }}</bdi>{% endif %}</span></p>
 {%- if card.has_body %}
 <div class="bloc-texte">
-<p dir="auto">{% for part in card.body %}{% if part.cited %}<b>{{ part.text }}</b>{% else %}{{ part.text }}{% endif %}{% endfor %}{% if card.body.is_empty() %}{{ tr.msg("canvas-to-write") }}{% endif %}</p>
+<p dir="auto">{% for part in card.body %}{% if let Look::Cited = part.look %}<b>{{ part.text }}</b>{% else %}{{ part.text }}{% endif %}{% endfor %}{% if card.body.is_empty() %}{{ tr.msg("canvas-to-write") }}{% endif %}</p>
 {%- if let Some(address) = card.address %}
 <p class="bloc-adresse" dir="ltr">{{ address }}</p>
 {%- endif %}
@@ -177,7 +177,7 @@
 {%- if let Some(lang) = text.lang %}
 <p class="reglage-langue">{{ lang.name }}</p>
 {%- endif %}
-<p class="reglage-texte"{% if let Some(lang) = text.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %}{% if text.own %} data-dit{% endif %}>{% for part in text.parts %}{% if part.cited %}<b>{{ part.text }}</b>{% else %}{{ part.text }}{% endif %}{% endfor %}</p>
+<p class="reglage-texte"{% if let Some(lang) = text.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %}{% if text.own %} data-dit{% endif %}>{% for part in text.parts %}{% match part.look %}{% when Look::Link { url, site } %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ part.text }}</a> <small dir="ltr">{{ site }}</small>{% when Look::Bold %}<strong>{{ part.text }}</strong>{% when Look::Cited %}<b>{{ part.text }}</b>{% when Look::Plain %}{{ part.text }}{% endmatch %}{% endfor %}</p>
 {%- endfor %}
 </div>
 {%- endfor %}

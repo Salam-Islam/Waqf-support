@@ -49,7 +49,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-passkey.js",
-        integrity: "sha384-dyEFbkpMHT51SmiFav1szQx9VyNWxpAFus/mFdW0lUHzPkQuneTyZxqwh9F2Vh+8",
+        integrity: "sha384-q4uPYYiCPz543KiN0/5KheCbflNWwprGc9g2E5akE3QJrGtKCi4vY00l2wO+kZpz",
         body: include_bytes!("../static/waqf-passkey.js"),
     },
     Asset {
@@ -103,7 +103,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-nN2JT5DgnWgKtl6ypMnDdt5Ft0FaU1wepEGUaEK7FllhB+MCipnwzTdlo7ZkVerI",
+    integrity: "sha384-itx6bv8O1auuRvTrK6ymcQDYplaqI9EYQB897yJhIX+3VZbaghrkKHhKjB0eD0rB",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -119,7 +119,7 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
 /// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
 pub(crate) const HELP_STYLESHEET: Asset = Asset {
     name: "waqf-aide.css",
-    integrity: "sha384-8aCljwE6ZNVL0ujP5Olk5IlUBm5z3rhDnMP7Is6y86s+sFWI4qn8iyRFGpMaCvx5",
+    integrity: "sha384-5AcD2YRC0TxHNQYbFYdAF8dWUREox6qYFDIhjlEGn+KXwXw3a5+tF/2cJSQewP38",
     body: include_bytes!("../static/waqf-aide.css"),
 };
 

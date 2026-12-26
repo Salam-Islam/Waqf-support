@@ -270,7 +270,10 @@ mod tests {
             (5, "À revoir : Anglais", true),
         ];
         assert_eq!(told, wanted);
-        let says = ["Blocs à traduire : 1.", "Traductions à revoir, le texte d’origine a changé : 1."];
+        let says = [
+            "Blocs à traduire : 1.",
+            "Traductions qui ne suivent plus le texte d’origine, passage par passage, à revoir : 1.",
+        ];
         assert_eq!(shades.says, says);
         let shades = reader.translations(&[fr], Some(&[]));
         assert_eq!(shades.says, ["Tous les textes de ce parcours sont traduits."]);

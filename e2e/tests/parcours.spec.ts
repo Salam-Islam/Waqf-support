@@ -32,6 +32,13 @@ async function journey(page: Page, info: TestInfo, lang: Lang) {
         await expect(shown).toHaveCount(1);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         for (const one of await shown.locator(".choix a").all()) expect((await one.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        // Un choix de l'équipe prend toute la ligne ; un geste fixe est un lien souligné, à la largeur de son texte.
+        const looks = await shown.locator(".choix a").evaluateAll((all) => all.map((one) => {
+          const own = !one.classList.contains("fixe");
+          const whole = Math.abs(one.getBoundingClientRect().width - one.closest("ul")!.getBoundingClientRect().width) < 1;
+          return own === whole && own !== getComputedStyle(one).textDecorationLine.includes("underline");
+        }));
+        expect(looks).not.toContain(false);
         expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
         await page.screenshot({ path: info.outputPath(`parcours-${lang}-${width}-${colorScheme}-${name}.png`), fullPage: true });
       };

@@ -38,6 +38,11 @@ impl FileDigest {
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
+    /// L'empreinte annoncée avant l'envoi, que la clé d'accès signe ; l'import recalcule celle du fichier reçu.
+    #[must_use]
+    pub fn claimed(digest: [u8; 32]) -> Self {
+        Self(digest)
+    }
 }
 
 /// Un import demandé. `expected` : la révision des changements en attente montrée à la personne, `None` s'il n'y en a pas.
@@ -52,14 +57,6 @@ pub struct Import<'a> {
 const FLOW_NAME: &str = "Parcours principal";
 /// Titre, dans un export, d'une réponse que le bot ne peut pas montrer : le sien est interne, comme son texte.
 const HIDDEN_TITLE: &str = "Réponse non exportée";
-
-/// Réglages du serveur, hors de portée de l'écran.
-#[derive(Debug, Clone, Copy)]
-pub struct ImportRules<'a> {
-    pub allowed: &'a AllowedLinks,
-    /// Source publique « exemple » (site d'essai) : le seul fichier admis, à l'octet près.
-    pub only: Option<&'a [u8]>,
-}
 
 /// Ce que l'import n'a pas repris d'une réponse du fichier : à régler à la main dans la bibliothèque. Un code, jamais un texte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -89,21 +86,18 @@ pub struct Imported {
     pub gaps: Vec<(ResponseId, Gap)>,
 }
 
-/// Importe le fichier. Rejoué (même identifiant, même fichier, même personne) : sans clé ni second effet.
+/// Importe le fichier ; `allowed` : liste des liens du serveur, hors de portée de l'écran. Rejoué (même identifiant, même fichier, même personne) : sans clé ni second effet.
 pub async fn import(
     conn: &mut PgConnection,
     admin: &CanAdministerBot,
     key: BotKey<'_>,
     ask: Import<'_>,
-    rules: ImportRules<'_>,
+    allowed: &AllowedLinks,
     now: Timestamp,
 ) -> Result<Imported, BotStoreError> {
-    if rules.only.is_some_and(|example| example != ask.file) {
-        return Err(BotStoreError::NotExample);
-    }
     let file = {
         let name = Label::parse(FLOW_NAME).map_err(|_| BotStoreError::Corrupt)?;
-        bot_format::read_graph(ask.file, rules.allowed, &name).map_err(BotStoreError::File)?
+        bot_format::read_graph(ask.file, allowed, &name).map_err(BotStoreError::File)?
     };
     // Les compteurs ne reculent jamais : un numéro énorme les épuiserait pour toujours.
     if file.draft().next_block().max(file.draft().next_flow()) > limits::BOT_FILE_ID_MAX {
@@ -282,7 +276,11 @@ pub async fn export(
 /// Les changements en attente avec les derniers textes de la bibliothèque ; les réponses citées restent verrouillées.
 async fn pending(tx: &mut PgConnection) -> Result<GraphExchange, BotStoreError> {
     let draft = bot::draft(tx).await?.ok_or(BotStoreError::NoDraft)?;
-    responses::lock_all(tx, &bot::cited(draft.graph())).await.map_err(BotStoreError::Response)?;
+    let ids = bot::cited(draft.graph());
+    responses::lock_all(tx, &ids).await.map_err(BotStoreError::Response)?;
+    if responses::read(tx, &ids).await.map_err(BotStoreError::Response)?.len() != ids.len() {
+        return Err(BotStoreError::UnknownResponse);
+    }
     with_library(tx, draft).await
 }
 
@@ -292,15 +290,17 @@ pub(crate) async fn with_library(tx: &mut PgConnection, draft: GraphDraft) -> Re
     let ids = bot::cited(draft.graph());
     let held = responses::read(tx, &ids).await.map_err(BotStoreError::Response)?;
     let hidden = ResponseTitle::parse(HIDDEN_TITLE).map_err(|_| BotStoreError::Corrupt)?;
-    if held.len() != ids.len() {
-        return Err(BotStoreError::UnknownResponse);
-    }
+    // Importée sans aucun texte, une réponse citée peut manquer à la bibliothèque : l'aperçu la dit absente.
+    let missing = ids.iter().filter(|id| held.iter().all(|r| r.id != **id));
+    let missing: Vec<_> = missing
+        .map(|id| CitedResponse { id: *id, title: hidden.clone(), official: false, texts: Vec::new() })
+        .collect();
     let cited = held.into_iter().map(|r| {
         let shown = r.scope == ResponseScope::Public && r.state == ResponseState::Active;
         let texts = r.revisions.iter().filter(|_| shown).map(|t| (t.lang, t.translation.common().clone())).collect();
         CitedResponse { id: r.id, title: if shown { r.title } else { hidden.clone() }, official: r.official, texts }
     });
-    GraphExchange::new(draft, cited.collect()).map_err(|_| BotStoreError::Corrupt)
+    GraphExchange::new(draft, cited.chain(missing).collect()).map_err(|_| BotStoreError::Corrupt)
 }
 
 /// Langues, textes et empreinte du contenu d'une version ; `Redacted` si elle est caviardée.

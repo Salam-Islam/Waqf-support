@@ -1,5 +1,4 @@
-/* Centre d'aide public (P4-T2a) : une colonne de lecture. Propriétés logiques seulement ; jetons recopiés
-   de docs/design/jetons.json (test ac_p4_t2_stylesheet_small_and_on_tokens). Imprimée, la page garde les couleurs claires. */
+/* Pages publiques. Jetons : docs/design/jetons.json. Impression : couleurs claires. */
 :root {
   color-scheme: light dark;
   --papier: #FFFFFF;
@@ -14,7 +13,6 @@
   --trait-doux: #E3DED1;
   --outil: "Readex Pro","Segoe UI",system-ui,sans-serif;
   --touche: "Plex Mono",ui-monospace,monospace;
-  --gras-texte: 400;
   --gras-titre: 600;
   --u1: 4px;
   --u2: 8px;
@@ -41,7 +39,7 @@
     --trait-doux: #333A4D;
   }
 }
-body { margin: 0; background: var(--papier); color: var(--encre); font-family: var(--outil); font-size: 1rem; font-weight: var(--gras-texte); line-height: 1.65; text-align: start; }
+body { margin: 0; background: var(--papier); color: var(--encre); font-family: var(--outil); line-height: 1.65; }
 body:dir(rtl) { line-height: 1.9; }
 header, main { inline-size: calc(100% - 2 * var(--u4)); max-inline-size: var(--texte); margin-inline: auto; }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u6); justify-content: space-between; padding-block: var(--u4); border-block-end: var(--trait-l) solid var(--trait-doux); }
@@ -90,7 +88,6 @@ pre code { padding: 0; }
 em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-underline-offset: .35em; }
 .saut { position: absolute; inset-inline-start: var(--u2); inset-block-start: -5rem; padding: var(--u2) var(--u4); background: var(--papier); }
 .saut:focus { inset-block-start: var(--u2); }
-/* Page de suivi d'une demande (P3-T3b). */
 .echanges { display: grid; gap: var(--u4); margin: var(--u6) 0; padding: 0; list-style: none; }
 .echanges li { padding: var(--u3) var(--u4); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle); }
 .echanges .nous { background: var(--lettre); }
@@ -103,7 +100,6 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .gestes { display: flex; flex-wrap: wrap; gap: var(--u3); margin-block-end: var(--u3); }
 .suivi button { min-block-size: 44px; padding: var(--u2) var(--u4); border: var(--trait-l) solid var(--action); border-radius: var(--angle); background: var(--action); color: var(--papier); font: inherit; font-weight: var(--gras-titre); cursor: pointer; }
 .suivi .second { border-color: var(--trait); background: var(--papier); color: var(--encre); }
-/* Page du formulaire du site (P3-T2a). */
 .suivi :is(input, select) { min-block-size: 44px; }
 .suivi [aria-invalid] { border-color: var(--prudence-trait); outline: 1px solid var(--prudence-trait); }
 .suivi [aria-disabled=true] { opacity: .6; cursor: progress; }
@@ -113,12 +109,17 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .champ .retard { color: var(--prudence); }
 #sans-script, .sans-script { animation: sans-script 1s step-end; }
 @keyframes sans-script { from { visibility: hidden; } }
-/* Bot (P5-T4) : le premier écran, écrit en dernier, cède la place à celui que l'adresse désigne. */
+/* Bot : le premier écran, écrit en dernier, cède à la cible. */
 .ecran:not(:last-child, :target), .ecran:target ~ .ecran { display: none; }
-.ecran h2 { font-size: 1.125rem; }
-.choix, .joint ul { display: grid; gap: var(--u2); padding: 0; list-style: none; }
-.choix a { display: block; padding: var(--u2) var(--u4); border: 1px solid var(--trait); border-radius: var(--angle); }
-.choix .fixe { border-color: transparent; }
+h1:has(~ .ecran) { margin: 0; color: var(--encre-2); font-size: 1rem; }
+.ecran h2 { font-size: 1.25rem; }
+.choix, .joint ul { display: grid; gap: var(--u2) var(--u4); padding: 0; list-style: none; }
+.choix { display: flex; flex-wrap: wrap; }
+.choix li { flex: 1 0 100%; }
+.choix li:has(.fixe) { flex: 0 1 auto; }
+.choix a { display: block; padding: var(--u2) var(--u4); border: 1px solid var(--trait); border-radius: var(--angle); color: var(--encre); text-decoration: none; }
+.choix a:hover { border-color: var(--action); }
+.choix .fixe { padding-inline: 0; border-color: transparent; color: var(--action); text-decoration: underline; }
 .joint ul { margin: 0; }
 .joint li { padding-inline-start: var(--u3); border-inline-start: 3px solid var(--trait-doux); }
 .joint .texte { color: var(--encre); }
