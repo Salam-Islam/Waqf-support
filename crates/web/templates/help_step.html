@@ -5,7 +5,7 @@
 {% include "help_stopped.html" %}
 {%- when Ok(ask) %}
 <div role="group" aria-labelledby="kb-ask" tabindex="-1" autofocus>
-<p id="kb-ask">{{ tr.msg(ask.warning) }}</p>
+<p id="kb-ask">{{ tr.msg(ask.warning) }}{% if ask.bot %} {{ tr.msg("kb-ask-bot") }}{% endif %}</p>
 {%- let lost = &ask.lost %}
 {%- let more = ask.more %}
 {%- if !lost.is_empty() %}

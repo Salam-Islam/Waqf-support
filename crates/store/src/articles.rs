@@ -90,7 +90,7 @@ impl From<sqlx::Error> for ArticlesError {
     }
 }
 
-/// Le bot partage les images du centre d'aide : seule la lecture de sa version en marche passe par ici.
+/// Le bot partage les images du centre d'aide : seules des lectures de sa version désignée passent par ici.
 impl From<BotStoreError> for ArticlesError {
     fn from(error: BotStoreError) -> Self {
         if let BotStoreError::Database { code } = error { Self::Database { code } } else { Self::Corrupt }
@@ -661,6 +661,27 @@ async fn read(conn: &mut PgConnection, id: ArticleId, all: bool) -> Result<Vec<A
         return Err(ArticlesError::UnknownArticle);
     }
     rows.iter().map(article).collect()
+}
+
+/// Titres en ligne de ces articles, chacun nommé par son original, dans chaque langue publiée (P5-T15g). Sans page en ligne,
+/// l'article manque : le titre d'un brouillon ne sort pas d'ici.
+pub async fn live_titles(
+    conn: &mut PgConnection,
+    originals: &[ArticleId],
+) -> Result<Vec<(ArticleId, Locale, String)>, ArticlesError> {
+    let originals: Vec<String> = originals.iter().map(|id| id.as_uuid().to_string()).collect();
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT a.translation_group::text, a.locale, v.title
+         FROM articles a JOIN article_versions v ON v.article_id = a.id AND v.number = a.live_version
+         WHERE a.translation_group = ANY($1::uuid[]) ORDER BY a.translation_group, a.locale",
+    )
+    .bind(originals)
+    .fetch_all(conn)
+    .await?;
+    let line = |(id, locale, title): (String, String, String)| {
+        Ok((ArticleId::parse(&id)?, Locale::parse(&locale).map_err(|_| ArticlesError::Corrupt)?, title))
+    };
+    rows.into_iter().map(line).collect()
 }
 
 /// Un article et toutes les langues du même groupe : l'original d'abord, puis par code de langue.

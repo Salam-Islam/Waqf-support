@@ -11,7 +11,7 @@ use domain::bot::graph::layout::layout;
 use domain::bot::graph::{Block, BlockId, BlockKind, Filing, Flow, FlowId, FlowKind, Graph};
 use domain::bot::{Piece, Texts};
 use domain::conversation::Priority;
-use domain::{Locale, ResponseId, TagId};
+use domain::{ArticleId, Locale, ResponseId, TagId};
 
 use crate::i18n::Tr;
 
@@ -39,6 +39,8 @@ pub(crate) struct Names {
     pub(crate) responses: BTreeMap<ResponseId, String>,
     pub(crate) tags: BTreeMap<TagId, String>,
     pub(crate) products: BTreeMap<String, String>,
+    /// Par original ; un article sans page en ligne manque.
+    pub(crate) articles: BTreeMap<ArticleId, String>,
 }
 
 /// Morceau d'un texte ; `cited` : le nom d'une réponse du visiteur, à la place de sa valeur.
@@ -91,6 +93,7 @@ fn face(kind: &BlockKind) -> (&'static str, &'static str) {
         BlockKind::Link { .. } => ("link", "canvas-block-link"),
         BlockKind::Video { .. } => ("block-video", "canvas-block-video"),
         BlockKind::Image { .. } => ("block-image", "canvas-block-image"),
+        BlockKind::Article { .. } => ("book", "canvas-block-article"),
         BlockKind::GoTo { .. } => ("pass", "canvas-block-goto"),
         BlockKind::SubEnd { .. } => ("block-end", "canvas-block-end"),
     }
@@ -172,6 +175,9 @@ impl Reader<'_> {
         }
         match kind {
             BlockKind::Mark { set, .. } => plain(self.filing(set)),
+            BlockKind::Article { article, .. } => {
+                plain(self.names.articles.get(article).cloned().unwrap_or_else(|| self.lost()))
+            }
             BlockKind::SubEnd { exit } => plain(self.sub_exit(self.flow.id, *exit)),
             _ => None,
         }

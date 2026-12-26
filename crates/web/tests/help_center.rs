@@ -8,6 +8,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use domain::article::{ArticleBody, ArticleSlug, ArticleText, ArticleTitle, ArticleVersion, EditStep, PublishStep};
 use domain::authz::{can_edit_help_center, can_publish_help_center};
+use domain::bot::graph::{BlockId, BlockKind};
 use domain::rights::{Extra, Extras};
 use domain::{AgentId, ArticleId, CollectionId, Locale, Role, Timestamp, limits};
 use sqlx::PgPool;
@@ -1373,6 +1374,48 @@ async fn ac_p4_t1f_public_steps_ask_first() -> R {
     desk.publish(id).await?;
     ask("archive", "Le public ne verra plus cet article").await?;
     assert_eq!(status(&pool, id).await?, ("archived".to_owned(), None));
+    Ok(())
+}
+
+/// P5-T15g : dépublier ou archiver une page que le bot montre le dit avant ; une autre page, ou un autre geste, non.
+#[tokio::test]
+async fn ac_p5_t15_hiding_an_article_says_the_bot_shows_it() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
+    let desk = Desk { pool: &pool, who: who.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let shown = desk.create(Place::Original(shelf), "fr", "heure", "Titre").await?;
+    let other = desk.create(Place::Original(shelf), "fr", "autre", "Autre").await?;
+    desk.publish(shown).await?;
+    desk.publish(other).await?;
+    let next = |n| BlockId::new(n).map(Some);
+    let plan = testkit::bot::single_flow(vec![
+        BlockKind::Start { next: next(2)? },
+        BlockKind::Article { article: shown, next: next(3)? },
+        BlockKind::Team,
+    ])?;
+    let texts = kb::bot_format::write_graph_plan(plan.graph())?;
+    sqlx::query(
+        "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, created_at)
+         VALUES (1, 'first', '{fr}', $1, sha256('a'), sha256('b'), now())",
+    )
+    .bind(String::from_utf8(texts)?)
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE bot_live SET version = 1").execute(&pool).await?;
+    for (id, step, says) in
+        [(shown, "unpublish", true), (shown, "archive", true), (other, "unpublish", false), (other, "archive", false)]
+    {
+        let (title, body, at, _) = stored(&pool, id).await?;
+        let (code, _, html) = who.step(id, step, (at, &title, &body), false).await?;
+        assert_eq!(code, StatusCode::OK);
+        assert!(html.contains("Le public ne verra plus cet article"), "{html}");
+        assert_eq!(html.contains("Le parcours du bot cite aussi cette page"), says, "{step} : {html}");
+    }
+    // Retirée quand même, si la personne confirme.
+    let (title, body, at, _) = stored(&pool, shown).await?;
+    assert_eq!(who.step(shown, "unpublish", (at, &title, &body), true).await?.0, StatusCode::OK);
+    assert_eq!(status(&pool, shown).await?, ("draft".to_owned(), None));
     Ok(())
 }
 

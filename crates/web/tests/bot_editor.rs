@@ -77,7 +77,9 @@ const PLAN: &str = r#"{"format":3,"flows":[
     {"id":8,"type":"mark","tag":"0190a8f0-0000-7000-8000-0000000000c1","next":15},
     {"id":9,"type":"link","text":{"fr":"Voir la page"},"url":"https://aide.example.org/p","next":10},
     {"id":10,"type":"team"},
-    {"id":15,"type":"image","text":{"fr":"Écran noir"},"image":"0190a8f0-0000-7000-8000-0000000000d1","next":10}]},
+    {"id":15,"type":"image","text":{"fr":"Écran noir"},"image":"0190a8f0-0000-7000-8000-0000000000d1","next":16},
+    {"id":16,"type":"article","article":"0193b5f0-0000-7000-8000-0000000000a1","next":17},
+    {"id":17,"type":"article","article":"0193b5f0-0000-7000-8000-0000000000b1","next":10}]},
   {"id":2,"name":"Vérifier","kind":"sub","exits":["Réglé","Pas réglé"],"blocks":[
     {"id":11,"type":"start","next":12},
     {"id":12,"type":"buttons","text":{"fr":"Est-ce réglé ?"},"buttons":[{"label":{"fr":"Oui"},"next":13},{"label":{"fr":"Non"},"next":14}]},
@@ -101,7 +103,7 @@ async fn seed(pool: &PgPool, author: AgentId) -> R {
     .await?;
     sqlx::query(
         "INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at)
-         VALUES (1, 3, 0, 16, 3, $1, $2::uuid, now())",
+         VALUES (1, 3, 0, 18, 3, $1, $2::uuid, now())",
     )
     .bind(PLAN)
     .bind(&author)
@@ -148,6 +150,7 @@ async fn ac_p5_t11_draft_drawn_block_by_block() -> R {
         (9, vec!["<span>Lien</span>", "Voir la page", r#"dir="ltr">aide.example.org/p</p>"#]),
         (10, vec!["Écrire à l’équipe"]),
         (15, vec!["<span>Image</span>", "Écran noir"]),
+        (16, vec!["<span>Article</span>", "Introuvable"]),
     ] {
         let block = block(&html, id)?;
         for text in wanted {
@@ -158,7 +161,7 @@ async fn ac_p5_t11_draft_drawn_block_by_block() -> R {
     assert!(!block(&html, 3)?.contains("<ul"), "{html}");
     assert!(!block(&html, 10)?.contains("bloc-texte"), "{html}");
     // Un lien par sortie reliée : la deuxième des boutons ne mène nulle part.
-    assert_eq!(html.matches("<path d=\"M").count(), 11, "{html}");
+    assert_eq!(html.matches("<path d=\"M").count(), 13, "{html}");
     Ok(())
 }
 
@@ -182,6 +185,39 @@ async fn ac_p5_t11_flows_and_languages() -> R {
     assert!(block(&ar, 3)?.contains("bienvenue"), "pas encore traduit : en français");
     assert!(block(&ar, 8)?.contains("الدخول"), "{ar}");
     assert!(ar.contains(r#"id="dessin" dir="rtl""#), "{ar}");
+    Ok(())
+}
+
+/// P5-T15g : un article se nomme par son titre en ligne, dans la langue de l'écran, sinon en français, sinon dans la première.
+#[tokio::test]
+async fn ac_p5_t15_article_block_shows_its_live_title() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    seed(&pool, agent).await?;
+    let author = agent.to_string();
+    let (first, second) = ("0193b5f0-0000-7000-8000-0000000000a1", "0193b5f0-0000-7000-8000-0000000000b1");
+    let page =
+        |id, original, lang, slug, title| testkit::articles::Page { id, original, lang, slug, title, body: "Un." };
+    for page in [
+        page(first, first, "fr", "veille", "Veille <b>"),
+        page("0193b5f0-0000-7000-8000-0000000000a2", first, "ar", "sukun", "سكون"),
+        page("0193b5f0-0000-7000-8000-0000000000a3", first, "de", "ruhe", "Ruhe"),
+        page(second, second, "tr", "saat", "Saat"),
+        page("0193b5f0-0000-7000-8000-0000000000b2", second, "de", "uhr", "Uhr"),
+    ] {
+        testkit::articles::publish(&pool, &author, page).await?;
+    }
+    for (lang, one, two) in
+        [("fr", "Veille &#60;b&#62;", "Uhr"), ("ar", "سكون", "Uhr"), ("en", "Veille &#60;b&#62;", "Uhr")]
+    {
+        let (_, html) = get(&app, "/bot", &cookie, lang).await?;
+        assert!(block(&html, 16)?.contains(one) && block(&html, 17)?.contains(two), "{lang} : {html}");
+    }
+    // Le titre d'une page dépubliée ne se montre plus.
+    sqlx::query("UPDATE articles SET status = 'draft', live_version = NULL").execute(&pool).await?;
+    let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
+    assert!(block(&html, 16)?.contains("Introuvable") && !html.contains("Veille"), "{html}");
     Ok(())
 }
 

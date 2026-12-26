@@ -20,6 +20,7 @@ mod admin_team_member;
 mod assets;
 mod attachment;
 mod bot_canvas;
+mod bot_cards;
 mod bot_editor;
 mod bot_page;
 mod bulletin_reply;

@@ -12,7 +12,7 @@ use domain::catalogue::CatalogueCode;
 use domain::conversation::Priority;
 use domain::response::{AllowedLinks, LinkParts, ResponseError};
 use domain::youtube::YouTube;
-use domain::{ArticleImageId, Locale, ResponseId, TagId, limits};
+use domain::{ArticleId, ArticleImageId, Locale, ResponseId, TagId, limits};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -148,6 +148,8 @@ struct BlockFile {
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     image: Given<String>,
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    article: Given<String>,
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     flow: Given<u32>,
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     exits: Given<Vec<Option<u32>>>,
@@ -172,6 +174,8 @@ enum Sort {
     Video,
     /// L'image elle-même reste dans la bibliothèque : le fichier n'en porte que le numéro.
     Image,
+    /// Le numéro de l'original ; le texte de l'article reste au centre d'aide.
+    Article,
     GoTo,
     SubEnd,
 }
@@ -343,6 +347,7 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
         ("priority", file.priority.is_some()),
         ("url", file.url.is_some()),
         ("image", file.image.is_some()),
+        ("article", file.article.is_some()),
         ("flow", file.flow.is_some()),
         ("exits", file.exits.is_some()),
         ("exit", file.exit.is_some()),
@@ -356,8 +361,11 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
         Sort::Question if !old => &["name", "answer", "text", "fallback", "received", "skipped"],
         Sort::Link | Sort::Video if !old => &["next", "text", "url"],
         Sort::Image if !old => &["next", "text", "image"],
+        Sort::Article if !old => &["next", "article"],
         Sort::Mark if !old => &["next", "tag", "product", "priority"],
-        Sort::AskId | Sort::Question | Sort::Link | Sort::Video | Sort::Image => return Err(FormatError::Fields),
+        Sort::AskId | Sort::Question | Sort::Link | Sort::Video | Sort::Image | Sort::Article => {
+            return Err(FormatError::Fields);
+        }
         Sort::Team => &[],
         Sort::Mark => &["next", "tag"],
         Sort::GoTo => &["flow", "exits"],
@@ -425,6 +433,7 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
             let (image, text) = (image_id(&need(file.image)?)?, texts(need(file.text)?, Description::parse)?);
             BlockKind::Image { image, text, next }
         }
+        Sort::Article => BlockKind::Article { article: article_id(&need(file.article)?)?, next },
         Sort::GoTo => BlockKind::GoTo {
             flow: FlowId::new(need(file.flow)?).map_err(invalid)?,
             exits: need(file.exits)?.into_iter().map(link).collect::<Result<_, _>>()?,
@@ -441,6 +450,11 @@ fn tag_id(tag: &str) -> Result<TagId, FormatError> {
 fn image_id(image: &str) -> Result<ArticleImageId, FormatError> {
     let same = |id: &ArticleImageId| id.as_uuid().hyphenated().to_string() == image;
     ArticleImageId::parse(image).ok().filter(same).ok_or(FormatError::Image)
+}
+
+fn article_id(article: &str) -> Result<ArticleId, FormatError> {
+    let same = |id: &ArticleId| id.as_uuid().hyphenated().to_string() == article;
+    ArticleId::parse(article).ok().filter(same).ok_or(FormatError::Article)
 }
 
 fn answer_kind(file: &AnswerFile) -> AnswerKind {
@@ -557,6 +571,7 @@ fn block_file(block: &Block) -> BlockFile {
         priority: None,
         url: None,
         image: None,
+        article: None,
         flow: None,
         exits: None,
         exit: None,
@@ -603,6 +618,10 @@ fn block_file(block: &Block) -> BlockFile {
         BlockKind::Image { image, text, next } => {
             (file.sort, file.next) = (Sort::Image, id(*next));
             (file.text, file.image) = (Some(Some(pairs(text))), some(image.as_uuid().hyphenated().to_string()));
+        }
+        BlockKind::Article { article, next } => {
+            (file.sort, file.next) = (Sort::Article, id(*next));
+            file.article = some(article.as_uuid().hyphenated().to_string());
         }
         BlockKind::GoTo { flow, exits } => {
             file.sort = Sort::GoTo;

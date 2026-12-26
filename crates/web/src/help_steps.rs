@@ -10,8 +10,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::article::{ArticleState, ArticleVersion, EditStep, PublishStep};
 use domain::{ArticleId, Version};
-use store::article_shelf;
 use store::articles::{self, Article, ArticlesError};
+use store::{article_shelf, bot_live};
 
 use crate::help_article::{Refusal, expected_in, failed, field, revision_in, show, text, with_status};
 use crate::help_center::Editor;
@@ -143,6 +143,8 @@ struct Ask {
     warning: &'static str,
     lost: Vec<Lost>,
     more: bool,
+    /// Le bot montre cette page (P5-T15g) : sa carte partira avec elle.
+    bot: bool,
     path: &'static str,
     go: &'static str,
 }
@@ -169,7 +171,12 @@ fn still(article: &Article, step: Step, expected: Version, form: &[u8]) -> Resul
 }
 
 /// La confirmation à demander avant ce geste ; `None` : aucune.
-async fn ask(state: &AppState, editor: &Editor, article: &Article, step: Step) -> Result<Option<Ask>, Refusal> {
+async fn ask(
+    state: &AppState,
+    editor: &Editor,
+    (article, bot): (&Article, bool),
+    step: Step,
+) -> Result<Option<Ask>, Refusal> {
     let (path, label, _) = step.words();
     let none = Vec::new;
     let (warning, go, lost, more) = match step {
@@ -191,7 +198,7 @@ async fn ask(state: &AppState, editor: &Editor, article: &Article, step: Step) -
         Step::Public(PublishStep::Archive) => ("kb-ask-archive", label, none(), false),
         Step::Public(PublishStep::Restore) => ("kb-ask-restore", label, none(), false),
     };
-    Ok(Some(Ask { warning, lost, more, path, go }))
+    Ok(Some(Ask { warning, lost, more, bot, path, go }))
 }
 
 /// `seen` : la version de l'original que la page montrait (`UpToDate`).
@@ -243,16 +250,19 @@ pub(crate) async fn step(
     }
     let read = async {
         let mut conn = state.pool.acquire().await?;
-        articles::get(&mut conn, id).await
+        let article = articles::get(&mut conn, id).await?;
+        let hides = matches!(step, Step::Public(PublishStep::Unpublish | PublishStep::Archive));
+        let bot = hides && !confirmed && bot_live::shows_article(&mut conn, id).await?;
+        Ok((article, bot))
     };
-    let article = match read.await {
-        Ok(article) => article,
+    let (article, bot) = match read.await {
+        Ok(read) => read,
         Err(error) => return stop(&error),
     };
     if let Err(why) = still(&article, step, expected, &form) {
         return say(Err(why));
     }
-    match ask(&state, &editor, &article, step).await {
+    match ask(&state, &editor, (&article, bot), step).await {
         Err(why) => return say(Err(why)),
         Ok(Some(ask)) if !confirmed => return say(Ok(ask)),
         Ok(_) => {}

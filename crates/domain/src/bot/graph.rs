@@ -38,7 +38,7 @@ pub use undo::undo;
 use super::{Description, Label, Message, Piece, Texts};
 use crate::response::LinkParts;
 use crate::youtube::YouTube;
-use crate::{ArticleImageId, Locale, ResponseId, limits};
+use crate::{ArticleId, ArticleImageId, Locale, ResponseId, limits};
 
 /// Pourquoi un graphe est refusé. Chaque variante nomme le parcours ou le bloc en cause, jamais un texte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -262,6 +262,12 @@ pub enum BlockKind {
         text: Texts<Description>,
         next: Option<BlockId>,
     },
+    /// Carte d'un article publié du centre d'aide (F-BOT-15), par le numéro de son original : la page prend la traduction dans
+    /// la langue du visiteur. Seul contenu qui n'est pas figé avec la version : titre et résumé se relisent à part.
+    Article {
+        article: ArticleId,
+        next: Option<BlockId>,
+    },
     /// Appel d'un sous-parcours : une suite par sortie du sous-parcours, dans son ordre.
     GoTo {
         flow: FlowId,
@@ -281,7 +287,8 @@ impl BlockKind {
             | Self::Mark { next, .. }
             | Self::Link { next, .. }
             | Self::Video { next, .. }
-            | Self::Image { next, .. } => vec![*next],
+            | Self::Image { next, .. }
+            | Self::Article { next, .. } => vec![*next],
             Self::Buttons { buttons, .. } => buttons.iter().map(|b| b.next).collect(),
             Self::Question { received, skipped: Skip::Never, .. } => vec![*received],
             Self::Question { received, skipped: Skip::To(skipped), .. } => vec![*received, *skipped],
@@ -298,7 +305,8 @@ impl BlockKind {
             | Self::Mark { next, .. }
             | Self::Link { next, .. }
             | Self::Video { next, .. }
-            | Self::Image { next, .. } => vec![next],
+            | Self::Image { next, .. }
+            | Self::Article { next, .. } => vec![next],
             Self::Buttons { buttons, .. } => buttons.iter_mut().map(|b| &mut b.next).collect(),
             Self::Question { received, skipped: Skip::Never, .. } => vec![received],
             Self::Question { received, skipped: Skip::To(skipped), .. } => vec![received, skipped],
@@ -320,6 +328,7 @@ impl BlockKind {
             | Self::Link { .. }
             | Self::Video { .. }
             | Self::Image { .. }
+            | Self::Article { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => &[],
         }
@@ -335,6 +344,7 @@ impl BlockKind {
             | Self::Link { .. }
             | Self::Video { .. }
             | Self::Image { .. }
+            | Self::Article { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => false,
         }
@@ -353,6 +363,7 @@ impl BlockKind {
             | Self::Link { .. }
             | Self::Video { .. }
             | Self::Image { .. }
+            | Self::Article { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => false,
         }
@@ -369,6 +380,7 @@ impl BlockKind {
             | Self::Link { .. }
             | Self::Video { .. }
             | Self::Image { .. }
+            | Self::Article { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => None,
         }
@@ -394,6 +406,7 @@ impl BlockKind {
             | Self::Link { .. }
             | Self::Video { .. }
             | Self::Image { .. }
+            | Self::Article { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => None,
         }
@@ -412,6 +425,7 @@ impl BlockKind {
             | Self::Team
             | Self::Mark { .. }
             | Self::Image { .. }
+            | Self::Article { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => None,
         }
@@ -430,6 +444,7 @@ impl BlockKind {
             | Self::Mark { .. }
             | Self::Link { .. }
             | Self::Video { .. }
+            | Self::Article { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => None,
         }
@@ -449,6 +464,7 @@ impl BlockKind {
             | Self::Link { .. }
             | Self::Video { .. }
             | Self::Image { .. }
+            | Self::Article { .. }
             | Self::SubEnd { .. } => None,
         }
     }
@@ -644,7 +660,8 @@ fn check_block(
         | BlockKind::Mark { .. }
         | BlockKind::Link { .. }
         | BlockKind::Video { .. }
-        | BlockKind::Image { .. } => {}
+        | BlockKind::Image { .. }
+        | BlockKind::Article { .. } => {}
     }
     for target in block.kind.exits().into_iter().flatten() {
         match owner.get(&target) {

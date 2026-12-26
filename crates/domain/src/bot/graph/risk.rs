@@ -91,6 +91,7 @@ pub(super) fn texts<'a>(shown: &Shown<'a>) -> Texts<'a> {
             | BlockKind::Answer(_)
             | BlockKind::Team
             | BlockKind::Mark { .. }
+            | BlockKind::Article { .. }
             | BlockKind::GoTo { .. }
             | BlockKind::SubEnd { .. } => {}
         }

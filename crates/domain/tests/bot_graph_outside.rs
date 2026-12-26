@@ -168,6 +168,7 @@ fn ac_p5_t15_ready_checks_links_and_filing() {
         products: vec![product("horloge")],
         links: AllowedLinks::parse(&["example.org/aide"]).unwrap(),
         images: vec![],
+        articles: vec![],
     };
     let codes = |served: &Served| -> Vec<(GraphCode, GraphPlace)> {
         check_graph(draft(kinds()).graph(), served).into_iter().map(|f| (f.code, f.place)).collect()

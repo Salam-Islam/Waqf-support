@@ -6,13 +6,15 @@ use askama::Template;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use domain::ResponseId;
+use std::collections::BTreeMap;
+
 use domain::authz::can_follow_bot;
 use domain::bot::Label;
-use domain::bot::graph::{FlowKind, Graph};
+use domain::bot::graph::{BlockKind, FlowKind, Graph};
 use domain::response::AllowedLinks;
+use domain::{ArticleId, Locale, ResponseId};
 use kb::bot_format::read_graph;
-use store::{bot, catalogue, responses, tags};
+use store::{articles, bot, catalogue, responses, tags};
 
 use crate::bot_canvas::{Canvas, Names, draw};
 use crate::bot_page::EXAMPLE;
@@ -47,6 +49,20 @@ struct Read {
     responses: Vec<(ResponseId, String)>,
     tags: Vec<tags::CatalogueTag>,
     products: Vec<catalogue::CatalogueItem>,
+    articles: Vec<(ArticleId, Locale, String)>,
+}
+
+/// Le titre de chaque article dans la langue de l'écran, sinon en français, sinon dans la première.
+fn titles(pages: Vec<(ArticleId, Locale, String)>, lang: &str) -> BTreeMap<ArticleId, String> {
+    let rank = |locale: Locale| (locale.as_str() != lang, locale.as_str() != "fr");
+    let mut best: BTreeMap<ArticleId, ((bool, bool), String)> = BTreeMap::new();
+    for (id, locale, title) in pages {
+        let rank = rank(locale);
+        if best.get(&id).is_none_or(|(kept, _)| rank < *kept) {
+            best.insert(id, (rank, title));
+        }
+    }
+    best.into_iter().map(|(id, (_, title))| (id, title)).collect()
 }
 
 /// L'erreur ne porte aucun texte du bot.
@@ -58,7 +74,14 @@ async fn read(state: &AppState) -> Result<Read, Box<dyn std::error::Error + Send
         let example = read_graph(EXAMPLE, &AllowedLinks::default(), &name)?;
         let responses = example.responses().iter().map(|r| (r.id, r.title.as_str().to_owned())).collect();
         let graph = example.draft().graph().clone();
-        return Ok(Read { graph, example: true, responses, tags: Vec::new(), products: Vec::new() });
+        return Ok(Read {
+            graph,
+            example: true,
+            responses,
+            tags: Vec::new(),
+            products: Vec::new(),
+            articles: Vec::new(),
+        });
     };
     let graph = draft.graph().clone();
     let cited: Vec<ResponseId> =
@@ -66,7 +89,10 @@ async fn read(state: &AppState) -> Result<Read, Box<dyn std::error::Error + Send
     let responses = responses::titles(&mut conn, &cited).await?;
     let tags = tags::list(&mut conn).await?;
     let products = catalogue::list(&mut conn).await?;
-    Ok(Read { graph, example: false, responses, tags, products })
+    let article = |kind: &BlockKind| if let BlockKind::Article { article, .. } = kind { Some(*article) } else { None };
+    let cited: Vec<ArticleId> = graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| article(&b.kind)).collect();
+    let articles = articles::live_titles(&mut conn, &cited).await?;
+    Ok(Read { graph, example: false, responses, tags, products, articles })
 }
 
 pub(crate) async fn page(
@@ -85,7 +111,7 @@ pub(crate) async fn page(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let Read { graph, example, responses, tags, products } = read;
+    let Read { graph, example, responses, tags, products, articles } = read;
     // Un parcours supprimé depuis : le premier.
     let query = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes());
     let wanted = query.filter(|(name, _)| name == "flow").find_map(|(_, flow)| flow.parse().ok());
@@ -101,6 +127,7 @@ pub(crate) async fn page(
                 .into_iter()
                 .map(|p| (p.code.as_str().to_owned(), label_in(&p.labels, tr.lang()).to_owned()))
                 .collect(),
+            articles: titles(articles, tr.lang()),
         };
         let Some(canvas) = draw(&graph, flow, &names, &tr) else { return StatusCode::NOT_FOUND.into_response() };
         let flows = listed.iter().map(|f| FlowLink {

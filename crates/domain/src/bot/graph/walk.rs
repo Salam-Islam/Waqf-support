@@ -160,6 +160,7 @@ pub fn offers(graph: &Graph, root: FlowId, screen: Screen, tap: Tap) -> bool {
         | BlockKind::Link { .. }
         | BlockKind::Video { .. }
         | BlockKind::Image { .. }
+        | BlockKind::Article { .. }
         | BlockKind::GoTo { .. }
         | BlockKind::SubEnd { .. } => false,
     }
@@ -197,6 +198,7 @@ pub fn step(graph: &Graph, root: FlowId, screen: Screen, tap: Tap) -> Option<Arr
             | BlockKind::Link { .. }
             | BlockKind::Video { .. }
             | BlockKind::Image { .. }
+            | BlockKind::Article { .. }
             | BlockKind::GoTo { .. }
             | BlockKind::SubEnd { .. },
             Tap::Choice(_) | Tap::Received | Tap::Skipped,
@@ -221,7 +223,8 @@ fn walk(graph: &Graph, at: At, from: Option<BlockId>) -> Arrival {
             | BlockKind::Mark { next: n, .. }
             | BlockKind::Link { next: n, .. }
             | BlockKind::Video { next: n, .. }
-            | BlockKind::Image { next: n, .. } => {
+            | BlockKind::Image { next: n, .. }
+            | BlockKind::Article { next: n, .. } => {
                 passed.push(id);
                 next = *n;
             }

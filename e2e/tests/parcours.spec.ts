@@ -194,7 +194,9 @@ test("ac_p5_t15_answers_never_leave_before_submit_ar", ({ page }, info) => answe
 // reçoit donc ici les lignes que le gabarit écrit (vérifiées à l'octet près par `ac_p5_t15_link_and_video_name_their_site`).
 async function outside(page: Page, info: TestInfo, lang: Lang, words: { read: string; watch: string }) {
   const line = (url: string, text: string, site: string) => `<p><a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a> <small dir="ltr">${site}</small></p>`;
-  const lines = line("https://example.org/aide", words.read, "example.org") + line("https://www.youtube.com/watch?v=dQw4w9_Wg-Q&#38;t=90s", words.watch, "YouTube (1:30)");
+  const lines = line("https://example.org/aide", words.read, "example.org") + line("https://www.youtube.com/watch?v=dQw4w9_Wg-Q&#38;t=90s", words.watch, "YouTube (1:30)")
+    // Une carte d'article (P5-T15g), comme l'écrit `ac_p5_t15_article_card_is_plain_text`.
+    + `<p><a href="/${lang}/ecran/veille" target="_blank" rel="noopener noreferrer">${words.read}</a><br><small>${words.watch}. ${words.read}.</small></p>`;
   await page.context().route("https://example.org/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Aide</title>" }));
   await page.route(/\/w\/v1\/bot\?/, async (route) => {
     const response = await route.fetch();
@@ -205,7 +207,8 @@ async function outside(page: Page, info: TestInfo, lang: Lang, words: { read: st
   for (const [width, colorScheme] of [[1440, "light"], [390, "dark"]] as const) {
     await page.setViewportSize({ width, height: 800 });
     await page.emulateMedia({ colorScheme });
-    await expect(shown.locator("small").last()).toHaveText("YouTube (1:30)");
+    await expect(shown.locator("small").nth(1)).toHaveText("YouTube (1:30)");
+    await expect(shown.locator("small").last()).toContainText(words.watch);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
     await page.screenshot({ path: info.outputPath(`lien-${lang}-${width}.png`), fullPage: true });
@@ -218,7 +221,7 @@ async function outside(page: Page, info: TestInfo, lang: Lang, words: { read: st
   await page.goBack();
   await page.goBack();
   await page.goBack();
-  const [tab] = await Promise.all([page.waitForEvent("popup"), shown.getByRole("link", { name: words.read }).click()]);
+  const [tab] = await Promise.all([page.waitForEvent("popup"), shown.getByRole("link", { name: words.read }).first().click()]);
   await expect(tab).toHaveURL("https://example.org/aide");
   expect(await tab.evaluate(() => [window.opener, document.referrer])).toEqual([null, ""]);
   await link(w.device);

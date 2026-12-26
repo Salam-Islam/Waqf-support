@@ -101,6 +101,7 @@ fn served(locales: &[&str]) -> Served {
         products: vec![],
         links: AllowedLinks::default(),
         images: vec![],
+        articles: vec![],
     }
 }
 
