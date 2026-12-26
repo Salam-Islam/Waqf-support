@@ -937,8 +937,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .seule > main.atelier > * { max-inline-size: none; }
 .atelier > .page-tete { margin: 0; padding: var(--u4) var(--u6); border-block-end: var(--trait-l) solid var(--trait-doux); }
 .atelier .segments { margin-block-start: var(--u2); }
-.canevas { position: relative; flex: 1; min-block-size: 0; }
-.toile { display: flex; box-sizing: border-box; block-size: 100%; overflow: auto; background: var(--cote); cursor: grab; user-select: none; scrollbar-width: thin; }
+.canevas { position: relative; display: flex; flex-direction: column; flex: 1; min-block-size: 0; }
+.toile { display: flex; box-sizing: border-box; flex: 1; min-block-size: 0; overflow: auto; background: var(--cote); cursor: grab; user-select: none; scrollbar-width: thin; }
 .toile[data-tire] { cursor: grabbing; }
 .toile:focus-visible { outline-offset: -2px; }
 #monde { flex: none; margin: auto; }
@@ -950,6 +950,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bloc { box-sizing: border-box; inline-size: 232px; margin-block-end: var(--u3); border: var(--trait-l) solid var(--trait); border-radius: var(--angle-ligne); background: var(--papier); overflow: hidden; font-size: var(--t-13); line-height: 20px; }
 [data-pose] .bloc { position: absolute; margin: 0; }
 .bloc p { margin: 0; }
+/* Le contour garde son épaisseur à l'écran quel que soit le zoom (`--zoom`, posé par le script). */
+.bloc:focus-visible { outline-width: min(24px, 3px / var(--zoom, 1)); outline-offset: 0; scroll-margin: 32px; z-index: 1; }
 .bloc-tete { display: flex; gap: 6px; align-items: center; block-size: 32px; padding-inline: 10px; color: var(--encre-2); font-weight: var(--gras-nom); }
 .bloc-tete span, .bloc li, .bloc-adresse { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bloc-texte { box-sizing: border-box; block-size: 52px; padding: 2px 10px 10px; overflow-wrap: anywhere; }
@@ -963,11 +965,16 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 [data-loin] .bloc-tete { font-size: 22px; }
 [data-loin] .bloc-texte { position: absolute; inset: 0; block-size: auto; padding: 8px 12px; font-size: 22px; line-height: 30px; }
 [data-loin] .liens path { stroke-width: 3; }
-.outils { position: absolute; inset-block-end: var(--u4); inset-inline-start: var(--u4); display: flex; align-items: center; gap: var(--u1); padding: var(--u1) var(--u2); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); }
+.outils { display: flex; align-items: center; gap: var(--u1); box-sizing: border-box; block-size: 48px; padding-inline: var(--u4); border-block-start: var(--trait-l) solid var(--trait-doux); background: var(--papier); }
 .outils[hidden], .mini-carte[hidden] { display: none; }
 .outils output { min-inline-size: 3.25rem; text-align: center; font-size: var(--t-13); color: var(--encre-2); }
 .outils .button-link { margin-inline-start: var(--u2); font-size: var(--t-14); }
-.mini-carte { position: absolute; inset-block-end: var(--u4); inset-inline-end: var(--u4); inline-size: 176px; block-size: 112px; box-sizing: border-box; padding: var(--u1); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); cursor: pointer; touch-action: none; }
+.outils [aria-disabled="true"] { opacity: 0.45; cursor: default; }
+#aide-toile { display: none; margin: 0; margin-inline-start: var(--u2); font-size: var(--t-13); color: var(--encre-2); }
+.canevas:has(.bloc:focus-visible) #aide-toile { display: block; }
+/* Au clavier, la carte cacherait le bloc atteint. */
+.canevas:has(.bloc:focus-visible) .mini-carte { visibility: hidden; }
+.mini-carte { position: absolute; inset-block-end: calc(48px + var(--u4)); inset-inline-end: var(--u4); inline-size: 176px; block-size: 112px; box-sizing: border-box; padding: var(--u1); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); cursor: pointer; touch-action: none; }
 .mini-carte rect { fill: var(--trait); }
 #mini-vue { fill: var(--action); fill-opacity: 0.12; stroke: var(--action); stroke-width: 2; vector-effect: non-scaling-stroke; }
 @media (max-width: 47.9375rem) {

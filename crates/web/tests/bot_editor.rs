@@ -140,12 +140,12 @@ async fn ac_p5_t11_draft_drawn_block_by_block() -> R {
     assert!(html.contains("Les visiteurs voient la version en ligne.") && !html.contains("encore vide"), "{html}");
     for (id, wanted) in [
         (1, vec!["<span>Début</span>"]),
-        (2, vec!["Question : <bdi>Prénom</bdi>", "Votre prénom ?", ">Répondu</li>", ">Passé</li>"]),
+        (2, vec!["Question : <bdi>Prénom</bdi>", "Votre prénom ?", ">Répondu<span", ">Passé<span"]),
         (3, vec!["Message", "Merci <b>Prénom</b>, &#60;i&#62;bienvenue&#60;/i&#62;."]),
-        (4, vec!["Boutons", "Quel souci ?", ">Connexion</li>", ">À écrire</li>", ">Autre</li>"]),
+        (4, vec!["Boutons", "Quel souci ?", ">Connexion<span", ">À écrire<span", ">Autre<span"]),
         (5, vec!["<span>Réponse</span>", "Retrouver son accès"]),
         (6, vec!["Introuvable"]),
-        (7, vec!["Aller à un sous-parcours", "Vérifier", ">Réglé</li>", ">Pas réglé</li>"]),
+        (7, vec!["Aller à un sous-parcours", "Vérifier", ">Réglé<span", ">Pas réglé<span"]),
         (8, vec!["Classer la demande", "Étiquette : Accès"]),
         (9, vec!["<span>Lien</span>", "Voir la page", r#"dir="ltr">aide.example.org/p</p>"#]),
         (10, vec!["Écrire à l’équipe"]),
@@ -162,6 +162,40 @@ async fn ac_p5_t11_draft_drawn_block_by_block() -> R {
     assert!(!block(&html, 10)?.contains("bloc-texte"), "{html}");
     // Un lien par sortie reliée : la deuxième des boutons ne mène nulle part.
     assert_eq!(html.matches("<path d=\"M").count(), 13, "{html}");
+    Ok(())
+}
+
+/// Ce que les traits montrent se lit aussi : où mène chaque sortie, et les blocs que suivent les flèches du clavier.
+#[tokio::test]
+async fn ac_p5_t11_links_are_said() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    seed(&pool, agent).await?;
+    let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
+    for (id, next, wanted) in [
+        (1, "2", vec!["mène à Question : Prénom<"]),
+        (
+            2,
+            "3 4",
+            vec!["Répondu<span class=\"visually-hidden\"> : mène à Message : Merci Prénom, &#60;i&#62;bien", "Passé<"],
+        ),
+        (
+            4,
+            "5 7",
+            vec!["mène à Réponse : Retrouver son accès<", "À écrire<span class=\"visually-hidden\"> : à relier<"],
+        ),
+        (7, "8 9", vec!["mène à Classer la demande : Étiquette : Accès<", "mène à Lien : Voir la page<"]),
+        (9, "10", vec!["mène à Écrire à l’équipe<"]),
+    ] {
+        let block = block(&html, id)?;
+        assert!(block.contains(&format!(r#"data-next="{next}""#)), "bloc {id} : {block}");
+        for text in wanted {
+            assert!(block.contains(text), "bloc {id}, « {text} » : {block}");
+        }
+    }
+    let end = block(&html, 10)?;
+    assert!(end.contains(r#"data-next="""#) && !end.contains("visually-hidden"), "une fin ne mène nulle part : {end}");
     Ok(())
 }
 
