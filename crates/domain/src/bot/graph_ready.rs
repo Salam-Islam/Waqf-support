@@ -7,8 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::graph::compile;
-use super::graph::{Block, BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, Trigger};
+use super::graph::{Block, BlockId, BlockKind, Channel, Filing, Flow, FlowId, FlowKind, Graph, PathPrefix, Trigger};
 use super::{Label, Level, ResponseUse, Texts, length};
+use crate::catalogue::CatalogueCode;
+use crate::response::AllowedLinks;
 use crate::{Locale, ResponseId, TagId, limits};
 
 const CHANNELS: [Channel; 2] = [Channel::Site, Channel::App];
@@ -24,7 +26,7 @@ pub enum GraphCode {
     Unreached,
     /// « Aller à » vers un sous-parcours absent.
     MissingSub,
-    /// Le texte d'un Message ou d'un bloc Boutons, ou l'intitulé d'une Question, manque dans une langue servie.
+    /// Le texte d'un Message, d'un bloc Boutons ou d'un Lien, le titre d'une Vidéo ou l'intitulé d'une Question manque dans une langue servie.
     MissingText,
     /// Le texte d'au moins un bouton manque dans une langue servie.
     MissingLabel,
@@ -40,8 +42,12 @@ pub enum GraphCode {
     HiddenContact,
     /// Préfixe de chemin hors des pages autorisées par la configuration du serveur.
     PathNotAllowed,
-    /// Bloc Marquer dont l'étiquette est archivée ou supprimée.
+    /// Bloc Classer dont l'étiquette est archivée ou supprimée.
     TagUnavailable,
+    /// Bloc Classer dont le produit est retiré du catalogue, ou inconnu.
+    ProductUnavailable,
+    /// Bloc Lien vers une page hors de la liste du jour.
+    LinkNotAllowed,
     /// Table d'écrans de plus de `BOT_TABLE_ROWS_MAX` lignes.
     TableTooLarge,
     /// Mot de remplacement d'une question écrit dans une langue, absent d'une langue servie.
@@ -84,8 +90,11 @@ pub struct Served {
     pub locales: Vec<Locale>,
     pub responses: Vec<(ResponseId, ResponseUse)>,
     pub pages: Vec<PathPrefix>,
-    /// Étiquettes actives (ni archivées ni supprimées) qu'un bloc Marquer peut poser.
+    /// Étiquettes actives (ni archivées ni supprimées) qu'un bloc Classer peut poser.
     pub tags: Vec<TagId>,
+    /// Produits du catalogue, non retirés, qu'il peut poser.
+    pub products: Vec<CatalogueCode>,
+    pub links: AllowedLinks,
 }
 
 /// Graphe vérifié pour des langues servies : champs privés, construit seulement par [`ready_graph`]. Comme `Ready`, il
@@ -237,8 +246,20 @@ fn check_block(out: &mut Out, graph: &Graph, served: &Served, block: &Block) {
                 out.advise(GraphCode::MissingFallback, place, |l| fallback.get(l).is_none());
             }
         }
-        BlockKind::Mark { tag, .. } if !served.tags.contains(tag) => {
+        BlockKind::Mark { set: Filing::Tag(tag), .. } if !served.tags.contains(tag) => {
             out.push(Level::Error, GraphCode::TagUnavailable, place, None);
+        }
+        BlockKind::Mark { set: Filing::Product(product), .. } if !served.products.contains(product) => {
+            out.push(Level::Error, GraphCode::ProductUnavailable, place, None);
+        }
+        BlockKind::Link { text, to, .. } => {
+            out.missing(GraphCode::MissingText, place, |l| text.get(l).is_some());
+            if !served.links.admits(to) {
+                out.push(Level::Error, GraphCode::LinkNotAllowed, place, None);
+            }
+        }
+        BlockKind::Video { title, .. } => {
+            out.missing(GraphCode::MissingText, place, |l| title.get(l).is_some());
         }
         BlockKind::GoTo { flow: target, .. } if !graph.flows().iter().any(|f| f.id == *target) => {
             out.push(Level::Error, GraphCode::MissingSub, place, None);

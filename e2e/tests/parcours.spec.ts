@@ -190,6 +190,46 @@ async function answers(page: Page, info: TestInfo, lang: Lang) {
 test("ac_p5_t15_answers_never_leave_before_submit_fr", ({ page }, info) => answers(page, info, "fr"));
 test("ac_p5_t15_answers_never_leave_before_submit_ar", ({ page }, info) => answers(page, info, "ar"));
 
+// Le bot d'exemple n'a ni lien ni vidéo : le site d'essai refuserait son import tant que l'adresse n'est pas dans sa liste. La page
+// reçoit donc ici les lignes que le gabarit écrit (vérifiées à l'octet près par `ac_p5_t15_link_and_video_name_their_site`).
+async function outside(page: Page, info: TestInfo, lang: Lang, words: { read: string; watch: string }) {
+  const line = (url: string, text: string, site: string) => `<p><a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a> <small dir="ltr">${site}</small></p>`;
+  const lines = line("https://example.org/aide", words.read, "example.org") + line("https://www.youtube.com/watch?v=dQw4w9_Wg-Q&#38;t=90s", words.watch, "YouTube (1:30)");
+  await page.context().route("https://example.org/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Aide</title>" }));
+  await page.route("**/w/v1/bot?*", async (route) => {
+    const response = await route.fetch();
+    // Le premier écran porte déjà un message : les lignes suivent dans le même bloc.
+    await route.fulfill({ response, body: (await response.text()).replace(/(<section class="ecran"[^>]*><div id="s\d+">.*?)<\/div>/gs, `$1${lines}</div>`) });
+  });
+  const { w, problems, shown, field, title, link } = await bot(page, lang);
+  for (const [width, colorScheme] of [[1440, "light"], [390, "dark"]] as const) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ colorScheme });
+    await expect(shown.locator("small").last()).toHaveText("YouTube (1:30)");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+    await page.screenshot({ path: info.outputPath(`lien-${lang}-${width}.png`), fullPage: true });
+  }
+  await link(w.device);
+  await link(w.unread);
+  await expect(title).toHaveText(w.number);
+  await field.fill("123");
+  await link(w.next);
+  await page.goBack();
+  await page.goBack();
+  await page.goBack();
+  const [tab] = await Promise.all([page.waitForEvent("popup"), shown.getByRole("link", { name: words.read }).click()]);
+  await expect(tab).toHaveURL("https://example.org/aide");
+  expect(await tab.evaluate(() => [window.opener, document.referrer])).toEqual([null, ""]);
+  await link(w.device);
+  await link(w.unread);
+  await expect(field).toHaveValue("123");
+  expect(problems).toEqual([]);
+}
+
+test("ac_p5_t15_outside_link_keeps_the_answers_fr", ({ page }, info) => outside(page, info, "fr", { read: "Régler l'heure", watch: "Voir le réglage" }));
+test("ac_p5_t15_outside_link_keeps_the_answers_ar", ({ page }, info) => outside(page, info, "ar", { read: "ضبط الساعة", watch: "مشاهدة طريقة الضبط" }));
+
 // Entrée vaut « Continuer » : une saisie fausse ne passe pas, et rien de ce qui est tapé ne va dans une adresse.
 test("ac_p5_t15_enter_key_never_in_address", async ({ page }) => {
   const { w, urls, field, title, link } = await bot(page);

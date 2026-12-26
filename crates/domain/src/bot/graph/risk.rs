@@ -81,6 +81,9 @@ pub(super) fn texts<'a>(shown: &Shown<'a>) -> Texts<'a> {
                 out.extend(text.entries().iter().map(|(l, t)| ((Place::Block(block.id), *l), t.as_ref())));
                 out.extend(fallback.entries().iter().map(|(l, t)| ((Place::Fallback(block.id), *l), t.as_ref())));
             }
+            BlockKind::Link { text, .. } | BlockKind::Video { title: text, .. } => {
+                out.extend(text.entries().iter().map(|(l, t)| ((Place::Block(block.id), *l), t.as_ref())));
+            }
             BlockKind::Start { .. }
             | BlockKind::Answer(_)
             | BlockKind::Team
@@ -93,6 +96,17 @@ pub(super) fn texts<'a>(shown: &Shown<'a>) -> Texts<'a> {
         out.extend(list.iter().map(|(l, t)| ((Place::Response(*id), *l), t.as_str())));
     }
     out.retain(|(_, locale), _| shown.languages.contains(locale));
+    out
+}
+
+/// Libellé et adresse de chaque bloc Lien ou Vidéo, par langue servie.
+pub(super) fn outside<'a>(shown: &Shown<'a>) -> BTreeMap<(BlockId, Locale), (&'a str, String)> {
+    let mut out = BTreeMap::new();
+    for block in shown.graph.flows().iter().flat_map(|f| &f.blocks) {
+        let Some((text, url)) = block.kind.outside() else { continue };
+        let served = text.entries().iter().filter(|(l, _)| shown.languages.contains(l));
+        out.extend(served.map(|(l, t)| ((block.id, *l), (t.as_str(), url.clone()))));
+    }
     out
 }
 
@@ -129,6 +143,9 @@ pub fn risks(before: Option<&Shown<'_>>, after: &Shown<'_>, french: Locale) -> R
         |c: &GraphChange| matches!(c, GraphChange::Text { .. } | GraphChange::FlowName(_) | GraphChange::BlockOrder(_));
     if before.is_none_or(|b| compare(b.graph, after.graph).iter().any(|c| !cosmetic(c))) {
         out.codes.insert(Risk::Structure);
+    }
+    if before.map_or_default(outside) != outside(after) {
+        out.codes.insert(Risk::Link);
     }
     let served = before.map_or(&[][..], |b| b.languages);
     out.languages.extend(served.iter().filter(|l| !after.languages.contains(l)));

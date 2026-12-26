@@ -240,6 +240,8 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   à relier). Le lecteur lit les formats 1 à 3 ; le stockage et l'export écrivent le format 3. Un ancien `ask_id` devient une question
   « Réponse 12 » (12 : son numéro) de type identifiant, qu'on peut passer, dont l'intitulé reste à écrire. Un fichier qui mêle les deux est
   refusé. L'empreinte du contenu porte le format du fichier : une version écrite au format 2 garde la sienne.
+  Depuis P5-T15e, il porte aussi `link` (`text`, `url`), `video` (`text`, `url`) et, dans un bloc `mark`, un seul champ parmi `tag`, `product` et `priority` ;
+  aucune version n'étant en ligne, le numéro du format ne change pas. Une adresse y est sous sa seule écriture admise ; le format 2 refuse ces ajouts.
 - La conversion de l'export privé d'un ancien outil vers ce format se fait **hors du dépôt**, sur le poste qui détient le contenu (P5-T9) : un
   convertisseur public décrirait la forme du contenu privé.
 
@@ -416,7 +418,7 @@ trois zones de la §13. La marque « sujet délicat » n'existe plus (17 déc. 2
 - Un **bot** = des **parcours** ordonnés par priorité (un déclencheur chacun ; le parcours par défaut, « tout le reste », toujours en dernier) et
   des **sous-parcours** (sans déclencheur, sorties nommées, appelés par un bloc « Aller à », un seul niveau).
 - **Blocs** (catalogue fermé) : Début (porte le déclencheur), Message, Boutons (2 à 9 sorties), Réponse (bibliothèque), Identifiant (remplacé par
-  Question, §17), Équipe (fin), Marquer (thème, produit ou étiquette sur la demande), Aller à, Fin de sous-parcours. Lot 2 :
+  Question, §17), Équipe (fin), Marquer (devenu « Classer la demande » : étiquette, produit ou priorité, §17), Aller à, Fin de sous-parcours. Lot 2 :
   Condition (langue, page, canal, heures d'ouverture, « Sinon » obligatoire, 6 branches). Refusés : question libre, appel d'un service, IA.
 - Chaque **sortie** porte un lien au plus, vers un bloc du même parcours. Les boutons fixes restent ajoutés par le moteur (§3).
 - **Déclencheur** : conjonction de critères en liste fermée : canal (bouton du site, application), préfixes de chemin pris dans la liste des
@@ -509,7 +511,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 | Réponse | Réponse de la bibliothèque | Le texte, « C'est réglé » |
 | Écrire à l'équipe | Phrase d'accompagnement facultative | Le formulaire, sur la même page |
 | Ajouter à une liste | La liste, le remerciement par langue | Ce qu'il va envoyer, « Envoyer », puis le remerciement ; aucune demande |
-| Classer la demande | Étiquette, thème, produit ou priorité (la répartition suit l'étiquette, F-COLLAB-6) | Rien |
+| Classer la demande | Une étiquette, un produit ou une priorité par bloc (un thème se dit par une étiquette ; la répartition suit l'étiquette, F-COLLAB-6) | Rien |
 | Aller à, Fin de sous-parcours | §16 | Rien |
 
 - **Bien formé** : 12 écrans et 40 blocs au plus sur un chemin (remplace les 12 blocs de la §16) ; 5 questions au plus sur un chemin, chacune
@@ -526,6 +528,15 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
   avant le texte, et un mot de remplacement écrit dans une langue mais pas dans une autre langue servie est un conseil. Un texte qui, avec ses mots de remplacement, montre une
   adresse ou un numéro est une erreur « prêt ».
 - Si un chemin arrive au texte sans passer par la question, ou si la question est passée, le mot de remplacement s'affiche ; vide est permis.
+- **Existe** (P5-T15e, `domain::bot::graph`, `domain::youtube`, sans écran d'édition) : les blocs Lien, Vidéo et Classer. Un lien ou une vidéo se
+  montre avec l'écran suivant, dans l'ordre du parcours, et s'ouvre dans un nouvel onglet : les réponses déjà tapées restent. Le site, ou « YouTube »
+  et le début, est écrit à côté. Une seule adresse pour toutes les langues, sous une seule écriture ; une vidéo ne garde que son identifiant et son
+  début. Un site sorti de la liste : erreur « prêt », import et mise en service refusés, brouillon toujours lisible pour le corriger. Une adresse ou
+  un libellé neufs demandent la deuxième personne, comme un lien dans une réponse.
+- **Classer** : le classement se déduit de la suite des sorties rejouée par le serveur, jamais de ce que dit la page ; sans chemin vérifié, aucun
+  classement. Chaque étiquette une fois ; le dernier produit et la dernière priorité du chemin l'emportent, et le produit choisi par la personne
+  passe avant celui du bot. Appliqué à la création, avant la répartition, au nom du système. Une étiquette archivée depuis est oubliée : la demande
+  est créée quand même. Un renvoi garde le classement du premier envoi.
 - **Article** : seul bloc dont le contenu n'est pas figé. Titre et résumé sont relus à part du bot gardé en mémoire (10 s au plus), et comptés à
   leur longueur maximale dans le poids de la page : corriger un article ne peut jamais éteindre le bot. Le dépublier prévient la personne que le bot le
   cite ; sa carte disparaît alors, le reste du parcours demeure, et « À faire » le signale. Centre d'aide éteint : la carte ne s'affiche pas.

@@ -481,6 +481,7 @@ enum Spec {
     Unassign(u128),
     Release,
     Tag(u128),
+    TagByBot(u128),
     Untag(u128),
     Snooze(Timestamp),
     Resolve(u128),
@@ -498,6 +499,7 @@ enum Spec {
     Failed,
     Bounced,
     Priority(usize),
+    PriorityByBot(usize),
     Language(usize),
     LanguageFromEmail(usize),
     Bulletin(Option<u128>),
@@ -523,6 +525,7 @@ impl Spec {
             Spec::Unassign(by) => Command::Unassign { cap: handler(by) },
             Spec::Release => Command::ReleaseAssignee,
             Spec::Tag(n) => Command::Tag { cap: handler(1), tag: tag(n) },
+            Spec::TagByBot(n) => Command::TagByBot { cap: CanIngest::for_reception_job(), tag: tag(n) },
             Spec::Untag(n) => Command::Untag { cap: handler(1), tag: tag(n) },
             Spec::Snooze(until) => Command::Snooze { cap: handler(1), until },
             Spec::Resolve(n) => Command::Resolve { cap: handler(n) },
@@ -536,6 +539,9 @@ impl Spec {
             Spec::SystemSpam => Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() },
             Spec::Receive => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
             Spec::Priority(n) => Command::SetPriority { cap: handler(1), priority: Priority::ALL[n % 4] },
+            Spec::PriorityByBot(n) => {
+                Command::SetPriorityByBot { cap: CanIngest::for_reception_job(), priority: Priority::ALL[n % 4] }
+            }
             Spec::Language(n) => Command::SetLanguage { cap: handler(1), language: language(n) },
             Spec::LanguageFromEmail(n) => {
                 Command::SetLanguageFromEmail { cap: CanIngest::for_reception_job(), language: language(n) }
@@ -585,6 +591,8 @@ fn any_command() -> impl Strategy<Value = Spec> {
         Just(Spec::Failed),
         Just(Spec::Bounced),
         (0_usize..4).prop_map(Spec::Priority),
+        (1_u128..4).prop_map(Spec::TagByBot),
+        (0_usize..4).prop_map(Spec::PriorityByBot),
     ]
 }
 /// Une suite de commandes horodatées, en partant d'une conversation pas encore ouverte ou d'un statut quelconque.
@@ -624,6 +632,8 @@ fn rank(command: &Command) -> usize {
         Command::RecordPublicReplyBounced { .. } => 24,
         Command::Route { .. } => 25,
         Command::LinkBulletin { .. } => 26,
+        Command::TagByBot { .. } => 27,
+        Command::SetPriorityByBot { .. } => 28,
     }
 }
 
@@ -634,7 +644,7 @@ fn ac_p0_t3_any_command_covers_every_command() {
     let state = opened();
     let seen: std::collections::BTreeSet<usize> =
         (0..2_000).map(|_| rank(&any_command().new_tree(&mut runner).unwrap().current().build(&state))).collect();
-    assert_eq!(seen, (0..27).collect());
+    assert_eq!(seen, (0..29).collect());
 }
 
 proptest! {

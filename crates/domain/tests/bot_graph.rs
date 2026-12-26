@@ -1,6 +1,7 @@
 //! P5-T1e1 : graphe du bot et règles « bien formé » (ADR 0019, BOT §16, AC-BOT-9). Un graphe qui ne les tient pas ne
 //! peut pas être construit, quel que soit le chemin (écran, requête forgée, import). Textes inventés.
 
+use domain::bot::graph::Filing;
 use domain::bot::graph::{
     AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Depth, Flow, FlowId, FlowKind, Graph,
     GraphError, PathPrefix, Skip, Trigger,
@@ -191,7 +192,7 @@ fn ac_p5_t15_path_counts_screens() {
     assert_eq!(graph(menus(1, 12, BlockKind::Team)), Err(GraphError::TooManyScreens(f(1))));
     // Message et Marquer s'affichent avec l'écran suivant, ou pas du tout : aucun écran de plus.
     let tag = domain::TagId::parse("0193b5f0-0000-7000-8000-000000000002").unwrap();
-    let mut long = menus(1, 11, BlockKind::Mark { tag, next: Some(b(14)) });
+    let mut long = menus(1, 11, BlockKind::Mark { set: Filing::Tag(tag), next: Some(b(14)) });
     long.extend([message(14, Some(15)), team(15)]);
     assert_eq!(graph(long), Ok(Some(depth(12, 15))));
     // Réponse et question sont des écrans.
@@ -391,7 +392,7 @@ fn ac_p5_t1_graph_trigger_and_blocks_parsed() {
     let tag = TagId::parse("0193b5f0-0000-7000-8000-0000000000b1").unwrap();
     let blocks = vec![
         start(1, 2),
-        block(2, BlockKind::Mark { tag, next: Some(b(3)) }),
+        block(2, BlockKind::Mark { set: Filing::Tag(tag), next: Some(b(3)) }),
         block(3, question("Numéro", Some(b(4)), Some(b(5)))),
         block(4, BlockKind::Answer(response)),
         team(5),

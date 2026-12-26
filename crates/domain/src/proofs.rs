@@ -148,7 +148,7 @@ fn check_step(before: Conversation, command: Command) {
 // K3 par récurrence (VERIFICATION §2), découpée par famille de commandes. Hors du harnais des tags, ils sont vides :
 // seuls `Command::Tag`, `Command::Untag` et leurs événements les lisent, les autres chemins les recopient tels quels.
 // Pas dans ces harnais : la réponse mise en file (`SendPublicReply`), la langue (`SetLanguage`, `SetLanguageFromEmail`)
-// et le bulletin (`LinkBulletin`), couvertes par la propriété `prop_version_strictly_increments`, qui tire toutes les commandes.
+// le bulletin (`LinkBulletin`) et le classement du bot (`TagByBot`, `SetPriorityByBot`), couverts par la propriété `prop_version_strictly_increments`, qui tire toutes les commandes.
 
 fn any_message() -> MessageId {
     assumed(MessageId::from_uuid(any_uuid()))
@@ -606,7 +606,7 @@ fn k10g_next(from: u32) -> Option<BlockId> {
 }
 
 /// Un graphe d'un parcours par défaut : Début, puis des blocs de sortes et de liens quelconques vers l'avant. Les
-/// sortes traversées (Message, Marquer) se comportent de même : Message les représente.
+/// sortes traversées (Message, Lien, Vidéo, Classer) se comportent de même : Message les représente.
 fn k10g_graph() -> Graph {
     let mut blocks = vec![Block { id: k10g_block(1), kind: BlockKind::Start { next: k10g_next(1) } }];
     for n in 2..=K10G_BLOCKS {

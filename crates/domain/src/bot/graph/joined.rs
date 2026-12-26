@@ -4,9 +4,10 @@
 
 use std::fmt;
 
-use super::trail::received;
+use super::filing::{Filed, filed};
+use super::trail::followed;
 use super::walk::{Origin, Tap};
-use super::{Answer, AnswerKind, Block, BlockId, BlockKind, Graph};
+use super::{Answer, AnswerKind, BlockId, BlockKind, Graph};
 use crate::bot::Piece;
 use crate::{Locale, limits};
 
@@ -31,6 +32,8 @@ impl fmt::Debug for Joined {
 pub struct Told {
     pub answers: Vec<(BlockId, Answer)>,
     pub lost: bool,
+    /// Ce que les blocs « Classer » du chemin posent sur la demande ; rien si le chemin n'est pas vérifié.
+    pub filed: Filed,
 }
 
 impl Joined {
@@ -60,14 +63,16 @@ impl Joined {
         &self.answers
     }
 
-    /// Les réponses que le chemin suivi jusqu'à `origin` explique ; aucune si les sorties n'y mènent pas.
+    /// Les réponses que le chemin suivi jusqu'à `origin` explique, et son classement ; rien si les sorties n'y mènent pas.
     pub fn check(&self, graph: &Graph, origin: Origin) -> Told {
-        let asked = self.taps.as_ref().and_then(|taps| received(graph, origin, taps)).unwrap_or_default();
-        self.told(asked.into_iter().filter_map(|id| {
-            let BlockKind::Question { answer, .. } = &block(graph, id)?.kind else { return None };
+        let path = self.taps.as_ref().and_then(|taps| followed(graph, origin, taps));
+        let (asked, blocks) = path.map_or_default(|path| (path.received, path.blocks));
+        let told = self.told(asked.into_iter().filter_map(|id| {
+            let BlockKind::Question { answer, .. } = &graph.block(id)?.kind else { return None };
             let (_, text) = self.answers.iter().find(|(asked, _)| *asked == id)?;
             Some((id, answer.read(text).ok()?))
-        }))
+        }));
+        Told { filed: filed(graph, &blocks), ..told }
     }
 
     /// Sans version pour les vérifier (bot arrêté ou remplacé pendant la visite) : gardées comme du texte, dans les mêmes bornes.
@@ -78,7 +83,7 @@ impl Joined {
     fn told(&self, kept: impl Iterator<Item = (BlockId, Answer)>) -> Told {
         let answers: Vec<_> = kept.collect();
         let lost = self.lost || answers.len() < self.answers.len();
-        Told { answers, lost }
+        Told { answers, lost, filed: Filed::default() }
     }
 }
 
@@ -88,19 +93,15 @@ fn taps(path: &str) -> Option<Vec<Tap>> {
     (taps.len() <= limits::BOT_PATH_TAPS_MAX).then_some(taps)
 }
 
-fn block(graph: &Graph, id: BlockId) -> Option<&Block> {
-    graph.flows().iter().flat_map(|f| &f.blocks).find(|b| b.id == id)
-}
-
 /// L'intitulé de la question `id` dans chaque langue de la version, comme le visiteur l'a lu : chaque réponse citée est celle de
 /// `given`, sinon le mot de remplacement. `None` : cette version ne pose pas cette question.
 pub fn asked_as(graph: &Graph, id: BlockId, given: &[(BlockId, String)]) -> Option<Vec<(Locale, String)>> {
-    let BlockKind::Question { text, .. } = &block(graph, id)?.kind else { return None };
+    let BlockKind::Question { text, .. } = &graph.block(id)?.kind else { return None };
     let cited = |ask: BlockId, locale: &Locale| {
         if let Some((_, value)) = given.iter().find(|(asked, _)| *asked == ask) {
             return value.clone();
         }
-        match block(graph, ask).map(|b| &b.kind) {
+        match graph.block(ask).map(|b| &b.kind) {
             Some(BlockKind::Question { fallback, .. }) => {
                 fallback.get(locale).map_or_default(|word| word.as_str().to_owned())
             }

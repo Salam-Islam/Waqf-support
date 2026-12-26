@@ -17,6 +17,7 @@ use domain::email::EmailAddress;
 use domain::limits;
 use domain::locale::Locale;
 use domain::richtext::is_web_address;
+use domain::youtube::YouTube;
 use pulldown_cmark::{Event, HeadingLevel, LinkType, Parser, Tag, TagEnd};
 
 /// HTML sorti de [`render`] : ce type seul peut être inséré tel quel dans une page.
@@ -201,7 +202,7 @@ fn without_unknown_images(html: String) -> String {
 /// Où mène un lien, une fois admis.
 enum Destination {
     Link(String),
-    Video { url: String, start: Option<u32> },
+    Video(YouTube),
 }
 
 /// `https://` vers un hôte lisible, `mailto:` vers une adresse sans rien d'autre (ni copie ni objet), un chemin du site
@@ -209,7 +210,11 @@ enum Destination {
 fn destination(url: &str) -> Option<Destination> {
     let link = |ok: bool| ok.then(|| Destination::Link(url.to_owned()));
     if url.starts_with("https://") {
-        return if is_web_address(url) { video(url).or_else(|| link(true)) } else { None };
+        return if is_web_address(url) {
+            YouTube::parse(url).map(Destination::Video).or_else(|| link(true))
+        } else {
+            None
+        };
     }
     if let Some(address) = url.strip_prefix("mailto:") {
         return link(!address.contains(['?', '&', '%']) && EmailAddress::parse(address).is_ok());
@@ -222,47 +227,6 @@ fn destination(url: &str) -> Option<Destination> {
     }
     let path = |b: u8| b.is_ascii_graphic() && !b"\"'<>\\`".contains(&b);
     link(url.starts_with('/') && !url.starts_with("//") && url.bytes().all(path))
-}
-
-/// Une vidéo YouTube, sous une seule écriture : son identifiant et son minutage, sans liste ni paramètre de suivi.
-fn video(url: &str) -> Option<Destination> {
-    let (host, rest) = url.strip_prefix("https://")?.split_once('/')?;
-    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let parameter = |name: &str| query.split('&').find_map(|pair| pair.split_once('=').filter(|(n, _)| *n == name));
-    let id = match (host, path) {
-        ("youtu.be", id) => id,
-        ("www.youtube.com" | "youtube.com" | "m.youtube.com", "watch") => parameter("v")?.1,
-        _ => return None,
-    };
-    if id.len() != 11 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
-        return None;
-    }
-    let start = parameter("t")
-        .or_else(|| parameter("start"))
-        .and_then(|(_, time)| seconds(time))
-        .filter(|s| (1..=limits::ARTICLE_VIDEO_START_MAX_SECONDS).contains(s));
-    let at = start.map(|s| format!("&t={s}s")).unwrap_or_default();
-    Some(Destination::Video { url: format!("https://www.youtube.com/watch?v={id}{at}"), start })
-}
-
-/// `90`, `90s`, `1m30s` ou `1h2m3s`.
-fn seconds(time: &str) -> Option<u32> {
-    let mut total = 0_u32;
-    let mut rest = time;
-    for (mark, unit) in [('h', 3_600), ('m', 60)] {
-        if let Some((number, after)) = rest.split_once(mark) {
-            total = total.checked_add(number.parse::<u32>().ok()?.checked_mul(unit)?)?;
-            rest = after;
-        }
-    }
-    let last = rest.strip_suffix('s').unwrap_or(rest);
-    if last.is_empty() { Some(total) } else { total.checked_add(last.parse().ok()?) }
-}
-
-/// `1:30`, ou `1:02:03` à partir d'une heure.
-fn clock(seconds: u32) -> String {
-    let (hours, minutes, seconds) = (seconds / 3_600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
 }
 
 struct Heading {
@@ -390,9 +354,9 @@ impl Page {
     /// Le titre d'un lien est jeté : il peut annoncer une autre adresse que la vraie.
     fn link(&mut self, kind: LinkType, url: &str) -> Option<Cow<'static, str>> {
         let to = if kind == LinkType::Email { destination(&format!("mailto:{url}")) } else { destination(url) }?;
-        let (class, url, start) = match to {
+        let (class, url, clock) = match to {
             Destination::Link(url) => ("", url, None),
-            Destination::Video { url, start } => (" class=\"video\"", url, start),
+            Destination::Video(video) => (" class=\"video\"", video.url(), video.clock()),
         };
         // La seconde barrière lit l'adresse plus strictement (`https://y.0` : hôte illisible) et la retirerait en silence,
         // laissant un lien mort : ce qu'elle ne garderait pas est refusé ici, et dit à l'auteur.
@@ -403,8 +367,8 @@ impl Page {
         // Une adresse montrée telle quelle se lit de gauche à droite, même dans une phrase arabe.
         let dir = if matches!(kind, LinkType::Autolink | LinkType::Email) { " dir=\"ltr\"" } else { "" };
         self.out.push_str(&format!("<a{class} href=\"{}\"{dir}>", escape(&url)));
-        Some(match start {
-            Some(start) => format!("</a> <span class=\"{VIDEO_START}\" dir=\"ltr\">({})</span>", clock(start)).into(),
+        Some(match clock {
+            Some(clock) => format!("</a> <span class=\"{VIDEO_START}\" dir=\"ltr\">({clock})</span>").into(),
             None => Cow::Borrowed("</a>"),
         })
     }

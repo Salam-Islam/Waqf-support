@@ -3,10 +3,13 @@
 //! inventés.
 
 use domain::authz::{CanEditBot, can_edit_bot};
+use domain::bot::graph::Filing;
 use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, Button, FlowId, GraphDraft, GraphOp, Skip};
 use domain::bot::graph_ready::{GraphCode as Code, GraphFinding as Finding, GraphPlace as Place};
 use domain::bot::{Label, Level, Message, Texts};
+use domain::catalogue::CatalogueCode;
 use domain::response::AllowedLinks;
+use domain::response::LinkParts;
 use domain::role::Role;
 use domain::{AgentId, BotOpId, Locale, ResponseId, TagId, Timestamp};
 use sqlx::PgPool;
@@ -288,6 +291,38 @@ async fn ac_p5_t3_review_dates_late_translations() -> R {
     Ok(())
 }
 
+/// P5-T15e : un lien suit la liste du jour, un produit le catalogue ; retiré, il ne se pose plus.
+#[tokio::test]
+async fn ac_p5_t15_review_checks_links_and_products() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool, &plan(R2, "Connexion")?).await?;
+    let mut conn = pool.acquire().await?;
+    let id = BlockId::new;
+    let fr = [loc("fr")?];
+    let to = LinkParts::parse("https://aide.example.org/compte")?;
+    let link = BlockKind::Link { text: testkit::bot::label(&fr, "Mon compte")?, to, next: Some(id(2)?) };
+    let mark = BlockKind::Mark { set: Filing::Product(CatalogueCode::parse("horloge")?), next: Some(id(6)?) };
+    let start = GraphOp::Link { from: id(1)?, exit: 0, to: Some(id(7)?) };
+    let new = |kind| Ok::<_, Box<dyn std::error::Error>>(GraphOp::NewBlock { flow: FlowId::new(1)?, kind });
+    for (n, gesture) in [(2, new(link)?), (3, new(mark)?), (4, start)] {
+        bot::apply(&mut conn, &editor()?, op(n)?, u64::from(n) - 2, gesture, now()?).await?;
+    }
+    let sold = vec![(Code::ProductUnavailable, Place::Block(id(7)?))];
+    assert_eq!(errors(&review(&pool, &["fr"], &allowed()?).await?), sold);
+    // Le même code pour une plateforme ne compte pas.
+    let item = "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position) VALUES ($1, 'horloge', 'H', 'H', 'H', 1)";
+    sqlx::query(item).bind("platform").execute(&pool).await?;
+    assert_eq!(errors(&review(&pool, &["fr"], &allowed()?).await?), sold);
+    sqlx::query(item).bind("product").execute(&pool).await?;
+    let ready = review(&pool, &["fr"], &allowed()?).await?;
+    assert_eq!((errors(&ready), ready.digest.is_some()), (vec![], true));
+    let other = AllowedLinks::parse(&["aide.example.org/autre"])?;
+    assert!(errors(&review(&pool, &["fr"], &other).await?).contains(&(Code::LinkNotAllowed, Place::Block(id(6)?))));
+    sqlx::query("UPDATE catalogue_items SET retired = true").execute(&pool).await?;
+    assert_eq!(errors(&review(&pool, &["fr"], &allowed()?).await?), sold);
+    Ok(())
+}
+
 /// Un bloc Marquer n'est prêt qu'avec une étiquette active du catalogue ; une question n'est
 /// prête qu'avec son intitulé.
 #[tokio::test]
@@ -297,7 +332,7 @@ async fn ac_p5_t3_review_checks_tags_and_questions() -> R {
     setup(&pool, &plan(R2, "Connexion")?).await?;
     let mut conn = pool.acquire().await?;
     let id = BlockId::new;
-    let mark = BlockKind::Mark { tag: TagId::parse(TAG)?, next: Some(id(2)?) };
+    let mark = BlockKind::Mark { set: Filing::Tag(TagId::parse(TAG)?), next: Some(id(2)?) };
     let link = GraphOp::Link { from: id(1)?, exit: 0, to: Some(id(6)?) };
     for (n, gesture) in [(2, GraphOp::NewBlock { flow: FlowId::new(1)?, kind: mark }), (3, link)] {
         bot::apply(&mut conn, &editor()?, op(n)?, u64::from(n) - 2, gesture, now()?).await?;

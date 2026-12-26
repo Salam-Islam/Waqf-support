@@ -2,6 +2,7 @@
 //! visiteur dans le graphe (BOT §3 et §16) : écrans, boutons fixes ajoutés par le moteur, sous-parcours, jamais
 //! d'impasse. Textes inventés.
 
+use domain::bot::graph::Filing;
 use domain::bot::graph::walk::{Arrival, At, Origin, Screen, Tap, Visit, choose, offers, start, step};
 use domain::bot::graph::{
     AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix,
@@ -100,7 +101,7 @@ fn sample() -> Graph {
             vec![
                 begin(1, Some(2)),
                 block(2, BlockKind::Message { text: text(), next: Some(b(3)) }),
-                block(3, BlockKind::Mark { tag, next: Some(b(4)) }),
+                block(3, BlockKind::Mark { set: Filing::Tag(tag), next: Some(b(4)) }),
                 buttons(4, &[Some(5), Some(6)]),
                 answer(5),
                 block(6, BlockKind::GoTo { flow: f(9), exits: vec![Some(b(7)), Some(b(8))] }),

@@ -65,6 +65,21 @@ async fn ac_p5_t15_test_bot_asks_with_its_mark() -> TestResult {
     runs_with(&pool, testkit::bot::raw_asking(&pool).await?).await
 }
 
+/// De même pour celui qui classe : ce qu'il pose existe, et ses blocs se lisent.
+#[tokio::test]
+async fn ac_p5_t15_test_bot_files_with_its_mark() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    runs_with(&pool, testkit::bot::raw_filing(&pool).await?).await?;
+    let known: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM tags WHERE id = $1::uuid), (SELECT count(*) FROM catalogue_items WHERE slug = 'horloge')",
+    )
+    .bind(testkit::bot::FILED_TAG)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(known, (1, 1));
+    Ok(())
+}
+
 async fn runs_with(pool: &sqlx::PgPool, mark: String) -> TestResult {
     let found: (i64, String, String) = sqlx::query_as(
         "SELECT l.version, l.state, left(encode(v.record_digest, 'hex'), 16) FROM bot_live l JOIN bot_versions v ON v.number = l.version",

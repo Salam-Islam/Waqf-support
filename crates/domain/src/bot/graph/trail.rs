@@ -113,7 +113,7 @@ impl Origin {
     }
 }
 
-/// Chemin d'un visiteur : l'écran où il s'arrête, et les blocs montrés, dits ou posés (Marquer) jusque-là, dans l'ordre. Un
+/// Chemin d'un visiteur : l'écran où il s'arrête, et les blocs montrés, dits ou posés (Classer) jusque-là, dans l'ordre. Un
 /// bloc d'un sous-parcours suivi deux fois y est deux fois.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Path {
@@ -154,11 +154,10 @@ pub fn replay(graph: &Graph, root: FlowId, taps: &[Tap]) -> Option<Path> {
     Some(path)
 }
 
-/// Les questions auxquelles le visiteur a répondu (« Continuer ») sur le chemin `taps`, dans l'ordre. `None` : ce chemin ne
-/// mène pas au formulaire par `origin`.
-pub(super) fn received(graph: &Graph, origin: Origin, taps: &[Tap]) -> Option<Vec<BlockId>> {
+/// Le chemin `taps`. `None` : il ne mène pas au formulaire par `origin`.
+pub(super) fn followed(graph: &Graph, origin: Origin, taps: &[Tap]) -> Option<Path> {
     let path = replay(graph, root(graph, origin)?, taps)?;
-    (path.screen == Screen::Team(origin)).then_some(path.received)
+    (path.screen == Screen::Team(origin)).then_some(path)
 }
 
 /// Le parcours choisi : celui de l'origine ou, dans un sous-parcours, celui du bloc qui l'appelle.
@@ -205,6 +204,5 @@ pub fn way(graph: &Graph, origin: Origin) -> Option<Vec<&Texts<Label>>> {
 }
 
 fn label(graph: &Graph, block: BlockId, rank: usize) -> Option<&Texts<Label>> {
-    let kind = graph.flows().iter().flat_map(|f| &f.blocks).find(|b| b.id == block).map(|b| &b.kind)?;
-    kind.buttons().get(rank).map(|button| &button.label)
+    graph.block(block)?.kind.buttons().get(rank).map(|button| &button.label)
 }

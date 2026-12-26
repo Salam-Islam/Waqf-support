@@ -41,7 +41,8 @@ pub enum FormatError {
     Kind,
     #[error("plan refusé : {0}")]
     Plan(BotError),
-    #[error("réponse refusée : {0}")]
+    /// Réponse, ou lien d'un bloc hors de la liste du jour.
+    #[error("texte ou lien refusé : {0}")]
     Response(ResponseError),
     #[error("une réponse citée manque")]
     MissingResponse,
@@ -58,6 +59,11 @@ pub enum FormatError {
     Convert(domain::bot::graph::ConvertError),
     #[error("étiquette invalide")]
     Tag,
+    #[error("produit ou priorité invalide")]
+    Filing,
+    /// Bloc Lien ou Vidéo.
+    #[error("adresse d'un lien ou d'une vidéo invalide")]
+    Address,
     /// Graphe : champ absent, ou présent alors qu'il n'est pas de cette sorte de bloc ou de parcours.
     #[error("champs incohérents avec la sorte du bloc ou du parcours")]
     Fields,

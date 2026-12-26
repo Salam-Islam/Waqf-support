@@ -1,5 +1,6 @@
 //! P5-T1e7 : comparaison de deux graphes du bot (BOT §6 et §16), en codes et identifiants seulement. Textes inventés.
 
+use domain::bot::graph::Filing;
 use domain::bot::graph::{
     AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphChange,
     GraphDraft, GraphOp, Skip, TextOf, Trigger, compare,
@@ -237,7 +238,7 @@ fn with_sub() -> Vec<Flow> {
     let mut all = flows();
     *kind_of(&mut all, 6) = BlockKind::Message { text: text("Bonjour."), next: Some(b(8)) };
     if let Some(default) = all.get_mut(1) {
-        default.blocks.push(block(8, BlockKind::Mark { tag: tag(1), next: Some(b(9)) }));
+        default.blocks.push(block(8, BlockKind::Mark { set: Filing::Tag(tag(1)), next: Some(b(9)) }));
         default.blocks.push(block(9, BlockKind::GoTo { flow: f(3), exits: vec![Some(b(7))] }));
     }
     all.push(Flow {
@@ -261,7 +262,7 @@ fn ac_p5_t1_graph_compare_sub_flows() {
     assert_eq!(after(&|_| {}), []);
     // Autre étiquette ; sortie renommée ; deux sorties : l'appel et la fin changent avec.
     assert_eq!(
-        after(&|all| *kind_of(all, 8) = BlockKind::Mark { tag: tag(2), next: Some(b(9)) }),
+        after(&|all| *kind_of(all, 8) = BlockKind::Mark { set: Filing::Tag(tag(2)), next: Some(b(9)) }),
         [GraphChange::Kind(b(8))]
     );
     assert_eq!(
@@ -339,7 +340,7 @@ fn any_kind() -> impl Strategy<Value = BlockKind> {
                 }
                 kind
             }
-            5 => BlockKind::Mark { tag: tag(r), next: x.map(b) },
+            5 => BlockKind::Mark { set: Filing::Tag(tag(r)), next: x.map(b) },
             6 => BlockKind::GoTo { flow: f(2 + r), exits: list.iter().map(|t| t.map(b)).collect() },
             _ => BlockKind::SubEnd { exit: list.len() - 1 },
         },
