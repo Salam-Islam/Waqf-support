@@ -148,6 +148,13 @@ fn ac_p5_t15_filing_follows_the_replayed_path() {
     assert_eq!(early.filed, Filed::default());
     assert_eq!(Joined::parse(None, std::iter::empty()).check(draft(kinds()).graph(), team()).filed, Filed::default());
     assert_eq!(sent.unverified().filed, Filed::default());
+    // Le parcours s'ouvre sur le formulaire : aucun bouton touché, et pourtant un chemin. Une suite illisible n'en est pas un.
+    let mut direct = kinds();
+    direct[0] = BlockKind::Start { next: Some(b(3)) };
+    let direct = draft(direct);
+    let opened = |path| Joined::parse(path, std::iter::empty()).check(direct.graph(), team()).filed;
+    assert_eq!(opened(None), all(&[1]));
+    assert_eq!(opened(Some("?")), Filed::default());
 }
 
 /// Lien hors de la liste du jour, produit retiré, étiquette archivée, texte manquant : pas prêt.

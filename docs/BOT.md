@@ -535,8 +535,8 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
   un libellé neufs demandent la deuxième personne, comme un lien dans une réponse.
 - **Classer** : le classement se déduit de la suite des sorties rejouée par le serveur, jamais de ce que dit la page ; sans chemin vérifié, aucun
   classement. Chaque étiquette une fois ; le dernier produit et la dernière priorité du chemin l'emportent, et le produit choisi par la personne
-  passe avant celui du bot. Appliqué à la création, avant la répartition, au nom du système. Une étiquette archivée depuis est oubliée : la demande
-  est créée quand même. Un renvoi garde le classement du premier envoi.
+  passe avant celui du bot. Appliqué à la création, avant la répartition, au nom du système. Une étiquette fusionnée depuis cède la place à celle
+  qui la remplace ; une étiquette archivée ou un produit retiré s'oublie : la demande est créée quand même. Un renvoi garde le classement du premier envoi.
 - **Article** : seul bloc dont le contenu n'est pas figé. Titre et résumé sont relus à part du bot gardé en mémoire (10 s au plus), et comptés à
   leur longueur maximale dans le poids de la page : corriger un article ne peut jamais éteindre le bot. Le dépublier prévient la personne que le bot le
   cite ; sa carte disparaît alors, le reste du parcours demeure, et « À faire » le signale. Centre d'aide éteint : la carte ne s'affiche pas.

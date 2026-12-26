@@ -6,14 +6,15 @@ use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
+use domain::bot::graph::Filed;
 use domain::bot::graph::joined::Joined;
 use domain::contact_form::{
     ContactMessage, ContactMessageError, DisposableDomains, DomainListError, IdempotencyKey, Refusal, Submission,
 };
-use domain::conversation::Actor;
-use domain::decide::Event;
+use domain::conversation::{Actor, Priority};
+use domain::decide::{Event, State, apply};
 use domain::proof_of_work::{ChallengeCrypto, Difficulty, ProofError, issue, verify};
-use domain::{ConversationId, EmailError, Locale, Timestamp, limits};
+use domain::{ConversationId, EmailError, Locale, TagId, Timestamp, limits};
 use proptest::prelude::*;
 
 const NONCE: [u8; 16] = [7; 16];
@@ -389,6 +390,28 @@ fn ac_p3_t1_admitted_request_opens_as_system() {
         assert_eq!(set.map(|d| d.events().to_vec()), language.map(|to| vec![Event::LanguageChanged { to }]));
         assert!(set.is_none_or(|d| d.expected_version() == Some(opening.version)));
     }
+}
+
+/// Le classement du bot ne bloque jamais la demande : étiquettes en trop et priorité déjà posée s'oublient, le reste est posé.
+#[test]
+fn ac_p5_t15_filing_never_blocks_the_request() {
+    let id = ConversationId::parse("01900000-0000-7000-8000-000000000001").unwrap();
+    let request = admit(|_| ()).unwrap();
+    let opening = request.open(id, now()).unwrap();
+    let State::Opened(opened) = apply(&State::NotOpened, opening.opened.events()).unwrap() else { panic!("ouverte") };
+    let tag = |n: usize| TagId::parse(&format!("01900000-0000-7000-8000-{n:012}")).unwrap();
+    let tags: Vec<TagId> = (0..=limits::MAX_TAGS_PER_CONVERSATION).map(tag).collect();
+    let filed = |priority| Filed { tags: tags.clone(), product: None, priority: Some(priority) };
+    let posed: Vec<Event> =
+        tags[..limits::MAX_TAGS_PER_CONVERSATION].iter().map(|tag| Event::Tagged { tag: *tag }).collect();
+    let events = |filed: &Filed| {
+        let done = request.file(*opened.clone(), filed, now()).unwrap();
+        assert!(done.iter().all(|decided| decided.actor() == Actor::System));
+        done.iter().flat_map(|decided| decided.events().to_vec()).collect::<Vec<_>>()
+    };
+    assert_eq!(events(&filed(Priority::Normal)), posed);
+    let high = [Event::PriorityChanged { to: Priority::High }];
+    assert_eq!(events(&filed(Priority::High)), [posed, high.to_vec()].concat());
 }
 
 #[test]

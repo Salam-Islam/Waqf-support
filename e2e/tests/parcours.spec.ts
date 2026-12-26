@@ -196,10 +196,10 @@ async function outside(page: Page, info: TestInfo, lang: Lang, words: { read: st
   const line = (url: string, text: string, site: string) => `<p><a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a> <small dir="ltr">${site}</small></p>`;
   const lines = line("https://example.org/aide", words.read, "example.org") + line("https://www.youtube.com/watch?v=dQw4w9_Wg-Q&#38;t=90s", words.watch, "YouTube (1:30)");
   await page.context().route("https://example.org/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Aide</title>" }));
-  await page.route("**/w/v1/bot?*", async (route) => {
+  await page.route(/\/w\/v1\/bot\?/, async (route) => {
     const response = await route.fetch();
-    // Le premier écran porte déjà un message : les lignes suivent dans le même bloc.
-    await route.fulfill({ response, body: (await response.text()).replace(/(<section class="ecran"[^>]*><div id="s\d+">.*?)<\/div>/gs, `$1${lines}</div>`) });
+    const body = (await response.text()).replace('<h2 id="t0">', `<div id="s0">${lines}</div><h2 id="t0">`);
+    await route.fulfill({ response, body });
   });
   const { w, problems, shown, field, title, link } = await bot(page, lang);
   for (const [width, colorScheme] of [[1440, "light"], [390, "dark"]] as const) {

@@ -212,7 +212,7 @@ async fn ac_p2_t24_without_the_read_role_the_page_says_so() -> R {
 }
 
 /// Littéraux en forme de code (`a.b`) qui ne sont pas des actions du journal.
-const NOT_ACTIONS: [&str; 7] = [
+const NOT_ACTIONS: [&str; 8] = [
     "agent.prenom",
     "contact.prenom",
     "conversation.numero", // variables de réponse type
@@ -220,6 +220,7 @@ const NOT_ACTIONS: [&str; 7] = [
     "agent.recovery_codes",
     "agent.sessions_revoked", // clés d'alerte de l'outbox
     "header.from",            // en-tête d'email
+    "youtu.be",               // site de vidéos
 ];
 /// Fins de noms de fichiers et de domaines.
 const NOT_CODES: [&str; 8] = ["html", "toml", "json", "jsonl", "css", "list", "org", "com"];

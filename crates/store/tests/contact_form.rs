@@ -1295,7 +1295,7 @@ async fn ac_p5_t15_followed_path_files_the_request() -> TestResult {
     let both = vec!["Tagged system".to_owned(), "PriorityChanged system".to_owned()];
     let nothing = (vec![], normal, None, vec![]);
     let all = (tag, high.clone(), clock.clone(), both.clone());
-    assert_eq!(sent(1, told(1, from(), "0", &[])?).await?, all);
+    assert_eq!(&sent(1, told(1, from(), "0", &[])?).await?, &all);
     assert_eq!(sent(2, told(2, from(), "1", &[])?).await?, nothing, "autre branche");
     assert_eq!(sent(3, told(3, from(), "0.0", &[])?).await?, nothing, "suite forgée");
     // Le produit choisi par la personne passe avant ; inconnu du catalogue, il laisse la place à celui du bot.
@@ -1306,8 +1306,30 @@ async fn ac_p5_t15_followed_path_files_the_request() -> TestResult {
     };
     assert_eq!(sent(4, chose(4, "tableau")?).await?.2.as_deref(), Some("tableau"));
     assert_eq!(sent(5, chose(5, "inconnu")?).await?.2, clock);
+    // Un parcours qui s'ouvre sur le formulaire classe sans qu'aucun bouton soit touché ; la priorité y est déjà normale.
+    let mut direct = submission(8, Some(format!("{mark}.2.15.0.b")), "", &[])?;
+    direct.joined = Joined::parse(None, []);
+    let direct = direct.admit(&DisposableDomains::default(), &Easy)?;
+    assert_eq!(sent(8, direct).await?, (all.0, "normal".to_owned(), clock.clone(), both[..1].to_vec()), "sans bouton");
+    // Fusionnée depuis, l'étiquette laisse la place à celle qui la remplace ; celle-ci archivée à son tour, rien.
+    let kept = "0193b5f0-0000-7000-8000-0000000000c2";
+    sqlx::query("INSERT INTO tags (id, slug, label, color) VALUES ($1::uuid, 'pannes', '{\"fr\":\"P\",\"ar\":\"P\",\"en\":\"P\"}', '#112233')")
+        .bind(kept)
+        .execute(&admin)
+        .await?;
+    sqlx::query("UPDATE tags SET archived_at = now(), merged_into = $1::uuid WHERE slug = 'panne'")
+        .bind(kept)
+        .execute(&admin)
+        .await?;
+    assert_eq!(
+        sent(9, told(9, from(), "0", &[])?).await?,
+        (vec![kept.to_owned()], high.clone(), clock, both.clone()),
+        "fusionnée"
+    );
     sqlx::query("UPDATE tags SET archived_at = now()").execute(&admin).await?;
-    assert_eq!(sent(6, told(6, from(), "0", &[])?).await?, (vec![], high, clock, both[1..].to_vec()), "archivée");
+    sqlx::query("UPDATE catalogue_items SET retired = true").execute(&admin).await?;
+    let priority = (vec![], high, None, both[1..].to_vec());
+    assert_eq!(sent(6, told(6, from(), "0", &[])?).await?, priority, "étiquette archivée, produit retiré");
     sqlx::query("UPDATE bot_live SET state = 'stopped'").execute(&admin).await?;
     assert_eq!(sent(7, told(7, from(), "0", &[])?).await?, nothing, "bot arrêté");
     Ok(())

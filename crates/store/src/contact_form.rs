@@ -10,7 +10,7 @@ use domain::catalogue::CatalogueCode;
 use domain::contact_files::ContactFile;
 use domain::contact_form::{AdmittedRequest, IdempotencyKey};
 use domain::proof_of_work::SolvedChallenge;
-use domain::{ConversationId, EmailAddress, Locale, MailboxId, Timestamp, limits};
+use domain::{ConversationId, EmailAddress, Locale, MailboxId, TagId, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
@@ -110,7 +110,8 @@ where
         put().await?;
         attachments::insert(&mut tx, &message, &stored, now).await?;
     }
-    // Après les fichiers : l'agent choisi n'attend pas leur rangement pour changer sa présence.
+    // Après les fichiers : ni l'étiquette ni l'agent choisi n'attendent leur rangement. Le classement d'abord, la répartition le lit.
+    file(&mut tx, request, &judged.told.filed, conversation, now).await?;
     routing::give(&mut tx, conversation, now, |opened, to| request.route(opened, to, now)).await?;
     let mut acked = Acked::Not;
     if let Some((mailbox, to)) = ack {
@@ -204,7 +205,7 @@ struct Opened {
 /// `contact_emails`. Puis la demande, ses événements et le message. La demande appartient à
 /// la boîte `ack_from`, si elle est activée ; sinon elle existe quand même, sans boîte ni accusé. Un produit que le
 /// catalogue ne connaît pas s'oublie ; retiré depuis l'ouverture de la page, il reste. Celui que la personne a choisi passe avant
-/// celui du bot. Un parcours du bot forgé ou périmé
+/// celui du bot, qui s'oublie s'il est retiré. Un parcours du bot forgé ou périmé
 /// s'oublie aussi ; les réponses au bot que ce parcours n'explique pas, de même, et la demande le dit.
 async fn open(
     tx: &mut PgConnection,
@@ -233,7 +234,7 @@ async fn open(
                                     bot_version, bot_from, bot_answers_lost)
          VALUES ($1::uuid, $2::uuid, 'widget', 'open', 'epoch'::timestamptz + $3::bigint * interval '1 microsecond', $4,
                  $5::uuid, coalesce((SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $6),
-                                   (SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $10)), $7, $8, $9)",
+                                   (SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $10 AND NOT retired)), $7, $8, $9)",
     )
     .bind(&id)
     .bind(&contact)
@@ -253,7 +254,6 @@ async fn open(
         let change = Change { decided, now, outbox: &[], audit: None };
         write_change(tx, change, AuditActor::System, opening.version).await?;
     }
-    file(tx, request, &judged.told.filed, conversation, now).await?;
     let message: String = sqlx::query_scalar(
         "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, language, created_at)
          VALUES ($1::uuid, 'inbound', $2::uuid, $3, $4, 'epoch'::timestamptz + $5::bigint * interval '1 microsecond')
@@ -273,7 +273,8 @@ async fn open(
 }
 
 /// Étiquettes et priorité des blocs « Classer » du parcours (P5-T15e), avant la répartition, qui les regarde. Une étiquette
-/// archivée depuis la mise en ligne s'oublie : la demande, elle, est créée.
+/// fusionnée depuis la mise en ligne cède la place à celle qui la remplace, comme dans les règles de répartition ; archivée, elle
+/// s'oublie. La demande, elle, est créée.
 async fn file(
     tx: &mut PgConnection,
     request: &AdmittedRequest,
@@ -286,12 +287,14 @@ async fn file(
         let wanted: Vec<String> = filed.tags.iter().map(|tag| tag.as_uuid().to_string()).collect();
         // Verrou jusqu'au COMMIT, dans l'ordre des identifiants : un archivage concurrent attend.
         let active: Vec<String> = sqlx::query_scalar(
-            "SELECT id::text FROM tags WHERE id = ANY($1::uuid[]) AND archived_at IS NULL ORDER BY id FOR SHARE",
+            "SELECT id::text FROM tags WHERE id IN (SELECT coalesce(merged_into, id) FROM tags WHERE id = ANY($1::uuid[]))
+               AND archived_at IS NULL ORDER BY id FOR SHARE",
         )
         .bind(&wanted)
         .fetch_all(&mut *tx)
         .await?;
-        filed.tags.retain(|tag| active.contains(&tag.as_uuid().to_string()));
+        filed.tags =
+            active.iter().map(|id| TagId::parse(id).map_err(|_| RepoError::Corrupt)).collect::<Result<_, _>>()?;
     }
     if filed.tags.is_empty() && filed.priority.is_none() {
         return Ok(());

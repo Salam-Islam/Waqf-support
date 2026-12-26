@@ -37,10 +37,11 @@ pub struct Told {
 }
 
 impl Joined {
-    /// `path` : codes de [`Tap::code`] séparés par un point ; `answers` : numéro de la question et saisie, `None` si l'élément
+    /// `path` : codes de [`Tap::code`] séparés par un point, `None` si le visiteur n'a rien touché (le parcours s'ouvre sur le
+    /// formulaire) ; `answers` : numéro de la question et saisie, `None` si l'élément
     /// reçu n'en était pas une. Au plus `BOT_PATH_QUESTIONS_MAX` réponses, la première de chaque question.
     pub fn parse(path: Option<&str>, answers: impl IntoIterator<Item = Option<(u32, String)>>) -> Self {
-        let mut joined = Self { taps: path.and_then(taps), ..Self::default() };
+        let mut joined = Self { taps: path.map_or_else(|| Some(Vec::new()), taps), ..Self::default() };
         for answer in answers {
             let known = |id: BlockId| joined.answers.iter().any(|(kept, _)| *kept == id);
             match answer.and_then(|(id, text)| Some((BlockId::new(id).ok()?, text))) {
