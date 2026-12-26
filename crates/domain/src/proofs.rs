@@ -299,8 +299,10 @@ fn kani_pending_only_after_send() {
 /// n'est entré depuis la mise en file, sauf spam ou fermé, et ne change jamais le statut sinon. Un échec laisse toujours
 /// la demande ouverte, sauf spam ou fermé. La preuve porte sur les commandes acceptées ; qu'elles ne soient jamais refusées
 /// (hors version au maximum) est vérifié par `prop_pending_only_after_send`. Preuve à part : réunies, elles approchaient la limite de temps du job de CI.
+/// Solveur kissat : le solveur par défaut prenait 7,6 Go et arrêtait le runner selon l'ordre des symboles ; ici 3,2 Go.
 #[kani::proof]
 #[kani::unwind(21)]
+#[kani::solver(kissat)]
 fn kani_send_outcome_status() {
     let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
     let status = before.status;
