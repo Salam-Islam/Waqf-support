@@ -390,6 +390,8 @@ l'association.
 
 ## 16. Éditeur à canevas et plusieurs parcours (17 déc. 2026, ADR 0019)
 
+> Complétée et en partie remplacée par la §17 (26 déc. 2026) : questions au visiteur, images, articles, liens, aperçu permanent, ordre de livraison.
+
 Le 17 décembre, le propriétaire a validé un éditeur visuel (décisions W1 à W8, `DECISIONS.md`). Il **remplace la règle 1 de la §1** (le plan
 indenté devient une des deux vues d'un graphe borné) et les lignes « Dessin à flèches modifiable » et « Glisser-déposer » de la §14. Tout le
 reste de ce document (versions, mise en ligne, urgence, droits, chiffres, règles de texte) s'applique sans changement. Les §3, §4, §5 et §13
@@ -464,3 +466,142 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 | W6 | Sur téléphone, le canevas se lit ; on modifie par la vue Plan |
 | W7 | Profondeur maximale d'un parcours : 12 blocs |
 | W8 | Remplacé le 24 déc. 2026 : le bot en ligne d'abord, avec la vue Plan ; le canevas (lecture, puis modification) ensuite |
+
+## 17. Éditeur modulaire (26 déc. 2026, ADR 0027)
+
+Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librement, « comme Intercom et les autres », avec l'aperçu. Cette section
+**l'emporte sur les §2, §3, §13, §14 et §16** quand elles disent autre chose. Tout ce chapitre est **Prévu**.
+
+### Ce que l'étude des autres outils change
+
+| Constat | Ce que nous faisons |
+|---|---|
+| Intercom : l'aperçu demande d'enregistrer et de corriger d'abord toutes les erreurs ([aide](https://www.intercom.com/help/en/articles/6611595-using-the-bot-builder)) | Aperçu toujours ouvert à côté, qui suit chaque geste, même sur un parcours inachevé |
+| Intercom : versions et retour arrière arrivés en [mars 2026](https://www.intercom.com/changes/en/134017-workflow-version-history-and-rollback) seulement ; le journal ne dit pas ce qui a changé ([demande](https://community.intercom.com/ideas/more-granular-information-in-change-log-15613)) | Annuler et refaire (50 gestes), versions figées, liste de ce qui change bloc par bloc |
+| Intercom : un collègue peut écraser le travail d'un autre, pas de relecture avant la mise en ligne ([demande](https://community.intercom.com/ideas/better-more-collaborative-workflow-edit-process-8273)) | Conflit dit sans perte, page « Relire et mettre en ligne », deuxième personne pour un changement à risque |
+| Intercom : un très grand parcours peut ne plus s'enregistrer ([rapport](https://community.intercom.com/workflows-7/workflow-not-saving-or-setting-live-13623)) | Bornes connues d'avance ; chaque geste s'enregistre seul |
+| Landbot : page encombrée quand le parcours grandit ([avis](https://wotnot.io/blog/landbot-review), écrit par un concurrent) | « Ranger », vue en liste, sous-parcours, conseil au-delà de 80 blocs |
+| Typebot : relier les blocs et régler les variables déroute au début ([avis](https://www.capterra.com/p/233968/Typebot/reviews/)) | « + » sur chaque sortie, menu « Où ça mène », bouton « Insérer : Prénom » au lieu d'un code à taper |
+| Visiteurs : l'absence d'accès facile à une personne est un des premiers motifs d'agacement ([Berkeley](https://cmr.berkeley.edu/2026/04/chatbot-frustration-is-real-hidden-costs-and-best-practices/)) ; ils n'aiment pas taper ce qu'un bouton peut dire ([NN/g](https://www.nngroup.com/articles/chatbots/)) | « Écrire à l'équipe » sur chaque écran ; boutons d'abord, question seulement si l'équipe a besoin de la valeur |
+
+### Blocs
+
+| Bloc | Ce que règle l'équipe | Ce que voit le visiteur |
+|---|---|---|
+| Message | Texte par langue | Le texte, avec l'écran suivant |
+| Question | Intitulé par langue, nom de la réponse, type, mot de remplacement, « on peut passer » | Un champ, « Continuer », « Passer » |
+| Boutons | Texte, 2 à 9 boutons, leur ordre, où mène chacun | Les boutons |
+| Image | Fichier, description par langue (obligatoire) | L'image nettoyée, chargée seulement à son écran |
+| Article | Un article publié du centre d'aide | Titre et résumé dans sa langue, lien vers l'article |
+| Vidéo | Titre par langue, adresse YouTube, début en secondes | Titre et « YouTube » ; s'ouvre ailleurs, sans lecteur ni traceur |
+| Lien | Texte par langue, site de la liste autorisée, page | Le texte et le site où il mène |
+| Réponse | Réponse de la bibliothèque | Le texte, « C'est réglé » |
+| Écrire à l'équipe | Phrase d'accompagnement facultative | Le formulaire, sur la même page |
+| Ajouter à une liste | La liste, le remerciement par langue | Ce qu'il va envoyer, « Envoyer », puis le remerciement ; aucune demande |
+| Classer la demande | Étiquette, thème, produit ou priorité (la répartition suit l'étiquette, F-COLLAB-6) | Rien |
+| Aller à, Fin de sous-parcours | §16 | Rien |
+
+- **Bien formé** : 12 écrans et 40 blocs au plus sur un chemin (remplace les 12 blocs de la §16) ; 5 questions au plus sur un chemin, chacune
+  posée une seule fois, sous-parcours dépliés ; nom de réponse de 30 caractères, unique dans le bot ; texte court de 120 caractères,
+  texte long de 1 000, email comme au formulaire, nombre et identifiant de 10 chiffres, dans toutes les écritures de chiffres.
+- **Prêt** : un bloc « Ajouter à une liste » vient après une question au moins, et sa liste n'est pas archivée ; une réponse n'est insérée que dans un bloc placé après sa question ; image copiée et saine, décrite dans chaque langue servie ;
+  article publié dans chaque langue servie ; lien dans la liste du jour.
+- Un texte cite une réponse par le numéro de sa question, jamais par son nom : renommer ne casse rien.
+- Si un chemin arrive au texte sans passer par la question, ou si la question est passée, le mot de remplacement s'affiche ; vide est permis.
+- **Article** : seul bloc dont le contenu n'est pas figé. Titre et résumé sont relus à part du bot gardé en mémoire (10 s au plus), et comptés à
+  leur longueur maximale dans le poids de la page : corriger un article ne peut jamais éteindre le bot. Le dépublier prévient la personne que le bot le
+  cite ; sa carte disparaît alors, le reste du parcours demeure, et « À faire » le signale. Centre d'aide éteint : la carte ne s'affiche pas.
+- **Image** : même chemin que les images d'articles (`article_images`, copie par `render`). Publique si la version en marche la cite, même
+  centre d'aide éteint. Gardée tant qu'une version non caviardée, le brouillon ou un geste annulable la cite. L'envoyer demande le droit de modifier
+  le bot. Le fichier d'échange porte son identifiant, pas son contenu : importée ailleurs, elle est « à remettre ».
+  Ajouter une image la montre en grand à la relecture : son texte n'est lu par aucune vérification.
+
+### Réponses du visiteur
+
+- Avant l'envoi, elles n'existent que dans la page. Une ligne le dit sous la première question.
+- Une question a **une seule valeur**, recopiée dans tous les écrans dépliés où elle paraît ; l'`id` d'un champ vient du rang de l'écran.
+- Champs hors de tout formulaire, `autocomplete` éteint : Entrée vaut « Continuer », et rien ne peut finir dans une adresse. « Continuer » refuse un
+  format faux avant de suivre le lien.
+- La page tient la suite des sorties prises (40 au plus). « Retour au début » et le retour du navigateur la raccourcissent ; les réponses d'une
+  branche quittée ne partent pas.
+- Quitter la page ou changer de langue avec des réponses tapées avertit, comme le formulaire le fait pour le message.
+- À l'envoi, le formulaire les montre ; la personne peut en retirer une. Elles comptent dans l'empreinte qui reconnaît un renvoi.
+- L'agent les voit en tête de la demande, « déclarées par le visiteur », comme du texte. Elles suivent la demande : anonymisation, effacement
+  d'un contact, export d'une personne, export complet.
+- Jamais dans un journal, un compteur, une adresse, un email d'alerte ni l'objet de la demande.
+- Une réponse refusée par le serveur ne bloque pas la demande : elle est écartée, et l'agent voit « une réponse n'a pas pu être lue ».
+- Bot arrêté ou version remplacée depuis plus de 24 heures pendant la visite : les réponses arrivent quand même, comme texte « non vérifié », dans
+  les mêmes bornes, sans étiquette.
+- Version caviardée depuis : la valeur reste, l'intitulé devient « question effacée ».
+
+### Listes sans demande
+
+Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, une offre d'aide. L'équipe crée ses listes (20 au plus) et leur nom.
+
+- Une **entrée** garde les réponses du parcours, la langue, la date, le bloc et la version suivis, et un état : nouvelle, retenue, faite, écartée.
+- L'écran **Listes** : filtrer par état, chercher, regrouper les doublons (l'entrée gardée dit combien de personnes l'ont demandée), note interne,
+  supprimer, exporter en CSV (formules neutralisées). Pas d'échéance, pas d'assignation, pas d'alerte : le nombre de nouvelles se lit dans l'écran.
+- **« En faire une demande »** si la personne a laissé un email : même création qu'au formulaire, adresse non vérifiée.
+- L'écran d'envoi rappelle « Vous attendez une réponse ? Écrire à l'équipe », pour qu'une demande d'aide ne se perde pas dans une liste.
+- Envoi public : preuve de travail et champ piège du formulaire, mais **compteurs séparés**, par IP et en tout : une vague d'idées ne ferme jamais
+  le formulaire. Un renvoi ne crée qu'une entrée.
+- La liste grandit sans fin, par pages. Effacer ou exporter une personne cherche aussi ses entrées par email et prend toutes leurs réponses.
+  Sinon l'email s'efface 24 mois après l'envoi, une entrée faite ou écartée 36 mois après ce geste ; une idée ouverte reste. Un administrateur peut
+  chercher un nom dans les textes pour répondre à une demande d'effacement.
+  La politique de confidentialité le dit avant la mise en ligne.
+- Droits : D2 pour lire et traiter, le droit de modifier le bot pour créer ou archiver une liste.
+
+### Rien de perdu depuis Intercom
+
+| Intercom | Chez nous |
+|---|---|
+| Message, boutons, collecte de données, parcours réutilisable, article, image | Blocs ci-dessus |
+| Étiqueter, priorité, données de la conversation | « Classer la demande » |
+| Assigner | Règles de répartition sur l'étiquette (P1-T13) ; une seule règle, au même endroit pour l'email et le bot |
+| Délai de réponse affiché, heures d'ouverture | Phrase du bloc « Écrire à l'équipe » ; branche selon les heures avec le bloc Condition (W4) |
+| Relance et clôture d'une demande sans réponse | F-CONV-4, hors du bot |
+| Note de satisfaction | P2-T15 |
+| Ticket sans réponse attendue | « Ajouter à une liste » |
+| Fin (IA) | P7 |
+| Attendre, mettre en pause | Sans objet : le parcours ne garde personne en ligne |
+| Appel d'un service extérieur, visite guidée, GIF animé | Non : fuite de données ou poids, sans besoin exprimé |
+
+La liste exacte de ce que l'ancien bot utilise se vérifie sur l'export privé, hors du dépôt, avant P5-T9 : rien ne passe en ligne tant qu'une
+fonction utilisée n'a ni équivalent ni abandon décidé.
+
+### Fiable par construction
+
+- **Le serveur décide.** L'éditeur envoie un geste, `domain` l'accepte ou le refuse, l'écran affiche le résultat. Les gestes partent un par un, dans
+  l'ordre, avec la révision lue et un identifiant : une coupure ou un double clic ne perd et ne double rien. « Enregistré » ne s'affiche qu'après
+  la réponse ; sinon « Pas encore enregistré », et la saisie reste.
+- **Un bloc se décrit à un seul endroit** (`BlockKind`) : le compilateur refuse un nouveau type tant que chaque règle, écran, comparaison, export et
+  réglage ne le traite pas. Les « autres cas » par défaut qui existent encore dans le code se retirent d'abord (P5-T15a).
+- **Changements à risque** (deuxième personne, V1) : question, lien, vidéo, image et liste d'arrivée ajoutés ou modifiés.
+- **Insérer** un bloc entre deux autres et **retirer** un bloc en raccordant sont un seul geste chacun, avec son inverse exact. Si une collègue a
+  changé un bloc touché depuis, « Annuler » est refusé en la nommant, sans rien perdre.
+- **Un seul rendu** pour l'aperçu et le public.
+- **Preuves et essais** : suites de gestes au hasard (jamais de graphe illisible, annuler revient au départ, format aller-retour identique) ;
+  chaque parcours permis finit et garde un accès à l'équipe (K10) ; navigateur en français et en arabe, clavier, téléphone, coupure
+  réseau, deux personnes à la fois ; chaque bug trouvé devient d'abord un test.
+
+### Écran
+
+- **Quatre zones** à partir de 1180 px : ajouter, la page des blocs, régler le bloc choisi, « Ce que voit le visiteur ». En dessous : trois onglets
+  Blocs, Régler, Essayer. Sur téléphone, « Blocs » s'ouvre sur la vue en liste (W6).
+- **Ajouter** : cliquer (le bloc se relie à la sortie libre du bloc choisi), glisser, ou « + » sur une sortie. Ajouté entre deux blocs, il s'y insère.
+- **Relier** : tirer un point vers un bloc, ou « Où ça mène ». Un lien qui ferait tourner en rond est refusé, avec la raison.
+- **Supprimer** ne demande rien : « Annuler » le remet. Un bloc à une seule suite se retire sans casser le chemin.
+- **Erreurs** écrites sur le bloc même et dans son réglage. Elles n'empêchent ni d'enregistrer ni d'essayer, seulement de mettre en ligne.
+- **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
+  page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit.
+- **Maquette** utilisable : <https://claude.ai/artifact/SadA1nsvQeG6kNuReyye9L>. Elle fixe les gestes ; l'habillage suit `design/DIRECTION.md`.
+
+### Décisions du 26 décembre 2026
+
+| N° | Décision |
+|---|---|
+| W9 | Le visiteur peut saisir des informations (remplace W5) : types fermés, 5 au plus, envoyées seulement avec sa demande |
+| W10 | Blocs Image, Article, Vidéo et Lien |
+| W11 | Aperçu toujours visible, même sur un parcours inachevé |
+| W13 | Listes sans demande : une idée est rangée et remerciée, sans ticket |
+| W12 | L'éditeur complet avant la mise en ligne du bot (remplace l'ordre du 24 décembre) ; un seul essai avec l'équipe, juste avant (remplace les essais par palier, V2) |
