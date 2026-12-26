@@ -525,7 +525,9 @@ async fn ac_p5_t4_agent_reads_the_bot_journey() -> R<()> {
              VALUES ('0190a8f0-0000-7000-8000-00000000000a', 'kb@example.org', 'A', 'agent');
            INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, author_id, created_at)
              VALUES (2, 'publish', '{fr}', '{"format":2,"flows":[{"id":1,"name":"Direct","kind":"default","blocks":[{"id":1,"type":"start","next":2},{"id":2,"type":"team"}]}],"responses":[]}',
-                     sha256('direct'), sha256('deux'), '0190a8f0-0000-7000-8000-00000000000a', to_timestamp(0))"#,
+                     sha256('direct'), sha256('deux'), '0190a8f0-0000-7000-8000-00000000000a', to_timestamp(0)),
+                    (3, 'publish', '{en,fr}', '{"format":2,"flows":[{"id":1,"name":"Langues","kind":"default","blocks":[{"id":1,"type":"start","next":2},{"id":2,"type":"buttons","text":{"en":"What?","fr":"Quoi ?"},"buttons":[{"label":{"en":"Account","fr":"Compte"},"next":3},{"label":{"en":"Other","fr":"Autre"},"next":3}]},{"id":3,"type":"team"}]}],"responses":[]}',
+                     sha256('langues'), sha256('trois'), '0190a8f0-0000-7000-8000-00000000000a', to_timestamp(0))"#,
     )
     .execute(&pool)
     .await?;
@@ -546,9 +548,11 @@ async fn ac_p5_t4_agent_reads_the_bot_journey() -> R<()> {
             (Some("1.9.0.w"), None),
             // Version 2 : le parcours mène droit à l'équipe.
             (Some("1.2.0.b"), Some("<bdi lang=\"fr\">Début du parcours</bdi>")),
+            // Version 3 : deux langues servies, celle de l'agent se lit.
+            (Some("1.3.0.b"), Some("<bdi lang=\"fr\">Compte</bdi>")),
         ] {
             sqlx::query(
-                "UPDATE conversations SET bot_version = CASE WHEN $1 = '1.2.0.b' THEN 2 WHEN $1::text IS NOT NULL THEN 1 END, bot_from = $1",
+                "UPDATE conversations SET bot_version = CASE WHEN $1 = '1.2.0.b' THEN 2 WHEN $1 = '1.3.0.b' THEN 3 WHEN $1::text IS NOT NULL THEN 1 END, bot_from = $1",
             )
             .bind(from)
             .execute(&pool)
