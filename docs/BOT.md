@@ -648,9 +648,12 @@ autorisés se remplit avant l'import.
 ### Écran
 
 - **Existe** (P5-T11b, `/bot`, lecture seule, `CanFollowBot`) : un parcours dessiné, un lien par parcours au-dessus ; blocs en HTML et liens en SVG,
-  placés par `web::bot_canvas` à partir de `layout` ; défilement de la page elle-même (molette, doigts, flèches), glisser à la souris, zoom de 25 à
+  placés par `web::bot_canvas` à partir de `layout` ; défilement de la page elle-même (molette, doigts), glisser à la souris, zoom de 25 à
   200 % (boutons, Ctrl et molette), « Tout voir », mini-carte, texte seul en grand sous 50 %. Une sorte de bloc ajoutée à `BlockKind` se dessine
-  avec son texte et ses sorties ; seuls son nom et son icône sont à donner (`face`). Sans script, une liste. Pas encore : choisir un bloc, positions enregistrées.
+  avec son texte et ses sorties ; seuls son nom et son icône sont à donner (`face`). Sans script, une liste. **Clavier** (P5-T11c) : un seul arrêt de tabulation ; vers l'avant, le bloc
+  suivant (le dernier pris) ; vers l'arrière, celui d'où l'on vient ; haut et bas, les autres sorties du même bloc ; Début (Home), le premier bloc ;
+  un bloc que rien n'atteint est à côté du Début ; avant et arrière s'inversent en arabe. Un lecteur d'écran lit tout le bloc et où mène chaque
+  sortie. Pas encore : choisir un bloc, positions enregistrées.
 - **Quatre zones** à partir de 1180 px : ajouter, la page des blocs, régler le bloc choisi, « Ce que voit le visiteur ». En dessous : trois onglets
   Blocs, Régler, Essayer. Sur téléphone, « Blocs » s'ouvre sur la vue en liste (W6).
 - **Ajouter** : cliquer (le bloc se relie à la sortie libre du bloc choisi), glisser, ou « + » sur une sortie. Ajouté entre deux blocs, il s'y insère.

@@ -1,6 +1,6 @@
 // Dessin d'un parcours du bot (P5-T11) : pose chaque bloc à la place calculée par le serveur (`web::bot_canvas`), puis
-// déplacement, zoom, « Tout voir » et mini-carte. La page défile pour de vrai (`#toile`) : molette, doigts, flèches du
-// clavier et barres de défilement marchent sans rien écrire ici. Rien n'est enregistré.
+// déplacement, zoom, « Tout voir », mini-carte, et les flèches du clavier qui suivent les liens. La page défile pour de vrai
+// (`#toile`) : molette, doigts et barres de défilement marchent sans rien écrire ici. Rien n'est enregistré.
 "use strict";
 {
   const MIN = 0.25;
@@ -21,7 +21,8 @@
     element.style.width = `${w}px`;
     element.style.height = `${h}px`;
   };
-  for (const block of drawing.querySelectorAll(".bloc")) {
+  const blocks = [...drawing.querySelectorAll(".bloc")];
+  for (const block of blocks) {
     block.style.left = `${block.dataset.x}px`;
     block.style.top = `${block.dataset.y}px`;
     block.style.height = `${block.dataset.height}px`;
@@ -60,17 +61,19 @@
     const least = Math.min(MIN, fitting());
     zoom = Math.min(MAX, Math.max(least, wanted));
     drawing.style.transform = `scale(${zoom})`;
+    drawing.style.setProperty("--zoom", zoom);
     size(world, width * zoom, height * zoom);
     drawing.toggleAttribute("data-loin", zoom < FAR);
     const after = drawing.getBoundingClientRect();
     stage.scrollBy(after.x + x * zoom - px, after.y + y * zoom - py);
     byId("zoom").textContent = `${Math.round(zoom * 100)} %`;
-    byId("zoom-out").disabled = zoom <= least;
-    byId("zoom-in").disabled = zoom >= MAX;
+    // Éteint sans `disabled`, qui ferait perdre sa place au clavier ; cliquer alors ne change rien.
+    byId("zoom-out").setAttribute("aria-disabled", zoom <= least);
+    byId("zoom-in").setAttribute("aria-disabled", zoom >= MAX);
     showMap();
   };
   const toStart = () => {
-    const start = drawing.querySelector(".bloc");
+    const [start] = blocks;
     const half = seen().w / 2;
     // Contre le bord d'où part la lecture.
     centre(drawing.dir === "rtl" ? width - half : half, Number(start.dataset.y) + Number(start.dataset.height) / 2);
@@ -119,6 +122,57 @@
   map.addEventListener("pointermove", (event) => {
     if (map.hasPointerCapture(event.pointerId)) go(event);
   });
+  // Clavier : un seul arrêt de tabulation, le bloc courant. Vers l'avant, le bloc suivant ; vers l'arrière, celui d'où l'on
+  // vient ; haut et bas, les autres sorties du même bloc. Un bloc que rien n'atteint se trouve à côté du Début.
+  const nextOf = new Map(blocks.map((block) => [block, [...new Set(block.dataset.next.split(" "))].map((id) => byId(`bloc-${id}`)).filter(Boolean)]));
+  const parentsOf = (block) => blocks.filter((other) => nextOf.get(other).includes(block));
+  const roots = blocks.filter((block) => parentsOf(block).length === 0);
+  // Par où l'on est passé : d'un bloc à celui d'où l'on vient, et d'un bloc à la dernière suite prise.
+  const [cameFrom, took] = [new Map(), new Map()];
+  const parentOf = (block) => cameFrom.get(block) ?? parentsOf(block)[0];
+  const beside = (block, by) => {
+    const row = nextOf.get(parentOf(block)) ?? roots;
+    return row[row.indexOf(block) + by];
+  };
+  const [ahead, behind] = drawing.dir === "rtl" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+  const moves = {
+    [ahead]: (block) => took.get(block) ?? nextOf.get(block)[0],
+    [behind]: parentOf,
+    ArrowUp: (block) => beside(block, -1),
+    ArrowDown: (block) => beside(block, 1),
+    Home: () => blocks[0],
+  };
+  // Avec ce rôle, un lecteur d'écran laisse passer les flèches ; le nom d'un bloc est tout ce qu'il contient.
+  stage.setAttribute("role", "application");
+  stage.setAttribute("aria-describedby", "aide-toile");
+  stage.removeAttribute("tabindex");
+  for (const block of blocks) {
+    block.tabIndex = block === blocks[0] ? 0 : -1;
+    block.setAttribute("aria-labelledby", block.id);
+  }
+  drawing.addEventListener("focusin", ({ target }) => {
+    for (const block of blocks) block.tabIndex = block === target ? 0 : -1;
+    // À la souris, le bloc est déjà sous les yeux : le déplacer gênerait un glisser.
+    if (target.matches(":focus-visible")) target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+  drawing.addEventListener("keydown", (event) => {
+    const move = moves[event.key];
+    if (!move || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    const from = event.target;
+    const to = move(from);
+    if (!to) return;
+    // Retenir le lien suivi, ou, d'une sortie à sa voisine, le bloc qui les porte.
+    if (event.key === behind) took.set(to, from);
+    const sideways = event.key === "ArrowUp" || event.key === "ArrowDown";
+    const parent = event.key === ahead ? from : sideways && parentOf(from);
+    if (parent) {
+      cameFrom.set(to, parent);
+      took.set(parent, to);
+    }
+    to.focus({ preventScroll: true });
+  });
+
   stage.addEventListener("scroll", showMap, { passive: true });
   new ResizeObserver(showMap).observe(stage);
 
