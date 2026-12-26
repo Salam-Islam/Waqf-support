@@ -13,7 +13,7 @@ use domain::conversation::Priority;
 use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
 use domain::response::{LinkParts, ResponseError};
 use domain::youtube::YouTube;
-use domain::{ArticleId, ArticleImageId, Locale, ResponseId, TagId};
+use domain::{ArticleId, ArticleImageId, BotListId, Locale, ResponseId, TagId};
 use kb::bot_format::{
     CitedResponse, FormatError, GRAPH_FORMAT, GraphExchange, OLD_GRAPH_FORMAT, graph_format, read, read_graph,
     read_graph_file, read_graph_for_compare, read_graph_plan, write_graph, write_graph_plan,
@@ -474,6 +474,36 @@ fn ac_p5_t15_article_in_the_file() {
     assert_eq!(one_block(2, good).map(|_| ()), Err(FormatError::Fields));
 }
 
+/// P5-T16b : un bloc Liste nomme sa liste par son numéro, et porte son remerciement ; rien d'autre.
+#[test]
+fn ac_p5_t16_list_in_the_file() {
+    let good = r#""type":"list","text":{"fr":"Merci !"},"list":"0193b5f0-0000-7000-8000-0000000000d1""#;
+    let last = |format: u32, fields: &str| {
+        let file = format!(
+            r#"{{"format":{format},"flows":[{{"id":1,"name":"A","kind":"default","blocks":[{{"id":1,"type":"start","next":2}},
+            {{"id":2,{fields}}}]}}],"responses":[]}}"#
+        );
+        read_graph(file.as_bytes(), &allowed(), &name())
+    };
+    let exchange = last(3, good).unwrap();
+    let list = BotListId::parse("0193b5f0-0000-7000-8000-0000000000d1").unwrap();
+    let thanks = Texts::new(vec![(Locale::parse("fr").unwrap(), Message::parse("Merci !").unwrap())]).unwrap();
+    assert_eq!(exchange.draft().graph().flows()[0].blocks[1].kind, BlockKind::List { list, thanks });
+    assert_eq!(read_graph(&write_graph(&exchange).unwrap(), &allowed(), &name()).unwrap(), exchange);
+    assert_eq!(last(2, good).map(|_| ()), Err(FormatError::Fields), "inconnu du format 2");
+    assert_eq!(one_block(3, good).map(|_| ()), Err(FormatError::Fields), "un bloc Liste finit le chemin");
+    for (fields, error) in [
+        (r#""type":"list","text":{"fr":"Merci !"}"#, FormatError::Fields),
+        (r#""type":"list","list":"0193b5f0-0000-7000-8000-0000000000d1""#, FormatError::Fields),
+        (r#""type":"list","text":{"fr":"Merci !"},"list":null"#, FormatError::Fields),
+        (r#""type":"list","text":{"fr":"Merci !"},"list":"0193B5F0-0000-7000-8000-0000000000D1""#, FormatError::List),
+        (r#""type":"list","text":{"fr":"Merci !"},"list":"Idées""#, FormatError::List),
+        (r#""type":"message","text":{"fr":"A"},"list":"0193b5f0-0000-7000-8000-0000000000d1""#, FormatError::Fields),
+    ] {
+        assert_eq!(last(3, fields).map(|_| ()), Err(error), "{fields}");
+    }
+}
+
 /// Un lien sorti de la liste refuse le fichier et la version en ligne, comme celui d'une réponse ; les changements en attente
 /// se relisent, pour le corriger.
 #[test]
@@ -503,7 +533,7 @@ fn any_op() -> impl proptest::strategy::Strategy<Value = GraphOp> {
     let id = || prop_oneof![1u32..6, 10u32..15, 20u32..23, 100u32..106];
     let text = || Texts::new(vec![(Locale::parse("fr").unwrap(), Message::parse("Suite ?").unwrap())]).unwrap();
     let label = || Texts::new(vec![(Locale::parse("ar").unwrap(), Label::parse("نعم").unwrap())]).unwrap();
-    let kind = (0usize..12, proptest::option::of(id()), proptest::option::of(id()), any::<bool>()).prop_map(
+    let kind = (0usize..13, proptest::option::of(id()), proptest::option::of(id()), any::<bool>()).prop_map(
         move |(k, x, y, swap)| {
             let button = |next: Option<u32>| Button { label: label(), next: next.map(b) };
             let (x, y) = if swap { (y, x) } else { (x, y) };
@@ -543,6 +573,10 @@ fn any_op() -> impl proptest::strategy::Strategy<Value = GraphOp> {
                 10 => {
                     let article = format!("0193b5f0-0000-7000-8000-0000000000a{}", y.unwrap_or(0) % 10);
                     BlockKind::Article { article: ArticleId::parse(&article).unwrap(), next: x.map(b) }
+                }
+                11 => {
+                    let list = format!("0193b5f0-0000-7000-8000-0000000000d{}", y.unwrap_or(0) % 10);
+                    BlockKind::List { list: BotListId::parse(&list).unwrap(), thanks: text() }
                 }
                 _ => BlockKind::Question {
                     name: AnswerName::parse(&format!("Réponse {x:?}")).unwrap(),
@@ -711,6 +745,7 @@ fn ac_p5_t15_example_is_ready() {
         responses: example.responses().iter().map(used).collect(),
         pages: vec![],
         tags: vec![],
+        lists: vec![],
         products: vec![],
         links: AllowedLinks::default(),
         images: vec![],

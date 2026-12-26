@@ -29,6 +29,7 @@ const SITE: &str = "https://www.example.org";
 const MAILBOX: &str = "aide@example.org";
 const EMAIL: &str = "nadia@example.net";
 const MESSAGE: &str = "Bonjour, je ne retrouve pas ma mosquée dans la liste.";
+const IDEA: &str = "Un rappel avant la prière.";
 const NOW: i64 = 1_796_000_000_000_000;
 
 fn settings() -> R<Settings> {
@@ -148,7 +149,23 @@ impl Desk {
     }
 
     async fn submit(&self, sending: &Sending) -> R<Got> {
-        let mut req = Request::post("/w/v1/conversations")
+        self.post("/w/v1/conversations", sending).await
+    }
+
+    /// Envoi `n` vers une liste (P5-T16b), depuis la version `mark` de `raw_listing`.
+    async fn idea(&self, n: u32, ip: &str, mark: &str) -> R<Sending> {
+        let (challenge, solution) = self.solved(n).await?;
+        let body = json!({"locale": "fr", "from": format!("{mark}.1.4.0.w"), "path": "r.r", "website": "", "challenge": challenge,
+            "solution": solution, "answers": [{"question": 2, "value": "Amina"}, {"question": 3, "value": IDEA}]});
+        Ok(Sending { ip: ip.to_owned(), origin: Some(OWN), key: Some(key(n)), body })
+    }
+
+    async fn list(&self, sending: &Sending) -> R<Got> {
+        self.post("/w/v1/entries", sending).await
+    }
+
+    async fn post(&self, uri: &str, sending: &Sending) -> R<Got> {
+        let mut req = Request::post(uri)
             .header("x-waqf-client-ip", &sending.ip)
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT_LANGUAGE, "fr");
@@ -263,7 +280,7 @@ fn no_database() -> R<PgPool> {
 #[tokio::test]
 async fn ac_p3_t1d_routes_are_404_unless_enabled() -> R<()> {
     let app = web::router(settings()?, no_database()?, Arc::new(web::SystemClock))?;
-    for (method, uri) in [("GET", "/w/v1/challenge"), ("POST", "/w/v1/conversations")] {
+    for (method, uri) in [("GET", "/w/v1/challenge"), ("POST", "/w/v1/conversations"), ("POST", "/w/v1/entries")] {
         let req = Request::builder().method(method).uri(uri).header(header::ORIGIN, OWN);
         let res = app.clone().oneshot(req.header("x-waqf-client-ip", "192.0.2.1").body(Body::empty())?).await?;
         assert_eq!(res.status(), StatusCode::NOT_FOUND, "{method} {uri}");
@@ -414,6 +431,128 @@ async fn ac_p5_t15_answers_never_block_the_request() -> R<()> {
         assert!(lost.fetch_one(&pool).await?, "{n}");
     }
     assert_eq!(requests(&pool).await?, 11);
+    Ok(())
+}
+
+async fn entries(pool: &PgPool) -> R<i64> {
+    Ok(sqlx::query_scalar("SELECT count(*) FROM bot_list_entries").fetch_one(pool).await?)
+}
+
+/// AC-BOT-25 : l'idée est rangée une fois, sans demande ni email, et la réponse n'en dit rien. Aucune boîte n'est nécessaire.
+#[tokio::test]
+async fn ac_p5_t16_idea_received_without_a_request() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mark = testkit::bot::raw_listing(&pool).await?;
+    let desk = Desk::open(pool.clone())?;
+    let idea = desk.idea(1, "192.0.2.1", &mark).await?;
+    for origin in [None, Some(SITE), Some("null"), Some("https://support.example.org.pirate.example")] {
+        let got = desk.list(&Sending { origin, ..idea.clone() }).await?;
+        assert_eq!(got.status, StatusCode::FORBIDDEN, "{origin:?}");
+        assert!(got.headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+    }
+    for _ in 0..2 {
+        let got = desk.list(&idea).await?;
+        assert_eq!((got.status, &got.body), (StatusCode::ACCEPTED, &json!({"status": "received"})));
+        assert!(got.headers.get(header::SET_COOKIE).is_none());
+        assert_eq!(got.headers.get(header::CACHE_CONTROL).ok_or("cache")?, "no-store");
+    }
+    let kept: Vec<String> =
+        sqlx::query_scalar("SELECT value FROM bot_list_answers ORDER BY rank").fetch_all(&pool).await?;
+    assert_eq!(kept, ["Amina", IDEA]);
+    let outbox: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!((requests(&pool).await?, outbox), (0, 0));
+    Ok(())
+}
+
+/// Chaque refus a son code, et n'écrit rien ; le même envoi corrigé passe ensuite.
+#[tokio::test]
+async fn ac_p5_t16_idea_refusals_write_nothing() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mark = testkit::bot::raw_listing(&pool).await?;
+    let desk = Desk::open(pool.clone())?;
+    let idea = desk.idea(1, "192.0.2.1", &mark).await?;
+    let refused = [
+        (with(&idea, "website", "https://pirate.example"), 400, "refused"),
+        (with(&idea, "list", testkit::bot::LIST), 400, "refused"),
+        (with(&idea, "from", "x"), 400, "refused"),
+        (with(&idea, "answers", json!([])), 400, "refused"),
+        (Sending { key: None, ..idea.clone() }, 400, "refused"),
+        (Sending { key: Some("court".to_owned()), ..idea.clone() }, 400, "refused"),
+        (Sending { body: json!("texte"), ..idea.clone() }, 400, "refused"),
+        (with(&idea, "solution", "x"), 400, "challenge"),
+        (with(&idea, "path", "p.r"), 409, "unlisted"),
+        (with(&idea, "path", json!({"a": 1})), 409, "unlisted"),
+        (with(&idea, "answers", json!([{"question": 2, "value": "Amina"}, null])), 409, "unlisted"),
+        (with(&idea, "from", format!("{mark}.1.3.0.w")), 409, "unlisted"),
+    ];
+    for (n, (sending, status, code)) in (0..).zip(refused) {
+        // Une IP par essai : les refus comptent aussi.
+        let got = desk.list(&Sending { ip: format!("192.0.2.{}", 10 + n), ..sending }).await?;
+        assert_eq!((got.status.as_u16(), got.code()), (status, Some(code)), "{n}");
+        assert!(!got.body.to_string().contains("Amina"));
+    }
+    // Des octets après l'envoi : ce n'est pas la page.
+    let raw = [idea.body.to_string().as_bytes(), b"\nfichier"].concat();
+    let req = Request::post("/w/v1/entries").header("x-waqf-client-ip", "192.0.2.90").header(header::ORIGIN, OWN);
+    let got = desk.send(req.header("idempotency-key", key(1)).body(Body::from(raw))?).await?;
+    assert_eq!(got.status, StatusCode::BAD_REQUEST);
+    assert_eq!(entries(&pool).await?, 0);
+    let got = desk.list(&with(&idea, "from", "0123456789abcdef.1.4.0.w")).await?;
+    let message = got.body.get("message").and_then(Value::as_str).unwrap_or_default();
+    assert!(message.contains(MAILBOX) && message.contains("Écrire à l’équipe"), "{message}");
+    assert_eq!(desk.list(&idea).await?.status, StatusCode::ACCEPTED);
+    // Le défi a servi : un autre envoi en demande un neuf, ici comme au formulaire.
+    let other = Sending { key: Some(key(2)), ..idea.clone() };
+    assert_eq!(desk.list(&other).await?.code(), Some("challenge"));
+    assert_eq!(entries(&pool).await?, 1);
+    // Pleine : un message à elle, qui n'invite pas à réessayer.
+    sqlx::query(
+        "INSERT INTO bot_list_entries (list_id, bot_version, bot_at, locale, created_at, status_since)
+         SELECT $1::uuid, 1, '1.4.0', 'fr', now(), now() FROM generate_series(1, $2)",
+    )
+    .bind(testkit::bot::LIST)
+    .bind(i32::try_from(limits::BOT_LIST_ENTRIES_MAX)? - 1)
+    .execute(&pool)
+    .await?;
+    let got = desk.list(&desk.idea(3, "192.0.2.91", &mark).await?).await?;
+    let message = got.body.get("message").and_then(Value::as_str).unwrap_or_default();
+    assert_eq!((got.status, got.code()), (StatusCode::CONFLICT, Some("list_full")));
+    assert!(message.contains(MAILBOX) && !message.contains("Réessayez"), "{message}");
+    Ok(())
+}
+
+/// Une vague d'idées ne ferme jamais le formulaire, ni l'inverse : essais par IP, puis envois gardés par réseau, comptés à part.
+#[tokio::test]
+async fn ac_p5_t16_ideas_and_requests_counted_apart() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool).await?;
+    let mark = testkit::bot::raw_listing(&pool).await?;
+    let desk = Desk::open(pool.clone())?;
+    for n in 0..=limits::WIDGET_RATE_PER_IP {
+        let got = desk.list(&Sending { body: json!({}), ..desk.idea(1, "192.0.2.1", &mark).await? }).await?;
+        let full = n == limits::WIDGET_RATE_PER_IP;
+        assert_eq!(got.code(), Some(if full { "too_many" } else { "refused" }), "essai {n}");
+    }
+    assert_eq!(desk.submit(&desk.ready(2, "192.0.2.1", EMAIL).await?).await?.status, StatusCode::ACCEPTED);
+    // Un réseau qui a rempli son heure d'idées peut encore écrire à l'équipe.
+    let most = limits::WIDGET_RATE_ADMITTED_PER_NETWORK;
+    for n in 0..=most {
+        let got = desk.list(&desk.idea(100 + n, &format!("198.51.100.{n}"), &mark).await?).await?;
+        let wanted = if n < most { StatusCode::ACCEPTED } else { StatusCode::TOO_MANY_REQUESTS };
+        assert_eq!(got.status, wanted, "idée {n}");
+    }
+    let got = desk.submit(&desk.ready(3, "198.51.100.200", EMAIL).await?).await?;
+    assert_eq!(got.status, StatusCode::ACCEPTED);
+    assert_eq!(entries(&pool).await?, i64::from(most));
+    // Et l'inverse.
+    for n in 0..most {
+        let sending = desk.ready(200 + n, &format!("203.0.113.{n}"), &format!("p{n}@example.net")).await?;
+        assert_eq!(desk.submit(&sending).await?.status, StatusCode::ACCEPTED, "demande {n}");
+    }
+    let got = desk.submit(&desk.ready(300, "203.0.113.200", EMAIL).await?).await?;
+    assert_eq!(got.status, StatusCode::TOO_MANY_REQUESTS);
+    let got = desk.list(&desk.idea(301, "203.0.113.200", &mark).await?).await?;
+    assert_eq!(got.status, StatusCode::ACCEPTED);
     Ok(())
 }
 
@@ -1042,6 +1181,29 @@ async fn ac_p3_t1d_nothing_of_the_request_is_logged() -> R<()> {
     let sending = down.ready(0, "192.0.2.1", EMAIL).await?;
     assert_eq!(down.submit(&sending).await?.status, StatusCode::SERVICE_UNAVAILABLE);
     let text = journal.0.lock().map_err(|_| "verrou")?.clone();
-    assert!(text.contains("demande non enregistrée") && !text.contains("nadia"), "{text}");
+    assert!(text.contains("envoi public non enregistré") && !text.contains("nadia"), "{text}");
+    Ok(())
+}
+
+/// Une idée ne laisse au journal que la ligne de sa requête ; une panne se dit sans rien de l'envoi.
+#[tokio::test]
+async fn ac_p5_t16_nothing_of_an_idea_is_logged() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mark = testkit::bot::raw_listing(&pool).await?;
+    let desk = Desk::open(pool)?;
+    let journal = Journal::default();
+    let _guard = tracing::subscriber::set_default(journal.clone());
+    let down = Desk::open(no_database()?)?;
+    for (n, desk, status) in [(1, &desk, StatusCode::ACCEPTED), (2, &down, StatusCode::SERVICE_UNAVAILABLE)] {
+        let idea = desk.idea(n, "192.0.2.1", &mark).await?;
+        journal.0.lock().map_err(|_| "verrou")?.clear();
+        assert_eq!(desk.list(&idea).await?.status, status);
+        let text = journal.0.lock().map_err(|_| "verrou")?.clone();
+        for secret in ["Amina", "rappel", "192.0.2.1", key(n).as_str(), &mark] {
+            assert!(!text.contains(secret), "{secret} dans : {text}");
+        }
+        assert!(text.contains("/w/v1/entries"), "{text}");
+        assert_eq!(text.contains("envoi public non enregistré"), n == 2, "{text}");
+    }
     Ok(())
 }

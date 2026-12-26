@@ -46,7 +46,7 @@ use crate::{AppState, no_store, privacy_page};
 
 pub(crate) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
-const IDEMPOTENCY_KEY: &str = "idempotency-key";
+pub(crate) const IDEMPOTENCY_KEY: &str = "idempotency-key";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ContactFormError {
@@ -137,12 +137,51 @@ pub(crate) struct Desk {
     home_policy: HeaderValue,
     key: ChallengeKey,
     challenges: Gate,
-    submissions: Gate,
+    requests: Quota,
+    /// Envois vers une liste sans demande (P5-T16b), comptés à part : une vague d'idées ne ferme jamais le formulaire.
+    pub(crate) entries: Quota,
     /// Page de suivi (P3-T3b).
     tracking: Gate,
+    uploads: Uploads,
+}
+
+/// Les limites d'un envoi public : essais par IP et par réseau, puis envois gardés par réseau et en tout.
+pub(crate) struct Quota {
+    what: &'static str,
+    tries: Gate,
     admitted: RateLimiter<IpHash>,
     global: RateLimiter<()>,
-    uploads: Uploads,
+}
+
+impl Quota {
+    fn new(what: &'static str) -> Self {
+        Self {
+            what,
+            tries: Gate::new(limits::WIDGET_RATE_PER_IP, limits::WIDGET_RATE_PER_NETWORK),
+            admitted: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_ADMITTED_PER_NETWORK),
+            global: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_GLOBAL),
+        }
+    }
+
+    /// Compte un essai ; rend l'empreinte du réseau.
+    pub(crate) fn pass(&self, state: &AppState, headers: &HeaderMap, peer: Peer) -> Result<IpHash, No> {
+        self.tries.pass(state, headers, peer)
+    }
+
+    /// Reste-t-il de la place cette heure, en tout et pour ce réseau ? Ne compte rien.
+    pub(crate) fn has_room(&self, network: &IpHash, now: Timestamp) -> bool {
+        if self.global.is_full(&(), now) {
+            tracing::warn!("{} : limite globale atteinte, envois refusés", self.what);
+            return false;
+        }
+        !self.admitted.is_full(network, now)
+    }
+
+    /// Compte un envoi **créé**, et lui seul : ni une preuve rejouée, ni une relance, ni une requête interrompue ne ferme
+    /// donc le formulaire. Des envois simultanés peuvent dépasser la limite de quelques unités.
+    pub(crate) fn count(&self, network: IpHash, now: Timestamp) {
+        let _ = (self.admitted.hit(network, now), self.global.hit((), now));
+    }
 }
 
 impl Desk {
@@ -153,10 +192,9 @@ impl Desk {
             form,
             key: ChallengeKey::derive(&settings.ip_hash_key)?,
             challenges: Gate::new(limits::WIDGET_RATE_CHALLENGES_PER_IP, limits::WIDGET_RATE_CHALLENGES_PER_NETWORK),
-            submissions: Gate::new(limits::WIDGET_RATE_PER_IP, limits::WIDGET_RATE_PER_NETWORK),
+            requests: Quota::new("formulaire de contact"),
+            entries: Quota::new("listes sans demande"),
             tracking: Gate::new(limits::TRACKING_RATE_PER_IP, limits::TRACKING_RATE_PER_NETWORK),
-            admitted: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_ADMITTED_PER_NETWORK),
-            global: RateLimiter::new(limits::WIDGET_RATE_ADMITTED_WINDOW, limits::WIDGET_RATE_GLOBAL),
             uploads: Uploads::new(),
         })
     }
@@ -188,19 +226,8 @@ impl Desk {
         self.tracking.pass(state, headers, peer).map(|_| ())
     }
 
-    /// Reste-t-il de la place cette heure, en tout et pour ce réseau ? Ne compte rien.
-    fn has_room(&self, network: &IpHash, now: Timestamp) -> bool {
-        if self.global.is_full(&(), now) {
-            tracing::warn!("formulaire de contact : limite globale atteinte, demandes refusées");
-            return false;
-        }
-        !self.admitted.is_full(network, now)
-    }
-
-    /// Compte une demande **créée**, et elle seule : ni une preuve rejouée, ni une relance, ni une requête interrompue ne ferme
-    /// donc le formulaire. Des envois simultanés peuvent dépasser la limite de quelques unités.
-    fn count(&self, network: IpHash, now: Timestamp) {
-        let _ = (self.admitted.hit(network, now), self.global.hit((), now));
+    pub(crate) fn key(&self) -> &ChallengeKey {
+        &self.key
     }
 }
 
@@ -250,6 +277,10 @@ pub(crate) enum No {
     TooMany,
     /// Plus de place pour des fichiers ; la même demande sans fichier passerait.
     FilesBusy,
+    /// Envoi vers une liste que le bot n'offre plus, ou pas ainsi.
+    Unlisted,
+    /// La liste ne peut plus rien recevoir : réessayer n'y changerait rien.
+    ListFull,
     Unavailable,
     /// Comme `Unavailable`, après un délai dépassé : la suite de l'envoi n'est plus attendue.
     Late,
@@ -274,6 +305,8 @@ impl No {
             Self::KeyReused => (StatusCode::CONFLICT, "key_reused", "contact-form-key-reused"),
             Self::TooMany => (StatusCode::TOO_MANY_REQUESTS, "too_many", "contact-form-too-many"),
             Self::FilesBusy => (StatusCode::TOO_MANY_REQUESTS, "files_busy", "contact-form-files-busy"),
+            Self::Unlisted => (StatusCode::CONFLICT, "unlisted", "bot-list-changed"),
+            Self::ListFull => (StatusCode::CONFLICT, "list_full", "bot-list-full"),
             Self::Unavailable | Self::Late => {
                 (StatusCode::SERVICE_UNAVAILABLE, "unavailable", "contact-form-unavailable")
             }
@@ -309,14 +342,14 @@ fn text(state: &AppState, desk: &Desk, headers: &HeaderMap, id: &str) -> String 
     state.i18n.negotiate_browser(headers).with(id, desk.form.ack_from.as_str().to_owned())
 }
 
-fn finish(state: &AppState, desk: &Desk, headers: &HeaderMap, done: Result<Response, No>) -> Response {
+pub(crate) fn finish(state: &AppState, desk: &Desk, headers: &HeaderMap, done: Result<Response, No>) -> Response {
     no_store(done.unwrap_or_else(|no| {
         let (status, code, id) = no.parts();
         (status, Json(json!({ "error": code, "message": text(state, desk, headers, id) }))).into_response()
     }))
 }
 
-fn forbidden() -> Response {
+pub(crate) fn forbidden() -> Response {
     no_store(StatusCode::FORBIDDEN.into_response())
 }
 
@@ -383,7 +416,7 @@ struct Answered {
     value: String,
 }
 
-fn joined(json: &[u8]) -> Joined {
+pub(crate) fn joined(json: &[u8]) -> Joined {
     // `IgnoredAny` saute ce que `Value` refuse (demi-caractère, nombre immense, imbrication) : une réponse perdue, pas la demande.
     let Ok(Journey { path, answers }) = serde_json::from_slice(json) else { return Joined::parse(None, [None]) };
     let answers = match answers {
@@ -413,9 +446,9 @@ struct Ready {
     start: Vec<u8>,
 }
 
-/// Une panne ne s'explique pas à la personne : elle va au journal, sans rien de la demande.
-fn failed(error: impl std::fmt::Display) -> No {
-    tracing::error!(%error, "formulaire de contact : demande non enregistrée");
+/// Une panne ne s'explique pas à la personne : elle va au journal, sans rien de l'envoi.
+pub(crate) fn failed(error: impl std::fmt::Display) -> No {
+    tracing::error!(%error, "envoi public non enregistré");
     No::Unavailable
 }
 
@@ -428,8 +461,15 @@ enum SaveError {
 }
 
 /// Borne une étape à `WIDGET_REQUEST_TIMEOUT` ; au-delà, elle est abandonnée et sa transaction annulée.
-async fn in_time<T>(step: impl Future<Output = Result<T, No>>) -> Result<T, No> {
+pub(crate) async fn in_time<T>(step: impl Future<Output = Result<T, No>>) -> Result<T, No> {
     tokio::time::timeout(limits::WIDGET_REQUEST_TIMEOUT, step).await.unwrap_or(Err(No::Late))
+}
+
+/// Lit le reste d'un envoi refusé, pour que sa réponse arrive ; sauf après un délai dépassé, où plus rien n'est attendu.
+pub(crate) async fn spent(parts: &mut BodyDataStream, done: &Result<(), No>) {
+    if done.as_ref().is_err_and(|no| *no != No::Late) {
+        drain(parts).await;
+    }
 }
 
 /// Envoi d'une demande. 202 et le même texte dans tous les cas acceptés : ni jeton, ni identifiant, ni numéro (AC-WIDGET-5).
@@ -439,13 +479,11 @@ pub(crate) async fn submit(State(state): State<AppState>, peer: Peer, headers: H
         return forbidden();
     }
     let mut parts = body.into_data_stream();
-    let done = match desk.submissions.pass(&state, &headers, peer) {
+    let done = match desk.requests.pass(&state, &headers, peer) {
         Ok(network) => receive(&state, desk, &headers, network, &mut parts).await,
         Err(no) => Err(no),
     };
-    if done.as_ref().is_err_and(|no| *no != No::Late) {
-        drain(&mut parts).await;
-    }
+    spent(&mut parts, &done).await;
     let done = done.map(|()| {
         let message = text(&state, desk, &headers, "contact-form-received");
         (StatusCode::ACCEPTED, Json(json!({ "status": "received", "message": message }))).into_response()
@@ -472,7 +510,7 @@ async fn receive(
     }
     let created = || {
         let now = state.clock.now();
-        desk.count(network, now);
+        desk.requests.count(network, now);
         desk.uploads.count(&network, total, now);
     };
     in_time(save(state, desk, &ready.request, files.into(), &ready.key, ready.at, created)).await
@@ -503,7 +541,7 @@ async fn admit(
         return Err(failed("fichiers joints sans stockage"));
     }
     let at = state.clock.now();
-    if !desk.has_room(network, at) {
+    if !desk.requests.has_room(network, at) {
         return Err(No::TooMany);
     }
     // Boîte coupée ou en marche parallèle : ni accusé, ni lien de suivi ne partirait. Même refus pour toute adresse.

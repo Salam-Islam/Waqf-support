@@ -38,7 +38,7 @@ pub use undo::undo;
 use super::{Description, Label, Message, Piece, Texts};
 use crate::response::LinkParts;
 use crate::youtube::YouTube;
-use crate::{ArticleId, ArticleImageId, Locale, ResponseId, limits};
+use crate::{ArticleId, ArticleImageId, BotListId, Locale, ResponseId, limits};
 
 /// Pourquoi un graphe est refusé. Chaque variante nomme le parcours ou le bloc en cause, jamais un texte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -211,7 +211,7 @@ pub enum Skip {
     To(Option<BlockId>),
 }
 
-/// Catalogue fermé (ADR 0019 §5, ADR 0027). Réponse et Équipe finissent la marche ; les boutons fixes sont ajoutés par le moteur.
+/// Catalogue fermé (ADR 0019 §5, ADR 0027). Réponse, Équipe et Liste finissent la marche ; les boutons fixes sont ajoutés par le moteur.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlockKind {
     Start {
@@ -268,6 +268,11 @@ pub enum BlockKind {
         article: ArticleId,
         next: Option<BlockId>,
     },
+    /// « Ajouter à une liste » (F-BOT-17) : le visiteur relit ses réponses, les envoie, lit `thanks`. Aucune demande ; la marche finit là.
+    List {
+        list: BotListId,
+        thanks: Texts<Message>,
+    },
     /// Appel d'un sous-parcours : une suite par sortie du sous-parcours, dans son ordre.
     GoTo {
         flow: FlowId,
@@ -293,7 +298,7 @@ impl BlockKind {
             Self::Question { received, skipped: Skip::Never, .. } => vec![*received],
             Self::Question { received, skipped: Skip::To(skipped), .. } => vec![*received, *skipped],
             Self::GoTo { exits, .. } => exits.clone(),
-            Self::Answer(_) | Self::Team | Self::SubEnd { .. } => Vec::new(),
+            Self::Answer(_) | Self::Team | Self::List { .. } | Self::SubEnd { .. } => Vec::new(),
         }
     }
 
@@ -311,7 +316,7 @@ impl BlockKind {
             Self::Question { received, skipped: Skip::Never, .. } => vec![received],
             Self::Question { received, skipped: Skip::To(skipped), .. } => vec![received, skipped],
             Self::GoTo { exits, .. } => exits.iter_mut().collect(),
-            Self::Answer(_) | Self::Team | Self::SubEnd { .. } => Vec::new(),
+            Self::Answer(_) | Self::Team | Self::List { .. } | Self::SubEnd { .. } => Vec::new(),
         }
     }
 
@@ -329,6 +334,7 @@ impl BlockKind {
             | Self::Video { .. }
             | Self::Image { .. }
             | Self::Article { .. }
+            | Self::List { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => &[],
         }
@@ -337,7 +343,7 @@ impl BlockKind {
     /// Le visiteur s'y arrête (le formulaire compris) ; les autres blocs sont traversés.
     pub fn is_screen(&self) -> bool {
         match self {
-            Self::Buttons { .. } | Self::Answer(_) | Self::Question { .. } | Self::Team => true,
+            Self::Buttons { .. } | Self::Answer(_) | Self::Question { .. } | Self::Team | Self::List { .. } => true,
             Self::Start { .. }
             | Self::Message { .. }
             | Self::Mark { .. }
@@ -364,6 +370,7 @@ impl BlockKind {
             | Self::Video { .. }
             | Self::Image { .. }
             | Self::Article { .. }
+            | Self::List { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => false,
         }
@@ -372,7 +379,10 @@ impl BlockKind {
     /// Texte propre du bloc, qui peut citer des réponses du visiteur.
     pub fn text(&self) -> Option<&Texts<Message>> {
         match self {
-            Self::Message { text, .. } | Self::Buttons { text, .. } | Self::Question { text, .. } => Some(text),
+            Self::Message { text, .. }
+            | Self::Buttons { text, .. }
+            | Self::Question { text, .. }
+            | Self::List { thanks: text, .. } => Some(text),
             Self::Start { .. }
             | Self::Answer(_)
             | Self::Team
@@ -407,6 +417,7 @@ impl BlockKind {
             | Self::Video { .. }
             | Self::Image { .. }
             | Self::Article { .. }
+            | Self::List { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => None,
         }
@@ -426,6 +437,7 @@ impl BlockKind {
             | Self::Mark { .. }
             | Self::Image { .. }
             | Self::Article { .. }
+            | Self::List { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => None,
         }
@@ -445,9 +457,15 @@ impl BlockKind {
             | Self::Link { .. }
             | Self::Video { .. }
             | Self::Article { .. }
+            | Self::List { .. }
             | Self::GoTo { .. }
             | Self::SubEnd { .. } => None,
         }
+    }
+
+    /// Demande une donnée au visiteur, ou l'envoie.
+    pub fn collects(&self) -> bool {
+        self.asks() || matches!(self, Self::List { .. })
     }
 
     /// Sous-parcours que le bloc appelle.
@@ -465,6 +483,7 @@ impl BlockKind {
             | Self::Video { .. }
             | Self::Image { .. }
             | Self::Article { .. }
+            | Self::List { .. }
             | Self::SubEnd { .. } => None,
         }
     }
@@ -661,7 +680,8 @@ fn check_block(
         | BlockKind::Link { .. }
         | BlockKind::Video { .. }
         | BlockKind::Image { .. }
-        | BlockKind::Article { .. } => {}
+        | BlockKind::Article { .. }
+        | BlockKind::List { .. } => {}
     }
     for target in block.kind.exits().into_iter().flatten() {
         match owner.get(&target) {

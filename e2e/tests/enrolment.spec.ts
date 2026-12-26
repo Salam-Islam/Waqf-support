@@ -4372,6 +4372,34 @@ test("ac_p1_t8c_open_request_live", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t8c_word_said_during_live_read_stays_e2e", async ({ browser }, info) => {
+  // Un message écrit pendant qu'une relecture de fond se fond dans la page (« La réponse n'est pas partie ») reste
+  // affiché : le précédent ne revient pas à sa place. L'ordre est forcé : le message est écrit au début de la fusion.
+  const number = replyableConversation("Dit pendant la relecture");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  const errors = consoleErrors(tab);
+  const stream = tab.waitForResponse((r) => r.url().endsWith("/events"));
+  await tab.goto(`/c/WS-${number}`);
+  expect((await stream).status()).toBe(200);
+  const zones = ["reply-status", "triage-status", "note-status"];
+  await tab.evaluate((ids) => {
+    const say = (id: string, text: string) => document.getElementById(id)?.replaceChildren(text);
+    for (const id of ids) say(id, "Avant");
+    document.addEventListener("htmx:before:swap", (event) => {
+      if ((event as CustomEvent).detail?.ctx?.live) for (const id of ids) say(id, "Pendant");
+    });
+    document.addEventListener("htmx:finally:request", (event) => {
+      if ((event as CustomEvent).detail?.ctx?.live) document.body.dataset.relue = "oui";
+    });
+  }, zones);
+  sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+  await expect(tab.locator("body")).toHaveAttribute("data-relue", "oui");
+  for (const id of zones) await expect(tab.locator(`#${id}`)).toHaveText("Pendant");
+  await expect(tab.locator("#main [hx-morph-skip-children]")).toHaveCount(0);
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
 test("ac_p1_t8c_saved_said_despite_live_read_e2e", async ({ browser }, info) => {
   // La demande est relue en fond pendant que la page d'un geste accepté se met en place : « Enregistré. » reste dit, et la
   // page montre le geste. L'ordre est forcé : la relecture de fond n'est remise à htmx qu'au début de cette fusion.

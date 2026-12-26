@@ -130,6 +130,8 @@ async function bot(page: Page, lang: Lang = "fr", query = "") {
       return real(path, options);
     };
   });
+  // Rien n'arrive au serveur : un défi d'essai suffit, et n'use pas les 30 permis par adresse en 10 minutes.
+  await page.route("**/w/v1/challenge", (route) => route.fulfill({ json: { challenge: "essai", bits: 1 } }));
   await page.route("**/w/v1/conversations", (route) => route.fulfill({ status: 202, json: { status: "received", message: "Reçu" } }));
   await page.goto(`/w/v1/bot?lang=${lang}${query}`);
   const shown = page.locator(".ecran:visible");

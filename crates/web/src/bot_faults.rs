@@ -49,6 +49,8 @@ fn key(code: GraphCode) -> &'static str {
         GraphCode::LinkNotAllowed => "fault-link-not-allowed",
         GraphCode::ImageUnavailable => "fault-image-unavailable",
         GraphCode::ArticleUnavailable => "fault-article-unavailable",
+        GraphCode::ListUnavailable => "fault-list-unavailable",
+        GraphCode::ListWithoutQuestion => "fault-list-without-question",
         GraphCode::TableTooLarge => "fault-table-too-large",
         GraphCode::MissingFallback => "fault-missing-fallback",
         GraphCode::LongLabel => "fault-long-label",
@@ -121,7 +123,7 @@ mod tests {
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-    const CODES: [GraphCode; 32] = [
+    const CODES: [GraphCode; 34] = [
         GraphCode::NoLanguage,
         GraphCode::NoDefault,
         GraphCode::Unlinked,
@@ -143,6 +145,8 @@ mod tests {
         GraphCode::LinkNotAllowed,
         GraphCode::ImageUnavailable,
         GraphCode::ArticleUnavailable,
+        GraphCode::ListUnavailable,
+        GraphCode::ListWithoutQuestion,
         GraphCode::TableTooLarge,
         GraphCode::MissingFallback,
         GraphCode::LongLabel,

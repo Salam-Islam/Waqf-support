@@ -11,7 +11,7 @@ use super::graph::{Block, BlockId, BlockKind, Channel, Filing, Flow, FlowId, Flo
 use super::{Label, Level, ResponseUse, Texts, length};
 use crate::catalogue::CatalogueCode;
 use crate::response::AllowedLinks;
-use crate::{ArticleId, ArticleImageId, Locale, ResponseId, TagId, limits};
+use crate::{ArticleId, ArticleImageId, BotListId, Locale, ResponseId, TagId, limits};
 
 const CHANNELS: [Channel; 2] = [Channel::Site, Channel::App];
 
@@ -26,7 +26,7 @@ pub enum GraphCode {
     Unreached,
     /// « Aller à » vers un sous-parcours absent.
     MissingSub,
-    /// Le texte d'un Message, d'un bloc Boutons ou d'un Lien, le titre d'une Vidéo, la description d'une Image ou l'intitulé d'une Question manque dans une langue servie.
+    /// Le texte d'un Message, d'un bloc Boutons ou d'un Lien, le titre d'une Vidéo, la description d'une Image, l'intitulé d'une Question ou le remerciement d'une Liste manque dans une langue servie.
     MissingText,
     /// Le texte d'au moins un bouton manque dans une langue servie.
     MissingLabel,
@@ -52,6 +52,10 @@ pub enum GraphCode {
     ImageUnavailable,
     /// Bloc Article dont l'original n'est pas connu, ou sans page publiée dans une langue servie.
     ArticleUnavailable,
+    /// Bloc Liste dont la liste est archivée ou inconnue.
+    ListUnavailable,
+    /// Bloc Liste qu'aucune question ne précède : il n'y aurait rien à envoyer.
+    ListWithoutQuestion,
     /// Table d'écrans de plus de `BOT_TABLE_ROWS_MAX` lignes.
     TableTooLarge,
     /// Mot de remplacement d'une question écrit dans une langue, absent d'une langue servie.
@@ -103,6 +107,8 @@ pub struct Served {
     pub images: Vec<ArticleImageId>,
     /// Articles publiés : l'original, et une langue où il a une page en ligne, même hors de sa période de validité.
     pub articles: Vec<(ArticleId, Locale)>,
+    /// Listes en service où un bloc Liste peut ranger.
+    pub lists: Vec<BotListId>,
 }
 
 /// Graphe vérifié pour des langues servies : champs privés, construit seulement par [`ready_graph`]. Comme `Ready`, il
@@ -215,6 +221,9 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
             if block.kind.cited().iter().any(|id| !asked.is_some_and(|asked| asked.contains(id))) {
                 out.push(Level::Error, GraphCode::AnswerNotAsked, place, None);
             }
+            if matches!(block.kind, BlockKind::List { .. }) && asked.is_none_or(BTreeSet::is_empty) {
+                out.push(Level::Error, GraphCode::ListWithoutQuestion, place, None);
+            }
             if let Some(text) = block.kind.text() {
                 let hidden = |l: &Locale| {
                     let word = |id| words.get(&id).and_then(|word| word.get(l));
@@ -277,6 +286,12 @@ fn check_block(out: &mut Out, graph: &Graph, served: &Served, block: &Block) {
         }
         BlockKind::Article { article, .. } => {
             out.missing(GraphCode::ArticleUnavailable, place, |l| served.articles.contains(&(*article, *l)));
+        }
+        BlockKind::List { list, thanks } => {
+            out.missing(GraphCode::MissingText, place, |l| thanks.get(l).is_some());
+            if !served.lists.contains(list) {
+                out.push(Level::Error, GraphCode::ListUnavailable, place, None);
+            }
         }
         BlockKind::GoTo { flow: target, .. } if !graph.flows().iter().any(|f| f.id == *target) => {
             out.push(Level::Error, GraphCode::MissingSub, place, None);
