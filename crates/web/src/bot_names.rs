@@ -1,0 +1,68 @@
+//! Ce que le bot cite sans le porter (titres des réponses et des articles, libellés des étiquettes et des produits), lu en base une fois
+//! puis nommé dans la langue de l'écran.
+
+use std::collections::BTreeMap;
+
+use domain::bot::graph::{BlockKind, Graph};
+use domain::{ArticleId, Locale, ResponseId};
+use sqlx::PgConnection;
+use store::{articles, catalogue, responses, tags};
+
+use crate::bot_canvas::Names;
+use crate::conversation_page::label_in;
+use crate::i18n::Tr;
+
+#[derive(Default)]
+pub(crate) struct Cited {
+    pub(crate) responses: Vec<(ResponseId, String)>,
+    pub(crate) tags: Vec<tags::CatalogueTag>,
+    pub(crate) products: Vec<catalogue::CatalogueItem>,
+    pub(crate) articles: Vec<(ArticleId, Locale, String)>,
+}
+
+/// Le titre de chaque article dans la langue de l'écran, sinon en français, sinon dans la première.
+fn titles(pages: Vec<(ArticleId, Locale, String)>, lang: &str) -> BTreeMap<ArticleId, String> {
+    let rank = |locale: Locale| (locale.as_str() != lang, locale.as_str() != "fr");
+    let mut best: BTreeMap<ArticleId, ((bool, bool), String)> = BTreeMap::new();
+    for (id, locale, title) in pages {
+        let rank = rank(locale);
+        if best.get(&id).is_none_or(|(kept, _)| rank < *kept) {
+            best.insert(id, (rank, title));
+        }
+    }
+    best.into_iter().map(|(id, (_, title))| (id, title)).collect()
+}
+
+/// L'erreur ne porte aucun texte du bot.
+pub(crate) type ReadError = Box<dyn std::error::Error + Send + Sync>;
+
+impl Cited {
+    /// `ids` : les réponses citées par ces graphes.
+    pub(crate) async fn read(
+        conn: &mut PgConnection,
+        ids: &[ResponseId],
+        graphs: &[&Graph],
+    ) -> Result<Self, ReadError> {
+        let responses = responses::titles(conn, ids).await?;
+        let tags = tags::list(conn).await?;
+        let products = catalogue::list(conn).await?;
+        let article =
+            |kind: &BlockKind| if let BlockKind::Article { article, .. } = kind { Some(*article) } else { None };
+        let blocks = graphs.iter().flat_map(|graph| graph.flows()).flat_map(|flow| &flow.blocks);
+        let cited: Vec<ArticleId> = blocks.filter_map(|block| article(&block.kind)).collect();
+        let articles = articles::live_titles(conn, &cited).await?;
+        Ok(Self { responses, tags, products, articles })
+    }
+
+    pub(crate) fn names(self, tr: &Tr<'_>) -> Names {
+        let products = self.products.into_iter();
+        Names {
+            responses: self.responses.into_iter().collect(),
+            tags: self.tags.into_iter().map(|t| (t.id, label_in(&t.labels, tr.lang()).to_owned())).collect(),
+            products: products
+                .map(|p| (p.code.as_str().to_owned(), label_in(&p.labels, tr.lang()).to_owned()))
+                .collect(),
+            articles: titles(self.articles, tr.lang()),
+        }
+    }
+}

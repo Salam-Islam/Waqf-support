@@ -94,7 +94,7 @@ pub(crate) struct Canvas {
 }
 
 /// Icône et nom d'une sorte de bloc.
-fn face(kind: &BlockKind) -> (&'static str, &'static str) {
+pub(crate) fn face(kind: &BlockKind) -> (&'static str, &'static str) {
     match kind {
         BlockKind::Start { .. } => ("block-start", "canvas-block-start"),
         BlockKind::Message { .. } => ("block-message", "canvas-block-message"),
@@ -118,11 +118,11 @@ fn spoken<'t, T: AsRef<str>>(texts: &'t Texts<T>, lang: &str) -> Option<&'t T> {
     find(lang).or_else(|| find("fr")).or_else(|| texts.entries().first().map(|(_, text)| text))
 }
 
-struct Reader<'a> {
-    graph: &'a Graph,
-    flow: &'a Flow,
-    names: &'a Names,
-    tr: &'a Tr<'a>,
+pub(crate) struct Reader<'a> {
+    pub(crate) graph: &'a Graph,
+    pub(crate) flow: &'a Flow,
+    pub(crate) names: &'a Names,
+    pub(crate) tr: &'a Tr<'a>,
 }
 
 impl Reader<'_> {
@@ -131,7 +131,7 @@ impl Reader<'_> {
     }
 
     /// Nom de la réponse que demande la question `id`, dans tout le bot : un parcours cite celle d'un sous-parcours.
-    fn question(&self, id: BlockId) -> String {
+    pub(crate) fn question(&self, id: BlockId) -> String {
         let blocks = self.graph.flows().iter().flat_map(|flow| &flow.blocks);
         let named = blocks.filter(|block| block.id == id).find_map(|block| match &block.kind {
             BlockKind::Question { name, .. } => Some(name.as_str().to_owned()),
@@ -140,7 +140,7 @@ impl Reader<'_> {
         named.unwrap_or_else(|| self.lost())
     }
 
-    fn lost(&self) -> String {
+    pub(crate) fn lost(&self) -> String {
         self.tr.msg("canvas-lost")
     }
 
@@ -162,7 +162,7 @@ impl Reader<'_> {
     }
 
     /// Ce que dit le bloc ; `None` : il n'a rien à dire. Une liste vide est un texte à écrire.
-    fn body(&self, kind: &BlockKind) -> Option<Vec<Part>> {
+    pub(crate) fn body(&self, kind: &BlockKind) -> Option<Vec<Part>> {
         let plain = |text: String| Some(vec![Part { text, cited: false }]);
         if let Some(texts) = kind.text() {
             let pieces = spoken(texts, self.tr.lang()).map(|text| text.pieces()).unwrap_or_default();
@@ -236,7 +236,7 @@ impl Reader<'_> {
     }
 
     /// Nom de chaque sortie, dans l'ordre de `BlockKind::exits`.
-    fn exits(&self, kind: &BlockKind) -> Vec<String> {
+    pub(crate) fn exits(&self, kind: &BlockKind) -> Vec<String> {
         if !kind.buttons().is_empty() {
             let label = |text: Option<&str>| text.map_or_else(|| self.tr.msg("canvas-to-write"), str::to_owned);
             let labels = kind.buttons().iter().map(|b| spoken(&b.label, self.tr.lang()).map(|text| text.as_str()));

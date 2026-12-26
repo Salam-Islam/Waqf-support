@@ -1,0 +1,30 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.with("bot-log-version", line.v.number) }} · {{ tr.msg("bot-log-title") }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/bot/history">{{ tr.msg("bot-log-title") }}</a></p>
+<h1>{{ tr.with("bot-log-version", line.v.number) }}{% if line.v.designated %} <span class="mark mark-status">{{ tr.msg("bot-log-designated") }}</span>{% endif %}</h1>
+{% include "bot_version_line.html" %}
+</div>
+</header>
+{%- match shown %}
+{%- when Shown::Redacted %}
+{%- when Shown::Unreadable %}
+{%- when Shown::First(changes) %}
+<h2>{{ tr.msg("bot-log-content") }}</h2>
+{% include "bot_changes.html" %}
+{%- when Shown::Changes(changes, compared) %}
+{%- if *compared %}
+<h2>{{ tr.with("bot-log-since", line.v.number - 1) }}</h2>
+{%- if changes.is_empty() %}
+<p>{{ tr.msg("bot-log-same") }}</p>
+{%- endif %}
+{%- else %}
+<h2>{{ tr.msg("bot-log-content") }}</h2>
+<p>{{ tr.msg("bot-log-uncompared") }}</p>
+{%- endif %}
+{% include "bot_changes.html" %}
+{%- endmatch %}
+{% endblock %}

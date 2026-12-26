@@ -6,19 +6,17 @@ use askama::Template;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use std::collections::BTreeMap;
-
+use domain::ResponseId;
 use domain::authz::can_follow_bot;
 use domain::bot::Label;
-use domain::bot::graph::{BlockKind, FlowKind, Graph};
+use domain::bot::graph::{FlowKind, Graph};
 use domain::response::AllowedLinks;
-use domain::{ArticleId, Locale, ResponseId};
 use kb::bot_format::read_graph;
-use store::{articles, bot, catalogue, responses, tags};
+use store::bot;
 
-use crate::bot_canvas::{Canvas, Names, draw};
+use crate::bot_canvas::{Canvas, draw};
+use crate::bot_names::{Cited, ReadError};
 use crate::bot_page::EXAMPLE;
-use crate::conversation_page::label_in;
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_nav};
@@ -46,27 +44,10 @@ struct Page<'a> {
 struct Read {
     graph: Graph,
     example: bool,
-    responses: Vec<(ResponseId, String)>,
-    tags: Vec<tags::CatalogueTag>,
-    products: Vec<catalogue::CatalogueItem>,
-    articles: Vec<(ArticleId, Locale, String)>,
+    cited: Cited,
 }
 
-/// Le titre de chaque article dans la langue de l'écran, sinon en français, sinon dans la première.
-fn titles(pages: Vec<(ArticleId, Locale, String)>, lang: &str) -> BTreeMap<ArticleId, String> {
-    let rank = |locale: Locale| (locale.as_str() != lang, locale.as_str() != "fr");
-    let mut best: BTreeMap<ArticleId, ((bool, bool), String)> = BTreeMap::new();
-    for (id, locale, title) in pages {
-        let rank = rank(locale);
-        if best.get(&id).is_none_or(|(kept, _)| rank < *kept) {
-            best.insert(id, (rank, title));
-        }
-    }
-    best.into_iter().map(|(id, (_, title))| (id, title)).collect()
-}
-
-/// L'erreur ne porte aucun texte du bot.
-async fn read(state: &AppState) -> Result<Read, Box<dyn std::error::Error + Send + Sync>> {
+async fn read(state: &AppState) -> Result<Read, ReadError> {
     let mut conn = state.pool.acquire().await?;
     // Pas de brouillon, ou plus aucun parcours : l'exemple.
     let Some(draft) = bot::draft(&mut conn).await?.filter(|d| !d.graph().flows().is_empty()) else {
@@ -74,25 +55,13 @@ async fn read(state: &AppState) -> Result<Read, Box<dyn std::error::Error + Send
         let example = read_graph(EXAMPLE, &AllowedLinks::default(), &name)?;
         let responses = example.responses().iter().map(|r| (r.id, r.title.as_str().to_owned())).collect();
         let graph = example.draft().graph().clone();
-        return Ok(Read {
-            graph,
-            example: true,
-            responses,
-            tags: Vec::new(),
-            products: Vec::new(),
-            articles: Vec::new(),
-        });
+        return Ok(Read { graph, example: true, cited: Cited { responses, ..Cited::default() } });
     };
     let graph = draft.graph().clone();
     let cited: Vec<ResponseId> =
         graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| b.kind.response()).collect();
-    let responses = responses::titles(&mut conn, &cited).await?;
-    let tags = tags::list(&mut conn).await?;
-    let products = catalogue::list(&mut conn).await?;
-    let article = |kind: &BlockKind| if let BlockKind::Article { article, .. } = kind { Some(*article) } else { None };
-    let cited: Vec<ArticleId> = graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| article(&b.kind)).collect();
-    let articles = articles::live_titles(&mut conn, &cited).await?;
-    Ok(Read { graph, example: false, responses, tags, products, articles })
+    let cited = Cited::read(&mut conn, &cited, &[&graph]).await?;
+    Ok(Read { graph, example: false, cited })
 }
 
 pub(crate) async fn page(
@@ -111,7 +80,7 @@ pub(crate) async fn page(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let Read { graph, example, responses, tags, products, articles } = read;
+    let Read { graph, example, cited } = read;
     // Un parcours supprimé depuis : le premier.
     let query = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes());
     let wanted = query.filter(|(name, _)| name == "flow").find_map(|(_, flow)| flow.parse().ok());
@@ -120,15 +89,7 @@ pub(crate) async fn page(
         return StatusCode::NOT_FOUND.into_response();
     };
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
-        let names = Names {
-            responses: responses.into_iter().collect(),
-            tags: tags.into_iter().map(|t| (t.id, label_in(&t.labels, tr.lang()).to_owned())).collect(),
-            products: products
-                .into_iter()
-                .map(|p| (p.code.as_str().to_owned(), label_in(&p.labels, tr.lang()).to_owned()))
-                .collect(),
-            articles: titles(articles, tr.lang()),
-        };
+        let names = cited.names(&tr);
         let Some(canvas) = draw(&graph, flow, &names, &tr) else { return StatusCode::NOT_FOUND.into_response() };
         let flows = listed.iter().map(|f| FlowLink {
             id: f.id.get(),
