@@ -2,10 +2,11 @@
 //! §17) : jugés à la création, relus pour l'agent et pour l'export d'une personne. Du bot, la base garde la version, le dernier
 //! bloc et le numéro des questions, jamais un texte.
 
-use domain::bot::graph::joined::{Told, asked_as};
-use domain::bot::graph::trail::way;
+use domain::bot::graph::joined::{Listed, Told, asked_as};
+use domain::bot::graph::trail::{VersionMark, way};
 use domain::bot::graph::walk::Origin;
 use domain::bot::graph::{BlockId, Graph};
+use domain::bot::list::AdmittedEntry;
 use domain::bot::{Label, Texts};
 use domain::contact_form::AdmittedRequest;
 use domain::{Locale, Timestamp, limits};
@@ -26,25 +27,43 @@ pub(crate) struct Judged {
     pub told: Told,
 }
 
-/// Une version est en service si le bot est en marche et si elle est la sienne, ou remplacée depuis moins de `BOT_TRAIL_KEPT`.
-/// Hors service, ou illisible : pas de parcours, et des réponses « non vérifiées ». Rien ici ne fait refuser la demande.
-pub(crate) async fn judge(pool: &PgPool, request: &AdmittedRequest, now: Timestamp) -> Result<Judged, RepoError> {
-    let joined = request.joined();
-    let unverified = |version| Judged { version, told: joined.unverified(), ..Judged::default() };
-    let Some(trail) = request.trail() else { return Ok(unverified(None)) };
+/// La version que la page désigne : son numéro et, si elle est en service, ses textes. En service : le bot est en marche, et elle est
+/// la sienne ou remplacée depuis moins de `BOT_TRAIL_KEPT`. `None` : inconnue.
+async fn version(pool: &PgPool, mark: VersionMark, now: Timestamp) -> Result<Option<(i64, Option<String>)>, RepoError> {
     let since = now.checked_sub(limits::BOT_TRAIL_KEPT).map_err(|_| RepoError::Corrupt)?;
     // Une version est remplacée quand la suivante est créée : retour arrière compris, les numéros se suivent.
-    let found: Option<(i64, Option<String>)> = sqlx::query_as(
+    Ok(sqlx::query_as(
         "SELECT v.number, CASE WHEN v.redacted_at IS NULL AND EXISTS (SELECT 1 FROM bot_live WHERE id = 1 AND state = 'running')
              AND (n.number IS NULL OR n.created_at > 'epoch'::timestamptz + $2::bigint * interval '1 microsecond') THEN v.texts END
          FROM bot_versions v LEFT JOIN bot_versions n ON n.number = v.number + 1
          WHERE substr(v.record_digest, 1, 8) = $1 ORDER BY v.number DESC LIMIT 1",
     )
-    .bind(trail.version.as_bytes())
+    .bind(mark.as_bytes())
     .bind(since.as_unix_micros())
     .fetch_optional(pool)
-    .await?;
-    let Some((number, texts)) = found else { return Ok(unverified(None)) };
+    .await?)
+}
+
+/// L'envoi vers une liste, jugé sur sa version ([`Joined::listed`]), et le numéro de celle-ci. `None` : version hors service ou
+/// illisible, ou envoi que son parcours n'explique pas.
+pub(crate) async fn listed(
+    pool: &PgPool,
+    entry: &AdmittedEntry,
+    now: Timestamp,
+) -> Result<Option<(i64, Listed)>, RepoError> {
+    let trail = *entry.trail();
+    let Some((number, Some(texts))) = version(pool, trail.version, now).await? else { return Ok(None) };
+    let joined = entry.joined().clone();
+    let listed = in_graph(texts, move |graph| joined.listed(graph, trail.origin.at())).await;
+    Ok(listed.flatten().map(|listed| (number, listed)))
+}
+
+/// Version hors service, ou illisible : pas de parcours, et des réponses « non vérifiées ». Rien ici ne fait refuser la demande.
+pub(crate) async fn judge(pool: &PgPool, request: &AdmittedRequest, now: Timestamp) -> Result<Judged, RepoError> {
+    let joined = request.joined();
+    let unverified = |version| Judged { version, told: joined.unverified(), ..Judged::default() };
+    let Some(trail) = request.trail() else { return Ok(unverified(None)) };
+    let Some((number, texts)) = version(pool, trail.version, now).await? else { return Ok(unverified(None)) };
     let Some(texts) = texts else { return Ok(unverified(Some(number))) };
     let (origin, sent) = (trail.origin, joined.clone());
     let judged = in_graph(texts, move |graph| Judged {

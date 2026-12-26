@@ -119,6 +119,24 @@ pub async fn raw_filing(pool: &PgPool) -> Result<String, Fail> {
     raw_version(pool, texts).await
 }
 
+/// Liste sans demande où range [`raw_listing`].
+pub const LIST: &str = "0193b5f0-0000-7000-8000-0000000000d1";
+
+/// La même, qui demande un prénom (2, passable) et une idée (3, passable), puis les range dans la liste [`LIST`] (4), créée ici ;
+/// le remerciement cite le prénom.
+pub async fn raw_listing(pool: &PgPool) -> Result<String, Fail> {
+    sqlx::query("INSERT INTO bot_lists (id, name, created_at) VALUES ($1::uuid, 'Idées', to_timestamp(0))")
+        .bind(LIST)
+        .execute(pool)
+        .await?;
+    let texts = r#"{"format":3,"flows":[{"id":1,"name":"Accueil","kind":"default","blocks":[
+        {"id":1,"type":"start","next":2},
+        {"id":2,"type":"question","text":{"fr":"Votre <prénom> ?"},"name":"Prénom","answer":"short_text","fallback":{"fr":"ami"},"received":3,"skipped":3},
+        {"id":3,"type":"question","text":{"fr":"Votre idée ?"},"name":"Idée","answer":"long_text","fallback":{},"received":4,"skipped":4},
+        {"id":4,"type":"list","text":{"fr":"Merci {{2}}, c'est <noté> !"},"list":"0193b5f0-0000-7000-8000-0000000000d1"}]}],"responses":[]}"#;
+    raw_version(pool, texts).await
+}
+
 async fn raw_version(pool: &PgPool, texts: &str) -> Result<String, Fail> {
     sqlx::query(
         "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, created_at)

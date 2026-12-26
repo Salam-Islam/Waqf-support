@@ -69,6 +69,7 @@ pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp>
                 (BlockKind::Image { text, next, .. }, BlockKind::Image { text: own, next: to, .. }) => {
                     (*text, *next) = (own.clone(), *to);
                 }
+                (BlockKind::List { thanks, .. }, BlockKind::List { thanks: own, .. }) => thanks.clone_from(own),
                 (BlockKind::Article { next, .. }, BlockKind::Article { next: to, .. }) => *next = *to,
                 _ => {}
             }
@@ -121,7 +122,8 @@ fn put_text(kind: &mut BlockKind, live: &BlockKind, at: TextOf, locale: Locale) 
     match (kind, live, at) {
         (BlockKind::Message { text, .. }, BlockKind::Message { text: old, .. }, TextOf::Block)
         | (BlockKind::Buttons { text, .. }, BlockKind::Buttons { text: old, .. }, TextOf::Block)
-        | (BlockKind::Question { text, .. }, BlockKind::Question { text: old, .. }, TextOf::Block) => {
+        | (BlockKind::Question { text, .. }, BlockKind::Question { text: old, .. }, TextOf::Block)
+        | (BlockKind::List { thanks: text, .. }, BlockKind::List { thanks: old, .. }, TextOf::Block) => {
             *text = put(text, old, locale)?;
         }
         (BlockKind::Link { text, .. }, BlockKind::Link { text: old, .. }, TextOf::Block)
@@ -148,6 +150,7 @@ fn put_text(kind: &mut BlockKind, live: &BlockKind, at: TextOf, locale: Locale) 
             | BlockKind::Video { .. }
             | BlockKind::Image { .. }
             | BlockKind::Article { .. }
+            | BlockKind::List { .. }
             | BlockKind::GoTo { .. }
             | BlockKind::SubEnd { .. },
             _,

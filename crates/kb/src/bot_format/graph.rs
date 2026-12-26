@@ -12,7 +12,7 @@ use domain::catalogue::CatalogueCode;
 use domain::conversation::Priority;
 use domain::response::{AllowedLinks, LinkParts, ResponseError};
 use domain::youtube::YouTube;
-use domain::{ArticleId, ArticleImageId, Locale, ResponseId, TagId, limits};
+use domain::{ArticleId, ArticleImageId, BotListId, Locale, ResponseId, TagId, limits};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -150,6 +150,8 @@ struct BlockFile {
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     article: Given<String>,
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    list: Given<String>,
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     flow: Given<u32>,
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     exits: Given<Vec<Option<u32>>>,
@@ -176,6 +178,8 @@ enum Sort {
     Image,
     /// Le numéro de l'original ; le texte de l'article reste au centre d'aide.
     Article,
+    /// Le numéro de la liste ; `text` est le remerciement.
+    List,
     GoTo,
     SubEnd,
 }
@@ -348,6 +352,7 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
         ("url", file.url.is_some()),
         ("image", file.image.is_some()),
         ("article", file.article.is_some()),
+        ("list", file.list.is_some()),
         ("flow", file.flow.is_some()),
         ("exits", file.exits.is_some()),
         ("exit", file.exit.is_some()),
@@ -362,8 +367,9 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
         Sort::Link | Sort::Video if !old => &["next", "text", "url"],
         Sort::Image if !old => &["next", "text", "image"],
         Sort::Article if !old => &["next", "article"],
+        Sort::List if !old => &["text", "list"],
         Sort::Mark if !old => &["next", "tag", "product", "priority"],
-        Sort::AskId | Sort::Question | Sort::Link | Sort::Video | Sort::Image | Sort::Article => {
+        Sort::AskId | Sort::Question | Sort::Link | Sort::Video | Sort::Image | Sort::Article | Sort::List => {
             return Err(FormatError::Fields);
         }
         Sort::Team => &[],
@@ -434,6 +440,9 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
             BlockKind::Image { image, text, next }
         }
         Sort::Article => BlockKind::Article { article: article_id(&need(file.article)?)?, next },
+        Sort::List => {
+            BlockKind::List { list: list_id(&need(file.list)?)?, thanks: texts(need(file.text)?, Message::parse)? }
+        }
         Sort::GoTo => BlockKind::GoTo {
             flow: FlowId::new(need(file.flow)?).map_err(invalid)?,
             exits: need(file.exits)?.into_iter().map(link).collect::<Result<_, _>>()?,
@@ -455,6 +464,11 @@ fn image_id(image: &str) -> Result<ArticleImageId, FormatError> {
 fn article_id(article: &str) -> Result<ArticleId, FormatError> {
     let same = |id: &ArticleId| id.as_uuid().hyphenated().to_string() == article;
     ArticleId::parse(article).ok().filter(same).ok_or(FormatError::Article)
+}
+
+fn list_id(list: &str) -> Result<BotListId, FormatError> {
+    let same = |id: &BotListId| id.as_uuid().hyphenated().to_string() == list;
+    BotListId::parse(list).ok().filter(same).ok_or(FormatError::List)
 }
 
 fn answer_kind(file: &AnswerFile) -> AnswerKind {
@@ -572,6 +586,7 @@ fn block_file(block: &Block) -> BlockFile {
         url: None,
         image: None,
         article: None,
+        list: None,
         flow: None,
         exits: None,
         exit: None,
@@ -622,6 +637,10 @@ fn block_file(block: &Block) -> BlockFile {
         BlockKind::Article { article, next } => {
             (file.sort, file.next) = (Sort::Article, id(*next));
             file.article = some(article.as_uuid().hyphenated().to_string());
+        }
+        BlockKind::List { list, thanks } => {
+            file.sort = Sort::List;
+            (file.text, file.list) = (Some(Some(pairs(thanks))), some(list.as_uuid().hyphenated().to_string()));
         }
         BlockKind::GoTo { flow, exits } => {
             file.sort = Sort::GoTo;

@@ -98,6 +98,7 @@ fn served(locales: &[&str]) -> Served {
         responses: vec![],
         pages: vec![],
         tags: vec![],
+        lists: vec![],
         products: vec![],
         links: AllowedLinks::default(),
         images: vec![],

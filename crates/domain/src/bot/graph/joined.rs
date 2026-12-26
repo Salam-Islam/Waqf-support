@@ -5,11 +5,11 @@
 use std::fmt;
 
 use super::filing::{Filed, filed};
-use super::trail::followed;
-use super::walk::{Origin, Tap};
+use super::trail::{followed, reached};
+use super::walk::{At, Origin, Screen, Tap};
 use super::{Answer, AnswerKind, BlockId, BlockKind, Graph};
 use crate::bot::Piece;
-use crate::{Locale, limits};
+use crate::{BotListId, Locale, limits};
 
 /// Sorties prises et réponses, telles que reçues : bornées, une réponse par question, pas encore vérifiées.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -34,6 +34,14 @@ pub struct Told {
     pub lost: bool,
     /// Ce que les blocs « Classer » du chemin posent sur la demande ; rien si le chemin n'est pas vérifié.
     pub filed: Filed,
+}
+
+/// Ce que le visiteur envoie depuis un bloc Liste, vérifié sur la version suivie.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub list: BotListId,
+    /// Au moins une, dans l'ordre du parcours.
+    pub answers: Vec<(BlockId, AnswerKind, Answer)>,
 }
 
 impl Joined {
@@ -74,6 +82,21 @@ impl Joined {
             Some((id, answer.read(text).ok()?))
         }));
         Told { filed: filed(graph, &blocks), ..told }
+    }
+
+    /// L'envoi vers la liste du bloc `at`. Aucun humain ne démêlera une entrée : contrairement à [`Joined::check`], tout ou rien.
+    /// `None` : sorties qui ne mènent pas à ce bloc, aucune réponse, ou une réponse illisible ou que ce chemin n'a pas demandée.
+    pub fn listed(&self, graph: &Graph, at: At) -> Option<Listed> {
+        let path = reached(graph, at, Screen::Block(at), self.taps.as_ref()?)?;
+        let BlockKind::List { list, .. } = &graph.block(at.block)?.kind else { return None };
+        let mut answers = Vec::new();
+        for id in path.received {
+            let BlockKind::Question { answer, .. } = &graph.block(id)?.kind else { return None };
+            let Some((_, text)) = self.answers.iter().find(|(asked, _)| *asked == id) else { continue };
+            answers.push((id, *answer, answer.read(text).ok()?));
+        }
+        let whole = !self.lost && !answers.is_empty() && answers.len() == self.answers.len();
+        whole.then_some(Listed { list: *list, answers })
     }
 
     /// Sans version pour les vérifier (bot arrêté ou remplacé pendant la visite) : gardées comme du texte, dans les mêmes bornes.

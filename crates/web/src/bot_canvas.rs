@@ -109,6 +109,7 @@ pub(crate) fn face(kind: &BlockKind) -> (&'static str, &'static str) {
         BlockKind::Video { .. } => ("block-video", "canvas-block-video"),
         BlockKind::Image { .. } => ("block-image", "canvas-block-image"),
         BlockKind::Article { .. } => ("book", "canvas-block-article"),
+        BlockKind::List { .. } => ("list", "canvas-block-list"),
         BlockKind::GoTo { .. } => ("pass", "canvas-block-goto"),
         BlockKind::SubEnd { .. } => ("block-end", "canvas-block-end"),
     }

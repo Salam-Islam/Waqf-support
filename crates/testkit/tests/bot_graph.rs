@@ -65,6 +65,19 @@ async fn ac_p5_t15_test_bot_asks_with_its_mark() -> TestResult {
     runs_with(&pool, testkit::bot::raw_asking(&pool).await?).await
 }
 
+/// De même pour celui qui range une idée : sa liste existe.
+#[tokio::test]
+async fn ac_p5_t16_test_bot_lists_with_its_mark() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    runs_with(&pool, testkit::bot::raw_listing(&pool).await?).await?;
+    let lists: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_lists WHERE id = $1::uuid")
+        .bind(testkit::bot::LIST)
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(lists, 1);
+    Ok(())
+}
+
 /// De même pour celui qui classe : ce qu'il pose existe, et ses blocs se lisent.
 #[tokio::test]
 async fn ac_p5_t15_test_bot_files_with_its_mark() -> TestResult {

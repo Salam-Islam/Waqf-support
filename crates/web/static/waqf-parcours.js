@@ -1,7 +1,7 @@
 // Page du parcours du bot (P5-T15c, ADR 0027, BOT §17) : les questions au visiteur. Aucune règle de parcours ici : Rust a écrit
 // tous les écrans et tous les liens ; le script vérifie une saisie, la recopie dans les textes qui la citent, et tient la suite
-// des sorties prises. Les réponses restent en mémoire : ni requête, ni adresse, ni stockage. Le formulaire, dernier écran, les
-// demande à l'envoi (`waqf-formulaire.js`).
+// des sorties prises. Les réponses restent en mémoire : ni adresse, ni stockage. Elles partent avec la demande,
+// ou vers une liste quand la personne appuie sur « Envoyer » (P5-T16b) : `waqf-formulaire.js` fait les deux envois.
 (() => {
   const byId = (id) => document.getElementById(id);
   const first = byId("e0");
@@ -18,6 +18,9 @@
   // Un chemin par entrée de l'historique, qui n'en garde que le nom : le bouton Retour rend le bon.
   const paths = new Map();
   let moving = false;
+  // L'entrée de l'historique où l'on est ; son nom finit par un rang qui croît.
+  let here;
+  const rank = (name) => Number(String(name).split(".").pop());
   // L'état du formulaire : pendant l'envoi le parcours ne bouge pas, après il recommence.
   const sending = () => form?.dataset.envoi === "oui";
   const sent = () => form && !byId("fini").hidden;
@@ -76,9 +79,8 @@
     }
   };
 
-  // Au-dessus du formulaire : ce qui partira avec la demande, chaque réponse avec de quoi la retirer.
-  const list = () => {
-    if (!joint) return;
+  // Ce qui partira, chaque réponse avec de quoi la retirer. `after` : où va le curseur quand il ne reste rien à retirer.
+  const list = (box, after) => {
     for (const { title } of answered()) fill(title);
     const make = (kind, properties, ...children) => {
       const node = Object.assign(document.createElement(kind), properties);
@@ -86,20 +88,73 @@
       return node;
     };
     const rows = answered().map(({ question, title }) => {
-      const remove = make("button", { type: "button", className: "second", textContent: joint.dataset.retirer });
-      remove.setAttribute("aria-label", `${joint.dataset.retirer} : ${title.textContent}`);
+      const remove = make("button", { type: "button", className: "second", textContent: box.dataset.retirer });
+      remove.setAttribute("aria-label", `${box.dataset.retirer} : ${title.textContent}`);
       remove.addEventListener("click", () => {
         if (sending()) return;
         kept.delete(question);
         for (const field of fields) if (field.dataset.question === question) field.value = "";
-        list();
-        (joint.querySelector("button") ?? form.elements.email).focus();
+        list(box, after);
+        (rows.length > 1 ? box.querySelector("button") : after).focus();
       });
       return make("li", {}, make("p", {}, ...title.cloneNode(true).childNodes), make("p", { className: "texte", dir: "auto", textContent: kept.get(question) }), remove);
     });
-    joint.querySelector("ul").replaceChildren(...rows);
-    joint.hidden = !rows.length;
+    box.querySelector("ul").replaceChildren(...rows);
+    // Dans un écran « liste », la zone reste et dit qu'il n'y a rien à envoyer.
+    if (box === joint) box.hidden = !rows.length;
+    else [box.firstElementChild.hidden, box.lastElementChild.hidden] = [rows.length > 0, !rows.length];
   };
+
+  // Ce que le chemin suivi envoie : d'où il part, ses sorties, ses réponses.
+  const request = (from) => {
+    const answers = answered().map(({ question }) => ({ question: Number(question), value: kept.get(question) }));
+    return {
+      from,
+      path: path.steps.map(({ tap }) => tap).join(".") || undefined,
+      answers: answers.length ? answers : undefined,
+    };
+  };
+  // Ce qui est tapé dans la page, gardé ou non.
+  const written = () => JSON.stringify([...kept.values(), ...fields.map((field) => field.value)]);
+  // Envois déjà rangés dans une liste. `safe` : ce qui était tapé au dernier, s'il a tout pris ; quitter ne fait alors rien perdre.
+  const delivered = new Set();
+  let safe;
+  // Un écran « liste » : à relire et à envoyer, ou déjà envoyé.
+  const collect = (screen, box) => {
+    const done = delivered.has(JSON.stringify(request(screen.querySelector("[data-tap=w]").dataset.from)));
+    screen.querySelector("h2").textContent = done ? box.dataset.fait : box.dataset.titre;
+    box.hidden = done;
+    box.nextElementSibling.hidden = !done;
+    if (done) fill(screen);
+    else list(box, screen);
+  };
+  for (const box of document.querySelectorAll("[data-liste]")) {
+    const [send, state, screen] = [box.querySelector(".gestes button"), box.querySelector("[role=status]"), box.closest(".ecran")];
+    send.addEventListener("click", async () => {
+      if (sending()) return;
+      clear();
+      const detail = { request: request(screen.querySelector("[data-tap=w]").dataset.from) };
+      form.dispatchEvent(new CustomEvent("waqf-ranger", { detail }));
+      send.setAttribute("aria-disabled", "true");
+      state.textContent = form.dataset.sending;
+      // Sans réponse du tout : le script du formulaire n'est pas chargé.
+      const got = await detail.got ?? { error: "unavailable", message: form.dataset.unavailable };
+      send.setAttribute("aria-disabled", "false");
+      state.textContent = "";
+      if (got.error) {
+        send.parentNode.before(refusal);
+        refusal.hidden = false;
+        refusal.textContent = got.message;
+        return;
+      }
+      delivered.add(JSON.stringify(detail.request));
+      const left = new Set((detail.request.answers ?? []).map(({ question }) => String(question)));
+      const gone = (field) => !field.value || (left.has(field.dataset.question) && read(field) === kept.get(field.dataset.question));
+      if ([...kept.keys()].every((question) => left.has(question)) && fields.every(gone)) safe = written();
+      collect(screen, box);
+      box.nextElementSibling.focus();
+    });
+  }
 
   // L'écran où l'on arrive, avant qu'il se montre : réponses citées, champ déjà rempli, liste au-dessus du formulaire.
   const prepare = (screen) => {
@@ -107,13 +162,16 @@
     fill(screen);
     const field = screen.querySelector("[data-question]");
     if (field && kept.has(field.dataset.question)) field.value = kept.get(field.dataset.question);
-    if (screen.id === "ecrire") list();
+    if (screen.id === "ecrire" && joint) list(joint, form.elements.email);
+    const box = screen.querySelector("[data-liste]");
+    if (box) collect(screen, box);
   };
 
   const remember = () => {
     // Une autre visite de la page a pu laisser ses noms dans l'historique : l'heure de celle-ci les distingue.
     const name = `${performance.timeOrigin}.${paths.size}`;
     paths.set(name, path);
+    here = name;
     history.replaceState(name, "");
   };
   const go = (id, next, follow) => {
@@ -168,22 +226,18 @@
   addEventListener("popstate", () => {
     if (moving) return;
     // Le reçu ou le refus s'afficherait sur un écran caché.
-    if (sending()) return void (location.hash === "#ecrire" || setTimeout(() => history.forward()));
+    if (sending()) return void (history.state === here || setTimeout(() => history.go(rank(history.state) > rank(here) ? -1 : 1)));
     const known = paths.get(history.state);
     // Après l'événement : le navigateur n'a pas fini d'aller à l'écran de cette adresse, que `:target` ne désigne pas encore.
     if (!known) return void setTimeout(restart);
     path = known;
+    here = history.state;
     prepare(byId(location.hash.slice(1)) ?? first);
   });
 
   form?.addEventListener("waqf-joindre", ({ detail }) => {
-    const answers = answered().map(({ question }) => ({ question: Number(question), value: kept.get(question) }));
-    detail.typed = kept.size > 0 || fields.some((field) => field.value);
-    detail.request = {
-      from: path.from,
-      path: path.steps.map(({ tap }) => tap).join(".") || undefined,
-      answers: answers.length ? answers : undefined,
-    };
+    detail.typed = (kept.size > 0 || fields.some((field) => field.value)) && written() !== safe;
+    detail.request = request(path.from);
   });
 
   for (const part of document.querySelectorAll(".saisie")) part.hidden = false;

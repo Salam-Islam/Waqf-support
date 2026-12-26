@@ -3,15 +3,18 @@
 use std::time::Duration;
 
 use domain::authz::{CanEditBot, CanHandleLists, can_edit_bot, can_handle_lists};
+use domain::bot::graph::joined::Joined;
 use domain::bot::graph::walk::At;
 use domain::bot::graph::{AnswerKind, BlockId, FlowId};
-use domain::bot::list::{EntryStatus, ListName};
+use domain::bot::list::{AdmittedEntry, EntryStatus, ListName, ListSubmission};
+use domain::contact_form::IdempotencyKey;
 use domain::note::NoteBody;
+use domain::proof_of_work::{ChallengeCrypto, Difficulty, issue};
 use domain::role::Role;
 use domain::{AgentId, BotListId, ListEntryId, Locale, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::bot_lists::{self, ListError, NewEntry, Seen};
+use store::bot_lists::{self, ListError, NewEntry, Seen, Sent};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -34,6 +37,19 @@ struct Room {
     _db: testkit::db::TestDb,
 }
 
+/// La même base, au rôle de l'application.
+async fn as_app(admin: &PgPool) -> R<PgPool> {
+    Ok(PgPoolOptions::new()
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query("SET ROLE app_rw").execute(conn).await?;
+                Ok(())
+            })
+        })
+        .connect_with((*admin.connect_options()).clone())
+        .await?)
+}
+
 async fn room() -> R<Room> {
     let (admin, db) = testkit::db::fresh().await?;
     testkit::bot::raw_asking(&admin).await?;
@@ -43,15 +59,7 @@ async fn room() -> R<Room> {
     .fetch_one(&admin)
     .await?;
     let principal = testkit::active_principal(AgentId::parse(&id)?, Role::Admin)?;
-    let app = PgPoolOptions::new()
-        .after_connect(|conn, _| {
-            Box::pin(async move {
-                sqlx::query("SET ROLE app_rw").execute(conn).await?;
-                Ok(())
-            })
-        })
-        .connect_with((*admin.connect_options()).clone())
-        .await?;
+    let app = as_app(&admin).await?;
     Ok(Room { app, admin, edit: can_edit_bot(&principal)?, handle: can_handle_lists(&principal)?, _db: db })
 }
 
@@ -70,8 +78,11 @@ impl Room {
             answers.push((BlockId::new(3)?, AnswerKind::Email, AnswerKind::Email.read(email)?));
         }
         let at = At { flow: FlowId::new(1)?, block: BlockId::new(4)?, call: None };
-        let entry = NewEntry { list, version: 1, at, locale: Locale::parse("fr")?, answers: &answers };
-        Ok(bot_lists::insert(&mut *self.app.acquire().await?, &entry, sent).await?)
+        let id: String = sqlx::query_scalar("SELECT uuidv7()::text").fetch_one(&self.admin).await?;
+        let id = ListEntryId::parse(&id)?;
+        let entry = NewEntry { id, list, version: 1, at, locale: Locale::parse("fr")?, answers: &answers };
+        assert!(bot_lists::insert(&mut *self.app.acquire().await?, &entry, sent).await?);
+        Ok(id)
     }
 
     async fn status(
@@ -396,5 +407,177 @@ async fn ac_p5_t16_who_handles_lists() -> R {
     assert_eq!(can_handle_lists(&agent)?.agent(), id);
     assert!(can_edit_bot(&agent).is_err());
     assert!(can_handle_lists(&testkit::active_principal(id, Role::Viewer)?).is_err());
+    Ok(())
+}
+
+/// Toujours résolu : la vraie preuve de travail a ses tests dans `domain` et `web`.
+struct Easy;
+
+impl ChallengeCrypto for Easy {
+    fn mac(&self, _: &[u8]) -> [u8; 32] {
+        [1; 32]
+    }
+    fn sha256(&self, _: &[u8]) -> [u8; 32] {
+        [0; 32]
+    }
+}
+
+/// Envoi public au défi `n`, depuis le bloc `from` de la version `mark`, comme la page l'écrit.
+fn sent(n: u8, from: &str, path: &str, answers: &[(u32, &str)]) -> R<AdmittedEntry> {
+    let submission = ListSubmission {
+        locale: "fr".to_owned(),
+        from: from.to_owned(),
+        joined: Joined::parse(Some(path), answers.iter().map(|(id, text)| Some((*id, (*text).to_owned())))),
+        trap: String::new(),
+        challenge: issue([n; 16], Difficulty::default(), now()?, &Easy)?,
+        solution: "0".to_owned(),
+    };
+    Ok(submission.admit(&Easy)?)
+}
+
+fn key(n: u8) -> R<IdempotencyKey> {
+    Ok(IdempotencyKey::parse(&format!("cle-de-test-inventee-{n:03}"))?)
+}
+
+const IDEA: [(u32, &str); 2] = [(2, "Amina <b>"), (3, "Un rappel")];
+
+/// AC-BOT-25 : une seule entrée, même renvoyée, même avec un défi déjà servi ou périmé ; ni demande, ni contact, ni email.
+#[tokio::test]
+async fn ac_p5_t16_list_entry_once_no_conversation() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let from = format!("{}.1.4.0.w", testkit::bot::raw_listing(&admin).await?);
+    let app = as_app(&admin).await?;
+    let entry = sent(1, &from, "r.r", &IDEA)?;
+    assert_eq!(bot_lists::send(&app, &entry, &key(1)?, now()?).await?, Sent::Created);
+    let row: (String, i64, String, String, String, i64) = sqlx::query_as(
+        "SELECT list_id::text, bot_version, bot_at, locale, status, (extract(epoch FROM created_at) * 1000000)::bigint FROM bot_list_entries",
+    )
+    .fetch_one(&admin)
+    .await?;
+    let own = |text: &str| text.to_owned();
+    assert_eq!(row, (own(testkit::bot::LIST), 1, own("1.4.0"), own("fr"), own("new"), NOW));
+    let answers = "SELECT concat_ws(' ', rank, question, is_email, value) FROM bot_list_answers ORDER BY rank";
+    let kept: Vec<String> = sqlx::query_scalar(answers).fetch_all(&admin).await?;
+    assert_eq!(kept, ["1 2 f Amina <b>", "2 3 f Un rappel"]);
+    // Renvoi : même défi, défi neuf, défi périmé, bot arrêté depuis.
+    assert_eq!(bot_lists::send(&app, &entry, &key(1)?, now()?).await?, Sent::Replayed);
+    let other = sent(2, &from, "r.r", &IDEA)?;
+    assert_eq!(bot_lists::send(&app, &other, &key(1)?, at(limits::WIDGET_POW_VALIDITY)?).await?, Sent::Replayed);
+    sqlx::query("UPDATE bot_live SET state = 'stopped'").execute(&admin).await?;
+    assert_eq!(bot_lists::send(&app, &entry, &key(1)?, now()?).await?, Sent::Replayed);
+    let late = at(limits::WIDGET_POW_VALIDITY + limits::IDEMPOTENCY_KEEP + Duration::from_secs(1))?;
+    assert_eq!(bot_lists::send(&app, &entry, &key(1)?, late).await?, Sent::ProofExpired);
+    let made: Vec<i64> = sqlx::query_scalar(
+        "SELECT count(*) FROM bot_list_entries UNION ALL SELECT count(*) FROM contact_form_challenges
+         UNION ALL SELECT (SELECT count(*) FROM conversations) + (SELECT count(*) FROM contacts) + (SELECT count(*) FROM outbox)",
+    )
+    .fetch_all(&admin)
+    .await?;
+    assert_eq!(made, [1, 1, 0]);
+    Ok(())
+}
+
+/// Une clé ne masque jamais un autre contenu, et une preuve ne sert qu'à une entrée.
+#[tokio::test]
+async fn ac_p5_t16_proof_serves_one_entry() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let from = format!("{}.1.4.0.w", testkit::bot::raw_listing(&admin).await?);
+    let app = as_app(&admin).await?;
+    let send = async |n: u8, k: u8, answers: &[(u32, &str)], when: Timestamp| {
+        Ok::<_, Box<dyn std::error::Error>>(
+            bot_lists::send(&app, &sent(n, &from, "r.r", answers)?, &key(k)?, when).await?,
+        )
+    };
+    assert_eq!(send(1, 1, &IDEA, now()?).await?, Sent::Created);
+    let other = [(2, "Amina <b>"), (3, "Un autre rappel")];
+    assert_eq!(send(1, 1, &other, now()?).await?, Sent::ProofSpent, "même clé, autre contenu, même défi");
+    assert_eq!(send(1, 2, &IDEA, now()?).await?, Sent::ProofSpent, "autre clé");
+    assert_eq!(send(2, 2, &IDEA, at(limits::WIDGET_POW_VALIDITY)?).await?, Sent::ProofExpired, "défi échu");
+    assert_eq!(send(2, 1, &other, now()?).await?, Sent::Created, "la clé seule ne reconnaît pas un renvoi");
+    // Le même texte coupé autrement entre deux réponses n'est pas le même envoi.
+    assert_eq!(send(3, 1, &[(2, "Amina <b>U"), (3, "n rappel")], now()?).await?, Sent::Created);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_list_entries").fetch_one(&admin).await?;
+    assert_eq!(count, 3, "un refus n'écrit rien");
+    Ok(())
+}
+
+/// Deux envois simultanés de même clé : une entrée, et les deux réussissent.
+#[tokio::test]
+async fn ac_p5_t16_concurrent_resend_one_entry() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let from = format!("{}.1.4.0.w", testkit::bot::raw_listing(&admin).await?);
+    let app = as_app(&admin).await?;
+    let entries = [sent(1, &from, "r.r", &IDEA)?, sent(2, &from, "r.r", &IDEA)?];
+    let (key, when) = (key(1)?, now()?);
+    let (a, b) =
+        tokio::join!(bot_lists::send(&app, &entries[0], &key, when), bot_lists::send(&app, &entries[1], &key, when));
+    let mut both = [a?, b?];
+    both.sort_by_key(|sent| *sent != Sent::Created);
+    assert_eq!(both, [Sent::Created, Sent::Replayed]);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_list_entries").fetch_one(&admin).await?;
+    assert_eq!(count, 1);
+    Ok(())
+}
+
+/// Bot arrêté, version inconnue ou remplacée depuis plus d'un jour, bloc ou réponses que le chemin n'explique pas : rien ne part.
+/// Une liste archivée reçoit encore un jour, pour les pages déjà ouvertes.
+#[tokio::test]
+async fn ac_p5_t16_unlisted_entry_refused_whole() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let mark = testkit::bot::raw_listing(&admin).await?;
+    let from = format!("{mark}.1.4.0.w");
+    let app = as_app(&admin).await?;
+    let send = async |n: u8, from: &str, path: &str, answers: &[(u32, &str)]| {
+        Ok::<_, Box<dyn std::error::Error>>(
+            bot_lists::send(&app, &sent(n, from, path, answers)?, &key(n)?, now()?).await?,
+        )
+    };
+    assert_eq!(send(1, "0123456789abcdef.1.4.0.w", "r.r", &IDEA).await?, Sent::Unlisted, "version inconnue");
+    assert_eq!(send(1, &format!("{mark}.1.3.0.w"), "r", &IDEA[..1]).await?, Sent::Unlisted, "bloc sans liste");
+    assert_eq!(send(1, &from, "p.r", &IDEA).await?, Sent::Unlisted, "réponse que le chemin n'explique pas");
+    sqlx::query("UPDATE bot_live SET state = 'stopped'").execute(&admin).await?;
+    assert_eq!(send(1, &from, "r.r", &IDEA).await?, Sent::Unlisted, "bot arrêté");
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&admin).await?;
+    let archived = "UPDATE bot_lists SET archived_at = 'epoch'::timestamptz + $1 * interval '1 microsecond'";
+    let cutoff = NOW - i64::try_from(limits::BOT_TRAIL_KEPT.as_micros())?;
+    sqlx::query(archived).bind(cutoff).execute(&admin).await?;
+    assert_eq!(send(1, &from, "r.r", &IDEA).await?, Sent::Unlisted, "archivée depuis un jour");
+    sqlx::query(archived).bind(cutoff + 1).execute(&admin).await?;
+    assert_eq!(send(1, &from, "r.r", &IDEA).await?, Sent::Created, "le même défi sert encore");
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ('0190a8f0-0000-7000-8000-00000000000a', 'kb@example.org', 'A', 'agent');
+         INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, author_id, created_at)
+         SELECT 2, 'publish', languages, texts, content_digest, sha256('deux'), '0190a8f0-0000-7000-8000-00000000000a', to_timestamp(0)
+         FROM bot_versions;
+         UPDATE bot_live SET version = 2",
+    )
+    .execute(&admin)
+    .await?;
+    assert_eq!(send(2, &from, "r.r", &IDEA).await?, Sent::Unlisted, "remplacée depuis plus d'un jour");
+    Ok(())
+}
+
+/// Une liste pleine refuse, l'autre reçoit encore.
+#[tokio::test]
+async fn ac_p5_t16_full_list_refuses() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let from = format!("{}.1.4.0.w", testkit::bot::raw_listing(&admin).await?);
+    let app = as_app(&admin).await?;
+    let other = "0193b5f0-0000-7000-8000-0000000000d2";
+    sqlx::query("INSERT INTO bot_lists (id, name, created_at) VALUES ($1::uuid, 'Mots', to_timestamp(0))")
+        .bind(other)
+        .execute(&admin)
+        .await?;
+    let fill = "INSERT INTO bot_list_entries (list_id, bot_version, bot_at, locale, created_at, status_since)
+                SELECT $1::uuid, 1, '1.4.0', 'fr', to_timestamp(0), to_timestamp(0) FROM generate_series(1, $2)";
+    let max = i32::try_from(limits::BOT_LIST_ENTRIES_MAX)?;
+    for (list, count) in [(other, 10), (testkit::bot::LIST, max - 1)] {
+        sqlx::query(fill).bind(list).bind(count).execute(&admin).await?;
+    }
+    let last = sent(1, &from, "r.r", &IDEA)?;
+    assert_eq!(bot_lists::send(&app, &last, &key(1)?, now()?).await?, Sent::Created, "la dernière place");
+    let over = sent(2, &from, "r.r", &IDEA)?;
+    assert_eq!(bot_lists::send(&app, &over, &key(2)?, now()?).await?, Sent::Full);
+    assert_eq!(bot_lists::send(&app, &last, &key(1)?, now()?).await?, Sent::Replayed);
     Ok(())
 }

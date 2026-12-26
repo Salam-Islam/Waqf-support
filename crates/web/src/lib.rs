@@ -23,6 +23,7 @@ mod bot_canvas;
 mod bot_cards;
 mod bot_changes;
 mod bot_editor;
+mod bot_entry;
 mod bot_history;
 mod bot_names;
 mod bot_page;
@@ -758,6 +759,7 @@ fn build(
         .route("/w/v1/button.js", get(contact_page::button))
         .route("/w/v1/challenge", get(contact_form::challenge))
         .route("/w/v1/conversations", post(contact_form::submit))
+        .route("/w/v1/entries", post(bot_entry::submit))
         .route("/w/v1/track/{token}", get(tracking_page::page).post(tracking_page::act))
         // Une ligne de journal par requête, de champs fixes (P2-T19) : gabarit de route, jamais l'URL réelle.
         .layer(from_fn(access_log::layer))

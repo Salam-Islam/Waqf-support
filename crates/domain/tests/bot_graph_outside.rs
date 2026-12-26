@@ -165,6 +165,7 @@ fn ac_p5_t15_ready_checks_links_and_filing() {
         responses: vec![],
         pages: vec![],
         tags: vec![tag(1), tag(2)],
+        lists: vec![],
         products: vec![product("horloge")],
         links: AllowedLinks::parse(&["example.org/aide"]).unwrap(),
         images: vec![],

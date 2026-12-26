@@ -71,19 +71,40 @@
     return given.error ? given : { error: "unavailable", message: text.unavailable };
   };
 
-  const attempt = async (request, chosen) => {
+  const attempt = async (path, key, request, chosen) => {
     if (!proof || failed) proof = prove();
     const solved = await proof;
     if (solved.error) return solved;
     const parts = [JSON.stringify({ ...request, ...solved })];
     if (chosen.length) parts.push("\n", ...chosen);
     const headers = { "Content-Type": "application/json", "Idempotency-Key": key };
-    const got = await call("/w/v1/conversations", text.timeout, { method: "POST", headers, body: new Blob(parts) });
+    const got = await call(path, text.timeout, { method: "POST", headers, body: new Blob(parts) });
     if (got.error === "challenge") proof = null;
     // Un fichier déplacé ou retiré depuis son choix coupe l'envoi, comme le réseau.
     if (got.error === "network" && chosen.length) got.message = text.networkFiles;
     return got;
   };
+  // Défi périmé pendant la frappe : un neuf, une fois.
+  const deliver = async (...all) => {
+    const got = await attempt(...all);
+    return got.error === "challenge" ? attempt(...all) : got;
+  };
+
+  // Vers une liste sans demande (P5-T16b), pour l'écran du parcours qui le demande : même preuve, sans adresse email ni fichier.
+  // Renvoyé tel quel après une coupure, le même contenu garde sa clé : il n'est rangé qu'une fois.
+  let entry = {};
+  form.addEventListener("waqf-ranger", ({ detail }) => {
+    const request = { ...detail.request, locale: lang, website: website.value };
+    const content = JSON.stringify(request);
+    if (entry.content !== content) entry = { content, key: newKey() };
+    form.dataset.envoi = "oui";
+    detail.got = deliver("/w/v1/entries", entry.key, request, []).then((got) => {
+      form.dataset.envoi = "non";
+      // Une preuve ne sert qu'une fois.
+      if (!got.error) proof = null;
+      return got;
+    });
+  });
 
   // Comme le serveur : en caractères (points de code), sans les blancs autour.
   const length = () => [...message.value.trim()].length;
@@ -162,9 +183,7 @@
       files: chosen.map(({ name, size }) => ({ name, size })),
       ...journey().request,
     };
-    let got = await attempt(request, chosen);
-    // Défi périmé pendant la frappe : un neuf, une fois.
-    if (got.error === "challenge") got = await attempt(request, chosen);
+    const got = await deliver("/w/v1/conversations", key, request, chosen);
     working(false);
     if (got.error) return refuse(got);
     done = true;

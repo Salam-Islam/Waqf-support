@@ -185,6 +185,7 @@ async fn ac_p0_t7_csrf_covers_every_route() -> R<()> {
             "/w/v1/button.js",
             "/w/v1/challenge",
             "/w/v1/conversations",
+            "/w/v1/entries",
             "/w/v1/track/{token}"
         ],
         "routes hors de la couche CSRF"
