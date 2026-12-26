@@ -19,6 +19,7 @@ mod admin_team_invite;
 mod admin_team_member;
 mod assets;
 mod attachment;
+mod bot_cards;
 mod bot_page;
 mod bulletin_reply;
 mod bulletins_page;

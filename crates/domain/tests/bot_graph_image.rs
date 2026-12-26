@@ -124,6 +124,7 @@ fn ac_p5_t15_ready_checks_images() {
         products: vec![],
         links: AllowedLinks::default(),
         images: vec![picture(1), picture(2)],
+        articles: vec![],
     };
     let codes = |served: &Served| -> Vec<(GraphCode, GraphPlace)> {
         check_graph(live().graph(), served).into_iter().map(|f| (f.code, f.place)).collect()

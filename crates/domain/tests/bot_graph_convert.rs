@@ -179,6 +179,7 @@ fn ac_p5_t1_graph_convert_ready_stays_ready() {
         products: vec![],
         links: AllowedLinks::default(),
         images: vec![],
+        articles: vec![],
     };
     assert_eq!(check_graph(&graph, &s), []);
     // Une réponse archivée reste une erreur des deux côtés.
@@ -289,7 +290,7 @@ proptest! {
         same_walk(&plan, &graph);
         let served = vec![fr(), ar()];
         let answers = responses(&plan);
-        let s = Served { locales: served.clone(), responses: answers.clone(), pages: vec![], tags: vec![], products: vec![], links: AllowedLinks::default(), images: vec![] };
+        let s = Served { locales: served.clone(), responses: answers.clone(), pages: vec![], tags: vec![], products: vec![], links: AllowedLinks::default(), images: vec![], articles: vec![] };
         let graph_errors = check_graph(&graph, &s).iter().any(|f| f.level == Level::Error);
         prop_assert_eq!(graph_errors, ready(&plan, &served, &answers).is_err());
     }

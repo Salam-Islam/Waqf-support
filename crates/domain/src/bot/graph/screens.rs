@@ -12,12 +12,12 @@ use crate::bot::{Label, Message, Piece, Texts};
 use crate::response::{LinkParts, ResponseText};
 use crate::richtext::{self, Inline, Line, authored_blocks};
 use crate::youtube::YouTube;
-use crate::{ArticleImageId, Locale, ResponseId, limits};
+use crate::{ArticleId, ArticleImageId, Locale, ResponseId, limits};
 
 // Balises écrites autour des textes, en octets au plus : un écran, un paragraphe ou une ligne, un gras, un lien (adresse
 // à part), un bouton du parcours, un bouton fixe, un bouton vers le formulaire et ce qu'il dit du parcours, la place d'une
 // réponse du visiteur, le champ d'une question et ses aides,
-// un bloc Lien ou Vidéo, une image (adresse comprise).
+// un bloc Lien ou Vidéo, une image (adresse comprise), une carte d'article (langue comprise).
 const VIEW: usize = 272;
 const LINE: usize = 16;
 const BOLD: usize = 17;
@@ -29,6 +29,12 @@ const CITE: usize = 40;
 const ASK: usize = 900;
 const OUTSIDE: usize = 128;
 const IMAGE: usize = 160;
+const ARTICLE: usize = 128;
+/// Une carte à sa plus grande taille : ses deux adresses, puis titre et résumé faits de caractères à échapper. Elle est lue
+/// après ce calcul, donc un article corrigé ne rend jamais la page trop lourde.
+const CARD: usize = ARTICLE
+    + 2 * limits::ARTICLE_SLUG_MAX_BYTES
+    + 5 * (limits::ARTICLE_TITLE_MAX_CHARS + limits::HELP_DESCRIPTION_MAX_CHARS);
 
 /// Morceau d'un texte à montrer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,11 +117,13 @@ pub enum Said {
     Video(String, YouTube),
     /// L'image, et ce qu'elle dit à qui ne la voit pas.
     Image(ArticleImageId, String),
+    /// L'original de l'article : sa carte se lit à part, et peut manquer.
+    Article(ArticleId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
-    /// Messages, liens, vidéos et images traversés pour arriver ici, dans l'ordre.
+    /// Messages, liens, vidéos, images et articles traversés pour arriver ici, dans l'ordre.
     pub said: Vec<Said>,
     pub body: Body,
     pub choices: Vec<(Choice, Go)>,
@@ -251,7 +259,11 @@ fn phrase(blocks: &BTreeMap<BlockId, &Block>, text: &Texts<Message>, locale: Loc
 /// Un bloc traversé qui se montre avec l'écran qui suit.
 fn shows(kind: &BlockKind) -> bool {
     match kind {
-        BlockKind::Message { .. } | BlockKind::Link { .. } | BlockKind::Video { .. } | BlockKind::Image { .. } => true,
+        BlockKind::Message { .. }
+        | BlockKind::Link { .. }
+        | BlockKind::Video { .. }
+        | BlockKind::Image { .. }
+        | BlockKind::Article { .. } => true,
         BlockKind::Start { .. }
         | BlockKind::Buttons { .. }
         | BlockKind::Answer(_)
@@ -271,6 +283,7 @@ fn said(blocks: &BTreeMap<BlockId, &Block>, id: BlockId, locale: Locale) -> Opti
         BlockKind::Link { text, to, .. } => Some(Said::Link(label(text)?, to.clone())),
         BlockKind::Video { title, video, .. } => Some(Said::Video(label(title)?, video.clone())),
         BlockKind::Image { image, text, .. } => Some(Said::Image(*image, text.get(&locale)?.as_str().to_owned())),
+        BlockKind::Article { article, .. } => Some(Said::Article(*article)),
         BlockKind::Start { .. }
         | BlockKind::Buttons { .. }
         | BlockKind::Answer(_)
@@ -307,6 +320,7 @@ fn body<'a>(
         | BlockKind::Link { .. }
         | BlockKind::Video { .. }
         | BlockKind::Image { .. }
+        | BlockKind::Article { .. }
         | BlockKind::GoTo { .. }
         | BlockKind::SubEnd { .. } => None,
     }
@@ -365,6 +379,7 @@ fn weigh(view: &View) -> usize {
             OUTSIDE + written(title) + video.url().len() + video.clock().map_or(0, |c| c.len())
         }
         Said::Image(_, text) => IMAGE + written(text),
+        Said::Article(_) => CARD,
     };
     VIEW + view.said.iter().map(said).sum::<usize>() + body + view.choices.iter().map(choice).sum::<usize>()
 }
@@ -413,6 +428,7 @@ mod tests {
                     ArticleImageId::parse("0193b5f0-0000-7000-8000-0000000000c1").unwrap(),
                     "Écran \"noir\"".to_owned(),
                 ),
+                Said::Article(ArticleId::parse("0193b5f0-0000-7000-8000-0000000000a1").unwrap()),
             ],
             body: Body::Buttons(says("Quoi")),
             choices: vec![
@@ -425,7 +441,7 @@ mod tests {
         let choices = (48 + 3) + (48 + 2 + 96) + 96 + (96 + 96);
         assert_eq!(
             weigh(&view),
-            272 + (16 + 4) + (128 + 10 + 15 + 5) + (128 + 4 + 49 + 4) + (160 + 11 + 2 * 5) + 4 + choices
+            272 + (16 + 4) + (128 + 10 + 15 + 5) + (128 + 4 + 49 + 4) + (160 + 11 + 2 * 5) + 1_838 + 4 + choices
         );
     }
 }

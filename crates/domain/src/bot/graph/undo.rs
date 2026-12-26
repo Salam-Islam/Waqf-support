@@ -12,7 +12,7 @@ use crate::bot::Texts;
 /// Le geste qui annule `change` dans `draft` d'après `live`. `None` si l'élément manque ou si aucun geste n'existe (ordre
 /// des blocs, sans effet pour le visiteur). `decide` peut refuser le geste rendu quand un autre écart doit être annulé
 /// d'abord (suite vers un bloc encore retiré). Les réglages d'une question se remettent seuls, ses suites aussi (« on peut passer »
-/// compris) ; de même l'adresse d'un lien ou d'une vidéo et l'image d'un bloc Image ; ailleurs, une sorte de bloc ou un nombre de sorties changés reprennent tout le bloc, textes compris ; des suites changées seules laissent les textes.
+/// compris) ; de même l'adresse d'un lien ou d'une vidéo et l'image d'un bloc Image, l'article d'un bloc Article ; ailleurs, une sorte de bloc ou un nombre de sorties changés reprennent tout le bloc, textes compris ; des suites changées seules laissent les textes.
 #[must_use]
 pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp> {
     match change {
@@ -56,7 +56,7 @@ pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp>
         }
         GraphChange::Kind(id) => {
             let mut kind = block(live, id)?.1.kind.clone();
-            // Réglages d'une question, adresse d'un lien ou d'une vidéo, image : le texte et les suites d'aujourd'hui restent.
+            // Réglages d'une question, adresse d'un lien ou d'une vidéo, image, article : le texte et les suites d'aujourd'hui restent.
             match (&mut kind, &block(draft, id)?.1.kind) {
                 (
                     BlockKind::Question { text, received, skipped, .. },
@@ -69,6 +69,7 @@ pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp>
                 (BlockKind::Image { text, next, .. }, BlockKind::Image { text: own, next: to, .. }) => {
                     (*text, *next) = (own.clone(), *to);
                 }
+                (BlockKind::Article { next, .. }, BlockKind::Article { next: to, .. }) => *next = *to,
                 _ => {}
             }
             Some(GraphOp::SetBlock { id, kind })
@@ -146,6 +147,7 @@ fn put_text(kind: &mut BlockKind, live: &BlockKind, at: TextOf, locale: Locale) 
             | BlockKind::Link { .. }
             | BlockKind::Video { .. }
             | BlockKind::Image { .. }
+            | BlockKind::Article { .. }
             | BlockKind::GoTo { .. }
             | BlockKind::SubEnd { .. },
             _,

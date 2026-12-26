@@ -540,7 +540,13 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
   qui la remplace ; une étiquette archivée ou un produit retiré s'oublie : la demande est créée quand même. Un renvoi garde le classement du premier envoi.
 - **Article** : seul bloc dont le contenu n'est pas figé. Titre et résumé sont relus à part du bot gardé en mémoire (10 s au plus), et comptés à
   leur longueur maximale dans le poids de la page : corriger un article ne peut jamais éteindre le bot. Le dépublier prévient la personne que le bot le
-  cite ; sa carte disparaît alors, le reste du parcours demeure, et « À faire » le signale. Centre d'aide éteint : la carte ne s'affiche pas.
+  cite ; sa carte disparaît alors, le reste du parcours demeure, et « À faire » le signale (prévu, P5-T5d). Centre d'aide éteint : la carte ne s'affiche pas.
+- **Existe** (P5-T15g, `domain::bot::graph`, `store::help_public::cards`, `web::bot_cards`, sans écran d'édition) : le bloc Article. Il porte le
+  numéro de l'original, rien d'autre : la page prend la traduction dans la langue du visiteur, et l'ouvre dans un nouvel onglet. La carte se
+  montre avec l'écran suivant, à sa place parmi les messages. Une page en ligne manque dans une langue servie : erreur « prêt ». Hors de sa période
+  de validité, une page en ligne passe « prêt », mais sa carte ne se montre pas. Base muette : le parcours part sans ses cartes. Dépublier ou archiver
+  une page le dit avant de confirmer si la version désignée du bot, même arrêté, la montre dans une langue qu'il sert. Changer d'article ne demande
+  pas de deuxième personne : publier un article a déjà son droit (D14).
 - **Image** : même chemin que les images d'articles (`article_images`, copie par `render`). Publique si la version en marche la cite, même
   centre d'aide éteint. Gardée tant qu'une version non caviardée, le brouillon ou un geste annulable la cite. L'envoyer demande le droit de modifier
   le bot. Le fichier d'échange porte son identifiant, pas son contenu : importée ailleurs, elle est « à remettre ».
@@ -612,8 +618,10 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
 | Attendre, mettre en pause | Sans objet : le parcours ne garde personne en ligne |
 | Appel d'un service extérieur, visite guidée, GIF animé | Non : fuite de données ou poids, sans besoin exprimé |
 
-La liste exacte de ce que l'ancien bot utilise se vérifie sur l'export privé, hors du dépôt, avant P5-T9 : rien ne passe en ligne tant qu'une
+Vérifié le 26 déc. 2026, hors du dépôt : chaque fonction utilisée par le parcours en service a un équivalent. Rien ne passe en ligne tant qu'une
 fonction utilisée n'a ni équivalent ni abandon décidé.
+Une réponse de plus de trois liens se convertit en déplaçant ses liens dans des blocs Vidéo et Lien placés avant elle ; la liste des sites
+autorisés se remplit avant l'import.
 
 ### Fiable par construction
 

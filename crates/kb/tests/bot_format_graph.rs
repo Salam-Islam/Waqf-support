@@ -13,7 +13,7 @@ use domain::conversation::Priority;
 use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
 use domain::response::{LinkParts, ResponseError};
 use domain::youtube::YouTube;
-use domain::{ArticleImageId, Locale, ResponseId, TagId};
+use domain::{ArticleId, ArticleImageId, Locale, ResponseId, TagId};
 use kb::bot_format::{
     CitedResponse, FormatError, GRAPH_FORMAT, GraphExchange, OLD_GRAPH_FORMAT, graph_format, read, read_graph,
     read_graph_file, read_graph_for_compare, read_graph_plan, write_graph, write_graph_plan,
@@ -450,6 +450,30 @@ fn ac_p5_t15_image_in_the_file() {
     assert_eq!(one_block(2, good).map(|_| ()), Err(FormatError::Fields));
 }
 
+/// P5-T15g : le fichier porte le numéro de l'original, écrit d'une seule façon, et aucun texte ; jamais au format 2.
+#[test]
+fn ac_p5_t15_article_in_the_file() {
+    let good = r#""type":"article","article":"0193b5f0-0000-7000-8000-0000000000a1""#;
+    let exchange = one_block(3, good).unwrap();
+    let article = ArticleId::parse("0193b5f0-0000-7000-8000-0000000000a1").unwrap();
+    assert_eq!(exchange.draft().graph().flows()[0].blocks[1].kind, BlockKind::Article { article, next: Some(b(3)) });
+    assert_eq!(read_graph(&write_graph(&exchange).unwrap(), &allowed(), &name()).unwrap(), exchange);
+    for (fields, error) in [
+        (r#""type":"article""#, FormatError::Fields),
+        (r#""type":"article","article":null"#, FormatError::Fields),
+        (r#""type":"article","article":"0193B5F0-0000-7000-8000-0000000000A1""#, FormatError::Article),
+        (r#""type":"article","article":"/fr/ecran/veille""#, FormatError::Article),
+        (
+            r#""type":"article","article":"0193b5f0-0000-7000-8000-0000000000a1","text":{"fr":"Titre"}"#,
+            FormatError::Fields,
+        ),
+        (r#""type":"message","text":{"fr":"A"},"article":"0193b5f0-0000-7000-8000-0000000000a1""#, FormatError::Fields),
+    ] {
+        assert_eq!(one_block(3, fields).map(|_| ()), Err(error), "{fields}");
+    }
+    assert_eq!(one_block(2, good).map(|_| ()), Err(FormatError::Fields));
+}
+
 /// Un lien sorti de la liste refuse le fichier et la version en ligne, comme celui d'une réponse ; les changements en attente
 /// se relisent, pour le corriger.
 #[test]
@@ -479,7 +503,7 @@ fn any_op() -> impl proptest::strategy::Strategy<Value = GraphOp> {
     let id = || prop_oneof![1u32..6, 10u32..15, 20u32..23, 100u32..106];
     let text = || Texts::new(vec![(Locale::parse("fr").unwrap(), Message::parse("Suite ?").unwrap())]).unwrap();
     let label = || Texts::new(vec![(Locale::parse("ar").unwrap(), Label::parse("نعم").unwrap())]).unwrap();
-    let kind = (0usize..11, proptest::option::of(id()), proptest::option::of(id()), any::<bool>()).prop_map(
+    let kind = (0usize..12, proptest::option::of(id()), proptest::option::of(id()), any::<bool>()).prop_map(
         move |(k, x, y, swap)| {
             let button = |next: Option<u32>| Button { label: label(), next: next.map(b) };
             let (x, y) = if swap { (y, x) } else { (x, y) };
@@ -515,6 +539,10 @@ fn any_op() -> impl proptest::strategy::Strategy<Value = GraphOp> {
                             .unwrap(),
                         next: x.map(b),
                     }
+                }
+                10 => {
+                    let article = format!("0193b5f0-0000-7000-8000-0000000000a{}", y.unwrap_or(0) % 10);
+                    BlockKind::Article { article: ArticleId::parse(&article).unwrap(), next: x.map(b) }
                 }
                 _ => BlockKind::Question {
                     name: AnswerName::parse(&format!("Réponse {x:?}")).unwrap(),
@@ -686,6 +714,7 @@ fn ac_p5_t15_example_is_ready() {
         products: vec![],
         links: AllowedLinks::default(),
         images: vec![],
+        articles: vec![],
     };
     let graph = example.draft().graph();
     assert_eq!(check_graph(graph, &state), []);

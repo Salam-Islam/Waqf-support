@@ -871,6 +871,7 @@ kb-done-restore = Restauré en brouillon. Le public ne le voit pas encore.
 kb-done-up-to-date = Noté : cette traduction suit la dernière version de l'original. Elle est en brouillon, à relire.
 kb-ask-publish = Ces éléments ne s'afficheront pas pour le public. Corrigez le texte, ou publiez sans eux.
 kb-ask-unpublish = Le public ne verra plus cet article dans cette langue ; ses autres langues ne changent pas. Il redevient un brouillon.
+kb-ask-bot = Le bot montre aussi cette page : sa carte disparaîtra du parcours, et le reste ne change pas.
 kb-ask-archive-live = Le public ne verra plus cet article dans cette langue ; ses autres langues ne changent pas. Son texte ne se modifiera plus, sauf si on le restaure.
 kb-ask-archive = Le public ne voit pas cet article : rien ne change pour lui. Son texte ne se modifiera plus, sauf si on le restaure.
 kb-ask-restore = L'article redevient un brouillon. Le public ne le verra qu'après une relecture et une publication.

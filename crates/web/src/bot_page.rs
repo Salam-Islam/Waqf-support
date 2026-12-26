@@ -23,13 +23,14 @@ use domain::bot::graph::{
 };
 use domain::response::AllowedLinks;
 use domain::richtext::{Block, Inline};
-use domain::{ArticleImageId, Locale, Timestamp, limits};
+use domain::{ArticleId, ArticleImageId, Locale, Timestamp, limits};
 use kb::bot_format::{GraphExchange, read_graph};
 use sqlx::PgPool;
 use store::bot_live::{self, Pointer};
 use tokio::sync::Mutex;
 use tracing::Instrument;
 
+use crate::bot_cards::{self, Card, Cards};
 use crate::contact_page::{Form, asked_language};
 use crate::frame::OwnPolicy;
 use crate::help_media::Peer;
@@ -178,6 +179,7 @@ struct Page<'a> {
     screens: Option<&'a Screens>,
     mark: Option<VersionMark>,
     sizes: &'a Sizes,
+    cards: &'a Cards,
     /// `None` : démonstration, ou langue non servie.
     form: Option<Form<'a>>,
 }
@@ -200,6 +202,16 @@ impl Page<'_> {
 
     fn size(&self, image: &ArticleImageId) -> Option<(i32, i32)> {
         self.sizes.get(image).copied()
+    }
+
+    fn card(&self, article: &ArticleId) -> Option<&Card> {
+        self.cards.get(article)
+    }
+
+    /// Ce qui se montre avant l'écran : un article sans carte n'y laisse aucune ligne.
+    fn said<'s>(&self, view: &'s View) -> Vec<&'s Said> {
+        let shown = |said: &&Said| if let Said::Article(id) = said { self.cards.contains_key(id) } else { true };
+        view.said.iter().filter(shown).collect()
     }
 
     /// Le zéro de chaque écriture de chiffres que le domaine lit.
@@ -292,18 +304,30 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     } else {
         None
     };
-    let form = if screens.is_some() && !asked.demo {
-        Some(Form::after_bot(&state, desk, tr.lang(), asked.address(tr.lang())).await)
-    } else {
-        None
+    let form = async {
+        if screens.is_some() && !asked.demo {
+            Some(Form::after_bot(&state, desk, tr.lang(), asked.address(tr.lang())).await)
+        } else {
+            None
+        }
     };
+    // Ensemble : une base qui traîne ne fait attendre qu'une fois.
+    let (form, cards) = tokio::join!(form, bot_cards::cards(&state, screens, tr.lang()));
     // Le formulaire appelle l'outil ; sans lui, la page n'appelle rien.
     let policy = if form.is_some() { desk.frame_policy() } else { desk.home_policy() };
     let said = screens.map_or(&[][..], Screens::views).iter().flat_map(|view| &view.said);
     let images = said.into_iter().any(|said| matches!(said, Said::Image(..)));
     let policy = if images { with_images(&policy) } else { policy };
-    let mut response =
-        no_store(render(&Page { tr, languages, asked: &asked, screens, mark: bot.mark, sizes: &bot.sizes, form }));
+    let mut response = no_store(render(&Page {
+        tr,
+        languages,
+        asked: &asked,
+        screens,
+        mark: bot.mark,
+        sizes: &bot.sizes,
+        cards: &cards,
+        form,
+    }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, policy);
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
@@ -314,6 +338,42 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ARTICLE: &str = "0193b5f0-0000-7000-8000-0000000000a1";
+
+    /// P5-T15g : une carte dit son titre et son résumé comme du texte, et tient dans ce que compte le domaine ; sans carte, il ne
+    /// reste aucune ligne vide.
+    #[test]
+    fn ac_p5_t15_article_card_is_plain_text() -> Result<(), Box<dyn std::error::Error>> {
+        let file = format!(
+            r#"{{"format":3,"flows":[{{"id":1,"name":"A","kind":"default","blocks":[{{"id":1,"type":"start","next":2}},
+            {{"id":2,"type":"article","article":"{ARTICLE}","next":3}},{{"id":3,"type":"team"}}]}}],"responses":[]}}"#
+        );
+        let exchange = read_graph(file.as_bytes(), &AllowedLinks::default(), &Label::parse("Essai")?)
+            .map_err(|e| format!("{e:?}"))?;
+        let locale = Locale::parse("fr")?;
+        let bot = Bot::new(&exchange, &[locale], None)?;
+        let screens = bot.screens(&Visit { channel: Channel::Site, page: None, locale });
+        let asked = Asked { page: None, channel: Channel::Site, demo: false };
+        let i18n = i18n::I18n::load()?;
+        let shown = |cards: &Cards| {
+            let (tr, languages, sizes) = (i18n.of_address("fr"), vec![], &bot.sizes);
+            Page { tr, languages, asked: &asked, screens, mark: None, sizes, cards, form: None }.render()
+        };
+        let card = |summary: &str| -> Result<Cards, domain::IdError> {
+            let (path, title) = ("/fr/ecran/veille".to_owned(), "L'écran <noir>".to_owned());
+            Ok(Cards::from([(ArticleId::parse(ARTICLE)?, Card { path, title, summary: summary.to_owned() })]))
+        };
+        let link =
+            r#"<p><a href="/fr/ecran/veille" target="_blank" rel="noopener noreferrer">L&#39;écran &#60;noir&#62;</a>"#;
+        let html = shown(&card("Un <mot>.")?)?;
+        assert!(html.contains(&format!("{link}<br><small>Un &#60;mot&#62;.</small></p>")), "{html}");
+        assert!(html.contains(r#"aria-describedby="s0""#) && html.contains(r#"<div id="s0">"#));
+        assert!(shown(&card("")?)?.contains(&format!("{link}</p>")), "article sans texte simple");
+        let html = shown(&Cards::new())?;
+        assert!(!html.contains("s0") && !html.contains("<p></p>") && html.contains(r#"<h2 id="t0">"#), "{html}");
+        Ok(())
+    }
 
     /// P5-T15e : un lien et une vidéo s'ouvrent ailleurs, disent où ils mènent, et tiennent dans ce que compte le domaine.
     #[test]
@@ -331,8 +391,17 @@ mod tests {
         let asked = Asked { page: None, channel: Channel::Site, demo: false };
         let tr = i18n::I18n::load()?;
         let tr = tr.of_address("fr");
-        let html = Page { tr, languages: vec![], asked: &asked, screens, mark: None, sizes: &bot.sizes, form: None }
-            .render()?;
+        let html = Page {
+            tr,
+            languages: vec![],
+            asked: &asked,
+            screens,
+            mark: None,
+            sizes: &bot.sizes,
+            cards: &Cards::new(),
+            form: None,
+        }
+        .render()?;
         let to = r#"" target="_blank" rel="noopener noreferrer">"#;
         let shown = [
             ("https://example.org/aide/a", "Lire &#60;l&#39;aide&#62;", "example.org"),
@@ -369,8 +438,17 @@ mod tests {
         let asked = Asked { page: None, channel: Channel::Site, demo: false };
         let tr = i18n::I18n::load()?;
         let tr = tr.of_address("fr");
-        let html = Page { tr, languages: vec![], asked: &asked, screens, mark: None, sizes: &bot.sizes, form: None }
-            .render()?;
+        let html = Page {
+            tr,
+            languages: vec![],
+            asked: &asked,
+            screens,
+            mark: None,
+            sizes: &bot.sizes,
+            cards: &Cards::new(),
+            form: None,
+        }
+        .render()?;
         let text = "Écran &#34;noir&#34;";
         let line = format!(
             r#"<p><img src="/media/{IMAGE}" alt="{text}" width="12000" height="10000" loading="lazy" decoding="async"></p>"#
@@ -410,10 +488,19 @@ mod tests {
         blocks.push(serde_json::json!({ "id": 901, "type": "link", "text": text, "url": "https://example.org/aide/a", "next": 902 }));
         blocks.push(serde_json::json!({ "id": 902, "type": "video", "text": text, "next": 903,
             "url": "https://www.youtube.com/watch?v=dQw4w9_Wg-Q&t=3723s" }));
-        blocks.push(serde_json::json!({ "id": 903, "type": "image", "text": text, "next": next,
+        blocks.push(serde_json::json!({ "id": 903, "type": "image", "text": text, "next": 904,
             "image": "0193b5f0-0000-7000-8000-0000000000c1" }));
+        // Et un article, dont la carte est la plus longue qu'on puisse lire.
+        blocks.push(serde_json::json!({ "id": 904, "type": "article", "next": next, "article": ARTICLE }));
         *json.pointer_mut("/responses/0/texts/fr").ok_or("réponse")? = rich.into();
         let links = AllowedLinks::parse(&["example.org/aide"])?;
+        let slug = "a".repeat(limits::ARTICLE_SLUG_MAX_BYTES);
+        let longest = Card {
+            path: format!("/abc/{slug}/{slug}"),
+            title: "\"".repeat(limits::ARTICLE_TITLE_MAX_CHARS),
+            summary: "<".repeat(limits::HELP_DESCRIPTION_MAX_CHARS),
+        };
+        let cards = Cards::from([(ArticleId::parse(ARTICLE)?, longest)]);
         for bytes in [EXAMPLE.to_vec(), serde_json::to_vec(&json)?] {
             let exchange = read_graph(&bytes, &links, &Label::parse("Essai")?).map_err(|e| format!("{e:?}"))?;
             for (code, ..) in LANGUAGES {
@@ -429,6 +516,7 @@ mod tests {
                     screens: Some(screens),
                     mark: bot.mark,
                     sizes: &bot.sizes,
+                    cards: &cards,
                     form: None,
                 }
                 .render()?;
@@ -458,6 +546,7 @@ mod tests {
                     screens: Some(screens),
                     mark: None,
                     sizes: &bot.sizes,
+                    cards: &cards,
                     form: None,
                 }
                 .render()?;

@@ -33,7 +33,7 @@ pub enum GraphChange {
     BlockOrder(FlowId),
     BlockAdded(BlockId),
     BlockRemoved(BlockId),
-    /// Autre sorte de bloc, ou autre réponse, classement, adresse, image, sous-parcours ou sortie de fin ; pour une question, autre nom, type
+    /// Autre sorte de bloc, ou autre réponse, classement, adresse, image, article, sous-parcours ou sortie de fin ; pour une question, autre nom, type
     /// ou mot de remplacement.
     Kind(BlockId),
     /// Suites des sorties, ou nombre de boutons.
@@ -80,6 +80,7 @@ fn same_kind(before: &BlockKind, after: &BlockKind) -> bool {
             matches!(after, BlockKind::Video { video: b, .. } if a == b)
         }
         BlockKind::Image { image: a, text: _, next: _ } => matches!(after, BlockKind::Image { image: b, .. } if a == b),
+        BlockKind::Article { article: a, next: _ } => matches!(after, BlockKind::Article { article: b, .. } if a == b),
         BlockKind::GoTo { flow: a, exits: _ } => matches!(after, BlockKind::GoTo { flow: b, .. } if a == b),
         BlockKind::SubEnd { exit: a } => matches!(after, BlockKind::SubEnd { exit: b } if a == b),
     }
@@ -123,6 +124,7 @@ fn block(before: &Block, after: &Block, out: &mut Vec<GraphChange>) {
             | BlockKind::Link { .. }
             | BlockKind::Video { .. }
             | BlockKind::Image { .. }
+            | BlockKind::Article { .. }
             | BlockKind::GoTo { .. }
             | BlockKind::SubEnd { .. },
             _,

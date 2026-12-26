@@ -18,7 +18,7 @@ use domain::bot::StopReason;
 use domain::bot::graph::trail::VersionMark;
 use domain::response::{AllowedLinks, ResponseError};
 use domain::rights::Right;
-use domain::{AgentId, ArticleImageId, Locale, Timestamp, limits};
+use domain::{AgentId, ArticleId, ArticleImageId, Locale, Timestamp, limits};
 use kb::bot_format::{self, FormatError, GraphExchange};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
@@ -362,6 +362,19 @@ pub async fn pointer(conn: &mut PgConnection) -> Result<Option<Pointer>, BotStor
     .fetch_optional(conn)
     .await?;
     Ok(row.map(|(version, changed_at)| Pointer { version, changed_at }))
+}
+
+/// Cette page du centre d'aide est-elle en ligne et montrée par la version désignée du bot, même arrêté ? Dans une langue que le
+/// bot sert ; l'article est cherché par le numéro de son original, que le texte de la version porte tel quel.
+pub async fn shows_article(conn: &mut PgConnection, page: ArticleId) -> Result<bool, BotStoreError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM articles a, bot_live l JOIN bot_versions v ON v.number = l.version
+           WHERE a.id = $1::uuid AND a.live_version IS NOT NULL AND a.locale = ANY(v.languages)
+             AND strpos(v.texts, a.translation_group::text) > 0)",
+    )
+    .bind(page.as_uuid().to_string())
+    .fetch_one(conn)
+    .await?)
 }
 
 /// Une version en marche et contrôlée, à montrer au public : ses textes copiés, jamais les changements en attente.

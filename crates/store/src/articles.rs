@@ -90,7 +90,7 @@ impl From<sqlx::Error> for ArticlesError {
     }
 }
 
-/// Le bot partage les images du centre d'aide : seule la lecture de sa version en marche passe par ici.
+/// Le bot partage les images du centre d'aide : seules des lectures de sa version désignée passent par ici.
 impl From<BotStoreError> for ArticlesError {
     fn from(error: BotStoreError) -> Self {
         if let BotStoreError::Database { code } = error { Self::Database { code } } else { Self::Corrupt }

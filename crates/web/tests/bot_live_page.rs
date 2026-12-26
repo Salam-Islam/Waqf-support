@@ -13,13 +13,14 @@ use domain::contact_form::DisposableDomains;
 use domain::ports::Clock;
 use domain::proof_of_work::Difficulty;
 use domain::response::AllowedLinks;
-use domain::{AgentId, BotOpId, EmailAddress, Locale, Role, Timestamp, limits};
+use domain::{AgentId, ArticleId, BotOpId, EmailAddress, Locale, Role, Timestamp, limits};
 use sqlx::PgPool;
 use store::{bot, bot_live, bot_review};
 use testkit::FakeClock;
+use testkit::articles::{Page, publish};
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
-use web::{BotSource, ContactForm, CsrfKey, IpHashKey, PrivacyUrls, PublicOrigin, Settings};
+use web::{BotSource, ContactForm, CsrfKey, HelpCenter, IpHashKey, PrivacyUrls, PublicOrigin, Settings};
 
 type R<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -27,6 +28,7 @@ const BOT: &str = "/w/v1/bot";
 const KB: &str = "0190a8f0-0000-7000-8000-00000000000a";
 const NOW: i64 = 1_796_205_600_000_000;
 const IMAGE: &str = "0193b5f0-0000-7000-8000-0000000000e1";
+const ARTICLE: &str = "0193b5f0-0000-7000-8000-0000000000a1";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\ninvente";
 
 fn app(pool: &PgPool, reports: Option<PgPool>) -> R<Router> {
@@ -42,8 +44,21 @@ fn app_with(
     pool: &PgPool,
     clock: Arc<dyn Clock + Send + Sync>,
     form: bool,
-    source: (BotSource, Option<PgPool>),
+    (bot, reports): (BotSource, Option<PgPool>),
 ) -> R<Router> {
+    app_serving(pool, clock, form, web::Options { bot, reports, ..web::Options::default() })
+}
+
+/// La page du bot n'interroge pas les tâches de fond.
+struct Healthy;
+
+impl domain::ports::TaskHealth for Healthy {
+    fn stalled(&self, _: Timestamp) -> Vec<&'static str> {
+        Vec::new()
+    }
+}
+
+fn app_serving(pool: &PgPool, clock: Arc<dyn Clock + Send + Sync>, form: bool, options: web::Options) -> R<Router> {
     let origin = PublicOrigin::parse("https://support.example.org")?;
     let settings = Settings {
         client_ip: ClientIpSource::parse("proxy", &origin)?,
@@ -63,7 +78,9 @@ fn app_with(
         EmailAddress::parse("aide@example.org")?,
         Some(PrivacyUrls::parse("https://www.example.org/vie-privee", None, None)?),
     );
-    Ok(web::router_with_bot(settings, pool.clone(), clock, form.then_some(desk), source)?)
+    let options = web::Options { contact_form: form.then_some(desk), ..options };
+    let tasks = Arc::new(Healthy);
+    Ok(web::router_with_tasks(settings, pool.clone(), clock, tasks, web::Shared::default(), options)?)
 }
 
 /// L'application telle qu'en service : `app_rw`, et `app_ro` pour le journal d'audit.
@@ -109,7 +126,7 @@ async fn running() -> R<(PgPool, testkit::db::TestDb)> {
     running_with(&plan()?).await
 }
 
-/// La même, avec ce plan ; l'image `IMAGE` est prête.
+/// La même, avec ce plan ; l'image `IMAGE` est prête, l'article `ARTICLE` est en ligne.
 async fn running_with(plan: &GraphDraft) -> R<(PgPool, testkit::db::TestDb)> {
     let (pool, db) = testkit::db::fresh().await?;
     sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'kb@example.org', 'A', 'agent')")
@@ -117,6 +134,9 @@ async fn running_with(plan: &GraphDraft) -> R<(PgPool, testkit::db::TestDb)> {
         .execute(&pool)
         .await?;
     testkit::bot::stored_image(&pool, IMAGE, KB, PNG, NOW).await?;
+    let body = "## Réglage\n\nPremière <phrase>.";
+    publish(&pool, KB, Page { id: ARTICLE, original: ARTICLE, lang: "fr", slug: "veille", title: "L'écran", body })
+        .await?;
     let mut conn = pool.acquire().await?;
     let editor = can_edit_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?;
     bot::start(&mut conn, &editor, op(1)?, plan, now()?).await?;
@@ -391,5 +411,51 @@ async fn ac_p5_t15_image_shown_with_the_running_bot() -> R {
     }
     state(&pool, "stopped").await?;
     assert_eq!(head(&app, &uri).await?.status, StatusCode::NOT_FOUND, "bot arrêté");
+    Ok(())
+}
+
+/// P5-T15g : la carte suit l'article en ligne, relu à part, `HELP_LISTS_KEPT` après au plus ; dépublié, illisible ou centre d'aide
+/// éteint, elle seule disparaît.
+#[tokio::test]
+async fn ac_p5_t15_unpublished_article_card_hidden() -> R {
+    let to = |n| BlockId::new(n).map(Some);
+    let reads = BlockKind::Article { article: ArticleId::parse(ARTICLE)?, next: to(3)? };
+    let plan = testkit::bot::single_flow(vec![BlockKind::Start { next: to(2)? }, reads, BlockKind::Team])?;
+    let (pool, _db) = running_with(&plan).await?;
+    let clock = Arc::new(FakeClock::new(now()?));
+    let serving = |help| {
+        let options =
+            web::Options { bot: BotSource::Live, reports: Some(pool.clone()), help, ..web::Options::default() };
+        app_serving(&pool, clock.clone(), true, options)
+    };
+    let app = serving(HelpCenter::Preview)?;
+    let shown = async |app: &Router| -> R<String> {
+        let (status, html) = get(app, BOT).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains("Pour cette question, écrivez à l’équipe"), "{html}");
+        Ok(html.split(r#"<div id="s0"><p>"#).nth(1).and_then(|rest| rest.split("</p>").next()).unwrap_or("").to_owned())
+    };
+    let card = |title: &str| {
+        let to = r#"<a href="/fr/ecran/veille" target="_blank" rel="noopener noreferrer">"#;
+        format!("{to}{title}</a><br><small>Première .</small>")
+    };
+    assert_eq!(shown(&app).await?, card("L&#39;écran"));
+    assert_eq!(shown(&serving(HelpCenter::Off)?).await?, "", "centre d'aide éteint");
+    assert_eq!(get(&app, "/fr/ecran/veille").await?.0, StatusCode::OK, "l'adresse de la carte");
+    let sql = async |query: &'static str| sqlx::query(query).execute(&pool).await;
+    sql("UPDATE article_versions SET title = 'Corrigé'").await?;
+    assert_eq!(shown(&app).await?, card("L&#39;écran"), "gardée");
+    clock.advance(limits::HELP_LISTS_KEPT)?;
+    assert_eq!(shown(&app).await?, card("Corrigé"));
+    sql("UPDATE articles SET status = 'draft', live_version = NULL").await?;
+    clock.advance(limits::HELP_LISTS_KEPT)?;
+    assert_eq!(shown(&app).await?, "", "dépublié");
+    sql("UPDATE articles SET status = 'published', live_version = 1").await?;
+    sql("UPDATE kb_collections SET titles = '{\"fr\":\"X\"}'").await?;
+    clock.advance(limits::HELP_LISTS_KEPT)?;
+    assert_eq!(shown(&app).await?, card("Corrigé"), "republié");
+    sql("ALTER TABLE kb_collections RENAME TO ailleurs").await?;
+    clock.advance(limits::HELP_LISTS_KEPT)?;
+    assert_eq!(shown(&app).await?, "", "centre d'aide illisible");
     Ok(())
 }

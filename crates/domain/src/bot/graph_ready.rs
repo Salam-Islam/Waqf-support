@@ -11,7 +11,7 @@ use super::graph::{Block, BlockId, BlockKind, Channel, Filing, Flow, FlowId, Flo
 use super::{Label, Level, ResponseUse, Texts, length};
 use crate::catalogue::CatalogueCode;
 use crate::response::AllowedLinks;
-use crate::{ArticleImageId, Locale, ResponseId, TagId, limits};
+use crate::{ArticleId, ArticleImageId, Locale, ResponseId, TagId, limits};
 
 const CHANNELS: [Channel; 2] = [Channel::Site, Channel::App];
 
@@ -50,6 +50,8 @@ pub enum GraphCode {
     LinkNotAllowed,
     /// Bloc Image dont la copie n'est pas prête, a été refusée, ou manque : à remettre.
     ImageUnavailable,
+    /// Bloc Article dont l'original n'est pas connu, ou sans page publiée dans une langue servie.
+    ArticleUnavailable,
     /// Table d'écrans de plus de `BOT_TABLE_ROWS_MAX` lignes.
     TableTooLarge,
     /// Mot de remplacement d'une question écrit dans une langue, absent d'une langue servie.
@@ -99,6 +101,8 @@ pub struct Served {
     pub links: AllowedLinks,
     /// Images dont la copie est prête.
     pub images: Vec<ArticleImageId>,
+    /// Articles publiés : l'original, et une langue où il a une page en ligne, même hors de sa période de validité.
+    pub articles: Vec<(ArticleId, Locale)>,
 }
 
 /// Graphe vérifié pour des langues servies : champs privés, construit seulement par [`ready_graph`]. Comme `Ready`, il
@@ -270,6 +274,9 @@ fn check_block(out: &mut Out, graph: &Graph, served: &Served, block: &Block) {
             if !served.images.contains(image) {
                 out.push(Level::Error, GraphCode::ImageUnavailable, place, None);
             }
+        }
+        BlockKind::Article { article, .. } => {
+            out.missing(GraphCode::ArticleUnavailable, place, |l| served.articles.contains(&(*article, *l)));
         }
         BlockKind::GoTo { flow: target, .. } if !graph.flows().iter().any(|f| f.id == *target) => {
             out.push(Level::Error, GraphCode::MissingSub, place, None);
