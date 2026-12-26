@@ -66,5 +66,6 @@ const localize = () => {
 };
 document.addEventListener("DOMContentLoaded", localize);
 document.addEventListener("htmx:after:swap", (event) => {
-  if (event.detail?.ctx?.target?.id === "main") localize();
+  const target = event.detail?.ctx?.target;
+  if (target?.id === "main" || target?.matches?.(".entree")) localize();
 });

@@ -66,7 +66,7 @@
     }
     // Une recherche se retape : elle ne retient pas la page. Un brouillon déjà sur le serveur (`data-saved`) non plus.
     const typed = '#main textarea, #main input:not([type="search"], [role="combobox"])';
-    const unsaved = (field) => field.value !== field.defaultValue && field.value !== field.dataset.saved;
+    const unsaved = (field) => (field.value !== field.defaultValue || field.matches("[data-garde]")) && field.value !== field.dataset.saved;
     return others || Array.from(document.querySelectorAll(typed)).some(unsaved);
   };
   const reading = (ctx) => (ctx.request?.method ?? "GET").toUpperCase() === "GET";
@@ -103,6 +103,17 @@
   });
   document.addEventListener("htmx:before:swap", (event) => {
     if (event.detail?.ctx && unfit.has(event.detail.ctx)) event.preventDefault();
+  });
+  // Texte tapé et pas enregistré (`data-garde`, comparé à `data-saved`) : quitter la page, même par un autre geste ou après un refus,
+  // demande confirmation. Celui que cette requête vient d'enregistrer n'en demande plus, sauf ce qui a été tapé depuis.
+  document.addEventListener("htmx:after:request", (event) => {
+    const { sourceElement, response, request } = event.detail?.ctx ?? {};
+    const kept = response?.status < 400 && sourceElement?.querySelector?.("textarea[data-garde]");
+    if (kept) kept.dataset.saved = request?.body?.get?.(kept.name) ?? kept.dataset.saved;
+  });
+  window.addEventListener("beforeunload", (event) => {
+    const guarded = Array.from(document.querySelectorAll("textarea[data-garde]"));
+    if (guarded.some((field) => field.value !== field.dataset.saved)) event.preventDefault();
   });
   // Aucune réponse lisible : réseau coupé, serveur arrêté, délai dépassé (une requête remplacée n'arrive pas ici).
   document.addEventListener("htmx:error", (event) => {

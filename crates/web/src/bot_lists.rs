@@ -1,28 +1,32 @@
-//! Listes sans demande (P5-T16c1, F-BOT-17, BOT §17) : `GET /bot/lists` montre les entrées de toutes les listes ou d'une seule, par
-//! état ou par mots, pour qui traite les demandes (`CanHandleLists`, D2) ; 404 pour les autres.
+//! Listes sans demande (P5-T16c, F-BOT-17, BOT §17) : `GET /bot/lists` montre les entrées de toutes les listes ou d'une seule, par
+//! état ou par mots, pour qui traite les demandes (`CanHandleLists`, D2) ; 404 pour les autres. Créer, renommer et archiver une
+//! liste demande de pouvoir modifier le bot (`CanEditBot`, D10).
 
 use askama::Template;
-use axum::extract::{FromRequestParts, RawQuery, State};
+use axum::body::Bytes;
+use axum::extract::{FromRequestParts, Path, RawQuery, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{CanHandleLists, Principal, can_handle_lists};
-use domain::bot::list::EntryStatus;
+use domain::authz::{CanEditBot, CanHandleLists, Principal, can_edit_bot, can_handle_lists};
+use domain::bot::list::{EntryStatus, ListName};
 use domain::search::SearchText;
 use domain::{BotListId, limits};
 use store::bot_entries::{self, Asked, Place};
-use store::bot_lists::{self, BotList};
+use store::bot_lists::{self, BotList, ListError};
 use store::conversation::RepoError;
 
+use crate::admin_tags::field;
 use crate::bot_entries::{Row, row};
 use crate::help_history::parameter;
 use crate::inbox::Nav;
 use crate::session::Signed;
-use crate::{AppState, assets, i18n, render, with_nav};
+use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
-/// Qui lit les listes ; extrait après la session.
+/// Qui lit et traite les listes, et peut-être les crée ; extrait après la session.
 pub(crate) struct Team {
     pub(crate) handle: CanHandleLists,
+    pub(crate) edit: Option<CanEditBot>,
     pub(crate) principal: Principal,
 }
 
@@ -32,7 +36,7 @@ impl FromRequestParts<AppState> for Team {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
         let Signed { principal, .. } = Signed::from_request_parts(parts, state).await?;
         let handle = can_handle_lists(&principal).map_err(|_| StatusCode::NOT_FOUND.into_response())?;
-        Ok(Self { handle, principal })
+        Ok(Self { handle, edit: can_edit_bot(&principal).ok(), principal })
     }
 }
 
@@ -75,13 +79,24 @@ impl Filter {
     }
 }
 
-/// Une liste, dans la navigation.
+/// Une liste, dans la navigation et dans « Gérer les listes ».
 struct Line {
+    id: String,
     name: String,
     archived: bool,
     unread: i64,
     here: bool,
     href: String,
+}
+
+/// Pourquoi un geste sur une liste est refusé.
+#[derive(Default)]
+struct Refused {
+    why: Option<&'static str>,
+    /// Nom tapé, s'il y en avait un.
+    name: Option<String>,
+    /// La liste visée ; `None` : la nouvelle.
+    list: Option<String>,
 }
 
 #[derive(Template)]
@@ -101,6 +116,8 @@ struct ListsPage<'a> {
     rows: Vec<Row>,
     newest: Option<String>,
     older: Option<String>,
+    manages: bool,
+    refused: Refused,
 }
 
 pub(crate) fn status_key(status: EntryStatus) -> &'static str {
@@ -114,6 +131,7 @@ pub(crate) fn status_key(status: EntryStatus) -> &'static str {
 
 fn line(list: BotList, filter: &Filter) -> Line {
     Line {
+        id: list.id.as_uuid().to_string(),
         name: list.name.as_str().to_owned(),
         archived: list.archived,
         unread: list.unread,
@@ -127,13 +145,27 @@ pub(crate) fn internal(error: &dyn std::fmt::Display) -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-pub(crate) async fn page(
-    State(state): State<AppState>,
-    team: Team,
-    headers: HeaderMap,
-    RawQuery(query): RawQuery,
-) -> Response {
-    let Some(filter) = Filter::read(query.as_deref()) else { return StatusCode::NOT_FOUND.into_response() };
+/// Le code d'un refus, et la phrase si la page l'explique.
+pub(crate) fn explained(error: &ListError) -> (StatusCode, Option<&'static str>) {
+    let why = match error {
+        ListError::NameTaken => "lists-taken",
+        ListError::Full => "lists-full",
+        ListError::Stale | ListError::Grouped | ListError::CannotGroup => "lists-stale",
+        ListError::Gone => return (StatusCode::NOT_FOUND, None),
+        ListError::AuditEntry(_) | ListError::Audit(_) | ListError::Store(_) => {
+            tracing::error!(%error, "listes sans demande : erreur");
+            return (StatusCode::INTERNAL_SERVER_ERROR, None);
+        }
+    };
+    (StatusCode::CONFLICT, Some(why))
+}
+
+/// Après un geste, htmx va à cette page.
+pub(crate) fn go(address: &str) -> Response {
+    no_store([("HX-Redirect", address)].into_response())
+}
+
+async fn show(state: &AppState, headers: &HeaderMap, team: &Team, filter: Filter, refused: Refused) -> Response {
     let read = async {
         let mut conn = state.pool.acquire().await?;
         let lists = bot_lists::lists(&mut conn).await?;
@@ -152,7 +184,7 @@ pub(crate) async fn page(
     if here.is_some_and(|here| lists.iter().all(|list| list.id != here)) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    with_nav(&state, &headers, &team.principal, "/bot", |tr, csrf_token, nav| {
+    with_nav(state, headers, &team.principal, "/bot", |tr, csrf_token, nav| {
         let last = page.entries.last().filter(|_| page.more).map(|entry| entry.place);
         render(&ListsPage {
             lines: lists.into_iter().map(|list| line(list, &filter)).collect(),
@@ -164,11 +196,127 @@ pub(crate) async fn page(
             rows: page.entries.into_iter().map(|entry| row(&tr, entry, here.is_none())).collect(),
             newest: filter.asked.after.map(|_| filter.address(here, None)),
             older: last.map(|place| filter.address(here, Some(place))),
+            manages: team.edit.is_some(),
             typed: filter.typed,
+            refused,
             tr,
             nav,
             csrf_token,
         })
     })
     .await
+}
+
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    team: Team,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let Some(filter) = Filter::read(query.as_deref()) else { return StatusCode::NOT_FOUND.into_response() };
+    show(&state, &headers, &team, filter, Refused::default()).await
+}
+
+/// La réponse à un geste sur une liste : la page de la liste, ou le refus au-dessus du nom tapé.
+async fn answer(
+    (state, headers, team): (&AppState, &HeaderMap, &Team),
+    done: Result<BotListId, ListError>,
+    typed: (Option<String>, Option<String>),
+) -> Response {
+    let (status, why) = match done {
+        Ok(id) => return go(&Filter::default().address(Some(id), None)),
+        Err(error) => match explained(&error) {
+            (status, Some(why)) => (status, why),
+            (status, None) => return status.into_response(),
+        },
+    };
+    refuse((state, headers, team), status, why, typed).await
+}
+
+async fn refuse(
+    (state, headers, team): (&AppState, &HeaderMap, &Team),
+    status: StatusCode,
+    why: &'static str,
+    (name, list): (Option<String>, Option<String>),
+) -> Response {
+    let refused = Refused { why: Some(why), name, list };
+    // La page d'où part le geste, avec sa recherche.
+    let current = headers.get("HX-Current-URL").and_then(|value| value.to_str().ok());
+    let query = current.and_then(|address| address.split_once('?')).map(|(_, query)| query);
+    let mut page = show(state, headers, team, Filter::read(query).unwrap_or_default(), refused).await;
+    if page.status().is_success() {
+        *page.status_mut() = status;
+    }
+    page
+}
+
+pub(crate) async fn create(State(state): State<AppState>, team: Team, headers: HeaderMap, form: Bytes) -> Response {
+    let Some(cap) = &team.edit else { return StatusCode::FORBIDDEN.into_response() };
+    let typed = field(&form, "name");
+    let on = (&state, &headers, &team);
+    let Ok(name) = ListName::parse(&typed) else {
+        return refuse(on, StatusCode::UNPROCESSABLE_ENTITY, "lists-name-invalid", (Some(typed), None)).await;
+    };
+    let done = async { bot_lists::create(&mut *state.pool.acquire().await?, cap, &name, state.clock.now()).await };
+    answer(on, done.await, (Some(typed), None)).await
+}
+
+/// `rename`, `archive` ou `restore`.
+pub(crate) async fn gesture(
+    State(state): State<AppState>,
+    team: Team,
+    Path((id, gesture)): Path<(String, String)>,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Some(cap) = &team.edit else { return StatusCode::FORBIDDEN.into_response() };
+    let Ok(id) = BotListId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let on = (&state, &headers, &team);
+    let mut typed = (None, Some(id.as_uuid().to_string()));
+    let archived = match gesture.as_str() {
+        "rename" => None,
+        "archive" => Some(true),
+        "restore" => Some(false),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let done = match archived {
+        Some(archived) => {
+            let now = state.clock.now();
+            async { bot_lists::archive(&mut *state.pool.acquire().await?, cap, id, archived, now).await }.await
+        }
+        None => {
+            let name = field(&form, "name");
+            typed.0 = Some(name.clone());
+            let Ok(name) = ListName::parse(&name) else {
+                return refuse(on, StatusCode::UNPROCESSABLE_ENTITY, "lists-name-invalid", typed).await;
+            };
+            async { bot_lists::rename(&mut *state.pool.acquire().await?, cap, id, &name).await }.await
+        }
+    };
+    answer(on, done.map(|()| id), typed).await
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use store::bot_lists::ListError;
+    use store::conversation::RepoError;
+
+    use super::explained;
+
+    #[test]
+    fn ac_p5_t16_each_refusal_has_its_answer() {
+        let conflict = StatusCode::CONFLICT;
+        for (error, said) in [
+            (ListError::NameTaken, (conflict, Some("lists-taken"))),
+            (ListError::Full, (conflict, Some("lists-full"))),
+            (ListError::Stale, (conflict, Some("lists-stale"))),
+            (ListError::Grouped, (conflict, Some("lists-stale"))),
+            (ListError::CannotGroup, (conflict, Some("lists-stale"))),
+            (ListError::Gone, (StatusCode::NOT_FOUND, None)),
+            (ListError::Store(RepoError::Corrupt), (StatusCode::INTERNAL_SERVER_ERROR, None)),
+        ] {
+            assert_eq!(explained(&error), said, "{error}");
+        }
+    }
 }

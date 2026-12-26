@@ -541,7 +541,19 @@ fn build(
             post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
         .route("/bot", get(bot_editor::page))
-        .route("/bot/lists", get(bot_lists::page))
+        .route(
+            "/bot/lists",
+            get(bot_lists::page).post(bot_lists::create).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/bot/lists/{id}/{gesture}",
+            post(bot_lists::gesture).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
+        )
+        .route("/bot/lists/entries/{id}", get(bot_entries::page))
+        .route(
+            "/bot/lists/entries/{id}/{gesture}",
+            post(bot_entries::gesture).layer(DefaultBodyLimit::max(limits::NOTE_FORM_MAX_BYTES)),
+        )
         .route("/bot/preview", get(bot_preview::page))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
