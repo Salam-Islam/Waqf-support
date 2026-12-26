@@ -64,11 +64,18 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
 ];
 
-/// Script de la page du formulaire du site (P3-T2a), seul script de cette page ; l'interface de l'équipe ne le charge pas.
+/// Script du formulaire du site (P3-T2a), seul sur sa page et dernier écran du bot ; l'interface de l'équipe ne le charge pas.
 pub(crate) const FORM_SCRIPT: Asset = Asset {
     name: "waqf-formulaire.js",
-    integrity: "sha384-70Zn2jjJri7RvDrz+i4WqdaRn7cH5bVFDJ+WA6PyPak08N3kAVf/Hf+v3tKis9pD",
+    integrity: "sha384-+kPZ0YBDGN2jZhMrzIizPM3v9UvPBq5FL6udxC9Y12BfHa7wXXvRXGT7dEe2dzjm",
     body: include_bytes!("../static/waqf-formulaire.js"),
+};
+
+/// Script du parcours du bot (P5-T15c) : questions au visiteur.
+pub(crate) const JOURNEY_SCRIPT: Asset = Asset {
+    name: "waqf-parcours.js",
+    integrity: "sha384-hkly6fqX34T3UjnRqSqS1ieCE+md9syCoZgVOs/uR310vCuj5or6qOv3HPeKcJwl",
+    body: include_bytes!("../static/waqf-parcours.js"),
 };
 
 /// Script de l'accueil du cadre (P3-T5) : transmet Échap au bouton du site, rien d'autre.
@@ -98,7 +105,7 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
 /// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
 pub(crate) const HELP_STYLESHEET: Asset = Asset {
     name: "waqf-aide.css",
-    integrity: "sha384-KlfgpsvLy0IiuULniRLLA2kirogdl8xVGRuutzmfdJcdlWF2fyLhXfme/U1ykxL8",
+    integrity: "sha384-7xhOUr1Mg2lphc3LxQwdPLhmA0Gghs+zEPcewdgM8C8cO8hwp5kJfyZwm7XCHWSs",
     body: include_bytes!("../static/waqf-aide.css"),
 };
 
@@ -133,7 +140,7 @@ pub(crate) async fn serve(Path(file): Path<String>) -> Response {
     if file == FONT_LICENCE.0 {
         return ([(CONTENT_TYPE, "text/plain; charset=utf-8")], FONT_LICENCE.1).into_response();
     }
-    match SCRIPTS.iter().chain([&FORM_SCRIPT, &HOME_SCRIPT]).find(|asset| asset.name == file) {
+    match SCRIPTS.iter().chain([&FORM_SCRIPT, &JOURNEY_SCRIPT, &HOME_SCRIPT]).find(|asset| asset.name == file) {
         Some(asset) => ([(CONTENT_TYPE, "text/javascript; charset=utf-8")], asset.body).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }

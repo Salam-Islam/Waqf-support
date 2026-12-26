@@ -150,7 +150,8 @@ async fn ac_p5_t4_form_link_carries_the_trail() -> R {
         sqlx::query_scalar("SELECT left(encode(record_digest, 'hex'), 16) FROM bot_versions").fetch_one(&pool).await?;
     let (_, page) = get(&in_service(&pool).await?, BOT).await?;
     for from in ["1.3.0.b", "1.2.0.d", "1.2.0.w"] {
-        assert!(page.contains(&format!(r#"href="/w/v1/form?lang=fr&amp;from={mark}.{from}""#)), "{from} : {page}");
+        let link = format!(r##"href="#ecrire" data-from="{mark}.{from}" data-tap=""##);
+        assert!(page.contains(&link), "{from} : {page}");
     }
     Ok(())
 }

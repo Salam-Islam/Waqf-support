@@ -59,8 +59,7 @@ pub struct Review {
     /// Révision des changements en attente relue : la mise en ligne la redemande (une seule de deux simultanées).
     pub revision: u64,
     pub findings: Vec<GraphFinding>,
-    /// `None` tant qu'une erreur bloque la mise en ligne, ou qu'une question ou une réponse citée attend son écran
-    /// (P5-T15c) : aucun constat ne le dit alors.
+    /// `None` tant qu'une erreur bloque la mise en ligne.
     pub digest: Option<ContentDigest>,
     /// Réponses dont la traduction est en retard (V3) : un conseil, jamais un blocage ; `None` si l'âge n'a pas pu être
     /// lu (texte stocké abîmé hors de ce que montre le bot). Les textes courts du graphe n'ont pas de date par langue.
@@ -109,6 +108,10 @@ fn content(
     state: &Served,
     cited: Vec<CitedResponse>,
 ) -> Result<(Stored, ContentDigest), BotStoreError> {
+    // Le serveur ne garde pas encore les réponses des visiteurs (P5-T15d) : une question en ligne les perdrait.
+    if draft.graph().flows().iter().flat_map(|f| &f.blocks).any(|b| matches!(b.kind, BlockKind::Question { .. })) {
+        return Err(BotStoreError::NotReady);
+    }
     let done = ready_graph(draft.graph(), state).map_err(|_| BotStoreError::NotReady)?;
     let served = done.served();
     let exchange = GraphExchange::new(draft.clone(), cited).map_err(|_| BotStoreError::Corrupt)?;

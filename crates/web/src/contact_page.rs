@@ -9,18 +9,18 @@ use askama::Template;
 use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use domain::catalogue::CatalogueKind;
 use domain::inbox::neutralize_bidi;
 use domain::limits;
 use store::catalogue;
 
 use crate::bot_page::{Asked, Source};
+use crate::contact_form::Desk;
 use crate::conversation_page::label_in;
 use crate::frame::OwnPolicy;
-use crate::help_media::failed;
-use crate::help_public::{Tagged, language};
-use crate::help_shelf::{List, Shown, for_widget, fresh, keep};
+use crate::help_public::language;
+use crate::help_shelf::{Shown, for_widget};
 use crate::{AppState, assets, i18n, no_store, render};
 
 /// CSP de la page, suivie des sites qui peuvent la montrer. Rien ne s'envoie sans le script (`form-action 'none'`).
@@ -42,20 +42,57 @@ fn with_sites<'a>(base: &str, sites: impl Iterator<Item = &'a str>) -> Option<He
 #[template(path = "formulaire.html")]
 struct Page<'a> {
     tr: i18n::Tr<'a>,
-    contact: &'a str,
-    privacy: String,
-    /// Produits en service : (code, libellé). Vide : pas de champ.
-    products: Vec<(String, String)>,
+    form: Form<'a>,
 }
 
-impl Page<'_> {
+/// Produits en service : (code, libellé).
+pub(crate) type Products = Arc<[(String, String)]>;
+
+/// Ce que montre le formulaire (`formulaire_champs.html`), sur sa page ou en dernier écran du bot.
+pub(crate) struct Form<'a> {
+    pub(crate) contact: &'a str,
+    pub(crate) privacy: String,
+    /// Vide : pas de champ.
+    pub(crate) products: Products,
+    /// Où écrire une autre demande.
+    pub(crate) again: String,
+    /// Avertissement avant de quitter la page.
+    pub(crate) leaving: &'static str,
+    /// Dernier écran du bot : les réponses du visiteur se montrent avant l'envoi.
+    pub(crate) after_bot: bool,
+}
+
+impl<'a> Form<'a> {
+    /// Base muette ou serveur occupé : sans le champ produit, jamais une erreur.
+    async fn new(state: &AppState, desk: &'a Desk, lang: &str) -> Self {
+        // La lecture abandonnée finit dans sa propre tâche, et rend sa place alors.
+        let kept = tokio::time::timeout(limits::WIDGET_HOME_WAIT, products(state, lang)).await;
+        let products = kept.unwrap_or(Err(StatusCode::SERVICE_UNAVAILABLE)).unwrap_or_else(|status| {
+            tracing::warn!(%status, "formulaire servi sans la base");
+            Arc::default()
+        });
+        Self {
+            contact: desk.contact(),
+            privacy: desk.privacy(lang),
+            products,
+            again: format!("?lang={lang}"),
+            leaving: "form-leaving",
+            after_bot: false,
+        }
+    }
+
+    /// Le même, en dernier écran du parcours ; `again` : l'adresse de ce parcours.
+    pub(crate) async fn after_bot(state: &AppState, desk: &'a Desk, lang: &str, again: String) -> Self {
+        Self { again, leaving: "bot-leaving", after_bot: true, ..Self::new(state, desk, lang).await }
+    }
+
     /// Attente d'une réponse par le script, en millisecondes : un peu plus que ce que le serveur s'accorde.
-    fn timeout(&self) -> u128 {
+    pub(crate) fn timeout(&self) -> u128 {
         (limits::WIDGET_UPLOAD_MAX + 3 * limits::WIDGET_REQUEST_TIMEOUT).as_millis()
     }
 
     /// La même, pour un défi : une connexion figée se dit vite.
-    fn challenge_timeout(&self) -> u128 {
+    pub(crate) fn challenge_timeout(&self) -> u128 {
         (2 * limits::WIDGET_REQUEST_TIMEOUT).as_millis()
     }
 }
@@ -85,12 +122,10 @@ pub(crate) async fn demo(State(state): State<AppState>, uri: Uri, headers: Heade
     response
 }
 
-/// La page gardée `HELP_LISTS_KEPT`. Base muette ou serveur occupé : la page sans le champ produit, jamais une erreur.
 /// `?lang=` (le site qui montre la page, ou le choix de la personne), sinon la langue du navigateur.
 pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
     let Some(desk) = &state.contact_form else { return StatusCode::NOT_FOUND.into_response() };
     let tr = asked_language(&state, &uri, &headers);
-    // La lecture abandonnée finit dans sa propre tâche, et rend sa place alors.
     let asked = Asked::read(&state, &uri);
     if asked.demo {
         let mut response = no_store(render(&Demo { tr, asked, form: true }));
@@ -98,16 +133,8 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
         response.extensions_mut().insert(OwnPolicy);
         return response;
     }
-    let kept = tokio::time::timeout(limits::WIDGET_HOME_WAIT, kept_form(&state, tr.lang())).await;
-    let page = match kept.unwrap_or(Err(StatusCode::SERVICE_UNAVAILABLE)) {
-        Ok(page) => Html(page.body).into_response(),
-        Err(status) => {
-            tracing::warn!(%status, "formulaire servi sans la base");
-            let privacy = desk.privacy(tr.lang());
-            render(&Page { tr, contact: desk.contact(), privacy, products: Vec::new() })
-        }
-    };
-    let mut response = no_store(page);
+    let form = Form::new(&state, desk, tr.lang()).await;
+    let mut response = no_store(render(&Page { tr, form }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, desk.frame_policy());
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
@@ -115,25 +142,23 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     response
 }
 
-async fn kept_form(state: &AppState, lang: &str) -> Result<Tagged, StatusCode> {
+/// Gardés `HELP_LISTS_KEPT`.
+async fn products(state: &AppState, lang: &str) -> Result<Products, StatusCode> {
     let locale = language(lang)?;
-    let list = List::Form(locale);
-    if let Some(page) = fresh(state, &list) {
-        return Ok(page);
-    }
     let now = state.clock.now();
+    if let Some((read_at, products)) = state.help.products.get(&locale)
+        // Horloge revenue en arrière (`None`) : relus.
+        && now.duration_since(read_at).is_some_and(|age| age < limits::HELP_LISTS_KEPT)
+    {
+        return Ok(products);
+    }
     let items = state.help.read(&state.pool, |conn| Box::pin(catalogue::list(conn))).await?;
     let shown = items.into_iter().filter(|item| item.kind == CatalogueKind::Product && !item.retired);
-    let products = shown
+    let products: Products = shown
         .map(|item| (item.code.as_str().to_owned(), neutralize_bidi(label_in(&item.labels, locale.as_str()))))
         .collect();
-    let render = move |state: &AppState| {
-        let desk = state.contact_form.as_ref().ok_or(StatusCode::NOT_FOUND)?;
-        let (tr, privacy) = (state.i18n.of_address(locale.as_str()), desk.privacy(locale.as_str()));
-        let page = Page { tr, contact: desk.contact(), privacy, products };
-        page.render().map_err(|error| failed(&error))
-    };
-    keep(state, list, now, render).await
+    state.help.products.keep(locale, (now, Arc::clone(&products)));
+    Ok(products)
 }
 
 /// Accueil du cadre (P3-T5, F-WIDGET-1) : son seul script transmet Échap au bouton. La recherche part dans un nouvel onglet, d'où `form-action 'self'`.

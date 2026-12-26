@@ -288,8 +288,8 @@ async fn ac_p5_t3_review_dates_late_translations() -> R {
     Ok(())
 }
 
-/// Un bloc Marquer n'est prêt qu'avec une étiquette active du catalogue ; une question attend sa page
-/// (P5-T15c).
+/// Un bloc Marquer n'est prêt qu'avec une étiquette active du catalogue ; une question n'est
+/// prête qu'avec son intitulé.
 #[tokio::test]
 async fn ac_p5_t3_review_checks_tags_and_questions() -> R {
     const TAG: &str = "0193b5f0-0000-7000-8000-0000000000b1";
@@ -312,7 +312,8 @@ async fn ac_p5_t3_review_checks_tags_and_questions() -> R {
     assert_eq!((errors(&active), active.digest.is_some()), (vec![], true));
     sqlx::query("UPDATE tags SET archived_at = now() WHERE id = $1::uuid").bind(TAG).execute(&pool).await?;
     assert_eq!(errors(&review(&pool, &["fr", "en"], &allowed()?).await?), refused);
-    // Une question sans intitulé n'est pas prête ; écrite, elle attend encore la page qui saura la poser (P5-T15c).
+    // Une question sans intitulé est une erreur ; écrite, plus d'erreur, mais pas d'empreinte tant que ses réponses
+    // ne sont pas gardées (P5-T15d).
     let ask = |text: Texts<Message>| {
         let kind = BlockKind::Question {
             name: AnswerName::parse("Numéro")?,
@@ -330,6 +331,6 @@ async fn ac_p5_t3_review_checks_tags_and_questions() -> R {
     let title = testkit::bot::message(&[loc("fr")?], "Quel numéro ?")?;
     bot::apply(&mut conn, &editor()?, op(5)?, 3, ask(title)?, now()?).await?;
     let asked = review(&pool, &["fr"], &allowed()?).await?;
-    assert_eq!((errors(&asked), asked.digest), (vec![], None));
+    assert_eq!((errors(&asked), asked.digest.is_some()), (vec![], false));
     Ok(())
 }

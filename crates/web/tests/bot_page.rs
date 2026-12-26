@@ -9,9 +9,11 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
+use domain::bot::graph::AnswerKind;
 use domain::contact_form::DisposableDomains;
 use domain::proof_of_work::Difficulty;
 use domain::{EmailAddress, limits};
+use sha2::{Digest, Sha384};
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
 use web::{BotSource, ContactForm, CsrfKey, IpHashKey, PrivacyUrls, PublicOrigin, Settings};
@@ -19,6 +21,7 @@ use web::{BotSource, ContactForm, CsrfKey, IpHashKey, PrivacyUrls, PublicOrigin,
 type R<T = ()> = Result<T, Box<dyn Error>>;
 
 const BOT: &str = "/w/v1/bot";
+const LEAVING: &str = "Quitter cette page effacera ce que vous avez écrit. Appuyez de nouveau pour continuer.";
 const SITE: &str = "https://www.example.org";
 
 fn app(form: bool, bot: BotSource) -> R<Router> {
@@ -67,6 +70,11 @@ fn values<'a>(html: &'a str, attribute: &str) -> Vec<&'a str> {
     html.split(start.as_str()).skip(1).filter_map(|rest| rest.split('"').next()).collect()
 }
 
+/// Un écran du parcours : `e` et son rang.
+fn is_screen(id: &str) -> bool {
+    id.strip_prefix('e').is_some_and(|rank| !rank.is_empty() && rank.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Bot éteint (le réglage par défaut) : le formulaire, dans la langue demandée, sans dire pourquoi. Formulaire éteint : rien.
 #[tokio::test]
 async fn ac_p5_t4_fail_closed_to_form() -> R {
@@ -95,11 +103,12 @@ async fn ac_p5_t4_fail_closed_to_form() -> R {
 #[tokio::test]
 async fn ac_p5_t4_every_link_leads_somewhere() -> R {
     let html = example(BOT).await?;
-    let ids: Vec<&str> = values(&html, "id").into_iter().filter(|id| id.starts_with('e')).collect();
+    let ids: Vec<&str> = values(&html, "id").into_iter().filter(|id| is_screen(id)).collect();
     // L'accueil, cinq thèmes, sept réponses et l'écran « C'est réglé » au moins.
     assert!(ids.len() >= 14, "{ids:?}");
     assert_eq!(ids.last(), Some(&"e0"));
     assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), ids.len(), "une adresse par écran");
+    let ids: BTreeSet<&str> = ids.into_iter().chain(["ecrire"]).collect();
     let mut reached = BTreeSet::from(["e0"]);
     for href in values(&html, "href") {
         if let Some(screen) = href.strip_prefix('#') {
@@ -107,40 +116,49 @@ async fn ac_p5_t4_every_link_leads_somewhere() -> R {
             reached.insert(screen);
         }
     }
-    assert_eq!(reached, ids.iter().copied().collect(), "aucun écran perdu");
-    assert!(html.contains(r#"<a href="/w/v1/form?lang=fr" class="fixe">Écrire à l’équipe</a>"#), "{html}");
+    assert_eq!(reached, ids, "aucun écran perdu");
+    assert!(html.contains(r##"<a href="#ecrire" data-tap="w" class="fixe">Écrire à l’équipe</a>"##), "{html}");
     for text in ["Bonjour et bienvenue.", "Que voulez-vous faire avec votre compte ?", "Débranchez l&#39;appareil"] {
         assert!(html.contains(text), "{text}");
     }
     Ok(())
 }
 
-/// AC-BOT-6 : aucun moteur. Le seul script est celui de l'accueil, qui ne lit ni n'écrit la page, et la page n'a aucune règle.
+/// AC-BOT-6 : aucun moteur. Deux scripts : l'un recopie les réponses du visiteur, l'autre envoie le formulaire ; la page n'a
+/// aucune règle.
 #[tokio::test]
 async fn ac_p5_t4_component_has_no_engine() -> R {
     let html = example(BOT).await?;
-    assert_eq!(html.matches("<script").count(), 1);
-    let src = values(&html, "src");
-    assert!(matches!(src.as_slice(), [one] if one.starts_with("/static/waqf-accueil.")), "{src:?}");
-    for word in ["flow", "block", "topic", "sensitive", "ordinary", "0193b5f0", "data-", "<template", "<form", "<style"]
-    {
-        assert!(!html.contains(word), "{word}");
+    assert_eq!(html.matches("<script").count(), 2);
+    assert_eq!(values(&html, "src"), ["/static/waqf-parcours.js", "/static/waqf-formulaire.js"]);
+    let script = include_str!("../static/waqf-parcours.js");
+    for word in ["flow", "block", "topic", "sensitive", "ordinary", "0193b5f0", "<template", "<style"] {
+        assert!(!html.contains(word) && !script.contains(word), "{word}");
     }
     Ok(())
 }
 
-/// Le script n'insère rien et n'évalue rien, et la page l'interdit aussi (types de confiance, aucun formulaire).
+/// Les scripts n'insèrent aucun balisage et n'évaluent rien, et la page l'interdit aussi (types de confiance). Celui du parcours
+/// n'appelle rien et ne garde rien hors de la page ; aucun formulaire ne part sans script.
 #[tokio::test]
 async fn ac_p5_t4_component_has_no_html_sink() -> R {
-    let script = include_str!("../static/waqf-accueil.js");
-    for sink in ["innerHTML", "outerHTML", "insertAdjacent", "document.", "eval", "Function(", "fetch", "location"] {
-        assert!(!script.contains(sink), "{sink}");
+    let journey = include_str!("../static/waqf-parcours.js");
+    for script in [journey, include_str!("../static/waqf-formulaire.js")] {
+        for sink in ["innerHTML", "outerHTML", "insertAdjacent", "eval", "Function(", "document.write", "srcdoc"] {
+            assert!(!script.contains(sink), "{sink}");
+        }
+        for store in ["localStorage", "sessionStorage", "indexedDB", "cookie", "caches"] {
+            assert!(!script.contains(store), "{store}");
+        }
+    }
+    for way in ["fetch", "XMLHttp", "sendBeacon", "WebSocket", "EventSource", "postMessage", "import", "window.open"] {
+        assert!(!journey.contains(way), "{way}");
     }
     let (_, headers, html) = get(&app(true, BotSource::Example)?, BOT, "").await?;
     assert_eq!(
         headers[header::CONTENT_SECURITY_POLICY],
-        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data:; base-uri 'none'; \
-         form-action 'self'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types 'none'; \
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data:; connect-src 'self'; \
+         base-uri 'none'; form-action 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types 'none'; \
          frame-ancestors 'self' https://www.example.org"
     );
     assert_eq!(headers[header::REFERRER_POLICY], "strict-origin-when-cross-origin");
@@ -182,7 +200,7 @@ async fn ac_p5_t4_page_in_each_language() -> R {
         let html = example(&format!("{BOT}?lang={lang}")).await?;
         assert!(html.contains(&format!(r#"<html lang="{lang}" dir="{dir}">"#)), "{lang}");
         assert!(html.contains(&format!("<h1>{title}</h1>")) && html.contains(theme), "{lang}");
-        assert!(html.contains(&format!(r#"href="/w/v1/form?lang={lang}""#)), "{lang}");
+        assert!(html.contains(&format!(r#"<a href="?lang={lang}">"#)), "{lang} : une autre demande repart du début");
     }
     assert!(example(&format!("{BOT}?lang=xx")).await?.contains(r#"<html lang="fr""#));
     Ok(())
@@ -206,13 +224,15 @@ async fn ac_p5_t4_page_weight_bounded() -> R {
         let html = example(&format!("{BOT}?lang={lang}")).await?;
         let shell = html.split("<section").next().unwrap_or_default().len();
         assert!(shell < 4 * 1024, "cadre : {shell}");
+        let form = html.split(r#"id="refus""#).next().unwrap_or_default().len() - shell;
+        assert!(form < 6 * 1024, "formulaire : {form}");
         assert!(html.len() < limits::BOT_TABLE_MAX_BYTES, "{lang} : {}", html.len());
     }
     Ok(())
 }
 
 /// BOT §9 : la démonstration n'existe qu'avec le bot d'exemple. De là, chaque chemin vers le formulaire, repli compris, mène à
-/// une page sans champ ni script d'envoi ; un vrai site, lui, garde le vrai formulaire.
+/// une page ou à un écran sans formulaire ni script d'envoi ; un vrai site, lui, garde le vrai formulaire.
 #[tokio::test]
 async fn ac_p5_t4_demo_never_creates_conversation() -> R {
     let app_on = app(true, BotSource::Example)?;
@@ -222,14 +242,17 @@ async fn ac_p5_t4_demo_never_creates_conversation() -> R {
         assert!(site.contains(title) && site.contains(r#"<script src="/w/v1/button.js?demo" defer>"#), "{site}");
         assert!(headers[header::CONTENT_SECURITY_POLICY].to_str()?.contains("frame-ancestors 'none'"));
         let visit = format!("?lang={lang}&#38;page=%2Fdemo");
-        for from in ["/w/v1/home", BOT] {
-            let (status, _, html) = get(&app_on, &format!("{from}?lang={lang}&page=/demo"), "").await?;
-            assert_eq!(status, StatusCode::OK, "{from}");
-            let forms: Vec<&str> =
-                values(&html, "href").into_iter().filter(|href| href.starts_with("/w/v1/form")).collect();
-            assert!(!forms.is_empty(), "{from}");
-            assert!(forms.iter().all(|href| href.ends_with("page=/demo")), "{from} : {forms:?}");
-            assert!(html.contains(&visit), "{from} : la visite reste une démonstration");
+        let (status, _, home) = get(&app_on, &format!("/w/v1/home?lang={lang}&page=/demo"), "").await?;
+        assert_eq!(status, StatusCode::OK);
+        let forms: Vec<&str> =
+            values(&home, "href").into_iter().filter(|href| href.starts_with("/w/v1/form")).collect();
+        assert!(!forms.is_empty() && forms.iter().all(|href| href.ends_with("page=/demo")), "{forms:?}");
+        let (_, headers, bot) = get(&app_on, &format!("{BOT}?lang={lang}&page=/demo"), "").await?;
+        assert!(bot.contains(r#"id="ecrire""#) && !bot.contains("/w/v1/form"), "{bot}");
+        assert!(!bot.contains("<form") && !bot.contains("waqf-formulaire.js"), "{bot}");
+        assert!(!headers[header::CONTENT_SECURITY_POLICY].to_str()?.contains("connect-src"), "rien à appeler");
+        for page in [&home, &bot] {
+            assert!(page.contains(&visit), "la visite reste une démonstration");
         }
         let (_, _, form) = get(&app_on, &format!("/w/v1/form?lang={lang}&page=/demo"), "").await?;
         assert!(!form.contains("<form") && !form.contains("<input") && !form.contains("waqf-formulaire.js"), "{form}");
@@ -253,5 +276,101 @@ async fn ac_p5_t4_demo_never_creates_conversation() -> R {
         }
     }
     assert_eq!(last, StatusCode::SEE_OTHER);
+    Ok(())
+}
+
+/// F-BOT-14 : les champs des questions sont hors de tout formulaire, sans nom et sans mémoire du navigateur ; un texte cite une
+/// réponse par sa question, avec le mot de remplacement en attendant. Le formulaire est unique, et vient après.
+#[tokio::test]
+async fn ac_p5_t15_question_fields_outside_any_form() -> R {
+    let html = example(BOT).await?;
+    let (before, form) = html.split_once("<form ").ok_or("formulaire")?;
+    let (form, after) = form.split_once("</form>").ok_or("fin du formulaire")?;
+    assert!(!after.contains("<form") && !before.contains("data-question") && !form.contains("data-question"));
+    let fields: Vec<&str> = after.split(" data-question=").skip(1).filter_map(|rest| rest.split('>').next()).collect();
+    assert_eq!(fields.len(), 4, "{fields:?}");
+    for field in fields {
+        assert!(field.contains(r#"autocomplete="off""#) && field.contains("aria-labelledby"), "{field}");
+    }
+    let screens = after.split_once(r#"id="refus""#).ok_or("écrans")?.1;
+    assert!(!screens.contains(" name="), "un champ sans nom ne va dans aucune adresse");
+    assert!(screens.contains(r#"Bienvenue, <bdi data-reponse="20">cher visiteur</bdi>. Quelle est votre idée ?"#));
+    assert!(
+        screens.contains(r#"L&#39;équipe regardera l&#39;appareil <bdi data-reponse="22">sans numéro</bdi>."#),
+        "{screens}"
+    );
+    assert!(!html.contains("{{"), "aucune citation telle quelle");
+    // Sans script, chaque question se passe : « Continuer » est un lien, et la page le dit.
+    assert_eq!(screens.matches(r#"class="sans-script retard""#).count(), 4);
+    assert_eq!(screens.matches(r#" data-tap="r""#).count(), 4);
+    // « Écrire une autre demande » revient au parcours de la même visite.
+    let visited = example(&format!("{BOT}?page=/aide")).await?;
+    assert!(visited.contains(r#"page=%2Faide">Écrire une autre demande</a>"#), "{visited}");
+    // Quitter la page effacerait aussi les réponses ; elles se montrent au-dessus du formulaire.
+    assert!(html.contains(&format!("data-leaving=\"{LEAVING}")) && html.contains(r#"id="joint""#), "{html}");
+    // Le script lit les chiffres de chaque écriture que le domaine lit.
+    let zeros: String = domain::bot::graph::DIGIT_ZEROS.iter().collect();
+    assert!(zeros.starts_with('0') && html.contains(&format!("data-chiffres=\"{zeros}\"")));
+    Ok(())
+}
+
+/// Ce que la page accepte (`waqf-parcours.js`, essayé sur les mêmes saisies dans `e2e/`), le serveur le lit ; ce qu'il refuse, la
+/// page le refuse. Et la page tient les mêmes bornes.
+#[test]
+fn ac_p5_t15_page_and_server_read_the_same_answers() -> R {
+    let cases: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<String>>> =
+        serde_json::from_str(include_str!("fixtures/saisies.json"))?;
+    let kinds = [
+        ("court", vec![AnswerKind::ShortText]),
+        ("long", vec![AnswerKind::LongText]),
+        ("chiffres", vec![AnswerKind::Number, AnswerKind::Identifier]),
+        ("date", vec![AnswerKind::Date]),
+        ("email", vec![AnswerKind::Email]),
+    ];
+    assert_eq!(cases.len(), kinds.len());
+    for (sort, kinds) in kinds {
+        for kind in kinds {
+            for (verdict, inputs) in &cases[sort] {
+                assert!(!inputs.is_empty());
+                for input in inputs {
+                    assert_eq!(kind.read(input).is_ok(), verdict == "oui", "{kind:?} {input:?}");
+                }
+            }
+        }
+    }
+    let script = include_str!("../static/waqf-parcours.js");
+    for (name, most) in [
+        ("court", limits::BOT_SHORT_ANSWER_MAX_CHARS),
+        ("long", limits::BOT_LONG_ANSWER_MAX_CHARS),
+        ("chiffres", limits::BOT_DIGITS_ANSWER_MAX_CHARS),
+    ] {
+        assert!(script.contains(&format!("{name}: (text) => length(text) <= {most}")), "{name}");
+    }
+    assert!(script.contains(&format!(
+        "(?=.{{1,{}}}$)(?=[^@]{{1,{}}}@)",
+        limits::EMAIL_MAX_BYTES,
+        limits::EMAIL_LOCAL_PART_MAX_BYTES
+    )));
+    Ok(())
+}
+
+/// AC-WIDGET-2 : le parcours et son formulaire restent légers, et chaque script a l'empreinte que la page annonce.
+#[tokio::test]
+async fn ac_p5_t15_scripts_under_30kib() -> R {
+    let app = app(true, BotSource::Example)?;
+    let (_, _, html) = get(&app, BOT, "").await?;
+    let mut total = 0;
+    for tag in html.split("<script").skip(1) {
+        let src = values(tag, "src").first().copied().ok_or("script en ligne")?;
+        let (status, _, body) = get(&app, src, "").await?;
+        assert_eq!(status, StatusCode::OK, "{src}");
+        assert_eq!(
+            values(tag, "integrity").first(),
+            Some(&format!("sha384-{}", data_encoding::BASE64.encode(&Sha384::digest(&body))).as_str()),
+            "{src}"
+        );
+        total += body.len();
+    }
+    assert!(total < 30 * 1024, "{total}");
     Ok(())
 }

@@ -7,14 +7,15 @@
 use std::collections::BTreeMap;
 
 use super::walk::{Arrival, At, Origin, Screen, Tap, start, step};
-use super::{Block, BlockId, BlockKind, FlowId, Graph};
+use super::{AnswerKind, Block, BlockId, BlockKind, FlowId, Graph};
 use crate::bot::{Message, Piece, Texts};
 use crate::response::ResponseText;
 use crate::richtext::{self, Inline, Line, authored_blocks};
 use crate::{Locale, ResponseId, limits};
 
 // Balises écrites autour des textes, en octets au plus : un écran, un paragraphe ou une ligne, un gras, un lien (adresse
-// à part), un bouton du parcours, un bouton fixe, un bouton vers le formulaire et son adresse.
+// à part), un bouton du parcours, un bouton fixe, un bouton vers le formulaire et ce qu'il dit du parcours, la place d'une
+// réponse du visiteur, le champ d'une question et ses aides.
 const VIEW: usize = 272;
 const LINE: usize = 16;
 const BOLD: usize = 17;
@@ -22,15 +23,55 @@ const LINK: usize = 64;
 const OWN: usize = 48;
 const FIXED: usize = 96;
 const FORM: usize = 96;
+const CITE: usize = 40;
+const ASK: usize = 900;
+
+/// Morceau d'un texte à montrer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Word {
+    Text(String),
+    /// La réponse à la question du bloc `ask`, ou `fallback` si le chemin suivi n'en a pas.
+    Answer {
+        ask: BlockId,
+        answer: AnswerKind,
+        fallback: String,
+    },
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
-    /// Bouton du bloc, avec son libellé.
-    Own(String),
+    /// Bouton du bloc, avec son rang et son libellé.
+    Own(usize, String),
+    /// « Continuer », après une question.
+    Received,
+    /// « Passer » une question.
+    Skipped,
     DontKnow,
     WriteTeam,
     Solved,
     Restart,
+    /// « Écrire à l'équipe » sur l'écran qui y mène déjà : ce n'est pas une sortie de plus.
+    Form,
+}
+
+impl Choice {
+    /// La sortie prise, comme `trail::replay` la suit ; `None` : la suite des sorties repart du début, ou reste la même.
+    pub fn tap(&self) -> Option<Tap> {
+        match self {
+            Self::Own(rank, _) => Some(Tap::Choice(*rank)),
+            Self::Received => Some(Tap::Received),
+            Self::Skipped => Some(Tap::Skipped),
+            Self::DontKnow => Some(Tap::DontKnow),
+            Self::WriteTeam => Some(Tap::WriteTeam),
+            Self::Solved => Some(Tap::Solved),
+            Self::Restart | Self::Form => None,
+        }
+    }
+
+    /// [`Choice::tap`], tel que la page l'écrit.
+    pub fn code(&self) -> Option<String> {
+        self.tap().and_then(Tap::code)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +83,14 @@ pub enum Go {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Body {
-    Question(String),
+    /// Texte d'un bloc Boutons.
+    Buttons(Vec<Word>),
+    /// Question au visiteur : le bloc qui la pose, la forme de la réponse, l'intitulé.
+    Question {
+        id: BlockId,
+        answer: AnswerKind,
+        text: Vec<Word>,
+    },
     Answer(Vec<richtext::Block>),
     /// Après « C'est réglé ».
     Solved,
@@ -53,7 +101,7 @@ pub enum Body {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
     /// Messages traversés pour arriver ici, dans l'ordre.
-    pub said: Vec<String>,
+    pub said: Vec<Vec<Word>>,
     pub body: Body,
     pub choices: Vec<(Choice, Go)>,
 }
@@ -79,8 +127,7 @@ impl Screens {
 pub enum ScreensError {
     #[error("parcours inconnu ou sous-parcours")]
     NoFlow,
-    /// Texte absent dans cette langue, réponse absente, ou question au visiteur et réponse citée, que la page ne
-    /// sait pas encore montrer (P5-T15c).
+    /// Texte absent dans cette langue, réponse de la bibliothèque absente, ou citation d'une question qui n'existe pas.
     #[error("bloc {0:?} impossible à montrer")]
     Unshowable(BlockId),
     /// Plus de `BOT_TABLE_MAX_BYTES`.
@@ -126,8 +173,9 @@ pub fn screens<'a>(
     // Finit : chaque écran pèse au moins `VIEW`, et le poids est borné.
     while let Some((screen, passed)) = found.order.get(views.len()).cloned() {
         let here = views.len();
-        let said =
-            |id: &BlockId| message(*id).and_then(|text| plain(text, *locale)).ok_or(ScreensError::Unshowable(*id));
+        let said = |id: &BlockId| {
+            message(*id).and_then(|text| phrase(&blocks, text, *locale)).ok_or(ScreensError::Unshowable(*id))
+        };
         let said = passed.iter().map(said).collect::<Result<Vec<_>, _>>()?;
         let labels = match screen {
             Screen::Block(At { block, .. }) => labels(&blocks, block, *locale)?,
@@ -138,9 +186,11 @@ pub fn screens<'a>(
             Screen::Solved(_) => Body::Solved,
             Screen::Team(_) => Body::Team,
         };
-        let own = labels.into_iter().enumerate().map(|(i, label)| (Tap::Choice(i), Choice::Own(label)));
+        let own = labels.into_iter().enumerate().map(|(i, label)| (Tap::Choice(i), Choice::Own(i, label)));
         // Dans l'ordre d'affichage (BOT §3) ; `step` ne suit que ceux que l'écran montre.
         let fixed = [
+            (Tap::Received, Choice::Received),
+            (Tap::Skipped, Choice::Skipped),
             (Tap::DontKnow, Choice::DontKnow),
             (Tap::Solved, Choice::Solved),
             (Tap::WriteTeam, Choice::WriteTeam),
@@ -158,7 +208,7 @@ pub fn screens<'a>(
             }
         }
         if let Screen::Team(origin) = screen {
-            choices.push((Choice::WriteTeam, Go::Form(origin)));
+            choices.push((Choice::Form, Go::Form(origin)));
             if here > 0 {
                 choices.push((Choice::Restart, Go::Screen(0)));
             }
@@ -173,11 +223,17 @@ pub fn screens<'a>(
     Ok(Screens { views, weight })
 }
 
-/// Texte sans réponse citée : la citation ne doit jamais s'afficher telle quelle.
-fn plain(text: &Texts<Message>, locale: Locale) -> Option<String> {
-    let text = text.get(&locale)?;
-    let cites = text.pieces().iter().any(|piece| matches!(piece, Piece::Answer(_)));
-    (!cites).then(|| text.as_str().to_owned())
+/// Un texte et la place de chaque réponse qu'il cite. `None` : absent dans cette langue, ou question citée introuvable.
+fn phrase(blocks: &BTreeMap<BlockId, &Block>, text: &Texts<Message>, locale: Locale) -> Option<Vec<Word>> {
+    let word = |piece: Piece| match piece {
+        Piece::Text(text) => Some(Word::Text(text)),
+        Piece::Answer(ask) => {
+            let BlockKind::Question { answer, fallback, .. } = &blocks.get(&ask)?.kind else { return None };
+            let fallback = fallback.get(&locale).map_or_default(|word| word.as_str().to_owned());
+            Some(Word::Answer { ask, answer: *answer, fallback })
+        }
+    };
+    text.get(&locale)?.pieces().into_iter().map(word).collect()
 }
 
 /// Texte d'un bloc traversé, montré avec l'écran qui suit.
@@ -208,11 +264,13 @@ fn body<'a>(
     answer: impl Fn(ResponseId) -> Option<&'a ResponseText>,
 ) -> Option<Body> {
     match &blocks.get(&id)?.kind {
-        BlockKind::Buttons { text, .. } => plain(text, locale).map(Body::Question),
+        BlockKind::Buttons { text, .. } => phrase(blocks, text, locale).map(Body::Buttons),
+        BlockKind::Question { answer, text, .. } => {
+            Some(Body::Question { id, answer: *answer, text: phrase(blocks, text, locale)? })
+        }
         BlockKind::Answer(id) => Some(Body::Answer(authored_blocks(&answer(*id)?.authored()))),
         BlockKind::Start { .. }
         | BlockKind::Message { .. }
-        | BlockKind::Question { .. }
         | BlockKind::Team
         | BlockKind::Mark { .. }
         | BlockKind::GoTo { .. }
@@ -230,6 +288,15 @@ fn written(text: &str) -> usize {
     text.chars().map(one).sum()
 }
 
+/// Une réponse citée compte à sa longueur maximale : le visiteur peut l'écrire, et la page la tient alors.
+fn phrase_weight(words: &[Word]) -> usize {
+    let one = |word: &Word| match word {
+        Word::Text(text) => written(text),
+        Word::Answer { answer, fallback, .. } => CITE + written(fallback).max(answer.max_bytes()),
+    };
+    words.iter().map(one).sum()
+}
+
 fn weigh(view: &View) -> usize {
     let line = |line: &Line| {
         let part = |part: &Inline| match part {
@@ -241,7 +308,8 @@ fn weigh(view: &View) -> usize {
         LINE + line.iter().map(part).sum::<usize>()
     };
     let body = match &view.body {
-        Body::Question(text) => written(text),
+        Body::Buttons(text) => phrase_weight(text),
+        Body::Question { text, .. } => ASK + phrase_weight(text),
         Body::Answer(blocks) => blocks
             .iter()
             .map(|block| match block {
@@ -253,10 +321,10 @@ fn weigh(view: &View) -> usize {
         Body::Solved | Body::Team => 0,
     };
     let choice = |(choice, go): &(Choice, Go)| {
-        let label = if let Choice::Own(label) = choice { OWN + written(label) } else { FIXED };
+        let label = if let Choice::Own(_, label) = choice { OWN + written(label) } else { FIXED };
         label + if matches!(go, Go::Form(_)) { FORM } else { 0 }
     };
-    VIEW + view.said.iter().map(|text| LINE + written(text)).sum::<usize>()
+    VIEW + view.said.iter().map(|text| LINE + phrase_weight(text)).sum::<usize>()
         + body
         + view.choices.iter().map(choice).sum::<usize>()
 }
@@ -265,12 +333,26 @@ fn weigh(view: &View) -> usize {
 mod tests {
     use super::*;
 
+    fn says(text: &str) -> Vec<Word> {
+        vec![Word::Text(text.to_owned())]
+    }
+
     /// Le poids à l'octet près : une borne trop basse laisserait passer une page trop lourde.
     #[test]
     fn ac_p5_t4_weight_is_exact() {
         let one = |body: Body| weigh(&View { said: Vec::new(), body, choices: Vec::new() });
         assert_eq!(one(Body::Team), 272);
-        assert_eq!(one(Body::Question("a\n&".to_owned())), 272 + 1 + 16 + 5);
+        assert_eq!(one(Body::Buttons(says("a\n&"))), 272 + 1 + 16 + 5);
+        let cited = |answer, fallback: &str| Word::Answer {
+            ask: BlockId::new(3).unwrap(),
+            answer,
+            fallback: fallback.to_owned(),
+        };
+        let long = &"m".repeat(60);
+        let text = vec![cited(AnswerKind::Number, long), cited(AnswerKind::ShortText, long)];
+        assert_eq!(one(Body::Buttons(text)), 272 + (40 + 60) + (40 + 480));
+        let id = BlockId::new(2).unwrap();
+        assert_eq!(one(Body::Question { id, answer: AnswerKind::Date, text: says("Quand ?") }), 272 + 900 + 7);
         let line = vec![
             Inline::Text("abc".to_owned()),
             Inline::Bold("de".to_owned()),
@@ -283,11 +365,11 @@ mod tests {
 
         let at = At { flow: FlowId::new(1).unwrap(), block: BlockId::new(2).unwrap(), call: None };
         let view = View {
-            said: vec!["Bien".to_owned(), "Oui".to_owned()],
-            body: Body::Question("Quoi".to_owned()),
+            said: vec![says("Bien"), says("Oui")],
+            body: Body::Buttons(says("Quoi")),
             choices: vec![
-                (Choice::Own("Non".to_owned()), Go::Screen(0)),
-                (Choice::Own("Si".to_owned()), Go::Form(Origin::DontKnow(at))),
+                (Choice::Own(0, "Non".to_owned()), Go::Screen(0)),
+                (Choice::Own(1, "Si".to_owned()), Go::Form(Origin::DontKnow(at))),
                 (Choice::Restart, Go::Screen(0)),
                 (Choice::WriteTeam, Go::Form(Origin::WriteTeam(at))),
             ],

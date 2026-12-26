@@ -5,7 +5,8 @@ use domain::bot::graph::{
     AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, ConvertError, Flow, FlowId, FlowKind, Graph,
     GraphDraft, GraphError, GraphOp, ScreensError, Skip, from_outline,
 };
-use domain::bot::{BotError, Label, Message, Texts};
+use domain::bot::graph_ready::{Served, check_graph};
+use domain::bot::{BotError, Label, Message, ResponseUse, Texts};
 use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
 use domain::{Locale, ResponseId, TagId};
 use kb::bot_format::{
@@ -88,7 +89,8 @@ fn ac_p5_t2_graph_file_read() {
 
 #[test]
 fn ac_p5_t2_graph_reads_format_1() {
-    let example = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/bot-exemple.json")).unwrap();
+    let example =
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bot-outline-1.json")).unwrap();
     let none = AllowedLinks::parse(&[]).unwrap();
     let exchange = read_graph(&example, &none, &name()).unwrap();
     let plan = read(&example, &none).unwrap();
@@ -536,4 +538,25 @@ fn ac_p5_t4_screens_use_the_cited_texts() {
     assert!(!said.contains("One") && !said.contains("Titre interne"), "{said}");
     let four = ScreensError::Unshowable(BlockId::new(4).unwrap());
     assert_eq!(exchange.screens(flow, &en), Err(four));
+}
+
+/// Le bot d'exemple, seul servi par le site d'essai : écriture canonique, prêt dans ses trois langues, et de quoi essayer
+/// une question.
+#[test]
+fn ac_p5_t15_example_is_ready() {
+    let bytes = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/bot-exemple.json")).unwrap();
+    let example = read_graph_file(&bytes, &AllowedLinks::parse(&[]).unwrap()).unwrap();
+    assert_eq!(String::from_utf8(write_graph(&example).unwrap()).unwrap(), String::from_utf8(bytes).unwrap());
+    let lengths = |r: &CitedResponse| r.texts.iter().map(|(l, t)| (*l, domain::bot::length(&t.authored()))).collect();
+    let used = |r: &CitedResponse| {
+        let lengths = lengths(r);
+        (r.id, if r.official { ResponseUse::Official { lengths } } else { ResponseUse::Usable { lengths } })
+    };
+    let locales: Vec<Locale> = ["fr", "ar", "en"].iter().map(|l| Locale::parse(l).unwrap()).collect();
+    let state =
+        Served { locales, responses: example.responses().iter().map(used).collect(), pages: vec![], tags: vec![] };
+    let graph = example.draft().graph();
+    assert_eq!(check_graph(graph, &state), []);
+    let asks = graph.flows()[0].blocks.iter().filter(|b| matches!(b.kind, BlockKind::Question { .. })).count();
+    assert_eq!(asks, 4);
 }

@@ -1,10 +1,11 @@
 //! P5-T4a : écrans d'un parcours dans une langue (BOT §3 et §9, ADR 0024) : ce que la page publique montre, calculé en une
 //! fois par le moteur de `walk`, avec un poids borné. Textes inventés.
 
-use domain::bot::graph::walk::Origin;
+use domain::bot::graph::trail::replay;
+use domain::bot::graph::walk::{Origin, Screen, Tap};
 use domain::bot::graph::{
     AnswerKind, AnswerName, Block, BlockId, BlockKind, Body, Button, Choice, Flow, FlowId, FlowKind, Go, Graph,
-    ScreensError, Skip, View, screens,
+    ScreensError, Skip, View, Word, screens,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::response::{AllowedLinks, ResponseText, TextKind};
@@ -92,10 +93,20 @@ fn sample() -> Graph {
     Graph::new(vec![flow(1, FlowKind::Default, main), flow(9, FlowKind::Sub { exits }, sub)]).unwrap()
 }
 
+/// Un texte sans réponse du visiteur : ce qu'il lit, les réponses citées entre crochets.
+#[cfg(test)]
+fn read(words: &[Word]) -> String {
+    let word = |word: &Word| match word {
+        Word::Text(text) => text.clone(),
+        Word::Answer { ask, answer, fallback } => format!("[{} {answer:?} {fallback}]", ask.get()),
+    };
+    words.iter().map(word).collect()
+}
+
 #[cfg(test)]
 fn shape(view: &View) -> Vec<(String, String)> {
     let name = |c: &Choice| match c {
-        Choice::Own(label) => label.clone(),
+        Choice::Own(_, label) => label.clone(),
         other => format!("{other:?}"),
     };
     let to = |g: &Go| match g {
@@ -122,14 +133,17 @@ fn ac_p5_t4_screens_follow_the_walk() {
     let page = screens(&sample(), f(1), &fr(), |_| Some(&answer)).unwrap();
     let views = page.views();
     let bodies: Vec<&Body> = views.iter().map(|v| &v.body).collect();
-    assert!(matches!(bodies[0], Body::Question(t) if t == "Quel sujet ?"));
+    assert!(matches!(bodies[0], Body::Buttons(t) if read(t) == "Quel sujet ?"));
     assert!(matches!(bodies[1], Body::Answer(blocks) if blocks.len() == 2));
     assert!(matches!(bodies[2], Body::Team));
     assert!(matches!(bodies[3], Body::Answer(_)));
     assert!(matches!(bodies[4], Body::Solved));
     assert_eq!(views.len(), 5);
-    let said: Vec<Vec<&str>> = views.iter().map(|v| v.said.iter().map(String::as_str).collect()).collect();
-    assert_eq!(said, [vec!["Bienvenue."], vec![], vec!["Dites-nous tout."], vec!["Avant tout."], vec![]]);
+    let said: Vec<Vec<String>> = views.iter().map(|v| v.said.iter().map(|text| read(text)).collect()).collect();
+    assert_eq!(
+        said,
+        [vec!["Bienvenue."], vec![], vec!["Dites-nous tout."], vec!["Avant tout."], vec![]] as [Vec<&str>; 5]
+    );
     assert_eq!(
         shape(&views[0]),
         pairs(&[
@@ -143,7 +157,7 @@ fn ac_p5_t4_screens_follow_the_walk() {
     );
     let last = [("Solved", "#4"), ("WriteTeam", "form:write"), ("Restart", "#0")];
     assert_eq!(shape(&views[1]), pairs(&last));
-    assert_eq!(shape(&views[2]), pairs(&[("WriteTeam", "form"), ("Restart", "#0")]));
+    assert_eq!(shape(&views[2]), pairs(&[("Form", "form"), ("Restart", "#0")]));
     assert_eq!(shape(&views[3]), pairs(&last));
     assert_eq!(shape(&views[4]), pairs(&[("WriteTeam", "form:solved"), ("Restart", "#0")]));
 }
@@ -155,10 +169,10 @@ fn ac_p5_t4_team_first_has_one_screen() {
     let graph = Graph::new(vec![flow(1, FlowKind::Default, blocks)]).unwrap();
     let page = screens(&graph, f(1), &fr(), |_| None).unwrap();
     assert_eq!(page.views().len(), 1);
-    assert_eq!(shape(&page.views()[0]), pairs(&[("WriteTeam", "form")]));
+    assert_eq!(shape(&page.views()[0]), pairs(&[("Form", "form")]));
 }
 
-/// Rien de partiel : texte absent, réponse absente, demande d'identifiant (sans configuration), parcours inconnu ou
+/// Rien de partiel : texte absent, réponse absente, question sans intitulé, parcours inconnu ou
 /// sous-parcours refusent tout l'affichage.
 #[test]
 fn ac_p5_t4_screens_all_or_nothing() {
@@ -229,4 +243,162 @@ fn ac_p5_t4_page_weight_bounded() {
     let fill = 1 + left % 81;
     assert_eq!(weigh(fill, &words), Ok(limits::BOT_TABLE_MAX_BYTES));
     assert_eq!(weigh(fill + 1, &words), Err(ScreensError::TooLarge));
+}
+
+/// Début 1 → Question 2 (obligatoire) → Question 3 (à passer) → Message 4 → Boutons 5, qui citent l'une et l'autre → Équipe 6.
+#[cfg(test)]
+fn asking() -> Graph {
+    let ask = |name: &str, answer, title: &str, word: &str, received, skipped| BlockKind::Question {
+        name: AnswerName::parse(name).unwrap(),
+        answer,
+        text: say(title),
+        fallback: Texts::new(if word.is_empty() { vec![] } else { vec![(fr(), Label::parse(word).unwrap())] }).unwrap(),
+        received: Some(b(received)),
+        skipped,
+    };
+    let blocks = vec![
+        block(1, BlockKind::Start { next: Some(b(2)) }),
+        block(2, ask("Prénom", AnswerKind::ShortText, "Votre prénom ?", "ami", 3, Skip::Never)),
+        block(3, ask("Numéro", AnswerKind::Identifier, "{{2}}, quel numéro ?", "", 4, Skip::To(Some(b(5))))),
+        block(4, BlockKind::Message { text: say("Numéro {{3}} noté."), next: Some(b(5)) }),
+        block(
+            5,
+            BlockKind::Buttons {
+                text: say("Et ensuite, {{2}} ?"),
+                buttons: vec![tap("A", Some(6)), tap("B", Some(6))],
+            },
+        ),
+        block(6, BlockKind::Team),
+    ];
+    Graph::new(vec![flow(1, FlowKind::Default, blocks)]).unwrap()
+}
+
+/// Une question est un écran, avec son bloc et sa forme ; chaque réponse citée garde sa place et son mot de remplacement.
+/// « Passer » ne se montre que s'il est permis, et l'équipe reste joignable de partout.
+#[test]
+fn ac_p5_t15_question_has_a_screen() {
+    let page = screens(&asking(), f(1), &fr(), |_| None).unwrap();
+    let views = page.views();
+    let bodies: Vec<(u32, String)> = views
+        .iter()
+        .map(|view| match &view.body {
+            Body::Question { id, answer, text } => (id.get(), format!("{answer:?} {}", read(text))),
+            Body::Buttons(text) => (0, read(text)),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let seen = |id, text: &str| (id, text.to_owned());
+    assert_eq!(
+        bodies,
+        [
+            seen(2, "ShortText Votre prénom ?"),
+            seen(3, "Identifier [2 ShortText ami], quel numéro ?"),
+            seen(0, "Et ensuite, [2 ShortText ami] ?"),
+            seen(0, "Et ensuite, [2 ShortText ami] ?"),
+        ]
+    );
+    assert_eq!(views[2].said.iter().map(|text| read(text)).collect::<Vec<_>>(), ["Numéro [3 Identifier ] noté."]);
+    assert_eq!(shape(&views[0]), pairs(&[("Received", "#1"), ("WriteTeam", "form:write")]));
+    let second = [("Received", "#2"), ("Skipped", "#3"), ("WriteTeam", "form:write"), ("Restart", "#0")];
+    assert_eq!(shape(&views[1]), pairs(&second));
+}
+
+/// Citer une question qui n'existe pas refuse la page : rien n'est montré à moitié.
+#[test]
+fn ac_p5_t15_unknown_question_never_shown() {
+    for text in [say("Bonjour {{9}}."), say("{{3}} ?")] {
+        let blocks = vec![
+            block(1, BlockKind::Start { next: Some(b(2)) }),
+            block(2, BlockKind::Message { text, next: Some(b(3)) }),
+            block(3, BlockKind::Team),
+        ];
+        let graph = Graph::new(vec![flow(1, FlowKind::Default, blocks)]).unwrap();
+        assert_eq!(screens(&graph, f(1), &fr(), |_| None).err(), Some(ScreensError::Unshowable(b(2))));
+    }
+}
+
+/// Une réponse citée compte à sa longueur maximale, selon sa forme ; un mot de remplacement plus long, à la sienne.
+#[test]
+fn ac_p5_t15_cited_answer_weighs_its_longest() {
+    let bytes = [
+        (AnswerKind::ShortText, 480),
+        (AnswerKind::LongText, 4_000),
+        (AnswerKind::Number, 10),
+        (AnswerKind::Identifier, 10),
+        (AnswerKind::Date, 10),
+        (AnswerKind::Email, 254),
+    ];
+    for (kind, most) in bytes {
+        assert_eq!(kind.max_bytes(), most, "{kind:?}");
+    }
+    let weigh = |kind, end: &str| {
+        let mut flows = asking().flows().to_vec();
+        if let BlockKind::Question { answer, .. } = &mut flows[0].blocks[1].kind {
+            *answer = kind;
+        }
+        flows[0].blocks[4].kind =
+            BlockKind::Buttons { text: say(end), buttons: vec![tap("A", Some(6)), tap("B", Some(6))] };
+        screens(&Graph::new(flows).unwrap(), f(1), &fr(), |_| None).unwrap().weight()
+    };
+    // Montré sur deux écrans : après la réponse, et après « Passer ».
+    let place = |kind| weigh(kind, "x{{2}}") - weigh(kind, "x");
+    assert_eq!(place(AnswerKind::LongText) - place(AnswerKind::ShortText), 2 * (4_000 - 480));
+    assert!(place(AnswerKind::Date) >= 2 * 10);
+}
+
+/// La page écrit chaque sortie par son code, et la suite rejouée par le serveur mène au même endroit.
+#[test]
+fn ac_p5_t15_every_exit_has_its_code() {
+    let codes = |view: &View| view.choices.iter().map(|(choice, _)| choice.code()).collect::<Vec<_>>();
+    let some = |codes: &[&str]| codes.iter().map(|c| (*c != "-").then(|| (*c).to_owned())).collect::<Vec<_>>();
+    let asking = asking();
+    let page = screens(&asking, f(1), &fr(), |_| None).unwrap();
+    assert_eq!(codes(&page.views()[0]), some(&["r", "w"]));
+    assert_eq!(codes(&page.views()[1]), some(&["r", "p", "w", "-"]));
+    assert_eq!(codes(&page.views()[2]), some(&["0", "1", "d", "w", "-"]));
+    let words = text("Voici");
+    let page = screens(&sample(), f(1), &fr(), |_| Some(&words)).unwrap();
+    assert_eq!(codes(&page.views()[1]), some(&["s", "w", "-"]));
+    // L'écran de l'équipe y est déjà : son bouton n'ajoute rien à la suite.
+    assert_eq!(codes(&page.views()[2]), some(&["-", "-"]));
+    assert_eq!(Tap::Restart.code(), None);
+}
+
+/// Chaque lien de la page, suivi jusqu'au bout : la suite rejouée par le serveur mène au même écran, ou au même départ vers
+/// le formulaire.
+#[test]
+fn ac_p5_t15_page_links_replay_to_the_same_place() {
+    let words = text("Voici");
+    for graph in [asking(), sample()] {
+        let page = screens(&graph, f(1), &fr(), |_| Some(&words)).unwrap();
+        let reach = |taps: &[Tap]| replay(&graph, f(1), taps).unwrap().screen;
+        let mut known = std::collections::BTreeMap::from([(0, reach(&[]))]);
+        let mut todo = vec![(0, vec![])];
+        while let Some((rank, taps)) = todo.pop() {
+            for (choice, go) in &page.views()[rank].choices {
+                let Some(tap) = choice.tap() else {
+                    let here = known[&rank];
+                    assert!(match go {
+                        Go::Screen(to) => *to == 0,
+                        Go::Form(origin) => here == Screen::Team(*origin),
+                    });
+                    continue;
+                };
+                let next = [taps.clone(), vec![tap]].concat();
+                match go {
+                    Go::Screen(0) if tap == Tap::Restart => assert_eq!(choice.code(), None),
+                    Go::Screen(to) => {
+                        let at = reach(&next);
+                        if *known.entry(*to).or_insert(at) == at && next.len() <= page.views().len() {
+                            todo.push((*to, next));
+                        } else {
+                            panic!("écran {to} : {at:?} au lieu de {:?}", known[to]);
+                        }
+                    }
+                    Go::Form(origin) => assert_eq!(reach(&next), Screen::Team(*origin)),
+                }
+            }
+        }
+        assert_eq!(known.len(), page.views().len());
+    }
 }

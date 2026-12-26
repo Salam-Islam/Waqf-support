@@ -3,7 +3,7 @@
 Ce document décrit le bot de qualification (SPEC §11) et l'écran qui permet à l'équipe de le lire, de le corriger et de le mettre en ligne sans code.
 Il a été validé par le propriétaire le 15 décembre 2026 (décisions V1 à V6 de la §12). L'architecture est fixée par l'ADR 0016, les tâches sont
 P5-T1 à P5-T9 du PLAN, les critères sont `AC-BOT-…` de SPEC §11. Tous les libellés de ce document sont inventés : le dépôt ne contient aucun
-contenu réel de bot (le seul bot du dépôt est l'exemple neutre `docs/bot-exemple.json`, avec un fichier doré par format pour les tests).
+contenu réel de bot (le seul bot du dépôt est l'exemple neutre `docs/bot-exemple.json`, au format 3, avec un fichier doré par format pour les tests).
 
 **En une phrase** : seul un bot qui a passé la vérification peut devenir une version, seule une version figée peut être en ligne, et seule la
 version en ligne atteint le public.
@@ -44,12 +44,12 @@ dans `DECISIONS.md`.
 
 - **Existe** (P5-T4a, `web::bot_page`, `/w/v1/bot`) éteint par défaut (`bot_source`). Le serveur choisit le
   parcours, puis écrit tous ses écrans dans une page (`domain::bot::graph::screens`) : chaque bouton est un lien vers un écran de la même
-  page ou vers le formulaire, et la feuille de style n'en montre qu'un. Aucun script ne suit le parcours ; le bouton Retour du navigateur
-  revient à l'écran précédent, il n'y a donc pas de bouton « Retour » par écran. Un bouton « équipe » sans message mène droit au formulaire.
+  page, et la feuille de style n'en montre qu'un. Aucun script ne choisit la suite ; le bouton Retour du navigateur
+  revient à l'écran précédent, il n'y a donc pas de bouton « Retour » par écran. Un bouton « équipe » sans message mène droit à l'écran du formulaire.
 - On y vient par « Poser une question », sur l'accueil du cadre (P5-T4c1), montré seulement quand un bot est en marche. Le bouton du site dit
   alors le chemin de la page visitée, jamais ce qui suit « ? » ou « # », pour choisir le parcours ; sans bot, il ne dit rien.
-- Un graphe qui pose une question, ou dont un texte cite une réponse, n'a pas encore d'écran : `screens` le refuse, donc il ne se met pas en
-  ligne (champs et réponses insérées : P5-T15c).
+- Le formulaire est le dernier écran de la même page (P5-T15c, §17) ; depuis la démonstration, une phrase le remplace. `/w/v1/form` reste le repli
+  sans bot.
 - Trois sortes de sujets : **thème** (ouvre une liste de sujets), **réponse**, **équipe** (qui peut demander un identifiant numérique). Pas de
   question libre : elle ouvrirait la collecte de données personnelles.
 - Les boutons fixes sont ajoutés par le moteur : personne ne peut les oublier ni les retirer. « Je ne sais pas » mène au formulaire en gardant
@@ -535,12 +535,18 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 
 ### Réponses du visiteur
 
-- Avant l'envoi, elles n'existent que dans la page. Une ligne le dit sous la première question.
+- **Existe** (P5-T15c, `web::bot_page`, `waqf-parcours.js`) : les champs, « Continuer » et « Passer », la recopie dans les textes, la suite des
+  sorties, la liste au-dessus du formulaire avec « Retirer », l'avertissement de sortie, l'envoi avec la demande. **Prévu** (P5-T15d) : tout ce que
+  le serveur en fait ; d'ici là, il admet ces champs et n'en garde rien, et un bot
+  qui pose une question ne se met pas en ligne (`store::bot_review` : relu sans erreur, mais sans empreinte).
+- Avant l'envoi, elles n'existent que dans la page. Une ligne le dit sous chaque question.
 - Une question a **une seule valeur**, recopiée dans tous les écrans dépliés où elle paraît ; l'`id` d'un champ vient du rang de l'écran.
 - Champs hors de tout formulaire, `autocomplete` éteint : Entrée vaut « Continuer », et rien ne peut finir dans une adresse. « Continuer » refuse un
   format faux avant de suivre le lien.
 - Chemin rejoué : **Existe** (P5-T15a, `domain::bot::graph::trail::replay`) ; une suite que la page ne pouvait pas envoyer ne donne aucun chemin.
-- La page tient la suite des sorties prises (40 au plus). « Retour au début » et le retour du navigateur la raccourcissent ; les réponses d'une
+- Page rechargée, ou adresse d'un écran ouverte telle quelle : le chemin est inconnu, donc retour au début. L'historique du navigateur ne
+  garde qu'un numéro, ni réponse ni sortie.
+- La page tient la suite des sorties prises (un écran n'y paraît qu'une fois, donc 12 au plus, et la sortie du dernier vers le formulaire : 13). « Retour au début » et le retour du navigateur la raccourcissent ; les réponses d'une
   branche quittée ne partent pas.
 - Quitter la page ou changer de langue avec des réponses tapées avertit, comme le formulaire le fait pour le message.
 - À l'envoi, le formulaire les montre ; la personne peut en retirer une. Elles comptent dans l'empreinte qui reconnaît un renvoi.

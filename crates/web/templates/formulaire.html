@@ -1,4 +1,4 @@
-{#- Page du formulaire du site (P3-T2a, ADR 0024) : montrée dans un cadre, ou seule. Ni jeton, ni lien vers l'outil de l'équipe. Le formulaire reste caché tant que son script ne tourne pas : sans lui, rien ne partirait, et la page dit au bout d'une seconde où écrire (script coupé, bloqué ou mal chargé). -#}
+{#- Page du formulaire du site (P3-T2a, ADR 0024) : montrée dans un cadre, ou seule. Ni jeton, ni lien vers l'outil de l'équipe. -#}
 <!doctype html>
 <html lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
 <head>
@@ -25,46 +25,7 @@
 <main id="main" class="suivi">
 <p class="retour"><a href="/w/v1/home?lang={{ tr.lang() }}">{{ tr.msg("form-home") }}</a></p>
 <h1>{{ tr.msg("form-title") }}</h1>
-<p id="sans-script" class="retard">{{ tr.with("form-no-script", contact.to_string()) }}</p>
-<form id="formulaire" novalidate hidden data-max-chars="{{ limits::WIDGET_MAX_MESSAGE_CHARS }}" data-max-files="{{ limits::WIDGET_MAX_ATTACHMENTS }}" data-max-bytes="{{ limits::WIDGET_MAX_ATTACHMENTS_BYTES }}" data-timeout="{{ self.timeout() }}" data-challenge-timeout="{{ self.challenge_timeout() }}" data-email="{{ tr.msg("contact-form-email") }}" data-message-empty="{{ tr.msg("contact-form-message-empty") }}" data-message-too-long="{{ tr.msg("contact-form-message-too-long") }}" data-files-limit="{{ tr.msg("contact-form-files-limit") }}" data-unavailable="{{ tr.with("contact-form-unavailable", contact.to_string()) }}" data-network="{{ tr.msg("form-network") }}" data-network-files="{{ tr.msg("form-network-files") }}" data-leaving="{{ tr.msg("form-leaving") }}" data-sending="{{ tr.msg("form-sending") }}">
-<div class="champ">
-<label for="email">{{ tr.msg("form-email") }}</label>
-<p id="email-aide">{{ tr.msg("form-email-help") }}</p>
-<input id="email" name="email" type="email" dir="ltr" autocomplete="email" required aria-describedby="email-aide">
-</div>
-<div class="champ">
-<label for="message">{{ tr.msg("form-message") }}</label>
-<textarea id="message" name="message" dir="auto" rows="6" required aria-describedby="compte"></textarea>
-<p><span id="compte" dir="ltr"></span></p>
-</div>
-{%- if !products.is_empty() %}
-<div class="champ">
-<label for="product">{{ tr.msg("form-product") }}</label>
-<select id="product" name="product" autocomplete="off">
-<option value="">{{ tr.msg("form-product-none") }}</option>
-{%- for (code, name) in products %}
-<option value="{{ code }}">{{ name }}</option>
-{%- endfor %}
-</select>
-</div>
-{%- endif %}
-<div class="champ">
-<label for="files">{{ tr.msg("form-files") }}</label>
-<p id="files-aide">{{ tr.msg("form-files-help") }}</p>
-<input id="files" name="files" type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp,application/pdf" aria-describedby="files-aide">
-<button id="retirer" class="second" type="button" hidden>{{ tr.msg("form-files-remove") }}</button>
-</div>
-<div class="piege" aria-hidden="true"><input name="website" tabindex="-1" autocomplete="off"></div>
-<p class="mention">{{ tr.msg("form-notice") }} <a href="{{ privacy }}" target="_blank" rel="noopener">{{ tr.msg("form-privacy") }}</a></p>
-<div class="gestes"><button type="submit">{{ tr.msg("track-send") }}</button> <span id="etat" role="status"></span></div>
-<p class="mention">{{ tr.with("form-or-write", contact.to_string()) }}</p>
-</form>
-<p id="souci" class="retard" role="alert" hidden></p>
-<section id="fini" tabindex="-1" aria-labelledby="fini-titre" hidden>
-<h2 id="fini-titre">{{ tr.msg("form-done") }}</h2>
-<p id="recu"></p>
-<p><a href="?lang={{ tr.lang() }}">{{ tr.msg("form-again") }}</a></p>
-</section>
+{% include "formulaire_champs.html" %}
 </main>
 </body>
 </html>

@@ -279,3 +279,22 @@ test("ac_p5_t4_button_says_the_page_shown_at_the_click", async ({ page }) => {
   await opener(page).click();
   await expect(page.locator("iframe")).toHaveAttribute("src", `${tool}/w/v1/home?lang=fr&page=%2Faide%2Fcompte`);
 });
+
+// P5-T15c : une réponse commencée survit à la fermeture du panneau, comme un message ; un parcours sans saisie repart à neuf.
+test("ac_p5_t15_typed_answer_kept_when_the_panel_closes", async ({ page }) => {
+  await site(page);
+  await opener(page).click();
+  const shown = inside(page).locator(".ecran:visible");
+  await inside(page).getByRole("link", { name: "Poser une question", exact: true }).click();
+  await shown.getByRole("link", { name: "Autre chose", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await opener(page).click();
+  await inside(page).getByRole("link", { name: "Poser une question", exact: true }).click();
+  for (const name of ["Autre chose", "Proposer une idée"]) await shown.getByRole("link", { name, exact: true }).click();
+  await shown.locator("[data-question]").fill("Amina");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await opener(page).click();
+  await expect(shown.locator("[data-question]")).toHaveValue("Amina");
+});

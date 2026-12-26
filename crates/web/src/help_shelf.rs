@@ -19,11 +19,10 @@ use crate::help_media::{Peer, failed, place};
 use crate::help_public::{Cache, Other, Tagged, answer, dir, language, segment};
 use crate::{AppState, HelpCenter, assets, i18n};
 
-/// Une liste gardée : une collection ou l'accueil d'une langue, la page du formulaire (P3-T3c2), ou le plan du site.
+/// Une liste gardée : une collection ou l'accueil d'une langue, ou le plan du site.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum List {
     Shelves(Locale, Option<ArticleSlug>),
-    Form(Locale),
     Sitemap,
 }
 
