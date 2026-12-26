@@ -974,6 +974,7 @@ erDiagram
   bot_lists ||--o{ bot_list_entries : "range"
   bot_versions ||--o{ bot_list_entries : "parcours suivi"
   bot_list_entries |o--o{ bot_list_entries : "doublons"
+  bot_list_entries |o--o| conversations : "demande"
   bot_list_entries ||--o{ bot_list_answers : "réponses au bot"
 
   bot_versions {
@@ -1046,6 +1047,7 @@ erDiagram
     text note
     bigint revision
     uuid merged_into FK
+    uuid conversation_id FK
   }
   bot_list_answers {
     uuid entry_id PK

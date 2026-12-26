@@ -344,17 +344,20 @@ fn by_week(tr: &i18n::Tr<'_>, table: Table, weeks: &[ShownWeek]) -> Sheet {
 }
 
 /// Un texte entre guillemets. Un tableur lit comme une formule une case qui commence par `=`, `+`, `-`, `@` (ou leur
-/// forme pleine chasse, ou après un blanc ou un caractère invisible) : une apostrophe devant en refait du texte.
-fn quoted(text: &str) -> String {
+/// forme pleine chasse, ou après un blanc ou un caractère invisible) : une apostrophe devant en refait du texte. De même après
+/// un séparateur dans le texte : un tableur réglé sur l'autre couperait la case là.
+pub(crate) fn quoted(text: &str) -> String {
     let starts = |c: &char| "=+-@＝＋－＠".contains(*c);
-    let formula = text.chars().find(|c| c.is_alphanumeric() || starts(c)).is_some_and(|c| starts(&c));
-    let guard = if formula { "'" } else { "" };
-    format!("\"{guard}{}\"", text.replace('"', "\"\""))
+    let formula = |piece: &str| piece.chars().find(|c| c.is_alphanumeric() || starts(c)).is_some_and(|c| starts(&c));
+    let guarded = |(at, piece): (usize, &str)| {
+        let guard = if formula(if at == 0 { text } else { piece }) { "'" } else { "" };
+        format!("{guard}{piece}")
+    };
+    let safe: String = text.split_inclusive([';', ',', '\t', '\r', '\n']).enumerate().map(guarded).collect();
+    format!("\"{}\"", safe.replace('"', "\"\""))
 }
 
-/// UTF-8 avec sa marque (le tableur lit l'arabe et les accents) ; séparateur attendu par un tableur en français, ou virgule.
 fn csv(sheet: &Sheet, tr: &i18n::Tr<'_>) -> String {
-    let separator = if tr.lang() == "fr" { ";" } else { "," };
     let field = |cell: &Cell| match cell {
         Cell::Text(text) | Cell::Hidden(text) | Cell::Day(text) => quoted(text),
         Cell::Number(n) => n.to_string(),
@@ -366,7 +369,14 @@ fn csv(sheet: &Sheet, tr: &i18n::Tr<'_>) -> String {
     };
     let head = sheet.head.iter().map(title).collect::<Vec<_>>();
     let rows = sheet.rows.iter().map(|row| row.iter().map(field).collect::<Vec<_>>());
-    let lines = std::iter::once(head).chain(rows).map(|line| line.join(separator) + "\r\n");
+    csv_file(std::iter::once(head).chain(rows), tr)
+}
+
+/// UTF-8 avec sa marque (le tableur lit l'arabe et les accents) ; séparateur attendu par un tableur en français, ou virgule. Les
+/// cases sont déjà écrites ([`quoted`]).
+pub(crate) fn csv_file(lines: impl Iterator<Item = Vec<String>>, tr: &i18n::Tr<'_>) -> String {
+    let separator = if tr.lang() == "fr" { ";" } else { "," };
+    let lines = lines.map(|line| line.join(separator) + "\r\n");
     std::iter::once("\u{feff}".to_owned()).chain(lines).collect()
 }
 
@@ -644,7 +654,8 @@ mod tests {
         for text in ["=1+1", "+33", "-1", "@SUM(A1)", "\t=1", "\r\n=1", " =1", "\u{feff}=1", "＝1", "\u{202e}=1"] {
             assert!(quoted(text).starts_with("\"'"), "{text:?}");
         }
-        assert_eq!(quoted("dit \"non\";=2"), "\"dit \"\"non\"\";=2\"");
+        assert_eq!(quoted("dit \"non\";=2"), "\"dit \"\"non\"\";'=2\"");
+        assert_eq!(quoted("idée,\n =1;x, y"), "\"idée,\n' =1;x, y\"");
         assert_eq!(quoted("2026-12-07"), "\"2026-12-07\"");
     }
 

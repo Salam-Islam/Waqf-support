@@ -31,6 +31,9 @@
 </div>
 </form>
 {%- endif %}
+{%- if let Some(number) = r.request %}
+<a href="/c/{{ number }}" aria-describedby="dit-{{ r.id }}">{{ tr.msg("lists-see-request") }} <bdi>{{ number }}</bdi></a>
+{%- endif %}
 {%- if !r.alone %}
 <a href="/bot/lists/entries/{{ r.id }}" aria-describedby="dit-{{ r.id }}">{{ tr.msg("lists-open") }}</a>
 {%- endif %}

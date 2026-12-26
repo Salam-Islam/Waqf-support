@@ -12,7 +12,9 @@ use domain::note::NoteBody;
 use domain::proof_of_work::{ChallengeCrypto, Difficulty, issue};
 use domain::role::Role;
 use domain::search::SearchText;
-use domain::{AgentId, BotListId, ListEntryId, Locale, Timestamp, limits};
+use domain::{
+    AgentId, BotListId, ConversationNumber, ConversationPrefix, EmailAddress, ListEntryId, Locale, Timestamp, limits,
+};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::bot_entries::{self, Asked, Entry, Place};
@@ -707,5 +709,140 @@ async fn ac_p5_t16_full_list_refuses() -> R {
     let over = sent(2, &from, "r.r", &IDEA)?;
     assert_eq!(bot_lists::send(&app, &over, &key(2)?, now()?).await?, Sent::Full);
     assert_eq!(bot_lists::send(&app, &last, &key(1)?, now()?).await?, Sent::Replayed);
+    Ok(())
+}
+
+/// Une entrée donne une demande, une seule, au nom de la personne et sans accusé ; deux personnes de la même idée en ont chacune une.
+#[tokio::test]
+async fn ac_p5_t16_entry_becomes_request_once() -> R {
+    let room = room().await?;
+    let list = room.list("Idées").await?;
+    let kept = room.entry(list, "Un thème sombre pour l'écran", Some("samira@example.net"), now()?).await?;
+    let twin = room.entry(list, "Mode nuit", Some("yusuf@example.net"), now()?).await?;
+    let silent = room.entry(list, "Sans adresse", None, now()?).await?;
+    room.group((twin, 0), (kept, 0)).await??;
+    let mailbox = EmailAddress::parse("support@example.org")?;
+    let later = at(Duration::from_hours(48))?;
+    let ask = async |id, revision| -> R<Result<ConversationNumber, ListError>> {
+        let mut conn = room.app.acquire().await?;
+        Ok(bot_lists::request(&mut conn, &room.handle, Seen { id, revision }, &mailbox, later).await)
+    };
+    assert!(matches!(ask(kept, 4).await?, Err(ListError::Stale)));
+    assert!(matches!(ask(silent, 0).await?, Err(ListError::CannotAsk)));
+    let count = async || -> R<i64> {
+        Ok(sqlx::query_scalar("SELECT count(*) FROM conversations").fetch_one(&room.admin).await?)
+    };
+    assert_eq!(count().await?, 0);
+    let number = ask(kept, 0).await??;
+    assert_eq!(ask(kept, 0).await??, number, "la même, depuis une page périmée aussi");
+    let other = ask(twin, 1).await??;
+    assert!(other != number && count().await? == 2);
+    let opened: (String, String, String, Option<String>, i64) = sqlx::query_as(
+        "SELECT c.channel::text, k.unverified_email::text, m.body_text, c.assignee_id::text,
+                (extract(epoch FROM m.created_at) * 1000000)::bigint
+         FROM conversations c JOIN contacts k ON k.id = c.contact_id JOIN messages m ON m.conversation_id = c.id
+         WHERE c.number = $1",
+    )
+    .bind(number.to_text(&ConversationPrefix::parse("WS")?).trim_start_matches("WS-").parse::<i64>()?)
+    .fetch_one(&room.admin)
+    .await?;
+    let said = ("widget".to_owned(), "samira@example.net".to_owned(), "Un thème sombre pour l'écran".to_owned());
+    assert_eq!(opened, (said.0, said.1, said.2, None, later.as_unix_micros()));
+    let outbox: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&room.admin).await?;
+    let known: i64 = sqlx::query_scalar("SELECT count(*) FROM contact_emails").fetch_one(&room.admin).await?;
+    assert_eq!((outbox, known), (0, 0), "ni accusé, ni adresse vérifiée");
+    let mut conn = room.app.acquire().await?;
+    let read = bot_entries::one(&mut conn, &room.handle, kept).await?.ok_or("gardée")?;
+    assert_eq!((read.request, read.seen.revision, read.answerable), (Some(number), 1, true));
+    assert_eq!(read.status, EntryStatus::New);
+    let read = bot_entries::one(&mut conn, &room.handle, silent).await?.ok_or("muette")?;
+    assert_eq!((read.request, read.answerable), (None, false));
+    let audited: Vec<String> =
+        sqlx::query_scalar("SELECT action FROM audit.audit_log WHERE action = 'bot.entry.requested'")
+            .fetch_all(&room.admin)
+            .await?;
+    assert_eq!(audited.len(), 2);
+    Ok(())
+}
+
+/// Deux agents au même instant : la même demande. Une seconde adresse se lit dans le texte.
+#[tokio::test]
+async fn ac_p5_t16_two_agents_one_request() -> R {
+    let room = room().await?;
+    let list = room.list("Idées").await?;
+    let id = room.entry(list, "Un thème sombre", Some("samira@example.net"), now()?).await?;
+    sqlx::query(
+        "INSERT INTO bot_list_answers (entry_id, rank, question, value, is_email)
+         SELECT entry_id, max(rank) + 1, max(question) + 1, 'samira@example.org', true FROM bot_list_answers
+         WHERE entry_id = $1::uuid GROUP BY entry_id",
+    )
+    .bind(id.as_uuid().to_string())
+    .execute(&room.admin)
+    .await?;
+    let (mailbox, now) = (EmailAddress::parse("support@example.org")?, now()?);
+    let (mut one, mut two) = (room.app.acquire().await?, room.app.acquire().await?);
+    let seen = || Seen { id, revision: 0 };
+    let (one, two) = tokio::join!(
+        bot_lists::request(&mut one, &room.handle, seen(), &mailbox, now),
+        bot_lists::request(&mut two, &room.handle, seen(), &mailbox, now),
+    );
+    assert_eq!(one?, two?);
+    let opened: Vec<(String, String)> = sqlx::query_as(
+        "SELECT k.unverified_email::text, m.body_text FROM conversations c JOIN contacts k ON k.id = c.contact_id
+         JOIN messages m ON m.conversation_id = c.id",
+    )
+    .fetch_all(&room.admin)
+    .await?;
+    let [(email, text)] = opened.as_slice() else { return Err(format!("{opened:?}").into()) };
+    assert_eq!(email, "samira@example.net");
+    assert!(text.contains("Un thème sombre") && text.contains("samira@example.org"), "{text}");
+    Ok(())
+}
+
+/// L'export reprend la recherche, sans pages ; trop d'entrées : rien, plutôt qu'une partie.
+#[tokio::test]
+async fn ac_p5_t16_export_is_whole_or_nothing() -> R {
+    let room = room().await?;
+    let (ideas, words) = (room.list("Idées").await?, room.list("Mots").await?);
+    let kept = room.entry(ideas, "Un thème sombre", Some("samira@example.net"), now()?).await?;
+    let twin = room.entry(ideas, "Mode nuit", None, now()?).await?;
+    room.entry(words, "« Asr » mal écrit", None, at(Duration::from_secs(1))?).await?;
+    room.group((twin, 0), (kept, 0)).await??;
+    let mut conn = room.app.acquire().await?;
+    let asked = |list, words| -> R<Asked> { Ok(Asked { list, words: SearchText::parse(words)?, ..Asked::default() }) };
+    let lines = bot_entries::export(&mut conn, &room.handle, &asked(Some(ideas), "")?).await?.ok_or("trop")?;
+    let read: Vec<_> = lines.iter().map(|l| (l.text.as_str(), l.email.as_str(), l.duplicates)).collect();
+    assert_eq!(read, [("Un thème sombre", "samira@example.net", 1)]);
+    assert_eq!(bot_entries::export(&mut conn, &room.handle, &asked(None, "")?).await?.map(|l| l.len()), Some(2));
+    assert_eq!(bot_entries::export(&mut conn, &room.handle, &asked(None, "ـ")?).await?.map(|l| l.len()), Some(0));
+    sqlx::query(
+        "INSERT INTO bot_list_entries (list_id, bot_version, bot_at, locale, created_at, status_since)
+         SELECT $1::uuid, 1, '1.4.0', 'fr', now(), now() FROM generate_series(1, $2)",
+    )
+    .bind(words.as_uuid().to_string())
+    .bind(i32::try_from(limits::BOT_LIST_EXPORT_MAX)? - 1)
+    .execute(&room.admin)
+    .await?;
+    let many = bot_entries::export(&mut conn, &room.handle, &asked(Some(words), "")?).await?;
+    assert_eq!(many.map(|l| l.len()), Some(limits::BOT_LIST_EXPORT_MAX), "pile la limite");
+    assert!(bot_entries::export(&mut conn, &room.handle, &asked(None, "")?).await?.is_none());
+    let found = bot_entries::export(&mut conn, &room.handle, &asked(Some(ideas), "mode")?).await?.ok_or("trop")?;
+    assert_eq!(found.iter().map(|l| l.grouped).collect::<Vec<_>>(), [true], "un doublon rangé se dit");
+    assert!(lines.iter().all(|l| !l.grouped));
+    // Des notes qui font pile la limite, puis un octet de trop.
+    let heavy = room.list("Lourde").await?;
+    let note = limits::BOT_LIST_EXPORT_MAX_BYTES / 2048;
+    sqlx::query(
+        "INSERT INTO bot_list_entries (list_id, bot_version, bot_at, locale, created_at, status_since, note)
+         SELECT $1::uuid, 1, '1.4.0', 'fr', now(), now(), repeat('a', $2) FROM generate_series(1, 2048)",
+    )
+    .bind(heavy.as_uuid().to_string())
+    .bind(i32::try_from(note)?)
+    .execute(&room.admin)
+    .await?;
+    let full = bot_entries::export(&mut conn, &room.handle, &asked(Some(heavy), "")?).await?;
+    assert_eq!(full.map(|l| l.len()), Some(2048));
+    room.entry(heavy, "a", None, now()?).await?;
+    assert!(bot_entries::export(&mut conn, &room.handle, &asked(Some(heavy), "")?).await?.is_none());
     Ok(())
 }

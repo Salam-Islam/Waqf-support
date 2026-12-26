@@ -329,7 +329,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Le déclencheur de 0140 n'admet que le caviardage d'une version qui n'est plus désignée.
         ("app_rw", "bot_versions", "UPDATE", "texts plan note redacted_at".to_string()),
         ("app_rw", "bot_lists", "UPDATE", "name archived_at".to_string()),
-        ("app_rw", "bot_list_entries", "UPDATE", "status status_since note revision merged_into".to_string()),
+        ("app_rw", "bot_list_entries", "UPDATE", "status status_since note revision merged_into conversation_id".to_string()),
         ("app_rw", "drafts", "UPDATE", "body base_version updated_at".to_string()),
         ("app_rw", "reply_actions", "UPDATE", "applied_at".to_string()),
         (

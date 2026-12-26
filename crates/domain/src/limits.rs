@@ -967,6 +967,12 @@ pub const BOT_LISTS_TOTAL_MAX: usize = 200;
 pub const BOT_LIST_NAME_MAX_CHARS: usize = 60;
 /// Entrées d'une page de l'écran « Listes ».
 pub const BOT_LIST_PAGE: usize = 50;
+/// Entrées d'un export CSV des listes ; au-delà, l'écran demande de choisir une liste ou un état.
+pub const BOT_LIST_EXPORT_MAX: usize = 10_000;
+/// Ses textes en tout, et les entrées lues à la fois : le fichier est fait en mémoire, un seul à la fois.
+pub const BOT_LIST_EXPORT_MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const BOT_LIST_EXPORT_BATCH: usize = 500;
+pub const BOT_LIST_EXPORTS_AT_ONCE: usize = 1;
 /// Entrées d'une liste : bien au-delà d'un usage normal, pour qu'un robot patient ne remplisse pas le disque. Pleine, elle refuse.
 pub const BOT_LIST_ENTRIES_MAX: usize = 50_000;
 /// Email d'une entrée, gardé 24 mois après l'envoi ; entrée faite ou écartée, 36 mois après ce geste (BOT §17). En jours pleins,

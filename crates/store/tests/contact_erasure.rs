@@ -242,6 +242,24 @@ async fn ac_p5_t16_erasure_takes_her_list_entries() -> TestResult {
     Ok(())
 }
 
+/// L'entrée devenue une demande de cette personne part avec elle, même quand la purge a déjà effacé son email (P5-T16c3).
+#[tokio::test]
+async fn ac_p5_t16_erasure_takes_the_entry_of_her_request() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("DELETE FROM bot_list_answers WHERE is_email").execute(&pool).await?;
+    sqlx::query(
+        "UPDATE bot_list_entries SET conversation_id = (SELECT id FROM conversations WHERE contact_id = $1::uuid LIMIT 1)
+         WHERE id = '0190a8f0-0000-7000-8000-000000000412'",
+    )
+    .bind(NADIA)
+    .execute(&pool)
+    .await?;
+    erase(&pool, NADIA).await??;
+    assert_eq!(texts(&pool, "SELECT right(id::text, 2) FROM bot_list_entries ORDER BY id").await?, ["11"]);
+    Ok(())
+}
+
 /// L'adresse qu'annonçaient ses emails, sans être sur sa fiche, compte aussi ; pas celle d'une autre fiche.
 #[tokio::test]
 async fn ac_p5_t16_erasure_takes_entries_of_announced_address() -> TestResult {

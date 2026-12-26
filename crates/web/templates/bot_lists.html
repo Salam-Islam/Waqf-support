@@ -54,6 +54,9 @@
 </p></nav>
 {%- endif %}
 {%- endif %}
+{%- if let Some(address) = csv %}
+<p><a href="{{ address }}">{{ tr.msg("reports-export") }}</a></p>
+{%- endif %}
 {%- if manages %}
 <details class="repli"{% if refused.why.is_some() || lines.is_empty() %} open{% endif %}><summary>{{ tr.msg("lists-manage") }}</summary>
 <div class="listes-gerer">

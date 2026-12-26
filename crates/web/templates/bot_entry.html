@@ -14,6 +14,13 @@
 <ul class="cles" role="list">
 {% include "bot_entry_row.html" %}
 </ul>
+{%- if r.askable %}
+<form hx-post="/bot/lists/entries/{{ r.id }}/request" hx-include="#note, #note-lue" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="revision" value="{{ r.revision }}">
+<p class="hint" id="aide-demande">{{ tr.msg("lists-request-help") }}</p>
+<p><button class="btn-2" aria-describedby="aide-demande">{{ tr.msg("lists-request") }}</button></p>
+</form>
+{%- endif %}
 <section aria-labelledby="titre-note">
 <h2 id="titre-note">{{ tr.msg("lists-note") }}</h2>
 <form hx-post="/bot/lists/entries/{{ r.id }}/note" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">

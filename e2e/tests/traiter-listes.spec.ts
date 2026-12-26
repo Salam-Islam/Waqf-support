@@ -120,6 +120,18 @@ test("ac_p5_t16_entries_handled_by_keyboard_e2e", async ({ page }) => {
   await expect(page.getByText("envoyée 2 fois")).toBeVisible();
   await page.getByRole("button", { name: "Sortir des doublons" }).click();
   await expect(page.getByText("envoyée 2 fois")).toHaveCount(0);
+  // En faire une demande : elle s'ouvre avec son texte, et l'entrée y mène ensuite.
+  await page.getByRole("button", { name: "En faire une demande" }).click();
+  await expect(page).toHaveURL(/\/c\/WS-\d+$/);
+  await expect(page.getByText("Un thème sombre pour l'écran").first()).toBeVisible();
+  await page.goto(`/bot/lists/entries/${id("11")}`);
+  await expect(page.getByRole("link", { name: /^Voir la demande WS-/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "En faire une demande" })).toHaveCount(0);
+  // L'export suit la recherche affichée.
+  await page.goto("/bot/lists?q=imam");
+  const file = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Exporter en CSV" }).click();
+  expect((await file).suggestedFilename()).toBe("waqf-lists.csv");
   // Créer une liste, puis supprimer une entrée.
   await page.goto("/bot/lists");
   await page.locator("details.repli > summary").click();
