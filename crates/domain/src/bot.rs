@@ -118,6 +118,10 @@ impl Label {
     }
     pub fn parse(input: &str) -> Result<Self, BotError> {
         let text = one_line(input, limits::BOT_LABEL_MAX_CHARS)?;
+        // Un bouton ne cite rien : une citation s'y afficherait telle quelle.
+        if text.contains("{{") {
+            return Err(BotError::Reference);
+        }
         no_contact_details(&text)?;
         Ok(Self(text))
     }
@@ -186,6 +190,15 @@ impl Message {
     /// Texte et réponses citées, dans l'ordre.
     pub fn pieces(&self) -> Vec<Piece> {
         split(&self.0)
+    }
+    /// Le texte que lit un visiteur sans réponse, `word` donnant le mot de remplacement, ne montre pas de coordonnées :
+    /// deux moitiés de numéro acceptées chacune seule s'y rejoignent.
+    pub(crate) fn hides_contact_details<'a>(&self, word: impl Fn(BlockId) -> Option<&'a Label>) -> bool {
+        let pieces = self.pieces().into_iter().map(|piece| match piece {
+            Piece::Text(text) => text,
+            Piece::Answer(id) => word(id).map_or_default(|word| word.as_str().to_owned()),
+        });
+        no_contact_details(&pieces.collect::<String>()).is_err()
     }
     /// Tel qu'écrit, citations comprises : pour garder et comparer, jamais pour montrer (voir [`Message::pieces`]).
     pub fn as_str(&self) -> &str {

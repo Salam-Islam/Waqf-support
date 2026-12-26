@@ -4,7 +4,6 @@
 use std::fmt;
 
 use super::BlockId;
-use crate::article_info::day_start;
 use crate::bot::{BotError, one_line};
 use crate::contact_form::{ContactMessage, ContactMessageError};
 use crate::{EmailAddress, limits};
@@ -78,7 +77,15 @@ impl AnswerKind {
             ContactMessageError::Empty => AnswerError::Empty,
             ContactMessageError::TooLong => AnswerError::TooLong,
         })?;
-        let text = clean.as_str();
+        // Une date ou un numéro copié d'un texte arabe porte souvent des marques de direction, que personne ne voit.
+        let bare = clean.as_str().replace(['\u{200E}', '\u{200F}', '\u{61C}'], "");
+        let text = match self {
+            Self::ShortText | Self::LongText => clean.as_str(),
+            Self::Number | Self::Identifier | Self::Date | Self::Email => bare.trim(),
+        };
+        if text.is_empty() {
+            return Err(AnswerError::Empty);
+        }
         let within = |max: usize| if text.chars().count() > max { Err(AnswerError::TooLong) } else { Ok(()) };
         let kept = match self {
             Self::LongText => {
@@ -97,14 +104,26 @@ impl AnswerKind {
                 within(limits::BOT_DIGITS_ANSWER_MAX_CHARS)?;
                 digits
             }
-            Self::Date => day_start(text).map(|_| text.to_owned()).ok_or(AnswerError::Malformed)?,
-            Self::Email => {
-                EmailAddress::parse(text).map_err(|_| AnswerError::Malformed)?;
-                text.to_owned()
-            }
+            Self::Date if is_day(text) => text.to_owned(),
+            Self::Date => return Err(AnswerError::Malformed),
+            Self::Email => EmailAddress::parse(text).map_err(|_| AnswerError::Malformed)?.as_str().to_owned(),
         };
         Ok(Answer(kept))
     }
+}
+
+/// Un jour du calendrier écrit `AAAA-MM-JJ`, comme l'envoie un champ de date ; une date de naissance peut être ancienne.
+fn is_day(text: &str) -> bool {
+    let number = |from: usize, to: usize| text.get(from..to)?.parse::<u32>().ok();
+    let (Some(year), Some(month), Some(day)) = (number(0, 4), number(5, 7), number(8, 10)) else { return false };
+    let last = match month {
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    (1..=last).contains(&day) && format!("{year:04}-{month:02}-{day:02}") == text
 }
 
 /// Zéro de chaque écriture dont les dix chiffres se suivent dans Unicode : celles du plan de base, plus le peul (adlam)
@@ -153,8 +172,7 @@ const ZEROS: [char; 39] = [
 
 /// Le chiffre ordinaire de même valeur ; `None` pour tout autre signe, fractions et exposants compris.
 fn digit(c: char) -> Option<char> {
-    let value = ZEROS.iter().filter_map(|zero| u32::from(c).checked_sub(u32::from(*zero))).find(|value| *value < 10)?;
-    char::from_digit(value, 10)
+    ZEROS.iter().find_map(|zero| char::from_digit(u32::from(c).checked_sub(u32::from(*zero))?, 10))
 }
 
 #[cfg(test)]

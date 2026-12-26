@@ -138,16 +138,30 @@ fn ac_p5_t15_question_limits() {
     }
     // Date du calendrier, telle que l'envoie un champ de date.
     assert_eq!(ok(AnswerKind::Date, "2028-02-29"), Ok("2028-02-29".to_owned()));
+    for old in ["1955-03-12", "1969-12-31", "2000-02-29", "2026-12-31", "2027-04-30"] {
+        assert_eq!(ok(AnswerKind::Date, old), Ok(old.to_owned()));
+    }
+    for bad in
+        ["1900-02-29", "2027-04-31", "2027-06-31", "2027-09-31", "2027-11-31", "2027-01-32", "2027-00-10", "2027-01-00"]
+    {
+        assert_eq!(ok(AnswerKind::Date, bad), Err(AnswerError::Malformed), "{bad}");
+    }
     for bad in ["2027-02-29", "2027-13-01", "27-1-1", "01/02/2027", "2027-01-01T00", "+027-01-01"] {
         assert_eq!(ok(AnswerKind::Date, bad), Err(AnswerError::Malformed), "{bad}");
     }
     assert_eq!(ok(AnswerKind::Date, ""), Err(AnswerError::Empty));
-    // Email : la règle du formulaire.
+    // Une marque de direction invisible, copiée avec la valeur, ne compte pas.
+    assert_eq!(ok(AnswerKind::Number, "\u{200F}123\u{200E}"), Ok("123".to_owned()));
+    assert_eq!(ok(AnswerKind::Identifier, "\u{61C} 0123456789"), Ok("0123456789".to_owned()));
+    assert_eq!(ok(AnswerKind::Date, "\u{200E}2027-01-02"), Ok("2027-01-02".to_owned()));
+    assert_eq!(ok(AnswerKind::Number, "\u{200F} \u{200E}"), Err(AnswerError::Empty));
+    // Email : la règle du formulaire, écrit comme les autres adresses de l'outil.
+    assert_eq!(ok(AnswerKind::Email, "\u{200F}A@Example.ORG"), Ok("a@example.org".to_owned()));
     assert_eq!(ok(AnswerKind::Email, " a@example.org "), Ok("a@example.org".to_owned()));
     assert_eq!(ok(AnswerKind::Email, "a@"), Err(AnswerError::Malformed));
     assert_eq!(ok(AnswerKind::Email, ""), Err(AnswerError::Empty));
     // Une réponse du visiteur ne s'écrit jamais dans un journal.
-    assert!(!format!("{:?}", AnswerKind::ShortText.read("Amina").unwrap()).contains("Amina"));
+    assert_eq!(format!("{:?}", AnswerKind::ShortText.read("Amina").unwrap()), "Answer(<masqué>)");
 }
 
 #[test]
@@ -268,8 +282,9 @@ fn ac_p5_t15_answer_cited_by_number() {
     assert_eq!(pieces("Au 06 12 34{{1}} 56 78"), Err(BotError::Text(ResponseError::Number)));
     assert_eq!(pieces("Sur exemple{{1}}.com"), Err(BotError::Text(ResponseError::WebAddress)));
     assert_eq!(pieces("Sur exemple.com{{1}}9"), Err(BotError::Text(ResponseError::WebAddress)));
-    // Un bouton ne cite pas de réponse : ses accolades sont du texte.
-    assert_eq!(Label::parse("{{1}} a").unwrap().as_str(), "{{1}} a");
+    // Un bouton ou un mot de remplacement ne cite rien.
+    assert_eq!(Label::parse("{{1}} a"), Err(BotError::Reference));
+    assert!(Label::parse("{a} }}").is_ok());
 }
 
 /// Une réponse citée doit pouvoir avoir été demandée avant, sur au moins un chemin, sous-parcours compris.
@@ -308,6 +323,32 @@ fn ac_p5_t15_answer_used_before_asked_not_ready() {
     let after = |exits| vec![go(1, 3), call(3, 2, exits), say(5, "Merci {{24}}", 4), say(6, "Bien.", 4), team(4)];
     assert_eq!(two(after(&[5, 6]), asking()), []);
     assert_eq!(two(after(&[6, 5]), asking()), [wrong(5)]);
+}
+
+/// Deux moitiés de coordonnées, acceptées chacune seule, ne se rejoignent pas chez le visiteur qui passe la question.
+#[test]
+fn ac_p5_t15_fallback_never_completes_contact_details() {
+    let found = |said: &str, fallback: &str| {
+        let (_, mut kind) = ask(2, 3);
+        if let BlockKind::Question { fallback: own, .. } = &mut kind {
+            *own = word(fallback);
+        }
+        errors(&alone(vec![go(1, 2), (2, kind), say(3, said, 4), (4, BlockKind::Team)]).unwrap())
+    };
+    let hidden = [(GraphCode::HiddenContact, GraphPlace::Block(b(3)))];
+    assert_eq!(found("Appelez le 06 12 {{2}}", "56 78 90"), hidden);
+    assert_eq!(found("Voir exemple{{2}}", ".com"), hidden);
+    assert_eq!(found("Bonjour {{2}}, bienvenue", "cher fidèle"), []);
+}
+
+/// Un numéro cité mais absent est réservé : une question ajoutée plus tard ne le reprend pas.
+#[test]
+fn ac_p5_t15_cited_number_never_reused() {
+    let blocks = |cited: &str| alone(vec![go(1, 2), say(2, cited, 3), (3, BlockKind::Team)]).unwrap();
+    assert_eq!(GraphDraft::new(blocks("Merci {{4}}"), 0, 4, 2), Err(GraphOpError::Fresh));
+    let draft = GraphDraft::new(blocks("Merci {{4}}"), 0, 5, 2).unwrap();
+    let (_, kind) = say(2, "Merci {{5}}", 3);
+    assert_eq!(draft.decide(GraphOp::SetBlock { id: b(2), kind }), Err(GraphOpError::Fresh));
 }
 
 #[test]
@@ -414,7 +455,7 @@ fn ac_p5_t15_question_settings_undone_alone() {
     let half = undone(&draft, GraphChange::Kind(b(2)));
     assert_eq!(compare(&live, &half), found[1..]);
     assert_eq!(undone(&half, found[1]), live);
-    // « On peut passer » retiré : une sortie de moins, le bloc entier revient.
+    // « On peut passer » retiré : lui seul revient, l'intitulé et le nom écrits depuis restent.
     let strict = changed(|k| {
         if let BlockKind::Question { skipped, .. } = k {
             *skipped = Skip::Never;
@@ -422,6 +463,15 @@ fn ac_p5_t15_question_settings_undone_alone() {
     });
     assert_eq!(compare(&live, &strict), [GraphChange::Links(b(2))]);
     assert_eq!(undone(&strict, GraphChange::Links(b(2))), live);
+    let both = changed(|k| {
+        if let BlockKind::Question { name, text: own, skipped, .. } = k {
+            (*name, *own, *skipped) = (AnswerName::parse("Prénom").unwrap(), text("Votre prénom ?"), Skip::Never);
+        }
+    });
+    let kept = undone(&both, GraphChange::Links(b(2)));
+    let left: Vec<GraphChange> = compare(&live, &both).into_iter().filter(|c| *c != GraphChange::Links(b(2))).collect();
+    assert_eq!(left.len(), 2);
+    assert_eq!(compare(&live, &kept), left);
 }
 
 /// Les gestes gardent les règles : une question insérée garde la suite, un nom repris est refusé sans effet.

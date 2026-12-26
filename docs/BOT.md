@@ -518,10 +518,12 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
   article publié dans chaque langue servie ; lien dans la liste du jour.
 - Un texte cite une réponse par le numéro de sa question, jamais par son nom : renommer ne casse rien. En base et dans le fichier, la citation
   s'écrit `{{12}}` ; l'éditeur montre « Prénom ». Toute autre double accolade ouvrante est refusée, comme un texte fait de citations seules. Un
-  bouton ne cite rien. Les coordonnées se cherchent dans le texte sans ses citations : une citation ne peut pas cacher un numéro.
+  bouton ou un mot de remplacement ne cite rien. Un numéro cité reste réservé, même si sa question manque. Les coordonnées se cherchent dans le texte sans ses citations : une citation ne peut pas cacher un numéro.
 - **Existe** (P5-T15b, `domain::bot::graph`, sans écran) : le bloc `Question` et ses bornes, les types et leur lecture (`AnswerKind::read`), la
-  citation, « posée avant » (`asked`), le mot de remplacement. Une réponse citée est une erreur « prêt » si **aucun** chemin ne pose la question
-  avant le texte, et un mot de remplacement écrit dans une langue mais pas dans une autre langue servie est un conseil.
+  citation, « posée avant » (`asked`), le mot de remplacement. Une date est un jour du calendrier, même ancien ; un email est gardé en minuscules ;
+  les marques de direction invisibles autour d'un nombre, d'une date ou d'un email sont ôtées. Une réponse citée est une erreur « prêt » si **aucun** chemin ne pose la question
+  avant le texte, et un mot de remplacement écrit dans une langue mais pas dans une autre langue servie est un conseil. Un texte qui, avec ses mots de remplacement, montre une
+  adresse ou un numéro est une erreur « prêt ».
 - Si un chemin arrive au texte sans passer par la question, ou si la question est passée, le mot de remplacement s'affiche ; vide est permis.
 - **Article** : seul bloc dont le contenu n'est pas figé. Titre et résumé sont relus à part du bot gardé en mémoire (10 s au plus), et comptés à
   leur longueur maximale dans le poids de la page : corriger un article ne peut jamais éteindre le bot. Le dépublier prévient la personne que le bot le

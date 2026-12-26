@@ -59,7 +59,8 @@ pub struct Review {
     /// Révision des changements en attente relue : la mise en ligne la redemande (une seule de deux simultanées).
     pub revision: u64,
     pub findings: Vec<GraphFinding>,
-    /// `None` tant qu'une erreur bloque la mise en ligne.
+    /// `None` tant qu'une erreur bloque la mise en ligne, ou qu'une question ou une réponse citée attend son écran
+    /// (P5-T15c) : aucun constat ne le dit alors.
     pub digest: Option<ContentDigest>,
     /// Réponses dont la traduction est en retard (V3) : un conseil, jamais un blocage ; `None` si l'âge n'a pas pu être
     /// lu (texte stocké abîmé hors de ce que montre le bot). Les textes courts du graphe n'ont pas de date par langue.

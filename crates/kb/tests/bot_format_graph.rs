@@ -186,6 +186,15 @@ fn ac_p5_t2_graph_counters_cover_called_flows() {
     assert_eq!(read.draft().next_flow(), 10);
 }
 
+/// Une question citée mais absente du fichier réserve son numéro : une question ajoutée plus tard ne le reprend pas.
+#[test]
+fn ac_p5_t15_cited_question_number_reserved() {
+    let empty = edited(|f| f.to_owned()).unwrap().draft().next_block();
+    let file = |n: u32| edited(|f| f.replacen("Bonjour.", &format!("Bonjour {{{{{n}}}}}."), 1));
+    assert_eq!(file(empty + 5).unwrap().draft().next_block(), empty + 6);
+    assert_eq!(file(u32::MAX), Err(FormatError::Ids));
+}
+
 #[cfg(test)]
 fn hostile() -> Vec<(&'static str, Result<kb::bot_format::GraphExchange, FormatError>)> {
     let big = format!("{{\"format\": 3, \"x\": \"{}\"}}", "a".repeat(domain::limits::BOT_FILE_MAX_BYTES));

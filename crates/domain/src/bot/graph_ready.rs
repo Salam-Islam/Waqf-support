@@ -36,6 +36,8 @@ pub enum GraphCode {
     ResponseLinkRefused,
     /// Un texte du bloc cite la réponse à une question qu'aucun chemin ne pose avant lui.
     AnswerNotAsked,
+    /// Un texte et les mots de remplacement qu'il cite forment ensemble une adresse ou un numéro.
+    HiddenContact,
     /// Préfixe de chemin hors des pages autorisées par la configuration du serveur.
     PathNotAllowed,
     /// Bloc Marquer dont l'étiquette est archivée ou supprimée.
@@ -132,6 +134,12 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
         out.push(Level::Error, GraphCode::TableTooLarge, GraphPlace::Bot, None);
     }
     let asked = graph.asked_before();
+    let words: BTreeMap<BlockId, &Texts<Label>> = graph
+        .flows()
+        .iter()
+        .flat_map(|f| &f.blocks)
+        .filter_map(|b| if let BlockKind::Question { fallback, .. } = &b.kind { Some((b.id, fallback)) } else { None })
+        .collect();
     let returned = returned(graph);
     let reached: Vec<BTreeSet<BlockId>> = graph.flows().iter().map(|f| reach(f, &returned)).collect();
     // (parcours appelant, sous-parcours appelé), une fois chacun ; un appel depuis un bloc non atteint ne compte pas.
@@ -189,6 +197,13 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
             let asked = asked.get(&block.id);
             if block.kind.cited().iter().any(|id| !asked.is_some_and(|asked| asked.contains(id))) {
                 out.push(Level::Error, GraphCode::AnswerNotAsked, place, None);
+            }
+            if let Some(text) = block.kind.text() {
+                let hidden = |l: &Locale| {
+                    let word = |id| words.get(&id).and_then(|word| word.get(l));
+                    text.get(l).is_some_and(|text| text.hides_contact_details(word))
+                };
+                out.missing(GraphCode::HiddenContact, place, |l| !hidden(l));
             }
             check_block(&mut out, graph, served, block);
         }

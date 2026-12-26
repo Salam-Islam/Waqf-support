@@ -246,8 +246,9 @@ fn parse(bytes: &[u8]) -> Result<(GraphDraft, Vec<ResponseFile>), FormatError> {
     let graph = Graph::new(flows).map_err(FormatError::Graph)?;
     let after = |n: Option<u32>| n.unwrap_or(0).checked_add(1).ok_or(FormatError::Ids);
     let blocks = || graph.flows().iter().flat_map(|f| &f.blocks);
-    let next_block = after(blocks().map(|b| b.id.get()).max())?;
-    // Un « Aller à » vers un sous-parcours absent (constat « prêt ») réserve son identifiant.
+    // Une question citée ou un sous-parcours visé, même absents (constats « prêt »), réservent leur identifiant.
+    let cited = blocks().flat_map(|b| b.kind.cited()).map(BlockId::get);
+    let next_block = after(blocks().map(|b| b.id.get()).chain(cited).max())?;
     let called = blocks().filter_map(|b| b.kind.called()).map(FlowId::get);
     let next_flow = after(graph.flows().iter().map(|f| f.id.get()).chain(called).max())?;
     let draft = GraphDraft::new(graph, 0, next_block, next_flow).map_err(|_| FormatError::Ids)?;

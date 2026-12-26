@@ -11,8 +11,8 @@ use crate::bot::Texts;
 
 /// Le geste qui annule `change` dans `draft` d'après `live`. `None` si l'élément manque ou si aucun geste n'existe (ordre
 /// des blocs, sans effet pour le visiteur). `decide` peut refuser le geste rendu quand un autre écart doit être annulé
-/// d'abord (suite vers un bloc encore retiré). Les réglages d'une question se remettent seuls ; une sorte de bloc ou un nombre de sorties changés reprennent tout le
-/// bloc, textes compris ; des suites changées seules laissent les textes.
+/// d'abord (suite vers un bloc encore retiré). Les réglages d'une question se remettent seuls, ses suites aussi (« on peut passer »
+/// compris) ; ailleurs, une sorte de bloc ou un nombre de sorties changés reprennent tout le bloc, textes compris ; des suites changées seules laissent les textes.
 #[must_use]
 pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp> {
     match change {
@@ -37,6 +37,14 @@ pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp>
         GraphChange::BlockRemoved(id) => restore(live, draft, id),
         GraphChange::Links(id) => {
             let (was, mut kind) = (&block(live, id)?.1.kind, block(draft, id)?.1.kind.clone());
+            if let (
+                BlockKind::Question { received: old, skipped: old_skip, .. },
+                BlockKind::Question { received, skipped, .. },
+            ) = (was, &mut kind)
+            {
+                (*received, *skipped) = (*old, *old_skip);
+                return Some(GraphOp::SetBlock { id, kind });
+            }
             let exits = was.exits();
             if discriminant(was) != discriminant(&kind) || exits.len() != kind.exits().len() {
                 return Some(GraphOp::SetBlock { id, kind: was.clone() });
