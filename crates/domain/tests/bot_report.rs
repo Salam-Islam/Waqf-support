@@ -1,7 +1,7 @@
 //! P5-T5d : motifs, commentaire et suites d'un signalement du bot.
 
 use domain::bot::report::{ReportComment, ReportOutcome, ReportReason};
-use domain::{Locale, limits};
+use domain::{BotReportId, Locale, limits};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -37,5 +37,13 @@ fn ac_p5_t5_report_comment_is_optional_and_bounded() -> R {
     assert_eq!(said(&most)?.as_deref(), Some(most.as_str()));
     assert!(said(&format!("{most}é")).is_err());
     assert!(said(&"é".repeat(limits::NOTE_MAX_CHARS + 1)).is_err());
+    Ok(())
+}
+
+#[test]
+fn ac_p5_t5_report_id_keeps_its_value() -> R {
+    let text = "0190a8f0-0000-7000-8000-0000000000b1";
+    assert_eq!(BotReportId::parse(text)?.as_uuid().to_string(), text);
+    assert!(BotReportId::parse("x").is_err());
     Ok(())
 }
