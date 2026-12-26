@@ -8,6 +8,9 @@
 <h1>{{ tr.msg("bot-log-title") }}</h1>
 </div>
 </header>
+{%- if !older %}
+{% include "bot_switch.html" %}
+{%- endif %}
 {%- if lines.is_empty() && !older %}
 <p>{{ tr.msg("bot-log-empty") }}</p>
 {%- endif %}

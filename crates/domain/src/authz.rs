@@ -143,6 +143,13 @@ impl CanBulkReply {
     }
 }
 
+/// D9 : arrêter le bot.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanStopBot {
+    agent: AgentId,
+    _p: Private,
+}
+
 /// D12 : relancer le bot après un arrêt. Dit aussi si l'auteur administre l'équipe (D16) : après un arrêt « compte
 /// peut-être volé », seul un administrateur ou un propriétaire relance (G11).
 #[derive(Debug, PartialEq, Eq)]
@@ -430,6 +437,13 @@ impl CanPublishHelpCenter {
     }
 }
 
+impl CanStopBot {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
 impl CanResumeBot {
     #[must_use]
     pub fn agent(&self) -> AgentId {
@@ -659,6 +673,10 @@ pub fn can_bulk_reply(p: &Principal) -> Result<CanBulkReply, Denied> {
 /// D22 : administrateur et propriétaire ; jamais un droit en plus.
 pub fn can_administer_bot(p: &Principal) -> Result<CanAdministerBot, Denied> {
     allow(p, Right::AdministerBot).map(|()| CanAdministerBot { agent: p.agent, _p: Private })
+}
+
+pub fn can_stop_bot(p: &Principal) -> Result<CanStopBot, Denied> {
+    allow(p, Right::StopBot).map(|()| CanStopBot { agent: p.agent, _p: Private })
 }
 
 pub fn can_resume_bot(p: &Principal) -> Result<CanResumeBot, Denied> {

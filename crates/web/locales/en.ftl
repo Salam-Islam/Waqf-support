@@ -1721,6 +1721,43 @@ bot-log-seen-languages = Languages: { $v }
 bot-log-site = the website
 bot-log-app = the app
 
+# Stop and restart the bot (P5-T5c).
+bot-state = Bot status
+bot-on = The bot is running.
+bot-on-version = Current version: { $v }.
+bot-off = The bot is stopped.
+bot-off-form = Visitors only see the form.
+bot-off-by = Stopped by
+bot-off-tool = Stopped by the tool
+bot-not-public = This site does not show this version to visitors yet, even when running.
+bot-stop-open = Stop the bot…
+bot-stop = Stop the bot
+bot-stop-help = Visitors will only see the form, right away.
+bot-stop-again = You already stopped the bot less than 24 hours ago: this time, you need to confirm.
+bot-stop-why = Why?
+bot-stop-answer = An answer is wrong
+bot-stop-broken = The bot does not work as intended
+bot-stop-account = A team account may be stolen
+bot-stop-other = Another reason
+bot-stop-worse = An account may be stolen?
+bot-stop-worse-help = The bot is already stopped. If a team account may be stolen, say so here: only an administrator will then be able to restart it.
+bot-stop-worse-confirm = Report a possibly stolen account
+bot-resume-open = Restart the bot…
+bot-resume = Restart the bot
+bot-resume-read = Version { $v } will run again. Read what follows before confirming.
+bot-stop-told = Administrators are told by email.
+bot-off-told-by = Reported by
+bot-resume-help = Visitors will see the bot again.
+bot-resume-same = Nothing has changed since the stop: this is the version that was running.
+bot-resume-since = What changes since version { $v }, running when the bot was stopped
+bot-resume-whole = No version running before the stop can be used for comparison: here is all the content.
+bot-resume-admin = The bot was stopped because an account may be stolen: only an administrator can restart it.
+bot-resume-admins = At least two active administrators are needed to restart the bot. Ask an administrator to add one.
+bot-resume-link = This version contains a link that is no longer in the list of allowed sites: it cannot be restarted.
+bot-gesture-error = Nothing has changed. Try again.
+bot-gesture-stale = The bot has changed since this page was opened: reload it, then try again.
+bot-gesture-locked = Your account changed less than 24 hours ago (passkey, role or right): this action must wait until then. Ask someone else.
+
 # Éditeur du bot : dessin du parcours (P5-T11).
 rail-bot = Bot
 canvas-title = Bot

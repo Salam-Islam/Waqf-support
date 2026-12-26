@@ -17,6 +17,7 @@ use domain::ports::SecretRng;
 use domain::{AgentId, ContactId};
 use serde::Deserialize;
 use serde_json::json;
+use store::bot_review::ContentDigest;
 use store::sessions::{self, Reauth, ReauthPurpose, ReauthTokenHash, SessionError};
 use webauthn_rs::prelude::{Passkey, PasskeyAuthentication, PublicKeyCredential, WebauthnError};
 
@@ -48,6 +49,8 @@ enum Purpose {
     SensitiveSettings,
     ErasePerson,
     ExportPerson,
+    BotStop,
+    BotResume,
 }
 
 #[derive(Deserialize)]
@@ -55,13 +58,18 @@ pub(crate) struct OptionsRequest {
     purpose: Purpose,
     /// La personne visée, pour un geste qui ne vaut que pour elle (`export_person`).
     contact: Option<String>,
+    /// L'empreinte de la version du bot montrée par la page (`bot_stop`, `bot_resume`).
+    content: Option<String>,
 }
 
 /// Empreinte du jeton présenté par la requête pour `purpose`, s'il a la bonne forme.
 pub(crate) fn presented(headers: &HeaderMap, purpose: ReauthPurpose) -> Option<ReauthTokenHash> {
-    let value = headers.get(TOKEN_HEADER)?.as_bytes();
-    let token: [u8; 32] = BASE64URL_NOPAD.decode(value).ok()?.try_into().ok()?;
-    Some(ReauthTokenHash::of(&token, purpose))
+    token(headers).map(|token| ReauthTokenHash::of(&token, purpose))
+}
+
+/// Jeton brut présenté, s'il a la bonne forme : `store` le compare lui-même au geste et au contenu relus en base.
+pub(crate) fn token(headers: &HeaderMap) -> Option<[u8; 32]> {
+    BASE64URL_NOPAD.decode(headers.get(TOKEN_HEADER)?.as_bytes()).ok()?.try_into().ok()
 }
 
 pub(crate) async fn options(
@@ -81,6 +89,15 @@ pub(crate) async fn options(
             Some(Ok(contact)) => ReauthPurpose::ExportPerson(contact),
             _ => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),
         },
+        aim @ (Purpose::BotStop | Purpose::BotResume) => {
+            let content = req.content.as_deref().map(ContentDigest::parse_hex);
+            let Some(Ok(content)) = content else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
+            if matches!(aim, Purpose::BotStop) {
+                ReauthPurpose::BotStop(content)
+            } else {
+                ReauthPurpose::BotResume(content)
+            }
+        }
     };
     let found = async {
         let registrant = store::passkeys::registrant(&mut *state.pool.acquire().await?, principal.agent()).await?;

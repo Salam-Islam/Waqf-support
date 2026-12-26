@@ -282,6 +282,7 @@ fn ac_p5_t14_extras_in_effect_list() {
         acting,
         [
             Extra::EditBot,
+            Extra::ResumeBot,
             Extra::EditHelpCenter,
             Extra::PublishHelpCenter,
             Extra::SharedMacros,

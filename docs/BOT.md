@@ -181,7 +181,9 @@ opaque propre à la version, jamais son numéro.
    Le retour ne compte pas dans le quota des mises en ligne ; il a le sien, 10 par compte sur 24 heures écoulées.
 6. **Arrêter, relancer.** L'indicateur d'arrêt est posé puis levé ; la version désignée ne change pas. Pendant un arrêt, les rédacteurs peuvent
    mettre en place une version corrigée, servie seulement à la relance. L'écran de relance montre la différence entre la dernière version
-   servie et la version désignée ; la clé d'accès de l'administrateur est liée à l'empreinte de celle-ci. La relance refait le contrôle du
+   servie et la version désignée, ou tout le contenu s'il n'y a pas de version de comparaison lisible (**Existe**, P5-T5c2 ; la version en
+   marche est notée à l'arrêt, `bot_live.stopped_version`) ; la clé d'accès de l'administrateur est liée à l'empreinte de celle-ci, et tout
+   changement depuis l'ouverture de la page (autre version, autre arrêt, motif aggravé), revérifié sous verrou, renvoie à la relire. La relance refait le contrôle du
    chargement (§8) : une version réécrite en base (même avec des empreintes recalculées quand le journal d'audit est lisible, secret
    `db_ro_password`), illisible ou qui cite un lien sorti de la liste du jour ne se relance pas ; le refus est
    noté à l'audit (`bot.resume.refused`) et le bot reste arrêté.
@@ -365,7 +367,10 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   montre ce qu'elle change par rapport à celle d'avant (`web::bot_changes`) : parcours, blocs, réponses et langues, l'avant et l'après de chaque
   texte dans sa langue, et où mène chaque sortie. Les empreintes de la ligne sont recalculées (note et
   origine dès la liste, textes à l'ouverture) ; les liens ne sont pas revérifiés, ni l'auteur et la date. Une ligne réécrite avec des empreintes
-  recalculées se lit ici comme intacte : seule la mise en marche la compare au journal d'audit (§6.6). Reste (P5-T6d) :
+  recalculées se lit ici comme intacte : seule la mise en marche la compare au journal d'audit (§6.6).
+  L'état du bot est en tête de page (en marche ou
+  arrêté, motif, qui, quand, et si ce site montre ou non cette version au public), avec « Arrêter le bot… » (motif à choisir, aucun coché
+  d'avance) et « Relancer le bot… » (`/bot/resume`, P5-T5c2, `web::bot_switch`). Reste (P5-T6d) :
   retour arrière par un dialogue dont le bouton par défaut est « Laisser la version N ».
 - **Réorganiser** (palier 3, remplacé par le canevas et la vue Plan de la §16 ; texte gardé pour le cas d'un seul parcours) : « Monter », « Descendre », « Déplacer… », « Retirer », appliqués aux changements en attente, avec une bande
   « Sujet retiré. [Annuler] ». Annuler défait le dernier geste de la personne par l'opération inverse, refusé avec la raison si une collègue a

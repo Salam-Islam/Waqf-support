@@ -145,12 +145,19 @@ async fn rollback(pool: &PgPool, n: u32, seen: ContentDigest) -> R<Result<u64, B
     .await)
 }
 
+/// L'arrêt en cours, tel que la page le montrerait.
+async fn seen(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT coalesce((extract(epoch FROM changed_at) * 1000000)::bigint, 0) FROM bot_live")
+        .fetch_one(pool)
+        .await
+}
+
 async fn resume(pool: &PgPool) -> R<Result<Live, BotStoreError>> {
     let by = can_resume_bot(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
     let session = SessionHash::of_token(&SESSION);
     let key = BotKey { session: &session, token: &TOKEN };
     let mut conn = pool.acquire().await?;
-    Ok(bot_live::resume(&mut conn, None, &by, key, &allowed()?, at(NOW)?).await)
+    Ok(bot_live::resume(&mut conn, None, &by, (key, seen(pool).await?), &allowed()?, at(NOW)?).await)
 }
 
 async fn confirm(pool: &PgPool, agent: &str, mark: i64, seen: u64, when: i64) -> R<Result<(), BotStoreError>> {
@@ -209,7 +216,7 @@ async fn ac_p5_t3_each_reauth_gesture_refused_without_token() -> R {
     sign(&pool, ADMIN, ReauthPurpose::BotResume(one), NOW).await?;
     assert_eq!(resume(&pool).await?, Ok(Live::Running { version: 3 }));
     // Arrêter reste possible sans clé (V4).
-    let note = domain::authz::can_note(&testkit::active_principal(AgentId::parse(KB)?, Role::Agent)?)?;
+    let note = domain::authz::can_stop_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::Agent)?)?;
     let stopped = bot_live::stop(&mut *pool.acquire().await?, &note, None, StopReason::Other, at(NOW)?).await;
     assert_eq!(stopped, Ok(Live::Stopped { version: Some(3) }));
     Ok(())

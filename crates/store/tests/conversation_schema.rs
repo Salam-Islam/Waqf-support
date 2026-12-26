@@ -313,7 +313,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "note_mentions", "UPDATE", "seen_at".to_string()),
         // Un battement ne change que le type et l'échéance de la présence.
         ("app_rw", "presence", "UPDATE", "kind expires_at".to_string()),
-        ("app_rw", "bot_live", "UPDATE", "version state changed_by changed_at stop_reason instance".to_string()),
+        ("app_rw", "bot_live", "UPDATE", "version state changed_by changed_at stop_reason instance stopped_version stopped_by stopped_at".to_string()),
         (
             "app_rw",
             "bot_draft",

@@ -2,7 +2,7 @@
 //! relance qui a le droit D12 (G11 après un arrêt « compte à risque »), s'il y a au moins deux administrateurs actifs ;
 //! la version désignée ne change pas ; pointeur, alerte et audit écrits ensemble ou pas du tout.
 
-use domain::authz::{can_note, can_resume_bot};
+use domain::authz::{can_follow_bot, can_resume_bot, can_stop_bot};
 use domain::bot::StopReason;
 use domain::response::AllowedLinks;
 use domain::rights::{Extra, Extras};
@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
 use store::bot_key::BotKey;
-use store::bot_live::{self, Instance};
+use store::bot_live::{self, Instance, Status};
 use store::bot_review::ContentDigest;
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
@@ -52,11 +52,18 @@ async fn live_content(pool: &PgPool) -> Result<ContentDigest, BotStoreError> {
 async fn stop(pool: &PgPool, reason: StopReason) -> Result<Live, BotStoreError> {
     let principal = testkit::active_principal(AgentId::parse(AGENT).map_err(|_| BotStoreError::Corrupt)?, Role::Agent)
         .map_err(|_| BotStoreError::Corrupt)?;
-    let cap = can_note(&principal).map_err(|_| BotStoreError::Corrupt)?;
+    let cap = can_stop_bot(&principal).map_err(|_| BotStoreError::Corrupt)?;
     let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
     let session = sign(pool, AGENT, ReauthPurpose::BotStop(live_content(pool).await?)).await?;
     let key = BotKey { session: &session, token: &TOKEN };
     bot_live::stop(&mut conn, &cap, Some(key), reason, now().map_err(|_| BotStoreError::Corrupt)?).await
+}
+
+/// L'arrêt en cours, tel que la page le montrerait.
+async fn seen(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT coalesce((extract(epoch FROM changed_at) * 1000000)::bigint, 0) FROM bot_live")
+        .fetch_one(pool)
+        .await
 }
 
 async fn resume(pool: &PgPool) -> Result<Live, BotStoreError> {
@@ -79,7 +86,8 @@ async fn resume_as(
     let content = live_content(pool).await?;
     let session = sign(pool, id, ReauthPurpose::BotResume(content)).await?;
     let key = BotKey { session: &session, token: &TOKEN };
-    bot_live::resume(conn, None, &cap, key, &allowed, now().map_err(|_| BotStoreError::Corrupt)?).await
+    bot_live::resume(conn, None, &cap, (key, seen(pool).await?), &allowed, now().map_err(|_| BotStoreError::Corrupt)?)
+        .await
 }
 
 async fn count(pool: &PgPool, sql: &'static str) -> R<i64> {
@@ -384,6 +392,55 @@ async fn ac_p5_t14_account_at_risk_stop_escalates() -> R {
     Ok(())
 }
 
+/// P5-T5c2 : l'arrêt garde la version que le public voyait, même si on en met une autre en place ou qu'on aggrave le
+/// motif ; la relance l'efface. L'arrêt par l'outil n'a pas de nom.
+#[tokio::test]
+async fn ac_p5_t5_stop_remembers_served_version() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool, true).await?;
+    let principal = testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?;
+    let cap = can_follow_bot(&principal)?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let content = Some(live_content(&pool).await?);
+    let before = bot_live::status(&mut conn, &cap).await?;
+    let running = Status {
+        live: Live::Running { version: 2 },
+        content,
+        reason: None,
+        stopped_by: None,
+        stopped_at: None,
+        last_served: None,
+        changed: 0,
+    };
+    assert_eq!(before, running);
+    stop(&pool, StopReason::Other).await?;
+    let stopped = bot_live::status(&mut conn, &cap).await?;
+    let expected = Status {
+        live: Live::Stopped { version: Some(2) },
+        reason: Some(StopReason::Other),
+        stopped_by: Some("A".into()),
+        stopped_at: Some("2026-12-02 10:00".into()),
+        last_served: Some(2),
+        changed: NOW,
+        ..running.clone()
+    };
+    assert_eq!(stopped, expected);
+    sqlx::query("UPDATE bot_live SET version = 1").execute(&pool).await?;
+    stop(&pool, StopReason::AccountAtRisk).await?;
+    let worse = bot_live::status(&mut conn, &cap).await?;
+    assert_eq!((worse.live, worse.last_served), (Live::Stopped { version: Some(1) }, Some(2)));
+    sqlx::query("UPDATE bot_live SET version = 2").execute(&pool).await?;
+    resume(&pool).await?;
+    assert_eq!(bot_live::status(&mut conn, &cap).await?, Status { changed: NOW, ..running });
+    sqlx::query("UPDATE bot_live SET instance = '1/1/1'").execute(&pool).await?;
+    assert_eq!(instance(&pool).await?, Instance::Restored);
+    let restored = bot_live::status(&mut conn, &cap).await?;
+    assert_eq!((restored.stopped_by, restored.last_served), (None, Some(2)));
+    assert!(restored.stopped_at.is_some());
+    Ok(())
+}
+
 /// P5-T14c2b (relecture Fable du bot, 17 déc. 2026) : les administrateurs sont comptés sous verrou. Une désactivation
 /// en cours, pas encore validée, fait attendre la relance au lieu de la laisser compter un administrateur qui part.
 #[tokio::test]
@@ -407,7 +464,7 @@ async fn ac_p5_t14_resume_counts_admins_under_lock() -> R {
 
 /// Arrêt par `id`, à `at`, avec ou sans clé, sous le rôle de l'application.
 async fn stop_as(pool: &PgPool, id: &str, key: Option<BotKey<'_>>, at: i64) -> R<Result<Live, BotStoreError>> {
-    let cap = can_note(&testkit::active_principal(AgentId::parse(id)?, Role::Agent)?)?;
+    let cap = can_stop_bot(&testkit::active_principal(AgentId::parse(id)?, Role::Agent)?)?;
     let mut conn = pool.acquire().await?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
     let done = bot_live::stop(&mut conn, &cap, key, StopReason::Other, Timestamp::from_unix_micros(at)?).await;
@@ -424,10 +481,16 @@ async fn ac_p5_t3_second_stop_needs_key() -> R {
     setup(&pool, true).await?;
     let run = "UPDATE bot_live SET state = 'running', stop_reason = NULL";
     let stopped = Ok(Live::Stopped { version: Some(2) });
+    let cap = can_stop_bot(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    // Ce que l'écran annonce avant et après le premier arrêt.
+    assert!(!bot_live::stop_needs_key(&mut *pool.acquire().await?, &cap, Timestamp::from_unix_micros(NOW)?).await?);
     assert_eq!(stop_as(&pool, AGENT, None, NOW).await?, stopped);
+    assert!(bot_live::stop_needs_key(&mut *pool.acquire().await?, &cap, Timestamp::from_unix_micros(NOW)?).await?);
+    assert!(
+        !bot_live::stop_needs_key(&mut *pool.acquire().await?, &cap, Timestamp::from_unix_micros(NOW + DAY)?).await?
+    );
     // Déjà arrêté : sans effet, donc sans clé ; aggraver le motif non plus.
     assert_eq!(stop_as(&pool, AGENT, None, NOW).await?, stopped);
-    let cap = can_note(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
     let worse = bot_live::stop(&mut *pool.acquire().await?, &cap, None, StopReason::AccountAtRisk, now()?).await;
     assert_eq!(worse, stopped);
     sqlx::query(run).execute(&pool).await?;

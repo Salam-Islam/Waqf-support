@@ -1,5 +1,5 @@
 // P5-T5c : l'historique du bot (`/bot/history`) dans un vrai navigateur : liste, comparaison, en français et en arabe, clair et
-// sombre, téléphone compris.
+// sombre, téléphone compris ; puis arrêter et relancer le bot avec une vraie clé d'accès (authentificateur virtuel de Chromium).
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
@@ -71,3 +71,56 @@ async function read(page: Page, context: BrowserContext, info: TestInfo, lang: "
 
 test("ac_p5_t5_history_fr_e2e", ({ page, context }, info) => read(page, context, info, "fr"));
 test("ac_p5_t5_history_ar_e2e", ({ page, context }, info) => read(page, context, info, "ar"));
+
+// Un administrateur invité crée sa clé, arrête deux fois et relance deux fois : la seconde fois, l'arrêt demande aussi la clé.
+test("ac_p5_t5_stop_and_resume_e2e", async ({ page, context }, info) => {
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  const invitation = randomBytes(32);
+  sql(`INSERT INTO agents (email, display_name, role) VALUES ('second-admin@example.org', 'Second', 'owner');
+    INSERT INTO agent_invitations (token_hash, email, role, created_by, expires_at)
+      SELECT decode('${createHash("sha256").update(invitation).digest("hex")}', 'hex'), 'arret@example.org', 'admin', id, now() + interval '1 hour' FROM agents WHERE email = 'second-admin@example.org';
+    UPDATE bot_live SET state = 'running';`);
+  await context.clearCookies();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  await page.goto(`/invitation/${invitation.toString("base64url")}`);
+  await page.getByLabel("Votre nom affiché").fill("Maryam Arrêt");
+  await page.getByRole("button", { name: "Créer ma passkey" }).click();
+  await expect(page.locator("#enrol-status")).toHaveText("Votre passkey est enregistrée.");
+  // Compte et clé anciens : le délai de 24 heures après un changement de compte est passé.
+  sql("UPDATE agents SET security_changed_at = now() - interval '2 days' WHERE email = 'arret@example.org';");
+  await page.goto("/login");
+  await page.getByLabel("Adresse email", { exact: true }).fill("arret@example.org");
+  await page.getByRole("button", { name: "Se connecter" }).click();
+  await expect(page.locator("#login-status")).toContainText("Vous êtes connecté");
+  const confirm = page.locator("#reauth button");
+  const gesture = page.locator("#bot-gesture button");
+  for (const again of [false, true]) {
+    await page.goto("/bot/history");
+    await page.locator(".bot-etat summary").click();
+    await expect(confirm).toHaveCount(again ? 1 : 0);
+    if (again) await confirm.click();
+    await page.getByLabel("Une réponse est fausse").check();
+    await look(page, info, `arret-${again}`);
+    await gesture.click();
+    await expect(page.getByText("Le bot est arrêté.")).toBeVisible();
+    await look(page, info, `arrete-${again}`);
+    await page.getByRole("link", { name: "Relancer le bot…" }).click();
+    await expect(page.getByText("Rien n’a changé depuis l’arrêt")).toBeVisible();
+    await expect(gesture).toBeHidden();
+    await look(page, info, `relance-${again}`);
+    await confirm.click();
+    await gesture.click();
+    await expect(page.getByText("Le bot est en marche.")).toBeVisible();
+  }
+  // En arabe, au téléphone.
+  await context.addCookies([{ name: "__Host-waqf-lang", value: "ar", url: "https://localhost:8081", secure: true }]);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/bot/history");
+  await page.locator(".bot-etat summary").click();
+  await look(page, info, "arret-ar-320");
+  expect(problems).toEqual([]);
+});

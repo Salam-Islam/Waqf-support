@@ -191,6 +191,7 @@ impl Extra {
                 | Extra::SharedMacros
                 | Extra::TagCatalog
                 | Extra::BulkReply
+                | Extra::ResumeBot
         )
     }
 

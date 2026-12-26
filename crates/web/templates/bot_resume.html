@@ -1,0 +1,40 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("bot-resume") }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/bot/history">{{ tr.msg("bot-log-title") }}</a></p>
+<h1>{{ tr.msg("bot-resume") }}</h1>
+</div>
+</header>
+{% include "bot_state.html" %}
+{%- match ready %}
+{%- when None %}
+<p role="alert" class="form-error">{{ tr.msg("bot-log-unreadable") }}</p>
+{%- when Some((digest, shown)) %}
+{%- let version = s.version.unwrap_or_default() %}
+<p>{% if s.public %}{{ tr.msg("bot-resume-help") }} {% endif %}{{ tr.with("bot-resume-read", version) }}</p>
+{%- match shown %}
+{%- when Shown::Same %}
+<p>{{ tr.msg("bot-resume-same") }}</p>
+{%- when Shown::Since(last, changes) %}
+<h2>{{ tr.with("bot-resume-since", *last) }}</h2>
+{%- if changes.is_empty() %}
+<p>{{ tr.msg("bot-log-same") }}</p>
+{%- endif %}
+{% include "bot_changes.html" %}
+{%- when Shown::Whole(changes) %}
+<h2>{{ tr.msg("bot-log-content") }}</h2>
+<p>{{ tr.msg("bot-resume-whole") }}</p>
+{% include "bot_changes.html" %}
+{%- endmatch %}
+{% include "reauth_form.html" %}
+<form id="bot-gesture" method="post" action="/bot/resume" data-after-reauth hidden data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("bot-gesture-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}' data-admin='{{ tr.msg("bot-resume-admin") }}' data-admins='{{ tr.msg("bot-resume-admins") }}' data-link='{{ tr.msg("bot-resume-link") }}' data-unreadable='{{ tr.msg("bot-log-unreadable") }}'>
+<input type="hidden" name="content" value="{{ digest.to_hex() }}">
+<input type="hidden" name="changed" value="{{ s.changed }}">
+<button class="btn">{{ tr.msg("bot-resume") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+{%- endmatch %}
+{% endblock %}

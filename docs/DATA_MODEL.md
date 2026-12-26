@@ -986,6 +986,9 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 -- 0143 (P5-T15f, `store::bot_review`) : bot_version_images, (version, image_id) PK, écrites avec la version ; image_id →
 --                 article_images [DB] : l'image d'une version ne s'efface pas. app_rw : SELECT, INSERT, DELETE (déclencheur
 --                 bot_version_images_kept : version caviardée seulement ; tout rôle sauf migrator et superutilisateur). app_ro : rien.
+-- 0144 (P5-T5c2) : bot_live.stopped_version → bot_versions (la version vue du public au moment de l'arrêt, gardée si une autre
+--                 est mise en place ou si le motif s'aggrave), stopped_by → agents (vide : l'outil), stopped_at ; vidées à la relance.
+--                 app_rw : UPDATE des trois colonnes.
 
 -- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),

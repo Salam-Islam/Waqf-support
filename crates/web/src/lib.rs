@@ -28,6 +28,7 @@ mod bot_names;
 mod bot_page;
 mod bot_panel;
 mod bot_plan;
+mod bot_switch;
 mod bulletin_reply;
 mod bulletins_page;
 pub mod client_ip;
@@ -534,6 +535,11 @@ fn build(
         .route("/bot", get(bot_editor::page))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
+        .route("/bot/stop", post(bot_switch::stop).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
+        .route(
+            "/bot/resume",
+            get(bot_switch::page).post(bot_switch::resume).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)),
+        )
         .route("/kb", get(help_center::page))
         .route(
             "/kb/bulletins",

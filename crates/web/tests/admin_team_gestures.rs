@@ -323,7 +323,7 @@ async fn ac_p5_t14_extras_without_effect_are_said() -> R<()> {
     let app = app(&pool)?;
     let (by, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
     let (target, _) = account(&pool, "b@example.org", "agent", None).await?;
-    sqlx::query("INSERT INTO agent_grants VALUES ($1::uuid, 'bot_resume', $2::uuid, now(), NULL)")
+    sqlx::query("INSERT INTO agent_grants VALUES ($1::uuid, 'bot_edit', $2::uuid, now(), NULL), ($1::uuid, 'bot_publish', $2::uuid, now(), NULL)")
         .bind(&target)
         .bind(&by)
         .execute(&pool)
@@ -335,7 +335,7 @@ async fn ac_p5_t14_extras_without_effect_are_said() -> R<()> {
         ("shared_macros", "Réponses partagées", true),
         ("tag_catalog", "Catalogue des étiquettes", true),
         ("bot_publish", "Mettre le bot en ligne", false),
-        ("bot_resume", "Relancer le bot", false),
+        ("bot_resume", "Relancer le bot", true),
         ("kb_edit", "Modifier le centre d'aide", true),
         ("kb_publish", "Publier le centre d'aide", true),
         ("bulk_reply", "Réponse groupée", true),
@@ -345,7 +345,7 @@ async fn ac_p5_t14_extras_without_effect_are_said() -> R<()> {
         assert!(shown.contains(label), "{shown}");
         assert_eq!(shown.contains(soon), !acts, "{name} : {shown}");
     }
-    assert!(html.replace("&#39;", "'").contains(&format!("<li>Relancer le bot {soon}</li>")), "{html}");
+    assert!(html.replace("&#39;", "'").contains(&format!("<li>Mettre le bot en ligne {soon}</li>")), "{html}");
     Ok(())
 }
 

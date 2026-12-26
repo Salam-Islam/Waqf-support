@@ -1,7 +1,7 @@
 // Enrôlement d'une passkey depuis la page d'invitation (P0-T8a), puis codes de récupération (P0-T8b3b) ; ajout d'une
 // passkey à son compte (page `/passkeys/new`, même formulaire `#enrol`, sans nom), précédé si besoin d'une
 // ré-authentification (formulaire `#reauth`, P0-T8b4c) ; nouveaux codes de récupération (formulaire `#codes`) ;
-// retrait d'une passkey depuis `/passkeys` (liste `#passkeys`) ; gestes de l'écran Équipe (`#team-member`). Rien n'est injecté en HTML : `textContent` seulement.
+// retrait d'une passkey depuis `/passkeys` (liste `#passkeys`) ; gestes de l'écran Équipe (`#team-member`) ; arrêt et relance du bot (`#bot-gesture`). Rien n'est injecté en HTML : `textContent` seulement.
 // Chargé dans <head> : on attend que la page soit lue, sinon `#enrol` n'existe pas encore.
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("enrol");
@@ -19,7 +19,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const invite = document.getElementById("team-invite");
   const take = document.getElementById("export-person");
   const invited = document.getElementById("team-invitations");
-  if (!form && !reauth && !renew && !owned && !member && !invite && !invited) return;
+  const bot = document.getElementById("bot-gesture");
+  if (!bot && !form && !reauth && !renew && !owned && !member && !invite && !invited) return;
   const status = document.getElementById("enrol-status");
   let csrf = document.querySelector('meta[name="csrf-token"]').content;
   // Jeton de ré-authentification : remis à cette page seulement, gardé en mémoire, jamais stocké (H1).
@@ -65,7 +66,7 @@ document.addEventListener("DOMContentLoaded", () => {
   reauth?.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
-      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: take?.dataset.contact })).json();
+      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: take?.dataset.contact, content: bot?.elements.content?.value })).json();
       publicKey.challenge = decode(publicKey.challenge);
       for (const c of publicKey.allowCredentials ?? []) c.id = decode(c.id);
       const cred = await navigator.credentials.get({ publicKey });
@@ -230,6 +231,22 @@ document.addEventListener("DOMContentLoaded", () => {
       explain(error, invite.dataset);
     } finally {
       send.disabled = false;
+    }
+  });
+  // Arrêter ou relancer le bot (P5-T5c2) : un seul envoi ; un refus dit par le serveur a son texte dans la page.
+  bot?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const go = bot.querySelector("button");
+    if (go.disabled) return;
+    go.disabled = true;
+    try {
+      await post(bot.getAttribute("action"), Object.fromEntries(new FormData(bot)));
+      location.assign("/bot/history");
+    } catch (error) {
+      const own = bot.dataset[error.message];
+      if (own) status.textContent = own;
+      else explain(error, bot.dataset);
+      go.disabled = false;
     }
   });
   // Retrait d'un lien vivant (P5-T14d2b4) : un geste par confirmation, puis la page est relue.

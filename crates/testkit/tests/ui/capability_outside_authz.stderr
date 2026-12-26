@@ -56,42 +56,50 @@ error: cannot construct `CanResumeBot` with struct literal syntax due to private
    |
    = note: ...and other private field `_p` that was not provided
 
-error: cannot construct `CanManageTags` with struct literal syntax due to private fields
+error: cannot construct `CanStopBot` with struct literal syntax due to private fields
   --> tests/ui/capability_outside_authz.rs:16:13
    |
-16 |     let _ = CanManageTags { agent };
+16 |     let _ = CanStopBot { agent };
+   |             ^^^^^^^^^^   ----- private field
+   |
+   = note: ...and other private field `_p` that was not provided
+
+error: cannot construct `CanManageTags` with struct literal syntax due to private fields
+  --> tests/ui/capability_outside_authz.rs:17:13
+   |
+17 |     let _ = CanManageTags { agent };
    |             ^^^^^^^^^^^^^   ----- private field
    |
    = note: ...and other private field `_p` that was not provided
 
 error: cannot construct `CanReception` with struct literal syntax due to private fields
-  --> tests/ui/capability_outside_authz.rs:17:13
+  --> tests/ui/capability_outside_authz.rs:18:13
    |
-17 |     let _ = CanReception { agent };
+18 |     let _ = CanReception { agent };
    |             ^^^^^^^^^^^^   ----- private field
    |
    = note: ...and other private field `_p` that was not provided
 
 error: cannot construct `CanEditSharedResponses` with struct literal syntax due to private fields
-  --> tests/ui/capability_outside_authz.rs:18:13
+  --> tests/ui/capability_outside_authz.rs:19:13
    |
-18 |     let _ = CanEditSharedResponses { agent };
+19 |     let _ = CanEditSharedResponses { agent };
    |             ^^^^^^^^^^^^^^^^^^^^^^   ----- private field
    |
    = note: ...and other private fields `administers` and `_p` that were not provided
 
 error: cannot construct `CanEditHelpCenter` with struct literal syntax due to private fields
-  --> tests/ui/capability_outside_authz.rs:19:13
+  --> tests/ui/capability_outside_authz.rs:20:13
    |
-19 |     let _ = CanEditHelpCenter { agent };
+20 |     let _ = CanEditHelpCenter { agent };
    |             ^^^^^^^^^^^^^^^^^   ----- private field
    |
    = note: ...and other private field `_p` that was not provided
 
 error: cannot construct `CanPublishHelpCenter` with struct literal syntax due to private fields
-  --> tests/ui/capability_outside_authz.rs:20:13
+  --> tests/ui/capability_outside_authz.rs:21:13
    |
-20 |     let _ = CanPublishHelpCenter { agent };
+21 |     let _ = CanPublishHelpCenter { agent };
    |             ^^^^^^^^^^^^^^^^^^^^   ----- private field
    |
    = note: ...and other private field `_p` that was not provided

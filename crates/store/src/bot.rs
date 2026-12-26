@@ -135,7 +135,12 @@ pub async fn live(conn: &mut PgConnection) -> Result<Live, BotStoreError> {
     let (version, state): (Option<i64>, String) =
         sqlx::query_as("SELECT version, state FROM bot_live WHERE id = 1").fetch_one(&mut *conn).await?;
     let version = version.map(u64::try_from).transpose().map_err(|_| BotStoreError::Corrupt)?;
-    match (state.as_str(), version) {
+    live_of(version, &state)
+}
+
+/// Le pointeur lu en base, sans état impossible.
+pub(crate) fn live_of(version: Option<u64>, state: &str) -> Result<Live, BotStoreError> {
+    match (state, version) {
         ("stopped", version) => Ok(Live::Stopped { version }),
         ("running", Some(version)) => Ok(Live::Running { version }),
         _ => Err(BotStoreError::Corrupt),

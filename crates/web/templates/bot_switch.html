@@ -1,0 +1,38 @@
+{#- État du bot et gestes d'urgence, en tête de l'historique (`s`). #}
+<section class="bot-etat" aria-label="{{ tr.msg("bot-state") }}">
+{% include "bot_state.html" %}
+{%- match s.resume %}
+{%- when Resume::Yes %}
+<p><a class="button" href="/bot/resume">{{ tr.msg("bot-resume-open") }}</a></p>
+{%- when Resume::AdminOnly %}
+<p>{{ tr.msg("bot-resume-admin") }}</p>
+{%- when Resume::No %}
+{%- endmatch %}
+{%- if s.stop != Stop::No %}
+<details class="repli"><summary>{% if s.running %}{{ tr.msg("bot-stop-open") }}{% else %}{{ tr.msg("bot-stop-worse") }}{% endif %}</summary>
+<div>
+<p>{% if s.running %}{% if s.public %}{{ tr.msg("bot-stop-help") }} {% endif %}{{ tr.msg("bot-stop-told") }}{% else %}{{ tr.msg("bot-stop-worse-help") }}{% endif %}</p>
+{%- if let Stop::WithKey(_) = s.stop %}
+<p>{{ tr.msg("bot-stop-again") }}</p>
+{% include "reauth_form.html" %}
+{%- endif %}
+<form id="bot-gesture" class="response-form" method="post" action="/bot/stop"{% if let Stop::WithKey(_) = s.stop %} data-after-reauth hidden{% endif %} data-error='{{ tr.msg("bot-gesture-error") }}' data-conflict='{{ tr.msg("bot-gesture-stale") }}' data-locked='{{ tr.msg("bot-gesture-locked") }}'>
+{%- if let Stop::WithKey(content) = s.stop %}
+<input type="hidden" name="content" value="{{ content.to_hex() }}">
+{%- endif %}
+{%- if s.running %}
+<fieldset><legend>{{ tr.msg("bot-stop-why") }}</legend>
+{%- for (value, key) in [("wrong_answer", "bot-stop-answer"), ("broken", "bot-stop-broken"), ("account_at_risk", "bot-stop-account"), ("other", "bot-stop-other")] %}
+<label><input type="radio" name="reason" value="{{ value }}" required> {{ tr.msg(key) }}</label>
+{%- endfor %}
+</fieldset>
+{%- else %}
+<input type="hidden" name="reason" value="account_at_risk">
+{%- endif %}
+<p><button class="btn">{% if s.running %}{{ tr.msg("bot-stop") }}{% else %}{{ tr.msg("bot-stop-worse-confirm") }}{% endif %}</button></p>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+</div>
+</details>
+{%- endif %}
+</section>

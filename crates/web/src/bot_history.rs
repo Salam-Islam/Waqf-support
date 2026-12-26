@@ -1,6 +1,6 @@
 //! Historique du bot (P5-T5c, BOT §13) : `GET /bot/history` liste les versions mises en ligne, `GET /bot/history/{numéro}`
 //! dit ce qui a changé depuis la version d'avant. Lecture seule, pour qui suit le bot (`CanFollowBot`, D8) ; 404 pour les
-//! autres.
+//! autres. La liste porte aussi l'état du bot et le geste d'arrêt (`bot_switch`).
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
@@ -14,6 +14,7 @@ use store::bot_history::{self, Content, History, Kept, Version};
 
 use crate::bot_changes::{Change, changes, separators};
 use crate::bot_names::{Cited, ReadError};
+use crate::bot_switch::{self, Resume, Stop, Switch};
 use crate::help_history::parameter;
 use crate::inbox::{Nav, iso_minute};
 use crate::response_list::language_name;
@@ -51,6 +52,8 @@ struct ListPage<'a> {
     tr: i18n::Tr<'a>,
     nav: Nav,
     csrf_token: String,
+    purpose: &'static str,
+    s: Switch,
     lines: Vec<Line>,
     /// Faux sur la première page seulement.
     older: bool,
@@ -76,12 +79,12 @@ struct VersionPage<'a> {
     shown: Shown,
 }
 
-fn failed(error: &ReadError) -> Response {
+pub(crate) fn failed(error: &ReadError) -> Response {
     tracing::error!(%error, "historique du bot : erreur");
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-fn not_found() -> Response {
+pub(crate) fn not_found() -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
@@ -97,22 +100,24 @@ pub(crate) async fn list(
         Some(Ok(before)) => Some(before),
         Some(Err(_)) => return not_found(),
     };
-    let read =
-        async { Ok::<_, ReadError>(bot_history::versions(&mut *state.pool.acquire().await?, &cap, before).await?) };
-    let History { versions, more } = match read.await {
+    let read = async {
+        let s = bot_switch::read(&state, &cap, &principal).await?;
+        Ok::<_, ReadError>((s, bot_history::versions(&mut *state.pool.acquire().await?, &cap, before).await?))
+    };
+    let (s, History { versions, more }) = match read.await {
         Ok(history) => history,
         Err(error) => return failed(&error),
     };
     let next = versions.last().filter(|_| more).map(|v| v.number);
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
         let lines = versions.into_iter().map(|v| line(&tr, v)).collect();
-        render(&ListPage { lines, older: before.is_some(), next, tr, nav, csrf_token })
+        render(&ListPage { purpose: "bot_stop", s, lines, older: before.is_some(), next, tr, nav, csrf_token })
     })
     .await
 }
 
 /// Ce que ces contenus citent.
-async fn cited(conn: &mut PgConnection, kept: [Option<&Kept>; 2]) -> Result<Cited, ReadError> {
+pub(crate) async fn cited(conn: &mut PgConnection, kept: [Option<&Kept>; 2]) -> Result<Cited, ReadError> {
     let contents: Vec<&Content> = kept.into_iter().flatten().filter_map(content).collect();
     let ids = contents.iter().flat_map(|content| content.responses.iter().map(|(id, _)| *id));
     let ids: Vec<ResponseId> = ids.collect::<std::collections::BTreeSet<_>>().into_iter().collect();
@@ -128,7 +133,7 @@ struct Read {
     cited: Cited,
 }
 
-fn content(kept: &Kept) -> Option<&Content> {
+pub(crate) fn content(kept: &Kept) -> Option<&Content> {
     match kept {
         Kept::Content(content) => Some(content),
         Kept::Redacted | Kept::Unreadable => None,

@@ -1,0 +1,12 @@
+{#- État du bot (`s`) : en marche ou arrêté, sur quelle version, pourquoi, par qui, quand. #}
+{%- if s.running %}
+<p><b>{{ tr.msg("bot-on") }}</b> {% if let Some(version) = s.version %}{{ tr.with("bot-on-version", *version) }}{% endif %}</p>
+{%- else if s.version.is_some() %}
+<p><b>{{ tr.msg("bot-off") }}</b>{% if s.public %} {{ tr.msg("bot-off-form") }}{% endif %}</p>
+{%- if let Some(reason) = s.reason %}
+<p class="hint">{{ tr.msg(reason) }}{% if let Some((iso, at)) = s.at %} · <time dir="ltr" data-local{% if let Some(iso) = iso %} datetime="{{ iso }}"{% endif %}>{{ at }} UTC</time>{% endif %}{% if let Some(by) = s.by %} · {% if s.risky %}{{ tr.msg("bot-off-told-by") }}{% else %}{{ tr.msg("bot-off-by") }}{% endif %} <bdi>{{ by }}</bdi>{% else if s.at.is_some() %} · {{ tr.msg("bot-off-tool") }}{% endif %}</p>
+{%- endif %}
+{%- endif %}
+{%- if s.version.is_some() && !s.public %}
+<p class="hint">{{ tr.msg("bot-not-public") }}</p>
+{%- endif %}
