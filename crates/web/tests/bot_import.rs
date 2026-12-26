@@ -2,7 +2,8 @@
 //! l'équipe voit ensuite, ce que le public ne voit pas, et chaque refus.
 
 use std::error::Error;
-use std::sync::Arc;
+use std::fmt::{Debug, Write as _};
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -17,6 +18,9 @@ use store::bot_exchange::FileDigest;
 use store::sessions::{self, ReauthPurpose, ReauthTokenHash};
 use testkit::FakeClock;
 use tower::ServiceExt;
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record};
+use tracing::{Event, Level, Metadata, Subscriber};
 use web::client_ip::ClientIpSource;
 use web::session::new_session_token;
 use web::{BotSource, ContactForm, CsrfKey, IpHashKey, PublicOrigin, Settings};
@@ -247,5 +251,63 @@ async fn ac_p5_t3_import_without_text_keeps_preview() -> R {
     let (status, html) = get(&app, "/bot/preview?flow=1&lang=fr", &admin.cookie).await?;
     assert_eq!(status, OK);
     assert!(html.contains("sans texte. Bloc concerné"), "{html}");
+    Ok(())
+}
+
+/// Niveau et champs de chaque ligne de journal.
+#[derive(Clone, Default)]
+struct Journal(Arc<Mutex<Vec<(Level, String)>>>);
+
+struct Fields<'a>(&'a mut String);
+
+impl Visit for Fields<'_> {
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        let _ = write!(self.0, "{field}={value:?} ");
+    }
+}
+
+impl Subscriber for Journal {
+    fn enabled(&self, _: &Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+    fn record(&self, _: &Id, _: &Record<'_>) {}
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+    fn event(&self, event: &Event<'_>) {
+        let mut line = String::new();
+        event.record(&mut Fields(&mut line));
+        if let Ok(mut lines) = self.0.lock() {
+            lines.push((*event.metadata().level(), line));
+        }
+    }
+    fn enter(&self, _: &Id) {}
+    fn exit(&self, _: &Id) {}
+}
+
+/// Un refus se note sans alerte, une panne en erreur ; ni l'un ni l'autre ne répète une valeur du fichier.
+#[tokio::test]
+async fn ac_p5_t3_import_log_without_content() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = who(&pool, "admin").await?;
+    let journal = Journal::default();
+    let _guard = tracing::subscriber::set_default(journal.clone());
+    let import_lines = || -> R<Vec<Level>> {
+        let lines = std::mem::take(&mut *journal.0.lock().map_err(|_| "journal")?);
+        assert!(lines.iter().all(|(_, line)| !line.contains("inventé") && !line.contains("secret")), "{lines:?}");
+        Ok(lines.into_iter().filter(|(_, line)| line.contains("import du bot")).map(|(level, _)| level).collect())
+    };
+    let sent = file("inventé [secret](https://secret.example.net/x)");
+    sign(&pool, &admin, &sent).await?;
+    assert_eq!(post(&app, URL, &admin, &sent, true).await?.0, UNREAD);
+    assert_eq!(import_lines()?, [Level::WARN]);
+
+    let good = file("Texte inventé.");
+    sign(&pool, &admin, &good).await?;
+    sqlx::query("ALTER TABLE bot_draft RENAME TO bot_draft_absente").execute(&pool).await?;
+    assert_eq!(post(&app, URL, &admin, &good, true).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(import_lines()?, [Level::ERROR]);
     Ok(())
 }
