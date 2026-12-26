@@ -78,6 +78,13 @@ pub(crate) const JOURNEY_SCRIPT: Asset = Asset {
     body: include_bytes!("../static/waqf-parcours.js"),
 };
 
+/// Script du dessin du bot dans l'éditeur (P5-T11), seul sur `/bot`.
+pub(crate) const CANVAS_SCRIPT: Asset = Asset {
+    name: "waqf-canevas.js",
+    integrity: "sha384-sh3HLSGbflHW19ab5y4AM20p4ebC9yLF4kLgJdL1UjMQ2GT4+LIjdLW8DfdsRFOg",
+    body: include_bytes!("../static/waqf-canevas.js"),
+};
+
 /// Script de l'accueil du cadre (P3-T5) : transmet Échap au bouton du site, rien d'autre.
 pub(crate) const HOME_SCRIPT: Asset = Asset {
     name: "waqf-accueil.js",
@@ -89,7 +96,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-CkokSfWslyqgafcMFlgfQWpU9m/mQOtM80AeEp+Js4iPZI6VSJbyDikYYS9oMCM4",
+    integrity: "sha384-Z8KmjJrwbpPZBCAcp884Wb2eLiaWD4tPPOqkpHX9p3RAtlZu/Nyi7uOWJJrcvYSv",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -140,7 +147,11 @@ pub(crate) async fn serve(Path(file): Path<String>) -> Response {
     if file == FONT_LICENCE.0 {
         return ([(CONTENT_TYPE, "text/plain; charset=utf-8")], FONT_LICENCE.1).into_response();
     }
-    match SCRIPTS.iter().chain([&FORM_SCRIPT, &JOURNEY_SCRIPT, &HOME_SCRIPT]).find(|asset| asset.name == file) {
+    match SCRIPTS
+        .iter()
+        .chain([&FORM_SCRIPT, &JOURNEY_SCRIPT, &CANVAS_SCRIPT, &HOME_SCRIPT])
+        .find(|asset| asset.name == file)
+    {
         Some(asset) => ([(CONTENT_TYPE, "text/javascript; charset=utf-8")], asset.body).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }

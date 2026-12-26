@@ -1,0 +1,194 @@
+// P5-T11 : le dessin du bot (`/bot`) dans un vrai navigateur, sous la CSP du site : blocs posés à leur place, liens en face de
+// leur sortie, zoom, « Tout voir », déplacement à la souris et au clavier, mini-carte ; bot d'exemple puis 150 blocs.
+import { execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import path from "node:path";
+import AxeBuilder from "@axe-core/playwright";
+import { type BrowserContext, type Page, type TestInfo, expect, test } from "@playwright/test";
+
+const agent = "0190a8f0-0000-7000-8000-0000000000e5";
+const token = randomBytes(32);
+
+function sql(input: string) {
+  const args = ["compose", "-f", "deploy/dev/compose.yaml", "exec", "-T", "postgres", "psql", "-qAtX", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "waqf_e2e_formulaire"];
+  execFileSync("docker", args, { cwd: path.resolve(__dirname, "../.."), input });
+}
+
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(() => {
+  sql(`INSERT INTO agents (id, email, display_name, role) VALUES ('${agent}', 'dessin@example.org', 'Dessin', 'agent');
+    INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (decode('${createHash("sha256").update(token).digest("hex")}', 'hex'), '${agent}', now() + interval '1 day');`);
+});
+
+test.beforeEach(async ({ context }) => {
+  await context.addCookies([{ name: "__Host-sid", value: token.toString("base64url"), url: "https://localhost:8081", secure: true, httpOnly: true, sameSite: "Strict" }]);
+});
+
+const speak = (context: BrowserContext, lang: string) =>
+  context.addCookies([{ name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true }]);
+
+function listen(page: Page) {
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  return problems;
+}
+
+const box = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())!;
+const zoom = (page: Page) => page.locator("#zoom").textContent().then((text) => Number.parseInt(text!, 10) / 100);
+const inside = async (page: Page, selector: string) => {
+  const [a, b] = [await box(page, "#toile"), await box(page, selector)];
+  return b.x >= a.x - 1 && b.y >= a.y - 1 && b.x + b.width <= a.x + a.width + 1 && b.y + b.height <= a.y + a.height + 1;
+};
+
+/** Chaque lien part du bord d'un bloc, en face d'une ligne, et arrive au bord d'un autre. */
+const loose = (page: Page) => page.evaluate(() => {
+  const near = (a: number, b: number) => Math.abs(a - b) < 2;
+  const scale = document.querySelector<HTMLElement>("#dessin")!.getBoundingClientRect().width / Number(document.querySelector<HTMLElement>("#dessin")!.dataset.width);
+  const rects = (selector: string) => [...document.querySelectorAll(selector)].map((e) => e.getBoundingClientRect());
+  const [heads, rows] = [rects(".bloc-tete"), rects(".bloc li")];
+  const ends = (list: DOMRect[], x: number, y: number) => list.some((r) => near(y, r.y + r.height / 2) && (near(x, r.left) || near(x, r.right)));
+  return [...document.querySelectorAll<SVGPathElement>(".liens path")].filter((p) => {
+    const at = p.getScreenCTM()!;
+    const [from, to] = [p.getPointAtLength(0), p.getPointAtLength(p.getTotalLength())].map((q) => q.matrixTransform(at));
+    return !(ends([...heads, ...rows], from.x, from.y) && ends(heads, to.x, to.y));
+  }).length + (scale > 0 ? 0 : 1);
+});
+
+async function look(page: Page, info: TestInfo, name: string) {
+  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath(`editeur-${name}.png`) });
+}
+
+async function drawn(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
+  const problems = listen(page);
+  await speak(context, lang);
+  for (const [width, height] of [[1440, 900], [390, 740]] as const) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme });
+      await page.goto("/bot");
+      await expect(page.locator("html")).toHaveAttribute("dir", lang === "ar" ? "rtl" : "ltr");
+      expect(await inside(page, "#bloc-1"), "le Début est visible à l'ouverture").toBe(true);
+      expect(await zoom(page)).toBeGreaterThanOrEqual(0.75);
+      expect(await loose(page)).toBe(0);
+      const [start, next] = [await box(page, "#bloc-1"), await box(page, "#bloc-2")];
+      expect(next.x > start.x).toBe(lang === "fr");
+      await look(page, info, `${lang}-${width}-${colorScheme}`);
+    }
+  }
+  expect(problems).toEqual([]);
+}
+
+test("ac_p5_t11_example_drawn_fr_e2e", ({ page, context }, info) => drawn(page, context, info, "fr"));
+test("ac_p5_t11_example_drawn_ar_e2e", ({ page, context }, info) => drawn(page, context, info, "ar"));
+
+test("ac_p5_t11_zoom_move_and_map_e2e", async ({ page }, info) => {
+  const problems = listen(page);
+  await page.goto("/bot");
+  const stage = await box(page, "#toile");
+  const [x, y] = [stage.x + 500, stage.y + 300];
+
+  // Le point sous la souris ne bouge pas quand on zoome dessus.
+  await page.mouse.move(x, y);
+  const under = () => page.evaluate(([x, y]) => {
+    const drawing = document.querySelector<HTMLElement>("#dessin")!;
+    const [r, w] = [drawing.getBoundingClientRect(), Number(drawing.dataset.width)];
+    return [(x! - r.x) * w / r.width, (y! - r.y) * w / r.width];
+  }, [x, y]);
+  const [before, size] = [await under(), await zoom(page)];
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -40);
+  await page.mouse.wheel(0, -40);
+  await page.keyboard.up("Control");
+  await expect.poll(() => zoom(page)).toBeGreaterThan(size * 1.4);
+  const after = await under();
+  expect(Math.hypot(after[0]! - before[0]!, after[1]! - before[1]!)).toBeLessThan(3);
+
+  // Glisser : le dessin suit la souris, sans rien sélectionner.
+  const held = await box(page, "#bloc-2");
+  await page.mouse.down();
+  await page.mouse.move(x - 120, y - 30, { steps: 4 });
+  await page.mouse.up();
+  const moved = await box(page, "#bloc-2");
+  expect(Math.hypot(moved.x - held.x + 120, moved.y - held.y + 30)).toBeLessThan(2);
+  await page.mouse.move(x, y);
+  expect((await box(page, "#bloc-2")).x).toBeCloseTo(moved.x, 0);
+
+  // Au clavier : les flèches font défiler, comme toute page.
+  await page.locator("#toile").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => (await box(page, "#bloc-2")).x).toBeLessThan(moved.x);
+
+  // Bornes, dites par le bouton éteint.
+  const out = page.getByRole("button", { name: "Dézoomer" });
+  while (await out.isEnabled()) await out.click();
+  expect(await zoom(page)).toBe(0.25);
+  await expect(page.locator("#dessin")).toHaveAttribute("data-loin");
+  await look(page, info, "loin");
+  const into = page.getByRole("button", { name: "Zoomer", exact: true });
+  while (await into.isEnabled()) await into.click();
+  expect(await zoom(page)).toBe(2);
+
+  // La carte mène où l'on clique ; elle s'efface quand tout est visible.
+  const map = page.locator("#mini-carte");
+  const last = await box(page, "#mini-carte rect:nth-last-child(2)");
+  await page.mouse.click(last.x + last.width / 2, last.y + last.height / 2);
+  const target = await page.locator(".bloc").last().getAttribute("id");
+  await expect.poll(async () => {
+    const [a, b] = [await box(page, "#toile"), await box(page, `#${target}`)];
+    return b.x < a.x + a.width && b.x + b.width > a.x && b.y < a.y + a.height && b.y + b.height > a.y;
+  }).toBe(true);
+  await page.setViewportSize({ width: 2400, height: 1600 });
+  await page.getByRole("button", { name: "Tout voir" }).click();
+  for (const block of await page.locator(".bloc").all()) expect(await inside(page, `#${await block.getAttribute("id")}`)).toBe(true);
+  await expect(map).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
+test("ac_p5_t11_150_blocks_stay_fluid_e2e", async ({ page }, info) => {
+  const buttons = Array.from({ length: 18 }, (_, i) => ({
+    id: i + 2, type: "buttons", text: { fr: `Question ${i + 2} : que voulez-vous faire avec votre compte aujourd'hui ?` },
+    buttons: Array.from({ length: 8 }, (_, k) => ({ label: { fr: `Choix ${k + 1}` }, next: i * 8 + 3 + k })),
+  }));
+  const ends = Array.from({ length: 131 }, (_, i) => ({ id: i + 20, type: "team" }));
+  const blocks = [{ id: 1, type: "start", next: 2 }, ...buttons, ...ends];
+  const plan = JSON.stringify({ format: 3, flows: [{ id: 1, name: "Grand", kind: "default", blocks }], responses: [] });
+  sql(`INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at) VALUES (1, 3, 0, 200, 2, $plan$${plan}$plan$, '${agent}', now());`);
+  const problems = listen(page);
+  try {
+    await page.goto("/bot");
+    await expect(page.locator(".bloc")).toHaveCount(150);
+    expect(await loose(page)).toBe(0);
+    expect(await inside(page, "#bloc-1")).toBe(true);
+    await look(page, info, "150");
+    // Trop grand pour 25 % : « Tout voir » descend plus bas, et montre vraiment tout.
+    await page.getByRole("button", { name: "Tout voir" }).click();
+    expect(await zoom(page)).toBeLessThan(0.25);
+    for (const id of ["#bloc-1", "#bloc-20", "#bloc-150"]) expect(await inside(page, id)).toBe(true);
+    await look(page, info, "150-tout");
+    await page.reload();
+    // Temps entre deux images pendant un déplacement puis un zoom ; borne large, pour une machine de CI chargée.
+    const median = await page.evaluate(async () => {
+      const stage = document.querySelector("#toile")!;
+      const { x, y } = stage.getBoundingClientRect();
+      const times: number[] = [];
+      let last = performance.now();
+      for (let i = 0; i < 90; i++) {
+        const now = await new Promise<number>(requestAnimationFrame);
+        times.push(now - last);
+        last = now;
+        if (i < 45) stage.scrollBy(14, 6);
+        else stage.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, deltaY: i % 30 < 15 ? 12 : -12, clientX: x + 300, clientY: y + 200, cancelable: true }));
+      }
+      return times.sort((a, b) => a - b)[45]!;
+    });
+    console.log(`150 blocs : ${median.toFixed(1)} ms par image (médiane)`);
+    expect(median).toBeLessThan(50);
+    expect(problems).toEqual([]);
+  } finally {
+    sql("DELETE FROM bot_draft;");
+  }
+});

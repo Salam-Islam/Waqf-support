@@ -1388,3 +1388,23 @@ async fn ac_p5_t3_restore_common_keeps_email() -> R {
     assert_eq!(shown(fr)?, ("Lire ceci.".to_owned(), Some("Bonjour {{contact.prenom}},".to_owned()), false, false));
     Ok(())
 }
+
+/// Titres des réponses que cite le bot (P5-T11) : archivées comprises, une réponse inconnue est absente.
+#[tokio::test]
+async fn ac_p5_t11_titles_of_cited_responses() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let kb = kb(&pool).await?;
+    let [cited, _other] = [
+        create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?,
+        create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?,
+    ];
+    sqlx::query("UPDATE responses SET archived_at = now() WHERE id = $1::uuid")
+        .bind(cited.as_uuid().to_string())
+        .execute(&pool)
+        .await?;
+    let mut conn = pool.acquire().await?;
+    let found = responses::titles(&mut conn, &[ResponseId::parse(KB_UNKNOWN)?, cited, cited]).await?;
+    assert_eq!(found, [(cited, title()?.as_str().to_owned())]);
+    assert_eq!(responses::titles(&mut conn, &[]).await?, []);
+    Ok(())
+}

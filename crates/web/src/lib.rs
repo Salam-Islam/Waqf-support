@@ -19,6 +19,8 @@ mod admin_team_invite;
 mod admin_team_member;
 mod assets;
 mod attachment;
+mod bot_canvas;
+mod bot_editor;
 mod bot_page;
 mod bulletin_reply;
 mod bulletins_page;
@@ -523,6 +525,7 @@ fn build(
             "/responses/{id}/manage",
             post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
+        .route("/bot", get(bot_editor::page))
         .route("/kb", get(help_center::page))
         .route(
             "/kb/bulletins",
