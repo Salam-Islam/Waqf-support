@@ -21,6 +21,7 @@ use web::{BotSource, ContactForm, CsrfKey, IpHashKey, PrivacyUrls, PublicOrigin,
 type R<T = ()> = Result<T, Box<dyn Error>>;
 
 const BOT: &str = "/w/v1/bot";
+const LEAVING: &str = "Quitter cette page effacera ce que vous avez écrit. Appuyez de nouveau pour continuer.";
 const SITE: &str = "https://www.example.org";
 
 fn app(form: bool, bot: BotSource) -> R<Router> {
@@ -302,6 +303,14 @@ async fn ac_p5_t15_question_fields_outside_any_form() -> R {
     // Sans script, chaque question se passe : « Continuer » est un lien, et la page le dit.
     assert_eq!(screens.matches(r#"class="sans-script retard""#).count(), 4);
     assert_eq!(screens.matches(r#" data-tap="r""#).count(), 4);
+    // « Écrire une autre demande » revient au parcours de la même visite.
+    let visited = example(&format!("{BOT}?page=/aide")).await?;
+    assert!(visited.contains(r#"page=%2Faide">Écrire une autre demande</a>"#), "{visited}");
+    // Quitter la page effacerait aussi les réponses ; elles se montrent au-dessus du formulaire.
+    assert!(html.contains(&format!("data-leaving=\"{LEAVING}")) && html.contains(r#"id="joint""#), "{html}");
+    // Le script lit les chiffres de chaque écriture que le domaine lit.
+    let zeros: String = domain::bot::graph::DIGIT_ZEROS.iter().collect();
+    assert!(zeros.starts_with('0') && html.contains(&format!("data-chiffres=\"{zeros}\"")));
     Ok(())
 }
 
