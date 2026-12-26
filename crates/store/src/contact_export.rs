@@ -29,6 +29,7 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::attachments::sha_of;
 use crate::audit;
+use crate::bot_trail;
 use crate::conversation::RepoError;
 use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
 use crate::zip::Archive;
@@ -367,7 +368,14 @@ async fn read(
     }
     let mut conversations = Vec::with_capacity(rows.len());
     for (id, number, row) in rows {
-        conversations.push((id, with(parse(&row)?, "number", number_text(number, prefix)?)?));
+        let given = bot_trail::answers(&mut tx, &id).await?;
+        let given = given.into_iter().map(|answer| {
+            let asked: serde_json::Map<String, Value> =
+                answer.titles.into_iter().map(|(locale, title)| (locale.to_string(), title.into())).collect();
+            json!({ "question": asked, "answer": answer.value, "verified": answer.verified })
+        });
+        let json = with(parse(&row)?, "number", number_text(number, prefix)?)?;
+        conversations.push((id, with(json, "bot_answers", given.collect())?));
     }
     let messages = messages(&mut tx, &ids, prefix, bounds).await?;
     let files = attached(&mut tx, &messages, bounds).await?;

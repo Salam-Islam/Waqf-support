@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
+use domain::bot::graph::joined::Joined;
 use domain::contact_form::{
     ContactMessage, ContactMessageError, DisposableDomains, DomainListError, IdempotencyKey, Refusal, Submission,
 };
@@ -225,6 +226,7 @@ fn proven(challenge: &str) -> Submission {
         locale: Some("ar-MA".to_owned()),
         product: None,
         from: None,
+        joined: Joined::default(),
         trap: String::new(),
         challenge: challenge.to_owned(),
         solution: String::new(),
@@ -285,6 +287,17 @@ fn ac_p5_t4_declared_trail_never_refuses_a_request() {
     assert_eq!(read("001f0203040506ab.1.5.0.b").as_deref(), Some("001f0203040506ab.1.5.0.b"));
     assert_eq!(read("n'importe quoi"), None);
     assert_eq!(admit(|_| ()).unwrap().trail(), None);
+}
+
+/// Les réponses au bot jointes à l'envoi suivent la demande admise, telles que reçues (P5-T15d).
+#[test]
+fn ac_p5_t15_answers_follow_the_admitted_request() {
+    let joined = Joined::parse(Some("r"), [Some((2, "Amina".to_owned()))]);
+    let request = admit(|s| s.joined = joined.clone()).unwrap();
+    assert_eq!(request.joined(), &joined);
+    let given: Vec<_> = request.joined().answers().iter().map(|(id, text)| (id.get(), text.as_str())).collect();
+    assert_eq!(given, [(2, "Amina")]);
+    assert_eq!(admit(|_| ()).unwrap().joined(), &Joined::default());
 }
 
 /// Champ piège rempli, même d'une espace : refus, avant tout calcul sur la preuve.

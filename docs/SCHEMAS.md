@@ -954,7 +954,8 @@ erDiagram
 
 **Bot** (P5-T3a, format 2 depuis P5-T3e, format 3 depuis P5-T15b) : versions en ajout seul, un pointeur (une ligne, créée arrêtée et sans version), les changements en attente
 (une ligne, graphe au format du fichier d'échange, prochains identifiants de bloc `next_id` et de parcours `next_flow`) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte) ;
-les écarts marqués par le dernier retour arrière (P5-T3b4b), qui bloquent la mise en ligne tant qu'il en reste.
+les écarts marqués par le dernier retour arrière (P5-T3b4b), qui bloquent la mise en ligne tant qu'il en reste ;
+les réponses données au bot avant d'écrire une demande (P5-T15d), déclarées par le visiteur.
 
 ```mermaid
 erDiagram
@@ -964,6 +965,8 @@ erDiagram
   agents ||--o{ bot_draft_ops : "auteur"
   bot_versions ||--o{ bot_discarded : "retour qui les marque"
   bot_versions ||--o{ conversations : "parcours suivi"
+  conversations ||--o{ bot_answers : "réponses au bot"
+  bot_versions |o--o{ bot_answers : "questions posées"
   agents ||--o| bot_approvals : "accord en attente"
 
   bot_versions {
@@ -1004,6 +1007,14 @@ erDiagram
     uuid approver_id PK
     bytea content_digest
     timestamptz approved_at
+  }
+  bot_answers {
+    uuid conversation_id PK
+    smallint rank PK
+    bigint version FK
+    bigint question
+    boolean verified
+    text value
   }
   bot_discarded {
     bigint id PK

@@ -410,6 +410,13 @@ bdi { overflow-wrap: anywhere; }
 .change, .changes { padding-inline-start: calc(var(--u9) + var(--u3)); overflow-wrap: anywhere; }
 .changes > summary { cursor: pointer; }
 .changes .change, .changes .day { padding-inline-start: 0; margin-block-start: var(--u3); }
+/* Réponses données au bot avant d'écrire (P5-T15d), en tête du fil, alignées sur le texte des messages. */
+.au-bot { display: flex; flex-direction: column; gap: var(--u2); padding-inline-start: calc(var(--u9) + var(--u3)); color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
+.au-bot :is(h2, p, dl, dd) { margin: 0; }
+.au-bot h2 { color: var(--encre-2); font-size: var(--t-12); font-weight: var(--gras-nom); }
+.au-bot dl { display: flex; flex-direction: column; gap: var(--u2); }
+.au-bot dt { font-size: var(--t-13); }
+.au-bot dd { color: var(--encre); font-size: var(--t-15); line-height: 1.6; white-space: pre-line; }
 /* Message : tous du même côté, initiales puis nom et heure, texte sur un fond : ivoire pour le contact, lapis clair pour
    l'équipe, safran pour une note interne. */
 .message { display: grid; grid-template-columns: var(--u9) minmax(0, 1fr); column-gap: var(--u3); }

@@ -60,6 +60,19 @@ impl Tap {
         };
         Some(letter.to_owned())
     }
+
+    /// Seule l'écriture exacte de [`Tap::code`].
+    pub fn parse(input: &str) -> Option<Self> {
+        let tap = match input {
+            "r" => Self::Received,
+            "p" => Self::Skipped,
+            "d" => Self::DontKnow,
+            "w" => Self::WriteTeam,
+            "s" => Self::Solved,
+            rank => Self::Choice(rank.parse().ok()?),
+        };
+        (tap.code().as_deref() == Some(input)).then_some(tap)
+    }
 }
 
 impl Origin {
@@ -106,6 +119,8 @@ impl Origin {
 pub struct Path {
     pub screen: Screen,
     pub blocks: Vec<BlockId>,
+    /// Questions auxquelles il a répondu : « Continuer », pas « Passer ».
+    pub received: Vec<BlockId>,
 }
 
 impl Path {
@@ -124,27 +139,42 @@ impl Path {
 /// soit la longueur reçue.
 pub fn replay(graph: &Graph, root: FlowId, taps: &[Tap]) -> Option<Path> {
     let first = start(graph, root)?;
-    let mut path = Path { screen: first.screen, blocks: Vec::new() };
+    let mut path = Path { screen: first.screen, blocks: Vec::new(), received: Vec::new() };
     path.reach(first);
     for tap in taps {
         if *tap == Tap::Restart {
             return None;
         }
-        path.reach(step(graph, root, path.screen, *tap)?);
+        let next = step(graph, root, path.screen, *tap)?;
+        if let (Screen::Block(at), Tap::Received) = (path.screen, tap) {
+            path.received.push(at.block);
+        }
+        path.reach(next);
     }
     Some(path)
+}
+
+/// Les questions auxquelles le visiteur a répondu (« Continuer ») sur le chemin `taps`, dans l'ordre. `None` : ce chemin ne
+/// mène pas au formulaire par `origin`.
+pub(super) fn received(graph: &Graph, origin: Origin, taps: &[Tap]) -> Option<Vec<BlockId>> {
+    let path = replay(graph, root(graph, origin)?, taps)?;
+    (path.screen == Screen::Team(origin)).then_some(path.received)
+}
+
+/// Le parcours choisi : celui de l'origine ou, dans un sous-parcours, celui du bloc qui l'appelle.
+fn root(graph: &Graph, origin: Origin) -> Option<FlowId> {
+    let at = origin.at();
+    match at.call {
+        None => Some(at.flow),
+        Some(call) => Some(graph.flows().iter().find(|f| f.blocks.iter().any(|b| b.id == call))?.id),
+    }
 }
 
 /// Les boutons du bot qui mènent au formulaire par `origin`, au plus court, dans l'ordre. `None` : aucun visiteur n'a pu en
 /// venir (origine forgée, ou d'une autre version). Finit : chaque écran n'entre qu'une fois, et une version mise en ligne a
 /// peu d'écrans (`BOT_TABLE_MAX_BYTES`).
 pub fn way(graph: &Graph, origin: Origin) -> Option<Vec<&Texts<Label>>> {
-    let at = origin.at();
-    // Dans un sous-parcours, le parcours choisi est celui du bloc qui l'appelle.
-    let root = match at.call {
-        None => at.flow,
-        Some(call) => graph.flows().iter().find(|f| f.blocks.iter().any(|b| b.id == call))?.id,
-    };
+    let root = root(graph, origin)?;
     let first = start(graph, root)?.screen;
     let mut before: BTreeMap<Screen, Option<(Screen, Tap)>> = BTreeMap::from([(first, None)]);
     let mut todo = vec![first];

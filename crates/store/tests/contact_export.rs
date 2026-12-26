@@ -163,9 +163,13 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
     let room = Room::new()?;
     let numbers: Vec<i64> =
         sqlx::query_scalar("SELECT number FROM conversations ORDER BY contact_id").fetch_all(&pool).await?;
-    testkit::bot::raw_running(&pool).await?;
+    testkit::bot::raw_asking(&pool).await?;
     sqlx::query("UPDATE conversations SET bot_version = 1, bot_from = '1.4.0.b' WHERE number = $1")
         .bind(numbers[0])
+        .execute(&pool)
+        .await?;
+    // Sa réponse au bot (P5-T15d), avec l'intitulé lu dans la version.
+    sqlx::query("UPDATE bot_answers SET version = 1, verified = true WHERE value = 'nadia-prenom'")
         .execute(&pool)
         .await?;
     let done = run(&pool, &BLOBS, &contact(NADIA)?, &room.out(), Bounds::default()).await??;
@@ -194,7 +198,8 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
             }],
             "conversations": [{
                 "number": format!("WS-{}", numbers[0]), "subject": "nadia-sujet", "channel": "email", "status": "open",
-                "language": null, "attributes": {"ville": "nadia-ville"}, "bot_version": 1, "bot_from": "1.4.0.b", "tags": ["horaires"], "created_at": "date",
+                "language": null, "attributes": {"ville": "nadia-ville"}, "bot_version": 1, "bot_from": "1.4.0.b",
+                "bot_answers": [{"question": {"fr": "Votre <prénom> ?"}, "answer": "nadia-prenom", "verified": true}], "tags": ["horaires"], "created_at": "date",
                 "messages": [
                     {"from": "contact", "address": "nadia-perso@example.net", "at": "date", "language": null,
                      "text": "nadia-texte", "raw_email": {"state": "present", "file": "000004.eml"}, "files": [

@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 73] = [
+    let more_objects: [(&str, &str, &str); 74] = [
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
         ("app_rw", "kb_collections", "INSERT SELECT"),
         ("app_rw", "bulletins", "INSERT SELECT"),
@@ -188,6 +188,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Accords d'une deuxième personne (P5-T3c, 0135) : effacés à chaque version ; qui a invité ou promu qui, ajout seul.
         ("app_rw", "bot_approvals", "DELETE INSERT SELECT"),
         ("app_rw", "agent_sponsors", "INSERT SELECT"),
+        // Réponses données au bot (P5-T15d, 0142) : jamais modifiées ; suppression limitée à un contact effacé. Rien pour `app_ro`.
+        ("app_rw", "bot_answers", "DELETE INSERT SELECT"),
         // Brouillons (P1-T12f, 0038) : écrits, remplacés, lus et effacés par l'application seule.
         ("app_rw", "drafts", "DELETE INSERT SELECT"),
         ("app_rw", "reply_actions", "INSERT SELECT"),
@@ -397,7 +399,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_ro", "conversations", "SELECT", reportable.to_string()),
         // Chiffres (P2-T6c, 0136) : le titre d'une réponse type, écrit par l'équipe ; jamais son texte.
         ("app_ro", "responses", "SELECT", "id title archived_at".to_string()),
-        ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at bot_version bot_from {mutable}")),
+        ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at bot_version bot_from bot_answers_lost {mutable}")),
         // `confirmed_email` : adresse du formulaire confirmée par le lien de suivi (P3-T3a, 0112) ; `disowned_at` : reniée par ce lien (0117).
         ("app_rw", "conversations", "UPDATE", format!("{mutable} confirmed_email disowned_at")),
         ("app_rw", "messages", "UPDATE", "delivery body_text body_new_text body_html_clean language".to_string()),

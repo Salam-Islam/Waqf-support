@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use domain::auth::AuthservId;
+use domain::bot::graph::joined::Joined;
 use domain::contact_form::{DisposableDomains, IdempotencyKey, Submission};
 use domain::ids::MailboxId;
 use domain::mailbox::{MailFolder, SecretName, UidValidity};
@@ -585,6 +586,7 @@ impl Fixture {
             locale: Some("fr".to_owned()),
             product: None,
             from: None,
+            joined: Joined::default(),
             trap: String::new(),
             challenge: issue([n; 16], Difficulty::default(), now, &Easy)?,
             solution: "0".to_owned(),

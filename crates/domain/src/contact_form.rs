@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 use crate::authz::CanIngest;
+use crate::bot::graph::joined::Joined;
 use crate::bot::graph::trail::Trail;
 use crate::catalogue::CatalogueCode;
 use crate::conversation::DomainError;
@@ -139,6 +140,8 @@ pub struct Submission {
     pub product: Option<String>,
     /// Parcours du bot suivi avant d'écrire ([`Trail`]) ; mal écrit, il est inconnu.
     pub from: Option<String>,
+    /// Sorties prises dans le bot et réponses du visiteur : elles ne font jamais refuser la demande.
+    pub joined: Joined,
     /// Champ caché du formulaire, vide chez une vraie personne.
     pub trap: String,
     pub challenge: String,
@@ -164,7 +167,7 @@ impl Submission {
         let locale = self.locale.as_deref().and_then(|l| Locale::parse(l).ok());
         let product = self.product.as_deref().and_then(|p| CatalogueCode::parse(p).ok());
         let trail = self.from.as_deref().and_then(Trail::parse);
-        Ok(AdmittedRequest { email, message, locale, product, trail, proof })
+        Ok(AdmittedRequest { email, message, locale, product, trail, joined: self.joined.clone(), proof })
     }
 }
 
@@ -177,6 +180,7 @@ pub struct AdmittedRequest {
     locale: Option<Locale>,
     product: Option<CatalogueCode>,
     trail: Option<Trail>,
+    joined: Joined,
     proof: SolvedChallenge,
 }
 
@@ -202,6 +206,11 @@ impl AdmittedRequest {
     /// Parcours du bot déclaré ; la version peut être inconnue ou trop ancienne.
     pub fn trail(&self) -> Option<&Trail> {
         self.trail.as_ref()
+    }
+
+    /// Réponses données au bot, pas encore vérifiées.
+    pub fn joined(&self) -> &Joined {
+        &self.joined
     }
 
     pub fn proof(&self) -> &SolvedChallenge {

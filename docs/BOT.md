@@ -145,7 +145,8 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_approvals` | Dernier accord de chaque approbateur : empreinte approuvée, date (migration 0135) | Un accord vaut pour une empreinte, 7 jours au plus ; vidée à chaque nouvelle version |
 | `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
 | `bot_reviews` | Revues mensuelles closes | |
-| `conversations` | Dernier bloc et version suivie (`bot_from`, `bot_version`, migration 0141 ; remplacent `bot_path`) | Écrits à la création, jamais modifiés |
+| `conversations` | Dernier bloc et version suivie (`bot_from`, `bot_version`, migration 0141 ; remplacent `bot_path`) ; `bot_answers_lost` : une réponse n'a pas pu être lue (0142) | Écrits à la création, jamais modifiés |
+| `bot_answers` | Réponses données au bot avant d'écrire : question, valeur, version, vérifiée ou non (migration 0142, §17) | Écrites à la création de la demande, jamais modifiées ; supprimées avec l'effacement du contact |
 | `bot_stats_daily` | Jour, version, langue, canal, sujet, événement, nombre | Ni heure, ni adresse, ni identifiant ; purge à 25 mois |
 
 Ces tables remplacent la table `bot_trees` prévue jusqu'ici. « En ligne » n'est pas un état écrit dans la version : c'est le pointeur ; une
@@ -536,9 +537,10 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 ### Réponses du visiteur
 
 - **Existe** (P5-T15c, `web::bot_page`, `waqf-parcours.js`) : les champs, « Continuer » et « Passer », la recopie dans les textes, la suite des
-  sorties, la liste au-dessus du formulaire avec « Retirer », l'avertissement de sortie, l'envoi avec la demande. **Prévu** (P5-T15d) : tout ce que
-  le serveur en fait ; d'ici là, il admet ces champs et n'en garde rien, et un bot
-  qui pose une question ne se met pas en ligne (`store::bot_review` : relu sans erreur, mais sans empreinte).
+  sorties, la liste au-dessus du formulaire avec « Retirer », l'avertissement de sortie, l'envoi avec la demande.
+- **Existe** (P5-T15d, `domain::bot::graph::joined`, `store::bot_trail`, table `bot_answers`) : ce que le serveur en fait. Version encore admise
+  (§9) : la suite des sorties est rejouée et doit finir au bloc déclaré ; seules restent les questions répondues sur ce chemin, chaque valeur lue
+  selon son type. Le reste est écarté et l'agent le sait. Une question répondue dont la valeur manque est normale : la personne l'a retirée.
 - Avant l'envoi, elles n'existent que dans la page. Une ligne le dit sous chaque question.
 - Une question a **une seule valeur**, recopiée dans tous les écrans dépliés où elle paraît ; l'`id` d'un champ vient du rang de l'écran.
 - Champs hors de tout formulaire, `autocomplete` éteint : Entrée vaut « Continuer », et rien ne peut finir dans une adresse. « Continuer » refuse un
@@ -550,13 +552,13 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
   branche quittée ne partent pas.
 - Quitter la page ou changer de langue avec des réponses tapées avertit, comme le formulaire le fait pour le message.
 - À l'envoi, le formulaire les montre ; la personne peut en retirer une. Elles comptent dans l'empreinte qui reconnaît un renvoi.
-- L'agent les voit en tête de la demande, « déclarées par le visiteur », comme du texte. Elles suivent la demande : anonymisation, effacement
-  d'un contact, export d'une personne, export complet.
+- L'agent les voit en tête de la demande, « déclarées par le visiteur », comme du texte. Elles suivent la demande : anonymisation (**Prévu**, P2-T8b5), effacement
+  d'un contact, export d'une personne, export complet. La base garde le numéro de la question, jamais son intitulé, lu dans la version.
 - Jamais dans un journal, un compteur, une adresse, un email d'alerte ni l'objet de la demande.
 - Une réponse refusée par le serveur ne bloque pas la demande : elle est écartée, et l'agent voit « une réponse n'a pas pu être lue ».
 - Bot arrêté ou version remplacée depuis plus de 24 heures pendant la visite : les réponses arrivent quand même, comme texte « non vérifié », dans
-  les mêmes bornes, sans étiquette.
-- Version caviardée depuis : la valeur reste, l'intitulé devient « question effacée ».
+  les mêmes bornes (5 réponses, 1 000 caractères), sans étiquette. De même si la page n'a pas dit de version connue (bot d'exemple).
+- Version caviardée depuis, ou inconnue : la valeur reste, l'intitulé devient « question effacée ou inconnue ».
 
 ### Listes sans demande
 

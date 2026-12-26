@@ -945,6 +945,8 @@ pub const BOT_PATH_SCREENS_MAX: usize = 12;
 pub const BOT_PATH_BLOCKS_MAX: usize = 40;
 /// Questions au visiteur sur un chemin, sous-parcours dépliés (BOT §17).
 pub const BOT_PATH_QUESTIONS_MAX: usize = 5;
+/// Sorties prises jusqu'au formulaire, jointes à la demande : une par écran, plus celle de l'écran « C'est réglé ».
+pub const BOT_PATH_TAPS_MAX: usize = BOT_PATH_SCREENS_MAX + 1;
 /// Nom d'une réponse du visiteur, vu de l'équipe, en caractères.
 pub const BOT_ANSWER_NAME_MAX_CHARS: usize = 30;
 /// Réponse du visiteur, en caractères au plus : texte court, texte long, nombre ou identifiant (en chiffres).

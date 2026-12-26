@@ -108,10 +108,6 @@ fn content(
     state: &Served,
     cited: Vec<CitedResponse>,
 ) -> Result<(Stored, ContentDigest), BotStoreError> {
-    // Le serveur ne garde pas encore les réponses des visiteurs (P5-T15d) : une question en ligne les perdrait.
-    if draft.graph().flows().iter().flat_map(|f| &f.blocks).any(|b| matches!(b.kind, BlockKind::Question { .. })) {
-        return Err(BotStoreError::NotReady);
-    }
     let done = ready_graph(draft.graph(), state).map_err(|_| BotStoreError::NotReady)?;
     let served = done.served();
     let exchange = GraphExchange::new(draft.clone(), cited).map_err(|_| BotStoreError::Corrupt)?;

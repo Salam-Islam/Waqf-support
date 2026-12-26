@@ -398,6 +398,7 @@ fn ac_p5_t15_path_limits() {
         (limits::BOT_PATH_SCREENS_MAX, limits::BOT_PATH_BLOCKS_MAX, limits::BOT_PATH_SCREENS_ADVICE),
         (12, 40, 6)
     );
+    assert_eq!(limits::BOT_PATH_TAPS_MAX, 13);
 }
 
 /// P2-T34 : l'association de la politique de confidentialité.

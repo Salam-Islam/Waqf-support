@@ -17,6 +17,7 @@ use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use domain::richtext::{Block, Inline, authored_blocks, blocks};
 use domain::tag::TagLabels;
 use domain::{ConversationNumber, MessageId, Timestamp, limits};
+use store::bot_trail::GivenAnswer;
 use store::conversation::RepoError;
 use store::inbox::{self, AddressRequests, MessageRow, OtherRequest};
 use store::sessions::Activity;
@@ -221,6 +222,12 @@ struct ConversationPage<'a> {
     product: Option<String>,
     /// Parcours du bot déclaré par le visiteur (P5-T4c2) : les boutons choisis, puis le bouton fixe par lequel il est venu écrire.
     bot: Option<Vec<(String, String)>>,
+    /// Réponses données au bot, déclarées par le visiteur (P5-T15d).
+    given: Vec<Given>,
+    /// Bot arrêté ou version remplacée pendant la visite.
+    given_unverified: bool,
+    /// Une réponse au bot au moins n'a pas pu être lue.
+    given_lost: bool,
     messages: Vec<Message>,
     /// Événements après le dernier message affiché (P2-T30).
     trailing: Run,
@@ -304,6 +311,22 @@ struct TagChip {
 /// Libellé de l'étiquette dans la langue de l'agent (français par défaut).
 pub(crate) fn tag_label(tag: &CatalogueTag, lang: &str) -> String {
     label_in(&tag.labels, lang).to_owned()
+}
+
+/// Une réponse donnée au bot, comme du texte.
+struct Given {
+    /// Langue et intitulé de la question ; `None` : question effacée ou inconnue.
+    title: Option<(String, String)>,
+    value: String,
+}
+
+fn given(tr: &i18n::Tr<'_>, answer: &GivenAnswer) -> Given {
+    let own = answer.titles.iter().find(|(locale, _)| locale.as_str() == tr.lang());
+    let title = own.or(answer.titles.first());
+    Given {
+        title: title.map(|(locale, title)| (locale.as_str().to_owned(), neutralize_bidi(title))),
+        value: answer.value.split('\n').map(neutralize_bidi).collect::<Vec<_>>().join("\n"),
+    }
 }
 
 /// Les boutons choisis, dans la langue de l'agent si la version la sert, puis le bouton fixe s'il y en a un : (langue, texte).
@@ -521,9 +544,14 @@ pub(crate) async fn page(
             Some((version, from)) => store::bot_trail::read(&mut conn, *version, from).await?,
             None => None,
         };
-        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed, draft, files, attached, bot)))
+        // Seule une demande du formulaire en a.
+        let told = match page.as_ref().filter(|page| page.head.from_form) {
+            Some(page) => store::bot_trail::answers(&mut conn, &page.head.id).await?,
+            None => Vec::new(),
+        };
+        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed, draft, files, attached, bot, told)))
     };
-    let (page, agents, recent, catalogue, posed, draft, files, attached, bot) = match found.await {
+    let (page, agents, recent, catalogue, posed, draft, files, attached, bot, told) = match found.await {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -716,6 +744,7 @@ pub(crate) async fn page(
             })
         });
         let bot = bot.as_ref().map(|(labels, origin)| bot_way(&tr, labels, *origin));
+        let given = told.iter().map(|answer| given(&tr, answer)).collect();
         let mut screen = screen;
         screen.localise(&tr);
         let lang = tr.lang().to_owned();
@@ -742,6 +771,9 @@ pub(crate) async fn page(
             }),
             product,
             bot,
+            given,
+            given_unverified: told.iter().any(|answer| !answer.verified),
+            given_lost: head.bot_answers_lost,
             recent,
             others_open,
             others_open_total,

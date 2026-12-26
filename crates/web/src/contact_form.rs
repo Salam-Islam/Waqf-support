@@ -20,6 +20,7 @@ use axum::http::header::ORIGIN;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::audit::IpHash;
+use domain::bot::graph::joined::Joined;
 use domain::contact_files::{AnnouncedFiles, ContactFile, FilesError};
 use domain::contact_form::{
     AdmittedRequest, ContactMessageError, DisposableDomains, IdempotencyKey, Refusal, Submission,
@@ -29,7 +30,7 @@ use domain::proof_of_work::{Difficulty, issue};
 use domain::{EmailAddress, Timestamp, limits};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
-use serde_json::json;
+use serde_json::{Value, json};
 use store::contact_form::Creation;
 use store::conversation::RepoError;
 use url::Url;
@@ -351,7 +352,7 @@ struct Sent {
     /// Parcours du bot suivi avant d'écrire (P5-T4c2), absent si la personne n'en vient pas.
     #[serde(default)]
     from: Option<String>,
-    /// Sorties prises dans le parcours et réponses du visiteur (P5-T15c). Admises, pas encore gardées : P5-T15d les lira.
+    /// Lus à part, par `joined` : mal écrits, même en JSON, ils ne font pas refuser la demande.
     #[serde(default, rename = "path")]
     _path: IgnoredAny,
     #[serde(default, rename = "answers")]
@@ -364,6 +365,34 @@ struct Sent {
     /// Fichiers dont les contenus suivent, dans cet ordre.
     #[serde(default)]
     files: Vec<Announced>,
+}
+
+/// Sorties prises dans le parcours et réponses du visiteur (P5-T15), de toute forme.
+#[derive(Deserialize)]
+struct Journey {
+    #[serde(default)]
+    path: Value,
+    #[serde(default)]
+    answers: Value,
+}
+
+/// Une réponse au bot : numéro de la question, et saisie.
+#[derive(Deserialize)]
+struct Answered {
+    question: u32,
+    value: String,
+}
+
+fn joined(json: &[u8]) -> Joined {
+    // `IgnoredAny` saute ce que `Value` refuse (demi-caractère, nombre immense, imbrication) : une réponse perdue, pas la demande.
+    let Ok(Journey { path, answers }) = serde_json::from_slice(json) else { return Joined::parse(None, [None]) };
+    let answers = match answers {
+        Value::Null => Vec::new(),
+        Value::Array(answers) => answers,
+        other => vec![other],
+    };
+    let read = |answer| serde_json::from_value(answer).ok().map(|Answered { question, value }| (question, value));
+    Joined::parse(path.as_str(), answers.into_iter().map(read))
 }
 
 #[derive(Deserialize)]
@@ -463,7 +492,8 @@ async fn admit(
     let key = headers.get(IDEMPOTENCY_KEY).and_then(|v| v.to_str().ok()).ok_or(No::Refused)?;
     let key = IdempotencyKey::parse(key).map_err(|_| No::Refused)?;
     let Sent { email, message, locale, product, from, website: trap, challenge, solution, files, .. } = sent;
-    let submission = Submission { email, message, locale, product, from, trap, challenge, solution };
+    let joined = joined(&json);
+    let submission = Submission { email, message, locale, product, from, joined, trap, challenge, solution };
     let request = submission.admit(&desk.form.disposable, &desk.key)?;
     let files = AnnouncedFiles::parse(files.into_iter().map(|Announced { name, size }| (name, size)).collect())?;
     if files.is_empty() && !start.is_empty() {

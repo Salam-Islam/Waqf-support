@@ -1,5 +1,7 @@
 // P5-T4a, P5-T15c : le parcours du bot d'exemple dans un vrai navigateur : la feuille de style montre un écran à la fois, le
 // bouton Retour revient au précédent, les réponses du visiteur restent dans la page jusqu'à l'envoi. Les textes viennent de docs/bot-exemple.json.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
@@ -457,4 +459,49 @@ test("ac_p5_t15_host_cannot_count_keystrokes", async ({ page }) => {
   await shown.getByRole("link", { name: asked.fr.next, exact: true }).click();
   await shown.locator("[data-question]").pressSequentially("Idée");
   expect(await page.evaluate(() => (window as unknown as { words: string[] }).words)).toEqual(["waqf-accueil", "waqf-prete"]);
+});
+
+const psql = ["compose", "-f", "deploy/dev/compose.yaml", "exec", "-T", "postgres", "psql", "-qAtX", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "waqf_e2e_formulaire"];
+const sql = (input: string) => execFileSync("docker", psql, { cwd: join(__dirname, "../.."), input }).toString().trim();
+
+// AC-BOT-20 : ce que l'agent lit en tête de la demande : réponses vérifiées avec leur question, puis réponses non vérifiées.
+test("ac_p5_t15_agent_reads_the_answers", async ({ browser }, info) => {
+  const token = Buffer.alloc(32, 0xa5); // jeton de test, empreinte comme en production
+  const texts = JSON.stringify({ format: 3, flows: [{ id: 1, name: "Accueil", kind: "default", blocks: [
+    { id: 1, type: "start", next: 2 },
+    { id: 2, type: "question", text: { ar: "ما اسمكم الأول؟", fr: "Quel est votre prénom ?" }, name: "Prénom", answer: "short_text", fallback: {}, received: 3 },
+    { id: 3, type: "question", text: { ar: "مرحبًا، {{2}}. ما فكرتكم؟", fr: "Bienvenue, {{2}}. Quelle est votre idée ?" }, name: "Idée", answer: "long_text", fallback: {}, received: 4 },
+    { id: 4, type: "team" }] }], responses: [] });
+  const [verified, unverified] = sql(`
+    INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, created_at)
+      VALUES (1, 'first', '{ar,fr}', $t$${texts}$t$, sha256('contenu'), sha256('version'), to_timestamp(0));
+    WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('lecture-bot@example.org', 'Aïcha', 'agent') RETURNING id)
+      INSERT INTO sessions (id_hash, agent_id, expires_at) SELECT decode('${createHash("sha256").update(token).digest("hex")}', 'hex'), id, now() + interval '1 day' FROM a;
+    WITH p AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+         c AS (INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, bot_version, bot_from, bot_answers_lost)
+               SELECT p.id, m.id, 'widget', s.subject, 'open', now(), s.version, s.bot_from, s.lost
+               FROM p, mailboxes m, (VALUES ('Lecture bot 1', 1, '1.4.0.b', false), ('Lecture bot 2', NULL, NULL, true)) AS s (subject, version, bot_from, lost)
+               RETURNING id, contact_id, bot_version),
+         t AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) SELECT id, 'inbound', contact_id, 'Bonjour, voici mon idée.' FROM c)
+      INSERT INTO bot_answers (conversation_id, rank, version, question, verified, value)
+        SELECT c.id, v.rank, c.bot_version, v.question, c.bot_version IS NOT NULL, v.value
+        FROM c, (VALUES (1, 2, '<b>Amina</b>'), (2, 3, E'Un rappel\\navant la prière')) AS v (rank, question, value);
+    SELECT number FROM conversations WHERE subject LIKE 'Lecture bot %' ORDER BY subject`).split("\n");
+  for (const [lang, width, colorScheme] of [["fr", 1440, "light"], ["ar", 1440, "light"], ["fr", 1440, "dark"], ["ar", 390, "dark"], ["fr", 390, "light"]] as const) {
+    const context = await browser.newContext({ baseURL: info.project.use.baseURL, locale: lang, colorScheme, viewport: { width, height: 900 }, extraHTTPHeaders: { "Accept-Language": lang } });
+    await context.addCookies([{ name: "__Host-sid", value: token.toString("base64url"), domain: "localhost", path: "/", secure: true, httpOnly: true, sameSite: "Lax" }]);
+    const page = await context.newPage();
+    const answers = page.locator(".au-bot");
+    for (const [name, number] of [["verifiees", verified], ["non-verifiees", unverified]] as const) {
+      await page.goto(`/c/WS-${number}`);
+      await expect(answers.getByRole("definition")).toHaveCount(2);
+      expect(await answers.getByRole("definition").allInnerTexts()).toEqual(["<b>Amina</b>", "Un rappel\navant la prière"]);
+      await expect(answers.locator("dd b")).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+      await page.screenshot({ path: info.outputPath(`agent-${lang}-${width}-${colorScheme}-${name}.png`) });
+    }
+    await expect(answers).toContainText(lang === "fr" ? "Question effacée ou inconnue" : "الروبوت");
+    await context.close();
+  }
 });

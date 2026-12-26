@@ -36,6 +36,8 @@ INSERT INTO conversations (id, contact_id, mailbox_id, channel, status, status_s
    'email', 'open', now(), 'nadia-sujet', '{\"ville\": \"nadia-ville\"}'),
   ('0190a8f0-0000-7000-8000-0000000000d2', '0190a8f0-0000-7000-8000-0000000000c2', '0190a8f0-0000-7000-8000-0000000000b1',
    'email', 'open', now(), 'karim-sujet', '{}');
+INSERT INTO bot_answers (conversation_id, rank, question, verified, value) VALUES
+  ('0190a8f0-0000-7000-8000-0000000000d1', 1, 2, false, 'nadia-prenom'), ('0190a8f0-0000-7000-8000-0000000000d2', 1, 2, false, 'karim-prenom');
 UPDATE conversations SET confirmed_email = 'nadia-perso@example.net' WHERE id = '0190a8f0-0000-7000-8000-0000000000d1';
 INSERT INTO inbound_emails (id, mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes) VALUES
   ('0190a8f0-0000-7000-8000-000000000101', '0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 1, 1, 'stored', decode(repeat('01', 32), 'hex'), 100),

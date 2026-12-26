@@ -30,6 +30,7 @@ async fn ac_p2_t8b_inv7_detector_finds_every_trace() -> TestResult {
     store_files(&dir)?;
     let nadia_tables = [
         "public.attachments",
+        "public.bot_answers",
         "public.contact_emails",
         "public.contacts",
         "public.conversations",
@@ -50,6 +51,7 @@ async fn ac_p2_t8b_inv7_detector_finds_every_trace() -> TestResult {
     karim.sort();
     let mut expected: Vec<String> = [
         "public.attachments",
+        "public.bot_answers",
         "public.contact_emails",
         "public.contacts",
         "public.conversations",

@@ -178,7 +178,7 @@ fn joined() -> Graph {
 
 #[cfg(test)]
 fn replayed(taps: &[Tap]) -> Option<(Screen, Vec<u32>)> {
-    let Path { screen, blocks } = replay(&joined(), FlowId::new(1).unwrap(), taps)?;
+    let Path { screen, blocks, .. } = replay(&joined(), FlowId::new(1).unwrap(), taps)?;
     Some((screen, blocks.into_iter().map(BlockId::get).collect()))
 }
 

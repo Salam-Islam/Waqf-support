@@ -1,32 +1,81 @@
-//! Parcours du bot joint à une demande du formulaire (P5-T4c2, F-BOT-4, BOT §9) : jugé à la création, relu pour l'agent. La base
-//! garde la version et le dernier bloc, jamais un texte.
+//! Parcours du bot joint à une demande du formulaire (P5-T4c2, F-BOT-4, BOT §9) et réponses du visiteur (P5-T15d, F-BOT-14, BOT
+//! §17) : jugés à la création, relus pour l'agent et pour l'export d'une personne. Du bot, la base garde la version, le dernier
+//! bloc et le numéro des questions, jamais un texte.
 
-use domain::bot::graph::trail::{Trail, way};
+use domain::bot::graph::joined::{Told, asked_as};
+use domain::bot::graph::trail::way;
 use domain::bot::graph::walk::Origin;
+use domain::bot::graph::{BlockId, Graph};
 use domain::bot::{Label, Texts};
-use domain::{Timestamp, limits};
+use domain::contact_form::AdmittedRequest;
+use domain::{Locale, Timestamp, limits};
 use kb::bot_format;
 use sqlx::{PgConnection, PgPool};
 
 use crate::conversation::RepoError;
 
-/// Le numéro de la version suivie, si le bot est en marche, si c'est sa version ou une version remplacée depuis moins de
-/// `BOT_TRAIL_KEPT`, et si un visiteur a pu y écrire depuis ce bloc. `None` : forgé ou périmé, la demande s'en passe.
-pub(crate) async fn followed(pool: &PgPool, trail: &Trail, now: Timestamp) -> Result<Option<i64>, RepoError> {
+/// Ce qu'une demande garde du bot.
+#[derive(Default)]
+pub(crate) struct Judged {
+    /// Version suivie, en service, si un visiteur a pu y écrire depuis le bloc déclaré ; `None` : parcours forgé ou périmé.
+    pub followed: Option<i64>,
+    /// Version que la page désigne, en service ou non : les intitulés s'y lisent.
+    pub version: Option<i64>,
+    /// Les réponses ont été jugées sur leur version.
+    pub verified: bool,
+    pub told: Told,
+}
+
+/// Une version est en service si le bot est en marche et si elle est la sienne, ou remplacée depuis moins de `BOT_TRAIL_KEPT`.
+/// Hors service, ou illisible : pas de parcours, et des réponses « non vérifiées ». Rien ici ne fait refuser la demande.
+pub(crate) async fn judge(pool: &PgPool, request: &AdmittedRequest, now: Timestamp) -> Result<Judged, RepoError> {
+    let joined = request.joined();
+    let unverified = |version| Judged { version, told: joined.unverified(), ..Judged::default() };
+    let Some(trail) = request.trail() else { return Ok(unverified(None)) };
     let since = now.checked_sub(limits::BOT_TRAIL_KEPT).map_err(|_| RepoError::Corrupt)?;
     // Une version est remplacée quand la suivante est créée : retour arrière compris, les numéros se suivent.
-    let found: Option<(i64, String)> = sqlx::query_as(
-        "SELECT v.number, v.texts FROM bot_versions v LEFT JOIN bot_versions n ON n.number = v.number + 1
-         WHERE EXISTS (SELECT 1 FROM bot_live WHERE id = 1 AND state = 'running') AND v.redacted_at IS NULL AND substr(v.record_digest, 1, 8) = $1
-           AND (n.number IS NULL OR n.created_at > 'epoch'::timestamptz + $2::bigint * interval '1 microsecond')
-         ORDER BY v.number DESC LIMIT 1",
+    let found: Option<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT v.number, CASE WHEN v.redacted_at IS NULL AND EXISTS (SELECT 1 FROM bot_live WHERE id = 1 AND state = 'running')
+             AND (n.number IS NULL OR n.created_at > 'epoch'::timestamptz + $2::bigint * interval '1 microsecond') THEN v.texts END
+         FROM bot_versions v LEFT JOIN bot_versions n ON n.number = v.number + 1
+         WHERE substr(v.record_digest, 1, 8) = $1 ORDER BY v.number DESC LIMIT 1",
     )
     .bind(trail.version.as_bytes())
     .bind(since.as_unix_micros())
     .fetch_optional(pool)
     .await?;
-    let Some((number, texts)) = found else { return Ok(None) };
-    Ok(choices(texts, trail.origin).await.map(|_| number))
+    let Some((number, texts)) = found else { return Ok(unverified(None)) };
+    let Some(texts) = texts else { return Ok(unverified(Some(number))) };
+    let (origin, sent) = (trail.origin, joined.clone());
+    let judged = in_graph(texts, move |graph| Judged {
+        followed: way(graph, origin).map(|_| number),
+        version: Some(number),
+        verified: true,
+        told: sent.check(graph, origin),
+    });
+    Ok(judged.await.unwrap_or_else(|| unverified(Some(number))))
+}
+
+/// Écrit les réponses de la demande qui vient d'être créée.
+pub(crate) async fn insert(tx: &mut PgConnection, conversation: &str, judged: &Judged) -> Result<(), RepoError> {
+    let (questions, values): (Vec<i64>, Vec<&str>) =
+        judged.told.answers.iter().map(|(id, value)| (i64::from(id.get()), value.as_str())).unzip();
+    if questions.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO bot_answers (conversation_id, rank, version, question, verified, value)
+         SELECT $1::uuid, a.rank, $2, a.question, $3, a.value
+         FROM unnest($4::bigint[], $5::text[]) WITH ORDINALITY AS a (question, value, rank)",
+    )
+    .bind(conversation)
+    .bind(judged.version)
+    .bind(judged.verified)
+    .bind(questions)
+    .bind(values)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// Boutons choisis par le visiteur, dans l'ordre et dans chaque langue servie, et d'où il est venu écrire. `None` : version
@@ -36,20 +85,66 @@ pub async fn read(
     version: i64,
     from: &str,
 ) -> Result<Option<(Vec<Texts<Label>>, Origin)>, RepoError> {
-    let texts: Option<String> =
-        sqlx::query_scalar("SELECT texts FROM bot_versions WHERE number = $1 AND redacted_at IS NULL")
-            .bind(version)
-            .fetch_optional(conn)
-            .await?;
-    let Some((texts, origin)) = texts.zip(Origin::parse(from)) else { return Ok(None) };
-    Ok(choices(texts, origin).await.map(|labels| (labels, origin)))
+    let Some((texts, origin)) = texts(conn, version).await?.zip(Origin::parse(from)) else { return Ok(None) };
+    let labels =
+        in_graph(texts, move |graph| way(graph, origin).map(|labels| labels.into_iter().cloned().collect::<Vec<_>>()));
+    Ok(labels.await.flatten().map(|labels| (labels, origin)))
 }
 
-/// [`way`] dans le graphe d'une version (jusqu'à 4 Mio à lire), hors du fil des requêtes ; les liens des réponses ne servent pas.
-async fn choices(texts: String, origin: Origin) -> Option<Vec<Texts<Label>>> {
+/// Une réponse donnée au bot, déclarée par le visiteur. Pas de `Debug` : donnée personnelle.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GivenAnswer {
+    /// L'intitulé que le visiteur a lu, dans chaque langue de la version ; vide : question effacée, ou version inconnue.
+    pub titles: Vec<(Locale, String)>,
+    pub value: String,
+    /// Faux : bot arrêté ou version remplacée pendant la visite, la valeur est gardée telle quelle.
+    pub verified: bool,
+}
+
+/// Les réponses données au bot avant cette demande, dans l'ordre du parcours.
+pub async fn answers(conn: &mut PgConnection, conversation: &str) -> Result<Vec<GivenAnswer>, RepoError> {
+    let rows: Vec<(Option<i64>, i64, bool, String)> = sqlx::query_as(
+        "SELECT version, question, verified, value FROM bot_answers WHERE conversation_id = $1::uuid ORDER BY rank",
+    )
+    .bind(conversation)
+    .fetch_all(&mut *conn)
+    .await?;
+    let question = |id: i64| u32::try_from(id).ok().and_then(|id| BlockId::new(id).ok()).ok_or(RepoError::Corrupt);
+    let given: Vec<(BlockId, String)> =
+        rows.iter().map(|(_, id, _, value)| Ok((question(*id)?, value.clone()))).collect::<Result<_, RepoError>>()?;
+    // Écrites ensemble : une seule version pour toutes.
+    let texts = match rows.first() {
+        Some((Some(version), ..)) => texts(conn, *version).await?,
+        _ => None,
+    };
+    let titles = match texts {
+        Some(texts) => {
+            let titled = move |graph: &Graph| {
+                given.iter().map(|(id, _)| asked_as(graph, *id, &given).unwrap_or_default()).collect::<Vec<_>>()
+            };
+            in_graph(texts, titled).await.unwrap_or_default()
+        }
+        None => Vec::new(),
+    };
+    let mut titles = titles.into_iter();
+    let shown = |(_, _, verified, value)| GivenAnswer { titles: titles.next().unwrap_or_default(), value, verified };
+    Ok(rows.into_iter().map(shown).collect())
+}
+
+/// Les textes d'une version, sauf caviardée.
+async fn texts(conn: &mut PgConnection, version: i64) -> Result<Option<String>, RepoError> {
+    Ok(sqlx::query_scalar("SELECT texts FROM bot_versions WHERE number = $1 AND redacted_at IS NULL")
+        .bind(version)
+        .fetch_optional(conn)
+        .await?)
+}
+
+/// `read` sur le graphe d'une version (jusqu'à 4 Mio à lire), hors du fil des requêtes ; les liens des réponses ne servent pas.
+/// `None` : illisible.
+async fn in_graph<T: Send + 'static>(texts: String, read: impl FnOnce(&Graph) -> T + Send + 'static) -> Option<T> {
     let read = move || {
         let (graph, ..) = bot_format::read_graph_for_compare(texts.as_bytes()).ok()?;
-        way(&graph, origin).map(|labels| labels.into_iter().cloned().collect())
+        Some(read(&graph))
     };
     tokio::task::spawn_blocking(read).await.ok().flatten()
 }
