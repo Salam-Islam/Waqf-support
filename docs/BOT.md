@@ -501,25 +501,38 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 | Classer la demande | Étiquette, thème, produit ou priorité (la répartition suit l'étiquette, F-COLLAB-6) | Rien |
 | Aller à, Fin de sous-parcours | §16 | Rien |
 
-- **Bien formé** : 5 questions au plus sur un chemin ; nom de réponse de 30 caractères, unique dans le bot ; texte court de 120 caractères,
+- **Bien formé** : 12 écrans et 40 blocs au plus sur un chemin (remplace les 12 blocs de la §16) ; 5 questions au plus sur un chemin, chacune
+  posée une seule fois, sous-parcours dépliés ; nom de réponse de 30 caractères, unique dans le bot ; texte court de 120 caractères,
   texte long de 1 000, email comme au formulaire, nombre et identifiant de 10 chiffres, dans toutes les écritures de chiffres.
 - **Prêt** : un bloc « Ajouter à une liste » vient après une question au moins, et sa liste n'est pas archivée ; une réponse n'est insérée que dans un bloc placé après sa question ; image copiée et saine, décrite dans chaque langue servie ;
   article publié dans chaque langue servie ; lien dans la liste du jour.
 - Un texte cite une réponse par le numéro de sa question, jamais par son nom : renommer ne casse rien.
 - Si un chemin arrive au texte sans passer par la question, ou si la question est passée, le mot de remplacement s'affiche ; vide est permis.
-- **Article** : seul bloc dont le contenu n'est pas figé. Le corriger au centre d'aide suffit. Le dépublier prévient la personne que le bot le
-  cite ; sa carte disparaît alors du bot et « À faire » le signale.
-- **Image** : même chemin que les images d'articles (`article_images`, copie par `render`). Elle reste tant qu'une version non caviardée la cite.
+- **Article** : seul bloc dont le contenu n'est pas figé. Titre et résumé sont relus à part du bot gardé en mémoire (10 s au plus), et comptés à
+  leur longueur maximale dans le poids de la page : corriger un article ne peut jamais éteindre le bot. Le dépublier prévient la personne que le bot le
+  cite ; sa carte disparaît alors, le reste du parcours demeure, et « À faire » le signale. Centre d'aide éteint : la carte ne s'affiche pas.
+- **Image** : même chemin que les images d'articles (`article_images`, copie par `render`). Publique si la version en marche la cite, même
+  centre d'aide éteint. Gardée tant qu'une version non caviardée, le brouillon ou un geste annulable la cite. L'envoyer demande le droit de modifier
+  le bot. Le fichier d'échange porte son identifiant, pas son contenu : importée ailleurs, elle est « à remettre ».
   Ajouter une image la montre en grand à la relecture : son texte n'est lu par aucune vérification.
 
 ### Réponses du visiteur
 
 - Avant l'envoi, elles n'existent que dans la page. Une ligne le dit sous la première question.
-- À l'envoi, le formulaire les montre ; la personne peut en retirer une.
+- Une question a **une seule valeur**, recopiée dans tous les écrans dépliés où elle paraît ; l'`id` d'un champ vient du rang de l'écran.
+- Champs hors de tout formulaire, `autocomplete` éteint : Entrée vaut « Continuer », et rien ne peut finir dans une adresse. « Continuer » refuse un
+  format faux avant de suivre le lien.
+- La page tient la suite des sorties prises (40 au plus). « Retour au début » et le retour du navigateur la raccourcissent ; les réponses d'une
+  branche quittée ne partent pas.
+- Quitter la page ou changer de langue avec des réponses tapées avertit, comme le formulaire le fait pour le message.
+- À l'envoi, le formulaire les montre ; la personne peut en retirer une. Elles comptent dans l'empreinte qui reconnaît un renvoi.
 - L'agent les voit en tête de la demande, « déclarées par le visiteur », comme du texte. Elles suivent la demande : anonymisation, effacement
   d'un contact, export d'une personne, export complet.
 - Jamais dans un journal, un compteur, une adresse, un email d'alerte ni l'objet de la demande.
 - Une réponse refusée par le serveur ne bloque pas la demande : elle est écartée, et l'agent voit « une réponse n'a pas pu être lue ».
+- Bot arrêté ou version remplacée depuis plus de 24 heures pendant la visite : les réponses arrivent quand même, comme texte « non vérifié », dans
+  les mêmes bornes, sans étiquette.
+- Version caviardée depuis : la valeur reste, l'intitulé devient « question effacée ».
 
 ### Listes sans demande
 
@@ -530,8 +543,11 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
   supprimer, exporter en CSV (formules neutralisées). Pas d'échéance, pas d'assignation, pas d'alerte : le nombre de nouvelles se lit dans l'écran.
 - **« En faire une demande »** si la personne a laissé un email : même création qu'au formulaire, adresse non vérifiée.
 - L'écran d'envoi rappelle « Vous attendez une réponse ? Écrire à l'équipe », pour qu'une demande d'aide ne se perde pas dans une liste.
-- Envoi public : preuve de travail, champ piège, limites par IP et globale du formulaire, bornes propres ; un renvoi ne crée qu'une entrée.
-- La liste grandit sans fin, par pages. L'email s'efface 24 mois après l'envoi, ou avec le contact ; le texte reste jusqu'à ce qu'on le supprime.
+- Envoi public : preuve de travail et champ piège du formulaire, mais **compteurs séparés**, par IP et en tout : une vague d'idées ne ferme jamais
+  le formulaire. Un renvoi ne crée qu'une entrée.
+- La liste grandit sans fin, par pages. Effacer ou exporter une personne cherche aussi ses entrées par email et prend toutes leurs réponses.
+  Sinon l'email s'efface 24 mois après l'envoi, une entrée faite ou écartée 36 mois après ce geste ; une idée ouverte reste. Un administrateur peut
+  chercher un nom dans les textes pour répondre à une demande d'effacement.
   La politique de confidentialité le dit avant la mise en ligne.
 - Droits : D2 pour lire et traiter, le droit de modifier le bot pour créer ou archiver une liste.
 
@@ -559,7 +575,10 @@ fonction utilisée n'a ni équivalent ni abandon décidé.
   l'ordre, avec la révision lue et un identifiant : une coupure ou un double clic ne perd et ne double rien. « Enregistré » ne s'affiche qu'après
   la réponse ; sinon « Pas encore enregistré », et la saisie reste.
 - **Un bloc se décrit à un seul endroit** (`BlockKind`) : le compilateur refuse un nouveau type tant que chaque règle, écran, comparaison, export et
-  réglage ne le traite pas. Aucun « autre cas » par défaut.
+  réglage ne le traite pas. Les « autres cas » par défaut qui existent encore dans le code se retirent d'abord (P5-T15a).
+- **Changements à risque** (deuxième personne, V1) : question, lien, vidéo, image et liste d'arrivée ajoutés ou modifiés.
+- **Insérer** un bloc entre deux autres et **retirer** un bloc en raccordant sont un seul geste chacun, avec son inverse exact. Si une collègue a
+  changé un bloc touché depuis, « Annuler » est refusé en la nommant, sans rien perdre.
 - **Un seul rendu** pour l'aperçu et le public.
 - **Preuves et essais** : suites de gestes au hasard (jamais de graphe illisible, annuler revient au départ, format aller-retour identique) ;
   chaque parcours permis finit et garde un accès à l'équipe (K10) ; navigateur en français et en arabe, clavier, téléphone, coupure

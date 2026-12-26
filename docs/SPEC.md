@@ -315,7 +315,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **F-BOT-15** : blocs **Image** (copie nettoyée, description par langue), **Article** (article publié du centre d'aide), **Vidéo** (lien YouTube, sans lecteur) et **Lien** (site de la liste autorisée).
 - **F-BOT-17** : **listes sans demande** (BOT §17) : le bloc « Ajouter à une liste » range les réponses du visiteur dans une liste de l'équipe et le remercie ; ni demande, ni email, ni alerte. L'équipe trie, regroupe, cherche, exporte, et peut en faire une demande.
 - **F-BOT-16** : **aperçu permanent** à côté de l'éditeur, rendu par le même code que le bouton public, après chaque geste, même sur un parcours inachevé ; il ne crée ni demande ni chiffre.
-- **AC-BOT-1** : preuve et propriété : pour tout plan prêt, « Écrire à l'équipe » est à un clic de tout écran et toute marche en avant aboutit à une réponse ou au formulaire en 3 clics au plus (K10, 8 lignes). Depuis le 17 déc. 2026 : sur le graphe, aucun cycle, toute marche en avant finit en 12 blocs au plus et tout bloc à écran est atteignable (K10 réécrite).
+- **AC-BOT-1** : preuve et propriété : pour tout plan prêt, « Écrire à l'équipe » est à un clic de tout écran et toute marche en avant aboutit à une réponse ou au formulaire en 3 clics au plus (K10, 8 lignes). Depuis le 17 déc. 2026 : sur le graphe, aucun cycle, toute marche en avant finit en 12 écrans et 40 blocs au plus (ADR 0027) et tout bloc à écran est atteignable (K10 réécrite).
 - **AC-BOT-2** : un plan mal formé est refusé à l'enregistrement, même par une requête forgée ou un import, et un plan bien formé mais pas prêt rend toutes ses erreurs, dans l'ordre du plan, sous forme de codes sans texte du bot.
 - **AC-BOT-3** : modifier ou archiver une réponse ne change ni ce que voit le public ni la macro d'une réponse citée en ligne, jusqu'à la mise en ligne.
 - **AC-BOT-4** : la mise en ligne est refusée si le contenu a changé depuis la relecture (texte de la bibliothèque compris), sans clé d'accès, ou avec un jeton émis pour un autre geste ou une autre empreinte.
@@ -323,7 +323,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **AC-BOT-6** : l'adresse publique ne sert que la version désignée et non arrêtée, ignore la session, et toute autre réponse fait afficher le formulaire de contact.
 - **AC-BOT-7** : un compte ne peut faire aucun geste à clé d'accès du bot ni donner son accord pendant 24 heures après l'ajout d'une clé d'accès, l'usage d'un code de récupération, sa création, un changement de rôle ou un droit en plus coché (étendu le 17 déc. 2026, G6, AC-RBAC-5-2).
 - **AC-BOT-8** : la table des compteurs n'a que les colonnes autorisées, ignore les événements hors liste et purge après 25 mois.
-- **AC-BOT-9** : un lien qui ferme une boucle, vise un autre parcours ou dépasse la profondeur de 12 est refusé par `domain`, y compris par requête forgée et par import.
+- **AC-BOT-9** : un lien qui ferme une boucle, vise un autre parcours ou dépasse la profondeur permise (12 écrans, 40 blocs) est refusé par `domain`, y compris par requête forgée et par import.
 - **AC-BOT-10** : un changement de disposition ne modifie ni l'empreinte du contenu, ni la table d'écrans, ni le journal d'audit.
 - **AC-BOT-11** : pour un canal, une page et une langue, le serveur choisit le premier parcours non arrêté dont le déclencheur correspond, sinon le parcours par défaut, sinon le formulaire ; l'outil « Qui voit quoi ? » donne la même réponse.
 - **AC-BOT-12** : la vue Plan contient chaque bloc et chaque lien exactement une fois (hors renvois) pour tout parcours bien formé.
@@ -335,7 +335,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **AC-BOT-18** : le contrôle d'accessibilité automatique ne trouve aucune erreur sur la liste des parcours, le canevas, la vue Plan et le panneau, en clair et sombre, en français, arabe et anglais.
 - **AC-BOT-19** : un visiteur qui répond aux questions puis quitte la page n'a rien envoyé au serveur et n'a rien laissé dans le stockage du navigateur.
 - **AC-BOT-20** : une réponse contenant du balisage s'affiche comme texte dans le parcours, dans le formulaire et chez l'agent.
-- **AC-BOT-21** : une réponse forgée (question inconnue ou jamais atteinte, type ou longueur faux) est écartée et la demande est créée.
+- **AC-BOT-21** : une réponse forgée (question inconnue ou hors du chemin rejoué, type ou longueur faux) est écartée et la demande est créée.
 - **AC-BOT-22** : l'aperçu et la page publique donnent les mêmes écrans pour le même contenu.
 - **AC-BOT-23** : effacer un contact ou anonymiser une demande efface aussi les réponses données au bot.
 - **AC-BOT-25** : un envoi vers une liste crée une entrée et une seule, même renvoyé, et ne crée ni demande, ni email, ni tâche d'envoi.
