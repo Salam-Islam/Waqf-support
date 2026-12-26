@@ -935,13 +935,14 @@ pub const BOT_FILE_MAX_BYTES: usize = 4 * MIB;
 /// Plus grand prochain numéro de bloc ou de parcours qu'un fichier importé peut imposer : les compteurs ne reculent jamais.
 pub const BOT_FILE_ID_MAX: u32 = 1_000_000;
 // Graphe du bot (P5-T1e, ADR 0019, BOT §16) : règles « bien formé », non réglables (la preuve K10 les suppose) :
-// parcours et sous-parcours d'un bot, blocs d'un parcours, blocs du bot, blocs d'une marche du Début à une fin
-// (sous-parcours dépliés, W7), sorties d'un bloc Boutons, sorties nommées d'un sous-parcours, préfixes de chemin d'un
+// parcours et sous-parcours d'un bot, blocs d'un parcours, blocs du bot, écrans puis blocs d'une marche du Début à une fin
+// (sous-parcours dépliés, W7, ADR 0027 §10), sorties d'un bloc Boutons, sorties nommées d'un sous-parcours, préfixes de chemin d'un
 // déclencheur et longueur de chacun en caractères, code d'une demande d'identifiant en caractères.
 pub const BOT_FLOWS_MAX: usize = 20;
 pub const BOT_FLOW_BLOCKS_MAX: usize = 150;
 pub const BOT_BLOCKS_MAX: usize = 600;
-pub const BOT_DEPTH_MAX: usize = 12;
+pub const BOT_PATH_SCREENS_MAX: usize = 12;
+pub const BOT_PATH_BLOCKS_MAX: usize = 40;
 pub const BOT_BUTTONS_MIN: usize = 2;
 pub const BOT_BUTTONS_MAX: usize = 9;
 pub const BOT_SUB_EXITS_MAX: usize = 9;
@@ -950,8 +951,8 @@ pub const BOT_TRIGGER_PATH_MAX_CHARS: usize = 200;
 /// Adresse de la page visitée, en octets au plus (un titre arabe encodé prend 6 octets par lettre) ; au-delà, inconnue.
 pub const BOT_VISIT_PAGE_MAX_BYTES: usize = 8 * KIB;
 pub const BOT_PROMPT_CODE_MAX_CHARS: usize = 32;
-/// Conseils du graphe (« prêt » ne bloque pas) : marche longue, parcours chargé.
-pub const BOT_DEPTH_ADVICE: usize = 6;
+/// Conseils du graphe (« prêt » ne bloque pas) : marche longue en écrans, parcours chargé en blocs.
+pub const BOT_PATH_SCREENS_ADVICE: usize = 6;
 pub const BOT_FLOW_BLOCKS_ADVICE: usize = 80;
 /// Lignes de la table d'écrans du graphe, tous parcours compris (un sous-parcours compte une fois par appel).
 pub const BOT_TABLE_ROWS_MAX: usize = 20_000;
@@ -994,8 +995,9 @@ pub const AI_CALL_TIMEOUT_MAX: Duration = Duration::from_mins(10);
 /// IA : nom du modèle dans la configuration, en caractères au plus.
 pub const AI_MODEL_NAME_MAX_CHARS: usize = 200;
 // Une marche tient dans un parcours, un parcours dans le bot.
-const _: () = assert!(BOT_DEPTH_MAX < BOT_FLOW_BLOCKS_MAX && BOT_FLOW_BLOCKS_MAX <= BOT_BLOCKS_MAX);
-const _: () = assert!(BOT_DEPTH_ADVICE < BOT_DEPTH_MAX && BOT_FLOW_BLOCKS_ADVICE < BOT_FLOW_BLOCKS_MAX);
+const _: () = assert!(BOT_PATH_SCREENS_MAX < BOT_PATH_BLOCKS_MAX && BOT_PATH_BLOCKS_MAX < BOT_FLOW_BLOCKS_MAX);
+const _: () = assert!(BOT_FLOW_BLOCKS_MAX <= BOT_BLOCKS_MAX);
+const _: () = assert!(BOT_PATH_SCREENS_ADVICE < BOT_PATH_SCREENS_MAX && BOT_FLOW_BLOCKS_ADVICE < BOT_FLOW_BLOCKS_MAX);
 
 // Rôles et droits (SPEC §0, ADR 0020) : durée d'un droit en plus « mettre en ligne » ou « relancer le bot », en jours de 24 h écoulées.
 pub const GRANT_MIN_DAYS: u16 = 1;

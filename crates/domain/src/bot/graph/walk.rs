@@ -106,7 +106,7 @@ fn resolve(graph: &Graph, root: FlowId, at: At) -> Option<&Block> {
         // Un « Aller à » ne vise qu'un sous-parcours (`Graph::new`) : l'appel prouve que `at` est dans un sous-parcours.
         Some(call) => {
             let caller = flow_of(graph, root).and_then(|f| block_of(f, call))?;
-            if !matches!(caller.kind, BlockKind::GoTo { flow, .. } if flow == at.flow) {
+            if caller.kind.called() != Some(at.flow) {
                 return None;
             }
         }
@@ -135,14 +135,29 @@ pub fn offers(graph: &Graph, root: FlowId, screen: Screen, tap: Tap) -> bool {
         Screen::Team(_) => return false,
     };
     let Some(block) = resolve(graph, root, at) else { return false };
-    match (&block.kind, tap) {
-        (BlockKind::Answer(_), Tap::WriteTeam | Tap::Restart) => true,
-        (BlockKind::Answer(_), Tap::Solved) => !solved,
-        (_, _) if solved => false,
-        (BlockKind::Buttons { buttons, .. }, Tap::Choice(i)) => i < buttons.len(),
-        (BlockKind::Buttons { .. }, Tap::DontKnow | Tap::WriteTeam | Tap::Restart)
-        | (BlockKind::AskId { .. }, Tap::Received | Tap::Skipped | Tap::WriteTeam | Tap::Restart) => true,
-        _ => false,
+    match &block.kind {
+        BlockKind::Answer(_) => match tap {
+            Tap::WriteTeam | Tap::Restart => true,
+            Tap::Solved => !solved,
+            Tap::Choice(_) | Tap::Received | Tap::Skipped | Tap::DontKnow => false,
+        },
+        // Seule une réponse a une fin après « C'est réglé ».
+        BlockKind::Buttons { .. } | BlockKind::AskId { .. } if solved => false,
+        BlockKind::Buttons { buttons, .. } => match tap {
+            Tap::Choice(i) => i < buttons.len(),
+            Tap::DontKnow | Tap::WriteTeam | Tap::Restart => true,
+            Tap::Received | Tap::Skipped | Tap::Solved => false,
+        },
+        BlockKind::AskId { .. } => match tap {
+            Tap::Received | Tap::Skipped | Tap::WriteTeam | Tap::Restart => true,
+            Tap::Choice(_) | Tap::DontKnow | Tap::Solved => false,
+        },
+        BlockKind::Start { .. }
+        | BlockKind::Message { .. }
+        | BlockKind::Team
+        | BlockKind::Mark { .. }
+        | BlockKind::GoTo { .. }
+        | BlockKind::SubEnd { .. } => false,
     }
 }
 
@@ -164,7 +179,21 @@ pub fn step(graph: &Graph, root: FlowId, screen: Screen, tap: Tap) -> Option<Arr
         (_, Tap::WriteTeam) => still(Screen::Team(Origin::WriteTeam(at))),
         (_, Tap::Solved) => still(Screen::Solved(at)),
         // « Retour au début » : le Début du parcours choisi.
-        _ => start(graph, root),
+        (_, Tap::Restart) => start(graph, root),
+        // Bouton que cette sorte n'a pas : déjà refusé par `offers`. Les sortes sont nommées : celle qui offrira un de ces
+        // boutons doit dire ici où il mène.
+        (
+            BlockKind::Start { .. }
+            | BlockKind::Message { .. }
+            | BlockKind::Buttons { .. }
+            | BlockKind::Answer(_)
+            | BlockKind::AskId { .. }
+            | BlockKind::Team
+            | BlockKind::Mark { .. }
+            | BlockKind::GoTo { .. }
+            | BlockKind::SubEnd { .. },
+            Tap::Choice(_) | Tap::Received | Tap::Skipped,
+        ) => None,
     }
 }
 

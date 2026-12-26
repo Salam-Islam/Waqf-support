@@ -657,8 +657,9 @@ fn k10g_human(graph: &Graph, screen: GScreen) -> bool {
 /// K10 sur le graphe (ADR 0019, VERIFICATION §2), première partie : sur un modèle d'un parcours de `K10G_BLOCKS` blocs
 /// sans boucle, de sortes et de liens quelconques, le premier écran est le formulaire ou montre « Écrire à l'équipe » ;
 /// tout écran qui montre un bouton montre aussi « Écrire à l'équipe », qui mène au formulaire ; le formulaire ne montre
-/// aucun bouton. L'absence de boucle et la profondeur de 12 sont garanties par `Graph::new` (propriétés de
-/// `bot_graph.rs`) ; le graphe réel (600 blocs, sous-parcours) est couvert par `ac_p5_t1_graph_table_human_exit`.
+/// aucun bouton ; tout bloc où le visiteur s'arrête, sauf le formulaire, montre « Écrire à l'équipe » (`is_screen` et le
+/// moteur disent donc la même chose, et le compte des écrans est juste). L'absence de boucle et les limites d'un chemin
+/// (12 écrans, 40 blocs, ADR 0027) sont garanties par `Graph::new` (propriétés de `bot_graph.rs`) ; le graphe réel (600 blocs, sous-parcours) est couvert par `ac_p5_t1_graph_table_human_exit`.
 #[kani::proof]
 #[kani::unwind(4)]
 fn kani_bot_graph_human_exit() {
@@ -671,6 +672,11 @@ fn kani_bot_graph_human_exit() {
     if goffers(&graph, root, screen, tap) {
         assert!(goffers(&graph, root, screen, Tap::WriteTeam));
         assert!(gstep(&graph, root, screen, Tap::WriteTeam).is_some_and(|a| matches!(a.screen, GScreen::Team(_))));
+    }
+    if let GScreen::Block(at) = screen {
+        let kind = graph.flows().first().and_then(|f| f.blocks.iter().find(|b| b.id == at.block)).map(|b| &b.kind);
+        let stops = kind.is_some_and(|k| k.is_screen() && !matches!(k, BlockKind::Team));
+        assert!(goffers(&graph, root, screen, Tap::WriteTeam) == stops);
     }
 }
 
@@ -704,10 +710,7 @@ fn kani_bot_graph_step_stays_human() {
             GScreen::Team(_) | GScreen::Solved(_) => {}
             GScreen::Block(at) => {
                 assert!(at.flow == root && at.call.is_none());
-                assert!(matches!(
-                    kind_of(at.block),
-                    Some(BlockKind::Buttons { .. } | BlockKind::AskId { .. } | BlockKind::Answer(_))
-                ));
+                assert!(kind_of(at.block).is_some_and(|k| k.is_screen() && !matches!(k, BlockKind::Team)));
             }
         }
     }

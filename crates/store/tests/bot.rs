@@ -341,7 +341,7 @@ async fn ac_p5_t3_restore_gesture_refused() -> R {
     };
     let one = FlowId::new(1)?;
     for restore in [
-        GraphOp::RestoreBlock { flow: one, at: 1, block, relink: vec![] },
+        GraphOp::RestoreBlock { flow: one, at: 1, block, relink: vec![], instead: None },
         GraphOp::RestoreFlow { at: 1, flow },
         GraphOp::RestoreExit { flow: one, at: 0, name: Label::parse("Fin")?, relink: vec![] },
     ] {

@@ -482,12 +482,14 @@ fn ac_p5_t1_graph_ready_advice() {
         let want = if advice { one(Level::Advice, GraphCode::ManyButtons, GraphPlace::Block(b(2))) } else { vec![] };
         assert_eq!(seen(&graph, &served()), want);
     }
-    // Marche longue : plus de `BOT_DEPTH_ADVICE` blocs.
-    let advice = u32::try_from(limits::BOT_DEPTH_ADVICE).unwrap();
-    let walk = |last: u32| {
+    // Marche longue : plus de `BOT_PATH_SCREENS_ADVICE` écrans, l'Équipe comprise ; les messages ne comptent pas.
+    let advice = u32::try_from(limits::BOT_PATH_SCREENS_ADVICE).unwrap();
+    let walk = |screens: u32| {
+        let said = |n: u32| block(n, BlockKind::Message { text: text("Suite."), next: Some(b(n + 1)) });
         let mut blocks = vec![start(1, Some(2))];
-        blocks.extend((2..last).map(|n| block(n, BlockKind::Message { text: text("Suite."), next: Some(b(n + 1)) })));
-        blocks.push(block(last, BlockKind::Team));
+        blocks.extend((2..12).map(said));
+        blocks.extend((12..11 + screens).map(|n| buttons(n, &[Some(n + 1), Some(n + 1)])));
+        blocks.push(block(11 + screens, BlockKind::Team));
         Graph::new(vec![flow(1, FlowKind::Default, blocks)]).unwrap()
     };
     assert_eq!(seen(&walk(advice), &served()), []);

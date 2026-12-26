@@ -75,7 +75,13 @@ pub(super) fn texts<'a>(shown: &Shown<'a>) -> Texts<'a> {
                     out.extend(button.label.entries().iter().map(|(l, t)| ((at, *l), t.as_ref())));
                 }
             }
-            _ => {}
+            BlockKind::Start { .. }
+            | BlockKind::Answer(_)
+            | BlockKind::AskId { .. }
+            | BlockKind::Team
+            | BlockKind::Mark { .. }
+            | BlockKind::GoTo { .. }
+            | BlockKind::SubEnd { .. } => {}
         }
     }
     for (id, list) in shown.responses {

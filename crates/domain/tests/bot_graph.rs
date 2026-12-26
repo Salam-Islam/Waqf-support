@@ -2,8 +2,8 @@
 //! peut pas être construit, quel que soit le chemin (écran, requête forgée, import). Textes inventés.
 
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphError, PathPrefix, PromptCode,
-    Trigger,
+    Block, BlockId, BlockKind, Button, Channel, Depth, Flow, FlowId, FlowKind, Graph, GraphError, PathPrefix,
+    PromptCode, Trigger,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId, TagId, limits};
@@ -95,7 +95,7 @@ fn ac_p5_t1_graph_cycle_refused() {
     // Un bloc à deux entrées n'est pas une boucle.
     let diamond = vec![start(1, 2), buttons(2, &[Some(3), Some(4)]), message(3, Some(4)), team(4)];
     let graph = Graph::new(vec![flow(1, site(), diamond)]).unwrap();
-    assert_eq!(graph.depth(f(1)), Some(4));
+    assert_eq!(graph.depth(f(1)), Some(depth(2, 4)));
 }
 
 #[test]
@@ -112,42 +112,107 @@ fn ac_p5_t1_graph_cross_flow_link_refused() {
     assert_eq!(Graph::new(vec![sub]), Err(GraphError::LinkToStart(b(51))));
 }
 
+#[cfg(test)]
+fn depth(screens: usize, blocks: usize) -> Depth {
+    Depth { screens, blocks }
+}
+
+/// Un sous-parcours 9 fait d'un Début (100), de messages et d'une fin : `len` blocs.
+#[cfg(test)]
+fn quiet_sub(len: u32) -> Flow {
+    let mut blocks = chain(100, len);
+    blocks.pop();
+    blocks.push(block(99 + len, BlockKind::SubEnd { exit: 0 }));
+    flow(9, FlowKind::Sub { exits: vec![name("Fini")] }, blocks)
+}
+
+/// Une chaîne de `len` blocs dont le dernier est « Aller à » 9, puis l'Équipe.
+#[cfg(test)]
+fn caller(len: u32) -> Flow {
+    let mut blocks = chain(1, len);
+    let last = blocks.pop().unwrap();
+    blocks.push(block(last.id.get(), BlockKind::GoTo { flow: f(9), exits: vec![Some(b(500))] }));
+    blocks.push(team(500));
+    flow(1, site(), blocks)
+}
+
 #[test]
 fn ac_p5_t1_graph_depth_refused() {
-    let max = u32::try_from(limits::BOT_DEPTH_MAX).unwrap();
+    let max = u32::try_from(limits::BOT_PATH_BLOCKS_MAX).unwrap();
     let graph = Graph::new(vec![flow(1, site(), chain(1, max))]).unwrap();
-    assert_eq!(graph.depth(f(1)), Some(limits::BOT_DEPTH_MAX));
+    assert_eq!(graph.depth(f(1)), Some(depth(1, limits::BOT_PATH_BLOCKS_MAX)));
     assert_eq!(graph.depth(f(2)), None);
-    assert_eq!(Graph::new(vec![flow(1, site(), chain(1, max + 1))]), Err(GraphError::TooDeep(f(1))));
-    // Sous-parcours dépliés : « Aller à » compte pour la marche du sous-parcours sans son Début.
-    let sub = |len| {
-        let mut blocks = chain(100, len);
-        blocks.pop();
-        blocks.push(block(99 + len, BlockKind::SubEnd { exit: 0 }));
-        flow(9, FlowKind::Sub { exits: vec![name("Fini")] }, blocks)
-    };
-    let caller = |len: u32| {
-        let mut blocks = chain(1, len);
-        let last = blocks.pop().unwrap();
-        blocks.push(block(last.id.get(), BlockKind::GoTo { flow: f(9), exits: vec![Some(b(50))] }));
-        blocks.push(team(50));
-        flow(1, site(), blocks)
-    };
-    // Marche : Début, 7 messages, Aller à (= 4 blocs du sous-parcours : 3 messages et la fin), Équipe = 13 > 12.
-    assert_eq!(Graph::new(vec![caller(9), sub(5)]), Err(GraphError::TooDeep(f(1))));
-    let graph = Graph::new(vec![caller(8), sub(5)]).unwrap();
-    assert_eq!((graph.depth(f(1)), graph.depth(f(9))), (Some(12), Some(5)));
+    assert_eq!(Graph::new(vec![flow(1, site(), chain(1, max + 1))]), Err(GraphError::TooManyPathBlocks(f(1))));
+    // Sous-parcours dépliés : « Aller à » compte pour la marche du sous-parcours sans son Début. Ici : Début, 34 messages,
+    // Aller à (= 4 blocs du sous-parcours : 3 messages et la fin), Équipe = 40.
+    let graph = Graph::new(vec![caller(36), quiet_sub(5)]).unwrap();
+    assert_eq!((graph.depth(f(1)), graph.depth(f(9))), (Some(depth(1, 40)), Some(depth(0, 5))));
+    assert_eq!(Graph::new(vec![caller(37), quiet_sub(5)]), Err(GraphError::TooManyPathBlocks(f(1))));
     // Sous-parcours absent : « Aller à » compte pour un bloc ; un appel sans sortie est refusé.
-    assert_eq!(Graph::new(vec![caller(11)]).map(|g| g.depth(f(1))), Ok(Some(12)));
-    assert_eq!(Graph::new(vec![caller(12)]), Err(GraphError::TooDeep(f(1))));
+    assert_eq!(Graph::new(vec![caller(max - 1)]).map(|g| g.depth(f(1))), Ok(Some(depth(1, 40))));
+    assert_eq!(Graph::new(vec![caller(max)]), Err(GraphError::TooManyPathBlocks(f(1))));
     let empty = vec![start(1, 2), block(2, BlockKind::GoTo { flow: f(9), exits: vec![] })];
     assert_eq!(Graph::new(vec![flow(1, site(), empty)]), Err(GraphError::Exits(b(2))));
     // Un sous-parcours trop profond est refusé pour lui-même.
-    assert_eq!(Graph::new(vec![sub(max + 1)]), Err(GraphError::TooDeep(f(9))));
-    // Une chaîne non atteinte depuis le Début ne compte pas (constat « prêt »), même plus longue que 12.
+    assert_eq!(Graph::new(vec![quiet_sub(max + 1)]), Err(GraphError::TooManyPathBlocks(f(9))));
+    // Une chaîne non atteinte depuis le Début ne compte pas (constat « prêt »), même plus longue que la limite.
     let mut unreached = chain(1, 2);
     unreached.extend(chain(100, max + 5).into_iter().skip(1));
-    assert_eq!(Graph::new(vec![flow(1, site(), unreached)]).map(|g| g.depth(f(1))), Ok(Some(2)));
+    assert_eq!(Graph::new(vec![flow(1, site(), unreached)]).map(|g| g.depth(f(1))), Ok(Some(depth(1, 2))));
+}
+
+/// Début (`first`) → `menus` blocs Boutons à la suite, chaque bouton menant au suivant → `end`.
+#[cfg(test)]
+fn menus(first: u32, menus: u32, end: BlockKind) -> Vec<Block> {
+    let mut blocks = vec![start(first, first + 1)];
+    blocks.extend((first + 1..=first + menus).map(|n| buttons(n, &[Some(n + 1), Some(n + 1)])));
+    blocks.push(block(first + menus + 1, end));
+    blocks
+}
+
+/// Le visiteur ressent des écrans, pas des blocs : 12 au plus sur un chemin, l'Équipe comprise (ADR 0027 §10).
+#[test]
+fn ac_p5_t15_path_counts_screens() {
+    let graph = |blocks| Graph::new(vec![flow(1, site(), blocks)]).map(|g| g.depth(f(1)));
+    assert_eq!(graph(menus(1, 11, BlockKind::Team)), Ok(Some(depth(12, 13))));
+    assert_eq!(graph(menus(1, 12, BlockKind::Team)), Err(GraphError::TooManyScreens(f(1))));
+    // Message et Marquer s'affichent avec l'écran suivant, ou pas du tout : aucun écran de plus.
+    let tag = domain::TagId::parse("0193b5f0-0000-7000-8000-000000000002").unwrap();
+    let mut long = menus(1, 11, BlockKind::Mark { tag, next: Some(b(14)) });
+    long.extend([message(14, Some(15)), team(15)]);
+    assert_eq!(graph(long), Ok(Some(depth(12, 15))));
+    // Réponse et demande d'identifiant sont des écrans.
+    let answer = BlockKind::Answer(domain::ResponseId::parse("0193b5f0-0000-7000-8000-000000000001").unwrap());
+    let ask = BlockKind::AskId { prompt: PromptCode::parse("numero").unwrap(), received: Some(b(3)), skipped: None };
+    assert_eq!(graph(vec![start(1, 2), block(2, ask), block(3, answer)]), Ok(Some(depth(2, 3))));
+    // La plus longue marche en écrans et celle en blocs peuvent être deux chemins différents : chacune a sa borne.
+    let forked = vec![
+        start(1, 2),
+        buttons(2, &[Some(3), Some(4)]),
+        buttons(3, &[Some(7), Some(7)]),
+        message(4, Some(5)),
+        message(5, Some(6)),
+        message(6, Some(7)),
+        team(7),
+    ];
+    assert_eq!(graph(forked), Ok(Some(depth(3, 6))));
+}
+
+/// Les écrans d'un sous-parcours comptent dans chaque parcours qui l'appelle.
+#[test]
+fn ac_p5_t15_path_screens_unfold_sub_flows() {
+    let sub = |n| flow(9, FlowKind::Sub { exits: vec![name("Fini")] }, menus(100, n, BlockKind::SubEnd { exit: 0 }));
+    let main = |n| {
+        let mut blocks = menus(1, n, BlockKind::GoTo { flow: f(9), exits: vec![Some(b(50))] });
+        blocks.push(team(50));
+        flow(1, site(), blocks)
+    };
+    let graph = Graph::new(vec![main(6), sub(5)]).unwrap();
+    assert_eq!((graph.depth(f(1)), graph.depth(f(9))), (Some(depth(12, 14)), Some(depth(5, 7))));
+    assert_eq!(Graph::new(vec![main(7), sub(5)]), Err(GraphError::TooManyScreens(f(1))));
+    assert_eq!(Graph::new(vec![main(1), sub(13)]), Err(GraphError::TooManyScreens(f(9))));
+    // Absent, il n'ajoute aucun écran.
+    assert_eq!(Graph::new(vec![main(11)]).map(|g| g.depth(f(1))), Ok(Some(depth(12, 14))));
 }
 
 #[test]
@@ -329,7 +394,7 @@ fn ac_p5_t1_graph_trigger_and_blocks_parsed() {
     ];
     let graph = Graph::new(vec![flow(1, site(), blocks)]).unwrap();
     assert_eq!(graph.flows().len(), 1);
-    assert_eq!(graph.depth(f(1)), Some(4));
+    assert_eq!(graph.depth(f(1)), Some(depth(2, 4)));
     // Identifiants : zéro refusé.
     assert!(BlockId::new(0).is_err() && FlowId::new(0).is_err());
 }

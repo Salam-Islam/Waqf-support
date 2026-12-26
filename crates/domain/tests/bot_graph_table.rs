@@ -243,7 +243,7 @@ fn longest(rows: &[domain::bot::graph::Row], screen: Screen, budget: usize) -> u
 proptest! {
     /// Pour tout graphe bien formé obtenu par des gestes : table conforme au moteur, « Écrire à l'équipe » mène au
     /// formulaire depuis tout écran du bot, le formulaire n'a aucun bouton, toute marche en avant finit en
-    /// `BOT_DEPTH_MAX` boutons au plus.
+    /// `BOT_PATH_SCREENS_MAX` boutons au plus.
     #[test]
     fn ac_p5_t1_graph_table_human_exit(ops in proptest::collection::vec(any_op(), 0..25)) {
         let mut draft = GraphDraft::new(sample(), 0, 100, 10).unwrap();
@@ -262,7 +262,7 @@ proptest! {
                 prop_assert_eq!(form, !exit);
                 prop_assert!(!form || row.taps.is_empty());
             }
-            prop_assert!(longest(&entry.rows, entry.first.screen, limits::BOT_DEPTH_MAX + 1) <= limits::BOT_DEPTH_MAX);
+            prop_assert!(longest(&entry.rows, entry.first.screen, limits::BOT_PATH_SCREENS_MAX + 1) <= limits::BOT_PATH_SCREENS_MAX);
         }
     }
 }

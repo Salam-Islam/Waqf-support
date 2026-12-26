@@ -5,7 +5,7 @@
 //! ne s'ajoute qu'aux gestes qui touchent le public ([`crate::bot_key`]). Le graphe relu passe toujours par le domaine.
 
 use domain::authz::CanEditBot;
-use domain::bot::graph::{BlockKind, Graph, GraphDraft, GraphOp, GraphOpError};
+use domain::bot::graph::{Graph, GraphDraft, GraphOp, GraphOpError};
 use domain::{AgentId, BotOpId, ResponseId, Timestamp, limits};
 use kb::bot_format::{self, FormatError, GRAPH_FORMAT};
 use sqlx::{Connection, PgConnection};
@@ -172,12 +172,7 @@ fn read(
 /// Réponses que cite ce graphe, chacune une fois, triées.
 pub(crate) fn cited(graph: &Graph) -> Vec<ResponseId> {
     let blocks = graph.flows().iter().flat_map(|f| &f.blocks);
-    let mut ids: Vec<ResponseId> = blocks
-        .filter_map(|b| match b.kind {
-            BlockKind::Answer(id) => Some(id),
-            _ => None,
-        })
-        .collect();
+    let mut ids: Vec<ResponseId> = blocks.filter_map(|b| b.kind.response()).collect();
     ids.sort_unstable();
     ids.dedup();
     ids

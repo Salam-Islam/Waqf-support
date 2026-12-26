@@ -219,10 +219,7 @@ fn parse(bytes: &[u8]) -> Result<(GraphDraft, Vec<ResponseFile>), FormatError> {
     let blocks = || graph.flows().iter().flat_map(|f| &f.blocks);
     let next_block = after(blocks().map(|b| b.id.get()).max())?;
     // Un « Aller à » vers un sous-parcours absent (constat « prêt ») réserve son identifiant.
-    let called = blocks().filter_map(|b| match b.kind {
-        BlockKind::GoTo { flow, .. } => Some(flow.get()),
-        _ => None,
-    });
+    let called = blocks().filter_map(|b| b.kind.called()).map(FlowId::get);
     let next_flow = after(graph.flows().iter().map(|f| f.id.get()).chain(called).max())?;
     let draft = GraphDraft::new(graph, 0, next_block, next_flow).map_err(|_| FormatError::Ids)?;
     Ok((draft, file.responses))
@@ -341,15 +338,7 @@ fn button(file: ButtonFile) -> Result<Button, FormatError> {
 
 /// Identifiants des réponses citées par les blocs Réponse, dans l'ordre du graphe.
 fn answers(graph: &Graph) -> Vec<ResponseId> {
-    graph
-        .flows()
-        .iter()
-        .flat_map(|f| &f.blocks)
-        .filter_map(|b| match b.kind {
-            BlockKind::Answer(id) => Some(id),
-            _ => None,
-        })
-        .collect()
+    graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| b.kind.response()).collect()
 }
 
 /// Écrit le fichier canonique au format 2 : clés dans un ordre fixe (celui des structures), seuls les champs de la

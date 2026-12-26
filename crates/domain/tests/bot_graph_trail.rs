@@ -1,10 +1,10 @@
 //! P5-T4c2 : d'où vient, dans le bot, la demande d'un visiteur (F-BOT-4, BOT §9). Textes inventés.
 
-use domain::bot::graph::trail::{Trail, VersionMark, way};
-use domain::bot::graph::walk::{At, Origin};
-use domain::bot::graph::{Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph};
+use domain::bot::graph::trail::{Path, Trail, VersionMark, replay, way};
+use domain::bot::graph::walk::{At, Origin, Screen, Tap};
+use domain::bot::graph::{Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, PromptCode};
 use domain::bot::{Label, Message, Texts};
-use domain::{Locale, ResponseId};
+use domain::{Locale, ResponseId, TagId};
 
 #[cfg(test)]
 fn fr() -> Locale {
@@ -134,4 +134,90 @@ fn ac_p5_t4_trail_has_one_spelling() {
     ] {
         assert_eq!(Trail::parse(bad), None, "{bad:?}");
     }
+}
+
+/// Début 1 → Boutons 2 : « Email » → Marquer 3 → Message 4 → Équipe 5 ; « Autre » → Équipe 5 ; « Appel » → sous-parcours 9
+/// (Début 90 → Boutons 91 → Fin 92) → sous-parcours 9 encore → Réponse 8.
+#[cfg(test)]
+fn joined() -> Graph {
+    let list = |buttons| BlockKind::Buttons { text: say("Lequel ?"), buttons };
+    let call = |to| BlockKind::GoTo { flow: FlowId::new(9).unwrap(), exits: vec![Some(b(to))] };
+    let main = vec![
+        (1, BlockKind::Start { next: Some(b(2)) }),
+        (2, list(vec![tap("Email", Some(3)), tap("Autre", Some(5)), tap("Appel", Some(6))])),
+        (3, BlockKind::Mark { tag: TagId::parse("0193b5f0-0000-7000-8000-000000000002").unwrap(), next: Some(b(4)) }),
+        (4, BlockKind::Message { text: say("Bien."), next: Some(b(5)) }),
+        (5, BlockKind::Team),
+        (6, call(7)),
+        (7, call(8)),
+        (8, BlockKind::Answer(ResponseId::parse("0193b5f0-0000-7000-8000-000000000001").unwrap())),
+    ];
+    let sub = vec![
+        (90, BlockKind::Start { next: Some(b(91)) }),
+        (91, list(vec![tap("Oui", Some(92)), tap("Non", Some(92))])),
+        (92, BlockKind::SubEnd { exit: 0 }),
+    ];
+    let exits = vec![Label::parse("Suite").unwrap()];
+    Graph::new(vec![flow(1, FlowKind::Default, main), flow(9, FlowKind::Sub { exits }, sub)]).unwrap()
+}
+
+#[cfg(test)]
+fn replayed(taps: &[Tap]) -> Option<(Screen, Vec<u32>)> {
+    let Path { screen, blocks } = replay(&joined(), FlowId::new(1).unwrap(), taps)?;
+    Some((screen, blocks.into_iter().map(BlockId::get).collect()))
+}
+
+/// Deux chemins qui finissent au même bloc ne posent pas la même étiquette : seules les sorties prises le disent.
+#[test]
+fn ac_p5_t15_replayed_path_decides_tags() {
+    let form = Screen::Team(Origin::Block(at(1, 5, None)));
+    assert_eq!(replayed(&[Tap::Choice(0)]), Some((form, vec![2, 3, 4])));
+    assert_eq!(replayed(&[Tap::Choice(1)]), Some((form, vec![2])));
+}
+
+#[test]
+fn ac_p5_t15_replayed_path_lists_blocks_in_order() {
+    assert_eq!(replayed(&[]), Some((Screen::Block(at(1, 2, None)), vec![2])));
+    // Un sous-parcours suivi deux fois montre deux fois son écran.
+    let twice = [Tap::Choice(2), Tap::Choice(0), Tap::Choice(1), Tap::Solved, Tap::WriteTeam];
+    let end = Screen::Team(Origin::Solved(at(1, 8, None)));
+    assert_eq!(replayed(&twice), Some((end, vec![2, 91, 91, 8])));
+    assert_eq!(replayed(&[Tap::DontKnow]), Some((Screen::Team(Origin::DontKnow(at(1, 2, None))), vec![2])));
+}
+
+/// Une suite que la page ne peut pas envoyer ne donne aucun chemin, même si son début est bon.
+#[test]
+fn ac_p5_t15_forged_path_refused() {
+    for forged in [
+        &[Tap::Choice(3)][..],
+        &[Tap::Received],
+        // Rien ne suit le formulaire.
+        &[Tap::Choice(1), Tap::WriteTeam],
+        // La page raccourcit la suite au « Retour au début » : il n'y figure jamais.
+        &[Tap::Restart],
+        &[Tap::Choice(2), Tap::Restart, Tap::Choice(0)],
+    ] {
+        assert_eq!(replayed(forged), None, "{forged:?}");
+    }
+    let graph = joined();
+    for root in [9, 99] {
+        assert_eq!(replay(&graph, FlowId::new(root).unwrap(), &[]), None);
+    }
+}
+
+/// Une demande au visiteur figure dans le chemin, qu'il y ait répondu ou qu'il l'ait passée.
+#[test]
+fn ac_p5_t15_replayed_path_tells_what_was_asked() {
+    let prompt = PromptCode::parse("numero").unwrap();
+    let blocks = vec![
+        (1, BlockKind::Start { next: Some(b(2)) }),
+        (2, BlockKind::AskId { prompt, received: Some(b(3)), skipped: Some(b(4)) }),
+        (3, BlockKind::Message { text: say("Merci."), next: Some(b(4)) }),
+        (4, BlockKind::Team),
+    ];
+    let graph = Graph::new(vec![flow(1, FlowKind::Default, blocks)]).unwrap();
+    let seen = |tap| replay(&graph, FlowId::new(1).unwrap(), &[tap]).map(|path| path.blocks);
+    assert_eq!(seen(Tap::Received), Some(vec![b(2), b(3)]));
+    assert_eq!(seen(Tap::Skipped), Some(vec![b(2)]));
+    assert_eq!(seen(Tap::Choice(0)), None);
 }

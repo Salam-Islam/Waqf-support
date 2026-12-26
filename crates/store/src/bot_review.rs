@@ -160,7 +160,13 @@ async fn library(
         match &block.kind {
             BlockKind::Answer(id) => ids.push(id.as_uuid().to_string()),
             BlockKind::Mark { tag, .. } => marked.push(tag.as_uuid().to_string()),
-            _ => {}
+            BlockKind::Start { .. }
+            | BlockKind::Message { .. }
+            | BlockKind::Buttons { .. }
+            | BlockKind::AskId { .. }
+            | BlockKind::Team
+            | BlockKind::GoTo { .. }
+            | BlockKind::SubEnd { .. } => {}
         }
     }
     ids.sort();

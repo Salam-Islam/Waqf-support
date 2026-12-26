@@ -1,12 +1,13 @@
 //! D'où vient, dans le bot, la demande d'un visiteur (P5-T4c2, F-BOT-4, BOT §9) : la version suivie et le dernier bloc, tels
 //! que le lien vers le formulaire les porte. **Déclaré par le visiteur** : rien ici ne prouve qu'il a suivi le parcours ;
-//! [`way`] dit seulement si un visiteur a pu en venir. Aucun texte, aucun identifiant de personne.
+//! [`way`] dit seulement si un visiteur a pu en venir. [`replay`] suit au contraire chaque sortie prise : deux chemins qui
+//! se rejoignent y restent distincts (ADR 0027 §5). Aucun texte, aucun identifiant de personne.
 
 use std::collections::BTreeMap;
 
 use super::table::taps;
-use super::walk::{At, Origin, Screen, Tap, start, step};
-use super::{BlockId, BlockKind, FlowId, Graph};
+use super::walk::{Arrival, At, Origin, Screen, Tap, start, step};
+use super::{BlockId, FlowId, Graph};
 use crate::bot::{Label, Texts};
 
 /// Début de l'empreinte de l'enregistrement d'une version : la désigne sans dire son numéro au public.
@@ -82,6 +83,41 @@ impl Origin {
     }
 }
 
+/// Chemin d'un visiteur : l'écran où il s'arrête, et les blocs montrés, dits ou posés (Marquer) jusque-là, dans l'ordre. Un
+/// bloc d'un sous-parcours suivi deux fois y est deux fois.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Path {
+    pub screen: Screen,
+    pub blocks: Vec<BlockId>,
+}
+
+impl Path {
+    fn reach(&mut self, arrival: Arrival) {
+        self.blocks.extend(arrival.passed);
+        if let Screen::Block(at) = arrival.screen {
+            self.blocks.push(at.block);
+        }
+        self.screen = arrival.screen;
+    }
+}
+
+/// Rejoue la suite des sorties prises depuis le début du parcours `root`. `None` : parcours que personne ne peut
+/// choisir, ou sortie que l'écran ne montrait pas (suite forgée, ou d'une autre version). « Retour au début » n'y figure
+/// jamais : la page raccourcit la suite. S'arrête donc après `BOT_PATH_SCREENS_MAX` + 1 sorties au plus, quelle que
+/// soit la longueur reçue.
+pub fn replay(graph: &Graph, root: FlowId, taps: &[Tap]) -> Option<Path> {
+    let first = start(graph, root)?;
+    let mut path = Path { screen: first.screen, blocks: Vec::new() };
+    path.reach(first);
+    for tap in taps {
+        if *tap == Tap::Restart {
+            return None;
+        }
+        path.reach(step(graph, root, path.screen, *tap)?);
+    }
+    Some(path)
+}
+
 /// Les boutons du bot qui mènent au formulaire par `origin`, au plus court, dans l'ordre. `None` : aucun visiteur n'a pu en
 /// venir (origine forgée, ou d'une autre version). Finit : chaque écran n'entre qu'une fois, et une version mise en ligne a
 /// peu d'écrans (`BOT_TABLE_MAX_BYTES`).
@@ -123,6 +159,5 @@ pub fn way(graph: &Graph, origin: Origin) -> Option<Vec<&Texts<Label>>> {
 
 fn label(graph: &Graph, block: BlockId, rank: usize) -> Option<&Texts<Label>> {
     let kind = graph.flows().iter().flat_map(|f| &f.blocks).find(|b| b.id == block).map(|b| &b.kind)?;
-    let BlockKind::Buttons { buttons, .. } = kind else { return None };
-    buttons.get(rank).map(|button| &button.label)
+    kind.buttons().get(rank).map(|button| &button.label)
 }
