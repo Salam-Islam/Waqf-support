@@ -171,8 +171,7 @@ pub(crate) async fn page(
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
         let names = cited.names(&tr);
         let drawn = graph.as_ref().zip(flow).and_then(|(graph, flow)| drawn(graph, flow, &names, &tr));
-        let preview =
-            drawn.as_ref().zip(flow).filter(|_| follows && !live).map(|(_, id)| (id.get(), language(None, tr.lang())));
+        let preview = drawn.as_ref().zip(flow).filter(|_| !live).map(|(_, id)| (id.get(), language(None, tr.lang())));
         let flows = listed.iter().map(|f| FlowLink {
             id: f.id.get(),
             name: f.name.as_str().to_owned(),
