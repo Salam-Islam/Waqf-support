@@ -713,6 +713,11 @@ autorisés se remplit avant l'import.
   conseils ; en tête de page, le compte et la liste des blocs à corriger, chacun menant à son bloc. Langues vérifiées : celles de la version
   désignée, ou français, arabe et anglais avant la première. Si un texte cité de la bibliothèque ne se lit plus, la page dit qu'elle ne sait pas.
   Le poids de la page publique, lui, n'est vérifié qu'à la relecture (P5-T6).
+- **Couches** : « Montrer : Textes, Traductions, Changements » ajoute une ligne à chaque bloc. **Existe** (P5-T11d2), pour les changements en
+  attente. « Traductions » : dans quelles langues vérifiées un texte du bloc manque, ou ne suit plus l'original (réponses de la bibliothèque), et
+  le compte en tête de page. « Changements » : ce qu'une mise en ligne changerait depuis la version désignée, réponses de la bibliothèque
+  comprises ; le détail est dans le panneau du bloc, et ce qu'aucun bloc ne montre (langues, parcours, blocs retirés) en tête de page.
+  **Prévu** : « Chiffres » (P5-T8).
 - **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
   page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit. **Existe** (P5-T5b) : le cadre à côté du
   dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. **Prévu** : rechargé après chaque geste

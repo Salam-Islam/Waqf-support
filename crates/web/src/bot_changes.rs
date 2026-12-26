@@ -5,12 +5,12 @@
 
 use std::collections::BTreeSet;
 
-use domain::Locale;
+use domain::bot::graph::risk::Shown;
 use domain::bot::graph::{
     AnswerKind, Block, BlockId, BlockKind, Channel, Filing, Flow, FlowId, FlowKind, Graph, GraphChange, compare,
 };
 use domain::bot::{Piece, Texts};
-use store::bot_history::Content;
+use domain::{Locale, ResponseId};
 
 use crate::bot_canvas::{Names, Reader, face};
 use crate::help_article::direction;
@@ -39,6 +39,7 @@ pub(crate) struct Line {
 /// Un parcours, un bloc, une réponse ou les langues servies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Change {
+    pub(crate) of: Target,
     pub(crate) title: String,
     /// `bot-log-added`, `bot-log-removed` ou `bot-log-changed`.
     pub(crate) state: &'static str,
@@ -111,7 +112,7 @@ fn spoken(tr: &Tr<'_>, about: About) -> Option<Spoken> {
 }
 
 /// Les lignes qui diffèrent. Un côté absent : ajouté ou retiré, sa sorte est déjà dans le titre.
-fn change(tr: &Tr<'_>, title: String, old: Option<Vec<Fact>>, new: Option<Vec<Fact>>) -> Change {
+fn change(tr: &Tr<'_>, of: Target, title: String, old: Option<Vec<Fact>>, new: Option<Vec<Fact>>) -> Change {
     let state = match (&old, &new) {
         (None, _) => "bot-log-added",
         (_, None) => "bot-log-removed",
@@ -137,7 +138,7 @@ fn change(tr: &Tr<'_>, title: String, old: Option<Vec<Fact>>, new: Option<Vec<Fa
         (about, Line { label, lang: spoken(tr, about), before: Some(value), after: None })
     }));
     let lines = lines.into_iter().filter(|(about, _)| whole || *about != About::Kind).map(|(_, line)| line);
-    Change { title, state, lines: lines.collect(), quiet: "bot-log-other" }
+    Change { of, title, state, lines: lines.collect(), quiet: "bot-log-other" }
 }
 
 fn each<T: AsRef<str>>(
@@ -346,37 +347,41 @@ fn touched(before: Option<&Graph>, after: &Graph) -> Vec<Target> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Target {
+pub(crate) enum Target {
+    Languages,
     Flow(FlowId),
     Block(BlockId),
+    Response(ResponseId),
 }
 
 /// Ce qui change de `before` à `after` ; sans `before`, tout ce que `after` contient.
-pub(crate) fn changes(before: Option<&Content>, after: &Content, names: &Names, tr: &Tr<'_>) -> Vec<Change> {
-    let side = |content| Side { graph: content, names, tr };
-    let (old, new) = (before.map(|content| side(&content.graph)), side(&after.graph));
+pub(crate) fn changes(before: Option<Shown<'_>>, after: Shown<'_>, names: &Names, tr: &Tr<'_>) -> Vec<Change> {
+    let side = |graph| Side { graph, names, tr };
+    let (old, new) = (before.map(|content| side(content.graph)), side(after.graph));
     let mut out = Vec::new();
-    let served = |content: &Content| {
+    let served = |content: Shown<'_>| {
         let names: Vec<String> = content.languages.iter().map(|l| language_name(tr, l.as_str())).collect();
         vec![new.fact(About::Languages, "bot-log-languages", names.join(separators(tr).0))]
     };
     if before.is_none_or(|old| old.languages != after.languages) {
-        out.push(change(tr, tr.msg("bot-log-languages"), before.map(served), Some(served(after))));
+        out.push(change(tr, Target::Languages, tr.msg("bot-log-languages"), before.map(served), Some(served(after))));
     }
-    for target in touched(before.map(|content| &content.graph), &after.graph) {
+    for target in touched(before.map(|content| content.graph), after.graph) {
         let (title, was, is) = match target {
             Target::Flow(id) => {
                 let name = |side: &Side<'_>| side.flow(id).map(|(_, flow)| flow.name.as_str().to_owned());
                 let title = name(&new).or_else(|| old.as_ref().and_then(name)).unwrap_or_default();
-                let was = old.as_ref().and_then(|side| side.flow_facts(id, Some(&after.graph)));
-                (tr.with("bot-log-flow-title", title), was, new.flow_facts(id, before.map(|content| &content.graph)))
+                let was = old.as_ref().and_then(|side| side.flow_facts(id, Some(after.graph)));
+                (tr.with("bot-log-flow-title", title), was, new.flow_facts(id, before.map(|content| content.graph)))
             }
+            // `touched` ne rend que des parcours et des blocs.
+            Target::Languages | Target::Response(_) => continue,
             Target::Block(id) => {
                 let title = new.block_title(id).or_else(|| old.as_ref().and_then(|side| side.block_title(id)));
                 (title.unwrap_or_default(), old.as_ref().and_then(|side| side.block_facts(id)), new.block_facts(id))
             }
         };
-        let found = change(tr, title, was, is);
+        let found = change(tr, target, title, was, is);
         // Un nom, un public ou un rang changé a sa ligne : sans aucune, seul l'ordre des blocs diffère, que nul ne voit.
         let quiet = if matches!(target, Target::Flow(_)) { "bot-log-order" } else { found.quiet };
         out.push(Change { quiet, ..found });
@@ -384,7 +389,7 @@ pub(crate) fn changes(before: Option<&Content>, after: &Content, names: &Names, 
     let ids: BTreeSet<_> =
         before.into_iter().chain([after]).flat_map(|c| c.responses.iter().map(|(id, _)| *id)).collect();
     for id in ids {
-        let facts = |content: &Content| {
+        let facts = |content: Shown<'_>| {
             let (_, texts) = content.responses.iter().find(|(known, _)| *known == id)?;
             let text = |(locale, text): &(Locale, String)| {
                 Fact::plain(About::Text(*locale), tr.msg("bot-log-text"), text.clone())
@@ -394,7 +399,13 @@ pub(crate) fn changes(before: Option<&Content>, after: &Content, names: &Names, 
             Some(texts.iter().map(text).chain(official).collect::<Vec<_>>())
         };
         let title = names.responses.get(&id).cloned().unwrap_or_else(|| tr.msg("canvas-lost"));
-        let found = change(tr, tr.with("bot-log-response-title", title), before.and_then(facts), facts(after));
+        let found = change(
+            tr,
+            Target::Response(id),
+            tr.with("bot-log-response-title", title),
+            before.and_then(facts),
+            facts(after),
+        );
         out.extend((!found.lines.is_empty()).then_some(found));
     }
     out
@@ -429,7 +440,7 @@ mod tests {
         let i18n = crate::i18n::I18n::load()?;
         let mut names = Names::default();
         names.responses.insert(ResponseId::parse(ANSWER)?, "Retrouver son accès".to_owned());
-        Ok(changes(Some(before), after, &names, &i18n.of_address("fr")))
+        Ok(changes(Some(before.shown()), after.shown(), &names, &i18n.of_address("fr")))
     }
 
     /// Une ligne par écart : « titre / état / libellé : avant > après ».
@@ -468,7 +479,7 @@ mod tests {
         let mut names = Names::default();
         names.articles.insert(domain::ArticleId::parse(KNOWN)?, "Créer un compte".to_owned());
         let (before, after) = (with("0193b5f0-0000-7000-8000-0000000000a2")?, with(KNOWN)?);
-        let found = flat(&changes(Some(&before), &after, &names, &i18n.of_address("fr")));
+        let found = flat(&changes(Some(before.shown()), after.shown(), &names, &i18n.of_address("fr")));
         assert_eq!(found, ["Article « Créer un compte » / bot-log-changed / Contenu : Introuvable > Créer un compte"]);
         Ok(())
     }

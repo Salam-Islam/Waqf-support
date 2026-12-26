@@ -4,6 +4,7 @@
 
 use domain::authz::CanFollowBot;
 use domain::bot::graph::Graph;
+use domain::bot::graph::risk::Shown;
 use domain::{Locale, ResponseId, limits};
 use sqlx::{FromRow, PgConnection};
 
@@ -98,6 +99,13 @@ pub struct Content {
     pub graph: Graph,
     pub responses: Vec<(ResponseId, Vec<(Locale, String)>)>,
     pub official: Vec<ResponseId>,
+}
+
+impl Content {
+    #[must_use]
+    pub fn shown(&self) -> Shown<'_> {
+        Shown { graph: &self.graph, languages: &self.languages, responses: &self.responses, official: &self.official }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

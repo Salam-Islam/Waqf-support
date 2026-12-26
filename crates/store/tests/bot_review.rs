@@ -380,7 +380,7 @@ async fn ac_p5_t11_check_draft_reads_findings() -> R {
     let graph = plan(R2, "Connexion")?;
     setup(&pool, &graph).await?;
     let seen = bot_review::check_draft(&mut conn, &cap, &first, &allowed()?).await?.ok_or("brouillon")?;
-    assert_eq!((seen.draft.graph(), seen.languages.as_slice()), (graph.graph(), first.as_slice()));
+    assert_eq!((seen.draft.graph(), seen.version, seen.languages.as_slice()), (graph.graph(), None, first.as_slice()));
     let review = bot_review::review(&mut conn, &first, &allowed()?).await?;
     assert_eq!(seen.findings, Some(review.findings));
     sqlx::query("UPDATE response_revisions SET body = E'\\x01'").execute(&pool).await?;

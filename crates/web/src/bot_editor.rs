@@ -8,19 +8,24 @@ use askama::Template;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use domain::Locale;
 use domain::authz::{CanFollowBot, CanSeeBot, can_follow_bot, can_handle_lists, can_see_bot};
 use domain::bot::Label;
+use domain::bot::graph::risk::Shown as Side;
 use domain::bot::graph::{Flow, FlowId, FlowKind, Graph};
 use domain::bot::graph_ready::GraphFinding;
 use domain::response::AllowedLinks;
+use domain::{Locale, ResponseId};
 use kb::bot_format::{CitedResponse, GraphExchange, read_graph};
 use sqlx::PgConnection;
+use store::bot_history::{self, Content, Kept};
 use store::bot_live::{Online, online};
-use store::bot_review::check_draft;
+use store::bot_review::{check_draft, late};
+use store::responses::{LateTranslation, ResponsesError};
 
 use crate::bot_canvas::{Canvas, Names, Reader, draw};
+use crate::bot_changes::Change;
 use crate::bot_faults::{Faults, Told, languages};
+use crate::bot_layers::{Before, Layer, Mark, Shades};
 use crate::bot_names::{Cited, ReadError, cited_responses};
 use crate::bot_page::{EXAMPLE, LANGUAGES, Source};
 use crate::bot_panel::{Go, Sheet};
@@ -74,9 +79,18 @@ struct Drawn {
     plan: Vec<Line>,
     sheets: Vec<Sheet>,
     wrong: Vec<Go>,
+    shades: Shades,
 }
 
 impl Drawn {
+    fn mark(&self, id: &u32) -> Option<&Mark> {
+        self.canvas.cards.iter().find(|card| card.id == *id)?.mark.as_ref()
+    }
+
+    fn changes(&self, id: &u32) -> Option<&Vec<Change>> {
+        self.shades.blocks.get(id)
+    }
+
     /// Un renvoi ne répète pas ce que dit la ligne du bloc.
     fn is_wrong(&self, id: &u32, note: &Option<Note>) -> bool {
         *note != Some(Note::Again) && self.wrong.iter().any(|block| block.id == *id)
@@ -96,17 +110,69 @@ enum Check {
     },
 }
 
-/// Les langues servies et les constats ; sans constats, un texte cité ne se lit plus.
-type Findings = (Vec<Locale>, Option<Vec<GraphFinding>>);
+/// Ce que la page sait des changements en attente.
+struct Found {
+    /// Servies par la version désignée, ou par la première.
+    languages: Vec<Locale>,
+    /// `None` : un texte cité ne se lit plus.
+    findings: Option<Vec<GraphFinding>>,
+    layer: Seen,
+}
 
-fn check(found: Option<&Findings>, faults: &Faults, flow: Option<&Flow>, tr: &i18n::Tr<'_>) -> Check {
-    let (Some((served, findings)), Some(flow)) = (found, flow) else { return Check::No };
-    if findings.is_none() {
+/// Ce que la couche choisie lit en plus.
+enum Seen {
+    Texts,
+    /// Comme dans `store::bot_review::late`.
+    Translations(Option<Vec<LateTranslation>>),
+    Changes {
+        /// La version désignée.
+        before: Option<Kept>,
+        /// Les réponses citées par les changements en attente, dans les langues servies.
+        responses: Vec<(ResponseId, Vec<(Locale, String)>)>,
+        official: Vec<ResponseId>,
+    },
+}
+
+impl Seen {
+    fn before(&self) -> Option<&Content> {
+        let Self::Changes { before: Some(Kept::Content(before)), .. } = self else { return None };
+        Some(before)
+    }
+}
+
+fn check(found: Option<&Found>, faults: &Faults, flow: Option<&Flow>, tr: &i18n::Tr<'_>) -> Check {
+    let (Some(found), Some(flow)) = (found, flow) else { return Check::No };
+    if found.findings.is_none() {
         return Check::Failed;
     }
     let own = faults.flows.get(&flow.id).cloned().unwrap_or_default();
     let count = faults.bot.errors.len() + faults.count(flow);
-    Check::Done { count, told: vec![faults.bot.clone(), own], languages: languages(served, tr) }
+    Check::Done { count, told: vec![faults.bot.clone(), own], languages: languages(&found.languages, tr) }
+}
+
+fn shades(reader: &Reader<'_>, found: &Found) -> Shades {
+    let languages = found.languages.as_slice();
+    match &found.layer {
+        Seen::Texts => Shades::default(),
+        Seen::Translations(late) => reader.translations(languages, late.as_deref()),
+        Seen::Changes { before, responses, official } => {
+            let before = match before {
+                None => Before::Nothing,
+                Some(Kept::Content(_)) if found.findings.is_none() => Before::Library,
+                Some(Kept::Content(before)) => Before::Version(before.shown()),
+                Some(Kept::Redacted | Kept::Unreadable) => Before::Unreadable,
+            };
+            reader.changed(before, Side { graph: reader.graph, languages, responses, official })
+        }
+    }
+}
+
+fn keep(live: bool, layer: Layer) -> String {
+    match (live, layer) {
+        (true, _) => "&version=live".to_owned(),
+        (false, Layer::Texts) => String::new(),
+        (false, layer) => format!("&layer={}", layer.code()),
+    }
 }
 
 #[derive(Template)]
@@ -119,6 +185,11 @@ struct Page<'a> {
     /// La version en ligne plutôt que les changements en attente ; seul qui suit le bot (`follows`) choisit.
     live: bool,
     follows: bool,
+    /// Couches offertes ; aucune pour l'exemple et la version en ligne.
+    layers: &'static [Layer],
+    layer: Layer,
+    /// Fin des liens vers un autre parcours : même version, même couche.
+    keep: String,
     /// Qui traite les demandes lit aussi les listes sans demande.
     lists: bool,
     /// Une réponse s'ouvre dans la bibliothèque : ni celle de l'exemple, ni pour un observateur.
@@ -136,14 +207,15 @@ struct Read {
     graph: Option<Graph>,
     cited: Cited,
     /// Aucun pour l'exemple et pour la version en ligne.
-    found: Option<Findings>,
+    found: Option<Found>,
 }
 
 async fn pending(
     conn: &mut PgConnection,
     cap: &CanFollowBot,
     allowed: &AllowedLinks,
-) -> Result<(Shown, Graph, Vec<CitedResponse>, Option<Findings>), ReadError> {
+    layer: Layer,
+) -> Result<(Shown, Graph, Vec<CitedResponse>, Option<Found>), ReadError> {
     // Un bot jamais mis en ligne se prépare dans toutes les langues de la page publique.
     let first: Vec<Locale> = LANGUAGES.iter().filter_map(|(code, ..)| Locale::parse(code).ok()).collect();
     // Pas de brouillon, ou plus aucun parcours : l'exemple.
@@ -153,10 +225,41 @@ async fn pending(
         return Ok((Shown::Example, example.draft().graph().clone(), example.responses().to_vec(), None));
     };
     let graph = checked.draft.graph().clone();
-    let ids: Vec<_> = graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| b.kind.response()).collect();
+    let responses = |graph: &Graph| -> Vec<ResponseId> {
+        graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| b.kind.response()).collect()
+    };
+    let ids = responses(&graph);
     // Un texte de la bibliothèque ne se lit plus : le reste du bot se montre.
-    let responses = if checked.findings.is_some() { cited_responses(conn, &ids).await? } else { Vec::new() };
-    Ok((Shown::Pending, graph, responses, Some((checked.languages, checked.findings))))
+    let mut cited = if checked.findings.is_some() { cited_responses(conn, &ids).await? } else { Vec::new() };
+    let layer = match layer {
+        Layer::Texts => Seen::Texts,
+        Layer::Translations => Seen::Translations(late(conn, &ids, &checked.languages).await?),
+        Layer::Changes => {
+            let served = |r: &CitedResponse| {
+                let texts = r.texts.iter().filter(|(locale, _)| checked.languages.contains(locale));
+                texts.map(|(locale, text)| (*locale, text.authored())).collect()
+            };
+            let responses = cited.iter().map(|r| (r.id, served(r))).collect();
+            let official = cited.iter().filter(|r| r.official).map(|r| r.id).collect();
+            let before = match checked.version {
+                Some(version) => bot_history::content(conn, cap, version).await?,
+                None => None,
+            };
+            Seen::Changes { before, responses, official }
+        }
+    };
+    if let Some(before) = layer.before() {
+        // Celles que le brouillon ne cite plus, pour leur titre.
+        let gone: Vec<_> = responses(&before.graph).into_iter().filter(|id| !ids.contains(id)).collect();
+        match cited_responses(conn, &gone).await {
+            Ok(found) => cited.extend(found),
+            Err(error) => {
+                let Some(ResponsesError::Corrupt) = error.downcast_ref() else { return Err(error) };
+            }
+        }
+    }
+    let found = Found { languages: checked.languages, findings: checked.findings, layer };
+    Ok((Shown::Pending, graph, cited, Some(found)))
 }
 
 fn version(exchange: &GraphExchange, running: bool, served: bool) -> (Shown, Option<Graph>, Vec<CitedResponse>) {
@@ -170,7 +273,7 @@ fn version(exchange: &GraphExchange, running: bool, served: bool) -> (Shown, Opt
 
 /// Quelle version lire, avec le droit de la lire.
 enum Wanted {
-    Pending(CanFollowBot),
+    Pending(CanFollowBot, Layer),
     Live(CanSeeBot),
 }
 
@@ -183,10 +286,10 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
     };
     let mut conn = state.pool.acquire().await?;
     let allowed = &state.settings.allowed_links;
-    let mut found = None;
+    let mut found: Option<Found> = None;
     let (shown, graph, responses) = match wanted {
-        Wanted::Pending(follows) => {
-            let (shown, graph, responses, findings) = pending(&mut conn, &follows, allowed).await?;
+        Wanted::Pending(follows, layer) => {
+            let (shown, graph, responses, findings) = pending(&mut conn, &follows, allowed, layer).await?;
             found = findings;
             (shown, Some(graph), responses)
         }
@@ -198,15 +301,29 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
             }
         },
     };
-    let graphs: Vec<&Graph> = graph.iter().collect();
+    let old = found.as_ref().and_then(|found| found.layer.before()).map(|old| &old.graph);
+    let graphs: Vec<&Graph> = graph.iter().chain(old).collect();
     let cited = Cited::around(&mut conn, responses, &graphs).await?;
     Ok(Read { shown, graph, cited, found })
 }
 
-fn drawn(graph: &Graph, flow: FlowId, names: &Names, faults: &Faults, tr: &i18n::Tr<'_>) -> Option<Drawn> {
+fn drawn(
+    (graph, flow): (&Graph, FlowId),
+    names: &Names,
+    faults: &Faults,
+    found: Option<&Found>,
+    tr: &i18n::Tr<'_>,
+) -> Option<Drawn> {
     let reader = Reader::new(graph, flow, names, tr)?;
+    let shades = found.map(|found| shades(&reader, found)).unwrap_or_default();
     let wrong = faults.wrong(reader.flow).into_iter().map(|block| reader.go(block)).collect();
-    Some(Drawn { canvas: draw(&reader, faults)?, plan: reader.plan(), sheets: reader.sheets(faults), wrong })
+    Some(Drawn {
+        canvas: draw(&reader, faults, &shades)?,
+        plan: reader.plan(),
+        sheets: reader.sheets(faults),
+        wrong,
+        shades,
+    })
 }
 
 pub(crate) async fn page(
@@ -221,7 +338,9 @@ pub(crate) async fn page(
     let follows = cap.is_some();
     let lists = can_handle_lists(&principal).is_ok();
     let live = !follows || query().any(|(name, value)| name == "version" && value == "live");
-    let wanted = cap.filter(|_| !live).map_or(Wanted::Live(sees), Wanted::Pending);
+    let asked = |layer: &Layer| query().any(|(name, value)| name == "layer" && value == layer.code());
+    let layer = Layer::ALL.into_iter().find(asked).filter(|_| !live).unwrap_or(Layer::Texts);
+    let wanted = cap.filter(|_| !live).map_or(Wanted::Live(sees), |cap| Wanted::Pending(cap, layer));
     let read = match read(&state, wanted).await {
         Ok(read) => read,
         Err(error) => {
@@ -237,10 +356,13 @@ pub(crate) async fn page(
     let flow = chosen.map(|f| f.id);
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
         let names = cited.names(&tr);
-        let findings = found.as_ref().and_then(|(_, findings)| findings.as_deref());
-        let checked = found.as_ref().map(|(languages, _)| languages.as_slice()).unwrap_or_default();
+        let findings = found.as_ref().and_then(|found| found.findings.as_deref());
+        let checked = found.as_ref().map(|found| found.languages.as_slice()).unwrap_or_default();
         let faults = Faults::new(findings.unwrap_or_default(), checked, &tr);
-        let drawn = graph.as_ref().zip(flow).and_then(|(graph, flow)| drawn(graph, flow, &names, &faults, &tr));
+        let drawn = graph
+            .as_ref()
+            .zip(flow)
+            .and_then(|(graph, flow)| drawn((graph, flow), &names, &faults, found.as_ref(), &tr));
         let check = check(found.as_ref(), &faults, chosen, &tr);
         let preview = drawn.as_ref().zip(flow).filter(|_| !live).map(|(_, id)| (id.get(), language(None, tr.lang())));
         let flows = listed.iter().map(|f| FlowLink {
@@ -251,8 +373,39 @@ pub(crate) async fn page(
             wrong: faults.count(f),
         });
         let (flows, says) = (flows.collect(), tr.msg(shown.says()));
+        let layers = if found.is_some() { &Layer::ALL[..] } else { &[] };
+        let keep = keep(live, layer);
         let opens = follows && shown != Shown::Example;
-        render(&Page { tr, nav, csrf_token, says, live, follows, lists, opens, flows, check, drawn, preview })
+        render(&Page {
+            tr,
+            nav,
+            csrf_token,
+            says,
+            live,
+            follows,
+            lists,
+            layers,
+            layer,
+            keep,
+            opens,
+            flows,
+            check,
+            drawn,
+            preview,
+        })
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Layer, keep};
+
+    /// Changer de parcours garde ce que l'on regardait.
+    #[test]
+    fn ac_p5_t11_other_flow_keeps_the_view() {
+        assert_eq!(keep(true, Layer::Texts), "&version=live");
+        assert_eq!(keep(false, Layer::Texts), "");
+        assert_eq!(keep(false, Layer::Changes), "&layer=changes");
+    }
 }

@@ -1953,6 +1953,27 @@ fault-sub-called-once = هذا المسار الفرعي يُستعمل مرة �
 fault-sub-unused = هذا المسار الفرعي غير مستعمل
 fault-sub-exit-unused = أحد مخارج هذا المسار الفرعي غير مستعمل
 
+# طبقات الرسم: الترجمات والتغييرات (P5-T11d).
+layer-title = إظهار
+layer-texts = النصوص
+layer-translations = الترجمات
+layer-changes = التغييرات
+layer-translated = مترجم
+layer-missing = ينقص: { $v }
+layer-late = للمراجعة: { $v }
+layer-missing-count = كتل تحتاج إلى ترجمة: { $v }.
+layer-late-count = ترجمات للمراجعة لأن النص الأصلي تغيّر: { $v }.
+layer-all-translated = كل نصوص هذا المسار مترجمة.
+layer-age-unknown = لا يُعرف إن كانت ترجمات الردود ما زالت مطابقة للأصل.
+layer-never-online = لم يُنشر شيء بعد: كل شيء جديد.
+layer-not-comparable = المقارنة غير ممكنة: أحد نصوص المكتبة لم يعد مقروءًا.
+layer-no-change = لا تغيير منذ آخر نشر.
+layer-change-count = التغييرات منذ آخر نشر: { $v }.
+layer-elsewhere = خارج هذه الكتل: { $v }
+layer-added = أُضيف
+layer-changed = عُدّل
+layer-changed-what = عُدّل: { $v }
+
 # قوائم بلا طلب (P5-T16c)
 lists-title = القوائم
 lists-intro = ما يرسله الزوار إلى الروبوت دون انتظار رد: فكرة أو تصحيح أو عرض مساعدة.

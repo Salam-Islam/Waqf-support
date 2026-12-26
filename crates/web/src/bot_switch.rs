@@ -181,8 +181,10 @@ pub(crate) async fn page(
         let ready = after.as_ref().and_then(content).map(|after| {
             let shown = match (s.last_served, before.as_ref().and_then(content)) {
                 (last, _) if last == s.version => Shown::Same,
-                (Some(last), Some(before)) => Shown::Since(last, changes(Some(before), after, &names, &tr)),
-                _ => Shown::Whole(changes(None, after, &names, &tr)),
+                (Some(last), Some(before)) => {
+                    Shown::Since(last, changes(Some(before.shown()), after.shown(), &names, &tr))
+                }
+                _ => Shown::Whole(changes(None, after.shown(), &names, &tr)),
             };
             (after.digest, shown)
         });

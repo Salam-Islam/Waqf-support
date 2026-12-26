@@ -81,7 +81,12 @@ impl Cited {
     pub(crate) fn names(self, tr: &Tr<'_>) -> Names {
         let products = self.products.into_iter();
         let text = |r: &CitedResponse| r.texts.iter().map(|(l, text)| (*l, text.authored())).collect();
+        let mut pages: BTreeMap<ArticleId, Vec<Locale>> = BTreeMap::new();
+        for (id, locale, _) in &self.articles {
+            pages.entry(*id).or_default().push(*locale);
+        }
         Names {
+            pages,
             texts: self.responses.iter().map(|r| (r.id, text(r))).collect(),
             responses: self.responses.into_iter().map(|r| (r.id, r.title.as_str().to_owned())).collect(),
             tags: self.tags.into_iter().map(|t| (t.id, label_in(&t.labels, tr.lang()).to_owned())).collect(),

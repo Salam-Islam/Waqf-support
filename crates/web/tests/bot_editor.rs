@@ -434,7 +434,7 @@ async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
     seed(&pool, agent).await?;
     sqlx::query("DELETE FROM bot_draft").execute(&pool).await?;
     online(&pool, agent).await?;
-    for asked in ["/bot", "/bot?version=draft", "/bot?version=live"] {
+    for asked in ["/bot", "/bot?version=draft", "/bot?version=live", "/bot?layer=changes", "/bot?layer=translations"] {
         let (_, html) = get(&app, asked, &viewer, "fr").await?;
         assert!(html.contains("Le bot est arrêté"), "{html}");
         assert!(block(&html, 2)?.contains("Quel souci ?"), "{html}");
@@ -450,6 +450,8 @@ async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
             "/bot/history",
             "a-corriger",
             "<iframe",
+            "layer=",
+            "bloc-couche",
         ] {
             assert!(!html.contains(hidden), "{asked}, {hidden} : {html}");
         }
@@ -579,5 +581,155 @@ async fn ac_p5_t11_errors_follow_the_served_languages() -> R {
     assert!(block(&html, 3)?.contains("Réponse archivée</span></p>"), "une seule erreur : {html}");
     let (_, live) = get(&app, "/bot?version=live", &cookie, "fr").await?;
     assert!(!live.contains("a-corriger") && !live.contains("Réponse archivée"), "{live}");
+    Ok(())
+}
+
+/// La ligne de la couche choisie sur le bloc `id`.
+fn mark(html: &str, id: u32) -> R<Option<&str>> {
+    let line = block(html, id)?.split(r#"<p class="bloc-couche""#).nth(1).and_then(|rest| rest.split("</p>").next());
+    Ok(line.and_then(|line| line.rsplit("<span>").next()).map(|text| text.trim_end_matches("</span>")))
+}
+
+#[tokio::test]
+async fn ac_p5_t11_translations_layer() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    let (_, example) = get(&app, "/bot?layer=translations", &cookie, "fr").await?;
+    assert!(!example.contains("bloc-couche") && !example.contains("layer="), "{example}");
+    seed(&pool, agent).await?;
+    let (_, plain) = get(&app, "/bot?layer=autre", &cookie, "fr").await?;
+    assert!(!plain.contains("bloc-couche") && plain.contains(r#"aria-current="page">Textes</span>"#), "{plain}");
+    let (_, html) = get(&app, "/bot?layer=translations", &cookie, "fr").await?;
+    for (id, wanted) in [
+        (1, None),
+        (2, Some("Manque : Anglais")),
+        (4, Some("Manque : Français, Arabe, Anglais")),
+        (5, Some("Manque : Arabe, Anglais")),
+        (7, None),
+        (9, Some("Manque : Arabe, Anglais")),
+        (10, None),
+        (15, Some("Manque : Arabe, Anglais")),
+        // Un article retiré est une erreur, pas une traduction qui manque.
+        (16, None),
+    ] {
+        assert_eq!(mark(&html, id)?, wanted, "bloc {id} : {html}");
+    }
+    assert!(html.contains("Blocs à traduire : 6."), "{html}");
+    // Dans la liste aussi, une fois par bloc, sans la répéter sur un renvoi.
+    let plan = html.split(r#"<div id="plan""#).nth(1).and_then(|rest| rest.split("<aside").next()).ok_or("plan")?;
+    assert_eq!(plan.matches("</span> Manque : ").count(), 6, "{plan}");
+    // Une ligne de plus, 28 px ; l'erreur garde la sienne.
+    assert!(block(&html, 4)?.contains(r#"data-height="230""#), "{html}");
+    // Une traduction plus ancienne que son original.
+    for (lang, revision) in [("en", 1), ("fr", 2)] {
+        sqlx::query(
+            "INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at)
+             VALUES ('0190a8f0-0000-7000-8000-00000000000a', $1, $2, 'Open it.', $3::uuid, now())",
+        )
+        .bind(lang)
+        .bind(revision)
+        .bind(agent.to_string())
+        .execute(&pool)
+        .await?;
+    }
+    let (_, late) = get(&app, "/bot?layer=translations", &cookie, "fr").await?;
+    assert_eq!(mark(&late, 5)?, Some("Manque : Arabe · À revoir : Anglais"), "{late}");
+    // Un autre parcours garde la couche ; une autre couche garde le parcours.
+    assert!(html.contains(r#"href="/bot?flow=2&#38;layer=translations""#), "{html}");
+    let (_, sub) = get(&app, "/bot?flow=2&layer=translations", &cookie, "fr").await?;
+    assert!(sub.contains(r#"href="/bot?flow=2&#38;layer=changes""#), "{sub}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p5_t11_changes_layer() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    seed(&pool, agent).await?;
+    let changes = "/bot?layer=changes";
+    let (_, html) = get(&app, changes, &cookie, "fr").await?;
+    assert!(html.contains("Rien n’est encore en ligne") && !html.contains("bloc-couche"), "{html}");
+    sqlx::query("DELETE FROM bot_draft").execute(&pool).await?;
+    online(&pool, agent).await?;
+    sqlx::query("UPDATE bot_draft SET plan = replace(plan, 'Pas encore en ligne', 'Quel souci ?')")
+        .execute(&pool)
+        .await?;
+    // Une traduction hors des langues servies n'est pas un changement.
+    let revise = "INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at)
+         VALUES ('0190a8f0-0000-7000-8000-00000000000a', $1, $2, $3, $4::uuid, now())";
+    let write = |lang: &'static str, revision: i32, body: &'static str| {
+        sqlx::query(revise).bind(lang).bind(revision).bind(body).bind(agent.to_string()).execute(&pool)
+    };
+    write("en", 1, "Open it.").await?;
+    let (_, html) = get(&app, changes, &cookie, "fr").await?;
+    assert!(
+        html.contains("Aucun changement depuis la dernière mise en ligne.") && !html.contains("bloc-couche"),
+        "{html}"
+    );
+    // Un texte du bot, celui d'une réponse, le nom du parcours et un bloc de plus.
+    write("fr", 2, "Ouvrez votre compte.").await?;
+    sqlx::query(
+        r#"UPDATE bot_draft SET next_id = 6, plan = regexp_replace(
+         replace(replace(plan, 'Quel souci ?', 'Lequel ?'), 'Accueil', 'Entrée'),
+         '\{\s*"id":\s*4,\s*"type":\s*"team"\s*\}', '\&, {"id":5,"type":"team"}')"#,
+    )
+    .execute(&pool)
+    .await?;
+    let (_, html) = get(&app, changes, &cookie, "fr").await?;
+    for (id, wanted) in
+        [(1, None), (2, Some("Modifié : Texte")), (3, Some("Modifié : Texte")), (4, None), (5, Some("Ajouté"))]
+    {
+        assert_eq!(mark(&html, id)?, wanted, "bloc {id} : {html}");
+    }
+    assert!(html.contains("mise en ligne : 4.") && html.contains("Ailleurs que sur ces blocs : 1<"), "{html}");
+    let told = sheet(&html, 2)?;
+    assert!(told.contains("<bdi>Quel souci ?</bdi></del>") && told.contains("<bdi>Lequel ?</bdi></ins>"), "{told}");
+    assert!(sheet(&html, 3)?.contains("<bdi>Ouvrez votre compte.</bdi></ins>"), "{html}");
+    let (_, texts) = get(&app, "/bot", &cookie, "fr").await?;
+    assert!(!sheet(&texts, 2)?.contains("</del>"), "{texts}");
+    let (_, live) = get(&app, "/bot?version=live&layer=changes", &cookie, "fr").await?;
+    assert!(!live.contains("Lequel ?") && !live.contains("layer="), "{live}");
+    // Une réponse que le brouillon ne cite plus garde son titre ; abîmée, elle n'empêche pas de comparer.
+    sqlx::query(
+        r#"UPDATE bot_draft SET plan = regexp_replace(plan, '"type":\s*"answer",\s*"response":\s*"[^"]*"', '"type":"team"')"#,
+    )
+    .execute(&pool)
+    .await?;
+    let (_, html) = get(&app, changes, &cookie, "fr").await?;
+    let elsewhere = |html: &str| -> R<String> {
+        let told = html.split_once("Ailleurs que sur ces blocs").and_then(|(_, rest)| rest.split("</details>").next());
+        Ok(told.ok_or("ailleurs")?.to_owned())
+    };
+    assert!(elsewhere(&html)?.contains("Titre changé depuis"), "{html}");
+    let kept: Vec<(String, i32, String)> =
+        sqlx::query_as("SELECT lang, revision, body FROM response_revisions").fetch_all(&pool).await?;
+    sqlx::query("UPDATE response_revisions SET body = E'\\x01'").execute(&pool).await?;
+    let (status, html) = get(&app, changes, &cookie, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(elsewhere(&html)?.contains("Introuvable"), "{html}");
+    // Citée, elle ne laisse rien comparer, et la page le dit.
+    sqlx::query(
+        r#"UPDATE bot_draft SET plan = regexp_replace(plan, '"type":\s*"team"',
+         '"type":"answer","response":"0190a8f0-0000-7000-8000-00000000000a"')"#,
+    )
+    .execute(&pool)
+    .await?;
+    let (_, html) = get(&app, changes, &cookie, "fr").await?;
+    assert!(html.contains("Comparaison impossible") && !html.contains("bloc-couche"), "{html}");
+    for (lang, revision, body) in kept {
+        sqlx::query("UPDATE response_revisions SET body = $3 WHERE lang = $1 AND revision = $2")
+            .bind(lang)
+            .bind(revision)
+            .bind(body)
+            .execute(&pool)
+            .await?;
+    }
+    // La version en ligne ne se lit plus.
+    sqlx::query("ALTER TABLE bot_versions DISABLE TRIGGER USER").execute(&pool).await?;
+    sqlx::query("UPDATE bot_versions SET note = 'réécrite'").execute(&pool).await?;
+    let (_, html) = get(&app, changes, &cookie, "fr").await?;
+    assert!(html.contains("modifiée hors de l’outil") && !html.contains("bloc-couche"), "{html}");
     Ok(())
 }
