@@ -932,6 +932,10 @@ pub const BOT_VERSION_WRITE_TRIES_MAX: usize = 3;
 pub const BOT_HISTORY_PAGE: usize = 50;
 /// Corps d'un arrêt ou d'une relance du bot (P5-T5c) : un motif et une empreinte.
 pub const BOT_GESTURE_MAX_BYTES: usize = KIB;
+/// Aperçus du bot préparés en même temps (P5-T5b) ; au-delà, le cadre demande de recommencer.
+pub const BOT_PREVIEWS_MAX: usize = 4;
+/// Images écrites dans un aperçu du bot, chaque apparition comptée ; au-delà, leur description.
+pub const BOT_PREVIEW_IMAGES_MAX_BYTES: i64 = 8 * 1_024 * 1_024;
 /// Textes de réponse lus pour une relecture du bot : un par sujet et par langue servie, au plus.
 pub const BOT_CITED_TEXTS_MAX: usize = BOT_BLOCKS_MAX * BOT_LANGUAGES_MAX;
 /// Fichier d'échange du bot (BOT §8), au plus ; au-delà, refusé en bloc avant lecture.

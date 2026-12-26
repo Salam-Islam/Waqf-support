@@ -19,9 +19,10 @@ use store::bot_live::{Online, online};
 
 use crate::bot_canvas::{Canvas, Names, Reader, draw};
 use crate::bot_names::{Cited, ReadError, cited_responses};
-use crate::bot_page::{EXAMPLE, Source};
+use crate::bot_page::{EXAMPLE, LANGUAGES, Source};
 use crate::bot_panel::Sheet;
 use crate::bot_plan::{Line, Row};
+use crate::bot_preview::language;
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_nav};
@@ -83,6 +84,8 @@ struct Page<'a> {
     opens: bool,
     flows: Vec<FlowLink>,
     drawn: Option<Drawn>,
+    /// Parcours et langue de l'aperçu : les changements en attente seulement.
+    preview: Option<(u32, &'static str)>,
 }
 
 /// Ce que la page lit en base ; les libellés attendent la langue de l'écran.
@@ -168,6 +171,7 @@ pub(crate) async fn page(
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
         let names = cited.names(&tr);
         let drawn = graph.as_ref().zip(flow).and_then(|(graph, flow)| drawn(graph, flow, &names, &tr));
+        let preview = drawn.as_ref().zip(flow).filter(|_| !live).map(|(_, id)| (id.get(), language(None, tr.lang())));
         let flows = listed.iter().map(|f| FlowLink {
             id: f.id.get(),
             name: f.name.as_str().to_owned(),
@@ -176,7 +180,7 @@ pub(crate) async fn page(
         });
         let (flows, says) = (flows.collect(), tr.msg(shown.says()));
         let opens = follows && shown != Shown::Example;
-        render(&Page { tr, nav, csrf_token, says, live, follows, opens, flows, drawn })
+        render(&Page { tr, nav, csrf_token, says, live, follows, opens, flows, drawn, preview })
     })
     .await
 }
