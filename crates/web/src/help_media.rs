@@ -67,7 +67,7 @@ pub(crate) struct Help {
     /// Produits que propose le formulaire, dans chaque langue, gardés autant.
     pub(crate) products: Cache<Locale, (Timestamp, Products)>,
     /// Cartes d'articles du parcours du bot (P5-T15g), gardées autant.
-    pub(crate) cards: bot_cards::Kept,
+    pub(crate) cards: Arc<bot_cards::Kept>,
     pub(crate) renders: Arc<Semaphore>,
     /// Lectures et écritures publiques de la base en cours.
     reads: Arc<Semaphore>,
@@ -92,7 +92,7 @@ impl Help {
             // Une entrée par langue de l'outil : le nombre suffit.
             homes: Cache::new(|_| 0),
             products: Cache::new(|_| 0),
-            cards: Cache::new(|(_, cards)| bot_cards::bytes(cards)),
+            cards: Arc::new(Cache::new(|(_, cards)| bot_cards::bytes(cards))),
             renders: Arc::new(Semaphore::new(limits::HELP_RENDERS_MAX)),
             reads: Arc::new(Semaphore::new(limits::HELP_READS_MAX)),
             searches: Arc::new(Semaphore::new(limits::HELP_SEARCHES_MAX)),

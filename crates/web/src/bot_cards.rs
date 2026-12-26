@@ -24,7 +24,8 @@ pub(crate) struct Card {
 pub(crate) type Cards = BTreeMap<ArticleId, Card>;
 
 /// Les cartes d'un parcours, dans une langue, et quand elles ont été lues. La clé dit les articles, pas la version du bot.
-pub(crate) type Kept = Cache<(Locale, BTreeSet<ArticleId>), (Timestamp, Arc<Cards>)>;
+type Key = (Locale, BTreeSet<ArticleId>);
+pub(crate) type Kept = Cache<Key, (Timestamp, Arc<Cards>)>;
 
 pub(crate) fn bytes(cards: &Cards) -> usize {
     cards.values().map(|card| card.path.len() + card.title.len() + card.summary.len()).sum()
@@ -46,13 +47,15 @@ pub(crate) async fn cards(state: &AppState, screens: Option<&Screens>, locale: &
     })
 }
 
-/// Gardées `HELP_LISTS_KEPT`.
+/// Les cartes gardées depuis moins de `HELP_LISTS_KEPT`. Horloge revenue en arrière : aucune.
+fn recent(kept: &Kept, key: &Key, now: Timestamp) -> Option<Arc<Cards>> {
+    let (read_at, cards) = kept.get(key)?;
+    (now.duration_since(read_at)? < limits::HELP_LISTS_KEPT).then_some(cards)
+}
+
 async fn fresh(state: &AppState, ids: BTreeSet<ArticleId>, locale: Locale) -> Result<Arc<Cards>, StatusCode> {
     let (now, key) = (state.clock.now(), (locale, ids));
-    if let Some((read_at, cards)) = state.help.cards.get(&key)
-        // Horloge revenue en arrière (`None`) : relues.
-        && now.duration_since(read_at).is_some_and(|age| age < limits::HELP_LISTS_KEPT)
-    {
+    if let Some(cards) = recent(&state.help.cards, &key, now) {
         return Ok(cards);
     }
     let asked = key.1.clone();
@@ -62,16 +65,27 @@ async fn fresh(state: &AppState, ids: BTreeSet<ArticleId>, locale: Locale) -> Re
     let found = found.await?;
     // Un résumé lit tout l'article : hors du fil des requêtes, aux mêmes places que les rendus.
     let place = place(&state.help.renders).await?;
+    // Faites par un autre pendant l'attente.
+    if let Some(cards) = recent(&state.help.cards, &key, now) {
+        return Ok(cards);
+    }
+    let kept = Arc::clone(&state.help.cards);
+    // Le rangement suit le calcul, pas la visite : une page fermée ou trop attendue sert à la suivante.
     let made = tokio::task::spawn_blocking(move || {
         let _place = place;
-        let card = |(original, page): (ArticleId, help_public::Found)| {
+        let mut cards = Cards::new();
+        for (original, page) in found {
+            let Ok(page) = page else {
+                tracing::warn!(article = %original.as_uuid(), "carte d'article illisible, écartée du parcours du bot");
+                continue;
+            };
             let path = format!("/{locale}/{}/{}", page.collection.as_str(), page.slug.as_str());
             let summary = kb::summary::summary(&page.text.body, limits::HELP_DESCRIPTION_MAX_CHARS);
-            (original, Card { path, title: page.text.title.as_str().to_owned(), summary })
-        };
-        Arc::new(found.into_iter().map(card).collect::<Cards>())
+            cards.insert(original, Card { path, title: page.text.title.as_str().to_owned(), summary });
+        }
+        let cards = Arc::new(cards);
+        kept.keep(key, (now, Arc::clone(&cards)));
+        cards
     });
-    let cards = made.await.map_err(|error| failed(&error))?;
-    state.help.cards.keep(key, (now, Arc::clone(&cards)));
-    Ok(cards)
+    made.await.map_err(|error| failed(&error))
 }

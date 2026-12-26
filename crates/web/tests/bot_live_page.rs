@@ -451,9 +451,15 @@ async fn ac_p5_t15_unpublished_article_card_hidden() -> R {
     clock.advance(limits::HELP_LISTS_KEPT)?;
     assert_eq!(shown(&app).await?, "", "dépublié");
     sql("UPDATE articles SET status = 'published', live_version = 1").await?;
-    sql("UPDATE kb_collections SET titles = '{\"fr\":\"X\"}'").await?;
     clock.advance(limits::HELP_LISTS_KEPT)?;
     assert_eq!(shown(&app).await?, card("Corrigé"), "republié");
+    // Base qui ne répond pas : le parcours part au bout du délai, sans carte, puis elle revient.
+    let mut busy = pool.begin().await?;
+    sqlx::query("LOCK TABLE kb_collections").execute(&mut *busy).await?;
+    clock.advance(limits::HELP_LISTS_KEPT)?;
+    assert_eq!(shown(&app).await?, "", "base muette");
+    busy.rollback().await?;
+    assert_eq!(shown(&app).await?, card("Corrigé"), "base revenue");
     sql("ALTER TABLE kb_collections RENAME TO ailleurs").await?;
     clock.advance(limits::HELP_LISTS_KEPT)?;
     assert_eq!(shown(&app).await?, "", "centre d'aide illisible");

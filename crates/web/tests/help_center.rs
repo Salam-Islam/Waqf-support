@@ -1410,7 +1410,7 @@ async fn ac_p5_t15_hiding_an_article_says_the_bot_shows_it() -> R {
         let (code, _, html) = who.step(id, step, (at, &title, &body), false).await?;
         assert_eq!(code, StatusCode::OK);
         assert!(html.contains("Le public ne verra plus cet article"), "{html}");
-        assert_eq!(html.contains("Le bot montre aussi cette page"), says, "{step} : {html}");
+        assert_eq!(html.contains("Le parcours du bot cite aussi cette page"), says, "{step} : {html}");
     }
     // Retirée quand même, si la personne confirme.
     let (title, body, at, _) = stored(&pool, shown).await?;

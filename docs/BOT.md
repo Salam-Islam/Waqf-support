@@ -544,9 +544,10 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 - **Existe** (P5-T15g, `domain::bot::graph`, `store::help_public::cards`, `web::bot_cards`, sans écran d'édition) : le bloc Article. Il porte le
   numéro de l'original, rien d'autre : la page prend la traduction dans la langue du visiteur, et l'ouvre dans un nouvel onglet. La carte se
   montre avec l'écran suivant, à sa place parmi les messages. Une page en ligne manque dans une langue servie : erreur « prêt ». Hors de sa période
-  de validité, une page en ligne passe « prêt », mais sa carte ne se montre pas. Base muette : le parcours part sans ses cartes. Dépublier ou archiver
+  de validité, une page en ligne passe « prêt », mais sa carte ne se montre pas. Base muette : le parcours part sans ses cartes ; une page abîmée ne retire que la sienne. Dépublier ou archiver
   une page le dit avant de confirmer si la version désignée du bot, même arrêté, la montre dans une langue qu'il sert. Changer d'article ne demande
-  pas de deuxième personne : publier un article a déjà son droit (D14).
+  pas de deuxième personne : publier un article a déjà son droit (D14). Conséquence acceptée : une adresse ou un numéro écrits dans
+  le titre ou le résumé d'un article se montrent sur sa carte, sans le contrôle fait sur les textes du bot.
 - **Image** : même chemin que les images d'articles (`article_images`, copie par `render`). Publique si la version en marche la cite, même
   centre d'aide éteint. Gardée tant qu'une version non caviardée, le brouillon ou un geste annulable la cite. L'envoyer demande le droit de modifier
   le bot. Le fichier d'échange porte son identifiant, pas son contenu : importée ailleurs, elle est « à remettre ».

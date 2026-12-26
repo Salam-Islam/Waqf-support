@@ -274,13 +274,13 @@ async fn matching(
 }
 
 /// Les pages en ligne en `locale` de ces articles, chacun nommé par son original, pour les cartes du bot (P5-T15g). Un article
-/// sans page à montrer manque.
+/// sans page à montrer manque ; une page abîmée est une erreur à elle seule.
 pub async fn cards(
     conn: &mut PgConnection,
     locale: Locale,
     originals: &BTreeSet<ArticleId>,
     now: Timestamp,
-) -> Result<Vec<(ArticleId, Found)>, ArticlesError> {
+) -> Result<Vec<(ArticleId, Result<Found, ArticlesError>)>, ArticlesError> {
     let originals: Vec<String> = originals.iter().map(|id| id.as_uuid().to_string()).collect();
     let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT a.translation_group::text, a.id::text, c.slug, a.slug, v.title, v.body_md
@@ -295,11 +295,14 @@ pub async fn cards(
     .bind(now.as_unix_micros())
     .fetch_all(conn)
     .await?;
-    let card = |(original, id, shelf, slug, title, body): &(String, String, String, String, String, String)| {
-        let (id, collection, slug) = (ArticleId::parse(id)?, slug_of(shelf)?, slug_of(slug)?);
-        Ok((ArticleId::parse(original)?, Found { id, locale, collection, slug, text: text(title, body)? }))
-    };
-    rows.iter().map(card).collect()
+    let mut cards = Vec::new();
+    for (original, id, shelf, slug, title, body) in &rows {
+        let (original, id) = (ArticleId::parse(original)?, ArticleId::parse(id)?);
+        let read =
+            || Ok(Found { id, locale, collection: slug_of(shelf)?, slug: slug_of(slug)?, text: text(title, body)? });
+        cards.push((original, read()));
+    }
+    Ok(cards)
 }
 
 /// Un article en ligne dans une langue au moins.

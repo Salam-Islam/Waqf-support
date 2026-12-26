@@ -124,7 +124,8 @@ async fn ac_p5_t15_cards_read_the_live_page() -> R {
     let asked: BTreeSet<ArticleId> = [FRENCH, OTHER, KB].into_iter().map(ArticleId::parse).collect::<Result<_, _>>()?;
     let cards = async |code: &str| -> R<Vec<String>> {
         let found = help_public::cards(&mut *pool.acquire().await?, loc(code)?, &asked, now()?).await?;
-        let line = |(original, page): &(ArticleId, help_public::Found)| {
+        let line = |(original, page): &(ArticleId, Result<help_public::Found, _>)| {
+            let Ok(page) = page else { return format!("{} abîmée", original.as_uuid()) };
             assert_eq!(page.locale.as_str(), code);
             assert_eq!(page.text.body.as_str(), "## Un\n\nDeux.");
             let (at, title) = ((page.collection.as_str(), page.slug.as_str()), page.text.title.as_str());
@@ -152,7 +153,15 @@ async fn ac_p5_t15_cards_read_the_live_page() -> R {
         let left = if shown { vec![french.clone(), other.clone()] } else { vec![other.clone()] };
         assert_eq!(cards("fr").await?, left, "{from} {until}");
     }
-    live(&pool, OTHER, None).await?;
+    // Une page abîmée n'emporte pas les autres.
+    let all = "UPDATE article_versions SET valid_from = NULL, valid_until = NULL";
+    sqlx::query(all).execute(&pool).await?;
+    let broken = "UPDATE article_versions SET title = U&'Veille\\202E' WHERE article_id = $1::uuid";
+    sqlx::query(broken).bind(FRENCH).execute(&pool).await?;
+    assert_eq!(cards("fr").await?, [format!("{FRENCH} abîmée"), other]);
+    for id in [FRENCH, OTHER] {
+        live(&pool, id, None).await?;
+    }
     assert_eq!(cards("fr").await?, Vec::<String>::new());
     Ok(())
 }

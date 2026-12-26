@@ -252,7 +252,7 @@ pub(crate) async fn step(
         let mut conn = state.pool.acquire().await?;
         let article = articles::get(&mut conn, id).await?;
         let hides = matches!(step, Step::Public(PublishStep::Unpublish | PublishStep::Archive));
-        let bot = hides && bot_live::shows_article(&mut conn, id).await?;
+        let bot = hides && !confirmed && bot_live::shows_article(&mut conn, id).await?;
         Ok((article, bot))
     };
     let (article, bot) = match read.await {
