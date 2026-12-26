@@ -50,11 +50,10 @@ pub(crate) struct Switch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stop {
     No,
-    Now,
+    /// Sans clé. Sur un bot déjà arrêté pour un autre motif : dire que le compte est peut-être volé.
+    Plain,
     /// Deuxième arrêt en 24 heures : la clé d'accès signe pour cette empreinte.
     WithKey(ContentDigest),
-    /// Déjà arrêté pour un autre motif : dire que le compte est peut-être volé.
-    Worse,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,8 +82,8 @@ fn switch(status: Status, principal: &Principal, needs_key: bool, public: bool) 
     let risky = status.reason == Some(StopReason::AccountAtRisk);
     let stop = match status.content {
         Some(content) if running && needs_key => Stop::WithKey(content),
-        Some(_) if running => Stop::Now,
-        Some(_) if !risky => Stop::Worse,
+        // En marche, il n'y a pas de motif.
+        Some(_) if !risky => Stop::Plain,
         _ => Stop::No,
     };
     let resume = match can_resume_bot(principal) {
