@@ -1735,6 +1735,31 @@ async fn ac_p4_t1f_image_sent_from_the_editor() -> R {
     Ok(())
 }
 
+/// P5-T15f : qui modifie le bot (D10) envoie une image, suit sa copie et la revoit, sans entrer dans le centre d'aide.
+#[tokio::test]
+async fn ac_p5_t15_image_sent_by_a_bot_editor() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let who = Agent::new(&pool, "b@example.org", "agent", &["bot_edit"]).await?;
+    assert_eq!(who.get("/kb").await?.0, StatusCode::NOT_FOUND);
+    let (code, _, address) = who.image(Body::from(PNG)).await?;
+    assert_eq!(code, StatusCode::CREATED);
+    assert_eq!(who.get(&address.replace("/media/", "/kb/images/")).await?, (StatusCode::OK, "pending".to_owned()));
+    assert_eq!(who.get(&address).await?.0, StatusCode::NOT_FOUND, "pas encore de copie");
+    sqlx::query(
+        "UPDATE article_images SET state = 'ready', source = NULL, png = $1, width = 1, height = 1, settled_at = now()",
+    )
+    .bind(b"\x89PNG\r\n\x1a\n".as_slice())
+    .execute(&pool)
+    .await?;
+    let req = Request::get(&address).header(header::COOKIE, &who.cookies).body(Body::empty())?;
+    assert_eq!(who.app.clone().oneshot(req).await?.status(), StatusCode::OK);
+    let other = Agent::new(&pool, "o@example.org", "agent", &[]).await?;
+    assert_eq!(other.image(Body::from(PNG)).await?.0, StatusCode::NOT_FOUND);
+    let req = Request::get(&address).header(header::COOKIE, &other.cookies).body(Body::empty())?;
+    assert_eq!(other.app.clone().oneshot(req).await?.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
 /// L'état d'une image est relu par la page seule : ces lectures ne repoussent pas la fin de session pour inactivité.
 #[tokio::test]
 async fn ac_p4_t1f_image_progress_does_not_keep_session_alive() -> R {

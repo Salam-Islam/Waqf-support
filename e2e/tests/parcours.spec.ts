@@ -230,6 +230,48 @@ async function outside(page: Page, info: TestInfo, lang: Lang, words: { read: st
 test("ac_p5_t15_outside_link_keeps_the_answers_fr", ({ page }, info) => outside(page, info, "fr", { read: "Régler l'heure", watch: "Voir le réglage" }));
 test("ac_p5_t15_outside_link_keeps_the_answers_ar", ({ page }, info) => outside(page, info, "ar", { read: "ضبط الساعة", watch: "مشاهدة طريقة الضبط" }));
 
+// P5-T15f : le bot d'exemple n'a pas d'image ; la page reçoit la ligne et la règle CSP que le serveur écrit alors (vérifiées par
+// `ac_p5_t15_image_written_lazily_with_its_description` et `ac_p5_t15_image_shown_with_the_running_bot`).
+async function images(page: Page, info: TestInfo, lang: Lang, alt: string) {
+  const url = (n: number) => `/media/0193b5f0-0000-7000-8000-0000000000e${n}`;
+  const line = (n: number) => `<div><p><img src="${url(n)}" alt="${alt}" loading="lazy" decoding="async"></p></div>`;
+  // Une vraie image, plus large que le cadre.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto(`/w/v1/home?lang=${lang}`);
+  const png = await page.screenshot();
+  const asked: string[] = [];
+  await page.route("**/media/*", (route) => {
+    asked.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ contentType: "image/png", body: png });
+  });
+  await page.route(/\/w\/v1\/bot\?/, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace('<h2 id="t0">', `${line(1)}<h2 id="t0">`).replace(/<h2 id="t[1-9]\d*">/g, (title) => line(2) + title);
+    const policy = response.headers()["content-security-policy"].replace("img-src data:", "img-src 'self' data:");
+    await route.fulfill({ response, body, headers: { ...response.headers(), "content-security-policy": policy } });
+  });
+  const { w, problems, shown, link } = await bot(page, lang);
+  const image = shown.getByRole("img", { name: alt });
+  const drawn = () => image.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.getBoundingClientRect().width <= img.parentElement!.clientWidth]);
+  for (const [width, colorScheme] of [[1440, "light"], [390, "dark"]] as const) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ colorScheme });
+    await expect.poll(drawn).toEqual([1600, true]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+    await page.screenshot({ path: info.outputPath(`image-${lang}-${width}.png`), fullPage: true });
+  }
+  // L'image d'un autre écran ne se charge que quand cet écran se montre.
+  expect(new Set(asked)).toEqual(new Set([url(1)]));
+  await link(w.device);
+  await expect.poll(drawn).toEqual([1600, true]);
+  expect(new Set(asked)).toEqual(new Set([url(1), url(2)]));
+  expect(problems).toEqual([]);
+}
+
+test("ac_p5_t15_image_fits_and_loads_at_its_screen_fr", ({ page }, info) => images(page, info, "fr", "Écran d’accueil de l’horloge"));
+test("ac_p5_t15_image_fits_and_loads_at_its_screen_ar", ({ page }, info) => images(page, info, "ar", "الشاشة الرئيسية للساعة"));
+
 // Entrée vaut « Continuer » : une saisie fausse ne passe pas, et rien de ce qui est tapé ne va dans une adresse.
 test("ac_p5_t15_enter_key_never_in_address", async ({ page }) => {
   const { w, urls, field, title, link } = await bot(page);

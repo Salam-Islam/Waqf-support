@@ -1211,3 +1211,54 @@ async fn ac_p5_t3_redacted_publication_marks_served_languages() -> R {
     assert_eq!(changes, ["text"]);
     Ok(())
 }
+
+const IMAGE: &str = "0193b5f0-0000-7000-8000-0000000000e1";
+
+/// F-BOT-15 : une image reste tant qu'une version la montre, même plus en ligne ; un retour arrière la relie à la version
+/// qu'il crée. Le caviardage de la dernière qui la montre la libère.
+#[tokio::test]
+async fn ac_p5_t15_image_kept_while_version_cites_it() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    testkit::bot::stored_image(&pool, IMAGE, KB, b"copie", NOW).await?;
+    let due = now()?.checked_add(limits::ARTICLE_IMAGE_UNUSED_AFTER)?;
+    let purged = async || store::article_images::purge_unused(&pool, due).await;
+    let linked = async || -> R<Vec<i64>> {
+        let sql = "SELECT version FROM bot_version_images WHERE image_id = $1::uuid ORDER BY version";
+        Ok(sqlx::query_scalar(sql).bind(IMAGE).fetch_all(&pool).await?)
+    };
+    let act = async |n: u32, gesture: GraphOp| -> R {
+        let mut conn = pool.acquire().await?;
+        let draft = bot::draft(&mut conn).await?.ok_or("aucun changement")?;
+        bot::apply(&mut conn, &editor()?, op(n)?, draft.revision(), gesture, now()?).await?;
+        Ok(())
+    };
+    let image = testkit::bot::image(&[fr()?], IMAGE, "Écran d'accueil", 2)?;
+    act(50, GraphOp::NewBlock { flow: FlowId::new(1)?, kind: image }).await?;
+    let start = |to| {
+        Ok::<_, Box<dyn std::error::Error>>(GraphOp::Link {
+            from: BlockId::new(1)?,
+            exit: 0,
+            to: Some(BlockId::new(to)?),
+        })
+    };
+    act(51, start(5)?).await?;
+    assert_eq!(publish(&pool, 52).await, Ok(3));
+    act(53, start(2)?).await?;
+    act(54, GraphOp::RemoveBlock { id: BlockId::new(5)? }).await?;
+    assert_eq!(publish(&pool, 55).await, Ok(4));
+    assert_eq!((purged().await?, linked().await?), (0, vec![3]), "ancienne version");
+    assert_eq!(rollback(&pool, 56, 3).await, Ok(5));
+    assert_eq!(redact(&pool, 3).await?, Ok(()));
+    assert_eq!((purged().await?, linked().await?), (0, vec![5]), "version remise en ligne");
+    assert_eq!(rollback(&pool, 57, 4).await, Ok(6));
+    assert_eq!(purged().await?, 0);
+    let mut conn = pool.acquire().await?;
+    for sql in ["DELETE FROM bot_version_images", "DELETE FROM article_images"] {
+        assert!(as_role(&mut conn, "app_rw", sql).await?.is_some(), "{sql}");
+    }
+    drop(conn);
+    assert_eq!(redact(&pool, 5).await?, Ok(()));
+    assert_eq!((linked().await?, purged().await?), (vec![], 1), "plus aucune version");
+    Ok(())
+}

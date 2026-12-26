@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::risk::{Shown, labelled, outside, texts};
+use super::risk::{Shown, labelled, outside, pictures, texts};
 use super::{Block, BlockId, BlockKind, FlowId, FlowKind, Graph};
 use crate::{Locale, ResponseId};
 
@@ -13,6 +13,8 @@ use crate::{Locale, ResponseId};
 pub enum SecondPerson {
     /// Lien ajouté, ou modifié dans son adresse ou son libellé, dans un texte servi ou un bloc Lien ou Vidéo.
     Link,
+    /// Image ajoutée, remplacée, ou décrite autrement (BOT §17).
+    Image,
     /// Question au visiteur ajoutée ou modifiée, suites comprises, ou nouveau chemin qui y mène.
     Question,
     /// Réponse « procédure officielle » touchée, ajoutée, retirée, dont la marque change, ou dont un chemin change.
@@ -32,6 +34,7 @@ impl SecondPerson {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Link => "link",
+            Self::Image => "image",
             Self::Question => "question",
             Self::Official => "official",
             Self::Language => "language",
@@ -143,6 +146,10 @@ pub fn second_person(before: &Shown<'_>, after: &Shown<'_>) -> BTreeSet<SecondPe
     let known = outside(before);
     if texts(after).iter().any(new_link) || outside(after).iter().any(|(at, link)| known.get(at) != Some(link)) {
         out.insert(SecondPerson::Link);
+    }
+    let known = pictures(before);
+    if pictures(after).iter().any(|(at, picture)| known.get(at) != Some(picture)) {
+        out.insert(SecondPerson::Image);
     }
     let asked = questions(before.graph);
     let new_question = questions(after.graph).iter().any(|block| !asked.contains(block));

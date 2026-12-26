@@ -59,6 +59,8 @@ pub enum FormatError {
     Convert(domain::bot::graph::ConvertError),
     #[error("étiquette invalide")]
     Tag,
+    #[error("image invalide")]
+    Image,
     #[error("produit ou priorité invalide")]
     Filing,
     /// Bloc Lien ou Vidéo.

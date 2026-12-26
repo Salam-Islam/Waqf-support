@@ -26,6 +26,8 @@ type R<T = ()> = Result<T, Box<dyn Error>>;
 const BOT: &str = "/w/v1/bot";
 const KB: &str = "0190a8f0-0000-7000-8000-00000000000a";
 const NOW: i64 = 1_796_205_600_000_000;
+const IMAGE: &str = "0193b5f0-0000-7000-8000-0000000000e1";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\ninvente";
 
 fn app(pool: &PgPool, reports: Option<PgPool>) -> R<Router> {
     app_at(pool, reports, Arc::new(web::SystemClock))
@@ -95,14 +97,20 @@ fn plan() -> R<GraphDraft> {
 
 /// Une base dont la première version, en français, est en marche.
 async fn running() -> R<(PgPool, testkit::db::TestDb)> {
+    running_with(&plan()?).await
+}
+
+/// La même, avec ce plan ; l'image `IMAGE` est prête.
+async fn running_with(plan: &GraphDraft) -> R<(PgPool, testkit::db::TestDb)> {
     let (pool, db) = testkit::db::fresh().await?;
     sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'kb@example.org', 'A', 'agent')")
         .bind(KB)
         .execute(&pool)
         .await?;
+    testkit::bot::stored_image(&pool, IMAGE, KB, PNG, NOW).await?;
     let mut conn = pool.acquire().await?;
     let editor = can_edit_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?;
-    bot::start(&mut conn, &editor, op(1)?, &plan()?, now()?).await?;
+    bot::start(&mut conn, &editor, op(1)?, plan, now()?).await?;
     let (fr, links) = ([Locale::parse("fr")?], AllowedLinks::default());
     let seen = bot_review::review(&mut conn, &fr, &links).await?.digest.ok_or("pas prêt")?;
     bot_review::first_version(&mut conn, &fr, &seen, &links, now()?).await?;
@@ -327,5 +335,42 @@ async fn ac_p5_t4_language_not_served_offers_the_others() -> R {
     );
     assert!(page.contains(r#"href="/w/v1/form?lang=ar""#));
     assert!(!page.contains("English") && !page.contains("Quel souci") && !page.contains("<section"), "{page}");
+    Ok(())
+}
+
+/// P5-T15f : la page n'admet les images de l'outil que si elle en montre une, et l'image sort alors même centre d'aide
+/// éteint, hors des moteurs de recherche ; le bot arrêté la cache.
+#[tokio::test]
+async fn ac_p5_t15_image_shown_with_the_running_bot() -> R {
+    let head = async |app: &Router, uri: &str| -> R<axum::http::response::Parts> {
+        let req = Request::get(uri).header(header::ACCEPT_LANGUAGE, "fr").header("x-waqf-client-ip", "192.0.2.7");
+        Ok(app.clone().oneshot(req.body(Body::empty())?).await?.into_parts().0)
+    };
+    let allows = |parts: &axum::http::response::Parts| -> R<String> {
+        let policy = parts.headers.get("content-security-policy").ok_or("csp")?.to_str()?;
+        Ok(policy.split("; ").find(|rule| rule.starts_with("img-src")).ok_or("img-src")?.to_owned())
+    };
+    let uri = format!("/media/{IMAGE}");
+    let (plain, _db) = running().await?;
+    let app = in_service(&plain).await?;
+    assert_eq!(allows(&head(&app, BOT).await?)?, "img-src data:");
+    assert_eq!(head(&app, &uri).await?.status, StatusCode::NOT_FOUND, "aucun bloc ne la montre");
+
+    let shows = testkit::bot::image(&[Locale::parse("fr")?], IMAGE, "Écran d'accueil", 3)?;
+    let start = BlockKind::Start { next: Some(BlockId::new(2)?) };
+    let (pool, _db) = running_with(&testkit::bot::single_flow(vec![start, shows, BlockKind::Team])?).await?;
+    let app = in_service(&pool).await?;
+    let page = head(&app, BOT).await?;
+    assert_eq!((page.status, allows(&page)?), (StatusCode::OK, "img-src 'self' data:".to_owned()));
+    assert!(get(&app, BOT).await?.1.contains(&format!(r#"<img src="{uri}" alt="Écran d&#39;accueil""#)));
+    let image = head(&app, &uri).await?;
+    let header = |name: &str| image.headers.get(name).and_then(|v| v.to_str().ok());
+    assert_eq!((image.status, header("content-type")), (StatusCode::OK, Some("image/png")));
+    assert_eq!(
+        (header("x-robots-tag"), header("cache-control")),
+        (Some("noindex, nofollow"), Some("public, max-age=300"))
+    );
+    state(&pool, "stopped").await?;
+    assert_eq!(head(&app, &uri).await?.status, StatusCode::NOT_FOUND, "bot arrêté");
     Ok(())
 }

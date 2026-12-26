@@ -15,7 +15,7 @@ use domain::bot::{Message, ResponseUse};
 use domain::catalogue::CatalogueCode;
 use domain::response::{AllowedLinks, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind};
 use domain::rights::Right;
-use domain::{AgentId, BotOpId, Locale, ResponseId, TagId, Timestamp, limits};
+use domain::{AgentId, ArticleImageId, BotOpId, Locale, ResponseId, TagId, Timestamp, limits};
 use kb::bot_format::{self, CitedResponse, FormatError, GraphExchange};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
@@ -149,7 +149,7 @@ type Meta = (String, String, String, bool, bool);
 type Text = (String, String, String, Vec<String>, Vec<String>);
 
 /// Ce que « prêt » lit à côté du graphe : langues servies, état de chaque réponse citée, étiquettes actives et produits posés par
-/// un bloc Classer ; avec, pour les réponses que le bot peut montrer, leur texte commun dans les langues servies. Les
+/// un bloc Classer, images dont la copie est prête ; avec, pour les réponses que le bot peut montrer, leur texte commun dans les langues servies. Les
 /// pages autorisées viendront de la configuration du serveur (P5-T10) : aucune d'ici là,
 /// un graphe qui en cite n'est donc pas prêt.
 async fn library(
@@ -172,6 +172,7 @@ async fn library(
             | BlockKind::Mark { set: Filing::Priority(_), .. }
             | BlockKind::Link { .. }
             | BlockKind::Video { .. }
+            | BlockKind::Image { .. }
             | BlockKind::GoTo { .. }
             | BlockKind::SubEnd { .. } => {}
         }
@@ -193,6 +194,16 @@ async fn library(
     let products = products
         .iter()
         .map(|p| CatalogueCode::parse(p))
+        .collect::<Result<_, _>>()
+        .map_err(|_| BotStoreError::Corrupt)?;
+    let images: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM article_images WHERE id = ANY($1::uuid[]) AND state = 'ready'")
+            .bind(image_ids(graph))
+            .fetch_all(&mut *conn)
+            .await?;
+    let images = images
+        .iter()
+        .map(|i| ArticleImageId::parse(i))
         .collect::<Result<_, _>>()
         .map_err(|_| BotStoreError::Corrupt)?;
     let langs: Vec<&str> = served.iter().map(Locale::as_str).collect();
@@ -249,7 +260,7 @@ async fn library(
         cited.push(CitedResponse { id, title, official, texts: kept });
     }
     let (locales, links) = (served.to_vec(), allowed.clone());
-    let state = Served { locales, responses: uses, pages: Vec::new(), tags, products, links };
+    let state = Served { locales, responses: uses, pages: Vec::new(), tags, products, links, images };
     Ok((state, cited))
 }
 
@@ -481,7 +492,8 @@ pub(crate) async fn write_version(
         sqlx::query_scalar("SELECT coalesce(max(number), 0) + 1 FROM bot_versions").fetch_one(&mut **tx).await?;
     let record = record_digest(number, new.origin, content, new.note);
     // Avant de déplacer le pointeur : la version encore en ligne, pour les codes de risque de l'alerte (X48).
-    let risks = risks_of(tx, copy).await?;
+    let after = read_shown(copy)?;
+    let risks = risks_of(tx, &after).await?;
     sqlx::query(
         "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, note,
                                    author_id, op_id, created_at, approver_id)
@@ -501,6 +513,7 @@ pub(crate) async fn write_version(
     .bind(new.approver.map(|a| a.to_string()))
     .execute(&mut **tx)
     .await?;
+    link_images(tx, number, &after.0).await?;
     sqlx::query(
         "UPDATE bot_live SET version = $1, changed_by = $2::uuid,
                 changed_at = to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond'
@@ -550,6 +563,24 @@ pub(crate) async fn write_version(
     Ok(number)
 }
 
+fn image_ids(graph: &Graph) -> Vec<String> {
+    graph.images().iter().map(|image| image.as_uuid().to_string()).collect()
+}
+
+/// Lie à la version qui vient d'être écrite les images qu'elle montre ; toutes doivent être prêtes (`NotReady`).
+async fn link_images(tx: &mut Transaction<'_, Postgres>, version: i64, graph: &Graph) -> Result<(), BotStoreError> {
+    let images = image_ids(graph);
+    let linked = sqlx::query(
+        "INSERT INTO bot_version_images (version, image_id)
+         SELECT $1, id FROM article_images WHERE id = ANY($2::uuid[]) AND state = 'ready'",
+    )
+    .bind(version)
+    .bind(&images)
+    .execute(&mut **tx)
+    .await?;
+    if usize::try_from(linked.rows_affected()) == Ok(images.len()) { Ok(()) } else { Err(BotStoreError::NotReady) }
+}
+
 /// Graphe, langues servies, textes des réponses et réponses officielles d'une version, sans relire les liens.
 type Read = (Graph, Vec<Locale>, Vec<(ResponseId, Vec<(Locale, String)>)>, Vec<ResponseId>);
 
@@ -582,15 +613,14 @@ async fn needs_second_person(tx: &mut Transaction<'_, Postgres>, copy: &Stored) 
     Ok(!second_person(&shown(&before), &shown(&read_shown(copy)?)).is_empty())
 }
 
-/// Codes de risque du contenu `copy` face à la version en ligne. Une version en ligne illisible n'empêche pas de la
+/// Codes de risque du contenu `after` face à la version en ligne. Une version en ligne illisible n'empêche pas de la
 /// remplacer : tout compte alors comme neuf, avec le code `Uncompared`.
-async fn risks_of(tx: &mut Transaction<'_, Postgres>, copy: &Stored) -> Result<Risks, BotStoreError> {
+async fn risks_of(tx: &mut Transaction<'_, Postgres>, after: &Read) -> Result<Risks, BotStoreError> {
     let before = live_shown(tx).await?;
     let unreadable = matches!(before, Some(Err(_)));
     let before = before.and_then(Result::ok);
-    let after = read_shown(copy)?;
     let french = Locale::parse("fr").map_err(|_| BotStoreError::Corrupt)?;
-    let mut out = risk::risks(before.as_ref().map(shown).as_ref(), &shown(&after), french);
+    let mut out = risk::risks(before.as_ref().map(shown).as_ref(), &shown(after), french);
     if unreadable {
         out.codes.insert(Risk::Uncompared);
     }

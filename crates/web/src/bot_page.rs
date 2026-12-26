@@ -12,6 +12,7 @@ use axum::extract::State;
 use axum::http::header::{CONTENT_SECURITY_POLICY, REFERRER_POLICY};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
+use domain::article_image::address;
 use domain::bot::Label;
 use domain::bot::graph::trail::{Trail, VersionMark};
 use domain::bot::graph::walk::{Origin, Visit, choose};
@@ -21,7 +22,7 @@ use domain::bot::graph::{
 };
 use domain::response::AllowedLinks;
 use domain::richtext::{Block, Inline};
-use domain::{Locale, Timestamp, limits};
+use domain::{ArticleImageId, Locale, Timestamp, limits};
 use kb::bot_format::{GraphExchange, read_graph};
 use sqlx::PgPool;
 use store::bot_live::{self, Pointer};
@@ -185,6 +186,10 @@ impl Page<'_> {
         }
     }
 
+    fn picture(&self, image: &ArticleImageId) -> String {
+        address(*image)
+    }
+
     /// Le zéro de chaque écriture de chiffres que le domaine lit.
     fn zeros(&self) -> String {
         DIGIT_ZEROS.iter().collect()
@@ -199,6 +204,13 @@ impl Page<'_> {
     fn ordered<'s>(&self, screens: &'s Screens) -> impl Iterator<Item = (usize, &'s View)> {
         screens.views().iter().enumerate().skip(1).chain(screens.views().iter().enumerate().take(1))
     }
+}
+
+/// La même CSP, avec en plus les images servies par l'outil (ADR 0027).
+fn with_images(policy: &HeaderValue) -> HeaderValue {
+    let open = policy.to_str().map(|policy| policy.replacen("img-src data:", "img-src 'self' data:", 1));
+    // Illisible (jamais) : la règle fermée, et l'image ne se montre pas.
+    open.ok().and_then(|open| HeaderValue::from_str(&open).ok()).unwrap_or_else(|| policy.clone())
 }
 
 /// Ce que l'adresse dit de la visite, déclaré par le visiteur : il choisit un parcours, jamais un droit.
@@ -275,6 +287,9 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     };
     // Le formulaire appelle l'outil ; sans lui, la page n'appelle rien.
     let policy = if form.is_some() { desk.frame_policy() } else { desk.home_policy() };
+    let said = screens.map_or(&[][..], Screens::views).iter().flat_map(|view| &view.said);
+    let images = said.into_iter().any(|said| matches!(said, Said::Image(..)));
+    let policy = if images { with_images(&policy) } else { policy };
     let mut response = no_store(render(&Page { tr, languages, asked: &asked, screens, mark: bot.mark, form }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, policy);
@@ -321,6 +336,31 @@ mod tests {
         Ok(())
     }
 
+    /// P5-T15f : une image se lit à son écran seulement, avec sa description, et tient dans ce que compte le domaine.
+    #[test]
+    fn ac_p5_t15_image_written_lazily_with_its_description() -> Result<(), Box<dyn std::error::Error>> {
+        const IMAGE: &str = "0193b5f0-0000-7000-8000-0000000000c1";
+        let file = format!(
+            r#"{{"format":3,"flows":[{{"id":1,"name":"A","kind":"default","blocks":[{{"id":1,"type":"start","next":2}},
+            {{"id":2,"type":"image","text":{{"fr":"Écran \"noir\""}},"image":"{IMAGE}","next":3}},
+            {{"id":3,"type":"team"}}]}}],"responses":[]}}"#
+        );
+        let exchange = read_graph(file.as_bytes(), &AllowedLinks::default(), &Label::parse("Essai")?)
+            .map_err(|e| format!("{e:?}"))?;
+        let locale = Locale::parse("fr")?;
+        let bot = Bot::new(&exchange, &[locale], None)?;
+        let screens = bot.screens(&Visit { channel: Channel::Site, page: None, locale });
+        let asked = Asked { page: None, channel: Channel::Site, demo: false };
+        let tr = i18n::I18n::load()?;
+        let tr = tr.of_address("fr");
+        let html = Page { tr, languages: vec![], asked: &asked, screens, mark: None, form: None }.render()?;
+        let text = "Écran &#34;noir&#34;";
+        let line = format!(r#"<p><img src="/media/{IMAGE}" alt="{text}" loading="lazy" decoding="async"></p>"#);
+        assert!(html.contains(&line), "{html}");
+        assert!(line.len() - text.len() <= 128, "{line}");
+        Ok(())
+    }
+
     /// AC-BOT-17 : le poids calculé avant publication majore toujours les écrans écrits, même faits de caractères à échapper.
     #[test]
     fn ac_p5_t4_weight_covers_the_rendered_page() -> Result<(), Box<dyn std::error::Error>> {
@@ -344,13 +384,15 @@ mod tests {
                 _ => {}
             }
         }
-        // Avant le premier écran, un lien et une vidéo : libellé et adresse à échapper.
+        // Avant le premier écran, un lien, une vidéo et une image : libellé, adresse et description à échapper.
         let blocks = json.pointer_mut("/flows/0/blocks").and_then(|b| b.as_array_mut()).ok_or("blocs")?;
         let next = std::mem::replace(blocks.first_mut().ok_or("début")?.get_mut("next").ok_or("suite")?, 901.into());
         let text = serde_json::json!({ "fr": short, "ar": "نعم", "en": "Yes" });
         blocks.push(serde_json::json!({ "id": 901, "type": "link", "text": text, "url": "https://example.org/aide/a", "next": 902 }));
-        blocks.push(serde_json::json!({ "id": 902, "type": "video", "text": text, "next": next,
+        blocks.push(serde_json::json!({ "id": 902, "type": "video", "text": text, "next": 903,
             "url": "https://www.youtube.com/watch?v=dQw4w9_Wg-Q&t=3723s" }));
+        blocks.push(serde_json::json!({ "id": 903, "type": "image", "text": text, "next": next,
+            "image": "0193b5f0-0000-7000-8000-0000000000c1" }));
         *json.pointer_mut("/responses/0/texts/fr").ok_or("réponse")? = rich.into();
         let links = AllowedLinks::parse(&["example.org/aide"])?;
         for bytes in [EXAMPLE.to_vec(), serde_json::to_vec(&json)?] {

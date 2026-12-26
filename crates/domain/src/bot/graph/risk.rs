@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{BlockId, BlockKind, Graph, GraphChange, compare};
-use crate::{Locale, ResponseId};
+use crate::{ArticleImageId, Locale, ResponseId};
 
 /// Ce qu'une version montre au public : graphe, langues servies, texte de chaque réponse citée, liens écrits
 /// `[libellé](adresse)`.
@@ -84,6 +84,9 @@ pub(super) fn texts<'a>(shown: &Shown<'a>) -> Texts<'a> {
             BlockKind::Link { text, .. } | BlockKind::Video { title: text, .. } => {
                 out.extend(text.entries().iter().map(|(l, t)| ((Place::Block(block.id), *l), t.as_ref())));
             }
+            BlockKind::Image { text, .. } => {
+                out.extend(text.entries().iter().map(|(l, t)| ((Place::Block(block.id), *l), t.as_ref())));
+            }
             BlockKind::Start { .. }
             | BlockKind::Answer(_)
             | BlockKind::Team
@@ -106,6 +109,17 @@ pub(super) fn outside<'a>(shown: &Shown<'a>) -> BTreeMap<(BlockId, Locale), (&'a
         let Some((text, url)) = block.kind.outside() else { continue };
         let served = text.entries().iter().filter(|(l, _)| shown.languages.contains(l));
         out.extend(served.map(|(l, t)| ((block.id, *l), (t.as_str(), url.clone()))));
+    }
+    out
+}
+
+/// Description et numéro de chaque image, par langue servie.
+pub(super) fn pictures<'a>(shown: &Shown<'a>) -> BTreeMap<(BlockId, Locale), (&'a str, ArticleImageId)> {
+    let mut out = BTreeMap::new();
+    for block in shown.graph.flows().iter().flat_map(|f| &f.blocks) {
+        let Some((image, text)) = block.kind.picture() else { continue };
+        let served = text.entries().iter().filter(|(l, _)| shown.languages.contains(l));
+        out.extend(served.map(|(l, t)| ((block.id, *l), (t.as_str(), image))));
     }
     out
 }

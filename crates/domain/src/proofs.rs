@@ -606,7 +606,7 @@ fn k10g_next(from: u32) -> Option<BlockId> {
 }
 
 /// Un graphe d'un parcours par défaut : Début, puis des blocs de sortes et de liens quelconques vers l'avant. Les
-/// sortes traversées (Message, Lien, Vidéo, Classer) se comportent de même : Message les représente.
+/// sortes traversées (Message, Lien, Vidéo, Image, Classer) se comportent de même : Message les représente.
 fn k10g_graph() -> Graph {
     let mut blocks = vec![Block { id: k10g_block(1), kind: BlockKind::Start { next: k10g_next(1) } }];
     for n in 2..=K10G_BLOCKS {

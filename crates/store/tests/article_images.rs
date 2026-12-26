@@ -10,7 +10,7 @@ use domain::rights::{Extra, Extras};
 use domain::{AgentId, ArticleId, ArticleImageId, Locale, Role, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::pool::PoolConnection;
-use store::article_images::{self, ImageState};
+use store::article_images::{self, ImageState, Open};
 use store::articles::{self, ArticlesError, NewArticle, Place};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -20,6 +20,7 @@ const NOW: i64 = 1_798_000_000_000_001;
 const FOREIGN_KEY: &str = "23503";
 const SETTLED: &str = "23000";
 const COPY: &[u8] = b"copie";
+const HELP: Open = Open { help: true, bot: false };
 
 fn now() -> R<Timestamp> {
     Ok(Timestamp::from_unix_micros(NOW)?)
@@ -70,10 +71,10 @@ async fn desk(pool: &PgPool) -> R<Desk> {
 
 impl Desk {
     async fn add(&mut self, bytes: usize) -> R<Result<ArticleImageId, ArticlesError>> {
-        Ok(article_images::add(&mut self.conn, &self.editor, &file(bytes)?, now()?).await)
+        Ok(article_images::add(&mut self.conn, &self.editor.images(), &file(bytes)?, now()?).await)
     }
     async fn state(&mut self, id: ArticleImageId) -> R<Option<ImageState>> {
-        Ok(article_images::state(&mut self.conn, &self.editor, id).await?)
+        Ok(article_images::state(&mut self.conn, &self.editor.images(), id).await?)
     }
     /// Une image déjà copiée.
     async fn ready(&mut self) -> R<ArticleImageId> {
@@ -101,7 +102,7 @@ impl Desk {
         Ok(articles::publish(&mut self.conn, &self.publisher, at, now()?).await.map(|version| version.get()))
     }
     async fn public(&mut self, id: ArticleImageId) -> R<Option<Vec<u8>>> {
-        Ok(article_images::for_public(&mut self.conn, id, now()?).await?)
+        Ok(article_images::for_public(&mut self.conn, id, HELP, now()?).await?)
     }
 }
 
@@ -112,7 +113,7 @@ async fn ac_p4_t1e_upload_waits_for_its_copy_and_is_audited() -> R {
     let id = desk.add(42).await??;
     assert_eq!(desk.state(id).await?, Some(ImageState::Pending));
     assert_eq!(
-        article_images::for_editor(&mut desk.conn, &desk.editor, id).await?,
+        article_images::for_editor(&mut desk.conn, &desk.editor.images(), id).await?,
         None,
         "l'original n'est jamais montré"
     );
@@ -125,14 +126,14 @@ async fn ac_p4_t1e_upload_waits_for_its_copy_and_is_audited() -> R {
 
     let ready = desk.ready().await?;
     assert_eq!(desk.state(ready).await?, Some(ImageState::Ready { width: 3, height: 2 }));
-    assert_eq!(article_images::for_editor(&mut desk.conn, &desk.editor, ready).await?.as_deref(), Some(COPY));
+    assert_eq!(article_images::for_editor(&mut desk.conn, &desk.editor.images(), ready).await?.as_deref(), Some(COPY));
     sqlx::query("UPDATE article_images SET state = 'refused', source = NULL, refusal = 'too_heavy', settled_at = now() WHERE state = 'pending'")
         .execute(&pool)
         .await?;
     assert_eq!(desk.state(id).await?, Some(ImageState::Refused(Refusal::TooHeavy)));
     let unknown = ArticleImageId::parse(PUBLISHER)?;
     assert_eq!(desk.state(unknown).await?, None);
-    assert_eq!(article_images::for_editor(&mut desk.conn, &desk.editor, unknown).await?, None);
+    assert_eq!(article_images::for_editor(&mut desk.conn, &desk.editor.images(), unknown).await?, None);
     Ok(())
 }
 

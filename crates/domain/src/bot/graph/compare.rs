@@ -14,7 +14,7 @@ use crate::bot::Texts;
 /// Quel texte d'un bloc a changé.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextOf {
-    /// Texte d'un Message, d'un bloc Boutons ou d'un Lien, titre d'une Vidéo, intitulé d'une Question.
+    /// Texte d'un Message, d'un bloc Boutons ou d'un Lien, titre d'une Vidéo, description d'une Image, intitulé d'une Question.
     Block,
     /// Libellé du bouton de ce rang.
     Button(usize),
@@ -33,7 +33,7 @@ pub enum GraphChange {
     BlockOrder(FlowId),
     BlockAdded(BlockId),
     BlockRemoved(BlockId),
-    /// Autre sorte de bloc, ou autre réponse, classement, adresse, sous-parcours ou sortie de fin ; pour une question, autre nom, type
+    /// Autre sorte de bloc, ou autre réponse, classement, adresse, image, sous-parcours ou sortie de fin ; pour une question, autre nom, type
     /// ou mot de remplacement.
     Kind(BlockId),
     /// Suites des sorties, ou nombre de boutons.
@@ -79,6 +79,7 @@ fn same_kind(before: &BlockKind, after: &BlockKind) -> bool {
         BlockKind::Video { video: a, title: _, next: _ } => {
             matches!(after, BlockKind::Video { video: b, .. } if a == b)
         }
+        BlockKind::Image { image: a, text: _, next: _ } => matches!(after, BlockKind::Image { image: b, .. } if a == b),
         BlockKind::GoTo { flow: a, exits: _ } => matches!(after, BlockKind::GoTo { flow: b, .. } if a == b),
         BlockKind::SubEnd { exit: a } => matches!(after, BlockKind::SubEnd { exit: b } if a == b),
     }
@@ -95,6 +96,9 @@ fn block(before: &Block, after: &Block, out: &mut Vec<GraphChange>) {
     match (&before.kind, &after.kind) {
         (BlockKind::Link { text: a, .. }, BlockKind::Link { text: b, .. })
         | (BlockKind::Video { title: a, .. }, BlockKind::Video { title: b, .. }) => {
+            out.extend(texts(a, b, id, TextOf::Block));
+        }
+        (BlockKind::Image { text: a, .. }, BlockKind::Image { text: b, .. }) => {
             out.extend(texts(a, b, id, TextOf::Block));
         }
         (BlockKind::Message { text: a, .. }, BlockKind::Message { text: b, .. })
@@ -118,6 +122,7 @@ fn block(before: &Block, after: &Block, out: &mut Vec<GraphChange>) {
             | BlockKind::Mark { .. }
             | BlockKind::Link { .. }
             | BlockKind::Video { .. }
+            | BlockKind::Image { .. }
             | BlockKind::GoTo { .. }
             | BlockKind::SubEnd { .. },
             _,

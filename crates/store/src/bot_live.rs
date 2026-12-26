@@ -342,6 +342,12 @@ pub struct Pointer {
     changed_at: Option<String>,
 }
 
+impl Pointer {
+    pub(crate) fn version(&self) -> i64 {
+        self.version
+    }
+}
+
 /// `None` : bot arrêté, sans version, ou base servie par une autre instance que celle du dernier démarrage (X39) : une
 /// restauration ne remet jamais en ligne ce qui a été arrêté depuis.
 pub async fn pointer(conn: &mut PgConnection) -> Result<Option<Pointer>, BotStoreError> {

@@ -115,6 +115,7 @@ fn served() -> Served {
         tags: vec![tag()],
         products: vec![],
         links: AllowedLinks::parse(&["aide.example.org/articles"]).unwrap(),
+        images: vec![],
     }
 }
 

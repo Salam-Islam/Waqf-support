@@ -1,4 +1,4 @@
-//! Images du centre d'aide public (P4-T2a, SPEC F-KB-1) à `/media/{id}`, et ce que toutes ses adresses partagent : le
+//! Images publiques du centre d'aide et du bot (P4-T2a, P5-T15f, SPEC F-KB-1 et F-BOT-15) à `/media/{id}`, et ce que toutes ses adresses partagent : le
 //! réglage, la limite par IP, l'`ETag`. Le public ne lit aucune session ; seul l'aperçu d'une image de brouillon la lit.
 
 use std::collections::HashMap;
@@ -20,11 +20,12 @@ use axum::response::{IntoResponse, Response};
 use domain::article_image::parse_address;
 use domain::attachment::FileKind;
 use domain::audit::IpHash;
-use domain::authz::can_edit_help_center;
+use domain::authz::can_add_images;
 use domain::{ArticleImageId, Locale, Timestamp, limits};
 use futures_util::future::BoxFuture;
 use sqlx::pool::PoolConnection;
 use sqlx::{PgConnection, PgPool, Postgres};
+use store::article_images::Open;
 use store::help_public::BEGIN;
 use store::sessions::Activity;
 use store::tally::carried;
@@ -34,6 +35,7 @@ use tokio::time::Instant;
 use tracing::Instrument;
 
 use crate::attachment::COPY_CSP;
+use crate::bot_page::Source;
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
 use crate::contact_page::{HomeEntries, Products};
 use crate::frame::OwnPolicy;
@@ -258,7 +260,8 @@ pub(crate) fn cached(headers: &HeaderMap, tag: &str, body: impl IntoResponse) ->
     if known(headers, tag) { (StatusCode::NOT_MODIFIED, head).into_response() } else { (head, body).into_response() }
 }
 
-/// `GET /media/{id}` : l'image d'une page en ligne pour tous ; sinon, pour qui écrit le centre d'aide (D13), l'aperçu.
+/// `GET /media/{id}` : pour tous, l'image d'un article en ligne ou du bot en marche ; sinon, pour qui écrit le centre
+/// d'aide (D13) ou le bot (D10), l'aperçu.
 pub(crate) async fn image(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -268,10 +271,11 @@ pub(crate) async fn image(
     let id = path.ok().and_then(|Path(id)| parse_address(&format!("/media/{id}")));
     let Some(id) = id else { return StatusCode::NOT_FOUND.into_response() };
     let mode = state.help.mode;
+    let open = Open { help: mode != HelpCenter::Off, bot: matches!(state.bot, Some(Source::Live(_))) };
     let served = async {
-        if mode != HelpCenter::Off {
+        if open.help || open.bot {
             let network = state.help.images.hit(&state, &headers, peer)?;
-            if let Some(shown) = public_image(&state, &headers, network, id).await? {
+            if let Some(shown) = public_image(&state, &headers, network, id, open).await? {
                 return Ok(Some(robots(mode, shown)));
             }
         }
@@ -291,9 +295,10 @@ async fn public_image(
     headers: &HeaderMap,
     network: IpHash,
     id: ArticleImageId,
+    open: Open,
 ) -> Result<Option<Response>, StatusCode> {
     let now = state.clock.now();
-    if !state.help.read(&state.pool, move |conn| Box::pin(article_images::is_public(conn, id, now))).await? {
+    if !state.help.read(&state.pool, move |conn| Box::pin(article_images::is_public(conn, id, open, now))).await? {
         return Ok(None);
     }
     let tag = format!("\"{}\"", id.as_uuid());
@@ -302,7 +307,8 @@ async fn public_image(
     }
     let place = state.help.sending.place(network).await?;
     let now = state.clock.now();
-    let png = state.help.read(&state.pool, move |conn| Box::pin(article_images::for_public(conn, id, now))).await?;
+    let png =
+        state.help.read(&state.pool, move |conn| Box::pin(article_images::for_public(conn, id, open, now))).await?;
     Ok(png.and_then(|png| picture(png, place)).map(|picture| cached(headers, &tag, picture)))
 }
 
@@ -316,7 +322,7 @@ async fn draft_image(
     let signed = session::signed_in_with(state, &mut conn, session, Activity::Agent).await;
     drop(conn);
     let signed = signed.map_err(|error| failed(&error))?;
-    let Some(Ok(editor)) = signed.map(|signed| can_edit_help_center(&signed.principal)) else { return Ok(None) };
+    let Some(Ok(editor)) = signed.map(|signed| can_add_images(&signed.principal)) else { return Ok(None) };
     let place = place(&state.help.drafts).await?;
     let mut conn = connection(&state.pool).await?;
     let png = article_images::for_editor(&mut conn, &editor, id).await.map_err(|error| failed(&error))?;
