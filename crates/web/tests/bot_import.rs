@@ -242,6 +242,8 @@ async fn ac_p5_t3_import_without_text_keeps_preview() -> R {
         (status, said.as_str()),
         (OK, r#"{"gaps":[["Réponse absente de la bibliothèque","aucun texte dans le fichier"]]}"#)
     );
+    let (status, html) = get(&app, "/bot", &admin.cookie).await?;
+    assert_eq!(status, OK, "{html}");
     let (status, html) = get(&app, "/bot/preview?flow=1&lang=fr", &admin.cookie).await?;
     assert_eq!(status, OK);
     assert!(html.contains("sans texte. Bloc concerné"), "{html}");

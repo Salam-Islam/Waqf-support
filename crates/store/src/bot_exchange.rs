@@ -278,7 +278,7 @@ async fn pending(tx: &mut PgConnection) -> Result<GraphExchange, BotStoreError> 
     let draft = bot::draft(tx).await?.ok_or(BotStoreError::NoDraft)?;
     let ids = bot::cited(draft.graph());
     responses::lock_all(tx, &ids).await.map_err(BotStoreError::Response)?;
-    if responses::titles(tx, &ids).await.map_err(BotStoreError::Response)?.len() != ids.len() {
+    if responses::read(tx, &ids).await.map_err(BotStoreError::Response)?.len() != ids.len() {
         return Err(BotStoreError::UnknownResponse);
     }
     with_library(tx, draft).await
