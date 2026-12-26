@@ -108,7 +108,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const { bytes, op } = file;
     try {
       const { gaps } = await (await post(`/bot/import?op=${op}&expected=${load.dataset.expected}`, bytes)).json();
-      load.hidden = chosen.form.hidden = true;
+      load.hidden = chosen.form.hidden = key.hidden = true;
       const list = document.getElementById("bot-gaps");
       for (const [title, gap] of gaps) {
         const name = document.createElement("bdi");

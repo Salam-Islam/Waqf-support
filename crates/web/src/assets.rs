@@ -49,7 +49,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-passkey.js",
-        integrity: "sha384-S1RL5EaXiUKtFz0b2koqptEimj3KLhypOZ/ydDcqRud8QRIaXHbNB+oc6EJh4ZrT",
+        integrity: "sha384-q4uPYYiCPz543KiN0/5KheCbflNWwprGc9g2E5akE3QJrGtKCi4vY00l2wO+kZpz",
         body: include_bytes!("../static/waqf-passkey.js"),
     },
     Asset {
@@ -119,7 +119,7 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
 /// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
 pub(crate) const HELP_STYLESHEET: Asset = Asset {
     name: "waqf-aide.css",
-    integrity: "sha384-8aCljwE6ZNVL0ujP5Olk5IlUBm5z3rhDnMP7Is6y86s+sFWI4qn8iyRFGpMaCvx5",
+    integrity: "sha384-hSN/rBiZbpIoWQt0FAQg5zZ4CEnU88w5znHaGZyrN7NS6l7ADv72u/304C5nnSCQ",
     body: include_bytes!("../static/waqf-aide.css"),
 };
 

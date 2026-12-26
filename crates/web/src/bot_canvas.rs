@@ -47,11 +47,27 @@ pub(crate) struct Names {
     pub(crate) articles: BTreeMap<ArticleId, String>,
 }
 
-/// Morceau d'un texte ; `cited` : le nom d'une réponse du visiteur, à la place de sa valeur.
+/// Morceau d'un texte.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Part {
     pub(crate) text: String,
-    pub(crate) cited: bool,
+    pub(crate) look: Look,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Look {
+    Plain,
+    /// Le nom d'une réponse du visiteur, à la place de sa valeur.
+    Cited,
+    Bold,
+    /// Un lien vers cette adresse.
+    Link(String),
+}
+
+impl Part {
+    pub(crate) fn plain(text: String) -> Self {
+        Self { text, look: Look::Plain }
+    }
 }
 
 /// Une sortie nommée ; `leads` : où elle mène, en toutes lettres, pour qui ne voit pas le trait.
@@ -145,8 +161,8 @@ impl<'a> Reader<'a> {
     /// Un texte, le nom d'une réponse du visiteur à la place de sa valeur.
     pub(crate) fn parts(&self, text: &Message) -> Vec<Part> {
         let part = |piece| match piece {
-            Piece::Text(text) => Part { text, cited: false },
-            Piece::Answer(id) => Part { text: self.question(id), cited: true },
+            Piece::Text(text) => Part::plain(text),
+            Piece::Answer(id) => Part { text: self.question(id), look: Look::Cited },
         };
         text.pieces().into_iter().map(part).collect()
     }
@@ -188,7 +204,7 @@ impl<'a> Reader<'a> {
 
     /// Ce que dit le bloc ; `None` : il n'a rien à dire. Une liste vide est un texte à écrire.
     pub(crate) fn body(&self, kind: &BlockKind) -> Option<Vec<Part>> {
-        let plain = |text: String| Some(vec![Part { text, cited: false }]);
+        let plain = |text: String| Some(vec![Part::plain(text)]);
         if let Some(texts) = kind.text() {
             return Some(spoken(texts, self.tr.lang()).map(|text| self.parts(text)).unwrap_or_default());
         }

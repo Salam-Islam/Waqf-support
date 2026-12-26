@@ -17,7 +17,7 @@ use sqlx::PgConnection;
 use store::bot;
 use store::bot_live::{Online, online};
 
-use crate::bot_canvas::{Canvas, Names, Reader, draw};
+use crate::bot_canvas::{Canvas, Look, Names, Reader, draw};
 use crate::bot_names::{Cited, ReadError, cited_responses};
 use crate::bot_page::{EXAMPLE, LANGUAGES, Source};
 use crate::bot_panel::Sheet;

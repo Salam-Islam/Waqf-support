@@ -496,6 +496,7 @@ test("ac_p5_t3_import_screen_e2e", async ({ page, context }, info) => {
     await go.click();
     await expect(page.locator("#bot-imported")).toBeFocused();
     await expect(page.getByText("À régler à la main")).toBeHidden();
+    await expect(page.locator("#bot-import-key")).toBeHidden();
     await check("fait");
     await page.getByRole("link", { name: "Le voir dans l’éditeur" }).click();
     await expect(page.locator(".page-tete")).not.toContainText("exemple");
