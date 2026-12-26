@@ -445,14 +445,13 @@
     const version = (root) => root?.querySelector('.conv-actions input[name="version"]')?.value;
     const held = document.activeElement?.closest("#fait, #triage-status, form.reply") ?? null;
     ctx.live.focus = held !== null;
-    ctx.live.zones = [];
+    // Les zones d'état gardent ce qu'elles disent, sans copie remise après coup : la fusion n'est pas instantanée, et un
+    // message écrit pendant ce temps (« La réponse n'est pas partie ») serait remplacé par le précédent.
     for (const id of LIVE_KEPT_ZONES) {
-      const zone = document.getElementById(id);
-      if (!zone?.querySelector("form")) {
-        ctx.live.zones.push([id, [...(zone?.childNodes ?? [])].map((n) => n.cloneNode(true))]);
-      } else if (id !== "triage-status" || version(document) === version(fresh)) {
-        for (const root of [document, fresh]) root?.querySelector(`#${id}`)?.setAttribute("hx-morph-skip", "");
-      }
+      const asks = document.getElementById(id)?.querySelector("form");
+      if (asks && id === "triage-status" && version(document) !== version(fresh)) continue;
+      const skip = asks ? "hx-morph-skip" : "hx-morph-skip-children";
+      for (const root of [document, fresh]) root?.querySelector(`#${id}`)?.setAttribute(skip, "");
     }
     ctx.live.aside = document.querySelector("form.reply")?.hidden;
     const thread = document.getElementById("fil");
@@ -469,8 +468,9 @@
       if (draftBase !== null && version && replyField()?.value.trim()) version.setAttribute("value", draftBase);
       return;
     }
-    for (const [id, nodes] of ctx.live.zones ?? []) document.getElementById(id)?.replaceChildren(...nodes);
-    for (const id of LIVE_KEPT_ZONES) document.getElementById(id)?.removeAttribute("hx-morph-skip");
+    for (const id of LIVE_KEPT_ZONES) {
+      for (const skip of ["hx-morph-skip", "hx-morph-skip-children"]) document.getElementById(id)?.removeAttribute(skip);
+    }
     syncAll();
     // Le bandeau, la confirmation ou le champ qui avait le focus n'est plus là : il va aux gestes de l'en-tête, qui disent
     // l'état.
