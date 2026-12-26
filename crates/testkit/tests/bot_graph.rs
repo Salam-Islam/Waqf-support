@@ -50,3 +50,17 @@ async fn ac_p5_t3_signed_session_written() -> Result<(), Box<dyn std::error::Err
     }
     Ok(())
 }
+
+/// Le bot posé en base est en marche, et la marque rendue est celle de sa version.
+#[tokio::test]
+async fn ac_p5_t4_test_bot_runs_with_its_mark() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mark = testkit::bot::raw_running(&pool).await?;
+    let found: (i64, String, String) = sqlx::query_as(
+        "SELECT l.version, l.state, left(encode(v.record_digest, 'hex'), 16) FROM bot_live l JOIN bot_versions v ON v.number = l.version",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(found, (1, "running".to_owned(), mark));
+    Ok(())
+}
