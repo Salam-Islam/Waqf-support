@@ -481,10 +481,16 @@ async fn ac_p5_t3_second_stop_needs_key() -> R {
     setup(&pool, true).await?;
     let run = "UPDATE bot_live SET state = 'running', stop_reason = NULL";
     let stopped = Ok(Live::Stopped { version: Some(2) });
+    let cap = can_stop_bot(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    // Ce que l'écran annonce avant et après le premier arrêt.
+    assert!(!bot_live::stop_needs_key(&mut *pool.acquire().await?, &cap, Timestamp::from_unix_micros(NOW)?).await?);
     assert_eq!(stop_as(&pool, AGENT, None, NOW).await?, stopped);
+    assert!(bot_live::stop_needs_key(&mut *pool.acquire().await?, &cap, Timestamp::from_unix_micros(NOW)?).await?);
+    assert!(
+        !bot_live::stop_needs_key(&mut *pool.acquire().await?, &cap, Timestamp::from_unix_micros(NOW + DAY)?).await?
+    );
     // Déjà arrêté : sans effet, donc sans clé ; aggraver le motif non plus.
     assert_eq!(stop_as(&pool, AGENT, None, NOW).await?, stopped);
-    let cap = can_stop_bot(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
     let worse = bot_live::stop(&mut *pool.acquire().await?, &cap, None, StopReason::AccountAtRisk, now()?).await;
     assert_eq!(worse, stopped);
     sqlx::query(run).execute(&pool).await?;
