@@ -21,7 +21,7 @@ pub const SHAS: [&str; 7] = ["01", "02", "a1", "a2", "a3", "04", "f1"];
 
 /// Nadia : fiche complète, deux adresses (dont une non vérifiée), une demande avec un message reçu, une réponse, une
 /// note, un brouillon, un fichier joint, une pièce jointe (et sa copie), métadonnées email, outbox et registre d'envoi ;
-/// un brut refusé de son adresse ; un message écrit par elle dans la demande de Karim. Karim : même chose, en plus court.
+/// un brut refusé de son adresse ; une idée dans une liste sans demande, avec son adresse ; un message écrit par elle dans la demande de Karim. Karim : même chose, en plus court.
 pub const SEED: &str = "
 INSERT INTO agents (id, email, display_name, role) VALUES ('0190a8f0-0000-7000-8000-0000000000a1', 'admin@example.org', 'Admin', 'admin');
 INSERT INTO contacts (id, display_name, notes, mosque_ref, unverified_email) VALUES
@@ -38,6 +38,15 @@ INSERT INTO conversations (id, contact_id, mailbox_id, channel, status, status_s
    'email', 'open', now(), 'karim-sujet', '{}');
 INSERT INTO bot_answers (conversation_id, rank, question, verified, value) VALUES
   ('0190a8f0-0000-7000-8000-0000000000d1', 1, 2, false, 'nadia-prenom'), ('0190a8f0-0000-7000-8000-0000000000d2', 1, 2, false, 'karim-prenom');
+INSERT INTO bot_versions (number, origin, author_id, languages, texts, content_digest, record_digest, created_at)
+  VALUES (7, 'publish', '0190a8f0-0000-7000-8000-0000000000a1', '{fr}', '{}', sha256('contenu-7'), sha256('version-7'), to_timestamp(0));
+INSERT INTO bot_lists (id, name, created_at) VALUES ('0190a8f0-0000-7000-8000-000000000401', 'Idées', to_timestamp(0));
+INSERT INTO bot_list_entries (id, list_id, bot_version, bot_at, locale, created_at, status_since) VALUES
+  ('0190a8f0-0000-7000-8000-000000000411', '0190a8f0-0000-7000-8000-000000000401', 7, '1.3.0', 'fr', now(), now()),
+  ('0190a8f0-0000-7000-8000-000000000412', '0190a8f0-0000-7000-8000-000000000401', 7, '1.3.0', 'fr', now(), now());
+INSERT INTO bot_list_answers (entry_id, rank, question, is_email, value) VALUES
+  ('0190a8f0-0000-7000-8000-000000000411', 1, 2, false, 'nadia-idee'), ('0190a8f0-0000-7000-8000-000000000411', 2, 3, true, 'nadia-perso@example.net'),
+  ('0190a8f0-0000-7000-8000-000000000412', 1, 2, false, 'karim-idee'), ('0190a8f0-0000-7000-8000-000000000412', 2, 3, true, 'karim-perso@example.net');
 UPDATE conversations SET confirmed_email = 'nadia-perso@example.net' WHERE id = '0190a8f0-0000-7000-8000-0000000000d1';
 INSERT INTO inbound_emails (id, mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes) VALUES
   ('0190a8f0-0000-7000-8000-000000000101', '0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 1, 1, 'stored', decode(repeat('01', 32), 'hex'), 100),

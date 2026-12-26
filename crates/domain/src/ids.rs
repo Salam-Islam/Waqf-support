@@ -57,6 +57,34 @@ pub struct TagId(u128);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TagProposalId(u128);
 
+/// Liste sans demande (table `bot_lists`, P5-T16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BotListId(u128);
+
+impl BotListId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+
+/// Entrée d'une liste sans demande (table `bot_list_entries`, P5-T16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ListEntryId(u128);
+
+impl ListEntryId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+
 /// Entrée du catalogue des produits, plateformes et thèmes (table `catalogue_items`, P2-T33).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CatalogueItemId(u128);

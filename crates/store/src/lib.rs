@@ -18,6 +18,7 @@ pub mod bot_approval;
 pub mod bot_exchange;
 pub mod bot_history;
 pub mod bot_key;
+pub mod bot_lists;
 pub mod bot_live;
 pub mod bot_preview;
 pub mod bot_redact;

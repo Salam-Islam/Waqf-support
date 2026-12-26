@@ -31,6 +31,7 @@ async fn ac_p2_t8b_inv7_detector_finds_every_trace() -> TestResult {
     let nadia_tables = [
         "public.attachments",
         "public.bot_answers",
+        "public.bot_list_answers",
         "public.contact_emails",
         "public.contacts",
         "public.conversations",
@@ -52,6 +53,7 @@ async fn ac_p2_t8b_inv7_detector_finds_every_trace() -> TestResult {
     let mut expected: Vec<String> = [
         "public.attachments",
         "public.bot_answers",
+        "public.bot_list_answers",
         "public.contact_emails",
         "public.contacts",
         "public.conversations",
