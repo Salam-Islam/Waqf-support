@@ -1,0 +1,16 @@
+{#- Une entrée d'une liste sans demande (`r`) : ce que la personne a écrit, puis son état. -#}
+<li class="entree" id="entree-{{ r.id }}">
+<dl>
+{%- for a in r.answers %}
+<div><dt>{% if let Some((lang, title)) = a.title %}<bdi lang="{{ lang }}">{{ title }}</bdi>{% else %}{{ tr.msg("bot-given-no-question") }}{% endif %}</dt><dd dir="auto">{{ a.value }}</dd></div>
+{%- endfor %}
+</dl>
+{%- if r.answers.is_empty() %}
+<p class="hint">{{ tr.msg("lists-emptied") }}</p>
+{%- endif %}
+<p class="hint">{% if let Some(name) = r.list_name %}<bdi>{{ name }}</bdi> · {% endif %}<time dir="ltr" data-local{% if let Some(d) = r.datetime %} datetime="{{ d }}"{% endif %}>{{ r.at }} UTC</time> · {{ r.language }}{% if r.duplicates > 0 %} · <b>{{ tr.with("lists-asked-by", r.duplicates + 1) }}</b>{% endif %}</p>
+{%- if let Some(note) = r.note %}
+<p class="entree-note"><b>{{ tr.msg("lists-note") }}</b> <span dir="auto">{{ note }}</span></p>
+{%- endif %}
+<p><span class="mark mark-status">{{ tr.msg(r.status) }}</span>{% if r.grouped %} {{ tr.msg("lists-duplicate") }}{% endif %}</p>
+</li>

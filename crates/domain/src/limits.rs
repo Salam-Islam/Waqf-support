@@ -965,6 +965,8 @@ pub const BOT_DIGITS_ANSWER_MAX_CHARS: usize = 10;
 pub const BOT_LISTS_MAX: usize = 20;
 pub const BOT_LISTS_TOTAL_MAX: usize = 200;
 pub const BOT_LIST_NAME_MAX_CHARS: usize = 60;
+/// Entrées d'une page de l'écran « Listes ».
+pub const BOT_LIST_PAGE: usize = 50;
 /// Entrées d'une liste : bien au-delà d'un usage normal, pour qu'un robot patient ne remplisse pas le disque. Pleine, elle refuse.
 pub const BOT_LIST_ENTRIES_MAX: usize = 50_000;
 /// Email d'une entrée, gardé 24 mois après l'envoi ; entrée faite ou écartée, 36 mois après ce geste (BOT §17). En jours pleins,
