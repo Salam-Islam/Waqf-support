@@ -1005,8 +1005,18 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .reglage-texte + .reglage-langue { margin-block-start: var(--u2); }
 .reglage-texte b { font-weight: var(--gras-nom); color: var(--action); }
 .reglage-vide { color: var(--encre-3); }
+/* Aperçu visiteur (P5-T5b), dans la colonne du panneau : le bloc choisi passe devant, « Fermer » rend l'aperçu. */
+.visiteur { flex: none; display: flex; flex-direction: column; inline-size: 22rem; border-inline-start: var(--trait-l) solid var(--trait-doux); background: var(--papier); }
+.visiteur-tete { padding: var(--u3) var(--u4); border-block-end: var(--trait-l) solid var(--trait-doux); }
+.visiteur h2 { margin: 0; font-size: var(--t-14); }
+.visiteur .langues { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u4); margin: var(--u1) 0 0; border: 0; padding: 0; list-style: none; font-size: var(--t-14); }
+.visiteur iframe { flex: 1; inline-size: 100%; min-block-size: 0; border: 0; background: var(--papier); }
+.etabli:has(> .reglage:not([hidden])) > .visiteur { display: none; }
+@media (min-width: 60rem) { [data-vue="visiteur"] { display: none; } }
 /* Une zone à la fois : le bloc choisi prend la place, « Fermer » y ramène. */
 @media (max-width: 59.9375rem) {
+  .visiteur { flex: 1; inline-size: auto; border: 0; }
+  .etabli:not([data-ouverte="visiteur"]) > .visiteur, .etabli[data-ouverte="visiteur"] > :is(.canevas, .plan) { display: none; }
   .reglage { flex: 1; inline-size: auto; border: 0; }
   .etabli:has(> .reglage:not([hidden])) > :is(.canevas, .plan) { display: none; }
   .atelier-gestes { margin-inline-start: 0; }

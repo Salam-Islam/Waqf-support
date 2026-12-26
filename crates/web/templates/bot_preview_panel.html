@@ -1,0 +1,12 @@
+{#- Aperçu visiteur (P5-T5b), à côté du dessin ou de la liste, à la place du panneau du bloc (`waqf.css`) : un cadre isolé, sans accès à cette page ni à la session. Changer de langue recharge le cadre seul, au premier écran. #}
+<aside class="visiteur" aria-labelledby="apercu-titre">
+<div class="visiteur-tete">
+<h2 id="apercu-titre">{{ tr.msg("bot-preview-title") }}</h2>
+<ul class="langues" role="list" aria-label="{{ tr.msg("bot-preview-languages") }}">
+{%- for (code, dir, name) in LANGUAGES %}
+<li><a href="/bot/preview?flow={{ flow }}&amp;lang={{ code }}" target="apercu" lang="{{ code }}" dir="{{ dir }}">{{ name }}</a></li>
+{%- endfor %}
+</ul>
+</div>
+<iframe name="apercu" src="/bot/preview?flow={{ flow }}&amp;lang={{ spoken }}" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" title="{{ tr.msg("bot-preview-title") }}"></iframe>
+</aside>

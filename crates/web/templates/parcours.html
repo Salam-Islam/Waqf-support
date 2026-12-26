@@ -1,4 +1,4 @@
-{#- Parcours du bot (P5-T4a, ADR 0024) : tous les écrans, un seul visible. Le bouton d'un écran est un lien vers le suivant dans la page (`:target`) : aucun script ne choisit la suite. Le premier écran est écrit en dernier, pour que la feuille de style le cache quand un autre est choisi. Le formulaire est un écran de plus (P5-T15c, ADR 0027), donc les réponses du visiteur ne quittent la page qu'avec sa demande ; depuis la démonstration, une phrase le remplace. Les champs des questions sont hors de tout formulaire et sans nom : rien ne peut les mettre dans une adresse. -#}
+{#- Parcours du bot (P5-T4a, ADR 0024) : tous les écrans, un seul visible. Le bouton d'un écran est un lien vers le suivant dans la page (`:target`) : aucun script ne choisit la suite. Le premier écran est écrit en dernier, pour que la feuille de style le cache quand un autre est choisi. Le formulaire est un écran de plus (P5-T15c, ADR 0027), donc les réponses du visiteur ne quittent la page qu'avec sa demande ; depuis la démonstration ou dans l'aperçu de l'équipe, une phrase le remplace. Les champs des questions sont hors de tout formulaire et sans nom : rien ne peut les mettre dans une adresse. -#}
 <!doctype html>
 <html lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
 <head>
@@ -7,21 +7,21 @@
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="data:,">
 <title>{{ tr.msg("bot-title") }} | {{ tr.msg("app-name") }}</title>
-<link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}">
-<link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}">
+<link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}"{% if preview.is_some() %} crossorigin="anonymous"{% endif %}>
+<link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}"{% if preview.is_some() %} crossorigin="anonymous"{% endif %}>
 {%- if screens.is_some() %}
-<script src="/static/{{ assets::JOURNEY_SCRIPT.name }}" integrity="{{ assets::JOURNEY_SCRIPT.integrity }}" defer></script>
+<script src="/static/{{ assets::JOURNEY_SCRIPT.name }}" integrity="{{ assets::JOURNEY_SCRIPT.integrity }}"{% if preview.is_some() %} crossorigin="anonymous"{% endif %} defer></script>
 {%- endif %}
 {%- if form.is_some() %}
 <script src="/static/{{ assets::FORM_SCRIPT.name }}" integrity="{{ assets::FORM_SCRIPT.integrity }}" defer></script>
-{%- else %}
+{%- else if preview.is_none() %}
 <script src="/static/{{ assets::HOME_SCRIPT.name }}" integrity="{{ assets::HOME_SCRIPT.integrity }}" defer></script>
 {%- endif %}
 </head>
 <body>
 <header>
 <p class="marque">{{ tr.msg("app-name") }}</p>
-{%- if screens.is_some() %}
+{%- if screens.is_some() && preview.is_none() %}
 <nav aria-label="{{ tr.msg("help-languages") }}">
 <ul class="langues" role="list">
 {%- for (code, dir, name, href) in languages %}
@@ -31,8 +31,9 @@
 </nav>
 {%- endif %}
 </header>
-<main id="main" class="suivi" data-chiffres="{{ self.zeros() }}" data-refus="{{ tr.msg("bot-refused") }}" data-oubli="{{ tr.msg("bot-unsaved") }}">
-<p class="retour"><a href="/w/v1/home{{ asked.address(tr.lang()) }}">{{ tr.msg("form-home") }}</a></p>
+<main id="main"{% if preview.is_some() %} aria-label="{{ tr.msg("bot-title") }}"{% endif %} class="suivi" data-chiffres="{{ self.zeros() }}" data-refus="{{ tr.msg("bot-refused") }}" data-oubli="{{ tr.msg("bot-unsaved") }}">
+{% if preview.is_none() %}<p class="retour"><a href="/w/v1/home{{ asked.address(tr.lang()) }}">{{ tr.msg("form-home") }}</a></p>
+{% endif -%}
 <h1>{{ tr.msg("bot-title") }}</h1>
 {%- match screens %}
 {%- when Some(screens) %}
@@ -42,7 +43,7 @@
 {%- when Some(form) %}
 {% include "formulaire_champs.html" %}
 {%- when None %}
-<p>{{ tr.msg("demo-form") }}</p>
+<p>{% if preview.is_some() %}{{ tr.msg("bot-preview-form") }}{% else %}{{ tr.msg("demo-form") }}{% endif %}</p>
 {%- endmatch %}
 <ul class="choix" role="list"><li><a href="#e0" class="fixe">{{ tr.msg("bot-restart") }}</a></li></ul>
 </section>
@@ -75,7 +76,7 @@
 {%- macro screen(rank, view) -%}
 {%- let shown = self.said(view) -%}
 <section class="ecran" id="e{{ rank }}" tabindex="-1" aria-labelledby="t{{ rank }}"{% if !shown.is_empty() %} aria-describedby="s{{ rank }}"{% endif %}>
-{%- if !shown.is_empty() %}<div id="s{{ rank }}">{% for said in shown %}<p>{% match said %}{% when Said::Text(text) %}{% call words(text) %}{% endcall %}{% when Said::Link(text, to) %}<a href="{{ to.url() }}" target="_blank" rel="noopener noreferrer">{{ text }}</a> <small dir="ltr">{{ to.host() }}</small>{% when Said::Video(title, video) %}<a href="{{ video.url() }}" target="_blank" rel="noopener noreferrer">{{ title }}</a> <small dir="ltr">YouTube{% if let Some(clock) = video.clock() %} ({{ clock }}){% endif %}</small>{% when Said::Image(id, text) %}<img src="{{ self.picture(id) }}" alt="{{ text }}"{% if let Some((width, height)) = self.size(id) %} width="{{ width }}" height="{{ height }}"{% endif %} loading="lazy" decoding="async">{% when Said::Article(id) %}{% if let Some(card) = self.card(id) %}<a href="{{ card.path }}" target="_blank" rel="noopener noreferrer">{{ card.title }}</a>{% if !card.summary.is_empty() %}<br><small>{{ card.summary }}</small>{% endif %}{% endif %}{% endmatch %}</p>{% endfor %}</div>{% endif -%}
+{%- if !shown.is_empty() %}<div id="s{{ rank }}">{% for said in shown %}<p>{% match said %}{% when Said::Text(text) %}{% call words(text) %}{% endcall %}{% when Said::Link(text, to) %}<a href="{{ to.url() }}" target="_blank" rel="noopener noreferrer">{{ text }}</a> <small dir="ltr">{{ to.host() }}</small>{% when Said::Video(title, video) %}<a href="{{ video.url() }}" target="_blank" rel="noopener noreferrer">{{ title }}</a> <small dir="ltr">YouTube{% if let Some(clock) = video.clock() %} ({{ clock }}){% endif %}</small>{% when Said::Image(id, text) %}{% if let Some(picture) = self.picture(id) %}<img src="{{ picture }}" alt="{{ text }}"{% if let Some((width, height)) = self.size(id) %} width="{{ width }}" height="{{ height }}"{% endif %} loading="lazy" decoding="async">{% else %}{{ text }} <small>{{ tr.msg("bot-preview-image") }}</small>{% endif %}{% when Said::Article(id) %}{% if let Some(card) = self.card(id) %}<a href="{{ card.path }}" target="_blank" rel="noopener noreferrer">{{ card.title }}</a>{% if !card.summary.is_empty() %}<br><small>{{ card.summary }}</small>{% endif %}{% endif %}{% endmatch %}</p>{% endfor %}</div>{% endif -%}
 <h2 id="t{{ rank }}">
 {%- match view.body %}
 {%- when Body::Buttons(text) %}{% call words(text) %}{% endcall %}</h2>

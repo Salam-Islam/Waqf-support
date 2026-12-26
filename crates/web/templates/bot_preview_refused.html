@@ -1,0 +1,18 @@
+{#- L'aperçu ne montre pas ce parcours (P5-T5b) : la raison, et le bloc à compléter. -#}
+<!doctype html>
+<html lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>{{ tr.msg("bot-preview-title") }} | {{ tr.msg("app-name") }}</title>
+<link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}" crossorigin="anonymous">
+<link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}" crossorigin="anonymous">
+</head>
+<body>
+<main id="main" aria-label="{{ tr.msg("bot-preview-title") }}">
+<h1>{{ tr.msg("bot-preview-none") }}</h1>
+<p>{{ why }}</p>
+</main>
+</body>
+</html>

@@ -1730,6 +1730,20 @@ bot-log-seen-languages = Langues : { $v }
 bot-log-site = le site
 bot-log-app = l’application
 
+# Aperçu visiteur du bot (P5-T5b).
+bot-preview-title = Ce que voit le visiteur
+bot-preview-languages = Langue de l’aperçu
+bot-preview-form = Ici, le visiteur écrit à l’équipe. L’aperçu n’envoie rien.
+bot-preview-none = Rien à montrer pour l’instant
+bot-preview-missing = Il manque un texte dans cette langue ({ $v }). Bloc à compléter :
+bot-preview-sub = Un sous-parcours se voit depuis le parcours qui l’ouvre.
+bot-preview-large = Ce parcours est trop lourd pour une seule page, ou un écran montre plus de quatre images : raccourcissez-le ou divisez-le.
+bot-preview-image = (image trop lourde ou pas prête, non montrée ici)
+bot-preview-hidden = Le bot ne peut pas montrer cette réponse : elle est archivée, réservée à l’équipe ou sans texte. Bloc concerné :
+bot-preview-failed = L’aperçu n’a pas pu s’ouvrir. Rechargez la page dans un moment.
+bot-preview-busy = Trop d’aperçus s’ouvrent en même temps. Rechargez la page dans un moment.
+bot-preview-gone = Ce parcours n’existe plus. Rechargez la page.
+
 # Arrêter et relancer le bot (P5-T5c).
 bot-state = État du bot
 bot-on = Le bot est en marche.
