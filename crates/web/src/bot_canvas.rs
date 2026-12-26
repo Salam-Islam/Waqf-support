@@ -96,7 +96,7 @@ pub(crate) struct Canvas {
 }
 
 /// Icône et nom d'une sorte de bloc.
-fn face(kind: &BlockKind) -> (&'static str, &'static str) {
+pub(crate) fn face(kind: &BlockKind) -> (&'static str, &'static str) {
     match kind {
         BlockKind::Start { .. } => ("block-start", "canvas-block-start"),
         BlockKind::Message { .. } => ("block-message", "canvas-block-message"),
@@ -122,7 +122,7 @@ fn spoken<'t, T: AsRef<str>>(texts: &'t Texts<T>, lang: &str) -> Option<&'t T> {
 
 /// Un parcours lu dans la langue de l'écran : ce que disent ses blocs et leurs sorties.
 pub(crate) struct Reader<'a> {
-    graph: &'a Graph,
+    pub(crate) graph: &'a Graph,
     pub(crate) flow: &'a Flow,
     pub(crate) names: &'a Names,
     pub(crate) tr: &'a Tr<'a>,

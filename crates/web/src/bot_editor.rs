@@ -3,31 +3,26 @@
 //! (`CanFollowBot`, D8). Tant que le bot est vide, le bot d'exemple, dit comme tel.
 //! `waqf-canevas.js` place les blocs aux coordonnées écrites ici, `waqf-editeur.js` montre le panneau ; sans eux, la page est une liste.
 
-use std::collections::BTreeMap;
-
 use askama::Template;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{can_follow_bot, can_see_bot};
 use domain::bot::Label;
-use domain::bot::graph::{BlockKind, FlowId, FlowKind, Graph};
+use domain::bot::graph::{FlowId, FlowKind, Graph};
 use domain::response::AllowedLinks;
-use domain::{ArticleId, Locale};
 use kb::bot_format::{CitedResponse, GraphExchange, read_graph};
 use sqlx::PgConnection;
+use store::bot;
 use store::bot_live::{Online, online};
-use store::{articles, bot, catalogue, responses, tags};
 
 use crate::bot_canvas::{Canvas, Names, Reader, draw};
+use crate::bot_names::{Cited, ReadError, cited_responses};
 use crate::bot_page::{EXAMPLE, Source};
 use crate::bot_panel::Sheet;
-use crate::conversation_page::label_in;
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_nav};
-
-type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 /// Ce que montre la page.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -91,40 +86,18 @@ struct Page<'a> {
 struct Read {
     shown: Shown,
     graph: Option<Graph>,
-    responses: Vec<CitedResponse>,
-    tags: Vec<tags::CatalogueTag>,
-    products: Vec<catalogue::CatalogueItem>,
-    articles: Vec<(ArticleId, Locale, String)>,
+    cited: Cited,
 }
 
-/// Le titre de chaque article dans la langue de l'écran, sinon en français, sinon dans la première.
-fn titles(pages: Vec<(ArticleId, Locale, String)>, lang: &str) -> BTreeMap<ArticleId, String> {
-    let rank = |locale: Locale| (locale.as_str() != lang, locale.as_str() != "fr");
-    let mut best: BTreeMap<ArticleId, ((bool, bool), String)> = BTreeMap::new();
-    for (id, locale, title) in pages {
-        let rank = rank(locale);
-        if best.get(&id).is_none_or(|(kept, _)| rank < *kept) {
-            best.insert(id, (rank, title));
-        }
-    }
-    best.into_iter().map(|(id, (_, title))| (id, title)).collect()
-}
-
-async fn pending(conn: &mut PgConnection) -> Result<(Shown, Graph, Vec<CitedResponse>), Failure> {
+async fn pending(conn: &mut PgConnection) -> Result<(Shown, Graph, Vec<CitedResponse>), ReadError> {
     // Pas de brouillon, ou plus aucun parcours : l'exemple.
     let Some(draft) = bot::draft(conn).await?.filter(|d| !d.graph().flows().is_empty()) else {
         let example = read_graph(EXAMPLE, &AllowedLinks::default(), &Label::parse("Exemple")?)?;
         return Ok((Shown::Example, example.draft().graph().clone(), example.responses().to_vec()));
     };
     let graph = draft.graph().clone();
-    let cited: Vec<_> = graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| b.kind.response()).collect();
-    let cited = responses::read(conn, &cited).await?.into_iter().map(|r| CitedResponse {
-        id: r.id,
-        title: r.title,
-        official: r.official,
-        texts: r.revisions.into_iter().map(|t| (t.lang, t.translation.common().clone())).collect(),
-    });
-    Ok((Shown::Pending, graph, cited.collect()))
+    let ids: Vec<_> = graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| b.kind.response()).collect();
+    Ok((Shown::Pending, graph, cited_responses(conn, &ids).await?))
 }
 
 fn version(exchange: &GraphExchange, running: bool, served: bool) -> (Shown, Option<Graph>, Vec<CitedResponse>) {
@@ -137,7 +110,7 @@ fn version(exchange: &GraphExchange, running: bool, served: bool) -> (Shown, Opt
 }
 
 /// L'erreur ne porte aucun texte du bot.
-async fn read(state: &AppState, live: Option<domain::authz::CanSeeBot>) -> Result<Read, Failure> {
+async fn read(state: &AppState, live: Option<domain::authz::CanSeeBot>) -> Result<Read, ReadError> {
     // Le lecteur du journal d'abord : en panne, il ne retient aucune connexion de l'équipe.
     let mut reader = match state.reports.as_ref().filter(|_| live.is_some()) {
         Some(reports) => Some(reports.acquire().await?),
@@ -157,13 +130,9 @@ async fn read(state: &AppState, live: Option<domain::authz::CanSeeBot>) -> Resul
             }
         },
     };
-    let tags = tags::list(&mut conn).await?;
-    let products = catalogue::list(&mut conn).await?;
-    let article = |kind: &BlockKind| if let BlockKind::Article { article, .. } = kind { Some(*article) } else { None };
-    let blocks = graph.iter().flat_map(Graph::flows).flat_map(|f| &f.blocks);
-    let cited: Vec<ArticleId> = blocks.filter_map(|b| article(&b.kind)).collect();
-    let articles = articles::live_titles(&mut conn, &cited).await?;
-    Ok(Read { shown, graph, responses, tags, products, articles })
+    let graphs: Vec<&Graph> = graph.iter().collect();
+    let cited = Cited::around(&mut conn, responses, &graphs).await?;
+    Ok(Read { shown, graph, cited })
 }
 
 fn drawn(graph: &Graph, flow: FlowId, names: &Names, tr: &i18n::Tr<'_>) -> Option<Drawn> {
@@ -188,23 +157,13 @@ pub(crate) async fn page(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let Read { shown, graph, responses, tags, products, articles } = read;
+    let Read { shown, graph, cited } = read;
     // Un parcours supprimé depuis : le premier.
     let wanted = query().filter(|(name, _)| name == "flow").find_map(|(_, flow)| flow.parse().ok());
     let listed = graph.as_ref().map_or(&[][..], Graph::flows);
     let flow = listed.iter().find(|f| Some(f.id.get()) == wanted).or_else(|| listed.first()).map(|f| f.id);
     with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
-        let text = |r: &CitedResponse| r.texts.iter().map(|(l, text)| (*l, text.authored())).collect();
-        let names = Names {
-            texts: responses.iter().map(|r| (r.id, text(r))).collect(),
-            responses: responses.into_iter().map(|r| (r.id, r.title.as_str().to_owned())).collect(),
-            tags: tags.into_iter().map(|t| (t.id, label_in(&t.labels, tr.lang()).to_owned())).collect(),
-            products: products
-                .into_iter()
-                .map(|p| (p.code.as_str().to_owned(), label_in(&p.labels, tr.lang()).to_owned()))
-                .collect(),
-            articles: titles(articles, tr.lang()),
-        };
+        let names = cited.names(&tr);
         let drawn = graph.as_ref().zip(flow).and_then(|(graph, flow)| drawn(graph, flow, &names, &tr));
         let flows = listed.iter().map(|f| FlowLink {
             id: f.id.get(),

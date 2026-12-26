@@ -593,9 +593,9 @@ async fn link_images(tx: &mut Transaction<'_, Postgres>, version: i64, graph: &G
 }
 
 /// Graphe, langues servies, textes des réponses et réponses officielles d'une version, sans relire les liens.
-type Read = (Graph, Vec<Locale>, Vec<(ResponseId, Vec<(Locale, String)>)>, Vec<ResponseId>);
+pub(crate) type Read = (Graph, Vec<Locale>, Vec<(ResponseId, Vec<(Locale, String)>)>, Vec<ResponseId>);
 
-fn read_shown(copy: &Stored) -> Result<Read, BotStoreError> {
+pub(crate) fn read_shown(copy: &Stored) -> Result<Read, BotStoreError> {
     let locale = |code: &String| Locale::parse(code).map_err(|_| BotStoreError::Corrupt);
     let (graph, raw, official) =
         bot_format::read_graph_for_compare(copy.texts.as_bytes()).map_err(|_| BotStoreError::Corrupt)?;

@@ -29,6 +29,9 @@
 </nav>
 {%- endif %}
 </div>
+{%- if follows %}
+<p><a href="/bot/history">{{ tr.msg("bot-log-title") }}</a></p>
+{%- endif %}
 </header>
 {%- if let Some(drawn) = drawn %}
 {%- let canvas = drawn.canvas %}

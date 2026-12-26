@@ -433,7 +433,9 @@ async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
             sheet(&html, 3)?.contains("Ouvrez **Mon compte**.") && block(&html, 3)?.contains("Retrouver"),
             "{html}"
         );
-        for hidden in ["Pas encore en ligne", "Titre changé depuis", r#"href="/responses/"#, "En préparation"] {
+        for hidden in
+            ["Pas encore en ligne", "Titre changé depuis", r#"href="/responses/"#, "En préparation", "/bot/history"]
+        {
             assert!(!html.contains(hidden), "{asked}, {hidden} : {html}");
         }
     }
