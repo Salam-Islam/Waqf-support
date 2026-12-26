@@ -493,15 +493,17 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 | Boutons | Texte, 2 à 9 boutons, leur ordre, où mène chacun | Les boutons |
 | Image | Fichier, description par langue (obligatoire) | L'image nettoyée, chargée seulement à son écran |
 | Article | Un article publié du centre d'aide | Titre et résumé dans sa langue, lien vers l'article |
+| Vidéo | Titre par langue, adresse YouTube, début en secondes | Titre et « YouTube » ; s'ouvre ailleurs, sans lecteur ni traceur |
 | Lien | Texte par langue, site de la liste autorisée, page | Le texte et le site où il mène |
 | Réponse | Réponse de la bibliothèque | Le texte, « C'est réglé » |
 | Écrire à l'équipe | Phrase d'accompagnement facultative | Le formulaire, sur la même page |
-| Étiquette | Thème, produit ou étiquette | Rien |
+| Ajouter à une liste | La liste, le remerciement par langue | Ce qu'il va envoyer, « Envoyer », puis le remerciement ; aucune demande |
+| Classer la demande | Étiquette, thème, produit ou priorité (la répartition suit l'étiquette, F-COLLAB-6) | Rien |
 | Aller à, Fin de sous-parcours | §16 | Rien |
 
 - **Bien formé** : 5 questions au plus sur un chemin ; nom de réponse de 30 caractères, unique dans le bot ; texte court de 120 caractères,
-  nombre et identifiant de 10 chiffres, dans toutes les écritures de chiffres.
-- **Prêt** : une réponse n'est insérée que dans un bloc placé après sa question ; image copiée et saine, décrite dans chaque langue servie ;
+  texte long de 1 000, email comme au formulaire, nombre et identifiant de 10 chiffres, dans toutes les écritures de chiffres.
+- **Prêt** : un bloc « Ajouter à une liste » vient après une question au moins, et sa liste n'est pas archivée ; une réponse n'est insérée que dans un bloc placé après sa question ; image copiée et saine, décrite dans chaque langue servie ;
   article publié dans chaque langue servie ; lien dans la liste du jour.
 - Un texte cite une réponse par le numéro de sa question, jamais par son nom : renommer ne casse rien.
 - Si un chemin arrive au texte sans passer par la question, ou si la question est passée, le mot de remplacement s'affiche ; vide est permis.
@@ -518,6 +520,50 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
   d'un contact, export d'une personne, export complet.
 - Jamais dans un journal, un compteur, une adresse, un email d'alerte ni l'objet de la demande.
 - Une réponse refusée par le serveur ne bloque pas la demande : elle est écartée, et l'agent voit « une réponse n'a pas pu être lue ».
+
+### Listes sans demande
+
+Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, une offre d'aide. L'équipe crée ses listes (20 au plus) et leur nom.
+
+- Une **entrée** garde les réponses du parcours, la langue, la date, le bloc et la version suivis, et un état : nouvelle, retenue, faite, écartée.
+- L'écran **Listes** : filtrer par état, chercher, regrouper les doublons (l'entrée gardée dit combien de personnes l'ont demandée), note interne,
+  supprimer, exporter en CSV (formules neutralisées). Pas d'échéance, pas d'assignation, pas d'alerte : le nombre de nouvelles se lit dans l'écran.
+- **« En faire une demande »** si la personne a laissé un email : même création qu'au formulaire, adresse non vérifiée.
+- L'écran d'envoi rappelle « Vous attendez une réponse ? Écrire à l'équipe », pour qu'une demande d'aide ne se perde pas dans une liste.
+- Envoi public : preuve de travail, champ piège, limites par IP et globale du formulaire, bornes propres ; un renvoi ne crée qu'une entrée.
+- La liste grandit sans fin, par pages. L'email s'efface 24 mois après l'envoi, ou avec le contact ; le texte reste jusqu'à ce qu'on le supprime.
+  La politique de confidentialité le dit avant la mise en ligne.
+- Droits : D2 pour lire et traiter, le droit de modifier le bot pour créer ou archiver une liste.
+
+### Rien de perdu depuis Intercom
+
+| Intercom | Chez nous |
+|---|---|
+| Message, boutons, collecte de données, parcours réutilisable, article, image | Blocs ci-dessus |
+| Étiqueter, priorité, données de la conversation | « Classer la demande » |
+| Assigner | Règles de répartition sur l'étiquette (P1-T13) ; une seule règle, au même endroit pour l'email et le bot |
+| Délai de réponse affiché, heures d'ouverture | Phrase du bloc « Écrire à l'équipe » ; branche selon les heures avec le bloc Condition (W4) |
+| Relance et clôture d'une demande sans réponse | F-CONV-4, hors du bot |
+| Note de satisfaction | P2-T15 |
+| Ticket sans réponse attendue | « Ajouter à une liste » |
+| Fin (IA) | P7 |
+| Attendre, mettre en pause | Sans objet : le parcours ne garde personne en ligne |
+| Appel d'un service extérieur, visite guidée, GIF animé | Non : fuite de données ou poids, sans besoin exprimé |
+
+La liste exacte de ce que l'ancien bot utilise se vérifie sur l'export privé, hors du dépôt, avant P5-T9 : rien ne passe en ligne tant qu'une
+fonction utilisée n'a ni équivalent ni abandon décidé.
+
+### Fiable par construction
+
+- **Le serveur décide.** L'éditeur envoie un geste, `domain` l'accepte ou le refuse, l'écran affiche le résultat. Les gestes partent un par un, dans
+  l'ordre, avec la révision lue et un identifiant : une coupure ou un double clic ne perd et ne double rien. « Enregistré » ne s'affiche qu'après
+  la réponse ; sinon « Pas encore enregistré », et la saisie reste.
+- **Un bloc se décrit à un seul endroit** (`BlockKind`) : le compilateur refuse un nouveau type tant que chaque règle, écran, comparaison, export et
+  réglage ne le traite pas. Aucun « autre cas » par défaut.
+- **Un seul rendu** pour l'aperçu et le public.
+- **Preuves et essais** : suites de gestes au hasard (jamais de graphe illisible, annuler revient au départ, format aller-retour identique) ;
+  chaque parcours permis finit et garde un accès à l'équipe (K10) ; navigateur en français et en arabe, clavier, téléphone, coupure
+  réseau, deux personnes à la fois ; chaque bug trouvé devient d'abord un test.
 
 ### Écran
 
@@ -536,6 +582,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 | N° | Décision |
 |---|---|
 | W9 | Le visiteur peut saisir des informations (remplace W5) : types fermés, 5 au plus, envoyées seulement avec sa demande |
-| W10 | Blocs Image, Article et Lien |
+| W10 | Blocs Image, Article, Vidéo et Lien |
 | W11 | Aperçu toujours visible, même sur un parcours inachevé |
+| W13 | Listes sans demande : une idée est rangée et remerciée, sans ticket |
 | W12 | L'éditeur complet avant la mise en ligne du bot (remplace l'ordre du 24 décembre) ; un seul essai avec l'équipe, juste avant (remplace les essais par palier, V2) |

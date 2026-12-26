@@ -1,6 +1,6 @@
-# ADR 0027 — Bot modulaire : questions au visiteur, images, articles, liens, et l'éditeur avant la mise en ligne
+# ADR 0027 — Bot modulaire : questions au visiteur, listes sans demande, images, articles, vidéos, et l'éditeur avant la mise en ligne
 
-- Statut : proposé (26 décembre 2026, demande du propriétaire du même jour). Change le **point 5** de l'ADR 0019 (« aucun bloc ne pose de
+- Statut : accepté (26 décembre 2026, demande et accord du propriétaire du même jour). Change le **point 5** de l'ADR 0019 (« aucun bloc ne pose de
   question libre »), la décision W5, et l'ordre de livraison choisi le 24 décembre. Le reste des ADR 0016, 0019 et 0024 demeure.
 - Contexte : le propriétaire veut une page où l'équipe compose tout le bot (boutons, liens, articles, images, retour en arrière), avec
   l'aperçu, et où le visiteur saisit des informations reprises dans les messages. Le catalogue de l'ADR 0019 n'a ni image, ni article, ni lien,
@@ -8,9 +8,9 @@
 
 ## Décision
 
-1. **Quatre blocs de plus** : Question, Image, Article, Lien. Le bloc Identifiant devient un type de Question. Image, Article et Lien se
-   traversent comme un Message : ils s'affichent sur le même écran que le bloc suivant.
-2. **Une question a un type en liste fermée** (texte court, nombre, date, identifiant numérique), cinq questions au plus sur un chemin.
+1. **Six blocs de plus** : Question, Image, Article, Vidéo, Lien, Ajouter à une liste. Le bloc Identifiant devient un type de Question ; Marquer
+   devient « Classer la demande » (étiquette, thème, produit, priorité). Image, Article, Vidéo et Lien se traversent comme un Message : ils s'affichent sur le même écran que le bloc suivant.
+2. **Une question a un type en liste fermée** (texte court, texte long, nombre, date, email, identifiant numérique), cinq questions au plus sur un chemin.
    Ses réponses **restent dans la page du visiteur** jusqu'à ce qu'il envoie sa demande : ni requête, ni cookie, ni stockage du navigateur,
    ni compteur. Celui qui part sans écrire ne laisse rien.
 3. **Le formulaire devient le dernier écran de la page du parcours**, au lieu d'une autre page : les réponses n'ont donc à passer ni par une
@@ -20,7 +20,10 @@
 5. **Le serveur revérifie** chaque réponse reçue avec la version suivie : question existante et atteignable, type, longueur. Il garde le numéro du bloc et la
    valeur ; l'intitulé se lit dans la version. Même durée de vie, même effacement et même export que les messages.
 6. **Ajouter ou modifier une question est un changement à risque** : accord d'une deuxième personne, comme pour l'identifiant (V1).
-7. **L'éditeur complet passe avant la mise en ligne du bot.** L'ancien outil continue de servir les visiteurs pendant ce temps (V6).
+7. **Une liste reçoit ce qui n'attend pas de réponse** (une idée, par exemple) : le bloc finit le parcours, le visiteur appuie sur « Envoyer »,
+   puis lit un remerciement. Aucune demande, aucun email, aucune alerte. L'envoi passe par les mêmes protections que le formulaire.
+8. **Une vidéo est un lien vers YouTube**, jamais un lecteur dans la page : ni traceur, ni ouverture de la CSP.
+9. **L'éditeur complet passe avant la mise en ligne du bot.** L'ancien outil continue de servir les visiteurs pendant ce temps (V6).
 
 ## Conséquences
 
@@ -33,7 +36,7 @@
 ## Options écartées
 
 - **Enregistrer chaque réponse dès la saisie** (Intercom) : garderait les données de personnes qui n'ont rien envoyé.
-- **Question libre longue** : le champ message du formulaire la porte déjà, relu par une personne.
+- **Une idée rangée comme une demande étiquetée** : elle resterait dans la file, avec un délai et une réponse attendue.
 - **Demander un mot de passe, une pièce ou un moyen de paiement** : jamais ; la vérification le conseille et la deuxième personne y veille.
 - **Condition sur une réponse tapée** : un choix qui change la suite se fait par des boutons. À revoir avec le bloc Condition (W4).
 - **Bibliothèque de canevas** : même raison que dans l'ADR 0019.
