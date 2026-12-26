@@ -242,6 +242,24 @@ async fn ac_p5_t16_erasure_takes_her_list_entries() -> TestResult {
     Ok(())
 }
 
+/// L'adresse qu'annonçaient ses emails, sans être sur sa fiche, compte aussi ; pas celle d'une autre fiche.
+#[tokio::test]
+async fn ac_p5_t16_erasure_takes_entries_of_announced_address() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("UPDATE bot_list_answers SET value = 'Ombre@example.net' WHERE value = 'nadia-perso@example.net'")
+        .execute(&pool)
+        .await?;
+    let own = forged(&pool, 0x61, "ombre@Example.net").await?;
+    let borrowed = forged(&pool, 0x62, "karim-perso@example.net").await?;
+    let left = "SELECT right(id::text, 2) FROM bot_list_entries ORDER BY id";
+    erase(&pool, &borrowed).await??;
+    assert_eq!(texts(&pool, left).await?, ["11", "12"]);
+    erase(&pool, &own).await??;
+    assert_eq!(texts(&pool, left).await?, ["12"]);
+    Ok(())
+}
+
 /// Ligne ajoutée à la liste par P2-T8b : les fichiers joints aux réponses de ses demandes (nom de fichier, contenu).
 #[tokio::test]
 async fn ac_p2_t8b_erasure_reply_files() -> TestResult {

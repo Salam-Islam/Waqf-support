@@ -211,7 +211,7 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
                         {"name": "nadia-facture.pdf", "mime": "application/pdf", "size_bytes": 10, "scan": null, "state": "present", "file": "000003.bin"}]},
                 ],
             }],
-            "list_entries": [{"list": "Idées", "language": "fr", "created_at": "date", "answers": [
+            "list_entries": [{"language": "fr", "created_at": "date", "answers": [
                 {"question": {"fr": "Votre <prénom> ?"}, "answer": "nadia-idee"},
                 {"question": {"ar": "منذ متى يا nadia-idee؟", "fr": "Depuis quel jour, nadia-idee ?"}, "answer": "nadia-perso@example.net"}]}],
             "messages_in_other_conversations": [
@@ -255,8 +255,8 @@ async fn ac_p5_t16_export_has_her_list_entries_only() -> TestResult {
     assert_eq!(
         entries,
         json!([
-            {"list": "Idées", "language": "ar", "created_at": "date", "answers": [email]},
-            {"list": "Idées", "language": "fr", "created_at": "date", "answers": [idea, email]},
+            {"language": "ar", "created_at": "date", "answers": [email]},
+            {"language": "fr", "created_at": "date", "answers": [idea, email]},
         ])
     );
     sqlx::raw_sql(
@@ -279,6 +279,18 @@ async fn ac_p5_t16_export_has_her_list_entries_only() -> TestResult {
     let last = Room::new()?;
     let refused = run(&pool, &BLOBS, &contact(NADIA)?, &last.out(), bounds).await?;
     assert!(matches!(refused, Err(ExportError::TooLarge)), "{refused:?}");
+    // Leur poids aussi se borne, à part de celui des messages.
+    let weight: i64 = sqlx::query_scalar("SELECT sum(octet_length(value))::bigint FROM bot_list_answers WHERE entry_id IN
+                                          (SELECT entry_id FROM bot_list_answers WHERE value = 'nadia-perso@example.net')")
+        .fetch_one(&pool)
+        .await?;
+    let weight = u64::try_from(weight)?;
+    for (text_bytes, fits) in [(weight, true), (weight - 1, false)] {
+        let room = Room::new()?;
+        let bounds = Bounds { text_bytes, ..Bounds::default() };
+        let done = run(&pool, &BLOBS, &contact(NADIA)?, &room.out(), bounds).await?;
+        assert_eq!(matches!(done, Err(ExportError::TooLarge)), !fits, "{done:?}");
+    }
     Ok(())
 }
 

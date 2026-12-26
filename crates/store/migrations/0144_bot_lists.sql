@@ -53,14 +53,21 @@ GRANT SELECT, INSERT, DELETE, UPDATE (status, status_since, note, revision, merg
 GRANT SELECT, INSERT, DELETE ON public.bot_list_answers TO app_rw;
 
 -- Liste d'effacement RGPD : les entrées qui portent une adresse du contact, en entier, dans la transaction qui le marque effacé.
--- `erase_contact` (0095) a déjà réuni ses adresses dans `contact_emails`, sauf une adresse qu'il annonçait et qui est celle
--- d'une autre fiche.
+-- `erase_contact` (0095) a déjà réuni ses adresses dans `contact_emails`, sauf celles de l'expéditeur de ses emails, lues ici avant
+-- qu'il les vide ; une adresse annoncée qui est celle d'une autre fiche n'est pas la sienne, comme dans `linked_contacts` (0094).
 CREATE FUNCTION public.delete_list_entries_of_erased() RETURNS trigger
   LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   DELETE FROM public.bot_list_entries WHERE id IN (
-    SELECT a.entry_id FROM public.bot_list_answers a JOIN public.contact_emails e ON lower(a.value) = lower(e.email::text)
-     WHERE a.is_email AND e.contact_id = NEW.id);
+    SELECT a.entry_id FROM public.bot_list_answers a JOIN (
+        SELECT lower(email::text) AS address FROM public.contact_emails WHERE contact_id = NEW.id
+        UNION
+        SELECT lower(e.from_address::text) FROM public.messages m JOIN public.email_meta e ON e.message_id_pk = m.id
+         WHERE m.author_contact_id = NEW.id
+           AND NOT EXISTS (SELECT 1 FROM public.contact_emails o
+                            WHERE o.email OPERATOR(public.=) e.from_address AND o.contact_id <> NEW.id)
+      ) AS his ON lower(a.value) = his.address
+     WHERE a.is_email);
   RETURN NULL;
 END $$;
 ALTER FUNCTION public.delete_list_entries_of_erased() OWNER TO migrator;
@@ -68,3 +75,17 @@ REVOKE ALL ON FUNCTION public.delete_list_entries_of_erased() FROM PUBLIC;
 CREATE TRIGGER contacts_erased_delete_list_entries AFTER UPDATE OF erased_at ON public.contacts
   FOR EACH ROW WHEN (OLD.erased_at IS NULL AND NEW.erased_at IS NOT NULL)
   EXECUTE FUNCTION public.delete_list_entries_of_erased();
+
+-- Un doublon libéré par la suppression de l'entrée gardée (à la main, purge ou effacement) change de révision : une page qui le
+-- montrait encore rangé est périmée.
+CREATE FUNCTION public.free_list_duplicate() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  NEW.revision := OLD.revision + 1;
+  RETURN NEW;
+END $$;
+ALTER FUNCTION public.free_list_duplicate() OWNER TO migrator;
+REVOKE ALL ON FUNCTION public.free_list_duplicate() FROM PUBLIC;
+CREATE TRIGGER bot_list_entries_free_duplicate BEFORE UPDATE OF merged_into ON public.bot_list_entries
+  FOR EACH ROW WHEN (OLD.merged_into IS NOT NULL AND NEW.merged_into IS NULL)
+  EXECUTE FUNCTION public.free_list_duplicate();

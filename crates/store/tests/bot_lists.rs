@@ -85,8 +85,13 @@ impl Room {
         Ok(bot_lists::set_status(&mut conn, &self.handle, Seen { id, revision }, status, when).await)
     }
 
-    async fn group(&self, duplicate: ListEntryId, kept: ListEntryId) -> R<Result<(), ListError>> {
-        Ok(bot_lists::group(&mut *self.app.acquire().await?, &self.handle, duplicate, kept).await)
+    async fn group(&self, duplicate: (ListEntryId, i64), kept: (ListEntryId, i64)) -> R<Result<(), ListError>> {
+        let seen = |(id, revision)| Seen { id, revision };
+        Ok(bot_lists::group(&mut *self.app.acquire().await?, &self.handle, seen(duplicate), seen(kept)).await)
+    }
+
+    async fn delete(&self, id: ListEntryId, revision: i64) -> R<Result<(), ListError>> {
+        Ok(bot_lists::delete(&mut *self.app.acquire().await?, &self.handle, Seen { id, revision }).await)
     }
 
     async fn texts(&self, sql: &'static str) -> R<Vec<String>> {
@@ -215,7 +220,7 @@ async fn ac_p5_t16_status_and_note_refuse_a_stale_page() -> R {
     assert_eq!(room.texts(kept).await?, [format!("done 3 {since}")]);
     let expected = [
         "bot.list.created bot_list {}",
-        "bot.entry.status bot_list_entry {\"status\": \"done\"}",
+        "bot.entry.status bot_list_entry {\"status\": \"done\", \"entries\": 1}",
         "bot.entry.noted bot_list_entry {}",
         "bot.entry.noted bot_list_entry {}",
     ];
@@ -235,12 +240,18 @@ async fn ac_p5_t16_duplicates_follow_the_kept_entry() -> R {
         room.entry(list, "c", None, now()?).await?,
     ];
     room.status(c, 0, EntryStatus::Selected, now()?).await??;
-    room.group(a, b).await??;
-    let grouped =
-        [room.group(a, c).await?, room.group(c, a).await?, room.status(a, 1, EntryStatus::Done, now()?).await?];
+    // Une page périmée, d'un côté ou de l'autre, ne range rien.
+    let stale = [room.group((a, 1), (b, 0)).await?, room.group((a, 0), (b, 1)).await?, room.delete(a, 1).await?];
+    assert!(stale.iter().all(|r| matches!(r, Err(ListError::Stale))), "{stale:?}");
+    room.group((a, 0), (b, 0)).await??;
+    let grouped = [
+        room.group((a, 1), (c, 1)).await?,
+        room.group((c, 1), (a, 1)).await?,
+        room.status(a, 1, EntryStatus::Done, now()?).await?,
+    ];
     assert!(grouped.iter().all(|r| matches!(r, Err(ListError::Grouped))), "{grouped:?}");
     // « b » emporte « a » sous « c » : les deux prennent son état.
-    room.group(b, c).await??;
+    room.group((b, 0), (c, 1)).await??;
     assert_eq!(room.entries().await?, ["a selected 2 c", "b selected 1 c", "c selected 1"]);
     let mut conn = room.app.acquire().await?;
     assert_eq!(bot_lists::lists(&mut conn).await?.first().map(|l| l.unread), Some(0));
@@ -250,12 +261,15 @@ async fn ac_p5_t16_duplicates_follow_the_kept_entry() -> R {
         bot_lists::ungroup(&mut conn, &room.handle, a).await?;
     }
     assert_eq!(room.entries().await?, ["a done 4", "b done 2 c", "c done 2"]);
-    bot_lists::delete(&mut conn, &room.handle, c).await?;
-    assert_eq!(room.entries().await?, ["a done 4", "b done 2"]);
+    drop(conn);
+    room.delete(c, 2).await??;
+    let mut conn = room.app.acquire().await?;
+    // Libéré par la base : la page qui le montrait rangé est périmée.
+    assert_eq!(room.entries().await?, ["a done 4", "b done 3"]);
     let gone = [
-        bot_lists::delete(&mut conn, &room.handle, c).await,
+        room.delete(c, 2).await?,
         bot_lists::ungroup(&mut conn, &room.handle, c).await,
-        room.group(a, c).await?,
+        room.group((a, 4), (c, 2)).await?,
         room.status(c, 2, EntryStatus::New, now()?).await?,
     ];
     assert!(gone.iter().all(|r| matches!(r, Err(ListError::Gone))), "{gone:?}");
@@ -263,7 +277,8 @@ async fn ac_p5_t16_duplicates_follow_the_kept_entry() -> R {
     let verbs: Vec<_> = audited.iter().filter_map(|line| line.split(' ').next()?.strip_prefix("bot.entry.")).collect();
     assert_eq!(verbs, ["status", "grouped", "grouped", "status", "ungrouped", "deleted"]);
     assert!(
-        audited.contains(&format!("bot.entry.grouped bot_list_entry {{\"into\": \"{}\"}}", c.as_uuid())),
+        audited
+            .contains(&format!("bot.entry.grouped bot_list_entry {{\"into\": \"{}\", \"entries\": 2}}", c.as_uuid())),
         "{audited:?}"
     );
     Ok(())
@@ -276,7 +291,7 @@ async fn ac_p5_t16_only_two_entries_of_one_list_are_grouped() -> R {
     let (ideas, words) = (room.list("Idées").await?, room.list("Mots").await?);
     let (a, b) = (room.entry(ideas, "a", None, now()?).await?, room.entry(words, "b", None, now()?).await?);
     for (duplicate, kept) in [(a, a), (a, b)] {
-        let refused = room.group(duplicate, kept).await?;
+        let refused = room.group((duplicate, 0), (kept, 0)).await?;
         assert!(matches!(refused, Err(ListError::CannotGroup)), "{refused:?}");
         let forced = sqlx::query("UPDATE bot_list_entries SET merged_into = $2::uuid WHERE id = $1::uuid")
             .bind(duplicate.as_uuid().to_string())
@@ -295,7 +310,7 @@ async fn ac_p5_t16_crossed_groupings_make_no_loop() -> R {
     let room = room().await?;
     let list = room.list("Idées").await?;
     let (a, b) = (room.entry(list, "a", None, now()?).await?, room.entry(list, "b", None, now()?).await?);
-    let (one, two) = tokio::join!(room.group(a, b), room.group(b, a));
+    let (one, two) = tokio::join!(room.group((a, 0), (b, 0)), room.group((b, 0), (a, 0)));
     let done = [one?, two?];
     assert_eq!(done.iter().filter(|r| r.is_ok()).count(), 1, "{done:?}");
     assert!(done.iter().any(|r| matches!(r, Err(ListError::Grouped))), "{done:?}");
@@ -333,11 +348,26 @@ async fn ac_p5_t16_old_emails_and_settled_entries_are_forgotten() -> R {
     let left = ["a ouverte new 0", "c écartée discarded 1", "d retenue selected 1", "e récente new 0"];
     assert_eq!(room.entries().await?, left);
     assert_eq!(bot_lists::purge(&room.app, at(limits::BOT_LIST_SETTLED_KEEP + day + moment)?).await?, 1);
-    let mut conn = room.app.acquire().await?;
-    bot_lists::delete(&mut conn, &room.handle, late).await?;
+    room.delete(late, 0).await??;
     assert_eq!(room.entries().await?, ["a ouverte new 0", "d retenue selected 1"]);
     // Avant le premier instant représentable plus la durée : rien à faire.
     assert_eq!(bot_lists::purge(&room.app, Timestamp::from_unix_micros(0)?).await?, 0);
+    Ok(())
+}
+
+/// Une entrée rouverte au moment où la purge passe n'est pas supprimée : la purge laisse ce qu'un geste tient.
+#[tokio::test]
+async fn ac_p5_t16_purge_spares_an_entry_being_reopened() -> R {
+    let room = room().await?;
+    let list = room.list("Idées").await?;
+    let id = room.entry(list, "a", None, now()?).await?;
+    room.status(id, 0, EntryStatus::Done, now()?).await??;
+    let mut held = room.app.begin().await?;
+    sqlx::query("UPDATE bot_list_entries SET status = 'new'").execute(&mut *held).await?;
+    let late = at(limits::BOT_LIST_SETTLED_KEEP * 2)?;
+    let purged = tokio::time::timeout(Duration::from_secs(5), bot_lists::purge(&room.app, late)).await??;
+    held.commit().await?;
+    assert_eq!((purged, room.entries().await?), (0, vec!["a new 1".to_owned()]));
     Ok(())
 }
 

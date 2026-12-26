@@ -599,14 +599,16 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
 - L'écran d'envoi rappelle « Vous attendez une réponse ? Écrire à l'équipe », pour qu'une demande d'aide ne se perde pas dans une liste.
 - Envoi public : preuve de travail et champ piège du formulaire, mais **compteurs séparés**, par IP et en tout : une vague d'idées ne ferme jamais
   le formulaire. Un renvoi ne crée qu'une entrée.
-- La liste grandit sans fin, par pages. Effacer ou exporter une personne cherche aussi ses entrées par email et prend toutes leurs réponses.
+- La liste grandit sans fin, par pages. Effacer ou exporter une fiche cherche aussi ses entrées par email et prend toutes leurs réponses.
+  Une personne sans fiche, qui n'a que rempli une liste, se cherche dans l'écran **Listes** (lot c), avant toute mise en ligne du bloc.
   Sinon l'email s'efface 24 mois après l'envoi, une entrée faite ou écartée 36 mois après ce geste ; une idée ouverte reste. Un administrateur peut
   chercher un nom dans les textes pour répondre à une demande d'effacement.
   La politique de confidentialité le dit avant la mise en ligne.
 - Droits : D2 pour lire et traiter, le droit de modifier le bot pour créer ou archiver une liste.
 - **Existe** (P5-T16a, `domain::bot::list`, `store::bot_lists`, migration 0144, sans écran ni envoi) : listes, entrées, états, note, doublons,
   suppression, effacement, conservation, exports. Un doublon suit l'état de l'entrée gardée ; sorti de dessous, ou l'entrée gardée supprimée, il
-  redevient une entrée. Une page périmée est refusée. Tout geste s'inscrit à l'audit, sans nom de liste ni texte. 200 listes en tout, archivées
+  redevient une entrée. Une page périmée est refusée, pour l'état, la note, un rangement ou une suppression. Tout geste s'inscrit à l'audit, avec le
+  nombre d'entrées changées, sans nom de liste ni texte. 200 listes en tout, archivées
   comprises ; une liste archivée garde ses entrées, et son nom redevient libre. 24 et 36 mois se comptent 731 et 1 096 jours.
 
 ### Rien de perdu depuis Intercom

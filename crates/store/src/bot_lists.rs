@@ -232,7 +232,7 @@ pub struct Seen {
     pub revision: i64,
 }
 
-/// Change l'état d'une entrée et de ses doublons (`bot.entry.status`, avec le nouvel état). Le même état : rien ne change, la durée
+/// Change l'état d'une entrée et de ses doublons (`bot.entry.status`, avec le nouvel état et le nombre d'entrées changées). Le même état : rien ne change, la durée
 /// de garde ne repart pas.
 pub async fn set_status(
     conn: &mut PgConnection,
@@ -252,7 +252,7 @@ pub async fn set_status(
     if found.status == status.as_str() {
         return Ok(());
     }
-    sqlx::query(
+    let changed = sqlx::query(
         "UPDATE bot_list_entries SET status = $2, status_since = 'epoch'::timestamptz + $3 * interval '1 microsecond',
                 revision = revision + 1
          WHERE id = $1::uuid OR merged_into = $1::uuid",
@@ -262,7 +262,7 @@ pub async fn set_status(
     .bind(now.as_unix_micros())
     .execute(&mut *tx)
     .await?;
-    let mut details = AuditDetails::new();
+    let mut details = touched(changed.rows_affected())?;
     details.insert(AuditCode::from_static("status")?, AuditValue::Code(AuditCode::from_static(status.as_str())?))?;
     record(&mut tx, cap.agent(), "bot.entry.status", of_entry(entry.id)?, details).await?;
     tx.commit().await?;
@@ -290,34 +290,37 @@ pub async fn set_note(
     Ok(())
 }
 
-/// Range `duplicate`, et les doublons qu'elle avait déjà, sous `kept`, dont ils prennent l'état (`bot.entry.grouped`).
+/// Range `duplicate`, et les doublons qu'elle avait déjà, sous `kept`, dont ils prennent l'état (`bot.entry.grouped`, avec le nombre d'entrées déplacées).
 pub async fn group(
     conn: &mut PgConnection,
     cap: &CanHandleLists,
-    duplicate: ListEntryId,
-    kept: ListEntryId,
+    duplicate: Seen,
+    kept: Seen,
 ) -> Result<(), ListError> {
     let mut tx = conn.begin().await?;
-    let moved = lock_entry(&mut tx, duplicate).await?;
-    let under = lock_entry(&mut tx, kept).await?;
-    if duplicate == kept || moved.list != under.list {
+    let moved = lock_entry(&mut tx, duplicate.id).await?;
+    let under = lock_entry(&mut tx, kept.id).await?;
+    if duplicate.id == kept.id || moved.list != under.list {
         return Err(ListError::CannotGroup);
     }
     if moved.grouped || under.grouped {
         return Err(ListError::Grouped);
     }
-    sqlx::query(
+    if (moved.revision, under.revision) != (duplicate.revision, kept.revision) {
+        return Err(ListError::Stale);
+    }
+    let changed = sqlx::query(
         "UPDATE bot_list_entries e SET merged_into = k.id, status = k.status, status_since = k.status_since,
                 revision = e.revision + 1
          FROM bot_list_entries k WHERE k.id = $2::uuid AND (e.id = $1::uuid OR e.merged_into = $1::uuid)",
     )
-    .bind(duplicate.as_uuid().to_string())
-    .bind(kept.as_uuid().to_string())
+    .bind(duplicate.id.as_uuid().to_string())
+    .bind(kept.id.as_uuid().to_string())
     .execute(&mut *tx)
     .await?;
-    let mut details = AuditDetails::new();
-    details.insert(AuditCode::from_static("into")?, AuditValue::Id(kept.as_uuid()))?;
-    record(&mut tx, cap.agent(), "bot.entry.grouped", of_entry(duplicate)?, details).await?;
+    let mut details = touched(changed.rows_affected())?;
+    details.insert(AuditCode::from_static("into")?, AuditValue::Id(kept.id.as_uuid()))?;
+    record(&mut tx, cap.agent(), "bot.entry.grouped", of_entry(duplicate.id)?, details).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -328,7 +331,7 @@ pub async fn ungroup(conn: &mut PgConnection, cap: &CanHandleLists, id: ListEntr
     if !lock_entry(&mut tx, id).await?.grouped {
         return Ok(());
     }
-    sqlx::query("UPDATE bot_list_entries SET merged_into = NULL, revision = revision + 1 WHERE id = $1::uuid")
+    sqlx::query("UPDATE bot_list_entries SET merged_into = NULL WHERE id = $1::uuid")
         .bind(id.as_uuid().to_string())
         .execute(&mut *tx)
         .await?;
@@ -338,14 +341,16 @@ pub async fn ungroup(conn: &mut PgConnection, cap: &CanHandleLists, id: ListEntr
 }
 
 /// Supprime une entrée pour de bon (`bot.entry.deleted`) ; ses doublons redeviennent des entrées.
-pub async fn delete(conn: &mut PgConnection, cap: &CanHandleLists, id: ListEntryId) -> Result<(), ListError> {
+pub async fn delete(conn: &mut PgConnection, cap: &CanHandleLists, entry: Seen) -> Result<(), ListError> {
     let mut tx = conn.begin().await?;
-    lock_entry(&mut tx, id).await?;
+    if lock_entry(&mut tx, entry.id).await?.revision != entry.revision {
+        return Err(ListError::Stale);
+    }
     sqlx::query("DELETE FROM bot_list_entries WHERE id = $1::uuid")
-        .bind(id.as_uuid().to_string())
+        .bind(entry.id.as_uuid().to_string())
         .execute(&mut *tx)
         .await?;
-    record(&mut tx, cap.agent(), "bot.entry.deleted", of_entry(id)?, AuditDetails::new()).await?;
+    record(&mut tx, cap.agent(), "bot.entry.deleted", of_entry(entry.id)?, AuditDetails::new()).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -395,7 +400,7 @@ pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
         let entries = sqlx::query(
             "DELETE FROM bot_list_entries WHERE id IN (
                SELECT id FROM bot_list_entries WHERE status IN ('done', 'discarded')
-                AND status_since < 'epoch'::timestamptz + $1 * interval '1 microsecond' LIMIT $2)",
+                AND status_since < 'epoch'::timestamptz + $1 * interval '1 microsecond' LIMIT $2 FOR UPDATE SKIP LOCKED)",
         );
         gone += limited(entries, pool, cutoff).await?;
     }
@@ -407,6 +412,13 @@ type Query = sqlx::query::Query<'static, sqlx::Postgres, sqlx::postgres::PgArgum
 async fn limited(delete: Query, pool: &PgPool, cutoff: Timestamp) -> Result<u64, RepoError> {
     let done = delete.bind(cutoff.as_unix_micros()).bind(limits::ACCESS_PURGE_BATCH_MAX).execute(pool).await?;
     Ok(done.rows_affected())
+}
+
+/// Combien d'entrées un geste a changées, doublons compris.
+fn touched(entries: u64) -> Result<AuditDetails, AuditError> {
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("entries")?, AuditValue::Int(i64::try_from(entries).unwrap_or(i64::MAX)))?;
+    Ok(details)
 }
 
 fn of_list(id: BotListId) -> Result<AuditTarget, AuditError> {

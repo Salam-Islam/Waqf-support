@@ -427,41 +427,62 @@ fn asked(titles: Vec<(Locale, String)>) -> Value {
         .into()
 }
 
-/// Ce qu'il a envoyé dans les listes sans demande (P5-T16a) en laissant une adresse de sa fiche, avec toutes ses réponses. Ni la
-/// note interne, ni l'état : ce n'est pas sa correspondance. Pas d'après une adresse seulement déclarée, comme `unlinked`.
+/// Réponses d'une entrée, chacune avec le numéro de sa question.
+type Given = Vec<(BlockId, String)>;
+
+/// Ce qu'il a envoyé dans les listes sans demande (P5-T16a) en laissant une adresse de sa fiche, avec toutes ses réponses. Ni le nom
+/// de la liste, ni l'état, ni la note : ils sont à l'équipe. Pas d'après une adresse seulement déclarée, comme `unlinked`. Bornées à
+/// part, dans les mêmes nombre et poids que ses messages, avant de les lire.
 async fn list_entries(tx: &mut PgConnection, ids: &[String], bounds: Bounds) -> Result<Vec<Value>, ExportError> {
-    let rows: Vec<(i64, String, Vec<i64>, Vec<String>)> = sqlx::query_as(
-        "SELECT e.bot_version, jsonb_build_object('list', l.name, 'language', e.locale,
-                  'created_at', to_char(e.created_at AT TIME ZONE 'UTC', $2))::text,
-                array_agg(a.question ORDER BY a.rank), array_agg(a.value ORDER BY a.rank)
-         FROM bot_list_entries e JOIN bot_lists l ON l.id = e.list_id JOIN bot_list_answers a ON a.entry_id = e.id
-         WHERE e.id IN (SELECT m.entry_id FROM bot_list_answers m
-                          JOIN contact_emails c ON lower(m.value) = lower(c.email::text)
-                         WHERE m.is_email AND c.contact_id = ANY ($1::uuid[]))
-         GROUP BY e.id, l.id ORDER BY e.created_at, e.id LIMIT $3",
+    let (hers, weight): (Vec<String>, i64) = sqlx::query_as(
+        "WITH hers AS (SELECT DISTINCT m.entry_id AS id FROM bot_list_answers m
+                         JOIN contact_emails c ON lower(m.value) = lower(c.email::text)
+                        WHERE m.is_email AND c.contact_id = ANY ($1::uuid[]) LIMIT $2)
+         SELECT (SELECT coalesce(array_agg(id::text), '{}') FROM hers),
+                (SELECT coalesce(sum(octet_length(a.value)), 0)::bigint FROM bot_list_answers a JOIN hers ON hers.id = a.entry_id)",
     )
     .bind(ids)
-    .bind(DATE)
     .bind(i64::try_from(bounds.messages).unwrap_or(i64::MAX).saturating_add(1))
-    .fetch_all(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
-    if rows.len() > bounds.messages {
+    if hers.len() > bounds.messages || u64::try_from(weight).map_err(|_| RepoError::Corrupt)? > bounds.text_bytes {
         return Err(ExportError::TooLarge);
     }
-    let mut entries = Vec::with_capacity(rows.len());
+    let rows: Vec<(i64, String, Vec<i64>, Vec<String>)> = sqlx::query_as(
+        "SELECT e.bot_version, jsonb_build_object('language', e.locale,
+                  'created_at', to_char(e.created_at AT TIME ZONE 'UTC', $2))::text,
+                array_agg(a.question ORDER BY a.rank), array_agg(a.value ORDER BY a.rank)
+         FROM bot_list_entries e JOIN bot_list_answers a ON a.entry_id = e.id
+         WHERE e.id = ANY ($1::uuid[]) GROUP BY e.id ORDER BY e.bot_version, e.created_at, e.id",
+    )
+    .bind(&hers)
+    .bind(DATE)
+    .fetch_all(&mut *tx)
+    .await?;
+    // Par version : chacune ne se lit qu'une fois.
+    let mut sent: BTreeMap<i64, (Vec<String>, Vec<Given>)> = BTreeMap::new();
     for (version, row, questions, values) in rows {
-        let given: Vec<(BlockId, String)> = questions
+        let given = questions
             .into_iter()
             .map(|id| u32::try_from(id).ok().and_then(|id| BlockId::new(id).ok()).ok_or(RepoError::Corrupt))
             .zip(values)
             .map(|(id, value)| Ok((id?, value)))
             .collect::<Result<_, RepoError>>()?;
-        let mut titles = bot_trail::titles(tx, version, given.clone()).await?.into_iter();
-        let answers = given
-            .into_iter()
-            .map(|(_, value)| json!({ "question": asked(titles.next().unwrap_or_default()), "answer": value }))
-            .collect();
-        entries.push(with(parse(&row)?, "answers", answers)?);
+        let (rows, all) = sent.entry(version).or_default();
+        rows.push(row);
+        all.push(given);
+    }
+    let mut entries = Vec::with_capacity(hers.len());
+    for (version, (rows, all)) in sent {
+        let mut titles = bot_trail::titles(tx, version, all.clone()).await?.into_iter();
+        for (row, given) in rows.iter().zip(all) {
+            let mut titles = titles.next().unwrap_or_default().into_iter();
+            let answers = given
+                .into_iter()
+                .map(|(_, value)| json!({ "question": asked(titles.next().unwrap_or_default()), "answer": value }))
+                .collect();
+            entries.push(with(parse(row)?, "answers", answers)?);
+        }
     }
     Ok(entries)
 }
