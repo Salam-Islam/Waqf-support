@@ -148,8 +148,8 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   empreinte de chaque version inscrite à l'audit chaîné et comparée au chargement ; en cas d'écart, ou d'un site sorti des listes, le bot
   s'arrête avec une alerte, rien n'est retiré en silence ; après une restauration de la base, le bot démarre arrêté.
 - **Quota** : 20 mises en ligne par compte sur 24 heures écoulées (retour à la version précédente et retrait d'un sujet hors quota).
-- **Confidentialité** : adresse publique aveugle à la session ; le site d'essai ne sert que le bot d'exemple et son import refuse tout autre
-  fichier ; le dépôt public ne contient que le bot d'exemple (test) ; aucun texte du bot, aucune note ni saisie dans les journaux, l'audit, les
+- **Confidentialité** : adresse publique aveugle à la session ; la page publique du site d'essai ne sert que le bot d'exemple, et un vrai bot
+  importé là (décision du propriétaire, 26 déc. 2026) ne se lit qu'après connexion ; le dépôt public ne contient que le bot d'exemple (test) ; aucun texte du bot, aucune note ni saisie dans les journaux, l'audit, les
   erreurs publiques ou les emails ; export réservé à l'administrateur, tracé, jamais mis en cache.
 - Limite connue : un site autorisé peut lui-même héberger une redirection ou une page écrite par un tiers ; la liste ne doit contenir que des
   adresses tenues par l'association.

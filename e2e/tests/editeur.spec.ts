@@ -436,3 +436,66 @@ test("ac_p5_t11_150_blocks_stay_fluid_e2e", async ({ page }, info) => {
     sql("DELETE FROM bot_draft;");
   }
 });
+
+// P5-T3f : un administrateur importe un fichier avec une vraie clé d'accès (authentificateur virtuel). Le fichier est l'exemple :
+// `apercu.spec.ts`, qui tourne en même temps sur la même base, retrouve les mêmes écrans.
+test("ac_p5_t3_import_screen_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const invitation = randomBytes(32);
+  sql(`INSERT INTO agents (email, display_name, role) VALUES ('import-owner@example.org', 'Import', 'owner');
+    INSERT INTO agent_invitations (token_hash, email, role, created_by, expires_at)
+      SELECT decode('${createHash("sha256").update(invitation).digest("hex")}', 'hex'), 'import@example.org', 'admin', id, now() + interval '1 hour' FROM agents WHERE email = 'import-owner@example.org';`);
+  await context.clearCookies();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  await page.goto(`/invitation/${invitation.toString("base64url")}`);
+  await page.getByLabel("Votre nom affiché").fill("Khadija Import");
+  await page.getByRole("button", { name: "Créer ma passkey" }).click();
+  await expect(page.locator("#enrol-status")).toHaveText("Votre passkey est enregistrée.");
+  sql("UPDATE agents SET security_changed_at = now() - interval '2 days' WHERE email = 'import@example.org';");
+  await page.goto("/login");
+  await page.getByLabel("Adresse email", { exact: true }).fill("import@example.org");
+  await page.getByRole("button", { name: "Se connecter" }).click();
+  await expect(page.locator("#login-status")).toContainText("Vous êtes connecté");
+  const [confirm, go, status, choice] = [page.locator("#reauth button"), page.locator("#bot-import button"), page.locator("#enrol-status"), page.locator("#bot-file")];
+  const file = (name: string, text: string) => ({ name, mimeType: "application/json", buffer: Buffer.from(text) });
+  const check = async (name: string) => {
+    expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`import-${name}.png`), fullPage: true });
+  };
+  try {
+    await page.goto("/bot");
+    await page.getByRole("link", { name: "Importer un fichier" }).click();
+    await expect(confirm).toBeHidden();
+    await check("fr");
+    await choice.setInputFiles(file("trop.json", " ".repeat(4 * 1024 * 1024 + 1)));
+    await expect(status).toContainText("trop gros");
+    await expect(confirm).toBeHidden();
+    await choice.setInputFiles(file("faux.json", "pas un bot"));
+    await confirm.click();
+    await go.click();
+    await expect(status).toContainText("ce n’est pas un fichier de bot");
+    // Un autre fichier demande une autre signature.
+    await choice.setInputFiles(path.resolve(__dirname, "../../docs/bot-exemple.json"));
+    await expect(go).toBeHidden();
+    await confirm.click();
+    await check("pret");
+    await go.click();
+    await expect(page.locator("#bot-imported")).toBeFocused();
+    await expect(page.getByText("À régler à la main")).toBeHidden();
+    await check("fait");
+    await page.getByRole("link", { name: "Le voir dans l’éditeur" }).click();
+    await expect(page.locator(".page-tete")).not.toContainText("exemple");
+    await speak(context, "ar");
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto("/bot/import");
+    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    await check("ar-320");
+    // Le refus du serveur (422) est écrit par le navigateur dans sa console, rien d'autre.
+    expect(problems.filter((line) => !line.includes("422"))).toEqual([]);
+  } finally {
+    sql("DELETE FROM bot_draft;");
+  }
+});

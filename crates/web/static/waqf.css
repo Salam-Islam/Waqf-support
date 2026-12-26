@@ -756,6 +756,7 @@ main > .warnings { margin-block: 0.75rem; }
 .corps > * { box-sizing: border-box; max-inline-size: 60rem; }
 .corps > .response-form { max-inline-size: 44rem; }
 .corps .response-form { font-size: var(--t-14); }
+#bot-file { display: block; max-inline-size: 100%; margin-block-start: 0.25rem; }
 .corps .btn { font-size: var(--t-13); }
 /* Gestes d'un article (P4-T1f2) : le menu, en bas de page, s'ouvre vers le haut et du côté du texte. */
 .gestes-article { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2); }

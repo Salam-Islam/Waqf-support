@@ -8,7 +8,7 @@ use askama::Template;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{can_follow_bot, can_see_bot};
+use domain::authz::{can_administer_bot, can_follow_bot, can_see_bot};
 use domain::bot::Label;
 use domain::bot::graph::{FlowId, FlowKind, Graph};
 use domain::response::AllowedLinks;
@@ -86,6 +86,8 @@ struct Page<'a> {
     drawn: Option<Drawn>,
     /// Parcours et langue de l'aperçu : les changements en attente seulement.
     preview: Option<(u32, &'static str)>,
+    /// La personne peut importer un fichier (D22).
+    can_import: bool,
 }
 
 /// Ce que la page lit en base ; les libellés attendent la langue de l'écran.
@@ -180,7 +182,8 @@ pub(crate) async fn page(
         });
         let (flows, says) = (flows.collect(), tr.msg(shown.says()));
         let opens = follows && shown != Shown::Example;
-        render(&Page { tr, nav, csrf_token, says, live, follows, opens, flows, drawn, preview })
+        let can_import = can_administer_bot(&principal).is_ok();
+        render(&Page { tr, nav, csrf_token, says, live, follows, opens, flows, drawn, preview, can_import })
     })
     .await
 }

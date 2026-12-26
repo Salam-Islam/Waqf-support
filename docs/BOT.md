@@ -219,7 +219,7 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 
 - Format **JSON** (pas YAML : aucune bibliothèque YAML n'est approuvée). Le fichier porte le plan, les textes courts et les réponses citées avec
   leurs textes et leur identifiant : tout sort en un fichier.
-- **Import** (`store::bot_exchange::import`, écran prévu) : administrateur seul, avec clé d'accès signée pour ce fichier précis. Il n'écrit que
+- **Import** (`store::bot_exchange::import`, écran `/bot/import`, P5-T3f) : administrateur seul, avec clé d'accès signée pour ce fichier précis. Il n'écrit que
   des changements en attente : le plan remplace celui en attente ; une réponse absente de la bibliothèque est créée, sous l'identifiant du
   fichier ; une réponse déjà citée par la version désignée reçoit une nouvelle révision, sans effet avant la mise en ligne ; une réponse
   existante qui sert de macro sans être citée par cette version n'est pas modifiée et figure dans la liste des écarts à régler à la main. Rejouer
@@ -233,7 +233,8 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   puis à la mise en ligne et à la première version ; il n'est jamais mis en ligne pour être jugé illisible ensuite.
 - Un fichier de plus de 4 Mio, d'un format futur, avec une clé inconnue ou en double, ou mal formé, est refusé en bloc ; l'erreur ne répète
   aucune valeur du fichier.
-- Quand la source publique est réglée sur « exemple » (site d'essai), l'import refuse tout fichier qui n'est pas l'exemple.
+- L'import est permis sur le site d'essai comme en production, quelle que soit la source publique : un fichier importé ne devient que des changements
+  en attente, que seule l'équipe connectée lit (éditeur, aperçu). La page publique du site d'essai reste sur l'exemple, ou éteinte.
 - « Partir du modèle » n'est offert que s'il n'existe ni version ni changement en attente ; le modèle passe la vérification.
 - **Export** (`store::bot_exchange::export`, écran prévu) : administrateur seul, avec clé d'accès, tracé, jamais mis en cache. Il porte soit les
   changements en attente, avec toutes les langues de la bibliothèque, soit une version, à l'octet près. Une réponse réservée aux agents ou
@@ -272,7 +273,7 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   d'exemple ne dit rien.
 - La **source publique** se règle par environnement : « exemple » sur le site d'essai, quelle que soit la base ; « version en ligne » en
   production. Réglage `bot_source` : `off` (absent : pareil), `example` ou `live`
-  (P5-T4b ; exige `db_ro_password`, à n'allumer qu'une fois P5-T3c4 en service). Le vrai contenu ne va jamais sur le site d'essai : il se relit en production, dans l'aperçu réservé à l'équipe, bot arrêté.
+  (P5-T4b ; exige `db_ro_password`, à n'allumer qu'une fois P5-T3c4 en service). Le vrai contenu peut aller sur le site d'essai (décision du propriétaire, 26 déc. 2026) pour que l'équipe l'essaie : il ne s'y lit qu'après connexion, dans l'éditeur et l'aperçu, et la source publique y reste `example` ou `off`, jamais `live`. Il n'entre par aucun autre chemin que l'écran d'import, depuis le poste qui le détient, et jamais dans le dépôt.
 - **Aperçu** : même composant et même compilation que le bouton public, dans un cadre isolé, sans accès à la page de l'éditeur ni à la session,
   sans droit d'appeler le réseau ; la table lui est fournie au rendu. Il ne compte rien et ne crée rien. La page de relecture ne charge aucun
   script du composant. Un essai technique au début du palier 1 confirme ce montage sous la CSP actuelle ; en cas d'échec, l'aperçu est rendu

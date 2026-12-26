@@ -88,9 +88,6 @@ pub enum BotStoreError {
     /// Fichier d'import refusé en bloc ; l'erreur ne répète aucune valeur du fichier.
     #[error("fichier refusé : {0}")]
     File(FormatError),
-    /// Le site d'essai n'importe que le bot d'exemple.
-    #[error("seul le bot d'exemple s'importe ici")]
-    NotExample,
     #[error("version caviardée : ses textes sont effacés")]
     Redacted,
     #[error("la version désignée ne se caviarde pas")]

@@ -10,7 +10,7 @@ use kb::bot_format::{self, CitedResponse, FormatError, GraphExchange};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError};
 use store::bot_approval::SecondPersonPolicy;
-use store::bot_exchange::{ExportOf, FileDigest, Gap, Import, ImportRules, Imported, export, import};
+use store::bot_exchange::{ExportOf, FileDigest, Gap, Import, Imported, export, import};
 use store::bot_key::BotKey;
 use store::bot_review::{self, Publish, Rules};
 use store::responses;
@@ -153,27 +153,20 @@ async fn sign(pool: &PgPool, purpose: ReauthPurpose) -> R {
 }
 
 /// L'import tel que l'application le lance (`app_rw`), sans signer.
-async fn unsigned(
-    pool: &PgPool,
-    n: u32,
-    expected: Option<u64>,
-    file: &[u8],
-    only: Option<&[u8]>,
-) -> R<Result<Imported, BotStoreError>> {
+async fn unsigned(pool: &PgPool, n: u32, expected: Option<u64>, file: &[u8]) -> R<Result<Imported, BotStoreError>> {
     let session = SessionHash::of_token(&SESSION);
     let key = BotKey { session: &session, token: &TOKEN };
     let ask = Import { op: op(n)?, expected, file };
-    let rules = ImportRules { allowed: &allowed()?, only };
     let mut conn = pool.acquire().await?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
-    let done = import(&mut conn, &admin()?, key, ask, rules, at(NOW)?).await;
+    let done = import(&mut conn, &admin()?, key, ask, &allowed()?, at(NOW)?).await;
     sqlx::query("RESET ROLE").execute(&mut *conn).await?;
     Ok(done)
 }
 
 async fn send(pool: &PgPool, n: u32, expected: Option<u64>, file: &[u8]) -> R<Result<Imported, BotStoreError>> {
     sign(pool, ReauthPurpose::BotImport(FileDigest::of(file))).await?;
-    unsigned(pool, n, expected, file, None).await
+    unsigned(pool, n, expected, file).await
 }
 
 async fn exported(pool: &PgPool, signed: ExportOf, of: ExportOf) -> R<Result<Vec<u8>, BotStoreError>> {
@@ -244,7 +237,7 @@ async fn ac_p5_t3_import_first_content() -> R {
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 0);
 
     // Double clic : la signature a déjà servi, l'import est rendu tel quel. Même fichier signé de nouveau : pareil.
-    assert_eq!(unsigned(&pool, 1, None, &bytes, None).await?, done(0, 0, 0, &[])?);
+    assert_eq!(unsigned(&pool, 1, None, &bytes).await?, done(0, 0, 0, &[])?);
     assert_eq!(send(&pool, 2, Some(0), &bytes).await?, done(0, 0, 0, &[])?);
     assert_eq!(count(&pool, "SELECT count(*) FROM response_revisions").await?, 4);
     // Le même identifiant pour un autre fichier ne se tait pas.
@@ -294,7 +287,7 @@ async fn ac_p5_t3_import_only_pending() -> R {
     // Révision périmée : rien n'est écrit, la signature reste utilisable.
     assert_eq!(send(&pool, 2, Some(0), &bytes).await?, Err(BotStoreError::Conflict));
     assert_eq!(count(&pool, "SELECT count(*) FROM responses").await?, 2);
-    assert_eq!(unsigned(&pool, 2, Some(1), &bytes, None).await?, done(2, 1, 1, &[(R1, Gap::Title), (R2, Gap::Texts)])?);
+    assert_eq!(unsigned(&pool, 2, Some(1), &bytes).await?, done(2, 1, 1, &[(R1, Gap::Title), (R2, Gap::Texts)])?);
     let pending = draft(&pool).await?;
     assert_eq!((pending.revision(), pending.next_block(), pending.next_flow()), (2, 40, 9));
     assert_eq!(count(&pool, &format!("{live}'{before}'")).await?, 1);
@@ -313,7 +306,7 @@ async fn ac_p5_t3_import_only_pending() -> R {
     // Rejoué : ce qui diffère encore du fichier, sans rien écrire.
     let revisions = count(&pool, "SELECT count(*) FROM response_revisions").await?;
     let again = done(2, 0, 0, &[(R1, Gap::Title), (R2, Gap::Texts)])?;
-    assert_eq!(unsigned(&pool, 2, Some(1), &bytes, None).await?, again);
+    assert_eq!(unsigned(&pool, 2, Some(1), &bytes).await?, again);
     assert_eq!(send(&pool, 3, Some(2), &bytes).await?, again);
     assert_eq!(count(&pool, "SELECT count(*) FROM response_revisions").await?, revisions);
     Ok(())
@@ -348,7 +341,7 @@ async fn ac_p5_t3_import_lists_gaps() -> R {
     let french = first.original().ok_or("original")?;
     assert_eq!(french.translation.email().map(ResponseText::authored).as_deref(), Some("Bonjour."));
     // Rejoué : l'écart est redit.
-    assert_eq!(unsigned(&pool, 6, Some(4), &changed, None).await?, done(4, 0, 0, &[(R1, Gap::Email)])?);
+    assert_eq!(unsigned(&pool, 6, Some(4), &changed).await?, done(4, 0, 0, &[(R1, Gap::Email)])?);
     // Archivée ou réservée aux agents : pas touchée.
     for (sql, gap) in [
         ("UPDATE responses SET archived_at = now()", Gap::Archived),
@@ -399,9 +392,9 @@ async fn ac_p5_t3_import_needs_key_for_this_file() -> R {
     let bytes = file(vec![cited(R1, "Connexion", false, &[("fr", "Texte.")])?])?;
     let other = file(vec![cited(R1, "Connexion", false, &[("fr", "Autre.")])?])?;
     sign(&pool, ReauthPurpose::BotImport(FileDigest::of(&other))).await?;
-    assert_eq!(unsigned(&pool, 1, None, &bytes, None).await?, Err(BotStoreError::KeyRequired));
+    assert_eq!(unsigned(&pool, 1, None, &bytes).await?, Err(BotStoreError::KeyRequired));
     sign(&pool, ReauthPurpose::BotExport(ExportOf::Pending)).await?;
-    assert_eq!(unsigned(&pool, 1, None, &bytes, None).await?, Err(BotStoreError::KeyRequired));
+    assert_eq!(unsigned(&pool, 1, None, &bytes).await?, Err(BotStoreError::KeyRequired));
     run(&pool, &format!("UPDATE agents SET security_changed_at = to_timestamp({NOW} / 1000000 - 60)")).await?;
     assert_eq!(send(&pool, 1, None, &bytes).await?, Err(BotStoreError::KeyLocked));
     run(
@@ -456,13 +449,6 @@ async fn ac_p5_t3_import_refused_whole() -> R {
     );
     assert_eq!(draft(&pool).await?.revision(), 2);
     assert_eq!(count(&pool, "SELECT count(*) FROM responses").await?, 1);
-
-    let example = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/bot-exemple.json"))?;
-    sign(&pool, ReauthPurpose::BotImport(FileDigest::of(&good))).await?;
-    assert_eq!(unsigned(&pool, 2, Some(2), &good, Some(&example)).await?, Err(BotStoreError::NotExample));
-    sign(&pool, ReauthPurpose::BotImport(FileDigest::of(&example))).await?;
-    let sent = unsigned(&pool, 2, Some(2), &example, Some(&example)).await??;
-    assert!(sent.revision == 3 && sent.created > 0 && sent.gaps.is_empty(), "{sent:?}");
     Ok(())
 }
 
@@ -526,7 +512,7 @@ async fn ac_p5_t3_import_sent_twice_at_once() -> R {
     accounts(&pool).await?;
     let bytes = file(vec![cited(R1, "Connexion", false, &[("fr", "Texte.")])?])?;
     sign(&pool, ReauthPurpose::BotImport(FileDigest::of(&bytes))).await?;
-    let (one, two) = tokio::join!(unsigned(&pool, 1, None, &bytes, None), unsigned(&pool, 1, None, &bytes, None));
+    let (one, two) = tokio::join!(unsigned(&pool, 1, None, &bytes), unsigned(&pool, 1, None, &bytes));
     let created: Vec<usize> = [one??, two??].iter().map(|i| i.created).collect();
     assert!(created == [1, 0] || created == [0, 1], "{created:?}");
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_draft_ops").await?, 1);

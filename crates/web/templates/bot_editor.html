@@ -30,7 +30,7 @@
 {%- endif %}
 </div>
 {%- if follows %}
-<p><a href="/bot/history">{{ tr.msg("bot-log-title") }}</a></p>
+<p><a href="/bot/history">{{ tr.msg("bot-log-title") }}</a>{% if can_import %} · <a href="/bot/import">{{ tr.msg("bot-import-link") }}</a>{% endif %}</p>
 {%- endif %}
 {%- if drawn.is_some() %}
 <div class="atelier-gestes" hidden>

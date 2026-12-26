@@ -12,11 +12,12 @@ use axum::extract::{Extension, State};
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use data_encoding::BASE64URL_NOPAD;
+use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
 use domain::ports::SecretRng;
 use domain::{AgentId, ContactId};
 use serde::Deserialize;
 use serde_json::json;
+use store::bot_exchange::FileDigest;
 use store::bot_review::ContentDigest;
 use store::sessions::{self, Reauth, ReauthPurpose, ReauthTokenHash, SessionError};
 use webauthn_rs::prelude::{Passkey, PasskeyAuthentication, PublicKeyCredential, WebauthnError};
@@ -51,6 +52,7 @@ enum Purpose {
     ExportPerson,
     BotStop,
     BotResume,
+    BotImport,
 }
 
 #[derive(Deserialize)]
@@ -58,7 +60,7 @@ pub(crate) struct OptionsRequest {
     purpose: Purpose,
     /// La personne visée, pour un geste qui ne vaut que pour elle (`export_person`).
     contact: Option<String>,
-    /// L'empreinte de la version du bot montrée par la page (`bot_stop`, `bot_resume`).
+    /// L'empreinte de la version du bot montrée par la page (`bot_stop`, `bot_resume`), ou celle du fichier choisi (`bot_import`).
     content: Option<String>,
 }
 
@@ -89,6 +91,11 @@ pub(crate) async fn options(
             Some(Ok(contact)) => ReauthPurpose::ExportPerson(contact),
             _ => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),
         },
+        Purpose::BotImport => {
+            let file = req.content.and_then(|hex| HEXLOWER.decode(hex.as_bytes()).ok()?.try_into().ok());
+            let Some(file) = file else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
+            ReauthPurpose::BotImport(FileDigest::claimed(file))
+        }
         aim @ (Purpose::BotStop | Purpose::BotResume) => {
             let content = req.content.as_deref().map(ContentDigest::parse_hex);
             let Some(Ok(content)) = content else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };

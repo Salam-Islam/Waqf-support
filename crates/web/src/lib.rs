@@ -25,6 +25,7 @@ mod bot_changes;
 mod bot_editor;
 mod bot_entry;
 mod bot_history;
+mod bot_import;
 mod bot_names;
 mod bot_page;
 mod bot_panel;
@@ -734,7 +735,7 @@ fn build(
         .route("/tasksz", get(tasksz))
         .fallback(|| async { StatusCode::NOT_FOUND })
         // Corps borné à `HTTP_BODY_MAX_BYTES` pour tout ce qui est au-dessus ; seuls l'envoi d'un fichier joint à une
-        // réponse (P1-T7d1) et celui d'une image d'article (P4-T1f3b), déclarés juste après, ont leur propre borne.
+        // réponse (P1-T7d1), d'une image d'article (P4-T1f3b) et d'un bot (P5-T3f), déclarés juste après, ont leur propre borne.
         .layer(RequestBodyLimitLayer::new(limits::HTTP_BODY_MAX_BYTES))
         .route(
             "/c/{number}/files/new",
@@ -743,6 +744,12 @@ fn build(
         .route(
             "/kb/images",
             post(help_images::upload).layer(RequestBodyLimitLayer::new(limits::ARTICLE_IMAGE_MAX_BYTES)),
+        )
+        .route(
+            "/bot/import",
+            get(bot_import::page)
+                .post(bot_import::import)
+                .layer(RequestBodyLimitLayer::new(limits::BOT_FILE_MAX_BYTES)),
         )
         // `Router::layer` ne protège que ce qui est déclaré au-dessus : toute route (et tout `merge` ou `nest`) doit être
         // ajoutée avant cette ligne. Vérifié par `ac_p0_t7_csrf_covers_every_route`.
