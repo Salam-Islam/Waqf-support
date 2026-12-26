@@ -1862,7 +1862,7 @@ panel-channel-app = the app
 # What is to fix in the bot (P5-T11d).
 fault-title = To fix
 fault-advice = Advice
-fault-count = To fix before going live: { $v }
+fault-count = To fix in this path before going live: { $v }
 fault-none = Nothing to fix in this path.
 fault-unchecked = Errors could not be looked for: an answer in the library can no longer be read.
 fault-languages = Languages checked: { $v }.
@@ -1886,7 +1886,7 @@ fault-path-not-allowed = The start targets a page that is not allowed
 fault-tag-unavailable = Deleted or archived tag
 fault-product-unavailable = Product removed from the catalogue
 fault-link-not-allowed = Site not allowed
-fault-image-unavailable = Image to upload again
+fault-image-unavailable = Image not ready yet, or to upload again
 fault-article-unavailable = Article not online
 fault-table-too-large = The bot is too large: shorten it
 fault-missing-fallback = Missing replacement word

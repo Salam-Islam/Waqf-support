@@ -442,9 +442,14 @@ async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
             sheet(&html, 3)?.contains("Ouvrez **Mon compte**.") && block(&html, 3)?.contains("Retrouver"),
             "{html}"
         );
-        for hidden in
-            ["Pas encore en ligne", "Titre changé depuis", r#"href="/responses/"#, "En préparation", "/bot/history"]
-        {
+        for hidden in [
+            "Pas encore en ligne",
+            "Titre changé depuis",
+            r#"href="/responses/"#,
+            "En préparation",
+            "/bot/history",
+            "a-corriger",
+        ] {
             assert!(!html.contains(hidden), "{asked}, {hidden} : {html}");
         }
     }
@@ -539,7 +544,7 @@ async fn ac_p5_t11_errors_told_on_the_block() -> R {
     assert!(!block(&html, 10)?.contains("bloc-faute") && !sheet(&html, 10)?.contains("fautes"), "{html}");
     assert!(sheet(&html, 6)?.contains("Aucun chemin n’arrive ici"), "{html}");
     // 2, 3, 4, 5, 6, 9, 15, 16 et 17 ; l'autre parcours : 12.
-    assert!(html.contains("À corriger avant la mise en ligne : 9"), "{html}");
+    assert!(html.contains("À corriger dans ce parcours avant la mise en ligne : 9"), "{html}");
     assert!(html.contains("(1 à corriger)") && html.contains("(9 à corriger)"), "{html}");
     let list =
         html.split(r#"id="a-corriger""#).nth(1).and_then(|rest| rest.split("</details>").next()).ok_or("liste")?;

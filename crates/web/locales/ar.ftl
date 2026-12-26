@@ -1895,7 +1895,7 @@ panel-channel-app = التطبيق
 # ما يجب تصحيحه في الروبوت (P5-T11d).
 fault-title = للتصحيح
 fault-advice = نصائح
-fault-count = للتصحيح قبل النشر: { $v }
+fault-count = للتصحيح في هذا المسار قبل النشر: { $v }
 fault-none = لا شيء للتصحيح في هذا المسار.
 fault-unchecked = تعذّر البحث عن الأخطاء: أحد ردود المكتبة لم يعد مقروءًا.
 fault-languages = اللغات التي فُحصت: { $v }.
@@ -1919,7 +1919,7 @@ fault-path-not-allowed = تستهدف البداية صفحة غير مسموح 
 fault-tag-unavailable = وسم محذوف أو مؤرشف
 fault-product-unavailable = منتج مسحوب من القائمة
 fault-link-not-allowed = موقع غير مسموح به
-fault-image-unavailable = صورة يجب إعادة رفعها
+fault-image-unavailable = صورة غير جاهزة بعد، أو يجب إعادة رفعها
 fault-article-unavailable = مقال غير منشور
 fault-table-too-large = الروبوت كبير جدًا: يجب اختصاره
 fault-missing-fallback = كلمة بديلة ناقصة

@@ -416,7 +416,7 @@ test("ac_p5_t11_errors_and_long_links_e2e", async ({ page, context }, info) => {
     { id: 7, type: "message", text: said("Patience."), next: 5 },
   ];
   await withFlow(blocks, async () => {
-    for (const [lang, title] of [["fr", "À corriger avant la mise en ligne : 1"], ["ar", "للتصحيح قبل النشر: 1"]] as const) {
+    for (const [lang, title] of [["fr", "À corriger dans ce parcours avant la mise en ligne : 1"], ["ar", "للتصحيح في هذا المسار قبل النشر: 1"]] as const) {
       await speak(context, lang);
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto("/bot");

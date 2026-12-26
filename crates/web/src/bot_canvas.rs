@@ -455,10 +455,14 @@ mod tests {
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     fn drawn(draft: &GraphDraft, lang: &str) -> R<Canvas> {
+        drawn_with(draft, lang, &Faults::default())
+    }
+
+    fn drawn_with(draft: &GraphDraft, lang: &str, faults: &Faults) -> R<Canvas> {
         let i18n = crate::i18n::I18n::load()?;
         let (names, tr) = (Names::default(), i18n.of_address(lang));
         let reader = Reader::new(draft.graph(), FlowId::new(1)?, &names, &tr).ok_or("parcours inconnu")?;
-        Ok(draw(&reader, &Faults::default()).ok_or("sans dessin")?)
+        Ok(draw(&reader, faults).ok_or("sans dessin")?)
     }
 
     /// Un lien passe derrière un bloc : points de chaque trait, un tous les vingtièmes. Un bout de lien touche le bord, sans entrer.
@@ -527,9 +531,15 @@ mod tests {
             }
             kinds.push(BlockKind::Team);
             let draft = testkit::bot::single_flow(kinds)?;
+            // Un bloc sur trois a sa ligne d'erreur, qui le grandit.
+            let mut faults = Faults::default();
+            for id in (3..=size).step_by(3) {
+                faults.blocks.entry(BlockId::new(id)?).or_default().errors.push("À corriger".into());
+            }
             for lang in ["fr", "ar"] {
-                let canvas = drawn(&draft, lang)?;
+                let canvas = drawn_with(&draft, lang, &faults)?;
                 sound(&canvas);
+                assert!(canvas.cards.iter().all(|card| card.fault.is_some() == (card.id % 3 == 0)));
                 assert_eq!(hidden(&canvas)?, Vec::<String>::new(), "{size} blocs, {lang}");
                 long += canvas.links.iter().filter(|link| link.contains('H')).count();
             }
