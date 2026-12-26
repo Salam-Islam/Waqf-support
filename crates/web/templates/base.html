@@ -12,6 +12,7 @@
 {%- for asset in assets::SCRIPTS %}
 <script src="/static/{{ asset.name }}" integrity="{{ asset.integrity }}"></script>
 {%- endfor %}
+{%- block head %}{% endblock %}
 </head>
 <body>
 <a class="skip-link" href="#main">{{ tr.msg("skip-to-content") }}</a>

@@ -1,0 +1,391 @@
+//! Dessin d'un parcours du bot (P5-T11, BOT §16 et §17) : la place de chaque bloc et le tracé de chaque lien, en pixels à
+//! 100 %. Pur : `domain::bot::graph::layout` donne la case, ce module la taille et, en arabe, le miroir. Un bloc a une
+//! hauteur fixe, que l'écran respecte (`.bloc` de `waqf.css`) : les liens tombent en face de leur sortie sans mesurer la page.
+//!
+//! Une sorte de bloc encore inconnue ici se dessine quand même, par ce que `BlockKind` dit de toutes (texte, adresse,
+//! sorties) ; [`face`] ne fait que lui donner un nom et une icône.
+
+use std::collections::BTreeMap;
+
+use domain::bot::graph::layout::layout;
+use domain::bot::graph::{Block, BlockId, BlockKind, Filing, Flow, FlowId, FlowKind, Graph};
+use domain::bot::{Piece, Texts};
+use domain::conversation::Priority;
+use domain::{ArticleId, Locale, ResponseId, TagId};
+
+use crate::i18n::Tr;
+
+/// Largeur d'un bloc, puis vide entre deux colonnes, entre deux blocs d'une colonne, et autour du dessin.
+const WIDTH: usize = 232;
+const GAP: usize = 88;
+const STACK: usize = 24;
+const EDGE: usize = 40;
+/// Hauteurs d'un bloc : bord compris dans l'en-tête, texte, une sortie nommée, bord du bas.
+const HEAD: usize = 33;
+const BODY: usize = 52;
+const EXIT: usize = 28;
+const FOOT: usize = 5;
+/// D'une colonne à la suivante ; les deux marges ; bloc sans texte ni sortie nommée.
+const STEP: usize = WIDTH + GAP;
+const MARGINS: usize = 2 * EDGE;
+const BARE: usize = HEAD + FOOT;
+/// Où un lien touche un bloc : milieu de l'en-tête depuis le haut, et, sous le bas du bloc, d'où compter les sorties.
+const HEAD_MIDDLE: usize = HEAD / 2;
+const EXIT_BASE: usize = EXIT / 2 - FOOT;
+
+/// Ce que le graphe ne porte pas : les titres et libellés de ce qu'il cite, dans la langue de l'écran.
+#[derive(Default)]
+pub(crate) struct Names {
+    pub(crate) responses: BTreeMap<ResponseId, String>,
+    pub(crate) tags: BTreeMap<TagId, String>,
+    pub(crate) products: BTreeMap<String, String>,
+    /// Par original ; un article sans page en ligne manque.
+    pub(crate) articles: BTreeMap<ArticleId, String>,
+}
+
+/// Morceau d'un texte ; `cited` : le nom d'une réponse du visiteur, à la place de sa valeur.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Part {
+    pub(crate) text: String,
+    pub(crate) cited: bool,
+}
+
+/// Un bloc dessiné : sa place, puis ce qu'il montre.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Card {
+    pub(crate) id: u32,
+    pub(crate) x: usize,
+    pub(crate) y: usize,
+    pub(crate) height: usize,
+    pub(crate) icon: &'static str,
+    pub(crate) kind: String,
+    /// Nom de la réponse que demande une question.
+    pub(crate) name: Option<String>,
+    /// Vide avec `has_body` : texte à écrire.
+    pub(crate) body: Vec<Part>,
+    pub(crate) has_body: bool,
+    /// Adresse d'un bloc qui mène hors du bot.
+    pub(crate) address: Option<String>,
+    /// Sorties nommées ; un bloc à une seule suite n'en a pas.
+    pub(crate) exits: Vec<String>,
+}
+
+/// Un parcours dessiné ; `links` : l'attribut `d` de chaque lien.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Canvas {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) card_width: usize,
+    pub(crate) cards: Vec<Card>,
+    pub(crate) links: Vec<String>,
+}
+
+/// Icône et nom d'une sorte de bloc.
+fn face(kind: &BlockKind) -> (&'static str, &'static str) {
+    match kind {
+        BlockKind::Start { .. } => ("block-start", "canvas-block-start"),
+        BlockKind::Message { .. } => ("block-message", "canvas-block-message"),
+        BlockKind::Question { .. } => ("block-question", "canvas-block-question"),
+        BlockKind::Buttons { .. } => ("block-buttons", "canvas-block-buttons"),
+        BlockKind::Answer(_) => ("check", "canvas-block-answer"),
+        BlockKind::Team => ("mail", "canvas-block-team"),
+        BlockKind::Mark { .. } => ("tag", "canvas-block-file"),
+        BlockKind::Link { .. } => ("link", "canvas-block-link"),
+        BlockKind::Video { .. } => ("block-video", "canvas-block-video"),
+        BlockKind::Image { .. } => ("block-image", "canvas-block-image"),
+        BlockKind::Article { .. } => ("book", "canvas-block-article"),
+        BlockKind::GoTo { .. } => ("pass", "canvas-block-goto"),
+        BlockKind::SubEnd { .. } => ("block-end", "canvas-block-end"),
+    }
+}
+
+/// Le texte dans la langue de l'écran, sinon en français, sinon dans la première langue écrite.
+fn spoken<'t, T: AsRef<str>>(texts: &'t Texts<T>, lang: &str) -> Option<&'t T> {
+    let find = |code: &str| Locale::parse(code).ok().and_then(|locale| texts.get(&locale));
+    find(lang).or_else(|| find("fr")).or_else(|| texts.entries().first().map(|(_, text)| text))
+}
+
+struct Reader<'a> {
+    graph: &'a Graph,
+    flow: &'a Flow,
+    names: &'a Names,
+    tr: &'a Tr<'a>,
+}
+
+impl Reader<'_> {
+    fn flow(&self, id: FlowId) -> Option<&Flow> {
+        self.graph.flows().iter().find(|flow| flow.id == id)
+    }
+
+    /// Nom de la réponse que demande la question `id`, dans tout le bot : un parcours cite celle d'un sous-parcours.
+    fn question(&self, id: BlockId) -> String {
+        let blocks = self.graph.flows().iter().flat_map(|flow| &flow.blocks);
+        let named = blocks.filter(|block| block.id == id).find_map(|block| match &block.kind {
+            BlockKind::Question { name, .. } => Some(name.as_str().to_owned()),
+            _ => None,
+        });
+        named.unwrap_or_else(|| self.lost())
+    }
+
+    fn lost(&self) -> String {
+        self.tr.msg("canvas-lost")
+    }
+
+    fn filing(&self, set: &Filing) -> String {
+        let (key, value) = match set {
+            Filing::Tag(id) => ("canvas-tag", self.names.tags.get(id).cloned()),
+            Filing::Product(code) => ("canvas-product", self.names.products.get(code.as_str()).cloned()),
+            Filing::Priority(priority) => {
+                let value = match priority {
+                    Priority::Low => "priority-low",
+                    Priority::Normal => "priority-normal",
+                    Priority::High => "priority-high",
+                    Priority::Urgent => "priority-urgent",
+                };
+                ("canvas-priority", Some(self.tr.msg(value)))
+            }
+        };
+        format!("{} : {}", self.tr.msg(key), value.unwrap_or_else(|| self.lost()))
+    }
+
+    /// Ce que dit le bloc ; `None` : il n'a rien à dire. Une liste vide est un texte à écrire.
+    fn body(&self, kind: &BlockKind) -> Option<Vec<Part>> {
+        let plain = |text: String| Some(vec![Part { text, cited: false }]);
+        if let Some(texts) = kind.text() {
+            let pieces = spoken(texts, self.tr.lang()).map(|text| text.pieces()).unwrap_or_default();
+            let part = |piece| match piece {
+                Piece::Text(text) => Part { text, cited: false },
+                Piece::Answer(id) => Part { text: self.question(id), cited: true },
+            };
+            return Some(pieces.into_iter().map(part).collect());
+        }
+        if let Some((label, _)) = kind.outside() {
+            let text = spoken(label, self.tr.lang()).map(|text| text.as_str().to_owned());
+            return text.map_or_else(|| Some(Vec::new()), plain);
+        }
+        if let Some((_, described)) = kind.picture() {
+            let text = spoken(described, self.tr.lang()).map(|text| text.as_str().to_owned());
+            return text.map_or_else(|| Some(Vec::new()), plain);
+        }
+        if let Some(id) = kind.response() {
+            return plain(self.names.responses.get(&id).cloned().unwrap_or_else(|| self.lost()));
+        }
+        if let Some(id) = kind.called() {
+            return plain(self.flow(id).map_or_else(|| self.lost(), |flow| flow.name.as_str().to_owned()));
+        }
+        match kind {
+            BlockKind::Mark { set, .. } => plain(self.filing(set)),
+            BlockKind::Article { article, .. } => {
+                plain(self.names.articles.get(article).cloned().unwrap_or_else(|| self.lost()))
+            }
+            BlockKind::SubEnd { exit } => plain(self.sub_exit(self.flow.id, *exit)),
+            _ => None,
+        }
+    }
+
+    /// Nom de la sortie de rang `exit` d'un sous-parcours, ou son numéro.
+    fn sub_exit(&self, flow: FlowId, exit: usize) -> String {
+        let named = self.flow(flow).and_then(|flow| match &flow.kind {
+            FlowKind::Sub { exits } => exits.get(exit).map(|name| name.as_str().to_owned()),
+            FlowKind::Main(_) | FlowKind::Default => None,
+        });
+        named.unwrap_or_else(|| self.numbered(exit))
+    }
+
+    fn numbered(&self, exit: usize) -> String {
+        format!("{} {}", self.tr.msg("canvas-exit"), exit + 1)
+    }
+
+    /// Nom de chaque sortie, dans l'ordre de `BlockKind::exits`.
+    fn exits(&self, kind: &BlockKind) -> Vec<String> {
+        if !kind.buttons().is_empty() {
+            let label = |text: Option<&str>| text.map_or_else(|| self.tr.msg("canvas-to-write"), str::to_owned);
+            let labels = kind.buttons().iter().map(|b| spoken(&b.label, self.tr.lang()).map(|text| text.as_str()));
+            return labels.map(label).collect();
+        }
+        if let Some(flow) = kind.called() {
+            return (0..kind.exits().len()).map(|exit| self.sub_exit(flow, exit)).collect();
+        }
+        if kind.asks() {
+            return ["canvas-exit-answered", "canvas-exit-skipped"].map(|key| self.tr.msg(key)).to_vec();
+        }
+        Vec::new()
+    }
+
+    /// Le bloc sans sa place.
+    fn card(&self, block: &Block) -> Card {
+        let kind = &block.kind;
+        let (icon, key) = face(kind);
+        let name = if kind.asks() { Some(self.question(block.id)) } else { None };
+        let (body, exits) = (self.body(kind), self.exits(kind));
+        let has_body = body.is_some();
+        let height = BARE + if has_body { BODY } else { 0 } + exits.len() * EXIT;
+        Card {
+            id: block.id.get(),
+            x: 0,
+            y: 0,
+            height,
+            icon,
+            kind: self.tr.msg(key),
+            name,
+            body: body.unwrap_or_default(),
+            has_body,
+            address: kind.outside().map(|(_, url)| url.trim_start_matches("https://").to_owned()),
+            exits,
+        }
+    }
+}
+
+/// Le parcours dessiné : une colonne par étape, chaque colonne centrée ; `None` pour un parcours inconnu.
+pub(crate) fn draw(graph: &Graph, id: FlowId, names: &Names, tr: &Tr<'_>) -> Option<Canvas> {
+    let flow = graph.flows().iter().find(|flow| flow.id == id)?;
+    let reader = Reader { graph, flow, names, tr };
+    let mut placed: Vec<_> = layout(graph, id)?
+        .into_iter()
+        .zip(&flow.blocks)
+        .map(|((_, cell), block)| (cell, reader.card(block), block))
+        .collect();
+    placed.sort_by_key(|(cell, ..)| *cell);
+    // Bas de chaque colonne, avant de la centrer.
+    let mut bottoms: BTreeMap<usize, usize> = BTreeMap::new();
+    for (cell, card, _) in &mut placed {
+        let bottom = bottoms.entry(cell.column).or_insert(0);
+        card.x = EDGE + cell.column * STEP;
+        card.y = if *bottom == 0 { 0 } else { *bottom + STACK };
+        *bottom = card.y + card.height;
+    }
+    let tallest = bottoms.values().copied().max().unwrap_or(0);
+    for (cell, card, _) in &mut placed {
+        let bottom = bottoms.get(&cell.column).copied().unwrap_or(tallest);
+        card.y += EDGE + (tallest - bottom) / 2;
+    }
+    let width = MARGINS + bottoms.len() * STEP - GAP;
+    // En arabe, tout se lit de droite à gauche : le dessin se retourne d'un bloc.
+    let mirror = |x: usize| if tr.dir() == "rtl" { width - x } else { x };
+    let entry: BTreeMap<BlockId, (usize, usize)> =
+        placed.iter().map(|(_, card, block)| (block.id, (card.x, card.y + HEAD_MIDDLE))).collect();
+    let mut links = Vec::new();
+    for (_, card, block) in &placed {
+        for (rank, target) in block.kind.exits().into_iter().enumerate() {
+            let Some(&(to_x, to_y)) = target.and_then(|target| entry.get(&target)) else { continue };
+            let from_x = card.x + WIDTH;
+            let from_y = if card.exits.is_empty() {
+                card.y + HEAD_MIDDLE
+            } else {
+                card.y + card.height + EXIT_BASE - (card.exits.len() - rank) * EXIT
+            };
+            // Un lien va toujours vers une colonne suivante (`layout`).
+            let bend = (to_x - from_x) / 2;
+            let [a, b, c, d] = [from_x, from_x + bend, to_x - bend, to_x].map(mirror);
+            links.push(format!("M{a} {from_y}C{b} {from_y} {c} {to_y} {d} {to_y}"));
+        }
+    }
+    let cards = placed.into_iter().map(|(_, card, _)| Card { x: mirror(card.x).min(mirror(card.x + WIDTH)), ..card });
+    Some(Canvas { width, height: tallest + MARGINS, card_width: WIDTH, cards: cards.collect(), links })
+}
+
+#[cfg(test)]
+mod tests {
+    use domain::bot::graph::{BlockId, BlockKind, FlowId, GraphDraft};
+    use domain::response::AllowedLinks;
+
+    use super::{Canvas, EXIT, HEAD, Names, Reader, WIDTH, draw};
+
+    type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn drawn(draft: &GraphDraft, lang: &str) -> R<Canvas> {
+        let i18n = crate::i18n::I18n::load()?;
+        Ok(draw(draft.graph(), FlowId::new(1)?, &Names::default(), &i18n.of_address(lang)).ok_or("parcours inconnu")?)
+    }
+
+    /// Aucun bloc sur un autre, tous dans le dessin.
+    fn sound(canvas: &Canvas) {
+        for (i, a) in canvas.cards.iter().enumerate() {
+            assert!(a.x + WIDTH <= canvas.width && a.y + a.height <= canvas.height, "hors du dessin : {a:?}");
+            for b in canvas.cards.iter().skip(i + 1) {
+                let apart = a.x + WIDTH <= b.x || b.x + WIDTH <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+                assert!(apart, "{a:?} touche {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ac_p5_t11_canvas_places_blocks_and_links() -> R {
+        let draft = testkit::bot::small("0190a8f0-0000-7000-8000-00000000000a")?;
+        let canvas = drawn(&draft, "fr")?;
+        sound(&canvas);
+        // Trois colonnes ; la plus haute (réponse, équipe) fait 90 + 24 + 38 = 152 pixels.
+        assert_eq!((canvas.width, canvas.height), (2 * 40 + 3 * 232 + 2 * 88, 152 + 80));
+        let at: Vec<_> = canvas.cards.iter().map(|c| (c.id, c.x, c.y, c.height)).collect();
+        assert_eq!(at, [(1, 40, 97, 38), (2, 360, 43, 146), (3, 680, 40, 90), (4, 680, 154, 38)]);
+        // Du Début à l'en-tête des boutons, puis de chaque bouton, à mi-hauteur de sa ligne, à son bloc.
+        assert_eq!(
+            canvas.links,
+            ["M272 113C316 113 316 59 360 59", "M592 142C636 142 636 56 680 56", "M592 170C636 170 636 170 680 170",]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p5_t11_rtl_mirrors_logical_positions() -> R {
+        let draft = testkit::bot::small("0190a8f0-0000-7000-8000-00000000000a")?;
+        let (fr, ar) = (drawn(&draft, "fr")?, drawn(&draft, "ar")?);
+        sound(&ar);
+        assert_eq!((fr.width, fr.height), (ar.width, ar.height));
+        for (a, b) in fr.cards.iter().zip(&ar.cards) {
+            assert_eq!((a.id, a.y, a.x + WIDTH), (b.id, b.y, fr.width - b.x));
+        }
+        assert_eq!(ar.links.first().map(String::as_str), Some("M680 113C636 113 636 59 592 59"));
+        Ok(())
+    }
+
+    /// Une sortie sans nom connu garde son numéro, compté à partir de 1.
+    #[test]
+    fn ac_p5_t11_unnamed_exit_is_numbered() -> R {
+        let draft = testkit::bot::small("0190a8f0-0000-7000-8000-00000000000a")?;
+        let (i18n, names, id) = (crate::i18n::I18n::load()?, Names::default(), FlowId::new(1)?);
+        let flow = draft.graph().flows().first().ok_or("parcours")?;
+        let reader = Reader { graph: draft.graph(), flow, names: &names, tr: &i18n.of_address("fr") };
+        assert_eq!(reader.sub_exit(id, 1), "Sortie 2");
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p5_t11_canvas_of_the_largest_flow() -> R {
+        let to = |n: usize| -> R<_> { Ok(Some(BlockId::new(u32::try_from(n)?)?)) };
+        let mut kinds = vec![BlockKind::Start { next: to(2)? }];
+        // Un arbre à huit boutons, large et peu profond, puis des fins.
+        for n in 2..=19_usize {
+            let text = testkit::bot::message(&[domain::Locale::parse("fr")?], "Quoi ?")?;
+            let label = testkit::bot::label(&[domain::Locale::parse("fr")?], "Oui")?;
+            let next = (0..8).map(|k| to((n - 2) * 8 + 3 + k)).collect::<R<Vec<_>>>()?;
+            let buttons = next.into_iter().map(|next| {
+                let next = next.filter(|id| id.get() <= 146);
+                domain::bot::graph::Button { label: label.clone(), next }
+            });
+            kinds.push(BlockKind::Buttons { text, buttons: buttons.collect() });
+        }
+        kinds.resize(150, BlockKind::Team);
+        let canvas = drawn(&testkit::bot::single_flow(kinds)?, "fr")?;
+        assert_eq!(canvas.cards.len(), 150);
+        assert_eq!(canvas.links.len(), 1 + 144);
+        sound(&canvas);
+        Ok(())
+    }
+
+    /// Le bot d'exemple : un lien par sortie reliée, une ligne par bouton, la hauteur suit.
+    #[test]
+    fn ac_p5_t11_canvas_of_the_example() -> R {
+        let name = domain::bot::Label::parse("Exemple")?;
+        let exchange = kb::bot_format::read_graph(crate::bot_page::EXAMPLE, &AllowedLinks::default(), &name)?;
+        let canvas = drawn(exchange.draft(), "ar")?;
+        sound(&canvas);
+        let flow = exchange.draft().graph().flows().first().ok_or("parcours")?;
+        let linked = flow.blocks.iter().flat_map(|b| b.kind.exits()).flatten().count();
+        assert_eq!(canvas.links.len(), linked);
+        for card in &canvas.cards {
+            assert!(card.height >= HEAD + card.exits.len() * EXIT, "{card:?}");
+        }
+        Ok(())
+    }
+}

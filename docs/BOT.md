@@ -446,7 +446,7 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 
 - **Liste des parcours** : nom, déclencheur en une phrase, état écrit, changements en attente, chiffres sur 4 semaines ; priorité changée par
   glisser-déposer ou Alt ↑ / Alt ↓ ; parcours masqués et sous-parcours inutilisés signalés ; arrêt d'un seul parcours par tout agent.
-- **Canevas** : blocs et liens dessinés, déplacer (glisser, Espace, deux doigts, flèches), zoom 25 à 200 % avec détail selon le zoom,
+- **Canevas** : blocs et liens dessinés, déplacer (glisser, Espace, deux doigts, flèches), zoom 25 à 200 % (moins si « Tout voir » en a besoin) avec détail selon le zoom,
   « Ajuster », mini-carte, grille de 8 px, « Ranger » (disposition en couches déterministe), sélection multiple, copier-coller, notes internes,
   couches « Traductions », « Changements », « Chiffres », erreurs marquées par un texte et une forme, jamais par la couleur seule.
 - **Vue Plan** : le même graphe en Tree View, un bloc à plusieurs entrées montré une fois puis en renvoi ; tous les gestes logiques y existent.
@@ -541,7 +541,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 - **Article** : seul bloc dont le contenu n'est pas figé. Titre et résumé sont relus à part du bot gardé en mémoire (10 s au plus), et comptés à
   leur longueur maximale dans le poids de la page : corriger un article ne peut jamais éteindre le bot. Le dépublier prévient la personne que le bot le
   cite ; sa carte disparaît alors, le reste du parcours demeure, et « À faire » le signale (prévu, P5-T5d). Centre d'aide éteint : la carte ne s'affiche pas.
-- **Existe** (P5-T15g, `domain::bot::graph`, `store::help_public::cards`, `web::bot_cards`, sans écran d'édition) : le bloc Article. Il porte le
+- **Existe** (P5-T15g, `domain::bot::graph`, `store::help_public::cards`, `web::bot_cards` ; l'éditeur le montre par son titre en ligne, « Introuvable » sans page en ligne) : le bloc Article. Il porte le
   numéro de l'original, rien d'autre : la page prend la traduction dans la langue du visiteur, et l'ouvre dans un nouvel onglet. La carte se
   montre avec l'écran suivant, à sa place parmi les messages. Une page en ligne manque dans une langue servie : erreur « prêt ». Hors de sa période
   de validité, une page en ligne passe « prêt », mais sa carte ne se montre pas. Base muette : le parcours part sans ses cartes ; une page abîmée ne retire que la sienne. Dépublier ou archiver
@@ -647,6 +647,10 @@ autorisés se remplit avant l'import.
 
 ### Écran
 
+- **Existe** (P5-T11b, `/bot`, lecture seule, `CanFollowBot`) : un parcours dessiné, un lien par parcours au-dessus ; blocs en HTML et liens en SVG,
+  placés par `web::bot_canvas` à partir de `layout` ; défilement de la page elle-même (molette, doigts, flèches), glisser à la souris, zoom de 25 à
+  200 % (boutons, Ctrl et molette), « Tout voir », mini-carte, texte seul en grand sous 50 %. Une sorte de bloc ajoutée à `BlockKind` se dessine
+  avec son texte et ses sorties ; seuls son nom et son icône sont à donner (`face`). Sans script, une liste. Pas encore : choisir un bloc, positions enregistrées.
 - **Quatre zones** à partir de 1180 px : ajouter, la page des blocs, régler le bloc choisi, « Ce que voit le visiteur ». En dessous : trois onglets
   Blocs, Régler, Essayer. Sur téléphone, « Blocs » s'ouvre sur la vue en liste (W6).
 - **Ajouter** : cliquer (le bloc se relie à la sortie libre du bloc choisi), glisser, ou « + » sur une sortie. Ajouté entre deux blocs, il s'y insère.

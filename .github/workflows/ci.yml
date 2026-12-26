@@ -104,7 +104,7 @@ jobs:
       - run: /home/runner/.tools/bin/gitleaks git --config .gitleaks.toml --redact --no-banner .
 
   # Ce que la PR demande de vérifier (P2-T22h), décidé une fois, avant de réserver des runners : sans lui, chaque
-  # poussée lançait 6 runners Kani et 4 de mutation même pour une PR sans code concerné ; la file d'attente des runners
+  # poussée lançait 6 runners Kani et 4 de mutation (8 depuis P2-T22l) même pour une PR sans code concerné ; la file d'attente des runners
   # (médiane 4 à 8 min par job, jusqu'à 18 min le 22 déc. 2026) coûtait plus que les jobs eux-mêmes.
   scope:
     runs-on: ubuntu-24.04
@@ -112,6 +112,7 @@ jobs:
     outputs:
       kani: ${{ steps.scope.outputs.kani }}
       rust: ${{ steps.scope.outputs.rust }}
+      shards: ${{ steps.scope.outputs.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,7 +125,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           EVENT: ${{ github.event_name }}
         run: |
-          kani=true; rust=true
+          kani=true; rust=true; shards='[0,1,2,3,4,5,6,7]'
           if [ "$EVENT" = pull_request ]; then
             # Liste gardée d'abord : un `git diff` en échec arrête l'étape au lieu de sauter Kani (audit L3).
             changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
@@ -133,9 +134,16 @@ jobs:
             if git diff --quiet "origin/$BASE_REF...HEAD" -- 'crates/*.rs' ':!crates/*/tests/*'; then
               echo "mutants : aucun code Rust modifié, rien à muter"; rust=false
             fi
+            # Jusqu'à 100 lignes ajoutées, 4 parts suffisent (P2-T22l) : chaque part paie d'abord environ 6 min de préparation, et
+            # 20 runners au plus tournent à la fois pour tout le dépôt. Ce compte ne règle que la vitesse, jamais ce qui est muté.
+            stat="$(git diff --numstat "origin/$BASE_REF...HEAD" -- 'crates/*.rs' ':!crates/*/tests/*')"
+            added="$(awk '{ n += $1 } END { print n + 0 }' <<<"$stat")"
+            if [ "$added" -le 100 ]; then shards='[0,1,2,3]'; fi
+            echo "mutants : $added lignes ajoutées, parts $shards"
           fi
           grep -rq 'kani::proof' crates || { echo "kani : aucune preuve #[kani::proof] à vérifier pour l'instant"; kani=false; }
           echo "kani=$kani" >> "$GITHUB_OUTPUT"; echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
 
   # Preuves formelles : seulement si `domain` ou l'outillage change (ou sur main) et si une preuve existe.
   # Réparties sur 6 runners (environ 26 min en série) ; chacun vérifie les siennes l'une après l'autre : deux preuves de front
@@ -203,7 +211,8 @@ jobs:
 
   # Test de mutation (P2-T2a) : sur une PR seulement, et seulement sur le code Rust qu'elle modifie (`just mutants-diff`).
   # Les fichiers de tests (`crates/*/tests/`) ne sont pas mutés. Un mutant que les tests laissent passer fait échouer le job.
-  # Réparti sur 4 runners (`--shard`, un mutant sur 4 chacun, même liste partout) : 33 mutants prenaient 31 min sur un seul.
+  # Réparti sur 8 runners, ou 4 pour un petit diff (liste `shards` du job `scope`, P2-T22l) : `--shard k/N` donne un mutant sur N
+  # à chacun, tiré de la même liste partout, N étant le nombre de parts lancées. À 4, une part de 34 mutants dépassait 45 min.
   # Une part sans mutant s'arrête avant de restaurer le cache. Cache Cargo relu sans être écrit (il est rempli par `check`).
   mutants:
     needs: scope
@@ -213,7 +222,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: ${{ fromJSON(needs.scope.outputs.shards) }}
     env:
       CARGO_INCREMENTAL: 0
       SHARD: --shard ${{ matrix.shard }}/${{ strategy.job-total }} --sharding round-robin

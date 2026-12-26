@@ -40,7 +40,7 @@ use crate::{AppState, assets, i18n, no_store, render};
 pub(crate) const DEMO: &str = "/demo";
 
 /// Le bot d'exemple, neutre, seul bot du dépôt (F-BOT-1).
-const EXAMPLE: &[u8] = include_bytes!("../../../docs/bot-exemple.json");
+pub(crate) const EXAMPLE: &[u8] = include_bytes!("../../../docs/bot-exemple.json");
 
 /// Langues que la page sait parler (boutons fixes) : code, sens, nom.
 const LANGUAGES: [(&str, &str, &str); 3] =

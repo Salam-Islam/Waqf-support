@@ -10,7 +10,7 @@ use domain::response::AllowedLinks;
 use domain::role::Role;
 use domain::{AgentId, ArticleId, BotOpId, Locale, Timestamp};
 use sqlx::PgPool;
-use store::{bot, bot_live, bot_review, help_public};
+use store::{articles, bot, bot_live, bot_review, help_public};
 use testkit::articles::{Page, publish};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -153,6 +153,11 @@ async fn ac_p5_t15_cards_read_the_live_page() -> R {
         let left = if shown { vec![french.clone(), other.clone()] } else { vec![other.clone()] };
         assert_eq!(cards("fr").await?, left, "{from} {until}");
     }
+    let ids = [ArticleId::parse(FRENCH)?, ArticleId::parse(KB)?];
+    let named = articles::live_titles(&mut *pool.acquire().await?, &ids).await?;
+    let named: Vec<_> = named.iter().map(|(id, lang, title)| (*id, lang.as_str(), title.as_str())).collect();
+    let [id, _] = ids;
+    assert_eq!(named, [(id, "ar", "سكون"), (id, "en", "Sleep"), (id, "fr", "Veille")]);
     // Une page abîmée n'emporte pas les autres.
     let all = "UPDATE article_versions SET valid_from = NULL, valid_until = NULL";
     sqlx::query(all).execute(&pool).await?;

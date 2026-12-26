@@ -633,7 +633,7 @@ fn ac_p2_t22h_unneeded_runners_not_reserved() -> TestResult {
         scope.contains("kani: ${{ steps.scope.outputs.kani }}")
             && scope.contains("rust: ${{ steps.scope.outputs.rust }}")
     );
-    assert!(scope.contains("kani=true; rust=true"), "par défaut (main) : tout tourne");
+    assert!(scope.contains("kani=true; rust=true; shards="), "par défaut (main) : tout tourne");
     assert!(scope.contains("if [ \"$EVENT\" = pull_request ]; then"), "seule une PR peut sauter Kani ou la mutation");
     let kani = job(&ci, "kani").ok_or("job kani absent")?;
     assert!(
@@ -650,6 +650,31 @@ fn ac_p2_t22h_unneeded_runners_not_reserved() -> TestResult {
     for (name, body) in [("kani", &kani), ("mutants", &mutants)] {
         assert!(!body.contains("steps.scope"), "{name} : plus de décision dans chaque runner");
     }
+    Ok(())
+}
+
+/// P2-T22l : la mutation prend 8 runners, 4 pour un petit diff, sans perdre de mutant : les parts se suivent depuis 0 et
+/// le partage (`--shard k/N`) divise par le nombre de parts réellement lancées.
+#[test]
+fn ac_p2_t22l_mutation_parts_follow_diff_size() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    let scope = job(&ci, "scope").ok_or("job scope absent")?;
+    assert!(scope.contains("      shards: ${{ steps.scope.outputs.shards }}\n"), "scope rend la liste des parts");
+    assert!(scope.contains("echo \"shards=$shards\" >> \"$GITHUB_OUTPUT\""));
+    let lists: Vec<&str> =
+        scope.split("shards='[").skip(1).map(|rest| rest.split("]'").next().unwrap_or_default()).collect();
+    assert_eq!(lists, ["0,1,2,3,4,5,6,7", "0,1,2,3"], "8 parts par défaut, 4 pour un petit diff, sans trou");
+    let mutants = job(&ci, "mutants").ok_or("job mutants absent")?;
+    assert!(
+        mutants.contains("        shard: ${{ fromJSON(needs.scope.outputs.shards) }}\n"),
+        "parts décidées par scope"
+    );
+    assert!(
+        mutants.contains("SHARD: --shard ${{ matrix.shard }}/${{ strategy.job-total }} --sharding round-robin\n"),
+        "un mutant dans une part et une seule"
+    );
+    assert!(mutants.contains("      fail-fast: false\n"), "une part en échec n'arrête pas les autres");
     Ok(())
 }
 
