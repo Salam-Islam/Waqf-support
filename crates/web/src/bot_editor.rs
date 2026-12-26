@@ -1,6 +1,6 @@
 //! Page `/bot` (P5-T11, P5-T5a, P5-T7, BOT §16 et §17) : un parcours du bot, dessiné et en liste, et le panneau du bloc choisi :
 //! la version en ligne pour qui voit le bot (`CanSeeBot`, D7), les changements en attente pour qui le suit (`CanFollowBot`,
-//! D8) ; `web::bot_gesture` les modifie. Tant que le bot est vide, le bot d'exemple, dit comme tel.
+//! D8), et les champs du panneau pour qui le modifie (`CanEditBot`, D10 ; écriture dans `web::bot_gesture`). Tant que le bot est vide, le bot d'exemple, dit comme tel.
 //! `waqf-canevas.js` place les blocs aux coordonnées écrites ici, `waqf-editeur.js` montre le panneau, la liste et la
 //! recherche ; sans eux, la page est une liste.
 
@@ -9,7 +9,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{
-    CanFollowBot, CanSeeBot, Principal, can_administer_bot, can_follow_bot, can_handle_lists, can_see_bot,
+    CanFollowBot, CanSeeBot, Principal, can_administer_bot, can_edit_bot, can_follow_bot, can_handle_lists, can_see_bot,
 };
 use domain::bot::Label;
 use domain::bot::graph::risk::Shown as Side;
@@ -30,7 +30,7 @@ use crate::bot_faults::{Faults, Told, languages};
 use crate::bot_layers::{Before, Layer, Mark, Shades};
 use crate::bot_names::{Cited, ReadError, cited_responses};
 use crate::bot_page::{EXAMPLE, LANGUAGES, Source};
-use crate::bot_panel::{Go, Sheet};
+use crate::bot_panel::{Control, Edits, Go, Sheet};
 use crate::bot_plan::{Line, Note, Row};
 use crate::bot_preview::language;
 use crate::inbox::Nav;
@@ -203,6 +203,8 @@ struct Page<'a> {
     preview: Option<(u32, &'static str)>,
     /// La personne peut importer un fichier (D22).
     can_import: bool,
+    /// Les textes et réglages du panneau sont des champs.
+    edits: bool,
 }
 
 /// Ce que la page lit en base ; les libellés attendent la langue de l'écran.
@@ -315,16 +317,17 @@ fn drawn(
     (graph, flow): (&Graph, FlowId),
     names: &Names,
     faults: &Faults,
-    found: Option<&Found>,
+    (found, edits): (Option<&Found>, bool),
     tr: &i18n::Tr<'_>,
 ) -> Option<Drawn> {
+    let edits = found.filter(|_| edits).map(|found| Edits::new(graph, &found.languages));
     let reader = Reader::new(graph, flow, names, tr)?;
     let shades = found.map(|found| shades(&reader, found)).unwrap_or_default();
     let wrong = faults.wrong(reader.flow).into_iter().map(|block| reader.go(block)).collect();
     Some(Drawn {
         canvas: draw(&reader, faults, &shades)?,
         plan: reader.plan(),
-        sheets: reader.sheets(faults),
+        sheets: reader.sheets(faults, edits.as_ref()),
         wrong,
         shades,
     })
@@ -363,6 +366,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
     let listed = graph.as_ref().map_or(&[][..], Graph::flows);
     let chosen = listed.iter().find(|f| Some(f.id.get()) == wanted).or_else(|| listed.first());
     let flow = chosen.map(|f| f.id);
+    let edits = found.is_some() && can_edit_bot(principal).is_ok();
     with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
         let names = cited.names(&tr);
         let findings = found.as_ref().and_then(|found| found.findings.as_deref());
@@ -371,7 +375,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
         let drawn = graph
             .as_ref()
             .zip(flow)
-            .and_then(|(graph, flow)| drawn((graph, flow), &names, &faults, found.as_ref(), &tr));
+            .and_then(|(graph, flow)| drawn((graph, flow), &names, &faults, (found.as_ref(), edits), &tr));
         let check = check(found.as_ref(), &faults, chosen, &tr);
         let preview = drawn.as_ref().zip(flow).filter(|_| !live).map(|(_, id)| (id.get(), language(None, tr.lang())));
         let flows = listed.iter().map(|f| FlowLink {
@@ -403,6 +407,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             drawn,
             preview,
             can_import,
+            edits,
         })
     })
     .await

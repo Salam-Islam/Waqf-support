@@ -81,15 +81,22 @@ pub(crate) const JOURNEY_SCRIPT: Asset = Asset {
 /// Script du dessin du bot dans l'éditeur (P5-T11), seul sur `/bot`.
 pub(crate) const CANVAS_SCRIPT: Asset = Asset {
     name: "waqf-canevas.js",
-    integrity: "sha384-Yqglp+YnupJDS/gGMA3o0LmCpRLOpdUu6MB9wh1Msw6f7f+h9WWHaFneoKSS358t",
+    integrity: "sha384-Dfh4yqp+aUXiZa6iHYY78aM7MAgJ4xKvL4dMOU6Pwmq0MSOghZKKDSYWeEbOP+BD",
     body: include_bytes!("../static/waqf-canevas.js"),
 };
 
 /// Bloc choisi et son panneau, vue Plan et recherche dans l'éditeur (P5-T5a), seul sur `/bot`.
 pub(crate) const EDITOR_SCRIPT: Asset = Asset {
     name: "waqf-editeur.js",
-    integrity: "sha384-O6esQn1uCRF70pkSGOu34oWIZg3sJqkoMqgN10LaOsPGQgyeHxwHhyiXhZGrbGNL",
+    integrity: "sha384-o+yoQIELhFMrkNMVUzZfMHa0FW17oNY62u3Bhm0Df/59VFomTBnJ6ik04xJ+4xrI",
     body: include_bytes!("../static/waqf-editeur.js"),
+};
+
+/// Gestes de l'éditeur du bot (P5-T7), seul sur `/bot`, pour qui modifie le bot.
+pub(crate) const GESTURES_SCRIPT: Asset = Asset {
+    name: "waqf-gestes.js",
+    integrity: "sha384-WVIWBCb7ylhQt6zU1hcX+OIehsrTXqeReZHhzQ5lcYeNm57nKkXHSm2wLR04fW/Z",
+    body: include_bytes!("../static/waqf-gestes.js"),
 };
 
 /// Script de l'accueil du cadre (P3-T5) : transmet Échap au bouton du site, rien d'autre.
@@ -103,7 +110,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-09nFzvAY+cxUOOl8NMFlkZJ5iVwRIpijTrM0KOs0T2rp96IWBkEnYBXM4DgUppGi",
+    integrity: "sha384-ENR7NgvBYY5t06QfAwtCB5RancL2Xd0D6DeWfsZcfkTYn/+gCeXqjvqPonj98SYK",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -164,7 +171,7 @@ fn file_of(file: &str) -> Response {
     }
     match SCRIPTS
         .iter()
-        .chain([&FORM_SCRIPT, &JOURNEY_SCRIPT, &CANVAS_SCRIPT, &EDITOR_SCRIPT, &HOME_SCRIPT])
+        .chain([&FORM_SCRIPT, &JOURNEY_SCRIPT, &CANVAS_SCRIPT, &EDITOR_SCRIPT, &GESTURES_SCRIPT, &HOME_SCRIPT])
         .find(|asset| asset.name == file)
     {
         Some(asset) => ([(CONTENT_TYPE, "text/javascript; charset=utf-8")], asset.body).into_response(),

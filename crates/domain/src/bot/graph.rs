@@ -628,7 +628,7 @@ impl Graph {
     }
 
     /// Questions qu'un visiteur a pu lire avant chaque bloc atteint depuis le Début de son parcours.
-    pub(super) fn asked_before(&self) -> BTreeMap<BlockId, BTreeSet<BlockId>> {
+    pub fn asked_before(&self) -> BTreeMap<BlockId, BTreeSet<BlockId>> {
         asked::asked(&self.flows).before
     }
 

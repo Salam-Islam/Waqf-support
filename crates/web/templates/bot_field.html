@@ -1,0 +1,24 @@
+{#- Un champ du panneau (P5-T7a) : `sheet`, `label` et `input` (`web::bot_panel::Input`) viennent de la page. Sans langue, le titre du réglage est son étiquette. Le retour à la ligne après `<textarea>` est celui que HTML retire. -#}
+{%- let id = format!("champ-{}-{}", sheet.id, input.code) %}
+<div class="champ">
+{%- if let Some(lang) = input.lang %}
+<label for="{{ id }}"><span class="visually-hidden">{{ label }}, </span>{{ lang.name }}</label>
+{%- else %}
+<label for="{{ id }}" class="champ-titre">{{ label }}</label>
+{%- endif %}
+{%- match input.control %}
+{%- when Control::Lines %}
+<textarea id="{{ id }}" data-champ="{{ input.code }}" data-de="{{ sheet.id }}" data-dit rows="2"{% if let Some(lang) = input.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% endif %} placeholder="{{ tr.msg("canvas-to-write") }}">
+{{ input.value }}</textarea>
+{%- when Control::Line(max) %}
+<input id="{{ id }}" type="text" data-champ="{{ input.code }}" data-de="{{ sheet.id }}" data-dit maxlength="{{ max }}" autocomplete="off"{% if let Some(lang) = input.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %} value="{{ input.value }}">
+{%- when Control::Address %}
+<input id="{{ id }}" type="url" data-champ="{{ input.code }}" data-de="{{ sheet.id }}" data-dit autocomplete="off" spellcheck="false" dir="ltr" value="{{ input.value }}">
+{%- when Control::Choice(choices) %}
+<select id="{{ id }}" data-champ="{{ input.code }}" data-de="{{ sheet.id }}">
+{%- for (code, name) in choices %}
+<option value="{{ code }}"{% if *code == input.value %} selected{% endif %}>{{ name }}</option>
+{%- endfor %}
+</select>
+{%- endmatch %}
+</div>
