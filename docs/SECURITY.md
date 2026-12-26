@@ -53,13 +53,13 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
   - politique de confidentialité (P2-T34) : `GET /privacy/{lang}`, 404 tant qu'un administrateur n'a pas rempli `/admin/organisation` ; ne montre
     que ces champs, destinés au public, et les durées de conservation en vigueur ; mêmes limites que les pages du centre d'aide, `no-store`.
   - formulaire de contact (P3-T1d, P3-T3), éteint par défaut (404) sans `widget_enabled` : `GET /w/v1/home` (accueil du cadre, P3-T5 : page gardée 10 s en mémoire, qui lit en base, dans les places du public, les bulletins servis, l'existence d'un article et celle d'un bot en marche ; aucun cookie), `GET /w/v1/bot` (parcours du bot, P5-T4, éteint sans `bot_source` : bot d'exemple du binaire, sans base, ou version en marche, comparée au journal d'audit avec `app_ro` à chaque changement du pointeur ; cartes des articles en ligne qu'elle montre (P5-T15g), lues dans les places du public et gardées 10 s, aucune si le centre d'aide est éteint ; mêmes limites par IP que le centre d'aide, comptées à part ; rien après une restauration de la base ; aucun cookie ; toute erreur mène au formulaire), `GET /demo` (démonstration du site d'essai, P5-T4d : 404 sans le bot d'exemple ; ni base, ni cookie, ni demande), `GET /w/v1/form` (la page, P3-T2a), `GET /w/v1/button.js` (le bouton, P3-T2b), `GET /w/v1/challenge` (défi
-    de preuve de travail), `POST /w/v1/conversations` (demande et 3 fichiers au plus), et `GET/POST /w/v1/track/{token}` (page de suivi : le lien
+    de preuve de travail), `POST /w/v1/conversations` (demande et 3 fichiers au plus), `POST /w/v1/entries` (P5-T16b : réponses rangées dans une liste, sans demande, ni adresse email demandée, ni fichier ; éteinte avec le formulaire, refusée si la version du bot en marche, ou remplacée depuis moins de 24 h, n'explique pas le chemin suivi), et `GET/POST /w/v1/track/{token}` (page de suivi : le lien
     secret reçu par email tient lieu d'accès, §4). La réponse à un envoi ne donne ni jeton, ni identifiant, ni numéro de demande.
   - sondes : `GET /healthz`, `GET /readyz`, `GET /tasksz`. Caddy répond 404 au public pour les deux dernières (réseau interne seulement).
   Une session ouverte par un code de récupération n'ouvre en plus que l'ajout d'une passkey (`/passkeys/new` et ses deux `POST`).
   Les routes publiques en `POST` passent aussi le contrôle CSRF (§5). Exceptions, hors CSRF car ni cookie ni session n'y sont lus :
   l'avis du centre d'aide exige `Origin` égal à l'origine publique et `Sec-Fetch-Site` absent ou `same-origin` ; l'envoi du
-  formulaire et les gestes de la page de suivi exigent un `Origin` égal au nôtre.
+  formulaire, celui vers une liste et les gestes de la page de suivi exigent un `Origin` égal au nôtre.
 - **Corps borné à 64 Kio** (`AUTH_BODY_MAX_BYTES`) sur les `POST` de connexion, d'invitation, d'ajout de passkey et de ré-authentification,
   en plus de la limite générale de 1 Mio : la plupart sont ouverts à tous.
 - **Fermer les sessions d'un compte** (P2-T21b) : geste de l'écran Équipe (`POST /admin/team/{id}/sessions`), droit D16, ré-authentification,
@@ -181,6 +181,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 - Image envoyée par l'éditeur d'article (P4-T1f3b, `POST /kb/images`) : droit D13 ou, pour le bot, D10 (P5-T15f), session vérifiée avant de lire le corps ; type jugé par les octets,
   ni nom ni type du fichier reçus ; 10 Mio au plus, 3 envois à la fois avec les fichiers des réponses ; seule la copie PNG reconstruite par `render`
   (8 Mio au plus) est servie, jamais l'original ; 1 000 images et 2 Gio en tout ; jamais citée, effacée après 30 jours.
+- Envoi vers une liste (P5-T16b) : même preuve de travail à usage unique, même délai, même taille de texte et mêmes limites de débit que le formulaire, comptées à part : remplir une liste ne ferme jamais le formulaire. Rien n'est écrit sur un refus ; la réponse ne donne aucun identifiant ; ni réponse, ni IP en clair dans les journaux ; 50 000 entrées par liste.
 - Formulaire de contact (P3-T1d, P3-T3d) : preuve de travail à usage unique, jugée avec le nombre et le poids des fichiers avant d'en recevoir
   un seul octet ; corps JSON de 64 Kio en 10 s ; 10 envois par 10 min et par IP, 60 par réseau ; 120 demandes admises par heure en tout, 30 par
   réseau. Fichiers : 10 Mio par demande, 6 envois à la fois (2 par réseau), coupés après 15 s sans octet ou 3 min ; 300 Mio par jour, 60 par
