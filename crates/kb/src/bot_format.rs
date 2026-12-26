@@ -63,6 +63,8 @@ pub enum FormatError {
     Image,
     #[error("article invalide")]
     Article,
+    #[error("liste invalide")]
+    List,
     #[error("produit ou priorité invalide")]
     Filing,
     /// Bloc Lien ou Vidéo.

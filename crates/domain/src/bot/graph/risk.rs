@@ -67,7 +67,7 @@ pub(super) fn texts<'a>(shown: &Shown<'a>) -> Texts<'a> {
     let mut out = Texts::new();
     for block in shown.graph.flows().iter().flat_map(|f| &f.blocks) {
         match &block.kind {
-            BlockKind::Message { text, .. } => {
+            BlockKind::Message { text, .. } | BlockKind::List { thanks: text, .. } => {
                 out.extend(text.entries().iter().map(|(l, t)| ((Place::Block(block.id), *l), t.as_ref())));
             }
             BlockKind::Buttons { text, buttons } => {

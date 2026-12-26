@@ -15,7 +15,7 @@ use domain::bot::{Message, ResponseUse};
 use domain::catalogue::CatalogueCode;
 use domain::response::{AllowedLinks, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind};
 use domain::rights::Right;
-use domain::{AgentId, ArticleId, ArticleImageId, BotOpId, Locale, ResponseId, TagId, Timestamp, limits};
+use domain::{AgentId, ArticleId, ArticleImageId, BotListId, BotOpId, Locale, ResponseId, TagId, Timestamp, limits};
 use kb::bot_format::{self, CitedResponse, FormatError, GraphExchange};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
@@ -149,7 +149,7 @@ type Meta = (String, String, String, bool, bool);
 type Text = (String, String, String, Vec<String>, Vec<String>);
 
 /// Ce que « prêt » lit à côté du graphe : langues servies, état de chaque réponse citée, étiquettes actives et produits posés par
-/// un bloc Classer, images dont la copie est prête, articles publiés ; avec, pour les réponses que le bot peut montrer, leur texte commun dans les langues servies. Les
+/// un bloc Classer, images dont la copie est prête, articles publiés, listes en service ; avec, pour les réponses que le bot peut montrer, leur texte commun dans les langues servies. Les
 /// pages autorisées viendront de la configuration du serveur (P5-T10) : aucune d'ici là,
 /// un graphe qui en cite n'est donc pas prêt.
 async fn library(
@@ -159,12 +159,14 @@ async fn library(
     allowed: &AllowedLinks,
 ) -> Result<(Served, Vec<CitedResponse>), BotStoreError> {
     let (mut ids, mut marked, mut sold, mut pages) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut filled = Vec::new();
     for block in graph.flows().iter().flat_map(|flow| &flow.blocks) {
         match &block.kind {
             BlockKind::Answer(id) => ids.push(id.as_uuid().to_string()),
             BlockKind::Mark { set: Filing::Tag(tag), .. } => marked.push(tag.as_uuid().to_string()),
             BlockKind::Mark { set: Filing::Product(product), .. } => sold.push(product.as_str()),
             BlockKind::Article { article, .. } => pages.push(article.as_uuid().to_string()),
+            BlockKind::List { list, .. } => filled.push(list.as_uuid().to_string()),
             BlockKind::Start { .. }
             | BlockKind::Message { .. }
             | BlockKind::Buttons { .. }
@@ -207,6 +209,13 @@ async fn library(
         .map(|i| ArticleImageId::parse(i))
         .collect::<Result<_, _>>()
         .map_err(|_| BotStoreError::Corrupt)?;
+    let lists: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM bot_lists WHERE id = ANY($1::uuid[]) AND archived_at IS NULL")
+            .bind(&filled)
+            .fetch_all(&mut *conn)
+            .await?;
+    let lists =
+        lists.iter().map(|l| BotListId::parse(l)).collect::<Result<_, _>>().map_err(|_| BotStoreError::Corrupt)?;
     let langs: Vec<&str> = served.iter().map(Locale::as_str).collect();
     let articles: Vec<(String, String)> = sqlx::query_as(
         "SELECT translation_group::text, locale FROM articles
@@ -271,7 +280,7 @@ async fn library(
         cited.push(CitedResponse { id, title, official, texts: kept });
     }
     let (locales, links) = (served.to_vec(), allowed.clone());
-    let state = Served { locales, responses: uses, pages: Vec::new(), tags, products, links, images, articles };
+    let state = Served { locales, responses: uses, pages: Vec::new(), tags, products, links, images, articles, lists };
     Ok((state, cited))
 }
 

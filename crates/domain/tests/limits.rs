@@ -367,6 +367,7 @@ fn ac_p4_t2c_feedback_limits_match_brief() {
     assert_eq!((limits::ARTICLE_FEEDBACK_MAX, limits::ARTICLE_FEEDBACK_SHOWN), (100_000, 20));
     // BOT §17 « Listes sans demande » (P5-T16) : 24 et 36 mois, jamais moins.
     assert_eq!((limits::BOT_LISTS_MAX, limits::BOT_LISTS_TOTAL_MAX, limits::BOT_LIST_NAME_MAX_CHARS), (20, 200, 60));
+    assert_eq!(limits::BOT_LIST_ENTRIES_MAX, 50_000);
     assert_eq!((limits::BOT_LIST_EMAIL_KEEP, limits::BOT_LIST_SETTLED_KEEP), (hour * 24 * 731, hour * 24 * 1_096));
     assert_eq!(limits::ARTICLE_FEEDBACK_KEEP, hour * 24 * 180);
 }

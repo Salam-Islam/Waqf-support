@@ -65,6 +65,9 @@ impl BotListId {
     pub fn parse(input: &str) -> Result<Self, IdError> {
         parse_hyphenated(input).map(|u| Self(u.as_u128()))
     }
+    pub fn from_uuid(uuid: Uuid) -> Result<Self, IdError> {
+        check(uuid).map(|u| Self(u.as_u128()))
+    }
     #[must_use]
     pub fn as_uuid(&self) -> Uuid {
         Uuid::from_u128(self.0)
@@ -78,6 +81,11 @@ pub struct ListEntryId(u128);
 impl ListEntryId {
     pub fn parse(input: &str) -> Result<Self, IdError> {
         parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    /// Numéro calculé par l'appelant (UUID version 8) : le même envoi, renvoyé, a le même.
+    #[must_use]
+    pub fn from_digest(digest: [u8; 16]) -> Self {
+        Self(uuid::Builder::from_custom_bytes(digest).into_uuid().as_u128())
     }
     #[must_use]
     pub fn as_uuid(&self) -> Uuid {

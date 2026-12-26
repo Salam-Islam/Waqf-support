@@ -956,7 +956,7 @@ erDiagram
 (une ligne, graphe au format du fichier d'échange, prochains identifiants de bloc `next_id` et de parcours `next_flow`) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte) ;
 les écarts marqués par le dernier retour arrière (P5-T3b4b), qui bloquent la mise en ligne tant qu'il en reste ;
 les réponses données au bot avant d'écrire une demande (P5-T15d), déclarées par le visiteur ;
-les listes sans demande et leurs entrées (P5-T16a, `store::bot_lists`), que rien ne remplit encore (bloc et envoi : P5-T16b).
+les listes sans demande et leurs entrées (P5-T16a, `store::bot_lists`), que remplit l'envoi public d'un bloc « Ajouter à une liste » (P5-T16b, `web::bot_entry`).
 
 ```mermaid
 erDiagram

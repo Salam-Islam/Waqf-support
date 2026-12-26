@@ -15,7 +15,7 @@ pub enum SecondPerson {
     Link,
     /// Image ajoutée, remplacée, ou décrite autrement (BOT §17).
     Image,
-    /// Question au visiteur ajoutée ou modifiée, suites comprises, ou nouveau chemin qui y mène.
+    /// Question au visiteur ou envoi vers une liste, ajouté ou modifié, suites comprises, ou nouveau chemin qui y mène.
     Question,
     /// Réponse « procédure officielle » touchée, ajoutée, retirée, dont la marque change, ou dont un chemin change.
     Official,
@@ -46,7 +46,7 @@ impl SecondPerson {
 }
 
 fn questions(graph: &Graph) -> Vec<&Block> {
-    graph.flows().iter().flat_map(|f| &f.blocks).filter(|b| b.kind.asks()).collect()
+    graph.flows().iter().flat_map(|f| &f.blocks).filter(|b| b.kind.collects()).collect()
 }
 
 /// Parcours que le serveur peut choisir, dans leur ordre de priorité, avec leur déclencheur.
@@ -122,7 +122,7 @@ fn official_routes(shown: &Shown<'_>) -> BTreeSet<(BlockId, Step)> {
 }
 
 fn question_routes(graph: &Graph) -> BTreeSet<(BlockId, Step)> {
-    routes(graph, BlockKind::asks)
+    routes(graph, BlockKind::collects)
 }
 
 /// Textes servis de chaque réponse officielle.

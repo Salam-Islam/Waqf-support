@@ -166,7 +166,8 @@ impl Reader<'_> {
                 let parts = self.body(kind).unwrap_or_default();
                 fact("panel-what", vec![Said { lang: None, parts, own: true }]);
             }
-            BlockKind::Message { .. } | BlockKind::Buttons { .. } | BlockKind::Team => {}
+            // Le nom de la liste viendra avec son écran (P5-T16c).
+            BlockKind::Message { .. } | BlockKind::Buttons { .. } | BlockKind::List { .. } | BlockKind::Team => {}
         }
         facts
     }
