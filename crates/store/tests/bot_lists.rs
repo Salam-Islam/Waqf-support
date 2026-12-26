@@ -829,6 +829,15 @@ async fn ac_p5_t16_export_is_whole_or_nothing() -> R {
     let found = bot_entries::export(&mut conn, &room.handle, &asked(Some(ideas), "mode")?).await?.ok_or("trop")?;
     assert_eq!(found.iter().map(|l| l.grouped).collect::<Vec<_>>(), [true], "un doublon rangé se dit");
     assert!(lines.iter().all(|l| !l.grouped));
+    bot_lists::exported(&mut conn, &room.handle, Some(ideas), 7).await?;
+    bot_lists::exported(&mut conn, &room.handle, None, 8).await?;
+    let logged: Vec<(Option<String>, String)> = sqlx::query_as(
+        "SELECT target, details::text FROM audit.audit_log WHERE action = 'bot.lists.exported' ORDER BY seq",
+    )
+    .fetch_all(&room.admin)
+    .await?;
+    let [(Some(list), one), (None, all)] = logged.as_slice() else { return Err(format!("{logged:?}").into()) };
+    assert!(list.contains(&ideas.as_uuid().to_string()) && one.contains('7') && all.contains('8'), "{logged:?}");
     // Des notes qui font pile la limite, puis un octet de trop.
     let heavy = room.list("Lourde").await?;
     let note = limits::BOT_LIST_EXPORT_MAX_BYTES / 2048;
