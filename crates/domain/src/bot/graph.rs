@@ -9,12 +9,14 @@
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+mod asked;
 mod compare;
 mod convert;
 pub mod layout;
 mod ops;
+mod question;
 pub mod risk;
 mod screens;
 pub mod second_person;
@@ -25,11 +27,12 @@ pub mod walk;
 pub use compare::{GraphChange, TextOf, compare};
 pub use convert::{ConvertError, from_outline};
 pub use ops::{GraphDraft, GraphOp, GraphOpError};
+pub use question::{Answer, AnswerError, AnswerKind, AnswerName};
 pub use screens::{Body, Choice, Go, Screens, ScreensError, View, screens};
 pub use table::{Entry, Row, TableError, compile, compile_within};
 pub use undo::undo;
 
-use super::{Label, Message, Texts};
+use super::{Label, Message, Piece, Texts};
 use crate::{Locale, ResponseId, TagId, limits};
 
 /// Pourquoi un graphe est refusé. Chaque variante nomme le parcours ou le bloc en cause, jamais un texte.
@@ -71,6 +74,12 @@ pub enum GraphError {
     TooManyScreens(FlowId),
     #[error("trop de blocs sur un chemin du parcours {0:?}")]
     TooManyPathBlocks(FlowId),
+    #[error("trop de questions sur un chemin du parcours {0:?}")]
+    TooManyQuestions(FlowId),
+    #[error("question déjà posée avant l'appel {0:?}")]
+    QuestionTwice(BlockId),
+    #[error("nom de réponse déjà pris (bloc {0:?})")]
+    AnswerName(BlockId),
     #[error("appel de parcours refusé (bloc {0:?})")]
     Call(BlockId),
 }
@@ -159,24 +168,6 @@ impl VisitPage {
     }
 }
 
-/// Code d'une demande d'identifiant, pris dans la liste fermée de la configuration (vérifiée à « prêt ») :
-/// 1 à 32 caractères parmi « a » à « z » et « _ ».
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PromptCode(String);
-
-impl PromptCode {
-    pub fn parse(input: &str) -> Result<Self, GraphError> {
-        let fits = !input.is_empty() && input.len() <= limits::BOT_PROMPT_CODE_MAX_CHARS;
-        if !fits || !input.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
-            return Err(GraphError::Invalid);
-        }
-        Ok(Self(input.to_owned()))
-    }
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
 /// Bouton du site ou application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
@@ -208,7 +199,14 @@ pub struct Button {
     pub next: Option<BlockId>,
 }
 
-/// Catalogue fermé (ADR 0019 §5). Réponse et Équipe finissent la marche ; les boutons fixes sont ajoutés par le moteur.
+/// « Passer » une question : interdit, ou permis avec sa suite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Skip {
+    Never,
+    To(Option<BlockId>),
+}
+
+/// Catalogue fermé (ADR 0019 §5, ADR 0027). Réponse et Équipe finissent la marche ; les boutons fixes sont ajoutés par le moteur.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlockKind {
     Start {
@@ -223,11 +221,15 @@ pub enum BlockKind {
         buttons: Vec<Button>,
     },
     Answer(ResponseId),
-    /// Identifiant numérique demandé au visiteur ; sorties « reçu » et « passer ».
-    AskId {
-        prompt: PromptCode,
+    /// Question au visiteur (F-BOT-14) ; sorties « répondu », puis « passer » si c'est permis. `fallback` remplace la
+    /// réponse là où un texte la cite et qu'elle manque ; vide est permis.
+    Question {
+        name: AnswerName,
+        answer: AnswerKind,
+        text: Texts<Message>,
+        fallback: Texts<Label>,
         received: Option<BlockId>,
-        skipped: Option<BlockId>,
+        skipped: Skip,
     },
     Team,
     /// Thème, produit ou étiquette posé sur la demande.
@@ -251,7 +253,8 @@ impl BlockKind {
         match self {
             Self::Start { next } | Self::Message { next, .. } | Self::Mark { next, .. } => vec![*next],
             Self::Buttons { buttons, .. } => buttons.iter().map(|b| b.next).collect(),
-            Self::AskId { received, skipped, .. } => vec![*received, *skipped],
+            Self::Question { received, skipped: Skip::Never, .. } => vec![*received],
+            Self::Question { received, skipped: Skip::To(skipped), .. } => vec![*received, *skipped],
             Self::GoTo { exits, .. } => exits.clone(),
             Self::Answer(_) | Self::Team | Self::SubEnd { .. } => Vec::new(),
         }
@@ -262,7 +265,8 @@ impl BlockKind {
         match self {
             Self::Start { next } | Self::Message { next, .. } | Self::Mark { next, .. } => vec![next],
             Self::Buttons { buttons, .. } => buttons.iter_mut().map(|b| &mut b.next).collect(),
-            Self::AskId { received, skipped, .. } => vec![received, skipped],
+            Self::Question { received, skipped: Skip::Never, .. } => vec![received],
+            Self::Question { received, skipped: Skip::To(skipped), .. } => vec![received, skipped],
             Self::GoTo { exits, .. } => exits.iter_mut().collect(),
             Self::Answer(_) | Self::Team | Self::SubEnd { .. } => Vec::new(),
         }
@@ -275,7 +279,7 @@ impl BlockKind {
             Self::Start { .. }
             | Self::Message { .. }
             | Self::Answer(_)
-            | Self::AskId { .. }
+            | Self::Question { .. }
             | Self::Team
             | Self::Mark { .. }
             | Self::GoTo { .. }
@@ -286,11 +290,46 @@ impl BlockKind {
     /// Le visiteur s'y arrête (le formulaire compris) ; les autres blocs sont traversés.
     pub fn is_screen(&self) -> bool {
         match self {
-            Self::Buttons { .. } | Self::Answer(_) | Self::AskId { .. } | Self::Team => true,
+            Self::Buttons { .. } | Self::Answer(_) | Self::Question { .. } | Self::Team => true,
             Self::Start { .. } | Self::Message { .. } | Self::Mark { .. } | Self::GoTo { .. } | Self::SubEnd { .. } => {
                 false
             }
         }
+    }
+
+    /// Demande une donnée au visiteur.
+    pub fn asks(&self) -> bool {
+        match self {
+            Self::Question { .. } => true,
+            Self::Start { .. }
+            | Self::Message { .. }
+            | Self::Buttons { .. }
+            | Self::Answer(_)
+            | Self::Team
+            | Self::Mark { .. }
+            | Self::GoTo { .. }
+            | Self::SubEnd { .. } => false,
+        }
+    }
+
+    /// Texte propre du bloc, qui peut citer des réponses du visiteur.
+    pub fn text(&self) -> Option<&Texts<Message>> {
+        match self {
+            Self::Message { text, .. } | Self::Buttons { text, .. } | Self::Question { text, .. } => Some(text),
+            Self::Start { .. }
+            | Self::Answer(_)
+            | Self::Team
+            | Self::Mark { .. }
+            | Self::GoTo { .. }
+            | Self::SubEnd { .. } => None,
+        }
+    }
+
+    /// Questions dont le texte du bloc cite la réponse, toutes langues confondues.
+    pub fn cited(&self) -> BTreeSet<BlockId> {
+        let texts = self.text().map_or(&[][..], Texts::entries);
+        let pieces = texts.iter().flat_map(|(_, text)| text.pieces());
+        pieces.filter_map(|piece| if let Piece::Answer(id) = piece { Some(id) } else { None }).collect()
     }
 
     /// Réponse de la bibliothèque que le bloc cite.
@@ -300,7 +339,7 @@ impl BlockKind {
             Self::Start { .. }
             | Self::Message { .. }
             | Self::Buttons { .. }
-            | Self::AskId { .. }
+            | Self::Question { .. }
             | Self::Team
             | Self::Mark { .. }
             | Self::GoTo { .. }
@@ -316,7 +355,7 @@ impl BlockKind {
             | Self::Message { .. }
             | Self::Buttons { .. }
             | Self::Answer(_)
-            | Self::AskId { .. }
+            | Self::Question { .. }
             | Self::Team
             | Self::Mark { .. }
             | Self::SubEnd { .. } => None,
@@ -338,20 +377,29 @@ pub struct Flow {
     pub blocks: Vec<Block>,
 }
 
-/// Taille des chemins d'un parcours, du Début à une fin, sous-parcours dépliés : le plus d'écrans et le plus de blocs,
-/// chacun sur son propre chemin. Une sortie sans suite montre le formulaire sans compter d'écran (constat « prêt »).
+/// Taille des chemins d'un parcours, du Début à une fin, sous-parcours dépliés : le plus d'écrans, de blocs et de
+/// questions, chacun sur son propre chemin. Une sortie sans suite montre le formulaire sans compter d'écran (constat « prêt »).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Depth {
     pub screens: usize,
     pub blocks: usize,
+    pub questions: usize,
 }
 
 impl Depth {
     fn plus(self, other: Self) -> Self {
-        Self { screens: self.screens + other.screens, blocks: self.blocks + other.blocks }
+        Self {
+            screens: self.screens + other.screens,
+            blocks: self.blocks + other.blocks,
+            questions: self.questions + other.questions,
+        }
     }
     fn max(self, other: Self) -> Self {
-        Self { screens: self.screens.max(other.screens), blocks: self.blocks.max(other.blocks) }
+        Self {
+            screens: self.screens.max(other.screens),
+            blocks: self.blocks.max(other.blocks),
+            questions: self.questions.max(other.questions),
+        }
     }
 }
 
@@ -369,6 +417,7 @@ impl Graph {
         }
         let mut owner: BTreeMap<BlockId, FlowId> = BTreeMap::new();
         let mut kinds: BTreeMap<FlowId, &FlowKind> = BTreeMap::new();
+        let mut names = BTreeSet::new();
         let mut default_seen = false;
         for flow in &flows {
             if kinds.insert(flow.id, &flow.kind).is_some() {
@@ -380,6 +429,11 @@ impl Graph {
             for block in &flow.blocks {
                 if owner.insert(block.id, flow.id).is_some() {
                     return Err(GraphError::DuplicateBlock(block.id));
+                }
+                if let BlockKind::Question { name, .. } = &block.kind
+                    && !names.insert(name.as_str().to_lowercase())
+                {
+                    return Err(GraphError::AnswerName(block.id));
                 }
             }
             let starts = flow.blocks.iter().filter(|b| matches!(b.kind, BlockKind::Start { .. })).count();
@@ -420,6 +474,9 @@ impl Graph {
         for flow in flows.iter().filter(|f| !matches!(f.kind, FlowKind::Sub { .. })) {
             depths.push((flow.id, depth(flow, &depths)?));
         }
+        if let Some(call) = asked::asked(&flows).twice {
+            return Err(GraphError::QuestionTwice(call));
+        }
         Ok(Self { flows, depths })
     }
 
@@ -432,6 +489,11 @@ impl Graph {
 
     pub fn flows(&self) -> &[Flow] {
         &self.flows
+    }
+
+    /// Questions qu'un visiteur a pu lire avant chaque bloc atteint depuis le Début de son parcours.
+    pub(super) fn asked_before(&self) -> BTreeMap<BlockId, BTreeSet<BlockId>> {
+        asked::asked(&self.flows).before
     }
 
     pub fn depth(&self, flow: FlowId) -> Option<Depth> {
@@ -476,7 +538,7 @@ fn check_block(
         | BlockKind::Start { .. }
         | BlockKind::Message { .. }
         | BlockKind::Answer(_)
-        | BlockKind::AskId { .. }
+        | BlockKind::Question { .. }
         | BlockKind::Team
         | BlockKind::Mark { .. } => {}
     }
@@ -494,17 +556,8 @@ fn check_block(
     Ok(())
 }
 
-/// Plus longue marche depuis le Début, par tri topologique (Kahn) sur tout le parcours : un bloc qui reste non traité est
-/// sur une boucle ; un bloc non atteint ne compte pas (constat « prêt »). Un « Aller à » compte pour la plus longue
-/// marche du sous-parcours sans son Début (un bloc sans écran s'il manque), quelle que soit la sortie suivie : prudent.
-fn depth(flow: &Flow, subs: &[(FlowId, Depth)]) -> Result<Depth, GraphError> {
-    let weight = |kind: &BlockKind| {
-        let sub = kind.called().and_then(|target| subs.iter().find(|(id, _)| *id == target));
-        match sub {
-            Some((_, d)) => Depth { screens: d.screens, blocks: d.blocks.saturating_sub(1).max(1) },
-            None => Depth { screens: usize::from(kind.is_screen()), blocks: 1 },
-        }
-    };
+/// Blocs dans l'ordre des liens (tri topologique de Kahn), non atteints compris ; `None` s'il reste une boucle.
+fn order(flow: &Flow) -> Option<Vec<&Block>> {
     let by_id: BTreeMap<BlockId, &Block> = flow.blocks.iter().map(|b| (b.id, b)).collect();
     let mut incoming: BTreeMap<BlockId, usize> = flow.blocks.iter().map(|b| (b.id, 0)).collect();
     for target in flow.blocks.iter().flat_map(|b| b.kind.exits()).flatten() {
@@ -512,38 +565,53 @@ fn depth(flow: &Flow, subs: &[(FlowId, Depth)]) -> Result<Depth, GraphError> {
             *n += 1;
         }
     }
-    let mut best: BTreeMap<BlockId, Depth> = flow.blocks.first().map(|b| (b.id, weight(&b.kind))).into_iter().collect();
     let mut ready: Vec<&Block> = flow.blocks.iter().filter(|b| incoming.get(&b.id) == Some(&0)).collect();
-    let (mut done, mut deepest) = (0, Depth { screens: 0, blocks: 0 });
+    let mut sorted = Vec::new();
+    // Chaque bloc n'entre qu'une fois : au départ, ou quand son dernier lien entrant est compté.
     while let Some(block) = ready.pop() {
-        done += 1;
-        if done > flow.blocks.len() {
-            return Err(GraphError::Cycle(flow.id));
-        }
-        let here = best.get(&block.id).copied();
-        deepest = here.map_or(deepest, |here| deepest.max(here));
+        sorted.push(block);
         for target in block.kind.exits().into_iter().flatten() {
-            let Some(next) = by_id.get(&target).copied() else { continue };
-            if let Some(here) = here {
-                let reach = here.plus(weight(&next.kind));
-                best.entry(target).and_modify(|d| *d = (*d).max(reach)).or_insert(reach);
-            }
             if let Some(n) = incoming.get_mut(&target) {
                 *n = n.saturating_sub(1);
                 if *n == 0 {
-                    ready.push(next);
+                    ready.extend(by_id.get(&target));
                 }
             }
         }
     }
-    if done < flow.blocks.len() {
-        return Err(GraphError::Cycle(flow.id));
+    (sorted.len() == flow.blocks.len()).then_some(sorted)
+}
+
+/// Plus longue marche depuis le Début ; un bloc non atteint ne compte pas (constat « prêt »). Un « Aller à » compte pour la
+/// plus longue marche du sous-parcours sans son Début (un bloc sans écran s'il manque), quelle que soit la sortie suivie :
+/// prudent.
+fn depth(flow: &Flow, subs: &[(FlowId, Depth)]) -> Result<Depth, GraphError> {
+    let weight = |kind: &BlockKind| {
+        let sub = kind.called().and_then(|target| subs.iter().find(|(id, _)| *id == target));
+        match sub {
+            Some((_, d)) => Depth { blocks: d.blocks.saturating_sub(1).max(1), ..*d },
+            None => Depth { screens: usize::from(kind.is_screen()), blocks: 1, questions: usize::from(kind.asks()) },
+        }
+    };
+    // Le plus long chemin jusqu'à chaque bloc atteint, ce bloc non compté.
+    let zero = Depth { screens: 0, blocks: 0, questions: 0 };
+    let mut before: BTreeMap<BlockId, Depth> = flow.blocks.first().map(|b| (b.id, zero)).into_iter().collect();
+    let mut deepest = zero;
+    for block in order(flow).ok_or(GraphError::Cycle(flow.id))? {
+        let Some(here) = before.get(&block.id).map(|d| d.plus(weight(&block.kind))) else { continue };
+        deepest = deepest.max(here);
+        for target in block.kind.exits().into_iter().flatten() {
+            before.entry(target).and_modify(|d| *d = (*d).max(here)).or_insert(here);
+        }
     }
     if deepest.screens > limits::BOT_PATH_SCREENS_MAX {
         return Err(GraphError::TooManyScreens(flow.id));
     }
     if deepest.blocks > limits::BOT_PATH_BLOCKS_MAX {
         return Err(GraphError::TooManyPathBlocks(flow.id));
+    }
+    if deepest.questions > limits::BOT_PATH_QUESTIONS_MAX {
+        return Err(GraphError::TooManyQuestions(flow.id));
     }
     Ok(deepest)
 }

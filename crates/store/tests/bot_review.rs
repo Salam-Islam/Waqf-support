@@ -3,7 +3,7 @@
 //! inventés.
 
 use domain::authz::{CanEditBot, can_edit_bot};
-use domain::bot::graph::{BlockId, BlockKind, Button, FlowId, GraphDraft, GraphOp};
+use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, Button, FlowId, GraphDraft, GraphOp, Skip};
 use domain::bot::graph_ready::{GraphCode as Code, GraphFinding as Finding, GraphPlace as Place};
 use domain::bot::{Label, Level, Message, Texts};
 use domain::response::AllowedLinks;
@@ -218,8 +218,8 @@ async fn ac_p5_t3_review_digest_follows_content() -> R {
     let removed = GraphOp::RemoveBlock { id: BlockId::new(5)? };
     bot::apply(&mut conn, &editor()?, op(4)?, 2, removed, now()?).await?;
     changed(&pool).await?;
-    // L'empreinte suit le format 2 du fichier d'échange : un nouveau format change aussi l'étiquette de l'encodage.
-    assert_eq!(kb::bot_format::GRAPH_FORMAT, 2);
+    // L'empreinte suit le format 3 du fichier d'échange : un nouveau format change aussi l'étiquette de l'encodage.
+    assert_eq!(kb::bot_format::GRAPH_FORMAT, 3);
     Ok(())
 }
 
@@ -288,10 +288,10 @@ async fn ac_p5_t3_review_dates_late_translations() -> R {
     Ok(())
 }
 
-/// Un bloc Marquer n'est prêt qu'avec une étiquette active du catalogue ; une demande d'identifiant attend la liste de
-/// la configuration du serveur (P5-T10), vide jusque-là.
+/// Un bloc Marquer n'est prêt qu'avec une étiquette active du catalogue ; une question attend sa page
+/// (P5-T15c).
 #[tokio::test]
-async fn ac_p5_t3_review_checks_tags_and_prompts() -> R {
+async fn ac_p5_t3_review_checks_tags_and_questions() -> R {
     const TAG: &str = "0193b5f0-0000-7000-8000-0000000000b1";
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, &plan(R2, "Connexion")?).await?;
@@ -312,10 +312,24 @@ async fn ac_p5_t3_review_checks_tags_and_prompts() -> R {
     assert_eq!((errors(&active), active.digest.is_some()), (vec![], true));
     sqlx::query("UPDATE tags SET archived_at = now() WHERE id = $1::uuid").bind(TAG).execute(&pool).await?;
     assert_eq!(errors(&review(&pool, &["fr", "en"], &allowed()?).await?), refused);
-    let prompt = domain::bot::graph::PromptCode::parse("numero")?;
-    let ask = BlockKind::AskId { prompt, received: Some(id(2)?), skipped: Some(id(2)?) };
-    bot::apply(&mut conn, &editor()?, op(4)?, 2, GraphOp::SetBlock { id: id(6)?, kind: ask }, now()?).await?;
-    let unknown = review(&pool, &["fr", "en"], &allowed()?).await?;
-    assert_eq!((errors(&unknown), unknown.digest), (vec![(Code::UnknownPrompt, Place::Block(id(6)?))], None));
+    // Une question sans intitulé n'est pas prête ; écrite, elle attend encore la page qui saura la poser (P5-T15c).
+    let ask = |text: Texts<Message>| {
+        let kind = BlockKind::Question {
+            name: AnswerName::parse("Numéro")?,
+            answer: AnswerKind::Identifier,
+            text,
+            fallback: Texts::new(vec![])?,
+            received: Some(id(2)?),
+            skipped: Skip::Never,
+        };
+        Ok::<_, Box<dyn std::error::Error>>(GraphOp::SetBlock { id: id(6)?, kind })
+    };
+    bot::apply(&mut conn, &editor()?, op(4)?, 2, ask(Texts::new(vec![])?)?, now()?).await?;
+    let untitled = review(&pool, &["fr"], &allowed()?).await?;
+    assert_eq!((errors(&untitled), untitled.digest), (vec![(Code::MissingText, Place::Block(id(6)?))], None));
+    let title = testkit::bot::message(&[loc("fr")?], "Quel numéro ?")?;
+    bot::apply(&mut conn, &editor()?, op(5)?, 3, ask(title)?, now()?).await?;
+    let asked = review(&pool, &["fr"], &allowed()?).await?;
+    assert_eq!((errors(&asked), asked.digest), (vec![], None));
     Ok(())
 }

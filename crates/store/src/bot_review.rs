@@ -59,7 +59,8 @@ pub struct Review {
     /// Révision des changements en attente relue : la mise en ligne la redemande (une seule de deux simultanées).
     pub revision: u64,
     pub findings: Vec<GraphFinding>,
-    /// `None` tant qu'une erreur bloque la mise en ligne.
+    /// `None` tant qu'une erreur bloque la mise en ligne, ou qu'une question ou une réponse citée attend son écran
+    /// (P5-T15c) : aucun constat ne le dit alors.
     pub digest: Option<ContentDigest>,
     /// Réponses dont la traduction est en retard (V3) : un conseil, jamais un blocage ; `None` si l'âge n'a pas pu être
     /// lu (texte stocké abîmé hors de ce que montre le bot). Les textes courts du graphe n'ont pas de date par langue.
@@ -96,9 +97,10 @@ pub async fn review(
     Ok(Review { revision: draft.revision(), findings, digest, late })
 }
 
-/// Étiquette de l'encodage de l'empreinte : le fichier d'échange canonique du format 2. Changer de format ou de mise en
+/// Étiquettes de l'encodage de l'empreinte : le fichier d'échange canonique, une par format. Changer de format ou de mise en
 /// page change l'étiquette, et l'ancien encodage reste disponible pour recalculer l'empreinte des versions existantes.
-const ENCODING: &[u8] = b"waqf-bot-content/format-2\n";
+const ENCODING: &[u8] = b"waqf-bot-content/format-3\n";
+const OLD_ENCODING: &[u8] = b"waqf-bot-content/format-2\n";
 
 /// Ce qu'une version garde de ce graphe prêt (`NotReady` sinon) et son empreinte ; un parcours dont la page dépasse
 /// `BOT_TABLE_MAX_BYTES` dans une langue servie est refusé ici, à la relecture comme à la mise en ligne.
@@ -132,7 +134,8 @@ fn content(
 /// Empreinte du contenu à partir des langues servies et des octets du fichier d'échange (ceux de `bot_versions.texts`).
 pub(crate) fn content_of(served: &[&str], texts: &[u8]) -> ContentDigest {
     let mut hash = Sha256::new();
-    hash.update(ENCODING);
+    let old = bot_format::graph_format(texts) == Some(bot_format::OLD_GRAPH_FORMAT);
+    hash.update(if old { OLD_ENCODING } else { ENCODING });
     for code in served {
         hash.update(code.as_bytes());
         hash.update(b",");
@@ -147,7 +150,7 @@ type Text = (String, String, String, Vec<String>, Vec<String>);
 
 /// Ce que « prêt » lit à côté du graphe : langues servies, état de chaque réponse citée, étiquettes actives posées par
 /// un bloc Marquer ; avec, pour les réponses que le bot peut montrer, leur texte commun dans les langues servies. Les
-/// demandes d'identifiant et les pages autorisées viendront de la configuration du serveur (P5-T10) : aucune d'ici là,
+/// pages autorisées viendront de la configuration du serveur (P5-T10) : aucune d'ici là,
 /// un graphe qui en cite n'est donc pas prêt.
 async fn library(
     conn: &mut PgConnection,
@@ -163,7 +166,7 @@ async fn library(
             BlockKind::Start { .. }
             | BlockKind::Message { .. }
             | BlockKind::Buttons { .. }
-            | BlockKind::AskId { .. }
+            | BlockKind::Question { .. }
             | BlockKind::Team
             | BlockKind::GoTo { .. }
             | BlockKind::SubEnd { .. } => {}
@@ -230,7 +233,7 @@ async fn library(
         uses.push((id, state));
         cited.push(CitedResponse { id, title, official, texts: kept });
     }
-    let state = Served { locales: served.to_vec(), responses: uses, prompts: Vec::new(), pages: Vec::new(), tags };
+    let state = Served { locales: served.to_vec(), responses: uses, pages: Vec::new(), tags };
     Ok((state, cited))
 }
 
@@ -440,7 +443,7 @@ pub(crate) struct NewVersion<'a> {
     pub(crate) note: &'a str,
 }
 
-/// Ce que la version garde, octet pour octet : langues servies et fichier d'échange au format 2 (graphe et
+/// Ce que la version garde, octet pour octet : langues servies et fichier d'échange (graphe et
 /// copie des textes).
 pub(crate) struct Stored {
     pub(crate) languages: Vec<String>,

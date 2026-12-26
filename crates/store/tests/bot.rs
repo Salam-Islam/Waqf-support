@@ -280,7 +280,7 @@ async fn ac_p5_t3_draft_size_bounded() -> R {
     Ok(())
 }
 
-/// Brouillon au format 2 : le graphe et ses deux compteurs se relisent à l'identique, même après le retrait du bloc et
+/// Brouillon : le graphe et ses deux compteurs se relisent à l'identique, même après le retrait du bloc et
 /// du parcours les plus récents (identifiants jamais rendus) ; un autre format ou un compteur en retard est illisible.
 #[tokio::test]
 async fn ac_p5_t3_graph_draft_roundtrip() -> R {
@@ -313,7 +313,7 @@ async fn ac_p5_t3_graph_draft_roundtrip() -> R {
     for (sql, back) in [
         ("UPDATE bot_draft SET next_id = 4", "UPDATE bot_draft SET next_id = 11"),
         ("UPDATE bot_draft SET next_flow = 1", "UPDATE bot_draft SET next_flow = 6"),
-        ("UPDATE bot_draft SET format = 3", "UPDATE bot_draft SET format = 2"),
+        ("UPDATE bot_draft SET format = 4", "UPDATE bot_draft SET format = 3"),
     ] {
         sqlx::query(sql).execute(&pool).await?;
         assert_eq!(bot::draft(&mut conn).await, Err(BotStoreError::Corrupt), "{sql}");
@@ -322,6 +322,32 @@ async fn ac_p5_t3_graph_draft_roundtrip() -> R {
     assert_eq!(bot::draft(&mut conn).await?, Some(left));
     let old = "UPDATE bot_draft SET format = 1";
     assert_eq!(as_role(&mut conn, "app_rw", old).await?, Some(CHECK_VIOLATION.to_string()));
+    Ok(())
+}
+
+/// Un brouillon du format d'avant (P5-T15b) se relit : son identifiant demandé est devenu une question à écrire ; le premier
+/// geste le réécrit au format du jour, colonne et fichier ensemble.
+#[tokio::test]
+async fn ac_p5_t15_old_draft_rewritten_by_next_gesture() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let kb = editor(&pool, KB).await?;
+    let mut conn = pool.acquire().await?;
+    bot::start(&mut conn, &kb, op(1)?, &plan()?, now()?).await?;
+    let plan = r#"{"format":2,"flows":[{"id":1,"name":"Accueil","kind":"default","blocks":[{"id":1,"type":"start","next":2},
+        {"id":2,"type":"ask_id","prompt":"numero","received":3,"skipped":null},{"id":3,"type":"team"}]}],"responses":[]}"#;
+    sqlx::query("UPDATE bot_draft SET format = 2, plan = $1").bind(plan).execute(&pool).await?;
+    let read = bot::draft(&mut conn).await?.ok_or("brouillon")?;
+    let asks =
+        |draft: &GraphDraft| draft.graph().flows().iter().flat_map(|f| &f.blocks).filter(|b| b.kind.asks()).count();
+    assert_eq!(asks(&read), 1);
+    let link = GraphOp::Link { from: BlockId::new(2)?, exit: 1, to: Some(BlockId::new(3)?) };
+    let done = bot::apply(&mut conn, &kb, op(2)?, 0, link, now()?).await?;
+    assert_eq!((asks(&done), bot::draft(&mut conn).await?), (1, Some(done)));
+    let stored: (i32, bool) =
+        sqlx::query_as("SELECT format, starts_with(plan, E'{\\n  \"format\": 3,') FROM bot_draft")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(stored, (3, true));
     Ok(())
 }
 

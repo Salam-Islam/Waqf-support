@@ -1,4 +1,4 @@
-//! Stockage du bot (P5-T3a et P5-T3e, BOT §5) : changements en attente (une ligne, graphe au format 2 du fichier
+//! Stockage du bot (P5-T3a et P5-T3e, BOT §5) : changements en attente (une ligne, graphe au format du fichier
 //! d'échange sans réponses), gestes depuis la version en ligne, pointeur. Chaque geste est décidé par `GraphDraft::decide`,
 //! puis écrit avec son code et sa cible dans la même transaction ; un geste rejoué (même identifiant) n'a pas de second
 //! effet ; une révision périmée est refusée sans rien écraser. Chaque geste exige `CanEditBot` (D10) ; la clé d'accès
@@ -7,7 +7,7 @@
 use domain::authz::CanEditBot;
 use domain::bot::graph::{Graph, GraphDraft, GraphOp, GraphOpError};
 use domain::{AgentId, BotOpId, ResponseId, Timestamp, limits};
-use kb::bot_format::{self, FormatError, GRAPH_FORMAT};
+use kb::bot_format::{self, FormatError, GRAPH_FORMAT, OLD_GRAPH_FORMAT};
 use sqlx::{Connection, PgConnection};
 
 use crate::bot_exchange::FileDigest;
@@ -160,7 +160,8 @@ pub(crate) async fn draft_locked(conn: &mut PgConnection) -> Result<GraphDraft, 
 fn read(
     (format, revision, next_block, next_flow, plan): (i32, i64, i64, i64, String),
 ) -> Result<GraphDraft, BotStoreError> {
-    if u32::try_from(format).ok() != Some(GRAPH_FORMAT) {
+    // Un brouillon du format d'avant se relit ; le geste suivant le réécrit au format du jour.
+    if !u32::try_from(format).is_ok_and(|f| (OLD_GRAPH_FORMAT..=GRAPH_FORMAT).contains(&f)) {
         return Err(BotStoreError::Corrupt);
     }
     let graph = bot_format::read_graph_plan(plan.as_bytes()).map_err(|_| BotStoreError::Corrupt)?;
@@ -293,7 +294,8 @@ pub(crate) async fn applied(
     let revision = i64::try_from(after.revision()).map_err(|_| BotStoreError::Edit(GraphOpError::Exhausted))?;
     sqlx::query(
         "UPDATE bot_draft SET revision = $1, next_id = $2, next_flow = $3, plan = $4, updated_by = $5::uuid,
-                updated_at = to_timestamp(0) + ($6 / 1000000) * interval '1 second' + ($6 % 1000000) * interval '1 microsecond'
+                updated_at = to_timestamp(0) + ($6 / 1000000) * interval '1 second' + ($6 % 1000000) * interval '1 microsecond',
+                format = $7
          WHERE id = 1",
     )
     .bind(revision)
@@ -302,6 +304,7 @@ pub(crate) async fn applied(
     .bind(plan_json(after.graph())?)
     .bind(editor.agent().as_uuid().to_string())
     .bind(now.as_unix_micros())
+    .bind(i32::try_from(GRAPH_FORMAT).map_err(|_| BotStoreError::Corrupt)?)
     .execute(&mut *tx)
     .await?;
     let step = Step { author: editor.agent(), op, revision, code, target, file: None, previous: Some(previous), now };
@@ -364,7 +367,7 @@ pub(crate) async fn import(tx: &mut PgConnection, ask: &Import<'_>, now: Timesta
             "INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at)
              VALUES (1, $1, $2, $3, $4, $5, $6::uuid,
                      to_timestamp(0) + ($7 / 1000000) * interval '1 second' + ($7 % 1000000) * interval '1 microsecond')
-             ON CONFLICT (id) DO UPDATE SET revision = excluded.revision, next_id = excluded.next_id,
+             ON CONFLICT (id) DO UPDATE SET format = excluded.format, revision = excluded.revision, next_id = excluded.next_id,
                next_flow = excluded.next_flow, plan = excluded.plan, updated_by = excluded.updated_by,
                updated_at = excluded.updated_at",
         )

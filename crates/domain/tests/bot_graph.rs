@@ -2,11 +2,24 @@
 //! peut pas être construit, quel que soit le chemin (écran, requête forgée, import). Textes inventés.
 
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, Channel, Depth, Flow, FlowId, FlowKind, Graph, GraphError, PathPrefix,
-    PromptCode, Trigger,
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Depth, Flow, FlowId, FlowKind, Graph,
+    GraphError, PathPrefix, Skip, Trigger,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId, TagId, limits};
+
+/// Question d'un texte court, sans intitulé ni mot de remplacement.
+#[cfg(test)]
+fn question(name: &str, received: Option<BlockId>, skipped: Option<BlockId>) -> BlockKind {
+    BlockKind::Question {
+        name: AnswerName::parse(name).unwrap(),
+        answer: AnswerKind::ShortText,
+        text: Texts::new(vec![]).unwrap(),
+        fallback: Texts::new(vec![]).unwrap(),
+        received,
+        skipped: Skip::To(skipped),
+    }
+}
 
 #[cfg(test)]
 fn fr() -> Locale {
@@ -114,7 +127,7 @@ fn ac_p5_t1_graph_cross_flow_link_refused() {
 
 #[cfg(test)]
 fn depth(screens: usize, blocks: usize) -> Depth {
-    Depth { screens, blocks }
+    Depth { screens, blocks, questions: 0 }
 }
 
 /// Un sous-parcours 9 fait d'un Début (100), de messages et d'une fin : `len` blocs.
@@ -181,10 +194,13 @@ fn ac_p5_t15_path_counts_screens() {
     let mut long = menus(1, 11, BlockKind::Mark { tag, next: Some(b(14)) });
     long.extend([message(14, Some(15)), team(15)]);
     assert_eq!(graph(long), Ok(Some(depth(12, 15))));
-    // Réponse et demande d'identifiant sont des écrans.
+    // Réponse et question sont des écrans.
     let answer = BlockKind::Answer(domain::ResponseId::parse("0193b5f0-0000-7000-8000-000000000001").unwrap());
-    let ask = BlockKind::AskId { prompt: PromptCode::parse("numero").unwrap(), received: Some(b(3)), skipped: None };
-    assert_eq!(graph(vec![start(1, 2), block(2, ask), block(3, answer)]), Ok(Some(depth(2, 3))));
+    let ask = question("Numéro", Some(b(3)), None);
+    assert_eq!(
+        graph(vec![start(1, 2), block(2, ask), block(3, answer)]),
+        Ok(Some(Depth { questions: 1, ..depth(2, 3) }))
+    );
     // La plus longue marche en écrans et celle en blocs peuvent être deux chemins différents : chacune a sa borne.
     let forked = vec![
         start(1, 2),
@@ -370,31 +386,19 @@ fn ac_p5_t1_graph_trigger_and_blocks_parsed() {
     assert!(Graph::new(vec![flow(1, languages(limits::BOT_LANGUAGES_MAX), chain(1, 2))]).is_ok());
     let many = Graph::new(vec![flow(1, languages(limits::BOT_LANGUAGES_MAX + 1), chain(1, 2))]);
     assert_eq!(many, Err(GraphError::Trigger(f(1))));
-    // Identifiant demandé : code de la liste fermée de la configuration ; Réponse et Marquer.
-    assert_eq!(PromptCode::parse("numero_mosquee").unwrap().as_str(), "numero_mosquee");
-    assert!(PromptCode::parse(&"a".repeat(limits::BOT_PROMPT_CODE_MAX_CHARS)).is_ok());
-    for bad in ["", "Numero", "numéro", &"a".repeat(33)] {
-        assert!(PromptCode::parse(bad).is_err(), "{bad}");
-    }
+    // Question, Réponse et Marquer.
     let response = ResponseId::parse("0193b5f0-0000-7000-8000-0000000000a1").unwrap();
     let tag = TagId::parse("0193b5f0-0000-7000-8000-0000000000b1").unwrap();
     let blocks = vec![
         start(1, 2),
         block(2, BlockKind::Mark { tag, next: Some(b(3)) }),
-        block(
-            3,
-            BlockKind::AskId {
-                prompt: PromptCode::parse("numero").unwrap(),
-                received: Some(b(4)),
-                skipped: Some(b(5)),
-            },
-        ),
+        block(3, question("Numéro", Some(b(4)), Some(b(5)))),
         block(4, BlockKind::Answer(response)),
         team(5),
     ];
     let graph = Graph::new(vec![flow(1, site(), blocks)]).unwrap();
     assert_eq!(graph.flows().len(), 1);
-    assert_eq!(graph.depth(f(1)), Some(depth(2, 4)));
+    assert_eq!(graph.depth(f(1)), Some(Depth { questions: 1, ..depth(2, 4) }));
     // Identifiants : zéro refusé.
     assert!(BlockId::new(0).is_err() && FlowId::new(0).is_err());
 }

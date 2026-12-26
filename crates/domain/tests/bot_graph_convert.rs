@@ -170,8 +170,7 @@ fn ac_p5_t1_graph_convert_ready_stays_ready() {
     let answers = responses(&plan);
     assert!(ready(&plan, &served, &answers).is_ok());
     let graph = from_outline(&plan, Label::parse("Parcours").unwrap()).unwrap().graph().clone();
-    let s =
-        Served { locales: served.clone(), responses: answers.clone(), prompts: vec![], pages: vec![], tags: vec![] };
+    let s = Served { locales: served.clone(), responses: answers.clone(), pages: vec![], tags: vec![] };
     assert_eq!(check_graph(&graph, &s), []);
     // Une réponse archivée reste une erreur des deux côtés.
     let mut broken = answers;
@@ -281,7 +280,7 @@ proptest! {
         same_walk(&plan, &graph);
         let served = vec![fr(), ar()];
         let answers = responses(&plan);
-        let s = Served { locales: served.clone(), responses: answers.clone(), prompts: vec![], pages: vec![], tags: vec![] };
+        let s = Served { locales: served.clone(), responses: answers.clone(), pages: vec![], tags: vec![] };
         let graph_errors = check_graph(&graph, &s).iter().any(|f| f.level == Level::Error);
         prop_assert_eq!(graph_errors, ready(&plan, &served, &answers).is_err());
     }

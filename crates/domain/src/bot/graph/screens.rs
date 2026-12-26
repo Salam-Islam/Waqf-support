@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use super::walk::{Arrival, At, Origin, Screen, Tap, start, step};
 use super::{Block, BlockId, BlockKind, FlowId, Graph};
-use crate::bot::{Message, Texts};
+use crate::bot::{Message, Piece, Texts};
 use crate::response::ResponseText;
 use crate::richtext::{self, Inline, Line, authored_blocks};
 use crate::{Locale, ResponseId, limits};
@@ -79,7 +79,8 @@ impl Screens {
 pub enum ScreensError {
     #[error("parcours inconnu ou sous-parcours")]
     NoFlow,
-    /// Texte absent dans cette langue, réponse absente, ou demande d'identifiant (elle attend la configuration du serveur).
+    /// Texte absent dans cette langue, réponse absente, ou question au visiteur et réponse citée, que la page ne
+    /// sait pas encore montrer (P5-T15c).
     #[error("bloc {0:?} impossible à montrer")]
     Unshowable(BlockId),
     /// Plus de `BOT_TABLE_MAX_BYTES`.
@@ -125,10 +126,8 @@ pub fn screens<'a>(
     // Finit : chaque écran pèse au moins `VIEW`, et le poids est borné.
     while let Some((screen, passed)) = found.order.get(views.len()).cloned() {
         let here = views.len();
-        let said = |id: &BlockId| {
-            let text = message(*id).and_then(|text| text.get(locale));
-            text.map(|text| text.as_str().to_owned()).ok_or(ScreensError::Unshowable(*id))
-        };
+        let said =
+            |id: &BlockId| message(*id).and_then(|text| plain(text, *locale)).ok_or(ScreensError::Unshowable(*id));
         let said = passed.iter().map(said).collect::<Result<Vec<_>, _>>()?;
         let labels = match screen {
             Screen::Block(At { block, .. }) => labels(&blocks, block, *locale)?,
@@ -174,6 +173,13 @@ pub fn screens<'a>(
     Ok(Screens { views, weight })
 }
 
+/// Texte sans réponse citée : la citation ne doit jamais s'afficher telle quelle.
+fn plain(text: &Texts<Message>, locale: Locale) -> Option<String> {
+    let text = text.get(&locale)?;
+    let cites = text.pieces().iter().any(|piece| matches!(piece, Piece::Answer(_)));
+    (!cites).then(|| text.as_str().to_owned())
+}
+
 /// Texte d'un bloc traversé, montré avec l'écran qui suit.
 fn said(kind: &BlockKind) -> Option<&Texts<Message>> {
     match kind {
@@ -181,7 +187,7 @@ fn said(kind: &BlockKind) -> Option<&Texts<Message>> {
         BlockKind::Start { .. }
         | BlockKind::Buttons { .. }
         | BlockKind::Answer(_)
-        | BlockKind::AskId { .. }
+        | BlockKind::Question { .. }
         | BlockKind::Team
         | BlockKind::Mark { .. }
         | BlockKind::GoTo { .. }
@@ -202,11 +208,11 @@ fn body<'a>(
     answer: impl Fn(ResponseId) -> Option<&'a ResponseText>,
 ) -> Option<Body> {
     match &blocks.get(&id)?.kind {
-        BlockKind::Buttons { text, .. } => Some(Body::Question(text.get(&locale)?.as_str().to_owned())),
+        BlockKind::Buttons { text, .. } => plain(text, locale).map(Body::Question),
         BlockKind::Answer(id) => Some(Body::Answer(authored_blocks(&answer(*id)?.authored()))),
         BlockKind::Start { .. }
         | BlockKind::Message { .. }
-        | BlockKind::AskId { .. }
+        | BlockKind::Question { .. }
         | BlockKind::Team
         | BlockKind::Mark { .. }
         | BlockKind::GoTo { .. }

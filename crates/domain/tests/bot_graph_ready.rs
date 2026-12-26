@@ -3,7 +3,8 @@
 
 use domain::bot::graph::walk::{Origin, Screen};
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger, compile,
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix,
+    Skip, Trigger, compile,
 };
 use domain::bot::graph_ready::{GraphCode, GraphPlace, Served, check_graph, ready_graph};
 use domain::bot::{Label, Level, Message, ResponseUse, Texts};
@@ -11,6 +12,19 @@ use domain::{Locale, ResponseId, TagId, limits};
 use proptest::prelude::*;
 
 type Seen = (Level, GraphCode, GraphPlace, Option<Locale>);
+
+/// Question d'un texte court, sans mot de remplacement.
+#[cfg(test)]
+fn question(name: &str, received: Option<BlockId>, skipped: Option<BlockId>) -> BlockKind {
+    BlockKind::Question {
+        name: AnswerName::parse(name).unwrap(),
+        answer: AnswerKind::ShortText,
+        text: text("Laquelle ?"),
+        fallback: Texts::new(vec![]).unwrap(),
+        received,
+        skipped: Skip::To(skipped),
+    }
+}
 
 #[cfg(test)]
 fn fr() -> Locale {
@@ -95,7 +109,6 @@ fn served() -> Served {
     Served {
         locales: vec![fr()],
         responses: vec![(rid(1), ResponseUse::Usable { lengths: vec![(fr(), 40)] })],
-        prompts: vec![PromptCode::parse("numero").unwrap()],
         pages: vec![PathPrefix::parse("/aide").unwrap()],
         tags: vec![tag()],
     }
@@ -142,7 +155,7 @@ fn ac_p5_t1_graph_ready_links_and_reach() {
     // Un Début sans suite ; une suite d'« Aller à » non reliée ; une demande d'identifiant à moitié reliée.
     let empty = Graph::new(vec![flow(1, FlowKind::Default, vec![start(1, None)])]).unwrap();
     assert_eq!(seen(&empty, &served()), one(Level::Error, GraphCode::Unlinked, GraphPlace::Block(b(1))));
-    let ask = BlockKind::AskId { prompt: PromptCode::parse("numero").unwrap(), received: Some(b(3)), skipped: None };
+    let ask = question("Numéro", Some(b(3)), None);
     let blocks = vec![start(1, Some(2)), block(2, ask), block(3, BlockKind::Team)];
     let graph = Graph::new(vec![flow(1, FlowKind::Default, blocks)]).unwrap();
     assert_eq!(seen(&graph, &served()), one(Level::Error, GraphCode::Unlinked, GraphPlace::Block(b(2))));
@@ -213,37 +226,27 @@ fn ac_p5_t1_graph_ready_texts_and_responses() {
 }
 
 #[test]
-fn ac_p5_t1_graph_ready_prompts_and_pages() {
-    // Demande d'identifiant hors de la configuration ; préfixe de chemin hors des pages autorisées (par segment).
-    let ask = |code: &str| {
-        let kind =
-            BlockKind::AskId { prompt: PromptCode::parse(code).unwrap(), received: Some(b(12)), skipped: Some(b(12)) };
-        flow(2, FlowKind::Default, vec![start(10, Some(11)), block(11, kind), block(12, BlockKind::Team)])
-    };
+fn ac_p5_t1_graph_ready_pages() {
+    // Préfixe de chemin hors des pages autorisées (par segment).
+    let rest = || flow(2, FlowKind::Default, vec![start(10, Some(11)), block(11, BlockKind::Team)]);
     let main = |paths: &[&str]| flow(1, trigger(vec![], paths, vec![]), base(1));
-    let graph = Graph::new(vec![main(&["/aide/compte", "/blog"]), ask("inconnu")]).unwrap();
-    assert_eq!(
-        seen(&graph, &served()),
-        [
-            (Level::Error, GraphCode::PathNotAllowed, GraphPlace::Flow(f(1)), None),
-            (Level::Error, GraphCode::UnknownPrompt, GraphPlace::Block(b(11)), None),
-        ]
-    );
-    let graph = Graph::new(vec![main(&["/aidex"]), ask("numero")]).unwrap();
+    let graph = Graph::new(vec![main(&["/aide/compte", "/blog"]), rest()]).unwrap();
     assert_eq!(seen(&graph, &served()), one(Level::Error, GraphCode::PathNotAllowed, GraphPlace::Flow(f(1))));
-    let graph = Graph::new(vec![main(&["/aide", "/aide/compte"]), ask("numero")]).unwrap();
+    let graph = Graph::new(vec![main(&["/aidex"]), rest()]).unwrap();
+    assert_eq!(seen(&graph, &served()), one(Level::Error, GraphCode::PathNotAllowed, GraphPlace::Flow(f(1))));
+    let graph = Graph::new(vec![main(&["/aide", "/aide/compte"]), rest()]).unwrap();
     assert_eq!(seen(&graph, &served()), []);
     let mut s = served();
     s.pages = vec![PathPrefix::parse("/").unwrap()];
-    let graph = Graph::new(vec![main(&["/blog"]), ask("numero")]).unwrap();
+    let graph = Graph::new(vec![main(&["/blog"]), rest()]).unwrap();
     assert_eq!(seen(&graph, &s), []);
     s.pages.clear();
     assert_eq!(seen(&graph, &s), one(Level::Error, GraphCode::PathNotAllowed, GraphPlace::Flow(f(1))));
     // Une page autorisée terminée par « / » couvre ce qui est dessous, pas la page sans la barre.
     s.pages = vec![PathPrefix::parse("/aide/").unwrap()];
-    let graph = Graph::new(vec![main(&["/aide/compte"]), ask("numero")]).unwrap();
+    let graph = Graph::new(vec![main(&["/aide/compte"]), rest()]).unwrap();
     assert_eq!(seen(&graph, &s), []);
-    let graph = Graph::new(vec![main(&["/aide"]), ask("numero")]).unwrap();
+    let graph = Graph::new(vec![main(&["/aide"]), rest()]).unwrap();
     assert_eq!(seen(&graph, &s), one(Level::Error, GraphCode::PathNotAllowed, GraphPlace::Flow(f(1))));
 }
 

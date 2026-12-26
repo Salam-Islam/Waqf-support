@@ -13,6 +13,7 @@ use crate::bot_flow::{Node, NodeKind};
 use crate::limits;
 use crate::response::{ResponseError, check_chars, check_contact_details};
 use crate::{Locale, ResponseId, script};
+use graph::BlockId;
 use unicode_normalization::UnicodeNormalization;
 
 mod diff;
@@ -31,6 +32,9 @@ pub enum BotError {
     Text(ResponseError),
     #[error("retour à la ligne ou tabulation dans le texte d'un bouton")]
     NotOneLine,
+    /// `{{…}}` qui n'est pas le numéro d'une question.
+    #[error("réponse citée mal écrite")]
+    Reference,
     #[error("langue en double ou trop de langues")]
     Languages,
     #[error("identifiant de sujet invalide")]
@@ -71,10 +75,8 @@ impl From<ResponseError> for BotError {
     }
 }
 
-/// Texte saisi : `\r\n` devient `\n`, puis forme normalisée NFC ; vide, trop long, caractère interdit ou
-/// coordonnées refusés. Les signes diacritiques se comptent sur la forme NFD (lettre et signes séparés, quelle que
-/// soit la saisie) ; les coordonnées se cherchent aussi sur la forme NFKC (formes compatibles repliées : pleine chasse,
-/// lettres cerclées, chiffres stylisés), où le point médian et le point arabe valent un point.
+/// Texte saisi : `\r\n` devient `\n`, puis forme normalisée NFC ; vide, trop long ou caractère interdit refusés. Les signes
+/// diacritiques se comptent sur la forme NFD (lettre et signes séparés, quelle que soit la saisie).
 fn parse_text(input: &str, max_chars: usize) -> Result<String, BotError> {
     let text: String = input.replace("\r\n", "\n").nfc().collect();
     if text.trim().is_empty() {
@@ -84,10 +86,23 @@ fn parse_text(input: &str, max_chars: usize) -> Result<String, BotError> {
         return Err(ResponseError::TooLong.into());
     }
     check_chars(&text.nfd().collect::<String>())?;
-    check_contact_details(&text)?;
-    let folded: String = text.nfkc().map(|c| if matches!(c, '\u{B7}' | '\u{6D4}') { '.' } else { c }).collect();
-    check_contact_details(&folded)?;
     Ok(text)
+}
+
+/// Le même texte sur une ligne, sans regarder les coordonnées.
+fn one_line(input: &str, max_chars: usize) -> Result<String, BotError> {
+    if input.contains(['\n', '\r', '\t']) {
+        return Err(BotError::NotOneLine);
+    }
+    parse_text(input, max_chars)
+}
+
+/// Refuse des coordonnées dans un texte affiché ; elles se cherchent aussi sur la forme NFKC (formes compatibles
+/// repliées : pleine chasse, lettres cerclées, chiffres stylisés), où le point médian et le point arabe valent un point.
+fn no_contact_details(text: &str) -> Result<(), BotError> {
+    check_contact_details(text)?;
+    let folded: String = text.nfkc().map(|c| if matches!(c, '\u{B7}' | '\u{6D4}') { '.' } else { c }).collect();
+    Ok(check_contact_details(&folded)?)
 }
 
 /// Texte d'un bouton (thème ou sujet), sur une ligne.
@@ -102,24 +117,90 @@ impl Label {
         Self(String::new())
     }
     pub fn parse(input: &str) -> Result<Self, BotError> {
-        if input.contains(['\n', '\r', '\t']) {
-            return Err(BotError::NotOneLine);
+        let text = one_line(input, limits::BOT_LABEL_MAX_CHARS)?;
+        // Un bouton ne cite rien : une citation s'y afficherait telle quelle.
+        if text.contains("{{") {
+            return Err(BotError::Reference);
         }
-        parse_text(input, limits::BOT_LABEL_MAX_CHARS).map(Self)
+        no_contact_details(&text)?;
+        Ok(Self(text))
     }
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-/// Message de l'accueil ou d'un thème.
+/// Morceau d'un message : du texte, ou la réponse du visiteur à la question de ce numéro.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    Text(String),
+    Answer(BlockId),
+}
+
+/// Texte montré par le bot. `{{12}}` y cite la réponse à la question du bloc 12 (BOT §17) : par numéro, donc renommer la
+/// réponse ne casse rien. Aucun autre `{{` n'est admis.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message(String);
 
+/// Découpe un texte ; à partir d'une citation mal écrite, tout le reste est du texte et garde donc son `{{`.
+fn split(text: &str) -> Vec<Piece> {
+    let mut pieces = Vec::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("{{") {
+        let cited = after.split_once("}}").and_then(|(number, tail)| {
+            let id = number.parse().ok().and_then(|n| BlockId::new(n).ok())?;
+            // Une seule écriture par numéro : ni signe, ni zéro de tête.
+            (id.get().to_string() == number).then_some((id, tail))
+        });
+        let Some((id, tail)) = cited else { break };
+        if !before.is_empty() {
+            pieces.push(Piece::Text(before.to_owned()));
+        }
+        pieces.push(Piece::Answer(id));
+        rest = tail;
+    }
+    if !rest.is_empty() {
+        pieces.push(Piece::Text(rest.to_owned()));
+    }
+    pieces
+}
+
 impl Message {
     pub fn parse(input: &str) -> Result<Self, BotError> {
-        parse_text(input, limits::BOT_MESSAGE_MAX_CHARS).map(Self)
+        let text = parse_text(input, limits::BOT_MESSAGE_MAX_CHARS)?;
+        // Vu sans aucune réponse, puis avec un blanc à la place : ce qui se touche et ce qui se sépare sont vérifiés.
+        let (mut bare, mut filled) = (String::new(), String::new());
+        for piece in split(&text) {
+            match piece {
+                Piece::Text(text) if text.contains("{{") => return Err(BotError::Reference),
+                Piece::Text(text) => {
+                    bare.push_str(&text);
+                    filled.push_str(&text);
+                }
+                Piece::Answer(_) => filled.push(' '),
+            }
+        }
+        if bare.trim().is_empty() {
+            return Err(ResponseError::Empty.into());
+        }
+        no_contact_details(&bare)?;
+        no_contact_details(&filled)?;
+        Ok(Self(text))
     }
+    /// Texte et réponses citées, dans l'ordre.
+    pub fn pieces(&self) -> Vec<Piece> {
+        split(&self.0)
+    }
+    /// Le texte que lit un visiteur sans réponse, `word` donnant le mot de remplacement, ne montre pas de coordonnées :
+    /// deux moitiés de numéro acceptées chacune seule s'y rejoignent.
+    pub(crate) fn hides_contact_details<'a>(&self, word: impl Fn(BlockId) -> Option<&'a Label>) -> bool {
+        let pieces = self.pieces().into_iter().map(|piece| match piece {
+            Piece::Text(text) => text,
+            Piece::Answer(id) => word(id).map_or_default(|word| word.as_str().to_owned()),
+        });
+        no_contact_details(&pieces.collect::<String>()).is_err()
+    }
+    /// Tel qu'écrit, citations comprises : pour garder et comparer, jamais pour montrer (voir [`Message::pieces`]).
     pub fn as_str(&self) -> &str {
         &self.0
     }

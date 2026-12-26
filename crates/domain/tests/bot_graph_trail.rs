@@ -2,9 +2,24 @@
 
 use domain::bot::graph::trail::{Path, Trail, VersionMark, replay, way};
 use domain::bot::graph::walk::{At, Origin, Screen, Tap};
-use domain::bot::graph::{Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, PromptCode};
+use domain::bot::graph::{
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, Skip,
+};
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId, TagId};
+
+/// Question d'un texte court, sans intitulé ni mot de remplacement.
+#[cfg(test)]
+fn question(name: &str, received: Option<BlockId>, skipped: Option<BlockId>) -> BlockKind {
+    BlockKind::Question {
+        name: AnswerName::parse(name).unwrap(),
+        answer: AnswerKind::ShortText,
+        text: Texts::new(vec![]).unwrap(),
+        fallback: Texts::new(vec![]).unwrap(),
+        received,
+        skipped: Skip::To(skipped),
+    }
+}
 
 #[cfg(test)]
 fn fr() -> Locale {
@@ -208,10 +223,9 @@ fn ac_p5_t15_forged_path_refused() {
 /// Une demande au visiteur figure dans le chemin, qu'il y ait répondu ou qu'il l'ait passée.
 #[test]
 fn ac_p5_t15_replayed_path_tells_what_was_asked() {
-    let prompt = PromptCode::parse("numero").unwrap();
     let blocks = vec![
         (1, BlockKind::Start { next: Some(b(2)) }),
-        (2, BlockKind::AskId { prompt, received: Some(b(3)), skipped: Some(b(4)) }),
+        (2, question("Numéro", Some(b(3)), Some(b(4)))),
         (3, BlockKind::Message { text: say("Merci."), next: Some(b(4)) }),
         (4, BlockKind::Team),
     ];

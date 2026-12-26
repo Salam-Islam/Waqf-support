@@ -1,12 +1,25 @@
 //! P5-T1e7 : comparaison de deux graphes du bot (BOT §6 et §16), en codes et identifiants seulement. Textes inventés.
 
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphChange, GraphDraft, GraphOp,
-    PromptCode, TextOf, Trigger, compare,
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphChange,
+    GraphDraft, GraphOp, Skip, TextOf, Trigger, compare,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId, TagId};
 use proptest::prelude::*;
+
+/// Question d'un texte court, sans intitulé ni mot de remplacement.
+#[cfg(test)]
+fn question(name: &str, received: Option<BlockId>, skipped: Option<BlockId>) -> BlockKind {
+    BlockKind::Question {
+        name: AnswerName::parse(name).unwrap(),
+        answer: AnswerKind::ShortText,
+        text: Texts::new(vec![]).unwrap(),
+        fallback: Texts::new(vec![]).unwrap(),
+        received,
+        skipped: Skip::To(skipped),
+    }
+}
 
 #[cfg(test)]
 fn fr() -> Locale {
@@ -153,8 +166,7 @@ fn ac_p5_t1_graph_compare_blocks() {
         [GraphChange::Links(b(6)), GraphChange::BlockAdded(b(8)), GraphChange::BlockRemoved(b(7))]
     );
     // Demande d'identifiant changée.
-    let ask =
-        |code: &str| BlockKind::AskId { prompt: PromptCode::parse(code).unwrap(), received: Some(b(7)), skipped: None };
+    let ask = |code: &str| question(code, Some(b(7)), None);
     let before = {
         let mut all = flows();
         *kind_of(&mut all, 6) = ask("numero");
@@ -316,11 +328,17 @@ fn any_kind() -> impl Strategy<Value = BlockKind> {
                     .collect(),
             },
             3 => answer(r),
-            4 => BlockKind::AskId {
-                prompt: PromptCode::parse("numero").unwrap(),
-                received: x.map(b),
-                skipped: list.first().copied().flatten().map(b),
-            },
+            4 => {
+                let mut kind =
+                    question(&format!("Réponse {x:?} {r}"), x.map(b), list.first().copied().flatten().map(b));
+                if let BlockKind::Question { answer, text: own, fallback, skipped, .. } = &mut kind {
+                    if flag {
+                        (*answer, *skipped) = (AnswerKind::Date, Skip::Never);
+                    }
+                    (*own, *fallback) = (text("Oui."), label(if r == 1 { "Choix" } else { "Autre" }));
+                }
+                kind
+            }
             5 => BlockKind::Mark { tag: tag(r), next: x.map(b) },
             6 => BlockKind::GoTo { flow: f(2 + r), exits: list.iter().map(|t| t.map(b)).collect() },
             _ => BlockKind::SubEnd { exit: list.len() - 1 },

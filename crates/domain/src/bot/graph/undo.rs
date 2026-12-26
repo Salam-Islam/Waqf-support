@@ -11,8 +11,8 @@ use crate::bot::Texts;
 
 /// Le geste qui annule `change` dans `draft` d'après `live`. `None` si l'élément manque ou si aucun geste n'existe (ordre
 /// des blocs, sans effet pour le visiteur). `decide` peut refuser le geste rendu quand un autre écart doit être annulé
-/// d'abord (suite vers un bloc encore retiré). Une sorte de bloc ou un nombre de sorties changés reprennent tout le
-/// bloc, textes compris ; des suites changées seules laissent les textes.
+/// d'abord (suite vers un bloc encore retiré). Les réglages d'une question se remettent seuls, ses suites aussi (« on peut passer »
+/// compris) ; ailleurs, une sorte de bloc ou un nombre de sorties changés reprennent tout le bloc, textes compris ; des suites changées seules laissent les textes.
 #[must_use]
 pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp> {
     match change {
@@ -37,6 +37,14 @@ pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp>
         GraphChange::BlockRemoved(id) => restore(live, draft, id),
         GraphChange::Links(id) => {
             let (was, mut kind) = (&block(live, id)?.1.kind, block(draft, id)?.1.kind.clone());
+            if let (
+                BlockKind::Question { received: old, skipped: old_skip, .. },
+                BlockKind::Question { received, skipped, .. },
+            ) = (was, &mut kind)
+            {
+                (*received, *skipped) = (*old, *old_skip);
+                return Some(GraphOp::SetBlock { id, kind });
+            }
             let exits = was.exits();
             if discriminant(was) != discriminant(&kind) || exits.len() != kind.exits().len() {
                 return Some(GraphOp::SetBlock { id, kind: was.clone() });
@@ -47,8 +55,16 @@ pub fn undo(live: &Graph, draft: &Graph, change: GraphChange) -> Option<GraphOp>
             Some(GraphOp::SetBlock { id, kind })
         }
         GraphChange::Kind(id) => {
-            block(draft, id)?;
-            Some(GraphOp::SetBlock { id, kind: block(live, id)?.1.kind.clone() })
+            let mut kind = block(live, id)?.1.kind.clone();
+            // Réglages d'une question : son intitulé et ses suites d'aujourd'hui restent.
+            if let (
+                BlockKind::Question { text, received, skipped, .. },
+                BlockKind::Question { text: own, received: next, skipped: skip, .. },
+            ) = (&mut kind, &block(draft, id)?.1.kind)
+            {
+                (*text, *received, *skipped) = (own.clone(), *next, *skip);
+            }
+            Some(GraphOp::SetBlock { id, kind })
         }
         GraphChange::Text { block: id, at, locale } => {
             let mut kind = block(draft, id)?.1.kind.clone();
@@ -96,7 +112,8 @@ fn restore(live: &Graph, draft: &Graph, id: BlockId) -> Option<GraphOp> {
 fn put_text(kind: &mut BlockKind, live: &BlockKind, at: TextOf, locale: Locale) -> Option<()> {
     match (kind, live, at) {
         (BlockKind::Message { text, .. }, BlockKind::Message { text: old, .. }, TextOf::Block)
-        | (BlockKind::Buttons { text, .. }, BlockKind::Buttons { text: old, .. }, TextOf::Block) => {
+        | (BlockKind::Buttons { text, .. }, BlockKind::Buttons { text: old, .. }, TextOf::Block)
+        | (BlockKind::Question { text, .. }, BlockKind::Question { text: old, .. }, TextOf::Block) => {
             *text = put(text, old, locale)?;
         }
         (BlockKind::Buttons { buttons, .. }, BlockKind::Buttons { buttons: old, .. }, TextOf::Button(rank)) => {
@@ -109,7 +126,7 @@ fn put_text(kind: &mut BlockKind, live: &BlockKind, at: TextOf, locale: Locale) 
             | BlockKind::Buttons { .. }
             | BlockKind::Start { .. }
             | BlockKind::Answer(_)
-            | BlockKind::AskId { .. }
+            | BlockKind::Question { .. }
             | BlockKind::Team
             | BlockKind::Mark { .. }
             | BlockKind::GoTo { .. }

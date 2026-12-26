@@ -154,7 +154,7 @@ fn ac_p5_t2_old_format_still_reads() {
     let mut golden: Vec<PathBuf> = std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()).collect();
     golden.sort();
     let names: Vec<String> = golden.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
-    // Un fichier doré par format, de 1 au dernier format lu (le format 2 est relu par `bot_format_graph.rs`).
+    // Un fichier doré par format, de 1 au dernier format lu (les formats du graphe sont relus par `bot_format_graph.rs`).
     let expected: Vec<String> = (1..=kb::bot_format::GRAPH_FORMAT).map(|n| format!("bot-format-{n}.json")).collect();
     assert_eq!(names, expected);
     for file in golden.into_iter().take(usize::try_from(kb::bot_format::FORMAT).unwrap()) {

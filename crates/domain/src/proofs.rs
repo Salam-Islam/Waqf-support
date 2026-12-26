@@ -299,8 +299,10 @@ fn kani_pending_only_after_send() {
 /// n'est entré depuis la mise en file, sauf spam ou fermé, et ne change jamais le statut sinon. Un échec laisse toujours
 /// la demande ouverte, sauf spam ou fermé. La preuve porte sur les commandes acceptées ; qu'elles ne soient jamais refusées
 /// (hors version au maximum) est vérifié par `prop_pending_only_after_send`. Preuve à part : réunies, elles approchaient la limite de temps du job de CI.
+/// Solveur kissat : le solveur par défaut prenait 7,6 Go et arrêtait le runner selon l'ordre des symboles ; ici 3,2 Go.
 #[kani::proof]
 #[kani::unwind(21)]
+#[kani::solver(kissat)]
 fn kani_send_outcome_status() {
     let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
     let status = before.status;
@@ -583,7 +585,9 @@ fn kani_bot_outline_human_exit() {
 use crate::bot::graph::walk::{
     At, Origin as GOrigin, Screen as GScreen, Tap, offers as goffers, start as gstart, step as gstep,
 };
-use crate::bot::graph::{Block, BlockId, BlockKind, Button as GButton, Flow, FlowId, FlowKind, Graph, PromptCode};
+use crate::bot::graph::{
+    AnswerKind, AnswerName, Block, BlockId, BlockKind, Button as GButton, Flow, FlowId, FlowKind, Graph, Skip,
+};
 use crate::bot::{Label, Texts};
 
 /// Nombre de blocs du modèle de la preuve K10 sur le graphe (Début compris).
@@ -615,10 +619,13 @@ fn k10g_graph() -> Graph {
                 BlockKind::Buttons { text, buttons: vec![button(k10g_next(n)), button(k10g_next(n))] }
             }
             2 => BlockKind::Answer(assumed(crate::ResponseId::from_uuid(Uuid::from_u128(1)))),
-            3 => BlockKind::AskId {
-                prompt: assumed(PromptCode::parse("n")),
+            3 => BlockKind::Question {
+                name: AnswerName::kani_blank(),
+                answer: AnswerKind::Identifier,
+                text,
+                fallback: assumed(Texts::new(Vec::new())),
                 received: k10g_next(n),
-                skipped: k10g_next(n),
+                skipped: if kani::any() { Skip::Never } else { Skip::To(k10g_next(n)) },
             },
             _ => BlockKind::Team,
         };
@@ -682,7 +689,7 @@ fn kani_bot_graph_human_exit() {
 
 /// K10 sur le graphe, seconde partie : sur le même modèle, tout bouton « en avant » montré (un bouton du bloc, « reçu »,
 /// « passer ») mène, après au plus autant de blocs traversés que le parcours en a, au formulaire ou à un écran de
-/// bloc Boutons, Identifiant ou Réponse du parcours choisi, écrans qui montrent « Écrire à l'équipe » (première
+/// bloc Boutons, Question ou Réponse du parcours choisi, écrans qui montrent « Écrire à l'équipe » (première
 /// partie). Les autres boutons ne traversent rien : formulaire, même écran, ou premier écran (première partie).
 #[kani::proof]
 #[kani::unwind(4)]

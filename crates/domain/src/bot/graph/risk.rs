@@ -56,6 +56,8 @@ pub struct Risks {
 pub(super) enum Place {
     Block(BlockId),
     Button(BlockId, usize),
+    /// Mot de remplacement d'une question.
+    Fallback(BlockId),
     Response(ResponseId),
 }
 
@@ -75,9 +77,12 @@ pub(super) fn texts<'a>(shown: &Shown<'a>) -> Texts<'a> {
                     out.extend(button.label.entries().iter().map(|(l, t)| ((at, *l), t.as_ref())));
                 }
             }
+            BlockKind::Question { text, fallback, .. } => {
+                out.extend(text.entries().iter().map(|(l, t)| ((Place::Block(block.id), *l), t.as_ref())));
+                out.extend(fallback.entries().iter().map(|(l, t)| ((Place::Fallback(block.id), *l), t.as_ref())));
+            }
             BlockKind::Start { .. }
             | BlockKind::Answer(_)
-            | BlockKind::AskId { .. }
             | BlockKind::Team
             | BlockKind::Mark { .. }
             | BlockKind::GoTo { .. }

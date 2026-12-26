@@ -958,9 +958,9 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 -- 0047 (P5-T3, X39) : bot_live.instance, empreinte « système/ligne de temps/base » de l'instance PostgreSQL qui sert la
 --                 base, relevée au démarrage (store::bot_live::check_instance) ; un écart (restauration) arrête le bot.
 --                 app_rw : UPDATE de la colonne.
--- 0128 (P5-T3e) : format 2, le graphe (ADR 0019). bot_draft : format ≥ 2, next_id = prochain bloc, next_flow = prochain
+-- 0128 (P5-T3e) : format 2, le graphe (ADR 0019) ; format 3 écrit depuis P5-T15b, sans migration (BOT §8). bot_draft : format ≥ 2, next_id = prochain bloc, next_flow = prochain
 --                 parcours (jamais reculés), plan ≤ 4 Mio, relu par kb::bot_format::read_graph_plan puis le domaine.
---                 bot_versions.texts = fichier au format 2 ; plan n'est plus écrit (vide), à retirer une version plus tard.
+--                 bot_versions.texts = fichier au format du jour ; plan n'est plus écrit (vide), à retirer une version plus tard.
 --                 bot_discarded : change (flow_added|flow_removed|flow_moved|flow_name|flow_kind|block_order|block_added|
 --                 block_removed|kind|links|text|response), une seule cible parmi flow, block et response_id, place
 --                 (block|button) et button (rang) pour « text » ; topic n'est plus écrit, à retirer une version plus tard.

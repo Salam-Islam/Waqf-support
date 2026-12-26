@@ -203,6 +203,21 @@ fn done(revision: u64, created: usize, revised: usize, gaps: &[(&str, Gap)]) -> 
     Ok(Ok(Imported { revision, created, revised, gaps }))
 }
 
+/// Un import sur un brouillon du format d'avant écrit le format du jour, colonne et fichier ensemble (P5-T15b).
+#[tokio::test]
+async fn ac_p5_t15_import_over_old_draft() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    accounts(&pool).await?;
+    let one = file(vec![cited(R1, "Connexion", false, &[("fr", "Oui.")])?])?;
+    assert_eq!(send(&pool, 1, None, &one).await?, done(0, 1, 0, &[])?);
+    run(&pool, "UPDATE bot_draft SET format = 2, plan = replace(plan, '\"format\": 3', '\"format\": 2')").await?;
+    let two = file(vec![cited(R2, "Règles", false, &[("fr", "Non.")])?])?;
+    assert!(send(&pool, 2, Some(0), &two).await?.is_ok());
+    let written = "SELECT count(*) FROM bot_draft WHERE format = 3 AND plan LIKE '%\"format\": 3%'";
+    assert_eq!(count(&pool, written).await?, 1);
+    Ok(())
+}
+
 /// Premier import, sur une base vide : le graphe en attente, les réponses créées sous l'identifiant du fichier, chaque
 /// langue à jour, rien en ligne. Le même fichier ne change plus rien, même identifiant ou non.
 #[tokio::test]
