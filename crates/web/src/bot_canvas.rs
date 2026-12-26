@@ -437,6 +437,17 @@ mod tests {
         Ok(())
     }
 
+    /// Un renvoi vers un bloc sans texte le dit, plutôt que de finir sur « : ».
+    #[test]
+    fn ac_p5_t11_reference_to_a_block_without_text() -> R {
+        let start = BlockKind::Start { next: Some(BlockId::new(2)?) };
+        let empty = BlockKind::Message { text: domain::bot::Texts::new(Vec::new())?, next: None };
+        let canvas = drawn(&testkit::bot::single_flow(vec![start, empty])?, "fr")?;
+        let leads = canvas.cards.first().and_then(|card| card.leads.as_deref());
+        assert_eq!(leads, Some("mène à Message : À écrire"));
+        Ok(())
+    }
+
     #[test]
     fn ac_p5_t11_canvas_of_the_largest_flow() -> R {
         let to = |n: usize| -> R<_> { Ok(Some(BlockId::new(u32::try_from(n)?)?)) };
