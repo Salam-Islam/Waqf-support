@@ -1,0 +1,192 @@
+//! Historique du bot (P5-T5c, BOT §13) : `GET /bot/history` liste les versions mises en ligne, `GET /bot/history/{numéro}`
+//! dit ce qui a changé depuis la version d'avant. Lecture seule, pour qui suit le bot (`CanFollowBot`, D8) ; 404 pour les
+//! autres.
+
+use askama::Template;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use domain::ResponseId;
+use domain::authz::{CanFollowBot, can_follow_bot};
+use domain::bot::graph::Graph;
+use sqlx::PgConnection;
+use store::bot_history::{self, Content, History, Kept, Version};
+
+use crate::bot_changes::{Change, changes, separators};
+use crate::bot_names::{Cited, ReadError};
+use crate::help_history::parameter;
+use crate::inbox::{Nav, iso_minute};
+use crate::response_list::language_name;
+use crate::session::Signed;
+use crate::{AppState, assets, i18n, render, with_nav};
+
+/// Une version, prête pour l'affichage.
+pub(crate) struct Line {
+    pub(crate) v: Version,
+    pub(crate) datetime: Option<String>,
+    pub(crate) languages: String,
+    /// Clé de la phrase qui dit d'où elle vient.
+    pub(crate) origin: &'static str,
+}
+
+/// Clé de la phrase qui dit d'où vient une version.
+fn origin(code: &str) -> &'static str {
+    match code {
+        "first" => "bot-log-origin-first",
+        "rollback" => "bot-log-origin-rollback",
+        "fix" => "bot-log-origin-fix",
+        "withdraw" => "bot-log-origin-withdraw",
+        _ => "bot-log-origin-publish",
+    }
+}
+
+fn line(tr: &i18n::Tr<'_>, v: Version) -> Line {
+    let languages: Vec<String> = v.languages.iter().map(|code| language_name(tr, code)).collect();
+    Line { datetime: iso_minute(&v.at), languages: languages.join(separators(tr).0), origin: origin(&v.origin), v }
+}
+
+#[derive(Template)]
+#[template(path = "bot_history.html")]
+struct ListPage<'a> {
+    tr: i18n::Tr<'a>,
+    nav: Nav,
+    csrf_token: String,
+    lines: Vec<Line>,
+    /// Faux sur la première page seulement.
+    older: bool,
+    next: Option<u64>,
+}
+
+/// Ce que la page d'une version montre sous son en-tête.
+enum Shown {
+    /// Le dit `false` : la version d'avant ne se lit plus, tout le contenu est donné.
+    Changes(Vec<Change>, bool),
+    First(Vec<Change>),
+    Redacted,
+    Unreadable,
+}
+
+#[derive(Template)]
+#[template(path = "bot_version.html")]
+struct VersionPage<'a> {
+    tr: i18n::Tr<'a>,
+    nav: Nav,
+    csrf_token: String,
+    line: Line,
+    shown: Shown,
+}
+
+fn failed(error: &ReadError) -> Response {
+    tracing::error!(%error, "historique du bot : erreur");
+    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+}
+
+fn not_found() -> Response {
+    StatusCode::NOT_FOUND.into_response()
+}
+
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let Ok(cap) = can_follow_bot(&principal) else { return not_found() };
+    let before = match parameter(query.as_deref(), "before").map(|text| text.parse::<u64>()) {
+        None => None,
+        Some(Ok(before)) => Some(before),
+        Some(Err(_)) => return not_found(),
+    };
+    let read =
+        async { Ok::<_, ReadError>(bot_history::versions(&mut *state.pool.acquire().await?, &cap, before).await?) };
+    let History { versions, more } = match read.await {
+        Ok(history) => history,
+        Err(error) => return failed(&error),
+    };
+    let next = versions.last().filter(|_| more).map(|v| v.number);
+    with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
+        let lines = versions.into_iter().map(|v| line(&tr, v)).collect();
+        render(&ListPage { lines, older: before.is_some(), next, tr, nav, csrf_token })
+    })
+    .await
+}
+
+/// Ce que ces contenus citent.
+async fn cited(conn: &mut PgConnection, kept: [Option<&Kept>; 2]) -> Result<Cited, ReadError> {
+    let contents: Vec<&Content> = kept.into_iter().flatten().filter_map(content).collect();
+    let ids = contents.iter().flat_map(|content| content.responses.iter().map(|(id, _)| *id));
+    let ids: Vec<ResponseId> = ids.collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let graphs: Vec<&Graph> = contents.iter().map(|content| &content.graph).collect();
+    Cited::read(conn, &ids, &graphs).await
+}
+
+struct Read {
+    version: Version,
+    kept: Kept,
+    /// `None` : la première version.
+    previous: Option<Kept>,
+    cited: Cited,
+}
+
+fn content(kept: &Kept) -> Option<&Content> {
+    match kept {
+        Kept::Content(content) => Some(content),
+        Kept::Redacted | Kept::Unreadable => None,
+    }
+}
+
+async fn read(state: &AppState, cap: &CanFollowBot, number: u64) -> Result<Option<Read>, ReadError> {
+    let mut conn = state.pool.acquire().await?;
+    let listed = bot_history::versions(&mut conn, cap, number.checked_add(1)).await?.versions;
+    let Some(version) = listed.into_iter().next().filter(|v| v.number == number) else { return Ok(None) };
+    let Some(kept) = bot_history::content(&mut conn, cap, number).await? else { return Ok(None) };
+    // La liste ne relit pas les textes ; ici, un contenu réécrit retire aussi la note et l'origine.
+    let version = Version { intact: version.intact && kept != Kept::Unreadable, ..version };
+    let previous = match number.checked_sub(1) {
+        Some(before) => bot_history::content(&mut conn, cap, before).await?,
+        None => None,
+    };
+    let cited = cited(&mut conn, [Some(&kept), previous.as_ref()]).await?;
+    Ok(Some(Read { version, kept, previous, cited }))
+}
+
+pub(crate) async fn version(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    Path(number): Path<String>,
+) -> Response {
+    let Ok(cap) = can_follow_bot(&principal) else { return not_found() };
+    let Ok(number) = number.parse::<u64>() else { return not_found() };
+    let Read { version, kept, previous, cited } = match read(&state, &cap, number).await {
+        Ok(Some(read)) => read,
+        Ok(None) => return not_found(),
+        Err(error) => return failed(&error),
+    };
+    with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
+        let names = cited.names(&tr);
+        let shown = match (&kept, &previous) {
+            (Kept::Redacted, _) => Shown::Redacted,
+            (Kept::Unreadable, _) => Shown::Unreadable,
+            (Kept::Content(after), None) => Shown::First(changes(None, after, &names, &tr)),
+            (Kept::Content(after), Some(before)) => {
+                let before = content(before);
+                Shown::Changes(changes(before, after, &names, &tr), before.is_some())
+            }
+        };
+        render(&VersionPage { line: line(&tr, version), shown, tr, nav, csrf_token })
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origin;
+
+    #[test]
+    fn ac_p5_t5_origin_of_each_version() {
+        for code in ["first", "publish", "fix", "withdraw", "rollback"] {
+            assert_eq!(origin(code), format!("bot-log-origin-{code}"));
+        }
+    }
+}

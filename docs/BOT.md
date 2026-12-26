@@ -146,7 +146,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
 | `bot_reviews` | Revues mensuelles closes | |
 | `conversations` | Dernier bloc et version suivie (`bot_from`, `bot_version`, migration 0141 ; remplacent `bot_path`) ; `bot_answers_lost` : une réponse n'a pas pu être lue (0142) | Écrits à la création, jamais modifiés |
-| `bot_lists`, `bot_list_entries`, `bot_list_answers` | Listes sans demande, leurs entrées et les réponses des visiteurs (migration 0144, §17) | Une liste s'archive ; une entrée se supprime ; une réponse ne se modifie pas |
+| `bot_lists`, `bot_list_entries`, `bot_list_answers` | Listes sans demande, leurs entrées et les réponses des visiteurs (migration 0145, §17) | Une liste s'archive ; une entrée se supprime ; une réponse ne se modifie pas |
 | `bot_version_images` | Images que montre chaque version (migration 0143, §17) | Écrites avec la version, retirées à son caviardage seulement |
 | `bot_answers` | Réponses données au bot avant d'écrire : question, valeur, version, vérifiée ou non (migration 0142, §17) | Écrites à la création de la demande, jamais modifiées ; supprimées avec l'effacement du contact |
 | `bot_stats_daily` | Jour, version, langue, canal, sujet, événement, nombre | Ni heure, ni adresse, ni identifiant ; purge à 25 mois |
@@ -362,7 +362,12 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   de différent avec tous les auteurs, note pour l'équipe). Le bouton reste visible quand la mise en ligne est bloquée, et dit pourquoi. La note
   est préremplie, ne peut pas être vide et suit les règles des textes du bot. « Annuler ce changement » un par un ; pas de « tout abandonner ».
   Aucun « Êtes-vous sûr ? » : la page est la confirmation, la clé d'accès la signature.
-- **Historique** : retour arrière par un dialogue dont le bouton par défaut est « Laisser la version N ».
+- **Historique** (**Existe**, P5-T5c1, `/bot/history`, `web::bot_history`) : les versions, 50 par page, avec qui, quand, l'accord et la note ; une version
+  montre ce qu'elle change par rapport à celle d'avant (`web::bot_changes`) : parcours, blocs, réponses et langues, l'avant et l'après de chaque
+  texte dans sa langue, et où mène chaque sortie. Les empreintes de la ligne sont recalculées (note et
+  origine dès la liste, textes à l'ouverture) ; les liens ne sont pas revérifiés, ni l'auteur et la date. Une ligne réécrite avec des empreintes
+  recalculées se lit ici comme intacte : seule la mise en marche la compare au journal d'audit (§6.6). Reste (P5-T6d) :
+  retour arrière par un dialogue dont le bouton par défaut est « Laisser la version N ».
 - **Réorganiser** (palier 3, remplacé par le canevas et la vue Plan de la §16 ; texte gardé pour le cas d'un seul parcours) : « Monter », « Descendre », « Déplacer… », « Retirer », appliqués aux changements en attente, avec une bande
   « Sujet retiré. [Annuler] ». Annuler défait le dernier geste de la personne par l'opération inverse, refusé avec la raison si une collègue a
   modifié la cible depuis. Pas de glisser-déposer. Un thème plein n'offre plus « Ajouter » ; seul le retrait d'un thème non vide ouvre un
@@ -605,7 +610,7 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
   chercher un nom dans les textes pour répondre à une demande d'effacement.
   La politique de confidentialité le dit avant la mise en ligne.
 - Droits : D2 pour lire et traiter, le droit de modifier le bot pour créer ou archiver une liste.
-- **Existe** (P5-T16a, `domain::bot::list`, `store::bot_lists`, migration 0144, sans écran ni envoi) : listes, entrées, états, note, doublons,
+- **Existe** (P5-T16a, `domain::bot::list`, `store::bot_lists`, migration 0145, sans écran ni envoi) : listes, entrées, états, note, doublons,
   suppression, effacement, conservation, exports. Un doublon suit l'état de l'entrée gardée ; sorti de dessous, ou l'entrée gardée supprimée, il
   redevient une entrée. Une page périmée est refusée, pour l'état, la note, un rangement ou une suppression. Tout geste s'inscrit à l'audit, avec le
   nombre d'entrées changées, sans nom de liste ni texte. 200 listes en tout, archivées

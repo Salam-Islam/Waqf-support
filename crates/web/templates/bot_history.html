@@ -1,0 +1,35 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("bot-log-title") }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/bot">{{ tr.msg("canvas-title") }}</a></p>
+<h1>{{ tr.msg("bot-log-title") }}</h1>
+</div>
+</header>
+{%- if lines.is_empty() && !older %}
+<p>{{ tr.msg("bot-log-empty") }}</p>
+{%- endif %}
+<ul class="cles" role="list">
+{%- for line in lines %}
+<li>
+<div>
+<a href="/bot/history/{{ line.v.number }}">{{ tr.with("bot-log-version", line.v.number) }}</a>
+{%- if line.v.designated %} <span class="mark mark-status">{{ tr.msg("bot-log-designated") }}</span>{% endif %}
+{% include "bot_version_line.html" %}
+</div>
+</li>
+{%- endfor %}
+</ul>
+{%- if older || next.is_some() %}
+<nav aria-label="{{ tr.msg("kb-history-pages") }}"><p class="list-more">
+{%- if older %}
+<a class="button" href="/bot/history">{{ tr.msg("history-newest") }}</a>
+{%- endif %}
+{%- if let Some(next) = next %}
+<a class="button" href="/bot/history?before={{ next }}">{{ tr.msg("history-older") }}</a>
+{%- endif %}
+</p></nav>
+{%- endif %}
+{% endblock %}

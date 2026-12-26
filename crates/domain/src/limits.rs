@@ -928,6 +928,8 @@ pub const BOT_APPROVAL_VALIDITY: Duration = Duration::from_hours(168);
 pub const BOT_STOP_WITHOUT_KEY_EVERY: Duration = Duration::from_hours(24);
 /// Essais d'une écriture de version du bot quand une autre transaction a allongé la chaîne d'audit entre-temps.
 pub const BOT_VERSION_WRITE_TRIES_MAX: usize = 3;
+/// Versions montrées par page de l'historique du bot (P5-T5c).
+pub const BOT_HISTORY_PAGE: usize = 50;
 /// Textes de réponse lus pour une relecture du bot : un par sujet et par langue servie, au plus.
 pub const BOT_CITED_TEXTS_MAX: usize = BOT_BLOCKS_MAX * BOT_LANGUAGES_MAX;
 /// Fichier d'échange du bot (BOT §8), au plus ; au-delà, refusé en bloc avant lecture.

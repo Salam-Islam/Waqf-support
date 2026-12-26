@@ -192,7 +192,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "agent_sponsors", "INSERT SELECT"),
         // Réponses données au bot (P5-T15d, 0142) : jamais modifiées ; suppression limitée à un contact effacé. Rien pour `app_ro`.
         ("app_rw", "bot_answers", "DELETE INSERT SELECT"),
-        // Listes sans demande (P5-T16a, 0144) : une liste s'archive, jamais supprimée ; une réponse ne se modifie pas.
+        // Listes sans demande (P5-T16a, 0145) : une liste s'archive, jamais supprimée ; une réponse ne se modifie pas.
         ("app_rw", "bot_lists", "INSERT SELECT"),
         ("app_rw", "bot_list_entries", "DELETE INSERT SELECT"),
         ("app_rw", "bot_list_answers", "DELETE INSERT SELECT"),

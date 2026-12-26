@@ -1,4 +1,4 @@
-//! Listes sans demande (P5-T16a, F-BOT-17, BOT §17, migration 0144) : les listes de l'équipe (`CanEditBot`) et leurs entrées
+//! Listes sans demande (P5-T16a, F-BOT-17, BOT §17, migration 0145) : les listes de l'équipe (`CanEditBot`) et leurs entrées
 //! (`CanHandleLists`). Chaque geste de l'équipe est inscrit à l'audit dans la même transaction, sans aucun texte.
 //!
 //! Un geste sur une entrée prend d'abord le verrou de sa liste : deux regroupements simultanés ne peuvent pas faire de chaîne. Une

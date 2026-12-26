@@ -21,7 +21,10 @@ mod assets;
 mod attachment;
 mod bot_canvas;
 mod bot_cards;
+mod bot_changes;
 mod bot_editor;
+mod bot_history;
+mod bot_names;
 mod bot_page;
 mod bulletin_reply;
 mod bulletins_page;
@@ -527,6 +530,8 @@ fn build(
             post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
         .route("/bot", get(bot_editor::page))
+        .route("/bot/history", get(bot_history::list))
+        .route("/bot/history/{number}", get(bot_history::version))
         .route("/kb", get(help_center::page))
         .route(
             "/kb/bulletins",
