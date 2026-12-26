@@ -181,6 +181,22 @@ async fn ac_p5_t16_lists_are_bounded() -> R {
     Ok(())
 }
 
+/// Deux créations simultanées ne dépassent pas la borne : la seconde attend la première, et une attente trop longue est une panne,
+/// jamais un nom déjà pris.
+#[tokio::test]
+async fn ac_p5_t16_lists_change_one_at_a_time() -> R {
+    let room = room().await?;
+    let mut first = room.admin.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(x'77736c697374'::bigint)").execute(&mut *first).await?;
+    let mut conn = room.app.acquire().await?;
+    let blocked = bot_lists::create(&mut conn, &room.edit, &name("Idées")?, now()?).await;
+    assert!(matches!(blocked, Err(ListError::Store(_))), "{blocked:?}");
+    first.rollback().await?;
+    drop(conn);
+    room.list("Idées").await?;
+    Ok(())
+}
+
 /// Une entrée garde ses réponses dans l'ordre, l'email reconnu, et d'où elle vient ; ni demande, ni contact, ni email à envoyer.
 #[tokio::test]
 async fn ac_p5_t16_entry_keeps_the_answers_only() -> R {
