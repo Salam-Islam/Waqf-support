@@ -1,12 +1,13 @@
 //! Ce qui diffère entre deux versions du bot (P5-T5c, BOT §13), en mots. Pur. `domain::bot::graph::compare` dit quels
 //! parcours et quels blocs ont changé ; chacun est alors décrit en entier des deux côtés, et seules les lignes différentes
-//! restent : textes de chaque langue, réglages, et où mène chaque sortie. Un écart que rien ne décrit garde son titre.
+//! restent : textes de chaque langue, réglages, et où mène chaque sortie. Deux valeurs se comparent par ce qu'elles sont
+//! (numéro, adresse, texte écrit), jamais par le nom affiché ; un écart que rien ne décrit garde son titre et le dit.
 
 use std::collections::BTreeSet;
 
 use domain::Locale;
 use domain::bot::graph::{
-    AnswerKind, Block, BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, GraphChange, compare,
+    AnswerKind, Block, BlockId, BlockKind, Channel, Filing, Flow, FlowId, FlowKind, Graph, GraphChange, compare,
 };
 use domain::bot::{Piece, Texts};
 use store::bot_history::Content;
@@ -42,6 +43,8 @@ pub(crate) struct Change {
     /// `bot-log-added`, `bot-log-removed` ou `bot-log-changed`.
     pub(crate) state: &'static str,
     pub(crate) lines: Vec<Line>,
+    /// Phrase à montrer quand aucune ligne ne décrit l'écart.
+    pub(crate) quiet: &'static str,
 }
 
 /// De quoi parle une ligne : la même des deux côtés, même si son libellé change (nom d'un bouton).
@@ -68,13 +71,36 @@ struct Fact {
     about: About,
     label: String,
     value: String,
-    /// Bloc où mène une sortie : le même, dont seul le texte change, n'est pas un écart de plus.
-    target: Option<BlockId>,
+    /// Ce que la valeur est vraiment : un bloc visé dont seul le texte change n'est pas un écart de plus, et deux choses de
+    /// même nom restent deux choses.
+    key: String,
+    /// Dit à la place de `value` quand les deux côtés s'affichent pareil.
+    exact: String,
 }
 
 impl Fact {
-    fn same(&self, other: &Self) -> bool {
-        self.value == other.value || (self.target.is_some() && self.target == other.target)
+    fn new(about: About, label: String, value: String, key: String) -> Self {
+        let exact = format!("{value} ({key})");
+        Self { about, label, value, key, exact }
+    }
+
+    /// Une valeur affichée telle quelle.
+    fn plain(about: About, label: String, value: String) -> Self {
+        Self { about, label, key: value.clone(), exact: value.clone(), value }
+    }
+}
+
+/// Les deux côtés d'un écart, que l'on puisse les distinguer à la lecture.
+fn told(before: Fact, after: Fact) -> (String, String) {
+    if before.value == after.value { (before.exact, after.exact) } else { (before.value, after.value) }
+}
+
+/// Séparateurs d'une liste et de deux phrases, dans la langue de l'écran.
+pub(crate) fn separators(tr: &Tr<'_>) -> (&'static str, &'static str) {
+    match tr.lang() {
+        "ar" => ("، ", "؛ "),
+        "fr" => (", ", " ; "),
+        _ => (", ", "; "),
     }
 }
 
@@ -96,17 +122,22 @@ fn change(tr: &Tr<'_>, title: String, old: Option<Vec<Fact>>, new: Option<Vec<Fa
     let mut lines = Vec::new();
     for fact in new {
         let before = old.iter().position(|was| was.about == fact.about).map(|i| old.remove(i));
-        if !before.as_ref().is_some_and(|was| was.same(&fact)) {
-            let Fact { about, label, value, .. } = fact;
-            let before = before.map(|was| was.value);
-            lines.push((about, Line { label, lang: spoken(tr, about), before, after: Some(value) }));
-        }
+        let (about, label) = (fact.about, fact.label.clone());
+        let (before, after) = match before {
+            Some(was) if was.key == fact.key => continue,
+            Some(was) => {
+                let (before, after) = told(was, fact);
+                (Some(before), after)
+            }
+            None => (None, fact.value),
+        };
+        lines.push((about, Line { label, lang: spoken(tr, about), before, after: Some(after) }));
     }
     lines.extend(old.into_iter().map(|Fact { about, label, value, .. }| {
         (about, Line { label, lang: spoken(tr, about), before: Some(value), after: None })
     }));
     let lines = lines.into_iter().filter(|(about, _)| whole || *about != About::Kind).map(|(_, line)| line);
-    Change { title, state, lines: lines.collect() }
+    Change { title, state, lines: lines.collect(), quiet: "bot-log-other" }
 }
 
 fn each<T: AsRef<str>>(
@@ -115,13 +146,29 @@ fn each<T: AsRef<str>>(
     texts: &Texts<T>,
     text: impl Fn(&T) -> String,
 ) -> Vec<Fact> {
-    let fact = |(locale, said): &(Locale, T)| Fact {
-        about: about(*locale),
-        label: label.to_owned(),
-        value: text(said),
-        target: None,
+    let fact = |(locale, said): &(Locale, T)| {
+        let written = said.as_ref().to_owned();
+        Fact { exact: written.clone(), key: written, ..Fact::plain(about(*locale), label.to_owned(), text(said)) }
     };
     texts.entries().iter().map(fact).collect()
+}
+
+/// Ce que désigne un bloc sans texte à lui, quel que soit le nom affiché.
+fn identity(kind: &BlockKind) -> String {
+    if let Some(id) = kind.response() {
+        return id.as_uuid().to_string();
+    }
+    if let Some(id) = kind.called() {
+        return id.get().to_string();
+    }
+    match kind {
+        BlockKind::Article { article, .. } => article.as_uuid().to_string(),
+        BlockKind::Mark { set: Filing::Tag(tag), .. } => tag.as_uuid().to_string(),
+        BlockKind::Mark { set: Filing::Product(product), .. } => product.as_str().to_owned(),
+        BlockKind::Mark { set: Filing::Priority(priority), .. } => priority.as_str().to_owned(),
+        BlockKind::SubEnd { exit } => (exit + 1).to_string(),
+        _ => String::new(),
+    }
 }
 
 /// Un côté de la comparaison.
@@ -166,7 +213,11 @@ impl Side<'_> {
     }
 
     fn fact(&self, about: About, label: &str, value: String) -> Fact {
-        Fact { about, label: self.tr.msg(label), value, target: None }
+        Fact::plain(about, self.tr.msg(label), value)
+    }
+
+    fn keyed(&self, about: About, label: &str, value: String, key: String) -> Fact {
+        Fact::new(about, self.tr.msg(label), value, key)
     }
 
     fn block_facts(&self, id: BlockId) -> Option<Vec<Fact>> {
@@ -174,7 +225,7 @@ impl Side<'_> {
         let (kind, reader, tr) = (&block.kind, self.reader(flow), self.tr);
         let mut facts = vec![
             self.fact(About::Kind, "bot-log-kind", tr.msg(face(kind).1)),
-            self.fact(About::Flow, "bot-log-flow", flow.name.as_str().to_owned()),
+            self.keyed(About::Flow, "bot-log-flow", flow.name.as_str().to_owned(), flow.id.get().to_string()),
         ];
         if let BlockKind::Question { name, answer, fallback, .. } = kind {
             let asked = match answer {
@@ -204,7 +255,7 @@ impl Side<'_> {
             facts.push(self.fact(About::Image, "bot-log-image", image.as_uuid().to_string()));
         } else {
             let held = self.held(flow, kind);
-            facts.extend((!held.is_empty()).then(|| self.fact(About::Held, "bot-log-held", held)));
+            facts.extend((!held.is_empty()).then(|| self.keyed(About::Held, "bot-log-held", held, identity(kind))));
         }
         for (rank, button) in kind.buttons().iter().enumerate() {
             let label = tr.with("bot-log-button", rank + 1);
@@ -214,27 +265,37 @@ impl Side<'_> {
         for (rank, target) in kind.exits().into_iter().enumerate() {
             let label = named.next().map_or_else(|| tr.msg("bot-log-next"), |exit| tr.with("bot-log-exit", exit));
             let value = target.and_then(|id| self.block_title(id)).unwrap_or_else(|| tr.msg("bot-log-nowhere"));
-            facts.push(Fact { about: About::Exit(rank), label, value, target });
+            let key = target.map_or_else(String::new, |id| id.get().to_string());
+            facts.push(Fact::new(About::Exit(rank), label, value, key));
         }
         Some(facts)
     }
 
-    fn flow_facts(&self, id: FlowId) -> Option<Vec<Fact>> {
+    /// `other` : l'autre côté. Le rang compte parmi les parcours des deux côtés, comme pour `compare` : un parcours retiré
+    /// devant ne déplace pas les suivants.
+    fn flow_facts(&self, id: FlowId, other: Option<&Graph>) -> Option<Vec<Fact>> {
         let (rank, flow) = self.flow(id)?;
+        let ahead = self.graph.flows().iter().take(rank);
+        let names: Vec<String> = ahead.clone().map(|flow| format!("« {} »", flow.name.as_str())).collect();
+        let shared = |id: FlowId| other.is_none_or(|graph| graph.flows().iter().any(|flow| flow.id == id));
+        let common = ahead.filter(|flow| shared(flow.id)).count();
+        let place = self.keyed(About::Rank, "bot-log-rank", (rank + 1).to_string(), common.to_string());
+        let after = self.tr.with("bot-log-rank-after", names.join(separators(self.tr).0));
         Some(vec![
             self.fact(About::Name, "bot-log-name", flow.name.as_str().to_owned()),
-            self.fact(About::Seen, "bot-log-seen", self.seen(&flow.kind)),
-            self.fact(About::Rank, "bot-log-rank", (rank + 1).to_string()),
+            self.keyed(About::Seen, "bot-log-seen", self.seen(&flow.kind), format!("{:?}", flow.kind)),
+            Fact { exact: format!("{} ({after})", rank + 1), ..place },
         ])
     }
 
     /// Qui voit le parcours.
     fn seen(&self, kind: &FlowKind) -> String {
+        let (comma, stop) = separators(self.tr);
         let trigger = match kind {
             FlowKind::Default => return self.tr.msg("bot-log-seen-default"),
             FlowKind::Sub { exits } => {
-                let exits: Vec<&str> = exits.iter().map(|exit| exit.as_str()).collect();
-                return self.tr.with("bot-log-seen-sub", exits.join(", "));
+                let exits: Vec<String> = exits.iter().map(|exit| format!("« {} »", exit.as_str())).collect();
+                return self.tr.with("bot-log-seen-sub", exits.join(comma));
             }
             FlowKind::Main(trigger) => trigger,
         };
@@ -248,8 +309,8 @@ impl Side<'_> {
             ("bot-log-seen-languages", trigger.locales.iter().map(|l| language_name(self.tr, l.as_str())).collect()),
         ];
         let said = lists.into_iter().filter(|(_, list)| !list.is_empty());
-        let said: Vec<String> = said.map(|(key, list)| self.tr.with(key, list.join(", "))).collect();
-        if said.is_empty() { self.tr.msg("bot-log-seen-all") } else { said.join(" ; ") }
+        let said: Vec<String> = said.map(|(key, list)| self.tr.with(key, list.join(comma))).collect();
+        if said.is_empty() { self.tr.msg("bot-log-seen-all") } else { said.join(stop) }
     }
 }
 
@@ -297,7 +358,7 @@ pub(crate) fn changes(before: Option<&Content>, after: &Content, names: &Names, 
     let mut out = Vec::new();
     let served = |content: &Content| {
         let names: Vec<String> = content.languages.iter().map(|l| language_name(tr, l.as_str())).collect();
-        vec![new.fact(About::Languages, "bot-log-languages", names.join(", "))]
+        vec![new.fact(About::Languages, "bot-log-languages", names.join(separators(tr).0))]
     };
     if before.is_none_or(|old| old.languages != after.languages) {
         out.push(change(tr, tr.msg("bot-log-languages"), before.map(served), Some(served(after))));
@@ -307,26 +368,26 @@ pub(crate) fn changes(before: Option<&Content>, after: &Content, names: &Names, 
             Target::Flow(id) => {
                 let name = |side: &Side<'_>| side.flow(id).map(|(_, flow)| flow.name.as_str().to_owned());
                 let title = name(&new).or_else(|| old.as_ref().and_then(name)).unwrap_or_default();
-                let was = old.as_ref().and_then(|side| side.flow_facts(id));
-                (tr.with("bot-log-flow-title", title), was, new.flow_facts(id))
+                let was = old.as_ref().and_then(|side| side.flow_facts(id, Some(&after.graph)));
+                (tr.with("bot-log-flow-title", title), was, new.flow_facts(id, before.map(|content| &content.graph)))
             }
             Target::Block(id) => {
                 let title = new.block_title(id).or_else(|| old.as_ref().and_then(|side| side.block_title(id)));
                 (title.unwrap_or_default(), old.as_ref().and_then(|side| side.block_facts(id)), new.block_facts(id))
             }
         };
-        out.push(change(tr, title, was, is));
+        let found = change(tr, title, was, is);
+        // Un nom, un public ou un rang changé a sa ligne : sans aucune, seul l'ordre des blocs diffère, que nul ne voit.
+        let quiet = if matches!(target, Target::Flow(_)) { "bot-log-order" } else { found.quiet };
+        out.push(Change { quiet, ..found });
     }
     let ids: BTreeSet<_> =
         before.into_iter().chain([after]).flat_map(|c| c.responses.iter().map(|(id, _)| *id)).collect();
     for id in ids {
         let facts = |content: &Content| {
             let (_, texts) = content.responses.iter().find(|(known, _)| *known == id)?;
-            let text = |(locale, text): &(Locale, String)| Fact {
-                about: About::Text(*locale),
-                label: tr.msg("bot-log-text"),
-                value: text.clone(),
-                target: None,
+            let text = |(locale, text): &(Locale, String)| {
+                Fact::plain(About::Text(*locale), tr.msg("bot-log-text"), text.clone())
             };
             let official = content.official.contains(&id);
             let official = official.then(|| new.fact(About::Official, "bot-log-official", tr.msg("bot-log-yes")));
@@ -446,7 +507,7 @@ mod tests {
                 "Début / bot-log-added / Suite : - > Écrire à l’équipe",
                 "Écrire à l’équipe / bot-log-added / Parcours : - > Fin",
                 "Parcours « Outil » / bot-log-added / Nom : - > Outil",
-                "Parcours « Outil » / bot-log-added / Qui le voit : - > Seulement depuis un autre parcours ; sorties : Réglé, Non",
+                "Parcours « Outil » / bot-log-added / Qui le voit : - > Seulement depuis un autre parcours ; sorties : « Réglé », « Non »",
                 "Parcours « Outil » / bot-log-added / Rang dans la liste : - > 4",
                 "Début / bot-log-added / Parcours : - > Outil",
                 "Début / bot-log-added / Suite : - > Fin du sous-parcours « Non »",
@@ -518,7 +579,9 @@ mod tests {
         let order = |a: u32, b: u32| {
             of(&format!(r#"{{"id":1,"type":"start","next":2}},{{"id":{a},"type":"team"}},{{"id":{b},"type":"team"}}"#))
         };
-        assert_eq!(flat(&said(&order(2, 3)?, &order(3, 2)?)?), ["Parcours « Accueil » / bot-log-changed"]);
+        let ordered = said(&order(2, 3)?, &order(3, 2)?)?;
+        assert_eq!(flat(&ordered), ["Parcours « Accueil » / bot-log-changed"]);
+        assert!(ordered.iter().all(|change| change.quiet == "bot-log-order"));
         assert!(said(&before, &before)?.is_empty());
         Ok(())
     }
@@ -540,6 +603,143 @@ mod tests {
         assert_eq!(
             flat(&said(&before, &after)?),
             [format!("{title} / Texte (fr) : Ancien > Nouveau"), format!("{title} / Procédure officielle : - > oui")]
+        );
+        Ok(())
+    }
+
+    /// Deux choses différentes qui s'affichent pareil : l'écart se voit quand même, et se distingue.
+    #[test]
+    fn ac_p5_t5_changes_behind_the_same_words() -> R {
+        const ONE: &str = "0193b5f0-0000-7000-8000-0000000000a1";
+        const TWO: &str = "0193b5f0-0000-7000-8000-0000000000a2";
+        let of = |blocks: &str| content(&flow(1, "Accueil", DEFAULT, blocks), "");
+        let start = |next: u32| {
+            of(&format!(r#"{{"id":1,"type":"start","next":{next}}},{{"id":3,"type":"team"}},{{"id":7,"type":"team"}}"#))
+        };
+        assert_eq!(
+            flat(&said(&start(3)?, &start(7)?)?),
+            ["Début / bot-log-changed / Suite : Écrire à l’équipe (3) > Écrire à l’équipe (7)"]
+        );
+        let held = |block: &str| of(&format!(r#"{{"id":1,"type":"start","next":2}},{{"id":2,{block}}}"#));
+        let article = |id: &str| held(&format!(r#""type":"article","article":"{id}","next":null"#));
+        assert_eq!(
+            flat(&said(&article(ONE)?, &article(TWO)?)?),
+            [format!(
+                "Article « Introuvable » / bot-log-changed / Contenu : Introuvable ({ONE}) > Introuvable ({TWO})"
+            )]
+        );
+        let asks = |text: &str| {
+            let question = r#"{"id":1,"type":"start","next":2},{"id":2,"type":"question","name":"Jour","answer":"date","text":{"fr":"Quand ?"},"fallback":{"fr":"ce jour"},"received":3,"skipped":3}"#;
+            of(&format!(r#"{question},{{"id":3,"type":"message","text":{{"fr":"{text}"}},"next":null}}"#))
+        };
+        assert_eq!(
+            flat(&said(&asks("Le [Jour]")?, &asks("Le {{2}}")?)?),
+            ["Message « Le Jour » / bot-log-changed / Texte (fr) : Le [Jour] > Le {{2}}"]
+        );
+        Ok(())
+    }
+
+    /// Ce que désigne chaque sorte de bloc compte, pas son nom : rien n'est nommé ici.
+    #[test]
+    fn ac_p5_t5_changes_of_what_a_block_points_to() -> R {
+        let sub = r#""kind":"sub","exits":["Oui","Non"]"#;
+        let of = |block: &str, end: u32| {
+            let tool = |id: u32, exit: u32| {
+                let (start, stop) = (id * 10, id * 10 + 1);
+                flow(
+                    id,
+                    "Outil",
+                    sub,
+                    &format!(
+                        r#"{{"id":{start},"type":"start","next":{stop}}},{{"id":{stop},"type":"sub_end","exit":{exit}}}"#
+                    ),
+                )
+            };
+            let main =
+                flow(1, "Accueil", DEFAULT, &format!(r#"{{"id":1,"type":"start","next":2}},{{"id":2,{block}}}"#));
+            content(&[main, tool(2, end), tool(3, 0)].join(","), "")
+        };
+        let (a, b) = ("0193b5f0-0000-7000-8000-0000000000a1", "0193b5f0-0000-7000-8000-0000000000a2");
+        let mark = |field: &str, value: &str| format!(r#""type":"mark","{field}":"{value}","next":null"#);
+        let answer = |id: &str| format!(r#""type":"answer","response":"{id}""#);
+        let call = |id: u32| format!(r#""type":"go_to","flow":{id},"exits":[null,null]"#);
+        for (before, after, value) in [
+            (mark("tag", a), mark("tag", b), format!("Étiquette : Introuvable ({a}) > Étiquette : Introuvable ({b})")),
+            (
+                mark("product", "un"),
+                mark("product", "deux"),
+                "Produit : Introuvable (un) > Produit : Introuvable (deux)".into(),
+            ),
+            (mark("priority", "low"), mark("priority", "high"), "Priorité : basse > Priorité : haute".into()),
+            (answer(a), answer(b), format!("Introuvable ({a}) > Introuvable ({b})")),
+            (call(2), call(3), "Outil (2) > Outil (3)".into()),
+        ] {
+            let found = flat(&said(&of(&before, 0)?, &of(&after, 0)?)?);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(found.iter().all(|line| line.ends_with(&format!("/ Contenu : {value}"))), "{found:?}");
+        }
+        let team = r#""type":"team""#;
+        let found = flat(&said(&of(team, 0)?, &of(team, 1)?)?);
+        assert!(found.iter().any(|line| line.ends_with("/ Contenu : Oui > Non")), "{found:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p5_t5_changes_lists_in_each_language() -> R {
+        let i18n = crate::i18n::I18n::load()?;
+        let of = |lang: &str| super::separators(&i18n.of_address(lang));
+        assert_eq!([of("fr"), of("en"), of("ar")], [(", ", " ; "), (", ", "; "), ("، ", "؛ ")]);
+        Ok(())
+    }
+
+    /// Le rang d'un parcours décide de celui que voit le visiteur : son changement est dit, même au même numéro.
+    #[test]
+    fn ac_p5_t5_changes_of_flow_priority() -> R {
+        let all = r#""kind":"main","trigger":{"channels":[],"paths":[],"locales":[]}"#;
+        let of = |flows: &[(u32, &str)]| {
+            let one = |(id, name): &(u32, &str)| {
+                let kind = if *name == "Fin" { DEFAULT } else { all };
+                flow(*id, name, kind, &format!(r#"{{"id":{id},"type":"start","next":null}}"#))
+            };
+            content(&flows.iter().map(one).collect::<Vec<_>>().join(","), "")
+        };
+        let before = of(&[(9, "X"), (1, "Un"), (2, "Deux"), (5, "Fin")])?;
+        let moved = flat(&said(&before, &of(&[(2, "Deux"), (1, "Un"), (5, "Fin")])?)?);
+        assert!(
+            moved.contains(
+                &"Parcours « Un » / bot-log-changed / Rang dans la liste : 2 (après « X ») > 2 (après « Deux »)"
+                    .to_owned()
+            ),
+            "{moved:?}"
+        );
+        // Un parcours retiré devant ne déplace personne.
+        let gone = flat(&said(&before, &of(&[(1, "Un"), (2, "Autre"), (5, "Fin")])?)?);
+        assert!(gone.contains(&"Parcours « Autre » / bot-log-changed / Nom : Deux > Autre".to_owned()), "{gone:?}");
+        assert!(!gone.iter().any(|line| line.contains("bot-log-changed / Rang")), "{gone:?}");
+        Ok(())
+    }
+
+    /// Un parcours renommé ne déplace pas ses blocs ; entre deux parcours de même nom, le déplacement se voit.
+    #[test]
+    fn ac_p5_t5_changes_of_a_renamed_flow() -> R {
+        let sub = r#""kind":"sub","exits":["Fin"]"#;
+        let of = |name: &str, text: &str, here: bool| {
+            let message = format!(r#",{{"id":3,"type":"message","text":{{"fr":"{text}"}},"next":null}}"#);
+            let (one, two) = if here { (message.as_str(), "") } else { ("", message.as_str()) };
+            let one = flow(1, name, DEFAULT, &format!(r#"{{"id":1,"type":"start","next":null}}{one}"#));
+            let two = flow(2, "Un", sub, &format!(r#"{{"id":2,"type":"start","next":null}}{two}"#));
+            content(&[one, two].join(","), "")
+        };
+        assert_eq!(
+            flat(&said(&of("Un", "Avant", true)?, &of("Premier", "Après", true)?)?),
+            [
+                "Parcours « Premier » / bot-log-changed / Nom : Un > Premier",
+                "Message « Après » / bot-log-changed / Texte (fr) : Avant > Après",
+            ]
+        );
+        assert_eq!(
+            flat(&said(&of("Un", "Avant", true)?, &of("Un", "Avant", false)?)?),
+            ["Message « Avant » / bot-log-changed / Parcours : Un (1) > Un (2)"]
         );
         Ok(())
     }

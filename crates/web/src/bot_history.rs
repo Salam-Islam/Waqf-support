@@ -12,7 +12,7 @@ use domain::bot::graph::Graph;
 use sqlx::PgConnection;
 use store::bot_history::{self, Content, History, Kept, Version};
 
-use crate::bot_changes::{Change, changes};
+use crate::bot_changes::{Change, changes, separators};
 use crate::bot_names::{Cited, ReadError};
 use crate::help_history::parameter;
 use crate::inbox::{Nav, iso_minute};
@@ -38,7 +38,7 @@ fn line(tr: &i18n::Tr<'_>, v: Version) -> Line {
         "withdraw" => "bot-log-origin-withdraw",
         _ => "bot-log-origin-publish",
     };
-    Line { datetime: iso_minute(&v.at), languages: languages.join(", "), origin, v }
+    Line { datetime: iso_minute(&v.at), languages: languages.join(separators(tr).0), origin, v }
 }
 
 #[derive(Template)]
@@ -136,6 +136,8 @@ async fn read(state: &AppState, cap: &CanFollowBot, number: u64) -> Result<Optio
     let listed = bot_history::versions(&mut conn, cap, number.checked_add(1)).await?.versions;
     let Some(version) = listed.into_iter().next().filter(|v| v.number == number) else { return Ok(None) };
     let Some(kept) = bot_history::content(&mut conn, cap, number).await? else { return Ok(None) };
+    // La liste ne relit pas les textes ; ici, un contenu réécrit retire aussi la note et l'origine.
+    let version = Version { intact: version.intact && kept != Kept::Unreadable, ..version };
     let previous = match number.checked_sub(1) {
         Some(before) => bot_history::content(&mut conn, cap, before).await?,
         None => None,

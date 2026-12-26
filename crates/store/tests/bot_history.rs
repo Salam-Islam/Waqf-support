@@ -66,6 +66,7 @@ async fn ac_p5_t5_versions_by_page() -> R {
         at: "2026-12-26 10:05".into(),
         redacted: false,
         designated: true,
+        intact: true,
     };
     assert_eq!(first.versions.first(), Some(&newest));
     assert_eq!(first.versions.iter().filter(|version| version.designated).count(), 1);
@@ -108,5 +109,8 @@ async fn ac_p5_t5_only_an_intact_version_is_shown() -> R {
     let redacted: Vec<u64> =
         list.versions.iter().filter(|version| version.redacted).map(|version| version.number).collect();
     assert_eq!(redacted, [5]);
+    // La liste voit une note réécrite ; un texte réécrit se voit à l'ouverture.
+    let altered: Vec<u64> = list.versions.iter().filter(|version| !version.intact).map(|v| v.number).collect();
+    assert_eq!(altered, [4]);
     Ok(())
 }

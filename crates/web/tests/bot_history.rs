@@ -90,7 +90,7 @@ async fn version(pool: &PgPool, number: i64, author: &str, languages: &[&str], t
     Ok(())
 }
 
-/// D8 : l'agent et l'administrateur, pas l'observateur ; aucune version : dit simplement.
+/// D8 : l'agent, pas l'observateur ; aucune version : dit simplement.
 #[tokio::test]
 async fn ac_p5_t5_history_needs_follow_right() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -150,32 +150,35 @@ async fn ac_p5_t5_history_says_who_when_and_what_changed() -> R {
     let [languages, buttons, message] = blocks.as_slice() else { return Err("écarts".into()) };
     assert!(
         languages.contains("Langues servies")
-            && languages.contains("Français</del>")
-            && languages.contains("Français, Arabe</ins>")
+            && languages.contains("Français</bdi></del>")
+            && languages.contains("Français, Arabe</bdi></ins>")
     );
     // Le balisage du bot reste du texte.
     assert!(
-        buttons.contains("Quel &#60;b&#62;souci&#60;/b&#62; ?</del>")
-            && buttons.contains("Quel &#60;i&#62;besoin&#60;/i&#62; ?</ins>"),
+        buttons.contains("Quel &#60;b&#62;souci&#60;/b&#62; ?</bdi></del>")
+            && buttons.contains("Quel &#60;i&#62;besoin&#60;/i&#62; ?</bdi></ins>"),
         "{buttons}"
     );
-    assert!(buttons.contains(r#"<dd lang="ar" dir="rtl">"#) && buttons.contains("ما المشكلة؟</ins>"), "{buttons}");
+    assert!(
+        buttons.contains(r#"<dd lang="ar" dir="rtl">"#) && buttons.contains("ما المشكلة؟</bdi></ins>"),
+        "{buttons}"
+    );
     assert!(
         buttons.contains("« Accès » mène à")
-            && buttons.contains("Message « Un instant. »</del>")
-            && buttons.contains("Écrire à l’équipe</ins>"),
+            && buttons.contains("Message « Un instant. »</bdi></del>")
+            && buttons.contains("Écrire à l’équipe</bdi></ins>"),
         "{buttons}"
     );
     assert!(!buttons.contains("« Autre » mène à"), "rien n'a changé là : {buttons}");
     assert!(
-        message.contains("retiré") && message.contains("Un instant.</del>") && !message.contains("<ins>"),
+        message.contains("retiré") && message.contains("Un instant.</bdi></del>") && !message.contains("<ins>"),
         "{message}"
     );
 
     // La première montre tout son contenu.
     let (_, html) = get(&app, "/bot/history/1", &agent, "fr").await?;
     assert!(
-        html.contains("<h2>Contenu</h2>") && html.contains("Un instant.</ins>") && !html.contains("<del>"),
+        html.contains("<h2>Contenu</h2>") && html.contains("Un instant.</bdi></ins>") && !html.contains("<del>"),
         "{html}"
     );
     let (_, html) = get(&app, "/bot/history/2", &agent, "ar").await?;
@@ -202,14 +205,14 @@ async fn ac_p5_t5_redacted_or_altered_version_shows_no_text() -> R {
     assert!(html.contains("Les textes de cette version ont été effacés.") && !html.contains("ecarts"), "{html}");
     let (_, html) = get(&app, "/bot/history/2", &agent, "fr").await?;
     assert!(
-        html.contains("La version d’avant ne se lit plus") && html.contains("besoin&#60;/i&#62; ?</ins>"),
+        html.contains("La version d’avant ne se lit plus") && html.contains("besoin&#60;/i&#62; ?</bdi></ins>"),
         "{html}"
     );
 
     // Texte seul réécrit, puis note seule : l'empreinte de chacun ne correspond plus.
     for sql in [
         "UPDATE bot_versions SET texts = replace(texts, 'besoin', 'piège') WHERE number = 2",
-        "UPDATE bot_versions SET note = 'piège' WHERE number = 3",
+        "UPDATE bot_versions SET note = 'piège', origin = 'rollback' WHERE number = 3",
     ] {
         sqlx::query(sql).execute(&pool).await?;
     }
@@ -217,7 +220,13 @@ async fn ac_p5_t5_redacted_or_altered_version_shows_no_text() -> R {
         let (status, html) = get(&app, uri, &agent, "fr").await?;
         assert_eq!(status, StatusCode::OK);
         assert!(html.contains("a été modifiée hors de l’outil") && !html.contains("ecarts"), "{uri} : {html}");
+        for hidden in ["piège", "Note &#60;", "Retour à une version", "Mise en ligne"] {
+            assert!(!html.contains(hidden), "{uri}, {hidden} : {html}");
+        }
     }
+    let (_, list) = get(&app, "/bot/history", &agent, "fr").await?;
+    assert_eq!(list.matches("a été modifiée hors de l’outil").count(), 1, "{list}");
+    assert!(!list.contains("piège") && !list.contains("Retour à une version"), "{list}");
     Ok(())
 }
 

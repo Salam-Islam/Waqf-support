@@ -1,7 +1,9 @@
-<p class="hint">{{ tr.msg(line.origin) }} · <time dir="ltr" data-local{% if let Some(d) = line.datetime %} datetime="{{ d }}"{% endif %}>{{ line.v.at }} UTC</time>
+<p class="hint">{% if line.v.intact %}{{ tr.msg(line.origin) }} · {% endif %}<time dir="ltr" data-local{% if let Some(d) = line.datetime %} datetime="{{ d }}"{% endif %}>{{ line.v.at }} UTC</time>
 {%- if let Some(author) = line.v.author %} · {{ tr.msg("kb-history-author") }} <bdi>{{ author }}</bdi>{% endif %}
-{%- if let Some(approver) = line.v.approver %} · {{ tr.msg("bot-log-approver") }} <bdi>{{ approver }}</bdi>{% endif %} · {{ line.languages }}</p>
-{%- if line.v.redacted %}
+{%- if let Some(approver) = line.v.approver %} · {{ tr.msg("bot-log-approver") }} <bdi>{{ approver }}</bdi>{% endif %}{% if line.v.intact %} · {{ line.languages }}{% endif %}</p>
+{%- if !line.v.intact %}
+<p role="alert" class="form-error">{{ tr.msg("bot-log-unreadable") }}</p>
+{%- else if line.v.redacted %}
 <p class="hint">{{ tr.msg("bot-log-redacted") }}</p>
 {%- else if !line.v.note.is_empty() %}
 <p dir="auto">{{ line.v.note }}</p>

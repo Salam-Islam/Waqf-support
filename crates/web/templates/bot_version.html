@@ -12,7 +12,6 @@
 {%- match shown %}
 {%- when Shown::Redacted %}
 {%- when Shown::Unreadable %}
-<p role="alert" class="form-error">{{ tr.msg("bot-log-unreadable") }}</p>
 {%- when Shown::First(changes) %}
 <h2>{{ tr.msg("bot-log-content") }}</h2>
 {% include "bot_changes.html" %}

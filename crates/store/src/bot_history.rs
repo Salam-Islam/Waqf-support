@@ -27,6 +27,8 @@ pub struct Version {
     pub redacted: bool,
     /// Désignée par le pointeur, bot en marche ou arrêté.
     pub designated: bool,
+    /// Faux : la note ou l'origine ne correspond plus à l'empreinte de la ligne. Les textes sont vérifiés par `content`.
+    pub intact: bool,
 }
 
 #[derive(FromRow)]
@@ -40,13 +42,18 @@ struct Row {
     at: String,
     redacted: bool,
     designated: bool,
+    content_digest: Vec<u8>,
+    record_digest: Vec<u8>,
 }
 
 impl Row {
     fn read(self) -> Result<Version, BotStoreError> {
-        let Row { number, origin, languages, note, author, approver, at, redacted, designated } = self;
+        let Row { number, origin, languages, note, author, approver, at, redacted, designated, .. } = self;
+        let content = ContentDigest::from_stored(&self.content_digest)?;
+        // Le caviardage vide la note et garde les empreintes d'origine.
+        let intact = redacted || record_digest(number, &origin, &content, &note).as_slice() == self.record_digest;
         let number = number_u64(number)?;
-        Ok(Version { number, origin, languages, note, author, approver, at, redacted, designated })
+        Ok(Version { number, origin, languages, note, author, approver, at, redacted, designated, intact })
     }
 }
 
@@ -68,7 +75,8 @@ pub async fn versions(
     let mut rows: Vec<Row> = sqlx::query_as(
         "SELECT v.number, v.origin, v.languages, v.note, a.display_name AS author, p.display_name AS approver,
                 to_char(v.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at,
-                v.redacted_at IS NOT NULL AS redacted, coalesce(v.number = l.version, false) AS designated
+                v.redacted_at IS NOT NULL AS redacted, coalesce(v.number = l.version, false) AS designated,
+                v.content_digest, v.record_digest
          FROM bot_versions v CROSS JOIN bot_live l
               LEFT JOIN agents a ON a.id = v.author_id LEFT JOIN agents p ON p.id = v.approver_id
          WHERE v.number < $1 ORDER BY v.number DESC LIMIT $2",

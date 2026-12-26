@@ -363,7 +363,9 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   Aucun « Êtes-vous sûr ? » : la page est la confirmation, la clé d'accès la signature.
 - **Historique** (**Existe**, P5-T5c1, `/bot/history`, `web::bot_history`) : les versions, 50 par page, avec qui, quand, l'accord et la note ; une version
   montre ce qu'elle change par rapport à celle d'avant (`web::bot_changes`) : parcours, blocs, réponses et langues, l'avant et l'après de chaque
-  texte dans sa langue, et où mène chaque sortie. Les empreintes de la ligne sont recalculées ; les liens ne sont pas revérifiés. Reste (P5-T6d) :
+  texte dans sa langue, et où mène chaque sortie. Les empreintes de la ligne sont recalculées (note et
+  origine dès la liste, textes à l'ouverture) ; les liens ne sont pas revérifiés, ni l'auteur et la date. Une ligne réécrite avec des empreintes
+  recalculées se lit ici comme intacte : seule la mise en marche la compare au journal d'audit (§6.6). Reste (P5-T6d) :
   retour arrière par un dialogue dont le bouton par défaut est « Laisser la version N ».
 - **Réorganiser** (palier 3, remplacé par le canevas et la vue Plan de la §16 ; texte gardé pour le cas d'un seul parcours) : « Monter », « Descendre », « Déplacer… », « Retirer », appliqués aux changements en attente, avec une bande
   « Sujet retiré. [Annuler] ». Annuler défait le dernier geste de la personne par l'opération inverse, refusé avec la raison si une collègue a

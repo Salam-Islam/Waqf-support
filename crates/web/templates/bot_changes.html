@@ -6,14 +6,14 @@
 <li>
 <h3><bdi>{{ change.title }}</bdi> <span class="mark mark-status">{{ tr.msg(change.state) }}</span></h3>
 {%- if change.lines.is_empty() %}
-<p class="hint">{{ tr.msg("bot-log-order") }}</p>
+<p class="hint">{{ tr.msg(change.quiet) }}</p>
 {%- else %}
 <dl>
 {%- for l in change.lines %}
 <dt>{{ l.label }}{% if let Some(lang) = l.lang %} ({{ lang.name }}){% endif %}</dt>
-<dd{% if let Some(lang) = l.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% else %} dir="auto"{% endif %}>
-{%- if let Some(old) = l.before %}<del><span aria-hidden="true">− </span><span class="visually-hidden" lang="{{ tr.lang() }}">{{ removed }} </span>{{ old }}</del>{% endif %}
-{%- if let Some(new) = l.after %}<ins><span aria-hidden="true">+ </span><span class="visually-hidden" lang="{{ tr.lang() }}">{{ added }} </span>{{ new }}</ins>{% endif -%}
+<dd{% if let Some(lang) = l.lang %} lang="{{ lang.code }}" dir="{{ lang.dir }}"{% endif %}>
+{%- if let Some(old) = l.before %}<del><span aria-hidden="true">− </span><span class="visually-hidden" lang="{{ tr.lang() }}">{{ removed }} </span><bdi>{{ old }}</bdi></del>{% endif %}
+{%- if let Some(new) = l.after %}<ins><span aria-hidden="true">+ </span><span class="visually-hidden" lang="{{ tr.lang() }}">{{ added }} </span><bdi>{{ new }}</bdi></ins>{% endif -%}
 </dd>
 {%- endfor %}
 </dl>
