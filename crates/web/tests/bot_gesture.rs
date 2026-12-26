@@ -1,0 +1,314 @@
+//! P5-T7 : `POST /bot`, modifier un bloc du bot champ par champ (BOT §17), sur une vraie base. Le navigateur (clavier, coupure,
+//! clic pendant l'enregistrement) est essayé dans `e2e/tests/modifier.spec.ts`.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use domain::response::AllowedLinks;
+use domain::{AgentId, Timestamp};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use store::sessions;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T = ()> = Result<T, Box<dyn Error>>;
+
+const NOW: i64 = 1_796_000_000_000_000;
+const ORIGIN: &str = "https://support.example.org";
+
+/// Chaque sorte de champ, textes inventés.
+fn plan() -> Value {
+    json!({"format": 3, "responses": [], "flows": [{"id": 1, "name": "Accueil", "kind": "default", "blocks": [
+        {"id": 1, "type": "start", "next": 2},
+        {"id": 2, "type": "question", "name": "Prénom", "answer": "short_text", "text": {"fr": "Votre prénom ?"}, "fallback": {"fr": "vous"}, "received": 3, "skipped": 8},
+        {"id": 3, "type": "message", "text": {"fr": "Merci {{2}}.\nBienvenue."}, "next": 4},
+        {"id": 4, "type": "buttons", "text": {"fr": "Quel souci ?"}, "buttons": [{"label": {"fr": "Compte"}, "next": 5}, {"label": {}, "next": null}]},
+        {"id": 5, "type": "link", "text": {"fr": "Voir"}, "url": "https://aide.example.org/p", "next": 6},
+        {"id": 6, "type": "video", "text": {"fr": "Film"}, "url": "https://www.youtube.com/watch?v=dQw4w9_Wg-Q", "next": 7},
+        {"id": 7, "type": "image", "text": {"fr": "Écran noir"}, "image": "0190a8f0-0000-7000-8000-0000000000d1", "next": 9},
+        {"id": 8, "type": "question", "name": "Ville", "answer": "date", "text": {"fr": "Votre ville ?"}, "fallback": {}, "received": 9},
+        {"id": 9, "type": "team"}]}]})
+}
+
+struct Bench {
+    app: Router,
+    pool: PgPool,
+    cookie: String,
+    csrf: String,
+    _db: testkit::db::TestDb,
+}
+
+async fn body(res: axum::response::Response) -> R<String> {
+    Ok(String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?)
+}
+
+async fn agent(pool: &PgPool, role: &str) -> R<(AgentId, String)> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1 || '@example.org', 'Aïcha', $1::agent_role) RETURNING id::text",
+    )
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let agent = AgentId::parse(&id)?;
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    sessions::create(&mut tx, &hash, agent, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    Ok((agent, format!("__Host-sid={}", token.as_str())))
+}
+
+impl Bench {
+    async fn new(role: &str) -> R<Self> {
+        let (pool, db) = testkit::db::fresh().await?;
+        let origin = PublicOrigin::parse(ORIGIN)?;
+        let settings = Settings {
+            client_ip: ClientIpSource::parse("proxy", &origin)?,
+            public_origin: origin,
+            ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+            csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+            csrf_key_previous: None,
+            conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+            allowed_links: AllowedLinks::parse(&["aide.example.org/"])?,
+            reply_cancel: domain::reply::CancelWindow::default(),
+            sla: domain::sla::SlaPolicy::default(),
+        };
+        let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+        let app = web::router_with_bot(settings, pool.clone(), clock, None, (web::BotSource::Off, None))?;
+        let (author, session) = agent(&pool, role).await?;
+        sqlx::query(
+            "INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at)
+             VALUES (1, 3, 0, 10, 2, $1, $2::uuid, now())",
+        )
+        .bind(plan().to_string())
+        .bind(author.to_string())
+        .execute(&pool)
+        .await?;
+        let login = Request::get("/login").header(header::COOKIE, &session).body(Body::empty())?;
+        let res = app.clone().oneshot(login).await?;
+        let set = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?.to_owned();
+        let html = body(res).await?;
+        let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+        Ok(Self {
+            csrf: after.split('"').next().ok_or("jeton mal formé")?.to_owned(),
+            cookie: format!("{}; {session}", set.split(';').next().ok_or("cookie vide")?),
+            app,
+            pool,
+            _db: db,
+        })
+    }
+
+    async fn send(&self, form: &[(&str, &str)]) -> R<(StatusCode, String)> {
+        let form = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
+        let req = Request::post("/bot")
+            .header(header::COOKIE, &self.cookie)
+            .header("HX-CSRF", &self.csrf)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::ACCEPT_LANGUAGE, "fr")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        let res = self.app.clone().oneshot(req.body(Body::from(form))?).await?;
+        Ok((res.status(), body(res).await?))
+    }
+
+    /// Le champ `field` du bloc `id` passe de `was` à `typed`.
+    async fn set(&self, op: u32, id: &str, field: &str, was: &str, typed: &str) -> R<(StatusCode, String)> {
+        let op = format!("0190a8f0-0000-4000-8000-{op:012}");
+        let form = [("gesture", "set"), ("flow", "1"), ("layer", "texts"), ("op", &op), ("block", id)];
+        self.send(&[&form[..], &[("field", field), ("was", was), ("value", typed)]].concat()).await
+    }
+
+    async fn kept(&self) -> R<Value> {
+        let text: String = sqlx::query_scalar("SELECT plan FROM bot_draft").fetch_one(&self.pool).await?;
+        Ok(serde_json::from_str(&text)?)
+    }
+
+    async fn block(&self, id: usize) -> R<Value> {
+        Ok(self.kept().await?.pointer(&format!("/flows/0/blocks/{}", id - 1)).ok_or("bloc inconnu")?.clone())
+    }
+
+    async fn gestures(&self) -> R<i64> {
+        Ok(sqlx::query_scalar("SELECT count(*) FROM bot_draft_ops").fetch_one(&self.pool).await?)
+    }
+}
+
+/// Chaque champ montré s'enregistre, et lui seul change.
+#[tokio::test]
+async fn ac_p5_t7_every_field_is_saved() -> R {
+    let bench = Bench::new("admin").await?;
+    let mut expected = plan();
+    let cases = [
+        ("2", "name", "Prénom", "Nom", "/name", json!("Nom")),
+        ("2", "answer", "short", "email", "/answer", json!("email")),
+        ("2", "text-ar", "", "ما اسمكم؟", "/text/ar", json!("ما اسمكم؟")),
+        ("2", "fallback-fr", "vous", " cher visiteur ", "/fallback/fr", json!("cher visiteur")),
+        (
+            "3",
+            "text-fr",
+            "Merci {{Nom}}.\nBienvenue.",
+            "Bonjour {{ nom }}.\nÀ bientôt.",
+            "/text/fr",
+            json!("Bonjour {{2}}.\nÀ bientôt."),
+        ),
+        ("4", "text-fr", "Quel souci ?", "Votre souci ?", "/text/fr", json!("Votre souci ?")),
+        ("4", "button-0-fr", "Compte", "Mon compte", "/buttons/0/label/fr", json!("Mon compte")),
+        ("4", "button-1-en", "", "Other", "/buttons/1/label/en", json!("Other")),
+        ("5", "label-fr", "Voir", "Voir la page", "/text/fr", json!("Voir la page")),
+        (
+            "5",
+            "address",
+            "https://aide.example.org/p",
+            " https://aide.example.org/q ",
+            "/url",
+            json!("https://aide.example.org/q"),
+        ),
+        ("6", "label-fr", "Film", "La vidéo", "/text/fr", json!("La vidéo")),
+        (
+            "6",
+            "address",
+            "https://www.youtube.com/watch?v=dQw4w9_Wg-Q",
+            "https://youtu.be/abcdefghijk",
+            "/url",
+            json!("https://www.youtube.com/watch?v=abcdefghijk"),
+        ),
+        ("7", "label-fr", "Écran noir", "Un écran noir", "/text/fr", json!("Un écran noir")),
+        ("8", "answer", "date", "identifier", "/answer", json!("identifier")),
+    ];
+    for (rank, (id, field, was, typed, at, after)) in cases.iter().enumerate() {
+        let (status, html) = bench.set(u32::try_from(rank)?, id, field, was, typed).await?;
+        assert_eq!(status, StatusCode::OK, "{id} {field} : {html}");
+        // La réponse est la page à jour, dessin compris.
+        assert!(html.contains(r#"id="dessin""#), "{id} {field}");
+        let block = &mut expected["flows"][0]["blocks"][id.parse::<usize>()? - 1];
+        let (parent, key) = at.rsplit_once('/').ok_or("chemin")?;
+        block.pointer_mut(parent).and_then(Value::as_object_mut).ok_or("parent")?.insert(key.to_owned(), after.clone());
+        assert_eq!(bench.kept().await?["flows"], expected["flows"], "{id} {field}");
+    }
+    // Un texte effacé manque, sans rien d'autre.
+    let (status, _) = bench.set(100, "3", "text-fr", "Bonjour {{Nom}}.\nÀ bientôt.", "  ").await?;
+    assert_eq!((status, bench.block(3).await?["text"].clone()), (StatusCode::OK, json!({})));
+    assert_eq!(bench.gestures().await?, 15);
+    Ok(())
+}
+
+/// « Passer » : la retirer enlève sa suite, la remettre laisse une sortie à relier ; la garder ne touche à rien.
+#[tokio::test]
+async fn ac_p5_t7_skip_keeps_or_drops_its_way() -> R {
+    let bench = Bench::new("admin").await?;
+    assert_eq!(bench.set(1, "2", "skip", "may", "may").await?.0, StatusCode::OK);
+    assert_eq!((bench.block(2).await?["skipped"].clone(), bench.gestures().await?), (json!(8), 0));
+    assert_eq!(bench.set(2, "2", "skip", "may", "never").await?.0, StatusCode::OK);
+    assert_eq!(bench.block(2).await?.get("skipped"), None);
+    assert_eq!(bench.set(3, "2", "skip", "never", "may").await?.0, StatusCode::OK);
+    assert_eq!(bench.block(2).await?.get("skipped"), Some(&Value::Null));
+    assert_eq!(bench.set(4, "2", "skip", "may", "never").await?.0, StatusCode::OK);
+    assert_eq!(bench.set(5, "2", "skip", "never", "never").await?.0, StatusCode::OK);
+    assert_eq!(bench.gestures().await?, 3);
+    Ok(())
+}
+
+/// Un refus dit pourquoi, en une phrase qui ne répète jamais la saisie, et n'écrit rien.
+#[tokio::test]
+async fn ac_p5_t7_refusals_are_explained() -> R {
+    let bench = Bench::new("admin").await?;
+    let long = "a".repeat(61);
+    let cases = [
+        ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "Écrivez à aide@example.org", "Pas d’adresse email"),
+        ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "Voyez https://exemple.example", "ajoutez un bloc « Lien »"),
+        ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "Merci {{Surnom}}.", "Aucune question du bot"),
+        ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "Merci {{Prénom.", "Aucune question du bot"),
+        ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "{{Prénom}}", "Il manque un texte"),
+        ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "Merci\u{202E}.", "Un caractère"),
+        ("3", "text-ar", "", "Привет", "écriture de cette langue"),
+        ("4", "button-0-fr", "Compte", &long, "Trop long"),
+        ("7", "label-fr", "Écran noir", "Un écran\nnoir", "une seule ligne"),
+        ("5", "address", "https://aide.example.org/p", "http://aide.example.org/p", "commence par https://"),
+        ("5", "address", "https://aide.example.org/p", "https://ailleurs.example/p", "sites autorisés"),
+        ("6", "address", "https://www.youtube.com/watch?v=dQw4w9_Wg-Q", "https://aide.example.org/film", "YouTube"),
+        ("2", "name", "Prénom", "Ville", "porte déjà ce nom"),
+        ("2", "name", "Prénom", "Pré{nom", "Un caractère"),
+        ("2", "answer", "short", "couleur", "n’existe pas"),
+        ("2", "skip", "may", "peut-être", "n’existe pas"),
+    ];
+    for (rank, (id, field, was, typed, why)) in cases.iter().enumerate() {
+        let (status, said) = bench.set(u32::try_from(rank)?, id, field, was, typed).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{id} {field} {typed} : {said}");
+        assert!(said.contains(why) && !said.contains('<') && !said.contains(typed), "{id} {field} {typed} : {said}");
+    }
+    assert_eq!((bench.kept().await?["flows"].clone(), bench.gestures().await?), (plan()["flows"].clone(), 0));
+    Ok(())
+}
+
+/// Le même geste renvoyé après une coupure ne compte qu'une fois ; un champ changé entre-temps n'est jamais écrasé en silence.
+#[tokio::test]
+async fn ac_p5_t7_offline_gestures_applied_once() -> R {
+    let bench = Bench::new("admin").await?;
+    for _ in 0..2 {
+        assert_eq!(bench.set(1, "4", "text-fr", "Quel souci ?", "Un.").await?.0, StatusCode::OK);
+    }
+    assert_eq!(bench.gestures().await?, 1);
+    // Un autre champ du même bloc, depuis une page plus vieille : rien ne se gêne.
+    assert_eq!(bench.set(2, "4", "text-en", "", "One.").await?.0, StatusCode::OK);
+    let (status, said) = bench.set(3, "4", "text-fr", "Quel souci ?", "Deux.").await?;
+    assert!(status == StatusCode::CONFLICT && said.contains("Modifié entre-temps"), "{status} {said}");
+    assert_eq!(bench.block(4).await?["text"], json!({"en": "One.", "fr": "Un."}));
+    assert_eq!(bench.set(4, "4", "text-fr", "Un.", "Deux.").await?.0, StatusCode::OK);
+    // Bloc, bouton ou réglage disparus, et bot vidé : la page est à relire.
+    for (id, field) in [("90", "text-fr"), ("4", "button-7-fr"), ("4", "name"), ("9", "text-fr")] {
+        assert_eq!(bench.set(5, id, field, "", "Trois.").await?.0, StatusCode::CONFLICT, "{id} {field}");
+    }
+    sqlx::query("DELETE FROM bot_draft").execute(&bench.pool).await?;
+    assert_eq!(bench.set(6, "4", "text-fr", "Deux.", "Trois.").await?.0, StatusCode::CONFLICT);
+    Ok(())
+}
+
+/// Une page qui n'est pas la nôtre, ou trop vieille : rien n'est deviné.
+#[tokio::test]
+async fn ac_p5_t7_unreadable_gesture_refused() -> R {
+    let bench = Bench::new("admin").await?;
+    let whole = [
+        ("op", "0190a8f0-0000-4000-8000-000000000001"),
+        ("gesture", "set"),
+        ("block", "3"),
+        ("field", "text-fr"),
+        ("was", ""),
+        ("value", "a"),
+    ];
+    for rank in 0..whole.len() {
+        let mut form = whole.to_vec();
+        form.remove(rank);
+        assert_eq!(bench.send(&form).await?.0, StatusCode::BAD_REQUEST, "sans {}", whole[rank].0);
+    }
+    for (name, wrong) in [
+        ("op", "1"),
+        ("gesture", "drop"),
+        ("block", "0"),
+        ("block", "x"),
+        ("field", "title"),
+        ("field", "text-"),
+        ("field", "size-fr"),
+        ("field", "button-fr"),
+        ("field", "button-x-fr"),
+    ] {
+        let form = whole.map(|(known, value)| (known, if known == name { wrong } else { value }));
+        assert_eq!(bench.send(&form).await?.0, StatusCode::BAD_REQUEST, "{name} = {wrong}");
+    }
+    let huge = "a".repeat(domain::limits::BOT_EDIT_MAX_BYTES);
+    assert_eq!(bench.set(1, "3", "text-fr", "", &huge).await?.0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(bench.gestures().await?, 0);
+    Ok(())
+}
+
+/// Seul qui peut modifier le bot (D10) peut écrire.
+#[tokio::test]
+async fn ac_p5_t7_only_for_who_edits_the_bot() -> R {
+    let bench = Bench::new("agent").await?;
+    assert_eq!(bench.set(1, "4", "text-fr", "Quel souci ?", "Un.").await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(bench.gestures().await?, 0);
+    Ok(())
+}

@@ -1,6 +1,6 @@
-//! Page `/bot` (P5-T11, P5-T5a, BOT §16 et §17) : un parcours du bot, dessiné et en liste, et le panneau du bloc choisi. En
-//! lecture seule : la version en ligne pour qui voit le bot (`CanSeeBot`, D7), les changements en attente pour qui le suit
-//! (`CanFollowBot`, D8). Tant que le bot est vide, le bot d'exemple, dit comme tel.
+//! Page `/bot` (P5-T11, P5-T5a, P5-T7, BOT §16 et §17) : un parcours du bot, dessiné et en liste, et le panneau du bloc choisi :
+//! la version en ligne pour qui voit le bot (`CanSeeBot`, D7), les changements en attente pour qui le suit (`CanFollowBot`,
+//! D8) ; `web::bot_gesture` les modifie. Tant que le bot est vide, le bot d'exemple, dit comme tel.
 //! `waqf-canevas.js` place les blocs aux coordonnées écrites ici, `waqf-editeur.js` montre le panneau, la liste et la
 //! recherche ; sans eux, la page est une liste.
 
@@ -8,7 +8,9 @@ use askama::Template;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{CanFollowBot, CanSeeBot, can_administer_bot, can_follow_bot, can_handle_lists, can_see_bot};
+use domain::authz::{
+    CanFollowBot, CanSeeBot, Principal, can_administer_bot, can_follow_bot, can_handle_lists, can_see_bot,
+};
 use domain::bot::Label;
 use domain::bot::graph::risk::Shown as Side;
 use domain::bot::graph::{Flow, FlowId, FlowKind, Graph};
@@ -334,16 +336,21 @@ pub(crate) async fn page(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    let Ok(sees) = can_see_bot(&principal) else { return StatusCode::NOT_FOUND.into_response() };
-    let query = || url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes());
-    let cap = can_follow_bot(&principal).ok();
+    show(&state, &principal, &headers, uri.query().unwrap_or_default()).await
+}
+
+/// La page que demande `query` (`flow`, `version`, `layer`) ; après un geste aussi, avec les champs de sa requête.
+pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &HeaderMap, query: &str) -> Response {
+    let Ok(sees) = can_see_bot(principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let query = || url::form_urlencoded::parse(query.as_bytes());
+    let cap = can_follow_bot(principal).ok();
     let follows = cap.is_some();
-    let lists = can_handle_lists(&principal).is_ok();
+    let lists = can_handle_lists(principal).is_ok();
     let live = !follows || query().any(|(name, value)| name == "version" && value == "live");
     let asked = |layer: &Layer| query().any(|(name, value)| name == "layer" && value == layer.code());
     let layer = Layer::ALL.into_iter().find(asked).filter(|_| !live).unwrap_or(Layer::Texts);
     let wanted = cap.filter(|_| !live).map_or(Wanted::Live(sees), |cap| Wanted::Pending(cap, layer));
-    let read = match read(&state, wanted).await {
+    let read = match read(state, wanted).await {
         Ok(read) => read,
         Err(error) => {
             tracing::error!(%error, "éditeur du bot : erreur");
@@ -356,7 +363,7 @@ pub(crate) async fn page(
     let listed = graph.as_ref().map_or(&[][..], Graph::flows);
     let chosen = listed.iter().find(|f| Some(f.id.get()) == wanted).or_else(|| listed.first());
     let flow = chosen.map(|f| f.id);
-    with_nav(&state, &headers, &principal, "/bot", |tr, csrf_token, nav| {
+    with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
         let names = cited.names(&tr);
         let findings = found.as_ref().and_then(|found| found.findings.as_deref());
         let checked = found.as_ref().map(|found| found.languages.as_slice()).unwrap_or_default();
@@ -378,7 +385,7 @@ pub(crate) async fn page(
         let layers = if found.is_some() { &Layer::ALL[..] } else { &[] };
         let keep = keep(live, layer);
         let opens = follows && shown != Shown::Example;
-        let can_import = can_administer_bot(&principal).is_ok();
+        let can_import = can_administer_bot(principal).is_ok();
         render(&Page {
             tr,
             nav,
