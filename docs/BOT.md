@@ -709,6 +709,10 @@ autorisés se remplit avant l'import.
 - **Relier** : tirer un point vers un bloc, ou « Où ça mène ». Un lien qui ferait tourner en rond est refusé, avec la raison.
 - **Supprimer** ne demande rien : « Annuler » le remet. Un bloc à une seule suite se retire sans casser le chemin.
 - **Erreurs** écrites sur le bloc même et dans son réglage. Elles n'empêchent ni d'enregistrer ni d'essayer, seulement de mettre en ligne.
+  **Existe** (P5-T11d1), pour les changements en attente : la première erreur du bloc et le nombre des autres, toutes dans son panneau, avec les
+  conseils ; en tête de page, le compte et la liste des blocs à corriger, chacun menant à son bloc. Langues vérifiées : celles de la version
+  désignée, ou français, arabe et anglais avant la première. Si un texte cité de la bibliothèque ne se lit plus, la page dit qu'elle ne sait pas.
+  Le poids de la page publique, lui, n'est vérifié qu'à la relecture (P5-T6).
 - **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
   page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit. **Existe** (P5-T5b) : le cadre à côté du
   dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. **Prévu** : rechargé après chaque geste

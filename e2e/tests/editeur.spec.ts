@@ -182,7 +182,7 @@ test("ac_p5_t11_keyboard_follows_links_e2e", async ({ page, context }, info) => 
   const problems = listen(page);
   try {
     // Fenêtre étroite : chaque bloc atteint doit venir sous les yeux.
-    await page.setViewportSize({ width: 980, height: 380 });
+    await page.setViewportSize({ width: 980, height: 460 });
     for (const [lang, ahead, back] of [["fr", "ArrowRight", "ArrowLeft"], ["ar", "ArrowLeft", "ArrowRight"]] as const) {
       await speak(context, lang);
       await page.goto("/bot");
@@ -205,7 +205,7 @@ test("ac_p5_t11_keyboard_follows_links_e2e", async ({ page, context }, info) => 
     await expect(page.getByText("Entrée : ouvrir le bloc.")).toBeVisible();
     // Le nom d'un bloc dit tout ce qu'il montre, et où il mène.
     await expect(page.locator("#bloc-1")).toHaveAccessibleName("Début mène à Boutons : Quel souci ?");
-    await expect(page.locator("#bloc-2")).toHaveAccessibleName(/^Boutons Quel souci \? Accès : mène à Message : Un instant\. .* Vide : à relier Autre : mène à Message : Bien reçu\.$/);
+    await expect(page.locator("#bloc-2")).toHaveAccessibleName(/^Boutons Quel souci \? À corriger : Une sortie ne mène nulle part \+2 Accès : mène à Message : Un instant\. .* Vide : à relier Autre : mène à Message : Bien reçu\.$/);
     await expect(page.getByRole("application", { name: "Dessin du parcours" })).toBeVisible();
     await look(page, info, "clavier");
     expect(problems).toEqual([]);
@@ -388,6 +388,67 @@ test("ac_p5_t5_search_in_every_language_e2e", async ({ page, context }, info) =>
     await field.fill("");
     await expect(said).toHaveText("");
     await expect(page.locator("#plan li:visible")).toHaveCount(await page.locator("#plan li").count());
+  });
+  expect(problems).toEqual([]);
+});
+
+/** Les traits qui passent sur un bloc : aucun ne doit disparaître derrière. */
+const behind = (page: Page) => page.evaluate(() => {
+  const blocks = [...document.querySelectorAll(".bloc")].map((block) => block.getBoundingClientRect());
+  return [...document.querySelectorAll<SVGPathElement>(".liens path")].filter((path) => {
+    const [at, length] = [path.getScreenCTM()!, path.getTotalLength()];
+    return Array.from({ length: 200 }, (_, i) => path.getPointAtLength((length * i) / 199).matrixTransform(at))
+      .some(({ x, y }) => blocks.some((r) => x > r.left + 2 && x < r.right - 2 && y > r.top && y < r.bottom));
+  }).length;
+});
+
+test("ac_p5_t11_errors_and_long_links_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  // Le bouton « Tout de suite » saute trois colonnes, dont une où un bloc est sur son chemin.
+  const said = (text: string) => ({ fr: text, ar: "نص", en: "Text" });
+  const blocks = [
+    { id: 1, type: "start", next: 2 },
+    { id: 2, type: "buttons", text: said("Quel souci ?"), buttons: [{ label: said("Accès"), next: 3 }, { label: said("Tout de suite"), next: 6 }, { label: said("Lent"), next: 7 }] },
+    { id: 3, type: "message", text: { fr: "Un instant." }, next: 4 },
+    { id: 4, type: "message", text: said("Encore un peu."), next: 5 },
+    { id: 5, type: "message", text: said("Merci."), next: 6 },
+    { id: 6, type: "team" },
+    { id: 7, type: "message", text: said("Patience."), next: 5 },
+  ];
+  await withFlow(blocks, async () => {
+    for (const [lang, title] of [["fr", "À corriger dans ce parcours avant la mise en ligne : 1"], ["ar", "للتصحيح في هذا المسار قبل النشر: 1"]] as const) {
+      await speak(context, lang);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto("/bot");
+      expect(await loose(page)).toBe(0);
+      expect(await behind(page)).toBe(0);
+      await expect(page.locator(".bloc-faute")).toHaveCount(1);
+      await expect(page.locator("#bloc-3 .bloc-faute")).toBeVisible();
+      await look(page, info, `erreurs-${lang}`);
+      // De l'annonce en tête de page au bloc, au clavier.
+      await page.getByText(title).focus();
+      await page.keyboard.press("Enter");
+      await look(page, info, `erreurs-liste-${lang}`);
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Enter");
+      await expect(page.locator("#fiche-3")).toBeFocused();
+      await expect(page.locator("#fiche-3 .fautes li")).toHaveCount(1);
+      expect(await inside(page, "#bloc-3")).toBe(true);
+      await look(page, info, `erreurs-panneau-${lang}`);
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#bloc-3")).toBeFocused();
+      // De loin, le bloc à corriger se voit encore.
+      while (await page.locator("#zoom-out").isEnabled()) await page.locator("#zoom-out").click();
+      await expect(page.locator("#dessin")).toHaveAttribute("data-loin");
+      await look(page, info, `erreurs-loin-${lang}`);
+      await page.setViewportSize({ width: 320, height: 700 });
+      await page.goto("/bot");
+      await expect(page.locator("#plan .plan-faute")).toHaveCount(1);
+      await page.locator("#a-corriger summary").click();
+      await look(page, info, `erreurs-${lang}-320`);
+      await page.locator("#a-corriger [data-vers]").click();
+      await expect(page.locator("#fiche-3")).toBeFocused();
+    }
   });
   expect(problems).toEqual([]);
 });

@@ -5,7 +5,7 @@
 //! Une sorte de bloc encore inconnue ici se dessine quand même, par ce que `BlockKind` dit de toutes (texte, adresse,
 //! sorties) ; [`face`] ne fait que lui donner un nom et une icône.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use domain::bot::graph::layout::layout;
 use domain::bot::graph::{Block, BlockId, BlockKind, Filing, Flow, FlowId, FlowKind, Graph};
@@ -13,6 +13,7 @@ use domain::bot::{Message, Piece, Texts};
 use domain::conversation::Priority;
 use domain::{ArticleId, Locale, ResponseId, TagId};
 
+use crate::bot_faults::{Faults, Told};
 use crate::i18n::Tr;
 
 /// Largeur d'un bloc, puis vide entre deux colonnes, entre deux blocs d'une colonne, et autour du dessin.
@@ -24,6 +25,8 @@ const EDGE: usize = 40;
 const HEAD: usize = 33;
 const BODY: usize = 52;
 const EXIT: usize = 28;
+/// Ce qui est à corriger, sous le texte.
+const FAULT: usize = 28;
 const FOOT: usize = 5;
 /// D'une colonne à la suivante ; les deux marges ; bloc sans texte ni sortie nommée.
 const STEP: usize = WIDTH + GAP;
@@ -32,6 +35,8 @@ const BARE: usize = HEAD + FOOT;
 /// Où un lien touche un bloc : milieu de l'en-tête depuis le haut, et, sous le bas du bloc, d'où compter les sorties.
 const HEAD_MIDDLE: usize = HEAD / 2;
 const EXIT_BASE: usize = EXIT / 2 - FOOT;
+/// Entre deux liens qui passent au même endroit ; moins s'ils sont nombreux.
+const LANE: usize = 6;
 /// Au plus, en caractères, ce qu'un renvoi vers un bloc dit de son texte.
 const EXCERPT: usize = 60;
 
@@ -77,6 +82,8 @@ pub(crate) struct Card {
     pub(crate) has_body: bool,
     /// Adresse d'un bloc qui mène hors du bot.
     pub(crate) address: Option<String>,
+    /// Première chose à corriger dans ce bloc, et combien d'autres.
+    pub(crate) fault: Option<(String, usize)>,
     /// Sorties nommées ; un bloc à une seule suite n'en a pas.
     pub(crate) exits: Vec<Exit>,
     /// Où mène la suite d'un bloc qui n'en a qu'une, sans nom.
@@ -272,7 +279,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Le bloc sans sa place.
-    fn card(&self, block: &Block) -> Card {
+    fn card(&self, block: &Block, told: Option<&Told>) -> Card {
         let kind = &block.kind;
         let (icon, kind_name) = self.face(kind);
         let name = if kind.asks() { Some(self.question(block.id)) } else { None };
@@ -286,7 +293,10 @@ impl<'a> Reader<'a> {
         let leads = if exits.is_empty() { targets.first().map(|to| self.leads(*to)) } else { None };
         let next: Vec<String> = targets.iter().flatten().map(|id| id.get().to_string()).collect();
         let has_body = body.is_some();
-        let height = BARE + if has_body { BODY } else { 0 } + exits.len() * EXIT;
+        let errors = told.map_or(&[][..], |told| told.errors.as_slice());
+        let fault = errors.first().map(|first| (first.clone(), errors.len() - 1));
+        let height =
+            BARE + if has_body { BODY } else { 0 } + if fault.is_some() { FAULT } else { 0 } + exits.len() * EXIT;
         Card {
             id: block.id.get(),
             x: 0,
@@ -298,6 +308,7 @@ impl<'a> Reader<'a> {
             body: body.unwrap_or_default(),
             has_body,
             address: kind.outside().map(|(_, url)| url.trim_start_matches("https://").to_owned()),
+            fault,
             exits,
             leads,
             next: next.join(" "),
@@ -305,13 +316,68 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Un lien en cours de tracé, d'une colonne à la suivante ; tout est compté de gauche à droite, le miroir vient à l'écriture.
+struct Link {
+    from: usize,
+    to: usize,
+    target: BlockId,
+    /// Hauteur atteinte, puis hauteur de l'arrivée.
+    y: usize,
+    end: usize,
+    path: String,
+}
+
+/// Écarte des liens rangés de haut en bas, entre deux hauteurs, au plus près de celles qu'ils veulent.
+fn spread(wanted: &mut [usize], top: usize, bottom: usize) {
+    let step = LANE.min((bottom - top) / (wanted.len() + 1));
+    let mut least = top + step;
+    for y in wanted.iter_mut() {
+        *y = (*y).max(least);
+        least = *y + step;
+    }
+    let mut most = bottom - step;
+    for y in wanted.iter_mut().rev() {
+        *y = (*y).min(most);
+        most = y.saturating_sub(step);
+    }
+}
+
+/// À quelle hauteur ces liens traversent une colonne : jamais sur un bloc, avec le moins de détour ; les liens vers un même bloc se
+/// rejoignent. `gaps` : les vides de la colonne, bords du dessin compris.
+fn lanes(links: &[&Link], gaps: &[(usize, usize)]) -> BTreeMap<BlockId, usize> {
+    // Dans un vide, du haut vers le bas.
+    let mut chosen: BTreeMap<(usize, usize), Vec<(usize, BlockId)>> = BTreeMap::new();
+    let mut known = BTreeSet::new();
+    for link in links {
+        if !known.insert(link.target) {
+            continue;
+        }
+        let near = |&(top, bottom): &(usize, usize)| link.y.clamp(top + STACK / 2, bottom - STACK / 2);
+        let cost = |gap: &&(usize, usize)| {
+            let y = near(gap);
+            (link.y.abs_diff(y) + y.abs_diff(link.end), link.y.abs_diff(y))
+        };
+        if let Some(gap) = gaps.iter().min_by_key(cost) {
+            chosen.entry(*gap).or_default().push((near(gap), link.target));
+        }
+    }
+    let mut out = BTreeMap::new();
+    for ((top, bottom), mut passing) in chosen {
+        passing.sort_unstable();
+        let mut heights: Vec<usize> = passing.iter().map(|(y, _)| *y).collect();
+        spread(&mut heights, top, bottom);
+        out.extend(passing.into_iter().map(|(_, target)| target).zip(heights));
+    }
+    out
+}
+
 /// Le parcours dessiné : une colonne par étape, chaque colonne centrée.
-pub(crate) fn draw(reader: &Reader<'_>) -> Option<Canvas> {
+pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults) -> Option<Canvas> {
     let Reader { graph, flow, tr, .. } = reader;
     let mut placed: Vec<_> = layout(graph, flow.id)?
         .into_iter()
         .zip(&flow.blocks)
-        .map(|((_, cell), block)| (cell, reader.card(block), block))
+        .map(|((_, cell), block)| (cell, reader.card(block, faults.blocks.get(&block.id)), block))
         .collect();
     placed.sort_by_key(|(cell, ..)| *cell);
     // Bas de chaque colonne, avant de la centrer.
@@ -327,29 +393,56 @@ pub(crate) fn draw(reader: &Reader<'_>) -> Option<Canvas> {
         let bottom = bottoms.get(&cell.column).copied().unwrap_or(tallest);
         card.y += EDGE + (tallest - bottom) / 2;
     }
-    let width = MARGINS + bottoms.len() * STEP - GAP;
+    let (width, height) = (MARGINS + bottoms.len() * STEP - GAP, tallest + MARGINS);
     // En arabe, tout se lit de droite à gauche : le dessin se retourne d'un bloc.
     let mirror = |x: usize| if tr.dir() == "rtl" { width - x } else { x };
+    let left = |column: usize| EDGE + column * STEP;
+    // Du bord d'une colonne à celui de la suivante : entre les deux, il n'y a jamais de bloc.
+    let curve = |column: usize, from: usize, to: usize| {
+        let (start, end) = (left(column) + WIDTH, left(column + 1));
+        let [b, c, d] = [start + GAP / 2, end - GAP / 2, end].map(mirror);
+        format!("C{b} {from} {c} {to} {d} {to}")
+    };
     let entry: BTreeMap<BlockId, (usize, usize)> =
-        placed.iter().map(|(_, card, block)| (block.id, (card.x, card.y + HEAD_MIDDLE))).collect();
+        placed.iter().map(|(cell, card, block)| (block.id, (cell.column, card.y + HEAD_MIDDLE))).collect();
     let mut links = Vec::new();
-    for (_, card, block) in &placed {
+    for (cell, card, block) in &placed {
         for (rank, target) in block.kind.exits().into_iter().enumerate() {
-            let Some(&(to_x, to_y)) = target.and_then(|target| entry.get(&target)) else { continue };
-            let from_x = card.x + WIDTH;
-            let from_y = if card.exits.is_empty() {
+            let Some((target, &(to, end))) = target.and_then(|id| Some((id, entry.get(&id)?))) else { continue };
+            let y = if card.exits.is_empty() {
                 card.y + HEAD_MIDDLE
             } else {
                 card.y + card.height + EXIT_BASE - (card.exits.len() - rank) * EXIT
             };
-            // Un lien va toujours vers une colonne suivante (`layout`).
-            let bend = (to_x - from_x) / 2;
-            let [a, b, c, d] = [from_x, from_x + bend, to_x - bend, to_x].map(mirror);
-            links.push(format!("M{a} {from_y}C{b} {from_y} {c} {to_y} {d} {to_y}"));
+            let path = format!("M{} {y}", mirror(card.x + WIDTH));
+            links.push(Link { from: cell.column, to, target, y, end, path });
         }
     }
+    // Un lien va toujours vers une colonne suivante (`layout`) ; celles qu'il traverse se passent entre deux blocs.
+    for column in 1..bottoms.len() {
+        let blocks = placed.iter().filter(|(cell, ..)| cell.column == column).map(|(_, card, _)| card);
+        let mut gaps = Vec::new();
+        let mut top = 0;
+        for card in blocks {
+            gaps.push((top, card.y));
+            top = card.y + card.height;
+        }
+        gaps.push((top, height));
+        let through: Vec<&Link> = links.iter().filter(|link| link.from < column && column < link.to).collect();
+        let lanes = lanes(&through, &gaps);
+        for link in links.iter_mut().filter(|link| link.from < column && column <= link.to) {
+            let lane = if column == link.to { None } else { lanes.get(&link.target) };
+            let y = lane.copied().unwrap_or(link.end);
+            link.path.push_str(&curve(column - 1, link.y, y));
+            if lane.is_some() {
+                link.path.push_str(&format!("H{}", mirror(left(column) + WIDTH)));
+            }
+            link.y = y;
+        }
+    }
+    let links = links.into_iter().map(|link| link.path).collect();
     let cards = placed.into_iter().map(|(_, card, _)| Card { x: mirror(card.x).min(mirror(card.x + WIDTH)), ..card });
-    Some(Canvas { width, height: tallest + MARGINS, card_width: WIDTH, cards: cards.collect(), links })
+    Some(Canvas { width, height, card_width: WIDTH, cards: cards.collect(), links })
 }
 
 #[cfg(test)]
@@ -357,15 +450,162 @@ mod tests {
     use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, FlowId, GraphDraft, Skip};
     use domain::response::AllowedLinks;
 
-    use super::{Canvas, EXIT, HEAD, Names, Reader, WIDTH, draw};
+    use super::{Canvas, EXIT, HEAD, Link, Names, Reader, STACK, WIDTH, draw, lanes, spread};
+    use crate::bot_faults::Faults;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     fn drawn(draft: &GraphDraft, lang: &str) -> R<Canvas> {
+        drawn_with(draft, lang, &Faults::default())
+    }
+
+    fn drawn_with(draft: &GraphDraft, lang: &str, faults: &Faults) -> R<Canvas> {
         let i18n = crate::i18n::I18n::load()?;
         let (names, tr) = (Names::default(), i18n.of_address(lang));
         let reader = Reader::new(draft.graph(), FlowId::new(1)?, &names, &tr).ok_or("parcours inconnu")?;
-        Ok(draw(&reader).ok_or("sans dessin")?)
+        Ok(draw(&reader, faults).ok_or("sans dessin")?)
+    }
+
+    /// Un lien passe derrière un bloc : points de chaque trait, un tous les vingtièmes. Un bout de lien touche le bord, sans entrer.
+    fn hidden(canvas: &Canvas) -> R<Vec<String>> {
+        let mut found = Vec::new();
+        for link in &canvas.links {
+            let mut at = (0.0_f64, 0.0_f64);
+            let mut points = Vec::new();
+            for step in link.replace('C', "|C").replace('H', "|H").split('|') {
+                let (letter, rest) = step.split_at(1);
+                let n = rest.split(' ').map(str::parse::<f64>).collect::<Result<Vec<_>, _>>()?;
+                let [b, c, d] = match (letter, n.as_slice()) {
+                    ("M", &[x, y]) => [(x, y); 3],
+                    ("H", &[x]) => [at, (x, at.1), (x, at.1)],
+                    ("C", &[bx, by, cx, cy, x, y]) => [(bx, by), (cx, cy), (x, y)],
+                    _ => return Err(format!("tracé inconnu : {link}").into()),
+                };
+                let a = if letter == "M" { d } else { at };
+                points.extend((0..=20).map(|t| {
+                    let t = f64::from(t) / 20.0;
+                    let mix = |a: f64, b: f64, c: f64, d: f64| {
+                        let u = 1.0 - t;
+                        u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+                    };
+                    (mix(a.0, b.0, c.0, d.0), mix(a.1, b.1, c.1, d.1))
+                }));
+                at = d;
+            }
+            for card in &canvas.cards {
+                let n = |v: usize| -> R<f64> { Ok(f64::from(u32::try_from(v)?)) };
+                let (left, right) = (n(card.x)?, n(card.x + WIDTH)?);
+                let (top, bottom) = (n(card.y)?, n(card.y + card.height)?);
+                let inside =
+                    |&(x, y): &(f64, f64)| x > left + 0.01 && x < right - 0.01 && y > top - 0.01 && y < bottom + 0.01;
+                if points.iter().any(inside) {
+                    found.push(format!("{link} passe sur {}", card.id));
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Des graphes tirés d'une suite fixe, avec beaucoup de liens longs : aucun ne passe derrière un bloc, dans les deux sens.
+    #[test]
+    fn ac_p5_t11_no_link_behind_a_block() -> R {
+        let fr = [domain::Locale::parse("fr")?];
+        let mut seed = 7_u32;
+        let mut next = |below: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % below
+        };
+        let mut long = 0;
+        for size in 6..=40_u32 {
+            let mut kinds = vec![BlockKind::Start { next: Some(BlockId::new(2)?) }];
+            for id in 2..size {
+                // Onze écrans au plus de suite : au-delà, tout mène à la fin.
+                let mut to = |far: u32| -> R<_> {
+                    let id = if id > 10 { size } else { (id + 1 + next(far)).min(size) };
+                    Ok(Some(BlockId::new(id)?))
+                };
+                let mut button = |far| -> R<_> {
+                    Ok(domain::bot::graph::Button { label: testkit::bot::label(&fr, "Oui")?, next: to(far)? })
+                };
+                let buttons = vec![button(1)?, button(4)?, button(30)?];
+                kinds.push(BlockKind::Buttons { text: testkit::bot::message(&fr, "Quoi ?")?, buttons });
+            }
+            kinds.push(BlockKind::Team);
+            let draft = testkit::bot::single_flow(kinds)?;
+            // Un bloc sur trois a sa ligne d'erreur, qui le grandit.
+            let mut faults = Faults::default();
+            for id in (3..=size).step_by(3) {
+                faults.blocks.entry(BlockId::new(id)?).or_default().errors.push("À corriger".into());
+            }
+            for lang in ["fr", "ar"] {
+                let canvas = drawn_with(&draft, lang, &faults)?;
+                sound(&canvas);
+                assert!(canvas.cards.iter().all(|card| card.fault.is_some() == (card.id % 3 == 0)));
+                assert_eq!(hidden(&canvas)?, Vec::<String>::new(), "{size} blocs, {lang}");
+                long += canvas.links.iter().filter(|link| link.contains('H')).count();
+            }
+        }
+        assert!(long > 500, "trop peu de liens longs : {long}");
+        Ok(())
+    }
+
+    /// Deux liens au même endroit s'écartent, sans sortir du vide.
+    #[test]
+    fn ac_p5_t11_links_side_by_side() {
+        for (mut wanted, top, bottom, told) in [
+            (vec![12], 0, 24, vec![12]),
+            (vec![12, 12], 0, 24, vec![12, 18]),
+            (vec![12, 12, 12], 0, 24, vec![6, 12, 18]),
+            (vec![112, 112, 112, 112, 112], 100, 124, vec![104, 108, 112, 116, 120]),
+            (vec![12, 12, 12, 12], 0, 24, vec![8, 12, 16, 20]),
+            (vec![40, 41, 90], 0, 100, vec![40, 46, 90]),
+            (vec![2, 99], 0, 100, vec![6, 94]),
+        ] {
+            spread(&mut wanted, top, bottom);
+            assert_eq!(wanted, told);
+        }
+    }
+
+    /// Un lien entre deux blocs prend le vide le plus proche, à mi-écart du bloc ; ceux qui partent de la colonne ne le poussent pas.
+    #[test]
+    fn ac_p5_t11_long_link_takes_the_nearest_gap() -> R {
+        let target = BlockId::new(9)?;
+        for (y, end, told) in [(110, 110, 88), (135, 135, 152), (110, 300, 152)] {
+            let link = Link { from: 0, to: 2, target, y, end, path: String::new() };
+            assert_eq!(lanes(&[&link], &[(0, 100), (140, 300)]).get(&target), Some(&told));
+        }
+        let fr = [domain::Locale::parse("fr")?];
+        let to = |id: u32| -> R<_> { Ok(Some(BlockId::new(id)?)) };
+        let button =
+            |id| -> R<_> { Ok(domain::bot::graph::Button { label: testkit::bot::label(&fr, "Oui")?, next: to(id)? }) };
+        let text = || testkit::bot::message(&fr, "Quoi ?");
+        let draft = testkit::bot::single_flow(vec![
+            BlockKind::Start { next: to(2)? },
+            BlockKind::Buttons { text: text()?, buttons: vec![button(3)?, button(6)?] },
+            BlockKind::Buttons { text: text()?, buttons: vec![button(4)?, button(5)?] },
+            BlockKind::Message { text: text()?, next: to(5)? },
+            BlockKind::Message { text: text()?, next: to(6)? },
+            BlockKind::Team,
+        ])?;
+        let canvas = drawn(&draft, "fr")?;
+        let third = canvas.cards.iter().find(|card| card.id == 3).ok_or("bloc 3")?;
+        let below = format!(" {}H{}", third.y + third.height + STACK / 2, third.x + WIDTH);
+        assert!(canvas.links.iter().any(|link| link.contains(&below)), "{below} : {:?}", canvas.links);
+        // Celui qui arrive dans la colonne par le même vide ne le pousse pas non plus.
+        let message = |next| -> R<_> { Ok(BlockKind::Message { text: text()?, next: to(next)? }) };
+        let draft = testkit::bot::single_flow(vec![
+            BlockKind::Start { next: to(2)? },
+            BlockKind::Buttons { text: text()?, buttons: vec![button(4)?, button(6)?, button(3)?] },
+            message(5)?,
+            message(5)?,
+            message(6)?,
+            BlockKind::Team,
+        ])?;
+        let canvas = drawn(&draft, "fr")?;
+        let upper = canvas.cards.iter().find(|card| card.id == 4).ok_or("bloc 4")?;
+        let between = format!(" {}H{}", upper.y + upper.height + STACK / 2, upper.x + WIDTH);
+        assert!(canvas.links.iter().any(|link| link.contains(&between)), "{between} : {:?}", canvas.links);
+        Ok(())
     }
 
     /// Aucun bloc sur un autre, tous dans le dessin.
