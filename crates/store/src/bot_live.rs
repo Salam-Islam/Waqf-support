@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
-use domain::authz::{CanNote, CanResumeBot};
+use domain::authz::{CanNote, CanResumeBot, CanSeeBot};
 use domain::bot::StopReason;
 use domain::bot::graph::trail::VersionMark;
 use domain::response::{AllowedLinks, ResponseError};
@@ -335,6 +335,30 @@ pub async fn check_on_load(
         }
     }
     Err(BotStoreError::Conflict)
+}
+
+/// La version que l'équipe consulte (D7) : la dernière mise en ligne, que le bot soit en marche ou arrêté.
+#[derive(Debug)]
+pub enum Online {
+    NoVersion,
+    /// Elle ne passe plus les contrôles du jour : rien n'en est montré.
+    Refused,
+    Version {
+        running: bool,
+        exchange: GraphExchange,
+    },
+}
+
+/// Lecture seule : les empreintes et les règles sont revérifiées, mais seul [`check_on_load`] arrête le bot.
+pub async fn online(conn: &mut PgConnection, _: &CanSeeBot, allowed: &AllowedLinks) -> Result<Online, BotStoreError> {
+    let (version, running) = match live(conn).await? {
+        Live::Running { version } => (version, true),
+        Live::Stopped { version: Some(version) } => (version, false),
+        Live::Stopped { version: None } => return Ok(Online::NoVersion),
+    };
+    let number = as_i64(version)?;
+    let row = version_row(conn, number).await?;
+    Ok(verdict(&row, number, allowed, None).map_or(Online::Refused, |exchange| Online::Version { running, exchange }))
 }
 
 /// Le pointeur d'un bot en marche : change à chaque mise en ligne, retour arrière, arrêt ou relance.

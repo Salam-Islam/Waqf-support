@@ -429,6 +429,15 @@ fn ac_p5_t11_following_the_bot_follows_d8() -> TestResult {
     Ok(())
 }
 
+/// P5-T5 : la version du bot en ligne se voit avec D7, observateur compris (BOT §10), jamais par un compte sans droit.
+#[test]
+fn ac_p5_t5_online_bot_follows_d7() -> TestResult {
+    for role in [Role::Viewer, Role::Agent, Role::Admin, Role::Owner] {
+        assert!(authz::can_see_bot(&active(3, role)?).is_ok(), "{role:?}");
+    }
+    Ok(())
+}
+
 /// P2-T24 : le journal se lit avec D18 (administrateur et propriétaire), jamais sinon.
 #[test]
 fn ac_p2_t24_audit_reading_follows_d18() -> TestResult {

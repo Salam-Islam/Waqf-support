@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use domain::bot::graph::layout::layout;
 use domain::bot::graph::{Block, BlockId, BlockKind, Filing, Flow, FlowId, FlowKind, Graph};
-use domain::bot::{Piece, Texts};
+use domain::bot::{Message, Piece, Texts};
 use domain::conversation::Priority;
 use domain::{ArticleId, Locale, ResponseId, TagId};
 
@@ -39,6 +39,8 @@ const EXCERPT: usize = 60;
 #[derive(Default)]
 pub(crate) struct Names {
     pub(crate) responses: BTreeMap<ResponseId, String>,
+    /// Textes de ces réponses, par langue.
+    pub(crate) texts: BTreeMap<ResponseId, Vec<(Locale, String)>>,
     pub(crate) tags: BTreeMap<TagId, String>,
     pub(crate) products: BTreeMap<String, String>,
     /// Par original ; un article sans page en ligne manque.
@@ -118,20 +120,42 @@ fn spoken<'t, T: AsRef<str>>(texts: &'t Texts<T>, lang: &str) -> Option<&'t T> {
     find(lang).or_else(|| find("fr")).or_else(|| texts.entries().first().map(|(_, text)| text))
 }
 
-struct Reader<'a> {
+/// Un parcours lu dans la langue de l'écran : ce que disent ses blocs et leurs sorties.
+pub(crate) struct Reader<'a> {
     graph: &'a Graph,
-    flow: &'a Flow,
-    names: &'a Names,
-    tr: &'a Tr<'a>,
+    pub(crate) flow: &'a Flow,
+    pub(crate) names: &'a Names,
+    pub(crate) tr: &'a Tr<'a>,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    /// `None` pour un parcours inconnu.
+    pub(crate) fn new(graph: &'a Graph, id: FlowId, names: &'a Names, tr: &'a Tr<'a>) -> Option<Self> {
+        let flow = graph.flows().iter().find(|flow| flow.id == id)?;
+        Some(Self { graph, flow, names, tr })
+    }
+
+    /// Icône et nom d'une sorte de bloc.
+    pub(crate) fn face(&self, kind: &BlockKind) -> (&'static str, String) {
+        let (icon, key) = face(kind);
+        (icon, self.tr.msg(key))
+    }
+
+    /// Un texte, le nom d'une réponse du visiteur à la place de sa valeur.
+    pub(crate) fn parts(&self, text: &Message) -> Vec<Part> {
+        let part = |piece| match piece {
+            Piece::Text(text) => Part { text, cited: false },
+            Piece::Answer(id) => Part { text: self.question(id), cited: true },
+        };
+        text.pieces().into_iter().map(part).collect()
+    }
+
     fn flow(&self, id: FlowId) -> Option<&Flow> {
         self.graph.flows().iter().find(|flow| flow.id == id)
     }
 
     /// Nom de la réponse que demande la question `id`, dans tout le bot : un parcours cite celle d'un sous-parcours.
-    fn question(&self, id: BlockId) -> String {
+    pub(crate) fn question(&self, id: BlockId) -> String {
         let blocks = self.graph.flows().iter().flat_map(|flow| &flow.blocks);
         let named = blocks.filter(|block| block.id == id).find_map(|block| match &block.kind {
             BlockKind::Question { name, .. } => Some(name.as_str().to_owned()),
@@ -140,7 +164,7 @@ impl Reader<'_> {
         named.unwrap_or_else(|| self.lost())
     }
 
-    fn lost(&self) -> String {
+    pub(crate) fn lost(&self) -> String {
         self.tr.msg("canvas-lost")
     }
 
@@ -162,15 +186,10 @@ impl Reader<'_> {
     }
 
     /// Ce que dit le bloc ; `None` : il n'a rien à dire. Une liste vide est un texte à écrire.
-    fn body(&self, kind: &BlockKind) -> Option<Vec<Part>> {
+    pub(crate) fn body(&self, kind: &BlockKind) -> Option<Vec<Part>> {
         let plain = |text: String| Some(vec![Part { text, cited: false }]);
         if let Some(texts) = kind.text() {
-            let pieces = spoken(texts, self.tr.lang()).map(|text| text.pieces()).unwrap_or_default();
-            let part = |piece| match piece {
-                Piece::Text(text) => Part { text, cited: false },
-                Piece::Answer(id) => Part { text: self.question(id), cited: true },
-            };
-            return Some(pieces.into_iter().map(part).collect());
+            return Some(spoken(texts, self.tr.lang()).map(|text| self.parts(text)).unwrap_or_default());
         }
         if let Some((label, _)) = kind.outside() {
             let text = spoken(label, self.tr.lang()).map(|text| text.as_str().to_owned());
@@ -210,8 +229,8 @@ impl Reader<'_> {
     }
 
     /// Un bloc en une ligne : sa sorte, puis le début de ce qu'il dit.
-    fn title(&self, block: &Block) -> String {
-        let kind = self.tr.msg(face(&block.kind).1);
+    pub(crate) fn title(&self, block: &Block) -> String {
+        let kind = self.face(&block.kind).1;
         let said = if block.kind.asks() {
             self.question(block.id)
         } else {
@@ -236,7 +255,7 @@ impl Reader<'_> {
     }
 
     /// Nom de chaque sortie, dans l'ordre de `BlockKind::exits`.
-    fn exits(&self, kind: &BlockKind) -> Vec<String> {
+    pub(crate) fn exits(&self, kind: &BlockKind) -> Vec<String> {
         if !kind.buttons().is_empty() {
             let label = |text: Option<&str>| text.map_or_else(|| self.tr.msg("canvas-to-write"), str::to_owned);
             let labels = kind.buttons().iter().map(|b| spoken(&b.label, self.tr.lang()).map(|text| text.as_str()));
@@ -254,7 +273,7 @@ impl Reader<'_> {
     /// Le bloc sans sa place.
     fn card(&self, block: &Block) -> Card {
         let kind = &block.kind;
-        let (icon, key) = face(kind);
+        let (icon, kind_name) = self.face(kind);
         let name = if kind.asks() { Some(self.question(block.id)) } else { None };
         let (body, targets) = (self.body(kind), kind.exits());
         let exits: Vec<Exit> = self
@@ -273,7 +292,7 @@ impl Reader<'_> {
             y: 0,
             height,
             icon,
-            kind: self.tr.msg(key),
+            kind: kind_name,
             name,
             body: body.unwrap_or_default(),
             has_body,
@@ -285,11 +304,10 @@ impl Reader<'_> {
     }
 }
 
-/// Le parcours dessiné : une colonne par étape, chaque colonne centrée ; `None` pour un parcours inconnu.
-pub(crate) fn draw(graph: &Graph, id: FlowId, names: &Names, tr: &Tr<'_>) -> Option<Canvas> {
-    let flow = graph.flows().iter().find(|flow| flow.id == id)?;
-    let reader = Reader { graph, flow, names, tr };
-    let mut placed: Vec<_> = layout(graph, id)?
+/// Le parcours dessiné : une colonne par étape, chaque colonne centrée.
+pub(crate) fn draw(reader: &Reader<'_>) -> Option<Canvas> {
+    let Reader { graph, flow, tr, .. } = reader;
+    let mut placed: Vec<_> = layout(graph, flow.id)?
         .into_iter()
         .zip(&flow.blocks)
         .map(|((_, cell), block)| (cell, reader.card(block), block))
@@ -344,7 +362,9 @@ mod tests {
 
     fn drawn(draft: &GraphDraft, lang: &str) -> R<Canvas> {
         let i18n = crate::i18n::I18n::load()?;
-        Ok(draw(draft.graph(), FlowId::new(1)?, &Names::default(), &i18n.of_address(lang)).ok_or("parcours inconnu")?)
+        let (names, tr) = (Names::default(), i18n.of_address(lang));
+        let reader = Reader::new(draft.graph(), FlowId::new(1)?, &names, &tr).ok_or("parcours inconnu")?;
+        Ok(draw(&reader).ok_or("sans dessin")?)
     }
 
     /// Aucun bloc sur un autre, tous dans le dessin.
@@ -393,8 +413,8 @@ mod tests {
     fn ac_p5_t11_unnamed_exit_is_numbered() -> R {
         let draft = testkit::bot::small("0190a8f0-0000-7000-8000-00000000000a")?;
         let (i18n, names, id) = (crate::i18n::I18n::load()?, Names::default(), FlowId::new(1)?);
-        let flow = draft.graph().flows().first().ok_or("parcours")?;
-        let reader = Reader { graph: draft.graph(), flow, names: &names, tr: &i18n.of_address("fr") };
+        let tr = i18n.of_address("fr");
+        let reader = Reader::new(draft.graph(), id, &names, &tr).ok_or("parcours")?;
         assert_eq!(reader.sub_exit(id, 1), "Sortie 2");
         Ok(())
     }

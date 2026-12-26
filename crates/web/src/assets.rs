@@ -81,8 +81,15 @@ pub(crate) const JOURNEY_SCRIPT: Asset = Asset {
 /// Script du dessin du bot dans l'éditeur (P5-T11), seul sur `/bot`.
 pub(crate) const CANVAS_SCRIPT: Asset = Asset {
     name: "waqf-canevas.js",
-    integrity: "sha384-S1yOHlRRIsabZexixOG48HYXvqhggu/unSGsU4WHawzZy0hJrpAvQKbv1BPayy7Q",
+    integrity: "sha384-heoDzHGqzspUqgFvUw/yzP6rtqute+rbWD5YrGv0/BROfhEcYPFcjYaDL01r+V0y",
     body: include_bytes!("../static/waqf-canevas.js"),
+};
+
+/// Bloc choisi, vue Plan et recherche de l'éditeur (P5-T5a), seul sur `/bot`.
+pub(crate) const EDITOR_SCRIPT: Asset = Asset {
+    name: "waqf-editeur.js",
+    integrity: "sha384-3ryHdAJ1wY4+WQHrInyTzj77OlP/ybVIKad0AA9CSB3eESY4GPtoDqssMIOcpTDk",
+    body: include_bytes!("../static/waqf-editeur.js"),
 };
 
 /// Script de l'accueil du cadre (P3-T5) : transmet Échap au bouton du site, rien d'autre.
@@ -96,7 +103,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-VppQ1sAmU+Mw/kO3+h0rVs45PRWVB+49l6GLCx43+pD7rQsx1ChvS+hEPvwnBa/z",
+    integrity: "sha384-U2HoMuh7iw6CTU4ERclL59C0EtcPVpObRIcYoFI0T/iuiLY9/YW5sGQcUYJVvzkN",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -149,7 +156,7 @@ pub(crate) async fn serve(Path(file): Path<String>) -> Response {
     }
     match SCRIPTS
         .iter()
-        .chain([&FORM_SCRIPT, &JOURNEY_SCRIPT, &CANVAS_SCRIPT, &HOME_SCRIPT])
+        .chain([&FORM_SCRIPT, &JOURNEY_SCRIPT, &CANVAS_SCRIPT, &EDITOR_SCRIPT, &HOME_SCRIPT])
         .find(|asset| asset.name == file)
     {
         Some(asset) => ([(CONTENT_TYPE, "text/javascript; charset=utf-8")], asset.body).into_response(),

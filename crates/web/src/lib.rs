@@ -23,6 +23,7 @@ mod bot_canvas;
 mod bot_cards;
 mod bot_editor;
 mod bot_page;
+mod bot_panel;
 mod bulletin_reply;
 mod bulletins_page;
 pub mod client_ip;

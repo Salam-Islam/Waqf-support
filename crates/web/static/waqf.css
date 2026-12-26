@@ -937,7 +937,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .seule > main.atelier > * { max-inline-size: none; }
 .atelier > .page-tete { margin: 0; padding: var(--u4) var(--u6); border-block-end: var(--trait-l) solid var(--trait-doux); }
 .atelier .segments { margin-block-start: var(--u2); }
-.canevas { position: relative; display: flex; flex-direction: column; flex: 1; min-block-size: 0; }
+.etabli { flex: 1; display: flex; min-block-size: 0; }
+.canevas { position: relative; display: flex; flex-direction: column; flex: 1; min-inline-size: 0; min-block-size: 0; }
 .toile { display: flex; box-sizing: border-box; flex: 1; min-block-size: 0; overflow: auto; background: var(--cote); cursor: grab; user-select: none; scrollbar-width: thin; }
 .toile[data-tire] { cursor: grabbing; }
 .toile:focus-visible { outline-offset: -2px; }
@@ -960,13 +961,35 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bloc-texte b { font-weight: var(--gras-nom); color: var(--action); }
 .bloc-adresse { color: var(--encre-3); }
 .bloc li { box-sizing: border-box; block-size: 28px; padding: 3px 10px; border-block-start: var(--trait-l) solid var(--trait-doux); }
+.bloc[role="option"] { cursor: pointer; }
+.bloc[aria-selected="true"] { border-color: var(--action); box-shadow: 0 0 0 1px var(--action); }
+.reglage { flex: none; box-sizing: border-box; inline-size: 22rem; overflow-y: auto; padding: var(--u4); border-inline-start: var(--trait-l) solid var(--trait-doux); background: var(--papier); font-size: var(--t-13); }
+.reglage > button { float: inline-end; }
+.reglage section:focus-visible { outline-offset: 2px; }
+.reglage :is(h2, h3, p, ul) { margin: 0; }
+.reglage h2 { display: flex; gap: 6px; align-items: center; min-block-size: 2rem; font-size: var(--t-14); }
+.reglage h3 { margin-block-end: var(--u1); color: var(--encre-2); font-size: var(--t-12); }
+.reglage section > * + * { margin-block-start: var(--u4); }
+.reglage ul { padding: 0; list-style: none; }
+.reglage li + li { margin-block-start: var(--u2); }
+.reglage li button { block-size: auto; min-block-size: 1.5rem; padding-block: 0; text-align: start; white-space: normal; font-size: var(--t-13); }
+.reglage-langue { color: var(--encre-3); font-size: var(--t-12); }
+.reglage-texte { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.reglage-texte + .reglage-langue { margin-block-start: var(--u2); }
+.reglage-texte b { font-weight: var(--gras-nom); color: var(--action); }
+.reglage-vide { color: var(--encre-3); }
+/* Une zone à la fois : le bloc choisi prend la place, « Fermer » y ramène. */
+@media (max-width: 59.9375rem) {
+  .reglage { flex: 1; inline-size: auto; border: 0; }
+  .etabli:has(> .reglage:not([hidden])) > .canevas { display: none; }
+}
 /* De loin : le texte du bloc seul, en grand ; le reste est encore lu par un lecteur d'écran. */
 [data-loin] .bloc:has(.bloc-texte) .bloc-tete, [data-loin] .bloc :is(li, .bloc-adresse) { opacity: 0; }
 [data-loin] .bloc-tete { font-size: 22px; }
 [data-loin] .bloc-texte { position: absolute; inset: 0; block-size: auto; padding: 8px 12px; font-size: 22px; line-height: 30px; }
 [data-loin] .liens path { stroke-width: 3; }
 .outils { display: flex; align-items: center; gap: var(--u1); box-sizing: border-box; block-size: 48px; padding-inline: var(--u4); border-block-start: var(--trait-l) solid var(--trait-doux); background: var(--papier); }
-.outils[hidden], .mini-carte[hidden] { display: none; }
+.outils[hidden], .mini-carte[hidden], .reglage[hidden] { display: none; }
 .outils output { min-inline-size: 3.25rem; text-align: center; font-size: var(--t-13); color: var(--encre-2); }
 .outils .button-link { margin-inline-start: var(--u2); font-size: var(--t-14); }
 .outils [aria-disabled="true"] { opacity: 0.45; cursor: default; }
@@ -979,7 +1002,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 #mini-vue { fill: var(--action); fill-opacity: 0.12; stroke: var(--action); stroke-width: 2; vector-effect: non-scaling-stroke; }
 @media (max-width: 47.9375rem) {
   .seule > main.atelier { padding: 0; }
-  .canevas { flex: none; block-size: 60dvh; }
+  .canevas { block-size: 60dvh; }
   .mini-carte { display: none; }
 }
 @media (forced-colors: active) { .liens path, .mini-carte rect { stroke: CanvasText; } }
