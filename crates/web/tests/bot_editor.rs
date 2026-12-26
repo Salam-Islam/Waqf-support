@@ -324,9 +324,9 @@ async fn ac_p5_t5_panel_says_everything_of_a_block() -> R {
                 r#"lang="ar" dir="rtl" data-dit>ما اسمكم؟</p>"#,
                 "<p class=\"reglage-langue\">Arabe</p>",
                 "Texte court",
-                "data-dit>Oui</p>",
-                "Mot de remplacement si la réponse manque</h3>\n<p class=\"reglage-texte\" dir=\"auto\" data-dit>Aucun<",
-                "data-dit>Répondu</p>\n<button type=\"button\" class=\"button-link\" data-vers=\"3\">",
+                r#"dir="auto">Oui</p>"#,
+                "Mot de remplacement si la réponse manque</h3>\n<p class=\"reglage-texte\" dir=\"auto\">Aucun<",
+                "dir=\"auto\">Répondu</p>\n<button type=\"button\" class=\"button-link\" data-vers=\"3\">",
                 r#"data-vers="1"><bdi>Début</bdi>"#,
             ],
         ),
@@ -342,8 +342,8 @@ async fn ac_p5_t5_panel_says_everything_of_a_block() -> R {
         ),
         (6, vec!["Introuvable", "aucun bloc n’y mène"]),
         (7, vec!["Vérifier", r#"<a href="/bot?flow=2">Voir ce sous-parcours</a>"#, "Réglé"]),
-        (8, vec!["Étiquette : Accès"]),
-        (9, vec!["Voir la page", "https://aide.example.org/p"]),
+        (8, vec!["data-dit>Étiquette : Accès"]),
+        (9, vec!["Voir la page", "data-dit>https://aide.example.org/p"]),
         (15, vec!["Description de l’image", "Écran noir"]),
         (16, vec!["Ce que fait ce bloc", "Introuvable"]),
     ] {
@@ -354,6 +354,15 @@ async fn ac_p5_t5_panel_says_everything_of_a_block() -> R {
     }
     assert!(sheet(&html, 9)?.contains(&format!("{fr}Voir la page")), "{html}");
     assert!(!sheet(&html, 1)?.contains("D’où l’on vient"), "rien ne mène au Début");
+    // La vue Plan : le même parcours, un niveau par sortie nommée.
+    for line in [
+        r#"aria-level="1" data-bloc="2" data-montre>"#,
+        r#"class="plan-sortie" data-niveau="2" aria-level="2" data-bloc="2"><bdi>Répondu</bdi></li>"#,
+        "<bdi>À écrire</bdi> <small>(à relier)</small></li>",
+        "<small>(déjà montré plus haut)</small></li>",
+    ] {
+        assert!(html.contains(line), "{line} : {html}");
+    }
     let lost = sheet(&html, 6)?;
     assert!(!lost.contains("/responses/") && !lost.contains("À écrire"), "réponse introuvable : {lost}");
     sqlx::query("UPDATE bot_draft SET plan = $1").bind(PLAN.replace(r#","skipped":4"#, "")).execute(&pool).await?;
