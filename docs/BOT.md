@@ -619,7 +619,7 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
   Une personne sans fiche, qui n'a que rempli une liste, se cherche dans l'écran **Listes** (lot c), avant toute mise en ligne du bloc.
   Sinon l'email s'efface 24 mois après l'envoi, une entrée faite ou écartée 36 mois après ce geste ; une idée ouverte reste. Un administrateur peut
   chercher un nom dans les textes pour répondre à une demande d'effacement.
-  La politique de confidentialité le dit avant la mise en ligne.
+  La politique de confidentialité le dit (P5-T16c4), comme les réponses au bot jointes à une demande.
 - Droits : D2 pour lire et traiter, le droit de modifier le bot pour créer ou archiver une liste.
 - **Existe** (P5-T16a, `domain::bot::list`, `store::bot_lists`, migration 0145, sans écran pour l'équipe) : listes, entrées, états, note, doublons,
   suppression, effacement, conservation, exports. Un doublon suit l'état de l'entrée gardée ; sorti de dessous, ou l'entrée gardée supprimée, il
@@ -639,7 +639,7 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
     tout par heure. 50 000 entrées par liste ; au-delà, l'envoi est refusé, la page le dit, et une ligne `ERROR` aussi.
   - Ajouter ou modifier le bloc demande une deuxième personne, comme une question : la page y envoie des réponses.
 
-- **Existe** (P5-T16c1 à c3, `web::bot_lists`, `web::bot_entries`, `store::bot_entries`, `/bot/lists`) : l'écran. Toutes les listes ensemble par défaut ; l'état se change sur la ligne, qui reste en place pour pouvoir se raviser ; note, doublons et
+- **Existe** (P5-T16c1 à c4, `web::bot_lists`, `web::bot_entries`, `store::bot_entries`, `/bot/lists`) : l'écran. Toutes les listes ensemble par défaut ; l'état se change sur la ligne, qui reste en place pour pouvoir se raviser ; note, doublons et
   suppression sur la page de l'entrée. La recherche ignore accents et casse, lit réponses, emails et notes de toutes les listes, archivées
   comprises, et montre alors aussi les doublons rangés : c'est par elle qu'on retrouve une personne sans fiche.
   Elle lit une forme stockée et indexée (migration 0146). Une liste archivée reste dans la navigation tant qu'elle a des
@@ -649,6 +649,9 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
   ni répartition : elle s'ouvre sous les yeux de qui l'a faite. Sans boîte en service pour le formulaire, le geste est refusé. L'export CSV
   suit la recherche affichée, au plus 10 000 entrées et 8 Mio de textes (au-delà, il demande de préciser), un seul à la fois ; les formules y sont
   neutralisées, même après un séparateur, et un doublon rangé que la recherche trouve y est signalé.
+  La gestion des listes dit laquelle le bot en ligne remplit, avant de l'archiver, et l'écran le dit en haut si
+  elle l'est déjà (version en ligne, même si le bot est arrêté : il peut être relancé) ; une liste à 45 000 entrées sur 50 000 est
+  signalée en haut de l'écran. L'éditeur et l'historique nomment la liste d'un bloc (`bot_canvas::Names::lists`).
 
 ### Rien de perdu depuis Intercom
 

@@ -63,6 +63,8 @@ async fn read<'a>(
     let raw = if raw == 0 { tr.msg("privacy-kept-asked") } else { tr.with("privacy-kept-received", raw) };
     let sent = if sent == 0 { tr.msg("privacy-kept-asked") } else { tr.with("privacy-kept-closed", sent) };
     let days = |time: std::time::Duration| time.as_secs() / 86_400;
+    // Des mois pleins, arrondis vers le bas : 731 et 1 096 jours, bissextiles comprises.
+    let months = |time| days(time) / 30;
     let kept = vec![
         ("privacy-keep-request", tr.msg("privacy-kept-asked")),
         ("privacy-keep-received", tr.with("privacy-kept-files", days(limits::ATTACHMENT_RETENTION))),
@@ -70,6 +72,8 @@ async fn read<'a>(
         ("privacy-keep-mailbox", tr.msg("privacy-kept-mailbox")),
         ("privacy-keep-sent", sent),
         ("privacy-keep-link", tr.with("privacy-kept-link", days(limits::TRACKING_TOKEN_VALIDITY))),
+        ("privacy-keep-list-email", tr.with("privacy-kept-list-email", months(limits::BOT_LIST_EMAIL_KEEP))),
+        ("privacy-keep-list", tr.with("privacy-kept-list", months(limits::BOT_LIST_SETTLED_KEEP))),
         ("privacy-keep-feedback", tr.with("settings-days", days(limits::ARTICLE_FEEDBACK_KEEP))),
         ("privacy-keep-backups", tr.with("privacy-kept-most", org.backup_days())),
     ];

@@ -70,22 +70,49 @@ pub struct BotList {
     pub archived: bool,
     /// Entrées à l'état « nouvelle », sans les doublons rangés.
     pub unread: i64,
+    /// Toutes ses entrées, doublons rangés compris : elle en reçoit au plus `BOT_LIST_ENTRIES_MAX`.
+    pub entries: i64,
+    /// La version en ligne du bot (même arrêté : elle peut être relancée) y range des réponses.
+    pub online: bool,
+}
+
+impl BotList {
+    /// En service et bientôt pleine : elle refusera alors les envois.
+    pub fn nearly_full(&self) -> bool {
+        !self.archived && usize::try_from(self.entries).is_ok_and(|entries| entries >= limits::BOT_LIST_NEARLY_FULL)
+    }
+}
+
+/// Le nom de chaque liste, archivée ou non, pour l'éditeur du bot.
+pub async fn names(conn: &mut PgConnection) -> Result<Vec<(BotListId, ListName)>, RepoError> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id::text, name FROM bot_lists").fetch_all(conn).await?;
+    let name = |(id, name): (String, String)| {
+        let id = BotListId::parse(&id).map_err(|_| RepoError::Corrupt)?;
+        Ok((id, ListName::parse(&name).map_err(|_| RepoError::Corrupt)?))
+    };
+    rows.into_iter().map(name).collect()
 }
 
 /// Toutes les listes, celles en service d'abord, par nom.
 pub async fn lists(conn: &mut PgConnection) -> Result<Vec<BotList>, RepoError> {
-    let rows: Vec<(String, String, bool, i64)> = sqlx::query_as(
-        "SELECT l.id::text, l.name, l.archived_at IS NOT NULL,
-                (SELECT count(*) FROM bot_list_entries e
-                  WHERE e.list_id = l.id AND e.status = 'new' AND e.merged_into IS NULL)
-         FROM bot_lists l ORDER BY l.archived_at IS NOT NULL, lower(l.name), l.id",
+    let rows: Vec<(String, String, bool, i64, i64, bool)> = sqlx::query_as(
+        "WITH online AS (
+           SELECT DISTINCT block ->> 'list' AS list FROM bot_live b JOIN bot_versions v ON v.number = b.version,
+                  jsonb_path_query(CASE WHEN pg_input_is_valid(v.texts, 'jsonb') THEN v.texts::jsonb END, '$.flows[*].blocks[*] ? (@.type == \"list\")') AS block)
+         SELECT l.id::text, l.name, l.archived_at IS NOT NULL, coalesce(n.unread, 0), coalesce(n.entries, 0),
+                EXISTS (SELECT 1 FROM online o WHERE o.list = l.id::text)
+         FROM bot_lists l LEFT JOIN (
+              SELECT list_id, count(*) AS entries, count(*) FILTER (WHERE status = 'new' AND merged_into IS NULL) AS unread
+                FROM bot_list_entries GROUP BY list_id) n ON n.list_id = l.id
+         ORDER BY l.archived_at IS NOT NULL, lower(l.name), l.id",
     )
     .fetch_all(conn)
     .await?;
     rows.into_iter()
-        .map(|(id, name, archived, unread)| {
+        .map(|(id, name, archived, unread, entries, online)| {
             let id = BotListId::parse(&id).map_err(|_| RepoError::Corrupt)?;
-            Ok(BotList { id, name: ListName::parse(&name).map_err(|_| RepoError::Corrupt)?, archived, unread })
+            let name = ListName::parse(&name).map_err(|_| RepoError::Corrupt)?;
+            Ok(BotList { id, name, archived, unread, entries, online })
         })
         .collect()
 }

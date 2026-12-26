@@ -93,6 +93,9 @@ struct Line {
     name: String,
     archived: bool,
     unread: i64,
+    /// Nombre d'entrées, si elle est bientôt pleine.
+    nearly_full: Option<i64>,
+    online: bool,
     here: bool,
     href: String,
 }
@@ -145,6 +148,8 @@ fn line(list: BotList, filter: &Filter) -> Line {
         name: list.name.as_str().to_owned(),
         archived: list.archived,
         unread: list.unread,
+        nearly_full: list.nearly_full().then_some(list.entries),
+        online: list.online,
         here: filter.asked.list == Some(list.id),
         href: filter.address(Some(list.id), None),
     }

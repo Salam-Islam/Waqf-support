@@ -362,6 +362,46 @@ async fn ac_p5_t16_duplicates_grouped_from_the_screen() -> R {
     Ok(())
 }
 
+/// Avant d'archiver la liste du bot en ligne, on le dit ; une fois archivée aussi. Une liste presque pleine se voit de toute l'équipe.
+#[tokio::test]
+async fn ac_p5_t16_live_list_warned_before_archiving() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::bot::raw_listing(&pool).await?;
+    let app = web::router(settings()?, pool.clone(), clock()?)?;
+    let (admin, agent) = (signed_in(&pool, "admin").await?, signed_in(&pool, "agent").await?);
+    let site = Site { app, pool, admin, agent, viewer: String::new(), _db };
+    let aside = "0193b5f0-0000-7000-8000-0000000000d2";
+    sqlx::query("INSERT INTO bot_lists (id, name, created_at) VALUES ($1::uuid, 'Mots', now())")
+        .bind(aside)
+        .execute(&site.pool)
+        .await?;
+    let warned = |html: &str, id: &str, said: &str| html.contains(&format!(r#"id="en-ligne-{id}">{said}"#));
+    let html = site.get(PAGE, &site.admin).await?.1;
+    assert!(
+        warned(&html, testkit::bot::LIST, "La version en ligne du bot range des réponses dans cette liste."),
+        "{html}"
+    );
+    assert_eq!(html.matches("aria-describedby=\"en-ligne-").count(), 1, "{html}");
+    assert!(!html.contains(&format!("en-ligne-{aside}")) && !html.contains("resque pleine"), "{html}");
+    let archive = format!("{PAGE}/{}/archive", testkit::bot::LIST);
+    assert_eq!(site.post(&archive, &site.admin, "").await?.0, StatusCode::OK);
+    let html = site.get(PAGE, &site.admin).await?.1;
+    let shown = r#"<div class="warnings"><p><bdi>Idées</bdi> : archivée, mais la version en ligne"#;
+    assert!(html.contains(shown), "hors du volet replié : {html}");
+    assert!(!html.contains("aria-describedby=\"en-ligne-"), "{html}");
+    sqlx::query(
+        "INSERT INTO bot_list_entries (list_id, bot_version, bot_at, locale, created_at, status_since)
+         SELECT $1::uuid, 1, '1.4.0', 'fr', now(), now() FROM generate_series(1, $2)",
+    )
+    .bind(aside)
+    .bind(i32::try_from(domain::limits::BOT_LIST_NEARLY_FULL)?)
+    .execute(&site.pool)
+    .await?;
+    let html = site.get(PAGE, &site.agent).await?.1;
+    assert!(html.contains("<bdi>Mots</bdi> : presque pleine, 45000 entrées") && !html.contains("en-ligne-"), "{html}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p5_t16_lists_managed_from_the_screen() -> R {
     let site = site().await?;
