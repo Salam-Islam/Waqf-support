@@ -983,9 +983,6 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 (conversation_id, rank 1 à 5) ; version → bot_versions (NULL : inconnue) ; question (numéro du bloc, une fois
 --                 par demande) ; verified (jamais sans version) ; value (≤ 1000). L'intitulé se lit dans la version. app_rw :
 --                 SELECT, INSERT (pas pour un contact effacé), DELETE (pour un contact effacé seulement). app_ro : rien.
--- 0143 (P5-T15f, `store::bot_review`) : bot_version_images, (version, image_id) PK, écrites avec la version ; image_id →
---                 article_images [DB] : l'image d'une version ne s'efface pas. app_rw : SELECT, INSERT, DELETE (déclencheur
---                 bot_version_images_kept : version caviardée seulement ; tout rôle sauf migrator et superutilisateur). app_ro : rien.
 -- 0145 (P5-T16a, `store::bot_lists`) : listes sans demande.
 -- bot_lists : id, name (≤ 60, unique sans égard à la casse parmi celles en service), created_at, archived_at. Jamais supprimée.
 -- bot_list_entries : id, list_id, bot_version → bot_versions, bot_at (« parcours.bloc.appel »), locale, created_at, status
@@ -995,6 +992,9 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 -- [DOM] 20 listes en service, 200 en tout ; jamais de chaîne de doublons (verrou de la liste). Conservation (`bot_lists::purge`,
 -- tâche `purge_acces`, 1 000 par passage) : réponse « email » effacée 731 jours après l'envoi, entrée faite ou écartée supprimée
 -- 1 096 jours après ce geste ; une entrée ouverte reste. app_rw : pas de DELETE sur bot_lists. app_ro : aucun droit.
+-- 0143 (P5-T15f, `store::bot_review`) : bot_version_images, (version, image_id) PK, écrites avec la version ; image_id →
+--                 article_images [DB] : l'image d'une version ne s'efface pas. app_rw : SELECT, INSERT, DELETE (déclencheur
+--                 bot_version_images_kept : version caviardée seulement ; tout rôle sauf migrator et superutilisateur). app_ro : rien.
 
 -- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),
