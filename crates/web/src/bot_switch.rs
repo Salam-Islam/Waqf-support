@@ -193,7 +193,7 @@ pub(crate) async fn page(
 }
 
 /// Le code d'un échec et, pour un refus que la page explique, le nom de son message. Sans nom, un 409 veut dire que la page
-/// n'est plus à jour.
+/// n'est plus à jour. Ce qui n'est pas la faute de la personne est journalisé.
 fn failure(error: &BotStoreError) -> (StatusCode, Option<&'static str>) {
     let why = match error {
         BotStoreError::KeyRequired | BotStoreError::NoVersion | BotStoreError::Conflict => {
@@ -204,8 +204,14 @@ fn failure(error: &BotStoreError) -> (StatusCode, Option<&'static str>) {
         BotStoreError::AdminOnly => "admin",
         BotStoreError::TooFewAdmins => "admins",
         BotStoreError::LinkRefused => "link",
-        BotStoreError::Corrupt => "unreadable",
-        _ => return (StatusCode::INTERNAL_SERVER_ERROR, None),
+        BotStoreError::Corrupt => {
+            tracing::error!(%error, "arrêt ou relance du bot : version illisible");
+            "unreadable"
+        }
+        _ => {
+            tracing::error!(%error, "arrêt ou relance du bot : erreur");
+            return (StatusCode::INTERNAL_SERVER_ERROR, None);
+        }
     };
     (StatusCode::CONFLICT, Some(why))
 }
@@ -217,13 +223,9 @@ fn answer(state: &AppState, headers: &HeaderMap, signed: bool, done: Result<Live
         Err(BotStoreError::KeyRequired) if signed => return refused(state, headers),
         Err(error) => error,
     };
-    let (status, why) = failure(&error);
-    if status == StatusCode::INTERNAL_SERVER_ERROR || why == Some("unreadable") {
-        tracing::error!(%error, "arrêt ou relance du bot : erreur");
-    }
-    match why {
-        Some(why) => (status, [("X-Waqf-Refused", why)]).into_response(),
-        None => status.into_response(),
+    match failure(&error) {
+        (status, Some(why)) => (status, [("X-Waqf-Refused", why)]).into_response(),
+        (status, None) => status.into_response(),
     }
 }
 
