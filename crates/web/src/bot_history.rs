@@ -29,16 +29,20 @@ pub(crate) struct Line {
     pub(crate) origin: &'static str,
 }
 
-fn line(tr: &i18n::Tr<'_>, v: Version) -> Line {
-    let languages: Vec<String> = v.languages.iter().map(|code| language_name(tr, code)).collect();
-    let origin = match v.origin.as_str() {
+/// Clé de la phrase qui dit d'où vient une version.
+fn origin(code: &str) -> &'static str {
+    match code {
         "first" => "bot-log-origin-first",
         "rollback" => "bot-log-origin-rollback",
         "fix" => "bot-log-origin-fix",
         "withdraw" => "bot-log-origin-withdraw",
         _ => "bot-log-origin-publish",
-    };
-    Line { datetime: iso_minute(&v.at), languages: languages.join(separators(tr).0), origin, v }
+    }
+}
+
+fn line(tr: &i18n::Tr<'_>, v: Version) -> Line {
+    let languages: Vec<String> = v.languages.iter().map(|code| language_name(tr, code)).collect();
+    Line { datetime: iso_minute(&v.at), languages: languages.join(separators(tr).0), origin: origin(&v.origin), v }
 }
 
 #[derive(Template)]
@@ -173,4 +177,16 @@ pub(crate) async fn version(
         render(&VersionPage { line: line(&tr, version), shown, tr, nav, csrf_token })
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origin;
+
+    #[test]
+    fn ac_p5_t5_origin_of_each_version() {
+        for code in ["first", "publish", "fix", "withdraw", "rollback"] {
+            assert_eq!(origin(code), format!("bot-log-origin-{code}"));
+        }
+    }
 }
