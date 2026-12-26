@@ -990,6 +990,8 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 merged_into (doublon rangé sous une entrée de la même liste, dont il suit l'état ; NULL si elle disparaît).
 -- bot_list_answers : (entry_id, rank 1 à 5) PK, question (une fois par entrée), is_email, value (≤ 1000). Jamais modifiées.
 -- L'id d'une entrée envoyée par un visiteur (P5-T16b) est un UUID version 8 calculé sur sa clé et son contenu : un renvoi retrouve la même.
+-- 0146 (P5-T16c) : bot_list_entries.note_search et bot_list_answers.value_search, GENERATED ALWAYS AS (search_normalize(…)) STORED,
+--                 index GIN trigrammes, lus par `store::bot_entries` ; index (created_at, id) pour toutes les listes ensemble.
 -- [DOM] 20 listes en service, 200 en tout, 50 000 entrées par liste ; jamais de chaîne de doublons (verrou de la liste). Conservation (`bot_lists::purge`,
 -- tâche `purge_acces`, 1 000 par passage) : réponse « email » effacée 731 jours après l'envoi, entrée faite ou écartée supprimée
 -- 1 096 jours après ce geste ; une entrée ouverte reste. app_rw : pas de DELETE sur bot_lists. app_ro : aucun droit.

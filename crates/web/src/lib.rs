@@ -23,8 +23,10 @@ mod bot_canvas;
 mod bot_cards;
 mod bot_changes;
 mod bot_editor;
+mod bot_entries;
 mod bot_entry;
 mod bot_history;
+mod bot_lists;
 mod bot_names;
 mod bot_page;
 mod bot_panel;
@@ -534,6 +536,7 @@ fn build(
             post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
         .route("/bot", get(bot_editor::page))
+        .route("/bot/lists", get(bot_lists::page))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
         .route("/bot/stop", post(bot_switch::stop).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))

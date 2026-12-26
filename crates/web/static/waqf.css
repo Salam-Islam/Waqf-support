@@ -1034,3 +1034,15 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
   .mini-carte { display: none; }
 }
 @media (forced-colors: active) { .liens path, .mini-carte rect { stroke: CanvasText; } }
+/* Listes sans demande (P5-T16c) : ce que la personne a écrit d'abord, l'état dessous. */
+.cles .entree { flex-direction: column; align-items: stretch; gap: var(--u2); overflow-wrap: anywhere; }
+.entree :is(dl, dd, p) { margin: 0; }
+.entree dl { display: flex; flex-direction: column; gap: var(--u2); }
+.entree dt { color: var(--encre-2); font-size: var(--t-13); }
+/* À la largeur du texte : l'arabe reste près de sa question dans une page en français, et l'inverse. */
+.entree dd { inline-size: fit-content; max-inline-size: min(75ch, 100%); line-height: 1.6; white-space: pre-line; }
+.entree-note { padding-inline-start: var(--u3); border-inline-start: 3px solid var(--prudence-trait); font-size: var(--t-13); white-space: pre-line; }
+.entrees-cherche { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); align-items: end; margin-block: var(--u3); }
+.entrees-cherche label { flex: 0 1 20rem; margin: 0; font-size: var(--t-13); }
+.entrees-cherche :is(input, select, button) { margin-block: var(--u1) 0; }
+.entrees-cherche :is(input, select) { display: block; inline-size: 100%; }

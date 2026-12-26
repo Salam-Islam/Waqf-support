@@ -314,13 +314,13 @@ pub(crate) fn tag_label(tag: &CatalogueTag, lang: &str) -> String {
 }
 
 /// Une réponse donnée au bot, comme du texte.
-struct Given {
+pub(crate) struct Given {
     /// Langue et intitulé de la question ; `None` : question effacée ou inconnue.
-    title: Option<(String, String)>,
-    value: String,
+    pub(crate) title: Option<(String, String)>,
+    pub(crate) value: String,
 }
 
-fn given(tr: &i18n::Tr<'_>, answer: &GivenAnswer) -> Given {
+pub(crate) fn given(tr: &i18n::Tr<'_>, answer: &GivenAnswer) -> Given {
     let own = answer.titles.iter().find(|(locale, _)| locale.as_str() == tr.lang());
     let title = own.or(answer.titles.first());
     Given {
