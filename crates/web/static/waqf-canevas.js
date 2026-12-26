@@ -188,8 +188,17 @@
   });
 
   stage.addEventListener("scroll", showMap, { passive: true });
-  new ResizeObserver(showMap).observe(stage);
-
-  setZoom(Math.max(OPENING, fitting()));
-  toStart();
+  // Première fois que le dessin est montré : tout de suite, ou en quittant la vue Plan.
+  let opened = false;
+  new ResizeObserver(() => {
+    if (!stage.clientWidth) return;
+    if (!opened) {
+      opened = true;
+      setZoom(Math.max(OPENING, fitting()));
+      toStart();
+      // Choisi dans la liste avant que le dessin n'existe.
+      drawing.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    showMap();
+  }).observe(stage);
 }

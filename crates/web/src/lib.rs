@@ -27,6 +27,7 @@ mod bot_history;
 mod bot_names;
 mod bot_page;
 mod bot_panel;
+mod bot_plan;
 mod bot_switch;
 mod bulletin_reply;
 mod bulletins_page;

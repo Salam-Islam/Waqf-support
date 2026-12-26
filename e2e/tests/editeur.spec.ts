@@ -71,6 +71,8 @@ async function drawn(page: Page, context: BrowserContext, info: TestInfo, lang: 
       await page.emulateMedia({ colorScheme });
       await page.goto("/bot");
       await expect(page.locator("html")).toHaveAttribute("dir", lang === "ar" ? "rtl" : "ltr");
+      // Sous 60 rem, la liste s'ouvre d'office.
+      await page.locator("[data-vue=dessin]").click();
       await expect.poll(() => inside(page, "#bloc-1"), "le Début est visible à l'ouverture").toBe(true);
       expect(await zoom(page)).toBeGreaterThanOrEqual(0.75);
       expect(await loose(page)).toBe(0);
@@ -268,12 +270,124 @@ test("ac_p5_t5_chosen_block_opens_its_panel_e2e", async ({ page, context }, info
     await speak(context, "fr");
     await page.setViewportSize({ width: 390, height: 760 });
     await page.goto("/bot");
+    await page.locator("[data-vue=dessin]").click();
     await page.locator("#bloc-1").click();
     await expect(page.locator("#toile")).toBeHidden();
     await expect(page.locator("#fiche-1")).toBeFocused();
     await look(page, info, "panneau-390");
     await page.keyboard.press("Escape");
     await expect(page.locator("#bloc-1")).toBeFocused();
+  });
+  expect(problems).toEqual([]);
+});
+
+test("ac_p5_t5_plan_at_the_keyboard_and_on_a_phone_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const row = (id: number) => page.locator(`#plan [data-bloc="${id}"][data-montre]`).first();
+  const press = async (...keys: string[]) => {
+    for (const key of keys) await page.keyboard.press(key);
+  };
+  await withFlow(linked, async () => {
+    for (const [lang, ahead, back, list] of [["fr", "ArrowRight", "ArrowLeft", "Liste"], ["ar", "ArrowLeft", "ArrowRight", "القائمة"]] as const) {
+      await speak(context, lang);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto("/bot");
+      await expect(page.locator("#plan")).toBeHidden();
+      await page.getByRole("button", { name: list, exact: true }).click();
+      await expect(page.locator(".canevas")).toBeHidden();
+      await look(page, info, `plan-${lang}`);
+      // Un seul arrêt de tabulation ; vers l'avant, le premier dedans ; vers l'arrière, ce qui contient.
+      await press("Tab");
+      await expect(row(1)).toBeFocused();
+      await press(ahead, "ArrowDown", ahead, ahead);
+      await expect(row(3)).toBeFocused();
+      await press(back, back);
+      await expect(row(2)).toBeFocused();
+      await press("End");
+      await expect(row(7)).toBeFocused();
+      await press("ArrowDown", "Home", "ArrowUp");
+      await expect(row(1)).toBeFocused();
+      await press("ArrowDown", "Enter");
+      await expect(page.locator("#fiche-2")).toBeFocused();
+      await expect(row(2)).toHaveAttribute("aria-selected", "true");
+      await press("Escape");
+      await expect(row(2)).toBeFocused();
+      await page.reload();
+      await expect(page.locator("#plan"), "le choix est gardé").toBeVisible();
+      // Un téléphone ouvre la liste d'office, une zone à la fois, sans rien qui dépasse.
+      await page.evaluate(() => localStorage.clear());
+      await page.setViewportSize({ width: 320, height: 700 });
+      await page.reload();
+      await expect(page.locator("#plan")).toBeVisible();
+      await look(page, info, `plan-${lang}-320`);
+      await row(4).click();
+      await expect(page.locator("#fiche-4")).toBeFocused();
+      await expect(page.locator("#plan")).toBeHidden();
+      await look(page, info, `panneau-${lang}-320`);
+      await page.locator("#reglage-ferme").click();
+      await expect(row(4)).toBeFocused();
+      // Le dessin, jamais montré jusqu'ici, s'ouvre quand même lisible.
+      await page.locator("[data-vue=dessin]").click();
+      await expect.poll(() => zoom(page)).toBe(0.75);
+      await expect.poll(() => inside(page, "#bloc-4"), "le bloc choisi en liste").toBe(true);
+      await page.evaluate(() => localStorage.clear());
+    }
+  });
+  expect(problems).toEqual([]);
+});
+
+test("ac_p5_t5_search_in_every_language_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const texts = [
+    { id: 7, type: "message", text: { fr: "Écran éteint", ar: "شَاشَةٌ سوداء" }, next: null },
+    { id: 8, type: "message", text: { fr: "Un écran" }, next: null },
+  ];
+  await withFlow([...linked.slice(0, 6), ...texts], async () => {
+    await speak(context, "fr");
+    await page.goto("/bot");
+    const field = page.getByRole("searchbox", { name: "Chercher dans ce parcours" });
+    const said = page.locator("#bot-trouve");
+    await field.fill("ECRAN");
+    await expect(said).toHaveText("Blocs trouvés : 2");
+    await expect(page.locator(".bloc:not([data-hors])")).toHaveCount(2);
+    // Entrée passe au suivant, le clavier reste dans le champ.
+    for (const [id, says] of [[7, "1/2, Message : Écran éteint"], [8, "2/2, Message : Un écran"], [7, "1/2, Message : Écran éteint"]] as const) {
+      await field.press("Enter");
+      await expect(said).toHaveText(`Blocs trouvés : ${says}`);
+      await expect(page.locator(`#fiche-${id}`)).toBeVisible();
+      await expect(field).toBeFocused();
+    }
+    await look(page, info, "recherche");
+    // Sur un petit écran aussi, où le panneau remplace le dessin.
+    await page.setViewportSize({ width: 390, height: 760 });
+    await field.press("Enter");
+    await expect(page.locator("#fiche-8")).toBeVisible();
+    await expect(field).toBeFocused();
+    // Chercher de nouveau referme le panneau, qui cacherait ce qu'on trouve.
+    await field.fill("oui");
+    await expect(said).toHaveText("Aucun bloc trouvé");
+    await expect(page.locator("#toile")).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // Le bloc choisi n'est plus dans la liste : « Fermer » ramène au champ.
+    await page.locator("[data-vue=plan]").click();
+    await field.fill("equipe");
+    await expect(said).toHaveText("Blocs trouvés : 1");
+    await field.press("Enter");
+    await field.fill("ecran");
+    await page.locator("#reglage-ferme").click();
+    await expect(field).toBeFocused();
+    await page.locator("[data-vue=dessin]").click();
+    // Sans voyelles brèves, dans une autre langue que celle de l'écran.
+    await field.fill("شاشة");
+    await expect(said).toHaveText("Blocs trouvés : 1");
+    await page.locator("[data-vue=plan]").click();
+    await expect(page.locator("#plan li:visible")).toHaveCount(1);
+    await field.fill("introuvable ici");
+    await expect(said).toHaveText("Aucun bloc trouvé");
+    await expect(page.locator("#plan li:visible")).toHaveCount(0);
+    await field.fill("");
+    await expect(said).toHaveText("");
+    await expect(page.locator("#plan li:visible")).toHaveCount(await page.locator("#plan li").count());
   });
   expect(problems).toEqual([]);
 });
