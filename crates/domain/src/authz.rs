@@ -95,9 +95,10 @@ pub struct CanSeeBot {
     _p: Private,
 }
 
-/// D8 : voir les changements en attente du bot, son historique et sa page de relecture.
+/// D8 : voir les changements en attente du bot, son historique et sa page de relecture ; signaler un texte.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanFollowBot {
+    agent: AgentId,
     _p: Private,
 }
 
@@ -411,6 +412,13 @@ impl CanAssign {
         self.agent
     }
 }
+impl CanFollowBot {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
 impl CanEditBot {
     #[must_use]
     pub fn agent(&self) -> AgentId {
@@ -660,7 +668,7 @@ pub fn can_see_bot(p: &Principal) -> Result<CanSeeBot, Denied> {
 }
 
 pub fn can_follow_bot(p: &Principal) -> Result<CanFollowBot, Denied> {
-    allow(p, Right::FollowBot).map(|()| CanFollowBot { _p: Private })
+    allow(p, Right::FollowBot).map(|()| CanFollowBot { agent: p.agent, _p: Private })
 }
 
 pub fn can_edit_bot(p: &Principal) -> Result<CanEditBot, Denied> {

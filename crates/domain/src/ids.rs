@@ -74,6 +74,20 @@ impl BotListId {
     }
 }
 
+/// Signalement d'un texte du bot (table `bot_reports`, P5-T5d).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BotReportId(u128);
+
+impl BotReportId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+
 /// Entrée d'une liste sans demande (table `bot_list_entries`, P5-T16).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ListEntryId(u128);

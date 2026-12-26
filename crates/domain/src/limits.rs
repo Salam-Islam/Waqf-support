@@ -973,6 +973,15 @@ pub const BOT_LIST_ENTRIES_MAX: usize = 50_000;
 /// années bissextiles comprises : jamais effacé avant l'heure.
 pub const BOT_LIST_EMAIL_KEEP: Duration = Duration::from_hours(731 * 24);
 pub const BOT_LIST_SETTLED_KEEP: Duration = Duration::from_hours(1_096 * 24);
+/// Signalements d'un texte du bot (P5-T5d) : commentaire en caractères, ouverts au plus dans toute l'équipe et par personne (une seule
+/// ne peut pas fermer la porte aux autres), et corps du formulaire.
+pub const BOT_REPORT_COMMENT_MAX_CHARS: usize = 500;
+pub const BOT_REPORTS_OPEN_MAX: usize = 200;
+pub const BOT_REPORTS_OPEN_PER_AUTHOR: usize = 50;
+pub const BOT_REPORT_FORM_MAX_BYTES: usize = 8 * KIB;
+/// La suite donnée est montrée à l'auteur pendant ce temps ; un signalement traité est supprimé après l'autre.
+pub const BOT_REPORT_ANSWER_SHOWN: Duration = Duration::from_hours(30 * 24);
+pub const BOT_REPORT_SETTLED_KEEP: Duration = Duration::from_hours(366 * 24);
 pub const BOT_BUTTONS_MIN: usize = 2;
 pub const BOT_BUTTONS_MAX: usize = 9;
 pub const BOT_SUB_EXITS_MAX: usize = 9;

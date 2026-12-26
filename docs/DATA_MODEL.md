@@ -995,6 +995,12 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 -- [DOM] 20 listes en service, 200 en tout, 50 000 entrées par liste ; jamais de chaîne de doublons (verrou de la liste). Conservation (`bot_lists::purge`,
 -- tâche `purge_acces`, 1 000 par passage) : réponse « email » effacée 731 jours après l'envoi, entrée faite ou écartée supprimée
 -- 1 096 jours après ce geste ; une entrée ouverte reste. app_rw : pas de DELETE sur bot_lists. app_ro : aucun droit.
+-- 0148 (P5-T5d, `store::bot_reports`) : bot_reports, signalements d'un texte du bot par l'équipe : id, block (numéro du bloc, jamais
+--                 réutilisé), version → bot_versions (celle qui a été lue ; NULL : les changements en attente), reason (outdated,
+--                 no_answer, translation), lang (avec « translation » seulement), comment (≤ 500), author_id, created_at ; outcome
+--                 (fixed, up_to_date, duplicate, intended), settled_by, settled_at, écrits ensemble une seule fois [DOM]. Unique par bloc,
+--                 auteur, motif et langue tant qu'il est ouvert. [DOM] 200 ouverts au plus, dont 50 par auteur. Conservation (`bot_reports::purge`, tâche
+--                 `purge_acces`) : supprimé 366 jours après la suite donnée. app_ro : aucun droit.
 -- 0143 (P5-T15f, `store::bot_review`) : bot_version_images, (version, image_id) PK, écrites avec la version ; image_id →
 --                 article_images [DB] : l'image d'une version ne s'efface pas. app_rw : SELECT, INSERT, DELETE (déclencheur
 --                 bot_version_images_kept : version caviardée seulement ; tout rôle sauf migrator et superutilisateur). app_ro : rien.
@@ -1218,6 +1224,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `tracking_tokens` | **Fait (0104)** : révoqués, dans la transaction qui marque le contact effacé (empreinte seule en base, aucune donnée personnelle) |
 | `bot_answers` | **Fait (0142)** : lignes de ses conversations supprimées, dans la transaction qui marque le contact effacé ; aucune ligne neuve ensuite |
 | `bot_list_entries`, `bot_list_answers` | **Fait (0145)** : toute entrée dont une réponse « email » est une adresse du contact, y compris celle qu'annonçaient ses emails sans être sur sa fiche, supprimée en entier dans la transaction qui marque le contact effacé (même règle qu'ailleurs pour une adresse annoncée qui est celle d'une autre fiche : elle reste). Une adresse ou un nom écrits dans un texte libre ne se retrouvent pas seuls : recherche par un administrateur (P5-T16c). Sans contact, ni l'effacement ni l'export d'une fiche ne la trouvent : une entrée se cherche par son email et se supprime à la main (P5-T16c) ; restaurer une sauvegarde d'avant la ferait revenir |
+| `bot_reports` | non concerné : textes de l'équipe sur le bot, sans lien avec un contact (règle d'écriture dite sous le champ, aucun contrôle automatique) ; supprimés un an après la suite donnée |
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
 | `articles`, `article_versions` | non concernés : textes de l'équipe, sans donnée d'un contact (règle d'écriture, aucun contrôle automatique) |
