@@ -52,6 +52,20 @@ pub async fn raw_running(pool: &PgPool) -> Result<String, Fail> {
         {"id":2,"type":"buttons","text":{"fr":"Quel souci ?"},"buttons":[{"label":{"fr":"Mon <compte>"},"next":3},{"label":{"fr":"Autre"},"next":4}]},
         {"id":3,"type":"buttons","text":{"fr":"Lequel ?"},"buttons":[{"label":{"fr":"Accès"},"next":4},{"label":{"fr":"Fermer"},"next":4}]},
         {"id":4,"type":"team"}]}],"responses":[]}"#;
+    raw_version(pool, texts).await
+}
+
+/// La même, qui pose des questions : prénom (2, passable), puis jour (3), qui cite le prénom ; puis l'équipe (4).
+pub async fn raw_asking(pool: &PgPool) -> Result<String, Fail> {
+    let texts = r#"{"format":3,"flows":[{"id":1,"name":"Accueil","kind":"default","blocks":[
+        {"id":1,"type":"start","next":2},
+        {"id":2,"type":"question","text":{"fr":"Votre <prénom> ?"},"name":"Prénom","answer":"short_text","fallback":{"fr":"ami"},"received":3,"skipped":3},
+        {"id":3,"type":"question","text":{"ar":"منذ متى يا {{2}}؟","fr":"Depuis quel jour, {{2}} ?"},"name":"Jour","answer":"date","fallback":{},"received":4},
+        {"id":4,"type":"team"}]}],"responses":[]}"#;
+    raw_version(pool, texts).await
+}
+
+async fn raw_version(pool: &PgPool, texts: &str) -> Result<String, Fail> {
     sqlx::query(
         "INSERT INTO bot_versions (number, origin, languages, texts, content_digest, record_digest, created_at)
          VALUES (1, 'first', '{fr}', $1, sha256('contenu'), sha256('version'), to_timestamp(0))",

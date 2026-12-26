@@ -371,28 +371,38 @@ async fn ac_p5_t4_stale_or_forged_path_dropped_same_reply() -> R<()> {
     Ok(())
 }
 
-/// F-BOT-14 : les sorties et les réponses jointes par la page ne bloquent jamais la demande, même forgées. Elles ne sont pas
-/// encore gardées (P5-T15d) : rien n'en reste en base.
+/// F-BOT-14 : les réponses jointes par la page sont gardées avec la demande ; forgées ou mal écrites, elles ne la bloquent
+/// jamais, et la réponse publique est la même.
 #[tokio::test]
 async fn ac_p5_t15_answers_never_block_the_request() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
-    testkit::bot::raw_running(&pool).await?;
+    let mark = testkit::bot::raw_asking(&pool).await?;
     let desk = Desk::open(pool.clone())?;
     let plain = desk.submit(&desk.ready(1, "192.0.2.1", EMAIL).await?).await?;
+    let good = json!([{"question": 2, "value": "Amina"}, {"question": 3, "value": "2026-12-01"}]);
     let sent = [
-        (json!("4.1.r.p"), json!([{"question": 20, "value": "Réponse témoin"}])),
-        (json!({"a": [[]]}), json!("Réponse témoin")),
-        (json!(null), json!([{"question": "x"}, 3, null])),
+        (json!("r.r"), good.clone(), vec!["Amina", "2026-12-01"], false),
+        (json!("4.1.r.p"), good.clone(), vec![], true),
+        (json!({"a": [[]]}), good, vec![], true),
+        (json!("r.r"), json!("Amina"), vec![], true),
+        (json!("r.r"), json!([{"question": 2, "value": "Amina"}, {"question": "x"}, 3, null]), vec!["Amina"], true),
+        (json!("r.r"), json!([{"question": -2, "value": "Amina"}]), vec![], true),
+        (json!(null), json!(null), vec![], false),
     ];
-    for (n, (path, answers)) in (2..).zip(sent) {
-        let ready = desk.ready(n, "192.0.2.1", EMAIL).await?;
+    for (n, (path, answers, kept, lost)) in (2..).zip(sent) {
+        let ready = with(&desk.ready(n, &format!("192.0.2.{n}"), EMAIL).await?, "from", format!("{mark}.1.4.0.b"));
         let got = desk.submit(&with(&with(&ready, "path", path), "answers", answers)).await?;
         assert_eq!((got.status, &got.body), (StatusCode::ACCEPTED, &plain.body), "{n}");
+        let row: (Vec<String>, bool) = sqlx::query_as(
+            "SELECT ARRAY(SELECT value FROM bot_answers a WHERE a.conversation_id = c.id ORDER BY rank), bot_answers_lost
+             FROM conversations c ORDER BY number DESC LIMIT 1",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(row, (kept.into_iter().map(str::to_owned).collect(), lost), "{n}");
     }
-    let left: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM messages m WHERE m::text LIKE '%témoin%'").fetch_one(&pool).await?;
-    assert_eq!((requests(&pool).await?, left), (4, 0));
+    assert_eq!(requests(&pool).await?, 8);
     Ok(())
 }
 

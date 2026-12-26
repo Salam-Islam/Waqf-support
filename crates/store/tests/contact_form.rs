@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use domain::bot::Label;
+use domain::bot::graph::joined::Joined;
 use domain::contact_files::{AnnouncedFiles, ContactFile};
 use domain::contact_form::{AdmittedRequest, DisposableDomains, IdempotencyKey, Submission};
 use domain::ports::RawSha256;
@@ -180,6 +181,7 @@ fn asked(
         locale: Some("fr".to_owned()),
         product: product.map(str::to_owned),
         from,
+        joined: Joined::default(),
         trap: String::new(),
         challenge: issue([n; 16], Difficulty::default(), now()?, &Easy)?,
         solution: "0".to_owned(),
@@ -591,6 +593,7 @@ async fn submitted(pool: &PgPool, n: u8, email: &str, at: Timestamp) -> TestResu
         locale: Some("fr".to_owned()),
         product: None,
         from: None,
+        joined: Joined::default(),
         trap: String::new(),
         challenge: issue([n; 16], Difficulty::default(), at, &Easy)?,
         solution: "0".to_owned(),
@@ -1138,5 +1141,128 @@ async fn ac_p5_t4_trail_kept_with_the_request() -> TestResult {
         .await?;
     assert_eq!(kept(6, from("1.4.0.b")).await?, None, "caviardée");
     assert_eq!(bot_trail::read(&mut conn, 1, "1.4.0.b").await?, None, "caviardée depuis");
+    Ok(())
+}
+
+/// Demande `n`, avec ce que la page du bot y joint.
+fn told(n: u8, from: Option<String>, path: &str, answers: &[(u32, &str)]) -> TestResult<AdmittedRequest> {
+    let submission = Submission {
+        email: EMAIL.to_owned(),
+        message: MESSAGE.to_owned(),
+        locale: Some("fr".to_owned()),
+        product: None,
+        from,
+        joined: Joined::parse(Some(path), answers.iter().map(|(id, value)| Some((*id, (*value).to_owned())))),
+        trap: String::new(),
+        challenge: issue([n; 16], Difficulty::default(), now()?, &Easy)?,
+        solution: "0".to_owned(),
+    };
+    Ok(submission.admit(&DisposableDomains::default(), &Easy)?)
+}
+
+/// Une réponse relue : son intitulé en français, sa valeur, vérifiée ou non.
+type Shown = (Option<String>, String, bool);
+
+/// Ce que l'agent lira : les réponses, et si une a été perdue.
+async fn shown(pool: &PgPool, id: ConversationId) -> TestResult<(Vec<Shown>, bool)> {
+    let fr = Locale::parse("fr")?;
+    let mut conn = pool.acquire().await?;
+    let answers = bot_trail::answers(&mut conn, &id.to_string()).await?;
+    let title = |titles: Vec<(Locale, String)>| titles.into_iter().find(|(l, _)| *l == fr).map(|(_, title)| title);
+    let answers = answers.into_iter().map(|a| (title(a.titles), a.value, a.verified)).collect();
+    let lost = sqlx::query_scalar("SELECT bot_answers_lost FROM conversations WHERE id = $1::uuid");
+    Ok((answers, lost.bind(id.to_string()).fetch_one(&mut *conn).await?))
+}
+
+/// F-BOT-14, AC-BOT-21 : les réponses du chemin suivi sont gardées avec leur question ; une réponse forgée est écartée, la
+/// demande est créée, et l'agent le sait.
+#[tokio::test]
+async fn ac_p5_t15_forged_answer_dropped_request_kept() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let mark = testkit::bot::raw_asking(&admin).await?;
+    let from = || Some(format!("{mark}.1.4.0.b"));
+    let sent = async |n: u8, request: AdmittedRequest| {
+        shown(&pool, created(create(&pool, &request, &key(n)?, now()?).await?)?).await
+    };
+    let name = (Some("Votre <prénom> ?".to_owned()), "Amina <b>".to_owned(), true);
+    let day = |title: &str| (Some(title.to_owned()), "2026-12-01".to_owned(), true);
+    let both = [(2, "Amina <b>"), (3, "2026-12-01")];
+    assert_eq!(
+        sent(1, told(1, from(), "r.r", &both)?).await?,
+        (vec![name.clone(), day("Depuis quel jour, Amina <b> ?")], false)
+    );
+    assert_eq!(sent(2, told(2, from(), "p.r", &both[1..])?).await?, (vec![day("Depuis quel jour, ami ?")], false));
+    // Question passée, inconnue, forme fausse, suite forgée.
+    assert_eq!(sent(3, told(3, from(), "p.r", &both)?).await?, (vec![day("Depuis quel jour, ami ?")], true));
+    assert_eq!(sent(4, told(4, from(), "r.r", &[(2, "Amina <b>"), (4, "x")])?).await?, (vec![name.clone()], true));
+    assert_eq!(sent(5, told(5, from(), "r.r", &[(2, "Amina <b>"), (3, "hier")])?).await?, (vec![name], true));
+    assert_eq!(sent(6, told(6, from(), "r.r.r", &both)?).await?, (vec![], true));
+    let forged = Some(format!("{mark}.1.99.0.b"));
+    assert_eq!(sent(7, told(7, forged, "r.r", &both)?).await?, (vec![], true));
+    // Rien de joint : rien à dire.
+    assert_eq!(sent(8, told(8, from(), "p.r", &[])?).await?, (vec![], false));
+    let followed: Vec<Option<i64>> =
+        sqlx::query_scalar("SELECT bot_version FROM conversations ORDER BY number").fetch_all(&admin).await?;
+    assert_eq!(followed, [Some(1), Some(1), Some(1), Some(1), Some(1), Some(1), None, Some(1)]);
+    Ok(())
+}
+
+/// Bot arrêté, version remplacée depuis plus d'un jour, caviardée ou inconnue pendant la visite : les réponses arrivent quand
+/// même, comme texte non vérifié.
+#[tokio::test]
+async fn ac_p5_t15_answers_kept_when_bot_stops() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let mark = testkit::bot::raw_asking(&admin).await?;
+    let sent = async |n: u8, from: Option<String>| {
+        let request = told(n, from, "r.r", &[(2, "Amina"), (3, "hier")])?;
+        shown(&pool, created(create(&pool, &request, &key(n)?, now()?).await?)?).await
+    };
+    let from = || Some(format!("{mark}.1.4.0.b"));
+    let kept = |first: Option<&str>, second: Option<&str>| {
+        let one = |title: Option<&str>, value: &str| (title.map(str::to_owned), value.to_owned(), false);
+        (vec![one(first, "Amina"), one(second, "hier")], false)
+    };
+    sqlx::query("UPDATE bot_live SET state = 'stopped'").execute(&admin).await?;
+    let titled = kept(Some("Votre <prénom> ?"), Some("Depuis quel jour, Amina ?"));
+    assert_eq!(sent(1, from()).await?, titled, "bot arrêté");
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&admin).await?;
+    assert_eq!(sent(2, None).await?, kept(None, None), "aucune version dite");
+    assert_eq!(sent(3, Some("0123456789abcdef.1.4.0.b".to_owned())).await?, kept(None, None), "version inconnue");
+    // Illisible : même issue, jamais un refus.
+    let texts: String = sqlx::query_scalar("SELECT texts FROM bot_versions").fetch_one(&admin).await?;
+    sqlx::query("UPDATE bot_versions SET texts = '{}'").execute(&admin).await?;
+    assert_eq!(sent(4, from()).await?, kept(None, None), "version illisible");
+    sqlx::query("UPDATE bot_versions SET texts = $1").bind(texts).execute(&admin).await?;
+    // Caviardée depuis : la valeur reste, l'intitulé disparaît, pour les réponses d'avant aussi.
+    let before = created(create(&pool, &told(5, from(), "r.r", &[(2, "Amina")])?, &key(5)?, now()?).await?)?;
+    sqlx::query("UPDATE bot_versions SET texts = '', plan = '', note = '', redacted_at = now()")
+        .execute(&admin)
+        .await?;
+    assert_eq!(sent(6, from()).await?, kept(None, None), "caviardée");
+    assert_eq!(shown(&pool, before).await?, (vec![(None, "Amina".to_owned(), true)], false));
+    let followed: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM bot_answers WHERE version = 1").fetch_one(&admin).await?;
+    assert_eq!(followed, 7, "la version connue reste dite, même hors service");
+    Ok(())
+}
+
+/// Les réponses comptent dans ce qui reconnaît un renvoi ; les sorties prises, non.
+#[tokio::test]
+async fn ac_p5_t15_answers_tell_a_resend() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    testkit::bot::raw_asking(&admin).await?;
+    let once = created(create(&pool, &told(1, None, "r.r", &[(2, "Amina")])?, &key(1)?, now()?).await?)?;
+    let again = async |path: &str, answers: &[(u32, &str)]| {
+        Ok::<_, Box<dyn std::error::Error>>(create(&pool, &told(1, None, path, answers)?, &key(1)?, now()?).await?)
+    };
+    assert_eq!(again("p.r", &[(2, "Amina")]).await?, Creation::Replayed { conversation: once });
+    for other in [&[(2, "Karim")][..], &[(3, "Amina")], &[(2, "Amina"), (3, "x")], &[]] {
+        assert_eq!(again("r.r", other).await?, Creation::KeyReused, "{other:?}");
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_answers").fetch_one(&admin).await?;
+    assert_eq!(count, 1);
     Ok(())
 }

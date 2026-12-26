@@ -16,7 +16,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::ack::{self, Acked};
 use crate::attachments::{self, StoredFile};
 use crate::blobs;
-use crate::bot_trail;
+use crate::bot_trail::{self, Judged};
 use crate::conversation::{Change, RepoError, insert_events, notify, write_change};
 use crate::reply_files;
 use crate::routing;
@@ -78,10 +78,7 @@ where
         announced.push(reply_files::announce(pool, file.sha, now).await?);
     }
     // Avant la transaction : lire une version ne retient ni verrou ni connexion.
-    let followed = match request.trail() {
-        Some(trail) => bot_trail::followed(pool, trail, now).await?,
-        None => None,
-    };
+    let judged = bot_trail::judge(pool, request, now).await?;
     let mut tx = pool.begin().await.map_err(RepoError::from)?;
     // Deux envois de même clé s'attendent : le second retrouve la réponse du premier.
     sqlx::query("SELECT pg_advisory_xact_lock(('x' || encode(substr($1, 1, 8), 'hex'))::bit(64)::bigint)")
@@ -105,7 +102,7 @@ where
         tx.commit().await.map_err(RepoError::from)?;
         return Ok(done);
     }
-    let Opened { conversation, message, ack } = open(&mut tx, request, followed, ack_from, now).await?;
+    let Opened { conversation, message, ack } = open(&mut tx, request, &judged, ack_from, now).await?;
     if !stored.is_empty() {
         // Avant l'accusé, comme à la réception d'un email : son verrou, commun à tous les accusés, se prend en dernier.
         attachments::lock_all(&mut tx, &stored).await?;
@@ -206,11 +203,11 @@ struct Opened {
 /// `contact_emails`. Puis la demande, ses événements et le message. La demande appartient à
 /// la boîte `ack_from`, si elle est activée ; sinon elle existe quand même, sans boîte ni accusé. Un produit que le
 /// catalogue ne connaît pas s'oublie ; retiré depuis l'ouverture de la page, il reste. Un parcours du bot forgé ou périmé
-/// s'oublie aussi.
+/// s'oublie aussi ; les réponses au bot que ce parcours n'explique pas, de même, et la demande le dit.
 async fn open(
     tx: &mut PgConnection,
     request: &AdmittedRequest,
-    followed: Option<i64>,
+    judged: &Judged,
     ack_from: Option<&EmailAddress>,
     now: Timestamp,
 ) -> Result<Opened, RepoError> {
@@ -231,9 +228,9 @@ async fn open(
     let opening = request.open(conversation, now)?;
     sqlx::query(
         "INSERT INTO conversations (id, contact_id, channel, status, status_since, version, mailbox_id, product,
-                                    bot_version, bot_from)
+                                    bot_version, bot_from, bot_answers_lost)
          VALUES ($1::uuid, $2::uuid, 'widget', 'open', 'epoch'::timestamptz + $3::bigint * interval '1 microsecond', $4,
-                 $5::uuid, (SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $6), $7, $8)",
+                 $5::uuid, (SELECT slug FROM catalogue_items WHERE kind = 'product' AND slug = $6), $7, $8, $9)",
     )
     .bind(&id)
     .bind(&contact)
@@ -241,10 +238,12 @@ async fn open(
     .bind(i64::try_from(opening.version.get()).map_err(|_| RepoError::Corrupt)?)
     .bind(&mailbox)
     .bind(request.product().map(CatalogueCode::as_str))
-    .bind(followed)
-    .bind(followed.and(request.trail()).map(|trail| trail.origin.code()))
+    .bind(judged.followed)
+    .bind(judged.followed.and(request.trail()).map(|trail| trail.origin.code()))
+    .bind(judged.told.lost)
     .execute(&mut *tx)
     .await?;
+    bot_trail::insert(tx, &id, judged).await?;
     insert_events(tx, &id, opening.opened.events(), AuditActor::System, now).await?;
     if let Some(decided) = &opening.language {
         let change = Change { decided, now, outbox: &[], audit: None };
@@ -274,8 +273,8 @@ fn key_digest(key: &IdempotencyKey) -> [u8; 32] {
 
 /// Empreinte de la demande, salée par la clé (préfixes de longueur : deux découpages différents ne se confondent pas).
 /// Sans la clé, que la base ne garde pas, on ne peut pas essayer des adresses. Le défi n'y entre pas : une relance peut
-/// en porter un neuf. Les fichiers comptent, nom et contenu ; pas le parcours du bot, qui ne change
-/// jamais la réponse.
+/// en porter un neuf. Les réponses au bot et les fichiers comptent, nom et contenu ; pas le parcours
+/// du bot, qui ne change rien à ce que la personne a écrit.
 fn request_digest(key: &IdempotencyKey, request: &AdmittedRequest, files: &[ContactFile]) -> [u8; 32] {
     let locale = request.locale();
     let page = locale.as_ref().map_or("", Locale::as_str);
@@ -285,6 +284,17 @@ fn request_digest(key: &IdempotencyKey, request: &AdmittedRequest, files: &[Cont
     for part in ["waqf:contact-form-request", key.as_str(), email, message, page, product] {
         hash.update(part.len().to_be_bytes());
         hash.update(part);
+    }
+    let joined = request.joined();
+    if !joined.is_empty() {
+        // Aucun nom de fichier n'a cette longueur : des réponses ne se confondent pas avec des fichiers.
+        hash.update(usize::MAX.to_be_bytes());
+        hash.update(joined.answers().len().to_be_bytes());
+        for (question, value) in joined.answers() {
+            hash.update(question.get().to_be_bytes());
+            hash.update(value.len().to_be_bytes());
+            hash.update(value);
+        }
     }
     for file in files {
         hash.update(file.name().as_str().len().to_be_bytes());

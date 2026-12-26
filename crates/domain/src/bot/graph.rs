@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod asked;
 mod compare;
 mod convert;
+pub mod joined;
 pub mod layout;
 mod ops;
 mod question;

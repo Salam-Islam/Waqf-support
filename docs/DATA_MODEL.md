@@ -452,6 +452,7 @@ CREATE TABLE conversations (
   bot_path         text[] NOT NULL DEFAULT '{}',   -- jamais écrit, remplacé par les deux suivantes ; à retirer une version plus tard
   bot_version      bigint REFERENCES bot_versions(number), -- 0141 : version du bot suivie avant d'écrire, déclarée par le visiteur
   bot_from         text,                          -- 0141 : dernier bloc, « parcours.bloc.appel.sorte » ; les deux ou aucune, jamais modifiées
+  bot_answers_lost boolean NOT NULL DEFAULT false, -- 0142 : une réponse au bot au moins n'a pas pu être lue ; écrite à la création seulement
   first_response_due_at timestamptz,            -- non remplie : échéances SLA calculées à la lecture (P2-T4c1), règle écrite une
                                                 --   seule fois : fonction conversation_sla(objectifs, instant), STABLE, search_path
                                                 --   figé, EXECUTE pour app_rw seul (migration 0090), lue par la liste et les compteurs
@@ -977,6 +978,11 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 quatre colonnes ; le déclencheur bot_versions_redaction n'admet que le premier caviardage d'une version
 --                 qui n'est pas désignée par bot_live (tout rôle sauf migrator et superutilisateur). store::bot_redact.
 
+-- 0142 (P5-T15d, `store::bot_trail`) : bot_answers, réponses données au bot avant d'écrire, déclarées par le visiteur. PK
+--                 (conversation_id, rank 1 à 5) ; version → bot_versions (NULL : inconnue) ; question (numéro du bloc, une fois
+--                 par demande) ; verified (jamais sans version) ; value (≤ 1000). L'intitulé se lit dans la version. app_rw :
+--                 SELECT, INSERT (pas pour un contact effacé), DELETE (pour un contact effacé seulement). app_ro : rien.
+
 -- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),
 --                    locale, useful, comment (≤ 500, facultatif), created_at. Ni IP, ni empreinte, ni navigateur, ni référent.
@@ -1121,7 +1127,7 @@ transaction `REPEATABLE READ` en lecture seule, puis écrit, pour la commande, d
 - `counts` : `messages`, `files_present`, `contents_expired`, `contents_absent` ; `left_out` : `internal_notes`, `replies_not_sent_to_this_contact`, `replies_returned` (nombres seulement) ;
 - un **contenu** est toujours `state` + `file` : `present` (nom du fichier), `expired` (purgé, durée de garde passée, `file` à `null`) ou `absent` (il devrait être dans le stockage et n'y est pas, `file` à `null`) ;
 - `contacts` : la fiche (`id`, `name`, `locale`, `mosque_ref`, `unverified_email`, `created_at`, `emails` avec `email`, `status`, `created_at`), et celles des contacts fusionnés en lui ;
-- `conversations` : `number` (`WS-12`), `subject`, `channel`, `status`, `language`, `attributes`, `tags`, `created_at`, et `messages` : `from` (`contact`, `support` ou `bot`, jamais le nom d'un agent), `address` (expéditeur déclaré), `at`, `language`, `text`, `raw_email` (un contenu, ou `null` si le message n'est pas un email reçu), `files` (`name`, `mime`, `size_bytes`, `scan`, et un contenu) ;
+- `conversations` : `number` (`WS-12`), `subject`, `channel`, `status`, `language`, `attributes`, `tags`, `created_at`, `bot_answers` (P5-T15d : `question`, l'intitulé par langue, vide si la version est effacée ou inconnue ; `answer` ; `verified`), et `messages` : `from` (`contact`, `support` ou `bot`, jamais le nom d'un agent), `address` (expéditeur déclaré), `at`, `language`, `text`, `raw_email` (un contenu, ou `null` si le message n'est pas un email reçu), `files` (`name`, `mime`, `size_bytes`, `scan`, et un contenu) ;
 - `messages_in_other_conversations` : ce qu'il a écrit dans la demande de quelqu'un d'autre (son message et le numéro de la demande, rien d'autre) ;
 - `emails_without_message` : ses emails refusés, en double ou en échec, dont le brut est encore là (`outcome`, `received_at`, `raw_email`).
 
@@ -1190,6 +1196,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `reply_files` (ajout P2-T8b) | lignes des conversations du contact supprimées (nom de fichier) ; contenu supprimé s'il ne sert plus |
 | `outbox`, `outbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application)** : refus tant qu'une réponse au contact est en file (un accusé de réception en file est annulé d'abord, P1-T16a ; de même une copie à déposer dans « Envoyés », P1-T9b3, et l'effacement attend la fin d'un dépôt en cours ; la copie déjà déposée est dans la boîte IMAP, que l'application ne vide pas : OPERATIONS §3) ; puis `recipient` remplacé par `erased@invalid` (jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) et `payload` de l'outbox vidé, pour les messages des conversations du contact et ceux qu'il a écrits ailleurs. Seul `migrator` peut écrire cette valeur dans une adresse figée |
 | `tracking_tokens` | **Fait (0104)** : révoqués, dans la transaction qui marque le contact effacé (empreinte seule en base, aucune donnée personnelle) |
+| `bot_answers` | **Fait (0142)** : lignes de ses conversations supprimées, dans la transaction qui marque le contact effacé ; aucune ligne neuve ensuite |
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
 | `articles`, `article_versions` | non concernés : textes de l'équipe, sans donnée d'un contact (règle d'écriture, aucun contrôle automatique) |

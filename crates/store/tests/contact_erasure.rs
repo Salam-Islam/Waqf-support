@@ -201,6 +201,23 @@ async fn ac_p2_t8b_erasure_drafts() -> TestResult {
     Ok(())
 }
 
+/// AC-BOT-23, ligne ajoutée à la liste par P5-T15d : les réponses qu'elle a données au bot, et elles seules ; l'application ne
+/// supprime pas celles d'un contact en service, et n'en ajoute plus à une demande effacée.
+#[tokio::test]
+async fn ac_p5_t15_answers_erased_with_request() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    assert_eq!(texts(&pool, "SELECT value FROM bot_answers").await?, ["karim-prenom"]);
+    let mut conn = pool.acquire().await?;
+    let delete = "DELETE FROM bot_answers";
+    assert_eq!(as_role(&mut conn, "app_rw", delete).await?.as_deref(), Some(INSUFFICIENT_PRIVILEGE));
+    let late = "INSERT INTO bot_answers (conversation_id, rank, question, verified, value)
+                VALUES ('0190a8f0-0000-7000-8000-0000000000d1', 1, 2, false, 'x')";
+    assert_eq!(as_role(&mut conn, "app_rw", late).await?.as_deref(), Some("55000"));
+    let changed = "UPDATE bot_answers SET value = 'x'";
+    assert_eq!(as_role(&mut conn, "app_rw", changed).await?.as_deref(), Some(INSUFFICIENT_PRIVILEGE));
+    Ok(())
+}
+
 /// Ligne ajoutée à la liste par P2-T8b : les fichiers joints aux réponses de ses demandes (nom de fichier, contenu).
 #[tokio::test]
 async fn ac_p2_t8b_erasure_reply_files() -> TestResult {

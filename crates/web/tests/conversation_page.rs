@@ -569,3 +569,61 @@ async fn ac_p5_t4_agent_reads_the_bot_journey() -> R<()> {
     }
     Ok(())
 }
+
+/// AC-BOT-20 : l'agent lit les réponses au bot en tête de la demande, déclarées par le visiteur, comme du texte.
+#[tokio::test]
+async fn ac_p5_t15_agent_reads_the_answers() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    testkit::bot::raw_asking(&pool).await?;
+    let number = conversation(&pool, "Écran", "open", None).await?;
+    inbound(&pool, number, "Bonjour", false, &[], false).await?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let page = format!("/c/WS-{number}");
+    let read = async || {
+        let (status, html) = get(&app, &page, &cookie).await?;
+        assert_eq!(status, StatusCode::OK);
+        let shown = html.split_once("<section class=\"au-bot\"").and_then(|(_, rest)| rest.split_once("</section>"));
+        Ok::<_, Box<dyn std::error::Error>>(shown.map(|(shown, after)| (shown.to_owned(), after.contains("<article"))))
+    };
+    sqlx::query("UPDATE conversations SET channel = 'widget'").execute(&pool).await?;
+    assert_eq!(read().await?, None);
+    let write = |version: Option<i64>| {
+        sqlx::query(
+            "INSERT INTO bot_answers (conversation_id, rank, version, question, verified, value)
+             SELECT id, a.rank, $1, a.rank + 1, $1 IS NOT NULL, a.value
+             FROM conversations, unnest(ARRAY['<b>Amina</b>', E'2026-12-01\\n\\u202Efin']) WITH ORDINALITY AS a (value, rank)",
+        )
+        .bind(version)
+    };
+    write(Some(1)).execute(&pool).await?;
+    let (shown, before_messages) = read().await?.ok_or("réponses absentes")?;
+    assert!(before_messages);
+    assert!(shown.contains("Réponses au bot (déclarées par le visiteur)"), "{shown}");
+    let first =
+        "<dt><bdi lang=\"fr\">Votre &#60;prénom&#62; ?</bdi></dt><dd><bdi>&#60;b&#62;Amina&#60;/b&#62;</bdi></dd>";
+    assert!(shown.contains(first), "{shown}");
+    assert!(
+        shown
+            .contains("Depuis quel jour, &#60;b&#62;Amina&#60;/b&#62; ?</bdi></dt><dd><bdi>2026-12-01\nfin</bdi></dd>")
+    );
+    for absent in ["Non vérifiées", "pas pu être lue", "Question effacée"] {
+        assert!(!shown.contains(absent), "{absent}");
+    }
+    sqlx::query("DELETE FROM bot_answers").execute(&pool).await?;
+    write(None).execute(&pool).await?;
+    sqlx::query("UPDATE conversations SET bot_answers_lost = true").execute(&pool).await?;
+    let (shown, _) = read().await?.ok_or("réponses absentes")?;
+    for told in [
+        "Non vérifiées",
+        "<dt>Question effacée ou inconnue</dt>",
+        "&#60;b&#62;Amina",
+        "Une réponse n&#39;a pas pu être lue.",
+    ] {
+        assert!(shown.contains(told), "{told} : {shown}");
+    }
+    sqlx::query("DELETE FROM bot_answers").execute(&pool).await?;
+    let (shown, _) = read().await?.ok_or("mention absente")?;
+    assert!(shown.contains("pas pu être lue") && !shown.contains("<dl>"), "{shown}");
+    Ok(())
+}

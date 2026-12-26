@@ -134,6 +134,24 @@
 {%- if older > 0 %}{% if let Some(first) = messages.first() %}
 <p class="thread-note"><a href="/c/{{ number }}?view={{ screen.view }}{{ screen.filter_query }}&before={{ first.id }}">{{ tr.msg("conversation-older") }} {{ older }}</a></p>
 {%- endif %}{% endif %}
+{%- if !given.is_empty() || given_lost %}
+<section class="au-bot" aria-labelledby="au-bot">
+<h2 id="au-bot">{{ tr.msg("bot-given-title") }}</h2>
+{%- if given_unverified %}
+<p>{{ tr.msg("bot-given-unverified") }}</p>
+{%- endif %}
+{%- if !given.is_empty() %}
+<dl>
+{%- for a in given %}
+<div><dt>{% if let Some((lang, title)) = a.title %}<bdi lang="{{ lang }}">{{ title }}</bdi>{% else %}{{ tr.msg("bot-given-no-question") }}{% endif %}</dt><dd><bdi>{{ a.value }}</bdi></dd></div>
+{%- endfor %}
+</dl>
+{%- endif %}
+{%- if given_lost %}
+<p>{{ tr.msg("bot-given-lost") }}</p>
+{%- endif %}
+</section>
+{%- endif %}
 {%- if files_truncated %}
 <p class="thread-note">{{ tr.msg("attachments-truncated") }}</p>
 {%- endif %}

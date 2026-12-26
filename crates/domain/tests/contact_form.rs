@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
+use domain::bot::graph::joined::Joined;
 use domain::contact_form::{
     ContactMessage, ContactMessageError, DisposableDomains, DomainListError, IdempotencyKey, Refusal, Submission,
 };
@@ -225,6 +226,7 @@ fn proven(challenge: &str) -> Submission {
         locale: Some("ar-MA".to_owned()),
         product: None,
         from: None,
+        joined: Joined::default(),
         trap: String::new(),
         challenge: challenge.to_owned(),
         solution: String::new(),
