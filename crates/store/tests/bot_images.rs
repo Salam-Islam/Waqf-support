@@ -88,6 +88,18 @@ async fn ac_p5_t15_review_needs_a_ready_image() -> R {
     Ok(())
 }
 
+/// Image effacée entre la relecture et l'écriture de la version : le refus dit « pas prêt », comme la relecture suivante.
+#[tokio::test]
+async fn ac_p5_t15_image_removed_while_publishing_is_not_ready() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(first(&mut *pool.acquire().await?).await?, Ok(1));
+    let gone = "INSERT INTO bot_version_images (version, image_id) VALUES (1, $1::uuid)";
+    let refused = sqlx::query(gone).bind(KB).execute(&pool).await.err().ok_or("lien accepté")?;
+    assert_eq!(BotStoreError::from(refused), BotStoreError::NotReady);
+    Ok(())
+}
+
 /// Les changements en attente gardent leur image, puis les gestes qu'on peut encore annuler ; l'autre part.
 #[tokio::test]
 async fn ac_p5_t15_image_kept_for_pending_changes() -> R {

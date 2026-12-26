@@ -5,6 +5,7 @@
 //! Deux sources : le bot d'exemple du dépôt, écrit dans le binaire et servi sans base, ou la version en marche (P5-T4b),
 //! contrôlée comme au démarrage.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use askama::Template;
@@ -51,7 +52,11 @@ pub(crate) struct Bot {
     pages: Vec<(FlowId, Locale, Screens)>,
     /// Désigne la version en marche dans le lien vers le formulaire ; `None` : bot d'exemple.
     mark: Option<VersionMark>,
+    sizes: Sizes,
 }
+
+/// Largeur et hauteur des images : leur place est réservée, aucun bouton ne bouge sous le doigt quand elles arrivent.
+type Sizes = BTreeMap<ArticleImageId, (i32, i32)>;
 
 impl Bot {
     /// Tout ou rien : un seul parcours impossible à montrer refuse le bot.
@@ -65,7 +70,7 @@ impl Bot {
                 pages.push((flow.id, *locale, exchange.screens(flow.id, locale)?));
             }
         }
-        Ok(Self { graph, languages, pages, mark })
+        Ok(Self { graph, languages, pages, mark, sizes: Sizes::new() })
     }
 
     fn speaks(&self, code: &str) -> bool {
@@ -154,8 +159,10 @@ async fn loaded(
     let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
     let running = bot_live::load_running(&mut conn, &mut reader, links, now).await.map_err(|e| e.to_string())?;
     let Some(running) = running else { return Ok(None) };
-    let made =
-        move || Bot::new(&running.exchange, &running.languages, Some(running.mark)).map(|bot| (running.pointer, bot));
+    let made = move || {
+        Bot::new(&running.exchange, &running.languages, Some(running.mark))
+            .map(|bot| (running.pointer, Bot { sizes: running.sizes, ..bot }))
+    };
     let made = tokio::task::spawn_blocking(made).await.map_err(|_| "écrans non calculés")?;
     made.map(Some).map_err(|e| e.to_string())
 }
@@ -170,6 +177,7 @@ struct Page<'a> {
     /// `None` : langue non servie, la personne en choisit une autre.
     screens: Option<&'a Screens>,
     mark: Option<VersionMark>,
+    sizes: &'a Sizes,
     /// `None` : démonstration, ou langue non servie.
     form: Option<Form<'a>>,
 }
@@ -188,6 +196,10 @@ impl Page<'_> {
 
     fn picture(&self, image: &ArticleImageId) -> String {
         address(*image)
+    }
+
+    fn size(&self, image: &ArticleImageId) -> Option<(i32, i32)> {
+        self.sizes.get(image).copied()
     }
 
     /// Le zéro de chaque écriture de chiffres que le domaine lit.
@@ -290,7 +302,8 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     let said = screens.map_or(&[][..], Screens::views).iter().flat_map(|view| &view.said);
     let images = said.into_iter().any(|said| matches!(said, Said::Image(..)));
     let policy = if images { with_images(&policy) } else { policy };
-    let mut response = no_store(render(&Page { tr, languages, asked: &asked, screens, mark: bot.mark, form }));
+    let mut response =
+        no_store(render(&Page { tr, languages, asked: &asked, screens, mark: bot.mark, sizes: &bot.sizes, form }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, policy);
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
@@ -318,7 +331,8 @@ mod tests {
         let asked = Asked { page: None, channel: Channel::Site, demo: false };
         let tr = i18n::I18n::load()?;
         let tr = tr.of_address("fr");
-        let html = Page { tr, languages: vec![], asked: &asked, screens, mark: None, form: None }.render()?;
+        let html = Page { tr, languages: vec![], asked: &asked, screens, mark: None, sizes: &bot.sizes, form: None }
+            .render()?;
         let to = r#"" target="_blank" rel="noopener noreferrer">"#;
         let shown = [
             ("https://example.org/aide/a", "Lire &#60;l&#39;aide&#62;", "example.org"),
@@ -349,15 +363,20 @@ mod tests {
             .map_err(|e| format!("{e:?}"))?;
         let locale = Locale::parse("fr")?;
         let bot = Bot::new(&exchange, &[locale], None)?;
+        let sizes = Sizes::from([(ArticleImageId::parse(IMAGE)?, (12_000, 10_000))]);
+        let bot = Bot { sizes, ..bot };
         let screens = bot.screens(&Visit { channel: Channel::Site, page: None, locale });
         let asked = Asked { page: None, channel: Channel::Site, demo: false };
         let tr = i18n::I18n::load()?;
         let tr = tr.of_address("fr");
-        let html = Page { tr, languages: vec![], asked: &asked, screens, mark: None, form: None }.render()?;
+        let html = Page { tr, languages: vec![], asked: &asked, screens, mark: None, sizes: &bot.sizes, form: None }
+            .render()?;
         let text = "Écran &#34;noir&#34;";
-        let line = format!(r#"<p><img src="/media/{IMAGE}" alt="{text}" loading="lazy" decoding="async"></p>"#);
+        let line = format!(
+            r#"<p><img src="/media/{IMAGE}" alt="{text}" width="12000" height="10000" loading="lazy" decoding="async"></p>"#
+        );
         assert!(html.contains(&line), "{html}");
-        assert!(line.len() - text.len() <= 128, "{line}");
+        assert!(line.len() - text.len() <= 160, "{line}");
         Ok(())
     }
 
@@ -409,6 +428,7 @@ mod tests {
                     asked: &asked,
                     screens: Some(screens),
                     mark: bot.mark,
+                    sizes: &bot.sizes,
                     form: None,
                 }
                 .render()?;
@@ -431,9 +451,16 @@ mod tests {
                 let asked = Asked { page: None, channel: Channel::Site, demo: false };
                 let tr = i18n::I18n::load()?;
                 let tr = tr.of_address(code);
-                let html =
-                    Page { tr, languages: vec![], asked: &asked, screens: Some(screens), mark: None, form: None }
-                        .render()?;
+                let html = Page {
+                    tr,
+                    languages: vec![],
+                    asked: &asked,
+                    screens: Some(screens),
+                    mark: None,
+                    sizes: &bot.sizes,
+                    form: None,
+                }
+                .render()?;
                 let field = html
                     .split(r#"<div class="champ saisie" hidden>"#)
                     .skip(1)

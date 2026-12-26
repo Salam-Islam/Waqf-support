@@ -547,7 +547,8 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
   Ajouter une image la montre en grand à la relecture (prévu, P5-T7) : son texte n'est lu par aucune vérification.
 - **Existe** (P5-T15f, `domain::bot::graph`, `store::article_images`, table `bot_version_images`, sans écran d'édition) : le bloc Image. Il se
   montre avec l'écran suivant, à sa place parmi les messages, et ne se télécharge que quand cet écran s'affiche. Sa description, obligatoire dans
-  chaque langue servie, tient en 300 caractères sur une ligne, sans citation ni coordonnées. La bibliothèque est celle du centre d'aide : qui modifie
+  chaque langue servie, tient en 300 caractères sur une ligne, sans citation ni coordonnées. Quatre images au plus avec un
+  même écran, leur place réservée : les boutons ne bougent pas quand elles arrivent. La bibliothèque est celle du centre d'aide : qui modifie
   l'un ou l'autre (D10 ou D13) envoie une image et revoit toutes celles qui y sont rangées. Copie en attente, refusée ou absente : erreur « prêt ».
   Une image neuve, remplacée ou décrite autrement demande la deuxième personne. Bot arrêté : ses images ne sont plus publiques. Une version caviardée
   libère les siennes, effacées 30 jours après leur envoi si rien d'autre ne les cite. La règle CSP de la page n'admet les images de l'outil que si le

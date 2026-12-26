@@ -28,7 +28,7 @@ const FORM: usize = 96;
 const CITE: usize = 40;
 const ASK: usize = 900;
 const OUTSIDE: usize = 128;
-const IMAGE: usize = 128;
+const IMAGE: usize = 160;
 
 /// Morceau d'un texte à montrer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,7 +145,7 @@ pub enum ScreensError {
     /// Texte absent dans cette langue, réponse de la bibliothèque absente, ou citation d'une question qui n'existe pas.
     #[error("bloc {0:?} impossible à montrer")]
     Unshowable(BlockId),
-    /// Plus de `BOT_TABLE_MAX_BYTES`.
+    /// Plus de `BOT_TABLE_MAX_BYTES`, ou de `BOT_SCREEN_IMAGES_MAX` images avec un même écran.
     #[error("parcours trop lourd pour une page")]
     TooLarge,
 }
@@ -226,7 +226,8 @@ pub fn screens<'a>(
         }
         let view = View { said, body, choices };
         weight += weigh(&view);
-        if weight > limits::BOT_TABLE_MAX_BYTES {
+        let images = view.said.iter().filter(|said| matches!(said, Said::Image(..))).count();
+        if weight > limits::BOT_TABLE_MAX_BYTES || images > limits::BOT_SCREEN_IMAGES_MAX {
             return Err(ScreensError::TooLarge);
         }
         views.push(view);
@@ -424,7 +425,7 @@ mod tests {
         let choices = (48 + 3) + (48 + 2 + 96) + 96 + (96 + 96);
         assert_eq!(
             weigh(&view),
-            272 + (16 + 4) + (128 + 10 + 15 + 5) + (128 + 4 + 49 + 4) + (128 + 11 + 2 * 5) + 4 + choices
+            272 + (16 + 4) + (128 + 10 + 15 + 5) + (128 + 4 + 49 + 4) + (160 + 11 + 2 * 5) + 4 + choices
         );
     }
 }

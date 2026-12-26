@@ -1212,6 +1212,9 @@ pub const HELP_READ_TIMEOUT: Duration = Duration::from_secs(5);
 pub const HELP_IMAGES_SENT_MAX: usize = 8;
 /// Les mêmes pour un seul réseau : un visiteur lent ne prend pas toutes les places.
 pub const HELP_IMAGES_SENT_MAX_PER_PREFIX: usize = 4;
+/// Images que le bot montre avec un même écran (P5-T15f) : elles partent toutes à la fois, sans qu'une attende une place.
+pub const BOT_SCREEN_IMAGES_MAX: usize = 4;
+const _: () = assert!(BOT_SCREEN_IMAGES_MAX <= HELP_IMAGES_SENT_MAX_PER_PREFIX);
 /// Images de brouillon envoyées en même temps à l'équipe, en plus : le public ne prend jamais ces places.
 pub const HELP_DRAFT_IMAGES_SENT_MAX: usize = 4;
 /// Envoi complet d'une image, au plus ; une lecture plus lente est coupée.

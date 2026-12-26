@@ -81,6 +81,22 @@ fn ac_p5_t15_image_shown_before_the_next_screen() {
     assert_eq!(graph.graph().images().into_iter().collect::<Vec<_>>(), [picture(1), picture(2)]);
 }
 
+/// Quatre images avec un même écran, pas cinq : elles partent toutes à la fois.
+#[test]
+fn ac_p5_t15_image_count_per_screen_is_bounded() {
+    let shown = |count: u32| {
+        let kinds = std::iter::once(BlockKind::Start { next: Some(b(2)) })
+            .chain((0..count).map(|n| image(1, "Écran", n + 3)))
+            .chain([BlockKind::Team]);
+        let blocks = (1..).zip(kinds).map(|(n, kind)| Block { id: b(n), kind }).collect();
+        let (id, name) = (FlowId::new(1).unwrap(), Label::parse("Accueil").unwrap());
+        let graph = Graph::new(vec![Flow { id, name, kind: FlowKind::Default, blocks }]).unwrap();
+        screens(&graph, id, &loc("fr"), |_| None).map(|s| s.views().len())
+    };
+    assert_eq!(shown(4), Ok(1));
+    assert_eq!(shown(5), Err(ScreensError::TooLarge));
+}
+
 /// La description : une ligne, 300 caractères au plus, ni citation ni coordonnées.
 #[test]
 fn ac_p5_t15_image_description_is_one_plain_line() {

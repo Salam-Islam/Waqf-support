@@ -271,7 +271,10 @@ pub(crate) async fn image(
     let id = path.ok().and_then(|Path(id)| parse_address(&format!("/media/{id}")));
     let Some(id) = id else { return StatusCode::NOT_FOUND.into_response() };
     let mode = state.help.mode;
-    let open = Open { help: mode != HelpCenter::Off, bot: matches!(state.bot, Some(Source::Live(_))) };
+    let open = Open {
+        help: mode != HelpCenter::Off,
+        bot: state.contact_form.is_some() && matches!(state.bot, Some(Source::Live(_))),
+    };
     let served = async {
         if open.help || open.bot {
             let network = state.help.images.hit(&state, &headers, peer)?;

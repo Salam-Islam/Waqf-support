@@ -1,4 +1,4 @@
-/* Centre d'aide public (P4-T2a) : une colonne de lecture, rien d'autre. Propriétés logiques seulement ; jetons recopiés
+/* Centre d'aide public (P4-T2a) : une colonne de lecture. Propriétés logiques seulement ; jetons recopiés
    de docs/design/jetons.json (test ac_p4_t2_stylesheet_small_and_on_tokens). Imprimée, la page garde les couleurs claires. */
 :root {
   color-scheme: light dark;
@@ -80,7 +80,7 @@ h4, h5, h6 { font-size: 1rem; }
 .bulletin > * { margin-block: 0 var(--u2); }
 .bulletin > :last-child { margin-block-end: 0; }
 article { margin-block-start: var(--u6); }
-article img, .ecran img { max-inline-size: 100%; block-size: auto; border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle); }
+article img, .ecran img { box-sizing: border-box; max-inline-size: 100%; block-size: auto; border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle); }
 article li { margin-block: var(--u1); }
 article hr { border: 0; border-block-start: var(--trait-l) solid var(--trait-doux); margin-block: var(--u6); }
 blockquote { margin: var(--u4) 0; padding-inline-start: var(--u4); border-inline-start: 3px solid var(--trait); color: var(--encre-2); }

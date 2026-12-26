@@ -234,7 +234,7 @@ test("ac_p5_t15_outside_link_keeps_the_answers_ar", ({ page }, info) => outside(
 // `ac_p5_t15_image_written_lazily_with_its_description` et `ac_p5_t15_image_shown_with_the_running_bot`).
 async function images(page: Page, info: TestInfo, lang: Lang, alt: string) {
   const url = (n: number) => `/media/0193b5f0-0000-7000-8000-0000000000e${n}`;
-  const line = (n: number) => `<div><p><img src="${url(n)}" alt="${alt}" loading="lazy" decoding="async"></p></div>`;
+  const line = (n: number) => `<div><p><img src="${url(n)}" alt="${alt}" width="1600" height="900" loading="lazy" decoding="async"></p></div>`;
   // Une vraie image, plus large que le cadre.
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto(`/w/v1/home?lang=${lang}`);
@@ -252,7 +252,7 @@ async function images(page: Page, info: TestInfo, lang: Lang, alt: string) {
   });
   const { w, problems, shown, link } = await bot(page, lang);
   const image = shown.getByRole("img", { name: alt });
-  const drawn = () => image.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.getBoundingClientRect().width <= img.parentElement!.clientWidth]);
+  const drawn = () => image.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.getBoundingClientRect().width - img.parentElement!.getBoundingClientRect().width < 0.1]);
   for (const [width, colorScheme] of [[1440, "light"], [390, "dark"]] as const) {
     await page.setViewportSize({ width, height: 800 });
     await page.emulateMedia({ colorScheme });

@@ -362,7 +362,12 @@ async fn ac_p5_t15_image_shown_with_the_running_bot() -> R {
     let app = in_service(&pool).await?;
     let page = head(&app, BOT).await?;
     assert_eq!((page.status, allows(&page)?), (StatusCode::OK, "img-src 'self' data:".to_owned()));
-    assert!(get(&app, BOT).await?.1.contains(&format!(r#"<img src="{uri}" alt="Écran d&#39;accueil""#)));
+    assert!(
+        get(&app, BOT)
+            .await?
+            .1
+            .contains(&format!(r#"<img src="{uri}" alt="Écran d&#39;accueil" width="3" height="2""#))
+    );
     let image = head(&app, &uri).await?;
     let header = |name: &str| image.headers.get(name).and_then(|v| v.to_str().ok());
     assert_eq!((image.status, header("content-type")), (StatusCode::OK, Some("image/png")));
