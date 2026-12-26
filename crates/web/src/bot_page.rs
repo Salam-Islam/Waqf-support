@@ -366,6 +366,11 @@ mod tests {
         };
         let link =
             r#"<p><a href="/fr/ecran/veille" target="_blank" rel="noopener noreferrer">L&#39;écran &#60;noir&#62;</a>"#;
+        assert_eq!(
+            crate::bot_cards::bytes(&card("Un <mot>.")?),
+            16 + 15 + 9,
+            "adresse, titre et résumé, pour la mémoire"
+        );
         let html = shown(&card("Un <mot>.")?)?;
         assert!(html.contains(&format!("{link}<br><small>Un &#60;mot&#62;.</small></p>")), "{html}");
         assert!(html.contains(r#"aria-describedby="s0""#) && html.contains(r#"<div id="s0">"#));
