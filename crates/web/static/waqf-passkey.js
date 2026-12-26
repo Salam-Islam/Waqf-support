@@ -68,13 +68,21 @@ document.addEventListener("DOMContentLoaded", () => {
   // qui partent. Un autre choix demande une autre signature ; un renvoi après une coupure garde le même identifiant.
   let file = null;
   const chosen = document.getElementById("bot-file");
-  if (load) reauth.hidden = true;
-  chosen?.addEventListener("change", async () => {
-    const [picked] = chosen.files;
+  const key = document.getElementById("bot-import-key");
+  const forget = () => {
     file = null;
     reauthToken = null;
-    load.hidden = reauth.hidden = true;
+    load.hidden = key.hidden = true;
     status.textContent = "";
+  };
+  // Un fichier corrigé puis rechoisi sous le même nom doit être relu : sans cela, le navigateur n'annonce aucun changement.
+  chosen?.addEventListener("click", () => {
+    chosen.value = "";
+    forget();
+  });
+  chosen?.addEventListener("change", async () => {
+    const [picked] = chosen.files;
+    forget();
     if (!picked) return;
     if (picked.size > Number(chosen.dataset.max)) {
       status.textContent = load.dataset.large;
@@ -86,7 +94,8 @@ document.addEventListener("DOMContentLoaded", () => {
       // Un autre fichier choisi pendant la lecture : c'est lui qui compte.
       if (chosen.files[0] !== picked) return;
       file = { bytes, digest: Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join(""), op: crypto.randomUUID() };
-      reauth.hidden = false;
+      key.hidden = reauth.hidden = false;
+      status.textContent = load.dataset.ready;
     } catch {
       status.textContent = load.dataset.error;
     }
@@ -101,7 +110,11 @@ document.addEventListener("DOMContentLoaded", () => {
       const { gaps } = await (await post(`/bot/import?op=${op}&expected=${load.dataset.expected}`, bytes)).json();
       load.hidden = chosen.form.hidden = true;
       const list = document.getElementById("bot-gaps");
-      for (const gap of gaps) list.appendChild(document.createElement("li")).textContent = gap;
+      for (const [title, gap] of gaps) {
+        const name = document.createElement("bdi");
+        name.textContent = title;
+        list.appendChild(document.createElement("li")).append(name, ` (${gap})`);
+      }
       document.getElementById("bot-gaps-title").hidden = gaps.length === 0;
       const done = document.getElementById("bot-imported");
       done.hidden = false;
@@ -116,6 +129,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   reauth?.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const signing = file;
     try {
       const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: take?.dataset.contact, content: file?.digest ?? bot?.elements.content?.value })).json();
       publicKey.challenge = decode(publicKey.challenge);
@@ -138,11 +152,14 @@ document.addEventListener("DOMContentLoaded", () => {
       csrf = done.csrf_token;
       // Les gestes htmx de la page (autres sessions, langue, déconnexion) lisent le leur ici.
       document.querySelector('meta[name="csrf-token"]').content = csrf;
+      // Un autre fichier choisi pendant la signature : elle ne vaut pas pour lui.
+      if (file !== signing) return;
       reauthToken = done.reauth_token;
       reauth.hidden = true;
       if (form ?? renew) (form ?? renew).hidden = false;
       for (const button of document.querySelectorAll("[data-after-reauth]")) button.hidden = false;
       status.textContent = "";
+      if (file) load.querySelector("button").focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);

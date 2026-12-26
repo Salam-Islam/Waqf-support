@@ -477,10 +477,21 @@ test("ac_p5_t3_import_screen_e2e", async ({ page, context }, info) => {
     await confirm.click();
     await go.click();
     await expect(status).toContainText("ce n’est pas un fichier de bot");
-    // Un autre fichier demande une autre signature.
+    // Un autre fichier demande une autre signature, même choisi pendant celle du premier.
+    await choice.setInputFiles(file("faux.json", "pas un bot"));
+    await page.route("**/reauth", async (route) => {
+      await choice.setInputFiles(file("trop.json", " ".repeat(4 * 1024 * 1024 + 1)));
+      await route.continue();
+    }, { times: 1 });
+    const signed = page.waitForResponse("**/reauth");
+    await confirm.click();
+    await signed;
+    await expect(status).toContainText("trop gros");
+    await expect(go).toBeHidden();
     await choice.setInputFiles(path.resolve(__dirname, "../../docs/bot-exemple.json"));
     await expect(go).toBeHidden();
     await confirm.click();
+    await expect(go).toBeFocused();
     await check("pret");
     await go.click();
     await expect(page.locator("#bot-imported")).toBeFocused();

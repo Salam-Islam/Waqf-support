@@ -151,6 +151,8 @@ async fn ac_p5_t3_import_screen_shows_team_only() -> R {
     assert!(get(&app, "/bot", &admin.cookie).await?.1.contains("Phrase inventée."));
     let (status, public) = get(&app, "/w/v1/bot?lang=fr", "").await?;
     assert!(status == OK && !public.contains("inventé"), "{status} {public}");
+    let (status, demo) = get(&app, "/demo", "").await?;
+    assert!(status == OK && !demo.contains("inventé"), "{status}");
     let (_, html) = get(&app, "/bot/import", &admin.cookie).await?;
     assert!(html.contains(r#"data-expected="0""#) && html.contains("remplace tous"), "{html}");
 
@@ -159,7 +161,7 @@ async fn ac_p5_t3_import_screen_shows_team_only() -> R {
     sign(&pool, &admin, &other).await?;
     let again = URL.replace("0001&expected=", "0002&expected=0");
     let (status, _, said) = post(&app, &again, &admin, &other, true).await?;
-    assert_eq!((status, said.as_str()), (OK, r#"{"gaps":["Titre inventé : textes ou langues différents"]}"#));
+    assert_eq!((status, said.as_str()), (OK, r#"{"gaps":[["Titre inventé","textes ou langues différents"]]}"#));
     Ok(())
 }
 
@@ -224,5 +226,24 @@ async fn ac_p5_t3_import_screen_says_why() -> R {
     // La borne exacte passe.
     sign(&pool, &admin, &exact).await?;
     assert_eq!(post(&app, URL, &admin, &exact, true).await?.0, OK);
+    Ok(())
+}
+
+/// Une réponse citée sans aucun texte n'est pas créée : l'aperçu se montre quand même et le reste se lit.
+#[tokio::test]
+async fn ac_p5_t3_import_without_text_keeps_preview() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = who(&pool, "admin").await?;
+    let sent = file("X").replace(r#""texts":{"fr":"X"}"#, r#""texts":{}"#);
+    sign(&pool, &admin, &sent).await?;
+    let (status, _, said) = post(&app, URL, &admin, &sent, true).await?;
+    assert_eq!(
+        (status, said.as_str()),
+        (OK, r#"{"gaps":[["Réponse absente de la bibliothèque","aucun texte dans le fichier"]]}"#)
+    );
+    let (status, html) = get(&app, "/bot/preview?flow=1&lang=fr", &admin.cookie).await?;
+    assert_eq!(status, OK);
+    assert!(html.contains("sans texte. Bloc concerné"), "{html}");
     Ok(())
 }

@@ -93,6 +93,8 @@ fn failure(error: &BotStoreError) -> (StatusCode, Option<&'static str>) {
         BotStoreError::TooLarge | BotStoreError::File(FormatError::TooLarge) => {
             return (StatusCode::PAYLOAD_TOO_LARGE, None);
         }
+        BotStoreError::Busy => return (StatusCode::SERVICE_UNAVAILABLE, None),
+        BotStoreError::TooManyGestures => "full",
         BotStoreError::KeyLocked => "locked",
         BotStoreError::File(FormatError::Response(ResponseError::LinkNotAllowed)) => "link",
         BotStoreError::File(
@@ -160,9 +162,9 @@ pub(crate) async fn import(
     let tr = state.i18n.negotiate(&headers);
     let gap = |(id, gap): &(ResponseId, Gap)| {
         let title = titles.get(id).cloned().unwrap_or_else(|| tr.msg("bot-gap-unnamed"));
-        format!("{title} : {}", tr.msg(gap_key(*gap)))
+        (title, tr.msg(gap_key(*gap)))
     };
-    let gaps: Vec<String> = done.gaps.iter().map(gap).collect();
+    let gaps: Vec<(String, String)> = done.gaps.iter().map(gap).collect();
     no_store(Json(json!({ "gaps": gaps })).into_response())
 }
 
@@ -186,6 +188,8 @@ mod tests {
             (BotStoreError::Denied, (StatusCode::FORBIDDEN, None)),
             (BotStoreError::TooLarge, (StatusCode::PAYLOAD_TOO_LARGE, None)),
             (file(FormatError::TooLarge), (StatusCode::PAYLOAD_TOO_LARGE, None)),
+            (BotStoreError::Busy, (StatusCode::SERVICE_UNAVAILABLE, None)),
+            (BotStoreError::TooManyGestures, refused("full")),
             (BotStoreError::KeyLocked, refused("locked")),
             (file(FormatError::Response(ResponseError::LinkNotAllowed)), refused("link")),
             (file(FormatError::Response(ResponseError::TooManyLinks)), refused("content")),

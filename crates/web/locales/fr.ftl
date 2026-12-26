@@ -1901,3 +1901,5 @@ bot-gap-texts = textes ou langues différents
 bot-gap-email = texte d’email distinct à relire
 bot-gap-title = titre différent
 bot-gap-official = marque « procédure officielle » différente
+bot-import-ready = Fichier lu. Confirmez que c’est bien vous pour l’importer.
+bot-import-full = Rien n’a été importé : trop de changements en attente depuis la dernière mise en ligne.
