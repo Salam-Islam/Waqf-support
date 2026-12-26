@@ -90,7 +90,7 @@ fn restore(live: &Graph, draft: &Graph, id: BlockId) -> Option<GraphOp> {
             }
         }
     }
-    Some(GraphOp::RestoreBlock { flow: from.id, at, block: old.clone(), relink })
+    Some(GraphOp::RestoreBlock { flow: from.id, at, block: old.clone(), relink, instead: None })
 }
 
 fn put_text(kind: &mut BlockKind, live: &BlockKind, at: TextOf, locale: Locale) -> Option<()> {
@@ -103,7 +103,20 @@ fn put_text(kind: &mut BlockKind, live: &BlockKind, at: TextOf, locale: Locale) 
             let button = buttons.get_mut(rank)?;
             button.label = put(&button.label, &old.get(rank)?.label, locale)?;
         }
-        _ => return None,
+        // Sorte sans texte, ou texte que ce bloc n'a pas.
+        (
+            BlockKind::Message { .. }
+            | BlockKind::Buttons { .. }
+            | BlockKind::Start { .. }
+            | BlockKind::Answer(_)
+            | BlockKind::AskId { .. }
+            | BlockKind::Team
+            | BlockKind::Mark { .. }
+            | BlockKind::GoTo { .. }
+            | BlockKind::SubEnd { .. },
+            _,
+            _,
+        ) => return None,
     }
     Some(())
 }

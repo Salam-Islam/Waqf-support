@@ -60,19 +60,21 @@ fn texts<T: AsRef<str> + PartialEq>(
         .collect()
 }
 
-/// Même sorte et mêmes données hors liens et textes.
+/// Même sorte et mêmes données hors liens et textes. Chaque champ écarté est nommé : un champ de plus ne passe pas
+/// inaperçu.
 fn same_kind(before: &BlockKind, after: &BlockKind) -> bool {
-    match (before, after) {
-        (BlockKind::Start { .. }, BlockKind::Start { .. })
-        | (BlockKind::Message { .. }, BlockKind::Message { .. })
-        | (BlockKind::Buttons { .. }, BlockKind::Buttons { .. })
-        | (BlockKind::Team, BlockKind::Team) => true,
-        (BlockKind::Answer(a), BlockKind::Answer(b)) => a == b,
-        (BlockKind::AskId { prompt: a, .. }, BlockKind::AskId { prompt: b, .. }) => a == b,
-        (BlockKind::Mark { tag: a, .. }, BlockKind::Mark { tag: b, .. }) => a == b,
-        (BlockKind::GoTo { flow: a, .. }, BlockKind::GoTo { flow: b, .. }) => a == b,
-        (BlockKind::SubEnd { exit: a }, BlockKind::SubEnd { exit: b }) => a == b,
-        _ => false,
+    match before {
+        BlockKind::Start { next: _ } => matches!(after, BlockKind::Start { .. }),
+        BlockKind::Message { text: _, next: _ } => matches!(after, BlockKind::Message { .. }),
+        BlockKind::Buttons { text: _, buttons: _ } => matches!(after, BlockKind::Buttons { .. }),
+        BlockKind::Answer(a) => matches!(after, BlockKind::Answer(b) if a == b),
+        BlockKind::AskId { prompt: a, received: _, skipped: _ } => {
+            matches!(after, BlockKind::AskId { prompt: b, .. } if a == b)
+        }
+        BlockKind::Team => matches!(after, BlockKind::Team),
+        BlockKind::Mark { tag: a, next: _ } => matches!(after, BlockKind::Mark { tag: b, .. } if a == b),
+        BlockKind::GoTo { flow: a, exits: _ } => matches!(after, BlockKind::GoTo { flow: b, .. } if a == b),
+        BlockKind::SubEnd { exit: a } => matches!(after, BlockKind::SubEnd { exit: b } if a == b),
     }
 }
 
@@ -94,7 +96,19 @@ fn block(before: &Block, after: &Block, out: &mut Vec<GraphChange>) {
                 out.extend(texts(&p.label, &q.label, id, TextOf::Button(i)));
             }
         }
-        _ => {}
+        // Sorte changée (déjà annoncée), ou sans texte.
+        (
+            BlockKind::Message { .. }
+            | BlockKind::Buttons { .. }
+            | BlockKind::Start { .. }
+            | BlockKind::Answer(_)
+            | BlockKind::AskId { .. }
+            | BlockKind::Team
+            | BlockKind::Mark { .. }
+            | BlockKind::GoTo { .. }
+            | BlockKind::SubEnd { .. },
+            _,
+        ) => {}
     }
 }
 

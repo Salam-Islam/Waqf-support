@@ -2,10 +2,14 @@
 //! Un constat ne porte que des codes et des identifiants : jamais de texte. Pas ici : la
 //! marque « procédure officielle » des sujets délicats (F-SENSITIVE-3), que le graphe ne porte pas.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::graph::compile;
-use super::graph::{BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger};
+use super::graph::{
+    Block, BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger,
+};
 use super::{Label, Level, ResponseUse, Texts, length};
 use crate::{Locale, ResponseId, TagId, limits};
 
@@ -44,7 +48,7 @@ pub enum GraphCode {
     LongAnswer,
     /// Plus de `BOT_TOPICS_PER_THEME_ADVICE` boutons dans un bloc.
     ManyButtons,
-    /// Plus de `BOT_DEPTH_ADVICE` blocs sur la plus longue marche.
+    /// Plus de `BOT_PATH_SCREENS_ADVICE` écrans sur la plus longue marche.
     LongWalk,
     /// Plus de `BOT_FLOW_BLOCKS_ADVICE` blocs dans le parcours.
     ManyBlocks,
@@ -137,10 +141,7 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
         .iter()
         .zip(&reached)
         .flat_map(|(flow, seen)| flow.blocks.iter().filter(move |b| seen.contains(&b.id)).map(move |b| (flow.id, b)))
-        .filter_map(|(caller, b)| match b.kind {
-            BlockKind::GoTo { flow, .. } => Some((caller, flow)),
-            _ => None,
-        })
+        .filter_map(|(caller, b)| Some((caller, b.kind.called()?)))
         .collect();
     let mut earlier: Vec<&Trigger> = Vec::new();
     let everything = Trigger { channels: Vec::new(), paths: Vec::new(), locales: Vec::new() };
@@ -171,7 +172,7 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
                 out.push(Level::Advice, GraphCode::SubExitUnused, place, None);
             }
         }
-        if graph.depth(flow.id).unwrap_or(0) > limits::BOT_DEPTH_ADVICE {
+        if graph.depth(flow.id).is_some_and(|d| d.screens > limits::BOT_PATH_SCREENS_ADVICE) {
             out.push(Level::Advice, GraphCode::LongWalk, place, None);
         }
         if flow.blocks.len() > limits::BOT_FLOW_BLOCKS_ADVICE {
@@ -186,36 +187,47 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
             if block.kind.exits().contains(&None) {
                 out.push(Level::Error, GraphCode::Unlinked, place, None);
             }
-            match &block.kind {
-                BlockKind::Message { text, .. } => {
-                    out.missing(GraphCode::MissingText, place, |l| text.get(l).is_some());
-                }
-                BlockKind::Buttons { text, buttons } => {
-                    out.missing(GraphCode::MissingText, place, |l| text.get(l).is_some());
-                    let labels: Vec<&Texts<Label>> = buttons.iter().map(|b| &b.label).collect();
-                    out.missing(GraphCode::MissingLabel, place, |l| labels.iter().all(|t| t.get(l).is_some()));
-                    out.long_labels(place, &labels);
-                    if buttons.len() > limits::BOT_TOPICS_PER_THEME_ADVICE {
-                        out.push(Level::Advice, GraphCode::ManyButtons, place, None);
-                    }
-                }
-                BlockKind::Answer(id) => {
-                    out.answer(place, served.responses.iter().find(|(r, _)| r == id).map(|(_, u)| u));
-                }
-                BlockKind::AskId { prompt, .. } if !served.prompts.contains(prompt) => {
-                    out.push(Level::Error, GraphCode::UnknownPrompt, place, None);
-                }
-                BlockKind::Mark { tag, .. } if !served.tags.contains(tag) => {
-                    out.push(Level::Error, GraphCode::TagUnavailable, place, None);
-                }
-                BlockKind::GoTo { flow: target, .. } if !graph.flows().iter().any(|f| f.id == *target) => {
-                    out.push(Level::Error, GraphCode::MissingSub, place, None);
-                }
-                _ => {}
-            }
+            check_block(&mut out, graph, served, block);
         }
     }
     out.0
+}
+
+/// Constats propres à la sorte d'un bloc atteint.
+fn check_block(out: &mut Out, graph: &Graph, served: &Served, block: &Block) {
+    let place = GraphPlace::Block(block.id);
+    match &block.kind {
+        BlockKind::Message { text, .. } => {
+            out.missing(GraphCode::MissingText, place, |l| text.get(l).is_some());
+        }
+        BlockKind::Buttons { text, buttons } => {
+            out.missing(GraphCode::MissingText, place, |l| text.get(l).is_some());
+            let labels: Vec<&Texts<Label>> = buttons.iter().map(|b| &b.label).collect();
+            out.missing(GraphCode::MissingLabel, place, |l| labels.iter().all(|t| t.get(l).is_some()));
+            out.long_labels(place, &labels);
+            if buttons.len() > limits::BOT_TOPICS_PER_THEME_ADVICE {
+                out.push(Level::Advice, GraphCode::ManyButtons, place, None);
+            }
+        }
+        BlockKind::Answer(id) => {
+            out.answer(place, served.responses.iter().find(|(r, _)| r == id).map(|(_, u)| u));
+        }
+        BlockKind::AskId { prompt, .. } if !served.prompts.contains(prompt) => {
+            out.push(Level::Error, GraphCode::UnknownPrompt, place, None);
+        }
+        BlockKind::Mark { tag, .. } if !served.tags.contains(tag) => {
+            out.push(Level::Error, GraphCode::TagUnavailable, place, None);
+        }
+        BlockKind::GoTo { flow: target, .. } if !graph.flows().iter().any(|f| f.id == *target) => {
+            out.push(Level::Error, GraphCode::MissingSub, place, None);
+        }
+        BlockKind::AskId { .. }
+        | BlockKind::Mark { .. }
+        | BlockKind::GoTo { .. }
+        | BlockKind::Start { .. }
+        | BlockKind::Team
+        | BlockKind::SubEnd { .. } => {}
+    }
 }
 
 /// Sorties que chaque sous-parcours rend vraiment : celles de ses fins atteintes.
@@ -226,10 +238,8 @@ fn returned(graph: &Graph) -> Returned {
     subs.map(|sub| {
         // Un sous-parcours n'en appelle pas d'autre (`Graph::new`) : rien à connaître avant lui.
         let seen = reach(sub, &Returned::new());
-        let ends = sub.blocks.iter().filter(|b| seen.contains(&b.id)).filter_map(|b| match b.kind {
-            BlockKind::SubEnd { exit } => Some(exit),
-            _ => None,
-        });
+        let end = |b: &Block| if let BlockKind::SubEnd { exit } = b.kind { Some(exit) } else { None };
+        let ends = sub.blocks.iter().filter(|b| seen.contains(&b.id)).filter_map(end);
         (sub.id, ends.collect())
     })
     .collect()
@@ -245,10 +255,7 @@ fn reach(flow: &Flow, returned: &Returned) -> BTreeSet<BlockId> {
             continue;
         }
         let Some(block) = flow.blocks.iter().find(|b| b.id == id) else { continue };
-        let known = match &block.kind {
-            BlockKind::GoTo { flow, .. } => returned.get(flow),
-            _ => None,
-        };
+        let known = block.kind.called().and_then(|flow| returned.get(&flow));
         let exits = block.kind.exits().into_iter().enumerate();
         todo.extend(exits.filter(|(i, _)| known.is_none_or(|k| k.contains(i))).filter_map(|(_, to)| to));
     }

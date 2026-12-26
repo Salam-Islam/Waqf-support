@@ -42,9 +42,23 @@ impl SecondPerson {
     }
 }
 
+/// Demande une donnée au visiteur.
+fn asks(kind: &BlockKind) -> bool {
+    match kind {
+        BlockKind::AskId { .. } => true,
+        BlockKind::Start { .. }
+        | BlockKind::Message { .. }
+        | BlockKind::Buttons { .. }
+        | BlockKind::Answer(_)
+        | BlockKind::Team
+        | BlockKind::Mark { .. }
+        | BlockKind::GoTo { .. }
+        | BlockKind::SubEnd { .. } => false,
+    }
+}
+
 fn prompts(graph: &Graph) -> Vec<&Block> {
-    let blocks = graph.flows().iter().flat_map(|f| &f.blocks);
-    blocks.filter(|b| matches!(b.kind, BlockKind::AskId { .. })).collect()
+    graph.flows().iter().flat_map(|f| &f.blocks).filter(|b| asks(&b.kind)).collect()
 }
 
 /// Parcours que le serveur peut choisir, dans leur ordre de priorité, avec leur déclencheur.
@@ -55,13 +69,13 @@ fn triggers(graph: &Graph) -> Vec<(FlowId, &FlowKind)> {
 
 /// Deux parcours au moins appellent-ils celui-ci ?
 fn shared(graph: &Graph, id: FlowId) -> bool {
-    let calls = |b: &Block| matches!(b.kind, BlockKind::GoTo { flow, .. } if flow == id);
+    let calls = |b: &Block| b.kind.called() == Some(id);
     graph.flows().iter().filter(|f| f.blocks.iter().any(calls)).count() >= 2
 }
 
 /// Blocs qui appellent ce sous-parcours.
 fn callers(graph: &Graph, id: FlowId) -> BTreeSet<BlockId> {
-    let calls = |b: &&Block| matches!(b.kind, BlockKind::GoTo { flow, .. } if flow == id);
+    let calls = |b: &&Block| b.kind.called() == Some(id);
     graph.flows().iter().flat_map(|f| &f.blocks).filter(calls).map(|b| b.id).collect()
 }
 
@@ -81,7 +95,7 @@ fn routes(graph: &Graph, watched: impl Fn(&BlockKind) -> bool) -> BTreeSet<(Bloc
     let steps = |block: &Block| -> Vec<(Step, BlockId)> {
         let exits = block.kind.exits().into_iter().enumerate();
         let mut out: Vec<_> = exits.filter_map(|(rank, to)| to.map(|to| (Step::Exit(rank, to), to))).collect();
-        if let BlockKind::GoTo { flow, .. } = block.kind {
+        if let Some(flow) = block.kind.called() {
             out.extend(first(flow).map(|to| (Step::Into(to), to)));
         }
         out
@@ -93,7 +107,7 @@ fn routes(graph: &Graph, watched: impl Fn(&BlockKind) -> bool) -> BTreeSet<(Bloc
         let Some(block) = blocks.get(&id).filter(|_| seen.insert(id)) else { continue };
         if watched(&block.kind) {
             to_mark.push(id);
-            if let BlockKind::Answer(response) = block.kind {
+            if let Some(response) = block.kind.response() {
                 out.insert((id, Step::Shows(response)));
             }
         }
@@ -116,11 +130,11 @@ fn routes(graph: &Graph, watched: impl Fn(&BlockKind) -> bool) -> BTreeSet<(Bloc
 }
 
 fn official_routes(shown: &Shown<'_>) -> BTreeSet<(BlockId, Step)> {
-    routes(shown.graph, |kind| matches!(kind, BlockKind::Answer(id) if shown.official.contains(id)))
+    routes(shown.graph, |kind| kind.response().is_some_and(|id| shown.official.contains(&id)))
 }
 
 fn prompt_routes(graph: &Graph) -> BTreeSet<(BlockId, Step)> {
-    routes(graph, |kind| matches!(kind, BlockKind::AskId { .. }))
+    routes(graph, asks)
 }
 
 /// Textes servis de chaque réponse officielle.

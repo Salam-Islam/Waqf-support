@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use super::walk::{Arrival, At, Origin, Screen, Tap, start, step};
 use super::{Block, BlockId, BlockKind, FlowId, Graph};
+use crate::bot::{Message, Texts};
 use crate::response::ResponseText;
 use crate::richtext::{self, Inline, Line, authored_blocks};
 use crate::{Locale, ResponseId, limits};
@@ -114,10 +115,7 @@ pub fn screens<'a>(
     answer: impl Fn(ResponseId) -> Option<&'a ResponseText>,
 ) -> Result<Screens, ScreensError> {
     let blocks: BTreeMap<BlockId, &Block> = graph.flows().iter().flat_map(|f| &f.blocks).map(|b| (b.id, b)).collect();
-    let message = |id: BlockId| match blocks.get(&id).map(|b| &b.kind) {
-        Some(BlockKind::Message { text, .. }) => Some(text),
-        _ => None,
-    };
+    let message = |id: BlockId| blocks.get(&id).and_then(|b| said(&b.kind));
     let key = |arrival: Arrival| -> Key {
         (arrival.screen, arrival.passed.into_iter().filter(|id| message(*id).is_some()).collect())
     };
@@ -134,7 +132,7 @@ pub fn screens<'a>(
         let said = passed.iter().map(said).collect::<Result<Vec<_>, _>>()?;
         let labels = match screen {
             Screen::Block(At { block, .. }) => labels(&blocks, block, *locale)?,
-            _ => Vec::new(),
+            Screen::Solved(_) | Screen::Team(_) => Vec::new(),
         };
         let body = match screen {
             Screen::Block(at) => body(&blocks, at.block, *locale, &answer).ok_or(ScreensError::Unshowable(at.block))?,
@@ -176,9 +174,24 @@ pub fn screens<'a>(
     Ok(Screens { views, weight })
 }
 
+/// Texte d'un bloc traversé, montré avec l'écran qui suit.
+fn said(kind: &BlockKind) -> Option<&Texts<Message>> {
+    match kind {
+        BlockKind::Message { text, .. } => Some(text),
+        BlockKind::Start { .. }
+        | BlockKind::Buttons { .. }
+        | BlockKind::Answer(_)
+        | BlockKind::AskId { .. }
+        | BlockKind::Team
+        | BlockKind::Mark { .. }
+        | BlockKind::GoTo { .. }
+        | BlockKind::SubEnd { .. } => None,
+    }
+}
+
 fn labels(blocks: &BTreeMap<BlockId, &Block>, id: BlockId, locale: Locale) -> Result<Vec<String>, ScreensError> {
-    let Some(BlockKind::Buttons { buttons, .. }) = blocks.get(&id).map(|b| &b.kind) else { return Ok(Vec::new()) };
     let label = |b: &super::Button| b.label.get(&locale).map(|l| l.as_str().to_owned());
+    let buttons = blocks.get(&id).map_or(&[][..], |b| b.kind.buttons());
     buttons.iter().map(|b| label(b).ok_or(ScreensError::Unshowable(id))).collect()
 }
 
@@ -191,7 +204,13 @@ fn body<'a>(
     match &blocks.get(&id)?.kind {
         BlockKind::Buttons { text, .. } => Some(Body::Question(text.get(&locale)?.as_str().to_owned())),
         BlockKind::Answer(id) => Some(Body::Answer(authored_blocks(&answer(*id)?.authored()))),
-        _ => None,
+        BlockKind::Start { .. }
+        | BlockKind::Message { .. }
+        | BlockKind::AskId { .. }
+        | BlockKind::Team
+        | BlockKind::Mark { .. }
+        | BlockKind::GoTo { .. }
+        | BlockKind::SubEnd { .. } => None,
     }
 }
 

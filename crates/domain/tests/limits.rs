@@ -391,6 +391,15 @@ fn ac_p2_t25_team_form_limits() {
     assert_eq!(limits::ROUTING_FORM_MAX_BYTES, 16_384);
 }
 
+/// P5-T15a : un chemin du bot, en écrans et en blocs (ADR 0027 §10).
+#[test]
+fn ac_p5_t15_path_limits() {
+    assert_eq!(
+        (limits::BOT_PATH_SCREENS_MAX, limits::BOT_PATH_BLOCKS_MAX, limits::BOT_PATH_SCREENS_ADVICE),
+        (12, 40, 6)
+    );
+}
+
 /// P2-T34 : l'association de la politique de confidentialité.
 #[test]
 fn ac_p2_t34_organisation_limits() {

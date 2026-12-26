@@ -41,10 +41,24 @@ pub enum GraphOp {
         flow: FlowId,
         kind: BlockKind,
     },
+    /// Nouveau bloc posé sur la sortie `exit` de `from` : il la prend, et sa première sortie mène là où elle menait. Il
+    /// arrive sans lien ; s'il finit la marche, l'ancienne suite reste, à relier (constat « prêt »).
+    InsertBlock {
+        from: BlockId,
+        exit: usize,
+        kind: BlockKind,
+    },
     RemoveBlock {
         id: BlockId,
     },
-    /// Inverse d'un retrait : le bloc à sa place et les sorties `(bloc, rang)`, libres, à relier de nouveau. Les
+    /// Retire le bloc et fait mener à `to`, un autre bloc du parcours, chaque sortie qui y menait. L'écran envoie sa suite,
+    /// quand il n'en a qu'une.
+    BypassBlock {
+        id: BlockId,
+        to: Option<BlockId>,
+    },
+    /// Inverse d'un retrait : le bloc à sa place et les sorties `(bloc, rang)` à relier de nouveau, qui doivent encore
+    /// mener à `instead` (libres après un retrait simple). Les
     /// restaurations ne viennent que d'un inverse gardé par le serveur (pile d'annulation, P5-T6) : l'écran ne les envoie
     /// jamais, et le stockage les refuse d'une requête.
     RestoreBlock {
@@ -52,6 +66,7 @@ pub enum GraphOp {
         at: usize,
         block: Block,
         relink: Vec<(BlockId, usize)>,
+        instead: Option<BlockId>,
     },
     SetBlock {
         id: BlockId,
@@ -108,7 +123,9 @@ impl GraphOp {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NewBlock { .. } => "new_block",
+            Self::InsertBlock { .. } => "insert_block",
             Self::RemoveBlock { .. } => "remove_block",
+            Self::BypassBlock { .. } => "bypass_block",
             Self::RestoreBlock { .. } => "restore_block",
             Self::SetBlock { .. } => "set_block",
             Self::Link { .. } => "link",
@@ -123,11 +140,15 @@ impl GraphOp {
         }
     }
 
-    /// Bloc ou parcours visé, pour le journal des gestes ; le code dit lequel des deux. Rien pour un nouveau parcours.
+    /// Bloc ou parcours visé, pour le journal des gestes ; le code dit lequel des deux. Pour une insertion, le bloc d'avant. Rien pour un nouveau parcours.
     pub fn target(&self) -> Option<u32> {
         match self {
             Self::NewFlow { .. } => None,
-            Self::RemoveBlock { id } | Self::SetBlock { id, .. } | Self::Link { from: id, .. } => Some(id.0),
+            Self::RemoveBlock { id }
+            | Self::BypassBlock { id, .. }
+            | Self::SetBlock { id, .. }
+            | Self::Link { from: id, .. }
+            | Self::InsertBlock { from: id, .. } => Some(id.0),
             Self::RestoreBlock { block, .. } => Some(block.id.0),
             Self::RestoreFlow { flow, .. } => Some(flow.id.0),
             Self::NewBlock { flow, .. }
@@ -161,7 +182,7 @@ impl GraphDraft {
     /// absents (relus du stockage, jamais d'un import) : un nouveau parcours ne reprend jamais un identifiant appelé.
     pub fn new(graph: Graph, revision: u64, next_block: u32, next_flow: u32) -> Result<Self, GraphOpError> {
         let flows = graph.flows();
-        let called = |b: &super::Block| matches!(b.kind, BlockKind::GoTo { flow, .. } if flow.0 >= next_flow);
+        let called = |b: &Block| b.kind.called().is_some_and(|flow| flow.0 >= next_flow);
         if flows.iter().any(|f| f.id.0 >= next_flow || f.blocks.iter().any(|b| b.id.0 >= next_block || called(b))) {
             return Err(GraphOpError::Fresh);
         }
@@ -196,24 +217,11 @@ impl GraphDraft {
                 flow_mut(&mut flows, flow)?.blocks.push(Block { id, kind });
                 GraphOp::RemoveBlock { id }
             }
-            GraphOp::RemoveBlock { id } => {
-                let flow =
-                    flows.iter_mut().find(|f| f.blocks.iter().any(|b| b.id == id)).ok_or(GraphOpError::Unknown)?;
-                let at = flow.blocks.iter().position(|b| b.id == id).ok_or(GraphOpError::Unknown)?;
-                let block = flow.blocks.remove(at);
-                let mut relink = Vec::new();
-                for other in &mut flow.blocks {
-                    for (exit, target) in other.kind.exits().into_iter().enumerate() {
-                        if target == Some(id) {
-                            set_exit(&mut other.kind, exit, None)?;
-                            relink.push((other.id, exit));
-                        }
-                    }
-                }
-                GraphOp::RestoreBlock { flow: flow.id, at, block, relink }
-            }
-            GraphOp::RestoreBlock { flow, at, block, relink } => {
-                restore_block(&mut flows, self.next_block, flow, at, block, relink)?
+            GraphOp::InsertBlock { from, exit, kind } => insert_block(&mut flows, fresh_block()?, from, exit, kind)?,
+            GraphOp::RemoveBlock { id } => remove_block(&mut flows, id, None)?,
+            GraphOp::BypassBlock { id, to } => remove_block(&mut flows, id, to)?,
+            GraphOp::RestoreBlock { flow, at, block, relink, instead } => {
+                restore_block(&mut flows, self.next_block, flow, at, block, (relink, instead))?
             }
             GraphOp::SetBlock { id, kind } => {
                 let block = block_mut(&mut flows, id)?;
@@ -282,14 +290,58 @@ impl GraphDraft {
     }
 }
 
-/// Remet un bloc retiré à sa place et relie de nouveau les sorties libres qui y menaient.
+fn insert_block(
+    flows: &mut [Flow],
+    id: BlockId,
+    from: BlockId,
+    exit: usize,
+    mut kind: BlockKind,
+) -> Result<GraphOp, GraphOpError> {
+    if kind.exits().iter().any(Option::is_some) {
+        return Err(GraphOpError::Exit);
+    }
+    let flow = flows.iter_mut().find(|f| f.blocks.iter().any(|b| b.id == from)).ok_or(GraphOpError::Unknown)?;
+    let before = flow.blocks.iter_mut().find(|b| b.id == from).ok_or(GraphOpError::Unknown)?;
+    let to = set_exit(&mut before.kind, exit, Some(id))?;
+    if let Some(first) = kind.exits_mut().into_iter().next() {
+        *first = to;
+    }
+    flow.blocks.push(Block { id, kind });
+    Ok(removal(id, to))
+}
+
+/// Le geste qui retire `id` et fait mener à `to` ce qui y menait.
+fn removal(id: BlockId, to: Option<BlockId>) -> GraphOp {
+    if to.is_some() { GraphOp::BypassBlock { id, to } } else { GraphOp::RemoveBlock { id } }
+}
+
+fn remove_block(flows: &mut [Flow], id: BlockId, to: Option<BlockId>) -> Result<GraphOp, GraphOpError> {
+    let flow = flows.iter_mut().find(|f| f.blocks.iter().any(|b| b.id == id)).ok_or(GraphOpError::Unknown)?;
+    let at = flow.blocks.iter().position(|b| b.id == id).ok_or(GraphOpError::Unknown)?;
+    let block = flow.blocks.remove(at);
+    if to.is_some_and(|to| flow.blocks.iter().all(|b| b.id != to)) {
+        return Err(GraphOpError::Unknown);
+    }
+    let mut relink = Vec::new();
+    for other in &mut flow.blocks {
+        for (exit, target) in other.kind.exits_mut().into_iter().enumerate() {
+            if *target == Some(id) {
+                *target = to;
+                relink.push((other.id, exit));
+            }
+        }
+    }
+    Ok(GraphOp::RestoreBlock { flow: flow.id, at, block, relink, instead: to })
+}
+
+/// Remet un bloc retiré à sa place et relie de nouveau les sorties qui y menaient.
 fn restore_block(
     flows: &mut [Flow],
     next_block: u32,
     flow: FlowId,
     at: usize,
     block: Block,
-    relink: Vec<(BlockId, usize)>,
+    (relink, instead): (Vec<(BlockId, usize)>, Option<BlockId>),
 ) -> Result<GraphOp, GraphOpError> {
     if block.id.0 >= next_block {
         return Err(GraphOpError::Fresh);
@@ -304,13 +356,13 @@ fn restore_block(
     let id = block.id;
     for (from, exit) in relink {
         let other = target.blocks.iter_mut().find(|b| b.id == from).ok_or(GraphOpError::Exit)?;
-        // Seule une sortie libre se relie : un geste forgé n'écrase pas un lien existant.
-        if set_exit(&mut other.kind, exit, Some(id))?.is_some() {
+        // La sortie mène encore là où le retrait l'a laissée : sinon un lien posé depuis serait écrasé.
+        if set_exit(&mut other.kind, exit, Some(id))? != instead {
             return Err(GraphOpError::Exit);
         }
     }
     target.blocks.insert(at, block);
-    Ok(GraphOp::RemoveBlock { id })
+    Ok(removal(id, instead))
 }
 
 fn sub_exits(flows: &mut [Flow], id: FlowId) -> Result<&mut Vec<Label>, GraphOpError> {
@@ -371,17 +423,22 @@ fn remove_exit(flows: &mut [Flow], sub: FlowId, exit: usize) -> Result<GraphOp, 
 
 /// Le rang de sortie de chaque fin du sous-parcours.
 fn sub_ends(flows: &mut [Flow], sub: FlowId) -> Result<impl Iterator<Item = &mut usize>, GraphOpError> {
-    Ok(flow_mut(flows, sub)?.blocks.iter_mut().filter_map(|b| match &mut b.kind {
-        BlockKind::SubEnd { exit } => Some(exit),
-        _ => None,
-    }))
+    Ok(flow_mut(flows, sub)?
+        .blocks
+        .iter_mut()
+        .filter_map(|b| if let BlockKind::SubEnd { exit } = &mut b.kind { Some(exit) } else { None }))
 }
 
 /// Chaque « Aller à » qui appelle ce sous-parcours, avec ses suites.
 fn calls(flows: &mut [Flow], sub: FlowId) -> impl Iterator<Item = (BlockId, &mut Vec<Option<BlockId>>)> {
-    flows.iter_mut().flat_map(|f| f.blocks.iter_mut()).filter_map(move |b| match &mut b.kind {
-        BlockKind::GoTo { flow, exits } if *flow == sub => Some((b.id, exits)),
-        _ => None,
+    flows.iter_mut().flat_map(|f| f.blocks.iter_mut()).filter_map(move |b| {
+        if let BlockKind::GoTo { flow, exits } = &mut b.kind
+            && *flow == sub
+        {
+            Some((b.id, exits))
+        } else {
+            None
+        }
     })
 }
 
@@ -399,16 +456,5 @@ pub(super) fn set_exit(
     exit: usize,
     to: Option<BlockId>,
 ) -> Result<Option<BlockId>, GraphOpError> {
-    match kind {
-        BlockKind::Start { next } | BlockKind::Message { next, .. } | BlockKind::Mark { next, .. } if exit == 0 => {
-            Ok(replace(next, to))
-        }
-        BlockKind::Buttons { buttons, .. } => {
-            buttons.get_mut(exit).map(|b| replace(&mut b.next, to)).ok_or(GraphOpError::Exit)
-        }
-        BlockKind::AskId { received, .. } if exit == 0 => Ok(replace(received, to)),
-        BlockKind::AskId { skipped, .. } if exit == 1 => Ok(replace(skipped, to)),
-        BlockKind::GoTo { exits, .. } => exits.get_mut(exit).map(|e| replace(e, to)).ok_or(GraphOpError::Exit),
-        _ => Err(GraphOpError::Exit),
-    }
+    kind.exits_mut().into_iter().nth(exit).map(|next| replace(next, to)).ok_or(GraphOpError::Exit)
 }

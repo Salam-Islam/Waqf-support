@@ -424,7 +424,7 @@ trois zones de la §13. La marque « sujet délicat » n'existe plus (17 déc. 2
 | Règle | Bien formé | Prêt | Conseil |
 |---|---|---|---|
 | Boucles | Aucune, sous-parcours dépliés | | |
-| Profondeur (blocs du Début à une fin) | 12 au plus | | Au-delà de 6 blocs |
+| Taille d'un chemin (du Début à une fin, sous-parcours dépliés ; ADR 0027) | 12 écrans et 40 blocs au plus ; le formulaire compte pour un écran, un Message ou « Marquer » pour aucun | | Au-delà de 6 écrans |
 | Blocs | 150 par parcours, 600 dans le bot | | Au-delà de 80 par parcours |
 | Parcours et sous-parcours | 20 au plus | Un parcours par défaut | Parcours masqué par un plus prioritaire |
 | Liens | Un par sortie au plus, même parcours | Chaque sortie reliée ; chaque bloc atteint (par une sortie que le sous-parcours rend vraiment) | |
@@ -469,13 +469,13 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
 | W4 | Bloc Condition au lot 2, après l'essai |
 | W5 | Pas de question libre au visiteur (seul l'identifiant numérique reste) |
 | W6 | Sur téléphone, le canevas se lit ; on modifie par la vue Plan |
-| W7 | Profondeur maximale d'un parcours : 12 blocs |
+| W7 | Profondeur maximale d'un parcours : 12 blocs. Changé le 26 déc. 2026 : 12 écrans et 40 blocs (§17) |
 | W8 | Remplacé le 24 déc. 2026 : le bot en ligne d'abord, avec la vue Plan ; le canevas (lecture, puis modification) ensuite |
 
 ## 17. Éditeur modulaire (26 déc. 2026, ADR 0027)
 
 Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librement, « comme Intercom et les autres », avec l'aperçu. Cette section
-**l'emporte sur les §2, §3, §13, §14 et §16** quand elles disent autre chose. Tout ce chapitre est **Prévu**.
+**l'emporte sur les §2, §3, §13, §14 et §16** quand elles disent autre chose. Tout ce chapitre est **Prévu**, sauf ce qui porte **Existe**.
 
 ### Ce que l'étude des autres outils change
 
@@ -527,6 +527,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 - Une question a **une seule valeur**, recopiée dans tous les écrans dépliés où elle paraît ; l'`id` d'un champ vient du rang de l'écran.
 - Champs hors de tout formulaire, `autocomplete` éteint : Entrée vaut « Continuer », et rien ne peut finir dans une adresse. « Continuer » refuse un
   format faux avant de suivre le lien.
+- Chemin rejoué : **Existe** (P5-T15a, `domain::bot::graph::trail::replay`) ; une suite que la page ne pouvait pas envoyer ne donne aucun chemin.
 - La page tient la suite des sorties prises (40 au plus). « Retour au début » et le retour du navigateur la raccourcissent ; les réponses d'une
   branche quittée ne partent pas.
 - Quitter la page ou changer de langue avec des réponses tapées avertit, comme le formulaire le fait pour le message.
@@ -580,10 +581,15 @@ fonction utilisée n'a ni équivalent ni abandon décidé.
   l'ordre, avec la révision lue et un identifiant : une coupure ou un double clic ne perd et ne double rien. « Enregistré » ne s'affiche qu'après
   la réponse ; sinon « Pas encore enregistré », et la saisie reste.
 - **Un bloc se décrit à un seul endroit** (`BlockKind`) : le compilateur refuse un nouveau type tant que chaque règle, écran, comparaison, export et
-  réglage ne le traite pas. Les « autres cas » par défaut qui existent encore dans le code se retirent d'abord (P5-T15a).
+  réglage ne le traite pas. **Existe** (P5-T15a) : une règle qui regarde toutes les sortes les nomme, et une règle de style vérifiée par la CI
+  refuse un cas « le reste » dans `domain::bot::graph`.
 - **Changements à risque** (deuxième personne, V1) : question, lien, vidéo, image et liste d'arrivée ajoutés ou modifiés.
 - **Insérer** un bloc entre deux autres et **retirer** un bloc en raccordant sont un seul geste chacun, avec son inverse exact. Si une collègue a
-  changé un bloc touché depuis, « Annuler » est refusé en la nommant, sans rien perdre.
+  changé un bloc touché depuis, « Annuler » est refusé en la nommant, sans rien perdre. **Existe** (P5-T15a, `GraphOp`) : `InsertBlock` pose le
+  bloc sur une sortie, et sa première sortie mène là où elle menait (s'il finit la marche, l'ancienne suite reste, à relier) ;
+  `BypassBlock` retire le bloc et fait mener ses entrées à la suite donnée. Annuler un retrait ne relie que les sorties encore dans l'état laissé par le
+  geste. Défait dans l'ordre inverse, chaque geste rend exactement l'état d'avant ; refuser d'annuler (une insertion, un texte) quand une collègue a
+  changé le bloc entre-temps, en la nommant, revient à la pile d'annulation (P5-T7).
 - **Un seul rendu** pour l'aperçu et le public.
 - **Preuves et essais** : suites de gestes au hasard (jamais de graphe illisible, annuler revient au départ, format aller-retour identique) ;
   chaque parcours permis finit et garde un accès à l'équipe (K10) ; navigateur en français et en arabe, clavier, téléphone, coupure

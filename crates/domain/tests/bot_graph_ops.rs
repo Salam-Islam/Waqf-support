@@ -158,6 +158,94 @@ fn ac_p5_t1_graph_ops_remove_unlinks_and_restores() {
     assert_eq!(asking.decide(GraphOp::Link { from: b(2), exit: 2, to: None }), Err(GraphOpError::Exit));
 }
 
+#[cfg(test)]
+fn site_blocks(draft: &GraphDraft) -> Vec<Block> {
+    draft.graph().flows().first().unwrap().blocks.clone()
+}
+
+/// « + » sur une sortie : le nouveau bloc la prend, et sa première sortie mène là où elle menait.
+#[test]
+fn ac_p5_t15_insert_keeps_the_path() {
+    let draft = sample();
+    let next = round_trip(&draft, GraphOp::InsertBlock { from: b(2), exit: 1, kind: message(None) });
+    let blocks = site_blocks(&next);
+    assert_eq!(blocks.get(1), Some(&block(2, buttons(&[Some(3), Some(9)]))));
+    assert_eq!(blocks.last(), Some(&block(9, message(Some(4)))));
+    // Plusieurs sorties : la première seulement ; l'équipe relie les autres.
+    let menu = round_trip(&draft, GraphOp::InsertBlock { from: b(1), exit: 0, kind: buttons(&[None, None]) });
+    assert_eq!(site_blocks(&menu).last(), Some(&block(9, buttons(&[Some(2), None]))));
+    // Un bloc qui finit la marche prend la sortie ; la suite reste, à relier (constat « prêt »).
+    let ended = round_trip(&draft, GraphOp::InsertBlock { from: b(2), exit: 0, kind: BlockKind::Team });
+    assert_eq!(site_blocks(&ended).get(1), Some(&block(2, buttons(&[Some(9), Some(4)]))));
+    assert_eq!(site_blocks(&ended).get(2).map(|bl| bl.id), Some(b(3)));
+    // Le bloc va dans le parcours de la sortie, pas dans le premier.
+    let second = round_trip(&draft, GraphOp::InsertBlock { from: b(5), exit: 0, kind: message(None) });
+    let blocks = &second.graph().flows().get(1).unwrap().blocks;
+    assert_eq!(blocks.first(), Some(&block(5, BlockKind::Start { next: Some(b(9)) })));
+    assert_eq!(blocks.last(), Some(&block(9, message(Some(6)))));
+    // Sur une sortie libre : ajouter et relier en un geste.
+    let (free, _) = draft.decide(GraphOp::Link { from: b(2), exit: 0, to: None }).unwrap();
+    let filled = round_trip(&free, GraphOp::InsertBlock { from: b(2), exit: 0, kind: message(None) });
+    assert_eq!(site_blocks(&filled).last(), Some(&block(9, message(None))));
+}
+
+/// Retirer en raccordant : chaque entrée du bloc mène à la suite, et l'annulation remet exactement le chemin d'avant.
+#[test]
+fn ac_p5_t15_bypass_then_undo_exact() {
+    let draft = sample();
+    let (draft, _) = draft.decide(GraphOp::InsertBlock { from: b(2), exit: 0, kind: message(None) }).unwrap();
+    // Trois boutons : deux vers le message 9, un déjà vers sa suite (3), qui ne doit pas changer à l'annulation.
+    let (draft, _) = draft.decide(GraphOp::SetBlock { id: b(2), kind: buttons(&[Some(9), Some(3), Some(9)]) }).unwrap();
+    let gone = round_trip(&draft, GraphOp::BypassBlock { id: b(9), to: Some(b(3)) });
+    assert_eq!(site_blocks(&gone).get(1), Some(&block(2, buttons(&[Some(3), Some(3), Some(3)]))));
+    assert!(!site_blocks(&gone).iter().any(|bl| bl.id == b(9)));
+    let (_, inverse) = draft.decide(GraphOp::BypassBlock { id: b(9), to: Some(b(3)) }).unwrap();
+    let relink = vec![(b(2), 0), (b(2), 2)];
+    let restore = |relink, instead| GraphOp::RestoreBlock {
+        flow: f(1),
+        at: 4,
+        block: block(9, message(Some(3))),
+        relink,
+        instead,
+    };
+    assert_eq!(inverse, restore(relink.clone(), Some(b(3))));
+    // Sans suite, c'est un retrait simple.
+    let bare = round_trip(&draft, GraphOp::BypassBlock { id: b(9), to: None });
+    assert_eq!(site_blocks(&bare).get(1), Some(&block(2, buttons(&[None, Some(3), None]))));
+    // Une collègue a changé un de ces liens depuis : l'annulation est refusée, son lien n'est pas écrasé.
+    let (moved, _) = gone.decide(GraphOp::Link { from: b(2), exit: 2, to: Some(b(4)) }).unwrap();
+    assert_eq!(moved.decide(restore(relink.clone(), Some(b(3)))), Err(GraphOpError::Exit));
+    assert_eq!(gone.decide(restore(relink, None)), Err(GraphOpError::Exit));
+}
+
+#[test]
+fn ac_p5_t15_insert_and_bypass_refused_without_effect() {
+    let draft = sample();
+    let refused = |op: GraphOp| draft.decide(op).unwrap_err();
+    let insert = |from: u32, exit: usize, kind: BlockKind| GraphOp::InsertBlock { from: b(from), exit, kind };
+    assert_eq!(refused(insert(99, 0, message(None))), GraphOpError::Unknown);
+    assert_eq!(refused(insert(2, 2, message(None))), GraphOpError::Exit);
+    assert_eq!(refused(insert(4, 0, message(None))), GraphOpError::Exit);
+    // Le bloc arrive sans lien : `domain` pose le seul qui compte.
+    assert_eq!(refused(insert(2, 0, message(Some(4)))), GraphOpError::Exit);
+    assert_eq!(refused(insert(2, 0, buttons(&[None, Some(4)]))), GraphOpError::Exit);
+    assert_eq!(refused(insert(2, 0, BlockKind::Start { next: None })), GraphOpError::Graph(GraphError::Start(f(1))));
+    let bypass = |id: u32, to: Option<u32>| GraphOp::BypassBlock { id: b(id), to: to.map(b) };
+    assert_eq!(refused(bypass(99, None)), GraphOpError::Unknown);
+    assert_eq!(refused(bypass(1, Some(2))), GraphOpError::Graph(GraphError::Start(f(1))));
+    // Vers lui-même, un autre parcours, ou un bloc d'où l'on vient.
+    assert_eq!(refused(bypass(3, Some(3))), GraphOpError::Unknown);
+    assert_eq!(refused(bypass(3, Some(6))), GraphOpError::Unknown);
+    assert_eq!(refused(bypass(3, Some(2))), GraphOpError::Graph(GraphError::Cycle(f(1))));
+    // La suite est vérifiée même si rien ne mène au bloc.
+    let (alone, _) = draft.decide(GraphOp::NewBlock { flow: f(1), kind: BlockKind::Team }).unwrap();
+    assert_eq!(alone.decide(bypass(9, Some(99))), Err(GraphOpError::Unknown));
+    // Identifiants épuisés : rien n'est inséré.
+    let last = GraphDraft::new(sample().graph().clone(), 0, u32::MAX, 4).unwrap();
+    assert_eq!(last.decide(insert(2, 0, message(None))), Err(GraphOpError::Exhausted));
+    assert_eq!(draft, sample());
+}
+
 #[test]
 fn ac_p5_t1_graph_ops_flows() {
     let draft = sample();
@@ -217,13 +305,20 @@ fn ac_p5_t1_graph_ops_refused_without_effect() {
         at,
         block: block(id, BlockKind::Team),
         relink,
+        instead: None,
     };
     assert_eq!(refused(restore(6, 1, vec![])), GraphOpError::Graph(GraphError::DuplicateBlock(b(6))));
     assert_eq!(refused(restore(3, 3, vec![])), GraphOpError::Position);
     assert_eq!(refused(restore(4, 1, vec![(b(5), 1)])), GraphOpError::Exit);
     // Une restauration ne relie qu'une sortie libre (l'inverse resterait sinon inexact).
     let (gone, _) = draft.decide(GraphOp::RemoveBlock { id: b(3) }).unwrap();
-    let forged = GraphOp::RestoreBlock { flow: f(1), at: 2, block: block(3, BlockKind::Team), relink: vec![(b(2), 1)] };
+    let forged = GraphOp::RestoreBlock {
+        flow: f(1),
+        at: 2,
+        block: block(3, BlockKind::Team),
+        relink: vec![(b(2), 1)],
+        instead: None,
+    };
     assert_eq!(gone.decide(forged), Err(GraphOpError::Exit));
     // Liste de liens bornée (un bloc de plus par parcours que la limite, chacun à 9 sorties).
     let cap = limits::BOT_FLOW_BLOCKS_MAX * limits::BOT_BUTTONS_MAX;
@@ -276,9 +371,17 @@ fn ac_p5_t1_graph_ops_refused_without_effect() {
 fn ac_p5_t1_graph_ops_codes_without_text() {
     let ops = [
         (GraphOp::NewBlock { flow: f(1), kind: BlockKind::Team }, "new_block", Some(1)),
+        (GraphOp::InsertBlock { from: b(1), exit: 0, kind: BlockKind::Team }, "insert_block", Some(1)),
         (GraphOp::RemoveBlock { id: b(3) }, "remove_block", Some(3)),
+        (GraphOp::BypassBlock { id: b(3), to: Some(b(4)) }, "bypass_block", Some(3)),
         (
-            GraphOp::RestoreBlock { flow: f(1), at: 0, block: block(3, BlockKind::Team), relink: vec![] },
+            GraphOp::RestoreBlock {
+                flow: f(1),
+                at: 0,
+                block: block(3, BlockKind::Team),
+                relink: vec![],
+                instead: None,
+            },
             "restore_block",
             Some(3),
         ),
@@ -317,6 +420,17 @@ fn any_op() -> impl Strategy<Value = GraphOp> {
             },
         }),
         id().prop_map(|n| GraphOp::RemoveBlock { id: b(n) }),
+        (id(), 0usize..3, 0usize..5).prop_map(|(n, exit, k)| GraphOp::InsertBlock {
+            from: b(n),
+            exit,
+            kind: match k {
+                0 | 1 => message(None),
+                2 => buttons(&[None, None]),
+                3 => BlockKind::GoTo { flow: f(3), exits: vec![None] },
+                _ => BlockKind::Team,
+            },
+        }),
+        (id(), proptest::option::of(id())).prop_map(|(n, t)| GraphOp::BypassBlock { id: b(n), to: t.map(b) }),
         (id(), proptest::option::of(id())).prop_map(|(n, t)| GraphOp::SetBlock { id: b(n), kind: message(t) }),
         (id(), 0usize..3, proptest::option::of(id())).prop_map(|(n, e, t)| GraphOp::Link {
             from: b(n),
@@ -471,7 +585,8 @@ fn ac_p5_t1_graph_ops_call_to_unassigned_flow_refused() {
     for n in [4, 50] {
         assert_eq!(draft.decide(GraphOp::NewBlock { flow: f(1), kind: goto(n) }), Err(GraphOpError::Fresh));
         assert_eq!(draft.decide(GraphOp::SetBlock { id: b(6), kind: goto(n) }), Err(GraphOpError::Fresh));
-        let restore = GraphOp::RestoreBlock { flow: f(1), at: 1, block: block(8, goto(n)), relink: vec![] };
+        let restore =
+            GraphOp::RestoreBlock { flow: f(1), at: 1, block: block(8, goto(n)), relink: vec![], instead: None };
         let (gone, _) = draft.decide(GraphOp::RemoveBlock { id: b(8) }).unwrap();
         assert_eq!(gone.decide(restore), Err(GraphOpError::Fresh));
     }
