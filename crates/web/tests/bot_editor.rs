@@ -438,6 +438,8 @@ async fn ac_p5_t5_viewer_sees_the_online_version_only() -> R {
         }
     }
     // Qui suit le bot choisit ; un parcours choisi garde la version.
+    let (_, other) = get(&app, "/bot?version=draft", &cookie, "fr").await?;
+    assert!(block(&other, 2)?.contains("Pas encore en ligne"), "{other}");
     let (_, pending) = get(&app, "/bot", &cookie, "fr").await?;
     assert!(block(&pending, 2)?.contains("Pas encore en ligne"), "{pending}");
     assert!(pending.contains(r#"<a href="/bot?version=live">En ligne</a>"#), "{pending}");
