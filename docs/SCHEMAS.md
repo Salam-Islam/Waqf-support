@@ -250,7 +250,7 @@ flowchart TB
 | `retention` | avec `traitement` ; ne fait rien sans durée réglée, dans l'application (`service_settings`) ou par `[retention]` | chaque heure, relit les réglages, puis compte (`mode = "count"`) ou marque (`"delete"`) les bruts et les fichiers envoyés dont la durée est passée ; `effacement` supprime leurs contenus (P2-T8b4) |
 | `controle_file` | avec `traitement` | au démarrage puis une fois par jour, compare la file `inbound_queue` au registre et remet en file un email stocké depuis plus d'une heure qu'elle aurait perdu (ligne `ERROR`) |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
-| `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours ; l'email d'une entrée de liste 24 mois après l'envoi, une entrée faite ou écartée 36 mois après (P5-T16a) |
+| `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours ; l'email d'une entrée de liste 24 mois après l'envoi, une entrée faite ou écartée 36 mois après (P5-T16a) ; un signalement du bot un an après la suite donnée (P5-T5d) |
 | `envoi` | si `send_replies = true` | envoie les annonces d'équipe aux membres (EMAIL §4.5), puis les réponses en file (§6) ou retient celles des boîtes en marche parallèle ; une boîte injoignable est écartée jusqu'à la fin du passage |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés », puis y dépose la copie des réponses envoyées (`sent_copy = append`) (§6) |
 | `accuses` | si `auto_ack = true` (exige `send_replies`) | envoie les accusés de réception en file (EMAIL §4.2), avec un lien de suivi pour une demande du formulaire (P3-T1c) ; ne touche pas à la demande |
@@ -971,6 +971,8 @@ erDiagram
   bot_versions ||--o{ bot_version_images : "montre"
   article_images ||--o{ bot_version_images : "montrée par"
   agents ||--o| bot_approvals : "accord en attente"
+  agents ||--o{ bot_reports : "auteur, suite"
+  bot_versions |o--o{ bot_reports : "version lue"
   bot_lists ||--o{ bot_list_entries : "range"
   bot_versions ||--o{ bot_list_entries : "parcours suivi"
   bot_list_entries |o--o{ bot_list_entries : "doublons"
@@ -1030,6 +1032,18 @@ erDiagram
     bigint question
     boolean verified
     text value
+  }
+  bot_reports {
+    uuid id PK
+    bigint block
+    bigint version FK
+    text reason
+    text lang
+    text comment
+    uuid author_id FK
+    text outcome
+    uuid settled_by FK
+    timestamptz settled_at
   }
   bot_lists {
     uuid id PK
