@@ -1,6 +1,9 @@
-{#- Une entrée d'une liste sans demande (`r`) : ce que la personne a écrit, puis son état. -#}
+{#- Une entrée d'une liste sans demande (`r`) : ce que la personne a écrit, puis son état, qui se change sur place. -#}
 <li class="entree" id="entree-{{ r.id }}">
-<dl>
+{%- if r.stale %}
+<p role="alert" class="form-error">{{ tr.msg("lists-stale") }}</p>
+{%- endif %}
+<dl id="dit-{{ r.id }}">
 {%- for a in r.answers %}
 <div><dt>{% if let Some((lang, title)) = a.title %}<bdi lang="{{ lang }}">{{ title }}</bdi>{% else %}{{ tr.msg("bot-given-no-question") }}{% endif %}</dt><dd dir="auto">{{ a.value }}</dd></div>
 {%- endfor %}
@@ -9,8 +12,27 @@
 <p class="hint">{{ tr.msg("lists-emptied") }}</p>
 {%- endif %}
 <p class="hint">{% if let Some(name) = r.list_name %}<bdi>{{ name }}</bdi> · {% endif %}<time dir="ltr" data-local{% if let Some(d) = r.datetime %} datetime="{{ d }}"{% endif %}>{{ r.at }} UTC</time> · {{ r.language }}{% if r.duplicates > 0 %} · <b>{{ tr.with("lists-asked-by", r.duplicates + 1) }}</b>{% endif %}</p>
-{%- if let Some(note) = r.note %}
+{%- if let Some(note) = r.note %}{% if !r.alone %}
 <p class="entree-note"><b>{{ tr.msg("lists-note") }}</b> <span dir="auto">{{ note }}</span></p>
+{%- endif %}{% endif %}
+<div class="entree-gestes">
+{%- if let Some(kept) = r.under %}
+<p><span class="mark mark-status">{{ tr.msg(r.status) }}</span> {{ tr.msg("lists-grouped") }} <a href="/bot/lists/entries/{{ kept }}">{{ tr.msg("lists-kept") }}</a></p>
+{%- else %}
+<form method="post" action="/bot/lists/entries/{{ r.id }}/status" hx-post="/bot/lists/entries/{{ r.id }}/status" hx-sync="this:drop"{% if r.alone %} hx-include="#note, #note-lue" hx-target="#main" hx-select="#main"{% else %} hx-target="#entree-{{ r.id }}"{% endif %} hx-swap="outerHTML">
+<input type="hidden" name="revision" value="{{ r.revision }}">
+{%- if !r.alone %}
+<input type="hidden" name="row" value="{% if r.list_name.is_some() %}mixed{% else %}one{% endif %}">
 {%- endif %}
-<p><span class="mark mark-status">{{ tr.msg(r.status) }}</span>{% if r.grouped %} {{ tr.msg("lists-duplicate") }}{% endif %}</p>
+<div role="group" aria-label="{{ tr.msg("lists-status") }}" aria-describedby="dit-{{ r.id }}" class="vues">
+{%- for (code, key, set) in r.statuses %}
+<button id="{{ code }}-{{ r.id }}" class="btn-2" name="status" value="{{ code }}" aria-pressed="{{ set }}">{{ tr.msg(key) }}</button>
+{%- endfor %}
+</div>
+</form>
+{%- endif %}
+{%- if !r.alone %}
+<a href="/bot/lists/entries/{{ r.id }}" aria-describedby="dit-{{ r.id }}">{{ tr.msg("lists-open") }}</a>
+{%- endif %}
+</div>
 </li>

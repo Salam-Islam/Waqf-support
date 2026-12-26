@@ -10,7 +10,7 @@
 </div>
 </header>
 {%- if lines.is_empty() %}
-<p>{{ tr.msg("lists-none") }}</p>
+<p>{% if manages %}{{ tr.msg("lists-none-yet") }}{% else %}{{ tr.msg("lists-none") }}{% endif %}</p>
 {%- else %}
 <nav class="segments" aria-label="{{ tr.msg("lists-title") }}">
 <a href="{{ all }}"{% if here.is_none() %} class="ici" aria-current="page"{% endif %}>{{ tr.msg("lists-all") }}</a>
@@ -53,5 +53,35 @@
 {%- endif %}
 </p></nav>
 {%- endif %}
+{%- endif %}
+{%- if manages %}
+<details class="repli"{% if refused.why.is_some() || lines.is_empty() %} open{% endif %}><summary>{{ tr.msg("lists-manage") }}</summary>
+<div class="listes-gerer">
+{%- if let Some(why) = refused.why %}
+<p role="alert" class="form-error" id="lists-problem" tabindex="-1" autofocus>{{ tr.msg(why) }}</p>
+{%- endif %}
+<form hx-post="/bot/lists" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{{ tr.msg("lists-new-name") }}
+<input name="name" required maxlength="{{ domain::limits::BOT_LIST_NAME_MAX_CHARS }}" autocomplete="off" dir="auto"{% if refused.why.is_some() && refused.list.is_none() %} value="{{ refused.name.as_deref().unwrap_or_default() }}" aria-describedby="lists-problem"{% endif %}></label>
+<button class="btn-2">{{ tr.msg("lists-create") }}</button>
+</form>
+{%- for l in lines %}
+<div class="liste-gerer">
+<form hx-post="/bot/lists/{{ l.id }}/rename" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{% if l.archived %}{{ tr.msg("lists-name-archived") }}{% else %}{{ tr.msg("lists-name") }}{% endif %}
+<input id="nom-{{ l.id }}" name="name" required maxlength="{{ domain::limits::BOT_LIST_NAME_MAX_CHARS }}" autocomplete="off" dir="auto"{% if refused.list.as_deref() == Some(l.id.as_str()) %} value="{{ refused.name.as_deref().unwrap_or(l.name.as_str()) }}" aria-describedby="lists-problem"{% else %} value="{{ l.name }}"{% endif %}></label>
+<button class="btn-2">{{ tr.msg("lists-rename") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></button>
+</form>
+<form hx-post="/bot/lists/{{ l.id }}/{% if l.archived %}restore{% else %}archive{% endif %}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<button class="btn-3">{% if l.archived %}{{ tr.msg("lists-restore") }}{% else %}{{ tr.msg("lists-archive") }}{% endif %} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></button>
+</form>
+{%- if l.archived %}
+<a href="/bot/lists?list={{ l.id }}">{{ tr.msg("lists-see") }} <span class="visually-hidden"><bdi>{{ l.name }}</bdi></span></a>
+{%- endif %}
+</div>
+{%- endfor %}
+<p class="hint">{{ tr.msg("lists-manage-help") }}</p>
+</div>
+</details>
 {%- endif %}
 {% endblock %}

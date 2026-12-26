@@ -116,18 +116,58 @@ impl Site {
     async fn get(&self, path: &str, who: &str) -> R<(StatusCode, String)> {
         self.send(Request::get(path).header(header::COOKIE, who).body(Body::empty())?).await
     }
+
+    async fn post(&self, path: &str, who: &str, body: &str) -> R<(StatusCode, String)> {
+        let login = Request::get("/login").header(header::COOKIE, who).body(Body::empty())?;
+        let res = self.app.clone().oneshot(login).await?;
+        let cookie = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+        let cookie = cookie.split(';').next().ok_or("cookie vide")?.to_owned();
+        let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+        let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+        let csrf = after.split('"').next().ok_or("jeton mal formé")?;
+        let req = Request::post(path)
+            .header(header::COOKIE, format!("{cookie}; {who}"))
+            .header("HX-CSRF", csrf)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        self.send(req.body(Body::from(body.to_owned()))?).await
+    }
+
+    /// Un geste de l'agent sur une entrée.
+    async fn on(&self, entry: &str, gesture: &str, body: &str) -> R<(StatusCode, String)> {
+        self.post(&format!("{PAGE}/entries/{entry}/{gesture}"), &self.agent, body).await
+    }
+
+    async fn one(&self, sql: &'static str) -> R<String> {
+        Ok(sqlx::query_scalar(sql).fetch_one(&self.pool).await?)
+    }
 }
 
-/// Un observateur ne voit rien ; un agent lit.
+fn entry(id: &str) -> String {
+    format!("{PAGE}/entries/{id}")
+}
+
+/// Un observateur ne voit rien ; un agent lit et traite ; seul qui modifie le bot crée, renomme et archive.
 #[tokio::test]
 async fn ac_p5_t16_lists_screen_needs_rights() -> R {
     let site = site().await?;
-    assert_eq!(site.get(PAGE, &site.viewer).await?.0, StatusCode::NOT_FOUND);
-    for who in [&site.agent, &site.admin] {
-        assert_eq!(site.get(PAGE, who).await?.0, StatusCode::OK);
+    for path in [PAGE, &entry(DARK)] {
+        assert_eq!(site.get(path, &site.viewer).await?.0, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(site.get(path, &site.agent).await?.0, StatusCode::OK, "{path}");
+    }
+    let status = format!("{}/status", entry(DARK));
+    assert_eq!(site.post(&status, &site.viewer, "status=done&revision=0").await?.0, StatusCode::NOT_FOUND);
+    for path in [PAGE.to_owned(), format!("{PAGE}/{IDEAS}/rename"), format!("{PAGE}/{IDEAS}/archive")] {
+        assert_eq!(site.post(&path, &site.viewer, "name=X").await?.0, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(site.post(&path, &site.agent, "name=X").await?.0, StatusCode::FORBIDDEN, "{path}");
     }
     assert!(site.get("/bot", &site.agent).await?.1.contains(r#"href="/bot/lists""#));
     assert!(!site.get("/bot", &site.viewer).await?.1.contains(r#"href="/bot/lists""#));
+    let manage = "Gérer les listes";
+    assert!(!site.get(PAGE, &site.agent).await?.1.contains(manage));
+    assert!(site.get(PAGE, &site.admin).await?.1.contains(manage));
+    let untouched = "SELECT string_agg(status || revision, ' ') FROM bot_list_entries";
+    assert_eq!(site.one(untouched).await?, "new0 new0 new0");
     Ok(())
 }
 
@@ -172,44 +212,17 @@ async fn ac_p5_t16_lists_screen_filters_and_searches() -> R {
         assert_eq!(site.get(&format!("{PAGE}{wrong}"), &site.agent).await?.0, StatusCode::NOT_FOUND, "{wrong}");
     }
     for language in ["fr", "en", "ar"] {
-        let html = site.get(PAGE, &format!("{}; __Host-waqf-lang={language}", site.admin)).await?.1;
-        assert!(!html.contains(">lists-") && !html.contains("\"lists-"), "clé non traduite, {language}");
+        for path in [PAGE, &entry(DARK)] {
+            let html = site.get(path, &format!("{}; __Host-waqf-lang={language}", site.admin)).await?.1;
+            assert!(!html.contains(">lists-") && !html.contains("\"lists-"), "clé non traduite, {language}");
+        }
     }
-    // Archivée, une liste reste dans la navigation tant qu'elle a des nouvelles, ou si elle est ouverte.
-    sqlx::query("UPDATE bot_lists SET archived_at = now() WHERE id = $1::uuid").bind(WORDS).execute(&site.pool).await?;
-    let listed = |html: &str| html.contains("Mots</bdi> (archivée)");
-    assert!(listed(&site.get(PAGE, &site.agent).await?.1));
-    sqlx::query("UPDATE bot_list_entries SET status = 'done' WHERE id = $1::uuid")
-        .bind(ASR)
-        .execute(&site.pool)
-        .await?;
-    assert!(!listed(&site.get(PAGE, &site.agent).await?.1));
-    assert!(listed(&site.get(&format!("{PAGE}?list={WORDS}"), &site.agent).await?.1));
-    // Note et doublon rangé : l'entrée gardée dit combien, et la recherche montre aussi le doublon.
-    sqlx::query("UPDATE bot_list_entries SET merged_into = $2::uuid WHERE id = $1::uuid")
-        .bind(NIGHT)
-        .bind(DARK)
-        .execute(&site.pool)
-        .await?;
-    sqlx::query("UPDATE bot_list_entries SET note = '<b> vu', status = 'done' WHERE id = $1::uuid")
-        .bind(DARK)
-        .execute(&site.pool)
-        .await?;
-    let html = site.get(PAGE, &site.agent).await?.1;
-    assert!(
-        html.contains("envoyée 2 fois") && html.contains("&#60;b&#62; vu</span>") && html.contains(">Faite</span>"),
-        "{html}"
-    );
-    assert!(!html.contains(NIGHT) && !html.contains("Doublon"), "{html}");
-    let html = site.get(&format!("{PAGE}?q=nuit"), &site.agent).await?.1;
-    assert!(html.contains(NIGHT) && html.contains("Doublon d’une autre entrée"), "{html}");
-    // Aucune entrée, aucune liste : on le dit. Base illisible : une erreur.
+    // Aucune liste : on le dit, et qui peut en créer une voit où.
     sqlx::query("DELETE FROM bot_list_entries").execute(&site.pool).await?;
     assert!(site.get(PAGE, &site.agent).await?.1.contains("encore rien envoyé"));
     sqlx::query("DELETE FROM bot_lists").execute(&site.pool).await?;
     assert!(site.get(PAGE, &site.agent).await?.1.contains("Aucune liste pour l’instant."));
-    sqlx::query("ALTER TABLE bot_lists RENAME TO bot_lists_gone").execute(&site.pool).await?;
-    assert_eq!(site.get(PAGE, &site.agent).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(site.get(PAGE, &site.admin).await?.1.contains("Créez la première"));
     Ok(())
 }
 
@@ -236,5 +249,136 @@ async fn ac_p5_t16_lists_screen_pages() -> R {
         second.contains(r#"class="button" href="/bot/lists?status=new""#) && !second.contains("after="),
         "{second}"
     );
+    Ok(())
+}
+
+/// L'état changé dans la liste : la ligne revient seule, à jour ; une page périmée ne change rien et montre l'entrée telle qu'elle est.
+#[tokio::test]
+async fn ac_p5_t16_status_changes_in_place() -> R {
+    let site = site().await?;
+    let pressed = |html: &str, code: &str| html.contains(&format!(r#"value="{code}" aria-pressed="true""#));
+    let (status, part) = site.on(DARK, "status", "status=selected&revision=0&row=mixed").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(part.trim_start().starts_with("<li") && pressed(&part, "selected") && !pressed(&part, "new"), "{part}");
+    assert!(part.contains(r#"name="revision" value="1""#) && part.contains("Idées &#60;b&#62;"), "{part}");
+    let (status, part) = site.on(DARK, "status", "status=done&revision=0&row=one").await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(part.contains(r#"role="alert""#) && pressed(&part, "selected") && !part.contains("Idées"), "{part}");
+    let (status, to) = site.on(DARK, "status", "status=done&revision=1").await?;
+    assert_eq!((status, to), (StatusCode::OK, entry(DARK)));
+    let (status, page) = site.on(DARK, "status", "status=new&revision=1").await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        page.contains(r#"id="main""#) && page.contains("Quelqu’un vient de modifier") && pressed(&page, "done"),
+        "{page}"
+    );
+    for (body, path) in [("status=x&revision=2", "status"), ("status=new", "status"), ("revision=2", "autre")] {
+        assert_eq!(site.on(DARK, path, body).await?.0, StatusCode::NOT_FOUND, "{path} {body}");
+    }
+    assert_eq!(site.one("SELECT status || revision FROM bot_list_entries WHERE revision > 0").await?, "done2");
+    Ok(())
+}
+
+/// La note s'écrit, s'efface, et ne se perd pas quand elle est refusée.
+#[tokio::test]
+async fn ac_p5_t16_note_kept_when_refused() -> R {
+    let site = site().await?;
+    assert_eq!(site.on(DARK, "note", "revision=0&note=%3Cb%3E+vu").await?, (StatusCode::OK, entry(DARK)));
+    assert!(site.get(&entry(DARK), &site.agent).await?.1.contains("&#60;b&#62; vu</textarea>"));
+    assert!(site.get(PAGE, &site.agent).await?.1.contains("&#60;b&#62; vu</span>"));
+    let (status, html) = site.on(DARK, "note", "revision=0&note=la+mienne").await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let saved = "Note déjà enregistrée :</b> <span dir=\"auto\">&#60;b&#62; vu</span>";
+    assert!(html.contains(saved), "{html}");
+    assert!(html.contains("la mienne</textarea>") && html.contains(r#"name="revision" value="1""#), "{html}");
+    // Un autre geste refusé la garde aussi.
+    let html = site.on(DARK, "status", "status=done&revision=0&note=la+mienne").await?.1;
+    assert!(html.contains("la mienne</textarea>") && html.contains(saved), "{html}");
+    // Laissée telle que lue, elle laisse voir celle du collègue, même effacée.
+    let html = site.on(DARK, "status", "status=done&revision=0&note=ancienne&noted=ancienne").await?.1;
+    assert!(html.contains("&#60;b&#62; vu</textarea>") && !html.contains("ancienne"), "{html}");
+    let (status, html) = site.on(DARK, "note", &format!("revision=1&note={}", "z".repeat(5_001))).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("zzz</textarea>") && html.contains("trop longue"), "{html}");
+    assert_eq!(site.on(DARK, "note", "revision=1&note=+").await?.0, StatusCode::OK);
+    assert_eq!(site.one("SELECT count(note)::text FROM bot_list_entries").await?, "0");
+    Ok(())
+}
+
+/// Un doublon se cherche, se range sous l'entrée gardée et en ressort ; l'entrée supprimée disparaît.
+#[tokio::test]
+async fn ac_p5_t16_duplicates_grouped_from_the_screen() -> R {
+    let site = site().await?;
+    let search = |id: &str, words: &str| format!("{}?q={words}", entry(id));
+    let html = site.get(&search(NIGHT, "p"), &site.agent).await?.1;
+    let offered = |html: &str, id: &str| html.contains(&format!(r#"name="kept" value="{id}""#));
+    assert!(offered(&html, DARK) && !offered(&html, NIGHT) && !offered(&html, ASR), "{html}");
+    assert!(site.get(&search(NIGHT, "rien"), &site.agent).await?.1.contains("Aucune entrée ne correspond."));
+    assert!(site.get(&search(NIGHT, &"a".repeat(101)), &site.agent).await?.1.contains("form-error"));
+    let group = format!("revision=0&kept={DARK}&kept_revision=0");
+    assert_eq!(site.on(NIGHT, "group", &group).await?, (StatusCode::OK, entry(DARK)));
+    let (status, html) = site.on(NIGHT, "group", &group).await?;
+    assert!(status == StatusCode::CONFLICT && html.contains("l’une de ces deux entrées"), "{html}");
+    let list = site.get(PAGE, &site.agent).await?.1;
+    assert!(list.contains("envoyée 2 fois") && !list.contains(NIGHT), "{list}");
+    let kept = site.get(&entry(DARK), &site.agent).await?.1;
+    assert!(kept.contains("Mode nuit") && kept.contains(&format!("{}/ungroup", entry(NIGHT))), "{kept}");
+    let night = site.get(&entry(NIGHT), &site.agent).await?.1;
+    assert!(night.contains(&format!(r#"href="{}""#, entry(DARK))) && !night.contains("/status\""), "{night}");
+    // Rangé, il n'est plus proposé.
+    assert!(!offered(&site.get(&search(DARK, "nuit"), &site.agent).await?.1, NIGHT));
+    let (status, html) = site.on(NIGHT, "ungroup", &format!("revision=0&back={DARK}")).await?;
+    assert!(status == StatusCode::CONFLICT && html.contains(&format!(r#"id="entree-{DARK}""#)), "{html}");
+    let back = format!("revision=1&back={DARK}");
+    assert_eq!(site.on(NIGHT, "ungroup", &back).await?, (StatusCode::OK, entry(DARK)));
+    assert_eq!(site.on(NIGHT, "delete", "revision=0").await?.0, StatusCode::CONFLICT);
+    assert_eq!(site.on(NIGHT, "delete", "revision=2").await?, (StatusCode::OK, PAGE.to_owned()));
+    assert_eq!(site.get(&entry(NIGHT), &site.agent).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(site.on(NIGHT, "status", "status=done&revision=2&row=one").await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(site.one("SELECT count(*)::text FROM bot_list_entries").await?, "2");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p5_t16_lists_managed_from_the_screen() -> R {
+    let site = site().await?;
+    let on = |gesture: &str| format!("{PAGE}/{WORDS}/{gesture}");
+    let (status, to) = site.post(PAGE, &site.admin, "name=Aide").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(to.starts_with("/bot/lists?list=") && site.get(&to, &site.admin).await?.0 == StatusCode::OK, "{to}");
+    let (status, html) = site.post(PAGE, &site.admin, "name=AIDE").await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("porte déjà ce nom") && html.contains(r#"value="AIDE""#), "{html}");
+    assert_eq!(site.post(PAGE, &site.admin, "name=+").await?.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, html) = site.post(&on("rename"), &site.admin, "name=aide").await?;
+    assert_eq!((status, html.matches(r#"value="aide""#).count()), (StatusCode::CONFLICT, 1), "{html}");
+    let long = format!("name={}", "n".repeat(61));
+    assert_eq!(site.post(&on("rename"), &site.admin, &long).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let page = format!("{PAGE}?list={WORDS}");
+    for (gesture, body) in [("rename", "name=Corrections"), ("archive", "")] {
+        assert_eq!(site.post(&on(gesture), &site.admin, body).await?, (StatusCode::OK, page.clone()), "{gesture}");
+    }
+    // Archivée : dans la navigation tant qu'elle a des nouvelles, ou ouverte ; ses entrées restent.
+    let nav = |html: &str| html.contains("Corrections</bdi> (archivée)");
+    assert!(nav(&site.get(PAGE, &site.admin).await?.1));
+    assert_eq!(site.on(ASR, "status", "status=done&revision=0").await?.0, StatusCode::OK);
+    assert!(!nav(&site.get(PAGE, &site.admin).await?.1));
+    let html = site.get(&page, &site.admin).await?.1;
+    assert!(nav(&html) && html.contains("« Asr »") && html.contains(&on("restore")), "{html}");
+    let taken = site.post(PAGE, &site.admin, "name=Corrections").await?.1;
+    let (status, html) = site.post(&on("restore"), &site.admin, "").await?;
+    let named = format!(
+        r#"id="nom-{WORDS}" name="name" required maxlength="60" autocomplete="off" dir="auto" value="Corrections" aria-describedby"#
+    );
+    assert!(status == StatusCode::CONFLICT && html.contains(&named), "{html}");
+    let taken = taken.split('=').nth(1).ok_or("liste")?;
+    assert_eq!(site.post(&format!("{PAGE}/{taken}/archive"), &site.admin, "").await?.0, StatusCode::OK);
+    assert_eq!(site.post(&on("restore"), &site.admin, "").await?.0, StatusCode::OK);
+    assert_eq!(site.post(&on("autre"), &site.admin, "").await?.0, StatusCode::NOT_FOUND);
+    let gone = format!("{PAGE}/0190a8f0-0000-7000-8000-000000000999/archive");
+    assert_eq!(site.post(&gone, &site.admin, "").await?.0, StatusCode::NOT_FOUND);
+    // Base illisible : une erreur, jamais « aucune liste ».
+    sqlx::query("ALTER TABLE bot_lists RENAME TO bot_lists_gone").execute(&site.pool).await?;
+    assert_eq!(site.get(PAGE, &site.admin).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }
