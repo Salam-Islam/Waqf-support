@@ -629,6 +629,10 @@ fonction utilisée n'a ni équivalent ni abandon décidé.
 
 ### Écran
 
+- **Existe** (P5-T11b, `/bot`, lecture seule, `CanFollowBot`) : un parcours dessiné, un lien par parcours au-dessus ; blocs en HTML et liens en SVG,
+  placés par `web::bot_canvas` à partir de `layout` ; défilement de la page elle-même (molette, doigts, flèches), glisser à la souris, zoom de 25 à
+  200 % (boutons, Ctrl et molette), « Tout voir », mini-carte, texte seul en grand sous 50 %. Une sorte de bloc ajoutée à `BlockKind` se dessine
+  avec son texte et ses sorties ; seuls son nom et son icône sont à donner (`face`). Sans script, une liste. Pas encore : choisir un bloc, positions enregistrées.
 - **Quatre zones** à partir de 1180 px : ajouter, la page des blocs, régler le bloc choisi, « Ce que voit le visiteur ». En dessous : trois onglets
   Blocs, Régler, Essayer. Sur téléphone, « Blocs » s'ouvre sur la vue en liste (W6).
 - **Ajouter** : cliquer (le bloc se relie à la sortie libre du bloc choisi), glisser, ou « + » sur une sortie. Ajouté entre deux blocs, il s'y insère.

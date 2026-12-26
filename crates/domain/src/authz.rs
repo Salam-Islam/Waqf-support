@@ -89,6 +89,12 @@ pub struct CanAssign {
     _p: Private,
 }
 
+/// D8 : voir les changements en attente du bot, son historique et sa page de relecture.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanFollowBot {
+    _p: Private,
+}
+
 /// D10 : modifier le bot (textes, traductions, structure, annuler un changement).
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanEditBot {
@@ -585,6 +591,10 @@ pub fn can_export_everything(p: &Principal) -> Result<CanExportEverything, Denie
 /// D3, comme l'effacement.
 pub fn can_export_person(p: &Principal) -> Result<CanExportPerson, Denied> {
     allow(p, Right::PersonData).map(|()| CanExportPerson { by: Exporter::Agent(p.agent), _p: Private })
+}
+
+pub fn can_follow_bot(p: &Principal) -> Result<CanFollowBot, Denied> {
+    allow(p, Right::FollowBot).map(|()| CanFollowBot { _p: Private })
 }
 
 pub fn can_edit_bot(p: &Principal) -> Result<CanEditBot, Denied> {

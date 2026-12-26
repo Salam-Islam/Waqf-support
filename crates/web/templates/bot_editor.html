@@ -1,0 +1,66 @@
+{#- Éditeur du bot (P5-T11) : un parcours dessiné, en lecture. Les places sont dans `data-` : la CSP refuse `style=`, `waqf-canevas.js` les pose. Sans lui, une liste. #}
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("canvas-title") }} · {% endblock %}
+{% block head %}
+<script src="/static/{{ assets::CANVAS_SCRIPT.name }}" integrity="{{ assets::CANVAS_SCRIPT.integrity }}" defer></script>
+{%- endblock %}
+{% block main_attrs %} class="atelier"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<h1>{{ tr.msg("canvas-title") }}</h1>
+<p>{% if example %}{{ tr.msg("canvas-example") }}{% else %}{{ tr.msg("canvas-draft") }}{% endif %}</p>
+{%- if flows.len() > 1 %}
+<nav class="segments" aria-label="{{ tr.msg("canvas-flows") }}">
+{%- for flow in flows %}
+{% if flow.here %}<span class="ici" aria-current="page"><bdi>{{ flow.name }}</bdi>{% else %}<span><a href="/bot?flow={{ flow.id }}"><bdi>{{ flow.name }}</bdi></a>{% endif %}{% if flow.sub %} ({{ tr.msg("canvas-sub") }}){% endif %}</span>
+{%- endfor %}
+</nav>
+{%- endif %}
+</div>
+</header>
+<div class="canevas">
+{#- Le défilement reste compté depuis la gauche en arabe aussi : le dessin arrive déjà retourné. #}
+<div id="toile" class="toile" dir="ltr" role="region" tabindex="0" aria-label="{{ tr.msg("canvas-drawing") }}">
+<div id="monde">
+<div id="dessin" dir="{{ tr.dir() }}" data-width="{{ canvas.width }}" data-height="{{ canvas.height }}">
+<svg class="liens" aria-hidden="true">
+{%- for link in canvas.links %}<path d="{{ link }}"/>{% endfor -%}
+</svg>
+<ol role="list">
+{%- for card in canvas.cards %}
+<li class="bloc" id="bloc-{{ card.id }}" data-x="{{ card.x }}" data-y="{{ card.y }}" data-height="{{ card.height }}">
+<p class="bloc-tete"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ card.icon }}"/></svg><span>{{ card.kind }}{% if let Some(name) = card.name %} : <bdi>{{ name }}</bdi>{% endif %}</span></p>
+{%- if card.has_body %}
+<div class="bloc-texte">
+<p dir="auto">{% for part in card.body %}{% if part.cited %}<b>{{ part.text }}</b>{% else %}{{ part.text }}{% endif %}{% endfor %}{% if card.body.is_empty() %}{{ tr.msg("canvas-to-write") }}{% endif %}</p>
+{%- if let Some(address) = card.address %}
+<p class="bloc-adresse" dir="ltr">{{ address }}</p>
+{%- endif %}
+</div>
+{%- endif %}
+{%- if !card.exits.is_empty() %}
+<ul role="list">
+{%- for exit in card.exits %}
+<li dir="auto">{{ exit }}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+</li>
+{%- endfor %}
+</ol>
+</div>
+</div>
+</div>
+<div class="outils" hidden>
+<button type="button" id="zoom-out" class="icon-button" aria-label="{{ tr.msg("canvas-zoom-out") }}" title="{{ tr.msg("canvas-zoom-out") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#minus"/></svg></button>
+<output id="zoom" dir="ltr">100 %</output>
+<button type="button" id="zoom-in" class="icon-button" aria-label="{{ tr.msg("canvas-zoom-in") }}" title="{{ tr.msg("canvas-zoom-in") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#plus"/></svg></button>
+<button type="button" id="zoom-fit" class="button-link">{{ tr.msg("canvas-fit") }}</button>
+</div>
+<svg id="mini-carte" class="mini-carte" viewBox="0 0 {{ canvas.width }} {{ canvas.height }}" aria-hidden="true" hidden>
+{%- for card in canvas.cards %}<rect x="{{ card.x }}" y="{{ card.y }}" width="{{ canvas.card_width }}" height="{{ card.height }}"/>{% endfor -%}
+<rect id="mini-vue"/>
+</svg>
+</div>
+{% endblock %}

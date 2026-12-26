@@ -624,6 +624,7 @@ fn tool_links(principal: &Principal) -> (Vec<ToolLink>, Vec<ToolLink>) {
     let allowed = |links: &[(bool, ToolLink)]| links.iter().filter(|(ok, _)| *ok).map(|(_, link)| *link).collect();
     let tools = [
         (domain::authz::can_reply(principal).is_ok(), ("/responses", "rail-responses", "book")),
+        (domain::authz::can_follow_bot(principal).is_ok(), ("/bot", "rail-bot", "bot")),
         (domain::authz::can_edit_help_center(principal).is_ok(), ("/kb", "rail-kb", "help")),
         (domain::authz::can_manage_team(principal).is_ok(), ("/admin/team", "rail-team", "team")),
         (domain::authz::can_see_reports(principal).is_ok(), ("/reports", "rail-reports", "chart")),

@@ -31,4 +31,12 @@
 <symbol id="filter" viewBox="0 0 16 16"><path d="M2 4h12M4.500 8h7M6.500 12h3"/></symbol>
 <symbol id="command" viewBox="0 0 16 16"><path d="M2 3h12v10H2z M4.500 6l2 2-2 2 M8 10.500h3.500"/></symbol>
 <symbol id="plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+<symbol id="bot" viewBox="0 0 16 16"><path d="M2 2.5h5v3.5H2z M9 6.5h5V10H9z M2 10.5h5V14H2z M7 4.2h1.8v3.8 M7 12.2h1.8V9"/></symbol>
+<symbol id="block-start" viewBox="0 0 16 16"><path d="M5 3l7.5 5L5 13z"/></symbol>
+<symbol id="block-message" viewBox="0 0 16 16"><path d="M2.5 3.5h11V11H7l-3 2.5V11H2.5z"/></symbol>
+<symbol id="block-question" viewBox="0 0 16 16"><path d="M2 4.5h12v7H2z M4.5 6.5v3"/></symbol>
+<symbol id="block-buttons" viewBox="0 0 16 16"><path d="M2.5 3h11v4h-11z M2.5 9h11v4h-11z"/></symbol>
+<symbol id="block-video" viewBox="0 0 16 16"><path d="M2 3.5h12v9H2z M6.8 6l3.2 2-3.2 2z"/></symbol>
+<symbol id="block-end" viewBox="0 0 16 16"><path d="M4 14V2.5h8L10 5.5l2 3H4"/></symbol>
+<symbol id="minus" viewBox="0 0 16 16"><path d="M3 8h10"/></symbol>
 </svg>
