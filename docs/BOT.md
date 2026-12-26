@@ -274,7 +274,12 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 - **Aperçu** : même composant et même compilation que le bouton public, dans un cadre isolé, sans accès à la page de l'éditeur ni à la session,
   sans droit d'appeler le réseau ; la table lui est fournie au rendu. Il ne compte rien et ne crée rien. La page de relecture ne charge aucun
   script du composant. Un essai technique au début du palier 1 confirme ce montage sous la CSP actuelle ; en cas d'échec, l'aperçu est rendu
-  par le serveur à partir de la même table et un test compare les deux rendus.
+  par le serveur à partir de la même table et un test compare les deux rendus. **Existe** (P5-T5b, `GET /bot/preview?flow=&lang=`,
+  `web::bot_preview`) : essai concluant. Les changements en attente passent par la même compilation, le même gabarit et le même script que la page
+  publique, avec les derniers textes de la bibliothèque. Le cadre est une origine à part (`sandbox` sans `allow-same-origin`, dans la page et dans la
+  réponse) : ni cookie, ni appel, ni formulaire ; la langue se choisit donc hors du cadre. Les images encore privées sont écrites dans la page (8 Mio en
+  tout, chaque apparition comptée, leur description au-delà) ; quatre aperçus se préparent à la fois. Les fichiers `/static/`, publics, répondent `Access-Control-Allow-Origin: *`, sans quoi leur empreinte ne se
+  vérifie pas depuis cette origine.
 - La page publique `/demo` du site d'essai montre un site fictif avec le bouton, dans trois langues ; elle ne charge que le bot d'exemple et ne
   crée aucune demande. **Existe** (P5-T4d, `web::contact_page::demo`) : 404 sans `bot_source = "example"` et `widget_enabled`. Le cadre ouvert
   depuis elle remplace le formulaire par une page sans champ ni script d'envoi.
@@ -678,7 +683,10 @@ autorisés se remplit avant l'import.
 - **Supprimer** ne demande rien : « Annuler » le remet. Un bloc à une seule suite se retire sans casser le chemin.
 - **Erreurs** écrites sur le bloc même et dans son réglage. Elles n'empêchent ni d'enregistrer ni d'essayer, seulement de mettre en ligne.
 - **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
-  page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit.
+  page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit. **Existe** (P5-T5b) : le cadre à côté du
+  dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. **Prévu** : rechargé après chaque geste
+  et montré jusqu'au premier trou d'un parcours inachevé, bloc teinté, ce que l'équipe reçoit (P5-T7) ; version en ligne, pour
+  l'observateur aussi (P5-T6).
 - **Maquette** utilisable : <https://claude.ai/artifact/SadA1nsvQeG6kNuReyye9L>. Elle fixe les gestes ; l'habillage suit `design/DIRECTION.md`.
 
 ### Décisions du 26 décembre 2026

@@ -19,6 +19,7 @@ pub mod bot_exchange;
 pub mod bot_history;
 pub mod bot_key;
 pub mod bot_live;
+pub mod bot_preview;
 pub mod bot_redact;
 pub mod bot_review;
 pub mod bot_rollback;

@@ -43,7 +43,7 @@ pub(crate) const DEMO: &str = "/demo";
 pub(crate) const EXAMPLE: &[u8] = include_bytes!("../../../docs/bot-exemple.json");
 
 /// Langues que la page sait parler (boutons fixes) : code, sens, nom.
-const LANGUAGES: [(&str, &str, &str); 3] =
+pub(crate) const LANGUAGES: [(&str, &str, &str); 3] =
     [("fr", "ltr", "Français"), ("ar", "rtl", "العربية"), ("en", "ltr", "English")];
 
 /// Un bot prêt à servir : les écrans de chaque parcours, dans chaque langue servie que la page parle.
@@ -57,7 +57,10 @@ pub(crate) struct Bot {
 }
 
 /// Largeur et hauteur des images : leur place est réservée, aucun bouton ne bouge sous le doigt quand elles arrivent.
-type Sizes = BTreeMap<ArticleImageId, (i32, i32)>;
+pub(crate) type Sizes = BTreeMap<ArticleImageId, (i32, i32)>;
+
+/// Images écrites dans la page (aperçu).
+pub(crate) type Pictures = BTreeMap<ArticleImageId, String>;
 
 impl Bot {
     /// Tout ou rien : un seul parcours impossible à montrer refuse le bot.
@@ -174,18 +177,20 @@ async fn loaded(
 
 #[derive(Template)]
 #[template(path = "parcours.html")]
-struct Page<'a> {
-    tr: i18n::Tr<'a>,
+pub(crate) struct Page<'a> {
+    pub(crate) tr: i18n::Tr<'a>,
     /// Langues servies : code, sens, nom, adresse.
-    languages: Vec<(&'static str, &'static str, &'static str, String)>,
-    asked: &'a Asked,
+    pub(crate) languages: Vec<(&'static str, &'static str, &'static str, String)>,
+    pub(crate) asked: &'a Asked,
     /// `None` : langue non servie, la personne en choisit une autre.
-    screens: Option<&'a Screens>,
-    mark: Option<VersionMark>,
-    sizes: &'a Sizes,
-    cards: &'a Cards,
+    pub(crate) screens: Option<&'a Screens>,
+    pub(crate) mark: Option<VersionMark>,
+    pub(crate) sizes: &'a Sizes,
+    pub(crate) cards: &'a Cards,
     /// `None` : démonstration, ou langue non servie.
-    form: Option<Form<'a>>,
+    pub(crate) form: Option<Form<'a>>,
+    /// L'aperçu de l'équipe, dans un cadre isolé : rien qui sorte de la page, images écrites dedans.
+    pub(crate) preview: Option<&'a Pictures>,
 }
 
 impl Page<'_> {
@@ -200,8 +205,9 @@ impl Page<'_> {
         }
     }
 
-    fn picture(&self, image: &ArticleImageId) -> String {
-        address(*image)
+    /// `None` : l'aperçu ne l'a pas, sa description la remplace.
+    fn picture(&self, image: &ArticleImageId) -> Option<String> {
+        self.preview.map_or_else(|| Some(address(*image)), |pictures| pictures.get(image).cloned())
     }
 
     fn size(&self, image: &ArticleImageId) -> Option<(i32, i32)> {
@@ -243,8 +249,8 @@ fn with_images(policy: &HeaderValue) -> HeaderValue {
 
 /// Ce que l'adresse dit de la visite, déclaré par le visiteur : il choisit un parcours, jamais un droit.
 pub(crate) struct Asked {
-    page: Option<VisitPage>,
-    channel: Channel,
+    pub(crate) page: Option<VisitPage>,
+    pub(crate) channel: Channel,
     /// Ouvert depuis la démonstration, avec le bot d'exemple seulement.
     pub(crate) demo: bool,
 }
@@ -331,6 +337,7 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
         sizes: &bot.sizes,
         cards: &cards,
         form,
+        preview: None,
     }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, policy);
@@ -362,7 +369,7 @@ mod tests {
         let i18n = i18n::I18n::load()?;
         let shown = |cards: &Cards| {
             let (tr, languages, sizes) = (i18n.of_address("fr"), vec![], &bot.sizes);
-            Page { tr, languages, asked: &asked, screens, mark: None, sizes, cards, form: None }.render()
+            Page { tr, languages, asked: &asked, screens, mark: None, sizes, cards, form: None, preview: None }.render()
         };
         let card = |summary: &str| -> Result<Cards, domain::IdError> {
             let (path, title) = ("/fr/ecran/veille".to_owned(), "L'écran <noir>".to_owned());
@@ -409,6 +416,7 @@ mod tests {
             sizes: &bot.sizes,
             cards: &Cards::new(),
             form: None,
+            preview: None,
         }
         .render()?;
         let to = r#"" target="_blank" rel="noopener noreferrer">"#;
@@ -456,6 +464,7 @@ mod tests {
             sizes: &bot.sizes,
             cards: &Cards::new(),
             form: None,
+            preview: None,
         }
         .render()?;
         let text = "Écran &#34;noir&#34;";
@@ -527,6 +536,7 @@ mod tests {
                     sizes: &bot.sizes,
                     cards: &cards,
                     form: None,
+                    preview: None,
                 }
                 .render()?;
                 let written = page.split_once(r#"id="refus""#).ok_or("aucun écran")?.1.len();
@@ -557,6 +567,7 @@ mod tests {
                     sizes: &bot.sizes,
                     cards: &cards,
                     form: None,
+                    preview: None,
                 }
                 .render()?;
                 let field = html

@@ -1721,6 +1721,20 @@ bot-log-seen-languages = Languages: { $v }
 bot-log-site = the website
 bot-log-app = the app
 
+# Bot visitor preview (P5-T5b).
+bot-preview-title = What the visitor sees
+bot-preview-languages = Preview language
+bot-preview-form = Here, the visitor writes to the team. The preview sends nothing.
+bot-preview-none = Nothing to show yet
+bot-preview-missing = A text is missing in this language ({ $v }). Block to complete:
+bot-preview-sub = A sub-path is seen from the path that opens it.
+bot-preview-large = This path is too heavy for one page, or one screen shows more than four images: shorten or split it.
+bot-preview-image = (image too heavy or not ready, not shown here)
+bot-preview-hidden = The bot cannot show this answer: it is archived, kept for the team or has no text. Block:
+bot-preview-failed = The preview could not open. Reload the page in a moment.
+bot-preview-busy = Too many previews are opening at once. Reload the page in a moment.
+bot-preview-gone = This path no longer exists. Reload the page.
+
 # Stop and restart the bot (P5-T5c).
 bot-state = Bot status
 bot-on = The bot is running.

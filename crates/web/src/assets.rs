@@ -2,8 +2,8 @@
 //! Le test `ac_p0_t7_htmx_served_with_sri` recalcule l'empreinte du fichier servi : un fichier modifié sans mise à jour de l'empreinte le fait échouer.
 
 use axum::extract::Path;
-use axum::http::StatusCode;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 pub(crate) struct Asset {
@@ -88,7 +88,7 @@ pub(crate) const CANVAS_SCRIPT: Asset = Asset {
 /// Bloc choisi et son panneau, vue Plan et recherche dans l'éditeur (P5-T5a), seul sur `/bot`.
 pub(crate) const EDITOR_SCRIPT: Asset = Asset {
     name: "waqf-editeur.js",
-    integrity: "sha384-7jiWJY4vAzYkTLtHCuUU918JVF7VEAVsqyu6/lz5j0RSZ1gYdlYmEoqtjis8UqVV",
+    integrity: "sha384-DwkuMFaaJSCGFiMSbAxkRgC1PYuDar8Qra34c0DBW44OAERYKUcKN1RmUOhB7NQA",
     body: include_bytes!("../static/waqf-editeur.js"),
 };
 
@@ -103,7 +103,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-9Oy+jiB9Lmtj7k/8GsdmSy8lJESxgWDoWnTWLMq9c0gquMEjYATzwtr/aaApdWhk",
+    integrity: "sha384-9IueNL4MdV35DnousWXaO63tBK7Fh5GA/Rg09O9Co9SpiTS5rzyY3jFOukVYvY/0",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -140,7 +140,15 @@ const ICONS: (&str, &[u8]) = ("waqf-icons.svg", include_bytes!("../static/waqf-i
 /// Un fichier de police ne change jamais sous le même nom : le navigateur peut le garder un an.
 const FONT_CACHE: &str = "public, max-age=31536000, immutable";
 
+/// `Access-Control-Allow-Origin: *` : ces fichiers sont publics et les mêmes pour tous ; l'aperçu du bot (P5-T5b), cadre isolé donc
+/// d'une autre origine, ne peut vérifier leur empreinte ni charger les polices qu'à cette condition.
 pub(crate) async fn serve(Path(file): Path<String>) -> Response {
+    let mut response = file_of(&file);
+    response.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    response
+}
+
+fn file_of(file: &str) -> Response {
     if let Some(sheet) = [&STYLESHEET, &FONT_STYLESHEET, &HELP_STYLESHEET].into_iter().find(|sheet| sheet.name == file)
     {
         return ([(CONTENT_TYPE, "text/css; charset=utf-8")], sheet.body).into_response();

@@ -1,0 +1,125 @@
+// P5-T5b : l'aperçu du bot à côté du dessin (`/bot`), dans un vrai navigateur sous la CSP : cadre d'une autre origine où styles,
+// polices et script passent leur contrôle d'empreinte, parcours suivi jusqu'au bout, langue au choix, rien d'autre d'accessible.
+import { execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import path from "node:path";
+import AxeBuilder from "@axe-core/playwright";
+import { type BrowserContext, type Page, type TestInfo, expect, test } from "@playwright/test";
+
+const agent = "0190a8f0-0000-7000-8000-0000000000e7";
+const token = randomBytes(32);
+
+test.beforeAll(() => {
+  const args = ["compose", "-f", "deploy/dev/compose.yaml", "exec", "-T", "postgres", "psql", "-qAtX", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "waqf_e2e_formulaire"];
+  execFileSync("docker", args, { cwd: path.resolve(__dirname, "../.."), input: `
+    INSERT INTO agents (id, email, display_name, role) VALUES ('${agent}', 'apercu@example.org', 'Aperçu', 'agent');
+    INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (decode('${createHash("sha256").update(token).digest("hex")}', 'hex'), '${agent}', now() + interval '1 day');` });
+});
+
+test.beforeEach(async ({ context }) => {
+  await context.addCookies([{ name: "__Host-sid", value: token.toString("base64url"), url: "https://localhost:8081", secure: true, httpOnly: true, sameSite: "Strict" }]);
+});
+
+async function look(page: Page, info: TestInfo, name: string) {
+  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" ")}`)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath(`apercu-${name}.png`) });
+}
+
+async function follow(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  await context.addCookies([{ name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true }]);
+  for (const [width, height, colorScheme] of [[1440, 900, "light"], [1440, 900, "dark"], [320, 640, "light"]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme });
+    await page.goto("/bot");
+    if (width < 960) await page.locator("button[data-vue=visiteur]").click();
+    const frame = page.frameLocator('iframe[name="apercu"]');
+    const shown = frame.locator(".ecran:visible");
+    await expect(frame.locator("html")).toHaveAttribute("dir", lang === "ar" ? "rtl" : "ltr");
+    await expect(shown).toHaveCount(1);
+    await expect(shown).toHaveAttribute("id", "e0");
+    await look(page, info, `${lang}-${width}-${colorScheme}`);
+    // Jusqu'au bout : le premier choix à chaque écran, puis la phrase qui remplace le formulaire.
+    await shown.locator(".choix a").last().click();
+    await expect(shown).toHaveCount(1);
+    await expect(shown).not.toHaveAttribute("id", "e0");
+  }
+  await expect(page).toHaveURL(/\/bot$/);
+  expect(problems).toEqual([]);
+}
+
+test("ac_p5_t5_preview_fr_e2e", ({ page, context }, info) => follow(page, context, info, "fr"));
+test("ac_p5_t5_preview_ar_e2e", ({ page, context }, info) => follow(page, context, info, "ar"));
+
+test("ac_p5_t5_preview_stays_in_its_frame_e2e", async ({ page }) => {
+  await page.goto("/bot");
+  const inner = () => page.frames().find((frame) => frame.name() === "apercu")!;
+  await expect.poll(() => inner().evaluate(() => document.readyState)).toBe("complete");
+  // Styles et polices appliqués malgré l'origine isolée.
+  expect(await inner().evaluate(async () => [origin, (await document.fonts.ready).size > 0, document.styleSheets.length > 1])).toEqual(["null", true, true]);
+  expect(await inner().evaluate(() => [...document.fonts].some((font) => font.status === "loaded"))).toBe(true);
+  const refused = await inner().evaluate(async () => {
+    const out: boolean[] = [];
+    const attempt = async (act: () => unknown) => out.push(await Promise.resolve().then(act).then(() => false, () => true));
+    await attempt(() => parent.document.title);
+    await attempt(() => document.cookie);
+    await attempt(() => sessionStorage.length);
+    await attempt(() => fetch("/bot"));
+    return out;
+  });
+  expect(refused).toEqual([true, true, true, true]);
+  // Changer de langue ne recharge que le cadre ; « Retour au début » reste dans le cadre.
+  await page.locator('.visiteur a[lang="ar"]').click();
+  const frame = page.frameLocator('iframe[name="apercu"]');
+  await expect(frame.locator("html")).toHaveAttribute("lang", "ar");
+  await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+  await page.locator('.visiteur a[lang="fr"]').click();
+  await frame.locator("#e0 .choix a").first().click();
+  await expect(frame.locator("#e0")).toBeHidden();
+  await frame.locator('.ecran:visible a[href="#e0"]').click();
+  await expect(frame.locator("#e0")).toBeVisible();
+  await expect(page).toHaveURL(/\/bot$/);
+});
+
+test("ac_p5_t5_preview_shares_its_place_e2e", async ({ page }) => {
+  const [preview, panel, plan] = [page.locator(".visiteur"), page.locator("#reglage"), page.locator("#plan")];
+  const view = (name: string) => page.locator(`button[data-vue=${name}]`);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/bot");
+  await expect(preview).toBeVisible();
+  await expect(view("visiteur")).toBeHidden();
+  // Le bloc choisi passe devant ; « Fermer » rend l'aperçu là où il en était.
+  const frame = page.frameLocator('iframe[name="apercu"]');
+  await frame.locator("#e0 .choix a").first().click();
+  await expect(frame.locator("#e0")).toBeHidden();
+  await page.locator(".bloc").first().click();
+  await expect(panel).toBeVisible();
+  await expect(preview).toBeHidden();
+  await page.locator("#reglage-ferme").click();
+  await expect(preview).toBeVisible();
+  await expect(frame.locator("#e0")).toBeHidden();
+  // Un téléphone : une zone à la fois, l'aperçu en troisième vue, jamais ouverte d'office.
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.reload();
+  await expect(plan).toBeVisible();
+  await expect(preview).toBeHidden();
+  await view("visiteur").click();
+  await expect(preview).toBeVisible();
+  await expect(plan).toBeHidden();
+  await expect(view("visiteur")).toHaveAttribute("aria-pressed", "true");
+  // Chercher rend la liste, sans quoi rien ne se verrait.
+  await page.locator("#bot-cherche").fill("a");
+  await expect(plan).toBeVisible();
+  await expect(preview).toBeHidden();
+  await expect(view("plan")).toHaveAttribute("aria-pressed", "true");
+  await view("visiteur").click();
+  await page.reload();
+  await expect(plan).toBeVisible();
+  await view("visiteur").click();
+  await view("dessin").click();
+  await expect(page.locator("#toile")).toBeVisible();
+  await expect(preview).toBeHidden();
+});

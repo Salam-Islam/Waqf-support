@@ -28,6 +28,7 @@ mod bot_names;
 mod bot_page;
 mod bot_panel;
 mod bot_plan;
+mod bot_preview;
 mod bot_switch;
 mod bulletin_reply;
 mod bulletins_page;
@@ -181,6 +182,8 @@ struct AppState {
     person_exports: Arc<tokio::sync::Semaphore>,
     /// Aperçus d'articles en cours (P4-T1f), au plus `ARTICLE_PREVIEWS_MAX`.
     kb_previews: Arc<tokio::sync::Semaphore>,
+    /// Aperçus du bot en cours (P5-T5b), au plus `BOT_PREVIEWS_MAX`.
+    bot_previews: Arc<tokio::sync::Semaphore>,
     /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b) ; sans elle, ils disent qu'ils ne sont pas servis.
     reports: Option<PgPool>,
     /// Exports CSV de ces chiffres, comptés par compte.
@@ -361,6 +364,7 @@ fn build(
         contact_form,
         bot,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
+        bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),
         exports: Arc::new(rate_limit::RateLimiter::report_export()),
     };
     Ok(Router::new()
@@ -533,6 +537,7 @@ fn build(
             post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
         .route("/bot", get(bot_editor::page))
+        .route("/bot/preview", get(bot_preview::page))
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
         .route("/bot/stop", post(bot_switch::stop).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
@@ -799,7 +804,7 @@ async fn security_headers(mut res: Response) -> Response {
             res.headers_mut().insert(HeaderName::from_static(name), HeaderValue::from_static(value));
         }
     }
-    // Le script du bouton (P3-T2b) est le seul fichier qu'un autre site peut charger.
+    // Le script du bouton (P3-T2b) est le seul fichier qu'un autre site peut charger sans CORS ; `/static/`, public, l'admet avec (`assets`).
     if res.extensions().get::<contact_page::ForOtherSites>().is_some() {
         res.headers_mut().insert("cross-origin-resource-policy", HeaderValue::from_static("cross-origin"));
     }

@@ -7,6 +7,7 @@
   const blocks = [...document.querySelectorAll(".bloc")];
   const rows = [...plan.querySelectorAll("[role=treeitem]")];
   const sheets = [...panel.querySelectorAll("section")];
+  const bench = document.querySelector(".etabli");
   const views = [...document.querySelectorAll("[data-vue]")];
   const idOf = (block) => block.id.slice("bloc-".length);
   // La ligne d'un bloc : celle où il est montré avec sa suite, la première.
@@ -52,7 +53,7 @@
     });
   }
   byId("reglage-ferme").addEventListener("click", close);
-  document.querySelector(".etabli").addEventListener("keydown", (event) => {
+  bench.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !panel.hidden) close();
   });
   panel.addEventListener("click", ({ target }) => {
@@ -94,18 +95,22 @@
     if (row) choose(row.dataset.bloc, false);
   });
 
-  // Sur un petit écran, le panneau couvre la vue : chercher ou changer de vue le ferme, sans quoi rien ne se verrait.
-  const uncover = () => {
-    if (![canvas, plan].some((view) => view.getClientRects().length)) panel.hidden = true;
-  };
-
-  // Dessin ou liste ; la liste d'abord sur un petit écran (BOT §16). Le choix est gardé dans le navigateur.
+  // Dessin, liste, ou l'aperçu du visiteur quand il n'a pas sa place à côté ; la liste d'abord sur un petit écran (BOT §16). Le choix est gardé dans le navigateur.
   const KEY = "waqf.bot-vue";
   const show = (view) => {
-    plan.hidden = view !== "plan";
-    canvas.hidden = !plan.hidden;
+    bench.dataset.ouverte = view;
+    if (view !== "visiteur") {
+      plan.hidden = view !== "plan";
+      canvas.hidden = !plan.hidden;
+    }
     for (const button of views) button.setAttribute("aria-pressed", button.dataset.vue === view);
     if (chosen) reveal(chosen, "nearest");
+  };
+  // Sur un petit écran, le panneau ou l'aperçu couvre la vue : chercher ou changer de vue la rend, sans quoi rien ne se verrait.
+  const uncover = () => {
+    if ([canvas, plan].some((view) => view.getClientRects().length)) return;
+    panel.hidden = true;
+    show(plan.hidden ? "dessin" : "plan");
   };
   let kept = null;
   try {
@@ -117,6 +122,7 @@
     button.addEventListener("click", () => {
       uncover();
       show(button.dataset.vue);
+      if (button.dataset.vue === "visiteur") return;
       try {
         window.localStorage.setItem(KEY, button.dataset.vue);
       } catch {
