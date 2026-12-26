@@ -9,16 +9,16 @@ use domain::authz::{CanEditBot, CanHandleLists};
 use domain::bot::graph::walk::At;
 use domain::bot::graph::{Answer, AnswerKind, BlockId};
 use domain::bot::list::{AdmittedEntry, EntryStatus, ListName};
-use domain::contact_form::IdempotencyKey;
+use domain::contact_form::{IdempotencyKey, ListRequest};
 use domain::note::NoteBody;
-use domain::{AgentId, BotListId, ListEntryId, Locale, Timestamp, limits};
+use domain::{AgentId, BotListId, ConversationNumber, EmailAddress, ListEntryId, Locale, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, PgPool};
 
 use crate::audit::{self, AuditStoreError};
-use crate::bot_trail;
 use crate::contact_form::{self, Spend};
 use crate::conversation::RepoError;
+use crate::{bot_entries, bot_trail};
 
 /// Attente bornée d'un verrou, comme pour le catalogue d'étiquettes.
 const LOCK_TIMEOUT: &str = "SET LOCAL lock_timeout = '2s'";
@@ -43,6 +43,9 @@ pub enum ListError {
     Grouped,
     #[error("deux entrées de la même liste, et pas la même, se regroupent")]
     CannotGroup,
+    /// Ni adresse, ni texte lisible : personne à qui répondre, ou rien à quoi.
+    #[error("entrée sans adresse ni texte")]
+    CannotAsk,
     #[error("entrée d'audit invalide")]
     AuditEntry(#[from] AuditError),
     #[error(transparent)]
@@ -516,6 +519,70 @@ async fn lock_entry(tx: &mut PgConnection, id: ListEntryId) -> Result<Found, Lis
     Ok(Found { list, revision, status, grouped })
 }
 
+/// Fait d'une entrée une demande (`bot.entry.requested`) et rend son numéro ; `mailbox` est la boîte du formulaire, d'où partira la
+/// réponse. Déjà faite : le numéro de celle-là, même depuis une page périmée. Un doublon rangé peut aussi en donner une : chaque
+/// personne attend sa réponse. L'état de l'entrée ne change pas.
+pub async fn request(
+    conn: &mut PgConnection,
+    cap: &CanHandleLists,
+    entry: Seen,
+    mailbox: &EmailAddress,
+    now: Timestamp,
+) -> Result<ConversationNumber, ListError> {
+    let mut tx = conn.begin().await?;
+    let found = lock_entry(&mut tx, entry.id).await?;
+    let id = entry.id.as_uuid().to_string();
+    let number = "SELECT c.number FROM bot_list_entries e JOIN conversations c ON c.id = e.conversation_id WHERE e.id = $1::uuid";
+    if let Some(done) = sqlx::query_scalar(number).bind(&id).fetch_optional(&mut *tx).await? {
+        return Ok(bot_entries::number(done)?);
+    }
+    if found.revision != entry.revision {
+        return Err(ListError::Stale);
+    }
+    let said: Vec<(String, bool, String)> = sqlx::query_as(
+        "SELECT a.value, a.is_email, e.locale FROM bot_list_answers a JOIN bot_list_entries e ON e.id = a.entry_id
+         WHERE e.id = $1::uuid ORDER BY a.rank",
+    )
+    .bind(&id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let (email, _, locale) = said.iter().find(|(_, email, _)| *email).ok_or(ListError::CannotAsk)?;
+    if said.iter().all(|(_, email, _)| *email) {
+        return Err(ListError::CannotAsk);
+    }
+    // La réponse part à la première adresse ; une autre, s'il y en a, se lit dans le texte.
+    let texts: Vec<&str> = said.iter().map(|(text, ..)| text.as_str()).filter(|text| text != email).collect();
+    let locale = Locale::parse(locale).map_err(|_| RepoError::Corrupt)?;
+    let request = ListRequest::new(cap, email, &texts, locale).map_err(|_| ListError::CannotAsk)?;
+    let conversation = contact_form::open_from_list(&mut tx, &request, mailbox, now).await?;
+    sqlx::query("UPDATE bot_list_entries SET conversation_id = $2::uuid, revision = revision + 1 WHERE id = $1::uuid")
+        .bind(&id)
+        .bind(conversation.to_string())
+        .execute(&mut *tx)
+        .await?;
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("conversation")?, AuditValue::Id(conversation.as_uuid()))?;
+    record(&mut tx, cap.agent(), "bot.entry.requested", of_entry(entry.id)?, details).await?;
+    let number = sqlx::query_scalar(number).bind(&id).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(bot_entries::number(number)?)
+}
+
+/// Ligne d'audit d'un export CSV (`bot.lists.exported`) : combien d'entrées, et de quelle liste s'il n'y en a qu'une. Pas les mots
+/// cherchés : ils peuvent être une adresse.
+pub async fn exported(
+    conn: &mut PgConnection,
+    cap: &CanHandleLists,
+    list: Option<BotListId>,
+    entries: usize,
+) -> Result<(), ListError> {
+    let mut tx = conn.begin().await?;
+    let details = touched(u64::try_from(entries).unwrap_or(u64::MAX))?;
+    record(&mut tx, cap.agent(), "bot.lists.exported", list.map(of_list).transpose()?, details).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Efface l'email des entrées envoyées depuis plus de `BOT_LIST_EMAIL_KEEP`, puis les entrées faites ou écartées depuis plus de
 /// `BOT_LIST_SETTLED_KEEP`, au plus `ACCESS_PURGE_BATCH_MAX` de chaque ; rend leur nombre. Une entrée ouverte reste.
 pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
@@ -566,10 +633,10 @@ async fn record(
     tx: &mut PgConnection,
     by: AgentId,
     action: &'static str,
-    target: AuditTarget,
+    target: impl Into<Option<AuditTarget>>,
     details: AuditDetails,
 ) -> Result<(), ListError> {
     let (actor, action) = (AuditActor::Agent(by), AuditCode::from_static(action)?);
-    audit::append(tx, &AuditEntry { actor, action, target: Some(target), ip_hash: None, details }).await?;
+    audit::append(tx, &AuditEntry { actor, action, target: target.into(), ip_hash: None, details }).await?;
     Ok(())
 }

@@ -7,6 +7,7 @@ use domain::richtext::{Inline, authored_line};
 use domain::{Locale, ResponseId};
 
 use crate::bot_canvas::{Look, Part, Reader};
+use crate::bot_faults::{Faults, Told};
 use crate::response_list::language_name;
 
 /// Un texte écrit par l'équipe ; sans langue : une valeur (adresse, étiquette, nom).
@@ -45,6 +46,7 @@ pub(crate) struct Sheet {
     pub(crate) id: u32,
     pub(crate) icon: &'static str,
     pub(crate) title: String,
+    pub(crate) told: Told,
     pub(crate) facts: Vec<Fact>,
     /// Réponse de la bibliothèque et sous-parcours, à ouvrir ailleurs.
     pub(crate) response: Option<ResponseId>,
@@ -198,7 +200,7 @@ impl Reader<'_> {
     }
 
     /// Le panneau de chaque bloc du parcours.
-    pub(crate) fn sheets(&self) -> Vec<Sheet> {
+    pub(crate) fn sheets(&self, faults: &Faults) -> Vec<Sheet> {
         let sheet = |block: &Block| {
             let kind = &block.kind;
             let buttons: Vec<_> = kind.buttons().iter().map(|button| self.plain(&button.label)).collect();
@@ -214,6 +216,7 @@ impl Reader<'_> {
                 id: block.id.get(),
                 icon,
                 title: self.title(block),
+                told: faults.blocks.get(&block.id).cloned().unwrap_or_default(),
                 facts: self.facts(block),
                 response: kind.response().filter(|id| self.names.responses.contains_key(id)),
                 called: kind.called(),

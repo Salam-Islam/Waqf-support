@@ -23,6 +23,7 @@ pub mod bot_lists;
 pub mod bot_live;
 pub mod bot_preview;
 pub mod bot_redact;
+pub mod bot_reports;
 pub mod bot_review;
 pub mod bot_rollback;
 pub mod bot_trail;

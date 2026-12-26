@@ -173,10 +173,10 @@ pub(crate) async fn version(
         let shown = match (&kept, &previous) {
             (Kept::Redacted, _) => Shown::Redacted,
             (Kept::Unreadable, _) => Shown::Unreadable,
-            (Kept::Content(after), None) => Shown::First(changes(None, after, &names, &tr)),
+            (Kept::Content(after), None) => Shown::First(changes(None, after.shown(), &names, &tr)),
             (Kept::Content(after), Some(before)) => {
                 let before = content(before);
-                Shown::Changes(changes(before, after, &names, &tr), before.is_some())
+                Shown::Changes(changes(before.map(Content::shown), after.shown(), &names, &tr), before.is_some())
             }
         };
         render(&VersionPage { line: line(&tr, version), shown, tr, nav, csrf_token })

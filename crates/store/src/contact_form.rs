@@ -8,7 +8,8 @@ use domain::audit::AuditActor;
 use domain::bot::graph::Filed;
 use domain::catalogue::CatalogueCode;
 use domain::contact_files::ContactFile;
-use domain::contact_form::{AdmittedRequest, IdempotencyKey};
+use domain::contact_form::{AdmittedRequest, ContactMessage, IdempotencyKey, ListRequest, Opening};
+use domain::conversation::DomainError;
 use domain::proof_of_work::SolvedChallenge;
 use domain::{ConversationId, EmailAddress, Locale, MailboxId, TagId, Timestamp, limits};
 use sha2::{Digest, Sha256};
@@ -103,7 +104,15 @@ where
         tx.commit().await.map_err(RepoError::from)?;
         return Ok(done);
     }
-    let Opened { conversation, message, ack } = open(&mut tx, request, &judged, ack_from, now).await?;
+    let asks = Asks {
+        email: request.email(),
+        message: request.message(),
+        language: request.language(),
+        product: request.product(),
+        from: judged.followed.and(request.trail()).map(|trail| trail.origin.code()),
+    };
+    let opened = open(&mut tx, &asks, |id| request.open(id, now), &judged, ack_from, now).await?;
+    let Opened { conversation, message, ack } = opened;
     if !stored.is_empty() {
         // Avant l'accusé, comme à la réception d'un email : son verrou, commun à tous les accusés, se prend en dernier.
         attachments::lock_all(&mut tx, &stored).await?;
@@ -193,6 +202,31 @@ async fn replay(
     Ok(Some(Creation::Replayed { conversation }))
 }
 
+/// Entrée d'une liste sans demande devenue demande (P5-T16c3), dans la transaction de l'appelant : comme au formulaire, mais sans
+/// accusé (la personne l'a envoyée il y a peut-être longtemps, et n'attendait rien) ni répartition : qui l'ouvre l'a sous les yeux.
+pub(crate) async fn open_from_list(
+    tx: &mut PgConnection,
+    request: &ListRequest,
+    mailbox: &EmailAddress,
+    now: Timestamp,
+) -> Result<ConversationId, RepoError> {
+    let (email, message, language) = (request.email(), request.message(), request.language());
+    let asks = Asks { email, message, language, product: None, from: None };
+    let opened = open(tx, &asks, |id| request.open(id, now), &Judged::default(), Some(mailbox), now).await?;
+    notify(tx, &opened.conversation.to_string()).await?;
+    Ok(opened.conversation)
+}
+
+/// Ce que dit la personne, d'où que vienne la demande.
+struct Asks<'a> {
+    email: &'a EmailAddress,
+    message: &'a ContactMessage,
+    language: Option<Locale>,
+    product: Option<&'a CatalogueCode>,
+    /// D'où elle a quitté le bot, si le parcours est reconnu.
+    from: Option<String>,
+}
+
 /// Demande ouverte dans la transaction ; reste à y joindre les fichiers, puis l'accusé.
 struct Opened {
     conversation: ConversationId,
@@ -209,7 +243,8 @@ struct Opened {
 /// s'oublie aussi ; les réponses au bot que ce parcours n'explique pas, de même, et la demande le dit.
 async fn open(
     tx: &mut PgConnection,
-    request: &AdmittedRequest,
+    asks: &Asks<'_>,
+    opening: impl FnOnce(ConversationId) -> Result<Opening, DomainError>,
     judged: &Judged,
     ack_from: Option<&EmailAddress>,
     now: Timestamp,
@@ -223,12 +258,12 @@ async fn open(
     let (contact, address): (String, String) = sqlx::query_as(
         "INSERT INTO contacts (unverified_email) VALUES ($1::citext) RETURNING id::text, unverified_email::text",
     )
-    .bind(request.email().as_str())
+    .bind(asks.email.as_str())
     .fetch_one(&mut *tx)
     .await?;
     let id: String = sqlx::query_scalar("SELECT uuidv7()::text").fetch_one(&mut *tx).await?;
     let conversation = ConversationId::parse(&id).map_err(|_| RepoError::Corrupt)?;
-    let opening = request.open(conversation, now)?;
+    let opening = opening(conversation)?;
     sqlx::query(
         "INSERT INTO conversations (id, contact_id, channel, status, status_since, version, mailbox_id, product,
                                     bot_version, bot_from, bot_answers_lost)
@@ -241,9 +276,9 @@ async fn open(
     .bind(now.as_unix_micros())
     .bind(i64::try_from(opening.version.get()).map_err(|_| RepoError::Corrupt)?)
     .bind(&mailbox)
-    .bind(request.product().map(CatalogueCode::as_str))
+    .bind(asks.product.map(CatalogueCode::as_str))
     .bind(judged.followed)
-    .bind(judged.followed.and(request.trail()).map(|trail| trail.origin.code()))
+    .bind(asks.from.as_deref())
     .bind(judged.told.lost)
     .bind(judged.told.filed.product.as_ref().map(CatalogueCode::as_str))
     .execute(&mut *tx)
@@ -261,8 +296,8 @@ async fn open(
     )
     .bind(&id)
     .bind(&contact)
-    .bind(request.message().as_str())
-    .bind(request.language().as_ref().map(Locale::as_str))
+    .bind(asks.message.as_str())
+    .bind(asks.language.as_ref().map(Locale::as_str))
     .bind(now.as_unix_micros())
     .fetch_one(&mut *tx)
     .await?;

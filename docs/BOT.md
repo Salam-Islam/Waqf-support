@@ -143,7 +143,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, graphe avec **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application, sauf le caviardage d'une version qui n'est plus désignée (droits SQL et déclencheur, migration 0140) |
 | `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt (motif ajouté en P5-T3b) | Au plus une version en ligne. État initial : aucune version, bot arrêté |
 | `bot_approvals` | Dernier accord de chaque approbateur : empreinte approuvée, date (migration 0135) | Un accord vaut pour une empreinte, 7 jours au plus ; vidée à chaque nouvelle version |
-| `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
+| `bot_reports` | Signalements : bloc, version lue, motif (liste fermée), commentaire facultatif, auteur, suite donnée (migration 0148, `store::bot_reports`) | Le commentaire n'entre ni dans l'audit ni dans les journaux ; 200 ouverts au plus, dont 50 par personne ; supprimé un an après la suite donnée |
 | `bot_reviews` | Revues mensuelles closes | |
 | `conversations` | Dernier bloc et version suivie (`bot_from`, `bot_version`, migration 0141 ; remplacent `bot_path`) ; `bot_answers_lost` : une réponse n'a pas pu être lue (0142) | Écrits à la création, jamais modifiés |
 | `bot_lists`, `bot_list_entries`, `bot_list_answers` | Listes sans demande, leurs entrées et les réponses des visiteurs (migration 0145, §17) | Une liste s'archive ; une entrée se supprime ; une réponse ne se modifie pas |
@@ -640,12 +640,16 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
     tout par heure. 50 000 entrées par liste ; au-delà, l'envoi est refusé, la page le dit, et une ligne `ERROR` aussi.
   - Ajouter ou modifier le bloc demande une deuxième personne, comme une question : la page y envoie des réponses.
 
-- **Existe** (P5-T16c1 et c2, `web::bot_lists`, `web::bot_entries`, `store::bot_entries`, `/bot/lists`) : l'écran, sauf export et « En faire une
-  demande ». Toutes les listes ensemble par défaut ; l'état se change sur la ligne, qui reste en place pour pouvoir se raviser ; note, doublons et
+- **Existe** (P5-T16c1 à c3, `web::bot_lists`, `web::bot_entries`, `store::bot_entries`, `/bot/lists`) : l'écran. Toutes les listes ensemble par défaut ; l'état se change sur la ligne, qui reste en place pour pouvoir se raviser ; note, doublons et
   suppression sur la page de l'entrée. La recherche ignore accents et casse, lit réponses, emails et notes de toutes les listes, archivées
   comprises, et montre alors aussi les doublons rangés : c'est par elle qu'on retrouve une personne sans fiche.
   Elle lit une forme stockée et indexée (migration 0146). Une liste archivée reste dans la navigation tant qu'elle a des
   nouvelles. Le nombre de nouvelles se recompte au chargement de la page.
+  « En faire une demande » (migration 0147) ouvre la demande comme le formulaire, avec les réponses hors adresse pour message ; une entrée
+  n'en donne qu'une, un doublon rangé peut avoir la sienne, et son état ne change pas. Ni accusé de réception (la personne n'attendait rien),
+  ni répartition : elle s'ouvre sous les yeux de qui l'a faite. Sans boîte en service pour le formulaire, le geste est refusé. L'export CSV
+  suit la recherche affichée, au plus 10 000 entrées et 8 Mio de textes (au-delà, il demande de préciser), un seul à la fois ; les formules y sont
+  neutralisées, même après un séparateur, et un doublon rangé que la recherche trouve y est signalé.
 
 ### Rien de perdu depuis Intercom
 
@@ -711,6 +715,15 @@ autorisés se remplit avant l'import.
 - **Relier** : tirer un point vers un bloc, ou « Où ça mène ». Un lien qui ferait tourner en rond est refusé, avec la raison.
 - **Supprimer** ne demande rien : « Annuler » le remet. Un bloc à une seule suite se retire sans casser le chemin.
 - **Erreurs** écrites sur le bloc même et dans son réglage. Elles n'empêchent ni d'enregistrer ni d'essayer, seulement de mettre en ligne.
+  **Existe** (P5-T11d1), pour les changements en attente : la première erreur du bloc et le nombre des autres, toutes dans son panneau, avec les
+  conseils ; en tête de page, le compte et la liste des blocs à corriger, chacun menant à son bloc. Langues vérifiées : celles de la version
+  désignée, ou français, arabe et anglais avant la première. Si un texte cité de la bibliothèque ne se lit plus, la page dit qu'elle ne sait pas.
+  Le poids de la page publique, lui, n'est vérifié qu'à la relecture (P5-T6).
+- **Couches** : « Montrer : Textes, Traductions, Changements » ajoute une ligne à chaque bloc. **Existe** (P5-T11d2), pour les changements en
+  attente. « Traductions » : dans quelles langues vérifiées un texte du bloc manque, ou ne suit plus l'original (réponses de la bibliothèque), et
+  le compte en tête de page. « Changements » : ce qu'une mise en ligne changerait depuis la version désignée, réponses de la bibliothèque
+  comprises ; le détail est dans le panneau du bloc, et ce qu'aucun bloc ne montre (langues, parcours, blocs retirés) en tête de page.
+  **Prévu** : « Chiffres » (P5-T8).
 - **Aperçu** : le rendu du bouton public, demandé au serveur après chaque geste, dans un cadre isolé ; langue au choix, bloc affiché teinté sur la
   page, « Recommencer ». Il ne crée ni demande ni chiffre. À la fin, il montre ce que l'équipe reçoit. **Existe** (P5-T5b) : le cadre à côté du
   dessin ou de la liste (le panneau du bloc choisi passe devant ; troisième vue sous 960 px), la langue, « Retour au début » ; un texte manquant nomme le bloc à compléter. **Prévu** : rechargé après chaque geste

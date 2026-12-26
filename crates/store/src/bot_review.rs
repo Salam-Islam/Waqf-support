@@ -6,7 +6,7 @@
 //! Un texte stocké qui ne passe plus les règles du jour, autres que la liste des liens, rend le bot illisible (`Corrupt`).
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
-use domain::authz::CanPublishBot;
+use domain::authz::{CanFollowBot, CanPublishBot};
 use domain::bot::graph::risk::{self, Risk, Risks, Shown};
 use domain::bot::graph::second_person::second_person;
 use domain::bot::graph::{BlockKind, Filing, FlowKind, Graph, GraphDraft, ScreensError};
@@ -67,6 +67,20 @@ pub struct Review {
     pub late: Option<Vec<LateTranslation>>,
 }
 
+/// Les traductions en retard de ces réponses ; `None` si leur âge ne se lit pas.
+pub async fn late(
+    conn: &mut PgConnection,
+    responses: &[ResponseId],
+    served: &[Locale],
+) -> Result<Option<Vec<LateTranslation>>, BotStoreError> {
+    let ids: Vec<String> = responses.iter().map(|id| id.as_uuid().to_string()).collect();
+    match responses::late_common(conn, &ids, served).await {
+        Ok(late) => Ok(Some(late)),
+        Err(ResponsesError::Database { code }) => Err(BotStoreError::Database { code }),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Relit les changements en attente avec l'état du jour de la bibliothèque, sans rien écrire.
 pub async fn review(
     conn: &mut PgConnection,
@@ -81,12 +95,8 @@ pub async fn review(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
     let draft = bot::draft(&mut tx).await?.ok_or(BotStoreError::NoDraft)?;
     let (state, cited) = library(&mut tx, draft.graph(), served, allowed).await?;
-    let shown: Vec<String> = cited.iter().filter(|c| !c.texts.is_empty()).map(|c| c.id.as_uuid().to_string()).collect();
-    let late = match responses::late_common(&mut tx, &shown, served).await {
-        Ok(late) => Some(late),
-        Err(ResponsesError::Database { code }) => return Err(BotStoreError::Database { code }),
-        Err(_) => None,
-    };
+    let shown: Vec<ResponseId> = cited.iter().filter(|c| !c.texts.is_empty()).map(|c| c.id).collect();
+    let late = late(&mut tx, &shown, served).await?;
     tx.commit().await?;
     let findings = check_graph(draft.graph(), &state);
     let digest = match content(&draft, &state, cited) {
@@ -95,6 +105,51 @@ pub async fn review(
         Err(error) => return Err(error),
     };
     Ok(Review { revision: draft.revision(), findings, digest, late })
+}
+
+/// Les changements en attente et ce qui y est à corriger, lus dans un même état de la base, pour l'éditeur.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checked {
+    pub draft: GraphDraft,
+    /// La version désignée.
+    pub version: Option<u64>,
+    /// Les siennes, sinon `first`.
+    pub languages: Vec<Locale>,
+    /// `None` : un texte cité de la bibliothèque ne se lit plus ; le bot se montre quand même.
+    pub findings: Option<Vec<GraphFinding>>,
+}
+
+/// `None` : aucun changement en attente. `first` : les langues d'un bot jamais mis en ligne.
+pub async fn check_draft(
+    conn: &mut PgConnection,
+    _: &CanFollowBot,
+    first: &[Locale],
+    allowed: &AllowedLinks,
+) -> Result<Option<Checked>, BotStoreError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let Some(draft) = bot::draft(&mut tx).await? else { return Ok(None) };
+    let designated: Option<(i64, Vec<String>)> = sqlx::query_as(
+        "SELECT v.number, v.languages FROM bot_live l JOIN bot_versions v ON v.number = l.version WHERE l.id = 1",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let version = designated.as_ref().and_then(|(number, _)| u64::try_from(*number).ok());
+    let languages = match designated {
+        Some((_, codes)) => codes
+            .iter()
+            .map(|code| Locale::parse(code))
+            .collect::<Result<_, _>>()
+            .map_err(|_| BotStoreError::Corrupt)?,
+        None => first.to_vec(),
+    };
+    let findings = match library(&mut tx, draft.graph(), &languages, allowed).await {
+        Ok((state, _)) => Some(check_graph(draft.graph(), &state)),
+        Err(BotStoreError::Corrupt) => None,
+        Err(error) => return Err(error),
+    };
+    tx.commit().await?;
+    Ok(Some(Checked { draft, version, languages, findings }))
 }
 
 /// Étiquettes de l'encodage de l'empreinte : le fichier d'échange canonique, une par format. Changer de format ou de mise en

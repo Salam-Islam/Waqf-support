@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use crate::authz::CanIngest;
+use crate::authz::{CanHandleLists, CanIngest};
 use crate::bot::graph::Filed;
 use crate::bot::graph::joined::Joined;
 use crate::bot::graph::trail::Trail;
@@ -227,15 +227,7 @@ impl AdmittedRequest {
     /// Ouvre la demande `id`, puis fixe sa langue si elle est connue, au nom du système. Une demande admise
     /// est la preuve que le formulaire peut ouvrir (`authz`) ; seules des décisions sortent d'ici, jamais la capacité.
     pub fn open(&self, id: ConversationId, now: Timestamp) -> Result<Opening, DomainError> {
-        let opened = decide(&State::NotOpened, Command::Open { cap: CanIngest::for_admitted_request(self), id }, now)?;
-        let state = apply(&State::NotOpened, opened.events())?;
-        let State::Opened(conversation) = state else { return Err(DomainError::NotOpened) };
-        let version = conversation.version();
-        let language = match self.language() {
-            Some(spoken) => language_from_email(*conversation, CanIngest::for_admitted_request(self), spoken, now)?,
-            None => None,
-        };
-        Ok(Opening { opened, version, language })
+        opening(id, || CanIngest::for_admitted_request(self), self.language(), now)
     }
 
     /// Donne la demande que celle-ci vient d'ouvrir à l'agent choisi par la répartition (P1-T13d), au nom du système.
@@ -262,6 +254,57 @@ impl AdmittedRequest {
             }
         }
         Ok(done)
+    }
+}
+
+fn opening(
+    id: ConversationId,
+    cap: impl Fn() -> CanIngest,
+    language: Option<Locale>,
+    now: Timestamp,
+) -> Result<Opening, DomainError> {
+    let opened = decide(&State::NotOpened, Command::Open { cap: cap(), id }, now)?;
+    let state = apply(&State::NotOpened, opened.events())?;
+    let State::Opened(conversation) = state else { return Err(DomainError::NotOpened) };
+    let version = conversation.version();
+    let language = match language {
+        Some(spoken) => language_from_email(*conversation, cap(), spoken, now)?,
+        None => None,
+    };
+    Ok(Opening { opened, version, language })
+}
+
+/// Entrée d'une liste sans demande que l'équipe transforme en demande (P5-T16c3) : seul qui traite les listes en crée. L'adresse
+/// reste déclarée, **non vérifiée**, comme celle du formulaire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListRequest {
+    email: EmailAddress,
+    message: ContactMessage,
+    locale: Locale,
+}
+
+impl ListRequest {
+    /// `texts` : les réponses hors adresse, dans l'ordre du parcours ; elles font le message.
+    pub fn new(_cap: &CanHandleLists, email: &str, texts: &[&str], locale: Locale) -> Result<Self, Refusal> {
+        let (email, message) = (EmailAddress::parse(email)?, ContactMessage::parse(&texts.join("\n\n"))?);
+        Ok(Self { email, message, locale })
+    }
+
+    pub fn email(&self) -> &EmailAddress {
+        &self.email
+    }
+
+    pub fn message(&self) -> &ContactMessage {
+        &self.message
+    }
+
+    pub fn language(&self) -> Option<Locale> {
+        detect("", self.message.as_str(), Some(self.locale.as_str()))
+    }
+
+    /// Ouvre la demande `id` comme le fait le formulaire ; seules des décisions sortent d'ici.
+    pub fn open(&self, id: ConversationId, now: Timestamp) -> Result<Opening, DomainError> {
+        opening(id, || CanIngest::for_list_request(self), self.language(), now)
     }
 }
 

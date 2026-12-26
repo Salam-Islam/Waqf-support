@@ -56,10 +56,13 @@
   bench.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !panel.hidden) close();
   });
-  panel.addEventListener("click", ({ target }) => {
-    const to = target.closest("[data-vers]");
-    if (to) choose(to.dataset.vers, true);
-  });
+  // D'un bloc à l'autre, depuis le panneau ou depuis ce qui est à corriger, en tête de page.
+  for (const list of [panel, byId("a-corriger")]) {
+    list?.addEventListener("click", ({ target }) => {
+      const to = target.closest("[data-vers]");
+      if (to) choose(to.dataset.vers, true);
+    });
+  }
 
   // Vue Plan : modèle « Tree View » (WAI-ARIA), toujours déplié ; un seul arrêt de tabulation.
   const level = (row) => Number(row.dataset.niveau);

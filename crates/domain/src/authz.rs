@@ -3,7 +3,7 @@
 //! être fabriquée sans passer par ces fonctions. Rien ici n'est `Clone` ni `Copy` (relecture de sécurité, M1) :
 //! une capacité vaut pour une commande et ne se garde pas dans un état durable.
 
-use crate::contact_form::AdmittedRequest;
+use crate::contact_form::{AdmittedRequest, ListRequest};
 use crate::ids::AgentId;
 use crate::rights::{Access, Extras, Right};
 use crate::role::Role;
@@ -95,9 +95,10 @@ pub struct CanSeeBot {
     _p: Private,
 }
 
-/// D8 : voir les changements en attente du bot, son historique et sa page de relecture.
+/// D8 : voir les changements en attente du bot, son historique et sa page de relecture ; signaler un texte.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanFollowBot {
+    agent: AgentId,
     _p: Private,
 }
 
@@ -363,6 +364,11 @@ impl CanIngest {
         Self { _p: Private }
     }
 
+    /// Entrée d'une liste devenue demande (P5-T16c3) : `ListRequest` exige lui-même `CanHandleLists`.
+    pub(crate) fn for_list_request(_request: &ListRequest) -> Self {
+        Self { _p: Private }
+    }
+
     /// Geste de la personne qui tient le lien de suivi (P3-T3). Invisible hors de `domain`, comme `for_admitted_request` :
     /// seuls `TrackingToken::receive` et `TrackingToken::disown` s'en servent, et n'en rendent que des décisions.
     pub(crate) fn for_tracking_link(_token: &TrackingToken) -> Self {
@@ -411,6 +417,13 @@ impl CanAssign {
         self.agent
     }
 }
+impl CanFollowBot {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
 impl CanEditBot {
     #[must_use]
     pub fn agent(&self) -> AgentId {
@@ -660,7 +673,7 @@ pub fn can_see_bot(p: &Principal) -> Result<CanSeeBot, Denied> {
 }
 
 pub fn can_follow_bot(p: &Principal) -> Result<CanFollowBot, Denied> {
-    allow(p, Right::FollowBot).map(|()| CanFollowBot { _p: Private })
+    allow(p, Right::FollowBot).map(|()| CanFollowBot { agent: p.agent, _p: Private })
 }
 
 pub fn can_edit_bot(p: &Principal) -> Result<CanEditBot, Denied> {

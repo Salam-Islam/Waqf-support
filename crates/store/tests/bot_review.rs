@@ -368,3 +368,23 @@ async fn ac_p5_t3_review_checks_tags_and_questions() -> R {
     assert_eq!((errors(&asked), asked.digest.is_some()), (vec![], true));
     Ok(())
 }
+
+/// L'éditeur lit le brouillon et ses constats ensemble ; un texte cité illisible n'empêche pas de montrer le bot.
+#[tokio::test]
+async fn ac_p5_t11_check_draft_reads_findings() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let cap = domain::authz::can_follow_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::Agent)?)?;
+    let mut conn = pool.acquire().await?;
+    let first = [loc("fr")?, loc("ar")?];
+    assert_eq!(bot_review::check_draft(&mut conn, &cap, &first, &allowed()?).await?, None);
+    let graph = plan(R2, "Connexion")?;
+    setup(&pool, &graph).await?;
+    let seen = bot_review::check_draft(&mut conn, &cap, &first, &allowed()?).await?.ok_or("brouillon")?;
+    assert_eq!((seen.draft.graph(), seen.version, seen.languages.as_slice()), (graph.graph(), None, first.as_slice()));
+    let review = bot_review::review(&mut conn, &first, &allowed()?).await?;
+    assert_eq!(seen.findings, Some(review.findings));
+    sqlx::query("UPDATE response_revisions SET body = E'\\x01'").execute(&pool).await?;
+    let seen = bot_review::check_draft(&mut conn, &cap, &first, &allowed()?).await?.ok_or("brouillon")?;
+    assert_eq!((seen.draft.graph(), seen.findings), (graph.graph(), None));
+    Ok(())
+}
