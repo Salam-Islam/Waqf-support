@@ -1004,6 +1004,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .reglage-langue { color: var(--encre-3); font-size: var(--t-12); }
 .reglage-texte { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .reglage-texte + .reglage-langue { margin-block-start: var(--u2); }
+.reglage-texte small { color: var(--encre-3); font-size: var(--t-12); }
 .reglage-texte b { font-weight: var(--gras-nom); color: var(--action); }
 .reglage-vide { color: var(--encre-3); }
 /* Aperçu visiteur (P5-T5b), dans la colonne du panneau : le bloc choisi passe devant, « Fermer » rend l'aperçu. */

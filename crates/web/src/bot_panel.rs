@@ -62,7 +62,7 @@ fn wrote(text: String) -> Vec<Said> {
     vec![Said { lang: None, parts: vec![Part::plain(text)], own: true }]
 }
 
-/// Texte d'une réponse tel que le visiteur le lit : un lien montre son libellé.
+/// Texte d'une réponse tel que le visiteur le lit : un lien montre son libellé, et le site où il mène.
 fn written(text: &str) -> Vec<Part> {
     let mut parts: Vec<Part> = Vec::new();
     for (rank, line) in text.split('\n').enumerate() {
@@ -73,7 +73,10 @@ fn written(text: &str) -> Vec<Part> {
             // Une adresse nue n'entre pas dans une réponse (`ResponseText`).
             Inline::Text(text) | Inline::Link(text) => Part::plain(text),
             Inline::Bold(text) => Part { text, look: Look::Bold },
-            Inline::Named { label, url } => Part { text: label, look: Look::Link(url) },
+            Inline::Named { label, url } => {
+                let site = url.split('/').nth(2).unwrap_or_default().to_owned();
+                Part { text: label, look: Look::Link { url, site } }
+            }
         }));
     }
     parts

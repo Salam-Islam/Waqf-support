@@ -106,7 +106,8 @@ async fn seed(pool: &PgPool, author: AgentId) -> R {
     sqlx::query(
         "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, author_id, created_at)
          VALUES ('0190a8f0-0000-7000-8000-00000000000a', 'fr', 1, E'Ouvrez **Mon compte**.\n1. [Lire ici](lien:1)',
-                 '[{\"host\":\"aide.example.org\",\"path\":\"/p\"}]', $1::uuid, now())",
+                 '[{\"host\":\"aide.example.org\",\"path\":\"/p\"}]', $1::uuid, now()),
+                ('0190a8f0-0000-7000-8000-00000000000a', 'ar', 1, 'افتحوا حسابي.', '[]', $1::uuid, now())",
     )
     .bind(&author)
     .execute(pool)
@@ -337,8 +338,8 @@ async fn ac_p5_t5_panel_says_everything_of_a_block() -> R {
             5,
             vec![
                 "Retrouver son accès",
-                "Ouvrez <strong>Mon compte</strong>.\n1. ",
-                r#"1. <a href="https://aide.example.org/p" target="_blank" rel="noopener noreferrer">Lire ici</a>"#,
+                "data-dit>Ouvrez <strong>Mon compte</strong>.\n1. <a href=",
+                r#"1. <a href="https://aide.example.org/p" target="_blank" rel="noopener noreferrer">Lire ici</a> <small dir="ltr">aide.example.org</small></p>"#,
                 r#"<a href="/responses/0190a8f0-0000-7000-8000-00000000000a">"#,
             ],
         ),
@@ -356,12 +357,18 @@ async fn ac_p5_t5_panel_says_everything_of_a_block() -> R {
     }
     assert!(sheet(&html, 9)?.contains(&format!("{fr}Voir la page")), "{html}");
     // La langue de l'écran d'abord, les autres ensuite.
-    for (lang, first, then) in
-        [("fr", "Votre prénom ?</p>", "ما اسمكم؟</p>"), ("ar", "ما اسمكم؟</p>", "Votre prénom ?</p>")]
-    {
+    for (id, lang, first, then) in [
+        (2, "fr", "Votre prénom ?</p>", "ما اسمكم؟</p>"),
+        (2, "ar", "ما اسمكم؟</p>", "Votre prénom ?</p>"),
+        (5, "fr", "Mon compte", "افتحوا حسابي.</p>"),
+        (5, "ar", "افتحوا حسابي.</p>", "Mon compte"),
+    ] {
         let (_, html) = get(&app, "/bot", &cookie, lang).await?;
-        let text = sheet(&html, 2)?.split("reglage-langue").skip(1).collect::<Vec<_>>();
-        assert!(matches!(text.as_slice(), [a, b, ..] if a.contains(first) && b.contains(then)), "{lang} : {text:?}");
+        let text = sheet(&html, id)?.split("reglage-langue").skip(1).collect::<Vec<_>>();
+        assert!(
+            matches!(text.as_slice(), [a, b, ..] if a.contains(first) && b.contains(then)),
+            "{id}, {lang} : {text:?}"
+        );
     }
     assert!(!sheet(&html, 1)?.contains("D’où l’on vient"), "rien ne mène au Début");
     // La vue Plan : le même parcours, un niveau par sortie nommée.

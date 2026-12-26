@@ -60,8 +60,11 @@ pub(crate) enum Look {
     /// Le nom d'une réponse du visiteur, à la place de sa valeur.
     Cited,
     Bold,
-    /// Un lien vers cette adresse.
-    Link(String),
+    /// Un lien ; `site` se lit à côté, et se cherche.
+    Link {
+        url: String,
+        site: String,
+    },
 }
 
 impl Part {

@@ -88,7 +88,6 @@ pre code { padding: 0; }
 em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-underline-offset: .35em; }
 .saut { position: absolute; inset-inline-start: var(--u2); inset-block-start: -5rem; padding: var(--u2) var(--u4); background: var(--papier); }
 .saut:focus { inset-block-start: var(--u2); }
-/* Suivi */
 .echanges { display: grid; gap: var(--u4); margin: var(--u6) 0; padding: 0; list-style: none; }
 .echanges li { padding: var(--u3) var(--u4); border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle); }
 .echanges .nous { background: var(--lettre); }
@@ -117,7 +116,7 @@ h1:has(~ .ecran) { margin: 0; color: var(--encre-2); font-size: 1rem; }
 .choix, .joint ul { display: grid; gap: var(--u2) var(--u4); padding: 0; list-style: none; }
 .choix { display: flex; flex-wrap: wrap; }
 .choix li { flex: 1 0 100%; }
-.choix li:has(.fixe) { flex: none; }
+.choix li:has(.fixe) { flex: 0 1 auto; }
 .choix a { display: block; padding: var(--u2) var(--u4); border: 1px solid var(--trait); border-radius: var(--angle); color: var(--encre); text-decoration: none; }
 .choix a:hover { border-color: var(--action); }
 .choix .fixe { padding-inline: 0; border-color: transparent; color: var(--action); text-decoration: underline; }
