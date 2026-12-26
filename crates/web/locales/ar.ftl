@@ -1715,6 +1715,7 @@ canvas-block-team = مراسلة الفريق
 canvas-block-file = تصنيف الطلب
 canvas-block-link = رابط
 canvas-block-video = فيديو
+canvas-block-image = صورة
 canvas-block-goto = الانتقال إلى مسار فرعي
 canvas-block-end = نهاية المسار الفرعي
 canvas-exit-answered = تمت الإجابة

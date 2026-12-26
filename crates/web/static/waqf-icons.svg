@@ -37,6 +37,7 @@
 <symbol id="block-question" viewBox="0 0 16 16"><path d="M2 4.5h12v7H2z M4.5 6.5v3"/></symbol>
 <symbol id="block-buttons" viewBox="0 0 16 16"><path d="M2.5 3h11v4h-11z M2.5 9h11v4h-11z"/></symbol>
 <symbol id="block-video" viewBox="0 0 16 16"><path d="M2 3.5h12v9H2z M6.8 6l3.2 2-3.2 2z"/></symbol>
+<symbol id="block-image" viewBox="0 0 16 16"><path d="M2 3h12v10H2z M2 11l3.5-3.5 3 3 2-2L14 12 M10.5 5.8v.4"/></symbol>
 <symbol id="block-end" viewBox="0 0 16 16"><path d="M4 14V2.5h8L10 5.5l2 3H4"/></symbol>
 <symbol id="minus" viewBox="0 0 16 16"><path d="M3 8h10"/></symbol>
 </svg>

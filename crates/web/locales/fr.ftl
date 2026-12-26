@@ -1682,6 +1682,7 @@ canvas-block-team = Écrire à l’équipe
 canvas-block-file = Classer la demande
 canvas-block-link = Lien
 canvas-block-video = Vidéo
+canvas-block-image = Image
 canvas-block-goto = Aller à un sous-parcours
 canvas-block-end = Fin du sous-parcours
 canvas-exit-answered = Répondu

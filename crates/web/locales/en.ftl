@@ -1682,6 +1682,7 @@ canvas-block-team = Write to the team
 canvas-block-file = File the request
 canvas-block-link = Link
 canvas-block-video = Video
+canvas-block-image = Image
 canvas-block-goto = Go to a sub-path
 canvas-block-end = End of the sub-path
 canvas-exit-answered = Answered

@@ -74,9 +74,10 @@ const PLAN: &str = r#"{"format":3,"flows":[
     {"id":5,"type":"answer","response":"0190a8f0-0000-7000-8000-00000000000a"},
     {"id":6,"type":"answer","response":"0190a8f0-0000-7000-8000-00000000000b"},
     {"id":7,"type":"go_to","flow":2,"exits":[8,9]},
-    {"id":8,"type":"mark","tag":"0190a8f0-0000-7000-8000-0000000000c1","next":10},
+    {"id":8,"type":"mark","tag":"0190a8f0-0000-7000-8000-0000000000c1","next":15},
     {"id":9,"type":"link","text":{"fr":"Voir la page"},"url":"https://aide.example.org/p","next":10},
-    {"id":10,"type":"team"}]},
+    {"id":10,"type":"team"},
+    {"id":15,"type":"image","text":{"fr":"Écran noir"},"image":"0190a8f0-0000-7000-8000-0000000000d1","next":10}]},
   {"id":2,"name":"Vérifier","kind":"sub","exits":["Réglé","Pas réglé"],"blocks":[
     {"id":11,"type":"start","next":12},
     {"id":12,"type":"buttons","text":{"fr":"Est-ce réglé ?"},"buttons":[{"label":{"fr":"Oui"},"next":13},{"label":{"fr":"Non"},"next":14}]},
@@ -100,7 +101,7 @@ async fn seed(pool: &PgPool, author: AgentId) -> R {
     .await?;
     sqlx::query(
         "INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at)
-         VALUES (1, 3, 0, 15, 3, $1, $2::uuid, now())",
+         VALUES (1, 3, 0, 16, 3, $1, $2::uuid, now())",
     )
     .bind(PLAN)
     .bind(&author)
@@ -146,6 +147,7 @@ async fn ac_p5_t11_draft_drawn_block_by_block() -> R {
         (8, vec!["Classer la demande", "Étiquette : Accès"]),
         (9, vec!["<span>Lien</span>", "Voir la page", r#"dir="ltr">aide.example.org/p</p>"#]),
         (10, vec!["Écrire à l’équipe"]),
+        (15, vec!["<span>Image</span>", "Écran noir"]),
     ] {
         let block = block(&html, id)?;
         for text in wanted {
@@ -156,7 +158,7 @@ async fn ac_p5_t11_draft_drawn_block_by_block() -> R {
     assert!(!block(&html, 3)?.contains("<ul"), "{html}");
     assert!(!block(&html, 10)?.contains("bloc-texte"), "{html}");
     // Un lien par sortie reliée : la deuxième des boutons ne mène nulle part.
-    assert_eq!(html.matches("<path d=\"M").count(), 10, "{html}");
+    assert_eq!(html.matches("<path d=\"M").count(), 11, "{html}");
     Ok(())
 }
 
@@ -192,17 +194,18 @@ async fn ac_p5_t11_block_text_never_markup() -> R {
     seed(&pool, agent).await?;
     let shown = "<img src=x onerror=alert(1)>";
     sqlx::query("UPDATE responses SET title = $1").bind(shown).execute(&pool).await?;
-    let plan = ["Votre prénom ?", "Quel souci ?", "Connexion", "Prénom", "Vérifier", "Réglé", "Voir la page"]
-        .iter()
-        .enumerate()
-        .fold(PLAN.replace(r#","ar":"ما اسمكم؟""#, ""), |plan, (n, text)| {
-            plan.replace(&format!("\"{text}\""), &format!("\"<u>{n}</u>\""))
-        });
+    let plan =
+        ["Votre prénom ?", "Quel souci ?", "Connexion", "Prénom", "Vérifier", "Réglé", "Voir la page", "Écran noir"]
+            .iter()
+            .enumerate()
+            .fold(PLAN.replace(r#","ar":"ما اسمكم؟""#, ""), |plan, (n, text)| {
+                plan.replace(&format!("\"{text}\""), &format!("\"<u>{n}</u>\""))
+            });
     sqlx::query("UPDATE bot_draft SET plan = $1").bind(plan).execute(&pool).await?;
     for lang in ["fr", "ar", "en"] {
         let (status, html) = get(&app, "/bot", &cookie, lang).await?;
         assert_eq!(status, StatusCode::OK);
-        for text in (0..7).map(|n| format!("<u>{n}</u>")).chain([shown.to_owned()]) {
+        for text in (0..8).map(|n| format!("<u>{n}</u>")).chain([shown.to_owned()]) {
             assert!(!html.contains(&text), "balisage actif : {text}");
             let escaped = text.replace('<', "&#60;").replace('>', "&#62;");
             assert!(html.contains(&escaped), "{escaped} absent : {html}");

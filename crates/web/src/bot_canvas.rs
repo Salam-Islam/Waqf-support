@@ -83,6 +83,7 @@ fn face(kind: &BlockKind) -> (&'static str, &'static str) {
         BlockKind::Mark { .. } => ("tag", "canvas-block-file"),
         BlockKind::Link { .. } => ("link", "canvas-block-link"),
         BlockKind::Video { .. } => ("block-video", "canvas-block-video"),
+        BlockKind::Image { .. } => ("block-image", "canvas-block-image"),
         BlockKind::GoTo { .. } => ("pass", "canvas-block-goto"),
         BlockKind::SubEnd { .. } => ("block-end", "canvas-block-end"),
     }
@@ -150,6 +151,10 @@ impl Reader<'_> {
         }
         if let Some((label, _)) = kind.outside() {
             let text = spoken(label, self.tr.lang()).map(|text| text.as_str().to_owned());
+            return text.map_or_else(|| Some(Vec::new()), plain);
+        }
+        if let Some((_, described)) = kind.picture() {
+            let text = spoken(described, self.tr.lang()).map(|text| text.as_str().to_owned());
             return text.map_or_else(|| Some(Vec::new()), plain);
         }
         if let Some(id) = kind.response() {
