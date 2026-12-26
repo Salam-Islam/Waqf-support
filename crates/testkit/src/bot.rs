@@ -1,8 +1,8 @@
 //! Petits graphes du bot pour les tests du stockage (textes inventés).
 
 use domain::bot::graph::{Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphOp};
-use domain::bot::{Label, Message, Texts};
-use domain::{Locale, ResponseId};
+use domain::bot::{Description, Label, Message, Texts};
+use domain::{ArticleImageId, Locale, ResponseId};
 use sqlx::PgPool;
 
 type Fail = Box<dyn std::error::Error>;
@@ -14,6 +14,28 @@ pub fn label(langs: &[Locale], text: &str) -> Result<Texts<Label>, Fail> {
 
 pub fn message(langs: &[Locale], text: &str) -> Result<Texts<Message>, Fail> {
     Ok(Texts::new(langs.iter().map(|l| Ok((*l, Message::parse(text)?))).collect::<Result<_, Fail>>()?)?)
+}
+
+/// Cette image, décrite d'un même texte dans chaque langue donnée.
+pub fn image(langs: &[Locale], id: &str, text: &str, next: u32) -> Result<BlockKind, Fail> {
+    let text = Texts::new(langs.iter().map(|l| Ok((*l, Description::parse(text)?))).collect::<Result<_, Fail>>()?)?;
+    Ok(BlockKind::Image { image: ArticleImageId::parse(id)?, text, next: Some(BlockId::new(next)?) })
+}
+
+/// Une image de la bibliothèque, sa copie `png` prête, envoyée par `author` à `at` (microsecondes).
+pub async fn stored_image(pool: &PgPool, id: &str, author: &str, png: &[u8], at: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO article_images (id, state, png, width, height, author_id, created_at, settled_at)
+         SELECT $1::uuid, 'ready', $2, 3, 2, $3::uuid, t, t
+         FROM (SELECT to_timestamp(0) + $4 * interval '1 microsecond' AS t) AS at",
+    )
+    .bind(id)
+    .bind(png)
+    .bind(author)
+    .bind(at)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Les blocs numérotés à partir de 1 (le premier est le Début), dans le seul parcours par défaut ; compteurs au plus juste.

@@ -12,12 +12,12 @@ use crate::bot::{Label, Message, Piece, Texts};
 use crate::response::{LinkParts, ResponseText};
 use crate::richtext::{self, Inline, Line, authored_blocks};
 use crate::youtube::YouTube;
-use crate::{Locale, ResponseId, limits};
+use crate::{ArticleImageId, Locale, ResponseId, limits};
 
 // Balises écrites autour des textes, en octets au plus : un écran, un paragraphe ou une ligne, un gras, un lien (adresse
 // à part), un bouton du parcours, un bouton fixe, un bouton vers le formulaire et ce qu'il dit du parcours, la place d'une
 // réponse du visiteur, le champ d'une question et ses aides,
-// un bloc Lien ou Vidéo.
+// un bloc Lien ou Vidéo, une image (adresse comprise).
 const VIEW: usize = 272;
 const LINE: usize = 16;
 const BOLD: usize = 17;
@@ -28,6 +28,7 @@ const FORM: usize = 96;
 const CITE: usize = 40;
 const ASK: usize = 900;
 const OUTSIDE: usize = 128;
+const IMAGE: usize = 160;
 
 /// Morceau d'un texte à montrer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,11 +109,13 @@ pub enum Said {
     /// Le libellé, et le site où il mène.
     Link(String, LinkParts),
     Video(String, YouTube),
+    /// L'image, et ce qu'elle dit à qui ne la voit pas.
+    Image(ArticleImageId, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
-    /// Messages, liens et vidéos traversés pour arriver ici, dans l'ordre.
+    /// Messages, liens, vidéos et images traversés pour arriver ici, dans l'ordre.
     pub said: Vec<Said>,
     pub body: Body,
     pub choices: Vec<(Choice, Go)>,
@@ -142,7 +145,7 @@ pub enum ScreensError {
     /// Texte absent dans cette langue, réponse de la bibliothèque absente, ou citation d'une question qui n'existe pas.
     #[error("bloc {0:?} impossible à montrer")]
     Unshowable(BlockId),
-    /// Plus de `BOT_TABLE_MAX_BYTES`.
+    /// Plus de `BOT_TABLE_MAX_BYTES`, ou de `BOT_SCREEN_IMAGES_MAX` images avec un même écran.
     #[error("parcours trop lourd pour une page")]
     TooLarge,
 }
@@ -223,7 +226,8 @@ pub fn screens<'a>(
         }
         let view = View { said, body, choices };
         weight += weigh(&view);
-        if weight > limits::BOT_TABLE_MAX_BYTES {
+        let images = view.said.iter().filter(|said| matches!(said, Said::Image(..))).count();
+        if weight > limits::BOT_TABLE_MAX_BYTES || images > limits::BOT_SCREEN_IMAGES_MAX {
             return Err(ScreensError::TooLarge);
         }
         views.push(view);
@@ -247,7 +251,7 @@ fn phrase(blocks: &BTreeMap<BlockId, &Block>, text: &Texts<Message>, locale: Loc
 /// Un bloc traversé qui se montre avec l'écran qui suit.
 fn shows(kind: &BlockKind) -> bool {
     match kind {
-        BlockKind::Message { .. } | BlockKind::Link { .. } | BlockKind::Video { .. } => true,
+        BlockKind::Message { .. } | BlockKind::Link { .. } | BlockKind::Video { .. } | BlockKind::Image { .. } => true,
         BlockKind::Start { .. }
         | BlockKind::Buttons { .. }
         | BlockKind::Answer(_)
@@ -266,6 +270,7 @@ fn said(blocks: &BTreeMap<BlockId, &Block>, id: BlockId, locale: Locale) -> Opti
         BlockKind::Message { text, .. } => phrase(blocks, text, locale).map(Said::Text),
         BlockKind::Link { text, to, .. } => Some(Said::Link(label(text)?, to.clone())),
         BlockKind::Video { title, video, .. } => Some(Said::Video(label(title)?, video.clone())),
+        BlockKind::Image { image, text, .. } => Some(Said::Image(*image, text.get(&locale)?.as_str().to_owned())),
         BlockKind::Start { .. }
         | BlockKind::Buttons { .. }
         | BlockKind::Answer(_)
@@ -301,6 +306,7 @@ fn body<'a>(
         | BlockKind::Mark { .. }
         | BlockKind::Link { .. }
         | BlockKind::Video { .. }
+        | BlockKind::Image { .. }
         | BlockKind::GoTo { .. }
         | BlockKind::SubEnd { .. } => None,
     }
@@ -358,6 +364,7 @@ fn weigh(view: &View) -> usize {
         Said::Video(title, video) => {
             OUTSIDE + written(title) + video.url().len() + video.clock().map_or(0, |c| c.len())
         }
+        Said::Image(_, text) => IMAGE + written(text),
     };
     VIEW + view.said.iter().map(said).sum::<usize>() + body + view.choices.iter().map(choice).sum::<usize>()
 }
@@ -402,6 +409,10 @@ mod tests {
                 Said::Text(says("Bien")),
                 Said::Link("L'aide".to_owned(), LinkParts::parse("https://a.org/b").unwrap()),
                 Said::Video("Voir".to_owned(), YouTube::parse("https://youtu.be/dQw4w9_Wg-Q?t=90").unwrap()),
+                Said::Image(
+                    ArticleImageId::parse("0193b5f0-0000-7000-8000-0000000000c1").unwrap(),
+                    "Écran \"noir\"".to_owned(),
+                ),
             ],
             body: Body::Buttons(says("Quoi")),
             choices: vec![
@@ -412,6 +423,9 @@ mod tests {
             ],
         };
         let choices = (48 + 3) + (48 + 2 + 96) + 96 + (96 + 96);
-        assert_eq!(weigh(&view), 272 + (16 + 4) + (128 + 10 + 15 + 5) + (128 + 4 + 49 + 4) + 4 + choices);
+        assert_eq!(
+            weigh(&view),
+            272 + (16 + 4) + (128 + 10 + 15 + 5) + (128 + 4 + 49 + 4) + (160 + 11 + 2 * 5) + 4 + choices
+        );
     }
 }

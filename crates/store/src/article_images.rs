@@ -1,15 +1,17 @@
-//! Images du centre d'aide (P4-T1e, SPEC F-KB-1), en base (migration 0107). Une image envoyée attend sa copie, faite par
+//! Images du centre d'aide et du bot (P4-T1e, P5-T15f, SPEC F-KB-1 et F-BOT-15), en base (migrations 0107 et 0143). Une image envoyée attend sa copie, faite par
 //! la tâche `jobs::article_images` ; l'original est alors effacé et seule la copie est servie. Le public ne reçoit que les
-//! images d'une version en ligne ; publier lie les images citées à la version, et la base refuse ensuite de les effacer.
+//! images d'un article en ligne ou du bot en marche ; publier lie les images citées à la version, et la base refuse
+//! ensuite de les effacer.
 
 use domain::article::{ArticleBody, ArticleVersion};
 use domain::article_image::{ArticleImageFile, ImageCopy, Refusal, cited};
 use domain::audit::{AuditTarget, AuditValue};
-use domain::authz::CanEditHelpCenter;
+use domain::authz::CanAddImages;
 use domain::{ArticleId, ArticleImageId, Timestamp, limits};
 use sqlx::{Connection, PgConnection, PgPool};
 
 use crate::articles::{ArticlesError, record, room};
+use crate::bot_live;
 use crate::conversation::RepoError;
 
 /// Où en est une image, pour son auteur.
@@ -23,7 +25,7 @@ pub enum ImageState {
 /// Range une image envoyée (`article_image.added`) ; sa copie suit en tâche de fond. `TooMany` : la place manque.
 pub async fn add(
     conn: &mut PgConnection,
-    editor: &CanEditHelpCenter,
+    editor: &CanAddImages,
     file: &ArticleImageFile,
     now: Timestamp,
 ) -> Result<ArticleImageId, ArticlesError> {
@@ -66,7 +68,7 @@ type StateRow = (String, Option<i32>, Option<i32>, Option<String>);
 /// `None` : image inconnue ou effacée.
 pub async fn state(
     conn: &mut PgConnection,
-    _editor: &CanEditHelpCenter,
+    _editor: &CanAddImages,
     id: ArticleImageId,
 ) -> Result<Option<ImageState>, ArticlesError> {
     let row: Option<StateRow> =
@@ -86,7 +88,7 @@ pub async fn state(
 /// La copie PNG, pour l'aperçu d'un brouillon ; `None` tant qu'elle n'est pas prête.
 pub async fn for_editor(
     conn: &mut PgConnection,
-    _editor: &CanEditHelpCenter,
+    _editor: &CanAddImages,
     id: ArticleImageId,
 ) -> Result<Option<Vec<u8>>, ArticlesError> {
     let png: Option<Option<Vec<u8>>> = sqlx::query_scalar("SELECT png FROM article_images WHERE id = $1::uuid")
@@ -96,38 +98,58 @@ pub async fn for_editor(
     Ok(png.flatten())
 }
 
-/// Le public voit-il cette image ? Seulement si une version en ligne, dans sa période de validité à `now`, la cite :
-/// dépublier l'article la cache. La copie n'est pas lue.
-pub async fn is_public(conn: &mut PgConnection, id: ArticleImageId, now: Timestamp) -> Result<bool, ArticlesError> {
-    Ok(public(conn, id, now, false).await?.is_some())
+/// Ce que ce serveur montre au public, d'après sa configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Open {
+    /// Le centre d'aide.
+    pub help: bool,
+    /// Le bot rangé en base (pas le bot d'exemple).
+    pub bot: bool,
+}
+
+/// Le public voit-il cette image ? Seulement si un article en ligne, dans sa période de validité à `now`, ou la version
+/// du bot en marche la montre : dépublier l'article ou arrêter le bot la cache. La copie n'est pas lue.
+pub async fn is_public(
+    conn: &mut PgConnection,
+    id: ArticleImageId,
+    open: Open,
+    now: Timestamp,
+) -> Result<bool, ArticlesError> {
+    Ok(public(conn, id, open, now, false).await?.is_some())
 }
 
 /// La copie PNG, pour le public, sous la même règle que [`is_public`].
 pub async fn for_public(
     conn: &mut PgConnection,
     id: ArticleImageId,
+    open: Open,
     now: Timestamp,
 ) -> Result<Option<Vec<u8>>, ArticlesError> {
-    Ok(public(conn, id, now, true).await?.flatten())
+    Ok(public(conn, id, open, now, true).await?.flatten())
 }
 
 async fn public(
     conn: &mut PgConnection,
     id: ArticleImageId,
+    open: Open,
     now: Timestamp,
     read: bool,
 ) -> Result<Option<Option<Vec<u8>>>, ArticlesError> {
+    let running = if open.bot { bot_live::pointer(conn).await? } else { None };
     Ok(sqlx::query_scalar(
-        "SELECT CASE WHEN $3 THEN png END FROM article_images i WHERE id = $1::uuid AND png IS NOT NULL AND EXISTS (
+        "SELECT CASE WHEN $3 THEN png END FROM article_images i WHERE id = $1::uuid AND png IS NOT NULL AND ($4 AND EXISTS (
            SELECT 1 FROM article_version_images l JOIN articles a ON a.id = l.article_id AND a.live_version = l.number
              JOIN article_versions v ON v.article_id = l.article_id AND v.number = l.number
            WHERE l.image_id = i.id
              AND (v.valid_from IS NULL OR v.valid_from <= 'epoch'::timestamptz + $2 * interval '1 microsecond')
-             AND (v.valid_until IS NULL OR v.valid_until > 'epoch'::timestamptz + $2 * interval '1 microsecond'))",
+             AND (v.valid_until IS NULL OR v.valid_until > 'epoch'::timestamptz + $2 * interval '1 microsecond'))
+           OR EXISTS (SELECT 1 FROM bot_version_images b WHERE b.image_id = i.id AND b.version = $5))",
     )
     .bind(id.as_uuid().to_string())
     .bind(now.as_unix_micros())
     .bind(read)
+    .bind(open.help)
+    .bind(running.map(|bot| bot.version()))
     .fetch_optional(conn)
     .await?)
 }
@@ -152,19 +174,25 @@ pub(crate) async fn link(
     if usize::try_from(linked.rows_affected()) == Ok(images.len()) { Ok(()) } else { Err(ArticlesError::Image) }
 }
 
-/// Efface au plus `ARTICLE_IMAGE_PURGE_BATCH_MAX` images que ni une version ni une copie de travail ne citent,
-/// `ARTICLE_IMAGE_UNUSED_AFTER` après leur envoi ; rend leur nombre. Une image publiée au même moment fait échouer le
+/// Efface au plus `ARTICLE_IMAGE_PURGE_BATCH_MAX` images que rien ne cite (version ou copie de travail d'un
+/// article ; version du bot, ses changements en attente ou un geste encore annulable), `ARTICLE_IMAGE_UNUSED_AFTER` après leur envoi ; rend leur nombre. Une image publiée au même moment fait échouer le
 /// passage (clé étrangère) : rien n'est effacé, le suivant ne la voit plus. Un brouillon enregistré au même moment peut
 /// perdre son image : la publication le verra.
 pub async fn purge_unused(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
     let before = now.checked_sub(limits::ARTICLE_IMAGE_UNUSED_AFTER).map_err(|_| RepoError::Corrupt)?;
     let done = sqlx::query(
-        "DELETE FROM article_images WHERE id IN (
+        r#"WITH bot AS MATERIALIZED (
+           SELECT DISTINCT cited[1] AS id
+           FROM (SELECT plan FROM bot_draft UNION ALL SELECT previous FROM bot_draft_ops) AS p (plan),
+                regexp_matches(p.plan, '"image": "([0-9a-f-]{36})"', 'g') AS cited)
+         DELETE FROM article_images WHERE id IN (
            SELECT id FROM article_images i
            WHERE created_at <= 'epoch'::timestamptz + $1 * interval '1 microsecond'
              AND NOT EXISTS (SELECT 1 FROM article_version_images v WHERE v.image_id = i.id)
+             AND NOT EXISTS (SELECT 1 FROM bot_version_images v WHERE v.image_id = i.id)
+             AND NOT EXISTS (SELECT 1 FROM bot WHERE bot.id = i.id::text)
              AND NOT EXISTS (SELECT 1 FROM articles a WHERE strpos(a.body_md, '/media/' || i.id::text) > 0)
-           ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)",
+           ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)"#,
     )
     .bind(before.as_unix_micros())
     .bind(i64::from(limits::ARTICLE_IMAGE_PURGE_BATCH_MAX))

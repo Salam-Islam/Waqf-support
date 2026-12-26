@@ -897,8 +897,9 @@ CREATE INDEX ON outbound_emails (message_id);
 --                    refusée ne change plus (déclencheur). app_rw : SELECT, INSERT, DELETE, UPDATE sauf auteur et date d'envoi.
 -- article_version_images : (article_id, number, image_id) PK, écrites avec la version. [DB] clé étrangère : l'image d'une version,
 --                    visible ou non, ne s'efface pas. app_rw : SELECT, INSERT seulement. app_ro : aucun droit sur les deux.
--- [DOM] Au plus 20 images par article, 1 000 images et 2 Gio en tout ; 3 essais de copie sans réponse, puis `unreadable` ; une image
--- que rien ne cite est effacée 30 jours après son envoi (`purge_unused`). Aucune donnée d'un contact : l'effacement ne les touche pas.
+-- [DOM] Au plus 20 images par article, 1 000 images et 2 Gio en tout, bot compris (P5-T15f) ; 3 essais de copie sans réponse, puis `unreadable` ; une image
+-- que rien ne cite (ni article, ni version, changement en attente ou geste annulable du bot) est effacée 30 jours après son envoi
+-- (`purge_unused`). Aucune donnée d'un contact : l'effacement ne les touche pas.
 -- État : Prévu (P4-T3). Aucune migration ne la crée.
 ALTER TABLE articles ADD intercom_id text UNIQUE;  -- pour les redirections 301
 
@@ -982,6 +983,9 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 (conversation_id, rank 1 à 5) ; version → bot_versions (NULL : inconnue) ; question (numéro du bloc, une fois
 --                 par demande) ; verified (jamais sans version) ; value (≤ 1000). L'intitulé se lit dans la version. app_rw :
 --                 SELECT, INSERT (pas pour un contact effacé), DELETE (pour un contact effacé seulement). app_ro : rien.
+-- 0143 (P5-T15f, `store::bot_review`) : bot_version_images, (version, image_id) PK, écrites avec la version ; image_id →
+--                 article_images [DB] : l'image d'une version ne s'efface pas. app_rw : SELECT, INSERT, DELETE (déclencheur
+--                 bot_version_images_kept : version caviardée seulement ; tout rôle sauf migrator et superutilisateur). app_ro : rien.
 
 -- État : Existe (migration 0116, P4-T2c, `store::article_feedback`) :
 -- article_feedback : id bigint croissant, (article_id, version_number) → article_versions (la version en ligne à l'envoi),

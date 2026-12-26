@@ -116,6 +116,10 @@ impl From<sqlx::Error> for BotStoreError {
         if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("40001") {
             return Self::Busy;
         }
+        // Image effacée pendant la mise en ligne : la relecture la dira « à remettre ».
+        if error.as_database_error().and_then(|e| e.constraint()) == Some("bot_version_images_image_id_fkey") {
+            return Self::NotReady;
+        }
         Self::Database { code: error.as_database_error().and_then(|e| e.code()).map(|code| code.into_owned()) }
     }
 }

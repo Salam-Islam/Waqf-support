@@ -7,12 +7,12 @@ use domain::bot::graph::{
     AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Filing, Flow, FlowId, FlowKind, Graph,
     GraphDraft, GraphError, PathPrefix, Screens, ScreensError, Skip, Trigger, from_outline, screens,
 };
-use domain::bot::{Label, Message, Texts};
+use domain::bot::{Description, Label, Message, Texts};
 use domain::catalogue::CatalogueCode;
 use domain::conversation::Priority;
 use domain::response::{AllowedLinks, LinkParts, ResponseError};
 use domain::youtube::YouTube;
-use domain::{Locale, ResponseId, TagId, limits};
+use domain::{ArticleImageId, Locale, ResponseId, TagId, limits};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -146,6 +146,8 @@ struct BlockFile {
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     url: Given<String>,
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    image: Given<String>,
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     flow: Given<u32>,
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     exits: Given<Vec<Option<u32>>>,
@@ -168,6 +170,8 @@ enum Sort {
     Mark,
     Link,
     Video,
+    /// L'image elle-même reste dans la bibliothèque : le fichier n'en porte que le numéro.
+    Image,
     GoTo,
     SubEnd,
 }
@@ -338,6 +342,7 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
         ("product", file.product.is_some()),
         ("priority", file.priority.is_some()),
         ("url", file.url.is_some()),
+        ("image", file.image.is_some()),
         ("flow", file.flow.is_some()),
         ("exits", file.exits.is_some()),
         ("exit", file.exit.is_some()),
@@ -350,8 +355,9 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
         Sort::AskId if old => &["prompt", "received", "skipped"],
         Sort::Question if !old => &["name", "answer", "text", "fallback", "received", "skipped"],
         Sort::Link | Sort::Video if !old => &["next", "text", "url"],
+        Sort::Image if !old => &["next", "text", "image"],
         Sort::Mark if !old => &["next", "tag", "product", "priority"],
-        Sort::AskId | Sort::Question | Sort::Link | Sort::Video => return Err(FormatError::Fields),
+        Sort::AskId | Sort::Question | Sort::Link | Sort::Video | Sort::Image => return Err(FormatError::Fields),
         Sort::Team => &[],
         Sort::Mark => &["next", "tag"],
         Sort::GoTo => &["flow", "exits"],
@@ -415,6 +421,10 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
             let video = YouTube::parse(&url).filter(|video| video.url() == url).ok_or(FormatError::Address)?;
             BlockKind::Video { title, video, next }
         }
+        Sort::Image => {
+            let (image, text) = (image_id(&need(file.image)?)?, texts(need(file.text)?, Description::parse)?);
+            BlockKind::Image { image, text, next }
+        }
         Sort::GoTo => BlockKind::GoTo {
             flow: FlowId::new(need(file.flow)?).map_err(invalid)?,
             exits: need(file.exits)?.into_iter().map(link).collect::<Result<_, _>>()?,
@@ -426,6 +436,11 @@ fn block(file: BlockFile, old: bool) -> Result<Block, FormatError> {
 
 fn tag_id(tag: &str) -> Result<TagId, FormatError> {
     TagId::parse(tag).ok().filter(|t| t.as_uuid().hyphenated().to_string() == tag).ok_or(FormatError::Tag)
+}
+
+fn image_id(image: &str) -> Result<ArticleImageId, FormatError> {
+    let same = |id: &ArticleImageId| id.as_uuid().hyphenated().to_string() == image;
+    ArticleImageId::parse(image).ok().filter(same).ok_or(FormatError::Image)
 }
 
 fn answer_kind(file: &AnswerFile) -> AnswerKind {
@@ -541,6 +556,7 @@ fn block_file(block: &Block) -> BlockFile {
         product: None,
         priority: None,
         url: None,
+        image: None,
         flow: None,
         exits: None,
         exit: None,
@@ -583,6 +599,10 @@ fn block_file(block: &Block) -> BlockFile {
         BlockKind::Video { title, video, next } => {
             (file.sort, file.next) = (Sort::Video, id(*next));
             (file.text, file.url) = (Some(Some(pairs(title))), some(video.url()));
+        }
+        BlockKind::Image { image, text, next } => {
+            (file.sort, file.next) = (Sort::Image, id(*next));
+            (file.text, file.image) = (Some(Some(pairs(text))), some(image.as_uuid().hyphenated().to_string()));
         }
         BlockKind::GoTo { flow, exits } => {
             file.sort = Sort::GoTo;

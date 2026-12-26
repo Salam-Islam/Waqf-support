@@ -5,6 +5,7 @@
 //! Deux sources : le bot d'exemple du dépôt, écrit dans le binaire et servi sans base, ou la version en marche (P5-T4b),
 //! contrôlée comme au démarrage.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use askama::Template;
@@ -12,6 +13,7 @@ use axum::extract::State;
 use axum::http::header::{CONTENT_SECURITY_POLICY, REFERRER_POLICY};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
+use domain::article_image::address;
 use domain::bot::Label;
 use domain::bot::graph::trail::{Trail, VersionMark};
 use domain::bot::graph::walk::{Origin, Visit, choose};
@@ -21,7 +23,7 @@ use domain::bot::graph::{
 };
 use domain::response::AllowedLinks;
 use domain::richtext::{Block, Inline};
-use domain::{Locale, Timestamp, limits};
+use domain::{ArticleImageId, Locale, Timestamp, limits};
 use kb::bot_format::{GraphExchange, read_graph};
 use sqlx::PgPool;
 use store::bot_live::{self, Pointer};
@@ -50,7 +52,11 @@ pub(crate) struct Bot {
     pages: Vec<(FlowId, Locale, Screens)>,
     /// Désigne la version en marche dans le lien vers le formulaire ; `None` : bot d'exemple.
     mark: Option<VersionMark>,
+    sizes: Sizes,
 }
+
+/// Largeur et hauteur des images : leur place est réservée, aucun bouton ne bouge sous le doigt quand elles arrivent.
+type Sizes = BTreeMap<ArticleImageId, (i32, i32)>;
 
 impl Bot {
     /// Tout ou rien : un seul parcours impossible à montrer refuse le bot.
@@ -64,7 +70,7 @@ impl Bot {
                 pages.push((flow.id, *locale, exchange.screens(flow.id, locale)?));
             }
         }
-        Ok(Self { graph, languages, pages, mark })
+        Ok(Self { graph, languages, pages, mark, sizes: Sizes::new() })
     }
 
     fn speaks(&self, code: &str) -> bool {
@@ -153,8 +159,10 @@ async fn loaded(
     let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
     let running = bot_live::load_running(&mut conn, &mut reader, links, now).await.map_err(|e| e.to_string())?;
     let Some(running) = running else { return Ok(None) };
-    let made =
-        move || Bot::new(&running.exchange, &running.languages, Some(running.mark)).map(|bot| (running.pointer, bot));
+    let made = move || {
+        Bot::new(&running.exchange, &running.languages, Some(running.mark))
+            .map(|bot| (running.pointer, Bot { sizes: running.sizes, ..bot }))
+    };
     let made = tokio::task::spawn_blocking(made).await.map_err(|_| "écrans non calculés")?;
     made.map(Some).map_err(|e| e.to_string())
 }
@@ -169,6 +177,7 @@ struct Page<'a> {
     /// `None` : langue non servie, la personne en choisit une autre.
     screens: Option<&'a Screens>,
     mark: Option<VersionMark>,
+    sizes: &'a Sizes,
     /// `None` : démonstration, ou langue non servie.
     form: Option<Form<'a>>,
 }
@@ -185,6 +194,14 @@ impl Page<'_> {
         }
     }
 
+    fn picture(&self, image: &ArticleImageId) -> String {
+        address(*image)
+    }
+
+    fn size(&self, image: &ArticleImageId) -> Option<(i32, i32)> {
+        self.sizes.get(image).copied()
+    }
+
     /// Le zéro de chaque écriture de chiffres que le domaine lit.
     fn zeros(&self) -> String {
         DIGIT_ZEROS.iter().collect()
@@ -199,6 +216,13 @@ impl Page<'_> {
     fn ordered<'s>(&self, screens: &'s Screens) -> impl Iterator<Item = (usize, &'s View)> {
         screens.views().iter().enumerate().skip(1).chain(screens.views().iter().enumerate().take(1))
     }
+}
+
+/// La même CSP, avec en plus les images servies par l'outil (ADR 0027).
+fn with_images(policy: &HeaderValue) -> HeaderValue {
+    let open = policy.to_str().map(|policy| policy.replacen("img-src data:", "img-src 'self' data:", 1));
+    // Illisible (jamais) : la règle fermée, et l'image ne se montre pas.
+    open.ok().and_then(|open| HeaderValue::from_str(&open).ok()).unwrap_or_else(|| policy.clone())
 }
 
 /// Ce que l'adresse dit de la visite, déclaré par le visiteur : il choisit un parcours, jamais un droit.
@@ -275,7 +299,11 @@ pub(crate) async fn page(State(state): State<AppState>, uri: Uri, headers: Heade
     };
     // Le formulaire appelle l'outil ; sans lui, la page n'appelle rien.
     let policy = if form.is_some() { desk.frame_policy() } else { desk.home_policy() };
-    let mut response = no_store(render(&Page { tr, languages, asked: &asked, screens, mark: bot.mark, form }));
+    let said = screens.map_or(&[][..], Screens::views).iter().flat_map(|view| &view.said);
+    let images = said.into_iter().any(|said| matches!(said, Said::Image(..)));
+    let policy = if images { with_images(&policy) } else { policy };
+    let mut response =
+        no_store(render(&Page { tr, languages, asked: &asked, screens, mark: bot.mark, sizes: &bot.sizes, form }));
     let own = response.headers_mut();
     own.insert(CONTENT_SECURITY_POLICY, policy);
     own.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
@@ -303,7 +331,8 @@ mod tests {
         let asked = Asked { page: None, channel: Channel::Site, demo: false };
         let tr = i18n::I18n::load()?;
         let tr = tr.of_address("fr");
-        let html = Page { tr, languages: vec![], asked: &asked, screens, mark: None, form: None }.render()?;
+        let html = Page { tr, languages: vec![], asked: &asked, screens, mark: None, sizes: &bot.sizes, form: None }
+            .render()?;
         let to = r#"" target="_blank" rel="noopener noreferrer">"#;
         let shown = [
             ("https://example.org/aide/a", "Lire &#60;l&#39;aide&#62;", "example.org"),
@@ -318,6 +347,36 @@ mod tests {
         for (line, (url, text, _)) in lines.iter().zip(shown) {
             assert!(line.len() - url.len() - text.len() <= 128, "{line}");
         }
+        Ok(())
+    }
+
+    /// P5-T15f : une image se lit à son écran seulement, avec sa description, et tient dans ce que compte le domaine.
+    #[test]
+    fn ac_p5_t15_image_written_lazily_with_its_description() -> Result<(), Box<dyn std::error::Error>> {
+        const IMAGE: &str = "0193b5f0-0000-7000-8000-0000000000c1";
+        let file = format!(
+            r#"{{"format":3,"flows":[{{"id":1,"name":"A","kind":"default","blocks":[{{"id":1,"type":"start","next":2}},
+            {{"id":2,"type":"image","text":{{"fr":"Écran \"noir\""}},"image":"{IMAGE}","next":3}},
+            {{"id":3,"type":"team"}}]}}],"responses":[]}}"#
+        );
+        let exchange = read_graph(file.as_bytes(), &AllowedLinks::default(), &Label::parse("Essai")?)
+            .map_err(|e| format!("{e:?}"))?;
+        let locale = Locale::parse("fr")?;
+        let bot = Bot::new(&exchange, &[locale], None)?;
+        let sizes = Sizes::from([(ArticleImageId::parse(IMAGE)?, (12_000, 10_000))]);
+        let bot = Bot { sizes, ..bot };
+        let screens = bot.screens(&Visit { channel: Channel::Site, page: None, locale });
+        let asked = Asked { page: None, channel: Channel::Site, demo: false };
+        let tr = i18n::I18n::load()?;
+        let tr = tr.of_address("fr");
+        let html = Page { tr, languages: vec![], asked: &asked, screens, mark: None, sizes: &bot.sizes, form: None }
+            .render()?;
+        let text = "Écran &#34;noir&#34;";
+        let line = format!(
+            r#"<p><img src="/media/{IMAGE}" alt="{text}" width="12000" height="10000" loading="lazy" decoding="async"></p>"#
+        );
+        assert!(html.contains(&line), "{html}");
+        assert!(line.len() - text.len() <= 160, "{line}");
         Ok(())
     }
 
@@ -344,13 +403,15 @@ mod tests {
                 _ => {}
             }
         }
-        // Avant le premier écran, un lien et une vidéo : libellé et adresse à échapper.
+        // Avant le premier écran, un lien, une vidéo et une image : libellé, adresse et description à échapper.
         let blocks = json.pointer_mut("/flows/0/blocks").and_then(|b| b.as_array_mut()).ok_or("blocs")?;
         let next = std::mem::replace(blocks.first_mut().ok_or("début")?.get_mut("next").ok_or("suite")?, 901.into());
         let text = serde_json::json!({ "fr": short, "ar": "نعم", "en": "Yes" });
         blocks.push(serde_json::json!({ "id": 901, "type": "link", "text": text, "url": "https://example.org/aide/a", "next": 902 }));
-        blocks.push(serde_json::json!({ "id": 902, "type": "video", "text": text, "next": next,
+        blocks.push(serde_json::json!({ "id": 902, "type": "video", "text": text, "next": 903,
             "url": "https://www.youtube.com/watch?v=dQw4w9_Wg-Q&t=3723s" }));
+        blocks.push(serde_json::json!({ "id": 903, "type": "image", "text": text, "next": next,
+            "image": "0193b5f0-0000-7000-8000-0000000000c1" }));
         *json.pointer_mut("/responses/0/texts/fr").ok_or("réponse")? = rich.into();
         let links = AllowedLinks::parse(&["example.org/aide"])?;
         for bytes in [EXAMPLE.to_vec(), serde_json::to_vec(&json)?] {
@@ -367,6 +428,7 @@ mod tests {
                     asked: &asked,
                     screens: Some(screens),
                     mark: bot.mark,
+                    sizes: &bot.sizes,
                     form: None,
                 }
                 .render()?;
@@ -389,9 +451,16 @@ mod tests {
                 let asked = Asked { page: None, channel: Channel::Site, demo: false };
                 let tr = i18n::I18n::load()?;
                 let tr = tr.of_address(code);
-                let html =
-                    Page { tr, languages: vec![], asked: &asked, screens: Some(screens), mark: None, form: None }
-                        .render()?;
+                let html = Page {
+                    tr,
+                    languages: vec![],
+                    asked: &asked,
+                    screens: Some(screens),
+                    mark: None,
+                    sizes: &bot.sizes,
+                    form: None,
+                }
+                .render()?;
                 let field = html
                     .split(r#"<div class="champ saisie" hidden>"#)
                     .skip(1)

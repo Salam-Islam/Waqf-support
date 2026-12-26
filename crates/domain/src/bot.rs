@@ -105,6 +105,16 @@ fn no_contact_details(text: &str) -> Result<(), BotError> {
     Ok(check_contact_details(&folded)?)
 }
 
+/// Une ligne sans coordonnées ni citation : `{{12}}` s'y afficherait telle quelle.
+fn plain_line(input: &str, max_chars: usize) -> Result<String, BotError> {
+    let text = one_line(input, max_chars)?;
+    if text.contains("{{") {
+        return Err(BotError::Reference);
+    }
+    no_contact_details(&text)?;
+    Ok(text)
+}
+
 /// Texte d'un bouton (thème ou sujet), sur une ligne.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Label(String);
@@ -117,13 +127,21 @@ impl Label {
         Self(String::new())
     }
     pub fn parse(input: &str) -> Result<Self, BotError> {
-        let text = one_line(input, limits::BOT_LABEL_MAX_CHARS)?;
-        // Un bouton ne cite rien : une citation s'y afficherait telle quelle.
-        if text.contains("{{") {
-            return Err(BotError::Reference);
-        }
-        no_contact_details(&text)?;
-        Ok(Self(text))
+        plain_line(input, limits::BOT_LABEL_MAX_CHARS).map(Self)
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Ce que dit une image à qui ne la voit pas (texte de remplacement), sur une ligne ; mêmes refus qu'un [`Label`], et la
+/// longueur admise pour l'image d'un article.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Description(String);
+
+impl Description {
+    pub fn parse(input: &str) -> Result<Self, BotError> {
+        plain_line(input, limits::ARTICLE_IMAGE_TEXT_MAX_CHARS).map(Self)
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -207,6 +225,12 @@ impl Message {
 }
 
 impl AsRef<str> for Label {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for Description {
     fn as_ref(&self) -> &str {
         &self.0
     }

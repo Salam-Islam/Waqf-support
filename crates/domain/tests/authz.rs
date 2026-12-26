@@ -308,6 +308,23 @@ fn ac_p1_t12_shared_responses_cap_says_who_administers() -> TestResult {
     Ok(())
 }
 
+/// P5-T15f : envoyer une image demande D13 (centre d'aide) ou D10 (bot) ; aucun autre droit en plus n'y suffit.
+#[test]
+fn ac_p5_t15_images_added_by_help_or_bot_editors() -> TestResult {
+    for role in Role::ALL {
+        let expected = matches!(role, Role::Admin | Role::Owner | Role::KbEditor);
+        assert_eq!(authz::can_add_images(&active(3, role)?).is_ok(), expected, "{role:?}");
+    }
+    for bits in 0..=u8::MAX {
+        let extras = extras_of(bits);
+        let Ok(p) = Principal::new(agent(3)?, Role::Agent, extras, AccountState::Active) else { continue };
+        let either = extras.contains(Extra::EditBot) || extras.contains(Extra::EditHelpCenter);
+        let expected = if either { Ok(agent(3)?) } else { Err(Denied::Role) };
+        assert_eq!(authz::can_add_images(&p).map(|c| c.agent()), expected, "{bits:#010b}");
+    }
+    Ok(())
+}
+
 /// P5-T3d (SPEC §0, D22) : importer, exporter le bot et caviarder une version ; aucun droit en plus ne les donne.
 #[test]
 fn ac_p5_t3_administer_bot_admin_only() -> TestResult {

@@ -18,7 +18,7 @@ use store::articles::{ArticlesError, Freshness, Link};
 
 use crate::inbox::Nav;
 use crate::response_list::language_name;
-use crate::session::{Background, Signed};
+use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_nav};
 
 /// Droit d'écrire le centre d'aide (D13), et peut-être de le publier (D14) ; extrait après la session (`Signed`).
@@ -35,18 +35,6 @@ impl FromRequestParts<AppState> for Editor {
         let Signed { principal, .. } = Signed::from_request_parts(parts, state).await?;
         let edit = can_edit_help_center(&principal).map_err(|_| StatusCode::NOT_FOUND.into_response())?;
         Ok(Self { edit, publish: can_publish_help_center(&principal).ok(), principal })
-    }
-}
-
-/// Droit d'écrire le centre d'aide (D13), pour une lecture que la page fait seule : elle ne repousse pas la fin de session.
-pub(crate) struct BackgroundEditor(pub(crate) CanEditHelpCenter);
-
-impl FromRequestParts<AppState> for BackgroundEditor {
-    type Rejection = Response;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
-        let Background(Signed { principal, .. }) = Background::from_request_parts(parts, state).await?;
-        can_edit_help_center(&principal).map(Self).map_err(|_| StatusCode::NOT_FOUND.into_response())
     }
 }
 

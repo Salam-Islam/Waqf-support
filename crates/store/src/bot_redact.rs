@@ -1,6 +1,6 @@
 //! Caviarder une version (P5-T3d, BOT §6.7) : un administrateur (D22), avec sa clé d'accès signée pour cette version,
 //! efface pour de bon le texte et la note d'une version qui n'est plus désignée. Numéro, auteur, dates et empreintes
-//! restent, avec une ligne d'audit ; la version ne se remet plus en ligne et ne s'exporte plus. Le déclencheur de la
+//! restent, avec une ligne d'audit ; ses images redeviennent effaçables ; la version ne se remet plus en ligne et ne s'exporte plus. Le déclencheur de la
 //! migration 0140 refuse toute autre modification. Le même texte peut rester ailleurs : dans une autre version (copie
 //! d'un retour arrière), les changements en attente et leurs gestes, la bibliothèque, les sauvegardes.
 
@@ -52,6 +52,7 @@ pub async fn redact(
     .bind(now.as_unix_micros())
     .execute(&mut *tx)
     .await?;
+    sqlx::query("DELETE FROM bot_version_images WHERE version = $1").bind(number).execute(&mut *tx).await?;
     let content = <[u8; 32]>::try_from(content).map_err(|_| BotStoreError::Corrupt)?;
     let details = vec![("version", AuditValue::Int(number)), ("content", AuditValue::Digest(content))];
     record(&mut tx, AuditActor::Agent(admin.agent()), "bot.version.redacted", details).await?;

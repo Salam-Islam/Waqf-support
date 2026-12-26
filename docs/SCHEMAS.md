@@ -353,7 +353,7 @@ erreur et l'image attend. Une requête prise sans réponse, ou un contenu absent
 La file est servie **à tour de rôle entre les messages** (une image de chaque message, puis la deuxième de chacun), et relue au plus tard après 45 s de copie : un email chargé d'images ne retarde pas les aperçus des autres.
 L'écran ne montre jamais l'image d'origine : l'aperçu sous le message est la vignette (320 × 240 au plus, `GET …/a/{id}/thumb`, ou la copie s'il n'y en a pas), le lien ouvre la copie. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
 
-Les **images du centre d'aide** (P4-T1e, `jobs::article_images`) suivent chaque lot dans la même tâche et le même dossier d'échange, même si ce lot
+Les **images du centre d'aide et du bot** (P4-T1e, P5-T15f, `jobs::article_images`) suivent chaque lot dans la même tâche et le même dossier d'échange, même si ce lot
 a échoué. L'original vient de la base et la copie y retourne (`article_images`) : `ready`, ou `refused` (illisible, copie de plus de 8 Mio, trois
 requêtes prises sans réponse ou trois copies refusées par la base). L'original est alors effacé ; une image refusée se renvoie, `images-retry` ne la concerne pas.
 
@@ -508,7 +508,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 59 tables sont dessinées en huit groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 60 tables sont dessinées en huit groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -967,6 +967,8 @@ erDiagram
   bot_versions ||--o{ conversations : "parcours suivi"
   conversations ||--o{ bot_answers : "réponses au bot"
   bot_versions |o--o{ bot_answers : "questions posées"
+  bot_versions ||--o{ bot_version_images : "montre"
+  article_images ||--o{ bot_version_images : "montrée par"
   agents ||--o| bot_approvals : "accord en attente"
 
   bot_versions {
@@ -1007,6 +1009,10 @@ erDiagram
     uuid approver_id PK
     bytea content_digest
     timestamptz approved_at
+  }
+  bot_version_images {
+    bigint version PK
+    uuid image_id PK
   }
   bot_answers {
     uuid conversation_id PK
