@@ -34,6 +34,16 @@ fn app(pool: &PgPool, reports: Option<PgPool>) -> R<Router> {
 }
 
 fn app_at(pool: &PgPool, reports: Option<PgPool>, clock: Arc<dyn Clock + Send + Sync>) -> R<Router> {
+    app_with(pool, clock, true, (BotSource::Live, reports))
+}
+
+/// `form` : le formulaire de contact est réglé.
+fn app_with(
+    pool: &PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    form: bool,
+    source: (BotSource, Option<PgPool>),
+) -> R<Router> {
     let origin = PublicOrigin::parse("https://support.example.org")?;
     let settings = Settings {
         client_ip: ClientIpSource::parse("proxy", &origin)?,
@@ -53,8 +63,7 @@ fn app_at(pool: &PgPool, reports: Option<PgPool>, clock: Arc<dyn Clock + Send + 
         EmailAddress::parse("aide@example.org")?,
         Some(PrivacyUrls::parse("https://www.example.org/vie-privee", None, None)?),
     );
-    let source = (BotSource::Live, reports);
-    Ok(web::router_with_bot(settings, pool.clone(), clock, Some(desk), source)?)
+    Ok(web::router_with_bot(settings, pool.clone(), clock, form.then_some(desk), source)?)
 }
 
 /// L'application telle qu'en service : `app_rw`, et `app_ro` pour le journal d'audit.
@@ -375,6 +384,11 @@ async fn ac_p5_t15_image_shown_with_the_running_bot() -> R {
         (header("x-robots-tag"), header("cache-control")),
         (Some("noindex, nofollow"), Some("public, max-age=300"))
     );
+    // La page ne montre pas cette version : sans formulaire réglé, ou avec le bot d'exemple, l'image reste cachée.
+    for (form, source) in [(false, BotSource::Live), (true, BotSource::Example)] {
+        let other = app_with(&pool, Arc::new(web::SystemClock), form, (source, None))?;
+        assert_eq!(head(&other, &uri).await?.status, StatusCode::NOT_FOUND, "formulaire : {form}");
+    }
     state(&pool, "stopped").await?;
     assert_eq!(head(&app, &uri).await?.status, StatusCode::NOT_FOUND, "bot arrêté");
     Ok(())
