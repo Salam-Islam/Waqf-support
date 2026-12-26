@@ -117,14 +117,11 @@ test("ac_p5_t11_zoom_move_and_map_e2e", async ({ page }, info) => {
   await page.mouse.move(x, y);
   expect((await box(page, "#bloc-2")).x).toBeCloseTo(moved.x, 0);
 
-  // Au clavier : les flèches font défiler, comme toute page.
-  await page.locator("#toile").focus();
-  await page.keyboard.press("ArrowRight");
-  await expect.poll(async () => (await box(page, "#bloc-2")).x).toBeLessThan(moved.x);
-
-  // Bornes, dites par le bouton éteint.
+  // Bornes, dites par le bouton éteint, qui garde le clavier et ne fait plus rien.
   const out = page.getByRole("button", { name: "Dézoomer" });
   while (await out.isEnabled()) await out.click();
+  await expect(out).toBeFocused();
+  await page.keyboard.press("Enter");
   expect(await zoom(page)).toBe(0.25);
   await expect(page.locator("#dessin")).toHaveAttribute("data-loin");
   await look(page, info, "loin");
@@ -148,7 +145,74 @@ test("ac_p5_t11_zoom_move_and_map_e2e", async ({ page }, info) => {
   expect(problems).toEqual([]);
 });
 
-test("ac_p5_t11_150_blocks_stay_fluid_e2e", async ({ page }, info) => {
+/** Le bloc qui a le clavier après chaque touche ; il est toujours sous les yeux. */
+async function walk(page: Page, keys: string[]) {
+  const seen: string[] = [];
+  for (const key of keys) {
+    await page.keyboard.press(key);
+    const id = await page.evaluate(() => document.activeElement!.id);
+    expect(await inside(page, `#${id}`), `${id} est visible`).toBe(true);
+    // Ni la mini-carte ni la barre ne le recouvrent.
+    const covered = await page.evaluate(() => {
+      const [block, r] = [document.activeElement!, document.activeElement!.getBoundingClientRect()];
+      return [[r.left + 4, r.top + 4], [r.right - 4, r.top + 4], [r.left + 4, r.bottom - 4], [r.right - 4, r.bottom - 4]].some(([x, y]) => !block.contains(document.elementFromPoint(x!, y!)));
+    });
+    expect(covered, `${id} est découvert`).toBe(false);
+    seen.push(id.replace("bloc-", ""));
+  }
+  return seen.join(" ");
+}
+
+// Deux boutons mènent au bloc 3, un nulle part, un au bloc 4 ; tout finit au bloc 6. Rien ne mène au 7.
+const linked = [
+  { id: 1, type: "start", next: 2 },
+  { id: 2, type: "buttons", text: { fr: "Quel souci ?" }, buttons: [{ label: { fr: "Accès" }, next: 3 }, { label: { fr: "Encore" }, next: 3 }, { label: { fr: "Vide" }, next: null }, { label: { fr: "Autre" }, next: 4 }] },
+  { id: 3, type: "message", text: { fr: "Un instant." }, next: 5 },
+  { id: 4, type: "message", text: { fr: "Bien reçu." }, next: 5 },
+  { id: 5, type: "message", text: { fr: "Merci." }, next: 6 },
+  { id: 6, type: "team" },
+  { id: 7, type: "message", text: { fr: "Oublié." }, next: null },
+];
+
+test("ac_p5_t11_keyboard_follows_links_e2e", async ({ page, context }, info) => {
+  const plan = JSON.stringify({ format: 3, flows: [{ id: 1, name: "Clavier", kind: "default", blocks: linked }], responses: [] });
+  sql(`INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at) VALUES (1, 3, 0, 200, 2, $plan$${plan}$plan$, '${agent}', now());`);
+  const problems = listen(page);
+  try {
+    // Fenêtre étroite : chaque bloc atteint doit venir sous les yeux.
+    await page.setViewportSize({ width: 900, height: 330 });
+    for (const [lang, ahead, back] of [["fr", "ArrowRight", "ArrowLeft"], ["ar", "ArrowLeft", "ArrowRight"]] as const) {
+      await speak(context, lang);
+      await page.goto("/bot");
+      await page.locator("#bloc-1").focus();
+      // Deux boutons vers le même bloc comptent pour un ; sans suite, on reste.
+      expect(await walk(page, [ahead, ahead, "ArrowUp", "ArrowDown", "ArrowDown", ahead, ahead, ahead])).toBe("2 3 3 4 4 5 6 6");
+      // Le retour reprend le chemin suivi, et l'aller aussi.
+      expect(await walk(page, [back, back, back, ahead, back, back, back])).toBe("5 4 2 4 2 1 1");
+      expect(await walk(page, ["ArrowDown", "ArrowDown", "Home"])).toBe("7 7 1");
+      expect(await walk(page, [`Control+${ahead}`, `Shift+${ahead}`])).toBe("1 1");
+    }
+    await speak(context, "fr");
+    await page.goto("/bot");
+    // Un seul arrêt de tabulation, là où l'on était.
+    await page.locator("#bloc-2").click();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Dézoomer" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.locator("#bloc-2")).toBeFocused();
+    await expect(page.getByText("Flèches : suivre les liens.")).toBeVisible();
+    // Le nom d'un bloc dit tout ce qu'il montre, et où il mène.
+    await expect(page.locator("#bloc-1")).toHaveAccessibleName("Début mène à Boutons : Quel souci ?");
+    await expect(page.locator("#bloc-2")).toHaveAccessibleName(/^Boutons Quel souci \? Accès : mène à Message : Un instant\. .* Vide : à relier Autre : mène à Message : Bien reçu\.$/);
+    await expect(page.getByRole("application", { name: "Dessin du parcours" })).toBeVisible();
+    await look(page, info, "clavier");
+    expect(problems).toEqual([]);
+  } finally {
+    sql("DELETE FROM bot_draft;");
+  }
+});
+
+test("ac_p5_t11_150_blocks_stay_fluid_e2e",async ({ page }, info) => {
   const buttons = Array.from({ length: 18 }, (_, i) => ({
     id: i + 2, type: "buttons", text: { fr: `Question ${i + 2} : que voulez-vous faire avec votre compte aujourd'hui ?` },
     buttons: Array.from({ length: 8 }, (_, k) => ({ label: { fr: `Choix ${k + 1}` }, next: i * 8 + 3 + k })),

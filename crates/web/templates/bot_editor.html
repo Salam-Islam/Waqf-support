@@ -30,7 +30,7 @@
 </svg>
 <ol role="list">
 {%- for card in canvas.cards %}
-<li class="bloc" id="bloc-{{ card.id }}" data-x="{{ card.x }}" data-y="{{ card.y }}" data-height="{{ card.height }}">
+<li class="bloc" id="bloc-{{ card.id }}" data-x="{{ card.x }}" data-y="{{ card.y }}" data-height="{{ card.height }}" data-next="{{ card.next }}">
 <p class="bloc-tete"><svg class="icon{% if card.icon == "block-start" || card.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ card.icon }}"/></svg><span>{{ card.kind }}{% if let Some(name) = card.name %} : <bdi>{{ name }}</bdi>{% endif %}</span></p>
 {%- if card.has_body %}
 <div class="bloc-texte">
@@ -43,9 +43,12 @@
 {%- if !card.exits.is_empty() %}
 <ul role="list">
 {%- for exit in card.exits %}
-<li dir="auto">{{ exit }}</li>
+<li dir="auto">{{ exit.name }}<span class="visually-hidden"> : {{ exit.leads }}</span></li>
 {%- endfor %}
 </ul>
+{%- endif %}
+{%- if let Some(leads) = card.leads %}
+<p class="visually-hidden" dir="auto">{{ leads }}</p>
 {%- endif %}
 </li>
 {%- endfor %}
@@ -58,6 +61,7 @@
 <output id="zoom" dir="ltr">100 %</output>
 <button type="button" id="zoom-in" class="icon-button" aria-label="{{ tr.msg("canvas-zoom-in") }}" title="{{ tr.msg("canvas-zoom-in") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#plus"/></svg></button>
 <button type="button" id="zoom-fit" class="button-link">{{ tr.msg("canvas-fit") }}</button>
+<p id="aide-toile">{{ tr.msg("canvas-keys") }}</p>
 </div>
 <svg id="mini-carte" class="mini-carte" viewBox="0 0 {{ canvas.width }} {{ canvas.height }}" aria-hidden="true" hidden>
 {%- for card in canvas.cards %}<rect x="{{ card.x }}" y="{{ card.y }}" width="{{ canvas.card_width }}" height="{{ card.height }}"/>{% endfor -%}

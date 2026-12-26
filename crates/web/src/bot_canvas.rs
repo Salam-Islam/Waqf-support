@@ -32,6 +32,8 @@ const BARE: usize = HEAD + FOOT;
 /// Où un lien touche un bloc : milieu de l'en-tête depuis le haut, et, sous le bas du bloc, d'où compter les sorties.
 const HEAD_MIDDLE: usize = HEAD / 2;
 const EXIT_BASE: usize = EXIT / 2 - FOOT;
+/// Au plus, en caractères, ce qu'un renvoi vers un bloc dit de son texte.
+const EXCERPT: usize = 60;
 
 /// Ce que le graphe ne porte pas : les titres et libellés de ce qu'il cite, dans la langue de l'écran.
 #[derive(Default)]
@@ -48,6 +50,13 @@ pub(crate) struct Names {
 pub(crate) struct Part {
     pub(crate) text: String,
     pub(crate) cited: bool,
+}
+
+/// Une sortie nommée ; `leads` : où elle mène, en toutes lettres, pour qui ne voit pas le trait.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Exit {
+    pub(crate) name: String,
+    pub(crate) leads: String,
 }
 
 /// Un bloc dessiné : sa place, puis ce qu'il montre.
@@ -67,7 +76,11 @@ pub(crate) struct Card {
     /// Adresse d'un bloc qui mène hors du bot.
     pub(crate) address: Option<String>,
     /// Sorties nommées ; un bloc à une seule suite n'en a pas.
-    pub(crate) exits: Vec<String>,
+    pub(crate) exits: Vec<Exit>,
+    /// Où mène la suite d'un bloc qui n'en a qu'une, sans nom.
+    pub(crate) leads: Option<String>,
+    /// Blocs où mènent ses sorties reliées, dans l'ordre, séparés par une espace : ce que suivent les flèches.
+    pub(crate) next: String,
 }
 
 /// Un parcours dessiné ; `links` : l'attribut `d` de chaque lien.
@@ -196,6 +209,32 @@ impl Reader<'_> {
         format!("{} {}", self.tr.msg("canvas-exit"), exit + 1)
     }
 
+    /// Un bloc en une ligne : sa sorte, puis le début de ce qu'il dit.
+    fn title(&self, block: &Block) -> String {
+        let kind = self.tr.msg(face(&block.kind).1);
+        let said = if block.kind.asks() {
+            self.question(block.id)
+        } else {
+            match self.body(&block.kind) {
+                None => return kind,
+                Some(parts) if parts.is_empty() => self.tr.msg("canvas-to-write"),
+                Some(parts) => parts.into_iter().map(|part| part.text).collect(),
+            }
+        };
+        match said.char_indices().nth(EXCERPT) {
+            Some((end, _)) => format!("{kind} : {}…", said.get(..end).unwrap_or_default().trim_end()),
+            None => format!("{kind} : {said}"),
+        }
+    }
+
+    fn leads(&self, target: Option<BlockId>) -> String {
+        let block = target.and_then(|id| self.flow.blocks.iter().find(|block| block.id == id));
+        block.map_or_else(
+            || self.tr.msg("canvas-unlinked"),
+            |block| format!("{} {}", self.tr.msg("canvas-leads"), self.title(block)),
+        )
+    }
+
     /// Nom de chaque sortie, dans l'ordre de `BlockKind::exits`.
     pub(crate) fn exits(&self, kind: &BlockKind) -> Vec<String> {
         if !kind.buttons().is_empty() {
@@ -217,7 +256,15 @@ impl Reader<'_> {
         let kind = &block.kind;
         let (icon, key) = face(kind);
         let name = if kind.asks() { Some(self.question(block.id)) } else { None };
-        let (body, exits) = (self.body(kind), self.exits(kind));
+        let (body, targets) = (self.body(kind), kind.exits());
+        let exits: Vec<Exit> = self
+            .exits(kind)
+            .into_iter()
+            .zip(&targets)
+            .map(|(name, to)| Exit { name, leads: self.leads(*to) })
+            .collect();
+        let leads = if exits.is_empty() { targets.first().map(|to| self.leads(*to)) } else { None };
+        let next: Vec<String> = targets.iter().flatten().map(|id| id.get().to_string()).collect();
         let has_body = body.is_some();
         let height = BARE + if has_body { BODY } else { 0 } + exits.len() * EXIT;
         Card {
@@ -232,6 +279,8 @@ impl Reader<'_> {
             has_body,
             address: kind.outside().map(|(_, url)| url.trim_start_matches("https://").to_owned()),
             exits,
+            leads,
+            next: next.join(" "),
         }
     }
 }
@@ -286,7 +335,7 @@ pub(crate) fn draw(graph: &Graph, id: FlowId, names: &Names, tr: &Tr<'_>) -> Opt
 
 #[cfg(test)]
 mod tests {
-    use domain::bot::graph::{BlockId, BlockKind, FlowId, GraphDraft};
+    use domain::bot::graph::{AnswerKind, AnswerName, BlockId, BlockKind, FlowId, GraphDraft, Skip};
     use domain::response::AllowedLinks;
 
     use super::{Canvas, EXIT, HEAD, Names, Reader, WIDTH, draw};
@@ -347,6 +396,55 @@ mod tests {
         let flow = draft.graph().flows().first().ok_or("parcours")?;
         let reader = Reader { graph: draft.graph(), flow, names: &names, tr: &i18n.of_address("fr") };
         assert_eq!(reader.sub_exit(id, 1), "Sortie 2");
+        Ok(())
+    }
+
+    /// Une question qu'on ne peut pas passer n'a qu'une sortie, et une seule ligne.
+    #[test]
+    fn ac_p5_t11_question_never_skipped_has_one_exit() -> R {
+        let fr = [domain::Locale::parse("fr")?];
+        let question = |name, skipped| -> R<_> {
+            Ok(BlockKind::Question {
+                name: AnswerName::parse(name)?,
+                answer: AnswerKind::ShortText,
+                text: testkit::bot::message(&fr, "Votre prénom ?")?,
+                fallback: domain::bot::Texts::new(Vec::new())?,
+                received: None,
+                skipped,
+            })
+        };
+        let start = BlockKind::Start { next: Some(BlockId::new(2)?) };
+        let kinds = vec![start, question("Prénom", Skip::Never)?, question("Ville", Skip::To(None))?];
+        let canvas = drawn(&testkit::bot::single_flow(kinds)?, "fr")?;
+        let mut rows: Vec<_> = canvas.cards.iter().map(|c| (c.id, c.exits.len(), c.height)).collect();
+        rows.sort_unstable();
+        assert_eq!(rows, [(1, 0, 38), (2, 1, 38 + 52 + 28), (3, 2, 38 + 52 + 56)]);
+        Ok(())
+    }
+
+    /// Un renvoi vers un bloc au long texte n'en dit que le début.
+    #[test]
+    fn ac_p5_t11_long_text_is_cut_in_a_reference() -> R {
+        let fr = [domain::Locale::parse("fr")?];
+        for (length, wanted) in [(60, "é".repeat(60)), (61, format!("{}…", "é".repeat(60)))] {
+            let text = testkit::bot::message(&fr, &"é".repeat(length))?;
+            let start = BlockKind::Start { next: Some(BlockId::new(2)?) };
+            let said = BlockKind::Message { text, next: None };
+            let canvas = drawn(&testkit::bot::single_flow(vec![start, said])?, "fr")?;
+            let leads: Vec<_> = canvas.cards.iter().map(|card| card.leads.clone().unwrap_or_default()).collect();
+            assert_eq!(leads, [format!("mène à Message : {wanted}"), "à relier".to_owned()]);
+        }
+        Ok(())
+    }
+
+    /// Un renvoi vers un bloc sans texte le dit, plutôt que de finir sur « : ».
+    #[test]
+    fn ac_p5_t11_reference_to_a_block_without_text() -> R {
+        let start = BlockKind::Start { next: Some(BlockId::new(2)?) };
+        let empty = BlockKind::Message { text: domain::bot::Texts::new(Vec::new())?, next: None };
+        let canvas = drawn(&testkit::bot::single_flow(vec![start, empty])?, "fr")?;
+        let leads = canvas.cards.first().and_then(|card| card.leads.as_deref());
+        assert_eq!(leads, Some("mène à Message : À écrire"));
         Ok(())
     }
 
