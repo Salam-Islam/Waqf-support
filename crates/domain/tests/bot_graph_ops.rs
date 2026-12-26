@@ -178,6 +178,11 @@ fn ac_p5_t15_insert_keeps_the_path() {
     let ended = round_trip(&draft, GraphOp::InsertBlock { from: b(2), exit: 0, kind: BlockKind::Team });
     assert_eq!(site_blocks(&ended).get(1), Some(&block(2, buttons(&[Some(9), Some(4)]))));
     assert_eq!(site_blocks(&ended).get(2).map(|bl| bl.id), Some(b(3)));
+    // Le bloc va dans le parcours de la sortie, pas dans le premier.
+    let second = round_trip(&draft, GraphOp::InsertBlock { from: b(5), exit: 0, kind: message(None) });
+    let blocks = &second.graph().flows().get(1).unwrap().blocks;
+    assert_eq!(blocks.first(), Some(&block(5, BlockKind::Start { next: Some(b(9)) })));
+    assert_eq!(blocks.last(), Some(&block(9, message(Some(6)))));
     // Sur une sortie libre : ajouter et relier en un geste.
     let (free, _) = draft.decide(GraphOp::Link { from: b(2), exit: 0, to: None }).unwrap();
     let filled = round_trip(&free, GraphOp::InsertBlock { from: b(2), exit: 0, kind: message(None) });
