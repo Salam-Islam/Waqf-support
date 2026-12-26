@@ -1,0 +1,59 @@
+{#- « À faire » du bot (P5-T5d, BOT §13) : les signalements qui attendent, puis les réponses données à ceux de la personne. #}
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("bot-todo-title") }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/bot">{{ tr.msg("canvas-title") }}</a></p>
+<h1>{{ tr.msg("bot-todo-title") }}</h1>
+</div>
+</header>
+{%- if done %}
+<p role="status" tabindex="-1" autofocus>{{ tr.msg("bot-todo-done") }}</p>
+{%- endif %}
+{%- if let Some(key) = error %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
+<h2>{{ tr.msg("bot-todo-reports") }}</h2>
+{%- if open.is_empty() %}
+<p>{{ tr.msg("bot-todo-none") }}</p>
+{%- else %}
+<ul class="cles signalements" role="list">
+{%- for r in open %}
+<li>
+<div id="signalement-{{ r.id }}">
+{% include "bot_report_block.html" %}
+{% include "bot_report_line.html" %}
+</div>
+{%- if edits %}
+<form class="signalement-suite" action="/bot/reports/{{ r.id }}" method="post" hx-post="/bot/reports/{{ r.id }}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{{ tr.msg("bot-todo-settle") }}
+<select name="outcome" required aria-describedby="signalement-{{ r.id }}">
+<option value="">{{ tr.msg("bot-todo-settle-choose") }}</option>
+{%- for outcome in ReportOutcome::ALL %}
+<option value="{{ outcome.as_str() }}">{{ tr.msg(self::outcome_key(outcome)) }}</option>
+{%- endfor %}
+</select></label>
+<button class="button-neutral" aria-describedby="signalement-{{ r.id }}">{{ tr.msg("bot-todo-settle-save") }}</button>
+</form>
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if !answered.is_empty() %}
+<h2>{{ tr.msg("bot-todo-mine") }}</h2>
+<ul class="cles signalements" role="list">
+{%- for r in answered %}
+<li><div>
+{% include "bot_report_block.html" %}
+{%- if let Some((outcome, by, at)) = r.settled %}
+<p><b>{{ tr.msg(outcome) }}</b> {{ tr.msg("bot-todo-outcome-by") }} <bdi>{{ by }}</bdi> · <time dir="ltr" data-local{% if let Some(iso) = at.0 %} datetime="{{ iso }}"{% endif %}>{{ at.1 }} UTC</time></p>
+{%- endif %}
+{% include "bot_report_line.html" %}
+</div></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{% endblock %}

@@ -1913,6 +1913,27 @@ panel-paths = الصفحات
 panel-languages = اللغات
 panel-channel-site = زر الموقع
 panel-channel-app = التطبيق
+bot-report-outdated = النص خاطئ أو قديم
+bot-report-no-answer = كان على الروبوت أن يجيب عن السؤال
+bot-report-translation = الترجمة خاطئة: { $v }
+bot-todo-title = المهام
+bot-todo-reports = البلاغات
+bot-todo-none = لا يوجد بلاغ ينتظر ردًا.
+bot-todo-gone = لم يعد هذا المربع في الروبوت قيد الإعداد.
+bot-todo-by = أبلغ عنه
+bot-todo-version = النسخة { $v }
+bot-todo-settle = ما تم بشأنه
+bot-todo-settle-choose = اختر…
+bot-todo-settle-save = إغلاق البلاغ
+bot-todo-settled = سبقت معالجة هذا البلاغ.
+bot-todo-done = أُغلق البلاغ. سيرى صاحبه ما تم بشأنه.
+bot-todo-invalid = اختر ما تم بشأن البلاغ.
+bot-todo-mine = الردود على بلاغاتك
+bot-todo-outcome-by = بواسطة
+bot-report-outcome-fixed = صُحّح
+bot-report-outcome-up-to-date = أُغلق: النص محدّث
+bot-report-outcome-duplicate = أُغلق: سبق الإبلاغ عنه
+bot-report-outcome-intended = أُغلق: النص مقصود هكذا
 
 # Import d'un bot (P5-T3f)
 bot-import-link = استيراد ملف

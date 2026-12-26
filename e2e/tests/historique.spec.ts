@@ -124,3 +124,35 @@ test("ac_p5_t5_stop_and_resume_e2e", async ({ page, context }, info) => {
   await look(page, info, "arret-ar-320");
   expect(problems).toEqual([]);
 });
+
+// P5-T5d : « À faire », au clavier, dans les deux langues, en clair, en sombre et sur un téléphone.
+test("ac_p5_t5_todo_answers_a_report_e2e", async ({ page, context }, info) => {
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  sql(`UPDATE agents SET role = 'admin' WHERE id = '${agent}'; DELETE FROM bot_reports;`);
+  for (const lang of ["fr", "ar"] as const) {
+    sql(`INSERT INTO bot_reports (block, version, reason, lang, comment, author_id, created_at)
+         VALUES (2, 42, 'translation', 'ar', 'La question a changé.', '${agent}', now());`);
+    await context.addCookies([{ name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true }]);
+    await page.goto("/bot/todo");
+    for (const [width, colorScheme] of [[1440, "light"], [1440, "dark"], [320, "light"]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme });
+      await look(page, info, `a-faire-${lang}-${width}-${colorScheme}`);
+    }
+    await page.locator("select[name=outcome]").selectOption("up_to_date");
+    await page.locator(".signalement-suite button").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".signalement-suite")).toHaveCount(0);
+    await expect(page.getByRole("status")).toBeFocused();
+    await expect(page.locator(".cles li")).toHaveCount(lang === "fr" ? 1 : 2);
+    await look(page, info, `traite-${lang}`);
+  }
+  // L'adresse nomme le bloc : son panneau est ouvert, le clavier dedans.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/bot?version=live#ouvrir-2");
+  await expect(page.locator("#fiche-2")).toBeFocused();
+  sql(`UPDATE agents SET role = 'agent' WHERE id = '${agent}'; DELETE FROM bot_reports;`);
+  expect(problems).toEqual([]);
+});

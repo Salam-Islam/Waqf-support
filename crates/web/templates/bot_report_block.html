@@ -1,0 +1,7 @@
+{#- Le bloc d'un signalement (`r`), tel qu'il est aujourd'hui dans les changements en attente. #}
+{%- match r.place %}
+{%- when Some((flow, title)) %}
+<p><a href="/bot?flow={{ flow }}#ouvrir-{{ r.block }}"><bdi>{{ title }}</bdi></a></p>
+{%- when None %}
+<p>{{ tr.msg("bot-todo-gone") }}</p>
+{%- endmatch %}

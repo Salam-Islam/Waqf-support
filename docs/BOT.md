@@ -384,7 +384,9 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   « Sujet retiré. [Annuler] ». Annuler défait le dernier geste de la personne par l'opération inverse, refusé avec la raison si une collègue a
   modifié la cible depuis. Pas de glisser-déposer. Un thème plein n'offre plus « Ajouter » ; seul le retrait d'un thème non vide ouvre un
   dialogue, qui compte ses sujets.
-- **À faire** : signalements, traductions à mettre à jour (au-delà de 14 jours en tête), réponses non vérifiées depuis six mois et thèmes
+- **À faire** (**Existe pour les signalements**, P5-T5d, `/bot/todo`, `web::bot_todo`) : les signalements ouverts, vus par qui suit le bot (D8), classés par qui
+  le modifie (D10) : corrigé, déjà à jour, déjà signalé, voulu ainsi ; la suite est définitive, et son auteur la lit 30 jours. **Prévu**
+  (P5-T5d1c, le geste « Signaler » ; P5-T5d2, P5-T8) : traductions à mettre à jour (au-delà de 14 jours en tête), réponses non vérifiées depuis six mois et thèmes
   souvent transmis à l'équipe, changements en attente. Close par « Revue faite » ; sinon rappel à 7 puis 14 jours. Signale une seule personne
   ayant mis en ligne en 90 jours, ou moins de deux administrateurs actifs.
 - **Vocabulaire** : thème, sujet, réponse, changement en attente, version en ligne, mettre en ligne, clé d'accès. Les mots « nœud », « arbre »,
