@@ -252,3 +252,33 @@ async fn ac_p5_t5_history_is_paged() -> R {
     );
     Ok(())
 }
+
+/// Ce qu'une version cite est nommé par son titre ; une base qui ne répond pas est une erreur, jamais une page vide.
+#[tokio::test]
+async fn ac_p5_t5_history_names_what_a_version_cites() -> R {
+    const ANSWER: &str = "0190a8f0-0000-7000-8000-00000000000a";
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (author, agent) = signed_in(&pool, "agent").await?;
+    sqlx::query(
+        "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
+         VALUES ($1::uuid, 'Retrouver son accès', 'public', $2::uuid, now(), now())",
+    )
+    .bind(ANSWER)
+    .bind(&author)
+    .execute(&pool)
+    .await?;
+    let texts = format!(
+        r#"{{"format":3,"flows":[{{"id":1,"name":"Accueil","kind":"default","blocks":[{{"id":1,"type":"start","next":2}},{{"id":2,"type":"answer","response":"{ANSWER}"}}]}}],
+        "responses":[{{"id":"{ANSWER}","title":"Ancien titre","official":false,"texts":{{"fr":"Suivez le lien."}}}}]}}"#
+    );
+    version(&pool, 1, &author, &["fr"], &texts).await?;
+    let (status, html) = get(&app, "/bot/history/1", &agent, "fr").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Texte de la réponse « Retrouver son accès »") && !html.contains("Introuvable"), "{html}");
+    sqlx::query("ALTER TABLE bot_versions RENAME TO ailleurs").execute(&pool).await?;
+    for uri in ["/bot/history", "/bot/history/1"] {
+        assert_eq!(get(&app, uri, &agent, "fr").await?.0, StatusCode::INTERNAL_SERVER_ERROR, "{uri}");
+    }
+    Ok(())
+}
