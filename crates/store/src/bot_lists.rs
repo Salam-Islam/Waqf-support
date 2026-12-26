@@ -451,11 +451,17 @@ pub async fn group(
     Ok(())
 }
 
-/// Sort un doublon de sous l'entrée gardée (`bot.entry.ungrouped`) ; il garde l'état qu'elle avait.
-pub async fn ungroup(conn: &mut PgConnection, cap: &CanHandleLists, id: ListEntryId) -> Result<(), ListError> {
+/// Sort un doublon de sous l'entrée gardée (`bot.entry.ungrouped`) ; il garde l'état qu'elle avait. Déjà sorti : rien ne change.
+pub async fn ungroup(conn: &mut PgConnection, cap: &CanHandleLists, entry: Seen) -> Result<(), ListError> {
+    let id = entry.id;
     let mut tx = conn.begin().await?;
-    if !lock_entry(&mut tx, id).await?.grouped {
+    let found = lock_entry(&mut tx, id).await?;
+    if !found.grouped {
         return Ok(());
+    }
+    // Rangé ailleurs depuis : ce n'est plus de sous cette entrée-là qu'on le sortait.
+    if found.revision != entry.revision {
+        return Err(ListError::Stale);
     }
     sqlx::query("UPDATE bot_list_entries SET merged_into = NULL WHERE id = $1::uuid")
         .bind(id.as_uuid().to_string())
