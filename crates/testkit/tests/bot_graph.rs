@@ -55,11 +55,21 @@ async fn ac_p5_t3_signed_session_written() -> Result<(), Box<dyn std::error::Err
 #[tokio::test]
 async fn ac_p5_t4_test_bot_runs_with_its_mark() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
-    let mark = testkit::bot::raw_running(&pool).await?;
+    runs_with(&pool, testkit::bot::raw_running(&pool).await?).await
+}
+
+/// De même pour celui qui pose des questions.
+#[tokio::test]
+async fn ac_p5_t15_test_bot_asks_with_its_mark() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    runs_with(&pool, testkit::bot::raw_asking(&pool).await?).await
+}
+
+async fn runs_with(pool: &sqlx::PgPool, mark: String) -> TestResult {
     let found: (i64, String, String) = sqlx::query_as(
         "SELECT l.version, l.state, left(encode(v.record_digest, 'hex'), 16) FROM bot_live l JOIN bot_versions v ON v.number = l.version",
     )
-    .fetch_one(&pool)
+    .fetch_one(pool)
     .await?;
     assert_eq!(found, (1, "running".to_owned(), mark));
     Ok(())

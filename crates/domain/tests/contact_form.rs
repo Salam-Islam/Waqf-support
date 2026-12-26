@@ -289,6 +289,15 @@ fn ac_p5_t4_declared_trail_never_refuses_a_request() {
     assert_eq!(admit(|_| ()).unwrap().trail(), None);
 }
 
+/// Les réponses au bot jointes à l'envoi suivent la demande admise, telles que reçues (P5-T15d).
+#[test]
+fn ac_p5_t15_answers_follow_the_admitted_request() {
+    let joined = Joined::parse(Some("r"), [Some((2, "Amina".to_owned()))]);
+    let request = admit(|s| s.joined = joined.clone()).unwrap();
+    assert_eq!(request.joined(), &joined);
+    assert_eq!(admit(|_| ()).unwrap().joined(), &Joined::default());
+}
+
 /// Champ piège rempli, même d'une espace : refus, avant tout calcul sur la preuve.
 #[test]
 fn ac_p3_t1_trap_field_refused() {
