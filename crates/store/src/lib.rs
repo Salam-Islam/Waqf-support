@@ -16,6 +16,7 @@ pub mod blobs;
 pub mod bot;
 pub mod bot_approval;
 pub mod bot_exchange;
+pub mod bot_history;
 pub mod bot_key;
 pub mod bot_live;
 pub mod bot_redact;
