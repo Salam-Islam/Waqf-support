@@ -295,6 +295,8 @@ fn ac_p5_t15_answers_follow_the_admitted_request() {
     let joined = Joined::parse(Some("r"), [Some((2, "Amina".to_owned()))]);
     let request = admit(|s| s.joined = joined.clone()).unwrap();
     assert_eq!(request.joined(), &joined);
+    let given: Vec<_> = request.joined().answers().iter().map(|(id, text)| (id.get(), text.as_str())).collect();
+    assert_eq!(given, [(2, "Amina")]);
     assert_eq!(admit(|_| ()).unwrap().joined(), &Joined::default());
 }
 
