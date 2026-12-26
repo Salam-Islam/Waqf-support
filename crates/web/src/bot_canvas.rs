@@ -591,6 +591,20 @@ mod tests {
         let third = canvas.cards.iter().find(|card| card.id == 3).ok_or("bloc 3")?;
         let below = format!(" {}H{}", third.y + third.height + STACK / 2, third.x + WIDTH);
         assert!(canvas.links.iter().any(|link| link.contains(&below)), "{below} : {:?}", canvas.links);
+        // Celui qui arrive dans la colonne par le même vide ne le pousse pas non plus.
+        let message = |next| -> R<_> { Ok(BlockKind::Message { text: text()?, next: to(next)? }) };
+        let draft = testkit::bot::single_flow(vec![
+            BlockKind::Start { next: to(2)? },
+            BlockKind::Buttons { text: text()?, buttons: vec![button(4)?, button(6)?, button(3)?] },
+            message(5)?,
+            message(5)?,
+            message(6)?,
+            BlockKind::Team,
+        ])?;
+        let canvas = drawn(&draft, "fr")?;
+        let upper = canvas.cards.iter().find(|card| card.id == 4).ok_or("bloc 4")?;
+        let between = format!(" {}H{}", upper.y + upper.height + STACK / 2, upper.x + WIDTH);
+        assert!(canvas.links.iter().any(|link| link.contains(&between)), "{between} : {:?}", canvas.links);
         Ok(())
     }
 

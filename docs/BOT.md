@@ -639,6 +639,12 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
     tout par heure. 50 000 entrées par liste ; au-delà, l'envoi est refusé, la page le dit, et une ligne `ERROR` aussi.
   - Ajouter ou modifier le bloc demande une deuxième personne, comme une question : la page y envoie des réponses.
 
+- **Existe** (P5-T16c1, `web::bot_lists`, `web::bot_entries`, `store::bot_entries`, `/bot/lists`) : l'écran en lecture. Toutes les listes
+  ensemble par défaut ; les gestes viennent avec P5-T16c2. La recherche ignore accents et casse, lit réponses, emails et notes de toutes les
+  listes, archivées comprises, et montre alors aussi les doublons rangés : c'est par elle qu'on retrouve une personne sans fiche.
+  Elle lit une forme stockée et indexée (migration 0146). Une liste archivée reste dans la navigation tant qu'elle a des
+  nouvelles. Le nombre de nouvelles se recompte au chargement de la page.
+
 ### Rien de perdu depuis Intercom
 
 | Intercom | Chez nous |

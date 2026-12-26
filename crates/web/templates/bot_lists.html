@@ -1,0 +1,57 @@
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("lists-title") }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="/bot">{{ tr.msg("canvas-title") }}</a></p>
+<h1>{{ tr.msg("lists-title") }}</h1>
+<p>{{ tr.msg("lists-intro") }}</p>
+</div>
+</header>
+{%- if lines.is_empty() %}
+<p>{{ tr.msg("lists-none") }}</p>
+{%- else %}
+<nav class="segments" aria-label="{{ tr.msg("lists-title") }}">
+<a href="{{ all }}"{% if here.is_none() %} class="ici" aria-current="page"{% endif %}>{{ tr.msg("lists-all") }}</a>
+{%- for l in lines %}{% if !l.archived || l.here || l.unread > 0 %}
+<a href="{{ l.href }}"{% if l.here %} class="ici" aria-current="page"{% endif %}><bdi>{{ l.name }}</bdi>{% if l.archived %} ({{ tr.msg("lists-archived") }}){% endif %}{% if l.unread > 0 %} · {{ tr.with("lists-unread", l.unread) }}{% endif %}</a>
+{%- endif %}{% endfor %}
+</nav>
+<form class="entrees-cherche" role="search" method="get" action="/bot/lists">
+{%- if let Some(id) = here %}
+<input type="hidden" name="list" value="{{ id }}">
+{%- endif %}
+<label>{{ tr.msg("lists-search") }}
+<input type="search" name="q" value="{{ typed }}" autocomplete="off" spellcheck="false" dir="auto"{% if too_long %} aria-invalid="true" aria-describedby="lists-long"{% endif %}></label>
+<label>{{ tr.msg("lists-status") }}
+<select name="status">
+<option value=""{% if any_status %} selected{% endif %}>{{ tr.msg("lists-any") }}</option>
+{%- for (status, key, chosen) in statuses %}
+<option value="{{ status.as_str() }}"{% if *chosen %} selected{% endif %}>{{ tr.msg(key) }}</option>
+{%- endfor %}
+</select></label>
+<button class="btn-2">{{ tr.msg("search-submit") }}</button>
+</form>
+{%- if too_long %}
+<p role="alert" class="form-error" id="lists-long">{{ tr.msg("search-too-long") }}</p>
+{%- else if rows.is_empty() %}
+<p>{% if typed.is_empty() && any_status %}{{ tr.msg("lists-empty") }}{% else %}{{ tr.msg("lists-nothing") }}{% endif %}</p>
+{%- endif %}
+<ul class="cles" role="list">
+{%- for r in rows %}
+{% include "bot_entry_row.html" %}
+{%- endfor %}
+</ul>
+{%- if newest.is_some() || older.is_some() %}
+<nav aria-label="{{ tr.msg("lists-pages") }}"><p class="list-more">
+{%- if let Some(address) = newest %}
+<a class="button" href="{{ address }}">{{ tr.msg("history-newest") }}</a>
+{%- endif %}
+{%- if let Some(address) = older %}
+<a class="button" href="{{ address }}">{{ tr.msg("history-older") }}</a>
+{%- endif %}
+</p></nav>
+{%- endif %}
+{%- endif %}
+{% endblock %}

@@ -1919,3 +1919,25 @@ fault-masked = Never shown: an earlier path takes all its visitors
 fault-sub-called-once = This sub-path is used only once
 fault-sub-unused = This sub-path is not used
 fault-sub-exit-unused = An exit of this sub-path is not used
+
+# Request-free lists (P5-T16c)
+lists-title = Lists
+lists-intro = What visitors send to the bot without expecting a reply: an idea, a correction, an offer to help.
+lists-none = No list yet. Someone who can edit the bot can create one.
+lists-all = All
+lists-archived = archived
+lists-unread = { $v } new
+lists-search = Search a word, a name or an address
+lists-status = Status
+lists-any = Any status
+lists-new = New
+lists-selected = Selected
+lists-done = Done
+lists-discarded = Discarded
+lists-empty = Nobody has sent anything here yet.
+lists-nothing = No entry matches.
+lists-duplicate = Duplicate of another entry
+lists-pages = List pages
+lists-asked-by = sent { $v } times
+lists-emptied = The address, the only answer in this entry, was erased after two years.
+lists-note = Team note
